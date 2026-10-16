@@ -52,7 +52,7 @@ void threads_init(enum threads_profile profile)
     assert(cpus >= threads_cpu_min);
 
     threads_config.profile = profile;
-    threads_config.cpus = legion_min((unsigned) cpus, threads_cpu_cap);
+    threads_config.cpus = locus_min((unsigned) cpus, threads_cpu_cap);
 
     threads_local_id = 0;
     threads_pin(0);

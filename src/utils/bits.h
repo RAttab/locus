@@ -47,7 +47,7 @@ inline int64_t u64_ceil_div(uint64_t x, uint64_t d)
 
 inline int64_t i64_clamp(int64_t x, int64_t min, int64_t max)
 {
-    return legion_min(legion_max(x, min), max);
+    return locus_min(locus_max(x, min), max);
 }
 
 inline size_t align_cache(size_t sz)
@@ -78,7 +78,7 @@ inline uint32_t u32_saturate_add(uint64_t val, uint64_t add)
 // bits
 // -----------------------------------------------------------------------------
 
-struct legion_packed bits
+struct locus_packed bits
 {
     size_t len;
     uint64_t bits;
@@ -208,7 +208,7 @@ inline bool bits_eq(const struct bits *lhs, const struct bits *rhs)
 
 inline void bits_intersect(struct bits *lhs, const struct bits *rhs)
 {
-    size_t end = u64_ceil_div(legion_min(lhs->len, rhs->len), 64);
+    size_t end = u64_ceil_div(locus_min(lhs->len, rhs->len), 64);
     for (size_t i = 0; i < end; ++i) {
         uint64_t *dst = bits_array(lhs) + i;
         *dst &= bits_array_c(rhs)[i];
@@ -217,7 +217,7 @@ inline void bits_intersect(struct bits *lhs, const struct bits *rhs)
 
 inline void bits_minus(struct bits *lhs, const struct bits *rhs)
 {
-    size_t end = u64_ceil_div(legion_min(lhs->len, rhs->len), 64);
+    size_t end = u64_ceil_div(locus_min(lhs->len, rhs->len), 64);
     for (size_t i = 0; i < end; ++i) {
         uint64_t *dst = bits_array(lhs) + i;
         *dst &= ~(*dst & bits_array_c(rhs)[i]);
@@ -229,7 +229,7 @@ inline bool bits_contains(const struct bits *lhs, const struct bits *rhs)
     const uint64_t *l = bits_array_c(lhs);
     const uint64_t *r = bits_array_c(rhs);
 
-    size_t len = u64_ceil_div(legion_min(lhs->len, rhs->len), 64);
+    size_t len = u64_ceil_div(locus_min(lhs->len, rhs->len), 64);
     for (size_t i = 0; i < len; ++i, ++l, ++r)
         if ((*l & *r) != *r) return false;
 

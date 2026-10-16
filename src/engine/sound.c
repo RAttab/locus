@@ -44,7 +44,7 @@ struct sound_file
 
 struct sound_page
 {
-    const struct legion_packed
+    const struct locus_packed
     {
         uint32_t capture;
         uint8_t version;
@@ -102,7 +102,7 @@ static struct sound_file sound_open_file(
     };
 
     struct sound_page page = sound_next_page(&file);
-    const struct legion_packed
+    const struct locus_packed
     {
         uint64_t magic;
         uint8_t version;
@@ -129,7 +129,7 @@ static struct sound_file sound_open_file(
         failf("invalid opus family '%u' for '%s'", head->family, name);
 
     page = sound_next_page(&file);
-    const struct legion_packed { uint64_t magic; } *tags = page.data;
+    const struct locus_packed { uint64_t magic; } *tags = page.data;
 
     if (page.len < sizeof(*tags))
         failf("invalid opus tags size '%zu' for '%s'", page.len, name);
@@ -266,7 +266,7 @@ struct
     threads_id thread;
     struct threads *threads;
 
-    struct { legion_atomic enum render_sound bgm, sfx[sound_sfx_cap]; } queue;
+    struct { locus_atomic enum render_sound bgm, sfx[sound_sfx_cap]; } queue;
     struct { atomic_float master, sfx, bgm; atomic_bool paused; } mix;
 
     struct sound_file files[sound_files_len];
@@ -382,7 +382,7 @@ static size_t sound_mix(void)
 
     float mix_master = atomic_load_explicit(&sound.mix.master, memory_order_relaxed);
     for (size_t i = 0; i < cap; ++i)
-        sound.out.samples[i] = legion_bound(
+        sound.out.samples[i] = locus_bound(
                 sound.out.samples[i] * mix_master, -1.0f, 1.0f);
 
     return cap;

@@ -1,4 +1,4 @@
-/* legion.c
+/* locus.c
    Rémi Attab (remi.attab@gmail.com), 02 Dec 2021
    FreeBSD-style copyright and disclaimer apply
 */
@@ -19,9 +19,9 @@ static_assert(EAGAIN == EWOULDBLOCK);
 
 void usage(int code, const char *msg);
 
-#include "legion/args.h"
-#include "legion/local.c"
-#include "legion/client.c"
-#include "legion/server.c"
-#include "legion/config.c"
+#include "locus/args.h"
+#include "locus/local.c"
+#include "locus/client.c"
+#include "locus/server.c"
+#include "locus/config.c"
 

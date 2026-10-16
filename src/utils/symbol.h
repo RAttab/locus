@@ -19,7 +19,7 @@ struct save;
 
 constexpr size_t symbol_cap = 30;
 
-struct legion_packed symbol
+struct locus_packed symbol
 {
     uint8_t len;
     char c[symbol_cap];
@@ -45,7 +45,7 @@ inline hash_val symbol_hash(const struct symbol *symbol)
 
 inline int symbol_cmp(const struct symbol *lhs, const struct symbol *rhs)
 {
-    int ret = memcmp(lhs->c, rhs->c, legion_min(lhs->len, rhs->len));
+    int ret = memcmp(lhs->c, rhs->c, locus_min(lhs->len, rhs->len));
     return likely(ret) ? ret : lhs->len < rhs->len;
 }
 

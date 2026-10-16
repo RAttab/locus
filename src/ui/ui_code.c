@@ -458,8 +458,8 @@ void ui_code_render(struct ui_code *ui, struct ui_layout *layout)
             if (!(to - from)) to++;
 
             if (from < col_last && to > col_first) {
-                from = legion_max(from, col_first) - col_first;
-                to = legion_min(to, col_last) - col_first;
+                from = locus_max(from, col_first) - col_first;
+                to = locus_min(to, col_last) - col_first;
 
                 render_rect_fill(l + layer_select, ui->s.select, make_rect(
                                 base.x + (from * cell.w), base.y,
@@ -497,7 +497,7 @@ void ui_code_render(struct ui_code *ui, struct ui_layout *layout)
                 render_rect_fill(l + layer_hl, bg, make_rect(
                     base.x + ((ui->hl.col - col_first) * cell.w),
                     base.y,
-                    legion_min(ui->hl.len, col_last - ui->hl.col) * cell.w,
+                    locus_min(ui->hl.len, col_last - ui->hl.col) * cell.w,
                     cell.h));
             }
         }
@@ -509,9 +509,9 @@ void ui_code_render(struct ui_code *ui, struct ui_layout *layout)
         const ast_it node = code_it_ast_node(&it);
         const ast_log_it log = code_it_ast_log(&it);
 
-        const uint32_t col = legion_max(it.col, col_first);
+        const uint32_t col = locus_max(it.col, col_first);
         const uint32_t first =  col - it.col;
-        const uint32_t len = legion_min(it.len, col_last - it.col) - first;
+        const uint32_t len = locus_min(it.len, col_last - it.col) - first;
         assert(len <= it.len);
 
         struct pos pos = {
@@ -684,8 +684,8 @@ static void ui_code_event_indent(struct ui_code *ui, enum ev_mods mods)
     ui->carret.pos = !ui_code_select_active(ui) ?
         code_indent(ui->code, ui->carret.pos) :
         code_indent_range(ui->code,
-            legion_min(ui->select.first.pos, ui->select.last.pos),
-            legion_max(ui->select.first.pos, ui->select.last.pos));
+            locus_min(ui->select.first.pos, ui->select.last.pos),
+            locus_max(ui->select.first.pos, ui->select.last.pos));
 
     ui_code_update(ui, ui_code_update_all);
 }
@@ -695,8 +695,8 @@ static void ui_code_event_del(struct ui_code *ui, enum ev_mods mods, int32_t inc
     if (!ui->writable || mods) return;
 
     if (ui_code_select_active(ui)) {
-        uint32_t first = legion_min(ui->select.first.pos, ui->select.last.pos);
-        uint32_t last = legion_max(ui->select.first.pos, ui->select.last.pos);
+        uint32_t first = locus_min(ui->select.first.pos, ui->select.last.pos);
+        uint32_t last = locus_max(ui->select.first.pos, ui->select.last.pos);
         code_delete_range(ui->code, first, last);
         ui->carret.pos = first;
         ui_code_select_clear(ui);
@@ -733,8 +733,8 @@ static void ui_code_event_copy(struct ui_code *ui, bool del)
         return;
     }
 
-    uint32_t first = legion_min(ui->select.first.pos, ui->select.last.pos);
-    uint32_t last = legion_max(ui->select.first.pos, ui->select.last.pos);
+    uint32_t first = locus_min(ui->select.first.pos, ui->select.last.pos);
+    uint32_t last = locus_max(ui->select.first.pos, ui->select.last.pos);
     size_t len = last - first;
 
     char *buffer = mem_alloc(len);
@@ -849,7 +849,7 @@ static void ui_code_event_find(struct ui_code *ui, enum ui_code_find_type type)
     case ui_code_find_text: {
         uint32_t end = code_len(ui->code);
         uint32_t start = ui->carret.pos + ui->find.len;
-        start = legion_min(start, end);
+        start = locus_min(start, end);
 
         const char *value = nullptr;
         ui->find.len = ui_input_get_str(&ui->find.value, &value);
@@ -878,8 +878,8 @@ static void ui_code_event_find(struct ui_code *ui, enum ui_code_find_type type)
 
         uint32_t first = 0, last = 0;
         if (ui_code_select_active(ui)) {
-            first = legion_min(ui->select.first.pos, ui->select.last.pos);
-            last = legion_max(ui->select.first.pos, ui->select.last.pos);
+            first = locus_min(ui->select.first.pos, ui->select.last.pos);
+            last = locus_max(ui->select.first.pos, ui->select.last.pos);
         }
         else {
             first = ui->carret.pos;

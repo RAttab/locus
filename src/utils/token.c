@@ -189,7 +189,7 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
         if (unlikely(token->len > symbol_cap))
             token_errf(tok, "symbol is too long: %u > %u", token->len, symbol_cap);
 
-        token->value.s = make_symbol_len(first, legion_min(token->len, symbol_cap));
+        token->value.s = make_symbol_len(first, locus_min(token->len, symbol_cap));
 
         // This suck but without it index is undershot by one due to the ! that
         // we skip at the start...

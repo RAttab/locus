@@ -21,18 +21,18 @@
 // compiler
 // -----------------------------------------------------------------------------
 
-#define legion_unused        __attribute__((__unused__))
-#define legion_packed        __attribute__((__packed__))
-#define legion_aligned(x)    __attribute__((__aligned__ (x)))
-#define legion_printf(x,y)   __attribute__((format(printf, x, y)))
-#define legion_always_inline __attribute__((always_inline))
+#define locus_unused        __attribute__((__unused__))
+#define locus_packed        __attribute__((__packed__))
+#define locus_aligned(x)    __attribute__((__aligned__ (x)))
+#define locus_printf(x,y)   __attribute__((format(printf, x, y)))
+#define locus_always_inline __attribute__((always_inline))
 
 #define likely(x)    __builtin_expect(x, 1)
 #define unlikely(x)  __builtin_expect(x, 0)
 
-#define legion_atomic _Atomic
-typedef legion_atomic float atomic_float;
-typedef legion_atomic double atomic_double;
+#define locus_atomic _Atomic
+typedef locus_atomic float atomic_float;
+typedef locus_atomic double atomic_double;
 
 #ifndef __SIZEOF_INT128__
 # error "I need my 128 bit ints"
@@ -52,30 +52,30 @@ constexpr size_t sys_page_len = 4096;
 
 #define array_len(arr) (sizeof((arr)) / sizeof((arr)[0]))
 
-#define legion_concat_impl(x, y) x##y
-#define legion_concat(x, y) legion_concat_impl(x, y)
-#define legion_pad(n) uint8_t legion_concat(_pad_, __COUNTER__) [n]
+#define locus_concat_impl(x, y) x##y
+#define locus_concat(x, y) locus_concat_impl(x, y)
+#define locus_pad(n) uint8_t locus_concat(_pad_, __COUNTER__) [n]
 
-#define legion_assert_type_eq(x, y)                             \
+#define locus_assert_type_eq(x, y)                             \
     static_assert(                                              \
             _Generic((x), typeof(y): true, default: false),     \
             "type mismatch: " #x " != " #y )
 
-#define legion_max(x, y)                        \
+#define locus_max(x, y)                        \
     ({                                          \
         typeof(x) __x = (x);                    \
         typeof(y) __y = (y);                    \
         __x >= __y ? __x : __y;                 \
     })
 
-#define legion_min(x, y)                        \
+#define locus_min(x, y)                        \
     ({                                          \
         typeof(x) __x = (x);                    \
         typeof(y) __y = (y);                    \
         __x <= __y ? __x : __y;                 \
     })
 
-#define legion_bound(_val, _lo, _hi)            \
+#define locus_bound(_val, _lo, _hi)            \
     ({                                          \
         typeof(_val) val = (_val);              \
         typeof(_lo) lo = (_lo);                 \
@@ -83,7 +83,7 @@ constexpr size_t sys_page_len = 4096;
         val < lo ? lo : (val > hi ? hi : val);  \
     })
 
-#define legion_xchg(_ptr, _val)                 \
+#define locus_xchg(_ptr, _val)                 \
     ({                                          \
         typeof(_val) val = (_val);              \
         typeof(_ptr) ptr = (_ptr);              \
@@ -93,13 +93,13 @@ constexpr size_t sys_page_len = 4096;
         tmp;                                    \
     })
 
-#define legion_swap(p0, _p1)                    \
+#define locus_swap(p0, _p1)                    \
     do {                                        \
         typeof(_p1) p1 = (_p1);                 \
-        *p1 = legion_xchg(p0, *p1);             \
+        *p1 = locus_xchg(p0, *p1);             \
     } while(false)
 
-#define legion_zero_from(ptr, field)            \
+#define locus_zero_from(ptr, field)            \
     do {                                        \
         typeof(ptr) tp = (ptr);                 \
         void *start = &(tp->field);             \
@@ -107,7 +107,7 @@ constexpr size_t sys_page_len = 4096;
         memset(start, 0, end - start);          \
     } while (false);
 
-#define legion_zero_after(ptr, field)           \
+#define locus_zero_after(ptr, field)           \
     do {                                        \
         typeof(ptr) tp = (ptr);                 \
         void *start = (&(tp->field)) + 1;       \

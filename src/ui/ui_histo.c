@@ -81,10 +81,10 @@ struct ui_histo ui_histo_new(
     size_t col_start = 0;
     for (size_t i = 0; i < len; ++i) {
         assert(!i || list[i-1].col <= list[i].col);
-        histo.series.cols = legion_max(histo.series.cols, list[i].col + 1LU);
+        histo.series.cols = locus_max(histo.series.cols, list[i].col + 1LU);
 
         if (i && list[i-1].col != list[i].col) {
-            histo.legend.rows = legion_max(histo.legend.rows, i - col_start);
+            histo.legend.rows = locus_max(histo.legend.rows, i - col_start);
             col_start = i;
         }
 
@@ -97,7 +97,7 @@ struct ui_histo ui_histo_new(
         legend->name.s.fg = list[i].fg;
     }
 
-    histo.legend.rows = legion_max(histo.legend.rows, len - col_start);
+    histo.legend.rows = locus_max(histo.legend.rows, len - col_start);
     histo.legend_h = engine_cell().h * (3 + histo.legend.rows);
 
     ui_input_set(&histo.legend.scale.val, "1");
@@ -180,7 +180,7 @@ ui_histo_data ui_histo_row_t(struct ui_histo *histo, size_t row)
         histo->edge.row - row;
 
     return histo->edge.t -
-        legion_min(histo->edge.t, delta * histo->t.scale);
+        locus_min(histo->edge.t, delta * histo->t.scale);
 }
 
 void ui_histo_scale_t(struct ui_histo *histo, ui_histo_data scale)
@@ -196,14 +196,14 @@ static void ui_histo_update_v_bound(struct ui_histo *histo)
 
     for (size_t series = 0; series < histo->series.len; ++series) {
         if (col != histo->series.list[series].col) {
-            max = legion_max(max, sum);
+            max = locus_max(max, sum);
             sum = 0; col++;
         }
 
         sum += it[series];
     }
 
-    max = legion_max(max, sum);
+    max = locus_max(max, sum);
     while (max > histo->v.bound) histo->v.bound *= 2;
 }
 

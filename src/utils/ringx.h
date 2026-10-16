@@ -27,27 +27,27 @@
 struct ringx_name
 {
     ring_it head, tail;
-    ring_it cap; legion_pad(4);
+    ring_it cap; locus_pad(4);
     ringx_type vals[];
 };
 
 
-inline legion_always_inline
+inline locus_always_inline
 void ringx_fn(free) (struct ringx_name *ring) { mem_free(ring); }
 
-inline legion_always_inline
+inline locus_always_inline
 size_t ringx_fn(cap) (const struct ringx_name *ring)
 {
     return ring ? ring->cap : 0;
 }
 
-inline legion_always_inline
+inline locus_always_inline
 bool ringx_fn(empty) (const struct ringx_name *ring)
 {
     return ring->head == ring->tail;
 }
 
-inline legion_always_inline
+inline locus_always_inline
 size_t ringx_fn(len) (const struct ringx_name *ring)
 {
     return ring ? ring_delta(ring->tail, ring->head) : 0;
@@ -57,7 +57,7 @@ size_t ringx_fn(len) (const struct ringx_name *ring)
 // ops
 // -----------------------------------------------------------------------------
 
-inline legion_always_inline
+inline locus_always_inline
 struct ringx_name *ringx_fn(reserve) (size_t size)
 {
     size_t cap = 1;
@@ -69,23 +69,23 @@ struct ringx_name *ringx_fn(reserve) (size_t size)
     return ring;
 }
 
-inline legion_always_inline
+inline locus_always_inline
 ringx_type ringx_fn(peek) (const struct ringx_name *ring)
 {
     if (ringx_fn(empty)(ring)) return 0;
     return ring->vals[ring->tail % ring->cap];
 }
 
-inline legion_always_inline
+inline locus_always_inline
 ringx_type ringx_fn(pop) (struct ringx_name *ring)
 {
     if (ringx_fn(empty)(ring)) return 0;
-    ringx_type val = legion_xchg(ring->vals + (ring->tail % ring->cap), 0);
+    ringx_type val = locus_xchg(ring->vals + (ring->tail % ring->cap), 0);
     ring->tail++;
     return val;
 }
 
-static legion_unused
+static locus_unused
 struct ringx_name *ringx_fn(grow) (struct ringx_name *old, size_t size)
 {
     if (likely(old && size <= old->cap)) return old;
@@ -106,7 +106,7 @@ struct ringx_name *ringx_fn(grow) (struct ringx_name *old, size_t size)
     return new;
 }
 
-static legion_unused
+static locus_unused
 struct ringx_name *ringx_fn(push) (struct ringx_name *ring, ringx_type val)
 {
     if (unlikely(ringx_fn(len)(ring) == ring->cap))
@@ -127,7 +127,7 @@ struct ringx_name *ringx_fn(push) (struct ringx_name *ring, ringx_type val)
 
 #define ringx_magic ringx_concat(save_magic, ringx_name)
 
-static legion_unused
+static locus_unused
 void ringx_fn(save) (const struct ringx_name *ring, struct save *save)
 {
     save_write_magic(save, ringx_magic);
@@ -142,7 +142,7 @@ void ringx_fn(save) (const struct ringx_name *ring, struct save *save)
     save_write_magic(save, ringx_magic);
 }
 
-static legion_unused
+static locus_unused
 struct ringx_name *ringx_fn(load) (struct save *save)
 {
     if (!save_read_magic(save, ringx_magic)) return NULL;
@@ -171,7 +171,7 @@ struct ringx_name *ringx_fn(load) (struct save *save)
 }
 
 
-static legion_unused
+static locus_unused
 void ringx_fn(save_delta) (
         const struct ringx_name *ring,
         struct save *save,
@@ -199,7 +199,7 @@ void ringx_fn(save_delta) (
     save_write_magic(save, ringx_magic);
 }
 
-static legion_unused
+static locus_unused
 bool ringx_fn(load_delta) (
         struct ringx_name **ret,
         struct save *save,

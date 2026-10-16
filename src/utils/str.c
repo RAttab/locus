@@ -188,7 +188,7 @@ size_t str_scaled_f(double val, char *dst, size_t len)
     size_t unit = units_zero;
     for (; val && val < 1.0; --unit) val *= 1000;
     for (; val && val >= 1000.0; ++unit) val /= 1000;
-    unit = legion_bound(unit, 0U, units_cap);
+    unit = locus_bound(unit, 0U, units_cap);
 
     return snprintf(dst, len, "%6.2lf%c", val, units[unit]);
 }

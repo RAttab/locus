@@ -102,5 +102,5 @@ void ux_man_alloc(struct ux_view_state *);
 void ux_man_show(struct link);
 void ux_man_show_slot(enum ux_slot, struct link);
 
-void ux_man_show_path(const char *path, ...) legion_printf(1, 2);
-void ux_man_show_slot_path(enum ux_slot, const char *path, ...) legion_printf(2, 3);
+void ux_man_show_path(const char *path, ...) locus_printf(1, 2);
+void ux_man_show_slot_path(enum ux_slot, const char *path, ...) locus_printf(2, 3);

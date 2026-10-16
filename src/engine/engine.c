@@ -326,7 +326,7 @@ static void engine_populate_impl(void)
 void engine_populate(void)
 {
     snprintf(engine.mods_path, sizeof(engine.mods_path),
-            "%s/.legion", path_home());
+            "%s/.locus", path_home());
 
     int ret = mkdir(engine.mods_path, 0740);
     if (ret && errno != EEXIST)

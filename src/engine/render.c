@@ -10,9 +10,9 @@
 
 constexpr render_layer render_layer_cap = 32;
 
-struct legion_packed vertex_prim { float pos[4]; float fg[4]; };
-struct legion_packed vertex_tex  { float pos[4]; float fg[4]; float tex[2]; };
-struct legion_packed vertex_font { float pos[4]; float fg[4]; float tex[3]; float bg[4]; };
+struct locus_packed vertex_prim { float pos[4]; float fg[4]; };
+struct locus_packed vertex_tex  { float pos[4]; float fg[4]; float tex[2]; };
+struct locus_packed vertex_font { float pos[4]; float fg[4]; float tex[3]; float bg[4]; };
 
 union vertex_ptr
 {
@@ -357,7 +357,7 @@ render_layer render_layer_push(render_layer n)
 
     render_layer prev = render.layers.top;
     render.layers.top += n;
-    render.layers.max = legion_max(render.layers.max, render.layers.top);
+    render.layers.max = locus_max(render.layers.max, render.layers.top);
 
     render.layers.stack[render.layers.len] = prev;
     render.layers.len++;

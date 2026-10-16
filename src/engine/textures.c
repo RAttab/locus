@@ -78,13 +78,13 @@ static void textures_tga(struct texture_data *data)
     const void *tga = data->bytes;
     const void *tga_end = tga + data->len;
 
-    const struct legion_packed
+    const struct locus_packed
     {
         uint8_t id_len;
         uint8_t map_type;
         uint8_t img_type;
-        struct legion_packed { uint16_t first, len; uint8_t bits; } map;
-        struct legion_packed { uint16_t x, y, w, h; uint8_t bits, desc; } img;
+        struct locus_packed { uint16_t first, len; uint8_t bits; } map;
+        struct locus_packed { uint16_t x, y, w, h; uint8_t bits, desc; } img;
     } *head = tga;
     tga += sizeof(*head); assert(tga < tga_end);
     tga += head->id_len;

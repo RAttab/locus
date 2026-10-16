@@ -38,7 +38,7 @@ const char *ui_clipboard_str(void)
 
 size_t ui_clipboard_paste(char *dst, size_t len)
 {
-    len = legion_min(len, ui_clipboard.len);
+    len = locus_min(len, ui_clipboard.len);
     memcpy(dst, ui_clipboard.str, len);
     return len;
 }

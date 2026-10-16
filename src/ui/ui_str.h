@@ -30,7 +30,7 @@ void ui_str_paste(struct ui_str *);
 void ui_str_setc(struct ui_str *, const char *str);
 void ui_str_setv(struct ui_str *, const char *str, size_t len);
 void ui_str_setvf(struct ui_str *, const char *fmt, va_list);
-void ui_str_setf(struct ui_str *, const char *fmt, ...) legion_printf(2, 3);
+void ui_str_setf(struct ui_str *, const char *fmt, ...) locus_printf(2, 3);
 void ui_str_set_nil(struct ui_str *);
 void ui_str_set_u64(struct ui_str *, uint64_t val);
 void ui_str_set_hex(struct ui_str *, uint64_t val);

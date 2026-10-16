@@ -165,9 +165,9 @@ static void fonts_freetype(struct font *font)
     for (size_t i = 0; i < fonts_map_len; ++i) {
         ft_err(FT_Load_Char(face, fonts_map_first + i, FT_LOAD_RENDER));
         FT_Glyph_Metrics *metrics = &face->glyph->metrics;
-        width = legion_max(width, metrics->width);
-        ascender = legion_max(ascender, metrics->horiBearingY);
-        descender = legion_max(descender, metrics->height - metrics->horiBearingY);
+        width = locus_max(width, metrics->width);
+        ascender = locus_max(ascender, metrics->horiBearingY);
+        descender = locus_max(descender, metrics->height - metrics->horiBearingY);
     }
 
     struct font_glyph glyph = {

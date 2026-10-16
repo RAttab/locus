@@ -20,22 +20,22 @@
 // vecx
 // -----------------------------------------------------------------------------
 
-struct legion_packed vecx_name
+struct locus_packed vecx_name
 {
     uint32_t len, cap;
     vecx_type vals[];
 };
 
-inline legion_always_inline
+inline locus_always_inline
 void vecx_fn(free) (struct vecx_name *vec) { mem_free(vec); }
 
-inline legion_always_inline
+inline locus_always_inline
 size_t vecx_fn(len) (struct vecx_name *vec) { return vec ? vec->len : 0; }
 
-inline legion_always_inline
+inline locus_always_inline
 size_t vecx_fn(cap) (struct vecx_name *vec) { return vec ? vec->cap : 0; }
 
-inline legion_always_inline
+inline locus_always_inline
 struct vecx_name *vecx_fn(reserve) (size_t size)
 {
     struct vecx_name *vec = mem_struct_alloc_t(vec, vec->vals[0], size);
@@ -43,7 +43,7 @@ struct vecx_name *vecx_fn(reserve) (size_t size)
     return vec;
 }
 
-inline legion_always_inline
+inline locus_always_inline
 struct vecx_name *vecx_fn(grow) (struct vecx_name *vec, size_t size)
 {
     if (!vec) return vecx_fn(reserve)(size);
@@ -54,7 +54,7 @@ struct vecx_name *vecx_fn(grow) (struct vecx_name *vec, size_t size)
     return vec;
 }
 
-inline legion_always_inline
+inline locus_always_inline
 struct vecx_name *vecx_fn(append) (struct vecx_name *vec, vecx_type val)
 {
     if (unlikely(!vec)) vec = vecx_fn(reserve)(1);
@@ -64,7 +64,7 @@ struct vecx_name *vecx_fn(append) (struct vecx_name *vec, vecx_type val)
     return vec;
 }
 
-inline legion_always_inline
+inline locus_always_inline
 struct vecx_name *vecx_fn(copy) (struct vecx_name *old)
 {
     if (!old) return NULL;
@@ -75,7 +75,7 @@ struct vecx_name *vecx_fn(copy) (struct vecx_name *old)
 
 #ifdef vecx_eq
 
-inline legion_always_inline
+inline locus_always_inline
 bool vecx_fn(eq) (struct vecx_name *lhs, struct vecx_name *rhs)
 {
     if (lhs->len != rhs->len) return false;
@@ -88,7 +88,7 @@ bool vecx_fn(eq) (struct vecx_name *lhs, struct vecx_name *rhs)
 
 #ifdef vecx_sort
 
-inline legion_always_inline
+inline locus_always_inline
 void vecx_fn(sort) (struct vecx_name *vec)
 {
     // gcc extension
@@ -104,7 +104,7 @@ void vecx_fn(sort) (struct vecx_name *vec)
 
 #ifdef vecx_sort_fn
 
-inline legion_always_inline
+inline locus_always_inline
 void vecx_fn(sort_fn) (
         struct vecx_name *vec,
         int (*fn) (const void *, const void *))

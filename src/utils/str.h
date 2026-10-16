@@ -23,7 +23,7 @@ inline char *strbuf_it(struct strbuf *buf) { return buf->str + buf->len; }
 inline size_t strbuf_len(struct strbuf *buf) { return buf->cap - buf->len; }
 struct strbuf *strbuf_reset(struct strbuf *);
 
-const char *strbuf_fmt(struct strbuf *, const char *fmt, ...) legion_printf(2, 3);
+const char *strbuf_fmt(struct strbuf *, const char *fmt, ...) locus_printf(2, 3);
 
 
 // -----------------------------------------------------------------------------

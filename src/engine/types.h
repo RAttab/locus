@@ -94,14 +94,14 @@ inline bool rect_contains(struct rect r, struct pos p)
 
 inline bool rect_intersects(struct rect a, struct rect b)
 {
-    if (legion_max(a.x, b.x) >= legion_min(a.x + a.w, b.x + b.w)) return false;
-    if (legion_max(a.y, b.y) >= legion_min(a.y + a.h, b.y + b.h)) return false;
+    if (locus_max(a.x, b.x) >= locus_min(a.x + a.w, b.x + b.w)) return false;
+    if (locus_max(a.y, b.y) >= locus_min(a.y + a.h, b.y + b.h)) return false;
     return true;
 }
 
 inline struct pos rect_clamp(struct rect r, struct pos p)
 {
     return make_pos(
-            legion_bound(p.x, r.x, r.x + r.w),
-            legion_bound(p.y, r.y, r.y + r.h));
+            locus_bound(p.x, r.x, r.x + r.w),
+            locus_bound(p.y, r.y, r.y + r.h));
 }

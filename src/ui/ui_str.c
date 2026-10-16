@@ -58,7 +58,7 @@ void ui_str_paste(struct ui_str *str)
 
 void ui_str_setc(struct ui_str *str, const char *val)
 {
-    str->len = legion_min(strlen(val), ui_str_cap);
+    str->len = locus_min(strlen(val), ui_str_cap);
     if (!str->cap) str->str = val;
     else memcpy((char *) str->str, val, str->len);
 }
@@ -94,13 +94,13 @@ void ui_str_set_nil(struct ui_str *str)
 void ui_str_set_u64(struct ui_str *str, uint64_t val)
 {
     assert(str->cap);
-    str->len = str_utoa(val, (char *)str->str, legion_min(str->cap, 20));
+    str->len = str_utoa(val, (char *)str->str, locus_min(str->cap, 20));
 }
 
 void ui_str_set_hex(struct ui_str *str, uint64_t val)
 {
     assert(str->cap);
-    str->len = str_utox(val, (char *)str->str, legion_min(str->cap, 16));
+    str->len = str_utox(val, (char *)str->str, locus_min(str->cap, 16));
 }
 
 void ui_str_set_scaled(struct ui_str *str, uint64_t val)

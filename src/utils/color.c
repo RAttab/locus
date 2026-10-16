@@ -44,8 +44,8 @@ struct hsv hsv_from_rgb(struct rgba rgb)
     double g = ((double) rgb.g) / 255;
     double b = ((double) rgb.b) / 255;
 
-    double min = legion_min(r, legion_min(g, b));
-    double v = legion_max(r, legion_max(g, b));
+    double min = locus_min(r, locus_min(g, b));
+    double v = locus_max(r, locus_max(g, b));
 
     double h = 0;
     double c = v - min;

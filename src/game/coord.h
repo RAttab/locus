@@ -34,7 +34,7 @@ enum : uint32_t
 static_assert(coord_top_bits + coord_area_bits + coord_sector_bits == 32);
 
 
-struct legion_packed coord
+struct locus_packed coord
 {
     uint32_t x, y;
 };
@@ -138,8 +138,8 @@ struct coord_rect
 inline struct coord_rect make_coord_rect(struct coord a, struct coord b)
 {
     return (struct coord_rect) {
-        .top = { .x = legion_min(a.x, b.x), .y = legion_min(a.y, b.y) },
-        .bot = { .x = legion_max(a.x, b.x), .y = legion_max(a.y, b.y) },
+        .top = { .x = locus_min(a.x, b.x), .y = locus_min(a.y, b.y) },
+        .bot = { .x = locus_max(a.x, b.x), .y = locus_max(a.y, b.y) },
     };
 }
 

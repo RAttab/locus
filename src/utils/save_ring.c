@@ -37,7 +37,7 @@ struct save_ring *save_ring_new(size_t cap)
 
     // On linux, duplicating a VMA via mmap can only be achieved using an
     // fd. memfd_create allows us to get an fd without touching the file-system.
-    int fd = memfd_create("legion.save.ring", MFD_CLOEXEC);
+    int fd = memfd_create("locus.save.ring", MFD_CLOEXEC);
     if (fd == -1) {
         err_errno("unable to create memfd for ring");
         goto fail_memfd;

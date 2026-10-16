@@ -43,7 +43,7 @@ void ui_layout_add(struct ui_layout *layout, ui_widget *widget)
     assert(layout->row.pos.y + widget->h <= layout->base.pos.y + layout->base.dim.h);
 
     layout->row.dim.w -= widget->w;
-    layout->row.dim.h = legion_max(layout->row.dim.h, widget->h);
+    layout->row.dim.h = locus_max(layout->row.dim.h, widget->h);
 
     *widget = rect_set_pos(*widget, layout->row.pos);
 

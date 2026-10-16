@@ -66,7 +66,7 @@ struct
         struct { enum event_state state; struct ev_select_star ev; } select_star;
         struct { enum event_state state; struct ev_select_item ev; } select_item;
         struct { enum event_state state; struct ev_mod_break ev; } mod_break;
-    } legion;
+    } locus;
 } events = {0};
 
 
@@ -223,8 +223,8 @@ static struct pos ev_mouse_convert(double x, double y)
 {
     struct dim bounds = engine_viewport();
     return make_pos(
-            legion_bound(floor(x), 0, bounds.w),
-            legion_bound(floor(y), 0, bounds.h));
+            locus_bound(floor(x), 0, bounds.w),
+            locus_bound(floor(y), 0, bounds.h));
 
 }
 
@@ -273,59 +273,59 @@ static void ev_mouse_init(void)
 }
 
 // -----------------------------------------------------------------------------
-// events - legion
+// events - locus
 // -----------------------------------------------------------------------------
 
 const struct ev_load *ev_load(void)
 {
-    return events.legion.load.state == event_state_armed ?
-        &events.legion.load.ev : nullptr;
+    return events.locus.load.state == event_state_armed ?
+        &events.locus.load.ev : nullptr;
 }
 
 void ev_set_load(void)
 {
-    dbgf("ev.queue: %p", &events.legion.load.state);
-    events.legion.load.state = event_state_queued;
+    dbgf("ev.queue: %p", &events.locus.load.state);
+    events.locus.load.state = event_state_queued;
 }
 
 
 const struct ev_select_star *ev_select_star(void)
 {
-    return events.legion.select_star.state == event_state_armed ?
-        &events.legion.select_star.ev : nullptr;
+    return events.locus.select_star.state == event_state_armed ?
+        &events.locus.select_star.ev : nullptr;
 }
 
 void ev_set_select_star(struct coord star)
 {
-    events.legion.select_star.state = event_state_queued;
-    events.legion.select_star.ev = (struct ev_select_star) { .star = star };
+    events.locus.select_star.state = event_state_queued;
+    events.locus.select_star.ev = (struct ev_select_star) { .star = star };
 }
 
 
 const struct ev_select_item *ev_select_item(void)
 {
-    return events.legion.select_item.state == event_state_armed ?
-        &events.legion.select_item.ev : nullptr;
+    return events.locus.select_item.state == event_state_armed ?
+        &events.locus.select_item.ev : nullptr;
 }
 
 void ev_set_select_item(struct coord star, im_id item)
 {
-    events.legion.select_item.state = event_state_queued;
-    events.legion.select_item.ev = (struct ev_select_item) {
+    events.locus.select_item.state = event_state_queued;
+    events.locus.select_item.ev = (struct ev_select_item) {
         .star = star, .item = item,
     };
 }
 
 const struct ev_mod_break *ev_mod_break(void)
 {
-    return events.legion.mod_break.state == event_state_armed ?
-        &events.legion.mod_break.ev : nullptr;
+    return events.locus.mod_break.state == event_state_armed ?
+        &events.locus.mod_break.ev : nullptr;
 }
 
 void ev_set_mod_break(mod_id mod, vm_ip ip)
 {
-    events.legion.mod_break.state = event_state_queued;
-    events.legion.mod_break.ev = (struct ev_mod_break) {
+    events.locus.mod_break.state = event_state_queued;
+    events.locus.mod_break.ev = (struct ev_mod_break) {
         .mod = mod, .ip = ip,
     };
 }
@@ -364,10 +364,10 @@ void events_poll(void)
         default: { assert(false); }
         }
     }
-    update_state(&events.legion.load.state);
-    update_state(&events.legion.select_star.state);
-    update_state(&events.legion.select_item.state);
-    update_state(&events.legion.mod_break.state);
+    update_state(&events.locus.load.state);
+    update_state(&events.locus.select_star.state);
+    update_state(&events.locus.select_item.state);
+    update_state(&events.locus.mod_break.state);
 
     glfwPollEvents();
 }

@@ -277,7 +277,7 @@ static bool ux_mods_tabs_set_write(
     if (!write && ui_code_modified(&tab->code)) return false;
 
     tab->write = tab->code.writable = write;
-    uint64_t old = legion_xchg(&tab->user, vm_pack(tab->id, tab->write));
+    uint64_t old = locus_xchg(&tab->user, vm_pack(tab->id, tab->write));
 
     if (old == ui_tabs_selected(&ux->tabs.ui))
         ui_tabs_select(&ux->tabs.ui, tab->user);

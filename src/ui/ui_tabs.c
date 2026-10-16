@@ -79,7 +79,7 @@ uint64_t ui_tabs_selected(struct ui_tabs *ui)
 
 uint64_t ui_tabs_closed(struct ui_tabs *ui)
 {
-    return legion_xchg(&ui->close.user, 0UL);
+    return locus_xchg(&ui->close.user, 0UL);
 }
 
 void ui_tabs_reset(struct ui_tabs *ui)
@@ -119,7 +119,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
 
     unit x = ui->w.x;
     unit w = ui->w.w;
-    ui->first = legion_min(ui->first, ui->len - 1);
+    ui->first = locus_min(ui->first, ui->len - 1);
 
     {
         ui->left.w = ui->s.pad.w * 2 + 1 * cell.w;
@@ -152,7 +152,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
         assert(ix < ui->len);
 
         unit sum = 0;
-        ui->first = legion_min(ui->first, ix);
+        ui->first = locus_min(ui->first, ix);
         for (; ix > ui->first; --ix) {
             struct ui_tab *tab = ui->list + ix;
             if (sum + tab->w > w) break;

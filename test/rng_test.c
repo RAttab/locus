@@ -25,7 +25,7 @@ void histo_add(struct histo *histo, size_t value)
     assert(value < range);
 
     histo->buckets[value]++;
-    histo->max = legion_max(histo->max, histo->buckets[value]);
+    histo->max = locus_max(histo->max, histo->buckets[value]);
     histo->n++;
 }
 

@@ -354,8 +354,8 @@ void ui_asm_render(struct ui_asm *ui, struct ui_layout *layout)
 
     struct asm_jmp_it jmp = asm_jmp_begin(ui->as, row_first, row_last);
     while (asm_jmp_step(ui->as, &jmp)) {
-        const uint32_t min = legion_min(jmp.src, jmp.dst);
-        const uint32_t max = legion_max(jmp.src, jmp.dst);
+        const uint32_t min = locus_min(jmp.src, jmp.dst);
+        const uint32_t max = locus_max(jmp.src, jmp.dst);
 
         const uint32_t col =
             ui_asm_row_cols + ui_asm_margin_cols +
@@ -433,14 +433,14 @@ static bool ui_asm_event_click(struct ui_asm *ui)
 
     ui->carret.row = (cursor.y - rect.y) / cell.h;
     ui->carret.row += ui_scroll_first_row(&ui->scroll);
-    ui->carret.row = legion_min(ui->carret.row, asm_rows(ui->as));
+    ui->carret.row = locus_min(ui->carret.row, asm_rows(ui->as));
 
     ui->carret.col = (cursor.x - rect.x) / cell.w;
     if (ui->carret.col >= ui_asm_line_col) {
         ui->carret.col -= ui_asm_line_col;
 
         size_t line_cols = asm_line_len(asm_at(ui->as, ui->carret.row));
-        ui->carret.col = legion_min(ui->carret.col, line_cols);
+        ui->carret.col = locus_min(ui->carret.col, line_cols);
     }
     else {
         if (ui->carret.col < ui_asm_row_cols + ui_asm_margin_cols)
@@ -486,7 +486,7 @@ static void ui_asm_event_move(
         if (row > 0 && ui->carret.row < asm_rows(ui->as) - 1)
             ui->carret.row++;
 
-        if (row) ui->carret.col = legion_min(ui->carret.col, row_cap());
+        if (row) ui->carret.col = locus_min(ui->carret.col, row_cap());
     }
 
     ui_scroll_visible(&ui->scroll, ui->carret.row, ui->carret.col);

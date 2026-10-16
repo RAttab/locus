@@ -163,10 +163,10 @@ static void ux_map_event(void *state)
         }
 
         unit dx = coord_scale_mult(ux->view.scale, -ev->d.x);
-        ux->view.pos.x = legion_bound(ux->view.pos.x + dx, 0, UINT32_MAX);
+        ux->view.pos.x = locus_bound(ux->view.pos.x + dx, 0, UINT32_MAX);
 
         unit dy = coord_scale_mult(ux->view.scale, -ev->d.y);
-        ux->view.pos.y = legion_bound(ux->view.pos.y + dy, 0, UINT32_MAX);
+        ux->view.pos.y = locus_bound(ux->view.pos.y + dy, 0, UINT32_MAX);
 
         ux->pan.panned = true;
     }

@@ -190,7 +190,7 @@ bool client_run(const struct args *args)
         if (!server) {
             sys_ts now = sys_now();
             if (now < reconn.ts) continue;
-            reconn.inc = legion_min(reconn.inc * 2, (size_t) 20);
+            reconn.inc = locus_min(reconn.inc * 2, (size_t) 20);
             reconn.ts = (reconn.inc * sys_sec) + now;
 
             infof("reconnecting to '%s:%s'", args->node, args->service);

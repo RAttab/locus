@@ -40,20 +40,20 @@ void ui_scroll_free(struct ui_scroll *) {}
 void ui_scroll_update_rows(struct ui_scroll *scroll, size_t total)
 {
     scroll->rows.total = total;
-    scroll->rows.first = legion_min(scroll->rows.first, scroll->rows.total);
+    scroll->rows.first = locus_min(scroll->rows.first, scroll->rows.total);
 }
 
 void ui_scroll_update_cols(struct ui_scroll *scroll, size_t total)
 {
     scroll->cols.total = total;
-    scroll->cols.first = legion_min(scroll->cols.first, scroll->cols.total);
+    scroll->cols.first = locus_min(scroll->cols.first, scroll->cols.total);
 }
 
 void ui_scroll_move_rows(struct ui_scroll *scroll, ssize_t inc)
 {
     if (!scroll->rows.total) return;
 
-    scroll->rows.first = legion_bound(
+    scroll->rows.first = locus_bound(
             (ssize_t) scroll->rows.first + inc,
             (ssize_t) 0,
             (ssize_t) scroll->rows.total - 1);
@@ -63,7 +63,7 @@ void ui_scroll_move_cols(struct ui_scroll *scroll, ssize_t inc)
 {
     if (!scroll->cols.total) return;
 
-    scroll->cols.first = legion_bound(
+    scroll->cols.first = locus_bound(
             (ssize_t) scroll->cols.first + inc,
             (ssize_t) 0,
             (ssize_t) scroll->cols.total - 1);
@@ -86,7 +86,7 @@ size_t ui_scroll_first_row(const struct ui_scroll *scroll)
 
 size_t ui_scroll_last_row(const struct ui_scroll *scroll)
 {
-    return legion_min(
+    return locus_min(
             scroll->rows.total,
             scroll->rows.first + scroll->rows.visible);
 }
@@ -98,7 +98,7 @@ size_t ui_scroll_first_col(const struct ui_scroll *scroll)
 
 size_t ui_scroll_last_col(const struct ui_scroll *scroll)
 {
-    return legion_min(
+    return locus_min(
             scroll->cols.total,
             scroll->cols.first + scroll->cols.visible);
 }
@@ -106,7 +106,7 @@ size_t ui_scroll_last_col(const struct ui_scroll *scroll)
 void ui_scroll_visible(struct ui_scroll *scroll, size_t row, size_t col)
 {
     if (scroll->rows.total) {
-        row = legion_min(row, scroll->rows.total);
+        row = locus_min(row, scroll->rows.total);
         if (row < scroll->rows.first) scroll->rows.first = row;
         if (row >= scroll->rows.first + scroll->rows.visible - 1)
             scroll->rows.first = row - scroll->rows.visible + 1;
@@ -114,7 +114,7 @@ void ui_scroll_visible(struct ui_scroll *scroll, size_t row, size_t col)
     else scroll->rows.first = 0;
 
     if (scroll->cols.total) {
-        col = legion_min(col, scroll->cols.total);
+        col = locus_min(col, scroll->cols.total);
         if (col < scroll->cols.first) scroll->cols.first = col;
         if (col >= scroll->cols.first + scroll->cols.visible - 1)
             scroll->cols.first = col - scroll->cols.visible + 1;
@@ -131,12 +131,12 @@ void ui_scroll_center(struct ui_scroll *scroll, size_t row, size_t col)
         return;
     }
 
-    row = legion_min(row, scroll->rows.total);
-    scroll->rows.first = row - legion_min(row, scroll->rows.visible / 2);
+    row = locus_min(row, scroll->rows.total);
+    scroll->rows.first = row - locus_min(row, scroll->rows.visible / 2);
 
-    col = legion_min(col, scroll->cols.total);
+    col = locus_min(col, scroll->cols.total);
     if (col >= scroll->cols.visible)
-        scroll->cols.first = col - legion_min(col, scroll->cols.visible / 2);
+        scroll->cols.first = col - locus_min(col, scroll->cols.visible / 2);
     else scroll->cols.first = 0;
 }
 
@@ -249,7 +249,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
             if (bar < scroll->w.y) scroll->rows.first = 0;
             else {
                 size_t first = ((bar - scroll->w.y) * scroll->rows.total) / scroll->w.h;
-                scroll->rows.first = legion_min(scroll->rows.total, first);
+                scroll->rows.first = locus_min(scroll->rows.total, first);
             }
             break;
         }
@@ -260,7 +260,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
             if (bar < scroll->w.x) scroll->cols.first = 0;
             else {
                 size_t first = ((bar - scroll->w.x) * scroll->cols.total) / scroll->w.h;
-                scroll->cols.first = legion_min(scroll->cols.total, first);
+                scroll->cols.first = locus_min(scroll->cols.total, first);
             }
             break;
         }

@@ -310,7 +310,7 @@ void ux_star_show(struct coord star)
 {
     struct ux_star *ux = ux_state(ux_view_star);
 
-    struct coord old = legion_xchg(&ux->id, star);
+    struct coord old = locus_xchg(&ux->id, star);
     if (coord_is_nil(ux->id)) { ux_hide(ux_view_star); return; }
 
     ux_star_update(ux);

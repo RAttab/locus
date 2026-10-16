@@ -156,7 +156,7 @@ void ui_input_render(struct ui_input *input, struct ui_layout *layout)
 
     assert(input->view.col <= input->buf.len);
     const char *it = input->buf.c + input->view.col;
-    size_t len = legion_min(input->buf.len - input->view.col, input->view.len);
+    size_t len = locus_min(input->buf.len - input->view.col, input->view.len);
     render_font(layer_fg, input->s.font, input->s.fg, pos, it, len);
 
     do {
@@ -190,7 +190,7 @@ static bool ui_input_event_click(struct ui_input *input)
     ui_focus_acquire(input->p, input);
 
     size_t col = (cursor.x - input->w.x) / engine_cell().w;
-    input->carret = legion_min(col, input->buf.len);
+    input->carret = locus_min(col, input->buf.len);
 
     return true;
 }
@@ -198,7 +198,7 @@ static bool ui_input_event_click(struct ui_input *input)
 static void ui_input_event_move(struct ui_input *input, int hori)
 {
     if (hori > 0)
-        input->carret = legion_min(input->carret+1, input->buf.len);
+        input->carret = locus_min(input->carret+1, input->buf.len);
 
     if (hori < 0 && input->carret > 0)
         input->carret--;

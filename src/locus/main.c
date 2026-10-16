@@ -7,7 +7,7 @@
 #include "engine.h"
 
 #include "utils/str.h"
-#include "legion/args.h"
+#include "locus/args.h"
 
 #include <getopt.h>
 
@@ -31,7 +31,7 @@ void usage(int code, const char *msg)
     if (msg) fprintf(stderr, "%s\n\n", msg);
 
     static const char usage[] =
-        "legion --help\n"
+        "locus --help\n"
         "       --token\n"
         "       --config <type> [--config <path>] [--name <name>] [--auth <token>]\n"
         "       --local [--file <path>] [--seed <seed>] [--metrics <path>]\n"
@@ -49,8 +49,8 @@ void usage(int code, const char *msg)
         "  -C --client  Connects to the game server at the given host\n"
         "\n"
         "Arguments:\n"
-        "  -f --file    Path to save file; default is './legion.save'\n"
-        "  -c --config  Path to config file; default is './legion.lisp'\n"
+        "  -f --file    Path to save file; default is './locus.save'\n"
+        "  -c --config  Path to config file; default is './locus.lisp'\n"
         "  -p --port    Specifies the port used by the -s or -c option;\n"
         "               default port is 18181 if none are provided\n"
         "  -s --seed    See when creating a new world formated as n 64 bit\n"
@@ -99,8 +99,8 @@ int main(int argc, char *const argv[])
     } cmd = cmd_nil;
 
     struct args args = {
-        .save = "./legion.save",
-        .config = "./legion.lisp",
+        .save = "./locus.save",
+        .config = "./locus.lisp",
         .service = "18181", // Dihedral Prime beause it makes me sound smart.
         .seed = 0,
     };

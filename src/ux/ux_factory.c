@@ -130,7 +130,7 @@ static void ux_factory_update_bbox(struct ux_factory *ux)
 {
     uint8_t cols = 0;
     for (size_t i = 0; i < ux->state.rows; ++i)
-        cols = legion_max(cols, ux->state.cols[i]);
+        cols = locus_max(cols, ux->state.cols[i]);
 
     struct dim bbox = {
         .w = 2 * (ux->state.rows * ux->view.total.w),
@@ -218,7 +218,7 @@ static void ux_factory_make_flow(
     size_t index = flow.rank * ux_factory_cols + col;
 
     ux->state.grid[index] = flow;
-    ux->state.rows = legion_max(ux->state.rows, flow.rank + 1);
+    ux->state.rows = locus_max(ux->state.rows, flow.rank + 1);
 
     struct htable_ret ret = htable_put(&ux->state.index, flow.id, index);
     assert(ret.ok);
