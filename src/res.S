@@ -34,7 +34,7 @@
 
 	.section .rodata
 
-	.include "db/gen/man.S"
+	// .include "db/gen/man.S"
 
         DB_RES db_font_regular "./res" "/font/IbmPlexMonoRegular.otf"
         DB_RES db_font_italic "./res" "/font/IbmPlexMonoItalic.otf"
