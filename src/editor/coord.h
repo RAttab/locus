@@ -74,8 +74,6 @@ inline int coord_cmp(struct coord lhs, struct coord rhs)
     assert(false);
 }
 
-inline bool coord_validate(vm_word word) { return word != 0; }
-
 inline struct coord coord_area(struct coord coord)
 {
     const size_t bits = coord_sector_bits + coord_area_bits;

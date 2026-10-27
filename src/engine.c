@@ -5,7 +5,7 @@
 
 #include "engine.h"
 #include "db.h"
-#include "game.h"
+#include "editor.h"
 #include "ux.h"
 
 #include "utils/fs.h"

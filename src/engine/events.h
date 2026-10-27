@@ -69,23 +69,3 @@ const struct ev_mouse *ev_mouse(void);
 struct pos ev_mouse_pos(void);
 bool ev_mouse_in(struct rect);
 
-
-// -----------------------------------------------------------------------------
-// events - locus
-// -----------------------------------------------------------------------------
-
-struct ev_load {};
-const struct ev_load *ev_load(void);
-void ev_set_load(void);
-
-struct ev_select_star { struct coord star; };
-const struct ev_select_star *ev_select_star(void);
-void ev_set_select_star(struct coord star);
-
-struct ev_select_item { struct coord star; im_id item; };
-const struct ev_select_item *ev_select_item(void);
-void ev_set_select_item(struct coord star, im_id item);
-
-struct ev_mod_break { mod_id mod; vm_ip ip; };
-const struct ev_mod_break *ev_mod_break(void);
-void ev_set_mod_break(mod_id mod, vm_ip ip);

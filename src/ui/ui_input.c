@@ -125,19 +125,6 @@ bool ui_input_get_symbol(struct ui_input *input, struct symbol *ret)
     return symbol_parse(input->buf.c, input->buf.len, ret) >= 0;
 }
 
-bool ui_input_eval(struct ui_input *input, vm_word *ret)
-{
-    if (!input->buf.len) return false;
-
-    struct lisp_ret eval =
-        proxy_eval(input->buf.c, input->buf.len);
-    *ret = eval.value;
-
-    if (!eval.ok)
-        ux_log(st_error, "Invalid const LISP statement: '%s'", input->buf.c);
-    return eval.ok;
-}
-
 void ui_input_render(struct ui_input *input, struct ui_layout *layout)
 {
     ui_layout_add(layout, &input->w);

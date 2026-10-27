@@ -245,14 +245,6 @@ static bool engine_step(void)
     if (engine.threads && threads_done(engine.threads, engine.thread))
         return false;
 
-    switch (proxy_update())
-    {
-    case proxy_nil: { break; }
-    case proxy_loaded: { ux_reset(); ev_set_load(); } // fallthrough
-    case proxy_updated: { ux_update(); break; }
-    default: { assert(false); }
-    }
-
     events_poll();
     if (glfwWindowShouldClose(engine_window())) return false;
     ux_event();
@@ -305,22 +297,6 @@ void engine_quit(void)
 
 static void engine_populate_impl(void)
 {
-    im_populate();
-    mod_compiler_init();
-    specs_populate();
-    tapes_populate();
-    stars_populate();
-    ast_populate();
-
-    {
-        struct atoms *atoms = atoms_new();
-
-        im_populate_atoms(atoms);
-        io_populate_atoms(atoms);
-        man_populate(atoms);
-
-        atoms_free(atoms);
-    }
 }
 
 void engine_populate(void)

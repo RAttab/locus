@@ -109,18 +109,6 @@ void ui_str_set_scaled(struct ui_str *str, uint64_t val)
     str->len = str_scaled(val, (char *)str->str,  str->cap);
 }
 
-void ui_str_set_id(struct ui_str *str, im_id val)
-{
-    assert(str->cap);
-    str->len = im_id_str(val, (char *) str->str, str->cap);
-}
-
-void ui_str_set_item(struct ui_str *str, enum item val)
-{
-    assert(str->cap);
-    str->len = item_str(val, (char *) str->str, str->cap);
-}
-
 void ui_str_set_coord(struct ui_str *str, struct coord val)
 {
     assert(str->cap);
@@ -128,24 +116,9 @@ void ui_str_set_coord(struct ui_str *str, struct coord val)
     else str->len = coord_str(val, (char *) str->str, str->cap);
 }
 
-void ui_str_set_coord_name(struct ui_str *str, struct coord val)
-{
-    assert(str->cap);
-    if (coord_is_nil(val)) ui_str_setc(str, "nil");
-    else ui_str_set_atom(str, proxy_star_name(val));
-}
-
 void ui_str_set_symbol(struct ui_str *str, const struct symbol *val)
 {
     assert(str->cap);
     str->len = val->len;
     memcpy((char *) str->str, val->c, str->len);
-}
-
-void ui_str_set_atom(struct ui_str *str, vm_word word)
-{
-    struct symbol sym = {0};
-    if (atoms_str(proxy_atoms(), word, &sym))
-        ui_str_set_symbol(str, &sym);
-    else ui_str_set_hex(str, word);
 }

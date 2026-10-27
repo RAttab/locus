@@ -3,7 +3,6 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "vm.h"
 #include "utils/config.h"
 
 

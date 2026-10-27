@@ -50,5 +50,4 @@
         DB_RES db_shader_font_vert "./res" "/shaders/font.vert"
         DB_RES db_shader_font_frag "./res" "/shaders/font.frag"
 
-	DB_RES db_sound_bgm_piano LEGION_BUILD_PREFIX "/sounds/bgm-piano.opus"
-	DB_RES db_sound_sfx_button LEGION_BUILD_PREFIX "/sounds/sfx-button.opus"
+	;; DB_RES db_sound_sfx_button LOCUS_BUILD_PREFIX "/sounds/sfx-button.opus"

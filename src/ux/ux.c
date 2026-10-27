@@ -14,7 +14,6 @@ const char *ux_slot_str(enum ux_slot slot)
     case ux_slot_nil:       { return "nil"; }
     case ux_slot_back:      { return "back"; }
     case ux_slot_right:     { return "right"; }
-    case ux_slot_right_sub: { return "rsub"; }
     case ux_slot_left:      { return "left"; }
     default:                { return "?"; }
     }
@@ -26,24 +25,9 @@ const char *ux_view_str(enum ux_view view)
     {
     case ux_view_nil:     { return "nil"; }
 
-    case ux_view_topbar:  { return "topbar"; }
+    case ux_view_toolbar: { return "toolbar"; }
     case ux_view_status:  { return "status"; }
-
-    case ux_view_map:     { return "map"; }
-    case ux_view_factory: { return "factory"; }
-
-    case ux_view_tapes:   { return "tapes"; }
-    case ux_view_stars:   { return "stars"; }
-    case ux_view_mods:    { return "mods"; }
-    case ux_view_log:     { return "log"; }
-
-    case ux_view_star:    { return "star"; }
-    case ux_view_item:    { return "item"; }
-    case ux_view_pills:   { return "pills"; }
-    case ux_view_energy:  { return "energy"; }
-    case ux_view_workers: { return "workers"; }
-
-    case ux_view_man:     { return "man"; }
+    case ux_view_editor:  { return "editor"; }
 
     default:              { return "?"; }
     }
@@ -73,24 +57,9 @@ void ux_init(void)
     ui_clipboard_init();
     ui_tooltip_init();
 
-    ux_topbar_alloc(ux.views + ux_view_topbar);
-    ux_status_alloc(ux.views + ux_view_status);
-
-    ux_map_alloc(ux.views + ux_view_map);
-    ux_factory_alloc(ux.views + ux_view_factory);
-
-    ux_tapes_alloc(ux.views + ux_view_tapes);
-    ux_stars_alloc(ux.views + ux_view_stars);
-    ux_mods_alloc(ux.views + ux_view_mods);
-    ux_log_alloc(ux.views + ux_view_log);
-
-    ux_star_alloc(ux.views + ux_view_star);
-    ux_item_alloc(ux.views + ux_view_item);
-    ux_pills_alloc(ux.views + ux_view_pills);
-    ux_energy_alloc(ux.views + ux_view_energy);
-    ux_workers_alloc(ux.views + ux_view_workers);
-
-    ux_man_alloc(ux.views + ux_view_man);
+    /* ux_toolbar_alloc(ux.views + ux_view_toolbar); */
+    /* ux_status_alloc(ux.views + ux_view_status); */
+    /* ux_editor_alloc(ux.views + ux_view_editor); */
 
     ux_reset();
 }
@@ -139,8 +108,8 @@ void ux_update(void)
             state->fn.update(state->state);
     }
 
-    update_view(ux_view_topbar);
-    update_view(ux_view_status);
+    /* update_view(ux_view_toolbar); */
+    /* update_view(ux_view_status); */
     for (size_t i = 0; i < ux_slot_len; ++i)
         update_view(ux.slots[i]);
 }
@@ -154,28 +123,28 @@ static void ux_event_shortcuts(void)
         switch (ev->c)
         {
 
-        case 's': { proxy_save(); ev_consume_key(ev); break; }
-        case 'o': { proxy_load(); break; }
+        /* case 's': { proxy_save(); ev_consume_key(ev); break; } */
+        /* case 'o': { proxy_load(); break; } */
 
-        case '1': { proxy_set_speed(speed_slow); ev_consume_key(ev); break; }
-        case '2': { proxy_set_speed(speed_fast); ev_consume_key(ev); break; }
-        case '3': { proxy_set_speed(speed_faster); ev_consume_key(ev); break; }
-        case '4': { proxy_set_speed(speed_fastest); ev_consume_key(ev); break; }
-        case ev_key_space: {
-            if (proxy_speed() == speed_pause)
-                proxy_set_speed(speed_slow);
-            else proxy_set_speed(speed_pause);
+        /* case '1': { proxy_set_speed(speed_slow); ev_consume_key(ev); break; } */
+        /* case '2': { proxy_set_speed(speed_fast); ev_consume_key(ev); break; } */
+        /* case '3': { proxy_set_speed(speed_faster); ev_consume_key(ev); break; } */
+        /* case '4': { proxy_set_speed(speed_fastest); ev_consume_key(ev); break; } */
+        /* case ev_key_space: { */
+        /*     if (proxy_speed() == speed_pause) */
+        /*         proxy_set_speed(speed_slow); */
+        /*     else proxy_set_speed(speed_pause); */
 
-            ev_consume_key(ev);
-            return;
-        }
+        /*     ev_consume_key(ev); */
+        /*     return; */
+        /* } */
 
-        case 't': { ux_toggle(ux_view_tapes); ev_consume_key(ev); break; }
-        case 'a': { ux_toggle(ux_view_stars); ev_consume_key(ev); break; }
-        case 'm': { ux_toggle(ux_view_mods); ev_consume_key(ev); break; }
-        case 'l': { ux_toggle(ux_view_log); ev_consume_key(ev); break; }
-        case 'h': { ux_toggle(ux_view_man); ev_consume_key(ev); break; }
-        case 'q': { engine_quit(); ev_consume_key(ev); break; }
+        /* case 't': { ux_toggle(ux_view_tapes); ev_consume_key(ev); break; } */
+        /* case 'a': { ux_toggle(ux_view_stars); ev_consume_key(ev); break; } */
+        /* case 'm': { ux_toggle(ux_view_mods); ev_consume_key(ev); break; } */
+        /* case 'l': { ux_toggle(ux_view_log); ev_consume_key(ev); break; } */
+        /* case 'h': { ux_toggle(ux_view_man); ev_consume_key(ev); break; } */
+        /* case 'q': { engine_quit(); ev_consume_key(ev); break; } */
 
         default: { break; }
         }
@@ -208,11 +177,10 @@ void ux_event(void)
     }
 
     ux_event_shortcuts();
-    event_view(ux_view_topbar);
+    event_view(ux_view_toolbar);
     event_view(ux_view_status);
     event_slot(ux_slot_left);
     event_slot(ux_slot_right);
-    event_slot(ux_slot_right_sub);
     event_slot(ux_slot_back);
 }
 
@@ -246,7 +214,7 @@ void ux_render(void)
         render_layer_push_max();
 
         ui_layout_dir(&layout, ui_layout_left_right | ui_layout_up_down);
-        render_view(ux_view_topbar);
+        render_view(ux_view_toolbar);
         ui_layout_next_row(&layout);
 
         ui_layout_dir(&layout, ui_layout_left_right | ui_layout_down_up);
@@ -258,7 +226,6 @@ void ux_render(void)
 
         ui_layout_dir(&layout, ui_layout_right_left | ui_layout_up_down);
         render_slot(ux_slot_right);
-        render_slot(ux_slot_right_sub);
 
         render_layer_pop();
     }
@@ -286,23 +253,7 @@ void ux_reset(void)
         if (*slot) ux_hide(*slot);
     }
 
-    ux_show(ux_view_map);
-    ux_show(ux_view_man);
-    sound_bgm_play(bgm_piano);
-}
-
-static void ux_update_sub(void)
-{
-    enum ux_view *sub = ux.slots + u64_ctz(ux_slot_right_sub);
-    struct ux_view_state *state = ux.views + *sub;
-    if (!state->parent) return;
-
-    enum ux_view *right = ux.slots + u64_ctz(ux_slot_right);
-    if (*right == state->parent) return;
-
-    if (state->fn.hide) state->fn.hide(state->state);
-    if (state->panel) ui_panel_hide(state->panel);
-    *sub = ux_view_nil;
+    ux_show(ux_view_editor);
 }
 
 void ux_show(enum ux_view view)
@@ -329,7 +280,6 @@ void ux_show(enum ux_view view)
 
     if (old->panel) ui_panel_hide(old->panel);
     *slot = view;
-    ux_update_sub();
 }
 
 void ux_show_slot(enum ux_view view, enum ux_slot slot)
@@ -372,7 +322,6 @@ void ux_hide(enum ux_view view)
         if (state->fn.hide) state->fn.hide(state->state);
         if (state->panel) ui_panel_hide(state->panel);
         *slot = ux_view_nil;
-        ux_update_sub();
         return;
     }
 }
@@ -391,7 +340,6 @@ void ux_toggle(enum ux_view view)
         if (state->fn.hide) state->fn.hide(state->state);
         if (state->panel) ui_panel_hide(state->panel);
         *slot = ux_view_nil;
-        ux_update_sub();
         return;
     }
 
@@ -415,7 +363,8 @@ void ux_log_msg(enum status_type type, const char *msg, size_t len)
     default: { assert(false); }
     }
 
-    ux_status_set(type, msg, len);
+    (void) len;
+    /* ux_status_set(type, msg, len); */
     fprintf(stderr, "<%s> %s\n", prefix, msg);
 }
 

@@ -269,7 +269,7 @@ struct
     struct { locus_atomic enum render_sound bgm, sfx[sound_sfx_cap]; } queue;
     struct { atomic_float master, sfx, bgm; atomic_bool paused; } mix;
 
-    struct sound_file files[sound_files_len];
+    struct sound_file files[sound_len];
     struct { struct sound_track bgm, sfx[sound_sfx_cap]; } tracks;
 
     struct
@@ -338,7 +338,6 @@ static void sound_init(void)
     sound.out.index = array_len(sound.out.samples);
 
     sound.mix.master = 1.0;
-    sound.mix.bgm = 1.0;
     sound.mix.sfx = 1.0;
     sound.mix.paused = true;
 
@@ -346,7 +345,6 @@ static void sound_init(void)
     for (size_t i = 0; i < array_len(sound.tracks.sfx); ++i)
         sound_track_init(sound.tracks.sfx + i);
 
-    sound.files[bgm_piano] = sound_populate_file(bgm_piano);
     sound.files[sfx_button] = sound_populate_file(sfx_button);
 }
 
@@ -516,7 +514,7 @@ void sound_mix_bgm_set(float level)
 
 void sound_sfx_play(enum render_sound sfx)
 {
-    assert(sfx >= sound_sfx_first && sfx < sound_sfx_last);
+    assert(sfx >= sound_nil && sfx < sound_len);
 
     for (size_t i = 0; i < array_len(sound.queue.sfx); ++i) {
         enum render_sound exp = sound_nil;
@@ -525,22 +523,4 @@ void sound_sfx_play(enum render_sound sfx)
                 memory_order_relaxed, memory_order_relaxed);
         if (queued) break;
     }
-}
-
-void sound_bgm_play(enum render_sound bgm)
-{
-    assert(bgm >= sound_bgm_first && bgm < sound_bgm_last);
-
-    atomic_store_explicit(&sound.queue.bgm, bgm, memory_order_relaxed);
-    sound_bgm_pause(false);
-}
-
-void sound_bgm_pause(bool paused)
-{
-    atomic_store_explicit(&sound.mix.paused, paused, memory_order_relaxed);
-}
-
-bool sound_bgm_paused(void)
-{
-    return atomic_load_explicit(&sound.mix.paused, memory_order_relaxed);
 }

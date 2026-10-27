@@ -77,14 +77,9 @@ extern struct ui_style
     struct ui_link_style link;
     struct ui_tooltip_style tooltip;
     struct ui_scroll_style scroll;
-    struct ui_asm_style as;
-    struct ui_code_style code;
-    struct ui_doc_style doc;
     struct ui_list_style list;
     struct ui_tree_style tree;
-    struct ui_histo_style histo;
     struct ui_tabs_style tabs;
-    struct ui_lab_bits_style lab_bits;
     struct ui_panel_style panel;
 
 } ui_st;

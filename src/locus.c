@@ -3,7 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "game.h"
+#include "editor.h"
 #include "engine.h"
 #include "utils/fs.h"
 #include "utils/net.h"
@@ -19,9 +19,4 @@ static_assert(EAGAIN == EWOULDBLOCK);
 
 void usage(int code, const char *msg);
 
-#include "locus/args.h"
-#include "locus/local.c"
-#include "locus/client.c"
-#include "locus/server.c"
-#include "locus/config.c"
 

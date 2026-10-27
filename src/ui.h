@@ -8,11 +8,9 @@
 
 #include "common.h"
 
-#include "db.h"
 #include "engine.h"
+#include "editor.h"
 
-#include "vm/types.h"
-#include "game/types.h"
 #include "utils/str.h"
 #include "utils/time.h"
 #include "utils/hset.h"
@@ -34,13 +32,7 @@
 #include "ui/ui_tabs.h"
 #include "ui/ui_list.h"
 #include "ui/ui_tree.h"
-#include "ui/ui_histo.h"
 
-#include "ui/ui_asm.h"
-#include "ui/ui_code.h"
-#include "ui/ui_doc.h"
-
-#include "ui/ui_game.h"
 #include "ui/ui_panel.h"
 #include "ui/ui_focus.h"
 #include "ui/ui_style.h"

@@ -39,7 +39,7 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
 
 ASM := src/res.S
 
-OBJECTS_LOCUS := common utils ui ux engine
+OBJECTS_LOCUS := common utils editor ui ux engine
 
 SOUNDS := $(SOUNDS) $(wildcard res/sounds/*.wav)
 SOUNDS := $(SOUNDS) $(wildcard res/sounds/*.opus)

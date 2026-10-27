@@ -62,10 +62,7 @@ struct
 
     struct
     {
-        struct { enum event_state state; struct ev_load ev; } load;
-        struct { enum event_state state; struct ev_select_star ev; } select_star;
-        struct { enum event_state state; struct ev_select_item ev; } select_item;
-        struct { enum event_state state; struct ev_mod_break ev; } mod_break;
+        /* struct { enum event_state state; struct ev_load ev; } load; */
     } locus;
 } events = {0};
 
@@ -276,59 +273,17 @@ static void ev_mouse_init(void)
 // events - locus
 // -----------------------------------------------------------------------------
 
-const struct ev_load *ev_load(void)
-{
-    return events.locus.load.state == event_state_armed ?
-        &events.locus.load.ev : nullptr;
-}
+/* const struct ev_load *ev_load(void) */
+/* { */
+/*     return events.locus.load.state == event_state_armed ? */
+/*         &events.locus.load.ev : nullptr; */
+/* } */
 
-void ev_set_load(void)
-{
-    dbgf("ev.queue: %p", &events.locus.load.state);
-    events.locus.load.state = event_state_queued;
-}
-
-
-const struct ev_select_star *ev_select_star(void)
-{
-    return events.locus.select_star.state == event_state_armed ?
-        &events.locus.select_star.ev : nullptr;
-}
-
-void ev_set_select_star(struct coord star)
-{
-    events.locus.select_star.state = event_state_queued;
-    events.locus.select_star.ev = (struct ev_select_star) { .star = star };
-}
-
-
-const struct ev_select_item *ev_select_item(void)
-{
-    return events.locus.select_item.state == event_state_armed ?
-        &events.locus.select_item.ev : nullptr;
-}
-
-void ev_set_select_item(struct coord star, im_id item)
-{
-    events.locus.select_item.state = event_state_queued;
-    events.locus.select_item.ev = (struct ev_select_item) {
-        .star = star, .item = item,
-    };
-}
-
-const struct ev_mod_break *ev_mod_break(void)
-{
-    return events.locus.mod_break.state == event_state_armed ?
-        &events.locus.mod_break.ev : nullptr;
-}
-
-void ev_set_mod_break(mod_id mod, vm_ip ip)
-{
-    events.locus.mod_break.state = event_state_queued;
-    events.locus.mod_break.ev = (struct ev_mod_break) {
-        .mod = mod, .ip = ip,
-    };
-}
+/* void ev_set_load(void) */
+/* { */
+/*     dbgf("ev.queue: %p", &events.locus.load.state); */
+/*     events.locus.load.state = event_state_queued; */
+/* } */
 
 
 // -----------------------------------------------------------------------------
@@ -364,10 +319,7 @@ void events_poll(void)
         default: { assert(false); }
         }
     }
-    update_state(&events.locus.load.state);
-    update_state(&events.locus.select_star.state);
-    update_state(&events.locus.select_item.state);
-    update_state(&events.locus.mod_break.state);
+    /* update_state(&events.locus.load.state); */
 
     glfwPollEvents();
 }

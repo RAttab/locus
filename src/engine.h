@@ -7,8 +7,6 @@
 
 #include "common.h"
 
-#include "vm/types.h"
-#include "game/types.h"
 #include "utils/err.h"
 #include "utils/color.h"
 

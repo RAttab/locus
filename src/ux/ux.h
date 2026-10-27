@@ -15,7 +15,6 @@ enum ux_slot : uint8_t
 
     ux_slot_back      = 1U << 0,
     ux_slot_right     = 1U << 1,
-    ux_slot_right_sub = 1U << 2,
     ux_slot_left      = 1U << 3,
 
     ux_slot_len = 4U,
@@ -27,24 +26,9 @@ enum ux_view : uint8_t
 {
     ux_view_nil = 0,
 
-    ux_view_topbar,
+    ux_view_toolbar,
     ux_view_status,
-
-    ux_view_map,
-    ux_view_factory,
-
-    ux_view_tapes,
-    ux_view_stars,
-    ux_view_mods,
-    ux_view_log,
-
-    ux_view_star,
-    ux_view_item,
-    ux_view_pills,
-    ux_view_energy,
-    ux_view_workers,
-
-    ux_view_man,
+    ux_view_editor,
 
     ux_view_len,
 };

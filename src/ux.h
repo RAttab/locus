@@ -7,10 +7,8 @@
 
 #include "common.h"
 
-#include "db.h"
 #include "ui.h"
 
-#include "game/types.h"
+#include "ux/types.h"
 
 #include "ux/ux.h"
-#include "ux/ux_views.h"
