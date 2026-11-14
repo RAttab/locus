@@ -270,23 +270,6 @@ static void ev_mouse_init(void)
 }
 
 // -----------------------------------------------------------------------------
-// events - locus
-// -----------------------------------------------------------------------------
-
-/* const struct ev_load *ev_load(void) */
-/* { */
-/*     return events.locus.load.state == event_state_armed ? */
-/*         &events.locus.load.ev : nullptr; */
-/* } */
-
-/* void ev_set_load(void) */
-/* { */
-/*     dbgf("ev.queue: %p", &events.locus.load.state); */
-/*     events.locus.load.state = event_state_queued; */
-/* } */
-
-
-// -----------------------------------------------------------------------------
 // setup
 // -----------------------------------------------------------------------------
 
@@ -308,18 +291,5 @@ void events_poll(void)
 {
     events.mouse.update = true;
     memset(&events.io, 0, sizeof(events.io));
-
-    void update_state(enum event_state *state)
-    {
-        switch (*state)
-        {
-        case event_state_nil: { break; }
-        case event_state_queued: { *state = event_state_armed; break; }
-        case event_state_armed: { *state = event_state_nil; break; }
-        default: { assert(false); }
-        }
-    }
-    /* update_state(&events.locus.load.state); */
-
     glfwPollEvents();
 }

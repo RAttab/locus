@@ -98,22 +98,6 @@ struct ui_panel *ux_cursor_panel(void)
 // callbacks
 // -----------------------------------------------------------------------------
 
-
-void ux_update(void)
-{
-    void update_view(enum ux_view view)
-    {
-        struct ux_view_state *state = ux.views + view;
-        if (state->fn.update)
-            state->fn.update(state->state);
-    }
-
-    /* update_view(ux_view_toolbar); */
-    /* update_view(ux_view_status); */
-    for (size_t i = 0; i < ux_slot_len; ++i)
-        update_view(ux.slots[i]);
-}
-
 static void ux_event_shortcuts(void)
 {
     for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
