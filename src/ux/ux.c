@@ -57,9 +57,7 @@ void ux_init(void)
     ui_clipboard_init();
     ui_tooltip_init();
 
-    /* ux_toolbar_alloc(ux.views + ux_view_toolbar); */
-    /* ux_status_alloc(ux.views + ux_view_status); */
-    /* ux_editor_alloc(ux.views + ux_view_editor); */
+    ux_toolbar_alloc(ux.views + ux_view_toolbar);
 
     ux_reset();
 }
@@ -97,6 +95,9 @@ struct ui_panel *ux_cursor_panel(void)
 // -----------------------------------------------------------------------------
 // callbacks
 // -----------------------------------------------------------------------------
+
+/* if poop then shit */
+/* if pee then poo + pee!!! */
 
 static void ux_event_shortcuts(void)
 {
