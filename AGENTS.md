@@ -1,0 +1,145 @@
+# Locus — Agent Context & Guide
+
+Locus is a native Linux x86-64 TTRPG map-making desktop tool written in modern
+GNU C (`-std=gnu2x` / C23+, GCC only) and OpenGL 4.3. It compiles as unity
+translation units into a **single portable executable** (`build/locus`) with all
+fonts, shaders, textures, and sounds baked into `.rodata` (`src/res.S`).
+
+> **Heritage / Git Reference**: Locus was extracted from **Legion**, preserved
+> in local git history at commit `12e8300` (`259a73d~1`). When an architectural
+> choice, unused hook, or gutted interface looks puzzling, inspect git history
+> (`git show 12e8300:<path>`) for the original context.
+
+## Documentation Map
+
+Read only what your task requires:
+
+- **Vision & scope**: [`docs/project.md`](docs/project.md) — Core map tools
+  (areas, lines, objects, texts, lighting/shadows), layers, and asset DB.
+- **System overview**: [`docs/architecture.md`](docs/architecture.md) — File
+  tree, module DAG, unity build layout, CPU-pinned threads, frame loop, and
+  coordinate spaces.
+- **Build & dependencies**: [`docs/build.md`](docs/build.md) — Make targets,
+  system libs (`glfw3`, `opengl`, `freetype2`, `opus`, `alsa`), and `src/res.S`
+  asset baking.
+- **C & Make conventions**: [`docs/style.md`](docs/style.md) — Naming, bracing,
+  allocator/container idioms, and recommended C23/GCC extensions.
+- **Documentation rules**: [`docs/copy.md`](docs/copy.md) — Terse, present-tense
+  maintenance rules.
+- **Working list & backlog**: [`docs/todo.md`](docs/todo.md) — Ordered
+  `[design]` / `[neon]` / `[hydrogen]` foundation stages, audited bugs, and
+  editor roadmap.
+- **Testing rules**: [`test/testing.md`](test/testing.md) — Isolated suites,
+  parameterized `check_*` helpers, mandatory failure assertions, Valgrind.
+- **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, GLSL 430 shaders, RLE
+  TGA textures, and 48 kHz stereo Opus audio constraints.
+
+### Submodule Guides
+
+- [`src/locus/module.md`](src/locus/module.md) — CLI parsing and startup/shutdown sequence.
+- [`src/editor/module.md`](src/editor/module.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
+- [`src/ux/module.md`](src/ux/module.md) — Concrete application views/interfaces (map canvas, toolbar, panels), slot routing, and status logging.
+- [`src/ui/module.md`](src/ui/module.md) — 240-column monospace widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
+- [`src/engine/module.md`](src/engine/module.md) — GLFW events, batched Z-layer OpenGL 4.3 renderer, FreeType fonts, ALSA/Opus thread, CPU-pinned threads.
+- [`src/utils/module.md`](src/utils/module.md) — `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `rng`, `err`.
+
+## Common Commands
+
+```sh
+make locus                  # Build standalone build/locus binary
+make run                    # Build and launch build/locus
+make test-<suite>           # Build and run test/<suite>_test.c (e.g. make test-ring)
+make valgrind-<suite>       # Run test suite under Valgrind leak/origin checks
+make TEST="ring rng" test   # Run multiple suites
+make shaders sounds         # Validate GLSL 430 shaders & transcode Opus audio
+make clean                  # Wipe build/
+```
+
+## Critical Invariants
+
+1. **Unity translation units & centralized includes**: Each module compiles via
+   `src/<mod>.c` `#include`-ing `src/<mod>/*.c`, and all `#include`s are managed
+   in `src/<mod>.h` and `src/<mod>.c`—not inside `src/<mod>/*.{h,c}` (use
+   `<mod>/types.h` to break header cycles; `utils/*` is currently the only
+   per-file exception). Keep module-internal functions/state `static`.
+2. **Naming & style**: Strict `snake_case` everywhere (including constants and
+   macros), `#pragma once`, 4-space indentation, `nullptr`, `constexpr`, and
+   `mem_*` zero-initializing allocators (`src/common.h`). Never write raw
+   `__attribute__`, `[[gnu::...]]`, or `__builtin_*` in module code—wrap all
+   compiler directives/builtins in `locus_*` macros in `src/common.h`.
+3. **Container contracts**:
+   - `htable` and `hset` forbid key `0` (`assert(key)`).
+   - `vec*`, `ring*`, and `hset` reallocate in place (`vals[]` flexible array
+     member); **always capture returned pointers** (`v = vec64_append(v, x)`).
+4. **Render layers**: Every `render_*` call must use a layer `< render.layers.top`,
+   bracketed by balanced `render_layer_push(n)` / `render_layer_pop()` calls
+   (note: `ui_panel_render()` leaves 3 layers pushed for `ux_render()` to pop).
+5. **Testing loop**: Tests must be isolated, deterministic (unless fuzzing),
+   **silent on pass**, and **verbose on failure** (see [`test/testing.md`](test/testing.md)).
+   When adding or changing tests, temporarily mutate the code under test to
+   verify the tests fail as expected before finalizing a commit.
+6. **Keep docs current**: Update the relevant `module.md` and [`docs/todo.md`](docs/todo.md)
+   whenever you fix listed bugs, add files, or change module behavior.
+
+## Stage Execution & Human Review Protocol
+
+Work through [`docs/todo.md`](docs/todo.md) one stage per session (start fresh
+sessions between stages to keep context lean).
+
+### Model & Subagent Routing (Token-Budget Policy)
+
+Delegate sub-tasks into clean-context subagents (`invoke_subagent` or
+`run_workflow`) explicitly pinned to the tier matching their tag in
+[`docs/todo.md`](docs/todo.md) so multi-turn compile/test/mutation loops do not
+bloat the main conversation context:
+
+- **`[hydrogen]` -> `Model: "flash_lite"`**: Mechanical file/code deletions,
+  include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting.
+- **`[neon]` -> `Model: "flash"`**: Nontrivial implementation, build/Makefile
+  wiring, bug fixes, unit tests, and mutation verification (use
+  `Workspace: "share"` when fanning out disjoint modules in parallel).
+- **`[design]` & Pre-Gate Audit -> `Model: "pro"` (Carbon)**: Architectural
+  design specs/tradeoffs and the single-shot pre-review diff audit.
+
+### Per-Stage Loop
+
+1. **Branch**: Create `stage-<N>` from `master` (`git checkout -b stage-<N> master`).
+2. **Design Gate (`[design]` tasks)**: Before implementing `[design]` items,
+   propose credible alternatives with concise tradeoff analysis plus concrete
+   header declarations and sample call-site code demonstrating API ergonomics.
+   **Pause for human approval** before migrating call sites.
+3. **Atomic Sub-Task Checkpoints**: Execute sub-tasks (`N.1`, `N.2`, ...) via
+   their tagged subagent tier (`flash_lite` / `flash`):
+   - Implement -> write/update silent, deterministic tests -> temporarily mutate
+     code under test to confirm failure + diagnostics -> revert mutation
+     (`git checkout -- <file>`) -> run `make check` *(or build + `test` +
+     `valgrind` prior to Stage 2.1)* -> update `docs/todo.md` and affected
+     `module.md` -> create an **atomic commit** on `stage-<N>`.
+4. **Single-Shot `pro` Pre-Gate Audit**: On non-trivial implementation stages
+   (skip on pure deletion or formatting stages), once `make check` passes, spawn
+   one clean-context `research` subagent with `Model: "pro"` to audit
+   `git log -p master..stage-<N>` for subtle C logic/lifetime/signedness bugs,
+   missing boundary test cases, and [`docs/style.md`](docs/style.md) drift. Fold
+   any real fixes into the atomic commits and re-run `make check`.
+5. **Code Review Gate (Uncommitted Working Tree)**: Once green:
+   ```sh
+   git branch -f stage-<N>-draft HEAD
+   git reset master
+   ```
+   **Pause for human review** so the user can inspect and edit all stage changes
+   as uncommitted working-tree changes in their editor.
+6. **Restore Atomic Commits & Merge (`--no-ff`)**: After human approval:
+   - Stage the working tree (`git add -A`) and inspect
+     `git diff --cached stage-<N>-draft` so new files are tracked and manual
+     editor tweaks made during review are never clobbered:
+     - **If diff is empty**: restore the atomic commits cleanly via
+       `git reset --hard stage-<N>-draft`.
+     - **If user edited files**: fold that diff into the corresponding atomic
+       commit(s) on `stage-<N>-draft`, point `stage-<N>` to the updated tip,
+       and re-run `make check`.
+   - Merge into `master` keeping an explicit stage merge commit, then clean up:
+     ```sh
+     git checkout master
+     git merge --no-ff stage-<N>
+     git branch -d stage-<N> stage-<N>-draft
+     ```
