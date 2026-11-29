@@ -21,8 +21,8 @@ struct ux_toolbar
 
 void ux_toolbar_alloc(struct ux_view_state *state)
 {
-    struct ux_toolbar *ux = mem_alloc_t(ux);
-    *ux = (struct ux_toolbar) {
+    struct ux_toolbar *tb = mem_alloc_t(tb);
+    *tb = (struct ux_toolbar) {
         .panel = ui_panel_menu(
                 make_dim(ui_layout_inf, ui_st.button.base.height)
         ),
@@ -32,9 +32,9 @@ void ux_toolbar_alloc(struct ux_view_state *state)
     };
 
     *state = (struct ux_view_state) {
-        .state = ux,
+        .state = tb,
         .view = ux_view_toolbar,
-        .panel = ux->panel,
+        .panel = tb->panel,
         .fn = {
             .free = ux_toolbar_free,
             .event = ux_toolbar_event,
@@ -45,31 +45,31 @@ void ux_toolbar_alloc(struct ux_view_state *state)
 
 static void ux_toolbar_free(void *state)
 {
-    struct ux_toolbar *ux = state;
+    struct ux_toolbar *tb = state;
 
-    ui_panel_free(ux->panel);
+    ui_panel_free(tb->panel);
 
-    ui_button_free(&ux->new);
-    ui_button_free(&ux->open);
-    ui_button_free(&ux->save);
+    ui_button_free(&tb->new);
+    ui_button_free(&tb->open);
+    ui_button_free(&tb->save);
 
-    mem_free(ux);
+    mem_free(tb);
 }
 
 static void ux_toolbar_event(void *state)
 {
-    struct ux_toolbar *ux = state;
+    struct ux_toolbar *tb = state;
 
-    (void) ui_button_event(&ux->new);
-    (void) ui_button_event(&ux->open);
-    (void) ui_button_event(&ux->save);
+    (void) ui_button_event(&tb->new);
+    (void) ui_button_event(&tb->open);
+    (void) ui_button_event(&tb->save);
 }
 
 static void ux_toolbar_render(void *state, struct ui_layout *layout)
 {
-    struct ux_toolbar *ux = state;
+    struct ux_toolbar *tb = state;
 
-    ui_button_render(&ux->new, layout);
-    ui_button_render(&ux->open, layout);
-    ui_button_render(&ux->save, layout);
+    ui_button_render(&tb->new, layout);
+    ui_button_render(&tb->open, layout);
+    ui_button_render(&tb->save, layout);
 }

@@ -2,23 +2,22 @@
 
 Locus is structured as five library modules (`utils`, `engine`, `ui`, `ux`,
 `editor`) plus a thin executable entrypoint (`locus`), compiled as unity
-translation units into `liblocus.a` and linked with baked binary resources
-(`src/res.S`) into a single portable executable.
+translation units into `liblocus.a` with baked binary resources (`#embed` into
+`.rodata`) in a single portable executable.
 
 ## Repository Layout
 
 ```text
 .
 ├── AGENTS.md              # Session primer and documentation index
-├── Makefile               # Build, resource baking, test, and Valgrind rules
+├── Makefile               # Build, shader checks, san/analyze/valgrind, and test rules
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
 ├── docs/                  # Project, architecture, build, style, copy, todo docs
-├── res/                   # Raw fonts and GLSL shaders
+├── res/                   # Raw fonts and GLSL shaders (embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
 ├── src/
 │   ├── common.h / .c      # Ubiquitous compiler macros, 128-bit ints, mem_* allocators
-│   ├── res.S              # GNU assembler .incbin baking res/ & build/ into .rodata
 │   ├── locus.c            # Application TU
 │   ├── locus/             # CLI parsing and process startup (main.c)
 │   ├── editor.h / .c      # Map editor umbrella header & unity TU
@@ -60,7 +59,7 @@ flowchart TD
     ux --> utils
     ui --> utils
     engine --> utils
-    engine --> res["res.S (.rodata assets)"]
+    engine --> res["res/ (#embed into .rodata)"]
     utils["utils (containers, save, config, fs, str, rng)"] --> common["common (macros & mem_*)"]
 ```
 
@@ -88,8 +87,8 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
   within the same unity TU; `#undef` local helper macros at EOF.
 
 `build/liblocus.a` archives `common.o`, `utils.o`, `editor.o`, `ui.o`, `ux.o`,
-and `engine.o`. Both `build/locus` and `build/test/*` link against `liblocus.a`
-plus `src/res.S`.
+and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
+Both `build/locus` and `build/test/*` link against `liblocus.a`.
 
 ## Runtime Lifecycle & Threading
 
@@ -167,9 +166,10 @@ and explain otherwise surprising hooks:
   and `threads_pool_{sim,shards}` (along with removed `save_ring`, `utils/net`,
   `utils/user`, and `locus/config.c`) powered Legion's decoupled
   simulation/network proxy (`proxy_*`).
-- **Build-time `gen` & `db`**: `// .include "db/gen/man.S"` (`src/res.S`) comes
-  from Legion's build-time asset compiler (`src/gen`), which generated C headers
-  and `.incbin` assembly into `src/db/gen/`.
+- **Build-time `gen` & `db`**: The removed `src/res.S` (`.incbin` macro
+  `DB_RES`, with commented `// .include "db/gen/man.S"`) came from Legion's
+  build-time asset compiler (`src/gen`), which generated C headers and
+  `.incbin` assembly into `src/db/gen/` before Locus migrated to C23 `#embed`.
 - **UX slot bitmask gap**: `ux_slot` skips `1U << 2` because Legion had a fourth
   dockable slot (`ux_slot_right_sub`) paired with `ux_view_state.parent`.
 

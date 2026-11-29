@@ -10,10 +10,10 @@
 
 void ui_label_style_default(struct ui_style *s)
 {
-    void fg(struct ui_label_style *label, struct rgba fg)
+    void set_fg(struct ui_label_style *label, struct rgba color)
     {
         *label = s->label.base;
-        label->fg = fg;
+        label->fg = color;
     }
 
     s->label.base = (struct ui_label_style) {
@@ -32,13 +32,13 @@ void ui_label_style_default(struct ui_style *s)
     s->label.bold = s->label.base;
     s->label.bold.font = font_bold;
 
-    fg(&s->label.in, s->rgba.in);
-    fg(&s->label.out, s->rgba.out);
-    fg(&s->label.work, s->rgba.work);
-    fg(&s->label.active, s->rgba.active);
-    fg(&s->label.waiting, s->rgba.waiting);
-    fg(&s->label.error, s->rgba.error);
-    fg(&s->label.required, rgba_red());
+    set_fg(&s->label.in, s->rgba.in);
+    set_fg(&s->label.out, s->rgba.out);
+    set_fg(&s->label.work, s->rgba.work);
+    set_fg(&s->label.active, s->rgba.active);
+    set_fg(&s->label.waiting, s->rgba.waiting);
+    set_fg(&s->label.error, s->rgba.error);
+    set_fg(&s->label.required, rgba_red());
 }
 
 

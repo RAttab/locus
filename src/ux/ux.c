@@ -121,7 +121,7 @@ void ux_event(void)
         if (state->panel) {
             switch (ui_panel_event(state->panel))
             {
-            case ui_panel_ev_close: { ux_hide(view); } // fallthrough
+            case ui_panel_ev_close: { ux_hide(view); [[fallthrough]]; }
             case ui_panel_ev_skip: { return; }
             default: { break; }
             }

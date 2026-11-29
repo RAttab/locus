@@ -287,7 +287,7 @@ static void events_init(void)
 
 static void events_close(void) {}
 
-void events_poll(void)
+static void events_poll(void)
 {
     events.mouse.update = true;
     memset(&events.io, 0, sizeof(events.io));

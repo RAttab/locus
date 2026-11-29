@@ -54,38 +54,44 @@ struct font
     uint32_t *texels;
 };
 
+static constexpr uint8_t db_font_regular[] = {
+#embed "res/font/IbmPlexMonoRegular.otf"
+};
+
+static constexpr uint8_t db_font_bold[] = {
+#embed "res/font/IbmPlexMonoBold.otf"
+};
+
+static constexpr uint8_t db_font_italic[] = {
+#embed "res/font/IbmPlexMonoItalic.otf"
+};
+
 static struct font fonts_db(enum render_font id)
 {
     switch (id)
     {
 
     case font_base: {
-        extern const uint8_t db_font_regular_data[];
-        extern const uint32_t db_font_regular_len;
         return (struct font) {
             .name = "base",
-            .data = db_font_regular_data,
-            .len = db_font_regular_len,
+            .data = db_font_regular,
+            .len = sizeof(db_font_regular),
         };
     }
 
     case font_bold: {
-        extern const uint8_t db_font_bold_data[];
-        extern const uint32_t db_font_bold_len;
         return (struct font) {
             .name = "bold",
-            .data = db_font_bold_data,
-            .len = db_font_bold_len,
+            .data = db_font_bold,
+            .len = sizeof(db_font_bold),
         };
     }
 
     case font_italic: {
-        extern const uint8_t db_font_italic_data[];
-        extern const uint32_t db_font_italic_len;
         return (struct font) {
             .name = "italic",
-            .data = db_font_italic_data,
-            .len = db_font_italic_len,
+            .data = db_font_italic,
+            .len = sizeof(db_font_italic),
         };
     }
 

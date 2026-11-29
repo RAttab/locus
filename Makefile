@@ -9,24 +9,55 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= ring
+TEST ?= ring rng
+TEST_ARGS ?=
 
 DEPS = glfw3 opengl freetype2
 
-CFLAGS := $(CFLAGS) -ggdb -O3 -march=native -pipe -std=gnu2x -D_GNU_SOURCE -lm -pthread
-CFLAGS := $(CFLAGS) -Isrc -Isrc/engine
-CFLAGS := $(CFLAGS) -DLOCUS_BUILD_PREFIX="$(PREFIX)"
-CFLAGS := $(CFLAGS) $(foreach dep,$(DEPS),$(shell pkg-config --cflags $(dep)))
-CFLAGS := $(CFLAGS) -Wall -Wextra
-CFLAGS := $(CFLAGS) -Wundef
-CFLAGS := $(CFLAGS) -Wcast-align
-CFLAGS := $(CFLAGS) -Wwrite-strings
-CFLAGS := $(CFLAGS) -Wunreachable-code
-CFLAGS := $(CFLAGS) -Wformat=2
-CFLAGS := $(CFLAGS) -Winit-self
-CFLAGS := $(CFLAGS) -Wno-format-truncation
-CFLAGS := $(CFLAGS) -Wno-implicit-fallthrough
-CFLAGS := $(CFLAGS) -Wno-address-of-packed-member
+WARN_CFLAGS := $(WARN_CFLAGS) -Wall
+WARN_CFLAGS := $(WARN_CFLAGS) -Wextra
+WARN_CFLAGS := $(WARN_CFLAGS) -Werror
+WARN_CFLAGS := $(WARN_CFLAGS) -Wundef
+WARN_CFLAGS := $(WARN_CFLAGS) -Wcast-align
+WARN_CFLAGS := $(WARN_CFLAGS) -Wwrite-strings
+WARN_CFLAGS := $(WARN_CFLAGS) -Wunreachable-code
+WARN_CFLAGS := $(WARN_CFLAGS) -Wformat=2
+WARN_CFLAGS := $(WARN_CFLAGS) -Winit-self
+WARN_CFLAGS := $(WARN_CFLAGS) -Wlogical-op
+WARN_CFLAGS := $(WARN_CFLAGS) -Wduplicated-cond
+WARN_CFLAGS := $(WARN_CFLAGS) -Wduplicated-branches
+WARN_CFLAGS := $(WARN_CFLAGS) -Wnull-dereference
+WARN_CFLAGS := $(WARN_CFLAGS) -Wshadow
+WARN_CFLAGS := $(WARN_CFLAGS) -Wmissing-prototypes
+WARN_CFLAGS := $(WARN_CFLAGS) -Wtrampolines
+WARN_CFLAGS := $(WARN_CFLAGS) -Wno-format-truncation
+WARN_CFLAGS := $(WARN_CFLAGS) -Wno-address-of-packed-member
+
+BASE_CFLAGS := $(CFLAGS)
+BASE_CFLAGS := $(BASE_CFLAGS) -ggdb
+BASE_CFLAGS := $(BASE_CFLAGS) -march=native
+BASE_CFLAGS := $(BASE_CFLAGS) -pipe
+BASE_CFLAGS := $(BASE_CFLAGS) -std=gnu23
+BASE_CFLAGS := $(BASE_CFLAGS) -D_GNU_SOURCE
+BASE_CFLAGS := $(BASE_CFLAGS) -lm
+BASE_CFLAGS := $(BASE_CFLAGS) -pthread
+BASE_CFLAGS := $(BASE_CFLAGS) -Isrc
+BASE_CFLAGS := $(BASE_CFLAGS) -Isrc/engine
+BASE_CFLAGS := $(BASE_CFLAGS) --embed-dir=.
+BASE_CFLAGS := $(BASE_CFLAGS) $(foreach dep,$(DEPS),$(shell pkg-config --cflags $(dep)))
+BASE_CFLAGS := $(BASE_CFLAGS) -fstrict-flex-arrays=3
+BASE_CFLAGS := $(BASE_CFLAGS) $(WARN_CFLAGS)
+
+CFLAGS := $(BASE_CFLAGS)
+CFLAGS := $(CFLAGS) -O3
+CFLAGS := $(CFLAGS) -D_FORTIFY_SOURCE=3
+CFLAGS := $(CFLAGS) -ftrivial-auto-var-init=zero
+
+SAN_CFLAGS := $(BASE_CFLAGS)
+SAN_CFLAGS := $(SAN_CFLAGS) -O1
+SAN_CFLAGS := $(SAN_CFLAGS) -fsanitize=address,undefined
+SAN_CFLAGS := $(SAN_CFLAGS) -fno-omit-frame-pointer
+SAN_CFLAGS := $(SAN_CFLAGS) -fno-sanitize-recover=all
 
 LIBS := $(foreach dep,$(DEPS),$(shell pkg-config --libs $(dep)))
 
@@ -37,8 +68,6 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --trace-children=yes
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --error-exitcode=1
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
 
-ASM := src/res.S
-
 OBJECTS_LOCUS := common utils editor ui ux engine
 
 
@@ -47,14 +76,17 @@ OBJECTS_LOCUS := common utils editor ui ux engine
 # -----------------------------------------------------------------------------
 
 .PHONY: all
-all: res locus test
+all: shaders locus test
 
 .PHONY: clean
 clean:
 	@echo -e "\e[32m[clean]\e[0m"
 	@rm -rf --preserve-root -- $(PREFIX)
 	@mkdir -p $(PREFIX)/obj/
+	@mkdir -p $(PREFIX)/shaders/
 	@mkdir -p $(PREFIX)/test/
+	@mkdir -p $(PREFIX)/san/obj/
+	@mkdir -p $(PREFIX)/san/test/
 
 $(shell mkdir -p $(PREFIX)/obj/)
 -include $(wildcard $(PREFIX)/obj/*.d)
@@ -69,7 +101,7 @@ $(PREFIX)/obj/%-main.o: src/%/main.c
 
 
 # -----------------------------------------------------------------------------
-# res
+# shaders
 # -----------------------------------------------------------------------------
 
 $(shell mkdir -p $(PREFIX)/shaders/)
@@ -81,12 +113,7 @@ $(PREFIX)/shaders/%.glsl: res/shaders/%
 	@glslang --quiet --glsl-version 430 -l $<
 	@touch $@
 
-
-src/res.S: $(wildcard res/img/*.bmp)
-src/res.S: $(wildcard res/font/*.otf)
-src/res.S: $(SHADERS)
-	@echo -e "\e[32m[res]\e[0m $@"
-	@touch $@
+$(PREFIX)/obj/engine.o: $(SHADERS)
 
 
 # -----------------------------------------------------------------------------
@@ -97,7 +124,7 @@ $(PREFIX)/liblocus.a: $(foreach obj,$(OBJECTS_LOCUS),$(PREFIX)/obj/$(obj).o)
 	@echo -e "\e[32m[ar]\e[0m $@"
 	@ar rcs $@ $^
 
-$(PREFIX)/locus: $(PREFIX)/obj/locus-main.o $(PREFIX)/obj/locus.o $(PREFIX)/liblocus.a $(ASM)
+$(PREFIX)/locus: $(PREFIX)/obj/locus-main.o $(PREFIX)/obj/locus.o $(PREFIX)/liblocus.a
 	@echo -e "\e[32m[build]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(CFLAGS)
 
@@ -116,26 +143,30 @@ run: $(PREFIX)/locus
 
 $(shell mkdir -p $(PREFIX)/test/)
 
+$(PREFIX)/obj/test.o: test/test.c
+	@echo -e "\e[32m[build]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(CFLAGS)
+
 .PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/obj/test-$(test).o)
 $(PREFIX)/obj/test-%.o: test/%_test.c
 	@echo -e "\e[32m[build]\e[0m $@"
 	@$(CC) -MMD -MP -c -o $@ $< $(CFLAGS)
 
 .PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/test/$(test))
-$(PREFIX)/test/%: $(PREFIX)/obj/test-%.o $(PREFIX)/liblocus.a $(ASM)
+$(PREFIX)/test/%: $(PREFIX)/obj/test-%.o $(PREFIX)/obj/test.o $(PREFIX)/liblocus.a
 	@echo -e "\e[32m[build]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(CFLAGS)
 
 test-%: $(PREFIX)/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
-	@$< $(PREFIX)
+	@$< $(TEST_ARGS)
 
 .PHONY: test
 test: $(foreach test,$(TEST),test-$(test))
 
 valgrind-%: $(PREFIX)/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
-	@valgrind $(VALGRIND_FLAGS) $<
+	@valgrind $(VALGRIND_FLAGS) $< $(TEST_ARGS)
 
 valgrind-run: $(PREFIX)/locus
 	@echo -e "\e[32m[run]\e[0m $@"
@@ -143,3 +174,64 @@ valgrind-run: $(PREFIX)/locus
 
 .PHONY: valgrind
 valgrind: $(foreach test,$(TEST),valgrind-$(test))
+
+
+# -----------------------------------------------------------------------------
+# san
+# -----------------------------------------------------------------------------
+
+$(shell mkdir -p $(PREFIX)/san/obj/ $(PREFIX)/san/test/)
+-include $(wildcard $(PREFIX)/san/obj/*.d)
+
+$(PREFIX)/san/obj/%.o: src/%.c
+	@echo -e "\e[32m[san]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(SAN_CFLAGS)
+
+$(PREFIX)/san/obj/engine.o: $(SHADERS)
+
+$(PREFIX)/san/liblocus.a: $(foreach obj,$(OBJECTS_LOCUS),$(PREFIX)/san/obj/$(obj).o)
+	@echo -e "\e[32m[ar]\e[0m $@"
+	@ar rcs $@ $^
+
+$(PREFIX)/san/obj/test.o: test/test.c
+	@echo -e "\e[32m[san]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(SAN_CFLAGS)
+
+.PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/san/obj/test-$(test).o)
+$(PREFIX)/san/obj/test-%.o: test/%_test.c
+	@echo -e "\e[32m[san]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(SAN_CFLAGS)
+
+.PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/san/test/$(test))
+$(PREFIX)/san/test/%: $(PREFIX)/san/obj/test-%.o $(PREFIX)/san/obj/test.o $(PREFIX)/san/liblocus.a
+	@echo -e "\e[32m[san]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(SAN_CFLAGS)
+
+san-%: $(PREFIX)/san/test/%
+	@echo -e "\e[32m[san]\e[0m $@"
+	@$< $(TEST_ARGS)
+
+.PHONY: san
+san: $(foreach test,$(TEST),san-$(test))
+
+
+# -----------------------------------------------------------------------------
+# analyze & check
+# -----------------------------------------------------------------------------
+
+ANALYZE_SRCS := \
+	src/locus/main.c \
+	src/locus.c \
+	$(foreach obj,$(OBJECTS_LOCUS),src/$(obj).c) \
+	test/test.c \
+	$(wildcard test/*_test.c)
+
+.PHONY: analyze
+analyze:
+	@for src in $(ANALYZE_SRCS); do \
+		echo -e "\e[32m[analyze]\e[0m $$src"; \
+		$(CC) -fanalyzer -fsyntax-only $$src $(CFLAGS) || exit 1; \
+	done
+
+.PHONY: check
+check: all san valgrind analyze

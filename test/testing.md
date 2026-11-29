@@ -1,17 +1,16 @@
 # Testing Guidelines
 
-Tests live in `test/<suite>_test.c` and compile into standalone executables in
-`build/test/<suite>` linked against `liblocus.a` and `src/res.S`.
-
-> **Note**: The test harness is slated for an upgrade to non-aborting assertions
-> and single-test CLI targeting (see [`docs/todo.md`](../docs/todo.md)).
+Tests live in `test/<suite>_test.c`, include [`test/test.h`](test.h), and
+compile into standalone executables in `build/test/<suite>` (or
+`build/san/test/<suite>` under sanitizers) linked against `test.o`
+([`test/test.c`](test.c)) and `liblocus.a`.
 
 ## Core Principles
 
 ### 1. Strict Isolation & Determinism
-- Every test binary runs in its own process; every `check_*` function inside a
-  suite owns its full setup and teardown. Never share mutable global state
-  across `check_*` calls; execution order must not matter.
+- Every test binary runs in its own process; every `check_*` case registered in
+  `test_main()` owns its full setup and teardown. Never share mutable global
+  state across cases; execution order or filtered subsets must not matter.
 - **Deterministic by default**: Use fixed inputs, fixed seeds (`rng_make(0)`),
   and in-memory backends (`save_mem_new()`) rather than wall-clock timing or
   `$HOME` state. Isolate any filesystem test (`utils/fs.h`, `save_file.c`) in a
@@ -24,18 +23,27 @@ Tests live in `test/<suite>_test.c` and compile into standalone executables in
 - When a failure occurs, output as much diagnostic detail as possible (file and
   line, input parameters, expected vs. actual values, internal container/buffer
   state, and seed) so bugs can be diagnosed directly from failure output.
-- *Current exception*: [`rng_test.c`](rng_test.c) prints ASCII histograms for
-  manual visual inspection of PRNG distributions (`uni`, `exp`, `norm`). Making
-  it silent via automated statistical checks is tracked in
-  [`docs/todo.md`](../docs/todo.md).
 
-### 3. Minimize Boilerplate with `check_*` Helpers
+### 3. Minimize Boilerplate with `test/test.h` & `check_*` Helpers
+- Use non-aborting `expect*` assertions so a failing run reports the full
+  spectrum of failures in one pass, and `require*` early-return guards when a
+  precondition failure makes continuing unsafe (e.g., null allocation):
+  - Boolean & failure: `expect`, `expect_f`, `expect_fail`, `require`, `require_f`.
+  - Comparisons: `expect_eq`, `expect_ne`, `expect_lt`, `expect_le`, `expect_gt`,
+    `expect_ge`, `expect_near`, plus `_f` variants for formatted failure notes.
+  - Pointers, strings, & memory: `expect_null`, `expect_not_null`,
+    `require_not_null`, `expect_str_eq` / `expect_str_eq_f`, `expect_mem_eq` /
+    `expect_mem_eq_f`.
 - Do not repeat multi-line setup/act/assert sequences for every test case.
 - Write small parameterized `check_<behavior>(inputs..., expected...)` helpers
-  (see `check_save(init, churn)` in [`ring_test.c`](ring_test.c)) and invoke them
-  across normal, boundary, empty, wrap-around, and growth cases from `main()`.
-- Preserve caller `__FILE__:__LINE__` context on shared check helpers via macros
-  or explicit source-location parameters.
+  (see `check_save_run()` in [`ring_test.c`](ring_test.c)) and invoke them
+  across normal, boundary, empty, wrap-around, and growth cases from `check_*`
+  cases.
+- Preserve caller `file:line` and loop context via `test_scope(fmt, ...)` blocks
+  or `struct test_loc` / `test_loc_here()` with `test_scope_push()` /
+  `test_scope_pop()`. Do not `break`, `goto`, `return`, or call `require*` out
+  of a `test_scope(...)` block (that skips its automatic pop); use
+  `test_scope_push()` / `test_scope_pop()` or an exit flag instead.
 
 ### 4. Every Test Must Be Able to Fail — Verify by Code Mutation
 - Every test **must** enforce concrete postconditions and exit non-zero on
@@ -68,33 +76,48 @@ Tests live in `test/<suite>_test.c` and compile into standalone executables in
    FreeBSD-style copyright and disclaimer apply
 */
 
+#include "test.h"
 #include "utils/foo.h"
 
-static void check_op(uint64_t in, uint64_t exp)
+static void check_op_case(struct test_loc loc, uint64_t in, uint64_t exp)
 {
+    test_scope_push(loc, "in=%lu", in);
     struct foo f = foo_make(in);
-    uint64_t got = foo_eval(&f);
-    if (got != exp) {
-        fprintf(stderr, "check_op(in=%lu): got=%lu != exp=%lu\n", in, got, exp);
-        assert(false);
-    }
+    expect_eq(foo_eval(&f), exp);
     foo_free(&f);
+    test_scope_pop();
 }
 
-int main(int, char **)
+static void check_op(void)
 {
-    check_op(0, 0);
-    check_op(1, 42);
-    check_op(UINT64_MAX, 99);
+    check_op_case(test_loc_here(), 0, 0);
+    check_op_case(test_loc_here(), 1, 42);
+    check_op_case(test_loc_here(), UINT64_MAX, 99);
+}
 
-    return 0;
+int main(int argc, char **argv)
+{
+    static const struct test_case tests[] = {
+        test_case(check_op),
+    };
+
+    return test_main(argc, argv, tests, array_len(tests));
 }
 ```
 
-## Running & Registering Suites
+## Running, Filtering, & Registering Suites
 
 - Run a single suite: `make test-<suite>` (e.g., `make test-ring`).
+- Run under ASan + UBSan: `make san` or `make san-<suite>` (e.g., `make san-ring`).
 - Run under Valgrind: `make valgrind-<suite>` (e.g., `make valgrind-ring`).
-- Run multiple suites: `make TEST="ring rng" test` or `make TEST="ring rng" valgrind`.
+- Filter cases within a suite via `TEST_ARGS` or direct binary flags:
+  - `-l` / `--list`: Print matching case names and exit `0`.
+  - `-k <pattern>` (or positional `<pattern>`): Run cases whose name contains `<pattern>`.
+  - `-x <name>` / `--exact <name>`: Run cases matching `<name>` exactly.
+  - Example: `make TEST_ARGS="-k check_basics" test-ring` or `make TEST_ARGS="-x check_uni" san-rng`.
+  - Unmatched filters exit `2` with an error message on `stderr`.
+- Run multiple suites: `make TEST="ring rng" test`, `make TEST="ring rng" san`, or `make TEST="ring rng" valgrind`.
+- Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/`, `test/test.c`, and `test/*_test.c`).
+- Run full pre-review gate: `make check` (`all`, `san`, `valgrind`, `analyze`).
 - When adding a new silent `test/<suite>_test.c`, append `<suite>` to `TEST ?=`
-  in [`Makefile`](../Makefile) so default `make test` and `make valgrind` run it.
+  in [`Makefile`](../Makefile) so default `make test`, `make san`, and `make valgrind` run it.

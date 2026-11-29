@@ -17,60 +17,19 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Build — Build System, Compiler Hardening, & Test Harness
-
-*Stand up strict automated gates before running codebase-wide refactors.*
-
-- **`[neon]` Modernize `Makefile`, `-std=gnu23`, Sanitizers, `-fanalyzer`, & C23 `#embed`**:
-  - Update `Makefile` from `-std=gnu2x` to `-std=gnu23` (or `-std=gnu2y`).
-  - Migrate embedded fonts (`src/engine/fonts.c`) and shaders
-    (`src/engine/shaders.c`) from `.incbin` to C23 `#embed`, delete `src/res.S`
-    and `ASM` rules in `Makefile`, and fix `make all` (`all: shaders locus test`).
-  - Add `make san` / `make san-<suite>` (`-fsanitize=address,undefined
-    -fno-omit-frame-pointer -fno-sanitize-recover=all`), `make analyze`
-    (`gcc -fanalyzer -fsyntax-only`), and an aggregate `make check` pre-review
-    gate target (`all`, `test`, `san`, `valgrind`, `analyze`).
-
-- **`[design]` -> `[neon]` Strengthen GCC warnings & remove trampolines**:
-  - Audit and enable high-signal flags in `Makefile`: `-Werror`, `-Wlogical-op`,
-    `-Wduplicated-cond`, `-Wduplicated-branches`, `-Wnull-dereference`,
-    `-Wshadow`, `-Wmissing-prototypes`, `-Wtrampolines`,
-    `-fstrict-flex-arrays=3`, `-ftrivial-auto-var-init=zero`,
-    `-D_FORTIFY_SOURCE=3`, and drop `-Wno-implicit-fallthrough`.
-  - Convert escaping GNU nested functions (`src/engine/threads.c:149`,
-    `src/engine/engine.c:277`, `src/utils/vecx.h:95`) to `static` functions +
-    explicit context (`qsort_r`), and resolve newly surfaced warnings.
-
-- **`[hydrogen]` Dependency update pass**:
-  - Regenerate vendored OpenGL 4.3 Core loader in `src/engine/glad/` (currently
-    glad 0.1.34) and verify external library / font asset versions.
-
-- **`[design]` -> `[neon]` Build proper test harness (`test/`)**:
-  - **`[design]`**: Spec lightweight `test/test.h` API providing non-aborting
-    check/expect macros (capturing caller `file:line` and continuing execution so
-    runs reveal the full spectrum of failures), silent-on-pass / rich-diagnostic
-    failure reporting, and CLI filtering to target individual `check_*` cases
-    within a suite.
-  - **`[neon]`**: Implement harness, migrate `test/ring_test.c`, and convert
-    `test/rng_test.c` to silent statistical PRNG distribution checks (dumping
-    histograms only on failure) + add `rng` to default `TEST` in `Makefile`.
-
----
-
 ## Utils — `common` & `utils` Bug Fixes + Unit Test Suites
 
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
 valgrind`, `make analyze`, and code-mutation checks.*
 
-- **`[neon]` Audit `src/common.{h,c}` & add `locus_*` C23 macros**:
+- **`[neon]` Audit `src/common.{h,c}` & adopt C23 `<stdckdint.h>` / `<stdbit.h>`**:
   - Prune dead utilities in `src/common.h` (e.g., unused `atomic_double`,
     `int128_t`/`uint128_t`, `locus_assert_type_eq`, `locus_swap`,
     `locus_zero_from`, `locus_zero_after`, `mem_align_*`—or fix `mem_align_realloc`
     leak/overflow at `src/common.h:196` and test if retained).
-  - Add `locus_nodiscard`, `locus_fallthrough`, `locus_noreturn`,
-    `locus_cleanup(fn)`, `locus_ctor`, `locus_dtor`, and `locus_malloc` /
-    `locus_malloc_free(fn, idx)` in `src/common.h` (keeping module code free of
-    raw `__attribute__` / `__builtin_*`).
+  - Apply `[[gnu::malloc]]` / `[[gnu::alloc_size(...)]]` to `mem_alloc*` in
+    `src/common.h` and keep module code free of raw `__attribute__` /
+    `__builtin_*`.
   - Adopt `<stdckdint.h>` and `<stdbit.h>` inside `src/common.h` /
     `src/utils/bits.h`.
 
@@ -94,14 +53,10 @@ valgrind`, `make analyze`, and code-mutation checks.*
 - **`[neon]` Fix `htable` & `hset` + `test/htable_test.c`, `test/hset_test.c`**:
   - `src/utils/hset.c:83`: Fix `hset_clone()` heap buffer overflow / bucket
     corruption by allocating `src->cap` directly instead of `hset_reserve(src->len)`.
-  - `src/utils/hset.h:43` & `hset.c:179`: Reconcile `hset_diff()` declaration vs.
-    `hset_ret()` definition.
   - Add `test/htable_test.c` and `test/hset_test.c` (probing window saturation,
     resize cascades, set algebra, `save`/`load`).
 
 - **`[neon]` Fix `str` & `color` + `test/str_test.c`, `test/color_test.c`**:
-  - `src/utils/str.c:118,146`: Fix `(*src >= '0' || *src <= '9')` (`||` -> `&&`)
-    in `str_atod()` and `str_atou()`.
   - `src/utils/str.c:142`: Fix `str_atou()` `"0x"` consumed-byte count.
   - `src/utils/str.c:162,230`: Clamp `unit` index in `str_scaled()` for values
     `>= 10^15`; fix `>=` bounds check in `str_keycode_shift()` (`c == 127`).
@@ -151,12 +106,15 @@ valgrind`, `make analyze`, and code-mutation checks.*
   - **`[hydrogen]`**: Apply mechanical renames one module per commit.
 
 - **`[hydrogen]` C23 keyword/attribute sweep & `.clang-format`**:
-  - Sweep `src/` and `test/`: `NULL` -> `nullptr`, `#define` / anonymous `enum`
-    constants -> `constexpr`, fixed underlying types on all `enum`s, C23 unnamed
+  - Sweep `src/` and `test/`: `NULL` -> `nullptr`, replace all legacy anonymous
+    `enum` constants and `#define` numeric constants repo-wide with
+    `constexpr`, add fixed underlying types on all `enum`s, use C23 unnamed
     unused parameters, and drop redundant `<stdbool.h>` / `<assert.h>` shims.
-  - Apply `locus_nodiscard` (`vec*`, `ring*`, `hset`, `save_read_magic`),
-    `locus_noreturn` (`fail*`, `usage`), `locus_fallthrough`, `locus_malloc`,
-    and `locus_cleanup` where appropriate.
+  - Apply C23 `[[...]]` attributes directly: `[[nodiscard]]` (`vec*`, `ring*`,
+    `hset`, `save_read_magic`), `[[noreturn]]` (`fail*`), `[[fallthrough]]`,
+    `[[gnu::malloc]]`, and `[[gnu::cleanup(...)]]` where appropriate, and
+    retire legacy `locus_*` `__attribute__` wrappers where `[[...]]` replaces
+    them cleanly.
   - Add `.clang-format` matching [`docs/style.md`](style.md) + `make fmt` /
     `make fmt-check` targets, and format the repository in one dedicated commit.
 
@@ -165,18 +123,17 @@ valgrind`, `make analyze`, and code-mutation checks.*
 ## UI — `ui`, `ux`, & Renderer Bug Fixes + Focus Rework
 
 - **`[neon]` Fix audited `ui`, `ux`, & `engine` bugs**:
-  - `src/ui/ui_input.c:44,85,219,285`: Add missing `break;` after `case '
-    '...'~':` (currently falls through to `ev_key_delete`); fix
-    `mem_array_alloc_t(*input.buf.c, ...)` element size; widen `buf.len` and
-    `carret` so length `256` (`ui_input_cap`) cannot wrap `uint8_t` to `0`.
+  - `src/ui/ui_input.c:44,85,219`: Fix `mem_array_alloc_t(*input.buf.c, ...)`
+    element size; widen `buf.len` and `carret` so length `256` (`ui_input_cap`)
+    cannot wrap `uint8_t` to `0`.
   - `src/ui/ui_str.c:76`: Clamp `str->len` on `vsnprintf()` truncation *(if not
     already superseded by `Normalize`)*.
   - `src/ui/ui_tabs.c:122,228,349`: Guard `ui->len == 0` underflow; remove bogus
     `assert(ui->first > 0)` when clicking right scroll arrow; check
     `ui->right.show` instead of `ui->left.show` when rendering `>`.
-  - `src/ui/ui_scroll.c:111,228,262`: Divide horizontal drag by `scroll->w.w`
-    instead of `scroll->w.h`; add missing `break;` in `ev_state_down`; guard
-    `visible == 0` underflow in `ui_scroll_visible()`.
+  - `src/ui/ui_scroll.c:111,262`: Divide horizontal drag by `scroll->w.w`
+    instead of `scroll->w.h`; guard `visible == 0` underflow in
+    `ui_scroll_visible()`.
   - `src/ui/ui_list.c:119`: Filter for `ev_state_up` so clicks do not fire twice.
   - `src/ui/ui_panel.c:128`: Skip `ui_button_event(&panel->close)` on
     `panel->menu` panels.

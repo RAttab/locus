@@ -21,11 +21,11 @@ struct args {};
 // usage
 // -----------------------------------------------------------------------------
 
-void usage(int code, const char *msg)
+[[noreturn]] static void usage(int code, const char *msg)
 {
     if (msg) fprintf(stderr, "%s\n\n", msg);
 
-    static const char usage[] =
+    static const char str[] =
         "locus --help\n"
         "\n"
         "Commands:\n"
@@ -33,7 +33,7 @@ void usage(int code, const char *msg)
         "\n"
         "Arguments:\n"
         "";
-    fprintf(stderr, usage);
+    fputs(str, stderr);
     exit(code);
 }
 

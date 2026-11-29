@@ -134,7 +134,7 @@ void engine_init(void)
     glfwMakeContextCurrent(engine.window);
     glfwSwapInterval(0); // 1 for vsync
 
-    gladLoadGL();
+    if (!gladLoadGL(glfwGetProcAddress)) fail("gladLoadGL");
 
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
@@ -268,9 +268,13 @@ bool engine_done(void)
     return threads_done(engine.threads, engine.thread);
 }
 
+static void engine_run(void *)
+{
+    engine_loop();
+}
+
 void engine_fork(void)
 {
-    void engine_run(void *) { engine_loop(); }
     engine.threads = threads_alloc(threads_pool_engine);
     engine.thread = threads_fork(engine.threads, engine_run, nullptr);
 }

@@ -42,7 +42,31 @@ struct shader
     const GLchar *src;
 };
 
-static_assert(sizeof(GLchar) == sizeof(char));
+static_assert(sizeof(GLchar) == sizeof(uint8_t));
+
+static constexpr uint8_t db_shader_prim_vert[] = {
+#embed "res/shaders/prim.vert"
+};
+
+static constexpr uint8_t db_shader_prim_frag[] = {
+#embed "res/shaders/prim.frag"
+};
+
+static constexpr uint8_t db_shader_tex_vert[] = {
+#embed "res/shaders/tex.vert"
+};
+
+static constexpr uint8_t db_shader_tex_frag[] = {
+#embed "res/shaders/tex.frag"
+};
+
+static constexpr uint8_t db_shader_font_vert[] = {
+#embed "res/shaders/font.vert"
+};
+
+static constexpr uint8_t db_shader_font_frag[] = {
+#embed "res/shaders/font.frag"
+};
 
 static const char *shaders_db(
         enum render_shader shader, struct shader *vert, struct shader *frag)
@@ -51,58 +75,43 @@ static const char *shaders_db(
     {
 
     case shader_prim: {
-
         vert->name = "prim.vert";
         vert->type = GL_VERTEX_SHADER;
-        extern const uint32_t db_shader_prim_vert_len;
-        vert->len = db_shader_prim_vert_len;
-        extern const char db_shader_prim_vert_data[];
-        vert->src = db_shader_prim_vert_data;
+        vert->len = sizeof(db_shader_prim_vert);
+        vert->src = (const GLchar *) db_shader_prim_vert;
 
         frag->name = "prim.frag";
         frag->type = GL_FRAGMENT_SHADER;
-        extern const uint32_t db_shader_prim_frag_len;
-        frag->len = db_shader_prim_frag_len;
-        extern const char db_shader_prim_frag_data[];
-        frag->src = db_shader_prim_frag_data;
+        frag->len = sizeof(db_shader_prim_frag);
+        frag->src = (const GLchar *) db_shader_prim_frag;
 
         return "prim";
     }
 
     case shader_tex: {
-
         vert->name = "tex.vert";
         vert->type = GL_VERTEX_SHADER;
-        extern const uint32_t db_shader_tex_vert_len;
-        vert->len = db_shader_tex_vert_len;
-        extern const char db_shader_tex_vert_data[];
-        vert->src = db_shader_tex_vert_data;
+        vert->len = sizeof(db_shader_tex_vert);
+        vert->src = (const GLchar *) db_shader_tex_vert;
 
         frag->name = "tex.frag";
         frag->type = GL_FRAGMENT_SHADER;
-        extern const uint32_t db_shader_tex_frag_len;
-        frag->len = db_shader_tex_frag_len;
-        extern const char db_shader_tex_frag_data[];
-        frag->src = db_shader_tex_frag_data;
+        frag->len = sizeof(db_shader_tex_frag);
+        frag->src = (const GLchar *) db_shader_tex_frag;
 
         return "tex";
     }
 
     case shader_font: {
-
         vert->name = "font.vert";
         vert->type = GL_VERTEX_SHADER;
-        extern const uint32_t db_shader_font_vert_len;
-        vert->len = db_shader_font_vert_len;
-        extern const char db_shader_font_vert_data[];
-        vert->src = db_shader_font_vert_data;
+        vert->len = sizeof(db_shader_font_vert);
+        vert->src = (const GLchar *) db_shader_font_vert;
 
         frag->name = "font.frag";
         frag->type = GL_FRAGMENT_SHADER;
-        extern const uint32_t db_shader_font_frag_len;
-        frag->len = db_shader_font_frag_len;
-        extern const char db_shader_font_frag_data[];
-        frag->src = db_shader_font_frag_data;
+        frag->len = sizeof(db_shader_font_frag);
+        frag->src = (const GLchar *) db_shader_font_frag;
 
         return "font";
     }

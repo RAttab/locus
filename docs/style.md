@@ -80,7 +80,10 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 ## Language, Memory, & Error Idioms
 
 - **Modern C23 keywords**:
-  - Use `constexpr` for compile-time constants (`constexpr size_t cap = 64;`).
+  - Use `constexpr` for all compile-time constants (`constexpr size_t cap = 64;`)
+    instead of anonymous `enum`s or `#define` numeric macros. Reserve `enum`
+    strictly for actual enumerations of distinct variants with a fixed
+    underlying type.
   - Use `nullptr` for null pointers (legacy files still contain `NULL`; prefer
     `nullptr` in new/touched code).
   - Use `auto` for iterator loops (`for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`).
@@ -104,14 +107,23 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
   - Implement value-typed generic containers with parameterized include headers
     (`utils/vecx.h`, `utils/ringx.h`) that `#undef` all parameters at EOF.
 - **Compiler attributes & builtins (no raw `__` in module code)**:
-  - **Rule**: Never scatter raw `__attribute__((...))`, `[[gnu::...]]`,
-    `__builtin_*`, or compiler `#pragma`s (other than `#pragma once`) across
-    module code. Wrap every compiler attribute, directive, or builtin in a
+  - **Rule**: C23 `[[...]]` attributes (both standard `[[nodiscard]]`,
+    `[[noreturn]]`, `[[fallthrough]]`, `[[maybe_unused]]` and `[[gnu::...]]`)
+    are clean on their own and **exempt** from wrapping—use them directly.
+    Never scatter raw `__attribute__((...))`, `__builtin_*`, or compiler
+    `#pragma`s (other than `#pragma once`) across module code; wrap those in a
     `locus_*` macro in `src/common.h` (or a typed `inline` wrapper such as
     `u64_clz()` in `utils/bits.h`).
   - Existing wrappers in `src/common.h`: `locus_unused`, `locus_packed`,
     `locus_aligned(n)`, `locus_printf(fmt, args)`, `locus_always_inline`,
     `locus_atomic`, and `likely()` / `unlikely()`.
+- **Embedded assets (`#embed`)**: Embed raw assets directly as `static constexpr
+  uint8_t` arrays via C23 `#embed "res/..."` (`--embed-dir=.` in `Makefile`),
+  using `sizeof(...)` for length so `-MMD` tracks asset dependencies automatically.
+- **No escaping nested functions (`-Wtrampolines`)**: Non-escaping local nested
+  helpers are allowed where clear, but never take the address of a nested
+  function (use `static` functions + explicit `void *ctx` / `qsort_r` for thread
+  entrypoints and callbacks).
 - **Error handling**:
   - **Programmer invariants**: `assert(...)` (and `assert(false)` on unreachable
     branches).
@@ -124,73 +136,47 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 
 ## Makefile Style
 
-- Separate logical sections (`config`, `top`, `res`, `locus`, `test`) with
-  80-column `# ---...` headers.
-- Append `CFLAGS` and `VALGRIND_FLAGS` incrementally (`CFLAGS := $(CFLAGS) -Wfoo`),
-  one flag or logical group per line for clean diffs.
+- Separate logical sections (`config`, `top`, `shaders`, `locus`, `test`, `san`,
+  `analyze & check`) with 80-column `# ---...` headers.
+- Append flag variables (`WARN_CFLAGS`, `BASE_CFLAGS`, `CFLAGS`, `SAN_CFLAGS`,
+  `VALGRIND_FLAGS`) incrementally (`VAR := $(VAR) -Wfoo`) with **one option per
+  line** for readability and clean diffs.
 - Keep recipes quiet (`@`) and print uniform colored step tags:
   `@echo -e "\e[32m[build]\e[0m $@"`.
 - Generate header dependencies via `-MMD -MP` and `-include $(wildcard $(PREFIX)/obj/*.d)`.
 
 ---
 
-## Suggested Improvements: Modern C23/C2y & GCC Toys
+## Planned C23/C2y & GCC Additions
 
-Because Locus targets recent GCC only (GCC 16+ on the current toolchain), the
-following features fit the codebase's low-boilerplate philosophy and directly
-address bug classes found during the code audit:
+Remaining compiler/library idioms slated for `Utils` / `Normalize`:
 
-### 1. C23 `#embed` for Baked Resources
-GCC 15+ supports standard C23 `#embed`. Raw assets (fonts, shaders, TGA
-textures) can be embedded directly in C without `src/res.S` `.incbin` macros or
-`extern const uint8_t db_*_data[]` / `_len` symbol pairs:
+### 1. Scope-Bound Cleanup (`[[gnu::cleanup(fn)]]` / C2y `defer`)
+Use `[[gnu::cleanup(fn)]]` (or C2y `defer` once stabilized in GCC) to eliminate
+forgotten `*_free()` calls, `goto fail_*` ladders, and unbalanced
+`render_layer_push()` / `render_layer_pop()` pairs:
 ```c
-static constexpr uint8_t db_shader_prim_vert[] = {
-#embed "../res/shaders/prim.vert"
-};
-// sizeof(db_shader_prim_vert) is a compile-time constant, and -MMD tracks the file!
-```
-*(Generated build artifacts like transcoded `.opus` files work via `--embed-dir=$(PREFIX)`).*
-
-### 2. Scope-Bound Cleanup (`locus_cleanup` / C2y `defer`)
-Wrap GCC's `cleanup` attribute (or C2y `defer` once stabilized in GCC) in
-`src/common.h` to eliminate forgotten `*_free()` calls, `goto fail_*` ladders,
-and unbalanced `render_layer_push()` / `render_layer_pop()` pairs:
-```c
-// src/common.h
-#define locus_cleanup(fn) __attribute__((__cleanup__(fn)))
-
-// usage
 static inline void cleanup_fd(int *fd) { if (*fd >= 0) close(*fd); }
-locus_cleanup(cleanup_fd) int fd = open(path, O_RDONLY);
+[[gnu::cleanup(cleanup_fd)]] int fd = open(path, O_RDONLY);
 ```
 Pairing a scope guard with `render_layer_push()` also guarantees balanced layer
 pops on early `return`s in UI widgets.
 
-### 3. Constructor & Destructor Hooks (`locus_ctor` / `locus_dtor`)
-Expose `locus_ctor` and `locus_dtor` macros in `src/common.h`:
-- **`locus_dtor`**: Automatically tear down lazy module-static allocations
-  (e.g., `ui_focus.panels` hash table or FreeType's `ft_library`) at process
-  exit so `make valgrind` stays leak-free without threading teardown calls
-  through unrelated modules.
-- **`locus_ctor`**: Self-register UX views, editor tools, asset importers, and
-  unit-test `check_*` functions into a table at startup instead of maintaining
-  central registration lists.
+### 2. Constructor & Destructor Hooks (`[[gnu::constructor]]` / `[[gnu::destructor]]`)
+- **`[[gnu::destructor]]`**: Automatically tear down lazy module-static
+  allocations (e.g., `ui_focus.panels` hash table) at process exit so
+  `make valgrind` stays leak-free without threading teardown calls through
+  unrelated modules.
+- **`[[gnu::constructor]]`**: Self-register UX views, editor tools, or asset
+  importers into a table at startup instead of maintaining central registration
+  lists.
 
-### 4. Standard C23 Attributes (`locus_nodiscard`, `locus_fallthrough`, `locus_noreturn`)
-Define clean wrappers in `src/common.h` (mapping to `[[nodiscard]]`,
-`[[fallthrough]]`, `[[noreturn]]`, and `[[maybe_unused]]` for `locus_unused`):
-- **`locus_nodiscard`**: Crucial on reallocating value-pointer containers
-  (`vec*_append`, `vec*_grow`, `ring*_push`, `hset_put`) where ignoring the
-  return value silently leaks or uses a freed pointer, and on `save_read_magic()`.
-- **`locus_fallthrough`**: Drop `-Wno-implicit-fallthrough` from `Makefile` and
-  mark intentional fallthroughs (`ux.c:149`) explicitly with `locus_fallthrough;`.
-  Enabling `-Wimplicit-fallthrough` catches real bugs like the missing `break`
-  in `ui_input.c:285` and `ui_scroll.c:228`.
-- **`locus_noreturn`**: Mark `usage()` and `abort()`-wrapping helpers so GCC
-  improves control-flow and uninitialized-variable analysis.
+### 3. `[[nodiscard]]`
+Apply `[[nodiscard]]` directly on reallocating value-pointer containers
+(`vec*_append`, `vec*_grow`, `ring*_push`, `hset_put`) where ignoring the
+return value silently leaks or uses a freed pointer, and on `save_read_magic()`.
 
-### 5. `<stdckdint.h>` & `<stdbit.h>`
+### 4. `<stdckdint.h>` & `<stdbit.h>`
 - Replace ad-hoc overflow/saturation helpers with C23 `<stdckdint.h>`
   (`ckd_add`, `ckd_sub`, `ckd_mul`), which compile directly to hardware carry/
   overflow flag branches on x86-64.
@@ -198,19 +184,9 @@ Define clean wrappers in `src/common.h` (mapping to `[[nodiscard]]`,
   inside `utils/bits.h` with type-generic `<stdbit.h>` (`stdc_leading_zeros`,
   `stdc_trailing_zeros`, `stdc_count_ones`, `stdc_bit_ceil`).
 
-### 6. Allocator Ownership Macros (`locus_malloc`)
-Define `locus_malloc` and `locus_malloc_free(dealloc, idx)` in `src/common.h`
-(wrapping `malloc` and `alloc_size` attributes) and apply them to `mem_alloc*`
-and custom constructors (`save_mem_new`, `hset_reserve`, `dir_it`). GCC's
-optimizer uses aliasing guarantees on fresh pointers, and `-fanalyzer`
-statically flags leaks, double frees, and mismatched deallocators.
-
-### 7. Replace Escaping Nested Functions & Enable `-Wtrampolines`
-The codebase currently uses GNU nested functions (`ux.c`, `fonts.c`, `sound.c`,
-`threads.c`, `vecx.h`). When a nested function's address is passed to
-`pthread_create()` (`threads.c`, `sound.c`) or `qsort()` (`vecx.h`), capturing
-any enclosing variable causes GCC to emit an executable-stack trampoline—a
-security hazard (NX stack fault) and a dangling-stack-frame bug if the thread
-outlives the caller. Add `-Wtrampolines` to `CFLAGS`, keep local helpers
-non-escaping, and use `static` functions + `ctx` pointers (or `qsort_r`) for
-thread entrypoints and callbacks.
+### 5. Allocator Ownership Attributes (`[[gnu::malloc]]`)
+Apply `[[gnu::malloc]]` / `[[gnu::malloc(dealloc, idx)]]` and
+`[[gnu::alloc_size(...)]]` to `mem_alloc*` and custom constructors
+(`save_mem_new`, `hset_reserve`, `dir_it`). GCC's optimizer uses aliasing
+guarantees on fresh pointers, and `-fanalyzer` statically flags leaks, double
+frees, and mismatched deallocators.
