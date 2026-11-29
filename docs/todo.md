@@ -19,7 +19,7 @@ subagent routing):
 *Delete condemned subsystems first so subsequent sweeps never touch dead code,
 and get `make locus` building and exiting `0`.*
 
-- [ ] **1.1 `[neon]` Unblock compilation & drop orphaned Legion files**:
+- [x] **1.1 `[neon]` Unblock compilation & drop orphaned Legion files**:
   - `src/engine.c:7`: Remove stale `#include "db.h"`.
   - Delete orphaned files: `src/locus/config.c`, `src/ux/ux_views.h`, and `doc/`
     (`doc/rgba.jpg`).

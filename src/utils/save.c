@@ -62,7 +62,6 @@ void *save_bytes(struct save *save)
 // -----------------------------------------------------------------------------
 
 #include "utils/save_mem.c"
-#include "utils/save_ring.c"
 #include "utils/save_file.c"
 
 

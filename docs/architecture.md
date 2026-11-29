@@ -30,7 +30,7 @@ translation units into `liblocus.a` and linked with baked binary resources
 │   ├── engine.h / .c      # Platform/GPU/audio umbrella header & unity TU
 │   ├── engine/            # GLFW window/events, OpenGL 4.3 renderer, fonts, ALSA/Opus, threads
 │   ├── utils.c            # Foundational utilities unity TU
-│   └── utils/             # Containers, mmap I/O, binary save, S-expr config, RNG, net, str
+│   └── utils/             # Containers, mmap I/O, binary save, S-expr config, RNG, str
 └── test/                  # Standalone unit test executables (*_test.c)
     └── testing.md         # Testing guidelines
 ```
@@ -40,7 +40,7 @@ translation units into `liblocus.a` and linked with baked binary resources
 | Module | Umbrella / TU | Summary | Docs |
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
-| **`utils`** | `src/utils/*.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `color`, `rng`/`hash`, `net`, `user`, `time`, `err`. | [src/utils/module.md](../src/utils/module.md) |
+| **`utils`** | `src/utils/*.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils/module.md](../src/utils/module.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW fullscreen window + input queue, GLAD OpenGL 4.3 batched Z-layer renderer, FreeType glyph arrays, RLE TGA loader, ALSA+Opus sound thread, CPU-pinned pthreads. | [src/engine/module.md](../src/engine/module.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-render monospace widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui/module.md](../src/ui/module.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces: builds and controls all user-facing screens/panels (map canvas, toolbar, status bar, inspectors) out of `ui` widgets and `editor` state, plus slot/shortcut routing. | [src/ux/module.md](../src/ux/module.md) |
@@ -112,9 +112,7 @@ plus `src/res.S`.
 | `threads_pool_shards` | CPUs `3..N-1` | Reserved for parallel data-sharded worker threads. |
 
 Cross-thread communication avoids mutexes: `sound` uses `_Atomic` slots/mix
-levels, and `utils/save_ring.c` provides a lock-free SPSC "magic ring buffer"
-(back-to-back `memfd` VMAs + `eventfd` wakeup) when streaming structured packets
-between threads.
+levels.
 
 ## Frame Pipeline: Consumptive Events & Layered Batch Rendering
 
@@ -171,14 +169,13 @@ local git history at commit `12e8300` (`259a73d~1`, prior to `259a73d Clear up
 for locus`). Several existing mechanisms originate from Legion's architecture
 and explain otherwise surprising hooks:
 
-- **Client/server & simulation pools**: `threads_profile_{local,client,server}`,
-  `threads_pool_{sim,shards}`, `save_ring` SPSC magic ring buffers, `utils/net`,
-  `utils/user`, and `locus/config.c` powered Legion's decoupled simulation/network
-  proxy (`proxy_*`).
-- **Build-time `gen` & `db`**: Stale `#include "db.h"` (`src/engine.c`) and
-  `// .include "db/gen/man.S"` (`src/res.S`) come from Legion's build-time asset
-  compiler (`src/gen`), which generated C headers and `.incbin` assembly into
-  `src/db/gen/`.
+- **Client/server & simulation pools**: `threads_profile_{local,client,server}`
+  and `threads_pool_{sim,shards}` (along with removed `save_ring`, `utils/net`,
+  `utils/user`, and `locus/config.c`) powered Legion's decoupled
+  simulation/network proxy (`proxy_*`).
+- **Build-time `gen` & `db`**: `// .include "db/gen/man.S"` (`src/res.S`) comes
+  from Legion's build-time asset compiler (`src/gen`), which generated C headers
+  and `.incbin` assembly into `src/db/gen/`.
 - **UX slot bitmask gap**: `ux_slot` skips `1U << 2` because Legion had a fourth
   dockable slot (`ux_slot_right_sub`) paired with `ux_view_state.parent`.
 

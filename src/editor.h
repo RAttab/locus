@@ -9,7 +9,6 @@
 #include "utils/time.h"
 #include "utils/bits.h"
 #include "utils/hash.h"
-#include "utils/user.h"
 #include "utils/ring.h"
 #include "utils/heap.h"
 #include "utils/htable.h"

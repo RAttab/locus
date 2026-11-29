@@ -238,7 +238,7 @@ void ux_reset(void)
         if (*slot) ux_hide(*slot);
     }
 
-    ux_show(ux_view_editor);
+    if (ux.views[ux_view_editor].view) ux_show(ux_view_editor);
 }
 
 void ux_show(enum ux_view view)

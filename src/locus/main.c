@@ -69,5 +69,5 @@ int main(int argc, char *const argv[])
     engine_loop();
     engine_close();
 
-    return true;
+    return 0;
 }

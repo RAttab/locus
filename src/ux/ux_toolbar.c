@@ -59,9 +59,9 @@ static void ux_toolbar_event(void *state)
 {
     struct ux_toolbar *ux = state;
 
-    if (ui_button_event(&ux->new)) proxy_new();
-    if (ui_button_event(&ux->open)) proxy_open();
-    if (ui_button_event(&ux->save)) proxy_save();
+    (void) ui_button_event(&ux->new);
+    (void) ui_button_event(&ux->open);
+    (void) ui_button_event(&ux->save);
 }
 
 static void ux_toolbar_render(void *state, struct ui_layout *layout)
@@ -69,6 +69,6 @@ static void ux_toolbar_render(void *state, struct ui_layout *layout)
     struct ux_toolbar *ux = state;
 
     ui_button_render(&ux->new, layout);
-    ui_button_render(&ux->load, layout);
+    ui_button_render(&ux->open, layout);
     ui_button_render(&ux->save, layout);
 }

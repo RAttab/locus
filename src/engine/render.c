@@ -365,10 +365,12 @@ render_layer render_layer_push(render_layer n)
     return prev;
 }
 
-render_layer render_layer_push_max()
+render_layer render_layer_push_max(void)
 {
+    assert(render.layers.max >= render.layers.top);
     render_layer max = render.layers.max;
-    return max + render_layer_push(max);
+    render_layer_push((max - render.layers.top) + 1);
+    return max;
 }
 
 void render_layer_pop(void)

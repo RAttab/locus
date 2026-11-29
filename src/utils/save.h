@@ -92,32 +92,6 @@ void save_mem_reset(struct save *);
 
 
 // -----------------------------------------------------------------------------
-// save_ring
-// -----------------------------------------------------------------------------
-
-struct save_ring;
-
-struct save_ring *save_ring_new(size_t cap);
-void save_ring_free(struct save_ring *);
-
-void save_ring_close(struct save_ring *);
-bool save_ring_closed(struct save_ring *);
-
-struct save *save_ring_read(struct save_ring *);
-struct save *save_ring_write(struct save_ring *);
-void save_ring_commit(struct save_ring *, struct save *);
-
-size_t save_ring_consume(struct save *, size_t len);
-int save_ring_wake_fd(struct save_ring *);
-void save_ring_wake_signal(struct save_ring *);
-void save_ring_wake_drain(struct save_ring *);
-
-int save_ring_wake_fd(struct save_ring *);
-void save_ring_wake_signal(struct save_ring *);
-void save_ring_wake_drain(struct save_ring *);
-
-
-// -----------------------------------------------------------------------------
 // save_file
 // -----------------------------------------------------------------------------
 

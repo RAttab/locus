@@ -15,3 +15,4 @@
 #include <stdarg.h>
 
 #include "ux/ux.c"
+#include "ux/ux_toolbar.c"

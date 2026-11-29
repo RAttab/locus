@@ -4,7 +4,6 @@
 */
 
 #include "engine.h"
-#include "db.h"
 #include "editor.h"
 #include "ux.h"
 

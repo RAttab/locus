@@ -119,7 +119,3 @@ Each top-level module compiles as a **unity translation unit** (`-O3 -ggdb
 | `TEST` | `ring` | Space-separated list of suites (`test/<name>_test.c`) run by `make test` and `make valgrind`. |
 | `CFLAGS` | *(see `Makefile`)* | Extra compiler flags prepended to project flags. |
 | `VALGRIND_FLAGS` | *(see `Makefile`)* | Extra flags prepended to Valgrind invocations. |
-
-> **Current build status**: Compiling `ux.o` currently fails due to an unfinished
-> `ux_toolbar` refactor during the recent project extraction. See the top
-> section of [todo.md](todo.md) for exact blockers.

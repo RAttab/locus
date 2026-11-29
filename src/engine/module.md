@@ -50,6 +50,8 @@ mixing, and CPU-pinned thread pools.
 - **Layer stack**: Every draw call requires a `render_layer` strictly `<
   render.layers.top`. Push `n` layers via `render_layer base = render_layer_push(n)`,
   draw into `base .. base + n - 1`, and restore with `render_layer_pop()`.
+  `render_layer_push_max()` advances `top` to `max + 1` and returns `max` (safe
+  even when `max == 0` or `top > 0`), isolating overlay passes above prior draws.
   `render_draw()` logs an error if the stack is unbalanced at frame end.
 - **Custom projection (`*_a` functions)**: Every `render_<prim>()` function has
   a `render_<prim>_a(..., struct rect area)` counterpart that projects positions
