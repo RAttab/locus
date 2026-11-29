@@ -22,15 +22,14 @@ section when empty). Tasks are tagged by execution tier (see
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
 valgrind`, `make analyze`, and code-mutation checks.*
 
-- **`[neon]` Audit `src/common.{h,c}` & add `locus_*` C23 macros**:
+- **`[neon]` Audit `src/common.{h,c}` & adopt C23 `<stdckdint.h>` / `<stdbit.h>`**:
   - Prune dead utilities in `src/common.h` (e.g., unused `atomic_double`,
     `int128_t`/`uint128_t`, `locus_assert_type_eq`, `locus_swap`,
     `locus_zero_from`, `locus_zero_after`, `mem_align_*`—or fix `mem_align_realloc`
     leak/overflow at `src/common.h:196` and test if retained).
-  - Add `locus_nodiscard`, `locus_fallthrough`, `locus_noreturn`,
-    `locus_cleanup(fn)`, `locus_ctor`, `locus_dtor`, and `locus_malloc` /
-    `locus_malloc_free(fn, idx)` in `src/common.h` (keeping module code free of
-    raw `__attribute__` / `__builtin_*`).
+  - Apply `[[gnu::malloc]]` / `[[gnu::alloc_size(...)]]` to `mem_alloc*` in
+    `src/common.h` and keep module code free of raw `__attribute__` /
+    `__builtin_*`.
   - Adopt `<stdckdint.h>` and `<stdbit.h>` inside `src/common.h` /
     `src/utils/bits.h`.
 
@@ -111,9 +110,11 @@ valgrind`, `make analyze`, and code-mutation checks.*
     `enum` constants and `#define` numeric constants repo-wide with
     `constexpr`, add fixed underlying types on all `enum`s, use C23 unnamed
     unused parameters, and drop redundant `<stdbool.h>` / `<assert.h>` shims.
-  - Apply `locus_nodiscard` (`vec*`, `ring*`, `hset`, `save_read_magic`),
-    `locus_noreturn` (`fail*`, `usage`), `locus_fallthrough`, `locus_malloc`,
-    and `locus_cleanup` where appropriate.
+  - Apply C23 `[[...]]` attributes directly: `[[nodiscard]]` (`vec*`, `ring*`,
+    `hset`, `save_read_magic`), `[[noreturn]]` (`fail*`), `[[fallthrough]]`,
+    `[[gnu::malloc]]`, and `[[gnu::cleanup(...)]]` where appropriate, and
+    retire legacy `locus_*` `__attribute__` wrappers where `[[...]]` replaces
+    them cleanly.
   - Add `.clang-format` matching [`docs/style.md`](style.md) + `make fmt` /
     `make fmt-check` targets, and format the repository in one dedicated commit.
 

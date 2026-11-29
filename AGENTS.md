@@ -64,9 +64,10 @@ make clean                  # Wipe build/
    per-file exception). Keep module-internal functions/state `static`.
 2. **Naming & style**: Strict `snake_case` everywhere (including constants and
    macros), `#pragma once`, 4-space indentation, `nullptr`, `constexpr`, and
-   `mem_*` zero-initializing allocators (`src/common.h`). Never write raw
-   `__attribute__`, `[[gnu::...]]`, or `__builtin_*` in module code—wrap all
-   compiler directives/builtins in `locus_*` macros in `src/common.h`.
+   `mem_*` zero-initializing allocators (`src/common.h`). C23 `[[...]]`
+   attributes (standard and `[[gnu::...]]`) may be used directly; never write
+   raw `__attribute__` or `__builtin_*` in module code—wrap those in `locus_*`
+   macros in `src/common.h`.
 3. **Container contracts**:
    - `htable` and `hset` forbid key `0` (`assert(key)`).
    - `vec*`, `ring*`, and `hset` reallocate in place (`vals[]` flexible array
