@@ -83,6 +83,8 @@ struct dir_it *dir_it(const char *path)
     if (!it->dir) failf_errno("can't open dir: %s", path);
 
     size_t len = strnlen(path, PATH_MAX);
+    if (len + 1 >= sizeof(it->file))
+        failf("overly long dir path: %zu >= %zu", len + 1, sizeof(it->file));
     memcpy(it->file, path, len);
 
     it->it = it->file + len;
@@ -94,13 +96,14 @@ struct dir_it *dir_it(const char *path)
 
 void dir_it_free(struct dir_it *it)
 {
+    if (!it) return;
     closedir(it->dir);
     mem_free(it);
 }
 
 bool dir_it_next(struct dir_it *it)
 {
-    it->entry = NULL;
+    it->entry = nullptr;
     do {
         it->entry = readdir(it->dir);
     } while (it->entry && it->entry->d_name[0] == '.');
@@ -165,7 +168,11 @@ void file_truncate(const char *path, size_t len)
 int file_create_tmp(const char *path, size_t len)
 {
     char tmp[PATH_MAX] = {0};
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (n < 0 || (size_t) n >= sizeof(tmp)) {
+        errf("tmp path too long for '%s'", path);
+        goto fail_open;
+    }
 
     int fd = open(tmp, O_CREAT | O_TRUNC | O_RDWR, 0640);
     if (fd == -1) {
@@ -182,6 +189,7 @@ int file_create_tmp(const char *path, size_t len)
 
   fail_truncate:
     close(fd);
+    (void) unlink(tmp);
   fail_open:
     return -1;
 }
@@ -190,6 +198,8 @@ void file_tmp_swap(const char *path)
 {
     // basename and dirname are horrible functions. That's all I wanted or
     // needed to say.
+
+    assert(strlen(path) + 5 <= PATH_MAX);
 
     char basebuf[PATH_MAX] = {0};
     strcpy(basebuf, path);
@@ -250,7 +260,10 @@ struct mfile mfile_open(const char *path)
 
 void mfile_close(struct mfile *file)
 {
+    if (!file || !file->ptr) return;
     munmap((void *) file->ptr, file->len);
+    file->ptr = nullptr;
+    file->len = 0;
 }
 
 // -----------------------------------------------------------------------------
@@ -264,7 +277,7 @@ struct mfilew mfilew_create_tmp(const char *path, size_t len)
 
     struct mfilew file = { .len = len };
 
-    file.ptr = mmap(0, file.len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    file.ptr = mmap(nullptr, file.len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (file.ptr == MAP_FAILED) failf_errno("failed to mmap: %s", path);
 
     close(fd);
@@ -273,7 +286,10 @@ struct mfilew mfilew_create_tmp(const char *path, size_t len)
 
 void mfilew_close(struct mfilew *file)
 {
+    if (!file || !file->ptr) return;
     munmap((void *) file->ptr, file->len);
+    file->ptr = nullptr;
+    file->len = 0;
 }
 
 // -----------------------------------------------------------------------------

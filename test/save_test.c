@@ -1,0 +1,776 @@
+/* save_test.c
+   Rémi Attab (remi.attab@gmail.com), 29 Nov 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#include "test.h"
+#include "utils/save.h"
+#include "utils/fs.h"
+#include "utils/vec.h"
+#include "utils/htable.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+
+// -----------------------------------------------------------------------------
+// constants & helpers
+// -----------------------------------------------------------------------------
+
+constexpr size_t save_chunk_bytes = 10 * sys_page_len;
+constexpr uint64_t expected_magic_top = 0xFF2E5355434F4CFF;
+constexpr uint64_t expected_magic_seal = 0xFF4C4F4355532EFF;
+
+struct tmp_dir
+{
+    char path[PATH_MAX];
+    bool ok;
+};
+
+static void rm_tree_at(int parent_fd, const char *name)
+{
+    int dir_fd = openat(parent_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (dir_fd >= 0) {
+        DIR *dir = fdopendir(dir_fd);
+        if (!dir) {
+            close(dir_fd);
+            return;
+        }
+
+        struct dirent *ent = nullptr;
+        while ((ent = readdir(dir)) != nullptr) {
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+                continue;
+
+            struct stat st = {0};
+            if (fstatat(dir_fd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+                S_ISDIR(st.st_mode))
+            {
+                rm_tree_at(dir_fd, ent->d_name);
+            }
+            else {
+                (void) unlinkat(dir_fd, ent->d_name, 0);
+            }
+        }
+        closedir(dir);
+        (void) unlinkat(parent_fd, name, AT_REMOVEDIR);
+        return;
+    }
+
+    (void) unlinkat(parent_fd, name, 0);
+}
+
+static void tmp_dir_cleanup(struct tmp_dir *dir)
+{
+    if (!dir || !dir->ok || !dir->path[0]) return;
+
+    DIR *d = opendir(dir->path);
+    if (d) {
+        int dir_fd = dirfd(d);
+        struct dirent *ent = nullptr;
+        while ((ent = readdir(d)) != nullptr) {
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+                continue;
+
+            struct stat st = {0};
+            if (fstatat(dir_fd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+                S_ISDIR(st.st_mode))
+            {
+                rm_tree_at(dir_fd, ent->d_name);
+            }
+            else {
+                (void) unlinkat(dir_fd, ent->d_name, 0);
+            }
+        }
+        closedir(d);
+    }
+
+    (void) rmdir(dir->path);
+    dir->ok = false;
+}
+
+static struct tmp_dir tmp_dir_make(void)
+{
+    struct tmp_dir dir = {0};
+    constexpr const char tmpl[] = "/tmp/locus_save_test_XXXXXX";
+    memcpy(dir.path, tmpl, sizeof(tmpl));
+    dir.ok = mkdtemp(dir.path) != nullptr;
+    return dir;
+}
+
+static void join_path(char *dst, size_t cap, const char *base, const char *sub)
+{
+    size_t len = path_concat(dst, cap, base, sub);
+    expect_eq(len, strlen(dst) + 1);
+}
+
+static void write_raw_file(
+        struct test_loc loc,
+        const char *path,
+        const void *data,
+        size_t len)
+{
+    test_scope_push(loc, "write_raw_file path=%s len=%zu", path, len);
+    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0640);
+    if (!expect_ge(fd, 0)) {
+        test_scope_pop();
+        return;
+    }
+
+    const uint8_t *bytes = data;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, bytes + off, len - off);
+        if (!expect_gt(n, 0)) break;
+        off += (size_t) n;
+    }
+
+    expect_eq(off, len);
+    expect_eq(close(fd), 0);
+    test_scope_pop();
+}
+
+static void read_raw_file(
+        struct test_loc loc,
+        const char *path,
+        void *dst,
+        size_t cap,
+        size_t *out_len)
+{
+    test_scope_push(loc, "read_raw_file path=%s", path);
+    int fd = open(path, O_RDONLY);
+    if (!expect_ge(fd, 0)) {
+        *out_len = 0;
+        test_scope_pop();
+        return;
+    }
+
+    size_t total = 0;
+    uint8_t *bytes = dst;
+    while (total < cap) {
+        ssize_t n = read(fd, bytes + total, cap - total);
+        if (n == 0) break;
+        if (!expect_gt(n, 0)) break;
+        total += (size_t) n;
+    }
+
+    expect_eq(close(fd), 0);
+    *out_len = total;
+    test_scope_pop();
+}
+
+
+// -----------------------------------------------------------------------------
+// save_mem tests
+// -----------------------------------------------------------------------------
+
+static void check_save_mem_primitives(void)
+{
+    struct save *save = save_mem_new();
+    require_not_null(save);
+
+    expect_eq(save_cap(save), save_chunk_bytes);
+    expect_eq(save_len(save), 0);
+    expect(!save_eof(save));
+    expect_not_null(save_bytes(save));
+
+    uint8_t u8 = 0x5A;
+    uint32_t u32 = 0xDEADBEEFU;
+    uint64_t u64 = 0x0123456789ABCDEFULL;
+    struct { uint32_t a; uint64_t b; } pod = { 42, 999999999ULL };
+    static const uint8_t blob[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+
+    save_write_value(save, u8);
+    save_write_value(save, u32);
+    save_write_value(save, u64);
+    save_write_from(save, &pod);
+    expect_eq(save_write(save, blob, sizeof(blob)), sizeof(blob));
+    save_write_magic(save, save_magic_symbol);
+
+    // Zero-length write/read with nullptr should be a safe no-op.
+    expect_eq(save_write(save, nullptr, 0), 0);
+
+    const size_t expected_len =
+            sizeof(u8) + sizeof(u32) + sizeof(u64) + sizeof(pod) + sizeof(blob) + 1;
+    expect_eq(save_len(save), expected_len);
+
+    save_mem_reset(save);
+    expect_eq(save_len(save), 0);
+    expect_eq(save_cap(save), save_chunk_bytes);
+
+    expect_eq(save_read_type(save, uint8_t), u8);
+    expect_eq(save_read_type(save, uint32_t), u32);
+    expect_eq(save_read_type(save, uint64_t), u64);
+
+    typeof(pod) pod_out = {0};
+    save_read_into(save, &pod_out);
+    expect_eq(pod_out.a, pod.a);
+    expect_eq(pod_out.b, pod.b);
+
+    uint8_t blob_out[sizeof(blob)] = {0};
+    expect_eq(save_read(save, blob_out, sizeof(blob_out)), sizeof(blob_out));
+    expect_mem_eq(blob_out, blob, sizeof(blob));
+
+    expect_eq(save_read(save, nullptr, 0), 0);
+    expect(save_read_magic(save, save_magic_symbol));
+    expect_eq(save_len(save), expected_len);
+
+    // Mismatch magic triggers stderr diagnostic and returns false.
+    save_mem_reset(save);
+    test_stderr_clear();
+    expect(!save_read_magic(save, save_magic_vec32));
+    char err_buf[256] = {0};
+    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+    expect_gt(err_len, 0);
+    expect_not_null(strstr(err_buf, "invalid magic"));
+
+    save_mem_free(save);
+    save_mem_free(nullptr);
+}
+
+static void check_save_mem_growth_and_bounds(void)
+{
+    struct save *save = save_mem_new();
+    require_not_null(save);
+
+    // Grow across multiple 40 KB chunks (total > 120 KB).
+    constexpr size_t block_words = 1024;
+    constexpr size_t block_count = 16;
+    uint64_t block[block_words] = {0};
+
+    for (size_t b = 0; b < block_count; ++b) {
+        for (size_t i = 0; i < block_words; ++i)
+            block[i] = (b << 32) | (i * 2654435761ULL);
+
+        expect_eq(save_write(save, block, sizeof(block)), sizeof(block));
+    }
+
+    const size_t total = block_count * sizeof(block);
+    expect_eq(save_len(save), total);
+    expect_gt(save_cap(save), total);
+    expect_ge(save_cap(save), 3 * save_chunk_bytes);
+
+    save_mem_reset(save);
+    for (size_t b = 0; b < block_count; ++b) {
+        uint64_t got[block_words] = {0};
+        expect_eq(save_read(save, got, sizeof(got)), sizeof(got));
+        for (size_t i = 0; i < block_words; ++i) {
+            uint64_t exp = (b << 32) | (i * 2654435761ULL);
+            if (!expect_eq_f(got[i], exp, "block=%zu idx=%zu", b, i)) break;
+        }
+    }
+    expect_eq(save_len(save), total);
+
+    // Test save_copy clamping and EOF bounds.
+    struct save *src = save_mem_new();
+    require_not_null(src);
+    static const uint8_t tail_bytes[5] = { 10, 20, 30, 40, 50 };
+    save_write(src, tail_bytes, sizeof(tail_bytes));
+    save_mem_reset(src);
+
+    // Skip to near capacity to verify save_copy clamps at src->end and doesn't OOB read.
+    save_read_skip(src, save_cap(src) - 3);
+    save_mem_reset(save);
+    expect_eq(save_copy(save, src, 100), 3);
+    expect(save_eof(src));
+    expect_eq(save_read(src, block, 16), 0);
+    expect_eq(save_read_skip(src, 16), 0);
+
+    // Magic read at EOF must fail even when expecting save_magic_nil.
+    test_stderr_clear();
+    expect(!save_read_magic(src, save_magic_nil));
+    char err_buf[256] = {0};
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+
+    // Short save_read_type at near-EOF must zero-pad upper bytes.
+    save_mem_reset(src);
+    save_read_skip(src, save_cap(src) - 2);
+    uint64_t short_val = save_read_type(src, uint64_t);
+    expect_eq(short_val, 0);
+    expect(save_eof(src));
+
+    save_mem_free(src);
+    save_mem_free(save);
+}
+
+
+// -----------------------------------------------------------------------------
+// save_file tests
+// -----------------------------------------------------------------------------
+
+static void check_save_file_roundtrip_and_swap(void)
+{
+    [[gnu::cleanup(tmp_dir_cleanup)]] struct tmp_dir dir = tmp_dir_make();
+    require(dir.ok);
+
+    char path[PATH_MAX] = {0};
+    char tmp_path[PATH_MAX] = {0};
+    char bak_path[PATH_MAX] = {0};
+    join_path(path, sizeof(path), dir.path, "world.save");
+    join_path(tmp_path, sizeof(tmp_path), dir.path, "world.save.tmp");
+    join_path(bak_path, sizeof(bak_path), dir.path, "world.save.bak");
+
+    // 1. Create and write > 2 chunks (90 KB) to trigger save_file_grow().
+    constexpr uint8_t version_v1 = 42;
+    struct save *w = save_file_create(path, version_v1);
+    require_not_null(w);
+    expect_eq(save_file_version(w), version_v1);
+    expect(file_exists(tmp_path));
+    expect(!file_exists(path));
+
+    constexpr size_t payload_words = 12 * 1024; // 96 KB
+    for (size_t i = 0; i < payload_words; ++i)
+        save_write_value(w, (uint64_t) (i * 1315423911ULL + 7));
+
+    const size_t expected_total = save_len(w);
+    expect_gt(expected_total, 2 * save_chunk_bytes);
+    expect_ge(save_cap(w), expected_total);
+
+    save_file_close(w);
+
+    // Verify atomic swap: target exists with exact length, .tmp gone, no .bak yet.
+    expect(file_exists(path));
+    expect(!file_exists(tmp_path));
+    expect(!file_exists(bak_path));
+    expect_eq(file_len_p(path), expected_total);
+
+    // Inspect raw header on disk for magic + seal + version.
+    struct mfile raw = mfile_open(path);
+    require_not_null(raw.ptr);
+    expect_eq(raw.len, expected_total);
+    uint64_t raw_top = 0;
+    uint64_t raw_seal = 0;
+    uint8_t raw_ver = 0;
+    memcpy(&raw_top, raw.ptr, sizeof(raw_top));
+    memcpy(&raw_seal, raw.ptr + sizeof(raw_top), sizeof(raw_seal));
+    memcpy(&raw_ver, raw.ptr + sizeof(raw_top) + sizeof(raw_seal), sizeof(raw_ver));
+    expect_eq(raw_top, expected_magic_top);
+    expect_eq(raw_seal, expected_magic_seal);
+    expect_eq(raw_ver, version_v1);
+    mfile_close(&raw);
+
+    // Load and verify full round-trip + EOF + non-growing read-only behavior.
+    struct save *r = save_file_load(path);
+    require_not_null(r);
+    expect_eq(save_file_version(r), version_v1);
+    expect_eq(save_cap(r), expected_total);
+
+    for (size_t i = 0; i < payload_words; ++i) {
+        uint64_t got = save_read_type(r, uint64_t);
+        uint64_t exp = (uint64_t) (i * 1315423911ULL + 7);
+        if (!expect_eq_f(got, exp, "word=%zu", i)) break;
+    }
+    expect(save_eof(r));
+
+    // Read-only loaded save must leave save->grow = nullptr and return 0 at EOF.
+    uint64_t extra = 0xCAFEBABEULL;
+    expect_eq(save_write(r, &extra, sizeof(extra)), 0);
+    expect_eq(save_cap(r), expected_total);
+    save_file_close(r);
+
+    // 2. Overwrite existing target: verify .bak holds v1 and target holds v2.
+    constexpr uint8_t version_v2 = 99;
+    struct save *w2 = save_file_create(path, version_v2);
+    require_not_null(w2);
+    save_write_value(w2, (uint64_t) 0x1122334455667788ULL);
+    save_file_close(w2);
+
+    expect(file_exists(path));
+    expect(!file_exists(tmp_path));
+    expect(file_exists(bak_path));
+
+    struct save *r2 = save_file_load(path);
+    require_not_null(r2);
+    expect_eq(save_file_version(r2), version_v2);
+    expect_eq(save_read_type(r2, uint64_t), 0x1122334455667788ULL);
+    expect(save_eof(r2));
+    save_file_close(r2);
+
+    struct save *rbak = save_file_load(bak_path);
+    require_not_null(rbak);
+    expect_eq(save_file_version(rbak), version_v1);
+    expect_eq(save_cap(rbak), expected_total);
+    expect_eq(save_read_type(rbak, uint64_t), 7ULL);
+    save_file_close(rbak);
+
+    save_file_close(nullptr);
+}
+
+static void check_save_file_fail_case(
+        struct test_loc loc,
+        const char *label,
+        const char *path,
+        const char *exp_err)
+{
+    test_scope_push(loc, "case=%s path=%s", label, path);
+    test_stderr_clear();
+
+    struct save *s = save_file_load(path);
+    expect_null(s);
+    if (s) save_file_close(s);
+
+    char err_buf[512] = {0};
+    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+    expect_gt(err_len, 0);
+    if (exp_err) expect_not_null(strstr(err_buf, exp_err));
+
+    test_scope_pop();
+}
+
+static void check_save_file_errors(void)
+{
+    [[gnu::cleanup(tmp_dir_cleanup)]] struct tmp_dir dir = tmp_dir_make();
+    require(dir.ok);
+
+    // 1. Nonexistent file.
+    char missing_path[PATH_MAX] = {0};
+    join_path(missing_path, sizeof(missing_path), dir.path, "missing.save");
+    check_save_file_fail_case(
+            test_loc_here(), "missing", missing_path, "unable to open");
+
+    // 2. Nonexistent parent directory on save_file_create.
+    char bad_parent[PATH_MAX] = {0};
+    join_path(bad_parent, sizeof(bad_parent), dir.path, "no_such_dir/out.save");
+    test_stderr_clear();
+    struct save *bad_create = save_file_create(bad_parent, 1);
+    expect_null(bad_create);
+    if (bad_create) save_file_close(bad_create);
+    char err_buf[512] = {0};
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+
+    // 3. Empty file (0 bytes).
+    char empty_path[PATH_MAX] = {0};
+    join_path(empty_path, sizeof(empty_path), dir.path, "empty.save");
+    write_raw_file(test_loc_here(), empty_path, "", 0);
+    check_save_file_fail_case(
+            test_loc_here(), "empty", empty_path, "too small");
+
+    // 4. Too-small file (16 bytes: has magic + seal, missing version byte).
+    char small_path[PATH_MAX] = {0};
+    join_path(small_path, sizeof(small_path), dir.path, "small.save");
+    uint64_t hdr16[2] = { expected_magic_top, expected_magic_seal };
+    write_raw_file(test_loc_here(), small_path, hdr16, sizeof(hdr16));
+    check_save_file_fail_case(
+            test_loc_here(), "too_small_16", small_path, "too small");
+
+    // 5. Create a valid baseline file, then test corrupt header & seal copies.
+    char valid_path[PATH_MAX] = {0};
+    join_path(valid_path, sizeof(valid_path), dir.path, "valid.save");
+    struct save *w = save_file_create(valid_path, 7);
+    require_not_null(w);
+    save_write_value(w, (uint32_t) 12345);
+    save_file_close(w);
+
+    uint8_t buf[64] = {0};
+    size_t raw_len = 0;
+    read_raw_file(test_loc_here(), valid_path, buf, sizeof(buf), &raw_len);
+    if (!expect_eq(raw_len, 21)) return;
+
+    // 5a. Corrupt header magic.
+    char bad_magic_path[PATH_MAX] = {0};
+    join_path(bad_magic_path, sizeof(bad_magic_path), dir.path, "bad_magic.save");
+    uint8_t bad_magic_buf[64] = {0};
+    memcpy(bad_magic_buf, buf, raw_len);
+    bad_magic_buf[0] ^= 0xFF;
+    write_raw_file(test_loc_here(), bad_magic_path, bad_magic_buf, raw_len);
+    check_save_file_fail_case(
+            test_loc_here(), "bad_magic", bad_magic_path, "invalid magic");
+
+    // 5b. Corrupt seal magic.
+    char bad_seal_path[PATH_MAX] = {0};
+    join_path(bad_seal_path, sizeof(bad_seal_path), dir.path, "bad_seal.save");
+    uint8_t bad_seal_buf[64] = {0};
+    memcpy(bad_seal_buf, buf, raw_len);
+    bad_seal_buf[8] ^= 0xFF;
+    write_raw_file(test_loc_here(), bad_seal_path, bad_seal_buf, raw_len);
+    check_save_file_fail_case(
+            test_loc_here(), "bad_seal", bad_seal_path, "invalid seal");
+
+    // 6. Version inspection (caller detects version mismatch cleanly).
+    struct save *vchk = save_file_load(valid_path);
+    require_not_null(vchk);
+    expect_ne(save_file_version(vchk), 1);
+    expect_eq(save_file_version(vchk), 7);
+    save_file_close(vchk);
+}
+
+
+// -----------------------------------------------------------------------------
+// save_prof tests
+// -----------------------------------------------------------------------------
+
+static void check_save_prof(void)
+{
+    struct save *save = save_mem_new();
+    require_not_null(save);
+
+    // Dump without enabling prof must be a silent no-op.
+    test_stderr_clear();
+    save_prof_dump(save);
+    char out[1024] = {0};
+    expect_eq(test_stderr_read(out, sizeof(out)), 0);
+
+    // Enable, write something, then re-enable to verify reset.
+    save_prof(save);
+    save_write_magic(save, save_magic_vec32);
+    save_write_value(save, (uint32_t) 1);
+    save_write_magic(save, save_magic_vec32);
+
+    save_mem_reset(save);
+    save_prof(save);
+
+    struct vec32 *v32 = vec32_append(nullptr, 10);
+    struct vec64 *v64 = vec64_append(nullptr, 20);
+    struct htable ht = {0};
+    htable_put(&ht, 1, 100);
+
+    save_write_vec32(save, v32);
+    save_write_vec64(save, v64);
+    save_write_htable(save, &ht);
+
+    static const enum save_magic extra_magics[] = {
+        save_magic_ring16,
+        save_magic_ring32,
+        save_magic_ring64,
+        save_magic_symbol,
+        save_magic_heap,
+        save_magic_bits,
+    };
+
+    for (size_t i = 0; i < array_len(extra_magics); ++i) {
+        save_write_magic(save, extra_magics[i]);
+        save_write_value(save, (uint64_t) (i + 1));
+        save_write_magic(save, extra_magics[i]);
+    }
+
+    test_stderr_clear();
+    save_prof_dump(save);
+    size_t n = test_stderr_read(out, sizeof(out));
+    expect_gt(n, 0);
+
+    static const char *const expected_tags[] = {
+        "save: {total:",
+        "{vc3:",
+        "{vec:",
+        "{rg1:",
+        "{rg3:",
+        "{rg6:",
+        "{ ht:",
+        "{sym:",
+        "{ hp:",
+        "{bit:",
+    };
+    for (size_t i = 0; i < array_len(expected_tags); ++i)
+        expect_not_null(strstr(out, expected_tags[i]));
+
+    // Second dump after save_prof_dump() freed prof must be a silent no-op.
+    test_stderr_clear();
+    save_prof_dump(save);
+    expect_eq(test_stderr_read(out, sizeof(out)), 0);
+
+    // Enabling prof without dumping must still free prof in save_mem_free().
+    save_prof(save);
+    save_write_magic(save, save_magic_bits);
+    save_write_magic(save, save_magic_bits);
+
+    htable_reset(&ht);
+    vec32_free(v32);
+    vec64_free(v64);
+    save_mem_free(save);
+}
+
+
+// -----------------------------------------------------------------------------
+// fs tests
+// -----------------------------------------------------------------------------
+
+static void check_fs_path_and_dir_it(void)
+{
+    [[gnu::cleanup(tmp_dir_cleanup)]] struct tmp_dir dir = tmp_dir_make();
+    require(dir.ok);
+
+    expect(path_is_dir(dir.path));
+    expect(!path_is_file(dir.path));
+
+    char sub_dir[PATH_MAX] = {0};
+    join_path(sub_dir, sizeof(sub_dir), dir.path, "sub");
+    expect_eq(mkdir(sub_dir, 0750), 0);
+    expect(path_is_dir(sub_dir));
+
+    static const char *const hidden_names[] = { ".hidden", ".dotfile" };
+    for (size_t i = 0; i < array_len(hidden_names); ++i) {
+        char p[PATH_MAX] = {0};
+        join_path(p, sizeof(p), dir.path, hidden_names[i]);
+        write_raw_file(test_loc_here(), p, "dot", 3);
+    }
+
+    char alpha_path[PATH_MAX] = {0};
+    char beta_path[PATH_MAX] = {0};
+    join_path(alpha_path, sizeof(alpha_path), dir.path, "alpha.txt");
+    join_path(beta_path, sizeof(beta_path), dir.path, "beta.bin");
+    write_raw_file(test_loc_here(), alpha_path, "hello", 5);
+    write_raw_file(test_loc_here(), beta_path, "world!", 6);
+
+    expect(path_is_file(alpha_path));
+    expect(!path_is_dir(alpha_path));
+    expect(file_exists(alpha_path));
+    expect_eq(file_len_p(alpha_path), 5);
+
+    char missing[PATH_MAX] = {0};
+    join_path(missing, sizeof(missing), dir.path, "does_not_exist");
+    expect(!file_exists(missing));
+
+    struct dir_it *it = dir_it(dir.path);
+    require_not_null(it);
+
+    bool seen_alpha = false;
+    bool seen_beta = false;
+    bool seen_sub = false;
+    size_t count = 0;
+
+    while (dir_it_next(it)) {
+        const char *name = dir_it_name(it);
+        const char *full = dir_it_path(it);
+        expect_ne(name[0], '.');
+
+        char exp_full[PATH_MAX] = {0};
+        join_path(exp_full, sizeof(exp_full), dir.path, name);
+        expect_str_eq(full, exp_full);
+
+        if (strcmp(name, "alpha.txt") == 0) {
+            expect(!seen_alpha);
+            seen_alpha = true;
+        }
+        else if (strcmp(name, "beta.bin") == 0) {
+            expect(!seen_beta);
+            seen_beta = true;
+        }
+        else if (strcmp(name, "sub") == 0) {
+            expect(!seen_sub);
+            seen_sub = true;
+        }
+        else {
+            expect_fail("unexpected dir_it entry: %s", name);
+        }
+        count++;
+    }
+
+    expect_eq(count, 3);
+    expect(seen_alpha);
+    expect(seen_beta);
+    expect(seen_sub);
+
+    dir_it_free(it);
+    dir_it_free(nullptr);
+}
+
+static void check_fs_tmp_swap_and_mfile(void)
+{
+    [[gnu::cleanup(tmp_dir_cleanup)]] struct tmp_dir dir = tmp_dir_make();
+    require(dir.ok);
+
+    // Missing parent dir error path in file_create_tmp().
+    char bad_tmp[PATH_MAX] = {0};
+    join_path(bad_tmp, sizeof(bad_tmp), dir.path, "no_dir/file.dat");
+    test_stderr_clear();
+    expect_eq(file_create_tmp(bad_tmp, 64), -1);
+    char err_buf[256] = {0};
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+
+    // 1. file_create_tmp + file_tmp_swap + file_len + file_truncate.
+    char target[PATH_MAX] = {0};
+    char tmp_path[PATH_MAX] = {0};
+    char bak_path[PATH_MAX] = {0};
+    join_path(target, sizeof(target), dir.path, "data.bin");
+    join_path(tmp_path, sizeof(tmp_path), dir.path, "data.bin.tmp");
+    join_path(bak_path, sizeof(bak_path), dir.path, "data.bin.bak");
+
+    static const char v1[] = "first_version_payload";
+    int fd1 = file_create_tmp(target, sizeof(v1) - 1);
+    if (!expect_ge(fd1, 0)) return;
+    expect_eq(file_len(fd1), sizeof(v1) - 1);
+    expect_eq(write(fd1, v1, sizeof(v1) - 1), (ssize_t) (sizeof(v1) - 1));
+    expect_eq(close(fd1), 0);
+
+    file_tmp_swap(target);
+    expect(file_exists(target));
+    expect(!file_exists(tmp_path));
+    expect(!file_exists(bak_path));
+
+    struct mfile mf1 = mfile_open(target);
+    require_not_null(mf1.ptr);
+    expect_eq(mf1.len, sizeof(v1) - 1);
+    expect_mem_eq(mf1.ptr, v1, sizeof(v1) - 1);
+    mfile_close(&mf1);
+    expect_null(mf1.ptr);
+
+    // 2. mfilew_create_tmp + overwrite swap -> creates .bak with v1.
+    static const char v2[] = "second_version";
+    struct mfilew mfw = mfilew_create_tmp(target, sizeof(v2) - 1);
+    require_not_null(mfw.ptr);
+    memcpy(mfw.ptr, v2, sizeof(v2) - 1);
+    mfilew_close(&mfw);
+    expect_null(mfw.ptr);
+
+    file_tmp_swap(target);
+    expect(file_exists(target));
+    expect(!file_exists(tmp_path));
+    expect(file_exists(bak_path));
+
+    struct mfile mf2 = mfile_open(target);
+    require_not_null(mf2.ptr);
+    expect_eq(mf2.len, sizeof(v2) - 1);
+    expect_mem_eq(mf2.ptr, v2, sizeof(v2) - 1);
+    mfile_close(&mf2);
+
+    struct mfile mfbak = mfile_open(bak_path);
+    require_not_null(mfbak.ptr);
+    expect_eq(mfbak.len, sizeof(v1) - 1);
+    expect_mem_eq(mfbak.ptr, v1, sizeof(v1) - 1);
+    mfile_close(&mfbak);
+
+    // Truncate check.
+    file_truncate(target, 6);
+    expect_eq(file_len_p(target), 6);
+
+    // 3. mfile_writer round-trip including mfile_writer_reset().
+    char text_path[PATH_MAX] = {0};
+    join_path(text_path, sizeof(text_path), dir.path, "out.txt");
+
+    struct mfile_writer writer = {0};
+    mfile_writer_open(&writer, text_path, 256);
+    mfile_write(&writer, "discarded");
+    expect_eq(mfile_writer_reset(&writer), &writer);
+    mfile_write(&writer, "alpha=");
+    mfile_writef(&writer, "%d:%s", 42, "ok");
+    mfile_writer_close(&writer);
+
+    struct mfile mftxt = mfile_open(text_path);
+    require_not_null(mftxt.ptr);
+    static const char exp_txt[] = "alpha=42:ok";
+    expect_eq(mftxt.len, sizeof(exp_txt) - 1);
+    expect_mem_eq(mftxt.ptr, exp_txt, sizeof(exp_txt) - 1);
+    mfile_close(&mftxt);
+}
+
+
+// -----------------------------------------------------------------------------
+// main
+// -----------------------------------------------------------------------------
+
+int main(int argc, char **argv)
+{
+    static const struct test_case tests[] = {
+        test_case(check_save_mem_primitives),
+        test_case(check_save_mem_growth_and_bounds),
+        test_case(check_save_file_roundtrip_and_swap),
+        test_case(check_save_file_errors),
+        test_case(check_save_prof),
+        test_case(check_fs_path_and_dir_it),
+        test_case(check_fs_tmp_swap_and_mfile),
+    };
+
+    return test_main(argc, argv, tests, array_len(tests));
+}

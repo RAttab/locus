@@ -22,13 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
 valgrind`, `make analyze`, and code-mutation checks.*
 
-- **`[neon]` Fix `save` & `fs` + `test/save_test.c`**:
-  - `src/utils/save_file.c:92,96,106,154`: Remove unreachable `munmap`, add
-    missing `mem_free(save)` on failure paths, and leave `save->grow = nullptr`
-    in `save_file_load()`.
-  - Add `test/save_test.c` covering `save_mem`, `save_file` atomic swap/seal,
-    and `save_prof`.
-
 - **`[neon]` Fix `token` & `config` + `test/token_test.c`, `test/config_test.c`**:
   - `src/utils/token.c:75,223`: Fix 1-byte past-EOF dereference in `token_inc()`
     and move `token_eof()` check after consuming `'$'` in `case token_reg:`.

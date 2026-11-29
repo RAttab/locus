@@ -11,9 +11,9 @@
 // save
 // -----------------------------------------------------------------------------
 
-static const uint64_t save_magic_top = 0xFF2E5355434F4CFF; // \xffLOCUS.\xff
-static const uint64_t save_magic_seal = 0xFF4C4F4355532EFF; // \xff.SUCOL\xff
-static const size_t save_chunks = 10 * sys_page_len;
+static constexpr uint64_t save_magic_top = 0xFF2E5355434F4CFF; // \xffLOCUS.\xff
+static constexpr uint64_t save_magic_seal = 0xFF4C4F4355532EFF; // \xff.SUCOL\xff
+static constexpr size_t save_chunks = 10 * sys_page_len;
 
 typedef void (*save_grow_fn) (struct save *, size_t len);
 
@@ -34,6 +34,7 @@ struct save
 static void save_free(struct save *save)
 {
     mem_free(save->prof);
+    save->prof = nullptr;
 }
 
 bool save_eof(struct save *save)
@@ -71,10 +72,12 @@ void *save_bytes(struct save *save)
 
 size_t save_write(struct save *save, const void *src, size_t len)
 {
-    if (unlikely(save->it + len > save->end)) {
+    size_t avail = save->end - save->it;
+    if (unlikely(len > avail)) {
         if (save->grow) save->grow(save, len);
-        else len = save->end - save->it;
+        else len = avail;
     }
+    if (unlikely(!len)) return 0;
 
     memcpy(save->it, src, len);
     save->it += len;
@@ -83,8 +86,9 @@ size_t save_write(struct save *save, const void *src, size_t len)
 
 size_t save_read(struct save *save, void *dst, size_t len)
 {
-    if (unlikely(save->it + len > save->end))
-        len = save->end - save->it;
+    size_t avail = save->end - save->it;
+    if (unlikely(len > avail)) len = avail;
+    if (unlikely(!len)) return 0;
 
     assert(save_len(save) + len <= save_cap(save));
     memcpy(dst, save->it, len);
@@ -94,8 +98,8 @@ size_t save_read(struct save *save, void *dst, size_t len)
 
 size_t save_read_skip(struct save *save, size_t len)
 {
-    if (unlikely(save->it + len > save->end))
-        len = save->end - save->it;
+    size_t avail = save->end - save->it;
+    if (unlikely(len > avail)) len = avail;
 
     assert(save_len(save) + len <= save_cap(save));
     save->it += len;
@@ -104,6 +108,9 @@ size_t save_read_skip(struct save *save, size_t len)
 
 size_t save_copy(struct save *dst, struct save *src, size_t len)
 {
+    size_t avail = src->end - src->it;
+    if (unlikely(len > avail)) len = avail;
+
     size_t bytes = save_write(dst, src->it, len);
     save_read_skip(src, bytes);
     return bytes;
@@ -114,12 +121,12 @@ void save_write_magic(struct save *save, enum save_magic value)
 {
     save_write(save, &value, sizeof(value));
 
-    if (unlikely(save->prof != NULL)) {
+    if (unlikely(save->prof != nullptr)) {
         struct save_prof *prof = save->prof;
-        const size_t prev = prof->depth - 1;
         const size_t it = save_len(save);
 
-        if (prof->depth && prof->stack[prev].magic == value) {
+        if (prof->depth && prof->stack[prof->depth - 1].magic == value) {
+            const size_t prev = prof->depth - 1;
             prof->bytes[value] += it - prof->stack[prev].it;
             prof->depth--;
         }
@@ -134,8 +141,11 @@ void save_write_magic(struct save *save, enum save_magic value)
 
 bool save_read_magic(struct save *save, enum save_magic exp)
 {
-    enum save_magic value = 0;
-    save_read(save, &value, sizeof(value));
+    enum save_magic value = save_magic_nil;
+    if (save_read(save, &value, sizeof(value)) != sizeof(value)) {
+        errf("eof while reading magic %x", (unsigned) exp);
+        return false;
+    }
     if (likely(value == exp)) return true;
 
     errf("invalid magic %x != %x", (unsigned) value, (unsigned) exp);
@@ -336,5 +346,5 @@ void save_prof_dump(struct save *save)
     fprintf(stderr, "%s", buffer);
 
     mem_free(save->prof);
-    save->prof = NULL;
+    save->prof = nullptr;
 }

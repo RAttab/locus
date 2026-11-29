@@ -15,7 +15,7 @@
 // save_file
 // -----------------------------------------------------------------------------
 
-enum save_mode
+enum save_mode : uint8_t
 {
     save_mode_nil = 0,
     save_mode_write,
@@ -42,20 +42,23 @@ static void save_file_grow(struct save *save, size_t len)
 
     size_t cap = save_cap(save);
     const size_t old = save_len(save);
-    const size_t need = save_len(save) + len;
+    size_t need = 0;
+    if (ckd_add(&need, old, len))
+        failf("save file size overflow: '%zu' + '%zu'", old, len);
 
     assert(need > cap);
     while (need >= cap) cap += save_chunks;
 
-    if (file->fd && ftruncate(file->fd, cap) == -1)
+    if (file->fd >= 0 && ftruncate(file->fd, cap) == -1)
         failf_errno("unable to grow file '%lx'", cap);
 
-    save->base = mremap(save->base, save_cap(save), cap, MREMAP_MAYMOVE);
-    if (save->base == MAP_FAILED) {
+    void *base = mremap(save->base, save_cap(save), cap, MREMAP_MAYMOVE);
+    if (base == MAP_FAILED) {
         failf_errno("unable to remap '%p' from '%zu' to '%zu'",
                 save->base, save_cap(save), cap);
     }
 
+    save->base = base;
     save->it = save->base + old;
     save->end = save->base + cap;
 }
@@ -65,16 +68,22 @@ struct save *save_file_create(const char *path, uint8_t version)
     struct save *save = mem_struct_alloc_t(save, struct save_file, 1);
     struct save_file *file = save_file_ptr(save);
 
+    size_t path_len = strlen(path);
+    if (path_len + 4 >= sizeof(file->dst)) {
+        errf("save path too long: '%s'", path);
+        goto fail_create;
+    }
+
     file->mode = save_mode_write;
     file->version = version;
-    strcpy(file->dst, path);
+    memcpy(file->dst, path, path_len + 1);
     save->grow = save_file_grow;
 
     file->fd = file_create_tmp(path, save_chunks);
     if (file->fd < 0) goto fail_create;
 
     const size_t cap = save_chunks;
-    save->base = mmap(0, cap, PROT_WRITE, MAP_SHARED, file->fd, 0);
+    save->base = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, file->fd, 0);
     if (save->base == MAP_FAILED) {
         errf_errno("unable to mmap '%s'", path);
         goto fail_mmap;
@@ -89,12 +98,12 @@ struct save *save_file_create(const char *path, uint8_t version)
 
     return save;
 
-    munmap(save->base, save_cap(save));
   fail_mmap:
     close(file->fd);
   fail_create:
     save_free(save);
-    return NULL;
+    mem_free(save);
+    return nullptr;
 }
 
 struct save *save_file_load(const char *path)
@@ -103,7 +112,6 @@ struct save *save_file_load(const char *path)
     struct save_file *file = save_file_ptr(save);
 
     file->mode = save_mode_read;
-    save->grow = save_file_grow;
 
     file->fd = open(path, O_RDONLY);
     if (file->fd == -1) {
@@ -118,8 +126,16 @@ struct save *save_file_load(const char *path)
         goto fail_stat;
     }
 
+    constexpr size_t header_len =
+            sizeof(save_magic_top) + sizeof(save_magic_seal) + sizeof(file->version);
+    if (stat.st_size < (off_t) header_len) {
+        errf("save file '%s' too small: %jd < %zu",
+                path, (intmax_t) stat.st_size, header_len);
+        goto fail_stat;
+    }
+
     const size_t cap = stat.st_size;
-    save->base = mmap(0, cap, PROT_READ, MAP_PRIVATE, file->fd, 0);
+    save->base = mmap(nullptr, cap, PROT_READ, MAP_PRIVATE, file->fd, 0);
     if (save->base == MAP_FAILED) {
         errf_errno("unable to mmap '%s'", path);
         goto fail_mmap;
@@ -130,13 +146,13 @@ struct save *save_file_load(const char *path)
 
     uint64_t magic = save_read_type(save, typeof(magic));
     if (magic != save_magic_top) {
-        errf_errno("invalid magic '%lx' on save '%s'", magic, path);
+        errf("invalid magic '%lx' on save '%s'", magic, path);
         goto fail_magic;
     }
 
-    uint64_t seal = save_read_type(save, typeof(magic));
+    uint64_t seal = save_read_type(save, typeof(seal));
     if (seal != save_magic_seal) {
-        errf_errno("invalid seal '%lx' on save '%s'", seal, path);
+        errf("invalid seal '%lx' on save '%s'", seal, path);
         goto fail_seal;
     }
 
@@ -152,7 +168,8 @@ struct save *save_file_load(const char *path)
     close(file->fd);
   fail_open:
     save_free(save);
-    return NULL;
+    mem_free(save);
+    return nullptr;
 }
 
 static void save_file_seal(struct save *save)
@@ -178,6 +195,7 @@ static void save_file_seal(struct save *save)
 
 void save_file_close(struct save *save)
 {
+    if (!save) return;
     save_file_seal(save);
     munmap(save->base, save_cap(save));
     close(save_file_ptr(save)->fd);

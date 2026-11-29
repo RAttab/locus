@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= ring rng bits vec heap htable hset str color
+TEST ?= ring rng bits vec heap htable hset str color save
 TEST_ARGS ?=
 
 DEPS = glfw3 opengl freetype2
