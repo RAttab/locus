@@ -14,7 +14,7 @@ translation units into `liblocus.a` and linked with baked binary resources
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
 ├── docs/                  # Project, architecture, build, style, copy, todo docs
-├── res/                   # Raw fonts, GLSL shaders, TGA/XCF textures
+├── res/                   # Raw fonts and GLSL shaders
 │   └── res.md             # Resource inventory and format guide
 ├── src/
 │   ├── common.h / .c      # Ubiquitous compiler macros, 128-bit ints, mem_* allocators

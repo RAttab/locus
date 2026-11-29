@@ -40,9 +40,6 @@
         DB_RES db_font_italic "./res" "/font/IbmPlexMonoItalic.otf"
         DB_RES db_font_bold "./res" "/font/IbmPlexMonoBold.otf"
 
-	DB_RES db_texture_cursor "./res" "/textures/cursor.tga"
-	DB_RES db_texture_star "./res" "/textures/star.tga"
-
         DB_RES db_shader_prim_vert "./res" "/shaders/prim.vert"
         DB_RES db_shader_prim_frag "./res" "/shaders/prim.frag"
         DB_RES db_shader_tex_vert "./res" "/shaders/tex.vert"

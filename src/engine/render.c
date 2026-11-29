@@ -28,13 +28,10 @@ enum render_type : unsigned
 
     render_type_prim_line,
     render_type_prim_tri,
-    render_type_tex_star,
     render_type_font_base,
     render_type_font_bold,
 
     render_type_len,
-
-    render_type_tex_cursor,
 };
 
 
@@ -77,17 +74,6 @@ static void render_buffer_init(
         break;
     }
 
-    case render_type_tex_star: {
-        buffer->shader = shader_id(shader_tex);
-        buffer->texture = texture_id(texture_star);
-        break;
-    }
-    case render_type_tex_cursor: {
-        buffer->shader = shader_id(shader_tex);
-        buffer->texture = texture_id(texture_cursor);
-        break;
-    }
-
     case render_type_font_base: {
         buffer->shader = shader_id(shader_font);
         buffer->texture = font_id(font_base);
@@ -121,32 +107,6 @@ static void render_buffer_init(
                 array_len(verts[0].fg), GL_FLOAT, GL_FALSE,
                 sizeof(verts[0]), (void *) offsetof(struct vertex_prim, fg));
         glEnableVertexAttribArray(1);
-
-        break;
-    }
-
-    case render_type_tex_star:
-    case render_type_tex_cursor: {
-        struct vertex_tex *verts = buffer->v.tex;
-        buffer->vertex_len = sizeof(*verts);
-
-        glVertexAttribPointer(
-                0,
-                array_len(verts[0].pos), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_tex, pos));
-        glEnableVertexAttribArray(0);
-
-        glVertexAttribPointer(
-                1,
-                array_len(verts[0].fg), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_tex, fg));
-        glEnableVertexAttribArray(1);
-
-        glVertexAttribPointer(
-                2,
-                array_len(verts[0].tex), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_tex, tex));
-        glEnableVertexAttribArray(2);
 
         break;
     }
@@ -221,8 +181,6 @@ static union vertex_ptr render_buffer_push_vertex(struct render_buffer *buffer)
     {
     case render_type_prim_line:
     case render_type_prim_tri: { ptr.prim = buffer->v.prim + buffer->vlen; break; }
-    case render_type_tex_star:
-    case render_type_tex_cursor: { ptr.tex = buffer->v.tex + buffer->vlen; break; }
     case render_type_font_base:
     case render_type_font_bold: { ptr.font = buffer->v.font + buffer->vlen; break; }
     default: { assert(false); }
@@ -257,8 +215,6 @@ static void render_buffer_push_index(
     {
     case render_type_prim_line:
     case render_type_prim_tri: { index = ptr.prim - buffer->v.prim; break; }
-    case render_type_tex_star:
-    case render_type_tex_cursor: { index = ptr.tex - buffer->v.tex; break; }
     case render_type_font_base:
     case render_type_font_bold: { index = ptr.font - buffer->v.font; break; }
     default: { assert(false); }
@@ -289,8 +245,6 @@ static void render_buffer_draw(struct render_buffer *buffer)
     switch (buffer->type)
     {
     case render_type_prim_line: { draw = GL_LINES; break; }
-    case render_type_tex_star:
-    case render_type_tex_cursor: { texture = GL_TEXTURE_2D; break; }
     case render_type_font_base:
     case render_type_font_bold: { texture = GL_TEXTURE_2D_ARRAY; break; }
     default: { break; }
@@ -322,7 +276,6 @@ static struct
         size_t len;
     } layers;
 
-    struct render_buffer cursor;
     struct render_buffer buffer[render_layer_cap][render_type_len];
 } render;
 
@@ -338,8 +291,6 @@ static void render_init(void)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-
-    render_buffer_init(&render.cursor, render_type_tex_cursor);
 }
 
 static void render_close(void)
@@ -347,7 +298,6 @@ static void render_close(void)
     for (render_layer layer = 0; layer < render.layers.max; ++layer)
         for (enum render_type type = 0; type < render_type_len; ++type)
             render_buffer_close(&render.buffer[layer][type]);
-    render_buffer_close(&render.cursor);
 }
 
 render_layer render_layer_push(render_layer n)
@@ -388,7 +338,6 @@ void render_clear(void)
     for (render_layer layer = 0; layer < render.layers.max; ++layer)
         for (enum render_type type = 0; type < render_type_len; ++type)
             render_buffer_clear(&render.buffer[layer][type]);
-    render_buffer_clear(&render.cursor);
 
     render.layers.top = render.layers.max = render.layers.len = 0;
 }
@@ -401,7 +350,6 @@ void render_draw(void)
     for (render_layer layer = 0; layer < render.layers.max; ++layer)
         for (enum render_type type = 0; type < render_type_len; ++type)
             render_buffer_draw(&render.buffer[layer][type]);
-    render_buffer_draw(&render.cursor);
 
     glfwSwapBuffers(engine_window());
 }
@@ -409,12 +357,8 @@ void render_draw(void)
 static struct render_buffer *render_buffer(
         render_layer layer, enum render_type type)
 {
-    struct render_buffer *buffer = &render.cursor;
-
-    if (likely(type != render_type_tex_cursor)) {
-        assert(layer < render.layers.top);
-        buffer = &render.buffer[layer][type];
-    }
+    assert(layer < render.layers.top);
+    struct render_buffer *buffer = &render.buffer[layer][type];
 
     render_buffer_init(buffer, type);
     return buffer;
@@ -717,136 +661,6 @@ void render_circle_fill_a(
 
         *v->prim = (struct vertex_prim) {
             .pos = render_project_pos(layer, p, area),
-            .fg = { e[0], e[1], e[2], e[3] },
-        };
-    }
-
-    vp[vn] = vp[0];
-    for (size_t i = 0; i < vn; ++i) {
-        render_buffer_push_index(buffer, vx);
-        render_buffer_push_index(buffer, vp[i]);
-        render_buffer_push_index(buffer, vp[i + 1]);
-    }
-}
-
-static void render_tex_a(
-        render_layer layer,
-        enum render_type type,
-        struct rgba fg,
-        struct rect r,
-        struct rect area)
-{
-    struct render_buffer *buffer = render_buffer(layer, type);
-    render_buffer_reserve_vertex(buffer, 4);
-    render_buffer_reserve_index(buffer, 6);
-
-    union vertex_ptr va = render_buffer_push_vertex(buffer);
-    *va.tex = (struct vertex_tex) {
-        .pos = render_project_pos(layer, make_pos(r.x, r.y), area),
-        .tex = { 0.0f, 1.0f },
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vb = render_buffer_push_vertex(buffer);
-    *vb.tex = (struct vertex_tex) {
-        .pos = render_project_pos(layer, make_pos(r.x + r.w, r.y), area),
-        .tex = { 1.0f, 1.0f },
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vc = render_buffer_push_vertex(buffer);
-    *vc.tex = (struct vertex_tex) {
-        .pos = render_project_pos(layer, make_pos(r.x, r.y + r.h), area),
-        .tex = { 0.0f, 0.0f },
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vd = render_buffer_push_vertex(buffer);
-    *vd.tex = (struct vertex_tex) {
-        .pos = render_project_pos(layer, make_pos(r.x + r.w, r.y + r.h), area),
-        .tex = { 1.0f, 0.0f },
-        .fg = render_project_rgba(fg),
-    };
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vb);
-    render_buffer_push_index(buffer, vd);
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vc);
-    render_buffer_push_index(buffer, vd);
-}
-
-unit render_cursor_size(void)
-{
-    return engine_area().w / 96;
-}
-
-static void render_cursor(struct pos p)
-{
-    unit size = render_cursor_size();
-    struct rect r = make_rect(p.x, p.y, size, size);
-    render_tex_a(render_layer_cap, render_type_tex_cursor, rgba_white(), r, engine_area());
-}
-
-void render_star(
-        render_layer layer,
-        struct rgba center,
-        struct rgba edge,
-        struct pos pos,
-        unit radius,
-        struct rect area)
-{
-    constexpr size_t arcs = 3;
-    constexpr size_t vn = arcs * 4;
-    constexpr float ar = 2 * f32_pi / vn;
-
-    // Render star is called a lot and our arcs value is constant so we can
-    // pre-compute this table to save on processing time.
-    static const float a[vn][2] = {
-        [ 0] = { cos( 0 * ar), sin( 0 * ar) },
-        [ 1] = { cos( 1 * ar), sin( 1 * ar) },
-        [ 2] = { cos( 2 * ar), sin( 2 * ar) },
-        [ 3] = { cos( 3 * ar), sin( 3 * ar) },
-        [ 4] = { cos( 4 * ar), sin( 4 * ar) },
-        [ 5] = { cos( 5 * ar), sin( 5 * ar) },
-        [ 6] = { cos( 6 * ar), sin( 6 * ar) },
-        [ 7] = { cos( 7 * ar), sin( 7 * ar) },
-        [ 8] = { cos( 8 * ar), sin( 8 * ar) },
-        [ 9] = { cos( 9 * ar), sin( 9 * ar) },
-        [10] = { cos(10 * ar), sin(10 * ar) },
-        [11] = { cos(11 * ar), sin(11 * ar) },
-    };
-
-    struct render_buffer *buffer = render_buffer(layer, render_type_tex_star);
-    render_buffer_reserve_vertex(buffer, 1 + vn);
-    render_buffer_reserve_index(buffer, 3 * vn);
-
-    constexpr float tr = 0.5f;
-    float t[2] = { tr, tr };
-
-    union vertex_ptr vx = render_buffer_push_vertex(buffer);
-    *vx.tex = (struct vertex_tex) {
-        .pos = render_project_pos(layer, pos, area),
-        .tex = { t[0], t[1] },
-        .fg = render_project_rgba(center),
-    };
-
-    const float e[4] = render_project_rgba(edge);
-
-    union vertex_ptr vp[vn + 1] = {0};
-    for (size_t i = 0; i < vn; ++i) {
-        struct pos p = {
-            .x = pos.x + (unit) (radius * a[i][0]),
-            .y = pos.y + (unit) (radius * a[i][1]),
-        };
-
-        union vertex_ptr *v = vp + i;
-        *v = render_buffer_push_vertex(buffer);
-
-        *v->tex = (struct vertex_tex) {
-            .pos = render_project_pos(layer, p, area),
-            .tex = { t[0] + tr * a[i][0], t[1] + tr * a[i][1] },
             .fg = { e[0], e[1], e[2], e[3] },
         };
     }

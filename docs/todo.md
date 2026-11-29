@@ -46,7 +46,7 @@ and get `make locus` building and exiting `0`.*
   - Remove `opus`, `alsa`, `ffmpeg`, `SOUNDS`, `OPUS`, and `sounds` rules from
     `Makefile`.
 
-- [ ] **1.3 `[hydrogen]` Switch to OS cursor & drop `cursor` / `star` textures**:
+- [x] **1.3 `[hydrogen]` Switch to OS cursor & drop `cursor` / `star` textures**:
   - Remove `GLFW_CURSOR_HIDDEN` in `src/engine/engine.c:147` to use the native
     OS hardware cursor.
   - Remove `render.cursor`, `render_cursor()`, `render_cursor_size()` (replace

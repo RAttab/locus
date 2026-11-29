@@ -144,7 +144,6 @@ void engine_init(void)
     engine.viewport = make_dim(width, height);
     glViewport(0, 0, width, height);
 
-    glfwSetInputMode(engine.window, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
     glfwSetInputMode(engine.window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
 
     events_init();
@@ -250,7 +249,6 @@ static bool engine_step(void)
     render_clear();
     {
         ux_render();
-        render_cursor(ev_mouse_pos());
     }
     render_draw();
 

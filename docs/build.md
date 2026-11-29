@@ -44,7 +44,6 @@ No external `res/` folder is read at runtime. All assets are embedded into ELF
 flowchart LR
     SH["res/shaders/*"] -- "glslang (--glsl-version 430)" --> BSH["build/shaders/*.glsl (stamp)"]
     F["res/font/*.otf"] --> R["src/res.S (.incbin)"]
-    T["res/textures/*.tga"] --> R
     SH --> R
     BSH -. "order dep" .-> R
     LIB["src/*.c -> build/obj/*.o -> build/liblocus.a"] --> BIN["build/locus"]
@@ -62,7 +61,6 @@ two global object symbols in `.section .rodata`:
 
 Subsystems bind these symbols with `extern` declarations—no filesystem I/O:
 - Fonts (`engine/fonts.c`): `db_font_{regular,italic,bold}_{data,len}`
-- Textures (`engine/textures.c`): `db_texture_{cursor,star}_{data,len}`
 - Shaders (`engine/shaders.c`): `db_shader_{prim,tex,font}_{vert,frag}_{data,len}`
 
 ### Adding a New Baked Resource
