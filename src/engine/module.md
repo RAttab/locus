@@ -13,9 +13,9 @@ thread pools.
 | [`types.h`](types.h) | `unit` (`int64_t`), `struct pos`, `struct dim`, `struct rect` geometry helpers. |
 | [`engine.h`](engine.h) / [`.c`](engine.c) | GLFW window/context lifecycle, 60 Hz main loop, DPI/cell metrics, `~/.locus` setup. |
 | [`events.h`](events.h) / [`.c`](events.c) | Per-frame 64-event consumptive input queue (key, mouse button, scroll) and mouse delta state. |
-| [`shaders.c`](shaders.c) | Compiles and links embedded GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`). |
+| [`shaders.c`](shaders.c) | Embeds (`#embed`), compiles, and links GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`). |
 | [`textures.c`](textures.c) | Decodes embedded 32-bit RLE `.tga` images into mipmapped `GL_TEXTURE_2D`s (no built-in textures currently registered). |
-| [`fonts.c`](fonts.c) | Rasterizes embedded `.otf` faces (`base`, `bold`, `italic`) via FreeType into `GL_TEXTURE_2D_ARRAY`s. |
+| [`fonts.c`](fonts.c) | Embeds (`#embed`) and rasterizes `.otf` faces (`base`, `bold`, `italic`) via FreeType into `GL_TEXTURE_2D_ARRAY`s. |
 | [`render.h`](render.h) / [`.c`](render.c) | Z-layer stack and dynamic CPU-batched VAO/VBO/EBO renderer for lines, tris, circles, textures, and text. |
 | [`threads.h`](threads.h) / [`.c`](threads.c) | `pthread` pool allocator with `sched_setaffinity` per-core pinning and atomic join flags. |
 

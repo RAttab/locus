@@ -1,15 +1,15 @@
 # Resources (`res/`)
 
 All runtime assets live under `res/` and are baked into the `locus` binary's
-`.rodata` section via [`src/res.S`](../src/res.S) (see
-[`docs/build.md`](../docs/build.md) for the build pipeline).
+`.rodata` section via C23 `#embed` (see [`docs/build.md`](../docs/build.md) for
+the build pipeline).
 
 ## Directory Inventory
 
-| Directory | Files | Baked Symbols (`src/res.S`) | Loader |
+| Directory | Files | Baked Arrays (`#embed`) | Loader |
 | :--- | :--- | :--- | :--- |
-| `res/font/` | 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{regular,italic,bold}_{data,len}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
-| `res/shaders/` | `prim.{vert,frag}`, `tex.{vert,frag}`, `font.{vert,frag}` | `db_shader_{prim,tex,font}_{vert,frag}_{data,len}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
+| `res/font/` | 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{regular,italic,bold}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
+| `res/shaders/` | `prim.{vert,frag}`, `tex.{vert,frag}`, `font.{vert,frag}` | `db_shader_{prim,tex,font}_{vert,frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
 
 ## Formats & Constraints
 

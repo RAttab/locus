@@ -1,7 +1,8 @@
 # Testing Guidelines
 
 Tests live in `test/<suite>_test.c` and compile into standalone executables in
-`build/test/<suite>` linked against `liblocus.a` and `src/res.S`.
+`build/test/<suite>` (or `build/san/test/<suite>` under sanitizers) linked
+against `liblocus.a`.
 
 > **Note**: The test harness is slated for an upgrade to non-aborting assertions
 > and single-test CLI targeting (see [`docs/todo.md`](../docs/todo.md)).
@@ -94,7 +95,10 @@ int main(int, char **)
 ## Running & Registering Suites
 
 - Run a single suite: `make test-<suite>` (e.g., `make test-ring`).
+- Run under ASan + UBSan: `make san` or `make san-<suite>` (e.g., `make san-ring`).
 - Run under Valgrind: `make valgrind-<suite>` (e.g., `make valgrind-ring`).
-- Run multiple suites: `make TEST="ring rng" test` or `make TEST="ring rng" valgrind`.
+- Run multiple suites: `make TEST="ring rng" test`, `make TEST="ring rng" san`, or `make TEST="ring rng" valgrind`.
+- Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/` and `test/*_test.c`).
+- Run full pre-review gate: `make check` (`all`, `test`, `san`, `valgrind`, `analyze`).
 - When adding a new silent `test/<suite>_test.c`, append `<suite>` to `TEST ?=`
-  in [`Makefile`](../Makefile) so default `make test` and `make valgrind` run it.
+  in [`Makefile`](../Makefile) so default `make test`, `make san`, and `make valgrind` run it.

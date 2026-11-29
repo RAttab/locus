@@ -21,16 +21,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 *Stand up strict automated gates before running codebase-wide refactors.*
 
-- **`[neon]` Modernize `Makefile`, `-std=gnu23`, Sanitizers, `-fanalyzer`, & C23 `#embed`**:
-  - Update `Makefile` from `-std=gnu2x` to `-std=gnu23` (or `-std=gnu2y`).
-  - Migrate embedded fonts (`src/engine/fonts.c`) and shaders
-    (`src/engine/shaders.c`) from `.incbin` to C23 `#embed`, delete `src/res.S`
-    and `ASM` rules in `Makefile`, and fix `make all` (`all: shaders locus test`).
-  - Add `make san` / `make san-<suite>` (`-fsanitize=address,undefined
-    -fno-omit-frame-pointer -fno-sanitize-recover=all`), `make analyze`
-    (`gcc -fanalyzer -fsyntax-only`), and an aggregate `make check` pre-review
-    gate target (`all`, `test`, `san`, `valgrind`, `analyze`).
-
 - **`[design]` -> `[neon]` Strengthen GCC warnings & remove trampolines**:
   - Audit and enable high-signal flags in `Makefile`: `-Werror`, `-Wlogical-op`,
     `-Wduplicated-cond`, `-Wduplicated-branches`, `-Wnull-dereference`,
