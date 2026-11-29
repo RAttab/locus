@@ -102,7 +102,7 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 - **Type-safe macros & X-headers**:
   - Wrap multi-statement expression macros in GNU statement expressions
     `({ ... })`, bind arguments once to `typeof(...)` locals to prevent double
-    evaluation, and enforce type equality with `_Generic` (`locus_assert_type_eq`).
+    evaluation, and enforce type equality with `_Generic` where needed.
   - Wrap statement-only macros in `do { ... } while (false)`.
   - Implement value-typed generic containers with parameterized include headers
     (`utils/vecx.h`, `utils/ringx.h`) that `#undef` all parameters at EOF.

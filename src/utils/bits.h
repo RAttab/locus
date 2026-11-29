@@ -12,16 +12,16 @@ struct save;
 
 
 // -----------------------------------------------------------------------------
-// builtins
+// bitops
 // -----------------------------------------------------------------------------
 
-inline size_t u64_pop(uint64_t x) { return __builtin_popcountl(x); }
+inline size_t u64_pop(uint64_t x) { return stdc_count_ones(x); }
 
-inline size_t u32_clz(uint32_t x) { return likely(x) ? __builtin_clz(x) : 32; }
-inline size_t u64_clz(uint64_t x) { return likely(x) ? __builtin_clzl(x) : 64; }
-inline size_t u64_log2(uint64_t x) { return likely(x) ? 63 - u64_clz(x) : 0; }
+inline size_t u32_clz(uint32_t x) { return stdc_leading_zeros(x); }
+inline size_t u64_clz(uint64_t x) { return stdc_leading_zeros(x); }
+inline size_t u64_log2(uint64_t x) { return likely(x) ? stdc_bit_width(x) - 1 : 0; }
 
-inline size_t u64_ctz(uint64_t x) { return likely(x) ? __builtin_ctzl(x) : 64; }
+inline size_t u64_ctz(uint64_t x) { return stdc_trailing_zeros(x); }
 
 
 // -----------------------------------------------------------------------------
@@ -57,20 +57,20 @@ inline size_t align_cache(size_t sz)
 
 inline uint8_t u8_saturate_add(uint64_t val, uint64_t add)
 {
-    val += add;
-    return val > UINT8_MAX ? UINT8_MAX : val;
+    uint8_t out = 0;
+    return ckd_add(&out, val, add) ? UINT8_MAX : out;
 }
 
 inline uint16_t u16_saturate_add(uint64_t val, uint64_t add)
 {
-    val += add;
-    return val > UINT16_MAX ? UINT16_MAX : val;
+    uint16_t out = 0;
+    return ckd_add(&out, val, add) ? UINT16_MAX : out;
 }
 
 inline uint32_t u32_saturate_add(uint64_t val, uint64_t add)
 {
-    val += add;
-    return val > UINT32_MAX ? UINT32_MAX : val;
+    uint32_t out = 0;
+    return ckd_add(&out, val, add) ? UINT32_MAX : out;
 }
 
 

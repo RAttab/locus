@@ -22,17 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
 valgrind`, `make analyze`, and code-mutation checks.*
 
-- **`[neon]` Audit `src/common.{h,c}` & adopt C23 `<stdckdint.h>` / `<stdbit.h>`**:
-  - Prune dead utilities in `src/common.h` (e.g., unused `atomic_double`,
-    `int128_t`/`uint128_t`, `locus_assert_type_eq`, `locus_swap`,
-    `locus_zero_from`, `locus_zero_after`, `mem_align_*`—or fix `mem_align_realloc`
-    leak/overflow at `src/common.h:196` and test if retained).
-  - Apply `[[gnu::malloc]]` / `[[gnu::alloc_size(...)]]` to `mem_alloc*` in
-    `src/common.h` and keep module code free of raw `__attribute__` /
-    `__builtin_*`.
-  - Adopt `<stdckdint.h>` and `<stdbit.h>` inside `src/common.h` /
-    `src/utils/bits.h`.
-
 - **`[neon]` Fix `bits` bugs + `test/bits_test.c`**:
   - `src/utils/bits.h:40,45`: Fix `i64_ceil_div(0, d)` and `u64_ceil_div(0, d)`
     returning `1` instead of `0` (and fix `u64_ceil_div` return type to

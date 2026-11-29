@@ -11,7 +11,7 @@ time and embedded directly into the binary's `.rodata` section via C23
 
 | Tool | Purpose |
 | :--- | :--- |
-| `gcc` | C compiler (`-std=gnu23`, `--embed-dir=.`, `_GNU_SOURCE`, `-march=native`, 128-bit integer support). |
+| `gcc` | C compiler (`-std=gnu23`, `--embed-dir=.`, `_GNU_SOURCE`, `-march=native`). |
 | `make` | GNU Make build orchestration. |
 | `binutils` (`ar`) | Archiving `liblocus.a`. |
 | `pkg-config` | Resolving compiler and linker flags for external C libraries. |
