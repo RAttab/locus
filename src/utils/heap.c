@@ -14,7 +14,7 @@
 // heap
 // -----------------------------------------------------------------------------
 
-static const uint64_t heap_nil = UINT32_MAX;
+static constexpr heap_ix heap_nil = UINT32_MAX;
 
 void heap_init(struct heap *heap)
 {
@@ -26,7 +26,8 @@ void heap_init(struct heap *heap)
 
 void heap_free(struct heap *heap)
 {
-    munmap(heap->data, heap->cap);
+    if (heap->data && heap->cap) munmap(heap->data, heap->cap);
+    heap_init(heap);
 }
 
 void *heap_ptr(struct heap *heap, heap_ix index)
@@ -61,6 +62,7 @@ static void heap_grow(struct heap *heap, size_t class)
 
     if (heap->len == heap->cap) {
         size_t old_cap = heap->cap;
+        assert((size_t) heap->cap + sys_page_len * 8 < heap_nil);
         heap->cap += sys_page_len * 8;
 
         if (old_cap)
@@ -84,7 +86,7 @@ static void heap_grow(struct heap *heap, size_t class)
     const void *end = heap->data + heap->len;
 
     heap->free[class] = heap_index(heap, it);
-    while (it < end) {
+    while (it + size <= end) {
         void *next = it + size;
         *((heap_ix *) it) = (next + size) <= end ?
             heap_index(heap, next) : heap_nil;
@@ -124,7 +126,7 @@ void heap_save(struct heap *heap, struct save *save)
 {
     save_write_magic(save, save_magic_heap);
     save_write_value(save, heap->len);
-    save_write(save, heap->data, heap->len);
+    if (heap->len) save_write(save, heap->data, heap->len);
     save_write(save, heap->free, sizeof(heap->free));
     save_write_magic(save, save_magic_heap);
 }
@@ -133,8 +135,15 @@ bool heap_load(struct heap *heap, struct save *save)
 {
     if (!save_read_magic(save, save_magic_heap)) return false;
 
-    save_read_into(save, &heap->len);
-    heap->cap = heap->len;
+    heap_free(heap);
+
+    uint32_t len = 0;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) goto fail;
+    if (len % sys_page_len != 0) goto fail;
+    if (len > save_cap(save) - save_len(save)) goto fail;
+
+    heap->len = len;
+    heap->cap = len;
 
     if (heap->cap) {
         int prot = PROT_READ | PROT_WRITE;
@@ -142,10 +151,17 @@ bool heap_load(struct heap *heap, struct save *save)
         heap->data = mmap(0, heap->cap, prot, flags, -1, 0);
         if (heap->data == MAP_FAILED)
             failf_errno("unable to mmap heap '%u'", heap->cap);
+
+        if (save_read(save, heap->data, heap->cap) != heap->cap) goto fail;
     }
 
-    save_read(save, heap->data, heap->cap);
-    save_read(save, heap->free, sizeof(heap->free));
+    if (save_read(save, heap->free, sizeof(heap->free)) != sizeof(heap->free))
+        goto fail;
 
-    return save_read_magic(save, save_magic_heap);
+    if (!save_read_magic(save, save_magic_heap)) goto fail;
+    return true;
+
+  fail:
+    heap_free(heap);
+    return false;
 }

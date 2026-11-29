@@ -190,7 +190,8 @@ void save_write_vec32(struct save *save, const struct vec32 *vec)
     else {
         save_write_value(save, vec->len);
         save_write_value(save, vec->cap);
-        save_write(save, vec->vals, vec->len * sizeof(vec->vals[0]));
+        if (vec->len)
+            save_write(save, vec->vals, vec->len * sizeof(vec->vals[0]));
     }
 
     save_write_magic(save, save_magic_vec32);
@@ -201,15 +202,26 @@ bool save_read_vec32(struct save *save, struct vec32 **ret)
     if (!save_read_magic(save, save_magic_vec32)) return false;
 
     struct vec32 *vec = *ret;
-    typeof(vec->len) len = save_read_type(save, typeof(len));
-    typeof(vec->cap) cap = save_read_type(save, typeof(cap));
+    typeof(vec->len) len = 0;
+    typeof(vec->cap) cap = 0;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) return false;
+    if (save_read(save, &cap, sizeof(cap)) != sizeof(cap)) return false;
+    if (len > cap) return false;
 
-    if (cap) vec = vec32_grow(vec, cap);
-    else if (vec && !cap) { vec32_free(vec); vec = NULL; }
+    if (cap) {
+        size_t bytes = (size_t) len * sizeof(vec->vals[0]);
+        if (bytes > save_cap(save) - save_len(save)) return false;
 
-    if (vec) {
+        vec = vec32_grow(vec, cap);
         vec->len = len;
-        save_read(save, vec->vals, len * sizeof(vec->vals[0]));
+        if (len && save_read(save, vec->vals, bytes) != bytes) {
+            *ret = vec;
+            return false;
+        }
+    }
+    else if (vec) {
+        vec32_free(vec);
+        vec = nullptr;
     }
 
     *ret = vec;
@@ -228,7 +240,8 @@ void save_write_vec64(struct save *save, const struct vec64 *vec)
     else {
         save_write_value(save, vec->len);
         save_write_value(save, vec->cap);
-        save_write(save, vec->vals, vec->len * sizeof(vec->vals[0]));
+        if (vec->len)
+            save_write(save, vec->vals, vec->len * sizeof(vec->vals[0]));
     }
 
     save_write_magic(save, save_magic_vec64);
@@ -239,15 +252,26 @@ bool save_read_vec64(struct save *save, struct vec64 **ret)
     if (!save_read_magic(save, save_magic_vec64)) return false;
 
     struct vec64 *vec = *ret;
-    typeof(vec->len) len = save_read_type(save, typeof(len));
-    typeof(vec->cap) cap = save_read_type(save, typeof(cap));
+    typeof(vec->len) len = 0;
+    typeof(vec->cap) cap = 0;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) return false;
+    if (save_read(save, &cap, sizeof(cap)) != sizeof(cap)) return false;
+    if (len > cap) return false;
 
-    if (cap) vec = vec64_grow(vec, cap);
-    else if (vec && !cap) { vec64_free(vec); vec = NULL; }
+    if (cap) {
+        size_t bytes = (size_t) len * sizeof(vec->vals[0]);
+        if (bytes > save_cap(save) - save_len(save)) return false;
 
-    if (vec) {
+        vec = vec64_grow(vec, cap);
         vec->len = len;
-        save_read(save, vec->vals, len * sizeof(vec->vals[0]));
+        if (len && save_read(save, vec->vals, bytes) != bytes) {
+            *ret = vec;
+            return false;
+        }
+    }
+    else if (vec) {
+        vec64_free(vec);
+        vec = nullptr;
     }
 
     *ret = vec;

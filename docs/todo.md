@@ -22,13 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
 valgrind`, `make analyze`, and code-mutation checks.*
 
-- **`[neon]` Fix `vec` & `heap` + `test/vec_test.c`, `test/heap_test.c`**:
-  - `src/utils/vecx.h:60`: Handle `cap == 0` (`vec*_reserve(0)`) in
-    `vec*_append()` so growth does not `0 * 2` and write out of bounds.
-  - Add `test/vec_test.c` (reserve/grow/append/copy/eq/sort/save) and
-    `test/heap_test.c` (size classes, multi-page `mremap`, free-list reuse,
-    `save`/`load`).
-
 - **`[neon]` Fix `htable` & `hset` + `test/htable_test.c`, `test/hset_test.c`**:
   - `src/utils/hset.c:83`: Fix `hset_clone()` heap buffer overflow / bucket
     corruption by allocating `src->cap` directly instead of `hset_reserve(src->len)`.
