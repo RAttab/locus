@@ -17,22 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Build — Build System, Compiler Hardening, & Test Harness
-
-*Stand up strict automated gates before running codebase-wide refactors.*
-
-- **`[design]` -> `[neon]` Build proper test harness (`test/`)**:
-  - **`[design]`**: Spec lightweight `test/test.h` API providing non-aborting
-    check/expect macros (capturing caller `file:line` and continuing execution so
-    runs reveal the full spectrum of failures), silent-on-pass / rich-diagnostic
-    failure reporting, and CLI filtering to target individual `check_*` cases
-    within a suite.
-  - **`[neon]`**: Implement harness, migrate `test/ring_test.c`, and convert
-    `test/rng_test.c` to silent statistical PRNG distribution checks (dumping
-    histograms only on failure) + add `rng` to default `TEST` in `Makefile`.
-
----
-
 ## Utils — `common` & `utils` Bug Fixes + Unit Test Suites
 
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
@@ -123,8 +107,9 @@ valgrind`, `make analyze`, and code-mutation checks.*
   - **`[hydrogen]`**: Apply mechanical renames one module per commit.
 
 - **`[hydrogen]` C23 keyword/attribute sweep & `.clang-format`**:
-  - Sweep `src/` and `test/`: `NULL` -> `nullptr`, `#define` / anonymous `enum`
-    constants -> `constexpr`, fixed underlying types on all `enum`s, C23 unnamed
+  - Sweep `src/` and `test/`: `NULL` -> `nullptr`, replace all legacy anonymous
+    `enum` constants and `#define` numeric constants repo-wide with
+    `constexpr`, add fixed underlying types on all `enum`s, use C23 unnamed
     unused parameters, and drop redundant `<stdbool.h>` / `<assert.h>` shims.
   - Apply `locus_nodiscard` (`vec*`, `ring*`, `hset`, `save_read_magic`),
     `locus_noreturn` (`fail*`, `usage`), `locus_fallthrough`, `locus_malloc`,

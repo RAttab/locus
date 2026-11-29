@@ -3,47 +3,96 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+#include "test.h"
 #include "utils/ring.h"
 
 
-#define check_same(old, new) assert(*(old) == (new))
-#define check_grew(old, _new)                   \
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+#define check_same_impl(old, _new, unew)        \
     ({                                          \
-        typeof(_new) new = (_new);              \
-        assert(*(old) != new);                  \
-        *(old) = new;                           \
-        new;                                    \
+        typeof(_new) unew = (_new);             \
+        expect_eq(*(old), unew);                \
+        *(old) = unew;                          \
+        unew;                                   \
     })
+
+#define check_same(old, _new) \
+    check_same_impl((old), (_new), locus_unique(new))
+
+#define check_grew_impl(old, _new, unew)        \
+    ({                                          \
+        typeof(_new) unew = (_new);             \
+        expect_ne(*(old), unew);                \
+        *(old) = unew;                          \
+        unew;                                   \
+    })
+
+#define check_grew(old, _new) \
+    check_grew_impl((old), (_new), locus_unique(new))
+
+static bool check_ring_eq(
+        struct test_loc loc,
+        const struct ring32 *lhs,
+        const struct ring32 *rhs)
+{
+    bool ok = false;
+    test_scope_push(loc, "check_ring_eq");
+
+    if (!expect_not_null(lhs) || !expect_not_null(rhs)) goto out;
+    if (!expect_eq(lhs->head, rhs->head)) goto out;
+    if (!expect_eq(lhs->tail, rhs->tail)) goto out;
+
+    size_t len = ring32_len(lhs);
+    for (size_t i = 0; i < len; ++i) {
+        uint32_t lv = lhs->vals[(lhs->tail + i) % lhs->cap];
+        uint32_t rv = rhs->vals[(rhs->tail + i) % rhs->cap];
+        if (!expect_eq_f(lv, rv, "idx=%zu", i)) goto out;
+    }
+
+    ok = true;
+  out:
+    test_scope_pop();
+    return ok;
+}
+
+
+// -----------------------------------------------------------------------------
+// cases
+// -----------------------------------------------------------------------------
 
 static void check_basics(void)
 {
     struct ring32 *ring = ring32_reserve(0);
+    require_not_null(ring);
     struct ring32 *old = ring;
 
-    assert(ring32_len(ring) == 0);
-    assert(ring32_empty(ring));
-    assert(0 == ring32_peek(ring));
-    assert(0 == ring32_pop(ring));
+    expect_eq(ring32_len(ring), 0);
+    expect(ring32_empty(ring));
+    expect_eq(ring32_peek(ring), 0);
+    expect_eq(ring32_pop(ring), 0);
 
-    check_same(&old, ring32_push(ring, 1));
-    assert(ring32_len(ring) == 1);
-    assert(!ring32_empty(ring));
+    ring = check_same(&old, ring32_push(ring, 1));
+    expect_eq(ring32_len(ring), 1);
+    expect(!ring32_empty(ring));
 
     ring = check_grew(&old, ring32_push(ring, 2));
     ring = check_grew(&old, ring32_push(ring, 3));
-    check_same(&old, ring32_push(ring, 4));
-    assert(ring32_len(ring) == 4);
+    ring = check_same(&old, ring32_push(ring, 4));
+    expect_eq(ring32_len(ring), 4);
 
-    assert(1 == ring32_peek(ring));
-    assert(1 == ring32_pop(ring));
-    assert(ring32_len(ring) == 3);
-    assert(!ring32_empty(ring));
+    expect_eq(ring32_peek(ring), 1);
+    expect_eq(ring32_pop(ring), 1);
+    expect_eq(ring32_len(ring), 3);
+    expect(!ring32_empty(ring));
 
-    assert(2 == ring32_pop(ring));
-    assert(3 == ring32_pop(ring));
-    assert(4 == ring32_pop(ring));
-    assert(ring32_len(ring) == 0);
-    assert(ring32_empty(ring));
+    expect_eq(ring32_pop(ring), 2);
+    expect_eq(ring32_pop(ring), 3);
+    expect_eq(ring32_pop(ring), 4);
+    expect_eq(ring32_len(ring), 0);
+    expect(ring32_empty(ring));
 
     ring32_free(ring);
 }
@@ -51,15 +100,17 @@ static void check_basics(void)
 static void check_cap(void)
 {
     struct ring32 *ring = ring32_reserve(4);
+    require_not_null(ring);
     struct ring32 *old = ring;
 
     for (size_t attempt = 0; attempt < 3; ++attempt) {
+        test_scope("attempt=%zu", attempt) {
+            for (size_t i = 0; i < ring32_cap(ring); ++i)
+                ring = check_same(&old, ring32_push(ring, i));
 
-        for (size_t i = 0; i < ring32_cap(ring); ++i)
-            check_same(&old, ring32_push(ring, i));
-
-        for (size_t i = 0; i < ring32_cap(ring); ++i)
-            assert(i == ring32_pop(ring));
+            for (size_t i = 0; i < ring32_cap(ring); ++i)
+                expect_eq_f(ring32_pop(ring), i, "i=%zu", i);
+        }
     }
 
     ring32_free(ring);
@@ -68,79 +119,77 @@ static void check_cap(void)
 static void check_growth(void)
 {
     struct ring32 *ring = ring32_reserve(1);
+    require_not_null(ring);
     struct ring32 *old = ring;
 
-    check_same(&old, ring32_push(ring, 1));
-    assert(1 == ring32_pop(ring));
+    ring = check_same(&old, ring32_push(ring, 1));
+    expect_eq(ring32_pop(ring), 1);
 
-    check_same(&old, ring32_push(ring, 2));
+    ring = check_same(&old, ring32_push(ring, 2));
     ring = check_grew(&old, ring32_push(ring, 3));
-    assert(ring->head == 3);
-    assert(ring->tail == 1);
-    assert(2 == ring32_pop(ring));
-    assert(3 == ring32_pop(ring));
+    expect_eq(ring->head, 3);
+    expect_eq(ring->tail, 1);
+    expect_eq(ring32_pop(ring), 2);
+    expect_eq(ring32_pop(ring), 3);
 
     ring32_free(ring);
 }
 
 static void check_limits(void)
 {
-    enum { n = 4 };
+    constexpr size_t n = 4;
 
     struct ring32 *ring = ring32_reserve(n);
+    require_not_null(ring);
     struct ring32 *old = ring;
 
-    for (size_t attempt = 0; attempt < 1; ++attempt) {
-        assert(ring->head == ring->tail);
-        ring->head = UINT16_MAX - (n/2);
-        ring->tail = ring->head;
+    expect_eq(ring->head, ring->tail);
+    ring->head = UINT16_MAX - (n / 2);
+    ring->tail = ring->head;
 
-        for (size_t i = 0; i < n; ++i)
-            check_same(&old, ring32_push(ring, i));
-        assert(ring32_len(ring) == n);
-        assert(!ring32_empty(ring));
+    for (size_t i = 0; i < n; ++i)
+        ring = check_same(&old, ring32_push(ring, i));
+    expect_eq(ring32_len(ring), n);
+    expect(!ring32_empty(ring));
 
-        for (size_t i = 0; i < n; ++i)
-            assert(i == ring32_pop(ring));
-        assert(ring32_len(ring) == 0);
-        assert(ring32_empty(ring));
-    }
+    for (size_t i = 0; i < n; ++i)
+        expect_eq_f(ring32_pop(ring), i, "i=%zu", i);
+    expect_eq(ring32_len(ring), 0);
+    expect(ring32_empty(ring));
 
     ring32_free(ring);
 }
 
-#define assert_ring_eq(lhs, rhs)                                \
-    do {                                                        \
-        assert(lhs->head == rhs->head);                         \
-        assert(lhs->tail == rhs->tail);                         \
-                                                                \
-        for (size_t i = 0; i < ring32_len(lhs); ++i) {          \
-            assert(lhs->vals[(lhs->tail + i) % lhs->cap] ==     \
-                    rhs->vals[(rhs->tail + i) % rhs->cap]);     \
-        }                                                       \
-    } while (false)
-
-static void check_save(size_t init, size_t churn)
+static void check_save_run(struct test_loc loc, size_t init, size_t churn)
 {
     struct save *save = save_mem_new();
+    require_not_null(save);
 
     ring_it val = 1;
     struct ring32 *base = ring32_reserve(init);
+    if (!expect_not_null(base)) { save_mem_free(save); return; }
     while (val < init) base = ring32_push(base, val++);
 
-    struct ring32 *ring = NULL;
+    struct ring32 *ring = nullptr;
 
-    for (size_t it = 0; it < (ring_cap * 2) / churn; ++it) {
-        save_mem_reset(save);
-        ring32_save(base, save);
-        save_mem_reset(save);
+    test_scope("caller=%s:%u init=%zu churn=%zu", loc.file, loc.line, init, churn) {
+        for (size_t it = 0; it < (ring_cap * 2) / churn; ++it) {
+            bool iter_ok = true;
+            test_scope("it=%zu", it) {
+                save_mem_reset(save);
+                ring32_save(base, save);
+                save_mem_reset(save);
 
-        ring32_free(ring);
-        assert((ring = ring32_load(save)));
-        assert_ring_eq(base, ring);
+                ring32_free(ring);
+                ring = ring32_load(save);
+                if (!expect_not_null(ring)) iter_ok = false;
+                else if (!check_ring_eq(test_loc_here(), base, ring)) iter_ok = false;
 
-        for (size_t i = 0; i < churn; ++i) base = ring32_push(base, val++);
-        for (size_t i = 0; i < churn; ++i) ring32_pop(base);
+                for (size_t i = 0; i < churn; ++i) base = ring32_push(base, val++);
+                for (size_t i = 0; i < churn; ++i) ring32_pop(base);
+            }
+            if (!iter_ok) break;
+        }
     }
 
     save_mem_free(save);
@@ -148,27 +197,35 @@ static void check_save(size_t init, size_t churn)
     ring32_free(ring);
 }
 
-static void check_save_delta(size_t init, size_t churn)
+static void check_save_delta_run(struct test_loc loc, size_t init, size_t churn)
 {
     struct save *save = save_mem_new();
+    require_not_null(save);
 
     ring_it val = 1;
     struct ring32 *base = ring32_reserve(init);
+    if (!expect_not_null(base)) { save_mem_free(save); return; }
     while (val < init) base = ring32_push(base, val++);
 
     struct ring_ack ack = {0};
-    struct ring32 *ring = NULL;
+    struct ring32 *ring = nullptr;
 
-    for (size_t it = 0; it < (ring_cap * 2) / churn; ++it) {
-        save_mem_reset(save);
-        ring32_save_delta(base, save, &ack);
-        save_mem_reset(save);
+    test_scope("caller=%s:%u init=%zu churn=%zu", loc.file, loc.line, init, churn) {
+        for (size_t it = 0; it < (ring_cap * 2) / churn; ++it) {
+            bool iter_ok = true;
+            test_scope("it=%zu", it) {
+                save_mem_reset(save);
+                ring32_save_delta(base, save, &ack);
+                save_mem_reset(save);
 
-        assert(ring32_load_delta(&ring, save, &ack));
-        assert_ring_eq(base, ring);
+                if (!expect(ring32_load_delta(&ring, save, &ack))) iter_ok = false;
+                else if (!check_ring_eq(test_loc_here(), base, ring)) iter_ok = false;
 
-        for (size_t i = 0; i < churn; ++i) base = ring32_push(base, val++);
-        for (size_t i = 0; i < churn; ++i) ring32_pop(base);
+                for (size_t i = 0; i < churn; ++i) base = ring32_push(base, val++);
+                for (size_t i = 0; i < churn; ++i) ring32_pop(base);
+            }
+            if (!iter_ok) break;
+        }
     }
 
     save_mem_free(save);
@@ -176,18 +233,43 @@ static void check_save_delta(size_t init, size_t churn)
     ring32_free(ring);
 }
 
+static void check_save_50(void)
+{
+    check_save_run(test_loc_here(), 100, 50);
+}
+
+static void check_save_150(void)
+{
+    check_save_run(test_loc_here(), 100, 150);
+}
+
+static void check_save_delta_50(void)
+{
+    check_save_delta_run(test_loc_here(), 100, 50);
+}
+
+static void check_save_delta_150(void)
+{
+    check_save_delta_run(test_loc_here(), 100, 150);
+}
+
+
+// -----------------------------------------------------------------------------
+// main
+// -----------------------------------------------------------------------------
+
 int main(int argc, char **argv)
 {
-    (void) argc, (void) argv;
+    static const struct test_case tests[] = {
+        test_case(check_basics),
+        test_case(check_cap),
+        test_case(check_growth),
+        test_case(check_limits),
+        test_case(check_save_50),
+        test_case(check_save_150),
+        test_case(check_save_delta_50),
+        test_case(check_save_delta_150),
+    };
 
-    check_basics();
-    check_cap();
-    check_growth();
-    check_limits();
-    check_save(100, 50);
-    check_save(100, 150);
-    check_save_delta(100, 50);
-    check_save_delta(100, 150);
-
-    return 0;
-};
+    return test_main(argc, argv, tests, array_len(tests));
+}

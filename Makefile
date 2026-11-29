@@ -9,7 +9,8 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= ring
+TEST ?= ring rng
+TEST_ARGS ?=
 
 DEPS = glfw3 opengl freetype2
 
@@ -142,26 +143,30 @@ run: $(PREFIX)/locus
 
 $(shell mkdir -p $(PREFIX)/test/)
 
+$(PREFIX)/obj/test.o: test/test.c
+	@echo -e "\e[32m[build]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(CFLAGS)
+
 .PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/obj/test-$(test).o)
 $(PREFIX)/obj/test-%.o: test/%_test.c
 	@echo -e "\e[32m[build]\e[0m $@"
 	@$(CC) -MMD -MP -c -o $@ $< $(CFLAGS)
 
 .PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/test/$(test))
-$(PREFIX)/test/%: $(PREFIX)/obj/test-%.o $(PREFIX)/liblocus.a
+$(PREFIX)/test/%: $(PREFIX)/obj/test-%.o $(PREFIX)/obj/test.o $(PREFIX)/liblocus.a
 	@echo -e "\e[32m[build]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(CFLAGS)
 
 test-%: $(PREFIX)/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
-	@$< $(PREFIX)
+	@$< $(TEST_ARGS)
 
 .PHONY: test
 test: $(foreach test,$(TEST),test-$(test))
 
 valgrind-%: $(PREFIX)/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
-	@valgrind $(VALGRIND_FLAGS) $<
+	@valgrind $(VALGRIND_FLAGS) $< $(TEST_ARGS)
 
 valgrind-run: $(PREFIX)/locus
 	@echo -e "\e[32m[run]\e[0m $@"
@@ -188,19 +193,23 @@ $(PREFIX)/san/liblocus.a: $(foreach obj,$(OBJECTS_LOCUS),$(PREFIX)/san/obj/$(obj
 	@echo -e "\e[32m[ar]\e[0m $@"
 	@ar rcs $@ $^
 
+$(PREFIX)/san/obj/test.o: test/test.c
+	@echo -e "\e[32m[san]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(SAN_CFLAGS)
+
 .PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/san/obj/test-$(test).o)
 $(PREFIX)/san/obj/test-%.o: test/%_test.c
 	@echo -e "\e[32m[san]\e[0m $@"
 	@$(CC) -MMD -MP -c -o $@ $< $(SAN_CFLAGS)
 
 .PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/san/test/$(test))
-$(PREFIX)/san/test/%: $(PREFIX)/san/obj/test-%.o $(PREFIX)/san/liblocus.a
+$(PREFIX)/san/test/%: $(PREFIX)/san/obj/test-%.o $(PREFIX)/san/obj/test.o $(PREFIX)/san/liblocus.a
 	@echo -e "\e[32m[san]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(SAN_CFLAGS)
 
 san-%: $(PREFIX)/san/test/%
 	@echo -e "\e[32m[san]\e[0m $@"
-	@$< $(PREFIX)
+	@$< $(TEST_ARGS)
 
 .PHONY: san
 san: $(foreach test,$(TEST),san-$(test))
@@ -214,6 +223,7 @@ ANALYZE_SRCS := \
 	src/locus/main.c \
 	src/locus.c \
 	$(foreach obj,$(OBJECTS_LOCUS),src/$(obj).c) \
+	test/test.c \
 	$(wildcard test/*_test.c)
 
 .PHONY: analyze

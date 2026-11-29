@@ -76,7 +76,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 2. Archived via `ar rcs` into `$(PREFIX)/liblocus.a`
 3. Application binary: `locus-main.o` (`src/locus/main.c`) + `locus.o`
    (`src/locus.c`) + `liblocus.a` -> `$(PREFIX)/locus`
-4. Test binaries: `test-<name>.o` (`test/<name>_test.c`) + `liblocus.a` ->
+4. Test binaries: `test-<name>.o` (`test/<name>_test.c`) + `test.o` (`test/test.c`) + `liblocus.a` ->
    `$(PREFIX)/test/<name>`
 5. Sanitizer builds compile separately into `$(PREFIX)/san/obj/`,
    `$(PREFIX)/san/liblocus.a`, and `$(PREFIX)/san/test/<name>` using
@@ -93,15 +93,15 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 430`. |
-| `make test` | Build and execute test suites listed in `$(TEST)` (default: `ring`). |
+| `make test` | Build and execute test suites listed in `$(TEST)` (default: `ring rng`). |
 | `make test-<name>` | Build and run a single test binary `build/test/<name>` (e.g., `make test-rng`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
 | `make san-<name>` | Build and run a single sanitizer test binary `build/san/test/<name>`. |
 | `make valgrind` | Run `$(TEST)` suites under Valgrind leak/origin checks using `locus.supp`. |
 | `make valgrind-<name>` | Run a single test binary under Valgrind (e.g., `make valgrind-ring`). |
 | `make valgrind-run` | Run `build/locus` under Valgrind. |
-| `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/` and `test/*_test.c` TUs. |
-| `make check` | Aggregate pre-review gate running `all`, `test`, `san`, `valgrind`, and `analyze`. |
+| `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, and `test/*_test.c` TUs. |
+| `make check` | Aggregate pre-review gate running `all`, `san`, `valgrind`, and `analyze`. |
 | `make clean` | Delete `$(PREFIX)/` and recreate build directories. |
 
 ### Configuration Variables
@@ -109,7 +109,8 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
-| `TEST` | `ring` | Space-separated list of suites (`test/<name>_test.c`) run by `make test`, `make san`, and `make valgrind`. |
+| `TEST` | `ring rng` | Space-separated list of suites (`test/<name>_test.c`) run by `make test`, `make san`, and `make valgrind`. |
+| `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-k check_basics" test-ring`). |
 | `WARN_CFLAGS` | *(see `Makefile`)* | Strict warning flags (`-Wall -Wextra -Werror -Wshadow -Wmissing-prototypes -Wtrampolines`, etc.). |
 | `BASE_CFLAGS` | *(see `Makefile`)* | Shared compiler flags (`-std=gnu23 -fstrict-flex-arrays=3`, includes, `WARN_CFLAGS`, and user `CFLAGS`). |
 | `CFLAGS` | *(see `Makefile`)* | Release/build flags (`BASE_CFLAGS` + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`). |
