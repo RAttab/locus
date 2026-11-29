@@ -31,39 +31,6 @@ enum save_magic : uint8_t
     save_magic_heap   = 0x08,
     save_magic_bits   = 0x09,
 
-    save_magic_sim      = 0x10,
-    save_magic_world    = 0x11,
-    save_magic_star     = 0x12,
-    save_magic_lab      = 0x13,
-    save_magic_tech     = 0x14,
-    save_magic_log      = 0x15,
-    save_magic_lanes    = 0x16,
-    save_magic_lane     = 0x17,
-    save_magic_tape_set = 0x18,
-    save_magic_shards   = 0x19,
-
-    save_magic_atoms   = 0x20,
-    save_magic_mods    = 0x21,
-    save_magic_mod     = 0x22,
-    save_magic_chunks  = 0x28,
-    save_magic_chunk   = 0x29,
-    save_magic_active  = 0x2A,
-    save_magic_energy  = 0x2B,
-    save_magic_pills   = 0x2C,
-    save_magic_steps   = 0x2D,
-    save_magic_workers = 0x2E,
-
-    save_magic_state_world   = 0x30,
-    save_magic_state_chunk   = 0x33,
-    save_magic_status        = 0x38,
-    save_magic_cmd           = 0x39,
-    save_magic_ack           = 0x3A,
-    save_magic_user          = 0x3B,
-    save_magic_io            = 0x3C,
-
-    save_magic_probe = 0x40,
-    save_magic_scan = 0x41,
-
     save_magic_len,
 };
 
@@ -89,32 +56,6 @@ struct save *save_mem_new(void);
 void save_mem_free(struct save *);
 
 void save_mem_reset(struct save *);
-
-
-// -----------------------------------------------------------------------------
-// save_ring
-// -----------------------------------------------------------------------------
-
-struct save_ring;
-
-struct save_ring *save_ring_new(size_t cap);
-void save_ring_free(struct save_ring *);
-
-void save_ring_close(struct save_ring *);
-bool save_ring_closed(struct save_ring *);
-
-struct save *save_ring_read(struct save_ring *);
-struct save *save_ring_write(struct save_ring *);
-void save_ring_commit(struct save_ring *, struct save *);
-
-size_t save_ring_consume(struct save *, size_t len);
-int save_ring_wake_fd(struct save_ring *);
-void save_ring_wake_signal(struct save_ring *);
-void save_ring_wake_drain(struct save_ring *);
-
-int save_ring_wake_fd(struct save_ring *);
-void save_ring_wake_signal(struct save_ring *);
-void save_ring_wake_drain(struct save_ring *);
 
 
 // -----------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-/* game.c
+/* editor.c
    Rémi Attab (remi.attab@gmail.com), 23 Nov 2020
    FreeBSD-style copyright and disclaimer apply
 */

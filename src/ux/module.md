@@ -13,12 +13,11 @@ status logging.
 | File | Role |
 | :--- | :--- |
 | [`../ux.h`](../ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`). |
-| [`../ux.c`](../ux.c) | Unity translation unit `#include`-ing `ux/ux.c`. |
+| [`../ux.c`](../ux.c) | Unity translation unit `#include`-ing `ux/ux.c` and `ux/ux_toolbar.c`. |
 | [`types.h`](types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
 | [`ux.h`](ux.h) | Slot/view enums, `struct ux_view_state` interface, visibility & logging APIs. |
 | [`ux.c`](ux.c) | Slot manager, event/render frame dispatchers, `ux_show`/`hide`/`toggle`, `ux_log*`. |
-| [`ux_toolbar.c`](ux_toolbar.c) | Draft top toolbar (`new`, `open`, `save` buttons) — *not yet `#include`d in `src/ux.c`*. |
-| [`ux_views.h`](ux_views.h) | Stale view declarations from pre-extraction codebase — *unreferenced*. |
+| [`ux_toolbar.c`](ux_toolbar.c) | Top toolbar (`new`, `open`, `save` buttons; action handlers stubbed). |
 
 ## Slots & Views Architecture
 
@@ -63,7 +62,6 @@ Currently writes to `stderr` until `ux_view_status` is wired.
 
 ## Gotchas
 
-- `ux` is mid-transition: `ux_toolbar_alloc()` is called in `ux_init()` without
-  `ux_toolbar.c` being included, and `ux_reset()` calls `ux_show(ux_view_editor)`
-  before an editor view allocator is registered (see
+- `ux_reset()` skips `ux_show(ux_view_editor)` until an editor view allocator is
+  registered, leaving `ux_slot_back` empty (`ux_view_nil`) (see
   [`docs/todo.md`](../../docs/todo.md)).

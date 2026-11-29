@@ -40,14 +40,9 @@
         DB_RES db_font_italic "./res" "/font/IbmPlexMonoItalic.otf"
         DB_RES db_font_bold "./res" "/font/IbmPlexMonoBold.otf"
 
-	DB_RES db_texture_cursor "./res" "/textures/cursor.tga"
-	DB_RES db_texture_star "./res" "/textures/star.tga"
-
         DB_RES db_shader_prim_vert "./res" "/shaders/prim.vert"
         DB_RES db_shader_prim_frag "./res" "/shaders/prim.frag"
         DB_RES db_shader_tex_vert "./res" "/shaders/tex.vert"
         DB_RES db_shader_tex_frag "./res" "/shaders/tex.frag"
         DB_RES db_shader_font_vert "./res" "/shaders/font.vert"
         DB_RES db_shader_font_frag "./res" "/shaders/font.frag"
-
-	DB_RES db_sound_sfx_button LOCUS_BUILD_PREFIX "sounds/sfx-button.opus"

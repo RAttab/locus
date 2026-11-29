@@ -4,7 +4,6 @@
 */
 
 #include "engine.h"
-#include "db.h"
 #include "editor.h"
 #include "ux.h"
 
@@ -13,8 +12,6 @@
 #include "utils/str.h"
 #include "utils/bits.h"
 
-#include <opus.h>
-#include <alsa/asoundlib.h>
 #include <stdatomic.h>
 #include <sys/sysinfo.h>
 #include <sys/stat.h>
@@ -29,5 +26,4 @@
 #include "engine/textures.c"
 #include "engine/fonts.c"
 #include "engine/render.c"
-#include "engine/sound.c"
 #include "engine/engine.c"

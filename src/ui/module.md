@@ -18,7 +18,7 @@ on `engine`'s batched renderer and input queue.
 | [`ui_scroll.h`](ui_scroll.h) / [`.c`](ui_scroll.c) | 2D cell-quantized scroll container with wheel and draggable scrollbar support. |
 | [`ui_tooltip.h`](ui_tooltip.h) / [`.c`](ui_tooltip.c) | Hover tooltip singleton (`ui_tooltip_set` / `unset` / `render`) auto-flipped inside `engine_area()`. |
 | [`ui_label.h`](ui_label.h) / [`.c`](ui_label.c) | Text label (dims leading `'0'`s) + `ui_values` (`uint64_t` -> colored string lookup). |
-| [`ui_button.h`](ui_button.h) / [`.c`](ui_button.c) | Clickable button with idle/hover/pressed/disabled styles, alignment, and `sfx_button` audio. |
+| [`ui_button.h`](ui_button.h) / [`.c`](ui_button.c) | Clickable button with idle/hover/pressed/disabled styles and alignment. |
 | [`ui_link.h`](ui_link.h) / [`.c`](ui_link.c) | Inline text hyperlink widget (idle/hover/pressed/disabled color states). |
 | [`ui_input.h`](ui_input.h) / [`.c`](ui_input.c) | Single-line editable text box (max 256 chars, horizontal view scrolling, caret blink, `Ctrl+C`/`V`, integer/hex/symbol parsers). |
 | [`ui_list.h`](ui_list.h) / [`.c`](ui_list.c) | Vertically scrollable selectable row list keyed by non-zero `uint64_t user` IDs. |

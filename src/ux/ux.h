@@ -1,4 +1,4 @@
-/* ui.h
+/* ux.h
    Rémi Attab (remi.attab@gmail.com), 14 Jun 2021
    FreeBSD-style copyright and disclaimer apply
 */
@@ -74,3 +74,10 @@ void ux_toggle(enum ux_view);
 void ux_log_msg(enum status_type, const char *msg, size_t len);
 void ux_logv(enum status_type, const char *fmt, va_list);
 void ux_log(enum status_type, const char *fmt, ...) locus_printf(2, 3);
+
+
+// -----------------------------------------------------------------------------
+// views
+// -----------------------------------------------------------------------------
+
+void ux_toolbar_alloc(struct ux_view_state *);

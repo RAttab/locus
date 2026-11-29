@@ -1,4 +1,4 @@
-/* texture.c
+/* textures.c
    Remi Attab (remi.attab@gmail.com), 26 Sep 2023
    FreeBSD-style copyright and disclaimer apply
 */
@@ -11,13 +11,11 @@
 enum render_texture : unsigned
 {
     texture_nil = 0,
-    texture_cursor,
-    texture_star,
     texture_len,
 };
 
 static GLuint textures[texture_len] = {0};
-static GLuint texture_id(enum render_texture texture)
+locus_unused static GLuint texture_id(enum render_texture texture)
 {
     assert(texture && texture < texture_len);
 
@@ -46,29 +44,7 @@ static struct texture_data textures_db(enum render_texture texture)
 {
     switch (texture)
     {
-
-    case texture_cursor: {
-        extern const uint8_t db_texture_cursor_data[];
-        extern const uint32_t db_texture_cursor_len;
-        return (struct texture_data) {
-            .name = "cursor.tga",
-            .len = db_texture_cursor_len,
-            .bytes = db_texture_cursor_data,
-        };
-    }
-
-    case texture_star: {
-        extern const uint8_t db_texture_star_data[];
-        extern const uint32_t db_texture_star_len;
-        return (struct texture_data) {
-            .name = "star.tga",
-            .len = db_texture_star_len,
-            .bytes = db_texture_star_data,
-        };
-        break;
-    }
-
-    default: { assert(false); }
+    default: { assert(false); return (struct texture_data) {0}; }
     }
 }
 
@@ -93,8 +69,6 @@ static void textures_tga(struct texture_data *data)
         failf("unsupported tga color map for '%s'", data->name);
     if (head->img_type != 10)
         failf("unsupported tga image type for '%s'", data->name);
-    if (head->img.bits != 32)
-        failf("unsupported tga image bits for '%s'", data->name);
     if (head->img.bits != 32)
         failf("unsupported tga image bits for '%s'", data->name);
     if (head->img.x || head->img.y)
@@ -160,12 +134,16 @@ static void textures_load(enum render_texture texture)
 
 static void textures_populate(void)
 {
+    if (texture_len <= 1) return;
+
     for (enum render_texture texture = 1; texture < texture_len; ++texture)
         textures_load(texture);
 }
 
 static void textures_close(void)
 {
+    if (texture_len <= 1) return;
+
     for (enum render_texture texture = 1; texture < texture_len; ++texture)
         glDeleteTextures(1, textures + texture);
 }

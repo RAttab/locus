@@ -11,8 +11,8 @@
 // save
 // -----------------------------------------------------------------------------
 
-static const uint64_t save_magic_top = 0xFF4E4F4947454CFF;
-static const uint64_t save_magic_seal = 0xFF4C4547494F4EFF;
+static const uint64_t save_magic_top = 0xFF2E5355434F4CFF; // \xffLOCUS.\xff
+static const uint64_t save_magic_seal = 0xFF4C4F4355532EFF; // \xff.SUCOL\xff
 static const size_t save_chunks = 10 * sys_page_len;
 
 typedef void (*save_grow_fn) (struct save *, size_t len);
@@ -62,7 +62,6 @@ void *save_bytes(struct save *save)
 // -----------------------------------------------------------------------------
 
 #include "utils/save_mem.c"
-#include "utils/save_ring.c"
 #include "utils/save_file.c"
 
 
@@ -286,35 +285,15 @@ void save_prof_dump(struct save *save)
 
         const char *str = "";
         switch(magic) {
+        case save_magic_vec32:  { str = "vc3"; break; }
         case save_magic_vec64:  { str = "vec"; break; }
+        case save_magic_ring16: { str = "rg1"; break; }
         case save_magic_ring32: { str = "rg3"; break; }
         case save_magic_ring64: { str = "rg6"; break; }
         case save_magic_htable: { str = " ht"; break; }
         case save_magic_symbol: { str = "sym"; break; }
         case save_magic_heap:   { str = " hp"; break; }
-
-        case save_magic_sim:      { str = "sim"; break; }
-        case save_magic_world:    { str = "wrd"; break; }
-        case save_magic_star:     { str = "str"; break; }
-        case save_magic_lab:      { str = "lab"; break; }
-        case save_magic_tech:     { str = "tch"; break; }
-        case save_magic_log:      { str = "log"; break; }
-        case save_magic_lanes:    { str = "lns"; break; }
-        case save_magic_lane:     { str = " ln"; break; }
-        case save_magic_tape_set: { str = "tps"; break; }
-        case save_magic_shards:   { str = "shd"; break; }
-
-        case save_magic_atoms:  { str = "atm"; break; }
-        case save_magic_mods:   { str = "mds"; break; }
-        case save_magic_mod:    { str = "mod"; break; }
-        case save_magic_chunks: { str = "cks"; break; }
-        case save_magic_chunk:  { str = " ck"; break; }
-        case save_magic_active: { str = "act"; break; }
-        case save_magic_energy: { str = "nrg"; break; }
-
-        case save_magic_state_world:   { str = "swd"; break; }
-        case save_magic_state_chunk:   { str = "sck"; break; }
-
+        case save_magic_bits:   { str = "bit"; break; }
         default: { assert(false); }
         }
 

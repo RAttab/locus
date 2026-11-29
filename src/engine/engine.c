@@ -128,7 +128,7 @@ void engine_init(void)
     glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    engine.window = glfwCreateWindow(mode->width, mode->height, "Legion", engine.monitor, NULL);
+    engine.window = glfwCreateWindow(mode->width, mode->height, "Locus", engine.monitor, nullptr);
     if (!engine.window) glfw_fail("glfwCreateWindow");
 
     glfwMakeContextCurrent(engine.window);
@@ -144,7 +144,6 @@ void engine_init(void)
     engine.viewport = make_dim(width, height);
     glViewport(0, 0, width, height);
 
-    glfwSetInputMode(engine.window, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
     glfwSetInputMode(engine.window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
 
     events_init();
@@ -153,7 +152,6 @@ void engine_init(void)
     engine.glyph = fonts_populate();
     render_init();
     ux_init();
-    sound_fork();
 
     engine.area.x = engine.area.y = 0;
     engine.area.w = engine.glyph.w * engine_cols_len;
@@ -164,7 +162,6 @@ void engine_init(void)
 
 void engine_close(void)
 {
-    sound_join();
     ux_free();
     render_close();
     fonts_close();
@@ -252,7 +249,6 @@ static bool engine_step(void)
     render_clear();
     {
         ux_render();
-        render_cursor(ev_mouse_pos());
     }
     render_draw();
 
@@ -317,19 +313,4 @@ void engine_populate_tests(void)
     snprintf(engine.mods_path, sizeof(engine.mods_path), "./res/mods");
 
     engine_populate_impl();
-}
-
-
-// -----------------------------------------------------------------------------
-// paths
-// -----------------------------------------------------------------------------
-
-void engine_path_mods(char *dst, size_t len)
-{
-    snprintf(dst, len, "%s", engine.mods_path);
-}
-
-void engine_path_mod(const char *name, char *dst, size_t len)
-{
-    snprintf(dst, len, "%s/%s.lisp", engine.mods_path, name);
 }

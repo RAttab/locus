@@ -74,7 +74,7 @@ void ui_tooltip_render(void)
     if (!rect_contains(ui_tooltip.rect, cursor)) return;
 
     struct rect area = engine_area();
-    unit cursor_w = render_cursor_size();
+    unit cursor_w = engine_cell().w * 2;
     struct dim box = engine_dim_margin(
             ui_tooltip.rc.col, ui_tooltip.rc.row, ui_tooltip.s.pad);
 

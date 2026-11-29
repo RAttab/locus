@@ -79,7 +79,6 @@ struct threads *threads_alloc(enum threads_pool pool)
         switch (pool) {
         case threads_pool_nil:    { first = 0; last = 1; break; }
         case threads_pool_engine: { first = 0; last = 0; break; }
-        case threads_pool_sound:  { first = 1; last = 2; break; }
         case threads_pool_sim:    { first = 2; last = 3; break; }
         case threads_pool_shards: { first = 3; last = cpus; break; }
         default: { assert(false); }
@@ -91,7 +90,6 @@ struct threads *threads_alloc(enum threads_pool pool)
         switch (pool) {
         case threads_pool_nil:    { first = 0; last = 1; break; }
         case threads_pool_engine: { first = 1; last = 2; break; }
-        case threads_pool_sound:  { first = 2; last = 3; break; }
         case threads_pool_sim:    { first = 0; last = 0; break; }
         case threads_pool_shards: { first = 0; last = 0; break; }
         default: { assert(false); }
@@ -103,7 +101,6 @@ struct threads *threads_alloc(enum threads_pool pool)
         switch (pool) {
         case threads_pool_nil:    { first = 0; last = 1; break; }
         case threads_pool_engine: { first = 0; last = 0; break; }
-        case threads_pool_sound:  { first = 0; last = 0; break; }
         case threads_pool_sim:    { first = 2; last = 3; break; }
         case threads_pool_shards: { first = 3; last = cpus; break; }
         default: { assert(false); }

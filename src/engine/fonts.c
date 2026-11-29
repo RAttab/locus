@@ -213,8 +213,6 @@ static void fonts_freetype(struct font *font)
     font->texels = texels;
 }
 
-#undef ft_error
-
 static void fonts_load(enum render_font type)
 {
     struct font font = fonts_db(type);
@@ -257,4 +255,11 @@ static void fonts_close(void)
 {
     for (enum render_font id = 1; id < font_len; ++id)
         glDeleteTextures(1, &fonts[id].id);
+
+    if (ft_library) {
+        FT_Done_FreeType(ft_library);
+        ft_library = nullptr;
+    }
 }
+
+#undef ft_err

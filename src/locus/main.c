@@ -44,7 +44,7 @@ void usage(int code, const char *msg)
 
 int main(int argc, char *const argv[])
 {
-    const char *optstring = "+hTN:LS:C:D:E:f:c:p:s:n:a:m:";
+    const char *optstring = "+h";
     struct option longopts[] = {
         { .val = 'h', .name = "help",    .has_arg = no_argument },
         {0},
@@ -69,5 +69,5 @@ int main(int argc, char *const argv[])
     engine_loop();
     engine_close();
 
-    return true;
+    return 0;
 }

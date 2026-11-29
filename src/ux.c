@@ -1,4 +1,4 @@
-/* render.c
+/* ux.c
    Rémi Attab (remi.attab@gmail.com), 28 Nov 2020
    FreeBSD-style copyright and disclaimer apply
 */
@@ -15,3 +15,4 @@
 #include <stdarg.h>
 
 #include "ux/ux.c"
+#include "ux/ux_toolbar.c"

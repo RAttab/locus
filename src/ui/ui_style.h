@@ -24,28 +24,11 @@ extern struct ui_style
         struct { struct rgba bg, border, hover; } box;
         struct { struct rgba hover, selected; } list;
         struct { struct { struct rgba fg, bg; } idle, hover, pressed; } link;
-        struct { struct rgba queue, work, clean, fail, idle; } worker;
 
         struct {
             struct rgba sector, area;
-            struct { struct rgba src, dst; } lanes;
             struct { struct rgba center, edge; size_t arcs; } active;
         } map;
-        struct { struct rgba fg, bg, hover, select, border, op; } factory;
-
-        struct
-        {
-            struct rgba consumed, saved, need;
-            struct rgba stored, fusion, solar, burner, kwheel, battery;
-        } energy;
-
-        struct
-        {
-            struct rgba read, write, modified;
-            struct rgba comment, keyword, atom;
-            struct rgba current, select, highlight;
-            struct { struct rgba fg, bg, hover; } bp;
-        } code;
 
     } rgba;
 
@@ -59,10 +42,6 @@ extern struct ui_style
         struct ui_label_style in, out, work;
         struct ui_label_style active, waiting, error;
         struct ui_label_style required;
-        struct {
-            struct ui_label_style consumed, saved, need;
-            struct ui_label_style stored, fusion, solar, burner, kwheel;
-        } energy;
     } label;
 
     struct

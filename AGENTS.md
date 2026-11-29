@@ -103,43 +103,51 @@ bloat the main conversation context:
 
 ### Per-Stage Loop
 
-1. **Branch**: Create `stage-<N>` from `master` (`git checkout -b stage-<N> master`).
+Each stage in [`docs/todo.md`](docs/todo.md) has a shorthand name (`Build`,
+`Utils`, `Normalize`, `UI`, `Engine`, `Docs`). Use its lowercase form
+(`<stage>`, e.g. `build`) for branch names and its capitalized shorthand
+(`<Stage>: <summary>`, e.g. `Build: migrate resources to C23 #embed`) as the
+prefix for every commit in that stage.
+
+1. **Branch**: Create `<stage>` from `master` (`git checkout -b <stage> master`).
 2. **Design Gate (`[design]` tasks)**: Before implementing `[design]` items,
    propose credible alternatives with concise tradeoff analysis plus concrete
    header declarations and sample call-site code demonstrating API ergonomics.
    **Pause for human approval** before migrating call sites.
-3. **Atomic Sub-Task Checkpoints**: Execute sub-tasks (`N.1`, `N.2`, ...) via
-   their tagged subagent tier (`flash_lite` / `flash`):
+3. **Atomic Sub-Task Checkpoints**: Execute sub-tasks via their tagged subagent
+   tier (`flash_lite` / `flash`):
    - Implement -> write/update silent, deterministic tests -> temporarily mutate
      code under test to confirm failure + diagnostics -> revert mutation
      (`git checkout -- <file>`) -> run `make check` *(or build + `test` +
-     `valgrind` prior to Stage 2.1)* -> update `docs/todo.md` and affected
-     `module.md` -> create an **atomic commit** on `stage-<N>`.
+     `valgrind` prior to `Build`)* -> remove completed items from
+     `docs/todo.md` (delete the stage section once empty) and update affected
+     `module.md` -> create an **atomic commit** on `<stage>` prefixed with
+     `<Stage>: ...`.
 4. **Single-Shot `pro` Pre-Gate Audit**: On non-trivial implementation stages
    (skip on pure deletion or formatting stages), once `make check` passes, spawn
    one clean-context `research` subagent with `Model: "pro"` to audit
-   `git log -p master..stage-<N>` for subtle C logic/lifetime/signedness bugs,
+   `git log -p master..<stage>` for subtle C logic/lifetime/signedness bugs,
    missing boundary test cases, and [`docs/style.md`](docs/style.md) drift. Fold
    any real fixes into the atomic commits and re-run `make check`.
 5. **Code Review Gate (Uncommitted Working Tree)**: Once green:
    ```sh
-   git branch -f stage-<N>-draft HEAD
+   git branch -f <stage>-draft HEAD
    git reset master
    ```
    **Pause for human review** so the user can inspect and edit all stage changes
    as uncommitted working-tree changes in their editor.
 6. **Restore Atomic Commits & Merge (`--no-ff`)**: After human approval:
    - Stage the working tree (`git add -A`) and inspect
-     `git diff --cached stage-<N>-draft` so new files are tracked and manual
+     `git diff --cached <stage>-draft` so new files are tracked and manual
      editor tweaks made during review are never clobbered:
      - **If diff is empty**: restore the atomic commits cleanly via
-       `git reset --hard stage-<N>-draft`.
+       `git reset --hard <stage>-draft`.
      - **If user edited files**: fold that diff into the corresponding atomic
-       commit(s) on `stage-<N>-draft`, point `stage-<N>` to the updated tip,
+       commit(s) on `<stage>-draft`, point `<stage>` to the updated tip,
        and re-run `make check`.
    - Merge into `master` keeping an explicit stage merge commit, then clean up:
      ```sh
      git checkout master
-     git merge --no-ff stage-<N>
-     git branch -d stage-<N> stage-<N>-draft
+     git merge --no-ff <stage>
+     git branch -d <stage> <stage>-draft
      ```

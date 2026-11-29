@@ -50,48 +50,11 @@ void ui_style_default(void)
         s->rgba.link.pressed.fg = make_rgba(0x00, 0x00, 0x66, 0xFF);
         s->rgba.link.pressed.bg = s->rgba.bg;
 
-        s->rgba.worker.queue = make_rgba(0x00, 0x00, 0x80, 0xFF); // Navy
-        s->rgba.worker.work =  make_rgba(0xFF, 0xD7, 0x00, 0xFF); // Gold
-        s->rgba.worker.clean = make_rgba(0x80, 0x80, 0x00, 0xFF); // Olive
-        s->rgba.worker.fail =  make_rgba(0x8B, 0x00, 0x00, 0xFF); // DarkRed
-        s->rgba.worker.idle =  make_rgba(0x80, 0x00, 0x80, 0xFF); // Purple
-
         s->rgba.map.sector = make_rgba(0x00, 0x33, 0x00, 0x88);
         s->rgba.map.area = make_rgba(0x00, 0x00, 0x33, 0x88);
-        s->rgba.map.lanes.src = rgba_gray_a(0x99, 0xAA);
-        s->rgba.map.lanes.dst = rgba_gray_a(0xCC, 0xFF);
         s->rgba.map.active.center = make_rgba(0x88, 0xFF, 0x88, 0x22);
         s->rgba.map.active.edge = make_rgba(0x88, 0xFF, 0x88, 0x77);
         s->rgba.map.active.arcs = 5;
-
-        s->rgba.factory.fg = rgba_white();
-        s->rgba.factory.bg = rgba_gray(0x11);
-        s->rgba.factory.hover = rgba_gray(0x33);
-        s->rgba.factory.select = rgba_gray(0x22);
-        s->rgba.factory.border = rgba_gray(0x33);
-        s->rgba.factory.op = rgba_white();
-
-        s->rgba.energy.consumed = make_rgba(0xFF, 0xD7, 0x00, 0xFF); // Gold
-        s->rgba.energy.saved =    make_rgba(0xFF, 0x8C, 0x00, 0xFF); // SlateBlue
-        s->rgba.energy.need =     make_rgba(0x8B, 0x00, 0x00, 0xFF); // DarkRed
-        s->rgba.energy.stored =   make_rgba(0x00, 0x00, 0x80, 0xFF); // Navy
-        s->rgba.energy.fusion =   make_rgba(0x00, 0x64, 0x00, 0xFF); // DarkGreen
-        s->rgba.energy.solar =    make_rgba(0x80, 0x80, 0x00, 0xFF); // Olive
-        s->rgba.energy.burner =   make_rgba(0x80, 0x00, 0x80, 0xFF); // Purple
-        s->rgba.energy.kwheel =   make_rgba(0x4B, 0x00, 0x82, 0xFF); // Indigo
-
-        s->rgba.code.read = rgba_blue();
-        s->rgba.code.write = rgba_green();
-        s->rgba.code.modified = rgba_yellow();
-        s->rgba.code.comment = make_rgba(0x32, 0xCD, 0x32, 0xFF); // LimeGreen
-        s->rgba.code.keyword = make_rgba(0x40, 0xE0, 0xD0, 0xFF); // Turquoise
-        s->rgba.code.atom = make_rgba(0xFF, 0xDE, 0xAD, 0xFF), // NavajoWhite
-        s->rgba.code.current = rgba_gray_a(0x55, 0x55);
-        s->rgba.code.select = make_rgba(0x2F, 0x4F, 0x4F, 0xFF); // DarkSlateGray
-        s->rgba.code.highlight = make_rgba(0x00, 0x80, 0x00, 0xFF); // Green
-        s->rgba.code.bp.fg = make_rgba(0xB2, 0x22, 0x22, 0xFF); // FireBrick
-        s->rgba.code.bp.bg = make_rgba(0xB2, 0x22, 0x22, 0x55); // FireBrick
-        s->rgba.code.bp.hover = make_rgba(0xB2, 0x22, 0x22, 0x88); // FireBrick
     }
 
     { // pad

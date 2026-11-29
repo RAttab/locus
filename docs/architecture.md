@@ -14,7 +14,7 @@ translation units into `liblocus.a` and linked with baked binary resources
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
 ├── docs/                  # Project, architecture, build, style, copy, todo docs
-├── res/                   # Raw fonts, GLSL shaders, TGA/XCF textures, Opus audio
+├── res/                   # Raw fonts and GLSL shaders
 │   └── res.md             # Resource inventory and format guide
 ├── src/
 │   ├── common.h / .c      # Ubiquitous compiler macros, 128-bit ints, mem_* allocators
@@ -27,10 +27,10 @@ translation units into `liblocus.a` and linked with baked binary resources
 │   ├── ux/                # Screen slots, views, toolbar, shortcuts, status log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
 │   ├── ui/                # Monospace layout engine, widgets, focus, clipboard, style
-│   ├── engine.h / .c      # Platform/GPU/audio umbrella header & unity TU
-│   ├── engine/            # GLFW window/events, OpenGL 4.3 renderer, fonts, ALSA/Opus, threads
+│   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
+│   ├── engine/            # GLFW window/events, OpenGL 4.3 renderer, fonts, threads
 │   ├── utils.c            # Foundational utilities unity TU
-│   └── utils/             # Containers, mmap I/O, binary save, S-expr config, RNG, net, str
+│   └── utils/             # Containers, mmap I/O, binary save, S-expr config, RNG, str
 └── test/                  # Standalone unit test executables (*_test.c)
     └── testing.md         # Testing guidelines
 ```
@@ -40,8 +40,8 @@ translation units into `liblocus.a` and linked with baked binary resources
 | Module | Umbrella / TU | Summary | Docs |
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
-| **`utils`** | `src/utils/*.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `color`, `rng`/`hash`, `net`, `user`, `time`, `err`. | [src/utils/module.md](../src/utils/module.md) |
-| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW fullscreen window + input queue, GLAD OpenGL 4.3 batched Z-layer renderer, FreeType glyph arrays, RLE TGA loader, ALSA+Opus sound thread, CPU-pinned pthreads. | [src/engine/module.md](../src/engine/module.md) |
+| **`utils`** | `src/utils/*.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils/module.md](../src/utils/module.md) |
+| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW fullscreen window + input queue, GLAD OpenGL 4.3 batched Z-layer renderer, FreeType glyph arrays, RLE TGA loader, CPU-pinned pthreads. | [src/engine/module.md](../src/engine/module.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-render monospace widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui/module.md](../src/ui/module.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces: builds and controls all user-facing screens/panels (map canvas, toolbar, status bar, inspectors) out of `ui` widgets and `editor` state, plus slot/shortcut routing. | [src/ux/module.md](../src/ux/module.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.h`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor/module.md](../src/editor/module.md) |
@@ -55,7 +55,7 @@ flowchart TD
     ux --> editor
     ui["ui (widgets & layout)"] --> engine
     ui --> editor
-    engine["engine (GLFW / GL 4.3 / FreeType / ALSA / threads)"] -. "drives loop" .-> ux
+    engine["engine (GLFW / GL 4.3 / FreeType / threads)"] -. "drives loop" .-> ux
     editor["editor (world coords & map model)"] --> utils
     ux --> utils
     ui --> utils
@@ -98,23 +98,16 @@ plus `src/res.S`.
    required) and pins the main thread to **CPU 0** via `sched_setaffinity()`.
 3. **`engine_init()`**: Opens the GLFW OpenGL 4.3 Core window, loads GLAD,
    compiles embedded GLSL shaders, decodes embedded TGA textures, rasterizes
-   embedded OTF fonts via FreeType into `GL_TEXTURE_2D_ARRAY`s, initializes
-   render buffers and `ux_init()`, and forks the background audio thread on
-   **CPU 1**.
+   embedded OTF fonts via FreeType into `GL_TEXTURE_2D_ARRAY`s, and initializes
+   render buffers and `ux_init()`.
 4. **`engine_loop()`**: Runs `engine_step()` at 60 Hz (`sys_sleep_until`).
-5. **`engine_close()`**: Joins the audio thread, frees UX/UI/GL/GLFW resources.
+5. **`engine_close()`**: Frees UX/UI/GL/GLFW resources.
 
 | Pool (`threads_profile_local`) | CPU Affinity | Role |
 | :--- | :--- | :--- |
 | Main / `threads_pool_engine` | CPU `0` | GLFW event polling, UX/UI logic, OpenGL 4.3 command submission (60 Hz). |
-| `threads_pool_sound` | CPU `1` | Lock-free atomic SFX/BGM queue drain, Opus float decoding, non-blocking ALSA PCM output (200 Hz). |
 | `threads_pool_sim` | CPU `2` | Reserved for background simulation / heavy editor tasks. |
 | `threads_pool_shards` | CPUs `3..N-1` | Reserved for parallel data-sharded worker threads. |
-
-Cross-thread communication avoids mutexes: `sound` uses `_Atomic` slots/mix
-levels, and `utils/save_ring.c` provides a lock-free SPSC "magic ring buffer"
-(back-to-back `memfd` VMAs + `eventfd` wakeup) when streaming structured packets
-between threads.
 
 ## Frame Pipeline: Consumptive Events & Layered Batch Rendering
 
@@ -132,18 +125,17 @@ Every 16.67 ms tick in `engine_step()` executes two strict phases:
      `ui_panel_event_consume()` so clicks on UI panels never leak through to the
      map canvas behind them.
 
-2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_cursor()` -> `render_draw()`)**:
+2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_draw()`)**:
    - All drawing is batched on CPU into `render.buffer[layer][type]` dynamic
-     vertex/index arrays (`32` max Z-layers x `5` pipeline types: `prim_line`,
-     `prim_tri`, `tex_star`, `font_base`, `font_bold`, plus dedicated `cursor`).
+     vertex/index arrays (`32` max Z-layers x `4` pipeline types: `prim_line`,
+     `prim_tri`, `font_base`, `font_bold`).
    - Callers bracket draw calls with `render_layer base = render_layer_push(k)`
      and `render_layer_pop()`, mapping integer layer `[0, 32)` to NDC `z` depth
      with `GL_LEQUAL` depth testing and alpha blending.
    - `ux_render()` draws `ux_slot_back` (map canvas) first, then pushes above
      its max layer to draw `toolbar`, `status`, `left`, and `right` panels, then
-     pushes again for `ui_tooltip_render()`, and `engine_step()` draws the
-     software cursor last before `render_draw()` issues one `glDrawElements` per
-     populated `(layer, type)` bucket.
+     pushes again for `ui_tooltip_render()` before `render_draw()` issues one
+     `glDrawElements` per populated `(layer, type)` bucket.
 
 ## Coordinate Systems
 
@@ -171,14 +163,13 @@ local git history at commit `12e8300` (`259a73d~1`, prior to `259a73d Clear up
 for locus`). Several existing mechanisms originate from Legion's architecture
 and explain otherwise surprising hooks:
 
-- **Client/server & simulation pools**: `threads_profile_{local,client,server}`,
-  `threads_pool_{sim,shards}`, `save_ring` SPSC magic ring buffers, `utils/net`,
-  `utils/user`, and `locus/config.c` powered Legion's decoupled simulation/network
-  proxy (`proxy_*`).
-- **Build-time `gen` & `db`**: Stale `#include "db.h"` (`src/engine.c`) and
-  `// .include "db/gen/man.S"` (`src/res.S`) come from Legion's build-time asset
-  compiler (`src/gen`), which generated C headers and `.incbin` assembly into
-  `src/db/gen/`.
+- **Client/server & simulation pools**: `threads_profile_{local,client,server}`
+  and `threads_pool_{sim,shards}` (along with removed `save_ring`, `utils/net`,
+  `utils/user`, and `locus/config.c`) powered Legion's decoupled
+  simulation/network proxy (`proxy_*`).
+- **Build-time `gen` & `db`**: `// .include "db/gen/man.S"` (`src/res.S`) comes
+  from Legion's build-time asset compiler (`src/gen`), which generated C headers
+  and `.incbin` assembly into `src/db/gen/`.
 - **UX slot bitmask gap**: `ux_slot` skips `1U << 2` because Legion had a fourth
   dockable slot (`ux_slot_right_sub`) paired with `ux_view_state.parent`.
 
