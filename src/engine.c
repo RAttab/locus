@@ -19,7 +19,7 @@
 #include <errno.h>
 #include <sched.h>
 
-#include "engine/glad/glad.c"
+#include "engine/glad/gl.c"
 #include "engine/threads.c"
 #include "engine/events.c"
 #include "engine/shaders.c"

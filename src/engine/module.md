@@ -8,8 +8,8 @@ thread pools.
 
 | File | Role |
 | :--- | :--- |
-| [`../engine.h`](../engine.h), [`../engine.c`](../engine.c) | Umbrella header and unity TU `#include`-ing all `engine/*.c` files and `glad.c`. |
-| [`glad/glad.h`](glad/glad.h), [`glad/glad.c`](glad/glad.c) | Generated GLAD 0.1.34 loader for OpenGL 4.3 Core profile. |
+| [`../engine.h`](../engine.h), [`../engine.c`](../engine.c) | Umbrella header and unity TU `#include`-ing all `engine/*.c` files and `glad/gl.c`. |
+| [`glad/gl.h`](glad/gl.h), [`glad/gl.c`](glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.3 Core profile (refreshed via [`scripts/update-glad.sh`](../../scripts/update-glad.sh)). |
 | [`types.h`](types.h) | `unit` (`int64_t`), `struct pos`, `struct dim`, `struct rect` geometry helpers. |
 | [`engine.h`](engine.h) / [`.c`](engine.c) | GLFW window/context lifecycle, 60 Hz main loop, DPI/cell metrics, `~/.locus` setup. |
 | [`events.h`](events.h) / [`.c`](events.c) | Per-frame 64-event consumptive input queue (key, mouse button, scroll) and mouse delta state. |

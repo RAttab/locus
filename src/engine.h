@@ -10,7 +10,7 @@
 #include "utils/err.h"
 #include "utils/color.h"
 
-#include <glad/glad.h>
+#include <glad/gl.h>
 #include <GLFW/glfw3.h>
 
 #include "engine/types.h"

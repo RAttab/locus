@@ -25,7 +25,7 @@ Resolved via `pkg-config` (`DEPS` in [`Makefile`](../Makefile)):
 | Dependency | `pkg-config` Name | Role |
 | :--- | :--- | :--- |
 | **GLFW 3** | `glfw3` | Fullscreen window management, monitor video mode/DPI queries, keyboard/mouse/scroll input. |
-| **OpenGL 4.3** | `opengl` | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (loader bundled in [`src/engine/glad/`](../src/engine/glad)). |
+| **OpenGL 4.3** | `opengl` | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (GLAD 2.0.8 loader in [`src/engine/glad/`](../src/engine/glad), refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
 | **FreeType 2** | `freetype2` | In-memory OpenType (`.otf`) glyph rasterization (`FT_Open_Face` with `FT_OPEN_MEMORY`). |
 | **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`sched_setaffinity`, `mremap`). |
 

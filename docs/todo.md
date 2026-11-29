@@ -21,10 +21,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 *Stand up strict automated gates before running codebase-wide refactors.*
 
-- **`[hydrogen]` Dependency update pass**:
-  - Regenerate vendored OpenGL 4.3 Core loader in `src/engine/glad/` (currently
-    glad 0.1.34) and verify external library / font asset versions.
-
 - **`[design]` -> `[neon]` Build proper test harness (`test/`)**:
   - **`[design]`**: Spec lightweight `test/test.h` API providing non-aborting
     check/expect macros (capturing caller `file:line` and continuing execution so

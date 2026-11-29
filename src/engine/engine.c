@@ -134,7 +134,7 @@ void engine_init(void)
     glfwMakeContextCurrent(engine.window);
     glfwSwapInterval(0); // 1 for vsync
 
-    gladLoadGL();
+    if (!gladLoadGL(glfwGetProcAddress)) fail("gladLoadGL");
 
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
