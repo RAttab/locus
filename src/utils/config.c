@@ -4,24 +4,63 @@
 */
 
 #include "utils/config.h"
+#include "utils/err.h"
+
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 
 // -----------------------------------------------------------------------------
 // reader
 // -----------------------------------------------------------------------------
 
-static void reader_init(struct reader *reader, const char *path)
+static bool reader_init(struct reader *reader, const char *path)
 {
-    reader->file = mfile_open(path);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        errf_errno("unable to open config '%s'", path);
+        return false;
+    }
+
+    struct stat st = {0};
+    if (fstat(fd, &st) == -1) {
+        errf_errno("unable to stat config '%s'", path);
+        close(fd);
+        return false;
+    }
+
+    if (st.st_size <= 0) {
+        errf("unable to mmap empty config '%s'", path);
+        close(fd);
+        return false;
+    }
+
+    size_t len = (size_t) st.st_size;
+    const char *ptr = mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+
+    if (ptr == MAP_FAILED) {
+        errf_errno("unable to mmap config '%s'", path);
+        return false;
+    }
+
+    reader->file = (struct mfile) { .ptr = ptr, .len = len };
     reader->ctx = token_init_stderr(
             &reader->tok, path, reader->file.ptr, reader->file.len);
+    return true;
 }
 
-static void reader_free(struct reader *reader)
+static bool reader_free(struct reader *reader)
 {
     mfile_close(&reader->file);
-    if (!token_ctx_ok(reader->ctx)) exit(1);
+    if (!reader->ctx) return false;
+
+    bool ok = token_ctx_ok(reader->ctx);
     token_ctx_free(reader->ctx);
+    reader->ctx = nullptr;
+    return ok;
 }
 
 bool reader_goto_close(struct reader *reader)
@@ -77,7 +116,7 @@ size_t reader_until_close(struct reader *reader, char *dst, size_t cap)
     for (; len && str_is_space(*src); src++, len--);
     if (len > cap) len = cap;
 
-    memcpy(dst, src, len);
+    if (len) memcpy(dst, src, len);
     return len;
 }
 
@@ -118,7 +157,7 @@ hash_val reader_symbol_hash(struct reader *reader)
 uint64_t reader_symbol_table(
         struct reader *reader, struct reader_table *table, size_t len)
 {
-    if (!unlikely(table[0].hash)) {
+    if (len && unlikely(!table[0].hash)) {
         for (size_t i = 0; i < len; ++i) {
             size_t str_len = strlen(table[i].str);
             table[i].hash = hash_bytes(hash_init(), table[i].str, str_len);
@@ -132,7 +171,7 @@ uint64_t reader_symbol_table(
         if (hash == table[i].hash)
             return table[i].value;
 
-    token_errf(&reader->tok, "synmbol '%s' not in table", sym.c);
+    token_errf(&reader->tok, "symbol '%s' not in table", sym.c);
     return 0;
 }
 
@@ -153,24 +192,42 @@ constexpr size_t writer_chunks = sys_page_len;
 
 static void writer_out(struct writer *writer, char val);
 
-static void writer_init(struct writer *writer, const char *path)
+static bool writer_init(struct writer *writer, const char *path)
 {
     writer->path = path;
+    writer->depth = 0;
 
     writer->fd = file_create_tmp(path, writer_chunks);
-    if (writer->fd < 0) abort();
+    if (writer->fd < 0) return false;
 
     const size_t cap = writer_chunks;
-    writer->base = mmap(0, cap, PROT_WRITE, MAP_SHARED, writer->fd, 0);
-    if (writer->base == MAP_FAILED)
-        failf_errno("unable to mmap config tmp file '%s'", path);
+    writer->base = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, writer->fd, 0);
+    if (writer->base == MAP_FAILED) {
+        errf_errno("unable to mmap config tmp file '%s'", path);
+        writer->base = nullptr;
+        close(writer->fd);
+        writer->fd = -1;
+        char tmp[PATH_MAX] = {0};
+        snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+        (void) unlink(tmp);
+        return false;
+    }
 
     writer->end = writer->base + cap;
     writer->it = writer->base;
+    return true;
 }
 
-static void writer_free(struct writer *writer)
+static bool writer_free(struct writer *writer)
 {
+    if (!writer->base) {
+        if (writer->fd >= 0) {
+            close(writer->fd);
+            writer->fd = -1;
+        }
+        return false;
+    }
+
     writer_out(writer, '\n');
 
     size_t len = writer->it - writer->base;
@@ -182,32 +239,41 @@ static void writer_free(struct writer *writer)
 
     if (munmap(writer->base, writer->end - writer->base) == -1)
         failf_errno("unable to unmap writer for '%s'", writer->path);
+    writer->base = nullptr;
+    writer->it = nullptr;
+    writer->end = nullptr;
+
     close(writer->fd);
+    writer->fd = -1;
 
     file_tmp_swap(writer->path);
+    return true;
 }
 
 static void writer_ensure(struct writer *writer, size_t len)
 {
     if (likely(writer->it + len <= writer->end)) return;
 
-    const size_t cap_old = writer->end - writer->base;;
+    const size_t cap_old = writer->end - writer->base;
     const size_t len_old = writer->it - writer->base;
-    const size_t len_new = len_old + len;
+    size_t len_new = 0;
+    if (ckd_add(&len_new, len_old, len))
+        failf("config writer size overflow: '%zu' + '%zu'", len_old, len);
     assert(len_new > cap_old);
 
     size_t cap = cap_old;
     while (len_new >= cap) cap += writer_chunks;
 
-    if (writer->fd && ftruncate(writer->fd, cap) == -1)
+    if (writer->fd >= 0 && ftruncate(writer->fd, cap) == -1)
         failf_errno("unable to grow config file '%lx'", cap);
 
-    writer->base = mremap(writer->base, cap_old, cap, MREMAP_MAYMOVE);
-    if (writer->base == MAP_FAILED) {
+    void *base = mremap(writer->base, cap_old, cap, MREMAP_MAYMOVE);
+    if (base == MAP_FAILED) {
         failf_errno("unable to remap '%p' from '%zu' to '%zu'",
                 writer->base, cap_old, cap);
     }
 
+    writer->base = base;
     writer->it = writer->base + len_old;
     writer->end = writer->base + cap;
 }
@@ -265,6 +331,7 @@ void writer_open_nl(struct writer *writer)
 
 void writer_close(struct writer *writer)
 {
+    assert(writer->depth > 0);
     writer_out(writer, ')');
     writer->depth--;
 }
@@ -309,23 +376,35 @@ void writer_atom(struct writer *writer, const struct symbol *val)
 
 struct reader *config_read(struct config *config, const char *path)
 {
-    config->read = true;
-    strncpy(config->path, path, sizeof(config->path) - 1);
-    reader_init(&config->impl.read, config->path);
+    *config = (struct config) { .read = true };
+    size_t path_len = strlen(path);
+    if (path_len >= sizeof(config->path)) {
+        errf("config path too long: '%s'", path);
+        return nullptr;
+    }
+
+    memcpy(config->path, path, path_len + 1);
+    if (!reader_init(&config->impl.read, config->path)) return nullptr;
     return &config->impl.read;
 }
 
 struct writer *config_write(struct config *config, const char *path)
 {
-    config->read = false;
-    strncpy(config->path, path, sizeof(config->path) - 1);
-    writer_init(&config->impl.write, config->path);
+    *config = (struct config) { .read = false, .impl.write.fd = -1 };
+    size_t path_len = strlen(path);
+    if (path_len + 5 > sizeof(config->path)) {
+        errf("config path too long: '%s'", path);
+        return nullptr;
+    }
+
+    memcpy(config->path, path, path_len + 1);
+    if (!writer_init(&config->impl.write, config->path)) return nullptr;
     return &config->impl.write;
 }
 
-void config_close(struct config *config)
+bool config_close(struct config *config)
 {
     if (config->read)
-        reader_free(&config->impl.read);
-    else writer_free(&config->impl.write);
+        return reader_free(&config->impl.read);
+    else return writer_free(&config->impl.write);
 }

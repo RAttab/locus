@@ -73,7 +73,7 @@ char token_inc(struct tokenizer *tok)
     else { tok->col += (*tok->it == '\t' ? 8 : 1); } // fucking emacs...
 
     tok->it++;
-    return *tok->it;
+    return token_eof(tok) ? 0 : *tok->it;
 }
 
 
@@ -108,6 +108,7 @@ void token_goto_close(struct tokenizer *tok, const struct token *token)
     if (token && token->type == token_close) return;
     for (size_t depth = 1; depth && !token_eof(tok); token_inc(tok)) {
         token_skip_spaces(tok);
+        if (token_eof(tok)) break;
         if (*tok->it == '(') depth++;
         if (*tok->it == ')') depth--;
     }
@@ -151,6 +152,7 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
             token_errf(tok, "invalid character for symbol: %c", *tok->it);
             token_goto_space(tok);
             token->type = token_nil;
+            token->len = 0;
             return token;
         }
         token->type = token_symbol; break;
@@ -220,6 +222,8 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
 
     case token_reg:
     {
+        const char *first = tok->it;
+        char c = token_inc(tok);
         if (unlikely(token_eof(tok))) {
             token_errf(tok, "invalid register value: %s", "eof");
             token->type = token_nil;
@@ -227,9 +231,6 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
             break;
         }
 
-
-        const char *first = tok->it;
-        char c = token_inc(tok);
         token_inc(tok);
 
         if (unlikely(c < '0' || c > '3')) {
@@ -266,7 +267,7 @@ struct token *token_assert(
 
     token_errf(tok, "unexpected token: %s != %s",
             token_type_str(token->type), token_type_str(exp));
-    return NULL;
+    return nullptr;
 }
 
 struct token *token_expect(
@@ -297,15 +298,18 @@ static void token_ctx_err(void *_ctx, const char *fmt, ...)
 
     char str[256] = {0};
     char *it = str;
-    char *end = str + sizeof(str);
+    char *end = str + sizeof(str) - 1;
 
-    it += snprintf(str, end - it, "%s:%zu:%zu: ",
-            ctx->name, ctx->tok->row+1, ctx->tok->col+1);
+    int n = snprintf(it, end - it, "%s:%zu:%zu: ",
+            ctx->name ? ctx->name : "<nil>",
+            ctx->tok->row + 1, ctx->tok->col + 1);
+    if (n > 0) it += locus_min((ptrdiff_t) n, end - it);
 
     va_list args;
     va_start(args, fmt);
-    it += vsnprintf(it, end - it, fmt, args);
+    n = vsnprintf(it, end - it, fmt, args);
     va_end(args);
+    if (n > 0) it += locus_min((ptrdiff_t) n, end - it);
 
     *it = '\n'; it++;
 
@@ -325,6 +329,7 @@ struct token_ctx *token_init_stderr(
 
 void token_ctx_free(struct token_ctx *ctx)
 {
+    if (!ctx) return;
     mem_free(ctx);
 }
 

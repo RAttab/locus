@@ -111,7 +111,8 @@ void writer_symbol(struct writer *, const struct symbol *);
 #define writer_symbol_str(_writer, _str)                                \
     do {                                                                \
         static_assert(__builtin_constant_p(_str));                      \
-        struct symbol _sym = make_symbol_len((_str), sizeof(_str));     \
+        static_assert(sizeof(_str) - 1 <= symbol_cap);                  \
+        struct symbol _sym = make_symbol_len((_str), sizeof(_str) - 1); \
         writer_symbol((_writer), &_sym);                                \
     } while (false)
 
@@ -152,4 +153,4 @@ struct config
 
 struct reader *config_read(struct config *, const char *path);
 struct writer *config_write(struct config *, const char *path);
-void config_close(struct config *);
+bool config_close(struct config *);

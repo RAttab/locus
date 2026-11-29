@@ -17,19 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Utils — `common` & `utils` Bug Fixes + Unit Test Suites
-
-*Isolated, single-module `[neon]` commits verified under `make san`, `make
-valgrind`, `make analyze`, and code-mutation checks.*
-
-- **`[neon]` Fix `token` & `config` + `test/token_test.c`, `test/config_test.c`**:
-  - `src/utils/token.c:75,223`: Fix 1-byte past-EOF dereference in `token_inc()`
-    and move `token_eof()` check after consuming `'$'` in `case token_reg:`.
-  - Add `test/token_test.c` and `test/config_test.c` (reader/writer round-trips
-    and error reporting).
-
----
-
 ## Normalize — String Library, `utils.h`, Naming, & C23 Normalization
 
 *Cross-cutting cleanups executed once `utils` is tested (skipping uncompiled

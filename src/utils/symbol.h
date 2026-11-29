@@ -38,7 +38,8 @@ inline hash_val symbol_hash(const struct symbol *symbol)
 #define symbol_hash_c(str)                                              \
     ({                                                                  \
         static_assert(__builtin_constant_p(str));                       \
-        struct symbol symbol = make_symbol_len((str), sizeof(str));     \
+        static_assert(sizeof(str) - 1 <= symbol_cap);                   \
+        struct symbol symbol = make_symbol_len((str), sizeof(str) - 1); \
         uint64_t hash = symbol_hash(&symbol);                           \
         hash;                                                           \
     })
