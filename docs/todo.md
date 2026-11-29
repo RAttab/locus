@@ -22,12 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
 valgrind`, `make analyze`, and code-mutation checks.*
 
-- **`[neon]` Fix `htable` & `hset` + `test/htable_test.c`, `test/hset_test.c`**:
-  - `src/utils/hset.c:83`: Fix `hset_clone()` heap buffer overflow / bucket
-    corruption by allocating `src->cap` directly instead of `hset_reserve(src->len)`.
-  - Add `test/htable_test.c` and `test/hset_test.c` (probing window saturation,
-    resize cascades, set algebra, `save`/`load`).
-
 - **`[neon]` Fix `str` & `color` + `test/str_test.c`, `test/color_test.c`**:
   - `src/utils/str.c:142`: Fix `str_atou()` `"0x"` consumed-byte count.
   - `src/utils/str.c:162,230`: Clamp `unit` index in `str_scaled()` for values

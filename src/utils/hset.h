@@ -23,14 +23,19 @@ void hset_clear(struct hset *);
 void hset_free(struct hset *);
 struct hset *hset_clone(const struct hset *);
 
-#define make_hset(...)                                          \
+#define make_hset_impl(vals, hs, idx, ...)                      \
     ({                                                          \
-        const uint64_t values[] = { __VA_ARGS__ };              \
-        struct hset *hs = hset_reserve(array_len(values));      \
-        for (size_t i = 0; i < array_len(values); ++i)          \
-            hs = hset_put(hs, values[i]);                       \
+        const uint64_t vals[] = { __VA_ARGS__ };                \
+        struct hset *hs = hset_reserve(array_len(vals));        \
+        for (size_t idx = 0; idx < array_len(vals); ++idx)      \
+            hs = hset_put(hs, vals[idx]);                       \
         hs;                                                     \
     })
+
+#define make_hset(...)                                          \
+    make_hset_impl(                                             \
+            locus_unique(vals), locus_unique(hs),               \
+            locus_unique(idx), __VA_ARGS__)
 
 bool hset_test(const struct hset *, uint64_t key);
 struct hset *hset_put(struct hset *, uint64_t key);

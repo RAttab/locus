@@ -148,7 +148,7 @@ void save_write_htable(struct save *save, const struct htable *ht)
     save_write_magic(save, save_magic_htable);
     save_write_value(save, (uint64_t) ht->len);
 
-    for (const struct htable_bucket *it = htable_next(ht, NULL);
+    for (const struct htable_bucket *it = htable_next(ht, nullptr);
          it; it = htable_next(ht, it))
     {
         save_write_value(save, it->key);
@@ -162,14 +162,21 @@ bool save_read_htable(struct save *save, struct htable *ht)
 {
     if (!save_read_magic(save, save_magic_htable)) return false;
 
-    size_t len = save_read_type(save, uint64_t);
+    uint64_t len = 0;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) return false;
+    if (len > (save_cap(save) - save_len(save)) / (2 * sizeof(uint64_t)))
+        return false;
+
     htable_reset(ht);
     htable_reserve(ht, len);
 
     for (size_t i = 0; i < len; ++i) {
         struct htable_bucket bucket = {0};
-        save_read_into(save, &bucket.key);
-        save_read_into(save, &bucket.value);
+        if (save_read(save, &bucket.key, sizeof(bucket.key)) != sizeof(bucket.key))
+            return false;
+        if (save_read(save, &bucket.value, sizeof(bucket.value)) != sizeof(bucket.value))
+            return false;
+        if (!bucket.key) return false;
 
         struct htable_ret ret = htable_put(ht, bucket.key, bucket.value);
         assert(ret.ok);

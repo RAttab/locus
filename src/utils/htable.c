@@ -82,6 +82,8 @@ void htable_reserve(struct htable *ht, size_t items)
 
 struct htable htable_clone(const struct htable *src)
 {
+    if (!src->cap) return (struct htable) {0};
+
     struct htable dst = { .len = src->len, .cap = src->cap };
     dst.table = mem_array_alloc_t(*dst.table, dst.cap);
     memcpy(dst.table, src->table, dst.cap * sizeof(*dst.table));
@@ -122,23 +124,24 @@ static bool htable_try_put(
     uint64_t hash = hash_u64(key);
     htable_resize(ht, htable_window);
 
+    struct htable_bucket *empty = nullptr;
     for (size_t i = 0; i < htable_window; ++i) {
         struct htable_bucket *bucket = &ht->table[(hash + i) % ht->cap];
 
-        if (bucket->key) {
-            if (bucket->key != key) continue;
+        if (bucket->key == key) {
             *ret = (struct htable_ret) { .ok = false, .value = bucket->value };
             return true;
         }
-
-        ht->len++;
-        bucket->key = key;
-        bucket->value = value;
-        *ret = (struct htable_ret) { .ok = true };
-        return true;
+        if (!bucket->key && !empty) empty = bucket;
     }
 
-    return false;
+    if (!empty) return false;
+
+    ht->len++;
+    empty->key = key;
+    empty->value = value;
+    *ret = (struct htable_ret) { .ok = true };
+    return true;
 }
 
 struct htable_ret htable_put(struct htable *ht, uint64_t key, uint64_t value)
@@ -155,10 +158,9 @@ struct htable_ret htable_put(struct htable *ht, uint64_t key, uint64_t value)
 struct htable_ret htable_xchg(struct htable *ht, uint64_t key, uint64_t value)
 {
     assert(key);
+    if (!ht->cap) return (struct htable_ret) { .ok = false };
 
     uint64_t hash = hash_u64(key);
-    htable_resize(ht, htable_window);
-
     for (size_t i = 0; i < htable_window; ++i) {
         struct htable_bucket *bucket = &ht->table[(hash + i) % ht->cap];
         if (bucket->key != key) continue;
@@ -174,18 +176,18 @@ struct htable_ret htable_xchg(struct htable *ht, uint64_t key, uint64_t value)
 struct htable_ret htable_del(struct htable *ht, uint64_t key)
 {
     assert(key);
+    if (!ht->cap) return (struct htable_ret) { .ok = false };
 
     uint64_t hash = hash_u64(key);
-    htable_resize(ht, htable_window);
-
     for (size_t i = 0; i < htable_window; ++i) {
         struct htable_bucket *bucket = &ht->table[(hash + i) % ht->cap];
         if (bucket->key != key) continue;
 
+        uint64_t old_value = bucket->value;
         ht->len--;
         bucket->key = 0;
         bucket->value = 0;
-        return (struct htable_ret) { .ok = true, .value = bucket->value };
+        return (struct htable_ret) { .ok = true, .value = old_value };
     }
 
     return (struct htable_ret) { .ok = false };
@@ -195,7 +197,7 @@ bool htable_eq(const struct htable *lhs, const struct htable *rhs)
 {
     if (lhs->len != rhs->len) return false;
 
-    for (const struct htable_bucket *it = htable_next(lhs, NULL);
+    for (const struct htable_bucket *it = htable_next(lhs, nullptr);
          it; it = htable_next(lhs, it))
     {
         struct htable_ret ret = htable_get(rhs, it->key);
@@ -209,7 +211,7 @@ bool htable_eq(const struct htable *lhs, const struct htable *rhs)
 const struct htable_bucket *htable_next(
         const struct htable *ht, const struct htable_bucket *bucket)
 {
-    if (!ht->table) return NULL;
+    if (!ht->table) return nullptr;
 
     size_t i = 0;
     if (bucket) i = (bucket - ht->table) + 1;
@@ -219,5 +221,5 @@ const struct htable_bucket *htable_next(
         if (bucket->key) return bucket;
     }
 
-    return NULL;
+    return nullptr;
 }
