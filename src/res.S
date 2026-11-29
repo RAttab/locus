@@ -49,5 +49,3 @@
         DB_RES db_shader_tex_frag "./res" "/shaders/tex.frag"
         DB_RES db_shader_font_vert "./res" "/shaders/font.vert"
         DB_RES db_shader_font_frag "./res" "/shaders/font.frag"
-
-	DB_RES db_sound_sfx_button LOCUS_BUILD_PREFIX "sounds/sfx-button.opus"

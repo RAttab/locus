@@ -11,7 +11,7 @@
 PREFIX ?= build
 TEST ?= ring
 
-DEPS = opus alsa glfw3 opengl freetype2
+DEPS = glfw3 opengl freetype2
 
 CFLAGS := $(CFLAGS) -ggdb -O3 -march=native -pipe -std=gnu2x -D_GNU_SOURCE -lm -pthread
 CFLAGS := $(CFLAGS) -Isrc -Isrc/engine
@@ -40,9 +40,6 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
 ASM := src/res.S
 
 OBJECTS_LOCUS := common utils editor ui ux engine
-
-SOUNDS := $(SOUNDS) $(wildcard res/sounds/*.wav)
-SOUNDS := $(SOUNDS) $(wildcard res/sounds/*.opus)
 
 
 # -----------------------------------------------------------------------------
@@ -75,17 +72,6 @@ $(PREFIX)/obj/%-main.o: src/%/main.c
 # res
 # -----------------------------------------------------------------------------
 
-$(shell mkdir -p $(PREFIX)/sounds/)
-OPUS := $(foreach sound, $(SOUNDS), $(PREFIX)/sounds/$(basename $(notdir $(sound))).opus)
-
-.PHONY: sounds
-sounds: $(OPUS)
-
-$(PREFIX)/sounds/%.opus: res/sounds/%.*
-	@echo -e "\e[32m[sound]\e[0m $@"
-	@ffmpeg -y -v error -i $< -strict -2 -acodec opus -ac 2 -ar 48000 $@
-
-
 $(shell mkdir -p $(PREFIX)/shaders/)
 SHADERS := $(foreach shader,$(wildcard res/shaders/*),$(PREFIX)/shaders/$(notdir $(shader)).glsl)
 shaders: $(SHADERS)
@@ -98,7 +84,7 @@ $(PREFIX)/shaders/%.glsl: res/shaders/%
 
 src/res.S: $(wildcard res/img/*.bmp)
 src/res.S: $(wildcard res/font/*.otf)
-src/res.S: $(OPUS) $(SHADERS)
+src/res.S: $(SHADERS)
 	@echo -e "\e[32m[res]\e[0m $@"
 	@touch $@
 

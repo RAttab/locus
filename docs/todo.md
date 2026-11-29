@@ -38,7 +38,7 @@ and get `make locus` building and exiting `0`.*
     not assert `layer < render.layers.top`.
   - `src/locus/main.c:72`: Return `0` instead of `true` (`1`).
 
-- [ ] **1.2 `[hydrogen]` Remove sound subsystem & audio dependencies**:
+- [x] **1.2 `[hydrogen]` Remove sound subsystem & audio dependencies**:
   - Delete `src/engine/sound.h`, `src/engine/sound.c`, and `res/sounds/`.
   - Remove `sound.h`/`sound.c` includes (`src/engine.h`, `src/engine.c`),
     `sound_fork()` / `sound_join()` (`src/engine/engine.c`), `sound_sfx_play()`

@@ -26,7 +26,6 @@ enum threads_pool : unsigned
 {
     threads_pool_nil = 0,
     threads_pool_engine,
-    threads_pool_sound,
     threads_pool_sim,
     threads_pool_shards,
     threads_pool_len,

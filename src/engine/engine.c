@@ -153,7 +153,6 @@ void engine_init(void)
     engine.glyph = fonts_populate();
     render_init();
     ux_init();
-    sound_fork();
 
     engine.area.x = engine.area.y = 0;
     engine.area.w = engine.glyph.w * engine_cols_len;
@@ -164,7 +163,6 @@ void engine_init(void)
 
 void engine_close(void)
 {
-    sound_join();
     ux_free();
     render_close();
     fonts_close();

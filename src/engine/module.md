@@ -1,8 +1,8 @@
 # Module: `engine`
 
 Hardware and OS abstraction layer: GLFW windowing and input, OpenGL 4.3 batched
-layered rendering, FreeType glyph atlases, RLE TGA textures, ALSA + Opus audio
-mixing, and CPU-pinned thread pools.
+layered rendering, FreeType glyph atlases, RLE TGA textures, and CPU-pinned
+thread pools.
 
 ## Files
 
@@ -17,7 +17,6 @@ mixing, and CPU-pinned thread pools.
 | [`textures.c`](textures.c) | Decodes embedded 32-bit RLE `.tga` images (`cursor`, `star`) into mipmapped `GL_TEXTURE_2D`s. |
 | [`fonts.c`](fonts.c) | Rasterizes embedded `.otf` faces (`base`, `bold`, `italic`) via FreeType into `GL_TEXTURE_2D_ARRAY`s. |
 | [`render.h`](render.h) / [`.c`](render.c) | Z-layer stack and dynamic CPU-batched VAO/VBO/EBO renderer for lines, tris, circles, textures, and text. |
-| [`sound.h`](sound.h) / [`.c`](sound.c) | Dedicated 200 Hz audio thread: Ogg Opus parser, `libopus` float decoder, 1 BGM + 4 SFX mixer, ALSA PCM output. |
 | [`threads.h`](threads.h) / [`.c`](threads.c) | `pthread` pool allocator with `sched_setaffinity` per-core pinning and atomic join flags. |
 
 ## Subsystems
@@ -58,18 +57,9 @@ mixing, and CPU-pinned thread pools.
   relative to an arbitrary `area` rectangle into `[-1, +1]` NDC using `double`
   math—used to render world-space views without changing shaders or matrices.
 
-### 4. Background Sound Engine (`sound.c`)
-- Runs on its own thread (`threads_pool_sound`, CPU `1`), waking every `5` ms
-  (`48,000 Hz`, `100` periods/sec, `480` frames/period, non-blocking
-  `SND_PCM_FORMAT_FLOAT_LE`).
-- Parses in-memory Ogg pages (`OggS` -> `OpusHead` -> `OpusTags` -> packets) and
-  decodes Opus segments on the fly via `opus_decode_float()`.
-- Main thread enqueues sound effects lock-free with `sound_sfx_play(sfx_button)`
-  (4-slot CAS queue) and adjusts `master`/`sfx`/`bgm` volume via `atomic_float`.
-
-### 5. CPU-Pinned Threads (`threads.c`)
+### 4. CPU-Pinned Threads (`threads.c`)
 - `threads_init(profile)` requires `get_nprocs() >= 4` and caps at `64` CPUs.
-- Under `threads_profile_local`: CPU `0` = main/engine, CPU `1` = sound,
-  CPU `2` = `sim`, CPUs `3..N-1` = `shards`.
+- Under `threads_profile_local`: CPU `0` = main/engine, CPU `2` = `sim`,
+  CPUs `3..N-1` = `shards`.
 - Worker loops poll `threads_done(pool, thread_id())` (`atomic_bool`) for
   cooperative shutdown triggered by `threads_join()` / `threads_free()`.

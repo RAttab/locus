@@ -15,7 +15,6 @@ validated or transcoded at build time and linked directly into the binary's
 | `make` | GNU Make build orchestration. |
 | `binutils` (`as`, `ar`) | Assembling `src/res.S` (`.incbin`) and archiving `liblocus.a`. |
 | `pkg-config` | Resolving compiler and linker flags for external C libraries. |
-| `ffmpeg` | Transcoding `res/sounds/*` into 48 kHz stereo Ogg Opus in `build/sounds/`. |
 | `glslang` | Validating GLSL `#version 430 core` shaders in `res/shaders/`. |
 | `valgrind` | Memory-error and leak checking for `valgrind*` targets (optional for plain builds). |
 
@@ -28,8 +27,6 @@ Resolved via `pkg-config` (`DEPS` in [`Makefile`](../Makefile)):
 | **GLFW 3** | `glfw3` | Fullscreen window management, monitor video mode/DPI queries, keyboard/mouse/scroll input. |
 | **OpenGL 4.3** | `opengl` | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (loader bundled in [`src/engine/glad/`](../src/engine/glad)). |
 | **FreeType 2** | `freetype2` | In-memory OpenType (`.otf`) glyph rasterization (`FT_Open_Face` with `FT_OPEN_MEMORY`). |
-| **libopus** | `opus` | Real-time float PCM decoding of embedded Opus audio streams. |
-| **ALSA** | `alsa` | Non-blocking interleaved float PCM output (`libasound`). |
 | **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`memfd_create`, `eventfd`, `signalfd`, `epoll`, `sched_setaffinity`, `getrandom`, `mremap`). |
 
 **Runtime environment**:
@@ -45,12 +42,10 @@ No external `res/` folder is read at runtime. All assets are embedded into ELF
 
 ```mermaid
 flowchart LR
-    S["res/sounds/*"] -- "ffmpeg (48kHz stereo opus)" --> BS["build/sounds/*.opus"]
     SH["res/shaders/*"] -- "glslang (--glsl-version 430)" --> BSH["build/shaders/*.glsl (stamp)"]
     F["res/font/*.otf"] --> R["src/res.S (.incbin)"]
     T["res/textures/*.tga"] --> R
     SH --> R
-    BS --> R
     BSH -. "order dep" .-> R
     LIB["src/*.c -> build/obj/*.o -> build/liblocus.a"] --> BIN["build/locus"]
     MAIN["locus-main.o + locus.o"] --> BIN
@@ -69,8 +64,6 @@ Subsystems bind these symbols with `extern` declarations—no filesystem I/O:
 - Fonts (`engine/fonts.c`): `db_font_{regular,italic,bold}_{data,len}`
 - Textures (`engine/textures.c`): `db_texture_{cursor,star}_{data,len}`
 - Shaders (`engine/shaders.c`): `db_shader_{prim,tex,font}_{vert,frag}_{data,len}`
-- Sounds (`engine/sound.c`): `db_sound_sfx_button_{data,len}` (reads from
-  `LOCUS_BUILD_PREFIX "sounds/sfx-button.opus"`, defined via `-DLOCUS_BUILD_PREFIX="$(PREFIX)"`).
 
 ### Adding a New Baked Resource
 
@@ -79,7 +72,7 @@ Subsystems bind these symbols with `extern` declarations—no filesystem I/O:
 3. Ensure [`Makefile`](../Makefile) lists the asset pattern as a prerequisite of
    `src/res.S` so edits re-trigger linking.
 4. Register the enum entry and `extern` symbol lookup in the corresponding
-   `engine/{fonts,textures,shaders,sound}.c` loader.
+   `engine/{fonts,textures,shaders}.c` loader.
 
 ## Compilation & Archive Layout
 
