@@ -224,10 +224,8 @@ inline void bits_intersect(struct bits *lhs, const struct bits *rhs)
     uint64_t *dst = bits_array(lhs);
     const uint64_t *src = bits_array_c(rhs);
 
-    for (size_t i = 0; i < min_words; ++i)
-        dst[i] &= src[i];
-    for (size_t i = min_words; i < lhs_words; ++i)
-        dst[i] = 0;
+    for (size_t i = 0; i < min_words; ++i) dst[i] &= src[i];
+    for (size_t i = min_words; i < lhs_words; ++i) dst[i] = 0;
 }
 
 inline void bits_minus(struct bits *lhs, const struct bits *rhs)

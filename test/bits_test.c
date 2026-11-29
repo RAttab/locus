@@ -516,6 +516,124 @@ static void check_bits_save_load(void)
     save_mem_free(save);
 }
 
+static void check_bits_load_corruption(void)
+{
+    struct save *save = save_mem_new();
+    require_not_null(save);
+
+    struct bits src;
+    make_pattern(&src, 100, 3, 1);
+
+    save_mem_reset(save);
+    bits_save(&src, save);
+    size_t written = save_len(save);
+    uint8_t *bytes = save_bytes(save);
+
+    // 1. Bad start magic resets pre-populated dst and returns false.
+    uint8_t orig_start = bytes[0];
+    bytes[0] ^= 0x55;
+    save_mem_reset(save);
+    struct bits dst;
+    make_pattern(&dst, 150, 2, 0);
+    expect(!bits_load(&dst, save));
+    expect_eq(dst.len, 0ULL);
+    expect(bits_inline(&dst));
+    bytes[0] = orig_start;
+
+    // 2. Bad trailing magic resets pre-populated dst and returns false.
+    uint8_t orig_end = bytes[written - 1];
+    bytes[written - 1] ^= 0x55;
+    save_mem_reset(save);
+    bits_grow(&dst, 150);
+    bits_set(&dst, 100);
+    expect(!bits_load(&dst, save));
+    expect_eq(dst.len, 0ULL);
+    expect(bits_inline(&dst));
+    bytes[written - 1] = orig_end;
+
+    // 3. Truncated len, truncated payload, and missing trailing magic near EOF.
+    uint8_t valid_copy[64] = {0};
+    require(written <= sizeof(valid_copy));
+    memcpy(valid_copy, bytes, written);
+
+    const size_t trunc_tails[] = {
+        5,              // start magic (1) + partial len (4)
+        1 + 8 + 8,      // start magic + len + 1 of 2 words
+        written - 1,    // full payload, missing trailing magic
+    };
+    for (size_t i = 0; i < array_len(trunc_tails); ++i) {
+        size_t tail = trunc_tails[i];
+        test_scope("trunc tail=%zu", tail) {
+            save_mem_reset(save);
+            size_t cap = save_cap(save);
+            size_t pad = cap - tail;
+            uint8_t *raw = save_bytes(save);
+            memset(raw, 0, pad);
+            memcpy(raw + pad, valid_copy, tail);
+            save_read_skip(save, pad);
+
+            bits_grow(&dst, 150);
+            expect(!bits_load(&dst, save));
+            expect_eq(dst.len, 0ULL);
+            expect(bits_inline(&dst));
+        }
+    }
+
+    // 4. Bogus huge lengths (overflow-prone and exceeding remaining bytes).
+    static constexpr size_t bogus_lens[] = {
+        UINT64_MAX,
+        (1ULL << 61) + 1,
+        1000000ULL,
+    };
+    for (size_t i = 0; i < array_len(bogus_lens); ++i) {
+        test_scope("bogus_len=%zu", bogus_lens[i]) {
+            save_mem_reset(save);
+            save_write_magic(save, save_magic_bits);
+            save_write_value(save, bogus_lens[i]);
+            save_write_magic(save, save_magic_bits);
+            save_mem_reset(save);
+
+            bits_grow(&dst, 150);
+            expect(!bits_load(&dst, save));
+            expect_eq(dst.len, 0ULL);
+            expect(bits_inline(&dst));
+        }
+    }
+
+    // 5. Dirty unused high bits in final word are masked on load (inline & heap).
+    static constexpr size_t dirty_lens[] = { 7, 70 };
+    for (size_t i = 0; i < array_len(dirty_lens); ++i) {
+        size_t len = dirty_lens[i];
+        test_scope("dirty_high len=%zu", len) {
+            struct bits clean;
+            make_pattern(&clean, len, 2, 0);
+
+            save_mem_reset(save);
+            bits_save(&clean, save);
+            size_t words = u64_ceil_div(len, 64);
+            size_t last_word_off = 1 + sizeof(clean.len) + (words - 1) * sizeof(uint64_t);
+            uint64_t dirty_word = 0;
+            memcpy(&dirty_word, save_bytes(save) + last_word_off, sizeof(dirty_word));
+            dirty_word |= ~0ULL << (len % 64);
+            memcpy(save_bytes(save) + last_word_off, &dirty_word, sizeof(dirty_word));
+            save_mem_reset(save);
+
+            expect(bits_load(&dst, save));
+            expect_eq(dst.len, clean.len);
+            expect(bits_eq(&dst, &clean));
+            expect_eq(bits_count(&dst), bits_count(&clean));
+            expect_eq(bits_hash(&dst, 0), bits_hash(&clean, 0));
+            expect_eq(bits_array_c(&dst)[words - 1] >> (len % 64), 0ULL);
+
+            bits_free(&clean);
+        }
+    }
+
+    bits_free(&dst);
+    bits_free(&src);
+    save_mem_free(save);
+}
+
 
 // -----------------------------------------------------------------------------
 // main
@@ -533,6 +651,7 @@ int main(int argc, char **argv)
         test_case(check_bits_set_ops),
         test_case(check_bits_hash_and_dump),
         test_case(check_bits_save_load),
+        test_case(check_bits_load_corruption),
     };
 
     return test_main(argc, argv, tests, array_len(tests));

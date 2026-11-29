@@ -159,7 +159,8 @@ uint64_t reader_symbol_table(
 {
     if (len && unlikely(!table[0].hash)) {
         for (size_t i = 0; i < len; ++i) {
-            size_t str_len = strlen(table[i].str);
+            size_t str_len = strnlen(table[i].str, symbol_cap + 1);
+            assert(str_len <= symbol_cap);
             table[i].hash = hash_bytes(hash_init(), table[i].str, str_len);
         }
     }
@@ -198,35 +199,32 @@ static bool writer_init(struct writer *writer, const char *path)
     writer->depth = 0;
 
     writer->fd = file_create_tmp(path, writer_chunks);
-    if (writer->fd < 0) return false;
+    if (writer->fd < 0) goto fail_create;
 
     const size_t cap = writer_chunks;
     writer->base = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, writer->fd, 0);
     if (writer->base == MAP_FAILED) {
         errf_errno("unable to mmap config tmp file '%s'", path);
-        writer->base = nullptr;
-        close(writer->fd);
-        writer->fd = -1;
-        char tmp[PATH_MAX] = {0};
-        snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-        (void) unlink(tmp);
-        return false;
+        goto fail_mmap;
     }
 
     writer->end = writer->base + cap;
     writer->it = writer->base;
     return true;
+
+  fail_mmap:
+    writer->base = nullptr;
+    close(writer->fd);
+    writer->fd = -1;
+    file_tmp_unlink(path);
+  fail_create:
+    return false;
 }
 
 static bool writer_free(struct writer *writer)
 {
-    if (!writer->base) {
-        if (writer->fd >= 0) {
-            close(writer->fd);
-            writer->fd = -1;
-        }
-        return false;
-    }
+    assert(writer->base);
+    assert(writer->fd >= 0);
 
     writer_out(writer, '\n');
 
@@ -239,6 +237,7 @@ static bool writer_free(struct writer *writer)
 
     if (munmap(writer->base, writer->end - writer->base) == -1)
         failf_errno("unable to unmap writer for '%s'", writer->path);
+
     writer->base = nullptr;
     writer->it = nullptr;
     writer->end = nullptr;
@@ -252,7 +251,8 @@ static bool writer_free(struct writer *writer)
 
 static void writer_ensure(struct writer *writer, size_t len)
 {
-    if (likely(writer->it + len <= writer->end)) return;
+    size_t avail = writer->end - writer->it;
+    if (likely(len <= avail)) return;
 
     const size_t cap_old = writer->end - writer->base;
     const size_t len_old = writer->it - writer->base;
@@ -377,7 +377,7 @@ void writer_atom(struct writer *writer, const struct symbol *val)
 struct reader *config_read(struct config *config, const char *path)
 {
     *config = (struct config) { .read = true };
-    size_t path_len = strlen(path);
+    size_t path_len = strnlen(path, sizeof(config->path));
     if (path_len >= sizeof(config->path)) {
         errf("config path too long: '%s'", path);
         return nullptr;
@@ -391,7 +391,7 @@ struct reader *config_read(struct config *config, const char *path)
 struct writer *config_write(struct config *config, const char *path)
 {
     *config = (struct config) { .read = false, .impl.write.fd = -1 };
-    size_t path_len = strlen(path);
+    size_t path_len = strnlen(path, sizeof(config->path));
     if (path_len + 5 > sizeof(config->path)) {
         errf("config path too long: '%s'", path);
         return nullptr;

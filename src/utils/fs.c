@@ -194,23 +194,34 @@ int file_create_tmp(const char *path, size_t len)
     return -1;
 }
 
+void file_tmp_unlink(const char *path)
+{
+    char tmp[PATH_MAX] = {0};
+    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (n < 0 || (size_t) n >= sizeof(tmp)) return;
+    (void) unlink(tmp);
+}
+
 void file_tmp_swap(const char *path)
 {
     // basename and dirname are horrible functions. That's all I wanted or
     // needed to say.
 
-    assert(strlen(path) + 5 <= PATH_MAX);
+    size_t path_len = strnlen(path, PATH_MAX);
+    assert(path_len + 5 <= PATH_MAX);
 
     char basebuf[PATH_MAX] = {0};
-    strcpy(basebuf, path);
+    memcpy(basebuf, path, path_len + 1);
     const char *base = basename(basebuf);
 
     char dirbuf[PATH_MAX] = {0};
-    strcpy(dirbuf, path);
+    memcpy(dirbuf, path, path_len + 1);
     const char *dir = dirname(dirbuf);
 
     char dst[PATH_MAX] = {0};
-    strcpy(dst, base);
+    size_t base_len = strnlen(base, sizeof(dst));
+    assert(base_len < sizeof(dst));
+    memcpy(dst, base, base_len + 1);
 
     char src[PATH_MAX] = {0};
     snprintf(src, sizeof(src), "%s.tmp", dst);

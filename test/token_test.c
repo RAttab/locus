@@ -26,6 +26,14 @@ static void exact_buf_free(struct exact_buf *buf)
     }
 }
 
+static void token_ctx_cleanup(struct token_ctx **ctx)
+{
+    if (ctx && *ctx) {
+        token_ctx_free(*ctx);
+        *ctx = nullptr;
+    }
+}
+
 static struct exact_buf exact_buf_make(const char *src, size_t len)
 {
     char *ptr = mem_alloc(len ? len : 1);
@@ -144,7 +152,8 @@ static void check_tokens_and_types(void)
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    struct token_ctx *ctx = token_init_stderr(&tok, "types", buf.ptr, buf.len);
+    [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
+            token_init_stderr(&tok, "types", buf.ptr, buf.len);
     require_not_null(ctx);
 
     struct token t = {0};
@@ -207,7 +216,6 @@ static void check_tokens_and_types(void)
     require_not_null(token_expect(&tok, &t, token_nil));
 
     expect(token_ctx_ok(ctx));
-    token_ctx_free(ctx);
 }
 
 
@@ -227,11 +235,12 @@ static void check_exact_eof_valid_case(
     test_scope_push(loc, "type=%s len=%zu", token_type_str(exp_type), len);
 
     [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf = exact_buf_make(src, len);
-    require_not_null(buf.ptr);
+    [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx = nullptr;
+    if (!expect_not_null(buf.ptr)) goto out;
 
     struct tokenizer tok = {0};
-    struct token_ctx *ctx = token_init_stderr(&tok, "eof_ok", buf.ptr, buf.len);
-    require_not_null(ctx);
+    ctx = token_init_stderr(&tok, "eof_ok", buf.ptr, buf.len);
+    if (!expect_not_null(ctx)) goto out;
 
     struct token t = {0};
     expect_eq(token_next(&tok, &t), &t);
@@ -245,8 +254,8 @@ static void check_exact_eof_valid_case(
     expect_eq(token_next(&tok, &t)->type, token_nil);
     expect(token_eof(&tok));
     expect(token_ctx_ok(ctx));
-    token_ctx_free(ctx);
 
+  out:
     test_scope_pop();
 }
 
@@ -261,11 +270,12 @@ static void check_exact_eof_error_case(
     test_stderr_clear();
 
     [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf = exact_buf_make(src, len);
-    require_not_null(buf.ptr);
+    [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx = nullptr;
+    if (!expect_not_null(buf.ptr)) goto out;
 
     struct tokenizer tok = {0};
-    struct token_ctx *ctx = token_init_stderr(&tok, "eof_err", buf.ptr, buf.len);
-    require_not_null(ctx);
+    ctx = token_init_stderr(&tok, "eof_err", buf.ptr, buf.len);
+    if (!expect_not_null(ctx)) goto out;
 
     struct token t = {0};
     expect_eq(token_next(&tok, &t)->type, exp_type);
@@ -276,7 +286,7 @@ static void check_exact_eof_error_case(
     expect_gt(err_len, 0U);
     expect_not_null(strstr(err_buf, exp_err));
 
-    token_ctx_free(ctx);
+  out:
     test_scope_pop();
 }
 
@@ -335,7 +345,8 @@ static void check_peek_expect_goto_close(void)
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    struct token_ctx *ctx = token_init_stderr(&tok, "nav", buf.ptr, buf.len);
+    [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
+            token_init_stderr(&tok, "nav", buf.ptr, buf.len);
     require_not_null(ctx);
 
     struct token peek = {0};
@@ -363,7 +374,6 @@ static void check_peek_expect_goto_close(void)
     expect_str_eq(t.value.s.c, "next");
 
     expect(token_ctx_ok(ctx));
-    token_ctx_free(ctx);
 }
 
 
@@ -396,7 +406,8 @@ static void check_rowcol_and_errors(void)
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
-        struct token_ctx *ctx = token_init_stderr(&tok, "err.cfg", buf.ptr, buf.len);
+        [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
+                token_init_stderr(&tok, "err.cfg", buf.ptr, buf.len);
         require_not_null(ctx);
 
         struct token t = {0};
@@ -409,8 +420,6 @@ static void check_rowcol_and_errors(void)
 
         require_not_null(token_expect(&tok, &t, token_symbol));
         expect_str_eq(t.value.s.c, "ok");
-
-        token_ctx_free(ctx);
     }
 
     // Overlong symbol, bad registers, truncated numbers, and expect mismatch.
@@ -421,7 +430,8 @@ static void check_rowcol_and_errors(void)
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
-        struct token_ctx *ctx = token_init_stderr(&tok, "bad.cfg", buf.ptr, buf.len);
+        [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
+                token_init_stderr(&tok, "bad.cfg", buf.ptr, buf.len);
         require_not_null(ctx);
 
         struct token t = {0};
@@ -444,8 +454,6 @@ static void check_rowcol_and_errors(void)
         expect_not_null(strstr(err_buf, "invalid register value: 9"));
         expect_not_null(strstr(err_buf, "number was truncated"));
         expect_not_null(strstr(err_buf, "unexpected token: symbol != number"));
-
-        token_ctx_free(ctx);
     }
 
     // Long file name (>256 bytes) in token_ctx_err must clamp safely without overflow.
@@ -456,7 +464,8 @@ static void check_rowcol_and_errors(void)
         long_name[sizeof(long_name) - 1] = '\0';
 
         struct tokenizer tok = {0};
-        struct token_ctx *ctx = token_init_stderr(&tok, long_name, "!", 1);
+        [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
+                token_init_stderr(&tok, long_name, "!", 1);
         require_not_null(ctx);
 
         struct token t = {0};
@@ -469,6 +478,7 @@ static void check_rowcol_and_errors(void)
         expect_le(n, 256U);
 
         token_ctx_free(ctx);
+        ctx = nullptr;
         token_ctx_free(nullptr);
     }
 }

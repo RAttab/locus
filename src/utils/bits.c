@@ -80,17 +80,32 @@ void bits_grow(struct bits *bits, size_t len)
 
 bool bits_load(struct bits *bits, struct save *save)
 {
-    if (!save_read_magic(save, save_magic_bits)) return false;
+    if (!save_read_magic(save, save_magic_bits)) goto fail;
 
-    typeof(bits->len) len = save_read_type(save, typeof(len));
+    typeof(bits->len) len = 0;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) goto fail;
+
+    size_t words = u64_ceil_div(len, 64);
+    size_t bytes = 0;
+    if (ckd_mul(&bytes, words, sizeof(uint64_t))) goto fail;
+    if (bytes > save_cap(save) - save_len(save)) goto fail;
+
     bits_reset(bits);
     bits_grow(bits, len);
 
-    uint64_t *end = bits_array(bits) + u64_ceil_div(len, 64);
-    for (uint64_t *it = bits_array(bits); it < end; ++it)
-        save_read_into(save, it);
+    uint64_t *arr = bits_array(bits);
+    uint64_t *end = arr + words;
+    if (bytes && save_read(save, arr, bytes) != bytes) goto fail;
 
-    return save_read_magic(save, save_magic_bits);
+    size_t rem = len % 64;
+    if (rem) end[-1] &= (1ULL << rem) - 1;
+
+    if (!save_read_magic(save, save_magic_bits)) goto fail;
+    return true;
+
+  fail:
+    bits_reset(bits);
+    return false;
 }
 
 void bits_save(const struct bits *bits, struct save *save)

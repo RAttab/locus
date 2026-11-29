@@ -18,6 +18,7 @@ struct rgba hsv_to_rgb(struct hsv hsv)
     double c = hsv.v * hsv.s;
     double h = fmod(hsv.h, 1.0) * 6.0;
     if (h < 0) h += 6.0;
+    if (h >= 6.0) h = 0.0;
     double x = c * (1 - fabs(fmod(h, 2) - 1));
 
     double r = 0, g = 0, b = 0;

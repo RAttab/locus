@@ -768,6 +768,68 @@ void test_stderr_clear(void)
         (void) test_fd_rewind(test_ctx.stderr_fd);
 }
 
+struct test_stderr_cap
+{
+    int orig_fd;
+    int cap_fd;
+};
+
+static struct test_stderr_cap test_stderr_init(void)
+{
+    struct test_stderr_cap cap = { .orig_fd = -1, .cap_fd = -1 };
+
+    cap.orig_fd = dup(STDERR_FILENO);
+    if (cap.orig_fd < 0) return cap;
+
+    test_ctx.out = fdopen(cap.orig_fd, "w");
+    if (!test_ctx.out) {
+        close(cap.orig_fd);
+        cap.orig_fd = -1;
+        return cap;
+    }
+    setvbuf(test_ctx.out, nullptr, _IONBF, 0);
+
+    cap.cap_fd = memfd_create("locus_test_stderr", MFD_CLOEXEC);
+    return cap;
+}
+
+static void test_stderr_free(struct test_stderr_cap *cap)
+{
+    if (cap->cap_fd >= 0) {
+        close(cap->cap_fd);
+        cap->cap_fd = -1;
+    }
+    if (test_ctx.out) {
+        fclose(test_ctx.out);
+        test_ctx.out = nullptr;
+        cap->orig_fd = -1;
+    }
+    else if (cap->orig_fd >= 0) {
+        close(cap->orig_fd);
+        cap->orig_fd = -1;
+    }
+}
+
+static void test_stderr_begin(struct test_stderr_cap *cap)
+{
+    if (cap->orig_fd < 0 || cap->cap_fd < 0) return;
+
+    fflush(stderr);
+    (void) test_fd_rewind(cap->cap_fd);
+    if (dup2(cap->cap_fd, STDERR_FILENO) >= 0)
+        test_ctx.stderr_fd = cap->cap_fd;
+}
+
+static void test_stderr_end(struct test_stderr_cap *cap, bool dump)
+{
+    if (test_ctx.stderr_fd < 0) return;
+
+    fflush(stderr);
+    dup2(cap->orig_fd, STDERR_FILENO);
+    test_ctx.stderr_fd = -1;
+    if (dump) test_dump_stderr(cap->cap_fd);
+}
+
 
 // -----------------------------------------------------------------------------
 // runner
@@ -891,23 +953,7 @@ int test_main(
     }
 
     test_ctx = (struct test_state) { .stderr_fd = -1 };
-
-    int orig_fd = dup(STDERR_FILENO);
-    if (orig_fd >= 0) {
-        test_ctx.out = fdopen(orig_fd, "w");
-        if (!test_ctx.out) {
-            close(orig_fd);
-            orig_fd = -1;
-        }
-        else {
-            setvbuf(test_ctx.out, nullptr, _IONBF, 0);
-        }
-    }
-
-    int cap_fd = (orig_fd >= 0)
-        ? memfd_create("locus_test_stderr", MFD_CLOEXEC)
-        : -1;
-    bool capture = (orig_fd >= 0 && cap_fd >= 0);
+    struct test_stderr_cap cap = test_stderr_init();
 
     size_t cases_run = 0;
     size_t cases_failed = 0;
@@ -920,22 +966,9 @@ int test_main(
         test_ctx.case_failures = 0;
         test_ctx.scope_len = 0;
 
-        if (capture) {
-            fflush(stderr);
-            (void) test_fd_rewind(cap_fd);
-            if (dup2(cap_fd, STDERR_FILENO) >= 0)
-                test_ctx.stderr_fd = cap_fd;
-        }
-
+        test_stderr_begin(&cap);
         cases[i].fn();
-
-        if (test_ctx.stderr_fd >= 0) {
-            fflush(stderr);
-            dup2(orig_fd, STDERR_FILENO);
-            test_ctx.stderr_fd = -1;
-            if (test_ctx.case_failures > 0)
-                test_dump_stderr(cap_fd);
-        }
+        test_stderr_end(&cap, test_ctx.case_failures > 0);
 
         test_ctx.scope_len = 0;
         test_ctx.case_name = nullptr;
@@ -951,11 +984,6 @@ int test_main(
                 cases_failed, cases_run, test_ctx.failures, test_ctx.assertions);
     }
 
-    if (cap_fd >= 0) close(cap_fd);
-    if (test_ctx.out) {
-        fclose(test_ctx.out);
-        test_ctx.out = nullptr;
-    }
-
+    test_stderr_free(&cap);
     return failures > 0 ? 1 : 0;
 }

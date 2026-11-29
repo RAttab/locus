@@ -706,6 +706,12 @@ static void check_fs_tmp_swap_and_mfile(void)
     mfile_close(&mf1);
     expect_null(mf1.ptr);
 
+    int fd_rm = file_create_tmp(target, 16);
+    if (expect_ge(fd_rm, 0)) expect_eq(close(fd_rm), 0);
+    expect(file_exists(tmp_path));
+    file_tmp_unlink(target);
+    expect(!file_exists(tmp_path));
+
     // 2. mfilew_create_tmp + overwrite swap -> creates .bak with v1.
     static const char v2[] = "second_version";
     struct mfilew mfw = mfilew_create_tmp(target, sizeof(v2) - 1);

@@ -17,10 +17,21 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Normalize — String Library, `utils.h`, Naming, & C23 Normalization
+## Normalize — Unity Tests, String Library, `utils.h`, Naming, & C23 Normalization
 
 *Cross-cutting cleanups executed once `utils` is tested (skipping uncompiled
 `src/utils/qtree.{h,c}` until Editor Phase).*
+
+- **`[neon]` Consolidate `test/` into one unity test executable per module**:
+  - Move per-component suites under `test/<mod>/` (e.g., `test/utils/htable_test.c`)
+    and add top-level unity runners (`test/utils_test.c` `#include`-ing
+    `test/utils/*_test.c`), updating `TEST ?=` in `Makefile` (`TEST ?= utils`),
+    `ANALYZE_SRCS`, and [`test/testing.md`](../test/testing.md).
+  - Namespace test cases and static helpers by component (e.g.,
+    `check_empty_and_lifecycle` -> `htable_empty_and_lifecycle`) to prevent
+    unity-TU collisions and keep CLI filtering (`-k htable`, `-x ...`) ergonomic.
+  - `#undef` all file-local `#define` macros at EOF in every
+    `test/<mod>/*_test.c` file.
 
 - **`[design]` -> `[neon]` Replace `struct symbol` with a full-fledged string library**:
   - **`[design]`**: Spec unified string / string-view / owned-buffer types in

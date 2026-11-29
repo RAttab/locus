@@ -299,6 +299,7 @@ static void check_save_load_single_and_multipage(void)
 
     save_mem_reset(save);
     heap_save(&multi, save);
+    size_t written = save_len(save);
     save_mem_reset(save);
 
     // Load into already-populated `loaded` to test clean replacement.
@@ -345,7 +346,7 @@ static void check_save_load_single_and_multipage(void)
     expect_null(bad.data);
     bytes[0] = orig_start;
 
-    size_t end_off = save_len(save) - 1;
+    size_t end_off = written - 1;
     uint8_t orig_end = bytes[end_off];
     bytes[end_off] ^= 0x55;
     save_mem_reset(save);

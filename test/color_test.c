@@ -132,6 +132,13 @@ static void check_hsv_to_rgb(void)
     // h == 1.0f boundary wraps cleanly to red
     check_hsv_to_rgb_case(test_loc_here(), 1.0f, 1.0f, 1.0f, make_rgba(255, 0, 0, 255));
     check_hsv_to_rgb_case(test_loc_here(), 1.0f, 1.0f, 0.8f, make_rgba(204, 0, 0, 255));
+
+    // Negative and > 1.0f wrapped hues (including tiny negative -0x1p-54f)
+    check_hsv_to_rgb_case(test_loc_here(), -0x1p-54f, 1.0f, 1.0f, make_rgba(255, 0, 0, 255));
+    check_hsv_to_rgb_case(test_loc_here(), -0.25f, 1.0f, 1.0f, make_rgba(128, 0, 255, 255));
+    check_hsv_to_rgb_case(test_loc_here(), -1.0f, 1.0f, 1.0f, make_rgba(255, 0, 0, 255));
+    check_hsv_to_rgb_case(test_loc_here(), 1.25f, 1.0f, 1.0f, make_rgba(128, 255, 0, 255));
+    check_hsv_to_rgb_case(test_loc_here(), 2.0f, 1.0f, 1.0f, make_rgba(255, 0, 0, 255));
 }
 
 static void check_hsv_roundtrip(void)

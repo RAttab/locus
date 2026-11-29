@@ -68,7 +68,7 @@ struct save *save_file_create(const char *path, uint8_t version)
     struct save *save = mem_struct_alloc_t(save, struct save_file, 1);
     struct save_file *file = save_file_ptr(save);
 
-    size_t path_len = strlen(path);
+    size_t path_len = strnlen(path, sizeof(file->dst));
     if (path_len + 4 >= sizeof(file->dst)) {
         errf("save path too long: '%s'", path);
         goto fail_create;
@@ -100,6 +100,7 @@ struct save *save_file_create(const char *path, uint8_t version)
 
   fail_mmap:
     close(file->fd);
+    file_tmp_unlink(path);
   fail_create:
     save_free(save);
     mem_free(save);

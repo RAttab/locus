@@ -99,6 +99,10 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
     (potentially reallocated) pointer: `list = vec64_append(list, id);`.
   - Large streaming/arena buffers (`heap`, `save_mem`, `save_file`, `config`
     writer) use page-sized `mmap()` + `mremap(..., MREMAP_MAYMOVE)`.
+- **Bounded string operations**: Avoid unbounded C string functions (`strlen`,
+  `strcpy`, `strcat`, `sprintf`). Always use bounded counterparts (`strnlen`,
+  `memcpy` with checked lengths, `snprintf`, `strncmp`) to prevent overreads and
+  buffer overflows.
 - **Type-safe macros & X-headers**:
   - Wrap multi-statement expression macros in GNU statement expressions
     `({ ... })`, bind arguments once to `typeof(...)` locals to prevent double
@@ -125,8 +129,11 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
   function (use `static` functions + explicit `void *ctx` / `qsort_r` for thread
   entrypoints and callbacks).
 - **Error handling**:
-  - **Programmer invariants**: `assert(...)` (and `assert(false)` on unreachable
-    branches).
+  - **Programmer invariants**: Fail loudly with `assert(...)` (and `assert(false)`
+    on unreachable branches). Do not paper over impossible, uninitialized, or
+    use-after-free/double-close states with silent `if (!ptr) return;` guards;
+    only accept `nullptr` where it is explicitly part of the type's contract
+    (e.g., empty `vec*`/`ring*`/`hset` or `*_free(nullptr)`).
   - **Unrecoverable OS/GPU/resource errors**: `fail` / `failf` / `fail_errno` /
     `fail_posix` (`utils/err.h`), which log `<file>:<line>: <err> ...` to
     `stderr` and `abort()`.

@@ -425,7 +425,23 @@ static void check_save_load(void)
     bytes[written - 1] ^= 0x55;
     save_mem_reset(save);
     expect(!save_read_htable(save, &bad));
+    expect_eq(bad.len, 0ULL);
+    expect_null(bad.table);
     bytes[written - 1] = orig_end;
+
+    // 5. Duplicate keys in a corrupt stream fail cleanly without asserting.
+    save_mem_reset(save);
+    save_write_magic(save, save_magic_htable);
+    save_write_value(save, (uint64_t) 2);
+    save_write_value(save, (uint64_t) 42);
+    save_write_value(save, (uint64_t) 100);
+    save_write_value(save, (uint64_t) 42);
+    save_write_value(save, (uint64_t) 200);
+    save_write_magic(save, save_magic_htable);
+    save_mem_reset(save);
+    expect(!save_read_htable(save, &bad));
+    expect_eq(bad.len, 0ULL);
+    expect_null(bad.table);
     htable_reset(&bad);
 
     htable_reset(&src);

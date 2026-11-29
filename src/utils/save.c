@@ -183,16 +183,21 @@ bool save_read_htable(struct save *save, struct htable *ht)
     for (size_t i = 0; i < len; ++i) {
         struct htable_bucket bucket = {0};
         if (save_read(save, &bucket.key, sizeof(bucket.key)) != sizeof(bucket.key))
-            return false;
+            goto fail;
         if (save_read(save, &bucket.value, sizeof(bucket.value)) != sizeof(bucket.value))
-            return false;
-        if (!bucket.key) return false;
+            goto fail;
+        if (!bucket.key) goto fail;
 
         struct htable_ret ret = htable_put(ht, bucket.key, bucket.value);
-        assert(ret.ok);
+        if (!ret.ok) goto fail;
     }
 
-    return save_read_magic(save, save_magic_htable);
+    if (!save_read_magic(save, save_magic_htable)) goto fail;
+    return true;
+
+  fail:
+    htable_reset(ht);
+    return false;
 }
 
 
@@ -221,28 +226,32 @@ bool save_read_vec32(struct save *save, struct vec32 **ret)
     struct vec32 *vec = *ret;
     typeof(vec->len) len = 0;
     typeof(vec->cap) cap = 0;
-    if (save_read(save, &len, sizeof(len)) != sizeof(len)) return false;
-    if (save_read(save, &cap, sizeof(cap)) != sizeof(cap)) return false;
-    if (len > cap) return false;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) goto fail;
+    if (save_read(save, &cap, sizeof(cap)) != sizeof(cap)) goto fail;
+    if (len > cap) goto fail;
 
     if (cap) {
         size_t bytes = (size_t) len * sizeof(vec->vals[0]);
-        if (bytes > save_cap(save) - save_len(save)) return false;
+        if (bytes > save_cap(save) - save_len(save)) goto fail;
+        if (cap > locus_max((size_t) len * 2, save_cap(save))) goto fail;
 
         vec = vec32_grow(vec, cap);
         vec->len = len;
-        if (len && save_read(save, vec->vals, bytes) != bytes) {
-            *ret = vec;
-            return false;
-        }
+        if (len && save_read(save, vec->vals, bytes) != bytes) goto fail;
     }
     else if (vec) {
         vec32_free(vec);
         vec = nullptr;
     }
 
+    if (!save_read_magic(save, save_magic_vec32)) goto fail;
     *ret = vec;
-    return save_read_magic(save, save_magic_vec32);
+    return true;
+
+  fail:
+    vec32_free(vec);
+    *ret = nullptr;
+    return false;
 }
 
 
@@ -271,28 +280,32 @@ bool save_read_vec64(struct save *save, struct vec64 **ret)
     struct vec64 *vec = *ret;
     typeof(vec->len) len = 0;
     typeof(vec->cap) cap = 0;
-    if (save_read(save, &len, sizeof(len)) != sizeof(len)) return false;
-    if (save_read(save, &cap, sizeof(cap)) != sizeof(cap)) return false;
-    if (len > cap) return false;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) goto fail;
+    if (save_read(save, &cap, sizeof(cap)) != sizeof(cap)) goto fail;
+    if (len > cap) goto fail;
 
     if (cap) {
         size_t bytes = (size_t) len * sizeof(vec->vals[0]);
-        if (bytes > save_cap(save) - save_len(save)) return false;
+        if (bytes > save_cap(save) - save_len(save)) goto fail;
+        if (cap > locus_max((size_t) len * 2, save_cap(save))) goto fail;
 
         vec = vec64_grow(vec, cap);
         vec->len = len;
-        if (len && save_read(save, vec->vals, bytes) != bytes) {
-            *ret = vec;
-            return false;
-        }
+        if (len && save_read(save, vec->vals, bytes) != bytes) goto fail;
     }
     else if (vec) {
         vec64_free(vec);
         vec = nullptr;
     }
 
+    if (!save_read_magic(save, save_magic_vec64)) goto fail;
     *ret = vec;
-    return save_read_magic(save, save_magic_vec64);
+    return true;
+
+  fail:
+    vec64_free(vec);
+    *ret = nullptr;
+    return false;
 }
 
 

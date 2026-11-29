@@ -423,7 +423,7 @@ static void check_config_parse_error_case(
     test_stderr_clear();
     struct config cfg;
     struct reader *in = config_read(&cfg, path);
-    require_not_null(in);
+    if (!expect_not_null(in)) goto out;
 
     fn(in);
     expect(!config_close(&cfg));
@@ -433,6 +433,7 @@ static void check_config_parse_error_case(
     expect_gt(err_len, 0U);
     if (exp_err) expect_not_null(strstr(err_buf, exp_err));
 
+  out:
     test_scope_pop();
 }
 
@@ -477,6 +478,13 @@ static void act_unknown_symbol(struct reader *in)
     };
     reader_open(in);
     expect_eq(reader_symbol_table(in, table, array_len(table)), 0U);
+    reader_close(in);
+}
+
+static void act_empty_symbol_table(struct reader *in)
+{
+    reader_open(in);
+    expect_eq(reader_symbol_table(in, nullptr, 0), 0U);
     reader_close(in);
 }
 
@@ -574,6 +582,10 @@ static void check_errors_and_cleanup(void)
     check_config_parse_error_case(
             test_loc_here(), "unknown_symbol", err_path,
             "(gamma)", "symbol 'gamma' not in table", act_unknown_symbol);
+
+    check_config_parse_error_case(
+            test_loc_here(), "empty_symbol_table", err_path,
+            "(gamma)", "symbol 'gamma' not in table", act_empty_symbol_table);
 
     check_config_parse_error_case(
             test_loc_here(), "reader_err_macro", err_path,
