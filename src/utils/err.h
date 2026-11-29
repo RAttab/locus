@@ -1,4 +1,4 @@
-/* log.h
+/* err.h
    Rémi Attab (remi.attab@gmail.com), 29 Nov 2020
    FreeBSD-style copyright and disclaimer apply
 */

@@ -1,4 +1,4 @@
-/* texture.c
+/* textures.c
    Remi Attab (remi.attab@gmail.com), 26 Sep 2023
    FreeBSD-style copyright and disclaimer apply
 */
@@ -69,8 +69,6 @@ static void textures_tga(struct texture_data *data)
         failf("unsupported tga color map for '%s'", data->name);
     if (head->img_type != 10)
         failf("unsupported tga image type for '%s'", data->name);
-    if (head->img.bits != 32)
-        failf("unsupported tga image bits for '%s'", data->name);
     if (head->img.bits != 32)
         failf("unsupported tga image bits for '%s'", data->name);
     if (head->img.x || head->img.y)

@@ -39,15 +39,6 @@ void ui_label_style_default(struct ui_style *s)
     fg(&s->label.waiting, s->rgba.waiting);
     fg(&s->label.error, s->rgba.error);
     fg(&s->label.required, rgba_red());
-
-    fg(&s->label.energy.consumed, s->rgba.energy.consumed);
-    fg(&s->label.energy.stored, s->rgba.energy.stored);
-    fg(&s->label.energy.need, s->rgba.energy.need);
-    fg(&s->label.energy.saved, s->rgba.energy.saved);
-    fg(&s->label.energy.fusion, s->rgba.energy.fusion);
-    fg(&s->label.energy.solar, s->rgba.energy.solar);
-    fg(&s->label.energy.burner, s->rgba.energy.burner);
-    fg(&s->label.energy.kwheel, s->rgba.energy.kwheel);
 }
 
 

@@ -128,7 +128,7 @@ void engine_init(void)
     glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    engine.window = glfwCreateWindow(mode->width, mode->height, "Legion", engine.monitor, NULL);
+    engine.window = glfwCreateWindow(mode->width, mode->height, "Locus", engine.monitor, nullptr);
     if (!engine.window) glfw_fail("glfwCreateWindow");
 
     glfwMakeContextCurrent(engine.window);
@@ -313,19 +313,4 @@ void engine_populate_tests(void)
     snprintf(engine.mods_path, sizeof(engine.mods_path), "./res/mods");
 
     engine_populate_impl();
-}
-
-
-// -----------------------------------------------------------------------------
-// paths
-// -----------------------------------------------------------------------------
-
-void engine_path_mods(char *dst, size_t len)
-{
-    snprintf(dst, len, "%s", engine.mods_path);
-}
-
-void engine_path_mod(const char *name, char *dst, size_t len)
-{
-    snprintf(dst, len, "%s/%s.lisp", engine.mods_path, name);
 }

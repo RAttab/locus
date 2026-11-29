@@ -1,4 +1,4 @@
-/* ui.h
+/* ux.h
    Rémi Attab (remi.attab@gmail.com), 14 Jun 2021
    FreeBSD-style copyright and disclaimer apply
 */

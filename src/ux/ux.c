@@ -1,4 +1,4 @@
-/* ui.c
+/* ux.c
    Rémi Attab (remi.attab@gmail.com), 27 Jul 2023
    FreeBSD-style copyright and disclaimer apply
 */
@@ -107,34 +107,9 @@ static void ux_event_shortcuts(void)
 
         switch (ev->c)
         {
-
-        /* case 's': { proxy_save(); ev_consume_key(ev); break; } */
-        /* case 'o': { proxy_load(); break; } */
-
-        /* case '1': { proxy_set_speed(speed_slow); ev_consume_key(ev); break; } */
-        /* case '2': { proxy_set_speed(speed_fast); ev_consume_key(ev); break; } */
-        /* case '3': { proxy_set_speed(speed_faster); ev_consume_key(ev); break; } */
-        /* case '4': { proxy_set_speed(speed_fastest); ev_consume_key(ev); break; } */
-        /* case ev_key_space: { */
-        /*     if (proxy_speed() == speed_pause) */
-        /*         proxy_set_speed(speed_slow); */
-        /*     else proxy_set_speed(speed_pause); */
-
-        /*     ev_consume_key(ev); */
-        /*     return; */
-        /* } */
-
-        /* case 't': { ux_toggle(ux_view_tapes); ev_consume_key(ev); break; } */
-        /* case 'a': { ux_toggle(ux_view_stars); ev_consume_key(ev); break; } */
-        /* case 'm': { ux_toggle(ux_view_mods); ev_consume_key(ev); break; } */
-        /* case 'l': { ux_toggle(ux_view_log); ev_consume_key(ev); break; } */
-        /* case 'h': { ux_toggle(ux_view_man); ev_consume_key(ev); break; } */
-        /* case 'q': { engine_quit(); ev_consume_key(ev); break; } */
-
         default: { break; }
         }
     }
-
 }
 
 void ux_event(void)

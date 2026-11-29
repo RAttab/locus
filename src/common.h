@@ -1,4 +1,4 @@
-/* utils.h
+/* common.h
    Rémi Attab (remi.attab@gmail.com), 04 Sep 2017
    FreeBSD-style copyright and disclaimer apply
 */

@@ -27,7 +27,6 @@
 
 #define vecx_type uint64_t
 #define vecx_name vec64
-#define vecx_sort_fn
 #define vecx_eq
 #define vecx_sort
 #define vecx_sort_fn

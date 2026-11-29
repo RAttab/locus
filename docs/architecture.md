@@ -125,18 +125,17 @@ Every 16.67 ms tick in `engine_step()` executes two strict phases:
      `ui_panel_event_consume()` so clicks on UI panels never leak through to the
      map canvas behind them.
 
-2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_cursor()` -> `render_draw()`)**:
+2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_draw()`)**:
    - All drawing is batched on CPU into `render.buffer[layer][type]` dynamic
-     vertex/index arrays (`32` max Z-layers x `5` pipeline types: `prim_line`,
-     `prim_tri`, `tex_star`, `font_base`, `font_bold`, plus dedicated `cursor`).
+     vertex/index arrays (`32` max Z-layers x `4` pipeline types: `prim_line`,
+     `prim_tri`, `font_base`, `font_bold`).
    - Callers bracket draw calls with `render_layer base = render_layer_push(k)`
      and `render_layer_pop()`, mapping integer layer `[0, 32)` to NDC `z` depth
      with `GL_LEQUAL` depth testing and alpha blending.
    - `ux_render()` draws `ux_slot_back` (map canvas) first, then pushes above
      its max layer to draw `toolbar`, `status`, `left`, and `right` panels, then
-     pushes again for `ui_tooltip_render()`, and `engine_step()` draws the
-     software cursor last before `render_draw()` issues one `glDrawElements` per
-     populated `(layer, type)` bucket.
+     pushes again for `ui_tooltip_render()` before `render_draw()` issues one
+     `glDrawElements` per populated `(layer, type)` bucket.
 
 ## Coordinate Systems
 

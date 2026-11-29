@@ -13,7 +13,7 @@ status logging.
 | File | Role |
 | :--- | :--- |
 | [`../ux.h`](../ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`). |
-| [`../ux.c`](../ux.c) | Unity translation unit `#include`-ing `ux/ux.c`. |
+| [`../ux.c`](../ux.c) | Unity translation unit `#include`-ing `ux/ux.c` and `ux/ux_toolbar.c`. |
 | [`types.h`](types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
 | [`ux.h`](ux.h) | Slot/view enums, `struct ux_view_state` interface, visibility & logging APIs. |
 | [`ux.c`](ux.c) | Slot manager, event/render frame dispatchers, `ux_show`/`hide`/`toggle`, `ux_log*`. |

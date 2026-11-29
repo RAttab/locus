@@ -56,7 +56,7 @@ and get `make locus` building and exiting `0`.*
     `src/res.S`, and guard `textures_populate()` / `textures_close()` in
     `src/engine/textures.c` cleanly when no built-in textures are registered.
 
-- [ ] **1.4 `[hydrogen]` Strip remaining Legion branding, stale code, & leaks**:
+- [x] **1.4 `[hydrogen]` Strip remaining Legion branding, stale code, & leaks**:
   - Update `"Legion"` window title (`src/engine/engine.c:131`), `"LEGION"` magic
     constants (`src/utils/save.c:14-15`), legacy `enum save_magic` entries
     (`src/utils/save.h:34-66` & `save.c:288`), and `*.legion` in `.gitignore`.
@@ -170,8 +170,6 @@ valgrind`, `make analyze`, and code-mutation checks.*
   - `src/utils/save_file.c:92,96,106,154`: Remove unreachable `munmap`, add
     missing `mem_free(save)` on failure paths, and leave `save->grow = nullptr`
     in `save_file_load()`.
-  - `src/utils/save.c:288`: Cover `save_magic_vec32`, `save_magic_ring16`, and
-    `save_magic_bits` in `save_prof_dump()`.
   - Add `test/save_test.c` covering `save_mem`, `save_file` atomic swap/seal,
     and `save_prof`.
 

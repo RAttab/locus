@@ -23,11 +23,11 @@ thread pools.
 
 ### 1. Window, Grid Metrics, & Loop (`engine.c`)
 - Opens a fullscreen OpenGL 4.3 Core window with 4x MSAA, `GL_DEBUG_OUTPUT`
-  hooked to `gl_error()`, hidden system cursor, and raw mouse motion.
+  hooked to `gl_error()`, native OS cursor, and raw mouse motion.
 - Sizes the base font so `engine_cols_len` (`240`) columns match `viewport.w`,
   setting `engine_area()` to `{ 0, 0, glyph.w * 240, (w * viewport.h) / viewport.w }`.
 - `engine_loop()` paces `engine_step()` (`events_poll` -> `ux_event` ->
-  `render_clear` -> `ux_render` -> `render_cursor` -> `render_draw`) at `60` Hz.
+  `render_clear` -> `ux_render` -> `render_draw`) at `60` Hz.
 
 ### 2. Consumptive Input Queue (`events.c`)
 - `events_poll()` zeroes `events.io` and runs `glfwPollEvents()`.
@@ -44,8 +44,7 @@ thread pools.
 
 ### 3. Layered Batch Renderer (`render.c`, `shaders.c`, `textures.c`, `fonts.c`)
 - Maintains `render.buffer[32][render_type_len]` (`prim_line`, `prim_tri`,
-  `tex_star`, `font_base`, `font_bold`) plus an always-on-top `render.cursor`
-  buffer.
+  `font_base`, `font_bold`).
 - **Layer stack**: Every draw call requires a `render_layer` strictly `<
   render.layers.top`. Push `n` layers via `render_layer base = render_layer_push(n)`,
   draw into `base .. base + n - 1`, and restore with `render_layer_pop()`.

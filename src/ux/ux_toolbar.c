@@ -1,4 +1,4 @@
-/* toolbar.c
+/* ux_toolbar.c
    Rémi Attab (remi.attab@gmail.com), 13 Jun 2021
    FreeBSD-style copyright and disclaimer apply
 */
@@ -43,7 +43,8 @@ void ux_toolbar_alloc(struct ux_view_state *state)
     };
 }
 
-static void ux_toolbar_free(void *state) {
+static void ux_toolbar_free(void *state)
+{
     struct ux_toolbar *ux = state;
 
     ui_panel_free(ux->panel);

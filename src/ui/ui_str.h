@@ -19,7 +19,6 @@ struct ui_str
 constexpr size_t ui_str_cap = 128;
 
 struct ui_str ui_str_c(const char *);
-struct ui_str ui_str_c(const char *);
 struct ui_str ui_str_v(size_t len);
 struct ui_str ui_str_clone(const struct ui_str *);
 void ui_str_free(struct ui_str *);
