@@ -124,10 +124,11 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 
 ## Makefile Style
 
-- Separate logical sections (`config`, `top`, `res`, `locus`, `test`) with
-  80-column `# ---...` headers.
-- Append `CFLAGS` and `VALGRIND_FLAGS` incrementally (`CFLAGS := $(CFLAGS) -Wfoo`),
-  one flag or logical group per line for clean diffs.
+- Separate logical sections (`config`, `top`, `shaders`, `locus`, `test`, `san`,
+  `analyze & check`) with 80-column `# ---...` headers.
+- Append flag variables (`WARN_CFLAGS`, `BASE_CFLAGS`, `CFLAGS`, `SAN_CFLAGS`,
+  `VALGRIND_FLAGS`) incrementally (`VAR := $(VAR) -Wfoo`) with **one option per
+  line** for readability and clean diffs.
 - Keep recipes quiet (`@`) and print uniform colored step tags:
   `@echo -e "\e[32m[build]\e[0m $@"`.
 - Generate header dependencies via `-MMD -MP` and `-include $(wildcard $(PREFIX)/obj/*.d)`.

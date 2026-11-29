@@ -21,16 +21,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 *Stand up strict automated gates before running codebase-wide refactors.*
 
-- **`[design]` -> `[neon]` Strengthen GCC warnings & remove trampolines**:
-  - Audit and enable high-signal flags in `Makefile`: `-Werror`, `-Wlogical-op`,
-    `-Wduplicated-cond`, `-Wduplicated-branches`, `-Wnull-dereference`,
-    `-Wshadow`, `-Wmissing-prototypes`, `-Wtrampolines`,
-    `-fstrict-flex-arrays=3`, `-ftrivial-auto-var-init=zero`,
-    `-D_FORTIFY_SOURCE=3`, and drop `-Wno-implicit-fallthrough`.
-  - Convert escaping GNU nested functions (`src/engine/threads.c:149`,
-    `src/engine/engine.c:277`, `src/utils/vecx.h:95`) to `static` functions +
-    explicit context (`qsort_r`), and resolve newly surfaced warnings.
-
 - **`[hydrogen]` Dependency update pass**:
   - Regenerate vendored OpenGL 4.3 Core loader in `src/engine/glad/` (currently
     glad 0.1.34) and verify external library / font asset versions.
@@ -84,14 +74,10 @@ valgrind`, `make analyze`, and code-mutation checks.*
 - **`[neon]` Fix `htable` & `hset` + `test/htable_test.c`, `test/hset_test.c`**:
   - `src/utils/hset.c:83`: Fix `hset_clone()` heap buffer overflow / bucket
     corruption by allocating `src->cap` directly instead of `hset_reserve(src->len)`.
-  - `src/utils/hset.h:43` & `hset.c:179`: Reconcile `hset_diff()` declaration vs.
-    `hset_ret()` definition.
   - Add `test/htable_test.c` and `test/hset_test.c` (probing window saturation,
     resize cascades, set algebra, `save`/`load`).
 
 - **`[neon]` Fix `str` & `color` + `test/str_test.c`, `test/color_test.c`**:
-  - `src/utils/str.c:118,146`: Fix `(*src >= '0' || *src <= '9')` (`||` -> `&&`)
-    in `str_atod()` and `str_atou()`.
   - `src/utils/str.c:142`: Fix `str_atou()` `"0x"` consumed-byte count.
   - `src/utils/str.c:162,230`: Clamp `unit` index in `str_scaled()` for values
     `>= 10^15`; fix `>=` bounds check in `str_keycode_shift()` (`c == 127`).
@@ -155,18 +141,17 @@ valgrind`, `make analyze`, and code-mutation checks.*
 ## UI — `ui`, `ux`, & Renderer Bug Fixes + Focus Rework
 
 - **`[neon]` Fix audited `ui`, `ux`, & `engine` bugs**:
-  - `src/ui/ui_input.c:44,85,219,285`: Add missing `break;` after `case '
-    '...'~':` (currently falls through to `ev_key_delete`); fix
-    `mem_array_alloc_t(*input.buf.c, ...)` element size; widen `buf.len` and
-    `carret` so length `256` (`ui_input_cap`) cannot wrap `uint8_t` to `0`.
+  - `src/ui/ui_input.c:44,85,219`: Fix `mem_array_alloc_t(*input.buf.c, ...)`
+    element size; widen `buf.len` and `carret` so length `256` (`ui_input_cap`)
+    cannot wrap `uint8_t` to `0`.
   - `src/ui/ui_str.c:76`: Clamp `str->len` on `vsnprintf()` truncation *(if not
     already superseded by `Normalize`)*.
   - `src/ui/ui_tabs.c:122,228,349`: Guard `ui->len == 0` underflow; remove bogus
     `assert(ui->first > 0)` when clicking right scroll arrow; check
     `ui->right.show` instead of `ui->left.show` when rendering `>`.
-  - `src/ui/ui_scroll.c:111,228,262`: Divide horizontal drag by `scroll->w.w`
-    instead of `scroll->w.h`; add missing `break;` in `ev_state_down`; guard
-    `visible == 0` underflow in `ui_scroll_visible()`.
+  - `src/ui/ui_scroll.c:111,262`: Divide horizontal drag by `scroll->w.w`
+    instead of `scroll->w.h`; guard `visible == 0` underflow in
+    `ui_scroll_visible()`.
   - `src/ui/ui_list.c:119`: Filter for `ev_state_up` so clicks do not fire twice.
   - `src/ui/ui_panel.c:128`: Skip `ui_button_event(&panel->close)` on
     `panel->menu` panels.

@@ -120,8 +120,8 @@ uint64_t reader_symbol_table(
 {
     if (!unlikely(table[0].hash)) {
         for (size_t i = 0; i < len; ++i) {
-            size_t len = strlen(table[i].str);
-            table[i].hash = hash_bytes(hash_init(), table[i].str, len);
+            size_t str_len = strlen(table[i].str);
+            table[i].hash = hash_bytes(hash_init(), table[i].str, str_len);
         }
     }
 

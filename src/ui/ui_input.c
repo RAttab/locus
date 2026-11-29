@@ -282,6 +282,7 @@ bool ui_input_event(struct ui_input *input)
                 default: { break; }
                 }
             }
+            break;
         }
 
         case ev_key_delete: { ui_input_event_delete(input); break; }

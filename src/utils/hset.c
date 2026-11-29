@@ -176,7 +176,7 @@ bool hset_eq(const struct hset *lhs, const struct hset *rhs)
     return true;
 }
 
-struct hset *hset_ret(const struct hset *lhs, const struct hset *rhs)
+struct hset *hset_diff(const struct hset *lhs, const struct hset *rhs)
 {
     struct hset *ret = nullptr;
     for (hset_it it = hset_next(lhs, nullptr); it; it = hset_next(lhs, it)) {

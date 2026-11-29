@@ -54,6 +54,7 @@ constexpr size_t sys_page_len = 4096;
 
 #define locus_concat_impl(x, y) x##y
 #define locus_concat(x, y) locus_concat_impl(x, y)
+#define locus_unique(name) locus_concat(_locus_##name##_, __COUNTER__)
 #define locus_pad(n) uint8_t locus_concat(_pad_, __COUNTER__) [n]
 
 #define locus_assert_type_eq(x, y)                             \
@@ -61,43 +62,53 @@ constexpr size_t sys_page_len = 4096;
             _Generic((x), typeof(y): true, default: false),     \
             "type mismatch: " #x " != " #y )
 
-#define locus_max(x, y)                        \
+#define locus_max_impl(_x, _y, ux, uy)          \
     ({                                          \
-        typeof(x) __x = (x);                    \
-        typeof(y) __y = (y);                    \
-        __x >= __y ? __x : __y;                 \
+        typeof(_x) ux = (_x);                   \
+        typeof(_y) uy = (_y);                   \
+        ux >= uy ? ux : uy;                     \
     })
+#define locus_max(_x, _y) \
+    locus_max_impl((_x), (_y), locus_unique(x), locus_unique(y))
 
-#define locus_min(x, y)                        \
+#define locus_min_impl(_x, _y, ux, uy)          \
     ({                                          \
-        typeof(x) __x = (x);                    \
-        typeof(y) __y = (y);                    \
-        __x <= __y ? __x : __y;                 \
+        typeof(_x) ux = (_x);                   \
+        typeof(_y) uy = (_y);                   \
+        ux <= uy ? ux : uy;                     \
     })
+#define locus_min(_x, _y) \
+    locus_min_impl((_x), (_y), locus_unique(x), locus_unique(y))
 
-#define locus_bound(_val, _lo, _hi)            \
-    ({                                          \
-        typeof(_val) val = (_val);              \
-        typeof(_lo) lo = (_lo);                 \
-        typeof(_hi) hi = (_hi);                 \
-        val < lo ? lo : (val > hi ? hi : val);  \
+#define locus_bound_impl(_val, _lo, _hi, uval, ulo, uhi) \
+    ({                                                   \
+        typeof(_val) uval = (_val);                      \
+        typeof(_lo) ulo = (_lo);                         \
+        typeof(_hi) uhi = (_hi);                         \
+        uval < ulo ? ulo : (uval > uhi ? uhi : uval);    \
     })
+#define locus_bound(_val, _lo, _hi) \
+    locus_bound_impl((_val), (_lo), (_hi), locus_unique(val), locus_unique(lo), locus_unique(hi))
 
-#define locus_xchg(_ptr, _val)                 \
-    ({                                          \
-        typeof(_val) val = (_val);              \
-        typeof(_ptr) ptr = (_ptr);              \
-                                                \
-        typeof(val) tmp = *ptr;                 \
-        *ptr = val;                             \
-        tmp;                                    \
+#define locus_xchg_impl(_ptr, _val, uptr, uval, utmp) \
+    ({                                                \
+        typeof(_val) uval = (_val);                   \
+        typeof(_ptr) uptr = (_ptr);                   \
+                                                      \
+        typeof(uval) utmp = *uptr;                    \
+        *uptr = uval;                                 \
+        utmp;                                         \
     })
+#define locus_xchg(_ptr, _val) \
+    locus_xchg_impl((_ptr), (_val), locus_unique(ptr), locus_unique(val), locus_unique(tmp))
 
-#define locus_swap(p0, _p1)                    \
+#define locus_swap_impl(p0, _p1, up1)           \
     do {                                        \
-        typeof(_p1) p1 = (_p1);                 \
-        *p1 = locus_xchg(p0, *p1);             \
+        typeof(_p1) up1 = (_p1);                \
+        *up1 = locus_xchg(p0, *up1);            \
     } while(false)
+#define locus_swap(p0, _p1) \
+    locus_swap_impl((p0), (_p1), locus_unique(p1))
 
 #define locus_zero_from(ptr, field)            \
     do {                                        \
@@ -144,13 +155,15 @@ inline void *mem_realloc(void *ptr, size_t old, size_t new)
 #define mem_array_realloc_t(ptr, old, new) \
     ({ mem_array_realloc(ptr, sizeof(*ptr), (old), (new)); })
 
-#define mem_array_len_grow(_ptr, init)                  \
+#define mem_array_len_grow_impl(_ptr, init, uptr, uold) \
     ({                                                  \
-        typeof(_ptr) ptr = (_ptr);                      \
-        typeof(*ptr) old = *ptr;                        \
-        *ptr = old ? old * 2 : (init);                  \
-        old;                                            \
+        typeof(_ptr) uptr = (_ptr);                     \
+        typeof(*uptr) uold = *uptr;                     \
+        *uptr = uold ? uold * 2 : (init);               \
+        uold;                                           \
     })
+#define mem_array_len_grow(_ptr, init) \
+    mem_array_len_grow_impl((_ptr), (init), locus_unique(ptr), locus_unique(old))
 
 inline void *mem_array_alloc(size_t elem, size_t count)
 {

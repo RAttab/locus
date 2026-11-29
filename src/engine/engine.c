@@ -268,9 +268,13 @@ bool engine_done(void)
     return threads_done(engine.threads, engine.thread);
 }
 
+static void engine_run(void *)
+{
+    engine_loop();
+}
+
 void engine_fork(void)
 {
-    void engine_run(void *) { engine_loop(); }
     engine.threads = threads_alloc(threads_pool_engine);
     engine.thread = threads_fork(engine.threads, engine_run, nullptr);
 }

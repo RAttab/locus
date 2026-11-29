@@ -68,10 +68,11 @@ rebuild.
 
 ## Compilation & Archive Layout
 
-Each top-level module compiles as a **unity translation unit** (`-O3 -ggdb
--march=native -std=gnu23 -MMD -MP`):
+Each top-level module compiles as a **unity translation unit** using `BASE_CFLAGS`
+(`-ggdb -march=native -std=gnu23 -fstrict-flex-arrays=3 -MMD -MP` plus strict
+`WARN_CFLAGS` with `-Werror` and `-Wtrampolines`):
 
-1. `src/{common,utils,editor,ui,ux,engine}.c` -> `$(PREFIX)/obj/*.o`
+1. `src/{common,utils,editor,ui,ux,engine}.c` -> `$(PREFIX)/obj/*.o` (compiled with `CFLAGS`: `BASE_CFLAGS` + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`)
 2. Archived via `ar rcs` into `$(PREFIX)/liblocus.a`
 3. Application binary: `locus-main.o` (`src/locus/main.c`) + `locus.o`
    (`src/locus.c`) + `liblocus.a` -> `$(PREFIX)/locus`
@@ -79,8 +80,8 @@ Each top-level module compiles as a **unity translation unit** (`-O3 -ggdb
    `$(PREFIX)/test/<name>`
 5. Sanitizer builds compile separately into `$(PREFIX)/san/obj/`,
    `$(PREFIX)/san/liblocus.a`, and `$(PREFIX)/san/test/<name>` using
-   `SAN_CFLAGS` (`-O1 -fsanitize=address,undefined -fno-omit-frame-pointer
-   -fno-sanitize-recover=all`).
+   `SAN_CFLAGS` (`BASE_CFLAGS` + `-O1 -fsanitize=address,undefined
+   -fno-omit-frame-pointer -fno-sanitize-recover=all`).
 
 ## Make Reference
 
@@ -109,6 +110,8 @@ Each top-level module compiles as a **unity translation unit** (`-O3 -ggdb
 | :--- | :--- | :--- |
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
 | `TEST` | `ring` | Space-separated list of suites (`test/<name>_test.c`) run by `make test`, `make san`, and `make valgrind`. |
-| `CFLAGS` | *(see `Makefile`)* | Extra compiler flags prepended to project flags. |
-| `SAN_CFLAGS` | *(see `Makefile`)* | Compiler/linker flags for sanitizer builds (`$(CFLAGS)` + ASan/UBSan). |
+| `WARN_CFLAGS` | *(see `Makefile`)* | Strict warning flags (`-Wall -Wextra -Werror -Wshadow -Wmissing-prototypes -Wtrampolines`, etc.). |
+| `BASE_CFLAGS` | *(see `Makefile`)* | Shared compiler flags (`-std=gnu23 -fstrict-flex-arrays=3`, includes, `WARN_CFLAGS`, and user `CFLAGS`). |
+| `CFLAGS` | *(see `Makefile`)* | Release/build flags (`BASE_CFLAGS` + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`). |
+| `SAN_CFLAGS` | *(see `Makefile`)* | Compiler/linker flags for sanitizer builds (`BASE_CFLAGS` + ASan/UBSan). |
 | `VALGRIND_FLAGS` | *(see `Makefile`)* | Extra flags prepended to Valgrind invocations. |

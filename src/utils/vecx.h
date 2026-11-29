@@ -88,28 +88,32 @@ bool vecx_fn(eq) (struct vecx_name *lhs, struct vecx_name *rhs)
 
 #ifdef vecx_sort
 
-inline locus_always_inline
+static inline int vecx_fn(sort_cmp) (const void *l, const void *r)
+{
+    vecx_type lhs = *((const vecx_type *) l);
+    vecx_type rhs = *((const vecx_type *) r);
+    return lhs == rhs ? 0 : (lhs < rhs ? -1 : 1);
+}
+
+static inline locus_always_inline
 void vecx_fn(sort) (struct vecx_name *vec)
 {
-    // gcc extension
-    int cmp(const void *l, const void *r) {
-        vecx_type lhs = *((vecx_type *) l);
-        vecx_type rhs = *((vecx_type *) r);
-        return lhs == rhs ? 0 : (lhs < rhs ? -1 : 1);
-    }
-    qsort(vec->vals, vec->len, sizeof(vec->vals[0]), cmp);
+    if (!vec) return;
+    qsort(vec->vals, vec->len, sizeof(vec->vals[0]), vecx_fn(sort_cmp));
 }
 
 #endif
 
 #ifdef vecx_sort_fn
 
-inline locus_always_inline
+static inline locus_always_inline
 void vecx_fn(sort_fn) (
         struct vecx_name *vec,
-        int (*fn) (const void *, const void *))
+        int (*fn) (const void *, const void *, void *),
+        void *ctx)
 {
-    qsort(vec->vals, vec->len, sizeof(vec->vals[0]), fn);
+    if (!vec) return;
+    qsort_r(vec->vals, vec->len, sizeof(vec->vals[0]), fn, ctx);
 }
 
 #endif

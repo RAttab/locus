@@ -12,6 +12,4 @@
 
 #include <unistd.h>
 
-void usage(int code, const char *msg);
-
 

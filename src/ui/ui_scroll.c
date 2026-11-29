@@ -225,6 +225,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
                 ev_consume_button(ev);
                 break;
             }
+            break;
         }
 
         case ev_state_up: {

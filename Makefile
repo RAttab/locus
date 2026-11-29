@@ -13,21 +13,50 @@ TEST ?= ring
 
 DEPS = glfw3 opengl freetype2
 
-CFLAGS := $(CFLAGS) -ggdb -O3 -march=native -pipe -std=gnu23 -D_GNU_SOURCE -lm -pthread
-CFLAGS := $(CFLAGS) -Isrc -Isrc/engine --embed-dir=.
-CFLAGS := $(CFLAGS) $(foreach dep,$(DEPS),$(shell pkg-config --cflags $(dep)))
-CFLAGS := $(CFLAGS) -Wall -Wextra
-CFLAGS := $(CFLAGS) -Wundef
-CFLAGS := $(CFLAGS) -Wcast-align
-CFLAGS := $(CFLAGS) -Wwrite-strings
-CFLAGS := $(CFLAGS) -Wunreachable-code
-CFLAGS := $(CFLAGS) -Wformat=2
-CFLAGS := $(CFLAGS) -Winit-self
-CFLAGS := $(CFLAGS) -Wno-format-truncation
-CFLAGS := $(CFLAGS) -Wno-implicit-fallthrough
-CFLAGS := $(CFLAGS) -Wno-address-of-packed-member
+WARN_CFLAGS := $(WARN_CFLAGS) -Wall
+WARN_CFLAGS := $(WARN_CFLAGS) -Wextra
+WARN_CFLAGS := $(WARN_CFLAGS) -Werror
+WARN_CFLAGS := $(WARN_CFLAGS) -Wundef
+WARN_CFLAGS := $(WARN_CFLAGS) -Wcast-align
+WARN_CFLAGS := $(WARN_CFLAGS) -Wwrite-strings
+WARN_CFLAGS := $(WARN_CFLAGS) -Wunreachable-code
+WARN_CFLAGS := $(WARN_CFLAGS) -Wformat=2
+WARN_CFLAGS := $(WARN_CFLAGS) -Winit-self
+WARN_CFLAGS := $(WARN_CFLAGS) -Wlogical-op
+WARN_CFLAGS := $(WARN_CFLAGS) -Wduplicated-cond
+WARN_CFLAGS := $(WARN_CFLAGS) -Wduplicated-branches
+WARN_CFLAGS := $(WARN_CFLAGS) -Wnull-dereference
+WARN_CFLAGS := $(WARN_CFLAGS) -Wshadow
+WARN_CFLAGS := $(WARN_CFLAGS) -Wmissing-prototypes
+WARN_CFLAGS := $(WARN_CFLAGS) -Wtrampolines
+WARN_CFLAGS := $(WARN_CFLAGS) -Wno-format-truncation
+WARN_CFLAGS := $(WARN_CFLAGS) -Wno-address-of-packed-member
 
-SAN_CFLAGS := $(CFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+BASE_CFLAGS := $(CFLAGS)
+BASE_CFLAGS := $(BASE_CFLAGS) -ggdb
+BASE_CFLAGS := $(BASE_CFLAGS) -march=native
+BASE_CFLAGS := $(BASE_CFLAGS) -pipe
+BASE_CFLAGS := $(BASE_CFLAGS) -std=gnu23
+BASE_CFLAGS := $(BASE_CFLAGS) -D_GNU_SOURCE
+BASE_CFLAGS := $(BASE_CFLAGS) -lm
+BASE_CFLAGS := $(BASE_CFLAGS) -pthread
+BASE_CFLAGS := $(BASE_CFLAGS) -Isrc
+BASE_CFLAGS := $(BASE_CFLAGS) -Isrc/engine
+BASE_CFLAGS := $(BASE_CFLAGS) --embed-dir=.
+BASE_CFLAGS := $(BASE_CFLAGS) $(foreach dep,$(DEPS),$(shell pkg-config --cflags $(dep)))
+BASE_CFLAGS := $(BASE_CFLAGS) -fstrict-flex-arrays=3
+BASE_CFLAGS := $(BASE_CFLAGS) $(WARN_CFLAGS)
+
+CFLAGS := $(BASE_CFLAGS)
+CFLAGS := $(CFLAGS) -O3
+CFLAGS := $(CFLAGS) -D_FORTIFY_SOURCE=3
+CFLAGS := $(CFLAGS) -ftrivial-auto-var-init=zero
+
+SAN_CFLAGS := $(BASE_CFLAGS)
+SAN_CFLAGS := $(SAN_CFLAGS) -O1
+SAN_CFLAGS := $(SAN_CFLAGS) -fsanitize=address,undefined
+SAN_CFLAGS := $(SAN_CFLAGS) -fno-omit-frame-pointer
+SAN_CFLAGS := $(SAN_CFLAGS) -fno-sanitize-recover=all
 
 LIBS := $(foreach dep,$(DEPS),$(shell pkg-config --libs $(dep)))
 

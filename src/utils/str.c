@@ -115,7 +115,7 @@ size_t str_atod(const char *src, size_t len, int64_t *dst)
     bool neg = false;
     if (*src == '-') { neg = true; i++; src++; }
 
-    for (*dst = 0; i < len && (*src >= '0' || *src <= '9'); ++i, ++src)
+    for (*dst = 0; i < len && (*src >= '0' && *src <= '9'); ++i, ++src)
         *dst = *dst * 10 + (*src - '0');
 
     if (neg) *dst = -(*dst);
@@ -143,7 +143,7 @@ size_t str_atou(const char *src, size_t len, uint64_t *dst)
         return str_atox(src+2, len-2, dst);
 
     size_t i = 0;
-    for(*dst = 0; i < len && (*src >= '0' || *src <= '9'); ++i, ++src)
+    for(*dst = 0; i < len && (*src >= '0' && *src <= '9'); ++i, ++src)
         *dst = *dst * 10 + (*src - '0');
     return i;
 }

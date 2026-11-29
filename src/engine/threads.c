@@ -135,6 +135,16 @@ size_t threads_cpus(struct threads *threads)
     return threads->last - threads->first;
 }
 
+static void *threads_run(void *ctx)
+{
+    struct threads_thread *thread = ctx;
+    threads_local_id = thread->id;
+    threads_pin(thread->id);
+    thread->fn(thread->ctx);
+    atomic_store_explicit(&thread->join, true, memory_order_relaxed);
+    return nullptr;
+}
+
 threads_id threads_fork(struct threads *threads, threads_fn fn, void *ctx)
 {
     threads_id id = threads->it++;
@@ -143,17 +153,7 @@ threads_id threads_fork(struct threads *threads, threads_fn fn, void *ctx)
     thread->fn = fn;
     thread->ctx = ctx;
 
-    void *run(void *ctx)
-    {
-        struct threads_thread *thread = ctx;
-        threads_local_id = thread->id;
-        threads_pin(thread->id);
-        thread->fn(thread->ctx);
-        atomic_store_explicit(&thread->join, true, memory_order_relaxed);
-        return NULL;
-    }
-
-    int err = pthread_create(&thread->handle, nullptr, run, thread);
+    int err = pthread_create(&thread->handle, nullptr, threads_run, thread);
     if (!err) return id;
 
     failf_posix(err, "unable to create thread '%u'", id);

@@ -18,9 +18,9 @@ struct histo
     size_t buckets[range];
 };
 
-void histo_reset(struct histo *histo) { memset(histo, 0, sizeof(*histo)); }
+static void histo_reset(struct histo *histo) { memset(histo, 0, sizeof(*histo)); }
 
-void histo_add(struct histo *histo, size_t value)
+static void histo_add(struct histo *histo, size_t value)
 {
     assert(value < range);
 
@@ -29,7 +29,7 @@ void histo_add(struct histo *histo, size_t value)
     histo->n++;
 }
 
-void histo_dump(struct histo *histo, const char *title)
+static void histo_dump(struct histo *histo, const char *title)
 {
     enum { rows = 20, cols = 100 };
 
@@ -62,7 +62,7 @@ void histo_dump(struct histo *histo, const char *title)
 // checks
 // -----------------------------------------------------------------------------
 
-void check_uni(void)
+static void check_uni(void)
 {
     struct histo histo = {0};
     histo_reset(&histo);
@@ -74,7 +74,7 @@ void check_uni(void)
     histo_dump(&histo, "uni");
 }
 
-void check_exp(void)
+static void check_exp(void)
 {
     struct histo histo = {0};
     histo_reset(&histo);
@@ -86,7 +86,7 @@ void check_exp(void)
     histo_dump(&histo, "exp");
 }
 
-void check_norm(void)
+static void check_norm(void)
 {
     struct histo histo = {0};
     histo_reset(&histo);

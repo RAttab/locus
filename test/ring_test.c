@@ -15,7 +15,7 @@
         new;                                    \
     })
 
-void check_basics(void)
+static void check_basics(void)
 {
     struct ring32 *ring = ring32_reserve(0);
     struct ring32 *old = ring;
@@ -48,7 +48,7 @@ void check_basics(void)
     ring32_free(ring);
 }
 
-void check_cap(void)
+static void check_cap(void)
 {
     struct ring32 *ring = ring32_reserve(4);
     struct ring32 *old = ring;
@@ -65,7 +65,7 @@ void check_cap(void)
     ring32_free(ring);
 }
 
-void check_growth(void)
+static void check_growth(void)
 {
     struct ring32 *ring = ring32_reserve(1);
     struct ring32 *old = ring;
@@ -83,7 +83,7 @@ void check_growth(void)
     ring32_free(ring);
 }
 
-void check_limits(void)
+static void check_limits(void)
 {
     enum { n = 4 };
 
@@ -109,13 +109,6 @@ void check_limits(void)
     ring32_free(ring);
 }
 
-struct ring32 *ring32_clone(const struct ring32 *old)
-{
-    struct ring32 *new = ring32_reserve(old->cap);
-    memcpy(new, old, sizeof(*old) + old->cap * sizeof(old->vals[0]));
-    return new;
-}
-
 #define assert_ring_eq(lhs, rhs)                                \
     do {                                                        \
         assert(lhs->head == rhs->head);                         \
@@ -127,7 +120,7 @@ struct ring32 *ring32_clone(const struct ring32 *old)
         }                                                       \
     } while (false)
 
-void check_save(size_t init, size_t churn)
+static void check_save(size_t init, size_t churn)
 {
     struct save *save = save_mem_new();
 
@@ -155,7 +148,7 @@ void check_save(size_t init, size_t churn)
     ring32_free(ring);
 }
 
-void check_save_delta(size_t init, size_t churn)
+static void check_save_delta(size_t init, size_t churn)
 {
     struct save *save = save_mem_new();
 
