@@ -36,13 +36,18 @@ inline uint32_t u64_bot(uint64_t x) { return x << 32 >> 32; }
 
 inline int64_t i64_ceil_div(int64_t x, int64_t d)
 {
+    assert(d);
+    assert(x != INT64_MIN || d != -1);
 
-    return (d && x) ? (x - 1) / d + 1 : 1;
+    int64_t q = x / d;
+    int64_t r = x % d;
+    return q + (r != 0 && ((x > 0) == (d > 0)));
 }
 
-inline int64_t u64_ceil_div(uint64_t x, uint64_t d)
+inline uint64_t u64_ceil_div(uint64_t x, uint64_t d)
 {
-    return (d && x) ? (x - 1) / d + 1 : 1;
+    assert(d);
+    return x ? ((x - 1) / d) + 1 : 0;
 }
 
 inline int64_t i64_clamp(int64_t x, int64_t min, int64_t max)
@@ -135,6 +140,8 @@ inline void bits_clear(struct bits *bits)
 
 inline void bits_copy(struct bits *dst, const struct bits *src)
 {
+    if (unlikely(dst == src)) return;
+    if (dst->len > src->len) bits_reset(dst);
     bits_grow(dst, src->len);
     memcpy(bits_array(dst), bits_array_c(src), u64_ceil_div(src->len, 64) * 8);
 }
@@ -177,9 +184,13 @@ inline void bits_del(struct bits *bits, size_t index)
 
 inline void bits_flip(struct bits *bits)
 {
-    uint64_t *end = bits_array(bits) + u64_ceil_div(bits->len, 64);
-    for (uint64_t *it = bits_array(bits); it < end; ++it)
+    uint64_t *arr = bits_array(bits);
+    uint64_t *end = arr + u64_ceil_div(bits->len, 64);
+    for (uint64_t *it = arr; it < end; ++it)
         *it = ~*it;
+
+    size_t rem = bits->len % 64;
+    if (rem) end[-1] &= (1ULL << rem) - 1;
 }
 
 inline size_t bits_count(const struct bits *bits)
@@ -208,11 +219,15 @@ inline bool bits_eq(const struct bits *lhs, const struct bits *rhs)
 
 inline void bits_intersect(struct bits *lhs, const struct bits *rhs)
 {
-    size_t end = u64_ceil_div(locus_min(lhs->len, rhs->len), 64);
-    for (size_t i = 0; i < end; ++i) {
-        uint64_t *dst = bits_array(lhs) + i;
-        *dst &= bits_array_c(rhs)[i];
-    }
+    size_t min_words = u64_ceil_div(locus_min(lhs->len, rhs->len), 64);
+    size_t lhs_words = u64_ceil_div(lhs->len, 64);
+    uint64_t *dst = bits_array(lhs);
+    const uint64_t *src = bits_array_c(rhs);
+
+    for (size_t i = 0; i < min_words; ++i)
+        dst[i] &= src[i];
+    for (size_t i = min_words; i < lhs_words; ++i)
+        dst[i] = 0;
 }
 
 inline void bits_minus(struct bits *lhs, const struct bits *rhs)
@@ -242,13 +257,13 @@ inline bool bits_contains(const struct bits *lhs, const struct bits *rhs)
 
 inline size_t bits_msb(const struct bits *bits)
 {
-    const uint64_t *end = bits_array_c(bits);
-    const uint64_t *it = end + u64_ceil_div(bits->len, 64) - 1;
+    if (!bits->len) return 0;
 
-    do {
-        size_t ix = u64_clz(*it);
-        if (ix < 64) return ((it - end) * 64) + (63 - ix);
-    } while (--it >= end);
+    const uint64_t *arr = bits_array_c(bits);
+    for (size_t i = u64_ceil_div(bits->len, 64); i-- > 0; ) {
+        size_t ix = u64_clz(arr[i]);
+        if (ix < 64) return (i * 64) + (63 - ix);
+    }
 
     return bits->len;
 }

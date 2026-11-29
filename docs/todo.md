@@ -22,16 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
 valgrind`, `make analyze`, and code-mutation checks.*
 
-- **`[neon]` Fix `bits` bugs + `test/bits_test.c`**:
-  - `src/utils/bits.h:40,45`: Fix `i64_ceil_div(0, d)` and `u64_ceil_div(0, d)`
-    returning `1` instead of `0` (and fix `u64_ceil_div` return type to
-    `uint64_t`).
-  - `src/utils/bits.h:178`: Mask unused high bits in the final 64-bit word after
-    `bits_flip()` so `bits_count()`, `bits_eq()`, `bits_msb()`, and `bits_next()`
-    stay valid.
-  - Add `test/bits_test.c` covering inline (`<= 64`) and heap (`> 64`) bitsets,
-    math helpers, and `save`/`load`.
-
 - **`[neon]` Fix `vec` & `heap` + `test/vec_test.c`, `test/heap_test.c`**:
   - `src/utils/vecx.h:60`: Handle `cap == 0` (`vec*_reserve(0)`) in
     `vec*_append()` so growth does not `0 * 2` and write out of bounds.

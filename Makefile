@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= ring rng
+TEST ?= ring rng bits
 TEST_ARGS ?=
 
 DEPS = glfw3 opengl freetype2
