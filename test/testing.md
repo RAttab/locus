@@ -20,6 +20,17 @@ compile into standalone executables in `build/test/<suite>` (or
 
 ### 2. Silent on Pass, Verbose on Failure
 - Passing test runs must produce **zero output** on `stdout` and `stderr`.
+- `test_main()` automatically captures each case's `stderr` into an in-memory
+  fd (`memfd_create`) while routing harness failure diagnostics directly to the
+  real `stderr`:
+  - **On pass**: captured `stderr` is discarded silently, so negative tests
+    that trigger expected `errf(...)` diagnostics need no manual suppression.
+  - **On failure**: captured `stderr` is dumped under `  [stderr] (<N> bytes):`
+    alongside the assertion diagnostics.
+- Tests verifying logged diagnostics can inspect or reset the active capture
+  buffer via `test_stderr_read(dst, cap)` (flushes `stderr`, copies up to
+  `cap - 1` NUL-terminated bytes, returns total captured bytes) and
+  `test_stderr_clear()`.
 - When a failure occurs, output as much diagnostic detail as possible (file and
   line, input parameters, expected vs. actual values, internal container/buffer
   state, and seed) so bugs can be diagnosed directly from failure output.

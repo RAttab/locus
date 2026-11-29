@@ -7,34 +7,10 @@
 #include "utils/heap.h"
 #include "utils/save.h"
 
-#include <fcntl.h>
-#include <unistd.h>
-
 
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
-
-static int suppress_stderr_begin(void)
-{
-    fflush(stderr);
-    int saved = dup(STDERR_FILENO);
-    int null_fd = open("/dev/null", O_WRONLY);
-    if (null_fd >= 0) {
-        dup2(null_fd, STDERR_FILENO);
-        close(null_fd);
-    }
-    return saved;
-}
-
-static void suppress_stderr_end(int saved)
-{
-    fflush(stderr);
-    if (saved >= 0) {
-        dup2(saved, STDERR_FILENO);
-        close(saved);
-    }
-}
 
 static uint8_t pattern_byte(size_t tag, size_t off)
 {
@@ -365,10 +341,7 @@ static void check_save_load_single_and_multipage(void)
     save_mem_reset(save);
     struct heap bad;
     heap_init(&bad);
-    int saved_err = suppress_stderr_begin();
-    bool ok_start = heap_load(&bad, save);
-    suppress_stderr_end(saved_err);
-    expect(!ok_start);
+    expect(!heap_load(&bad, save));
     expect_null(bad.data);
     bytes[0] = orig_start;
 
@@ -376,10 +349,7 @@ static void check_save_load_single_and_multipage(void)
     uint8_t orig_end = bytes[end_off];
     bytes[end_off] ^= 0x55;
     save_mem_reset(save);
-    saved_err = suppress_stderr_begin();
-    bool ok_end = heap_load(&bad, save);
-    suppress_stderr_end(saved_err);
-    expect(!ok_end);
+    expect(!heap_load(&bad, save));
     expect_null(bad.data);
     expect_eq(bad.len, 0U);
     bytes[end_off] = orig_end;

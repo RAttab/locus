@@ -8,34 +8,10 @@
 #include "utils/save.h"
 #include "utils/rng.h"
 
-#include <fcntl.h>
-#include <unistd.h>
-
 
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
-
-static int suppress_stderr_begin(void)
-{
-    fflush(stderr);
-    int saved = dup(STDERR_FILENO);
-    int null_fd = open("/dev/null", O_WRONLY);
-    if (null_fd >= 0) {
-        dup2(null_fd, STDERR_FILENO);
-        close(null_fd);
-    }
-    return saved;
-}
-
-static void suppress_stderr_end(int saved)
-{
-    fflush(stderr);
-    if (saved >= 0) {
-        dup2(saved, STDERR_FILENO);
-        close(saved);
-    }
-}
 
 struct vec_sort_ctx
 {
@@ -334,10 +310,7 @@ define_vec_checks(vec64, uint64_t, UINT64_MAX)
         bytes[0] ^= 0x55;                                                       \
         save_mem_reset(save);                                                   \
         struct name *bad = nullptr;                                             \
-        int saved_err = suppress_stderr_begin();                                \
-        bool ok_start = save_read_##name(save, &bad);                           \
-        suppress_stderr_end(saved_err);                                         \
-        expect(!ok_start);                                                      \
+        expect(!save_read_##name(save, &bad));                                  \
         expect_null(bad);                                                       \
         bytes[0] = orig_start;                                                  \
                                                                                 \
@@ -346,10 +319,7 @@ define_vec_checks(vec64, uint64_t, UINT64_MAX)
         uint8_t orig_end = bytes[end_off];                                      \
         bytes[end_off] ^= 0x55;                                                 \
         save_mem_reset(save);                                                   \
-        saved_err = suppress_stderr_begin();                                    \
-        bool ok_end = save_read_##name(save, &bad);                             \
-        suppress_stderr_end(saved_err);                                         \
-        expect(!ok_end);                                                        \
+        expect(!save_read_##name(save, &bad));                                  \
         name##_free(bad);                                                       \
         bad = nullptr;                                                          \
         bytes[end_off] = orig_end;                                              \

@@ -314,8 +314,11 @@ bool test_record_fail(struct test_loc loc, const char *fmt, ...);
 
 
 // -----------------------------------------------------------------------------
-// runner
+// runner & stderr capture
 // -----------------------------------------------------------------------------
+
+size_t test_stderr_read(char *dst, size_t cap);
+void test_stderr_clear(void);
 
 typedef void (*test_fn)(void);
 

@@ -9,34 +9,10 @@
 #include "utils/rng.h"
 #include "utils/save.h"
 
-#include <fcntl.h>
-#include <unistd.h>
-
 
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
-
-static int suppress_stderr_begin(void)
-{
-    fflush(stderr);
-    int saved = dup(STDERR_FILENO);
-    int null_fd = open("/dev/null", O_WRONLY);
-    if (null_fd >= 0) {
-        dup2(null_fd, STDERR_FILENO);
-        close(null_fd);
-    }
-    return saved;
-}
-
-static void suppress_stderr_end(int saved)
-{
-    fflush(stderr);
-    if (saved >= 0) {
-        dup2(saved, STDERR_FILENO);
-        close(saved);
-    }
-}
 
 static void find_colliding_keys(
         uint64_t *out, size_t n, uint64_t mask, uint64_t match, uint64_t seed)
@@ -439,10 +415,7 @@ static void check_save_load(void)
     bytes[0] ^= 0x55;
     save_mem_reset(save);
     struct htable bad = {0};
-    int saved_err = suppress_stderr_begin();
-    bool ok_start = save_read_htable(save, &bad);
-    suppress_stderr_end(saved_err);
-    expect(!ok_start);
+    expect(!save_read_htable(save, &bad));
     expect_eq(bad.len, 0ULL);
     bytes[0] = orig_start;
     htable_reset(&bad);
@@ -451,10 +424,7 @@ static void check_save_load(void)
     uint8_t orig_end = bytes[written - 1];
     bytes[written - 1] ^= 0x55;
     save_mem_reset(save);
-    saved_err = suppress_stderr_begin();
-    bool ok_end = save_read_htable(save, &bad);
-    suppress_stderr_end(saved_err);
-    expect(!ok_end);
+    expect(!save_read_htable(save, &bad));
     bytes[written - 1] = orig_end;
     htable_reset(&bad);
 
