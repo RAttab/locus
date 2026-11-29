@@ -22,14 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Isolated, single-module `[neon]` commits verified under `make san`, `make
 valgrind`, `make analyze`, and code-mutation checks.*
 
-- **`[neon]` Fix `str` & `color` + `test/str_test.c`, `test/color_test.c`**:
-  - `src/utils/str.c:142`: Fix `str_atou()` `"0x"` consumed-byte count.
-  - `src/utils/str.c:162,230`: Clamp `unit` index in `str_scaled()` for values
-    `>= 10^15`; fix `>=` bounds check in `str_keycode_shift()` (`c == 127`).
-  - `src/utils/color.c:30,53`: Normalize negative hue in `hsv_from_rgb()` when
-    `v == r` and `g < b`; handle `h == 1.0f` (`h * 6 == 6.0`) in `hsv_to_rgb()`.
-  - Add `test/str_test.c` and `test/color_test.c`.
-
 - **`[neon]` Fix `save` & `fs` + `test/save_test.c`**:
   - `src/utils/save_file.c:92,96,106,154`: Remove unreachable `munmap`, add
     missing `mem_free(save)` on failure paths, and leave `save->grow = nullptr`
