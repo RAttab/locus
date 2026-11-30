@@ -11,9 +11,9 @@
 // save
 // -----------------------------------------------------------------------------
 
-static const uint64_t save_magic_top = 0xFF2E5355434F4CFF; // \xffLOCUS.\xff
-static const uint64_t save_magic_seal = 0xFF4C4F4355532EFF; // \xff.SUCOL\xff
-static const size_t save_chunks = 10 * sys_page_len;
+static constexpr uint64_t save_magic_top = 0xFF2E5355434F4CFF; // \xffLOCUS.\xff
+static constexpr uint64_t save_magic_seal = 0xFF4C4F4355532EFF; // \xff.SUCOL\xff
+static constexpr size_t save_chunks = 10 * sys_page_len;
 
 typedef void (*save_grow_fn) (struct save *, size_t len);
 
@@ -34,6 +34,7 @@ struct save
 static void save_free(struct save *save)
 {
     mem_free(save->prof);
+    save->prof = nullptr;
 }
 
 bool save_eof(struct save *save)
@@ -71,10 +72,12 @@ void *save_bytes(struct save *save)
 
 size_t save_write(struct save *save, const void *src, size_t len)
 {
-    if (unlikely(save->it + len > save->end)) {
+    size_t avail = save->end - save->it;
+    if (unlikely(len > avail)) {
         if (save->grow) save->grow(save, len);
-        else len = save->end - save->it;
+        else len = avail;
     }
+    if (unlikely(!len)) return 0;
 
     memcpy(save->it, src, len);
     save->it += len;
@@ -83,8 +86,9 @@ size_t save_write(struct save *save, const void *src, size_t len)
 
 size_t save_read(struct save *save, void *dst, size_t len)
 {
-    if (unlikely(save->it + len > save->end))
-        len = save->end - save->it;
+    size_t avail = save->end - save->it;
+    if (unlikely(len > avail)) len = avail;
+    if (unlikely(!len)) return 0;
 
     assert(save_len(save) + len <= save_cap(save));
     memcpy(dst, save->it, len);
@@ -94,8 +98,8 @@ size_t save_read(struct save *save, void *dst, size_t len)
 
 size_t save_read_skip(struct save *save, size_t len)
 {
-    if (unlikely(save->it + len > save->end))
-        len = save->end - save->it;
+    size_t avail = save->end - save->it;
+    if (unlikely(len > avail)) len = avail;
 
     assert(save_len(save) + len <= save_cap(save));
     save->it += len;
@@ -104,6 +108,9 @@ size_t save_read_skip(struct save *save, size_t len)
 
 size_t save_copy(struct save *dst, struct save *src, size_t len)
 {
+    size_t avail = src->end - src->it;
+    if (unlikely(len > avail)) len = avail;
+
     size_t bytes = save_write(dst, src->it, len);
     save_read_skip(src, bytes);
     return bytes;
@@ -114,12 +121,12 @@ void save_write_magic(struct save *save, enum save_magic value)
 {
     save_write(save, &value, sizeof(value));
 
-    if (unlikely(save->prof != NULL)) {
+    if (unlikely(save->prof != nullptr)) {
         struct save_prof *prof = save->prof;
-        const size_t prev = prof->depth - 1;
         const size_t it = save_len(save);
 
-        if (prof->depth && prof->stack[prev].magic == value) {
+        if (prof->depth && prof->stack[prof->depth - 1].magic == value) {
+            const size_t prev = prof->depth - 1;
             prof->bytes[value] += it - prof->stack[prev].it;
             prof->depth--;
         }
@@ -134,8 +141,11 @@ void save_write_magic(struct save *save, enum save_magic value)
 
 bool save_read_magic(struct save *save, enum save_magic exp)
 {
-    enum save_magic value = 0;
-    save_read(save, &value, sizeof(value));
+    enum save_magic value = save_magic_nil;
+    if (save_read(save, &value, sizeof(value)) != sizeof(value)) {
+        errf("eof while reading magic %x", (unsigned) exp);
+        return false;
+    }
     if (likely(value == exp)) return true;
 
     errf("invalid magic %x != %x", (unsigned) value, (unsigned) exp);
@@ -148,7 +158,7 @@ void save_write_htable(struct save *save, const struct htable *ht)
     save_write_magic(save, save_magic_htable);
     save_write_value(save, (uint64_t) ht->len);
 
-    for (const struct htable_bucket *it = htable_next(ht, NULL);
+    for (const struct htable_bucket *it = htable_next(ht, nullptr);
          it; it = htable_next(ht, it))
     {
         save_write_value(save, it->key);
@@ -162,20 +172,32 @@ bool save_read_htable(struct save *save, struct htable *ht)
 {
     if (!save_read_magic(save, save_magic_htable)) return false;
 
-    size_t len = save_read_type(save, uint64_t);
+    uint64_t len = 0;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) return false;
+    if (len > (save_cap(save) - save_len(save)) / (2 * sizeof(uint64_t)))
+        return false;
+
     htable_reset(ht);
     htable_reserve(ht, len);
 
     for (size_t i = 0; i < len; ++i) {
         struct htable_bucket bucket = {0};
-        save_read_into(save, &bucket.key);
-        save_read_into(save, &bucket.value);
+        if (save_read(save, &bucket.key, sizeof(bucket.key)) != sizeof(bucket.key))
+            goto fail;
+        if (save_read(save, &bucket.value, sizeof(bucket.value)) != sizeof(bucket.value))
+            goto fail;
+        if (!bucket.key) goto fail;
 
         struct htable_ret ret = htable_put(ht, bucket.key, bucket.value);
-        assert(ret.ok);
+        if (!ret.ok) goto fail;
     }
 
-    return save_read_magic(save, save_magic_htable);
+    if (!save_read_magic(save, save_magic_htable)) goto fail;
+    return true;
+
+  fail:
+    htable_reset(ht);
+    return false;
 }
 
 
@@ -190,7 +212,8 @@ void save_write_vec32(struct save *save, const struct vec32 *vec)
     else {
         save_write_value(save, vec->len);
         save_write_value(save, vec->cap);
-        save_write(save, vec->vals, vec->len * sizeof(vec->vals[0]));
+        if (vec->len)
+            save_write(save, vec->vals, vec->len * sizeof(vec->vals[0]));
     }
 
     save_write_magic(save, save_magic_vec32);
@@ -201,19 +224,34 @@ bool save_read_vec32(struct save *save, struct vec32 **ret)
     if (!save_read_magic(save, save_magic_vec32)) return false;
 
     struct vec32 *vec = *ret;
-    typeof(vec->len) len = save_read_type(save, typeof(len));
-    typeof(vec->cap) cap = save_read_type(save, typeof(cap));
+    typeof(vec->len) len = 0;
+    typeof(vec->cap) cap = 0;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) goto fail;
+    if (save_read(save, &cap, sizeof(cap)) != sizeof(cap)) goto fail;
+    if (len > cap) goto fail;
 
-    if (cap) vec = vec32_grow(vec, cap);
-    else if (vec && !cap) { vec32_free(vec); vec = NULL; }
+    if (cap) {
+        size_t bytes = (size_t) len * sizeof(vec->vals[0]);
+        if (bytes > save_cap(save) - save_len(save)) goto fail;
+        if (cap > locus_max((size_t) len * 2, save_cap(save))) goto fail;
 
-    if (vec) {
+        vec = vec32_grow(vec, cap);
         vec->len = len;
-        save_read(save, vec->vals, len * sizeof(vec->vals[0]));
+        if (len && save_read(save, vec->vals, bytes) != bytes) goto fail;
+    }
+    else if (vec) {
+        vec32_free(vec);
+        vec = nullptr;
     }
 
+    if (!save_read_magic(save, save_magic_vec32)) goto fail;
     *ret = vec;
-    return save_read_magic(save, save_magic_vec32);
+    return true;
+
+  fail:
+    vec32_free(vec);
+    *ret = nullptr;
+    return false;
 }
 
 
@@ -228,7 +266,8 @@ void save_write_vec64(struct save *save, const struct vec64 *vec)
     else {
         save_write_value(save, vec->len);
         save_write_value(save, vec->cap);
-        save_write(save, vec->vals, vec->len * sizeof(vec->vals[0]));
+        if (vec->len)
+            save_write(save, vec->vals, vec->len * sizeof(vec->vals[0]));
     }
 
     save_write_magic(save, save_magic_vec64);
@@ -239,19 +278,34 @@ bool save_read_vec64(struct save *save, struct vec64 **ret)
     if (!save_read_magic(save, save_magic_vec64)) return false;
 
     struct vec64 *vec = *ret;
-    typeof(vec->len) len = save_read_type(save, typeof(len));
-    typeof(vec->cap) cap = save_read_type(save, typeof(cap));
+    typeof(vec->len) len = 0;
+    typeof(vec->cap) cap = 0;
+    if (save_read(save, &len, sizeof(len)) != sizeof(len)) goto fail;
+    if (save_read(save, &cap, sizeof(cap)) != sizeof(cap)) goto fail;
+    if (len > cap) goto fail;
 
-    if (cap) vec = vec64_grow(vec, cap);
-    else if (vec && !cap) { vec64_free(vec); vec = NULL; }
+    if (cap) {
+        size_t bytes = (size_t) len * sizeof(vec->vals[0]);
+        if (bytes > save_cap(save) - save_len(save)) goto fail;
+        if (cap > locus_max((size_t) len * 2, save_cap(save))) goto fail;
 
-    if (vec) {
+        vec = vec64_grow(vec, cap);
         vec->len = len;
-        save_read(save, vec->vals, len * sizeof(vec->vals[0]));
+        if (len && save_read(save, vec->vals, bytes) != bytes) goto fail;
+    }
+    else if (vec) {
+        vec64_free(vec);
+        vec = nullptr;
     }
 
+    if (!save_read_magic(save, save_magic_vec64)) goto fail;
     *ret = vec;
-    return save_read_magic(save, save_magic_vec64);
+    return true;
+
+  fail:
+    vec64_free(vec);
+    *ret = nullptr;
+    return false;
 }
 
 
@@ -305,5 +359,5 @@ void save_prof_dump(struct save *save)
     fprintf(stderr, "%s", buffer);
 
     mem_free(save->prof);
-    save->prof = NULL;
+    save->prof = nullptr;
 }

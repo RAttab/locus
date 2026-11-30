@@ -17,7 +17,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 ├── res/                   # Raw fonts and GLSL shaders (embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
 ├── src/
-│   ├── common.h / .c      # Ubiquitous compiler macros, 128-bit ints, mem_* allocators
+│   ├── common.h / .c      # Ubiquitous compiler macros, mem_* allocators, stdc bit/ckdint
 │   ├── locus.c            # Application TU
 │   ├── locus/             # CLI parsing and process startup (main.c)
 │   ├── editor.h / .c      # Map editor umbrella header & unity TU

@@ -79,7 +79,7 @@ struct token *token_assert(struct tokenizer *, struct token *, enum token_type e
     do {                                        \
         struct tokenizer *_tok = (_tok_);       \
         if (!_tok->err_fn) break;               \
-        _tok->err_fn(_tok->err_ctx, msg);       \
+        _tok->err_fn(_tok->err_ctx, "%s", msg); \
     } while (false)
 
 #define token_errf(_tok_, fmt, ...)                     \

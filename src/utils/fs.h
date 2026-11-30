@@ -44,6 +44,7 @@ void file_truncate(const char *path, size_t len);
 
 int file_create_tmp(const char *path, size_t len);
 void file_tmp_swap(const char *path);
+void file_tmp_unlink(const char *path);
 
 
 // -----------------------------------------------------------------------------

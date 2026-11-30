@@ -14,15 +14,18 @@ static void save_mem_grow(struct save *save, size_t len)
 {
     size_t cap = save_cap(save);
     const size_t old = save_len(save);
-    const size_t need = save_len(save) + len;
+    size_t need = 0;
+    if (ckd_add(&need, old, len))
+        failf("save mem size overflow: '%zu' + '%zu'", old, len);
 
     assert(need > cap);
     while (need >= cap) cap += save_chunks;
 
-    save->base = mremap(save->base, save_cap(save), cap, MREMAP_MAYMOVE);
-    if (save->base == MAP_FAILED)
+    void *base = mremap(save->base, save_cap(save), cap, MREMAP_MAYMOVE);
+    if (base == MAP_FAILED)
         failf_errno("unable to grow mem '%lx'", cap);
 
+    save->base = base;
     save->it = save->base + old;
     save->end = save->base + cap;
 }
@@ -34,7 +37,7 @@ struct save *save_mem_new(void)
     const size_t cap = save_chunks;
     const int prot = PROT_READ | PROT_WRITE;
     const int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-    save->base = mmap(0, cap, prot, flags, 0, 0);
+    save->base = mmap(nullptr, cap, prot, flags, -1, 0);
     if (save->base == MAP_FAILED) {
         err_errno("unable to mmap 'mem'");
         goto fail_mmap;
@@ -48,7 +51,7 @@ struct save *save_mem_new(void)
 
   fail_mmap:
     mem_free(save);
-    return NULL;
+    return nullptr;
 }
 
 void save_mem_reset(struct save *save)

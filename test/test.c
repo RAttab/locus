@@ -4,12 +4,16 @@
 */
 
 #include "test.h"
+#include <errno.h>
 #include <getopt.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 
 // -----------------------------------------------------------------------------
@@ -28,6 +32,8 @@ struct test_scope_frame
 struct test_state
 {
     const char *case_name;
+    FILE *out;
+    int stderr_fd;
     size_t assertions;
     size_t failures;
     size_t case_failures;
@@ -35,7 +41,12 @@ struct test_state
     struct test_scope_frame scopes[test_scope_cap];
 };
 
-static struct test_state test_ctx = {0};
+static struct test_state test_ctx = { .stderr_fd = -1 };
+
+static FILE *test_out(void)
+{
+    return test_ctx.out ? test_ctx.out : stderr;
+}
 
 void test_scope_push(struct test_loc loc, const char *fmt, ...)
 {
@@ -58,30 +69,32 @@ void test_scope_pop(void)
 
 static void test_print_scopes(void)
 {
+    FILE *out = test_out();
     size_t n = test_ctx.scope_len < test_scope_cap
         ? test_ctx.scope_len
         : test_scope_cap;
 
     for (size_t i = n; i > 0; --i) {
         const struct test_scope_frame *f = &test_ctx.scopes[i - 1];
-        fprintf(stderr, "    at %s:%u (%s): %s\n",
+        fprintf(out, "    at %s:%u (%s): %s\n",
                 f->loc.file, f->loc.line, f->loc.func, f->msg);
     }
 
     if (test_ctx.scope_len > test_scope_cap) {
-        fprintf(stderr, "    ... (%zu more scope(s) truncated)\n",
+        fprintf(out, "    ... (%zu more scope(s) truncated)\n",
                 test_ctx.scope_len - test_scope_cap);
     }
 }
 
 static void test_print_fail_head(struct test_loc loc, const char *kind)
 {
+    FILE *out = test_out();
     if (test_ctx.case_name) {
-        fprintf(stderr, "[FAIL] %s:%u (%s) [%s]: %s\n",
+        fprintf(out, "[FAIL] %s:%u (%s) [%s]: %s\n",
                 loc.file, loc.line, loc.func, test_ctx.case_name, kind);
     }
     else {
-        fprintf(stderr, "[FAIL] %s:%u (%s): %s\n",
+        fprintf(out, "[FAIL] %s:%u (%s): %s\n",
                 loc.file, loc.line, loc.func, kind);
     }
 }
@@ -102,19 +115,20 @@ enum test_cmp_rel : uint8_t
 
 static void test_val_print(struct test_val v)
 {
+    FILE *out = test_out();
     switch (v.kind)
     {
-    case test_val_i64: { fprintf(stderr, "%" PRId64, v.i64); break; }
-    case test_val_u64: { fprintf(stderr, "%" PRIu64, v.u64); break; }
-    case test_val_f64: { fprintf(stderr, "%.12g", v.f64); break; }
+    case test_val_i64: { fprintf(out, "%" PRId64, v.i64); break; }
+    case test_val_u64: { fprintf(out, "%" PRIu64, v.u64); break; }
+    case test_val_f64: { fprintf(out, "%.12g", v.f64); break; }
     case test_val_ptr:
     {
-        if (v.ptr) fprintf(stderr, "%p", v.ptr);
-        else fprintf(stderr, "nullptr");
+        if (v.ptr) fprintf(out, "%p", v.ptr);
+        else fprintf(out, "nullptr");
         break;
     }
-    case test_val_bool: { fprintf(stderr, "%s", v.b ? "true" : "false"); break; }
-    default: { fprintf(stderr, "<nil>"); break; }
+    case test_val_bool: { fprintf(out, "%s", v.b ? "true" : "false"); break; }
+    default: { fprintf(out, "<nil>"); break; }
     }
 }
 
@@ -273,9 +287,10 @@ bool test_record_bool_f(
 
     va_list args;
     va_start(args, fmt);
-    fprintf(stderr, "  note: ");
-    vfprintf(stderr, fmt, args);
-    fprintf(stderr, "\n");
+    FILE *out = test_out();
+    fprintf(out, "  note: ");
+    vfprintf(out, fmt, args);
+    fprintf(out, "\n");
     va_end(args);
 
     test_print_scopes();
@@ -294,24 +309,25 @@ static void test_fail_cmp_diag(
     test_ctx.failures++;
     test_ctx.case_failures++;
 
+    FILE *out = test_out();
     if (test_ctx.case_name) {
-        fprintf(stderr, "[FAIL] %s:%u (%s) [%s]: %s %s %s%s\n",
+        fprintf(out, "[FAIL] %s:%u (%s) [%s]: %s %s %s%s\n",
                 loc.file, loc.line, loc.func, test_ctx.case_name,
                 got_expr, test_cmp_op_str(op), exp_expr,
                 mismatch ? " (type mismatch)" : "");
     }
     else {
-        fprintf(stderr, "[FAIL] %s:%u (%s): %s %s %s%s\n",
+        fprintf(out, "[FAIL] %s:%u (%s): %s %s %s%s\n",
                 loc.file, loc.line, loc.func,
                 got_expr, test_cmp_op_str(op), exp_expr,
                 mismatch ? " (type mismatch)" : "");
     }
 
-    fprintf(stderr, "  got:  ");
+    fprintf(out, "  got:  ");
     test_val_print(got);
-    fprintf(stderr, "\n  exp:  ");
+    fprintf(out, "\n  exp:  ");
     test_val_print(exp);
-    fprintf(stderr, "\n");
+    fprintf(out, "\n");
 }
 
 bool test_record_cmp(
@@ -348,9 +364,10 @@ bool test_record_cmp_f(
 
     va_list args;
     va_start(args, fmt);
-    fprintf(stderr, "  note: ");
-    vfprintf(stderr, fmt, args);
-    fprintf(stderr, "\n");
+    FILE *out = test_out();
+    fprintf(out, "  note: ");
+    vfprintf(out, fmt, args);
+    fprintf(out, "\n");
     va_end(args);
 
     test_print_scopes();
@@ -368,18 +385,19 @@ static void test_fail_near_diag(
     test_ctx.failures++;
     test_ctx.case_failures++;
 
+    FILE *out = test_out();
     if (test_ctx.case_name) {
-        fprintf(stderr, "[FAIL] %s:%u (%s) [%s]: |%s - %s| <= %.12g\n",
+        fprintf(out, "[FAIL] %s:%u (%s) [%s]: |%s - %s| <= %.12g\n",
                 loc.file, loc.line, loc.func, test_ctx.case_name,
                 got_expr, exp_expr, eps);
     }
     else {
-        fprintf(stderr, "[FAIL] %s:%u (%s): |%s - %s| <= %.12g\n",
+        fprintf(out, "[FAIL] %s:%u (%s): |%s - %s| <= %.12g\n",
                 loc.file, loc.line, loc.func,
                 got_expr, exp_expr, eps);
     }
 
-    fprintf(stderr, "  got:  %.12g\n  exp:  %.12g\n  diff: %.12g\n  eps:  %.12g\n",
+    fprintf(out, "  got:  %.12g\n  exp:  %.12g\n  diff: %.12g\n  eps:  %.12g\n",
             got, exp, fabs(got - exp), eps);
 }
 
@@ -417,9 +435,10 @@ bool test_record_near_f(
 
     va_list args;
     va_start(args, fmt);
-    fprintf(stderr, "  note: ");
-    vfprintf(stderr, fmt, args);
-    fprintf(stderr, "\n");
+    FILE *out = test_out();
+    fprintf(out, "  note: ");
+    vfprintf(out, fmt, args);
+    fprintf(out, "\n");
     va_end(args);
 
     test_print_scopes();
@@ -439,10 +458,11 @@ bool test_record_null(
     test_ctx.failures++;
     test_ctx.case_failures++;
     test_print_fail_head(loc, want_null ? "expect_null" : "expect_not_null");
-    fprintf(stderr, "  expr: %s\n  got:  ", expr);
-    if (ptr) fprintf(stderr, "%p\n", ptr);
-    else fprintf(stderr, "nullptr\n");
-    fprintf(stderr, "  exp:  %s\n", want_null ? "nullptr" : "non-null");
+    FILE *out = test_out();
+    fprintf(out, "  expr: %s\n  got:  ", expr);
+    if (ptr) fprintf(out, "%p\n", ptr);
+    else fprintf(out, "nullptr\n");
+    fprintf(out, "  exp:  %s\n", want_null ? "nullptr" : "non-null");
     test_print_scopes();
     return false;
 }
@@ -457,21 +477,22 @@ static void test_fail_str_diag(
     test_ctx.failures++;
     test_ctx.case_failures++;
 
+    FILE *out = test_out();
     if (test_ctx.case_name) {
-        fprintf(stderr, "[FAIL] %s:%u (%s) [%s]: %s == %s\n",
+        fprintf(out, "[FAIL] %s:%u (%s) [%s]: %s == %s\n",
                 loc.file, loc.line, loc.func, test_ctx.case_name,
                 got_expr, exp_expr);
     }
     else {
-        fprintf(stderr, "[FAIL] %s:%u (%s): %s == %s\n",
+        fprintf(out, "[FAIL] %s:%u (%s): %s == %s\n",
                 loc.file, loc.line, loc.func, got_expr, exp_expr);
     }
 
-    if (got) fprintf(stderr, "  got:  \"%s\"\n", got);
-    else fprintf(stderr, "  got:  nullptr\n");
+    if (got) fprintf(out, "  got:  \"%s\"\n", got);
+    else fprintf(out, "  got:  nullptr\n");
 
-    if (exp) fprintf(stderr, "  exp:  \"%s\"\n", exp);
-    else fprintf(stderr, "  exp:  nullptr\n");
+    if (exp) fprintf(out, "  exp:  \"%s\"\n", exp);
+    else fprintf(out, "  exp:  nullptr\n");
 }
 
 static bool test_str_eq_raw(const char *got, const char *exp)
@@ -511,9 +532,10 @@ bool test_record_str_eq_f(
 
     va_list args;
     va_start(args, fmt);
-    fprintf(stderr, "  note: ");
-    vfprintf(stderr, fmt, args);
-    fprintf(stderr, "\n");
+    FILE *out = test_out();
+    fprintf(out, "  note: ");
+    vfprintf(out, fmt, args);
+    fprintf(out, "\n");
     va_end(args);
 
     test_print_scopes();
@@ -529,14 +551,15 @@ static void test_print_mem_slice(
     size_t start = off >= 4 ? off - 4 : 0;
     size_t end = start + 12 < len ? start + 12 : len;
 
-    fprintf(stderr, "  %s: ", label);
-    if (start > 0) fprintf(stderr, "... ");
+    FILE *out = test_out();
+    fprintf(out, "  %s: ", label);
+    if (start > 0) fprintf(out, "... ");
     for (size_t i = start; i < end; ++i) {
-        if (i == off) fprintf(stderr, "[%02x] ", buf[i]);
-        else fprintf(stderr, "%02x ", buf[i]);
+        if (i == off) fprintf(out, "[%02x] ", buf[i]);
+        else fprintf(out, "%02x ", buf[i]);
     }
-    if (end < len) fprintf(stderr, "...");
-    fprintf(stderr, "\n");
+    if (end < len) fprintf(out, "...");
+    fprintf(out, "\n");
 }
 
 static bool test_mem_find_diff(
@@ -571,25 +594,26 @@ static void test_fail_mem_diag(
     test_ctx.failures++;
     test_ctx.case_failures++;
 
+    FILE *out = test_out();
     if (test_ctx.case_name) {
-        fprintf(stderr, "[FAIL] %s:%u (%s) [%s]: mem_eq(%s, %s, %zu)\n",
+        fprintf(out, "[FAIL] %s:%u (%s) [%s]: mem_eq(%s, %s, %zu)\n",
                 loc.file, loc.line, loc.func, test_ctx.case_name,
                 got_expr, exp_expr, len);
     }
     else {
-        fprintf(stderr, "[FAIL] %s:%u (%s): mem_eq(%s, %s, %zu)\n",
+        fprintf(out, "[FAIL] %s:%u (%s): mem_eq(%s, %s, %zu)\n",
                 loc.file, loc.line, loc.func, got_expr, exp_expr, len);
     }
 
     if (!got || !exp) {
-        fprintf(stderr, "  got:  %s\n", got ? "non-null" : "nullptr");
-        fprintf(stderr, "  exp:  %s\n", exp ? "non-null" : "nullptr");
+        fprintf(out, "  got:  %s\n", got ? "non-null" : "nullptr");
+        fprintf(out, "  exp:  %s\n", exp ? "non-null" : "nullptr");
         return;
     }
 
     const uint8_t *a = got;
     const uint8_t *b = exp;
-    fprintf(stderr, "  at:   offset %zu / %zu (got=0x%02x, exp=0x%02x)\n",
+    fprintf(out, "  at:   offset %zu / %zu (got=0x%02x, exp=0x%02x)\n",
             off, len, a[off], b[off]);
     test_print_mem_slice("got", a, off, len);
     test_print_mem_slice("exp", b, off, len);
@@ -629,9 +653,10 @@ bool test_record_mem_eq_f(
 
     va_list args;
     va_start(args, fmt);
-    fprintf(stderr, "  note: ");
-    vfprintf(stderr, fmt, args);
-    fprintf(stderr, "\n");
+    FILE *out = test_out();
+    fprintf(out, "  note: ");
+    vfprintf(out, fmt, args);
+    fprintf(out, "\n");
     va_end(args);
 
     test_print_scopes();
@@ -644,23 +669,165 @@ bool test_record_fail(struct test_loc loc, const char *fmt, ...)
     test_ctx.failures++;
     test_ctx.case_failures++;
 
+    FILE *out = test_out();
     if (test_ctx.case_name) {
-        fprintf(stderr, "[FAIL] %s:%u (%s) [%s]: ",
+        fprintf(out, "[FAIL] %s:%u (%s) [%s]: ",
                 loc.file, loc.line, loc.func, test_ctx.case_name);
     }
     else {
-        fprintf(stderr, "[FAIL] %s:%u (%s): ",
+        fprintf(out, "[FAIL] %s:%u (%s): ",
                 loc.file, loc.line, loc.func);
     }
 
     va_list args;
     va_start(args, fmt);
-    vfprintf(stderr, fmt, args);
-    fprintf(stderr, "\n");
+    vfprintf(out, fmt, args);
+    fprintf(out, "\n");
     va_end(args);
 
     test_print_scopes();
     return false;
+}
+
+
+// -----------------------------------------------------------------------------
+// stderr capture
+// -----------------------------------------------------------------------------
+
+static bool test_fd_rewind(int fd)
+{
+    if (ftruncate(fd, 0) != 0) return false;
+    if (lseek(fd, 0, SEEK_SET) < 0) return false;
+    return true;
+}
+
+static size_t test_fd_size(int fd)
+{
+    struct stat st = {0};
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) return 0;
+    return (size_t) st.st_size;
+}
+
+static void test_dump_stderr(int cap_fd)
+{
+    size_t total = test_fd_size(cap_fd);
+    if (total == 0) return;
+
+    FILE *out = test_out();
+    fprintf(out, "  [stderr] (%zu bytes):\n", total);
+
+    if (lseek(cap_fd, 0, SEEK_SET) < 0) return;
+
+    char buf[4096];
+    char last = '\n';
+    while (true) {
+        ssize_t n = read(cap_fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+
+        fwrite(buf, 1, (size_t) n, out);
+        last = buf[n - 1];
+    }
+
+    if (last != '\n') fputc('\n', out);
+}
+
+size_t test_stderr_read(char *dst, size_t cap)
+{
+    fflush(stderr);
+    if (test_ctx.stderr_fd < 0) {
+        if (dst && cap > 0) dst[0] = '\0';
+        return 0;
+    }
+
+    size_t total = test_fd_size(test_ctx.stderr_fd);
+    if (!dst || cap == 0) return total;
+
+    size_t want = total < cap - 1 ? total : cap - 1;
+    size_t off = 0;
+    while (off < want) {
+        ssize_t n = pread(test_ctx.stderr_fd, dst + off, want - off, (off_t) off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        off += (size_t) n;
+    }
+    dst[off] = '\0';
+    return total;
+}
+
+void test_stderr_clear(void)
+{
+    fflush(stderr);
+    if (test_ctx.stderr_fd >= 0)
+        (void) test_fd_rewind(test_ctx.stderr_fd);
+}
+
+struct test_stderr_cap
+{
+    int orig_fd;
+    int cap_fd;
+};
+
+static struct test_stderr_cap test_stderr_init(void)
+{
+    struct test_stderr_cap cap = { .orig_fd = -1, .cap_fd = -1 };
+
+    cap.orig_fd = dup(STDERR_FILENO);
+    if (cap.orig_fd < 0) return cap;
+
+    test_ctx.out = fdopen(cap.orig_fd, "w");
+    if (!test_ctx.out) {
+        close(cap.orig_fd);
+        cap.orig_fd = -1;
+        return cap;
+    }
+    setvbuf(test_ctx.out, nullptr, _IONBF, 0);
+
+    cap.cap_fd = memfd_create("locus_test_stderr", MFD_CLOEXEC);
+    return cap;
+}
+
+static void test_stderr_free(struct test_stderr_cap *cap)
+{
+    if (cap->cap_fd >= 0) {
+        close(cap->cap_fd);
+        cap->cap_fd = -1;
+    }
+    if (test_ctx.out) {
+        fclose(test_ctx.out);
+        test_ctx.out = nullptr;
+        cap->orig_fd = -1;
+    }
+    else if (cap->orig_fd >= 0) {
+        close(cap->orig_fd);
+        cap->orig_fd = -1;
+    }
+}
+
+static void test_stderr_begin(struct test_stderr_cap *cap)
+{
+    if (cap->orig_fd < 0 || cap->cap_fd < 0) return;
+
+    fflush(stderr);
+    (void) test_fd_rewind(cap->cap_fd);
+    if (dup2(cap->cap_fd, STDERR_FILENO) >= 0)
+        test_ctx.stderr_fd = cap->cap_fd;
+}
+
+static void test_stderr_end(struct test_stderr_cap *cap, bool dump)
+{
+    if (test_ctx.stderr_fd < 0) return;
+
+    fflush(stderr);
+    dup2(cap->orig_fd, STDERR_FILENO);
+    test_ctx.stderr_fd = -1;
+    if (dump) test_dump_stderr(cap->cap_fd);
 }
 
 
@@ -785,7 +952,9 @@ int test_main(
         return 0;
     }
 
-    test_ctx = (struct test_state) {0};
+    test_ctx = (struct test_state) { .stderr_fd = -1 };
+    struct test_stderr_cap cap = test_stderr_init();
+
     size_t cases_run = 0;
     size_t cases_failed = 0;
 
@@ -797,7 +966,9 @@ int test_main(
         test_ctx.case_failures = 0;
         test_ctx.scope_len = 0;
 
+        test_stderr_begin(&cap);
         cases[i].fn();
+        test_stderr_end(&cap, test_ctx.case_failures > 0);
 
         test_ctx.scope_len = 0;
         test_ctx.case_name = nullptr;
@@ -806,11 +977,13 @@ int test_main(
         if (test_ctx.case_failures > 0) cases_failed++;
     }
 
-    if (test_ctx.failures > 0) {
-        fprintf(stderr, "[SUMMARY] %zu/%zu cases failed (%zu/%zu assertions failed)\n",
+    size_t failures = test_ctx.failures;
+    if (failures > 0) {
+        fprintf(test_out(),
+                "[SUMMARY] %zu/%zu cases failed (%zu/%zu assertions failed)\n",
                 cases_failed, cases_run, test_ctx.failures, test_ctx.assertions);
-        return 1;
     }
 
-    return 0;
+    test_stderr_free(&cap);
+    return failures > 0 ? 1 : 0;
 }

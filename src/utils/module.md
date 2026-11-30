@@ -28,7 +28,7 @@ strings, hashing, RNG, and Linux system wrappers (depends only on `common`).
 | [`save.h`](save.h), [`save.c`](save.c), [`save_mem.c`](save_mem.c), [`save_file.c`](save_file.c) | Unified binary stream `struct save` framed by `enum save_magic` byte sentinels and optional per-magic byte profiler (`save_prof`). Backends: **`save_mem`** (growable `mmap` buffer) and **`save_file`** (versioned file sealed with magic on `MS_SYNC` + atomic `file_tmp_swap`). |
 | [`symbol.h`](symbol.h) / [`.c`](symbol.c) | 32-byte value-type identifier (`uint8_t len`, `char c[30]`, trailing NUL `zero`), FNV-1a hashed (`symbol_hash`, `symbol_hash_c("lit")`), binary saveable. |
 | [`token.h`](token.h) / [`.c`](token.c) | S-expression lexer recognizing `(`, `)`, `;` comments, symbols, `!atom`, `?atom_make`, `$0..$3` registers, `.`, and signed decimal / `0x` hex 64-bit integers with `row:col` error reporting. |
-| [`config.h`](config.h) / [`.c`](config.c) | Structured S-expression reader (over `mfile` + `tokenizer`) and pretty-printing writer (over `mmap`/`mremap` + atomic `file_tmp_swap`), with `reader_field` / `writer_field` macros. |
+| [`config.h`](config.h) / [`.c`](config.c) | Structured S-expression reader (over `mmap` + `tokenizer`) and pretty-printing writer (over `mmap`/`mremap` + atomic `file_tmp_swap`), with `reader_field` / `writer_field` macros, `nullptr` open errors, and `bool config_close()`. |
 
 ### Math, Text, & System Utilities
 

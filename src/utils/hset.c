@@ -80,7 +80,8 @@ void hset_clear(struct hset *set)
 struct hset *hset_clone(const struct hset *src)
 {
     if (!src) return nullptr;
-    struct hset *dst = hset_reserve(src->len);
+
+    struct hset *dst = mem_struct_alloc_t(dst, dst->set[0], src->cap);
     memcpy(dst, src, sizeof(*dst) + src->cap * sizeof(dst->set[0]));
     return dst;
 }
@@ -112,12 +113,16 @@ struct hset *hset_put(struct hset *hs, uint64_t key)
     if (!hs) hs = hset_resize(hs, hset_window);
 
     const uint64_t hash = hash_u64(key);
+    uint64_t *empty = nullptr;
+
     for (size_t i = 0; i < hset_window; ++i) {
         uint64_t *bucket = &hs->set[(hash + i) % hs->cap];
         if (*bucket == key) return hs;
-        if (*bucket) continue;
+        if (!*bucket && !empty) empty = bucket;
+    }
 
-        *bucket = key;
+    if (empty) {
+        *empty = key;
         hs->len++;
         return hs;
     }
@@ -167,8 +172,10 @@ const uint64_t *hset_next(const struct hset *hs, const uint64_t *it)
 
 bool hset_eq(const struct hset *lhs, const struct hset *rhs)
 {
-    if (!lhs || !rhs) return !lhs && !rhs;
-    if (lhs->len != rhs->len) return false;
+    size_t lhs_len = lhs ? lhs->len : 0;
+    size_t rhs_len = rhs ? rhs->len : 0;
+    if (lhs_len != rhs_len) return false;
+    if (!lhs_len) return true;
 
     for (hset_it it = hset_next(lhs, nullptr); it; it = hset_next(lhs, it))
         if (!hset_test(rhs, *it)) return false;
@@ -210,13 +217,21 @@ struct hset *hset_intersect(const struct hset *lhs, const struct hset *rhs)
 
 size_t hset_str(const struct hset *hs, char *str, size_t len)
 {
-    const char *base = str;
-    const char *end = str + len;
+    size_t pos = 0;
+    int n = snprintf(str, len, "{ ");
+    if (n > 0) pos += (size_t) n;
 
-    str += snprintf(str, end - str, "{ ");
-    for (hset_it it = hset_next(hs, nullptr); it; it = hset_next(hs, it))
-        str += snprintf(str, end - str, "%lx ", *it);
-    str += snprintf(str, end - str, "}");
+    for (hset_it it = hset_next(hs, nullptr); it; it = hset_next(hs, it)) {
+        char *dst = pos < len ? str + pos : nullptr;
+        size_t rem = pos < len ? len - pos : 0;
+        n = snprintf(dst, rem, "%lx ", *it);
+        if (n > 0) pos += (size_t) n;
+    }
 
-    return str - base;
+    char *dst = pos < len ? str + pos : nullptr;
+    size_t rem = pos < len ? len - pos : 0;
+    n = snprintf(dst, rem, "}");
+    if (n > 0) pos += (size_t) n;
+
+    return pos;
 }

@@ -102,7 +102,7 @@ inline void str_to_lower_case(char *str, size_t len)
         str[i] = str_lower_case(str[i]);
 }
 
-inline bool str_is_space(char c) { return c <= 0x20; }
+inline bool str_is_space(char c) { return (unsigned char) c <= 0x20; }
 size_t str_skip_spaces(const char *str, size_t len);
 
 char str_keycode_shift(unsigned char c);

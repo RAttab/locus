@@ -17,72 +17,21 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Utils — `common` & `utils` Bug Fixes + Unit Test Suites
-
-*Isolated, single-module `[neon]` commits verified under `make san`, `make
-valgrind`, `make analyze`, and code-mutation checks.*
-
-- **`[neon]` Audit `src/common.{h,c}` & adopt C23 `<stdckdint.h>` / `<stdbit.h>`**:
-  - Prune dead utilities in `src/common.h` (e.g., unused `atomic_double`,
-    `int128_t`/`uint128_t`, `locus_assert_type_eq`, `locus_swap`,
-    `locus_zero_from`, `locus_zero_after`, `mem_align_*`—or fix `mem_align_realloc`
-    leak/overflow at `src/common.h:196` and test if retained).
-  - Apply `[[gnu::malloc]]` / `[[gnu::alloc_size(...)]]` to `mem_alloc*` in
-    `src/common.h` and keep module code free of raw `__attribute__` /
-    `__builtin_*`.
-  - Adopt `<stdckdint.h>` and `<stdbit.h>` inside `src/common.h` /
-    `src/utils/bits.h`.
-
-- **`[neon]` Fix `bits` bugs + `test/bits_test.c`**:
-  - `src/utils/bits.h:40,45`: Fix `i64_ceil_div(0, d)` and `u64_ceil_div(0, d)`
-    returning `1` instead of `0` (and fix `u64_ceil_div` return type to
-    `uint64_t`).
-  - `src/utils/bits.h:178`: Mask unused high bits in the final 64-bit word after
-    `bits_flip()` so `bits_count()`, `bits_eq()`, `bits_msb()`, and `bits_next()`
-    stay valid.
-  - Add `test/bits_test.c` covering inline (`<= 64`) and heap (`> 64`) bitsets,
-    math helpers, and `save`/`load`.
-
-- **`[neon]` Fix `vec` & `heap` + `test/vec_test.c`, `test/heap_test.c`**:
-  - `src/utils/vecx.h:60`: Handle `cap == 0` (`vec*_reserve(0)`) in
-    `vec*_append()` so growth does not `0 * 2` and write out of bounds.
-  - Add `test/vec_test.c` (reserve/grow/append/copy/eq/sort/save) and
-    `test/heap_test.c` (size classes, multi-page `mremap`, free-list reuse,
-    `save`/`load`).
-
-- **`[neon]` Fix `htable` & `hset` + `test/htable_test.c`, `test/hset_test.c`**:
-  - `src/utils/hset.c:83`: Fix `hset_clone()` heap buffer overflow / bucket
-    corruption by allocating `src->cap` directly instead of `hset_reserve(src->len)`.
-  - Add `test/htable_test.c` and `test/hset_test.c` (probing window saturation,
-    resize cascades, set algebra, `save`/`load`).
-
-- **`[neon]` Fix `str` & `color` + `test/str_test.c`, `test/color_test.c`**:
-  - `src/utils/str.c:142`: Fix `str_atou()` `"0x"` consumed-byte count.
-  - `src/utils/str.c:162,230`: Clamp `unit` index in `str_scaled()` for values
-    `>= 10^15`; fix `>=` bounds check in `str_keycode_shift()` (`c == 127`).
-  - `src/utils/color.c:30,53`: Normalize negative hue in `hsv_from_rgb()` when
-    `v == r` and `g < b`; handle `h == 1.0f` (`h * 6 == 6.0`) in `hsv_to_rgb()`.
-  - Add `test/str_test.c` and `test/color_test.c`.
-
-- **`[neon]` Fix `save` & `fs` + `test/save_test.c`**:
-  - `src/utils/save_file.c:92,96,106,154`: Remove unreachable `munmap`, add
-    missing `mem_free(save)` on failure paths, and leave `save->grow = nullptr`
-    in `save_file_load()`.
-  - Add `test/save_test.c` covering `save_mem`, `save_file` atomic swap/seal,
-    and `save_prof`.
-
-- **`[neon]` Fix `token` & `config` + `test/token_test.c`, `test/config_test.c`**:
-  - `src/utils/token.c:75,223`: Fix 1-byte past-EOF dereference in `token_inc()`
-    and move `token_eof()` check after consuming `'$'` in `case token_reg:`.
-  - Add `test/token_test.c` and `test/config_test.c` (reader/writer round-trips
-    and error reporting).
-
----
-
-## Normalize — String Library, `utils.h`, Naming, & C23 Normalization
+## Normalize — Unity Tests, String Library, `utils.h`, Naming, & C23 Normalization
 
 *Cross-cutting cleanups executed once `utils` is tested (skipping uncompiled
 `src/utils/qtree.{h,c}` until Editor Phase).*
+
+- **`[neon]` Consolidate `test/` into one unity test executable per module**:
+  - Move per-component suites under `test/<mod>/` (e.g., `test/utils/htable_test.c`)
+    and add top-level unity runners (`test/utils_test.c` `#include`-ing
+    `test/utils/*_test.c`), updating `TEST ?=` in `Makefile` (`TEST ?= utils`),
+    `ANALYZE_SRCS`, and [`test/testing.md`](../test/testing.md).
+  - Namespace test cases and static helpers by component (e.g.,
+    `check_empty_and_lifecycle` -> `htable_empty_and_lifecycle`) to prevent
+    unity-TU collisions and keep CLI filtering (`-k htable`, `-x ...`) ergonomic.
+  - `#undef` all file-local `#define` macros at EOF in every
+    `test/<mod>/*_test.c` file.
 
 - **`[design]` -> `[neon]` Replace `struct symbol` with a full-fledged string library**:
   - **`[design]`**: Spec unified string / string-view / owned-buffer types in

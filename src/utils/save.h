@@ -91,7 +91,7 @@ size_t save_read_skip(struct save *, size_t len);
 
 #define save_read_type(save, type)                      \
     ({                                                  \
-        type value;                                     \
+        type value = {0};                               \
         (void) save_read(save, &value, sizeof(value));  \
         value;                                          \
     })

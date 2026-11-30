@@ -30,14 +30,15 @@ inline locus_always_inline
 void vecx_fn(free) (struct vecx_name *vec) { mem_free(vec); }
 
 inline locus_always_inline
-size_t vecx_fn(len) (struct vecx_name *vec) { return vec ? vec->len : 0; }
+size_t vecx_fn(len) (const struct vecx_name *vec) { return vec ? vec->len : 0; }
 
 inline locus_always_inline
-size_t vecx_fn(cap) (struct vecx_name *vec) { return vec ? vec->cap : 0; }
+size_t vecx_fn(cap) (const struct vecx_name *vec) { return vec ? vec->cap : 0; }
 
 inline locus_always_inline
 struct vecx_name *vecx_fn(reserve) (size_t size)
 {
+    assert(size <= UINT32_MAX);
     struct vecx_name *vec = mem_struct_alloc_t(vec, vec->vals[0], size);
     vec->cap = size;
     return vec;
@@ -49,6 +50,7 @@ struct vecx_name *vecx_fn(grow) (struct vecx_name *vec, size_t size)
     if (!vec) return vecx_fn(reserve)(size);
     if (size <= vec->cap) return vec;
 
+    assert(size <= UINT32_MAX);
     vec = mem_struct_realloc_t(vec, vec->vals[0], vec->cap, size);
     vec->cap = size;
     return vec;
@@ -58,16 +60,18 @@ inline locus_always_inline
 struct vecx_name *vecx_fn(append) (struct vecx_name *vec, vecx_type val)
 {
     if (unlikely(!vec)) vec = vecx_fn(reserve)(1);
-    if (unlikely(vec->len == vec->cap)) vec = vecx_fn(grow)(vec, vec->cap * 2);
+    else if (unlikely(vec->len == vec->cap))
+        vec = vecx_fn(grow)(vec, vec->cap ? (size_t) vec->cap * 2 : 1);
+
     vec->vals[vec->len] = val;
     vec->len++;
     return vec;
 }
 
 inline locus_always_inline
-struct vecx_name *vecx_fn(copy) (struct vecx_name *old)
+struct vecx_name *vecx_fn(copy) (const struct vecx_name *old)
 {
-    if (!old) return NULL;
+    if (!old) return nullptr;
     struct vecx_name *new = vecx_fn(reserve)(old->cap);
     memcpy(new, old, sizeof(*old) + old->len * sizeof(old->vals[0]));
     return new;
@@ -76,10 +80,13 @@ struct vecx_name *vecx_fn(copy) (struct vecx_name *old)
 #ifdef vecx_eq
 
 inline locus_always_inline
-bool vecx_fn(eq) (struct vecx_name *lhs, struct vecx_name *rhs)
+bool vecx_fn(eq) (const struct vecx_name *lhs, const struct vecx_name *rhs)
 {
-    if (lhs->len != rhs->len) return false;
-    for (size_t i = 0; i < lhs->len; ++i)
+    if (lhs == rhs) return true;
+    size_t len = vecx_fn(len)(lhs);
+    if (len != vecx_fn(len)(rhs)) return false;
+
+    for (size_t i = 0; i < len; ++i)
         if (lhs->vals[i] != rhs->vals[i]) return false;
     return true;
 }
@@ -98,7 +105,7 @@ static inline int vecx_fn(sort_cmp) (const void *l, const void *r)
 static inline locus_always_inline
 void vecx_fn(sort) (struct vecx_name *vec)
 {
-    if (!vec) return;
+    if (!vec || vec->len <= 1) return;
     qsort(vec->vals, vec->len, sizeof(vec->vals[0]), vecx_fn(sort_cmp));
 }
 
@@ -112,7 +119,7 @@ void vecx_fn(sort_fn) (
         int (*fn) (const void *, const void *, void *),
         void *ctx)
 {
-    if (!vec) return;
+    if (!vec || vec->len <= 1) return;
     qsort_r(vec->vals, vec->len, sizeof(vec->vals[0]), fn, ctx);
 }
 
