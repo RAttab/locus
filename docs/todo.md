@@ -17,15 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## UI — `ui`, `ux`, & Renderer Bug Fixes + Focus Rework
-
-- **`[design]` -> `[neon]` Rework the UI focus system**:
-  - Redesign `src/ui/ui_focus.{h,c}` and `ui_panel` focus tracking to eliminate
-    implicit `ui_panel_current()` capture and leaked static `ui_focus.panels`
-    `htable` state, with unit tests.
-
----
-
 ## Engine — `engine` Desktop Modernization
 
 *Convert the fullscreen game shell into an event-driven desktop editor shell.*
