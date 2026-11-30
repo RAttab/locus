@@ -19,6 +19,9 @@ void engine_init(void);
 void engine_close(void);
 bool engine_initialized(void);
 
+void engine_test_init(struct dim cell, struct rect area);
+void engine_test_close(void);
+
 struct rect engine_area(void);
 struct dim engine_viewport(void);
 GLFWwindow *engine_window(void);

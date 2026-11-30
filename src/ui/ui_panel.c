@@ -36,9 +36,6 @@ void ui_panel_style_default(struct ui_style *s)
 // panel
 // -----------------------------------------------------------------------------
 
-static struct ui_panel *ui_panel_curr = nullptr;
-struct ui_panel *ui_panel_current(void) { return ui_panel_curr; }
-
 static struct ui_panel *ui_panel_new(struct dim dim)
 {
     struct ui_panel_style *s = &ui_st.panel;
@@ -55,7 +52,7 @@ static struct ui_panel *ui_panel_new(struct dim dim)
     if (panel->w.h != ui_layout_inf)
         panel->w.h += panel->s.margin.h * 2;
 
-    ui_panel_curr = panel;
+    ui_focus_panel_register(panel);
     return panel;
 }
 
@@ -77,6 +74,7 @@ struct ui_panel *ui_panel_alloc_title(struct dim dim, struct ui_str str)
 void ui_panel_free(struct ui_panel *panel)
 {
     if (!panel) return;
+    ui_focus_panel_unregister(panel);
     if (!panel->menu) {
         ui_label_free(&panel->title);
         ui_button_free(&panel->close);
@@ -93,14 +91,22 @@ void ui_panel_resize(struct ui_panel *panel, struct dim dim)
 }
 
 
+void ui_panel_focus(struct ui_panel *panel)
+{
+    assert(panel);
+    if (panel->visible) ui_focus_panel_acquire(panel);
+}
+
 void ui_panel_show(struct ui_panel *panel)
 {
+    assert(panel);
     panel->visible = true;
     ui_focus_panel_acquire(panel);
 }
 
 void ui_panel_hide(struct ui_panel *panel)
 {
+    assert(panel);
     panel->visible = false;
     ui_focus_panel_release(panel);
 }
@@ -121,9 +127,10 @@ enum ui_panel_ev ui_panel_event(struct ui_panel *panel)
             if (ev_mouse_in(title)) ev_consume_button(ev);
         }
 
-        ev_mouse_in(panel->w) ?
-            ui_focus_panel_acquire(panel) :
-            ui_focus_panel_release(panel);
+        if (ev_mouse_in(panel->w)) {
+            if (!panel->menu) ui_focus_panel_acquire(panel);
+        }
+        else ui_focus_panel_release(panel);
     }
 
     if (!panel->menu && ui_button_event(&panel->close)) {

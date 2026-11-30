@@ -182,6 +182,25 @@ bool engine_initialized(void)
     return engine.init;
 }
 
+void engine_test_init(struct dim cell, struct rect area)
+{
+    engine = (typeof(engine)) {
+        .init = true,
+        .area = area,
+        .glyph = { .w = cell.w, .h = cell.h, .baseline = cell.h },
+        .viewport = rect_dim(area),
+    };
+    fonts_test_init(engine.glyph);
+    render_clear();
+}
+
+void engine_test_close(void)
+{
+    render_close();
+    fonts_test_close();
+    memset(&engine, 0, sizeof(engine));
+}
+
 
 struct rect engine_area(void)
 {

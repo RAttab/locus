@@ -32,6 +32,11 @@ static inline bool ev_mods_allows(enum ev_mods mods, enum ev_mods mask)
     return !(mods & ~mask);
 }
 
+static inline bool ev_mods_has(enum ev_mods mods, enum ev_mods mask)
+{
+    return (mods & mask) == mask;
+}
+
 constexpr uint16_t ev_key_escape = GLFW_KEY_ESCAPE;
 constexpr uint16_t ev_key_delete = GLFW_KEY_DELETE;
 constexpr uint16_t ev_key_return = GLFW_KEY_ENTER;
@@ -68,4 +73,10 @@ struct ev_mouse { struct pos p, d; };
 const struct ev_mouse *ev_mouse(void);
 struct pos ev_mouse_pos(void);
 bool ev_mouse_in(struct rect);
+
+void ev_test_reset(void);
+void ev_test_mouse(struct pos, bool in);
+void ev_test_key(uint16_t c, enum ev_state, enum ev_mods);
+void ev_test_button(uint8_t button, enum ev_state, enum ev_mods);
+void ev_test_scroll(unit dx, unit dy);
 

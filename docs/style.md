@@ -185,9 +185,8 @@ Pair `defer` (once stabilized in GCC) with `render_layer_push()` /
 
 ### 2. Constructor & Destructor Hooks (`[[gnu::constructor]]` / `[[gnu::destructor]]`)
 - **`[[gnu::destructor]]`**: Automatically tear down lazy module-static
-  allocations (e.g., `ui_focus.panels` hash table) at process exit so
-  `make valgrind` stays leak-free without threading teardown calls through
-  unrelated modules.
+  allocations at process exit so `make valgrind` stays leak-free without
+  threading teardown calls through unrelated modules.
 - **`[[gnu::constructor]]`**: Self-register UX views, editor tools, or asset
   importers into a table at startup instead of maintaining central registration
   lists.

@@ -41,6 +41,7 @@ void ui_tooltip_init(void)
 void ui_tooltip_close(void)
 {
     ui_str_free(&ui_tooltip.str);
+    ui_tooltip = (struct ui_tooltip) {0};
 }
 
 void ui_tooltip_set(struct rect rect, struct ui_str str)

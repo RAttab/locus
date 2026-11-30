@@ -11,8 +11,8 @@ thread pools.
 | [`engine.h`](engine.h), [`engine.c`](engine.c) | Umbrella header and unity TU `#include`-ing all `engine/*.c` files and `glad/gl.c`. |
 | [`engine/glad/gl.h`](engine/glad/gl.h), [`engine/glad/gl.c`](engine/glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.3 Core profile (refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
 | [`engine/types.h`](engine/types.h) | `unit` (`int64_t`), `struct pos` (`make_pos`, `pos_nil`, `pos_is_nil`), `struct dim`, `struct rect` geometry helpers. |
-| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | GLFW window/context lifecycle (`engine_init` / `engine_close`), 60 Hz main loop, DPI/cell metrics, `~/.locus` setup. |
-| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 64-event consumptive input queue (key, mouse button, scroll) and mouse delta state. |
+| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | GLFW window/context lifecycle (`engine_init` / `engine_close`), headless `engine_test_init` / `engine_test_close`, 60 Hz main loop, DPI/cell metrics, `~/.locus` setup. |
+| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 64-event consumptive input queue (key, mouse button, scroll), mouse delta state, and `ev_test_*` headless injectors. |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Decodes embedded 32-bit RLE `.tga` images into mipmapped `GL_TEXTURE_2D`s in `textures_init()` (no built-in textures currently registered). |
 | [`engine/fonts.c`](engine/fonts.c) | Embeds (`#embed`) and rasterizes `.otf` faces (`base`, `bold`, `italic`) via FreeType into `GL_TEXTURE_2D_ARRAY`s in `fonts_init()`. |
@@ -34,13 +34,17 @@ thread pools.
 - Iterate events with `for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`
   (same pattern for `ev_next_button` and `ev_next_scroll`).
 - ASCII uppercase keys are normalized to lowercase in `ev->c`; check `ev->mods`
-  (`ev_mods_shift`, `ev_mods_ctrl`, `ev_mods_alt`, `ev_mods_caps_lock`) and
-  `ev_mods_allows(mods, mask)`.
+  (`ev_mods_shift`, `ev_mods_ctrl`, `ev_mods_alt`, `ev_mods_caps_lock`),
+  `ev_mods_allows(mods, mask)`, and `ev_mods_has(mods, mask)`.
 - Calling `ev_consume_*()` clears `it->type = ev_type_nil` so downstream views
   skip consumed input.
 - `ev_mouse()` returns `nullptr` unless the cursor is inside the window and
   moved since the previous frame; `ev_mouse_pos()` always returns current cursor
   position.
+- Headless tests initialize grid metrics with `engine_test_init()` /
+  `engine_test_close()` and inject events via `ev_test_reset()`,
+  `ev_test_mouse()`, `ev_test_key()`, `ev_test_button()`, and
+  `ev_test_scroll()`.
 
 ### 3. Layered Batch Renderer (`render.c`, `shaders.c`, `textures.c`, `fonts.c`)
 - Maintains `render.buffer[32][render_type_len]` (`prim_line`, `prim_tri`,

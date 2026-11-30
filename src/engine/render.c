@@ -57,6 +57,26 @@ static void render_buffer_init(
     assert(!buffer->type);
     buffer->type = type;
 
+    switch (type)
+    {
+    case render_type_prim_line:
+    case render_type_prim_tri: {
+        buffer->vertex_len = sizeof(struct vertex_prim);
+        break;
+    }
+
+    case render_type_font_base:
+    case render_type_font_bold:
+    case render_type_font_italic: {
+        buffer->vertex_len = sizeof(struct vertex_font);
+        break;
+    }
+
+    default: { assert(false); }
+    }
+
+    if (!engine_window()) return;
+
     glGenVertexArrays(1, &buffer->vao);
     glBindVertexArray(buffer->vao);
 
@@ -100,7 +120,6 @@ static void render_buffer_init(
     case render_type_prim_line:
     case render_type_prim_tri: {
         struct vertex_prim *verts = buffer->v.prim;
-        buffer->vertex_len = sizeof(*verts);
 
         glVertexAttribPointer(
                 0,
@@ -121,7 +140,6 @@ static void render_buffer_init(
     case render_type_font_bold:
     case render_type_font_italic: {
         struct vertex_font *verts = buffer->v.font;
-        buffer->vertex_len = sizeof(*verts);
 
         glVertexAttribPointer(
                 0,
@@ -162,9 +180,13 @@ static void render_buffer_close(struct render_buffer *buffer)
     mem_free(buffer->e);
     mem_free(buffer->v.raw);
 
-    glDeleteBuffers(1, &buffer->ebo);
-    glDeleteBuffers(1, &buffer->vbo);
-    glDeleteVertexArrays(1, &buffer->vao);
+    if (engine_window()) {
+        glDeleteBuffers(1, &buffer->ebo);
+        glDeleteBuffers(1, &buffer->vbo);
+        glDeleteVertexArrays(1, &buffer->vao);
+    }
+
+    *buffer = (struct render_buffer) {0};
 }
 
 static void render_buffer_reserve_vertex(struct render_buffer *buffer, size_t len)
@@ -308,6 +330,8 @@ static void render_close(void)
     for (render_layer layer = 0; layer < render.layers.max; ++layer)
         for (enum render_type type = 0; type < render_type_len; ++type)
             render_buffer_close(&render.buffer[layer][type]);
+
+    render.layers = (typeof(render.layers)) {0};
 }
 
 render_layer render_layer_push(render_layer n)
@@ -343,7 +367,8 @@ void render_layer_pop(void)
 
 void render_clear(void)
 {
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (engine_window())
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     for (render_layer layer = 0; layer < render.layers.max; ++layer)
         for (enum render_type type = 0; type < render_type_len; ++type)

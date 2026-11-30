@@ -293,3 +293,47 @@ static void events_poll(void)
     memset(&events.io, 0, sizeof(events.io));
     glfwPollEvents();
 }
+
+
+// -----------------------------------------------------------------------------
+// test hooks
+// -----------------------------------------------------------------------------
+
+void ev_test_reset(void)
+{
+    memset(&events, 0, sizeof(events));
+}
+
+void ev_test_mouse(struct pos pos, bool in)
+{
+    events.mouse.prev = events.mouse.ev.p;
+    events.mouse.ev.p = pos;
+    events.mouse.in = in;
+    events.mouse.update = true;
+}
+
+void ev_test_key(uint16_t c, enum ev_state state, enum ev_mods mods)
+{
+    struct ev_key *ev = ev_push(ev_type_key);
+    ev->c = c;
+    if (ev->c < INT8_MAX && str_is_upper_case(ev->c))
+        ev->c = str_lower_case(ev->c);
+    ev->state = state;
+    ev->mods = mods;
+}
+
+void ev_test_button(uint8_t button, enum ev_state state, enum ev_mods mods)
+{
+    struct ev_button *ev = ev_push(ev_type_button);
+    ev->button = button;
+    ev->state = state;
+    ev->mods = mods;
+    events.mouse.buttons[ev_button_index(ev->button)] = ev->state;
+}
+
+void ev_test_scroll(unit dx, unit dy)
+{
+    struct ev_scroll *ev = ev_push(ev_type_scroll);
+    ev->dx = dx;
+    ev->dy = dy;
+}

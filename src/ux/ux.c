@@ -54,6 +54,7 @@ void ux_init(void)
 
     ui_style_init();
 
+    ui_focus_init();
     ui_clipboard_init();
     ui_tooltip_init();
 
@@ -71,6 +72,7 @@ void ux_close(void)
 
     ui_clipboard_close();
     ui_tooltip_close();
+    ui_focus_close();
 }
 
 void *ux_state(enum ux_view view)
@@ -212,6 +214,8 @@ void ux_reset(void)
         enum ux_view *slot = ux.slots + i;
         if (*slot) ux_hide(*slot);
     }
+
+    ui_focus_reset();
 
     if (ux.views[ux_view_editor].view) ux_show(ux_view_editor);
 }

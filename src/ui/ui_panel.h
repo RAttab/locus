@@ -28,10 +28,11 @@ struct ui_panel
     struct ui_label title;
     struct ui_button close;
 
+    void *focus;
+    struct { struct ui_panel *prev, *next; } link;
+
     bool menu, visible;
 };
-
-struct ui_panel *ui_panel_current(void);
 
 void ui_panel_free(struct ui_panel *);
 locus_alloc(ui_panel_free) struct ui_panel *ui_panel_alloc_menu(struct dim);

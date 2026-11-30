@@ -268,4 +268,15 @@ static void fonts_close(void)
     }
 }
 
+static void fonts_test_init(struct font_glyph glyph)
+{
+    for (enum render_font id = 1; id < font_len; ++id)
+        fonts[id].glyph = glyph;
+}
+
+static void fonts_test_close(void)
+{
+    memset(fonts, 0, sizeof(fonts));
+}
+
 #undef ft_err

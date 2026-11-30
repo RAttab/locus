@@ -12,15 +12,15 @@ on `engine`'s batched renderer and input queue.
 | [`ui/ui_str.h`](ui/ui_str.h) / [`.c`](ui/ui_str.c) | Tagged UI string (`bool owned`, `uint16_t cols`, union of borrowed `struct str view` vs. owned `struct strbuf buf`). |
 | [`ui/ui_layout.h`](ui/ui_layout.h) / [`.c`](ui/ui_layout.c) | Directional row/column box layout cursor (`make_ui_layout`, `ui_layout_nil`/`is_nil`, `ui_layout_add`, `split_x`/`y`, `next_row`, `sep_*`). |
 | [`ui/ui_style.h`](ui/ui_style.h) / [`.c`](ui/ui_style.c) | Global theme singleton `ui_st` initialized by `ui_style_init()`. |
-| [`ui/ui_focus.h`](ui/ui_focus.h) / [`.c`](ui/ui_focus.c) | Active `(panel, element)` focus tracker with per-panel focus memory (`htable`). |
+| [`ui/ui_focus.h`](ui/ui_focus.h) / [`.c`](ui/ui_focus.c) | Zero-allocation `(panel, element)` focus tracker (`ui_focus_init`/`close`/`reset`, `acquire`/`release`/`forget`, per-panel `focus` memory over an intrusive live-panel list). |
 | [`ui/ui_clipboard.h`](ui/ui_clipboard.h) / [`.c`](ui/ui_clipboard.c) | Process-local growable `struct strbuf` clipboard (`ui_clipboard_init()` / `ui_clipboard_close()`, `copy`, `copy_hex`, `paste`, `clear`). |
-| [`ui/ui_panel.h`](ui/ui_panel.h) / [`.c`](ui/ui_panel.c) | Chromeless menu bars (`ui_panel_alloc_menu`) and titled/closable windows (`ui_panel_alloc_title`), freed via `ui_panel_free()`. |
+| [`ui/ui_panel.h`](ui/ui_panel.h) / [`.c`](ui/ui_panel.c) | Chromeless menu bars (`ui_panel_alloc_menu`, non-focus-stealing) and titled/closable windows (`ui_panel_alloc_title`, `ui_panel_focus`), freed via `ui_panel_free()`. |
 | [`ui/ui_scroll.h`](ui/ui_scroll.h) / [`.c`](ui/ui_scroll.c) | 2D cell-quantized scroll container with wheel and draggable scrollbar support. |
 | [`ui/ui_tooltip.h`](ui/ui_tooltip.h) / [`.c`](ui/ui_tooltip.c) | Hover tooltip singleton (`ui_tooltip_init` / `close`, `set` / `unset` / `render`) auto-flipped inside `engine_area()`. |
 | [`ui/ui_label.h`](ui/ui_label.h) / [`.c`](ui/ui_label.c) | Text label (dims leading `'0'`s) + `ui_values` (`uint64_t` -> colored string lookup). |
 | [`ui/ui_button.h`](ui/ui_button.h) / [`.c`](ui/ui_button.c) | Clickable button with idle/hover/pressed/disabled styles and alignment. |
 | [`ui/ui_link.h`](ui/ui_link.h) / [`.c`](ui/ui_link.c) | Inline text hyperlink widget (idle/hover/pressed/disabled color states). |
-| [`ui/ui_input.h`](ui/ui_input.h) / [`.c`](ui/ui_input.c) | Single-line editable text box backed by growable `struct strbuf` (horizontal view scrolling, caret blink, `Ctrl+C`/`V`, integer/hex/symbol parsers). |
+| [`ui/ui_input.h`](ui/ui_input.h) / [`.c`](ui/ui_input.c) | Single-line editable text box bound to an explicit nullable `struct ui_panel *` (`ui_input_new`, `ui_input_cycle` for `Tab`/`Shift+Tab`, horizontal scroll, caret blink, `Ctrl+C`/`V`, parsers). |
 | [`ui/ui_list.h`](ui/ui_list.h) / [`.c`](ui/ui_list.c) | Vertically scrollable selectable row list (`struct strbuf` entries) keyed by non-zero `uint64_t user` IDs. |
 | [`ui/ui_tree.h`](ui/ui_tree.h) / [`.c`](ui/ui_tree.c) | Collapsible hierarchy widget (`+`/`-` nodes with `struct strbuf`) preserving open state across rebuilds via `hset`. |
 | [`ui/ui_tabs.h`](ui/ui_tabs.h) / [`.c`](ui/ui_tabs.c) | Horizontally scrollable tab bar (`<` / `>`, `struct strbuf` labels) with optional per-tab `x` close button. |
@@ -62,10 +62,11 @@ on `engine`'s batched renderer and input queue.
   `ui_panel_render()` intentionally does **not** call `render_layer_pop()` when
   visible so child widgets draw above the panel background; the caller (`ux_render`)
   pops once after rendering the panel's contents.
-- **Implicit panel capture**: `ui_input_new()` binds `input.p = ui_panel_current()`,
-  which is set by the most recent `ui_panel_alloc_menu()` /
-  `ui_panel_alloc_title()` call. Always allocate a view's `ui_panel` *before*
-  its `ui_input` fields.
+- **Explicit panel binding & teardown safety**: `ui_input_new(panel, len)` takes
+  an explicit nullable `struct ui_panel *` (`nullptr` for standalone/canvas
+  inputs). `ui_panel_free()` unregisters the panel from `ui_focus`, and
+  `ui_input_free()` clears focus via `ui_focus_forget(input)` without
+  dereferencing `input->panel`, so widget/panel teardown order does not matter.
 - **Style initialization order**: `ui_style_init()` queries `engine_cell()`,
   so fonts must be loaded before `ui_style_init()`, which in turn must run
   before any `ui_*_new()` constructor copies from `ui_st`.

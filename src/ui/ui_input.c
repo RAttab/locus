@@ -28,12 +28,13 @@ void ui_input_style_default(struct ui_style *s)
 // input
 // -----------------------------------------------------------------------------
 
-struct ui_input ui_input_new_s(const struct ui_input_style *s, size_t len)
+struct ui_input ui_input_new_s(
+        struct ui_panel *panel, const struct ui_input_style *s, size_t len)
 {
     struct ui_input input = {
         .w = make_ui_widget(engine_dim_margin(len, 1, s->pad)),
         .s = *s,
-        .p = ui_panel_current(),
+        .panel = panel,
         .view = { .col = 0, .len = len },
     };
 
@@ -41,19 +42,21 @@ struct ui_input ui_input_new_s(const struct ui_input_style *s, size_t len)
     return input;
 }
 
-struct ui_input ui_input_new(size_t len)
+struct ui_input ui_input_new(struct ui_panel *panel, size_t len)
 {
-    return ui_input_new_s(&ui_st.input.base, len);
+    return ui_input_new_s(panel, &ui_st.input.base, len);
 }
 
 void ui_input_free(struct ui_input *input)
 {
+    ui_focus_forget(input);
     strbuf_free(&input->buf);
+    *input = (struct ui_input) {0};
 }
 
 void ui_input_focus(struct ui_input *input)
 {
-    ui_focus_acquire(input->p, input);
+    ui_focus_acquire(input->panel, input);
 }
 
 static void ui_input_view_update(struct ui_input *input)
@@ -148,10 +151,11 @@ static bool ui_input_event_click(struct ui_input *input)
 {
     struct pos cursor = ev_mouse_pos();
     if (!rect_contains(input->w, cursor)) {
-        ui_focus_release(input->p, input);
+        if (ui_focus_element() == input)
+            ui_focus_release(input->panel, input);
         return false;
     }
-    ui_focus_acquire(input->p, input);
+    ui_focus_acquire(input->panel, input);
 
     size_t col = (size_t) ((cursor.x - input->w.x) / engine_cell().w) + input->view.col;
     input->carret = locus_min(col, input->buf.len);
@@ -222,35 +226,36 @@ bool ui_input_event(struct ui_input *input)
     for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
         if (ui_focus_element() != input) continue;
         if (ev->state == ev_state_up) continue;
-        ev_consume_key(ev);
 
         switch (ev->c)
         {
-        case ev_key_return: { ret = true; break; }
+        case ev_key_return: { ev_consume_key(ev); ret = true; break; }
 
-        case ev_key_left: { ui_input_event_move(input, -1); break; }
-        case ev_key_right: { ui_input_event_move(input, 1); break; }
+        case ev_key_left: { ev_consume_key(ev); ui_input_event_move(input, -1); break; }
+        case ev_key_right: { ev_consume_key(ev); ui_input_event_move(input, 1); break; }
 
         case ' '...'~': { // from 32 to 176 on the ascii table.
-            if (ev_mods_allows(ev->mods, ev_mods_shift))
+            if (ev_mods_allows(ev->mods, ev_mods_shift)) {
+                ev_consume_key(ev);
                 ui_input_event_ins(input, ev->c, ev->mods);
-
+            }
             else if (ev->mods == ev_mods_ctrl) {
                 switch (ev->c)
                 {
-                case 'c': { ui_input_event_copy(input); break; }
-                case 'v': { ui_input_event_paste(input); break; }
+                case 'c': { ev_consume_key(ev); ui_input_event_copy(input); break; }
+                case 'v': { ev_consume_key(ev); ui_input_event_paste(input); break; }
                 default: { break; }
                 }
             }
             break;
         }
 
-        case ev_key_delete: { ui_input_event_delete(input); break; }
-        case ev_key_backspace: { ui_input_event_backspace(input); break; }
+        case ev_key_delete: { ev_consume_key(ev); ui_input_event_delete(input); break; }
+        case ev_key_backspace: { ev_consume_key(ev); ui_input_event_backspace(input); break; }
 
         case ev_key_up:
         case ev_key_home: {
+            ev_consume_key(ev);
             input->carret = 0;
             ui_input_view_update(input);
             break;
@@ -258,6 +263,7 @@ bool ui_input_event(struct ui_input *input)
 
         case ev_key_down:
         case ev_key_end: {
+            ev_consume_key(ev);
             input->carret = input->buf.len;
             ui_input_view_update(input);
             break;
@@ -265,6 +271,42 @@ bool ui_input_event(struct ui_input *input)
 
         default: { break; }
         }
+    }
+
+    return ret;
+}
+
+bool ui_input_cycle(struct ui_input *const *inputs, size_t len)
+{
+    if (!len) return false;
+
+    void *active = ui_focus_element();
+    size_t ix = len;
+    for (size_t i = 0; i < len; ++i) {
+        if (inputs[i] == active) {
+            ix = i;
+            break;
+        }
+    }
+
+    if (ix == len && (!inputs[0]->panel || ui_focus_panel() != inputs[0]->panel))
+        return false;
+
+    bool ret = false;
+    for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
+        if (ev->state == ev_state_up) continue;
+        if (ev->c != ev_key_tab) continue;
+        if (!ev_mods_allows(ev->mods, ev_mods_shift)) continue;
+
+        bool back = ev_mods_has(ev->mods, ev_mods_shift);
+        size_t next = 0;
+        if (ix < len) next = back ? (ix + len - 1) % len : (ix + 1) % len;
+        else next = back ? len - 1 : 0;
+
+        ix = next;
+        ui_input_focus(inputs[next]);
+        ev_consume_key(ev);
+        ret = true;
     }
 
     return ret;
