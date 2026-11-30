@@ -168,6 +168,7 @@ static void utils_write_raw_file(
 #include "utils/rng_test.c"
 #include "utils/save_test.c"
 #include "utils/str_test.c"
+#include "utils/symbol_test.c"
 #include "utils/token_test.c"
 #include "utils/vec_test.c"
 
@@ -256,13 +257,22 @@ int main(int argc, char **argv)
         test_case(save_fs_tmp_swap_and_mfile),
 
         // str
-        test_case(str_strbuf),
+        test_case(str_slices_and_trim),
+        test_case(str_cmp_search_and_hash),
+        test_case(str_split_and_iter),
         test_case(str_predicates),
+        test_case(str_strbuf_ops),
+        test_case(str_save_load),
         test_case(str_utoa_utox),
-        test_case(str_ato_parsers),
+        test_case(str_ato_and_parse),
         test_case(str_scaled_fmt),
         test_case(str_keycode_shift_ops),
         test_case(str_rowcol),
+
+        // symbol
+        test_case(symbol_construct_and_normalize),
+        test_case(symbol_cmp_eq_and_hash),
+        test_case(symbol_save_load),
 
         // token
         test_case(token_empty_and_comments),

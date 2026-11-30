@@ -45,7 +45,7 @@ struct ui_tree ui_tree_new(struct dim dim, size_t chars)
         .s = *s,
 
         .scroll = ui_scroll_new(dim, engine_cell()),
-        .str = ui_str_v(chars),
+        .chars = chars,
 
         .len = 0,
         .cap = 0,
@@ -61,9 +61,8 @@ void ui_tree_free(struct ui_tree *tree)
 {
     ui_scroll_free(&tree->scroll);
 
-    ui_str_free(&tree->str);
     for (size_t i = 0; i < tree->cap; ++i)
-        ui_str_free(&tree->nodes[i].str);
+        strbuf_free(&tree->nodes[i].str);
 
     mem_free(tree->nodes);
     hset_free(tree->open);
@@ -116,6 +115,8 @@ ui_tree_node ui_tree_select(struct ui_tree *tree, uint64_t user)
 
 void ui_tree_reset(struct ui_tree *tree)
 {
+    for (size_t i = 0; i < tree->len; ++i)
+        strbuf_clear(&tree->nodes[i].str);
     tree->len = 0;
 }
 
@@ -124,7 +125,7 @@ ui_tree_node ui_tree_index(struct ui_tree *tree)
     return tree->len;
 }
 
-struct ui_str *ui_tree_add(
+struct strbuf *ui_tree_add(
         struct ui_tree *tree, ui_tree_node parent, uint64_t user)
 {
     assert(user);
@@ -144,8 +145,9 @@ struct ui_str *ui_tree_add(
     node->user = user;
     node->parent = parent;
 
-    if (!node->str.cap)
-        node->str = ui_str_clone(&tree->str);
+    if (!node->str.cap && tree->chars)
+        strbuf_reserve(&node->str, tree->chars + 1);
+    strbuf_clear(&node->str);
 
     if (parent != ui_tree_node_nil) {
         struct ui_tree_node *parent_node = tree->nodes + parent;
@@ -305,7 +307,8 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
             render_font(layer_fg, font, fg, pos, node->open ? "-" : "+", 1);
 
         pos.x += cell.w;
-        render_font(layer_fg, font, fg, pos, node->str.str, node->str.len);
+        if (node->str.len)
+            render_font(layer_fg, font, fg, pos, node->str.str, node->str.len);
 
         pos.x = inner.base.pos.x;
         pos.y += cell.h;

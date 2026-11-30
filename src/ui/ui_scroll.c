@@ -284,7 +284,7 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
 
     if (scroll->center.row || scroll->center.col) {
         ui_scroll_center(scroll, scroll->center.row, scroll->center.col);
-        scroll->center = (struct rowcol) { 0 };
+        scroll->center = (struct rowcol) {0};
     }
 
     scroll->rows.show =

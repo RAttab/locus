@@ -24,7 +24,7 @@ struct ui_tab
 {
     uint64_t user;
     struct rgba fg;
-    struct ui_str str;
+    struct strbuf str;
 
     bool hidden;
     unit x, w;
@@ -35,7 +35,7 @@ struct ui_tabs
     ui_widget w;
     struct ui_tabs_style s;
 
-    struct ui_str str;
+    size_t chars;
 
     bool update;
     struct { bool show; unit x, w; } left, right;
@@ -55,8 +55,8 @@ uint64_t ui_tabs_selected(struct ui_tabs *);
 uint64_t ui_tabs_closed(struct ui_tabs *);
 
 void ui_tabs_reset(struct ui_tabs *);
-struct ui_str *ui_tabs_add(struct ui_tabs *, uint64_t user);
-struct ui_str *ui_tabs_add_s(struct ui_tabs *, uint64_t user, struct rgba fg);
+struct strbuf *ui_tabs_add(struct ui_tabs *, uint64_t user);
+struct strbuf *ui_tabs_add_s(struct ui_tabs *, uint64_t user, struct rgba fg);
 
 enum ui_tabs_ev { ui_tabs_ev_nil = 0, ui_tabs_ev_close, ui_tabs_ev_select };
 enum ui_tabs_ev ui_tabs_event(struct ui_tabs *);

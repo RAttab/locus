@@ -60,7 +60,7 @@ void ui_button_style_default(struct ui_style *s)
 struct ui_button ui_button_new_s(const struct ui_button_style *s, struct ui_str str)
 {
     return (struct ui_button) {
-        .w = make_ui_widget(engine_dim_margin(ui_str_len(&str), 1, s->margin)),
+        .w = make_ui_widget(engine_dim_margin(ui_str_cols(&str), 1, s->margin)),
         .s = *s,
         .str = str,
 
@@ -133,6 +133,8 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
     };
     struct dim cell = engine_cell();
 
+    struct str str = ui_str_str(&button->str);
+
     switch (button->s.align)
     {
 
@@ -143,14 +145,14 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
 
     case ui_align_center: {
         pos.x += (button->w.w / 2);
-        pos.x -= (button->str.len * cell.w) / 2;
+        pos.x -= (str.len * cell.w) / 2;
         break;
     }
 
     case ui_align_right: {
         pos.x += button->w.w;
         pos.x -= button->s.margin.w;
-        pos.x -= button->str.len * cell.w;
+        pos.x -= str.len * cell.w;
         break;
     }
 
@@ -161,7 +163,8 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
     const render_layer layer_fg = layer_bg + 1;
 
     render_rect_fill(layer_bg, bg, button->w);
-    render_font(layer_fg, font, fg, pos, button->str.str, button->str.len);
+    if (str.len)
+        render_font(layer_fg, font, fg, pos, str.str, str.len);
 
     render_layer_pop();
 }

@@ -12,32 +12,30 @@
 
 struct ui_str
 {
-    uint8_t len, cap;
-    const char *str;
+    bool owned;
+    uint16_t cols;
+    union
+    {
+        struct str view;
+        struct strbuf buf;
+    };
 };
 
-constexpr size_t ui_str_cap = 128;
-
-struct ui_str ui_str_c(const char *);
-struct ui_str ui_str_v(size_t len);
-struct ui_str ui_str_clone(const struct ui_str *);
+[[nodiscard]] struct ui_str ui_str_c(const char *);
+[[nodiscard]] struct ui_str ui_str_s(struct str);
+[[nodiscard]] struct ui_str ui_str_v(uint16_t cols);
 void ui_str_free(struct ui_str *);
 
-void ui_str_copy(struct ui_str *);
-void ui_str_paste(struct ui_str *);
-
-void ui_str_setc(struct ui_str *, const char *str);
-void ui_str_setv(struct ui_str *, const char *str, size_t len);
-void ui_str_setvf(struct ui_str *, const char *fmt, va_list);
-void ui_str_setf(struct ui_str *, const char *fmt, ...) locus_printf(2, 3);
-void ui_str_set_nil(struct ui_str *);
-void ui_str_set_u64(struct ui_str *, uint64_t val);
-void ui_str_set_hex(struct ui_str *, uint64_t val);
-void ui_str_set_scaled(struct ui_str *, uint64_t val);
-void ui_str_set_coord(struct ui_str *, struct coord val);
-void ui_str_set_symbol(struct ui_str *, const struct symbol *val);
-
-inline size_t ui_str_len(struct ui_str *str)
+[[nodiscard]] inline struct str ui_str_str(const struct ui_str *s)
 {
-    return str->cap ? str->cap : str->len;
+    return s->owned ? strbuf_str(&s->buf) : s->view;
 }
+
+[[nodiscard]] inline size_t ui_str_cols(const struct ui_str *s)
+{
+    return s->cols ? s->cols : ui_str_str(s).len;
+}
+
+struct strbuf *ui_str_buf(struct ui_str *);
+void ui_str_set_nil(struct ui_str *);
+void ui_str_set_coord(struct ui_str *, struct coord val);

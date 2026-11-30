@@ -46,7 +46,7 @@ struct ui_list ui_list_new(struct dim dim, size_t chars)
         .s = *s,
 
         .scroll = ui_scroll_new(dim, engine_cell()),
-        .str = ui_str_v(chars),
+        .chars = chars,
 
         .len = 0,
         .cap = 0,
@@ -60,9 +60,8 @@ void ui_list_free(struct ui_list *list)
 {
     ui_scroll_free(&list->scroll);
 
-    ui_str_free(&list->str);
     for (size_t i = 0; i < list->cap; ++i)
-        ui_str_free(&list->entries[i].str);
+        strbuf_free(&list->entries[i].str);
     mem_free(list->entries);
 }
 
@@ -86,10 +85,12 @@ bool ui_list_select(struct ui_list *list, uint64_t user)
 
 void ui_list_reset(struct ui_list *list)
 {
+    for (size_t i = 0; i < list->len; ++i)
+        strbuf_clear(&list->entries[i].str);
     list->len = 0;
 }
 
-struct ui_str *ui_list_add(struct ui_list *list, uint64_t user)
+struct strbuf *ui_list_add(struct ui_list *list, uint64_t user)
 {
     assert(user);
 
@@ -103,8 +104,9 @@ struct ui_str *ui_list_add(struct ui_list *list, uint64_t user)
 
     entry->user = user;
 
-    if (!entry->str.cap)
-        entry->str = ui_str_clone(&list->str);
+    if (!entry->str.cap && list->chars)
+        strbuf_reserve(&entry->str, list->chars + 1);
+    strbuf_clear(&entry->str);
 
     return &entry->str;
 }
@@ -181,7 +183,8 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
         }
 
         render_rect_fill(layer_bg, bg, rect);
-        render_font(layer_fg, font, fg, pos, entry->str.str, entry->str.len);
+        if (entry->str.len)
+            render_font(layer_fg, font, fg, pos, entry->str.str, entry->str.len);
         pos.y += cell.h;
     }
 

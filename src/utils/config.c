@@ -159,9 +159,9 @@ uint64_t reader_symbol_table(
 {
     if (len && unlikely(!table[0].hash)) {
         for (size_t i = 0; i < len; ++i) {
-            size_t str_len = strnlen(table[i].str, symbol_cap + 1);
-            assert(str_len <= symbol_cap);
-            table[i].hash = hash_bytes(hash_init(), table[i].str, str_len);
+            struct str s = make_str_cstr_n(table[i].str, symbol_cap + 1);
+            assert(s.len <= symbol_cap);
+            table[i].hash = str_hash(s);
         }
     }
 

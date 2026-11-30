@@ -33,7 +33,7 @@ inline ui_widget make_ui_widget(struct dim d) { return make_rect(0, 0, d.w, d.h)
     ({                                          \
         typeof(elem) elem_ = (elem);            \
         elem_->disabled = false;                \
-        &elem_->str;                            \
+        ui_str_buf(&elem_->str);                \
     })
 
 #define ui_set_nil(elem)                        \

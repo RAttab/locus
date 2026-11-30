@@ -7,69 +7,47 @@
 // clipboard
 // -----------------------------------------------------------------------------
 
-struct
-{
-    size_t len, cap;
-    char *str;
-} ui_clipboard;
-
+static struct strbuf ui_clipboard = {0};
 
 void ui_clipboard_init(void)
 {
-    ui_clipboard.len = 0;
-    ui_clipboard.cap = 1024;
-    ui_clipboard.str = mem_array_alloc_t(*ui_clipboard.str, ui_clipboard.cap);
+    strbuf_init(&ui_clipboard, 1024);
 }
 
 void ui_clipboard_free(void)
 {
-    mem_free(ui_clipboard.str);
+    strbuf_free(&ui_clipboard);
 }
 
 size_t ui_clipboard_len(void)
 {
-    return ui_clipboard.len;
+    return strbuf_len(&ui_clipboard);
 }
 
 const char *ui_clipboard_str(void)
 {
-    return ui_clipboard.str;
+    return strbuf_cstr(&ui_clipboard);
 }
 
 size_t ui_clipboard_paste(char *dst, size_t len)
 {
     len = locus_min(len, ui_clipboard.len);
-    memcpy(dst, ui_clipboard.str, len);
+    if (len) memcpy(dst, ui_clipboard.str, len);
     return len;
-}
-
-static void ui_clipboard_grow(size_t len)
-{
-    if (likely(len <= ui_clipboard.cap)) return;
-    ui_clipboard.str = mem_realloc(ui_clipboard.str, ui_clipboard.cap, len);
-    ui_clipboard.cap = len;
 }
 
 void ui_clipboard_copy(const char *src, size_t len)
 {
-    ui_clipboard_grow(len);
-    memcpy(ui_clipboard.str, src, len);
-    ui_clipboard.len = len;
-
+    strbuf_set(&ui_clipboard, make_str(src, len));
     ux_log(st_info, "%zu characters copied", len);
 }
 
 void ui_clipboard_copy_hex(uint64_t val)
 {
-    ui_clipboard.len = u64_ceil_div(u64_log2(val), 4) + 2;
-    ui_clipboard_grow(ui_clipboard.len);
-
-    ui_clipboard.str[0] = '0';
-    ui_clipboard.str[1] = 'x';
-    str_utox(val, ui_clipboard.str + 2, ui_clipboard.len-2);
+    strbuf_setf(&ui_clipboard, "0x%lX", val);
 }
 
 void ui_clipboard_clear(void)
 {
-    ui_clipboard.len = 0;
+    strbuf_clear(&ui_clipboard);
 }

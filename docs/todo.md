@@ -22,15 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Cross-cutting cleanups executed once `utils` is tested (skipping uncompiled
 `src/utils/qtree.{h,c}` until Editor Phase).*
 
-- **`[design]` -> `[neon]` Replace `struct symbol` with a full-fledged string library**:
-  - **`[design]`**: Spec unified string / string-view / owned-buffer types in
-    `src/utils/str.h` to retire 30-char restricted `struct symbol`
-    (`src/utils/symbol.{h,c}`) and consolidate `strbuf` / `ui_str` *(avoiding
-    `symbol`'s current `symbol_cmp` sign bug, NUL-underflow, and unvalidated
-    `symbol_load` lengths)*.
-  - **`[neon]`**: Implement and test in `str_test.c`, migrate `token`, `config`,
-    and `ui`, and delete `src/utils/symbol.{h,c}`.
-
 - **`[hydrogen]` Unify `utils` into centralized include model (`src/utils.h`)**:
   - Create top-level `src/utils.h` umbrella header (plus `src/utils/types.h` if
     needed) and strip per-file `#include "utils/*.h"` cherry-picking across all
@@ -61,11 +52,6 @@ section when empty). Tasks are tagged by execution tier (see
 ## UI — `ui`, `ux`, & Renderer Bug Fixes + Focus Rework
 
 - **`[neon]` Fix audited `ui`, `ux`, & `engine` bugs**:
-  - `src/ui/ui_input.c:44,85,219`: Fix `mem_array_alloc_t(*input.buf.c, ...)`
-    element size; widen `buf.len` and `carret` so length `256` (`ui_input_cap`)
-    cannot wrap `uint8_t` to `0`.
-  - `src/ui/ui_str.c:76`: Clamp `str->len` on `vsnprintf()` truncation *(if not
-    already superseded by `Normalize`)*.
   - `src/ui/ui_tabs.c:122,228,349`: Guard `ui->len == 0` underflow; remove bogus
     `assert(ui->first > 0)` when clicking right scroll arrow; check
     `ui->right.show` instead of `ui->left.show` when rendering `>`.

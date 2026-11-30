@@ -418,6 +418,7 @@ static void save_prof_ops(void)
         save_magic_symbol,
         save_magic_heap,
         save_magic_bits,
+        save_magic_str,
     };
 
     for (size_t i = 0; i < array_len(extra_magics); ++i) {
@@ -442,6 +443,7 @@ static void save_prof_ops(void)
         "{sym:",
         "{ hp:",
         "{bit:",
+        "{str:",
     };
     for (size_t i = 0; i < array_len(expected_tags); ++i)
         expect_not_null(strstr(out, expected_tags[i]));

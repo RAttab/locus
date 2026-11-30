@@ -30,6 +30,7 @@ enum save_magic : uint8_t
     save_magic_symbol = 0x07,
     save_magic_heap   = 0x08,
     save_magic_bits   = 0x09,
+    save_magic_str    = 0x0A,
 
     save_magic_len,
 };
