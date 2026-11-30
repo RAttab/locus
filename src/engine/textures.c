@@ -132,7 +132,7 @@ static void textures_load(enum render_texture texture)
     textures[texture] = id;
 }
 
-static void textures_populate(void)
+static void textures_init(void)
 {
     if (texture_len <= 1) return;
 

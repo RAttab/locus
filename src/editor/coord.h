@@ -212,7 +212,7 @@ enum : coord_scale
     coord_scale_min = 1 << coord_scale_bits,
 };
 
-inline coord_scale coord_scale_init() { return coord_scale_min; }
+inline coord_scale make_coord_scale(void) { return coord_scale_min; }
 
 coord_scale coord_scale_inc(coord_scale scale, int dir);
 

@@ -30,7 +30,7 @@ inline struct pos make_pos(unit x, unit y)
 }
 
 inline struct pos pos_nil(void) { return make_pos(0, 0); }
-inline bool point_is_nil(struct pos p) { return !p.x && !p.y; }
+inline bool pos_is_nil(struct pos p) { return !p.x && !p.y; }
 
 inline struct pos pos_add(struct pos p, unit x, unit y)
 {

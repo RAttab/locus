@@ -247,7 +247,7 @@ static void fonts_load(enum render_font type)
     fonts[type].glyph = font.glyph;
 }
 
-static struct font_glyph fonts_populate(void)
+static struct font_glyph fonts_init(void)
 {
     ft_err(FT_Init_FreeType(&ft_library));
 

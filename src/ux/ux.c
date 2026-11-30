@@ -57,12 +57,12 @@ void ux_init(void)
     ui_clipboard_init();
     ui_tooltip_init();
 
-    ux_toolbar_alloc(ux.views + ux_view_toolbar);
+    ux_toolbar_init(ux.views + ux_view_toolbar);
 
     ux_reset();
 }
 
-void ux_free()
+void ux_close(void)
 {
     for (enum ux_view view = 0; view < ux_view_len; ++view) {
         struct ux_view_state *state = ux.views + view;

@@ -22,13 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Cross-cutting cleanups executed once `utils` is tested (skipping uncompiled
 `src/utils/qtree.{h,c}` until Editor Phase).*
 
-- **`[design]` -> `[hydrogen]` Normalize lifecycle naming conventions**:
-  - **`[design]`**: Finalize a single constructor/destructor & reset table in
-    [`docs/style.md`](style.md) (standardizing `make_*`, `*_init`/`*_free`,
-    `*_alloc`/`*_free`, and `*_clear` vs. `*_reset` across `htable`, `bits`,
-    `strbuf`, `ui_*`, `ux`, `engine`).
-  - **`[hydrogen]`**: Apply mechanical renames one module per commit.
-
 - **`[hydrogen]` C23 keyword/attribute sweep & `.clang-format`**:
   - Sweep `src/` and `test/`: `NULL` -> `nullptr`, replace all legacy anonymous
     `enum` constants and `#define` numeric constants repo-wide with

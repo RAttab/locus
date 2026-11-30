@@ -40,7 +40,7 @@ struct ui_layout make_ui_layout(struct pos, struct dim);
 inline struct ui_layout ui_layout_nil(void) { return (struct ui_layout) {0}; }
 inline bool ui_layout_is_nil(struct ui_layout layout)
 {
-    return point_is_nil(layout.base.pos) && dim_is_nil(layout.base.dim);
+    return pos_is_nil(layout.base.pos) && dim_is_nil(layout.base.dim);
 }
 void ui_layout_resize(struct ui_layout *, struct dim);
 

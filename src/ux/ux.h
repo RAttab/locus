@@ -56,7 +56,7 @@ struct ux_view_state
 };
 
 void ux_init(void);
-void ux_free(void);
+void ux_close(void);
 
 void *ux_state(enum ux_view);
 enum ux_view ux_slot(enum ux_slot);
@@ -80,4 +80,4 @@ void ux_log(enum status_type, const char *fmt, ...) locus_printf(2, 3);
 // views
 // -----------------------------------------------------------------------------
 
-void ux_toolbar_alloc(struct ux_view_state *);
+void ux_toolbar_init(struct ux_view_state *);

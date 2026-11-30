@@ -147,9 +147,9 @@ void engine_init(void)
     glfwSetInputMode(engine.window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
 
     events_init();
-    shaders_populate();
-    textures_populate();
-    engine.glyph = fonts_populate();
+    shaders_init();
+    textures_init();
+    engine.glyph = fonts_init();
     render_init();
     ux_init();
 
@@ -162,7 +162,7 @@ void engine_init(void)
 
 void engine_close(void)
 {
-    ux_free();
+    ux_close();
     render_close();
     fonts_close();
     textures_close();
