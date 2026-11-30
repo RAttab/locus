@@ -249,7 +249,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
         case ui_scroll_rows: {
             unit delta = ev_mouse_pos().y - scroll->drag.start;
             unit bar = scroll->drag.bar + delta;
-            if (bar < scroll->w.y) scroll->rows.first = 0;
+            if (bar < scroll->w.y || scroll->w.h <= 0) scroll->rows.first = 0;
             else {
                 size_t first = ((bar - scroll->w.y) * scroll->rows.total) / scroll->w.h;
                 scroll->rows.first = locus_min(scroll->rows.total, first);
@@ -260,7 +260,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
         case ui_scroll_cols: {
             unit delta = ev_mouse_pos().x - scroll->drag.start;
             unit bar = scroll->drag.bar + delta;
-            if (bar < scroll->w.x) scroll->cols.first = 0;
+            if (bar < scroll->w.x || scroll->w.w <= 0) scroll->cols.first = 0;
             else {
                 size_t first = ((bar - scroll->w.x) * scroll->cols.total) / scroll->w.w;
                 scroll->cols.first = locus_min(scroll->cols.total, first);
@@ -296,8 +296,8 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
         scroll->cols.first ||
         scroll->cols.visible < scroll->cols.total;
 
-    if (scroll->cols.show) scroll->rows.visible--;
-    if (scroll->rows.show) scroll->cols.visible--;
+    if (scroll->cols.show && scroll->rows.visible) scroll->rows.visible--;
+    if (scroll->rows.show && scroll->cols.visible) scroll->cols.visible--;
 
     if (!rgba_is_nil(scroll->s.bg))
         render_rect_fill(layer_bg, scroll->s.bg, scroll->w);

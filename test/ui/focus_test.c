@@ -223,6 +223,82 @@ static void focus_reset_preserves_panels(void)
     ui_test_end();
 }
 
+static void focus_unregister_middle_and_tail(void)
+{
+    ui_test_begin();
+
+    int e1 = 0, e2 = 0, e3 = 0;
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p3"));
+    require_not_null(p1);
+    require_not_null(p2);
+    require_not_null(p3);
+
+    // Registration prepends: list is [p3, p2, p1].
+    ui_focus_acquire(p1, &e1);
+    ui_focus_acquire(p3, &e3);
+    ui_focus_acquire(p2, &e2);
+    focus_check_active(test_loc_here(), p2, &e2);
+
+    // Unregister middle panel p2; relinking [p3 <-> p1] must stay intact.
+    ui_panel_free(p2);
+    focus_check_active(test_loc_here(), nullptr, nullptr);
+    expect_eq(p3->link.next, p1);
+    expect_eq(p1->link.prev, p3);
+    expect_eq(p1->focus, &e1);
+    expect_eq(p3->focus, &e3);
+
+    ui_focus_panel_acquire(p1);
+    focus_check_active(test_loc_here(), p1, &e1);
+    ui_focus_forget(&e3);
+    expect_null(p3->focus);
+
+    // Unregister tail panel p1; head panel p3 must stay intact.
+    ui_panel_free(p1);
+    focus_check_active(test_loc_here(), nullptr, nullptr);
+    expect_null(p3->link.prev);
+    expect_null(p3->link.next);
+
+    ui_focus_acquire(p3, &e3);
+    focus_check_active(test_loc_here(), p3, &e3);
+    ui_focus_forget(&e3);
+    expect_null(p3->focus);
+    focus_check_active(test_loc_here(), p3, nullptr);
+
+    ui_panel_free(p3);
+    ui_test_end();
+}
+
+static void focus_close_with_registered_panels(void)
+{
+    ui_test_begin();
+
+    int e1 = 0, e2 = 0;
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    require_not_null(p1);
+    require_not_null(p2);
+
+    ui_focus_acquire(p1, &e1);
+    ui_focus_acquire(p2, &e2);
+
+    // ui_focus_close() must clear links/focus on registered panels before free.
+    ui_focus_close();
+    focus_check_active(test_loc_here(), nullptr, nullptr);
+    expect_null(p1->focus);
+    expect_null(p2->focus);
+    expect_null(p1->link.prev);
+    expect_null(p1->link.next);
+    expect_null(p2->link.prev);
+    expect_null(p2->link.next);
+
+    ui_panel_free(p1);
+    ui_panel_free(p2);
+    ui_focus_init();
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -235,4 +311,6 @@ static const struct test_case focus_tests[] = {
     test_case(focus_teardown_order_uaf),
     test_case(focus_forget_and_churn),
     test_case(focus_reset_preserves_panels),
+    test_case(focus_unregister_middle_and_tail),
+    test_case(focus_close_with_registered_panels),
 };

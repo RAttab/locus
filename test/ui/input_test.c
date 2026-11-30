@@ -253,11 +253,73 @@ static void input_unconsumed_and_cycle(void)
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_ctrl);
     expect(!ui_input_cycle(fields, array_len(fields)));
     expect_not_null(ev_next_key(nullptr));
+    ev_test_reset();
+
+    // Panel focused without element focused -> Shift+Tab selects last field.
+    ui_focus_release(p, &b);
+    expect_eq(ui_focus_panel(), p);
+    expect_null(ui_focus_element());
+    ev_test_key(ev_key_tab, ev_state_down, ev_mods_shift);
+    expect(ui_input_cycle(fields, array_len(fields)));
+    expect_eq(ui_focus_element(), &c);
+    expect_null(ev_next_key(nullptr));
+
+    // Multiple Tab events in a single frame advance twice: c -> a -> b.
+    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    expect(ui_input_cycle(fields, array_len(fields)));
+    expect_eq(ui_focus_element(), &b);
+    expect_null(ev_next_key(nullptr));
 
     ui_input_free(&c);
     ui_input_free(&b);
     ui_input_free(&a);
     ui_panel_free(p);
+    ui_test_end();
+}
+
+static void input_cycle_boundaries(void)
+{
+    ui_test_begin();
+
+    // len == 0 returns false without consuming Tab.
+    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    expect(!ui_input_cycle(nullptr, 0));
+    expect_not_null(ev_next_key(nullptr));
+    ev_test_reset();
+
+    // Standalone (panel == nullptr) when unfocused returns false without consuming Tab.
+    struct ui_input solo = ui_input_new(nullptr, 8);
+    struct ui_input *solo_list[] = { &solo };
+    expect_null(ui_focus_element());
+
+    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    expect(!ui_input_cycle(solo_list, array_len(solo_list)));
+    expect_not_null(ev_next_key(nullptr));
+    ev_test_reset();
+
+    // Single-element panel list with Tab and Shift+Tab keeps focus on that element.
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("one"));
+    require_not_null(p);
+
+    struct ui_input one = ui_input_new(p, 8);
+    struct ui_input *one_list[] = { &one };
+    ui_panel_focus(p);
+    expect_null(ui_focus_element());
+
+    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    expect(ui_input_cycle(one_list, array_len(one_list)));
+    expect_eq(ui_focus_element(), &one);
+    expect_null(ev_next_key(nullptr));
+
+    ev_test_key(ev_key_tab, ev_state_down, ev_mods_shift);
+    expect(ui_input_cycle(one_list, array_len(one_list)));
+    expect_eq(ui_focus_element(), &one);
+    expect_null(ev_next_key(nullptr));
+
+    ui_input_free(&one);
+    ui_panel_free(p);
+    ui_input_free(&solo);
     ui_test_end();
 }
 
@@ -309,5 +371,6 @@ static const struct test_case input_tests[] = {
     test_case(input_cross_panel_memory),
     test_case(input_editing_and_clipboard),
     test_case(input_unconsumed_and_cycle),
+    test_case(input_cycle_boundaries),
     test_case(input_parsers),
 };

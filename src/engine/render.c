@@ -177,6 +177,8 @@ static void render_buffer_init(
 
 static void render_buffer_close(struct render_buffer *buffer)
 {
+    if (!buffer->type) return;
+
     mem_free(buffer->e);
     mem_free(buffer->v.raw);
 
@@ -327,7 +329,7 @@ static void render_init(void)
 
 static void render_close(void)
 {
-    for (render_layer layer = 0; layer < render.layers.max; ++layer)
+    for (render_layer layer = 0; layer < render_layer_cap; ++layer)
         for (enum render_type type = 0; type < render_type_len; ++type)
             render_buffer_close(&render.buffer[layer][type]);
 

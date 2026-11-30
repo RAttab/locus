@@ -73,6 +73,51 @@ static void tabs_select_and_close(void)
     expect_eq(ui_tabs_closed(&tabs), 0);
     expect_eq(tabs.len, 2);
     expect_eq(ui_tabs_selected(&tabs), 30);
+    ev_test_reset();
+
+    // Re-render remaining [10, 30] and close non-selected tabA (10) -> keeps 30 selected.
+    layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+
+    close_x = (tabs.list[0].x + tabs.list[0].w) - (tabs.s.pad.w + cell.w) + 1;
+    ev_test_mouse(make_pos(close_x, tabs.w.y + 4), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
+    expect_eq(ui_tabs_closed(&tabs), 10);
+    expect_eq(tabs.len, 1);
+    expect_eq(ui_tabs_selected(&tabs), 30);
+    ev_test_reset();
+
+    // Close last remaining tab (30) -> len == 0, selected == 0.
+    layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+
+    close_x = (tabs.list[0].x + tabs.list[0].w) - (tabs.s.pad.w + cell.w) + 1;
+    ev_test_mouse(make_pos(close_x, tabs.w.y + 4), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
+    expect_eq(ui_tabs_closed(&tabs), 30);
+    expect_eq(tabs.len, 0);
+    expect_eq(ui_tabs_selected(&tabs), 0);
+    ev_test_reset();
+
+    // Add [1, 2], select rightmost (2), close rightmost (2) -> falls back to 1.
+    strbuf_set_cstr(ui_tabs_add(&tabs, 1), "one");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 2), "two");
+    ui_tabs_select(&tabs, 2);
+    layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+
+    close_x = (tabs.list[1].x + tabs.list[1].w) - (tabs.s.pad.w + cell.w) + 1;
+    ev_test_mouse(make_pos(close_x, tabs.w.y + 4), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
+    expect_eq(ui_tabs_closed(&tabs), 2);
+    expect_eq(tabs.len, 1);
+    expect_eq(ui_tabs_selected(&tabs), 1);
 
     ui_tabs_free(&tabs);
     ui_test_end();
@@ -109,11 +154,37 @@ static void tabs_scroll_arrows(void)
     render_clear();
     expect(tabs.left.show);
 
-    // Click left arrow '<' -> decrements first back to 0.
+    // Click left arrow '<' twice in one frame from first == 1 -> clamps at 0 safely.
     ev_test_mouse(make_pos(tabs.left.x + 2, tabs.w.y + 4), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_nil);
     expect_eq(tabs.first, 0);
+    expect(!tabs.left.show);
+    ev_test_reset();
+
+    // Re-render from first == 0: tab 4 is off-screen (hidden).
+    layout = make_ui_layout(make_pos(0, 0), make_dim(180, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+    expect(tabs.list[3].hidden);
+
+    // Programmatic ui_tabs_select(4) must scroll tab 4 into view on next render.
+    ui_tabs_select(&tabs, 4);
+    layout = make_ui_layout(make_pos(0, 0), make_dim(180, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+    expect_eq(ui_tabs_selected(&tabs), 4);
+    expect(!tabs.list[3].hidden);
+    expect_gt(tabs.first, 0);
+
+    // Selecting tab 1 scrolls back left so tab 1 is visible.
+    ui_tabs_select(&tabs, 1);
+    layout = make_ui_layout(make_pos(0, 0), make_dim(180, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+    expect_eq(ui_tabs_selected(&tabs), 1);
+    expect(!tabs.list[0].hidden);
 
     ui_tabs_free(&tabs);
     ui_test_end();

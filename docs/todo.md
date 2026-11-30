@@ -2,7 +2,7 @@
 
 Ordered execution plan to shore up Locus's foundations before building the map
 editor. Each stage heading starts with its shorthand (`Build`, `Utils`,
-`Normalize`, `UI`, `Engine`, `Docs`), used as the branch name (lowercase) and
+`Normalize`, `UI`, `Engine`, `Tests`, `Docs`), used as the branch name (lowercase) and
 commit prefix (`<Stage>: ...`). Remove items once completed (delete the stage
 section when empty). Tasks are tagged by execution tier (see
 [`AGENTS.md`](../AGENTS.md) for subagent routing):
@@ -45,6 +45,30 @@ section when empty). Tasks are tagged by execution tier (see
     `render.c`, and `ui` cell-grid assumptions) with variable-width glyph
     metrics (advance/bearing/kerning) and multi-size glyph atlases or SDF/MSDF
     *(superseding `fonts_face_pt()`'s broken binary search at `fonts.c:136`)*.
+
+- **`[neon]` Add headless `engine` unity test suite (`test/engine_test.c`)**:
+  - Add `test/engine_test.c` + `test/engine/*_test.c` (registered in `TEST ?=`)
+    covering pure-logic and headless engine subsystems (geometry/types,
+    event routing & mouse coordinate projection, render layer/batching logic,
+    font glyph metrics/layout, and worker threads).
+
+---
+
+## Tests — Granular Test Cases & Fuzzing Utilities
+
+- **`[neon]` Split monolithic test cases into per-function unit tests**:
+  - Break up oversized `test/<mod>/*_test.c` cases so each test function
+    targets a single function of the component under test (keeping multi-call
+    behavioral tests where cross-function invariants matter), and document the
+    guideline in [`test/testing.md`](../test/testing.md).
+
+- **`[design]` -> `[neon]` Add fuzzing utilities to `test/test.{h,c}` & fuzz tests**:
+  - Add reusable deterministic-seed fuzz helpers in `test/test.{h,c}` (e.g.,
+    CLI `--seed` / `--iters` flags, random byte/string/range generators, and
+    automatic seed/reproducer printing on failure).
+  - Add targeted fuzz cases for parsers, serializers, and stateful containers
+    (`str`, `token`, `config`, `save`, `htable`, `hset`, `bits`, `heap`,
+    `ring`, `ui_input`, `ui_focus`).
 
 ---
 

@@ -169,6 +169,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
         assert(ui->select.user);
         assert(ix < ui->len);
 
+        size_t target = ix;
         unit sum = 0;
         ui->first = locus_min(ui->first, ix);
         for (; ix > ui->first; --ix) {
@@ -176,7 +177,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
             if (sum + tab->w > w) break;
             sum += tab->w;
         }
-        ui->first = ix;
+        ui->first = (sum + ui->list[ix].w > w && ix < target) ? ix + 1 : ix;
         ui->select.update = false;
     }
 
@@ -239,6 +240,7 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
         if (ui->left.show && ev_mouse_in(rect)) {
             assert(ui->first > 0);
             ui->first--;
+            if (!ui->first) ui->left.show = false;
             ui->update = true;
             continue;
         }

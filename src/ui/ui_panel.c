@@ -94,14 +94,14 @@ void ui_panel_resize(struct ui_panel *panel, struct dim dim)
 void ui_panel_focus(struct ui_panel *panel)
 {
     assert(panel);
-    if (panel->visible) ui_focus_panel_acquire(panel);
+    if (!panel->menu && panel->visible) ui_focus_panel_acquire(panel);
 }
 
 void ui_panel_show(struct ui_panel *panel)
 {
     assert(panel);
     panel->visible = true;
-    ui_focus_panel_acquire(panel);
+    if (!panel->menu) ui_focus_panel_acquire(panel);
 }
 
 void ui_panel_hide(struct ui_panel *panel)

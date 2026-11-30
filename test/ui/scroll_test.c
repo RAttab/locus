@@ -107,6 +107,11 @@ static void scroll_drag_and_wheel(void)
     ui_scroll_event(&s);
     expect_eq(ui_scroll_first_col(&s), 20);
 
+    // Negative drag clamp (bar < s.w.x) -> first = 0.
+    ev_test_mouse(make_pos(s.w.x - 50, bar_y), true);
+    ui_scroll_event(&s);
+    expect_eq(ui_scroll_first_col(&s), 0);
+
     // Release drag.
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     ui_scroll_event(&s);
@@ -119,7 +124,7 @@ static void scroll_drag_and_wheel(void)
     ev_test_scroll(3, -4);
     ui_scroll_event(&s);
     expect_eq(ui_scroll_first_row(&s), 4);
-    expect_eq(ui_scroll_first_col(&s), 23);
+    expect_eq(ui_scroll_first_col(&s), 3);
     expect_null(ev_next_scroll(nullptr));
 
     ev_test_mouse(make_pos(700, 700), true);
@@ -128,6 +133,94 @@ static void scroll_drag_and_wheel(void)
     expect_eq(ui_scroll_first_row(&s), 4);
     expect_not_null(ev_next_scroll(nullptr));
 
+    ui_scroll_free(&s);
+    ui_test_end();
+}
+
+static void scroll_vertical_drag_page_and_center(void)
+{
+    ui_test_begin();
+
+    // Tall aspect (w=80, h=400) to test vertical drag and page/center operations.
+    struct ui_scroll s = ui_scroll_new(make_dim(80, 400), engine_cell());
+    ui_scroll_update_rows(&s, 100);
+    ui_scroll_update_cols(&s, 40);
+
+    // Deferred center before first render must apply during ui_scroll_render().
+    ui_scroll_center(&s, 50, 20);
+    struct ui_layout layout = ui_test_layout();
+    (void) ui_scroll_render(&s, &layout);
+    render_clear();
+
+    expect(s.rows.show);
+    expect_eq(ui_scroll_first_row(&s), 50 - ((size_t) (s.w.h / s.cell.h) / 2));
+    expect_eq(ui_scroll_first_col(&s), 20 - ((size_t) (s.w.w / s.cell.w) / 2));
+
+    // Immediate center after render; col < cols.visible resets first_col to 0.
+    ui_scroll_center(&s, 20, 2);
+    expect_eq(ui_scroll_first_row(&s), 20 - (s.rows.visible / 2));
+    expect_eq(ui_scroll_first_col(&s), 0);
+
+    // Center near top clamps first_row to 0 instead of underflowing.
+    ui_scroll_center(&s, 5, 2);
+    expect_eq(ui_scroll_first_row(&s), 0);
+    expect_eq(ui_scroll_first_col(&s), 0);
+
+    // Page down / page up.
+    size_t row0 = ui_scroll_first_row(&s);
+    ui_scroll_page_down(&s);
+    expect_eq(ui_scroll_first_row(&s), row0 + s.rows.visible);
+    ui_scroll_page_up(&s);
+    expect_eq(ui_scroll_first_row(&s), row0);
+
+    // Re-render at first_row=0 so vertical bar starts at s.w.y.
+    ui_scroll_move_rows(&s, -100);
+    layout = ui_test_layout();
+    (void) ui_scroll_render(&s, &layout);
+    render_clear();
+
+    unit bar_x = s.w.x + s.w.w - (s.cell.w / 2);
+    ev_test_mouse(make_pos(bar_x, s.w.y + 10), true);
+    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_scroll_event(&s);
+    expect_eq(s.drag.type, ui_scroll_rows);
+    ev_test_reset();
+
+    // Drag +100 px vertically -> bar=100 -> first = (100 * 100) / 400 = 25.
+    ev_test_mouse(make_pos(bar_x, s.w.y + 110), true);
+    ui_scroll_event(&s);
+    expect_eq(ui_scroll_first_row(&s), 25);
+
+    // Negative drag clamp (bar < s.w.y) -> first = 0.
+    ev_test_mouse(make_pos(bar_x, s.w.y - 50), true);
+    ui_scroll_event(&s);
+    expect_eq(ui_scroll_first_row(&s), 0);
+
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ui_scroll_event(&s);
+    expect_eq(s.drag.type, ui_scroll_nil);
+    ev_test_reset();
+
+    // Zero-dimension scroll: render must not underflow visible, drag must not div-by-zero.
+    struct ui_scroll zero = ui_scroll_new(make_dim(0, 0), engine_cell());
+    ui_scroll_update_rows(&zero, 10);
+    ui_scroll_update_cols(&zero, 10);
+    layout = ui_test_layout();
+    (void) ui_scroll_render(&zero, &layout);
+    render_clear();
+    expect_eq(zero.rows.visible, 0);
+    expect_eq(zero.cols.visible, 0);
+
+    zero.drag = (typeof(zero.drag)) { .type = ui_scroll_rows, .start = 0, .bar = 20 };
+    ev_test_mouse(make_pos(10, 10), true);
+    ui_scroll_event(&zero);
+    expect_eq(ui_scroll_first_row(&zero), 0);
+
+    zero.drag = (typeof(zero.drag)) { .type = ui_scroll_cols, .start = 0, .bar = 20 };
+    ui_scroll_event(&zero);
+    expect_eq(ui_scroll_first_col(&zero), 0);
+
+    ui_scroll_free(&zero);
     ui_scroll_free(&s);
     ui_test_end();
 }
@@ -141,4 +234,5 @@ static const struct test_case scroll_tests[] = {
     test_case(scroll_bounds_and_move),
     test_case(scroll_visible_and_zero_guard),
     test_case(scroll_drag_and_wheel),
+    test_case(scroll_vertical_drag_page_and_center),
 };

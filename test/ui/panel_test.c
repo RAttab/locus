@@ -97,6 +97,14 @@ static void panel_event_click_menu_and_close(void)
     expect_eq(ui_focus_panel(), win);
     ev_test_reset();
 
+    // ui_panel_focus(menu) and ui_panel_show(menu) must never focus a menu panel.
+    ui_panel_focus(menu);
+    expect_eq(ui_focus_panel(), win);
+    ui_panel_hide(menu);
+    ui_panel_show(menu);
+    expect(menu->visible);
+    expect_eq(ui_focus_panel(), win);
+
     // Click title bar consumes down button; click outside win releases focus.
     ev_test_mouse(make_pos(win->w.x + 10, win->w.y + 4), true);
     ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
