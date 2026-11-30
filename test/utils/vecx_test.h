@@ -19,7 +19,7 @@
 #define vecx_cat(a, b) vecx_cat_impl(a, b)
 
 #define vecx_fn(x) vecx_cat(vecx_name, x)
-#define vecx_check(x) vecx_cat(check, vecx_cat(vecx_name, x))
+#define vecx_check(x) vecx_cat(vecx_name, x)
 
 
 static void vecx_check(empty_and_zero_cap)(void)
@@ -184,7 +184,7 @@ static int vecx_fn(test_cmp_ctx)(const void *l, const void *r, void *raw)
     return ctx->desc ? -ord : ord;
 }
 
-static void vecx_check(sort)(void)
+static void vecx_check(sort_ops)(void)
 {
     // Empty and single-element sorts are safe.
     struct vecx_name *s1 = vecx_fn(append)(nullptr, (vecx_type) 77);

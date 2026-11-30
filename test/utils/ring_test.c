@@ -3,15 +3,11 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/ring.h"
-
-
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
-#define check_same_impl(old, _new, unew)        \
+#define ring_check_same_impl(old, _new, unew)   \
     ({                                          \
         typeof(_new) unew = (_new);             \
         expect_eq(*(old), unew);                \
@@ -19,10 +15,10 @@
         unew;                                   \
     })
 
-#define check_same(old, _new) \
-    check_same_impl((old), (_new), locus_unique(new))
+#define ring_check_same(old, _new) \
+    ring_check_same_impl((old), (_new), locus_unique(new))
 
-#define check_grew_impl(old, _new, unew)        \
+#define ring_check_grew_impl(old, _new, unew)   \
     ({                                          \
         typeof(_new) unew = (_new);             \
         expect_ne(*(old), unew);                \
@@ -30,16 +26,16 @@
         unew;                                   \
     })
 
-#define check_grew(old, _new) \
-    check_grew_impl((old), (_new), locus_unique(new))
+#define ring_check_grew(old, _new) \
+    ring_check_grew_impl((old), (_new), locus_unique(new))
 
-static bool check_ring_eq(
+static bool ring_check_eq(
         struct test_loc loc,
         const struct ring32 *lhs,
         const struct ring32 *rhs)
 {
     bool ok = false;
-    test_scope_push(loc, "check_ring_eq");
+    test_scope_push(loc, "ring_check_eq");
 
     if (!expect_not_null(lhs) || !expect_not_null(rhs)) goto out;
     if (!expect_eq(lhs->head, rhs->head)) goto out;
@@ -63,7 +59,7 @@ static bool check_ring_eq(
 // cases
 // -----------------------------------------------------------------------------
 
-static void check_basics(void)
+static void ring_basics(void)
 {
     struct ring32 *ring = ring32_reserve(0);
     require_not_null(ring);
@@ -74,13 +70,13 @@ static void check_basics(void)
     expect_eq(ring32_peek(ring), 0);
     expect_eq(ring32_pop(ring), 0);
 
-    ring = check_same(&old, ring32_push(ring, 1));
+    ring = ring_check_same(&old, ring32_push(ring, 1));
     expect_eq(ring32_len(ring), 1);
     expect(!ring32_empty(ring));
 
-    ring = check_grew(&old, ring32_push(ring, 2));
-    ring = check_grew(&old, ring32_push(ring, 3));
-    ring = check_same(&old, ring32_push(ring, 4));
+    ring = ring_check_grew(&old, ring32_push(ring, 2));
+    ring = ring_check_grew(&old, ring32_push(ring, 3));
+    ring = ring_check_same(&old, ring32_push(ring, 4));
     expect_eq(ring32_len(ring), 4);
 
     expect_eq(ring32_peek(ring), 1);
@@ -97,7 +93,7 @@ static void check_basics(void)
     ring32_free(ring);
 }
 
-static void check_cap(void)
+static void ring_cap_reuse(void)
 {
     struct ring32 *ring = ring32_reserve(4);
     require_not_null(ring);
@@ -106,7 +102,7 @@ static void check_cap(void)
     for (size_t attempt = 0; attempt < 3; ++attempt) {
         test_scope("attempt=%zu", attempt) {
             for (size_t i = 0; i < ring32_cap(ring); ++i)
-                ring = check_same(&old, ring32_push(ring, i));
+                ring = ring_check_same(&old, ring32_push(ring, i));
 
             for (size_t i = 0; i < ring32_cap(ring); ++i)
                 expect_eq_f(ring32_pop(ring), i, "i=%zu", i);
@@ -116,17 +112,17 @@ static void check_cap(void)
     ring32_free(ring);
 }
 
-static void check_growth(void)
+static void ring_growth(void)
 {
     struct ring32 *ring = ring32_reserve(1);
     require_not_null(ring);
     struct ring32 *old = ring;
 
-    ring = check_same(&old, ring32_push(ring, 1));
+    ring = ring_check_same(&old, ring32_push(ring, 1));
     expect_eq(ring32_pop(ring), 1);
 
-    ring = check_same(&old, ring32_push(ring, 2));
-    ring = check_grew(&old, ring32_push(ring, 3));
+    ring = ring_check_same(&old, ring32_push(ring, 2));
+    ring = ring_check_grew(&old, ring32_push(ring, 3));
     expect_eq(ring->head, 3);
     expect_eq(ring->tail, 1);
     expect_eq(ring32_pop(ring), 2);
@@ -135,7 +131,7 @@ static void check_growth(void)
     ring32_free(ring);
 }
 
-static void check_limits(void)
+static void ring_limits(void)
 {
     constexpr size_t n = 4;
 
@@ -148,7 +144,7 @@ static void check_limits(void)
     ring->tail = ring->head;
 
     for (size_t i = 0; i < n; ++i)
-        ring = check_same(&old, ring32_push(ring, i));
+        ring = ring_check_same(&old, ring32_push(ring, i));
     expect_eq(ring32_len(ring), n);
     expect(!ring32_empty(ring));
 
@@ -160,7 +156,7 @@ static void check_limits(void)
     ring32_free(ring);
 }
 
-static void check_save_run(struct test_loc loc, size_t init, size_t churn)
+static void ring_check_save_run(struct test_loc loc, size_t init, size_t churn)
 {
     struct save *save = save_mem_new();
     require_not_null(save);
@@ -183,7 +179,7 @@ static void check_save_run(struct test_loc loc, size_t init, size_t churn)
                 ring32_free(ring);
                 ring = ring32_load(save);
                 if (!expect_not_null(ring)) iter_ok = false;
-                else if (!check_ring_eq(test_loc_here(), base, ring)) iter_ok = false;
+                else if (!ring_check_eq(test_loc_here(), base, ring)) iter_ok = false;
 
                 for (size_t i = 0; i < churn; ++i) base = ring32_push(base, val++);
                 for (size_t i = 0; i < churn; ++i) ring32_pop(base);
@@ -197,7 +193,7 @@ static void check_save_run(struct test_loc loc, size_t init, size_t churn)
     ring32_free(ring);
 }
 
-static void check_save_delta_run(struct test_loc loc, size_t init, size_t churn)
+static void ring_check_save_delta_run(struct test_loc loc, size_t init, size_t churn)
 {
     struct save *save = save_mem_new();
     require_not_null(save);
@@ -219,7 +215,7 @@ static void check_save_delta_run(struct test_loc loc, size_t init, size_t churn)
                 save_mem_reset(save);
 
                 if (!expect(ring32_load_delta(&ring, save, &ack))) iter_ok = false;
-                else if (!check_ring_eq(test_loc_here(), base, ring)) iter_ok = false;
+                else if (!ring_check_eq(test_loc_here(), base, ring)) iter_ok = false;
 
                 for (size_t i = 0; i < churn; ++i) base = ring32_push(base, val++);
                 for (size_t i = 0; i < churn; ++i) ring32_pop(base);
@@ -233,43 +229,27 @@ static void check_save_delta_run(struct test_loc loc, size_t init, size_t churn)
     ring32_free(ring);
 }
 
-static void check_save_50(void)
+static void ring_save_50(void)
 {
-    check_save_run(test_loc_here(), 100, 50);
+    ring_check_save_run(test_loc_here(), 100, 50);
 }
 
-static void check_save_150(void)
+static void ring_save_150(void)
 {
-    check_save_run(test_loc_here(), 100, 150);
+    ring_check_save_run(test_loc_here(), 100, 150);
 }
 
-static void check_save_delta_50(void)
+static void ring_save_delta_50(void)
 {
-    check_save_delta_run(test_loc_here(), 100, 50);
+    ring_check_save_delta_run(test_loc_here(), 100, 50);
 }
 
-static void check_save_delta_150(void)
+static void ring_save_delta_150(void)
 {
-    check_save_delta_run(test_loc_here(), 100, 150);
+    ring_check_save_delta_run(test_loc_here(), 100, 150);
 }
 
-
-// -----------------------------------------------------------------------------
-// main
-// -----------------------------------------------------------------------------
-
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_basics),
-        test_case(check_cap),
-        test_case(check_growth),
-        test_case(check_limits),
-        test_case(check_save_50),
-        test_case(check_save_150),
-        test_case(check_save_delta_50),
-        test_case(check_save_delta_150),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
-}
+#undef ring_check_same_impl
+#undef ring_check_same
+#undef ring_check_grew_impl
+#undef ring_check_grew

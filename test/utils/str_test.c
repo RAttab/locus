@@ -3,17 +3,11 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/str.h"
-
-#include <math.h>
-
-
 // -----------------------------------------------------------------------------
 // strbuf
 // -----------------------------------------------------------------------------
 
-static void check_strbuf(void)
+static void str_strbuf(void)
 {
     struct strbuf buf = {0};
     strbuf_alloc(&buf, 64);
@@ -59,7 +53,7 @@ static void check_strbuf(void)
 // predicates & search
 // -----------------------------------------------------------------------------
 
-static void check_predicates(void)
+static void str_predicates(void)
 {
     expect(str_starts_with("foobar", "foo"));
     expect(str_starts_with("foobar", ""));
@@ -143,7 +137,7 @@ static void check_predicates(void)
 // integer formatting & parsing
 // -----------------------------------------------------------------------------
 
-static void check_utoa_case(
+static void str_check_utoa_case(
         struct test_loc loc, uint64_t val, size_t width, const char *exp)
 {
     test_scope_push(loc, "val=%lu width=%zu", val, width);
@@ -154,7 +148,7 @@ static void check_utoa_case(
     test_scope_pop();
 }
 
-static void check_utox_case(
+static void str_check_utox_case(
         struct test_loc loc, uint64_t val, size_t width, const char *exp)
 {
     test_scope_push(loc, "val=0x%lx width=%zu", val, width);
@@ -165,22 +159,22 @@ static void check_utox_case(
     test_scope_pop();
 }
 
-static void check_utoa_utox(void)
+static void str_utoa_utox(void)
 {
-    check_utoa_case(test_loc_here(), 0, 1, "0");
-    check_utoa_case(test_loc_here(), 0, 5, "00000");
-    check_utoa_case(test_loc_here(), 42, 4, "0042");
-    check_utoa_case(test_loc_here(), 12345, 3, "345");
-    check_utoa_case(test_loc_here(), UINT64_MAX, 20, "18446744073709551615");
+    str_check_utoa_case(test_loc_here(), 0, 1, "0");
+    str_check_utoa_case(test_loc_here(), 0, 5, "00000");
+    str_check_utoa_case(test_loc_here(), 42, 4, "0042");
+    str_check_utoa_case(test_loc_here(), 12345, 3, "345");
+    str_check_utoa_case(test_loc_here(), UINT64_MAX, 20, "18446744073709551615");
 
-    check_utox_case(test_loc_here(), 0, 1, "0");
-    check_utox_case(test_loc_here(), 0, 4, "0000");
-    check_utox_case(test_loc_here(), 0x1aF, 4, "01AF");
-    check_utox_case(test_loc_here(), 0x1234, 2, "34");
-    check_utox_case(test_loc_here(), UINT64_MAX, 16, "FFFFFFFFFFFFFFFF");
+    str_check_utox_case(test_loc_here(), 0, 1, "0");
+    str_check_utox_case(test_loc_here(), 0, 4, "0000");
+    str_check_utox_case(test_loc_here(), 0x1aF, 4, "01AF");
+    str_check_utox_case(test_loc_here(), 0x1234, 2, "34");
+    str_check_utox_case(test_loc_here(), UINT64_MAX, 16, "FFFFFFFFFFFFFFFF");
 }
 
-static void check_atod_case(
+static void str_check_atod_case(
         struct test_loc loc,
         const char *src,
         size_t len,
@@ -195,7 +189,7 @@ static void check_atod_case(
     test_scope_pop();
 }
 
-static void check_atox_case(
+static void str_check_atox_case(
         struct test_loc loc,
         const char *src,
         size_t len,
@@ -210,7 +204,7 @@ static void check_atox_case(
     test_scope_pop();
 }
 
-static void check_atou_case(
+static void str_check_atou_case(
         struct test_loc loc,
         const char *src,
         size_t len,
@@ -225,46 +219,46 @@ static void check_atou_case(
     test_scope_pop();
 }
 
-static void check_ato_parsers(void)
+static void str_ato_parsers(void)
 {
-    check_atod_case(test_loc_here(), "", 0, 0, 0);
-    check_atod_case(test_loc_here(), nullptr, 0, 0, 0);
-    check_atod_case(test_loc_here(), "0", 1, 1, 0);
-    check_atod_case(test_loc_here(), "-0", 2, 2, 0);
-    check_atod_case(test_loc_here(), "12345", 5, 5, 12345);
-    check_atod_case(test_loc_here(), "-42xyz", 6, 3, -42);
-    check_atod_case(test_loc_here(), "-", 1, 0, 0);
-    check_atod_case(test_loc_here(), "-abc", 4, 0, 0);
-    check_atod_case(test_loc_here(), "abc", 3, 0, 0);
-    check_atod_case(test_loc_here(), "9223372036854775807", 19, 19, INT64_MAX);
-    check_atod_case(test_loc_here(), "-9223372036854775808", 20, 20, INT64_MIN);
+    str_check_atod_case(test_loc_here(), "", 0, 0, 0);
+    str_check_atod_case(test_loc_here(), nullptr, 0, 0, 0);
+    str_check_atod_case(test_loc_here(), "0", 1, 1, 0);
+    str_check_atod_case(test_loc_here(), "-0", 2, 2, 0);
+    str_check_atod_case(test_loc_here(), "12345", 5, 5, 12345);
+    str_check_atod_case(test_loc_here(), "-42xyz", 6, 3, -42);
+    str_check_atod_case(test_loc_here(), "-", 1, 0, 0);
+    str_check_atod_case(test_loc_here(), "-abc", 4, 0, 0);
+    str_check_atod_case(test_loc_here(), "abc", 3, 0, 0);
+    str_check_atod_case(test_loc_here(), "9223372036854775807", 19, 19, INT64_MAX);
+    str_check_atod_case(test_loc_here(), "-9223372036854775808", 20, 20, INT64_MIN);
 
-    check_atox_case(test_loc_here(), "", 0, 0, 0);
-    check_atox_case(test_loc_here(), nullptr, 0, 0, 0);
-    check_atox_case(test_loc_here(), "0", 1, 1, 0);
-    check_atox_case(test_loc_here(), "deadbeef", 8, 8, 0xdeadbeefULL);
-    check_atox_case(test_loc_here(), "DEADBEEF", 8, 8, 0xdeadbeefULL);
-    check_atox_case(test_loc_here(), "0x1a", 4, 4, 0x1aULL);
-    check_atox_case(test_loc_here(), "0x0", 3, 3, 0ULL);
-    check_atox_case(test_loc_here(), "0x", 2, 0, 0ULL);
-    check_atox_case(test_loc_here(), "0xzz", 4, 0, 0ULL);
-    check_atox_case(test_loc_here(), "0x1a2b", 4, 4, 0x1aULL);
-    check_atox_case(test_loc_here(), "zz", 2, 0, 0ULL);
-    check_atox_case(test_loc_here(), "0xffffffffffffffff", 18, 18, UINT64_MAX);
+    str_check_atox_case(test_loc_here(), "", 0, 0, 0);
+    str_check_atox_case(test_loc_here(), nullptr, 0, 0, 0);
+    str_check_atox_case(test_loc_here(), "0", 1, 1, 0);
+    str_check_atox_case(test_loc_here(), "deadbeef", 8, 8, 0xdeadbeefULL);
+    str_check_atox_case(test_loc_here(), "DEADBEEF", 8, 8, 0xdeadbeefULL);
+    str_check_atox_case(test_loc_here(), "0x1a", 4, 4, 0x1aULL);
+    str_check_atox_case(test_loc_here(), "0x0", 3, 3, 0ULL);
+    str_check_atox_case(test_loc_here(), "0x", 2, 0, 0ULL);
+    str_check_atox_case(test_loc_here(), "0xzz", 4, 0, 0ULL);
+    str_check_atox_case(test_loc_here(), "0x1a2b", 4, 4, 0x1aULL);
+    str_check_atox_case(test_loc_here(), "zz", 2, 0, 0ULL);
+    str_check_atox_case(test_loc_here(), "0xffffffffffffffff", 18, 18, UINT64_MAX);
 
-    check_atou_case(test_loc_here(), "", 0, 0, 0);
-    check_atou_case(test_loc_here(), nullptr, 0, 0, 0);
-    check_atou_case(test_loc_here(), "0", 1, 1, 0);
-    check_atou_case(test_loc_here(), "9876", 4, 4, 9876);
-    check_atou_case(test_loc_here(), "123abc", 6, 3, 123);
-    check_atou_case(test_loc_here(), "-5", 2, 0, 0);
-    check_atou_case(test_loc_here(), "abc", 3, 0, 0);
-    check_atou_case(test_loc_here(), "0x1a", 4, 4, 0x1aULL);
-    check_atou_case(test_loc_here(), "0xdeadbeef!", 11, 10, 0xdeadbeefULL);
-    check_atou_case(test_loc_here(), "0x0", 3, 3, 0ULL);
-    check_atou_case(test_loc_here(), "0x", 2, 0, 0ULL);
-    check_atou_case(test_loc_here(), "0xzz", 4, 0, 0ULL);
-    check_atou_case(test_loc_here(), "18446744073709551615", 20, 20, UINT64_MAX);
+    str_check_atou_case(test_loc_here(), "", 0, 0, 0);
+    str_check_atou_case(test_loc_here(), nullptr, 0, 0, 0);
+    str_check_atou_case(test_loc_here(), "0", 1, 1, 0);
+    str_check_atou_case(test_loc_here(), "9876", 4, 4, 9876);
+    str_check_atou_case(test_loc_here(), "123abc", 6, 3, 123);
+    str_check_atou_case(test_loc_here(), "-5", 2, 0, 0);
+    str_check_atou_case(test_loc_here(), "abc", 3, 0, 0);
+    str_check_atou_case(test_loc_here(), "0x1a", 4, 4, 0x1aULL);
+    str_check_atou_case(test_loc_here(), "0xdeadbeef!", 11, 10, 0xdeadbeefULL);
+    str_check_atou_case(test_loc_here(), "0x0", 3, 3, 0ULL);
+    str_check_atou_case(test_loc_here(), "0x", 2, 0, 0ULL);
+    str_check_atou_case(test_loc_here(), "0xzz", 4, 0, 0ULL);
+    str_check_atou_case(test_loc_here(), "18446744073709551615", 20, 20, UINT64_MAX);
 }
 
 
@@ -272,7 +266,7 @@ static void check_ato_parsers(void)
 // scaled formatting
 // -----------------------------------------------------------------------------
 
-static void check_scaled_case(struct test_loc loc, uint64_t val, const char *exp)
+static void str_check_scaled_case(struct test_loc loc, uint64_t val, const char *exp)
 {
     test_scope_push(loc, "val=%lu", val);
     char dst[16] = {0};
@@ -284,7 +278,7 @@ static void check_scaled_case(struct test_loc loc, uint64_t val, const char *exp
     test_scope_pop();
 }
 
-static void check_scaled_f_case(struct test_loc loc, double val, const char *exp)
+static void str_check_scaled_f_case(struct test_loc loc, double val, const char *exp)
 {
     test_scope_push(loc, "val=%g", val);
     char dst[32] = {0};
@@ -294,37 +288,37 @@ static void check_scaled_f_case(struct test_loc loc, double val, const char *exp
     test_scope_pop();
 }
 
-static void check_scaled(void)
+static void str_scaled_fmt(void)
 {
-    check_scaled_case(test_loc_here(), 0ULL, "  0 ");
-    check_scaled_case(test_loc_here(), 7ULL, "  7 ");
-    check_scaled_case(test_loc_here(), 42ULL, " 42 ");
-    check_scaled_case(test_loc_here(), 999ULL, "999 ");
-    check_scaled_case(test_loc_here(), 1000ULL, "  1K");
-    check_scaled_case(test_loc_here(), 12345ULL, " 12K");
-    check_scaled_case(test_loc_here(), 999999ULL, "999K");
-    check_scaled_case(test_loc_here(), 1000000ULL, "  1M");
-    check_scaled_case(test_loc_here(), 1000000000ULL, "  1G");
-    check_scaled_case(test_loc_here(), 1000000000000ULL, "  1?");
-    check_scaled_case(test_loc_here(), 1000000000000000ULL, "  1?");
-    check_scaled_case(test_loc_here(), 1000000000000000000ULL, "  1?");
-    check_scaled_case(test_loc_here(), (uint64_t) INT64_MAX, "  9?");
-    check_scaled_case(test_loc_here(), (uint64_t) INT64_MIN, "  9?");
-    check_scaled_case(test_loc_here(), UINT64_MAX, " 18?");
+    str_check_scaled_case(test_loc_here(), 0ULL, "  0 ");
+    str_check_scaled_case(test_loc_here(), 7ULL, "  7 ");
+    str_check_scaled_case(test_loc_here(), 42ULL, " 42 ");
+    str_check_scaled_case(test_loc_here(), 999ULL, "999 ");
+    str_check_scaled_case(test_loc_here(), 1000ULL, "  1K");
+    str_check_scaled_case(test_loc_here(), 12345ULL, " 12K");
+    str_check_scaled_case(test_loc_here(), 999999ULL, "999K");
+    str_check_scaled_case(test_loc_here(), 1000000ULL, "  1M");
+    str_check_scaled_case(test_loc_here(), 1000000000ULL, "  1G");
+    str_check_scaled_case(test_loc_here(), 1000000000000ULL, "  1?");
+    str_check_scaled_case(test_loc_here(), 1000000000000000ULL, "  1?");
+    str_check_scaled_case(test_loc_here(), 1000000000000000000ULL, "  1?");
+    str_check_scaled_case(test_loc_here(), (uint64_t) INT64_MAX, "  9?");
+    str_check_scaled_case(test_loc_here(), (uint64_t) INT64_MIN, "  9?");
+    str_check_scaled_case(test_loc_here(), UINT64_MAX, " 18?");
 
-    check_scaled_f_case(test_loc_here(), 0.0, "  0.00 ");
-    check_scaled_f_case(test_loc_here(), 1e-18, "  1.00?");
-    check_scaled_f_case(test_loc_here(), 1e-9, "  1.00n");
-    check_scaled_f_case(test_loc_here(), 1e-6, "  1.00u");
-    check_scaled_f_case(test_loc_here(), 1e-3, "  1.00m");
-    check_scaled_f_case(test_loc_here(), 0.5, "500.00m");
-    check_scaled_f_case(test_loc_here(), 1.0, "  1.00 ");
-    check_scaled_f_case(test_loc_here(), 1500.0, "  1.50K");
-    check_scaled_f_case(test_loc_here(), 1e6, "  1.00M");
-    check_scaled_f_case(test_loc_here(), 1e9, "  1.00G");
-    check_scaled_f_case(test_loc_here(), 1e12, "  1.00?");
-    check_scaled_f_case(test_loc_here(), 1e15, "  1.00?");
-    check_scaled_f_case(test_loc_here(), INFINITY, "   inf?");
+    str_check_scaled_f_case(test_loc_here(), 0.0, "  0.00 ");
+    str_check_scaled_f_case(test_loc_here(), 1e-18, "  1.00?");
+    str_check_scaled_f_case(test_loc_here(), 1e-9, "  1.00n");
+    str_check_scaled_f_case(test_loc_here(), 1e-6, "  1.00u");
+    str_check_scaled_f_case(test_loc_here(), 1e-3, "  1.00m");
+    str_check_scaled_f_case(test_loc_here(), 0.5, "500.00m");
+    str_check_scaled_f_case(test_loc_here(), 1.0, "  1.00 ");
+    str_check_scaled_f_case(test_loc_here(), 1500.0, "  1.50K");
+    str_check_scaled_f_case(test_loc_here(), 1e6, "  1.00M");
+    str_check_scaled_f_case(test_loc_here(), 1e9, "  1.00G");
+    str_check_scaled_f_case(test_loc_here(), 1e12, "  1.00?");
+    str_check_scaled_f_case(test_loc_here(), 1e15, "  1.00?");
+    str_check_scaled_f_case(test_loc_here(), INFINITY, "   inf?");
 }
 
 
@@ -332,7 +326,7 @@ static void check_scaled(void)
 // keycode & rowcol
 // -----------------------------------------------------------------------------
 
-static void check_keycode_shift_case(
+static void str_check_keycode_shift_case(
         struct test_loc loc, unsigned char in, unsigned char exp)
 {
     test_scope_push(loc, "in=%u ('%c')", in, (in >= ' ' && in <= '~') ? in : '.');
@@ -340,45 +334,45 @@ static void check_keycode_shift_case(
     test_scope_pop();
 }
 
-static void check_keycode_shift(void)
+static void str_keycode_shift_ops(void)
 {
     for (unsigned char c = 'a'; c <= 'z'; ++c)
-        check_keycode_shift_case(test_loc_here(), c, (unsigned char) (c - 'a' + 'A'));
+        str_check_keycode_shift_case(test_loc_here(), c, (unsigned char) (c - 'a' + 'A'));
 
     for (unsigned char c = 'A'; c <= 'Z'; ++c)
-        check_keycode_shift_case(test_loc_here(), c, c);
+        str_check_keycode_shift_case(test_loc_here(), c, c);
 
-    check_keycode_shift_case(test_loc_here(), '1', '!');
-    check_keycode_shift_case(test_loc_here(), '2', '@');
-    check_keycode_shift_case(test_loc_here(), '3', '#');
-    check_keycode_shift_case(test_loc_here(), '4', '$');
-    check_keycode_shift_case(test_loc_here(), '5', '%');
-    check_keycode_shift_case(test_loc_here(), '6', '^');
-    check_keycode_shift_case(test_loc_here(), '7', '&');
-    check_keycode_shift_case(test_loc_here(), '8', '*');
-    check_keycode_shift_case(test_loc_here(), '9', '(');
-    check_keycode_shift_case(test_loc_here(), '0', ')');
-    check_keycode_shift_case(test_loc_here(), '`', '~');
-    check_keycode_shift_case(test_loc_here(), '-', '_');
-    check_keycode_shift_case(test_loc_here(), '=', '+');
-    check_keycode_shift_case(test_loc_here(), '[', '{');
-    check_keycode_shift_case(test_loc_here(), ']', '}');
-    check_keycode_shift_case(test_loc_here(), ';', ':');
-    check_keycode_shift_case(test_loc_here(), ',', '<');
-    check_keycode_shift_case(test_loc_here(), '.', '>');
-    check_keycode_shift_case(test_loc_here(), '/', '?');
-    check_keycode_shift_case(test_loc_here(), '\\', '|');
-    check_keycode_shift_case(test_loc_here(), '\'', '\"');
+    str_check_keycode_shift_case(test_loc_here(), '1', '!');
+    str_check_keycode_shift_case(test_loc_here(), '2', '@');
+    str_check_keycode_shift_case(test_loc_here(), '3', '#');
+    str_check_keycode_shift_case(test_loc_here(), '4', '$');
+    str_check_keycode_shift_case(test_loc_here(), '5', '%');
+    str_check_keycode_shift_case(test_loc_here(), '6', '^');
+    str_check_keycode_shift_case(test_loc_here(), '7', '&');
+    str_check_keycode_shift_case(test_loc_here(), '8', '*');
+    str_check_keycode_shift_case(test_loc_here(), '9', '(');
+    str_check_keycode_shift_case(test_loc_here(), '0', ')');
+    str_check_keycode_shift_case(test_loc_here(), '`', '~');
+    str_check_keycode_shift_case(test_loc_here(), '-', '_');
+    str_check_keycode_shift_case(test_loc_here(), '=', '+');
+    str_check_keycode_shift_case(test_loc_here(), '[', '{');
+    str_check_keycode_shift_case(test_loc_here(), ']', '}');
+    str_check_keycode_shift_case(test_loc_here(), ';', ':');
+    str_check_keycode_shift_case(test_loc_here(), ',', '<');
+    str_check_keycode_shift_case(test_loc_here(), '.', '>');
+    str_check_keycode_shift_case(test_loc_here(), '/', '?');
+    str_check_keycode_shift_case(test_loc_here(), '\\', '|');
+    str_check_keycode_shift_case(test_loc_here(), '\'', '\"');
 
-    check_keycode_shift_case(test_loc_here(), 0, 0);
-    check_keycode_shift_case(test_loc_here(), ' ', ' ');
-    check_keycode_shift_case(test_loc_here(), '{', '{');
-    check_keycode_shift_case(test_loc_here(), 127, 127);
-    check_keycode_shift_case(test_loc_here(), 200, 200);
-    check_keycode_shift_case(test_loc_here(), 255, 255);
+    str_check_keycode_shift_case(test_loc_here(), 0, 0);
+    str_check_keycode_shift_case(test_loc_here(), ' ', ' ');
+    str_check_keycode_shift_case(test_loc_here(), '{', '{');
+    str_check_keycode_shift_case(test_loc_here(), 127, 127);
+    str_check_keycode_shift_case(test_loc_here(), 200, 200);
+    str_check_keycode_shift_case(test_loc_here(), 255, 255);
 }
 
-static void check_rowcol(void)
+static void str_rowcol(void)
 {
     struct rowcol rc = rowcol("", 0);
     expect_eq(rc.row, 0U);
@@ -409,19 +403,4 @@ static void check_rowcol(void)
     expect_gt(rowcol_cmp(make_rowcol(1, 3), make_rowcol(1, 2)), 0);
     expect_lt(rowcol_cmp(make_rowcol(1, 9), make_rowcol(2, 0)), 0);
     expect_gt(rowcol_cmp(make_rowcol(2, 0), make_rowcol(1, 9)), 0);
-}
-
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_strbuf),
-        test_case(check_predicates),
-        test_case(check_utoa_utox),
-        test_case(check_ato_parsers),
-        test_case(check_scaled),
-        test_case(check_keycode_shift),
-        test_case(check_rowcol),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
 }

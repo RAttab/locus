@@ -3,21 +3,17 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/token.h"
-
-
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
-struct exact_buf
+struct token_exact_buf
 {
     char *ptr;
     size_t len;
 };
 
-static void exact_buf_free(struct exact_buf *buf)
+static void token_exact_buf_free(struct token_exact_buf *buf)
 {
     if (buf && buf->ptr) {
         mem_free(buf->ptr);
@@ -34,16 +30,16 @@ static void token_ctx_cleanup(struct token_ctx **ctx)
     }
 }
 
-static struct exact_buf exact_buf_make(const char *src, size_t len)
+static struct token_exact_buf token_exact_buf_make(const char *src, size_t len)
 {
     char *ptr = mem_alloc(len ? len : 1);
     if (ptr && len) memcpy(ptr, src, len);
-    return (struct exact_buf) { .ptr = ptr, .len = len };
+    return (struct token_exact_buf) { .ptr = ptr, .len = len };
 }
 
-#define exact_buf_lit(lit) exact_buf_make((lit), sizeof(lit) - 1)
+#define token_exact_buf_lit(lit) token_exact_buf_make((lit), sizeof(lit) - 1)
 
-static void check_next_token(
+static void token_check_next(
         struct test_loc loc,
         struct tokenizer *tok,
         enum token_type exp_type,
@@ -71,10 +67,11 @@ static void check_next_token(
 // empty & comments
 // -----------------------------------------------------------------------------
 
-static void check_empty_and_comments(void)
+static void token_empty_and_comments(void)
 {
     {
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf = exact_buf_make("", 0);
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_make("", 0);
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
@@ -82,43 +79,44 @@ static void check_empty_and_comments(void)
         expect(token_eof(&tok));
         expect_eq(token_inc(&tok), 0);
 
-        check_next_token(test_loc_here(), &tok, token_nil, 0, 0, 0, 0);
+        token_check_next(test_loc_here(), &tok, token_nil, 0, 0, 0, 0);
         expect(token_eof(&tok));
     }
 
     {
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf = exact_buf_lit("  \t\n \r ");
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_lit("  \t\n \r ");
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
         token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
-        check_next_token(test_loc_here(), &tok, token_nil, 1, 3, 7, 0);
+        token_check_next(test_loc_here(), &tok, token_nil, 1, 3, 7, 0);
         expect(token_eof(&tok));
     }
 
     {
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf =
-                exact_buf_lit("; first\n  ; eof comment");
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_lit("; first\n  ; eof comment");
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
         token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
-        check_next_token(test_loc_here(), &tok, token_nil, 1, 15, 23, 0);
+        token_check_next(test_loc_here(), &tok, token_nil, 1, 15, 23, 0);
         expect(token_eof(&tok));
     }
 
     {
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf =
-                exact_buf_lit("; c1\n; c2");
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_lit("; c1\n; c2");
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
         token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
         token_comments(&tok, true);
 
-        check_next_token(test_loc_here(), &tok, token_comment, 0, 0, 0, 4);
-        check_next_token(test_loc_here(), &tok, token_comment, 1, 0, 5, 4);
-        check_next_token(test_loc_here(), &tok, token_nil, 1, 4, 9, 0);
+        token_check_next(test_loc_here(), &tok, token_comment, 0, 0, 0, 4);
+        token_check_next(test_loc_here(), &tok, token_comment, 1, 0, 5, 4);
+        token_check_next(test_loc_here(), &tok, token_nil, 1, 4, 9, 0);
         expect(token_eof(&tok));
     }
 }
@@ -128,7 +126,7 @@ static void check_empty_and_comments(void)
 // token types & values
 // -----------------------------------------------------------------------------
 
-static void check_tokens_and_types(void)
+static void token_tokens_and_types(void)
 {
     expect_str_eq(token_type_str(token_nil), "eof");
     expect_str_eq(token_type_str(token_open), "open");
@@ -147,8 +145,8 @@ static void check_tokens_and_types(void)
             "0 42 -42 -0 9223372036854775807 -9223372036854775808 "
             "0x0 0x1aF 0xdeadbeef 0xffffffffffffffff "
             "abcdefghijklmnopqrstuvwxyz1234)";
-    [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf =
-            exact_buf_make(src, sizeof(src) - 1);
+    [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+            token_exact_buf_make(src, sizeof(src) - 1);
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
@@ -223,7 +221,7 @@ static void check_tokens_and_types(void)
 // exact EOF edge cases (unterminated heap buffers for ASan 1-byte OOB detection)
 // -----------------------------------------------------------------------------
 
-static void check_exact_eof_valid_case(
+static void token_check_exact_eof_valid_case(
         struct test_loc loc,
         const char *src,
         size_t len,
@@ -234,7 +232,8 @@ static void check_exact_eof_valid_case(
 {
     test_scope_push(loc, "type=%s len=%zu", token_type_str(exp_type), len);
 
-    [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf = exact_buf_make(src, len);
+    [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+            token_exact_buf_make(src, len);
     [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx = nullptr;
     if (!expect_not_null(buf.ptr)) goto out;
 
@@ -259,7 +258,7 @@ static void check_exact_eof_valid_case(
     test_scope_pop();
 }
 
-static void check_exact_eof_error_case(
+static void token_check_exact_eof_error_case(
         struct test_loc loc,
         const char *src,
         size_t len,
@@ -269,7 +268,8 @@ static void check_exact_eof_error_case(
     test_scope_push(loc, "len=%zu exp_err=\"%s\"", len, exp_err);
     test_stderr_clear();
 
-    [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf = exact_buf_make(src, len);
+    [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+            token_exact_buf_make(src, len);
     [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx = nullptr;
     if (!expect_not_null(buf.ptr)) goto out;
 
@@ -290,28 +290,29 @@ static void check_exact_eof_error_case(
     test_scope_pop();
 }
 
-static void check_exact_eof_edges(void)
+static void token_exact_eof_edges(void)
 {
-    check_exact_eof_valid_case(test_loc_here(), "(", 1, token_open, 1, 0, nullptr);
-    check_exact_eof_valid_case(test_loc_here(), ")", 1, token_close, 1, 0, nullptr);
-    check_exact_eof_valid_case(test_loc_here(), ".", 1, token_sep, 1, 0, nullptr);
-    check_exact_eof_valid_case(test_loc_here(), "!", 1, token_atom, 1, 0, "");
-    check_exact_eof_valid_case(test_loc_here(), "?", 1, token_atom_make, 1, 0, "");
-    check_exact_eof_valid_case(test_loc_here(), "!a", 2, token_atom, 2, 0, "a");
-    check_exact_eof_valid_case(test_loc_here(), "?b", 2, token_atom_make, 2, 0, "b");
-    check_exact_eof_valid_case(test_loc_here(), "foo", 3, token_symbol, 3, 0, "foo");
-    check_exact_eof_valid_case(test_loc_here(), "123", 3, token_number, 3, 123, nullptr);
-    check_exact_eof_valid_case(test_loc_here(), "-7", 2, token_number, 2, -7, nullptr);
-    check_exact_eof_valid_case(test_loc_here(), "0xab", 4, token_number, 4, 0xab, nullptr);
-    check_exact_eof_valid_case(test_loc_here(), "$3", 2, token_reg, 2, 3, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "(", 1, token_open, 1, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), ")", 1, token_close, 1, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), ".", 1, token_sep, 1, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "!", 1, token_atom, 1, 0, "");
+    token_check_exact_eof_valid_case(test_loc_here(), "?", 1, token_atom_make, 1, 0, "");
+    token_check_exact_eof_valid_case(test_loc_here(), "!a", 2, token_atom, 2, 0, "a");
+    token_check_exact_eof_valid_case(test_loc_here(), "?b", 2, token_atom_make, 2, 0, "b");
+    token_check_exact_eof_valid_case(test_loc_here(), "foo", 3, token_symbol, 3, 0, "foo");
+    token_check_exact_eof_valid_case(test_loc_here(), "123", 3, token_number, 3, 123, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "-7", 2, token_number, 2, -7, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "0xab", 4, token_number, 4, 0xab, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "$3", 2, token_reg, 2, 3, nullptr);
 
-    check_exact_eof_error_case(test_loc_here(), "$", 1, token_nil, "invalid register value: eof");
-    check_exact_eof_error_case(test_loc_here(), "-", 1, token_number, "number was truncated");
-    check_exact_eof_error_case(test_loc_here(), "0x", 2, token_number, "number was truncated");
+    token_check_exact_eof_error_case(test_loc_here(), "$", 1, token_nil, "invalid register value: eof");
+    token_check_exact_eof_error_case(test_loc_here(), "-", 1, token_number, "number was truncated");
+    token_check_exact_eof_error_case(test_loc_here(), "0x", 2, token_number, "number was truncated");
 
     // Unclosed parens reaching trailing spaces or comment at exact EOF.
     {
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf = exact_buf_lit("(unclosed   ");
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_lit("(unclosed   ");
         require_not_null(buf.ptr);
         struct tokenizer tok = {0};
         token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
@@ -322,7 +323,8 @@ static void check_exact_eof_edges(void)
     }
 
     {
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf = exact_buf_lit("(unclosed ; cmt");
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_lit("(unclosed ; cmt");
         require_not_null(buf.ptr);
         struct tokenizer tok = {0};
         token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
@@ -338,10 +340,10 @@ static void check_exact_eof_edges(void)
 // peek, expect, & goto_close
 // -----------------------------------------------------------------------------
 
-static void check_peek_expect_goto_close(void)
+static void token_peek_expect_goto_close(void)
 {
-    [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf =
-            exact_buf_lit("(a (b ; (\n c) d) tail");
+    [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+            token_exact_buf_lit("(a (b ; (\n c) d) tail");
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
@@ -381,28 +383,28 @@ static void check_peek_expect_goto_close(void)
 // row:col tracking & error diagnostics
 // -----------------------------------------------------------------------------
 
-static void check_rowcol_and_errors(void)
+static void token_rowcol_and_errors(void)
 {
     // Verify row:col tracking across spaces, tabs (width 8), comments, and newlines.
     {
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf =
-                exact_buf_lit("a\tb\n  ; comment\n\tc");
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_lit("a\tb\n  ; comment\n\tc");
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
         token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
 
-        check_next_token(test_loc_here(), &tok, token_symbol, 0, 0, 0, 1);
-        check_next_token(test_loc_here(), &tok, token_symbol, 0, 9, 2, 1);
-        check_next_token(test_loc_here(), &tok, token_symbol, 2, 8, 17, 1);
-        check_next_token(test_loc_here(), &tok, token_nil, 2, 9, 18, 0);
+        token_check_next(test_loc_here(), &tok, token_symbol, 0, 0, 0, 1);
+        token_check_next(test_loc_here(), &tok, token_symbol, 0, 9, 2, 1);
+        token_check_next(test_loc_here(), &tok, token_symbol, 2, 8, 17, 1);
+        token_check_next(test_loc_here(), &tok, token_nil, 2, 9, 18, 0);
     }
 
     // Invalid character skips token and reports 1-based row:col on stderr.
     {
         test_stderr_clear();
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf =
-                exact_buf_lit("\n\t#bad ok");
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_lit("\n\t#bad ok");
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
@@ -425,8 +427,8 @@ static void check_rowcol_and_errors(void)
     // Overlong symbol, bad registers, truncated numbers, and expect mismatch.
     {
         test_stderr_clear();
-        [[gnu::cleanup(exact_buf_free)]] struct exact_buf buf =
-                exact_buf_lit("abcdefghijklmnopqrstuvwxyz12345 $9 1-2 0x-1 sym");
+        [[gnu::cleanup(token_exact_buf_free)]] struct token_exact_buf buf =
+                token_exact_buf_lit("abcdefghijklmnopqrstuvwxyz12345 $9 1-2 0x-1 sym");
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
@@ -483,20 +485,4 @@ static void check_rowcol_and_errors(void)
     }
 }
 
-
-// -----------------------------------------------------------------------------
-// main
-// -----------------------------------------------------------------------------
-
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_empty_and_comments),
-        test_case(check_tokens_and_types),
-        test_case(check_exact_eof_edges),
-        test_case(check_peek_expect_goto_close),
-        test_case(check_rowcol_and_errors),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
-}
+#undef token_exact_buf_lit

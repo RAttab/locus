@@ -3,29 +3,11 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/htable.h"
-#include "utils/hash.h"
-#include "utils/rng.h"
-#include "utils/save.h"
-
-
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
-static void find_colliding_keys(
-        uint64_t *out, size_t n, uint64_t mask, uint64_t match, uint64_t seed)
-{
-    size_t found = 0;
-    for (uint64_t k = seed; found < n; ++k) {
-        if (!k) continue;
-        if ((hash_u64(k) & mask) == match)
-            out[found++] = k;
-    }
-}
-
-static void check_htable_model(
+static void htable_check_model(
         struct test_loc loc,
         const struct htable *ht,
         const uint64_t *keys,
@@ -75,7 +57,7 @@ static void check_htable_model(
 // cases
 // -----------------------------------------------------------------------------
 
-static void check_empty_and_lifecycle(void)
+static void htable_empty_and_lifecycle(void)
 {
     struct htable ht = {0};
     expect_eq(ht.len, 0ULL);
@@ -135,7 +117,7 @@ static void check_empty_and_lifecycle(void)
     expect_null(ht.table);
 }
 
-static void check_ops_and_del_value(void)
+static void htable_ops_and_del_value(void)
 {
     struct htable ht = {0};
 
@@ -189,10 +171,10 @@ static void check_ops_and_del_value(void)
     htable_reset(&ht);
 }
 
-static void check_hole_reuse_and_no_duplicate(void)
+static void htable_hole_reuse_and_no_duplicate(void)
 {
     uint64_t keys[4] = {0};
-    find_colliding_keys(keys, 4, 63, 0, 1);
+    utils_find_colliding_keys(keys, 4, 63, 0, 1);
 
     struct htable ht = {0};
     expect(htable_put(&ht, keys[0], 100).ok);
@@ -235,16 +217,16 @@ static void check_hole_reuse_and_no_duplicate(void)
     const uint64_t exp_keys[] = { keys[1], keys[3] };
     const uint64_t exp_vals[] = { 101, 103 };
     const bool present[] = { true, true };
-    check_htable_model(test_loc_here(), &ht, exp_keys, exp_vals, present, 2);
+    htable_check_model(test_loc_here(), &ht, exp_keys, exp_vals, present, 2);
 
     htable_reset(&ht);
 }
 
-static void check_window_saturation_cascade(void)
+static void htable_window_saturation_cascade(void)
 {
     uint64_t keys[9] = {0};
-    find_colliding_keys(keys, 8, 127, 0, 1);
-    find_colliding_keys(&keys[8], 1, 127, 64, 1);
+    utils_find_colliding_keys(keys, 8, 127, 0, 1);
+    utils_find_colliding_keys(&keys[8], 1, 127, 64, 1);
 
     struct htable ht = {0};
     bool present[9] = {0};
@@ -266,24 +248,24 @@ static void check_window_saturation_cascade(void)
     expect_eq(ht.len, 9ULL);
     expect_eq(ht.cap, 128ULL);
 
-    check_htable_model(test_loc_here(), &ht, keys, vals, present, 9);
+    htable_check_model(test_loc_here(), &ht, keys, vals, present, 9);
 
     // Delete a mid-window entry and re-insert to verify post-cascade window.
     struct htable_ret r = htable_del(&ht, keys[3]);
     expect(r.ok);
     expect_eq(r.value, vals[3]);
     present[3] = false;
-    check_htable_model(test_loc_here(), &ht, keys, vals, present, 9);
+    htable_check_model(test_loc_here(), &ht, keys, vals, present, 9);
 
     vals[3] = 4444;
     present[3] = true;
     expect(htable_put(&ht, keys[3], vals[3]).ok);
-    check_htable_model(test_loc_here(), &ht, keys, vals, present, 9);
+    htable_check_model(test_loc_here(), &ht, keys, vals, present, 9);
 
     htable_reset(&ht);
 }
 
-static void check_churn_clone_and_eq(void)
+static void htable_churn_clone_and_eq(void)
 {
     constexpr size_t n = 1024;
     uint64_t *keys = mem_array_alloc_t(*keys, n);
@@ -305,7 +287,7 @@ static void check_churn_clone_and_eq(void)
         present[i] = true;
         expect_f(htable_put(&ht, keys[i], vals[i]).ok, "insert i=%zu", i);
     }
-    check_htable_model(test_loc_here(), &ht, keys, vals, present, n);
+    htable_check_model(test_loc_here(), &ht, keys, vals, present, n);
 
     struct htable clone = htable_clone(&ht);
     expect_eq(clone.len, ht.len);
@@ -321,7 +303,7 @@ static void check_churn_clone_and_eq(void)
         present[i] = false;
     }
     expect(!htable_eq(&ht, &clone));
-    check_htable_model(test_loc_here(), &ht, keys, vals, present, n);
+    htable_check_model(test_loc_here(), &ht, keys, vals, present, n);
 
     // Clone still matches full original set.
     expect_eq(clone.len, n);
@@ -344,7 +326,7 @@ static void check_churn_clone_and_eq(void)
         present[i] = true;
         expect_f(htable_put(&ht, keys[i], vals[i]).ok, "reinsert i=%zu", i);
     }
-    check_htable_model(test_loc_here(), &ht, keys, vals, present, n);
+    htable_check_model(test_loc_here(), &ht, keys, vals, present, n);
 
     // Rebuild into a larger-capacity table and confirm htable_eq ignores cap.
     struct htable big = {0};
@@ -367,7 +349,7 @@ static void check_churn_clone_and_eq(void)
     mem_free(keys);
 }
 
-static void check_save_load(void)
+static void htable_save_load(void)
 {
     struct save *save = save_mem_new();
     require_not_null(save);
@@ -389,8 +371,8 @@ static void check_save_load(void)
     // 2. Populated + post-churn + colliding keys round-trip.
     struct htable src = {0};
     uint64_t coll[9] = {0};
-    find_colliding_keys(coll, 8, 127, 0, 1);
-    find_colliding_keys(&coll[8], 1, 127, 64, 1);
+    utils_find_colliding_keys(coll, 8, 127, 0, 1);
+    utils_find_colliding_keys(&coll[8], 1, 127, 64, 1);
 
     for (size_t i = 0; i < 9; ++i)
         expect(htable_put(&src, coll[i], i * 17).ok);
@@ -447,23 +429,4 @@ static void check_save_load(void)
     htable_reset(&src);
     htable_reset(&loaded);
     save_mem_free(save);
-}
-
-
-// -----------------------------------------------------------------------------
-// main
-// -----------------------------------------------------------------------------
-
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_empty_and_lifecycle),
-        test_case(check_ops_and_del_value),
-        test_case(check_hole_reuse_and_no_duplicate),
-        test_case(check_window_saturation_cascade),
-        test_case(check_churn_clone_and_eq),
-        test_case(check_save_load),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
 }

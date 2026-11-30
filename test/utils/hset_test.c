@@ -3,28 +3,11 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/hset.h"
-#include "utils/hash.h"
-#include "utils/rng.h"
-
-
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
-static void find_colliding_keys(
-        uint64_t *out, size_t n, uint64_t mask, uint64_t match, uint64_t seed)
-{
-    size_t found = 0;
-    for (uint64_t k = seed; found < n; ++k) {
-        if (!k) continue;
-        if ((hash_u64(k) & mask) == match)
-            out[found++] = k;
-    }
-}
-
-static void check_hset_model(
+static void hset_check_model(
         struct test_loc loc,
         const struct hset *hs,
         const uint64_t *keys,
@@ -68,7 +51,7 @@ static void check_hset_model(
 // cases
 // -----------------------------------------------------------------------------
 
-static void check_nullptr_and_lifecycle(void)
+static void hset_nullptr_and_lifecycle(void)
 {
     struct hset *nil = nullptr;
     expect(!hset_test(nil, 1));
@@ -130,10 +113,10 @@ static void check_nullptr_and_lifecycle(void)
     hset_free(lit);
 }
 
-static void check_hole_reuse_and_no_duplicate(void)
+static void hset_hole_reuse_and_no_duplicate(void)
 {
     uint64_t keys[4] = {0};
-    find_colliding_keys(keys, 4, 63, 0, 1);
+    utils_find_colliding_keys(keys, 4, 63, 0, 1);
 
     struct hset *hs = nullptr;
     hs = hset_put(hs, keys[0]);
@@ -165,16 +148,16 @@ static void check_hole_reuse_and_no_duplicate(void)
 
     const uint64_t exp_keys[] = { keys[1], keys[3] };
     const bool present[] = { true, true };
-    check_hset_model(test_loc_here(), hs, exp_keys, present, 2);
+    hset_check_model(test_loc_here(), hs, exp_keys, present, 2);
 
     hset_free(hs);
 }
 
-static void check_window_saturation_cascade(void)
+static void hset_window_saturation_cascade(void)
 {
     uint64_t keys[9] = {0};
-    find_colliding_keys(keys, 8, 127, 0, 1);
-    find_colliding_keys(&keys[8], 1, 127, 64, 1);
+    utils_find_colliding_keys(keys, 8, 127, 0, 1);
+    utils_find_colliding_keys(&keys[8], 1, 127, 64, 1);
 
     struct hset *hs = nullptr;
     bool present[9] = {0};
@@ -193,11 +176,11 @@ static void check_window_saturation_cascade(void)
     expect_eq(hs->len, 9ULL);
     expect_eq(hs->cap, 128ULL);
 
-    check_hset_model(test_loc_here(), hs, keys, present, 9);
+    hset_check_model(test_loc_here(), hs, keys, present, 9);
     hset_free(hs);
 }
 
-static void check_sparse_clone(void)
+static void hset_sparse_clone(void)
 {
     // Case 1: Large growth followed by heavy deletions so src->cap >> src->len.
     struct hset *src = nullptr;
@@ -237,8 +220,8 @@ static void check_sparse_clone(void)
 
     // Case 2: Cascaded sparse collision set (cap == 128, len == 2).
     uint64_t coll[9] = {0};
-    find_colliding_keys(coll, 8, 127, 0, 1);
-    find_colliding_keys(&coll[8], 1, 127, 64, 1);
+    utils_find_colliding_keys(coll, 8, 127, 0, 1);
+    utils_find_colliding_keys(&coll[8], 1, 127, 64, 1);
 
     struct hset *casc = nullptr;
     for (size_t i = 0; i < 9; ++i)
@@ -260,7 +243,7 @@ static void check_sparse_clone(void)
     hset_free(casc);
 }
 
-static void check_set_algebra(void)
+static void hset_set_algebra(void)
 {
     struct hset *nil = nullptr;
     struct hset *empty = hset_reserve(8);
@@ -374,7 +357,7 @@ static void check_set_algebra(void)
     hset_free(empty);
 }
 
-static void check_hset_str_fmt(void)
+static void hset_str_fmt(void)
 {
     struct hset *hs = make_hset(0x1a);
     require_not_null(hs);
@@ -393,23 +376,4 @@ static void check_hset_str_fmt(void)
     expect_eq(hset_str(hs, nullptr, 0), 6ULL);
 
     hset_free(hs);
-}
-
-
-// -----------------------------------------------------------------------------
-// main
-// -----------------------------------------------------------------------------
-
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_nullptr_and_lifecycle),
-        test_case(check_hole_reuse_and_no_duplicate),
-        test_case(check_window_saturation_cascade),
-        test_case(check_sparse_clone),
-        test_case(check_set_algebra),
-        test_case(check_hset_str_fmt),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
 }

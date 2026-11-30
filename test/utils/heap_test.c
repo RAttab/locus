@@ -3,28 +3,24 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/heap.h"
-#include "utils/save.h"
-
-
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
-static uint8_t pattern_byte(size_t tag, size_t off)
+static uint8_t heap_pattern_byte(size_t tag, size_t off)
 {
     return (uint8_t) ((tag * 131U + off * 17U + 0x5aU) & 0xffU);
 }
 
-static void write_pattern(struct heap *heap, heap_ix ix, size_t size, size_t tag)
+static void heap_write_pattern(
+        struct heap *heap, heap_ix ix, size_t size, size_t tag)
 {
     uint8_t *dst = heap_ptr(heap, ix);
     for (size_t i = 0; i < size; ++i)
-        dst[i] = pattern_byte(tag, i);
+        dst[i] = heap_pattern_byte(tag, i);
 }
 
-static void check_pattern(
+static void heap_check_pattern(
         struct test_loc loc,
         struct heap *heap,
         heap_ix ix,
@@ -33,7 +29,7 @@ static void check_pattern(
 {
     uint8_t exp[64] = {0};
     for (size_t i = 0; i < size; ++i)
-        exp[i] = pattern_byte(tag, i);
+        exp[i] = heap_pattern_byte(tag, i);
 
     const uint8_t *got = heap_ptr(heap, ix);
     test_scope_push(loc, "ix=%u size=%zu tag=%zu", ix, size, tag);
@@ -46,7 +42,7 @@ static void check_pattern(
 // cases
 // -----------------------------------------------------------------------------
 
-static void check_empty_and_free(void)
+static void heap_empty_and_free(void)
 {
     struct heap heap;
     heap_init(&heap);
@@ -65,7 +61,7 @@ static void check_empty_and_free(void)
     expect_null(heap.data);
 }
 
-static void check_size_classes(void)
+static void heap_size_classes(void)
 {
     static constexpr size_t sizes[] = {
         1, 7, 8, 9, 15, 16, 17, 24, 25, 32, 33, 40, 41, 48, 49, 56, 57, 63, 64,
@@ -92,20 +88,20 @@ static void check_size_classes(void)
             expect_eq_f(heap_index(&heap, ptr), ix, "round-trip sz=%zu", sz);
             expect_mem_eq_f(ptr, zeros, sz, "zero-init r=%zu sz=%zu", r, sz);
 
-            write_pattern(&heap, ix, sz, r * 100 + i);
+            heap_write_pattern(&heap, ix, sz, r * 100 + i);
         }
     }
 
     // Verify no slot overwrote any other slot across all size classes.
     for (size_t r = 0; r < rounds; ++r) {
         for (size_t i = 0; i < array_len(sizes); ++i)
-            check_pattern(test_loc_here(), &heap, ixs[r][i], sizes[i], r * 100 + i);
+            heap_check_pattern(test_loc_here(), &heap, ixs[r][i], sizes[i], r * 100 + i);
     }
 
     heap_free(&heap);
 }
 
-static void check_unaligned_page_classes(void)
+static void heap_unaligned_page_classes(void)
 {
     // 4096 is not a multiple of 24, 40, 48, or 56; ensure page transitions work.
     static constexpr size_t odd_classes[] = { 24, 40, 48, 56 };
@@ -122,19 +118,19 @@ static void check_unaligned_page_classes(void)
             heap_ix ixs[512] = {0};
             for (size_t i = 0; i < count; ++i) {
                 ixs[i] = heap_new(&heap, sz);
-                write_pattern(&heap, ixs[i], sz, i);
+                heap_write_pattern(&heap, ixs[i], sz, i);
             }
 
             expect_eq(heap.len, (uint32_t) (3 * sys_page_len));
             for (size_t i = 0; i < count; ++i)
-                check_pattern(test_loc_here(), &heap, ixs[i], sz, i);
+                heap_check_pattern(test_loc_here(), &heap, ixs[i], sz, i);
 
             heap_free(&heap);
         }
     }
 }
 
-static void check_mremap_growth(void)
+static void heap_mremap_growth(void)
 {
     struct heap heap;
     heap_init(&heap);
@@ -157,7 +153,7 @@ static void check_mremap_growth(void)
             prev_cap = heap.cap;
             cap_grows++;
         }
-        write_pattern(&heap, ixs[i], sz, i);
+        heap_write_pattern(&heap, ixs[i], sz, i);
     }
 
     expect_ge(cap_grows, 3ULL);
@@ -166,13 +162,13 @@ static void check_mremap_growth(void)
 
     // Every offset must remain valid and retain its exact payload post-mremap.
     for (size_t i = 0; i < count; ++i)
-        check_pattern(test_loc_here(), &heap, ixs[i], sz, i);
+        heap_check_pattern(test_loc_here(), &heap, ixs[i], sz, i);
 
     mem_free(ixs);
     heap_free(&heap);
 }
 
-static void check_freelist_reuse(void)
+static void heap_freelist_reuse(void)
 {
     static constexpr size_t classes[] = { 8, 16, 24, 32, 40, 48, 56, 64 };
     const uint8_t zeros[64] = {0};
@@ -188,7 +184,7 @@ static void check_freelist_reuse(void)
             heap_ix slots[512] = {0};
             for (size_t i = 0; i < per_page; ++i) {
                 slots[i] = heap_new(&heap, sz);
-                write_pattern(&heap, slots[i], sz, i + 1);
+                heap_write_pattern(&heap, slots[i], sz, i + 1);
             }
 
             uint32_t len_after_page = heap.len;
@@ -204,18 +200,18 @@ static void check_freelist_reuse(void)
                 expect_eq_f(reused, slots[i], "lifo reuse i=%zu", i);
                 expect_eq_f(heap.len, len_after_page, "no growth i=%zu", i);
                 expect_mem_eq_f(heap_ptr(&heap, reused), zeros, sz, "zeroed i=%zu", i);
-                write_pattern(&heap, reused, sz, i + 500);
+                heap_write_pattern(&heap, reused, sz, i + 500);
             }
 
             for (size_t i = 0; i < per_page; ++i)
-                check_pattern(test_loc_here(), &heap, slots[i], sz, i + 500);
+                heap_check_pattern(test_loc_here(), &heap, slots[i], sz, i + 500);
 
             heap_free(&heap);
         }
     }
 }
 
-static void check_save_load_empty(void)
+static void heap_save_load_empty(void)
 {
     struct save *save = save_mem_new();
     require_not_null(save);
@@ -240,15 +236,15 @@ static void check_save_load_empty(void)
 
     // Loaded empty heap can subsequently allocate normally.
     heap_ix ix = heap_new(&dst, 16);
-    write_pattern(&dst, ix, 16, 42);
-    check_pattern(test_loc_here(), &dst, ix, 16, 42);
+    heap_write_pattern(&dst, ix, 16, 42);
+    heap_check_pattern(test_loc_here(), &dst, ix, 16, 42);
 
     heap_free(&dst);
     heap_free(&src);
     save_mem_free(save);
 }
 
-static void check_save_load_single_and_multipage(void)
+static void heap_save_load_single_and_multipage(void)
 {
     struct save *save = save_mem_new();
     require_not_null(save);
@@ -259,9 +255,9 @@ static void check_save_load_single_and_multipage(void)
     heap_ix a = heap_new(&single, 8);
     heap_ix b = heap_new(&single, 24);
     heap_ix c = heap_new(&single, 64);
-    write_pattern(&single, a, 8, 1);
-    write_pattern(&single, b, 24, 2);
-    write_pattern(&single, c, 64, 3);
+    heap_write_pattern(&single, a, 8, 1);
+    heap_write_pattern(&single, b, 24, 2);
+    heap_write_pattern(&single, c, 64, 3);
 
     save_mem_reset(save);
     heap_save(&single, save);
@@ -271,9 +267,9 @@ static void check_save_load_single_and_multipage(void)
     heap_init(&loaded);
     expect(heap_load(&loaded, save));
     expect_eq(loaded.len, single.len);
-    check_pattern(test_loc_here(), &loaded, a, 8, 1);
-    check_pattern(test_loc_here(), &loaded, b, 24, 2);
-    check_pattern(test_loc_here(), &loaded, c, 64, 3);
+    heap_check_pattern(test_loc_here(), &loaded, a, 8, 1);
+    heap_check_pattern(test_loc_here(), &loaded, b, 24, 2);
+    heap_check_pattern(test_loc_here(), &loaded, c, 64, 3);
     heap_free(&single);
 
     // 2. Multi-page (mremap-grown) heap with freed holes.
@@ -287,7 +283,7 @@ static void check_save_load_single_and_multipage(void)
 
     for (size_t i = 0; i < count; ++i) {
         ixs[i] = heap_new(&multi, sz);
-        write_pattern(&multi, ixs[i], sz, i);
+        heap_write_pattern(&multi, ixs[i], sz, i);
     }
 
     // Free every 3rd slot to create non-trivial free-list holes across pages.
@@ -309,7 +305,7 @@ static void check_save_load_single_and_multipage(void)
 
     for (size_t i = 0; i < count; ++i) {
         if (i % 3 == 0) continue;
-        check_pattern(test_loc_here(), &loaded, ixs[i], sz, i);
+        heap_check_pattern(test_loc_here(), &loaded, ixs[i], sz, i);
     }
 
     // Reusing freed holes in the loaded heap must not increase loaded.len.
@@ -317,23 +313,23 @@ static void check_save_load_single_and_multipage(void)
     for (size_t i = 0; i < freed_count; ++i) {
         heap_ix hole = heap_new(&loaded, sz);
         expect_eq(loaded.len, saved_len);
-        write_pattern(&loaded, hole, sz, 9000 + i);
+        heap_write_pattern(&loaded, hole, sz, 9000 + i);
     }
 
     // Surviving allocations remain untouched, and further growth triggers mremap.
     for (size_t i = 0; i < count; ++i) {
         if (i % 3 == 0) continue;
-        check_pattern(test_loc_here(), &loaded, ixs[i], sz, i);
+        heap_check_pattern(test_loc_here(), &loaded, ixs[i], sz, i);
     }
 
     heap_ix extra[100] = {0};
     for (size_t i = 0; i < array_len(extra); ++i) {
         extra[i] = heap_new(&loaded, sz);
-        write_pattern(&loaded, extra[i], sz, 20000 + i);
+        heap_write_pattern(&loaded, extra[i], sz, 20000 + i);
     }
     expect_gt(loaded.len, saved_len);
     for (size_t i = 0; i < array_len(extra); ++i)
-        check_pattern(test_loc_here(), &loaded, extra[i], sz, 20000 + i);
+        heap_check_pattern(test_loc_here(), &loaded, extra[i], sz, 20000 + i);
 
     // 3. Corrupted start & trailing magic checks.
     uint8_t *bytes = save_bytes(save);
@@ -360,24 +356,4 @@ static void check_save_load_single_and_multipage(void)
     heap_free(&loaded);
     heap_free(&multi);
     save_mem_free(save);
-}
-
-
-// -----------------------------------------------------------------------------
-// main
-// -----------------------------------------------------------------------------
-
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_empty_and_free),
-        test_case(check_size_classes),
-        test_case(check_unaligned_page_classes),
-        test_case(check_mremap_growth),
-        test_case(check_freelist_reuse),
-        test_case(check_save_load_empty),
-        test_case(check_save_load_single_and_multipage),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
 }

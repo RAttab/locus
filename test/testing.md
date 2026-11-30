@@ -1,16 +1,18 @@
 # Testing Guidelines
 
-Tests live in `test/<suite>_test.c`, include [`test/test.h`](test.h), and
-compile into standalone executables in `build/test/<suite>` (or
-`build/san/test/<suite>` under sanitizers) linked against `test.o`
-([`test/test.c`](test.c)) and `liblocus.a`.
+Tests compile as **one unity test executable per module**: a top-level runner
+`test/<mod>_test.c` centralizes `#include`s and `main()` registration for all
+component suites in `test/<mod>/<comp>_test.c`, producing standalone executables
+in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked against
+`test.o` ([`test/test.c`](test.c)) and `liblocus.a`.
 
 ## Core Principles
 
 ### 1. Strict Isolation & Determinism
-- Every test binary runs in its own process; every `check_*` case registered in
-  `test_main()` owns its full setup and teardown. Never share mutable global
-  state across cases; execution order or filtered subsets must not matter.
+- Every module test binary runs in its own process; every `<comp>_*` case
+  registered in `test_main()` owns its full setup and teardown. Never share
+  mutable global state across cases; execution order or filtered subsets must
+  not matter.
 - **Deterministic by default**: Use fixed inputs, fixed seeds (`rng_make(0)`),
   and in-memory backends (`save_mem_new()`) rather than wall-clock timing or
   `$HOME` state. Isolate any filesystem test (`utils/fs.h`, `save_file.c`) in a
@@ -46,10 +48,10 @@ compile into standalone executables in `build/test/<suite>` (or
     `require_not_null`, `expect_str_eq` / `expect_str_eq_f`, `expect_mem_eq` /
     `expect_mem_eq_f`.
 - Do not repeat multi-line setup/act/assert sequences for every test case.
-- Write small parameterized `check_<behavior>(inputs..., expected...)` helpers
-  (see `check_save_run()` in [`ring_test.c`](ring_test.c)) and invoke them
-  across normal, boundary, empty, wrap-around, and growth cases from `check_*`
-  cases.
+- Write small parameterized `<comp>_check_<behavior>(inputs..., expected...)`
+  helpers (see `ring_check_save_run()` in
+  [`utils/ring_test.c`](utils/ring_test.c)) and invoke them across normal,
+  boundary, empty, wrap-around, and growth cases from `<comp>_*` cases.
 - Preserve caller `file:line` and loop context via `test_scope(fmt, ...)` blocks
   or `struct test_loc` / `test_loc_here()` with `test_scope_push()` /
   `test_scope_pop()`. Do not `break`, `goto`, `return`, or call `require*` out
@@ -66,8 +68,8 @@ compile into standalone executables in `build/test/<suite>` (or
   and then revert the mutation.
 
 ### 5. Zero Leaks & Undefined Behavior
-- Free every allocation inside each `check_*` function.
-- Every suite must pass `make valgrind-<suite>` cleanly (`--leak-check=full
+- Free every allocation inside each test case.
+- Every module binary must pass `make valgrind-<mod>` cleanly (`--leak-check=full
   --track-origins=yes --error-exitcode=1`).
 
 ### 6. Design & Refactor for Testability
@@ -81,16 +83,31 @@ compile into standalone executables in `build/test/<suite>` (or
 
 ## Test File Structure
 
+- **Top-level unity runner (`test/<mod>_test.c`)**:
+  - Centralizes all `#include`s (`"test.h"`, `"<mod>/*.h"`, system headers) and
+    `#include`s each `"<mod>/<comp>_test.c"` in alphabetical order.
+  - Defines any helpers shared across multiple component suites (e.g.,
+    `utils_tmp_dir` in [`utils_test.c`](utils_test.c)).
+  - Registers every test case in `static const struct test_case tests[]` inside
+    `main()`.
+- **Component suite (`test/<mod>/<comp>_test.c`)**:
+  - Contains no `#include`s (except parameterized X-test headers such as
+    [`vecx_test.h`](utils/vecx_test.h)) and no `main()`.
+  - Namespaces every test case function, `static` helper, helper
+    `struct`/`enum`/`constexpr`, and file-local `#define` by `<comp>_*` (avoiding
+    collisions with production `<comp>_*` symbols and keeping `-k <comp>`
+    filtering ergonomic).
+  - `#undef`s all file-local `#define` macros at EOF.
+
 ```c
-/* foo_test.c
+/* test/utils/foo_test.c
    Author, Date
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/foo.h"
+#define foo_test_val(x) ((x) + 1)
 
-static void check_op_case(struct test_loc loc, uint64_t in, uint64_t exp)
+static void foo_check_op_case(struct test_loc loc, uint64_t in, uint64_t exp)
 {
     test_scope_push(loc, "in=%lu", in);
     struct foo f = foo_make(in);
@@ -99,36 +116,31 @@ static void check_op_case(struct test_loc loc, uint64_t in, uint64_t exp)
     test_scope_pop();
 }
 
-static void check_op(void)
+static void foo_op_cases(void)
 {
-    check_op_case(test_loc_here(), 0, 0);
-    check_op_case(test_loc_here(), 1, 42);
-    check_op_case(test_loc_here(), UINT64_MAX, 99);
+    foo_check_op_case(test_loc_here(), 0, foo_test_val(0));
+    foo_check_op_case(test_loc_here(), 1, 42);
+    foo_check_op_case(test_loc_here(), UINT64_MAX, 99);
 }
 
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_op),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
-}
+#undef foo_test_val
 ```
 
 ## Running, Filtering, & Registering Suites
 
-- Run a single suite: `make test-<suite>` (e.g., `make test-ring`).
-- Run under ASan + UBSan: `make san` or `make san-<suite>` (e.g., `make san-ring`).
-- Run under Valgrind: `make valgrind-<suite>` (e.g., `make valgrind-ring`).
-- Filter cases within a suite via `TEST_ARGS` or direct binary flags:
-  - `-l` / `--list`: Print matching case names and exit `0`.
+- Run a module binary: `make test-<mod>` (e.g., `make test-utils`).
+- Run under ASan + UBSan: `make san` or `make san-<mod>` (e.g., `make san-utils`).
+- Run under Valgrind: `make valgrind-<mod>` (e.g., `make valgrind-utils`).
+- Filter cases within a module binary via `TEST_ARGS` or direct binary flags:
+  - `-l` / `--list`: Print matching case names and exit `0` (e.g., `make TEST_ARGS="-l" test-utils`).
   - `-k <pattern>` (or positional `<pattern>`): Run cases whose name contains `<pattern>`.
   - `-x <name>` / `--exact <name>`: Run cases matching `<name>` exactly.
-  - Example: `make TEST_ARGS="-k check_basics" test-ring` or `make TEST_ARGS="-x check_uni" san-rng`.
+  - Examples: `make TEST_ARGS="-k htable" test-utils` or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
   - Unmatched filters exit `2` with an error message on `stderr`.
-- Run multiple suites: `make TEST="ring rng" test`, `make TEST="ring rng" san`, or `make TEST="ring rng" valgrind`.
+- Run specific modules: `make TEST="utils" test`, `make TEST="utils" san`, or `make TEST="utils" valgrind`.
 - Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/`, `test/test.c`, and `test/*_test.c`).
 - Run full pre-review gate: `make check` (`all`, `san`, `valgrind`, `analyze`).
-- When adding a new silent `test/<suite>_test.c`, append `<suite>` to `TEST ?=`
-  in [`Makefile`](../Makefile) so default `make test`, `make san`, and `make valgrind` run it.
+- When adding a component suite `test/<mod>/<comp>_test.c`, `#include` it and
+  register its `<comp>_*` cases in `test/<mod>_test.c`. When adding a new
+  top-level `test/<mod>_test.c`, append `<mod>` to `TEST ?=` in
+  [`Makefile`](../Makefile).
