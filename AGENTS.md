@@ -36,12 +36,12 @@ Read only what your task requires:
 
 ### Submodule Guides
 
-- [`src/locus/module.md`](src/locus/module.md) — CLI parsing and startup/shutdown sequence.
-- [`src/editor/module.md`](src/editor/module.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
-- [`src/ux/module.md`](src/ux/module.md) — Concrete application views/interfaces (map canvas, toolbar, panels), slot routing, and status logging.
-- [`src/ui/module.md`](src/ui/module.md) — 240-column monospace widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
-- [`src/engine/module.md`](src/engine/module.md) — GLFW events, batched Z-layer OpenGL 4.3 renderer, FreeType fonts, ALSA/Opus thread, CPU-pinned threads.
-- [`src/utils/module.md`](src/utils/module.md) — `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `rng`, `err`.
+- [`src/locus.md`](src/locus.md) — CLI parsing and startup/shutdown sequence.
+- [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
+- [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (map canvas, toolbar, panels), slot routing, and status logging.
+- [`src/ui.md`](src/ui.md) — 240-column monospace widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
+- [`src/engine.md`](src/engine.md) — GLFW events, batched Z-layer OpenGL 4.3 renderer, FreeType fonts, ALSA/Opus thread, CPU-pinned threads.
+- [`src/utils.md`](src/utils.md) — `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `rng`, `err`.
 
 ## Common Commands
 
@@ -79,7 +79,7 @@ make clean                  # Wipe build/
    **silent on pass**, and **verbose on failure** (see [`test/testing.md`](test/testing.md)).
    When adding or changing tests, temporarily mutate the code under test to
    verify the tests fail as expected before finalizing a commit.
-6. **Keep docs current**: Update the relevant `module.md` and [`docs/todo.md`](docs/todo.md)
+6. **Keep docs current**: Update the relevant `src/<mod>.md` and [`docs/todo.md`](docs/todo.md)
    whenever you fix listed bugs, add files, or change module behavior.
 
 ## Stage Execution & Human Review Protocol
@@ -122,7 +122,7 @@ prefix for every commit in that stage.
      (`git checkout -- <file>`) -> run `make check` *(or build + `test` +
      `valgrind` prior to `Build`)* -> remove completed items from
      `docs/todo.md` (delete the stage section once empty) and update affected
-     `module.md` -> create an **atomic commit** on `<stage>` prefixed with
+     `src/<mod>.md` -> create an **atomic commit** on `<stage>` prefixed with
      `<Stage>: ...`.
 4. **Single-Shot `pro` Pre-Gate Audit**: On non-trivial implementation stages
    (skip on pure deletion or formatting stages), once `make check` passes, spawn

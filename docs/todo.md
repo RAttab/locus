@@ -100,7 +100,7 @@ section when empty). Tasks are tagged by execution tier (see
 - **`[hydrogen]` Add workspace skills & refresh docs**:
   - Create `.agents/skills/<name>/SKILL.md` runbooks (`new-test`, `add-resource`,
     `new-view`) matching the finalized test harness, `#embed`, and `ux` patterns.
-  - Update `AGENTS.md`, `docs/*.md`, and `src/*/module.md` to reflect all
+  - Update `AGENTS.md`, `docs/*.md`, and `src/*.md` to reflect all
     completed foundation changes (sound/net/symbol/res.S removal, `utils.h`,
     windowed render-on-demand engine, flexible fonts).
 

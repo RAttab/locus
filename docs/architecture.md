@@ -39,12 +39,12 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | Module | Umbrella / TU | Summary | Docs |
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
-| **`utils`** | `src/utils/*.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils/module.md](../src/utils/module.md) |
-| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW fullscreen window + input queue, GLAD OpenGL 4.3 batched Z-layer renderer, FreeType glyph arrays, RLE TGA loader, CPU-pinned pthreads. | [src/engine/module.md](../src/engine/module.md) |
-| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-render monospace widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui/module.md](../src/ui/module.md) |
-| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces: builds and controls all user-facing screens/panels (map canvas, toolbar, status bar, inspectors) out of `ui` widgets and `editor` state, plus slot/shortcut routing. | [src/ux/module.md](../src/ux/module.md) |
-| **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.h`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor/module.md](../src/editor/module.md) |
-| **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and lifecycle bootstrap (`engine_populate` -> `threads_init` -> `engine_init` -> `engine_loop` -> `engine_close`). | [src/locus/module.md](../src/locus/module.md) |
+| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree`, `save*`, `config`/`token`/`symbol`, `fs`, `str`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
+| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW fullscreen window + input queue, GLAD OpenGL 4.3 batched Z-layer renderer, FreeType glyph arrays, RLE TGA loader, CPU-pinned pthreads. | [src/engine.md](../src/engine.md) |
+| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-render monospace widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
+| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces: builds and controls all user-facing screens/panels (map canvas, toolbar, status bar, inspectors) out of `ui` widgets and `editor` state, plus slot/shortcut routing. | [src/ux.md](../src/ux.md) |
+| **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.h`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
+| **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and lifecycle bootstrap (`engine_populate` -> `threads_init` -> `engine_init` -> `engine_loop` -> `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
 flowchart TD

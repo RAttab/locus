@@ -14,7 +14,7 @@ agents. Optimize for reading speed and accuracy.
    present tense. Keep future intent in [project.md](project.md) and defects or
    planned refactors in [todo.md](todo.md).
 4. **Update alongside code**: When adding files, changing invariants, or fixing
-   listed bugs, update the corresponding `module.md`, [architecture.md](architecture.md),
+   listed bugs, update the corresponding `src/<mod>.md`, [architecture.md](architecture.md),
    or [todo.md](todo.md) in the same session.
 
 ## Formatting Rules
@@ -26,7 +26,7 @@ agents. Optimize for reading speed and accuracy.
 - **Code spans**: Put types (`struct coord`), functions (`ux_show()`), macros
   (`DB_RES`), CLI flags, and paths (`src/res.S`) in backticks.
 - **Links**: Use relative Markdown links between repository files (e.g.,
-  `[engine/module.md](../src/engine/module.md)`). Every link must resolve.
+  `[engine.md](../src/engine.md)`). Every link must resolve.
 - **Diagrams**: Use fenced `mermaid` blocks (`flowchart` or `sequenceDiagram`)
   only when topology or multi-step flow is faster to scan visually than a table.
 
@@ -41,6 +41,6 @@ agents. Optimize for reading speed and accuracy.
 | [`docs/style.md`](style.md) | C23 and Makefile conventions plus recommended modern C/GCC idioms. |
 | [`docs/copy.md`](copy.md) | Documentation writing and maintenance rules (this file). |
 | [`docs/todo.md`](todo.md) | Actionable backlog of build blockers, audited bugs, cleanup items, and roadmap tasks. |
-| `src/*/module.md` | Per-module fast-orientation guide: file table, core types, data flow, and sharp edges. |
+| `src/*.md` | Per-module fast-orientation guide: file table, core types, data flow, and sharp edges. |
 | [`test/testing.md`](../test/testing.md) | Test isolation, parameterized `check_*` conventions, failure requirements, and Valgrind usage. |
 | [`res/res.md`](../res/res.md) | Inventory, formats, and licensing of embedded fonts, shaders, textures, and sounds. |
