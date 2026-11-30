@@ -5,8 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-
 struct htable;
 struct vec32;
 struct vec64;
@@ -30,6 +28,7 @@ enum save_magic : uint8_t
     save_magic_symbol = 0x07,
     save_magic_heap   = 0x08,
     save_magic_bits   = 0x09,
+    save_magic_str    = 0x0A,
 
     save_magic_len,
 };
@@ -52,8 +51,8 @@ void *save_bytes(struct save *);
 // save_mem
 // -----------------------------------------------------------------------------
 
-struct save *save_mem_new(void);
 void save_mem_free(struct save *);
+locus_alloc(save_mem_free) struct save *save_mem_alloc(void);
 
 void save_mem_reset(struct save *);
 
@@ -62,9 +61,9 @@ void save_mem_reset(struct save *);
 // save_file
 // -----------------------------------------------------------------------------
 
-struct save *save_file_create(const char *path, uint8_t version);
-struct save *save_file_load(const char *path);
 void save_file_close(struct save *);
+locus_alloc(save_file_close) struct save *save_file_create(const char *path, uint8_t version);
+locus_alloc(save_file_close) struct save *save_file_load(const char *path);
 uint8_t save_file_version(struct save *);
 
 
@@ -105,7 +104,7 @@ size_t save_read_skip(struct save *, size_t len);
 size_t save_copy(struct save *dst, struct save *src, size_t len);
 
 void save_write_magic(struct save *, enum save_magic);
-bool save_read_magic(struct save *, enum save_magic exp);
+[[nodiscard]] bool save_read_magic(struct save *, enum save_magic exp);
 
 void save_write_htable(struct save *, const struct htable *);
 bool save_read_htable(struct save *, struct htable *);

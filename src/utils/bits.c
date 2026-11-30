@@ -3,9 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/bits.h"
-#include "utils/hash.h"
-#include "utils/save.h"
+
 
 
 // -----------------------------------------------------------------------------
@@ -33,7 +31,6 @@ extern uint64_t *bits_array(struct bits *);
 extern const uint64_t *bits_array_c(const struct bits *);
 extern void bits_init(struct bits *);
 extern void bits_free(struct bits *);
-extern void bits_reset(struct bits *);
 extern void bits_clear(struct bits *);
 extern void bits_copy(struct bits *, const struct bits *);
 extern bool bits_test(const struct bits *, size_t);
@@ -90,7 +87,7 @@ bool bits_load(struct bits *bits, struct save *save)
     if (ckd_mul(&bytes, words, sizeof(uint64_t))) goto fail;
     if (bytes > save_cap(save) - save_len(save)) goto fail;
 
-    bits_reset(bits);
+    bits_free(bits);
     bits_grow(bits, len);
 
     uint64_t *arr = bits_array(bits);
@@ -104,7 +101,7 @@ bool bits_load(struct bits *bits, struct save *save)
     return true;
 
   fail:
-    bits_reset(bits);
+    bits_free(bits);
     return false;
 }
 

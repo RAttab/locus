@@ -15,7 +15,7 @@ enum render_texture : unsigned
 };
 
 static GLuint textures[texture_len] = {0};
-locus_unused static GLuint texture_id(enum render_texture texture)
+[[maybe_unused]] static GLuint texture_id(enum render_texture texture)
 {
     assert(texture && texture < texture_len);
 
@@ -54,13 +54,13 @@ static void textures_tga(struct texture_data *data)
     const void *tga = data->bytes;
     const void *tga_end = tga + data->len;
 
-    const struct locus_packed
+    const struct [[gnu::packed]]
     {
         uint8_t id_len;
         uint8_t map_type;
         uint8_t img_type;
-        struct locus_packed { uint16_t first, len; uint8_t bits; } map;
-        struct locus_packed { uint16_t x, y, w, h; uint8_t bits, desc; } img;
+        struct [[gnu::packed]] { uint16_t first, len; uint8_t bits; } map;
+        struct [[gnu::packed]] { uint16_t x, y, w, h; uint8_t bits, desc; } img;
     } *head = tga;
     tga += sizeof(*head); assert(tga < tga_end);
     tga += head->id_len;
@@ -132,7 +132,7 @@ static void textures_load(enum render_texture texture)
     textures[texture] = id;
 }
 
-static void textures_populate(void)
+static void textures_init(void)
 {
     if (texture_len <= 1) return;
 

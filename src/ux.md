@@ -1,10 +1,10 @@
 # Module: `ux`
 
 Where all concrete user interfaces in Locus are built and controlled. While
-[`ui`](../ui/module.md) provides reusable, domain-agnostic widgets (`ui_button`,
+[`ui`](ui.md) provides reusable, domain-agnostic widgets (`ui_button`,
 `ui_tree`, `ui_panel`), `ux` implements every actual screen and panel of the
 application (`ux_*` views: map canvas, toolbar, status bar, and upcoming layer,
-asset, and tool inspectors), wires them to [`editor`](../editor/module.md)
+asset, and tool inspectors), wires them to [`editor`](editor.md)
 state, and coordinates view visibility, screen slots, global shortcuts, and
 status logging.
 
@@ -12,12 +12,12 @@ status logging.
 
 | File | Role |
 | :--- | :--- |
-| [`../ux.h`](../ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`). |
-| [`../ux.c`](../ux.c) | Unity translation unit `#include`-ing `ux/ux.c` and `ux/ux_toolbar.c`. |
-| [`types.h`](types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
-| [`ux.h`](ux.h) | Slot/view enums, `struct ux_view_state` interface, visibility & logging APIs. |
-| [`ux.c`](ux.c) | Slot manager, event/render frame dispatchers, `ux_show`/`hide`/`toggle`, `ux_log*`. |
-| [`ux_toolbar.c`](ux_toolbar.c) | Top toolbar (`new`, `open`, `save` buttons; action handlers stubbed). |
+| [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`). |
+| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c` and `ux/ux_toolbar.c`. |
+| [`ux/types.h`](ux/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
+| [`ux/ux.h`](ux/ux.h) | Slot/view enums, `struct ux_view_state` interface, `ux_init`/`ux_close`, visibility & logging APIs. |
+| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers, `ux_show`/`hide`/`toggle`, `ux_log*`. |
+| [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save` buttons; action handlers stubbed). |
 
 ## Slots & Views Architecture
 
@@ -62,6 +62,6 @@ Currently writes to `stderr` until `ux_view_status` is wired.
 
 ## Gotchas
 
-- `ux_reset()` skips `ux_show(ux_view_editor)` until an editor view allocator is
+- `ux_reset()` skips `ux_show(ux_view_editor)` until an editor view initializer is
   registered, leaving `ux_slot_back` empty (`ux_view_nil`) (see
-  [`docs/todo.md`](../../docs/todo.md)).
+  [`docs/todo.md`](../docs/todo.md)).

@@ -63,4 +63,4 @@ extern struct ui_style
 
 } ui_st;
 
-void ui_style_default(void);
+void ui_style_init(void);

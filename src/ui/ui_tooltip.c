@@ -38,10 +38,9 @@ void ui_tooltip_init(void)
     ui_tooltip.s = ui_st.tooltip;
 }
 
-void ui_tooltip_free(void)
+void ui_tooltip_close(void)
 {
     ui_str_free(&ui_tooltip.str);
-
 }
 
 void ui_tooltip_set(struct rect rect, struct ui_str str)
@@ -51,11 +50,13 @@ void ui_tooltip_set(struct rect rect, struct ui_str str)
     ui_tooltip.str = str;
     ui_tooltip.rect = rect;
 
-    uint32_t cols = 0;
+    struct str s = ui_str_str(&ui_tooltip.str);
+    uint16_t cols = 0;
     struct rowcol rc = { .row = 1, .col = 0 };
-    for (size_t i = 0; i < str.len; ++i) {
-        if (unlikely(str.str[i] == '\n')) { rc.row++; cols = 0; continue; }
-        rc.col = locus_max(rc.col, ++cols);
+    for (size_t i = 0; i < s.len; ++i) {
+        if (unlikely(s.str[i] == '\n')) { rc.row++; cols = 0; continue; }
+        cols++;
+        rc.col = locus_max(rc.col, cols);
     }
 
     ui_tooltip.rc = rc;
@@ -91,10 +92,13 @@ void ui_tooltip_render(void)
 
     render_rect_fill(layer_bg, ui_tooltip.s.bg, rect);
     render_rect_line(layer_fg, ui_tooltip.s.border, rect);
-    render_font(
-            layer_fg, ui_tooltip.s.font, ui_tooltip.s.fg,
-            make_pos(rect.x + ui_tooltip.s.pad.w, rect.y + ui_tooltip.s.pad.h),
-            ui_tooltip.str.str, ui_tooltip.str.len);
+    struct str s = ui_str_str(&ui_tooltip.str);
+    if (s.len) {
+        render_font(
+                layer_fg, ui_tooltip.s.font, ui_tooltip.s.fg,
+                make_pos(rect.x + ui_tooltip.s.pad.w, rect.y + ui_tooltip.s.pad.h),
+                s.str, s.len);
+    }
 
     render_layer_pop();
 }

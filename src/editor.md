@@ -6,10 +6,10 @@ Authoritative TTRPG map domain model and world-space coordinate math.
 
 | File | Role |
 | :--- | :--- |
-| [`../editor.h`](../editor.h) | Umbrella header exposing `utils` primitives and `editor/coord.h`. |
-| [`../editor.c`](../editor.c) | Unity translation unit `#include`-ing `editor/coord.c`. |
-| [`coord.h`](coord.h) | `struct coord`, `struct coord_rect`, sector/area iterators, and `coord_scale` zoom math. |
-| [`coord.c`](coord.c) | Hex string formatters (`coord_str`, `coord_scale_str`) and logarithmic zoom stepping (`coord_scale_inc`). |
+| [`editor.h`](editor.h) | Umbrella header exposing `utils` primitives and `editor/coord.h`. |
+| [`editor.c`](editor.c) | Unity translation unit `#include`-ing `editor/coord.c`. |
+| [`editor/coord.h`](editor/coord.h) | `struct coord`, `struct coord_rect`, sector/area iterators, and `coord_scale` zoom math (`make_coord_scale`). |
+| [`editor/coord.c`](editor/coord.c) | Hex string formatters (`coord_str`, `coord_scale_str`) and logarithmic zoom stepping (`coord_scale_inc`). |
 
 ## World Coordinate System (`coord.h`)
 
@@ -43,7 +43,7 @@ Authoritative TTRPG map domain model and world-space coordinate math.
 
 - `coord_scale` (`int64_t`) represents a fixed-point **zoom-out factor**
   (world units per logical screen unit, with `4` fractional bits where
-  `coord_scale_min = 16` means `1:1`).
+  `make_coord_scale()` returns `coord_scale_min = 16`, meaning `1:1`).
 - `coord_scale_mult(scale, screen_delta)` (`(val * scale) / 16`): Converts
   logical screen units (`engine_area()`) into world coordinate deltas (e.g.,
   camera panning and cursor-to-world picking).
@@ -60,8 +60,8 @@ Authoritative TTRPG map domain model and world-space coordinate math.
 
 ## Planned Expansion
 
-Per [`docs/project.md`](../../docs/project.md) and
-[`docs/todo.md`](../../docs/todo.md), the current Legion-derived `top.area.sector`
+Per [`docs/project.md`](../docs/project.md) and
+[`docs/todo.md`](../docs/todo.md), the current Legion-derived `top.area.sector`
 `coord` scheme will be replaced by a **grid + print DPI** coordinate system, and
 this module will house map documents, layer stacks, spatial indexing, undo/redo
 history, and the five core map primitives (areas, lines, objects, texts, and

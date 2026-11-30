@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= ring rng bits vec heap htable hset str color save token config
+TEST ?= utils
 TEST_ARGS ?=
 
 DEPS = glfw3 opengl freetype2
@@ -59,6 +59,11 @@ SAN_CFLAGS := $(SAN_CFLAGS) -fsanitize=address,undefined
 SAN_CFLAGS := $(SAN_CFLAGS) -fno-omit-frame-pointer
 SAN_CFLAGS := $(SAN_CFLAGS) -fno-sanitize-recover=all
 
+# Valgrind's VEX decoder lacks AVX-512 / x86-64-v4 support (KDE Bug 383010),
+# so cap valgrind builds at AVX2 (-march=x86-64-v3 overrides -march=native).
+VG_CFLAGS := $(CFLAGS)
+VG_CFLAGS := $(VG_CFLAGS) -march=x86-64-v3
+
 LIBS := $(foreach dep,$(DEPS),$(shell pkg-config --libs $(dep)))
 
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --quiet
@@ -87,6 +92,8 @@ clean:
 	@mkdir -p $(PREFIX)/test/
 	@mkdir -p $(PREFIX)/san/obj/
 	@mkdir -p $(PREFIX)/san/test/
+	@mkdir -p $(PREFIX)/vg/obj/
+	@mkdir -p $(PREFIX)/vg/test/
 
 $(shell mkdir -p $(PREFIX)/obj/)
 -include $(wildcard $(PREFIX)/obj/*.d)
@@ -164,13 +171,53 @@ test-%: $(PREFIX)/test/%
 .PHONY: test
 test: $(foreach test,$(TEST),test-$(test))
 
-valgrind-%: $(PREFIX)/test/%
+
+# -----------------------------------------------------------------------------
+# valgrind
+# -----------------------------------------------------------------------------
+
+$(shell mkdir -p $(PREFIX)/vg/obj/ $(PREFIX)/vg/test/)
+-include $(wildcard $(PREFIX)/vg/obj/*.d)
+
+$(PREFIX)/vg/obj/%.o: src/%.c
+	@echo -e "\e[32m[vg]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(VG_CFLAGS)
+
+$(PREFIX)/vg/obj/%-main.o: src/%/main.c
+	@echo -e "\e[32m[vg]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(VG_CFLAGS)
+
+$(PREFIX)/vg/obj/engine.o: $(SHADERS)
+
+$(PREFIX)/vg/liblocus.a: $(foreach obj,$(OBJECTS_LOCUS),$(PREFIX)/vg/obj/$(obj).o)
+	@echo -e "\e[32m[ar]\e[0m $@"
+	@ar rcs $@ $^
+
+$(PREFIX)/vg/locus: $(PREFIX)/vg/obj/locus-main.o $(PREFIX)/vg/obj/locus.o $(PREFIX)/vg/liblocus.a
+	@echo -e "\e[32m[vg]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(VG_CFLAGS)
+
+$(PREFIX)/vg/obj/test.o: test/test.c
+	@echo -e "\e[32m[vg]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(VG_CFLAGS)
+
+.PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/vg/obj/test-$(test).o)
+$(PREFIX)/vg/obj/test-%.o: test/%_test.c
+	@echo -e "\e[32m[vg]\e[0m $@"
+	@$(CC) -MMD -MP -c -o $@ $< $(VG_CFLAGS)
+
+.PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/vg/test/$(test))
+$(PREFIX)/vg/test/%: $(PREFIX)/vg/obj/test-%.o $(PREFIX)/vg/obj/test.o $(PREFIX)/vg/liblocus.a
+	@echo -e "\e[32m[vg]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(VG_CFLAGS)
+
+valgrind-%: $(PREFIX)/vg/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
 	@valgrind $(VALGRIND_FLAGS) $< $(TEST_ARGS)
 
-valgrind-run: $(PREFIX)/locus
+valgrind-run: $(PREFIX)/vg/locus
 	@echo -e "\e[32m[run]\e[0m $@"
-	@valgrind $(VALGRIND_FLAGS) $(PREFIX)/locus
+	@valgrind $(VALGRIND_FLAGS) $(PREFIX)/vg/locus
 
 .PHONY: valgrind
 valgrind: $(foreach test,$(TEST),valgrind-$(test))

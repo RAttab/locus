@@ -3,28 +3,11 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/hset.h"
-#include "utils/hash.h"
-#include "utils/rng.h"
-
-
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
-static void find_colliding_keys(
-        uint64_t *out, size_t n, uint64_t mask, uint64_t match, uint64_t seed)
-{
-    size_t found = 0;
-    for (uint64_t k = seed; found < n; ++k) {
-        if (!k) continue;
-        if ((hash_u64(k) & mask) == match)
-            out[found++] = k;
-    }
-}
-
-static void check_hset_model(
+static void hset_check_model(
         struct test_loc loc,
         const struct hset *hs,
         const uint64_t *keys,
@@ -68,7 +51,7 @@ static void check_hset_model(
 // cases
 // -----------------------------------------------------------------------------
 
-static void check_nullptr_and_lifecycle(void)
+static void hset_nullptr_and_lifecycle(void)
 {
     struct hset *nil = nullptr;
     expect(!hset_test(nil, 1));
@@ -76,7 +59,7 @@ static void check_nullptr_and_lifecycle(void)
     expect_null(hset_next(nil, nullptr));
     expect_null(hset_clone(nil));
     hset_clear(nil);
-    hset_free(nil);
+    hset_free(nullptr);
 
     char buf[32] = {0};
     expect_eq(hset_str(nil, buf, sizeof(buf)), 3ULL);
@@ -90,8 +73,8 @@ static void check_nullptr_and_lifecycle(void)
     expect(hset_test(hs, 42));
     hset_free(hs);
 
-    // reserve(0) and reserve(len).
-    struct hset *z = hset_reserve(0);
+    // alloc(0) and alloc(len).
+    struct hset *z = hset_alloc(0);
     require_not_null(z);
     expect_eq(z->len, 0ULL);
     expect_eq(z->cap, 8ULL);
@@ -99,7 +82,7 @@ static void check_nullptr_and_lifecycle(void)
     expect(hset_eq(nil, z));
     hset_free(z);
 
-    struct hset *r = hset_reserve(5);
+    struct hset *r = hset_alloc(5);
     require_not_null(r);
     expect_eq(r->len, 0ULL);
     expect_eq(r->cap, 16ULL);
@@ -120,7 +103,7 @@ static void check_nullptr_and_lifecycle(void)
     expect(hset_test(r, 11));
     hset_free(r);
 
-    struct hset *lit = make_hset(10, 20, 30);
+    struct hset *lit = hset_from(10, 20, 30);
     require_not_null(lit);
     expect_eq(lit->len, 3ULL);
     expect(hset_test(lit, 10));
@@ -130,10 +113,10 @@ static void check_nullptr_and_lifecycle(void)
     hset_free(lit);
 }
 
-static void check_hole_reuse_and_no_duplicate(void)
+static void hset_hole_reuse_and_no_duplicate(void)
 {
     uint64_t keys[4] = {0};
-    find_colliding_keys(keys, 4, 63, 0, 1);
+    utils_find_colliding_keys(keys, 4, 63, 0, 1);
 
     struct hset *hs = nullptr;
     hs = hset_put(hs, keys[0]);
@@ -165,16 +148,16 @@ static void check_hole_reuse_and_no_duplicate(void)
 
     const uint64_t exp_keys[] = { keys[1], keys[3] };
     const bool present[] = { true, true };
-    check_hset_model(test_loc_here(), hs, exp_keys, present, 2);
+    hset_check_model(test_loc_here(), hs, exp_keys, present, 2);
 
     hset_free(hs);
 }
 
-static void check_window_saturation_cascade(void)
+static void hset_window_saturation_cascade(void)
 {
     uint64_t keys[9] = {0};
-    find_colliding_keys(keys, 8, 127, 0, 1);
-    find_colliding_keys(&keys[8], 1, 127, 64, 1);
+    utils_find_colliding_keys(keys, 8, 127, 0, 1);
+    utils_find_colliding_keys(&keys[8], 1, 127, 64, 1);
 
     struct hset *hs = nullptr;
     bool present[9] = {0};
@@ -193,11 +176,11 @@ static void check_window_saturation_cascade(void)
     expect_eq(hs->len, 9ULL);
     expect_eq(hs->cap, 128ULL);
 
-    check_hset_model(test_loc_here(), hs, keys, present, 9);
+    hset_check_model(test_loc_here(), hs, keys, present, 9);
     hset_free(hs);
 }
 
-static void check_sparse_clone(void)
+static void hset_sparse_clone(void)
 {
     // Case 1: Large growth followed by heavy deletions so src->cap >> src->len.
     struct hset *src = nullptr;
@@ -237,8 +220,8 @@ static void check_sparse_clone(void)
 
     // Case 2: Cascaded sparse collision set (cap == 128, len == 2).
     uint64_t coll[9] = {0};
-    find_colliding_keys(coll, 8, 127, 0, 1);
-    find_colliding_keys(&coll[8], 1, 127, 64, 1);
+    utils_find_colliding_keys(coll, 8, 127, 0, 1);
+    utils_find_colliding_keys(&coll[8], 1, 127, 64, 1);
 
     struct hset *casc = nullptr;
     for (size_t i = 0; i < 9; ++i)
@@ -260,13 +243,13 @@ static void check_sparse_clone(void)
     hset_free(casc);
 }
 
-static void check_set_algebra(void)
+static void hset_set_algebra(void)
 {
     struct hset *nil = nullptr;
-    struct hset *empty = hset_reserve(8);
-    struct hset *a = make_hset(1, 2, 3, 4);
-    struct hset *b = make_hset(3, 4, 5, 6);
-    struct hset *c = make_hset(7, 8);
+    struct hset *empty = hset_alloc(8);
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+    struct hset *c = hset_from(7, 8);
 
     // eq across nullptr, empty allocated, and different capacities.
     expect(hset_eq(nil, nil));
@@ -276,7 +259,7 @@ static void check_set_algebra(void)
     expect(!hset_eq(nil, a));
     expect(!hset_eq(a, b));
 
-    struct hset *a_big = hset_reserve(64);
+    struct hset *a_big = hset_alloc(64);
     for (uint64_t k = 4; k >= 1; --k)
         a_big = hset_put(a_big, k);
     expect_gt(a_big->cap, a->cap);
@@ -292,7 +275,7 @@ static void check_set_algebra(void)
     expect(hset_eq(u_rn, a));
 
     struct hset *u_ab = hset_union(a, b);
-    struct hset *exp_u = make_hset(1, 2, 3, 4, 5, 6);
+    struct hset *exp_u = hset_from(1, 2, 3, 4, 5, 6);
     expect(hset_eq(u_ab, exp_u));
 
     // intersect
@@ -301,7 +284,7 @@ static void check_set_algebra(void)
     expect_null(hset_intersect(a, c));
 
     struct hset *i_ab = hset_intersect(a, b);
-    struct hset *exp_i = make_hset(3, 4);
+    struct hset *exp_i = hset_from(3, 4);
     expect(hset_eq(i_ab, exp_i));
 
     // diff
@@ -314,11 +297,11 @@ static void check_set_algebra(void)
     expect(hset_eq(d_an, a));
 
     struct hset *d_ab = hset_diff(a, b);
-    struct hset *exp_d_ab = make_hset(1, 2);
+    struct hset *exp_d_ab = hset_from(1, 2);
     expect(hset_eq(d_ab, exp_d_ab));
 
     struct hset *d_ba = hset_diff(b, a);
-    struct hset *exp_d_ba = make_hset(5, 6);
+    struct hset *exp_d_ba = hset_from(5, 6);
     expect(hset_eq(d_ba, exp_d_ba));
 
     // Identity: (A \ B) U (A ^ B) == A
@@ -326,7 +309,7 @@ static void check_set_algebra(void)
     expect(hset_eq(reconstructed, a));
 
     // Deterministic RNG churn algebra check.
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
     struct hset *ra = nullptr;
     struct hset *rb = nullptr;
     for (size_t i = 0; i < 120; ++i) {
@@ -374,9 +357,9 @@ static void check_set_algebra(void)
     hset_free(empty);
 }
 
-static void check_hset_str_fmt(void)
+static void hset_str_fmt(void)
 {
-    struct hset *hs = make_hset(0x1a);
+    struct hset *hs = hset_from(0x1a);
     require_not_null(hs);
 
     char buf[32] = {0};
@@ -397,19 +380,14 @@ static void check_hset_str_fmt(void)
 
 
 // -----------------------------------------------------------------------------
-// main
+// suite
 // -----------------------------------------------------------------------------
 
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_nullptr_and_lifecycle),
-        test_case(check_hole_reuse_and_no_duplicate),
-        test_case(check_window_saturation_cascade),
-        test_case(check_sparse_clone),
-        test_case(check_set_algebra),
-        test_case(check_hset_str_fmt),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
-}
+static const struct test_case hset_tests[] = {
+    test_case(hset_nullptr_and_lifecycle),
+    test_case(hset_hole_reuse_and_no_duplicate),
+    test_case(hset_window_saturation_cascade),
+    test_case(hset_sparse_clone),
+    test_case(hset_set_algebra),
+    test_case(hset_str_fmt),
+};

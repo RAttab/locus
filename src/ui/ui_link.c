@@ -31,7 +31,7 @@ struct ui_link ui_link_new(struct ui_str str)
     const struct ui_link_style *s = &ui_st.link;
 
     return (struct ui_link) {
-        .w = make_ui_widget(engine_dim(ui_str_len(&str), 1)),
+        .w = make_ui_widget(engine_dim(ui_str_cols(&str), 1)),
         .s = *s,
         .str = str,
 
@@ -88,10 +88,13 @@ void ui_link_render(struct ui_link *link, struct ui_layout *layout)
 
     const render_layer layer = render_layer_push(1);
 
-    render_font_bg(
-            layer, link->s.font,
-            fg, bg, rect_pos(link->w),
-            link->str.str, link->str.len);
+    struct str s = ui_str_str(&link->str);
+    if (s.len) {
+        render_font_bg(
+                layer, link->s.font,
+                fg, bg, rect_pos(link->w),
+                s.str, s.len);
+    }
 
     render_layer_pop();
 }

@@ -3,16 +3,12 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/bits.h"
-#include "utils/save.h"
-
-
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
-static void make_pattern(struct bits *bits, size_t len, size_t step, size_t off)
+static void bits_test_make_pattern(
+        struct bits *bits, size_t len, size_t step, size_t off)
 {
     bits_init(bits);
     bits_grow(bits, len);
@@ -20,7 +16,7 @@ static void make_pattern(struct bits *bits, size_t len, size_t step, size_t off)
         bits_set(bits, i);
 }
 
-static void check_bits_model(
+static void bits_check_model(
         struct test_loc loc,
         const struct bits *bits,
         const bool *exp,
@@ -67,7 +63,7 @@ static void check_bits_model(
 // bitops & math
 // -----------------------------------------------------------------------------
 
-static void check_bitops(void)
+static void bits_bitops(void)
 {
     expect_eq(u64_pop(0ULL), 0ULL);
     expect_eq(u64_pop(1ULL), 1ULL);
@@ -106,7 +102,7 @@ static void check_bitops(void)
     expect_eq(u64_ctz(UINT64_MAX), 0ULL);
 }
 
-static void check_math_helpers(void)
+static void bits_math_helpers(void)
 {
     expect_eq(u64_top(0ULL), 0U);
     expect_eq(u64_bot(0ULL), 0U);
@@ -183,7 +179,7 @@ static void check_math_helpers(void)
 // struct bits: lifecycle, ops, flip
 // -----------------------------------------------------------------------------
 
-static void check_bits_basics(void)
+static void bits_basics(void)
 {
     static constexpr size_t lens[] = { 0, 1, 7, 63, 64, 65, 100, 128, 200 };
 
@@ -195,7 +191,7 @@ static void check_bits_basics(void)
         bits_init(&bits);
         bits_grow(&bits, len);
 
-        check_bits_model(test_loc_here(), &bits, exp, len);
+        bits_check_model(test_loc_here(), &bits, exp, len);
 
         if (len > 0) {
             bits_set(&bits, 0);
@@ -210,21 +206,21 @@ static void check_bits_basics(void)
                 exp[63] = true;
                 exp[64] = true;
             }
-            check_bits_model(test_loc_here(), &bits, exp, len);
+            bits_check_model(test_loc_here(), &bits, exp, len);
 
             bits_unset(&bits, 0);
             exp[0] = false;
             bits_del(&bits, len - 1);
             exp[len - 1] = false;
             bits_del(&bits, len + 10);
-            check_bits_model(test_loc_here(), &bits, exp, len);
+            bits_check_model(test_loc_here(), &bits, exp, len);
 
             bits_clear(&bits);
             memset(exp, 0, sizeof(exp));
-            check_bits_model(test_loc_here(), &bits, exp, len);
+            bits_check_model(test_loc_here(), &bits, exp, len);
         }
 
-        bits_reset(&bits);
+        bits_free(&bits);
         expect_eq(bits.len, 0ULL);
         expect(bits_inline(&bits));
         expect_eq(bits_count(&bits), 0ULL);
@@ -235,7 +231,7 @@ static void check_bits_basics(void)
     }
 }
 
-static void check_bits_grow_and_put(void)
+static void bits_grow_and_put(void)
 {
     struct bits bits;
     bits_init(&bits);
@@ -274,7 +270,7 @@ static void check_bits_grow_and_put(void)
     bits_free(&bits);
 }
 
-static void check_flip_case(struct test_loc loc, size_t len)
+static void bits_check_flip_case(struct test_loc loc, size_t len)
 {
     test_scope_push(loc, "len=%zu", len);
 
@@ -296,40 +292,40 @@ static void check_flip_case(struct test_loc loc, size_t len)
     }
 
     bits_flip(&bits);
-    check_bits_model(loc, &bits, exp_flip, len);
+    bits_check_model(loc, &bits, exp_flip, len);
     expect(bits_eq(&bits, &manual));
     expect_eq(bits_hash(&bits, 0), bits_hash(&manual, 0));
 
     bits_flip(&bits);
-    check_bits_model(loc, &bits, exp_orig, len);
+    bits_check_model(loc, &bits, exp_orig, len);
 
     bits_clear(&bits);
     bits_flip(&bits);
     for (size_t i = 0; i < len; ++i)
         exp_flip[i] = true;
-    check_bits_model(loc, &bits, exp_flip, len);
+    bits_check_model(loc, &bits, exp_flip, len);
 
     bits_flip(&bits);
     memset(exp_orig, 0, sizeof(exp_orig));
-    check_bits_model(loc, &bits, exp_orig, len);
+    bits_check_model(loc, &bits, exp_orig, len);
 
     bits_free(&manual);
     bits_free(&bits);
     test_scope_pop();
 }
 
-static void check_bits_flip(void)
+static void bits_flip_ops(void)
 {
     static constexpr size_t lens[] = { 0, 1, 5, 7, 63, 64, 65, 100, 128, 200 };
     for (size_t i = 0; i < array_len(lens); ++i)
-        check_flip_case(test_loc_here(), lens[i]);
+        bits_check_flip_case(test_loc_here(), lens[i]);
 }
 
-static void check_bits_copy_and_eq(void)
+static void bits_copy_and_eq(void)
 {
     struct bits small_a, small_b, large_a, large_b, empty;
-    make_pattern(&small_a, 20, 3, 1);
-    make_pattern(&large_a, 150, 7, 2);
+    bits_test_make_pattern(&small_a, 20, 3, 1);
+    bits_test_make_pattern(&large_a, 150, 7, 2);
     bits_init(&small_b);
     bits_init(&large_b);
     bits_init(&empty);
@@ -377,14 +373,14 @@ static void check_bits_copy_and_eq(void)
     bits_free(&small_a);
 }
 
-static void check_bits_set_ops(void)
+static void bits_set_ops(void)
 {
     struct bits lhs, rhs, empty;
     bits_init(&empty);
 
     // Intersect when lhs is longer (heap) than rhs (inline).
-    make_pattern(&lhs, 160, 2, 0);
-    make_pattern(&rhs, 32, 3, 0);
+    bits_test_make_pattern(&lhs, 160, 2, 0);
+    bits_test_make_pattern(&rhs, 32, 3, 0);
     bits_intersect(&lhs, &rhs);
     for (size_t i = 0; i < 160; ++i)
         expect_eq_f(bits_test(&lhs, i), (bool) ((i < 32) && (i % 6 == 0)), "idx=%zu", i);
@@ -395,10 +391,10 @@ static void check_bits_set_ops(void)
     expect_eq(bits_count(&lhs), 0ULL);
 
     // Minus keeps lhs bits beyond rhs->len.
-    bits_reset(&lhs);
-    bits_reset(&rhs);
-    make_pattern(&lhs, 130, 1, 0);
-    make_pattern(&rhs, 70, 2, 0);
+    bits_free(&lhs);
+    bits_free(&rhs);
+    bits_test_make_pattern(&lhs, 130, 1, 0);
+    bits_test_make_pattern(&rhs, 70, 2, 0);
     bits_minus(&lhs, &rhs);
     for (size_t i = 0; i < 130; ++i) {
         bool exp = (i >= 70) || (i % 2 != 0);
@@ -406,8 +402,8 @@ static void check_bits_set_ops(void)
     }
 
     // Contains across different lengths.
-    bits_reset(&lhs);
-    bits_reset(&rhs);
+    bits_free(&lhs);
+    bits_free(&rhs);
     bits_grow(&lhs, 40);
     bits_grow(&rhs, 150);
     bits_set(&lhs, 5);
@@ -423,7 +419,7 @@ static void check_bits_set_ops(void)
     bits_free(&lhs);
 }
 
-static void check_bits_hash_and_dump(void)
+static void bits_hash_and_dump(void)
 {
     struct bits a, b;
     bits_init(&a);
@@ -458,18 +454,18 @@ static void check_bits_hash_and_dump(void)
     bits_free(&a);
 }
 
-static void check_bits_save_load(void)
+static void bits_save_load(void)
 {
     static constexpr size_t lens[] = { 0, 1, 7, 63, 64, 65, 100, 128, 200 };
 
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     for (size_t i = 0; i < array_len(lens); ++i) {
         size_t len = lens[i];
         test_scope("len=%zu", len) {
             struct bits src;
-            make_pattern(&src, len, 5, 1);
+            bits_test_make_pattern(&src, len, 5, 1);
 
             save_mem_reset(save);
             bits_save(&src, save);
@@ -477,7 +473,7 @@ static void check_bits_save_load(void)
 
             // Pre-populate dst with a larger heap bitset to verify clean reset.
             struct bits dst;
-            make_pattern(&dst, 200, 1, 0);
+            bits_test_make_pattern(&dst, 200, 1, 0);
 
             expect(bits_load(&dst, save));
             expect_eq(dst.len, src.len);
@@ -491,8 +487,8 @@ static void check_bits_save_load(void)
 
     // Sequential multi-bitset save/load framing check.
     struct bits s1, s2, l1, l2;
-    make_pattern(&s1, 33, 3, 0);
-    make_pattern(&s2, 130, 7, 2);
+    bits_test_make_pattern(&s1, 33, 3, 0);
+    bits_test_make_pattern(&s2, 130, 7, 2);
     bits_init(&l1);
     bits_init(&l2);
 
@@ -516,13 +512,13 @@ static void check_bits_save_load(void)
     save_mem_free(save);
 }
 
-static void check_bits_load_corruption(void)
+static void bits_load_corruption(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     struct bits src;
-    make_pattern(&src, 100, 3, 1);
+    bits_test_make_pattern(&src, 100, 3, 1);
 
     save_mem_reset(save);
     bits_save(&src, save);
@@ -534,7 +530,7 @@ static void check_bits_load_corruption(void)
     bytes[0] ^= 0x55;
     save_mem_reset(save);
     struct bits dst;
-    make_pattern(&dst, 150, 2, 0);
+    bits_test_make_pattern(&dst, 150, 2, 0);
     expect(!bits_load(&dst, save));
     expect_eq(dst.len, 0ULL);
     expect(bits_inline(&dst));
@@ -606,7 +602,7 @@ static void check_bits_load_corruption(void)
         size_t len = dirty_lens[i];
         test_scope("dirty_high len=%zu", len) {
             struct bits clean;
-            make_pattern(&clean, len, 2, 0);
+            bits_test_make_pattern(&clean, len, 2, 0);
 
             save_mem_reset(save);
             bits_save(&clean, save);
@@ -636,23 +632,18 @@ static void check_bits_load_corruption(void)
 
 
 // -----------------------------------------------------------------------------
-// main
+// suite
 // -----------------------------------------------------------------------------
 
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_bitops),
-        test_case(check_math_helpers),
-        test_case(check_bits_basics),
-        test_case(check_bits_grow_and_put),
-        test_case(check_bits_flip),
-        test_case(check_bits_copy_and_eq),
-        test_case(check_bits_set_ops),
-        test_case(check_bits_hash_and_dump),
-        test_case(check_bits_save_load),
-        test_case(check_bits_load_corruption),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
-}
+static const struct test_case bits_tests[] = {
+    test_case(bits_bitops),
+    test_case(bits_math_helpers),
+    test_case(bits_basics),
+    test_case(bits_grow_and_put),
+    test_case(bits_flip_ops),
+    test_case(bits_copy_and_eq),
+    test_case(bits_set_ops),
+    test_case(bits_hash_and_dump),
+    test_case(bits_save_load),
+    test_case(bits_load_corruption),
+};

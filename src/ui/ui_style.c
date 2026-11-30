@@ -10,7 +10,7 @@
 
 struct ui_style ui_st = { 0 };
 
-void ui_style_default(void)
+void ui_style_init(void)
 {
     struct ui_style *s = &ui_st;
 

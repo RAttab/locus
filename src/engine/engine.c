@@ -42,7 +42,7 @@ struct
     } while(false)
 
 
-static void glfw_error(int code, const char *msg)
+[[noreturn]] static void glfw_error(int code, const char *msg)
 {
     failf("[glfw] %s (%d)", msg, code);
 }
@@ -83,7 +83,7 @@ static GLAPIENTRY void gl_error(
     default: { type_str = "nil"; break; }
     }
 
-    enum { dbg, err, fail } out = dbg;
+    enum gl_log_out : uint8_t { dbg, err, fail } out = dbg;
     const char *severity_str = nullptr;
     switch (severity)
     {
@@ -147,9 +147,9 @@ void engine_init(void)
     glfwSetInputMode(engine.window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
 
     events_init();
-    shaders_populate();
-    textures_populate();
-    engine.glyph = fonts_populate();
+    shaders_init();
+    textures_init();
+    engine.glyph = fonts_init();
     render_init();
     ux_init();
 
@@ -162,7 +162,7 @@ void engine_init(void)
 
 void engine_close(void)
 {
-    ux_free();
+    ux_close();
     render_close();
     fonts_close();
     textures_close();

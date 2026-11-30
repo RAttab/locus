@@ -7,7 +7,6 @@
 
 #include <math.h>
 #include <stdint.h>
-#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 #include <stdio.h>
@@ -23,16 +22,12 @@
 // compiler
 // -----------------------------------------------------------------------------
 
-#define locus_unused        __attribute__((__unused__))
-#define locus_packed        __attribute__((__packed__))
-#define locus_aligned(x)    __attribute__((__aligned__ (x)))
-#define locus_printf(x,y)   __attribute__((format(printf, x, y)))
-#define locus_always_inline __attribute__((always_inline))
-
 #define likely(x)    __builtin_expect(x, 1)
 #define unlikely(x)  __builtin_expect(x, 0)
 
 #define locus_atomic _Atomic
+#define locus_alloc(free_fn) [[nodiscard, gnu::malloc(free_fn, 1)]]
+#define locus_cleanup(fn) [[gnu::cleanup(fn)]]
 
 
 constexpr size_t sys_cache_line_len = 64;

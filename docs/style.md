@@ -29,10 +29,6 @@ and GNU extensions where they reduce boilerplate or catch bugs.
     foundational types, enums, and forward declarations. `src/<mod>.h` includes
     `<mod>/types.h` first, and other modules may `#include "<mod>/types.h"`
     directly to avoid cyclic umbrella-header dependencies.
-  - **Current exception**: `src/utils/` currently lacks a `src/utils.h` umbrella
-    header and manages `#include "common.h"` / `#include "utils/*.h"` per file
-    (tracked in [`todo.md`](todo.md) to unify under a top-level `src/utils.h`
-    included everywhere).
 - **Internal linkage**: Because submodules share a translation unit, keep
   module-private helpers and state `static`. For C99/C23 `inline` functions in
   headers, emit the external definition once in the `.c` unit (`extern void
@@ -51,15 +47,27 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 | Functions | `<type>_<verb>` or `<mod>_<noun>_<verb>` | `htable_put()`, `ui_panel_render()`, `render_rect_fill()` |
 | Value constructors | `make_<type>(...)` | `make_pos()`, `make_rect()`, `make_rgba()`, `make_coord()` |
 | Zero / empty sentinels | `<type>_nil()` / `<type>_is_nil()` | `rect_nil()`, `rgba_is_nil()`, `coord_is_nil()` |
-| Lifecycle pairs | `_new`/`_free`, `_init`/`_close` or `_free`, `_alloc`/`_free`, `_reserve`/`_free` | `ui_tree_new()` / `ui_tree_free()`, `engine_init()` / `engine_close()` |
+| Lifecycle pairs | `make_<type>`, `<type>_new`, `<type>_init`, `<type>_alloc`, `<type>_open`/`_close`, `<mod>_init`/`_close`, `_clone`/`_copy`/`_clear`/`_reset`/`_free` | `ui_button_new()`, `bits_init()` / `bits_free()`, `vec64_alloc()`, `mfile_open()` / `mfile_close()` |
 | Enums | Fixed underlying type; `0` is `<stem>_nil`, count is `<stem>_len` | `enum ux_view : uint8_t { ux_view_nil = 0, ..., ux_view_len };` |
 | Projectionclip variants | `_a` suffix takes explicit clip/projection `struct rect area` | `render_line()` vs. `render_line_a()` |
 | Styled constructors | `_s` suffix takes explicit style override | `ui_button_new()` vs. `ui_button_new_s()` |
 
+### Lifecycle
+
+| Category | Constructor / Init | Teardown | State Ops | Contract & Attributes | Examples |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Pure value (POD)** | `make_<type>(...)` | *(none)* | `<type>_nil()`, `<type>_is_nil(v)` | Value return; zero heap/OS resources. | `make_pos()`, `make_rgba()`, `make_rng()`, `make_symbol()`, `make_ui_layout()` |
+| **Value-returned resource struct** | `<type>_new(...)`, `<type>_new_s(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Value return; caller owns struct; `_free` is `{0}`-safe and zeroes pointers. | `ui_button_new()`, `ui_tree_new()`, `ui_values_new()` |
+| **In-place struct** | `<type>_init(struct <type> *, ...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)`, `<type>_reset(...)` | Initializes via pointer; `_free` is `{0}`-safe and zeroes fields. | `bits_init()` / `bits_free()`, `heap_init()` / `heap_free()`, `strbuf_init()` / `strbuf_free()`, `htable_free()` |
+| **Heap object / FAM** | `<type>_alloc(...)`, `<type>_from(...)`, `<type>_clone(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Returns `struct <type> *` (`[[nodiscard, gnu::malloc]]`); `_free(nullptr)` is no-op. | `vec64_alloc()`, `hset_alloc()`, `hset_from()`, `save_mem_alloc()`, `ui_panel_alloc_menu()`, `threads_alloc()` |
+| **OS / I/O handle** | `<type>_open(...)`, `<type>_create*(...)`, `<type>_load(...)` | `<type>_close(...)` | `<type>_reset(...)` | Owns fd / `DIR *` / `mmap`; `_close` is null/`{0}`-safe. | `mfile_open()` / `mfile_close()`, `dir_it_open()` / `dir_it_close()`, `save_file_create()` / `save_file_close()`, `config_read()` / `config_close()` |
+| **Module singleton** | `<mod>_init(...)` | `<mod>_close(void)` | `<mod>_reset(void)` | Process/subsystem global state; symmetric `_init` / `_close`. | `engine_init()` / `engine_close()`, `ux_init()` / `ux_close()`, `ui_clipboard_init()` / `ui_clipboard_close()` |
+| **Copy / Clear / Reset** | — | — | `_clone`, `_copy`, `_clear`, `_reset` | `_clone` allocates new copy; `_copy(dst, src)` writes into existing `dst`; `_clear` empties keeping cap; `_reset` rewinds/restores defaults (**never frees**). | `vec64_clone()`, `bits_copy()`, `htable_clear()`, `strbuf_clear()`, `save_mem_reset()`, `ux_reset()` |
+
 ## Formatting
 
 - **Indentation & width**: 4 spaces, no tabs in C files (tabs only in `Makefile`
-  recipes and `.S` assembly). Target ~80 columns.
+  recipes and `.S` assembly). Target ~100 columns.
 - **Pointers**: Bind `*` to the variable name (`struct save *save`), or after a
   space in unnamed parameter prototypes (`void save_mem_free(struct save *);`).
 - **Braces**:
@@ -84,11 +92,14 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
     instead of anonymous `enum`s or `#define` numeric macros. Reserve `enum`
     strictly for actual enumerations of distinct variants with a fixed
     underlying type.
-  - Use `nullptr` for null pointers (legacy files still contain `NULL`; prefer
-    `nullptr` in new/touched code).
+  - Use `nullptr` for null pointers.
+  - Use unnamed parameters in function definitions when a parameter is unused
+    (`void ux_log_msg(enum status_type type, const char *msg, size_t)`).
   - Use `auto` for iterator loops (`for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`).
   - Specify fixed enum widths (`enum status_type : uint8_t`) and verify binary
     layouts with `static_assert(sizeof(...) == ...)`.
+  - Rely on built-in C23 `bool`/`true`/`false`, `static_assert`, `alignas`,
+    `<stdbit.h>`, and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`).
 - **Zeroed memory & intrusive containers**:
   - Allocate exclusively through `mem_alloc*`, `mem_array_alloc*`, and
     `mem_struct_alloc*` (`src/common.h`), which zero-initialize both fresh and
@@ -111,16 +122,26 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
   - Implement value-typed generic containers with parameterized include headers
     (`utils/vecx.h`, `utils/ringx.h`) that `#undef` all parameters at EOF.
 - **Compiler attributes & builtins (no raw `__` in module code)**:
-  - **Rule**: C23 `[[...]]` attributes (both standard `[[nodiscard]]`,
-    `[[noreturn]]`, `[[fallthrough]]`, `[[maybe_unused]]` and `[[gnu::...]]`)
-    are clean on their own and **exempt** from wrapping—use them directly.
+  - **Rule**: C23 `[[...]]` attributes (standard `[[nodiscard]]`, `[[noreturn]]`,
+    `[[fallthrough]]`, `[[maybe_unused]]` and `[[gnu::...]]` such as
+    `[[gnu::packed]]`, `[[gnu::aligned(n)]]`, `[[gnu::format(printf, ...)]]`,
+    `[[gnu::always_inline]]`, `[[gnu::malloc]]`, `[[gnu::malloc(dealloc, idx)]]`,
+    `[[gnu::alloc_size(...)]]`, `[[gnu::cleanup(fn)]]`) and `alignas(n)` are
+    clean on their own and **exempt** from wrapping—use them directly.
     Never scatter raw `__attribute__((...))`, `__builtin_*`, or compiler
     `#pragma`s (other than `#pragma once`) across module code; wrap those in a
     `locus_*` macro in `src/common.h` (or a typed `inline` wrapper such as
     `u64_clz()` in `utils/bits.h`).
-  - Existing wrappers in `src/common.h`: `locus_unused`, `locus_packed`,
-    `locus_aligned(n)`, `locus_printf(fmt, args)`, `locus_always_inline`,
-    `locus_atomic`, and `likely()` / `unlikely()`.
+  - Existing wrappers in `src/common.h`: `locus_atomic`, `locus_alloc(free_fn)`
+    (shorthand for `[[nodiscard, gnu::malloc(free_fn, 1)]]`), `locus_cleanup(fn)`
+    (shorthand for `[[gnu::cleanup(fn)]]`), and `likely()` /
+    `unlikely()` (`locus_unused`, `locus_packed`, `locus_aligned`, `locus_printf`,
+    and `locus_always_inline` are retired).
+  - Apply `[[nodiscard]]` on reallocating value-pointer containers (`vec*`,
+    `ring*`, `hset_put`) and constructors/allocators; apply `[[gnu::malloc]]`
+    on `inline` allocators and `locus_alloc(dealloc)` on out-of-line
+    heap allocators. Use `locus_cleanup(fn)` where it cleanly simplifies
+    local scope cleanup.
 - **Embedded assets (`#embed`)**: Embed raw assets directly as `static constexpr
   uint8_t` arrays via C23 `#embed "res/..."` (`--embed-dir=.` in `Makefile`),
   using `sizeof(...)` for length so `-MMD` tracks asset dependencies automatically.
@@ -156,18 +177,11 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 
 ## Planned C23/C2y & GCC Additions
 
-Remaining compiler/library idioms slated for `Utils` / `Normalize`:
+Remaining compiler/library idioms slated for future stages:
 
-### 1. Scope-Bound Cleanup (`[[gnu::cleanup(fn)]]` / C2y `defer`)
-Use `[[gnu::cleanup(fn)]]` (or C2y `defer` once stabilized in GCC) to eliminate
-forgotten `*_free()` calls, `goto fail_*` ladders, and unbalanced
-`render_layer_push()` / `render_layer_pop()` pairs:
-```c
-static inline void cleanup_fd(int *fd) { if (*fd >= 0) close(*fd); }
-[[gnu::cleanup(cleanup_fd)]] int fd = open(path, O_RDONLY);
-```
-Pairing a scope guard with `render_layer_push()` also guarantees balanced layer
-pops on early `return`s in UI widgets.
+### 1. C2y `defer`
+Pair `defer` (once stabilized in GCC) with `render_layer_push()` /
+`render_layer_pop()` and multi-step resource cleanup.
 
 ### 2. Constructor & Destructor Hooks (`[[gnu::constructor]]` / `[[gnu::destructor]]`)
 - **`[[gnu::destructor]]`**: Automatically tear down lazy module-static
@@ -177,23 +191,3 @@ pops on early `return`s in UI widgets.
 - **`[[gnu::constructor]]`**: Self-register UX views, editor tools, or asset
   importers into a table at startup instead of maintaining central registration
   lists.
-
-### 3. `[[nodiscard]]`
-Apply `[[nodiscard]]` directly on reallocating value-pointer containers
-(`vec*_append`, `vec*_grow`, `ring*_push`, `hset_put`) where ignoring the
-return value silently leaks or uses a freed pointer, and on `save_read_magic()`.
-
-### 4. `<stdckdint.h>` & `<stdbit.h>`
-- Replace ad-hoc overflow/saturation helpers with C23 `<stdckdint.h>`
-  (`ckd_add`, `ckd_sub`, `ckd_mul`), which compile directly to hardware carry/
-  overflow flag branches on x86-64.
-- Replace `long`-width-sensitive `__builtin_clzl` / `__builtin_ctzl` internals
-  inside `utils/bits.h` with type-generic `<stdbit.h>` (`stdc_leading_zeros`,
-  `stdc_trailing_zeros`, `stdc_count_ones`, `stdc_bit_ceil`).
-
-### 5. Allocator Ownership Attributes (`[[gnu::malloc]]`)
-Apply `[[gnu::malloc]]` / `[[gnu::malloc(dealloc, idx)]]` and
-`[[gnu::alloc_size(...)]]` to `mem_alloc*` and custom constructors
-(`save_mem_new`, `hset_reserve`, `dir_it`). GCC's optimizer uses aliasing
-guarantees on fresh pointers, and `-fanalyzer` statically flags leaks, double
-frees, and mismatched deallocators.

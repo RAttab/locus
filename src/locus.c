@@ -5,10 +5,6 @@
 
 #include "editor.h"
 #include "engine.h"
-#include "utils/fs.h"
-#include "utils/time.h"
-#include "utils/symbol.h"
-#include "utils/config.h"
 
 #include <unistd.h>
 

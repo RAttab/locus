@@ -8,13 +8,15 @@
 // layout
 // -----------------------------------------------------------------------------
 
+extern inline struct ui_layout ui_layout_nil(void);
+
 void ui_layout_resize(struct ui_layout *layout, struct dim dim)
 {
     layout->base.dim = dim;
     layout->row.dim = make_dim(dim.w, 0);
 }
 
-struct ui_layout ui_layout_new(struct pos pos, struct dim dim)
+struct ui_layout make_ui_layout(struct pos pos, struct dim dim)
 {
     struct ui_layout layout = { 0 };
     layout.base.pos = pos;
@@ -57,7 +59,7 @@ void ui_layout_add(struct ui_layout *layout, ui_widget *widget)
 
 struct ui_layout ui_layout_inner(struct ui_layout *layout)
 {
-    return ui_layout_new(layout->row.pos, layout->row.dim);
+    return make_ui_layout(layout->row.pos, layout->row.dim);
 }
 
 struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
@@ -66,7 +68,7 @@ struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
     unit height = layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y);
 
     struct ui_layout inner =
-        ui_layout_new(layout->row.pos, make_dim(width,  height));
+        make_ui_layout(layout->row.pos, make_dim(width,  height));
 
     if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right) {
         layout->row.pos.x += width;
@@ -89,7 +91,7 @@ struct ui_layout ui_layout_split_y(struct ui_layout *layout, unit height)
     unit width = layout->base.dim.w;
 
     struct ui_layout inner =
-        ui_layout_new(layout->row.pos, make_dim(width,  height));
+        make_ui_layout(layout->row.pos, make_dim(width,  height));
 
     if ((layout->dir & ui_layout_vert_mask) == ui_layout_up_down) {
         layout->row.pos.y += height;

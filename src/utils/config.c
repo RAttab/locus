@@ -3,13 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/config.h"
-#include "utils/err.h"
 
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 
 // -----------------------------------------------------------------------------
@@ -47,7 +41,7 @@ static bool reader_init(struct reader *reader, const char *path)
     }
 
     reader->file = (struct mfile) { .ptr = ptr, .len = len };
-    reader->ctx = token_init_stderr(
+    reader->ctx = token_ctx_alloc(
             &reader->tok, path, reader->file.ptr, reader->file.len);
     return true;
 }
@@ -159,9 +153,9 @@ uint64_t reader_symbol_table(
 {
     if (len && unlikely(!table[0].hash)) {
         for (size_t i = 0; i < len; ++i) {
-            size_t str_len = strnlen(table[i].str, symbol_cap + 1);
-            assert(str_len <= symbol_cap);
-            table[i].hash = hash_bytes(hash_init(), table[i].str, str_len);
+            struct str s = make_str_cstr_n(table[i].str, symbol_cap + 1);
+            assert(s.len <= symbol_cap);
+            table[i].hash = str_hash(s);
         }
     }
 
@@ -376,7 +370,7 @@ void writer_atom(struct writer *writer, const struct symbol *val)
 
 struct reader *config_read(struct config *config, const char *path)
 {
-    *config = (struct config) { .read = true };
+    *config = (struct config) {0};
     size_t path_len = strnlen(path, sizeof(config->path));
     if (path_len >= sizeof(config->path)) {
         errf("config path too long: '%s'", path);
@@ -385,12 +379,14 @@ struct reader *config_read(struct config *config, const char *path)
 
     memcpy(config->path, path, path_len + 1);
     if (!reader_init(&config->impl.read, config->path)) return nullptr;
+
+    config->mode = config_mode_read;
     return &config->impl.read;
 }
 
 struct writer *config_write(struct config *config, const char *path)
 {
-    *config = (struct config) { .read = false, .impl.write.fd = -1 };
+    *config = (struct config) { .impl.write.fd = -1 };
     size_t path_len = strnlen(path, sizeof(config->path));
     if (path_len + 5 > sizeof(config->path)) {
         errf("config path too long: '%s'", path);
@@ -399,12 +395,22 @@ struct writer *config_write(struct config *config, const char *path)
 
     memcpy(config->path, path, path_len + 1);
     if (!writer_init(&config->impl.write, config->path)) return nullptr;
+
+    config->mode = config_mode_write;
     return &config->impl.write;
 }
 
 bool config_close(struct config *config)
 {
-    if (config->read)
-        return reader_free(&config->impl.read);
-    else return writer_free(&config->impl.write);
+    bool ok = true;
+    switch (config->mode)
+    {
+    case config_mode_nil: { return true; }
+    case config_mode_read: { ok = reader_free(&config->impl.read); break; }
+    case config_mode_write: { ok = writer_free(&config->impl.write); break; }
+    default: { assert(false); }
+    }
+
+    config->mode = config_mode_nil;
+    return ok;
 }

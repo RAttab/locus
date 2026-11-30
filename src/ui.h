@@ -7,14 +7,10 @@
 
 
 #include "common.h"
+#include "utils.h"
 
 #include "engine.h"
 #include "editor.h"
-
-#include "utils/str.h"
-#include "utils/time.h"
-#include "utils/hset.h"
-#include "utils/symbol.h"
 
 #include "ui/types.h"
 

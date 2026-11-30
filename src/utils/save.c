@@ -3,9 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/save.h"
-#include "utils/vec.h"
-#include "utils/err.h"
+
 
 // -----------------------------------------------------------------------------
 // save
@@ -177,7 +175,7 @@ bool save_read_htable(struct save *save, struct htable *ht)
     if (len > (save_cap(save) - save_len(save)) / (2 * sizeof(uint64_t)))
         return false;
 
-    htable_reset(ht);
+    htable_free(ht);
     htable_reserve(ht, len);
 
     for (size_t i = 0; i < len; ++i) {
@@ -196,7 +194,7 @@ bool save_read_htable(struct save *save, struct htable *ht)
     return true;
 
   fail:
-    htable_reset(ht);
+    htable_free(ht);
     return false;
 }
 
@@ -327,18 +325,16 @@ void save_prof_dump(struct save *save)
     if (!save->prof) return;
     struct save_prof *prof = save->prof;
 
-    char buffer[sys_page_len] = {0};
-    char *it = buffer;
-    const char *end = it + sizeof(buffer);
-
-    it += snprintf(it, end - it, "save: {total:");
-    it += str_scaled(save_len(save), it, end - it);
+    locus_cleanup(strbuf_free) struct strbuf out = {0};
+    strbuf_fmt(&out, "save: {total:");
+    strbuf_scaled(&out, save_len(save));
 
     for (enum save_magic magic = 0; magic < save_magic_len; ++magic) {
         if (!prof->bytes[magic]) continue;
 
         const char *str = "";
-        switch(magic) {
+        switch (magic)
+        {
         case save_magic_vec32:  { str = "vc3"; break; }
         case save_magic_vec64:  { str = "vec"; break; }
         case save_magic_ring16: { str = "rg1"; break; }
@@ -348,15 +344,16 @@ void save_prof_dump(struct save *save)
         case save_magic_symbol: { str = "sym"; break; }
         case save_magic_heap:   { str = " hp"; break; }
         case save_magic_bits:   { str = "bit"; break; }
+        case save_magic_str:    { str = "str"; break; }
         default: { assert(false); }
         }
 
-        it += snprintf(it, end - it, "} {%s:", str);
-        it += str_scaled(prof->bytes[magic], it, end - it);
+        strbuf_fmt(&out, "} {%s:", str);
+        strbuf_scaled(&out, prof->bytes[magic]);
     }
 
-    it += snprintf(it, end - it, "}\n");
-    fprintf(stderr, "%s", buffer);
+    strbuf_append(&out, str_lit("}\n"));
+    fprintf(stderr, "%s", strbuf_cstr(&out));
 
     mem_free(save->prof);
     save->prof = nullptr;

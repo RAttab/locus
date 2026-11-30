@@ -56,7 +56,7 @@ struct ux_view_state
 };
 
 void ux_init(void);
-void ux_free(void);
+void ux_close(void);
 
 void *ux_state(enum ux_view);
 enum ux_view ux_slot(enum ux_slot);
@@ -73,11 +73,12 @@ void ux_toggle(enum ux_view);
 
 void ux_log_msg(enum status_type, const char *msg, size_t len);
 void ux_logv(enum status_type, const char *fmt, va_list);
-void ux_log(enum status_type, const char *fmt, ...) locus_printf(2, 3);
+[[gnu::format(printf, 2, 3)]]
+void ux_log(enum status_type, const char *fmt, ...);
 
 
 // -----------------------------------------------------------------------------
 // views
 // -----------------------------------------------------------------------------
 
-void ux_toolbar_alloc(struct ux_view_state *);
+void ux_toolbar_init(struct ux_view_state *);

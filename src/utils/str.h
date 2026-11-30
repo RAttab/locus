@@ -1,52 +1,200 @@
 /* str.h
    Rémi Attab (remi.attab@gmail.com), 09 Dec 2020
    FreeBSD-style copyright and disclaimer apply
-
-   \todo need to write meself a proper string library
 */
 
 #pragma once
 
-#include "common.h"
+struct save;
 
 
 // -----------------------------------------------------------------------------
-// strbuf
+// str (non-owning immutable slice)
 // -----------------------------------------------------------------------------
 
-struct strbuf { size_t len, cap; char *str; };
+struct str { const char *str; size_t len; };
+static_assert(sizeof(struct str) == 16);
 
-void strbuf_alloc(struct strbuf *, size_t cap);
+[[nodiscard]] inline struct str make_str(const char *str, size_t len)
+{
+    assert(str || !len);
+    return (struct str) { .str = str, .len = len };
+}
+
+[[nodiscard]] inline struct str make_str_cstr(const char *cstr)
+{
+    return cstr ? make_str(cstr, strlen(cstr)) : (struct str) {0};
+}
+
+[[nodiscard]] inline struct str make_str_cstr_n(const char *cstr, size_t max)
+{
+    if (!cstr) return (struct str) {0};
+    // Avoid strnlen() here: inlined calls with max > sizeof(lit) trigger
+    // GCC -Wstringop-overread under -O1/ASan even when cstr is NUL-terminated.
+    size_t len = 0;
+    while (len < max && cstr[len]) len++;
+    return make_str(cstr, len);
+}
+
+#define str_lit(lit) make_str(("" lit), sizeof("" lit) - 1)
+
+[[nodiscard]] inline struct str str_nil(void) { return (struct str) {0}; }
+[[nodiscard]] inline bool str_is_nil(struct str s) { return !s.str && !s.len; }
+[[nodiscard]] inline bool str_empty(struct str s) { return !s.len; }
+
+// slicing & trimming
+[[nodiscard]] struct str str_slice(struct str s, size_t start, size_t end);
+[[nodiscard]] struct str str_sub(struct str s, size_t pos, size_t len);
+[[nodiscard]] struct str str_head(struct str s, size_t n);
+[[nodiscard]] struct str str_tail(struct str s, size_t n);
+[[nodiscard]] struct str str_drop_head(struct str s, size_t n);
+[[nodiscard]] struct str str_drop_tail(struct str s, size_t n);
+
+[[nodiscard]] struct str str_trim_left(struct str s);
+[[nodiscard]] struct str str_trim_right(struct str s);
+[[nodiscard]] struct str str_trim(struct str s);
+
+// comparison, search, & hashing
+[[nodiscard]] int str_cmp(struct str lhs, struct str rhs);
+[[nodiscard]] bool str_eq(struct str lhs, struct str rhs);
+[[nodiscard]] int str_cmp_ci(struct str lhs, struct str rhs);
+[[nodiscard]] bool str_eq_ci(struct str lhs, struct str rhs);
+
+[[nodiscard]] bool str_starts_with(struct str s, struct str prefix);
+[[nodiscard]] bool str_ends_with(struct str s, struct str suffix);
+[[nodiscard]] bool str_contains(struct str s, struct str needle);
+
+[[nodiscard]] size_t str_find(struct str s, struct str needle);
+[[nodiscard]] size_t str_find_char(struct str s, char c);
+[[nodiscard]] size_t str_rfind_char(struct str s, char c);
+[[nodiscard]] size_t str_skip_spaces(struct str s);
+
+[[nodiscard]] static inline hash_val str_hash_seed(hash_val seed, struct str s)
+{
+    return s.len ? hash_bytes(seed, s.str, s.len) : seed;
+}
+
+[[nodiscard]] static inline hash_val str_hash(struct str s)
+{
+    return str_hash_seed(hash_init(), s);
+}
+
+#define str_hash_lit(lit) str_hash(str_lit(lit))
+
+// non-allocating splitting & iteration
+struct str_split
+{
+    bool ok;
+    struct str head;
+    struct str tail;
+};
+
+[[nodiscard]] struct str_split str_cut_char(struct str s, char delim);
+[[nodiscard]] struct str_split str_rcut_char(struct str s, char delim);
+[[nodiscard]] struct str_split str_cut_str(struct str s, struct str delim);
+bool str_next_line(struct str *it, struct str *line);
+bool str_next_token(struct str *it, char delim, struct str *tok);
+
+
+// -----------------------------------------------------------------------------
+// strbuf (owned growable NUL-terminated buffer; {0} is valid empty)
+// -----------------------------------------------------------------------------
+
+struct strbuf
+{
+    size_t len, cap;
+    char *str;
+};
+static_assert(sizeof(struct strbuf) == 24);
+
+void strbuf_init(struct strbuf *, size_t cap);
+void strbuf_reserve(struct strbuf *, size_t cap);
 void strbuf_free(struct strbuf *);
+[[nodiscard]] struct strbuf strbuf_clone(const struct strbuf *);
+[[nodiscard]] struct strbuf strbuf_from(struct str);
+struct strbuf *strbuf_clear(struct strbuf *);
 
-inline char *strbuf_it(struct strbuf *buf) { return buf->str + buf->len; }
-inline size_t strbuf_len(struct strbuf *buf) { return buf->cap - buf->len; }
-struct strbuf *strbuf_reset(struct strbuf *);
+[[nodiscard]] inline size_t strbuf_len(const struct strbuf *buf) { return buf->len; }
+[[nodiscard]] inline size_t strbuf_cap(const struct strbuf *buf) { return buf->cap; }
+[[nodiscard]] inline bool strbuf_empty(const struct strbuf *buf) { return !buf->len; }
 
-const char *strbuf_fmt(struct strbuf *, const char *fmt, ...) locus_printf(2, 3);
+[[nodiscard]] inline const char *strbuf_cstr(const struct strbuf *buf)
+{
+    return buf->str ? buf->str : "";
+}
+
+[[nodiscard]] inline struct str strbuf_str(const struct strbuf *buf)
+{
+    return make_str(strbuf_cstr(buf), buf->len);
+}
+
+[[nodiscard]] char *strbuf_grow_tail(struct strbuf *, size_t extra);
+void strbuf_commit(struct strbuf *, size_t written);
+void strbuf_trunc(struct strbuf *, size_t len);
+
+// assignment, appending, formatting, & editing
+void strbuf_set(struct strbuf *, struct str);
+void strbuf_set_cstr(struct strbuf *, const char *);
+void strbuf_push(struct strbuf *, char c);
+void strbuf_append(struct strbuf *, struct str);
+void strbuf_append_cstr(struct strbuf *, const char *);
+void strbuf_append_n(struct strbuf *, char c, size_t count);
+
+[[gnu::format(printf, 2, 3)]]
+const char *strbuf_fmt(struct strbuf *, const char *fmt, ...);
+[[gnu::format(printf, 2, 0)]]
+const char *strbuf_vfmt(struct strbuf *, const char *fmt, va_list);
+
+[[gnu::format(printf, 2, 3)]]
+const char *strbuf_setf(struct strbuf *, const char *fmt, ...);
+[[gnu::format(printf, 2, 0)]]
+const char *strbuf_vsetf(struct strbuf *, const char *fmt, va_list);
+
+void strbuf_insert(struct strbuf *, size_t pos, struct str);
+void strbuf_insert_char(struct strbuf *, size_t pos, char c);
+void strbuf_erase(struct strbuf *, size_t pos, size_t len);
+void strbuf_replace(struct strbuf *, size_t pos, size_t len, struct str repl);
+
+void strbuf_to_upper(struct strbuf *);
+void strbuf_to_lower(struct strbuf *);
 
 
 // -----------------------------------------------------------------------------
-// str
+// serialization (save_magic_str = 0x0A in utils/save.h)
 // -----------------------------------------------------------------------------
 
-bool str_starts_with(const char *str, const char *prefix);
-bool str_ends_with(const char *str, const char *prefix);
-size_t str_find(const char *str, size_t len, const char *match, size_t match_len);
+void str_save(struct str, struct save *);
+inline void strbuf_save(const struct strbuf *buf, struct save *save)
+{
+    str_save(strbuf_str(buf), save);
+}
+[[nodiscard]] bool strbuf_load(struct strbuf *, struct save *);
+
+
+// -----------------------------------------------------------------------------
+// conversions & char helpers
+// -----------------------------------------------------------------------------
 
 size_t str_utoa(uint64_t val, char *dst, size_t len);
 size_t str_utox(uint64_t val, char *dst, size_t len);
-
-size_t str_atod(const char *src, size_t len, int64_t *dst);
-size_t str_atou(const char *src, size_t len, uint64_t *dst);
-size_t str_atox(const char *src, size_t len, uint64_t *dst);
+void strbuf_utoa(struct strbuf *, uint64_t val, size_t width);
+void strbuf_utox(struct strbuf *, uint64_t val, size_t width);
 
 constexpr size_t str_scaled_len = 4;
 size_t str_scaled(uint64_t val, char *dst, size_t len);
-const char *strbuf_scaled(struct strbuf *buf, uint64_t val);
-
 size_t str_scaled_f(double val, char *dst, size_t len);
-const char *strbuf_scaled_f(struct strbuf *buf, double val);
+const char *strbuf_scaled(struct strbuf *, uint64_t val);
+const char *strbuf_scaled_f(struct strbuf *, double val);
+
+// prefix parsers (return bytes consumed for token/lexer)
+size_t str_atod(struct str src, int64_t *dst);
+size_t str_atou(struct str src, uint64_t *dst);
+size_t str_atox(struct str src, uint64_t *dst);
+
+// strict full-string parsers (reject trailing chars and overflow)
+[[nodiscard]] bool str_parse_i64(struct str src, int64_t *dst);
+[[nodiscard]] bool str_parse_u64(struct str src, uint64_t *dst);
+[[nodiscard]] bool str_parse_hex(struct str src, uint64_t *dst);
 
 inline char str_hexchar(uint8_t val)
 {
@@ -64,7 +212,8 @@ inline uint8_t str_charhex(char val)
 
 inline bool str_is_number(char c)
 {
-    switch (c) {
+    switch (c)
+    {
     case '-': case 'x':
     case '0'...'9':
     case 'a'...'f':
@@ -77,7 +226,8 @@ inline bool str_is_number(char c)
 
 inline bool str_is_vowel(char c)
 {
-    switch (c) {
+    switch (c)
+    {
     case 'a': case 'e': case 'i': case 'o': case 'u': case 'y':
     case 'A': case 'E': case 'I': case 'O': case 'U': case 'Y':
         return true;
@@ -96,6 +246,7 @@ inline void str_to_upper_case(char *str, size_t len)
     for (size_t i = 0; i < len; ++i)
         str[i] = str_upper_case(str[i]);
 }
+
 inline void str_to_lower_case(char *str, size_t len)
 {
     for (size_t i = 0; i < len; ++i)
@@ -103,7 +254,6 @@ inline void str_to_lower_case(char *str, size_t len)
 }
 
 inline bool str_is_space(char c) { return (unsigned char) c <= 0x20; }
-size_t str_skip_spaces(const char *str, size_t len);
 
 char str_keycode_shift(unsigned char c);
 
@@ -114,19 +264,17 @@ char str_keycode_shift(unsigned char c);
 
 struct rowcol { uint16_t row, col; };
 
-struct rowcol rowcol(const char *str, size_t len);
-struct rowcol rowcol_add(struct rowcol, struct rowcol);
+[[nodiscard]] struct rowcol rowcol_from_str(struct str);
+[[nodiscard]] struct rowcol rowcol_add(struct rowcol, struct rowcol);
 
-inline int rowcol_cmp(struct rowcol lhs, struct rowcol rhs)
+[[nodiscard]] inline int rowcol_cmp(struct rowcol lhs, struct rowcol rhs)
 {
-    return lhs.row == rhs.row ? (
-            lhs.col < rhs.col ? -1 :
-            lhs.col > rhs.col ? +1 : 0) : (
-                    lhs.row < rhs.row ? -1 :
-                    lhs.row > rhs.row ? +1 : 0);
+    if (lhs.row != rhs.row) return lhs.row < rhs.row ? -1 : 1;
+    if (lhs.col != rhs.col) return lhs.col < rhs.col ? -1 : 1;
+    return 0;
 }
 
-inline struct rowcol make_rowcol(uint16_t row, int16_t col)
+[[nodiscard]] inline struct rowcol make_rowcol(uint16_t row, uint16_t col)
 {
     return (struct rowcol) { .row = row, .col = col };
 }

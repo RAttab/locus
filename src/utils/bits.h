@@ -5,9 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-#include "utils/hash.h"
-
 struct save;
 
 
@@ -83,7 +80,7 @@ inline uint32_t u32_saturate_add(uint64_t val, uint64_t add)
 // bits
 // -----------------------------------------------------------------------------
 
-struct locus_packed bits
+struct [[gnu::packed]] bits
 {
     size_t len;
     uint64_t bits;
@@ -117,6 +114,8 @@ inline void bits_init(struct bits *bits)
 inline void bits_free(struct bits *bits)
 {
     if (!bits_inline(bits)) mem_free(bits_array(bits));
+    bits->len = 0;
+    bits->bits = 0;
 }
 
 void bits_grow(struct bits *, size_t);
@@ -126,13 +125,6 @@ hash_val bits_hash(const struct bits *, hash_val);
 
 size_t bits_dump(const struct bits *bits, char *dst, size_t len);
 
-inline void bits_reset(struct bits *bits)
-{
-    bits_free(bits);
-    bits->len = 0;
-    bits->bits = 0;
-}
-
 inline void bits_clear(struct bits *bits)
 {
     memset(bits_array(bits), 0, u64_ceil_div(bits->len, 64) * 8);
@@ -141,7 +133,7 @@ inline void bits_clear(struct bits *bits)
 inline void bits_copy(struct bits *dst, const struct bits *src)
 {
     if (unlikely(dst == src)) return;
-    if (dst->len > src->len) bits_reset(dst);
+    if (dst->len > src->len) bits_free(dst);
     bits_grow(dst, src->len);
     memcpy(bits_array(dst), bits_array_c(src), u64_ceil_div(src->len, 64) * 8);
 }

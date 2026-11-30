@@ -8,16 +8,16 @@ thread pools.
 
 | File | Role |
 | :--- | :--- |
-| [`../engine.h`](../engine.h), [`../engine.c`](../engine.c) | Umbrella header and unity TU `#include`-ing all `engine/*.c` files and `glad/gl.c`. |
-| [`glad/gl.h`](glad/gl.h), [`glad/gl.c`](glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.3 Core profile (refreshed via [`scripts/update-glad.sh`](../../scripts/update-glad.sh)). |
-| [`types.h`](types.h) | `unit` (`int64_t`), `struct pos`, `struct dim`, `struct rect` geometry helpers. |
-| [`engine.h`](engine.h) / [`.c`](engine.c) | GLFW window/context lifecycle, 60 Hz main loop, DPI/cell metrics, `~/.locus` setup. |
-| [`events.h`](events.h) / [`.c`](events.c) | Per-frame 64-event consumptive input queue (key, mouse button, scroll) and mouse delta state. |
-| [`shaders.c`](shaders.c) | Embeds (`#embed`), compiles, and links GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`). |
-| [`textures.c`](textures.c) | Decodes embedded 32-bit RLE `.tga` images into mipmapped `GL_TEXTURE_2D`s (no built-in textures currently registered). |
-| [`fonts.c`](fonts.c) | Embeds (`#embed`) and rasterizes `.otf` faces (`base`, `bold`, `italic`) via FreeType into `GL_TEXTURE_2D_ARRAY`s. |
-| [`render.h`](render.h) / [`.c`](render.c) | Z-layer stack and dynamic CPU-batched VAO/VBO/EBO renderer for lines, tris, circles, textures, and text. |
-| [`threads.h`](threads.h) / [`.c`](threads.c) | `pthread` pool allocator with `sched_setaffinity` per-core pinning and atomic join flags. |
+| [`engine.h`](engine.h), [`engine.c`](engine.c) | Umbrella header and unity TU `#include`-ing all `engine/*.c` files and `glad/gl.c`. |
+| [`engine/glad/gl.h`](engine/glad/gl.h), [`engine/glad/gl.c`](engine/glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.3 Core profile (refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
+| [`engine/types.h`](engine/types.h) | `unit` (`int64_t`), `struct pos` (`make_pos`, `pos_nil`, `pos_is_nil`), `struct dim`, `struct rect` geometry helpers. |
+| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | GLFW window/context lifecycle (`engine_init` / `engine_close`), 60 Hz main loop, DPI/cell metrics, `~/.locus` setup. |
+| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 64-event consumptive input queue (key, mouse button, scroll) and mouse delta state. |
+| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`) in `shaders_init()`. |
+| [`engine/textures.c`](engine/textures.c) | Decodes embedded 32-bit RLE `.tga` images into mipmapped `GL_TEXTURE_2D`s in `textures_init()` (no built-in textures currently registered). |
+| [`engine/fonts.c`](engine/fonts.c) | Embeds (`#embed`) and rasterizes `.otf` faces (`base`, `bold`, `italic`) via FreeType into `GL_TEXTURE_2D_ARRAY`s in `fonts_init()`. |
+| [`engine/render.h`](engine/render.h) / [`.c`](engine/render.c) | Z-layer stack and dynamic CPU-batched VAO/VBO/EBO renderer for lines, tris, circles, textures, and text. |
+| [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | `pthread` pool allocator (`threads_init`/`close`, `threads_alloc`/`free`) with `sched_setaffinity` per-core pinning and atomic join flags. |
 
 ## Subsystems
 

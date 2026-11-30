@@ -51,7 +51,7 @@ struct ui_label ui_label_new_s(
         struct ui_str str)
 {
     return (struct ui_label) {
-        .w = make_ui_widget(engine_dim(ui_str_len(&str), 1)),
+        .w = make_ui_widget(engine_dim(ui_str_cols(&str), 1)),
         .s = *s,
         .str = str,
         .disabled = false,
@@ -77,10 +77,11 @@ void ui_label_render(struct ui_label *label, struct ui_layout *layout)
     struct rgba fg = label->disabled ? label->s.disabled : label->s.fg;
     struct rgba bg = label->s.bg;
 
-    const char *start = label->str.str;
-    const char *end = start + label->str.len;
+    struct str s = ui_str_str(&label->str);
+    const char *start = s.str;
+    const char *end = s.len ? start + s.len : start;
 
-    const char *it = label->str.str;
+    const char *it = start;
     if (!label->disabled) while (it < end && *it == '0') ++it;
 
     if (it > start)
@@ -111,6 +112,7 @@ struct ui_values ui_values_new(const struct ui_value *list, size_t len)
 void ui_values_free(struct ui_values *values)
 {
     mem_free(values->list);
+    *values = (struct ui_values) {0};
 }
 
 void ui_values_set(struct ui_values *values, struct ui_label *label, uint64_t user)
@@ -122,7 +124,7 @@ void ui_values_set(struct ui_values *values, struct ui_label *label, uint64_t us
         if (it->user != user) continue;
 
         label->s.fg = it->fg;
-        ui_str_setc(ui_set(label), it->str);
+        strbuf_set_cstr(ui_set(label), it->str);
         return;
     }
 

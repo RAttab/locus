@@ -3,34 +3,29 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/rng.h"
-#include "utils/bits.h"
-
-
 // -----------------------------------------------------------------------------
 // histo
 // -----------------------------------------------------------------------------
 
-constexpr size_t rng_range = 100;
-constexpr size_t rng_iterations = 1000000;
+constexpr size_t rng_histo_range = 100;
+constexpr size_t rng_histo_iters = 1000000;
 
-struct histo
+struct rng_histo
 {
     size_t n, max;
     uint64_t min_val, max_val;
     double sum, sum_sq;
-    size_t buckets[rng_range];
+    size_t buckets[rng_histo_range];
 };
 
-static void histo_reset(struct histo *histo)
+static void rng_histo_reset(struct rng_histo *histo)
 {
-    *histo = (struct histo) { .min_val = UINT64_MAX };
+    *histo = (struct rng_histo) { .min_val = UINT64_MAX };
 }
 
-static bool histo_add(struct histo *histo, uint64_t value)
+static bool rng_histo_add(struct rng_histo *histo, uint64_t value)
 {
-    if (value >= rng_range) return false;
+    if (value >= rng_histo_range) return false;
 
     histo->buckets[value]++;
     histo->max = locus_max(histo->max, histo->buckets[value]);
@@ -42,7 +37,7 @@ static bool histo_add(struct histo *histo, uint64_t value)
     return true;
 }
 
-static void histo_dump(const struct histo *histo, const char *title)
+static void rng_histo_dump(const struct rng_histo *histo, const char *title)
 {
     constexpr size_t rows = 20;
     constexpr size_t cols = 100;
@@ -58,7 +53,7 @@ static void histo_dump(const struct histo *histo, const char *title)
         fprintf(stderr, "[ %s ] %.*s\n", title, (unsigned) pad, line);
     }
 
-    size_t per = u64_ceil_div(rng_range, rows);
+    size_t per = u64_ceil_div(rng_histo_range, rows);
     for (size_t row = 0; row < rows; ++row) {
         size_t sum = 0;
         for (size_t i = 0; i < per; ++i)
@@ -75,15 +70,15 @@ static void histo_dump(const struct histo *histo, const char *title)
     fprintf(stderr, "\n");
 }
 
-static void check_dist(
+static void rng_check_dist(
         struct test_loc loc,
-        const struct histo *histo,
+        const struct rng_histo *histo,
         const double *probs,
         const char *title)
 {
     double mean_exp = 0.0;
     double sq_exp = 0.0;
-    for (size_t k = 0; k < rng_range; ++k) {
+    for (size_t k = 0; k < rng_histo_range; ++k) {
         mean_exp += (double) k * probs[k];
         sq_exp += (double) k * (double) k * probs[k];
     }
@@ -94,7 +89,7 @@ static void check_dist(
     double std_got = sqrt(var_got > 0.0 ? var_got : 0.0);
 
     double chi2 = 0.0;
-    for (size_t k = 0; k < rng_range; ++k) {
+    for (size_t k = 0; k < rng_histo_range; ++k) {
         double exp_cnt = (double) histo->n * probs[k];
         double diff = (double) histo->buckets[k] - exp_cnt;
         chi2 += (diff * diff) / exp_cnt;
@@ -106,16 +101,16 @@ static void check_dist(
     test_scope_push(loc, "dist=%s n=%zu mean=%.4f(exp=%.4f) std=%.4f(exp=%.4f) chi2=%.2f",
                     title, histo->n, mean_got, mean_exp, std_got, std_exp, chi2);
 
-    ok &= expect_eq(histo->n, rng_iterations);
+    ok &= expect_eq(histo->n, rng_histo_iters);
     ok &= expect_eq(histo->min_val, 0);
-    ok &= expect_lt(histo->max_val, rng_range);
+    ok &= expect_lt(histo->max_val, rng_histo_range);
     ok &= expect_near(mean_got, mean_exp, 0.25);
     ok &= expect_near(std_got, std_exp, 0.25);
     ok &= expect_lt(chi2, chi2_max);
 
     test_scope_pop();
 
-    if (!ok) histo_dump(histo, title);
+    if (!ok) rng_histo_dump(histo, title);
 }
 
 
@@ -123,70 +118,70 @@ static void check_dist(
 // checks
 // -----------------------------------------------------------------------------
 
-static void check_uni(void)
+static void rng_dist_uni(void)
 {
-    struct histo histo = {0};
-    histo_reset(&histo);
+    struct rng_histo histo = {0};
+    rng_histo_reset(&histo);
 
-    struct rng rng = rng_make(0);
-    for (size_t it = 0; it < rng_iterations; ++it)
-        require(histo_add(&histo, rng_uni(&rng, 0, rng_range)));
+    struct rng rng = make_rng(0);
+    for (size_t it = 0; it < rng_histo_iters; ++it)
+        require(rng_histo_add(&histo, rng_uni(&rng, 0, rng_histo_range)));
 
-    double probs[rng_range] = {0};
-    for (size_t k = 0; k < rng_range; ++k)
-        probs[k] = 1.0 / (double) rng_range;
+    double probs[rng_histo_range] = {0};
+    for (size_t k = 0; k < rng_histo_range; ++k)
+        probs[k] = 1.0 / (double) rng_histo_range;
 
-    check_dist(test_loc_here(), &histo, probs, "uni");
+    rng_check_dist(test_loc_here(), &histo, probs, "uni");
 }
 
-static void check_exp(void)
+static void rng_dist_exp(void)
 {
-    struct histo histo = {0};
-    histo_reset(&histo);
+    struct rng_histo histo = {0};
+    rng_histo_reset(&histo);
 
-    struct rng rng = rng_make(0);
-    for (size_t it = 0; it < rng_iterations; ++it)
-        require(histo_add(&histo, rng_exp(&rng, 0, rng_range)));
+    struct rng rng = make_rng(0);
+    for (size_t it = 0; it < rng_histo_iters; ++it)
+        require(rng_histo_add(&histo, rng_exp(&rng, 0, rng_histo_range)));
 
-    double probs[rng_range] = {0};
+    double probs[rng_histo_range] = {0};
     double tail_sum = 0.0;
-    for (size_t k = rng_range; k > 0; --k) {
+    for (size_t k = rng_histo_range; k > 0; --k) {
         tail_sum += 1.0 / (double) k;
-        probs[k - 1] = tail_sum / (double) rng_range;
+        probs[k - 1] = tail_sum / (double) rng_histo_range;
     }
 
-    check_dist(test_loc_here(), &histo, probs, "exp");
+    rng_check_dist(test_loc_here(), &histo, probs, "exp");
 }
 
-static void check_norm(void)
+static void rng_dist_norm(void)
 {
-    struct histo histo = {0};
-    histo_reset(&histo);
+    struct rng_histo histo = {0};
+    rng_histo_reset(&histo);
 
-    struct rng rng = rng_make(0);
-    for (size_t it = 0; it < rng_iterations; ++it)
-        require(histo_add(&histo, rng_norm(&rng, 0, rng_range)));
+    struct rng rng = make_rng(0);
+    for (size_t it = 0; it < rng_histo_iters; ++it)
+        require(rng_histo_add(&histo, rng_norm(&rng, 0, rng_histo_range)));
 
-    double probs[rng_range] = {0};
-    double total = (double) rng_range * (double) rng_range;
-    for (size_t k = 0; k < rng_range; ++k) {
+    double probs[rng_histo_range] = {0};
+    double total = (double) rng_histo_range * (double) rng_histo_range;
+    for (size_t k = 0; k < rng_histo_range; ++k) {
         size_t s0 = 2 * k;
         size_t s1 = s0 + 1;
-        size_t c0 = s0 < rng_range ? (s0 + 1) : ((2 * rng_range) - 1 - s0);
-        size_t c1 = s1 < rng_range ? (s1 + 1) : ((2 * rng_range) - 1 - s1);
+        size_t c0 = s0 < rng_histo_range ? (s0 + 1) : ((2 * rng_histo_range) - 1 - s0);
+        size_t c1 = s1 < rng_histo_range ? (s1 + 1) : ((2 * rng_histo_range) - 1 - s1);
         probs[k] = (double) (c0 + c1) / total;
     }
 
-    check_dist(test_loc_here(), &histo, probs, "norm");
+    rng_check_dist(test_loc_here(), &histo, probs, "norm");
 }
 
-static void check_determinism(void)
+static void rng_determinism(void)
 {
     expect_eq(rng_max(), UINT64_MAX);
 
-    struct rng a = rng_make(42);
-    struct rng b = rng_make(42);
-    struct rng c = rng_make(99);
+    struct rng a = make_rng(42);
+    struct rng b = make_rng(42);
+    struct rng c = make_rng(99);
 
     size_t diff_count = 0;
     for (size_t i = 0; i < 100; ++i) {
@@ -199,9 +194,9 @@ static void check_determinism(void)
     expect_gt(diff_count, 90);
 }
 
-static void check_range(void)
+static void rng_bounds(void)
 {
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
 
     for (size_t i = 0; i < 100; ++i) {
         expect_eq(rng_uni(&rng, 42, 43), 42);
@@ -222,9 +217,9 @@ static void check_range(void)
     }
 }
 
-static void check_prob(void)
+static void rng_prob_rate(void)
 {
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
 
     for (size_t i = 0; i < 10000; ++i)
         expect(!rng_prob(&rng, 0.0));
@@ -246,19 +241,14 @@ static void check_prob(void)
 
 
 // -----------------------------------------------------------------------------
-// main
+// suite
 // -----------------------------------------------------------------------------
 
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_uni),
-        test_case(check_exp),
-        test_case(check_norm),
-        test_case(check_determinism),
-        test_case(check_range),
-        test_case(check_prob),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
-}
+static const struct test_case rng_tests[] = {
+    test_case(rng_dist_uni),
+    test_case(rng_dist_exp),
+    test_case(rng_dist_norm),
+    test_case(rng_determinism),
+    test_case(rng_bounds),
+    test_case(rng_prob_rate),
+};

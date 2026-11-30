@@ -41,24 +41,22 @@ struct ui_tabs ui_tabs_new(size_t chars, bool close)
                         cell.h + (s->pad.h * 2) + s->margin)),
         .s = *s,
 
-        .str = ui_str_v(chars),
+        .chars = chars,
         .close = { .show = close },
     };
 }
 
 void ui_tabs_free(struct ui_tabs *ui)
 {
-    for (size_t i = 0; i < ui->cap; ++i) {
-        struct ui_tab *tab = ui->list + i;
-        if (tab->str.cap) ui_str_free(&tab->str);
-    }
+    for (size_t i = 0; i < ui->cap; ++i)
+        strbuf_free(&ui->list[i].str);
 
-    ui_str_free(&ui->str);
     mem_free(ui->list);
+    *ui = (struct ui_tabs) {0};
 }
 
 
-void ui_tabs_clear(struct ui_tabs *ui)
+void ui_tabs_deselect(struct ui_tabs *ui)
 {
     ui->select.user = 0;
     ui->select.update = false;
@@ -82,12 +80,14 @@ uint64_t ui_tabs_closed(struct ui_tabs *ui)
     return locus_xchg(&ui->close.user, 0UL);
 }
 
-void ui_tabs_reset(struct ui_tabs *ui)
+void ui_tabs_clear(struct ui_tabs *ui)
 {
+    for (size_t i = 0; i < ui->len; ++i)
+        strbuf_clear(&ui->list[i].str);
     ui->len = 0;
 }
 
-struct ui_str *ui_tabs_add_s(struct ui_tabs *ui, uint64_t user, struct rgba fg)
+struct strbuf *ui_tabs_add_s(struct ui_tabs *ui, uint64_t user, struct rgba fg)
 {
     assert(user);
     ui->update = true;
@@ -103,11 +103,13 @@ struct ui_str *ui_tabs_add_s(struct ui_tabs *ui, uint64_t user, struct rgba fg)
     tab->fg = fg;
     tab->user = user;
 
-    if (!tab->str.cap) tab->str = ui_str_clone(&ui->str);
+    if (!tab->str.cap && ui->chars)
+        strbuf_reserve(&tab->str, ui->chars + 1);
+    strbuf_clear(&tab->str);
     return &tab->str;
 }
 
-struct ui_str *ui_tabs_add(struct ui_tabs *ui, uint64_t user)
+struct strbuf *ui_tabs_add(struct ui_tabs *ui, uint64_t user)
 {
     return ui_tabs_add_s(ui, user, ui->s.fg);
 }
@@ -277,13 +279,10 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
     const unit y0 = ui->w.y;
     const unit y1 = y0 + h - 1;
 
-    enum : render_layer
-    {
-        layer_bg = 0,
-        layer_border,
-        layer_fg,
-        layer_len,
-    };
+    constexpr render_layer layer_bg = 0;
+    constexpr render_layer layer_border = 1;
+    constexpr render_layer layer_fg = 2;
+    constexpr render_layer layer_len = 3;
     const render_layer l = render_layer_push(layer_len);
 
     { // left
@@ -323,7 +322,8 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
             ui->s.bold : ui->s.font;
 
         struct pos pos = { .x = rect.x + ui->s.pad.w, .y = rect.y + ui->s.pad.h };
-        render_font(l + layer_fg, font, tab->fg, pos, tab->str.str, tab->str.len);
+        if (tab->str.len)
+            render_font(l + layer_fg, font, tab->fg, pos, tab->str.str, tab->str.len);
 
         if (ui->close.show) {
             pos.x = (rect.x + rect.w) - (ui->s.pad.w + cell.w);

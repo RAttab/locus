@@ -163,7 +163,7 @@ static void shaders_compile_program(enum render_shader shader)
     glDeleteShader(frag.id);
 }
 
-static void shaders_populate(void)
+static void shaders_init(void)
 {
     for (enum render_shader shader = 1; shader < shader_len; ++shader)
         shaders_compile_program(shader);

@@ -6,8 +6,8 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 
 | File | Compiled Into | Role |
 | :--- | :--- | :--- |
-| [`../locus.c`](../locus.c) | `build/obj/locus.o` | Application translation unit. |
-| [`main.c`](main.c) | `build/obj/locus-main.o` | `main()` CLI argument parsing (`getopt_long`) and engine lifecycle bootstrap. |
+| [`locus.c`](locus.c) | `build/obj/locus.o` | Application translation unit. |
+| [`locus/main.c`](locus/main.c) | `build/obj/locus-main.o` | `main()` CLI argument parsing (`getopt_long`) and engine lifecycle bootstrap. |
 
 > **Why `locus.o` and `locus-main.o` live outside `liblocus.a`**: Test binaries
 > in `test/*_test.c` define their own `main()` and link directly against
@@ -15,7 +15,7 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 
 ## Startup & Shutdown Sequence
 
-`main()` in [`main.c`](main.c) parses `--help` / `-h` and executes the process
+`main()` in [`locus/main.c`](locus/main.c) parses `--help` / `-h` and executes the process
 lifecycle strictly in order:
 
 1. `engine_populate()` — Ensures `~/.locus` exists on disk.

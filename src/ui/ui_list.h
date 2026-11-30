@@ -12,7 +12,7 @@
 
 struct ui_list_entry
 {
-    struct ui_str str;
+    struct strbuf str;
     uint64_t user;
 };
 
@@ -34,7 +34,7 @@ struct ui_list
     struct ui_list_style s;
 
     struct ui_scroll scroll;
-    struct ui_str str;
+    size_t chars;
 
     size_t len, cap;
     struct ui_list_entry *entries;
@@ -46,11 +46,11 @@ struct ui_list
 struct ui_list ui_list_new(struct dim, size_t chars);
 void ui_list_free(struct ui_list *);
 
-void ui_list_clear(struct ui_list *);
+void ui_list_deselect(struct ui_list *);
 bool ui_list_select(struct ui_list *, uint64_t user);
 
-void ui_list_reset(struct ui_list *);
-struct ui_str *ui_list_add(struct ui_list *, uint64_t user);
+void ui_list_clear(struct ui_list *);
+struct strbuf *ui_list_add(struct ui_list *, uint64_t user);
 
 uint64_t ui_list_event(struct ui_list *);
 void ui_list_render(struct ui_list *, struct ui_layout *);

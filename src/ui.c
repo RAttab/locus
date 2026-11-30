@@ -7,9 +7,6 @@
 #include "ui.h"
 #include "ux.h"
 
-#include "utils/str.h"
-#include "utils/htable.h"
-
 #include <stdarg.h>
 
 #include "ui/ui_str.c"

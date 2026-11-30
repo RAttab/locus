@@ -19,11 +19,11 @@ struct ux_toolbar
     struct ui_button new, open, save;
 };
 
-void ux_toolbar_alloc(struct ux_view_state *state)
+void ux_toolbar_init(struct ux_view_state *state)
 {
     struct ux_toolbar *tb = mem_alloc_t(tb);
     *tb = (struct ux_toolbar) {
-        .panel = ui_panel_menu(
+        .panel = ui_panel_alloc_menu(
                 make_dim(ui_layout_inf, ui_st.button.base.height)
         ),
         .new = ui_button_new(ui_str_c("new")),

@@ -3,9 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/color.h"
 
-#include <math.h>
 
 
 // -----------------------------------------------------------------------------

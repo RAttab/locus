@@ -17,8 +17,6 @@
 
 #pragma once
 
-#include "common.h"
-
 
 // -----------------------------------------------------------------------------
 // type
@@ -33,7 +31,7 @@ typedef uint64_t hash_val;
 
 // Reproduction of PCG-RXS-M-XS taken from pcg-c. All credits goes to the
 // original author (see header).
-inline hash_val hash_u64(uint64_t value)
+static inline hash_val hash_u64(uint64_t value)
 {
     // ref: pcg-c/include/pcg_variants.h
     //   math: pcg_oneseq_64_step_r
@@ -53,9 +51,9 @@ inline hash_val hash_u64(uint64_t value)
 // -----------------------------------------------------------------------------
 // FNV-1a hash implementation: http://isthe.com/chongo/tech/comp/fnv/
 
-inline hash_val hash_init(void) { return 0xCBF29CE484222325ULL; }
+static inline hash_val hash_init(void) { return 0xCBF29CE484222325ULL; }
 
-inline hash_val hash_bytes(hash_val hash, const void *raw, size_t len)
+static inline hash_val hash_bytes(hash_val hash, const void *raw, size_t len)
 {
     const uint8_t *bytes = raw;
     for (size_t i = 0; i < len; ++i)
@@ -64,7 +62,7 @@ inline hash_val hash_bytes(hash_val hash, const void *raw, size_t len)
 }
 
 
-inline hash_val hash_str(const char *str, size_t len)
+static inline hash_val hash_str(const char *str, size_t len)
 {
     return hash_bytes(hash_init(), str, len);
 }

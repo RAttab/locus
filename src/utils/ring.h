@@ -5,8 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-
 
 // -----------------------------------------------------------------------------
 // types
@@ -16,9 +14,9 @@
 // properly set an ordering between ring_it_t values by comparing their deltas
 // against ring_cap. Important for computing save/load deltas.
 typedef uint32_t ring_it;
-enum : size_t { ring_cap = UINT16_MAX };
+constexpr size_t ring_cap = UINT16_MAX;
 
-inline size_t ring_delta(ring_it first, ring_it last)
+static inline size_t ring_delta(ring_it first, ring_it last)
 {
     if (first == last) return 0;
     if (first < last) return last - first;
@@ -32,17 +30,17 @@ inline size_t ring_delta(ring_it first, ring_it last)
 
 struct ring_ack { ring_it head, tail; };
 
-inline void ring_ack_reset(struct ring_ack *ack)
+static inline void ring_ack_reset(struct ring_ack *ack)
 {
     *ack = (struct ring_ack) {0};
 }
 
-inline uint64_t ring_ack_to_u64(struct ring_ack ack)
+static inline uint64_t ring_ack_to_u64(struct ring_ack ack)
 {
     return (((uint64_t) ack.tail) << 32) | ack.head;
 }
 
-inline struct ring_ack ring_ack_from_u64(uint64_t ack)
+static inline struct ring_ack ring_ack_from_u64(uint64_t ack)
 {
     return (struct ring_ack) {
         .tail = ack >> 32,

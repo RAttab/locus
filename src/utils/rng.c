@@ -17,14 +17,14 @@
        License: MIT-style license
 */
 
-#include "utils/rng.h"
+
 
 
 // -----------------------------------------------------------------------------
 // init
 // -----------------------------------------------------------------------------
 
-struct rng rng_make(uint64_t seed)
+struct rng make_rng(uint64_t seed)
 {
     return (struct rng) { .x = seed };
 }

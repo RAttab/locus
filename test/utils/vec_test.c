@@ -3,12 +3,6 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/vec.h"
-#include "utils/save.h"
-#include "utils/rng.h"
-
-
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
@@ -44,27 +38,22 @@ struct vec_sort_ctx
 
 
 // -----------------------------------------------------------------------------
-// main
+// suite
 // -----------------------------------------------------------------------------
 
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_vec16_empty_and_zero_cap),
-        test_case(check_vec16_grow_and_append),
-        test_case(check_vec16_copy_and_eq),
-        test_case(check_vec16_sort),
-        test_case(check_vec32_empty_and_zero_cap),
-        test_case(check_vec32_grow_and_append),
-        test_case(check_vec32_copy_and_eq),
-        test_case(check_vec32_sort),
-        test_case(check_vec32_save_load),
-        test_case(check_vec64_empty_and_zero_cap),
-        test_case(check_vec64_grow_and_append),
-        test_case(check_vec64_copy_and_eq),
-        test_case(check_vec64_sort),
-        test_case(check_vec64_save_load),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
-}
+static const struct test_case vec_tests[] = {
+    test_case(vec16_empty_and_zero_cap),
+    test_case(vec16_grow_and_append),
+    test_case(vec16_clone_and_eq),
+    test_case(vec16_sort_ops),
+    test_case(vec32_empty_and_zero_cap),
+    test_case(vec32_grow_and_append),
+    test_case(vec32_clone_and_eq),
+    test_case(vec32_sort_ops),
+    test_case(vec32_save_load),
+    test_case(vec64_empty_and_zero_cap),
+    test_case(vec64_grow_and_append),
+    test_case(vec64_clone_and_eq),
+    test_case(vec64_sort_ops),
+    test_case(vec64_save_load),
+};

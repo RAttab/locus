@@ -3,141 +3,20 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "test.h"
-#include "utils/config.h"
-
-#include <dirent.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
-
-// -----------------------------------------------------------------------------
-// helpers
-// -----------------------------------------------------------------------------
-
-struct tmp_dir
-{
-    char path[PATH_MAX];
-    bool ok;
-};
-
-static void rm_tree_at(int parent_fd, const char *name)
-{
-    int dir_fd = openat(parent_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    if (dir_fd >= 0) {
-        DIR *dir = fdopendir(dir_fd);
-        if (!dir) {
-            close(dir_fd);
-            return;
-        }
-
-        struct dirent *ent = nullptr;
-        while ((ent = readdir(dir)) != nullptr) {
-            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
-                continue;
-
-            struct stat st = {0};
-            if (fstatat(dir_fd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
-                S_ISDIR(st.st_mode))
-            {
-                rm_tree_at(dir_fd, ent->d_name);
-            }
-            else {
-                (void) unlinkat(dir_fd, ent->d_name, 0);
-            }
-        }
-        closedir(dir);
-        (void) unlinkat(parent_fd, name, AT_REMOVEDIR);
-        return;
-    }
-
-    (void) unlinkat(parent_fd, name, 0);
-}
-
-static void tmp_dir_cleanup(struct tmp_dir *dir)
-{
-    if (!dir || !dir->ok || !dir->path[0]) return;
-
-    DIR *d = opendir(dir->path);
-    if (d) {
-        int dir_fd = dirfd(d);
-        struct dirent *ent = nullptr;
-        while ((ent = readdir(d)) != nullptr) {
-            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
-                continue;
-
-            struct stat st = {0};
-            if (fstatat(dir_fd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
-                S_ISDIR(st.st_mode))
-            {
-                rm_tree_at(dir_fd, ent->d_name);
-            }
-            else {
-                (void) unlinkat(dir_fd, ent->d_name, 0);
-            }
-        }
-        closedir(d);
-    }
-
-    (void) rmdir(dir->path);
-    dir->ok = false;
-}
-
-static struct tmp_dir tmp_dir_make(void)
-{
-    struct tmp_dir dir = {0};
-    constexpr const char tmpl[] = "/tmp/locus_config_test_XXXXXX";
-    memcpy(dir.path, tmpl, sizeof(tmpl));
-    dir.ok = mkdtemp(dir.path) != nullptr;
-    return dir;
-}
-
-static void join_path(char *dst, size_t cap, const char *base, const char *sub)
-{
-    size_t len = path_concat(dst, cap, base, sub);
-    expect_eq(len, strlen(dst) + 1);
-}
-
-static void write_raw_file(
-        struct test_loc loc,
-        const char *path,
-        const char *data,
-        size_t len)
-{
-    test_scope_push(loc, "write_raw_file path=%s len=%zu", path, len);
-    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0640);
-    if (!expect_ge(fd, 0)) {
-        test_scope_pop();
-        return;
-    }
-
-    size_t off = 0;
-    while (off < len) {
-        ssize_t n = write(fd, data + off, len - off);
-        if (!expect_gt(n, 0)) break;
-        off += (size_t) n;
-    }
-
-    expect_eq(off, len);
-    expect_eq(close(fd), 0);
-    test_scope_pop();
-}
-
-
 // -----------------------------------------------------------------------------
 // round-trip tests
 // -----------------------------------------------------------------------------
 
-static void check_roundtrip_fields_and_nesting(void)
+static void config_roundtrip_fields_and_nesting(void)
 {
-    [[gnu::cleanup(tmp_dir_cleanup)]] struct tmp_dir dir = tmp_dir_make();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
     char tmp_path[PATH_MAX] = {0};
-    join_path(path, sizeof(path), dir.path, "roundtrip.cfg");
-    join_path(tmp_path, sizeof(tmp_path), dir.path, "roundtrip.cfg.tmp");
+    utils_join_path(path, sizeof(path), dir.path, "roundtrip.cfg");
+    utils_join_path(tmp_path, sizeof(tmp_path), dir.path, "roundtrip.cfg.tmp");
 
     const struct symbol sym_val = make_symbol("dungeon_layer");
     const struct symbol atom_val = make_symbol("oak_tree");
@@ -176,6 +55,8 @@ static void check_roundtrip_fields_and_nesting(void)
     writer_close(out);
 
     expect(config_close(&wcfg));
+    expect(config_close(&wcfg));
+    expect_eq(wcfg.mode, config_mode_nil);
     expect(file_exists(path));
     expect(!file_exists(tmp_path));
 
@@ -231,6 +112,8 @@ static void check_roundtrip_fields_and_nesting(void)
     expect(reader_peek_eof(in));
 
     expect(config_close(&rcfg));
+    expect(config_close(&rcfg));
+    expect_eq(rcfg.mode, config_mode_nil);
 }
 
 
@@ -238,15 +121,16 @@ static void check_roundtrip_fields_and_nesting(void)
 // growth & atomic backup swap
 // -----------------------------------------------------------------------------
 
-static void check_writer_growth_and_backup(void)
+static void config_writer_growth_and_backup(void)
 {
-    [[gnu::cleanup(tmp_dir_cleanup)]] struct tmp_dir dir = tmp_dir_make();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
     char bak_path[PATH_MAX] = {0};
-    join_path(path, sizeof(path), dir.path, "large.cfg");
-    join_path(bak_path, sizeof(bak_path), dir.path, "large.cfg.bak");
+    utils_join_path(path, sizeof(path), dir.path, "large.cfg");
+    utils_join_path(bak_path, sizeof(bak_path), dir.path, "large.cfg.bak");
 
     // 1. Write > 3 pages (> 12 KB) to force multiple mremap growths in writer_ensure.
     constexpr size_t row_count = 320;
@@ -317,13 +201,14 @@ static void check_writer_growth_and_backup(void)
 // tables, comments, optional fields, & skip/until_close
 // -----------------------------------------------------------------------------
 
-static void check_tables_comments_and_skip(void)
+static void config_tables_comments_and_skip(void)
 {
-    [[gnu::cleanup(tmp_dir_cleanup)]] struct tmp_dir dir = tmp_dir_make();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
-    join_path(path, sizeof(path), dir.path, "hand.cfg");
+    utils_join_path(path, sizeof(path), dir.path, "hand.cfg");
 
     static const char content[] =
             "; header comment\n"
@@ -336,13 +221,18 @@ static void check_tables_comments_and_skip(void)
             "  (sect a)\n"
             "  (sect b)\n"
             ") ; eof comment without newline";
-    write_raw_file(test_loc_here(), path, content, sizeof(content) - 1);
+    test_write_file(test_loc_here(), path, content, sizeof(content) - 1);
 
-    enum mode_kind : uint64_t { mode_slow = 1, mode_fast = 2, mode_safe = 3 };
+    enum config_mode_kind : uint64_t
+    {
+        config_mode_slow = 1,
+        config_mode_fast = 2,
+        config_mode_safe = 3,
+    };
     struct reader_table table[] = {
-        { .str = "slow", .value = mode_slow },
-        { .str = "fast", .value = mode_fast },
-        { .str = "safe", .value = mode_safe },
+        { .str = "slow", .value = config_mode_slow },
+        { .str = "fast", .value = config_mode_fast },
+        { .str = "safe", .value = config_mode_safe },
     };
 
     struct config cfg;
@@ -355,7 +245,7 @@ static void check_tables_comments_and_skip(void)
     // symbol_table
     reader_open(in);
     reader_symbol_str(in, "mode");
-    expect_eq(reader_symbol_table(in, table, array_len(table)), mode_fast);
+    expect_eq(reader_symbol_table(in, table, array_len(table)), config_mode_fast);
     reader_close(in);
 
     // optional field checked via reader_peek
@@ -409,7 +299,7 @@ static void check_tables_comments_and_skip(void)
 // error paths & clean teardown
 // -----------------------------------------------------------------------------
 
-static void check_config_parse_error_case(
+static void config_check_parse_error_case(
         struct test_loc loc,
         const char *label,
         const char *path,
@@ -418,7 +308,7 @@ static void check_config_parse_error_case(
         void (*fn)(struct reader *))
 {
     test_scope_push(loc, "case=%s", label);
-    write_raw_file(loc, path, src, strlen(src));
+    test_write_file(loc, path, src, strlen(src));
 
     test_stderr_clear();
     struct config cfg;
@@ -437,19 +327,19 @@ static void check_config_parse_error_case(
     test_scope_pop();
 }
 
-static void act_malformed_char(struct reader *in)
+static void config_act_malformed_char(struct reader *in)
 {
     reader_open(in);
     (void) reader_symbol(in);
 }
 
-static void act_bare_dollar(struct reader *in)
+static void config_act_bare_dollar(struct reader *in)
 {
     reader_open(in);
     (void) reader_word(in);
 }
 
-static void act_unexpected_eof(struct reader *in)
+static void config_act_unexpected_eof(struct reader *in)
 {
     reader_open(in);
     reader_symbol_str(in, "field");
@@ -457,7 +347,7 @@ static void act_unexpected_eof(struct reader *in)
     reader_close(in);
 }
 
-static void act_type_mismatch(struct reader *in)
+static void config_act_type_mismatch(struct reader *in)
 {
     reader_open(in);
     reader_symbol_str(in, "count");
@@ -465,12 +355,12 @@ static void act_type_mismatch(struct reader *in)
     reader_close(in);
 }
 
-static void act_wrong_field_key(struct reader *in)
+static void config_act_wrong_field_key(struct reader *in)
 {
     expect_eq(reader_field(in, "expected_key", word), 99);
 }
 
-static void act_unknown_symbol(struct reader *in)
+static void config_act_unknown_symbol(struct reader *in)
 {
     struct reader_table table[] = {
         { .str = "alpha", .value = 1 },
@@ -481,14 +371,14 @@ static void act_unknown_symbol(struct reader *in)
     reader_close(in);
 }
 
-static void act_empty_symbol_table(struct reader *in)
+static void config_act_empty_symbol_table(struct reader *in)
 {
     reader_open(in);
     expect_eq(reader_symbol_table(in, nullptr, 0), 0U);
     reader_close(in);
 }
 
-static void act_reader_errf(struct reader *in)
+static void config_act_reader_errf(struct reader *in)
 {
     reader_open(in);
     reader_err(in, "manual error");
@@ -496,17 +386,25 @@ static void act_reader_errf(struct reader *in)
     reader_close(in);
 }
 
-static void check_errors_and_cleanup(void)
+static void config_errors_and_cleanup(void)
 {
-    [[gnu::cleanup(tmp_dir_cleanup)]] struct tmp_dir dir = tmp_dir_make();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char err_buf[512] = {0};
 
+    // 0. config_close on {0} is a safe no-op.
+    {
+        struct config nil = {0};
+        expect(config_close(&nil));
+        expect_eq(nil.mode, config_mode_nil);
+    }
+
     // 1. Nonexistent file.
     {
         char missing[PATH_MAX] = {0};
-        join_path(missing, sizeof(missing), dir.path, "missing.cfg");
+        utils_join_path(missing, sizeof(missing), dir.path, "missing.cfg");
         test_stderr_clear();
         struct config cfg;
         expect_null(config_read(&cfg, missing));
@@ -517,8 +415,8 @@ static void check_errors_and_cleanup(void)
     // 2. Empty file (0 bytes).
     {
         char empty[PATH_MAX] = {0};
-        join_path(empty, sizeof(empty), dir.path, "empty.cfg");
-        write_raw_file(test_loc_here(), empty, "", 0);
+        utils_join_path(empty, sizeof(empty), dir.path, "empty.cfg");
+        test_write_file(test_loc_here(), empty, "", 0);
         test_stderr_clear();
         struct config cfg;
         expect_null(config_read(&cfg, empty));
@@ -529,27 +427,56 @@ static void check_errors_and_cleanup(void)
     // 3. Nonexistent parent directory on config_write.
     {
         char bad_dir[PATH_MAX] = {0};
-        join_path(bad_dir, sizeof(bad_dir), dir.path, "no_such_dir/out.cfg");
+        utils_join_path(bad_dir, sizeof(bad_dir), dir.path, "no_such_dir/out.cfg");
         test_stderr_clear();
         struct config cfg;
         expect_null(config_write(&cfg, bad_dir));
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
     }
 
-    // 4. Overlong path on config_read and config_write.
+    // 4. Overlong path & exact PATH_MAX-5 / PATH_MAX-4 boundaries on config_read and config_write.
     {
         char long_path[PATH_MAX + 32];
-        memset(long_path, 'x', sizeof(long_path) - 1);
-        long_path[sizeof(long_path) - 1] = '\0';
+        memset(long_path, 'x', PATH_MAX - 5);
+        long_path[PATH_MAX - 5] = '\0';
+
+        // PATH_MAX - 5 passes config_write length check (fails open) and config_read length check.
+        test_stderr_clear();
+        struct config wcfg;
+        expect_null(config_write(&wcfg, long_path));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_null(strstr(err_buf, "config path too long"));
 
         test_stderr_clear();
         struct config rcfg;
         expect_null(config_read(&rcfg, long_path));
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_null(strstr(err_buf, "config path too long"));
+
+        // PATH_MAX - 4 fails config_write length check, but still passes config_read length check.
+        long_path[PATH_MAX - 5] = 'x';
+        long_path[PATH_MAX - 4] = '\0';
+
+        test_stderr_clear();
+        expect_null(config_write(&wcfg, long_path));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
         expect_not_null(strstr(err_buf, "config path too long"));
 
         test_stderr_clear();
-        struct config wcfg;
+        expect_null(config_read(&rcfg, long_path));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_null(strstr(err_buf, "config path too long"));
+
+        // >= PATH_MAX fails config_read length check too.
+        memset(long_path, 'x', sizeof(long_path) - 1);
+        long_path[sizeof(long_path) - 1] = '\0';
+
+        test_stderr_clear();
+        expect_null(config_read(&rcfg, long_path));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_not_null(strstr(err_buf, "config path too long"));
+
+        test_stderr_clear();
         expect_null(config_write(&wcfg, long_path));
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
         expect_not_null(strstr(err_buf, "config path too long"));
@@ -557,54 +484,49 @@ static void check_errors_and_cleanup(void)
 
     // 5. Parse / validation errors (must return false on config_close, zero leaks).
     char err_path[PATH_MAX] = {0};
-    join_path(err_path, sizeof(err_path), dir.path, "err.cfg");
+    utils_join_path(err_path, sizeof(err_path), dir.path, "err.cfg");
 
-    check_config_parse_error_case(
+    config_check_parse_error_case(
             test_loc_here(), "malformed_char", err_path,
-            "(#bad)", "invalid character for symbol: #", act_malformed_char);
+            "(#bad)", "invalid character for symbol: #", config_act_malformed_char);
 
-    check_config_parse_error_case(
+    config_check_parse_error_case(
             test_loc_here(), "bare_dollar_eof", err_path,
-            "($", "invalid register value: eof", act_bare_dollar);
+            "($", "invalid register value: eof", config_act_bare_dollar);
 
-    check_config_parse_error_case(
+    config_check_parse_error_case(
             test_loc_here(), "unexpected_eof", err_path,
-            "(field 123", "unexpected token: eof != close", act_unexpected_eof);
+            "(field 123", "unexpected token: eof != close", config_act_unexpected_eof);
 
-    check_config_parse_error_case(
+    config_check_parse_error_case(
             test_loc_here(), "type_mismatch", err_path,
-            "(count not_a_number)", "unexpected token: symbol != number", act_type_mismatch);
+            "(count not_a_number)", "unexpected token: symbol != number", config_act_type_mismatch);
 
-    check_config_parse_error_case(
+    config_check_parse_error_case(
             test_loc_here(), "wrong_field_key", err_path,
-            "(actual_key 99)", "unexpected field key 'actual_key'", act_wrong_field_key);
+            "(actual_key 99)", "unexpected field key 'actual_key'", config_act_wrong_field_key);
 
-    check_config_parse_error_case(
+    config_check_parse_error_case(
             test_loc_here(), "unknown_symbol", err_path,
-            "(gamma)", "symbol 'gamma' not in table", act_unknown_symbol);
+            "(gamma)", "symbol 'gamma' not in table", config_act_unknown_symbol);
 
-    check_config_parse_error_case(
+    config_check_parse_error_case(
             test_loc_here(), "empty_symbol_table", err_path,
-            "(gamma)", "symbol 'gamma' not in table", act_empty_symbol_table);
+            "(gamma)", "symbol 'gamma' not in table", config_act_empty_symbol_table);
 
-    check_config_parse_error_case(
+    config_check_parse_error_case(
             test_loc_here(), "reader_err_macro", err_path,
-            "()", "detail code=42", act_reader_errf);
+            "()", "detail code=42", config_act_reader_errf);
 }
 
 
 // -----------------------------------------------------------------------------
-// main
+// suite
 // -----------------------------------------------------------------------------
 
-int main(int argc, char **argv)
-{
-    static const struct test_case tests[] = {
-        test_case(check_roundtrip_fields_and_nesting),
-        test_case(check_writer_growth_and_backup),
-        test_case(check_tables_comments_and_skip),
-        test_case(check_errors_and_cleanup),
-    };
-
-    return test_main(argc, argv, tests, array_len(tests));
-}
+static const struct test_case config_tests[] = {
+    test_case(config_roundtrip_fields_and_nesting),
+    test_case(config_writer_growth_and_backup),
+    test_case(config_tables_comments_and_skip),
+    test_case(config_errors_and_cleanup),
+};

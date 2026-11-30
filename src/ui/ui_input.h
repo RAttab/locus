@@ -10,8 +10,6 @@
 // input
 // -----------------------------------------------------------------------------
 
-enum : size_t { ui_input_cap = 256 };
-
 
 struct ui_input_style
 {
@@ -30,9 +28,9 @@ struct ui_input
     struct ui_input_style s;
     struct ui_panel *p;
 
-    struct { uint8_t col, len; } view;
-    struct { char *c; uint8_t len; } buf;
-    uint8_t carret;
+    struct { size_t col, len; } view;
+    struct strbuf buf;
+    size_t carret;
 };
 
 struct ui_input ui_input_new(size_t len);

@@ -19,7 +19,7 @@
 #define vecx_cat(a, b) vecx_cat_impl(a, b)
 
 #define vecx_fn(x) vecx_cat(vecx_name, x)
-#define vecx_check(x) vecx_cat(check, vecx_cat(vecx_name, x))
+#define vecx_check(x) vecx_cat(vecx_name, x)
 
 
 static void vecx_check(empty_and_zero_cap)(void)
@@ -27,21 +27,21 @@ static void vecx_check(empty_and_zero_cap)(void)
     struct vecx_name *nil = nullptr;
     expect_eq(vecx_fn(len)(nil), 0ULL);
     expect_eq(vecx_fn(cap)(nil), 0ULL);
-    expect_null(vecx_fn(copy)(nil));
+    expect_null(vecx_fn(clone)(nil));
     expect(vecx_fn(eq)(nil, nil));
     vecx_fn(sort)(nil);
     vecx_fn(sort_fn)(nil, nullptr, nullptr);
     vecx_fn(free)(nil);
 
-    // reserve(0) followed by append() must grow instead of 0 * 2 = 0.
-    struct vecx_name *z = vecx_fn(reserve)(0);
+    // alloc(0) followed by append() must grow instead of 0 * 2 = 0.
+    struct vecx_name *z = vecx_fn(alloc)(0);
     require_not_null(z);
     expect_eq(vecx_fn(len)(z), 0ULL);
     expect_eq(vecx_fn(cap)(z), 0ULL);
     expect(vecx_fn(eq)(z, nil));
     expect(vecx_fn(eq)(nil, z));
 
-    struct vecx_name *z_copy = vecx_fn(copy)(z);
+    struct vecx_name *z_copy = vecx_fn(clone)(z);
     require_not_null(z_copy);
     expect_ne(z_copy, z);
     expect_eq(vecx_fn(len)(z_copy), 0ULL);
@@ -129,14 +129,14 @@ static void vecx_check(grow_and_append)(void)
     vecx_fn(free)(v);
 }
 
-static void vecx_check(copy_and_eq)(void)
+static void vecx_check(clone_and_eq)(void)
 {
-    struct vecx_name *a = vecx_fn(reserve)(8);
+    struct vecx_name *a = vecx_fn(alloc)(8);
     require_not_null(a);
     for (size_t i = 0; i < 5; ++i)
         a = vecx_fn(append)(a, (vecx_type) (i * 11 + 1));
 
-    struct vecx_name *b = vecx_fn(copy)(a);
+    struct vecx_name *b = vecx_fn(clone)(a);
     require_not_null(b);
     expect_ne(a, b);
     expect_eq(vecx_fn(len)(b), 5ULL);
@@ -147,7 +147,7 @@ static void vecx_check(copy_and_eq)(void)
     expect(!vecx_fn(eq)(nullptr, a));
 
     // Different cap, identical len and vals => equal.
-    struct vecx_name *c = vecx_fn(reserve)(32);
+    struct vecx_name *c = vecx_fn(alloc)(32);
     for (size_t i = 0; i < 5; ++i)
         c = vecx_fn(append)(c, (vecx_type) (i * 11 + 1));
     expect(vecx_fn(eq)(a, c));
@@ -184,7 +184,7 @@ static int vecx_fn(test_cmp_ctx)(const void *l, const void *r, void *raw)
     return ctx->desc ? -ord : ord;
 }
 
-static void vecx_check(sort)(void)
+static void vecx_check(sort_ops)(void)
 {
     // Empty and single-element sorts are safe.
     struct vecx_name *s1 = vecx_fn(append)(nullptr, (vecx_type) 77);
@@ -208,7 +208,7 @@ static void vecx_check(sort)(void)
         expect_le_f(v->vals[i - 1], v->vals[i], "i=%zu", i);
 
     // Deterministic RNG multi-element sort + sort_fn with ctx.
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
     vecx_fn(free)(v);
     v = nullptr;
     constexpr size_t n = 64;
@@ -243,7 +243,7 @@ static void vecx_check(sort)(void)
 
 static void vecx_check(save_load)(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     // 1. nullptr round-trip, including overwriting a non-null target.
@@ -254,8 +254,8 @@ static void vecx_check(save_load)(void)
     expect(vecx_save_read(save, &loaded));
     expect_null(loaded);
 
-    // 2. reserve(0) empty vector round-trip.
-    struct vecx_name *z = vecx_fn(reserve)(0);
+    // 2. alloc(0) empty vector round-trip.
+    struct vecx_name *z = vecx_fn(alloc)(0);
     save_mem_reset(save);
     vecx_save_write(save, z);
     save_mem_reset(save);
@@ -265,8 +265,8 @@ static void vecx_check(save_load)(void)
     vecx_fn(free)(loaded);
     loaded = nullptr;
 
-    // 3. Reserved but len == 0.
-    struct vecx_name *res = vecx_fn(reserve)(6);
+    // 3. Allocated but len == 0.
+    struct vecx_name *res = vecx_fn(alloc)(6);
     save_mem_reset(save);
     vecx_save_write(save, res);
     save_mem_reset(save);

@@ -3,8 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/hset.h"
-#include "utils/hash.h"
+
 
 
 // -----------------------------------------------------------------------------
@@ -64,7 +63,7 @@ static struct hset *hset_resize(struct hset *hs, size_t cap)
     return new;
 }
 
-struct hset *hset_reserve(size_t len)
+struct hset *hset_alloc(size_t len)
 {
     return hset_resize(nullptr, len * 2);
 }

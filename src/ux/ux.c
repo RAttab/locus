@@ -52,25 +52,25 @@ void ux_init(void)
 {
     ux.init = true;
 
-    ui_style_default();
+    ui_style_init();
 
     ui_clipboard_init();
     ui_tooltip_init();
 
-    ux_toolbar_alloc(ux.views + ux_view_toolbar);
+    ux_toolbar_init(ux.views + ux_view_toolbar);
 
     ux_reset();
 }
 
-void ux_free()
+void ux_close(void)
 {
     for (enum ux_view view = 0; view < ux_view_len; ++view) {
         struct ux_view_state *state = ux.views + view;
         if (state->fn.free) state->fn.free(state->state);
     }
 
-    ui_clipboard_free();
-    ui_tooltip_free();
+    ui_clipboard_close();
+    ui_tooltip_close();
 }
 
 void *ux_state(enum ux_view view)
@@ -147,7 +147,7 @@ void ux_event(void)
 void ux_render(void)
 {
     struct rect area = engine_area();
-    struct ui_layout layout = ui_layout_new(rect_pos(area), rect_dim(area));
+    struct ui_layout layout = make_ui_layout(rect_pos(area), rect_dim(area));
     struct ui_panel *cursor_panel = nullptr;
 
     void render_view(enum ux_view view)
@@ -311,11 +311,11 @@ void ux_toggle(enum ux_view view)
 // log
 // -----------------------------------------------------------------------------
 
-void ux_log_msg(enum status_type type, const char *msg, size_t len)
+void ux_log_msg(enum status_type type, const char *msg, size_t)
 {
     if (!ux.init) return;
 
-    const char *prefix = NULL;
+    const char *prefix = nullptr;
     switch (type) {
     case st_info: { prefix = "inf"; break; }
     case st_warn: { prefix = "wrn"; break; }
@@ -323,7 +323,6 @@ void ux_log_msg(enum status_type type, const char *msg, size_t len)
     default: { assert(false); }
     }
 
-    (void) len;
     /* ux_status_set(type, msg, len); */
     fprintf(stderr, "<%s> %s\n", prefix, msg);
 }

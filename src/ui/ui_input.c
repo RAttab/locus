@@ -30,22 +30,14 @@ void ui_input_style_default(struct ui_style *s)
 
 struct ui_input ui_input_new_s(const struct ui_input_style *s, size_t len)
 {
-    assert(len < ui_input_cap);
-
     struct ui_input input = {
         .w = make_ui_widget(engine_dim_margin(len, 1, s->pad)),
         .s = *s,
         .p = ui_panel_current(),
+        .view = { .col = 0, .len = len },
     };
 
-    input.view.col = 0;
-    input.view.len = len;
-
-    input.buf.c = mem_array_alloc_t(input.buf.c, ui_input_cap);
-    input.buf.len = 0;
-
-    input.carret = 0;
-
+    strbuf_init(&input.buf, len + 1);
     return input;
 }
 
@@ -56,7 +48,7 @@ struct ui_input ui_input_new(size_t len)
 
 void ui_input_free(struct ui_input *input)
 {
-    mem_free(input->buf.c);
+    strbuf_free(&input->buf);
 }
 
 void ui_input_focus(struct ui_input *input)
@@ -69,60 +61,45 @@ static void ui_input_view_update(struct ui_input *input)
     if (input->carret < input->view.col)
         input->view.col = input->carret;
 
-    if (input->carret >= input->view.col + input->view.len)
+    if (input->view.len && input->carret >= input->view.col + input->view.len)
         input->view.col = (input->carret - input->view.len) + 1;
 }
 
 void ui_input_clear(struct ui_input *input)
 {
-    input->buf.len = 0;
+    strbuf_clear(&input->buf);
     input->carret = 0;
     ui_input_view_update(input);
-
 }
+
 void ui_input_set(struct ui_input *input, const char *str)
 {
-    input->buf.len = strnlen(str, ui_input_cap);
-    memcpy(input->buf.c, str, input->buf.len);
-
+    strbuf_set_cstr(&input->buf, str);
     input->carret = 0;
     ui_input_view_update(input);
 }
 
 size_t ui_input_get_str(struct ui_input *input, const char **str)
 {
-    const char *it = input->buf.c;
-    const char *end = it + input->buf.len;
-    it += str_skip_spaces(it, end - it);
-
-    *str = it;
-    return end - it;
+    struct str s = str_trim_left(strbuf_str(&input->buf));
+    *str = s.str;
+    return s.len;
 }
 
 bool ui_input_get_u64(struct ui_input *input, uint64_t *ret)
 {
-    const char *it = input->buf.c;
-    const char *end = it + input->buf.len;
-    it += str_skip_spaces(it, end - it);
-
-    size_t read = str_atou(it, end - it, ret);
-    return read > 0;
+    return str_parse_u64(str_trim(strbuf_str(&input->buf)), ret);
 }
 
 bool ui_input_get_hex(struct ui_input *input, uint64_t *ret)
 {
-    const char *it = input->buf.c;
-    const char *end = it + input->buf.len;
-    it += str_skip_spaces(it, end - it);
-
-    size_t read = str_atox(it, end - it, ret);
-    return read > 0;
+    return str_parse_hex(str_trim(strbuf_str(&input->buf)), ret);
 }
 
 bool ui_input_get_symbol(struct ui_input *input, struct symbol *ret)
 {
     if (!input->buf.len) return false;
-    return symbol_parse(input->buf.c, input->buf.len, ret) >= 0;
+    return symbol_parse(input->buf.str, input->buf.len, ret) >= 0;
 }
 
 void ui_input_render(struct ui_input *input, struct ui_layout *layout)
@@ -142,9 +119,9 @@ void ui_input_render(struct ui_input *input, struct ui_layout *layout)
     };
 
     assert(input->view.col <= input->buf.len);
-    const char *it = input->buf.c + input->view.col;
-    size_t len = locus_min(input->buf.len - input->view.col, input->view.len);
-    render_font(layer_fg, input->s.font, input->s.fg, pos, it, len);
+    struct str view = str_sub(strbuf_str(&input->buf), input->view.col, input->view.len);
+    if (view.len)
+        render_font(layer_fg, input->s.font, input->s.fg, pos, view.str, view.len);
 
     do {
         if (ui_focus_element() != input) break;
@@ -176,7 +153,7 @@ static bool ui_input_event_click(struct ui_input *input)
     }
     ui_focus_acquire(input->p, input);
 
-    size_t col = (cursor.x - input->w.x) / engine_cell().w;
+    size_t col = (size_t) ((cursor.x - input->w.x) / engine_cell().w) + input->view.col;
     input->carret = locus_min(col, input->buf.len);
 
     return true;
@@ -185,7 +162,7 @@ static bool ui_input_event_click(struct ui_input *input)
 static void ui_input_event_move(struct ui_input *input, int hori)
 {
     if (hori > 0)
-        input->carret = locus_min(input->carret+1, input->buf.len);
+        input->carret = locus_min(input->carret + 1, input->buf.len);
 
     if (hori < 0 && input->carret > 0)
         input->carret--;
@@ -196,52 +173,36 @@ static void ui_input_event_move(struct ui_input *input, int hori)
 static void ui_input_event_ins(struct ui_input *input, char key, enum ev_mods mods)
 {
     assert(key != '\n');
-    if (input->buf.len == ui_input_cap-1) return;
-
-    size_t col = input->carret;
-    memmove(input->buf.c + col + 1, input->buf.c + col, input->buf.len - col);
-
     if (mods == ev_mods_shift) key = str_keycode_shift(key);
-    input->buf.c[col] = key;
 
-    input->buf.len++;
+    strbuf_insert_char(&input->buf, input->carret, key);
     input->carret++;
     ui_input_view_update(input);
 }
 
 static void ui_input_event_copy(struct ui_input *input)
 {
-    ui_clipboard_copy(input->buf.c, input->buf.len);
+    ui_clipboard_copy(strbuf_cstr(&input->buf), input->buf.len);
 }
 
 static void ui_input_event_paste(struct ui_input *input)
 {
-    input->buf.len = ui_clipboard_paste(input->buf.c, ui_input_cap);
+    strbuf_set(&input->buf, make_str(ui_clipboard_str(), ui_clipboard_len()));
     input->carret = input->buf.len;
     ui_input_view_update(input);
 }
 
 static void ui_input_event_delete(struct ui_input *input)
 {
-    if (!input->buf.len) return;
-
-    size_t col = input->carret;
-    if (col == input->buf.len) return;
-
-    memmove(input->buf.c + col, input->buf.c + col+1, input->buf.len - col-1);
-    input->buf.len--;
+    if (input->carret >= input->buf.len) return;
+    strbuf_erase(&input->buf, input->carret, 1);
 }
 
 static void ui_input_event_backspace(struct ui_input *input)
 {
-    if (!input->buf.len) return;
-
-    size_t col = input->carret;
-    if (!col) return;
-
-    memmove(input->buf.c + col-1, input->buf.c + col, input->buf.len - col);
-    input->buf.len--;
+    if (!input->carret) return;
     input->carret--;
+    strbuf_erase(&input->buf, input->carret, 1);
     ui_input_view_update(input);
 }
 

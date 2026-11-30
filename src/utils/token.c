@@ -3,8 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/token.h"
-#include "utils/str.h"
+
 
 
 // -----------------------------------------------------------------------------
@@ -191,7 +190,8 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
         if (unlikely(token->len > symbol_cap))
             token_errf(tok, "symbol is too long: %u > %u", token->len, symbol_cap);
 
-        token->value.s = make_symbol_len(first, locus_min(token->len, symbol_cap));
+        token->value.s = make_symbol_str(
+                str_head(make_str(first, token->len), symbol_cap));
 
         // This suck but without it index is undershot by one due to the ! that
         // we skip at the start...
@@ -207,12 +207,13 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
         token->len = tok->it - first;
 
         size_t read = 0;
+        struct str num = make_str(first, token->len);
         if (token->len > 2 && first[0] == '0' && first[1] == 'x') {
             uint64_t value = 0;
-            read = str_atox(first+2, token->len-2, &value) + 2;
+            read = str_atox(num, &value);
             token->value.w = value;
         }
-        else read = str_atod(first, token->len, &token->value.w);
+        else read = str_atod(num, &token->value.w);
 
         if (unlikely(read != token->len))
             token_errf(tok, "number was truncated: %u != %zu", token->len, read);
@@ -281,9 +282,6 @@ struct token *token_expect(
 // stderr
 // -----------------------------------------------------------------------------
 
-#include <unistd.h>
-#include <stdarg.h>
-
 struct token_ctx
 {
     bool ok;
@@ -291,6 +289,7 @@ struct token_ctx
     struct tokenizer *tok;
 };
 
+[[gnu::format(printf, 2, 3)]]
 static void token_ctx_err(void *_ctx, const char *fmt, ...)
 {
     struct token_ctx *ctx = _ctx;
@@ -317,7 +316,7 @@ static void token_ctx_err(void *_ctx, const char *fmt, ...)
     assert(ret == (it - str));
 }
 
-struct token_ctx *token_init_stderr(
+struct token_ctx *token_ctx_alloc(
         struct tokenizer *tok, const char *name, const char *src, size_t len)
 {
     struct token_ctx *ctx = mem_alloc_t(ctx);

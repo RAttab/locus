@@ -6,9 +6,7 @@
 #pragma once
 
 #include "common.h"
-
-#include "utils/err.h"
-#include "utils/color.h"
+#include "utils.h"
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>

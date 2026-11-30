@@ -4,7 +4,9 @@
 */
 
 #include "test.h"
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <getopt.h>
 #include <inttypes.h>
 #include <math.h>
@@ -832,6 +834,102 @@ static void test_stderr_end(struct test_stderr_cap *cap, bool dump)
 
 
 // -----------------------------------------------------------------------------
+// filesystem fixtures
+// -----------------------------------------------------------------------------
+
+static void test_rm_tree_at(int parent_fd, const char *name);
+
+static void test_rm_dir_entries(DIR *dir, int dir_fd)
+{
+    struct dirent *ent = nullptr;
+    while ((ent = readdir(dir)) != nullptr) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+            continue;
+
+        struct stat st = {0};
+        if (fstatat(dir_fd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISDIR(st.st_mode))
+        {
+            test_rm_tree_at(dir_fd, ent->d_name);
+        }
+        else {
+            (void) unlinkat(dir_fd, ent->d_name, 0);
+        }
+    }
+}
+
+static void test_rm_tree_at(int parent_fd, const char *name)
+{
+    int dir_fd = openat(parent_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (dir_fd >= 0) {
+        DIR *dir = fdopendir(dir_fd);
+        if (!dir) {
+            close(dir_fd);
+            return;
+        }
+
+        test_rm_dir_entries(dir, dir_fd);
+        closedir(dir);
+        (void) unlinkat(parent_fd, name, AT_REMOVEDIR);
+        return;
+    }
+
+    (void) unlinkat(parent_fd, name, 0);
+}
+
+struct test_tmp_dir test_tmp_dir_open(const char *tmpl)
+{
+    struct test_tmp_dir dir = {0};
+    if (!tmpl) return dir;
+
+    int n = snprintf(dir.path, sizeof(dir.path), "%s", tmpl);
+    if (n > 0 && (size_t) n < sizeof(dir.path))
+        dir.ok = mkdtemp(dir.path) != nullptr;
+    return dir;
+}
+
+void test_tmp_dir_close(struct test_tmp_dir *dir)
+{
+    if (!dir || !dir->ok || !dir->path[0]) return;
+
+    DIR *d = opendir(dir->path);
+    if (d) {
+        test_rm_dir_entries(d, dirfd(d));
+        closedir(d);
+    }
+
+    (void) rmdir(dir->path);
+    dir->ok = false;
+}
+
+void test_write_file(
+        struct test_loc loc,
+        const char *path,
+        const void *data,
+        size_t len)
+{
+    test_scope_push(loc, "test_write_file path=%s len=%zu", path, len);
+    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0640);
+    if (!expect_ge(fd, 0)) {
+        test_scope_pop();
+        return;
+    }
+
+    const uint8_t *bytes = data;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, bytes + off, len - off);
+        if (!expect_gt(n, 0)) break;
+        off += (size_t) n;
+    }
+
+    expect_eq(off, len);
+    expect_eq(close(fd), 0);
+    test_scope_pop();
+}
+
+
+// -----------------------------------------------------------------------------
 // runner
 // -----------------------------------------------------------------------------
 
@@ -863,6 +961,7 @@ static void test_print_usage(const char *prog)
 {
     printf("Usage: %s [options] [pattern...]\n"
            "  -l, --list           List test cases and exit\n"
+           "  -s, --suite <name>   Run cases in suite matching <name> exactly\n"
            "  -k <pattern>         Run cases whose name contains <pattern>\n"
            "  -x, --exact <name>   Run cases matching <name> exactly\n"
            "  -h, --help           Show this help message\n",
@@ -888,30 +987,38 @@ static bool test_filter_push(
 int test_main(
         int argc,
         char **argv,
-        const struct test_case *cases,
+        const struct test_suite *suites,
         size_t len)
 {
     constexpr size_t test_filter_cap = 64;
     struct test_filter filters[test_filter_cap] = {0};
     size_t filters_len = 0;
+    struct test_filter suite_filters[test_filter_cap] = {0};
+    size_t suite_filters_len = 0;
     bool list_only = false;
 
     static const struct option longopts[] = {
         { .val = 'h', .name = "help",  .has_arg = no_argument },
         { .val = 'l', .name = "list",  .has_arg = no_argument },
+        { .val = 's', .name = "suite", .has_arg = required_argument },
         { .val = 'x', .name = "exact", .has_arg = required_argument },
         {0},
     };
 
     optind = 1;
     int opt = 0;
-    while ((opt = getopt_long(argc, argv, "hlk:x:", longopts, nullptr)) != -1) {
+    while ((opt = getopt_long(argc, argv, "hlk:s:x:", longopts, nullptr)) != -1) {
         switch (opt)
         {
         case 'h': { test_print_usage(argc > 0 ? argv[0] : nullptr); return 0; }
         case 'l': { list_only = true; break; }
         case 'k': {
             if (!test_filter_push(filters, &filters_len, test_filter_cap, false, optarg))
+                return 2;
+            break;
+        }
+        case 's': {
+            if (!test_filter_push(suite_filters, &suite_filters_len, test_filter_cap, true, optarg))
                 return 2;
             break;
         }
@@ -931,13 +1038,19 @@ int test_main(
     }
 
     size_t matched = 0;
-    for (size_t i = 0; i < len; ++i) {
-        if (test_case_matches(cases[i].name, filters, filters_len))
-            matched++;
+    for (size_t s = 0; s < len; ++s) {
+        if (!test_case_matches(suites[s].name, suite_filters, suite_filters_len))
+            continue;
+
+        for (size_t i = 0; i < suites[s].len; ++i) {
+            if (test_case_matches(suites[s].cases[i].name, filters, filters_len))
+                matched++;
+        }
     }
 
-    if (matched == 0 && (filters_len > 0 || !list_only)) {
-        if (filters_len > 0) {
+    bool has_filter = filters_len > 0 || suite_filters_len > 0;
+    if (matched == 0 && (has_filter || !list_only)) {
+        if (has_filter) {
             fprintf(stderr, "error: no test cases matched filter\n");
             return 2;
         }
@@ -945,36 +1058,47 @@ int test_main(
     }
 
     if (list_only) {
-        for (size_t i = 0; i < len; ++i) {
-            if (test_case_matches(cases[i].name, filters, filters_len))
-                printf("%s\n", cases[i].name);
+        for (size_t s = 0; s < len; ++s) {
+            if (!test_case_matches(suites[s].name, suite_filters, suite_filters_len))
+                continue;
+
+            for (size_t i = 0; i < suites[s].len; ++i) {
+                if (test_case_matches(suites[s].cases[i].name, filters, filters_len))
+                    printf("%s\n", suites[s].cases[i].name);
+            }
         }
         return 0;
     }
 
     test_ctx = (struct test_state) { .stderr_fd = -1 };
-    struct test_stderr_cap cap = test_stderr_init();
+    locus_cleanup(test_stderr_free) struct test_stderr_cap cap = test_stderr_init();
 
     size_t cases_run = 0;
     size_t cases_failed = 0;
 
-    for (size_t i = 0; i < len; ++i) {
-        if (!test_case_matches(cases[i].name, filters, filters_len))
+    for (size_t s = 0; s < len; ++s) {
+        if (!test_case_matches(suites[s].name, suite_filters, suite_filters_len))
             continue;
 
-        test_ctx.case_name = cases[i].name;
-        test_ctx.case_failures = 0;
-        test_ctx.scope_len = 0;
+        for (size_t i = 0; i < suites[s].len; ++i) {
+            const struct test_case *tc = &suites[s].cases[i];
+            if (!test_case_matches(tc->name, filters, filters_len))
+                continue;
 
-        test_stderr_begin(&cap);
-        cases[i].fn();
-        test_stderr_end(&cap, test_ctx.case_failures > 0);
+            test_ctx.case_name = tc->name;
+            test_ctx.case_failures = 0;
+            test_ctx.scope_len = 0;
 
-        test_ctx.scope_len = 0;
-        test_ctx.case_name = nullptr;
+            test_stderr_begin(&cap);
+            tc->fn();
+            test_stderr_end(&cap, test_ctx.case_failures > 0);
 
-        cases_run++;
-        if (test_ctx.case_failures > 0) cases_failed++;
+            test_ctx.scope_len = 0;
+            test_ctx.case_name = nullptr;
+
+            cases_run++;
+            if (test_ctx.case_failures > 0) cases_failed++;
+        }
     }
 
     size_t failures = test_ctx.failures;
@@ -984,6 +1108,5 @@ int test_main(
                 cases_failed, cases_run, test_ctx.failures, test_ctx.assertions);
     }
 
-    test_stderr_free(&cap);
     return failures > 0 ? 1 : 0;
 }

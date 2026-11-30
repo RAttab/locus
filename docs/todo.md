@@ -17,66 +17,9 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Normalize — Unity Tests, String Library, `utils.h`, Naming, & C23 Normalization
-
-*Cross-cutting cleanups executed once `utils` is tested (skipping uncompiled
-`src/utils/qtree.{h,c}` until Editor Phase).*
-
-- **`[neon]` Consolidate `test/` into one unity test executable per module**:
-  - Move per-component suites under `test/<mod>/` (e.g., `test/utils/htable_test.c`)
-    and add top-level unity runners (`test/utils_test.c` `#include`-ing
-    `test/utils/*_test.c`), updating `TEST ?=` in `Makefile` (`TEST ?= utils`),
-    `ANALYZE_SRCS`, and [`test/testing.md`](../test/testing.md).
-  - Namespace test cases and static helpers by component (e.g.,
-    `check_empty_and_lifecycle` -> `htable_empty_and_lifecycle`) to prevent
-    unity-TU collisions and keep CLI filtering (`-k htable`, `-x ...`) ergonomic.
-  - `#undef` all file-local `#define` macros at EOF in every
-    `test/<mod>/*_test.c` file.
-
-- **`[design]` -> `[neon]` Replace `struct symbol` with a full-fledged string library**:
-  - **`[design]`**: Spec unified string / string-view / owned-buffer types in
-    `src/utils/str.h` to retire 30-char restricted `struct symbol`
-    (`src/utils/symbol.{h,c}`) and consolidate `strbuf` / `ui_str` *(avoiding
-    `symbol`'s current `symbol_cmp` sign bug, NUL-underflow, and unvalidated
-    `symbol_load` lengths)*.
-  - **`[neon]`**: Implement and test in `str_test.c`, migrate `token`, `config`,
-    and `ui`, and delete `src/utils/symbol.{h,c}`.
-
-- **`[hydrogen]` Unify `utils` into centralized include model (`src/utils.h`)**:
-  - Create top-level `src/utils.h` umbrella header (plus `src/utils/types.h` if
-    needed) and strip per-file `#include "utils/*.h"` cherry-picking across all
-    modules.
-
-- **`[design]` -> `[hydrogen]` Normalize lifecycle naming conventions**:
-  - **`[design]`**: Finalize a single constructor/destructor & reset table in
-    [`docs/style.md`](style.md) (standardizing `make_*`, `*_init`/`*_free`,
-    `*_alloc`/`*_free`, and `*_clear` vs. `*_reset` across `htable`, `bits`,
-    `strbuf`, `ui_*`, `ux`, `engine`).
-  - **`[hydrogen]`**: Apply mechanical renames one module per commit.
-
-- **`[hydrogen]` C23 keyword/attribute sweep & `.clang-format`**:
-  - Sweep `src/` and `test/`: `NULL` -> `nullptr`, replace all legacy anonymous
-    `enum` constants and `#define` numeric constants repo-wide with
-    `constexpr`, add fixed underlying types on all `enum`s, use C23 unnamed
-    unused parameters, and drop redundant `<stdbool.h>` / `<assert.h>` shims.
-  - Apply C23 `[[...]]` attributes directly: `[[nodiscard]]` (`vec*`, `ring*`,
-    `hset`, `save_read_magic`), `[[noreturn]]` (`fail*`), `[[fallthrough]]`,
-    `[[gnu::malloc]]`, and `[[gnu::cleanup(...)]]` where appropriate, and
-    retire legacy `locus_*` `__attribute__` wrappers where `[[...]]` replaces
-    them cleanly.
-  - Add `.clang-format` matching [`docs/style.md`](style.md) + `make fmt` /
-    `make fmt-check` targets, and format the repository in one dedicated commit.
-
----
-
 ## UI — `ui`, `ux`, & Renderer Bug Fixes + Focus Rework
 
 - **`[neon]` Fix audited `ui`, `ux`, & `engine` bugs**:
-  - `src/ui/ui_input.c:44,85,219`: Fix `mem_array_alloc_t(*input.buf.c, ...)`
-    element size; widen `buf.len` and `carret` so length `256` (`ui_input_cap`)
-    cannot wrap `uint8_t` to `0`.
-  - `src/ui/ui_str.c:76`: Clamp `str->len` on `vsnprintf()` truncation *(if not
-    already superseded by `Normalize`)*.
   - `src/ui/ui_tabs.c:122,228,349`: Guard `ui->len == 0` underflow; remove bogus
     `assert(ui->first > 0)` when clicking right scroll arrow; check
     `ui->right.show` instead of `ui->left.show` when rendering `>`.
@@ -137,7 +80,7 @@ section when empty). Tasks are tagged by execution tier (see
 - **`[hydrogen]` Add workspace skills & refresh docs**:
   - Create `.agents/skills/<name>/SKILL.md` runbooks (`new-test`, `add-resource`,
     `new-view`) matching the finalized test harness, `#embed`, and `ux` patterns.
-  - Update `AGENTS.md`, `docs/*.md`, and `src/*/module.md` to reflect all
+  - Update `AGENTS.md`, `docs/*.md`, and `src/*.md` to reflect all
     completed foundation changes (sound/net/symbol/res.S removal, `utils.h`,
     windowed render-on-demand engine, flexible fonts).
 

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "common.h"
+#include <limits.h>
 
 
 // -----------------------------------------------------------------------------
@@ -21,7 +22,7 @@ struct test_loc
 
 #define test_loc_here() ((struct test_loc) { __FILE__, __LINE__, __func__ })
 
-locus_printf(2, 3)
+[[gnu::format(printf, 2, 3)]]
 void test_scope_push(struct test_loc loc, const char *fmt, ...);
 void test_scope_pop(void);
 
@@ -147,7 +148,7 @@ enum test_cmp_op : uint8_t
 
 bool test_record_bool(struct test_loc loc, bool cond, const char *expr);
 
-locus_printf(4, 5)
+[[gnu::format(printf, 4, 5)]]
 bool test_record_bool_f(
         struct test_loc loc,
         bool cond,
@@ -162,7 +163,7 @@ bool test_record_cmp(
         const char *got_expr,
         const char *exp_expr);
 
-locus_printf(7, 8)
+[[gnu::format(printf, 7, 8)]]
 bool test_record_cmp_f(
         struct test_loc loc,
         enum test_cmp_op op,
@@ -180,7 +181,7 @@ bool test_record_near(
         const char *got_expr,
         const char *exp_expr);
 
-locus_printf(7, 8)
+[[gnu::format(printf, 7, 8)]]
 bool test_record_near_f(
         struct test_loc loc,
         double got,
@@ -203,7 +204,7 @@ bool test_record_str_eq(
         const char *got_expr,
         const char *exp_expr);
 
-locus_printf(6, 7)
+[[gnu::format(printf, 6, 7)]]
 bool test_record_str_eq_f(
         struct test_loc loc,
         const char *got,
@@ -220,7 +221,7 @@ bool test_record_mem_eq(
         const char *got_expr,
         const char *exp_expr);
 
-locus_printf(7, 8)
+[[gnu::format(printf, 7, 8)]]
 bool test_record_mem_eq_f(
         struct test_loc loc,
         const void *got,
@@ -230,7 +231,7 @@ bool test_record_mem_eq_f(
         const char *exp_expr,
         const char *fmt, ...);
 
-locus_printf(2, 3)
+[[gnu::format(printf, 2, 3)]]
 bool test_record_fail(struct test_loc loc, const char *fmt, ...);
 
 #define expect(cond) \
@@ -314,6 +315,25 @@ bool test_record_fail(struct test_loc loc, const char *fmt, ...);
 
 
 // -----------------------------------------------------------------------------
+// filesystem fixtures
+// -----------------------------------------------------------------------------
+
+struct test_tmp_dir
+{
+    char path[PATH_MAX];
+    bool ok;
+};
+
+[[nodiscard]] struct test_tmp_dir test_tmp_dir_open(const char *tmpl);
+void test_tmp_dir_close(struct test_tmp_dir *dir);
+void test_write_file(
+        struct test_loc loc,
+        const char *path,
+        const void *data,
+        size_t len);
+
+
+// -----------------------------------------------------------------------------
 // runner & stderr capture
 // -----------------------------------------------------------------------------
 
@@ -330,8 +350,22 @@ struct test_case
 
 #define test_case(func) { .name = #func, .fn = (func) }
 
+struct test_suite
+{
+    const char *name;
+    const struct test_case *cases;
+    size_t len;
+};
+
+#define test_suite(suite_name)                      \
+    {                                               \
+        .name = #suite_name,                        \
+        .cases = (suite_name##_tests),              \
+        .len = array_len(suite_name##_tests),       \
+    }
+
 int test_main(
         int argc,
         char **argv,
-        const struct test_case *cases,
+        const struct test_suite *suites,
         size_t len);

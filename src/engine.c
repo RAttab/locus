@@ -7,11 +7,6 @@
 #include "editor.h"
 #include "ux.h"
 
-#include "utils/fs.h"
-#include "utils/err.h"
-#include "utils/str.h"
-#include "utils/bits.h"
-
 #include <stdatomic.h>
 #include <sys/sysinfo.h>
 #include <sys/stat.h>

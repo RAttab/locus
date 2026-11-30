@@ -17,7 +17,7 @@ struct ui_tree_node
 {
     bool open, leaf;
     uint8_t depth;
-    struct ui_str str;
+    struct strbuf str;
     uint64_t user;
     ui_tree_node parent;
 };
@@ -40,7 +40,7 @@ struct ui_tree
     struct ui_tree_style s;
 
     struct ui_scroll scroll;
-    struct ui_str str;
+    size_t chars;
 
     ui_tree_node len, cap;
     struct ui_tree_node *nodes;
@@ -56,12 +56,12 @@ void ui_tree_free(struct ui_tree *);
 struct ui_tree_node *ui_tree_at(struct ui_tree *, ui_tree_node);
 ui_tree_node ui_tree_user(struct ui_tree *, uint64_t user);
 
-void ui_tree_clear(struct ui_tree *);
+void ui_tree_deselect(struct ui_tree *);
 ui_tree_node ui_tree_select(struct ui_tree *, uint64_t user);
 
-void ui_tree_reset(struct ui_tree *);
+void ui_tree_clear(struct ui_tree *);
 ui_tree_node ui_tree_index(struct ui_tree *);
-struct ui_str *ui_tree_add(struct ui_tree *, ui_tree_node parent, uint64_t user);
+struct strbuf *ui_tree_add(struct ui_tree *, ui_tree_node parent, uint64_t user);
 
 uint64_t ui_tree_event(struct ui_tree *);
 void ui_tree_render(struct ui_tree *, struct ui_layout *);

@@ -3,16 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/fs.h"
-#include "utils/err.h"
 
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <libgen.h>
-#include <unistd.h>
-#include <dirent.h>
-#include <fcntl.h>
 
 
 // -----------------------------------------------------------------------------
@@ -75,7 +66,7 @@ struct dir_it
     char file[PATH_MAX];
 };
 
-struct dir_it *dir_it(const char *path)
+struct dir_it *dir_it_open(const char *path)
 {
     struct dir_it *it = mem_alloc_t(it);
 
@@ -94,7 +85,7 @@ struct dir_it *dir_it(const char *path)
     return it;
 }
 
-void dir_it_free(struct dir_it *it)
+void dir_it_close(struct dir_it *it)
 {
     if (!it) return;
     closedir(it->dir);
@@ -204,45 +195,37 @@ void file_tmp_unlink(const char *path)
 
 void file_tmp_swap(const char *path)
 {
-    // basename and dirname are horrible functions. That's all I wanted or
-    // needed to say.
+    struct str full = make_str_cstr(path);
+    struct str_split parts = str_rcut_char(full, '/');
+    struct str dir = parts.ok ? (parts.head.len ? parts.head : str_lit("/")) : str_lit(".");
+    struct str base = parts.ok ? parts.tail : full;
 
-    size_t path_len = strnlen(path, PATH_MAX);
-    assert(path_len + 5 <= PATH_MAX);
+    locus_cleanup(strbuf_free) struct strbuf dir_buf = strbuf_from(dir);
+    locus_cleanup(strbuf_free) struct strbuf dst = strbuf_from(base);
+    locus_cleanup(strbuf_free) struct strbuf src = strbuf_from(base);
+    locus_cleanup(strbuf_free) struct strbuf bak = strbuf_from(base);
+    strbuf_append(&src, str_lit(".tmp"));
+    strbuf_append(&bak, str_lit(".bak"));
 
-    char basebuf[PATH_MAX] = {0};
-    memcpy(basebuf, path, path_len + 1);
-    const char *base = basename(basebuf);
+    const char *dir_cstr = strbuf_cstr(&dir_buf);
+    const char *dst_cstr = strbuf_cstr(&dst);
+    const char *src_cstr = strbuf_cstr(&src);
+    const char *bak_cstr = strbuf_cstr(&bak);
 
-    char dirbuf[PATH_MAX] = {0};
-    memcpy(dirbuf, path, path_len + 1);
-    const char *dir = dirname(dirbuf);
+    int fd = open(dir_cstr, O_PATH);
+    if (fd == -1) failf_errno("unable open dir '%s' for file '%s'", path, dst_cstr);
 
-    char dst[PATH_MAX] = {0};
-    size_t base_len = strnlen(base, sizeof(dst));
-    assert(base_len < sizeof(dst));
-    memcpy(dst, base, base_len + 1);
+    (void) unlinkat(fd, bak_cstr, 0);
+    if (!linkat(fd, dst_cstr, fd, bak_cstr, 0)) // success
+        (void) unlinkat(fd, dst_cstr, 0);
 
-    char src[PATH_MAX] = {0};
-    snprintf(src, sizeof(src), "%s.tmp", dst);
-
-    char bak[PATH_MAX] = {0};
-    snprintf(bak, sizeof(bak), "%s.bak", dst);
-
-    int fd = open(dir, O_PATH);
-    if (fd == -1) failf_errno("unable open dir '%s' for file '%s'", path, dst);
-
-    (void) unlinkat(fd, bak, 0);
-    if (!linkat(fd, dst, fd, bak, 0)) // success
-        (void) unlinkat(fd, dst, 0);
-
-    if (linkat(fd, src, fd, dst, 0) == -1) {
+    if (linkat(fd, src_cstr, fd, dst_cstr, 0) == -1) {
         failf_errno("unable to link '%s/%s' to '%s/%s' (%d)",
-                path, src, path, dst, fd);
+                path, src_cstr, path, dst_cstr, fd);
     }
 
-    if (unlinkat(fd, src, 0) == -1)
-        errf_errno("unable to unlink tmp file: '%s/%s' (%d)", path, src, fd);
+    if (unlinkat(fd, src_cstr, 0) == -1)
+        errf_errno("unable to unlink tmp file: '%s/%s' (%d)", path, src_cstr, fd);
 
     close(fd);
 }
@@ -320,12 +303,14 @@ void mfile_writer_open(struct mfile_writer *file, const char *path, size_t cap)
 
 void mfile_writer_close(struct mfile_writer *file)
 {
+    if (!file->mfile.ptr) return;
     assert(file->it < file->end);
 
     size_t len = file->it - file->mfile.ptr;
     mfilew_close(&file->mfile);
     file_tmp_swap(file->path);
     file_truncate(file->path, len);
+    *file = (struct mfile_writer) {0};
 }
 
 struct mfile_writer *mfile_writer_reset(struct mfile_writer *file)

@@ -3,12 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/err.h"
-#include "utils/heap.h"
-#include "utils/bits.h"
-#include "utils/save.h"
 
-#include <sys/mman.h>
 
 // -----------------------------------------------------------------------------
 // heap

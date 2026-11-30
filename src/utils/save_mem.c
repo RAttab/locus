@@ -3,7 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include <sys/mman.h>
+
 
 
 // -----------------------------------------------------------------------------
@@ -30,7 +30,7 @@ static void save_mem_grow(struct save *save, size_t len)
     save->end = save->base + cap;
 }
 
-struct save *save_mem_new(void)
+struct save *save_mem_alloc(void)
 {
     struct save *save = mem_alloc_t(save);
 

@@ -5,8 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-
 
 // -----------------------------------------------------------------------------
 // path
@@ -24,8 +22,8 @@ const char *path_home(void);
 
 struct dir_it;
 
-struct dir_it *dir_it(const char *path);
-void dir_it_free(struct dir_it *);
+void dir_it_close(struct dir_it *);
+locus_alloc(dir_it_close) struct dir_it *dir_it_open(const char *path);
 
 bool dir_it_next(struct dir_it *);
 const char *dir_it_name(struct dir_it *);

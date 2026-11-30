@@ -20,7 +20,7 @@ struct ui_tooltip_style
 void ui_tooltip_style_default(struct ui_style *);
 
 void ui_tooltip_init(void);
-void ui_tooltip_free(void);
+void ui_tooltip_close(void);
 
 void ui_tooltip_set(struct rect, struct ui_str);
 void ui_tooltip_unset(void);

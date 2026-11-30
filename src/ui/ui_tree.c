@@ -45,15 +45,15 @@ struct ui_tree ui_tree_new(struct dim dim, size_t chars)
         .s = *s,
 
         .scroll = ui_scroll_new(dim, engine_cell()),
-        .str = ui_str_v(chars),
+        .chars = chars,
 
         .len = 0,
         .cap = 0,
-        .nodes = NULL,
+        .nodes = nullptr,
 
         .selected = 0,
-        .open = NULL,
-        .path = NULL,
+        .open = nullptr,
+        .path = nullptr,
     };
 }
 
@@ -61,19 +61,19 @@ void ui_tree_free(struct ui_tree *tree)
 {
     ui_scroll_free(&tree->scroll);
 
-    ui_str_free(&tree->str);
     for (size_t i = 0; i < tree->cap; ++i)
-        ui_str_free(&tree->nodes[i].str);
+        strbuf_free(&tree->nodes[i].str);
 
     mem_free(tree->nodes);
     hset_free(tree->open);
     hset_free(tree->path);
+    *tree = (struct ui_tree) {0};
 }
 
 
 struct ui_tree_node *ui_tree_at(struct ui_tree *tree, ui_tree_node index)
 {
-    if (!tree->len && !index) return NULL;
+    if (!tree->len && !index) return nullptr;
     assert(index < tree->len);
     return tree->nodes + index;
 }
@@ -86,7 +86,7 @@ ui_tree_node ui_tree_user(struct ui_tree *tree, uint64_t user)
     return ui_tree_node_nil;
 }
 
-void ui_tree_clear(struct ui_tree *tree)
+void ui_tree_deselect(struct ui_tree *tree)
 {
     hset_clear(tree->path);
     tree->selected = 0;
@@ -114,8 +114,10 @@ ui_tree_node ui_tree_select(struct ui_tree *tree, uint64_t user)
     return index;
 }
 
-void ui_tree_reset(struct ui_tree *tree)
+void ui_tree_clear(struct ui_tree *tree)
 {
+    for (size_t i = 0; i < tree->len; ++i)
+        strbuf_clear(&tree->nodes[i].str);
     tree->len = 0;
 }
 
@@ -124,7 +126,7 @@ ui_tree_node ui_tree_index(struct ui_tree *tree)
     return tree->len;
 }
 
-struct ui_str *ui_tree_add(
+struct strbuf *ui_tree_add(
         struct ui_tree *tree, ui_tree_node parent, uint64_t user)
 {
     assert(user);
@@ -144,8 +146,9 @@ struct ui_str *ui_tree_add(
     node->user = user;
     node->parent = parent;
 
-    if (!node->str.cap)
-        node->str = ui_str_clone(&tree->str);
+    if (!node->str.cap && tree->chars)
+        strbuf_reserve(&node->str, tree->chars + 1);
+    strbuf_clear(&node->str);
 
     if (parent != ui_tree_node_nil) {
         struct ui_tree_node *parent_node = tree->nodes + parent;
@@ -214,7 +217,7 @@ uint64_t ui_tree_event(struct ui_tree *tree)
 
         if (!node->leaf && (!node->open || col == node->depth)) {
             node->open = !node->open;
-            if (!node->open) hset_del(tree->open, node->user);
+            if (!node->open) (void) hset_del(tree->open, node->user);
             else tree->open = hset_put(tree->open, node->user);
         }
 
@@ -254,7 +257,7 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
     }
 
     struct ui_layout inner = ui_scroll_render(&tree->scroll, layout);
-    if (ui_layout_is_nil(&inner)) return;
+    if (ui_layout_is_nil(inner)) return;
     tree->w = tree->scroll.w;
 
     const render_layer layer_bg = render_layer_push(2);
@@ -305,7 +308,8 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
             render_font(layer_fg, font, fg, pos, node->open ? "-" : "+", 1);
 
         pos.x += cell.w;
-        render_font(layer_fg, font, fg, pos, node->str.str, node->str.len);
+        if (node->str.len)
+            render_font(layer_fg, font, fg, pos, node->str.str, node->str.len);
 
         pos.x = inner.base.pos.x;
         pos.y += cell.h;
