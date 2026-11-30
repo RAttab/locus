@@ -55,7 +55,7 @@ void ui_tabs_free(struct ui_tabs *ui)
 }
 
 
-void ui_tabs_clear(struct ui_tabs *ui)
+void ui_tabs_deselect(struct ui_tabs *ui)
 {
     ui->select.user = 0;
     ui->select.update = false;
@@ -79,7 +79,7 @@ uint64_t ui_tabs_closed(struct ui_tabs *ui)
     return locus_xchg(&ui->close.user, 0UL);
 }
 
-void ui_tabs_reset(struct ui_tabs *ui)
+void ui_tabs_clear(struct ui_tabs *ui)
 {
     for (size_t i = 0; i < ui->len; ++i)
         strbuf_clear(&ui->list[i].str);

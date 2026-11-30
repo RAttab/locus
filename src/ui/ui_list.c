@@ -66,7 +66,7 @@ void ui_list_free(struct ui_list *list)
 }
 
 
-void ui_list_clear(struct ui_list *list)
+void ui_list_deselect(struct ui_list *list)
 {
     list->selected = 0;
 }
@@ -83,7 +83,7 @@ bool ui_list_select(struct ui_list *list, uint64_t user)
     return false;
 }
 
-void ui_list_reset(struct ui_list *list)
+void ui_list_clear(struct ui_list *list)
 {
     for (size_t i = 0; i < list->len; ++i)
         strbuf_clear(&list->entries[i].str);
@@ -140,7 +140,7 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
     ui_scroll_update_rows(&list->scroll, list->len);
 
     struct ui_layout inner = ui_scroll_render(&list->scroll, layout);
-    if (ui_layout_is_nil(&inner)) return;
+    if (ui_layout_is_nil(inner)) return;
     list->w = list->scroll.w;
 
     const render_layer layer_bg = render_layer_push(2);

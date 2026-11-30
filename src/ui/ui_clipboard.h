@@ -10,7 +10,7 @@
 // -----------------------------------------------------------------------------
 
 void ui_clipboard_init(void);
-void ui_clipboard_free(void);
+void ui_clipboard_close(void);
 
 size_t ui_clipboard_len(void);
 const char *ui_clipboard_str(void);

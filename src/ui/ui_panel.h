@@ -33,8 +33,8 @@ struct ui_panel
 
 struct ui_panel *ui_panel_current(void);
 
-struct ui_panel *ui_panel_menu(struct dim);
-struct ui_panel *ui_panel_title(struct dim, struct ui_str);
+[[nodiscard, gnu::malloc]] struct ui_panel *ui_panel_alloc_menu(struct dim);
+[[nodiscard, gnu::malloc]] struct ui_panel *ui_panel_alloc_title(struct dim, struct ui_str);
 void ui_panel_free(struct ui_panel *);
 
 void ui_panel_resize(struct ui_panel *, struct dim);

@@ -49,12 +49,12 @@ struct ui_tabs
 struct ui_tabs ui_tabs_new(size_t chars, bool close);
 void ui_tabs_free(struct ui_tabs *);
 
-void ui_tabs_clear(struct ui_tabs *);
+void ui_tabs_deselect(struct ui_tabs *);
 void ui_tabs_select(struct ui_tabs *, uint64_t user);
 uint64_t ui_tabs_selected(struct ui_tabs *);
 uint64_t ui_tabs_closed(struct ui_tabs *);
 
-void ui_tabs_reset(struct ui_tabs *);
+void ui_tabs_clear(struct ui_tabs *);
 struct strbuf *ui_tabs_add(struct ui_tabs *, uint64_t user);
 struct strbuf *ui_tabs_add_s(struct ui_tabs *, uint64_t user, struct rgba fg);
 

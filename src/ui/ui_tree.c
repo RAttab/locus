@@ -85,7 +85,7 @@ ui_tree_node ui_tree_user(struct ui_tree *tree, uint64_t user)
     return ui_tree_node_nil;
 }
 
-void ui_tree_clear(struct ui_tree *tree)
+void ui_tree_deselect(struct ui_tree *tree)
 {
     hset_clear(tree->path);
     tree->selected = 0;
@@ -113,7 +113,7 @@ ui_tree_node ui_tree_select(struct ui_tree *tree, uint64_t user)
     return index;
 }
 
-void ui_tree_reset(struct ui_tree *tree)
+void ui_tree_clear(struct ui_tree *tree)
 {
     for (size_t i = 0; i < tree->len; ++i)
         strbuf_clear(&tree->nodes[i].str);
@@ -256,7 +256,7 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
     }
 
     struct ui_layout inner = ui_scroll_render(&tree->scroll, layout);
-    if (ui_layout_is_nil(&inner)) return;
+    if (ui_layout_is_nil(inner)) return;
     tree->w = tree->scroll.w;
 
     const render_layer layer_bg = render_layer_push(2);

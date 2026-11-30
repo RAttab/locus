@@ -52,7 +52,7 @@ void ux_init(void)
 {
     ux.init = true;
 
-    ui_style_default();
+    ui_style_init();
 
     ui_clipboard_init();
     ui_tooltip_init();
@@ -69,8 +69,8 @@ void ux_free()
         if (state->fn.free) state->fn.free(state->state);
     }
 
-    ui_clipboard_free();
-    ui_tooltip_free();
+    ui_clipboard_close();
+    ui_tooltip_close();
 }
 
 void *ux_state(enum ux_view view)
@@ -147,7 +147,7 @@ void ux_event(void)
 void ux_render(void)
 {
     struct rect area = engine_area();
-    struct ui_layout layout = ui_layout_new(rect_pos(area), rect_dim(area));
+    struct ui_layout layout = make_ui_layout(rect_pos(area), rect_dim(area));
     struct ui_panel *cursor_panel = nullptr;
 
     void render_view(enum ux_view view)

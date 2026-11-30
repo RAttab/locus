@@ -14,7 +14,7 @@ void ui_clipboard_init(void)
     strbuf_init(&ui_clipboard, 1024);
 }
 
-void ui_clipboard_free(void)
+void ui_clipboard_close(void)
 {
     strbuf_free(&ui_clipboard);
 }

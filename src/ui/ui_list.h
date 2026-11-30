@@ -46,10 +46,10 @@ struct ui_list
 struct ui_list ui_list_new(struct dim, size_t chars);
 void ui_list_free(struct ui_list *);
 
-void ui_list_clear(struct ui_list *);
+void ui_list_deselect(struct ui_list *);
 bool ui_list_select(struct ui_list *, uint64_t user);
 
-void ui_list_reset(struct ui_list *);
+void ui_list_clear(struct ui_list *);
 struct strbuf *ui_list_add(struct ui_list *, uint64_t user);
 
 uint64_t ui_list_event(struct ui_list *);

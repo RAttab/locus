@@ -59,14 +59,14 @@ static struct ui_panel *ui_panel_new(struct dim dim)
     return panel;
 }
 
-struct ui_panel *ui_panel_menu(struct dim dim)
+struct ui_panel *ui_panel_alloc_menu(struct dim dim)
 {
     struct ui_panel *panel = ui_panel_new(dim);
     panel->menu = true;
     return panel;
 }
 
-struct ui_panel *ui_panel_title(struct dim dim, struct ui_str str)
+struct ui_panel *ui_panel_alloc_title(struct dim dim, struct ui_str str)
 {
     struct ui_panel *panel = ui_panel_new(dim);
     panel->title = ui_label_new(str);
@@ -76,6 +76,7 @@ struct ui_panel *ui_panel_title(struct dim dim, struct ui_str str)
 
 void ui_panel_free(struct ui_panel *panel)
 {
+    if (!panel) return;
     if (!panel->menu) {
         ui_label_free(&panel->title);
         ui_button_free(&panel->close);
@@ -148,7 +149,7 @@ void ui_panel_event_consume(struct ui_panel *panel)
 
 struct ui_layout ui_panel_render(struct ui_panel *panel, struct ui_layout *layout)
 {
-    if (!panel->visible) return (struct ui_layout) {0};
+    if (!panel->visible) return ui_layout_nil();
 
     ui_layout_add(layout, &panel->w);
     const bool focused = ui_focus_panel() == panel;
@@ -167,7 +168,7 @@ struct ui_layout ui_panel_render(struct ui_panel *panel, struct ui_layout *layou
         render_rect_line(layer_border, panel->s.border, panel->w);
     }
 
-    struct ui_layout inner = ui_layout_new(
+    struct ui_layout inner = make_ui_layout(
             make_pos(
                     panel->w.x + panel->s.margin.w,
                     panel->w.y + panel->s.margin.h),
