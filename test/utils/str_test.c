@@ -312,7 +312,7 @@ static void str_strbuf_ops(void)
     strbuf_free(nullptr);
 
     // init, reserve, grow_tail, commit, trunc, clear
-    [[gnu::cleanup(strbuf_free)]] struct strbuf buf = {0};
+    locus_cleanup(strbuf_free) struct strbuf buf = {0};
     strbuf_init(&buf, 8);
     require_not_null(buf.str);
     expect_eq(strbuf_cap(&buf), 8U);
@@ -350,7 +350,7 @@ static void str_strbuf_ops(void)
     strbuf_append_cstr(&buf, " World");
     expect_str_eq(strbuf_cstr(&buf), "Hello World");
 
-    [[gnu::cleanup(strbuf_free)]] struct strbuf cloned = strbuf_clone(&buf);
+    locus_cleanup(strbuf_free) struct strbuf cloned = strbuf_clone(&buf);
     expect_str_eq(strbuf_cstr(&cloned), "Hello World");
     expect_ne(cloned.str, buf.str);
     strbuf_to_upper(&cloned);
@@ -359,10 +359,10 @@ static void str_strbuf_ops(void)
     strbuf_to_lower(&cloned);
     expect_str_eq(strbuf_cstr(&cloned), "hello world");
 
-    [[gnu::cleanup(strbuf_free)]] struct strbuf from_nil = strbuf_from(str_nil());
+    locus_cleanup(strbuf_free) struct strbuf from_nil = strbuf_from(str_nil());
     expect(strbuf_empty(&from_nil));
     expect_null(from_nil.str);
-    [[gnu::cleanup(strbuf_free)]] struct strbuf from_lit = strbuf_from(str_lit("from"));
+    locus_cleanup(strbuf_free) struct strbuf from_lit = strbuf_from(str_lit("from"));
     expect_str_eq(strbuf_cstr(&from_lit), "from");
 
     // insert, insert_char, erase, replace, growth
@@ -398,7 +398,7 @@ static void str_strbuf_ops(void)
     expect_str_eq(strbuf_cstr(&buf), "aXef");
 
     // fmt / vfmt / setf / vsetf (including on {0} and growing > cap)
-    [[gnu::cleanup(strbuf_free)]] struct strbuf fmtb = {0};
+    locus_cleanup(strbuf_free) struct strbuf fmtb = {0};
     expect_str_eq(strbuf_fmt(&fmtb, "%s", ""), "");
     expect_null(fmtb.str);
     const char *p1 = strbuf_fmt(&fmtb, "n=%d", 7);
@@ -415,7 +415,7 @@ static void str_strbuf_ops(void)
     expect_str_eq(strbuf_cstr(&fmtb), "re=99");
 
     // strbuf_vfmt exact capacity boundary (len == avail - 1 vs len == avail)
-    [[gnu::cleanup(strbuf_free)]] struct strbuf capb = {0};
+    locus_cleanup(strbuf_free) struct strbuf capb = {0};
     strbuf_init(&capb, 16);
     strbuf_set(&capb, str_lit("12345"));
     str_vfmt_helper(&capb, "%s", "abcdefghij");
@@ -429,8 +429,8 @@ static void str_strbuf_ops(void)
     expect_gt(capb.cap, 16U);
     expect_str_eq(strbuf_cstr(&capb), "12345abcdefghijk");
 
-    // Self-aliasing slices and fmt/setf (short <256B and long >256B)
-    [[gnu::cleanup(strbuf_free)]] struct strbuf alias = {0};
+    // In-place strbuf_set slice and self-referencing fmt/setf (short <256B and long >256B)
+    locus_cleanup(strbuf_free) struct strbuf alias = {0};
     strbuf_set(&alias, str_lit("  hello world  "));
     strbuf_set(&alias, str_trim(strbuf_str(&alias)));
     expect_str_eq(strbuf_cstr(&alias), "hello world");
@@ -462,25 +462,6 @@ static void str_strbuf_ops(void)
     expect_eq(ps_long[301], '+');
     expect_eq(ps_long[602], ']');
     expect_eq(ps_long[603], '\0');
-
-    strbuf_set(&alias, str_lit("hello world"));
-    for (size_t i = 0; i < 4; ++i)
-        strbuf_append(&alias, strbuf_str(&alias));
-    expect_eq(alias.len, 11U * 16U);
-
-    // Self-aliasing insert & replace (both <=256 stack tmp and >256 heap tmp)
-    strbuf_set(&alias, str_lit("abcdef"));
-    strbuf_insert(&alias, 2, str_sub(strbuf_str(&alias), 1, 4)); // "bcde" into pos 2
-    expect_str_eq(strbuf_cstr(&alias), "abbcdecdef");
-
-    strbuf_replace(&alias, 1, 2, str_tail(strbuf_str(&alias), 4));
-    expect_str_eq(strbuf_cstr(&alias), "acdefcdecdef");
-
-    strbuf_clear(&alias);
-    strbuf_append_n(&alias, 'Z', 300);
-    strbuf_insert(&alias, 100, strbuf_str(&alias));
-    expect_eq(alias.len, 600U);
-    expect_eq(alias.str[600], '\0');
 }
 
 
@@ -499,7 +480,7 @@ static void str_check_load_fail(struct test_loc loc, const void *bytes, size_t l
     if (len) memcpy((uint8_t *) save_bytes(save) + pad, bytes, len);
     save_read_skip(save, pad);
 
-    [[gnu::cleanup(strbuf_free)]] struct strbuf out = strbuf_from(str_lit("keep"));
+    locus_cleanup(strbuf_free) struct strbuf out = strbuf_from(str_lit("keep"));
     test_stderr_clear();
     expect(!strbuf_load(&out, save));
     expect_eq(out.len, 0U);
@@ -513,7 +494,7 @@ static void str_save_load(void)
     struct save *save = save_mem_alloc();
     require_not_null(save);
 
-    [[gnu::cleanup(strbuf_free)]] struct strbuf big = {0};
+    locus_cleanup(strbuf_free) struct strbuf big = {0};
     strbuf_append_n(&big, 'A', 5000);
     const char embedded[] = { 'x', '\0', 'y', 'z' };
     struct str bin = make_str(embedded, sizeof(embedded));
@@ -526,7 +507,7 @@ static void str_save_load(void)
     size_t written = save_len(save);
     save_mem_reset(save);
 
-    [[gnu::cleanup(strbuf_free)]] struct strbuf out = {0};
+    locus_cleanup(strbuf_free) struct strbuf out = {0};
     expect(strbuf_load(&out, save));
     expect_eq(out.len, 0U);
     expect_str_eq(strbuf_cstr(&out), "");
@@ -620,7 +601,7 @@ static void str_utoa_utox(void)
     str_check_utox_case(test_loc_here(), UINT64_MAX, 16, "FFFFFFFFFFFFFFFF");
     expect_eq(str_utox(123, nullptr, 0), 0U);
 
-    [[gnu::cleanup(strbuf_free)]] struct strbuf buf = {0};
+    locus_cleanup(strbuf_free) struct strbuf buf = {0};
     strbuf_utoa(&buf, 42, 0);
     strbuf_push(&buf, ',');
     strbuf_utoa(&buf, 42, 4);
@@ -859,7 +840,7 @@ static void str_scaled_fmt(void)
     expect_str_eq(small, "  1");
 
     // strbuf_scaled / strbuf_scaled_f
-    [[gnu::cleanup(strbuf_free)]] struct strbuf buf = {0};
+    locus_cleanup(strbuf_free) struct strbuf buf = {0};
     expect_str_eq(strbuf_scaled(&buf, 2500), "  2K");
     strbuf_push(&buf, '/');
     expect_str_eq(strbuf_scaled_f(&buf, 1500.0), "  1.50K");
@@ -953,3 +934,22 @@ static void str_rowcol(void)
     expect_lt(rowcol_cmp(make_rowcol(1, 9), make_rowcol(2, 0)), 0);
     expect_gt(rowcol_cmp(make_rowcol(2, 0), make_rowcol(1, 9)), 0);
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case str_tests[] = {
+    test_case(str_slices_and_trim),
+    test_case(str_cmp_search_and_hash),
+    test_case(str_split_and_iter),
+    test_case(str_predicates),
+    test_case(str_strbuf_ops),
+    test_case(str_save_load),
+    test_case(str_utoa_utox),
+    test_case(str_ato_and_parse),
+    test_case(str_scaled_fmt),
+    test_case(str_keycode_shift_ops),
+    test_case(str_rowcol),
+};

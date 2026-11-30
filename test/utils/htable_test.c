@@ -430,3 +430,17 @@ static void htable_save_load(void)
     htable_free(&loaded);
     save_mem_free(save);
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case htable_tests[] = {
+    test_case(htable_empty_and_lifecycle),
+    test_case(htable_ops_and_del_value),
+    test_case(htable_hole_reuse_and_no_duplicate),
+    test_case(htable_window_saturation_cascade),
+    test_case(htable_churn_clone_and_eq),
+    test_case(htable_save_load),
+};

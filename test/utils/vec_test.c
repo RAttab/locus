@@ -35,3 +35,25 @@ struct vec_sort_ctx
 #define vecx_max  UINT64_MAX
 #define vecx_save
 #include "vecx_test.h"
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case vec_tests[] = {
+    test_case(vec16_empty_and_zero_cap),
+    test_case(vec16_grow_and_append),
+    test_case(vec16_clone_and_eq),
+    test_case(vec16_sort_ops),
+    test_case(vec32_empty_and_zero_cap),
+    test_case(vec32_grow_and_append),
+    test_case(vec32_clone_and_eq),
+    test_case(vec32_sort_ops),
+    test_case(vec32_save_load),
+    test_case(vec64_empty_and_zero_cap),
+    test_case(vec64_grow_and_append),
+    test_case(vec64_clone_and_eq),
+    test_case(vec64_sort_ops),
+    test_case(vec64_save_load),
+};

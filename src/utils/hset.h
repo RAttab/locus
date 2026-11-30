@@ -17,9 +17,9 @@ struct hset
 };
 
 void hset_free(struct hset *);
-[[nodiscard, gnu::malloc(hset_free, 1)]] struct hset *hset_alloc(size_t len);
+locus_alloc(hset_free) struct hset *hset_alloc(size_t len);
 void hset_clear(struct hset *);
-[[nodiscard, gnu::malloc(hset_free, 1)]] struct hset *hset_clone(const struct hset *);
+locus_alloc(hset_free) struct hset *hset_clone(const struct hset *);
 
 #define hset_from_impl(vals, hs, idx, ...)                      \
     ({                                                          \
@@ -43,8 +43,8 @@ typedef const uint64_t *hset_it;
 hset_it hset_next(const struct hset *, hset_it);
 
 bool hset_eq(const struct hset *, const struct hset *);
-[[nodiscard, gnu::malloc(hset_free, 1)]] struct hset *hset_diff(const struct hset *, const struct hset *);
-[[nodiscard, gnu::malloc(hset_free, 1)]] struct hset *hset_union(const struct hset *, const struct hset *);
-[[nodiscard, gnu::malloc(hset_free, 1)]] struct hset *hset_intersect(const struct hset *, const struct hset *);
+locus_alloc(hset_free) struct hset *hset_diff(const struct hset *, const struct hset *);
+locus_alloc(hset_free) struct hset *hset_union(const struct hset *, const struct hset *);
+locus_alloc(hset_free) struct hset *hset_intersect(const struct hset *, const struct hset *);
 
 size_t hset_str(const struct hset *, char *str, size_t len);

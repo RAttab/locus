@@ -47,6 +47,9 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
   - Pointers, strings, & memory: `expect_null`, `expect_not_null`,
     `require_not_null`, `expect_str_eq` / `expect_str_eq_f`, `expect_mem_eq` /
     `expect_mem_eq_f`.
+  - Filesystem fixtures: `struct test_tmp_dir` via `test_tmp_dir_open(tmpl)` /
+    `test_tmp_dir_close(&dir)` (`locus_cleanup(test_tmp_dir_close)`-ready
+    and `{0}`-safe) and `test_write_file(loc, path, data, len)`.
 - Do not repeat multi-line setup/act/assert sequences for every test case.
 - Write small parameterized `<comp>_check_<behavior>(inputs..., expected...)`
   helpers (see `ring_check_save_run()` in
@@ -87,9 +90,9 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
   - Centralizes all `#include`s (`"test.h"`, `"<mod>/*.h"`, system headers) and
     `#include`s each `"<mod>/<comp>_test.c"` in alphabetical order.
   - Defines any helpers shared across multiple component suites (e.g.,
-    `utils_tmp_dir` in [`utils_test.c`](utils_test.c)).
-  - Registers every test case in `static const struct test_case tests[]` inside
-    `main()`.
+    `utils_join_path` in [`utils_test.c`](utils_test.c)).
+  - Registers every component suite with `test_suite(<comp>)` inside
+    `static const struct test_suite suites[]` in `main()`.
 - **Component suite (`test/<mod>/<comp>_test.c`)**:
   - Contains no `#include`s (except parameterized X-test headers such as
     [`vecx_test.h`](utils/vecx_test.h)) and no `main()`.
@@ -97,6 +100,8 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
     `struct`/`enum`/`constexpr`, and file-local `#define` by `<comp>_*` (avoiding
     collisions with production `<comp>_*` symbols and keeping `-k <comp>`
     filtering ergonomic).
+  - Exports its case list in `static const struct test_case <comp>_tests[]` at
+    the bottom of the file (before any EOF `#undef`s).
   - `#undef`s all file-local `#define` macros at EOF.
 
 ```c
@@ -123,7 +128,31 @@ static void foo_op_cases(void)
     foo_check_op_case(test_loc_here(), UINT64_MAX, 99);
 }
 
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case foo_tests[] = {
+    test_case(foo_op_cases),
+};
+
 #undef foo_test_val
+```
+
+And in `test/<mod>_test.c`:
+
+```c
+#include "utils/foo_test.c"
+
+int main(int argc, char **argv)
+{
+    static const struct test_suite suites[] = {
+        test_suite(foo),
+    };
+
+    return test_main(argc, argv, suites, array_len(suites));
+}
 ```
 
 ## Running, Filtering, & Registering Suites
@@ -133,9 +162,10 @@ static void foo_op_cases(void)
 - Run under Valgrind: `make valgrind-<mod>` (e.g., `make valgrind-utils`).
 - Filter cases within a module binary via `TEST_ARGS` or direct binary flags:
   - `-l` / `--list`: Print matching case names and exit `0` (e.g., `make TEST_ARGS="-l" test-utils`).
+  - `-s <name>` / `--suite <name>`: Run cases in the suite matching `<name>` exactly (repeatable).
   - `-k <pattern>` (or positional `<pattern>`): Run cases whose name contains `<pattern>`.
   - `-x <name>` / `--exact <name>`: Run cases matching `<name>` exactly.
-  - Examples: `make TEST_ARGS="-k htable" test-utils` or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
+  - Examples: `make TEST_ARGS="-s htable" test-utils`, `make TEST_ARGS="-s str -k parse" test-utils`, or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
   - Unmatched filters exit `2` with an error message on `stderr`.
 - Run specific modules: `make TEST="utils" test`, `make TEST="utils" san`, or `make TEST="utils" valgrind`.
 - Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/`, `test/test.c`, and `test/*_test.c`).

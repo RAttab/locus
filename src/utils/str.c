@@ -4,8 +4,6 @@
 */
 
 
-
-
 // -----------------------------------------------------------------------------
 // inline externs
 // -----------------------------------------------------------------------------
@@ -271,17 +269,14 @@ bool str_next_token(struct str *it, char delim, struct str *tok)
 // strbuf
 // -----------------------------------------------------------------------------
 
-static bool strbuf_aliases(const struct strbuf *buf, const char *ptr, size_t *off)
+static bool strbuf_aliases(const struct strbuf *buf, const char *ptr)
 {
     if (!buf->str || !ptr) return false;
 
     uintptr_t base = (uintptr_t) buf->str;
     uintptr_t end = base + buf->cap;
     uintptr_t p = (uintptr_t) ptr;
-    if (p < base || p >= end) return false;
-
-    *off = (size_t) (p - base);
-    return true;
+    return p >= base && p < end;
 }
 
 void strbuf_init(struct strbuf *buf, size_t cap)
@@ -365,9 +360,6 @@ void strbuf_set(struct strbuf *buf, struct str s)
         return;
     }
 
-    size_t off = 0;
-    bool aliased = strbuf_aliases(buf, s.str, &off);
-
     size_t need = 0;
     if (unlikely(ckd_add(&need, s.len, 1))) abort();
     if (need > buf->cap) {
@@ -381,8 +373,7 @@ void strbuf_set(struct strbuf *buf, struct str s)
         strbuf_reserve(buf, cap);
     }
 
-    const char *src = aliased ? buf->str + off : s.str;
-    memmove(buf->str, src, s.len);
+    memmove(buf->str, s.str, s.len);
     buf->len = s.len;
     buf->str[buf->len] = '\0';
 }
@@ -394,21 +385,17 @@ void strbuf_set_cstr(struct strbuf *buf, const char *cstr)
 
 void strbuf_push(struct strbuf *buf, char c)
 {
-    char *dst = strbuf_grow_tail(buf, 1);
-    *dst = c;
+    *strbuf_grow_tail(buf, 1) = c;
     strbuf_commit(buf, 1);
 }
 
 void strbuf_append(struct strbuf *buf, struct str s)
 {
     if (!s.len) return;
-
-    size_t off = 0;
-    bool aliased = strbuf_aliases(buf, s.str, &off);
+    assert(!strbuf_aliases(buf, s.str));
 
     char *dst = strbuf_grow_tail(buf, s.len);
-    const char *src = aliased ? buf->str + off : s.str;
-    memmove(dst, src, s.len);
+    memcpy(dst, s.str, s.len);
     strbuf_commit(buf, s.len);
 }
 
@@ -490,26 +477,8 @@ const char *strbuf_setf(struct strbuf *buf, const char *fmt, ...)
 void strbuf_replace(struct strbuf *buf, size_t pos, size_t len, struct str repl)
 {
     assert(pos <= buf->len);
+    assert(!repl.len || !strbuf_aliases(buf, repl.str));
     len = locus_min(len, buf->len - pos);
-
-    size_t off = 0;
-    bool aliased = repl.len && strbuf_aliases(buf, repl.str, &off);
-
-    char stack_tmp[256];
-    char *heap_tmp = nullptr;
-    const char *repl_src = repl.str;
-
-    if (aliased) {
-        if (repl.len <= sizeof(stack_tmp)) {
-            memcpy(stack_tmp, buf->str + off, repl.len);
-            repl_src = stack_tmp;
-        }
-        else {
-            heap_tmp = mem_alloc(repl.len);
-            memcpy(heap_tmp, buf->str + off, repl.len);
-            repl_src = heap_tmp;
-        }
-    }
 
     size_t tail_len = buf->len - (pos + len);
     if (repl.len > len) (void) strbuf_grow_tail(buf, repl.len - len);
@@ -518,12 +487,10 @@ void strbuf_replace(struct strbuf *buf, size_t pos, size_t len, struct str repl)
         memmove(buf->str + pos + repl.len, buf->str + pos + len, tail_len);
 
     if (repl.len)
-        memcpy(buf->str + pos, repl_src, repl.len);
+        memcpy(buf->str + pos, repl.str, repl.len);
 
     buf->len = pos + repl.len + tail_len;
     if (buf->str) buf->str[buf->len] = '\0';
-
-    mem_free(heap_tmp);
 }
 
 void strbuf_insert(struct strbuf *buf, size_t pos, struct str s)

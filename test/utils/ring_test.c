@@ -249,6 +249,22 @@ static void ring_save_delta_150(void)
     ring_check_save_delta_run(test_loc_here(), 100, 150);
 }
 
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case ring_tests[] = {
+    test_case(ring_basics),
+    test_case(ring_cap_reuse),
+    test_case(ring_growth),
+    test_case(ring_limits),
+    test_case(ring_save_50),
+    test_case(ring_save_150),
+    test_case(ring_save_delta_50),
+    test_case(ring_save_delta_150),
+};
+
 #undef ring_check_same_impl
 #undef ring_check_same
 #undef ring_check_grew_impl

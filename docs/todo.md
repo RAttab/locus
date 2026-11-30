@@ -17,26 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Normalize — Unity Tests, String Library, `utils.h`, Naming, & C23 Normalization
-
-*Cross-cutting cleanups executed once `utils` is tested (skipping uncompiled
-`src/utils/qtree.{h,c}` until Editor Phase).*
-
-- **`[hydrogen]` C23 keyword/attribute sweep & `.clang-format`**:
-  - Sweep `src/` and `test/`: `NULL` -> `nullptr`, replace all legacy anonymous
-    `enum` constants and `#define` numeric constants repo-wide with
-    `constexpr`, add fixed underlying types on all `enum`s, use C23 unnamed
-    unused parameters, and drop redundant `<stdbool.h>` / `<assert.h>` shims.
-  - Apply C23 `[[...]]` attributes directly: `[[nodiscard]]` (`vec*`, `ring*`,
-    `hset`, `save_read_magic`), `[[noreturn]]` (`fail*`), `[[fallthrough]]`,
-    `[[gnu::malloc]]`, and `[[gnu::cleanup(...)]]` where appropriate, and
-    retire legacy `locus_*` `__attribute__` wrappers where `[[...]]` replaces
-    them cleanly.
-  - Add `.clang-format` matching [`docs/style.md`](style.md) + `make fmt` /
-    `make fmt-check` targets, and format the repository in one dedicated commit.
-
----
-
 ## UI — `ui`, `ux`, & Renderer Bug Fixes + Focus Rework
 
 - **`[neon]` Fix audited `ui`, `ux`, & `engine` bugs**:

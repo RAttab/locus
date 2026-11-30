@@ -377,3 +377,17 @@ static void hset_str_fmt(void)
 
     hset_free(hs);
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case hset_tests[] = {
+    test_case(hset_nullptr_and_lifecycle),
+    test_case(hset_hole_reuse_and_no_duplicate),
+    test_case(hset_window_saturation_cascade),
+    test_case(hset_sparse_clone),
+    test_case(hset_set_algebra),
+    test_case(hset_str_fmt),
+};

@@ -37,7 +37,7 @@ void threads_init(enum threads_profile);
 void threads_close(void);
 
 void threads_free(struct threads *);
-[[nodiscard, gnu::malloc(threads_free, 1)]] struct threads *threads_alloc(enum threads_pool);
+locus_alloc(threads_free) struct threads *threads_alloc(enum threads_pool);
 
 size_t thread_id(void);
 size_t threads_cpus(struct threads *);

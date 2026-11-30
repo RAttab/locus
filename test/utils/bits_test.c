@@ -629,3 +629,21 @@ static void bits_load_corruption(void)
     bits_free(&src);
     save_mem_free(save);
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case bits_tests[] = {
+    test_case(bits_bitops),
+    test_case(bits_math_helpers),
+    test_case(bits_basics),
+    test_case(bits_grow_and_put),
+    test_case(bits_flip_ops),
+    test_case(bits_copy_and_eq),
+    test_case(bits_set_ops),
+    test_case(bits_hash_and_dump),
+    test_case(bits_save_load),
+    test_case(bits_load_corruption),
+};

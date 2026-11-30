@@ -238,3 +238,17 @@ static void rng_prob_rate(void)
         expect_near_f(rate, p, 0.01, "prob=%.2f", p);
     }
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case rng_tests[] = {
+    test_case(rng_dist_uni),
+    test_case(rng_dist_exp),
+    test_case(rng_dist_norm),
+    test_case(rng_determinism),
+    test_case(rng_bounds),
+    test_case(rng_prob_rate),
+};

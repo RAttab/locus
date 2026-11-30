@@ -253,3 +253,14 @@ static void symbol_save_load(void)
     };
     symbol_check_load_fail(test_loc_here(), bad_tail_magic, sizeof(bad_tail_magic));
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case symbol_tests[] = {
+    test_case(symbol_construct_and_normalize),
+    test_case(symbol_cmp_eq_and_hash),
+    test_case(symbol_save_load),
+};

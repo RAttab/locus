@@ -181,8 +181,8 @@ static void save_mem_growth_and_bounds(void)
 
 static void save_file_roundtrip_and_swap(void)
 {
-    [[gnu::cleanup(utils_tmp_dir_cleanup)]] struct utils_tmp_dir dir =
-            utils_tmp_dir_make("/tmp/locus_save_test_XXXXXX");
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
@@ -301,8 +301,8 @@ static void save_check_file_fail_case(
 
 static void save_file_errors(void)
 {
-    [[gnu::cleanup(utils_tmp_dir_cleanup)]] struct utils_tmp_dir dir =
-            utils_tmp_dir_make("/tmp/locus_save_test_XXXXXX");
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
     require(dir.ok);
 
     // 1. Nonexistent file.
@@ -342,7 +342,7 @@ static void save_file_errors(void)
     // 3. Empty file (0 bytes).
     char empty_path[PATH_MAX] = {0};
     utils_join_path(empty_path, sizeof(empty_path), dir.path, "empty.save");
-    utils_write_raw_file(test_loc_here(), empty_path, "", 0);
+    test_write_file(test_loc_here(), empty_path, "", 0);
     save_check_file_fail_case(
             test_loc_here(), "empty", empty_path, "too small");
 
@@ -350,7 +350,7 @@ static void save_file_errors(void)
     char small_path[PATH_MAX] = {0};
     utils_join_path(small_path, sizeof(small_path), dir.path, "small.save");
     uint64_t hdr16[2] = { save_expected_magic_top, save_expected_magic_seal };
-    utils_write_raw_file(test_loc_here(), small_path, hdr16, sizeof(hdr16));
+    test_write_file(test_loc_here(), small_path, hdr16, sizeof(hdr16));
     save_check_file_fail_case(
             test_loc_here(), "too_small_16", small_path, "too small");
 
@@ -373,7 +373,7 @@ static void save_file_errors(void)
     uint8_t bad_magic_buf[64] = {0};
     memcpy(bad_magic_buf, buf, raw_len);
     bad_magic_buf[0] ^= 0xFF;
-    utils_write_raw_file(test_loc_here(), bad_magic_path, bad_magic_buf, raw_len);
+    test_write_file(test_loc_here(), bad_magic_path, bad_magic_buf, raw_len);
     save_check_file_fail_case(
             test_loc_here(), "bad_magic", bad_magic_path, "invalid magic");
 
@@ -383,7 +383,7 @@ static void save_file_errors(void)
     uint8_t bad_seal_buf[64] = {0};
     memcpy(bad_seal_buf, buf, raw_len);
     bad_seal_buf[8] ^= 0xFF;
-    utils_write_raw_file(test_loc_here(), bad_seal_path, bad_seal_buf, raw_len);
+    test_write_file(test_loc_here(), bad_seal_path, bad_seal_buf, raw_len);
     save_check_file_fail_case(
             test_loc_here(), "bad_seal", bad_seal_path, "invalid seal");
 
@@ -489,8 +489,8 @@ static void save_prof_ops(void)
 
 static void save_fs_path_and_dir_it(void)
 {
-    [[gnu::cleanup(utils_tmp_dir_cleanup)]] struct utils_tmp_dir dir =
-            utils_tmp_dir_make("/tmp/locus_save_test_XXXXXX");
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
     require(dir.ok);
 
     expect(path_is_dir(dir.path));
@@ -505,15 +505,15 @@ static void save_fs_path_and_dir_it(void)
     for (size_t i = 0; i < array_len(hidden_names); ++i) {
         char p[PATH_MAX] = {0};
         utils_join_path(p, sizeof(p), dir.path, hidden_names[i]);
-        utils_write_raw_file(test_loc_here(), p, "dot", 3);
+        test_write_file(test_loc_here(), p, "dot", 3);
     }
 
     char alpha_path[PATH_MAX] = {0};
     char beta_path[PATH_MAX] = {0};
     utils_join_path(alpha_path, sizeof(alpha_path), dir.path, "alpha.txt");
     utils_join_path(beta_path, sizeof(beta_path), dir.path, "beta.bin");
-    utils_write_raw_file(test_loc_here(), alpha_path, "hello", 5);
-    utils_write_raw_file(test_loc_here(), beta_path, "world!", 6);
+    test_write_file(test_loc_here(), alpha_path, "hello", 5);
+    test_write_file(test_loc_here(), beta_path, "world!", 6);
 
     expect(path_is_file(alpha_path));
     expect(!path_is_dir(alpha_path));
@@ -570,8 +570,8 @@ static void save_fs_path_and_dir_it(void)
 
 static void save_fs_tmp_swap_and_mfile(void)
 {
-    [[gnu::cleanup(utils_tmp_dir_cleanup)]] struct utils_tmp_dir dir =
-            utils_tmp_dir_make("/tmp/locus_save_test_XXXXXX");
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
     require(dir.ok);
 
     // Missing parent dir error path in file_create_tmp().
@@ -677,3 +677,18 @@ static void save_fs_tmp_swap_and_mfile(void)
     expect(file_exists(empty_txt_path));
     expect_eq(file_len_p(empty_txt_path), 0U);
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case save_tests[] = {
+    test_case(save_mem_primitives),
+    test_case(save_mem_growth_and_bounds),
+    test_case(save_file_roundtrip_and_swap),
+    test_case(save_file_errors),
+    test_case(save_prof_ops),
+    test_case(save_fs_path_and_dir_it),
+    test_case(save_fs_tmp_swap_and_mfile),
+};

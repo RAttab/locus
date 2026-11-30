@@ -357,3 +357,18 @@ static void heap_save_load_single_and_multipage(void)
     heap_free(&multi);
     save_mem_free(save);
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case heap_tests[] = {
+    test_case(heap_empty_and_free),
+    test_case(heap_size_classes),
+    test_case(heap_unaligned_page_classes),
+    test_case(heap_mremap_growth),
+    test_case(heap_freelist_reuse),
+    test_case(heap_save_load_empty),
+    test_case(heap_save_load_single_and_multipage),
+};

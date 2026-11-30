@@ -59,6 +59,8 @@ SAN_CFLAGS := $(SAN_CFLAGS) -fsanitize=address,undefined
 SAN_CFLAGS := $(SAN_CFLAGS) -fno-omit-frame-pointer
 SAN_CFLAGS := $(SAN_CFLAGS) -fno-sanitize-recover=all
 
+# Valgrind's VEX decoder lacks AVX-512 / x86-64-v4 support (KDE Bug 383010),
+# so cap valgrind builds at AVX2 (-march=x86-64-v3 overrides -march=native).
 VG_CFLAGS := $(CFLAGS)
 VG_CFLAGS := $(VG_CFLAGS) -march=x86-64-v3
 

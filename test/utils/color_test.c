@@ -163,3 +163,15 @@ static void color_hsv_roundtrip(void)
         }
     }
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case color_tests[] = {
+    test_case(color_rgba),
+    test_case(color_hsv_from_rgb),
+    test_case(color_hsv_to_rgb),
+    test_case(color_hsv_roundtrip),
+};

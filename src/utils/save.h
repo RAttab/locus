@@ -52,7 +52,7 @@ void *save_bytes(struct save *);
 // -----------------------------------------------------------------------------
 
 void save_mem_free(struct save *);
-[[nodiscard, gnu::malloc(save_mem_free, 1)]] struct save *save_mem_alloc(void);
+locus_alloc(save_mem_free) struct save *save_mem_alloc(void);
 
 void save_mem_reset(struct save *);
 
@@ -62,8 +62,8 @@ void save_mem_reset(struct save *);
 // -----------------------------------------------------------------------------
 
 void save_file_close(struct save *);
-[[nodiscard, gnu::malloc(save_file_close, 1)]] struct save *save_file_create(const char *path, uint8_t version);
-[[nodiscard, gnu::malloc(save_file_close, 1)]] struct save *save_file_load(const char *path);
+locus_alloc(save_file_close) struct save *save_file_create(const char *path, uint8_t version);
+locus_alloc(save_file_close) struct save *save_file_load(const char *path);
 uint8_t save_file_version(struct save *);
 
 

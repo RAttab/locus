@@ -9,8 +9,8 @@
 
 static void config_roundtrip_fields_and_nesting(void)
 {
-    [[gnu::cleanup(utils_tmp_dir_cleanup)]] struct utils_tmp_dir dir =
-            utils_tmp_dir_make("/tmp/locus_config_test_XXXXXX");
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
@@ -123,8 +123,8 @@ static void config_roundtrip_fields_and_nesting(void)
 
 static void config_writer_growth_and_backup(void)
 {
-    [[gnu::cleanup(utils_tmp_dir_cleanup)]] struct utils_tmp_dir dir =
-            utils_tmp_dir_make("/tmp/locus_config_test_XXXXXX");
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
@@ -203,8 +203,8 @@ static void config_writer_growth_and_backup(void)
 
 static void config_tables_comments_and_skip(void)
 {
-    [[gnu::cleanup(utils_tmp_dir_cleanup)]] struct utils_tmp_dir dir =
-            utils_tmp_dir_make("/tmp/locus_config_test_XXXXXX");
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
@@ -221,7 +221,7 @@ static void config_tables_comments_and_skip(void)
             "  (sect a)\n"
             "  (sect b)\n"
             ") ; eof comment without newline";
-    utils_write_raw_file(test_loc_here(), path, content, sizeof(content) - 1);
+    test_write_file(test_loc_here(), path, content, sizeof(content) - 1);
 
     enum config_mode_kind : uint64_t
     {
@@ -308,7 +308,7 @@ static void config_check_parse_error_case(
         void (*fn)(struct reader *))
 {
     test_scope_push(loc, "case=%s", label);
-    utils_write_raw_file(loc, path, src, strlen(src));
+    test_write_file(loc, path, src, strlen(src));
 
     test_stderr_clear();
     struct config cfg;
@@ -388,8 +388,8 @@ static void config_act_reader_errf(struct reader *in)
 
 static void config_errors_and_cleanup(void)
 {
-    [[gnu::cleanup(utils_tmp_dir_cleanup)]] struct utils_tmp_dir dir =
-            utils_tmp_dir_make("/tmp/locus_config_test_XXXXXX");
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char err_buf[512] = {0};
@@ -416,7 +416,7 @@ static void config_errors_and_cleanup(void)
     {
         char empty[PATH_MAX] = {0};
         utils_join_path(empty, sizeof(empty), dir.path, "empty.cfg");
-        utils_write_raw_file(test_loc_here(), empty, "", 0);
+        test_write_file(test_loc_here(), empty, "", 0);
         test_stderr_clear();
         struct config cfg;
         expect_null(config_read(&cfg, empty));
@@ -518,3 +518,15 @@ static void config_errors_and_cleanup(void)
             test_loc_here(), "reader_err_macro", err_path,
             "()", "detail code=42", config_act_reader_errf);
 }
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case config_tests[] = {
+    test_case(config_roundtrip_fields_and_nesting),
+    test_case(config_writer_growth_and_backup),
+    test_case(config_tables_comments_and_skip),
+    test_case(config_errors_and_cleanup),
+};

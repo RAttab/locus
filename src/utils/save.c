@@ -325,7 +325,7 @@ void save_prof_dump(struct save *save)
     if (!save->prof) return;
     struct save_prof *prof = save->prof;
 
-    [[gnu::cleanup(strbuf_free)]] struct strbuf out = {0};
+    locus_cleanup(strbuf_free) struct strbuf out = {0};
     strbuf_fmt(&out, "save: {total:");
     strbuf_scaled(&out, save_len(save));
 

@@ -200,10 +200,10 @@ void file_tmp_swap(const char *path)
     struct str dir = parts.ok ? (parts.head.len ? parts.head : str_lit("/")) : str_lit(".");
     struct str base = parts.ok ? parts.tail : full;
 
-    [[gnu::cleanup(strbuf_free)]] struct strbuf dir_buf = strbuf_from(dir);
-    [[gnu::cleanup(strbuf_free)]] struct strbuf dst = strbuf_from(base);
-    [[gnu::cleanup(strbuf_free)]] struct strbuf src = strbuf_from(base);
-    [[gnu::cleanup(strbuf_free)]] struct strbuf bak = strbuf_from(base);
+    locus_cleanup(strbuf_free) struct strbuf dir_buf = strbuf_from(dir);
+    locus_cleanup(strbuf_free) struct strbuf dst = strbuf_from(base);
+    locus_cleanup(strbuf_free) struct strbuf src = strbuf_from(base);
+    locus_cleanup(strbuf_free) struct strbuf bak = strbuf_from(base);
     strbuf_append(&src, str_lit(".tmp"));
     strbuf_append(&bak, str_lit(".bak"));
 

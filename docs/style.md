@@ -67,7 +67,7 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 ## Formatting
 
 - **Indentation & width**: 4 spaces, no tabs in C files (tabs only in `Makefile`
-  recipes and `.S` assembly). Target ~80 columns.
+  recipes and `.S` assembly). Target ~100 columns.
 - **Pointers**: Bind `*` to the variable name (`struct save *save`), or after a
   space in unnamed parameter prototypes (`void save_mem_free(struct save *);`).
 - **Braces**:
@@ -132,13 +132,15 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
     `#pragma`s (other than `#pragma once`) across module code; wrap those in a
     `locus_*` macro in `src/common.h` (or a typed `inline` wrapper such as
     `u64_clz()` in `utils/bits.h`).
-  - Existing wrappers in `src/common.h`: `locus_atomic` and `likely()` /
+  - Existing wrappers in `src/common.h`: `locus_atomic`, `locus_alloc(free_fn)`
+    (shorthand for `[[nodiscard, gnu::malloc(free_fn, 1)]]`), `locus_cleanup(fn)`
+    (shorthand for `[[gnu::cleanup(fn)]]`), and `likely()` /
     `unlikely()` (`locus_unused`, `locus_packed`, `locus_aligned`, `locus_printf`,
     and `locus_always_inline` are retired).
   - Apply `[[nodiscard]]` on reallocating value-pointer containers (`vec*`,
     `ring*`, `hset_put`) and constructors/allocators; apply `[[gnu::malloc]]`
-    on `inline` allocators and `[[gnu::malloc(dealloc, 1)]]` on out-of-line
-    heap allocators. Use `[[gnu::cleanup(fn)]]` where it cleanly simplifies
+    on `inline` allocators and `locus_alloc(dealloc)` on out-of-line
+    heap allocators. Use `locus_cleanup(fn)` where it cleanly simplifies
     local scope cleanup.
 - **Embedded assets (`#embed`)**: Embed raw assets directly as `static constexpr
   uint8_t` arrays via C23 `#embed "res/..."` (`--embed-dir=.` in `Makefile`),

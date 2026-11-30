@@ -12,11 +12,7 @@ struct save;
 // str (non-owning immutable slice)
 // -----------------------------------------------------------------------------
 
-struct str
-{
-    const char *str;
-    size_t len;
-};
+struct str { const char *str; size_t len; };
 static_assert(sizeof(struct str) == 16);
 
 [[nodiscard]] inline struct str make_str(const char *str, size_t len)
@@ -33,6 +29,8 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] inline struct str make_str_cstr_n(const char *cstr, size_t max)
 {
     if (!cstr) return (struct str) {0};
+    // Avoid strnlen() here: inlined calls with max > sizeof(lit) trigger
+    // GCC -Wstringop-overread under -O1/ASan even when cstr is NUL-terminated.
     size_t len = 0;
     while (len < max && cstr[len]) len++;
     return make_str(cstr, len);
@@ -134,7 +132,7 @@ struct strbuf *strbuf_clear(struct strbuf *);
 void strbuf_commit(struct strbuf *, size_t written);
 void strbuf_trunc(struct strbuf *, size_t len);
 
-// assignment, appending, formatting, & editing (all self-aliasing safe)
+// assignment, appending, formatting, & editing
 void strbuf_set(struct strbuf *, struct str);
 void strbuf_set_cstr(struct strbuf *, const char *);
 void strbuf_push(struct strbuf *, char c);

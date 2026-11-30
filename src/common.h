@@ -26,6 +26,8 @@
 #define unlikely(x)  __builtin_expect(x, 0)
 
 #define locus_atomic _Atomic
+#define locus_alloc(free_fn) [[nodiscard, gnu::malloc(free_fn, 1)]]
+#define locus_cleanup(fn) [[gnu::cleanup(fn)]]
 
 
 constexpr size_t sys_cache_line_len = 64;
