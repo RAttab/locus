@@ -3,16 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/fs.h"
-#include "utils/str.h"
-#include "utils/err.h"
 
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <unistd.h>
-#include <dirent.h>
-#include <fcntl.h>
 
 
 // -----------------------------------------------------------------------------

@@ -3,8 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/htable.h"
-#include "utils/hash.h"
+
 
 
 // -----------------------------------------------------------------------------

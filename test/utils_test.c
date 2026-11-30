@@ -5,21 +5,7 @@
 
 #include "test.h"
 
-#include "utils/bits.h"
-#include "utils/color.h"
-#include "utils/config.h"
-#include "utils/fs.h"
-#include "utils/hash.h"
-#include "utils/heap.h"
-#include "utils/hset.h"
-#include "utils/htable.h"
-#include "utils/ring.h"
-#include "utils/rng.h"
-#include "utils/save.h"
-#include "utils/str.h"
-#include "utils/symbol.h"
-#include "utils/token.h"
-#include "utils/vec.h"
+#include "utils.h"
 
 #include <dirent.h>
 #include <fcntl.h>

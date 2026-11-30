@@ -5,13 +5,6 @@
 
 #include "ux.h"
 
-#include "utils/fs.h"
-#include "utils/str.h"
-#include "utils/color.h"
-#include "utils/htable.h"
-#include "utils/vec.h"
-#include "utils/hset.h"
-
 #include <stdarg.h>
 
 #include "ux/ux.c"

@@ -5,9 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-#include "utils/symbol.h"
-
 
 // -----------------------------------------------------------------------------
 // token_type

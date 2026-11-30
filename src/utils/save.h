@@ -5,8 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-
 struct htable;
 struct vec32;
 struct vec64;

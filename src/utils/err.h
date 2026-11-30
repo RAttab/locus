@@ -5,11 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-
-#include <errno.h>
-#include <stdio.h>
-
 
 // -----------------------------------------------------------------------------
 // info

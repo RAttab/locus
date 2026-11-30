@@ -6,8 +6,6 @@
 #include "editor.h"
 #include "engine.h"
 
-#include "utils/str.h"
-
 #include <getopt.h>
 
 

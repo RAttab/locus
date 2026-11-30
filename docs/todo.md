@@ -22,11 +22,6 @@ section when empty). Tasks are tagged by execution tier (see
 *Cross-cutting cleanups executed once `utils` is tested (skipping uncompiled
 `src/utils/qtree.{h,c}` until Editor Phase).*
 
-- **`[hydrogen]` Unify `utils` into centralized include model (`src/utils.h`)**:
-  - Create top-level `src/utils.h` umbrella header (plus `src/utils/types.h` if
-    needed) and strip per-file `#include "utils/*.h"` cherry-picking across all
-    modules.
-
 - **`[design]` -> `[hydrogen]` Normalize lifecycle naming conventions**:
   - **`[design]`**: Finalize a single constructor/destructor & reset table in
     [`docs/style.md`](style.md) (standardizing `make_*`, `*_init`/`*_free`,

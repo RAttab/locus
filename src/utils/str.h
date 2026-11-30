@@ -5,11 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-#include "utils/hash.h"
-
-#include <stdarg.h>
-
 struct save;
 
 

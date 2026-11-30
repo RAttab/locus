@@ -3,8 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "utils/token.h"
-#include "utils/str.h"
+
 
 
 // -----------------------------------------------------------------------------
@@ -282,9 +281,6 @@ struct token *token_expect(
 // -----------------------------------------------------------------------------
 // stderr
 // -----------------------------------------------------------------------------
-
-#include <unistd.h>
-#include <stdarg.h>
 
 struct token_ctx
 {

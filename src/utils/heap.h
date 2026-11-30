@@ -5,8 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-
 struct save;
 
 

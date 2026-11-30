@@ -17,7 +17,7 @@
 #define ringx_fn(name) ringx_concat(ringx_name, name)
 
 
-#include "common.h"
+
 
 
 // -----------------------------------------------------------------------------
@@ -123,8 +123,6 @@ struct ringx_name *ringx_fn(push) (struct ringx_name *ring, ringx_type val)
 // -----------------------------------------------------------------------------
 
 #ifdef ringx_save
-#include "utils/save.h"
-
 #define ringx_magic ringx_concat(save_magic, ringx_name)
 
 static locus_unused
