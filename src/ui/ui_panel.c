@@ -126,7 +126,7 @@ enum ui_panel_ev ui_panel_event(struct ui_panel *panel)
             ui_focus_panel_release(panel);
     }
 
-    if (ui_button_event(&panel->close)) {
+    if (!panel->menu && ui_button_event(&panel->close)) {
         ret = ui_panel_ev_close;
         ui_panel_hide(panel);
     }

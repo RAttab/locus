@@ -94,7 +94,11 @@ static GLAPIENTRY void gl_error(
     default: { severity_str = "nil"; break; }
     }
 
-    unsigned msg_len = len - 1;
+    int msg_len = 0;
+    if (!msg) { msg = "nil"; msg_len = 3; }
+    else if (len > 0) msg_len = len - (msg[len - 1] == '\0' || msg[len - 1] == '\n');
+    else msg_len = (int) strnlen(msg, 4096);
+
     switch (out)
     {
     case dbg:  { dbgf( "[gl:%s:%s:%s] %.*s (%x)", source_str, type_str, severity_str, msg_len, msg, id); break; }
@@ -196,18 +200,18 @@ unit engine_cell_baseline(void)
     return engine.glyph.baseline;
 }
 
-struct dim engine_dim(unit rows, unit cols)
+struct dim engine_dim(unit cols, unit rows)
 {
     return make_dim(
-            rows * engine.glyph.w,
-            cols * engine.glyph.h);
+            cols * engine.glyph.w,
+            rows * engine.glyph.h);
 }
 
-struct dim engine_dim_margin(unit rows, unit cols, struct dim margin)
+struct dim engine_dim_margin(unit cols, unit rows, struct dim margin)
 {
     return make_dim(
-            (rows * engine.glyph.w) + (margin.w * 2),
-            (cols * engine.glyph.h) + (margin.h * 2));
+            (cols * engine.glyph.w) + (margin.w * 2),
+            (rows * engine.glyph.h) + (margin.h * 2));
 }
 
 struct dim engine_viewport(void)

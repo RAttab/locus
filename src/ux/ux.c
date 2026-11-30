@@ -238,6 +238,7 @@ void ux_show(enum ux_view view)
     enum ux_view *slot = ux.slots + u64_ctz(state->slots);
     struct ux_view_state *old = ux.views + *slot;
 
+    if (old->fn.hide) old->fn.hide(old->state);
     if (old->panel) ui_panel_hide(old->panel);
     *slot = view;
 }
@@ -246,7 +247,7 @@ void ux_show_slot(enum ux_view view, enum ux_slot slot)
 {
     assert(view > 0 && view < ux_view_len);
 
-    if (!slot) ux_show(view);
+    if (!slot) { ux_show(view); return; }
     assert(u64_pop(slot) == 1);
 
     struct ux_view_state *state = ux.views + view;

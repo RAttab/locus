@@ -30,6 +30,7 @@ enum render_type : unsigned
     render_type_prim_tri,
     render_type_font_base,
     render_type_font_bold,
+    render_type_font_italic,
 
     render_type_len,
 };
@@ -84,6 +85,11 @@ static void render_buffer_init(
         buffer->texture = font_id(font_bold);
         break;
     }
+    case render_type_font_italic: {
+        buffer->shader = shader_id(shader_font);
+        buffer->texture = font_id(font_italic);
+        break;
+    }
 
     default: { assert(false); }
     }
@@ -112,7 +118,8 @@ static void render_buffer_init(
     }
 
     case render_type_font_base:
-    case render_type_font_bold: {
+    case render_type_font_bold:
+    case render_type_font_italic: {
         struct vertex_font *verts = buffer->v.font;
         buffer->vertex_len = sizeof(*verts);
 
@@ -182,7 +189,8 @@ static union vertex_ptr render_buffer_push_vertex(struct render_buffer *buffer)
     case render_type_prim_line:
     case render_type_prim_tri: { ptr.prim = buffer->v.prim + buffer->vlen; break; }
     case render_type_font_base:
-    case render_type_font_bold: { ptr.font = buffer->v.font + buffer->vlen; break; }
+    case render_type_font_bold:
+    case render_type_font_italic: { ptr.font = buffer->v.font + buffer->vlen; break; }
     default: { assert(false); }
     }
 
@@ -216,7 +224,8 @@ static void render_buffer_push_index(
     case render_type_prim_line:
     case render_type_prim_tri: { index = ptr.prim - buffer->v.prim; break; }
     case render_type_font_base:
-    case render_type_font_bold: { index = ptr.font - buffer->v.font; break; }
+    case render_type_font_bold:
+    case render_type_font_italic: { index = ptr.font - buffer->v.font; break; }
     default: { assert(false); }
     }
 
@@ -246,7 +255,8 @@ static void render_buffer_draw(struct render_buffer *buffer)
     {
     case render_type_prim_line: { draw = GL_LINES; break; }
     case render_type_font_base:
-    case render_type_font_bold: { texture = GL_TEXTURE_2D_ARRAY; break; }
+    case render_type_font_bold:
+    case render_type_font_italic: { texture = GL_TEXTURE_2D_ARRAY; break; }
     default: { break; }
     }
 
@@ -717,6 +727,7 @@ void render_font_bg_a(
     {
     case font_base: { type = render_type_font_base; break; }
     case font_bold: { type = render_type_font_bold; break; }
+    case font_italic: { type = render_type_font_italic; break; }
     default: { assert(false); }
     }
 

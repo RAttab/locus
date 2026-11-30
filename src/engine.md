@@ -44,7 +44,7 @@ thread pools.
 
 ### 3. Layered Batch Renderer (`render.c`, `shaders.c`, `textures.c`, `fonts.c`)
 - Maintains `render.buffer[32][render_type_len]` (`prim_line`, `prim_tri`,
-  `font_base`, `font_bold`).
+  `font_base`, `font_bold`, `font_italic`).
 - **Layer stack**: Every draw call requires a `render_layer` strictly `<
   render.layers.top`. Push `n` layers via `render_layer base = render_layer_push(n)`,
   draw into `base .. base + n - 1`, and restore with `render_layer_pop()`.

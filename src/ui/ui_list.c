@@ -121,6 +121,7 @@ uint64_t ui_list_event(struct ui_list *list)
 
     for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev)) {
         if (ev->button != ev_button_left) continue;
+        if (ev->state != ev_state_up) continue;
 
         struct pos cursor = ev_mouse_pos();
         if (!rect_contains(list->w, cursor)) continue;

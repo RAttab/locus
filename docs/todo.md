@@ -19,24 +19,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## UI — `ui`, `ux`, & Renderer Bug Fixes + Focus Rework
 
-- **`[neon]` Fix audited `ui`, `ux`, & `engine` bugs**:
-  - `src/ui/ui_tabs.c:122,228,349`: Guard `ui->len == 0` underflow; remove bogus
-    `assert(ui->first > 0)` when clicking right scroll arrow; check
-    `ui->right.show` instead of `ui->left.show` when rendering `>`.
-  - `src/ui/ui_scroll.c:111,262`: Divide horizontal drag by `scroll->w.w`
-    instead of `scroll->w.h`; guard `visible == 0` underflow in
-    `ui_scroll_visible()`.
-  - `src/ui/ui_list.c:119`: Filter for `ev_state_up` so clicks do not fire twice.
-  - `src/ui/ui_panel.c:128`: Skip `ui_button_event(&panel->close)` on
-    `panel->menu` panels.
-  - `src/ux/ux.c:266,274`: Call `old->fn.hide` when evicting a slot in
-    `ux_show()`; add missing `return;` after `if (!slot) ux_show(view);` in
-    `ux_show_slot()`.
-  - `src/engine/engine.c:97,202,209` & `render.c:899`: Guard `len <= 0` in
-    `gl_error()`; rename swapped `(rows, cols)` parameters in `engine_dim()` /
-    `engine_dim_margin()` to `(cols, rows)`; wire `render_type_font_italic` in
-    `render.c`.
-
 - **`[design]` -> `[neon]` Rework the UI focus system**:
   - Redesign `src/ui/ui_focus.{h,c}` and `ui_panel` focus tracking to eliminate
     implicit `ui_panel_current()` capture and leaked static `ui_focus.panels`

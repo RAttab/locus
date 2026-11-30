@@ -107,17 +107,19 @@ void ui_scroll_visible(struct ui_scroll *scroll, size_t row, size_t col)
 {
     if (scroll->rows.total) {
         row = locus_min(row, scroll->rows.total);
-        if (row < scroll->rows.first) scroll->rows.first = row;
-        if (row >= scroll->rows.first + scroll->rows.visible - 1)
-            scroll->rows.first = row - scroll->rows.visible + 1;
+        if (row < scroll->rows.first || !scroll->rows.visible)
+            scroll->rows.first = row;
+        else if (row >= scroll->rows.first + (scroll->rows.visible - 1))
+            scroll->rows.first = (row + 1) - scroll->rows.visible;
     }
     else scroll->rows.first = 0;
 
     if (scroll->cols.total) {
         col = locus_min(col, scroll->cols.total);
-        if (col < scroll->cols.first) scroll->cols.first = col;
-        if (col >= scroll->cols.first + scroll->cols.visible - 1)
-            scroll->cols.first = col - scroll->cols.visible + 1;
+        if (col < scroll->cols.first || !scroll->cols.visible)
+            scroll->cols.first = col;
+        else if (col >= scroll->cols.first + (scroll->cols.visible - 1))
+            scroll->cols.first = (col + 1) - scroll->cols.visible;
     }
     else scroll->cols.first = 0;
 }
@@ -260,7 +262,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
             unit bar = scroll->drag.bar + delta;
             if (bar < scroll->w.x) scroll->cols.first = 0;
             else {
-                size_t first = ((bar - scroll->w.x) * scroll->cols.total) / scroll->w.h;
+                size_t first = ((bar - scroll->w.x) * scroll->cols.total) / scroll->w.w;
                 scroll->cols.first = locus_min(scroll->cols.total, first);
             }
             break;

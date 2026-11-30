@@ -28,8 +28,8 @@ struct dpi engine_dpi(void);
 
 struct dim engine_cell(void);
 unit engine_cell_baseline(void);
-struct dim engine_dim(unit rows, unit cols);
-struct dim engine_dim_margin(unit rows, unit cols, struct dim margin);
+struct dim engine_dim(unit cols, unit rows);
+struct dim engine_dim_margin(unit cols, unit rows, struct dim margin);
 
 void engine_loop(void);
 bool engine_done(void);
