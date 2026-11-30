@@ -16,22 +16,22 @@ struct hset
     uint64_t set[];
 };
 
-struct hset *hset_reserve(size_t len);
+struct hset *hset_alloc(size_t len);
 void hset_clear(struct hset *);
 void hset_free(struct hset *);
 struct hset *hset_clone(const struct hset *);
 
-#define make_hset_impl(vals, hs, idx, ...)                      \
+#define hset_from_impl(vals, hs, idx, ...)                      \
     ({                                                          \
         const uint64_t vals[] = { __VA_ARGS__ };                \
-        struct hset *hs = hset_reserve(array_len(vals));        \
+        struct hset *hs = hset_alloc(array_len(vals));          \
         for (size_t idx = 0; idx < array_len(vals); ++idx)      \
             hs = hset_put(hs, vals[idx]);                       \
         hs;                                                     \
     })
 
-#define make_hset(...)                                          \
-    make_hset_impl(                                             \
+#define hset_from(...)                                          \
+    hset_from_impl(                                             \
             locus_unique(vals), locus_unique(hs),               \
             locus_unique(idx), __VA_ARGS__)
 

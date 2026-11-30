@@ -140,7 +140,7 @@ static void symbol_cmp_eq_and_hash(void)
 static void symbol_check_load_fail(struct test_loc loc, const void *bytes, size_t len)
 {
     test_scope_push(loc, "corrupt bytes len=%zu", len);
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
     size_t cap = save_cap(save);
     require(len <= cap);
@@ -162,7 +162,7 @@ static void symbol_check_load_fail(struct test_loc loc, const void *bytes, size_
 
 static void symbol_save_load(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     struct symbol empty = make_symbol("");

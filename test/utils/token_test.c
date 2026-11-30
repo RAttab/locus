@@ -151,7 +151,7 @@ static void token_tokens_and_types(void)
 
     struct tokenizer tok = {0};
     [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
-            token_init_stderr(&tok, "types", buf.ptr, buf.len);
+            token_ctx_alloc(&tok, "types", buf.ptr, buf.len);
     require_not_null(ctx);
 
     struct token t = {0};
@@ -238,7 +238,7 @@ static void token_check_exact_eof_valid_case(
     if (!expect_not_null(buf.ptr)) goto out;
 
     struct tokenizer tok = {0};
-    ctx = token_init_stderr(&tok, "eof_ok", buf.ptr, buf.len);
+    ctx = token_ctx_alloc(&tok, "eof_ok", buf.ptr, buf.len);
     if (!expect_not_null(ctx)) goto out;
 
     struct token t = {0};
@@ -274,7 +274,7 @@ static void token_check_exact_eof_error_case(
     if (!expect_not_null(buf.ptr)) goto out;
 
     struct tokenizer tok = {0};
-    ctx = token_init_stderr(&tok, "eof_err", buf.ptr, buf.len);
+    ctx = token_ctx_alloc(&tok, "eof_err", buf.ptr, buf.len);
     if (!expect_not_null(ctx)) goto out;
 
     struct token t = {0};
@@ -348,7 +348,7 @@ static void token_peek_expect_goto_close(void)
 
     struct tokenizer tok = {0};
     [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
-            token_init_stderr(&tok, "nav", buf.ptr, buf.len);
+            token_ctx_alloc(&tok, "nav", buf.ptr, buf.len);
     require_not_null(ctx);
 
     struct token peek = {0};
@@ -409,7 +409,7 @@ static void token_rowcol_and_errors(void)
 
         struct tokenizer tok = {0};
         [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
-                token_init_stderr(&tok, "err.cfg", buf.ptr, buf.len);
+                token_ctx_alloc(&tok, "err.cfg", buf.ptr, buf.len);
         require_not_null(ctx);
 
         struct token t = {0};
@@ -433,7 +433,7 @@ static void token_rowcol_and_errors(void)
 
         struct tokenizer tok = {0};
         [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
-                token_init_stderr(&tok, "bad.cfg", buf.ptr, buf.len);
+                token_ctx_alloc(&tok, "bad.cfg", buf.ptr, buf.len);
         require_not_null(ctx);
 
         struct token t = {0};
@@ -467,7 +467,7 @@ static void token_rowcol_and_errors(void)
 
         struct tokenizer tok = {0};
         [[gnu::cleanup(token_ctx_cleanup)]] struct token_ctx *ctx =
-                token_init_stderr(&tok, long_name, "!", 1);
+                token_ctx_alloc(&tok, long_name, "!", 1);
         require_not_null(ctx);
 
         struct token t = {0};

@@ -31,7 +31,7 @@ struct htable_ret
 
 
 void htable_clear(struct htable *);
-void htable_reset(struct htable *);
+void htable_free(struct htable *);
 void htable_reserve(struct htable *, size_t items);
 struct htable htable_clone(const struct htable *);
 

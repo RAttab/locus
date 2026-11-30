@@ -58,7 +58,7 @@ size_t ringx_fn(len) (const struct ringx_name *ring)
 // -----------------------------------------------------------------------------
 
 inline locus_always_inline
-struct ringx_name *ringx_fn(reserve) (size_t size)
+struct ringx_name *ringx_fn(alloc) (size_t size)
 {
     size_t cap = 1;
     while (cap < size) cap *= 2;
@@ -90,7 +90,7 @@ struct ringx_name *ringx_fn(grow) (struct ringx_name *old, size_t size)
 {
     if (likely(old && size <= old->cap)) return old;
 
-    struct ringx_name *new = ringx_fn(reserve)(size);
+    struct ringx_name *new = ringx_fn(alloc)(size);
     if (!old) return new;
 
     new->head = old->head;
@@ -149,7 +149,7 @@ struct ringx_name *ringx_fn(load) (struct save *save)
     ring_it tail = save_read_type(save, typeof(tail));
 
     size_t len = ring_delta(tail, head);
-    struct ringx_name *ring = ringx_fn(reserve)(len);
+    struct ringx_name *ring = ringx_fn(alloc)(len);
     ring->head = ring->tail = tail;
 
     for (size_t i = 0; i < len; ++i) {

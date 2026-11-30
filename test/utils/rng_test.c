@@ -123,7 +123,7 @@ static void rng_dist_uni(void)
     struct rng_histo histo = {0};
     rng_histo_reset(&histo);
 
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
     for (size_t it = 0; it < rng_histo_iters; ++it)
         require(rng_histo_add(&histo, rng_uni(&rng, 0, rng_histo_range)));
 
@@ -139,7 +139,7 @@ static void rng_dist_exp(void)
     struct rng_histo histo = {0};
     rng_histo_reset(&histo);
 
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
     for (size_t it = 0; it < rng_histo_iters; ++it)
         require(rng_histo_add(&histo, rng_exp(&rng, 0, rng_histo_range)));
 
@@ -158,7 +158,7 @@ static void rng_dist_norm(void)
     struct rng_histo histo = {0};
     rng_histo_reset(&histo);
 
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
     for (size_t it = 0; it < rng_histo_iters; ++it)
         require(rng_histo_add(&histo, rng_norm(&rng, 0, rng_histo_range)));
 
@@ -179,9 +179,9 @@ static void rng_determinism(void)
 {
     expect_eq(rng_max(), UINT64_MAX);
 
-    struct rng a = rng_make(42);
-    struct rng b = rng_make(42);
-    struct rng c = rng_make(99);
+    struct rng a = make_rng(42);
+    struct rng b = make_rng(42);
+    struct rng c = make_rng(99);
 
     size_t diff_count = 0;
     for (size_t i = 0; i < 100; ++i) {
@@ -196,7 +196,7 @@ static void rng_determinism(void)
 
 static void rng_bounds(void)
 {
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
 
     for (size_t i = 0; i < 100; ++i) {
         expect_eq(rng_uni(&rng, 42, 43), 42);
@@ -219,7 +219,7 @@ static void rng_bounds(void)
 
 static void rng_prob_rate(void)
 {
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
 
     for (size_t i = 0; i < 10000; ++i)
         expect(!rng_prob(&rng, 0.0));

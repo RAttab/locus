@@ -25,7 +25,7 @@ void htable_clear(struct htable *ht)
     ht->len = 0;
 }
 
-void htable_reset(struct htable *ht)
+void htable_free(struct htable *ht)
 {
     mem_free(ht->table);
     *ht = (struct htable) {0};

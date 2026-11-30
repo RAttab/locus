@@ -51,7 +51,7 @@ void *save_bytes(struct save *);
 // save_mem
 // -----------------------------------------------------------------------------
 
-struct save *save_mem_new(void);
+struct save *save_mem_alloc(void);
 void save_mem_free(struct save *);
 
 void save_mem_reset(struct save *);

@@ -61,7 +61,7 @@ static bool ring_check_eq(
 
 static void ring_basics(void)
 {
-    struct ring32 *ring = ring32_reserve(0);
+    struct ring32 *ring = ring32_alloc(0);
     require_not_null(ring);
     struct ring32 *old = ring;
 
@@ -95,7 +95,7 @@ static void ring_basics(void)
 
 static void ring_cap_reuse(void)
 {
-    struct ring32 *ring = ring32_reserve(4);
+    struct ring32 *ring = ring32_alloc(4);
     require_not_null(ring);
     struct ring32 *old = ring;
 
@@ -114,7 +114,7 @@ static void ring_cap_reuse(void)
 
 static void ring_growth(void)
 {
-    struct ring32 *ring = ring32_reserve(1);
+    struct ring32 *ring = ring32_alloc(1);
     require_not_null(ring);
     struct ring32 *old = ring;
 
@@ -135,7 +135,7 @@ static void ring_limits(void)
 {
     constexpr size_t n = 4;
 
-    struct ring32 *ring = ring32_reserve(n);
+    struct ring32 *ring = ring32_alloc(n);
     require_not_null(ring);
     struct ring32 *old = ring;
 
@@ -158,11 +158,11 @@ static void ring_limits(void)
 
 static void ring_check_save_run(struct test_loc loc, size_t init, size_t churn)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     ring_it val = 1;
-    struct ring32 *base = ring32_reserve(init);
+    struct ring32 *base = ring32_alloc(init);
     if (!expect_not_null(base)) { save_mem_free(save); return; }
     while (val < init) base = ring32_push(base, val++);
 
@@ -195,11 +195,11 @@ static void ring_check_save_run(struct test_loc loc, size_t init, size_t churn)
 
 static void ring_check_save_delta_run(struct test_loc loc, size_t init, size_t churn)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     ring_it val = 1;
-    struct ring32 *base = ring32_reserve(init);
+    struct ring32 *base = ring32_alloc(init);
     if (!expect_not_null(base)) { save_mem_free(save); return; }
     while (val < init) base = ring32_push(base, val++);
 

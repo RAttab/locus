@@ -175,7 +175,7 @@ bool save_read_htable(struct save *save, struct htable *ht)
     if (len > (save_cap(save) - save_len(save)) / (2 * sizeof(uint64_t)))
         return false;
 
-    htable_reset(ht);
+    htable_free(ht);
     htable_reserve(ht, len);
 
     for (size_t i = 0; i < len; ++i) {
@@ -194,7 +194,7 @@ bool save_read_htable(struct save *save, struct htable *ht)
     return true;
 
   fail:
-    htable_reset(ht);
+    htable_free(ht);
     return false;
 }
 

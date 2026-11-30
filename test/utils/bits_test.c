@@ -220,7 +220,7 @@ static void bits_basics(void)
             bits_check_model(test_loc_here(), &bits, exp, len);
         }
 
-        bits_reset(&bits);
+        bits_free(&bits);
         expect_eq(bits.len, 0ULL);
         expect(bits_inline(&bits));
         expect_eq(bits_count(&bits), 0ULL);
@@ -391,8 +391,8 @@ static void bits_set_ops(void)
     expect_eq(bits_count(&lhs), 0ULL);
 
     // Minus keeps lhs bits beyond rhs->len.
-    bits_reset(&lhs);
-    bits_reset(&rhs);
+    bits_free(&lhs);
+    bits_free(&rhs);
     bits_test_make_pattern(&lhs, 130, 1, 0);
     bits_test_make_pattern(&rhs, 70, 2, 0);
     bits_minus(&lhs, &rhs);
@@ -402,8 +402,8 @@ static void bits_set_ops(void)
     }
 
     // Contains across different lengths.
-    bits_reset(&lhs);
-    bits_reset(&rhs);
+    bits_free(&lhs);
+    bits_free(&rhs);
     bits_grow(&lhs, 40);
     bits_grow(&rhs, 150);
     bits_set(&lhs, 5);
@@ -458,7 +458,7 @@ static void bits_save_load(void)
 {
     static constexpr size_t lens[] = { 0, 1, 7, 63, 64, 65, 100, 128, 200 };
 
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     for (size_t i = 0; i < array_len(lens); ++i) {
@@ -514,7 +514,7 @@ static void bits_save_load(void)
 
 static void bits_load_corruption(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     struct bits src;

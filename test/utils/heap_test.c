@@ -213,7 +213,7 @@ static void heap_freelist_reuse(void)
 
 static void heap_save_load_empty(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     struct heap src;
@@ -246,7 +246,7 @@ static void heap_save_load_empty(void)
 
 static void heap_save_load_single_and_multipage(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     // 1. Single page across multiple size classes.

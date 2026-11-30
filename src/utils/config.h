@@ -135,9 +135,16 @@ void writer_symbol(struct writer *, const struct symbol *);
 // config
 // -----------------------------------------------------------------------------
 
+enum config_mode : uint8_t
+{
+    config_mode_nil = 0,
+    config_mode_read,
+    config_mode_write,
+};
+
 struct config
 {
-    bool read;
+    enum config_mode mode;
     char path[PATH_MAX];
 
     union

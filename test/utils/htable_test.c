@@ -80,7 +80,7 @@ static void htable_empty_and_lifecycle(void)
     expect_eq(empty_clone.cap, 0ULL);
     expect_null(empty_clone.table);
     expect(htable_eq(&ht, &empty_clone));
-    htable_reset(&empty_clone);
+    htable_free(&empty_clone);
 
     htable_reserve(&ht, 0);
     expect_eq(ht.cap, 0ULL);
@@ -111,7 +111,7 @@ static void htable_empty_and_lifecycle(void)
     expect(got.ok);
     expect_eq(got.value, 200ULL);
 
-    htable_reset(&ht);
+    htable_free(&ht);
     expect_eq(ht.len, 0ULL);
     expect_eq(ht.cap, 0ULL);
     expect_null(ht.table);
@@ -168,7 +168,7 @@ static void htable_ops_and_del_value(void)
     expect(r.ok);
     expect_eq(r.value, 321ULL);
 
-    htable_reset(&ht);
+    htable_free(&ht);
 }
 
 static void htable_hole_reuse_and_no_duplicate(void)
@@ -219,7 +219,7 @@ static void htable_hole_reuse_and_no_duplicate(void)
     const bool present[] = { true, true };
     htable_check_model(test_loc_here(), &ht, exp_keys, exp_vals, present, 2);
 
-    htable_reset(&ht);
+    htable_free(&ht);
 }
 
 static void htable_window_saturation_cascade(void)
@@ -262,7 +262,7 @@ static void htable_window_saturation_cascade(void)
     expect(htable_put(&ht, keys[3], vals[3]).ok);
     htable_check_model(test_loc_here(), &ht, keys, vals, present, 9);
 
-    htable_reset(&ht);
+    htable_free(&ht);
 }
 
 static void htable_churn_clone_and_eq(void)
@@ -275,7 +275,7 @@ static void htable_churn_clone_and_eq(void)
     require_not_null(vals);
     require_not_null(present);
 
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
     struct htable ht = {0};
 
     for (size_t i = 0; i < n; ++i) {
@@ -341,9 +341,9 @@ static void htable_churn_clone_and_eq(void)
     expect(htable_xchg(&big, keys[0], vals[0] + 1).ok);
     expect(!htable_eq(&ht, &big));
 
-    htable_reset(&big);
-    htable_reset(&clone);
-    htable_reset(&ht);
+    htable_free(&big);
+    htable_free(&clone);
+    htable_free(&ht);
     mem_free(present);
     mem_free(vals);
     mem_free(keys);
@@ -351,7 +351,7 @@ static void htable_churn_clone_and_eq(void)
 
 static void htable_save_load(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     // 1. Empty table round-trip overwrites a populated destination.
@@ -400,7 +400,7 @@ static void htable_save_load(void)
     expect(!save_read_htable(save, &bad));
     expect_eq(bad.len, 0ULL);
     bytes[0] = orig_start;
-    htable_reset(&bad);
+    htable_free(&bad);
 
     // 4. Corrupted trailing magic fails cleanly.
     uint8_t orig_end = bytes[written - 1];
@@ -424,9 +424,9 @@ static void htable_save_load(void)
     expect(!save_read_htable(save, &bad));
     expect_eq(bad.len, 0ULL);
     expect_null(bad.table);
-    htable_reset(&bad);
+    htable_free(&bad);
 
-    htable_reset(&src);
-    htable_reset(&loaded);
+    htable_free(&src);
+    htable_free(&loaded);
     save_mem_free(save);
 }

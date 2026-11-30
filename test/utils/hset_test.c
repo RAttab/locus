@@ -73,8 +73,8 @@ static void hset_nullptr_and_lifecycle(void)
     expect(hset_test(hs, 42));
     hset_free(hs);
 
-    // reserve(0) and reserve(len).
-    struct hset *z = hset_reserve(0);
+    // alloc(0) and alloc(len).
+    struct hset *z = hset_alloc(0);
     require_not_null(z);
     expect_eq(z->len, 0ULL);
     expect_eq(z->cap, 8ULL);
@@ -82,7 +82,7 @@ static void hset_nullptr_and_lifecycle(void)
     expect(hset_eq(nil, z));
     hset_free(z);
 
-    struct hset *r = hset_reserve(5);
+    struct hset *r = hset_alloc(5);
     require_not_null(r);
     expect_eq(r->len, 0ULL);
     expect_eq(r->cap, 16ULL);
@@ -103,7 +103,7 @@ static void hset_nullptr_and_lifecycle(void)
     expect(hset_test(r, 11));
     hset_free(r);
 
-    struct hset *lit = make_hset(10, 20, 30);
+    struct hset *lit = hset_from(10, 20, 30);
     require_not_null(lit);
     expect_eq(lit->len, 3ULL);
     expect(hset_test(lit, 10));
@@ -246,10 +246,10 @@ static void hset_sparse_clone(void)
 static void hset_set_algebra(void)
 {
     struct hset *nil = nullptr;
-    struct hset *empty = hset_reserve(8);
-    struct hset *a = make_hset(1, 2, 3, 4);
-    struct hset *b = make_hset(3, 4, 5, 6);
-    struct hset *c = make_hset(7, 8);
+    struct hset *empty = hset_alloc(8);
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+    struct hset *c = hset_from(7, 8);
 
     // eq across nullptr, empty allocated, and different capacities.
     expect(hset_eq(nil, nil));
@@ -259,7 +259,7 @@ static void hset_set_algebra(void)
     expect(!hset_eq(nil, a));
     expect(!hset_eq(a, b));
 
-    struct hset *a_big = hset_reserve(64);
+    struct hset *a_big = hset_alloc(64);
     for (uint64_t k = 4; k >= 1; --k)
         a_big = hset_put(a_big, k);
     expect_gt(a_big->cap, a->cap);
@@ -275,7 +275,7 @@ static void hset_set_algebra(void)
     expect(hset_eq(u_rn, a));
 
     struct hset *u_ab = hset_union(a, b);
-    struct hset *exp_u = make_hset(1, 2, 3, 4, 5, 6);
+    struct hset *exp_u = hset_from(1, 2, 3, 4, 5, 6);
     expect(hset_eq(u_ab, exp_u));
 
     // intersect
@@ -284,7 +284,7 @@ static void hset_set_algebra(void)
     expect_null(hset_intersect(a, c));
 
     struct hset *i_ab = hset_intersect(a, b);
-    struct hset *exp_i = make_hset(3, 4);
+    struct hset *exp_i = hset_from(3, 4);
     expect(hset_eq(i_ab, exp_i));
 
     // diff
@@ -297,11 +297,11 @@ static void hset_set_algebra(void)
     expect(hset_eq(d_an, a));
 
     struct hset *d_ab = hset_diff(a, b);
-    struct hset *exp_d_ab = make_hset(1, 2);
+    struct hset *exp_d_ab = hset_from(1, 2);
     expect(hset_eq(d_ab, exp_d_ab));
 
     struct hset *d_ba = hset_diff(b, a);
-    struct hset *exp_d_ba = make_hset(5, 6);
+    struct hset *exp_d_ba = hset_from(5, 6);
     expect(hset_eq(d_ba, exp_d_ba));
 
     // Identity: (A \ B) U (A ^ B) == A
@@ -309,7 +309,7 @@ static void hset_set_algebra(void)
     expect(hset_eq(reconstructed, a));
 
     // Deterministic RNG churn algebra check.
-    struct rng rng = rng_make(0);
+    struct rng rng = make_rng(0);
     struct hset *ra = nullptr;
     struct hset *rb = nullptr;
     for (size_t i = 0; i < 120; ++i) {
@@ -359,7 +359,7 @@ static void hset_set_algebra(void)
 
 static void hset_str_fmt(void)
 {
-    struct hset *hs = make_hset(0x1a);
+    struct hset *hs = hset_from(0x1a);
     require_not_null(hs);
 
     char buf[32] = {0};

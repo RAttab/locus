@@ -315,7 +315,7 @@ static void token_ctx_err(void *_ctx, const char *fmt, ...)
     assert(ret == (it - str));
 }
 
-struct token_ctx *token_init_stderr(
+struct token_ctx *token_ctx_alloc(
         struct tokenizer *tok, const char *name, const char *src, size_t len)
 {
     struct token_ctx *ctx = mem_alloc_t(ctx);

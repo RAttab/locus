@@ -13,8 +13,8 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
   registered in `test_main()` owns its full setup and teardown. Never share
   mutable global state across cases; execution order or filtered subsets must
   not matter.
-- **Deterministic by default**: Use fixed inputs, fixed seeds (`rng_make(0)`),
-  and in-memory backends (`save_mem_new()`) rather than wall-clock timing or
+- **Deterministic by default**: Use fixed inputs, fixed seeds (`make_rng(0)`),
+  and in-memory backends (`save_mem_alloc()`) rather than wall-clock timing or
   `$HOME` state. Isolate any filesystem test (`utils/fs.h`, `save_file.c`) in a
   unique temporary path and clean it up on exit.
 - **Fuzzing exception**: Only dedicated fuzz tests may use non-deterministic

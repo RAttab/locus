@@ -66,7 +66,7 @@ struct dir_it
     char file[PATH_MAX];
 };
 
-struct dir_it *dir_it(const char *path)
+struct dir_it *dir_it_open(const char *path)
 {
     struct dir_it *it = mem_alloc_t(it);
 
@@ -85,7 +85,7 @@ struct dir_it *dir_it(const char *path)
     return it;
 }
 
-void dir_it_free(struct dir_it *it)
+void dir_it_close(struct dir_it *it)
 {
     if (!it) return;
     closedir(it->dir);
@@ -303,12 +303,14 @@ void mfile_writer_open(struct mfile_writer *file, const char *path, size_t cap)
 
 void mfile_writer_close(struct mfile_writer *file)
 {
+    if (!file->mfile.ptr) return;
     assert(file->it < file->end);
 
     size_t len = file->it - file->mfile.ptr;
     mfilew_close(&file->mfile);
     file_tmp_swap(file->path);
     file_truncate(file->path, len);
+    *file = (struct mfile_writer) {0};
 }
 
 struct mfile_writer *mfile_writer_reset(struct mfile_writer *file)

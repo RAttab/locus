@@ -47,7 +47,7 @@ static void save_read_raw_file(
 
 static void save_mem_primitives(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     expect_eq(save_cap(save), save_test_chunk_bytes);
@@ -111,7 +111,7 @@ static void save_mem_primitives(void)
 
 static void save_mem_growth_and_bounds(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     // Grow across multiple 40 KB chunks (total > 120 KB).
@@ -143,7 +143,7 @@ static void save_mem_growth_and_bounds(void)
     expect_eq(save_len(save), total);
 
     // Test save_copy clamping and EOF bounds.
-    struct save *src = save_mem_new();
+    struct save *src = save_mem_alloc();
     require_not_null(src);
     static const uint8_t tail_bytes[5] = { 10, 20, 30, 40, 50 };
     save_write(src, tail_bytes, sizeof(tail_bytes));
@@ -384,7 +384,7 @@ static void save_file_errors(void)
 
 static void save_prof_ops(void)
 {
-    struct save *save = save_mem_new();
+    struct save *save = save_mem_alloc();
     require_not_null(save);
 
     // Dump without enabling prof must be a silent no-op.
@@ -458,7 +458,7 @@ static void save_prof_ops(void)
     save_write_magic(save, save_magic_bits);
     save_write_magic(save, save_magic_bits);
 
-    htable_reset(&ht);
+    htable_free(&ht);
     vec32_free(v32);
     vec64_free(v64);
     save_mem_free(save);
@@ -506,7 +506,7 @@ static void save_fs_path_and_dir_it(void)
     utils_join_path(missing, sizeof(missing), dir.path, "does_not_exist");
     expect(!file_exists(missing));
 
-    struct dir_it *it = dir_it(dir.path);
+    struct dir_it *it = dir_it_open(dir.path);
     require_not_null(it);
 
     bool seen_alpha = false;
@@ -546,8 +546,8 @@ static void save_fs_path_and_dir_it(void)
     expect(seen_beta);
     expect(seen_sub);
 
-    dir_it_free(it);
-    dir_it_free(nullptr);
+    dir_it_close(it);
+    dir_it_close(nullptr);
 }
 
 static void save_fs_tmp_swap_and_mfile(void)
@@ -631,11 +631,17 @@ static void save_fs_tmp_swap_and_mfile(void)
     utils_join_path(text_path, sizeof(text_path), dir.path, "out.txt");
 
     struct mfile_writer writer = {0};
+    mfile_writer_close(&writer);
     mfile_writer_open(&writer, text_path, 256);
     mfile_write(&writer, "discarded");
     expect_eq(mfile_writer_reset(&writer), &writer);
     mfile_write(&writer, "alpha=");
     mfile_writef(&writer, "%d:%s", 42, "ok");
+    mfile_writer_close(&writer);
+    expect_null(writer.mfile.ptr);
+    expect_null(writer.it);
+    expect_null(writer.end);
+    expect_eq(writer.path[0], '\0');
     mfile_writer_close(&writer);
 
     struct mfile mftxt = mfile_open(text_path);

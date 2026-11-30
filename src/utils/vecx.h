@@ -36,7 +36,7 @@ inline locus_always_inline
 size_t vecx_fn(cap) (const struct vecx_name *vec) { return vec ? vec->cap : 0; }
 
 inline locus_always_inline
-struct vecx_name *vecx_fn(reserve) (size_t size)
+struct vecx_name *vecx_fn(alloc) (size_t size)
 {
     assert(size <= UINT32_MAX);
     struct vecx_name *vec = mem_struct_alloc_t(vec, vec->vals[0], size);
@@ -47,7 +47,7 @@ struct vecx_name *vecx_fn(reserve) (size_t size)
 inline locus_always_inline
 struct vecx_name *vecx_fn(grow) (struct vecx_name *vec, size_t size)
 {
-    if (!vec) return vecx_fn(reserve)(size);
+    if (!vec) return vecx_fn(alloc)(size);
     if (size <= vec->cap) return vec;
 
     assert(size <= UINT32_MAX);
@@ -59,7 +59,7 @@ struct vecx_name *vecx_fn(grow) (struct vecx_name *vec, size_t size)
 inline locus_always_inline
 struct vecx_name *vecx_fn(append) (struct vecx_name *vec, vecx_type val)
 {
-    if (unlikely(!vec)) vec = vecx_fn(reserve)(1);
+    if (unlikely(!vec)) vec = vecx_fn(alloc)(1);
     else if (unlikely(vec->len == vec->cap))
         vec = vecx_fn(grow)(vec, vec->cap ? (size_t) vec->cap * 2 : 1);
 
@@ -69,10 +69,10 @@ struct vecx_name *vecx_fn(append) (struct vecx_name *vec, vecx_type val)
 }
 
 inline locus_always_inline
-struct vecx_name *vecx_fn(copy) (const struct vecx_name *old)
+struct vecx_name *vecx_fn(clone) (const struct vecx_name *old)
 {
     if (!old) return nullptr;
-    struct vecx_name *new = vecx_fn(reserve)(old->cap);
+    struct vecx_name *new = vecx_fn(alloc)(old->cap);
     memcpy(new, old, sizeof(*old) + old->len * sizeof(old->vals[0]));
     return new;
 }

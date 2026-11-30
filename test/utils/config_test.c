@@ -390,6 +390,13 @@ static void config_errors_and_cleanup(void)
 
     char err_buf[512] = {0};
 
+    // 0. config_close on {0} is a safe no-op.
+    {
+        struct config nil = {0};
+        expect(config_close(&nil));
+        expect_eq(nil.mode, config_mode_nil);
+    }
+
     // 1. Nonexistent file.
     {
         char missing[PATH_MAX] = {0};
