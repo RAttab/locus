@@ -11,11 +11,8 @@
 // -----------------------------------------------------------------------------
 
 typedef int64_t unit;
-enum : unit
-{
-    unit_min = INT64_MIN,
-    unit_max = INT64_MAX,
-};
+constexpr unit unit_min = INT64_MIN;
+constexpr unit unit_max = INT64_MAX;
 
 
 // -----------------------------------------------------------------------------

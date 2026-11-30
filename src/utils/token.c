@@ -289,6 +289,7 @@ struct token_ctx
     struct tokenizer *tok;
 };
 
+[[gnu::format(printf, 2, 3)]]
 static void token_ctx_err(void *_ctx, const char *fmt, ...)
 {
     struct token_ctx *ctx = _ctx;

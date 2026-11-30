@@ -18,7 +18,7 @@ struct ui_scroll_style
 
 void ui_scroll_style_default(struct ui_style *);
 
-enum ui_scroll_drag { ui_scroll_nil = 0, ui_scroll_rows, ui_scroll_cols, };
+enum ui_scroll_drag : uint8_t { ui_scroll_nil = 0, ui_scroll_rows, ui_scroll_cols, };
 
 struct ui_scroll
 {

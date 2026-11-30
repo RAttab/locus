@@ -21,7 +21,7 @@ struct test_loc
 
 #define test_loc_here() ((struct test_loc) { __FILE__, __LINE__, __func__ })
 
-locus_printf(2, 3)
+[[gnu::format(printf, 2, 3)]]
 void test_scope_push(struct test_loc loc, const char *fmt, ...);
 void test_scope_pop(void);
 
@@ -147,7 +147,7 @@ enum test_cmp_op : uint8_t
 
 bool test_record_bool(struct test_loc loc, bool cond, const char *expr);
 
-locus_printf(4, 5)
+[[gnu::format(printf, 4, 5)]]
 bool test_record_bool_f(
         struct test_loc loc,
         bool cond,
@@ -162,7 +162,7 @@ bool test_record_cmp(
         const char *got_expr,
         const char *exp_expr);
 
-locus_printf(7, 8)
+[[gnu::format(printf, 7, 8)]]
 bool test_record_cmp_f(
         struct test_loc loc,
         enum test_cmp_op op,
@@ -180,7 +180,7 @@ bool test_record_near(
         const char *got_expr,
         const char *exp_expr);
 
-locus_printf(7, 8)
+[[gnu::format(printf, 7, 8)]]
 bool test_record_near_f(
         struct test_loc loc,
         double got,
@@ -203,7 +203,7 @@ bool test_record_str_eq(
         const char *got_expr,
         const char *exp_expr);
 
-locus_printf(6, 7)
+[[gnu::format(printf, 6, 7)]]
 bool test_record_str_eq_f(
         struct test_loc loc,
         const char *got,
@@ -220,7 +220,7 @@ bool test_record_mem_eq(
         const char *got_expr,
         const char *exp_expr);
 
-locus_printf(7, 8)
+[[gnu::format(printf, 7, 8)]]
 bool test_record_mem_eq_f(
         struct test_loc loc,
         const void *got,
@@ -230,7 +230,7 @@ bool test_record_mem_eq_f(
         const char *exp_expr,
         const char *fmt, ...);
 
-locus_printf(2, 3)
+[[gnu::format(printf, 2, 3)]]
 bool test_record_fail(struct test_loc loc, const char *fmt, ...);
 
 #define expect(cond) \

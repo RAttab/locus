@@ -10,7 +10,7 @@
 // token_type
 // -----------------------------------------------------------------------------
 
-enum token_type
+enum token_type : uint8_t
 {
     token_nil = 0,
     token_open,
@@ -23,6 +23,7 @@ enum token_type
     token_sep,
     token_comment,
 };
+static_assert(sizeof(enum token_type) == 1);
 
 const char *token_type_str(enum token_type type);
 
@@ -93,7 +94,8 @@ struct token *token_assert(struct tokenizer *, struct token *, enum token_type e
 
 struct token_ctx;
 
+void token_ctx_free(struct token_ctx *);
+[[nodiscard, gnu::malloc(token_ctx_free, 1)]]
 struct token_ctx *token_ctx_alloc(
         struct tokenizer *, const char *name, const char *src, size_t len);
-void token_ctx_free(struct token_ctx *);
 bool token_ctx_ok(struct token_ctx *);

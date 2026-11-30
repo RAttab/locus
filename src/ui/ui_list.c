@@ -50,7 +50,7 @@ struct ui_list ui_list_new(struct dim dim, size_t chars)
 
         .len = 0,
         .cap = 0,
-        .entries = NULL,
+        .entries = nullptr,
 
         .selected = 0,
     };

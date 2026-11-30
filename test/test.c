@@ -953,7 +953,7 @@ int test_main(
     }
 
     test_ctx = (struct test_state) { .stderr_fd = -1 };
-    struct test_stderr_cap cap = test_stderr_init();
+    [[gnu::cleanup(test_stderr_free)]] struct test_stderr_cap cap = test_stderr_init();
 
     size_t cases_run = 0;
     size_t cases_failed = 0;
@@ -984,6 +984,5 @@ int test_main(
                 cases_failed, cases_run, test_ctx.failures, test_ctx.assertions);
     }
 
-    test_stderr_free(&cap);
     return failures > 0 ? 1 : 0;
 }

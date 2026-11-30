@@ -311,11 +311,11 @@ void ux_toggle(enum ux_view view)
 // log
 // -----------------------------------------------------------------------------
 
-void ux_log_msg(enum status_type type, const char *msg, size_t len)
+void ux_log_msg(enum status_type type, const char *msg, size_t)
 {
     if (!ux.init) return;
 
-    const char *prefix = NULL;
+    const char *prefix = nullptr;
     switch (type) {
     case st_info: { prefix = "inf"; break; }
     case st_warn: { prefix = "wrn"; break; }
@@ -323,7 +323,6 @@ void ux_log_msg(enum status_type type, const char *msg, size_t len)
     default: { assert(false); }
     }
 
-    (void) len;
     /* ux_status_set(type, msg, len); */
     fprintf(stderr, "<%s> %s\n", prefix, msg);
 }

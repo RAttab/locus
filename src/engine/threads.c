@@ -166,7 +166,7 @@ void threads_join(struct threads *threads, threads_id id)
 
     threads_exit(threads, id);
 
-    int err = pthread_join(thread->handle, NULL);
+    int err = pthread_join(thread->handle, nullptr);
     if (err) errf_posix(err, "unable to join thread '%u'", id);
 
     thread->joined = true;

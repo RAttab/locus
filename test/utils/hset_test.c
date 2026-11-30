@@ -59,7 +59,7 @@ static void hset_nullptr_and_lifecycle(void)
     expect_null(hset_next(nil, nullptr));
     expect_null(hset_clone(nil));
     hset_clear(nil);
-    hset_free(nil);
+    hset_free(nullptr);
 
     char buf[32] = {0};
     expect_eq(hset_str(nil, buf, sizeof(buf)), 3ULL);

@@ -278,13 +278,10 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
     const unit y0 = ui->w.y;
     const unit y1 = y0 + h - 1;
 
-    enum : render_layer
-    {
-        layer_bg = 0,
-        layer_border,
-        layer_fg,
-        layer_len,
-    };
+    constexpr render_layer layer_bg = 0;
+    constexpr render_layer layer_border = 1;
+    constexpr render_layer layer_fg = 2;
+    constexpr render_layer layer_len = 3;
     const render_layer l = render_layer_push(layer_len);
 
     { // left

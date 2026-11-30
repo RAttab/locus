@@ -14,7 +14,7 @@ struct save;
 
 constexpr size_t symbol_cap = 30;
 
-struct locus_packed symbol
+struct [[gnu::packed]] symbol
 {
     uint8_t len;
     char c[symbol_cap];

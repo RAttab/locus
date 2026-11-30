@@ -80,7 +80,7 @@ inline uint32_t u32_saturate_add(uint64_t val, uint64_t add)
 // bits
 // -----------------------------------------------------------------------------
 
-struct locus_packed bits
+struct [[gnu::packed]] bits
 {
     size_t len;
     uint64_t bits;

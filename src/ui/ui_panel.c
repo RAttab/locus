@@ -36,7 +36,7 @@ void ui_panel_style_default(struct ui_style *s)
 // panel
 // -----------------------------------------------------------------------------
 
-static struct ui_panel *ui_panel_curr = NULL;
+static struct ui_panel *ui_panel_curr = nullptr;
 struct ui_panel *ui_panel_current(void) { return ui_panel_curr; }
 
 static struct ui_panel *ui_panel_new(struct dim dim)

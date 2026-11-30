@@ -42,7 +42,7 @@ struct
     } while(false)
 
 
-static void glfw_error(int code, const char *msg)
+[[noreturn]] static void glfw_error(int code, const char *msg)
 {
     failf("[glfw] %s (%d)", msg, code);
 }
@@ -83,7 +83,7 @@ static GLAPIENTRY void gl_error(
     default: { type_str = "nil"; break; }
     }
 
-    enum { dbg, err, fail } out = dbg;
+    enum gl_log_out : uint8_t { dbg, err, fail } out = dbg;
     const char *severity_str = nullptr;
     switch (severity)
     {

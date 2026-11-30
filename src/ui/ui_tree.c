@@ -49,11 +49,11 @@ struct ui_tree ui_tree_new(struct dim dim, size_t chars)
 
         .len = 0,
         .cap = 0,
-        .nodes = NULL,
+        .nodes = nullptr,
 
         .selected = 0,
-        .open = NULL,
-        .path = NULL,
+        .open = nullptr,
+        .path = nullptr,
     };
 }
 
@@ -72,7 +72,7 @@ void ui_tree_free(struct ui_tree *tree)
 
 struct ui_tree_node *ui_tree_at(struct ui_tree *tree, ui_tree_node index)
 {
-    if (!tree->len && !index) return NULL;
+    if (!tree->len && !index) return nullptr;
     assert(index < tree->len);
     return tree->nodes + index;
 }
@@ -216,7 +216,7 @@ uint64_t ui_tree_event(struct ui_tree *tree)
 
         if (!node->leaf && (!node->open || col == node->depth)) {
             node->open = !node->open;
-            if (!node->open) hset_del(tree->open, node->user);
+            if (!node->open) (void) hset_del(tree->open, node->user);
             else tree->open = hset_put(tree->open, node->user);
         }
 

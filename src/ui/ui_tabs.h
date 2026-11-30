@@ -58,6 +58,6 @@ void ui_tabs_clear(struct ui_tabs *);
 struct strbuf *ui_tabs_add(struct ui_tabs *, uint64_t user);
 struct strbuf *ui_tabs_add_s(struct ui_tabs *, uint64_t user, struct rgba fg);
 
-enum ui_tabs_ev { ui_tabs_ev_nil = 0, ui_tabs_ev_close, ui_tabs_ev_select };
+enum ui_tabs_ev : uint8_t { ui_tabs_ev_nil = 0, ui_tabs_ev_close, ui_tabs_ev_select };
 enum ui_tabs_ev ui_tabs_event(struct ui_tabs *);
 void ui_tabs_render(struct ui_tabs *, struct ui_layout *);

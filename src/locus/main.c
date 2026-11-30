@@ -50,12 +50,12 @@ int main(int argc, char *const argv[])
 
     bool done = false;
     while (!done) {
-        switch (getopt_long(argc, argv, optstring, longopts, NULL))
+        switch (getopt_long(argc, argv, optstring, longopts, nullptr))
         {
         case -1: { done = true; break; }
-        case 'h': { usage(0, NULL); }
+        case 'h': { usage(0, nullptr); }
         case '?':
-        default: { usage(1, NULL); }
+        default: { usage(1, nullptr); }
         }
     }
 
