@@ -63,6 +63,7 @@ void ui_list_free(struct ui_list *list)
     for (size_t i = 0; i < list->cap; ++i)
         strbuf_free(&list->entries[i].str);
     mem_free(list->entries);
+    *list = (struct ui_list) {0};
 }
 
 

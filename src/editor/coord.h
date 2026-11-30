@@ -5,8 +5,6 @@
 
 #pragma once
 
-#include "common.h"
-
 
 // -----------------------------------------------------------------------------
 // coord
@@ -38,29 +36,29 @@ struct [[gnu::packed]] coord
 static_assert(sizeof(struct coord) == 8);
 
 
-inline struct coord make_coord(uint32_t x, uint32_t y)
+static inline struct coord make_coord(uint32_t x, uint32_t y)
 {
     return (struct coord) { .x = x, .y = y };
 }
 
-inline struct coord coord_center(void)
+static inline struct coord coord_center(void)
 {
     return make_coord(UINT32_MAX / 2, UINT32_MAX / 2);
 }
 
-inline struct coord coord_nil(void) { return make_coord(0,0); }
+static inline struct coord coord_nil(void) { return make_coord(0,0); }
 
-inline bool coord_is_nil(struct coord coord)
+static inline bool coord_is_nil(struct coord coord)
 {
     return coord.x == 0 && coord.y == 0;
 }
 
-inline bool coord_eq(struct coord lhs, struct coord rhs)
+static inline bool coord_eq(struct coord lhs, struct coord rhs)
 {
     return lhs.x == rhs.x && lhs.y == rhs.y;
 }
 
-inline int coord_cmp(struct coord lhs, struct coord rhs)
+static inline int coord_cmp(struct coord lhs, struct coord rhs)
 {
     if (coord_eq(lhs, rhs)) return 0;
     if (lhs.x < rhs.x) return -1;
@@ -88,26 +86,26 @@ static inline struct coord coord_sector(struct coord coord)
     };
 }
 
-inline uint64_t coord_dist_2(struct coord base, struct coord target)
+static inline uint64_t coord_dist_2(struct coord base, struct coord target)
 {
     uint64_t dx = target.x < base.x ? base.x - target.x : target.x - base.x;
     uint64_t dy = target.y < base.y ? base.y - target.y : target.y - base.y;
     return dx*dx + dy*dy;
 }
 
-inline uint64_t coord_dist(struct coord base, struct coord target)
+static inline uint64_t coord_dist(struct coord base, struct coord target)
 {
     double dx = target.x < base.x ? base.x - target.x : target.x - base.x;
     double dy = target.y < base.y ? base.y - target.y : target.y - base.y;
     return sqrt(dx*dx + dy*dy);
 }
 
-inline uint64_t coord_to_u64(struct coord coord)
+static inline uint64_t coord_to_u64(struct coord coord)
 {
     return (((uint64_t) coord.x) << 32) | coord.y;
 }
 
-inline struct coord coord_from_u64(uint64_t id)
+static inline struct coord coord_from_u64(uint64_t id)
 {
     return (struct coord) {
         .x = id >> 32,
@@ -129,7 +127,7 @@ struct coord_rect
     struct coord top, bot;
 };
 
-inline struct coord_rect make_coord_rect(struct coord a, struct coord b)
+static inline struct coord_rect make_coord_rect(struct coord a, struct coord b)
 {
     return (struct coord_rect) {
         .top = { .x = locus_min(a.x, b.x), .y = locus_min(a.y, b.y) },
@@ -137,7 +135,7 @@ inline struct coord_rect make_coord_rect(struct coord a, struct coord b)
     };
 }
 
-inline bool coord_rect_contains(const struct coord_rect r, struct coord coord)
+static inline bool coord_rect_contains(const struct coord_rect r, struct coord coord)
 {
     return
         (coord.x >= r.top.x && coord.x < r.bot.x) &&
@@ -145,7 +143,7 @@ inline bool coord_rect_contains(const struct coord_rect r, struct coord coord)
 }
 
 
-inline bool coord_rect_intersect(
+static inline bool coord_rect_intersect(
         const struct coord_rect lhs, struct coord_rect rhs)
 {
     return
@@ -153,7 +151,7 @@ inline bool coord_rect_intersect(
         lhs.top.y <= rhs.bot.y && rhs.top.y <= lhs.bot.y;
 }
 
-inline struct coord coord_rect_center(const struct coord_rect r)
+static inline struct coord coord_rect_center(const struct coord_rect r)
 {
     return (struct coord) {
         .x = r.top.x + ((r.bot.x - r.top.x) / 2),

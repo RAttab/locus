@@ -311,7 +311,7 @@ static void save_file_errors(void)
     save_check_file_fail_case(
             test_loc_here(), "missing", missing_path, "unable to open");
 
-    // 2. Nonexistent parent directory on save_file_create.
+    // 2. Nonexistent parent directory & overlong path (path_len + 4 >= PATH_MAX) on save_file_create.
     char bad_parent[PATH_MAX] = {0};
     utils_join_path(bad_parent, sizeof(bad_parent), dir.path, "no_such_dir/out.save");
     test_stderr_clear();
@@ -320,6 +320,24 @@ static void save_file_errors(void)
     if (bad_create) save_file_close(bad_create);
     char err_buf[512] = {0};
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+
+    char long_save[PATH_MAX + 8] = {0};
+    memset(long_save, 'x', PATH_MAX - 5);
+    test_stderr_clear();
+    struct save *max_ok_len = save_file_create(long_save, 1);
+    expect_null(max_ok_len);
+    if (max_ok_len) save_file_close(max_ok_len);
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+    expect_null(strstr(err_buf, "save path too long"));
+
+    long_save[PATH_MAX - 5] = 'x';
+    long_save[PATH_MAX - 4] = '\0';
+    test_stderr_clear();
+    struct save *overlong = save_file_create(long_save, 1);
+    expect_null(overlong);
+    if (overlong) save_file_close(overlong);
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+    expect_not_null(strstr(err_buf, "save path too long"));
 
     // 3. Empty file (0 bytes).
     char empty_path[PATH_MAX] = {0};
@@ -650,4 +668,12 @@ static void save_fs_tmp_swap_and_mfile(void)
     expect_eq(mftxt.len, sizeof(exp_txt) - 1);
     expect_mem_eq(mftxt.ptr, exp_txt, sizeof(exp_txt) - 1);
     mfile_close(&mftxt);
+
+    // 4. 0-byte mfile_writer round-trip.
+    char empty_txt_path[PATH_MAX] = {0};
+    utils_join_path(empty_txt_path, sizeof(empty_txt_path), dir.path, "empty.txt");
+    mfile_writer_open(&writer, empty_txt_path, 64);
+    mfile_writer_close(&writer);
+    expect(file_exists(empty_txt_path));
+    expect_eq(file_len_p(empty_txt_path), 0U);
 }

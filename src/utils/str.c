@@ -16,8 +16,6 @@ extern inline struct str make_str_cstr_n(const char *cstr, size_t max);
 extern inline struct str str_nil(void);
 extern inline bool str_is_nil(struct str s);
 extern inline bool str_empty(struct str s);
-extern inline hash_val str_hash_seed(hash_val seed, struct str s);
-extern inline hash_val str_hash(struct str s);
 
 extern inline size_t strbuf_len(const struct strbuf *buf);
 extern inline size_t strbuf_cap(const struct strbuf *buf);
@@ -427,34 +425,43 @@ void strbuf_append_n(struct strbuf *buf, char c, size_t count)
     strbuf_commit(buf, count);
 }
 
-const char *strbuf_vfmt(struct strbuf *buf, const char *fmt, va_list args)
+[[gnu::format(printf, 3, 0)]]
+static const char *strbuf_vfmt_mode(
+        struct strbuf *buf, bool replace, const char *fmt, va_list args)
 {
     va_list copy;
     va_copy(copy, args);
 
-    char dummy = 0;
-    char *dst = buf->str ? buf->str + buf->len : &dummy;
-    size_t avail = buf->str ? buf->cap - buf->len : 0;
-
-    int n = vsnprintf(dst, avail, fmt, copy);
+    char stack[256];
+    int n = vsnprintf(stack, sizeof(stack), fmt, copy);
     va_end(copy);
     assert(n >= 0);
 
     size_t len = (size_t) n;
-    size_t old_len = buf->len;
+    size_t start = replace ? 0 : buf->len;
 
-    if (len < avail) {
-        buf->len += len;
-        return buf->str + old_len;
+    if (len < sizeof(stack)) {
+        struct str s = make_str(stack, len);
+        if (replace) strbuf_set(buf, s);
+        else strbuf_append(buf, s);
+    }
+    else {
+        char *tmp = mem_array_alloc_t(*tmp, len + 1);
+        int n2 = vsnprintf(tmp, len + 1, fmt, args);
+        assert(n2 == n);
+
+        struct str s = make_str(tmp, len);
+        if (replace) strbuf_set(buf, s);
+        else strbuf_append(buf, s);
+        mem_free(tmp);
     }
 
-    if (!len && !buf->str) return "";
+    return buf->str ? buf->str + start : "";
+}
 
-    dst = strbuf_grow_tail(buf, len);
-    int n2 = vsnprintf(dst, len + 1, fmt, args);
-    assert(n2 == n);
-    strbuf_commit(buf, len);
-    return buf->str + old_len;
+const char *strbuf_vfmt(struct strbuf *buf, const char *fmt, va_list args)
+{
+    return strbuf_vfmt_mode(buf, false, fmt, args);
 }
 
 const char *strbuf_fmt(struct strbuf *buf, const char *fmt, ...)
@@ -468,8 +475,7 @@ const char *strbuf_fmt(struct strbuf *buf, const char *fmt, ...)
 
 const char *strbuf_vsetf(struct strbuf *buf, const char *fmt, va_list args)
 {
-    strbuf_clear(buf);
-    return strbuf_vfmt(buf, fmt, args);
+    return strbuf_vfmt_mode(buf, true, fmt, args);
 }
 
 const char *strbuf_setf(struct strbuf *buf, const char *fmt, ...)

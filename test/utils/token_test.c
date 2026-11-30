@@ -308,6 +308,8 @@ static void token_exact_eof_edges(void)
     token_check_exact_eof_error_case(test_loc_here(), "$", 1, token_nil, "invalid register value: eof");
     token_check_exact_eof_error_case(test_loc_here(), "-", 1, token_number, "number was truncated");
     token_check_exact_eof_error_case(test_loc_here(), "0x", 2, token_number, "number was truncated");
+    token_check_exact_eof_error_case(test_loc_here(), "0x0xdead", 8, token_number, "number was truncated");
+    token_check_exact_eof_error_case(test_loc_here(), "0x0x1", 5, token_number, "number was truncated");
 
     // Unclosed parens reaching trailing spaces or comment at exact EOF.
     {

@@ -13,7 +13,7 @@
 struct [[gnu::packed]] rng { uint64_t x; };
 struct rng make_rng(uint64_t seed);
 
-inline uint64_t rng_max() { return (uint64_t) -1UL; }
+static inline uint64_t rng_max(void) { return (uint64_t) -1UL; }
 
 
 // -----------------------------------------------------------------------------

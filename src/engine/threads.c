@@ -119,6 +119,7 @@ struct threads *threads_alloc(enum threads_pool pool)
 
 void threads_free(struct threads *threads)
 {
+    if (!threads) return;
     for (threads_id id = threads->first; id < threads->it; id++)
         threads_join(threads, id);
     mem_free(threads);

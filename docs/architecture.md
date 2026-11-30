@@ -28,7 +28,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── ui/                # Monospace layout engine, widgets, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
 │   ├── engine/            # GLFW window/events, OpenGL 4.3 renderer, fonts, threads
-│   ├── utils.c            # Foundational utilities unity TU
+│   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
 │   └── utils/             # Containers, mmap I/O, binary save, S-expr config, RNG, str
 └── test/                  # Standalone unit test executables (*_test.c)
     └── testing.md         # Testing guidelines
@@ -64,7 +64,7 @@ flowchart TD
 ```
 
 > **Note on cyclic coupling**: `engine` owns the main 60 Hz frame loop and calls
-> `ux_init()`, `ux_event()`, `ux_render()`, and `ux_free()` directly, while `ux`
+> `ux_init()`, `ux_event()`, `ux_render()`, and `ux_close()` directly, while `ux`
 > and `ui` call `engine` for input polling, glyph metrics, and draw submission.
 
 ## Unity Build Model
@@ -74,8 +74,7 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 
 - **Centralized includes**: Individual `src/<mod>/*.h` and `src/<mod>/*.c` files
   do not manage their own `#include`s; dependencies are ordered once in
-  `src/<mod>.h` and `src/<mod>.c` (`utils` is currently the lone exception,
-  slated for unification in [`todo.md`](todo.md)).
+  `src/<mod>.h` and `src/<mod>.c`.
 - **Cycle breaking via `types.h`**: `engine/types.h`, `ui/types.h`, and
   `ux/types.h` isolate base types/enums so sibling sub-headers—or other modules
   needing only types—can include `<mod>/types.h` without pulling the full

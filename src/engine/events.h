@@ -27,7 +27,7 @@ enum ev_mods : uint8_t
     ev_mods_caps_lock = 1U << 3,
 };
 
-inline bool ev_mods_allows(enum ev_mods mods, enum ev_mods mask)
+static inline bool ev_mods_allows(enum ev_mods mods, enum ev_mods mask)
 {
     return !(mods & ~mask);
 }

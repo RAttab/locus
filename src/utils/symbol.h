@@ -31,18 +31,19 @@ struct symbol make_symbol_len(const char *str, size_t len);
     return make_str(sym->c, sym->len);
 }
 
-inline hash_val symbol_hash(const struct symbol *symbol)
+static inline hash_val symbol_hash(const struct symbol *symbol)
 {
     return str_hash(symbol_str(symbol));
 }
 
-#define symbol_hash_c(str)                                              \
+#define symbol_hash_c_impl(str, usym)                                   \
     ({                                                                  \
         static_assert(sizeof("" str) - 1 <= symbol_cap);                \
-        struct symbol symbol = make_symbol_len(("" str), sizeof("" str) - 1); \
-        uint64_t hash = symbol_hash(&symbol);                           \
-        hash;                                                           \
+        struct symbol usym = make_symbol_len(("" str), sizeof("" str) - 1); \
+        symbol_hash(&usym);                                             \
     })
+#define symbol_hash_c(str) \
+    symbol_hash_c_impl(str, locus_unique(sym))
 
 inline int symbol_cmp(const struct symbol *lhs, const struct symbol *rhs)
 {

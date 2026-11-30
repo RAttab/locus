@@ -55,6 +55,8 @@ static void config_roundtrip_fields_and_nesting(void)
     writer_close(out);
 
     expect(config_close(&wcfg));
+    expect(config_close(&wcfg));
+    expect_eq(wcfg.mode, config_mode_nil);
     expect(file_exists(path));
     expect(!file_exists(tmp_path));
 
@@ -110,6 +112,8 @@ static void config_roundtrip_fields_and_nesting(void)
     expect(reader_peek_eof(in));
 
     expect(config_close(&rcfg));
+    expect(config_close(&rcfg));
+    expect_eq(rcfg.mode, config_mode_nil);
 }
 
 
@@ -430,20 +434,49 @@ static void config_errors_and_cleanup(void)
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
     }
 
-    // 4. Overlong path on config_read and config_write.
+    // 4. Overlong path & exact PATH_MAX-5 / PATH_MAX-4 boundaries on config_read and config_write.
     {
         char long_path[PATH_MAX + 32];
-        memset(long_path, 'x', sizeof(long_path) - 1);
-        long_path[sizeof(long_path) - 1] = '\0';
+        memset(long_path, 'x', PATH_MAX - 5);
+        long_path[PATH_MAX - 5] = '\0';
+
+        // PATH_MAX - 5 passes config_write length check (fails open) and config_read length check.
+        test_stderr_clear();
+        struct config wcfg;
+        expect_null(config_write(&wcfg, long_path));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_null(strstr(err_buf, "config path too long"));
 
         test_stderr_clear();
         struct config rcfg;
         expect_null(config_read(&rcfg, long_path));
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_null(strstr(err_buf, "config path too long"));
+
+        // PATH_MAX - 4 fails config_write length check, but still passes config_read length check.
+        long_path[PATH_MAX - 5] = 'x';
+        long_path[PATH_MAX - 4] = '\0';
+
+        test_stderr_clear();
+        expect_null(config_write(&wcfg, long_path));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
         expect_not_null(strstr(err_buf, "config path too long"));
 
         test_stderr_clear();
-        struct config wcfg;
+        expect_null(config_read(&rcfg, long_path));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_null(strstr(err_buf, "config path too long"));
+
+        // >= PATH_MAX fails config_read length check too.
+        memset(long_path, 'x', sizeof(long_path) - 1);
+        long_path[sizeof(long_path) - 1] = '\0';
+
+        test_stderr_clear();
+        expect_null(config_read(&rcfg, long_path));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_not_null(strstr(err_buf, "config path too long"));
+
+        test_stderr_clear();
         expect_null(config_write(&wcfg, long_path));
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
         expect_not_null(strstr(err_buf, "config path too long"));

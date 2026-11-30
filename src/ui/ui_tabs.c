@@ -52,6 +52,7 @@ void ui_tabs_free(struct ui_tabs *ui)
         strbuf_free(&ui->list[i].str);
 
     mem_free(ui->list);
+    *ui = (struct ui_tabs) {0};
 }
 
 

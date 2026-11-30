@@ -112,6 +112,7 @@ struct ui_values ui_values_new(const struct ui_value *list, size_t len)
 void ui_values_free(struct ui_values *values)
 {
     mem_free(values->list);
+    *values = (struct ui_values) {0};
 }
 
 void ui_values_set(struct ui_values *values, struct ui_label *label, uint64_t user)

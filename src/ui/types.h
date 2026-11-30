@@ -22,7 +22,7 @@ enum ui_align : uint8_t
 };
 
 typedef struct rect ui_widget;
-inline ui_widget make_ui_widget(struct dim d) { return make_rect(0, 0, d.w, d.h); }
+static inline ui_widget make_ui_widget(struct dim d) { return make_rect(0, 0, d.w, d.h); }
 
 
 // -----------------------------------------------------------------------------

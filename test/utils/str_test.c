@@ -379,6 +379,24 @@ static void str_strbuf_ops(void)
     strbuf_replace(&buf, 1, 37, str_lit("x"));
     expect_str_eq(strbuf_cstr(&buf), "[x]");
 
+    // strbuf_erase on {0} and strbuf_replace boundary cases
+    struct strbuf zero_erase = {0};
+    strbuf_erase(&zero_erase, 0, 0);
+    strbuf_erase(&zero_erase, 0, 10);
+    expect_eq(zero_erase.len, 0U);
+    expect_null(zero_erase.str);
+
+    strbuf_set(&buf, str_lit("ab"));
+    strbuf_replace(&buf, buf.len, 5, str_lit("cd"));
+    expect_str_eq(strbuf_cstr(&buf), "abcd");
+    strbuf_replace(&buf, 2, 100, str_lit("XY"));
+    expect_str_eq(strbuf_cstr(&buf), "abXY");
+    strbuf_replace(&buf, 1, 2, str_lit("12"));
+    expect_str_eq(strbuf_cstr(&buf), "a12Y");
+    strbuf_set(&buf, str_lit("abcdef"));
+    strbuf_replace(&buf, 1, 3, str_lit("X"));
+    expect_str_eq(strbuf_cstr(&buf), "aXef");
+
     // fmt / vfmt / setf / vsetf (including on {0} and growing > cap)
     [[gnu::cleanup(strbuf_free)]] struct strbuf fmtb = {0};
     expect_str_eq(strbuf_fmt(&fmtb, "%s", ""), "");
@@ -396,12 +414,56 @@ static void str_strbuf_ops(void)
     str_vsetf_helper(&fmtb, "re=%d", 99);
     expect_str_eq(strbuf_cstr(&fmtb), "re=99");
 
-    // Self-aliasing slices
+    // strbuf_vfmt exact capacity boundary (len == avail - 1 vs len == avail)
+    [[gnu::cleanup(strbuf_free)]] struct strbuf capb = {0};
+    strbuf_init(&capb, 16);
+    strbuf_set(&capb, str_lit("12345"));
+    str_vfmt_helper(&capb, "%s", "abcdefghij");
+    expect_eq(capb.len, 15U);
+    expect_eq(capb.cap, 16U);
+    expect_str_eq(strbuf_cstr(&capb), "12345abcdefghij");
+
+    strbuf_trunc(&capb, 5);
+    str_vfmt_helper(&capb, "%s", "abcdefghijk");
+    expect_eq(capb.len, 16U);
+    expect_gt(capb.cap, 16U);
+    expect_str_eq(strbuf_cstr(&capb), "12345abcdefghijk");
+
+    // Self-aliasing slices and fmt/setf (short <256B and long >256B)
     [[gnu::cleanup(strbuf_free)]] struct strbuf alias = {0};
     strbuf_set(&alias, str_lit("  hello world  "));
     strbuf_set(&alias, str_trim(strbuf_str(&alias)));
     expect_str_eq(strbuf_cstr(&alias), "hello world");
 
+    const char *pf_short = strbuf_fmt(&alias, " %s!", strbuf_cstr(&alias));
+    expect_str_eq(pf_short, " hello world!");
+    expect_str_eq(strbuf_cstr(&alias), "hello world hello world!");
+
+    const char *ps_short = strbuf_setf(&alias, "[%s]", strbuf_cstr(&alias));
+    expect_str_eq(ps_short, "[hello world hello world!]");
+    expect_str_eq(strbuf_cstr(&alias), "[hello world hello world!]");
+    expect_str_eq(strbuf_setf(&alias, "%s", ""), "");
+    expect_eq(alias.len, 0U);
+
+    strbuf_clear(&alias);
+    strbuf_append_n(&alias, 'X', 300);
+    const char *pf_long = strbuf_fmt(&alias, "+%s", strbuf_cstr(&alias));
+    expect_eq(alias.len, 601U);
+    expect_eq(pf_long, alias.str + 300);
+    expect_eq(pf_long[0], '+');
+    expect_eq(pf_long[1], 'X');
+    expect_eq(pf_long[300], 'X');
+    expect_eq(pf_long[301], '\0');
+
+    const char *ps_long = strbuf_setf(&alias, "[%s]", strbuf_cstr(&alias));
+    expect_eq(alias.len, 603U);
+    expect_eq(ps_long, alias.str);
+    expect_eq(ps_long[0], '[');
+    expect_eq(ps_long[301], '+');
+    expect_eq(ps_long[602], ']');
+    expect_eq(ps_long[603], '\0');
+
+    strbuf_set(&alias, str_lit("hello world"));
     for (size_t i = 0; i < 4; ++i)
         strbuf_append(&alias, strbuf_str(&alias));
     expect_eq(alias.len, 11U * 16U);
@@ -503,6 +565,11 @@ static void str_save_load(void)
         save_magic_str, 0x02, 0x00, 0x00, 0x00, 'a', 'b'
     };
     str_check_load_fail(test_loc_here(), missing_tail_magic, sizeof(missing_tail_magic));
+
+    const uint8_t empty_missing_tail_magic[] = {
+        save_magic_str, 0x00, 0x00, 0x00, 0x00
+    };
+    str_check_load_fail(test_loc_here(), empty_missing_tail_magic, sizeof(empty_missing_tail_magic));
 
     const uint8_t bad_tail_magic[] = {
         save_magic_str, 0x02, 0x00, 0x00, 0x00, 'a', 'b', save_magic_bits
@@ -672,8 +739,14 @@ static void str_ato_and_parse(void)
     str_check_parse_i64_case(test_loc_here(), str_nil(), false, 0);
     str_check_parse_i64_case(test_loc_here(), str_lit(""), false, 0);
     str_check_parse_i64_case(test_loc_here(), str_lit("-"), false, 0);
+    str_check_parse_i64_case(test_loc_here(), str_lit("+"), false, 0);
+    str_check_parse_i64_case(test_loc_here(), str_lit("+42"), false, 0);
+    str_check_parse_i64_case(test_loc_here(), str_lit("- 1"), false, 0);
+    str_check_parse_i64_case(test_loc_here(), str_lit("0x10"), false, 0);
     str_check_parse_i64_case(test_loc_here(), str_lit("0"), true, 0);
     str_check_parse_i64_case(test_loc_here(), str_lit("-0"), true, 0);
+    str_check_parse_i64_case(test_loc_here(), str_lit("0042"), true, 42);
+    str_check_parse_i64_case(test_loc_here(), str_lit("-00"), true, 0);
     str_check_parse_i64_case(test_loc_here(), str_lit("-42"), true, -42);
     str_check_parse_i64_case(test_loc_here(), str_lit("42x"), false, 0);
     str_check_parse_i64_case(test_loc_here(), str_lit(" 42"), false, 0);
@@ -685,6 +758,11 @@ static void str_ato_and_parse(void)
     // Strict u64
     str_check_parse_u64_case(test_loc_here(), str_nil(), false, 0);
     str_check_parse_u64_case(test_loc_here(), str_lit(""), false, 0);
+    str_check_parse_u64_case(test_loc_here(), str_lit("+"), false, 0);
+    str_check_parse_u64_case(test_loc_here(), str_lit("+1"), false, 0);
+    str_check_parse_u64_case(test_loc_here(), str_lit(" 42"), false, 0);
+    str_check_parse_u64_case(test_loc_here(), str_lit("42 "), false, 0);
+    str_check_parse_u64_case(test_loc_here(), str_lit("0X1a"), false, 0);
     str_check_parse_u64_case(test_loc_here(), str_lit("0"), true, 0);
     str_check_parse_u64_case(test_loc_here(), str_lit("12345"), true, 12345);
     str_check_parse_u64_case(test_loc_here(), str_lit("123abc"), false, 0);
@@ -699,6 +777,9 @@ static void str_ato_and_parse(void)
     // Strict hex
     str_check_parse_hex_case(test_loc_here(), str_nil(), false, 0);
     str_check_parse_hex_case(test_loc_here(), str_lit(""), false, 0);
+    str_check_parse_hex_case(test_loc_here(), str_lit("-1"), false, 0);
+    str_check_parse_hex_case(test_loc_here(), str_lit(" 1a"), false, 0);
+    str_check_parse_hex_case(test_loc_here(), str_lit("0X1a"), false, 0);
     str_check_parse_hex_case(test_loc_here(), str_lit("0x"), false, 0);
     str_check_parse_hex_case(test_loc_here(), str_lit("0x0"), true, 0);
     str_check_parse_hex_case(test_loc_here(), str_lit("deadBEEF"), true, 0xdeadbeefULL);

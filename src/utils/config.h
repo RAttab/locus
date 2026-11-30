@@ -106,9 +106,8 @@ void writer_symbol(struct writer *, const struct symbol *);
 
 #define writer_symbol_str(_writer, _str)                                \
     do {                                                                \
-        static_assert(__builtin_constant_p(_str));                      \
-        static_assert(sizeof(_str) - 1 <= symbol_cap);                  \
-        struct symbol _sym = make_symbol_len((_str), sizeof(_str) - 1); \
+        static_assert(sizeof("" _str) - 1 <= symbol_cap);               \
+        struct symbol _sym = make_symbol_len(("" _str), sizeof("" _str) - 1); \
         writer_symbol((_writer), &_sym);                                \
     } while (false)
 
@@ -116,7 +115,7 @@ void writer_symbol(struct writer *, const struct symbol *);
     do {                                        \
         struct writer *_out = (_writer);        \
         writer_open_nl(_out);                   \
-        writer_symbol_str(_out, (_key));        \
+        writer_symbol_str(_out, _key);          \
         writer_ ## type(_out, (_val));          \
         writer_close(_out);                     \
     } while (false)
@@ -125,7 +124,7 @@ void writer_symbol(struct writer *, const struct symbol *);
     do {                                                \
         struct writer *_out = (_writer);                \
         writer_open_nl(_out);                           \
-        writer_symbol_str(_out, (_key));                \
+        writer_symbol_str(_out, _key);                  \
         writer_atom_fetch(_out, (_atoms), (_val));      \
         writer_close(_out);                             \
     } while (false)

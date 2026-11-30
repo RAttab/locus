@@ -9,7 +9,6 @@
 // -----------------------------------------------------------------------------
 
 extern inline struct ui_layout ui_layout_nil(void);
-extern inline bool ui_layout_is_nil(struct ui_layout);
 
 void ui_layout_resize(struct ui_layout *layout, struct dim dim)
 {

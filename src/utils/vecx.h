@@ -26,16 +26,16 @@ struct [[gnu::packed]] vecx_name
     vecx_type vals[];
 };
 
-[[gnu::always_inline]] inline
+[[gnu::always_inline]] static inline
 void vecx_fn(free) (struct vecx_name *vec) { mem_free(vec); }
 
-[[gnu::always_inline]] inline
+[[gnu::always_inline]] static inline
 size_t vecx_fn(len) (const struct vecx_name *vec) { return vec ? vec->len : 0; }
 
-[[gnu::always_inline]] inline
+[[gnu::always_inline]] static inline
 size_t vecx_fn(cap) (const struct vecx_name *vec) { return vec ? vec->cap : 0; }
 
-[[nodiscard, gnu::malloc, gnu::always_inline]] inline
+[[nodiscard, gnu::malloc, gnu::always_inline]] static inline
 struct vecx_name *vecx_fn(alloc) (size_t size)
 {
     assert(size <= UINT32_MAX);
@@ -44,7 +44,7 @@ struct vecx_name *vecx_fn(alloc) (size_t size)
     return vec;
 }
 
-[[nodiscard, gnu::always_inline]] inline
+[[nodiscard, gnu::always_inline]] static inline
 struct vecx_name *vecx_fn(grow) (struct vecx_name *vec, size_t size)
 {
     if (!vec) return vecx_fn(alloc)(size);
@@ -56,7 +56,7 @@ struct vecx_name *vecx_fn(grow) (struct vecx_name *vec, size_t size)
     return vec;
 }
 
-[[nodiscard, gnu::always_inline]] inline
+[[nodiscard, gnu::always_inline]] static inline
 struct vecx_name *vecx_fn(append) (struct vecx_name *vec, vecx_type val)
 {
     if (unlikely(!vec)) vec = vecx_fn(alloc)(1);
@@ -68,7 +68,7 @@ struct vecx_name *vecx_fn(append) (struct vecx_name *vec, vecx_type val)
     return vec;
 }
 
-[[nodiscard, gnu::always_inline]] inline
+[[nodiscard, gnu::always_inline]] static inline
 struct vecx_name *vecx_fn(clone) (const struct vecx_name *old)
 {
     if (!old) return nullptr;
@@ -79,7 +79,7 @@ struct vecx_name *vecx_fn(clone) (const struct vecx_name *old)
 
 #ifdef vecx_eq
 
-[[gnu::always_inline]] inline
+[[gnu::always_inline]] static inline
 bool vecx_fn(eq) (const struct vecx_name *lhs, const struct vecx_name *rhs)
 {
     if (lhs == rhs) return true;

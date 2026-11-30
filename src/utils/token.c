@@ -210,7 +210,7 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
         struct str num = make_str(first, token->len);
         if (token->len > 2 && first[0] == '0' && first[1] == 'x') {
             uint64_t value = 0;
-            read = str_atox(str_drop_head(num, 2), &value) + 2;
+            read = str_atox(num, &value);
             token->value.w = value;
         }
         else read = str_atod(num, &token->value.w);

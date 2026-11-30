@@ -67,6 +67,7 @@ void ui_tree_free(struct ui_tree *tree)
     mem_free(tree->nodes);
     hset_free(tree->open);
     hset_free(tree->path);
+    *tree = (struct ui_tree) {0};
 }
 
 

@@ -50,6 +50,12 @@ static void symbol_construct_and_normalize(void)
     for (size_t i = 0; i < symbol_cap; ++i)
         expect_eq(nul_only.c[i], 0);
 
+    // Embedded NUL is preserved when followed by non-NUL bytes.
+    const char embedded_nul[] = { 'a', '\0', 'b' };
+    struct symbol emb = make_symbol_len(embedded_nul, sizeof(embedded_nul));
+    expect_eq(emb.len, 3U);
+    expect_mem_eq(emb.c, embedded_nul, sizeof(embedded_nul));
+
     // symbol_concat
     struct symbol cat = symbol_concat("oak_", "tree");
     expect_eq(cat.len, 8U);
@@ -71,9 +77,17 @@ static void symbol_construct_and_normalize(void)
     expect_eq(symbol_parse(nullptr, 0, &parsed), 0);
     expect_eq(parsed.len, 0U);
 
+    expect_eq(symbol_parse("   \t", 4, &parsed), 4);
+    expect_eq(parsed.len, 0U);
+
     expect_eq(symbol_parse("   foo_123 rest", 15, &parsed), 10);
     expect_eq(parsed.len, 7U);
     expect_str_eq(parsed.c, "foo_123");
+
+    const char *exact30 = "abcdefghijklmnopqrstuvwxyz1234";
+    expect_eq(symbol_parse(exact30, symbol_cap, &parsed), (ssize_t) symbol_cap);
+    expect_eq(parsed.len, symbol_cap);
+    expect_str_eq(parsed.c, exact30);
 
     const char *too_long = "abcdefghijklmnopqrstuvwxyz12345";
     expect_eq(symbol_parse(too_long, 31, &parsed), -1);
@@ -121,6 +135,15 @@ static void symbol_cmp_eq_and_hash(void)
     symbol_check_cmp_pair(test_loc_here(), "abc", "ab", 1);
     symbol_check_cmp_pair(test_loc_here(), "alpha", "beta", -1);
     symbol_check_cmp_pair(test_loc_here(), "beta", "alpha", 1);
+    symbol_check_cmp_pair(test_loc_here(), "\x80", "a", 1);
+    symbol_check_cmp_pair(test_loc_here(),
+            "abcdefghijklmnopqrstuvwxyz1234",
+            "abcdefghijklmnopqrstuvwxyz1235", -1);
+
+    // -Wshadow check: caller locals named `symbol` and `hash` must not collide.
+    struct symbol symbol = make_symbol("foo");
+    hash_val hash = symbol_hash_c("foo");
+    expect_eq(hash, symbol_hash(&symbol));
 
     struct symbol s = make_symbol("dungeon");
     expect_eq(symbol_hash(&s), symbol_hash_c("dungeon"));
@@ -172,6 +195,7 @@ static void symbol_save_load(void)
     symbol_save(&empty, save);
     symbol_save(&norm, save);
     symbol_save(&max30, save);
+    symbol_save(&norm, save);
 
     size_t written = save_len(save);
     save_mem_reset(save);
@@ -185,6 +209,14 @@ static void symbol_save_load(void)
 
     expect(symbol_load(&out, save));
     expect(symbol_eq(&out, &max30));
+
+    // Loading a shorter symbol into a dirty struct must zero stale trailing bytes.
+    expect(symbol_load(&out, save));
+    expect(symbol_eq(&out, &norm));
+    expect_eq(out.zero, 0);
+    for (size_t i = norm.len; i < symbol_cap; ++i)
+        expect_eq(out.c[i], 0);
+
     expect_eq(save_len(save), written);
     save_mem_free(save);
 

@@ -60,8 +60,7 @@ make clean                  # Wipe build/
 1. **Unity translation units & centralized includes**: Each module compiles via
    `src/<mod>.c` `#include`-ing `src/<mod>/*.c`, and all `#include`s are managed
    in `src/<mod>.h` and `src/<mod>.c`—not inside `src/<mod>/*.{h,c}` (use
-   `<mod>/types.h` to break header cycles; `utils/*` is currently the only
-   per-file exception). Keep module-internal functions/state `static`.
+   `<mod>/types.h` to break header cycles). Keep module-internal functions/state `static`.
 2. **Naming & style**: Strict `snake_case` everywhere (including constants and
    macros), `#pragma once`, 4-space indentation, `nullptr`, `constexpr`, and
    `mem_*` zero-initializing allocators (`src/common.h`). C23 `[[...]]`

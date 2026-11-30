@@ -71,12 +71,12 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] size_t str_rfind_char(struct str s, char c);
 [[nodiscard]] size_t str_skip_spaces(struct str s);
 
-[[nodiscard]] inline hash_val str_hash_seed(hash_val seed, struct str s)
+[[nodiscard]] static inline hash_val str_hash_seed(hash_val seed, struct str s)
 {
     return s.len ? hash_bytes(seed, s.str, s.len) : seed;
 }
 
-[[nodiscard]] inline hash_val str_hash(struct str s)
+[[nodiscard]] static inline hash_val str_hash(struct str s)
 {
     return str_hash_seed(hash_init(), s);
 }
