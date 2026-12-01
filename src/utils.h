@@ -13,6 +13,7 @@
 #include <stdarg.h>
 
 #include "utils/err.h"
+#include "utils/arr.h"
 #include "utils/time.h"
 #include "utils/hash.h"
 #include "utils/rng.h"

@@ -13,6 +13,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "utils/arr.c"
 #include "utils/fs.c"
 #include "utils/rng.c"
 #include "utils/str.c"
