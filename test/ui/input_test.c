@@ -470,6 +470,45 @@ static void input_utf8_and_key_isolation(void)
     ui_test_end();
 }
 
+static void input_caret_wake(void)
+{
+    ui_test_begin();
+
+    struct ui_layout layout = ui_test_layout();
+    struct ui_input in = ui_input_new(nullptr, 10);
+
+    // Unfocused input does not schedule a wake deadline.
+    engine_test_reset_loop_state();
+    ui_input_render(&in, &layout);
+    render_clear();
+    expect_eq(engine_test_next_wake(), 0);
+
+    // Focused input schedules a non-zero wake deadline for caret blink.
+    ui_input_focus(&in);
+    engine_test_reset_loop_state();
+    ui_input_render(&in, &layout);
+    render_clear();
+    expect_gt(engine_test_next_wake(), 0);
+
+    // Zero blink rate suppresses wake scheduling even when focused.
+    in.s.carret.blink = 0;
+    engine_test_reset_loop_state();
+    ui_input_render(&in, &layout);
+    render_clear();
+    expect_eq(engine_test_next_wake(), 0);
+
+    // Releasing focus stops scheduling wakeups.
+    in.s.carret.blink = ui_st.carret.blink;
+    ui_focus_release(nullptr, &in.w);
+    engine_test_reset_loop_state();
+    ui_input_render(&in, &layout);
+    render_clear();
+    expect_eq(engine_test_next_wake(), 0);
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -483,4 +522,5 @@ static const struct test_case input_tests[] = {
     test_case(input_cycle_boundaries),
     test_case(input_parsers),
     test_case(input_utf8_and_key_isolation),
+    test_case(input_caret_wake),
 };

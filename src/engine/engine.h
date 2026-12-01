@@ -9,8 +9,6 @@
 // engine
 // -----------------------------------------------------------------------------
 
-constexpr size_t engine_frame_rate = 60;
-
 enum engine_cursor : uint8_t
 {
     engine_cursor_nil = 0,
@@ -49,10 +47,13 @@ struct dim engine_dim(unit cols, unit rows);
 struct dim engine_dim_margin(unit cols, unit rows, struct dim margin);
 
 void engine_loop(void);
-bool engine_done(void);
-void engine_fork(void);
-void engine_join(void);
+void engine_redraw(void);
+void engine_wake_at(sys_ts deadline);
 void engine_quit(void);
+
+sys_ts engine_test_next_wake(void);
+bool engine_test_take_redraw(void);
+void engine_test_reset_loop_state(void);
 
 void engine_populate(void);
 void engine_populate_tests(void);

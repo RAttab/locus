@@ -130,19 +130,25 @@ void ui_input_render(struct ui_input *input, struct ui_layout *layout)
     if (view.len)
         render_font(layer_fg, input->s.font, input->s.fg, pos, view.str, view.len);
 
-    do {
-        if (ui_focus_element() != input) break;
-        if (((sys_now() / input->s.carret.blink) % 2) == 0) break;
+    if (ui_focus_element() == input) {
+        sys_ts now = sys_now();
+        sys_ts blink = input->s.carret.blink;
+        if (blink > 0) {
+            sys_ts phase = now / blink;
+            engine_wake_at((phase + 1) * blink);
 
-        struct dim cell = engine_cell();
-        struct rect carret = {
-            .x = pos.x + (input->carret - input->view.col) * cell.w,
-            .y = pos.y,
-            .w = cell.w,
-            .h = cell.h
-        };
-        render_rect_fill(layer_cursor, input->s.carret.fg, carret);
-    } while (false);
+            if ((phase % 2) != 0) {
+                struct dim cell = engine_cell();
+                struct rect carret = {
+                    .x = pos.x + (input->carret - input->view.col) * cell.w,
+                    .y = pos.y,
+                    .w = cell.w,
+                    .h = cell.h
+                };
+                render_rect_fill(layer_cursor, input->s.carret.fg, carret);
+            }
+        }
+    }
 
     render_layer_pop();
 }

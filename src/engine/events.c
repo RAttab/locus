@@ -170,6 +170,7 @@ static void ev_key_fn(GLFWwindow *, int key, int, int action, int mods)
     ev->c = c;
     ev->state = ev_state_from_glfw(action);
     ev->mods = ev_mods_from_glfw(mods);
+    engine_redraw();
 }
 
 const struct ev_key *ev_next_key(const struct ev_key *ev)
@@ -189,6 +190,7 @@ static void ev_char_fn(GLFWwindow *, unsigned int codepoint)
 
     struct ev_text *ev = ev_push(ev_type_text);
     ev->codepoint = codepoint;
+    engine_redraw();
 }
 
 const struct ev_text *ev_next_text(const struct ev_text *ev)
@@ -225,6 +227,7 @@ static void ev_button_fn(GLFWwindow *, int button, int action, int mods)
     ev->mods = ev_mods_from_glfw(mods);
 
     events.mouse.buttons[ev_button_index(ev->button)] = ev->state;
+    engine_redraw();
 }
 
 const struct ev_button *ev_next_button(const struct ev_button *ev)
@@ -253,6 +256,7 @@ static void ev_scroll_fn(GLFWwindow *, double xoff, double yoff)
     struct ev_scroll *ev = ev_push(ev_type_scroll);
     ev->dx = floor(xoff);
     ev->dy = floor(yoff);
+    engine_redraw();
 }
 
 const struct ev_scroll *ev_next_scroll(const struct ev_scroll *ev)
@@ -283,11 +287,13 @@ static void ev_mouse_move_fn(GLFWwindow *, double x, double y)
 {
     struct ev_mouse *ev = &events.mouse.ev;
     ev->p = ev_mouse_convert(x, y);
+    engine_redraw();
 }
 
 static void ev_mouse_enter_fn(GLFWwindow *, int entered)
 {
     events.mouse.in = entered;
+    engine_redraw();
 }
 
 const struct ev_mouse *ev_mouse(void)
@@ -350,11 +356,15 @@ static void events_focus(bool focused)
 
 static void events_close(void) {}
 
-static void events_poll(void)
+static void events_clear(void)
 {
     events.mouse.update = true;
     memset(&events.io, 0, sizeof(events.io));
-    glfwPollEvents();
+}
+
+static bool events_any(void)
+{
+    return events.io.len > 0;
 }
 
 

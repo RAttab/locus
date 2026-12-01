@@ -4,183 +4,81 @@
 */
 
 // -----------------------------------------------------------------------------
-// threads
+// worker
 // -----------------------------------------------------------------------------
 
-constexpr int threads_cpu_min = 4;
-
-static struct
+struct worker
 {
-    size_t cpus;
-    enum threads_profile profile;
-} threads_config = {0};
-
-struct threads_thread
-{
-    threads_id id;
-
-    bool joined;
-    atomic_bool join;
-
-    pthread_t handle;
-
-    threads_fn fn;
+    pthread_t th;
+    worker_fn fn;
     void *ctx;
+    atomic_bool done;
+    atomic_bool cancel;
 };
 
-struct threads
+size_t worker_cpu_count(void)
 {
-    size_t it, first, last;
-    struct threads_thread threads[];
-};
-
-static thread_local size_t threads_local_id = 0;
-
-static void threads_pin(threads_id id)
-{
-    cpu_set_t set = {0};
-    CPU_ZERO(&set);
-    CPU_SET(id, &set);
-
-    int ret = sched_setaffinity(0, sizeof(set), &set);
-    if (ret == -1) errf_errno("unable to pin thread '%u'", id);
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (size_t) n : 1;
 }
 
-void threads_init(enum threads_profile profile)
+static void *worker_entry(void *arg)
 {
-    int cpus = get_nprocs();
-    assert(cpus >= threads_cpu_min);
-
-    threads_config.profile = profile;
-    threads_config.cpus = locus_min((unsigned) cpus, threads_cpu_cap);
-
-    threads_local_id = 0;
-    threads_pin(0);
-}
-
-void threads_close(void) {}
-
-
-static struct threads_thread *threads_get(struct threads *threads, threads_id id)
-{
-    assert(id >= threads->first && id < threads->last);
-    return threads->threads + (id - threads->first);
-}
-
-struct threads *threads_alloc(enum threads_pool pool)
-{
-    size_t first = 0, last = 0;
-    const size_t cpus = threads_config.cpus;
-
-    switch (threads_config.profile)
-    {
-
-    case threads_profile_local: {
-        switch (pool) {
-        case threads_pool_nil:    { first = 0; last = 1; break; }
-        case threads_pool_engine: { first = 0; last = 0; break; }
-        case threads_pool_sim:    { first = 2; last = 3; break; }
-        case threads_pool_shards: { first = 3; last = cpus; break; }
-        default: { assert(false); }
-        }
-        break;
-    }
-
-    case threads_profile_client: {
-        switch (pool) {
-        case threads_pool_nil:    { first = 0; last = 1; break; }
-        case threads_pool_engine: { first = 1; last = 2; break; }
-        case threads_pool_sim:    { first = 0; last = 0; break; }
-        case threads_pool_shards: { first = 0; last = 0; break; }
-        default: { assert(false); }
-        }
-        break;
-    }
-
-    case threads_profile_server: {
-        switch (pool) {
-        case threads_pool_nil:    { first = 0; last = 1; break; }
-        case threads_pool_engine: { first = 0; last = 0; break; }
-        case threads_pool_sim:    { first = 2; last = 3; break; }
-        case threads_pool_shards: { first = 3; last = cpus; break; }
-        default: { assert(false); }
-        }
-        break;
-    }
-
-    default: { assert(false); }
-    }
-
-    struct threads *threads = mem_struct_alloc_t(
-            threads, threads->threads[0], last - first);
-    *threads = (struct threads) { .it = first, .first = first, .last = last };
-    return threads;
-}
-
-void threads_free(struct threads *threads)
-{
-    if (!threads) return;
-    for (threads_id id = threads->first; id < threads->it; id++)
-        threads_join(threads, id);
-    mem_free(threads);
-}
-
-
-size_t thread_id(void)
-{
-    return threads_local_id;
-}
-
-size_t threads_cpus(struct threads *threads)
-{
-    return threads->last - threads->first;
-}
-
-static void *threads_run(void *ctx)
-{
-    struct threads_thread *thread = ctx;
-    threads_local_id = thread->id;
-    threads_pin(thread->id);
-    thread->fn(thread->ctx);
-    atomic_store_explicit(&thread->join, true, memory_order_relaxed);
+    struct worker *w = arg;
+    w->fn(w, w->ctx);
+    atomic_store_explicit(&w->done, true, memory_order_release);
+    engine_redraw();
     return nullptr;
 }
 
-threads_id threads_fork(struct threads *threads, threads_fn fn, void *ctx)
+struct worker *worker_spawn(worker_fn fn, void *ctx)
 {
-    threads_id id = threads->it++;
-    struct threads_thread *thread = threads_get(threads, id);
-    thread->id = id;
-    thread->fn = fn;
-    thread->ctx = ctx;
+    assert(fn);
 
-    int err = pthread_create(&thread->handle, nullptr, threads_run, thread);
-    if (!err) return id;
+    struct worker *w = mem_alloc_t(w);
+    w->fn = fn;
+    w->ctx = ctx;
 
-    failf_posix(err, "unable to create thread '%u'", id);
+    int err = pthread_create(&w->th, nullptr, &worker_entry, w);
+    if (err) {
+        mem_free(w);
+        fail_posix(err, "unable to create worker thread");
+    }
+
+    return w;
 }
 
-void threads_join(struct threads *threads, threads_id id)
+bool worker_done(const struct worker *w)
 {
-    struct threads_thread *thread = threads_get(threads, id);
-    if (thread->joined) return;
-
-    threads_exit(threads, id);
-
-    int err = pthread_join(thread->handle, nullptr);
-    if (err) errf_posix(err, "unable to join thread '%u'", id);
-
-    thread->joined = true;
+    assert(w);
+    return atomic_load_explicit(&w->done, memory_order_acquire);
 }
 
-bool threads_done(struct threads *threads, threads_id id)
+void worker_cancel(struct worker *w)
 {
-    struct threads_thread *thread = threads_get(threads, id);
-    return atomic_load_explicit(&thread->join, memory_order_relaxed);
+    assert(w);
+    atomic_store_explicit(&w->cancel, true, memory_order_release);
 }
 
-void threads_exit(struct threads *threads, threads_id id)
+bool worker_cancelled(const struct worker *w)
 {
-    struct threads_thread *thread = threads_get(threads, id);
-    return atomic_store_explicit(&thread->join, true, memory_order_relaxed);
+    assert(w);
+    return atomic_load_explicit(&w->cancel, memory_order_acquire);
+}
+
+void worker_join(struct worker *w)
+{
+    if (!w) return;
+
+    int err = pthread_join(w->th, nullptr);
+    if (err) err_posix(err, "unable to join worker thread");
+    mem_free(w);
+}
+
+void worker_free(struct worker *w)
+{
+    if (!w) return;
+
+    worker_cancel(w);
+    worker_join(w);
 }

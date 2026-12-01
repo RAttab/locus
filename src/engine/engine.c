@@ -13,7 +13,8 @@ struct
 {
     bool init;
     bool focused;
-    bool redraw;
+    atomic_bool wake_redraw;
+    sys_ts next_wake;
 
     struct rect area;
     struct dim win_dim;
@@ -23,9 +24,6 @@ struct
 
     GLFWwindow *window;
     GLFWcursor *cursors[engine_cursor_len];
-
-    threads_id thread;
-    struct threads *threads;
 
     char mods_path[PATH_MAX];
 } engine = {0};
@@ -151,30 +149,30 @@ static void engine_update_metrics(void)
 static void engine_fb_size_fn(GLFWwindow *, int, int)
 {
     engine_update_metrics();
-    engine.redraw = true;
+    engine_redraw();
 }
 
 static void engine_win_size_fn(GLFWwindow *, int, int)
 {
     engine_update_metrics();
-    engine.redraw = true;
+    engine_redraw();
 }
 
 static void engine_scale_fn(GLFWwindow *, float, float)
 {
     engine_update_metrics();
-    engine.redraw = true;
+    engine_redraw();
 }
 
 static void engine_refresh_fn(GLFWwindow *)
 {
-    engine.redraw = true;
+    engine_redraw();
 }
 
 static void engine_focus_fn(GLFWwindow *, int focused)
 {
     engine.focused = focused != 0;
-    engine.redraw = true;
+    engine_redraw();
     events_focus(engine.focused);
 }
 
@@ -224,7 +222,6 @@ void engine_init(void)
     engine.area = make_rect(0, 0, locus_max(init_w, 1), locus_max(init_h, 1));
     engine_update_metrics();
     engine.focused = glfwGetWindowAttrib(engine.window, GLFW_FOCUSED) != 0;
-    engine.redraw = true;
 
     glfwSetFramebufferSizeCallback(engine.window, &engine_fb_size_fn);
     glfwSetWindowSizeCallback(engine.window, &engine_win_size_fn);
@@ -283,6 +280,7 @@ void engine_test_init(struct dim cell, struct rect area)
         .scale = { 1.0f, 1.0f },
         .glyph = { .w = cell.w, .h = cell.h, .baseline = cell.h },
     };
+    engine_test_reset_loop_state();
     fonts_test_init(engine.glyph);
     render_clear();
 }
@@ -292,6 +290,7 @@ void engine_test_close(void)
     render_close();
     fonts_test_close();
     memset(&engine, 0, sizeof(engine));
+    engine_test_reset_loop_state();
 }
 
 
@@ -411,13 +410,37 @@ static struct dim engine_win_dim(void)
 // loop
 // -----------------------------------------------------------------------------
 
-static bool engine_step(void)
+void engine_redraw(void)
 {
-    if (engine.threads && threads_done(engine.threads, engine.thread))
-        return false;
+    atomic_store_explicit(&engine.wake_redraw, true, memory_order_release);
+    if (engine.window) glfwPostEmptyEvent();
+}
 
-    events_poll();
-    if (glfwWindowShouldClose(engine.window)) return false;
+void engine_wake_at(sys_ts deadline)
+{
+    if (!deadline) return;
+    if (!engine.next_wake || deadline < engine.next_wake)
+        engine.next_wake = deadline;
+}
+
+sys_ts engine_test_next_wake(void)
+{
+    return engine.next_wake;
+}
+
+bool engine_test_take_redraw(void)
+{
+    return atomic_exchange_explicit(&engine.wake_redraw, false, memory_order_acq_rel);
+}
+
+void engine_test_reset_loop_state(void)
+{
+    atomic_store_explicit(&engine.wake_redraw, false, memory_order_release);
+    engine.next_wake = 0;
+}
+
+static void engine_step_frame(void)
+{
     ux_event();
 
     if (engine.viewport.w > 0 && engine.viewport.h > 0) {
@@ -427,43 +450,48 @@ static bool engine_step(void)
         }
         render_draw();
     }
-
-    return true;
 }
 
 void engine_loop(void)
 {
-    constexpr sys_ts period = sys_sec / engine_frame_rate;
+    engine_test_reset_loop_state();
+    engine_step_frame();
 
-    sys_ts ts = sys_now();
-    while (engine_step()) ts = sys_sleep_until(ts + period);
-}
+    while (!glfwWindowShouldClose(engine.window)) {
+        events_clear();
 
-bool engine_done(void)
-{
-    return threads_done(engine.threads, engine.thread);
-}
+        if (atomic_load_explicit(&engine.wake_redraw, memory_order_acquire)) {
+            glfwPollEvents();
+        }
+        else if (!engine.next_wake) {
+            glfwWaitEvents();
+        }
+        else {
+            sys_ts now = sys_now();
+            if (now >= engine.next_wake)
+                glfwPollEvents();
+            else
+                glfwWaitEventsTimeout((double) (engine.next_wake - now) / (double) sys_sec);
+        }
 
-static void engine_run(void *)
-{
-    engine_loop();
-}
+        if (glfwWindowShouldClose(engine.window)) break;
 
-void engine_fork(void)
-{
-    engine.threads = threads_alloc(threads_pool_engine);
-    engine.thread = threads_fork(engine.threads, engine_run, nullptr);
-}
+        bool due = engine.next_wake && sys_now() >= engine.next_wake;
+        bool dirty = atomic_exchange_explicit(&engine.wake_redraw, false, memory_order_acq_rel);
+        bool has_ev = events_any();
+        if (!due && !dirty && !has_ev) continue;
 
-void engine_join(void)
-{
-    threads_join(engine.threads, engine.thread);
-    threads_free(engine.threads);
+        engine.next_wake = 0;
+        engine_step_frame();
+    }
 }
 
 void engine_quit(void)
 {
-    glfwSetWindowShouldClose(engine.window, GLFW_TRUE);
+    if (engine.window) {
+        glfwSetWindowShouldClose(engine.window, GLFW_TRUE);
+        glfwPostEmptyEvent();
+    }
 }
 
 
@@ -489,7 +517,6 @@ void engine_populate(void)
 
 void engine_populate_tests(void)
 {
-    threads_init(threads_profile_local);
     snprintf(engine.mods_path, sizeof(engine.mods_path), "./res/mods");
 
     engine_populate_impl();
