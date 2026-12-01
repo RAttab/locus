@@ -75,10 +75,9 @@ constexpr size_t sys_page_len = 4096;
 
 #define locus_xchg_impl(_ptr, _val, uptr, uval, utmp) \
     ({                                                \
-        typeof(_val) uval = (_val);                   \
         typeof(_ptr) uptr = (_ptr);                   \
-                                                      \
-        typeof(uval) utmp = *uptr;                    \
+        typeof_unqual(*uptr) uval = (_val);           \
+        typeof_unqual(*uptr) utmp = *uptr;            \
         *uptr = uval;                                 \
         utmp;                                         \
     })
