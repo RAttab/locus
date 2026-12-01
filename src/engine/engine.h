@@ -19,6 +19,9 @@ void engine_init(void);
 void engine_close(void);
 bool engine_initialized(void);
 
+void engine_test_init(struct dim cell, struct rect area);
+void engine_test_close(void);
+
 struct rect engine_area(void);
 struct dim engine_viewport(void);
 GLFWwindow *engine_window(void);
@@ -28,8 +31,8 @@ struct dpi engine_dpi(void);
 
 struct dim engine_cell(void);
 unit engine_cell_baseline(void);
-struct dim engine_dim(unit rows, unit cols);
-struct dim engine_dim_margin(unit rows, unit cols, struct dim margin);
+struct dim engine_dim(unit cols, unit rows);
+struct dim engine_dim_margin(unit cols, unit rows, struct dim margin);
 
 void engine_loop(void);
 bool engine_done(void);

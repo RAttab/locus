@@ -30,7 +30,7 @@ void ui_list_style_default(struct ui_style *);
 
 struct ui_list
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_list_style s;
 
     struct ui_scroll scroll;
@@ -41,6 +41,8 @@ struct ui_list
 
     uint64_t selected;
 };
+
+static_assert(offsetof(struct ui_list, w) == 0);
 
 
 struct ui_list ui_list_new(struct dim, size_t chars);

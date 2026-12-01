@@ -24,17 +24,19 @@ void ui_input_style_default(struct ui_style *);
 
 struct ui_input
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_input_style s;
-    struct ui_panel *p;
 
     struct { size_t col, len; } view;
     struct strbuf buf;
     size_t carret;
 };
 
-struct ui_input ui_input_new(size_t len);
-struct ui_input ui_input_new_s(const struct ui_input_style *, size_t len);
+static_assert(offsetof(struct ui_input, w) == 0);
+
+[[nodiscard]] struct ui_input ui_input_new(struct ui_panel *, size_t len);
+[[nodiscard]] struct ui_input ui_input_new_s(
+        struct ui_panel *, const struct ui_input_style *, size_t len);
 void ui_input_free(struct ui_input *);
 
 void ui_input_focus(struct ui_input *);

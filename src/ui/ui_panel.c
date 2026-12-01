@@ -36,9 +36,6 @@ void ui_panel_style_default(struct ui_style *s)
 // panel
 // -----------------------------------------------------------------------------
 
-static struct ui_panel *ui_panel_curr = nullptr;
-struct ui_panel *ui_panel_current(void) { return ui_panel_curr; }
-
 static struct ui_panel *ui_panel_new(struct dim dim)
 {
     struct ui_panel_style *s = &ui_st.panel;
@@ -47,7 +44,6 @@ static struct ui_panel *ui_panel_new(struct dim dim)
     *panel = (struct ui_panel) {
         .w = make_ui_widget(dim),
         .s = *s,
-        .visible = true,
     };
 
     if (panel->w.w != ui_layout_inf)
@@ -55,7 +51,7 @@ static struct ui_panel *ui_panel_new(struct dim dim)
     if (panel->w.h != ui_layout_inf)
         panel->w.h += panel->s.margin.h * 2;
 
-    ui_panel_curr = panel;
+    ui_focus_panel_register(panel);
     return panel;
 }
 
@@ -77,6 +73,7 @@ struct ui_panel *ui_panel_alloc_title(struct dim dim, struct ui_str str)
 void ui_panel_free(struct ui_panel *panel)
 {
     if (!panel) return;
+    ui_focus_panel_unregister(panel);
     if (!panel->menu) {
         ui_label_free(&panel->title);
         ui_button_free(&panel->close);
@@ -93,15 +90,23 @@ void ui_panel_resize(struct ui_panel *panel, struct dim dim)
 }
 
 
+void ui_panel_focus(struct ui_panel *panel)
+{
+    assert(panel);
+    if (!panel->menu && panel->w.visible) ui_focus_panel_acquire(panel);
+}
+
 void ui_panel_show(struct ui_panel *panel)
 {
-    panel->visible = true;
-    ui_focus_panel_acquire(panel);
+    assert(panel);
+    panel->w.visible = true;
+    if (!panel->menu) ui_focus_panel_acquire(panel);
 }
 
 void ui_panel_hide(struct ui_panel *panel)
 {
-    panel->visible = false;
+    assert(panel);
+    panel->w.visible = false;
     ui_focus_panel_release(panel);
 }
 
@@ -109,26 +114,38 @@ void ui_panel_hide(struct ui_panel *panel)
 enum ui_panel_ev ui_panel_event(struct ui_panel *panel)
 {
     enum ui_panel_ev ret = ui_panel_ev_nil;
-    if (!panel->visible) return ui_panel_ev_skip;
+    if (!panel->w.visible) return ui_panel_ev_skip;
 
     for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev)) {
         if (ev->button != ev_button_left) continue;
         if (ev->state != ev_state_down) continue;
 
         if (!panel->menu) {
-            struct rect title = panel->w;
+            struct rect title = panel->w.r;
             title.h = panel->close.w.h + panel->s.margin.h;
             if (ev_mouse_in(title)) ev_consume_button(ev);
         }
 
-        ev_mouse_in(panel->w) ?
-            ui_focus_panel_acquire(panel) :
-            ui_focus_panel_release(panel);
+        if (ev_mouse_in(panel->w.r)) {
+            if (!panel->menu) ui_focus_panel_acquire(panel);
+        }
+        else ui_focus_panel_release(panel);
     }
 
-    if (ui_button_event(&panel->close)) {
+    if (!panel->menu && ui_button_event(&panel->close)) {
         ret = ui_panel_ev_close;
         ui_panel_hide(panel);
+    }
+
+    if (panel->w.visible && !panel->menu && ui_focus_panel() == panel) {
+        for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
+            if (ev->state != ev_state_down) continue;
+            if (ev->c != ev_key_tab) continue;
+            if (!ev_mods_allows(ev->mods, ev_mods_shift)) continue;
+
+            if (ui_focus_cycle(panel, ev_mods_has(ev->mods, ev_mods_shift)))
+                ev_consume_key(ev);
+        }
     }
 
     return ret;
@@ -136,20 +153,20 @@ enum ui_panel_ev ui_panel_event(struct ui_panel *panel)
 
 void ui_panel_event_consume(struct ui_panel *panel)
 {
-    if (!panel->visible) return;
+    if (!panel->w.visible) return;
 
     if (ui_focus_panel() == panel)
         for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))
             ev_consume_key(ev);
 
-    if (ev_mouse_in(panel->w))
+    if (ev_mouse_in(panel->w.r))
         for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev))
             ev_consume_button(ev);
 }
 
 struct ui_layout ui_panel_render(struct ui_panel *panel, struct ui_layout *layout)
 {
-    if (!panel->visible) return ui_layout_nil();
+    if (!panel->w.visible) return ui_layout_nil();
 
     ui_layout_add(layout, &panel->w);
     const bool focused = ui_focus_panel() == panel;
@@ -157,15 +174,15 @@ struct ui_layout ui_panel_render(struct ui_panel *panel, struct ui_layout *layou
     const render_layer layer_title = layer_bg + 1;
     const render_layer layer_border = layer_bg + 2;
 
-    render_rect_fill(layer_bg, panel->s.bg, panel->w);
+    render_rect_fill(layer_bg, panel->s.bg, panel->w.r);
 
     if (!panel->menu) {
         struct rgba title_bg = focused ? panel->s.focused.bg : panel->s.head.bg;
-        struct rect title = panel->w;
+        struct rect title = panel->w.r;
         title.h = panel->close.w.h + panel->s.margin.h;
 
         render_rect_fill(layer_title, title_bg, title);
-        render_rect_line(layer_border, panel->s.border, panel->w);
+        render_rect_line(layer_border, panel->s.border, panel->w.r);
     }
 
     struct ui_layout inner = make_ui_layout(

@@ -63,8 +63,6 @@ struct ui_button ui_button_new_s(const struct ui_button_style *s, struct ui_str 
         .w = make_ui_widget(engine_dim_margin(ui_str_cols(&str), 1, s->margin)),
         .s = *s,
         .str = str,
-
-        .disabled = false,
     };
 }
 
@@ -75,20 +73,32 @@ struct ui_button ui_button_new(struct ui_str str)
 
 void ui_button_free(struct ui_button *button)
 {
+    ui_focus_unregister(&button->w);
     ui_str_free(&button->str);
+    *button = (struct ui_button) {0};
 }
 
 bool ui_button_event(struct ui_button *button)
 {
     bool ret = false;
-    if (button->disabled) return ret;
+    if (!ui_widget_active(button)) return ret;
 
     for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev)) {
         if (ev->button != ev_button_left) continue;
-        if (!ev_mouse_in(button->w)) continue;
+        if (!ui_widget_hover(button)) continue;
 
         if (ev->state == ev_state_up) {
             ev_consume_button(ev);
+            ret = true;
+        }
+    }
+
+    if (ui_focus_element() == button) {
+        for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
+            if (ev->state != ev_state_down) continue;
+            if (ev->c != ev_key_return && ev->c != ev_key_space) continue;
+
+            ev_consume_key(ev);
             ret = true;
         }
     }
@@ -98,15 +108,16 @@ bool ui_button_event(struct ui_button *button)
 
 void ui_button_render(struct ui_button *button, struct ui_layout *layout)
 {
+    if (!button->w.visible) return;
     ui_layout_add(layout, &button->w);
 
     enum render_font font = font_nil;
     struct rgba fg = {0}, bg = {0};
 
-    bool in = ev_mouse_in(button->w);
+    bool in = ui_widget_hover(button);
     bool down = ev_button_down(ev_button_left);
 
-    if (button->disabled) {
+    if (button->w.disabled) {
         font = button->s.disabled.font;
         fg = button->s.disabled.fg;
         bg = button->s.disabled.bg;
@@ -162,9 +173,10 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
 
-    render_rect_fill(layer_bg, bg, button->w);
+    render_rect_fill(layer_bg, bg, button->w.r);
     if (str.len)
         render_font(layer_fg, font, fg, pos, str.str, str.len);
+    ui_widget_render_focus(layer_fg, button);
 
     render_layer_pop();
 }

@@ -54,6 +54,7 @@ void ux_init(void)
 
     ui_style_init();
 
+    ui_focus_init();
     ui_clipboard_init();
     ui_tooltip_init();
 
@@ -71,6 +72,7 @@ void ux_close(void)
 
     ui_clipboard_close();
     ui_tooltip_close();
+    ui_focus_close();
 }
 
 void *ux_state(enum ux_view view)
@@ -154,11 +156,14 @@ void ux_render(void)
     {
         struct ui_layout inner = layout;
         struct ux_view_state *state = ux.views + view;
-        if (state->panel) inner = ui_panel_render(state->panel, &layout);
+        if (state->panel) {
+            if (!state->panel->w.visible) return;
+            inner = ui_panel_render(state->panel, &layout);
+        }
         if (state->fn.render) state->fn.render(state->state, &inner);
         if (state->panel) {
             render_layer_pop();
-            if (rect_contains(state->panel->w, ev_mouse_pos()))
+            if (rect_contains(state->panel->w.r, ev_mouse_pos()))
                 cursor_panel = state->panel;
         }
     }
@@ -213,6 +218,8 @@ void ux_reset(void)
         if (*slot) ux_hide(*slot);
     }
 
+    ui_focus_reset();
+
     if (ux.views[ux_view_editor].view) ux_show(ux_view_editor);
 }
 
@@ -238,6 +245,7 @@ void ux_show(enum ux_view view)
     enum ux_view *slot = ux.slots + u64_ctz(state->slots);
     struct ux_view_state *old = ux.views + *slot;
 
+    if (old->fn.hide) old->fn.hide(old->state);
     if (old->panel) ui_panel_hide(old->panel);
     *slot = view;
 }
@@ -246,7 +254,7 @@ void ux_show_slot(enum ux_view view, enum ux_slot slot)
 {
     assert(view > 0 && view < ux_view_len);
 
-    if (!slot) ux_show(view);
+    if (!slot) { ux_show(view); return; }
     assert(u64_pop(slot) == 1);
 
     struct ux_view_state *state = ux.views + view;

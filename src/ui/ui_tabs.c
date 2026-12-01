@@ -42,12 +42,15 @@ struct ui_tabs ui_tabs_new(size_t chars, bool close)
         .s = *s,
 
         .chars = chars,
+        .update = true,
         .close = { .show = close },
     };
 }
 
 void ui_tabs_free(struct ui_tabs *ui)
 {
+    ui_focus_unregister(&ui->w);
+
     for (size_t i = 0; i < ui->cap; ++i)
         strbuf_free(&ui->list[i].str);
 
@@ -85,6 +88,11 @@ void ui_tabs_clear(struct ui_tabs *ui)
     for (size_t i = 0; i < ui->len; ++i)
         strbuf_clear(&ui->list[i].str);
     ui->len = 0;
+    ui->first = 0;
+    ui->left.show = false;
+    ui->right.show = false;
+    ui->select.update = false;
+    ui->update = true;
 }
 
 struct strbuf *ui_tabs_add_s(struct ui_tabs *ui, uint64_t user, struct rgba fg)
@@ -121,7 +129,6 @@ static void ui_tabs_update(struct ui_tabs *ui)
 
     unit x = ui->w.x;
     unit w = ui->w.w;
-    ui->first = locus_min(ui->first, ui->len - 1);
 
     {
         ui->left.w = ui->s.pad.w * 2 + 1 * cell.w;
@@ -132,6 +139,17 @@ static void ui_tabs_update(struct ui_tabs *ui)
         x += ui->left.w;
         w -= ui->left.w + ui->right.w;
     }
+
+    if (!ui->len) {
+        ui->first = 0;
+        ui->left.show = false;
+        ui->right.show = false;
+        ui->select.update = false;
+        ui->update = false;
+        return;
+    }
+
+    ui->first = locus_min(ui->first, ui->len - 1);
 
     {
         unit sum = 0;
@@ -153,6 +171,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
         assert(ui->select.user);
         assert(ix < ui->len);
 
+        size_t target = ix;
         unit sum = 0;
         ui->first = locus_min(ui->first, ix);
         for (; ix > ui->first; --ix) {
@@ -160,7 +179,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
             if (sum + tab->w > w) break;
             sum += tab->w;
         }
-        ui->first = ix;
+        ui->first = (sum + ui->list[ix].w > w && ix < target) ? ix + 1 : ix;
         ui->select.update = false;
     }
 
@@ -202,6 +221,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
 
 enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
 {
+    if (!ui_widget_active(ui)) return ui_tabs_ev_nil;
     enum ui_tabs_ev ret = ui_tabs_ev_nil;
     struct dim cell = engine_cell();
 
@@ -209,8 +229,10 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
         if (ev->button != ev_button_left) continue;
         if (ev->state != ev_state_up) continue;
 
-        if (rect_contains(ui->w, ev_mouse_pos()))
+        if (ui_widget_hover(ui))
             ev_consume_button(ev);
+
+        if (!ui->len) continue;
 
         struct rect rect = {
             .x = 0, .y = ui->w.y,
@@ -221,13 +243,13 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
         if (ui->left.show && ev_mouse_in(rect)) {
             assert(ui->first > 0);
             ui->first--;
+            if (!ui->first) ui->left.show = false;
             ui->update = true;
             continue;
         }
 
         rect.x = ui->right.x; rect.w = ui->right.w;
         if (ui->right.show && ev_mouse_in(rect)) {
-            assert(ui->first > 0);
             ui->first++;
             ui->update = true;
             continue;
@@ -271,6 +293,7 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
 
 void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
 {
+    if (!ui->w.visible) return;
     ui_layout_add(layout, &ui->w);
     ui_tabs_update(ui);
 
@@ -284,18 +307,19 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
     constexpr render_layer layer_fg = 2;
     constexpr render_layer layer_len = 3;
     const render_layer l = render_layer_push(layer_len);
+    const bool hover = ui_widget_hover(ui);
 
     { // left
         struct rect rect = { .x = ui->left.x, .y = y0, .w = ui->left.w, .h = h };
 
         if (ui->left.show) {
-            if (ev_mouse_in(rect)) {
+            if (hover && ev_mouse_in(rect)) {
                 struct rgba bg = ev_button_down(ev_button_left) ?
                     ui->s.pressed : ui->s.hover;
                 render_rect_fill(l + layer_bg, bg, rect);
             }
 
-            struct pos pos = { rect.x + ui->s.pad.w,rect.y + ui->s.pad.h };
+            struct pos pos = { rect.x + ui->s.pad.w, rect.y + ui->s.pad.h };
             render_font(l + layer_fg, ui->s.font, ui->s.fg, pos, "<", 1);
         }
 
@@ -305,14 +329,14 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
     }
 
 
-    unit x_last = 0;
+    unit x_last = ui->left.x + ui->left.w;
 
     for (size_t i = ui->first; i < ui->len; ++i) {
         struct ui_tab *tab = ui->list + i;
         if (tab->hidden) break;
 
         struct rect rect = { .x = tab->x, .y = y0, .w = tab->w, .h = h };
-        if (ev_mouse_in(rect)) {
+        if (hover && ev_mouse_in(rect)) {
             struct rgba bg = ev_button_down(ev_button_left) ?
                 ui->s.pressed : ui->s.hover;
             render_rect_fill(l + layer_bg, bg, rect);
@@ -346,8 +370,8 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
 
     { // right
         struct rect rect = { .x = ui->right.x, .y = y0, .w = ui->right.w, .h = h };
-        if (ui->left.show) {
-            if (ev_mouse_in(rect)) {
+        if (ui->right.show) {
+            if (hover && ev_mouse_in(rect)) {
                 struct rgba bg = ev_button_down(ev_button_left) ?
                     ui->s.pressed : ui->s.hover;
                 render_rect_fill(l + layer_bg, bg, rect);
@@ -361,6 +385,7 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
         render_line(l + layer_border, ui->s.line, (struct line) {
                     {x_last, y1}, {x1, y1}});
     }
+    ui_widget_render_focus(l + layer_fg, ui);
 
     render_layer_pop();
 }

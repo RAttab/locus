@@ -31,6 +31,7 @@ void ui_style_init(void)
 
         s->rgba.active = rgba_green();
         s->rgba.disabled = rgba_gray(0x88);
+        s->rgba.focus = make_rgba(0x66, 0xCC, 0xFF, 0xFF);
 
         s->rgba.carret = rgba_gray_a(0xCC, 0xCC);
 

@@ -58,6 +58,7 @@ struct ui_list ui_list_new(struct dim dim, size_t chars)
 
 void ui_list_free(struct ui_list *list)
 {
+    ui_focus_unregister(&list->w);
     ui_scroll_free(&list->scroll);
 
     for (size_t i = 0; i < list->cap; ++i)
@@ -115,17 +116,19 @@ struct strbuf *ui_list_add(struct ui_list *list, uint64_t user)
 
 uint64_t ui_list_event(struct ui_list *list)
 {
+    if (!ui_widget_active(list)) return 0;
     ui_scroll_event(&list->scroll);
 
     uint64_t ret = 0;
 
     for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev)) {
         if (ev->button != ev_button_left) continue;
+        if (ev->state != ev_state_up) continue;
 
-        struct pos cursor = ev_mouse_pos();
-        if (!rect_contains(list->w, cursor)) continue;
+        if (!ui_widget_hover(list)) continue;
         ev_consume_button(ev);
 
+        struct pos cursor = ev_mouse_pos();
         size_t row = (cursor.y - list->w.y) / engine_cell().h;
         row += ui_scroll_first_row(&list->scroll);
         if (row >= list->len) continue;
@@ -138,11 +141,12 @@ uint64_t ui_list_event(struct ui_list *list)
 
 void ui_list_render(struct ui_list *list, struct ui_layout *layout)
 {
+    if (!list->w.visible) return;
     ui_scroll_update_rows(&list->scroll, list->len);
 
     struct ui_layout inner = ui_scroll_render(&list->scroll, layout);
     if (ui_layout_is_nil(inner)) return;
-    list->w = list->scroll.w;
+    list->w.r = list->scroll.w.r;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
@@ -152,6 +156,7 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
 
     size_t last = ui_scroll_last_row(&list->scroll);
     size_t first = ui_scroll_first_row(&list->scroll);
+    const bool list_hover = ui_widget_hover(list);
 
     for (size_t i = first; i < last; ++i) {
         const struct ui_list_entry *entry = list->entries + i;
@@ -165,7 +170,7 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
         struct rgba fg = {0}, bg = {0};
 
         bool selected = entry->user == list->selected;
-        bool hover = ev_mouse_in(rect);
+        bool hover = list_hover && ev_mouse_in(rect);
 
         if (hover) {
             font = selected ? list->s.selected.font : list->s.hover.font;
@@ -188,6 +193,7 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
             render_font(layer_fg, font, fg, pos, entry->str.str, entry->str.len);
         pos.y += cell.h;
     }
+    ui_widget_render_focus(layer_fg, list);
 
     render_layer_pop();
 }

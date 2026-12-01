@@ -2,7 +2,7 @@
 
 Ordered execution plan to shore up Locus's foundations before building the map
 editor. Each stage heading starts with its shorthand (`Build`, `Utils`,
-`Normalize`, `UI`, `Engine`, `Docs`), used as the branch name (lowercase) and
+`Normalize`, `UI`, `Engine`, `Tests`, `Docs`), used as the branch name (lowercase) and
 commit prefix (`<Stage>: ...`). Remove items once completed (delete the stage
 section when empty). Tasks are tagged by execution tier (see
 [`AGENTS.md`](../AGENTS.md) for subagent routing):
@@ -14,33 +14,6 @@ section when empty). Tasks are tagged by execution tier (see
 - **`[design]`** (`pro` / Carbon `high`): Architectural spike, API header spec,
   or naming table settled with human approval before handing implementation off
   to `[neon]` or `[hydrogen]`.
-
----
-
-## UI — `ui`, `ux`, & Renderer Bug Fixes + Focus Rework
-
-- **`[neon]` Fix audited `ui`, `ux`, & `engine` bugs**:
-  - `src/ui/ui_tabs.c:122,228,349`: Guard `ui->len == 0` underflow; remove bogus
-    `assert(ui->first > 0)` when clicking right scroll arrow; check
-    `ui->right.show` instead of `ui->left.show` when rendering `>`.
-  - `src/ui/ui_scroll.c:111,262`: Divide horizontal drag by `scroll->w.w`
-    instead of `scroll->w.h`; guard `visible == 0` underflow in
-    `ui_scroll_visible()`.
-  - `src/ui/ui_list.c:119`: Filter for `ev_state_up` so clicks do not fire twice.
-  - `src/ui/ui_panel.c:128`: Skip `ui_button_event(&panel->close)` on
-    `panel->menu` panels.
-  - `src/ux/ux.c:266,274`: Call `old->fn.hide` when evicting a slot in
-    `ux_show()`; add missing `return;` after `if (!slot) ux_show(view);` in
-    `ux_show_slot()`.
-  - `src/engine/engine.c:97,202,209` & `render.c:899`: Guard `len <= 0` in
-    `gl_error()`; rename swapped `(rows, cols)` parameters in `engine_dim()` /
-    `engine_dim_margin()` to `(cols, rows)`; wire `render_type_font_italic` in
-    `render.c`.
-
-- **`[design]` -> `[neon]` Rework the UI focus system**:
-  - Redesign `src/ui/ui_focus.{h,c}` and `ui_panel` focus tracking to eliminate
-    implicit `ui_panel_current()` capture and leaked static `ui_focus.panels`
-    `htable` state, with unit tests.
 
 ---
 
@@ -72,6 +45,30 @@ section when empty). Tasks are tagged by execution tier (see
     `render.c`, and `ui` cell-grid assumptions) with variable-width glyph
     metrics (advance/bearing/kerning) and multi-size glyph atlases or SDF/MSDF
     *(superseding `fonts_face_pt()`'s broken binary search at `fonts.c:136`)*.
+
+- **`[neon]` Add headless `engine` unity test suite (`test/engine_test.c`)**:
+  - Add `test/engine_test.c` + `test/engine/*_test.c` (registered in `TEST ?=`)
+    covering pure-logic and headless engine subsystems (geometry/types,
+    event routing & mouse coordinate projection, render layer/batching logic,
+    font glyph metrics/layout, and worker threads).
+
+---
+
+## Tests — Granular Test Cases & Fuzzing Utilities
+
+- **`[neon]` Split monolithic test cases into per-function unit tests**:
+  - Break up oversized `test/<mod>/*_test.c` cases so each test function
+    targets a single function of the component under test (keeping multi-call
+    behavioral tests where cross-function invariants matter), and document the
+    guideline in [`test/testing.md`](../test/testing.md).
+
+- **`[design]` -> `[neon]` Add fuzzing utilities to `test/test.{h,c}` & fuzz tests**:
+  - Add reusable deterministic-seed fuzz helpers in `test/test.{h,c}` (e.g.,
+    CLI `--seed` / `--iters` flags, random byte/string/range generators, and
+    automatic seed/reproducer printing on failure).
+  - Add targeted fuzz cases for parsers, serializers, and stateful containers
+    (`str`, `token`, `config`, `save`, `htable`, `hset`, `bits`, `heap`,
+    `ring`, `ui_input`, `ui_focus`).
 
 ---
 

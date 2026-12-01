@@ -32,7 +32,7 @@ struct ui_tab
 
 struct ui_tabs
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_tabs_style s;
 
     size_t chars;
@@ -45,6 +45,8 @@ struct ui_tabs
     size_t len, cap, first;
     struct ui_tab *list;
 };
+
+static_assert(offsetof(struct ui_tabs, w) == 0);
 
 struct ui_tabs ui_tabs_new(size_t chars, bool close);
 void ui_tabs_free(struct ui_tabs *);

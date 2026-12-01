@@ -59,6 +59,7 @@ struct ui_tree ui_tree_new(struct dim dim, size_t chars)
 
 void ui_tree_free(struct ui_tree *tree)
 {
+    ui_focus_unregister(&tree->w);
     ui_scroll_free(&tree->scroll);
 
     for (size_t i = 0; i < tree->cap; ++i)
@@ -191,6 +192,7 @@ static ui_tree_node ui_tree_row(struct ui_tree *tree, size_t row)
 
 uint64_t ui_tree_event(struct ui_tree *tree)
 {
+    if (!ui_widget_active(tree)) return 0;
     uint64_t ret = 0;
     struct dim cell = engine_cell();
 
@@ -200,10 +202,10 @@ uint64_t ui_tree_event(struct ui_tree *tree)
         if (ev->button != ev_button_left) continue;
         if (ev->state != ev_state_up) continue;
 
-        struct pos cursor = ev_mouse_pos();
-        if (!rect_contains(tree->w, cursor)) continue;
+        if (!ui_widget_hover(tree)) continue;
         ev_consume_button(ev);
 
+        struct pos cursor = ev_mouse_pos();
         size_t row = (cursor.y - tree->w.y) / cell.h;
         row += ui_scroll_first_row(&tree->scroll);
 
@@ -248,6 +250,7 @@ static void ui_tree_update_path(struct ui_tree *tree)
 
 void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
 {
+    if (!tree->w.visible) return;
     if (!tree->len) ui_scroll_update_rows(&tree->scroll, 0);
     else {
         size_t n = 1;
@@ -258,7 +261,7 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
 
     struct ui_layout inner = ui_scroll_render(&tree->scroll, layout);
     if (ui_layout_is_nil(inner)) return;
-    tree->w = tree->scroll.w;
+    tree->w.r = tree->scroll.w.r;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
@@ -271,6 +274,7 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
 
     ui_tree_node index = ui_tree_row(tree, first);
     ui_tree_update_path(tree);
+    const bool hover = ui_widget_hover(tree);
 
     for (size_t i = first; i < last; ++i, index = ui_tree_next(tree, index)) {
         struct ui_tree_node *node = tree->nodes + index;
@@ -285,7 +289,7 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
         struct rgba fg = {0}, bg = {0};
         bool selected = hset_test(tree->path, index + 1);
 
-        if (ev_mouse_in(rect)) {
+        if (hover && ev_mouse_in(rect)) {
             font = selected ? tree->s.selected.font : tree->s.hover.font;
             fg = tree->s.hover.fg;
             bg = tree->s.hover.bg;
@@ -314,6 +318,7 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
         pos.x = inner.base.pos.x;
         pos.y += cell.h;
     }
+    ui_widget_render_focus(layer_fg, tree);
 
     render_layer_pop();
 }

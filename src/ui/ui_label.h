@@ -21,11 +21,12 @@ void ui_label_style_default(struct ui_style *);
 
 struct ui_label
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_label_style s;
     struct ui_str str;
-    bool disabled;
 };
+
+static_assert(offsetof(struct ui_label, w) == 0);
 
 struct ui_label ui_label_new(struct ui_str);
 struct ui_label ui_label_new_s(const struct ui_label_style *, struct ui_str);

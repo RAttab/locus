@@ -34,7 +34,10 @@ struct ui_scroll ui_scroll_new(struct dim dim, struct dim cell)
     };
 }
 
-void ui_scroll_free(struct ui_scroll *) {}
+void ui_scroll_free(struct ui_scroll *scroll)
+{
+    *scroll = (struct ui_scroll) {0};
+}
 
 
 void ui_scroll_update_rows(struct ui_scroll *scroll, size_t total)
@@ -107,17 +110,19 @@ void ui_scroll_visible(struct ui_scroll *scroll, size_t row, size_t col)
 {
     if (scroll->rows.total) {
         row = locus_min(row, scroll->rows.total);
-        if (row < scroll->rows.first) scroll->rows.first = row;
-        if (row >= scroll->rows.first + scroll->rows.visible - 1)
-            scroll->rows.first = row - scroll->rows.visible + 1;
+        if (row < scroll->rows.first || !scroll->rows.visible)
+            scroll->rows.first = row;
+        else if (row >= scroll->rows.first + (scroll->rows.visible - 1))
+            scroll->rows.first = (row + 1) - scroll->rows.visible;
     }
     else scroll->rows.first = 0;
 
     if (scroll->cols.total) {
         col = locus_min(col, scroll->cols.total);
-        if (col < scroll->cols.first) scroll->cols.first = col;
-        if (col >= scroll->cols.first + scroll->cols.visible - 1)
-            scroll->cols.first = col - scroll->cols.visible + 1;
+        if (col < scroll->cols.first || !scroll->cols.visible)
+            scroll->cols.first = col;
+        else if (col >= scroll->cols.first + (scroll->cols.visible - 1))
+            scroll->cols.first = (col + 1) - scroll->cols.visible;
     }
     else scroll->cols.first = 0;
 }
@@ -192,8 +197,10 @@ static struct rect ui_scroll_rect_cols(struct ui_scroll *scroll)
 
 void ui_scroll_event(struct ui_scroll *scroll)
 {
+    if (!ui_widget_active(scroll)) return;
+
     for (auto ev = ev_next_scroll(nullptr); ev; ev = ev_next_scroll(ev)) {
-        if (!ev_mouse_in(scroll->w)) continue;
+        if (!ui_widget_hover(scroll)) continue;
 
         ui_scroll_move_rows(scroll, -ev->dy);
         ui_scroll_move_cols(scroll, ev->dx);
@@ -247,7 +254,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
         case ui_scroll_rows: {
             unit delta = ev_mouse_pos().y - scroll->drag.start;
             unit bar = scroll->drag.bar + delta;
-            if (bar < scroll->w.y) scroll->rows.first = 0;
+            if (bar < scroll->w.y || scroll->w.h <= 0) scroll->rows.first = 0;
             else {
                 size_t first = ((bar - scroll->w.y) * scroll->rows.total) / scroll->w.h;
                 scroll->rows.first = locus_min(scroll->rows.total, first);
@@ -258,9 +265,9 @@ void ui_scroll_event(struct ui_scroll *scroll)
         case ui_scroll_cols: {
             unit delta = ev_mouse_pos().x - scroll->drag.start;
             unit bar = scroll->drag.bar + delta;
-            if (bar < scroll->w.x) scroll->cols.first = 0;
+            if (bar < scroll->w.x || scroll->w.w <= 0) scroll->cols.first = 0;
             else {
-                size_t first = ((bar - scroll->w.x) * scroll->cols.total) / scroll->w.h;
+                size_t first = ((bar - scroll->w.x) * scroll->cols.total) / scroll->w.w;
                 scroll->cols.first = locus_min(scroll->cols.total, first);
             }
             break;
@@ -274,6 +281,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
 
 struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *layout)
 {
+    if (!scroll->w.visible) return ui_layout_nil();
     ui_layout_add(layout, &scroll->w);
 
     const render_layer layer_bg = render_layer_push(2);
@@ -294,11 +302,11 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
         scroll->cols.first ||
         scroll->cols.visible < scroll->cols.total;
 
-    if (scroll->cols.show) scroll->rows.visible--;
-    if (scroll->rows.show) scroll->cols.visible--;
+    if (scroll->cols.show && scroll->rows.visible) scroll->rows.visible--;
+    if (scroll->rows.show && scroll->cols.visible) scroll->cols.visible--;
 
     if (!rgba_is_nil(scroll->s.bg))
-        render_rect_fill(layer_bg, scroll->s.bg, scroll->w);
+        render_rect_fill(layer_bg, scroll->s.bg, scroll->w.r);
 
     if (scroll->rows.show)
         render_rect_fill(layer_fg, scroll->s.fg, ui_scroll_rect_rows(scroll));
@@ -313,5 +321,5 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
     struct dim dim = make_dim(
             scroll->w.w - (scroll->rows.show ? scroll->cell.w : 0),
             scroll->w.h - (scroll->cols.show ? scroll->cell.h : 0));
-    return make_ui_layout(rect_pos(scroll->w), dim);
+    return make_ui_layout(rect_pos(scroll->w.r), dim);
 }

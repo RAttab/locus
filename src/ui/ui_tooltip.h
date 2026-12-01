@@ -24,5 +24,8 @@ void ui_tooltip_close(void);
 
 void ui_tooltip_set(struct rect, struct ui_str);
 void ui_tooltip_unset(void);
+bool ui_tooltip_active(void);
+struct str ui_tooltip_str(void);
+struct rowcol ui_tooltip_rc(void);
 
 void ui_tooltip_render(void);

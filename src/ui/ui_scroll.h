@@ -22,7 +22,7 @@ enum ui_scroll_drag : uint8_t { ui_scroll_nil = 0, ui_scroll_rows, ui_scroll_col
 
 struct ui_scroll
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_scroll_style s;
 
     struct dim cell;
@@ -30,6 +30,8 @@ struct ui_scroll
     struct { enum ui_scroll_drag type; unit start, bar; } drag;
     struct rowcol center;
 };
+
+static_assert(offsetof(struct ui_scroll, w) == 0);
 
 struct ui_scroll ui_scroll_new(struct dim dim, struct dim cell);
 void ui_scroll_free(struct ui_scroll *);

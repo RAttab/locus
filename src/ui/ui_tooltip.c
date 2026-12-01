@@ -24,7 +24,7 @@ void ui_tooltip_style_default(struct ui_style *s)
 // tooltip
 // -----------------------------------------------------------------------------
 
-struct ui_tooltip
+static struct ui_tooltip
 {
     struct ui_tooltip_style s;
     struct ui_str str;
@@ -41,6 +41,7 @@ void ui_tooltip_init(void)
 void ui_tooltip_close(void)
 {
     ui_str_free(&ui_tooltip.str);
+    ui_tooltip = (struct ui_tooltip) {0};
 }
 
 void ui_tooltip_set(struct rect rect, struct ui_str str)
@@ -65,6 +66,21 @@ void ui_tooltip_set(struct rect rect, struct ui_str str)
 void ui_tooltip_unset(void)
 {
     ui_tooltip.rect = rect_nil();
+}
+
+bool ui_tooltip_active(void)
+{
+    return !rect_is_nil(ui_tooltip.rect);
+}
+
+struct str ui_tooltip_str(void)
+{
+    return ui_tooltip_active() ? ui_str_str(&ui_tooltip.str) : str_nil();
+}
+
+struct rowcol ui_tooltip_rc(void)
+{
+    return ui_tooltip_active() ? ui_tooltip.rc : (struct rowcol) {0};
 }
 
 void ui_tooltip_render(void)

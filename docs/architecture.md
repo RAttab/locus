@@ -125,8 +125,8 @@ Every 16.67 ms tick in `engine_step()` executes two strict phases:
 
 2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_draw()`)**:
    - All drawing is batched on CPU into `render.buffer[layer][type]` dynamic
-     vertex/index arrays (`32` max Z-layers x `4` pipeline types: `prim_line`,
-     `prim_tri`, `font_base`, `font_bold`).
+     vertex/index arrays (`32` max Z-layers x `5` pipeline types: `prim_line`,
+     `prim_tri`, `font_base`, `font_bold`, `font_italic`).
    - Callers bracket draw calls with `render_layer base = render_layer_push(k)`
      and `render_layer_pop()`, mapping integer layer `[0, 32)` to NDC `z` depth
      with `GL_LEQUAL` depth testing and alpha blending.

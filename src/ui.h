@@ -13,6 +13,7 @@
 #include "editor.h"
 
 #include "ui/types.h"
+#include "ui/ui_widget.h"
 
 #include "ui/ui_clipboard.h"
 #include "ui/ui_layout.h"

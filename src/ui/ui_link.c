@@ -34,25 +34,25 @@ struct ui_link ui_link_new(struct ui_str str)
         .w = make_ui_widget(engine_dim(ui_str_cols(&str), 1)),
         .s = *s,
         .str = str,
-
-        .disabled = false,
     };
 }
 
 void ui_link_free(struct ui_link *link)
 {
+    ui_focus_unregister(&link->w);
     ui_str_free(&link->str);
+    *link = (struct ui_link) {0};
 }
 
 bool ui_link_event(struct ui_link *link)
 {
     bool ret = false;
-    if (link->disabled) return ret;
+    if (!ui_widget_active(link)) return ret;
 
     for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev)) {
         if (ev->button != ev_button_left) continue;
         if (ev->state != ev_state_up) continue;
-        if (!ev_mouse_in(link->w)) continue;
+        if (!ui_widget_hover(link)) continue;
         ev_consume_button(ev);
         ret = true;
     }
@@ -62,14 +62,15 @@ bool ui_link_event(struct ui_link *link)
 
 void ui_link_render(struct ui_link *link, struct ui_layout *layout)
 {
+    if (!link->w.visible) return;
     ui_layout_add(layout, &link->w);
 
     struct rgba fg = {0}, bg = {0};
 
-    bool in = ev_mouse_in(link->w);
+    bool in = ui_widget_hover(link);
     bool down = ev_button_down(ev_button_left);
 
-    if (link->disabled) {
+    if (link->w.disabled) {
         fg = link->s.disabled.fg;
         bg = link->s.disabled.bg;
     }
@@ -92,9 +93,10 @@ void ui_link_render(struct ui_link *link, struct ui_layout *layout)
     if (s.len) {
         render_font_bg(
                 layer, link->s.font,
-                fg, bg, rect_pos(link->w),
+                fg, bg, rect_pos(link->w.r),
                 s.str, s.len);
     }
+    ui_widget_render_focus(layer, link);
 
     render_layer_pop();
 }

@@ -45,7 +45,7 @@ static inline bool ui_layout_is_nil(struct ui_layout layout)
 void ui_layout_resize(struct ui_layout *, struct dim);
 
 struct dim  ui_layout_remaining(struct ui_layout *);
-void ui_layout_add(struct ui_layout *, ui_widget *);
+void ui_layout_add(struct ui_layout *, struct ui_widget *);
 
 struct ui_layout ui_layout_inner(struct ui_layout *);
 struct ui_layout ui_layout_split_x(struct ui_layout *, unit w);

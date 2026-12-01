@@ -8,13 +8,52 @@
 // focus
 // -----------------------------------------------------------------------------
 
-struct
+static struct
 {
+    struct ui_panel *panels;
     struct ui_panel *panel;
-    void *element;
-
-    struct htable panels;
+    struct ui_widget *element;
 } ui_focus = {0};
+
+static void ui_focus_detach_widgets(struct ui_panel *panel)
+{
+    struct ui_widget *w = panel->widgets.head;
+    while (w) {
+        struct ui_widget *next = w->focus.next;
+        w->focus = (typeof(w->focus)) {0};
+        w->panel = nullptr;
+        w = next;
+    }
+    panel->widgets = (typeof(panel->widgets)) {0};
+}
+
+
+void ui_focus_init(void)
+{
+    ui_focus = (typeof(ui_focus)) {0};
+}
+
+void ui_focus_close(void)
+{
+    struct ui_panel *p = ui_focus.panels;
+    while (p) {
+        struct ui_panel *next = p->link.next;
+        ui_focus_detach_widgets(p);
+        p->link = (typeof(p->link)) {0};
+        p->focus = nullptr;
+        p = next;
+    }
+
+    ui_focus = (typeof(ui_focus)) {0};
+}
+
+void ui_focus_reset(void)
+{
+    ui_focus.panel = nullptr;
+    ui_focus.element = nullptr;
+    for (struct ui_panel *p = ui_focus.panels; p; p = p->link.next)
+        p->focus = nullptr;
+}
 
 
 struct ui_panel *ui_focus_panel(void)
@@ -27,40 +66,186 @@ void *ui_focus_element(void)
     return ui_focus.element;
 }
 
-void ui_focus_acquire(struct ui_panel *panel, void *element)
+
+void ui_focus_register(struct ui_panel *panel, void *elem)
 {
-    assert(panel);
-    assert(element);
-    if (element == ui_focus.element) return;
+    struct ui_widget *w = elem;
+    assert(panel && ui_widget_valid(&panel->w));
+    assert(ui_widget_valid(w) && !w->focus.registered);
+    assert(!w->panel || w->panel == panel);
 
-    ui_focus.panel = panel;
-    ui_focus.element = element;
+    w->panel = panel;
+    w->focus.registered = true;
+    w->focus.prev = panel->widgets.tail;
+    w->focus.next = nullptr;
 
-    struct htable_ret ret =
-        htable_xchg(&ui_focus.panels, (uintptr_t) panel, (uintptr_t) element);
-    if (!ret.ok)
-        ret = htable_put(&ui_focus.panels, (uintptr_t) panel, (uintptr_t) element);
-    assert(ret.ok);
+    if (panel->widgets.tail) panel->widgets.tail->focus.next = w;
+    else panel->widgets.head = w;
+    panel->widgets.tail = w;
 }
 
-void ui_focus_release(struct ui_panel *panel, void *element)
+void ui_focus_register_n(struct ui_panel *panel, void *const *elems, size_t len)
+{
+    assert(panel && ui_widget_valid(&panel->w));
+    assert(elems || !len);
+
+    for (size_t i = 0; i < len; ++i)
+        ui_focus_register(panel, elems[i]);
+}
+
+void ui_focus_unregister(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!w) return;
+
+    if (w->focus.registered) {
+        assert(ui_widget_valid(w));
+        struct ui_panel *panel = w->panel;
+        assert(panel && ui_widget_valid(&panel->w));
+
+        if (w->focus.prev) w->focus.prev->focus.next = w->focus.next;
+        else panel->widgets.head = w->focus.next;
+
+        if (w->focus.next) w->focus.next->focus.prev = w->focus.prev;
+        else panel->widgets.tail = w->focus.prev;
+
+        w->focus = (typeof(w->focus)) {0};
+        w->panel = nullptr;
+    }
+
+    ui_focus_forget(w);
+}
+
+void ui_focus_unregister_n(void *const *elems, size_t len)
+{
+    assert(elems || !len);
+
+    for (size_t i = 0; i < len; ++i)
+        ui_focus_unregister(elems[i]);
+}
+
+bool ui_focus_cycle(struct ui_panel *panel, bool reverse)
+{
+    assert(panel && ui_widget_valid(&panel->w));
+    if (!panel->w.visible || !panel->widgets.head) return false;
+
+    struct ui_widget *cur = ui_focus.element;
+    if (ui_focus.panel == panel && cur && cur->focus.registered && cur->panel == panel) {
+        struct ui_widget *step(struct ui_widget *w)
+        {
+            return reverse
+                ? (w->focus.prev ? w->focus.prev : panel->widgets.tail)
+                : (w->focus.next ? w->focus.next : panel->widgets.head);
+        }
+
+        for (struct ui_widget *it = step(cur); it != cur; it = step(it)) {
+            if (!ui_widget_active(it)) continue;
+            ui_focus_acquire(panel, it);
+            return true;
+        }
+
+        if (ui_widget_active(cur)) return true;
+        ui_focus_release(panel, cur);
+        return false;
+    }
+
+    struct ui_widget *start = reverse ? panel->widgets.tail : panel->widgets.head;
+    for (struct ui_widget *it = start; it; it = reverse ? it->focus.prev : it->focus.next) {
+        if (!ui_widget_active(it)) continue;
+        ui_focus_acquire(panel, it);
+        return true;
+    }
+
+    return false;
+}
+
+
+void ui_focus_panel_register(struct ui_panel *panel)
+{
+    assert(panel && ui_widget_valid(&panel->w));
+    assert(!panel->link.prev && !panel->link.next && ui_focus.panels != panel);
+
+    panel->link.prev = nullptr;
+    panel->link.next = ui_focus.panels;
+    if (ui_focus.panels) ui_focus.panels->link.prev = panel;
+    ui_focus.panels = panel;
+}
+
+void ui_focus_panel_unregister(struct ui_panel *panel)
 {
     assert(panel);
-    assert(element);
-    (void) htable_xchg(&ui_focus.panels, (uintptr_t) panel, 0);
 
-    if (ui_focus.panel == panel && ui_focus.element == element)
+    ui_focus_detach_widgets(panel);
+
+    if (panel->link.prev || ui_focus.panels == panel) {
+        if (panel->link.prev) panel->link.prev->link.next = panel->link.next;
+        else ui_focus.panels = panel->link.next;
+
+        if (panel->link.next) panel->link.next->link.prev = panel->link.prev;
+        panel->link = (typeof(panel->link)) {0};
+    }
+
+    panel->focus = nullptr;
+    if (ui_focus.panel == panel) {
+        ui_focus.panel = nullptr;
+        ui_focus.element = nullptr;
+    }
+}
+
+
+void ui_focus_acquire(struct ui_panel *panel, void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!ui_widget_active(w)) return;
+
+    if (panel) {
+        assert(ui_widget_valid(&panel->w));
+        panel->focus = w;
+        if (!panel->w.visible) return;
+        ui_focus.panel = panel;
+        ui_focus.element = w;
+        return;
+    }
+
+    ui_focus.panel = nullptr;
+    ui_focus.element = w;
+}
+
+void ui_focus_release(struct ui_panel *panel, void *elem)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+
+    if (panel && panel->focus == w)
+        panel->focus = nullptr;
+
+    if (ui_focus.element == w && ui_focus.panel == panel)
         ui_focus.element = nullptr;
 }
 
+void ui_focus_forget(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!w) return;
+
+    for (struct ui_panel *p = ui_focus.panels; p; p = p->link.next)
+        if (p->focus == w) p->focus = nullptr;
+
+    if (ui_focus.element == w)
+        ui_focus.element = nullptr;
+}
+
+
 void ui_focus_panel_acquire(struct ui_panel *panel)
 {
-    assert(panel);
-    if (panel == ui_focus.panel) return;
-    ui_focus.panel = panel;
+    assert(panel && ui_widget_valid(&panel->w));
+    if (!panel->w.visible) return;
 
-    struct htable_ret ret = htable_get(&ui_focus.panels, (uintptr_t) panel);
-    ui_focus.element = ret.ok ? (void *) ret.value : nullptr;
+    if (panel->focus && !ui_widget_active(panel->focus))
+        panel->focus = nullptr;
+
+    ui_focus.panel = panel;
+    ui_focus.element = panel->focus;
 }
 
 void ui_focus_panel_release(struct ui_panel *panel)

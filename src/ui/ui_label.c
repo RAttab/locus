@@ -54,7 +54,6 @@ struct ui_label ui_label_new_s(
         .w = make_ui_widget(engine_dim(ui_str_cols(&str), 1)),
         .s = *s,
         .str = str,
-        .disabled = false,
     };
 }
 
@@ -66,15 +65,17 @@ struct ui_label ui_label_new(struct ui_str str)
 void ui_label_free(struct ui_label *label)
 {
     ui_str_free(&label->str);
+    *label = (struct ui_label) {0};
 }
 
 void ui_label_render(struct ui_label *label, struct ui_layout *layout)
 {
+    if (!label->w.visible) return;
     ui_layout_add(layout, &label->w);
     render_layer layer = render_layer_push(1);
 
-    struct pos pos = rect_pos(label->w);
-    struct rgba fg = label->disabled ? label->s.disabled : label->s.fg;
+    struct pos pos = rect_pos(label->w.r);
+    struct rgba fg = label->w.disabled ? label->s.disabled : label->s.fg;
     struct rgba bg = label->s.bg;
 
     struct str s = ui_str_str(&label->str);
@@ -82,7 +83,7 @@ void ui_label_render(struct ui_label *label, struct ui_layout *layout)
     const char *end = s.len ? start + s.len : start;
 
     const char *it = start;
-    if (!label->disabled) while (it < end && *it == '0') ++it;
+    if (!label->w.disabled) while (it < end && *it == '0') ++it;
 
     if (it > start)
         render_font_bg(layer, label->s.font, label->s.zeroes, bg, pos, start, it - start);
