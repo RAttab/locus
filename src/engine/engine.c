@@ -20,7 +20,6 @@ struct
     struct dim win_dim;
     struct dim viewport;
     struct engine_scale scale;
-    struct font_glyph glyph;
 
     GLFWwindow *window;
     GLFWcursor *cursors[engine_cursor_len];
@@ -232,7 +231,7 @@ void engine_init(void)
     events_init();
     shaders_init();
     textures_init();
-    engine.glyph = fonts_init();
+    fonts_init();
     render_init();
     ux_init();
 
@@ -278,10 +277,9 @@ void engine_test_init(struct dim cell, struct rect area)
         .win_dim = rect_dim(area),
         .viewport = rect_dim(area),
         .scale = { 1.0f, 1.0f },
-        .glyph = { .w = cell.w, .h = cell.h, .baseline = cell.h },
     };
     engine_test_reset_loop_state();
-    fonts_test_init(engine.glyph);
+    fonts_test_init(cell);
     render_clear();
 }
 
@@ -301,28 +299,28 @@ struct rect engine_area(void)
 
 struct dim engine_cell(void)
 {
-    return make_dim(
-            engine.glyph.w,
-            engine.glyph.h);
+    struct font_metrics m = font_metrics(make_font(font_face_mono, 14));
+    return make_dim(m.mono_w, m.line_h);
 }
 
 unit engine_cell_baseline(void)
 {
-    return engine.glyph.baseline;
+    struct font_metrics m = font_metrics(make_font(font_face_mono, 14));
+    return m.ascent;
 }
 
 struct dim engine_dim(unit cols, unit rows)
 {
-    return make_dim(
-            cols * engine.glyph.w,
-            rows * engine.glyph.h);
+    struct dim cell = engine_cell();
+    return make_dim(cols * cell.w, rows * cell.h);
 }
 
 struct dim engine_dim_margin(unit cols, unit rows, struct dim margin)
 {
+    struct dim cell = engine_cell();
     return make_dim(
-            (cols * engine.glyph.w) + (margin.w * 2),
-            (rows * engine.glyph.h) + (margin.h * 2));
+            (cols * cell.w) + (margin.w * 2),
+            (rows * cell.h) + (margin.h * 2));
 }
 
 struct dim engine_viewport(void)

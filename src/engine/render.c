@@ -9,10 +9,18 @@
 // -----------------------------------------------------------------------------
 
 constexpr render_layer render_layer_cap = 32;
+constexpr size_t render_clip_cap = 16;
 
 struct [[gnu::packed]] vertex_prim { float pos[4]; float fg[4]; };
 struct [[gnu::packed]] vertex_tex  { float pos[4]; float fg[4]; float tex[2]; };
-struct [[gnu::packed]] vertex_font { float pos[4]; float fg[4]; float tex[3]; float bg[4]; };
+struct [[gnu::packed]] vertex_font
+{
+    float pos[4];
+    float uv[2];
+    float fg[4];
+    float halo[4];
+    float sdf[2];
+};
 
 union vertex_ptr
 {
@@ -28,9 +36,7 @@ enum render_type : unsigned
 
     render_type_prim_line,
     render_type_prim_tri,
-    render_type_font_base,
-    render_type_font_bold,
-    render_type_font_italic,
+    render_type_font,
 
     render_type_len,
 };
@@ -49,6 +55,41 @@ struct render_buffer
     uint32_t *e;
 };
 
+static void render_vao_font(struct render_buffer *buffer)
+{
+    struct vertex_font *verts = buffer->v.font;
+
+    glVertexAttribPointer(
+            0,
+            array_len(verts[0].pos), GL_FLOAT, GL_FALSE,
+            sizeof(verts[0]), (void *) offsetof(struct vertex_font, pos));
+    glEnableVertexAttribArray(0);
+
+    glVertexAttribPointer(
+            1,
+            array_len(verts[0].uv), GL_FLOAT, GL_FALSE,
+            sizeof(verts[0]), (void *) offsetof(struct vertex_font, uv));
+    glEnableVertexAttribArray(1);
+
+    glVertexAttribPointer(
+            2,
+            array_len(verts[0].fg), GL_FLOAT, GL_FALSE,
+            sizeof(verts[0]), (void *) offsetof(struct vertex_font, fg));
+    glEnableVertexAttribArray(2);
+
+    glVertexAttribPointer(
+            3,
+            array_len(verts[0].halo), GL_FLOAT, GL_FALSE,
+            sizeof(verts[0]), (void *) offsetof(struct vertex_font, halo));
+    glEnableVertexAttribArray(3);
+
+    glVertexAttribPointer(
+            4,
+            array_len(verts[0].sdf), GL_FLOAT, GL_FALSE,
+            sizeof(verts[0]), (void *) offsetof(struct vertex_font, sdf));
+    glEnableVertexAttribArray(4);
+}
+
 static void render_buffer_init(
         struct render_buffer *buffer, enum render_type type)
 {
@@ -65,9 +106,7 @@ static void render_buffer_init(
         break;
     }
 
-    case render_type_font_base:
-    case render_type_font_bold:
-    case render_type_font_italic: {
+    case render_type_font: {
         buffer->vertex_len = sizeof(struct vertex_font);
         break;
     }
@@ -92,33 +131,7 @@ static void render_buffer_init(
     case render_type_prim_tri: {
         buffer->shader = shader_id(shader_prim);
         buffer->texture = 0;
-        break;
-    }
 
-    case render_type_font_base: {
-        buffer->shader = shader_id(shader_font);
-        buffer->texture = font_id(font_base);
-        break;
-    }
-    case render_type_font_bold: {
-        buffer->shader = shader_id(shader_font);
-        buffer->texture = font_id(font_bold);
-        break;
-    }
-    case render_type_font_italic: {
-        buffer->shader = shader_id(shader_font);
-        buffer->texture = font_id(font_italic);
-        break;
-    }
-
-    default: { assert(false); }
-    }
-
-    switch (type)
-    {
-
-    case render_type_prim_line:
-    case render_type_prim_tri: {
         struct vertex_prim *verts = buffer->v.prim;
 
         glVertexAttribPointer(
@@ -136,35 +149,10 @@ static void render_buffer_init(
         break;
     }
 
-    case render_type_font_base:
-    case render_type_font_bold:
-    case render_type_font_italic: {
-        struct vertex_font *verts = buffer->v.font;
-
-        glVertexAttribPointer(
-                0,
-                array_len(verts[0].pos), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_font, pos));
-        glEnableVertexAttribArray(0);
-
-        glVertexAttribPointer(
-                1,
-                array_len(verts[0].fg), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_font, fg));
-        glEnableVertexAttribArray(1);
-
-        glVertexAttribPointer(
-                2,
-                array_len(verts[0].tex), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_font, tex));
-        glEnableVertexAttribArray(2);
-
-        glVertexAttribPointer(
-                3,
-                array_len(verts[0].bg), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_font, bg));
-        glEnableVertexAttribArray(3);
-
+    case render_type_font: {
+        buffer->shader = shader_id(shader_font);
+        buffer->texture = fonts_tex();
+        render_vao_font(buffer);
         break;
     }
 
@@ -212,9 +200,7 @@ static union vertex_ptr render_buffer_push_vertex(struct render_buffer *buffer)
     {
     case render_type_prim_line:
     case render_type_prim_tri: { ptr.prim = buffer->v.prim + buffer->vlen; break; }
-    case render_type_font_base:
-    case render_type_font_bold:
-    case render_type_font_italic: { ptr.font = buffer->v.font + buffer->vlen; break; }
+    case render_type_font: { ptr.font = buffer->v.font + buffer->vlen; break; }
     default: { assert(false); }
     }
 
@@ -247,9 +233,7 @@ static void render_buffer_push_index(
     {
     case render_type_prim_line:
     case render_type_prim_tri: { index = ptr.prim - buffer->v.prim; break; }
-    case render_type_font_base:
-    case render_type_font_bold:
-    case render_type_font_italic: { index = ptr.font - buffer->v.font; break; }
+    case render_type_font: { index = ptr.font - buffer->v.font; break; }
     default: { assert(false); }
     }
 
@@ -267,6 +251,7 @@ static void render_buffer_clear(struct render_buffer *buffer)
 
 static void render_buffer_draw(struct render_buffer *buffer)
 {
+    if (!engine_has_gl()) return;
     if (!buffer->type || !buffer->vlen) return;
 
     glBindVertexArray(buffer->vao);
@@ -278,9 +263,7 @@ static void render_buffer_draw(struct render_buffer *buffer)
     switch (buffer->type)
     {
     case render_type_prim_line: { draw = GL_LINES; break; }
-    case render_type_font_base:
-    case render_type_font_bold:
-    case render_type_font_italic: { texture = GL_TEXTURE_2D_ARRAY; break; }
+    case render_type_font: { texture = GL_TEXTURE_2D; break; }
     default: { break; }
     }
 
@@ -310,12 +293,20 @@ static struct
         size_t len;
     } layers;
 
+    struct
+    {
+        struct rect stack[render_clip_cap];
+        size_t len;
+    } clip;
+
     struct render_buffer buffer[render_layer_cap][render_type_len];
 } render;
 
 
 static void render_init(void)
 {
+    if (!engine_has_gl()) return;
+
     glEnable(GL_MULTISAMPLE);
 
     glEnable(GL_DEPTH_TEST);
@@ -334,6 +325,7 @@ static void render_close(void)
             render_buffer_close(&render.buffer[layer][type]);
 
     render.layers = (typeof(render.layers)) {0};
+    render.clip = (typeof(render.clip)) {0};
 }
 
 render_layer render_layer_push(render_layer n)
@@ -367,6 +359,38 @@ void render_layer_pop(void)
     render.layers.top = render.layers.stack[render.layers.len];
 }
 
+void render_clip_push(struct rect clip)
+{
+    assert(render.clip.len < render_clip_cap);
+
+    if (clip.w < 0) clip.w = 0;
+    if (clip.h < 0) clip.h = 0;
+
+    if (render.clip.len) {
+        struct rect parent = render.clip.stack[render.clip.len - 1];
+        unit x0 = locus_max(clip.x, parent.x);
+        unit y0 = locus_max(clip.y, parent.y);
+        unit x1 = locus_min(clip.x + clip.w, parent.x + parent.w);
+        unit y1 = locus_min(clip.y + clip.h, parent.y + parent.h);
+        clip = make_rect(x0, y0, locus_max((unit) 0, x1 - x0), locus_max((unit) 0, y1 - y0));
+    }
+
+    render.clip.stack[render.clip.len++] = clip;
+}
+
+void render_clip_pop(void)
+{
+    assert(render.clip.len);
+    render.clip.len--;
+}
+
+static bool render_clip_active(struct rect *out)
+{
+    if (!render.clip.len) return false;
+    *out = render.clip.stack[render.clip.len - 1];
+    return true;
+}
+
 void render_clear(void)
 {
     if (engine_has_gl())
@@ -377,12 +401,15 @@ void render_clear(void)
             render_buffer_clear(&render.buffer[layer][type]);
 
     render.layers.top = render.layers.max = render.layers.len = 0;
+    render.clip.len = 0;
 }
 
 void render_draw(void)
 {
     if (render.layers.len)
         errf("unbalanced layer stack: %zu", render.layers.len);
+    if (render.clip.len)
+        errf("unbalanced clip stack: %zu", render.clip.len);
 
     for (render_layer layer = 0; layer < render.layers.max; ++layer)
         for (enum render_type type = 0; type < render_type_len; ++type)
@@ -413,16 +440,19 @@ static struct render_buffer *render_buffer(
 // signifcant loss of precision.
 static inline float render_project_ndc(double v, double o, double n)
 {
-    return (((v - o) * 2) / n) - 1.0f;
+    return (float) ((((v - o) * 2.0) / n) - 1.0);
 }
 
-#define render_project_pos(layer, pos, area)                \
-    {                                                       \
-        render_project_ndc(pos.x, area.x, area.w),          \
-        -render_project_ndc(pos.y, area.y, area.h),         \
-        -(((double) layer) / render_layer_cap / 2.0f),      \
-        1.0f,                                               \
+#define render_project_pos_f(layer, px, py, area)                       \
+    {                                                                   \
+        render_project_ndc((px), (area).x, (area).w),                   \
+        -render_project_ndc((py), (area).y, (area).h),                  \
+        (float) (-(((double) (layer)) / render_layer_cap / 2.0)),       \
+        1.0f,                                                           \
     }
+
+#define render_project_pos(layer, pos, area)                \
+    render_project_pos_f((layer), (pos).x, (pos).y, (area))
 
 #define render_project_rgba(rgba)               \
     {                                           \
@@ -574,6 +604,17 @@ void render_rect_fill(
 void render_rect_fill_a(
         render_layer layer, struct rgba fg, struct rect r, struct rect area)
 {
+    struct rect clip = {0};
+    if (render_clip_active(&clip)) {
+        unit x0 = locus_max(r.x, clip.x);
+        unit y0 = locus_max(r.y, clip.y);
+        unit x1 = locus_min(r.x + r.w, clip.x + clip.w);
+        unit y1 = locus_min(r.y + r.h, clip.y + clip.h);
+        if (x0 >= x1 || y0 >= y1) return;
+        r = make_rect(x0, y0, x1 - x0, y1 - y0);
+    }
+    if (r.w <= 0 || r.h <= 0) return;
+
     struct render_buffer *buffer = render_buffer(layer, render_type_prim_tri);
     render_buffer_reserve_vertex(buffer, 4);
     render_buffer_reserve_index(buffer, 6);
@@ -711,6 +752,223 @@ void render_circle_fill_a(
     }
 }
 
+static void render_font_push_quad(
+        struct render_buffer *buffer,
+        render_layer layer, struct rect area,
+        bool has_clip, struct rect clip,
+        double gx0, double gy0, double gx1, double gy1,
+        float u0, float v0, float u1, float v1,
+        struct rgba fg, struct rgba halo,
+        float sdf_mode, float halo_dist)
+{
+    double gw = gx1 - gx0;
+    double gh = gy1 - gy0;
+    if (gw <= 0.0 || gh <= 0.0) return;
+
+    if (has_clip) {
+        double cx0 = (double) clip.x;
+        double cy0 = (double) clip.y;
+        double cx1 = (double) (clip.x + clip.w);
+        double cy1 = (double) (clip.y + clip.h);
+
+        double nx0 = locus_max(gx0, cx0);
+        double ny0 = locus_max(gy0, cy0);
+        double nx1 = locus_min(gx1, cx1);
+        double ny1 = locus_min(gy1, cy1);
+        if (nx0 >= nx1 || ny0 >= ny1) return;
+
+        float tu0 = u0 + (float) (((nx0 - gx0) / gw) * (double) (u1 - u0));
+        float tv0 = v0 + (float) (((ny0 - gy0) / gh) * (double) (v1 - v0));
+        float tu1 = u0 + (float) (((nx1 - gx0) / gw) * (double) (u1 - u0));
+        float tv1 = v0 + (float) (((ny1 - gy0) / gh) * (double) (v1 - v0));
+
+        gx0 = nx0; gy0 = ny0; gx1 = nx1; gy1 = ny1;
+        u0 = tu0; v0 = tv0; u1 = tu1; v1 = tv1;
+    }
+
+    union vertex_ptr va = render_buffer_push_vertex(buffer);
+    *va.font = (struct vertex_font) {
+        .pos = render_project_pos_f(layer, gx0, gy0, area),
+        .uv = { u0, v0 },
+        .fg = render_project_rgba(fg),
+        .halo = render_project_rgba(halo),
+        .sdf = { sdf_mode, halo_dist },
+    };
+
+    union vertex_ptr vb = render_buffer_push_vertex(buffer);
+    *vb.font = (struct vertex_font) {
+        .pos = render_project_pos_f(layer, gx1, gy0, area),
+        .uv = { u1, v0 },
+        .fg = render_project_rgba(fg),
+        .halo = render_project_rgba(halo),
+        .sdf = { sdf_mode, halo_dist },
+    };
+
+    union vertex_ptr vc = render_buffer_push_vertex(buffer);
+    *vc.font = (struct vertex_font) {
+        .pos = render_project_pos_f(layer, gx0, gy1, area),
+        .uv = { u0, v1 },
+        .fg = render_project_rgba(fg),
+        .halo = render_project_rgba(halo),
+        .sdf = { sdf_mode, halo_dist },
+    };
+
+    union vertex_ptr vd = render_buffer_push_vertex(buffer);
+    *vd.font = (struct vertex_font) {
+        .pos = render_project_pos_f(layer, gx1, gy1, area),
+        .uv = { u1, v1 },
+        .fg = render_project_rgba(fg),
+        .halo = render_project_rgba(halo),
+        .sdf = { sdf_mode, halo_dist },
+    };
+
+    render_buffer_push_index(buffer, va);
+    render_buffer_push_index(buffer, vb);
+    render_buffer_push_index(buffer, vd);
+
+    render_buffer_push_index(buffer, va);
+    render_buffer_push_index(buffer, vc);
+    render_buffer_push_index(buffer, vd);
+}
+
+void render_text(
+        render_layer layer, struct font_spec spec,
+        struct rgba fg, struct pos pos, struct str text)
+{
+    render_text_halo_a(layer, spec, fg, rgba_nil(), 0.0f, pos, engine_area(), text);
+}
+
+void render_text_a(
+        render_layer layer, struct font_spec spec,
+        struct rgba fg, struct pos pos, struct rect area, struct str text)
+{
+    render_text_halo_a(layer, spec, fg, rgba_nil(), 0.0f, pos, area, text);
+}
+
+void render_text_halo_a(
+        render_layer layer, struct font_spec spec,
+        struct rgba fg, struct rgba halo, float halo_px,
+        struct pos pos, struct rect area, struct str text)
+{
+    if (!text.len) return;
+
+    struct render_buffer *buffer = render_buffer(layer, render_type_font);
+    render_buffer_reserve_vertex(buffer, 4 * text.len);
+    render_buffer_reserve_index(buffer, 6 * text.len);
+
+    struct rect clip = {0};
+    bool has_clip = render_clip_active(&clip);
+
+    struct font_metrics m = font_metrics(spec);
+    float sdf_mode = spec.mode == font_mode_sdf ? 1.0f : 0.0f;
+    float halo_dist = 0.0f;
+    if (spec.mode == font_mode_sdf && !rgba_is_nil(halo) && halo_px > 0.0f) {
+        float sdf_halo_px = halo_px * ((float) font_sdf_px / (float) locus_max(spec.px, (uint16_t) 1));
+        halo_dist = locus_bound(sdf_halo_px / 16.0f, 0.0f, 0.45f);
+    }
+
+    const char *it = text.str;
+    const char *end = text.str + text.len;
+
+    if (fonts.test_mode) {
+        double pen_x = (double) pos.x;
+        double pen_y = (double) pos.y;
+        uint32_t prev_cp = 0;
+        bool has_prev = false;
+
+        while (it < end) {
+            uint32_t cp = font_utf8_next(&it, end);
+            if (cp == '\n') {
+                pen_x = (double) pos.x;
+                pen_y += (double) m.line_h;
+                has_prev = false;
+                continue;
+            }
+            if (cp < 0x20) continue;
+
+            if (has_prev) pen_x += fonts_kern(spec, prev_cp, 0, cp, 0);
+            double adv = fonts_test_advance(m, cp);
+
+            if (cp != ' ') {
+                render_font_push_quad(
+                        buffer, layer, area, has_clip, clip,
+                        pen_x, pen_y, pen_x + adv, pen_y + (double) m.line_h,
+                        0.0f, 0.0f, 0.0f, 0.0f,
+                        fg, halo, sdf_mode, halo_dist);
+            }
+
+            pen_x += adv;
+            prev_cp = cp;
+            has_prev = true;
+        }
+        return;
+    }
+
+    struct engine_scale scale = fonts_scale();
+    double sdf_scale = spec.mode == font_mode_sdf
+        ? ((double) spec.px / (double) font_sdf_px)
+        : 1.0;
+
+    double pen_x = (double) pos.x;
+    double baseline_y = (double) pos.y + (double) m.ascent;
+    uint32_t prev_cp = 0, prev_gid = 0;
+    bool has_prev = false;
+
+    while (it < end) {
+        uint32_t cp = font_utf8_next(&it, end);
+        if (cp == '\n') {
+            pen_x = (double) pos.x;
+            baseline_y += (double) m.line_h;
+            has_prev = false;
+            continue;
+        }
+        if (cp < 0x20) continue;
+
+        struct font_glyph g = fonts_glyph(spec, cp);
+        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g.gid);
+
+        if (g.bmp_w > 0 && g.bmp_h > 0) {
+            double gx0 = 0.0, gy0 = 0.0, gx1 = 0.0, gy1 = 0.0;
+            if (spec.mode == font_mode_raster) {
+                double snap_x = round(pen_x * (double) scale.x) / (double) scale.x;
+                double snap_y = round(baseline_y * (double) scale.y) / (double) scale.y;
+                gx0 = snap_x + ((double) g.bearing_x / (double) scale.x);
+                gy0 = snap_y - ((double) g.bearing_y / (double) scale.y);
+                gx1 = gx0 + ((double) g.bmp_w / (double) scale.x);
+                gy1 = gy0 + ((double) g.bmp_h / (double) scale.y);
+            }
+            else {
+                gx0 = pen_x + ((double) g.bearing_x * sdf_scale);
+                gy0 = baseline_y - ((double) g.bearing_y * sdf_scale);
+                gx1 = gx0 + ((double) g.bmp_w * sdf_scale);
+                gy1 = gy0 + ((double) g.bmp_h * sdf_scale);
+            }
+
+            render_font_push_quad(
+                    buffer, layer, area, has_clip, clip,
+                    gx0, gy0, gx1, gy1,
+                    g.u0, g.v0, g.u1, g.v1,
+                    fg, halo, sdf_mode, halo_dist);
+        }
+
+        pen_x += (double) g.advance * sdf_scale;
+        prev_cp = cp;
+        prev_gid = g.gid;
+        has_prev = true;
+    }
+}
+
+static struct font_spec render_compat_font(enum render_font font)
+{
+    switch (font)
+    {
+    case font_base:   { return make_font(font_face_mono, 14); }
+    case font_bold:   { return make_font(font_face_mono_bold, 14); }
+    case font_italic: { return make_font(font_face_mono_italic, 14); }
+    default:          { assert(false); }
+    }
+}
+
 void render_font(
         render_layer layer,
         enum render_font font,
@@ -750,69 +1008,15 @@ void render_font_bg_a(
         struct rect area,
         const char *str, size_t len)
 {
-    enum render_type type = render_type_nil;
-    switch (font)
-    {
-    case font_base: { type = render_type_font_base; break; }
-    case font_bold: { type = render_type_font_bold; break; }
-    case font_italic: { type = render_type_font_italic; break; }
-    default: { assert(false); }
+    if (!len) return;
+
+    struct font_spec spec = render_compat_font(font);
+    struct str text = make_str(str, len);
+
+    if (!rgba_is_nil(bg)) {
+        struct dim d = font_measure(spec, text);
+        render_rect_fill_a(layer, bg, make_rect_parts(pos, d), area);
     }
 
-    struct render_buffer *buffer = render_buffer(layer, type);
-    render_buffer_reserve_vertex(buffer, 4 * len);
-    render_buffer_reserve_index(buffer, 6 * len);
-
-    struct pos it = pos;
-    struct font_glyph g = font_glyph(font);
-
-    for (size_t i = 0; i < len; ++i, it.x += g.w) {
-        if (unlikely(str[i] == '\n')) {
-            it = make_pos(pos.x, it.y + g.h);
-            continue;
-        }
-
-        float d = fonts_depth(str[i]);
-        if (d == 0.0f) continue;
-
-        union vertex_ptr va = render_buffer_push_vertex(buffer);
-        *va.font = (struct vertex_font) {
-            .pos = render_project_pos(layer, make_pos(it.x, it.y), area),
-            .tex = { 0.0f, 0.0f, d },
-            .fg = render_project_rgba(fg),
-            .bg = render_project_rgba(bg),
-        };
-
-        union vertex_ptr vb = render_buffer_push_vertex(buffer);
-        *vb.font = (struct vertex_font) {
-            .pos = render_project_pos(layer, make_pos(it.x + g.w, it.y), area),
-            .tex = { 1.0f, 0.0f, d },
-            .fg = render_project_rgba(fg),
-            .bg = render_project_rgba(bg),
-        };
-
-        union vertex_ptr vc = render_buffer_push_vertex(buffer);
-        *vc.font = (struct vertex_font) {
-            .pos = render_project_pos(layer, make_pos(it.x, it.y + g.h), area),
-            .tex = { 0.0f, 1.0f, d },
-            .fg = render_project_rgba(fg),
-            .bg = render_project_rgba(bg),
-        };
-
-        union vertex_ptr vd = render_buffer_push_vertex(buffer);
-        *vd.font = (struct vertex_font) {
-            .pos = render_project_pos(layer, make_pos(it.x + g.w, it.y + g.h), area),
-            .tex = { 1.0f, 1.0f, d },
-            .fg = render_project_rgba(fg),
-            .bg = render_project_rgba(bg),
-        };
-
-        render_buffer_push_index(buffer, va);
-        render_buffer_push_index(buffer, vb);
-        render_buffer_push_index(buffer, vd);
-
-        render_buffer_push_index(buffer, va);
-        render_buffer_push_index(buffer, vc);
-        render_buffer_push_index(buffer, vd);
-    }
+    render_text_a(layer, spec, fg, pos, area, text);
 }

@@ -16,6 +16,9 @@
 #include <unistd.h>
 #include <errno.h>
 
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
 static GLFWwindow *engine_window(void);
 static struct dim engine_win_dim(void);
 
