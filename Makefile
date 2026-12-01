@@ -74,6 +74,7 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --error-exitcode=1
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
 
 OBJECTS_LOCUS := common utils editor ui ux engine
+OBJECTS_NO_ENGINE := $(filter-out engine,$(OBJECTS_LOCUS))
 
 
 # -----------------------------------------------------------------------------
@@ -164,6 +165,12 @@ $(PREFIX)/test/%: $(PREFIX)/obj/test-%.o $(PREFIX)/obj/test.o $(PREFIX)/liblocus
 	@echo -e "\e[32m[build]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(CFLAGS)
 
+# White-box exception strictly for engine (test/engine_test.c includes src/engine.c).
+$(PREFIX)/obj/test-engine.o: $(SHADERS)
+$(PREFIX)/test/engine: $(PREFIX)/obj/test-engine.o $(PREFIX)/obj/test.o $(foreach obj,$(OBJECTS_NO_ENGINE),$(PREFIX)/obj/$(obj).o)
+	@echo -e "\e[32m[build]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(CFLAGS)
+
 test-%: $(PREFIX)/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
 	@$< $(TEST_ARGS)
@@ -211,6 +218,12 @@ $(PREFIX)/vg/test/%: $(PREFIX)/vg/obj/test-%.o $(PREFIX)/vg/obj/test.o $(PREFIX)
 	@echo -e "\e[32m[vg]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(VG_CFLAGS)
 
+# White-box exception strictly for engine (test/engine_test.c includes src/engine.c).
+$(PREFIX)/vg/obj/test-engine.o: $(SHADERS)
+$(PREFIX)/vg/test/engine: $(PREFIX)/vg/obj/test-engine.o $(PREFIX)/vg/obj/test.o $(foreach obj,$(OBJECTS_NO_ENGINE),$(PREFIX)/vg/obj/$(obj).o)
+	@echo -e "\e[32m[vg]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(VG_CFLAGS)
+
 valgrind-%: $(PREFIX)/vg/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
 	@valgrind $(VALGRIND_FLAGS) $< $(TEST_ARGS)
@@ -251,6 +264,12 @@ $(PREFIX)/san/obj/test-%.o: test/%_test.c
 
 .PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/san/test/$(test))
 $(PREFIX)/san/test/%: $(PREFIX)/san/obj/test-%.o $(PREFIX)/san/obj/test.o $(PREFIX)/san/liblocus.a
+	@echo -e "\e[32m[san]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(SAN_CFLAGS)
+
+# White-box exception strictly for engine (test/engine_test.c includes src/engine.c).
+$(PREFIX)/san/obj/test-engine.o: $(SHADERS)
+$(PREFIX)/san/test/engine: $(PREFIX)/san/obj/test-engine.o $(PREFIX)/san/obj/test.o $(foreach obj,$(OBJECTS_NO_ENGINE),$(PREFIX)/san/obj/$(obj).o)
 	@echo -e "\e[32m[san]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(SAN_CFLAGS)
 

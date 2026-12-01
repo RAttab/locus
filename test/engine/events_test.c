@@ -20,14 +20,14 @@ static void events_check_mouse_proj(
     test_scope_push(loc, "win=(%ld,%ld) vp=(%ld,%ld) scale=(%.1f,%.1f) raw=(%.2f,%.2f)",
             win.w, win.h, viewport.w, viewport.h, scale.x, scale.y, raw_x, raw_y);
 
-    engine_test_set_window(win, viewport, scale);
+    test_set_window(win, viewport, scale);
     struct rect area = engine_area();
     expect_eq(area.x, exp_area.x);
     expect_eq(area.y, exp_area.y);
     expect_eq(area.w, exp_area.w);
     expect_eq(area.h, exp_area.h);
 
-    ev_test_mouse_raw(raw_x, raw_y);
+    ev_inject_mouse(ev_mouse_convert(raw_x, raw_y), true);
     struct pos got = ev_mouse_pos();
     expect_eq(got.x, exp_pos.x);
     expect_eq(got.y, exp_pos.y);
@@ -59,9 +59,9 @@ static void events_key_queue_and_consume(void)
 
     expect_null(ev_next_key(nullptr));
 
-    ev_test_key('A', ev_state_down, ev_mods_ctrl);
-    ev_test_key('z', ev_state_repeat, ev_mods_nil);
-    ev_test_key(ev_key_escape, ev_state_up, ev_mods_shift);
+    ev_inject_key('A', ev_state_down, ev_mods_ctrl);
+    ev_inject_key('z', ev_state_repeat, ev_mods_nil);
+    ev_inject_key(ev_key_escape, ev_state_up, ev_mods_shift);
 
     const struct ev_key *k1 = ev_next_key(nullptr);
     require_not_null(k1);
@@ -96,9 +96,9 @@ static void events_key_queue_and_consume(void)
     ev_consume_key(r2);
     expect_null(ev_next_key(nullptr));
 
-    ev_test_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     expect_not_null(ev_next_key(nullptr));
-    ev_test_reset();
+    ev_inject_reset();
     expect_null(ev_next_key(nullptr));
 
     engine_test_end();
@@ -108,12 +108,12 @@ static void events_text_queue_and_consume(void)
 {
     engine_test_begin();
 
-    ev_test_text(0);
+    ev_inject_text(0);
     expect_null(ev_next_text(nullptr));
 
-    ev_test_text('h');
-    ev_test_text(0x00E9);
-    ev_test_text(0x1F600);
+    ev_inject_text('h');
+    ev_inject_text(0x00E9);
+    ev_inject_text(0x1F600);
 
     const struct ev_text *t1 = ev_next_text(nullptr);
     require_not_null(t1);
@@ -149,12 +149,12 @@ static void events_button_queue_and_state(void)
     expect_eq(ev_button_state(ev_button_left), ev_state_nil);
     expect(!ev_button_down(ev_button_left));
 
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_shift);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_shift);
     expect_eq(ev_button_state(ev_button_left), ev_state_down);
     expect(ev_button_down(ev_button_left));
 
-    ev_test_button(ev_button_right, ev_state_down, ev_mods_nil);
-    ev_test_button(ev_button_right, ev_state_up, ev_mods_nil);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     expect_eq(ev_button_state(ev_button_right), ev_state_up);
     expect(!ev_button_down(ev_button_right));
 
@@ -190,25 +190,25 @@ static void events_scroll_queue_and_consume(void)
 {
     engine_test_begin();
 
-    ev_test_scroll(0, 3);
-    ev_test_scroll(-2, -1);
+    ev_inject_scroll(0.25, 3.5);
+    ev_inject_scroll(-2.75, -1.25);
 
     const struct ev_scroll *s1 = ev_next_scroll(nullptr);
     require_not_null(s1);
-    expect_eq(s1->dx, 0);
-    expect_eq(s1->dy, 3);
+    expect_near(s1->dx, 0.25, 1e-9);
+    expect_near(s1->dy, 3.5, 1e-9);
 
     const struct ev_scroll *s2 = ev_next_scroll(s1);
     require_not_null(s2);
-    expect_eq(s2->dx, -2);
-    expect_eq(s2->dy, -1);
+    expect_near(s2->dx, -2.75, 1e-9);
+    expect_near(s2->dy, -1.25, 1e-9);
     expect_null(ev_next_scroll(s2));
 
     ev_consume_scroll(s1);
     const struct ev_scroll *rem = ev_next_scroll(nullptr);
     require_not_null(rem);
-    expect_eq(rem->dx, -2);
-    expect_eq(rem->dy, -1);
+    expect_near(rem->dx, -2.75, 1e-9);
+    expect_near(rem->dy, -1.25, 1e-9);
 
     ev_consume_scroll(rem);
     expect_null(ev_next_scroll(nullptr));
@@ -223,7 +223,7 @@ static void events_mouse_delta_and_in(void)
     expect_null(ev_mouse());
     expect(pos_is_nil(ev_mouse_pos()));
 
-    ev_test_mouse(make_pos(100, 50), true);
+    ev_inject_mouse(make_pos(100, 50), true);
     struct pos p = ev_mouse_pos();
     expect_eq(p.x, 100);
     expect_eq(p.y, 50);
@@ -244,18 +244,18 @@ static void events_mouse_delta_and_in(void)
     expect_eq(m_again->d.y, 50);
 
     // Zero-delta update yields nullptr from ev_mouse().
-    ev_test_mouse(make_pos(100, 50), true);
+    ev_inject_mouse(make_pos(100, 50), true);
     expect_null(ev_mouse());
 
     // Non-zero move while outside window yields nullptr, while pos still tracks.
-    ev_test_mouse(make_pos(120, 75), false);
+    ev_inject_mouse(make_pos(120, 75), false);
     expect_null(ev_mouse());
     p = ev_mouse_pos();
     expect_eq(p.x, 120);
     expect_eq(p.y, 75);
 
     // Subsequent move inside computes delta from prev (120, 75).
-    ev_test_mouse(make_pos(150, 90), true);
+    ev_inject_mouse(make_pos(150, 90), true);
     m = ev_mouse();
     require_not_null(m);
     expect_eq(m->d.x, 30);
@@ -330,7 +330,7 @@ static void events_queue_overflow(void)
     test_stderr_clear();
 
     for (uint32_t i = 0; i < 260; ++i)
-        ev_test_text(0x100U + i);
+        ev_inject_text(0x100U + i);
 
     char err[512] = {0};
     size_t n = test_stderr_read(err, sizeof(err));
@@ -358,33 +358,37 @@ static void events_loop_redraw_and_wake(void)
 {
     engine_test_begin();
 
-    expect(!engine_test_take_redraw());
-    expect_eq(engine_test_next_wake(), 0);
+    expect(!test_take_redraw());
+    expect_eq(engine.wake.next, 0);
 
     engine_redraw();
-    expect(engine_test_take_redraw());
-    expect(!engine_test_take_redraw());
+    expect(test_take_redraw());
+    expect(!test_take_redraw());
 
     // Zero deadline is a no-op; smaller positive deadline wins.
     engine_wake_at(0);
-    expect_eq(engine_test_next_wake(), 0);
+    expect_eq(engine.wake.next, 0);
 
     engine_wake_at(1000);
-    expect_eq(engine_test_next_wake(), 1000);
+    expect_eq(engine.wake.next, 1000);
 
     engine_wake_at(2000);
-    expect_eq(engine_test_next_wake(), 1000);
+    expect_eq(engine.wake.next, 1000);
 
     engine_wake_at(500);
-    expect_eq(engine_test_next_wake(), 500);
+    expect_eq(engine.wake.next, 500);
 
     engine_wake_at(0);
-    expect_eq(engine_test_next_wake(), 500);
+    expect_eq(engine.wake.next, 500);
+
+    expect_eq(engine_test_take_wake(), 500);
+    expect_eq(engine.wake.next, 0);
 
     engine_redraw();
-    engine_test_reset_loop_state();
-    expect(!engine_test_take_redraw());
-    expect_eq(engine_test_next_wake(), 0);
+    engine_wake_at(700);
+    engine_wake_reset();
+    expect(!test_take_redraw());
+    expect_eq(engine.wake.next, 0);
 
     engine_test_end();
 }

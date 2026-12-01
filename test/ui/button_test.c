@@ -26,8 +26,8 @@ static void button_check_click_case(
     ui_button_render(&btn, &layout);
     render_clear();
 
-    ev_test_mouse(click_pos, true);
-    ev_test_button(button, state, ev_mods_nil);
+    ev_inject_mouse(click_pos, true);
+    ev_inject_button(button, state, ev_mods_nil);
 
     expect_eq(ui_button_event(&btn), exp_fire);
     if (exp_consumed) expect_null(ev_next_button(nullptr));
@@ -123,16 +123,16 @@ static void button_check_key_case(
     render_layer_pop();
     render_clear();
 
-    ev_test_key(key, state, ev_mods_nil);
+    ev_inject_key(key, state, ev_mods_nil);
     expect_eq(ui_button_event(&btn), exp_fire);
     if (exp_consumed) expect_null(ev_next_key(nullptr));
     else expect_not_null(ev_next_key(nullptr));
 
     // Hidden button also ignores mouse clicks.
     if (!visible) {
-        ev_test_reset();
-        ev_test_mouse(make_pos(btn.w.x + 2, btn.w.y + 2), true);
-        ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+        ev_inject_reset();
+        ev_inject_mouse(make_pos(btn.w.x + 2, btn.w.y + 2), true);
+        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
         expect(!ui_button_event(&btn));
         expect_not_null(ev_next_button(nullptr));
     }
@@ -159,14 +159,12 @@ static void button_proportional(void)
 {
     ui_test_begin();
 
-    font_test_set_advance('i', 4);
-    font_test_set_advance('W', 16);
-
+    struct font_spec font = ui_st.button.base.idle.font;
     struct ui_button narrow = ui_button_new(ui_str_c("iiii"));
     struct ui_button wide = ui_button_new(ui_str_c("WWWW"));
     unit pad_w = ui_st.button.base.margin.w * 2;
-    expect_eq(narrow.w.w, 16 + pad_w);
-    expect_eq(wide.w.w, 64 + pad_w);
+    expect_eq(narrow.w.w, font_measure(font, str_lit("iiii")).w + pad_w);
+    expect_eq(wide.w.w, font_measure(font, str_lit("WWWW")).w + pad_w);
     expect_lt(narrow.w.w, wide.w.w);
 
     // Alignment on wider fixed-width button renders cleanly with balanced layers.

@@ -91,7 +91,7 @@ static void widget_hover_states(void)
                 test_scope("visible=%d disabled=%d inside=%d", vis, dis, in);
                 ui_widget_visible(&w, vis);
                 ui_widget_disabled(&w, dis);
-                ev_test_mouse(in ? inside : outside, true);
+                ev_inject_mouse(in ? inside : outside, true);
                 const bool exp = vis && !dis && in;
                 expect_eq(ui_widget_hover(&w), exp);
             }

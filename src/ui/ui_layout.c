@@ -30,25 +30,21 @@ struct ui_layout make_ui_layout(struct pos pos, struct dim dim)
 struct dim ui_layout_remaining(struct ui_layout *layout)
 {
     unit h = layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y);
-    return make_dim(
-            locus_max(layout->row.dim.w, 0),
-            locus_max(h, 0));
+    return make_dim(locus_max(layout->row.dim.w, 0), locus_max(h, 0));
 }
 
 void ui_layout_add(struct ui_layout *layout, struct ui_widget *widget)
 {
     assert(ui_widget_valid(widget));
 
-    unit rem_w = locus_max(layout->row.dim.w, 0);
-    unit rem_h = locus_max(
-            layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y), 0);
+    struct dim rem = ui_layout_remaining(layout);
 
-    unit w = widget->size.w == ui_layout_inf ? rem_w : widget->size.w;
-    unit h = widget->size.h == ui_layout_inf ? rem_h : widget->size.h;
-    w = locus_bound(w, 0, rem_w);
-    h = locus_bound(h, 0, rem_h);
+    unit w = widget->size.w == ui_layout_inf ? rem.w : widget->size.w;
+    unit h = widget->size.h == ui_layout_inf ? rem.h : widget->size.h;
+    w = locus_bound(w, 0, rem.w);
+    h = locus_bound(h, 0, rem.h);
 
-    layout->row.dim.w = rem_w - w;
+    layout->row.dim.w = rem.w - w;
     layout->row.dim.h = locus_max(layout->row.dim.h, h);
 
     widget->r = make_rect(layout->row.pos.x, layout->row.pos.y, w, h);
@@ -68,13 +64,10 @@ struct ui_layout ui_layout_inner(struct ui_layout *layout)
 
 struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
 {
-    unit rem_w = locus_max(layout->row.dim.w, 0);
-    width = locus_bound(width, 0, rem_w);
-    unit height = locus_max(
-            layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y), 0);
+    struct dim rem = ui_layout_remaining(layout);
+    width = locus_bound(width, 0, rem.w);
 
-    struct ui_layout inner =
-        make_ui_layout(layout->row.pos, make_dim(width, height));
+    struct ui_layout inner = make_ui_layout(layout->row.pos, make_dim(width, rem.h));
 
     if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right) {
         layout->row.pos.x += width;
@@ -85,7 +78,7 @@ struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
         inner.base.pos.x = inner.row.pos.x;
     }
 
-    layout->base.dim.w = rem_w - width;
+    layout->base.dim.w = rem.w - width;
     layout->row.dim.w = layout->base.dim.w;
 
     return inner;
@@ -93,9 +86,8 @@ struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
 
 struct ui_layout ui_layout_split_y(struct ui_layout *layout, unit height)
 {
-    unit rem_h = locus_max(
-            layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y), 0);
-    height = locus_bound(height, 0, rem_h);
+    struct dim rem = ui_layout_remaining(layout);
+    height = locus_bound(height, 0, rem.h);
     unit width = locus_max(layout->base.dim.w, 0);
 
     struct ui_layout inner =
@@ -104,7 +96,7 @@ struct ui_layout ui_layout_split_y(struct ui_layout *layout, unit height)
     if ((layout->dir & ui_layout_vert_mask) == ui_layout_up_down) {
         layout->row.pos.y += height;
         layout->base.pos.y = layout->row.pos.y;
-        layout->base.dim.h = rem_h - height;
+        layout->base.dim.h = rem.h - height;
     }
     else {
         inner.base.pos.y = layout->base.pos.y + (layout->base.dim.h - height);

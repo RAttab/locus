@@ -54,7 +54,7 @@ static void threads_spawn_join_and_redraw(void)
 {
     engine_test_begin();
 
-    expect(!engine_test_take_redraw());
+    expect(!test_take_redraw());
 
     struct threads_job_ctx ctx = { .id = 5 };
     struct worker *w = worker_spawn(&threads_simple_job, &ctx);
@@ -62,7 +62,7 @@ static void threads_spawn_join_and_redraw(void)
 
     worker_join(w);
     expect_eq(atomic_load_explicit(&ctx.value, memory_order_acquire), 38);
-    expect(engine_test_take_redraw());
+    expect(test_take_redraw());
 
     engine_test_end();
 }
@@ -109,7 +109,7 @@ static void threads_cancel_and_free(void)
     expect(!worker_cancelled(w));
     worker_free(w);
     expect(atomic_load_explicit(&ctx.observed_cancel, memory_order_acquire));
-    expect(engine_test_take_redraw());
+    expect(test_take_redraw());
 
     engine_test_end();
 }
@@ -138,7 +138,7 @@ static void threads_cancel_and_join(void)
     expect(atomic_load_explicit(&ctx.observed_cancel, memory_order_acquire));
 
     worker_join(w);
-    expect(engine_test_take_redraw());
+    expect(test_take_redraw());
 
     engine_test_end();
 }
@@ -172,7 +172,7 @@ static void threads_multiple_concurrent(void)
         }
     }
 
-    expect(engine_test_take_redraw());
+    expect(test_take_redraw());
     engine_test_end();
 }
 

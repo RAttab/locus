@@ -22,6 +22,11 @@ enum font_face : uint8_t
     font_face_len,
 };
 
+constexpr enum font_face font_face_cap = 16;
+
+enum font_face font_load_mem(const uint8_t *data, size_t len);
+enum font_face font_load_file(const char *path);
+
 enum font_mode : uint8_t
 {
     font_mode_raster = 0, // Hinted FreeType bitmap snapped to physical pixels
@@ -55,17 +60,11 @@ struct font_metrics
     unit line_h;
     unit ascent;
     unit descent;
-    unit space_w;
-    unit mono_w;
+    unit space_w; // Natural word-spacing unit (' ') for typographic gaps
+    unit mono_w;  // Tabular digit / 1ch width ('0') for fixed-capacity inputs, readouts, & scroll steps
 };
 
 struct font_metrics font_metrics(struct font_spec);
 struct dim font_measure(struct font_spec, struct str);
-unit font_cursor_x(struct font_spec, struct str, size_t byte_off);
-size_t font_hit_test(struct font_spec, struct str, unit x);
-
-// Headless / unit test hooks
-void font_test_set_metrics(struct font_metrics);
-void font_test_set_advance(uint32_t codepoint, unit advance);
-void font_test_set_kerning(uint32_t left, uint32_t right, unit kern);
-void font_test_clear_overrides(void);
+struct pos font_cursor(struct font_spec, struct str, size_t byte_off);
+size_t font_hit_test(struct font_spec, struct str, struct pos);

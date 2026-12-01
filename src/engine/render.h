@@ -79,30 +79,3 @@ void render_text_halo_a(
         render_layer, struct font_spec,
         struct rgba fg, struct rgba halo, float halo_px,
         struct pos, struct rect area, struct str);
-
-
-// -----------------------------------------------------------------------------
-// test hooks
-// -----------------------------------------------------------------------------
-
-enum render_type : unsigned
-{
-    render_type_nil = 0,
-    render_type_prim_line,
-    render_type_prim_tri,
-    render_type_font,
-    render_type_len,
-};
-
-render_layer render_test_layer_top(void);
-size_t render_test_layer_depth(void);
-bool render_test_clip(struct rect *out);
-size_t render_test_clip_depth(void);
-size_t render_test_vtx_len(render_layer, enum render_type);
-size_t render_test_idx_len(render_layer, enum render_type);
-bool render_test_prim_vtx(
-        render_layer, enum render_type, size_t idx,
-        float pos[4], float fg[4]);
-bool render_test_font_vtx(
-        render_layer, size_t idx,
-        float pos[4], float uv[2], float fg[4], float halo[4], float sdf[2]);

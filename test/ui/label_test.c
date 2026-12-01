@@ -75,19 +75,21 @@ static void label_proportional(void)
 {
     ui_test_begin();
 
-    font_test_set_advance('i', 4);
-    font_test_set_advance('W', 16);
+    struct font_spec font = ui_st.label.base.font;
+    struct font_metrics m = font_metrics(font);
 
     struct ui_label narrow = ui_label_new(ui_str_c("iiii"));
     struct ui_label wide = ui_label_new(ui_str_c("WWWW"));
     struct ui_label zeroes = ui_label_new(ui_str_c("00WW"));
     struct ui_label slot = ui_label_new(ui_str_v(4));
 
-    expect_eq(narrow.w.w, 16);
-    expect_eq(wide.w.w, 64);
+    expect_eq(narrow.w.w, font_measure(font, str_lit("iiii")).w);
+    expect_eq(wide.w.w, font_measure(font, str_lit("WWWW")).w);
     expect_lt(narrow.w.w, wide.w.w);
-    expect_eq(zeroes.w.w, 48);
-    expect_eq(slot.w.w, 4 * font_metrics(ui_st.label.base.font).mono_w);
+    expect_eq(zeroes.w.w, font_measure(font, str_lit("00WW")).w);
+    expect_eq(slot.w.w, 4 * m.mono_w);
+    expect_eq(narrow.w.h, m.line_h);
+    expect_eq(slot.w.h, m.line_h);
 
     struct ui_layout layout = ui_test_layout();
     ui_label_render(&narrow, &layout);

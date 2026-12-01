@@ -15,11 +15,11 @@ struct [[gnu::packed]] vertex_prim { float pos[4]; float fg[4]; };
 struct [[gnu::packed]] vertex_tex  { float pos[4]; float fg[4]; float tex[2]; };
 struct [[gnu::packed]] vertex_font
 {
-    float pos[4];
-    float uv[2];
-    float fg[4];
-    float halo[4];
-    float sdf[2];
+    float pos[4];  // NDC (x, y, z-layer, 1.0)
+    float uv[2];   // Normalized top-down atlas UVs
+    float fg[4];   // Foreground RGBA
+    float halo[4]; // Optional SDF halo RGBA
+    float sdf[2];  // [0]: 0 = hinted raster, 1 = SDF; [1]: normalized halo width
 };
 
 union vertex_ptr
@@ -31,22 +31,64 @@ union vertex_ptr
 };
 
 
+enum render_type : unsigned
+{
+    render_type_nil = 0,
+    render_type_prim_line,
+    render_type_prim_tri,
+    render_type_font,
+    render_type_len,
+};
+
+struct render_cmd
+{
+    uint32_t offset;
+    uint32_t count;
+    bool has_clip;
+    struct rect clip;
+};
+
 struct render_buffer
 {
     enum render_type type;
 
     GLuint vao, vbo, ebo, shader, texture;
 
-    size_t vlen, vcap, vertex_len;
-    union vertex_ptr v;
-
-    size_t elen, ecap;
-    uint32_t *e;
+    struct { union vertex_ptr data; size_t len, cap, stride; } verts;
+    struct { uint32_t *data; size_t len, cap; } elems;
+    struct { struct render_cmd *data; size_t len, cap; } cmds;
 };
+
+static bool render_clip_active(struct rect *out);
+
+// Converts a top-down logical DIP clip rect (in engine_area()) into a bottom-up
+// physical framebuffer pixel rect { x, y, w, h } for glScissor().
+static void render_scissor_rect(struct rect clip, int32_t out[4])
+{
+    struct rect area = engine_area();
+    struct dim vp = engine_viewport();
+    if (area.w <= 0 || area.h <= 0 || vp.w <= 0 || vp.h <= 0 || clip.w <= 0 || clip.h <= 0) {
+        out[0] = out[1] = out[2] = out[3] = 0;
+        return;
+    }
+
+    double sx = (double) vp.w / (double) area.w;
+    double sy = (double) vp.h / (double) area.h;
+
+    unit px0 = locus_bound((unit) floor((double) clip.x * sx), (unit) 0, vp.w);
+    unit px1 = locus_bound((unit) ceil((double) (clip.x + clip.w) * sx), (unit) 0, vp.w);
+    unit py0 = locus_bound((unit) floor((double) clip.y * sy), (unit) 0, vp.h);
+    unit py1 = locus_bound((unit) ceil((double) (clip.y + clip.h) * sy), (unit) 0, vp.h);
+
+    out[0] = (int32_t) px0;
+    out[1] = (int32_t) (vp.h - py1);
+    out[2] = (int32_t) locus_max((unit) 0, px1 - px0);
+    out[3] = (int32_t) locus_max((unit) 0, py1 - py0);
+}
 
 static void render_vao_font(struct render_buffer *buffer)
 {
-    struct vertex_font *verts = buffer->v.font;
+    struct vertex_font *verts = buffer->verts.data.font;
 
     glVertexAttribPointer(
             0,
@@ -91,12 +133,12 @@ static void render_buffer_init(
     {
     case render_type_prim_line:
     case render_type_prim_tri: {
-        buffer->vertex_len = sizeof(struct vertex_prim);
+        buffer->verts.stride = sizeof(struct vertex_prim);
         break;
     }
 
     case render_type_font: {
-        buffer->vertex_len = sizeof(struct vertex_font);
+        buffer->verts.stride = sizeof(struct vertex_font);
         break;
     }
 
@@ -121,7 +163,7 @@ static void render_buffer_init(
         buffer->shader = shader_id(shader_prim);
         buffer->texture = 0;
 
-        struct vertex_prim *verts = buffer->v.prim;
+        struct vertex_prim *verts = buffer->verts.data.prim;
 
         glVertexAttribPointer(
                 0,
@@ -156,8 +198,9 @@ static void render_buffer_close(struct render_buffer *buffer)
 {
     if (!buffer->type) return;
 
-    mem_free(buffer->e);
-    mem_free(buffer->v.raw);
+    mem_free(buffer->cmds.data);
+    mem_free(buffer->elems.data);
+    mem_free(buffer->verts.data.raw);
 
     if (engine_has_gl()) {
         glDeleteBuffers(1, &buffer->ebo);
@@ -170,83 +213,114 @@ static void render_buffer_close(struct render_buffer *buffer)
 
 static void render_buffer_reserve_vertex(struct render_buffer *buffer, size_t len)
 {
-    if (likely(buffer->vlen + len <= buffer->vcap)) return;
+    if (likely(buffer->verts.len + len <= buffer->verts.cap)) return;
 
-    size_t old = buffer->vcap;
-    if (!buffer->vcap) buffer->vcap = 128;
-    while (buffer->vcap < buffer->vlen + len) buffer->vcap *= 2;
+    size_t old = buffer->verts.cap;
+    if (!buffer->verts.cap) buffer->verts.cap = 128;
+    while (buffer->verts.cap < buffer->verts.len + len) buffer->verts.cap *= 2;
 
-    buffer->v.raw = mem_array_realloc(buffer->v.raw, buffer->vertex_len, old, buffer->vcap);
+    buffer->verts.data.raw = mem_array_realloc(
+            buffer->verts.data.raw, buffer->verts.stride, old, buffer->verts.cap);
 }
 
 static union vertex_ptr render_buffer_push_vertex(struct render_buffer *buffer)
 {
     assert(buffer->type);
-    assert(buffer->vlen < buffer->vcap);
+    assert(buffer->verts.len < buffer->verts.cap);
 
     union vertex_ptr ptr = {0};
     switch (buffer->type)
     {
     case render_type_prim_line:
-    case render_type_prim_tri: { ptr.prim = buffer->v.prim + buffer->vlen; break; }
-    case render_type_font: { ptr.font = buffer->v.font + buffer->vlen; break; }
+    case render_type_prim_tri: { ptr.prim = buffer->verts.data.prim + buffer->verts.len; break; }
+    case render_type_font: { ptr.font = buffer->verts.data.font + buffer->verts.len; break; }
     default: { assert(false); }
     }
 
-    buffer->vlen++;
+    buffer->verts.len++;
     return ptr;
 }
 
 static void render_buffer_reserve_index(struct render_buffer *buffer, size_t len)
 {
-    if (likely(buffer->elen + len <= buffer->ecap)) return;
+    if (likely(buffer->elems.len + len <= buffer->elems.cap)) return;
 
-    size_t old = buffer->ecap;
-    if (!buffer->ecap) buffer->ecap = 128;
-    while (buffer->ecap < buffer->elen + len) buffer->ecap *= 2;
+    size_t old = buffer->elems.cap;
+    if (!buffer->elems.cap) buffer->elems.cap = 128;
+    while (buffer->elems.cap < buffer->elems.len + len) buffer->elems.cap *= 2;
 
-    buffer->e = mem_array_realloc_t(buffer->e, old, buffer->ecap);
+    buffer->elems.data = mem_array_realloc_t(buffer->elems.data, old, buffer->elems.cap);
 }
 
 static void render_buffer_push_index(
         struct render_buffer *buffer, union vertex_ptr ptr)
 {
     assert(buffer->type);
-    assert(buffer->elen < buffer->ecap);
+    assert(buffer->elems.len < buffer->elems.cap);
 
-    assert(ptr.raw >= buffer->v.raw);
-    assert(ptr.raw < buffer->v.raw + buffer->vlen * buffer->vertex_len);
+    assert(ptr.raw >= buffer->verts.data.raw);
+    assert(ptr.raw < buffer->verts.data.raw + buffer->verts.len * buffer->verts.stride);
 
     ptrdiff_t index = 0;
     switch (buffer->type)
     {
     case render_type_prim_line:
-    case render_type_prim_tri: { index = ptr.prim - buffer->v.prim; break; }
-    case render_type_font: { index = ptr.font - buffer->v.font; break; }
+    case render_type_prim_tri: { index = ptr.prim - buffer->verts.data.prim; break; }
+    case render_type_font: { index = ptr.font - buffer->verts.data.font; break; }
     default: { assert(false); }
     }
 
     assert(index >= 0 && index < UINT32_MAX);
-    buffer->e[buffer->elen] = index;
+    assert(buffer->elems.len < UINT32_MAX);
 
-    assert(buffer->elen < UINT32_MAX);
-    buffer->elen++;
+    struct rect clip = {0};
+    bool has_clip = render_clip_active(&clip);
+    struct render_cmd *last = buffer->cmds.len
+        ? &buffer->cmds.data[buffer->cmds.len - 1]
+        : nullptr;
+
+    if (likely(last && last->has_clip == has_clip && (!has_clip || rect_eq(last->clip, clip))))
+        last->count++;
+    else {
+        if (buffer->cmds.len == buffer->cmds.cap) {
+            size_t old = buffer->cmds.cap;
+            buffer->cmds.cap = buffer->cmds.cap ? buffer->cmds.cap * 2 : 16;
+            buffer->cmds.data = mem_array_realloc_t(
+                    buffer->cmds.data, old, buffer->cmds.cap);
+        }
+        buffer->cmds.data[buffer->cmds.len++] = (struct render_cmd) {
+            .offset = (uint32_t) buffer->elems.len,
+            .count = 1,
+            .has_clip = has_clip,
+            .clip = clip,
+        };
+    }
+
+    buffer->elems.data[buffer->elems.len++] = (uint32_t) index;
 }
 
 static void render_buffer_clear(struct render_buffer *buffer)
 {
-    buffer->vlen = buffer->elen = 0;
+    buffer->verts.len = buffer->elems.len = buffer->cmds.len = 0;
 }
 
 static void render_buffer_draw(struct render_buffer *buffer)
 {
     if (!engine_has_gl()) return;
-    if (!buffer->type || !buffer->vlen) return;
+    if (!buffer->type || !buffer->verts.len) return;
 
     glBindVertexArray(buffer->vao);
     glBindBuffer(GL_ARRAY_BUFFER, buffer->vbo);
-    glBufferData(GL_ARRAY_BUFFER, buffer->vlen * buffer->vertex_len, buffer->v.raw, GL_DYNAMIC_DRAW);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, buffer->elen * sizeof(*buffer->e), buffer->e, GL_DYNAMIC_DRAW);
+    glBufferData(
+            GL_ARRAY_BUFFER,
+            buffer->verts.len * buffer->verts.stride,
+            buffer->verts.data.raw,
+            GL_DYNAMIC_DRAW);
+    glBufferData(
+            GL_ELEMENT_ARRAY_BUFFER,
+            buffer->elems.len * sizeof(*buffer->elems.data),
+            buffer->elems.data,
+            GL_DYNAMIC_DRAW);
 
     GLenum draw = GL_TRIANGLES, texture = 0;
     switch (buffer->type)
@@ -259,9 +333,28 @@ static void render_buffer_draw(struct render_buffer *buffer)
     glUseProgram(buffer->shader);
     if (texture) glBindTexture(texture, buffer->texture);
 
-    glDrawElements(draw, buffer->elen, GL_UNSIGNED_INT, 0);
-    static_assert(sizeof(*buffer->e) == 4); // You need to adjust the type above
+    static_assert(sizeof(*buffer->elems.data) == 4); // Matches GL_UNSIGNED_INT below.
 
+    bool scissor = false;
+    for (size_t i = 0; i < buffer->cmds.len; ++i) {
+        const struct render_cmd *cmd = &buffer->cmds.data[i];
+        if (!cmd->count) continue;
+
+        if (cmd->has_clip) {
+            int32_t sc[4] = {0};
+            render_scissor_rect(cmd->clip, sc);
+            if (sc[2] <= 0 || sc[3] <= 0) continue;
+
+            if (!scissor) { glEnable(GL_SCISSOR_TEST); scissor = true; }
+            glScissor(sc[0], sc[1], sc[2], sc[3]);
+        }
+        else if (scissor) { glDisable(GL_SCISSOR_TEST); scissor = false; }
+
+        const void *off = (const void *) ((uintptr_t) cmd->offset * sizeof(*buffer->elems.data));
+        glDrawElements(draw, (GLsizei) cmd->count, GL_UNSIGNED_INT, off);
+    }
+
+    if (scissor) glDisable(GL_SCISSOR_TEST);
     if (texture) glBindTexture(texture, 0);
     glUseProgram(0);
 
@@ -582,15 +675,6 @@ void render_rect_fill(
 void render_rect_fill_a(
         render_layer layer, struct rgba fg, struct rect r, struct rect area)
 {
-    struct rect clip = {0};
-    if (render_clip_active(&clip)) {
-        unit x0 = locus_max(r.x, clip.x);
-        unit y0 = locus_max(r.y, clip.y);
-        unit x1 = locus_min(r.x + r.w, clip.x + clip.w);
-        unit y1 = locus_min(r.y + r.h, clip.y + clip.h);
-        if (x0 >= x1 || y0 >= y1) return;
-        r = make_rect(x0, y0, x1 - x0, y1 - y0);
-    }
     if (r.w <= 0 || r.h <= 0) return;
 
     struct render_buffer *buffer = render_buffer(layer, render_type_prim_tri);
@@ -703,39 +787,16 @@ void render_circle_fill_a(
     }
 }
 
+// Emits one glyph quad (4 vertices, 2 triangles) into the deferred layer buffer.
 static void render_text_push_quad(
         struct render_buffer *buffer,
         render_layer layer, struct rect area,
-        bool has_clip, struct rect clip,
         double gx0, double gy0, double gx1, double gy1,
         float u0, float v0, float u1, float v1,
         struct rgba fg, struct rgba halo,
         float sdf_mode, float halo_dist)
 {
-    double gw = gx1 - gx0;
-    double gh = gy1 - gy0;
-    if (gw <= 0.0 || gh <= 0.0) return;
-
-    if (has_clip) {
-        double cx0 = (double) clip.x;
-        double cy0 = (double) clip.y;
-        double cx1 = (double) (clip.x + clip.w);
-        double cy1 = (double) (clip.y + clip.h);
-
-        double nx0 = locus_max(gx0, cx0);
-        double ny0 = locus_max(gy0, cy0);
-        double nx1 = locus_min(gx1, cx1);
-        double ny1 = locus_min(gy1, cy1);
-        if (nx0 >= nx1 || ny0 >= ny1) return;
-
-        float tu0 = u0 + (float) (((nx0 - gx0) / gw) * (double) (u1 - u0));
-        float tv0 = v0 + (float) (((ny0 - gy0) / gh) * (double) (v1 - v0));
-        float tu1 = u0 + (float) (((nx1 - gx0) / gw) * (double) (u1 - u0));
-        float tv1 = v0 + (float) (((ny1 - gy0) / gh) * (double) (v1 - v0));
-
-        gx0 = nx0; gy0 = ny0; gx1 = nx1; gy1 = ny1;
-        u0 = tu0; v0 = tv0; u1 = tu1; v1 = tv1;
-    }
+    if (gx1 <= gx0 || gy1 <= gy0) return;
 
     float fg_f[4] = {0}, halo_f[4] = {0};
     render_project_rgba(fg_f, fg);
@@ -784,180 +845,69 @@ void render_text_halo_a(
     render_buffer_reserve_vertex(buffer, 4 * text.len);
     render_buffer_reserve_index(buffer, 6 * text.len);
 
-    struct rect clip = {0};
-    bool has_clip = render_clip_active(&clip);
-
-    struct font_metrics m = font_metrics(spec);
+    // Convert halo_px (logical draw units) into SDF texel distance, then into
+    // normalized [0, 0.5) shader units (FreeType maps [-spread, +spread] onto
+    // [0.0, 1.0], so 2 * font_sdf_spread texels = 1.0 normalized distance).
+    // Capped at 0.45 to stay inside the padded SDF quad edge.
     float sdf_mode = spec.mode == font_mode_sdf ? 1.0f : 0.0f;
     float halo_dist = 0.0f;
     if (spec.mode == font_mode_sdf && !rgba_is_nil(halo) && halo_px > 0.0f) {
         float sdf_halo_px = halo_px * ((float) font_sdf_px / (float) locus_max(spec.px, (uint16_t) 1));
-        halo_dist = locus_bound(sdf_halo_px / 16.0f, 0.0f, 0.45f);
+        halo_dist = locus_bound(sdf_halo_px / (2.0f * font_sdf_spread), 0.0f, 0.45f);
     }
 
     const char *it = text.str;
     const char *end = text.str + text.len;
 
-    if (fonts.test_mode) {
-        double pen_x = (double) pos.x;
-        double pen_y = (double) pos.y;
-        uint32_t prev_cp = 0;
-        bool has_prev = false;
-
-        while (it < end) {
-            uint32_t cp = font_utf8_next(&it, end);
-            if (cp == '\n') {
-                pen_x = (double) pos.x;
-                pen_y += (double) m.line_h;
-                has_prev = false;
-                continue;
-            }
-            if (cp < 0x20) continue;
-
-            if (has_prev) pen_x += fonts_kern(spec, prev_cp, 0, cp, 0);
-            double adv = fonts_test_advance(m, cp);
-
-            if (cp != ' ') {
-                render_text_push_quad(
-                        buffer, layer, area, has_clip, clip,
-                        pen_x, pen_y, pen_x + adv, pen_y + (double) m.line_h,
-                        0.0f, 0.0f, 0.0f, 0.0f,
-                        fg, halo, sdf_mode, halo_dist);
-            }
-
-            pen_x += adv;
-            prev_cp = cp;
-            has_prev = true;
-        }
-        return;
-    }
-
     struct engine_scale scale = fonts_scale();
-    double adv_scale = fonts_advance_scale(spec);
     double sdf_scale = spec.mode == font_mode_sdf
         ? ((double) spec.px / (double) font_sdf_px)
         : 1.0;
 
-    double pen_x = (double) pos.x;
-    double baseline_y = (double) pos.y + (double) m.ascent;
-    uint32_t prev_cp = 0, prev_gid = 0;
-    bool has_prev = false;
+    // pos.y is the top of the text box; shift down by ascent to get the glyph
+    // baseline (screen Y grows downward, while FreeType bearing_y grows upward).
+    struct font_pen pen = font_pen_init(spec);
 
     while (it < end) {
-        uint32_t cp = font_utf8_next(&it, end);
+        uint32_t cp = str_utf8_decode(&it, end);
         if (cp == '\n') {
-            pen_x = (double) pos.x;
-            baseline_y += (double) m.line_h;
-            has_prev = false;
+            font_pen_newline(&pen);
             continue;
         }
-        if (cp < 0x20) continue;
+        if (str_is_ctrl(cp)) continue;
 
-        const struct font_glyph *g = fonts_glyph(spec, cp);
-        if (!g) {
-            has_prev = false;
-            continue;
+        double adv = 0.0;
+        const struct font_glyph *g = font_pen_step(&pen, cp, &adv);
+        if (!g) continue;
+
+        double draw_x = (double) pos.x + pen.x;
+        double baseline_y = (double) (pos.y + pen.y + pen.metrics.ascent);
+        pen.x += adv;
+        if (!g->bmp.w || !g->bmp.h) continue;
+
+        double gx0 = 0.0, gy0 = 0.0, gx1 = 0.0, gy1 = 0.0;
+        if (spec.mode == font_mode_raster) {
+            // Snap pen & baseline to physical framebuffer pixels so hinted
+            // UI glyphs align 1:1 with physical texels across all DPIs.
+            double snap_x = round(draw_x * (double) scale.x) / (double) scale.x;
+            double snap_y = round(baseline_y * (double) scale.y) / (double) scale.y;
+            gx0 = snap_x + ((double) g->bearing.x / (double) scale.x);
+            gy0 = snap_y - ((double) g->bearing.y / (double) scale.y);
+            gx1 = gx0 + ((double) g->bmp.w / (double) scale.x);
+            gy1 = gy0 + ((double) g->bmp.h / (double) scale.y);
         }
-        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g->gid);
-
-        if (g->bmp_w > 0 && g->bmp_h > 0) {
-            double gx0 = 0.0, gy0 = 0.0, gx1 = 0.0, gy1 = 0.0;
-            if (spec.mode == font_mode_raster) {
-                double snap_x = round(pen_x * (double) scale.x) / (double) scale.x;
-                double snap_y = round(baseline_y * (double) scale.y) / (double) scale.y;
-                gx0 = snap_x + ((double) g->bearing_x / (double) scale.x);
-                gy0 = snap_y - ((double) g->bearing_y / (double) scale.y);
-                gx1 = gx0 + ((double) g->bmp_w / (double) scale.x);
-                gy1 = gy0 + ((double) g->bmp_h / (double) scale.y);
-            }
-            else {
-                gx0 = pen_x + ((double) g->bearing_x * sdf_scale);
-                gy0 = baseline_y - ((double) g->bearing_y * sdf_scale);
-                gx1 = gx0 + ((double) g->bmp_w * sdf_scale);
-                gy1 = gy0 + ((double) g->bmp_h * sdf_scale);
-            }
-
-            render_text_push_quad(
-                    buffer, layer, area, has_clip, clip,
-                    gx0, gy0, gx1, gy1,
-                    g->u0, g->v0, g->u1, g->v1,
-                    fg, halo, sdf_mode, halo_dist);
+        else {
+            // SDF glyphs are cached at font_sdf_px and scaled freely to spec.px.
+            gx0 = draw_x + ((double) g->bearing.x * sdf_scale);
+            gy0 = baseline_y - ((double) g->bearing.y * sdf_scale);
+            gx1 = gx0 + ((double) g->bmp.w * sdf_scale);
+            gy1 = gy0 + ((double) g->bmp.h * sdf_scale);
         }
 
-        pen_x += (double) g->advance * adv_scale;
-        prev_cp = cp;
-        prev_gid = g->gid;
-        has_prev = true;
+        render_text_push_quad(
+                buffer, layer, area,
+                gx0, gy0, gx1, gy1,
+                g->uv.u0, g->uv.v0, g->uv.u1, g->uv.v1,
+                fg, halo, sdf_mode, halo_dist);
     }
-}
-
-
-// -----------------------------------------------------------------------------
-// test hooks
-// -----------------------------------------------------------------------------
-
-render_layer render_test_layer_top(void)
-{
-    return render.layers.top;
-}
-
-size_t render_test_layer_depth(void)
-{
-    return render.layers.len;
-}
-
-bool render_test_clip(struct rect *out)
-{
-    return render_clip_active(out);
-}
-
-size_t render_test_clip_depth(void)
-{
-    return render.clip.len;
-}
-
-size_t render_test_vtx_len(render_layer layer, enum render_type type)
-{
-    assert(layer < render_layer_cap);
-    assert(type > render_type_nil && type < render_type_len);
-    return render.buffer[layer][type].vlen;
-}
-
-size_t render_test_idx_len(render_layer layer, enum render_type type)
-{
-    assert(layer < render_layer_cap);
-    assert(type > render_type_nil && type < render_type_len);
-    return render.buffer[layer][type].elen;
-}
-
-bool render_test_prim_vtx(
-        render_layer layer, enum render_type type, size_t idx,
-        float pos[4], float fg[4])
-{
-    assert(layer < render_layer_cap);
-    assert(type == render_type_prim_line || type == render_type_prim_tri);
-    const struct render_buffer *buffer = &render.buffer[layer][type];
-    if (idx >= buffer->vlen) return false;
-
-    const struct vertex_prim *v = &buffer->v.prim[idx];
-    if (pos) memcpy(pos, v->pos, sizeof(v->pos));
-    if (fg) memcpy(fg, v->fg, sizeof(v->fg));
-    return true;
-}
-
-bool render_test_font_vtx(
-        render_layer layer, size_t idx,
-        float pos[4], float uv[2], float fg[4], float halo[4], float sdf[2])
-{
-    assert(layer < render_layer_cap);
-    const struct render_buffer *buffer = &render.buffer[layer][render_type_font];
-    if (idx >= buffer->vlen) return false;
-
-    const struct vertex_font *v = &buffer->v.font[idx];
-    if (pos) memcpy(pos, v->pos, sizeof(v->pos));
-    if (uv) memcpy(uv, v->uv, sizeof(v->uv));
-    if (fg) memcpy(fg, v->fg, sizeof(v->fg));
-    if (halo) memcpy(halo, v->halo, sizeof(v->halo));
-    if (sdf) memcpy(sdf, v->sdf, sizeof(v->sdf));
-    return true;
 }

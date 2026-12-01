@@ -69,6 +69,7 @@ void ui_link_render(struct ui_link *link, struct ui_layout *layout)
 
     bool in = ui_widget_hover(link);
     bool down = ev_button_down(ev_button_left);
+    if (in) engine_set_cursor(engine_cursor_hand);
 
     if (link->w.disabled) {
         fg = link->s.disabled.fg;

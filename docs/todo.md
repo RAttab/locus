@@ -17,6 +17,17 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## Utils — Growable Array / Buffer Utility
+
+- **`[design]` -> `[neon]` Add reusable growable array helper in `src/utils/`**:
+  - Replace repeated manual `{ data, len, cap }` doubling/reserve boilerplate
+    (e.g., `fonts.glyphs`, `fonts.atlas.scratch`, `render_buffer`, `ui_list`,
+    `ui_tree`, `ui_tabs`) with a type-safe in-place growable array/reserve
+    utility in `src/utils/` (distinct from FAM-based `vec*`), with unit tests
+    and migration of existing call sites.
+
+---
+
 ## Tests — Granular Test Cases & Fuzzing Utilities
 
 - **`[neon]` Split monolithic test cases into per-function unit tests**:
@@ -50,6 +61,10 @@ section when empty). Tasks are tagged by execution tier (see
 
 *Parked until foundation stages (`Build` through `Docs`) are complete:*
 
+- **User config & window state persistence (`~/.locus/config`)**: Save and
+  restore window position, size, maximized/windowed state, and monitor across
+  sessions using `utils/config` so Locus re-opens where it was last closed
+  (with safe clamping when monitors change).
 - **Grid + print DPI coordinate system (`editor/coord`)**: Replace Legion's
   `top.area.sector` `struct coord` (`src/editor/coord.{h,c}`, including its
   `1 <<` shift-width and half-open/closed rect bugs) with a print-map coordinate

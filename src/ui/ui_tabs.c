@@ -138,10 +138,10 @@ struct strbuf *ui_tabs_add(struct ui_tabs *ui, uint64_t user)
 
 static void ui_tabs_update(struct ui_tabs *ui)
 {
-    if (ui->w.x != ui->last_x || ui->w.w != ui->last_w) {
+    if (ui->w.x != ui->last.x || ui->w.w != ui->last.w) {
         ui->update = true;
-        ui->last_x = ui->w.x;
-        ui->last_w = ui->w.w;
+        ui->last.x = ui->w.x;
+        ui->last.w = ui->w.w;
     }
     if (!ui->update && !ui->select.update) return;
 

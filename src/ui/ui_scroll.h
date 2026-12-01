@@ -26,7 +26,7 @@ struct ui_scroll
     struct ui_scroll_style s;
 
     struct dim cell;
-    struct { bool show; size_t first, total, visible; } rows, cols;
+    struct { bool show; size_t first, total, visible; double rem; } rows, cols;
     struct { enum ui_scroll_drag type; unit start, bar; } drag;
     struct rowcol center;
 };

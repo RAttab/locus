@@ -208,8 +208,16 @@ void ui_scroll_event(struct ui_scroll *scroll)
     for (auto ev = ev_next_scroll(nullptr); ev; ev = ev_next_scroll(ev)) {
         if (!ui_widget_hover(scroll)) continue;
 
-        ui_scroll_move_rows(scroll, -ev->dy);
-        ui_scroll_move_cols(scroll, ev->dx);
+        scroll->rows.rem += -ev->dy;
+        double ry = trunc(scroll->rows.rem);
+        scroll->rows.rem -= ry;
+        if (ry != 0.0) ui_scroll_move_rows(scroll, (ssize_t) ry);
+
+        scroll->cols.rem += ev->dx;
+        double rx = trunc(scroll->cols.rem);
+        scroll->cols.rem -= rx;
+        if (rx != 0.0) ui_scroll_move_cols(scroll, (ssize_t) rx);
+
         ev_consume_scroll(ev);
     }
 

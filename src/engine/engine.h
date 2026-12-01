@@ -9,6 +9,16 @@
 // engine
 // -----------------------------------------------------------------------------
 
+void engine_init(void);
+void engine_close(void);
+bool engine_initialized(void);
+bool engine_has_gl(void);
+
+struct engine_scale { float x, y; };
+struct rect engine_area(void);
+struct dim engine_viewport(void);
+struct engine_scale engine_scale(void);
+
 enum engine_cursor : uint8_t
 {
     engine_cursor_nil = 0,
@@ -21,26 +31,10 @@ enum engine_cursor : uint8_t
     engine_cursor_len,
 };
 
-struct engine_scale { float x, y; };
-
-void engine_init(void);
-void engine_close(void);
-bool engine_initialized(void);
-bool engine_has_gl(void);
-
-void engine_test_init(struct rect area);
-void engine_test_set_window(
-        struct dim win_dim, struct dim viewport, struct engine_scale scale);
-void engine_test_close(void);
-
-struct rect engine_area(void);
-struct dim engine_viewport(void);
-struct engine_scale engine_scale(void);
-
 void engine_set_title(const char *title);
 void engine_set_cursor(enum engine_cursor cursor);
 
-void engine_clipboard_set(struct str text);
+void engine_clipboard_set(const struct strbuf *text);
 [[nodiscard]] struct str engine_clipboard_get(struct strbuf *scratch);
 
 void engine_loop(void);
@@ -48,9 +42,8 @@ void engine_redraw(void);
 void engine_wake_at(sys_ts deadline);
 void engine_quit(void);
 
-sys_ts engine_test_next_wake(void);
-bool engine_test_take_redraw(void);
-void engine_test_reset_loop_state(void);
-
 void engine_populate(void);
-void engine_populate_tests(void);
+
+void engine_test_init(struct rect area);
+void engine_test_close(void);
+sys_ts engine_test_take_wake(void);

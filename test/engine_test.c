@@ -5,12 +5,12 @@
 
 #include "test.h"
 
-#include "utils.h"
-#include "engine.h"
+// White-box unity include strictly limited to engine so tests can inspect
+// static renderer/event/loop state without polluting production headers.
+#include "engine.c"
 
 #include <math.h>
 #include <sched.h>
-#include <stdatomic.h>
 
 
 // -----------------------------------------------------------------------------
@@ -20,13 +20,25 @@
 static void engine_test_begin(void)
 {
     engine_test_init(make_rect(0, 0, 1280, 800));
-    ev_test_reset();
+    ev_inject_reset();
 }
 
 static void engine_test_end(void)
 {
-    ev_test_reset();
+    ev_inject_reset();
     engine_test_close();
+}
+
+static void test_set_window(
+        struct dim win_dim, struct dim viewport, struct engine_scale scale)
+{
+    assert(engine.init && !engine.window);
+    engine_apply_metrics(win_dim, viewport, scale);
+}
+
+static bool test_take_redraw(void)
+{
+    return atomic_exchange_explicit(&engine.wake.redraw, false, memory_order_acq_rel);
 }
 
 

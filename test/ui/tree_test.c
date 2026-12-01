@@ -66,19 +66,19 @@ static void tree_event_toggle_and_select(void)
     unit row_h = font_metrics(tree.s.idle.font).line_h;
 
     // ev_state_down must not toggle or select.
-    ev_test_mouse(make_pos(tree.w.x + 2, tree.w.y + 2), true);
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(make_pos(tree.w.x + 2, tree.w.y + 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_tree_event(&tree), 0);
     expect(!ui_tree_at(&tree, root)->open);
-    ev_test_reset();
+    ev_inject_reset();
 
     // ev_state_up on toggle column (0) toggles open without selecting.
-    ev_test_mouse(make_pos(tree.w.x + 2, tree.w.y + 2), true);
-    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_mouse(make_pos(tree.w.x + 2, tree.w.y + 2), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tree_event(&tree), 0);
     expect(ui_tree_at(&tree, root)->open);
     expect_eq(tree.selected, 0);
-    ev_test_reset();
+    ev_inject_reset();
 
     layout = ui_test_layout();
     ui_tree_render(&tree, &layout);
@@ -86,8 +86,8 @@ static void tree_event_toggle_and_select(void)
 
     // ev_state_up on child label (row 1, past indent + toggle) selects child 20.
     unit child_x = tree.w.x + tree.s.indent + 20;
-    ev_test_mouse(make_pos(child_x, tree.w.y + row_h + 2), true);
-    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_mouse(make_pos(child_x, tree.w.y + row_h + 2), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tree_event(&tree), 20);
     expect_eq(tree.selected, 20);
     expect_null(ev_next_button(nullptr));

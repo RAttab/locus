@@ -8,21 +8,15 @@ the build pipeline).
 
 | Directory | Files | Baked Arrays (`#embed`) | Loader |
 | :--- | :--- | :--- | :--- |
-| `res/font/` | 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{regular,italic,bold}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
+| `res/font/` | 3 `IbmPlexSans{Regular,Bold,Italic}.otf` + 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{ui,mono}_{regular,bold,italic}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
 | `res/shaders/` | `prim.{vert,frag}`, `tex.{vert,frag}`, `font.{vert,frag}` | `db_shader_{prim,tex,font}_{vert,frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
 
 ## Formats & Constraints
 
 ### Fonts (`res/font/`)
-- **Typeface**: IBM Plex Mono (OpenType `.otf`), licensed under the SIL Open
-  Font License 1.1 (`res/font/license.txt`).
-- **Active weights**: Only `Regular`, `Italic`, and `Bold` are currently
-  embedded; the remaining 13 weights (`Thin`, `Extralight`, `Light`, `Medium`,
-  `Semibold`, `Text`, and their italics) are available in `res/font/` if needed.
-- **Rasterization**: `engine/fonts.c` opens faces from memory via FreeType,
-  selects a point size so `240` columns of `'%'` match the viewport width, and
-  rasterizes ASCII `33..127` (plus slot `0` blank fallback) into a
-  `GL_TEXTURE_2D_ARRAY` per font style.
+- **Typefaces**: IBM Plex Sans (`IbmPlexSans{Regular,Bold,Italic}.otf`, proportional UI faces) and IBM Plex Mono (`IbmPlexMono*.otf`, monospace face), licensed under the SIL Open Font License 1.1 (`res/font/license.txt`).
+- **Active weights**: `Regular`, `Bold`, and `Italic` are embedded for both IBM Plex Sans (`font_face_ui*`) and IBM Plex Mono (`font_face_mono*`); the remaining 13 IBM Plex Mono weights remain available in `res/font/` if needed.
+- **Rasterization**: `engine/fonts.c` opens embedded (and dynamically loaded) scalable faces from memory/file via FreeType and shelf-packs hinted raster and `FT_RENDER_MODE_SDF` glyphs on demand into a `2048x2048` `GL_R8` atlas texture.
 
 ### Shaders (`res/shaders/`)
 - **Target**: GLSL `#version 430 core`, validated at build time with

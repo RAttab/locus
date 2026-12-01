@@ -69,6 +69,10 @@ static inline struct rect make_rect_parts(struct pos p, struct dim d)
 
 static inline struct rect rect_nil(void) { return make_rect(0, 0, 0, 0); }
 static inline bool rect_is_nil(struct rect r) { return !r.x && !r.y && !r.w && !r.h; }
+static inline bool rect_eq(struct rect a, struct rect b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
 
 static inline struct dim rect_dim(struct rect r) { return make_dim(r.w, r.h); }
 static inline struct pos rect_pos(struct rect r) { return make_pos(r.x, r.y); }

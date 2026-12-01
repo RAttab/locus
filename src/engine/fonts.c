@@ -8,10 +8,23 @@
 // config & state
 // -----------------------------------------------------------------------------
 
+// Fixed GL_R8 2D glyph atlas dimensions (4 MiB VRAM; immutable UVs per frame).
 constexpr uint16_t font_atlas_w = 2048;
 constexpr uint16_t font_atlas_h = 2048;
+
+// Texel border around each packed glyph to prevent GL_LINEAR edge bleed.
 constexpr uint16_t font_atlas_pad = 1;
+
+// Base pixel size for FT_RENDER_MODE_SDF glyphs. With FreeType's default 8 px
+// SDF spread (font_sdf_spread), 48 px balances curve fidelity under zoom,
+// atlas footprint (~64x64 px per glyph), and max halo reach (~16% of glyph h).
 constexpr uint16_t font_sdf_px = 48;
+
+// FreeType's default SDF spread radius in pixels (maps [-8, +8] px -> [0, 1]).
+constexpr float font_sdf_spread = 8.0f;
+
+// Max cached physical pixel dimension (12-bit field in font_glyph_key()).
+constexpr uint16_t font_cache_px_max = (1U << 12) - 1;
 
 struct font_cache_px
 {
@@ -20,39 +33,50 @@ struct font_cache_px
 
 struct font_glyph
 {
-    uint32_t gid;
-    int32_t bearing_x;
-    int32_t bearing_y;
-    uint32_t bmp_w;
-    uint32_t bmp_h;
-    float advance;
-    float u0, v0, u1, v1;
+    uint32_t gid;                        // FreeType glyph index (needed for FT_Get_Kerning)
+    float advance;                       // Unscaled advance in FreeType px (physical px for raster, font_sdf_px for SDF)
+    struct { int32_t x, y; } bearing;    // Signed offset from pen/baseline to bitmap top-left (px)
+    struct { uint32_t w, h; } bmp;       // Rasterized bitmap size in atlas texels
+    struct { float u0, v0, u1, v1; } uv; // Normalized top-down atlas UVs
 };
 
 static struct
 {
-    bool ft_init;
-    FT_Library ft;
-    FT_Face faces[font_face_len];
-    struct font_cache_px face_px[font_face_len];
+    struct
+    {
+        bool init;
+        FT_Library lib;
+        size_t len;
+        FT_Face faces[font_face_cap];
+        struct font_cache_px px[font_face_cap];
+        uint8_t *owned[font_face_cap];
+    } ft;
 
-    GLuint tex;
-    bool atlas_full;
-    uint16_t shelf_x, shelf_y, shelf_h;
-    uint8_t *scratch;
-    size_t scratch_cap;
+    struct
+    {
+        GLuint tex;
+        bool full;
+        struct { uint16_t x, y, h; } shelf;
+        struct { uint8_t *data; size_t cap; } scratch;
+    } atlas;
 
-    struct htable glyph_map;
-    struct font_glyph *glyphs;
-    size_t glyph_len, glyph_cap;
-
-    bool test_mode;
-    bool test_has_metrics;
-    struct font_metrics test_metrics;
-    struct htable test_advances;
-    struct htable test_kernings;
+    struct
+    {
+        struct htable map;
+        struct font_glyph *data;
+        size_t len, cap;
+    } glyphs;
 } fonts = {0};
 
+static_assert(font_face_len <= font_face_cap);
+static_assert(font_face_cap <= 16);
+
+
+// Converts a FreeType 26.6 fixed-point value (1/64 px units) to pixels.
+static inline double ft_26_6_to_px(FT_Pos v)
+{
+    return (double) v / 64.0;
+}
 
 #define ft_err(p)                                                       \
     ({                                                                  \
@@ -70,6 +94,18 @@ static struct
 // -----------------------------------------------------------------------------
 // db
 // -----------------------------------------------------------------------------
+
+static constexpr uint8_t db_font_ui_regular[] = {
+#embed "res/font/IbmPlexSansRegular.otf"
+};
+
+static constexpr uint8_t db_font_ui_bold[] = {
+#embed "res/font/IbmPlexSansBold.otf"
+};
+
+static constexpr uint8_t db_font_ui_italic[] = {
+#embed "res/font/IbmPlexSansItalic.otf"
+};
 
 static constexpr uint8_t db_font_mono_regular[] = {
 #embed "res/font/IbmPlexMonoRegular.otf"
@@ -90,9 +126,9 @@ struct font_asset
 };
 
 static const struct font_asset fonts_assets[font_face_len] = {
-    [font_face_ui]          = { db_font_mono_regular, sizeof(db_font_mono_regular) },
-    [font_face_ui_bold]     = { db_font_mono_bold,    sizeof(db_font_mono_bold) },
-    [font_face_ui_italic]   = { db_font_mono_italic,  sizeof(db_font_mono_italic) },
+    [font_face_ui]          = { db_font_ui_regular,   sizeof(db_font_ui_regular) },
+    [font_face_ui_bold]     = { db_font_ui_bold,      sizeof(db_font_ui_bold) },
+    [font_face_ui_italic]   = { db_font_ui_italic,    sizeof(db_font_ui_italic) },
     [font_face_mono]        = { db_font_mono_regular, sizeof(db_font_mono_regular) },
     [font_face_mono_bold]   = { db_font_mono_bold,    sizeof(db_font_mono_bold) },
     [font_face_mono_italic] = { db_font_mono_italic,  sizeof(db_font_mono_italic) },
@@ -100,70 +136,24 @@ static const struct font_asset fonts_assets[font_face_len] = {
 
 
 // -----------------------------------------------------------------------------
-// utf8 & keys
+// keys
 // -----------------------------------------------------------------------------
 
-static uint32_t font_utf8_next(const char **it, const char *end)
-{
-    assert(*it < end);
-    const uint8_t *p = (const uint8_t *) *it;
-    size_t avail = (size_t) (end - *it);
-    uint8_t b0 = p[0];
-
-    if (b0 < 0x80) {
-        *it += 1;
-        return b0;
-    }
-
-    if ((b0 & 0xE0) == 0xC0 && avail >= 2) {
-        uint8_t b1 = p[1];
-        if ((b1 & 0xC0) == 0x80) {
-            uint32_t cp = ((uint32_t) (b0 & 0x1F) << 6) | (uint32_t) (b1 & 0x3F);
-            if (cp >= 0x80) {
-                *it += 2;
-                return cp;
-            }
-        }
-    }
-    else if ((b0 & 0xF0) == 0xE0 && avail >= 3) {
-        uint8_t b1 = p[1], b2 = p[2];
-        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
-            uint32_t cp = ((uint32_t) (b0 & 0x0F) << 12)
-                        | ((uint32_t) (b1 & 0x3F) << 6)
-                        | (uint32_t) (b2 & 0x3F);
-            if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) {
-                *it += 3;
-                return cp;
-            }
-        }
-    }
-    else if ((b0 & 0xF8) == 0xF0 && avail >= 4) {
-        uint8_t b1 = p[1], b2 = p[2], b3 = p[3];
-        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
-            uint32_t cp = ((uint32_t) (b0 & 0x07) << 18)
-                        | ((uint32_t) (b1 & 0x3F) << 12)
-                        | ((uint32_t) (b2 & 0x3F) << 6)
-                        | (uint32_t) (b3 & 0x3F);
-            if (cp >= 0x10000 && cp <= 0x10FFFF) {
-                *it += 4;
-                return cp;
-            }
-        }
-    }
-
-    *it += 1;
-    return 0xFFFD;
-}
-
+// Packs a glyph cache lookup into a 51-bit non-zero key (htable forbids 0):
+//   [50:47] face (1..15, guarantees non-zero)
+//   [46:45] mode (raster / sdf)
+//   [44:33] cache_px.x (1..4095)
+//   [32:21] cache_px.y (1..4095)
+//   [20:0]  Unicode codepoint (0..0x10FFFF)
 static inline uint64_t font_glyph_key(
         enum font_face face, enum font_mode mode,
         struct font_cache_px cache_px, uint32_t cp)
 {
-    assert(face > font_face_nil && face < font_face_len);
-    assert(face < 16);
+    assert(face > font_face_nil && face < fonts.ft.len);
+    assert(face < font_face_cap);
     assert(mode <= font_mode_sdf);
-    assert(cache_px.x >= 1 && cache_px.x <= 4095);
-    assert(cache_px.y >= 1 && cache_px.y <= 4095);
+    assert(cache_px.x >= 1 && cache_px.x <= font_cache_px_max);
+    assert(cache_px.y >= 1 && cache_px.y <= font_cache_px_max);
     assert(cp <= 0x1FFFFFU);
 
     return ((uint64_t) face << 47)
@@ -171,18 +161,6 @@ static inline uint64_t font_glyph_key(
          | ((uint64_t) cache_px.x << 33)
          | ((uint64_t) cache_px.y << 21)
          | (uint64_t) cp;
-}
-
-static inline uint64_t font_test_adv_key(uint32_t cp)
-{
-    return (uint64_t) cp + 1ULL;
-}
-
-static inline uint64_t font_test_kern_key(uint32_t left, uint32_t right)
-{
-    return (((uint64_t) (left & 0xFFFFFFU)) << 24)
-         | ((uint64_t) (right & 0xFFFFFFU))
-         | (1ULL << 48);
 }
 
 
@@ -198,6 +176,10 @@ static struct engine_scale fonts_scale(void)
     return scale;
 }
 
+// Resolves the FreeType pixel dimensions used to rasterize and cache a glyph:
+//   - SDF glyphs always cache once at font_sdf_px regardless of draw size.
+//   - Raster glyphs cache at physical framebuffer pixel size (spec.px * scale)
+//     so HiDPI displays get crisp hinted bitmaps.
 static struct font_cache_px fonts_cache_px(struct font_spec spec)
 {
     if (spec.mode == font_mode_sdf)
@@ -207,11 +189,13 @@ static struct font_cache_px fonts_cache_px(struct font_spec spec)
     long px_x = lround((double) spec.px * (double) scale.x);
     long px_y = lround((double) spec.px * (double) scale.y);
     return (struct font_cache_px) {
-        .x = (uint16_t) locus_bound(px_x, 1L, 4095L),
-        .y = (uint16_t) locus_bound(px_y, 1L, 4095L),
+        .x = (uint16_t) locus_bound(px_x, 1L, (long) font_cache_px_max),
+        .y = (uint16_t) locus_bound(px_y, 1L, (long) font_cache_px_max),
     };
 }
 
+// Converts cached glyph horizontal metrics (stored in FreeType pixels) into
+// logical DIP units at query/render time so runtime DPI changes stay accurate.
 static double fonts_advance_scale(struct font_spec spec)
 {
     if (spec.mode == font_mode_sdf)
@@ -221,9 +205,9 @@ static double fonts_advance_scale(struct font_spec spec)
 
 static void fonts_ensure_ft(void)
 {
-    if (fonts.ft_init) return;
+    if (fonts.ft.init) return;
 
-    ft_err(FT_Init_FreeType(&fonts.ft));
+    ft_err(FT_Init_FreeType(&fonts.ft.lib));
     for (enum font_face f = 1; f < font_face_len; ++f) {
         const struct font_asset *asset = &fonts_assets[f];
         assert(asset->data && asset->len);
@@ -233,25 +217,29 @@ static void fonts_ensure_ft(void)
             .memory_base = asset->data,
             .memory_size = (FT_Long) asset->len,
         };
-        ft_err(FT_Open_Face(fonts.ft, &args, 0, &fonts.faces[f]));
-        assert(FT_IS_SCALABLE(fonts.faces[f]));
+        ft_err(FT_Open_Face(fonts.ft.lib, &args, 0, &fonts.ft.faces[f]));
+        assert(FT_IS_SCALABLE(fonts.ft.faces[f]));
     }
+    fonts.ft.len = font_face_len;
 
-    fonts.shelf_x = font_atlas_pad;
-    fonts.shelf_y = font_atlas_pad;
-    fonts.shelf_h = 0;
-    fonts.ft_init = true;
+    fonts.atlas.shelf.x = font_atlas_pad;
+    fonts.atlas.shelf.y = font_atlas_pad;
+    fonts.atlas.shelf.h = 0;
+    fonts.ft.init = true;
 }
 
+// Lazily allocates the single shared GL_R8 2D glyph atlas, zero-cleared so
+// 1 px glyph padding borders always sample 0 under GL_LINEAR filtering.
 static void fonts_ensure_gl(void)
 {
-    if (!engine_has_gl() || fonts.tex) return;
+    if (!engine_has_gl() || fonts.atlas.tex) return;
 
     size_t sz = (size_t) font_atlas_w * (size_t) font_atlas_h;
     uint8_t *zeros = mem_array_alloc_t(*zeros, sz);
 
-    glGenTextures(1, &fonts.tex);
-    glBindTexture(GL_TEXTURE_2D, fonts.tex);
+    glGenTextures(1, &fonts.atlas.tex);
+    glBindTexture(GL_TEXTURE_2D, fonts.atlas.tex);
+    // 1-byte GL_RED rows are not 4-byte aligned.
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(
             GL_TEXTURE_2D, 0,
@@ -269,7 +257,7 @@ static void fonts_ensure_gl(void)
 static GLuint fonts_tex(void)
 {
     fonts_ensure_gl();
-    return fonts.tex;
+    return fonts.atlas.tex;
 }
 
 static void fonts_init(void)
@@ -280,91 +268,149 @@ static void fonts_init(void)
 
 static void fonts_close(void)
 {
-    if (fonts.tex && engine_has_gl())
-        glDeleteTextures(1, &fonts.tex);
+    if (fonts.atlas.tex && engine_has_gl())
+        glDeleteTextures(1, &fonts.atlas.tex);
 
-    htable_free(&fonts.glyph_map);
-    mem_free(fonts.glyphs);
-    mem_free(fonts.scratch);
-    font_test_clear_overrides();
+    htable_free(&fonts.glyphs.map);
+    mem_free(fonts.glyphs.data);
+    mem_free(fonts.atlas.scratch.data);
 
-    for (enum font_face f = 1; f < font_face_len; ++f) {
-        if (fonts.faces[f]) FT_Done_Face(fonts.faces[f]);
+    for (size_t f = 1; f < fonts.ft.len; ++f) {
+        if (fonts.ft.faces[f]) FT_Done_Face(fonts.ft.faces[f]);
+        mem_free(fonts.ft.owned[f]);
     }
-    if (fonts.ft) FT_Done_FreeType(fonts.ft);
+    if (fonts.ft.lib) FT_Done_FreeType(fonts.ft.lib);
 
     fonts = (typeof(fonts)) {0};
 }
 
-static void fonts_test_init(void)
+static bool fonts_can_load(const char *label)
 {
-    font_test_clear_overrides();
-    fonts.test_mode = true;
-    fonts.test_has_metrics = true;
-    fonts.test_metrics = (struct font_metrics) {
-        .line_h = 16,
-        .ascent = 12,
-        .descent = 4,
-        .space_w = 8,
-        .mono_w = 8,
-    };
+    fonts_ensure_ft();
+    if (fonts.ft.len >= font_face_cap) {
+        errf("font face table full (%zu/%zu) loading '%s'",
+                fonts.ft.len, (size_t) font_face_cap, label);
+        return false;
+    }
+    return true;
 }
 
-static void fonts_test_close(void)
+static enum font_face fonts_register_face(
+        FT_Error err, FT_Face face, uint8_t *owned, const char *label)
 {
-    fonts_close();
+    if (err) {
+        errf("unable to load font '%s': %s (%d)",
+                label, FT_Error_String(err) ?: "nil", err);
+        if (face) FT_Done_Face(face);
+        mem_free(owned);
+        return font_face_nil;
+    }
+    if (!FT_IS_SCALABLE(face)) {
+        errf("font '%s' is not scalable", label);
+        FT_Done_Face(face);
+        mem_free(owned);
+        return font_face_nil;
+    }
+
+    size_t id = fonts.ft.len++;
+    fonts.ft.faces[id] = face;
+    fonts.ft.owned[id] = owned;
+    fonts.ft.px[id] = (struct font_cache_px) {0};
+    return (enum font_face) id;
+}
+
+enum font_face font_load_mem(const uint8_t *data, size_t len)
+{
+    if (!data || !len || len > (size_t) LONG_MAX) {
+        errf("invalid font memory buffer: data=%p len=%zu", (const void *) data, len);
+        return font_face_nil;
+    }
+    if (!fonts_can_load("<memory>")) return font_face_nil;
+
+    uint8_t *copy = mem_array_alloc_t(*copy, len);
+    memcpy(copy, data, len);
+
+    FT_Open_Args args = {
+        .flags = FT_OPEN_MEMORY,
+        .memory_base = copy,
+        .memory_size = (FT_Long) len,
+    };
+    FT_Face face = nullptr;
+    FT_Error err = FT_Open_Face(fonts.ft.lib, &args, 0, &face);
+    return fonts_register_face(err, face, copy, "<memory>");
+}
+
+enum font_face font_load_file(const char *path)
+{
+    if (!path || !*path) {
+        err("invalid empty font path");
+        return font_face_nil;
+    }
+    if (!fonts_can_load(path)) return font_face_nil;
+
+    FT_Face face = nullptr;
+    FT_Error err = FT_New_Face(fonts.ft.lib, path, 0, &face);
+    return fonts_register_face(err, face, nullptr, path);
 }
 
 static void fonts_set_px(enum font_face face, struct font_cache_px cache_px)
 {
-    if (fonts.face_px[face].x == cache_px.x && fonts.face_px[face].y == cache_px.y)
+    if (fonts.ft.px[face].x == cache_px.x && fonts.ft.px[face].y == cache_px.y)
         return;
-    ft_err(FT_Set_Pixel_Sizes(fonts.faces[face], cache_px.x, cache_px.y));
-    fonts.face_px[face] = cache_px;
+    ft_err(FT_Set_Pixel_Sizes(fonts.ft.faces[face], cache_px.x, cache_px.y));
+    fonts.ft.px[face] = cache_px;
 }
 
+// Copies a FreeType grayscale bitmap into a tightly packed top-down scratch
+// buffer and uploads it to (ax, ay) in the GL_R8 atlas. FreeType's pitch may
+// exceed bmp->width (row padding) or be negative (bottom-up storage).
 static void fonts_upload_glyph(uint16_t ax, uint16_t ay, const FT_Bitmap *bmp)
 {
     if (!engine_has_gl() || !bmp->width || !bmp->rows) return;
     fonts_ensure_gl();
 
     size_t sz = (size_t) bmp->width * (size_t) bmp->rows;
-    if (sz > fonts.scratch_cap) {
-        size_t old = fonts.scratch_cap;
-        if (!fonts.scratch_cap) fonts.scratch_cap = 4096;
-        while (fonts.scratch_cap < sz) fonts.scratch_cap *= 2;
-        fonts.scratch = mem_array_realloc_t(fonts.scratch, old, fonts.scratch_cap);
+    if (sz > fonts.atlas.scratch.cap) {
+        size_t old = fonts.atlas.scratch.cap;
+        if (!fonts.atlas.scratch.cap) fonts.atlas.scratch.cap = 4096;
+        while (fonts.atlas.scratch.cap < sz) fonts.atlas.scratch.cap *= 2;
+        fonts.atlas.scratch.data = mem_array_realloc_t(
+                fonts.atlas.scratch.data, old, fonts.atlas.scratch.cap);
     }
 
+    // When pitch < 0, FreeType stores the bitmap bottom-up with buffer pointing
+    // at the bottom row; start at the top row ((rows - 1) * |pitch| bytes ahead)
+    // and step backward by negative pitch so row_src stays in-bounds on every row.
     const uint8_t *src_base = bmp->pitch >= 0
         ? bmp->buffer
         : bmp->buffer + (ptrdiff_t) (bmp->rows - 1) * (-(ptrdiff_t) bmp->pitch);
     for (uint32_t y = 0; y < bmp->rows; ++y) {
         const uint8_t *row_src = src_base + (ptrdiff_t) y * (ptrdiff_t) bmp->pitch;
-        memcpy(fonts.scratch + ((size_t) y * bmp->width), row_src, bmp->width);
+        memcpy(fonts.atlas.scratch.data + ((size_t) y * bmp->width), row_src, bmp->width);
     }
 
-    glBindTexture(GL_TEXTURE_2D, fonts.tex);
+    glBindTexture(GL_TEXTURE_2D, fonts.atlas.tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(
             GL_TEXTURE_2D, 0,
             (GLint) ax, (GLint) ay, (GLsizei) bmp->width, (GLsizei) bmp->rows,
-            GL_RED, GL_UNSIGNED_BYTE, fonts.scratch);
+            GL_RED, GL_UNSIGNED_BYTE, fonts.atlas.scratch.data);
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
 static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
 {
-    assert(spec.face > font_face_nil && spec.face < font_face_len);
+    assert(spec.face > font_face_nil);
     assert(spec.px > 0);
     fonts_ensure_ft();
+    assert(spec.face < fonts.ft.len);
 
     struct font_cache_px cache_px = fonts_cache_px(spec);
     uint64_t key = font_glyph_key(spec.face, spec.mode, cache_px, cp);
-    struct htable_ret cached = htable_get(&fonts.glyph_map, key);
-    if (cached.ok) return &fonts.glyphs[cached.value];
+    struct htable_ret cached = htable_get(&fonts.glyphs.map, key);
+    if (cached.ok) return &fonts.glyphs.data[cached.value];
 
-    FT_Face face = fonts.faces[spec.face];
+    FT_Face face = fonts.ft.faces[spec.face];
     fonts_set_px(spec.face, cache_px);
 
     FT_UInt gid = FT_Get_Char_Index(face, cp);
@@ -372,6 +418,8 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
     FT_GlyphSlot slot = face->glyph;
 
     if (spec.mode == font_mode_sdf) {
+        // Direct outline-to-SDF fails on some non-outline/composite glyphs;
+        // fall back to bitmap rasterization followed by bitmap-to-SDF (bsdf).
         FT_Error sdf_err = FT_Render_Glyph(slot, FT_RENDER_MODE_SDF);
         if (sdf_err) {
             ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL));
@@ -385,9 +433,8 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
     FT_Bitmap *bmp = &slot->bitmap;
     struct font_glyph entry = {
         .gid = gid,
-        .bearing_x = slot->bitmap_left,
-        .bearing_y = slot->bitmap_top,
-        .advance = (float) ((double) slot->advance.x / 64.0),
+        .bearing = { .x = slot->bitmap_left, .y = slot->bitmap_top },
+        .advance = (float) ft_26_6_to_px(slot->advance.x),
     };
 
     if (bmp->width > 0 && bmp->rows > 0) {
@@ -403,9 +450,11 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
             return nullptr;
         }
 
-        uint32_t sx = fonts.shelf_x;
-        uint32_t sy = fonts.shelf_y;
-        uint32_t sh = fonts.shelf_h;
+        // Compute candidate shelf position before mutating fonts.atlas.shelf
+        // so an overflow never corrupts the active shelf or caches a blank glyph.
+        uint32_t sx = fonts.atlas.shelf.x;
+        uint32_t sy = fonts.atlas.shelf.y;
+        uint32_t sh = fonts.atlas.shelf.h;
         if (sx + bw + font_atlas_pad > font_atlas_w) {
             sx = font_atlas_pad;
             sy += sh + font_atlas_pad;
@@ -413,126 +462,54 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
         }
 
         if (sy + bh + font_atlas_pad > font_atlas_h) {
-            if (!fonts.atlas_full) {
-                fonts.atlas_full = true;
+            if (!fonts.atlas.full) {
+                fonts.atlas.full = true;
                 errf("font atlas (%ux%u) full", font_atlas_w, font_atlas_h);
             }
             return nullptr;
         }
 
-        fonts.shelf_x = (uint16_t) (sx + bw + font_atlas_pad);
-        fonts.shelf_y = (uint16_t) sy;
-        fonts.shelf_h = locus_max((uint16_t) sh, (uint16_t) bh);
+        fonts.atlas.shelf.x = (uint16_t) (sx + bw + font_atlas_pad);
+        fonts.atlas.shelf.y = (uint16_t) sy;
+        fonts.atlas.shelf.h = locus_max((uint16_t) sh, (uint16_t) bh);
 
         fonts_upload_glyph((uint16_t) sx, (uint16_t) sy, bmp);
 
-        entry.bmp_w = bw;
-        entry.bmp_h = bh;
-        entry.u0 = (float) sx / (float) font_atlas_w;
-        entry.v0 = (float) sy / (float) font_atlas_h;
-        entry.u1 = (float) (sx + bw) / (float) font_atlas_w;
-        entry.v1 = (float) (sy + bh) / (float) font_atlas_h;
+        entry.bmp.w = bw;
+        entry.bmp.h = bh;
+        entry.uv.u0 = (float) sx / (float) font_atlas_w;
+        entry.uv.v0 = (float) sy / (float) font_atlas_h;
+        entry.uv.u1 = (float) (sx + bw) / (float) font_atlas_w;
+        entry.uv.v1 = (float) (sy + bh) / (float) font_atlas_h;
     }
 
-    if (fonts.glyph_len == fonts.glyph_cap) {
-        size_t old = fonts.glyph_cap;
-        fonts.glyph_cap = fonts.glyph_cap ? fonts.glyph_cap * 2 : 128;
-        fonts.glyphs = mem_array_realloc_t(fonts.glyphs, old, fonts.glyph_cap);
+    if (fonts.glyphs.len == fonts.glyphs.cap) {
+        size_t old = fonts.glyphs.cap;
+        fonts.glyphs.cap = fonts.glyphs.cap ? fonts.glyphs.cap * 2 : 128;
+        fonts.glyphs.data = mem_array_realloc_t(
+                fonts.glyphs.data, old, fonts.glyphs.cap);
     }
 
-    size_t idx = fonts.glyph_len++;
-    fonts.glyphs[idx] = entry;
-    struct htable_ret put_ret = htable_put(&fonts.glyph_map, key, idx);
+    size_t idx = fonts.glyphs.len++;
+    fonts.glyphs.data[idx] = entry;
+    struct htable_ret put_ret = htable_put(&fonts.glyphs.map, key, idx);
     assert(put_ret.ok);
 
-    return &fonts.glyphs[idx];
+    return &fonts.glyphs.data[idx];
 }
 
-static double fonts_kern(
-        struct font_spec spec,
-        uint32_t prev_cp, uint32_t prev_gid,
-        uint32_t cp, uint32_t gid)
+static double fonts_kern(struct font_spec spec, uint32_t prev_gid, uint32_t gid)
 {
-    if (fonts.test_mode) {
-        struct htable_ret ret = htable_get(&fonts.test_kernings, font_test_kern_key(prev_cp, cp));
-        return ret.ok ? (double) (unit) ret.value : 0.0;
-    }
-
     if (!prev_gid || !gid) return 0.0;
 
-    FT_Face face = fonts.faces[spec.face];
+    FT_Face face = fonts.ft.faces[spec.face];
     if (!FT_HAS_KERNING(face)) return 0.0;
 
     fonts_set_px(spec.face, fonts_cache_px(spec));
 
     FT_Vector delta = {0};
     ft_err(FT_Get_Kerning(face, prev_gid, gid, FT_KERNING_DEFAULT, &delta));
-    return ((double) delta.x / 64.0) * fonts_advance_scale(spec);
-}
-
-
-// -----------------------------------------------------------------------------
-// test hooks
-// -----------------------------------------------------------------------------
-
-static struct font_metrics fonts_test_effective_metrics(struct font_spec spec)
-{
-    if (fonts.test_has_metrics) return fonts.test_metrics;
-
-    unit line_h = spec.px ? (unit) spec.px : 14;
-    unit descent = line_h / 4;
-    unit ascent = line_h - descent;
-    unit char_w = locus_max((unit) 1, line_h / 2);
-    return (struct font_metrics) {
-        .line_h = line_h,
-        .ascent = ascent,
-        .descent = descent,
-        .space_w = char_w,
-        .mono_w = char_w,
-    };
-}
-
-static double fonts_test_advance(struct font_metrics m, uint32_t cp)
-{
-    struct htable_ret ret = htable_get(&fonts.test_advances, font_test_adv_key(cp));
-    if (ret.ok) return (double) (unit) ret.value;
-    return cp == ' ' ? (double) m.space_w : (double) m.mono_w;
-}
-
-void font_test_set_metrics(struct font_metrics m)
-{
-    fonts.test_mode = true;
-    fonts.test_has_metrics = true;
-    fonts.test_metrics = m;
-}
-
-void font_test_set_advance(uint32_t codepoint, unit advance)
-{
-    fonts.test_mode = true;
-    uint64_t key = font_test_adv_key(codepoint);
-    if (!htable_put(&fonts.test_advances, key, (uint64_t) advance).ok) {
-        struct htable_ret ret = htable_xchg(&fonts.test_advances, key, (uint64_t) advance);
-        assert(ret.ok);
-    }
-}
-
-void font_test_set_kerning(uint32_t left, uint32_t right, unit kern)
-{
-    fonts.test_mode = true;
-    uint64_t key = font_test_kern_key(left, right);
-    if (!htable_put(&fonts.test_kernings, key, (uint64_t) kern).ok) {
-        struct htable_ret ret = htable_xchg(&fonts.test_kernings, key, (uint64_t) kern);
-        assert(ret.ok);
-    }
-}
-
-void font_test_clear_overrides(void)
-{
-    fonts.test_mode = false;
-    fonts.test_has_metrics = false;
-    fonts.test_metrics = (struct font_metrics) {0};
-    htable_free(&fonts.test_advances);
-    htable_free(&fonts.test_kernings);
+    return ft_26_6_to_px(delta.x) * fonts_advance_scale(spec);
 }
 
 
@@ -542,23 +519,23 @@ void font_test_clear_overrides(void)
 
 struct font_metrics font_metrics(struct font_spec spec)
 {
-    if (fonts.test_mode) return fonts_test_effective_metrics(spec);
-
-    assert(spec.face > font_face_nil && spec.face < font_face_len);
+    assert(spec.face > font_face_nil);
     assert(spec.px > 0);
     fonts_ensure_ft();
+    assert(spec.face < fonts.ft.len);
 
     struct font_cache_px cache_px = fonts_cache_px(spec);
     fonts_set_px(spec.face, cache_px);
 
-    FT_Face face = fonts.faces[spec.face];
+    FT_Face face = fonts.ft.faces[spec.face];
     double y_scale = spec.mode == font_mode_raster
         ? (1.0 / (double) fonts_scale().y)
         : ((double) spec.px / (double) font_sdf_px);
 
-    double phys_asc = (double) face->size->metrics.ascender / 64.0;
-    double phys_desc = (double) (-face->size->metrics.descender) / 64.0;
-    double phys_h = (double) face->size->metrics.height / 64.0;
+    // FreeType's descender is negative (below baseline); negate for positive DIP height.
+    double phys_asc = ft_26_6_to_px(face->size->metrics.ascender);
+    double phys_desc = ft_26_6_to_px(-face->size->metrics.descender);
+    double phys_h = ft_26_6_to_px(face->size->metrics.height);
     if (phys_desc < 0.0) phys_desc = 0.0;
 
     unit ascent = locus_max((unit) 1, (unit) lround(phys_asc * y_scale));
@@ -566,6 +543,8 @@ struct font_metrics font_metrics(struct font_spec spec)
     unit line_h = locus_max(ascent + descent, (unit) lround(phys_h * y_scale));
 
     double adv_scale = fonts_advance_scale(spec);
+    // Query ' ' for natural word-spacing gaps and '0' for CSS-like 1ch tabular
+    // digit width (used by fixed-capacity inputs, numeric readouts, & scroll steps).
     const struct font_glyph *sp = fonts_glyph(spec, ' ');
     double sp_adv = sp ? (double) sp->advance * adv_scale : (double) spec.px * 0.5;
     const struct font_glyph *zero = fonts_glyph(spec, '0');
@@ -580,143 +559,141 @@ struct font_metrics font_metrics(struct font_spec spec)
     };
 }
 
-struct dim font_measure(struct font_spec spec, struct str s)
+// Shared pen state for UTF-8 glyph lookup, kerning, and line stepping
+// across font_measure(), font_cursor(), font_hit_test(), and render_text*().
+struct font_pen
+{
+    struct font_spec spec;
+    struct font_metrics metrics;
+    double adv_scale;
+    double x;
+    unit y;
+    uint32_t prev_gid;
+    bool has_prev;
+};
+
+static struct font_pen font_pen_init(struct font_spec spec)
 {
     struct font_metrics m = font_metrics(spec);
-    if (!s.len) return make_dim(0, m.line_h);
+    return (struct font_pen) {
+        .spec = spec,
+        .metrics = m,
+        .adv_scale = fonts_advance_scale(spec),
+    };
+}
 
-    double adv_scale = !fonts.test_mode ? fonts_advance_scale(spec) : 1.0;
+static void font_pen_newline(struct font_pen *pen)
+{
+    pen->x = 0.0;
+    pen->y += pen->metrics.line_h;
+    pen->has_prev = false;
+}
 
-    double pen_x = 0.0;
+// Resolves the glyph for cp, applies kerning against the previous glyph onto
+// pen->x, and returns the glyph's logical advance in *out_adv without advancing
+// pen->x yet (callers draw/hit-test at pen->x, then add *out_adv).
+static const struct font_glyph *font_pen_step(
+        struct font_pen *pen, uint32_t cp, double *out_adv)
+{
+    const struct font_glyph *g = fonts_glyph(pen->spec, cp);
+    if (!g) {
+        pen->has_prev = false;
+        return nullptr;
+    }
+
+    if (pen->has_prev) pen->x += fonts_kern(pen->spec, pen->prev_gid, g->gid);
+    *out_adv = (double) g->advance * pen->adv_scale;
+    pen->prev_gid = g->gid;
+    pen->has_prev = true;
+    return g;
+}
+
+static void font_pen_advance(struct font_pen *pen, uint32_t cp)
+{
+    double adv = 0.0;
+    if (font_pen_step(pen, cp, &adv)) pen->x += adv;
+}
+
+struct dim font_measure(struct font_spec spec, struct str s)
+{
+    struct font_pen pen = font_pen_init(spec);
+    if (!s.len) return make_dim(0, pen.metrics.line_h);
+
     double max_w = 0.0;
-    size_t lines = 1;
-    uint32_t prev_cp = 0, prev_gid = 0;
-    bool has_prev = false;
 
     const char *it = s.str;
     const char *end = s.str + s.len;
     while (it < end) {
-        uint32_t cp = font_utf8_next(&it, end);
+        uint32_t cp = str_utf8_decode(&it, end);
         if (cp == '\n') {
-            max_w = locus_max(max_w, pen_x);
-            pen_x = 0.0;
-            has_prev = false;
-            lines++;
+            max_w = locus_max(max_w, pen.x);
+            font_pen_newline(&pen);
             continue;
         }
-        if (cp < 0x20) continue;
-
-        if (fonts.test_mode) {
-            if (has_prev) pen_x += fonts_kern(spec, prev_cp, 0, cp, 0);
-            pen_x += fonts_test_advance(m, cp);
-            prev_cp = cp;
-            has_prev = true;
-            continue;
-        }
-
-        const struct font_glyph *g = fonts_glyph(spec, cp);
-        if (!g) {
-            has_prev = false;
-            continue;
-        }
-        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g->gid);
-        pen_x += (double) g->advance * adv_scale;
-        prev_cp = cp;
-        prev_gid = g->gid;
-        has_prev = true;
+        if (!str_is_ctrl(cp)) font_pen_advance(&pen, cp);
     }
 
-    max_w = locus_max(max_w, pen_x);
-    return make_dim((unit) lround(max_w), (unit) lines * m.line_h);
+    max_w = locus_max(max_w, pen.x);
+    return make_dim((unit) lround(max_w), pen.y + pen.metrics.line_h);
 }
 
-unit font_cursor_x(struct font_spec spec, struct str s, size_t byte_off)
+struct pos font_cursor(struct font_spec spec, struct str s, size_t byte_off)
 {
+    struct font_pen pen = font_pen_init(spec);
+
     size_t clamped = locus_min(byte_off, s.len);
-    if (!clamped) return 0;
-
-    struct font_metrics m = font_metrics(spec);
-    double adv_scale = !fonts.test_mode ? fonts_advance_scale(spec) : 1.0;
-
-    double pen_x = 0.0;
-    uint32_t prev_cp = 0, prev_gid = 0;
-    bool has_prev = false;
+    if (!clamped) return make_pos(0, 0);
 
     const char *it = s.str;
     const char *target = s.str + clamped;
     const char *end = s.str + s.len;
     while (it < target) {
         const char *next = it;
-        uint32_t cp = font_utf8_next(&next, end);
+        uint32_t cp = str_utf8_decode(&next, end);
+        // If byte_off lands mid-codepoint, stop before that incomplete glyph.
         if (next > target) break;
         it = next;
-        if (cp < 0x20) continue;
-
-        if (fonts.test_mode) {
-            if (has_prev) pen_x += fonts_kern(spec, prev_cp, 0, cp, 0);
-            pen_x += fonts_test_advance(m, cp);
-            prev_cp = cp;
-            has_prev = true;
+        if (cp == '\n') {
+            font_pen_newline(&pen);
             continue;
         }
-
-        const struct font_glyph *g = fonts_glyph(spec, cp);
-        if (!g) {
-            has_prev = false;
-            continue;
-        }
-        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g->gid);
-        pen_x += (double) g->advance * adv_scale;
-        prev_cp = cp;
-        prev_gid = g->gid;
-        has_prev = true;
+        if (!str_is_ctrl(cp)) font_pen_advance(&pen, cp);
     }
 
-    return (unit) lround(pen_x);
+    return make_pos((unit) lround(pen.x), pen.y);
 }
 
-size_t font_hit_test(struct font_spec spec, struct str s, unit x)
+size_t font_hit_test(struct font_spec spec, struct str s, struct pos pos)
 {
-    if (x <= 0 || !s.len) return 0;
+    struct font_pen pen = font_pen_init(spec);
+    if (!s.len || pos.y < 0) return 0;
 
-    struct font_metrics m = font_metrics(spec);
-    double adv_scale = !fonts.test_mode ? fonts_advance_scale(spec) : 1.0;
-
-    double pen_x = 0.0;
-    uint32_t prev_cp = 0, prev_gid = 0;
-    bool has_prev = false;
+    size_t target_line = (size_t) (pos.y / pen.metrics.line_h);
+    size_t line = 0;
 
     const char *it = s.str;
     const char *end = s.str + s.len;
+    while (line < target_line && it < end) {
+        uint32_t cp = str_utf8_decode(&it, end);
+        if (cp == '\n') line++;
+    }
+    if (line < target_line) return s.len;
+    if (pos.x <= 0) return (size_t) (it - s.str);
+
     while (it < end) {
         const char *char_start = it;
-        uint32_t cp = font_utf8_next(&it, end);
-        if (cp < 0x20) continue;
+        uint32_t cp = str_utf8_decode(&it, end);
+        if (cp == '\n') return (size_t) (char_start - s.str);
+        if (str_is_ctrl(cp)) continue;
 
         double adv = 0.0;
-        uint32_t gid = 0;
-        if (fonts.test_mode) {
-            if (has_prev) pen_x += fonts_kern(spec, prev_cp, 0, cp, 0);
-            adv = fonts_test_advance(m, cp);
-        }
-        else {
-            const struct font_glyph *g = fonts_glyph(spec, cp);
-            if (!g) {
-                has_prev = false;
-                continue;
-            }
-            if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g->gid);
-            adv = (double) g->advance * adv_scale;
-            gid = g->gid;
-        }
+        if (!font_pen_step(&pen, cp, &adv)) continue;
 
-        if ((double) x < pen_x + (adv * 0.5))
+        // Snap clicks on the left half of a glyph before it, right half after.
+        if ((double) pos.x < pen.x + (adv * 0.5))
             return (size_t) (char_start - s.str);
 
-        pen_x += adv;
-        prev_cp = cp;
-        prev_gid = gid;
-        has_prev = true;
+        pen.x += adv;
     }
 
     return s.len;

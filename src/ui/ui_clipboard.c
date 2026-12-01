@@ -56,18 +56,18 @@ size_t ui_clipboard_paste(char *dst, size_t len)
 void ui_clipboard_copy(const char *src, size_t len)
 {
     strbuf_set(&ui_clipboard, make_str(src, len));
-    if (engine_has_gl()) engine_clipboard_set(strbuf_str(&ui_clipboard));
+    if (engine_has_gl()) engine_clipboard_set(&ui_clipboard);
     ux_log(st_info, "%zu characters copied", len);
 }
 
 void ui_clipboard_copy_hex(uint64_t val)
 {
     strbuf_setf(&ui_clipboard, "0x%lX", val);
-    if (engine_has_gl()) engine_clipboard_set(strbuf_str(&ui_clipboard));
+    if (engine_has_gl()) engine_clipboard_set(&ui_clipboard);
 }
 
 void ui_clipboard_clear(void)
 {
     strbuf_clear(&ui_clipboard);
-    if (engine_has_gl()) engine_clipboard_set(str_nil());
+    if (engine_has_gl()) engine_clipboard_set(&ui_clipboard);
 }

@@ -254,8 +254,21 @@ inline void str_to_lower_case(char *str, size_t len)
 }
 
 inline bool str_is_space(char c) { return (unsigned char) c <= 0x20; }
+inline bool str_is_ctrl(uint32_t cp) { return cp < 0x20 || cp == 0x7F; }
 
 char str_keycode_shift(unsigned char c);
+
+
+// -----------------------------------------------------------------------------
+// utf8
+// -----------------------------------------------------------------------------
+
+constexpr uint32_t str_utf8_replacement = 0xFFFD;
+
+uint32_t str_utf8_decode(const char **it, const char *end);
+size_t str_utf8_encode(uint32_t cp, char out[4]);
+size_t str_utf8_prev(struct str s, size_t pos);
+size_t str_utf8_next(struct str s, size_t pos);
 
 
 // -----------------------------------------------------------------------------

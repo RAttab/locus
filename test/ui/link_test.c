@@ -25,8 +25,8 @@ static void link_check_click_case(
     ui_link_render(&link, &layout);
     render_clear();
 
-    ev_test_mouse(click_pos, true);
-    ev_test_button(ev_button_left, state, ev_mods_nil);
+    ev_inject_mouse(click_pos, true);
+    ev_inject_button(ev_button_left, state, ev_mods_nil);
 
     expect_eq(ui_link_event(&link), exp_fire);
     if (exp_consumed) expect_null(ev_next_button(nullptr));

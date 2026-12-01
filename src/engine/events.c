@@ -46,7 +46,7 @@ static_assert(offsetof(struct event, data) == 0);
 // unlikely but if someone rolls their face across the keyboard...?
 constexpr size_t ev_queue_len = 256;
 
-struct
+static struct
 {
     struct
     {
@@ -61,8 +61,6 @@ struct
         size_t len, count[ev_type_len];
         struct event queue[ev_queue_len];
     } io;
-
-    double scroll_acc_x, scroll_acc_y;
 
     struct
     {
@@ -265,23 +263,13 @@ void ev_consume_button(const struct ev_button *ev)
 
 static void ev_scroll_fn(GLFWwindow *, double xoff, double yoff)
 {
-    events.scroll_acc_x += xoff;
-    events.scroll_acc_y += yoff;
-
-    double ix = trunc(events.scroll_acc_x);
-    double iy = trunc(events.scroll_acc_y);
-    events.scroll_acc_x -= ix;
-    events.scroll_acc_y -= iy;
-
-    unit dx = (unit) ix;
-    unit dy = (unit) iy;
-    if (!dx && !dy) return;
+    if (xoff == 0.0 && yoff == 0.0) return;
 
     struct ev_scroll *ev = ev_push(ev_type_scroll);
     if (!ev) return;
 
-    ev->dx = dx;
-    ev->dy = dy;
+    ev->dx = xoff;
+    ev->dy = yoff;
     engine_redraw();
 }
 
@@ -363,9 +351,6 @@ static void ev_mouse_init(void)
 
 static void events_init(void)
 {
-    events.scroll_acc_x = 0.0;
-    events.scroll_acc_y = 0.0;
-
     GLFWwindow *win = engine_window();
     glfwSetKeyCallback(win, &ev_key_fn);
     glfwSetCharCallback(win, &ev_char_fn);
@@ -398,15 +383,15 @@ static bool events_any(void)
 
 
 // -----------------------------------------------------------------------------
-// test hooks
+// inject
 // -----------------------------------------------------------------------------
 
-void ev_test_reset(void)
+void ev_inject_reset(void)
 {
     memset(&events, 0, sizeof(events));
 }
 
-void ev_test_mouse(struct pos pos, bool in)
+void ev_inject_mouse(struct pos pos, bool in)
 {
     events.mouse.prev = events.mouse.ev.p;
     events.mouse.ev.p = pos;
@@ -414,12 +399,7 @@ void ev_test_mouse(struct pos pos, bool in)
     events.mouse.update = true;
 }
 
-void ev_test_mouse_raw(double x, double y)
-{
-    ev_test_mouse(ev_mouse_convert(x, y), true);
-}
-
-void ev_test_key(uint16_t c, enum ev_state state, enum ev_mods mods)
+void ev_inject_key(uint16_t c, enum ev_state state, enum ev_mods mods)
 {
     struct ev_key *ev = ev_push(ev_type_key);
     if (!ev) return;
@@ -431,7 +411,7 @@ void ev_test_key(uint16_t c, enum ev_state state, enum ev_mods mods)
     ev->mods = mods;
 }
 
-void ev_test_text(uint32_t codepoint)
+void ev_inject_text(uint32_t codepoint)
 {
     if (!codepoint) return;
 
@@ -441,7 +421,7 @@ void ev_test_text(uint32_t codepoint)
     ev->codepoint = codepoint;
 }
 
-void ev_test_button(uint8_t button, enum ev_state state, enum ev_mods mods)
+void ev_inject_button(uint8_t button, enum ev_state state, enum ev_mods mods)
 {
     events.mouse.buttons[ev_button_index(button)] = state;
 
@@ -453,7 +433,7 @@ void ev_test_button(uint8_t button, enum ev_state state, enum ev_mods mods)
     ev->mods = mods;
 }
 
-void ev_test_scroll(unit dx, unit dy)
+void ev_inject_scroll(double dx, double dy)
 {
     struct ev_scroll *ev = ev_push(ev_type_scroll);
     if (!ev) return;

@@ -36,7 +36,7 @@ struct ui_tabs
     struct ui_tabs_style s;
 
     size_t chars;
-    unit last_x, last_w;
+    struct { unit x, w; } last;
 
     bool update;
     struct { bool show; unit x, w; } left, right;

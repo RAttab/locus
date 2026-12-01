@@ -88,18 +88,18 @@ static void panel_event_click_menu_and_close(void)
     render_clear();
 
     // Click inside title panel acquires focus.
-    ev_test_mouse(make_pos(win->w.x + 10, win->w.y + win->w.h - 10), true);
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(make_pos(win->w.x + 10, win->w.y + win->w.h - 10), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_eq(ui_focus_panel(), win);
-    ev_test_reset();
+    ev_inject_reset();
 
     // Click inside menu bar must NOT steal focus from active titled panel.
-    ev_test_mouse(make_pos(menu->w.x + 10, menu->w.y + 5), true);
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(make_pos(menu->w.x + 10, menu->w.y + 5), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(menu), ui_panel_ev_nil);
     expect_eq(ui_focus_panel(), win);
-    ev_test_reset();
+    ev_inject_reset();
 
     // ui_panel_focus(menu) and ui_panel_show(menu) must never focus a menu panel.
     ui_panel_focus(menu);
@@ -110,24 +110,24 @@ static void panel_event_click_menu_and_close(void)
     expect_eq(ui_focus_panel(), win);
 
     // Click title bar consumes down button; click outside win releases focus.
-    ev_test_mouse(make_pos(win->w.x + 10, win->w.y + 4), true);
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(make_pos(win->w.x + 10, win->w.y + 4), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_null(ev_next_button(nullptr));
-    ev_test_reset();
+    ev_inject_reset();
 
-    ev_test_mouse(make_pos(900, 900), true);
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(make_pos(900, 900), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_null(ui_focus_panel());
-    ev_test_reset();
+    ev_inject_reset();
 
     // Click close "X" button on ev_state_up closes and hides titled panel.
     struct pos close_mid = make_pos(
             win->close.w.x + win->close.w.w / 2,
             win->close.w.y + win->close.w.h / 2);
-    ev_test_mouse(close_mid, true);
-    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_mouse(close_mid, true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_close);
     expect(!win->w.visible);
     expect_eq(ui_panel_event(win), ui_panel_ev_skip);
@@ -154,45 +154,45 @@ static void panel_event_tab_cycle(void)
     // Menu panel never consumes Tab even with widgets registered.
     struct ui_button mbtn = ui_button_new(ui_str_c("m"));
     ui_focus_register(menu, &mbtn.w);
-    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(menu), ui_panel_ev_nil);
     expect_not_null(ev_next_key(nullptr));
-    ev_test_reset();
+    ev_inject_reset();
 
     // Unfocused titled panel does not consume Tab.
-    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_null(ui_focus_element());
     expect_not_null(ev_next_key(nullptr));
-    ev_test_reset();
+    ev_inject_reset();
 
     // Focused titled panel cycles forward/backward on Tab/Shift+Tab.
     ui_panel_focus(win);
-    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_eq(ui_focus_element(), &in.w);
     expect_null(ev_next_key(nullptr));
 
-    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_eq(ui_focus_element(), &btn.w);
     expect_null(ev_next_key(nullptr));
 
     // Ctrl+Tab is left unconsumed by ui_panel_event().
-    ev_test_key(ev_key_tab, ev_state_down, ev_mods_ctrl);
+    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_ctrl);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_eq(ui_focus_element(), &btn.w);
     expect_not_null(ev_next_key(nullptr));
-    ev_test_reset();
+    ev_inject_reset();
 
     // When all registered widgets are hidden, Tab returns unconsumed.
     ui_widget_hide(&in.w);
     ui_widget_hide(&btn.w);
     expect_null(ui_focus_element());
-    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_not_null(ev_next_key(nullptr));
-    ev_test_reset();
+    ev_inject_reset();
 
     ui_button_free(&mbtn);
     ui_button_free(&btn);
@@ -215,9 +215,9 @@ static void panel_event_consume_test(void)
     render_clear();
 
     ui_panel_focus(win);
-    ev_test_mouse(make_pos(win->w.x + 10, win->w.y + 40), true);
-    ev_test_key('k', ev_state_down, ev_mods_nil);
-    ev_test_button(ev_button_right, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(make_pos(win->w.x + 10, win->w.y + 40), true);
+    ev_inject_key('k', ev_state_down, ev_mods_nil);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
 
     ui_panel_event_consume(win);
     expect_null(ev_next_key(nullptr));

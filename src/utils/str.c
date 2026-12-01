@@ -33,6 +33,7 @@ extern inline char str_lower_case(char c);
 extern inline void str_to_upper_case(char *str, size_t len);
 extern inline void str_to_lower_case(char *str, size_t len);
 extern inline bool str_is_space(char c);
+extern inline bool str_is_ctrl(uint32_t cp);
 
 extern inline int rowcol_cmp(struct rowcol lhs, struct rowcol rhs);
 extern inline struct rowcol make_rowcol(uint16_t row, uint16_t col);
@@ -809,6 +810,113 @@ char str_keycode_shift(unsigned char c)
     if (c >= array_len(str_keycode_shift_map)) return c;
     char result = str_keycode_shift_map[c];
     return result ? result : c;
+}
+
+
+// -----------------------------------------------------------------------------
+// utf8
+// -----------------------------------------------------------------------------
+
+// Decodes one UTF-8 codepoint from [*it, end), rejecting overlong sequences,
+// UTF-16 surrogates, and values > U+10FFFF. Invalid bytes advance by 1 and
+// yield str_utf8_replacement (U+FFFD) so callers never overread or stall.
+uint32_t str_utf8_decode(const char **it, const char *end)
+{
+    assert(*it < end);
+    const uint8_t *p = (const uint8_t *) *it;
+    size_t avail = (size_t) (end - *it);
+    uint8_t b0 = p[0];
+
+    if (b0 < 0x80) {
+        *it += 1;
+        return b0;
+    }
+
+    if ((b0 & 0xE0) == 0xC0 && avail >= 2) {
+        uint8_t b1 = p[1];
+        if ((b1 & 0xC0) == 0x80) {
+            uint32_t cp = ((uint32_t) (b0 & 0x1F) << 6) | (uint32_t) (b1 & 0x3F);
+            if (cp >= 0x80) {
+                *it += 2;
+                return cp;
+            }
+        }
+    }
+    else if ((b0 & 0xF0) == 0xE0 && avail >= 3) {
+        uint8_t b1 = p[1], b2 = p[2];
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+            uint32_t cp = ((uint32_t) (b0 & 0x0F) << 12)
+                        | ((uint32_t) (b1 & 0x3F) << 6)
+                        | (uint32_t) (b2 & 0x3F);
+            if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                *it += 3;
+                return cp;
+            }
+        }
+    }
+    else if ((b0 & 0xF8) == 0xF0 && avail >= 4) {
+        uint8_t b1 = p[1], b2 = p[2], b3 = p[3];
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+            uint32_t cp = ((uint32_t) (b0 & 0x07) << 18)
+                        | ((uint32_t) (b1 & 0x3F) << 12)
+                        | ((uint32_t) (b2 & 0x3F) << 6)
+                        | (uint32_t) (b3 & 0x3F);
+            if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                *it += 4;
+                return cp;
+            }
+        }
+    }
+
+    *it += 1;
+    return str_utf8_replacement;
+}
+
+size_t str_utf8_encode(uint32_t cp, char out[4])
+{
+    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+        return 0;
+
+    if (cp <= 0x7F) {
+        out[0] = (char) cp;
+        return 1;
+    }
+    if (cp <= 0x7FF) {
+        out[0] = (char) (0xC0 | (cp >> 6));
+        out[1] = (char) (0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp <= 0xFFFF) {
+        out[0] = (char) (0xE0 | (cp >> 12));
+        out[1] = (char) (0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char) (0x80 | (cp & 0x3F));
+        return 3;
+    }
+
+    out[0] = (char) (0xF0 | (cp >> 18));
+    out[1] = (char) (0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (char) (0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (char) (0x80 | (cp & 0x3F));
+    return 4;
+}
+
+size_t str_utf8_prev(struct str s, size_t pos)
+{
+    pos = locus_min(pos, s.len);
+    if (!pos) return 0;
+    pos--;
+    while (pos > 0 && ((unsigned char) s.str[pos] & 0xC0) == 0x80)
+        pos--;
+    return pos;
+}
+
+size_t str_utf8_next(struct str s, size_t pos)
+{
+    if (pos >= s.len) return s.len;
+    pos++;
+    while (pos < s.len && ((unsigned char) s.str[pos] & 0xC0) == 0x80)
+        pos++;
+    return pos;
 }
 
 

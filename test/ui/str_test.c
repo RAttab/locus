@@ -66,19 +66,25 @@ static void str_proportional_measure(void)
 {
     ui_test_begin();
 
-    font_test_set_advance('i', 4);
-    font_test_set_advance('W', 16);
+    struct font_metrics base_m = font_metrics(ui_st.font.base);
+    struct font_metrics mono_m = font_metrics(ui_st.font.mono);
 
-    struct ui_str prop = ui_str_c("iiWW");
-    struct dim prop_dim = ui_str_dim(&prop, ui_st.font.base);
-    expect_eq(prop_dim.w, 40);
-    expect_eq(prop_dim.h, 16);
-    ui_str_free(&prop);
+    struct ui_str narrow = ui_str_c("iiii");
+    struct ui_str wide = ui_str_c("WWWW");
+    struct dim narrow_dim = ui_str_dim(&narrow, ui_st.font.base);
+    struct dim wide_dim = ui_str_dim(&wide, ui_st.font.base);
+    expect_eq(narrow_dim.w, font_measure(ui_st.font.base, str_lit("iiii")).w);
+    expect_eq(wide_dim.w, font_measure(ui_st.font.base, str_lit("WWWW")).w);
+    expect_lt(narrow_dim.w, wide_dim.w);
+    expect_eq(narrow_dim.h, base_m.line_h);
+    expect_eq(wide_dim.h, base_m.line_h);
+    ui_str_free(&wide);
+    ui_str_free(&narrow);
 
     struct ui_str fixed = ui_str_v(4);
     struct dim fixed_dim = ui_str_dim(&fixed, ui_st.font.mono);
-    expect_eq(fixed_dim.w, 4 * font_metrics(ui_st.font.mono).mono_w);
-    expect_eq(fixed_dim.h, 16);
+    expect_eq(fixed_dim.w, 4 * mono_m.mono_w);
+    expect_eq(fixed_dim.h, mono_m.line_h);
     ui_str_free(&fixed);
 
     ui_test_end();
