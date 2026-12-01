@@ -75,7 +75,7 @@ static void render_buffer_init(
     default: { assert(false); }
     }
 
-    if (!engine_window()) return;
+    if (!engine_has_gl()) return;
 
     glGenVertexArrays(1, &buffer->vao);
     glBindVertexArray(buffer->vao);
@@ -182,7 +182,7 @@ static void render_buffer_close(struct render_buffer *buffer)
     mem_free(buffer->e);
     mem_free(buffer->v.raw);
 
-    if (engine_window()) {
+    if (engine_has_gl()) {
         glDeleteBuffers(1, &buffer->ebo);
         glDeleteBuffers(1, &buffer->vbo);
         glDeleteVertexArrays(1, &buffer->vao);
@@ -369,7 +369,7 @@ void render_layer_pop(void)
 
 void render_clear(void)
 {
-    if (engine_window())
+    if (engine_has_gl())
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     for (render_layer layer = 0; layer < render.layers.max; ++layer)
@@ -388,7 +388,8 @@ void render_draw(void)
         for (enum render_type type = 0; type < render_type_len; ++type)
             render_buffer_draw(&render.buffer[layer][type]);
 
-    glfwSwapBuffers(engine_window());
+    if (engine_has_gl())
+        glfwSwapBuffers(engine_window());
 }
 
 static struct render_buffer *render_buffer(

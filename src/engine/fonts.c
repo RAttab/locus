@@ -50,6 +50,7 @@ struct font
     size_t len;
 
     uint32_t pt;
+    unit tex_w, tex_h;
     struct font_glyph glyph;
     uint32_t *texels;
 };
@@ -120,34 +121,7 @@ static FT_Library ft_library;
         err;                                                            \
     })
 
-static uint32_t fonts_face_pt(FT_Face face, struct dpi dpi)
-{
-    // Empirical tests indicates that % is the one character that consistently
-    // gives us the width of the face in all 3 of our font types.
-    unit face_width(uint32_t pt)
-    {
-        ft_err(FT_Set_Char_Size(face, 0, pt, dpi.h, dpi.v));
-        ft_err(FT_Load_Char(face, '%', FT_LOAD_RENDER));
-        return face->glyph->metrics.width;
-    }
-
-    const uint32_t one = 1U << 6;
-    const unit target = (engine_viewport().w / engine_cols_len) * 64;
-
-    unit width = 0;
-    uint32_t pt = one;
-    for (; (width = face_width(pt)) < target; pt += one);
-    if (width == target) return pt;
-
-    for (uint32_t first = pt - one, last = pt; first < last; ) {
-        pt = (last - first) / 2;
-        width = face_width(pt);
-        if (width == target) return pt;
-        if (width < target) { last = pt; } else { first = pt; }
-    }
-
-    return pt;
-}
+constexpr float fonts_base_px = 14.0f;
 
 static void fonts_freetype(struct font *font)
 {
@@ -161,9 +135,12 @@ static void fonts_freetype(struct font *font)
     ft_err(FT_Open_Face(ft_library, &args, 0, &face));
     assert(FT_IS_SCALABLE(face));
 
-    struct dpi dpi = engine_dpi();
-    const uint32_t pt = fonts_face_pt(face, dpi);
-    ft_err(FT_Set_Char_Size(face, 0, pt, dpi.h, dpi.v));
+    struct engine_scale scale = engine_scale();
+    if (scale.x <= 0.0f) scale.x = 1.0f;
+    if (scale.y <= 0.0f) scale.y = 1.0f;
+
+    const uint32_t pt = (uint32_t) lround((double) fonts_base_px * 64.0 * (double) scale.y);
+    ft_err(FT_Set_Char_Size(face, 0, pt, 72, 72));
 
     int64_t width = 0;
     int64_t ascender = 0;
@@ -176,38 +153,32 @@ static void fonts_freetype(struct font *font)
         descender = locus_max(descender, metrics->height - metrics->horiBearingY);
     }
 
-    struct font_glyph glyph = {
-        .w = i64_ceil_div(width, 64),
-        .h = i64_ceil_div(ascender + descender, 64),
-        .baseline = i64_ceil_div(ascender, 64),
-    };
+    const unit tex_w = i64_ceil_div(width, 64);
+    const unit tex_h = i64_ceil_div(ascender + descender, 64);
+    const unit tex_base = i64_ceil_div(ascender, 64);
 
-    const size_t glyph_len = glyph.w * glyph.h;
+    const size_t glyph_len = (size_t) tex_w * (size_t) tex_h;
     uint32_t *texels = mem_array_alloc_t(*texels, glyph_len * fonts_map_len);
 
     // First glyph is blank to deal with all the non-printable characters.
     for (size_t i = 1; i < fonts_map_len; ++i) {
         ft_err(FT_Load_Char(face, fonts_map_first + i - 1, FT_LOAD_RENDER));
         FT_GlyphSlot slot = face->glyph;
-        FT_Glyph_Metrics *metrics = &slot->metrics;
 
         FT_Bitmap *ft_bitmap = &slot->bitmap;
-        assert(ft_bitmap->pitch == (int)ft_bitmap->width);
-        assert(ft_bitmap->width <= glyph.w);
-        assert(ft_bitmap->rows <= glyph.h);
+        assert(ft_bitmap->pitch == (int) ft_bitmap->width);
         assert(ft_bitmap->pixel_mode == FT_PIXEL_MODE_GRAY);
         assert(ft_bitmap->num_grays == 256);
-
-        // Just to confirm that I actually understand how this shit works.
-        assert(metrics->horiBearingX >> 6 == slot->bitmap_left);
 
         uint32_t *out = texels + (glyph_len * i);
         for (size_t y = 0; y < ft_bitmap->rows; ++y) {
             for (size_t x = 0; x < ft_bitmap->width; ++x) {
-                size_t col = x + slot->bitmap_left;
-                size_t row = glyph.baseline - slot->bitmap_top + y;
+                ssize_t col = (ssize_t) x + slot->bitmap_left;
+                ssize_t row = (ssize_t) tex_base - slot->bitmap_top + (ssize_t) y;
+                if (col < 0 || col >= tex_w || row < 0 || row >= tex_h) continue;
+
                 uint8_t in = ft_bitmap->buffer[y * ft_bitmap->width + x];
-                out[row * glyph.w + col] = 0xFFFFFF00 | in;
+                out[(size_t) row * (size_t) tex_w + (size_t) col] = 0xFFFFFF00U | in;
             }
         }
     }
@@ -215,7 +186,13 @@ static void fonts_freetype(struct font *font)
     FT_Done_Face(face);
 
     font->pt = pt;
-    font->glyph = glyph;
+    font->tex_w = tex_w;
+    font->tex_h = tex_h;
+    font->glyph = (struct font_glyph) {
+        .w = locus_max((unit) 1, (unit) lround((double) tex_w / (double) scale.x)),
+        .h = locus_max((unit) 1, (unit) lround((double) tex_h / (double) scale.y)),
+        .baseline = locus_max((unit) 1, (unit) lround((double) tex_base / (double) scale.y)),
+    };
     font->texels = texels;
 }
 
@@ -230,7 +207,7 @@ static void fonts_load(enum render_font type)
 
     glTexImage3D(
             GL_TEXTURE_2D_ARRAY, 0,
-            GL_RGBA, font.glyph.w, font.glyph.h, fonts_map_len, 0,
+            GL_RGBA, font.tex_w, font.tex_h, fonts_map_len, 0,
             GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, font.texels);
     glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
     mem_free(font.texels);

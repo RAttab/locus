@@ -12,6 +12,7 @@ enum event_type : uint8_t
 {
     ev_type_nil = 0,
     ev_type_key,
+    ev_type_text,
     ev_type_button,
     ev_type_scroll,
     ev_type_len,
@@ -30,6 +31,7 @@ struct event
     union
     {
         struct ev_key key;
+        struct ev_text text;
         struct ev_button button;
         struct ev_scroll scroll;
     } data;
@@ -51,7 +53,7 @@ struct
         bool update, in;
         struct ev_mouse ev;
         struct pos prev;
-        enum ev_state buttons[3];
+        enum ev_state buttons[ev_button_len];
     } mouse;
 
     struct
@@ -109,28 +111,65 @@ static void *ev_push(enum event_type type)
 }
 
 
-static void ev_key_fn(GLFWwindow *, int key, int, int action, int mods)
+static enum ev_state ev_state_from_glfw(int action)
 {
-    if (key < 0) return;
-
-    struct ev_key *ev = ev_push(ev_type_key);
-
-    ev->c = key;
-    if (ev->c < INT8_MAX && str_is_upper_case(ev->c))
-        ev->c = str_lower_case(ev->c);
-
     switch (action)
     {
-    case GLFW_RELEASE: { ev->state = ev_state_up; break; }
-    case GLFW_PRESS: { ev->state = ev_state_down; break; }
-    case GLFW_REPEAT: { ev->state = ev_state_repeat; break; }
-    default: { assert(false); }
+    case GLFW_RELEASE: { return ev_state_up; }
+    case GLFW_PRESS:   { return ev_state_down; }
+    case GLFW_REPEAT:  { return ev_state_repeat; }
+    default:           { assert(false); }
+    }
+}
+
+static enum ev_mods ev_mods_from_glfw(int mods)
+{
+    enum ev_mods out = ev_mods_nil;
+    if (mods & GLFW_MOD_ALT) out |= ev_mods_alt;
+    if (mods & GLFW_MOD_CONTROL) out |= ev_mods_ctrl;
+    if (mods & GLFW_MOD_SHIFT) out |= ev_mods_shift;
+    if (mods & GLFW_MOD_CAPS_LOCK) out |= ev_mods_caps_lock;
+    return out;
+}
+
+static uint16_t ev_key_translate(int key)
+{
+    if (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT) {
+        uint16_t c = (uint16_t) key;
+        if (c < INT8_MAX && str_is_upper_case(c))
+            c = str_lower_case(c);
+        return c;
     }
 
-    if (mods & GLFW_MOD_ALT) ev->mods = ev->mods | ev_mods_alt;
-    if (mods & GLFW_MOD_CONTROL) ev->mods = ev->mods | ev_mods_ctrl;
-    if (mods & GLFW_MOD_SHIFT) ev->mods = ev->mods | ev_mods_shift;
-    if (mods & GLFW_MOD_CAPS_LOCK) ev->mods = ev->mods | ev_mods_caps_lock;
+    switch (key)
+    {
+    case GLFW_KEY_ESCAPE:    { return ev_key_escape; }
+    case GLFW_KEY_ENTER:     { return ev_key_return; }
+    case GLFW_KEY_TAB:       { return ev_key_tab; }
+    case GLFW_KEY_BACKSPACE: { return ev_key_backspace; }
+    case GLFW_KEY_INSERT:    { return ev_key_insert; }
+    case GLFW_KEY_DELETE:    { return ev_key_delete; }
+    case GLFW_KEY_RIGHT:     { return ev_key_right; }
+    case GLFW_KEY_LEFT:      { return ev_key_left; }
+    case GLFW_KEY_DOWN:      { return ev_key_down; }
+    case GLFW_KEY_UP:        { return ev_key_up; }
+    case GLFW_KEY_PAGE_UP:   { return ev_key_page_up; }
+    case GLFW_KEY_PAGE_DOWN: { return ev_key_page_down; }
+    case GLFW_KEY_HOME:      { return ev_key_home; }
+    case GLFW_KEY_END:       { return ev_key_end; }
+    default:                 { return ev_key_nil; }
+    }
+}
+
+static void ev_key_fn(GLFWwindow *, int key, int, int action, int mods)
+{
+    uint16_t c = ev_key_translate(key);
+    if (!c) return;
+
+    struct ev_key *ev = ev_push(ev_type_key);
+    ev->c = c;
+    ev->state = ev_state_from_glfw(action);
+    ev->mods = ev_mods_from_glfw(mods);
 }
 
 const struct ev_key *ev_next_key(const struct ev_key *ev)
@@ -144,35 +183,46 @@ void ev_consume_key(const struct ev_key *ev)
 }
 
 
+static void ev_char_fn(GLFWwindow *, unsigned int codepoint)
+{
+    if (!codepoint) return;
+
+    struct ev_text *ev = ev_push(ev_type_text);
+    ev->codepoint = codepoint;
+}
+
+const struct ev_text *ev_next_text(const struct ev_text *ev)
+{
+    return ev_next(ev, ev_type_text);
+}
+
+void ev_consume_text(const struct ev_text *ev)
+{
+    ev_consume(ev, ev_type_text);
+}
+
+
 static size_t ev_button_index(uint8_t button)
 {
-    switch (button)
-    {
-    case ev_button_left: { return 0; }
-    case ev_button_right: { return 1; }
-    case ev_button_middle: { return 2; }
-    default: { assert(false); }
-    }
+    assert(button < ev_button_len);
+    return button;
 }
 
 static void ev_button_fn(GLFWwindow *, int button, int action, int mods)
 {
-    struct ev_button *ev = ev_push(ev_type_button);
-
-    ev->button = button;
-
-    switch (action)
+    enum ev_button_code code = ev_button_len;
+    switch (button)
     {
-    case GLFW_RELEASE: { ev->state = ev_state_up; break; }
-    case GLFW_PRESS: { ev->state = ev_state_down; break; }
-    case GLFW_REPEAT: { ev->state = ev_state_repeat; break; }
-    default: { assert(false); }
+    case GLFW_MOUSE_BUTTON_LEFT:   { code = ev_button_left; break; }
+    case GLFW_MOUSE_BUTTON_RIGHT:  { code = ev_button_right; break; }
+    case GLFW_MOUSE_BUTTON_MIDDLE: { code = ev_button_middle; break; }
+    default:                       { return; }
     }
 
-    if (mods & GLFW_MOD_ALT) ev->mods = ev->mods | ev_mods_alt;
-    if (mods & GLFW_MOD_CONTROL) ev->mods = ev->mods | ev_mods_ctrl;
-    if (mods & GLFW_MOD_SHIFT) ev->mods = ev->mods | ev_mods_shift;
-    if (mods & GLFW_MOD_CAPS_LOCK) ev->mods = ev->mods | ev_mods_caps_lock;
+    struct ev_button *ev = ev_push(ev_type_button);
+    ev->button = code;
+    ev->state = ev_state_from_glfw(action);
+    ev->mods = ev_mods_from_glfw(mods);
 
     events.mouse.buttons[ev_button_index(ev->button)] = ev->state;
 }
@@ -218,11 +268,15 @@ void ev_consume_scroll(const struct ev_scroll *ev)
 
 static struct pos ev_mouse_convert(double x, double y)
 {
-    struct dim bounds = engine_viewport();
-    return make_pos(
-            locus_bound(floor(x), 0, bounds.w),
-            locus_bound(floor(y), 0, bounds.h));
+    struct rect area = engine_area();
+    struct dim win = engine_win_dim();
+    if (win.w <= 0 || win.h <= 0) return pos_nil();
 
+    unit ax = (unit) floor((x * (double) area.w) / (double) win.w);
+    unit ay = (unit) floor((y * (double) area.h) / (double) win.h);
+    return make_pos(
+            locus_bound(ax, 0, area.w),
+            locus_bound(ay, 0, area.h));
 }
 
 static void ev_mouse_move_fn(GLFWwindow *, double x, double y)
@@ -264,8 +318,10 @@ bool ev_mouse_in(struct rect rect)
 
 static void ev_mouse_init(void)
 {
-    double x = 0.0f, y = 0.0f;
-    glfwGetCursorPos(engine_window(), &x, &y);
+    double x = 0.0, y = 0.0;
+    GLFWwindow *win = engine_window();
+    glfwGetCursorPos(win, &x, &y);
+    events.mouse.in = glfwGetWindowAttrib(win, GLFW_HOVERED) != 0;
     events.mouse.ev.p = events.mouse.prev = ev_mouse_convert(x, y);
 }
 
@@ -277,12 +333,19 @@ static void events_init(void)
 {
     GLFWwindow *win = engine_window();
     glfwSetKeyCallback(win, &ev_key_fn);
+    glfwSetCharCallback(win, &ev_char_fn);
     glfwSetMouseButtonCallback(win, &ev_button_fn);
     glfwSetScrollCallback(win, &ev_scroll_fn);
     glfwSetCursorPosCallback(win, &ev_mouse_move_fn);
     glfwSetCursorEnterCallback(win, &ev_mouse_enter_fn);
 
     ev_mouse_init();
+}
+
+static void events_focus(bool focused)
+{
+    if (!focused)
+        memset(events.mouse.buttons, 0, sizeof(events.mouse.buttons));
 }
 
 static void events_close(void) {}
@@ -320,6 +383,14 @@ void ev_test_key(uint16_t c, enum ev_state state, enum ev_mods mods)
         ev->c = str_lower_case(ev->c);
     ev->state = state;
     ev->mods = mods;
+}
+
+void ev_test_text(uint32_t codepoint)
+{
+    if (!codepoint) return;
+
+    struct ev_text *ev = ev_push(ev_type_text);
+    ev->codepoint = codepoint;
 }
 
 void ev_test_button(uint8_t button, enum ev_state state, enum ev_mods mods)

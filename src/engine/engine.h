@@ -11,23 +11,37 @@
 
 constexpr size_t engine_frame_rate = 60;
 
-// Entire UX layout is designed to be 240 columns of our base font glyph due to
-// historical reasons. Not going to change without major changes to UX layout.
-constexpr uint16_t engine_cols_len = 240;
+enum engine_cursor : uint8_t
+{
+    engine_cursor_nil = 0,
+    engine_cursor_arrow,
+    engine_cursor_ibeam,
+    engine_cursor_hand,
+    engine_cursor_crosshair,
+    engine_cursor_hresize,
+    engine_cursor_vresize,
+    engine_cursor_len,
+};
+
+struct engine_scale { float x, y; };
 
 void engine_init(void);
 void engine_close(void);
 bool engine_initialized(void);
+bool engine_has_gl(void);
 
 void engine_test_init(struct dim cell, struct rect area);
 void engine_test_close(void);
 
 struct rect engine_area(void);
 struct dim engine_viewport(void);
-GLFWwindow *engine_window(void);
+struct engine_scale engine_scale(void);
 
-struct dpi { float h, v; };
-struct dpi engine_dpi(void);
+void engine_set_title(const char *title);
+void engine_set_cursor(enum engine_cursor cursor);
+
+void engine_clipboard_set(struct str text);
+[[nodiscard]] struct str engine_clipboard_get(struct strbuf *scratch);
 
 struct dim engine_cell(void);
 unit engine_cell_baseline(void);

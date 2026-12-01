@@ -12,13 +12,17 @@
 struct
 {
     bool init;
+    bool focused;
+    bool redraw;
 
     struct rect area;
+    struct dim win_dim;
+    struct dim viewport;
+    struct engine_scale scale;
     struct font_glyph glyph;
 
-    struct dim viewport;
-    GLFWmonitor *monitor;
     GLFWwindow *window;
+    GLFWcursor *cursors[engine_cursor_len];
 
     threads_id thread;
     struct threads *threads;
@@ -109,6 +113,72 @@ static GLAPIENTRY void gl_error(
 }
 
 
+static void engine_update_metrics(void)
+{
+    int win_w = 0, win_h = 0;
+    glfwGetWindowSize(engine.window, &win_w, &win_h);
+
+    int fb_w = 0, fb_h = 0;
+    glfwGetFramebufferSize(engine.window, &fb_w, &fb_h);
+
+    float scale_x = 1.0f, scale_y = 1.0f;
+    glfwGetWindowContentScale(engine.window, &scale_x, &scale_y);
+    if (scale_x <= 0.0f) scale_x = 1.0f;
+    if (scale_y <= 0.0f) scale_y = 1.0f;
+
+    engine.win_dim = make_dim(win_w, win_h);
+    engine.viewport = make_dim(fb_w, fb_h);
+    engine.scale = (struct engine_scale) { .x = scale_x, .y = scale_y };
+
+    if (fb_w <= 0 || fb_h <= 0 || win_w <= 0 || win_h <= 0)
+        return;
+
+    glViewport(0, 0, fb_w, fb_h);
+
+    unit area_w = win_w;
+    unit area_h = win_h;
+    if (win_w == fb_w && scale_x > 0.0f && scale_y > 0.0f) {
+        area_w = (unit) lround((double) fb_w / (double) scale_x);
+        area_h = (unit) lround((double) fb_h / (double) scale_y);
+    }
+
+    engine.area = make_rect(
+            0, 0,
+            locus_max(area_w, (unit) 1),
+            locus_max(area_h, (unit) 1));
+}
+
+static void engine_fb_size_fn(GLFWwindow *, int, int)
+{
+    engine_update_metrics();
+    engine.redraw = true;
+}
+
+static void engine_win_size_fn(GLFWwindow *, int, int)
+{
+    engine_update_metrics();
+    engine.redraw = true;
+}
+
+static void engine_scale_fn(GLFWwindow *, float, float)
+{
+    engine_update_metrics();
+    engine.redraw = true;
+}
+
+static void engine_refresh_fn(GLFWwindow *)
+{
+    engine.redraw = true;
+}
+
+static void engine_focus_fn(GLFWwindow *, int focused)
+{
+    engine.focused = focused != 0;
+    engine.redraw = true;
+    events_focus(engine.focused);
+}
+
+
 // -----------------------------------------------------------------------------
 // engine
 // -----------------------------------------------------------------------------
@@ -118,37 +188,49 @@ void engine_init(void)
     if (!glfwInit()) glfw_fail("glfwInit");
     glfwSetErrorCallback(&glfw_error);
 
-    engine.monitor = glfwGetPrimaryMonitor();
-    if (!engine.monitor) glfw_fail("glfwGetPrimaryMonitor");
-
-    const GLFWvidmode *mode = glfwGetVideoMode(engine.monitor);
-    if (!mode) glfw_fail("glfwGetVideoMode");
-
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_RED_BITS, mode->redBits);
-    glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
-    glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
-    glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
+#ifdef GLFW_SCALE_FRAMEBUFFER
+    glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_TRUE);
+#endif
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    engine.window = glfwCreateWindow(mode->width, mode->height, "Locus", engine.monitor, nullptr);
+    int init_w = 1280;
+    int init_h = 800;
+    GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+    if (monitor) {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        glfwGetMonitorWorkarea(monitor, &wx, &wy, &ww, &wh);
+        if (ww > 0 && wh > 0) {
+            init_w = locus_min(init_w, ww);
+            init_h = locus_min(init_h, wh);
+        }
+    }
+
+    engine.window = glfwCreateWindow(init_w, init_h, "Locus", nullptr, nullptr);
     if (!engine.window) glfw_fail("glfwCreateWindow");
 
     glfwMakeContextCurrent(engine.window);
-    glfwSwapInterval(0); // 1 for vsync
+    glfwSwapInterval(1);
 
     if (!gladLoadGL(glfwGetProcAddress)) fail("gladLoadGL");
 
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
 
-    int width = 0, height = 0;
-    glfwGetFramebufferSize(engine.window, &width, &height);
-    engine.viewport = make_dim(width, height);
-    glViewport(0, 0, width, height);
+    engine.area = make_rect(0, 0, locus_max(init_w, 1), locus_max(init_h, 1));
+    engine_update_metrics();
+    engine.focused = glfwGetWindowAttrib(engine.window, GLFW_FOCUSED) != 0;
+    engine.redraw = true;
 
-    glfwSetInputMode(engine.window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+    glfwSetFramebufferSizeCallback(engine.window, &engine_fb_size_fn);
+    glfwSetWindowSizeCallback(engine.window, &engine_win_size_fn);
+    glfwSetWindowContentScaleCallback(engine.window, &engine_scale_fn);
+    glfwSetWindowRefreshCallback(engine.window, &engine_refresh_fn);
+    glfwSetWindowFocusCallback(engine.window, &engine_focus_fn);
 
     events_init();
     shaders_init();
@@ -156,10 +238,6 @@ void engine_init(void)
     engine.glyph = fonts_init();
     render_init();
     ux_init();
-
-    engine.area.x = engine.area.y = 0;
-    engine.area.w = engine.glyph.w * engine_cols_len;
-    engine.area.h = (engine.area.w * engine.viewport.h) / engine.viewport.w;
 
     engine.init = true;
 }
@@ -173,7 +251,15 @@ void engine_close(void)
     shaders_close();
     events_close();
 
+    for (enum engine_cursor c = 1; c < engine_cursor_len; ++c) {
+        if (engine.cursors[c]) {
+            glfwDestroyCursor(engine.cursors[c]);
+            engine.cursors[c] = nullptr;
+        }
+    }
+
     glfwDestroyWindow(engine.window);
+    engine.window = nullptr;
     glfwTerminate();
 }
 
@@ -182,13 +268,20 @@ bool engine_initialized(void)
     return engine.init;
 }
 
+bool engine_has_gl(void)
+{
+    return engine.window != nullptr;
+}
+
 void engine_test_init(struct dim cell, struct rect area)
 {
     engine = (typeof(engine)) {
         .init = true,
         .area = area,
-        .glyph = { .w = cell.w, .h = cell.h, .baseline = cell.h },
+        .win_dim = rect_dim(area),
         .viewport = rect_dim(area),
+        .scale = { 1.0f, 1.0f },
+        .glyph = { .w = cell.w, .h = cell.h, .baseline = cell.h },
     };
     fonts_test_init(engine.glyph);
     render_clear();
@@ -238,22 +331,80 @@ struct dim engine_viewport(void)
     return engine.viewport;
 }
 
-struct dpi engine_dpi(void)
+struct engine_scale engine_scale(void)
 {
-    int hmm = 0, vmm = 0;
-    glfwGetMonitorPhysicalSize(engine.monitor, &hmm, &vmm);
-    const GLFWvidmode* mode = glfwGetVideoMode(engine.monitor);
-
-    constexpr float factor = 25.4f; // mm to inches conversion factor.
-    return (struct dpi) {
-        .h = (mode->width * factor) / hmm,
-        .v = (mode->height * factor) / vmm,
-    };
+    return engine.scale;
 }
 
-GLFWwindow *engine_window(void)
+void engine_set_title(const char *title)
+{
+    assert(title);
+    if (engine.window) glfwSetWindowTitle(engine.window, title);
+}
+
+void engine_set_cursor(enum engine_cursor cursor)
+{
+    assert(cursor < engine_cursor_len);
+    if (!engine.window) return;
+
+    if (cursor == engine_cursor_nil) {
+        glfwSetCursor(engine.window, nullptr);
+        return;
+    }
+
+    if (!engine.cursors[cursor]) {
+        int shape = GLFW_ARROW_CURSOR;
+        switch (cursor)
+        {
+        case engine_cursor_arrow:     { shape = GLFW_ARROW_CURSOR; break; }
+        case engine_cursor_ibeam:     { shape = GLFW_IBEAM_CURSOR; break; }
+        case engine_cursor_hand:      { shape = GLFW_HAND_CURSOR; break; }
+        case engine_cursor_crosshair: { shape = GLFW_CROSSHAIR_CURSOR; break; }
+        case engine_cursor_hresize:   { shape = GLFW_HRESIZE_CURSOR; break; }
+        case engine_cursor_vresize:   { shape = GLFW_VRESIZE_CURSOR; break; }
+        default:                      { assert(false); }
+        }
+        engine.cursors[cursor] = glfwCreateStandardCursor(shape);
+    }
+
+    glfwSetCursor(engine.window, engine.cursors[cursor]);
+}
+
+void engine_clipboard_set(struct str text)
+{
+    if (!engine.window) return;
+    if (!text.len) {
+        glfwSetClipboardString(engine.window, "");
+        return;
+    }
+
+    char *buf = mem_array_alloc_t(*buf, text.len + 1);
+    memcpy(buf, text.str, text.len);
+    glfwSetClipboardString(engine.window, buf);
+    mem_free(buf);
+}
+
+struct str engine_clipboard_get(struct strbuf *scratch)
+{
+    assert(scratch);
+    strbuf_clear(scratch);
+    if (!engine.window) return str_nil();
+
+    const char *cstr = glfwGetClipboardString(engine.window);
+    if (!cstr || !*cstr) return str_nil();
+
+    strbuf_set_cstr(scratch, cstr);
+    return strbuf_str(scratch);
+}
+
+static GLFWwindow *engine_window(void)
 {
     return engine.window;
+}
+
+static struct dim engine_win_dim(void)
+{
+    return engine.win_dim;
 }
 
 // -----------------------------------------------------------------------------
@@ -266,14 +417,16 @@ static bool engine_step(void)
         return false;
 
     events_poll();
-    if (glfwWindowShouldClose(engine_window())) return false;
+    if (glfwWindowShouldClose(engine.window)) return false;
     ux_event();
 
-    render_clear();
-    {
-        ux_render();
+    if (engine.viewport.w > 0 && engine.viewport.h > 0) {
+        render_clear();
+        {
+            ux_render();
+        }
+        render_draw();
     }
-    render_draw();
 
     return true;
 }

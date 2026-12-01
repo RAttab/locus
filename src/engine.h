@@ -8,9 +8,6 @@
 #include "common.h"
 #include "utils.h"
 
-#include <glad/gl.h>
-#include <GLFW/glfw3.h>
-
 #include "engine/types.h"
 #include "engine/engine.h"
 #include "engine/threads.h"
