@@ -95,10 +95,15 @@ static void ui_input_set_sanitized(struct ui_input *input, struct str s)
     if (!s.len) return;
 
     strbuf_reserve(&input->buf, s.len + 1);
-    for (size_t i = 0; i < s.len; ++i) {
-        unsigned char c = (unsigned char) s.str[i];
-        if (str_is_ctrl(c)) continue;
-        strbuf_push(&input->buf, (char) c);
+    const char *it = s.str;
+    const char *end = s.str + s.len;
+    while (it < end) {
+        uint32_t cp = str_utf8_decode(&it, end);
+        if (str_is_ctrl(cp)) continue;
+
+        char utf8[4];
+        size_t len = str_utf8_encode(cp, utf8);
+        if (len) strbuf_append(&input->buf, make_str(utf8, len));
     }
 }
 
