@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void list_add_select_clear(void)
+static void list_add_and_clear(void)
 {
     ui_test_begin();
 
@@ -16,16 +16,6 @@ static void list_add_select_clear(void)
     strbuf_set_cstr(ui_list_add(&list, 10), "alpha");
     strbuf_set_cstr(ui_list_add(&list, 20), "beta");
     expect_eq(list.entries.len, 2);
-    expect_eq(list.selected, 0);
-
-    expect(ui_list_select(&list, 20));
-    expect_eq(list.selected, 20);
-
-    expect(!ui_list_select(&list, 999));
-    expect_eq(list.selected, 0);
-
-    expect(ui_list_select(&list, 10));
-    ui_list_deselect(&list);
     expect_eq(list.selected, 0);
 
     size_t old_cap = list.entries.cap;
@@ -44,6 +34,29 @@ static void list_add_select_clear(void)
     expect_null(list.entries.v);
     expect_eq(list.entries.cap, 0);
 
+    ui_test_end();
+}
+
+static void list_select_and_deselect(void)
+{
+    ui_test_begin();
+
+    struct ui_list list = ui_list_new(make_dim(160, 80), 16);
+    strbuf_set_cstr(ui_list_add(&list, 10), "alpha");
+    strbuf_set_cstr(ui_list_add(&list, 20), "beta");
+
+    expect(ui_list_select(&list, 20));
+    expect_eq(list.selected, 20);
+
+    expect(!ui_list_select(&list, 999));
+    expect_eq(list.selected, 0);
+
+    expect(ui_list_select(&list, 10));
+    expect_eq(list.selected, 10);
+    ui_list_deselect(&list);
+    expect_eq(list.selected, 0);
+
+    ui_list_free(&list);
     ui_test_end();
 }
 
@@ -139,7 +152,8 @@ static void list_realloc_pool_and_free(void)
 // -----------------------------------------------------------------------------
 
 static const struct test_case list_tests[] = {
-    test_case(list_add_select_clear),
+    test_case(list_add_and_clear),
+    test_case(list_select_and_deselect),
     test_case(list_event_click),
     test_case(list_realloc_pool_and_free),
 };

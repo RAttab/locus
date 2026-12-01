@@ -70,7 +70,7 @@ static void panel_show_hide_and_focus(void)
     ui_test_end();
 }
 
-static void panel_event_click_menu_and_close(void)
+static void panel_menu_focus_ignored(void)
 {
     ui_test_begin();
 
@@ -87,12 +87,8 @@ static void panel_event_click_menu_and_close(void)
     render_layer_pop();
     render_clear();
 
-    // Click inside title panel acquires focus.
-    ev_inject_mouse(make_pos(win->w.x + 10, win->w.y + win->w.h - 10), true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    ui_panel_focus(win);
     expect_eq(ui_focus_panel(), win);
-    ev_inject_reset();
 
     // Click inside menu bar must NOT steal focus from active titled panel.
     ev_inject_mouse(make_pos(menu->w.x + 10, menu->w.y + 5), true);
@@ -109,6 +105,30 @@ static void panel_event_click_menu_and_close(void)
     expect(menu->w.visible);
     expect_eq(ui_focus_panel(), win);
 
+    ui_panel_free(win);
+    ui_panel_free(menu);
+    ui_test_end();
+}
+
+static void panel_event_click_focus(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), ui_str_c("win"));
+    require_not_null(win);
+
+    struct ui_layout root = ui_test_layout();
+    (void) ui_panel_render(win, &root);
+    render_layer_pop();
+    render_clear();
+
+    // Click inside title panel acquires focus.
+    ev_inject_mouse(make_pos(win->w.x + 10, win->w.y + win->w.h - 10), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(ui_focus_panel(), win);
+    ev_inject_reset();
+
     // Click title bar consumes down button; click outside win releases focus.
     ev_inject_mouse(make_pos(win->w.x + 10, win->w.y + 4), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -122,6 +142,22 @@ static void panel_event_click_menu_and_close(void)
     expect_null(ui_focus_panel());
     ev_inject_reset();
 
+    ui_panel_free(win);
+    ui_test_end();
+}
+
+static void panel_event_close(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), ui_str_c("win"));
+    require_not_null(win);
+
+    struct ui_layout root = ui_test_layout();
+    (void) ui_panel_render(win, &root);
+    render_layer_pop();
+    render_clear();
+
     // Click close "X" button on ev_state_up closes and hides titled panel.
     struct pos close_mid = make_pos(
             win->close.w.x + win->close.w.w / 2,
@@ -133,7 +169,6 @@ static void panel_event_click_menu_and_close(void)
     expect_eq(ui_panel_event(win), ui_panel_ev_skip);
 
     ui_panel_free(win);
-    ui_panel_free(menu);
     ui_test_end();
 }
 
@@ -309,7 +344,9 @@ static void panel_resize_reflow(void)
 static const struct test_case panel_tests[] = {
     test_case(panel_alloc_and_resize),
     test_case(panel_show_hide_and_focus),
-    test_case(panel_event_click_menu_and_close),
+    test_case(panel_menu_focus_ignored),
+    test_case(panel_event_click_focus),
+    test_case(panel_event_close),
     test_case(panel_event_tab_cycle),
     test_case(panel_event_consume_test),
     test_case(panel_resize_reflow),

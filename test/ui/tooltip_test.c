@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void tooltip_lifecycle_and_render(void)
+static void tooltip_set_and_unset(void)
 {
     ui_test_begin();
 
@@ -35,26 +35,10 @@ static void tooltip_lifecycle_and_render(void)
     expect_eq(ui_tooltip_rc().row, 2);
     expect_eq(ui_tooltip_rc().col, 11);
 
-    // Outside target -> no-op.
-    ev_inject_mouse(make_pos(200, 200), true);
-    ui_tooltip_render();
-    expect(ui_tooltip_active());
-
-    // Inside target near right edge -> exercises left-flip path cleanly.
-    struct rect area = engine_area();
-    struct rect edge = make_rect(area.w - 30, 10, 30, 20);
-    ui_tooltip_set(edge, ui_str_c("edge tooltip"));
-    expect(ui_tooltip_active());
-    expect_str_eq(ui_tooltip_str().str, "edge tooltip");
-    ev_inject_mouse(make_pos(area.w - 10, 15), true);
-    ui_tooltip_render();
-    render_clear();
-
     ui_tooltip_unset();
     expect(!ui_tooltip_active());
     expect_eq(ui_tooltip_str().len, 0);
     expect_eq(ui_tooltip_rc().row, 0);
-    ui_tooltip_render();
 
     ui_tooltip_set(target, ui_str_c("before close"));
     expect(ui_tooltip_active());
@@ -68,11 +52,46 @@ static void tooltip_lifecycle_and_render(void)
     ui_test_end();
 }
 
+static void tooltip_render(void)
+{
+    ui_test_begin();
+
+    struct rect target = make_rect(10, 10, 40, 20);
+    ui_tooltip_set(target, ui_str_c("line1\nsecond_line"));
+
+    // Outside target -> no-op.
+    ev_inject_mouse(make_pos(200, 200), true);
+    ui_tooltip_render();
+    expect(ui_tooltip_active());
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+
+    // Inside target near right edge -> exercises left-flip path cleanly.
+    struct rect area = engine_area();
+    struct rect edge = make_rect(area.w - 30, 10, 30, 20);
+    ui_tooltip_set(edge, ui_str_c("edge tooltip"));
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "edge tooltip");
+    ev_inject_mouse(make_pos(area.w - 10, 15), true);
+    ui_tooltip_render();
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    ui_tooltip_unset();
+    ui_tooltip_render();
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
 static const struct test_case tooltip_tests[] = {
-    test_case(tooltip_lifecycle_and_render),
+    test_case(tooltip_set_and_unset),
+    test_case(tooltip_render),
 };

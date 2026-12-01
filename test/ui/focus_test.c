@@ -19,6 +19,22 @@ static void focus_check_active(
     test_scope_pop();
 }
 
+static void focus_check_cycle(
+        struct test_loc loc,
+        struct ui_panel *p,
+        bool reverse,
+        bool exp_ok,
+        const struct ui_panel *exp_panel,
+        const void *exp_elem)
+{
+    test_scope_push(loc, "reverse=%d exp_ok=%d exp_panel=%p exp_elem=%p",
+                    reverse, exp_ok, (const void *) exp_panel, exp_elem);
+    expect_eq(ui_focus_cycle(p, reverse), exp_ok);
+    expect_eq(ui_focus_panel(), exp_panel);
+    expect_eq(ui_focus_element(), exp_elem);
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // cases
@@ -374,7 +390,7 @@ static void focus_close_with_registered_panels(void)
     ui_test_end();
 }
 
-static void focus_register_cycle_and_visibility(void)
+static void focus_cycle_empty_single(void)
 {
     ui_test_begin();
 
@@ -383,61 +399,88 @@ static void focus_register_cycle_and_visibility(void)
 
     // Empty panel returns false.
     ui_panel_focus(p);
-    expect(!ui_focus_cycle(p, false));
-    expect(!ui_focus_cycle(p, true));
+    focus_check_cycle(test_loc_here(), p, false, false, p, nullptr);
+    focus_check_cycle(test_loc_here(), p, true, false, p, nullptr);
+
+    // Single widget wraps to itself in both directions.
+    struct ui_input in1 = ui_input_new(p, 8);
+    ui_focus_register(p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
+
+    ui_input_free(&in1);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void focus_cycle_wrap(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    require_not_null(p);
 
     struct ui_input in1 = ui_input_new(p, 8);
     struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
     struct ui_input in2 = ui_input_new(p, 8);
 
-    // Single widget wraps to itself in both directions.
-    ui_focus_register(p, &in1.w);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in1.w);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in1.w);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &in1.w);
-
     // Register mixed input + button widgets in order: [in1, btn1, in2].
+    ui_focus_register(p, &in1.w);
     ui_focus_register(p, &btn1.w);
     ui_focus_register(p, &in2.w);
     expect_eq(p->widgets.head, &in1.w);
     expect_eq(p->widgets.tail, &in2.w);
 
+    ui_panel_focus(p);
+    ui_focus_acquire(p, &in1.w);
+
     // Forward & wrap: in1 -> btn1 -> in2 -> in1.
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &btn1.w);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in2.w);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &btn1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in2.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
 
     // Reverse & wrap: in1 -> in2 -> btn1 -> in1.
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &in2.w);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &btn1.w);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &in2.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &btn1.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
 
     // Panel-focused with no element focused: Tab -> first visible, Shift+Tab -> last visible.
     ui_focus_release(p, &in1.w);
     focus_check_active(test_loc_here(), p, nullptr);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
 
     ui_focus_release(p, &in1.w);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &in2.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &in2.w);
+
+    ui_input_free(&in2);
+    ui_button_free(&btn1);
+    ui_input_free(&in1);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void focus_cycle_hidden_widgets(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    require_not_null(p);
+
+    struct ui_input in1 = ui_input_new(p, 8);
+    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
+    struct ui_input in2 = ui_input_new(p, 8);
+
+    ui_focus_register(p, &in1.w);
+    ui_focus_register(p, &btn1.w);
+    ui_focus_register(p, &in2.w);
+    ui_focus_acquire(p, &in2.w);
 
     // Collapsible !visible skipping: hide middle widget btn1.
     ui_widget_hide(&btn1.w);
     expect(!btn1.w.visible);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &in1.w);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in2.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in2.w);
 
     // Attempting ui_focus_acquire on !visible widget is ignored.
     ui_focus_acquire(p, &btn1.w);
@@ -450,28 +493,43 @@ static void focus_register_cycle_and_visibility(void)
     expect_null(p->focus);
 
     // Only in1 is visible now: Tab selects in1 and keeps it on cycle.
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in1.w);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
 
     // Hide all registered widgets -> cycle returns false.
     ui_widget_hide(&in1.w);
     focus_check_active(test_loc_here(), p, nullptr);
-    expect(!ui_focus_cycle(p, false));
-    expect(!ui_focus_cycle(p, true));
+    focus_check_cycle(test_loc_here(), p, false, false, p, nullptr);
+    focus_check_cycle(test_loc_here(), p, true, false, p, nullptr);
 
     // Re-show btn1 and verify it re-enters Tab cycle.
     ui_widget_show(&btn1.w);
     expect(btn1.w.visible);
-    expect(ui_focus_cycle(p, false));
+    focus_check_cycle(test_loc_here(), p, false, true, p, &btn1.w);
+
+    ui_input_free(&in2);
+    ui_button_free(&btn1);
+    ui_input_free(&in1);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void focus_cycle_hidden_panel(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    require_not_null(p);
+
+    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
+    ui_focus_register(p, &btn1.w);
+    ui_focus_acquire(p, &btn1.w);
     focus_check_active(test_loc_here(), p, &btn1.w);
 
-    // Hidden panel refuses cycle.
+    // Hidden panel refuses cycle; panel_show restores visible p->focus.
     ui_panel_hide(p);
-    expect(!ui_focus_cycle(p, false));
+    focus_check_cycle(test_loc_here(), p, false, false, nullptr, nullptr);
     ui_panel_show(p);
-    // p->focus remained btn1, which is visible, so panel_show restores it.
     focus_check_active(test_loc_here(), p, &btn1.w);
 
     // If p->focus became hidden while panel was hidden, panel_acquire clears it.
@@ -481,9 +539,7 @@ static void focus_register_cycle_and_visibility(void)
     focus_check_active(test_loc_here(), p, nullptr);
     expect_null(p->focus);
 
-    ui_input_free(&in2);
     ui_button_free(&btn1);
-    ui_input_free(&in1);
     ui_panel_free(p);
     ui_test_end();
 }
@@ -537,7 +593,52 @@ static void focus_widget_unregister_positions(void)
     ui_test_end();
 }
 
-static void focus_collapsible_section_bulk(void)
+static void focus_register_unregister_n(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("sec"));
+    require_not_null(p);
+
+    struct ui_input header = ui_input_new(p, 8);
+    struct ui_input in1 = ui_input_new(p, 8);
+    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
+    struct ui_input in2 = ui_input_new(p, 8);
+    struct ui_button footer = ui_button_new(ui_str_c("ok"));
+
+    void *section[] = { &in1, &btn1, &in2 };
+    ui_focus_register(p, &header);
+    ui_focus_register_n(p, section, array_len(section));
+    ui_focus_register(p, &footer);
+
+    expect(in1.w.focus.registered);
+    expect(btn1.w.focus.registered);
+    expect(in2.w.focus.registered);
+    expect_eq(header.w.focus.next, &in1.w);
+    expect_eq(in2.w.focus.next, &footer.w);
+
+    ui_focus_acquire(p, &header);
+
+    // Bulk unregister removes section leaving [header, footer].
+    ui_focus_unregister_n(section, array_len(section));
+    expect(!in1.w.focus.registered);
+    expect(!btn1.w.focus.registered);
+    expect(!in2.w.focus.registered);
+    expect_eq(header.w.focus.next, &footer.w);
+    expect_eq(footer.w.focus.prev, &header.w);
+
+    focus_check_cycle(test_loc_here(), p, false, true, p, &footer.w);
+
+    ui_button_free(&footer);
+    ui_input_free(&in2);
+    ui_button_free(&btn1);
+    ui_input_free(&in1);
+    ui_input_free(&header);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void focus_cycle_collapsible_section(void)
 {
     ui_test_begin();
 
@@ -567,14 +668,10 @@ static void focus_collapsible_section_bulk(void)
     focus_check_active(test_loc_here(), p, nullptr);
     expect_null(p->focus);
 
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &header);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &footer);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &header);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &footer);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &header.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &footer.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &header.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &footer.w);
 
     // Expanding section restores all widgets in original registration order.
     ui_widget_visible_n(section, array_len(section), true);
@@ -582,25 +679,10 @@ static void focus_collapsible_section_bulk(void)
     expect(btn1.w.visible);
     expect(in2.w.visible);
 
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &in2);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &btn1);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &in1);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &header);
-
-    // Bulk unregister removes section leaving [header, footer].
-    ui_focus_unregister_n(section, array_len(section));
-    expect(!in1.w.focus.registered);
-    expect(!btn1.w.focus.registered);
-    expect(!in2.w.focus.registered);
-    expect_eq(header.w.focus.next, &footer.w);
-    expect_eq(footer.w.focus.prev, &header.w);
-
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &footer);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &in2.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &btn1.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &header.w);
 
     ui_button_free(&footer);
     ui_input_free(&in2);
@@ -611,7 +693,7 @@ static void focus_collapsible_section_bulk(void)
     ui_test_end();
 }
 
-static void focus_disabled_single_and_bulk(void)
+static void focus_disabled_single(void)
 {
     ui_test_begin();
 
@@ -634,14 +716,10 @@ static void focus_disabled_single_and_bulk(void)
     // Disabling middle widget skips it in Tab and Shift+Tab cycling.
     ui_widget_disable(&btn1);
     expect(btn1.w.disabled);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &header);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in1);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in2);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &in1);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &header.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in2.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
 
     // ui_focus_acquire is blocked while disabled.
     ui_focus_acquire(p, &btn1);
@@ -660,8 +738,7 @@ static void focus_disabled_single_and_bulk(void)
     expect(!in1.w.disabled);
     expect(!btn1.w.disabled);
     ui_focus_acquire(p, &in1);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &btn1);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &btn1.w);
 
     // If p->focus became disabled while panel was hidden, panel_acquire clears it.
     ui_panel_hide(p);
@@ -669,9 +746,37 @@ static void focus_disabled_single_and_bulk(void)
     ui_panel_show(p);
     focus_check_active(test_loc_here(), p, nullptr);
     expect_null(p->focus);
-    btn1.w.disabled = false;
 
-    // Bulk disable skips entire section; bulk enable restores it.
+    ui_button_free(&footer);
+    ui_input_free(&in2);
+    ui_button_free(&btn1);
+    ui_input_free(&in1);
+    ui_input_free(&header);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void focus_disabled_bulk(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("dis"));
+    require_not_null(p);
+
+    struct ui_input header = ui_input_new(p, 8);
+    struct ui_input in1 = ui_input_new(p, 8);
+    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
+    struct ui_input in2 = ui_input_new(p, 8);
+    struct ui_button footer = ui_button_new(ui_str_c("ok"));
+
+    void *section[] = { &in1, &btn1, &in2 };
+    ui_focus_register(p, &header);
+    ui_focus_register_n(p, section, array_len(section));
+    ui_focus_register(p, &footer);
+
+    ui_panel_focus(p);
+
+    // Bulk disable skips entire section; clears active focus and p->focus.
     ui_focus_acquire(p, &btn1);
     ui_widget_disabled_n(section, array_len(section), true);
     expect(in1.w.disabled);
@@ -680,19 +785,16 @@ static void focus_disabled_single_and_bulk(void)
     focus_check_active(test_loc_here(), p, nullptr);
     expect_null(p->focus);
 
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &header);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &footer);
-    expect(ui_focus_cycle(p, true));
-    focus_check_active(test_loc_here(), p, &header);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &header.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &footer.w);
+    focus_check_cycle(test_loc_here(), p, true, true, p, &header.w);
 
     // Disabling header and footer too leaves no focusable widgets.
     ui_widget_disable(&header);
     ui_widget_disable(&footer);
     focus_check_active(test_loc_here(), p, nullptr);
-    expect(!ui_focus_cycle(p, false));
-    expect(!ui_focus_cycle(p, true));
+    focus_check_cycle(test_loc_here(), p, false, false, p, nullptr);
+    focus_check_cycle(test_loc_here(), p, true, false, p, nullptr);
 
     // Re-enabling everything restores full cycling order.
     ui_widget_enable(&header);
@@ -702,16 +804,11 @@ static void focus_disabled_single_and_bulk(void)
     expect(!btn1.w.disabled);
     expect(!in2.w.disabled);
 
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &header);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in1);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &btn1);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &in2);
-    expect(ui_focus_cycle(p, false));
-    focus_check_active(test_loc_here(), p, &footer);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &header.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &btn1.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &in2.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &footer.w);
 
     ui_button_free(&footer);
     ui_input_free(&in2);
@@ -737,8 +834,13 @@ static const struct test_case focus_tests[] = {
     test_case(focus_reset_preserves_panels),
     test_case(focus_unregister_middle_and_tail),
     test_case(focus_close_with_registered_panels),
-    test_case(focus_register_cycle_and_visibility),
+    test_case(focus_cycle_empty_single),
+    test_case(focus_cycle_wrap),
+    test_case(focus_cycle_hidden_widgets),
+    test_case(focus_cycle_hidden_panel),
     test_case(focus_widget_unregister_positions),
-    test_case(focus_collapsible_section_bulk),
-    test_case(focus_disabled_single_and_bulk),
+    test_case(focus_register_unregister_n),
+    test_case(focus_cycle_collapsible_section),
+    test_case(focus_disabled_single),
+    test_case(focus_disabled_bulk),
 };

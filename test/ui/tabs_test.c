@@ -4,25 +4,42 @@
 */
 
 // -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static void tabs_check_close(
+        struct test_loc loc,
+        struct ui_tabs *tabs,
+        size_t idx,
+        uint64_t exp_closed,
+        size_t exp_len,
+        uint64_t exp_selected)
+{
+    test_scope_push(loc, "idx=%zu exp_closed=%lu", idx, exp_closed);
+    unit close_w = font_measure(tabs->s.font, str_lit("x")).w;
+    unit close_x = (tabs->list.v[idx].x + tabs->list.v[idx].w)
+            - (tabs->s.pad.w + close_w) + 1;
+    ev_inject_mouse(make_pos(close_x, tabs->w.y + 4), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_tabs_event(tabs), ui_tabs_ev_close);
+    expect_eq(ui_tabs_closed(tabs), exp_closed);
+    expect_eq(ui_tabs_closed(tabs), 0);
+    expect_eq(tabs->list.len, exp_len);
+    expect_eq(ui_tabs_selected(tabs), exp_selected);
+    ev_inject_reset();
+    test_scope_pop();
+}
+
+
+// -----------------------------------------------------------------------------
 // cases
 // -----------------------------------------------------------------------------
 
-static void tabs_basics_and_empty_guard(void)
+static void tabs_add_select_clear(void)
 {
     ui_test_begin();
 
     struct ui_tabs tabs = ui_tabs_new(12, true);
-    struct ui_layout layout = make_ui_layout(make_pos(0, 0), make_dim(320, 40));
-    ui_tabs_render(&tabs, &layout);
-    render_clear();
-
-    // Empty tabs click must safely consume and do nothing without crashing.
-    ev_inject_mouse(make_pos(16, 8), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_nil);
-    expect_eq(tabs.first, 0);
-    expect_null(ev_next_button(nullptr));
-
     strbuf_set_cstr(ui_tabs_add(&tabs, 1), "one");
     strbuf_set_cstr(ui_tabs_add_s(&tabs, 2, rgba_yellow()), "two");
     expect_eq(tabs.list.len, 2);
@@ -42,7 +59,27 @@ static void tabs_basics_and_empty_guard(void)
     ui_test_end();
 }
 
-static void tabs_select_and_close(void)
+static void tabs_empty_click(void)
+{
+    ui_test_begin();
+
+    struct ui_tabs tabs = ui_tabs_new(12, true);
+    struct ui_layout layout = make_ui_layout(make_pos(0, 0), make_dim(320, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+
+    // Empty tabs click must safely consume and do nothing without crashing.
+    ev_inject_mouse(make_pos(16, 8), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_nil);
+    expect_eq(tabs.first, 0);
+    expect_null(ev_next_button(nullptr));
+
+    ui_tabs_free(&tabs);
+    ui_test_end();
+}
+
+static void tabs_event_select(void)
 {
     ui_test_begin();
 
@@ -61,47 +98,40 @@ static void tabs_select_and_close(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_select);
     expect_eq(ui_tabs_selected(&tabs), 20);
-    ev_inject_reset();
+    expect_null(ev_next_button(nullptr));
+
+    ui_tabs_free(&tabs);
+    ui_test_end();
+}
+
+static void tabs_event_close(void)
+{
+    ui_test_begin();
+
+    struct ui_tabs tabs = ui_tabs_new(10, true);
+    strbuf_set_cstr(ui_tabs_add(&tabs, 10), "tabA");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 20), "tabB");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 30), "tabC");
+    ui_tabs_select(&tabs, 20);
+
+    struct ui_layout layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
 
     // Click 'x' close button on tabB -> closes 20, selects neighbor 30.
-    unit close_w = font_measure(tabs.s.font, str_lit("x")).w;
-    unit close_x = (tabs.list.v[1].x + tabs.list.v[1].w) - (tabs.s.pad.w + close_w) + 1;
-    ev_inject_mouse(make_pos(close_x, tabs.w.y + 4), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
-    expect_eq(ui_tabs_closed(&tabs), 20);
-    expect_eq(ui_tabs_closed(&tabs), 0);
-    expect_eq(tabs.list.len, 2);
-    expect_eq(ui_tabs_selected(&tabs), 30);
-    ev_inject_reset();
+    tabs_check_close(test_loc_here(), &tabs, 1, 20, 2, 30);
 
     // Re-render remaining [10, 30] and close non-selected tabA (10) -> keeps 30 selected.
     layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
     ui_tabs_render(&tabs, &layout);
     render_clear();
-
-    close_x = (tabs.list.v[0].x + tabs.list.v[0].w) - (tabs.s.pad.w + close_w) + 1;
-    ev_inject_mouse(make_pos(close_x, tabs.w.y + 4), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
-    expect_eq(ui_tabs_closed(&tabs), 10);
-    expect_eq(tabs.list.len, 1);
-    expect_eq(ui_tabs_selected(&tabs), 30);
-    ev_inject_reset();
+    tabs_check_close(test_loc_here(), &tabs, 0, 10, 1, 30);
 
     // Close last remaining tab (30) -> len == 0, selected == 0.
     layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
     ui_tabs_render(&tabs, &layout);
     render_clear();
-
-    close_x = (tabs.list.v[0].x + tabs.list.v[0].w) - (tabs.s.pad.w + close_w) + 1;
-    ev_inject_mouse(make_pos(close_x, tabs.w.y + 4), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
-    expect_eq(ui_tabs_closed(&tabs), 30);
-    expect_eq(tabs.list.len, 0);
-    expect_eq(ui_tabs_selected(&tabs), 0);
-    ev_inject_reset();
+    tabs_check_close(test_loc_here(), &tabs, 0, 30, 0, 0);
 
     // Add [1, 2], select rightmost (2), close rightmost (2) -> falls back to 1.
     strbuf_set_cstr(ui_tabs_add(&tabs, 1), "one");
@@ -110,20 +140,13 @@ static void tabs_select_and_close(void)
     layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
     ui_tabs_render(&tabs, &layout);
     render_clear();
-
-    close_x = (tabs.list.v[1].x + tabs.list.v[1].w) - (tabs.s.pad.w + close_w) + 1;
-    ev_inject_mouse(make_pos(close_x, tabs.w.y + 4), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
-    expect_eq(ui_tabs_closed(&tabs), 2);
-    expect_eq(tabs.list.len, 1);
-    expect_eq(ui_tabs_selected(&tabs), 1);
+    tabs_check_close(test_loc_here(), &tabs, 1, 2, 1, 1);
 
     ui_tabs_free(&tabs);
     ui_test_end();
 }
 
-static void tabs_scroll_arrows(void)
+static void tabs_event_arrows(void)
 {
     ui_test_begin();
 
@@ -161,10 +184,23 @@ static void tabs_scroll_arrows(void)
     expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_nil);
     expect_eq(tabs.first, 0);
     expect(!tabs.left.show);
-    ev_inject_reset();
 
-    // Re-render from first == 0: tab 4 is off-screen (hidden).
-    layout = make_ui_layout(make_pos(0, 0), make_dim(180, 40));
+    ui_tabs_free(&tabs);
+    ui_test_end();
+}
+
+static void tabs_select_scroll(void)
+{
+    ui_test_begin();
+
+    struct ui_tabs tabs = ui_tabs_new(16, false);
+    strbuf_set_cstr(ui_tabs_add(&tabs, 1), "tab_alpha");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 2), "tab_beta");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 3), "tab_gamma");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 4), "tab_delta");
+
+    // Render from first == 0: tab 4 is off-screen (hidden).
+    struct ui_layout layout = make_ui_layout(make_pos(0, 0), make_dim(180, 40));
     ui_tabs_render(&tabs, &layout);
     render_clear();
     expect(tabs.list.v[3].hidden);
@@ -275,11 +311,7 @@ static void tabs_proportional_widths(void)
     expect_lt(tabs.list.v[0].w, tabs.list.v[1].w);
 
     // Close proportional 'x' on wide tab 2.
-    unit close_x = (tabs.list.v[1].x + tabs.list.v[1].w) - (tabs.s.pad.w + close_w) + 1;
-    ev_inject_mouse(make_pos(close_x, tabs.w.y + 4), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
-    expect_eq(ui_tabs_closed(&tabs), 2);
+    tabs_check_close(test_loc_here(), &tabs, 1, 2, 1, 0);
 
     ui_tabs_free(&tabs);
     ui_test_end();
@@ -300,15 +332,8 @@ static void tabs_pool_reuse_and_realloc(void)
     render_clear();
 
     // Close middle tab (2) -> rotates its pooled strbuf to slot [3] in [len, cap).
-    unit close_w = font_measure(tabs.s.font, str_lit("x")).w;
-    unit close_x = (tabs.list.v[1].x + tabs.list.v[1].w) - (tabs.s.pad.w + close_w) + 1;
     const char *closed_buf = tabs.list.v[1].str.str;
-    ev_inject_mouse(make_pos(close_x, tabs.w.y + 4), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
-    expect_eq(ui_tabs_closed(&tabs), 2);
-    expect_eq(tabs.list.len, 3U);
-    ev_inject_reset();
+    tabs_check_close(test_loc_here(), &tabs, 1, 2, 3U, 0);
 
     // Re-adding reuses pooled slot [3] and clears old label before returning.
     struct strbuf *reused = ui_tabs_add(&tabs, 5);
@@ -334,12 +359,7 @@ static void tabs_pool_reuse_and_realloc(void)
     layout = make_ui_layout(make_pos(0, 0), make_dim(1280, 40));
     ui_tabs_render(&tabs, &layout);
     render_clear();
-    close_x = (tabs.list.v[1].x + tabs.list.v[1].w) - (tabs.s.pad.w + close_w) + 1;
-    ev_inject_mouse(make_pos(close_x, tabs.w.y + 4), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
-    expect_eq(ui_tabs_closed(&tabs), 3);
-    expect_eq(tabs.list.len, 10U);
+    tabs_check_close(test_loc_here(), &tabs, 1, 3, 10U, 0);
 
     ui_tabs_free(&tabs);
     expect_null(tabs.list.v);
@@ -355,9 +375,12 @@ static void tabs_pool_reuse_and_realloc(void)
 // -----------------------------------------------------------------------------
 
 static const struct test_case tabs_tests[] = {
-    test_case(tabs_basics_and_empty_guard),
-    test_case(tabs_select_and_close),
-    test_case(tabs_scroll_arrows),
+    test_case(tabs_add_select_clear),
+    test_case(tabs_empty_click),
+    test_case(tabs_event_select),
+    test_case(tabs_event_close),
+    test_case(tabs_event_arrows),
+    test_case(tabs_select_scroll),
     test_case(tabs_resize_reflow),
     test_case(tabs_proportional_widths),
     test_case(tabs_pool_reuse_and_realloc),

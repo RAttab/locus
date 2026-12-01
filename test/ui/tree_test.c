@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void tree_hierarchy_and_select(void)
+static void tree_add_and_query(void)
 {
     ui_test_begin();
 
@@ -26,9 +26,51 @@ static void tree_hierarchy_and_select(void)
     expect_eq(ui_tree_user(&tree, 20), child);
     expect_eq(ui_tree_user(&tree, 999), ui_tree_node_nil);
 
+    ui_tree_free(&tree);
+    expect_null(tree.nodes.v);
+    expect_null(tree.open);
+    expect_null(tree.path);
+
+    ui_test_end();
+}
+
+static void tree_select_and_deselect(void)
+{
+    ui_test_begin();
+
+    struct ui_tree tree = ui_tree_new(make_dim(200, 120), 16);
+    ui_tree_node root = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 10), "root");
+    ui_tree_node child = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, root, 20), "child");
+
     // Selecting a child opens its ancestor chain.
     expect_eq(ui_tree_select(&tree, 20), child);
     expect_eq(tree.selected, 20);
+    expect(ui_tree_at(&tree, root)->open);
+
+    expect_eq(ui_tree_select(&tree, 999), ui_tree_node_nil);
+    expect_eq(tree.selected, 0);
+
+    expect_eq(ui_tree_select(&tree, 20), child);
+    ui_tree_deselect(&tree);
+    expect_eq(tree.selected, 0);
+
+    ui_tree_free(&tree);
+    ui_test_end();
+}
+
+static void tree_clear_open_state(void)
+{
+    ui_test_begin();
+
+    struct ui_tree tree = ui_tree_new(make_dim(200, 120), 16);
+    ui_tree_node root = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 10), "root");
+    ui_tree_node child = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, root, 20), "child");
+
+    expect_eq(ui_tree_select(&tree, 20), child);
     expect(ui_tree_at(&tree, root)->open);
 
     // Rebuilding preserves open state via tree.open hset.
@@ -39,14 +81,7 @@ static void tree_hierarchy_and_select(void)
     strbuf_set_cstr(ui_tree_add(&tree, root2, 20), "child");
     expect(ui_tree_at(&tree, root2)->open);
 
-    ui_tree_deselect(&tree);
-    expect_eq(tree.selected, 0);
-
     ui_tree_free(&tree);
-    expect_null(tree.nodes.v);
-    expect_null(tree.open);
-    expect_null(tree.path);
-
     ui_test_end();
 }
 
@@ -96,7 +131,7 @@ static void tree_event_toggle_and_select(void)
     ui_test_end();
 }
 
-static void tree_realloc_pool_and_free(void)
+static void tree_realloc_and_pool_free(void)
 {
     ui_test_begin();
 
@@ -174,7 +209,9 @@ static void tree_realloc_pool_and_free(void)
 // -----------------------------------------------------------------------------
 
 static const struct test_case tree_tests[] = {
-    test_case(tree_hierarchy_and_select),
+    test_case(tree_add_and_query),
+    test_case(tree_select_and_deselect),
+    test_case(tree_clear_open_state),
     test_case(tree_event_toggle_and_select),
-    test_case(tree_realloc_pool_and_free),
+    test_case(tree_realloc_and_pool_free),
 };

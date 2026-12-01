@@ -20,6 +20,49 @@ static void input_send_str(struct ui_input *in, const char *str)
     }
 }
 
+static void input_check_unconsumed_key(
+        struct test_loc loc, struct ui_input *in, uint32_t key, uint16_t mods)
+{
+    test_scope_push(loc, "key=%u mods=%u", key, mods);
+    ev_inject_key(key, ev_state_down, mods);
+    expect(!ui_input_event(in));
+    expect_not_null(ev_next_key(nullptr));
+    ev_inject_reset();
+    test_scope_pop();
+}
+
+static void input_check_tab(
+        struct test_loc loc,
+        struct ui_panel *p,
+        uint16_t mods,
+        const void *exp_elem,
+        bool exp_consumed)
+{
+    test_scope_push(loc, "mods=%u exp_elem=%p", mods, exp_elem);
+    ev_inject_key(ev_key_tab, ev_state_down, mods);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), exp_elem);
+    if (exp_consumed) expect_null(ev_next_key(nullptr));
+    else expect_not_null(ev_next_key(nullptr));
+    ev_inject_reset();
+    test_scope_pop();
+}
+
+static void input_check_click_caret(
+        struct test_loc loc,
+        struct ui_input *in,
+        unit rel_x,
+        size_t exp_caret)
+{
+    test_scope_push(loc, "rel_x=%ld exp_caret=%zu", rel_x, exp_caret);
+    ev_inject_mouse(make_pos(in->w.x + in->s.pad.w + rel_x, in->w.y + in->s.pad.h), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_input_event(in);
+    expect_eq(in->carret, exp_caret);
+    ev_inject_reset();
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // cases
@@ -125,12 +168,11 @@ static void input_cross_panel_memory(void)
     ui_test_end();
 }
 
-static void input_editing_and_clipboard(void)
+static void input_edit_navigation(void)
 {
     ui_test_begin();
 
     struct ui_input in = ui_input_new(nullptr, 4);
-    struct ui_input dst = ui_input_new(nullptr, 8);
     ui_input_focus(&in);
 
     input_send_str(&in, "ab");
@@ -177,6 +219,24 @@ static void input_editing_and_clipboard(void)
     (void) ui_input_event(&in);
     expect_str_eq(strbuf_cstr(&in.buf), "aC!y");
 
+    // Return returns true and consumes key.
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    expect(ui_input_event(&in));
+    expect_null(ev_next_key(nullptr));
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
+static void input_clipboard(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input_new(nullptr, 8);
+    struct ui_input dst = ui_input_new(nullptr, 8);
+    ui_input_set(&in, "aC!y");
+    ui_input_focus(&in);
+
     // Copy & paste via Ctrl+C / Ctrl+V.
     ev_inject_key('c', ev_state_down, ev_mods_ctrl);
     (void) ui_input_event(&in);
@@ -206,11 +266,8 @@ static void input_editing_and_clipboard(void)
     expect_str_eq(strbuf_cstr(&dst.buf), "aC!y");
     expect_eq(dst.carret, 4);
 
-    // Multiline/control characters are stripped by ui_input_set() and paste.
-    ui_input_set(&dst, "foo\nbar\r\tbaz\x01\x7F");
-    expect_str_eq(strbuf_cstr(&dst.buf), "foobarbaz");
-    expect_eq(dst.carret, 0);
-
+    // Multiline/control characters are stripped by paste.
+    ui_input_clear(&dst);
     static const char raw_paste[] = "line1\nline2\r\t\x7F" "end";
     ui_clipboard_copy(raw_paste, sizeof(raw_paste) - 1);
     ev_inject_key('v', ev_state_down, ev_mods_ctrl);
@@ -218,17 +275,30 @@ static void input_editing_and_clipboard(void)
     expect_str_eq(strbuf_cstr(&dst.buf), "line1line2end");
     expect_eq(dst.carret, 13);
 
-    // Return returns true and consumes key.
-    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
-    expect(ui_input_event(&dst));
-    expect_null(ev_next_key(nullptr));
-
     ui_input_free(&dst);
     ui_input_free(&in);
     ui_test_end();
 }
 
-static void input_unconsumed_and_cycle(void)
+static void input_set_strip(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input_new(nullptr, 8);
+    ui_input_set(&in, "foo\nbar\r\tbaz\x01\x7F");
+    expect_str_eq(strbuf_cstr(&in.buf), "foobarbaz");
+    expect_eq(in.carret, 0);
+
+    ui_input_clear(&in);
+    expect_eq(in.buf.len, 0);
+    expect_str_eq(strbuf_cstr(&in.buf), "");
+    expect_eq(in.carret, 0);
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
+static void input_unconsumed_and_guards(void)
 {
     ui_test_begin();
 
@@ -236,36 +306,18 @@ static void input_unconsumed_and_cycle(void)
     require_not_null(p);
 
     struct ui_input a = ui_input_new(p, 8);
-    struct ui_input b = ui_input_new(p, 8);
-    struct ui_input c = ui_input_new(p, 8);
     ui_focus_register(p, &a.w);
-    ui_focus_register(p, &b.w);
-    ui_focus_register(p, &c.w);
 
-    // Escape, Tab, Ctrl+S, Alt+A remain unconsumed by ui_input_event().
+    // Escape, Ctrl+S, Alt+A remain unconsumed by ui_input_event().
     ui_input_focus(&a);
-    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
-    expect(!ui_input_event(&a));
-    expect_not_null(ev_next_key(nullptr));
-    ev_inject_reset();
+    input_check_unconsumed_key(test_loc_here(), &a, ev_key_escape, ev_mods_nil);
+    input_check_unconsumed_key(test_loc_here(), &a, 's', ev_mods_ctrl);
+    input_check_unconsumed_key(test_loc_here(), &a, 'a', ev_mods_alt);
 
-    ev_inject_key('s', ev_state_down, ev_mods_ctrl);
-    expect(!ui_input_event(&a));
-    expect_not_null(ev_next_key(nullptr));
-    ev_inject_reset();
-
-    ev_inject_key('a', ev_state_down, ev_mods_alt);
-    expect(!ui_input_event(&a));
-    expect_not_null(ev_next_key(nullptr));
-    ev_inject_reset();
-
-    // Hidden input ignores both key and click events.
+    // Hidden input ignores key events.
     ui_widget_hide(&a.w);
     expect_null(ui_focus_element());
-    ev_inject_key('z', ev_state_down, ev_mods_nil);
-    expect(!ui_input_event(&a));
-    expect_not_null(ev_next_key(nullptr));
-    ev_inject_reset();
+    input_check_unconsumed_key(test_loc_here(), &a, 'z', ev_mods_nil);
     ui_widget_show(&a.w);
 
     // Disabled input ignores both click and key events.
@@ -287,69 +339,57 @@ static void input_unconsumed_and_cycle(void)
     expect_not_null(ev_next_button(nullptr));
     ev_inject_reset();
 
-    ev_inject_key('z', ev_state_down, ev_mods_nil);
-    expect(!ui_input_event(&a));
-    expect_not_null(ev_next_key(nullptr));
-    ev_inject_reset();
+    input_check_unconsumed_key(test_loc_here(), &a, 'z', ev_mods_nil);
 
     // Even if disabled directly while focused, ui_input_event ignores keys.
     ui_widget_enable(&a);
     ui_input_focus(&a);
     a.w.disabled = true;
-    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
-    expect(!ui_input_event(&a));
-    expect_not_null(ev_next_key(nullptr));
-    ev_inject_reset();
-    ui_widget_enable(&a);
-    ui_focus_release(p, &a.w);
+    input_check_unconsumed_key(test_loc_here(), &a, ev_key_return, ev_mods_nil);
+
+    ui_input_free(&a);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void input_tab_cycle(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("form"));
+    require_not_null(p);
+
+    struct ui_input a = ui_input_new(p, 8);
+    struct ui_input b = ui_input_new(p, 8);
+    struct ui_input c = ui_input_new(p, 8);
+    ui_focus_register(p, &a.w);
+    ui_focus_register(p, &b.w);
+    ui_focus_register(p, &c.w);
 
     // Panel focused without element focused -> Tab focuses first field.
     ui_panel_focus(p);
     expect_eq(ui_focus_panel(), p);
     expect_null(ui_focus_element());
 
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &a.w);
-    expect_null(ev_next_key(nullptr));
+    input_check_tab(test_loc_here(), p, ev_mods_nil, &a.w, true);
 
     // Tab advances forward and wraps: a -> b -> c -> a.
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &b.w);
-
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &c.w);
-
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &a.w);
+    input_check_tab(test_loc_here(), p, ev_mods_nil, &b.w, true);
+    input_check_tab(test_loc_here(), p, ev_mods_nil, &c.w, true);
+    input_check_tab(test_loc_here(), p, ev_mods_nil, &a.w, true);
 
     // Shift+Tab cycles backward and wraps: a -> c -> b.
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_shift);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &c.w);
-
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_shift);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &b.w);
+    input_check_tab(test_loc_here(), p, ev_mods_shift, &c.w, true);
+    input_check_tab(test_loc_here(), p, ev_mods_shift, &b.w, true);
 
     // Ctrl+Tab is ignored and left unconsumed.
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_ctrl);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &b.w);
-    expect_not_null(ev_next_key(nullptr));
-    ev_inject_reset();
+    input_check_tab(test_loc_here(), p, ev_mods_ctrl, &b.w, false);
 
     // Panel focused without element focused -> Shift+Tab selects last field.
     ui_focus_release(p, &b.w);
     expect_eq(ui_focus_panel(), p);
     expect_null(ui_focus_element());
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_shift);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &c.w);
-    expect_null(ev_next_key(nullptr));
+    input_check_tab(test_loc_here(), p, ev_mods_shift, &c.w, true);
 
     // Multiple Tab events in a single frame advance twice: c -> a -> b.
     ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
@@ -373,10 +413,7 @@ static void input_cycle_boundaries(void)
     struct ui_panel *empty = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("empty"));
     require_not_null(empty);
     ui_panel_focus(empty);
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect_eq(ui_panel_event(empty), ui_panel_ev_nil);
-    expect_not_null(ev_next_key(nullptr));
-    ev_inject_reset();
+    input_check_tab(test_loc_here(), empty, ev_mods_nil, nullptr, false);
 
     // Single-element panel list with Tab and Shift+Tab keeps focus on that element.
     struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("one"));
@@ -387,15 +424,8 @@ static void input_cycle_boundaries(void)
     ui_panel_focus(p);
     expect_null(ui_focus_element());
 
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &one.w);
-    expect_null(ev_next_key(nullptr));
-
-    ev_inject_key(ev_key_tab, ev_state_down, ev_mods_shift);
-    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
-    expect_eq(ui_focus_element(), &one.w);
-    expect_null(ev_next_key(nullptr));
+    input_check_tab(test_loc_here(), p, ev_mods_nil, &one.w, true);
+    input_check_tab(test_loc_here(), p, ev_mods_shift, &one.w, true);
 
     ui_input_free(&one);
     ui_panel_free(p);
@@ -403,18 +433,31 @@ static void input_cycle_boundaries(void)
     ui_test_end();
 }
 
-static void input_parsers(void)
+static void input_get_str(void)
 {
     ui_test_begin();
 
     struct ui_input in = ui_input_new(nullptr, 16);
     const char *s = nullptr;
-    uint64_t u = 0;
-    struct symbol sym = {0};
 
     ui_input_set(&in, "  alpha ");
     expect_eq(ui_input_get_str(&in, &s), 6);
     expect_str_eq(s, "alpha ");
+
+    ui_input_clear(&in);
+    expect_eq(ui_input_get_str(&in, &s), 0);
+    expect_str_eq(s, "");
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
+static void input_get_u64(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input_new(nullptr, 16);
+    uint64_t u = 0;
 
     ui_input_set(&in, " 42 ");
     expect(ui_input_get_u64(&in, &u));
@@ -423,12 +466,40 @@ static void input_parsers(void)
     ui_input_set(&in, "12x");
     expect(!ui_input_get_u64(&in, &u));
 
+    ui_input_clear(&in);
+    expect(!ui_input_get_u64(&in, &u));
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
+static void input_get_hex(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input_new(nullptr, 16);
+    uint64_t u = 0;
+
     ui_input_set(&in, " 0xbeef ");
     expect(ui_input_get_hex(&in, &u));
     expect_eq(u, 0xbeef);
 
     ui_input_set(&in, "nope");
     expect(!ui_input_get_hex(&in, &u));
+
+    ui_input_clear(&in);
+    expect(!ui_input_get_hex(&in, &u));
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
+static void input_get_symbol(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input_new(nullptr, 16);
+    struct symbol sym = {0};
 
     ui_input_set(&in, "foo_bar");
     expect(ui_input_get_symbol(&in, &sym));
@@ -552,7 +623,7 @@ static void input_caret_wake(void)
     ui_test_end();
 }
 
-static void input_proportional_hit_and_scroll(void)
+static void input_proportional_hit(void)
 {
     ui_test_begin();
 
@@ -575,9 +646,6 @@ static void input_proportional_hit_and_scroll(void)
     expect_lt(x2, 2 * m.mono_w);
     expect_gt(x4 - x2, 2 * m.mono_w);
 
-    unit inner_x = in.w.x + in.s.pad.w;
-    unit inner_y = in.w.y + in.s.pad.h;
-
     const struct { unit rel_x; size_t exp_caret; } clicks[] = {
         { 0, 0 },                  // start of first 'i'
         { x1, 1 },                 // boundary between 'i'[0] and 'i'[1]
@@ -586,19 +654,23 @@ static void input_proportional_hit_and_scroll(void)
         { (x3 + x4) / 2 + 2, 4 },  // right half of second 'W' -> end
     };
 
-    for (size_t i = 0; i < array_len(clicks); ++i) {
-        test_scope("click rel_x=%ld", clicks[i].rel_x);
-        ev_inject_mouse(make_pos(inner_x + clicks[i].rel_x, inner_y), true);
-        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-        (void) ui_input_event(&in);
-        expect_eq(in.carret, clicks[i].exp_caret);
-        ev_inject_reset();
-    }
+    for (size_t i = 0; i < array_len(clicks); ++i)
+        input_check_click_caret(test_loc_here(), &in, clicks[i].rel_x, clicks[i].exp_caret);
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
+static void input_proportional_scroll(void)
+{
+    ui_test_begin();
+
+    struct font_spec font = ui_st.input.base.font;
 
     // Overflow proportional text ("WWWW") in len=4 box scrolls by pixel width.
     struct ui_input narrow = ui_input_new(nullptr, 4);
     unit narrow_inner_w = narrow.w.w - (2 * narrow.s.pad.w);
-    layout = ui_test_layout();
+    struct ui_layout layout = ui_test_layout();
     ui_input_render(&narrow, &layout);
     render_clear();
 
@@ -624,17 +696,8 @@ static void input_proportional_hit_and_scroll(void)
     require(expect_ge(rel2, 0));
     require(expect_lt(rel3, narrow_inner_w));
 
-    ev_inject_mouse(make_pos(narrow.w.x + narrow.s.pad.w + rel2, narrow.w.y + narrow.s.pad.h), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    (void) ui_input_event(&narrow);
-    expect_eq(narrow.carret, 2);
-    ev_inject_reset();
-
-    ev_inject_mouse(make_pos(narrow.w.x + narrow.s.pad.w + rel3, narrow.w.y + narrow.s.pad.h), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    (void) ui_input_event(&narrow);
-    expect_eq(narrow.carret, 3);
-    ev_inject_reset();
+    input_check_click_caret(test_loc_here(), &narrow, rel2, 2);
+    input_check_click_caret(test_loc_here(), &narrow, rel3, 3);
 
     // Multi-byte UTF-8 click hit-test with scroll_x > 0 ("Waé€W").
     const struct str utf8 = str_lit("Wa\xC3\xA9\xE2\x82\xACW");
@@ -658,23 +721,14 @@ static void input_proportional_hit_and_scroll(void)
     unit rel_before = (u_mid - 2) - narrow.scroll_x;
     require(expect_ge(rel_before, 0));
     require(expect_lt(rel_before, narrow_inner_w));
-
-    ev_inject_mouse(make_pos(narrow.w.x + narrow.s.pad.w + rel_before, narrow.w.y + narrow.s.pad.h), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    (void) ui_input_event(&narrow);
-    expect_eq(narrow.carret, 4);
-    ev_inject_reset();
+    input_check_click_caret(test_loc_here(), &narrow, rel_before, 4);
 
     unit rel_after = (u_mid + 2) - narrow.scroll_x;
     require(expect_ge(rel_after, 0));
     require(expect_lt(rel_after, narrow_inner_w));
-    ev_inject_mouse(make_pos(narrow.w.x + narrow.s.pad.w + rel_after, narrow.w.y + narrow.s.pad.h), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    (void) ui_input_event(&narrow);
-    expect_eq(narrow.carret, 7);
+    input_check_click_caret(test_loc_here(), &narrow, rel_after, 7);
 
     ui_input_free(&narrow);
-    ui_input_free(&in);
     ui_test_end();
 }
 
@@ -686,11 +740,18 @@ static void input_proportional_hit_and_scroll(void)
 static const struct test_case input_tests[] = {
     test_case(input_standalone_and_click),
     test_case(input_cross_panel_memory),
-    test_case(input_editing_and_clipboard),
-    test_case(input_unconsumed_and_cycle),
+    test_case(input_edit_navigation),
+    test_case(input_clipboard),
+    test_case(input_set_strip),
+    test_case(input_unconsumed_and_guards),
+    test_case(input_tab_cycle),
     test_case(input_cycle_boundaries),
-    test_case(input_parsers),
+    test_case(input_get_str),
+    test_case(input_get_u64),
+    test_case(input_get_hex),
+    test_case(input_get_symbol),
     test_case(input_utf8_and_key_isolation),
     test_case(input_caret_wake),
-    test_case(input_proportional_hit_and_scroll),
+    test_case(input_proportional_hit),
+    test_case(input_proportional_scroll),
 };
