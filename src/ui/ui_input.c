@@ -34,9 +34,9 @@ struct ui_input ui_input_new_s(
     struct ui_input input = {
         .w = make_ui_widget(engine_dim_margin(len, 1, s->pad)),
         .s = *s,
-        .panel = panel,
         .view = { .col = 0, .len = len },
     };
+    input.w.panel = panel;
 
     strbuf_init(&input.buf, len + 1);
     return input;
@@ -49,14 +49,14 @@ struct ui_input ui_input_new(struct ui_panel *panel, size_t len)
 
 void ui_input_free(struct ui_input *input)
 {
-    ui_focus_forget(input);
+    ui_focus_unregister(input);
     strbuf_free(&input->buf);
     *input = (struct ui_input) {0};
 }
 
 void ui_input_focus(struct ui_input *input)
 {
-    ui_focus_acquire(input->panel, input);
+    ui_focus_acquire(input->w.panel, input);
 }
 
 static void ui_input_view_update(struct ui_input *input)
@@ -107,14 +107,18 @@ bool ui_input_get_symbol(struct ui_input *input, struct symbol *ret)
 
 void ui_input_render(struct ui_input *input, struct ui_layout *layout)
 {
+    if (!input->w.visible) return;
     ui_layout_add(layout, &input->w);
 
     const render_layer layer_bg = render_layer_push(3);
     const render_layer layer_fg = layer_bg + 1;
     const render_layer layer_cursor = layer_bg + 2;
 
-    render_rect_fill(layer_bg, input->s.bg, input->w);
-    render_rect_line(layer_fg, input->s.border, input->w);
+    render_rect_fill(layer_bg, input->s.bg, input->w.r);
+    if (ui_focus_element() == input && ui_widget_active(input))
+        ui_widget_render_focus(layer_fg, input);
+    else
+        render_rect_line(layer_fg, input->s.border, input->w.r);
 
     struct pos pos = {
         .x = input->w.x + input->s.pad.w,
@@ -149,14 +153,14 @@ void ui_input_render(struct ui_input *input, struct ui_layout *layout)
 
 static bool ui_input_event_click(struct ui_input *input)
 {
-    struct pos cursor = ev_mouse_pos();
-    if (!rect_contains(input->w, cursor)) {
+    if (!ui_widget_hover(input)) {
         if (ui_focus_element() == input)
-            ui_focus_release(input->panel, input);
+            ui_focus_release(input->w.panel, input);
         return false;
     }
-    ui_focus_acquire(input->panel, input);
+    ui_focus_acquire(input->w.panel, input);
 
+    struct pos cursor = ev_mouse_pos();
     size_t col = (size_t) ((cursor.x - input->w.x) / engine_cell().w) + input->view.col;
     input->carret = locus_min(col, input->buf.len);
 
@@ -213,6 +217,7 @@ static void ui_input_event_backspace(struct ui_input *input)
 
 bool ui_input_event(struct ui_input *input)
 {
+    if (!ui_widget_active(input)) return false;
     bool ret = false;
 
     for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev)) {
@@ -271,42 +276,6 @@ bool ui_input_event(struct ui_input *input)
 
         default: { break; }
         }
-    }
-
-    return ret;
-}
-
-bool ui_input_cycle(struct ui_input *const *inputs, size_t len)
-{
-    if (!len) return false;
-
-    void *active = ui_focus_element();
-    size_t ix = len;
-    for (size_t i = 0; i < len; ++i) {
-        if (inputs[i] == active) {
-            ix = i;
-            break;
-        }
-    }
-
-    if (ix == len && (!inputs[0]->panel || ui_focus_panel() != inputs[0]->panel))
-        return false;
-
-    bool ret = false;
-    for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
-        if (ev->state == ev_state_up) continue;
-        if (ev->c != ev_key_tab) continue;
-        if (!ev_mods_allows(ev->mods, ev_mods_shift)) continue;
-
-        bool back = ev_mods_has(ev->mods, ev_mods_shift);
-        size_t next = 0;
-        if (ix < len) next = back ? (ix + len - 1) % len : (ix + 1) % len;
-        else next = back ? len - 1 : 0;
-
-        ix = next;
-        ui_input_focus(inputs[next]);
-        ev_consume_key(ev);
-        ret = true;
     }
 
     return ret;

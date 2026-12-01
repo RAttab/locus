@@ -49,6 +49,8 @@ struct ui_tabs ui_tabs_new(size_t chars, bool close)
 
 void ui_tabs_free(struct ui_tabs *ui)
 {
+    ui_focus_unregister(&ui->w);
+
     for (size_t i = 0; i < ui->cap; ++i)
         strbuf_free(&ui->list[i].str);
 
@@ -219,6 +221,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
 
 enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
 {
+    if (!ui_widget_active(ui)) return ui_tabs_ev_nil;
     enum ui_tabs_ev ret = ui_tabs_ev_nil;
     struct dim cell = engine_cell();
 
@@ -226,7 +229,7 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
         if (ev->button != ev_button_left) continue;
         if (ev->state != ev_state_up) continue;
 
-        if (rect_contains(ui->w, ev_mouse_pos()))
+        if (ui_widget_hover(ui))
             ev_consume_button(ev);
 
         if (!ui->len) continue;
@@ -290,6 +293,7 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
 
 void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
 {
+    if (!ui->w.visible) return;
     ui_layout_add(layout, &ui->w);
     ui_tabs_update(ui);
 
@@ -303,12 +307,13 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
     constexpr render_layer layer_fg = 2;
     constexpr render_layer layer_len = 3;
     const render_layer l = render_layer_push(layer_len);
+    const bool hover = ui_widget_hover(ui);
 
     { // left
         struct rect rect = { .x = ui->left.x, .y = y0, .w = ui->left.w, .h = h };
 
         if (ui->left.show) {
-            if (ev_mouse_in(rect)) {
+            if (hover && ev_mouse_in(rect)) {
                 struct rgba bg = ev_button_down(ev_button_left) ?
                     ui->s.pressed : ui->s.hover;
                 render_rect_fill(l + layer_bg, bg, rect);
@@ -331,7 +336,7 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
         if (tab->hidden) break;
 
         struct rect rect = { .x = tab->x, .y = y0, .w = tab->w, .h = h };
-        if (ev_mouse_in(rect)) {
+        if (hover && ev_mouse_in(rect)) {
             struct rgba bg = ev_button_down(ev_button_left) ?
                 ui->s.pressed : ui->s.hover;
             render_rect_fill(l + layer_bg, bg, rect);
@@ -366,7 +371,7 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
     { // right
         struct rect rect = { .x = ui->right.x, .y = y0, .w = ui->right.w, .h = h };
         if (ui->right.show) {
-            if (ev_mouse_in(rect)) {
+            if (hover && ev_mouse_in(rect)) {
                 struct rgba bg = ev_button_down(ev_button_left) ?
                     ui->s.pressed : ui->s.hover;
                 render_rect_fill(l + layer_bg, bg, rect);
@@ -380,6 +385,7 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
         render_line(l + layer_border, ui->s.line, (struct line) {
                     {x_last, y1}, {x1, y1}});
     }
+    ui_widget_render_focus(l + layer_fg, ui);
 
     render_layer_pop();
 }

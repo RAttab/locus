@@ -31,7 +31,7 @@ static void input_standalone_and_click(void)
 
     struct ui_layout layout = ui_test_layout();
     struct ui_input in = ui_input_new(nullptr, 10);
-    expect_null(in.panel);
+    expect_null(in.w.panel);
 
     ui_input_set(&in, "hello");
     ui_input_render(&in, &layout);
@@ -43,7 +43,7 @@ static void input_standalone_and_click(void)
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect(!ui_input_event(&in));
     expect_eq(ui_focus_panel(), nullptr);
-    expect_eq(ui_focus_element(), &in);
+    expect_eq(ui_focus_element(), &in.w);
     expect_eq(in.carret, 3);
     expect_null(ev_next_button(nullptr));
 
@@ -69,8 +69,8 @@ static void input_cross_panel_memory(void)
 
     struct ui_input in1 = ui_input_new(p1, 10);
     struct ui_input in2 = ui_input_new(p2, 10);
-    expect_eq(in1.panel, p1);
-    expect_eq(in2.panel, p2);
+    expect_eq(in1.w.panel, p1);
+    expect_eq(in2.w.panel, p2);
 
     struct ui_layout root = ui_test_layout();
     struct ui_layout l1 = ui_panel_render(p1, &root);
@@ -84,25 +84,25 @@ static void input_cross_panel_memory(void)
 
     // Focus in1 in p1, then click in2 in p2 (both orders).
     ui_input_focus(&in1);
-    expect_eq(ui_focus_element(), &in1);
-    expect_eq(p1->focus, &in1);
+    expect_eq(ui_focus_element(), &in1.w);
+    expect_eq(p1->focus, &in1.w);
 
-    ev_test_mouse(input_rect_center(in2.w), true);
+    ev_test_mouse(input_rect_center(in2.w.r), true);
     ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
     (void) ui_panel_event(p2);
     (void) ui_panel_event(p1);
     ev_test_reset();
 
-    ev_test_mouse(input_rect_center(in2.w), true);
+    ev_test_mouse(input_rect_center(in2.w.r), true);
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     (void) ui_input_event(&in2);
-    expect_eq(ui_focus_element(), &in2);
+    expect_eq(ui_focus_element(), &in2.w);
 
-    // Even when in1 sees the click-up outside its bounds, p1->focus must stay &in1.
+    // Even when in1 sees the click-up outside its bounds, p1->focus must stay &in1.w.
     (void) ui_input_event(&in1);
-    expect_eq(p1->focus, &in1);
+    expect_eq(p1->focus, &in1.w);
     expect_eq(ui_focus_panel(), p2);
-    expect_eq(ui_focus_element(), &in2);
+    expect_eq(ui_focus_element(), &in2.w);
 
     // Clicking empty space in p2 does not clear p1's remembered focus either.
     ev_test_mouse(make_pos(p2->w.x + 2, p2->w.y + p2->w.h - 2), true);
@@ -111,12 +111,12 @@ static void input_cross_panel_memory(void)
     expect_null(ui_focus_element());
     expect_null(p2->focus);
     (void) ui_input_event(&in1);
-    expect_eq(p1->focus, &in1);
+    expect_eq(p1->focus, &in1.w);
 
-    // Switching back to p1 restores &in1.
+    // Switching back to p1 restores &in1.w.
     ui_panel_focus(p1);
     expect_eq(ui_focus_panel(), p1);
-    expect_eq(ui_focus_element(), &in1);
+    expect_eq(ui_focus_element(), &in1.w);
 
     ui_input_free(&in2);
     ui_input_free(&in1);
@@ -198,7 +198,9 @@ static void input_unconsumed_and_cycle(void)
     struct ui_input a = ui_input_new(p, 8);
     struct ui_input b = ui_input_new(p, 8);
     struct ui_input c = ui_input_new(p, 8);
-    struct ui_input *fields[] = { &a, &b, &c };
+    ui_focus_register(p, &a.w);
+    ui_focus_register(p, &b.w);
+    ui_focus_register(p, &c.w);
 
     // Escape, Tab, Ctrl+S, Alt+A remain unconsumed by ui_input_event().
     ui_input_focus(&a);
@@ -217,58 +219,103 @@ static void input_unconsumed_and_cycle(void)
     expect_not_null(ev_next_key(nullptr));
     ev_test_reset();
 
+    // Hidden input ignores both key and click events.
+    ui_widget_hide(&a.w);
+    expect_null(ui_focus_element());
+    ev_test_key('z', ev_state_down, ev_mods_nil);
+    expect(!ui_input_event(&a));
+    expect_not_null(ev_next_key(nullptr));
+    ev_test_reset();
+    ui_widget_show(&a.w);
+
+    // Disabled input ignores both click and key events.
+    struct ui_layout root = ui_test_layout();
+    struct ui_layout layout = ui_panel_render(p, &root);
+    ui_input_render(&a, &layout);
+    render_layer_pop();
+    render_clear();
+
+    ui_input_focus(&a);
+    expect_eq(ui_focus_element(), &a.w);
+    ui_widget_disable(&a);
+    expect_null(ui_focus_element());
+
+    ev_test_mouse(input_rect_center(a.w.r), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect(!ui_input_event(&a));
+    expect_null(ui_focus_element());
+    expect_not_null(ev_next_button(nullptr));
+    ev_test_reset();
+
+    ev_test_key('z', ev_state_down, ev_mods_nil);
+    expect(!ui_input_event(&a));
+    expect_not_null(ev_next_key(nullptr));
+    ev_test_reset();
+
+    // Even if disabled directly while focused, ui_input_event ignores keys.
+    ui_widget_enable(&a);
+    ui_input_focus(&a);
+    a.w.disabled = true;
+    ev_test_key(ev_key_return, ev_state_down, ev_mods_nil);
+    expect(!ui_input_event(&a));
+    expect_not_null(ev_next_key(nullptr));
+    ev_test_reset();
+    ui_widget_enable(&a);
+    ui_focus_release(p, &a.w);
+
     // Panel focused without element focused -> Tab focuses first field.
-    ui_focus_release(p, &a);
+    ui_panel_focus(p);
     expect_eq(ui_focus_panel(), p);
     expect_null(ui_focus_element());
 
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect(ui_input_cycle(fields, array_len(fields)));
-    expect_eq(ui_focus_element(), &a);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &a.w);
     expect_null(ev_next_key(nullptr));
 
     // Tab advances forward and wraps: a -> b -> c -> a.
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect(ui_input_cycle(fields, array_len(fields)));
-    expect_eq(ui_focus_element(), &b);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &b.w);
 
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect(ui_input_cycle(fields, array_len(fields)));
-    expect_eq(ui_focus_element(), &c);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &c.w);
 
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect(ui_input_cycle(fields, array_len(fields)));
-    expect_eq(ui_focus_element(), &a);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &a.w);
 
     // Shift+Tab cycles backward and wraps: a -> c -> b.
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_shift);
-    expect(ui_input_cycle(fields, array_len(fields)));
-    expect_eq(ui_focus_element(), &c);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &c.w);
 
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_shift);
-    expect(ui_input_cycle(fields, array_len(fields)));
-    expect_eq(ui_focus_element(), &b);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &b.w);
 
     // Ctrl+Tab is ignored and left unconsumed.
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_ctrl);
-    expect(!ui_input_cycle(fields, array_len(fields)));
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &b.w);
     expect_not_null(ev_next_key(nullptr));
     ev_test_reset();
 
     // Panel focused without element focused -> Shift+Tab selects last field.
-    ui_focus_release(p, &b);
+    ui_focus_release(p, &b.w);
     expect_eq(ui_focus_panel(), p);
     expect_null(ui_focus_element());
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_shift);
-    expect(ui_input_cycle(fields, array_len(fields)));
-    expect_eq(ui_focus_element(), &c);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &c.w);
     expect_null(ev_next_key(nullptr));
 
     // Multiple Tab events in a single frame advance twice: c -> a -> b.
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect(ui_input_cycle(fields, array_len(fields)));
-    expect_eq(ui_focus_element(), &b);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &b.w);
     expect_null(ev_next_key(nullptr));
 
     ui_input_free(&c);
@@ -282,19 +329,12 @@ static void input_cycle_boundaries(void)
 {
     ui_test_begin();
 
-    // len == 0 returns false without consuming Tab.
+    // Empty panel returns false without consuming Tab.
+    struct ui_panel *empty = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("empty"));
+    require_not_null(empty);
+    ui_panel_focus(empty);
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect(!ui_input_cycle(nullptr, 0));
-    expect_not_null(ev_next_key(nullptr));
-    ev_test_reset();
-
-    // Standalone (panel == nullptr) when unfocused returns false without consuming Tab.
-    struct ui_input solo = ui_input_new(nullptr, 8);
-    struct ui_input *solo_list[] = { &solo };
-    expect_null(ui_focus_element());
-
-    ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect(!ui_input_cycle(solo_list, array_len(solo_list)));
+    expect_eq(ui_panel_event(empty), ui_panel_ev_nil);
     expect_not_null(ev_next_key(nullptr));
     ev_test_reset();
 
@@ -303,23 +343,23 @@ static void input_cycle_boundaries(void)
     require_not_null(p);
 
     struct ui_input one = ui_input_new(p, 8);
-    struct ui_input *one_list[] = { &one };
+    ui_focus_register(p, &one.w);
     ui_panel_focus(p);
     expect_null(ui_focus_element());
 
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_nil);
-    expect(ui_input_cycle(one_list, array_len(one_list)));
-    expect_eq(ui_focus_element(), &one);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &one.w);
     expect_null(ev_next_key(nullptr));
 
     ev_test_key(ev_key_tab, ev_state_down, ev_mods_shift);
-    expect(ui_input_cycle(one_list, array_len(one_list)));
-    expect_eq(ui_focus_element(), &one);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect_eq(ui_focus_element(), &one.w);
     expect_null(ev_next_key(nullptr));
 
     ui_input_free(&one);
     ui_panel_free(p);
-    ui_input_free(&solo);
+    ui_panel_free(empty);
     ui_test_end();
 }
 

@@ -34,7 +34,10 @@ struct ui_scroll ui_scroll_new(struct dim dim, struct dim cell)
     };
 }
 
-void ui_scroll_free(struct ui_scroll *) {}
+void ui_scroll_free(struct ui_scroll *scroll)
+{
+    *scroll = (struct ui_scroll) {0};
+}
 
 
 void ui_scroll_update_rows(struct ui_scroll *scroll, size_t total)
@@ -194,8 +197,10 @@ static struct rect ui_scroll_rect_cols(struct ui_scroll *scroll)
 
 void ui_scroll_event(struct ui_scroll *scroll)
 {
+    if (!ui_widget_active(scroll)) return;
+
     for (auto ev = ev_next_scroll(nullptr); ev; ev = ev_next_scroll(ev)) {
-        if (!ev_mouse_in(scroll->w)) continue;
+        if (!ui_widget_hover(scroll)) continue;
 
         ui_scroll_move_rows(scroll, -ev->dy);
         ui_scroll_move_cols(scroll, ev->dx);
@@ -276,6 +281,7 @@ void ui_scroll_event(struct ui_scroll *scroll)
 
 struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *layout)
 {
+    if (!scroll->w.visible) return ui_layout_nil();
     ui_layout_add(layout, &scroll->w);
 
     const render_layer layer_bg = render_layer_push(2);
@@ -300,7 +306,7 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
     if (scroll->rows.show && scroll->cols.visible) scroll->cols.visible--;
 
     if (!rgba_is_nil(scroll->s.bg))
-        render_rect_fill(layer_bg, scroll->s.bg, scroll->w);
+        render_rect_fill(layer_bg, scroll->s.bg, scroll->w.r);
 
     if (scroll->rows.show)
         render_rect_fill(layer_fg, scroll->s.fg, ui_scroll_rect_rows(scroll));
@@ -315,5 +321,5 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
     struct dim dim = make_dim(
             scroll->w.w - (scroll->rows.show ? scroll->cell.w : 0),
             scroll->w.h - (scroll->cols.show ? scroll->cell.h : 0));
-    return make_ui_layout(rect_pos(scroll->w), dim);
+    return make_ui_layout(rect_pos(scroll->w.r), dim);
 }

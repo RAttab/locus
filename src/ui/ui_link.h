@@ -20,12 +20,12 @@ void ui_link_style_default(struct ui_style *);
 
 struct ui_link
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_link_style s;
     struct ui_str str;
-
-    bool disabled;
 };
+
+static_assert(offsetof(struct ui_link, w) == 0);
 
 struct ui_link ui_link_new(struct ui_str);
 void ui_link_free(struct ui_link *);

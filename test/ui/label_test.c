@@ -15,17 +15,23 @@ static void label_basics(void)
     struct dim exp = engine_dim(5, 1);
     expect_eq(lbl.w.w, exp.w);
     expect_eq(lbl.w.h, exp.h);
-    expect(!lbl.disabled);
+    expect(!lbl.w.disabled);
 
     struct ui_label fmt = ui_label_new_s(&ui_st.label.bold, ui_str_v(8));
     expect_eq(fmt.w.w, engine_dim(8, 1).w);
     expect_eq(fmt.s.font, ui_st.label.bold.font);
 
     strbuf_setf(ui_set(&fmt), "v=%d", 7);
+    expect(!fmt.w.disabled);
     expect_str_eq(strbuf_cstr(&fmt.str.buf), "v=7");
 
     ui_set_nil(&fmt);
+    expect(fmt.w.disabled);
     expect_str_eq(strbuf_cstr(&fmt.str.buf), "nil");
+
+    strbuf_setf(ui_set(&fmt), "v=%d", 9);
+    expect(!fmt.w.disabled);
+    expect_str_eq(strbuf_cstr(&fmt.str.buf), "v=9");
 
     struct ui_layout layout = ui_test_layout();
     ui_label_render(&lbl, &layout);

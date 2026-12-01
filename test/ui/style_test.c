@@ -13,6 +13,8 @@ static void style_defaults(void)
 
     expect(!rgba_is_nil(ui_st.rgba.fg));
     expect(rgba_is_nil(ui_st.rgba.bg));
+    expect(!rgba_is_nil(ui_st.rgba.focus));
+    expect_eq(ui_st.rgba.focus.a, 0xFF);
     expect_gt(ui_st.pad.box.w, 0);
     expect_gt(ui_st.carret.blink, 0);
 

@@ -34,8 +34,10 @@ struct dim ui_layout_remaining(struct ui_layout *layout)
             layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y));
 }
 
-void ui_layout_add(struct ui_layout *layout, ui_widget *widget)
+void ui_layout_add(struct ui_layout *layout, struct ui_widget *widget)
 {
+    assert(ui_widget_valid(widget));
+
     if (widget->w == ui_layout_inf)
         widget->w = layout->row.dim.w;
     if (widget->h == ui_layout_inf)
@@ -47,7 +49,7 @@ void ui_layout_add(struct ui_layout *layout, ui_widget *widget)
     layout->row.dim.w -= widget->w;
     layout->row.dim.h = locus_max(layout->row.dim.h, widget->h);
 
-    *widget = rect_set_pos(*widget, layout->row.pos);
+    widget->r = rect_set_pos(widget->r, layout->row.pos);
 
     if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right)
         layout->row.pos.x += widget->w;

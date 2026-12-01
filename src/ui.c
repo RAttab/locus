@@ -9,6 +9,7 @@
 
 #include <stdarg.h>
 
+#include "ui/ui_widget.c"
 #include "ui/ui_str.c"
 #include "ui/ui_layout.c"
 #include "ui/ui_clipboard.c"

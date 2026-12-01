@@ -18,14 +18,14 @@ static void layout_nil_and_add(void)
     expect(!ui_layout_is_nil(l));
     expect_eq(l.dir, ui_layout_left_right);
 
-    ui_widget a = make_ui_widget(make_dim(40, 16));
+    struct ui_widget a = make_ui_widget(make_dim(40, 16));
     ui_layout_add(&l, &a);
     expect_eq(a.x, 10);
     expect_eq(a.y, 20);
     expect_eq(l.row.pos.x, 50);
     expect_eq(l.row.dim.w, 160);
 
-    ui_widget inf = make_ui_widget(make_dim(ui_layout_inf, 20));
+    struct ui_widget inf = make_ui_widget(make_dim(ui_layout_inf, 20));
     ui_layout_add(&l, &inf);
     expect_eq(inf.x, 50);
     expect_eq(inf.w, 160);
@@ -49,7 +49,7 @@ static void layout_dirs_split_and_sep(void)
     struct ui_layout l = make_ui_layout(make_pos(0, 0), make_dim(200, 100));
     ui_layout_dir(&l, ui_layout_right_left | ui_layout_down_up);
 
-    ui_widget w = make_ui_widget(make_dim(30, 10));
+    struct ui_widget w = make_ui_widget(make_dim(30, 10));
     ui_layout_add(&l, &w);
     expect_eq(w.x, 170);
     expect_eq(w.y, 90);

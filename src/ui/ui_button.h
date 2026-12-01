@@ -30,11 +30,12 @@ void ui_button_style_default(struct ui_style *);
 
 struct ui_button
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_button_style s;
     struct ui_str str;
-    bool disabled;
 };
+
+static_assert(offsetof(struct ui_button, w) == 0);
 
 struct ui_button ui_button_new(struct ui_str);
 struct ui_button ui_button_new_s(const struct ui_button_style *, struct ui_str);

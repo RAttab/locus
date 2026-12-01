@@ -21,7 +21,7 @@ static void link_check_click_case(
 
     struct ui_layout layout = ui_test_layout();
     struct ui_link link = ui_link_new(ui_str_c("docs"));
-    link.disabled = disabled;
+    ui_widget_disabled(&link, disabled);
     ui_link_render(&link, &layout);
     render_clear();
 
@@ -48,7 +48,7 @@ static void link_create_and_click(void)
     struct ui_link link = ui_link_new(ui_str_c("docs"));
     expect_eq(link.w.w, engine_dim(4, 1).w);
     expect_eq(link.w.h, engine_dim(4, 1).h);
-    expect(!link.disabled);
+    expect(!link.w.disabled);
     ui_link_free(&link);
     ui_test_end();
 

@@ -60,6 +60,7 @@ static struct ui_layout ui_test_layout(void)
 #include "ui/tabs_test.c"
 #include "ui/tooltip_test.c"
 #include "ui/tree_test.c"
+#include "ui/widget_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -84,6 +85,7 @@ int main(int argc, char **argv)
         test_suite(tabs),
         test_suite(tooltip),
         test_suite(tree),
+        test_suite(widget),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

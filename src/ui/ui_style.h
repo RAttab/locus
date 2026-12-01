@@ -18,7 +18,7 @@ extern struct ui_style
         struct rgba in, out, work;
         struct rgba error, warn, info;
         struct rgba waiting, working;
-        struct rgba active, disabled;
+        struct rgba active, disabled, focus;
         struct rgba carret;
         struct { struct rgba fg, bg; } index;
         struct { struct rgba bg, border, hover; } box;

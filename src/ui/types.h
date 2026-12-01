@@ -8,6 +8,7 @@
 struct ui_style;
 struct ui_panel;
 struct ui_layout;
+struct ui_widget;
 
 
 // -----------------------------------------------------------------------------
@@ -21,9 +22,6 @@ enum ui_align : uint8_t
     ui_align_right,
 };
 
-typedef struct rect ui_widget;
-static inline ui_widget make_ui_widget(struct dim d) { return make_rect(0, 0, d.w, d.h); }
-
 
 // -----------------------------------------------------------------------------
 // macros
@@ -32,13 +30,13 @@ static inline ui_widget make_ui_widget(struct dim d) { return make_rect(0, 0, d.
 #define ui_set(elem)                            \
     ({                                          \
         typeof(elem) elem_ = (elem);            \
-        elem_->disabled = false;                \
+        elem_->w.disabled = false;              \
         ui_str_buf(&elem_->str);                \
     })
 
 #define ui_set_nil(elem)                        \
     do {                                        \
         typeof(elem) elem_ = (elem);            \
-        elem_->disabled = true;                 \
+        ui_widget_disable(elem_);               \
         ui_str_set_nil(&elem_->str);            \
     } while (false)

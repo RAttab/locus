@@ -22,17 +22,20 @@ void ui_panel_style_default(struct ui_style *);
 
 struct ui_panel
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_panel_style s;
 
     struct ui_label title;
     struct ui_button close;
 
-    void *focus;
+    struct ui_widget *focus;
+    struct { struct ui_widget *head, *tail; } widgets;
     struct { struct ui_panel *prev, *next; } link;
 
-    bool menu, visible;
+    bool menu;
 };
+
+static_assert(offsetof(struct ui_panel, w) == 0);
 
 void ui_panel_free(struct ui_panel *);
 locus_alloc(ui_panel_free) struct ui_panel *ui_panel_alloc_menu(struct dim);

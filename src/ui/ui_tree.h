@@ -36,7 +36,7 @@ void ui_tree_style_default(struct ui_style *);
 
 struct ui_tree
 {
-    ui_widget w;
+    struct ui_widget w;
     struct ui_tree_style s;
 
     struct ui_scroll scroll;
@@ -48,6 +48,8 @@ struct ui_tree
     uint64_t selected;
     struct hset *open, *path;
 };
+
+static_assert(offsetof(struct ui_tree, w) == 0);
 
 
 struct ui_tree ui_tree_new(struct dim, size_t chars);

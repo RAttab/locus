@@ -156,11 +156,14 @@ void ux_render(void)
     {
         struct ui_layout inner = layout;
         struct ux_view_state *state = ux.views + view;
-        if (state->panel) inner = ui_panel_render(state->panel, &layout);
+        if (state->panel) {
+            if (!state->panel->w.visible) return;
+            inner = ui_panel_render(state->panel, &layout);
+        }
         if (state->fn.render) state->fn.render(state->state, &inner);
         if (state->panel) {
             render_layer_pop();
-            if (rect_contains(state->panel->w, ev_mouse_pos()))
+            if (rect_contains(state->panel->w.r, ev_mouse_pos()))
                 cursor_panel = state->panel;
         }
     }
