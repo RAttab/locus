@@ -1945,6 +1945,7 @@ int test_main(
     }
 
     size_t matched = 0;
+    const struct test_case *matched_tc = nullptr;
     for (size_t s = 0; s < len; ++s) {
         if (!test_case_matches(suites[s].name, suite_filters, suite_filters_len))
             continue;
@@ -1953,14 +1954,21 @@ int test_main(
             if (test_case_selected(
                         &suites[s].cases[i], filters, filters_len, fuzz_only, no_fuzz))
             {
+                matched_tc = &suites[s].cases[i];
                 matched++;
             }
         }
     }
 
-    if (use_afl && matched != 1) {
-        fprintf(stderr, "error: --afl requires exactly 1 matched test case (matched %zu)\n",
-                matched);
+    if (use_afl && (matched != 1 || !matched_tc || !matched_tc->fuzz)) {
+        if (matched != 1) {
+            fprintf(stderr, "error: --afl requires exactly 1 matched fuzz case (matched %zu)\n",
+                    matched);
+        }
+        else {
+            fprintf(stderr, "error: --afl target '%s' is not registered with test_fuzz_case\n",
+                    matched_tc->name);
+        }
         return 2;
     }
 

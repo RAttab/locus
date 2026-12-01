@@ -359,7 +359,7 @@ afl-setup:
 
 afl-%: $(PREFIX)/afl/test/%
 	@if [ -z "$(CASE)" ]; then \
-		echo "error: CASE=<test_case> is required (e.g. make afl-utils CASE=fuzz_foo)" >&2; \
+		echo "error: CASE=<test_case> is required (e.g. make afl-utils CASE=token_fuzz)" >&2; \
 		exit 2; \
 	fi
 	@mkdir -p $(PREFIX)/afl/in/$(CASE) $(PREFIX)/afl/out/$(CASE)

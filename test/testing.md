@@ -197,9 +197,11 @@ int main(int argc, char **argv)
   Default `make test`/`san`/`valgrind`/`check` runs all fuzz cases with a fixed
   deterministic seed and small `default_iters` so coverage and leak checks stay
   fast and reproducible.
-- Drive each fuzz case with an RAII loop so heavy one-time fixtures
-  (`ui_test_begin()`, `save_mem_alloc()`, `test_tmp_dir_open()`) live outside
-  the loop (and run before `__AFL_INIT()` in `--afl` mode):
+- Drive each fuzz case with an RAII loop so read-only/in-memory one-time
+  fixtures (`ui_test_begin()`, `save_mem_alloc()`) live outside the loop (and
+  run before `__AFL_INIT()` in `--afl` mode). Open filesystem temp dirs
+  (`test_tmp_dir_open()`) lazily inside the loop when `!dir.ok` so each AFL++
+  persistent child owns and cleans up its own directory:
   ```c
   static void t_foo_fuzz(void)
   {

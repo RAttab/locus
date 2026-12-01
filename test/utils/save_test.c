@@ -1153,20 +1153,22 @@ static void t_save_mem_fuzz(void)
 
 static void t_save_file_fuzz(void)
 {
-    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_save_fuzz_XXXXXX");
-    require(dir.ok);
-
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir = {0};
     char fuzz_path[PATH_MAX] = {0};
     char rt_path[PATH_MAX] = {0};
     char bak_path[PATH_MAX] = {0};
-    utils_join_path(fuzz_path, sizeof(fuzz_path), dir.path, "fuzz.save");
-    utils_join_path(rt_path, sizeof(rt_path), dir.path, "roundtrip.save");
-    utils_join_path(bak_path, sizeof(bak_path), dir.path, "roundtrip.save.bak");
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
+
+        if (!dir.ok) {
+            dir = test_tmp_dir_open("/tmp/locus_save_fuzz_XXXXXX");
+            require(dir.ok);
+            utils_join_path(fuzz_path, sizeof(fuzz_path), dir.path, "fuzz.save");
+            utils_join_path(rt_path, sizeof(rt_path), dir.path, "roundtrip.save");
+            utils_join_path(bak_path, sizeof(bak_path), dir.path, "roundtrip.save.bak");
+        }
 
         const uint8_t *in = nullptr;
         size_t len = 0;
