@@ -65,10 +65,10 @@ void ui_tabs_free(struct ui_tabs *ui)
 {
     ui_focus_unregister(&ui->w);
 
-    for (size_t i = 0; i < ui->cap; ++i)
-        strbuf_free(&ui->list[i].str);
+    for (size_t i = 0; i < ui->list.cap; ++i)
+        strbuf_free(&ui->list.v[i].str);
 
-    mem_free(ui->list);
+    arr_free(&ui->list);
     *ui = (struct ui_tabs) {0};
 }
 
@@ -99,9 +99,9 @@ uint64_t ui_tabs_closed(struct ui_tabs *ui)
 
 void ui_tabs_clear(struct ui_tabs *ui)
 {
-    for (size_t i = 0; i < ui->len; ++i)
-        strbuf_clear(&ui->list[i].str);
-    ui->len = 0;
+    for (size_t i = 0; i < ui->list.len; ++i)
+        strbuf_clear(&ui->list.v[i].str);
+    arr_clear(&ui->list);
     ui->first = 0;
     ui->left.show = false;
     ui->right.show = false;
@@ -114,14 +114,7 @@ struct strbuf *ui_tabs_add_s(struct ui_tabs *ui, uint64_t user, struct rgba fg)
     assert(user);
     ui->update = true;
 
-    if (ui->len == ui->cap) {
-        size_t old = mem_array_len_grow(&ui->cap, 8);
-        ui->list = mem_array_realloc_t(ui->list, old, ui->cap);
-    }
-
-    struct ui_tab *tab = ui->list + ui->len;
-    ui->len++;
-
+    struct ui_tab *tab = arr_add(&ui->list);
     tab->fg = fg;
     tab->user = user;
 
@@ -162,7 +155,7 @@ static void ui_tabs_update(struct ui_tabs *ui)
         w -= ui->left.w + ui->right.w;
     }
 
-    if (!ui->len) {
+    if (!ui->list.len) {
         ui->first = 0;
         ui->left.show = false;
         ui->right.show = false;
@@ -171,13 +164,13 @@ static void ui_tabs_update(struct ui_tabs *ui)
         return;
     }
 
-    ui->first = locus_min(ui->first, ui->len - 1);
+    ui->first = locus_min(ui->first, ui->list.len - 1);
 
     {
         unit close_slot_w = ui_tabs_close_slot_w(ui);
         unit sum = 0;
-        for (size_t i = 0; i < ui->len; ++i) {
-            struct ui_tab *tab = ui->list + i;
+        for (size_t i = 0; i < ui->list.len; ++i) {
+            struct ui_tab *tab = &ui->list.v[i];
             struct str title = strbuf_str(&tab->str);
             unit text_w = locus_max(
                     font_measure(ui->s.font, title).w,
@@ -191,32 +184,32 @@ static void ui_tabs_update(struct ui_tabs *ui)
 
     if (ui->select.update) {
         size_t ix = 0;
-        while (ix < ui->len && ui->list[ix].user != ui->select.user) ++ix;
+        while (ix < ui->list.len && ui->list.v[ix].user != ui->select.user) ++ix;
         assert(ui->select.user);
-        assert(ix < ui->len);
+        assert(ix < ui->list.len);
 
         size_t target = ix;
         unit sum = 0;
         ui->first = locus_min(ui->first, ix);
         for (; ix > ui->first; --ix) {
-            struct ui_tab *tab = ui->list + ix;
+            struct ui_tab *tab = &ui->list.v[ix];
             if (sum + tab->w > w) break;
             sum += tab->w;
         }
-        ui->first = (sum + ui->list[ix].w > w && ix < target) ? ix + 1 : ix;
+        ui->first = (sum + ui->list.v[ix].w > w && ix < target) ? ix + 1 : ix;
         ui->select.update = false;
     }
 
     {
         unit sum = 0;
-        for (size_t i = ui->first; i < ui->len; ++i) {
-            struct ui_tab *tab = ui->list + i;
+        for (size_t i = ui->first; i < ui->list.len; ++i) {
+            struct ui_tab *tab = &ui->list.v[i];
             if (sum + tab->w > w) break;
             sum += tab->w;
         }
 
         for (; ui->first; --ui->first) {
-            struct ui_tab *prev = ui->list + (ui->first - 1);
+            struct ui_tab *prev = &ui->list.v[ui->first - 1];
             if (sum + prev->w > w) break;
             sum += prev->w;
         }
@@ -226,8 +219,8 @@ static void ui_tabs_update(struct ui_tabs *ui)
     ui->left.show = ui->first > 0;
     ui->right.show = false;
 
-    for (size_t i = 0; i < ui->len; ++i) {
-        struct ui_tab *tab = ui->list + i;
+    for (size_t i = 0; i < ui->list.len; ++i) {
+        struct ui_tab *tab = &ui->list.v[i];
 
         tab->hidden =
             i < ui->first ||
@@ -256,7 +249,7 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
         if (ui_widget_hover(ui))
             ev_consume_button(ev);
 
-        if (!ui->len) continue;
+        if (!ui->list.len) continue;
 
         struct rect rect = {
             .x = 0, .y = ui->w.y,
@@ -279,8 +272,8 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
             continue;
         }
 
-        for (size_t i = ui->first; i < ui->len; ++i) {
-            struct ui_tab *tab = ui->list + i;
+        for (size_t i = ui->first; i < ui->list.len; ++i) {
+            struct ui_tab *tab = &ui->list.v[i];
             if (tab->hidden) continue;
 
             rect.x = tab->x; rect.w = tab->w;
@@ -296,12 +289,12 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
 
             ui->close.user = tab->user;
             struct ui_tab swap = *tab;
-            memmove(tab, tab + 1, (ui->len - (i + 1)) * sizeof(*tab));
-            *(ui->list + (ui->len - 1)) = swap;
-            ui->len--;
+            memmove(tab, tab + 1, (ui->list.len - (i + 1)) * sizeof(*tab));
+            ui->list.v[ui->list.len - 1] = swap;
+            ui->list.len--;
 
             if (ui->close.user == ui->select.user) {
-                if (i < ui->len) ui->select.user = tab->user;
+                if (i < ui->list.len) ui->select.user = tab->user;
                 else if (i > 0) ui->select.user = (tab - 1)->user;
                 else ui->select.user = 0;
             }
@@ -357,8 +350,8 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
 
     unit x_last = ui->left.x + ui->left.w;
 
-    for (size_t i = ui->first; i < ui->len; ++i) {
-        struct ui_tab *tab = ui->list + i;
+    for (size_t i = ui->first; i < ui->list.len; ++i) {
+        struct ui_tab *tab = &ui->list.v[i];
         if (tab->hidden) break;
 
         struct rect rect = { .x = tab->x, .y = y0, .w = tab->w, .h = h };

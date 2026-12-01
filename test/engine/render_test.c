@@ -194,7 +194,7 @@ static void render_scissor_commands_and_dpi(void)
     expect_eq(render.buffer[l][render_type_prim_line].elems.len, 10);
     require(expect_eq(render.buffer[l][render_type_prim_line].cmds.len, 1));
 
-    const struct render_cmd *line_cmds = render.buffer[l][render_type_prim_line].cmds.data;
+    const struct render_cmd *line_cmds = render.buffer[l][render_type_prim_line].cmds.v;
     expect_eq(line_cmds[0].offset, 0);
     expect_eq(line_cmds[0].count, 10);
     expect(!line_cmds[0].has_clip);
@@ -220,7 +220,7 @@ static void render_scissor_commands_and_dpi(void)
 
     // Line buffer: [unclipped 10] [c1 8] [c2 8] [unclipped 8].
     require(expect_eq(render.buffer[l][render_type_prim_line].cmds.len, 4));
-    line_cmds = render.buffer[l][render_type_prim_line].cmds.data;
+    line_cmds = render.buffer[l][render_type_prim_line].cmds.v;
     expect_eq(line_cmds[1].offset, 10);
     expect_eq(line_cmds[1].count, 8);
     expect(line_cmds[1].has_clip);
@@ -237,7 +237,7 @@ static void render_scissor_commands_and_dpi(void)
 
     // Tri buffer: rect_fill (6) + circle_fill (24) coalesced under c1.
     require(expect_eq(render.buffer[l][render_type_prim_tri].cmds.len, 1));
-    const struct render_cmd *tri_cmds = render.buffer[l][render_type_prim_tri].cmds.data;
+    const struct render_cmd *tri_cmds = render.buffer[l][render_type_prim_tri].cmds.v;
     expect_eq(tri_cmds[0].offset, 0);
     expect_eq(tri_cmds[0].count, 30);
     expect(tri_cmds[0].has_clip);
@@ -245,7 +245,7 @@ static void render_scissor_commands_and_dpi(void)
 
     // Font buffer: "ab" (12) under c1, "c" (6) under c2.
     require(expect_eq(render.buffer[l][render_type_font].cmds.len, 2));
-    const struct render_cmd *font_cmds = render.buffer[l][render_type_font].cmds.data;
+    const struct render_cmd *font_cmds = render.buffer[l][render_type_font].cmds.v;
     expect_eq(font_cmds[0].offset, 0);
     expect_eq(font_cmds[0].count, 12);
     expect(font_cmds[0].has_clip);
@@ -434,6 +434,45 @@ static void render_unbalanced_stack_diagnostics(void)
     engine_test_end();
 }
 
+static void render_buffer_growth_and_clip_realloc(void)
+{
+    engine_test_begin();
+
+    const struct rgba white = make_rgba(255, 255, 255, 255);
+    render_layer l = render_layer_push(1);
+    struct render_buffer *buf = &render.buffer[l][render_type_prim_tri];
+
+    // 36 distinct clip-state draws emit 36 cmds (> 8), 144 vertices (> 128), and 216 indices.
+    for (unit i = 0; i < 36; ++i) {
+        render_clip_push(make_rect(i, 0, 100, 100));
+        render_rect_fill(l, white, make_rect(i, 0, 20, 20));
+        render_clip_pop();
+    }
+
+    expect_eq(buf->verts.len, 144U);
+    expect_eq(buf->verts.cap, 256U);
+    expect_eq(buf->elems.len, 216U);
+    expect_ge(buf->elems.cap, 216U);
+    require(expect_eq(buf->cmds.len, 36U));
+    expect_eq(buf->cmds.cap, 64U);
+
+    for (size_t i = 0; i < 36; ++i) {
+        expect_eq(buf->cmds.v[i].offset, (uint32_t) (i * 6));
+        expect_eq(buf->cmds.v[i].count, 6U);
+        expect(buf->cmds.v[i].has_clip);
+        expect(rect_eq(buf->cmds.v[i].clip, make_rect((unit) i, 0, 100, 100)));
+    }
+
+    render_layer_pop();
+    render_draw();
+    render_clear();
+    expect_eq(buf->verts.len, 0U);
+    expect_eq(buf->elems.len, 0U);
+    expect_eq(buf->cmds.len, 0U);
+
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -447,4 +486,5 @@ static const struct test_case render_tests[] = {
     test_case(render_text_modes),
     test_case(render_large_coord_projection),
     test_case(render_unbalanced_stack_diagnostics),
+    test_case(render_buffer_growth_and_clip_realloc),
 };

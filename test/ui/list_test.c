@@ -15,7 +15,7 @@ static void list_add_select_clear(void)
 
     strbuf_set_cstr(ui_list_add(&list, 10), "alpha");
     strbuf_set_cstr(ui_list_add(&list, 20), "beta");
-    expect_eq(list.len, 2);
+    expect_eq(list.entries.len, 2);
     expect_eq(list.selected, 0);
 
     expect(ui_list_select(&list, 20));
@@ -28,14 +28,21 @@ static void list_add_select_clear(void)
     ui_list_deselect(&list);
     expect_eq(list.selected, 0);
 
-    size_t old_cap = list.cap;
+    size_t old_cap = list.entries.cap;
+    const char *old_buf = list.entries.v[0].str.str;
     ui_list_clear(&list);
-    expect_eq(list.len, 0);
-    expect_eq(list.cap, old_cap);
+    expect_eq(list.entries.len, 0);
+    expect_eq(list.entries.cap, old_cap);
+
+    // Re-adding reuses pooled strbuf capacity without reallocating.
+    struct strbuf *reused = ui_list_add(&list, 30);
+    strbuf_set_cstr(reused, "gamma");
+    expect_eq(reused->str, old_buf);
+    expect_eq(list.entries.len, 1);
 
     ui_list_free(&list);
-    expect_null(list.entries);
-    expect_eq(list.cap, 0);
+    expect_null(list.entries.v);
+    expect_eq(list.entries.cap, 0);
 
     ui_test_end();
 }
@@ -86,6 +93,46 @@ static void list_event_click(void)
     ui_test_end();
 }
 
+static void list_realloc_pool_and_free(void)
+{
+    ui_test_begin();
+
+    struct ui_list list = ui_list_new(make_dim(160, 80), 16);
+
+    for (size_t i = 1; i <= 12; ++i)
+        strbuf_setf(ui_list_add(&list, i), "item_%zu", i);
+
+    expect_eq(list.entries.len, 12U);
+    expect_eq(list.entries.cap, 16U);
+    expect(ui_list_select(&list, 12));
+    expect_eq(list.selected, 12U);
+    expect_str_eq(strbuf_cstr(&list.entries.v[0].str), "item_1");
+    expect_str_eq(strbuf_cstr(&list.entries.v[11].str), "item_12");
+
+    const char *old_buf0 = list.entries.v[0].str.str;
+    ui_list_clear(&list);
+    expect_eq(list.entries.len, 0U);
+    expect_eq(list.entries.cap, 16U);
+
+    // Re-add < 8 entries so free covers active [0..2], pooled [3..11], and zeroed [12..15].
+    for (size_t i = 0; i < 3; ++i) {
+        struct strbuf *sb = ui_list_add(&list, 100 + i);
+        expect_eq(sb->len, 0U);
+        expect_str_eq(strbuf_cstr(sb), "");
+        if (i == 0) expect_eq(sb->str, old_buf0);
+        strbuf_setf(sb, "re_%zu", i);
+    }
+    expect_eq(list.entries.len, 3U);
+    expect_eq(list.entries.cap, 16U);
+
+    ui_list_free(&list);
+    expect_null(list.entries.v);
+    expect_eq(list.entries.len, 0U);
+    expect_eq(list.entries.cap, 0U);
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -94,4 +141,5 @@ static void list_event_click(void)
 static const struct test_case list_tests[] = {
     test_case(list_add_select_clear),
     test_case(list_event_click),
+    test_case(list_realloc_pool_and_free),
 };

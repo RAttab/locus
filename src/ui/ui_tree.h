@@ -43,8 +43,7 @@ struct ui_tree
     struct ui_scroll scroll;
     size_t chars;
 
-    ui_tree_node len, cap;
-    struct ui_tree_node *nodes;
+    arr(struct ui_tree_node) nodes;
 
     uint64_t selected;
     struct hset *open, *path;

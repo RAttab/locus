@@ -59,9 +59,7 @@ struct ui_tree ui_tree_new(struct dim dim, size_t chars)
         .scroll = ui_scroll_new(dim, cell),
         .chars = chars,
 
-        .len = 0,
-        .cap = 0,
-        .nodes = nullptr,
+        .nodes = {0},
 
         .selected = 0,
         .open = nullptr,
@@ -74,10 +72,10 @@ void ui_tree_free(struct ui_tree *tree)
     ui_focus_unregister(&tree->w);
     ui_scroll_free(&tree->scroll);
 
-    for (size_t i = 0; i < tree->cap; ++i)
-        strbuf_free(&tree->nodes[i].str);
+    for (size_t i = 0; i < tree->nodes.cap; ++i)
+        strbuf_free(&tree->nodes.v[i].str);
 
-    mem_free(tree->nodes);
+    arr_free(&tree->nodes);
     hset_free(tree->open);
     hset_free(tree->path);
     *tree = (struct ui_tree) {0};
@@ -86,15 +84,15 @@ void ui_tree_free(struct ui_tree *tree)
 
 struct ui_tree_node *ui_tree_at(struct ui_tree *tree, ui_tree_node index)
 {
-    if (!tree->len && !index) return nullptr;
-    assert(index < tree->len);
-    return tree->nodes + index;
+    if (!tree->nodes.len && !index) return nullptr;
+    assert(index < tree->nodes.len);
+    return &tree->nodes.v[index];
 }
 
 ui_tree_node ui_tree_user(struct ui_tree *tree, uint64_t user)
 {
-    for (ui_tree_node i = 0; i < tree->len; ++i) {
-        if (tree->nodes[i].user == user) return i;
+    for (size_t i = 0; i < tree->nodes.len; ++i) {
+        if (tree->nodes.v[i].user == user) return (ui_tree_node) i;
     }
     return ui_tree_node_nil;
 }
@@ -111,7 +109,7 @@ ui_tree_node ui_tree_select(struct ui_tree *tree, uint64_t user)
     ui_tree_node index = ui_tree_user(tree, user);
     if (index == ui_tree_node_nil) { tree->selected = 0; return index; }
 
-    struct ui_tree_node *node = tree->nodes + index;
+    struct ui_tree_node *node = &tree->nodes.v[index];
     tree->selected = user;
 
     while (true) {
@@ -121,7 +119,7 @@ ui_tree_node ui_tree_select(struct ui_tree *tree, uint64_t user)
         }
 
         if (node->parent == ui_tree_node_nil) break;
-        node = tree->nodes + node->parent;
+        node = &tree->nodes.v[node->parent];
     }
 
     return index;
@@ -129,30 +127,25 @@ ui_tree_node ui_tree_select(struct ui_tree *tree, uint64_t user)
 
 void ui_tree_clear(struct ui_tree *tree)
 {
-    for (size_t i = 0; i < tree->len; ++i)
-        strbuf_clear(&tree->nodes[i].str);
-    tree->len = 0;
+    for (size_t i = 0; i < tree->nodes.len; ++i)
+        strbuf_clear(&tree->nodes.v[i].str);
+    arr_clear(&tree->nodes);
 }
 
 ui_tree_node ui_tree_index(struct ui_tree *tree)
 {
-    return tree->len;
+    assert(tree->nodes.len < ui_tree_node_nil);
+    return (ui_tree_node) tree->nodes.len;
 }
 
 struct strbuf *ui_tree_add(
         struct ui_tree *tree, ui_tree_node parent, uint64_t user)
 {
     assert(user);
-    assert(parent == ui_tree_node_nil || parent < tree->len);
+    assert(tree->nodes.len < ui_tree_node_nil);
+    assert(parent == ui_tree_node_nil || parent < tree->nodes.len);
 
-    if (tree->len == tree->cap) {
-        size_t old = mem_array_len_grow(&tree->cap, 8);
-        tree->nodes = mem_array_realloc_t(tree->nodes, old, tree->cap);
-    }
-
-    struct ui_tree_node *node = tree->nodes + tree->len;
-    tree->len++;
-
+    struct ui_tree_node *node = arr_add(&tree->nodes);
     node->leaf = true;
     node->open = hset_test(tree->open, user);
     node->depth = 0;
@@ -164,7 +157,7 @@ struct strbuf *ui_tree_add(
     strbuf_clear(&node->str);
 
     if (parent != ui_tree_node_nil) {
-        struct ui_tree_node *parent_node = tree->nodes + parent;
+        struct ui_tree_node *parent_node = &tree->nodes.v[parent];
         parent_node->leaf = false;
         node->depth = parent_node->depth + 1;
     }
@@ -175,18 +168,18 @@ struct strbuf *ui_tree_add(
 
 static ui_tree_node ui_tree_next(struct ui_tree *tree, ui_tree_node index)
 {
-    if (index >= tree->len) return ui_tree_node_nil;
+    if (index >= tree->nodes.len) return ui_tree_node_nil;
 
-    struct ui_tree_node *parent = tree->nodes + index;
+    struct ui_tree_node *parent = &tree->nodes.v[index];
     index++;
     if (parent->open) return index;
 
-    while (index < tree->len) {
-        if (tree->nodes[index].depth <= parent->depth) break;
+    while (index < tree->nodes.len) {
+        if (tree->nodes.v[index].depth <= parent->depth) break;
         index++;
     }
 
-    return index < tree->len ? index : ui_tree_node_nil;
+    return index < tree->nodes.len ? index : ui_tree_node_nil;
 }
 
 static ui_tree_node ui_tree_row(struct ui_tree *tree, size_t row)
@@ -225,7 +218,7 @@ uint64_t ui_tree_event(struct ui_tree *tree)
         ui_tree_node index = ui_tree_row(tree, row);
         if (index == ui_tree_node_nil) continue;
 
-        struct ui_tree_node *node = tree->nodes + index;
+        struct ui_tree_node *node = &tree->nodes.v[index];
 
         unit rel_x = cursor.x - tree->w.x;
         unit indent_x = (unit) node->depth * tree->s.indent;
@@ -258,7 +251,7 @@ static void ui_tree_update_path(struct ui_tree *tree)
     if (tree->path && tree->path->len) return;
 
     for (ui_tree_node index = ui_tree_user(tree, tree->selected);
-         index != ui_tree_node_nil; index = (tree->nodes + index)->parent)
+         index != ui_tree_node_nil; index = tree->nodes.v[index].parent)
         tree->path = hset_put(tree->path, index + 1);
 }
 
@@ -266,11 +259,11 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
 {
     if (!tree->w.visible) return;
     tree->scroll.w.size = tree->w.size;
-    if (!tree->len) ui_scroll_update_rows(&tree->scroll, 0);
+    if (!tree->nodes.len) ui_scroll_update_rows(&tree->scroll, 0);
     else {
         size_t n = 1;
         ui_tree_node index = 0;
-        while ((index = ui_tree_next(tree, index)) < tree->len) n++;
+        while ((index = ui_tree_next(tree, index)) < tree->nodes.len) n++;
         ui_scroll_update_rows(&tree->scroll, n);
     }
 
@@ -294,7 +287,7 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
 
     render_clip_push(make_rect_parts(inner.base.pos, inner.base.dim));
     for (size_t i = first; i < last; ++i, index = ui_tree_next(tree, index)) {
-        struct ui_tree_node *node = tree->nodes + index;
+        struct ui_tree_node *node = &tree->nodes.v[index];
 
         struct rect rect = {
             .x = pos.x, .y = pos.y,

@@ -51,9 +51,7 @@ struct ui_list ui_list_new(struct dim dim, size_t chars)
         .scroll = ui_scroll_new(dim, cell),
         .chars = chars,
 
-        .len = 0,
-        .cap = 0,
-        .entries = nullptr,
+        .entries = {0},
 
         .selected = 0,
     };
@@ -64,9 +62,9 @@ void ui_list_free(struct ui_list *list)
     ui_focus_unregister(&list->w);
     ui_scroll_free(&list->scroll);
 
-    for (size_t i = 0; i < list->cap; ++i)
-        strbuf_free(&list->entries[i].str);
-    mem_free(list->entries);
+    for (size_t i = 0; i < list->entries.cap; ++i)
+        strbuf_free(&list->entries.v[i].str);
+    arr_free(&list->entries);
     *list = (struct ui_list) {0};
 }
 
@@ -78,8 +76,8 @@ void ui_list_deselect(struct ui_list *list)
 
 bool ui_list_select(struct ui_list *list, uint64_t user)
 {
-    for (size_t i = 0; i < list->len; ++i) {
-        if (list->entries[i].user != user) continue;
+    for (size_t i = 0; i < list->entries.len; ++i) {
+        if (list->entries.v[i].user != user) continue;
         list->selected = user;
         return true;
     }
@@ -90,23 +88,16 @@ bool ui_list_select(struct ui_list *list, uint64_t user)
 
 void ui_list_clear(struct ui_list *list)
 {
-    for (size_t i = 0; i < list->len; ++i)
-        strbuf_clear(&list->entries[i].str);
-    list->len = 0;
+    for (size_t i = 0; i < list->entries.len; ++i)
+        strbuf_clear(&list->entries.v[i].str);
+    arr_clear(&list->entries);
 }
 
 struct strbuf *ui_list_add(struct ui_list *list, uint64_t user)
 {
     assert(user);
 
-    if (list->len == list->cap) {
-        size_t old = mem_array_len_grow(&list->cap, 8);
-        list->entries = mem_array_realloc_t(list->entries, old, list->cap);
-    }
-
-    struct ui_list_entry *entry = list->entries + list->len;
-    list->len++;
-
+    struct ui_list_entry *entry = arr_add(&list->entries);
     entry->user = user;
 
     if (!entry->str.cap && list->chars)
@@ -134,9 +125,9 @@ uint64_t ui_list_event(struct ui_list *list)
         struct pos cursor = ev_mouse_pos();
         size_t row = (size_t) ((cursor.y - list->w.y) / list->scroll.cell.h);
         row += ui_scroll_first_row(&list->scroll);
-        if (row >= list->len) continue;
+        if (row >= list->entries.len) continue;
 
-        ret = list->selected = list->entries[row].user;
+        ret = list->selected = list->entries.v[row].user;
     }
 
     return ret;
@@ -146,7 +137,7 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
 {
     if (!list->w.visible) return;
     list->scroll.w.size = list->w.size;
-    ui_scroll_update_rows(&list->scroll, list->len);
+    ui_scroll_update_rows(&list->scroll, list->entries.len);
 
     struct ui_layout inner = ui_scroll_render(&list->scroll, layout);
     list->w.r = list->scroll.w.r;
@@ -164,7 +155,7 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
 
     render_clip_push(make_rect_parts(inner.base.pos, inner.base.dim));
     for (size_t i = first; i < last; ++i) {
-        const struct ui_list_entry *entry = list->entries + i;
+        const struct ui_list_entry *entry = &list->entries.v[i];
 
         struct rect rect = {
             .x = pos.x, .y = pos.y,

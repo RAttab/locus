@@ -43,8 +43,8 @@ struct ui_tabs
     struct { bool update; uint64_t user; } select;
     struct { bool show; uint64_t user; } close;
 
-    size_t len, cap, first;
-    struct ui_tab *list;
+    size_t first;
+    arr(struct ui_tab) list;
 };
 
 static_assert(offsetof(struct ui_tabs, w) == 0);
