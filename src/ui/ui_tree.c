@@ -251,6 +251,7 @@ static void ui_tree_update_path(struct ui_tree *tree)
 void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
 {
     if (!tree->w.visible) return;
+    tree->scroll.w.size = tree->w.size;
     if (!tree->len) ui_scroll_update_rows(&tree->scroll, 0);
     else {
         size_t n = 1;

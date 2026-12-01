@@ -101,6 +101,97 @@ static void layout_dirs_split_and_sep(void)
     ui_test_end();
 }
 
+static void layout_reflow_and_clamp(void)
+{
+    ui_test_begin();
+
+    // ui_layout_inf preserves requested size across grow and shrink passes.
+    struct ui_widget fill = make_ui_widget(make_dim(ui_layout_inf, ui_layout_inf));
+    struct ui_widget fixed = make_ui_widget(make_dim(100, 30));
+
+    struct ui_layout l = make_ui_layout(make_pos(0, 0), make_dim(400, 200));
+    ui_layout_add(&l, &fixed);
+    ui_layout_add(&l, &fill);
+    expect_eq(fixed.w, 100);
+    expect_eq(fixed.h, 30);
+    expect_eq(fill.x, 100);
+    expect_eq(fill.w, 300);
+    expect_eq(fill.h, 200);
+    expect_eq(fill.size.w, ui_layout_inf);
+    expect_eq(fill.size.h, ui_layout_inf);
+
+    // Shrink container smaller than fixed widget: clamps cleanly, restores on grow.
+    l = make_ui_layout(make_pos(0, 0), make_dim(40, 12));
+    ui_layout_add(&l, &fixed);
+    expect_eq(fixed.w, 40);
+    expect_eq(fixed.h, 12);
+    expect_eq(fixed.size.w, 100);
+    expect_eq(fixed.size.h, 30);
+    expect_eq(l.row.dim.w, 0);
+
+    ui_layout_add(&l, &fill);
+    expect_eq(fill.w, 0);
+    expect_eq(fill.h, 12);
+    expect_eq(fill.size.w, ui_layout_inf);
+    expect_eq(fill.size.h, ui_layout_inf);
+
+    // Grow back up: both widgets recover full/expanded geometry.
+    l = make_ui_layout(make_pos(0, 0), make_dim(600, 300));
+    ui_layout_add(&l, &fixed);
+    ui_layout_add(&l, &fill);
+    expect_eq(fixed.w, 100);
+    expect_eq(fixed.h, 30);
+    expect_eq(fill.w, 500);
+    expect_eq(fill.h, 300);
+
+    // Right-to-left + down-to-up clamping when container is smaller than widget.
+    l = make_ui_layout(make_pos(5, 7), make_dim(20, 10));
+    ui_layout_dir(&l, ui_layout_right_left | ui_layout_down_up);
+    ui_layout_add(&l, &fixed);
+    expect_eq(fixed.x, 5);
+    expect_eq(fixed.y, 7);
+    expect_eq(fixed.w, 20);
+    expect_eq(fixed.h, 10);
+
+    // Splits, separators, tabs, mid, and next_row clamp cleanly on tiny/zero rects.
+    struct ui_layout tiny = make_ui_layout(make_pos(10, 10), make_dim(12, 8));
+    struct ui_layout sx = ui_layout_split_x(&tiny, 50);
+    expect_eq(sx.base.dim.w, 12);
+    expect_eq(sx.base.dim.h, 8);
+    expect_eq(tiny.base.dim.w, 0);
+
+    struct ui_layout sy = ui_layout_split_y(&sx, 50);
+    expect_eq(sy.base.dim.h, 8);
+    expect_eq(sx.base.dim.h, 0);
+
+    struct ui_layout sep = make_ui_layout(make_pos(0, 0), make_dim(10, 6));
+    ui_layout_sep_x(&sep, 40);
+    expect_eq(sep.row.pos.x, 10);
+    expect_eq(sep.row.dim.w, 0);
+    ui_layout_sep_col(&sep);
+    expect_eq(sep.row.pos.x, 10);
+    expect_eq(sep.row.dim.w, 0);
+
+    ui_layout_next_row(&sep);
+    ui_layout_sep_y(&sep, 40);
+    expect_eq(sep.row.pos.y, 6);
+    ui_layout_sep_row(&sep);
+    expect_eq(sep.row.pos.y, 6);
+    expect_eq(ui_layout_remaining(&sep).h, 0);
+
+    struct ui_layout tab_l = make_ui_layout(make_pos(0, 0), make_dim(10, 10));
+    ui_layout_tab(&tab_l, 20);
+    expect_eq(tab_l.row.pos.x, 10);
+    expect_eq(tab_l.row.dim.w, 0);
+
+    struct ui_layout mid_l = make_ui_layout(make_pos(0, 0), make_dim(10, 10));
+    ui_layout_mid(&mid_l, 50);
+    expect_eq(mid_l.row.pos.x, 0);
+    expect_eq(mid_l.row.dim.w, 10);
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -109,4 +200,5 @@ static void layout_dirs_split_and_sep(void)
 static const struct test_case layout_tests[] = {
     test_case(layout_nil_and_add),
     test_case(layout_dirs_split_and_sep),
+    test_case(layout_reflow_and_clamp),
 };

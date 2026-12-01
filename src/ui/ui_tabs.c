@@ -124,16 +124,22 @@ struct strbuf *ui_tabs_add(struct ui_tabs *ui, uint64_t user)
 
 static void ui_tabs_update(struct ui_tabs *ui)
 {
+    if (ui->w.x != ui->last_x || ui->w.w != ui->last_w) {
+        ui->update = true;
+        ui->last_x = ui->w.x;
+        ui->last_w = ui->w.w;
+    }
     if (!ui->update && !ui->select.update) return;
     struct dim cell = engine_cell();
 
     unit x = ui->w.x;
-    unit w = ui->w.w;
+    unit w = locus_max(ui->w.w, 0);
 
     {
-        ui->left.w = ui->s.pad.w * 2 + 1 * cell.w;
+        unit arrow_w = ui->s.pad.w * 2 + 1 * cell.w;
+        ui->left.w = locus_min(arrow_w, w);
         ui->left.x = x;
-        ui->right.w = ui->left.w;
+        ui->right.w = locus_min(arrow_w, w - ui->left.w);
         ui->right.x = x + w - ui->right.w;
 
         x += ui->left.w;
@@ -298,7 +304,7 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
     ui_tabs_update(ui);
 
     struct dim cell = engine_cell();
-    const unit h = ui->w.h - ui->s.margin;
+    const unit h = locus_max(ui->w.h - ui->s.margin, 0);
     const unit y0 = ui->w.y;
     const unit y1 = y0 + h - 1;
 
@@ -382,6 +388,7 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
         }
 
         const unit x1 = ui->w.x + ui->w.w;
+        x_last = locus_min(x_last, x1);
         render_line(l + layer_border, ui->s.line, (struct line) {
                     {x_last, y1}, {x1, y1}});
     }

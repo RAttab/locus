@@ -190,6 +190,66 @@ static void tabs_scroll_arrows(void)
     ui_test_end();
 }
 
+static void tabs_resize_reflow(void)
+{
+    ui_test_begin();
+
+    struct ui_tabs tabs = ui_tabs_new(16, false);
+    strbuf_set_cstr(ui_tabs_add(&tabs, 1), "tab_alpha");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 2), "tab_beta");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 3), "tab_gamma");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 4), "tab_delta");
+
+    // Wide container: all 4 tabs visible, no scroll arrows.
+    struct ui_layout layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+    expect_eq(tabs.w.w, 480);
+    expect_eq(tabs.w.size.w, ui_layout_inf);
+    expect(!tabs.left.show);
+    expect(!tabs.right.show);
+    for (size_t i = 0; i < tabs.len; ++i)
+        expect(!tabs.list[i].hidden);
+
+    // Shrink container: triggers reflow on width change without touching tabs.update.
+    layout = make_ui_layout(make_pos(0, 0), make_dim(180, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+    expect_eq(tabs.w.w, 180);
+    expect(tabs.right.show);
+    expect_eq(tabs.right.x, 180 - tabs.right.w);
+    expect(tabs.list[3].hidden);
+
+    // Extreme tiny container: clamps without underflow or crash.
+    layout = make_ui_layout(make_pos(0, 0), make_dim(8, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+    expect_eq(tabs.w.w, 8);
+    expect_le(tabs.left.w + tabs.right.w, 8);
+    expect_ge(tabs.right.x, tabs.w.x);
+
+    // Grow back: tabs expand again and all 4 become visible.
+    layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+    expect_eq(tabs.w.w, 480);
+    expect_eq(tabs.first, 0);
+    expect(!tabs.left.show);
+    expect(!tabs.right.show);
+    for (size_t i = 0; i < tabs.len; ++i)
+        expect(!tabs.list[i].hidden);
+
+    // Shift x at same width: tab positions shift cleanly.
+    unit old_x = tabs.list[0].x;
+    layout = make_ui_layout(make_pos(100, 0), make_dim(480, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+    expect_eq(tabs.list[0].x, old_x + 100);
+
+    ui_tabs_free(&tabs);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -199,4 +259,5 @@ static const struct test_case tabs_tests[] = {
     test_case(tabs_basics_and_empty_guard),
     test_case(tabs_select_and_close),
     test_case(tabs_scroll_arrows),
+    test_case(tabs_resize_reflow),
 };

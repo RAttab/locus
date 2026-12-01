@@ -24,7 +24,22 @@ static void widget_create_and_valid(void)
     expect_eq(w.y, 0);
     expect_eq(w.w, 24);
     expect_eq(w.h, 16);
+    expect_eq(w.size.w, 24);
+    expect_eq(w.size.h, 16);
     expect_null(w.panel);
+
+    ui_widget_set_dim(&w, make_dim(ui_layout_inf, 32));
+    expect_eq(w.size.w, ui_layout_inf);
+    expect_eq(w.size.h, 32);
+    expect_eq(w.w, ui_layout_inf);
+    expect_eq(w.h, 32);
+
+    ui_widget_init(&w, make_dim(12, 8));
+    expect(ui_widget_valid(&w));
+    expect_eq(w.size.w, 12);
+    expect_eq(w.size.h, 8);
+    expect_eq(w.w, 12);
+    expect_eq(w.h, 8);
 
     ui_test_end();
 }

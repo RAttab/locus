@@ -14,6 +14,7 @@ void ui_clipboard_close(void);
 
 size_t ui_clipboard_len(void);
 const char *ui_clipboard_str(void);
+[[nodiscard]] struct str ui_clipboard_get(void);
 
 size_t ui_clipboard_paste(char *dst, size_t len);
 void ui_clipboard_copy(const char *src, size_t len);

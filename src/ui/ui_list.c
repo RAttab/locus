@@ -142,6 +142,7 @@ uint64_t ui_list_event(struct ui_list *list)
 void ui_list_render(struct ui_list *list, struct ui_layout *layout)
 {
     if (!list->w.visible) return;
+    list->scroll.w.size = list->w.size;
     ui_scroll_update_rows(&list->scroll, list->len);
 
     struct ui_layout inner = ui_scroll_render(&list->scroll, layout);

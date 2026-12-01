@@ -15,7 +15,7 @@ static struct pos input_rect_center(struct rect r)
 static void input_send_str(struct ui_input *in, const char *str)
 {
     for (const char *p = str; *p; ++p) {
-        ev_test_key((uint16_t) (unsigned char) *p, ev_state_down, ev_mods_nil);
+        ev_test_text((uint32_t) (unsigned char) *p);
         (void) ui_input_event(in);
     }
 }
@@ -134,9 +134,9 @@ static void input_editing_and_clipboard(void)
     ui_input_focus(&in);
 
     input_send_str(&in, "ab");
-    ev_test_key('c', ev_state_down, ev_mods_shift);
+    ev_test_text('C');
     (void) ui_input_event(&in);
-    ev_test_key('1', ev_state_down, ev_mods_shift);
+    ev_test_text('!');
     (void) ui_input_event(&in);
 
     const char *s = nullptr;
@@ -401,6 +401,75 @@ static void input_parsers(void)
     ui_test_end();
 }
 
+static void input_utf8_and_key_isolation(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input_new(nullptr, 16);
+
+    // Unfocused input ignores and does not consume text events.
+    ev_test_text('q');
+    expect(!ui_input_event(&in));
+    expect_not_null(ev_next_text(nullptr));
+    expect_eq(in.buf.len, 0);
+    ev_test_reset();
+
+    ui_input_focus(&in);
+
+    // Printable ev_key without Ctrl/Alt is consumed without inserting characters.
+    ev_test_key('z', ev_state_down, ev_mods_nil);
+    ev_test_key('z', ev_state_down, ev_mods_shift);
+    ev_test_key('z', ev_state_down, ev_mods_caps_lock);
+    expect(!ui_input_event(&in));
+    expect_null(ev_next_key(nullptr));
+    expect_eq(in.buf.len, 0);
+
+    // Control/invalid codepoints in ev_text are consumed and ignored.
+    ev_test_text('\n');
+    ev_test_text(0x7F);
+    ev_test_text(0xD800);
+    (void) ui_input_event(&in);
+    expect_null(ev_next_text(nullptr));
+    expect_eq(in.buf.len, 0);
+
+    // Multi-byte UTF-8: ASCII + 2-byte 'é' (U+00E9) + 3-byte '€' (U+20AC) + 4-byte U+1F600.
+    ev_test_text('a');
+    ev_test_text(0x00E9);
+    ev_test_text(0x20AC);
+    ev_test_text(0x1F600);
+    (void) ui_input_event(&in);
+    expect_null(ev_next_text(nullptr));
+    expect_str_eq(strbuf_cstr(&in.buf), "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    expect_eq(in.carret, 10);
+
+    // Left moves by whole UTF-8 codepoints (10 -> 6 -> 3), Backspace removes 2-byte 'é'.
+    ev_test_key(ev_key_left, ev_state_down, ev_mods_nil);
+    ev_test_key(ev_key_left, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(&in);
+    expect_eq(in.carret, 3);
+
+    ev_test_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(&in);
+    expect_eq(in.carret, 1);
+    expect_str_eq(strbuf_cstr(&in.buf), "a\xE2\x82\xAC\xF0\x9F\x98\x80");
+
+    // Delete removes whole 3-byte '€' at carret == 1.
+    ev_test_key(ev_key_delete, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(&in);
+    expect_eq(in.carret, 1);
+    expect_str_eq(strbuf_cstr(&in.buf), "a\xF0\x9F\x98\x80");
+
+    // Ctrl+X copies to clipboard and clears input.
+    ev_test_key('x', ev_state_down, ev_mods_ctrl);
+    (void) ui_input_event(&in);
+    expect_str_eq(ui_clipboard_str(), "a\xF0\x9F\x98\x80");
+    expect_eq(in.buf.len, 0);
+    expect_eq(in.carret, 0);
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -413,4 +482,5 @@ static const struct test_case input_tests[] = {
     test_case(input_unconsumed_and_cycle),
     test_case(input_cycle_boundaries),
     test_case(input_parsers),
+    test_case(input_utf8_and_key_isolation),
 };

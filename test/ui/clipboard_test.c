@@ -19,6 +19,8 @@ static void clipboard_copy_paste(void)
     ui_clipboard_copy("hello world", 11);
     expect_eq(ui_clipboard_len(), 11);
     expect_str_eq(ui_clipboard_str(), "hello world");
+    expect_str_eq(ui_clipboard_get().str, "hello world");
+    expect_eq(ui_clipboard_get().len, 11);
 
     memset(buf, 0, sizeof(buf));
     expect_eq(ui_clipboard_paste(buf, 5), 5);
@@ -31,6 +33,7 @@ static void clipboard_copy_paste(void)
     ui_clipboard_clear();
     expect_eq(ui_clipboard_len(), 0);
     expect_str_eq(ui_clipboard_str(), "");
+    expect_eq(ui_clipboard_get().len, 0);
     expect_eq(ui_clipboard_paste(buf, sizeof(buf)), 0);
 
     ui_test_end();

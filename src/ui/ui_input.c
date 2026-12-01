@@ -167,24 +167,71 @@ static bool ui_input_event_click(struct ui_input *input)
     return true;
 }
 
+static size_t ui_input_utf8_encode(uint32_t cp, char out[4])
+{
+    if (cp < 0x20 || cp == 0x7F || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+        return 0;
+
+    if (cp <= 0x7F) {
+        out[0] = (char) cp;
+        return 1;
+    }
+    if (cp <= 0x7FF) {
+        out[0] = (char) (0xC0 | (cp >> 6));
+        out[1] = (char) (0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp <= 0xFFFF) {
+        out[0] = (char) (0xE0 | (cp >> 12));
+        out[1] = (char) (0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char) (0x80 | (cp & 0x3F));
+        return 3;
+    }
+
+    out[0] = (char) (0xF0 | (cp >> 18));
+    out[1] = (char) (0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (char) (0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (char) (0x80 | (cp & 0x3F));
+    return 4;
+}
+
+static size_t ui_input_utf8_prev(const struct strbuf *buf, size_t pos)
+{
+    if (!pos) return 0;
+    pos--;
+    while (pos > 0 && ((unsigned char) buf->str[pos] & 0xC0) == 0x80)
+        pos--;
+    return pos;
+}
+
+static size_t ui_input_utf8_next(const struct strbuf *buf, size_t pos)
+{
+    if (pos >= buf->len) return buf->len;
+    pos++;
+    while (pos < buf->len && ((unsigned char) buf->str[pos] & 0xC0) == 0x80)
+        pos++;
+    return pos;
+}
+
 static void ui_input_event_move(struct ui_input *input, int hori)
 {
     if (hori > 0)
-        input->carret = locus_min(input->carret + 1, input->buf.len);
+        input->carret = ui_input_utf8_next(&input->buf, input->carret);
 
-    if (hori < 0 && input->carret > 0)
-        input->carret--;
+    if (hori < 0)
+        input->carret = ui_input_utf8_prev(&input->buf, input->carret);
 
     ui_input_view_update(input);
 }
 
-static void ui_input_event_ins(struct ui_input *input, char key, enum ev_mods mods)
+static void ui_input_event_text(struct ui_input *input, uint32_t codepoint)
 {
-    assert(key != '\n');
-    if (mods == ev_mods_shift) key = str_keycode_shift(key);
+    char utf8[4];
+    size_t len = ui_input_utf8_encode(codepoint, utf8);
+    if (!len) return;
 
-    strbuf_insert_char(&input->buf, input->carret, key);
-    input->carret++;
+    strbuf_insert(&input->buf, input->carret, make_str(utf8, len));
+    input->carret += len;
     ui_input_view_update(input);
 }
 
@@ -195,7 +242,7 @@ static void ui_input_event_copy(struct ui_input *input)
 
 static void ui_input_event_paste(struct ui_input *input)
 {
-    strbuf_set(&input->buf, make_str(ui_clipboard_str(), ui_clipboard_len()));
+    strbuf_set(&input->buf, ui_clipboard_get());
     input->carret = input->buf.len;
     ui_input_view_update(input);
 }
@@ -203,14 +250,16 @@ static void ui_input_event_paste(struct ui_input *input)
 static void ui_input_event_delete(struct ui_input *input)
 {
     if (input->carret >= input->buf.len) return;
-    strbuf_erase(&input->buf, input->carret, 1);
+    size_t next = ui_input_utf8_next(&input->buf, input->carret);
+    strbuf_erase(&input->buf, input->carret, next - input->carret);
 }
 
 static void ui_input_event_backspace(struct ui_input *input)
 {
     if (!input->carret) return;
-    input->carret--;
-    strbuf_erase(&input->buf, input->carret, 1);
+    size_t prev = ui_input_utf8_prev(&input->buf, input->carret);
+    strbuf_erase(&input->buf, prev, input->carret - prev);
+    input->carret = prev;
     ui_input_view_update(input);
 }
 
@@ -228,8 +277,9 @@ bool ui_input_event(struct ui_input *input)
             ev_consume_button(ev);
     }
 
+    if (ui_focus_element() != input) return ret;
+
     for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
-        if (ui_focus_element() != input) continue;
         if (ev->state == ev_state_up) continue;
 
         switch (ev->c)
@@ -239,16 +289,21 @@ bool ui_input_event(struct ui_input *input)
         case ev_key_left: { ev_consume_key(ev); ui_input_event_move(input, -1); break; }
         case ev_key_right: { ev_consume_key(ev); ui_input_event_move(input, 1); break; }
 
-        case ' '...'~': { // from 32 to 176 on the ascii table.
-            if (ev_mods_allows(ev->mods, ev_mods_shift)) {
+        case ' '...'~': { // from 32 to 126 on the ascii table.
+            if (ev_mods_allows(ev->mods, ev_mods_shift | ev_mods_caps_lock)) {
                 ev_consume_key(ev);
-                ui_input_event_ins(input, ev->c, ev->mods);
             }
             else if (ev->mods == ev_mods_ctrl) {
                 switch (ev->c)
                 {
                 case 'c': { ev_consume_key(ev); ui_input_event_copy(input); break; }
                 case 'v': { ev_consume_key(ev); ui_input_event_paste(input); break; }
+                case 'x': {
+                    ev_consume_key(ev);
+                    ui_input_event_copy(input);
+                    ui_input_clear(input);
+                    break;
+                }
                 default: { break; }
                 }
             }
@@ -276,6 +331,11 @@ bool ui_input_event(struct ui_input *input)
 
         default: { break; }
         }
+    }
+
+    for (auto ev = ev_next_text(nullptr); ev; ev = ev_next_text(ev)) {
+        ev_consume_text(ev);
+        ui_input_event_text(input, ev->codepoint);
     }
 
     return ret;

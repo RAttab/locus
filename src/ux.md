@@ -93,7 +93,7 @@ current [`ui`](ui.md) and [`utils`](utils.md) APIs (see
   ux_<name>) { ... }` so child `ui_input_new(panel, len)` calls receive the
   valid pointer (`ux->panel` is still `nullptr` while the compound literal
   evaluates).
-- **Post-literal setup**: Set fill widths (`ux->btn.w.w = ui_layout_inf;`),
+- **Post-literal setup**: Set fill widths (`ui_widget_set_dim(&ux->btn, make_dim(ui_layout_inf, ux->btn.w.size.h));`),
   alignments (`ux->btn.s.align = ui_align_center;`), static `ui_tabs` entries,
   and initial `ui_panel_hide(panel)` when starting hidden outside slot
   management.
@@ -136,7 +136,7 @@ void ux_example_init(struct ux_view_state *state)
         .apply = ui_button_new(ui_str_c("apply")),
         .list = ui_list_new(make_dim(ui_layout_inf, ui_layout_inf), 24),
     };
-    ux->apply.w.w = ui_layout_inf;
+    ui_widget_set_dim(&ux->apply, make_dim(ui_layout_inf, ux->apply.w.size.h));
 
     void *focus[] = { &ux->name, &ux->apply, &ux->list };
     ui_focus_register_n(panel, focus, array_len(focus));
@@ -164,7 +164,7 @@ void ux_example_init(struct ux_view_state *state)
 | **Chrome bar** | `ui_panel_alloc_menu(make_dim(ui_layout_inf, ui_st.button.base.height))` | Top/bottom full-width strips; non-focus-stealing. |
 | **Docked panel** | `ui_panel_alloc_title(make_dim(cols * engine_cell().w, ui_layout_inf), ...)` | `ui_panel_alloc_*` adds `2 * panel->s.margin` to finite axes; use `ui_st.pad.box` / `engine_dim_margin()` for inner padding. |
 | **Dynamic width** | `ui_panel_resize(ux->panel, make_dim(w, ui_layout_inf))` | Used by master-detail or drawer panels when detail panes open/close. |
-| **Fill remainder** | `w.w = ui_layout_inf` or `make_dim(ui_layout_inf, ui_layout_inf)` | Claims remaining row width or layout height inside `ui_layout_add()`. |
+| **Fill remainder** | `ui_widget_set_dim(&w, make_dim(ui_layout_inf, ...))` or `make_dim(ui_layout_inf, ui_layout_inf)` | Claims remaining row width or layout height inside `ui_layout_add()`. |
 | **Row stacking** | `ui_*_render(..., layout); ... ui_layout_next_row(layout);` | Call `ui_layout_sep_y()` / `ui_layout_sep_row()` only **after** `ui_layout_next_row()` (`row.dim.h == 0`). |
 | **Inline gaps & tabs** | `ui_layout_sep_x()`, `ui_layout_sep_col()`, `ui_layout_sep_cols()`, `ui_layout_tab()`, `ui_layout_mid()` | `ui_layout_tab(layout, col)` requires `ui_layout_left_right`. |
 | **Right-aligned items** | `ui_layout_dir_hori(layout, ui_layout_right_left)` -> render fixed widgets -> restore `ui_layout_left_right` | Render right-pinned buttons **before** a `ui_layout_inf` widget on the same row so the fill widget claims leftover width. |

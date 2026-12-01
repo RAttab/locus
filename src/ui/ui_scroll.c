@@ -152,10 +152,11 @@ void ui_scroll_center(struct ui_scroll *scroll, size_t row, size_t col)
 
 static struct rect ui_scroll_rect_rows(struct ui_scroll *scroll)
 {
-    if (!scroll->rows.show) return rect_nil();
+    if (!scroll->rows.show || scroll->w.w < scroll->cell.w) return rect_nil();
 
     unit height = scroll->w.h;
     if (scroll->cols.total) height -= scroll->cell.h;
+    if (height <= 0) return rect_nil();
 
     struct rect rect = {
         .x = scroll->w.x + (scroll->w.w - scroll->cell.w),
@@ -174,10 +175,11 @@ static struct rect ui_scroll_rect_rows(struct ui_scroll *scroll)
 
 static struct rect ui_scroll_rect_cols(struct ui_scroll *scroll)
 {
-    if (!scroll->cols.show) return rect_nil();
+    if (!scroll->cols.show || scroll->w.h < scroll->cell.h) return rect_nil();
 
     unit width = scroll->w.w;
     if (scroll->rows.total) width -= scroll->cell.w;
+    if (width <= 0) return rect_nil();
 
     struct rect rect = {
         .x = scroll->w.x + ((width * scroll->cols.first) / scroll->cols.total),
@@ -319,7 +321,7 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
     render_layer_pop();
 
     struct dim dim = make_dim(
-            scroll->w.w - (scroll->rows.show ? scroll->cell.w : 0),
-            scroll->w.h - (scroll->cols.show ? scroll->cell.h : 0));
+            locus_max(scroll->w.w - (scroll->rows.show ? scroll->cell.w : 0), 0),
+            locus_max(scroll->w.h - (scroll->cols.show ? scroll->cell.h : 0), 0));
     return make_ui_layout(rect_pos(scroll->w.r), dim);
 }

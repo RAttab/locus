@@ -40,16 +40,15 @@ static struct ui_panel *ui_panel_new(struct dim dim)
 {
     struct ui_panel_style *s = &ui_st.panel;
 
+    struct dim size = dim;
+    if (size.w != ui_layout_inf) size.w += s->margin.w * 2;
+    if (size.h != ui_layout_inf) size.h += s->margin.h * 2;
+
     struct ui_panel *panel = mem_alloc_t(panel);
     *panel = (struct ui_panel) {
-        .w = make_ui_widget(dim),
+        .w = make_ui_widget(size),
         .s = *s,
     };
-
-    if (panel->w.w != ui_layout_inf)
-        panel->w.w += panel->s.margin.w * 2;
-    if (panel->w.h != ui_layout_inf)
-        panel->w.h += panel->s.margin.h * 2;
 
     ui_focus_panel_register(panel);
     return panel;
@@ -83,10 +82,11 @@ void ui_panel_free(struct ui_panel *panel)
 
 void ui_panel_resize(struct ui_panel *panel, struct dim dim)
 {
+    assert(panel);
     if (dim.w != ui_layout_inf)
-        panel->w.w = dim.w + (panel->s.margin.w * 2);
+        panel->w.size.w = panel->w.w = dim.w + (panel->s.margin.w * 2);
     if (dim.h != ui_layout_inf)
-        panel->w.h = dim.h + (panel->s.margin.h * 2);
+        panel->w.size.h = panel->w.h = dim.h + (panel->s.margin.h * 2);
 }
 
 
@@ -155,9 +155,12 @@ void ui_panel_event_consume(struct ui_panel *panel)
 {
     if (!panel->w.visible) return;
 
-    if (ui_focus_panel() == panel)
+    if (ui_focus_panel() == panel) {
         for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))
             ev_consume_key(ev);
+        for (auto ev = ev_next_text(nullptr); ev; ev = ev_next_text(ev))
+            ev_consume_text(ev);
+    }
 
     if (ev_mouse_in(panel->w.r))
         for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev))
@@ -179,7 +182,7 @@ struct ui_layout ui_panel_render(struct ui_panel *panel, struct ui_layout *layou
     if (!panel->menu) {
         struct rgba title_bg = focused ? panel->s.focused.bg : panel->s.head.bg;
         struct rect title = panel->w.r;
-        title.h = panel->close.w.h + panel->s.margin.h;
+        title.h = locus_min(panel->close.w.h + panel->s.margin.h, panel->w.h);
 
         render_rect_fill(layer_title, title_bg, title);
         render_rect_line(layer_border, panel->s.border, panel->w.r);
@@ -190,8 +193,8 @@ struct ui_layout ui_panel_render(struct ui_panel *panel, struct ui_layout *layou
                     panel->w.x + panel->s.margin.w,
                     panel->w.y + panel->s.margin.h),
             make_dim(
-                    panel->w.w - (panel->s.margin.w * 2),
-                    panel->w.h - (panel->s.margin.h * 2)));
+                    locus_max(panel->w.w - (panel->s.margin.w * 2), 0),
+                    locus_max(panel->w.h - (panel->s.margin.h * 2), 0)));
 
     if (panel->menu) return inner;
 
