@@ -244,12 +244,11 @@ static void heap_save_load_empty(void)
     save_mem_free(save);
 }
 
-static void heap_save_load_single_and_multipage(void)
+static void heap_save_load_single(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
 
-    // 1. Single page across multiple size classes.
     struct heap single;
     heap_init(&single);
     heap_ix a = heap_new(&single, 8);
@@ -270,9 +269,17 @@ static void heap_save_load_single_and_multipage(void)
     heap_check_pattern(test_loc_here(), &loaded, a, 8, 1);
     heap_check_pattern(test_loc_here(), &loaded, b, 24, 2);
     heap_check_pattern(test_loc_here(), &loaded, c, 64, 3);
-    heap_free(&single);
 
-    // 2. Multi-page (mremap-grown) heap with freed holes.
+    heap_free(&loaded);
+    heap_free(&single);
+    save_mem_free(save);
+}
+
+static void heap_save_load_multipage(void)
+{
+    struct save *save = save_mem_alloc();
+    require_not_null(save);
+
     struct heap multi;
     heap_init(&multi);
 
@@ -295,10 +302,12 @@ static void heap_save_load_single_and_multipage(void)
 
     save_mem_reset(save);
     heap_save(&multi, save);
-    size_t written = save_len(save);
     save_mem_reset(save);
 
     // Load into already-populated `loaded` to test clean replacement.
+    struct heap loaded;
+    heap_init(&loaded);
+    heap_new(&loaded, 32);
     expect(heap_load(&loaded, save));
     expect_eq(loaded.len, multi.len);
     expect_eq(loaded.cap, multi.len);
@@ -331,7 +340,27 @@ static void heap_save_load_single_and_multipage(void)
     for (size_t i = 0; i < array_len(extra); ++i)
         heap_check_pattern(test_loc_here(), &loaded, extra[i], sz, 20000 + i);
 
-    // 3. Corrupted start & trailing magic checks.
+    mem_free(ixs);
+    heap_free(&loaded);
+    heap_free(&multi);
+    save_mem_free(save);
+}
+
+static void heap_load_corruption(void)
+{
+    struct save *save = save_mem_alloc();
+    require_not_null(save);
+
+    struct heap src;
+    heap_init(&src);
+    heap_ix a = heap_new(&src, 16);
+    heap_write_pattern(&src, a, 16, 1);
+
+    save_mem_reset(save);
+    heap_save(&src, save);
+    size_t written = save_len(save);
+
+    // Corrupted start & trailing magic checks.
     uint8_t *bytes = save_bytes(save);
     uint8_t orig_start = bytes[0];
     bytes[0] ^= 0x55;
@@ -351,10 +380,8 @@ static void heap_save_load_single_and_multipage(void)
     expect_eq(bad.len, 0U);
     bytes[end_off] = orig_end;
 
-    mem_free(ixs);
     heap_free(&bad);
-    heap_free(&loaded);
-    heap_free(&multi);
+    heap_free(&src);
     save_mem_free(save);
 }
 
@@ -370,5 +397,7 @@ static const struct test_case heap_tests[] = {
     test_case(heap_mremap_growth),
     test_case(heap_freelist_reuse),
     test_case(heap_save_load_empty),
-    test_case(heap_save_load_single_and_multipage),
+    test_case(heap_save_load_single),
+    test_case(heap_save_load_multipage),
+    test_case(heap_load_corruption),
 };

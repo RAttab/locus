@@ -52,6 +52,21 @@ static void htable_check_model(
     test_scope_pop();
 }
 
+static void htable_fill_rng(
+        struct htable *ht, uint64_t *keys, uint64_t *vals, bool *present, size_t n)
+{
+    struct rng rng = make_rng(0);
+    for (size_t i = 0; i < n; ++i) {
+        uint64_t k = rng_step(&rng) | 1ULL;
+        // Guarantee unique keys across the model array.
+        while (htable_get(ht, k).ok) k += 2;
+        keys[i] = k;
+        vals[i] = rng_step(&rng);
+        present[i] = true;
+        expect_f(htable_put(ht, keys[i], vals[i]).ok, "insert i=%zu", i);
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // cases
@@ -117,7 +132,7 @@ static void htable_empty_and_lifecycle(void)
     expect_null(ht.table);
 }
 
-static void htable_ops_and_del_value(void)
+static void htable_put_get(void)
 {
     struct htable ht = {0};
 
@@ -136,11 +151,27 @@ static void htable_ops_and_del_value(void)
 
     r = htable_xchg(&ht, 10, 0x123456789abcdef0ULL);
     expect(r.ok);
+    r = htable_put(&ht, 10, 999);
+    expect(!r.ok);
+    expect_eq(r.value, 0x123456789abcdef0ULL);
+
+    expect(!htable_get(&ht, 20).ok);
+    htable_free(&ht);
+}
+
+static void htable_xchg_test(void)
+{
+    struct htable ht = {0};
+
+    expect(htable_put(&ht, 10, 0).ok);
+
+    struct htable_ret r = htable_xchg(&ht, 10, 0x123456789abcdef0ULL);
+    expect(r.ok);
     expect_eq(r.value, 0ULL);
     expect_eq(ht.len, 1ULL);
 
-    r = htable_put(&ht, 10, 999);
-    expect(!r.ok);
+    r = htable_get(&ht, 10);
+    expect(r.ok);
     expect_eq(r.value, 0x123456789abcdef0ULL);
 
     // Missing xchg must not insert.
@@ -149,8 +180,16 @@ static void htable_ops_and_del_value(void)
     expect_eq(ht.len, 1ULL);
     expect(!htable_get(&ht, 20).ok);
 
+    htable_free(&ht);
+}
+
+static void htable_del_test(void)
+{
+    struct htable ht = {0};
+    expect(htable_put(&ht, 10, 0x123456789abcdef0ULL).ok);
+
     // Delete must return old value (non-zero).
-    r = htable_del(&ht, 10);
+    struct htable_ret r = htable_del(&ht, 10);
     expect(r.ok);
     expect_eq(r.value, 0x123456789abcdef0ULL);
     expect_eq(ht.len, 0ULL);
@@ -265,9 +304,9 @@ static void htable_window_saturation_cascade(void)
     htable_free(&ht);
 }
 
-static void htable_churn_clone_and_eq(void)
+static void htable_clone_test(void)
 {
-    constexpr size_t n = 1024;
+    constexpr size_t n = 256;
     uint64_t *keys = mem_array_alloc_t(*keys, n);
     uint64_t *vals = mem_array_alloc_t(*vals, n);
     bool *present = mem_array_alloc_t(*present, n);
@@ -275,19 +314,8 @@ static void htable_churn_clone_and_eq(void)
     require_not_null(vals);
     require_not_null(present);
 
-    struct rng rng = make_rng(0);
     struct htable ht = {0};
-
-    for (size_t i = 0; i < n; ++i) {
-        uint64_t k = rng_step(&rng) | 1ULL;
-        // Guarantee unique keys across the model array.
-        while (htable_get(&ht, k).ok) k += 2;
-        keys[i] = k;
-        vals[i] = rng_step(&rng);
-        present[i] = true;
-        expect_f(htable_put(&ht, keys[i], vals[i]).ok, "insert i=%zu", i);
-    }
-    htable_check_model(test_loc_here(), &ht, keys, vals, present, n);
+    htable_fill_rng(&ht, keys, vals, present, n);
 
     struct htable clone = htable_clone(&ht);
     expect_eq(clone.len, ht.len);
@@ -297,13 +325,10 @@ static void htable_churn_clone_and_eq(void)
 
     // Delete every second element in ht, leaving clone untouched.
     for (size_t i = 0; i < n; i += 2) {
-        struct htable_ret r = htable_del(&ht, keys[i]);
-        expect_f(r.ok, "del i=%zu", i);
-        expect_eq_f(r.value, vals[i], "del val i=%zu", i);
+        expect_f(htable_del(&ht, keys[i]).ok, "del i=%zu", i);
         present[i] = false;
     }
     expect(!htable_eq(&ht, &clone));
-    htable_check_model(test_loc_here(), &ht, keys, vals, present, n);
 
     // Clone still matches full original set.
     expect_eq(clone.len, n);
@@ -312,6 +337,71 @@ static void htable_churn_clone_and_eq(void)
         expect_f(r.ok, "clone key i=%zu", i);
         expect_eq_f(r.value, vals[i], "clone val i=%zu", i);
     }
+
+    htable_free(&clone);
+    htable_free(&ht);
+    mem_free(present);
+    mem_free(vals);
+    mem_free(keys);
+}
+
+static void htable_eq_test(void)
+{
+    constexpr size_t n = 256;
+    uint64_t *keys = mem_array_alloc_t(*keys, n);
+    uint64_t *vals = mem_array_alloc_t(*vals, n);
+    bool *present = mem_array_alloc_t(*present, n);
+    require_not_null(keys);
+    require_not_null(vals);
+    require_not_null(present);
+
+    struct htable ht = {0};
+    htable_fill_rng(&ht, keys, vals, present, n);
+
+    // Rebuild into a larger-capacity table and confirm htable_eq ignores cap.
+    struct htable big = {0};
+    htable_reserve(&big, n * 4);
+    for (size_t i = 0; i < n; ++i)
+        expect(htable_put(&big, keys[i], vals[i]).ok);
+    expect_gt(big.cap, ht.cap);
+    expect(htable_eq(&ht, &big));
+    expect(htable_eq(&big, &ht));
+
+    expect(htable_xchg(&big, keys[0], vals[0] + 1).ok);
+    expect(!htable_eq(&ht, &big));
+
+    expect(htable_del(&big, keys[0]).ok);
+    expect(!htable_eq(&ht, &big));
+    expect(!htable_eq(&big, &ht));
+
+    htable_free(&big);
+    htable_free(&ht);
+    mem_free(present);
+    mem_free(vals);
+    mem_free(keys);
+}
+
+static void htable_churn(void)
+{
+    constexpr size_t n = 1024;
+    uint64_t *keys = mem_array_alloc_t(*keys, n);
+    uint64_t *vals = mem_array_alloc_t(*vals, n);
+    bool *present = mem_array_alloc_t(*present, n);
+    require_not_null(keys);
+    require_not_null(vals);
+    require_not_null(present);
+
+    struct htable ht = {0};
+    htable_fill_rng(&ht, keys, vals, present, n);
+    htable_check_model(test_loc_here(), &ht, keys, vals, present, n);
+
+    for (size_t i = 0; i < n; i += 2) {
+        struct htable_ret r = htable_del(&ht, keys[i]);
+        expect_f(r.ok, "del i=%zu", i);
+        expect_eq_f(r.value, vals[i], "del val i=%zu", i);
+        present[i] = false;
+    }
+    htable_check_model(test_loc_here(), &ht, keys, vals, present, n);
 
     // Exchange and re-insert deleted keys with new values.
     for (size_t i = 1; i < n; i += 2) {
@@ -328,21 +418,6 @@ static void htable_churn_clone_and_eq(void)
     }
     htable_check_model(test_loc_here(), &ht, keys, vals, present, n);
 
-    // Rebuild into a larger-capacity table and confirm htable_eq ignores cap.
-    struct htable big = {0};
-    htable_reserve(&big, n * 4);
-    for (size_t i = 0; i < n; ++i) {
-        if (present[i]) expect(htable_put(&big, keys[i], vals[i]).ok);
-    }
-    expect_gt(big.cap, ht.cap);
-    expect(htable_eq(&ht, &big));
-    expect(htable_eq(&big, &ht));
-
-    expect(htable_xchg(&big, keys[0], vals[0] + 1).ok);
-    expect(!htable_eq(&ht, &big));
-
-    htable_free(&big);
-    htable_free(&clone);
     htable_free(&ht);
     mem_free(present);
     mem_free(vals);
@@ -391,7 +466,25 @@ static void htable_save_load(void)
     expect(htable_eq(&src, &loaded));
     expect(htable_eq(&loaded, &src));
 
-    // 3. Corrupted opening magic fails cleanly without leaking.
+    htable_free(&src);
+    htable_free(&loaded);
+    save_mem_free(save);
+}
+
+static void htable_load_corruption(void)
+{
+    struct save *save = save_mem_alloc();
+    require_not_null(save);
+
+    struct htable src = {0};
+    expect(htable_put(&src, 10, 100).ok);
+    expect(htable_put(&src, 20, 200).ok);
+
+    save_mem_reset(save);
+    save_write_htable(save, &src);
+    size_t written = save_len(save);
+
+    // 1. Corrupted opening magic fails cleanly without leaking.
     uint8_t *bytes = save_bytes(save);
     uint8_t orig_start = bytes[0];
     bytes[0] ^= 0x55;
@@ -402,7 +495,7 @@ static void htable_save_load(void)
     bytes[0] = orig_start;
     htable_free(&bad);
 
-    // 4. Corrupted trailing magic fails cleanly.
+    // 2. Corrupted trailing magic fails cleanly.
     uint8_t orig_end = bytes[written - 1];
     bytes[written - 1] ^= 0x55;
     save_mem_reset(save);
@@ -411,7 +504,7 @@ static void htable_save_load(void)
     expect_null(bad.table);
     bytes[written - 1] = orig_end;
 
-    // 5. Duplicate keys in a corrupt stream fail cleanly without asserting.
+    // 3. Duplicate keys in a corrupt stream fail cleanly without asserting.
     save_mem_reset(save);
     save_write_magic(save, save_magic_htable);
     save_write_value(save, (uint64_t) 2);
@@ -424,10 +517,9 @@ static void htable_save_load(void)
     expect(!save_read_htable(save, &bad));
     expect_eq(bad.len, 0ULL);
     expect_null(bad.table);
-    htable_free(&bad);
 
+    htable_free(&bad);
     htable_free(&src);
-    htable_free(&loaded);
     save_mem_free(save);
 }
 
@@ -436,11 +528,20 @@ static void htable_save_load(void)
 // suite
 // -----------------------------------------------------------------------------
 
+#define htable_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
+
 static const struct test_case htable_tests[] = {
     test_case(htable_empty_and_lifecycle),
-    test_case(htable_ops_and_del_value),
+    test_case(htable_put_get),
+    htable_named_case(htable_xchg, htable_xchg_test),
+    htable_named_case(htable_del, htable_del_test),
     test_case(htable_hole_reuse_and_no_duplicate),
     test_case(htable_window_saturation_cascade),
-    test_case(htable_churn_clone_and_eq),
+    htable_named_case(htable_clone, htable_clone_test),
+    htable_named_case(htable_eq, htable_eq_test),
+    test_case(htable_churn),
     test_case(htable_save_load),
+    test_case(htable_load_corruption),
 };
+
+#undef htable_named_case

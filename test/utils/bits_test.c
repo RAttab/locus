@@ -63,7 +63,7 @@ static void bits_check_model(
 // bitops & math
 // -----------------------------------------------------------------------------
 
-static void bits_bitops(void)
+static void bits_u64_pop(void)
 {
     expect_eq(u64_pop(0ULL), 0ULL);
     expect_eq(u64_pop(1ULL), 1ULL);
@@ -71,7 +71,10 @@ static void bits_bitops(void)
     expect_eq(u64_pop(0x5555555555555555ULL), 32ULL);
     expect_eq(u64_pop(0xdeadbeefcafebabeULL), 46ULL);
     expect_eq(u64_pop(UINT64_MAX), 64ULL);
+}
 
+static void bits_clz(void)
+{
     expect_eq(u32_clz(0U), 32ULL);
     expect_eq(u32_clz(1U), 31ULL);
     expect_eq(u32_clz(0x80000000U), 0ULL);
@@ -83,7 +86,10 @@ static void bits_bitops(void)
     expect_eq(u64_clz(1ULL << 63), 0ULL);
     expect_eq(u64_clz(0x0000ffff00000000ULL), 16ULL);
     expect_eq(u64_clz(UINT64_MAX), 0ULL);
+}
 
+static void bits_u64_log2(void)
+{
     expect_eq(u64_log2(0ULL), 0ULL);
     expect_eq(u64_log2(1ULL), 0ULL);
     expect_eq(u64_log2(2ULL), 1ULL);
@@ -94,7 +100,10 @@ static void bits_bitops(void)
     expect_eq(u64_log2((1ULL << 63) - 1), 62ULL);
     expect_eq(u64_log2(1ULL << 63), 63ULL);
     expect_eq(u64_log2(UINT64_MAX), 63ULL);
+}
 
+static void bits_u64_ctz(void)
+{
     expect_eq(u64_ctz(0ULL), 64ULL);
     expect_eq(u64_ctz(1ULL), 0ULL);
     expect_eq(u64_ctz(8ULL), 3ULL);
@@ -102,7 +111,7 @@ static void bits_bitops(void)
     expect_eq(u64_ctz(UINT64_MAX), 0ULL);
 }
 
-static void bits_math_helpers(void)
+static void bits_u64_top_bot(void)
 {
     expect_eq(u64_top(0ULL), 0U);
     expect_eq(u64_bot(0ULL), 0U);
@@ -110,7 +119,10 @@ static void bits_math_helpers(void)
     expect_eq(u64_bot(0x123456789abcdef0ULL), 0x9abcdef0U);
     expect_eq(u64_top(UINT64_MAX), UINT32_MAX);
     expect_eq(u64_bot(UINT64_MAX), UINT32_MAX);
+}
 
+static void bits_ceil_div(void)
+{
     expect_eq(i64_ceil_div(0, 1), 0);
     expect_eq(i64_ceil_div(0, 64), 0);
     expect_eq(i64_ceil_div(0, -64), 0);
@@ -140,13 +152,19 @@ static void bits_math_helpers(void)
     expect_eq(u64_ceil_div(UINT64_MAX - 1, 2ULL), (1ULL << 63) - 1);
     expect_eq(u64_ceil_div(UINT64_MAX, UINT64_MAX), 1ULL);
     expect_gt(u64_ceil_div(UINT64_MAX, 1ULL), (uint64_t) INT64_MAX);
+}
 
+static void bits_i64_clamp(void)
+{
     expect_eq(i64_clamp(-10, -5, 5), -5);
     expect_eq(i64_clamp(0, -5, 5), 0);
     expect_eq(i64_clamp(10, -5, 5), 5);
     expect_eq(i64_clamp(-5, -5, 5), -5);
     expect_eq(i64_clamp(5, -5, 5), 5);
+}
 
+static void bits_align_cache(void)
+{
     expect_eq(align_cache(0), 0ULL);
     expect_eq(align_cache(1), 64ULL);
     expect_eq(align_cache(63), 64ULL);
@@ -154,7 +172,10 @@ static void bits_math_helpers(void)
     expect_eq(align_cache(65), 128ULL);
     expect_eq(align_cache(128), 128ULL);
     expect_eq(align_cache(129), 192ULL);
+}
 
+static void bits_saturate_add(void)
+{
     expect_eq(u8_saturate_add(0, 0), 0ULL);
     expect_eq(u8_saturate_add(200, 55), 255ULL);
     expect_eq(u8_saturate_add(200, 56), UINT8_MAX);
@@ -179,7 +200,35 @@ static void bits_math_helpers(void)
 // struct bits: lifecycle, ops, flip
 // -----------------------------------------------------------------------------
 
-static void bits_basics(void)
+static void bits_init_free(void)
+{
+    static constexpr size_t lens[] = { 0, 1, 7, 63, 64, 65, 100, 128, 200 };
+
+    for (size_t i = 0; i < array_len(lens); ++i) {
+        size_t len = lens[i];
+        test_scope("len=%zu", len) {
+            struct bits bits;
+            bits_init(&bits);
+            expect_eq(bits.len, 0ULL);
+            expect(bits_inline(&bits));
+
+            bits_grow(&bits, len);
+            expect_eq(bits.len, len);
+            expect_eq(bits_inline(&bits), (bool) (len <= 64));
+
+            bits_free(&bits);
+            expect_eq(bits.len, 0ULL);
+            expect(bits_inline(&bits));
+            expect_eq(bits_count(&bits), 0ULL);
+            expect_eq(bits_msb(&bits), 0ULL);
+            expect_eq(bits_next(&bits, 0), 0ULL);
+
+            bits_free(&bits);
+        }
+    }
+}
+
+static void bits_set_unset_del(void)
 {
     static constexpr size_t lens[] = { 0, 1, 7, 63, 64, 65, 100, 128, 200 };
 
@@ -190,8 +239,6 @@ static void bits_basics(void)
         struct bits bits;
         bits_init(&bits);
         bits_grow(&bits, len);
-
-        bits_check_model(test_loc_here(), &bits, exp, len);
 
         if (len > 0) {
             bits_set(&bits, 0);
@@ -214,18 +261,46 @@ static void bits_basics(void)
             exp[len - 1] = false;
             bits_del(&bits, len + 10);
             bits_check_model(test_loc_here(), &bits, exp, len);
-
-            bits_clear(&bits);
-            memset(exp, 0, sizeof(exp));
-            bits_check_model(test_loc_here(), &bits, exp, len);
         }
 
         bits_free(&bits);
-        expect_eq(bits.len, 0ULL);
-        expect(bits_inline(&bits));
-        expect_eq(bits_count(&bits), 0ULL);
-        expect_eq(bits_msb(&bits), 0ULL);
-        expect_eq(bits_next(&bits, 0), 0ULL);
+    }
+}
+
+static void bits_clear_test(void)
+{
+    static constexpr size_t lens[] = { 0, 1, 7, 63, 64, 65, 100, 128, 200 };
+
+    for (size_t i = 0; i < array_len(lens); ++i) {
+        size_t len = lens[i];
+        bool exp[200] = { 0 };
+
+        struct bits bits;
+        bits_test_make_pattern(&bits, len, 3, 0);
+        bits_clear(&bits);
+        bits_check_model(test_loc_here(), &bits, exp, len);
+        bits_free(&bits);
+    }
+}
+
+static void bits_query(void)
+{
+    static constexpr size_t lens[] = { 0, 1, 7, 63, 64, 65, 100, 128, 200 };
+
+    for (size_t i = 0; i < array_len(lens); ++i) {
+        size_t len = lens[i];
+        bool exp[200] = { 0 };
+
+        struct bits bits;
+        bits_init(&bits);
+        bits_grow(&bits, len);
+        bits_check_model(test_loc_here(), &bits, exp, len);
+
+        for (size_t j = 1; j < len; j += 7) {
+            bits_set(&bits, j);
+            exp[j] = true;
+        }
+        bits_check_model(test_loc_here(), &bits, exp, len);
 
         bits_free(&bits);
     }
@@ -321,7 +396,7 @@ static void bits_flip_ops(void)
         bits_check_flip_case(test_loc_here(), lens[i]);
 }
 
-static void bits_copy_and_eq(void)
+static void bits_copy_test(void)
 {
     struct bits small_a, small_b, large_a, large_b, empty;
     bits_test_make_pattern(&small_a, 20, 3, 1);
@@ -355,8 +430,29 @@ static void bits_copy_and_eq(void)
     expect_eq(large_a.len, 150ULL);
     expect(bits_test(&large_a, 2));
 
+    bits_free(&empty);
+    bits_free(&large_b);
+    bits_free(&large_a);
+    bits_free(&small_b);
+    bits_free(&small_a);
+}
+
+static void bits_eq_test(void)
+{
+    struct bits small_a, small_b, large_a, large_b, empty, padded;
+    bits_test_make_pattern(&small_a, 20, 3, 1);
+    bits_test_make_pattern(&small_b, 20, 3, 1);
+    bits_test_make_pattern(&large_a, 150, 7, 2);
+    bits_test_make_pattern(&large_b, 150, 7, 2);
+    bits_init(&empty);
+
+    expect(bits_eq(&empty, &empty));
+    expect(bits_eq(&small_a, &small_b));
+    expect(bits_eq(&large_a, &large_b));
+    expect(!bits_eq(&small_a, &large_a));
+    expect(!bits_eq(&small_a, &empty));
+
     // Different lengths with identical set bits are equal.
-    struct bits padded;
     bits_init(&padded);
     bits_grow(&padded, 150);
     for (size_t i = 1; i < 20; i += 3)
@@ -373,7 +469,7 @@ static void bits_copy_and_eq(void)
     bits_free(&small_a);
 }
 
-static void bits_set_ops(void)
+static void bits_intersect_test(void)
 {
     struct bits lhs, rhs, empty;
     bits_init(&empty);
@@ -390,9 +486,16 @@ static void bits_set_ops(void)
     bits_intersect(&lhs, &empty);
     expect_eq(bits_count(&lhs), 0ULL);
 
-    // Minus keeps lhs bits beyond rhs->len.
-    bits_free(&lhs);
+    bits_free(&empty);
     bits_free(&rhs);
+    bits_free(&lhs);
+}
+
+static void bits_minus_test(void)
+{
+    struct bits lhs, rhs;
+
+    // Minus keeps lhs bits beyond rhs->len.
     bits_test_make_pattern(&lhs, 130, 1, 0);
     bits_test_make_pattern(&rhs, 70, 2, 0);
     bits_minus(&lhs, &rhs);
@@ -401,34 +504,36 @@ static void bits_set_ops(void)
         expect_eq_f(bits_test(&lhs, i), exp, "minus idx=%zu", i);
     }
 
-    // Contains across different lengths.
-    bits_free(&lhs);
-    bits_free(&rhs);
-    bits_grow(&lhs, 40);
-    bits_grow(&rhs, 150);
-    bits_set(&lhs, 5);
-    bits_set(&lhs, 25);
-    bits_set(&rhs, 5);
-    expect(bits_contains(&lhs, &rhs));
-    bits_set(&rhs, 120);
-    expect(!bits_contains(&lhs, &rhs));
-    expect(!bits_contains(&rhs, &lhs));
-
-    bits_free(&empty);
     bits_free(&rhs);
     bits_free(&lhs);
 }
 
-static void bits_hash_and_dump(void)
+static void bits_contains_test(void)
+{
+    struct bits lhs, rhs;
+    bits_init(&lhs);
+    bits_init(&rhs);
+    bits_grow(&lhs, 40);
+    bits_grow(&rhs, 150);
+
+    bits_set(&lhs, 5);
+    bits_set(&lhs, 25);
+    bits_set(&rhs, 5);
+    expect(bits_contains(&lhs, &rhs));
+
+    bits_set(&rhs, 120);
+    expect(!bits_contains(&lhs, &rhs));
+    expect(!bits_contains(&rhs, &lhs));
+
+    bits_free(&rhs);
+    bits_free(&lhs);
+}
+
+static void bits_hash_test(void)
 {
     struct bits a, b;
     bits_init(&a);
     bits_init(&b);
-
-    char buf[64];
-    size_t n = bits_dump(&a, buf, sizeof(buf));
-    expect_str_eq(buf, "{ }");
-    expect_eq(n, 3ULL);
 
     bits_grow(&a, 100);
     bits_set(&a, 0);
@@ -440,6 +545,25 @@ static void bits_hash_and_dump(void)
     bits_set(&b, 66);
     expect_ne(bits_hash(&a, 123), bits_hash(&b, 123));
 
+    bits_free(&b);
+    bits_free(&a);
+}
+
+static void bits_dump_test(void)
+{
+    struct bits a;
+    bits_init(&a);
+
+    char buf[64];
+    size_t n = bits_dump(&a, buf, sizeof(buf));
+    expect_str_eq(buf, "{ }");
+    expect_eq(n, 3ULL);
+
+    bits_grow(&a, 100);
+    bits_set(&a, 0);
+    bits_set(&a, 10);
+    bits_set(&a, 65);
+
     n = bits_dump(&a, buf, sizeof(buf));
     expect_str_eq(buf, "{ 00 0a 41 }");
     expect_eq(n, 12ULL);
@@ -450,7 +574,6 @@ static void bits_hash_and_dump(void)
     expect_eq(n, 12ULL);
     expect_str_eq(tiny, "{ 00");
 
-    bits_free(&b);
     bits_free(&a);
 }
 
@@ -512,7 +635,7 @@ static void bits_save_load(void)
     save_mem_free(save);
 }
 
-static void bits_load_corruption(void)
+static void bits_load_bad_magic_trunc(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -525,7 +648,7 @@ static void bits_load_corruption(void)
     size_t written = save_len(save);
     uint8_t *bytes = save_bytes(save);
 
-    // 1. Bad start magic resets pre-populated dst and returns false.
+    // Bad start magic resets pre-populated dst and returns false.
     uint8_t orig_start = bytes[0];
     bytes[0] ^= 0x55;
     save_mem_reset(save);
@@ -536,7 +659,7 @@ static void bits_load_corruption(void)
     expect(bits_inline(&dst));
     bytes[0] = orig_start;
 
-    // 2. Bad trailing magic resets pre-populated dst and returns false.
+    // Bad trailing magic resets pre-populated dst and returns false.
     uint8_t orig_end = bytes[written - 1];
     bytes[written - 1] ^= 0x55;
     save_mem_reset(save);
@@ -547,7 +670,7 @@ static void bits_load_corruption(void)
     expect(bits_inline(&dst));
     bytes[written - 1] = orig_end;
 
-    // 3. Truncated len, truncated payload, and missing trailing magic near EOF.
+    // Truncated len, truncated payload, and missing trailing magic near EOF.
     uint8_t valid_copy[64] = {0};
     require(written <= sizeof(valid_copy));
     memcpy(valid_copy, bytes, written);
@@ -575,7 +698,20 @@ static void bits_load_corruption(void)
         }
     }
 
-    // 4. Bogus huge lengths (overflow-prone and exceeding remaining bytes).
+    bits_free(&dst);
+    bits_free(&src);
+    save_mem_free(save);
+}
+
+static void bits_load_bogus_and_dirty(void)
+{
+    struct save *save = save_mem_alloc();
+    require_not_null(save);
+
+    struct bits dst;
+    bits_init(&dst);
+
+    // Bogus huge lengths (overflow-prone and exceeding remaining bytes).
     static constexpr size_t bogus_lens[] = {
         UINT64_MAX,
         (1ULL << 61) + 1,
@@ -596,7 +732,7 @@ static void bits_load_corruption(void)
         }
     }
 
-    // 5. Dirty unused high bits in final word are masked on load (inline & heap).
+    // Dirty unused high bits in final word are masked on load (inline & heap).
     static constexpr size_t dirty_lens[] = { 7, 70 };
     for (size_t i = 0; i < array_len(dirty_lens); ++i) {
         size_t len = dirty_lens[i];
@@ -626,7 +762,6 @@ static void bits_load_corruption(void)
     }
 
     bits_free(&dst);
-    bits_free(&src);
     save_mem_free(save);
 }
 
@@ -635,15 +770,34 @@ static void bits_load_corruption(void)
 // suite
 // -----------------------------------------------------------------------------
 
+#define bits_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
+
 static const struct test_case bits_tests[] = {
-    test_case(bits_bitops),
-    test_case(bits_math_helpers),
-    test_case(bits_basics),
+    test_case(bits_u64_pop),
+    test_case(bits_clz),
+    test_case(bits_u64_log2),
+    test_case(bits_u64_ctz),
+    test_case(bits_u64_top_bot),
+    test_case(bits_ceil_div),
+    test_case(bits_i64_clamp),
+    test_case(bits_align_cache),
+    test_case(bits_saturate_add),
+    test_case(bits_init_free),
+    test_case(bits_set_unset_del),
+    bits_named_case(bits_clear, bits_clear_test),
+    test_case(bits_query),
     test_case(bits_grow_and_put),
     test_case(bits_flip_ops),
-    test_case(bits_copy_and_eq),
-    test_case(bits_set_ops),
-    test_case(bits_hash_and_dump),
+    bits_named_case(bits_copy, bits_copy_test),
+    bits_named_case(bits_eq, bits_eq_test),
+    bits_named_case(bits_intersect, bits_intersect_test),
+    bits_named_case(bits_minus, bits_minus_test),
+    bits_named_case(bits_contains, bits_contains_test),
+    bits_named_case(bits_hash, bits_hash_test),
+    bits_named_case(bits_dump, bits_dump_test),
     test_case(bits_save_load),
-    test_case(bits_load_corruption),
+    test_case(bits_load_bad_magic_trunc),
+    test_case(bits_load_bogus_and_dirty),
 };
+
+#undef bits_named_case

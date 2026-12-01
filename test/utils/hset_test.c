@@ -51,19 +51,9 @@ static void hset_check_model(
 // cases
 // -----------------------------------------------------------------------------
 
-static void hset_nullptr_and_lifecycle(void)
+static void hset_alloc_clear_free(void)
 {
     struct hset *nil = nullptr;
-    expect(!hset_test(nil, 1));
-    expect(!hset_del(nil, 1));
-    expect_null(hset_next(nil, nullptr));
-    expect_null(hset_clone(nil));
-    hset_clear(nil);
-    hset_free(nullptr);
-
-    char buf[32] = {0};
-    expect_eq(hset_str(nil, buf, sizeof(buf)), 3ULL);
-    expect_str_eq(buf, "{ }");
 
     // put(nullptr, key) allocates initial window.
     struct hset *hs = hset_put(nullptr, 42);
@@ -102,6 +92,22 @@ static void hset_nullptr_and_lifecycle(void)
     expect_eq(r->len, 1ULL);
     expect(hset_test(r, 11));
     hset_free(r);
+    hset_free(nullptr);
+}
+
+static void hset_from_and_nil(void)
+{
+    struct hset *nil = nullptr;
+    expect(!hset_test(nil, 1));
+    expect(!hset_del(nil, 1));
+    expect_null(hset_next(nil, nullptr));
+    expect_null(hset_clone(nil));
+    hset_clear(nil);
+    hset_free(nullptr);
+
+    char buf[32] = {0};
+    expect_eq(hset_str(nil, buf, sizeof(buf)), 3ULL);
+    expect_str_eq(buf, "{ }");
 
     struct hset *lit = hset_from(10, 20, 30);
     require_not_null(lit);
@@ -243,15 +249,13 @@ static void hset_sparse_clone(void)
     hset_free(casc);
 }
 
-static void hset_set_algebra(void)
+static void hset_eq_test(void)
 {
     struct hset *nil = nullptr;
     struct hset *empty = hset_alloc(8);
     struct hset *a = hset_from(1, 2, 3, 4);
     struct hset *b = hset_from(3, 4, 5, 6);
-    struct hset *c = hset_from(7, 8);
 
-    // eq across nullptr, empty allocated, and different capacities.
     expect(hset_eq(nil, nil));
     expect(hset_eq(nil, empty));
     expect(hset_eq(empty, nil));
@@ -266,7 +270,18 @@ static void hset_set_algebra(void)
     expect(hset_eq(a, a_big));
     expect(hset_eq(a_big, a));
 
-    // union
+    hset_free(a_big);
+    hset_free(b);
+    hset_free(a);
+    hset_free(empty);
+}
+
+static void hset_union_test(void)
+{
+    struct hset *nil = nullptr;
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+
     expect_null(hset_union(nil, nil));
 
     struct hset *u_nl = hset_union(nil, a);
@@ -278,7 +293,21 @@ static void hset_set_algebra(void)
     struct hset *exp_u = hset_from(1, 2, 3, 4, 5, 6);
     expect(hset_eq(u_ab, exp_u));
 
-    // intersect
+    hset_free(exp_u);
+    hset_free(u_ab);
+    hset_free(u_rn);
+    hset_free(u_nl);
+    hset_free(b);
+    hset_free(a);
+}
+
+static void hset_intersect_test(void)
+{
+    struct hset *nil = nullptr;
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+    struct hset *c = hset_from(7, 8);
+
     expect_null(hset_intersect(nil, a));
     expect_null(hset_intersect(a, nil));
     expect_null(hset_intersect(a, c));
@@ -287,7 +316,20 @@ static void hset_set_algebra(void)
     struct hset *exp_i = hset_from(3, 4);
     expect(hset_eq(i_ab, exp_i));
 
-    // diff
+    hset_free(exp_i);
+    hset_free(i_ab);
+    hset_free(c);
+    hset_free(b);
+    hset_free(a);
+}
+
+static void hset_diff_test(void)
+{
+    struct hset *nil = nullptr;
+    struct hset *empty = hset_alloc(8);
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+
     expect_null(hset_diff(nil, a));
     struct hset *d_self = hset_diff(a, a);
     expect_null(d_self);
@@ -304,9 +346,30 @@ static void hset_set_algebra(void)
     struct hset *exp_d_ba = hset_from(5, 6);
     expect(hset_eq(d_ba, exp_d_ba));
 
-    // Identity: (A \ B) U (A ^ B) == A
+    hset_free(exp_d_ba);
+    hset_free(d_ba);
+    hset_free(exp_d_ab);
+    hset_free(d_ab);
+    hset_free(d_an);
+    hset_free(b);
+    hset_free(a);
+    hset_free(empty);
+}
+
+static void hset_algebra_identity(void)
+{
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+    struct hset *d_ab = hset_diff(a, b);
+    struct hset *i_ab = hset_intersect(a, b);
     struct hset *reconstructed = hset_union(d_ab, i_ab);
     expect(hset_eq(reconstructed, a));
+
+    hset_free(reconstructed);
+    hset_free(i_ab);
+    hset_free(d_ab);
+    hset_free(b);
+    hset_free(a);
 
     // Deterministic RNG churn algebra check.
     struct rng rng = make_rng(0);
@@ -337,24 +400,6 @@ static void hset_set_algebra(void)
     hset_free(r_u);
     hset_free(rb);
     hset_free(ra);
-
-    hset_free(reconstructed);
-    hset_free(exp_d_ba);
-    hset_free(d_ba);
-    hset_free(exp_d_ab);
-    hset_free(d_ab);
-    hset_free(d_an);
-    hset_free(exp_i);
-    hset_free(i_ab);
-    hset_free(exp_u);
-    hset_free(u_ab);
-    hset_free(u_rn);
-    hset_free(u_nl);
-    hset_free(a_big);
-    hset_free(c);
-    hset_free(b);
-    hset_free(a);
-    hset_free(empty);
 }
 
 static void hset_str_fmt(void)
@@ -383,11 +428,20 @@ static void hset_str_fmt(void)
 // suite
 // -----------------------------------------------------------------------------
 
+#define hset_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
+
 static const struct test_case hset_tests[] = {
-    test_case(hset_nullptr_and_lifecycle),
+    test_case(hset_alloc_clear_free),
+    test_case(hset_from_and_nil),
     test_case(hset_hole_reuse_and_no_duplicate),
     test_case(hset_window_saturation_cascade),
     test_case(hset_sparse_clone),
-    test_case(hset_set_algebra),
+    hset_named_case(hset_eq, hset_eq_test),
+    hset_named_case(hset_union, hset_union_test),
+    hset_named_case(hset_intersect, hset_intersect_test),
+    hset_named_case(hset_diff, hset_diff_test),
+    test_case(hset_algebra_identity),
     test_case(hset_str_fmt),
 };
+
+#undef hset_named_case

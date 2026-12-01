@@ -8,7 +8,7 @@
 // construct & normalize
 // -----------------------------------------------------------------------------
 
-static void symbol_construct_and_normalize(void)
+static void symbol_make_and_str(void)
 {
     struct symbol empty = make_symbol("");
     expect_eq(empty.len, 0U);
@@ -55,8 +55,10 @@ static void symbol_construct_and_normalize(void)
     struct symbol emb = make_symbol_len(embedded_nul, sizeof(embedded_nul));
     expect_eq(emb.len, 3U);
     expect_mem_eq(emb.c, embedded_nul, sizeof(embedded_nul));
+}
 
-    // symbol_concat
+static void symbol_concat_test(void)
+{
     struct symbol cat = symbol_concat("oak_", "tree");
     expect_eq(cat.len, 8U);
     expect_str_eq(cat.c, "oak_tree");
@@ -64,8 +66,10 @@ static void symbol_construct_and_normalize(void)
     struct symbol cat_empty = symbol_concat("", "leaf");
     expect_eq(cat_empty.len, 4U);
     expect_str_eq(cat_empty.c, "leaf");
+}
 
-    // symbol_char & symbol_parse
+static void symbol_char_and_parse(void)
+{
     expect(symbol_char('@'));
     expect(symbol_char('_'));
     expect(symbol_char('a'));
@@ -125,7 +129,7 @@ static void symbol_check_cmp_pair(
     test_scope_pop();
 }
 
-static void symbol_cmp_eq_and_hash(void)
+static void symbol_cmp_and_eq(void)
 {
     symbol_check_cmp_pair(test_loc_here(), "", "", 0);
     symbol_check_cmp_pair(test_loc_here(), "abc", "abc", 0);
@@ -139,7 +143,10 @@ static void symbol_cmp_eq_and_hash(void)
     symbol_check_cmp_pair(test_loc_here(),
             "abcdefghijklmnopqrstuvwxyz1234",
             "abcdefghijklmnopqrstuvwxyz1235", -1);
+}
 
+static void symbol_hash_test(void)
+{
     // -Wshadow check: caller locals named `symbol` and `hash` must not collide.
     struct symbol symbol = make_symbol("foo");
     hash_val hash = symbol_hash_c("foo");
@@ -219,8 +226,10 @@ static void symbol_save_load(void)
 
     expect_eq(save_len(save), written);
     save_mem_free(save);
+}
 
-    // Corrupt / truncated streams
+static void symbol_load_corruption(void)
+{
     symbol_check_load_fail(test_loc_here(), nullptr, 0);
 
     const uint8_t bad_magic[] = { save_magic_bits };
@@ -259,8 +268,16 @@ static void symbol_save_load(void)
 // suite
 // -----------------------------------------------------------------------------
 
+#define symbol_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
+
 static const struct test_case symbol_tests[] = {
-    test_case(symbol_construct_and_normalize),
-    test_case(symbol_cmp_eq_and_hash),
+    test_case(symbol_make_and_str),
+    symbol_named_case(symbol_concat, symbol_concat_test),
+    test_case(symbol_char_and_parse),
+    test_case(symbol_cmp_and_eq),
+    symbol_named_case(symbol_hash, symbol_hash_test),
     test_case(symbol_save_load),
+    test_case(symbol_load_corruption),
 };
+
+#undef symbol_named_case
