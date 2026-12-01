@@ -74,8 +74,8 @@ void ui_input_focus(struct ui_input *input)
 
 static void ui_input_scroll_update(struct ui_input *input)
 {
-    constexpr unit caret_w = 2;
     unit inner_w = locus_max(input->w.w - (2 * input->s.pad.w), (unit) 0);
+    unit caret_w = locus_min((unit) 2, inner_w);
     struct str text = strbuf_str(&input->buf);
     unit caret_x = font_cursor_x(input->s.font, text, input->carret);
     unit text_w = font_measure(input->s.font, text).w;
@@ -89,6 +89,19 @@ static void ui_input_scroll_update(struct ui_input *input)
     input->scroll_x = locus_bound(input->scroll_x, (unit) 0, max_scroll);
 }
 
+static void ui_input_set_sanitized(struct ui_input *input, struct str s)
+{
+    strbuf_clear(&input->buf);
+    if (!s.len) return;
+
+    strbuf_reserve(&input->buf, s.len + 1);
+    for (size_t i = 0; i < s.len; ++i) {
+        unsigned char c = (unsigned char) s.str[i];
+        if (c < 0x20 || c == 0x7F) continue;
+        strbuf_push(&input->buf, (char) c);
+    }
+}
+
 void ui_input_clear(struct ui_input *input)
 {
     strbuf_clear(&input->buf);
@@ -98,7 +111,7 @@ void ui_input_clear(struct ui_input *input)
 
 void ui_input_set(struct ui_input *input, const char *str)
 {
-    strbuf_set_cstr(&input->buf, str);
+    ui_input_set_sanitized(input, make_str_cstr(str));
     input->carret = 0;
     ui_input_scroll_update(input);
 }
@@ -153,7 +166,7 @@ void ui_input_render(struct ui_input *input, struct ui_layout *layout)
             render_clip_pop();
         }
 
-        if (ui_focus_element() == input) {
+        if (ui_focus_element() == input && ui_widget_active(input)) {
             sys_ts now = sys_now();
             sys_ts blink = input->s.carret.blink;
             if (blink > 0) {
@@ -279,7 +292,7 @@ static void ui_input_event_copy(struct ui_input *input)
 
 static void ui_input_event_paste(struct ui_input *input)
 {
-    strbuf_set(&input->buf, ui_clipboard_get());
+    ui_input_set_sanitized(input, ui_clipboard_get());
     input->carret = input->buf.len;
     ui_input_scroll_update(input);
 }
@@ -331,7 +344,9 @@ bool ui_input_event(struct ui_input *input)
             if (ev_mods_allows(ev->mods, ev_mods_shift | ev_mods_caps_lock)) {
                 ev_consume_key(ev);
             }
-            else if (ev->mods == ev_mods_ctrl) {
+            else if (ev_mods_has(ev->mods, ev_mods_ctrl)
+                    && ev_mods_allows(ev->mods, ev_mods_ctrl | ev_mods_caps_lock))
+            {
                 switch (ev->c)
                 {
                 case 'c': { ev_consume_key(ev); ui_input_event_copy(input); break; }

@@ -432,24 +432,55 @@ static inline float render_project_ndc(double v, double o, double n)
     return (float) ((((v - o) * 2.0) / n) - 1.0);
 }
 
-#define render_project_pos_f(layer, px, py, area)                       \
-    {                                                                   \
-        render_project_ndc((px), (area).x, (area).w),                   \
-        -render_project_ndc((py), (area).y, (area).h),                  \
-        (float) (-(((double) (layer)) / render_layer_cap / 2.0)),       \
-        1.0f,                                                           \
-    }
+static inline void render_project_pos_f(
+        float out[4], render_layer layer, double px, double py, struct rect area)
+{
+    out[0] = render_project_ndc(px, area.x, area.w);
+    out[1] = -render_project_ndc(py, area.y, area.h);
+    out[2] = (float) (-(((double) layer) / render_layer_cap / 2.0));
+    out[3] = 1.0f;
+}
 
-#define render_project_pos(layer, pos, area)                \
-    render_project_pos_f((layer), (pos).x, (pos).y, (area))
+static inline void render_project_pos(
+        float out[4], render_layer layer, struct pos pos, struct rect area)
+{
+    render_project_pos_f(out, layer, (double) pos.x, (double) pos.y, area);
+}
 
-#define render_project_rgba(rgba)               \
-    {                                           \
-        ((float) rgba.r) / UINT8_MAX,           \
-        ((float) rgba.g) / UINT8_MAX,           \
-        ((float) rgba.b) / UINT8_MAX,           \
-        ((float) rgba.a) / UINT8_MAX,           \
-    }
+static inline void render_project_rgba(float out[4], struct rgba rgba)
+{
+    out[0] = (float) rgba.r / UINT8_MAX;
+    out[1] = (float) rgba.g / UINT8_MAX;
+    out[2] = (float) rgba.b / UINT8_MAX;
+    out[3] = (float) rgba.a / UINT8_MAX;
+}
+
+static inline union vertex_ptr render_push_prim(
+        struct render_buffer *buffer,
+        render_layer layer, struct pos pos, struct rect area, struct rgba fg)
+{
+    union vertex_ptr v = render_buffer_push_vertex(buffer);
+    render_project_pos(v.prim->pos, layer, pos, area);
+    render_project_rgba(v.prim->fg, fg);
+    return v;
+}
+
+static inline union vertex_ptr render_push_font(
+        struct render_buffer *buffer,
+        render_layer layer, double px, double py, struct rect area,
+        float u, float v, const float fg[4], const float halo[4],
+        float sdf_mode, float halo_dist)
+{
+    union vertex_ptr vp = render_buffer_push_vertex(buffer);
+    render_project_pos_f(vp.font->pos, layer, px, py, area);
+    vp.font->uv[0] = u;
+    vp.font->uv[1] = v;
+    memcpy(vp.font->fg, fg, sizeof(vp.font->fg));
+    memcpy(vp.font->halo, halo, sizeof(vp.font->halo));
+    vp.font->sdf[0] = sdf_mode;
+    vp.font->sdf[1] = halo_dist;
+    return vp;
+}
 
 void render_line(
         render_layer layer, struct rgba fg, struct line line)
@@ -481,17 +512,8 @@ void render_line_gradient_a(
     render_buffer_reserve_vertex(buffer, 2);
     render_buffer_reserve_index(buffer, 2);
 
-    union vertex_ptr va = render_buffer_push_vertex(buffer);
-    *va.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, a, area),
-        .fg = render_project_rgba(a_fg),
-    };
-
-    union vertex_ptr vb = render_buffer_push_vertex(buffer);
-    *vb.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, b, area),
-        .fg = render_project_rgba(b_fg),
-    };
+    union vertex_ptr va = render_push_prim(buffer, layer, a, area, a_fg);
+    union vertex_ptr vb = render_push_prim(buffer, layer, b, area, b_fg);
 
     render_buffer_push_index(buffer, va);
     render_buffer_push_index(buffer, vb);
@@ -510,23 +532,9 @@ void render_triangle_a(
     render_buffer_reserve_vertex(buffer, 3);
     render_buffer_reserve_index(buffer, 3);
 
-    union vertex_ptr va = render_buffer_push_vertex(buffer);
-    *va.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, tri.a, area),
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vb = render_buffer_push_vertex(buffer);
-    *vb.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, tri.b, area),
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vc = render_buffer_push_vertex(buffer);
-    *vc.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, tri.c, area),
-        .fg = render_project_rgba(fg),
-    };
+    union vertex_ptr va = render_push_prim(buffer, layer, tri.a, area, fg);
+    union vertex_ptr vb = render_push_prim(buffer, layer, tri.b, area, fg);
+    union vertex_ptr vc = render_push_prim(buffer, layer, tri.c, area, fg);
 
     render_buffer_push_index(buffer, va);
     render_buffer_push_index(buffer, vb);
@@ -547,29 +555,10 @@ void render_rect_line_a(
     render_buffer_reserve_vertex(buffer, 4);
     render_buffer_reserve_index(buffer, 8);
 
-    union vertex_ptr va = render_buffer_push_vertex(buffer);
-    *va.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, make_pos(r.x, r.y), area),
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vb = render_buffer_push_vertex(buffer);
-    *vb.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, make_pos(r.x + r.w, r.y), area),
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vc = render_buffer_push_vertex(buffer);
-    *vc.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, make_pos(r.x + r.w, r.y + r.h), area),
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vd = render_buffer_push_vertex(buffer);
-    *vd.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, make_pos(r.x, r.y + r.h), area),
-        .fg = render_project_rgba(fg),
-    };
+    union vertex_ptr va = render_push_prim(buffer, layer, make_pos(r.x, r.y), area, fg);
+    union vertex_ptr vb = render_push_prim(buffer, layer, make_pos(r.x + r.w, r.y), area, fg);
+    union vertex_ptr vc = render_push_prim(buffer, layer, make_pos(r.x + r.w, r.y + r.h), area, fg);
+    union vertex_ptr vd = render_push_prim(buffer, layer, make_pos(r.x, r.y + r.h), area, fg);
 
     render_buffer_push_index(buffer, va);
     render_buffer_push_index(buffer, vb);
@@ -608,29 +597,10 @@ void render_rect_fill_a(
     render_buffer_reserve_vertex(buffer, 4);
     render_buffer_reserve_index(buffer, 6);
 
-    union vertex_ptr va = render_buffer_push_vertex(buffer);
-    *va.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, make_pos(r.x, r.y), area),
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vb = render_buffer_push_vertex(buffer);
-    *vb.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, make_pos(r.x + r.w, r.y), area),
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vc = render_buffer_push_vertex(buffer);
-    *vc.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, make_pos(r.x, r.y + r.h), area),
-        .fg = render_project_rgba(fg),
-    };
-
-    union vertex_ptr vd = render_buffer_push_vertex(buffer);
-    *vd.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, make_pos(r.x + r.w, r.y + r.h), area),
-        .fg = render_project_rgba(fg),
-    };
+    union vertex_ptr va = render_push_prim(buffer, layer, make_pos(r.x, r.y), area, fg);
+    union vertex_ptr vb = render_push_prim(buffer, layer, make_pos(r.x + r.w, r.y), area, fg);
+    union vertex_ptr vc = render_push_prim(buffer, layer, make_pos(r.x, r.y + r.h), area, fg);
+    union vertex_ptr vd = render_push_prim(buffer, layer, make_pos(r.x + r.w, r.y + r.h), area, fg);
 
     render_buffer_push_index(buffer, va);
     render_buffer_push_index(buffer, vb);
@@ -663,7 +633,8 @@ void render_circle_line_a(
     render_buffer_reserve_vertex(buffer, vn);
     render_buffer_reserve_index(buffer, vn * 2);
 
-    const float c[4] = render_project_rgba(fg);
+    float c[4] = {0};
+    render_project_rgba(c, fg);
 
     union vertex_ptr vp[vn + 1];
     for (size_t i = 0; i < vn; ++i) {
@@ -674,11 +645,8 @@ void render_circle_line_a(
 
         union vertex_ptr *v = vp + i;
         *v = render_buffer_push_vertex(buffer);
-
-        *v->prim = (struct vertex_prim) {
-            .pos = render_project_pos(layer, p, area),
-            .fg = { c[0], c[1], c[2], c[3] },
-        };
+        render_project_pos(v->prim->pos, layer, p, area);
+        memcpy(v->prim->fg, c, sizeof(v->prim->fg));
     }
 
     vp[vn] = vp[0];
@@ -709,13 +677,10 @@ void render_circle_fill_a(
     render_buffer_reserve_vertex(buffer, 1 + vn);
     render_buffer_reserve_index(buffer, vn * 3);
 
-    union vertex_ptr vx = render_buffer_push_vertex(buffer);
-    *vx.prim = (struct vertex_prim) {
-        .pos = render_project_pos(layer, pos, area),
-        .fg = render_project_rgba(center),
-    };
+    union vertex_ptr vx = render_push_prim(buffer, layer, pos, area, center);
 
-    const float e[4] = render_project_rgba(edge);
+    float e[4] = {0};
+    render_project_rgba(e, edge);
 
     union vertex_ptr vp[vn + 1];
     for (size_t i = 0; i < vn; ++i) {
@@ -726,11 +691,8 @@ void render_circle_fill_a(
 
         union vertex_ptr *v = vp + i;
         *v = render_buffer_push_vertex(buffer);
-
-        *v->prim = (struct vertex_prim) {
-            .pos = render_project_pos(layer, p, area),
-            .fg = { e[0], e[1], e[2], e[3] },
-        };
+        render_project_pos(v->prim->pos, layer, p, area);
+        memcpy(v->prim->fg, e, sizeof(v->prim->fg));
     }
 
     vp[vn] = vp[0];
@@ -775,41 +737,18 @@ static void render_text_push_quad(
         u0 = tu0; v0 = tv0; u1 = tu1; v1 = tv1;
     }
 
-    union vertex_ptr va = render_buffer_push_vertex(buffer);
-    *va.font = (struct vertex_font) {
-        .pos = render_project_pos_f(layer, gx0, gy0, area),
-        .uv = { u0, v0 },
-        .fg = render_project_rgba(fg),
-        .halo = render_project_rgba(halo),
-        .sdf = { sdf_mode, halo_dist },
-    };
+    float fg_f[4] = {0}, halo_f[4] = {0};
+    render_project_rgba(fg_f, fg);
+    render_project_rgba(halo_f, halo);
 
-    union vertex_ptr vb = render_buffer_push_vertex(buffer);
-    *vb.font = (struct vertex_font) {
-        .pos = render_project_pos_f(layer, gx1, gy0, area),
-        .uv = { u1, v0 },
-        .fg = render_project_rgba(fg),
-        .halo = render_project_rgba(halo),
-        .sdf = { sdf_mode, halo_dist },
-    };
-
-    union vertex_ptr vc = render_buffer_push_vertex(buffer);
-    *vc.font = (struct vertex_font) {
-        .pos = render_project_pos_f(layer, gx0, gy1, area),
-        .uv = { u0, v1 },
-        .fg = render_project_rgba(fg),
-        .halo = render_project_rgba(halo),
-        .sdf = { sdf_mode, halo_dist },
-    };
-
-    union vertex_ptr vd = render_buffer_push_vertex(buffer);
-    *vd.font = (struct vertex_font) {
-        .pos = render_project_pos_f(layer, gx1, gy1, area),
-        .uv = { u1, v1 },
-        .fg = render_project_rgba(fg),
-        .halo = render_project_rgba(halo),
-        .sdf = { sdf_mode, halo_dist },
-    };
+    union vertex_ptr va = render_push_font(
+            buffer, layer, gx0, gy0, area, u0, v0, fg_f, halo_f, sdf_mode, halo_dist);
+    union vertex_ptr vb = render_push_font(
+            buffer, layer, gx1, gy0, area, u1, v0, fg_f, halo_f, sdf_mode, halo_dist);
+    union vertex_ptr vc = render_push_font(
+            buffer, layer, gx0, gy1, area, u0, v1, fg_f, halo_f, sdf_mode, halo_dist);
+    union vertex_ptr vd = render_push_font(
+            buffer, layer, gx1, gy1, area, u1, v1, fg_f, halo_f, sdf_mode, halo_dist);
 
     render_buffer_push_index(buffer, va);
     render_buffer_push_index(buffer, vb);
@@ -894,6 +833,7 @@ void render_text_halo_a(
     }
 
     struct engine_scale scale = fonts_scale();
+    double adv_scale = fonts_advance_scale(spec);
     double sdf_scale = spec.mode == font_mode_sdf
         ? ((double) spec.px / (double) font_sdf_px)
         : 1.0;
@@ -913,36 +853,40 @@ void render_text_halo_a(
         }
         if (cp < 0x20) continue;
 
-        struct font_glyph g = fonts_glyph(spec, cp);
-        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g.gid);
+        const struct font_glyph *g = fonts_glyph(spec, cp);
+        if (!g) {
+            has_prev = false;
+            continue;
+        }
+        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g->gid);
 
-        if (g.bmp_w > 0 && g.bmp_h > 0) {
+        if (g->bmp_w > 0 && g->bmp_h > 0) {
             double gx0 = 0.0, gy0 = 0.0, gx1 = 0.0, gy1 = 0.0;
             if (spec.mode == font_mode_raster) {
                 double snap_x = round(pen_x * (double) scale.x) / (double) scale.x;
                 double snap_y = round(baseline_y * (double) scale.y) / (double) scale.y;
-                gx0 = snap_x + ((double) g.bearing_x / (double) scale.x);
-                gy0 = snap_y - ((double) g.bearing_y / (double) scale.y);
-                gx1 = gx0 + ((double) g.bmp_w / (double) scale.x);
-                gy1 = gy0 + ((double) g.bmp_h / (double) scale.y);
+                gx0 = snap_x + ((double) g->bearing_x / (double) scale.x);
+                gy0 = snap_y - ((double) g->bearing_y / (double) scale.y);
+                gx1 = gx0 + ((double) g->bmp_w / (double) scale.x);
+                gy1 = gy0 + ((double) g->bmp_h / (double) scale.y);
             }
             else {
-                gx0 = pen_x + ((double) g.bearing_x * sdf_scale);
-                gy0 = baseline_y - ((double) g.bearing_y * sdf_scale);
-                gx1 = gx0 + ((double) g.bmp_w * sdf_scale);
-                gy1 = gy0 + ((double) g.bmp_h * sdf_scale);
+                gx0 = pen_x + ((double) g->bearing_x * sdf_scale);
+                gy0 = baseline_y - ((double) g->bearing_y * sdf_scale);
+                gx1 = gx0 + ((double) g->bmp_w * sdf_scale);
+                gy1 = gy0 + ((double) g->bmp_h * sdf_scale);
             }
 
             render_text_push_quad(
                     buffer, layer, area, has_clip, clip,
                     gx0, gy0, gx1, gy1,
-                    g.u0, g.v0, g.u1, g.v1,
+                    g->u0, g->v0, g->u1, g->v1,
                     fg, halo, sdf_mode, halo_dist);
         }
 
-        pen_x += (double) g.advance * sdf_scale;
+        pen_x += (double) g->advance * adv_scale;
         prev_cp = cp;
-        prev_gid = g.gid;
+        prev_gid = g->gid;
         has_prev = true;
     }
 }

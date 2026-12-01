@@ -149,8 +149,8 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
     ui_scroll_update_rows(&list->scroll, list->len);
 
     struct ui_layout inner = ui_scroll_render(&list->scroll, layout);
-    if (ui_layout_is_nil(inner)) return;
     list->w.r = list->scroll.w.r;
+    if (ui_layout_is_nil(inner)) return;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;

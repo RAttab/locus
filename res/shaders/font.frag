@@ -20,7 +20,7 @@ void main()
         return;
     }
 
-    float w = max(fwidth(sample_r) * 0.5, 0.001);
+    float w = clamp(fwidth(sample_r) * 0.5, 0.001, 0.49);
     float fg_a = smoothstep(0.5 - w, 0.5 + w, sample_r);
     vec4 fg_col = vec4(fs_in.fg.rgb, fs_in.fg.a * fg_a);
 

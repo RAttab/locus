@@ -275,8 +275,8 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
     }
 
     struct ui_layout inner = ui_scroll_render(&tree->scroll, layout);
-    if (ui_layout_is_nil(inner)) return;
     tree->w.r = tree->scroll.w.r;
+    if (ui_layout_is_nil(inner)) return;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;

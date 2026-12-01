@@ -140,7 +140,7 @@ enum ui_panel_ev ui_panel_event(struct ui_panel *panel)
         for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
             if (ev->state != ev_state_down) continue;
             if (ev->c != ev_key_tab) continue;
-            if (!ev_mods_allows(ev->mods, ev_mods_shift)) continue;
+            if (!ev_mods_allows(ev->mods, ev_mods_shift | ev_mods_caps_lock)) continue;
 
             if (ui_focus_cycle(panel, ev_mods_has(ev->mods, ev_mods_shift)))
                 ev_consume_key(ev);

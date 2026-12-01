@@ -212,6 +212,111 @@ static void fonts_freetype_sdf_scaling(void)
     expect_near((double) d64.w, (double) d32.w * 2.0, 3.0);
     expect_near((double) d64.w, (double) d16.w * 4.0, 4.0);
 
+    // SDF cursor_x and hit_test across UTF-8 codepoints and boundary x.
+    const struct str sample = str_lit("ab\xC3\xA9" "cd");
+    static const size_t offs[] = { 0, 1, 2, 4, 5, 6 };
+    for (size_t i = 0; i < array_len(offs); ++i) {
+        unit cx16 = font_cursor_x(s16, sample, offs[i]);
+        unit cx32 = font_cursor_x(s32, sample, offs[i]);
+        expect_eq(font_hit_test(s16, sample, cx16), offs[i]);
+        expect_eq(font_hit_test(s32, sample, cx32), offs[i]);
+        if (offs[i] > 0)
+            expect_near((double) cx32, (double) cx16 * 2.0, 2.0);
+    }
+    expect_eq(font_hit_test(s16, sample, -10), 0);
+    expect_eq(font_hit_test(s16, sample, 10000), sample.len);
+
+    engine_test_end();
+}
+
+static void fonts_dpi_and_anisotropic_scale(void)
+{
+    engine_test_begin();
+    font_test_clear_overrides();
+
+    // 20 px has exact integer advance (12 DIP) across 1x, 1.5x, and 2x scales.
+    const struct font_spec s20 = make_font(font_face_mono, 20);
+    const struct str text = str_lit("locus 0123");
+
+    engine_test_set_window(
+            make_dim(1280, 800), make_dim(1280, 800),
+            (struct engine_scale) { 1.0f, 1.0f });
+    struct font_metrics m1 = font_metrics(s20);
+    struct dim d1 = font_measure(s20, text);
+
+    // Runtime 1x -> 2x scale change preserves logical DIP metrics & advances.
+    engine_test_set_window(
+            make_dim(1280, 800), make_dim(2560, 1600),
+            (struct engine_scale) { 2.0f, 2.0f });
+    struct font_metrics m2 = font_metrics(s20);
+    struct dim d2 = font_measure(s20, text);
+    expect_near((double) m2.line_h, (double) m1.line_h, 1.0);
+    expect_near((double) m2.mono_w, (double) m1.mono_w, 1.0);
+    expect_near((double) d2.w, (double) d1.w, 2.0);
+
+    // Anisotropic scales (scale.x != scale.y) keep logical widths & heights consistent.
+    static const struct engine_scale aniso[] = {
+        { 2.0f, 1.0f },
+        { 1.0f, 2.0f },
+        { 1.5f, 2.0f },
+    };
+    for (size_t i = 0; i < array_len(aniso); ++i) {
+        test_scope("scale=(%.1f,%.1f)", aniso[i].x, aniso[i].y);
+        engine_test_set_window(
+                make_dim(1280, 800),
+                make_dim((unit) (1280.0f * aniso[i].x), (unit) (800.0f * aniso[i].y)),
+                aniso[i]);
+
+        struct font_metrics ma = font_metrics(s20);
+        struct dim da = font_measure(s20, text);
+        unit cx = font_cursor_x(s20, text, 5);
+
+        expect_near((double) ma.line_h, (double) m1.line_h, 1.0);
+        expect_near((double) ma.mono_w, (double) m1.mono_w, 1.0);
+        expect_near((double) da.w, (double) d1.w, 2.0);
+        expect_near((double) cx, (double) ma.mono_w * 5.0, 2.0);
+    }
+
+    engine_test_end();
+}
+
+static void fonts_oversized_glyph_and_recovery(void)
+{
+    engine_test_begin();
+    font_test_clear_overrides();
+
+    test_stderr_clear();
+    render_layer l = render_layer_push(1);
+    const struct rgba white = make_rgba(255, 255, 255, 255);
+
+    const struct font_spec huge = make_font(font_face_mono, 4000);
+    render_text(l, huge, white, pos_nil(), str_lit("A"));
+    expect_eq(render_test_vtx_len(l, render_type_font), 0);
+
+    char err[512] = {0};
+    size_t n = test_stderr_read(err, sizeof(err));
+    expect_gt(n, 0);
+    expect_not_null(strstr(err, "exceeds atlas"));
+
+    (void) font_measure(huge, str_lit("A"));
+
+    // Subsequent normal glyph at the same codepoint renders & measures cleanly.
+    const struct font_spec norm = make_font(font_face_mono, 16);
+    struct dim d = font_measure(norm, str_lit("A"));
+    expect_gt(d.w, 0);
+    expect_gt(d.h, 0);
+
+    render_text(l, norm, white, make_pos(10, 10), str_lit("A"));
+    require(expect_eq(render_test_vtx_len(l, render_type_font), 4));
+
+    float uv0[2] = {0}, uv1[2] = {0};
+    expect(render_test_font_vtx(l, 0, nullptr, uv0, nullptr, nullptr, nullptr));
+    expect(render_test_font_vtx(l, 3, nullptr, uv1, nullptr, nullptr, nullptr));
+    expect_lt(uv0[0], uv1[0]);
+    expect_lt(uv0[1], uv1[1]);
+
+    render_layer_pop();
+    render_clear();
     engine_test_end();
 }
 
@@ -263,5 +368,7 @@ static const struct test_case fonts_tests[] = {
     test_case(fonts_override_cursor_and_hit_test),
     test_case(fonts_freetype_faces_and_sizes),
     test_case(fonts_freetype_sdf_scaling),
+    test_case(fonts_dpi_and_anisotropic_scale),
+    test_case(fonts_oversized_glyph_and_recovery),
     test_case(fonts_invalid_utf8_safety),
 };

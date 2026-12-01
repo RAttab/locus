@@ -43,7 +43,7 @@ void ui_button_style_default(struct ui_style *s)
     s->button.line.height = line_h;
 
     s->button.list.close = s->button.base;
-    s->button.list.close.idle.bg = ui_st.rgba.bg;
+    s->button.list.close.idle.bg = s->rgba.bg;
 
     s->button.list.open = s->button.base;
     s->button.list.open.idle.font = s->font.bold;

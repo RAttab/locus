@@ -114,6 +114,35 @@ static void threads_cancel_and_free(void)
     engine_test_end();
 }
 
+static void threads_cancel_and_join(void)
+{
+    engine_test_begin();
+
+    struct threads_job_ctx ctx = {0};
+    struct worker *w = worker_spawn(&threads_cancellable_job, &ctx);
+    require_not_null(w);
+
+    while (!atomic_load_explicit(&ctx.started, memory_order_acquire))
+        sched_yield();
+
+    expect(!worker_done(w));
+    expect(!worker_cancelled(w));
+
+    worker_cancel(w);
+    expect(worker_cancelled(w));
+
+    while (!worker_done(w))
+        sched_yield();
+
+    expect(worker_done(w));
+    expect(atomic_load_explicit(&ctx.observed_cancel, memory_order_acquire));
+
+    worker_join(w);
+    expect(engine_test_take_redraw());
+
+    engine_test_end();
+}
+
 static void threads_multiple_concurrent(void)
 {
     engine_test_begin();
@@ -157,5 +186,6 @@ static const struct test_case threads_tests[] = {
     test_case(threads_spawn_join_and_redraw),
     test_case(threads_done_and_null_safety),
     test_case(threads_cancel_and_free),
+    test_case(threads_cancel_and_join),
     test_case(threads_multiple_concurrent),
 };

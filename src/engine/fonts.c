@@ -13,6 +13,11 @@ constexpr uint16_t font_atlas_h = 2048;
 constexpr uint16_t font_atlas_pad = 1;
 constexpr uint16_t font_sdf_px = 48;
 
+struct font_cache_px
+{
+    uint16_t x, y;
+};
+
 struct font_glyph
 {
     uint32_t gid;
@@ -29,7 +34,7 @@ static struct
     bool ft_init;
     FT_Library ft;
     FT_Face faces[font_face_len];
-    uint16_t face_px[font_face_len];
+    struct font_cache_px face_px[font_face_len];
 
     GLuint tex;
     bool atlas_full;
@@ -54,7 +59,8 @@ static struct
         typeof(p) err = (p);                                            \
         if (unlikely(err)) {                                            \
             fprintf(stderr, "ft-error<%s, %u> %s: %s (%d)\n",           \
-                    __FILE__, __LINE__, #p, FT_Error_String(err), err); \
+                    __FILE__, __LINE__, #p,                             \
+                    FT_Error_String(err) ?: "nil", err);                \
             abort();                                                    \
         }                                                               \
         err;                                                            \
@@ -150,12 +156,20 @@ static uint32_t font_utf8_next(const char **it, const char *end)
 }
 
 static inline uint64_t font_glyph_key(
-        enum font_face face, enum font_mode mode, uint16_t cache_px, uint32_t cp)
+        enum font_face face, enum font_mode mode,
+        struct font_cache_px cache_px, uint32_t cp)
 {
     assert(face > font_face_nil && face < font_face_len);
-    return ((uint64_t) face << 56)
-         | ((uint64_t) mode << 52)
-         | ((uint64_t) cache_px << 32)
+    assert(face < 16);
+    assert(mode <= font_mode_sdf);
+    assert(cache_px.x >= 1 && cache_px.x <= 4095);
+    assert(cache_px.y >= 1 && cache_px.y <= 4095);
+    assert(cp <= 0x1FFFFFU);
+
+    return ((uint64_t) face << 47)
+         | ((uint64_t) mode << 45)
+         | ((uint64_t) cache_px.x << 33)
+         | ((uint64_t) cache_px.y << 21)
          | (uint64_t) cp;
 }
 
@@ -184,13 +198,25 @@ static struct engine_scale fonts_scale(void)
     return scale;
 }
 
-static uint16_t fonts_cache_px(struct font_spec spec)
+static struct font_cache_px fonts_cache_px(struct font_spec spec)
 {
-    if (spec.mode == font_mode_sdf) return font_sdf_px;
+    if (spec.mode == font_mode_sdf)
+        return (struct font_cache_px) { .x = font_sdf_px, .y = font_sdf_px };
 
     struct engine_scale scale = fonts_scale();
-    long px = lround((double) spec.px * (double) scale.y);
-    return (uint16_t) locus_bound(px, 1L, (long) UINT16_MAX);
+    long px_x = lround((double) spec.px * (double) scale.x);
+    long px_y = lround((double) spec.px * (double) scale.y);
+    return (struct font_cache_px) {
+        .x = (uint16_t) locus_bound(px_x, 1L, 4095L),
+        .y = (uint16_t) locus_bound(px_y, 1L, 4095L),
+    };
+}
+
+static double fonts_advance_scale(struct font_spec spec)
+{
+    if (spec.mode == font_mode_sdf)
+        return (double) spec.px / (double) font_sdf_px;
+    return 1.0 / (double) fonts_scale().x;
 }
 
 static void fonts_ensure_ft(void)
@@ -289,16 +315,17 @@ static void fonts_test_close(void)
     fonts_close();
 }
 
-static void fonts_set_px(enum font_face face, uint16_t cache_px)
+static void fonts_set_px(enum font_face face, struct font_cache_px cache_px)
 {
-    if (fonts.face_px[face] == cache_px) return;
-    ft_err(FT_Set_Pixel_Sizes(fonts.faces[face], 0, cache_px));
+    if (fonts.face_px[face].x == cache_px.x && fonts.face_px[face].y == cache_px.y)
+        return;
+    ft_err(FT_Set_Pixel_Sizes(fonts.faces[face], cache_px.x, cache_px.y));
     fonts.face_px[face] = cache_px;
 }
 
 static void fonts_upload_glyph(uint16_t ax, uint16_t ay, const FT_Bitmap *bmp)
 {
-    if (!engine_has_gl()) return;
+    if (!engine_has_gl() || !bmp->width || !bmp->rows) return;
     fonts_ensure_gl();
 
     size_t sz = (size_t) bmp->width * (size_t) bmp->rows;
@@ -309,11 +336,12 @@ static void fonts_upload_glyph(uint16_t ax, uint16_t ay, const FT_Bitmap *bmp)
         fonts.scratch = mem_array_realloc_t(fonts.scratch, old, fonts.scratch_cap);
     }
 
-    const uint8_t *src = bmp->buffer;
-    if (bmp->pitch < 0) src += (size_t) (-bmp->pitch) * (bmp->rows - 1);
+    const uint8_t *src_base = bmp->pitch >= 0
+        ? bmp->buffer
+        : bmp->buffer + (ptrdiff_t) (bmp->rows - 1) * (-(ptrdiff_t) bmp->pitch);
     for (uint32_t y = 0; y < bmp->rows; ++y) {
-        memcpy(fonts.scratch + ((size_t) y * bmp->width), src, bmp->width);
-        src += bmp->pitch;
+        const uint8_t *row_src = src_base + (ptrdiff_t) y * (ptrdiff_t) bmp->pitch;
+        memcpy(fonts.scratch + ((size_t) y * bmp->width), row_src, bmp->width);
     }
 
     glBindTexture(GL_TEXTURE_2D, fonts.tex);
@@ -325,16 +353,16 @@ static void fonts_upload_glyph(uint16_t ax, uint16_t ay, const FT_Bitmap *bmp)
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-static struct font_glyph fonts_glyph(struct font_spec spec, uint32_t cp)
+static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
 {
     assert(spec.face > font_face_nil && spec.face < font_face_len);
     assert(spec.px > 0);
     fonts_ensure_ft();
 
-    uint16_t cache_px = fonts_cache_px(spec);
+    struct font_cache_px cache_px = fonts_cache_px(spec);
     uint64_t key = font_glyph_key(spec.face, spec.mode, cache_px, cp);
     struct htable_ret cached = htable_get(&fonts.glyph_map, key);
-    if (cached.ok) return fonts.glyphs[cached.value];
+    if (cached.ok) return &fonts.glyphs[cached.value];
 
     FT_Face face = fonts.faces[spec.face];
     fonts_set_px(spec.face, cache_px);
@@ -355,16 +383,11 @@ static struct font_glyph fonts_glyph(struct font_spec spec, uint32_t cp)
     }
 
     FT_Bitmap *bmp = &slot->bitmap;
-    struct engine_scale scale = fonts_scale();
-    float advance = spec.mode == font_mode_raster
-        ? (float) (((double) slot->advance.x / 64.0) / (double) scale.x)
-        : (float) ((double) slot->advance.x / 64.0);
-
     struct font_glyph entry = {
         .gid = gid,
         .bearing_x = slot->bitmap_left,
         .bearing_y = slot->bitmap_top,
-        .advance = advance,
+        .advance = (float) ((double) slot->advance.x / 64.0),
     };
 
     if (bmp->width > 0 && bmp->rows > 0) {
@@ -372,35 +395,43 @@ static struct font_glyph fonts_glyph(struct font_spec spec, uint32_t cp)
         uint32_t bw = bmp->width;
         uint32_t bh = bmp->rows;
 
-        if (bw + (2U * font_atlas_pad) <= font_atlas_w
-                && bh + (2U * font_atlas_pad) <= font_atlas_h)
+        if (bw + (2U * font_atlas_pad) > font_atlas_w
+                || bh + (2U * font_atlas_pad) > font_atlas_h)
         {
-            if (fonts.shelf_x + bw + font_atlas_pad > font_atlas_w) {
-                fonts.shelf_x = font_atlas_pad;
-                fonts.shelf_y += fonts.shelf_h + font_atlas_pad;
-                fonts.shelf_h = 0;
-            }
+            errf("font glyph U+%04X (%ux%u) exceeds atlas (%ux%u)",
+                    cp, bw, bh, font_atlas_w, font_atlas_h);
+            return nullptr;
+        }
 
-            if (fonts.shelf_y + bh + font_atlas_pad <= font_atlas_h) {
-                uint16_t ax = fonts.shelf_x;
-                uint16_t ay = fonts.shelf_y;
-                fonts.shelf_x += (uint16_t) (bw + font_atlas_pad);
-                fonts.shelf_h = locus_max(fonts.shelf_h, (uint16_t) bh);
+        uint32_t sx = fonts.shelf_x;
+        uint32_t sy = fonts.shelf_y;
+        uint32_t sh = fonts.shelf_h;
+        if (sx + bw + font_atlas_pad > font_atlas_w) {
+            sx = font_atlas_pad;
+            sy += sh + font_atlas_pad;
+            sh = 0;
+        }
 
-                fonts_upload_glyph(ax, ay, bmp);
-
-                entry.bmp_w = bw;
-                entry.bmp_h = bh;
-                entry.u0 = (float) ax / (float) font_atlas_w;
-                entry.v0 = (float) ay / (float) font_atlas_h;
-                entry.u1 = (float) (ax + bw) / (float) font_atlas_w;
-                entry.v1 = (float) (ay + bh) / (float) font_atlas_h;
-            }
-            else if (!fonts.atlas_full) {
+        if (sy + bh + font_atlas_pad > font_atlas_h) {
+            if (!fonts.atlas_full) {
                 fonts.atlas_full = true;
                 errf("font atlas (%ux%u) full", font_atlas_w, font_atlas_h);
             }
+            return nullptr;
         }
+
+        fonts.shelf_x = (uint16_t) (sx + bw + font_atlas_pad);
+        fonts.shelf_y = (uint16_t) sy;
+        fonts.shelf_h = locus_max((uint16_t) sh, (uint16_t) bh);
+
+        fonts_upload_glyph((uint16_t) sx, (uint16_t) sy, bmp);
+
+        entry.bmp_w = bw;
+        entry.bmp_h = bh;
+        entry.u0 = (float) sx / (float) font_atlas_w;
+        entry.v0 = (float) sy / (float) font_atlas_h;
+        entry.u1 = (float) (sx + bw) / (float) font_atlas_w;
+        entry.v1 = (float) (sy + bh) / (float) font_atlas_h;
     }
 
     if (fonts.glyph_len == fonts.glyph_cap) {
@@ -414,7 +445,7 @@ static struct font_glyph fonts_glyph(struct font_spec spec, uint32_t cp)
     struct htable_ret put_ret = htable_put(&fonts.glyph_map, key, idx);
     assert(put_ret.ok);
 
-    return entry;
+    return &fonts.glyphs[idx];
 }
 
 static double fonts_kern(
@@ -436,12 +467,7 @@ static double fonts_kern(
 
     FT_Vector delta = {0};
     ft_err(FT_Get_Kerning(face, prev_gid, gid, FT_KERNING_DEFAULT, &delta));
-
-    if (spec.mode == font_mode_raster) {
-        struct engine_scale scale = fonts_scale();
-        return ((double) delta.x / 64.0) / (double) scale.x;
-    }
-    return ((double) delta.x / 64.0) * ((double) spec.px / (double) font_sdf_px);
+    return ((double) delta.x / 64.0) * fonts_advance_scale(spec);
 }
 
 
@@ -522,7 +548,7 @@ struct font_metrics font_metrics(struct font_spec spec)
     assert(spec.px > 0);
     fonts_ensure_ft();
 
-    uint16_t cache_px = fonts_cache_px(spec);
+    struct font_cache_px cache_px = fonts_cache_px(spec);
     fonts_set_px(spec.face, cache_px);
 
     FT_Face face = fonts.faces[spec.face];
@@ -539,19 +565,18 @@ struct font_metrics font_metrics(struct font_spec spec)
     unit descent = locus_max((unit) 0, (unit) lround(phys_desc * y_scale));
     unit line_h = locus_max(ascent + descent, (unit) lround(phys_h * y_scale));
 
-    double adv_scale = spec.mode == font_mode_sdf
-        ? ((double) spec.px / (double) font_sdf_px)
-        : 1.0;
-
-    struct font_glyph sp = fonts_glyph(spec, ' ');
-    struct font_glyph zero = fonts_glyph(spec, '0');
+    double adv_scale = fonts_advance_scale(spec);
+    const struct font_glyph *sp = fonts_glyph(spec, ' ');
+    double sp_adv = sp ? (double) sp->advance * adv_scale : (double) spec.px * 0.5;
+    const struct font_glyph *zero = fonts_glyph(spec, '0');
+    double zero_adv = zero ? (double) zero->advance * adv_scale : (double) spec.px * 0.5;
 
     return (struct font_metrics) {
         .line_h = line_h,
         .ascent = ascent,
         .descent = descent,
-        .space_w = locus_max((unit) 1, (unit) lround((double) sp.advance * adv_scale)),
-        .mono_w = locus_max((unit) 1, (unit) lround((double) zero.advance * adv_scale)),
+        .space_w = locus_max((unit) 1, (unit) lround(sp_adv)),
+        .mono_w = locus_max((unit) 1, (unit) lround(zero_adv)),
     };
 }
 
@@ -560,9 +585,7 @@ struct dim font_measure(struct font_spec spec, struct str s)
     struct font_metrics m = font_metrics(spec);
     if (!s.len) return make_dim(0, m.line_h);
 
-    double sdf_scale = (!fonts.test_mode && spec.mode == font_mode_sdf)
-        ? ((double) spec.px / (double) font_sdf_px)
-        : 1.0;
+    double adv_scale = !fonts.test_mode ? fonts_advance_scale(spec) : 1.0;
 
     double pen_x = 0.0;
     double max_w = 0.0;
@@ -591,11 +614,15 @@ struct dim font_measure(struct font_spec spec, struct str s)
             continue;
         }
 
-        struct font_glyph g = fonts_glyph(spec, cp);
-        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g.gid);
-        pen_x += (double) g.advance * sdf_scale;
+        const struct font_glyph *g = fonts_glyph(spec, cp);
+        if (!g) {
+            has_prev = false;
+            continue;
+        }
+        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g->gid);
+        pen_x += (double) g->advance * adv_scale;
         prev_cp = cp;
-        prev_gid = g.gid;
+        prev_gid = g->gid;
         has_prev = true;
     }
 
@@ -609,9 +636,7 @@ unit font_cursor_x(struct font_spec spec, struct str s, size_t byte_off)
     if (!clamped) return 0;
 
     struct font_metrics m = font_metrics(spec);
-    double sdf_scale = (!fonts.test_mode && spec.mode == font_mode_sdf)
-        ? ((double) spec.px / (double) font_sdf_px)
-        : 1.0;
+    double adv_scale = !fonts.test_mode ? fonts_advance_scale(spec) : 1.0;
 
     double pen_x = 0.0;
     uint32_t prev_cp = 0, prev_gid = 0;
@@ -635,11 +660,15 @@ unit font_cursor_x(struct font_spec spec, struct str s, size_t byte_off)
             continue;
         }
 
-        struct font_glyph g = fonts_glyph(spec, cp);
-        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g.gid);
-        pen_x += (double) g.advance * sdf_scale;
+        const struct font_glyph *g = fonts_glyph(spec, cp);
+        if (!g) {
+            has_prev = false;
+            continue;
+        }
+        if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g->gid);
+        pen_x += (double) g->advance * adv_scale;
         prev_cp = cp;
-        prev_gid = g.gid;
+        prev_gid = g->gid;
         has_prev = true;
     }
 
@@ -651,9 +680,7 @@ size_t font_hit_test(struct font_spec spec, struct str s, unit x)
     if (x <= 0 || !s.len) return 0;
 
     struct font_metrics m = font_metrics(spec);
-    double sdf_scale = (!fonts.test_mode && spec.mode == font_mode_sdf)
-        ? ((double) spec.px / (double) font_sdf_px)
-        : 1.0;
+    double adv_scale = !fonts.test_mode ? fonts_advance_scale(spec) : 1.0;
 
     double pen_x = 0.0;
     uint32_t prev_cp = 0, prev_gid = 0;
@@ -673,10 +700,14 @@ size_t font_hit_test(struct font_spec spec, struct str s, unit x)
             adv = fonts_test_advance(m, cp);
         }
         else {
-            struct font_glyph g = fonts_glyph(spec, cp);
-            if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g.gid);
-            adv = (double) g.advance * sdf_scale;
-            gid = g.gid;
+            const struct font_glyph *g = fonts_glyph(spec, cp);
+            if (!g) {
+                has_prev = false;
+                continue;
+            }
+            if (has_prev) pen_x += fonts_kern(spec, prev_cp, prev_gid, cp, g->gid);
+            adv = (double) g->advance * adv_scale;
+            gid = g->gid;
         }
 
         if ((double) x < pen_x + (adv * 0.5))

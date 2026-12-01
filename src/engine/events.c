@@ -44,7 +44,7 @@ static_assert(offsetof(struct event, data) == 0);
 
 
 // unlikely but if someone rolls their face across the keyboard...?
-constexpr size_t ev_queue_len = 64;
+constexpr size_t ev_queue_len = 256;
 
 struct
 {
@@ -61,6 +61,8 @@ struct
         size_t len, count[ev_type_len];
         struct event queue[ev_queue_len];
     } io;
+
+    double scroll_acc_x, scroll_acc_y;
 
     struct
     {
@@ -99,7 +101,10 @@ static void ev_consume(const void *raw, enum event_type type)
 
 static void *ev_push(enum event_type type)
 {
-    assert(events.io.len < ev_queue_len);
+    if (events.io.len >= ev_queue_len) {
+        errf("event queue overflow (%zu)", ev_queue_len);
+        return nullptr;
+    }
 
     struct event *ev = events.io.queue + events.io.len;
     memset(ev, 0, sizeof(*ev));
@@ -167,6 +172,8 @@ static void ev_key_fn(GLFWwindow *, int key, int, int action, int mods)
     if (!c) return;
 
     struct ev_key *ev = ev_push(ev_type_key);
+    if (!ev) return;
+
     ev->c = c;
     ev->state = ev_state_from_glfw(action);
     ev->mods = ev_mods_from_glfw(mods);
@@ -189,6 +196,8 @@ static void ev_char_fn(GLFWwindow *, unsigned int codepoint)
     if (!codepoint) return;
 
     struct ev_text *ev = ev_push(ev_type_text);
+    if (!ev) return;
+
     ev->codepoint = codepoint;
     engine_redraw();
 }
@@ -221,12 +230,15 @@ static void ev_button_fn(GLFWwindow *, int button, int action, int mods)
     default:                       { return; }
     }
 
-    struct ev_button *ev = ev_push(ev_type_button);
-    ev->button = code;
-    ev->state = ev_state_from_glfw(action);
-    ev->mods = ev_mods_from_glfw(mods);
+    enum ev_state state = ev_state_from_glfw(action);
+    events.mouse.buttons[ev_button_index(code)] = state;
 
-    events.mouse.buttons[ev_button_index(ev->button)] = ev->state;
+    struct ev_button *ev = ev_push(ev_type_button);
+    if (!ev) return;
+
+    ev->button = code;
+    ev->state = state;
+    ev->mods = ev_mods_from_glfw(mods);
     engine_redraw();
 }
 
@@ -253,9 +265,23 @@ void ev_consume_button(const struct ev_button *ev)
 
 static void ev_scroll_fn(GLFWwindow *, double xoff, double yoff)
 {
+    events.scroll_acc_x += xoff;
+    events.scroll_acc_y += yoff;
+
+    double ix = trunc(events.scroll_acc_x);
+    double iy = trunc(events.scroll_acc_y);
+    events.scroll_acc_x -= ix;
+    events.scroll_acc_y -= iy;
+
+    unit dx = (unit) ix;
+    unit dy = (unit) iy;
+    if (!dx && !dy) return;
+
     struct ev_scroll *ev = ev_push(ev_type_scroll);
-    ev->dx = floor(xoff);
-    ev->dy = floor(yoff);
+    if (!ev) return;
+
+    ev->dx = dx;
+    ev->dy = dy;
     engine_redraw();
 }
 
@@ -337,6 +363,9 @@ static void ev_mouse_init(void)
 
 static void events_init(void)
 {
+    events.scroll_acc_x = 0.0;
+    events.scroll_acc_y = 0.0;
+
     GLFWwindow *win = engine_window();
     glfwSetKeyCallback(win, &ev_key_fn);
     glfwSetCharCallback(win, &ev_char_fn);
@@ -393,6 +422,8 @@ void ev_test_mouse_raw(double x, double y)
 void ev_test_key(uint16_t c, enum ev_state state, enum ev_mods mods)
 {
     struct ev_key *ev = ev_push(ev_type_key);
+    if (!ev) return;
+
     ev->c = c;
     if (ev->c < INT8_MAX && str_is_upper_case(ev->c))
         ev->c = str_lower_case(ev->c);
@@ -405,21 +436,28 @@ void ev_test_text(uint32_t codepoint)
     if (!codepoint) return;
 
     struct ev_text *ev = ev_push(ev_type_text);
+    if (!ev) return;
+
     ev->codepoint = codepoint;
 }
 
 void ev_test_button(uint8_t button, enum ev_state state, enum ev_mods mods)
 {
+    events.mouse.buttons[ev_button_index(button)] = state;
+
     struct ev_button *ev = ev_push(ev_type_button);
+    if (!ev) return;
+
     ev->button = button;
     ev->state = state;
     ev->mods = mods;
-    events.mouse.buttons[ev_button_index(ev->button)] = ev->state;
 }
 
 void ev_test_scroll(unit dx, unit dy)
 {
     struct ev_scroll *ev = ev_push(ev_type_scroll);
+    if (!ev) return;
+
     ev->dx = dx;
     ev->dy = dy;
 }

@@ -178,6 +178,36 @@ static void input_editing_and_clipboard(void)
     expect_str_eq(strbuf_cstr(&dst.buf), "aC!y");
     expect_eq(dst.carret, 4);
 
+    // Ctrl+C/V/X continue to work with Caps Lock active.
+    ev_test_key('c', ev_state_down, ev_mods_ctrl | ev_mods_caps_lock);
+    (void) ui_input_event(&dst);
+    expect_null(ev_next_key(nullptr));
+    expect_str_eq(ui_clipboard_str(), "aC!y");
+
+    ev_test_key('x', ev_state_down, ev_mods_ctrl | ev_mods_caps_lock);
+    (void) ui_input_event(&dst);
+    expect_null(ev_next_key(nullptr));
+    expect_eq(dst.buf.len, 0);
+    expect_str_eq(ui_clipboard_str(), "aC!y");
+
+    ev_test_key('v', ev_state_down, ev_mods_ctrl | ev_mods_caps_lock);
+    (void) ui_input_event(&dst);
+    expect_null(ev_next_key(nullptr));
+    expect_str_eq(strbuf_cstr(&dst.buf), "aC!y");
+    expect_eq(dst.carret, 4);
+
+    // Multiline/control characters are stripped by ui_input_set() and paste.
+    ui_input_set(&dst, "foo\nbar\r\tbaz\x01\x7F");
+    expect_str_eq(strbuf_cstr(&dst.buf), "foobarbaz");
+    expect_eq(dst.carret, 0);
+
+    static const char raw_paste[] = "line1\nline2\r\t\x7F" "end";
+    ui_clipboard_copy(raw_paste, sizeof(raw_paste) - 1);
+    ev_test_key('v', ev_state_down, ev_mods_ctrl);
+    (void) ui_input_event(&dst);
+    expect_str_eq(strbuf_cstr(&dst.buf), "line1line2end");
+    expect_eq(dst.carret, 13);
+
     // Return returns true and consumes key.
     ev_test_key(ev_key_return, ev_state_down, ev_mods_nil);
     expect(ui_input_event(&dst));
@@ -490,6 +520,14 @@ static void input_caret_wake(void)
     render_clear();
     expect_gt(engine_test_next_wake(), 0);
 
+    // Disabled-while-focused input does not schedule a wake deadline.
+    in.w.disabled = true;
+    engine_test_reset_loop_state();
+    ui_input_render(&in, &layout);
+    render_clear();
+    expect_eq(engine_test_next_wake(), 0);
+    in.w.disabled = false;
+
     // Zero blink rate suppresses wake scheduling even when focused.
     in.s.carret.blink = 0;
     engine_test_reset_loop_state();
@@ -573,6 +611,33 @@ static void input_proportional_hit_and_scroll(void)
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     (void) ui_input_event(&narrow);
     expect_eq(narrow.carret, 3);
+    ev_test_reset();
+
+    // Multi-byte UTF-8 click hit-test with scroll_x > 0:
+    // "a"(8) + "é"(12, 2B) + "€"(16, 3B) + "W"(16) = 52 px -> scroll_x = 52 + 2 - 32 = 22.
+    font_test_set_advance(0x00E9, 12);
+    font_test_set_advance(0x20AC, 16);
+    ui_input_clear(&narrow);
+    ui_input_focus(&narrow);
+    ev_test_text('a');
+    ev_test_text(0x00E9);
+    ev_test_text(0x20AC);
+    ev_test_text('W');
+    (void) ui_input_event(&narrow);
+    expect_eq(narrow.carret, 7);
+    expect_eq(narrow.scroll_x, 22);
+
+    // Click at rel_x = 4 (x=26 < mid 28 -> offset 3) and rel_x = 8 (x=30 >= mid 28 -> offset 6).
+    ev_test_mouse(make_pos(narrow.w.x + narrow.s.pad.w + 4, narrow.w.y + narrow.s.pad.h), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_input_event(&narrow);
+    expect_eq(narrow.carret, 3);
+    ev_test_reset();
+
+    ev_test_mouse(make_pos(narrow.w.x + narrow.s.pad.w + 8, narrow.w.y + narrow.s.pad.h), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_input_event(&narrow);
+    expect_eq(narrow.carret, 6);
 
     ui_input_free(&narrow);
     ui_input_free(&in);

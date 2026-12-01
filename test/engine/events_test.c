@@ -299,11 +299,57 @@ static void events_mouse_dpi_projection(void)
             make_dim(2560, 1600), make_dim(2560, 1600), (struct engine_scale) { 2.0f, 2.0f },
             std_area, 2560.0, 1600.0, make_pos(1280, 800));
 
+    // 1.5x Wayland: logical win_dim, 1.5x physical viewport -> 1:1 mouse coords
+    events_check_mouse_proj(
+            test_loc_here(),
+            make_dim(1280, 800), make_dim(1920, 1200), (struct engine_scale) { 1.5f, 1.5f },
+            std_area, 640.8, 400.9, make_pos(640, 400));
+
+    // 1.5x X11: win_dim == physical viewport == 1920x1200 -> mouse coords scaled by 1/1.5
+    events_check_mouse_proj(
+            test_loc_here(),
+            make_dim(1920, 1200), make_dim(1920, 1200), (struct engine_scale) { 1.5f, 1.5f },
+            std_area, 300.0, 150.0, make_pos(200, 100));
+    events_check_mouse_proj(
+            test_loc_here(),
+            make_dim(1920, 1200), make_dim(1920, 1200), (struct engine_scale) { 1.5f, 1.5f },
+            std_area, 1920.0, 1200.0, make_pos(1280, 800));
+
     // Zero-size window edge case: must not divide by zero, returns (0, 0)
     events_check_mouse_proj(
             test_loc_here(),
             make_dim(0, 0), make_dim(0, 0), (struct engine_scale) { 1.0f, 1.0f },
             std_area, 500.0, 300.0, pos_nil());
+
+    engine_test_end();
+}
+
+static void events_queue_overflow(void)
+{
+    engine_test_begin();
+    test_stderr_clear();
+
+    for (uint32_t i = 0; i < 260; ++i)
+        ev_test_text(0x100U + i);
+
+    char err[512] = {0};
+    size_t n = test_stderr_read(err, sizeof(err));
+    expect_gt(n, 0);
+    expect_not_null(strstr(err, "event queue overflow"));
+
+    size_t count = 0;
+    for (auto ev = ev_next_text(nullptr); ev; ev = ev_next_text(ev)) {
+        expect_eq(ev->codepoint, 0x100U + (uint32_t) count);
+        count++;
+    }
+    expect_eq(count, 256);
+
+    while (true) {
+        const struct ev_text *ev = ev_next_text(nullptr);
+        if (!ev) break;
+        ev_consume_text(ev);
+    }
+    expect_null(ev_next_text(nullptr));
 
     engine_test_end();
 }
@@ -356,5 +402,6 @@ static const struct test_case events_tests[] = {
     test_case(events_scroll_queue_and_consume),
     test_case(events_mouse_delta_and_in),
     test_case(events_mouse_dpi_projection),
+    test_case(events_queue_overflow),
     test_case(events_loop_redraw_and_wake),
 };

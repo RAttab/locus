@@ -285,11 +285,115 @@ static void render_text_modes_and_clipping(void)
     expect_near(halo_v[0], 1.0, 1e-4);
     expect_near(halo_v[1], 0.0, 1e-4);
 
+    // SDF with halo_px <= 0 or rgba_nil() halo emits sdf = {1.0, 0.0}.
+    render_text_halo_a(
+            l + 3, f_sdf, fg, halo, 0.0f, make_pos(200, 200), area, str_lit("A"));
+    render_text_halo_a(
+            l + 3, f_sdf, fg, halo, -2.0f, make_pos(200, 200), area, str_lit("A"));
+    render_text_halo_a(
+            l + 3, f_sdf, fg, rgba_nil(), 4.0f, make_pos(200, 200), area, str_lit("A"));
+    require(expect_eq(render_test_vtx_len(l + 3, render_type_font), 16));
+    for (size_t q = 1; q <= 3; ++q) {
+        float sdf_zero[2] = {0};
+        expect(render_test_font_vtx(l + 3, q * 4, nullptr, nullptr, nullptr, nullptr, sdf_zero));
+        expect_near(sdf_zero[0], 1.0, 1e-4);
+        expect_near(sdf_zero[1], 0.0, 1e-4);
+    }
+
+    // Partially clipped vertically crops UVs proportionally inside [v0, v1].
+    float pos_full0[4] = {0}, pos_full3[4] = {0};
+    expect(render_test_font_vtx(l + 1, 0, pos_full0, nullptr, nullptr, nullptr, nullptr));
+    expect(render_test_font_vtx(l + 1, 3, pos_full3, nullptr, nullptr, nullptr, nullptr));
+    double gy0 = (double) area.y + ((1.0 - (double) pos_full0[1]) * 0.5) * (double) area.h;
+    double gy1 = (double) area.y + ((1.0 - (double) pos_full3[1]) * 0.5) * (double) area.h;
+    unit cy0 = (unit) llround(gy0 + 2.0);
+    unit cy1 = (unit) llround(gy1 - 2.0);
+    require(expect_lt(cy0, cy1));
+
+    render_layer_pop();
+    render_clear();
+    l = render_layer_push(1);
+    render_clip_push(make_rect(100, cy0, fm.mono_w + 16, cy1 - cy0));
+    render_text_a(l, f_raster, fg, make_pos(100, 100), area, str_lit("M"));
+    require(expect_eq(render_test_vtx_len(l, render_type_font), 4));
+
+    float uv_vclip0[2] = {0}, uv_vclip1[2] = {0};
+    expect(render_test_font_vtx(l, 0, nullptr, uv_vclip0, nullptr, nullptr, nullptr));
+    expect(render_test_font_vtx(l, 3, nullptr, uv_vclip1, nullptr, nullptr, nullptr));
+    double exp_v0 = (double) uv_full0[1]
+        + (((double) cy0 - gy0) / (gy1 - gy0)) * (double) (uv_full1[1] - uv_full0[1]);
+    double exp_v1 = (double) uv_full0[1]
+        + (((double) cy1 - gy0) / (gy1 - gy0)) * (double) (uv_full1[1] - uv_full0[1]);
+    expect_gt(uv_vclip0[1], uv_full0[1]);
+    expect_lt(uv_vclip1[1], uv_full1[1]);
+    expect_near(uv_vclip0[1], exp_v0, 1e-4);
+    expect_near(uv_vclip1[1], exp_v1, 1e-4);
+    render_clip_pop();
+
     render_layer_pop();
     render_clear();
     expect_eq(render_test_vtx_len(l, render_type_font), 0);
-    expect_eq(render_test_vtx_len(l + 3, render_type_font), 0);
 
+    engine_test_end();
+}
+
+static void render_large_coord_projection(void)
+{
+    engine_test_begin();
+
+    const unit mid = (unit) 1 << 31;
+    const struct rect area = make_rect(mid, mid, 1000, 1000);
+    const struct rgba white = make_rgba(255, 255, 255, 255);
+    render_layer l = render_layer_push(2);
+
+    render_rect_fill_a(l, white, make_rect(mid + 250, mid + 500, 250, 250), area);
+    require(expect_eq(render_test_vtx_len(l, render_type_prim_tri), 4));
+
+    float p0[4] = {0}, p3[4] = {0};
+    expect(render_test_prim_vtx(l, render_type_prim_tri, 0, p0, nullptr));
+    expect(render_test_prim_vtx(l, render_type_prim_tri, 3, p3, nullptr));
+    expect_near(p0[0], render_check_ndc_x(mid + 250, area), 1e-5);
+    expect_near(p0[1], render_check_ndc_y(mid + 500, area), 1e-5);
+    expect_near(p3[0], render_check_ndc_x(mid + 500, area), 1e-5);
+    expect_near(p3[1], render_check_ndc_y(mid + 750, area), 1e-5);
+
+    render_line_a(
+            l + 1, white,
+            (struct line) { make_pos(mid + 100, mid + 200), make_pos(mid + 900, mid + 800) },
+            area);
+    require(expect_eq(render_test_vtx_len(l + 1, render_type_prim_line), 2));
+
+    float la[4] = {0}, lb[4] = {0};
+    expect(render_test_prim_vtx(l + 1, render_type_prim_line, 0, la, nullptr));
+    expect(render_test_prim_vtx(l + 1, render_type_prim_line, 1, lb, nullptr));
+    expect_near(la[0], render_check_ndc_x(mid + 100, area), 1e-5);
+    expect_near(la[1], render_check_ndc_y(mid + 200, area), 1e-5);
+    expect_near(lb[0], render_check_ndc_x(mid + 900, area), 1e-5);
+    expect_near(lb[1], render_check_ndc_y(mid + 800, area), 1e-5);
+
+    render_layer_pop();
+    render_clear();
+    engine_test_end();
+}
+
+static void render_unbalanced_stack_diagnostics(void)
+{
+    engine_test_begin();
+
+    test_stderr_clear();
+    (void) render_layer_push(1);
+    render_clip_push(make_rect(0, 0, 100, 100));
+    render_draw();
+
+    char buf[512] = {0};
+    size_t n = test_stderr_read(buf, sizeof(buf));
+    expect_gt(n, 0);
+    expect_not_null(strstr(buf, "unbalanced layer stack: 1"));
+    expect_not_null(strstr(buf, "unbalanced clip stack: 1"));
+
+    render_clip_pop();
+    render_layer_pop();
+    render_clear();
     engine_test_end();
 }
 
@@ -304,4 +408,6 @@ static const struct test_case render_tests[] = {
     test_case(render_primitives_and_clear),
     test_case(render_rect_fill_clipping),
     test_case(render_text_modes_and_clipping),
+    test_case(render_large_coord_projection),
+    test_case(render_unbalanced_stack_diagnostics),
 };

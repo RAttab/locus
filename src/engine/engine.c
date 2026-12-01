@@ -14,6 +14,7 @@ struct
     bool init;
     bool focused;
     atomic_bool wake_redraw;
+    atomic_bool wake_ready;
     sys_ts next_wake;
 
     struct rect area;
@@ -26,6 +27,24 @@ struct
 
     char mods_path[PATH_MAX];
 } engine = {0};
+
+static void engine_reset_fields(void)
+{
+    engine.init = false;
+    engine.focused = false;
+    atomic_store_explicit(&engine.wake_redraw, false, memory_order_release);
+    atomic_store_explicit(&engine.wake_ready, false, memory_order_release);
+    engine.next_wake = 0;
+
+    engine.area = rect_nil();
+    engine.win_dim = dim_nil();
+    engine.viewport = dim_nil();
+    engine.scale = (struct engine_scale) {0};
+
+    engine.window = nullptr;
+    memset(engine.cursors, 0, sizeof(engine.cursors));
+    memset(engine.mods_path, 0, sizeof(engine.mods_path));
+}
 
 
 // -----------------------------------------------------------------------------
@@ -40,7 +59,7 @@ struct
         fprintf(stderr, "%s:%u: <err> %s: %s (%d)\n",           \
                 __FILE__, __LINE__, #p, msg, code);             \
         abort();                                                \
-    } while(false)
+    } while (false)
 
 
 [[noreturn]] static void glfw_error(int code, const char *msg)
@@ -220,6 +239,7 @@ void engine_init(void)
 
     engine.window = glfwCreateWindow(init_w, init_h, "Locus", nullptr, nullptr);
     if (!engine.window) glfw_fail("glfwCreateWindow");
+    atomic_store_explicit(&engine.wake_ready, true, memory_order_release);
 
     glfwMakeContextCurrent(engine.window);
     glfwSwapInterval(1);
@@ -251,6 +271,8 @@ void engine_init(void)
 
 void engine_close(void)
 {
+    atomic_store_explicit(&engine.wake_ready, false, memory_order_release);
+
     ux_close();
     render_close();
     fonts_close();
@@ -268,6 +290,7 @@ void engine_close(void)
     glfwDestroyWindow(engine.window);
     engine.window = nullptr;
     glfwTerminate();
+    engine.init = false;
 }
 
 bool engine_initialized(void)
@@ -282,13 +305,12 @@ bool engine_has_gl(void)
 
 void engine_test_init(struct rect area)
 {
-    engine = (typeof(engine)) {
-        .init = true,
-        .area = area,
-        .win_dim = rect_dim(area),
-        .viewport = rect_dim(area),
-        .scale = { 1.0f, 1.0f },
-    };
+    engine_reset_fields();
+    engine.init = true;
+    engine.area = area;
+    engine.win_dim = rect_dim(area);
+    engine.viewport = rect_dim(area);
+    engine.scale = (struct engine_scale) { 1.0f, 1.0f };
     engine_test_reset_loop_state();
     fonts_test_init();
     render_clear();
@@ -297,15 +319,16 @@ void engine_test_init(struct rect area)
 void engine_test_set_window(
         struct dim win_dim, struct dim viewport, struct engine_scale scale)
 {
-    assert(!engine.window);
+    assert(engine.init && !engine.window);
     engine_apply_metrics(win_dim, viewport, scale);
 }
 
 void engine_test_close(void)
 {
+    atomic_store_explicit(&engine.wake_ready, false, memory_order_release);
     render_close();
     fonts_test_close();
-    memset(&engine, 0, sizeof(engine));
+    engine_reset_fields();
     engine_test_reset_loop_state();
 }
 
@@ -403,7 +426,8 @@ static struct dim engine_win_dim(void)
 void engine_redraw(void)
 {
     atomic_store_explicit(&engine.wake_redraw, true, memory_order_release);
-    if (engine.window) glfwPostEmptyEvent();
+    if (atomic_load_explicit(&engine.wake_ready, memory_order_acquire))
+        glfwPostEmptyEvent();
 }
 
 void engine_wake_at(sys_ts deadline)
