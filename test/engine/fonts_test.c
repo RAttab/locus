@@ -7,6 +7,20 @@
 // helpers
 // -----------------------------------------------------------------------------
 
+static struct font_metrics fonts_check_metrics(
+        struct test_loc loc, struct font_spec spec)
+{
+    test_scope_push(loc, "face=%u px=%u mode=%u", spec.face, spec.px, spec.mode);
+    struct font_metrics m = font_metrics(spec);
+    expect_gt(m.line_h, 0);
+    expect_gt(m.ascent, 0);
+    expect_gt(m.space_w, 0);
+    expect_gt(m.mono_w, 0);
+    expect_ge(m.line_h, m.ascent + m.descent);
+    test_scope_pop();
+    return m;
+}
+
 static void fonts_check_hit_case(
         struct test_loc loc,
         struct font_spec spec,
@@ -33,25 +47,95 @@ static void fonts_check_cursor_case(
     test_scope_pop();
 }
 
+static void fonts_check_dynamic_face(
+        struct test_loc loc,
+        enum font_face face,
+        struct font_spec ref,
+        struct str probe)
+{
+    test_scope_push(loc, "face=%u", face);
+
+    expect_ge(face, font_face_len);
+    expect_lt(face, font_face_cap);
+
+    struct font_spec spec = make_font(face, ref.px);
+    struct font_metrics ref_m = font_metrics(ref);
+    struct font_metrics fm = fonts_check_metrics(loc, spec);
+    expect_eq(fm.line_h, ref_m.line_h);
+    expect_eq(fm.ascent, ref_m.ascent);
+    expect_eq(fm.descent, ref_m.descent);
+    expect_eq(fm.space_w, ref_m.space_w);
+    expect_eq(fm.mono_w, ref_m.mono_w);
+
+    struct dim ref_d = font_measure(ref, probe);
+    expect_eq(font_measure(spec, probe).w, ref_d.w);
+    expect_eq(font_cursor(spec, probe, 4).x, font_cursor(ref, probe, 4).x);
+    expect_eq(
+            font_hit_test(spec, probe, make_pos(ref_d.w / 2, 0)),
+            font_hit_test(ref, probe, make_pos(ref_d.w / 2, 0)));
+
+    // Dynamic faces render cleanly in both raster and SDF modes.
+    render_layer l = render_layer_push(2);
+    const struct rgba white = make_rgba(255, 255, 255, 255);
+    render_text(l, spec, white, make_pos(10, 10), str_lit("Ab"));
+    render_text(l + 1, make_font_sdf(face, 32), white, make_pos(10, 40), str_lit("Cd"));
+    expect_eq(render.buffer[l][render_type_font].verts.len, 8);
+    expect_eq(render.buffer[l + 1][render_type_font].verts.len, 8);
+    render_layer_pop();
+    render_clear();
+
+    test_scope_pop();
+}
+
+static void fonts_check_load_mem_err(
+        struct test_loc loc, const uint8_t *data, size_t len, const char *needle)
+{
+    test_scope_push(loc, "len=%zu", len);
+    char err[512] = {0};
+    test_stderr_clear();
+    expect_eq(font_load_mem(data, len), font_face_nil);
+    expect_gt(test_stderr_read(err, sizeof(err)), 0);
+    if (needle)
+        expect_not_null(strstr(err, needle));
+    test_scope_pop();
+}
+
+static void fonts_check_load_file_err(
+        struct test_loc loc, const char *path, const char *needle)
+{
+    test_scope_push(loc, "path=%s", path ? path : "(null)");
+    char err[512] = {0};
+    test_stderr_clear();
+    expect_eq(font_load_file(path), font_face_nil);
+    expect_gt(test_stderr_read(err, sizeof(err)), 0);
+    if (needle)
+        expect_not_null(strstr(err, needle));
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // cases
 // -----------------------------------------------------------------------------
 
-static void fonts_proportional_vs_mono(void)
+static void fonts_metrics(void)
+{
+    engine_test_begin();
+
+    (void) fonts_check_metrics(test_loc_here(), make_font(font_face_ui, 16));
+    (void) fonts_check_metrics(test_loc_here(), make_font(font_face_mono, 16));
+
+    engine_test_end();
+}
+
+static void fonts_measure(void)
 {
     engine_test_begin();
 
     const struct font_spec ui = make_font(font_face_ui, 16);
     const struct font_spec mono = make_font(font_face_mono, 16);
-
     struct font_metrics ui_m = font_metrics(ui);
     struct font_metrics mono_m = font_metrics(mono);
-    expect_gt(ui_m.line_h, 0);
-    expect_gt(ui_m.ascent, 0);
-    expect_gt(ui_m.space_w, 0);
-    expect_gt(ui_m.mono_w, 0);
-    expect_ge(ui_m.line_h, ui_m.ascent + ui_m.descent);
 
     // Empty string has 0 width and 1 line height.
     struct dim empty_d = font_measure(ui, str_nil());
@@ -84,12 +168,11 @@ static void fonts_proportional_vs_mono(void)
     engine_test_end();
 }
 
-static void fonts_cursor_and_hit_test(void)
+static void fonts_cursor(void)
 {
     engine_test_begin();
 
     const struct font_spec spec = make_font(font_face_ui, 16);
-    const struct font_metrics m = font_metrics(spec);
 
     // "a\xC3\xA9\xE2\x82\xACW": 'a'(1B), 'é'(2B), '€'(3B), 'W'(1B).
     const struct str utf8 = str_lit("a\xC3\xA9\xE2\x82\xACW");
@@ -112,6 +195,23 @@ static void fonts_cursor_and_hit_test(void)
     fonts_check_cursor_case(test_loc_here(), spec, utf8, 4, make_pos(x3, 0));
     fonts_check_cursor_case(test_loc_here(), spec, utf8, 5, make_pos(x3, 0));
     fonts_check_cursor_case(test_loc_here(), spec, utf8, 99, make_pos(total.w, 0));
+
+    engine_test_end();
+}
+
+static void fonts_hit_test(void)
+{
+    engine_test_begin();
+
+    const struct font_spec spec = make_font(font_face_ui, 16);
+
+    // "a\xC3\xA9\xE2\x82\xACW": 'a'(1B), 'é'(2B), '€'(3B), 'W'(1B).
+    const struct str utf8 = str_lit("a\xC3\xA9\xE2\x82\xACW");
+    unit x0 = font_cursor(spec, utf8, 0).x;
+    unit x1 = font_cursor(spec, utf8, 1).x;
+    unit x3 = font_cursor(spec, utf8, 3).x;
+    unit x6 = font_cursor(spec, utf8, 6).x;
+    unit x7 = font_cursor(spec, utf8, 7).x;
 
     // Hit test edge cases: empty, negative x/y, zero, past end.
     fonts_check_hit_case(test_loc_here(), spec, str_nil(), make_pos(10, 0), 0);
@@ -140,9 +240,20 @@ static void fonts_cursor_and_hit_test(void)
         fonts_check_hit_case(test_loc_here(), spec, utf8, make_pos(mid + 1, 0), spans[i].off_after);
     }
 
+    engine_test_end();
+}
+
+static void fonts_cursor_hit_multiline(void)
+{
+    engine_test_begin();
+
+    const struct font_spec spec = make_font(font_face_ui, 16);
+    const struct font_metrics m = font_metrics(spec);
+
     // Multiline cursor & hit_test across 3 lines ("ab\nW\nxy").
     const struct str multi = str_lit("ab\nW\nxy");
     unit ab_w = font_measure(spec, str_lit("ab")).w;
+    unit w_adv = font_measure(spec, str_lit("W")).w;
     unit x_w = font_measure(spec, str_lit("x")).w;
     unit xy_w = font_measure(spec, str_lit("xy")).w;
 
@@ -182,15 +293,9 @@ static void fonts_freetype_faces_and_sizes(void)
 
     for (size_t i = 0; i < array_len(faces); ++i) {
         test_scope("face=%u", faces[i]) {
-            struct font_metrics m12 = font_metrics(make_font(faces[i], 12));
+            struct font_metrics m12 = fonts_check_metrics(test_loc_here(), make_font(faces[i], 12));
             struct font_metrics m16 = font_metrics(make_font(faces[i], 16));
             struct font_metrics m24 = font_metrics(make_font(faces[i], 24));
-
-            expect_gt(m12.line_h, 0);
-            expect_gt(m12.ascent, 0);
-            expect_gt(m12.space_w, 0);
-            expect_gt(m12.mono_w, 0);
-            expect_ge(m12.line_h, m12.ascent + m12.descent);
 
             expect_lt(m12.line_h, m16.line_h);
             expect_lt(m16.line_h, m24.line_h);
@@ -219,34 +324,32 @@ static void fonts_freetype_faces_and_sizes(void)
     engine_test_end();
 }
 
-static void fonts_dynamic_load_mem_and_file(void)
+static void fonts_load_file(void)
 {
     engine_test_begin();
 
     const char *path = "res/font/IbmPlexSansRegular.otf";
     struct font_spec ui = make_font(font_face_ui, 16);
-    struct font_metrics ui_m = font_metrics(ui);
     const struct str probe = str_lit("iiii WWWW a\xC3\xA9\xE2\x82\xAC");
-    struct dim ui_d = font_measure(ui, probe);
 
-    // Load from file path.
     enum font_face file_face = font_load_file(path);
     require(expect_ne(file_face, font_face_nil));
-    expect_ge(file_face, font_face_len);
-    expect_lt(file_face, font_face_cap);
+    fonts_check_dynamic_face(test_loc_here(), file_face, ui, probe);
 
-    struct font_spec file_spec = make_font(file_face, 16);
-    struct font_metrics fm = font_metrics(file_spec);
-    expect_eq(fm.line_h, ui_m.line_h);
-    expect_eq(fm.ascent, ui_m.ascent);
-    expect_eq(fm.descent, ui_m.descent);
-    expect_eq(fm.space_w, ui_m.space_w);
-    expect_eq(fm.mono_w, ui_m.mono_w);
-    expect_eq(font_measure(file_spec, probe).w, ui_d.w);
-    expect_eq(font_cursor(file_spec, probe, 4).x, font_cursor(ui, probe, 4).x);
-    expect_eq(
-            font_hit_test(file_spec, probe, make_pos(ui_d.w / 2, 0)),
-            font_hit_test(ui, probe, make_pos(ui_d.w / 2, 0)));
+    enum font_face second = font_load_file(path);
+    require(expect_ne(second, font_face_nil));
+    expect_ne(second, file_face);
+
+    engine_test_end();
+}
+
+static void fonts_load_mem(void)
+{
+    engine_test_begin();
+
+    const char *path = "res/font/IbmPlexSansRegular.otf";
+    struct font_spec ui = make_font(font_face_ui, 16);
+    const struct str probe = str_lit("iiii WWWW a\xC3\xA9\xE2\x82\xAC");
 
     // Load from memory and immediately close the source mapping to verify copy ownership.
     struct mfile mf = mfile_open(path);
@@ -256,64 +359,34 @@ static void fonts_dynamic_load_mem_and_file(void)
     mfile_close(&mf);
 
     require(expect_ne(mem_face, font_face_nil));
-    expect_ne(mem_face, file_face);
-    expect_lt(mem_face, font_face_cap);
+    fonts_check_dynamic_face(test_loc_here(), mem_face, ui, probe);
 
-    struct font_spec mem_spec = make_font(mem_face, 16);
-    expect_eq(font_measure(mem_spec, probe).w, ui_d.w);
+    engine_test_end();
+}
 
-    // Dynamic faces render cleanly in both raster and SDF modes.
-    render_layer l = render_layer_push(2);
-    const struct rgba white = make_rgba(255, 255, 255, 255);
-    render_text(l, file_spec, white, make_pos(10, 10), str_lit("Ab"));
-    render_text(l + 1, make_font_sdf(mem_face, 32), white, make_pos(10, 40), str_lit("Cd"));
-    expect_eq(render.buffer[l][render_type_font].verts.len, 8);
-    expect_eq(render.buffer[l + 1][render_type_font].verts.len, 8);
-    render_layer_pop();
-    render_clear();
+static void fonts_load_errors_and_cap(void)
+{
+    engine_test_begin();
+
+    const char *path = "res/font/IbmPlexSansRegular.otf";
+    static const uint8_t garbage[] = "not a valid opentype font";
 
     // Invalid memory & file inputs return font_face_nil and log diagnostics without aborting.
-    char err[512] = {0};
-    test_stderr_clear();
-    expect_eq(font_load_mem(nullptr, 16), font_face_nil);
-    expect_gt(test_stderr_read(err, sizeof(err)), 0);
-
-    static const uint8_t garbage[] = "not a valid opentype font";
-    test_stderr_clear();
-    expect_eq(font_load_mem(garbage, 0), font_face_nil);
-    expect_gt(test_stderr_read(err, sizeof(err)), 0);
-
-    test_stderr_clear();
-    expect_eq(font_load_mem(garbage, sizeof(garbage)), font_face_nil);
-    expect_gt(test_stderr_read(err, sizeof(err)), 0);
-
-    test_stderr_clear();
-    expect_eq(font_load_file(nullptr), font_face_nil);
-    expect_gt(test_stderr_read(err, sizeof(err)), 0);
-
-    test_stderr_clear();
-    expect_eq(font_load_file(""), font_face_nil);
-    expect_gt(test_stderr_read(err, sizeof(err)), 0);
-
-    test_stderr_clear();
-    expect_eq(font_load_file("res/font/does_not_exist.otf"), font_face_nil);
-    expect_gt(test_stderr_read(err, sizeof(err)), 0);
+    fonts_check_load_mem_err(test_loc_here(), nullptr, 16, nullptr);
+    fonts_check_load_mem_err(test_loc_here(), garbage, 0, nullptr);
+    fonts_check_load_mem_err(test_loc_here(), garbage, sizeof(garbage), nullptr);
+    fonts_check_load_file_err(test_loc_here(), nullptr, nullptr);
+    fonts_check_load_file_err(test_loc_here(), "", nullptr);
+    fonts_check_load_file_err(test_loc_here(), "res/font/does_not_exist.otf", nullptr);
 
     // Exhaust remaining slots up to font_face_cap and confirm clean rejection when full.
-    for (size_t id = (size_t) mem_face + 1; id < (size_t) font_face_cap; ++id) {
+    for (size_t id = (size_t) font_face_len; id < (size_t) font_face_cap; ++id) {
         enum font_face extra = font_load_file(path);
         expect_eq(extra, (enum font_face) id);
     }
 
-    test_stderr_clear();
-    expect_eq(font_load_file(path), font_face_nil);
-    expect_gt(test_stderr_read(err, sizeof(err)), 0);
-    expect_not_null(strstr(err, "full"));
-
-    test_stderr_clear();
-    expect_eq(font_load_mem(garbage, sizeof(garbage)), font_face_nil);
-    expect_gt(test_stderr_read(err, sizeof(err)), 0);
-    expect_not_null(strstr(err, "full"));
+    fonts_check_load_file_err(test_loc_here(), path, "full");
+    fonts_check_load_mem_err(test_loc_here(), garbage, sizeof(garbage), "full");
 
     engine_test_end();
 }
@@ -494,10 +567,15 @@ static void fonts_invalid_utf8_safety(void)
 // -----------------------------------------------------------------------------
 
 static const struct test_case fonts_tests[] = {
-    test_case(fonts_proportional_vs_mono),
-    test_case(fonts_cursor_and_hit_test),
+    test_case(fonts_metrics),
+    test_case(fonts_measure),
+    test_case(fonts_cursor),
+    test_case(fonts_hit_test),
+    test_case(fonts_cursor_hit_multiline),
     test_case(fonts_freetype_faces_and_sizes),
-    test_case(fonts_dynamic_load_mem_and_file),
+    test_case(fonts_load_file),
+    test_case(fonts_load_mem),
+    test_case(fonts_load_errors_and_cap),
     test_case(fonts_freetype_sdf_scaling),
     test_case(fonts_dpi_and_anisotropic_scale),
     test_case(fonts_oversized_glyph_and_recovery),

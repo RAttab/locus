@@ -100,6 +100,9 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
     `struct`/`enum`/`constexpr`, and file-local `#define` by `<comp>_*` (avoiding
     collisions with production `<comp>_*` symbols and keeping `-k <comp>`
     filtering ergonomic).
+  - Targets a single function of `<comp>` per `<comp>_*` case where practical;
+    keep multi-call behavioral tests only where cross-function invariants
+    matter.
   - Exports its case list in `static const struct test_case <comp>_tests[]` at
     the bottom of the file (before any EOF `#undef`s).
   - `#undef`s all file-local `#define` macros at EOF.
