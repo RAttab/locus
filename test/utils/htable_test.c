@@ -72,7 +72,7 @@ static void htable_fill_rng(
 // cases
 // -----------------------------------------------------------------------------
 
-static void htable_empty_and_lifecycle(void)
+static void t_htable_empty_and_lifecycle(void)
 {
     struct htable ht = {0};
     expect_eq(ht.len, 0ULL);
@@ -132,7 +132,7 @@ static void htable_empty_and_lifecycle(void)
     expect_null(ht.table);
 }
 
-static void htable_put_get(void)
+static void t_htable_put_get(void)
 {
     struct htable ht = {0};
 
@@ -159,7 +159,7 @@ static void htable_put_get(void)
     htable_free(&ht);
 }
 
-static void htable_xchg_test(void)
+static void t_htable_xchg(void)
 {
     struct htable ht = {0};
 
@@ -183,7 +183,7 @@ static void htable_xchg_test(void)
     htable_free(&ht);
 }
 
-static void htable_del_test(void)
+static void t_htable_del(void)
 {
     struct htable ht = {0};
     expect(htable_put(&ht, 10, 0x123456789abcdef0ULL).ok);
@@ -210,7 +210,7 @@ static void htable_del_test(void)
     htable_free(&ht);
 }
 
-static void htable_hole_reuse_and_no_duplicate(void)
+static void t_htable_hole_reuse_and_no_duplicate(void)
 {
     uint64_t keys[4] = {0};
     utils_find_colliding_keys(keys, 4, 63, 0, 1);
@@ -261,7 +261,7 @@ static void htable_hole_reuse_and_no_duplicate(void)
     htable_free(&ht);
 }
 
-static void htable_window_saturation_cascade(void)
+static void t_htable_window_saturation_cascade(void)
 {
     uint64_t keys[9] = {0};
     utils_find_colliding_keys(keys, 8, 127, 0, 1);
@@ -304,7 +304,7 @@ static void htable_window_saturation_cascade(void)
     htable_free(&ht);
 }
 
-static void htable_clone_test(void)
+static void t_htable_clone(void)
 {
     constexpr size_t n = 256;
     uint64_t *keys = mem_array_alloc_t(*keys, n);
@@ -345,7 +345,7 @@ static void htable_clone_test(void)
     mem_free(keys);
 }
 
-static void htable_eq_test(void)
+static void t_htable_eq(void)
 {
     constexpr size_t n = 256;
     uint64_t *keys = mem_array_alloc_t(*keys, n);
@@ -381,7 +381,7 @@ static void htable_eq_test(void)
     mem_free(keys);
 }
 
-static void htable_churn(void)
+static void t_htable_churn(void)
 {
     constexpr size_t n = 1024;
     uint64_t *keys = mem_array_alloc_t(*keys, n);
@@ -424,7 +424,7 @@ static void htable_churn(void)
     mem_free(keys);
 }
 
-static void htable_save_load(void)
+static void t_htable_save_load(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -471,7 +471,7 @@ static void htable_save_load(void)
     save_mem_free(save);
 }
 
-static void htable_load_corruption(void)
+static void t_htable_load_corruption(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -545,7 +545,7 @@ static void htable_fuzz_fill_keys(struct test_fuzz *fz, uint64_t keys[64])
     }
 }
 
-static void htable_fuzz(void)
+static void t_htable_fuzz(void)
 {
     static constexpr uint32_t op_weights[] = { 35, 20, 15, 20, 5, 5 };
 
@@ -694,21 +694,18 @@ static void htable_fuzz(void)
 // suite
 // -----------------------------------------------------------------------------
 
-#define htable_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
 
 static const struct test_case htable_tests[] = {
     test_case(htable_empty_and_lifecycle),
     test_case(htable_put_get),
-    htable_named_case(htable_xchg, htable_xchg_test),
-    htable_named_case(htable_del, htable_del_test),
+    test_case(htable_xchg),
+    test_case(htable_del),
     test_case(htable_hole_reuse_and_no_duplicate),
     test_case(htable_window_saturation_cascade),
-    htable_named_case(htable_clone, htable_clone_test),
-    htable_named_case(htable_eq, htable_eq_test),
+    test_case(htable_clone),
+    test_case(htable_eq),
     test_case(htable_churn),
     test_case(htable_save_load),
     test_case(htable_load_corruption),
     test_fuzz_case(htable_fuzz),
 };
-
-#undef htable_named_case

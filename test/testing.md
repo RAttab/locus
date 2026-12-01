@@ -96,10 +96,11 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
 - **Component suite (`test/<mod>/<comp>_test.c`)**:
   - Contains no `#include`s (except parameterized X-test headers such as
     [`vecx_test.h`](utils/vecx_test.h)) and no `main()`.
-  - Namespaces every test case function, `static` helper, helper
-    `struct`/`enum`/`constexpr`, and file-local `#define` by `<comp>_*` (avoiding
-    collisions with production `<comp>_*` symbols and keeping `-k <comp>`
-    filtering ergonomic).
+  - Namespaces every `static` helper, helper `struct`/`enum`/`constexpr`, and
+    file-local `#define` by `<comp>_*`, and prefixes every test case function
+    with `t_<comp>_*` (so `test_case(<comp>_foo)` / `test_fuzz_case(<comp>_foo)`
+    binds `t_<comp>_foo` without colliding with production symbols or macros,
+    while keeping `-k <comp>` filtering clean).
   - Targets a single function of `<comp>` per `<comp>_*` case where practical;
     keep multi-call behavioral tests only where cross-function invariants
     matter.
@@ -124,7 +125,7 @@ static void foo_check_op_case(struct test_loc loc, uint64_t in, uint64_t exp)
     test_scope_pop();
 }
 
-static void foo_op_cases(void)
+static void t_foo_op_cases(void)
 {
     foo_check_op_case(test_loc_here(), 0, foo_test_val(0));
     foo_check_op_case(test_loc_here(), 1, 42);
@@ -200,7 +201,7 @@ int main(int argc, char **argv)
   (`ui_test_begin()`, `save_mem_alloc()`, `test_tmp_dir_open()`) live outside
   the loop (and run before `__AFL_INIT()` in `--afl` mode):
   ```c
-  static void foo_fuzz(void)
+  static void t_foo_fuzz(void)
   {
       locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
       while (test_fuzz_next(&fz)) {

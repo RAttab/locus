@@ -59,7 +59,7 @@ static bool ring_check_eq(
 // cases
 // -----------------------------------------------------------------------------
 
-static void ring_basics(void)
+static void t_ring_basics(void)
 {
     struct ring32 *ring = ring32_alloc(0);
     require_not_null(ring);
@@ -93,7 +93,7 @@ static void ring_basics(void)
     ring32_free(ring);
 }
 
-static void ring_cap_reuse(void)
+static void t_ring_cap_reuse(void)
 {
     struct ring32 *ring = ring32_alloc(4);
     require_not_null(ring);
@@ -112,7 +112,7 @@ static void ring_cap_reuse(void)
     ring32_free(ring);
 }
 
-static void ring_growth(void)
+static void t_ring_growth(void)
 {
     struct ring32 *ring = ring32_alloc(1);
     require_not_null(ring);
@@ -131,7 +131,7 @@ static void ring_growth(void)
     ring32_free(ring);
 }
 
-static void ring_limits(void)
+static void t_ring_limits(void)
 {
     constexpr size_t n = 4;
 
@@ -229,22 +229,22 @@ static void ring_check_save_delta_run(struct test_loc loc, size_t init, size_t c
     ring32_free(ring);
 }
 
-static void ring_save_50(void)
+static void t_ring_save_50(void)
 {
     ring_check_save_run(test_loc_here(), 100, 50);
 }
 
-static void ring_save_150(void)
+static void t_ring_save_150(void)
 {
     ring_check_save_run(test_loc_here(), 100, 150);
 }
 
-static void ring_save_delta_50(void)
+static void t_ring_save_delta_50(void)
 {
     ring_check_save_delta_run(test_loc_here(), 100, 50);
 }
 
-static void ring_save_delta_150(void)
+static void t_ring_save_delta_150(void)
 {
     ring_check_save_delta_run(test_loc_here(), 100, 150);
 }
@@ -427,7 +427,7 @@ ring_fuzz_define(ring16, uint16_t)
 ring_fuzz_define(ring32, uint32_t)
 ring_fuzz_define(ring64, uint64_t)
 
-static void ring_fuzz(void)
+static void t_ring_fuzz(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);

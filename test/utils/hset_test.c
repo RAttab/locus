@@ -51,7 +51,7 @@ static void hset_check_model(
 // cases
 // -----------------------------------------------------------------------------
 
-static void hset_alloc_clear_free(void)
+static void t_hset_alloc_clear_free(void)
 {
     struct hset *nil = nullptr;
 
@@ -95,7 +95,7 @@ static void hset_alloc_clear_free(void)
     hset_free(nullptr);
 }
 
-static void hset_from_and_nil(void)
+static void t_hset_from_and_nil(void)
 {
     struct hset *nil = nullptr;
     expect(!hset_test(nil, 1));
@@ -119,7 +119,7 @@ static void hset_from_and_nil(void)
     hset_free(lit);
 }
 
-static void hset_hole_reuse_and_no_duplicate(void)
+static void t_hset_hole_reuse_and_no_duplicate(void)
 {
     uint64_t keys[4] = {0};
     utils_find_colliding_keys(keys, 4, 63, 0, 1);
@@ -159,7 +159,7 @@ static void hset_hole_reuse_and_no_duplicate(void)
     hset_free(hs);
 }
 
-static void hset_window_saturation_cascade(void)
+static void t_hset_window_saturation_cascade(void)
 {
     uint64_t keys[9] = {0};
     utils_find_colliding_keys(keys, 8, 127, 0, 1);
@@ -186,7 +186,7 @@ static void hset_window_saturation_cascade(void)
     hset_free(hs);
 }
 
-static void hset_sparse_clone(void)
+static void t_hset_sparse_clone(void)
 {
     // Case 1: Large growth followed by heavy deletions so src->cap >> src->len.
     struct hset *src = nullptr;
@@ -249,7 +249,7 @@ static void hset_sparse_clone(void)
     hset_free(casc);
 }
 
-static void hset_eq_test(void)
+static void t_hset_eq(void)
 {
     struct hset *nil = nullptr;
     struct hset *empty = hset_alloc(8);
@@ -276,7 +276,7 @@ static void hset_eq_test(void)
     hset_free(empty);
 }
 
-static void hset_union_test(void)
+static void t_hset_union(void)
 {
     struct hset *nil = nullptr;
     struct hset *a = hset_from(1, 2, 3, 4);
@@ -301,7 +301,7 @@ static void hset_union_test(void)
     hset_free(a);
 }
 
-static void hset_intersect_test(void)
+static void t_hset_intersect(void)
 {
     struct hset *nil = nullptr;
     struct hset *a = hset_from(1, 2, 3, 4);
@@ -323,7 +323,7 @@ static void hset_intersect_test(void)
     hset_free(a);
 }
 
-static void hset_diff_test(void)
+static void t_hset_diff(void)
 {
     struct hset *nil = nullptr;
     struct hset *empty = hset_alloc(8);
@@ -356,7 +356,7 @@ static void hset_diff_test(void)
     hset_free(empty);
 }
 
-static void hset_algebra_identity(void)
+static void t_hset_algebra_identity(void)
 {
     struct hset *a = hset_from(1, 2, 3, 4);
     struct hset *b = hset_from(3, 4, 5, 6);
@@ -402,7 +402,7 @@ static void hset_algebra_identity(void)
     hset_free(ra);
 }
 
-static void hset_str_fmt(void)
+static void t_hset_str_fmt(void)
 {
     struct hset *hs = hset_from(0x1a);
     require_not_null(hs);
@@ -467,7 +467,7 @@ static void hset_fuzz_check_str(struct test_loc loc, const struct hset *hs)
     test_scope_pop();
 }
 
-static void hset_fuzz(void)
+static void t_hset_fuzz(void)
 {
     static constexpr uint32_t op_weights[] = { 35, 25, 20, 10, 10 };
 
@@ -594,7 +594,6 @@ static void hset_fuzz(void)
 // suite
 // -----------------------------------------------------------------------------
 
-#define hset_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
 
 static const struct test_case hset_tests[] = {
     test_case(hset_alloc_clear_free),
@@ -602,13 +601,11 @@ static const struct test_case hset_tests[] = {
     test_case(hset_hole_reuse_and_no_duplicate),
     test_case(hset_window_saturation_cascade),
     test_case(hset_sparse_clone),
-    hset_named_case(hset_eq, hset_eq_test),
-    hset_named_case(hset_union, hset_union_test),
-    hset_named_case(hset_intersect, hset_intersect_test),
-    hset_named_case(hset_diff, hset_diff_test),
+    test_case(hset_eq),
+    test_case(hset_union),
+    test_case(hset_intersect),
+    test_case(hset_diff),
     test_case(hset_algebra_identity),
     test_case(hset_str_fmt),
     test_fuzz_case(hset_fuzz),
 };
-
-#undef hset_named_case

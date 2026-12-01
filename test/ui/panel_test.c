@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void panel_alloc_and_resize(void)
+static void t_panel_alloc_and_resize(void)
 {
     ui_test_begin();
 
@@ -39,7 +39,7 @@ static void panel_alloc_and_resize(void)
     ui_test_end();
 }
 
-static void panel_show_hide_and_focus(void)
+static void t_panel_show_hide_and_focus(void)
 {
     ui_test_begin();
 
@@ -70,7 +70,7 @@ static void panel_show_hide_and_focus(void)
     ui_test_end();
 }
 
-static void panel_menu_focus_ignored(void)
+static void t_panel_menu_focus_ignored(void)
 {
     ui_test_begin();
 
@@ -110,7 +110,7 @@ static void panel_menu_focus_ignored(void)
     ui_test_end();
 }
 
-static void panel_event_click_focus(void)
+static void t_panel_event_click_focus(void)
 {
     ui_test_begin();
 
@@ -146,7 +146,7 @@ static void panel_event_click_focus(void)
     ui_test_end();
 }
 
-static void panel_event_close(void)
+static void t_panel_event_close(void)
 {
     ui_test_begin();
 
@@ -172,7 +172,7 @@ static void panel_event_close(void)
     ui_test_end();
 }
 
-static void panel_event_tab_cycle(void)
+static void t_panel_event_tab_cycle(void)
 {
     ui_test_begin();
 
@@ -237,7 +237,7 @@ static void panel_event_tab_cycle(void)
     ui_test_end();
 }
 
-static void panel_event_consume_test(void)
+static void t_panel_event_consume_test(void)
 {
     ui_test_begin();
 
@@ -262,7 +262,7 @@ static void panel_event_consume_test(void)
     ui_test_end();
 }
 
-static void panel_resize_reflow(void)
+static void t_panel_resize_reflow(void)
 {
     ui_test_begin();
 

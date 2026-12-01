@@ -414,8 +414,10 @@ struct test_case
     bool fuzz;
 };
 
-#define test_case(func) { .name = #func, .fn = (func), .fuzz = false }
-#define test_fuzz_case(func) { .name = #func, .fn = (func), .fuzz = true }
+#define test_case_str(x) #x
+#define test_case_fn(x) locus_concat(t_, x)
+#define test_case(func) { .name = test_case_str(func), .fn = test_case_fn(func), .fuzz = false }
+#define test_fuzz_case(func) { .name = test_case_str(func), .fn = test_case_fn(func), .fuzz = true }
 
 struct test_suite
 {

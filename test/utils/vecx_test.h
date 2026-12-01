@@ -19,7 +19,7 @@
 #define vecx_cat(a, b) vecx_cat_impl(a, b)
 
 #define vecx_fn(x) vecx_cat(vecx_name, x)
-#define vecx_check(x) vecx_cat(vecx_name, test_##x)
+#define vecx_check(x) locus_concat(t_, vecx_cat(vecx_name, x))
 
 
 static void vecx_check(alloc_empty)(void)

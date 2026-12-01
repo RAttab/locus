@@ -52,7 +52,7 @@ static void arr_test_check_zero_bytes(
 // tests
 // -----------------------------------------------------------------------------
 
-static void arr_empty_test(void)
+static void t_arr_empty(void)
 {
     arr(uint32_t) a = {0};
 
@@ -71,7 +71,7 @@ static void arr_empty_test(void)
     arr_free(&a);
 }
 
-static void arr_reserve_test(void)
+static void t_arr_reserve(void)
 {
     arr(uint64_t) a = {0};
 
@@ -113,7 +113,7 @@ static void arr_reserve_test(void)
     arr_free(&a);
 }
 
-static void arr_grow_test(void)
+static void t_arr_grow(void)
 {
     arr(struct arr_test_pair) a = {0};
 
@@ -168,7 +168,7 @@ static void arr_grow_test(void)
     arr_free(&a);
 }
 
-static void arr_add_test(void)
+static void t_arr_add(void)
 {
     arr(struct arr_test_pair) a = {0};
 
@@ -204,7 +204,7 @@ static void arr_add_test(void)
     arr_free(&b);
 }
 
-static void arr_push_test(void)
+static void t_arr_push(void)
 {
     arr(int) scalars = {0};
 
@@ -272,7 +272,7 @@ static void arr_push_test(void)
     arr_free(&pairs);
 }
 
-static void arr_append_test(void)
+static void t_arr_append(void)
 {
     arr(uint32_t) a = {0};
     const uint32_t src1[] = { 1, 2, 3 };
@@ -320,7 +320,7 @@ static void arr_append_test(void)
     arr_free(&a);
 }
 
-static void arr_at_last_end(void)
+static void t_arr_at_last_end(void)
 {
     arr(int) a = {0};
     expect_null(arr_last(&a));
@@ -347,7 +347,7 @@ static void arr_at_last_end(void)
     arr_free(&a);
 }
 
-static void arr_trunc_test(void)
+static void t_arr_trunc(void)
 {
     arr(int) a = {0};
     arr_trunc(&a, 0);
@@ -379,7 +379,7 @@ static void arr_trunc_test(void)
     arr_free(&a);
 }
 
-static void arr_pop_test(void)
+static void t_arr_pop(void)
 {
     arr(int) a = {0};
     const int vals[] = { 10, 25, 30 };
@@ -397,7 +397,7 @@ static void arr_pop_test(void)
     arr_free(&a);
 }
 
-static void arr_clear_free(void)
+static void t_arr_clear_free(void)
 {
     arr(struct arr_test_pair) a = {0};
 
@@ -428,7 +428,7 @@ static void arr_clear_free(void)
     expect_eq(a.cap, 0U);
 }
 
-static void arr_typedef_cleanup(void)
+static void t_arr_typedef_cleanup(void)
 {
     arr_test_pairs manual = {0};
     arr_test_push_pair(&manual, 7, 70);
@@ -454,7 +454,7 @@ static void arr_typedef_cleanup(void)
     }
 }
 
-static void arr_raw_reserve_test(void)
+static void t_arr_raw_reserve(void)
 {
     // arr_raw_reserve with non-default floor.
     void *buf = nullptr;
@@ -476,7 +476,7 @@ static void arr_raw_reserve_test(void)
     mem_free(buf);
 }
 
-static void arr_raw_grow_test(void)
+static void t_arr_raw_grow(void)
 {
     // arr_raw_grow with runtime stride (64 bytes) and custom floor (4).
     void *buf = nullptr;
@@ -496,7 +496,7 @@ static void arr_raw_grow_test(void)
     mem_free(buf);
 }
 
-static void arr_raw_aliases_test(void)
+static void t_arr_raw_aliases(void)
 {
     // arr_raw_aliases boundary checks (enclosing buffer keeps all offsets in-bounds).
     uint8_t backing[10 * 64] = {0};
@@ -515,7 +515,7 @@ static void arr_raw_aliases_test(void)
     expect(!arr_raw_aliases(base, 8, 64, base + 8 * 64 + 64));
 }
 
-static void arr_single_eval(void)
+static void t_arr_single_eval(void)
 {
     arr(int) pool[2] = {0};
     int a_calls = 0;
@@ -578,24 +578,21 @@ static void arr_single_eval(void)
 // suite
 // -----------------------------------------------------------------------------
 
-#define arr_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
 
 static const struct test_case arr_tests[] = {
-    arr_named_case(arr_empty, arr_empty_test),
-    arr_named_case(arr_reserve, arr_reserve_test),
-    arr_named_case(arr_grow, arr_grow_test),
-    arr_named_case(arr_add, arr_add_test),
-    arr_named_case(arr_push, arr_push_test),
-    arr_named_case(arr_append, arr_append_test),
+    test_case(arr_empty),
+    test_case(arr_reserve),
+    test_case(arr_grow),
+    test_case(arr_add),
+    test_case(arr_push),
+    test_case(arr_append),
     test_case(arr_at_last_end),
-    arr_named_case(arr_trunc, arr_trunc_test),
-    arr_named_case(arr_pop, arr_pop_test),
+    test_case(arr_trunc),
+    test_case(arr_pop),
     test_case(arr_clear_free),
     test_case(arr_typedef_cleanup),
-    arr_named_case(arr_raw_reserve, arr_raw_reserve_test),
-    arr_named_case(arr_raw_grow, arr_raw_grow_test),
-    arr_named_case(arr_raw_aliases, arr_raw_aliases_test),
+    test_case(arr_raw_reserve),
+    test_case(arr_raw_grow),
+    test_case(arr_raw_aliases),
     test_case(arr_single_eval),
 };
-
-#undef arr_named_case

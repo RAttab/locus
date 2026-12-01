@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void tooltip_set_and_unset(void)
+static void t_tooltip_set_and_unset(void)
 {
     ui_test_begin();
 
@@ -52,7 +52,7 @@ static void tooltip_set_and_unset(void)
     ui_test_end();
 }
 
-static void tooltip_render(void)
+static void t_tooltip_render(void)
 {
     ui_test_begin();
 

@@ -68,7 +68,7 @@ static void input_check_click_caret(
 // cases
 // -----------------------------------------------------------------------------
 
-static void input_standalone_and_click(void)
+static void t_input_standalone_and_click(void)
 {
     ui_test_begin();
 
@@ -101,7 +101,7 @@ static void input_standalone_and_click(void)
     ui_test_end();
 }
 
-static void input_cross_panel_memory(void)
+static void t_input_cross_panel_memory(void)
 {
     ui_test_begin();
 
@@ -168,7 +168,7 @@ static void input_cross_panel_memory(void)
     ui_test_end();
 }
 
-static void input_edit_navigation(void)
+static void t_input_edit_navigation(void)
 {
     ui_test_begin();
 
@@ -228,7 +228,7 @@ static void input_edit_navigation(void)
     ui_test_end();
 }
 
-static void input_clipboard(void)
+static void t_input_clipboard(void)
 {
     ui_test_begin();
 
@@ -280,7 +280,7 @@ static void input_clipboard(void)
     ui_test_end();
 }
 
-static void input_set_strip(void)
+static void t_input_set_strip(void)
 {
     ui_test_begin();
 
@@ -298,7 +298,7 @@ static void input_set_strip(void)
     ui_test_end();
 }
 
-static void input_unconsumed_and_guards(void)
+static void t_input_unconsumed_and_guards(void)
 {
     ui_test_begin();
 
@@ -352,7 +352,7 @@ static void input_unconsumed_and_guards(void)
     ui_test_end();
 }
 
-static void input_tab_cycle(void)
+static void t_input_tab_cycle(void)
 {
     ui_test_begin();
 
@@ -405,7 +405,7 @@ static void input_tab_cycle(void)
     ui_test_end();
 }
 
-static void input_cycle_boundaries(void)
+static void t_input_cycle_boundaries(void)
 {
     ui_test_begin();
 
@@ -433,7 +433,7 @@ static void input_cycle_boundaries(void)
     ui_test_end();
 }
 
-static void input_get_str(void)
+static void t_input_get_str(void)
 {
     ui_test_begin();
 
@@ -452,7 +452,7 @@ static void input_get_str(void)
     ui_test_end();
 }
 
-static void input_get_u64(void)
+static void t_input_get_u64(void)
 {
     ui_test_begin();
 
@@ -473,7 +473,7 @@ static void input_get_u64(void)
     ui_test_end();
 }
 
-static void input_get_hex(void)
+static void t_input_get_hex(void)
 {
     ui_test_begin();
 
@@ -494,7 +494,7 @@ static void input_get_hex(void)
     ui_test_end();
 }
 
-static void input_get_symbol(void)
+static void t_input_get_symbol(void)
 {
     ui_test_begin();
 
@@ -512,7 +512,7 @@ static void input_get_symbol(void)
     ui_test_end();
 }
 
-static void input_utf8_and_key_isolation(void)
+static void t_input_utf8_and_key_isolation(void)
 {
     ui_test_begin();
 
@@ -581,7 +581,7 @@ static void input_utf8_and_key_isolation(void)
     ui_test_end();
 }
 
-static void input_caret_wake(void)
+static void t_input_caret_wake(void)
 {
     ui_test_begin();
 
@@ -623,7 +623,7 @@ static void input_caret_wake(void)
     ui_test_end();
 }
 
-static void input_proportional_hit(void)
+static void t_input_proportional_hit(void)
 {
     ui_test_begin();
 
@@ -661,7 +661,7 @@ static void input_proportional_hit(void)
     ui_test_end();
 }
 
-static void input_proportional_scroll(void)
+static void t_input_proportional_scroll(void)
 {
     ui_test_begin();
 
@@ -875,7 +875,7 @@ static uint16_t input_fuzz_key(struct test_fuzz *fz, enum ev_mods *out_mods)
     return keys[test_fuzz_index(fz, array_len(keys))];
 }
 
-static void input_fuzz(void)
+static void t_input_fuzz(void)
 {
     ui_test_begin();
 

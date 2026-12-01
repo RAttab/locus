@@ -42,7 +42,7 @@ static void link_check_click_case(
 // cases
 // -----------------------------------------------------------------------------
 
-static void link_create_and_click(void)
+static void t_link_create_and_click(void)
 {
     ui_test_begin();
     struct ui_link link = ui_link_new(ui_str_c("docs"));

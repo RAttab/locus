@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void list_add_and_clear(void)
+static void t_list_add_and_clear(void)
 {
     ui_test_begin();
 
@@ -37,7 +37,7 @@ static void list_add_and_clear(void)
     ui_test_end();
 }
 
-static void list_select_and_deselect(void)
+static void t_list_select_and_deselect(void)
 {
     ui_test_begin();
 
@@ -60,7 +60,7 @@ static void list_select_and_deselect(void)
     ui_test_end();
 }
 
-static void list_event_click(void)
+static void t_list_event_click(void)
 {
     ui_test_begin();
 
@@ -106,7 +106,7 @@ static void list_event_click(void)
     ui_test_end();
 }
 
-static void list_realloc_pool_and_free(void)
+static void t_list_realloc_pool_and_free(void)
 {
     ui_test_begin();
 

@@ -45,12 +45,12 @@ static void threads_cancellable_job(struct worker *w, void *raw)
 // cases
 // -----------------------------------------------------------------------------
 
-static void threads_cpu_count_valid(void)
+static void t_threads_cpu_count_valid(void)
 {
     expect_ge(worker_cpu_count(), 1);
 }
 
-static void threads_spawn_join_and_redraw(void)
+static void t_threads_spawn_join_and_redraw(void)
 {
     engine_test_begin();
 
@@ -67,7 +67,7 @@ static void threads_spawn_join_and_redraw(void)
     engine_test_end();
 }
 
-static void threads_done_and_null_safety(void)
+static void t_threads_done_and_null_safety(void)
 {
     engine_test_begin();
 
@@ -95,7 +95,7 @@ static void threads_done_and_null_safety(void)
     engine_test_end();
 }
 
-static void threads_cancel_and_free(void)
+static void t_threads_cancel_and_free(void)
 {
     engine_test_begin();
 
@@ -114,7 +114,7 @@ static void threads_cancel_and_free(void)
     engine_test_end();
 }
 
-static void threads_cancel_and_join(void)
+static void t_threads_cancel_and_join(void)
 {
     engine_test_begin();
 
@@ -143,7 +143,7 @@ static void threads_cancel_and_join(void)
     engine_test_end();
 }
 
-static void threads_multiple_concurrent(void)
+static void t_threads_multiple_concurrent(void)
 {
     engine_test_begin();
 

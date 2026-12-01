@@ -42,7 +42,7 @@ static void heap_check_pattern(
 // cases
 // -----------------------------------------------------------------------------
 
-static void heap_empty_and_free(void)
+static void t_heap_empty_and_free(void)
 {
     struct heap heap;
     heap_init(&heap);
@@ -61,7 +61,7 @@ static void heap_empty_and_free(void)
     expect_null(heap.data);
 }
 
-static void heap_size_classes(void)
+static void t_heap_size_classes(void)
 {
     static constexpr size_t sizes[] = {
         1, 7, 8, 9, 15, 16, 17, 24, 25, 32, 33, 40, 41, 48, 49, 56, 57, 63, 64,
@@ -101,7 +101,7 @@ static void heap_size_classes(void)
     heap_free(&heap);
 }
 
-static void heap_unaligned_page_classes(void)
+static void t_heap_unaligned_page_classes(void)
 {
     // 4096 is not a multiple of 24, 40, 48, or 56; ensure page transitions work.
     static constexpr size_t odd_classes[] = { 24, 40, 48, 56 };
@@ -130,7 +130,7 @@ static void heap_unaligned_page_classes(void)
     }
 }
 
-static void heap_mremap_growth(void)
+static void t_heap_mremap_growth(void)
 {
     struct heap heap;
     heap_init(&heap);
@@ -168,7 +168,7 @@ static void heap_mremap_growth(void)
     heap_free(&heap);
 }
 
-static void heap_freelist_reuse(void)
+static void t_heap_freelist_reuse(void)
 {
     static constexpr size_t classes[] = { 8, 16, 24, 32, 40, 48, 56, 64 };
     const uint8_t zeros[64] = {0};
@@ -211,7 +211,7 @@ static void heap_freelist_reuse(void)
     }
 }
 
-static void heap_save_load_empty(void)
+static void t_heap_save_load_empty(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -244,7 +244,7 @@ static void heap_save_load_empty(void)
     save_mem_free(save);
 }
 
-static void heap_save_load_single(void)
+static void t_heap_save_load_single(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -275,7 +275,7 @@ static void heap_save_load_single(void)
     save_mem_free(save);
 }
 
-static void heap_save_load_multipage(void)
+static void t_heap_save_load_multipage(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -346,7 +346,7 @@ static void heap_save_load_multipage(void)
     save_mem_free(save);
 }
 
-static void heap_load_corruption(void)
+static void t_heap_load_corruption(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -431,7 +431,7 @@ static void heap_fuzz_check_all(
     test_scope_pop();
 }
 
-static void heap_fuzz(void)
+static void t_heap_fuzz(void)
 {
     static constexpr size_t max_live = 192;
     static constexpr uint32_t op_weights[] = { 65, 25, 10 };

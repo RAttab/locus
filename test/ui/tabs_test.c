@@ -35,7 +35,7 @@ static void tabs_check_close(
 // cases
 // -----------------------------------------------------------------------------
 
-static void tabs_add_select_clear(void)
+static void t_tabs_add_select_clear(void)
 {
     ui_test_begin();
 
@@ -59,7 +59,7 @@ static void tabs_add_select_clear(void)
     ui_test_end();
 }
 
-static void tabs_empty_click(void)
+static void t_tabs_empty_click(void)
 {
     ui_test_begin();
 
@@ -79,7 +79,7 @@ static void tabs_empty_click(void)
     ui_test_end();
 }
 
-static void tabs_event_select(void)
+static void t_tabs_event_select(void)
 {
     ui_test_begin();
 
@@ -104,7 +104,7 @@ static void tabs_event_select(void)
     ui_test_end();
 }
 
-static void tabs_event_close(void)
+static void t_tabs_event_close(void)
 {
     ui_test_begin();
 
@@ -146,7 +146,7 @@ static void tabs_event_close(void)
     ui_test_end();
 }
 
-static void tabs_event_arrows(void)
+static void t_tabs_event_arrows(void)
 {
     ui_test_begin();
 
@@ -189,7 +189,7 @@ static void tabs_event_arrows(void)
     ui_test_end();
 }
 
-static void tabs_select_scroll(void)
+static void t_tabs_select_scroll(void)
 {
     ui_test_begin();
 
@@ -226,7 +226,7 @@ static void tabs_select_scroll(void)
     ui_test_end();
 }
 
-static void tabs_resize_reflow(void)
+static void t_tabs_resize_reflow(void)
 {
     ui_test_begin();
 
@@ -286,7 +286,7 @@ static void tabs_resize_reflow(void)
     ui_test_end();
 }
 
-static void tabs_proportional_widths(void)
+static void t_tabs_proportional_widths(void)
 {
     ui_test_begin();
 
@@ -317,7 +317,7 @@ static void tabs_proportional_widths(void)
     ui_test_end();
 }
 
-static void tabs_pool_reuse_and_realloc(void)
+static void t_tabs_pool_reuse_and_realloc(void)
 {
     ui_test_begin();
 

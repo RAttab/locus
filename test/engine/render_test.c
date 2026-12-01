@@ -86,7 +86,7 @@ static void render_check_scissor(
 // cases
 // -----------------------------------------------------------------------------
 
-static void render_layer_stack(void)
+static void t_render_layer_stack(void)
 {
     engine_test_begin();
 
@@ -130,7 +130,7 @@ static void render_layer_stack(void)
     engine_test_end();
 }
 
-static void render_clip_stack_and_intersection(void)
+static void t_render_clip_stack_and_intersection(void)
 {
     engine_test_begin();
 
@@ -168,7 +168,7 @@ static void render_clip_stack_and_intersection(void)
     engine_test_end();
 }
 
-static void render_prim_lines(void)
+static void t_render_prim_lines(void)
 {
     engine_test_begin();
 
@@ -201,7 +201,7 @@ static void render_prim_lines(void)
     engine_test_end();
 }
 
-static void render_prim_tris(void)
+static void t_render_prim_tris(void)
 {
     engine_test_begin();
 
@@ -234,7 +234,7 @@ static void render_prim_tris(void)
     engine_test_end();
 }
 
-static void render_prim_circles(void)
+static void t_render_prim_circles(void)
 {
     engine_test_begin();
 
@@ -260,7 +260,7 @@ static void render_prim_circles(void)
     engine_test_end();
 }
 
-static void render_cmd_coalescing_and_clip(void)
+static void t_render_cmd_coalescing_and_clip(void)
 {
     engine_test_begin();
 
@@ -324,7 +324,7 @@ static void render_cmd_coalescing_and_clip(void)
     engine_test_end();
 }
 
-static void render_scissor_rect_cases(void)
+static void t_render_scissor_rect(void)
 {
     engine_test_begin();
 
@@ -367,7 +367,7 @@ static void render_scissor_rect_cases(void)
     engine_test_end();
 }
 
-static void render_text_raster(void)
+static void t_render_text_raster(void)
 {
     engine_test_begin();
 
@@ -407,7 +407,7 @@ static void render_text_raster(void)
     engine_test_end();
 }
 
-static void render_text_halo(void)
+static void t_render_text_halo(void)
 {
     engine_test_begin();
 
@@ -451,7 +451,7 @@ static void render_text_halo(void)
     engine_test_end();
 }
 
-static void render_large_coord_projection(void)
+static void t_render_large_coord_projection(void)
 {
     engine_test_begin();
 
@@ -486,7 +486,7 @@ static void render_large_coord_projection(void)
     engine_test_end();
 }
 
-static void render_unbalanced_stack_diagnostics(void)
+static void t_render_unbalanced_stack_diagnostics(void)
 {
     engine_test_begin();
 
@@ -507,7 +507,7 @@ static void render_unbalanced_stack_diagnostics(void)
     engine_test_end();
 }
 
-static void render_buffer_growth_and_clip_realloc(void)
+static void t_render_buffer_growth_and_clip_realloc(void)
 {
     engine_test_begin();
 
@@ -558,7 +558,7 @@ static const struct test_case render_tests[] = {
     test_case(render_prim_tris),
     test_case(render_prim_circles),
     test_case(render_cmd_coalescing_and_clip),
-    test_case(render_scissor_rect_cases),
+    test_case(render_scissor_rect),
     test_case(render_text_raster),
     test_case(render_text_halo),
     test_case(render_large_coord_projection),

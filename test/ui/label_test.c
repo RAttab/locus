@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void label_basics(void)
+static void t_label_basics(void)
 {
     ui_test_begin();
 
@@ -43,7 +43,7 @@ static void label_basics(void)
     ui_test_end();
 }
 
-static void label_values(void)
+static void t_label_values(void)
 {
     ui_test_begin();
 
@@ -71,7 +71,7 @@ static void label_values(void)
     ui_test_end();
 }
 
-static void label_proportional(void)
+static void t_label_proportional(void)
 {
     ui_test_begin();
 

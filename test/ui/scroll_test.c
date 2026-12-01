@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void scroll_move_and_update(void)
+static void t_scroll_move_and_update(void)
 {
     ui_test_begin();
 
@@ -41,7 +41,7 @@ static void scroll_move_and_update(void)
     ui_test_end();
 }
 
-static void scroll_visible(void)
+static void t_scroll_visible(void)
 {
     ui_test_begin();
 
@@ -74,7 +74,7 @@ static void scroll_visible(void)
     ui_test_end();
 }
 
-static void scroll_center(void)
+static void t_scroll_center(void)
 {
     ui_test_begin();
 
@@ -106,7 +106,7 @@ static void scroll_center(void)
     ui_test_end();
 }
 
-static void scroll_page_up_down(void)
+static void t_scroll_page_up_down(void)
 {
     ui_test_begin();
 
@@ -128,7 +128,7 @@ static void scroll_page_up_down(void)
     ui_test_end();
 }
 
-static void scroll_event_wheel(void)
+static void t_scroll_event_wheel(void)
 {
     ui_test_begin();
 
@@ -167,7 +167,7 @@ static void scroll_event_wheel(void)
     ui_test_end();
 }
 
-static void scroll_event_drag_cols(void)
+static void t_scroll_event_drag_cols(void)
 {
     ui_test_begin();
 
@@ -209,7 +209,7 @@ static void scroll_event_drag_cols(void)
     ui_test_end();
 }
 
-static void scroll_event_drag_rows(void)
+static void t_scroll_event_drag_rows(void)
 {
     ui_test_begin();
 
@@ -249,7 +249,7 @@ static void scroll_event_drag_rows(void)
     ui_test_end();
 }
 
-static void scroll_zero_dim(void)
+static void t_scroll_zero_dim(void)
 {
     ui_test_begin();
 

@@ -7,7 +7,7 @@
 // round-trip & growth tests
 // -----------------------------------------------------------------------------
 
-static void config_write_read_roundtrip(void)
+static void t_config_write_read_roundtrip(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -116,7 +116,7 @@ static void config_write_read_roundtrip(void)
     expect_eq(rcfg.mode, config_mode_nil);
 }
 
-static void config_writer_growth(void)
+static void t_config_writer_growth(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -167,7 +167,7 @@ static void config_writer_growth(void)
     expect(config_close(&r));
 }
 
-static void config_backup_swap(void)
+static void t_config_backup_swap(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -219,7 +219,7 @@ static void config_backup_swap(void)
 // reader features
 // -----------------------------------------------------------------------------
 
-static void config_reader_comments(void)
+static void t_config_reader_comments(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -271,7 +271,7 @@ static void config_reader_comments(void)
     expect(config_close(&cfg));
 }
 
-static void config_reader_symbol_table(void)
+static void t_config_reader_symbol_table(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -321,7 +321,7 @@ static void config_reader_symbol_table(void)
     expect(config_close(&cfg));
 }
 
-static void config_reader_goto_close(void)
+static void t_config_reader_goto_close(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -355,7 +355,7 @@ static void config_reader_goto_close(void)
     expect(config_close(&cfg));
 }
 
-static void config_reader_until_close(void)
+static void t_config_reader_until_close(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -534,14 +534,14 @@ static void config_act_reader_errf(struct reader *in)
     reader_close(in);
 }
 
-static void config_close_nil(void)
+static void t_config_close_nil(void)
 {
     struct config nil = {0};
     expect(config_close(&nil));
     expect_eq(nil.mode, config_mode_nil);
 }
 
-static void config_read_errors(void)
+static void t_config_read_errors(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -578,7 +578,7 @@ static void config_read_errors(void)
             test_loc_here(), "overlong", long_path, "config path too long", true);
 }
 
-static void config_write_errors(void)
+static void t_config_write_errors(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -607,7 +607,7 @@ static void config_write_errors(void)
             test_loc_here(), "overlong", long_path, "config path too long", true);
 }
 
-static void config_parse_errors(void)
+static void t_config_parse_errors(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
@@ -649,7 +649,7 @@ static void config_parse_errors(void)
             "()", "detail code=42", config_act_reader_errf);
 }
 
-static void config_read_mem_ops(void)
+static void t_config_read_mem_ops(void)
 {
     static constexpr char src[] = "(root (count 42) (label alpha))";
     struct config cfg = {0};
@@ -1042,7 +1042,7 @@ static void config_fuzz_format_node(
     strbuf_push(sb, ')');
 }
 
-static void config_fuzz(void)
+static void t_config_fuzz(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir = {0};
     locus_cleanup(config_fuzz_nodes_free) struct config_fuzz_node *nodes = nullptr;

@@ -17,18 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Tests — Granular Test Cases & Fuzzing Utilities
-
-- **`[design]` -> `[neon]` Add fuzzing utilities to `test/test.{h,c}` & fuzz tests**:
-  - Add reusable deterministic-seed fuzz helpers in `test/test.{h,c}` (e.g.,
-    CLI `--seed` / `--iters` flags, random byte/string/range generators, and
-    automatic seed/reproducer printing on failure).
-  - Add targeted fuzz cases for parsers, serializers, and stateful containers
-    (`str`, `token`, `config`, `save`, `htable`, `hset`, `bits`, `heap`,
-    `ring`, `ui_input`, `ui_focus`).
-
----
-
 ## Docs — Agent Skills & Pre-Editor Doc Sync
 
 - **`[hydrogen]` Add workspace skills & refresh docs**:

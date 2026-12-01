@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void tree_add_and_query(void)
+static void t_tree_add_and_query(void)
 {
     ui_test_begin();
 
@@ -34,7 +34,7 @@ static void tree_add_and_query(void)
     ui_test_end();
 }
 
-static void tree_select_and_deselect(void)
+static void t_tree_select_and_deselect(void)
 {
     ui_test_begin();
 
@@ -60,7 +60,7 @@ static void tree_select_and_deselect(void)
     ui_test_end();
 }
 
-static void tree_clear_open_state(void)
+static void t_tree_clear_open_state(void)
 {
     ui_test_begin();
 
@@ -85,7 +85,7 @@ static void tree_clear_open_state(void)
     ui_test_end();
 }
 
-static void tree_event_toggle_and_select(void)
+static void t_tree_event_toggle_and_select(void)
 {
     ui_test_begin();
 
@@ -131,7 +131,7 @@ static void tree_event_toggle_and_select(void)
     ui_test_end();
 }
 
-static void tree_realloc_and_pool_free(void)
+static void t_tree_realloc_and_pool_free(void)
 {
     ui_test_begin();
 

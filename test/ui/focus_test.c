@@ -40,7 +40,7 @@ static void focus_check_cycle(
 // cases
 // -----------------------------------------------------------------------------
 
-static void focus_widget_magic_and_valid(void)
+static void t_focus_widget_magic_and_valid(void)
 {
     ui_test_begin();
 
@@ -92,7 +92,7 @@ static void focus_widget_magic_and_valid(void)
     ui_test_end();
 }
 
-static void focus_standalone_and_panel_switch(void)
+static void t_focus_standalone_and_panel_switch(void)
 {
     ui_test_begin();
 
@@ -126,7 +126,7 @@ static void focus_standalone_and_panel_switch(void)
     ui_test_end();
 }
 
-static void focus_multi_panel_memory(void)
+static void t_focus_multi_panel_memory(void)
 {
     ui_test_begin();
 
@@ -168,7 +168,7 @@ static void focus_multi_panel_memory(void)
     ui_test_end();
 }
 
-static void focus_hidden_panel(void)
+static void t_focus_hidden_panel(void)
 {
     ui_test_begin();
 
@@ -199,7 +199,7 @@ static void focus_hidden_panel(void)
     ui_test_end();
 }
 
-static void focus_teardown_order_uaf(void)
+static void t_focus_teardown_order_uaf(void)
 {
     ui_test_begin();
 
@@ -228,7 +228,7 @@ static void focus_teardown_order_uaf(void)
     ui_test_end();
 }
 
-static void focus_forget_and_churn(void)
+static void t_focus_forget_and_churn(void)
 {
     ui_test_begin();
 
@@ -270,7 +270,7 @@ static void focus_forget_and_churn(void)
     ui_test_end();
 }
 
-static void focus_reset_preserves_panels(void)
+static void t_focus_reset_preserves_panels(void)
 {
     ui_test_begin();
 
@@ -303,7 +303,7 @@ static void focus_reset_preserves_panels(void)
     ui_test_end();
 }
 
-static void focus_unregister_middle_and_tail(void)
+static void t_focus_unregister_middle_and_tail(void)
 {
     ui_test_begin();
 
@@ -352,7 +352,7 @@ static void focus_unregister_middle_and_tail(void)
     ui_test_end();
 }
 
-static void focus_close_with_registered_panels(void)
+static void t_focus_close_with_registered_panels(void)
 {
     ui_test_begin();
 
@@ -390,7 +390,7 @@ static void focus_close_with_registered_panels(void)
     ui_test_end();
 }
 
-static void focus_cycle_empty_single(void)
+static void t_focus_cycle_empty_single(void)
 {
     ui_test_begin();
 
@@ -414,7 +414,7 @@ static void focus_cycle_empty_single(void)
     ui_test_end();
 }
 
-static void focus_cycle_wrap(void)
+static void t_focus_cycle_wrap(void)
 {
     ui_test_begin();
 
@@ -460,7 +460,7 @@ static void focus_cycle_wrap(void)
     ui_test_end();
 }
 
-static void focus_cycle_hidden_widgets(void)
+static void t_focus_cycle_hidden_widgets(void)
 {
     ui_test_begin();
 
@@ -514,7 +514,7 @@ static void focus_cycle_hidden_widgets(void)
     ui_test_end();
 }
 
-static void focus_cycle_hidden_panel(void)
+static void t_focus_cycle_hidden_panel(void)
 {
     ui_test_begin();
 
@@ -544,7 +544,7 @@ static void focus_cycle_hidden_panel(void)
     ui_test_end();
 }
 
-static void focus_widget_unregister_positions(void)
+static void t_focus_widget_unregister_positions(void)
 {
     ui_test_begin();
 
@@ -593,7 +593,7 @@ static void focus_widget_unregister_positions(void)
     ui_test_end();
 }
 
-static void focus_register_unregister_n(void)
+static void t_focus_register_unregister_n(void)
 {
     ui_test_begin();
 
@@ -638,7 +638,7 @@ static void focus_register_unregister_n(void)
     ui_test_end();
 }
 
-static void focus_cycle_collapsible_section(void)
+static void t_focus_cycle_collapsible_section(void)
 {
     ui_test_begin();
 
@@ -693,7 +693,7 @@ static void focus_cycle_collapsible_section(void)
     ui_test_end();
 }
 
-static void focus_disabled_single(void)
+static void t_focus_disabled_single(void)
 {
     ui_test_begin();
 
@@ -756,7 +756,7 @@ static void focus_disabled_single(void)
     ui_test_end();
 }
 
-static void focus_disabled_bulk(void)
+static void t_focus_disabled_bulk(void)
 {
     ui_test_begin();
 
@@ -1148,7 +1148,7 @@ static void focus_fuzz_check_invariants(
     test_scope_pop();
 }
 
-static void focus_fuzz(void)
+static void t_focus_fuzz(void)
 {
     ui_test_begin();
 

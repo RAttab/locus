@@ -66,7 +66,7 @@ static void save_check_file_fail_case(
 // save_mem tests
 // -----------------------------------------------------------------------------
 
-static void save_mem_write_read(void)
+static void t_save_mem_write_read(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -119,7 +119,7 @@ static void save_mem_write_read(void)
     save_mem_free(nullptr);
 }
 
-static void save_mem_magic(void)
+static void t_save_mem_magic(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -143,7 +143,7 @@ static void save_mem_magic(void)
     save_mem_free(save);
 }
 
-static void save_mem_growth(void)
+static void t_save_mem_growth(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -179,7 +179,7 @@ static void save_mem_growth(void)
     save_mem_free(save);
 }
 
-static void save_mem_copy_eof(void)
+static void t_save_mem_copy_eof(void)
 {
     struct save *save = save_mem_alloc();
     struct save *src = save_mem_alloc();
@@ -221,7 +221,7 @@ static void save_mem_copy_eof(void)
 // save_file tests
 // -----------------------------------------------------------------------------
 
-static void save_file_roundtrip(void)
+static void t_save_file_roundtrip(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -294,7 +294,7 @@ static void save_file_roundtrip(void)
     save_file_close(nullptr);
 }
 
-static void save_file_backup_swap(void)
+static void t_save_file_backup_swap(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -342,7 +342,7 @@ static void save_file_backup_swap(void)
     save_file_close(rbak);
 }
 
-static void save_file_create_errors(void)
+static void t_save_file_create_errors(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -378,7 +378,7 @@ static void save_file_create_errors(void)
     expect_not_null(strstr(err_buf, "save path too long"));
 }
 
-static void save_file_load_errors(void)
+static void t_save_file_load_errors(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -449,7 +449,7 @@ static void save_file_load_errors(void)
 // save_prof tests
 // -----------------------------------------------------------------------------
 
-static void save_prof_ops(void)
+static void t_save_prof_ops(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -536,7 +536,7 @@ static void save_prof_ops(void)
 // fs tests
 // -----------------------------------------------------------------------------
 
-static void save_fs_path_queries(void)
+static void t_save_fs_path_queries(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -564,7 +564,7 @@ static void save_fs_path_queries(void)
     expect(!file_exists(missing));
 }
 
-static void save_fs_dir_it(void)
+static void t_save_fs_dir_it(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -632,7 +632,7 @@ static void save_fs_dir_it(void)
     dir_it_close(nullptr);
 }
 
-static void save_fs_file_tmp_swap(void)
+static void t_save_fs_file_tmp_swap(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -691,7 +691,7 @@ static void save_fs_file_tmp_swap(void)
     expect_eq(file_len_p(target), 6);
 }
 
-static void save_fs_mfile(void)
+static void t_save_fs_mfile(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -743,7 +743,7 @@ static void save_fs_mfile(void)
     mfile_close(&mfbak);
 }
 
-static void save_fs_mfile_writer(void)
+static void t_save_fs_mfile_writer(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_test_XXXXXX");
@@ -949,7 +949,7 @@ struct save_fuzz_op
     };
 };
 
-static void save_mem_fuzz(void)
+static void t_save_mem_fuzz(void)
 {
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
     while (test_fuzz_next(&fz)) {
@@ -1151,7 +1151,7 @@ static void save_mem_fuzz(void)
     }
 }
 
-static void save_file_fuzz(void)
+static void t_save_file_fuzz(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_save_fuzz_XXXXXX");

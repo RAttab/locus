@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void layout_nil(void)
+static void t_layout_nil(void)
 {
     ui_test_begin();
 
@@ -21,7 +21,7 @@ static void layout_nil(void)
     ui_test_end();
 }
 
-static void layout_add_and_reflow(void)
+static void t_layout_add_and_reflow(void)
 {
     ui_test_begin();
 
@@ -90,7 +90,7 @@ static void layout_add_and_reflow(void)
     ui_test_end();
 }
 
-static void layout_dirs(void)
+static void t_layout_dirs(void)
 {
     ui_test_begin();
 
@@ -121,7 +121,7 @@ static void layout_dirs(void)
     ui_test_end();
 }
 
-static void layout_split(void)
+static void t_layout_split(void)
 {
     ui_test_begin();
 
@@ -159,7 +159,7 @@ static void layout_split(void)
     ui_test_end();
 }
 
-static void layout_sep_and_row(void)
+static void t_layout_sep_and_row(void)
 {
     ui_test_begin();
 
@@ -193,7 +193,7 @@ static void layout_sep_and_row(void)
     ui_test_end();
 }
 
-static void layout_tab_mid_inner(void)
+static void t_layout_tab_mid_inner(void)
 {
     ui_test_begin();
 

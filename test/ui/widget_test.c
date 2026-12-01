@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void widget_valid(void)
+static void t_widget_valid(void)
 {
     ui_test_begin();
 
@@ -21,7 +21,7 @@ static void widget_valid(void)
     ui_test_end();
 }
 
-static void widget_init_and_set_dim(void)
+static void t_widget_init_and_set_dim(void)
 {
     ui_test_begin();
 
@@ -54,7 +54,7 @@ static void widget_init_and_set_dim(void)
     ui_test_end();
 }
 
-static void widget_active_states(void)
+static void t_widget_active_states(void)
 {
     ui_test_begin();
 
@@ -85,7 +85,7 @@ static void widget_active_states(void)
     ui_test_end();
 }
 
-static void widget_hover_states(void)
+static void t_widget_hover_states(void)
 {
     ui_test_begin();
 
@@ -111,7 +111,7 @@ static void widget_hover_states(void)
     ui_test_end();
 }
 
-static void widget_visible(void)
+static void t_widget_visible(void)
 {
     ui_test_begin();
 
@@ -153,7 +153,7 @@ static void widget_visible(void)
     ui_test_end();
 }
 
-static void widget_disabled(void)
+static void t_widget_disabled(void)
 {
     ui_test_begin();
 
@@ -194,7 +194,7 @@ static void widget_disabled(void)
     ui_test_end();
 }
 
-static void widget_set_and_set_nil(void)
+static void t_widget_set_and_set_nil(void)
 {
     ui_test_begin();
 
@@ -230,7 +230,7 @@ static void widget_check_balanced_layers(struct test_loc loc)
     test_scope_pop();
 }
 
-static void widget_render_focus_direct(void)
+static void t_widget_render_focus_direct(void)
 {
     ui_test_begin();
 
@@ -306,7 +306,7 @@ static void widget_apply_state(
     }
 }
 
-static void widget_render_all_focusable(void)
+static void t_widget_render_all_focusable(void)
 {
     ui_test_begin();
 
@@ -383,7 +383,7 @@ static void widget_check_layout_unchanged(
     test_scope_pop();
 }
 
-static void widget_hidden_render_skips_layout(void)
+static void t_widget_hidden_render_skips_layout(void)
 {
     ui_test_begin();
 

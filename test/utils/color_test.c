@@ -54,7 +54,7 @@ static void color_check_hsv_to_rgb_case(
 // rgba
 // -----------------------------------------------------------------------------
 
-static void color_rgba(void)
+static void t_color_rgba(void)
 {
     struct rgba nil = rgba_nil();
     expect(rgba_is_nil(nil));
@@ -81,7 +81,7 @@ static void color_rgba(void)
 // hsv
 // -----------------------------------------------------------------------------
 
-static void color_hsv_from_rgb(void)
+static void t_color_hsv_from_rgb(void)
 {
     color_check_hsv_from_rgb_case(test_loc_here(), rgba_black(), 0.0f, 0.0f, 0.0f);
     color_check_hsv_from_rgb_case(test_loc_here(), rgba_white(), 0.0f, 0.0f, 1.0f);
@@ -104,7 +104,7 @@ static void color_hsv_from_rgb(void)
     color_check_hsv_from_rgb_case(test_loc_here(), make_rgba(50, 150, 200, 255), 200.0f / 360.0f, 0.75f, 200.0f / 255.0f);
 }
 
-static void color_hsv_to_rgb(void)
+static void t_color_hsv_to_rgb(void)
 {
     // Grayscale & black
     color_check_hsv_to_rgb_case(test_loc_here(), 0.0f, 0.0f, 0.0f, make_rgba(0, 0, 0, 255));
@@ -137,7 +137,7 @@ static void color_hsv_to_rgb(void)
     color_check_hsv_to_rgb_case(test_loc_here(), 2.0f, 1.0f, 1.0f, make_rgba(255, 0, 0, 255));
 }
 
-static void color_hsv_roundtrip(void)
+static void t_color_hsv_roundtrip(void)
 {
     static constexpr uint8_t samples[] = { 0, 1, 17, 51, 85, 127, 128, 170, 204, 238, 254, 255 };
 

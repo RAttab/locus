@@ -118,7 +118,7 @@ static void fonts_check_load_file_err(
 // cases
 // -----------------------------------------------------------------------------
 
-static void fonts_metrics(void)
+static void t_fonts_metrics(void)
 {
     engine_test_begin();
 
@@ -128,7 +128,7 @@ static void fonts_metrics(void)
     engine_test_end();
 }
 
-static void fonts_measure(void)
+static void t_fonts_measure(void)
 {
     engine_test_begin();
 
@@ -168,7 +168,7 @@ static void fonts_measure(void)
     engine_test_end();
 }
 
-static void fonts_cursor(void)
+static void t_fonts_cursor(void)
 {
     engine_test_begin();
 
@@ -199,7 +199,7 @@ static void fonts_cursor(void)
     engine_test_end();
 }
 
-static void fonts_hit_test(void)
+static void t_fonts_hit_test(void)
 {
     engine_test_begin();
 
@@ -243,7 +243,7 @@ static void fonts_hit_test(void)
     engine_test_end();
 }
 
-static void fonts_cursor_hit_multiline(void)
+static void t_fonts_cursor_hit_multiline(void)
 {
     engine_test_begin();
 
@@ -278,7 +278,7 @@ static void fonts_cursor_hit_multiline(void)
     engine_test_end();
 }
 
-static void fonts_freetype_faces_and_sizes(void)
+static void t_fonts_freetype_faces_and_sizes(void)
 {
     engine_test_begin();
 
@@ -324,7 +324,7 @@ static void fonts_freetype_faces_and_sizes(void)
     engine_test_end();
 }
 
-static void fonts_load_file(void)
+static void t_fonts_load_file(void)
 {
     engine_test_begin();
 
@@ -343,7 +343,7 @@ static void fonts_load_file(void)
     engine_test_end();
 }
 
-static void fonts_load_mem(void)
+static void t_fonts_load_mem(void)
 {
     engine_test_begin();
 
@@ -364,7 +364,7 @@ static void fonts_load_mem(void)
     engine_test_end();
 }
 
-static void fonts_load_errors_and_cap(void)
+static void t_fonts_load_errors_and_cap(void)
 {
     engine_test_begin();
 
@@ -391,7 +391,7 @@ static void fonts_load_errors_and_cap(void)
     engine_test_end();
 }
 
-static void fonts_freetype_sdf_scaling(void)
+static void t_fonts_freetype_sdf_scaling(void)
 {
     engine_test_begin();
 
@@ -436,7 +436,7 @@ static void fonts_freetype_sdf_scaling(void)
     engine_test_end();
 }
 
-static void fonts_dpi_and_anisotropic_scale(void)
+static void t_fonts_dpi_and_anisotropic_scale(void)
 {
     engine_test_begin();
 
@@ -486,7 +486,7 @@ static void fonts_dpi_and_anisotropic_scale(void)
     engine_test_end();
 }
 
-static void fonts_oversized_glyph_and_recovery(void)
+static void t_fonts_oversized_glyph_and_recovery(void)
 {
     engine_test_begin();
 
@@ -523,7 +523,7 @@ static void fonts_oversized_glyph_and_recovery(void)
     engine_test_end();
 }
 
-static void fonts_invalid_utf8_safety(void)
+static void t_fonts_invalid_utf8_safety(void)
 {
     const struct str bad_inputs[] = {
         str_lit("\x80"),                 // Bare continuation byte

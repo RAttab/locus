@@ -8,7 +8,7 @@
 // construct & normalize
 // -----------------------------------------------------------------------------
 
-static void symbol_make_and_str(void)
+static void t_symbol_make_and_str(void)
 {
     struct symbol empty = make_symbol("");
     expect_eq(empty.len, 0U);
@@ -57,7 +57,7 @@ static void symbol_make_and_str(void)
     expect_mem_eq(emb.c, embedded_nul, sizeof(embedded_nul));
 }
 
-static void symbol_concat_test(void)
+static void t_symbol_concat(void)
 {
     struct symbol cat = symbol_concat("oak_", "tree");
     expect_eq(cat.len, 8U);
@@ -68,7 +68,7 @@ static void symbol_concat_test(void)
     expect_str_eq(cat_empty.c, "leaf");
 }
 
-static void symbol_char_and_parse(void)
+static void t_symbol_char_and_parse(void)
 {
     expect(symbol_char('@'));
     expect(symbol_char('_'));
@@ -129,7 +129,7 @@ static void symbol_check_cmp_pair(
     test_scope_pop();
 }
 
-static void symbol_cmp_and_eq(void)
+static void t_symbol_cmp_and_eq(void)
 {
     symbol_check_cmp_pair(test_loc_here(), "", "", 0);
     symbol_check_cmp_pair(test_loc_here(), "abc", "abc", 0);
@@ -145,7 +145,7 @@ static void symbol_cmp_and_eq(void)
             "abcdefghijklmnopqrstuvwxyz1235", -1);
 }
 
-static void symbol_hash_test(void)
+static void t_symbol_hash(void)
 {
     // -Wshadow check: caller locals named `symbol` and `hash` must not collide.
     struct symbol symbol = make_symbol("foo");
@@ -190,7 +190,7 @@ static void symbol_check_load_fail(struct test_loc loc, const void *bytes, size_
     test_scope_pop();
 }
 
-static void symbol_save_load(void)
+static void t_symbol_save_load(void)
 {
     struct save *save = save_mem_alloc();
     require_not_null(save);
@@ -228,7 +228,7 @@ static void symbol_save_load(void)
     save_mem_free(save);
 }
 
-static void symbol_load_corruption(void)
+static void t_symbol_load_corruption(void)
 {
     symbol_check_load_fail(test_loc_here(), nullptr, 0);
 
@@ -268,16 +268,13 @@ static void symbol_load_corruption(void)
 // suite
 // -----------------------------------------------------------------------------
 
-#define symbol_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
 
 static const struct test_case symbol_tests[] = {
     test_case(symbol_make_and_str),
-    symbol_named_case(symbol_concat, symbol_concat_test),
+    test_case(symbol_concat),
     test_case(symbol_char_and_parse),
     test_case(symbol_cmp_and_eq),
-    symbol_named_case(symbol_hash, symbol_hash_test),
+    test_case(symbol_hash),
     test_case(symbol_save_load),
     test_case(symbol_load_corruption),
 };
-
-#undef symbol_named_case

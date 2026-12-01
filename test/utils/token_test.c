@@ -67,7 +67,7 @@ static void token_check_next(
 // type names, empty, & comments
 // -----------------------------------------------------------------------------
 
-static void token_type_str_test(void)
+static void t_token_type_str(void)
 {
     expect_str_eq(token_type_str(token_nil), "eof");
     expect_str_eq(token_type_str(token_open), "open");
@@ -81,7 +81,7 @@ static void token_type_str_test(void)
     expect_str_eq(token_type_str(token_comment), "comment");
 }
 
-static void token_empty_and_whitespace(void)
+static void t_token_empty_and_whitespace(void)
 {
     {
         locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
@@ -109,7 +109,7 @@ static void token_empty_and_whitespace(void)
     }
 }
 
-static void token_comments_test(void)
+static void t_token_comments(void)
 {
     {
         locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
@@ -143,7 +143,7 @@ static void token_comments_test(void)
 // lexing values
 // -----------------------------------------------------------------------------
 
-static void token_lex_symbols_atoms(void)
+static void t_token_lex_symbols_atoms(void)
 {
     static const char src[] =
             "( . sym_a @a+b/c=1<2>3* - !atom_x ?make_y "
@@ -194,7 +194,7 @@ static void token_lex_symbols_atoms(void)
     expect(token_ctx_ok(ctx));
 }
 
-static void token_lex_numbers_regs(void)
+static void t_token_lex_numbers_regs(void)
 {
     static const char src[] =
             "$0 $1 $2 $3 "
@@ -314,7 +314,7 @@ static void token_check_exact_eof_error_case(
     test_scope_pop();
 }
 
-static void token_exact_eof_edges(void)
+static void t_token_exact_eof_edges(void)
 {
     token_check_exact_eof_valid_case(test_loc_here(), "(", 1, token_open, 1, 0, nullptr);
     token_check_exact_eof_valid_case(test_loc_here(), ")", 1, token_close, 1, 0, nullptr);
@@ -366,7 +366,7 @@ static void token_exact_eof_edges(void)
 // peek, expect, & goto_close
 // -----------------------------------------------------------------------------
 
-static void token_peek_test(void)
+static void t_token_peek(void)
 {
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
             token_exact_buf_lit("(a b)");
@@ -393,7 +393,7 @@ static void token_peek_test(void)
     expect(token_ctx_ok(ctx));
 }
 
-static void token_expect_test(void)
+static void t_token_expect(void)
 {
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
             token_exact_buf_lit("sym 42");
@@ -418,7 +418,7 @@ static void token_expect_test(void)
     expect_not_null(strstr(err_buf, "unexpected token: number != symbol"));
 }
 
-static void token_goto_close_test(void)
+static void t_token_goto_close(void)
 {
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
             token_exact_buf_lit("(a (b ; (\n c) d) tail");
@@ -454,7 +454,7 @@ static void token_goto_close_test(void)
 // row:col tracking & error diagnostics
 // -----------------------------------------------------------------------------
 
-static void token_rowcol(void)
+static void t_token_rowcol(void)
 {
     // Verify row:col tracking across spaces, tabs (width 8), comments, and newlines.
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
@@ -470,7 +470,7 @@ static void token_rowcol(void)
     token_check_next(test_loc_here(), &tok, token_nil, 2, 9, 18, 0);
 }
 
-static void token_errors_and_ctx(void)
+static void t_token_errors_and_ctx(void)
 {
     // Invalid character skips token and reports 1-based row:col on stderr.
     {
@@ -641,7 +641,7 @@ static void token_fuzz_one(const uint8_t *data, size_t len, bool comments)
     expect(token_eof(&tok));
 }
 
-static void token_fuzz(void)
+static void t_token_fuzz(void)
 {
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
     while (test_fuzz_next(&fz)) {
@@ -677,22 +677,20 @@ static void token_fuzz(void)
 // suite
 // -----------------------------------------------------------------------------
 
-#define token_named_case(_name, _fn) { .name = #_name, .fn = (_fn) }
 
 static const struct test_case token_tests[] = {
-    token_named_case(token_type_str, token_type_str_test),
+    test_case(token_type_str),
     test_case(token_empty_and_whitespace),
-    token_named_case(token_comments, token_comments_test),
+    test_case(token_comments),
     test_case(token_lex_symbols_atoms),
     test_case(token_lex_numbers_regs),
     test_case(token_exact_eof_edges),
-    token_named_case(token_peek, token_peek_test),
-    token_named_case(token_expect, token_expect_test),
-    token_named_case(token_goto_close, token_goto_close_test),
+    test_case(token_peek),
+    test_case(token_expect),
+    test_case(token_goto_close),
     test_case(token_rowcol),
     test_case(token_errors_and_ctx),
     test_fuzz_case(token_fuzz),
 };
 
 #undef token_exact_buf_lit
-#undef token_named_case
