@@ -9,22 +9,48 @@
 // -----------------------------------------------------------------------------
 
 
-struct
+static struct
 {
     bool init;
+    bool focused;
 
-    struct rect area;
-    struct font_glyph glyph;
+    struct
+    {
+        atomic_bool redraw;
+        atomic_bool ready;
+        sys_ts next;
+    } wake;
 
-    struct dim viewport;
-    GLFWmonitor *monitor;
+    struct
+    {
+        struct rect area;
+        struct dim win;
+        struct dim viewport;
+        struct engine_scale scale;
+    } view;
+
     GLFWwindow *window;
-
-    threads_id thread;
-    struct threads *threads;
-
-    char mods_path[PATH_MAX];
+    struct
+    {
+        enum engine_cursor active;
+        enum engine_cursor next;
+        GLFWcursor *handles[engine_cursor_len];
+    } cursor;
 } engine = {0};
+
+static void engine_reset_fields(void)
+{
+    engine.init = false;
+    engine.focused = false;
+    atomic_store_explicit(&engine.wake.redraw, false, memory_order_release);
+    atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
+    engine.wake.next = 0;
+
+    engine.view = (typeof(engine.view)) {0};
+
+    engine.window = nullptr;
+    engine.cursor = (typeof(engine.cursor)) {0};
+}
 
 
 // -----------------------------------------------------------------------------
@@ -39,7 +65,7 @@ struct
         fprintf(stderr, "%s:%u: <err> %s: %s (%d)\n",           \
                 __FILE__, __LINE__, #p, msg, code);             \
         abort();                                                \
-    } while(false)
+    } while (false)
 
 
 [[noreturn]] static void glfw_error(int code, const char *msg)
@@ -109,6 +135,83 @@ static GLAPIENTRY void gl_error(
 }
 
 
+static void engine_apply_metrics(
+        struct dim win_dim, struct dim viewport, struct engine_scale scale)
+{
+    if (scale.x <= 0.0f) scale.x = 1.0f;
+    if (scale.y <= 0.0f) scale.y = 1.0f;
+
+    engine.view.win = win_dim;
+    engine.view.viewport = viewport;
+    engine.view.scale = scale;
+
+    if (viewport.w <= 0 || viewport.h <= 0 || win_dim.w <= 0 || win_dim.h <= 0)
+        return;
+
+    if (engine.window)
+        glViewport(0, 0, (GLsizei) viewport.w, (GLsizei) viewport.h);
+
+    unit area_w = win_dim.w;
+    unit area_h = win_dim.h;
+    if (win_dim.w == viewport.w && scale.x > 0.0f && scale.y > 0.0f) {
+        area_w = (unit) lround((double) viewport.w / (double) scale.x);
+        area_h = (unit) lround((double) viewport.h / (double) scale.y);
+    }
+
+    engine.view.area = make_rect(
+            0, 0,
+            locus_max(area_w, (unit) 1),
+            locus_max(area_h, (unit) 1));
+}
+
+static void engine_update_metrics(void)
+{
+    int win_w = 0, win_h = 0;
+    glfwGetWindowSize(engine.window, &win_w, &win_h);
+
+    int fb_w = 0, fb_h = 0;
+    glfwGetFramebufferSize(engine.window, &fb_w, &fb_h);
+
+    float scale_x = 1.0f, scale_y = 1.0f;
+    glfwGetWindowContentScale(engine.window, &scale_x, &scale_y);
+
+    engine_apply_metrics(
+            make_dim(win_w, win_h),
+            make_dim(fb_w, fb_h),
+            (struct engine_scale) { .x = scale_x, .y = scale_y });
+}
+
+static void engine_fb_size_fn(GLFWwindow *, int, int)
+{
+    engine_update_metrics();
+    engine_redraw();
+}
+
+static void engine_win_size_fn(GLFWwindow *, int, int)
+{
+    engine_update_metrics();
+    engine_redraw();
+}
+
+static void engine_scale_fn(GLFWwindow *, float, float)
+{
+    engine_update_metrics();
+    engine_redraw();
+}
+
+static void engine_refresh_fn(GLFWwindow *)
+{
+    engine_redraw();
+}
+
+static void engine_focus_fn(GLFWwindow *, int focused)
+{
+    engine.focused = focused != 0;
+    engine_redraw();
+    events_focus(engine.focused);
+}
+
+
 // -----------------------------------------------------------------------------
 // engine
 // -----------------------------------------------------------------------------
@@ -118,54 +221,64 @@ void engine_init(void)
     if (!glfwInit()) glfw_fail("glfwInit");
     glfwSetErrorCallback(&glfw_error);
 
-    engine.monitor = glfwGetPrimaryMonitor();
-    if (!engine.monitor) glfw_fail("glfwGetPrimaryMonitor");
-
-    const GLFWvidmode *mode = glfwGetVideoMode(engine.monitor);
-    if (!mode) glfw_fail("glfwGetVideoMode");
-
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_RED_BITS, mode->redBits);
-    glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
-    glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
-    glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
+#ifdef GLFW_SCALE_FRAMEBUFFER
+    glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_TRUE);
+#endif
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    engine.window = glfwCreateWindow(mode->width, mode->height, "Locus", engine.monitor, nullptr);
+    int init_w = 1280;
+    int init_h = 800;
+    GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+    if (monitor) {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        glfwGetMonitorWorkarea(monitor, &wx, &wy, &ww, &wh);
+        if (ww > 0 && wh > 0) {
+            init_w = locus_min(init_w, ww);
+            init_h = locus_min(init_h, wh);
+        }
+    }
+
+    engine.window = glfwCreateWindow(init_w, init_h, "Locus", nullptr, nullptr);
     if (!engine.window) glfw_fail("glfwCreateWindow");
+    atomic_store_explicit(&engine.wake.ready, true, memory_order_release);
 
     glfwMakeContextCurrent(engine.window);
-    glfwSwapInterval(0); // 1 for vsync
+    glfwSwapInterval(1);
 
     if (!gladLoadGL(glfwGetProcAddress)) fail("gladLoadGL");
 
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
 
-    int width = 0, height = 0;
-    glfwGetFramebufferSize(engine.window, &width, &height);
-    engine.viewport = make_dim(width, height);
-    glViewport(0, 0, width, height);
+    engine.view.area = make_rect(0, 0, locus_max(init_w, 1), locus_max(init_h, 1));
+    engine_update_metrics();
+    engine.focused = glfwGetWindowAttrib(engine.window, GLFW_FOCUSED) != 0;
 
-    glfwSetInputMode(engine.window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+    glfwSetFramebufferSizeCallback(engine.window, &engine_fb_size_fn);
+    glfwSetWindowSizeCallback(engine.window, &engine_win_size_fn);
+    glfwSetWindowContentScaleCallback(engine.window, &engine_scale_fn);
+    glfwSetWindowRefreshCallback(engine.window, &engine_refresh_fn);
+    glfwSetWindowFocusCallback(engine.window, &engine_focus_fn);
 
     events_init();
     shaders_init();
     textures_init();
-    engine.glyph = fonts_init();
+    fonts_init();
     render_init();
     ux_init();
-
-    engine.area.x = engine.area.y = 0;
-    engine.area.w = engine.glyph.w * engine_cols_len;
-    engine.area.h = (engine.area.w * engine.viewport.h) / engine.viewport.w;
 
     engine.init = true;
 }
 
 void engine_close(void)
 {
+    atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
+
     ux_close();
     render_close();
     fonts_close();
@@ -173,8 +286,19 @@ void engine_close(void)
     shaders_close();
     events_close();
 
+    for (enum engine_cursor c = 1; c < engine_cursor_len; ++c) {
+        if (engine.cursor.handles[c]) {
+            glfwDestroyCursor(engine.cursor.handles[c]);
+            engine.cursor.handles[c] = nullptr;
+        }
+    }
+    engine.cursor.active = engine_cursor_nil;
+    engine.cursor.next = engine_cursor_nil;
+
     glfwDestroyWindow(engine.window);
+    engine.window = nullptr;
     glfwTerminate();
+    engine.init = false;
 }
 
 bool engine_initialized(void)
@@ -182,135 +306,202 @@ bool engine_initialized(void)
     return engine.init;
 }
 
-void engine_test_init(struct dim cell, struct rect area)
+bool engine_has_gl(void)
 {
-    engine = (typeof(engine)) {
-        .init = true,
-        .area = area,
-        .glyph = { .w = cell.w, .h = cell.h, .baseline = cell.h },
-        .viewport = rect_dim(area),
-    };
-    fonts_test_init(engine.glyph);
+    return engine.window != nullptr;
+}
+
+void engine_test_init(struct rect area)
+{
+    engine_reset_fields();
+    engine.init = true;
+    engine.view.area = area;
+    engine.view.win = rect_dim(area);
+    engine.view.viewport = rect_dim(area);
+    engine.view.scale = (struct engine_scale) { 1.0f, 1.0f };
     render_clear();
 }
 
 void engine_test_close(void)
 {
+    atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
     render_close();
-    fonts_test_close();
-    memset(&engine, 0, sizeof(engine));
+    fonts_close();
+    engine_reset_fields();
 }
 
 
 struct rect engine_area(void)
 {
-    return engine.area;
-}
-
-struct dim engine_cell(void)
-{
-    return make_dim(
-            engine.glyph.w,
-            engine.glyph.h);
-}
-
-unit engine_cell_baseline(void)
-{
-    return engine.glyph.baseline;
-}
-
-struct dim engine_dim(unit cols, unit rows)
-{
-    return make_dim(
-            cols * engine.glyph.w,
-            rows * engine.glyph.h);
-}
-
-struct dim engine_dim_margin(unit cols, unit rows, struct dim margin)
-{
-    return make_dim(
-            (cols * engine.glyph.w) + (margin.w * 2),
-            (rows * engine.glyph.h) + (margin.h * 2));
+    return engine.view.area;
 }
 
 struct dim engine_viewport(void)
 {
-    return engine.viewport;
+    return engine.view.viewport;
 }
 
-struct dpi engine_dpi(void)
+struct engine_scale engine_scale(void)
 {
-    int hmm = 0, vmm = 0;
-    glfwGetMonitorPhysicalSize(engine.monitor, &hmm, &vmm);
-    const GLFWvidmode* mode = glfwGetVideoMode(engine.monitor);
-
-    constexpr float factor = 25.4f; // mm to inches conversion factor.
-    return (struct dpi) {
-        .h = (mode->width * factor) / hmm,
-        .v = (mode->height * factor) / vmm,
-    };
+    return engine.view.scale;
 }
 
-GLFWwindow *engine_window(void)
+void engine_set_title(const char *title)
+{
+    assert(title);
+    if (engine.window) glfwSetWindowTitle(engine.window, title);
+}
+
+void engine_set_cursor(enum engine_cursor cursor)
+{
+    assert(cursor < engine_cursor_len);
+    engine.cursor.next = cursor;
+}
+
+static void engine_cursor_apply(void)
+{
+    if (!engine.window) return;
+
+    enum engine_cursor cursor = engine.cursor.next;
+    if (cursor == engine.cursor.active) return;
+
+    if (cursor == engine_cursor_nil) {
+        glfwSetCursor(engine.window, nullptr);
+        engine.cursor.active = cursor;
+        return;
+    }
+
+    if (!engine.cursor.handles[cursor]) {
+        int shape = GLFW_ARROW_CURSOR;
+        switch (cursor)
+        {
+        case engine_cursor_arrow:     { shape = GLFW_ARROW_CURSOR; break; }
+        case engine_cursor_ibeam:     { shape = GLFW_IBEAM_CURSOR; break; }
+        case engine_cursor_hand:      { shape = GLFW_HAND_CURSOR; break; }
+        case engine_cursor_crosshair: { shape = GLFW_CROSSHAIR_CURSOR; break; }
+        case engine_cursor_hresize:   { shape = GLFW_HRESIZE_CURSOR; break; }
+        case engine_cursor_vresize:   { shape = GLFW_VRESIZE_CURSOR; break; }
+        default:                      { assert(false); }
+        }
+        engine.cursor.handles[cursor] = glfwCreateStandardCursor(shape);
+    }
+
+    glfwSetCursor(engine.window, engine.cursor.handles[cursor]);
+    engine.cursor.active = cursor;
+}
+
+void engine_clipboard_set(const struct strbuf *text)
+{
+    if (!engine.window) return;
+    glfwSetClipboardString(engine.window, text ? strbuf_cstr(text) : "");
+}
+
+struct str engine_clipboard_get(struct strbuf *scratch)
+{
+    assert(scratch);
+    strbuf_clear(scratch);
+    if (!engine.window) return str_nil();
+
+    const char *cstr = glfwGetClipboardString(engine.window);
+    if (!cstr || !*cstr) return str_nil();
+
+    strbuf_set_cstr(scratch, cstr);
+    return strbuf_str(scratch);
+}
+
+static GLFWwindow *engine_window(void)
 {
     return engine.window;
+}
+
+static struct dim engine_win_dim(void)
+{
+    return engine.view.win;
 }
 
 // -----------------------------------------------------------------------------
 // loop
 // -----------------------------------------------------------------------------
 
-static bool engine_step(void)
+void engine_redraw(void)
 {
-    if (engine.threads && threads_done(engine.threads, engine.thread))
-        return false;
+    atomic_store_explicit(&engine.wake.redraw, true, memory_order_release);
+    if (atomic_load_explicit(&engine.wake.ready, memory_order_acquire))
+        glfwPostEmptyEvent();
+}
 
-    events_poll();
-    if (glfwWindowShouldClose(engine_window())) return false;
+void engine_wake_at(sys_ts deadline)
+{
+    if (!deadline) return;
+    if (!engine.wake.next || deadline < engine.wake.next)
+        engine.wake.next = deadline;
+}
+
+sys_ts engine_test_take_wake(void)
+{
+    sys_ts next = engine.wake.next;
+    engine.wake.next = 0;
+    return next;
+}
+
+static void engine_wake_reset(void)
+{
+    atomic_store_explicit(&engine.wake.redraw, false, memory_order_release);
+    engine.wake.next = 0;
+}
+
+static void engine_step_frame(void)
+{
+    engine.cursor.next = engine_cursor_arrow;
     ux_event();
 
-    render_clear();
-    {
+    if (engine.view.viewport.w > 0 && engine.view.viewport.h > 0) {
+        render_clear();
         ux_render();
+        render_draw();
     }
-    render_draw();
 
-    return true;
+    engine_cursor_apply();
 }
 
 void engine_loop(void)
 {
-    constexpr sys_ts period = sys_sec / engine_frame_rate;
+    engine_wake_reset();
+    engine_step_frame();
 
-    sys_ts ts = sys_now();
-    while (engine_step()) ts = sys_sleep_until(ts + period);
-}
+    while (true) {
+        events_clear();
 
-bool engine_done(void)
-{
-    return threads_done(engine.threads, engine.thread);
-}
+        if (atomic_load_explicit(&engine.wake.redraw, memory_order_acquire))
+            glfwPollEvents();
+        else if (!engine.wake.next)
+            glfwWaitEvents();
+        else {
+            sys_ts now = sys_now();
+            if (now >= engine.wake.next)
+                glfwPollEvents();
+            else
+                glfwWaitEventsTimeout((double) (engine.wake.next - now) / (double) sys_sec);
+        }
 
-static void engine_run(void *)
-{
-    engine_loop();
-}
+        if (glfwWindowShouldClose(engine.window)) break;
 
-void engine_fork(void)
-{
-    engine.threads = threads_alloc(threads_pool_engine);
-    engine.thread = threads_fork(engine.threads, engine_run, nullptr);
-}
+        bool due = engine.wake.next && sys_now() >= engine.wake.next;
+        bool dirty = atomic_exchange_explicit(&engine.wake.redraw, false, memory_order_acq_rel);
+        bool has_ev = events_any();
+        if (!due && !dirty && !has_ev) continue;
 
-void engine_join(void)
-{
-    threads_join(engine.threads, engine.thread);
-    threads_free(engine.threads);
+        engine.wake.next = 0;
+        engine_step_frame();
+    }
 }
 
 void engine_quit(void)
 {
-    glfwSetWindowShouldClose(engine.window, GLFW_TRUE);
+    if (engine.window) {
+        glfwSetWindowShouldClose(engine.window, GLFW_TRUE);
+        glfwPostEmptyEvent();
+    }
 }
 
 
@@ -318,26 +509,12 @@ void engine_quit(void)
 // populate
 // -----------------------------------------------------------------------------
 
-static void engine_populate_impl(void)
-{
-}
-
 void engine_populate(void)
 {
-    snprintf(engine.mods_path, sizeof(engine.mods_path),
-            "%s/.locus", path_home());
+    char path[PATH_MAX] = {0};
+    snprintf(path, sizeof(path), "%s/.locus", path_home());
 
-    int ret = mkdir(engine.mods_path, 0740);
+    int ret = mkdir(path, 0740);
     if (ret && errno != EEXIST)
-        failf_errno("unable to create mods dir '%s'", engine.mods_path);
-
-    engine_populate_impl();
-}
-
-void engine_populate_tests(void)
-{
-    threads_init(threads_profile_local);
-    snprintf(engine.mods_path, sizeof(engine.mods_path), "./res/mods");
-
-    engine_populate_impl();
+        failf_errno("unable to create data dir '%s'", path);
 }

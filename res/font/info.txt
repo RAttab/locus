@@ -1,2 +1,4 @@
-﻿license: SIL Open Font License (OFL)
+﻿typefaces: IBM Plex Sans, IBM Plex Mono
+license: SIL Open Font License (OFL)
 link: https://www.fontspace.com/ibm-plex-mono-font-f32715
+link: https://github.com/IBM/plex

@@ -11,7 +11,7 @@ static void scroll_bounds_and_move(void)
 {
     ui_test_begin();
 
-    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), engine_cell());
+    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), make_dim(8, 16));
     ui_scroll_move_rows(&s, 5);
     ui_scroll_move_cols(&s, 5);
     expect_eq(ui_scroll_first_row(&s), 0);
@@ -45,7 +45,7 @@ static void scroll_visible_and_zero_guard(void)
 {
     ui_test_begin();
 
-    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), engine_cell());
+    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), make_dim(8, 16));
     ui_scroll_update_rows(&s, 50);
     ui_scroll_update_cols(&s, 40);
 
@@ -85,7 +85,7 @@ static void scroll_drag_and_wheel(void)
     ui_test_begin();
 
     // Deliberately wide aspect (w=400, h=80) to catch w.h vs w.w divisor bugs.
-    struct ui_scroll s = ui_scroll_new(make_dim(400, 80), engine_cell());
+    struct ui_scroll s = ui_scroll_new(make_dim(400, 80), make_dim(8, 16));
     ui_scroll_update_cols(&s, 100);
 
     struct ui_layout layout = ui_test_layout();
@@ -95,42 +95,51 @@ static void scroll_drag_and_wheel(void)
 
     // Horizontal scrollbar sits at bottom row: y = 80 - 16 + (8 - 4) = 68, x = 0..200.
     unit bar_y = s.w.y + s.w.h - (s.cell.h / 2);
-    ev_test_mouse(make_pos(s.w.x + 20, bar_y), true);
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(make_pos(s.w.x + 20, bar_y), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_scroll_event(&s);
     expect_eq(s.drag.type, ui_scroll_cols);
     expect_null(ev_next_button(nullptr));
-    ev_test_reset();
+    ev_inject_reset();
 
     // Drag +80 px horizontally -> bar=80 -> first = (80 * 100) / 400 = 20.
-    ev_test_mouse(make_pos(s.w.x + 100, bar_y), true);
+    ev_inject_mouse(make_pos(s.w.x + 100, bar_y), true);
     ui_scroll_event(&s);
     expect_eq(ui_scroll_first_col(&s), 20);
 
     // Negative drag clamp (bar < s.w.x) -> first = 0.
-    ev_test_mouse(make_pos(s.w.x - 50, bar_y), true);
+    ev_inject_mouse(make_pos(s.w.x - 50, bar_y), true);
     ui_scroll_event(&s);
     expect_eq(ui_scroll_first_col(&s), 0);
 
     // Release drag.
-    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     ui_scroll_event(&s);
     expect_eq(s.drag.type, ui_scroll_nil);
-    ev_test_reset();
+    ev_inject_reset();
 
-    // Wheel scroll inside moves cols/rows; outside does not.
+    // Wheel scroll inside moves cols/rows; fractional ticks accumulate symmetrically.
     ui_scroll_update_rows(&s, 40);
-    ev_test_mouse(make_pos(s.w.x + 10, s.w.y + 10), true);
-    ev_test_scroll(3, -4);
+    ev_inject_mouse(make_pos(s.w.x + 10, s.w.y + 10), true);
+    ev_inject_scroll(3.0, -4.0);
     ui_scroll_event(&s);
     expect_eq(ui_scroll_first_row(&s), 4);
     expect_eq(ui_scroll_first_col(&s), 3);
     expect_null(ev_next_scroll(nullptr));
 
-    ev_test_mouse(make_pos(700, 700), true);
-    ev_test_scroll(2, -2);
+    ev_inject_scroll(0.5, -0.4);
     ui_scroll_event(&s);
     expect_eq(ui_scroll_first_row(&s), 4);
+    expect_eq(ui_scroll_first_col(&s), 3);
+    ev_inject_scroll(0.6, -0.7);
+    ui_scroll_event(&s);
+    expect_eq(ui_scroll_first_row(&s), 5);
+    expect_eq(ui_scroll_first_col(&s), 4);
+
+    ev_inject_mouse(make_pos(700, 700), true);
+    ev_inject_scroll(2.0, -2.0);
+    ui_scroll_event(&s);
+    expect_eq(ui_scroll_first_row(&s), 5);
     expect_not_null(ev_next_scroll(nullptr));
 
     ui_scroll_free(&s);
@@ -142,7 +151,7 @@ static void scroll_vertical_drag_page_and_center(void)
     ui_test_begin();
 
     // Tall aspect (w=80, h=400) to test vertical drag and page/center operations.
-    struct ui_scroll s = ui_scroll_new(make_dim(80, 400), engine_cell());
+    struct ui_scroll s = ui_scroll_new(make_dim(80, 400), make_dim(8, 16));
     ui_scroll_update_rows(&s, 100);
     ui_scroll_update_cols(&s, 40);
 
@@ -180,29 +189,29 @@ static void scroll_vertical_drag_page_and_center(void)
     render_clear();
 
     unit bar_x = s.w.x + s.w.w - (s.cell.w / 2);
-    ev_test_mouse(make_pos(bar_x, s.w.y + 10), true);
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(make_pos(bar_x, s.w.y + 10), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_scroll_event(&s);
     expect_eq(s.drag.type, ui_scroll_rows);
-    ev_test_reset();
+    ev_inject_reset();
 
     // Drag +100 px vertically -> bar=100 -> first = (100 * 100) / 400 = 25.
-    ev_test_mouse(make_pos(bar_x, s.w.y + 110), true);
+    ev_inject_mouse(make_pos(bar_x, s.w.y + 110), true);
     ui_scroll_event(&s);
     expect_eq(ui_scroll_first_row(&s), 25);
 
     // Negative drag clamp (bar < s.w.y) -> first = 0.
-    ev_test_mouse(make_pos(bar_x, s.w.y - 50), true);
+    ev_inject_mouse(make_pos(bar_x, s.w.y - 50), true);
     ui_scroll_event(&s);
     expect_eq(ui_scroll_first_row(&s), 0);
 
-    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     ui_scroll_event(&s);
     expect_eq(s.drag.type, ui_scroll_nil);
-    ev_test_reset();
+    ev_inject_reset();
 
     // Zero-dimension scroll: render must not underflow visible, drag must not div-by-zero.
-    struct ui_scroll zero = ui_scroll_new(make_dim(0, 0), engine_cell());
+    struct ui_scroll zero = ui_scroll_new(make_dim(0, 0), make_dim(8, 16));
     ui_scroll_update_rows(&zero, 10);
     ui_scroll_update_cols(&zero, 10);
     layout = ui_test_layout();
@@ -212,7 +221,7 @@ static void scroll_vertical_drag_page_and_center(void)
     expect_eq(zero.cols.visible, 0);
 
     zero.drag = (typeof(zero.drag)) { .type = ui_scroll_rows, .start = 0, .bar = 20 };
-    ev_test_mouse(make_pos(10, 10), true);
+    ev_inject_mouse(make_pos(10, 10), true);
     ui_scroll_event(&zero);
     expect_eq(ui_scroll_first_row(&zero), 0);
 

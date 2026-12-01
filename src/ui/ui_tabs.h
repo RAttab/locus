@@ -14,7 +14,7 @@ struct ui_tabs_style
 {
     unit margin;
     struct dim pad;
-    enum render_font font, bold;
+    struct font_spec font, bold;
     struct rgba fg, line, hover, pressed;
 };
 
@@ -36,6 +36,7 @@ struct ui_tabs
     struct ui_tabs_style s;
 
     size_t chars;
+    struct { unit x, w; } last;
 
     bool update;
     struct { bool show; unit x, w; } left, right;

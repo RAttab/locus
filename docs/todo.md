@@ -17,40 +17,14 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Engine — `engine` Desktop Modernization
+## Utils — Growable Array / Buffer Utility
 
-*Convert the fullscreen game shell into an event-driven desktop editor shell.*
-
-- **`[design]` Investigate removing GLFW for native Linux windowing**:
-  - Evaluate replacing `glfw3` with a direct Wayland / X11 + EGL/GLX +
-    `xkbcommon` backend *before* writing windowed mode, resize, and clipboard
-    code so platform integration is implemented once.
-
-- **`[design]` -> `[neon]` Windowed desktop app, DPI-fixed UI, & resize reflow**:
-  - Switch from primary-monitor fullscreen to a standard, resizable desktop
-    window with OS clipboard integration (`ui_clipboard`).
-  - Decouple `engine_area()` from `viewport.w / 240` so UI coordinates map 1:1
-    to window space, UI font size stays fixed across resizes, `ev_mouse_convert()`
-    (`src/engine/events.c:219`) matches `engine_area()` exactly, and `ux` slots /
-    `ui_layout` containers reflow cleanly on resize.
-
-- **`[design]` -> `[neon]` Render-as-needed loop & one-time worker threads**:
-  - Switch `engine_loop()` from fixed 60 Hz polling to event-blocking +
-    dirty/timer invalidation (e.g., caret blink) so idle CPU/GPU usage is zero.
-  - Replace Legion's CPU-pinned persistent thread pools (`src/engine/threads.{h,c}`)
-    with on-demand one-shot worker threads (dropping the `>= 4` core assertion).
-
-- **`[design]` -> `[neon]` Flexible proportional & multi-size font system**:
-  - Replace static uniform-cell monospace font arrays (`src/engine/fonts.c`,
-    `render.c`, and `ui` cell-grid assumptions) with variable-width glyph
-    metrics (advance/bearing/kerning) and multi-size glyph atlases or SDF/MSDF
-    *(superseding `fonts_face_pt()`'s broken binary search at `fonts.c:136`)*.
-
-- **`[neon]` Add headless `engine` unity test suite (`test/engine_test.c`)**:
-  - Add `test/engine_test.c` + `test/engine/*_test.c` (registered in `TEST ?=`)
-    covering pure-logic and headless engine subsystems (geometry/types,
-    event routing & mouse coordinate projection, render layer/batching logic,
-    font glyph metrics/layout, and worker threads).
+- **`[design]` -> `[neon]` Add reusable growable array helper in `src/utils/`**:
+  - Replace repeated manual `{ data, len, cap }` doubling/reserve boilerplate
+    (e.g., `fonts.glyphs`, `fonts.atlas.scratch`, `render_buffer`, `ui_list`,
+    `ui_tree`, `ui_tabs`) with a type-safe in-place growable array/reserve
+    utility in `src/utils/` (distinct from FAM-based `vec*`), with unit tests
+    and migration of existing call sites.
 
 ---
 
@@ -87,6 +61,10 @@ section when empty). Tasks are tagged by execution tier (see
 
 *Parked until foundation stages (`Build` through `Docs`) are complete:*
 
+- **User config & window state persistence (`~/.locus/config`)**: Save and
+  restore window position, size, maximized/windowed state, and monitor across
+  sessions using `utils/config` so Locus re-opens where it was last closed
+  (with safe clamping when monitors change).
 - **Grid + print DPI coordinate system (`editor/coord`)**: Replace Legion's
   `top.area.sector` `struct coord` (`src/editor/coord.{h,c}`, including its
   `1 <<` shift-width and half-open/closed rect bugs) with a print-map coordinate

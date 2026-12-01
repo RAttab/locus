@@ -32,6 +32,7 @@ extern struct ui_style
 
     } rgba;
 
+    struct { struct font_spec base, bold, italic, mono; } font;
     struct { struct dim box; } pad;
     struct { sys_ts blink; } carret;
 

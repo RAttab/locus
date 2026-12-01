@@ -18,6 +18,7 @@ struct ui_widget
     bool visible;
     bool disabled;
 
+    struct dim size; // Requested size (axes may be ui_layout_inf)
     union
     {
         struct rect r;
@@ -36,6 +37,7 @@ static inline struct ui_widget make_ui_widget(struct dim d)
     return (struct ui_widget) {
         .magic = ui_widget_magic,
         .visible = true,
+        .size = d,
         .r = make_rect(0, 0, d.w, d.h),
     };
 }
@@ -43,6 +45,20 @@ static inline struct ui_widget make_ui_widget(struct dim d)
 static inline bool ui_widget_valid(const struct ui_widget *w)
 {
     return w && w->magic == ui_widget_magic;
+}
+
+static inline void ui_widget_init(struct ui_widget *w, struct dim d)
+{
+    assert(w);
+    *w = make_ui_widget(d);
+}
+
+static inline void ui_widget_set_dim(void *elem, struct dim d)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    w->size = d;
+    w->dim = d;
 }
 
 static inline bool ui_widget_active(const void *elem)

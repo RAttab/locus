@@ -11,7 +11,7 @@
 void ui_link_style_default(struct ui_style *s)
 {
     s->link = (struct ui_link_style) {
-        .font = font_base,
+        .font = s->font.base,
 #define make_from(src) { .fg = (src).fg, .bg = (src).bg }
         .idle =     make_from(s->rgba.link.idle),
         .hover =    make_from(s->rgba.link.hover),
@@ -31,7 +31,7 @@ struct ui_link ui_link_new(struct ui_str str)
     const struct ui_link_style *s = &ui_st.link;
 
     return (struct ui_link) {
-        .w = make_ui_widget(engine_dim(ui_str_cols(&str), 1)),
+        .w = make_ui_widget(ui_str_dim(&str, s->font)),
         .s = *s,
         .str = str,
     };
@@ -69,6 +69,7 @@ void ui_link_render(struct ui_link *link, struct ui_layout *layout)
 
     bool in = ui_widget_hover(link);
     bool down = ev_button_down(ev_button_left);
+    if (in) engine_set_cursor(engine_cursor_hand);
 
     if (link->w.disabled) {
         fg = link->s.disabled.fg;
@@ -87,16 +88,16 @@ void ui_link_render(struct ui_link *link, struct ui_layout *layout)
         bg = link->s.idle.bg;
     }
 
-    const render_layer layer = render_layer_push(1);
+    const render_layer layer_bg = render_layer_push(2);
+    const render_layer layer_fg = layer_bg + 1;
+
+    if (!rgba_is_nil(bg))
+        render_rect_fill(layer_bg, bg, link->w.r);
 
     struct str s = ui_str_str(&link->str);
-    if (s.len) {
-        render_font_bg(
-                layer, link->s.font,
-                fg, bg, rect_pos(link->w.r),
-                s.str, s.len);
-    }
-    ui_widget_render_focus(layer, link);
+    if (s.len)
+        render_text(layer_fg, link->s.font, fg, rect_pos(link->w.r), s);
+    ui_widget_render_focus(layer_fg, link);
 
     render_layer_pop();
 }

@@ -12,7 +12,7 @@
 
 struct ui_tooltip_style
 {
-    enum render_font font;
+    struct font_spec font;
     struct rgba fg, bg, border;
     struct dim pad;
 };

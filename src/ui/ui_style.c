@@ -58,6 +58,13 @@ void ui_style_init(void)
         s->rgba.map.active.arcs = 5;
     }
 
+    { // font
+        s->font.base = make_font(font_face_ui, 14);
+        s->font.bold = make_font(font_face_ui_bold, 14);
+        s->font.italic = make_font(font_face_ui_italic, 14);
+        s->font.mono = make_font(font_face_mono, 14);
+    }
+
     { // pad
         s->pad.box = make_dim(6, 2);
     }

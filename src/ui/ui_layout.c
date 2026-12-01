@@ -12,8 +12,8 @@ extern inline struct ui_layout ui_layout_nil(void);
 
 void ui_layout_resize(struct ui_layout *layout, struct dim dim)
 {
-    layout->base.dim = dim;
-    layout->row.dim = make_dim(dim.w, 0);
+    layout->base.dim = make_dim(locus_max(dim.w, 0), locus_max(dim.h, 0));
+    layout->row.dim = make_dim(layout->base.dim.w, 0);
 }
 
 struct ui_layout make_ui_layout(struct pos pos, struct dim dim)
@@ -29,34 +29,32 @@ struct ui_layout make_ui_layout(struct pos pos, struct dim dim)
 
 struct dim ui_layout_remaining(struct ui_layout *layout)
 {
-    return make_dim(
-            layout->row.dim.w,
-            layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y));
+    unit h = layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y);
+    return make_dim(locus_max(layout->row.dim.w, 0), locus_max(h, 0));
 }
 
 void ui_layout_add(struct ui_layout *layout, struct ui_widget *widget)
 {
     assert(ui_widget_valid(widget));
 
-    if (widget->w == ui_layout_inf)
-        widget->w = layout->row.dim.w;
-    if (widget->h == ui_layout_inf)
-        widget->h = layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y);
+    struct dim rem = ui_layout_remaining(layout);
 
-    assert(layout->row.dim.w >= widget->w);
-    assert(layout->row.pos.y + widget->h <= layout->base.pos.y + layout->base.dim.h);
+    unit w = widget->size.w == ui_layout_inf ? rem.w : widget->size.w;
+    unit h = widget->size.h == ui_layout_inf ? rem.h : widget->size.h;
+    w = locus_bound(w, 0, rem.w);
+    h = locus_bound(h, 0, rem.h);
 
-    layout->row.dim.w -= widget->w;
-    layout->row.dim.h = locus_max(layout->row.dim.h, widget->h);
+    layout->row.dim.w = rem.w - w;
+    layout->row.dim.h = locus_max(layout->row.dim.h, h);
 
-    widget->r = rect_set_pos(widget->r, layout->row.pos);
+    widget->r = make_rect(layout->row.pos.x, layout->row.pos.y, w, h);
 
     if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right)
-        layout->row.pos.x += widget->w;
+        layout->row.pos.x += w;
     else widget->x += layout->row.dim.w;
 
     if ((layout->dir & ui_layout_vert_mask) == ui_layout_down_up)
-        widget->y = layout->base.pos.y + layout->base.dim.h - widget->h;
+        widget->y = layout->base.pos.y + layout->base.dim.h - h;
 }
 
 struct ui_layout ui_layout_inner(struct ui_layout *layout)
@@ -66,11 +64,10 @@ struct ui_layout ui_layout_inner(struct ui_layout *layout)
 
 struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
 {
-    assert(width <= layout->row.dim.w);
-    unit height = layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y);
+    struct dim rem = ui_layout_remaining(layout);
+    width = locus_bound(width, 0, rem.w);
 
-    struct ui_layout inner =
-        make_ui_layout(layout->row.pos, make_dim(width,  height));
+    struct ui_layout inner = make_ui_layout(layout->row.pos, make_dim(width, rem.h));
 
     if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right) {
         layout->row.pos.x += width;
@@ -81,7 +78,7 @@ struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
         inner.base.pos.x = inner.row.pos.x;
     }
 
-    layout->base.dim.w = layout->row.dim.w - width;
+    layout->base.dim.w = rem.w - width;
     layout->row.dim.w = layout->base.dim.w;
 
     return inner;
@@ -89,20 +86,22 @@ struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
 
 struct ui_layout ui_layout_split_y(struct ui_layout *layout, unit height)
 {
-    assert(height <= layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y));
-    unit width = layout->base.dim.w;
+    struct dim rem = ui_layout_remaining(layout);
+    height = locus_bound(height, 0, rem.h);
+    unit width = locus_max(layout->base.dim.w, 0);
 
     struct ui_layout inner =
-        make_ui_layout(layout->row.pos, make_dim(width,  height));
+        make_ui_layout(layout->row.pos, make_dim(width, height));
 
     if ((layout->dir & ui_layout_vert_mask) == ui_layout_up_down) {
         layout->row.pos.y += height;
         layout->base.pos.y = layout->row.pos.y;
+        layout->base.dim.h = rem.h - height;
     }
     else {
         inner.base.pos.y = layout->base.pos.y + (layout->base.dim.h - height);
         inner.row.pos.y = inner.base.pos.y;
-        layout->base.dim.h -= height;
+        layout->base.dim.h = locus_max(layout->base.dim.h - height, 0);
     }
 
     return inner;
@@ -110,21 +109,22 @@ struct ui_layout ui_layout_split_y(struct ui_layout *layout, unit height)
 
 void ui_layout_sep_x(struct ui_layout *layout, unit px)
 {
-    assert(layout->row.dim.w >= px);
+    unit rem_w = locus_max(layout->row.dim.w, 0);
+    px = locus_bound(px, 0, rem_w);
 
     if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right)
         layout->row.pos.x += px;
-    layout->row.dim.w -= px;
+    layout->row.dim.w = rem_w - px;
 }
 
 void ui_layout_sep_col(struct ui_layout *layout)
 {
-    ui_layout_sep_x(layout, engine_cell().w);
+    ui_layout_sep_x(layout, font_metrics(ui_st.font.base).space_w);
 }
 
 void ui_layout_sep_cols(struct ui_layout *layout, size_t n)
 {
-    ui_layout_sep_x(layout, n * engine_cell().w);
+    ui_layout_sep_x(layout, (unit) n * font_metrics(ui_st.font.base).space_w);
 }
 
 void ui_layout_tab(struct ui_layout *layout, size_t n)
@@ -132,49 +132,62 @@ void ui_layout_tab(struct ui_layout *layout, size_t n)
     // \todo I don't have a need for it yet.
     assert(layout->dir == ui_layout_left_right);
 
-    unit w = n * engine_cell().w;
+    unit tab_w = (unit) n * font_metrics(ui_st.font.base).space_w;
+    unit w = locus_min(tab_w, locus_max(layout->base.dim.w, 0));
     unit x = layout->base.pos.x + w;
+    if (x <= layout->row.pos.x) return;
 
-    assert(w <= layout->base.dim.w);
-    assert(x >= layout->row.pos.x);
-
-    layout->row.dim.w -= x - layout->row.pos.x;
-    layout->row.pos.x = x;
+    unit dx = locus_min(x - layout->row.pos.x, locus_max(layout->row.dim.w, 0));
+    layout->row.dim.w -= dx;
+    layout->row.pos.x += dx;
 }
 
 void ui_layout_mid(struct ui_layout *layout, unit width)
 {
-    unit x = layout->base.pos.x + (layout->base.dim.w/2 - width/2);
-    assert(layout->row.pos.x < x);
+    unit rem_w = locus_max(layout->row.dim.w, 0);
+    width = locus_bound(width, 0, locus_max(layout->base.dim.w, 0));
+    unit x = layout->base.pos.x + (layout->base.dim.w / 2 - width / 2);
+    if (x < layout->row.pos.x) {
+        layout->row.dim.w = locus_min(width, rem_w);
+        return;
+    }
+
+    unit right = layout->row.pos.x + rem_w;
     layout->row.pos.x = x;
-    layout->row.dim.w = width;
+    layout->row.dim.w = locus_max(locus_min(width, right - x), 0);
 }
 
 
 void ui_layout_sep_y(struct ui_layout *layout, unit px)
 {
     assert(layout->row.dim.h == 0);
-    assert(layout->row.pos.y + px <= layout->base.pos.y + layout->base.dim.h);
+    unit rem_h = locus_max(
+            layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y), 0);
+    px = locus_bound(px, 0, rem_h);
 
     if ((layout->dir & ui_layout_vert_mask) == ui_layout_up_down)
         layout->row.pos.y += px;
-    else layout->base.dim.h -= px;
+    else layout->base.dim.h = locus_max(layout->base.dim.h - px, 0);
 }
 
 void ui_layout_sep_row(struct ui_layout *layout)
 {
-    ui_layout_sep_y(layout, engine_cell().h);
+    ui_layout_sep_y(layout, font_metrics(ui_st.font.base).line_h);
 }
 
 void ui_layout_next_row(struct ui_layout *layout)
 {
+    unit rem_h = locus_max(
+            layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y), 0);
+    unit step = locus_bound(layout->row.dim.h, 0, rem_h);
+
     layout->row.pos.x = layout->base.pos.x;
 
     if ((layout->dir & ui_layout_vert_mask) == ui_layout_up_down)
-        layout->row.pos.y += layout->row.dim.h;
-    else layout->base.dim.h -= layout->row.dim.h;
+        layout->row.pos.y += step;
+    else layout->base.dim.h = locus_max(layout->base.dim.h - step, 0);
 
-    layout->row.dim.w = layout->base.dim.w;
+    layout->row.dim.w = locus_max(layout->base.dim.w, 0);
     layout->row.dim.h = 0;
 }
 

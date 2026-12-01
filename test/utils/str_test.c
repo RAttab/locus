@@ -274,6 +274,16 @@ static void str_predicates(void)
     expect(!str_is_space((char) 0x7F));
     expect(!str_is_space((char) 0x80));
     expect(!str_is_space((char) 0xFF));
+
+    expect(str_is_ctrl('\0'));
+    expect(str_is_ctrl('\t'));
+    expect(str_is_ctrl('\n'));
+    expect(str_is_ctrl(0x1F));
+    expect(str_is_ctrl(0x7F));
+    expect(!str_is_ctrl(' '));
+    expect(!str_is_ctrl('~'));
+    expect(!str_is_ctrl(0x80));
+    expect(!str_is_ctrl(0x00E9));
 }
 
 
@@ -936,6 +946,63 @@ static void str_rowcol(void)
 }
 
 
+static void str_utf8(void)
+{
+    // Round-trip 1-, 2-, 3-, and 4-byte codepoints.
+    static const struct { uint32_t cp; size_t len; } valid[] = {
+        { 'A', 1 },
+        { 0x00E9, 2 },    // 'é'
+        { 0x20AC, 3 },    // '€'
+        { 0x1F600, 4 },   // '😀'
+        { 0x10FFFF, 4 },
+    };
+
+    for (size_t i = 0; i < array_len(valid); ++i) {
+        char buf[4] = {0};
+        size_t len = str_utf8_encode(valid[i].cp, buf);
+        expect_eq(len, valid[i].len);
+
+        const char *it = buf;
+        expect_eq(str_utf8_decode(&it, buf + len), valid[i].cp);
+        expect_eq(it, buf + len);
+    }
+
+    // Invalid codepoints rejected by encoder.
+    char buf[4] = {0};
+    expect_eq(str_utf8_encode(0xD800, buf), 0U);
+    expect_eq(str_utf8_encode(0xDFFF, buf), 0U);
+    expect_eq(str_utf8_encode(0x110000, buf), 0U);
+
+    // Invalid sequences yield replacement char without stalling.
+    const struct str bad[] = {
+        str_lit("\x80"),
+        str_lit("\xC0\xAF"),
+        str_lit("\xE2\x80"),
+        str_lit("\xED\xA0\x80"),
+        str_lit("\xF4\x90\x80\x80"),
+    };
+    for (size_t i = 0; i < array_len(bad); ++i) {
+        const char *it = bad[i].str;
+        expect_eq(str_utf8_decode(&it, bad[i].str + bad[i].len), str_utf8_replacement);
+        expect_eq(it, bad[i].str + 1);
+    }
+
+    // Boundary stepping across "aé€😀": offsets 0, 1, 3, 6, 10.
+    const struct str s = str_lit("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    expect_eq(str_utf8_next(s, 0), 1U);
+    expect_eq(str_utf8_next(s, 1), 3U);
+    expect_eq(str_utf8_next(s, 3), 6U);
+    expect_eq(str_utf8_next(s, 6), 10U);
+    expect_eq(str_utf8_next(s, 10), 10U);
+
+    expect_eq(str_utf8_prev(s, 10), 6U);
+    expect_eq(str_utf8_prev(s, 6), 3U);
+    expect_eq(str_utf8_prev(s, 3), 1U);
+    expect_eq(str_utf8_prev(s, 1), 0U);
+    expect_eq(str_utf8_prev(s, 0), 0U);
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -952,4 +1019,5 @@ static const struct test_case str_tests[] = {
     test_case(str_scaled_fmt),
     test_case(str_keycode_shift_ops),
     test_case(str_rowcol),
+    test_case(str_utf8),
 };

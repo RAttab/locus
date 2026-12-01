@@ -17,6 +17,9 @@ and GNU extensions where they reduce boilerplate or catch bugs.
   // section_name
   // -----------------------------------------------------------------------------
   ```
+- **Logical header ordering**: Keep each `struct` / `enum` together with its
+  associated constants and functions in logical sections, rather than separating
+  all types at the top and all functions at the bottom.
 - **Unity modules & centralized `#include`s**:
   - Top-level modules expose `src/<mod>.h` (public umbrella header) and compile
     via a single `src/<mod>.c` translation unit that `#include`s implementation
@@ -75,7 +78,7 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
     own line (except trivial one-liners like `inline void mem_free(void *p) { free(p); }`).
   - **Control flow (`if`, `else`, `for`, `while`, `do`)**: Opening `{` on the
     same line; `else` / `else if` starts on a new line after `}`. Omit braces
-    for single-line `if (...) return ...;` / `continue;` / `break;` guards.
+    on single-statement branches (`if (...) return ...;`, `else foo();`).
   - **`switch` cases**: Wrap every case body in braces on one or more lines:
     ```c
     switch (kind)
@@ -100,6 +103,14 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
     layouts with `static_assert(sizeof(...) == ...)`.
   - Rely on built-in C23 `bool`/`true`/`false`, `static_assert`, `alignas`,
     `<stdbit.h>`, and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`).
+- **Nested anonymous `struct`s for coupled state**: Group related fields into
+  nested anonymous structs instead of repeating prefixes across flat fields:
+  ```c
+  struct { uint16_t x, y, h; } shelf;
+  struct { uint8_t *data; size_t cap; } scratch;
+  ```
+  Use this across module singletons and widget/data structs to keep field names
+  short, clarify invariants, and allow single-expression resets (`shelf = {0}`).
 - **Zeroed memory & intrusive containers**:
   - Allocate exclusively through `mem_alloc*`, `mem_array_alloc*`, and
     `mem_struct_alloc*` (`src/common.h`), which zero-initialize both fresh and

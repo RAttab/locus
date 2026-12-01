@@ -52,33 +52,33 @@ static void list_event_click(void)
     ui_list_render(&list, &layout);
     render_clear();
 
-    struct dim cell = engine_cell();
-    struct pos row1 = make_pos(list.w.x + cell.w, list.w.y + cell.h + 2);
+    struct font_metrics m = font_metrics(list.s.idle.font);
+    struct pos row1 = make_pos(list.w.x + m.mono_w, list.w.y + m.line_h + 2);
 
     // Click must fire only on ev_state_up, never ev_state_down.
-    ev_test_mouse(row1, true);
-    ev_test_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_mouse(row1, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_list_event(&list), 0);
     expect_eq(list.selected, 0);
     expect_not_null(ev_next_button(nullptr));
-    ev_test_reset();
+    ev_inject_reset();
 
-    ev_test_mouse(row1, true);
-    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_mouse(row1, true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_list_event(&list), 202);
     expect_eq(list.selected, 202);
     expect_null(ev_next_button(nullptr));
 
     // Clicking empty row below entries consumes click and returns 0.
-    ev_test_mouse(make_pos(list.w.x + cell.w, list.w.y + 3 * cell.h + 2), true);
-    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_mouse(make_pos(list.w.x + m.mono_w, list.w.y + 3 * m.line_h + 2), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_list_event(&list), 0);
     expect_eq(list.selected, 202);
     expect_null(ev_next_button(nullptr));
 
     // Clicking outside leaves event unconsumed.
-    ev_test_mouse(make_pos(500, 500), true);
-    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_mouse(make_pos(500, 500), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_list_event(&list), 0);
     expect_not_null(ev_next_button(nullptr));
 

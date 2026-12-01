@@ -7,6 +7,7 @@
 #include "ui.h"
 #include "ux.h"
 
+#include <math.h>
 #include <stdarg.h>
 
 #include "ui/ui_widget.c"

@@ -62,7 +62,6 @@ int main(int argc, char *const argv[])
     if (optind != argc) usage(1, "unexpected arguments");
 
     engine_populate();
-    threads_init(threads_profile_local);
     engine_init();
     engine_loop();
     engine_close();

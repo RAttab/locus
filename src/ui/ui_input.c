@@ -12,7 +12,7 @@ void ui_input_style_default(struct ui_style *s)
 {
     s->input.base = (struct ui_input_style) {
         .pad = make_dim(2, 2),
-        .font = font_base,
+        .font = s->font.base,
         .fg = s->rgba.fg,
         .bg = s->rgba.bg,
         .border = s->rgba.box.border,
@@ -28,13 +28,26 @@ void ui_input_style_default(struct ui_style *s)
 // input
 // -----------------------------------------------------------------------------
 
+static struct rect ui_input_inner(const struct ui_input *input)
+{
+    unit x = input->w.x + input->s.pad.w;
+    unit y = input->w.y + input->s.pad.h;
+    unit w = locus_max(input->w.w - (2 * input->s.pad.w), (unit) 0);
+    unit h = locus_max(input->w.h - (2 * input->s.pad.h), (unit) 0);
+    return make_rect(x, y, w, h);
+}
+
 struct ui_input ui_input_new_s(
         struct ui_panel *panel, const struct ui_input_style *s, size_t len)
 {
+    struct font_metrics m = font_metrics(s->font);
+    struct dim d = make_dim(
+            ((unit) len * m.mono_w) + (s->pad.w * 2),
+            m.line_h + (s->pad.h * 2));
     struct ui_input input = {
-        .w = make_ui_widget(engine_dim_margin(len, 1, s->pad)),
+        .w = make_ui_widget(d),
         .s = *s,
-        .view = { .col = 0, .len = len },
+        .scroll_x = 0,
     };
     input.w.panel = panel;
 
@@ -59,27 +72,48 @@ void ui_input_focus(struct ui_input *input)
     ui_focus_acquire(input->w.panel, input);
 }
 
-static void ui_input_view_update(struct ui_input *input)
+static void ui_input_scroll_update(struct ui_input *input)
 {
-    if (input->carret < input->view.col)
-        input->view.col = input->carret;
+    unit inner_w = locus_max(input->w.w - (2 * input->s.pad.w), (unit) 0);
+    unit caret_w = locus_min((unit) 2, inner_w);
+    struct str text = strbuf_str(&input->buf);
+    unit caret_x = font_cursor(input->s.font, text, input->carret).x;
+    unit text_w = font_measure(input->s.font, text).w;
 
-    if (input->view.len && input->carret >= input->view.col + input->view.len)
-        input->view.col = (input->carret - input->view.len) + 1;
+    if (caret_x < input->scroll_x)
+        input->scroll_x = caret_x;
+    else if (inner_w > 0 && caret_x + caret_w > input->scroll_x + inner_w)
+        input->scroll_x = locus_max((caret_x + caret_w) - inner_w, (unit) 0);
+
+    unit max_scroll = locus_max((text_w + caret_w) - inner_w, (unit) 0);
+    input->scroll_x = locus_bound(input->scroll_x, (unit) 0, max_scroll);
+}
+
+static void ui_input_set_sanitized(struct ui_input *input, struct str s)
+{
+    strbuf_clear(&input->buf);
+    if (!s.len) return;
+
+    strbuf_reserve(&input->buf, s.len + 1);
+    for (size_t i = 0; i < s.len; ++i) {
+        unsigned char c = (unsigned char) s.str[i];
+        if (str_is_ctrl(c)) continue;
+        strbuf_push(&input->buf, (char) c);
+    }
 }
 
 void ui_input_clear(struct ui_input *input)
 {
     strbuf_clear(&input->buf);
     input->carret = 0;
-    ui_input_view_update(input);
+    ui_input_scroll_update(input);
 }
 
 void ui_input_set(struct ui_input *input, const char *str)
 {
-    strbuf_set_cstr(&input->buf, str);
+    ui_input_set_sanitized(input, make_str_cstr(str));
     input->carret = 0;
-    ui_input_view_update(input);
+    ui_input_scroll_update(input);
 }
 
 size_t ui_input_get_str(struct ui_input *input, const char **str)
@@ -105,44 +139,67 @@ bool ui_input_get_symbol(struct ui_input *input, struct symbol *ret)
     return symbol_parse(input->buf.str, input->buf.len, ret) >= 0;
 }
 
+static void ui_input_render_caret(
+        const struct ui_input *input, render_layer layer,
+        struct rect inner, struct str text)
+{
+    sys_ts blink = input->s.carret.blink;
+    if (blink <= 0) return;
+
+    sys_ts phase = sys_now() / blink;
+    engine_wake_at((phase + 1) * blink);
+    if ((phase % 2) == 0) return;
+
+    unit caret_x = font_cursor(input->s.font, text, input->carret).x;
+    unit line_h = font_metrics(input->s.font).line_h;
+    unit cx0 = locus_max(inner.x, inner.x + caret_x - input->scroll_x);
+    unit cx1 = locus_min(inner.x + inner.w, inner.x + caret_x - input->scroll_x + 2);
+    if (cx1 <= cx0) return;
+
+    struct rect carret = {
+        .x = cx0,
+        .y = inner.y,
+        .w = cx1 - cx0,
+        .h = locus_min(line_h, inner.h),
+    };
+    render_rect_fill(layer, input->s.carret.fg, carret);
+}
+
 void ui_input_render(struct ui_input *input, struct ui_layout *layout)
 {
     if (!input->w.visible) return;
     ui_layout_add(layout, &input->w);
+    ui_input_scroll_update(input);
+    if (ui_widget_hover(input)) engine_set_cursor(engine_cursor_ibeam);
 
     const render_layer layer_bg = render_layer_push(3);
     const render_layer layer_fg = layer_bg + 1;
     const render_layer layer_cursor = layer_bg + 2;
 
+    bool focused = ui_focus_element() == input && ui_widget_active(input);
     render_rect_fill(layer_bg, input->s.bg, input->w.r);
-    if (ui_focus_element() == input && ui_widget_active(input))
+    if (focused)
         ui_widget_render_focus(layer_fg, input);
     else
         render_rect_line(layer_fg, input->s.border, input->w.r);
 
-    struct pos pos = {
-        .x = input->w.x + input->s.pad.w,
-        .y = input->w.y + input->s.pad.h,
-    };
+    struct rect inner = ui_input_inner(input);
+    if (inner.w <= 0 || inner.h <= 0) {
+        render_layer_pop();
+        return;
+    }
 
-    assert(input->view.col <= input->buf.len);
-    struct str view = str_sub(strbuf_str(&input->buf), input->view.col, input->view.len);
-    if (view.len)
-        render_font(layer_fg, input->s.font, input->s.fg, pos, view.str, view.len);
+    struct str text = strbuf_str(&input->buf);
+    if (text.len) {
+        render_clip_push(inner);
+        render_text(
+                layer_fg, input->s.font, input->s.fg,
+                make_pos(inner.x - input->scroll_x, inner.y), text);
+        render_clip_pop();
+    }
 
-    do {
-        if (ui_focus_element() != input) break;
-        if (((sys_now() / input->s.carret.blink) % 2) == 0) break;
-
-        struct dim cell = engine_cell();
-        struct rect carret = {
-            .x = pos.x + (input->carret - input->view.col) * cell.w,
-            .y = pos.y,
-            .w = cell.w,
-            .h = cell.h
-        };
-        render_rect_fill(layer_cursor, input->s.carret.fg, carret);
-    } while (false);
+    if (focused)
+        ui_input_render_caret(input, layer_cursor, inner, text);
 
     render_layer_pop();
 }
@@ -161,8 +218,11 @@ static bool ui_input_event_click(struct ui_input *input)
     ui_focus_acquire(input->w.panel, input);
 
     struct pos cursor = ev_mouse_pos();
-    size_t col = (size_t) ((cursor.x - input->w.x) / engine_cell().w) + input->view.col;
-    input->carret = locus_min(col, input->buf.len);
+    struct rect inner = ui_input_inner(input);
+    unit rel_x = (cursor.x - inner.x) + input->scroll_x;
+    input->carret = font_hit_test(
+            input->s.font, strbuf_str(&input->buf), make_pos(rel_x, 0));
+    ui_input_scroll_update(input);
 
     return true;
 }
@@ -170,22 +230,25 @@ static bool ui_input_event_click(struct ui_input *input)
 static void ui_input_event_move(struct ui_input *input, int hori)
 {
     if (hori > 0)
-        input->carret = locus_min(input->carret + 1, input->buf.len);
+        input->carret = str_utf8_next(strbuf_str(&input->buf), input->carret);
 
-    if (hori < 0 && input->carret > 0)
-        input->carret--;
+    if (hori < 0)
+        input->carret = str_utf8_prev(strbuf_str(&input->buf), input->carret);
 
-    ui_input_view_update(input);
+    ui_input_scroll_update(input);
 }
 
-static void ui_input_event_ins(struct ui_input *input, char key, enum ev_mods mods)
+static void ui_input_event_text(struct ui_input *input, uint32_t codepoint)
 {
-    assert(key != '\n');
-    if (mods == ev_mods_shift) key = str_keycode_shift(key);
+    if (str_is_ctrl(codepoint)) return;
 
-    strbuf_insert_char(&input->buf, input->carret, key);
-    input->carret++;
-    ui_input_view_update(input);
+    char utf8[4];
+    size_t len = str_utf8_encode(codepoint, utf8);
+    if (!len) return;
+
+    strbuf_insert(&input->buf, input->carret, make_str(utf8, len));
+    input->carret += len;
+    ui_input_scroll_update(input);
 }
 
 static void ui_input_event_copy(struct ui_input *input)
@@ -195,23 +258,26 @@ static void ui_input_event_copy(struct ui_input *input)
 
 static void ui_input_event_paste(struct ui_input *input)
 {
-    strbuf_set(&input->buf, make_str(ui_clipboard_str(), ui_clipboard_len()));
+    ui_input_set_sanitized(input, ui_clipboard_get());
     input->carret = input->buf.len;
-    ui_input_view_update(input);
+    ui_input_scroll_update(input);
 }
 
 static void ui_input_event_delete(struct ui_input *input)
 {
     if (input->carret >= input->buf.len) return;
-    strbuf_erase(&input->buf, input->carret, 1);
+    size_t next = str_utf8_next(strbuf_str(&input->buf), input->carret);
+    strbuf_erase(&input->buf, input->carret, next - input->carret);
+    ui_input_scroll_update(input);
 }
 
 static void ui_input_event_backspace(struct ui_input *input)
 {
     if (!input->carret) return;
-    input->carret--;
-    strbuf_erase(&input->buf, input->carret, 1);
-    ui_input_view_update(input);
+    size_t prev = str_utf8_prev(strbuf_str(&input->buf), input->carret);
+    strbuf_erase(&input->buf, prev, input->carret - prev);
+    input->carret = prev;
+    ui_input_scroll_update(input);
 }
 
 
@@ -228,8 +294,9 @@ bool ui_input_event(struct ui_input *input)
             ev_consume_button(ev);
     }
 
+    if (ui_focus_element() != input) return ret;
+
     for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
-        if (ui_focus_element() != input) continue;
         if (ev->state == ev_state_up) continue;
 
         switch (ev->c)
@@ -239,16 +306,23 @@ bool ui_input_event(struct ui_input *input)
         case ev_key_left: { ev_consume_key(ev); ui_input_event_move(input, -1); break; }
         case ev_key_right: { ev_consume_key(ev); ui_input_event_move(input, 1); break; }
 
-        case ' '...'~': { // from 32 to 176 on the ascii table.
-            if (ev_mods_allows(ev->mods, ev_mods_shift)) {
+        case ' '...'~': { // from 32 to 126 on the ascii table.
+            if (ev_mods_allows(ev->mods, ev_mods_shift | ev_mods_caps_lock)) {
                 ev_consume_key(ev);
-                ui_input_event_ins(input, ev->c, ev->mods);
             }
-            else if (ev->mods == ev_mods_ctrl) {
+            else if (ev_mods_has(ev->mods, ev_mods_ctrl)
+                    && ev_mods_allows(ev->mods, ev_mods_ctrl | ev_mods_caps_lock))
+            {
                 switch (ev->c)
                 {
                 case 'c': { ev_consume_key(ev); ui_input_event_copy(input); break; }
                 case 'v': { ev_consume_key(ev); ui_input_event_paste(input); break; }
+                case 'x': {
+                    ev_consume_key(ev);
+                    ui_input_event_copy(input);
+                    ui_input_clear(input);
+                    break;
+                }
                 default: { break; }
                 }
             }
@@ -262,7 +336,7 @@ bool ui_input_event(struct ui_input *input)
         case ev_key_home: {
             ev_consume_key(ev);
             input->carret = 0;
-            ui_input_view_update(input);
+            ui_input_scroll_update(input);
             break;
         }
 
@@ -270,12 +344,17 @@ bool ui_input_event(struct ui_input *input)
         case ev_key_end: {
             ev_consume_key(ev);
             input->carret = input->buf.len;
-            ui_input_view_update(input);
+            ui_input_scroll_update(input);
             break;
         }
 
         default: { break; }
         }
+    }
+
+    for (auto ev = ev_next_text(nullptr); ev; ev = ev_next_text(ev)) {
+        ev_consume_text(ev);
+        ui_input_event_text(input, ev->codepoint);
     }
 
     return ret;

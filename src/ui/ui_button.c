@@ -10,46 +10,46 @@
 
 void ui_button_style_default(struct ui_style *s)
 {
-    struct dim cell = engine_cell();
+    unit line_h = font_metrics(s->font.base).line_h;
     s->button.base = (struct ui_button_style) {
         .idle = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = s->rgba.fg,
             .bg = rgba_gray(0x22)
         },
         .hover = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = s->rgba.fg,
             .bg = rgba_gray(0x33)
         },
         .pressed = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = s->rgba.fg,
             .bg = rgba_gray(0x11)
         },
         .disabled = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = s->rgba.disabled,
             .bg = rgba_gray(0x22)
         },
 
-        .height = cell.h + (s->pad.box.h * 2),
+        .height = line_h + (s->pad.box.h * 2),
         .margin = s->pad.box,
         .align = ui_align_left,
     };
 
     s->button.line = s->button.base;
     s->button.line.margin.h = 0;
-    s->button.line.height = cell.h;
+    s->button.line.height = line_h;
 
     s->button.list.close = s->button.base;
-    s->button.list.close.idle.bg = ui_st.rgba.bg;
+    s->button.list.close.idle.bg = s->rgba.bg;
 
     s->button.list.open = s->button.base;
-    s->button.list.open.idle.font = font_bold;
-    s->button.list.open.hover.font = font_bold;
-    s->button.list.open.pressed.font = font_bold;
-    s->button.list.open.disabled.font = font_bold;
+    s->button.list.open.idle.font = s->font.bold;
+    s->button.list.open.hover.font = s->font.bold;
+    s->button.list.open.pressed.font = s->font.bold;
+    s->button.list.open.disabled.font = s->font.bold;
 }
 
 
@@ -59,8 +59,12 @@ void ui_button_style_default(struct ui_style *s)
 
 struct ui_button ui_button_new_s(const struct ui_button_style *s, struct ui_str str)
 {
+    struct dim d = ui_str_dim(&str, s->idle.font);
+    d.w += s->margin.w * 2;
+    d.h = locus_max(d.h + (s->margin.h * 2), (unit) s->height);
+
     return (struct ui_button) {
-        .w = make_ui_widget(engine_dim_margin(ui_str_cols(&str), 1, s->margin)),
+        .w = make_ui_widget(d),
         .s = *s,
         .str = str,
     };
@@ -111,7 +115,7 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
     if (!button->w.visible) return;
     ui_layout_add(layout, &button->w);
 
-    enum render_font font = font_nil;
+    struct font_spec font = {0};
     struct rgba fg = {0}, bg = {0};
 
     bool in = ui_widget_hover(button);
@@ -142,9 +146,9 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
         .x = button->w.x,
         .y = button->w.y + button->s.margin.h,
     };
-    struct dim cell = engine_cell();
 
     struct str str = ui_str_str(&button->str);
+    unit text_w = str.len ? font_measure(font, str).w : 0;
 
     switch (button->s.align)
     {
@@ -155,15 +159,12 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
     }
 
     case ui_align_center: {
-        pos.x += (button->w.w / 2);
-        pos.x -= (str.len * cell.w) / 2;
+        pos.x += (button->w.w / 2) - (text_w / 2);
         break;
     }
 
     case ui_align_right: {
-        pos.x += button->w.w;
-        pos.x -= button->s.margin.w;
-        pos.x -= str.len * cell.w;
+        pos.x += button->w.w - button->s.margin.w - text_w;
         break;
     }
 
@@ -175,7 +176,7 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
 
     render_rect_fill(layer_bg, bg, button->w.r);
     if (str.len)
-        render_font(layer_fg, font, fg, pos, str.str, str.len);
+        render_text(layer_fg, font, fg, pos, str);
     ui_widget_render_focus(layer_fg, button);
 
     render_layer_pop();

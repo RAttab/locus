@@ -11,7 +11,7 @@
 void ui_tooltip_style_default(struct ui_style *s)
 {
     s->tooltip = (struct ui_tooltip_style) {
-        .font = font_base,
+        .font = s->font.base,
         .fg = s->rgba.fg,
         .bg = s->rgba.box.bg,
         .border = s->rgba.box.border,
@@ -91,9 +91,12 @@ void ui_tooltip_render(void)
     if (!rect_contains(ui_tooltip.rect, cursor)) return;
 
     struct rect area = engine_area();
-    unit cursor_w = engine_cell().w * 2;
-    struct dim box = engine_dim_margin(
-            ui_tooltip.rc.col, ui_tooltip.rc.row, ui_tooltip.s.pad);
+    struct str s = ui_str_str(&ui_tooltip.str);
+    constexpr unit cursor_w = 16;
+    struct dim text_dim = font_measure(ui_tooltip.s.font, s);
+    struct dim box = make_dim(
+            text_dim.w + (ui_tooltip.s.pad.w * 2),
+            text_dim.h + (ui_tooltip.s.pad.h * 2));
 
     bool right = cursor.x + cursor_w + box.w <= area.x + area.w;
     bool left = cursor.x - box.w >= area.x;
@@ -108,12 +111,11 @@ void ui_tooltip_render(void)
 
     render_rect_fill(layer_bg, ui_tooltip.s.bg, rect);
     render_rect_line(layer_fg, ui_tooltip.s.border, rect);
-    struct str s = ui_str_str(&ui_tooltip.str);
     if (s.len) {
-        render_font(
+        render_text(
                 layer_fg, ui_tooltip.s.font, ui_tooltip.s.fg,
                 make_pos(rect.x + ui_tooltip.s.pad.w, rect.y + ui_tooltip.s.pad.h),
-                s.str, s.len);
+                s);
     }
 
     render_layer_pop();

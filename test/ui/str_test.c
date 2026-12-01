@@ -62,6 +62,34 @@ static void str_cow_and_setters(void)
     ui_test_end();
 }
 
+static void str_proportional_measure(void)
+{
+    ui_test_begin();
+
+    struct font_metrics base_m = font_metrics(ui_st.font.base);
+    struct font_metrics mono_m = font_metrics(ui_st.font.mono);
+
+    struct ui_str narrow = ui_str_c("iiii");
+    struct ui_str wide = ui_str_c("WWWW");
+    struct dim narrow_dim = ui_str_dim(&narrow, ui_st.font.base);
+    struct dim wide_dim = ui_str_dim(&wide, ui_st.font.base);
+    expect_eq(narrow_dim.w, font_measure(ui_st.font.base, str_lit("iiii")).w);
+    expect_eq(wide_dim.w, font_measure(ui_st.font.base, str_lit("WWWW")).w);
+    expect_lt(narrow_dim.w, wide_dim.w);
+    expect_eq(narrow_dim.h, base_m.line_h);
+    expect_eq(wide_dim.h, base_m.line_h);
+    ui_str_free(&wide);
+    ui_str_free(&narrow);
+
+    struct ui_str fixed = ui_str_v(4);
+    struct dim fixed_dim = ui_str_dim(&fixed, ui_st.font.mono);
+    expect_eq(fixed_dim.w, 4 * mono_m.mono_w);
+    expect_eq(fixed_dim.h, mono_m.line_h);
+    ui_str_free(&fixed);
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -70,4 +98,5 @@ static void str_cow_and_setters(void)
 static const struct test_case str_tests[] = {
     test_case(str_constructors_and_cols),
     test_case(str_cow_and_setters),
+    test_case(str_proportional_measure),
 };

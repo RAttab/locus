@@ -17,7 +17,7 @@ void ui_label_style_default(struct ui_style *s)
     }
 
     s->label.base = (struct ui_label_style) {
-        .font = font_base,
+        .font = s->font.base,
         .fg = s->rgba.fg,
         .bg = s->rgba.bg,
         .zeroes = rgba_gray(0xCC),
@@ -30,7 +30,7 @@ void ui_label_style_default(struct ui_style *s)
     s->label.index.zeroes = s->rgba.index.fg;
 
     s->label.bold = s->label.base;
-    s->label.bold.font = font_bold;
+    s->label.bold.font = s->font.bold;
 
     set_fg(&s->label.in, s->rgba.in);
     set_fg(&s->label.out, s->rgba.out);
@@ -51,7 +51,7 @@ struct ui_label ui_label_new_s(
         struct ui_str str)
 {
     return (struct ui_label) {
-        .w = make_ui_widget(engine_dim(ui_str_cols(&str), 1)),
+        .w = make_ui_widget(ui_str_dim(&str, s->font)),
         .s = *s,
         .str = str,
     };
@@ -72,11 +72,16 @@ void ui_label_render(struct ui_label *label, struct ui_layout *layout)
 {
     if (!label->w.visible) return;
     ui_layout_add(layout, &label->w);
-    render_layer layer = render_layer_push(1);
+
+    const render_layer layer_bg = render_layer_push(2);
+    const render_layer layer_fg = layer_bg + 1;
 
     struct pos pos = rect_pos(label->w.r);
     struct rgba fg = label->w.disabled ? label->s.disabled : label->s.fg;
     struct rgba bg = label->s.bg;
+
+    if (!rgba_is_nil(bg))
+        render_rect_fill(layer_bg, bg, label->w.r);
 
     struct str s = ui_str_str(&label->str);
     const char *start = s.str;
@@ -85,12 +90,15 @@ void ui_label_render(struct ui_label *label, struct ui_layout *layout)
     const char *it = start;
     if (!label->w.disabled) while (it < end && *it == '0') ++it;
 
-    if (it > start)
-        render_font_bg(layer, label->s.font, label->s.zeroes, bg, pos, start, it - start);
+    if (it > start) {
+        struct str prefix = make_str(start, (size_t) (it - start));
+        render_text(layer_fg, label->s.font, label->s.zeroes, pos, prefix);
+        pos.x += font_measure(label->s.font, prefix).w;
+    }
 
     if (it < end) {
-        pos.x += (it - start) * engine_cell().w;
-        render_font_bg(layer, label->s.font, fg, bg, pos, it, end - it);
+        struct str rest = make_str(it, (size_t) (end - it));
+        render_text(layer_fg, label->s.font, fg, pos, rest);
     }
 
     render_layer_pop();

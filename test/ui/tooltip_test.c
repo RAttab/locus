@@ -36,7 +36,7 @@ static void tooltip_lifecycle_and_render(void)
     expect_eq(ui_tooltip_rc().col, 11);
 
     // Outside target -> no-op.
-    ev_test_mouse(make_pos(200, 200), true);
+    ev_inject_mouse(make_pos(200, 200), true);
     ui_tooltip_render();
     expect(ui_tooltip_active());
 
@@ -46,7 +46,7 @@ static void tooltip_lifecycle_and_render(void)
     ui_tooltip_set(edge, ui_str_c("edge tooltip"));
     expect(ui_tooltip_active());
     expect_str_eq(ui_tooltip_str().str, "edge tooltip");
-    ev_test_mouse(make_pos(area.w - 10, 15), true);
+    ev_inject_mouse(make_pos(area.w - 10, 15), true);
     ui_tooltip_render();
     render_clear();
 

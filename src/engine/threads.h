@@ -6,44 +6,24 @@
 #pragma once
 
 // -----------------------------------------------------------------------------
-// threads
+// worker
 // -----------------------------------------------------------------------------
 
-typedef uint8_t threads_id;
-typedef void (* threads_fn) (void *ctx);
+struct worker;
+typedef void (*worker_fn)(struct worker *w, void *ctx);
 
-constexpr size_t threads_cpu_cap = 64;
+size_t worker_cpu_count(void);
 
-enum threads_profile : unsigned
-{
-    threads_profile_nil = 0,
-    threads_profile_local,
-    threads_profile_client,
-    threads_profile_server,
-};
+// Signals cancellation (`worker_cancel(w)`) before joining and freeing `w`
+// (no-op on `nullptr`).
+void worker_free(struct worker *);
+// Joins the thread (waiting for normal completion) and frees `w`
+// (no-op on `nullptr`).
+void worker_join(struct worker *);
 
-enum threads_pool : unsigned
-{
-    threads_pool_nil = 0,
-    threads_pool_engine,
-    threads_pool_sim,
-    threads_pool_shards,
-    threads_pool_len,
-};
+locus_alloc(worker_free) [[gnu::malloc(worker_join, 1)]]
+struct worker *worker_spawn(worker_fn fn, void *ctx);
 
-struct threads;
-
-void threads_init(enum threads_profile);
-void threads_close(void);
-
-void threads_free(struct threads *);
-locus_alloc(threads_free) struct threads *threads_alloc(enum threads_pool);
-
-size_t thread_id(void);
-size_t threads_cpus(struct threads *);
-
-threads_id threads_fork(struct threads *, threads_fn, void *ctx);
-void threads_join(struct threads *, threads_id);
-
-bool threads_done(struct threads *, threads_id);
-void threads_exit(struct threads *, threads_id);
+bool worker_done(const struct worker *);
+void worker_cancel(struct worker *);
+bool worker_cancelled(const struct worker *);

@@ -24,7 +24,22 @@ static void widget_create_and_valid(void)
     expect_eq(w.y, 0);
     expect_eq(w.w, 24);
     expect_eq(w.h, 16);
+    expect_eq(w.size.w, 24);
+    expect_eq(w.size.h, 16);
     expect_null(w.panel);
+
+    ui_widget_set_dim(&w, make_dim(ui_layout_inf, 32));
+    expect_eq(w.size.w, ui_layout_inf);
+    expect_eq(w.size.h, 32);
+    expect_eq(w.w, ui_layout_inf);
+    expect_eq(w.h, 32);
+
+    ui_widget_init(&w, make_dim(12, 8));
+    expect(ui_widget_valid(&w));
+    expect_eq(w.size.w, 12);
+    expect_eq(w.size.h, 8);
+    expect_eq(w.w, 12);
+    expect_eq(w.h, 8);
 
     ui_test_end();
 }
@@ -76,7 +91,7 @@ static void widget_hover_states(void)
                 test_scope("visible=%d disabled=%d inside=%d", vis, dis, in);
                 ui_widget_visible(&w, vis);
                 ui_widget_disabled(&w, dis);
-                ev_test_mouse(in ? inside : outside, true);
+                ev_inject_mouse(in ? inside : outside, true);
                 const bool exp = vis && !dis && in;
                 expect_eq(ui_widget_hover(&w), exp);
             }
@@ -346,7 +361,7 @@ static void widget_hidden_render_skips_layout(void)
     struct ui_label lbl = ui_label_new(ui_str_c("hello"));
     struct ui_link link = ui_link_new(ui_str_c("docs"));
     struct ui_list list = ui_list_new(make_dim(120, 48), 10);
-    struct ui_scroll scroll = ui_scroll_new(make_dim(120, 48), engine_cell());
+    struct ui_scroll scroll = ui_scroll_new(make_dim(120, 48), make_dim(8, 16));
     struct ui_tabs tabs = ui_tabs_new(8, true);
     struct ui_tree tree = ui_tree_new(make_dim(120, 48), 10);
 

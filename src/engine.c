@@ -7,12 +7,20 @@
 #include "editor.h"
 #include "ux.h"
 
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+
 #include <stdatomic.h>
-#include <sys/sysinfo.h>
 #include <sys/stat.h>
 #include <pthread.h>
+#include <unistd.h>
 #include <errno.h>
-#include <sched.h>
+
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+static GLFWwindow *engine_window(void);
+static struct dim engine_win_dim(void);
 
 #include "engine/glad/gl.c"
 #include "engine/threads.c"

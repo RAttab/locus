@@ -1,68 +1,113 @@
 # Module: `engine`
 
-Hardware and OS abstraction layer: GLFW windowing and input, OpenGL 4.3 batched
-layered rendering, FreeType glyph atlases, RLE TGA textures, and CPU-pinned
-thread pools.
+Hardware and OS abstraction layer: encapsulated GLFW windowed DPI shell,
+OS clipboard, event-blocking frame loop, OpenGL 4.3 batched layered renderer,
+hybrid raster/SDF FreeType font atlas, RLE TGA textures, and one-shot worker
+threads.
 
 ## Files
 
-| File | Role |
+| File(s) | Role |
 | :--- | :--- |
-| [`engine.h`](engine.h), [`engine.c`](engine.c) | Umbrella header and unity TU `#include`-ing all `engine/*.c` files and `glad/gl.c`. |
+| [`engine.h`](engine.h), [`engine.c`](engine.c) | Umbrella header and unity TU `#include`-ing `engine/*.c` and `glad/gl.c`. |
 | [`engine/glad/gl.h`](engine/glad/gl.h), [`engine/glad/gl.c`](engine/glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.3 Core profile (refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
-| [`engine/types.h`](engine/types.h) | `unit` (`int64_t`), `struct pos` (`make_pos`, `pos_nil`, `pos_is_nil`), `struct dim`, `struct rect` geometry helpers. |
-| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | GLFW window/context lifecycle (`engine_init` / `engine_close`), headless `engine_test_init` / `engine_test_close`, 60 Hz main loop, DPI/cell metrics, `~/.locus` setup. |
-| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 64-event consumptive input queue (key, mouse button, scroll), mouse delta state, and `ev_test_*` headless injectors. |
+| [`engine/types.h`](engine/types.h) | `unit` (`int64_t`), `struct pos`, `struct dim`, `struct rect` geometry helpers. |
+| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | Windowed GLFW/GL 4.3 lifecycle, DPI-aware `engine_area()`/`viewport`/`scale`, OS clipboard, cursors, event-blocking `engine_loop()`, `~/.locus` setup, and `engine_test_*` headless hooks. |
+| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API. |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Decodes embedded 32-bit RLE `.tga` images into mipmapped `GL_TEXTURE_2D`s in `textures_init()` (no built-in textures currently registered). |
-| [`engine/fonts.c`](engine/fonts.c) | Embeds (`#embed`) and rasterizes `.otf` faces (`base`, `bold`, `italic`) via FreeType into `GL_TEXTURE_2D_ARRAY`s in `fonts_init()`. |
-| [`engine/render.h`](engine/render.h) / [`.c`](engine/render.c) | Z-layer stack and dynamic CPU-batched VAO/VBO/EBO renderer for lines, tris, circles, textures, and text. |
-| [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | `pthread` pool allocator (`threads_init`/`close`, `threads_alloc`/`free`) with `sched_setaffinity` per-core pinning and atomic join flags. |
+| [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas, and UTF-8 measurement/cursor/hit-test API. |
+| [`engine/render.h`](engine/render.h) / [`.c`](engine/render.c) | Z-layer stack, nested `render_clip_push`/`pop` stack, batched primitives and `render_text*`. |
+| [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | On-demand one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) with automatic `engine_redraw()` wakeup on completion. |
 
 ## Subsystems
 
-### 1. Window, Grid Metrics, & Loop (`engine.c`)
-- Opens a fullscreen OpenGL 4.3 Core window with 4x MSAA, `GL_DEBUG_OUTPUT`
-  hooked to `gl_error()`, native OS cursor, and raw mouse motion.
-- Sizes the base font so `engine_cols_len` (`240`) columns match `viewport.w`,
-  setting `engine_area()` to `{ 0, 0, glyph.w * 240, (w * viewport.h) / viewport.w }`.
-- `engine_loop()` paces `engine_step()` (`events_poll` -> `ux_event` ->
-  `render_clear` -> `ux_render` -> `render_draw`) at `60` Hz.
+### 1. Window, DPI Metrics, Clipboard, & Event-Blocking Loop (`engine.c`)
+- Opens a resizable, decorated OpenGL 4.3 Core window (`1280x800` clamped to
+  monitor workarea) with `GLFW_SCALE_FRAMEBUFFER`, 4x MSAA, `GL_DEBUG_OUTPUT`
+  hooked to `gl_error()`, native cursors (`engine_set_cursor`), and OS
+  clipboard (`engine_clipboard_set` / `engine_clipboard_get`).
+- Computes `engine_area()` in logical DIPs: uses `win_dim` directly when
+  framebuffer differs from window size (Wayland fractional/2x scaling) or
+  divides framebuffer by `engine_scale()` when `win_dim == viewport` (X11/1x).
+- `engine_loop()` renders an initial frame then blocks in `glfwWaitEvents()`
+  (or `glfwWaitEventsTimeout()` until the earliest `engine_wake_at(deadline)`)
+  so idle CPU/GPU usage is zero; `engine_redraw()` sets an atomic flag and
+  calls `glfwPostEmptyEvent()` for cross-thread wakeups.
+- Headless tests initialize state via `engine_test_init()` and
+  `engine_test_close()` without creating a window or GL context
+  (`!engine_has_gl()`), and consume scheduled deadlines via
+  `engine_test_take_wake()`.
 
 ### 2. Consumptive Input Queue (`events.c`)
-- `events_poll()` zeroes `events.io` and runs `glfwPollEvents()`.
+- `events_clear()` resets `events.io` before `glfwWaitEvents*()` /
+  `glfwPollEvents()`, and callbacks push up to `256` events per frame.
 - Iterate events with `for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`
-  (same pattern for `ev_next_button` and `ev_next_scroll`).
-- ASCII uppercase keys are normalized to lowercase in `ev->c`; check `ev->mods`
-  (`ev_mods_shift`, `ev_mods_ctrl`, `ev_mods_alt`, `ev_mods_caps_lock`),
-  `ev_mods_allows(mods, mask)`, and `ev_mods_has(mods, mask)`.
+  (same pattern for `ev_next_text`, `ev_next_button`, and `ev_next_scroll`).
+- `ev_key` normalizes ASCII uppercase to lowercase in `ev->c`; `ev_text`
+  delivers Unicode `uint32_t codepoint` values from GLFW's char callback.
 - Calling `ev_consume_*()` clears `it->type = ev_type_nil` so downstream views
   skip consumed input.
-- `ev_mouse()` returns `nullptr` unless the cursor is inside the window and
-  moved since the previous frame; `ev_mouse_pos()` always returns current cursor
-  position.
-- Headless tests initialize grid metrics with `engine_test_init()` /
-  `engine_test_close()` and inject events via `ev_test_reset()`,
-  `ev_test_mouse()`, `ev_test_key()`, `ev_test_button()`, and
-  `ev_test_scroll()`.
+- `ev_mouse_convert()` projects GLFW window coordinates into `engine_area()`
+  (clamped to `[0, area.w] x [0, area.h]`, returning `pos_nil()` on zero-sized
+  windows). `ev_mouse()` returns `nullptr` unless the cursor is inside the
+  window with non-zero delta; `ev_mouse_pos()` always returns cursor position.
+- Synthetic input can be injected via `ev_inject_reset()`, `ev_inject_mouse()`,
+  `ev_inject_key()`, `ev_inject_text()`, `ev_inject_button()`, and
+  `ev_inject_scroll()`.
 
-### 3. Layered Batch Renderer (`render.c`, `shaders.c`, `textures.c`, `fonts.c`)
+### 3. Hybrid Raster & SDF Font Atlas (`fonts.h`, `fonts.c`)
+- Embeds (`#embed`) IBM Plex Sans Regular, Bold, and Italic `.otf` faces into
+  `font_face_ui{,_bold,_italic}` and IBM Plex Mono Regular, Bold, and Italic
+  `.otf` faces into `font_face_mono{,_bold,_italic}`.
+- Supports runtime loading of up to `font_face_cap` (`16`) total scalable
+  faces via `font_load_mem()` (copies caller buffer) and `font_load_file()`,
+  returning `font_face_nil` and logging via `errf` on invalid/non-scalable input
+  or capacity exhaustion.
+- Lazily initializes FreeType and shelf-packs glyphs into a single `2048x2048`
+  `GL_R8` atlas texture (uploaded when `engine_has_gl()` is true; skipped in
+  headless mode while retaining glyph metrics and atlas UVs).
+- `font_mode_raster` rasterizes hinted bitmaps scaled by `engine_scale().y`;
+  `font_mode_sdf` renders `FT_RENDER_MODE_SDF` at `font_sdf_px` (`48`) and
+  scales advances/quads proportionally to `spec.px`.
+- Provides `font_metrics()`, `font_measure()`, `font_cursor()`, and
+  `font_hit_test()` with multi-line support, UTF-8 decoding (invalid sequences
+  yield `U+FFFD`), and kerning against real FreeType faces in both windowed and
+  headless test runs.
+
+### 4. Layered Batch Renderer (`render.h`, `render.c`, `shaders.c`, `textures.c`)
 - Maintains `render.buffer[32][render_type_len]` (`prim_line`, `prim_tri`,
-  `font_base`, `font_bold`, `font_italic`).
+  `font`).
 - **Layer stack**: Every draw call requires a `render_layer` strictly `<
-  render.layers.top`. Push `n` layers via `render_layer base = render_layer_push(n)`,
-  draw into `base .. base + n - 1`, and restore with `render_layer_pop()`.
-  `render_layer_push_max()` advances `top` to `max + 1` and returns `max` (safe
-  even when `max == 0` or `top > 0`), isolating overlay passes above prior draws.
-  `render_draw()` logs an error if the stack is unbalanced at frame end.
-- **Custom projection (`*_a` functions)**: Every `render_<prim>()` function has
-  a `render_<prim>_a(..., struct rect area)` counterpart that projects positions
-  relative to an arbitrary `area` rectangle into `[-1, +1]` NDC using `double`
-  math—used to render world-space views without changing shaders or matrices.
+  render.layers.top`. Push `n` layers via `render_layer_push(n)`, draw into
+  `base .. base + n - 1`, and restore with `render_layer_pop()`.
+  `render_layer_push_max()` advances `top` to `max + 1` and returns `max`.
+- **Clip stack**: `render_clip_push(rect)` intersects with the active parent
+  clip (clamping negative dimensions to zero) up to `16` levels. Each layer
+  buffer records coalesced scissor draw ranges (`cmds`) so `render_draw()`
+  applies hardware `glScissor` across every primitive type (lines, rects,
+  triangles, circles, text) and projects top-down DIP clips into bottom-up
+  physical framebuffer pixels.
+- **Custom projection (`*_a` functions) & text**: `render_<prim>_a(..., struct
+  rect area)` projects positions into `[-1, +1]` NDC using `double` math.
+  `render_text()`, `render_text_a()`, and `render_text_halo_a()` emit textured
+  glyph quads with optional SDF halo distance.
+- `render_draw()` logs errors if the layer or clip stack is unbalanced at frame
+  end.
 
-### 4. CPU-Pinned Threads (`threads.c`)
-- `threads_init(profile)` requires `get_nprocs() >= 4` and caps at `64` CPUs.
-- Under `threads_profile_local`: CPU `0` = main/engine, CPU `2` = `sim`,
-  CPUs `3..N-1` = `shards`.
-- Worker loops poll `threads_done(pool, thread_id())` (`atomic_bool`) for
-  cooperative shutdown triggered by `threads_join()` / `threads_free()`.
+### 5. One-Shot Worker Threads (`threads.h`, `threads.c`)
+- `worker_cpu_count()` queries `_SC_NPROCESSORS_ONLN` (minimum `1`).
+- `worker_spawn(fn, ctx)` starts a single `pthread` running `fn(w, ctx)`, sets
+  `worker_done(w)` on return, and calls `engine_redraw()` to wake
+  `engine_loop()`.
+- Workers poll `worker_cancelled(w)` for cooperative cancellation; `worker_join(w)`
+  waits for normal completion and frees `w`, while `worker_free(w)` signals
+  `worker_cancel(w)` before joining and freeing (`nullptr`-safe).
+
+## Tests
+
+- [`test/engine_test.c`](../test/engine_test.c) includes `src/engine.c` directly
+  for white-box headless testing of static renderer/event/loop state across
+  [`test/engine/`](../test/engine/) (`types`, `events`, `render`, `fonts`,
+  `threads`), executed via `make test-engine`, `make san-engine`, and
+  `make valgrind-engine`.

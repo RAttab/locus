@@ -10,15 +10,6 @@
 // render
 // -----------------------------------------------------------------------------
 
-enum render_font : unsigned
-{
-    font_nil = 0,
-    font_base,
-    font_bold,
-    font_italic,
-    font_len,
-};
-
 void render_clear(void);
 void render_draw(void);
 
@@ -26,6 +17,9 @@ typedef uint16_t render_layer;
 render_layer render_layer_push(render_layer n);
 render_layer render_layer_push_max(void);
 void render_layer_pop(void);
+
+void render_clip_push(struct rect clip);
+void render_clip_pop(void);
 
 
 struct line { struct pos a, b; };
@@ -75,24 +69,13 @@ void render_circle_fill_a(
         struct pos, unit radius, size_t arcs,
         struct rect);
 
-void render_font(
-        render_layer, enum render_font,
-        struct rgba fg,
-        struct pos,
-        const char *str, size_t len);
-void render_font_a(
-        render_layer, enum render_font,
-        struct rgba fg,
-        struct pos, struct rect,
-        const char *str, size_t len);
-
-void render_font_bg(
-        render_layer, enum render_font,
-        struct rgba fg, struct rgba bg,
-        struct pos,
-        const char *str, size_t len);
-void render_font_bg_a(
-        render_layer, enum render_font,
-        struct rgba fg, struct rgba bg,
-        struct pos, struct rect,
-        const char *str, size_t len);
+void render_text(
+        render_layer, struct font_spec,
+        struct rgba fg, struct pos, struct str);
+void render_text_a(
+        render_layer, struct font_spec,
+        struct rgba fg, struct pos, struct rect area, struct str);
+void render_text_halo_a(
+        render_layer, struct font_spec,
+        struct rgba fg, struct rgba halo, float halo_px,
+        struct pos, struct rect area, struct str);

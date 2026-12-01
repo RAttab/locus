@@ -13,7 +13,7 @@ void ui_scroll_style_default(struct ui_style *s)
     s->scroll = (struct ui_scroll_style) {
         .fg = rgba_gray(0x88),
         .bg = s->rgba.bg,
-        .width = engine_cell().w,
+        .width = 12,
     };
 }
 
@@ -152,19 +152,22 @@ void ui_scroll_center(struct ui_scroll *scroll, size_t row, size_t col)
 
 static struct rect ui_scroll_rect_rows(struct ui_scroll *scroll)
 {
-    if (!scroll->rows.show) return rect_nil();
+    unit track_w = locus_max(scroll->cell.w, scroll->s.width);
+    unit track_h = locus_max(scroll->cell.h, scroll->s.width);
+    if (!scroll->rows.show || scroll->w.w < track_w) return rect_nil();
 
     unit height = scroll->w.h;
-    if (scroll->cols.total) height -= scroll->cell.h;
+    if (scroll->cols.total) height -= track_h;
+    if (height <= 0) return rect_nil();
 
     struct rect rect = {
-        .x = scroll->w.x + (scroll->w.w - scroll->cell.w),
+        .x = scroll->w.x + (scroll->w.w - track_w),
         .y = scroll->w.y + ((height * scroll->rows.first) / scroll->rows.total),
         .w = scroll->s.width,
         .h = (height * scroll->rows.visible) / scroll->rows.total,
     };
 
-    rect.x += (scroll->cell.w / 2) - (rect.w / 2);
+    rect.x += (track_w / 2) - (rect.w / 2);
 
     const unit max = scroll->w.y + height;
     if (rect.y + rect.h > max) rect.h = max - rect.y;
@@ -174,19 +177,22 @@ static struct rect ui_scroll_rect_rows(struct ui_scroll *scroll)
 
 static struct rect ui_scroll_rect_cols(struct ui_scroll *scroll)
 {
-    if (!scroll->cols.show) return rect_nil();
+    unit track_w = locus_max(scroll->cell.w, scroll->s.width);
+    unit track_h = locus_max(scroll->cell.h, scroll->s.width);
+    if (!scroll->cols.show || scroll->w.h < track_h) return rect_nil();
 
     unit width = scroll->w.w;
-    if (scroll->rows.total) width -= scroll->cell.w;
+    if (scroll->rows.total) width -= track_w;
+    if (width <= 0) return rect_nil();
 
     struct rect rect = {
         .x = scroll->w.x + ((width * scroll->cols.first) / scroll->cols.total),
-        .y = scroll->w.y + (scroll->w.h - scroll->cell.h),
+        .y = scroll->w.y + (scroll->w.h - track_h),
         .w = (width * scroll->cols.visible) / scroll->cols.total,
         .h = scroll->s.width,
     };
 
-    rect.y += (scroll->cell.h / 2) - (rect.h / 2);
+    rect.y += (track_h / 2) - (rect.h / 2);
 
     const unit max = scroll->w.x + width;
     if (rect.x + rect.w > max) rect.w = max - rect.x;
@@ -202,8 +208,16 @@ void ui_scroll_event(struct ui_scroll *scroll)
     for (auto ev = ev_next_scroll(nullptr); ev; ev = ev_next_scroll(ev)) {
         if (!ui_widget_hover(scroll)) continue;
 
-        ui_scroll_move_rows(scroll, -ev->dy);
-        ui_scroll_move_cols(scroll, ev->dx);
+        scroll->rows.rem += -ev->dy;
+        double ry = trunc(scroll->rows.rem);
+        scroll->rows.rem -= ry;
+        if (ry != 0.0) ui_scroll_move_rows(scroll, (ssize_t) ry);
+
+        scroll->cols.rem += ev->dx;
+        double rx = trunc(scroll->cols.rem);
+        scroll->cols.rem -= rx;
+        if (rx != 0.0) ui_scroll_move_cols(scroll, (ssize_t) rx);
+
         ev_consume_scroll(ev);
     }
 
@@ -318,8 +332,10 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
     // pop the layers.
     render_layer_pop();
 
+    unit track_w = locus_max(scroll->cell.w, scroll->s.width);
+    unit track_h = locus_max(scroll->cell.h, scroll->s.width);
     struct dim dim = make_dim(
-            scroll->w.w - (scroll->rows.show ? scroll->cell.w : 0),
-            scroll->w.h - (scroll->cols.show ? scroll->cell.h : 0));
+            locus_max(scroll->w.w - (scroll->rows.show ? track_w : 0), 0),
+            locus_max(scroll->w.h - (scroll->cols.show ? track_h : 0), 0));
     return make_ui_layout(rect_pos(scroll->w.r), dim);
 }

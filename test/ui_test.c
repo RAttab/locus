@@ -17,8 +17,8 @@
 
 static void ui_test_begin(void)
 {
-    engine_test_init(make_dim(8, 16), make_rect(0, 0, 1920, 1080));
-    ev_test_reset();
+    engine_test_init(make_rect(0, 0, 1920, 1080));
+    ev_inject_reset();
     ui_style_init();
     ui_clipboard_init();
     ui_tooltip_init();
@@ -30,7 +30,7 @@ static void ui_test_end(void)
     ui_focus_close();
     ui_tooltip_close();
     ui_clipboard_close();
-    ev_test_reset();
+    ev_inject_reset();
     engine_test_close();
 }
 

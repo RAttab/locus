@@ -12,19 +12,19 @@ void ui_list_style_default(struct ui_style *s)
 {
     s->list = (struct ui_list_style) {
         .idle = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = s->rgba.fg,
             .bg = s->rgba.bg,
         },
 
         .hover = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = s->rgba.fg,
             .bg = s->rgba.list.hover,
         },
 
         .selected = {
-            .font = font_bold,
+            .font = s->font.bold,
             .fg = s->rgba.fg,
             .bg = s->rgba.list.selected,
         },
@@ -40,12 +40,15 @@ void ui_list_style_default(struct ui_style *s)
 struct ui_list ui_list_new(struct dim dim, size_t chars)
 {
     const struct ui_list_style *s = &ui_st.list;
+    struct font_metrics m = font_metrics(s->idle.font);
+    struct font_metrics ms = font_metrics(s->selected.font);
+    struct dim cell = make_dim(m.mono_w, locus_max(m.line_h, ms.line_h));
 
     return (struct ui_list) {
         .w = make_ui_widget(dim),
         .s = *s,
 
-        .scroll = ui_scroll_new(dim, engine_cell()),
+        .scroll = ui_scroll_new(dim, cell),
         .chars = chars,
 
         .len = 0,
@@ -129,7 +132,7 @@ uint64_t ui_list_event(struct ui_list *list)
         ev_consume_button(ev);
 
         struct pos cursor = ev_mouse_pos();
-        size_t row = (cursor.y - list->w.y) / engine_cell().h;
+        size_t row = (size_t) ((cursor.y - list->w.y) / list->scroll.cell.h);
         row += ui_scroll_first_row(&list->scroll);
         if (row >= list->len) continue;
 
@@ -142,31 +145,33 @@ uint64_t ui_list_event(struct ui_list *list)
 void ui_list_render(struct ui_list *list, struct ui_layout *layout)
 {
     if (!list->w.visible) return;
+    list->scroll.w.size = list->w.size;
     ui_scroll_update_rows(&list->scroll, list->len);
 
     struct ui_layout inner = ui_scroll_render(&list->scroll, layout);
-    if (ui_layout_is_nil(inner)) return;
     list->w.r = list->scroll.w.r;
+    if (ui_layout_is_nil(inner)) return;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
 
-    struct dim cell = engine_cell();
+    unit row_h = list->scroll.cell.h;
     struct pos pos = inner.base.pos;
 
     size_t last = ui_scroll_last_row(&list->scroll);
     size_t first = ui_scroll_first_row(&list->scroll);
     const bool list_hover = ui_widget_hover(list);
 
+    render_clip_push(make_rect_parts(inner.base.pos, inner.base.dim));
     for (size_t i = first; i < last; ++i) {
         const struct ui_list_entry *entry = list->entries + i;
 
         struct rect rect = {
             .x = pos.x, .y = pos.y,
-            .w = inner.base.dim.w, .h = cell.h,
+            .w = inner.base.dim.w, .h = row_h,
         };
 
-        enum render_font font = font_nil;
+        struct font_spec font = {0};
         struct rgba fg = {0}, bg = {0};
 
         bool selected = entry->user == list->selected;
@@ -190,9 +195,10 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
 
         render_rect_fill(layer_bg, bg, rect);
         if (entry->str.len)
-            render_font(layer_fg, font, fg, pos, entry->str.str, entry->str.len);
-        pos.y += cell.h;
+            render_text(layer_fg, font, fg, pos, strbuf_str(&entry->str));
+        pos.y += row_h;
     }
+    render_clip_pop();
     ui_widget_render_focus(layer_fg, list);
 
     render_layer_pop();
