@@ -29,6 +29,8 @@ bool engine_initialized(void);
 bool engine_has_gl(void);
 
 void engine_test_init(struct rect area);
+void engine_test_set_window(
+        struct dim win_dim, struct dim viewport, struct engine_scale scale);
 void engine_test_close(void);
 
 struct rect engine_area(void);

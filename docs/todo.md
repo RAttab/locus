@@ -17,43 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Engine — `engine` Desktop Modernization
-
-*Convert the fullscreen game shell into an event-driven desktop editor shell.*
-
-- **`[design]` Investigate removing GLFW for native Linux windowing**:
-  - Evaluate replacing `glfw3` with a direct Wayland / X11 + EGL/GLX +
-    `xkbcommon` backend *before* writing windowed mode, resize, and clipboard
-    code so platform integration is implemented once.
-
-- **`[design]` -> `[neon]` Windowed desktop app, DPI-fixed UI, & resize reflow**:
-  - Switch from primary-monitor fullscreen to a standard, resizable desktop
-    window with OS clipboard integration (`ui_clipboard`).
-  - Decouple `engine_area()` from `viewport.w / 240` so UI coordinates map 1:1
-    to window space, UI font size stays fixed across resizes, `ev_mouse_convert()`
-    (`src/engine/events.c:219`) matches `engine_area()` exactly, and `ux` slots /
-    `ui_layout` containers reflow cleanly on resize.
-
-- **`[design]` -> `[neon]` Render-as-needed loop & one-time worker threads**:
-  - Switch `engine_loop()` from fixed 60 Hz polling to event-blocking +
-    dirty/timer invalidation (e.g., caret blink) so idle CPU/GPU usage is zero.
-  - Replace Legion's CPU-pinned persistent thread pools (`src/engine/threads.{h,c}`)
-    with on-demand one-shot worker threads (dropping the `>= 4` core assertion).
-
-- **`[design]` -> `[neon]` Flexible proportional & multi-size font system**:
-  - Replace static uniform-cell monospace font arrays (`src/engine/fonts.c`,
-    `render.c`, and `ui` cell-grid assumptions) with variable-width glyph
-    metrics (advance/bearing/kerning) and multi-size glyph atlases or SDF/MSDF
-    *(superseding `fonts_face_pt()`'s broken binary search at `fonts.c:136`)*.
-
-- **`[neon]` Add headless `engine` unity test suite (`test/engine_test.c`)**:
-  - Add `test/engine_test.c` + `test/engine/*_test.c` (registered in `TEST ?=`)
-    covering pure-logic and headless engine subsystems (geometry/types,
-    event routing & mouse coordinate projection, render layer/batching logic,
-    font glyph metrics/layout, and worker threads).
-
----
-
 ## Tests — Granular Test Cases & Fuzzing Utilities
 
 - **`[neon]` Split monolithic test cases into per-function unit tests**:

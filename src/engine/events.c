@@ -385,6 +385,11 @@ void ev_test_mouse(struct pos pos, bool in)
     events.mouse.update = true;
 }
 
+void ev_test_mouse_raw(double x, double y)
+{
+    ev_test_mouse(ev_mouse_convert(x, y), true);
+}
+
 void ev_test_key(uint16_t c, enum ev_state state, enum ev_mods mods)
 {
     struct ev_key *ev = ev_push(ev_type_key);

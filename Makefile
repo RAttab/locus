@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= utils ui
+TEST ?= utils ui engine
 TEST_ARGS ?=
 
 DEPS = glfw3 opengl freetype2

@@ -91,6 +91,7 @@ bool ev_mouse_in(struct rect);
 
 void ev_test_reset(void);
 void ev_test_mouse(struct pos, bool in);
+void ev_test_mouse_raw(double x, double y);
 void ev_test_key(uint16_t c, enum ev_state, enum ev_mods);
 void ev_test_text(uint32_t codepoint);
 void ev_test_button(uint8_t button, enum ev_state, enum ev_mods);

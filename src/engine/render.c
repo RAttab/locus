@@ -30,17 +30,6 @@ union vertex_ptr
     struct vertex_font *font;
 };
 
-enum render_type : unsigned
-{
-    render_type_nil = 0,
-
-    render_type_prim_line,
-    render_type_prim_tri,
-    render_type_font,
-
-    render_type_len,
-};
-
 
 struct render_buffer
 {
@@ -956,4 +945,75 @@ void render_text_halo_a(
         prev_gid = g.gid;
         has_prev = true;
     }
+}
+
+
+// -----------------------------------------------------------------------------
+// test hooks
+// -----------------------------------------------------------------------------
+
+render_layer render_test_layer_top(void)
+{
+    return render.layers.top;
+}
+
+size_t render_test_layer_depth(void)
+{
+    return render.layers.len;
+}
+
+bool render_test_clip(struct rect *out)
+{
+    return render_clip_active(out);
+}
+
+size_t render_test_clip_depth(void)
+{
+    return render.clip.len;
+}
+
+size_t render_test_vtx_len(render_layer layer, enum render_type type)
+{
+    assert(layer < render_layer_cap);
+    assert(type > render_type_nil && type < render_type_len);
+    return render.buffer[layer][type].vlen;
+}
+
+size_t render_test_idx_len(render_layer layer, enum render_type type)
+{
+    assert(layer < render_layer_cap);
+    assert(type > render_type_nil && type < render_type_len);
+    return render.buffer[layer][type].elen;
+}
+
+bool render_test_prim_vtx(
+        render_layer layer, enum render_type type, size_t idx,
+        float pos[4], float fg[4])
+{
+    assert(layer < render_layer_cap);
+    assert(type == render_type_prim_line || type == render_type_prim_tri);
+    const struct render_buffer *buffer = &render.buffer[layer][type];
+    if (idx >= buffer->vlen) return false;
+
+    const struct vertex_prim *v = &buffer->v.prim[idx];
+    if (pos) memcpy(pos, v->pos, sizeof(v->pos));
+    if (fg) memcpy(fg, v->fg, sizeof(v->fg));
+    return true;
+}
+
+bool render_test_font_vtx(
+        render_layer layer, size_t idx,
+        float pos[4], float uv[2], float fg[4], float halo[4], float sdf[2])
+{
+    assert(layer < render_layer_cap);
+    const struct render_buffer *buffer = &render.buffer[layer][render_type_font];
+    if (idx >= buffer->vlen) return false;
+
+    const struct vertex_font *v = &buffer->v.font[idx];
+    if (pos) memcpy(pos, v->pos, sizeof(v->pos));
+    if (uv) memcpy(uv, v->uv, sizeof(v->uv));
+    if (fg) memcpy(fg, v->fg, sizeof(v->fg));
+    if (halo) memcpy(halo, v->halo, sizeof(v->halo));
+    if (sdf) memcpy(sdf, v->sdf, sizeof(v->sdf));
+    return true;
 }

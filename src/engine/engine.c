@@ -110,6 +110,35 @@ static GLAPIENTRY void gl_error(
 }
 
 
+static void engine_apply_metrics(
+        struct dim win_dim, struct dim viewport, struct engine_scale scale)
+{
+    if (scale.x <= 0.0f) scale.x = 1.0f;
+    if (scale.y <= 0.0f) scale.y = 1.0f;
+
+    engine.win_dim = win_dim;
+    engine.viewport = viewport;
+    engine.scale = scale;
+
+    if (viewport.w <= 0 || viewport.h <= 0 || win_dim.w <= 0 || win_dim.h <= 0)
+        return;
+
+    if (engine.window)
+        glViewport(0, 0, (GLsizei) viewport.w, (GLsizei) viewport.h);
+
+    unit area_w = win_dim.w;
+    unit area_h = win_dim.h;
+    if (win_dim.w == viewport.w && scale.x > 0.0f && scale.y > 0.0f) {
+        area_w = (unit) lround((double) viewport.w / (double) scale.x);
+        area_h = (unit) lround((double) viewport.h / (double) scale.y);
+    }
+
+    engine.area = make_rect(
+            0, 0,
+            locus_max(area_w, (unit) 1),
+            locus_max(area_h, (unit) 1));
+}
+
 static void engine_update_metrics(void)
 {
     int win_w = 0, win_h = 0;
@@ -120,29 +149,11 @@ static void engine_update_metrics(void)
 
     float scale_x = 1.0f, scale_y = 1.0f;
     glfwGetWindowContentScale(engine.window, &scale_x, &scale_y);
-    if (scale_x <= 0.0f) scale_x = 1.0f;
-    if (scale_y <= 0.0f) scale_y = 1.0f;
 
-    engine.win_dim = make_dim(win_w, win_h);
-    engine.viewport = make_dim(fb_w, fb_h);
-    engine.scale = (struct engine_scale) { .x = scale_x, .y = scale_y };
-
-    if (fb_w <= 0 || fb_h <= 0 || win_w <= 0 || win_h <= 0)
-        return;
-
-    glViewport(0, 0, fb_w, fb_h);
-
-    unit area_w = win_w;
-    unit area_h = win_h;
-    if (win_w == fb_w && scale_x > 0.0f && scale_y > 0.0f) {
-        area_w = (unit) lround((double) fb_w / (double) scale_x);
-        area_h = (unit) lround((double) fb_h / (double) scale_y);
-    }
-
-    engine.area = make_rect(
-            0, 0,
-            locus_max(area_w, (unit) 1),
-            locus_max(area_h, (unit) 1));
+    engine_apply_metrics(
+            make_dim(win_w, win_h),
+            make_dim(fb_w, fb_h),
+            (struct engine_scale) { .x = scale_x, .y = scale_y });
 }
 
 static void engine_fb_size_fn(GLFWwindow *, int, int)
@@ -281,6 +292,13 @@ void engine_test_init(struct rect area)
     engine_test_reset_loop_state();
     fonts_test_init();
     render_clear();
+}
+
+void engine_test_set_window(
+        struct dim win_dim, struct dim viewport, struct engine_scale scale)
+{
+    assert(!engine.window);
+    engine_apply_metrics(win_dim, viewport, scale);
 }
 
 void engine_test_close(void)
