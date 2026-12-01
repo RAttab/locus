@@ -785,6 +785,489 @@ static void save_fs_mfile_writer(void)
 
 
 // -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+static void save_fuzz_mem_free(struct save **save)
+{
+    if (save && *save) {
+        save_mem_free(*save);
+        *save = nullptr;
+    }
+}
+
+static void save_fuzz_file_free(struct save **save)
+{
+    if (save && *save) {
+        save_file_close(*save);
+        *save = nullptr;
+    }
+}
+
+static void save_fuzz_bytes_free(uint8_t **ptr)
+{
+    if (ptr && *ptr) {
+        mem_free(*ptr);
+        *ptr = nullptr;
+    }
+}
+
+static void save_fuzz_vec32_free(struct vec32 **v)
+{
+    if (v && *v) {
+        vec32_free(*v);
+        *v = nullptr;
+    }
+}
+
+static void save_fuzz_vec64_free(struct vec64 **v)
+{
+    if (v && *v) {
+        vec64_free(*v);
+        *v = nullptr;
+    }
+}
+
+static void save_fuzz_decode_at(struct save *save, size_t skip)
+{
+    test_stderr_clear();
+    save_mem_reset(save);
+    if (skip) expect_eq(save_read_skip(save, skip), skip);
+    struct htable ht = {0};
+    (void) save_read_htable(save, &ht);
+    htable_free(&ht);
+
+    test_stderr_clear();
+    save_mem_reset(save);
+    if (skip) expect_eq(save_read_skip(save, skip), skip);
+    locus_cleanup(save_fuzz_vec32_free) struct vec32 *v32 = nullptr;
+    (void) save_read_vec32(save, &v32);
+
+    test_stderr_clear();
+    save_mem_reset(save);
+    if (skip) expect_eq(save_read_skip(save, skip), skip);
+    locus_cleanup(save_fuzz_vec64_free) struct vec64 *v64 = nullptr;
+    (void) save_read_vec64(save, &v64);
+
+    test_stderr_clear();
+    save_mem_reset(save);
+    if (skip) expect_eq(save_read_skip(save, skip), skip);
+    struct bits b = {0};
+    bits_init(&b);
+    (void) bits_load(&b, save);
+    bits_free(&b);
+
+    test_stderr_clear();
+    save_mem_reset(save);
+    if (skip) expect_eq(save_read_skip(save, skip), skip);
+    struct heap hp = {0};
+    heap_init(&hp);
+    (void) heap_load(&hp, save);
+    heap_free(&hp);
+
+    test_stderr_clear();
+    save_mem_reset(save);
+    if (skip) expect_eq(save_read_skip(save, skip), skip);
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    if (strbuf_load(&sb, save))
+        expect_eq(strbuf_cstr(&sb)[sb.len], '\0');
+
+    test_stderr_clear();
+    save_mem_reset(save);
+    if (skip) expect_eq(save_read_skip(save, skip), skip);
+    struct symbol sym = {0};
+    if (symbol_load(&sym, save)) {
+        expect_le(sym.len, symbol_cap);
+        if (sym.len < symbol_cap) expect_eq(sym.c[sym.len], '\0');
+        expect_eq(sym.zero, '\0');
+    }
+}
+
+static void save_fuzz_decode_blob(const uint8_t *data, size_t len)
+{
+    locus_cleanup(save_fuzz_mem_free) struct save *save = save_mem_alloc();
+    require_not_null(save);
+
+    if (len && data)
+        expect_eq(save_write(save, data, len), len);
+
+    save_fuzz_decode_at(save, 0);
+
+    size_t cap = save_cap(save);
+    if (len <= cap) {
+        size_t pad = cap - len;
+        if (len && pad)
+            memmove((uint8_t *) save_bytes(save) + pad, save_bytes(save), len);
+        if (pad)
+            memset(save_bytes(save), 0, pad);
+        save_fuzz_decode_at(save, pad);
+    }
+}
+
+static void save_fuzz_mutate_and_decode(struct test_fuzz *fz, struct save *ser)
+{
+    size_t slen = save_len(ser);
+    size_t cap = slen + 64;
+    locus_cleanup(save_fuzz_bytes_free) uint8_t *buf = mem_alloc(cap);
+    require_not_null(buf);
+    if (slen) memcpy(buf, save_bytes(ser), slen);
+
+    size_t mlen = test_fuzz_mutate(fz, buf, slen, cap);
+    save_fuzz_decode_blob(buf, mlen);
+}
+
+enum save_fuzz_op_kind : uint8_t
+{
+    save_fuzz_op_u8 = 0,
+    save_fuzz_op_u32,
+    save_fuzz_op_u64,
+    save_fuzz_op_pod,
+    save_fuzz_op_magic,
+    save_fuzz_op_blob,
+    save_fuzz_op_skip,
+    save_fuzz_op_copy,
+    save_fuzz_op_big,
+};
+
+struct save_fuzz_pod
+{
+    uint32_t a;
+    uint64_t b;
+};
+
+struct save_fuzz_op
+{
+    enum save_fuzz_op_kind kind;
+    union
+    {
+        uint8_t u8;
+        uint32_t u32;
+        uint64_t u64;
+        struct save_fuzz_pod pod;
+        enum save_magic magic;
+        struct { uint8_t data[64]; size_t len; } blob;
+    };
+};
+
+static void save_mem_fuzz(void)
+{
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+
+        const uint8_t *in = nullptr;
+        size_t len = 0;
+        if (test_fuzz_input(&fz, &in, &len)) {
+            save_fuzz_decode_blob(in, len);
+            continue;
+        }
+
+        // 1. Random write/read/skip/copy sequence (with occasional >40 KB chunk growth).
+        locus_cleanup(save_fuzz_mem_free) struct save *save = save_mem_alloc();
+        require_not_null(save);
+
+        struct save_fuzz_op ops[24] = {0};
+        size_t n_ops = (size_t) test_fuzz_range(&fz, 1, array_len(ops));
+        bool did_big = false;
+        size_t big_len = 0;
+        locus_cleanup(save_fuzz_bytes_free) uint8_t *big_buf = nullptr;
+        size_t total = 0;
+
+        for (size_t i = 0; i < n_ops; ++i) {
+            struct save_fuzz_op *op = &ops[i];
+            if (!did_big && i == n_ops - 1 && test_fuzz_chance(&fz, 1, 8)) {
+                op->kind = save_fuzz_op_big;
+                did_big = true;
+                big_len = (size_t) test_fuzz_range(&fz, save_test_chunk_bytes + 128,
+                                                   save_test_chunk_bytes + 8192);
+                big_buf = mem_alloc(big_len);
+                require_not_null(big_buf);
+                test_fuzz_bytes(&fz, big_buf, big_len);
+                expect_eq(save_write(save, big_buf, big_len), big_len);
+                total += big_len;
+                continue;
+            }
+
+            op->kind = (enum save_fuzz_op_kind) test_fuzz_range(&fz, 0, save_fuzz_op_copy);
+            switch (op->kind)
+            {
+            case save_fuzz_op_u8:
+            {
+                op->u8 = (uint8_t) test_fuzz_u32(&fz);
+                save_write_value(save, op->u8);
+                total += sizeof(op->u8);
+                break;
+            }
+            case save_fuzz_op_u32:
+            {
+                op->u32 = test_fuzz_u32(&fz);
+                save_write_value(save, op->u32);
+                total += sizeof(op->u32);
+                break;
+            }
+            case save_fuzz_op_u64:
+            {
+                op->u64 = test_fuzz_edge_u64(&fz);
+                save_write_value(save, op->u64);
+                total += sizeof(op->u64);
+                break;
+            }
+            case save_fuzz_op_pod:
+            {
+                op->pod.a = test_fuzz_u32(&fz);
+                op->pod.b = test_fuzz_edge_u64(&fz);
+                save_write_from(save, &op->pod);
+                total += sizeof(op->pod);
+                break;
+            }
+            case save_fuzz_op_magic:
+            {
+                op->magic = (enum save_magic) test_fuzz_range(&fz, 1, save_magic_len - 1);
+                save_write_magic(save, op->magic);
+                total += sizeof(uint8_t);
+                break;
+            }
+            case save_fuzz_op_blob:
+            case save_fuzz_op_skip:
+            case save_fuzz_op_copy:
+            {
+                op->blob.len = test_fuzz_len(&fz, 1, sizeof(op->blob.data));
+                test_fuzz_bytes(&fz, op->blob.data, op->blob.len);
+                expect_eq(save_write(save, op->blob.data, op->blob.len), op->blob.len);
+                total += op->blob.len;
+                break;
+            }
+            default: { break; }
+            }
+        }
+
+        expect_eq(save_len(save), total);
+        if (did_big) expect_gt(save_cap(save), save_test_chunk_bytes);
+
+        save_mem_reset(save);
+        for (size_t i = 0; i < n_ops; ++i) {
+            const struct save_fuzz_op *op = &ops[i];
+            switch (op->kind)
+            {
+            case save_fuzz_op_u8:  { expect_eq(save_read_type(save, uint8_t), op->u8); break; }
+            case save_fuzz_op_u32: { expect_eq(save_read_type(save, uint32_t), op->u32); break; }
+            case save_fuzz_op_u64: { expect_eq(save_read_type(save, uint64_t), op->u64); break; }
+            case save_fuzz_op_pod:
+            {
+                struct save_fuzz_pod got = {0};
+                save_read_into(save, &got);
+                expect_eq(got.a, op->pod.a);
+                expect_eq(got.b, op->pod.b);
+                break;
+            }
+            case save_fuzz_op_magic: { expect(save_read_magic(save, op->magic)); break; }
+            case save_fuzz_op_blob:
+            {
+                uint8_t got[64] = {0};
+                expect_eq(save_read(save, got, op->blob.len), op->blob.len);
+                expect_mem_eq(got, op->blob.data, op->blob.len);
+                break;
+            }
+            case save_fuzz_op_skip:
+            {
+                expect_eq(save_read_skip(save, op->blob.len), op->blob.len);
+                break;
+            }
+            case save_fuzz_op_copy:
+            {
+                locus_cleanup(save_fuzz_mem_free) struct save *dst = save_mem_alloc();
+                require_not_null(dst);
+                expect_eq(save_copy(dst, save, op->blob.len), op->blob.len);
+                expect_eq(save_len(dst), op->blob.len);
+                expect_mem_eq(save_bytes(dst), op->blob.data, op->blob.len);
+                break;
+            }
+            case save_fuzz_op_big:
+            {
+                locus_cleanup(save_fuzz_bytes_free) uint8_t *got = mem_alloc(big_len);
+                require_not_null(got);
+                expect_eq(save_read(save, got, big_len), big_len);
+                expect_mem_eq(got, big_buf, big_len);
+                break;
+            }
+            }
+        }
+        expect_eq(save_len(save), total);
+
+        // 2. Mutated valid serialized blobs (htable, vec32, bits, strbuf, symbol).
+        locus_cleanup(save_fuzz_mem_free) struct save *ser = save_mem_alloc();
+        require_not_null(ser);
+
+        struct htable ht = {0};
+        size_t ht_n = (size_t) test_fuzz_range(&fz, 0, 8);
+        for (size_t i = 0; i < ht_n; ++i) {
+            uint64_t k = test_fuzz_u64(&fz);
+            if (!k) k = 1;
+            (void) htable_put(&ht, k, test_fuzz_edge_u64(&fz));
+        }
+        save_write_htable(ser, &ht);
+        htable_free(&ht);
+        save_fuzz_mutate_and_decode(&fz, ser);
+
+        save_mem_reset(ser);
+        locus_cleanup(save_fuzz_vec32_free) struct vec32 *v32 = nullptr;
+        size_t v32_n = (size_t) test_fuzz_range(&fz, 0, 12);
+        for (size_t i = 0; i < v32_n; ++i)
+            v32 = vec32_append(v32, test_fuzz_u32(&fz));
+        save_write_vec32(ser, v32);
+        save_fuzz_mutate_and_decode(&fz, ser);
+
+        save_mem_reset(ser);
+        struct bits bits = {0};
+        bits_init(&bits);
+        size_t bit_n = (size_t) test_fuzz_range(&fz, 0, 160);
+        for (size_t i = 0; i < bit_n; ++i)
+            if (test_fuzz_bool(&fz)) bits_put(&bits, i);
+        bits_save(&bits, ser);
+        bits_free(&bits);
+        save_fuzz_mutate_and_decode(&fz, ser);
+
+        save_mem_reset(ser);
+        locus_cleanup(strbuf_free) struct strbuf sb = {0};
+        char sb_tmp[64] = {0};
+        size_t sb_len = test_fuzz_len(&fz, 0, sizeof(sb_tmp));
+        test_fuzz_bytes(&fz, sb_tmp, sb_len);
+        strbuf_set(&sb, make_str(sb_tmp, sb_len));
+        strbuf_save(&sb, ser);
+        save_fuzz_mutate_and_decode(&fz, ser);
+
+        save_mem_reset(ser);
+        char sym_tmp[symbol_cap + 1] = {0};
+        size_t sym_len = test_fuzz_cstr(&fz, sym_tmp, sizeof(sym_tmp), "abcdef0123_-");
+        struct symbol sym = make_symbol_len(sym_tmp, sym_len);
+        symbol_save(&sym, ser);
+        save_fuzz_mutate_and_decode(&fz, ser);
+
+        // 3. Pure random bytes into all decoders.
+        uint8_t rand_buf[256] = {0};
+        size_t rand_len = test_fuzz_len(&fz, 0, sizeof(rand_buf));
+        test_fuzz_bytes(&fz, rand_buf, rand_len);
+        save_fuzz_decode_blob(rand_buf, rand_len);
+    }
+}
+
+static void save_file_fuzz(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_save_fuzz_XXXXXX");
+    require(dir.ok);
+
+    char fuzz_path[PATH_MAX] = {0};
+    char rt_path[PATH_MAX] = {0};
+    char bak_path[PATH_MAX] = {0};
+    utils_join_path(fuzz_path, sizeof(fuzz_path), dir.path, "fuzz.save");
+    utils_join_path(rt_path, sizeof(rt_path), dir.path, "roundtrip.save");
+    utils_join_path(bak_path, sizeof(bak_path), dir.path, "roundtrip.save.bak");
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+
+        const uint8_t *in = nullptr;
+        size_t len = 0;
+        if (test_fuzz_input(&fz, &in, &len)) {
+            test_write_file(test_loc_here(), fuzz_path, in, len);
+            locus_cleanup(save_fuzz_file_free) struct save *s = save_file_load(fuzz_path);
+            if (s) {
+                (void) save_file_version(s);
+                uint8_t tmp[64] = {0};
+                (void) save_read(s, tmp, sizeof(tmp));
+            }
+            continue;
+        }
+
+        // 1. Random-size save_file_create -> write -> close -> load round-trip.
+        uint8_t ver1 = (uint8_t) test_fuzz_u32(&fz);
+        size_t plen = test_fuzz_len(&fz, 0, 64 * 1024);
+        locus_cleanup(save_fuzz_bytes_free) uint8_t *payload = mem_alloc(plen ? plen : 1);
+        locus_cleanup(save_fuzz_bytes_free) uint8_t *got = mem_alloc(plen ? plen : 1);
+        require_not_null(payload);
+        require_not_null(got);
+        test_fuzz_bytes(&fz, payload, plen);
+
+        struct save *w1 = save_file_create(rt_path, ver1);
+        require_not_null(w1);
+        expect_eq(save_file_version(w1), ver1);
+        expect_eq(save_write(w1, payload, plen), plen);
+        save_file_close(w1);
+
+        {
+            locus_cleanup(save_fuzz_file_free) struct save *r1 = save_file_load(rt_path);
+            require_not_null(r1);
+            expect_eq(save_file_version(r1), ver1);
+            expect_eq(save_cap(r1), 17U + plen);
+            if (plen) {
+                expect_eq(save_read(r1, got, plen), plen);
+                expect_mem_eq(got, payload, plen);
+            }
+            expect(save_eof(r1));
+        }
+
+        // 2. Overwrite to exercise .bak swap and verify both generations.
+        uint8_t ver2 = (uint8_t) (ver1 ^ 0x5AU);
+        uint64_t marker = test_fuzz_u64(&fz);
+        struct save *w2 = save_file_create(rt_path, ver2);
+        require_not_null(w2);
+        save_write_value(w2, marker);
+        save_file_close(w2);
+        expect(file_exists(bak_path));
+
+        {
+            locus_cleanup(save_fuzz_file_free) struct save *r2 = save_file_load(rt_path);
+            require_not_null(r2);
+            expect_eq(save_file_version(r2), ver2);
+            expect_eq(save_read_type(r2, uint64_t), marker);
+            expect(save_eof(r2));
+        }
+        {
+            locus_cleanup(save_fuzz_file_free) struct save *rbak = save_file_load(bak_path);
+            require_not_null(rbak);
+            expect_eq(save_file_version(rbak), ver1);
+            expect_eq(save_cap(rbak), 17U + plen);
+            if (plen) {
+                memset(got, 0, plen);
+                expect_eq(save_read(rbak, got, plen), plen);
+                expect_mem_eq(got, payload, plen);
+            }
+            expect(save_eof(rbak));
+        }
+
+        // 3. Corrupt/truncate raw save file bytes and verify clean rejection.
+        uint8_t mbuf[128] = {0};
+        size_t raw_len = 0;
+        save_read_raw_file(test_loc_here(), rt_path, mbuf, sizeof(mbuf), &raw_len);
+        if (!expect_eq(raw_len, 25U)) continue;
+
+        size_t mlen = raw_len;
+        if (test_fuzz_bool(&fz)) {
+            mlen = (size_t) test_fuzz_range(&fz, 0, 16);
+        }
+        else {
+            mlen = test_fuzz_mutate(&fz, mbuf, raw_len, sizeof(mbuf));
+            if (mlen >= 17) {
+                size_t hdr_idx = test_fuzz_index(&fz, 16);
+                uint64_t exp_hdr = hdr_idx < 8 ? save_expected_magic_top : save_expected_magic_seal;
+                uint8_t exp_byte = (uint8_t) (exp_hdr >> ((hdr_idx % 8) * 8));
+                if (mbuf[hdr_idx] == exp_byte)
+                    mbuf[hdr_idx] ^= (uint8_t) test_fuzz_range(&fz, 1, 255);
+            }
+        }
+
+        test_write_file(test_loc_here(), fuzz_path, mbuf, mlen);
+        test_stderr_clear();
+        struct save *bad = save_file_load(fuzz_path);
+        expect_null(bad);
+        if (bad) save_file_close(bad);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
@@ -803,4 +1286,6 @@ static const struct test_case save_tests[] = {
     test_case(save_fs_file_tmp_swap),
     test_case(save_fs_mfile),
     test_case(save_fs_mfile_writer),
+    test_fuzz_case(save_mem_fuzz),
+    test_fuzz_case(save_file_fuzz),
 };

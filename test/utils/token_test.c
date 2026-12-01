@@ -559,6 +559,121 @@ static void token_errors_and_ctx(void)
 
 
 // -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+static void token_fuzz_one(const uint8_t *data, size_t len, bool comments)
+{
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
+            token_exact_buf_make((const char *) data, len);
+    require_not_null(buf.ptr);
+
+    struct tokenizer tok = {0};
+    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
+            token_ctx_alloc(&tok, "fuzz.cfg", buf.ptr, buf.len);
+    require_not_null(ctx);
+    token_comments(&tok, comments);
+
+    uint32_t prev_row = 0;
+    uint32_t prev_col = 0;
+    size_t steps = 0;
+
+    while (steps <= len + 1) {
+        struct token peek = {0};
+        struct token next = {0};
+        expect_eq(token_peek(&tok, &peek), &peek);
+        expect_eq(token_next(&tok, &next), &next);
+        steps++;
+
+        expect_eq(peek.type, next.type);
+        expect_eq(peek.pos, next.pos);
+        expect_eq(peek.len, next.len);
+        expect_eq(peek.row, next.row);
+        expect_eq(peek.col, next.col);
+
+        expect_le((size_t) next.pos, len);
+        expect_le((size_t) next.len, len - (size_t) next.pos);
+        expect(next.row > prev_row || (next.row == prev_row && next.col >= prev_col));
+        prev_row = next.row;
+        prev_col = next.col;
+
+        switch (next.type)
+        {
+        case token_symbol:
+        case token_atom:
+        case token_atom_make:
+        {
+            expect_le(next.value.s.len, symbol_cap);
+            if (next.value.s.len < symbol_cap)
+                expect_eq(next.value.s.c[next.value.s.len], '\0');
+            expect_eq(next.value.s.zero, '\0');
+            break;
+        }
+        case token_reg:
+        {
+            expect_ge(next.value.w, 0);
+            expect_le(next.value.w, 3);
+            break;
+        }
+        case token_comment:
+        {
+            expect(comments);
+            break;
+        }
+        case token_open:
+        {
+            if (((next.pos + steps) & 3) == 0) {
+                token_goto_close(&tok, &next);
+                expect(tok.row > prev_row ||
+                       (tok.row == prev_row && tok.col >= prev_col));
+                prev_row = (uint32_t) tok.row;
+                prev_col = (uint32_t) tok.col;
+            }
+            break;
+        }
+        default: { break; }
+        }
+
+        if (next.type == token_nil && token_eof(&tok)) break;
+    }
+
+    expect_le(steps, len + 1);
+    expect(token_eof(&tok));
+}
+
+static void token_fuzz(void)
+{
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+
+        const uint8_t *in = nullptr;
+        size_t len = 0;
+        if (test_fuzz_input(&fz, &in, &len)) {
+            token_fuzz_one(in, len, (len > 0 && (in[0] & 1)));
+            continue;
+        }
+
+        uint8_t buf[512] = {0};
+        bool comments = test_fuzz_bool(&fz);
+        if (test_fuzz_bool(&fz)) {
+            len = test_fuzz_len(&fz, 0, sizeof(buf));
+            test_fuzz_bytes(&fz, buf, len);
+        }
+        else {
+            static constexpr char alpha[] =
+                    "()!?$.;\n\t\r -0123456789abcdefABCDEFxX_@+*/=<>";
+            len = test_fuzz_cstr(&fz, (char *) buf, sizeof(buf), alpha);
+            if (test_fuzz_bool(&fz))
+                len = test_fuzz_mutate(&fz, buf, len, sizeof(buf));
+        }
+
+        token_fuzz_one(buf, len, comments);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
@@ -576,6 +691,7 @@ static const struct test_case token_tests[] = {
     token_named_case(token_goto_close, token_goto_close_test),
     test_case(token_rowcol),
     test_case(token_errors_and_ctx),
+    test_fuzz_case(token_fuzz),
 };
 
 #undef token_exact_buf_lit
