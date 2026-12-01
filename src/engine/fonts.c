@@ -57,14 +57,13 @@ static struct
         GLuint tex;
         bool full;
         struct { uint16_t x, y, h; } shelf;
-        struct { uint8_t *data; size_t cap; } scratch;
+        arr(uint8_t) scratch;
     } atlas;
 
     struct
     {
         struct htable map;
-        struct font_glyph *data;
-        size_t len, cap;
+        arr(struct font_glyph) list;
     } glyphs;
 } fonts = {0};
 
@@ -225,6 +224,7 @@ static void fonts_ensure_ft(void)
     fonts.atlas.shelf.x = font_atlas_pad;
     fonts.atlas.shelf.y = font_atlas_pad;
     fonts.atlas.shelf.h = 0;
+    arr_reserve(&fonts.glyphs.list, 128);
     fonts.ft.init = true;
 }
 
@@ -272,8 +272,8 @@ static void fonts_close(void)
         glDeleteTextures(1, &fonts.atlas.tex);
 
     htable_free(&fonts.glyphs.map);
-    mem_free(fonts.glyphs.data);
-    mem_free(fonts.atlas.scratch.data);
+    arr_free(&fonts.glyphs.list);
+    arr_free(&fonts.atlas.scratch);
 
     for (size_t f = 1; f < fonts.ft.len; ++f) {
         if (fonts.ft.faces[f]) FT_Done_Face(fonts.ft.faces[f]);
@@ -370,13 +370,7 @@ static void fonts_upload_glyph(uint16_t ax, uint16_t ay, const FT_Bitmap *bmp)
     fonts_ensure_gl();
 
     size_t sz = (size_t) bmp->width * (size_t) bmp->rows;
-    if (sz > fonts.atlas.scratch.cap) {
-        size_t old = fonts.atlas.scratch.cap;
-        if (!fonts.atlas.scratch.cap) fonts.atlas.scratch.cap = 4096;
-        while (fonts.atlas.scratch.cap < sz) fonts.atlas.scratch.cap *= 2;
-        fonts.atlas.scratch.data = mem_array_realloc_t(
-                fonts.atlas.scratch.data, old, fonts.atlas.scratch.cap);
-    }
+    arr_reserve(&fonts.atlas.scratch, locus_max(sz, (size_t) 4096));
 
     // When pitch < 0, FreeType stores the bitmap bottom-up with buffer pointing
     // at the bottom row; start at the top row ((rows - 1) * |pitch| bytes ahead)
@@ -386,7 +380,7 @@ static void fonts_upload_glyph(uint16_t ax, uint16_t ay, const FT_Bitmap *bmp)
         : bmp->buffer + (ptrdiff_t) (bmp->rows - 1) * (-(ptrdiff_t) bmp->pitch);
     for (uint32_t y = 0; y < bmp->rows; ++y) {
         const uint8_t *row_src = src_base + (ptrdiff_t) y * (ptrdiff_t) bmp->pitch;
-        memcpy(fonts.atlas.scratch.data + ((size_t) y * bmp->width), row_src, bmp->width);
+        memcpy(fonts.atlas.scratch.v + ((size_t) y * bmp->width), row_src, bmp->width);
     }
 
     glBindTexture(GL_TEXTURE_2D, fonts.atlas.tex);
@@ -394,7 +388,7 @@ static void fonts_upload_glyph(uint16_t ax, uint16_t ay, const FT_Bitmap *bmp)
     glTexSubImage2D(
             GL_TEXTURE_2D, 0,
             (GLint) ax, (GLint) ay, (GLsizei) bmp->width, (GLsizei) bmp->rows,
-            GL_RED, GL_UNSIGNED_BYTE, fonts.atlas.scratch.data);
+            GL_RED, GL_UNSIGNED_BYTE, fonts.atlas.scratch.v);
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
@@ -408,7 +402,7 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
     struct font_cache_px cache_px = fonts_cache_px(spec);
     uint64_t key = font_glyph_key(spec.face, spec.mode, cache_px, cp);
     struct htable_ret cached = htable_get(&fonts.glyphs.map, key);
-    if (cached.ok) return &fonts.glyphs.data[cached.value];
+    if (cached.ok) return arr_at(&fonts.glyphs.list, cached.value);
 
     FT_Face face = fonts.ft.faces[spec.face];
     fonts_set_px(spec.face, cache_px);
@@ -483,19 +477,12 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
         entry.uv.v1 = (float) (sy + bh) / (float) font_atlas_h;
     }
 
-    if (fonts.glyphs.len == fonts.glyphs.cap) {
-        size_t old = fonts.glyphs.cap;
-        fonts.glyphs.cap = fonts.glyphs.cap ? fonts.glyphs.cap * 2 : 128;
-        fonts.glyphs.data = mem_array_realloc_t(
-                fonts.glyphs.data, old, fonts.glyphs.cap);
-    }
-
-    size_t idx = fonts.glyphs.len++;
-    fonts.glyphs.data[idx] = entry;
+    size_t idx = fonts.glyphs.list.len;
+    const struct font_glyph *out = arr_push(&fonts.glyphs.list, entry);
     struct htable_ret put_ret = htable_put(&fonts.glyphs.map, key, idx);
     assert(put_ret.ok);
 
-    return &fonts.glyphs.data[idx];
+    return out;
 }
 
 static double fonts_kern(struct font_spec spec, uint32_t prev_gid, uint32_t gid)

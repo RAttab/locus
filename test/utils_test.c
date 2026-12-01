@@ -40,6 +40,7 @@ static void utils_join_path(
 // suites
 // -----------------------------------------------------------------------------
 
+#include "utils/arr_test.c"
 #include "utils/bits_test.c"
 #include "utils/color_test.c"
 #include "utils/config_test.c"
@@ -62,6 +63,7 @@ static void utils_join_path(
 int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
+        test_suite(arr),
         test_suite(bits),
         test_suite(color),
         test_suite(config),

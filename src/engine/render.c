@@ -55,8 +55,8 @@ struct render_buffer
     GLuint vao, vbo, ebo, shader, texture;
 
     struct { union vertex_ptr data; size_t len, cap, stride; } verts;
-    struct { uint32_t *data; size_t len, cap; } elems;
-    struct { struct render_cmd *data; size_t len, cap; } cmds;
+    arr(uint32_t) elems;
+    arr(struct render_cmd) cmds;
 };
 
 static bool render_clip_active(struct rect *out);
@@ -198,8 +198,8 @@ static void render_buffer_close(struct render_buffer *buffer)
 {
     if (!buffer->type) return;
 
-    mem_free(buffer->cmds.data);
-    mem_free(buffer->elems.data);
+    arr_free(&buffer->cmds);
+    arr_free(&buffer->elems);
     mem_free(buffer->verts.data.raw);
 
     if (engine_has_gl()) {
@@ -213,14 +213,9 @@ static void render_buffer_close(struct render_buffer *buffer)
 
 static void render_buffer_reserve_vertex(struct render_buffer *buffer, size_t len)
 {
-    if (likely(buffer->verts.len + len <= buffer->verts.cap)) return;
-
-    size_t old = buffer->verts.cap;
-    if (!buffer->verts.cap) buffer->verts.cap = 128;
-    while (buffer->verts.cap < buffer->verts.len + len) buffer->verts.cap *= 2;
-
-    buffer->verts.data.raw = mem_array_realloc(
-            buffer->verts.data.raw, buffer->verts.stride, old, buffer->verts.cap);
+    buffer->verts.data.raw = arr_raw_grow(
+            buffer->verts.data.raw, buffer->verts.len, &buffer->verts.cap,
+            buffer->verts.stride, len, 128);
 }
 
 static union vertex_ptr render_buffer_push_vertex(struct render_buffer *buffer)
@@ -243,13 +238,7 @@ static union vertex_ptr render_buffer_push_vertex(struct render_buffer *buffer)
 
 static void render_buffer_reserve_index(struct render_buffer *buffer, size_t len)
 {
-    if (likely(buffer->elems.len + len <= buffer->elems.cap)) return;
-
-    size_t old = buffer->elems.cap;
-    if (!buffer->elems.cap) buffer->elems.cap = 128;
-    while (buffer->elems.cap < buffer->elems.len + len) buffer->elems.cap *= 2;
-
-    buffer->elems.data = mem_array_realloc_t(buffer->elems.data, old, buffer->elems.cap);
+    arr_grow(&buffer->elems, len);
 }
 
 static void render_buffer_push_index(
@@ -275,33 +264,27 @@ static void render_buffer_push_index(
 
     struct rect clip = {0};
     bool has_clip = render_clip_active(&clip);
-    struct render_cmd *last = buffer->cmds.len
-        ? &buffer->cmds.data[buffer->cmds.len - 1]
-        : nullptr;
+    struct render_cmd *last = arr_last(&buffer->cmds);
 
     if (likely(last && last->has_clip == has_clip && (!has_clip || rect_eq(last->clip, clip))))
         last->count++;
     else {
-        if (buffer->cmds.len == buffer->cmds.cap) {
-            size_t old = buffer->cmds.cap;
-            buffer->cmds.cap = buffer->cmds.cap ? buffer->cmds.cap * 2 : 16;
-            buffer->cmds.data = mem_array_realloc_t(
-                    buffer->cmds.data, old, buffer->cmds.cap);
-        }
-        buffer->cmds.data[buffer->cmds.len++] = (struct render_cmd) {
+        arr_push(&buffer->cmds, {
             .offset = (uint32_t) buffer->elems.len,
             .count = 1,
             .has_clip = has_clip,
             .clip = clip,
-        };
+        });
     }
 
-    buffer->elems.data[buffer->elems.len++] = (uint32_t) index;
+    buffer->elems.v[buffer->elems.len++] = (uint32_t) index;
 }
 
 static void render_buffer_clear(struct render_buffer *buffer)
 {
-    buffer->verts.len = buffer->elems.len = buffer->cmds.len = 0;
+    buffer->verts.len = 0;
+    arr_clear(&buffer->elems);
+    arr_clear(&buffer->cmds);
 }
 
 static void render_buffer_draw(struct render_buffer *buffer)
@@ -318,8 +301,8 @@ static void render_buffer_draw(struct render_buffer *buffer)
             GL_DYNAMIC_DRAW);
     glBufferData(
             GL_ELEMENT_ARRAY_BUFFER,
-            buffer->elems.len * sizeof(*buffer->elems.data),
-            buffer->elems.data,
+            buffer->elems.len * sizeof(*buffer->elems.v),
+            buffer->elems.v,
             GL_DYNAMIC_DRAW);
 
     GLenum draw = GL_TRIANGLES, texture = 0;
@@ -333,11 +316,11 @@ static void render_buffer_draw(struct render_buffer *buffer)
     glUseProgram(buffer->shader);
     if (texture) glBindTexture(texture, buffer->texture);
 
-    static_assert(sizeof(*buffer->elems.data) == 4); // Matches GL_UNSIGNED_INT below.
+    static_assert(sizeof(*buffer->elems.v) == 4); // Matches GL_UNSIGNED_INT below.
 
     bool scissor = false;
     for (size_t i = 0; i < buffer->cmds.len; ++i) {
-        const struct render_cmd *cmd = &buffer->cmds.data[i];
+        const struct render_cmd *cmd = &buffer->cmds.v[i];
         if (!cmd->count) continue;
 
         if (cmd->has_clip) {
@@ -350,7 +333,7 @@ static void render_buffer_draw(struct render_buffer *buffer)
         }
         else if (scissor) { glDisable(GL_SCISSOR_TEST); scissor = false; }
 
-        const void *off = (const void *) ((uintptr_t) cmd->offset * sizeof(*buffer->elems.data));
+        const void *off = (const void *) ((uintptr_t) cmd->offset * sizeof(*buffer->elems.v));
         glDrawElements(draw, (GLsizei) cmd->count, GL_UNSIGNED_INT, off);
     }
 

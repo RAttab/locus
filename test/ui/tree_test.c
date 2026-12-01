@@ -33,7 +33,7 @@ static void tree_hierarchy_and_select(void)
 
     // Rebuilding preserves open state via tree.open hset.
     ui_tree_clear(&tree);
-    expect_eq(tree.len, 0);
+    expect_eq(tree.nodes.len, 0);
     ui_tree_node root2 = ui_tree_index(&tree);
     strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 10), "root");
     strbuf_set_cstr(ui_tree_add(&tree, root2, 20), "child");
@@ -43,7 +43,7 @@ static void tree_hierarchy_and_select(void)
     expect_eq(tree.selected, 0);
 
     ui_tree_free(&tree);
-    expect_null(tree.nodes);
+    expect_null(tree.nodes.v);
     expect_null(tree.open);
     expect_null(tree.path);
 
@@ -96,6 +96,78 @@ static void tree_event_toggle_and_select(void)
     ui_test_end();
 }
 
+static void tree_realloc_pool_and_free(void)
+{
+    ui_test_begin();
+
+    struct ui_tree tree = ui_tree_new(make_dim(200, 120), 16);
+
+    ui_tree_node root = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 1), "root");
+    for (size_t i = 2; i <= 8; ++i)
+        strbuf_setf(ui_tree_add(&tree, root, i), "child_%zu", i);
+
+    expect_eq(tree.nodes.len, 8U);
+    expect_eq(tree.nodes.cap, 8U);
+    expect(ui_tree_at(&tree, 7)->leaf);
+
+    // Adding node 8 as child of node 7 triggers realloc (8 -> 16) and updates parent links.
+    ui_tree_node branch = 7;
+    ui_tree_node n8 = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, branch, 9), "grand_9");
+    ui_tree_node n9 = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, n8, 10), "great_10");
+    strbuf_set_cstr(ui_tree_add(&tree, root, 11), "child_11");
+    strbuf_set_cstr(ui_tree_add(&tree, n9, 12), "deep_12");
+
+    expect_eq(tree.nodes.len, 12U);
+    expect_eq(tree.nodes.cap, 16U);
+    expect(!ui_tree_at(&tree, branch)->leaf);
+    expect_eq(ui_tree_at(&tree, branch)->depth, 1U);
+    expect(!ui_tree_at(&tree, n8)->leaf);
+    expect_eq(ui_tree_at(&tree, n8)->parent, branch);
+    expect_eq(ui_tree_at(&tree, n8)->depth, 2U);
+    expect(!ui_tree_at(&tree, n9)->leaf);
+    expect_eq(ui_tree_at(&tree, n9)->depth, 3U);
+    expect(ui_tree_at(&tree, 11)->leaf);
+    expect_eq(ui_tree_at(&tree, 11)->depth, 4U);
+
+    expect_eq(ui_tree_select(&tree, 12), 11U);
+    expect(ui_tree_at(&tree, root)->open);
+    expect(ui_tree_at(&tree, branch)->open);
+    expect(ui_tree_at(&tree, n8)->open);
+    expect(ui_tree_at(&tree, n9)->open);
+
+    const char *old_buf0 = tree.nodes.v[0].str.str;
+    ui_tree_clear(&tree);
+    expect_eq(tree.nodes.len, 0U);
+    expect_eq(tree.nodes.cap, 16U);
+
+    // Re-add < 8 nodes so free covers active [0..2], pooled [3..11], and zeroed [12..15].
+    ui_tree_node r2 = ui_tree_index(&tree);
+    struct strbuf *sb0 = ui_tree_add(&tree, ui_tree_node_nil, 1);
+    expect_eq(sb0->len, 0U);
+    expect_eq(sb0->str, old_buf0);
+    strbuf_set_cstr(sb0, "root_re");
+
+    ui_tree_node c2 = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, r2, 8), "branch_re");
+    strbuf_set_cstr(ui_tree_add(&tree, c2, 9), "grand_re");
+
+    expect(ui_tree_at(&tree, r2)->open);
+    expect(ui_tree_at(&tree, c2)->open);
+    expect_eq(ui_tree_at(&tree, 2)->depth, 2U);
+
+    ui_tree_free(&tree);
+    expect_null(tree.nodes.v);
+    expect_eq(tree.nodes.len, 0U);
+    expect_eq(tree.nodes.cap, 0U);
+    expect_null(tree.open);
+    expect_null(tree.path);
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -104,4 +176,5 @@ static void tree_event_toggle_and_select(void)
 static const struct test_case tree_tests[] = {
     test_case(tree_hierarchy_and_select),
     test_case(tree_event_toggle_and_select),
+    test_case(tree_realloc_pool_and_free),
 };

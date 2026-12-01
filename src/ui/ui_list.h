@@ -36,8 +36,7 @@ struct ui_list
     struct ui_scroll scroll;
     size_t chars;
 
-    size_t len, cap;
-    struct ui_list_entry *entries;
+    arr(struct ui_list_entry) entries;
 
     uint64_t selected;
 };

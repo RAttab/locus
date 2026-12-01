@@ -17,17 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Utils — Growable Array / Buffer Utility
-
-- **`[design]` -> `[neon]` Add reusable growable array helper in `src/utils/`**:
-  - Replace repeated manual `{ data, len, cap }` doubling/reserve boilerplate
-    (e.g., `fonts.glyphs`, `fonts.atlas.scratch`, `render_buffer`, `ui_list`,
-    `ui_tree`, `ui_tabs`) with a type-safe in-place growable array/reserve
-    utility in `src/utils/` (distinct from FAM-based `vec*`), with unit tests
-    and migration of existing call sites.
-
----
-
 ## Tests — Granular Test Cases & Fuzzing Utilities
 
 - **`[neon]` Split monolithic test cases into per-function unit tests**:

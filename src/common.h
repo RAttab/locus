@@ -116,16 +116,6 @@ inline void *mem_realloc(void *ptr, size_t old, size_t new)
 #define mem_array_realloc_t(ptr, old, new) \
     ({ mem_array_realloc(ptr, sizeof(*ptr), (old), (new)); })
 
-#define mem_array_len_grow_impl(_ptr, init, uptr, uold) \
-    ({                                                  \
-        typeof(_ptr) uptr = (_ptr);                     \
-        typeof(*uptr) uold = *uptr;                     \
-        *uptr = uold ? uold * 2 : (init);               \
-        uold;                                           \
-    })
-#define mem_array_len_grow(_ptr, init) \
-    mem_array_len_grow_impl((_ptr), (init), locus_unique(ptr), locus_unique(old))
-
 [[nodiscard, gnu::malloc, gnu::alloc_size(2, 1)]]
 inline void *mem_array_alloc(size_t elem, size_t count)
 {
