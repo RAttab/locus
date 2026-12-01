@@ -154,5 +154,7 @@ struct config
 };
 
 struct reader *config_read(struct config *, const char *path);
+struct reader *config_read_mem(
+        struct config *, const char *name, const char *data, size_t len);
 struct writer *config_write(struct config *, const char *path);
 bool config_close(struct config *);

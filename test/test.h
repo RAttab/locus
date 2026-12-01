@@ -334,6 +334,71 @@ void test_write_file(
 
 
 // -----------------------------------------------------------------------------
+// fuzzing
+// -----------------------------------------------------------------------------
+
+constexpr uint64_t test_fuzz_default_seed = 0x4c4f43555346555aULL;
+
+struct test_fuzz
+{
+    struct test_loc loc;
+    uint64_t state[4];
+    uint64_t root_seed;
+    uint64_t case_seed;
+    size_t iter;
+    size_t iters;
+    size_t start_failures;
+    struct
+    {
+        const uint8_t *data;
+        size_t len;
+        size_t pos;
+        bool active;
+    } input;
+    bool started;
+    bool scoped;
+    bool closed;
+};
+
+[[nodiscard]] struct test_fuzz test_fuzz_open_at(
+        struct test_loc loc, size_t default_iters);
+
+#define test_fuzz_open(default_iters) \
+    test_fuzz_open_at(test_loc_here(), (default_iters))
+
+bool test_fuzz_next(struct test_fuzz *fz);
+void test_fuzz_close(struct test_fuzz *fz);
+bool test_failed(void);
+
+bool test_fuzz_input(struct test_fuzz *fz, const uint8_t **data, size_t *len);
+bool test_fuzz_eof(const struct test_fuzz *fz);
+
+uint64_t test_fuzz_u64(struct test_fuzz *fz);
+uint32_t test_fuzz_u32(struct test_fuzz *fz);
+bool test_fuzz_bool(struct test_fuzz *fz);
+bool test_fuzz_chance(struct test_fuzz *fz, uint32_t num, uint32_t den);
+uint64_t test_fuzz_range(struct test_fuzz *fz, uint64_t min, uint64_t max);
+int64_t test_fuzz_irange(struct test_fuzz *fz, int64_t min, int64_t max);
+size_t test_fuzz_index(struct test_fuzz *fz, size_t len);
+double test_fuzz_f64(struct test_fuzz *fz, double min, double max);
+size_t test_fuzz_pick(struct test_fuzz *fz, const uint32_t *weights, size_t len);
+uint64_t test_fuzz_edge_u64(struct test_fuzz *fz);
+int64_t test_fuzz_edge_i64(struct test_fuzz *fz);
+size_t test_fuzz_len(struct test_fuzz *fz, size_t min, size_t max);
+void test_fuzz_bytes(struct test_fuzz *fz, void *dst, size_t len);
+size_t test_fuzz_ascii(struct test_fuzz *fz, char *dst, size_t cap);
+size_t test_fuzz_cstr(
+        struct test_fuzz *fz, char *dst, size_t cap, const char *alphabet);
+uint32_t test_fuzz_utf8_cp(struct test_fuzz *fz);
+size_t test_fuzz_utf8(
+        struct test_fuzz *fz, char *dst, size_t cap, bool allow_invalid);
+void test_fuzz_shuffle(
+        struct test_fuzz *fz, void *arr, size_t count, size_t elem_size);
+size_t test_fuzz_mutate(
+        struct test_fuzz *fz, uint8_t *buf, size_t len, size_t cap);
+
+
+// -----------------------------------------------------------------------------
 // runner & stderr capture
 // -----------------------------------------------------------------------------
 
@@ -346,9 +411,11 @@ struct test_case
 {
     const char *name;
     test_fn fn;
+    bool fuzz;
 };
 
-#define test_case(func) { .name = #func, .fn = (func) }
+#define test_case(func) { .name = #func, .fn = (func), .fuzz = false }
+#define test_fuzz_case(func) { .name = #func, .fn = (func), .fuzz = true }
 
 struct test_suite
 {

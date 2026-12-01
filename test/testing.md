@@ -168,12 +168,64 @@ int main(int argc, char **argv)
   - `-s <name>` / `--suite <name>`: Run cases in the suite matching `<name>` exactly (repeatable).
   - `-k <pattern>` (or positional `<pattern>`): Run cases whose name contains `<pattern>`.
   - `-x <name>` / `--exact <name>`: Run cases matching `<name>` exactly.
+  - `-F` / `--fuzz`: Run only cases registered with `test_fuzz_case(...)` (exits `0` silently if a module has no fuzz cases and no `-s`/`-k`/`-x` filter was supplied).
+  - `--no-fuzz`: Skip `test_fuzz_case(...)` cases.
+  - `--seed <u64|random>`: Set root PRNG seed (decimal, `0x...` hex, or `random` via `getrandom()`). Default: fixed `test_fuzz_default_seed`.
+  - `--iters <n>`: Override each fuzz loop's default iteration count verbatim (`n >= 1`).
+  - `--input <path>`: Replay a raw byte input file (e.g., an AFL++ crash artifact) through a fuzz case for 1 iteration with full `[FAIL]` diagnostics.
+  - `--afl`: Run a single matched fuzz case in AFL++ persistent mode (`__AFL_INIT()` + `__AFL_LOOP(10000)`), aborting immediately on assertion failure (requires `build/afl/test/<mod>`).
   - Examples: `make TEST_ARGS="-s htable" test-utils`, `make TEST_ARGS="-s str -k parse" test-utils`, or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
   - Unmatched filters exit `2` with an error message on `stderr`.
 - Run specific modules: `make TEST="utils" test`, `make TEST="utils" san`, or `make TEST="utils" valgrind`.
+- Run randomized PRNG fuzzing: `make fuzz` or `make fuzz-san` (override `FUZZ_ITERS=10000` or `TEST_ARGS="-x htable_fuzz"`).
+- Run coverage-guided AFL++ fuzzing (`afl-gcc-fast` + ASan/UBSan):
+  - One-time per reboot kernel config: `make afl-setup` (`sudo sysctl -w kernel.core_pattern=core`).
+  - Build instrumented binaries: `make afl-build`.
+  - Launch campaign: `make afl-utils CASE=token_fuzz` (pass extra `afl-fuzz` flags via `AFL_ARGS`).
+  - Replay a crash under ASan or Valgrind: `make TEST_ARGS="-x token_fuzz --input <crash_file>" san-utils`.
 - Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/`, `test/test.c`, and `test/*_test.c`).
 - Run full pre-review gate: `make check` (`all`, `san`, `valgrind`, `analyze`).
 - When adding a component suite `test/<mod>/<comp>_test.c`, `#include` it and
   register its `<comp>_*` cases in `test/<mod>_test.c`. When adding a new
   top-level `test/<mod>_test.c`, append `<mod>` to `TEST ?=` in
   [`Makefile`](../Makefile).
+
+## Writing Fuzz Cases (`test_fuzz`)
+
+- Register fuzz cases with `test_fuzz_case(<comp>_fuzz)` in `<comp>_tests[]`.
+  Default `make test`/`san`/`valgrind`/`check` runs all fuzz cases with a fixed
+  deterministic seed and small `default_iters` so coverage and leak checks stay
+  fast and reproducible.
+- Drive each fuzz case with an RAII loop so heavy one-time fixtures
+  (`ui_test_begin()`, `save_mem_alloc()`, `test_tmp_dir_open()`) live outside
+  the loop (and run before `__AFL_INIT()` in `--afl` mode):
+  ```c
+  static void foo_fuzz(void)
+  {
+      locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+      while (test_fuzz_next(&fz)) {
+          test_stderr_clear();
+          const uint8_t *in = nullptr;
+          size_t len = 0;
+          if (test_fuzz_input(&fz, &in, &len)) {
+              foo_fuzz_one(in, len);
+              continue;
+          }
+          uint8_t buf[256] = {0};
+          len = test_fuzz_len(&fz, 0, sizeof(buf));
+          test_fuzz_bytes(&fz, buf, len);
+          foo_fuzz_one(buf, len);
+      }
+  }
+  ```
+- **Parsers & binary decoders**: Check `test_fuzz_input(&fz, &in, &len)` so
+  `--afl` and `--input` pass raw testcase bytes straight into the parser while
+  PRNG mode synthesizes structure-aware/mutated inputs.
+- **Stateful containers & UI state machines**: Draw operations and arguments
+  directly via `test_fuzz_u64`/`range`/`irange`/`index`/`pick`/`edge_u64`/`utf8`
+  and check `test_failed()` (or `test_fuzz_eof(&fz)`) in inner step loops. Both
+  PRNG and `--afl`/`--input` modes work automatically.
+- **Deterministic replay invariant**: Never condition PRNG draws on `fz.iters`,
+  so `--seed <S> --iters <k + 1>` replays iteration `k` identically. Clear
+  captured `stderr` via `test_stderr_clear()` at the top of negative-path
+  iterations so failure output contains only the failing iteration's logs.

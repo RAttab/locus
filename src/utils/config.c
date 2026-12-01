@@ -384,6 +384,22 @@ struct reader *config_read(struct config *config, const char *path)
     return &config->impl.read;
 }
 
+struct reader *config_read_mem(
+        struct config *config, const char *name, const char *data, size_t len)
+{
+    *config = (struct config) { .mode = config_mode_read };
+
+    struct reader *reader = &config->impl.read;
+    reader->ctx = token_ctx_alloc(
+            &reader->tok, name ? name : "<mem>", data ? data : "", data ? len : 0);
+    if (!reader->ctx) {
+        config->mode = config_mode_nil;
+        return nullptr;
+    }
+
+    return reader;
+}
+
 struct writer *config_write(struct config *config, const char *path)
 {
     *config = (struct config) { .impl.write.fd = -1 };

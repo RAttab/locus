@@ -649,6 +649,41 @@ static void config_parse_errors(void)
             "()", "detail code=42", config_act_reader_errf);
 }
 
+static void config_read_mem_ops(void)
+{
+    static constexpr char src[] = "(root (count 42) (label alpha))";
+    struct config cfg = {0};
+    struct reader *in = config_read_mem(&cfg, "mem.cfg", src, sizeof(src) - 1);
+    require_not_null(in);
+
+    reader_open(in);
+    reader_symbol_str(in, "root");
+    expect_eq(reader_field(in, "count", u64), 42U);
+    struct symbol label = reader_field(in, "label", symbol);
+    expect_str_eq(label.c, "alpha");
+    reader_close(in);
+    expect(reader_peek_eof(in));
+    expect(config_close(&cfg));
+
+    // Empty / nullptr input and default name.
+    struct config empty_cfg = {0};
+    struct reader *empty_in = config_read_mem(&empty_cfg, nullptr, nullptr, 0);
+    require_not_null(empty_in);
+    expect(reader_peek_eof(empty_in));
+    expect(config_close(&empty_cfg));
+
+    // Parse error returns false from config_close without leaks.
+    static constexpr char bad[] = "(count nope)";
+    struct config bad_cfg = {0};
+    struct reader *bad_in = config_read_mem(&bad_cfg, "bad.cfg", bad, sizeof(bad) - 1);
+    require_not_null(bad_in);
+    reader_open(bad_in);
+    reader_symbol_str(bad_in, "count");
+    expect_eq(reader_word(bad_in), 0);
+    reader_close(bad_in);
+    expect(!config_close(&bad_cfg));
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -666,4 +701,5 @@ static const struct test_case config_tests[] = {
     test_case(config_read_errors),
     test_case(config_write_errors),
     test_case(config_parse_errors),
+    test_case(config_read_mem_ops),
 };

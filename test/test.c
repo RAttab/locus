@@ -14,8 +14,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#ifdef __AFL_COMPILER
+__AFL_FUZZ_INIT();
+#endif
 
 
 // -----------------------------------------------------------------------------
@@ -33,6 +38,7 @@ struct test_scope_frame
 
 struct test_state
 {
+    const char *prog;
     const char *case_name;
     FILE *out;
     int stderr_fd;
@@ -41,9 +47,25 @@ struct test_state
     size_t case_failures;
     size_t scope_len;
     struct test_scope_frame scopes[test_scope_cap];
+
+    struct
+    {
+        uint64_t root_seed;
+        size_t iters_override;
+        size_t seq;
+        const uint8_t *input_data;
+        size_t input_len;
+        const char *input_path;
+        bool has_input;
+        bool afl;
+        bool afl_init;
+    } fuzz;
 };
 
-static struct test_state test_ctx = { .stderr_fd = -1 };
+static struct test_state test_ctx = {
+    .stderr_fd = -1,
+    .fuzz.root_seed = test_fuzz_default_seed,
+};
 
 static FILE *test_out(void)
 {
@@ -85,6 +107,15 @@ static void test_print_scopes(void)
     if (test_ctx.scope_len > test_scope_cap) {
         fprintf(out, "    ... (%zu more scope(s) truncated)\n",
                 test_ctx.scope_len - test_scope_cap);
+    }
+}
+
+static void test_fail_finish(void)
+{
+    test_print_scopes();
+    if (test_ctx.fuzz.afl) {
+        fflush(test_out());
+        abort();
     }
 }
 
@@ -270,7 +301,7 @@ bool test_record_bool(struct test_loc loc, bool cond, const char *expr)
     test_ctx.failures++;
     test_ctx.case_failures++;
     test_print_fail_head(loc, expr);
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -295,7 +326,7 @@ bool test_record_bool_f(
     fprintf(out, "\n");
     va_end(args);
 
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -345,7 +376,7 @@ bool test_record_cmp(
     if (likely(test_val_eval(op, got, exp, &mismatch))) return true;
 
     test_fail_cmp_diag(loc, op, got, exp, got_expr, exp_expr, mismatch);
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -372,7 +403,7 @@ bool test_record_cmp_f(
     fprintf(out, "\n");
     va_end(args);
 
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -416,7 +447,7 @@ bool test_record_near(
     if (likely(ok)) return true;
 
     test_fail_near_diag(loc, got, exp, eps, got_expr, exp_expr);
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -443,7 +474,7 @@ bool test_record_near_f(
     fprintf(out, "\n");
     va_end(args);
 
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -465,7 +496,7 @@ bool test_record_null(
     if (ptr) fprintf(out, "%p\n", ptr);
     else fprintf(out, "nullptr\n");
     fprintf(out, "  exp:  %s\n", want_null ? "nullptr" : "non-null");
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -515,7 +546,7 @@ bool test_record_str_eq(
     if (likely(test_str_eq_raw(got, exp))) return true;
 
     test_fail_str_diag(loc, got, exp, got_expr, exp_expr);
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -540,7 +571,7 @@ bool test_record_str_eq_f(
     fprintf(out, "\n");
     va_end(args);
 
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -634,7 +665,7 @@ bool test_record_mem_eq(
     if (likely(test_mem_find_diff(got, exp, len, &off))) return true;
 
     test_fail_mem_diag(loc, got, exp, len, off, got_expr, exp_expr);
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -661,7 +692,7 @@ bool test_record_mem_eq_f(
     fprintf(out, "\n");
     va_end(args);
 
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -687,7 +718,7 @@ bool test_record_fail(struct test_loc loc, const char *fmt, ...)
     fprintf(out, "\n");
     va_end(args);
 
-    test_print_scopes();
+    test_fail_finish();
     return false;
 }
 
@@ -776,7 +807,7 @@ struct test_stderr_cap
     int cap_fd;
 };
 
-static struct test_stderr_cap test_stderr_init(void)
+static struct test_stderr_cap test_stderr_init(bool afl)
 {
     struct test_stderr_cap cap = { .orig_fd = -1, .cap_fd = -1 };
 
@@ -791,6 +822,15 @@ static struct test_stderr_cap test_stderr_init(void)
     }
     setvbuf(test_ctx.out, nullptr, _IONBF, 0);
 
+    if (afl) {
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            (void) dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        return cap;
+    }
+
     cap.cap_fd = memfd_create("locus_test_stderr", MFD_CLOEXEC);
     return cap;
 }
@@ -801,6 +841,8 @@ static void test_stderr_free(struct test_stderr_cap *cap)
         close(cap->cap_fd);
         cap->cap_fd = -1;
     }
+    if (test_ctx.fuzz.afl && cap->orig_fd >= 0)
+        (void) dup2(cap->orig_fd, STDERR_FILENO);
     if (test_ctx.out) {
         fclose(test_ctx.out);
         test_ctx.out = nullptr;
@@ -930,8 +972,695 @@ void test_write_file(
 
 
 // -----------------------------------------------------------------------------
+// fuzzing
+// -----------------------------------------------------------------------------
+
+static uint64_t test_splitmix64(uint64_t *x)
+{
+    uint64_t z = (*x += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static uint64_t test_splitmix64_mix(uint64_t x)
+{
+    return test_splitmix64(&x);
+}
+
+static uint64_t test_fnv1a_64(const char *s)
+{
+    uint64_t h = 0xcbf29ce484222325ULL;
+    if (!s) return h;
+
+    for (const unsigned char *p = (const unsigned char *) s; *p; ++p) {
+        h ^= *p;
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+static inline uint64_t test_rotl64(uint64_t x, int k)
+{
+    return (x << k) | (x >> (64 - k));
+}
+
+static uint64_t test_xoshiro_next(uint64_t s[4])
+{
+    uint64_t result = test_rotl64(s[1] * 5, 7) * 9;
+    uint64_t t = s[1] << 17;
+
+    s[2] ^= s[0];
+    s[3] ^= s[1];
+    s[1] ^= s[2];
+    s[0] ^= s[3];
+
+    s[2] ^= t;
+    s[3] = test_rotl64(s[3], 45);
+    return result;
+}
+
+static uint64_t test_fuzz_pull_le(struct test_fuzz *fz, size_t nbytes)
+{
+    uint64_t v = 0;
+    for (size_t i = 0; i < nbytes; ++i) {
+        uint8_t b = 0;
+        if (fz->input.pos < fz->input.len)
+            b = fz->input.data[fz->input.pos++];
+        v |= (uint64_t) b << (i * 8);
+    }
+    return v;
+}
+
+static void test_fuzz_print_repro(const struct test_fuzz *fz)
+{
+    const char *name = test_ctx.case_name ? test_ctx.case_name : "<unknown>";
+    const char *prog = test_ctx.prog ? test_ctx.prog : "test";
+    fprintf(test_out(),
+            "[FUZZ] %s failed at iter=%zu/%zu (seed=0x%016" PRIx64 " case=0x%016" PRIx64 ")\n"
+            "  repro: %s -x %s --seed 0x%016" PRIx64 " --iters %zu\n",
+            name, fz->iter, fz->iters, fz->root_seed, fz->case_seed,
+            prog, name, fz->root_seed, fz->iter + 1);
+}
+
+struct test_fuzz test_fuzz_open_at(struct test_loc loc, size_t default_iters)
+{
+    struct test_fuzz fz = {
+        .loc = loc,
+        .root_seed = test_ctx.fuzz.root_seed,
+        .start_failures = test_ctx.case_failures,
+    };
+
+    size_t seq = test_ctx.fuzz.seq++;
+    fz.case_seed = test_splitmix64_mix(
+            fz.root_seed ^ test_fnv1a_64(test_ctx.case_name) ^ seq);
+
+    uint64_t sm = fz.case_seed;
+    for (size_t i = 0; i < 4; ++i)
+        fz.state[i] = test_splitmix64(&sm);
+
+#ifdef __AFL_COMPILER
+    if (test_ctx.fuzz.afl) {
+        if (!test_ctx.fuzz.afl_init) {
+            __AFL_INIT();
+            test_ctx.fuzz.afl_init = true;
+        }
+        fz.input.active = true;
+        return fz;
+    }
+#endif
+
+    if (test_ctx.fuzz.has_input) {
+        fz.input.data = test_ctx.fuzz.input_data;
+        fz.input.len = test_ctx.fuzz.input_len;
+        fz.input.pos = 0;
+        fz.input.active = true;
+        fz.iters = 1;
+        return fz;
+    }
+
+    fz.iters = test_ctx.fuzz.iters_override
+        ? test_ctx.fuzz.iters_override
+        : default_iters;
+    if (fz.iters == 0) fz.iters = 1;
+    return fz;
+}
+
+bool test_fuzz_next(struct test_fuzz *fz)
+{
+    assert(fz);
+    if (fz->closed) return false;
+
+    if (fz->scoped) {
+        test_scope_pop();
+        fz->scoped = false;
+    }
+
+#ifdef __AFL_COMPILER
+    if (test_ctx.fuzz.afl) {
+        if (test_ctx.case_failures > fz->start_failures) {
+            fz->closed = true;
+            return false;
+        }
+        if (!__AFL_LOOP(10000)) {
+            fz->closed = true;
+            return false;
+        }
+        fz->input.len = (size_t) __AFL_FUZZ_TESTCASE_LEN;
+        fz->input.data = (const uint8_t *) __AFL_FUZZ_TESTCASE_BUF;
+        fz->input.pos = 0;
+        fz->input.active = true;
+        if (fz->started) fz->iter++;
+        else fz->started = true;
+        return true;
+    }
+#endif
+
+    if (fz->started) {
+        if (test_ctx.case_failures > fz->start_failures) {
+            if (!fz->input.active) test_fuzz_print_repro(fz);
+            fz->closed = true;
+            return false;
+        }
+        fz->iter++;
+    }
+    else {
+        if (test_ctx.case_failures > fz->start_failures) {
+            fz->closed = true;
+            return false;
+        }
+        fz->started = true;
+    }
+
+    if (fz->iter >= fz->iters) {
+        fz->closed = true;
+        return false;
+    }
+
+    if (fz->input.active) {
+        fz->input.pos = 0;
+        test_scope_push(fz->loc, "fuzz input=%s len=%zu",
+                test_ctx.fuzz.input_path ? test_ctx.fuzz.input_path : "<mem>",
+                fz->input.len);
+        fz->scoped = true;
+    }
+    else {
+        test_scope_push(fz->loc, "fuzz iter=%zu/%zu seed=0x%016" PRIx64,
+                fz->iter, fz->iters, fz->root_seed);
+        fz->scoped = true;
+    }
+
+    return true;
+}
+
+void test_fuzz_close(struct test_fuzz *fz)
+{
+    if (!fz) return;
+
+    if (fz->scoped) {
+        test_scope_pop();
+        fz->scoped = false;
+    }
+
+    if (!fz->closed && fz->started && !fz->input.active &&
+        test_ctx.case_failures > fz->start_failures)
+    {
+        test_fuzz_print_repro(fz);
+    }
+
+    fz->closed = true;
+}
+
+bool test_failed(void)
+{
+    return test_ctx.case_failures > 0;
+}
+
+bool test_fuzz_input(struct test_fuzz *fz, const uint8_t **data, size_t *len)
+{
+    assert(fz);
+    if (!fz->input.active) return false;
+    if (data) *data = fz->input.data;
+    if (len) *len = fz->input.len;
+    return true;
+}
+
+bool test_fuzz_eof(const struct test_fuzz *fz)
+{
+    assert(fz);
+    return fz->input.active && fz->input.pos >= fz->input.len;
+}
+
+uint64_t test_fuzz_u64(struct test_fuzz *fz)
+{
+    assert(fz);
+    if (fz->input.active) return test_fuzz_pull_le(fz, 8);
+    return test_xoshiro_next(fz->state);
+}
+
+uint32_t test_fuzz_u32(struct test_fuzz *fz)
+{
+    assert(fz);
+    if (fz->input.active) return (uint32_t) test_fuzz_pull_le(fz, 4);
+    return (uint32_t) (test_xoshiro_next(fz->state) >> 32);
+}
+
+bool test_fuzz_bool(struct test_fuzz *fz)
+{
+    assert(fz);
+    if (fz->input.active) return (test_fuzz_pull_le(fz, 1) & 1u) != 0;
+    return (test_xoshiro_next(fz->state) >> 63) != 0;
+}
+
+bool test_fuzz_chance(struct test_fuzz *fz, uint32_t num, uint32_t den)
+{
+    assert(fz);
+    assert(den > 0);
+    if (num == 0) return false;
+    if (num >= den) return true;
+    return test_fuzz_range(fz, 0, (uint64_t) den - 1) < (uint64_t) num;
+}
+
+uint64_t test_fuzz_range(struct test_fuzz *fz, uint64_t min, uint64_t max)
+{
+    assert(fz);
+    assert(min <= max);
+    if (min == max) return min;
+
+    uint64_t span = max - min;
+    if (fz->input.active) {
+        size_t nbytes = 8;
+        if (span <= UINT8_MAX) nbytes = 1;
+        else if (span <= UINT16_MAX) nbytes = 2;
+        else if (span <= UINT32_MAX) nbytes = 4;
+
+        uint64_t v = test_fuzz_pull_le(fz, nbytes);
+        if (span == UINT64_MAX) return v;
+        return min + (v % (span + 1));
+    }
+
+    if (span == UINT64_MAX)
+        return test_xoshiro_next(fz->state);
+
+    uint64_t bound = span + 1;
+    uint64_t threshold = (-bound) % bound;
+    while (true) {
+        uint64_t r = test_xoshiro_next(fz->state);
+        if (r >= threshold)
+            return min + (r % bound);
+    }
+}
+
+int64_t test_fuzz_irange(struct test_fuzz *fz, int64_t min, int64_t max)
+{
+    assert(fz);
+    assert(min <= max);
+    if (min == max) return min;
+
+    uint64_t umin = (uint64_t) min;
+    uint64_t umax = (uint64_t) max;
+    uint64_t off = test_fuzz_range(fz, 0, umax - umin);
+    return (int64_t) (umin + off);
+}
+
+size_t test_fuzz_index(struct test_fuzz *fz, size_t len)
+{
+    assert(fz);
+    assert(len > 0);
+    return (size_t) test_fuzz_range(fz, 0, (uint64_t) len - 1);
+}
+
+double test_fuzz_f64(struct test_fuzz *fz, double min, double max)
+{
+    assert(fz);
+    assert(min <= max);
+    if (min == max) return min;
+
+    uint64_t r = test_fuzz_u64(fz);
+    uint64_t mant = fz->input.active ? (r & ((1ULL << 53) - 1)) : (r >> 11);
+    double t = (double) mant * 0x1.0p-53;
+
+    double diff = max - min;
+    double val = isfinite(diff)
+        ? min + t * diff
+        : 2.0 * (min * 0.5 + t * (max * 0.5 - min * 0.5));
+    if (val < min) return min;
+    if (val > max) return max;
+    return val;
+}
+
+size_t test_fuzz_pick(struct test_fuzz *fz, const uint32_t *weights, size_t len)
+{
+    assert(fz);
+    assert(weights && len > 0);
+
+    uint64_t total = 0;
+    for (size_t i = 0; i < len; ++i)
+        total += weights[i];
+    assert(total > 0);
+
+    uint64_t target = test_fuzz_range(fz, 0, total - 1);
+    uint64_t acc = 0;
+    for (size_t i = 0; i < len; ++i) {
+        acc += weights[i];
+        if (target < acc) return i;
+    }
+    return len - 1;
+}
+
+uint64_t test_fuzz_edge_u64(struct test_fuzz *fz)
+{
+    static constexpr uint64_t edges[] = {
+        0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
+        INT16_MAX, UINT16_MAX, (uint64_t) UINT16_MAX + 1,
+        INT32_MAX, (uint64_t) INT32_MAX + 1, UINT32_MAX, (uint64_t) UINT32_MAX + 1,
+        INT64_MAX, (uint64_t) INT64_MAX + 1, UINT64_MAX - 1, UINT64_MAX,
+    };
+
+    size_t idx = (size_t) test_fuzz_range(fz, 0, array_len(edges));
+    if (idx < array_len(edges)) return edges[idx];
+    return test_fuzz_u64(fz);
+}
+
+int64_t test_fuzz_edge_i64(struct test_fuzz *fz)
+{
+    static constexpr int64_t edges[] = {
+        0, 1, -1, 2, -2, 7, -8, 15, -16, 31, -32, 63, -64, 127, -128, 255, 256,
+        INT16_MIN, INT16_MAX,
+        INT32_MIN, INT32_MAX, (int64_t) INT32_MIN - 1, (int64_t) INT32_MAX + 1,
+        INT64_MIN, INT64_MIN + 1, INT64_MAX - 1, INT64_MAX,
+    };
+
+    size_t idx = (size_t) test_fuzz_range(fz, 0, array_len(edges));
+    if (idx < array_len(edges)) return edges[idx];
+    return (int64_t) test_fuzz_u64(fz);
+}
+
+size_t test_fuzz_len(struct test_fuzz *fz, size_t min, size_t max)
+{
+    assert(fz);
+    assert(min <= max);
+    if (min == max) return min;
+
+    size_t span = max - min;
+    if (span <= 32)
+        return (size_t) test_fuzz_range(fz, min, max);
+
+    uint64_t bucket = test_fuzz_range(fz, 0, 7);
+    switch (bucket)
+    {
+    case 0: { return min; }
+    case 1: { return max; }
+    case 2:
+    case 3:
+    case 4: { return min + (size_t) test_fuzz_range(fz, 0, 15); }
+    case 5:
+    case 6:
+    {
+        unsigned bits = 64 - stdc_leading_zeros((uint64_t) span);
+        unsigned w = (unsigned) test_fuzz_range(fz, 1, bits);
+        uint64_t mask = w == 64 ? UINT64_MAX : ((1ULL << w) - 1);
+        uint64_t lim = span < mask ? span : mask;
+        return min + (size_t) test_fuzz_range(fz, 0, lim);
+    }
+    default: { return min + (size_t) test_fuzz_range(fz, 0, span); }
+    }
+}
+
+void test_fuzz_bytes(struct test_fuzz *fz, void *dst, size_t len)
+{
+    assert(fz);
+    if (len == 0) return;
+    assert(dst);
+
+    uint8_t *out = dst;
+    if (fz->input.active) {
+        size_t avail = fz->input.pos < fz->input.len
+            ? fz->input.len - fz->input.pos
+            : 0;
+        size_t copy = len < avail ? len : avail;
+        if (copy > 0) {
+            memcpy(out, fz->input.data + fz->input.pos, copy);
+            fz->input.pos += copy;
+        }
+        if (copy < len)
+            memset(out + copy, 0, len - copy);
+        return;
+    }
+
+    size_t off = 0;
+    while (off < len) {
+        uint64_t r = test_xoshiro_next(fz->state);
+        size_t chunk = len - off;
+        if (chunk > sizeof(r)) chunk = sizeof(r);
+        memcpy(out + off, &r, chunk);
+        off += chunk;
+    }
+}
+
+size_t test_fuzz_ascii(struct test_fuzz *fz, char *dst, size_t cap)
+{
+    assert(fz && dst && cap > 0);
+    size_t len = test_fuzz_len(fz, 0, cap - 1);
+    for (size_t i = 0; i < len; ++i)
+        dst[i] = (char) test_fuzz_range(fz, 0x20, 0x7e);
+    dst[len] = '\0';
+    return len;
+}
+
+size_t test_fuzz_cstr(
+        struct test_fuzz *fz, char *dst, size_t cap, const char *alphabet)
+{
+    assert(fz && dst && cap > 0);
+    if (!alphabet) return test_fuzz_ascii(fz, dst, cap);
+
+    size_t alpha_len = strlen(alphabet);
+    assert(alpha_len > 0);
+
+    size_t len = test_fuzz_len(fz, 0, cap - 1);
+    for (size_t i = 0; i < len; ++i)
+        dst[i] = alphabet[test_fuzz_index(fz, alpha_len)];
+    dst[len] = '\0';
+    return len;
+}
+
+uint32_t test_fuzz_utf8_cp(struct test_fuzz *fz)
+{
+    assert(fz);
+    switch (test_fuzz_range(fz, 0, 3))
+    {
+    case 0: { return (uint32_t) test_fuzz_range(fz, 0x01, 0x7f); }
+    case 1: { return (uint32_t) test_fuzz_range(fz, 0x80, 0x7ff); }
+    case 2:
+    {
+        uint32_t cp = (uint32_t) test_fuzz_range(fz, 0x800, 0xf7ff);
+        return cp >= 0xd800 ? cp + 0x800 : cp;
+    }
+    default: { return (uint32_t) test_fuzz_range(fz, 0x10000, 0x10ffff); }
+    }
+}
+
+static size_t test_fuzz_utf8_encode(uint32_t cp, uint8_t out[4])
+{
+    if (cp <= 0x7f) {
+        out[0] = (uint8_t) cp;
+        return 1;
+    }
+    if (cp <= 0x7ff) {
+        out[0] = (uint8_t) (0xc0 | (cp >> 6));
+        out[1] = (uint8_t) (0x80 | (cp & 0x3f));
+        return 2;
+    }
+    if (cp <= 0xffff) {
+        out[0] = (uint8_t) (0xe0 | (cp >> 12));
+        out[1] = (uint8_t) (0x80 | ((cp >> 6) & 0x3f));
+        out[2] = (uint8_t) (0x80 | (cp & 0x3f));
+        return 3;
+    }
+    out[0] = (uint8_t) (0xf0 | (cp >> 18));
+    out[1] = (uint8_t) (0x80 | ((cp >> 12) & 0x3f));
+    out[2] = (uint8_t) (0x80 | ((cp >> 6) & 0x3f));
+    out[3] = (uint8_t) (0x80 | (cp & 0x3f));
+    return 4;
+}
+
+static size_t test_fuzz_utf8_invalid(
+        struct test_fuzz *fz, uint8_t *dst, size_t rem)
+{
+    static constexpr uint8_t bad_lead[] = { 0xc0, 0xc1, 0xfe, 0xff };
+    uint64_t kind = test_fuzz_range(fz, 0, 5);
+    switch (kind)
+    {
+    case 0:
+    {
+        dst[0] = (uint8_t) test_fuzz_range(fz, 0x80, 0xbf);
+        return 1;
+    }
+    case 1:
+    {
+        dst[0] = bad_lead[test_fuzz_index(fz, array_len(bad_lead))];
+        return 1;
+    }
+    case 2:
+    {
+        if (rem < 2) { dst[0] = 0xff; return 1; }
+        dst[0] = 0xc0;
+        dst[1] = (uint8_t) test_fuzz_range(fz, 0x81, 0xbf);
+        return 2;
+    }
+    case 3:
+    {
+        if (rem >= 2 && test_fuzz_bool(fz)) {
+            dst[0] = 0xe2;
+            dst[1] = 0x82;
+            return 2;
+        }
+        dst[0] = 0xe0;
+        return 1;
+    }
+    case 4:
+    {
+        if (rem < 3) { dst[0] = 0xff; return 1; }
+        dst[0] = 0xed;
+        dst[1] = (uint8_t) test_fuzz_range(fz, 0xa0, 0xbf);
+        dst[2] = (uint8_t) test_fuzz_range(fz, 0x80, 0xbf);
+        return 3;
+    }
+    default:
+    {
+        if (rem < 4) { dst[0] = 0xff; return 1; }
+        dst[0] = 0xf4;
+        dst[1] = (uint8_t) test_fuzz_range(fz, 0x90, 0xbf);
+        dst[2] = (uint8_t) test_fuzz_range(fz, 0x80, 0xbf);
+        dst[3] = (uint8_t) test_fuzz_range(fz, 0x80, 0xbf);
+        return 4;
+    }
+    }
+}
+
+size_t test_fuzz_utf8(
+        struct test_fuzz *fz, char *dst, size_t cap, bool allow_invalid)
+{
+    assert(fz && dst && cap > 0);
+    size_t target = test_fuzz_len(fz, 0, cap - 1);
+    size_t pos = 0;
+
+    while (pos < target) {
+        size_t rem = target - pos;
+        if (allow_invalid && test_fuzz_chance(fz, 1, 8)) {
+            pos += test_fuzz_utf8_invalid(fz, (uint8_t *) dst + pos, rem);
+            continue;
+        }
+
+        uint8_t seq[4] = {0};
+        size_t n = test_fuzz_utf8_encode(test_fuzz_utf8_cp(fz), seq);
+        if (n > rem) break;
+
+        memcpy(dst + pos, seq, n);
+        pos += n;
+    }
+
+    dst[pos] = '\0';
+    return pos;
+}
+
+void test_fuzz_shuffle(
+        struct test_fuzz *fz, void *arr, size_t count, size_t elem_size)
+{
+    assert(fz);
+    if (count <= 1 || elem_size == 0) return;
+    assert(arr);
+
+    uint8_t *base = arr;
+    uint8_t tmp[256] = {0};
+
+    for (size_t i = count - 1; i > 0; --i) {
+        size_t j = (size_t) test_fuzz_range(fz, 0, i);
+        if (i == j) continue;
+
+        uint8_t *a = base + (i * elem_size);
+        uint8_t *b = base + (j * elem_size);
+        size_t off = 0;
+        while (off < elem_size) {
+            size_t chunk = elem_size - off;
+            if (chunk > sizeof(tmp)) chunk = sizeof(tmp);
+            memcpy(tmp, a + off, chunk);
+            memcpy(a + off, b + off, chunk);
+            memcpy(b + off, tmp, chunk);
+            off += chunk;
+        }
+    }
+}
+
+size_t test_fuzz_mutate(
+        struct test_fuzz *fz, uint8_t *buf, size_t len, size_t cap)
+{
+    static constexpr uint8_t interesting[] = { 0x00, 0x7f, 0x80, 0xff };
+    assert(fz && buf && len <= cap);
+    if (cap == 0) return 0;
+
+    size_t n_muts = (size_t) test_fuzz_range(fz, 1, 4);
+    for (size_t m = 0; m < n_muts; ++m) {
+        uint64_t op = len == 0 ? 3 : test_fuzz_range(fz, 0, 6);
+        switch (op)
+        {
+        case 0:
+        {
+            size_t idx = test_fuzz_index(fz, len);
+            unsigned bit = (unsigned) test_fuzz_range(fz, 0, 7);
+            buf[idx] ^= (uint8_t) (1u << bit);
+            break;
+        }
+        case 1:
+        {
+            size_t idx = test_fuzz_index(fz, len);
+            buf[idx] ^= (uint8_t) test_fuzz_range(fz, 1, 255);
+            break;
+        }
+        case 2:
+        {
+            size_t idx = test_fuzz_index(fz, len);
+            buf[idx] = interesting[test_fuzz_index(fz, array_len(interesting))];
+            break;
+        }
+        case 3:
+        {
+            if (len < cap) {
+                size_t idx = (size_t) test_fuzz_range(fz, 0, len);
+                memmove(buf + idx + 1, buf + idx, len - idx);
+                buf[idx] = (uint8_t) test_fuzz_range(fz, 0, 255);
+                len++;
+            }
+            break;
+        }
+        case 4:
+        {
+            size_t idx = test_fuzz_index(fz, len);
+            memmove(buf + idx, buf + idx + 1, len - idx - 1);
+            len--;
+            break;
+        }
+        case 5:
+        {
+            if (len < cap) {
+                size_t src = test_fuzz_index(fz, len);
+                size_t max_chunk = locus_min(len - src, cap - len);
+                size_t lim = locus_min(max_chunk, (size_t) 16);
+                size_t chunk = (size_t) test_fuzz_range(fz, 1, lim);
+                size_t dst = (size_t) test_fuzz_range(fz, 0, len);
+
+                uint8_t tmp[16] = {0};
+                memcpy(tmp, buf + src, chunk);
+                memmove(buf + dst + chunk, buf + dst, len - dst);
+                memcpy(buf + dst, tmp, chunk);
+                len += chunk;
+            }
+            break;
+        }
+        default:
+        {
+            len = (size_t) test_fuzz_range(fz, 0, len - 1);
+            break;
+        }
+        }
+    }
+
+    return len;
+}
+
+
+// -----------------------------------------------------------------------------
 // runner
 // -----------------------------------------------------------------------------
+
+enum test_cli_opt : int
+{
+    test_opt_no_fuzz = 256,
+    test_opt_seed,
+    test_opt_iters,
+    test_opt_afl,
+    test_opt_input,
+};
 
 struct test_filter
 {
@@ -957,14 +1686,144 @@ static bool test_case_matches(
     return false;
 }
 
+static bool test_case_selected(
+        const struct test_case *tc,
+        const struct test_filter *filters,
+        size_t filters_len,
+        bool fuzz_only,
+        bool no_fuzz)
+{
+    if (fuzz_only && !tc->fuzz) return false;
+    if (no_fuzz && tc->fuzz) return false;
+    return test_case_matches(tc->name, filters, filters_len);
+}
+
+static bool test_parse_seed(const char *arg, uint64_t *out)
+{
+    if (!arg || !arg[0]) return false;
+
+    if (strcmp(arg, "random") == 0) {
+        uint64_t seed = 0;
+        size_t off = 0;
+        while (off < sizeof(seed)) {
+            ssize_t n = getrandom((uint8_t *) &seed + off, sizeof(seed) - off, 0);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
+            off += (size_t) n;
+        }
+        *out = seed;
+        return true;
+    }
+
+    if (arg[0] < '0' || arg[0] > '9') return false;
+
+    int base = 10;
+    if (arg[0] == '0' && (arg[1] == 'x' || arg[1] == 'X')) {
+        if (arg[2] == '\0') return false;
+        base = 16;
+    }
+
+    errno = 0;
+    char *end = nullptr;
+    unsigned long long val = strtoull(arg, &end, base);
+    if (errno == ERANGE || !end || *end != '\0') return false;
+
+    *out = (uint64_t) val;
+    return true;
+}
+
+static bool test_parse_iters(const char *arg, size_t *out)
+{
+    if (!arg || arg[0] < '0' || arg[0] > '9') return false;
+
+    errno = 0;
+    char *end = nullptr;
+    unsigned long long val = strtoull(arg, &end, 10);
+    if (errno == ERANGE || !end || *end != '\0') return false;
+    if (val == 0 || val > SIZE_MAX) return false;
+
+    *out = (size_t) val;
+    return true;
+}
+
+static bool test_read_input_file(
+        const char *path,
+        uint8_t **out_data,
+        size_t *out_len)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        fprintf(stderr, "error: unable to open input '%s': %s\n",
+                path, strerror(errno));
+        return false;
+    }
+
+    struct stat st = {0};
+    if (fstat(fd, &st) != 0) {
+        fprintf(stderr, "error: unable to stat input '%s': %s\n",
+                path, strerror(errno));
+        close(fd);
+        return false;
+    }
+
+    size_t cap = st.st_size > 0 ? (size_t) st.st_size : 64;
+    uint8_t *buf = mem_alloc(cap);
+    if (!buf) {
+        fprintf(stderr, "error: out of memory reading '%s'\n", path);
+        close(fd);
+        return false;
+    }
+
+    size_t len = 0;
+    while (true) {
+        if (len == cap) {
+            size_t new_cap = cap * 2;
+            uint8_t *next = mem_realloc(buf, cap, new_cap);
+            if (!next) {
+                fprintf(stderr, "error: out of memory reading '%s'\n", path);
+                free(buf);
+                close(fd);
+                return false;
+            }
+            buf = next;
+            cap = new_cap;
+        }
+
+        ssize_t n = read(fd, buf + len, cap - len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            fprintf(stderr, "error: unable to read input '%s': %s\n",
+                    path, strerror(errno));
+            free(buf);
+            close(fd);
+            return false;
+        }
+        if (n == 0) break;
+        len += (size_t) n;
+    }
+
+    close(fd);
+    *out_data = buf;
+    *out_len = len;
+    return true;
+}
+
 static void test_print_usage(const char *prog)
 {
     printf("Usage: %s [options] [pattern...]\n"
-           "  -l, --list           List test cases and exit\n"
-           "  -s, --suite <name>   Run cases in suite matching <name> exactly\n"
-           "  -k <pattern>         Run cases whose name contains <pattern>\n"
-           "  -x, --exact <name>   Run cases matching <name> exactly\n"
-           "  -h, --help           Show this help message\n",
+           "  -l, --list             List test cases and exit\n"
+           "  -s, --suite <name>     Run cases in suite matching <name> exactly\n"
+           "  -k <pattern>           Run cases whose name contains <pattern>\n"
+           "  -x, --exact <name>     Run cases matching <name> exactly\n"
+           "  -F, --fuzz             Run only fuzz test cases\n"
+           "      --no-fuzz          Run only non-fuzz test cases\n"
+           "      --seed <u64|random> Set fuzz PRNG root seed (decimal, 0x..., or random)\n"
+           "      --iters <n>        Override fuzz iteration count (>= 1)\n"
+           "      --afl              Run single matched case in AFL++ persistent mode\n"
+           "      --input <path>     Run fuzz case once with raw input bytes from <path>\n"
+           "  -h, --help             Show this help message\n",
            prog ? prog : "test");
 }
 
@@ -996,22 +1855,37 @@ int test_main(
     struct test_filter suite_filters[test_filter_cap] = {0};
     size_t suite_filters_len = 0;
     bool list_only = false;
+    bool fuzz_only = false;
+    bool no_fuzz = false;
+    bool use_afl = false;
+    uint64_t root_seed = test_fuzz_default_seed;
+    size_t iters_override = 0;
+    const char *input_path = nullptr;
 
     static const struct option longopts[] = {
-        { .val = 'h', .name = "help",  .has_arg = no_argument },
-        { .val = 'l', .name = "list",  .has_arg = no_argument },
-        { .val = 's', .name = "suite", .has_arg = required_argument },
-        { .val = 'x', .name = "exact", .has_arg = required_argument },
+        { .val = 'h', .name = "help",    .has_arg = no_argument },
+        { .val = 'l', .name = "list",    .has_arg = no_argument },
+        { .val = 'F', .name = "fuzz",    .has_arg = no_argument },
+        { .val = 's', .name = "suite",   .has_arg = required_argument },
+        { .val = 'x', .name = "exact",   .has_arg = required_argument },
+        { .val = test_opt_no_fuzz, .name = "no-fuzz", .has_arg = no_argument },
+        { .val = test_opt_seed,    .name = "seed",    .has_arg = required_argument },
+        { .val = test_opt_iters,   .name = "iters",   .has_arg = required_argument },
+        { .val = test_opt_afl,     .name = "afl",     .has_arg = no_argument },
+        { .val = test_opt_input,   .name = "input",   .has_arg = required_argument },
         {0},
     };
 
+    const char *prog = (argc > 0 && argv && argv[0]) ? argv[0] : "test";
+
     optind = 1;
     int opt = 0;
-    while ((opt = getopt_long(argc, argv, "hlk:s:x:", longopts, nullptr)) != -1) {
+    while ((opt = getopt_long(argc, argv, "hlFk:s:x:", longopts, nullptr)) != -1) {
         switch (opt)
         {
-        case 'h': { test_print_usage(argc > 0 ? argv[0] : nullptr); return 0; }
+        case 'h': { test_print_usage(prog); return 0; }
         case 'l': { list_only = true; break; }
+        case 'F': { fuzz_only = true; break; }
         case 'k': {
             if (!test_filter_push(filters, &filters_len, test_filter_cap, false, optarg))
                 return 2;
@@ -1027,6 +1901,23 @@ int test_main(
                 return 2;
             break;
         }
+        case test_opt_no_fuzz: { no_fuzz = true; break; }
+        case test_opt_seed: {
+            if (!test_parse_seed(optarg, &root_seed)) {
+                fprintf(stderr, "error: invalid --seed '%s'\n", optarg);
+                return 2;
+            }
+            break;
+        }
+        case test_opt_iters: {
+            if (!test_parse_iters(optarg, &iters_override)) {
+                fprintf(stderr, "error: invalid --iters '%s'\n", optarg);
+                return 2;
+            }
+            break;
+        }
+        case test_opt_afl: { use_afl = true; break; }
+        case test_opt_input: { input_path = optarg; break; }
         case '?':
         default: { return 2; }
         }
@@ -1037,15 +1928,45 @@ int test_main(
             return 2;
     }
 
+    if (fuzz_only && no_fuzz) {
+        fprintf(stderr, "error: --fuzz and --no-fuzz are mutually exclusive\n");
+        return 2;
+    }
+
+    if (use_afl) {
+#ifndef __AFL_COMPILER
+        fprintf(stderr, "error: --afl requires compiling with AFL++ (make afl-build)\n");
+        return 2;
+#endif
+        if (input_path || list_only || no_fuzz) {
+            fprintf(stderr, "error: --afl cannot be combined with --input, --list, or --no-fuzz\n");
+            return 2;
+        }
+    }
+
     size_t matched = 0;
     for (size_t s = 0; s < len; ++s) {
         if (!test_case_matches(suites[s].name, suite_filters, suite_filters_len))
             continue;
 
         for (size_t i = 0; i < suites[s].len; ++i) {
-            if (test_case_matches(suites[s].cases[i].name, filters, filters_len))
+            if (test_case_selected(
+                        &suites[s].cases[i], filters, filters_len, fuzz_only, no_fuzz))
+            {
                 matched++;
+            }
         }
+    }
+
+    if (use_afl && matched != 1) {
+        fprintf(stderr, "error: --afl requires exactly 1 matched test case (matched %zu)\n",
+                matched);
+        return 2;
+    }
+
+    if (input_path && matched == 0) {
+        fprintf(stderr, "error: --input requires at least 1 matched test case\n");
+        return 2;
     }
 
     bool has_filter = filters_len > 0 || suite_filters_len > 0;
@@ -1063,15 +1984,35 @@ int test_main(
                 continue;
 
             for (size_t i = 0; i < suites[s].len; ++i) {
-                if (test_case_matches(suites[s].cases[i].name, filters, filters_len))
+                if (test_case_selected(
+                            &suites[s].cases[i], filters, filters_len, fuzz_only, no_fuzz))
+                {
                     printf("%s\n", suites[s].cases[i].name);
+                }
             }
         }
         return 0;
     }
 
-    test_ctx = (struct test_state) { .stderr_fd = -1 };
-    locus_cleanup(test_stderr_free) struct test_stderr_cap cap = test_stderr_init();
+    uint8_t *input_buf = nullptr;
+    size_t input_len = 0;
+    if (input_path && !test_read_input_file(input_path, &input_buf, &input_len))
+        return 2;
+
+    test_ctx = (struct test_state) {
+        .prog = prog,
+        .stderr_fd = -1,
+        .fuzz = {
+            .root_seed = root_seed,
+            .iters_override = iters_override,
+            .input_data = input_buf,
+            .input_len = input_len,
+            .input_path = input_path,
+            .has_input = input_path != nullptr,
+            .afl = use_afl,
+        },
+    };
+    locus_cleanup(test_stderr_free) struct test_stderr_cap cap = test_stderr_init(use_afl);
 
     size_t cases_run = 0;
     size_t cases_failed = 0;
@@ -1082,16 +2023,17 @@ int test_main(
 
         for (size_t i = 0; i < suites[s].len; ++i) {
             const struct test_case *tc = &suites[s].cases[i];
-            if (!test_case_matches(tc->name, filters, filters_len))
+            if (!test_case_selected(tc, filters, filters_len, fuzz_only, no_fuzz))
                 continue;
 
             test_ctx.case_name = tc->name;
             test_ctx.case_failures = 0;
             test_ctx.scope_len = 0;
+            test_ctx.fuzz.seq = 0;
 
-            test_stderr_begin(&cap);
+            if (!use_afl) test_stderr_begin(&cap);
             tc->fn();
-            test_stderr_end(&cap, test_ctx.case_failures > 0);
+            if (!use_afl) test_stderr_end(&cap, test_ctx.case_failures > 0);
 
             test_ctx.scope_len = 0;
             test_ctx.case_name = nullptr;
@@ -1108,5 +2050,6 @@ int test_main(
                 cases_failed, cases_run, test_ctx.failures, test_ctx.assertions);
     }
 
+    free(input_buf);
     return failures > 0 ? 1 : 0;
 }
