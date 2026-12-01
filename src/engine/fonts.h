@@ -45,6 +45,11 @@ static inline struct font_spec make_font_sdf(enum font_face face, uint16_t px)
     return (struct font_spec) { .face = face, .mode = font_mode_sdf, .px = px };
 }
 
+static inline bool font_spec_eq(struct font_spec a, struct font_spec b)
+{
+    return a.face == b.face && a.mode == b.mode && a.px == b.px;
+}
+
 struct font_metrics
 {
     unit line_h;

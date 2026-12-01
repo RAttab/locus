@@ -12,14 +12,14 @@ static void label_basics(void)
     ui_test_begin();
 
     struct ui_label lbl = ui_label_new(ui_str_c("hello"));
-    struct dim exp = engine_dim(5, 1);
+    struct dim exp = font_measure(ui_st.label.base.font, str_lit("hello"));
     expect_eq(lbl.w.w, exp.w);
     expect_eq(lbl.w.h, exp.h);
     expect(!lbl.w.disabled);
 
     struct ui_label fmt = ui_label_new_s(&ui_st.label.bold, ui_str_v(8));
-    expect_eq(fmt.w.w, engine_dim(8, 1).w);
-    expect_eq(fmt.s.font, ui_st.label.bold.font);
+    expect_eq(fmt.w.w, 8 * font_metrics(ui_st.label.bold.font).mono_w);
+    expect(font_spec_eq(fmt.s.font, ui_st.label.bold.font));
 
     strbuf_setf(ui_set(&fmt), "v=%d", 7);
     expect(!fmt.w.disabled);
@@ -71,6 +71,39 @@ static void label_values(void)
     ui_test_end();
 }
 
+static void label_proportional(void)
+{
+    ui_test_begin();
+
+    font_test_set_advance('i', 4);
+    font_test_set_advance('W', 16);
+
+    struct ui_label narrow = ui_label_new(ui_str_c("iiii"));
+    struct ui_label wide = ui_label_new(ui_str_c("WWWW"));
+    struct ui_label zeroes = ui_label_new(ui_str_c("00WW"));
+    struct ui_label slot = ui_label_new(ui_str_v(4));
+
+    expect_eq(narrow.w.w, 16);
+    expect_eq(wide.w.w, 64);
+    expect_lt(narrow.w.w, wide.w.w);
+    expect_eq(zeroes.w.w, 48);
+    expect_eq(slot.w.w, 4 * font_metrics(ui_st.label.base.font).mono_w);
+
+    struct ui_layout layout = ui_test_layout();
+    ui_label_render(&narrow, &layout);
+    ui_label_render(&wide, &layout);
+    ui_label_render(&zeroes, &layout);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    ui_label_free(&slot);
+    ui_label_free(&zeroes);
+    ui_label_free(&wide);
+    ui_label_free(&narrow);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -79,4 +112,5 @@ static void label_values(void)
 static const struct test_case label_tests[] = {
     test_case(label_basics),
     test_case(label_values),
+    test_case(label_proportional),
 };

@@ -14,8 +14,8 @@ void ui_tabs_style_default(struct ui_style *s)
         .margin = 4,
         .pad = s->pad.box,
 
-        .font = font_base,
-        .bold = font_bold,
+        .font = s->font.base,
+        .bold = s->font.bold,
 
         .fg = s->rgba.fg,
         .line = s->rgba.box.border,
@@ -30,15 +30,29 @@ void ui_tabs_style_default(struct ui_style *s)
 // tabs
 // -----------------------------------------------------------------------------
 
+static unit ui_tabs_close_w(const struct ui_tabs *ui)
+{
+    return font_measure(ui->s.font, str_lit("x")).w;
+}
+
+static unit ui_tabs_close_slot_w(const struct ui_tabs *ui)
+{
+    return ui->close.show
+        ? font_metrics(ui->s.font).space_w + ui_tabs_close_w(ui)
+        : 0;
+}
+
 struct ui_tabs ui_tabs_new(size_t chars, bool close)
 {
     const struct ui_tabs_style *s = &ui_st.tabs;
 
-    struct dim cell = engine_cell();
+    unit line_h = locus_max(
+            font_metrics(s->font).line_h,
+            font_metrics(s->bold).line_h);
     return (struct ui_tabs) {
         .w = make_ui_widget(make_dim(
                         ui_layout_inf,
-                        cell.h + (s->pad.h * 2) + s->margin)),
+                        line_h + (s->pad.h * 2) + s->margin)),
         .s = *s,
 
         .chars = chars,
@@ -130,13 +144,15 @@ static void ui_tabs_update(struct ui_tabs *ui)
         ui->last_w = ui->w.w;
     }
     if (!ui->update && !ui->select.update) return;
-    struct dim cell = engine_cell();
 
     unit x = ui->w.x;
     unit w = locus_max(ui->w.w, 0);
 
     {
-        unit arrow_w = ui->s.pad.w * 2 + 1 * cell.w;
+        unit arrow_glyph_w = locus_max(
+                font_measure(ui->s.font, str_lit("<")).w,
+                font_measure(ui->s.font, str_lit(">")).w);
+        unit arrow_w = (ui->s.pad.w * 2) + arrow_glyph_w;
         ui->left.w = locus_min(arrow_w, w);
         ui->left.x = x;
         ui->right.w = locus_min(arrow_w, w - ui->left.w);
@@ -158,13 +174,15 @@ static void ui_tabs_update(struct ui_tabs *ui)
     ui->first = locus_min(ui->first, ui->len - 1);
 
     {
+        unit close_slot_w = ui_tabs_close_slot_w(ui);
         unit sum = 0;
         for (size_t i = 0; i < ui->len; ++i) {
             struct ui_tab *tab = ui->list + i;
-            tab->w =
-                (tab->str.len * cell.w) +
-                (ui->close.show ? 2 * cell.w : 0) +
-                ui->s.pad.w * 2;
+            struct str title = strbuf_str(&tab->str);
+            unit text_w = locus_max(
+                    font_measure(ui->s.font, title).w,
+                    font_measure(ui->s.bold, title).w);
+            tab->w = text_w + close_slot_w + (ui->s.pad.w * 2);
             sum += tab->w;
         }
 
@@ -229,7 +247,7 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
 {
     if (!ui_widget_active(ui)) return ui_tabs_ev_nil;
     enum ui_tabs_ev ret = ui_tabs_ev_nil;
-    struct dim cell = engine_cell();
+    unit close_w = ui_tabs_close_w(ui);
 
     for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev)) {
         if (ev->button != ev_button_left) continue;
@@ -268,7 +286,7 @@ enum ui_tabs_ev ui_tabs_event(struct ui_tabs *ui)
             rect.x = tab->x; rect.w = tab->w;
             if (!ev_mouse_in(rect)) continue;
 
-            rect.w = cell.w;
+            rect.w = close_w;
             rect.x = (tab->x + tab->w) - (ui->s.pad.w + rect.w);
             if (!ui->close.show || !ev_mouse_in(rect)) {
                 ui->select.user = tab->user;
@@ -303,10 +321,10 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
     ui_layout_add(layout, &ui->w);
     ui_tabs_update(ui);
 
-    struct dim cell = engine_cell();
+    unit close_w = ui_tabs_close_w(ui);
     const unit h = locus_max(ui->w.h - ui->s.margin, 0);
     const unit y0 = ui->w.y;
-    const unit y1 = y0 + h - 1;
+    const unit y1 = y0 + locus_max(h - 1, (unit) 0);
 
     constexpr render_layer layer_bg = 0;
     constexpr render_layer layer_border = 1;
@@ -325,8 +343,10 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
                 render_rect_fill(l + layer_bg, bg, rect);
             }
 
+            render_clip_push(rect);
             struct pos pos = { rect.x + ui->s.pad.w, rect.y + ui->s.pad.h };
-            render_font(l + layer_fg, ui->s.font, ui->s.fg, pos, "<", 1);
+            render_text(l + layer_fg, ui->s.font, ui->s.fg, pos, str_lit("<"));
+            render_clip_pop();
         }
 
         render_line(l + layer_border, ui->s.line, (struct line) {
@@ -348,17 +368,19 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
             render_rect_fill(l + layer_bg, bg, rect);
         }
 
-        enum render_font font = tab->user == ui->select.user ?
+        struct font_spec font = tab->user == ui->select.user ?
             ui->s.bold : ui->s.font;
 
+        render_clip_push(rect);
         struct pos pos = { .x = rect.x + ui->s.pad.w, .y = rect.y + ui->s.pad.h };
         if (tab->str.len)
-            render_font(l + layer_fg, font, tab->fg, pos, tab->str.str, tab->str.len);
+            render_text(l + layer_fg, font, tab->fg, pos, strbuf_str(&tab->str));
 
         if (ui->close.show) {
-            pos.x = (rect.x + rect.w) - (ui->s.pad.w + cell.w);
-            render_font(l + layer_fg, ui->s.font, ui->s.fg, pos, "x", 1);
+            pos.x = (rect.x + rect.w) - (ui->s.pad.w + close_w);
+            render_text(l + layer_fg, ui->s.font, ui->s.fg, pos, str_lit("x"));
         }
+        render_clip_pop();
 
         const unit x0 = tab->x;
         const unit x1 = x0 + tab->w;
@@ -383,8 +405,10 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
                 render_rect_fill(l + layer_bg, bg, rect);
             }
 
+            render_clip_push(rect);
             struct pos pos = { .x = rect.x + ui->s.pad.w, .y = rect.y + ui->s.pad.h };
-            render_font(l + layer_fg, ui->s.font, ui->s.fg, pos, ">", 1);
+            render_text(l + layer_fg, ui->s.font, ui->s.fg, pos, str_lit(">"));
+            render_clip_pop();
         }
 
         const unit x1 = ui->w.x + ui->w.w;

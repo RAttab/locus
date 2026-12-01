@@ -14,7 +14,7 @@ struct ui_panel_style
 {
     struct dim margin;
     struct rgba bg, border;
-    struct { enum render_font font; struct rgba fg, bg; } head, focused;
+    struct { struct font_spec font; struct rgba fg, bg; } head, focused;
 };
 
 void ui_panel_style_default(struct ui_style *);

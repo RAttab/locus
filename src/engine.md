@@ -11,7 +11,7 @@ thread pools.
 | [`engine.h`](engine.h), [`engine.c`](engine.c) | Umbrella header and unity TU `#include`-ing all `engine/*.c` files and `glad/gl.c`. |
 | [`engine/glad/gl.h`](engine/glad/gl.h), [`engine/glad/gl.c`](engine/glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.3 Core profile (refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
 | [`engine/types.h`](engine/types.h) | `unit` (`int64_t`), `struct pos` (`make_pos`, `pos_nil`, `pos_is_nil`), `struct dim`, `struct rect` geometry helpers. |
-| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | GLFW window/context lifecycle (`engine_init` / `engine_close`), headless `engine_test_init` / `engine_test_close`, 60 Hz main loop, DPI/cell metrics, `~/.locus` setup. |
+| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | GLFW window/context lifecycle (`engine_init` / `engine_close`), headless `engine_test_init` / `engine_test_close`, render-as-needed loop, DPI metrics, `~/.locus` setup. |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 64-event consumptive input queue (key, mouse button, scroll), mouse delta state, and `ev_test_*` headless injectors. |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Decodes embedded 32-bit RLE `.tga` images into mipmapped `GL_TEXTURE_2D`s in `textures_init()` (no built-in textures currently registered). |
@@ -48,7 +48,7 @@ thread pools.
 
 ### 3. Layered Batch Renderer (`render.c`, `shaders.c`, `textures.c`, `fonts.c`)
 - Maintains `render.buffer[32][render_type_len]` (`prim_line`, `prim_tri`,
-  `font_base`, `font_bold`, `font_italic`).
+  `font`).
 - **Layer stack**: Every draw call requires a `render_layer` strictly `<
   render.layers.top`. Push `n` layers via `render_layer base = render_layer_push(n)`,
   draw into `base .. base + n - 1`, and restore with `render_layer_pop()`.

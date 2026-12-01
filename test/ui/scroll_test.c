@@ -11,7 +11,7 @@ static void scroll_bounds_and_move(void)
 {
     ui_test_begin();
 
-    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), engine_cell());
+    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), make_dim(8, 16));
     ui_scroll_move_rows(&s, 5);
     ui_scroll_move_cols(&s, 5);
     expect_eq(ui_scroll_first_row(&s), 0);
@@ -45,7 +45,7 @@ static void scroll_visible_and_zero_guard(void)
 {
     ui_test_begin();
 
-    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), engine_cell());
+    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), make_dim(8, 16));
     ui_scroll_update_rows(&s, 50);
     ui_scroll_update_cols(&s, 40);
 
@@ -85,7 +85,7 @@ static void scroll_drag_and_wheel(void)
     ui_test_begin();
 
     // Deliberately wide aspect (w=400, h=80) to catch w.h vs w.w divisor bugs.
-    struct ui_scroll s = ui_scroll_new(make_dim(400, 80), engine_cell());
+    struct ui_scroll s = ui_scroll_new(make_dim(400, 80), make_dim(8, 16));
     ui_scroll_update_cols(&s, 100);
 
     struct ui_layout layout = ui_test_layout();
@@ -142,7 +142,7 @@ static void scroll_vertical_drag_page_and_center(void)
     ui_test_begin();
 
     // Tall aspect (w=80, h=400) to test vertical drag and page/center operations.
-    struct ui_scroll s = ui_scroll_new(make_dim(80, 400), engine_cell());
+    struct ui_scroll s = ui_scroll_new(make_dim(80, 400), make_dim(8, 16));
     ui_scroll_update_rows(&s, 100);
     ui_scroll_update_cols(&s, 40);
 
@@ -202,7 +202,7 @@ static void scroll_vertical_drag_page_and_center(void)
     ev_test_reset();
 
     // Zero-dimension scroll: render must not underflow visible, drag must not div-by-zero.
-    struct ui_scroll zero = ui_scroll_new(make_dim(0, 0), engine_cell());
+    struct ui_scroll zero = ui_scroll_new(make_dim(0, 0), make_dim(8, 16));
     ui_scroll_update_rows(&zero, 10);
     ui_scroll_update_cols(&zero, 10);
     layout = ui_test_layout();

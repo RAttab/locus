@@ -12,7 +12,7 @@
 
 struct ui_label_style
 {
-    enum render_font font;
+    struct font_spec font;
     struct rgba fg, bg, zeroes, disabled;
 };
 

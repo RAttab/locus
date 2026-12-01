@@ -36,6 +36,8 @@ void ui_str_free(struct ui_str *);
     return s->cols ? s->cols : ui_str_str(s).len;
 }
 
+[[nodiscard]] struct dim ui_str_dim(const struct ui_str *, struct font_spec);
+
 struct strbuf *ui_str_buf(struct ui_str *);
 void ui_str_set_nil(struct ui_str *);
 void ui_str_set_coord(struct ui_str *, struct coord val);

@@ -25,8 +25,9 @@ struct ui_tree_node
 
 struct ui_tree_style
 {
+    unit indent;
     struct {
-        enum render_font font;
+        struct font_spec font;
         struct rgba fg, bg;
     } idle, hover, selected;
 };

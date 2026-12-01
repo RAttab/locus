@@ -752,7 +752,7 @@ void render_circle_fill_a(
     }
 }
 
-static void render_font_push_quad(
+static void render_text_push_quad(
         struct render_buffer *buffer,
         render_layer layer, struct rect area,
         bool has_clip, struct rect clip,
@@ -890,7 +890,7 @@ void render_text_halo_a(
             double adv = fonts_test_advance(m, cp);
 
             if (cp != ' ') {
-                render_font_push_quad(
+                render_text_push_quad(
                         buffer, layer, area, has_clip, clip,
                         pen_x, pen_y, pen_x + adv, pen_y + (double) m.line_h,
                         0.0f, 0.0f, 0.0f, 0.0f,
@@ -944,7 +944,7 @@ void render_text_halo_a(
                 gy1 = gy0 + ((double) g.bmp_h * sdf_scale);
             }
 
-            render_font_push_quad(
+            render_text_push_quad(
                     buffer, layer, area, has_clip, clip,
                     gx0, gy0, gx1, gy1,
                     g.u0, g.v0, g.u1, g.v1,
@@ -956,67 +956,4 @@ void render_text_halo_a(
         prev_gid = g.gid;
         has_prev = true;
     }
-}
-
-static struct font_spec render_compat_font(enum render_font font)
-{
-    switch (font)
-    {
-    case font_base:   { return make_font(font_face_mono, 14); }
-    case font_bold:   { return make_font(font_face_mono_bold, 14); }
-    case font_italic: { return make_font(font_face_mono_italic, 14); }
-    default:          { assert(false); }
-    }
-}
-
-void render_font(
-        render_layer layer,
-        enum render_font font,
-        struct rgba fg,
-        struct pos pos,
-        const char *str, size_t len)
-{
-    render_font_bg_a(layer, font, fg, rgba_nil(), pos, engine_area(), str, len);
-}
-
-void render_font_a(
-        render_layer layer,
-        enum render_font font,
-        struct rgba fg,
-        struct pos pos,
-        struct rect area,
-        const char *str, size_t len)
-{
-    render_font_bg_a(layer, font, fg, rgba_nil(), pos, area, str, len);
-}
-
-void render_font_bg(
-        render_layer layer,
-        enum render_font font,
-        struct rgba fg, struct rgba bg,
-        struct pos pos,
-        const char *str, size_t len)
-{
-    render_font_bg_a(layer, font, fg, bg, pos, engine_area(), str, len);
-}
-
-void render_font_bg_a(
-        render_layer layer,
-        enum render_font font,
-        struct rgba fg, struct rgba bg,
-        struct pos pos,
-        struct rect area,
-        const char *str, size_t len)
-{
-    if (!len) return;
-
-    struct font_spec spec = render_compat_font(font);
-    struct str text = make_str(str, len);
-
-    if (!rgba_is_nil(bg)) {
-        struct dim d = font_measure(spec, text);
-        render_rect_fill_a(layer, bg, make_rect_parts(pos, d), area);
-    }
-
-    render_text_a(layer, spec, fg, pos, area, text);
 }

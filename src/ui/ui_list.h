@@ -20,7 +20,7 @@ struct ui_list_entry
 struct ui_list_style
 {
     struct {
-        enum render_font font;
+        struct font_spec font;
         struct rgba fg, bg;
     } idle, hover, selected;
 };

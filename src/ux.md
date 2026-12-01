@@ -125,9 +125,8 @@ current [`ui`](ui.md) and [`utils`](utils.md) APIs (see
 ```c
 void ux_example_init(struct ux_view_state *state)
 {
-    struct dim cell = engine_cell();
     struct ui_panel *panel = ui_panel_alloc_title(
-            make_dim(38 * cell.w, ui_layout_inf), ui_str_c("example"));
+            make_dim(300, ui_layout_inf), ui_str_c("example"));
 
     struct ux_example *ux = mem_alloc_t(ux);
     *ux = (struct ux_example) {
@@ -162,7 +161,7 @@ void ux_example_init(struct ux_view_state *state)
 | Pattern | Idiom | Notes |
 | :--- | :--- | :--- |
 | **Chrome bar** | `ui_panel_alloc_menu(make_dim(ui_layout_inf, ui_st.button.base.height))` | Top/bottom full-width strips; non-focus-stealing. |
-| **Docked panel** | `ui_panel_alloc_title(make_dim(cols * engine_cell().w, ui_layout_inf), ...)` | `ui_panel_alloc_*` adds `2 * panel->s.margin` to finite axes; use `ui_st.pad.box` / `engine_dim_margin()` for inner padding. |
+| **Docked panel** | `ui_panel_alloc_title(make_dim(300, ui_layout_inf), ...)` | `ui_panel_alloc_*` adds `2 * panel->s.margin` to finite axes; use `ui_st.pad.box` for inner padding. |
 | **Dynamic width** | `ui_panel_resize(ux->panel, make_dim(w, ui_layout_inf))` | Used by master-detail or drawer panels when detail panes open/close. |
 | **Fill remainder** | `ui_widget_set_dim(&w, make_dim(ui_layout_inf, ...))` or `make_dim(ui_layout_inf, ui_layout_inf)` | Claims remaining row width or layout height inside `ui_layout_add()`. |
 | **Row stacking** | `ui_*_render(..., layout); ... ui_layout_next_row(layout);` | Call `ui_layout_sep_y()` / `ui_layout_sep_row()` only **after** `ui_layout_next_row()` (`row.dim.h == 0`). |

@@ -48,13 +48,18 @@ static void button_create(void)
     ui_test_begin();
 
     struct ui_button base = ui_button_new(ui_str_c("ok"));
-    struct dim exp_base = engine_dim_margin(2, 1, ui_st.button.base.margin);
+    struct dim exp_base = font_measure(ui_st.button.base.idle.font, str_lit("ok"));
+    exp_base.w += ui_st.button.base.margin.w * 2;
+    exp_base.h += ui_st.button.base.margin.h * 2;
     expect_eq(base.w.w, exp_base.w);
     expect_eq(base.w.h, exp_base.h);
     expect(!base.w.disabled);
 
     struct ui_button line = ui_button_new_s(&ui_st.button.line, ui_str_v(6));
-    struct dim exp_line = engine_dim_margin(6, 1, ui_st.button.line.margin);
+    struct font_metrics lm = font_metrics(ui_st.button.line.idle.font);
+    struct dim exp_line = make_dim(
+            (6 * lm.mono_w) + (ui_st.button.line.margin.w * 2),
+            lm.line_h + (ui_st.button.line.margin.h * 2));
     expect_eq(line.w.w, exp_line.w);
     expect_eq(line.w.h, exp_line.h);
     expect_eq(line.s.align, ui_st.button.line.align);
@@ -150,6 +155,37 @@ static void button_keyboard_activation(void)
     button_check_key_case(test_loc_here(), true, false, false, ev_key_return, ev_state_down, false, false);
 }
 
+static void button_proportional(void)
+{
+    ui_test_begin();
+
+    font_test_set_advance('i', 4);
+    font_test_set_advance('W', 16);
+
+    struct ui_button narrow = ui_button_new(ui_str_c("iiii"));
+    struct ui_button wide = ui_button_new(ui_str_c("WWWW"));
+    unit pad_w = ui_st.button.base.margin.w * 2;
+    expect_eq(narrow.w.w, 16 + pad_w);
+    expect_eq(wide.w.w, 64 + pad_w);
+    expect_lt(narrow.w.w, wide.w.w);
+
+    // Alignment on wider fixed-width button renders cleanly with balanced layers.
+    ui_widget_set_dim(&narrow, make_dim(120, narrow.w.size.h));
+    enum ui_align aligns[] = { ui_align_left, ui_align_center, ui_align_right };
+    for (size_t i = 0; i < array_len(aligns); ++i) {
+        narrow.s.align = aligns[i];
+        struct ui_layout layout = ui_test_layout();
+        ui_button_render(&narrow, &layout);
+        expect_eq(render_layer_push(1), 0);
+        render_layer_pop();
+        render_clear();
+    }
+
+    ui_button_free(&wide);
+    ui_button_free(&narrow);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -159,4 +195,5 @@ static const struct test_case button_tests[] = {
     test_case(button_create),
     test_case(button_click),
     test_case(button_keyboard_activation),
+    test_case(button_proportional),
 };

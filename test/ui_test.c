@@ -17,7 +17,7 @@
 
 static void ui_test_begin(void)
 {
-    engine_test_init(make_dim(8, 16), make_rect(0, 0, 1920, 1080));
+    engine_test_init(make_rect(0, 0, 1920, 1080));
     ev_test_reset();
     ui_style_init();
     ui_clipboard_init();

@@ -10,21 +10,20 @@
 
 void ui_panel_style_default(struct ui_style *s)
 {
-    struct dim cell = engine_cell();
     s->panel = (struct ui_panel_style) {
-        .margin = make_dim(cell.h / 4, cell.h / 4),
+        .margin = make_dim(6, 6),
 
         .bg = rgba_gray_a(0x11, 0xEE),
         .border = s->rgba.box.border,
 
         .head = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = rgba_gray(0xAA),
             .bg = rgba_gray(0x11),
         },
 
         .focused = {
-            .font = font_bold,
+            .font = s->font.bold,
             .fg = s->rgba.fg,
             .bg = rgba_gray(0x22),
         },

@@ -269,7 +269,7 @@ bool engine_has_gl(void)
     return engine.window != nullptr;
 }
 
-void engine_test_init(struct dim cell, struct rect area)
+void engine_test_init(struct rect area)
 {
     engine = (typeof(engine)) {
         .init = true,
@@ -279,7 +279,7 @@ void engine_test_init(struct dim cell, struct rect area)
         .scale = { 1.0f, 1.0f },
     };
     engine_test_reset_loop_state();
-    fonts_test_init(cell);
+    fonts_test_init();
     render_clear();
 }
 
@@ -295,32 +295,6 @@ void engine_test_close(void)
 struct rect engine_area(void)
 {
     return engine.area;
-}
-
-struct dim engine_cell(void)
-{
-    struct font_metrics m = font_metrics(make_font(font_face_mono, 14));
-    return make_dim(m.mono_w, m.line_h);
-}
-
-unit engine_cell_baseline(void)
-{
-    struct font_metrics m = font_metrics(make_font(font_face_mono, 14));
-    return m.ascent;
-}
-
-struct dim engine_dim(unit cols, unit rows)
-{
-    struct dim cell = engine_cell();
-    return make_dim(cols * cell.w, rows * cell.h);
-}
-
-struct dim engine_dim_margin(unit cols, unit rows, struct dim margin)
-{
-    struct dim cell = engine_cell();
-    return make_dim(
-            (cols * cell.w) + (margin.w * 2),
-            (rows * cell.h) + (margin.h * 2));
 }
 
 struct dim engine_viewport(void)

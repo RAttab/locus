@@ -74,16 +74,17 @@ static void layout_dirs_split_and_sep(void)
     expect_eq(bot.base.dim.h, 25);
     expect_eq(bot_src.base.dim.h, 75);
 
+    struct font_metrics m = font_metrics(ui_st.font.base);
     ui_layout_sep_y(&s, 5);
     ui_layout_sep_row(&s);
-    expect_eq(s.row.pos.y, 35 + 5 + engine_cell().h);
+    expect_eq(s.row.pos.y, 35 + 5 + m.line_h);
 
     ui_layout_sep_col(&s);
     ui_layout_sep_cols(&s, 2);
-    expect_eq(s.row.pos.x, 70 + 3 * engine_cell().w);
+    expect_eq(s.row.pos.x, 70 + 3 * m.space_w);
 
     ui_layout_tab(&s, 6);
-    expect_eq(s.row.pos.x, 70 + 6 * engine_cell().w);
+    expect_eq(s.row.pos.x, 70 + 6 * m.space_w);
 
     ui_layout_mid(&s, 40);
     expect_eq(s.row.pos.x, 70 + (140 / 2 - 20));

@@ -28,7 +28,7 @@ void engine_close(void);
 bool engine_initialized(void);
 bool engine_has_gl(void);
 
-void engine_test_init(struct dim cell, struct rect area);
+void engine_test_init(struct rect area);
 void engine_test_close(void);
 
 struct rect engine_area(void);
@@ -40,11 +40,6 @@ void engine_set_cursor(enum engine_cursor cursor);
 
 void engine_clipboard_set(struct str text);
 [[nodiscard]] struct str engine_clipboard_get(struct strbuf *scratch);
-
-struct dim engine_cell(void);
-unit engine_cell_baseline(void);
-struct dim engine_dim(unit cols, unit rows);
-struct dim engine_dim_margin(unit cols, unit rows, struct dim margin);
 
 void engine_loop(void);
 void engine_redraw(void);

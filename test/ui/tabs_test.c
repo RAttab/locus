@@ -64,8 +64,8 @@ static void tabs_select_and_close(void)
     ev_test_reset();
 
     // Click 'x' close button on tabB -> closes 20, selects neighbor 30.
-    struct dim cell = engine_cell();
-    unit close_x = (tabs.list[1].x + tabs.list[1].w) - (tabs.s.pad.w + cell.w) + 1;
+    unit close_w = font_measure(tabs.s.font, str_lit("x")).w;
+    unit close_x = (tabs.list[1].x + tabs.list[1].w) - (tabs.s.pad.w + close_w) + 1;
     ev_test_mouse(make_pos(close_x, tabs.w.y + 4), true);
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
@@ -80,7 +80,7 @@ static void tabs_select_and_close(void)
     ui_tabs_render(&tabs, &layout);
     render_clear();
 
-    close_x = (tabs.list[0].x + tabs.list[0].w) - (tabs.s.pad.w + cell.w) + 1;
+    close_x = (tabs.list[0].x + tabs.list[0].w) - (tabs.s.pad.w + close_w) + 1;
     ev_test_mouse(make_pos(close_x, tabs.w.y + 4), true);
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
@@ -94,7 +94,7 @@ static void tabs_select_and_close(void)
     ui_tabs_render(&tabs, &layout);
     render_clear();
 
-    close_x = (tabs.list[0].x + tabs.list[0].w) - (tabs.s.pad.w + cell.w) + 1;
+    close_x = (tabs.list[0].x + tabs.list[0].w) - (tabs.s.pad.w + close_w) + 1;
     ev_test_mouse(make_pos(close_x, tabs.w.y + 4), true);
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
@@ -111,7 +111,7 @@ static void tabs_select_and_close(void)
     ui_tabs_render(&tabs, &layout);
     render_clear();
 
-    close_x = (tabs.list[1].x + tabs.list[1].w) - (tabs.s.pad.w + cell.w) + 1;
+    close_x = (tabs.list[1].x + tabs.list[1].w) - (tabs.s.pad.w + close_w) + 1;
     ev_test_mouse(make_pos(close_x, tabs.w.y + 4), true);
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
@@ -250,6 +250,38 @@ static void tabs_resize_reflow(void)
     ui_test_end();
 }
 
+static void tabs_proportional_widths(void)
+{
+    ui_test_begin();
+
+    font_test_set_advance('i', 4);
+    font_test_set_advance('W', 16);
+    font_test_set_advance('x', 6);
+
+    struct ui_tabs tabs = ui_tabs_new(8, true);
+    strbuf_set_cstr(ui_tabs_add(&tabs, 1), "iiii");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 2), "WWWW");
+
+    struct ui_layout layout = make_ui_layout(make_pos(0, 0), make_dim(480, 40));
+    ui_tabs_render(&tabs, &layout);
+    render_clear();
+
+    unit extra = font_metrics(tabs.s.font).space_w + 6 + (tabs.s.pad.w * 2);
+    expect_eq(tabs.list[0].w, 16 + extra);
+    expect_eq(tabs.list[1].w, 64 + extra);
+    expect_lt(tabs.list[0].w, tabs.list[1].w);
+
+    // Close proportional 'x' on wide tab 2.
+    unit close_x = (tabs.list[1].x + tabs.list[1].w) - (tabs.s.pad.w + 6) + 1;
+    ev_test_mouse(make_pos(close_x, tabs.w.y + 4), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_tabs_event(&tabs), ui_tabs_ev_close);
+    expect_eq(ui_tabs_closed(&tabs), 2);
+
+    ui_tabs_free(&tabs);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -260,4 +292,5 @@ static const struct test_case tabs_tests[] = {
     test_case(tabs_select_and_close),
     test_case(tabs_scroll_arrows),
     test_case(tabs_resize_reflow),
+    test_case(tabs_proportional_widths),
 };

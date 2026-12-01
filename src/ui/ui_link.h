@@ -12,7 +12,7 @@
 
 struct ui_link_style
 {
-    enum render_font font;
+    struct font_spec font;
     struct { struct rgba fg, bg; } idle, hover, pressed, disabled;
 };
 

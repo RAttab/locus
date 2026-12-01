@@ -361,7 +361,7 @@ static void widget_hidden_render_skips_layout(void)
     struct ui_label lbl = ui_label_new(ui_str_c("hello"));
     struct ui_link link = ui_link_new(ui_str_c("docs"));
     struct ui_list list = ui_list_new(make_dim(120, 48), 10);
-    struct ui_scroll scroll = ui_scroll_new(make_dim(120, 48), engine_cell());
+    struct ui_scroll scroll = ui_scroll_new(make_dim(120, 48), make_dim(8, 16));
     struct ui_tabs tabs = ui_tabs_new(8, true);
     struct ui_tree tree = ui_tree_new(make_dim(120, 48), 10);
 

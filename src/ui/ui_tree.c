@@ -11,20 +11,21 @@
 void ui_tree_style_default(struct ui_style *s)
 {
     s->tree = (struct ui_tree_style) {
+        .indent = 16,
         .idle = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = s->rgba.fg,
             .bg = s->rgba.bg,
         },
 
         .hover = {
-            .font = font_base,
+            .font = s->font.base,
             .fg = s->rgba.fg,
             .bg = s->rgba.list.hover,
         },
 
         .selected = {
-            .font = font_bold,
+            .font = s->font.bold,
             .fg = s->rgba.fg,
             .bg = s->rgba.list.selected,
         },
@@ -36,15 +37,26 @@ void ui_tree_style_default(struct ui_style *s)
 // tree
 // -----------------------------------------------------------------------------
 
+static unit ui_tree_toggle_w(const struct ui_tree *tree)
+{
+    unit plus_w = font_measure(tree->s.idle.font, str_lit("+")).w;
+    unit minus_w = font_measure(tree->s.idle.font, str_lit("-")).w;
+    unit gap = font_metrics(tree->s.idle.font).space_w / 2;
+    return locus_max(plus_w, minus_w) + locus_max(gap, (unit) 4);
+}
+
 struct ui_tree ui_tree_new(struct dim dim, size_t chars)
 {
     const struct ui_tree_style *s = &ui_st.tree;
+    struct font_metrics m = font_metrics(s->idle.font);
+    struct font_metrics ms = font_metrics(s->selected.font);
+    struct dim cell = make_dim(m.mono_w, locus_max(m.line_h, ms.line_h));
 
     return (struct ui_tree) {
         .w = make_ui_widget(dim),
         .s = *s,
 
-        .scroll = ui_scroll_new(dim, engine_cell()),
+        .scroll = ui_scroll_new(dim, cell),
         .chars = chars,
 
         .len = 0,
@@ -194,7 +206,8 @@ uint64_t ui_tree_event(struct ui_tree *tree)
 {
     if (!ui_widget_active(tree)) return 0;
     uint64_t ret = 0;
-    struct dim cell = engine_cell();
+    unit row_h = tree->scroll.cell.h;
+    unit toggle_w = ui_tree_toggle_w(tree);
 
     ui_scroll_event(&tree->scroll);
 
@@ -206,7 +219,7 @@ uint64_t ui_tree_event(struct ui_tree *tree)
         ev_consume_button(ev);
 
         struct pos cursor = ev_mouse_pos();
-        size_t row = (cursor.y - tree->w.y) / cell.h;
+        size_t row = (size_t) ((cursor.y - tree->w.y) / row_h);
         row += ui_scroll_first_row(&tree->scroll);
 
         ui_tree_node index = ui_tree_row(tree, row);
@@ -214,16 +227,17 @@ uint64_t ui_tree_event(struct ui_tree *tree)
 
         struct ui_tree_node *node = tree->nodes + index;
 
-        size_t col = (cursor.x - tree->w.x) / cell.w;
-        if (col < node->depth) continue;
+        unit rel_x = cursor.x - tree->w.x;
+        unit indent_x = (unit) node->depth * tree->s.indent;
+        if (rel_x < indent_x) continue;
 
-        if (!node->leaf && (!node->open || col == node->depth)) {
+        if (!node->leaf && (!node->open || rel_x < indent_x + toggle_w)) {
             node->open = !node->open;
             if (!node->open) (void) hset_del(tree->open, node->user);
             else tree->open = hset_put(tree->open, node->user);
         }
 
-        if (node->user && col > node->depth) {
+        if (node->user && rel_x >= indent_x + toggle_w) {
             ret = tree->selected = node->user;
             hset_clear(tree->path);
             continue;
@@ -267,7 +281,8 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
 
-    struct dim cell = engine_cell();
+    unit row_h = tree->scroll.cell.h;
+    unit toggle_w = ui_tree_toggle_w(tree);
     struct pos pos = inner.base.pos;
 
     size_t last = ui_scroll_last_row(&tree->scroll);
@@ -277,16 +292,17 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
     ui_tree_update_path(tree);
     const bool hover = ui_widget_hover(tree);
 
+    render_clip_push(make_rect_parts(inner.base.pos, inner.base.dim));
     for (size_t i = first; i < last; ++i, index = ui_tree_next(tree, index)) {
         struct ui_tree_node *node = tree->nodes + index;
 
         struct rect rect = {
             .x = pos.x, .y = pos.y,
             .w = inner.base.dim.w,
-            .h = cell.h,
+            .h = row_h,
         };
 
-        enum render_font font = font_nil;
+        struct font_spec font = {0};
         struct rgba fg = {0}, bg = {0};
         bool selected = hset_test(tree->path, index + 1);
 
@@ -308,17 +324,18 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
 
         render_rect_fill(layer_bg, bg, rect);
 
-        pos.x += (node->depth * cell.w);
+        pos.x += (unit) node->depth * tree->s.indent;
         if (!node->leaf)
-            render_font(layer_fg, font, fg, pos, node->open ? "-" : "+", 1);
+            render_text(layer_fg, font, fg, pos, node->open ? str_lit("-") : str_lit("+"));
 
-        pos.x += cell.w;
+        pos.x += toggle_w;
         if (node->str.len)
-            render_font(layer_fg, font, fg, pos, node->str.str, node->str.len);
+            render_text(layer_fg, font, fg, pos, strbuf_str(&node->str));
 
         pos.x = inner.base.pos.x;
-        pos.y += cell.h;
+        pos.y += row_h;
     }
+    render_clip_pop();
     ui_widget_render_focus(layer_fg, tree);
 
     render_layer_pop();

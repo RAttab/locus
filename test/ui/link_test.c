@@ -46,8 +46,9 @@ static void link_create_and_click(void)
 {
     ui_test_begin();
     struct ui_link link = ui_link_new(ui_str_c("docs"));
-    expect_eq(link.w.w, engine_dim(4, 1).w);
-    expect_eq(link.w.h, engine_dim(4, 1).h);
+    struct dim exp = font_measure(ui_st.link.font, str_lit("docs"));
+    expect_eq(link.w.w, exp.w);
+    expect_eq(link.w.h, exp.h);
     expect(!link.w.disabled);
     ui_link_free(&link);
     ui_test_end();

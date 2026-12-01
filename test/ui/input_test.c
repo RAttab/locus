@@ -38,8 +38,8 @@ static void input_standalone_and_click(void)
     render_clear();
 
     // Click at col 3 inside input box.
-    struct dim cell = engine_cell();
-    ev_test_mouse(make_pos(in.w.x + 3 * cell.w, in.w.y + in.s.pad.h), true);
+    unit col3_x = font_cursor_x(in.s.font, strbuf_str(&in.buf), 3);
+    ev_test_mouse(make_pos(in.w.x + in.s.pad.w + col3_x, in.w.y + in.s.pad.h), true);
     ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect(!ui_input_event(&in));
     expect_eq(ui_focus_panel(), nullptr);
@@ -143,18 +143,18 @@ static void input_editing_and_clipboard(void)
     expect_eq(ui_input_get_str(&in, &s), 4);
     expect_str_eq(s, "abC!");
     expect_eq(in.carret, 4);
-    expect_eq(in.view.col, 1);
+    expect_eq(in.scroll_x, 2);
 
-    // Horizontal view scroll past view.len = 4.
+    // Horizontal pixel scroll past inner_w (4 * 8 = 32 px).
     input_send_str(&in, "xy");
     expect_str_eq(strbuf_cstr(&in.buf), "abC!xy");
     expect_eq(in.carret, 6);
-    expect_eq(in.view.col, 3);
+    expect_eq(in.scroll_x, 18);
 
     ev_test_key(ev_key_home, ev_state_down, ev_mods_nil);
     (void) ui_input_event(&in);
     expect_eq(in.carret, 0);
-    expect_eq(in.view.col, 0);
+    expect_eq(in.scroll_x, 0);
 
     ev_test_key(ev_key_right, ev_state_down, ev_mods_nil);
     ev_test_key(ev_key_delete, ev_state_down, ev_mods_nil);
@@ -509,6 +509,76 @@ static void input_caret_wake(void)
     ui_test_end();
 }
 
+static void input_proportional_hit_and_scroll(void)
+{
+    ui_test_begin();
+
+    font_test_set_advance('i', 4);
+    font_test_set_advance('W', 16);
+
+    // len=6 -> inner_w = 6 * 8 = 48 px, total "iiWW" = 4+4+16+16 = 40 px.
+    struct ui_layout layout = ui_test_layout();
+    struct ui_input in = ui_input_new(nullptr, 6);
+    ui_input_set(&in, "iiWW");
+    ui_input_render(&in, &layout);
+    render_clear();
+    expect_eq(in.scroll_x, 0);
+
+    unit inner_x = in.w.x + in.s.pad.w;
+    unit inner_y = in.w.y + in.s.pad.h;
+
+    const struct { unit rel_x; size_t exp_caret; } clicks[] = {
+        { 1, 0 },  // before midpoint of first 'i' (2)
+        { 3, 1 },  // between 'i'[0] and 'i'[1] (2..6)
+        { 10, 2 }, // inside first 'W' before midpoint (8..16) -> offset 2 (mono would pick 1)
+        { 20, 3 }, // after midpoint of first 'W' (16..32) -> offset 3
+        { 34, 4 }, // past midpoint of second 'W' (32+) -> end
+    };
+
+    for (size_t i = 0; i < array_len(clicks); ++i) {
+        test_scope("click rel_x=%ld", clicks[i].rel_x);
+        ev_test_mouse(make_pos(inner_x + clicks[i].rel_x, inner_y), true);
+        ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+        (void) ui_input_event(&in);
+        expect_eq(in.carret, clicks[i].exp_caret);
+        ev_test_reset();
+    }
+
+    // Overflow proportional text ("WWWW" = 64 px in inner_w = 32 px) scrolls by pixel width.
+    struct ui_input narrow = ui_input_new(nullptr, 4);
+    layout = ui_test_layout();
+    ui_input_render(&narrow, &layout);
+    render_clear();
+
+    ui_input_focus(&narrow);
+    input_send_str(&narrow, "WWWW");
+    expect_eq(narrow.carret, 4);
+    expect_eq(narrow.scroll_x, 34); // 64 + 2 (caret_w) - 32 (inner_w)
+
+    // Render clipped scrolled text + caret with balanced layers.
+    layout = ui_test_layout();
+    ui_input_render(&narrow, &layout);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    // Click inside scrolled viewport accounts for scroll_x (2 + 34 = 36 -> offset 2, 12 + 34 = 46 -> offset 3).
+    ev_test_mouse(make_pos(narrow.w.x + narrow.s.pad.w + 2, narrow.w.y + narrow.s.pad.h), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_input_event(&narrow);
+    expect_eq(narrow.carret, 2);
+    ev_test_reset();
+
+    ev_test_mouse(make_pos(narrow.w.x + narrow.s.pad.w + 12, narrow.w.y + narrow.s.pad.h), true);
+    ev_test_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_input_event(&narrow);
+    expect_eq(narrow.carret, 3);
+
+    ui_input_free(&narrow);
+    ui_input_free(&in);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -523,4 +593,5 @@ static const struct test_case input_tests[] = {
     test_case(input_parsers),
     test_case(input_utf8_and_key_isolation),
     test_case(input_caret_wake),
+    test_case(input_proportional_hit_and_scroll),
 };

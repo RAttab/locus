@@ -14,7 +14,7 @@
 struct ui_input_style
 {
     struct dim pad;
-    enum render_font font;
+    struct font_spec font;
     struct rgba fg, bg, border;
     struct { struct rgba fg; sys_ts blink; } carret;
 };
@@ -27,7 +27,7 @@ struct ui_input
     struct ui_widget w;
     struct ui_input_style s;
 
-    struct { size_t col, len; } view;
+    unit scroll_x;
     struct strbuf buf;
     size_t carret;
 };

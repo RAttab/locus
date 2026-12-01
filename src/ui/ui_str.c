@@ -11,6 +11,15 @@
 extern inline struct str ui_str_str(const struct ui_str *);
 extern inline size_t ui_str_cols(const struct ui_str *);
 
+struct dim ui_str_dim(const struct ui_str *s, struct font_spec font)
+{
+    if (s->cols) {
+        struct font_metrics m = font_metrics(font);
+        return make_dim((unit) s->cols * m.mono_w, m.line_h);
+    }
+    return font_measure(font, ui_str_str(s));
+}
+
 struct ui_str ui_str_c(const char *str)
 {
     return ui_str_s(make_str_cstr(str));

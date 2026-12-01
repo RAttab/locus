@@ -270,17 +270,17 @@ static void fonts_close(void)
     fonts = (typeof(fonts)) {0};
 }
 
-static void fonts_test_init(struct dim cell)
+static void fonts_test_init(void)
 {
     font_test_clear_overrides();
     fonts.test_mode = true;
     fonts.test_has_metrics = true;
     fonts.test_metrics = (struct font_metrics) {
-        .line_h = cell.h,
-        .ascent = cell.h - (cell.h / 4),
-        .descent = cell.h / 4,
-        .space_w = cell.w,
-        .mono_w = cell.w,
+        .line_h = 16,
+        .ascent = 12,
+        .descent = 4,
+        .space_w = 8,
+        .mono_w = 8,
     };
 }
 

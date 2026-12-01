@@ -127,12 +127,12 @@ void ui_layout_sep_x(struct ui_layout *layout, unit px)
 
 void ui_layout_sep_col(struct ui_layout *layout)
 {
-    ui_layout_sep_x(layout, engine_cell().w);
+    ui_layout_sep_x(layout, font_metrics(ui_st.font.base).space_w);
 }
 
 void ui_layout_sep_cols(struct ui_layout *layout, size_t n)
 {
-    ui_layout_sep_x(layout, n * engine_cell().w);
+    ui_layout_sep_x(layout, (unit) n * font_metrics(ui_st.font.base).space_w);
 }
 
 void ui_layout_tab(struct ui_layout *layout, size_t n)
@@ -140,7 +140,8 @@ void ui_layout_tab(struct ui_layout *layout, size_t n)
     // \todo I don't have a need for it yet.
     assert(layout->dir == ui_layout_left_right);
 
-    unit w = locus_min((unit) (n * engine_cell().w), locus_max(layout->base.dim.w, 0));
+    unit tab_w = (unit) n * font_metrics(ui_st.font.base).space_w;
+    unit w = locus_min(tab_w, locus_max(layout->base.dim.w, 0));
     unit x = layout->base.pos.x + w;
     if (x <= layout->row.pos.x) return;
 
@@ -179,7 +180,7 @@ void ui_layout_sep_y(struct ui_layout *layout, unit px)
 
 void ui_layout_sep_row(struct ui_layout *layout)
 {
-    ui_layout_sep_y(layout, engine_cell().h);
+    ui_layout_sep_y(layout, font_metrics(ui_st.font.base).line_h);
 }
 
 void ui_layout_next_row(struct ui_layout *layout)

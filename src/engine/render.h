@@ -10,15 +10,6 @@
 // render
 // -----------------------------------------------------------------------------
 
-enum render_font : unsigned
-{
-    font_nil = 0,
-    font_base,
-    font_bold,
-    font_italic,
-    font_len,
-};
-
 void render_clear(void);
 void render_draw(void);
 
@@ -88,25 +79,3 @@ void render_text_halo_a(
         render_layer, struct font_spec,
         struct rgba fg, struct rgba halo, float halo_px,
         struct pos, struct rect area, struct str);
-
-void render_font(
-        render_layer, enum render_font,
-        struct rgba fg,
-        struct pos,
-        const char *str, size_t len);
-void render_font_a(
-        render_layer, enum render_font,
-        struct rgba fg,
-        struct pos, struct rect,
-        const char *str, size_t len);
-
-void render_font_bg(
-        render_layer, enum render_font,
-        struct rgba fg, struct rgba bg,
-        struct pos,
-        const char *str, size_t len);
-void render_font_bg_a(
-        render_layer, enum render_font,
-        struct rgba fg, struct rgba bg,
-        struct pos, struct rect,
-        const char *str, size_t len);
