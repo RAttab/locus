@@ -127,8 +127,11 @@ prefix for every commit in that stage.
    (skip on pure deletion or formatting stages), once `make check` passes, spawn
    one clean-context `research` subagent with `Model: "pro"` to audit
    `git log -p master..<stage>` for subtle C logic/lifetime/signedness bugs,
-   missing boundary test cases, and [`docs/style.md`](docs/style.md) drift. Fold
-   any real fixes into the atomic commits and re-run `make check`.
+   missed opportunities to reuse internal Locus libraries (`utils`
+   `str_*`/`strbuf_*`/`mfile_*`/`arr*`/`config`, `engine`, `ui`) instead of
+   hand-rolled loops or raw syscalls, missing boundary test cases, and
+   [`docs/style.md`](docs/style.md) drift. Fold any real fixes into the atomic
+   commits and re-run `make check`.
 5. **Code Review Gate (Uncommitted Working Tree)**: Once green:
    ```sh
    git branch -f <stage>-draft HEAD

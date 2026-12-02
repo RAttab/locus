@@ -26,7 +26,11 @@ Resolved via `pkg-config` (`DEPS` in [`Makefile`](../Makefile)):
 | :--- | :--- | :--- |
 | **GLFW 3** | `glfw3` | Fullscreen window management, monitor video mode/DPI queries, keyboard/mouse/scroll input. |
 | **OpenGL 4.3** | `opengl` | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (GLAD 2.0.8 loader in [`src/engine/glad/`](../src/engine/glad), refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
+| **EGL** | `egl` | Windowless OpenGL 4.3 context initialization for headless rendering and captures. |
 | **FreeType 2** | `freetype2` | In-memory OpenType (`.otf`) glyph rasterization (`FT_Open_Face` with `FT_OPEN_MEMORY`). |
+| **libpng** | `libpng` | PNG image decoding/encoding with `pHYs` print DPI metadata. |
+| **libwebp** | `libwebp` | WebP lossy and lossless image decoding/encoding. |
+| **libjpeg-turbo** | `libturbojpeg` | JPEG image decoding/encoding with JFIF print DPI metadata. |
 | **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`sched_setaffinity`, `mremap`). |
 
 **Runtime environment**:
@@ -93,7 +97,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 430`. |
-| `make test` | Build and execute test suites listed in `$(TEST)` (default: `ring rng`). |
+| `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils ui engine ux`). |
 | `make test-<name>` | Build and run a single test binary `build/test/<name>` (e.g., `make test-rng`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
 | `make san-<name>` | Build and run a single sanitizer test binary `build/san/test/<name>`. |
@@ -109,7 +113,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
-| `TEST` | `ring rng` | Space-separated list of suites (`test/<name>_test.c`) run by `make test`, `make san`, and `make valgrind`. |
+| `TEST` | `utils ui engine ux` | Space-separated list of suites (`test/<name>_test.c`) run by `make test`, `make san`, and `make valgrind`. |
 | `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-k check_basics" test-ring`). |
 | `WARN_CFLAGS` | *(see `Makefile`)* | Strict warning flags (`-Wall -Wextra -Werror -Wshadow -Wmissing-prototypes -Wtrampolines`, etc.). |
 | `BASE_CFLAGS` | *(see `Makefile`)* | Shared compiler flags (`-std=gnu23 -fstrict-flex-arrays=3`, includes, `WARN_CFLAGS`, and user `CFLAGS`). |

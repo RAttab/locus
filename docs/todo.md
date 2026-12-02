@@ -2,9 +2,9 @@
 
 Ordered execution plan to shore up Locus's foundations before building the map
 editor. Each stage heading starts with its shorthand (`Build`, `Utils`,
-`Normalize`, `UI`, `Engine`, `Tests`, `Docs`), used as the branch name (lowercase) and
-commit prefix (`<Stage>: ...`). Remove items once completed (delete the stage
-section when empty). Tasks are tagged by execution tier (see
+`Normalize`, `UI`, `Engine`, `Tests`, `Capture`, `Docs`), used as the branch
+name (lowercase) and commit prefix (`<Stage>: ...`). Remove items once completed
+(delete the stage section when empty). Tasks are tagged by execution tier (see
 [`AGENTS.md`](../AGENTS.md) for subagent routing):
 
 - **`[hydrogen]`** (`flash_lite`): Pure mechanical deletions, include sweeps,
@@ -21,16 +21,17 @@ section when empty). Tasks are tagged by execution tier (see
 
 - **`[hydrogen]` Add workspace skills & refresh docs**:
   - Create `.agents/skills/<name>/SKILL.md` runbooks (`new-test`, `add-resource`,
-    `new-view`) matching the finalized test harness, `#embed`, and `ux` patterns.
+    `new-view`, `ui-capture`) matching the finalized test harness, `#embed`,
+    `ux`, and headless screenshot capture patterns.
   - Update `AGENTS.md`, `docs/*.md`, and `src/*.md` to reflect all
     completed foundation changes (sound/net/symbol/res.S removal, `utils.h`,
-    windowed render-on-demand engine, flexible fonts).
+    windowed render-on-demand engine, flexible fonts, headless capture).
 
 ---
 
 ## Editor — Locus Editor Roadmap (Post-Foundation)
 
-*Parked until foundation stages (`Build` through `Docs`) are complete:*
+*Parked until foundation stages above are complete:*
 
 - **User config & window state persistence (`~/.locus/config`)**: Save and
   restore window position, size, maximized/windowed state, and monitor across
