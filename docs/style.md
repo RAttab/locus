@@ -7,7 +7,7 @@ and GNU extensions where they reduce boilerplate or catch bugs.
 
 ## File Structure & Unity Builds
 
-- **Header banner**: Every `.h`, `.c`, `.S`, and `Makefile` starts with the
+- **Header banner**: Every `.h`, `.c`, and `Makefile` starts with the
   4-line author + FreeBSD attribution comment.
 - **Include guards**: Always `#pragma once`. Never `#ifndef` guards.
 - **Header & section organization**: Group related structs, enums, constants,
@@ -41,8 +41,8 @@ and GNU extensions where they reduce boilerplate or catch bugs.
 ## Naming
 
 Everything uses **`snake_case`**—types, functions, variables, macros, and enum
-constants (reserve `UPPER_SNAKE_CASE` only for assembly/preprocessor build
-injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
+constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
+`UINT32_MAX`, `_GNU_SOURCE`, or `EGL_*` constants).
 
 | Construct | Convention | Examples |
 | :--- | :--- | :--- |
@@ -63,7 +63,7 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 | **Pure value (POD)** | `make_<type>(...)` | *(none)* | `<type>_nil()`, `<type>_is_nil(v)` | Value return; zero heap/OS resources. | `make_pos()`, `make_rgba()`, `make_rng()`, `make_str()`, `make_ui_layout()` |
 | **Value-returned resource struct** | `<type>_new(...)`, `<type>_new_s(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Value return; caller owns struct; `_free` is `{0}`-safe and zeroes pointers. | `ui_button_new()`, `ui_tree_new()`, `ui_values_new()` |
 | **In-place struct** | `<type>_init(struct <type> *, ...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)`, `<type>_reset(...)` | Initializes via pointer; `_free` is `{0}`-safe and zeroes fields. | `bits_init()` / `bits_free()`, `heap_init()` / `heap_free()`, `strbuf_init()` / `strbuf_free()`, `htable_free()` |
-| **Heap object / FAM** | `<type>_alloc(...)`, `<type>_from(...)`, `<type>_clone(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Returns `struct <type> *` (`[[nodiscard, gnu::malloc]]`); `_free(nullptr)` is no-op. | `vec64_alloc()`, `hset_alloc()`, `hset_from()`, `save_mem_alloc()`, `ui_panel_alloc_menu()`, `threads_alloc()` |
+| **Heap object / FAM** | `<type>_alloc(...)`, `<type>_from(...)`, `<type>_clone(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Returns `struct <type> *` (`[[nodiscard, gnu::malloc]]`); `_free(nullptr)` is no-op. | `vec64_alloc()`, `hset_alloc()`, `hset_from()`, `save_mem_alloc()`, `ui_panel_alloc_menu()`, `render_target_alloc()` |
 | **OS / I/O handle** | `<type>_open(...)`, `<type>_create*(...)`, `<type>_load(...)` | `<type>_close(...)` | `<type>_reset(...)` | Owns fd / `DIR *` / `mmap`; `_close` is null/`{0}`-safe. | `mfile_open()` / `mfile_close()`, `dir_it_open()` / `dir_it_close()`, `save_file_create()` / `save_file_close()`, `config_read()` / `config_close()` |
 | **Module singleton** | `<mod>_init(...)` | `<mod>_close(void)` | `<mod>_reset(void)` | Process/subsystem global state; symmetric `_init` / `_close`. | `engine_init()` / `engine_close()`, `ux_init()` / `ux_close()`, `ui_clipboard_init()` / `ui_clipboard_close()` |
 | **Copy / Clear / Reset** | — | — | `_clone`, `_copy`, `_clear`, `_reset` | `_clone` allocates new copy; `_copy(dst, src)` writes into existing `dst`; `_clear` empties keeping cap; `_reset` rewinds/restores defaults (**never frees**). | `vec64_clone()`, `bits_copy()`, `htable_clear()`, `strbuf_clear()`, `save_mem_reset()`, `ux_reset()` |
@@ -71,7 +71,7 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 ## Formatting
 
 - **Indentation & width**: 4 spaces, no tabs in C files (tabs only in `Makefile`
-  recipes and `.S` assembly). Target ~100 columns.
+  recipes). Target ~100 columns.
 - **Pointers**: Bind `*` to the variable name (`struct save *save`), or after a
   space in unnamed parameter prototypes (`void save_mem_free(struct save *);`).
 - **Braces**:
@@ -189,8 +189,9 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 
 ## Makefile Style
 
-- Separate logical sections (`config`, `top`, `shaders`, `locus`, `test`, `san`,
-  `analyze & check`) with 80-column `# ---...` headers.
+- Separate logical sections (`config`, `top`, `shaders`, `locus`, `test`,
+  `valgrind`, `san`, `fuzz`, `afl`, `analyze & check`) with 80-column `# ---...`
+  headers.
 - Append flag variables (`WARN_CFLAGS`, `BASE_CFLAGS`, `CFLAGS`, `SAN_CFLAGS`,
   `VALGRIND_FLAGS`) incrementally (`VAR := $(VAR) -Wfoo`) with **one option per
   line** for readability and clean diffs.

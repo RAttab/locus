@@ -9,29 +9,31 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 
 ```text
 .
-├── AGENTS.md              # Session primer and documentation index
-├── Makefile               # Build, shader checks, san/analyze/valgrind, and test rules
+├── AGENTS.md              # Session primer, invariants, commands, and docs index
+├── Makefile               # Build, shader checks, test/san/valgrind/fuzz/afl/analyze rules
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
-├── docs/                  # Project, architecture, build, style, copy, todo docs
-├── res/                   # Raw fonts and GLSL shaders (embedded via C23 #embed)
+├── .agents/skills/        # Agent playbooks (new-test, add-resource, new-view, ui-capture)
+├── scripts/               # Maintenance scripts (update-glad.sh)
+├── docs/                  # Project, architecture, build, style, copy, todo, ideas docs
+├── res/                   # Fonts and GLSL shaders (embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
 ├── src/
-│   ├── common.h / .c      # Ubiquitous compiler macros, mem_* allocators, stdc bit/ckdint
+│   ├── common.h / .c      # Compiler macros, mem_* allocators, stdc bit/ckdint
 │   ├── locus.c            # Application TU
-│   ├── locus/             # CLI parsing and process startup (main.c)
+│   ├── locus/             # CLI parsing and windowed/headless startup (main.c)
 │   ├── editor.h / .c      # Map editor umbrella header & unity TU
-│   ├── editor/            # World coordinate space and map domain
+│   ├── editor/            # World coordinate space and map domain (coord.{h,c})
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
-│   ├── ux/                # Screen slots, views, toolbar, shortcuts, status log
+│   ├── ux/                # Screen slots, views, toolbar, shortcuts, scripts, log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
-│   ├── ui/                # Monospace layout engine, widgets, focus, clipboard, style
+│   ├── ui/                # Proportional layout engine, widgets, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
-│   ├── engine/            # GLFW window/events, OpenGL 4.3 renderer, fonts, threads
+│   ├── engine/            # GLFW window, headless EGL, events, GL 4.3 renderer, fonts, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
-│   └── utils/             # Containers, mmap I/O, binary save, S-expr config, RNG, str
-└── test/                  # Standalone unit test executables (*_test.c)
-    └── testing.md         # Testing guidelines
+│   └── utils/             # Containers, mmap I/O, save, S-expr config, image, RNG, str
+└── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
+    └── testing.md         # Testing and fuzzing guidelines
 ```
 
 ## Submodules
@@ -39,33 +41,34 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | Module | Umbrella / TU | Summary | Docs |
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
-| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree`, `save*`, `config`/`token`, `fs`, `str`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
-| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW fullscreen window + input queue, GLAD OpenGL 4.3 batched Z-layer renderer, FreeType glyph arrays, RLE TGA loader, CPU-pinned pthreads. | [src/engine.md](../src/engine.md) |
-| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-render monospace widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
-| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces: builds and controls all user-facing screens/panels (map canvas, toolbar, status bar, inspectors) out of `ui` widgets and `editor` state, plus slot/shortcut routing. | [src/ux.md](../src/ux.md) |
-| **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.h`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
-| **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and lifecycle bootstrap (`engine_populate` -> `threads_init` -> `engine_init` -> `engine_loop` -> `engine_close`). | [src/locus.md](../src/locus.md) |
+| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree` *(draft)*, `save*`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
+| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.3 batched Z-layer renderer (`render_target` MSAA/resolve FBOs, scissor clips), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, RLE TGA loader, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
+| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-layout proportional widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
+| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_script` S-expression automation, slot/shortcut routing, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
+| **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
+| **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
 flowchart TD
-    locus["locus (CLI & main)"] --> engine
+    locus["locus (CLI & main)"] --> ux
+    locus --> engine
     locus --> editor
-    ux["ux (app views & interfaces)"] --> ui
-    ux --> editor
+    ux["ux (views, toolbar, scripts)"] --> ui
     ui["ui (widgets & layout)"] --> engine
     ui --> editor
-    engine["engine (GLFW / GL 4.3 / FreeType / threads)"] -. "drives loop" .-> ux
+    engine["engine (GLFW/EGL / GL 4.3 / FreeType / workers)"] -. "drives loop" .-> ux
+    engine --> editor
     editor["editor (world coords & map model)"] --> utils
-    ux --> utils
     ui --> utils
     engine --> utils
     engine --> res["res/ (#embed into .rodata)"]
-    utils["utils (containers, save, config, fs, str, rng)"] --> common["common (macros & mem_*)"]
+    utils["utils (arr, containers, save, config, image, fs, str, rng)"] --> common["common (macros & mem_*)"]
 ```
 
-> **Note on cyclic coupling**: `engine` owns the main 60 Hz frame loop and calls
-> `ux_init()`, `ux_event()`, `ux_render()`, and `ux_close()` directly, while `ux`
-> and `ui` call `engine` for input polling, glyph metrics, and draw submission.
+> **Note on cyclic coupling**: `engine` owns the frame loop (`engine_loop()`
+> in windowed mode, `engine_step()` in headless mode) and calls `ux_init()`,
+> `ux_event()`, `ux_render()`, and `ux_close()` directly, while `ux` and `ui`
+> call `engine` for input polling, font metrics, and draw submission.
 
 ## Unity Build Model
 
@@ -87,63 +90,94 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 
 `build/liblocus.a` archives `common.o`, `utils.o`, `editor.o`, `ui.o`, `ux.o`,
 and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
-Both `build/locus` and `build/test/*` link against `liblocus.a`.
+Both `build/locus` and `build/test/*` link against `liblocus.a` (with a
+white-box build exception in `Makefile` for `test/engine`, which includes
+`src/engine.c` directly).
 
 ## Runtime Lifecycle & Threading
 
-1. **`engine_populate()`**: Ensures `~/.locus` exists.
-2. **`threads_init(threads_profile_local)`**: Queries core count (`>= 4`
-   required) and pins the main thread to **CPU 0** via `sched_setaffinity()`.
-3. **`engine_init()`**: Opens the GLFW OpenGL 4.3 Core window, loads GLAD,
-   compiles embedded GLSL shaders, decodes embedded TGA textures, rasterizes
-   embedded OTF fonts via FreeType into `GL_TEXTURE_2D_ARRAY`s, and initializes
-   render buffers and `ux_init()`.
-4. **`engine_loop()`**: Runs `engine_step()` at 60 Hz (`sys_sleep_until`).
-5. **`engine_close()`**: Frees UX/UI/GL/GLFW resources.
+### Windowed Mode (default)
 
-| Pool (`threads_profile_local`) | CPU Affinity | Role |
-| :--- | :--- | :--- |
-| Main / `threads_pool_engine` | CPU `0` | GLFW event polling, UX/UI logic, OpenGL 4.3 command submission (60 Hz). |
-| `threads_pool_sim` | CPU `2` | Reserved for background simulation / heavy editor tasks. |
-| `threads_pool_shards` | CPUs `3..N-1` | Reserved for parallel data-sharded worker threads. |
+1. **`engine_populate()`**: Ensures `~/.locus` exists.
+2. **`engine_init()`** (`engine/window.c`): Opens a resizable, decorated GLFW
+   OpenGL 4.3 Core window (`1280x800` clamped to monitor workarea, 4x MSAA,
+   `GLFW_SCALE_FRAMEBUFFER`), loads GLAD, compiles embedded GLSL 430 shaders,
+   initializes FreeType and `render` buffers, and calls `ux_init()`.
+3. **`engine_loop()`**: Renders an initial frame, then blocks in
+   `glfwWaitEvents()` (or `glfwWaitEventsTimeout()` until the earliest
+   `engine_wake_at()` deadline) with zero idle CPU/GPU wakeups until input,
+   timer expiry, or `engine_redraw()` (`glfwPostEmptyEvent()`) fires.
+4. **`engine_close()`**: Frees UX/UI/GL/GLFW resources.
+
+### Headless EGL Capture Mode
+
+Activated by `-H`/`--headless`, `-S`/`--size`, `-x`/`--scale`, `--no-msaa`,
+`-s`/`--script`, `-e`/`--eval`, `-o`/`--shot`, `--dpi`, or `--software`:
+
+1. **`engine_init_headless()`** (`engine/headless.c`): Acquires an offscreen
+   OpenGL 4.3 Core context via `EGL_PLATFORM_SURFACELESS_MESA` (falling back to
+   `EGL_PLATFORM_DEVICE_EXT`), binds an offscreen `render_target` sized to
+   `size * scale`, and initializes subsystems and `ux_init()` without touching
+   `~/.locus`.
+2. **Script & capture execution**: Runs `--script` (`ux_script_run_file()`),
+   `--eval` (`ux_script_run_mem()`), and/or `--shot` (`engine_step()` +
+   `engine_capture()` + `image_save_opts()`).
+3. **`engine_close()`**: Tears down UX, headless `render_target`, GL, and EGL.
+
+### One-Shot Worker Threads (`engine/threads.{h,c}`)
+
+- `worker_cpu_count()` queries `_SC_NPROCESSORS_ONLN` (minimum `1`; no fixed
+  core count requirement or CPU pinning).
+- `worker_spawn(fn, ctx)` starts a single on-demand `pthread`, polls
+  cooperative cancellation via `worker_cancelled()`, marks `worker_done()`, and
+  calls `engine_redraw()` to wake `engine_loop()`. Wait/teardown uses
+  `worker_join()` or `worker_free()` (signals cancel, joins, and frees).
 
 ## Frame Pipeline: Consumptive Events & Layered Batch Rendering
 
-Every 16.67 ms tick in `engine_step()` executes two strict phases:
+Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
 
-1. **Event Phase (`events_poll()` -> `ux_event()`)**:
-   - GLFW callbacks populate a per-frame 64-slot queue (`events.io.queue`) of
-     key, mouse button, and scroll events plus mouse delta state.
+1. **Event Phase (`ux_event()`)**:
+   - Windowed GLFW callbacks (or `ev_inject_*` synthetic helpers in scripts and
+     tests) populate a 256-slot per-frame queue (`events.io.queue`) of key,
+     UTF-8 `ev_text`, mouse button, and fractional scroll events plus mouse
+     delta state (`events_clear()` resets at end of wait/step).
    - `ux_event()` dispatches in priority order: global `Alt+<key>` shortcuts ->
-     `toolbar` -> `status` -> `left` slot -> `right` slot -> `back` slot
-     (canvas).
-   - Widgets iterate unconsumed events (`ev_next_key`, `ev_next_button`,
-     `ev_next_scroll`) and call `ev_consume_*()` (which zeroes `ev->type` in
-     place). Focused or hovered panels swallow remaining key/mouse events in
-     `ui_panel_event_consume()` so clicks on UI panels never leak through to the
-     map canvas behind them.
+     `toolbar` -> `status` -> `left` slot -> `right` slot -> `back` slot.
+   - Widgets iterate unconsumed events (`ev_next_key`, `ev_next_text`,
+     `ev_next_button`, `ev_next_scroll`) and call `ev_consume_*()` (which
+     zeroes `ev->type` in place). Focused or hovered panels swallow remaining
+     key/mouse events in `ui_panel_event_consume()`.
 
-2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_draw()`)**:
-   - All drawing is batched on CPU into `render.buffer[layer][type]` dynamic
-     vertex/index arrays (`32` max Z-layers x `5` pipeline types: `prim_line`,
-     `prim_tri`, `font_base`, `font_bold`, `font_italic`).
-   - Callers bracket draw calls with `render_layer base = render_layer_push(k)`
-     and `render_layer_pop()`, mapping integer layer `[0, 32)` to NDC `z` depth
-     with `GL_LEQUAL` depth testing and alpha blending.
-   - `ux_render()` draws `ux_slot_back` (map canvas) first, then pushes above
-     its max layer to draw `toolbar`, `status`, `left`, and `right` panels, then
-     pushes again for `ui_tooltip_render()` before `render_draw()` issues one
-     `glDrawElements` per populated `(layer, type)` bucket.
+2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_draw()`, or wrapped in `render_target_begin()`/`end()` in headless mode)**:
+   - Drawing is batched on CPU into `render.buffer[layer][type]` (`32` max
+     Z-layers x `4` pipeline types: `render_type_prim_line`,
+     `render_type_prim_tri`, `render_type_tex`, `render_type_font`),
+     recording coalesced `render_cmd` ranges for hardware `glScissor` clips
+     (`render_clip_push`/`pop`, max depth `16`) and texture bindings.
+   - Callers bracket draw calls with `render_layer_push(n)` /
+     `render_layer_pop()`, mapping integer layer `[0, 32)` to NDC `z` depth
+     with `GL_LEQUAL` depth testing and
+     `glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_ALPHA)`
+     blending.
+   - `ux_render()` draws `ux_slot_back` first, calls `render_layer_push_max()`
+     to draw `toolbar`, `status`, `left`, and `right` panels, then pushes again
+     for `ui_tooltip_render()` before `render_draw()` issues `glDrawElements`
+     per coalesced command range.
+   - `render_target` provides offscreen MSAA + resolved `GL_TEXTURE_2D` FBOs for
+     headless captures and cached render passes.
+   - **Hybrid font atlas (`engine/fonts.c`)**: FreeType shelf-packs hinted
+     raster glyphs (scaled by `engine_scale()`) and `FT_RENDER_MODE_SDF`
+     glyphs (`48` px base) into a single `2048x2048` `GL_R8` `GL_TEXTURE_2D`
+     atlas.
 
 ## Coordinate Systems
 
-Understanding how coordinates map from map data to GPU clip space is essential:
-
 | Space | Type | Origin & Units | Purpose |
 | :--- | :--- | :--- | :--- |
-| **World Space** | `struct coord` (`uint32_t x, y`) | Top-left `(0, 0)`, center `(2^31-1, 2^31-1)`. 32 bits split into `8` top + `8` area + `16` sector bits (`XX.XX.XXXX` hex). | Authoritative map geometry. `coord_scale` (`min = 16`) scales screen deltas into world units (`coord_scale_mult`). |
-| **Logical UI / Area Space** | `struct pos`, `struct dim`, `struct rect` (`int64_t unit`) | Top-left `(0, 0)`. Width fixed to **`240` base font glyph columns** (`area.w = glyph.w * 240`); height scaled by viewport aspect ratio. | All `ui_layout`, widget hit-boxes, and `render_*` calls without an explicit `area` rect. |
-| **Viewport Space** | `struct dim` (`engine_viewport()`) | Physical framebuffer pixels (`width x height`). | OpenGL `glViewport`; FreeType sizes the base font so `240` columns closely match `viewport.w`. |
+| **World Space** | `struct coord` (`uint32_t x, y`) | Top-left `(0, 0)`, center `(2^31-1, 2^31-1)`. 32 bits split into `8` top + `8` area + `16` sector bits (`TT.AA.SSSS` hex). | Authoritative map geometry. `coord_scale` (`min = 16`) scales screen deltas into world units (`coord_scale_mult`). |
+| **Logical UI / Area Space** | `struct rect engine_area()` (`int64_t unit`) | Top-left `(0, 0)` in device-independent pixels (DIPs): uses `win_dim` when framebuffer differs from window size, or `viewport / engine_scale()` when `win_dim == viewport`. | All `ui_layout`, widget hit-boxes, and `render_*` calls without an explicit `area` rect. |
+| **Viewport Space** | `struct dim engine_viewport()` | Physical framebuffer pixels (`width x height`). | OpenGL `glViewport` and hardware `glScissor` rects. |
 | **Clip Space (NDC)** | `float pos[4]` | `[-1, +1]` X/Y, `z = -layer / 64.0`. | Computed on CPU in `double` precision (`render_project_ndc`) before truncating to `float` VBO attributes. |
 
 **World-to-screen rendering idiom**: Map views compute the visible world
@@ -161,16 +195,27 @@ local git history at commit `12e8300` (`259a73d~1`, prior to `259a73d Clear up
 for locus`). Several existing mechanisms originate from Legion's architecture
 and explain otherwise surprising hooks:
 
-- **Client/server & simulation pools**: `threads_profile_{local,client,server}`
-  and `threads_pool_{sim,shards}` (along with removed `save_ring`, `utils/net`,
+- **Removed client/server & simulation pools**: Earlier `threads_profile_*` and
+  `threads_pool_*` pools (along with removed `save_ring`, `utils/net`,
   `utils/user`, and `locus/config.c`) powered Legion's decoupled
-  simulation/network proxy (`proxy_*`).
-- **Build-time `gen` & `db`**: The removed `src/res.S` (`.incbin` macro
-  `DB_RES`, with commented `// .include "db/gen/man.S"`) came from Legion's
-  build-time asset compiler (`src/gen`), which generated C headers and
-  `.incbin` assembly into `src/db/gen/` before Locus migrated to C23 `#embed`.
+  simulation/network proxy (`proxy_*`) before Locus simplified to one-shot
+  `worker` threads.
+- **Build-time `gen` & `db`**: Earlier assembly `.incbin` resource tables came
+  from Legion's build-time asset compiler (`src/gen`), which generated C headers
+  and assembly into `src/db/gen/` before Locus migrated to C23 `#embed`.
 - **UX slot bitmask gap**: `ux_slot` skips `1U << 2` because Legion had a fourth
   dockable slot (`ux_slot_right_sub`) paired with `ux_view_state.parent`.
 
 When a design decision or half-removed hook is unclear, inspect the pre-extraction
 git history (`git show 12e8300:<path>`) rather than external directories.
+
+## Workspace Skills
+
+Task-specific playbooks live under `.agents/skills/`:
+
+| Skill | Scope |
+| :--- | :--- |
+| [`new-test`](../.agents/skills/new-test/SKILL.md) | Adding module/component unit tests, fuzzers, AFL targets, and mutation checks. |
+| [`add-resource`](../.agents/skills/add-resource/SKILL.md) | Adding `#embed` fonts, shaders, or textures and validating with `make shaders` / `make check`. |
+| [`new-view`](../.agents/skills/new-view/SKILL.md) | Creating `ux` views, slot vs. fixed-chrome layout, focus registration, and `ux_elem_fn`. |
+| [`ui-capture`](../.agents/skills/ui-capture/SKILL.md) | Headless EGL screenshots, S-expression automation scripts, and visual inspection. |

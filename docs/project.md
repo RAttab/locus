@@ -10,14 +10,13 @@ resources baked in.
 - **Purpose-built TTRPG authoring**: Core primitives map directly to tabletop
   needs—rooms, walls, props, labels, and line-of-sight lighting—rather than
   generic vector/photo editing.
-- **Immediate, tactile workflow**: 60 Hz GPU-accelerated canvas and custom
-  monospace UI with keyboard-first shortcuts and zero framework bloat.
+- **Immediate, tactile workflow**: Event-driven GPU-accelerated canvas and custom
+  proportional UI with keyboard-first shortcuts and zero framework bloat.
 - **Print-ready grid & DPI coordinate space**: Map geometry is anchored to a
   physical grid and target print DPI rather than arbitrary screen pixels,
   making print layouts and VTT exports first-class.
-- **Single-file portability**: Fonts, shaders, textures, and sounds compile
-  straight into `.rodata` (`src/res.S`); the binary runs without external
-  installation directories.
+- **Single-file portability**: Fonts and shaders compile straight into `.rodata`
+  via C23 `#embed`; the binary runs without external installation directories.
 - **Crash-safe persistence**: Versioned binary saves (`utils/save.h`) and
   S-expression configs (`utils/config.h`) commit via temporary files and atomic
   hardlink swaps (`utils/fs.h`).
@@ -39,13 +38,20 @@ resources baked in.
   opacity/blending, reordering, and layer groups.
 - **Assets Database**: Indexed catalog of built-in and user-imported stamps,
   tileable area/line textures, and fonts (`~/.locus`), searchable by tag,
-  category, and symbol name.
+  category, and asset name.
 - **History & Persistence**: Command/snapshot undo-redo stack, compact `.locus`
   project files, and flat image + VTT wall/light metadata export.
 
 ## Current Status
 
-Locus was recently extracted from an earlier engine/UI codebase. The
-foundational layers (`utils`, `engine`, `ui`, and `editor/coord`) are in place;
-`ux` and `editor` are stripped to minimal scaffolding ready for map-authoring
-implementation (see [architecture.md](architecture.md) and [todo.md](todo.md)).
+The foundational layers are complete and covered by isolated unit, sanitizer,
+Valgrind, analyzer, and fuzz/AFL test suites (`test/*_test.c`): `utils`
+(`arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`,
+`config`/`token`, `image`, `str`, `color`, `fs`, `rng`), `engine` (windowed
+HiDPI GLFW + headless EGL context, OpenGL 4.3 batched Z-layer renderer with clip
+stack and `render_target` FBOs, hybrid raster/SDF FreeType atlas, one-shot
+`worker` threads), `ui` (proportional layout and widgets), `ux` (slot manager,
+toolbar skeleton, and S-expression automation/capture scripts), and
+`editor/coord`. Next steps audit the rendering pipeline and build out `editor`
+map authoring and `ux` views (see [architecture.md](architecture.md) and
+[todo.md](todo.md)).

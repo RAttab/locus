@@ -17,6 +17,7 @@ time and embedded directly into the binary's `.rodata` section via C23
 | `pkg-config` | Resolving compiler and linker flags for external C libraries. |
 | `glslang` | Validating GLSL `#version 430 core` shaders in `res/shaders/`. |
 | `valgrind` | Memory-error and leak checking for `valgrind*` targets (optional for plain builds). |
+| `afl-gcc-fast`, `afl-fuzz` | Optional AFL++ compiler wrapper and fuzzer for coverage-guided `afl-*` targets. |
 
 ### Linked Libraries & Runtime Requirements
 
@@ -24,19 +25,20 @@ Resolved via `pkg-config` (`DEPS` in [`Makefile`](../Makefile)):
 
 | Dependency | `pkg-config` Name | Role |
 | :--- | :--- | :--- |
-| **GLFW 3** | `glfw3` | Fullscreen window management, monitor video mode/DPI queries, keyboard/mouse/scroll input. |
+| **GLFW 3** | `glfw3` | Resizable window management, monitor workarea/DPI queries, native cursors, clipboard, and keyboard/mouse/scroll input. |
 | **OpenGL 4.3** | `opengl` | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (GLAD 2.0.8 loader in [`src/engine/glad/`](../src/engine/glad), refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
 | **EGL** | `egl` | Windowless OpenGL 4.3 context initialization for headless rendering and captures. |
-| **FreeType 2** | `freetype2` | In-memory OpenType (`.otf`) glyph rasterization (`FT_Open_Face` with `FT_OPEN_MEMORY`). |
+| **FreeType 2** | `freetype2` | In-memory OpenType (`.otf`) rasterization and `FT_RENDER_MODE_SDF` generation (`FT_Open_Face` with `FT_OPEN_MEMORY`). |
 | **libpng** | `libpng` | PNG image decoding/encoding with `pHYs` print DPI metadata. |
 | **libwebp** | `libwebp` | WebP lossy and lossless image decoding/encoding. |
 | **libjpeg-turbo** | `libturbojpeg` | JPEG image decoding/encoding with JFIF print DPI metadata. |
-| **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`sched_setaffinity`, `mremap`). |
+| **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`mremap`, `memfd_create`, `getrandom`). |
 
 **Runtime environment**:
-- Linux x86-64 with an OpenGL 4.3+ capable GPU/driver.
-- At least **4 logical CPU cores** (`threads_cpu_min = 4` in `engine/threads.c`).
-- `$HOME` set in the environment (`engine_populate()` creates `~/.locus`).
+- Linux x86-64 with an OpenGL 4.3+ capable GPU/driver (or software Mesa via
+  `--software` in headless mode).
+- `$HOME` set in the environment for windowed mode (`engine_populate()` creates
+  `~/.locus`; headless mode skips `~/.locus`).
 
 ## Portable Single-Binary Pipeline
 
@@ -76,16 +78,21 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 (`-ggdb -march=native -std=gnu23 -fstrict-flex-arrays=3 -MMD -MP` plus strict
 `WARN_CFLAGS` with `-Werror` and `-Wtrampolines`):
 
-1. `src/{common,utils,editor,ui,ux,engine}.c` -> `$(PREFIX)/obj/*.o` (compiled with `CFLAGS`: `BASE_CFLAGS` + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`)
-2. Archived via `ar rcs` into `$(PREFIX)/liblocus.a`
-3. Application binary: `locus-main.o` (`src/locus/main.c`) + `locus.o`
-   (`src/locus.c`) + `liblocus.a` -> `$(PREFIX)/locus`
-4. Test binaries: `test-<name>.o` (`test/<name>_test.c`) + `test.o` (`test/test.c`) + `liblocus.a` ->
-   `$(PREFIX)/test/<name>`
-5. Sanitizer builds compile separately into `$(PREFIX)/san/obj/`,
-   `$(PREFIX)/san/liblocus.a`, and `$(PREFIX)/san/test/<name>` using
-   `SAN_CFLAGS` (`BASE_CFLAGS` + `-O1 -fsanitize=address,undefined
-   -fno-omit-frame-pointer -fno-sanitize-recover=all`).
+1. **Release build (`$(PREFIX)/`)**: `src/{common,utils,editor,ui,ux,engine}.c`
+   -> `$(PREFIX)/obj/*.o` -> `$(PREFIX)/liblocus.a` using `CFLAGS` (`BASE_CFLAGS`
+   + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`). Links
+   `$(PREFIX)/locus` (`locus-main.o`, `locus.o`, `liblocus.a`) and
+   `$(PREFIX)/test/<name>` (`test-<name>.o`, `test.o`, `liblocus.a`).
+2. **Valgrind build (`$(PREFIX)/vg/`)**: Uses `VG_CFLAGS` (`CFLAGS` +
+   `-march=x86-64-v3`, capping SIMD below AVX-512 for Valgrind's VEX decoder).
+3. **Sanitizer build (`$(PREFIX)/san/`)**: Uses `SAN_CFLAGS` (`BASE_CFLAGS` +
+   `-O1 -fsanitize=address,undefined -fno-omit-frame-pointer
+   -fno-sanitize-recover=all`).
+4. **AFL++ build (`$(PREFIX)/afl/`)**: Compiles with `$(AFL_CC)` (default
+   `afl-gcc-fast`) and `AFL_CFLAGS` (`$(SAN_CFLAGS)`).
+5. **White-box `engine` test exception**: `test/engine_test.c` `#include`s
+   `src/engine.c` directly and links against `$(OBJECTS_NO_ENGINE)` instead of
+   `liblocus.a`.
 
 ## Make Reference
 
@@ -98,12 +105,20 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 430`. |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils ui engine ux`). |
-| `make test-<name>` | Build and run a single test binary `build/test/<name>` (e.g., `make test-rng`). |
+| `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
 | `make san-<name>` | Build and run a single sanitizer test binary `build/san/test/<name>`. |
 | `make valgrind` | Run `$(TEST)` suites under Valgrind leak/origin checks using `locus.supp`. |
-| `make valgrind-<name>` | Run a single test binary under Valgrind (e.g., `make valgrind-ring`). |
-| `make valgrind-run` | Run `build/locus` under Valgrind. |
+| `make valgrind-<name>` | Run a single module test binary under Valgrind (e.g., `make valgrind-utils`). |
+| `make valgrind-run` | Run `build/vg/locus` under Valgrind. |
+| `make fuzz` | Run all fuzz cases across `$(TEST)` using `$(FUZZ_ARGS)` (`--fuzz --seed random --iters $(FUZZ_ITERS)`). |
+| `make fuzz-<name>` | Run fuzz cases in a single module binary (e.g., `make fuzz-utils`). |
+| `make fuzz-san` | Run all fuzz cases across `$(TEST)` under ASan + UBSan. |
+| `make fuzz-san-<name>` | Run fuzz cases in a single module under ASan + UBSan. |
+| `make fuzz-list` | List all registered fuzz cases across `$(TEST)` modules. |
+| `make afl-build` | Build AFL++ instrumented test binaries in `build/afl/test/`. |
+| `make afl-setup` | Run `sudo sysctl -w kernel.core_pattern=core` once per reboot for `afl-fuzz`. |
+| `make afl-<name> CASE=<case>` | Launch `afl-fuzz` persistent mode on `<case>` in `build/afl/test/<name>` (seeds from `test/corpus/<CASE>/` if present). |
 | `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, and `test/*_test.c` TUs. |
 | `make check` | Aggregate pre-review gate running `all`, `san`, `valgrind`, and `analyze`. |
 | `make clean` | Delete `$(PREFIX)/` and recreate build directories. |
@@ -113,10 +128,17 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
-| `TEST` | `utils ui engine ux` | Space-separated list of suites (`test/<name>_test.c`) run by `make test`, `make san`, and `make valgrind`. |
-| `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-k check_basics" test-ring`). |
+| `TEST` | `utils ui engine ux` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
+| `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-s ring -k basics" test-utils`). |
+| `FUZZ_ITERS` | `2000` | Iteration count passed via `FUZZ_ARGS` (`--iters $(FUZZ_ITERS)`). |
+| `FUZZ_ARGS` | `--fuzz --seed random --iters $(FUZZ_ITERS)` | Flags passed to test binaries by `fuzz` and `fuzz-san` targets. |
+| `AFL_CC` | `afl-gcc-fast` | Compiler wrapper used for `afl-*` builds. |
+| `AFL_ARGS` | *(empty)* | Extra CLI flags forwarded to `afl-fuzz`. |
+| `CASE` | *(empty)* | Required fuzz test case name for `make afl-<name> CASE=<case>`. |
 | `WARN_CFLAGS` | *(see `Makefile`)* | Strict warning flags (`-Wall -Wextra -Werror -Wshadow -Wmissing-prototypes -Wtrampolines`, etc.). |
 | `BASE_CFLAGS` | *(see `Makefile`)* | Shared compiler flags (`-std=gnu23 -fstrict-flex-arrays=3`, includes, `WARN_CFLAGS`, and user `CFLAGS`). |
 | `CFLAGS` | *(see `Makefile`)* | Release/build flags (`BASE_CFLAGS` + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`). |
 | `SAN_CFLAGS` | *(see `Makefile`)* | Compiler/linker flags for sanitizer builds (`BASE_CFLAGS` + ASan/UBSan). |
+| `VG_CFLAGS` | *(see `Makefile`)* | Valgrind build flags (`CFLAGS` + `-march=x86-64-v3`). |
+| `AFL_CFLAGS` | `$(SAN_CFLAGS)` | Compiler/linker flags for AFL++ instrumented builds. |
 | `VALGRIND_FLAGS` | *(see `Makefile`)* | Extra flags prepended to Valgrind invocations. |

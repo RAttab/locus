@@ -24,7 +24,7 @@ agents. Optimize for reading speed and accuracy.
 - **Line width**: Wrap prose at ~80 columns where practical; do not wrap tables,
   URLs, or code blocks awkwardly just to fit.
 - **Code spans**: Put types (`struct coord`), functions (`ux_show()`), macros
-  (`DB_RES`), CLI flags, and paths (`src/res.S`) in backticks.
+  (`locus_alloc`), CLI flags, and paths (`src/engine/fonts.c`) in backticks.
 - **Links**: Use relative Markdown links between repository files (e.g.,
   `[engine.md](../src/engine.md)`). Every link must resolve.
 - **Diagrams**: Use fenced `mermaid` blocks (`flowchart` or `sequenceDiagram`)
@@ -37,10 +37,10 @@ agents. Optimize for reading speed and accuracy.
 | [`AGENTS.md`](../AGENTS.md) | Session entrypoint: project snapshot, build/test commands, invariants, and links to all docs. |
 | [`docs/project.md`](project.md) | Product vision, core map-making tools, and target capabilities. |
 | [`docs/architecture.md`](architecture.md) | Repository layout, module graph, unity build model, threading, frame loop, and coordinate spaces. |
-| [`docs/build.md`](build.md) | Toolchain, external dependencies, embedded resource pipeline (`src/res.S`), and Make targets. |
+| [`docs/build.md`](build.md) | Toolchain, external dependencies, embedded resource pipeline (`#embed`), and Make targets. |
 | [`docs/style.md`](style.md) | C23 and Makefile conventions plus recommended modern C/GCC idioms. |
 | [`docs/copy.md`](copy.md) | Documentation writing and maintenance rules (this file). |
 | [`docs/todo.md`](todo.md) | Actionable backlog of build blockers, audited bugs, cleanup items, and roadmap tasks. |
 | `src/*.md` | Per-module fast-orientation guide: file table, core types, data flow, and sharp edges. |
-| [`test/testing.md`](../test/testing.md) | Test isolation, parameterized `check_*` conventions, failure requirements, and Valgrind usage. |
-| [`res/res.md`](../res/res.md) | Inventory, formats, and licensing of embedded fonts, shaders, textures, and sounds. |
+| [`test/testing.md`](../test/testing.md) | Test isolation, parameterized `check_*` conventions, fuzz/AFL harness, and Valgrind usage. |
+| [`res/res.md`](../res/res.md) | Inventory, formats, and licensing of embedded fonts, shaders, and texture constraints. |

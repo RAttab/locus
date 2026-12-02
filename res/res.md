@@ -14,9 +14,16 @@ the build pipeline).
 ## Formats & Constraints
 
 ### Fonts (`res/font/`)
-- **Typefaces**: IBM Plex Sans (`IbmPlexSans{Regular,Bold,Italic}.otf`, proportional UI faces) and IBM Plex Mono (`IbmPlexMono*.otf`, monospace face), licensed under the SIL Open Font License 1.1 (`res/font/license.txt`).
-- **Active weights**: `Regular`, `Bold`, and `Italic` are embedded for both IBM Plex Sans (`font_face_ui*`) and IBM Plex Mono (`font_face_mono*`); the remaining 13 IBM Plex Mono weights remain available in `res/font/` if needed.
-- **Rasterization**: `engine/fonts.c` opens embedded (and dynamically loaded) scalable faces from memory/file via FreeType and shelf-packs hinted raster and `FT_RENDER_MODE_SDF` glyphs on demand into a `2048x2048` `GL_R8` atlas texture.
+- **Typefaces**: IBM Plex Sans (`IbmPlexSans{Regular,Bold,Italic}.otf`,
+  proportional UI faces) and IBM Plex Mono (`IbmPlexMono*.otf`, fixed-width
+  faces), licensed under the SIL Open Font License 1.1 (`res/font/license.txt`).
+- **Active weights**: `Regular`, `Bold`, and `Italic` are embedded for both IBM
+  Plex Sans (`font_face_ui*`) and IBM Plex Mono (`font_face_mono*`); the
+  remaining 13 IBM Plex Mono weights remain available in `res/font/` if needed.
+- **Rasterization**: `engine/fonts.c` opens embedded (and dynamically loaded)
+  scalable faces from memory/file via FreeType and shelf-packs hinted raster and
+  `FT_RENDER_MODE_SDF` glyphs on demand into a `2048x2048` `GL_R8` atlas
+  texture.
 
 ### Shaders (`res/shaders/`)
 - **Target**: GLSL `#version 430 core`, validated at build time with
@@ -25,8 +32,11 @@ the build pipeline).
   - `prim`: Flat/per-vertex RGBA primitives (`vec4 vs_pos`, `vec4 vs_rgba`).
   - `tex`: RGBA-tinted 2D textured geometry (`vec4 vs_pos`, `vec4 vs_fg`,
     `vec2 vs_tex`, `sampler2D fs_tex`).
-  - `font`: Glyph array quads (`vec4 vs_pos`, `vec4 vs_fg`, `vec3 vs_tex` where
-    `.z` indexes the glyph layer, `vec4 vs_bg`, `sampler2DArray fs_tex`).
+  - `font`: Hybrid raster/SDF glyph quads (`vec4 vs_pos`, `vec2 vs_uv`,
+    `vec4 vs_fg`, `vec4 vs_halo`, `vec2 vs_sdf`, `sampler2D fs_tex` bound to the
+    `2048x2048` `GL_R8` atlas). `vs_sdf.x == 0` samples hinted grayscale coverage;
+    `vs_sdf.x == 1` renders `fwidth`-antialiased SDF glyphs with optional outer
+    halo (`vs_sdf.y`, `vs_halo`).
 
 ### Textures (`src/engine/textures.c`)
 - No built-in textures are currently baked; `textures_tga()` remains ready for
