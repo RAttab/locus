@@ -5,6 +5,8 @@
 
 #pragma once
 
+struct strbuf;
+
 
 // -----------------------------------------------------------------------------
 // token_type
@@ -15,87 +17,88 @@ enum token_type : uint8_t
     token_nil = 0,
     token_open,
     token_close,
-    token_atom,
-    token_atom_make,
     token_symbol,
     token_number,
-    token_reg,
-    token_sep,
+    token_float,
+    token_string,
     token_comment,
 };
 static_assert(sizeof(enum token_type) == 1);
 
-const char *token_type_str(enum token_type type);
+const char *token_type_str(enum token_type);
 
 
 // -----------------------------------------------------------------------------
 // token
 // -----------------------------------------------------------------------------
 
+enum token_flags : uint8_t
+{
+    token_flag_nil     = 0,
+    token_flag_neg     = 1U << 0,
+    token_flag_hex     = 1U << 1,
+    token_flag_escaped = 1U << 2,
+};
+
 struct token
 {
     enum token_type type;
-    uint32_t pos, row, col, len;
-    union { struct symbol s; int64_t w; } value;
+    uint8_t flags;
+    uint32_t pos, row, col;
+    union
+    {
+        struct str s;
+        int64_t i;
+        uint64_t u;
+        double f;
+    } value;
 };
+static_assert(sizeof(struct token) == 32);
+
+[[nodiscard]] bool token_sym_char(char c);
+[[nodiscard]] bool token_is_symbol(struct str);
+
+void token_unescape(struct str raw, struct strbuf *out);
+void token_str(const struct token *, struct strbuf *out);
 
 
 // -----------------------------------------------------------------------------
 // tokenizer
 // -----------------------------------------------------------------------------
 
-typedef void (*token_err_fn) (void *, const char *fmt, ...);
+struct tokenizer;
+typedef void (*token_err_fn)(void *ctx, const struct tokenizer *, const char *msg);
 
 struct tokenizer
 {
-    size_t row, col;
+    const char *name;
     const char *base, *it, *end;
+    size_t row, col;
 
+    bool ok;
     bool comments;
 
-    void *err_ctx;
     token_err_fn err_fn;
+    void *err_ctx;
 };
 
-void token_init(
-        struct tokenizer *,
-        const char *src, size_t len,
+void token_init(struct tokenizer *, const char *name, const char *src, size_t len);
+void token_init_err(
+        struct tokenizer *, const char *name, const char *src, size_t len,
         token_err_fn fn, void *ctx);
 
+[[nodiscard]] inline bool token_ok(const struct tokenizer *tok) { return tok->ok; }
 void token_comments(struct tokenizer *, bool enable);
 
-bool token_eof(const struct tokenizer *);
+[[nodiscard]] bool token_eof(const struct tokenizer *);
 char token_inc(struct tokenizer *);
-void token_goto_close(struct tokenizer *, const struct token *);
+[[nodiscard]] bool token_goto_close(struct tokenizer *, const struct token *);
 
 struct token *token_next(struct tokenizer *, struct token *);
 struct token *token_peek(struct tokenizer *, struct token *);
 struct token *token_expect(struct tokenizer *, struct token *, enum token_type exp);
 struct token *token_assert(struct tokenizer *, struct token *, enum token_type exp);
 
-#define token_err(_tok_, msg)                   \
-    do {                                        \
-        struct tokenizer *_tok = (_tok_);       \
-        if (!_tok->err_fn) break;               \
-        _tok->err_fn(_tok->err_ctx, "%s", msg); \
-    } while (false)
-
-#define token_errf(_tok_, fmt, ...)                     \
-    do {                                                \
-        struct tokenizer *_tok = (_tok_);               \
-        if (!_tok->err_fn) break;                       \
-        _tok->err_fn(_tok->err_ctx, fmt, __VA_ARGS__);  \
-    } while (false)
-
-
-// -----------------------------------------------------------------------------
-// token_ctx
-// -----------------------------------------------------------------------------
-
-struct token_ctx;
-
-void token_ctx_free(struct token_ctx *);
-locus_alloc(token_ctx_free)
-struct token_ctx *token_ctx_alloc(
-        struct tokenizer *, const char *name, const char *src, size_t len);
-bool token_ctx_ok(struct token_ctx *);
+void token_err(struct tokenizer *, const char *msg);
+[[gnu::format(printf, 2, 3)]]
+void token_errf(struct tokenizer *, const char *fmt, ...);

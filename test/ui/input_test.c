@@ -494,24 +494,6 @@ static void t_input_get_hex(void)
     ui_test_end();
 }
 
-static void t_input_get_symbol(void)
-{
-    ui_test_begin();
-
-    struct ui_input in = ui_input_new(nullptr, 16);
-    struct symbol sym = {0};
-
-    ui_input_set(&in, "foo_bar");
-    expect(ui_input_get_symbol(&in, &sym));
-    expect_str_eq(sym.c, "foo_bar");
-
-    ui_input_clear(&in);
-    expect(!ui_input_get_symbol(&in, &sym));
-
-    ui_input_free(&in);
-    ui_test_end();
-}
-
 static void t_input_utf8_and_key_isolation(void)
 {
     ui_test_begin();
@@ -988,9 +970,6 @@ static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct ui_input *i
     uint64_t uval = 0;
     (void) ui_input_get_u64(in, &uval);
     (void) ui_input_get_hex(in, &uval);
-
-    struct symbol sym = {0};
-    (void) ui_input_get_symbol(in, &sym);
 }
 
 static void input_fuzz_op_flags(struct test_fuzz *fz, struct ui_input *in)
@@ -1068,7 +1047,6 @@ static const struct test_case input_tests[] = {
     test_case(input_get_str),
     test_case(input_get_u64),
     test_case(input_get_hex),
-    test_case(input_get_symbol),
     test_case(input_utf8_and_key_isolation),
     test_case(input_caret_wake),
     test_case(input_proportional_hit),

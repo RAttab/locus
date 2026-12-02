@@ -41,6 +41,7 @@ bool file_exists(const char *path);
 void file_truncate(const char *path, size_t len);
 
 int file_create_tmp(const char *path, size_t len);
+[[nodiscard]] bool file_tmp_commit(const char *path);
 void file_tmp_swap(const char *path);
 void file_tmp_unlink(const char *path);
 
@@ -55,7 +56,13 @@ struct mfile
     size_t len;
 };
 
-struct mfile mfile_open(const char *path);
+static inline bool mfile_is_nil(struct mfile file)
+{
+    return !file.ptr || !file.len;
+}
+
+[[nodiscard]] bool mfile_open_opt(const char *path, bool allow_empty, struct mfile *out);
+[[nodiscard]] struct mfile mfile_open(const char *path);
 void mfile_close(struct mfile *);
 
 

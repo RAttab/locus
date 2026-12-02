@@ -428,7 +428,11 @@ void ev_inject_mouse(struct pos pos, bool in)
 
 static void events_init(void)
 {
+    events = (typeof(events)) {0};
+
     GLFWwindow *win = engine_window();
+    if (!win) return;
+
     glfwSetKeyCallback(win, &ev_key_fn);
     glfwSetCharCallback(win, &ev_char_fn);
     glfwSetMouseButtonCallback(win, &ev_button_fn);
@@ -445,7 +449,10 @@ static void events_focus(bool focused)
         memset(events.mouse.buttons, 0, sizeof(events.mouse.buttons));
 }
 
-static void events_close(void) {}
+static void events_close(void)
+{
+    events = (typeof(events)) {0};
+}
 
 static void events_clear(void)
 {

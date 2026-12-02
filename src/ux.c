@@ -6,6 +6,8 @@
 #include "ux.h"
 
 #include <stdarg.h>
+#include <unistd.h>
 
 #include "ux/ux.c"
 #include "ux/ux_toolbar.c"
+#include "ux/ux_script.c"

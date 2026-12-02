@@ -21,6 +21,7 @@ enum ux_slot : uint8_t
 };
 
 const char *ux_slot_str(enum ux_slot);
+enum ux_slot ux_slot_parse(struct str);
 
 
 // -----------------------------------------------------------------------------
@@ -39,11 +40,13 @@ enum ux_view : uint8_t
 };
 
 const char *ux_view_str(enum ux_view);
+enum ux_view ux_view_parse(struct str);
 
 
 typedef void (*ux_state_fn) (void *);
 typedef void (*ux_event_fn) (void *);
 typedef void (*ux_render_fn) (void *, struct ui_layout *);
+typedef struct rect (*ux_elem_fn) (void *, struct str elem);
 
 struct ux_view_state
 {
@@ -57,6 +60,7 @@ struct ux_view_state
         ux_state_fn free, show, hide;
         ux_event_fn event;
         ux_render_fn render;
+        ux_elem_fn elem;
     } fn;
 };
 
@@ -80,6 +84,18 @@ void ux_show(enum ux_view);
 void ux_show_slot(enum ux_view, enum ux_slot);
 void ux_hide(enum ux_view);
 void ux_toggle(enum ux_view);
+
+struct rect ux_elem_rect(enum ux_view, struct str elem);
+bool ux_elem_pos(enum ux_view, struct str elem, struct pos *out);
+
+
+// -----------------------------------------------------------------------------
+// script
+// -----------------------------------------------------------------------------
+
+[[nodiscard]] bool ux_script_run_mem(
+        const char *name, const char *src, size_t len, uint32_t default_dpi);
+[[nodiscard]] bool ux_script_run_file(const char *path, uint32_t default_dpi);
 
 
 // -----------------------------------------------------------------------------

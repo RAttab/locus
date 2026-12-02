@@ -9,6 +9,9 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#define EGL_NO_PLATFORM_SPECIFIC_TYPES
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
 
 #include <stdatomic.h>
 #include <sys/stat.h>
@@ -19,8 +22,20 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
+struct engine_view
+{
+    struct rect area;
+    struct dim win;
+    struct dim viewport;
+    struct engine_scale scale;
+};
+
 static GLFWwindow *engine_window(void);
 static struct dim engine_win_dim(void);
+static struct engine_view engine_view_push(struct engine_view next);
+static void engine_view_pop(struct engine_view prev);
+static void window_close(void);
+static void headless_close(void);
 
 #include "engine/glad/gl.c"
 #include "engine/threads.c"
@@ -30,3 +45,5 @@ static struct dim engine_win_dim(void);
 #include "engine/fonts.c"
 #include "engine/render.c"
 #include "engine/engine.c"
+#include "engine/window.c"
+#include "engine/headless.c"

@@ -341,7 +341,6 @@ void save_prof_dump(struct save *save)
         case save_magic_ring32: { str = "rg3"; break; }
         case save_magic_ring64: { str = "rg6"; break; }
         case save_magic_htable: { str = " ht"; break; }
-        case save_magic_symbol: { str = "sym"; break; }
         case save_magic_heap:   { str = " hp"; break; }
         case save_magic_bits:   { str = "bit"; break; }
         case save_magic_str:    { str = "str"; break; }

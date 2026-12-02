@@ -106,3 +106,18 @@ static inline struct pos rect_clamp(struct rect r, struct pos p)
             locus_bound(p.x, r.x, r.x + r.w),
             locus_bound(p.y, r.y, r.y + r.h));
 }
+
+
+// -----------------------------------------------------------------------------
+// uv
+// -----------------------------------------------------------------------------
+
+struct uv { float u0, v0, u1, v1; };
+
+static inline struct uv make_uv(float u0, float v0, float u1, float v1)
+{
+    return (struct uv) { .u0 = u0, .v0 = v0, .u1 = u1, .v1 = v1 };
+}
+
+static inline struct uv uv_top_down(void) { return make_uv(0.0f, 0.0f, 1.0f, 1.0f); }
+static inline struct uv uv_fbo(void)      { return make_uv(0.0f, 1.0f, 1.0f, 0.0f); }

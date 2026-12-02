@@ -869,6 +869,45 @@ static void t_str_parse_hex(void)
     str_check_parse_hex_case(test_loc_here(), str_lit("10000000000000000"), false, 0);
 }
 
+static void str_check_parse_f64_case(
+        struct test_loc loc, struct str src, bool exp_ok, double exp_val)
+{
+    test_scope_push(loc, "src=\"%.*s\"", (int) src.len, src.str ? src.str : "");
+    double dst = 123.456;
+    expect_eq(str_parse_f64(src, &dst), exp_ok);
+    if (exp_ok) expect_near(dst, exp_val, 1e-12);
+    else expect_near(dst, 0.0, 0.0);
+    test_scope_pop();
+}
+
+static void t_str_parse_f64(void)
+{
+    str_check_parse_f64_case(test_loc_here(), str_nil(), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit(""), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit(" 1.5"), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("1.5 "), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("1.5px"), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("0x1p2"), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("-0X1.5p0"), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("nan"), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("inf"), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("-inf"), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("1e500"), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), make_str("1.5\0x", 5), false, 0.0);
+
+    char overlong[129];
+    memset(overlong, '1', sizeof(overlong));
+    overlong[1] = '.';
+    str_check_parse_f64_case(test_loc_here(), make_str(overlong, sizeof(overlong)), false, 0.0);
+
+    str_check_parse_f64_case(test_loc_here(), str_lit("0"), true, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("-0.0"), true, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit(".5"), true, 0.5);
+    str_check_parse_f64_case(test_loc_here(), str_lit("1.5"), true, 1.5);
+    str_check_parse_f64_case(test_loc_here(), str_lit("-1.5e-2"), true, -0.015);
+    str_check_parse_f64_case(test_loc_here(), str_lit("1e-500"), true, 0.0);
+}
+
 
 // -----------------------------------------------------------------------------
 // scaled formatting
@@ -1571,6 +1610,7 @@ static const struct test_case str_tests[] = {
     test_case(str_parse_i64),
     test_case(str_parse_u64),
     test_case(str_parse_hex),
+    test_case(str_parse_f64),
     test_case(str_scaled),
     test_case(str_scaled_f),
     test_case(str_keycode_shift_ops),

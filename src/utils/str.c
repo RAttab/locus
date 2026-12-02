@@ -789,6 +789,30 @@ bool str_parse_hex(struct str src, uint64_t *dst)
     return true;
 }
 
+bool str_parse_f64(struct str src, double *dst)
+{
+    *dst = 0.0;
+    if (!src.len) return false;
+
+    char buf[128] = {0};
+    if (src.len >= sizeof(buf)) return false;
+    if (str_is_space(src.str[0]) || memchr(src.str, '\0', src.len)) return false;
+
+    const char *p = (src.str[0] == '-' || src.str[0] == '+') ? src.str + 1 : src.str;
+    size_t plen = src.len - (size_t) (p - src.str);
+    if (plen >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) return false;
+
+    memcpy(buf, src.str, src.len);
+    buf[src.len] = '\0';
+
+    char *end = nullptr;
+    double val = strtod(buf, &end);
+    if (end != buf + src.len || !isfinite(val)) return false;
+
+    *dst = val;
+    return true;
+}
+
 char str_keycode_shift(unsigned char c)
 {
     static constexpr char str_keycode_shift_map[] = {
