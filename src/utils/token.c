@@ -4,27 +4,109 @@
 */
 
 
-
-
 // -----------------------------------------------------------------------------
 // token_type
 // -----------------------------------------------------------------------------
 
 const char *token_type_str(enum token_type type)
 {
-    switch (type) {
-    case token_nil: { return "eof"; }
-    case token_open: { return "open"; }
-    case token_close: { return "close"; }
-    case token_atom: { return "atom"; }
-    case token_atom_make: { return "atom_make"; }
-    case token_symbol: { return "symbol"; }
-    case token_number: { return "number"; }
-    case token_reg: { return "register"; }
-    case token_sep: { return "separator"; }
+    switch (type)
+    {
+    case token_nil:     { return "eof"; }
+    case token_open:    { return "open"; }
+    case token_close:   { return "close"; }
+    case token_symbol:  { return "symbol"; }
+    case token_number:  { return "number"; }
+    case token_float:   { return "float"; }
+    case token_string:  { return "string"; }
     case token_comment: { return "comment"; }
-    default: { assert(false); }
+    default:            { assert(false); }
     }
+}
+
+
+// -----------------------------------------------------------------------------
+// token
+// -----------------------------------------------------------------------------
+
+bool token_sym_char(char c)
+{
+    switch (c)
+    {
+    case 'a'...'z':
+    case 'A'...'Z':
+    case '0'...'9':
+    case '@': case '_': case '*': case '-':
+    case '+': case '/': case '=': case '<':
+    case '>': case '.': case ':':
+        return true;
+
+    default:
+        return false;
+    }
+}
+
+bool token_is_symbol(struct str s)
+{
+    if (!s.len) return false;
+    assert(s.str);
+
+    char c0 = s.str[0];
+    if (c0 >= '0' && c0 <= '9') return false;
+    if ((c0 == '-' || c0 == '.') && s.len > 1 && s.str[1] >= '0' && s.str[1] <= '9')
+        return false;
+
+    for (size_t i = 0; i < s.len; ++i) {
+        if (!token_sym_char(s.str[i])) return false;
+    }
+    return true;
+}
+
+void token_unescape(struct str raw, struct strbuf *out)
+{
+    strbuf_clear(out);
+    if (!raw.len) return;
+
+    strbuf_reserve(out, raw.len);
+    const char *it = raw.str;
+    const char *end = raw.str + raw.len;
+
+    while (it < end) {
+        const char *slash = memchr(it, '\\', (size_t) (end - it));
+        if (!slash) {
+            strbuf_append(out, make_str(it, (size_t) (end - it)));
+            break;
+        }
+
+        if (slash > it)
+            strbuf_append(out, make_str(it, (size_t) (slash - it)));
+
+        it = slash + 1;
+        assert(it < end);
+
+        char c = 0;
+        switch (*it)
+        {
+        case '"':  { c = '"'; break; }
+        case '\\': { c = '\\'; break; }
+        case 'n':  { c = '\n'; break; }
+        case 't':  { c = '\t'; break; }
+        case 'r':  { c = '\r'; break; }
+        default:   { assert(false); }
+        }
+        strbuf_push(out, c);
+        it++;
+    }
+}
+
+void token_str(const struct token *t, struct strbuf *out)
+{
+    assert(t->type == token_string);
+    if (!(t->flags & token_flag_escaped)) {
+        strbuf_set(out, t->value.s);
+        return;
+    }
+    token_unescape(t->value.s, out);
 }
 
 
@@ -32,23 +114,44 @@ const char *token_type_str(enum token_type type)
 // tokenizer
 // -----------------------------------------------------------------------------
 
-void token_init(
-        struct tokenizer *tok,
-        const char *src, size_t len,
+extern inline bool token_ok(const struct tokenizer *);
+
+static void token_default_err(void *, const struct tokenizer *tok, const char *msg)
+{
+    char str[256] = {0};
+    char *it = str;
+    char *end = str + sizeof(str) - 1;
+
+    int n = snprintf(it, (size_t) (end - it), "%s:%zu:%zu: %s",
+            tok->name ? tok->name : "<nil>",
+            tok->row + 1, tok->col + 1,
+            msg ? msg : "");
+    if (n > 0) it += locus_min((ptrdiff_t) n, end - it);
+
+    *it++ = '\n';
+
+    ssize_t ret = write(2, str, (size_t) (it - str));
+    assert(ret == (it - str));
+}
+
+void token_init(struct tokenizer *tok, const char *name, const char *src, size_t len)
+{
+    token_init_err(tok, name, src, len, token_default_err, nullptr);
+}
+
+void token_init_err(
+        struct tokenizer *tok, const char *name, const char *src, size_t len,
         token_err_fn fn, void *ctx)
 {
-    assert(src);
+    assert(src || !len);
+    const char *ptr = src ? src : "";
 
     *tok = (struct tokenizer) {
-        .row = 0,
-        .col = 0,
-
-        .base = src,
-        .it = src,
-        .end = src + len,
-
-        .comments = false,
-
+        .name = name,
+        .base = ptr,
+        .it = ptr,
+        .end = ptr + len,
+        .ok = true,
         .err_fn = fn,
         .err_ctx = ctx,
     };
@@ -75,11 +178,14 @@ char token_inc(struct tokenizer *tok)
     return token_eof(tok) ? 0 : *tok->it;
 }
 
+static bool token_is_delim(char c)
+{
+    return str_is_space(c) || c == '(' || c == ')' || c == '"' || c == ';';
+}
 
 static void token_skip_spaces(struct tokenizer *tok)
 {
     while (!token_eof(tok)) {
-
         if (likely(str_is_space(*tok->it))) {
             token_inc(tok);
             continue;
@@ -95,162 +201,223 @@ static void token_skip_spaces(struct tokenizer *tok)
     }
 }
 
-static void token_goto_space(struct tokenizer *tok)
+static void token_goto_delim(struct tokenizer *tok)
 {
-    while (!token_eof(tok) && !str_is_space(*tok->it))
+    if (!token_eof(tok)) token_inc(tok);
+    while (!token_eof(tok) && !token_is_delim(*tok->it))
         token_inc(tok);
 }
 
-
-void token_goto_close(struct tokenizer *tok, const struct token *token)
+bool token_goto_close(struct tokenizer *tok, const struct token *token)
 {
-    if (token && token->type == token_close) return;
-    for (size_t depth = 1; depth && !token_eof(tok); token_inc(tok)) {
+    if (token && token->type == token_close) return true;
+
+    size_t depth = 1;
+    while (depth && !token_eof(tok)) {
         token_skip_spaces(tok);
         if (token_eof(tok)) break;
+
+        if (*tok->it == ';') {
+            while (!token_eof(tok) && *tok->it != '\n')
+                token_inc(tok);
+            continue;
+        }
+
+        if (*tok->it == '"') {
+            char c = token_inc(tok);
+            while (!token_eof(tok) && c != '"' && c != '\n') {
+                if (c == '\\') {
+                    char esc = token_inc(tok);
+                    if (token_eof(tok) || esc == '\n') break;
+                }
+                c = token_inc(tok);
+            }
+            if (!token_eof(tok) && c == '"') token_inc(tok);
+            continue;
+        }
+
         if (*tok->it == '(') depth++;
-        if (*tok->it == ')') depth--;
+        else if (*tok->it == ')') depth--;
+        token_inc(tok);
     }
+
+    return depth == 0;
+}
+
+static void token_lex_symbol(struct tokenizer *tok, struct token *token)
+{
+    const char *first = tok->it;
+    while (!token_eof(tok) && token_sym_char(*tok->it))
+        token_inc(tok);
+
+    token->type = token_symbol;
+    token->value.s = make_str(first, (size_t) (tok->it - first));
+}
+
+static void token_lex_number(struct tokenizer *tok, struct token *token)
+{
+    const char *first = tok->it;
+    while (!token_eof(tok) && !token_is_delim(*tok->it))
+        token_inc(tok);
+
+    size_t len = (size_t) (tok->it - first);
+    const char *num = (first[0] == '-') ? first + 1 : first;
+    size_t num_len = len - (size_t) (num - first);
+    bool has_hex_prefix = (num_len >= 2 && num[0] == '0' && (num[1] == 'x' || num[1] == 'X'));
+
+    bool is_float = (first[0] == '.');
+    if (!is_float && !has_hex_prefix) {
+        for (size_t i = 0; i < len; ++i) {
+            if (first[i] == '.' || first[i] == 'e' || first[i] == 'E') {
+                is_float = true;
+                break;
+            }
+        }
+    }
+
+    struct str raw = make_str(first, len);
+    if (is_float) {
+        double val = 0.0;
+        if (unlikely(!str_parse_f64(raw, &val))) {
+            token_errf(tok, "invalid float literal: '%.*s'",
+                    (int) locus_min(len, (size_t) 64), first);
+            token->type = token_nil;
+            return;
+        }
+
+        token->type = token_float;
+        token->value.f = val;
+        return;
+    }
+
+    if (first[0] == '-') {
+        int64_t val = 0;
+        if (unlikely(!str_parse_i64(raw, &val))) {
+            token_errf(tok, "invalid number literal: '%.*s'",
+                    (int) locus_min(len, (size_t) 64), first);
+            token->type = token_nil;
+            return;
+        }
+
+        token->type = token_number;
+        token->flags |= token_flag_neg;
+        token->value.i = val;
+        return;
+    }
+
+    uint64_t val = 0;
+    if (unlikely(!str_parse_u64(raw, &val))) {
+        token_errf(tok, "invalid number literal: '%.*s'",
+                (int) locus_min(len, (size_t) 64), first);
+        token->type = token_nil;
+        return;
+    }
+
+    token->type = token_number;
+    if (len >= 2 && first[0] == '0' && first[1] == 'x')
+        token->flags |= token_flag_hex;
+    token->value.u = val;
+}
+
+static void token_lex_string(struct tokenizer *tok, struct token *token)
+{
+    const char *first = tok->it;
+    char c = token_inc(tok);
+    bool ok = true;
+    bool escaped = false;
+
+    while (!token_eof(tok) && c != '"' && c != '\n') {
+        if (c == '\\') {
+            escaped = true;
+            char esc = token_inc(tok);
+            if (token_eof(tok) || esc == '\n') break;
+            switch (esc)
+            {
+            case '"': case '\\': case 'n': case 't': case 'r': { break; }
+            default:
+            {
+                if (ok) {
+                    token_errf(tok, "invalid string escape: \\%c", esc);
+                    ok = false;
+                }
+                break;
+            }
+            }
+        }
+        c = token_inc(tok);
+    }
+
+    if (token_eof(tok) || c != '"') {
+        if (ok) token_err(tok, "unterminated string");
+        token->type = token_nil;
+        return;
+    }
+
+    size_t inner_len = (size_t) (tok->it - (first + 1));
+    token_inc(tok);
+    if (!ok) {
+        token->type = token_nil;
+        return;
+    }
+
+    token->type = token_string;
+    if (escaped) token->flags |= token_flag_escaped;
+    token->value.s = make_str(first + 1, inner_len);
 }
 
 struct token *token_next(struct tokenizer *tok, struct token *token)
 {
     token_skip_spaces(tok);
-    token->row = tok->row;
-    token->col = tok->col;
-    token->pos = tok->it - tok->base;
+    *token = (struct token) {
+        .type = token_nil,
+        .flags = token_flag_nil,
+        .pos = (uint32_t) (tok->it - tok->base),
+        .row = (uint32_t) tok->row,
+        .col = (uint32_t) tok->col,
+    };
 
-    if (token_eof(tok)) {
-        token->type = token_nil;
-        token->len = 0;
-        return token;
-    }
+    if (token_eof(tok)) return token;
 
-    switch (*tok->it) {
-    case ';': { token->type = token_comment; break; }
-    case '(': { token->type = token_open; break; }
-    case ')': { token->type = token_close; break; }
-    case '!': { token->type = token_atom; break; }
-    case '?': { token->type = token_atom_make; break; }
-    case '$': { token->type = token_reg; break; }
-    case '.': { token->type = token_sep; break; }
-    case '0'...'9': { token->type = token_number; break; }
-
-    // We have an ambiguity between '-1' and '(- 1 1)' and there's no good way
-    // to resolve it. Our hack is that '(-' always takes at least one argument
-    // then we can guarantee a space after the symbol. Pretty shitty but oh well
-    case '-': {
-        const char *next = tok->it + 1;
-        token->type = next < tok->end && str_is_space(*next) ?
-            token_symbol : token_number;
-        break;
-    }
-
-    default: {
-        if (unlikely(!symbol_char(*tok->it))) {
-            token_errf(tok, "invalid character for symbol: %c", *tok->it);
-            token_goto_space(tok);
-            token->type = token_nil;
-            token->len = 0;
-            return token;
-        }
-        token->type = token_symbol; break;
-    }
-    }
-
-    switch (token->type)
+    switch (*tok->it)
     {
-
-    case token_comment:
+    case ';':
     {
         assert(tok->comments);
         const char *first = tok->it;
-
         while (!token_eof(tok) && *tok->it != '\n')
             token_inc(tok);
-
-        token->len = tok->it - first;
+        token->type = token_comment;
+        token->value.s = make_str(first, (size_t) (tok->it - first));
         break;
     }
 
-    case token_open:
-    case token_close:
-    case token_sep: { token->len = 1; token_inc(tok); break; }
+    case '(': { token->type = token_open; token_inc(tok); break; }
+    case ')': { token->type = token_close; token_inc(tok); break; }
+    case '"': { token_lex_string(tok, token); break; }
+    case '0'...'9': { token_lex_number(tok, token); break; }
 
-    case token_atom:
-    case token_atom_make:
-    case token_symbol:
+    case '-':
+    case '.':
     {
-        const char *first = tok->it;
-        if (token->type != token_symbol) { token_inc(tok); first++; }
-
-        while(!token_eof(tok) && symbol_char(*tok->it)) token_inc(tok);
-
-        token->len = tok->it - first;
-        if (unlikely(token->len > symbol_cap))
-            token_errf(tok, "symbol is too long: %u > %u", token->len, symbol_cap);
-
-        token->value.s = make_symbol_str(
-                str_head(make_str(first, token->len), symbol_cap));
-
-        // This suck but without it index is undershot by one due to the ! that
-        // we skip at the start...
-        if (token->type != token_symbol) token->len++;
-
+        if (tok->it + 1 < tok->end && tok->it[1] >= '0' && tok->it[1] <= '9')
+            token_lex_number(tok, token);
+        else
+            token_lex_symbol(tok, token);
         break;
     }
 
-    case token_number:
+    default:
     {
-        const char *first = tok->it;
-        while (!token_eof(tok) && str_is_number(*tok->it)) token_inc(tok);
-        token->len = tok->it - first;
-
-        size_t read = 0;
-        struct str num = make_str(first, token->len);
-        if (token->len > 2 && first[0] == '0' && first[1] == 'x') {
-            uint64_t value = 0;
-            read = str_atox(num, &value);
-            token->value.w = value;
-        }
-        else read = str_atod(num, &token->value.w);
-
-        if (unlikely(read != token->len))
-            token_errf(tok, "number was truncated: %u != %zu", token->len, read);
-
-        break;
-    }
-
-    case token_reg:
-    {
-        const char *first = tok->it;
-        char c = token_inc(tok);
-        if (unlikely(token_eof(tok))) {
-            token_errf(tok, "invalid register value: %s", "eof");
+        if (unlikely(!token_sym_char(*tok->it))) {
+            token_errf(tok, "invalid character for symbol: %c", *tok->it);
+            token_goto_delim(tok);
             token->type = token_nil;
-            token->len = 1;
             break;
         }
-
-        token_inc(tok);
-
-        if (unlikely(c < '0' || c > '3')) {
-            token_errf(tok, "invalid register value: %c", c);
-            c = '0';
-        }
-
-        token->len = tok->it - first;
-        token->value.w = c - '0';
+        token_lex_symbol(tok, token);
         break;
     }
-
-    default: { break; }
     }
-
-    /* dbgf("tok: type=%u:%s, pos=%u, rc=%u:%u, len=%u, val={w:%lx, s:%s}", */
-    /*         token->type, token_type_str(token->type), */
-    /*         token->pos, token->row, token->col, token->len, */
-    /*         token->value.w, token->value.s.c); */
 
     return token;
 }
@@ -258,12 +425,14 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
 struct token *token_peek(struct tokenizer *tok, struct token *token)
 {
     struct tokenizer copy = *tok;
-    return token_next(&copy, token);
+    token_next(&copy, token);
+    if (!copy.ok) tok->ok = false;
+    return token;
 }
 
-struct token *token_assert(
-        struct tokenizer *tok, struct token *token, enum token_type exp)
+struct token *token_assert(struct tokenizer *tok, struct token *token, enum token_type exp)
 {
+    if (!token_ok(tok)) return nullptr;
     if (likely(token->type == exp)) return token;
 
     token_errf(tok, "unexpected token: %s != %s",
@@ -271,68 +440,27 @@ struct token *token_assert(
     return nullptr;
 }
 
-struct token *token_expect(
-        struct tokenizer *tok, struct token *token, enum token_type exp)
+struct token *token_expect(struct tokenizer *tok, struct token *token, enum token_type exp)
 {
     return token_assert(tok, token_next(tok, token), exp);
 }
 
-
-// -----------------------------------------------------------------------------
-// stderr
-// -----------------------------------------------------------------------------
-
-struct token_ctx
+void token_err(struct tokenizer *tok, const char *msg)
 {
-    bool ok;
-    const char *name;
-    struct tokenizer *tok;
-};
+    tok->ok = false;
+    if (tok->err_fn) tok->err_fn(tok->err_ctx, tok, msg);
+}
 
-[[gnu::format(printf, 2, 3)]]
-static void token_ctx_err(void *_ctx, const char *fmt, ...)
+void token_errf(struct tokenizer *tok, const char *fmt, ...)
 {
-    struct token_ctx *ctx = _ctx;
-    ctx->ok = false;
+    tok->ok = false;
+    if (!tok->err_fn) return;
 
-    char str[256] = {0};
-    char *it = str;
-    char *end = str + sizeof(str) - 1;
-
-    int n = snprintf(it, end - it, "%s:%zu:%zu: ",
-            ctx->name ? ctx->name : "<nil>",
-            ctx->tok->row + 1, ctx->tok->col + 1);
-    if (n > 0) it += locus_min((ptrdiff_t) n, end - it);
-
+    char msg[256] = {0};
     va_list args;
     va_start(args, fmt);
-    n = vsnprintf(it, end - it, fmt, args);
+    vsnprintf(msg, sizeof(msg), fmt, args);
     va_end(args);
-    if (n > 0) it += locus_min((ptrdiff_t) n, end - it);
 
-    *it = '\n'; it++;
-
-    ssize_t ret = write(2, str, it - str);
-    assert(ret == (it - str));
-}
-
-struct token_ctx *token_ctx_alloc(
-        struct tokenizer *tok, const char *name, const char *src, size_t len)
-{
-    struct token_ctx *ctx = mem_alloc_t(ctx);
-    *ctx = (struct token_ctx) { .ok = true, .name = name, .tok = tok };
-
-    token_init(tok, src, len, token_ctx_err, ctx);
-    return ctx;
-}
-
-void token_ctx_free(struct token_ctx *ctx)
-{
-    if (!ctx) return;
-    mem_free(ctx);
-}
-
-bool token_ctx_ok(struct token_ctx *ctx)
-{
-    return ctx->ok;
+    tok->err_fn(tok->err_ctx, tok, msg);
 }

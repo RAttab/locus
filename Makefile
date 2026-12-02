@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= utils ui engine
+TEST ?= utils ui engine ux
 TEST_ARGS ?=
 
 FUZZ_ITERS ?= 2000
@@ -20,7 +20,7 @@ AFL_ENV := AFL_SKIP_CPUFREQ=1 ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_l
 AFL_ARGS ?=
 CASE ?=
 
-DEPS = glfw3 opengl freetype2
+DEPS = glfw3 opengl freetype2 egl libpng libwebp libturbojpeg
 
 WARN_CFLAGS := $(WARN_CFLAGS) -Wall
 WARN_CFLAGS := $(WARN_CFLAGS) -Wextra

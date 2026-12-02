@@ -12,6 +12,10 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <png.h>
+#include <webp/decode.h>
+#include <webp/encode.h>
+#include <turbojpeg.h>
 
 #include "utils/arr.c"
 #include "utils/fs.c"
@@ -20,9 +24,9 @@
 #include "utils/bits.c"
 #include "utils/hset.c"
 #include "utils/color.c"
+#include "utils/image.c"
 #include "utils/htable.c"
 #include "utils/heap.c"
 #include "utils/config.c"
 #include "utils/save.c"
-#include "utils/symbol.c"
 #include "utils/token.c"

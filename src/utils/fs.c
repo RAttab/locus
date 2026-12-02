@@ -193,12 +193,21 @@ void file_tmp_unlink(const char *path)
     (void) unlink(tmp);
 }
 
-void file_tmp_swap(const char *path)
+bool file_tmp_commit(const char *path)
 {
+    if (!path || !path[0]) {
+        err("invalid file path");
+        return false;
+    }
+
     struct str full = make_str_cstr(path);
     struct str_split parts = str_rcut_char(full, '/');
     struct str dir = parts.ok ? (parts.head.len ? parts.head : str_lit("/")) : str_lit(".");
     struct str base = parts.ok ? parts.tail : full;
+    if (!base.len || str_eq(base, str_lit(".")) || str_eq(base, str_lit(".."))) {
+        errf("invalid file path '%s'", path);
+        return false;
+    }
 
     locus_cleanup(strbuf_free) struct strbuf dir_buf = strbuf_from(dir);
     locus_cleanup(strbuf_free) struct strbuf dst = strbuf_from(base);
@@ -213,21 +222,39 @@ void file_tmp_swap(const char *path)
     const char *bak_cstr = strbuf_cstr(&bak);
 
     int fd = open(dir_cstr, O_PATH);
-    if (fd == -1) failf_errno("unable open dir '%s' for file '%s'", path, dst_cstr);
-
-    (void) unlinkat(fd, bak_cstr, 0);
-    if (!linkat(fd, dst_cstr, fd, bak_cstr, 0)) // success
-        (void) unlinkat(fd, dst_cstr, 0);
-
-    if (linkat(fd, src_cstr, fd, dst_cstr, 0) == -1) {
-        failf_errno("unable to link '%s/%s' to '%s/%s' (%d)",
-                path, src_cstr, path, dst_cstr, fd);
+    if (fd == -1) {
+        errf_errno("unable to open dir '%s' for file '%s'", dir_cstr, dst_cstr);
+        return false;
     }
 
-    if (unlinkat(fd, src_cstr, 0) == -1)
-        errf_errno("unable to unlink tmp file: '%s/%s' (%d)", path, src_cstr, fd);
+    struct stat st = {0};
+    if (fstatat(fd, src_cstr, &st, AT_SYMLINK_NOFOLLOW) == -1) {
+        errf_errno("unable to stat tmp file '%s/%s'", dir_cstr, src_cstr);
+        close(fd);
+        return false;
+    }
+
+    (void) unlinkat(fd, bak_cstr, 0);
+    if (linkat(fd, dst_cstr, fd, bak_cstr, 0) == -1 && errno != ENOENT) {
+        errf_errno("unable to backup '%s/%s' to '%s/%s'",
+                dir_cstr, dst_cstr, dir_cstr, bak_cstr);
+    }
+
+    if (renameat(fd, src_cstr, fd, dst_cstr) == -1) {
+        errf_errno("unable to rename '%s/%s' to '%s/%s' (%d)",
+                dir_cstr, src_cstr, dir_cstr, dst_cstr, fd);
+        close(fd);
+        return false;
+    }
 
     close(fd);
+    return true;
+}
+
+void file_tmp_swap(const char *path)
+{
+    if (!file_tmp_commit(path))
+        failf("unable to swap tmp file '%s'", path);
 }
 
 
@@ -235,20 +262,59 @@ void file_tmp_swap(const char *path)
 // mfile
 // -----------------------------------------------------------------------------
 
+bool mfile_open_opt(const char *path, bool allow_empty, struct mfile *out)
+{
+    assert(out);
+    *out = (struct mfile) {0};
+
+    if (!path || !path[0]) {
+        err("invalid file path");
+        return false;
+    }
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        errf_errno("unable to open '%s'", path);
+        return false;
+    }
+
+    struct stat st = {0};
+    if (fstat(fd, &st) == -1) {
+        errf_errno("unable to stat '%s'", path);
+        close(fd);
+        return false;
+    }
+
+    if (!S_ISREG(st.st_mode)) {
+        errf("path is not a regular file: '%s'", path);
+        close(fd);
+        return false;
+    }
+
+    if (st.st_size <= 0) {
+        close(fd);
+        if (allow_empty && st.st_size == 0) return true;
+        errf("unable to mmap empty file: '%s'", path);
+        return false;
+    }
+
+    size_t len = (size_t) st.st_size;
+    const char *ptr = mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+
+    if (ptr == MAP_FAILED) {
+        errf_errno("unable to mmap '%s'", path);
+        return false;
+    }
+
+    *out = (struct mfile) { .ptr = ptr, .len = len };
+    return true;
+}
+
 struct mfile mfile_open(const char *path)
 {
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) failf_errno("file not found: %s", path);
-
     struct mfile file = {0};
-
-    file.len = file_len(fd);
-    if (!file.len) failf("unable to mmap empty file: %s", path);
-
-    file.ptr = mmap(0, file.len, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
-    if (file.ptr == MAP_FAILED) failf_errno("failed to mmap: %s", path);
-
-    close(fd);
+    if (!mfile_open_opt(path, false, &file)) return (struct mfile) {0};
     return file;
 }
 

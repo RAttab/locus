@@ -124,11 +124,11 @@ static void t_save_mem_magic(void)
     struct save *save = save_mem_alloc();
     require_not_null(save);
 
-    save_write_magic(save, save_magic_symbol);
+    save_write_magic(save, save_magic_str);
     expect_eq(save_len(save), 1U);
 
     save_mem_reset(save);
-    expect(save_read_magic(save, save_magic_symbol));
+    expect(save_read_magic(save, save_magic_str));
     expect_eq(save_len(save), 1U);
 
     // Mismatch magic triggers stderr diagnostic and returns false.
@@ -482,7 +482,6 @@ static void t_save_prof_ops(void)
         save_magic_ring16,
         save_magic_ring32,
         save_magic_ring64,
-        save_magic_symbol,
         save_magic_heap,
         save_magic_bits,
         save_magic_str,
@@ -507,7 +506,6 @@ static void t_save_prof_ops(void)
         "{rg3:",
         "{rg6:",
         "{ ht:",
-        "{sym:",
         "{ hp:",
         "{bit:",
         "{str:",
@@ -689,6 +687,46 @@ static void t_save_fs_file_tmp_swap(void)
     // Truncate check.
     file_truncate(target, 6);
     expect_eq(file_len_p(target), 6);
+
+    // file_tmp_commit returns false on missing .tmp or bad dir while keeping target & .bak intact.
+    test_stderr_clear();
+    expect(!file_tmp_commit(target));
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+    expect(file_exists(target));
+    expect_eq(file_len_p(target), 6);
+    expect(file_exists(bak_path));
+    expect_eq(file_len_p(bak_path), sizeof(v1) - 1);
+
+    test_stderr_clear();
+    expect(!file_tmp_commit(bad_tmp));
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+
+    // Invalid paths: nullptr, "", trailing '/', '.', '..'.
+    static const char *const bad_commit_paths[] = {
+        nullptr, "", "/dir/", "/", ".", "..", "/dir/.", "/dir/..",
+    };
+    for (size_t i = 0; i < array_len(bad_commit_paths); ++i) {
+        test_scope("bad_commit[%zu]", i) {
+            test_stderr_clear();
+            expect(!file_tmp_commit(bad_commit_paths[i]));
+            expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0);
+        }
+    }
+
+    // Bare relative filename in current working directory.
+    char old_cwd[PATH_MAX] = {0};
+    require_not_null(getcwd(old_cwd, sizeof(old_cwd)));
+    require(expect_eq(chdir(dir.path), 0));
+    int fd_bare = file_create_tmp("bare.dat", 4);
+    if (expect_ge(fd_bare, 0)) {
+        expect_eq(write(fd_bare, "bare", 4), 4);
+        expect_eq(close(fd_bare), 0);
+        expect(file_tmp_commit("bare.dat"));
+        expect(file_exists("bare.dat"));
+        expect(!file_exists("bare.dat.tmp"));
+        expect_eq(file_len_p("bare.dat"), 4U);
+    }
+    expect_eq(chdir(old_cwd), 0);
 }
 
 static void t_save_fs_mfile(void)
@@ -741,6 +779,36 @@ static void t_save_fs_mfile(void)
     expect_eq(mfbak.len, sizeof(v1) - 1);
     expect_mem_eq(mfbak.ptr, v1, sizeof(v1) - 1);
     mfile_close(&mfbak);
+
+    // mfile_open failure cases: nullptr, "", missing, directory, 0-byte file.
+    char missing_path[PATH_MAX] = {0};
+    char empty_path[PATH_MAX] = {0};
+    utils_join_path(missing_path, sizeof(missing_path), dir.path, "missing.bin");
+    utils_join_path(empty_path, sizeof(empty_path), dir.path, "empty.bin");
+    test_write_file(test_loc_here(), empty_path, "", 0);
+
+    static const char *const exp_errs[] = {
+        "invalid file path",
+        "invalid file path",
+        "unable to open",
+        "not a regular file",
+        "unable to mmap empty file",
+    };
+    const char *bad_mfile_paths[] = {
+        nullptr, "", missing_path, dir.path, empty_path,
+    };
+    for (size_t i = 0; i < array_len(bad_mfile_paths); ++i) {
+        test_scope("mfile_fail[%zu]", i) {
+            test_stderr_clear();
+            struct mfile bad = mfile_open(bad_mfile_paths[i]);
+            expect(mfile_is_nil(bad));
+            expect_null(bad.ptr);
+            expect_eq(bad.len, 0U);
+            char err_buf[256] = {0};
+            expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+            expect_not_null(strstr(err_buf, exp_errs[i]));
+        }
+    }
 }
 
 static void t_save_fs_mfile_writer(void)
@@ -871,16 +939,6 @@ static void save_fuzz_decode_at(struct save *save, size_t skip)
     locus_cleanup(strbuf_free) struct strbuf sb = {0};
     if (strbuf_load(&sb, save))
         expect_eq(strbuf_cstr(&sb)[sb.len], '\0');
-
-    test_stderr_clear();
-    save_mem_reset(save);
-    if (skip) expect_eq(save_read_skip(save, skip), skip);
-    struct symbol sym = {0};
-    if (symbol_load(&sym, save)) {
-        expect_le(sym.len, symbol_cap);
-        if (sym.len < symbol_cap) expect_eq(sym.c[sym.len], '\0');
-        expect_eq(sym.zero, '\0');
-    }
 }
 
 static void save_fuzz_decode_blob(const uint8_t *data, size_t len)
@@ -1125,13 +1183,6 @@ static void save_fuzz_mem_mutated_blobs(struct test_fuzz *fz)
     strbuf_set(&sb, make_str(sb_tmp, sb_len));
     strbuf_save(&sb, ser);
     save_fuzz_mutate_and_decode(fz, ser);
-
-    save_mem_reset(ser);
-    char sym_tmp[symbol_cap + 1] = {0};
-    size_t sym_len = test_fuzz_cstr(fz, sym_tmp, sizeof(sym_tmp), "abcdef0123_-");
-    struct symbol sym = make_symbol_len(sym_tmp, sym_len);
-    symbol_save(&sym, ser);
-    save_fuzz_mutate_and_decode(fz, ser);
 }
 
 static void t_save_mem_fuzz(void)
@@ -1150,7 +1201,7 @@ static void t_save_mem_fuzz(void)
         // 1. Random write/read/skip/copy sequence (with occasional >40 KB chunk growth).
         save_fuzz_mem_stream(&fz);
 
-        // 2. Mutated valid serialized blobs (htable, vec32, bits, strbuf, symbol).
+        // 2. Mutated valid serialized blobs (htable, vec32, bits, strbuf).
         save_fuzz_mem_mutated_blobs(&fz);
 
         // 3. Pure random bytes into all decoders.

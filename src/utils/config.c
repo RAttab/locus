@@ -4,131 +4,319 @@
 */
 
 
-
-
 // -----------------------------------------------------------------------------
 // reader
 // -----------------------------------------------------------------------------
 
-enum token_type reader_peek(struct reader *reader)
-{
-    struct token token = {0};
-    return token_peek(&reader->tok, &token)->type;
-}
+extern inline bool reader_ok(const struct reader *);
 
-bool reader_peek_close(struct reader *reader)
+enum token_type reader_peek(struct reader *in)
 {
-    return reader_peek(reader) == token_close;
-}
-
-bool reader_peek_eof(struct reader *reader)
-{
-    return reader_peek(reader) == token_nil;
-}
-
-void reader_open(struct reader *reader)
-{
-    struct token token = {0};
-    token_expect(&reader->tok, &token, token_open);
-}
-
-void reader_close(struct reader *reader)
-{
-    struct token token = {0};
-    token_expect(&reader->tok, &token, token_close);
-}
-
-bool reader_goto_close(struct reader *reader)
-{
-    size_t depth = 0;
+    if (!reader_ok(in)) return token_nil;
 
     struct token token = {0};
-    while (token_next(&reader->tok, &token)->type != token_nil) {
-        if (token.type == token_open) depth++;
-        else if (token.type == token_close) {
-            if (!depth) return true;
-            depth--;
+    struct tokenizer copy = in->tok;
+    token_next(&copy, &token);
+    if (!copy.ok) in->tok.ok = false;
+    return token.type;
+}
+
+bool reader_peek_close(struct reader *in)
+{
+    return reader_peek(in) == token_close;
+}
+
+bool reader_peek_eof(struct reader *in)
+{
+    return reader_peek(in) == token_nil && reader_ok(in);
+}
+
+bool reader_open(struct reader *in)
+{
+    if (!reader_ok(in)) return false;
+
+    struct token token = {0};
+    if (!token_expect(&in->tok, &token, token_open)) return false;
+
+    in->depth++;
+    return true;
+}
+
+bool reader_close(struct reader *in)
+{
+    if (!reader_ok(in)) return false;
+    assert(in->depth > 0);
+
+    struct token token = {0};
+    if (!token_expect(&in->tok, &token, token_close)) return false;
+
+    in->depth--;
+    return true;
+}
+
+bool reader_try_open(struct reader *in)
+{
+    if (!reader_ok(in)) return false;
+    if (reader_peek(in) != token_open) return false;
+    return reader_open(in);
+}
+
+bool reader_try_close(struct reader *in)
+{
+    if (!reader_ok(in)) return false;
+    if (!in->depth || reader_peek(in) != token_close) return false;
+    return reader_close(in);
+}
+
+bool reader_more(struct reader *in)
+{
+    if (!reader_ok(in)) return false;
+
+    enum token_type type = reader_peek(in);
+    if (!reader_ok(in)) return false;
+
+    if (in->depth > 0) {
+        if (type == token_close) return false;
+        if (type == token_nil) {
+            reader_err(in, "unexpected eof");
+            return false;
         }
+        return true;
     }
 
+    if (type == token_nil) return false;
+    if (type == token_close) {
+        reader_err(in, "unexpected ')'");
+        return false;
+    }
+    return true;
+}
+
+bool reader_next_form(struct reader *in, struct str *key)
+{
+    return reader_more(in) && reader_open(in) && reader_sym(in, key);
+}
+
+bool reader_skip(struct reader *in)
+{
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    token_next(&in->tok, &t);
+    if (!reader_ok(in)) return false;
+
+    if (t.type == token_nil) {
+        reader_err(in, "unexpected eof");
+        return false;
+    }
+    if (t.type == token_close) {
+        reader_err(in, "unexpected ')'");
+        return false;
+    }
+    if (t.type != token_open) return true;
+
+    size_t depth = 1;
+    while (depth > 0) {
+        token_next(&in->tok, &t);
+        if (!reader_ok(in)) return false;
+
+        if (t.type == token_nil) {
+            reader_err(in, "unexpected eof");
+            return false;
+        }
+        if (t.type == token_open) depth++;
+        else if (t.type == token_close) depth--;
+    }
+
+    return true;
+}
+
+bool reader_skip_rest(struct reader *in)
+{
+    while (reader_more(in)) {
+        if (!reader_skip(in)) return false;
+    }
+    return reader_ok(in);
+}
+
+bool reader_i64(struct reader *in, int64_t *out)
+{
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    if (!token_expect(&in->tok, &t, token_number)) return false;
+
+    if (!(t.flags & token_flag_neg) && t.value.u > (uint64_t) INT64_MAX) {
+        reader_err(in, "signed 64-bit integer overflow");
+        return false;
+    }
+
+    *out = (t.flags & token_flag_neg) ? t.value.i : (int64_t) t.value.u;
+    return true;
+}
+
+bool reader_u64(struct reader *in, uint64_t *out)
+{
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    if (!token_expect(&in->tok, &t, token_number)) return false;
+
+    if (t.flags & token_flag_neg) {
+        reader_err(in, "expected unsigned integer");
+        return false;
+    }
+
+    *out = t.value.u;
+    return true;
+}
+
+bool reader_f64(struct reader *in, double *out)
+{
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    token_next(&in->tok, &t);
+    if (!reader_ok(in)) return false;
+
+    if (t.type == token_float) {
+        *out = t.value.f;
+        return true;
+    }
+    if (t.type == token_number) {
+        *out = (t.flags & token_flag_neg) ? (double) t.value.i : (double) t.value.u;
+        return true;
+    }
+
+    token_errf(&in->tok, "unexpected token: %s != float", token_type_str(t.type));
     return false;
 }
 
-size_t reader_until_close(struct reader *reader, char *dst, size_t cap)
+bool reader_bool(struct reader *in, bool *out)
 {
-    const char *src = reader->tok.it;
-    bool read_close = reader_goto_close(reader);
+    if (!reader_ok(in)) return false;
 
-    size_t len = reader->tok.it - src - (read_close ? 1 : 0);
-    for (; len && str_is_space(*src); src++, len--);
-    if (len > cap) len = cap;
+    struct str sym = {0};
+    if (!reader_sym(in, &sym)) return false;
 
-    if (len) memcpy(dst, src, len);
-    return len;
+    if (str_eq(sym, str_lit("true")))  { *out = true;  return true; }
+    if (str_eq(sym, str_lit("false"))) { *out = false; return true; }
+
+    reader_errf(in, "expected bool, got '%.*s'",
+            (int) locus_min(sym.len, (size_t) 64), sym.str);
+    return false;
 }
 
-uint64_t reader_u64(struct reader *reader)
+bool reader_sym(struct reader *in, struct str *out)
 {
-    return reader_word(reader);
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    if (!token_expect(&in->tok, &t, token_symbol)) return false;
+
+    *out = t.value.s;
+    return true;
 }
 
-int64_t reader_word(struct reader *reader)
+bool reader_str(struct reader *in, struct strbuf *out)
 {
-    struct token token = {0};
-    if (!token_expect(&reader->tok, &token, token_number)) return 0;
-    return token.value.w;
+    strbuf_clear(out);
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    if (!token_expect(&in->tok, &t, token_string)) return false;
+
+    token_str(&t, out);
+    return true;
 }
 
-struct symbol reader_atom_symbol(struct reader *reader)
+bool reader_str_view(struct reader *in, struct str *out, struct strbuf *scratch)
 {
-    struct token token = {0};
-    if (!token_expect(&reader->tok, &token, token_atom))
-        return (struct symbol) {0};
-    return token.value.s;
-}
+    if (!reader_ok(in)) return false;
 
-struct symbol reader_symbol(struct reader *reader)
-{
-    struct token token = {0};
-    return token_expect(&reader->tok, &token, token_symbol) ?
-        token.value.s : (struct symbol) {0};
-}
+    struct token t = {0};
+    if (!token_expect(&in->tok, &t, token_string)) return false;
 
-hash_val reader_symbol_hash(struct reader *reader)
-{
-    struct token token = {0};
-    if (!token_expect(&reader->tok, &token, token_symbol)) return 0;
-    return symbol_hash(&token.value.s);
-}
-
-uint64_t reader_symbol_table(
-        struct reader *reader, struct reader_table *table, size_t len)
-{
-    if (len && unlikely(!table[0].hash)) {
-        for (size_t i = 0; i < len; ++i) {
-            struct str s = make_str_cstr_n(table[i].str, symbol_cap + 1);
-            assert(s.len <= symbol_cap);
-            table[i].hash = str_hash(s);
-        }
+    if (!(t.flags & token_flag_escaped)) {
+        *out = t.value.s;
+        return true;
     }
 
-    struct symbol sym = reader_symbol(reader);
-    hash_val hash = symbol_hash(&sym);
-
-    for (size_t i = 0; i < len; ++i)
-        if (hash == table[i].hash)
-            return table[i].value;
-
-    token_errf(&reader->tok, "symbol '%s' not in table", sym.c);
-    return 0;
+    token_unescape(t.value.s, scratch);
+    *out = strbuf_str(scratch);
+    return true;
 }
 
-void reader_expect(struct reader *reader, hash_val hash)
+bool reader_sym_or_str(struct reader *in, struct str *out, struct strbuf *scratch)
 {
-    struct symbol key = reader_symbol(reader);
-    if (likely(hash == symbol_hash(&key))) return;
+    if (!reader_ok(in)) return false;
+    if (reader_peek(in) == token_string)
+        return reader_str_view(in, out, scratch);
+    return reader_sym(in, out);
+}
 
-    token_errf(&reader->tok, "unexpected field key '%s'", key.c);
+bool reader_expect_str(struct reader *in, struct str key)
+{
+    if (!reader_ok(in)) return false;
+
+    struct str sym = {0};
+    if (!reader_sym(in, &sym)) return false;
+    if (likely(str_eq(sym, key))) return true;
+
+    reader_errf(in, "unexpected field key '%.*s' (expected '%.*s')",
+            (int) locus_min(sym.len, (size_t) 64), sym.str,
+            (int) locus_min(key.len, (size_t) 64), key.str);
+    return false;
+}
+
+bool reader_expect(struct reader *in, const char *key)
+{
+    return reader_expect_str(in, make_str_cstr(key));
+}
+
+bool reader_table_find(
+        struct str key, const struct reader_table *table, size_t len, uint64_t *out)
+{
+    for (size_t i = 0; i < len; ++i) {
+        if (str_eq(key, table[i].key)) {
+            *out = table[i].value;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool reader_table(
+        struct reader *in, const struct reader_table *table, size_t len, uint64_t *out)
+{
+    if (!reader_ok(in)) return false;
+
+    struct str sym = {0};
+    if (!reader_sym(in, &sym)) return false;
+    if (reader_table_find(sym, table, len, out)) return true;
+
+    reader_errf(in, "symbol '%.*s' not in table",
+            (int) locus_min(sym.len, (size_t) 64), sym.str);
+    return false;
+}
+
+void reader_err(struct reader *in, const char *msg)
+{
+    token_err(&in->tok, msg);
+}
+
+void reader_errf(struct reader *in, const char *fmt, ...)
+{
+    in->tok.ok = false;
+    if (!in->tok.err_fn) return;
+
+    char msg[256] = {0};
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+
+    in->tok.err_fn(in->tok.err_ctx, &in->tok, msg);
 }
 
 
@@ -136,126 +324,302 @@ void reader_expect(struct reader *reader, hash_val hash)
 // writer
 // -----------------------------------------------------------------------------
 
+extern inline bool writer_ok(const struct writer *);
+
 constexpr size_t writer_chunks = sys_page_len;
 
-static void writer_ensure(struct writer *writer, size_t len)
+static bool writer_ensure(struct writer *out, size_t len)
 {
-    size_t avail = writer->end - writer->it;
-    if (likely(len <= avail)) return;
+    if (!out->ok) return false;
 
-    const size_t cap_old = writer->end - writer->base;
-    const size_t len_old = writer->it - writer->base;
+    size_t avail = (size_t) (out->end - out->it);
+    if (likely(len <= avail)) return true;
+
+    const size_t cap_old = (size_t) (out->end - out->base);
+    const size_t len_old = (size_t) (out->it - out->base);
     size_t len_new = 0;
-    if (ckd_add(&len_new, len_old, len))
-        failf("config writer size overflow: '%zu' + '%zu'", len_old, len);
-    assert(len_new > cap_old);
+    if (ckd_add(&len_new, len_old, len)) {
+        errf("config writer size overflow: '%zu' + '%zu'", len_old, len);
+        out->ok = false;
+        return false;
+    }
 
-    size_t cap = cap_old;
-    while (len_new >= cap) cap += writer_chunks;
+    if (out->mem) {
+        out->mem->len = len_old;
+        (void) strbuf_grow_tail(out->mem, len);
+        out->base = out->mem->str;
+        out->it = out->base + len_old;
+        out->end = out->base + out->mem->cap - 1;
+        return true;
+    }
 
-    if (writer->fd >= 0 && ftruncate(writer->fd, cap) == -1)
-        failf_errno("unable to grow config file '%lx'", cap);
+    size_t cap = cap_old ? cap_old : writer_chunks;
+    while (cap < len_new) {
+        if (ckd_mul(&cap, cap, 2)) {
+            cap = (len_new + writer_chunks - 1) & ~(writer_chunks - 1);
+            if (cap < len_new) {
+                err("config writer size overflow");
+                out->ok = false;
+                return false;
+            }
+            break;
+        }
+    }
 
-    void *base = mremap(writer->base, cap_old, cap, MREMAP_MAYMOVE);
+    if (out->fd >= 0 && ftruncate(out->fd, (off_t) cap) == -1) {
+        errf_errno("unable to grow config file '%s' to '%zu'", out->path, cap);
+        out->ok = false;
+        return false;
+    }
+
+    void *base = mremap(out->base, cap_old, cap, MREMAP_MAYMOVE);
     if (base == MAP_FAILED) {
-        failf_errno("unable to remap '%p' from '%zu' to '%zu'",
-                writer->base, cap_old, cap);
+        errf_errno("unable to remap '%s' from '%zu' to '%zu'",
+                out->path ? out->path : "<mem>", cap_old, cap);
+        out->ok = false;
+        return false;
     }
 
-    writer->base = base;
-    writer->it = writer->base + len_old;
-    writer->end = writer->base + cap;
+    out->base = base;
+    out->it = out->base + len_old;
+    out->end = out->base + cap;
+    return true;
 }
 
-static void writer_write(struct writer *writer, const char *src, size_t len)
+static void writer_write(struct writer *out, const char *src, size_t len)
 {
-    writer_ensure(writer, len);
-    memcpy(writer->it, src, len);
-    writer->it += len;
+    if (!len) return;
+    if (!writer_ensure(out, len)) return;
+    memcpy(out->it, src, len);
+    out->it += len;
 }
 
-static void writer_fill(struct writer *writer, char val, size_t len)
+static void writer_fill(struct writer *out, char val, size_t len)
 {
-    writer_ensure(writer, len);
-    memset(writer->it, val, len);
-    writer->it += len;
+    if (!len) return;
+    if (!writer_ensure(out, len)) return;
+    memset(out->it, (unsigned char) val, len);
+    out->it += len;
 }
 
-static void writer_out(struct writer *writer, char val)
+static void writer_out(struct writer *out, char val)
 {
-    writer_fill(writer, val, 1);
+    writer_fill(out, val, 1);
 }
 
-static char writer_prev(struct writer *writer)
+static char writer_prev(const struct writer *out)
 {
-    return writer->it == writer->base ? 0 : *(writer->it - 1);
+    return out->it == out->base ? 0 : *(out->it - 1);
 }
 
-static void writer_space(struct writer *writer)
+static void writer_space(struct writer *out)
 {
-    switch (writer_prev(writer)) {
+    switch (writer_prev(out))
+    {
     case '\0': case '\n': case ' ': case '(': { break; }
-    default: { writer_out(writer, ' '); }
+    default: { writer_out(out, ' '); break; }
     }
 }
 
-void writer_line(struct writer *writer)
+void writer_line(struct writer *out)
 {
-    writer_out(writer, '\n');
-    writer_fill(writer, ' ', writer->depth * 2);
+    writer_out(out, '\n');
+    writer_fill(out, ' ', out->depth * 2);
 }
 
-void writer_open(struct writer *writer)
+void writer_open(struct writer *out)
 {
-    writer_space(writer);
-    writer_out(writer, '(');
-    writer->depth++;
+    writer_space(out);
+    writer_out(out, '(');
+    out->depth++;
 }
 
-void writer_open_nl(struct writer *writer)
+void writer_open_nl(struct writer *out)
 {
-    writer_line(writer);
-    writer_open(writer);
+    writer_line(out);
+    writer_open(out);
 }
 
-void writer_close(struct writer *writer)
+void writer_open_form(struct writer *out, const char *key)
 {
-    assert(writer->depth > 0);
-    writer_out(writer, ')');
-    writer->depth--;
+    if (out->it != out->base) writer_line(out);
+    writer_open(out);
+    writer_sym_cstr(out, key);
 }
 
-void writer_u64(struct writer *writer, uint64_t val)
+void writer_close(struct writer *out)
 {
-    char str[2 + 16] = { '0', 'x' };
-    size_t len = str_utox(val, str + 2, sizeof(str) - 2);
-    assert(len + 2 == sizeof(str));
-
-    writer_space(writer);
-    writer_write(writer, str, sizeof(str));
+    assert(out->depth > 0);
+    writer_out(out, ')');
+    out->depth--;
 }
 
-void writer_word(struct writer *writer, int64_t val)
+void writer_close_nl(struct writer *out)
 {
-    char str[21] = {0};
-    size_t len = str_utoa(val, str, sizeof(str));
-    assert(len == sizeof(str));
-
-    writer_space(writer);
-    writer_write(writer, str, sizeof(str));
+    assert(out->depth > 0);
+    out->depth--;
+    writer_line(out);
+    writer_out(out, ')');
 }
 
-void writer_symbol(struct writer *writer, const struct symbol *val)
+void writer_i64(struct writer *out, int64_t val)
 {
-    writer_space(writer);
-    writer_write(writer, val->c, val->len);
+    char buf[32] = {0};
+    int n = snprintf(buf, sizeof(buf), "%ld", val);
+    assert(n > 0 && (size_t) n < sizeof(buf));
+
+    writer_space(out);
+    writer_write(out, buf, (size_t) n);
 }
 
-void writer_atom(struct writer *writer, const struct symbol *val)
+void writer_u64(struct writer *out, uint64_t val)
 {
-    writer_space(writer);
-    writer_out(writer, '!');
-    writer_write(writer, val->c, val->len);
+    char buf[32] = {0};
+    int n = snprintf(buf, sizeof(buf), "%lu", val);
+    assert(n > 0 && (size_t) n < sizeof(buf));
+
+    writer_space(out);
+    writer_write(out, buf, (size_t) n);
+}
+
+void writer_hex(struct writer *out, uint64_t val)
+{
+    char buf[32] = {0};
+    int n = snprintf(buf, sizeof(buf), "0x%lx", val);
+    assert(n > 0 && (size_t) n < sizeof(buf));
+
+    writer_space(out);
+    writer_write(out, buf, (size_t) n);
+}
+
+void writer_f64(struct writer *out, double val)
+{
+    assert(isfinite(val));
+    if (val == 0.0) val = 0.0;
+
+    char buf[64] = {0};
+    int n = snprintf(buf, sizeof(buf), "%.17g", val);
+    assert(n > 0 && (size_t) n < sizeof(buf));
+    size_t len = (size_t) n;
+
+    // Ensure a decimal point so values always round-trip as token_float.
+    if (!memchr(buf, '.', len)) {
+        char *exp = memchr(buf, 'e', len);
+        if (!exp) exp = memchr(buf, 'E', len);
+        if (exp) {
+            size_t tail = len - (size_t) (exp - buf);
+            assert(len + 2 < sizeof(buf));
+            memmove(exp + 2, exp, tail + 1);
+            exp[0] = '.';
+            exp[1] = '0';
+            len += 2;
+        }
+        else {
+            assert(len + 2 < sizeof(buf));
+            buf[len++] = '.';
+            buf[len++] = '0';
+            buf[len] = '\0';
+        }
+    }
+
+    writer_space(out);
+    writer_write(out, buf, len);
+}
+
+void writer_bool(struct writer *out, bool val)
+{
+    writer_space(out);
+    if (val) writer_write(out, "true", 4);
+    else writer_write(out, "false", 5);
+}
+
+void writer_sym(struct writer *out, struct str val)
+{
+    assert(token_is_symbol(val));
+    writer_space(out);
+    writer_write(out, val.str, val.len);
+}
+
+void writer_sym_cstr(struct writer *out, const char *key)
+{
+    writer_sym(out, make_str_cstr(key));
+}
+
+void writer_str(struct writer *out, struct str val)
+{
+    writer_space(out);
+    writer_out(out, '"');
+
+    for (size_t i = 0; i < val.len; ++i) {
+        char c = val.str[i];
+        switch (c)
+        {
+        case '"':  { writer_write(out, "\\\"", 2); break; }
+        case '\\': { writer_write(out, "\\\\", 2); break; }
+        case '\n': { writer_write(out, "\\n", 2); break; }
+        case '\t': { writer_write(out, "\\t", 2); break; }
+        case '\r': { writer_write(out, "\\r", 2); break; }
+        default:   { writer_out(out, c); break; }
+        }
+    }
+
+    writer_out(out, '"');
+}
+
+void writer_field_i64(struct writer *out, const char *key, int64_t val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_i64(out, val);
+    writer_close(out);
+}
+
+void writer_field_u64(struct writer *out, const char *key, uint64_t val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_u64(out, val);
+    writer_close(out);
+}
+
+void writer_field_hex(struct writer *out, const char *key, uint64_t val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_hex(out, val);
+    writer_close(out);
+}
+
+void writer_field_f64(struct writer *out, const char *key, double val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_f64(out, val);
+    writer_close(out);
+}
+
+void writer_field_bool(struct writer *out, const char *key, bool val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_bool(out, val);
+    writer_close(out);
+}
+
+void writer_field_sym(struct writer *out, const char *key, struct str val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_sym(out, val);
+    writer_close(out);
+}
+
+void writer_field_str(struct writer *out, const char *key, struct str val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_str(out, val);
+    writer_close(out);
 }
 
 
@@ -263,168 +627,204 @@ void writer_atom(struct writer *writer, const struct symbol *val)
 // config
 // -----------------------------------------------------------------------------
 
-static bool reader_init(struct reader *reader, const char *path)
+static bool writer_init_file(struct writer *out, const char *path)
 {
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) {
-        errf_errno("unable to open config '%s'", path);
-        return false;
-    }
-
-    struct stat st = {0};
-    if (fstat(fd, &st) == -1) {
-        errf_errno("unable to stat config '%s'", path);
-        close(fd);
-        return false;
-    }
-
-    if (st.st_size <= 0) {
-        errf("unable to mmap empty config '%s'", path);
-        close(fd);
-        return false;
-    }
-
-    size_t len = (size_t) st.st_size;
-    const char *ptr = mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
-
-    if (ptr == MAP_FAILED) {
-        errf_errno("unable to mmap config '%s'", path);
-        return false;
-    }
-
-    reader->file = (struct mfile) { .ptr = ptr, .len = len };
-    reader->ctx = token_ctx_alloc(
-            &reader->tok, path, reader->file.ptr, reader->file.len);
-    return true;
-}
-
-static bool reader_free(struct reader *reader)
-{
-    mfile_close(&reader->file);
-    if (!reader->ctx) return false;
-
-    bool ok = token_ctx_ok(reader->ctx);
-    token_ctx_free(reader->ctx);
-    reader->ctx = nullptr;
-    return ok;
-}
-
-static bool writer_init(struct writer *writer, const char *path)
-{
-    writer->path = path;
-    writer->depth = 0;
-
-    writer->fd = file_create_tmp(path, writer_chunks);
-    if (writer->fd < 0) goto fail_create;
+    *out = (struct writer) {
+        .fd = file_create_tmp(path, writer_chunks),
+        .path = path,
+        .ok = true,
+    };
+    if (out->fd < 0) return false;
 
     const size_t cap = writer_chunks;
-    writer->base = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, writer->fd, 0);
-    if (writer->base == MAP_FAILED) {
+    out->base = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, out->fd, 0);
+    if (out->base == MAP_FAILED) {
         errf_errno("unable to mmap config tmp file '%s'", path);
-        goto fail_mmap;
+        out->base = nullptr;
+        close(out->fd);
+        out->fd = -1;
+        out->ok = false;
+        file_tmp_unlink(path);
+        return false;
     }
 
-    writer->end = writer->base + cap;
-    writer->it = writer->base;
-    return true;
-
-  fail_mmap:
-    writer->base = nullptr;
-    close(writer->fd);
-    writer->fd = -1;
-    file_tmp_unlink(path);
-  fail_create:
-    return false;
-}
-
-static bool writer_free(struct writer *writer)
-{
-    assert(writer->base);
-    assert(writer->fd >= 0);
-
-    writer_out(writer, '\n');
-
-    size_t len = writer->it - writer->base;
-    if (ftruncate(writer->fd, len) == -1)
-        failf_errno("unable to truncate '%d' to '%zu'", writer->fd, len);
-
-    if (msync(writer->base, len, MS_SYNC) == -1)
-        failf_errno("unable to msync '%d'", writer->fd);
-
-    if (munmap(writer->base, writer->end - writer->base) == -1)
-        failf_errno("unable to unmap writer for '%s'", writer->path);
-
-    writer->base = nullptr;
-    writer->it = nullptr;
-    writer->end = nullptr;
-
-    close(writer->fd);
-    writer->fd = -1;
-
-    file_tmp_swap(writer->path);
+    out->it = out->base;
+    out->end = out->base + cap;
     return true;
 }
 
-struct reader *config_read(struct config *config, const char *path)
+struct reader *config_read(struct config *cfg, const char *path)
 {
-    *config = (struct config) {0};
-    size_t path_len = strnlen(path, sizeof(config->path));
-    if (path_len >= sizeof(config->path)) {
+    *cfg = (struct config) {0};
+    if (!path || !path[0]) {
+        err("invalid config path");
+        return nullptr;
+    }
+
+    size_t path_len = strnlen(path, sizeof(cfg->path));
+    if (path_len >= sizeof(cfg->path)) {
         errf("config path too long: '%s'", path);
         return nullptr;
     }
+    memcpy(cfg->path, path, path_len + 1);
 
-    memcpy(config->path, path, path_len + 1);
-    if (!reader_init(&config->impl.read, config->path)) return nullptr;
-
-    config->mode = config_mode_read;
-    return &config->impl.read;
-}
-
-struct reader *config_read_mem(
-        struct config *config, const char *name, const char *data, size_t len)
-{
-    *config = (struct config) { .mode = config_mode_read };
-
-    struct reader *reader = &config->impl.read;
-    reader->ctx = token_ctx_alloc(
-            &reader->tok, name ? name : "<mem>", data ? data : "", data ? len : 0);
-    if (!reader->ctx) {
-        config->mode = config_mode_nil;
+    struct reader *reader = &cfg->impl.read;
+    if (!mfile_open_opt(cfg->path, true, &reader->file))
         return nullptr;
-    }
 
+    token_init(&reader->tok, cfg->path,
+            reader->file.ptr ? reader->file.ptr : "", reader->file.len);
+    cfg->mode = config_mode_read;
     return reader;
 }
 
-struct writer *config_write(struct config *config, const char *path)
+struct reader *config_read_mem(
+        struct config *cfg, const char *name, const char *data, size_t len)
 {
-    *config = (struct config) { .impl.write.fd = -1 };
-    size_t path_len = strnlen(path, sizeof(config->path));
-    if (path_len + 5 > sizeof(config->path)) {
+    *cfg = (struct config) { .mode = config_mode_read };
+
+    struct reader *reader = &cfg->impl.read;
+    token_init(&reader->tok, name ? name : "<mem>", data ? data : "", data ? len : 0);
+    return reader;
+}
+
+struct writer *config_write(struct config *cfg, const char *path)
+{
+    *cfg = (struct config) { .impl.write.fd = -1 };
+    if (!path || !path[0]) {
+        err("invalid config path");
+        return nullptr;
+    }
+
+    size_t path_len = strnlen(path, sizeof(cfg->path));
+    if (path_len + 5 > sizeof(cfg->path)) {
         errf("config path too long: '%s'", path);
         return nullptr;
     }
 
-    memcpy(config->path, path, path_len + 1);
-    if (!writer_init(&config->impl.write, config->path)) return nullptr;
+    memcpy(cfg->path, path, path_len + 1);
+    if (!writer_init_file(&cfg->impl.write, cfg->path)) return nullptr;
 
-    config->mode = config_mode_write;
-    return &config->impl.write;
+    cfg->mode = config_mode_write;
+    return &cfg->impl.write;
 }
 
-bool config_close(struct config *config)
+struct writer *config_write_mem(struct config *cfg, struct strbuf *out)
 {
+    assert(out);
+    *cfg = (struct config) { .mode = config_mode_write_mem };
+
+    strbuf_clear(out);
+    strbuf_reserve(out, 256);
+
+    struct writer *w = &cfg->impl.write;
+    *w = (struct writer) {
+        .fd = -1,
+        .mem = out,
+        .base = out->str,
+        .it = out->str,
+        .end = out->str + out->cap - 1,
+        .ok = true,
+    };
+    return w;
+}
+
+bool config_commit(struct config *cfg)
+{
+    if (cfg->mode == config_mode_write_mem) {
+        struct writer *w = &cfg->impl.write;
+        if (!w->ok) {
+            config_close(cfg);
+            return false;
+        }
+
+        writer_out(w, '\n');
+        if (!w->ok) {
+            config_close(cfg);
+            return false;
+        }
+
+        w->mem->len = (size_t) (w->it - w->base);
+        w->mem->str[w->mem->len] = '\0';
+        cfg->mode = config_mode_nil;
+        return true;
+    }
+
+    assert(cfg->mode == config_mode_write);
+    struct writer *w = &cfg->impl.write;
+    if (!w->ok) {
+        config_close(cfg);
+        return false;
+    }
+
+    writer_out(w, '\n');
+    if (!w->ok) {
+        config_close(cfg);
+        return false;
+    }
+
+    size_t len = (size_t) (w->it - w->base);
+    size_t cap = (size_t) (w->end - w->base);
     bool ok = true;
-    switch (config->mode)
+
+    if (ftruncate(w->fd, (off_t) len) == -1) {
+        errf_errno("unable to truncate '%s' to '%zu'", cfg->path, len);
+        ok = false;
+    }
+    if (ok && msync(w->base, len, MS_SYNC) == -1) {
+        errf_errno("unable to msync '%s'", cfg->path);
+        ok = false;
+    }
+    if (munmap(w->base, cap) == -1) {
+        errf_errno("unable to unmap writer for '%s'", cfg->path);
+        ok = false;
+    }
+
+    w->base = w->it = w->end = nullptr;
+    close(w->fd);
+    w->fd = -1;
+
+    if (!ok || !file_tmp_commit(cfg->path)) {
+        file_tmp_unlink(cfg->path);
+        cfg->mode = config_mode_nil;
+        return false;
+    }
+
+    cfg->mode = config_mode_nil;
+    return true;
+}
+
+void config_close(struct config *cfg)
+{
+    if (!cfg) return;
+
+    switch (cfg->mode)
     {
-    case config_mode_nil: { return true; }
-    case config_mode_read: { ok = reader_free(&config->impl.read); break; }
-    case config_mode_write: { ok = writer_free(&config->impl.write); break; }
+    case config_mode_nil: { return; }
+    case config_mode_read: { mfile_close(&cfg->impl.read.file); break; }
+    case config_mode_write:
+    {
+        struct writer *w = &cfg->impl.write;
+        if (w->base) {
+            munmap(w->base, (size_t) (w->end - w->base));
+            w->base = w->it = w->end = nullptr;
+        }
+        if (w->fd >= 0) {
+            close(w->fd);
+            w->fd = -1;
+        }
+        file_tmp_unlink(cfg->path);
+        break;
+    }
+    case config_mode_write_mem:
+    {
+        struct writer *w = &cfg->impl.write;
+        if (w->mem) strbuf_clear(w->mem);
+        w->base = w->it = w->end = nullptr;
+        break;
+    }
     default: { assert(false); }
     }
 
-    config->mode = config_mode_nil;
-    return ok;
+    cfg->mode = config_mode_nil;
 }

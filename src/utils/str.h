@@ -36,7 +36,7 @@ static_assert(sizeof(struct str) == 16);
     return make_str(cstr, len);
 }
 
-#define str_lit(lit) make_str(("" lit), sizeof("" lit) - 1)
+#define str_lit(lit) ((struct str) { .str = ("" lit), .len = sizeof("" lit) - 1 })
 
 [[nodiscard]] inline struct str str_nil(void) { return (struct str) {0}; }
 [[nodiscard]] inline bool str_is_nil(struct str s) { return !s.str && !s.len; }
@@ -195,6 +195,7 @@ size_t str_atox(struct str src, uint64_t *dst);
 [[nodiscard]] bool str_parse_i64(struct str src, int64_t *dst);
 [[nodiscard]] bool str_parse_u64(struct str src, uint64_t *dst);
 [[nodiscard]] bool str_parse_hex(struct str src, uint64_t *dst);
+[[nodiscard]] bool str_parse_f64(struct str src, double *dst);
 
 inline char str_hexchar(uint8_t val)
 {

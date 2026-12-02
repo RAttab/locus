@@ -22,14 +22,6 @@ static void token_exact_buf_free(struct token_exact_buf *buf)
     }
 }
 
-static void token_ctx_cleanup(struct token_ctx **ctx)
-{
-    if (ctx && *ctx) {
-        token_ctx_free(*ctx);
-        *ctx = nullptr;
-    }
-}
-
 static struct token_exact_buf token_exact_buf_make(const char *src, size_t len)
 {
     char *ptr = mem_alloc(len ? len : 1);
@@ -45,8 +37,7 @@ static void token_check_next(
         enum token_type exp_type,
         uint32_t exp_row,
         uint32_t exp_col,
-        uint32_t exp_pos,
-        uint32_t exp_len)
+        uint32_t exp_pos)
 {
     test_scope_push(loc, "exp_type=%s row=%u col=%u",
             token_type_str(exp_type), exp_row, exp_col);
@@ -57,9 +48,25 @@ static void token_check_next(
     expect_eq(t.row, exp_row);
     expect_eq(t.col, exp_col);
     expect_eq(t.pos, exp_pos);
-    expect_eq(t.len, exp_len);
 
     test_scope_pop();
+}
+
+struct token_err_capture
+{
+    size_t count;
+    size_t last_row;
+    size_t last_col;
+    char last_msg[256];
+};
+
+static void token_capture_err_fn(void *ctx, const struct tokenizer *tok, const char *msg)
+{
+    struct token_err_capture *cap = ctx;
+    cap->count++;
+    cap->last_row = tok->row;
+    cap->last_col = tok->col;
+    snprintf(cap->last_msg, sizeof(cap->last_msg), "%s", msg ? msg : "");
 }
 
 
@@ -72,29 +79,25 @@ static void t_token_type_str(void)
     expect_str_eq(token_type_str(token_nil), "eof");
     expect_str_eq(token_type_str(token_open), "open");
     expect_str_eq(token_type_str(token_close), "close");
-    expect_str_eq(token_type_str(token_atom), "atom");
-    expect_str_eq(token_type_str(token_atom_make), "atom_make");
     expect_str_eq(token_type_str(token_symbol), "symbol");
     expect_str_eq(token_type_str(token_number), "number");
-    expect_str_eq(token_type_str(token_reg), "register");
-    expect_str_eq(token_type_str(token_sep), "separator");
+    expect_str_eq(token_type_str(token_float), "float");
+    expect_str_eq(token_type_str(token_string), "string");
     expect_str_eq(token_type_str(token_comment), "comment");
 }
 
 static void t_token_empty_and_whitespace(void)
 {
     {
-        locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
-                token_exact_buf_make("", 0);
-        require_not_null(buf.ptr);
-
         struct tokenizer tok = {0};
-        token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
+        token_init(&tok, "empty_null", nullptr, 0);
+        expect(token_ok(&tok));
         expect(token_eof(&tok));
         expect_eq(token_inc(&tok), 0);
 
-        token_check_next(test_loc_here(), &tok, token_nil, 0, 0, 0, 0);
+        token_check_next(test_loc_here(), &tok, token_nil, 0, 0, 0);
         expect(token_eof(&tok));
+        expect(token_ok(&tok));
     }
 
     {
@@ -103,9 +106,10 @@ static void t_token_empty_and_whitespace(void)
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
-        token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
-        token_check_next(test_loc_here(), &tok, token_nil, 1, 3, 7, 0);
+        token_init(&tok, "ws", buf.ptr, buf.len);
+        token_check_next(test_loc_here(), &tok, token_nil, 1, 3, 7);
         expect(token_eof(&tok));
+        expect(token_ok(&tok));
     }
 }
 
@@ -117,8 +121,8 @@ static void t_token_comments(void)
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
-        token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
-        token_check_next(test_loc_here(), &tok, token_nil, 1, 15, 23, 0);
+        token_init(&tok, "cmt_skip", buf.ptr, buf.len);
+        token_check_next(test_loc_here(), &tok, token_nil, 1, 15, 23);
         expect(token_eof(&tok));
     }
 
@@ -128,121 +132,280 @@ static void t_token_comments(void)
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
-        token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
+        token_init(&tok, "cmt_keep", buf.ptr, buf.len);
         token_comments(&tok, true);
 
-        token_check_next(test_loc_here(), &tok, token_comment, 0, 0, 0, 4);
-        token_check_next(test_loc_here(), &tok, token_comment, 1, 0, 5, 4);
-        token_check_next(test_loc_here(), &tok, token_nil, 1, 4, 9, 0);
+        struct token t = {0};
+        require_not_null(token_expect(&tok, &t, token_comment));
+        expect_eq(t.row, 0U);
+        expect_eq(t.col, 0U);
+        expect(str_eq(t.value.s, str_lit("; c1")));
+
+        require_not_null(token_expect(&tok, &t, token_comment));
+        expect_eq(t.row, 1U);
+        expect_eq(t.col, 0U);
+        expect(str_eq(t.value.s, str_lit("; c2")));
+
+        token_check_next(test_loc_here(), &tok, token_nil, 1, 4, 9);
         expect(token_eof(&tok));
+        expect(token_ok(&tok));
     }
 }
 
 
 // -----------------------------------------------------------------------------
-// lexing values
+// symbols, numbers, floats, & strings
 // -----------------------------------------------------------------------------
 
-static void t_token_lex_symbols_atoms(void)
+static void t_token_sym_predicates(void)
+{
+    static constexpr char valid_chars[] = "azAZ09@_-*/=<>.:+";
+    for (size_t i = 0; i < sizeof(valid_chars) - 1; ++i)
+        expect(token_sym_char(valid_chars[i]));
+
+    static constexpr char invalid_chars[] = "#$!?()\"; \t\n";
+    for (size_t i = 0; i < sizeof(invalid_chars) - 1; ++i)
+        expect(!token_sym_char(invalid_chars[i]));
+
+    static const char *const valid_syms[] = {
+        "-", ".", "..", ".foo", "--flag", "->", "-foo", "-.5",
+        "window.width", "ui:toolbar", "v1.0", "dungeon:stone_wall",
+        "@a+b/c=1<2>3*", "abcdefghijklmnopqrstuvwxyz0123456789_long",
+    };
+    for (size_t i = 0; i < array_len(valid_syms); ++i) {
+        test_scope("valid_sym[%zu]", i) {
+            expect(token_is_symbol(make_str_cstr(valid_syms[i])));
+        }
+    }
+
+    static const char *const invalid_syms[] = {
+        "", "0", "9a", "-1", "-0", ".5", ".0", "a#b", "a$b", "a!b", "a?b", "a b",
+    };
+    for (size_t i = 0; i < array_len(invalid_syms); ++i) {
+        test_scope("invalid_sym[%zu]", i) {
+            expect(!token_is_symbol(make_str_cstr(invalid_syms[i])));
+        }
+    }
+}
+
+static void t_token_lex_symbols(void)
 {
     static const char src[] =
-            "( . sym_a @a+b/c=1<2>3* - !atom_x ?make_y "
-            "abcdefghijklmnopqrstuvwxyz1234)";
+            "( . .. .foo - --flag -> (-) window.width ui:toolbar v1.0 "
+            "dungeon:stone_wall sym_a @a+b/c=1<2>3* "
+            "abcdefghijklmnopqrstuvwxyz1234567890_unlimited)";
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
             token_exact_buf_make(src, sizeof(src) - 1);
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-            token_ctx_alloc(&tok, "syms", buf.ptr, buf.len);
-    require_not_null(ctx);
+    token_init(&tok, "syms", buf.ptr, buf.len);
 
     struct token t = {0};
+    require_not_null(token_expect(&tok, &t, token_open));
+
+    static const char *const exp_syms[] = {
+        ".", "..", ".foo", "-", "--flag", "->",
+    };
+    for (size_t i = 0; i < array_len(exp_syms); ++i) {
+        test_scope("sym1[%zu]", i) {
+            if (expect_not_null(token_expect(&tok, &t, token_symbol)))
+                expect(str_eq(t.value.s, make_str_cstr(exp_syms[i])));
+        }
+    }
 
     require_not_null(token_expect(&tok, &t, token_open));
-    expect_eq(t.len, 1U);
-
-    require_not_null(token_expect(&tok, &t, token_sep));
-    expect_eq(t.len, 1U);
-
     require_not_null(token_expect(&tok, &t, token_symbol));
-    expect_str_eq(t.value.s.c, "sym_a");
-    expect_eq(t.len, 5U);
+    expect(str_eq(t.value.s, str_lit("-")));
+    require_not_null(token_expect(&tok, &t, token_close));
 
-    require_not_null(token_expect(&tok, &t, token_symbol));
-    expect_str_eq(t.value.s.c, "@a+b/c=1<2>3*");
-
-    require_not_null(token_expect(&tok, &t, token_symbol));
-    expect_str_eq(t.value.s.c, "-");
-    expect_eq(t.len, 1U);
-
-    require_not_null(token_expect(&tok, &t, token_atom));
-    expect_str_eq(t.value.s.c, "atom_x");
-    expect_eq(t.len, 7U);
-
-    require_not_null(token_expect(&tok, &t, token_atom_make));
-    expect_str_eq(t.value.s.c, "make_y");
-    expect_eq(t.len, 7U);
-
-    require_not_null(token_expect(&tok, &t, token_symbol));
-    expect_eq(t.len, 30U);
-    expect_str_eq(t.value.s.c, "abcdefghijklmnopqrstuvwxyz1234");
+    static const char *const exp_syms2[] = {
+        "window.width", "ui:toolbar", "v1.0", "dungeon:stone_wall",
+        "sym_a", "@a+b/c=1<2>3*",
+        "abcdefghijklmnopqrstuvwxyz1234567890_unlimited",
+    };
+    for (size_t i = 0; i < array_len(exp_syms2); ++i) {
+        test_scope("sym2[%zu]", i) {
+            if (expect_not_null(token_expect(&tok, &t, token_symbol)))
+                expect(str_eq(t.value.s, make_str_cstr(exp_syms2[i])));
+        }
+    }
 
     require_not_null(token_expect(&tok, &t, token_close));
     require_not_null(token_expect(&tok, &t, token_nil));
-
-    expect(token_ctx_ok(ctx));
+    expect(token_ok(&tok));
 }
 
-static void t_token_lex_numbers_regs(void)
+static void t_token_lex_numbers(void)
 {
     static const char src[] =
-            "$0 $1 $2 $3 "
             "0 42 -42 -0 9223372036854775807 -9223372036854775808 "
+            "9223372036854775808 18446744073709551615 "
             "0x0 0x1aF 0xdeadbeef 0xffffffffffffffff";
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
             token_exact_buf_make(src, sizeof(src) - 1);
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-            token_ctx_alloc(&tok, "nums", buf.ptr, buf.len);
-    require_not_null(ctx);
+    token_init(&tok, "nums", buf.ptr, buf.len);
+
+    static const struct {
+        uint8_t flags;
+        int64_t i;
+        uint64_t u;
+    } exp_nums[] = {
+        { token_flag_nil, 0, 0 },
+        { token_flag_nil, 42, 42 },
+        { token_flag_neg, -42, 0 },
+        { token_flag_neg, 0, 0 },
+        { token_flag_nil, INT64_MAX, (uint64_t) INT64_MAX },
+        { token_flag_neg, INT64_MIN, 0 },
+        { token_flag_nil, 0, (uint64_t) INT64_MAX + 1ULL },
+        { token_flag_nil, 0, UINT64_MAX },
+        { token_flag_hex, 0, 0 },
+        { token_flag_hex, 0x1aF, 0x1aF },
+        { token_flag_hex, 0xdeadbeefLL, 0xdeadbeefULL },
+        { token_flag_hex, 0, UINT64_MAX },
+    };
 
     struct token t = {0};
-
-    for (int64_t r = 0; r < 4; ++r) {
-        require_not_null(token_expect(&tok, &t, token_reg));
-        expect_eq(t.len, 2U);
-        expect_eq(t.value.w, r);
-    }
-
-    static const int64_t exp_nums[] = {
-        0,
-        42,
-        -42,
-        0,
-        INT64_MAX,
-        INT64_MIN,
-        0,
-        0x1aF,
-        (int64_t) 0xdeadbeefULL,
-        (int64_t) UINT64_MAX,
-    };
     for (size_t i = 0; i < array_len(exp_nums); ++i) {
         test_scope("num[%zu]", i) {
-            expect_not_null(token_expect(&tok, &t, token_number));
-            expect_eq(t.value.w, exp_nums[i]);
+            if (expect_not_null(token_expect(&tok, &t, token_number))) {
+                expect_eq(t.flags, exp_nums[i].flags);
+                if (exp_nums[i].flags & token_flag_neg)
+                    expect_eq(t.value.i, exp_nums[i].i);
+                else
+                    expect_eq(t.value.u, exp_nums[i].u);
+            }
         }
     }
 
     require_not_null(token_expect(&tok, &t, token_nil));
-    expect(token_ctx_ok(ctx));
+    expect(token_ok(&tok));
+}
+
+static void t_token_lex_floats(void)
+{
+    static const char src[] =
+            "0.0 -0.5 .5 123. 123.456 1.5e2 1.5e-2 -1.5e-2 1.0E+3 1.5e-500 "
+            "0e0 -0. .0e1 1e-5 -.5";
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
+            token_exact_buf_make(src, sizeof(src) - 1);
+    require_not_null(buf.ptr);
+
+    struct tokenizer tok = {0};
+    token_init(&tok, "floats", buf.ptr, buf.len);
+
+    struct token t = {0};
+    static const double exp_floats[] = {
+        0.0, -0.5, 0.5, 123.0, 123.456, 150.0, 0.015, -0.015, 1000.0, 0.0,
+        0.0, 0.0, 0.0, 1e-5,
+    };
+    for (size_t i = 0; i < array_len(exp_floats); ++i) {
+        test_scope("float[%zu]", i) {
+            if (expect_not_null(token_expect(&tok, &t, token_float))) {
+                expect_near(t.value.f, exp_floats[i], 1e-12);
+                if (i == 11) expect(signbit(t.value.f));
+            }
+        }
+    }
+
+    // "-.5" starts with '-' followed by '.', so it lexes as a symbol.
+    require_not_null(token_expect(&tok, &t, token_symbol));
+    expect(str_eq(t.value.s, str_lit("-.5")));
+
+    require_not_null(token_expect(&tok, &t, token_nil));
+    expect(token_ok(&tok));
+}
+
+static void t_token_lex_strings_and_unescape(void)
+{
+    static const char src[] =
+            "\"\" \"hello world\" \"a\\\"b\\\\c\\n\\t\\r\" \"(parens ; semi)\"";
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
+            token_exact_buf_make(src, sizeof(src) - 1);
+    require_not_null(buf.ptr);
+
+    struct tokenizer tok = {0};
+    token_init(&tok, "strings", buf.ptr, buf.len);
+
+    static const struct {
+        const char *raw;
+        const char *decoded;
+        uint8_t flags;
+    } exp[] = {
+        { "",                  "",                 token_flag_nil },
+        { "hello world",       "hello world",      token_flag_nil },
+        { "a\\\"b\\\\c\\n\\t\\r", "a\"b\\c\n\t\r", token_flag_escaped },
+        { "(parens ; semi)",   "(parens ; semi)",  token_flag_nil },
+    };
+
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    struct token t = {0};
+    for (size_t i = 0; i < array_len(exp); ++i) {
+        test_scope("str[%zu]", i) {
+            if (expect_not_null(token_expect(&tok, &t, token_string))) {
+                expect_eq(t.flags, exp[i].flags);
+                expect(str_eq(t.value.s, make_str_cstr(exp[i].raw)));
+
+                strbuf_set_cstr(&sb, "stale");
+                token_str(&t, &sb);
+                expect_str_eq(strbuf_cstr(&sb), exp[i].decoded);
+                expect_eq(sb.len, strlen(exp[i].decoded));
+            }
+        }
+    }
+
+    // Direct token_unescape checks (empty, plain span, mixed escapes).
+    token_unescape(str_lit(""), &sb);
+    expect_eq(sb.len, 0U);
+    token_unescape(str_lit("plain"), &sb);
+    expect_str_eq(strbuf_cstr(&sb), "plain");
+    token_unescape(str_lit("x\\n\\t\\r\\\"\\\\y"), &sb);
+    expect_str_eq(strbuf_cstr(&sb), "x\n\t\r\"\\y");
+
+    require_not_null(token_expect(&tok, &t, token_nil));
+    expect(token_ok(&tok));
+
+    // Embedded NUL inside a string literal and as whitespace between symbols.
+    {
+        static constexpr char nul_str[] = "\"a\0b\"";
+        locus_cleanup(token_exact_buf_free) struct token_exact_buf nbuf =
+                token_exact_buf_make(nul_str, sizeof(nul_str) - 1);
+        require_not_null(nbuf.ptr);
+
+        struct tokenizer ntok = {0};
+        token_init(&ntok, "nul_str", nbuf.ptr, nbuf.len);
+        require_not_null(token_expect(&ntok, &t, token_string));
+        expect_eq(t.value.s.len, 3U);
+        token_str(&t, &sb);
+        expect_eq(sb.len, 3U);
+        expect_mem_eq(sb.str, "a\0b", 3);
+        require_not_null(token_expect(&ntok, &t, token_nil));
+        expect(token_ok(&ntok));
+    }
+
+    {
+        static constexpr char nul_ws[] = "a\0b";
+        locus_cleanup(token_exact_buf_free) struct token_exact_buf wbuf =
+                token_exact_buf_make(nul_ws, sizeof(nul_ws) - 1);
+        require_not_null(wbuf.ptr);
+
+        struct tokenizer wtok = {0};
+        token_init(&wtok, "nul_ws", wbuf.ptr, wbuf.len);
+        require_not_null(token_expect(&wtok, &t, token_symbol));
+        expect(str_eq(t.value.s, str_lit("a")));
+        require_not_null(token_expect(&wtok, &t, token_symbol));
+        expect(str_eq(t.value.s, str_lit("b")));
+        require_not_null(token_expect(&wtok, &t, token_nil));
+        expect(token_ok(&wtok));
+    }
 }
 
 
 // -----------------------------------------------------------------------------
-// exact EOF edge cases (unterminated heap buffers for ASan 1-byte OOB detection)
+// exact EOF edge cases & delimiter-bounded errors
 // -----------------------------------------------------------------------------
 
 static void token_check_exact_eof_valid_case(
@@ -250,33 +413,32 @@ static void token_check_exact_eof_valid_case(
         const char *src,
         size_t len,
         enum token_type exp_type,
-        uint32_t exp_len,
-        int64_t exp_w,
-        const char *exp_sym)
+        int64_t exp_i,
+        uint64_t exp_u,
+        const char *exp_s)
 {
     test_scope_push(loc, "type=%s len=%zu", token_type_str(exp_type), len);
 
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
             token_exact_buf_make(src, len);
-    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx = nullptr;
     if (!expect_not_null(buf.ptr)) goto out;
 
     struct tokenizer tok = {0};
-    ctx = token_ctx_alloc(&tok, "eof_ok", buf.ptr, buf.len);
-    if (!expect_not_null(ctx)) goto out;
+    token_init(&tok, "eof_ok", buf.ptr, buf.len);
 
     struct token t = {0};
     expect_eq(token_next(&tok, &t), &t);
     expect_eq(t.type, exp_type);
-    expect_eq(t.len, exp_len);
-    if (exp_type == token_number || exp_type == token_reg)
-        expect_eq(t.value.w, exp_w);
-    if (exp_sym)
-        expect_str_eq(t.value.s.c, exp_sym);
+    if (exp_type == token_number) {
+        if (t.flags & token_flag_neg) expect_eq(t.value.i, exp_i);
+        else expect_eq(t.value.u, exp_u);
+    }
+    if (exp_s)
+        expect(str_eq(t.value.s, make_str_cstr(exp_s)));
 
     expect_eq(token_next(&tok, &t)->type, token_nil);
     expect(token_eof(&tok));
-    expect(token_ctx_ok(ctx));
+    expect(token_ok(&tok));
 
   out:
     test_scope_pop();
@@ -286,7 +448,6 @@ static void token_check_exact_eof_error_case(
         struct test_loc loc,
         const char *src,
         size_t len,
-        enum token_type exp_type,
         const char *exp_err)
 {
     test_scope_push(loc, "len=%zu exp_err=\"%s\"", len, exp_err);
@@ -294,16 +455,14 @@ static void token_check_exact_eof_error_case(
 
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
             token_exact_buf_make(src, len);
-    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx = nullptr;
     if (!expect_not_null(buf.ptr)) goto out;
 
     struct tokenizer tok = {0};
-    ctx = token_ctx_alloc(&tok, "eof_err", buf.ptr, buf.len);
-    if (!expect_not_null(ctx)) goto out;
+    token_init(&tok, "eof_err", buf.ptr, buf.len);
 
     struct token t = {0};
-    expect_eq(token_next(&tok, &t)->type, exp_type);
-    expect(!token_ctx_ok(ctx));
+    expect_eq(token_next(&tok, &t)->type, token_nil);
+    expect(!token_ok(&tok));
 
     char err_buf[256] = {0};
     size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
@@ -316,24 +475,69 @@ static void token_check_exact_eof_error_case(
 
 static void t_token_exact_eof_edges(void)
 {
-    token_check_exact_eof_valid_case(test_loc_here(), "(", 1, token_open, 1, 0, nullptr);
-    token_check_exact_eof_valid_case(test_loc_here(), ")", 1, token_close, 1, 0, nullptr);
-    token_check_exact_eof_valid_case(test_loc_here(), ".", 1, token_sep, 1, 0, nullptr);
-    token_check_exact_eof_valid_case(test_loc_here(), "!", 1, token_atom, 1, 0, "");
-    token_check_exact_eof_valid_case(test_loc_here(), "?", 1, token_atom_make, 1, 0, "");
-    token_check_exact_eof_valid_case(test_loc_here(), "!a", 2, token_atom, 2, 0, "a");
-    token_check_exact_eof_valid_case(test_loc_here(), "?b", 2, token_atom_make, 2, 0, "b");
-    token_check_exact_eof_valid_case(test_loc_here(), "foo", 3, token_symbol, 3, 0, "foo");
-    token_check_exact_eof_valid_case(test_loc_here(), "123", 3, token_number, 3, 123, nullptr);
-    token_check_exact_eof_valid_case(test_loc_here(), "-7", 2, token_number, 2, -7, nullptr);
-    token_check_exact_eof_valid_case(test_loc_here(), "0xab", 4, token_number, 4, 0xab, nullptr);
-    token_check_exact_eof_valid_case(test_loc_here(), "$3", 2, token_reg, 2, 3, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "(", 1, token_open, 0, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), ")", 1, token_close, 0, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), ".", 1, token_symbol, 0, 0, ".");
+    token_check_exact_eof_valid_case(test_loc_here(), "-", 1, token_symbol, 0, 0, "-");
+    token_check_exact_eof_valid_case(test_loc_here(), "..", 2, token_symbol, 0, 0, "..");
+    token_check_exact_eof_valid_case(test_loc_here(), ".foo", 4, token_symbol, 0, 0, ".foo");
+    token_check_exact_eof_valid_case(test_loc_here(), "foo", 3, token_symbol, 0, 0, "foo");
+    token_check_exact_eof_valid_case(test_loc_here(), "123", 3, token_number, 0, 123, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "-7", 2, token_number, -7, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "0xab", 4, token_number, 0, 0xab, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "1.5", 3, token_float, 0, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), ".5", 2, token_float, 0, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "\"ok\"", 4, token_string, 0, 0, "ok");
+    token_check_exact_eof_valid_case(test_loc_here(), "\"\"", 2, token_string, 0, 0, "");
 
-    token_check_exact_eof_error_case(test_loc_here(), "$", 1, token_nil, "invalid register value: eof");
-    token_check_exact_eof_error_case(test_loc_here(), "-", 1, token_number, "number was truncated");
-    token_check_exact_eof_error_case(test_loc_here(), "0x", 2, token_number, "number was truncated");
-    token_check_exact_eof_error_case(test_loc_here(), "0x0xdead", 8, token_number, "number was truncated");
-    token_check_exact_eof_error_case(test_loc_here(), "0x0x1", 5, token_number, "number was truncated");
+    // Delimiter-bounded malformed number & float literals.
+    token_check_exact_eof_error_case(test_loc_here(), "123px", 5, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "-1x", 3, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1-2", 3, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1-2.5", 5, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "0x", 2, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "0x0xdead", 8, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "0x1.5", 5, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "-0x1", 4, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "0x1p2", 5, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "0X1p2", 5, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "-0x1p2", 6, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "0x1.5p2", 7, "invalid number literal");
+    token_check_exact_eof_error_case(test_loc_here(), "0X10", 4, "invalid number literal");
+    token_check_exact_eof_error_case(
+            test_loc_here(), "18446744073709551616", 20, "invalid number literal");
+    token_check_exact_eof_error_case(
+            test_loc_here(), "0x10000000000000000", 19, "invalid number literal");
+    token_check_exact_eof_error_case(
+            test_loc_here(), "999999999999999999999", 21, "invalid number literal");
+    token_check_exact_eof_error_case(
+            test_loc_here(), "-9223372036854775809", 20, "invalid number literal");
+
+    token_check_exact_eof_error_case(test_loc_here(), "1e", 2, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1e+", 3, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1e-", 3, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1.5e", 4, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1.5e+", 5, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1.5efoo", 7, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1.foo", 5, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "1.0e500", 7, "invalid float literal");
+    token_check_exact_eof_error_case(test_loc_here(), "-1.0e500", 8, "invalid float literal");
+
+    char long_float[140];
+    long_float[0] = '1';
+    long_float[1] = '.';
+    memset(long_float + 2, '0', sizeof(long_float) - 2);
+    token_check_exact_eof_error_case(
+            test_loc_here(), long_float, sizeof(long_float), "invalid float literal");
+
+    token_check_exact_eof_error_case(test_loc_here(), "\"", 1, "unterminated string");
+    token_check_exact_eof_error_case(test_loc_here(), "\"abc", 4, "unterminated string");
+    token_check_exact_eof_error_case(test_loc_here(), "\"abc\\", 5, "unterminated string");
+    token_check_exact_eof_error_case(test_loc_here(), "\"abc\\\"", 6, "unterminated string");
+    token_check_exact_eof_error_case(
+            test_loc_here(), "\"line1\nline2\"", 13, "unterminated string");
+    token_check_exact_eof_error_case(
+            test_loc_here(), "\"bad\\q\"", 7, "invalid string escape: \\q");
 
     // Unclosed parens reaching trailing spaces or comment at exact EOF.
     {
@@ -341,10 +545,10 @@ static void t_token_exact_eof_edges(void)
                 token_exact_buf_lit("(unclosed   ");
         require_not_null(buf.ptr);
         struct tokenizer tok = {0};
-        token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
+        token_init(&tok, "unclosed_ws", buf.ptr, buf.len);
         struct token t = {0};
         require_not_null(token_expect(&tok, &t, token_open));
-        token_goto_close(&tok, &t);
+        expect(!token_goto_close(&tok, &t));
         expect(token_eof(&tok));
     }
 
@@ -353,11 +557,60 @@ static void t_token_exact_eof_edges(void)
                 token_exact_buf_lit("(unclosed ; cmt");
         require_not_null(buf.ptr);
         struct tokenizer tok = {0};
-        token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
+        token_init(&tok, "unclosed_cmt", buf.ptr, buf.len);
         struct token t = {0};
         require_not_null(token_expect(&tok, &t, token_open));
-        token_goto_close(&tok, &t);
+        expect(!token_goto_close(&tok, &t));
         expect(token_eof(&tok));
+    }
+
+    // Delimiter-adjacent tokens at exact EOF without trailing whitespace.
+    {
+        static const struct {
+            const char *src;
+            size_t len;
+            enum token_type types[8];
+        } cases[] = {
+            { "(123)",       5, { token_open, token_number, token_close, token_nil } },
+            { "123\"str\"",   8, { token_number, token_string, token_nil } },
+            { "123;cmt",     7, { token_number, token_nil } },
+            { "foo\"bar\"",   8, { token_symbol, token_string, token_nil } },
+            { "(a)(b)",      6, { token_open, token_symbol, token_close, token_open,
+                                  token_symbol, token_close, token_nil } },
+        };
+
+        for (size_t i = 0; i < array_len(cases); ++i) {
+            test_scope("adj[%zu]", i) {
+                locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
+                        token_exact_buf_make(cases[i].src, cases[i].len);
+                if (expect_not_null(buf.ptr)) {
+                    struct tokenizer tok = {0};
+                    token_init(&tok, "adj", buf.ptr, buf.len);
+                    struct token t = {0};
+                    for (size_t j = 0; j < array_len(cases[i].types); ++j) {
+                        expect_eq(token_next(&tok, &t)->type, cases[i].types[j]);
+                        if (cases[i].types[j] == token_nil) break;
+                    }
+                    expect(token_eof(&tok));
+                    expect(token_ok(&tok));
+                }
+            }
+        }
+
+        // With comments enabled, "123;cmt" yields token_number then token_comment.
+        locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
+                token_exact_buf_lit("123;cmt");
+        require_not_null(buf.ptr);
+        struct tokenizer tok = {0};
+        token_init(&tok, "adj_cmt", buf.ptr, buf.len);
+        token_comments(&tok, true);
+        struct token t = {0};
+        require_not_null(token_expect(&tok, &t, token_number));
+        expect_eq(t.value.u, 123U);
+        require_not_null(token_expect(&tok, &t, token_comment));
+        expect(str_eq(t.value.s, str_lit(";cmt")));
+        require_not_null(token_expect(&tok, &t, token_nil));
+        expect(token_ok(&tok));
     }
 }
 
@@ -373,9 +626,7 @@ static void t_token_peek(void)
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-            token_ctx_alloc(&tok, "peek", buf.ptr, buf.len);
-    require_not_null(ctx);
+    token_init(&tok, "peek", buf.ptr, buf.len);
 
     struct token peek = {0};
     expect_eq(token_peek(&tok, &peek), &peek);
@@ -387,10 +638,19 @@ static void t_token_peek(void)
     struct token t = {0};
     expect_eq(token_next(&tok, &t)->type, token_open);
     expect_eq(token_peek(&tok, &peek)->type, token_symbol);
-    expect_str_eq(peek.value.s.c, "a");
+    expect(str_eq(peek.value.s, str_lit("a")));
     expect_eq(token_next(&tok, &t)->type, token_symbol);
-    expect_str_eq(t.value.s.c, "a");
-    expect(token_ctx_ok(ctx));
+    expect(str_eq(t.value.s, str_lit("a")));
+    expect(token_ok(&tok));
+
+    // Peeking a lex error latches tok->ok = false without advancing.
+    test_stderr_clear();
+    struct tokenizer err_tok = {0};
+    token_init(&err_tok, "peek_err", "#bad", 4);
+    expect_eq(token_peek(&err_tok, &peek)->type, token_nil);
+    expect(!token_ok(&err_tok));
+    expect_eq(err_tok.it, err_tok.base);
+    expect_null(token_expect(&err_tok, &t, token_nil));
 }
 
 static void t_token_expect(void)
@@ -400,22 +660,33 @@ static void t_token_expect(void)
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-            token_ctx_alloc(&tok, "expect", buf.ptr, buf.len);
-    require_not_null(ctx);
+    token_init(&tok, "expect", buf.ptr, buf.len);
 
     struct token t = {0};
     require_not_null(token_expect(&tok, &t, token_symbol));
-    expect_str_eq(t.value.s.c, "sym");
-    expect(token_ctx_ok(ctx));
+    expect(str_eq(t.value.s, str_lit("sym")));
+    expect(token_ok(&tok));
 
     test_stderr_clear();
     expect_null(token_expect(&tok, &t, token_symbol));
-    expect(!token_ctx_ok(ctx));
+    expect(!token_ok(&tok));
 
     char err_buf[256] = {0};
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
     expect_not_null(strstr(err_buf, "unexpected token: number != symbol"));
+
+    // Latched errors stay latched: token_expect(..., token_nil) after lex error returns nullptr.
+    test_stderr_clear();
+    struct tokenizer lex_err = {0};
+    token_init(&lex_err, "expect_err", "#bad", 4);
+    expect_null(token_expect(&lex_err, &t, token_nil));
+    expect(!token_ok(&lex_err));
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    expect_not_null(strstr(err_buf, "invalid character for symbol: #"));
+
+    test_stderr_clear();
+    expect_null(token_expect(&lex_err, &t, token_nil));
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 }
 
 static void t_token_goto_close(void)
@@ -425,28 +696,76 @@ static void t_token_goto_close(void)
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-            token_ctx_alloc(&tok, "nav", buf.ptr, buf.len);
-    require_not_null(ctx);
+    token_init(&tok, "nav", buf.ptr, buf.len);
 
     struct token t = {0};
     require_not_null(token_expect(&tok, &t, token_open));
-    token_goto_close(&tok, &t);
+    expect(token_goto_close(&tok, &t));
     expect(!token_eof(&tok));
 
     require_not_null(token_expect(&tok, &t, token_symbol));
-    expect_str_eq(t.value.s.c, "tail");
+    expect(str_eq(t.value.s, str_lit("tail")));
     expect_eq(token_next(&tok, &t)->type, token_nil);
-    expect(token_ctx_ok(ctx));
+    expect(token_ok(&tok));
 
-    // Calling token_goto_close on an already-closed token is a no-op.
+    // Closing ')' at the very last byte of the buffer must still return true.
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf_end =
+            token_exact_buf_lit("(a)");
+    require_not_null(buf_end.ptr);
+    struct tokenizer tok_end = {0};
+    token_init(&tok_end, "end_close", buf_end.ptr, buf_end.len);
+    require_not_null(token_expect(&tok_end, &t, token_open));
+    expect(token_goto_close(&tok_end, &t));
+    expect(token_eof(&tok_end));
+
+    // Calling token_goto_close on an already-closed token is a no-op returning true.
     struct tokenizer tok2 = {0};
-    token_init(&tok2, "() next", 7, nullptr, nullptr);
+    token_init(&tok2, "() next", "() next", 7);
     require_not_null(token_expect(&tok2, &t, token_open));
     require_not_null(token_expect(&tok2, &t, token_close));
-    token_goto_close(&tok2, &t);
+    expect(token_goto_close(&tok2, &t));
     require_not_null(token_expect(&tok2, &t, token_symbol));
-    expect_str_eq(t.value.s.c, "next");
+    expect(str_eq(t.value.s, str_lit("next")));
+
+    // Parens inside quoted strings (including escaped quotes) must not skew depth.
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf3 =
+            token_exact_buf_lit("(text \")(((\\\"\" \"(\") after");
+    require_not_null(buf3.ptr);
+
+    struct tokenizer tok3 = {0};
+    token_init(&tok3, "str_parens", buf3.ptr, buf3.len);
+    require_not_null(token_expect(&tok3, &t, token_open));
+    expect(token_goto_close(&tok3, &t));
+    require_not_null(token_expect(&tok3, &t, token_symbol));
+    expect(str_eq(t.value.s, str_lit("after")));
+    expect_eq(token_next(&tok3, &t)->type, token_nil);
+
+    // Trailing backslash before newline in unterminated string must not swallow ')'.
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf4 =
+            token_exact_buf_lit("(foo \"a\\\n) bar)");
+    require_not_null(buf4.ptr);
+
+    struct tokenizer tok4 = {0};
+    token_init(&tok4, "unterm_nl", buf4.ptr, buf4.len);
+    require_not_null(token_expect(&tok4, &t, token_open));
+    expect(token_goto_close(&tok4, &t));
+    require_not_null(token_expect(&tok4, &t, token_symbol));
+    expect(str_eq(t.value.s, str_lit("bar")));
+    require_not_null(token_expect(&tok4, &t, token_close));
+    expect_eq(token_next(&tok4, &t)->type, token_nil);
+
+    // Comments with parens must be skipped even if token_comments() is enabled.
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf5 =
+            token_exact_buf_lit("(a ; )))\n) next");
+    require_not_null(buf5.ptr);
+
+    struct tokenizer tok5 = {0};
+    token_init(&tok5, "cmt_close", buf5.ptr, buf5.len);
+    token_comments(&tok5, true);
+    require_not_null(token_expect(&tok5, &t, token_open));
+    expect(token_goto_close(&tok5, &t));
+    require_not_null(token_expect(&tok5, &t, token_symbol));
+    expect(str_eq(t.value.s, str_lit("next")));
 }
 
 
@@ -462,17 +781,17 @@ static void t_token_rowcol(void)
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    token_init(&tok, buf.ptr, buf.len, nullptr, nullptr);
+    token_init(&tok, "rowcol", buf.ptr, buf.len);
 
-    token_check_next(test_loc_here(), &tok, token_symbol, 0, 0, 0, 1);
-    token_check_next(test_loc_here(), &tok, token_symbol, 0, 9, 2, 1);
-    token_check_next(test_loc_here(), &tok, token_symbol, 2, 8, 17, 1);
-    token_check_next(test_loc_here(), &tok, token_nil, 2, 9, 18, 0);
+    token_check_next(test_loc_here(), &tok, token_symbol, 0, 0, 0);
+    token_check_next(test_loc_here(), &tok, token_symbol, 0, 9, 2);
+    token_check_next(test_loc_here(), &tok, token_symbol, 2, 8, 17);
+    token_check_next(test_loc_here(), &tok, token_nil, 2, 9, 18);
 }
 
-static void t_token_errors_and_ctx(void)
+static void t_token_errors_and_sink(void)
 {
-    // Invalid character skips token and reports 1-based row:col on stderr.
+    // Invalid character skips to delimiter and reports 1-based row:col on stderr.
     {
         test_stderr_clear();
         locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
@@ -480,57 +799,75 @@ static void t_token_errors_and_ctx(void)
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
-        locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-                token_ctx_alloc(&tok, "err.cfg", buf.ptr, buf.len);
-        require_not_null(ctx);
+        token_init(&tok, "err.cfg", buf.ptr, buf.len);
 
         struct token t = {0};
         expect_eq(token_next(&tok, &t)->type, token_nil);
-        expect(!token_ctx_ok(ctx));
+        expect(!token_ok(&tok));
 
         char err_buf[256] = {0};
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
         expect_not_null(strstr(err_buf, "err.cfg:2:9: invalid character for symbol: #"));
 
-        require_not_null(token_expect(&tok, &t, token_symbol));
-        expect_str_eq(t.value.s.c, "ok");
+        // token_next continues lexing after lex error while token_expect stays latched.
+        expect_eq(token_next(&tok, &t)->type, token_symbol);
+        expect(str_eq(t.value.s, str_lit("ok")));
+        expect(!token_ok(&tok));
+        expect_null(token_expect(&tok, &t, token_nil));
     }
 
-    // Overlong symbol, bad registers, truncated numbers, and expect mismatch.
+    // Bad string escape skips past closing quote and allows token_next to recover "ok".
     {
         test_stderr_clear();
-        locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
-                token_exact_buf_lit("abcdefghijklmnopqrstuvwxyz12345 $9 1-2 0x-1 sym");
-        require_not_null(buf.ptr);
-
+        static constexpr char bad_esc[] = "\"bad\\q\" ok";
         struct tokenizer tok = {0};
-        locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-                token_ctx_alloc(&tok, "bad.cfg", buf.ptr, buf.len);
-        require_not_null(ctx);
+        token_init(&tok, "esc.cfg", bad_esc, sizeof(bad_esc) - 1);
 
         struct token t = {0};
-        expect_eq(token_next(&tok, &t)->type, token_symbol);
-        expect_eq(t.len, 31U);
-        expect_eq(t.value.s.len, 30U);
+        expect_eq(token_next(&tok, &t)->type, token_nil);
+        expect(!token_ok(&tok));
 
-        expect_eq(token_next(&tok, &t)->type, token_reg);
-        expect_eq(t.value.w, 0);
-
-        expect_eq(token_next(&tok, &t)->type, token_number);
-        expect_eq(token_next(&tok, &t)->type, token_number);
-
-        expect_null(token_expect(&tok, &t, token_number));
-        expect(!token_ctx_ok(ctx));
-
-        char err_buf[512] = {0};
+        char err_buf[256] = {0};
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
-        expect_not_null(strstr(err_buf, "symbol is too long"));
-        expect_not_null(strstr(err_buf, "invalid register value: 9"));
-        expect_not_null(strstr(err_buf, "number was truncated"));
-        expect_not_null(strstr(err_buf, "unexpected token: symbol != number"));
+        expect_not_null(strstr(err_buf, "invalid string escape: \\q"));
+
+        expect_eq(token_next(&tok, &t)->type, token_symbol);
+        expect(str_eq(t.value.s, str_lit("ok")));
+        expect_eq(token_next(&tok, &t)->type, token_nil);
     }
 
-    // Long file name (>256 bytes) in token_ctx_err must clamp safely without overflow.
+    // Custom error sink captures errors without writing to stderr.
+    {
+        test_stderr_clear();
+        struct token_err_capture cap = {0};
+        struct tokenizer tok = {0};
+        token_init_err(&tok, "sink.cfg", "123px", 5, token_capture_err_fn, &cap);
+
+        struct token t = {0};
+        expect_eq(token_next(&tok, &t)->type, token_nil);
+        expect(!token_ok(&tok));
+        expect_eq(cap.count, 1U);
+        expect_not_null(strstr(cap.last_msg, "invalid number literal"));
+
+        char err_buf[128] = {0};
+        expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    }
+
+    // Null error sink latches token_ok == false silently.
+    {
+        test_stderr_clear();
+        struct tokenizer tok = {0};
+        token_init_err(&tok, "quiet.cfg", "\"unterm", 7, nullptr, nullptr);
+
+        struct token t = {0};
+        expect_eq(token_next(&tok, &t)->type, token_nil);
+        expect(!token_ok(&tok));
+
+        char err_buf[128] = {0};
+        expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    }
+
+    // Long file name (>256 bytes) in token_default_err must clamp safely without overflow.
     {
         test_stderr_clear();
         char long_name[300];
@@ -538,22 +875,16 @@ static void t_token_errors_and_ctx(void)
         long_name[sizeof(long_name) - 1] = '\0';
 
         struct tokenizer tok = {0};
-        locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-                token_ctx_alloc(&tok, long_name, "!", 1);
-        require_not_null(ctx);
+        token_init(&tok, long_name, "#", 1);
 
         struct token t = {0};
         expect_null(token_expect(&tok, &t, token_number));
-        expect(!token_ctx_ok(ctx));
+        expect(!token_ok(&tok));
 
         char err_buf[512] = {0};
         size_t n = test_stderr_read(err_buf, sizeof(err_buf));
         expect_gt(n, 0U);
         expect_le(n, 256U);
-
-        token_ctx_free(ctx);
-        ctx = nullptr;
-        token_ctx_free(nullptr);
     }
 }
 
@@ -569,11 +900,10 @@ static void token_fuzz_one(const uint8_t *data, size_t len, bool comments)
     require_not_null(buf.ptr);
 
     struct tokenizer tok = {0};
-    locus_cleanup(token_ctx_cleanup) struct token_ctx *ctx =
-            token_ctx_alloc(&tok, "fuzz.cfg", buf.ptr, buf.len);
-    require_not_null(ctx);
+    token_init(&tok, "fuzz.cfg", buf.ptr, buf.len);
     token_comments(&tok, comments);
 
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
     uint32_t prev_row = 0;
     uint32_t prev_col = 0;
     size_t steps = 0;
@@ -586,13 +916,12 @@ static void token_fuzz_one(const uint8_t *data, size_t len, bool comments)
         steps++;
 
         expect_eq(peek.type, next.type);
+        expect_eq(peek.flags, next.flags);
         expect_eq(peek.pos, next.pos);
-        expect_eq(peek.len, next.len);
         expect_eq(peek.row, next.row);
         expect_eq(peek.col, next.col);
 
         expect_le((size_t) next.pos, len);
-        expect_le((size_t) next.len, len - (size_t) next.pos);
         expect(next.row > prev_row || (next.row == prev_row && next.col >= prev_col));
         prev_row = next.row;
         prev_col = next.col;
@@ -600,30 +929,40 @@ static void token_fuzz_one(const uint8_t *data, size_t len, bool comments)
         switch (next.type)
         {
         case token_symbol:
-        case token_atom:
-        case token_atom_make:
         {
-            expect_le(next.value.s.len, symbol_cap);
-            if (next.value.s.len < symbol_cap)
-                expect_eq(next.value.s.c[next.value.s.len], '\0');
-            expect_eq(next.value.s.zero, '\0');
+            expect(token_is_symbol(next.value.s));
+            expect_ge((uintptr_t) next.value.s.str, (uintptr_t) buf.ptr);
+            expect_le((uintptr_t) next.value.s.str + next.value.s.len,
+                    (uintptr_t) buf.ptr + len);
             break;
         }
-        case token_reg:
+        case token_float:
         {
-            expect_ge(next.value.w, 0);
-            expect_le(next.value.w, 3);
+            expect(isfinite(next.value.f));
+            break;
+        }
+        case token_string:
+        {
+            expect_ge((uintptr_t) next.value.s.str, (uintptr_t) buf.ptr + 1);
+            expect_le((uintptr_t) next.value.s.str + next.value.s.len + 1,
+                    (uintptr_t) buf.ptr + len);
+            expect_eq(*(next.value.s.str - 1), '"');
+            expect_eq(next.value.s.str[next.value.s.len], '"');
+            token_str(&next, &sb);
             break;
         }
         case token_comment:
         {
             expect(comments);
+            expect_ge(next.value.s.len, 1U);
+            expect_eq(next.value.s.str[0], ';');
             break;
         }
         case token_open:
         {
             if (((next.pos + steps) & 3) == 0) {
-                token_goto_close(&tok, &next);
+                bool closed = token_goto_close(&tok, &next);
+                if (!closed) expect(token_eof(&tok));
                 expect(tok.row > prev_row ||
                        (tok.row == prev_row && tok.col >= prev_col));
                 prev_row = (uint32_t) tok.row;
@@ -662,7 +1001,7 @@ static void t_token_fuzz(void)
         }
         else {
             static constexpr char alpha[] =
-                    "()!?$.;\n\t\r -0123456789abcdefABCDEFxX_@+*/=<>";
+                    "().:;\"\\\n\t\r -0123456789abcdefABCDEFxX_@+*/=<>";
             len = test_fuzz_cstr(&fz, (char *) buf, sizeof(buf), alpha);
             if (test_fuzz_bool(&fz))
                 len = test_fuzz_mutate(&fz, buf, len, sizeof(buf));
@@ -677,19 +1016,21 @@ static void t_token_fuzz(void)
 // suite
 // -----------------------------------------------------------------------------
 
-
 static const struct test_case token_tests[] = {
     test_case(token_type_str),
     test_case(token_empty_and_whitespace),
     test_case(token_comments),
-    test_case(token_lex_symbols_atoms),
-    test_case(token_lex_numbers_regs),
+    test_case(token_sym_predicates),
+    test_case(token_lex_symbols),
+    test_case(token_lex_numbers),
+    test_case(token_lex_floats),
+    test_case(token_lex_strings_and_unescape),
     test_case(token_exact_eof_edges),
     test_case(token_peek),
     test_case(token_expect),
     test_case(token_goto_close),
     test_case(token_rowcol),
-    test_case(token_errors_and_ctx),
+    test_case(token_errors_and_sink),
     test_fuzz_case(token_fuzz),
 };
 

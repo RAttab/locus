@@ -129,12 +129,6 @@ bool ui_input_get_hex(struct ui_input *input, uint64_t *ret)
     return str_parse_hex(str_trim(strbuf_str(&input->buf)), ret);
 }
 
-bool ui_input_get_symbol(struct ui_input *input, struct symbol *ret)
-{
-    if (!input->buf.len) return false;
-    return symbol_parse(input->buf.str, input->buf.len, ret) >= 0;
-}
-
 static struct rect ui_input_inner(const struct ui_input *input)
 {
     unit x = input->w.x + input->s.pad.w;

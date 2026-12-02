@@ -8,6 +8,7 @@
 #include "utils.h"
 
 #include <fcntl.h>
+#include <float.h>
 #include <math.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -47,11 +48,11 @@ static void utils_join_path(
 #include "utils/heap_test.c"
 #include "utils/hset_test.c"
 #include "utils/htable_test.c"
+#include "utils/image_test.c"
 #include "utils/ring_test.c"
 #include "utils/rng_test.c"
 #include "utils/save_test.c"
 #include "utils/str_test.c"
-#include "utils/symbol_test.c"
 #include "utils/token_test.c"
 #include "utils/vec_test.c"
 
@@ -70,11 +71,11 @@ int main(int argc, char **argv)
         test_suite(heap),
         test_suite(hset),
         test_suite(htable),
+        test_suite(image),
         test_suite(ring),
         test_suite(rng),
         test_suite(save),
         test_suite(str),
-        test_suite(symbol),
         test_suite(token),
         test_suite(vec),
     };

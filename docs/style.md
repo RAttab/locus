@@ -60,7 +60,7 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
 
 | Category | Constructor / Init | Teardown | State Ops | Contract & Attributes | Examples |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Pure value (POD)** | `make_<type>(...)` | *(none)* | `<type>_nil()`, `<type>_is_nil(v)` | Value return; zero heap/OS resources. | `make_pos()`, `make_rgba()`, `make_rng()`, `make_symbol()`, `make_ui_layout()` |
+| **Pure value (POD)** | `make_<type>(...)` | *(none)* | `<type>_nil()`, `<type>_is_nil(v)` | Value return; zero heap/OS resources. | `make_pos()`, `make_rgba()`, `make_rng()`, `make_str()`, `make_ui_layout()` |
 | **Value-returned resource struct** | `<type>_new(...)`, `<type>_new_s(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Value return; caller owns struct; `_free` is `{0}`-safe and zeroes pointers. | `ui_button_new()`, `ui_tree_new()`, `ui_values_new()` |
 | **In-place struct** | `<type>_init(struct <type> *, ...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)`, `<type>_reset(...)` | Initializes via pointer; `_free` is `{0}`-safe and zeroes fields. | `bits_init()` / `bits_free()`, `heap_init()` / `heap_free()`, `strbuf_init()` / `strbuf_free()`, `htable_free()` |
 | **Heap object / FAM** | `<type>_alloc(...)`, `<type>_from(...)`, `<type>_clone(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Returns `struct <type> *` (`[[nodiscard, gnu::malloc]]`); `_free(nullptr)` is no-op. | `vec64_alloc()`, `hset_alloc()`, `hset_from()`, `save_mem_alloc()`, `ui_panel_alloc_menu()`, `threads_alloc()` |
@@ -88,6 +88,10 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
     default: { assert(false); }
     }
     ```
+- **Flat control flow & early returns**: Keep nesting shallow. Invert
+  conditions to handle short/special/error cases with early `return` or
+  `continue` (or `goto fail_*` when cleaning up resources) so the main path
+  stays at top-level indentation.
 - **Function size & decomposition**: Keep functions focused and concise. When
   a function grows large or needs section comments to separate distinct phases,
   extract each phase into a named `static` helper instead of commenting blocks

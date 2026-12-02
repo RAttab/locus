@@ -4,7 +4,7 @@
 */
 
 // -----------------------------------------------------------------------------
-// round-trip & growth tests
+// round-trip, write_mem, & growth tests
 // -----------------------------------------------------------------------------
 
 static void t_config_write_read_roundtrip(void)
@@ -18,102 +18,214 @@ static void t_config_write_read_roundtrip(void)
     utils_join_path(path, sizeof(path), dir.path, "roundtrip.cfg");
     utils_join_path(tmp_path, sizeof(tmp_path), dir.path, "roundtrip.cfg.tmp");
 
-    const struct symbol sym_val = make_symbol("dungeon_layer");
-    const struct symbol atom_val = make_symbol("oak_tree");
-    const struct symbol max30_val = make_symbol("abcdefghijklmnopqrstuvwxyz1234");
+    const struct str sym_val = str_lit("dungeon:stone_wall");
+    const struct str long_sym = str_lit("abcdefghijklmnopqrstuvwxyz1234567890_unlimited");
 
-    struct config wcfg;
-    struct writer *out = config_write(&wcfg, path);
-    require_not_null(out);
-    expect(file_exists(tmp_path));
+    {
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *out = config_write(&wcfg, path);
+        require_not_null(out);
+        expect(file_exists(tmp_path));
+        expect(writer_ok(out));
 
-    writer_open(out);
-    writer_symbol_str(out, "header");
-    writer_field(out, "version", word, 7);
-    writer_field(out, "flags", u64, 0x0123456789ABCDEFULL);
-    writer_field(out, "neg", word, -123456789LL);
-    writer_field(out, "min_i64", word, INT64_MIN);
-    writer_field(out, "max_i64", word, INT64_MAX);
-    writer_field(out, "max_u64", u64, UINT64_MAX);
-    writer_field(out, "layer", symbol, &sym_val);
-    writer_field(out, "kind", atom, &atom_val);
-    writer_field(out, "abcdefghijklmnopqrstuvwxyz1234", symbol, &max30_val);
+        writer_open_form(out, "header");
+        writer_field_i64(out, "version", 7);
+        writer_field_hex(out, "flags", 0x0123456789ABCDEFULL);
+        writer_field_i64(out, "neg", -123456789LL);
+        writer_field_i64(out, "min_i64", INT64_MIN);
+        writer_field_i64(out, "max_i64", INT64_MAX);
+        writer_field_u64(out, "over_i64", (uint64_t) INT64_MAX + 1ULL);
+        writer_field_u64(out, "max_u64", UINT64_MAX);
+        writer_field_f64(out, "scale", 1.25);
+        writer_field_bool(out, "enabled", true);
+        writer_field_bool(out, "hidden", false);
+        writer_field_sym(out, "layer.name", sym_val);
+        writer_field_sym(out, "long_key_abcdefghijklmnopqrstuvwxyz123456", long_sym);
+        writer_field_str(out, "title", str_lit("Dungeon\nLevel \"1\""));
 
-    writer_open_nl(out);
-    writer_symbol_str(out, "items");
-    for (int64_t i = 0; i < 3; ++i) {
-        writer_open_nl(out);
-        writer_symbol_str(out, "item");
-        writer_word(out, i * 100);
-        writer_u64(out, (uint64_t) (i + 1) << 32);
-        writer_atom(out, &atom_val);
-        writer_symbol(out, &sym_val);
-        writer_close(out);
+        writer_open_form(out, "items");
+        for (int64_t i = 0; i < 3; ++i) {
+            writer_open_nl(out);
+            writer_sym_cstr(out, "item");
+            writer_i64(out, i * 100 - 50);
+            writer_u64(out, (uint64_t) (i + 1) << 32);
+            writer_sym(out, sym_val);
+            writer_close(out);
+        }
+        writer_close_nl(out);
+        writer_close_nl(out);
+
+        expect(writer_ok(out));
+        expect(config_commit(&wcfg));
+        expect_eq(wcfg.mode, config_mode_nil);
     }
-    writer_line(out);
-    writer_close(out);
-    writer_close(out);
 
-    expect(config_close(&wcfg));
-    expect(config_close(&wcfg));
-    expect_eq(wcfg.mode, config_mode_nil);
     expect(file_exists(path));
     expect(!file_exists(tmp_path));
 
-    struct config rcfg;
+    locus_cleanup(config_close) struct config rcfg = {0};
     struct reader *in = config_read(&rcfg, path);
     require_not_null(in);
-
+    expect(reader_ok(in));
     expect(!reader_peek_eof(in));
     expect_eq(reader_peek(in), token_open);
 
-    reader_open(in);
-    reader_symbol_str(in, "header");
+    require(reader_open(in));
+    require(reader_expect(in, "header"));
 
-    expect_eq(reader_field(in, "version", word), 7);
-    expect_eq(reader_field(in, "flags", u64), 0x0123456789ABCDEFULL);
-    expect_eq(reader_field(in, "neg", word), -123456789LL);
-    expect_eq(reader_field(in, "min_i64", word), INT64_MIN);
-    expect_eq(reader_field(in, "max_i64", word), INT64_MAX);
-    expect_eq(reader_field(in, "max_u64", u64), UINT64_MAX);
+    int64_t i64_v = 0;
+    uint64_t u64_v = 0;
+    double f64_v = 0.0;
+    bool b_v = false;
+    struct str s_v = {0};
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
 
-    struct symbol got_sym = reader_field(in, "layer", symbol);
-    expect(symbol_eq(&got_sym, &sym_val));
+    expect(reader_open(in) && reader_expect(in, "version") &&
+           reader_i64(in, &i64_v) && reader_close(in));
+    expect_eq(i64_v, 7);
 
-    struct symbol got_atom = reader_field(in, "kind", atom_symbol);
-    expect(symbol_eq(&got_atom, &atom_val));
+    expect(reader_open(in) && reader_expect(in, "flags") &&
+           reader_u64(in, &u64_v) && reader_close(in));
+    expect_eq(u64_v, 0x0123456789ABCDEFULL);
 
-    struct symbol got_max30 = reader_field(in, "abcdefghijklmnopqrstuvwxyz1234", symbol);
-    expect(symbol_eq(&got_max30, &max30_val));
+    expect(reader_open(in) && reader_expect(in, "neg") &&
+           reader_i64(in, &i64_v) && reader_close(in));
+    expect_eq(i64_v, -123456789LL);
 
-    reader_open(in);
-    expect_eq(reader_symbol_hash(in), symbol_hash_c("items"));
+    expect(reader_open(in) && reader_expect(in, "min_i64") &&
+           reader_i64(in, &i64_v) && reader_close(in));
+    expect_eq(i64_v, INT64_MIN);
+
+    expect(reader_open(in) && reader_expect(in, "max_i64") &&
+           reader_i64(in, &i64_v) && reader_close(in));
+    expect_eq(i64_v, INT64_MAX);
+
+    expect(reader_open(in) && reader_expect(in, "over_i64") &&
+           reader_u64(in, &u64_v) && reader_close(in));
+    expect_eq(u64_v, (uint64_t) INT64_MAX + 1ULL);
+
+    expect(reader_open(in) && reader_expect(in, "max_u64") &&
+           reader_u64(in, &u64_v) && reader_close(in));
+    expect_eq(u64_v, UINT64_MAX);
+
+    expect(reader_open(in) && reader_expect(in, "scale") &&
+           reader_f64(in, &f64_v) && reader_close(in));
+    expect_near(f64_v, 1.25, 1e-12);
+
+    expect(reader_open(in) && reader_expect(in, "enabled") &&
+           reader_bool(in, &b_v) && reader_close(in));
+    expect(b_v);
+
+    expect(reader_open(in) && reader_expect(in, "hidden") &&
+           reader_bool(in, &b_v) && reader_close(in));
+    expect(!b_v);
+
+    expect(reader_open(in) && reader_expect(in, "layer.name") &&
+           reader_sym(in, &s_v) && reader_close(in));
+    expect(str_eq(s_v, sym_val));
+
+    expect(reader_open(in) && reader_expect(in, "long_key_abcdefghijklmnopqrstuvwxyz123456") &&
+           reader_sym(in, &s_v) && reader_close(in));
+    expect(str_eq(s_v, long_sym));
+
+    expect(reader_open(in) && reader_expect(in, "title") &&
+           reader_str(in, &sb) && reader_close(in));
+    expect_str_eq(strbuf_cstr(&sb), "Dungeon\nLevel \"1\"");
+
+    require(reader_open(in));
+    require(reader_expect_str(in, str_lit("items")));
 
     int64_t count = 0;
-    while (!reader_peek_close(in)) {
+    while (reader_more(in)) {
         test_scope("item[%ld]", count) {
-            reader_open(in);
-            reader_expect(in, symbol_hash_c("item"));
-            expect_eq(reader_word(in), count * 100);
-            expect_eq(reader_u64(in), (uint64_t) (count + 1) << 32);
-
-            struct symbol ia = reader_atom_symbol(in);
-            expect(symbol_eq(&ia, &atom_val));
-
-            struct symbol is = reader_symbol(in);
-            expect(symbol_eq(&is, &sym_val));
-            reader_close(in);
+            struct str item_key = {0};
+            expect(reader_open(in) && reader_sym(in, &item_key));
+            expect(str_eq(item_key, str_lit("item")));
+            expect(reader_i64(in, &i64_v));
+            expect_eq(i64_v, count * 100 - 50);
+            expect(reader_u64(in, &u64_v));
+            expect_eq(u64_v, (uint64_t) (count + 1) << 32);
+            expect(reader_sym(in, &s_v));
+            expect(str_eq(s_v, sym_val));
+            expect(reader_close(in));
         }
         count++;
     }
     expect_eq(count, 3);
-    reader_close(in);
-    reader_close(in);
+    expect(reader_close(in));
+    expect(reader_close(in));
     expect(reader_peek_eof(in));
+    expect(reader_ok(in));
+}
 
-    expect(config_close(&rcfg));
-    expect(config_close(&rcfg));
-    expect_eq(rcfg.mode, config_mode_nil);
+static void t_config_write_mem_roundtrip(void)
+{
+    locus_cleanup(strbuf_free) struct strbuf out_buf = {0};
+    {
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *out = config_write_mem(&wcfg, &out_buf);
+        require_not_null(out);
+
+        writer_open_form(out, "locus");
+        writer_field_i64(out, "version", 1);
+        writer_open_form(out, "window");
+        writer_field_i64(out, "x", 100);
+        writer_field_bool(out, "maximized", false);
+        writer_field_str(out, "monitor", str_lit("DP-1"));
+        writer_close(out);
+        writer_close(out);
+
+        expect(config_commit(&wcfg));
+        expect_eq(wcfg.mode, config_mode_nil);
+    }
+
+    static constexpr char expected[] =
+            "(locus\n"
+            "  (version 1)\n"
+            "  (window\n"
+            "    (x 100)\n"
+            "    (maximized false)\n"
+            "    (monitor \"DP-1\")))\n";
+    expect_str_eq(strbuf_cstr(&out_buf), expected);
+    expect_eq(out_buf.len, sizeof(expected) - 1);
+
+    // Read back from memory buffer.
+    locus_cleanup(config_close) struct config rcfg = {0};
+    struct reader *in = config_read_mem(&rcfg, "mem", strbuf_cstr(&out_buf), out_buf.len);
+    require_not_null(in);
+
+    int64_t ver = 0, wx = 0;
+    bool max = true;
+    struct str mon = {0};
+    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
+
+    expect(reader_open(in) && reader_expect(in, "locus"));
+    expect(reader_open(in) && reader_expect(in, "version") &&
+           reader_i64(in, &ver) && reader_close(in));
+    expect(reader_open(in) && reader_expect(in, "window"));
+    expect(reader_open(in) && reader_expect(in, "x") && reader_i64(in, &wx) && reader_close(in));
+    expect(reader_open(in) && reader_expect(in, "maximized") &&
+           reader_bool(in, &max) && reader_close(in));
+    expect(reader_open(in) && reader_expect(in, "monitor") &&
+           reader_str_view(in, &mon, &scratch) && reader_close(in));
+    expect(reader_close(in) && reader_close(in));
+    expect(reader_peek_eof(in));
+    expect(reader_ok(in));
+
+    expect_eq(ver, 1);
+    expect_eq(wx, 100);
+    expect(!max);
+    expect(str_eq(mon, str_lit("DP-1")));
+
+    // Aborted config_write_mem (config_close without config_commit) clears strbuf.
+    {
+        locus_cleanup(config_close) struct config abort_cfg = {0};
+        struct writer *w = config_write_mem(&abort_cfg, &out_buf);
+        require_not_null(w);
+        writer_open_form(w, "partial");
+        writer_field_i64(w, "x", 99);
+    }
+    expect_eq(out_buf.len, 0U);
 }
 
 static void t_config_writer_growth(void)
@@ -127,91 +239,201 @@ static void t_config_writer_growth(void)
     utils_join_path(path, sizeof(path), dir.path, "large.cfg");
     utils_join_path(bak_path, sizeof(bak_path), dir.path, "large.cfg.bak");
 
-    // Write > 3 pages (> 12 KB) to force multiple mremap growths in writer_ensure.
-    constexpr size_t row_count = 320;
-    struct config w;
-    struct writer *out = config_write(&w, path);
-    require_not_null(out);
+    // Write > 3 pages (> 12 KB) to force geometric mremap growths on disk and in mem.
+    constexpr size_t row_count = 512;
+    {
+        locus_cleanup(config_close) struct config w = {0};
+        struct writer *out = config_write(&w, path);
+        require_not_null(out);
 
-    writer_open(out);
-    writer_symbol_str(out, "entries");
-    for (size_t i = 0; i < row_count; ++i) {
-        writer_open_nl(out);
-        writer_symbol_str(out, "e");
-        writer_word(out, (int64_t) i);
-        writer_u64(out, 0x1000000000000000ULL + i);
+        writer_open_form(out, "entries");
+        for (size_t i = 0; i < row_count; ++i) {
+            writer_open_nl(out);
+            writer_sym_cstr(out, "e");
+            writer_i64(out, (int64_t) i - 100);
+            writer_hex(out, 0x1000000000000000ULL + i);
+            writer_close(out);
+        }
         writer_close(out);
+        expect(config_commit(&w));
     }
-    writer_close(out);
-    expect(config_close(&w));
+
     expect_gt(file_len_p(path), 3 * sys_page_len);
     expect(!file_exists(bak_path));
 
-    struct config r;
+    locus_cleanup(config_close) struct config r = {0};
     struct reader *in = config_read(&r, path);
     require_not_null(in);
 
-    reader_open(in);
-    reader_symbol_str(in, "entries");
+    expect(reader_open(in) && reader_expect(in, "entries"));
     for (size_t i = 0; i < row_count; ++i) {
         test_scope("row[%zu]", i) {
-            reader_open(in);
-            reader_symbol_str(in, "e");
-            expect_eq(reader_word(in), (int64_t) i);
-            expect_eq(reader_u64(in), 0x1000000000000000ULL + i);
-            reader_close(in);
+            int64_t iv = 0;
+            uint64_t uv = 0;
+            expect(reader_open(in) && reader_expect(in, "e"));
+            expect(reader_i64(in, &iv) && reader_u64(in, &uv));
+            expect(reader_close(in));
+            expect_eq(iv, (int64_t) i - 100);
+            expect_eq(uv, 0x1000000000000000ULL + i);
         }
     }
-    reader_close(in);
+    expect(reader_close(in));
     expect(reader_peek_eof(in));
-    expect(config_close(&r));
+    expect(reader_ok(in));
+
+    // Also test large geometric growth in config_write_mem.
+    locus_cleanup(strbuf_free) struct strbuf mem = {0};
+    {
+        locus_cleanup(config_close) struct config wm = {0};
+        struct writer *out = config_write_mem(&wm, &mem);
+        require_not_null(out);
+        writer_open_form(out, "big");
+        for (size_t i = 0; i < row_count; ++i)
+            writer_field_u64(out, "item", i);
+        writer_close(out);
+        expect(config_commit(&wm));
+    }
+    expect_gt(mem.len, 4096U);
 }
 
-static void t_config_backup_swap(void)
+static void t_config_backup_swap_and_abort(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
+    char tmp_path[PATH_MAX] = {0};
     char bak_path[PATH_MAX] = {0};
     utils_join_path(path, sizeof(path), dir.path, "swap.cfg");
+    utils_join_path(tmp_path, sizeof(tmp_path), dir.path, "swap.cfg.tmp");
     utils_join_path(bak_path, sizeof(bak_path), dir.path, "swap.cfg.bak");
 
-    struct config w1;
-    struct writer *out1 = config_write(&w1, path);
-    require_not_null(out1);
-    writer_open(out1);
-    writer_symbol_str(out1, "entries");
-    writer_field(out1, "generation", word, 1);
-    writer_close(out1);
-    expect(config_close(&w1));
-    expect(!file_exists(bak_path));
+    {
+        locus_cleanup(config_close) struct config w1 = {0};
+        struct writer *out1 = config_write(&w1, path);
+        require_not_null(out1);
+        writer_open_form(out1, "entries");
+        writer_field_i64(out1, "generation", 1);
+        writer_close(out1);
+        expect(config_commit(&w1));
+        expect(!file_exists(bak_path));
+    }
 
     // Overwrite file and verify .bak holds previous content.
-    struct config w2;
-    struct writer *out2 = config_write(&w2, path);
-    require_not_null(out2);
-    writer_field(out2, "generation", word, 2);
-    expect(config_close(&w2));
-    expect(file_exists(bak_path));
+    {
+        locus_cleanup(config_close) struct config w2 = {0};
+        struct writer *out2 = config_write(&w2, path);
+        require_not_null(out2);
+        writer_field_i64(out2, "generation", 2);
+        expect(config_commit(&w2));
+        expect(file_exists(bak_path));
+    }
 
-    struct config r2;
-    struct reader *in2 = config_read(&r2, path);
-    require_not_null(in2);
-    expect_eq(reader_field(in2, "generation", word), 2);
-    expect(reader_peek_eof(in2));
-    expect(config_close(&r2));
+    // Uncommitted write closed via locus_cleanup(config_close) unlinks .tmp and leaves v2 intact!
+    {
+        locus_cleanup(config_close) struct config w3 = {0};
+        struct writer *out3 = config_write(&w3, path);
+        require_not_null(out3);
+        expect(file_exists(tmp_path));
+        writer_field_i64(out3, "generation", 999);
+    }
+    expect(!file_exists(tmp_path));
 
-    struct config rbak;
-    struct reader *inbak = config_read(&rbak, bak_path);
-    require_not_null(inbak);
-    reader_open(inbak);
-    reader_symbol_str(inbak, "entries");
-    expect_eq(reader_field(inbak, "generation", word), 1);
-    reader_close(inbak);
-    expect(reader_peek_eof(inbak));
-    expect(config_close(&rbak));
+    {
+        locus_cleanup(config_close) struct config r2 = {0};
+        struct reader *in2 = config_read(&r2, path);
+        require_not_null(in2);
+        int64_t gen = 0;
+        expect(reader_open(in2) && reader_expect(in2, "generation") &&
+               reader_i64(in2, &gen) && reader_close(in2));
+        expect_eq(gen, 2);
+        expect(reader_peek_eof(in2));
+    }
+
+    {
+        locus_cleanup(config_close) struct config rbak = {0};
+        struct reader *inbak = config_read(&rbak, bak_path);
+        require_not_null(inbak);
+        int64_t gen = 0;
+        expect(reader_open(inbak) && reader_expect(inbak, "entries"));
+        expect(reader_open(inbak) && reader_expect(inbak, "generation") &&
+               reader_i64(inbak, &gen) && reader_close(inbak));
+        expect_eq(gen, 1);
+        expect(reader_close(inbak));
+        expect(reader_peek_eof(inbak));
+    }
+
+    // Empty-writer commit on disk & memory, plus writer_close_nl on nested/empty forms.
+    char empty_w[PATH_MAX] = {0};
+    utils_join_path(empty_w, sizeof(empty_w), dir.path, "empty_write.cfg");
+    {
+        locus_cleanup(config_close) struct config ew = {0};
+        struct writer *out = config_write(&ew, empty_w);
+        require_not_null(out);
+        expect(config_commit(&ew));
+        expect_eq(ew.mode, config_mode_nil);
+    }
+    expect_eq(file_len_p(empty_w), 1U);
+    {
+        locus_cleanup(config_close) struct config er = {0};
+        struct reader *in = config_read(&er, empty_w);
+        require_not_null(in);
+        expect(reader_peek_eof(in));
+        expect(reader_ok(in));
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf mem_out = {0};
+    {
+        locus_cleanup(config_close) struct config em = {0};
+        struct writer *out = config_write_mem(&em, &mem_out);
+        require_not_null(out);
+        expect(config_commit(&em));
+        expect_eq(em.mode, config_mode_nil);
+    }
+    expect_str_eq(strbuf_cstr(&mem_out), "\n");
+
+    {
+        locus_cleanup(config_close) struct config nf = {0};
+        struct writer *out = config_write_mem(&nf, &mem_out);
+        require_not_null(out);
+        writer_open_form(out, "outer");
+        writer_open_nl(out);
+        writer_sym_cstr(out, "empty");
+        writer_close_nl(out);
+        writer_close_nl(out);
+        expect(config_commit(&nf));
+    }
+    expect_str_eq(strbuf_cstr(&mem_out), "(outer\n  (empty\n  )\n)\n");
+
+    // config_commit failure teardown: unlinks .tmp and resets mode == config_mode_nil.
+    char fail_p[PATH_MAX] = {0};
+    char fail_tmp[PATH_MAX] = {0};
+    utils_join_path(fail_p, sizeof(fail_p), dir.path, "commit_fail.cfg");
+    utils_join_path(fail_tmp, sizeof(fail_tmp), dir.path, "commit_fail.cfg.tmp");
+    {
+        locus_cleanup(config_close) struct config fc = {0};
+        struct writer *out = config_write(&fc, fail_p);
+        require_not_null(out);
+        writer_field_i64(out, "k", 1);
+        out->ok = false;
+        expect(!config_commit(&fc));
+        expect_eq(fc.mode, config_mode_nil);
+        expect(!file_exists(fail_tmp));
+        expect(!file_exists(fail_p));
+    }
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config fc = {0};
+        struct writer *out = config_write(&fc, fail_p);
+        require_not_null(out);
+        writer_field_i64(out, "k", 2);
+        expect_eq(unlink(fail_tmp), 0);
+        expect(!config_commit(&fc));
+        expect_eq(fc.mode, config_mode_nil);
+        expect(!file_exists(fail_tmp));
+        expect(!file_exists(fail_p));
+    }
 }
 
 
@@ -219,16 +441,31 @@ static void t_config_backup_swap(void)
 // reader features
 // -----------------------------------------------------------------------------
 
-static void t_config_reader_comments(void)
+static void t_config_empty_file_and_comments(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
     require(dir.ok);
 
+    // 0-byte file on disk is a valid empty config stream.
+    char empty[PATH_MAX] = {0};
+    utils_join_path(empty, sizeof(empty), dir.path, "empty.cfg");
+    test_write_file(test_loc_here(), empty, "", 0);
+
+    {
+        locus_cleanup(config_close) struct config cfg = {0};
+        struct reader *in = config_read(&cfg, empty);
+        require_not_null(in);
+        expect(reader_ok(in));
+        expect(reader_peek_eof(in));
+        struct str key = {0};
+        expect(!reader_next_form(in, &key));
+        expect(reader_ok(in));
+    }
+
     char path[PATH_MAX] = {0};
     utils_join_path(path, sizeof(path), dir.path, "comments.cfg");
-
-    static const char content[] =
+    static constexpr char content[] =
             "; header comment\n"
             "(cfg\n"
             "  (opt -42 0xdeadbeef) ; inline comment\n"
@@ -237,168 +474,171 @@ static void t_config_reader_comments(void)
             ") ; eof comment without newline";
     test_write_file(test_loc_here(), path, content, sizeof(content) - 1);
 
-    struct config cfg;
+    locus_cleanup(config_close) struct config cfg = {0};
     struct reader *in = config_read(&cfg, path);
     require_not_null(in);
 
-    reader_open(in);
-    reader_symbol_str(in, "cfg");
+    expect(reader_open(in) && reader_expect(in, "cfg"));
 
-    // Optional field checked via reader_peek.
-    if (reader_peek(in) == token_open) {
-        reader_open(in);
-        reader_symbol_str(in, "opt");
-        expect_eq(reader_word(in), -42);
-        expect_eq(reader_u64(in), 0xdeadbeefULL);
-        reader_close(in);
+    if (reader_try_open(in)) {
+        int64_t iv = 0;
+        uint64_t uv = 0;
+        expect(reader_expect(in, "opt") && reader_i64(in, &iv) &&
+               reader_u64(in, &uv) && reader_close(in));
+        expect_eq(iv, -42);
+        expect_eq(uv, 0xdeadbeefULL);
     }
 
     size_t sect_count = 0;
     static const char *const exp_sects[] = { "a", "b" };
-    while (!reader_peek_close(in)) {
-        reader_open(in);
-        reader_symbol_str(in, "sect");
-        struct symbol s = reader_symbol(in);
+    struct str key = {0};
+    while (reader_next_form(in, &key)) {
+        expect(str_eq(key, str_lit("sect")));
+        struct str s = {0};
+        expect(reader_sym(in, &s));
         if (sect_count < array_len(exp_sects))
-            expect_str_eq(s.c, exp_sects[sect_count]);
-        reader_close(in);
+            expect(str_eq(s, make_str_cstr(exp_sects[sect_count])));
+        expect(reader_close(in));
         sect_count++;
     }
     expect_eq(sect_count, 2U);
 
-    reader_close(in);
+    expect(reader_close(in));
     expect(reader_peek_eof(in));
-    expect(config_close(&cfg));
+    expect(reader_ok(in));
 }
 
-static void t_config_reader_symbol_table(void)
+static void t_config_reader_table(void)
 {
-    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
-    require(dir.ok);
-
-    char path[PATH_MAX] = {0};
-    utils_join_path(path, sizeof(path), dir.path, "table.cfg");
-
-    static const char content[] = "(cfg (mode slow) (mode fast) (mode safe))";
-    test_write_file(test_loc_here(), path, content, sizeof(content) - 1);
+    static constexpr char content[] = "(cfg (mode zero) (mode slow) (mode fast) (mode safe))";
 
     enum config_mode_kind : uint64_t
     {
+        config_mode_zero = 0,
         config_mode_slow = 1,
         config_mode_fast = 2,
         config_mode_safe = 3,
     };
-    struct reader_table table[] = {
-        { .str = "slow", .value = config_mode_slow },
-        { .str = "fast", .value = config_mode_fast },
-        { .str = "safe", .value = config_mode_safe },
+    static const struct reader_table table[] = {
+        { str_lit("zero"), config_mode_zero },
+        { str_lit("slow"), config_mode_slow },
+        { str_lit("fast"), config_mode_fast },
+        { str_lit("safe"), config_mode_safe },
     };
 
-    struct config cfg;
-    struct reader *in = config_read(&cfg, path);
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = config_read_mem(&cfg, "table", content, sizeof(content) - 1);
     require_not_null(in);
 
-    reader_open(in);
-    reader_symbol_str(in, "cfg");
+    expect(reader_open(in) && reader_expect(in, "cfg"));
 
     static const enum config_mode_kind exp[] = {
+        config_mode_zero,
         config_mode_slow,
         config_mode_fast,
         config_mode_safe,
     };
     for (size_t i = 0; i < array_len(exp); ++i) {
         test_scope("mode[%zu]", i) {
-            reader_open(in);
-            reader_symbol_str(in, "mode");
-            expect_eq(reader_symbol_table(in, table, array_len(table)), exp[i]);
-            reader_close(in);
+            uint64_t val = 999;
+            expect(reader_open(in) && reader_expect(in, "mode") &&
+                   reader_table(in, table, array_len(table), &val) && reader_close(in));
+            expect_eq(val, (uint64_t) exp[i]);
         }
     }
 
-    reader_close(in);
+    expect(reader_close(in));
     expect(reader_peek_eof(in));
-    expect(config_close(&cfg));
+    expect(reader_ok(in));
+
+    uint64_t found = 999;
+    expect(reader_table_find(str_lit("zero"), table, array_len(table), &found));
+    expect_eq(found, 0U);
+    expect(!reader_table_find(str_lit("missing"), table, array_len(table), &found));
 }
 
-static void t_config_reader_goto_close(void)
+static void t_config_reader_skip_and_try(void)
 {
-    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
-    require(dir.ok);
-
-    char path[PATH_MAX] = {0};
-    utils_join_path(path, sizeof(path), dir.path, "goto_close.cfg");
-
-    static const char content[] =
+    static constexpr char content[] =
             "(cfg\n"
-            "  (skip_block (inner 1 2) 3)\n"
-            "  (after 42)\n"
+            "  (unknown_scalar 42 \"(not a paren)\" true 3.5)\n"
+            "  (unknown_nested (a (b 1 2) \"x\") tail)\n"
+            "  (opt 12)\n"
+            "  (after \"hello\" \"esc\\n\")\n"
             ")";
-    test_write_file(test_loc_here(), path, content, sizeof(content) - 1);
 
-    struct config cfg;
-    struct reader *in = config_read(&cfg, path);
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = config_read_mem(&cfg, "skip", content, sizeof(content) - 1);
     require_not_null(in);
 
-    reader_open(in);
-    reader_symbol_str(in, "cfg");
+    expect(reader_open(in) && reader_expect(in, "cfg"));
 
-    reader_open(in);
-    reader_symbol_str(in, "skip_block");
-    expect(reader_goto_close(in));
+    // try_open / try_close return false without error on mismatch.
+    expect(!reader_try_close(in));
+    expect(reader_ok(in));
 
-    expect_eq(reader_field(in, "after", word), 42);
+    int64_t opt = 0;
+    struct str s1 = {0}, s2 = {0};
+    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
 
-    reader_close(in);
+    struct str key = {0};
+    while (reader_next_form(in, &key)) {
+        if (str_eq(key, str_lit("opt"))) {
+            expect(reader_i64(in, &opt));
+        }
+        else if (str_eq(key, str_lit("after"))) {
+            expect(reader_sym_or_str(in, &s1, &scratch));
+            expect(str_eq(s1, str_lit("hello")));
+            // Unescaped string view points directly into source buffer (zero alloc).
+            expect(s1.str >= content && s1.str < content + sizeof(content));
+            expect(reader_str_view(in, &s2, &scratch));
+            expect(str_eq(s2, str_lit("esc\n")));
+        }
+        else {
+            expect(reader_skip_rest(in));
+        }
+        expect(reader_close(in));
+    }
+
+    expect_eq(opt, 12);
+    expect(!reader_try_open(in));
+    expect(reader_try_close(in));
     expect(reader_peek_eof(in));
-    expect(config_close(&cfg));
-}
+    expect(reader_ok(in));
 
-static void t_config_reader_until_close(void)
-{
-    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
-    require(dir.ok);
+    // reader_sym_or_str on symbol, unescaped string, and escaped string, plus reader_i64 edges.
+    static constexpr char sym_str_src[] =
+            "(sym \"plain\" \"esc\\t\" -0 0x7fffffffffffffff)";
+    locus_cleanup(config_close) struct config ss_cfg = {0};
+    struct reader *ss = config_read_mem(&ss_cfg, "ss", sym_str_src, sizeof(sym_str_src) - 1);
+    require_not_null(ss);
+    expect(reader_open(ss));
 
-    char path[PATH_MAX] = {0};
-    utils_join_path(path, sizeof(path), dir.path, "until_close.cfg");
+    struct str sv = {0};
+    expect(reader_sym_or_str(ss, &sv, &scratch));
+    expect(str_eq(sv, str_lit("sym")));
+    expect(sv.str >= sym_str_src && sv.str < sym_str_src + sizeof(sym_str_src));
 
-    static const char content[] =
-            "(cfg\n"
-            "  (raw   alpha (beta) gamma)\n"
-            "  (empty_raw   )\n"
-            ")";
-    test_write_file(test_loc_here(), path, content, sizeof(content) - 1);
+    expect(reader_sym_or_str(ss, &sv, &scratch));
+    expect(str_eq(sv, str_lit("plain")));
+    expect(sv.str >= sym_str_src && sv.str < sym_str_src + sizeof(sym_str_src));
 
-    struct config cfg;
-    struct reader *in = config_read(&cfg, path);
-    require_not_null(in);
+    expect(reader_sym_or_str(ss, &sv, &scratch));
+    expect(str_eq(sv, str_lit("esc\t")));
 
-    reader_open(in);
-    reader_symbol_str(in, "cfg");
-
-    // Captures raw span skipping leading spaces.
-    reader_open(in);
-    reader_symbol_str(in, "raw");
-    char raw_buf[64] = {0};
-    size_t raw_len = reader_until_close(in, raw_buf, sizeof(raw_buf));
-    expect_eq(raw_len, strlen("alpha (beta) gamma"));
-    expect_str_eq(raw_buf, "alpha (beta) gamma");
-
-    // Empty span with cap=0 and dst=nullptr.
-    reader_open(in);
-    reader_symbol_str(in, "empty_raw");
-    expect_eq(reader_until_close(in, nullptr, 0), 0U);
-
-    reader_close(in);
-    expect(reader_peek_eof(in));
-    expect(config_close(&cfg));
+    int64_t iv = -1;
+    expect(reader_i64(ss, &iv));
+    expect_eq(iv, 0);
+    expect(reader_i64(ss, &iv));
+    expect_eq(iv, INT64_MAX);
+    expect(reader_close(ss));
+    expect(reader_peek_eof(ss));
+    expect(reader_ok(ss));
 }
 
 
 // -----------------------------------------------------------------------------
-// error paths & clean teardown
+// error paths, bounds, latching, & clean teardown
 // -----------------------------------------------------------------------------
 
 static void config_check_read_fail(
@@ -411,7 +651,7 @@ static void config_check_read_fail(
     test_scope_push(loc, "case=%s", label);
     test_stderr_clear();
 
-    struct config cfg;
+    struct config cfg = {0};
     expect_null(config_read(&cfg, path));
 
     char err_buf[512] = {0};
@@ -434,7 +674,7 @@ static void config_check_write_fail(
     test_scope_push(loc, "case=%s", label);
     test_stderr_clear();
 
-    struct config cfg;
+    struct config cfg = {0};
     expect_null(config_write(&cfg, path));
 
     char err_buf[512] = {0};
@@ -450,94 +690,139 @@ static void config_check_write_fail(
 static void config_check_parse_error_case(
         struct test_loc loc,
         const char *label,
-        const char *path,
         const char *src,
         const char *exp_err,
         void (*fn)(struct reader *))
 {
     test_scope_push(loc, "case=%s", label);
-    test_write_file(loc, path, src, strlen(src));
-
     test_stderr_clear();
-    struct config cfg;
-    struct reader *in = config_read(&cfg, path);
-    if (!expect_not_null(in)) goto out;
 
-    fn(in);
-    expect(!config_close(&cfg));
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = config_read_mem(&cfg, "err.cfg", src, strlen(src));
+    if (expect_not_null(in)) {
+        fn(in);
+        expect(!reader_ok(in));
 
-    char err_buf[512] = {0};
-    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
-    expect_gt(err_len, 0U);
-    if (exp_err) expect_not_null(strstr(err_buf, exp_err));
+        char err_buf[512] = {0};
+        size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+        expect_gt(err_len, 0U);
+        if (exp_err) expect_not_null(strstr(err_buf, exp_err));
+    }
 
-  out:
     test_scope_pop();
 }
 
 static void config_act_malformed_char(struct reader *in)
 {
-    reader_open(in);
-    (void) reader_symbol(in);
+    struct str sym = {0};
+    expect(reader_open(in));
+    expect(!reader_sym(in, &sym));
 }
 
-static void config_act_bare_dollar(struct reader *in)
+static void config_act_malformed_top_level(struct reader *in)
 {
-    reader_open(in);
-    (void) reader_word(in);
+    struct str sym = {0};
+    expect(!reader_next_form(in, &sym));
 }
 
 static void config_act_unexpected_eof(struct reader *in)
 {
-    reader_open(in);
-    reader_symbol_str(in, "field");
-    expect_eq(reader_word(in), 123);
-    reader_close(in);
+    int64_t v = 0;
+    expect(reader_open(in) && reader_expect(in, "field") && reader_i64(in, &v));
+    expect_eq(v, 123);
+    expect(!reader_close(in));
+}
+
+static void config_act_more_eof(struct reader *in)
+{
+    struct str key = {0};
+    expect(reader_open(in) && reader_sym(in, &key));
+    expect(!reader_more(in));
+}
+
+static void config_act_stray_close(struct reader *in)
+{
+    struct str key = {0};
+    expect(!reader_next_form(in, &key));
 }
 
 static void config_act_type_mismatch(struct reader *in)
 {
-    reader_open(in);
-    reader_symbol_str(in, "count");
-    expect_eq(reader_word(in), 0);
-    reader_close(in);
+    int64_t v = 0;
+    expect(reader_open(in) && reader_expect(in, "count"));
+    expect(!reader_i64(in, &v));
 }
 
 static void config_act_wrong_field_key(struct reader *in)
 {
-    expect_eq(reader_field(in, "expected_key", word), 99);
+    expect(reader_open(in));
+    expect(!reader_expect(in, "expected_key"));
 }
 
 static void config_act_unknown_symbol(struct reader *in)
 {
-    struct reader_table table[] = {
-        { .str = "alpha", .value = 1 },
-        { .str = "beta", .value = 2 },
+    static const struct reader_table table[] = {
+        { str_lit("alpha"), 1 },
+        { str_lit("beta"), 2 },
     };
-    reader_open(in);
-    expect_eq(reader_symbol_table(in, table, array_len(table)), 0U);
-    reader_close(in);
+    uint64_t val = 0;
+    expect(reader_open(in));
+    expect(!reader_table(in, table, array_len(table), &val));
 }
 
 static void config_act_empty_symbol_table(struct reader *in)
 {
-    reader_open(in);
-    expect_eq(reader_symbol_table(in, nullptr, 0), 0U);
-    reader_close(in);
+    uint64_t val = 0;
+    expect(reader_open(in));
+    expect(!reader_table(in, nullptr, 0, &val));
+}
+
+static void config_act_i64_overflow(struct reader *in)
+{
+    int64_t v = 0;
+    expect(reader_open(in));
+    expect(!reader_i64(in, &v));
+}
+
+static void config_act_u64_negative(struct reader *in)
+{
+    uint64_t v = 0;
+    expect(reader_open(in));
+    expect(!reader_u64(in, &v));
+}
+
+static void config_act_bad_bool(struct reader *in)
+{
+    bool v = false;
+    expect(reader_open(in));
+    expect(!reader_bool(in, &v));
+}
+
+static void config_act_skip_eof(struct reader *in)
+{
+    expect(reader_open(in));
+    expect(!reader_skip_rest(in));
+}
+
+static void config_act_skip_bad_inner(struct reader *in)
+{
+    expect(reader_open(in));
+    expect(!reader_skip_rest(in));
 }
 
 static void config_act_reader_errf(struct reader *in)
 {
-    reader_open(in);
+    expect(reader_open(in));
     reader_err(in, "manual error");
     reader_errf(in, "detail code=%d", 42);
-    reader_close(in);
+    expect(!reader_close(in));
 }
 
 static void t_config_close_nil(void)
 {
     struct config nil = {0};
-    expect(config_close(&nil));
+    config_close(&nil);
+    config_close(nullptr);
     expect_eq(nil.mode, config_mode_nil);
 }
 
@@ -551,14 +836,15 @@ static void t_config_read_errors(void)
     char missing[PATH_MAX] = {0};
     utils_join_path(missing, sizeof(missing), dir.path, "missing.cfg");
     config_check_read_fail(
-            test_loc_here(), "missing", missing, "unable to open config", true);
+            test_loc_here(), "missing", missing, "unable to open", true);
 
-    // Empty file (0 bytes).
-    char empty[PATH_MAX] = {0};
-    utils_join_path(empty, sizeof(empty), dir.path, "empty.cfg");
-    test_write_file(test_loc_here(), empty, "", 0);
+    // Directory instead of regular file.
     config_check_read_fail(
-            test_loc_here(), "empty", empty, "unable to mmap empty config", true);
+            test_loc_here(), "dir", dir.path, "not a regular file", true);
+
+    // Empty/null path.
+    config_check_read_fail(
+            test_loc_here(), "null_path", nullptr, "invalid config path", true);
 
     // PATH_MAX-5 and PATH_MAX-4 pass config_read length check; >= PATH_MAX fails it.
     char long_path[PATH_MAX + 32];
@@ -607,81 +893,416 @@ static void t_config_write_errors(void)
             test_loc_here(), "overlong", long_path, "config path too long", true);
 }
 
-static void t_config_parse_errors(void)
+static void t_config_parse_errors_and_latching(void)
 {
-    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
-    require(dir.ok);
-
-    char err_path[PATH_MAX] = {0};
-    utils_join_path(err_path, sizeof(err_path), dir.path, "err.cfg");
-
     config_check_parse_error_case(
-            test_loc_here(), "malformed_char", err_path,
+            test_loc_here(), "malformed_char",
             "(#bad)", "invalid character for symbol: #", config_act_malformed_char);
 
     config_check_parse_error_case(
-            test_loc_here(), "bare_dollar_eof", err_path,
-            "($", "invalid register value: eof", config_act_bare_dollar);
+            test_loc_here(), "malformed_top_level",
+            "#bad", "invalid character for symbol: #", config_act_malformed_top_level);
 
     config_check_parse_error_case(
-            test_loc_here(), "unexpected_eof", err_path,
+            test_loc_here(), "unexpected_eof",
             "(field 123", "unexpected token: eof != close", config_act_unexpected_eof);
 
     config_check_parse_error_case(
-            test_loc_here(), "type_mismatch", err_path,
+            test_loc_here(), "more_eof",
+            "(field ", "unexpected eof", config_act_more_eof);
+
+    config_check_parse_error_case(
+            test_loc_here(), "stray_close",
+            ")", "unexpected ')'", config_act_stray_close);
+
+    config_check_parse_error_case(
+            test_loc_here(), "type_mismatch",
             "(count not_a_number)", "unexpected token: symbol != number", config_act_type_mismatch);
 
     config_check_parse_error_case(
-            test_loc_here(), "wrong_field_key", err_path,
+            test_loc_here(), "wrong_field_key",
             "(actual_key 99)", "unexpected field key 'actual_key'", config_act_wrong_field_key);
 
     config_check_parse_error_case(
-            test_loc_here(), "unknown_symbol", err_path,
+            test_loc_here(), "unknown_symbol",
             "(gamma)", "symbol 'gamma' not in table", config_act_unknown_symbol);
 
     config_check_parse_error_case(
-            test_loc_here(), "empty_symbol_table", err_path,
+            test_loc_here(), "empty_symbol_table",
             "(gamma)", "symbol 'gamma' not in table", config_act_empty_symbol_table);
 
     config_check_parse_error_case(
-            test_loc_here(), "reader_err_macro", err_path,
+            test_loc_here(), "i64_overflow",
+            "(9223372036854775808)", "signed 64-bit integer overflow", config_act_i64_overflow);
+
+    config_check_parse_error_case(
+            test_loc_here(), "i64_hex_overflow",
+            "(0x8000000000000000)", "signed 64-bit integer overflow", config_act_i64_overflow);
+
+    config_check_parse_error_case(
+            test_loc_here(), "i64_u64max_overflow",
+            "(18446744073709551615)", "signed 64-bit integer overflow", config_act_i64_overflow);
+
+    config_check_parse_error_case(
+            test_loc_here(), "i64_rejects_float",
+            "(1.5)", "unexpected token: float != number", config_act_i64_overflow);
+
+    config_check_parse_error_case(
+            test_loc_here(), "u64_rejects_float",
+            "(1.5)", "unexpected token: float != number", config_act_u64_negative);
+
+    config_check_parse_error_case(
+            test_loc_here(), "u64_negative",
+            "(-1)", "expected unsigned integer", config_act_u64_negative);
+
+    config_check_parse_error_case(
+            test_loc_here(), "u64_neg_zero",
+            "(-0)", "expected unsigned integer", config_act_u64_negative);
+
+    config_check_parse_error_case(
+            test_loc_here(), "bad_bool",
+            "(yes)", "expected bool, got 'yes'", config_act_bad_bool);
+
+    config_check_parse_error_case(
+            test_loc_here(), "skip_eof",
+            "(x (1 2)", "unexpected eof", config_act_skip_eof);
+
+    config_check_parse_error_case(
+            test_loc_here(), "skip_bad_inner",
+            "(x (1 #bad))", "invalid character for symbol: #", config_act_skip_bad_inner);
+
+    config_check_parse_error_case(
+            test_loc_here(), "reader_err_macro",
             "()", "detail code=42", config_act_reader_errf);
+
+    // Error latching: after first error, subsequent reader_* return false without advancing
+    // or emitting duplicate diagnostics.
+    test_stderr_clear();
+    static constexpr char latch_src[] = "(a bad_num 42 \"hello\" true)";
+    locus_cleanup(config_close) struct config lcfg = {0};
+    struct reader *in = config_read_mem(&lcfg, "latch", latch_src, sizeof(latch_src) - 1);
+    require_not_null(in);
+
+    int64_t iv = 7;
+    uint64_t uv = 7;
+    double fv = 7.0;
+    bool bv = true;
+    struct str sv = {0};
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+
+    expect(reader_open(in) && reader_expect(in, "a"));
+    expect(!reader_i64(in, &iv));
+    expect(!reader_ok(in));
+
+    char err_buf[512] = {0};
+    size_t first_len = test_stderr_read(err_buf, sizeof(err_buf));
+    expect_gt(first_len, 0U);
+    test_stderr_clear();
+
+    const char *stopped_it = in->tok.it;
+    expect_eq(reader_peek(in), token_nil);
+    expect(!reader_peek_close(in));
+    expect(!reader_peek_eof(in));
+    expect(!reader_more(in));
+    expect(!reader_next_form(in, &sv));
+    expect(!reader_try_open(in));
+    expect(!reader_try_close(in));
+    expect(!reader_open(in));
+    expect(!reader_close(in));
+    expect(!reader_skip(in));
+    expect(!reader_skip_rest(in));
+    expect(!reader_i64(in, &iv));
+    expect(!reader_u64(in, &uv));
+    expect(!reader_f64(in, &fv));
+    expect(!reader_bool(in, &bv));
+    expect(!reader_sym(in, &sv));
+    expect(!reader_str(in, &sb));
+    expect(!reader_str_view(in, &sv, &sb));
+    expect(!reader_sym_or_str(in, &sv, &sb));
+    expect(!reader_expect(in, "42"));
+    expect(!reader_table(in, nullptr, 0, &uv));
+    expect_eq(in->tok.it, stopped_it);
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+
+    // Additional reader error paths: sym_or_str, str_view, skip, next_form, try_*, peek_eof.
+    static const char *const bad_sym_str[] = { "123", "(", ")", "" };
+    for (size_t i = 0; i < array_len(bad_sym_str); ++i) {
+        test_scope("bad_sym_or_str[%zu]", i) {
+            test_stderr_clear();
+            locus_cleanup(config_close) struct config c = {0};
+            struct reader *r = config_read_mem(&c, "b_ss", bad_sym_str[i], strlen(bad_sym_str[i]));
+            if (expect_not_null(r)) {
+                expect(!reader_sym_or_str(r, &sv, &sb));
+                expect(!reader_ok(r));
+            }
+        }
+    }
+
+    static const char *const bad_str_view[] = { "123", "sym", "", "\"unterm", "\"bad\\q\"" };
+    for (size_t i = 0; i < array_len(bad_str_view); ++i) {
+        test_scope("bad_str_view[%zu]", i) {
+            test_stderr_clear();
+            locus_cleanup(config_close) struct config c = {0};
+            struct reader *r = config_read_mem(
+                    &c, "b_sv", bad_str_view[i], strlen(bad_str_view[i]));
+            if (expect_not_null(r)) {
+                expect(!reader_str_view(r, &sv, &sb));
+                expect(!reader_ok(r));
+            }
+        }
+    }
+
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config c = {0};
+        struct reader *r = config_read_mem(&c, "skip_close", "()", 2);
+        require_not_null(r);
+        expect(reader_open(r));
+        expect(!reader_skip(r));
+        expect(!reader_ok(r));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_not_null(strstr(err_buf, "unexpected ')'"));
+    }
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config c = {0};
+        struct reader *r = config_read_mem(&c, "skip_eof", "", 0);
+        require_not_null(r);
+        expect(!reader_skip(r));
+        expect(!reader_ok(r));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_not_null(strstr(err_buf, "unexpected eof"));
+    }
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config c = {0};
+        struct reader *r = config_read_mem(&c, "skip_rest_close", ")", 1);
+        require_not_null(r);
+        expect(!reader_skip_rest(r));
+        expect(!reader_ok(r));
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_not_null(strstr(err_buf, "unexpected ')'"));
+    }
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config c = {0};
+        struct reader *r = config_read_mem(&c, "next_form_num", "42", 2);
+        require_not_null(r);
+        expect(!reader_next_form(r, &sv));
+        expect(!reader_ok(r));
+    }
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config c = {0};
+        struct reader *r = config_read_mem(&c, "next_form_empty", "()", 2);
+        require_not_null(r);
+        expect(!reader_next_form(r, &sv));
+        expect(!reader_ok(r));
+    }
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config c = {0};
+        struct reader *r = config_read_mem(&c, "lex_try_open", "#bad", 4);
+        require_not_null(r);
+        expect(!reader_try_open(r));
+        expect(!reader_ok(r));
+    }
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config c = {0};
+        struct reader *r = config_read_mem(&c, "lex_try_close", "(#bad)", 6);
+        require_not_null(r);
+        expect(reader_open(r));
+        expect(!reader_try_close(r));
+        expect(!reader_ok(r));
+    }
+    {
+        test_stderr_clear();
+        locus_cleanup(config_close) struct config c = {0};
+        struct reader *r = config_read_mem(&c, "lex_peek_eof", "#bad", 4);
+        require_not_null(r);
+        expect(!reader_peek_eof(r));
+        expect(!reader_ok(r));
+    }
 }
 
 static void t_config_read_mem_ops(void)
 {
     static constexpr char src[] = "(root (count 42) (label alpha))";
-    struct config cfg = {0};
+    locus_cleanup(config_close) struct config cfg = {0};
     struct reader *in = config_read_mem(&cfg, "mem.cfg", src, sizeof(src) - 1);
     require_not_null(in);
 
-    reader_open(in);
-    reader_symbol_str(in, "root");
-    expect_eq(reader_field(in, "count", u64), 42U);
-    struct symbol label = reader_field(in, "label", symbol);
-    expect_str_eq(label.c, "alpha");
-    reader_close(in);
+    uint64_t count = 0;
+    struct str label = {0};
+    expect(reader_open(in) && reader_expect(in, "root"));
+    expect(reader_open(in) && reader_expect(in, "count") &&
+           reader_u64(in, &count) && reader_close(in));
+    expect_eq(count, 42U);
+    expect(reader_open(in) && reader_expect(in, "label") &&
+           reader_sym(in, &label) && reader_close(in));
+    expect(str_eq(label, str_lit("alpha")));
+    expect(reader_close(in));
     expect(reader_peek_eof(in));
-    expect(config_close(&cfg));
+    expect(reader_ok(in));
 
     // Empty / nullptr input and default name.
-    struct config empty_cfg = {0};
+    locus_cleanup(config_close) struct config empty_cfg = {0};
     struct reader *empty_in = config_read_mem(&empty_cfg, nullptr, nullptr, 0);
     require_not_null(empty_in);
     expect(reader_peek_eof(empty_in));
-    expect(config_close(&empty_cfg));
+    expect(reader_ok(empty_in));
+}
 
-    // Parse error returns false from config_close without leaks.
-    static constexpr char bad[] = "(count nope)";
-    struct config bad_cfg = {0};
-    struct reader *bad_in = config_read_mem(&bad_cfg, "bad.cfg", bad, sizeof(bad) - 1);
+static void t_config_str_and_f64(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_test_XXXXXX");
+    require(dir.ok);
+
+    char path[PATH_MAX] = {0};
+    utils_join_path(path, sizeof(path), dir.path, "str_f64.cfg");
+
+    static const char *const strs[] = {
+        "",
+        "hello world",
+        "quote\"slash\\nl\ntab\tcr\r(parens)",
+        "café 🐉",
+    };
+    static const double floats[] = {
+        0.0,
+        -0.0,
+        1.0,
+        42.0,
+        -1.5,
+        3.14159265358979,
+        1e20,
+        1e-10,
+        DBL_MAX,
+    };
+
+    {
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *out = config_write(&wcfg, path);
+        require_not_null(out);
+
+        writer_open_form(out, "data");
+        writer_field_str(out, "empty", str_nil());
+        for (size_t i = 0; i < array_len(strs); ++i)
+            writer_field_str(out, "s", make_str_cstr(strs[i]));
+        for (size_t i = 0; i < array_len(floats); ++i)
+            writer_field_f64(out, "f", floats[i]);
+        writer_field_i64(out, "int_as_f64", -7);
+        writer_close(out);
+        expect(config_commit(&wcfg));
+    }
+
+    locus_cleanup(config_close) struct config rcfg = {0};
+    struct reader *in = config_read(&rcfg, path);
+    require_not_null(in);
+
+    expect(reader_open(in) && reader_expect(in, "data"));
+
+    locus_cleanup(strbuf_free) struct strbuf empty_got = {0};
+    expect(reader_open(in) && reader_expect(in, "empty") &&
+           reader_str(in, &empty_got) && reader_close(in));
+    expect_eq(empty_got.len, 0U);
+    expect_str_eq(strbuf_cstr(&empty_got), "");
+
+    locus_cleanup(strbuf_free) struct strbuf got = {0};
+    strbuf_set_cstr(&got, "stale");
+    for (size_t i = 0; i < array_len(strs); ++i) {
+        test_scope("str[%zu]", i) {
+            expect(reader_open(in) && reader_expect(in, "s") &&
+                   reader_str(in, &got) && reader_close(in));
+            expect_str_eq(strbuf_cstr(&got), strs[i]);
+            expect_eq(got.len, strlen(strs[i]));
+        }
+    }
+
+    for (size_t i = 0; i < array_len(floats); ++i) {
+        test_scope("f64[%zu]", i) {
+            double v = 0.0;
+            expect(reader_open(in) && reader_expect(in, "f") &&
+                   reader_f64(in, &v) && reader_close(in));
+            double tol = fabs(floats[i]) * 1e-12 + 1e-18;
+            expect_near(v, floats[i] == 0.0 ? 0.0 : floats[i], tol);
+        }
+    }
+
+    double int_f = 0.0;
+    expect(reader_open(in) && reader_expect(in, "int_as_f64") &&
+           reader_f64(in, &int_f) && reader_close(in));
+    expect_near(int_f, -7.0, 1e-12);
+    expect(reader_close(in));
+    expect(reader_peek_eof(in));
+    expect(reader_ok(in));
+
+    // Verify writer_f64 always emits token_float (never token_number).
+    {
+        static const double f64_toks[] = { 0.0, -0.0, 42.0, 1e20, 1e-10 };
+        locus_cleanup(strbuf_free) struct strbuf fbuf = {0};
+        {
+            locus_cleanup(config_close) struct config fcfg = {0};
+            struct writer *fw = config_write_mem(&fcfg, &fbuf);
+            require_not_null(fw);
+            for (size_t i = 0; i < array_len(f64_toks); ++i)
+                writer_f64(fw, f64_toks[i]);
+            expect(config_commit(&fcfg));
+        }
+        struct tokenizer ftok = {0};
+        token_init(&ftok, "f64_tok", strbuf_cstr(&fbuf), fbuf.len);
+        struct token ft = {0};
+        for (size_t i = 0; i < array_len(f64_toks); ++i) {
+            test_scope("f64_tok[%zu]", i) {
+                expect_not_null(token_expect(&ftok, &ft, token_float));
+            }
+        }
+        expect_not_null(token_expect(&ftok, &ft, token_nil));
+        expect(token_ok(&ftok));
+    }
+
+    // Error paths: wrong token types, unterminated strings, and invalid escapes.
+    test_stderr_clear();
+    static constexpr char bad_src[] = "(123)";
+    locus_cleanup(config_close) struct config bad_cfg = {0};
+    struct reader *bad_in = config_read_mem(&bad_cfg, "bad_sf", bad_src, sizeof(bad_src) - 1);
     require_not_null(bad_in);
-    reader_open(bad_in);
-    reader_symbol_str(bad_in, "count");
-    expect_eq(reader_word(bad_in), 0);
-    reader_close(bad_in);
-    expect(!config_close(&bad_cfg));
+
+    expect(reader_open(bad_in));
+    strbuf_set_cstr(&got, "must_clear");
+    expect(!reader_str(bad_in, &got));
+    expect_eq(got.len, 0U);
+    expect(!reader_ok(bad_in));
+
+    static constexpr char bad_f_src[] = "(\"not_a_float\")";
+    locus_cleanup(config_close) struct config bad_f_cfg = {0};
+    struct reader *bad_f_in =
+            config_read_mem(&bad_f_cfg, "bad_f", bad_f_src, sizeof(bad_f_src) - 1);
+    require_not_null(bad_f_in);
+    double fv = 0.0;
+    expect(reader_open(bad_f_in));
+    expect(!reader_f64(bad_f_in, &fv));
+    expect(!reader_ok(bad_f_in));
+
+    static const char *const bad_strs[] = {
+        "\"unterminated",
+        "\"bad\\q\"",
+    };
+    for (size_t i = 0; i < array_len(bad_strs); ++i) {
+        test_scope("bad_str[%zu]", i) {
+            test_stderr_clear();
+            locus_cleanup(config_close) struct config scfg = {0};
+            struct reader *sin =
+                    config_read_mem(&scfg, "bad_str", bad_strs[i], strlen(bad_strs[i]));
+            if (expect_not_null(sin)) {
+                strbuf_set_cstr(&got, "stale");
+                expect(!reader_str(sin, &got));
+                expect_eq(got.len, 0U);
+                expect(!reader_ok(sin));
+            }
+        }
+    }
 }
 
 
@@ -691,23 +1312,27 @@ static void t_config_read_mem_ops(void)
 
 constexpr uint16_t config_fuzz_nil = UINT16_MAX;
 constexpr size_t config_fuzz_max_nodes = 320;
+constexpr size_t config_fuzz_sym_max = 36;
 
 enum config_fuzz_kind : uint8_t
 {
-    config_fuzz_word = 0,
+    config_fuzz_i64 = 0,
     config_fuzz_u64,
     config_fuzz_sym,
-    config_fuzz_atom,
+    config_fuzz_bool,
     config_fuzz_group,
 };
 
 struct config_fuzz_node
 {
     enum config_fuzz_kind kind;
-    struct symbol key;
-    int64_t word;
+    char key[config_fuzz_sym_max + 1];
+    size_t key_len;
+    int64_t i64;
     uint64_t u64;
-    struct symbol sym;
+    bool b;
+    char sym[config_fuzz_sym_max + 1];
+    size_t sym_len;
     uint16_t first_child;
     uint16_t next_sibling;
 };
@@ -736,86 +1361,81 @@ static void config_fuzz_nodes_free(struct config_fuzz_node **nodes)
 }
 
 static void config_fuzz_walk_reader(
-        struct reader *in, size_t max_steps, size_t *steps, size_t depth)
+        struct reader *in, size_t max_steps, size_t *steps)
 {
-    while (*steps < max_steps && !reader_peek_eof(in)) {
+    while (*steps < max_steps && reader_more(in)) {
         (*steps)++;
-        if (depth > 0 && reader_peek_close(in)) {
-            reader_close(in);
-            return;
-        }
 
         enum token_type tt = reader_peek(in);
+        if (!reader_ok(in)) return;
+
         switch (tt)
         {
         case token_open:
         {
-            reader_open(in);
-            if (depth >= 6) {
-                (void) reader_goto_close(in);
+            if (!reader_open(in)) return;
+            if (in->depth >= 6 || (*steps & 7) == 3) {
+                (void) reader_skip_rest(in);
+                (void) reader_close(in);
                 break;
             }
-            if ((*steps & 15) == 13) {
-                expect_eq(reader_until_close(in, nullptr, 0), 0U);
-            }
-            else if ((*steps & 7) == 5) {
-                char raw[32] = {0};
-                size_t n = reader_until_close(in, raw, sizeof(raw));
-                expect_le(n, sizeof(raw));
-            }
-            else if ((*steps & 7) == 3) {
-                (void) reader_goto_close(in);
-            }
-            else {
-                config_fuzz_walk_reader(in, max_steps, steps, depth + 1);
-            }
+            config_fuzz_walk_reader(in, max_steps, steps);
+            (void) reader_try_close(in);
             break;
         }
-        case token_close: { reader_close(in); break; }
         case token_symbol:
         {
             if ((*steps & 7) == 1) {
-                struct reader_table tbl[] = {
-                    { .str = "cfg", .value = 1 },
-                    { .str = "item", .value = 2 },
-                    { .str = "val", .value = 3 },
+                static const struct reader_table tbl[] = {
+                    { str_lit("cfg"),  1 },
+                    { str_lit("item"), 2 },
+                    { str_lit("val"),  3 },
                 };
-                (void) reader_symbol_table(in, tbl, array_len(tbl));
+                uint64_t v = 0;
+                (void) reader_table(in, tbl, array_len(tbl), &v);
             }
             else if ((*steps & 7) == 2) {
-                (void) reader_symbol_hash(in);
+                bool b = false;
+                (void) reader_bool(in, &b);
             }
             else {
-                struct symbol sym = reader_symbol(in);
-                expect_le(sym.len, symbol_cap);
-                if (sym.len < symbol_cap) expect_eq(sym.c[sym.len], '\0');
-                expect_eq(sym.zero, '\0');
+                struct str sym = {0};
+                if (reader_sym(in, &sym))
+                    expect(token_is_symbol(sym));
             }
-            break;
-        }
-        case token_atom:
-        {
-            struct symbol asym = reader_atom_symbol(in);
-            expect_le(asym.len, symbol_cap);
-            if (asym.len < symbol_cap) expect_eq(asym.c[asym.len], '\0');
-            expect_eq(asym.zero, '\0');
             break;
         }
         case token_number:
         {
-            if (*steps & 1) (void) reader_word(in);
-            else (void) reader_u64(in);
+            if ((*steps % 3) == 0) {
+                double f = 0.0;
+                (void) reader_f64(in, &f);
+            }
+            else if (*steps & 1) {
+                int64_t iv = 0;
+                (void) reader_i64(in, &iv);
+            }
+            else {
+                uint64_t uv = 0;
+                (void) reader_u64(in, &uv);
+            }
             break;
         }
-        case token_nil:
+        case token_float:
         {
-            if (token_eof(&in->tok)) return;
-            (void) reader_symbol(in);
+            double f = 0.0;
+            (void) reader_f64(in, &f);
+            break;
+        }
+        case token_string:
+        {
+            locus_cleanup(strbuf_free) struct strbuf s = {0};
+            (void) reader_str(in, &s);
             break;
         }
         default:
         {
-            (void) reader_symbol(in);
+            (void) reader_skip(in);
             break;
         }
         }
@@ -833,28 +1453,27 @@ static void config_fuzz_parse_mem(const uint8_t *data, size_t len)
         .len = len,
     };
 
-    struct config cfg = {0};
+    locus_cleanup(config_close) struct config cfg = {0};
     struct reader *in = config_read_mem(&cfg, "fuzz.cfg", buf.ptr, buf.len);
     require_not_null(in);
 
     size_t steps = 0;
-    config_fuzz_walk_reader(in, len + 8, &steps, 0);
-    (void) config_close(&cfg);
+    config_fuzz_walk_reader(in, len + 8, &steps);
 }
 
-static struct symbol config_fuzz_gen_sym(struct test_fuzz *fz)
+static size_t config_fuzz_gen_sym(struct test_fuzz *fz, char *out, size_t cap)
 {
     static constexpr char head_alpha[] =
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_@+*/=<>";
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_@+*/=<>:";
     static constexpr char tail_alpha[] =
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-@+*/=<>";
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-@+*/=<>.:";
 
-    size_t len = test_fuzz_range(fz, 1, symbol_cap);
-    char buf[symbol_cap + 1] = {0};
-    buf[0] = head_alpha[test_fuzz_index(fz, sizeof(head_alpha) - 1)];
+    size_t len = test_fuzz_range(fz, 1, cap - 1);
+    out[0] = head_alpha[test_fuzz_index(fz, sizeof(head_alpha) - 1)];
     for (size_t i = 1; i < len; ++i)
-        buf[i] = tail_alpha[test_fuzz_index(fz, sizeof(tail_alpha) - 1)];
-    return make_symbol_len(buf, len);
+        out[i] = tail_alpha[test_fuzz_index(fz, sizeof(tail_alpha) - 1)];
+    out[len] = '\0';
+    return len;
 }
 
 static uint16_t config_fuzz_alloc_node(
@@ -889,7 +1508,7 @@ static void config_fuzz_fill_group(
         if (idx == config_fuzz_nil) break;
 
         struct config_fuzz_node *node = &nodes[idx];
-        node->key = config_fuzz_gen_sym(fz);
+        node->key_len = config_fuzz_gen_sym(fz, node->key, sizeof(node->key));
 
         bool make_group = depth < 2 && (*len + 2 < limit) &&
             test_fuzz_chance(fz, 1, large ? 8 : 4);
@@ -904,10 +1523,14 @@ static void config_fuzz_fill_group(
                 node->kind = (enum config_fuzz_kind) test_fuzz_range(fz, 0, 3);
             switch (node->kind)
             {
-            case config_fuzz_word: { node->word = test_fuzz_edge_i64(fz); break; }
+            case config_fuzz_i64:  { node->i64 = test_fuzz_edge_i64(fz); break; }
             case config_fuzz_u64:  { node->u64 = test_fuzz_edge_u64(fz); break; }
-            case config_fuzz_sym:  { node->sym = config_fuzz_gen_sym(fz); break; }
-            case config_fuzz_atom: { node->sym = config_fuzz_gen_sym(fz); break; }
+            case config_fuzz_sym:
+            {
+                node->sym_len = config_fuzz_gen_sym(fz, node->sym, sizeof(node->sym));
+                break;
+            }
+            case config_fuzz_bool: { node->b = test_fuzz_bool(fz); break; }
             default: { break; }
             }
         }
@@ -931,7 +1554,8 @@ static void config_fuzz_gen_tree(
 
     uint16_t root = config_fuzz_alloc_node(nodes, len, limit);
     nodes[root].kind = config_fuzz_group;
-    nodes[root].key = make_symbol("root");
+    memcpy(nodes[root].key, "root", 5);
+    nodes[root].key_len = 4;
     config_fuzz_fill_group(fz, nodes, len, limit, root, 0, large);
 }
 
@@ -940,14 +1564,14 @@ static void config_fuzz_write_node(
 {
     const struct config_fuzz_node *node = &nodes[idx];
     writer_open_nl(out);
-    writer_symbol(out, &node->key);
+    writer_sym(out, make_str(node->key, node->key_len));
 
     switch (node->kind)
     {
-    case config_fuzz_word: { writer_word(out, node->word); break; }
+    case config_fuzz_i64:  { writer_i64(out, node->i64); break; }
     case config_fuzz_u64:  { writer_u64(out, node->u64); break; }
-    case config_fuzz_sym:  { writer_symbol(out, &node->sym); break; }
-    case config_fuzz_atom: { writer_atom(out, &node->sym); break; }
+    case config_fuzz_sym:  { writer_sym(out, make_str(node->sym, node->sym_len)); break; }
+    case config_fuzz_bool: { writer_bool(out, node->b); break; }
     case config_fuzz_group:
     {
         for (uint16_t c = node->first_child; c != config_fuzz_nil; c = nodes[c].next_sibling)
@@ -963,47 +1587,54 @@ static void config_fuzz_verify_node(
         struct reader *in, const struct config_fuzz_node *nodes, uint16_t idx)
 {
     const struct config_fuzz_node *node = &nodes[idx];
-    reader_open(in);
+    expect(reader_open(in));
 
-    struct symbol got_key = reader_symbol(in);
-    expect(symbol_eq(&got_key, &node->key));
+    struct str got_key = {0};
+    expect(reader_sym(in, &got_key));
+    expect(str_eq(got_key, make_str(node->key, node->key_len)));
 
     switch (node->kind)
     {
-    case config_fuzz_word:
+    case config_fuzz_i64:
     {
-        expect_eq(reader_word(in), node->word);
+        int64_t got = 0;
+        expect(reader_i64(in, &got));
+        expect_eq(got, node->i64);
         break;
     }
     case config_fuzz_u64:
     {
-        expect_eq(reader_u64(in), node->u64);
+        uint64_t got = 0;
+        expect(reader_u64(in, &got));
+        expect_eq(got, node->u64);
         break;
     }
     case config_fuzz_sym:
     {
-        struct symbol got = reader_symbol(in);
-        expect(symbol_eq(&got, &node->sym));
+        struct str got = {0};
+        expect(reader_sym(in, &got));
+        expect(str_eq(got, make_str(node->sym, node->sym_len)));
         break;
     }
-    case config_fuzz_atom:
+    case config_fuzz_bool:
     {
-        struct symbol got = reader_atom_symbol(in);
-        expect(symbol_eq(&got, &node->sym));
+        bool got = !node->b;
+        expect(reader_bool(in, &got));
+        expect_eq(got, node->b);
         break;
     }
     case config_fuzz_group:
     {
         for (uint16_t c = node->first_child; c != config_fuzz_nil; c = nodes[c].next_sibling) {
-            expect(!reader_peek_close(in));
+            expect(reader_more(in));
             config_fuzz_verify_node(in, nodes, c);
         }
-        expect(reader_peek_close(in));
+        expect(!reader_more(in));
         break;
     }
     }
 
-    reader_close(in);
+    expect(reader_close(in));
 }
 
 static void config_fuzz_format_node(
@@ -1011,22 +1642,21 @@ static void config_fuzz_format_node(
 {
     const struct config_fuzz_node *node = &nodes[idx];
     strbuf_push(sb, '(');
-    strbuf_append(sb, symbol_str(&node->key));
+    strbuf_append(sb, make_str(node->key, node->key_len));
 
     switch (node->kind)
     {
-    case config_fuzz_word: { strbuf_fmt(sb, " %ld", node->word); break; }
+    case config_fuzz_i64:  { strbuf_fmt(sb, " %ld", node->i64); break; }
     case config_fuzz_u64:  { strbuf_fmt(sb, " 0x%lX", node->u64); break; }
     case config_fuzz_sym:
     {
         strbuf_push(sb, ' ');
-        strbuf_append(sb, symbol_str(&node->sym));
+        strbuf_append(sb, make_str(node->sym, node->sym_len));
         break;
     }
-    case config_fuzz_atom:
+    case config_fuzz_bool:
     {
-        strbuf_append_cstr(sb, " !");
-        strbuf_append(sb, symbol_str(&node->sym));
+        strbuf_append_cstr(sb, node->b ? " true" : " false");
         break;
     }
     case config_fuzz_group:
@@ -1070,48 +1700,58 @@ static void config_fuzz_iter_disk(
 {
     int64_t hdr_ver = test_fuzz_edge_i64(fz);
     uint64_t hdr_flags = test_fuzz_edge_u64(fz);
-    struct symbol hdr_tag = config_fuzz_gen_sym(fz);
+    char hdr_tag[config_fuzz_sym_max + 1] = {0};
+    size_t hdr_tag_len = config_fuzz_gen_sym(fz, hdr_tag, sizeof(hdr_tag));
 
     if (!file_exists(path)) {
-        struct config seed_cfg = {0};
+        locus_cleanup(config_close) struct config seed_cfg = {0};
         struct writer *seed_out = config_write(&seed_cfg, path);
         require_not_null(seed_out);
-        writer_field(seed_out, "seed", word, 1);
-        expect(config_close(&seed_cfg));
+        writer_field_i64(seed_out, "seed", 1);
+        expect(config_commit(&seed_cfg));
     }
 
-    struct config wcfg = {0};
-    struct writer *out = config_write(&wcfg, path);
-    require_not_null(out);
+    {
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *out = config_write(&wcfg, path);
+        require_not_null(out);
 
-    writer_open(out);
-    writer_symbol_str(out, "header");
-    writer_field(out, "version", word, hdr_ver);
-    writer_field(out, "flags", u64, hdr_flags);
-    writer_field(out, "tag", symbol, &hdr_tag);
-    config_fuzz_write_node(out, nodes, 0);
-    writer_close(out);
-    expect(config_close(&wcfg));
+        writer_open_form(out, "header");
+        writer_field_i64(out, "version", hdr_ver);
+        writer_field_hex(out, "flags", hdr_flags);
+        writer_field_sym(out, "tag", make_str(hdr_tag, hdr_tag_len));
+        config_fuzz_write_node(out, nodes, 0);
+        writer_close(out);
+        expect(config_commit(&wcfg));
+    }
 
     expect(file_exists(path));
     expect(file_exists(bak_path));
     if (large) expect_gt(file_len_p(path), sys_page_len);
 
-    struct config rcfg = {0};
+    locus_cleanup(config_close) struct config rcfg = {0};
     struct reader *rin = config_read(&rcfg, path);
     require_not_null(rin);
 
-    reader_open(rin);
-    reader_symbol_str(rin, "header");
-    expect_eq(reader_field(rin, "version", word), hdr_ver);
-    expect_eq(reader_field(rin, "flags", u64), hdr_flags);
-    struct symbol got_tag = reader_field(rin, "tag", symbol);
-    expect(symbol_eq(&got_tag, &hdr_tag));
-    config_fuzz_verify_node(rin, nodes, 0);
-    reader_close(rin);
+    int64_t got_ver = 0;
+    uint64_t got_flags = 0;
+    struct str got_tag = {0};
 
+    expect(reader_open(rin) && reader_expect(rin, "header"));
+    expect(reader_open(rin) && reader_expect(rin, "version") &&
+           reader_i64(rin, &got_ver) && reader_close(rin));
+    expect_eq(got_ver, hdr_ver);
+    expect(reader_open(rin) && reader_expect(rin, "flags") &&
+           reader_u64(rin, &got_flags) && reader_close(rin));
+    expect_eq(got_flags, hdr_flags);
+    expect(reader_open(rin) && reader_expect(rin, "tag") &&
+           reader_sym(rin, &got_tag) && reader_close(rin));
+    expect(str_eq(got_tag, make_str(hdr_tag, hdr_tag_len)));
+
+    config_fuzz_verify_node(rin, nodes, 0);
+    expect(reader_close(rin));
     expect(reader_peek_eof(rin));
-    expect(config_close(&rcfg));
+    expect(reader_ok(rin));
 }
 
 static void t_config_fuzz(void)
@@ -1160,16 +1800,17 @@ static void t_config_fuzz(void)
 
 static const struct test_case config_tests[] = {
     test_case(config_write_read_roundtrip),
+    test_case(config_write_mem_roundtrip),
     test_case(config_writer_growth),
-    test_case(config_backup_swap),
-    test_case(config_reader_comments),
-    test_case(config_reader_symbol_table),
-    test_case(config_reader_goto_close),
-    test_case(config_reader_until_close),
+    test_case(config_backup_swap_and_abort),
+    test_case(config_empty_file_and_comments),
+    test_case(config_reader_table),
+    test_case(config_reader_skip_and_try),
     test_case(config_close_nil),
     test_case(config_read_errors),
     test_case(config_write_errors),
-    test_case(config_parse_errors),
+    test_case(config_parse_errors_and_latching),
     test_case(config_read_mem_ops),
+    test_case(config_str_and_f64),
     test_fuzz_case(config_fuzz),
 };

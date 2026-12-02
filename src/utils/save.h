@@ -8,7 +8,6 @@
 struct htable;
 struct vec32;
 struct vec64;
-struct symbol;
 
 
 // -----------------------------------------------------------------------------
@@ -25,7 +24,6 @@ enum save_magic : uint8_t
     save_magic_ring32 = 0x04,
     save_magic_ring64 = 0x05,
     save_magic_htable = 0x06,
-    save_magic_symbol = 0x07,
     save_magic_heap   = 0x08,
     save_magic_bits   = 0x09,
     save_magic_str    = 0x0A,
