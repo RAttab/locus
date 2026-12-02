@@ -33,12 +33,60 @@ static void render_check_clip_state(
     test_scope_pop();
 }
 
+static void render_check_buffer_empty(
+        struct test_loc loc, render_layer l, enum render_type type)
+{
+    test_scope_push(loc, "layer=%u type=%u", l, type);
+    const struct render_buffer *buf = &render.buffer[l][type];
+    expect_eq(buf->verts.len, 0U);
+    expect_eq(buf->elems.len, 0U);
+    expect_eq(buf->cmds.len, 0U);
+    test_scope_pop();
+}
+
+static void render_check_cmd(
+        struct test_loc loc,
+        const struct render_cmd *cmd,
+        uint32_t offset,
+        uint32_t count,
+        bool has_clip,
+        struct rect clip)
+{
+    test_scope_push(loc, "off=%u count=%u has_clip=%d", offset, count, has_clip);
+    expect_eq(cmd->offset, offset);
+    expect_eq(cmd->count, count);
+    expect_eq(cmd->has_clip, has_clip);
+    if (has_clip)
+        expect(rect_eq(cmd->clip, clip));
+    test_scope_pop();
+}
+
+static void render_check_scissor(
+        struct test_loc loc,
+        struct dim win,
+        struct dim viewport,
+        struct engine_scale scale,
+        struct rect clip,
+        const int32_t exp[4])
+{
+    test_scope_push(loc, "scale=(%.1f,%.1f) clip=(%ld,%ld,%ld,%ld)",
+            scale.x, scale.y, clip.x, clip.y, clip.w, clip.h);
+    test_set_window(win, viewport, scale);
+    int32_t sc[4] = {0};
+    render_scissor_rect(clip, sc);
+    expect_eq(sc[0], exp[0]);
+    expect_eq(sc[1], exp[1]);
+    expect_eq(sc[2], exp[2]);
+    expect_eq(sc[3], exp[3]);
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // cases
 // -----------------------------------------------------------------------------
 
-static void render_layer_stack(void)
+static void t_render_layer_stack(void)
 {
     engine_test_begin();
 
@@ -82,7 +130,7 @@ static void render_layer_stack(void)
     engine_test_end();
 }
 
-static void render_clip_stack_and_intersection(void)
+static void t_render_clip_stack_and_intersection(void)
 {
     engine_test_begin();
 
@@ -120,11 +168,11 @@ static void render_clip_stack_and_intersection(void)
     engine_test_end();
 }
 
-static void render_primitives_and_clear(void)
+static void t_render_prim_lines(void)
 {
     engine_test_begin();
 
-    render_layer base = render_layer_push(4);
+    render_layer base = render_layer_push(2);
     const struct rgba red = make_rgba(255, 0, 0, 255);
     const struct rgba blue = make_rgba(0, 0, 255, 255);
 
@@ -143,38 +191,76 @@ static void render_primitives_and_clear(void)
     expect_eq(render.buffer[base + 1][render_type_prim_line].verts.len, 4);
     expect_eq(render.buffer[base + 1][render_type_prim_line].elems.len, 8);
 
-    render_triangle(base + 1, blue, (struct triangle) {
-            make_pos(0, 0), make_pos(10, 0), make_pos(0, 10),
-    });
-    expect_eq(render.buffer[base + 1][render_type_prim_tri].verts.len, 3);
-    expect_eq(render.buffer[base + 1][render_type_prim_tri].elems.len, 3);
-
-    render_circle_line(base + 2, red, make_pos(200, 200), 40, 3);
-    expect_eq(render.buffer[base + 2][render_type_prim_line].verts.len, 12);
-    expect_eq(render.buffer[base + 2][render_type_prim_line].elems.len, 24);
-
-    render_circle_fill(base + 2, red, blue, make_pos(200, 200), 40, 3);
-    expect_eq(render.buffer[base + 2][render_type_prim_tri].verts.len, 13);
-    expect_eq(render.buffer[base + 2][render_type_prim_tri].elems.len, 36);
-
-    render_rect_fill(base + 3, red, make_rect(10, 10, 50, 20));
-    expect_eq(render.buffer[base + 3][render_type_prim_tri].verts.len, 4);
-    expect_eq(render.buffer[base + 3][render_type_prim_tri].elems.len, 6);
-
     render_layer_pop();
     render_draw();
-
     render_clear();
-    expect_eq(render.buffer[0][render_type_prim_line].verts.len, 0);
-    expect_eq(render.buffer[0][render_type_prim_line].elems.len, 0);
-    expect_eq(render.buffer[1][render_type_prim_tri].verts.len, 0);
-    expect_eq(render.buffer[2][render_type_prim_tri].verts.len, 0);
-    expect_eq(render.buffer[3][render_type_prim_tri].verts.len, 0);
+
+    render_check_buffer_empty(test_loc_here(), base, render_type_prim_line);
+    render_check_buffer_empty(test_loc_here(), base + 1, render_type_prim_line);
 
     engine_test_end();
 }
 
-static void render_scissor_commands_and_dpi(void)
+static void t_render_prim_tris(void)
+{
+    engine_test_begin();
+
+    render_layer base = render_layer_push(3);
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+
+    render_triangle(base, blue, (struct triangle) {
+            make_pos(0, 0), make_pos(10, 0), make_pos(0, 10),
+    });
+    expect_eq(render.buffer[base][render_type_prim_tri].verts.len, 3);
+    expect_eq(render.buffer[base][render_type_prim_tri].elems.len, 3);
+
+    render_rect_fill(base + 1, red, make_rect(10, 10, 50, 20));
+    expect_eq(render.buffer[base + 1][render_type_prim_tri].verts.len, 4);
+    expect_eq(render.buffer[base + 1][render_type_prim_tri].elems.len, 6);
+
+    // Zero or negative fill rect dimensions emit nothing.
+    render_rect_fill(base + 2, red, make_rect(10, 10, 0, 20));
+    render_rect_fill(base + 2, red, make_rect(10, 10, 20, -5));
+    render_check_buffer_empty(test_loc_here(), base + 2, render_type_prim_tri);
+
+    render_layer_pop();
+    render_draw();
+    render_clear();
+
+    render_check_buffer_empty(test_loc_here(), base, render_type_prim_tri);
+    render_check_buffer_empty(test_loc_here(), base + 1, render_type_prim_tri);
+
+    engine_test_end();
+}
+
+static void t_render_prim_circles(void)
+{
+    engine_test_begin();
+
+    render_layer base = render_layer_push(1);
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+
+    render_circle_line(base, red, make_pos(200, 200), 40, 3);
+    expect_eq(render.buffer[base][render_type_prim_line].verts.len, 12);
+    expect_eq(render.buffer[base][render_type_prim_line].elems.len, 24);
+
+    render_circle_fill(base, red, blue, make_pos(200, 200), 40, 3);
+    expect_eq(render.buffer[base][render_type_prim_tri].verts.len, 13);
+    expect_eq(render.buffer[base][render_type_prim_tri].elems.len, 36);
+
+    render_layer_pop();
+    render_draw();
+    render_clear();
+
+    render_check_buffer_empty(test_loc_here(), base, render_type_prim_line);
+    render_check_buffer_empty(test_loc_here(), base, render_type_prim_tri);
+
+    engine_test_end();
+}
+
+static void t_render_cmd_coalescing_and_clip(void)
 {
     engine_test_begin();
 
@@ -182,22 +268,14 @@ static void render_scissor_commands_and_dpi(void)
     const struct font_spec f = make_font(font_face_ui, 16);
     render_layer l = render_layer_push(1);
 
-    // Zero or negative fill rect dimensions emit nothing.
-    render_rect_fill(l, white, make_rect(10, 10, 0, 20));
-    render_rect_fill(l, white, make_rect(10, 10, 20, -5));
-    expect_eq(render.buffer[l][render_type_prim_tri].verts.len, 0);
-    expect_eq(render.buffer[l][render_type_prim_tri].cmds.len, 0);
-
     // Consecutive unclipped draws coalesce into a single draw command.
     render_rect_line(l, white, make_rect(10, 10, 40, 20));
     render_line(l, white, (struct line) { make_pos(0, 0), make_pos(20, 20) });
     expect_eq(render.buffer[l][render_type_prim_line].elems.len, 10);
     require(expect_eq(render.buffer[l][render_type_prim_line].cmds.len, 1));
-
-    const struct render_cmd *line_cmds = render.buffer[l][render_type_prim_line].cmds.v;
-    expect_eq(line_cmds[0].offset, 0);
-    expect_eq(line_cmds[0].count, 10);
-    expect(!line_cmds[0].has_clip);
+    render_check_cmd(
+            test_loc_here(), &render.buffer[l][render_type_prim_line].cmds.v[0],
+            0, 10, false, rect_nil());
 
     // Clipping splits commands for lines, tris, and text; identical clip coalesces.
     const struct rect c1 = make_rect(20, 30, 100, 60);
@@ -220,107 +298,84 @@ static void render_scissor_commands_and_dpi(void)
 
     // Line buffer: [unclipped 10] [c1 8] [c2 8] [unclipped 8].
     require(expect_eq(render.buffer[l][render_type_prim_line].cmds.len, 4));
-    line_cmds = render.buffer[l][render_type_prim_line].cmds.v;
-    expect_eq(line_cmds[1].offset, 10);
-    expect_eq(line_cmds[1].count, 8);
-    expect(line_cmds[1].has_clip);
-    expect(rect_eq(line_cmds[1].clip, c1));
-
-    expect_eq(line_cmds[2].offset, 18);
-    expect_eq(line_cmds[2].count, 8);
-    expect(line_cmds[2].has_clip);
-    expect(rect_eq(line_cmds[2].clip, c2));
-
-    expect_eq(line_cmds[3].offset, 26);
-    expect_eq(line_cmds[3].count, 8);
-    expect(!line_cmds[3].has_clip);
+    const struct render_cmd *line_cmds = render.buffer[l][render_type_prim_line].cmds.v;
+    render_check_cmd(test_loc_here(), &line_cmds[1], 10, 8, true, c1);
+    render_check_cmd(test_loc_here(), &line_cmds[2], 18, 8, true, c2);
+    render_check_cmd(test_loc_here(), &line_cmds[3], 26, 8, false, rect_nil());
 
     // Tri buffer: rect_fill (6) + circle_fill (24) coalesced under c1.
     require(expect_eq(render.buffer[l][render_type_prim_tri].cmds.len, 1));
-    const struct render_cmd *tri_cmds = render.buffer[l][render_type_prim_tri].cmds.v;
-    expect_eq(tri_cmds[0].offset, 0);
-    expect_eq(tri_cmds[0].count, 30);
-    expect(tri_cmds[0].has_clip);
-    expect(rect_eq(tri_cmds[0].clip, c1));
+    render_check_cmd(
+            test_loc_here(), &render.buffer[l][render_type_prim_tri].cmds.v[0],
+            0, 30, true, c1);
 
     // Font buffer: "ab" (12) under c1, "c" (6) under c2.
     require(expect_eq(render.buffer[l][render_type_font].cmds.len, 2));
     const struct render_cmd *font_cmds = render.buffer[l][render_type_font].cmds.v;
-    expect_eq(font_cmds[0].offset, 0);
-    expect_eq(font_cmds[0].count, 12);
-    expect(font_cmds[0].has_clip);
-    expect(rect_eq(font_cmds[0].clip, c1));
-    expect_eq(font_cmds[1].offset, 12);
-    expect_eq(font_cmds[1].count, 6);
-    expect(font_cmds[1].has_clip);
-    expect(rect_eq(font_cmds[1].clip, c2));
-
-    // Verify top-down logical DIP -> bottom-up physical framebuffer scissor math.
-    int32_t sc[4] = {0};
-
-    // 1x: 1280x800 area == viewport.
-    test_set_window(
-            make_dim(1280, 800), make_dim(1280, 800),
-            (struct engine_scale) { 1.0f, 1.0f });
-    render_scissor_rect(make_rect(10, 20, 100, 50), sc);
-    expect_eq(sc[0], 10);
-    expect_eq(sc[1], 730);
-    expect_eq(sc[2], 100);
-    expect_eq(sc[3], 50);
-
-    // 2x HiDPI: 1280x800 logical DIP -> 2560x1600 physical pixels.
-    test_set_window(
-            make_dim(1280, 800), make_dim(2560, 1600),
-            (struct engine_scale) { 2.0f, 2.0f });
-    render_scissor_rect(make_rect(10, 20, 100, 50), sc);
-    expect_eq(sc[0], 20);
-    expect_eq(sc[1], 1460);
-    expect_eq(sc[2], 200);
-    expect_eq(sc[3], 100);
-
-    // 1.5x fractional HiDPI: 1280x800 -> 1920x1200.
-    test_set_window(
-            make_dim(1280, 800), make_dim(1920, 1200),
-            (struct engine_scale) { 1.5f, 1.5f });
-    render_scissor_rect(make_rect(10, 20, 100, 50), sc);
-    expect_eq(sc[0], 15);
-    expect_eq(sc[1], 1095);
-    expect_eq(sc[2], 150);
-    expect_eq(sc[3], 75);
-
-    // Partially off-screen clips clamp safely to viewport bounds.
-    test_set_window(
-            make_dim(1280, 800), make_dim(1280, 800),
-            (struct engine_scale) { 1.0f, 1.0f });
-    render_scissor_rect(make_rect(-10, -5, 30, 20), sc);
-    expect_eq(sc[0], 0);
-    expect_eq(sc[1], 785);
-    expect_eq(sc[2], 20);
-    expect_eq(sc[3], 15);
-
-    // Completely off-screen or empty clips yield zero width/height.
-    render_scissor_rect(make_rect(2000, 0, 50, 50), sc);
-    expect_eq(sc[2], 0);
-    render_scissor_rect(make_rect(10, 10, 0, 50), sc);
-    expect_eq(sc[2], 0);
-    expect_eq(sc[3], 0);
+    render_check_cmd(test_loc_here(), &font_cmds[0], 0, 12, true, c1);
+    render_check_cmd(test_loc_here(), &font_cmds[1], 12, 6, true, c2);
 
     render_layer_pop();
     render_clear();
-    expect_eq(render.buffer[l][render_type_prim_line].cmds.len, 0);
+    render_check_buffer_empty(test_loc_here(), l, render_type_prim_line);
+    render_check_buffer_empty(test_loc_here(), l, render_type_prim_tri);
+    render_check_buffer_empty(test_loc_here(), l, render_type_font);
+
     engine_test_end();
 }
 
-static void render_text_modes(void)
+static void t_render_scissor_rect(void)
+{
+    engine_test_begin();
+
+    // Verify top-down logical DIP -> bottom-up physical framebuffer scissor math.
+    const struct rect sample = make_rect(10, 20, 100, 50);
+
+    // 1x: 1280x800 area == viewport.
+    render_check_scissor(
+            test_loc_here(),
+            make_dim(1280, 800), make_dim(1280, 800), (struct engine_scale) { 1.0f, 1.0f },
+            sample, (const int32_t[]) { 10, 730, 100, 50 });
+
+    // 2x HiDPI: 1280x800 logical DIP -> 2560x1600 physical pixels.
+    render_check_scissor(
+            test_loc_here(),
+            make_dim(1280, 800), make_dim(2560, 1600), (struct engine_scale) { 2.0f, 2.0f },
+            sample, (const int32_t[]) { 20, 1460, 200, 100 });
+
+    // 1.5x fractional HiDPI: 1280x800 -> 1920x1200.
+    render_check_scissor(
+            test_loc_here(),
+            make_dim(1280, 800), make_dim(1920, 1200), (struct engine_scale) { 1.5f, 1.5f },
+            sample, (const int32_t[]) { 15, 1095, 150, 75 });
+
+    // Partially off-screen clips clamp safely to viewport bounds.
+    render_check_scissor(
+            test_loc_here(),
+            make_dim(1280, 800), make_dim(1280, 800), (struct engine_scale) { 1.0f, 1.0f },
+            make_rect(-10, -5, 30, 20), (const int32_t[]) { 0, 785, 20, 15 });
+
+    // Completely off-screen or empty clips yield zero width/height.
+    int32_t sc[4] = {0};
+    render_scissor_rect(make_rect(2000, 0, 50, 50), sc);
+    expect_eq(sc[2], 0);
+    render_check_scissor(
+            test_loc_here(),
+            make_dim(1280, 800), make_dim(1280, 800), (struct engine_scale) { 1.0f, 1.0f },
+            make_rect(10, 10, 0, 50), (const int32_t[]) { 0, 0, 0, 0 });
+
+    engine_test_end();
+}
+
+static void t_render_text_raster(void)
 {
     engine_test_begin();
 
     const struct rgba fg = make_rgba(255, 255, 255, 255);
-    const struct rgba halo = make_rgba(255, 0, 0, 255);
     const struct rect area = engine_area();
 
     // Empty and whitespace-only strings emit 0 vertices.
-    render_layer l = render_layer_push(3);
+    render_layer l = render_layer_push(2);
     const struct font_spec f_raster = make_font(font_face_mono, 16);
     render_text(l, f_raster, fg, make_pos(10, 10), str_nil());
     render_text(l, f_raster, fg, make_pos(10, 10), str_lit("  \n "));
@@ -344,41 +399,59 @@ static void render_text_modes(void)
     expect_lt(fv1[0].uv[0], fv1[3].uv[0]);
     expect_lt(fv1[0].uv[1], fv1[3].uv[1]);
 
-    // SDF halo mode emits sdf = {1.0, halo_dist > 0} and halo RGBA.
-    const struct font_spec f_sdf = make_font_sdf(font_face_mono, 32);
-    render_text_halo_a(
-            l + 2, f_sdf, fg, halo, 4.0f, make_pos(200, 200), area, str_lit("A"));
-    require(expect_eq(render.buffer[l + 2][render_type_font].verts.len, 4));
-
-    const struct vertex_font *fv2 = render.buffer[l + 2][render_type_font].verts.data.font;
-    expect_near(fv2[0].sdf[0], 1.0, 1e-4);
-    expect_gt(fv2[0].sdf[1], 0.0);
-    expect_le(fv2[0].sdf[1], 0.4501);
-    expect_near(fv2[0].halo[0], 1.0, 1e-4);
-    expect_near(fv2[0].halo[1], 0.0, 1e-4);
-
-    // SDF with halo_px <= 0 or rgba_nil() halo emits sdf = {1.0, 0.0}.
-    render_text_halo_a(
-            l + 2, f_sdf, fg, halo, 0.0f, make_pos(200, 200), area, str_lit("A"));
-    render_text_halo_a(
-            l + 2, f_sdf, fg, halo, -2.0f, make_pos(200, 200), area, str_lit("A"));
-    render_text_halo_a(
-            l + 2, f_sdf, fg, rgba_nil(), 4.0f, make_pos(200, 200), area, str_lit("A"));
-    require(expect_eq(render.buffer[l + 2][render_type_font].verts.len, 16));
-    fv2 = render.buffer[l + 2][render_type_font].verts.data.font;
-    for (size_t q = 1; q <= 3; ++q) {
-        expect_near(fv2[q * 4].sdf[0], 1.0, 1e-4);
-        expect_near(fv2[q * 4].sdf[1], 0.0, 1e-4);
-    }
-
     render_layer_pop();
     render_clear();
-    expect_eq(render.buffer[l][render_type_font].verts.len, 0);
+    render_check_buffer_empty(test_loc_here(), l, render_type_font);
+    render_check_buffer_empty(test_loc_here(), l + 1, render_type_font);
 
     engine_test_end();
 }
 
-static void render_large_coord_projection(void)
+static void t_render_text_halo(void)
+{
+    engine_test_begin();
+
+    const struct rgba fg = make_rgba(255, 255, 255, 255);
+    const struct rgba halo = make_rgba(255, 0, 0, 255);
+    const struct rect area = engine_area();
+
+    render_layer l = render_layer_push(1);
+    const struct font_spec f_sdf = make_font_sdf(font_face_mono, 32);
+
+    // SDF halo mode emits sdf = {1.0, halo_dist > 0} and halo RGBA.
+    render_text_halo_a(
+            l, f_sdf, fg, halo, 4.0f, make_pos(200, 200), area, str_lit("A"));
+    require(expect_eq(render.buffer[l][render_type_font].verts.len, 4));
+
+    const struct vertex_font *fv = render.buffer[l][render_type_font].verts.data.font;
+    expect_near(fv[0].sdf[0], 1.0, 1e-4);
+    expect_gt(fv[0].sdf[1], 0.0);
+    expect_le(fv[0].sdf[1], 0.4501);
+    expect_near(fv[0].halo[0], 1.0, 1e-4);
+    expect_near(fv[0].halo[1], 0.0, 1e-4);
+
+    // SDF with halo_px <= 0 or rgba_nil() halo emits sdf = {1.0, 0.0}.
+    render_text_halo_a(
+            l, f_sdf, fg, halo, 0.0f, make_pos(200, 200), area, str_lit("A"));
+    render_text_halo_a(
+            l, f_sdf, fg, halo, -2.0f, make_pos(200, 200), area, str_lit("A"));
+    render_text_halo_a(
+            l, f_sdf, fg, rgba_nil(), 4.0f, make_pos(200, 200), area, str_lit("A"));
+    require(expect_eq(render.buffer[l][render_type_font].verts.len, 16));
+    fv = render.buffer[l][render_type_font].verts.data.font;
+    for (size_t q = 1; q <= 3; ++q) {
+        expect_near(fv[q * 4].sdf[0], 1.0, 1e-4);
+        expect_near(fv[q * 4].sdf[1], 0.0, 1e-4);
+    }
+
+    render_layer_pop();
+    render_clear();
+    render_check_buffer_empty(test_loc_here(), l, render_type_font);
+
+    engine_test_end();
+}
+
+static void t_render_large_coord_projection(void)
 {
     engine_test_begin();
 
@@ -413,7 +486,7 @@ static void render_large_coord_projection(void)
     engine_test_end();
 }
 
-static void render_unbalanced_stack_diagnostics(void)
+static void t_render_unbalanced_stack_diagnostics(void)
 {
     engine_test_begin();
 
@@ -434,7 +507,7 @@ static void render_unbalanced_stack_diagnostics(void)
     engine_test_end();
 }
 
-static void render_buffer_growth_and_clip_realloc(void)
+static void t_render_buffer_growth_and_clip_realloc(void)
 {
     engine_test_begin();
 
@@ -481,9 +554,13 @@ static void render_buffer_growth_and_clip_realloc(void)
 static const struct test_case render_tests[] = {
     test_case(render_layer_stack),
     test_case(render_clip_stack_and_intersection),
-    test_case(render_primitives_and_clear),
-    test_case(render_scissor_commands_and_dpi),
-    test_case(render_text_modes),
+    test_case(render_prim_lines),
+    test_case(render_prim_tris),
+    test_case(render_prim_circles),
+    test_case(render_cmd_coalescing_and_clip),
+    test_case(render_scissor_rect),
+    test_case(render_text_raster),
+    test_case(render_text_halo),
     test_case(render_large_coord_projection),
     test_case(render_unbalanced_stack_diagnostics),
     test_case(render_buffer_growth_and_clip_realloc),

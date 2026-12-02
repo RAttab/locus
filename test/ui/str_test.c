@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void str_constructors_and_cols(void)
+static void t_str_constructors_and_cols(void)
 {
     ui_test_begin();
 
@@ -34,7 +34,7 @@ static void str_constructors_and_cols(void)
     ui_test_end();
 }
 
-static void str_cow_and_setters(void)
+static void t_str_cow_and_setters(void)
 {
     ui_test_begin();
 
@@ -62,7 +62,7 @@ static void str_cow_and_setters(void)
     ui_test_end();
 }
 
-static void str_proportional_measure(void)
+static void t_str_proportional_measure(void)
 {
     ui_test_begin();
 

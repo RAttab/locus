@@ -7,7 +7,7 @@
 
 
 // -----------------------------------------------------------------------------
-// layout
+// dir
 // -----------------------------------------------------------------------------
 
 enum ui_layout_dir : uint8_t
@@ -22,6 +22,15 @@ enum ui_layout_dir : uint8_t
     ui_layout_up_down = 0U << ui_layout_vert,
     ui_layout_down_up = 1U << ui_layout_vert,
 };
+
+void ui_layout_dir(struct ui_layout *, enum ui_layout_dir);
+void ui_layout_dir_hori(struct ui_layout *, enum ui_layout_dir);
+void ui_layout_dir_vert(struct ui_layout *, enum ui_layout_dir);
+
+
+// -----------------------------------------------------------------------------
+// layout
+// -----------------------------------------------------------------------------
 
 struct ui_layout
 {
@@ -47,6 +56,11 @@ void ui_layout_resize(struct ui_layout *, struct dim);
 struct dim  ui_layout_remaining(struct ui_layout *);
 void ui_layout_add(struct ui_layout *, struct ui_widget *);
 
+
+// -----------------------------------------------------------------------------
+// split & spacing
+// -----------------------------------------------------------------------------
+
 struct ui_layout ui_layout_inner(struct ui_layout *);
 struct ui_layout ui_layout_split_x(struct ui_layout *, unit w);
 struct ui_layout ui_layout_split_y(struct ui_layout *, unit h);
@@ -60,7 +74,3 @@ void ui_layout_mid(struct ui_layout *, unit width);
 void ui_layout_sep_y(struct ui_layout *, unit px);
 void ui_layout_sep_row(struct ui_layout *);
 void ui_layout_next_row(struct ui_layout *);
-
-void ui_layout_dir(struct ui_layout *, enum ui_layout_dir);
-void ui_layout_dir_hori(struct ui_layout *, enum ui_layout_dir);
-void ui_layout_dir_vert(struct ui_layout *, enum ui_layout_dir);

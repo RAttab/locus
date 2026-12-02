@@ -118,7 +118,7 @@ static void rng_check_dist(
 // checks
 // -----------------------------------------------------------------------------
 
-static void rng_dist_uni(void)
+static void t_rng_dist_uni(void)
 {
     struct rng_histo histo = {0};
     rng_histo_reset(&histo);
@@ -134,7 +134,7 @@ static void rng_dist_uni(void)
     rng_check_dist(test_loc_here(), &histo, probs, "uni");
 }
 
-static void rng_dist_exp(void)
+static void t_rng_dist_exp(void)
 {
     struct rng_histo histo = {0};
     rng_histo_reset(&histo);
@@ -153,7 +153,7 @@ static void rng_dist_exp(void)
     rng_check_dist(test_loc_here(), &histo, probs, "exp");
 }
 
-static void rng_dist_norm(void)
+static void t_rng_dist_norm(void)
 {
     struct rng_histo histo = {0};
     rng_histo_reset(&histo);
@@ -175,7 +175,7 @@ static void rng_dist_norm(void)
     rng_check_dist(test_loc_here(), &histo, probs, "norm");
 }
 
-static void rng_determinism(void)
+static void t_rng_determinism(void)
 {
     expect_eq(rng_max(), UINT64_MAX);
 
@@ -194,7 +194,7 @@ static void rng_determinism(void)
     expect_gt(diff_count, 90);
 }
 
-static void rng_bounds(void)
+static void t_rng_bounds(void)
 {
     struct rng rng = make_rng(0);
 
@@ -217,7 +217,7 @@ static void rng_bounds(void)
     }
 }
 
-static void rng_prob_rate(void)
+static void t_rng_prob_rate(void)
 {
     struct rng rng = make_rng(0);
 

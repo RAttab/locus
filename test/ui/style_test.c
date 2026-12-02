@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void style_defaults(void)
+static void t_style_defaults(void)
 {
     ui_test_begin();
 

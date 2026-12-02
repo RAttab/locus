@@ -96,10 +96,14 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
 - **Component suite (`test/<mod>/<comp>_test.c`)**:
   - Contains no `#include`s (except parameterized X-test headers such as
     [`vecx_test.h`](utils/vecx_test.h)) and no `main()`.
-  - Namespaces every test case function, `static` helper, helper
-    `struct`/`enum`/`constexpr`, and file-local `#define` by `<comp>_*` (avoiding
-    collisions with production `<comp>_*` symbols and keeping `-k <comp>`
-    filtering ergonomic).
+  - Namespaces every `static` helper, helper `struct`/`enum`/`constexpr`, and
+    file-local `#define` by `<comp>_*`, and prefixes every test case function
+    with `t_<comp>_*` (so `test_case(<comp>_foo)` / `test_fuzz_case(<comp>_foo)`
+    binds `t_<comp>_foo` without colliding with production symbols or macros,
+    while keeping `-k <comp>` filtering clean).
+  - Targets a single function of `<comp>` per `<comp>_*` case where practical;
+    keep multi-call behavioral tests only where cross-function invariants
+    matter.
   - Exports its case list in `static const struct test_case <comp>_tests[]` at
     the bottom of the file (before any EOF `#undef`s).
   - `#undef`s all file-local `#define` macros at EOF.
@@ -121,7 +125,7 @@ static void foo_check_op_case(struct test_loc loc, uint64_t in, uint64_t exp)
     test_scope_pop();
 }
 
-static void foo_op_cases(void)
+static void t_foo_op_cases(void)
 {
     foo_check_op_case(test_loc_here(), 0, foo_test_val(0));
     foo_check_op_case(test_loc_here(), 1, 42);
@@ -165,12 +169,82 @@ int main(int argc, char **argv)
   - `-s <name>` / `--suite <name>`: Run cases in the suite matching `<name>` exactly (repeatable).
   - `-k <pattern>` (or positional `<pattern>`): Run cases whose name contains `<pattern>`.
   - `-x <name>` / `--exact <name>`: Run cases matching `<name>` exactly.
+  - `-F` / `--fuzz`: Run only cases registered with `test_fuzz_case(...)` (exits `0` silently if a module has no fuzz cases and no `-s`/`-k`/`-x` filter was supplied).
+  - `--no-fuzz`: Skip `test_fuzz_case(...)` cases.
+  - `--seed <u64|random>`: Set root PRNG seed (decimal, `0x...` hex, or `random` via `getrandom()`). Default: fixed `test_fuzz_default_seed`.
+  - `--iters <n>`: Override each fuzz loop's default iteration count verbatim (`n >= 1`).
+  - `--input <path>`: Replay a raw byte input file (e.g., an AFL++ crash artifact) through a fuzz case for 1 iteration with full `[FAIL]` diagnostics.
+  - `--afl`: Run a single matched fuzz case in AFL++ persistent mode (`__AFL_INIT()` + `__AFL_LOOP(10000)`), aborting immediately on assertion failure (requires `build/afl/test/<mod>`).
   - Examples: `make TEST_ARGS="-s htable" test-utils`, `make TEST_ARGS="-s str -k parse" test-utils`, or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
   - Unmatched filters exit `2` with an error message on `stderr`.
 - Run specific modules: `make TEST="utils" test`, `make TEST="utils" san`, or `make TEST="utils" valgrind`.
+- Run randomized PRNG fuzzing: `make fuzz` or `make fuzz-san` (override `FUZZ_ITERS=10000` or `TEST_ARGS="-x htable_fuzz"`), or list all fuzz cases with `make fuzz-list`.
+- Run coverage-guided AFL++ fuzzing (`afl-gcc-fast` + ASan/UBSan):
+  - One-time per reboot kernel config: `make afl-setup` (`sudo sysctl -w kernel.core_pattern=core`).
+  - Build instrumented binaries: `make afl-build`.
+  - Launch campaign: `make afl-utils CASE=token_fuzz` (pass extra `afl-fuzz` flags via `AFL_ARGS`).
+  - Replay a crash under ASan or Valgrind: `make TEST_ARGS="-x token_fuzz --input <crash_file>" san-utils`.
 - Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/`, `test/test.c`, and `test/*_test.c`).
 - Run full pre-review gate: `make check` (`all`, `san`, `valgrind`, `analyze`).
 - When adding a component suite `test/<mod>/<comp>_test.c`, `#include` it and
   register its `<comp>_*` cases in `test/<mod>_test.c`. When adding a new
   top-level `test/<mod>_test.c`, append `<mod>` to `TEST ?=` in
   [`Makefile`](../Makefile).
+
+## Writing Fuzz Cases (`test/fuzz.{h,c}`)
+
+- Fuzzing helpers live in [`test/fuzz.h`](fuzz.h) / [`test/fuzz.c`](fuzz.c)
+  (included by [`test/test.h`](test.h) / [`test/test.c`](test.c)).
+- Register fuzz cases with `test_fuzz_case(<comp>_fuzz)` in `<comp>_tests[]`.
+  Default `make test`/`san`/`valgrind`/`check` runs all fuzz cases with a fixed
+  deterministic seed and small `default_iters` so coverage and leak checks stay
+  fast and reproducible.
+- Drive each fuzz case with an RAII loop so read-only/in-memory one-time
+  fixtures (`ui_test_begin()`, `save_mem_alloc()`) live outside the loop (and
+  run before `__AFL_INIT()` in `--afl` mode). Open filesystem temp dirs
+  (`test_tmp_dir_open()`) lazily inside the loop when `!dir.ok` so each AFL++
+  persistent child owns and cleans up its own directory:
+  ```c
+  static void t_foo_fuzz(void)
+  {
+      locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+      while (test_fuzz_next(&fz)) {
+          test_stderr_clear();
+          const uint8_t *in = nullptr;
+          size_t len = 0;
+          if (test_fuzz_input(&fz, &in, &len)) {
+              foo_fuzz_one(in, len);
+              continue;
+          }
+          uint8_t buf[256] = {0};
+          len = test_fuzz_len(&fz, 0, sizeof(buf));
+          test_fuzz_bytes(&fz, buf, len);
+          foo_fuzz_one(buf, len);
+      }
+  }
+  ```
+- **Parsers & binary decoders**: Check `test_fuzz_input(&fz, &in, &len)` so
+  `--afl` and `--input` pass raw testcase bytes straight into the parser while
+  PRNG mode synthesizes structure-aware/mutated inputs.
+- **Stateful containers & UI state machines**: Draw operations and arguments
+  directly via `test_fuzz_u64`/`range`/`irange`/`index`/`pick`/`edge_u64`/`utf8`
+  and check `test_failed()` (or `test_fuzz_eof(&fz)`) in inner step loops. Both
+  PRNG and `--afl`/`--input` modes work automatically.
+- **Keep fuzz loops shallow**: Because `while (test_fuzz_next(&fz))` plus step
+  loops and `test_scope(...)` already add several levels of nesting, factor
+  per-iteration bodies and per-operation handlers into small `static`
+  `<comp>_fuzz_*` helpers so `t_<comp>_fuzz()` stays concise and flat. For
+  weighted state-machine fuzzers, pair operation weights, names, and typed
+  handlers in a single table using `test_fuzz_op_t(state_t)` and drive the loop
+  via `test_fuzz_steps(&fz, &s, ops, min, max [, check_fn])`:
+  ```c
+  static const test_fuzz_op_t(struct foo_fuzz_state) ops[] = {
+      { 3, "put", foo_fuzz_op_put },
+      { 1, "del", foo_fuzz_op_del },
+  };
+  test_fuzz_steps(&fz, &s, ops, 16, 64, foo_fuzz_check_invariants);
+  ```
+- **Deterministic replay invariant**: Never condition PRNG draws on `fz.iters`,
+  so `--seed <S> --iters <k + 1>` replays iteration `k` identically. Clear
+  captured `stderr` via `test_stderr_clear()` at the top of negative-path
+  iterations so failure output contains only the failing iteration's logs.

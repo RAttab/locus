@@ -70,7 +70,7 @@ static struct
 
 
 // -----------------------------------------------------------------------------
-// events - io
+// queue
 // -----------------------------------------------------------------------------
 
 static const void *ev_next(const void *raw, enum event_type type)
@@ -114,6 +114,10 @@ static void *ev_push(enum event_type type)
 }
 
 
+// -----------------------------------------------------------------------------
+// mods & state
+// -----------------------------------------------------------------------------
+
 static enum ev_state ev_state_from_glfw(int action)
 {
     switch (action)
@@ -134,6 +138,11 @@ static enum ev_mods ev_mods_from_glfw(int mods)
     if (mods & GLFW_MOD_CAPS_LOCK) out |= ev_mods_caps_lock;
     return out;
 }
+
+
+// -----------------------------------------------------------------------------
+// key
+// -----------------------------------------------------------------------------
 
 static uint16_t ev_key_translate(int key)
 {
@@ -188,6 +197,22 @@ void ev_consume_key(const struct ev_key *ev)
     ev_consume(ev, ev_type_key);
 }
 
+void ev_inject_key(uint16_t c, enum ev_state state, enum ev_mods mods)
+{
+    struct ev_key *ev = ev_push(ev_type_key);
+    if (!ev) return;
+
+    ev->c = c;
+    if (ev->c < INT8_MAX && str_is_upper_case(ev->c))
+        ev->c = str_lower_case(ev->c);
+    ev->state = state;
+    ev->mods = mods;
+}
+
+
+// -----------------------------------------------------------------------------
+// text
+// -----------------------------------------------------------------------------
 
 static void ev_char_fn(GLFWwindow *, unsigned int codepoint)
 {
@@ -210,6 +235,20 @@ void ev_consume_text(const struct ev_text *ev)
     ev_consume(ev, ev_type_text);
 }
 
+void ev_inject_text(uint32_t codepoint)
+{
+    if (!codepoint) return;
+
+    struct ev_text *ev = ev_push(ev_type_text);
+    if (!ev) return;
+
+    ev->codepoint = codepoint;
+}
+
+
+// -----------------------------------------------------------------------------
+// button
+// -----------------------------------------------------------------------------
 
 static size_t ev_button_index(uint8_t button)
 {
@@ -245,6 +284,11 @@ const struct ev_button *ev_next_button(const struct ev_button *ev)
     return ev_next(ev, ev_type_button);
 }
 
+void ev_consume_button(const struct ev_button *ev)
+{
+    ev_consume(ev, ev_type_button);
+}
+
 enum ev_state ev_button_state(uint8_t button)
 {
     return events.mouse.buttons[ev_button_index(button)];
@@ -255,11 +299,22 @@ bool ev_button_down(uint8_t button)
     return ev_button_state(button) == ev_state_down;
 }
 
-void ev_consume_button(const struct ev_button *ev)
+void ev_inject_button(uint8_t button, enum ev_state state, enum ev_mods mods)
 {
-    ev_consume(ev, ev_type_button);
+    events.mouse.buttons[ev_button_index(button)] = state;
+
+    struct ev_button *ev = ev_push(ev_type_button);
+    if (!ev) return;
+
+    ev->button = button;
+    ev->state = state;
+    ev->mods = mods;
 }
 
+
+// -----------------------------------------------------------------------------
+// scroll
+// -----------------------------------------------------------------------------
 
 static void ev_scroll_fn(GLFWwindow *, double xoff, double yoff)
 {
@@ -283,6 +338,19 @@ void ev_consume_scroll(const struct ev_scroll *ev)
     ev_consume(ev, ev_type_scroll);
 }
 
+void ev_inject_scroll(double dx, double dy)
+{
+    struct ev_scroll *ev = ev_push(ev_type_scroll);
+    if (!ev) return;
+
+    ev->dx = dx;
+    ev->dy = dy;
+}
+
+
+// -----------------------------------------------------------------------------
+// mouse
+// -----------------------------------------------------------------------------
 
 static struct pos ev_mouse_convert(double x, double y)
 {
@@ -345,6 +413,15 @@ static void ev_mouse_init(void)
     events.mouse.ev.p = events.mouse.prev = ev_mouse_convert(x, y);
 }
 
+void ev_inject_mouse(struct pos pos, bool in)
+{
+    events.mouse.prev = events.mouse.ev.p;
+    events.mouse.ev.p = pos;
+    events.mouse.in = in;
+    events.mouse.update = true;
+}
+
+
 // -----------------------------------------------------------------------------
 // setup
 // -----------------------------------------------------------------------------
@@ -383,61 +460,10 @@ static bool events_any(void)
 
 
 // -----------------------------------------------------------------------------
-// inject
+// reset
 // -----------------------------------------------------------------------------
 
 void ev_inject_reset(void)
 {
     memset(&events, 0, sizeof(events));
-}
-
-void ev_inject_mouse(struct pos pos, bool in)
-{
-    events.mouse.prev = events.mouse.ev.p;
-    events.mouse.ev.p = pos;
-    events.mouse.in = in;
-    events.mouse.update = true;
-}
-
-void ev_inject_key(uint16_t c, enum ev_state state, enum ev_mods mods)
-{
-    struct ev_key *ev = ev_push(ev_type_key);
-    if (!ev) return;
-
-    ev->c = c;
-    if (ev->c < INT8_MAX && str_is_upper_case(ev->c))
-        ev->c = str_lower_case(ev->c);
-    ev->state = state;
-    ev->mods = mods;
-}
-
-void ev_inject_text(uint32_t codepoint)
-{
-    if (!codepoint) return;
-
-    struct ev_text *ev = ev_push(ev_type_text);
-    if (!ev) return;
-
-    ev->codepoint = codepoint;
-}
-
-void ev_inject_button(uint8_t button, enum ev_state state, enum ev_mods mods)
-{
-    events.mouse.buttons[ev_button_index(button)] = state;
-
-    struct ev_button *ev = ev_push(ev_type_button);
-    if (!ev) return;
-
-    ev->button = button;
-    ev->state = state;
-    ev->mods = mods;
-}
-
-void ev_inject_scroll(double dx, double dy)
-{
-    struct ev_scroll *ev = ev_push(ev_type_scroll);
-    if (!ev) return;
-
-    ev->dx = dx;
-    ev->dy = dy;
 }

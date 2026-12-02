@@ -42,7 +42,7 @@ static void types_check_clamp(
 // cases
 // -----------------------------------------------------------------------------
 
-static void types_pos_ops(void)
+static void t_types_pos_ops(void)
 {
     struct pos z = pos_nil();
     expect(pos_is_nil(z));
@@ -64,7 +64,7 @@ static void types_pos_ops(void)
     expect(pos_is_nil(c));
 }
 
-static void types_dim_ops(void)
+static void t_types_dim_ops(void)
 {
     struct dim z = dim_nil();
     expect(dim_is_nil(z));
@@ -79,7 +79,7 @@ static void types_dim_ops(void)
     expect_eq(d.h, 480);
 }
 
-static void types_rect_ops(void)
+static void t_types_rect_ops(void)
 {
     struct rect z = rect_nil();
     expect(rect_is_nil(z));
@@ -119,7 +119,7 @@ static void types_rect_ops(void)
     expect_eq(resized.h, 75);
 }
 
-static void types_rect_contains_cases(void)
+static void t_types_rect_contains_cases(void)
 {
     const struct rect r = make_rect(10, 20, 30, 40);
 
@@ -147,7 +147,7 @@ static void types_rect_contains_cases(void)
     types_check_contains(test_loc_here(), pt, make_pos(6, 7), false);
 }
 
-static void types_rect_intersects_cases(void)
+static void t_types_rect_intersects_cases(void)
 {
     const struct rect r = make_rect(10, 20, 30, 40);
 
@@ -172,7 +172,7 @@ static void types_rect_intersects_cases(void)
     types_check_intersects(test_loc_here(), rect_nil(), rect_nil(), false);
 }
 
-static void types_rect_clamp_cases(void)
+static void t_types_rect_clamp_cases(void)
 {
     const struct rect r = make_rect(10, 20, 30, 40);
 

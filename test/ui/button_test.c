@@ -43,7 +43,7 @@ static void button_check_click_case(
 // cases
 // -----------------------------------------------------------------------------
 
-static void button_create(void)
+static void t_button_create(void)
 {
     ui_test_begin();
 
@@ -69,7 +69,7 @@ static void button_create(void)
     ui_test_end();
 }
 
-static void button_click(void)
+static void t_button_click(void)
 {
     struct pos in = make_pos(4, 4);
     struct pos out = make_pos(400, 400);
@@ -143,7 +143,7 @@ static void button_check_key_case(
     test_scope_pop();
 }
 
-static void button_keyboard_activation(void)
+static void t_button_keyboard_activation(void)
 {
     button_check_key_case(test_loc_here(), true, false, true, ev_key_return, ev_state_down, true, true);
     button_check_key_case(test_loc_here(), true, false, true, ev_key_space, ev_state_down, true, true);
@@ -155,7 +155,7 @@ static void button_keyboard_activation(void)
     button_check_key_case(test_loc_here(), true, false, false, ev_key_return, ev_state_down, false, false);
 }
 
-static void button_proportional(void)
+static void t_button_proportional(void)
 {
     ui_test_begin();
 

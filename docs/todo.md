@@ -17,24 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Tests — Granular Test Cases & Fuzzing Utilities
-
-- **`[neon]` Split monolithic test cases into per-function unit tests**:
-  - Break up oversized `test/<mod>/*_test.c` cases so each test function
-    targets a single function of the component under test (keeping multi-call
-    behavioral tests where cross-function invariants matter), and document the
-    guideline in [`test/testing.md`](../test/testing.md).
-
-- **`[design]` -> `[neon]` Add fuzzing utilities to `test/test.{h,c}` & fuzz tests**:
-  - Add reusable deterministic-seed fuzz helpers in `test/test.{h,c}` (e.g.,
-    CLI `--seed` / `--iters` flags, random byte/string/range generators, and
-    automatic seed/reproducer printing on failure).
-  - Add targeted fuzz cases for parsers, serializers, and stateful containers
-    (`str`, `token`, `config`, `save`, `htable`, `hset`, `bits`, `heap`,
-    `ring`, `ui_input`, `ui_focus`).
-
----
-
 ## Docs — Agent Skills & Pre-Editor Doc Sync
 
 - **`[hydrogen]` Add workspace skills & refresh docs**:

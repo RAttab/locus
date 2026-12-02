@@ -51,19 +51,9 @@ static void hset_check_model(
 // cases
 // -----------------------------------------------------------------------------
 
-static void hset_nullptr_and_lifecycle(void)
+static void t_hset_alloc_clear_free(void)
 {
     struct hset *nil = nullptr;
-    expect(!hset_test(nil, 1));
-    expect(!hset_del(nil, 1));
-    expect_null(hset_next(nil, nullptr));
-    expect_null(hset_clone(nil));
-    hset_clear(nil);
-    hset_free(nullptr);
-
-    char buf[32] = {0};
-    expect_eq(hset_str(nil, buf, sizeof(buf)), 3ULL);
-    expect_str_eq(buf, "{ }");
 
     // put(nullptr, key) allocates initial window.
     struct hset *hs = hset_put(nullptr, 42);
@@ -102,6 +92,22 @@ static void hset_nullptr_and_lifecycle(void)
     expect_eq(r->len, 1ULL);
     expect(hset_test(r, 11));
     hset_free(r);
+    hset_free(nullptr);
+}
+
+static void t_hset_from_and_nil(void)
+{
+    struct hset *nil = nullptr;
+    expect(!hset_test(nil, 1));
+    expect(!hset_del(nil, 1));
+    expect_null(hset_next(nil, nullptr));
+    expect_null(hset_clone(nil));
+    hset_clear(nil);
+    hset_free(nullptr);
+
+    char buf[32] = {0};
+    expect_eq(hset_str(nil, buf, sizeof(buf)), 3ULL);
+    expect_str_eq(buf, "{ }");
 
     struct hset *lit = hset_from(10, 20, 30);
     require_not_null(lit);
@@ -113,7 +119,7 @@ static void hset_nullptr_and_lifecycle(void)
     hset_free(lit);
 }
 
-static void hset_hole_reuse_and_no_duplicate(void)
+static void t_hset_hole_reuse_and_no_duplicate(void)
 {
     uint64_t keys[4] = {0};
     utils_find_colliding_keys(keys, 4, 63, 0, 1);
@@ -153,7 +159,7 @@ static void hset_hole_reuse_and_no_duplicate(void)
     hset_free(hs);
 }
 
-static void hset_window_saturation_cascade(void)
+static void t_hset_window_saturation_cascade(void)
 {
     uint64_t keys[9] = {0};
     utils_find_colliding_keys(keys, 8, 127, 0, 1);
@@ -180,7 +186,7 @@ static void hset_window_saturation_cascade(void)
     hset_free(hs);
 }
 
-static void hset_sparse_clone(void)
+static void t_hset_sparse_clone(void)
 {
     // Case 1: Large growth followed by heavy deletions so src->cap >> src->len.
     struct hset *src = nullptr;
@@ -243,15 +249,13 @@ static void hset_sparse_clone(void)
     hset_free(casc);
 }
 
-static void hset_set_algebra(void)
+static void t_hset_eq(void)
 {
     struct hset *nil = nullptr;
     struct hset *empty = hset_alloc(8);
     struct hset *a = hset_from(1, 2, 3, 4);
     struct hset *b = hset_from(3, 4, 5, 6);
-    struct hset *c = hset_from(7, 8);
 
-    // eq across nullptr, empty allocated, and different capacities.
     expect(hset_eq(nil, nil));
     expect(hset_eq(nil, empty));
     expect(hset_eq(empty, nil));
@@ -266,7 +270,18 @@ static void hset_set_algebra(void)
     expect(hset_eq(a, a_big));
     expect(hset_eq(a_big, a));
 
-    // union
+    hset_free(a_big);
+    hset_free(b);
+    hset_free(a);
+    hset_free(empty);
+}
+
+static void t_hset_union(void)
+{
+    struct hset *nil = nullptr;
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+
     expect_null(hset_union(nil, nil));
 
     struct hset *u_nl = hset_union(nil, a);
@@ -278,7 +293,21 @@ static void hset_set_algebra(void)
     struct hset *exp_u = hset_from(1, 2, 3, 4, 5, 6);
     expect(hset_eq(u_ab, exp_u));
 
-    // intersect
+    hset_free(exp_u);
+    hset_free(u_ab);
+    hset_free(u_rn);
+    hset_free(u_nl);
+    hset_free(b);
+    hset_free(a);
+}
+
+static void t_hset_intersect(void)
+{
+    struct hset *nil = nullptr;
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+    struct hset *c = hset_from(7, 8);
+
     expect_null(hset_intersect(nil, a));
     expect_null(hset_intersect(a, nil));
     expect_null(hset_intersect(a, c));
@@ -287,7 +316,20 @@ static void hset_set_algebra(void)
     struct hset *exp_i = hset_from(3, 4);
     expect(hset_eq(i_ab, exp_i));
 
-    // diff
+    hset_free(exp_i);
+    hset_free(i_ab);
+    hset_free(c);
+    hset_free(b);
+    hset_free(a);
+}
+
+static void t_hset_diff(void)
+{
+    struct hset *nil = nullptr;
+    struct hset *empty = hset_alloc(8);
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+
     expect_null(hset_diff(nil, a));
     struct hset *d_self = hset_diff(a, a);
     expect_null(d_self);
@@ -304,9 +346,30 @@ static void hset_set_algebra(void)
     struct hset *exp_d_ba = hset_from(5, 6);
     expect(hset_eq(d_ba, exp_d_ba));
 
-    // Identity: (A \ B) U (A ^ B) == A
+    hset_free(exp_d_ba);
+    hset_free(d_ba);
+    hset_free(exp_d_ab);
+    hset_free(d_ab);
+    hset_free(d_an);
+    hset_free(b);
+    hset_free(a);
+    hset_free(empty);
+}
+
+static void t_hset_algebra_identity(void)
+{
+    struct hset *a = hset_from(1, 2, 3, 4);
+    struct hset *b = hset_from(3, 4, 5, 6);
+    struct hset *d_ab = hset_diff(a, b);
+    struct hset *i_ab = hset_intersect(a, b);
     struct hset *reconstructed = hset_union(d_ab, i_ab);
     expect(hset_eq(reconstructed, a));
+
+    hset_free(reconstructed);
+    hset_free(i_ab);
+    hset_free(d_ab);
+    hset_free(b);
+    hset_free(a);
 
     // Deterministic RNG churn algebra check.
     struct rng rng = make_rng(0);
@@ -337,27 +400,9 @@ static void hset_set_algebra(void)
     hset_free(r_u);
     hset_free(rb);
     hset_free(ra);
-
-    hset_free(reconstructed);
-    hset_free(exp_d_ba);
-    hset_free(d_ba);
-    hset_free(exp_d_ab);
-    hset_free(d_ab);
-    hset_free(d_an);
-    hset_free(exp_i);
-    hset_free(i_ab);
-    hset_free(exp_u);
-    hset_free(u_ab);
-    hset_free(u_rn);
-    hset_free(u_nl);
-    hset_free(a_big);
-    hset_free(c);
-    hset_free(b);
-    hset_free(a);
-    hset_free(empty);
 }
 
-static void hset_str_fmt(void)
+static void t_hset_str_fmt(void)
 {
     struct hset *hs = hset_from(0x1a);
     require_not_null(hs);
@@ -378,16 +423,205 @@ static void hset_str_fmt(void)
     hset_free(hs);
 }
 
+struct hset_fuzz_state
+{
+    uint64_t keys[64];
+    struct hset *sets[2];
+    bool present[2][64];
+    size_t lens[2];
+};
+
+static void hset_fuzz_init_keys(struct test_fuzz *fz, uint64_t keys[64])
+{
+    uint64_t match = test_fuzz_range(fz, 0, 63);
+    uint64_t seed = test_fuzz_range(fz, 1, 4096);
+    utils_find_colliding_keys(keys, 24, 63, match, seed);
+
+    for (size_t i = 24; i < 64; ++i) {
+        uint64_t k = test_fuzz_bool(fz) ? test_fuzz_edge_u64(fz) : test_fuzz_u64(fz);
+        for (;;) {
+            if (!k) k = 1;
+            bool dup = false;
+            for (size_t j = 0; j < i; ++j) {
+                if (keys[j] == k) { dup = true; break; }
+            }
+            if (!dup) break;
+            k++;
+        }
+        keys[i] = k;
+    }
+}
+
+static void hset_fuzz_check_str(struct test_loc loc, const struct hset *hs)
+{
+    test_scope_push(loc, "len=%zu", hs ? hs->len : (size_t) 0);
+
+    char full[1280] = {0};
+    size_t full_len = hset_str(hs, full, sizeof(full));
+    expect_lt(full_len, sizeof(full));
+    expect_eq(strlen(full), full_len);
+    expect_ge(full_len, 3ULL);
+    expect_eq(full[0], '{');
+    expect_eq(full[full_len - 1], '}');
+    expect_eq(hset_str(hs, nullptr, 0), full_len);
+
+    char tiny[12] = {0};
+    size_t tiny_len = hset_str(hs, tiny, sizeof(tiny));
+    expect_eq(tiny_len, full_len);
+    size_t copied = locus_min(full_len, sizeof(tiny) - 1);
+    expect_eq(strnlen(tiny, sizeof(tiny)), copied);
+    expect_mem_eq(tiny, full, copied);
+
+    test_scope_pop();
+}
+
+static void hset_fuzz_step(struct test_fuzz *fz, struct hset_fuzz_state *s)
+{
+    static constexpr uint32_t op_weights[] = { 35, 25, 20, 10, 10 };
+
+    size_t target = test_fuzz_bool(fz) ? 1 : 0;
+    struct hset **set = &s->sets[target];
+    bool *present = s->present[target];
+    size_t *len = &s->lens[target];
+
+    size_t op = test_fuzz_pick(fz, op_weights, array_len(op_weights));
+    switch (op)
+    {
+    case 0: // put
+    {
+        size_t idx = test_fuzz_index(fz, array_len(s->keys));
+        *set = hset_put(*set, s->keys[idx]);
+        if (!present[idx]) {
+            present[idx] = true;
+            (*len)++;
+        }
+        expect(hset_test(*set, s->keys[idx]));
+        break;
+    }
+    case 1: // del
+    {
+        size_t idx = test_fuzz_index(fz, array_len(s->keys));
+        bool got = hset_del(*set, s->keys[idx]);
+        expect_eq(got, present[idx]);
+        if (present[idx]) {
+            present[idx] = false;
+            (*len)--;
+        }
+        expect(!hset_test(*set, s->keys[idx]));
+        break;
+    }
+    case 2: // test
+    {
+        size_t idx = test_fuzz_index(fz, array_len(s->keys));
+        expect_eq(hset_test(*set, s->keys[idx]), present[idx]);
+        break;
+    }
+    case 3: // clear
+    {
+        hset_clear(*set);
+        memset(present, 0, sizeof(s->present[0]));
+        *len = 0;
+        expect_null(hset_next(*set, nullptr));
+        break;
+    }
+    default: // clone
+    {
+        struct hset *cloned = hset_clone(*set);
+        expect(hset_eq(cloned, *set));
+        expect(hset_eq(*set, cloned));
+        hset_free(*set);
+        *set = cloned;
+        break;
+    }
+    }
+    expect_eq(*set ? (*set)->len : 0ULL, *len);
+}
+
+static void hset_fuzz_check_algebra(const struct hset_fuzz_state *s)
+{
+    const struct hset *a = s->sets[0];
+    const struct hset *b = s->sets[1];
+    const bool *present_a = s->present[0];
+    const bool *present_b = s->present[1];
+
+    hset_check_model(test_loc_here(), a, s->keys, present_a, array_len(s->keys));
+    hset_check_model(test_loc_here(), b, s->keys, present_b, array_len(s->keys));
+
+    bool model_eq = memcmp(present_a, present_b, sizeof(s->present[0])) == 0;
+    expect_eq(hset_eq(a, b), model_eq);
+    expect_eq(hset_eq(b, a), model_eq);
+
+    bool model_u[64] = {0};
+    bool model_i[64] = {0};
+    bool model_da[64] = {0};
+    bool model_db[64] = {0};
+    for (size_t i = 0; i < array_len(s->keys); ++i) {
+        model_u[i] = present_a[i] || present_b[i];
+        model_i[i] = present_a[i] && present_b[i];
+        model_da[i] = present_a[i] && !present_b[i];
+        model_db[i] = present_b[i] && !present_a[i];
+    }
+
+    struct hset *u_ab = hset_union(a, b);
+    struct hset *i_ab = hset_intersect(a, b);
+    struct hset *d_ab = hset_diff(a, b);
+    struct hset *d_ba = hset_diff(b, a);
+    hset_check_model(test_loc_here(), u_ab, s->keys, model_u, array_len(s->keys));
+    hset_check_model(test_loc_here(), i_ab, s->keys, model_i, array_len(s->keys));
+    hset_check_model(test_loc_here(), d_ab, s->keys, model_da, array_len(s->keys));
+    hset_check_model(test_loc_here(), d_ba, s->keys, model_db, array_len(s->keys));
+
+    struct hset *re_a = hset_union(d_ab, i_ab);
+    expect(hset_eq(re_a, a));
+    expect(hset_eq(a, re_a));
+
+    hset_fuzz_check_str(test_loc_here(), a);
+    hset_fuzz_check_str(test_loc_here(), b);
+
+    hset_free(re_a);
+    hset_free(d_ba);
+    hset_free(d_ab);
+    hset_free(i_ab);
+    hset_free(u_ab);
+}
+
+static void t_hset_fuzz(void)
+{
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
+    while (test_fuzz_next(&fz)) {
+        struct hset_fuzz_state s = {0};
+        hset_fuzz_init_keys(&fz, s.keys);
+
+        size_t n_ops = (size_t) test_fuzz_range(&fz, 16, 96);
+        for (size_t step = 0; step < n_ops && !test_failed() && !test_fuzz_eof(&fz); ++step) {
+            test_scope("step=%zu", step) {
+                hset_fuzz_step(&fz, &s);
+            }
+        }
+
+        hset_fuzz_check_algebra(&s);
+        hset_free(s.sets[1]);
+        hset_free(s.sets[0]);
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
+
 static const struct test_case hset_tests[] = {
-    test_case(hset_nullptr_and_lifecycle),
+    test_case(hset_alloc_clear_free),
+    test_case(hset_from_and_nil),
     test_case(hset_hole_reuse_and_no_duplicate),
     test_case(hset_window_saturation_cascade),
     test_case(hset_sparse_clone),
-    test_case(hset_set_algebra),
+    test_case(hset_eq),
+    test_case(hset_union),
+    test_case(hset_intersect),
+    test_case(hset_diff),
+    test_case(hset_algebra_identity),
     test_case(hset_str_fmt),
+    test_fuzz_case(hset_fuzz),
 };

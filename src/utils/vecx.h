@@ -35,6 +35,11 @@ size_t vecx_fn(len) (const struct vecx_name *vec) { return vec ? vec->len : 0; }
 [[gnu::always_inline]] static inline
 size_t vecx_fn(cap) (const struct vecx_name *vec) { return vec ? vec->cap : 0; }
 
+
+// -----------------------------------------------------------------------------
+// ops
+// -----------------------------------------------------------------------------
+
 [[nodiscard, gnu::malloc, gnu::always_inline]] static inline
 struct vecx_name *vecx_fn(alloc) (size_t size)
 {
@@ -79,6 +84,10 @@ struct vecx_name *vecx_fn(clone) (const struct vecx_name *old)
 
 #ifdef vecx_eq
 
+// -----------------------------------------------------------------------------
+// eq
+// -----------------------------------------------------------------------------
+
 [[gnu::always_inline]] static inline
 bool vecx_fn(eq) (const struct vecx_name *lhs, const struct vecx_name *rhs)
 {
@@ -90,6 +99,14 @@ bool vecx_fn(eq) (const struct vecx_name *lhs, const struct vecx_name *rhs)
         if (lhs->vals[i] != rhs->vals[i]) return false;
     return true;
 }
+
+#endif
+
+#if defined(vecx_sort) || defined(vecx_sort_fn)
+
+// -----------------------------------------------------------------------------
+// sort
+// -----------------------------------------------------------------------------
 
 #endif
 
@@ -124,6 +141,11 @@ void vecx_fn(sort_fn) (
 }
 
 #endif
+
+
+// -----------------------------------------------------------------------------
+// footer
+// -----------------------------------------------------------------------------
 
 #undef vecx_fn_concat
 #undef vecx_fn_eval

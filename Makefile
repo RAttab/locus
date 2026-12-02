@@ -12,6 +12,14 @@ PREFIX ?= build
 TEST ?= utils ui engine
 TEST_ARGS ?=
 
+FUZZ_ITERS ?= 2000
+FUZZ_ARGS ?= --fuzz --seed random --iters $(FUZZ_ITERS)
+
+AFL_CC ?= afl-gcc-fast
+AFL_ENV := AFL_SKIP_CPUFREQ=1 ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0 UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1
+AFL_ARGS ?=
+CASE ?=
+
 DEPS = glfw3 opengl freetype2
 
 WARN_CFLAGS := $(WARN_CFLAGS) -Wall
@@ -59,6 +67,8 @@ SAN_CFLAGS := $(SAN_CFLAGS) -fsanitize=address,undefined
 SAN_CFLAGS := $(SAN_CFLAGS) -fno-omit-frame-pointer
 SAN_CFLAGS := $(SAN_CFLAGS) -fno-sanitize-recover=all
 
+AFL_CFLAGS := $(SAN_CFLAGS)
+
 # Valgrind's VEX decoder lacks AVX-512 / x86-64-v4 support (KDE Bug 383010),
 # so cap valgrind builds at AVX2 (-march=x86-64-v3 overrides -march=native).
 VG_CFLAGS := $(CFLAGS)
@@ -93,6 +103,8 @@ clean:
 	@mkdir -p $(PREFIX)/test/
 	@mkdir -p $(PREFIX)/san/obj/
 	@mkdir -p $(PREFIX)/san/test/
+	@mkdir -p $(PREFIX)/afl/obj/
+	@mkdir -p $(PREFIX)/afl/test/
 	@mkdir -p $(PREFIX)/vg/obj/
 	@mkdir -p $(PREFIX)/vg/test/
 
@@ -279,6 +291,95 @@ san-%: $(PREFIX)/san/test/%
 
 .PHONY: san
 san: $(foreach test,$(TEST),san-$(test))
+
+
+# -----------------------------------------------------------------------------
+# fuzz
+# -----------------------------------------------------------------------------
+
+fuzz-%: $(PREFIX)/test/%
+	@echo -e "\e[32m[fuzz]\e[0m $@"
+	@$< $(FUZZ_ARGS) $(TEST_ARGS)
+
+.PHONY: fuzz
+fuzz: $(foreach test,$(TEST),fuzz-$(test))
+
+fuzz-san-%: $(PREFIX)/san/test/%
+	@echo -e "\e[32m[fuzz-san]\e[0m $@"
+	@$< $(FUZZ_ARGS) $(TEST_ARGS)
+
+.PHONY: fuzz-san
+fuzz-san: $(foreach test,$(TEST),fuzz-san-$(test))
+
+.PHONY: fuzz-list
+fuzz-list: $(foreach test,$(TEST),$(PREFIX)/test/$(test))
+	@for mod in $(TEST); do \
+		cases=$$($(PREFIX)/test/$$mod -l --fuzz $(TEST_ARGS)); \
+		if [ -n "$$cases" ]; then \
+			echo -e "\e[32m[fuzz]\e[0m $$mod"; \
+			printf '  %s\n' $$cases; \
+		fi; \
+	done
+
+
+# -----------------------------------------------------------------------------
+# afl
+# -----------------------------------------------------------------------------
+
+$(shell mkdir -p $(PREFIX)/afl/obj/ $(PREFIX)/afl/test/)
+-include $(wildcard $(PREFIX)/afl/obj/*.d)
+
+$(PREFIX)/afl/obj/%.o: src/%.c
+	@echo -e "\e[32m[afl]\e[0m $@"
+	@$(AFL_CC) -MMD -MP -c -o $@ $< $(AFL_CFLAGS)
+
+$(PREFIX)/afl/obj/engine.o: $(SHADERS)
+
+$(PREFIX)/afl/liblocus.a: $(foreach obj,$(OBJECTS_LOCUS),$(PREFIX)/afl/obj/$(obj).o)
+	@echo -e "\e[32m[ar]\e[0m $@"
+	@ar rcs $@ $^
+
+$(PREFIX)/afl/obj/test.o: test/test.c
+	@echo -e "\e[32m[afl]\e[0m $@"
+	@$(AFL_CC) -MMD -MP -c -o $@ $< $(AFL_CFLAGS)
+
+.PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/afl/obj/test-$(test).o)
+$(PREFIX)/afl/obj/test-%.o: test/%_test.c
+	@echo -e "\e[32m[afl]\e[0m $@"
+	@$(AFL_CC) -MMD -MP -c -o $@ $< $(AFL_CFLAGS)
+
+.PRECIOUS: $(foreach test,$(TEST),$(PREFIX)/afl/test/$(test))
+$(PREFIX)/afl/test/%: $(PREFIX)/afl/obj/test-%.o $(PREFIX)/afl/obj/test.o $(PREFIX)/afl/liblocus.a
+	@echo -e "\e[32m[afl]\e[0m $@"
+	@$(AFL_CC) -o $@ $^ $(LIBS) $(AFL_CFLAGS)
+
+# White-box exception strictly for engine (test/engine_test.c includes src/engine.c).
+$(PREFIX)/afl/obj/test-engine.o: $(SHADERS)
+$(PREFIX)/afl/test/engine: $(PREFIX)/afl/obj/test-engine.o $(PREFIX)/afl/obj/test.o $(foreach obj,$(OBJECTS_NO_ENGINE),$(PREFIX)/afl/obj/$(obj).o)
+	@echo -e "\e[32m[afl]\e[0m $@"
+	@$(AFL_CC) -o $@ $^ $(LIBS) $(AFL_CFLAGS)
+
+.PHONY: afl-build
+afl-build: $(foreach test,$(TEST),$(PREFIX)/afl/test/$(test))
+
+.PHONY: afl-setup
+afl-setup:
+	@echo -e "\e[32m[afl]\e[0m configuring kernel.core_pattern=core (resets on reboot)"
+	@sudo sysctl -w kernel.core_pattern=core
+
+afl-%: $(PREFIX)/afl/test/%
+	@if [ -z "$(CASE)" ]; then \
+		echo "error: CASE=<test_case> is required (e.g. make afl-utils CASE=token_fuzz)" >&2; \
+		exit 2; \
+	fi
+	@mkdir -p $(PREFIX)/afl/in/$(CASE) $(PREFIX)/afl/out/$(CASE)
+	@if [ -d "test/corpus/$(CASE)" ] && [ -n "$$(ls -A test/corpus/$(CASE) 2>/dev/null)" ]; then \
+		cp -f test/corpus/$(CASE)/* $(PREFIX)/afl/in/$(CASE)/; \
+	elif [ -z "$$(ls -A $(PREFIX)/afl/in/$(CASE) 2>/dev/null)" ]; then \
+		printf '\0' > $(PREFIX)/afl/in/$(CASE)/seed; \
+	fi
+	@echo -e "\e[32m[afl]\e[0m $@ ($(CASE))"
+	@$(AFL_ENV) afl-fuzz -i $(PREFIX)/afl/in/$(CASE) -o $(PREFIX)/afl/out/$(CASE) $(AFL_ARGS) -- $< --afl -x $(CASE)
 
 
 # -----------------------------------------------------------------------------

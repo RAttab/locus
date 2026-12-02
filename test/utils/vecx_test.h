@@ -19,10 +19,14 @@
 #define vecx_cat(a, b) vecx_cat_impl(a, b)
 
 #define vecx_fn(x) vecx_cat(vecx_name, x)
-#define vecx_check(x) vecx_cat(vecx_name, x)
+#define vecx_check(x) locus_concat(t_, vecx_cat(vecx_name, x))
 
 
-static void vecx_check(empty_and_zero_cap)(void)
+// -----------------------------------------------------------------------------
+// ops
+// -----------------------------------------------------------------------------
+
+static void vecx_check(alloc_empty)(void)
 {
     struct vecx_name *nil = nullptr;
     expect_eq(vecx_fn(len)(nil), 0ULL);
@@ -83,7 +87,7 @@ static void vecx_check(empty_and_zero_cap)(void)
     vecx_fn(free)(a);
 }
 
-static void vecx_check(grow_and_append)(void)
+static void vecx_check(grow)(void)
 {
     struct vecx_name *v = vecx_fn(grow)(nullptr, 4);
     require_not_null(v);
@@ -112,16 +116,26 @@ static void vecx_check(grow_and_append)(void)
     for (size_t i = 4; i < 10; ++i)
         expect_eq_f(v->vals[i], (vecx_type) 0, "zero tail i=%zu", i);
 
+    vecx_fn(free)(v);
+}
+
+static void vecx_check(append)(void)
+{
+    struct vecx_name *v = vecx_fn(append)(nullptr, (vecx_type) 13);
+    require_not_null(v);
+    expect_eq(vecx_fn(len)(v), 1ULL);
+    expect_ge(vecx_fn(cap)(v), 1ULL);
+    expect_eq(v->vals[0], (vecx_type) 13);
+
     // Cascade appends beyond cap.
     constexpr size_t total = 200;
-    for (size_t i = 4; i < total; ++i)
+    for (size_t i = 1; i < total; ++i)
         v = vecx_fn(append)(v, (vecx_type) ((i * 7 + 3) & (vecx_max)));
     expect_eq(vecx_fn(len)(v), total);
     expect_ge(vecx_fn(cap)(v), total);
 
-    for (size_t i = 0; i < 4; ++i)
-        expect_eq_f(v->vals[i], (vecx_type) (i + 10), "head i=%zu", i);
-    for (size_t i = 4; i < total; ++i) {
+    expect_eq(v->vals[0], (vecx_type) 13);
+    for (size_t i = 1; i < total; ++i) {
         vecx_type exp = (vecx_type) ((i * 7 + 3) & (vecx_max));
         expect_eq_f(v->vals[i], exp, "tail i=%zu", i);
     }
@@ -129,7 +143,7 @@ static void vecx_check(grow_and_append)(void)
     vecx_fn(free)(v);
 }
 
-static void vecx_check(clone_and_eq)(void)
+static void vecx_check(clone)(void)
 {
     struct vecx_name *a = vecx_fn(alloc)(8);
     require_not_null(a);
@@ -141,6 +155,28 @@ static void vecx_check(clone_and_eq)(void)
     expect_ne(a, b);
     expect_eq(vecx_fn(len)(b), 5ULL);
     expect_eq(vecx_fn(cap)(b), 8ULL);
+    expect(vecx_fn(eq)(a, b));
+
+    // Mutating clone leaves source untouched.
+    b->vals[0] ^= 1;
+    b = vecx_fn(append)(b, 99);
+    expect_eq(vecx_fn(len)(a), 5ULL);
+    expect_eq(a->vals[0], (vecx_type) 1);
+    expect(!vecx_fn(eq)(a, b));
+
+    vecx_fn(free)(b);
+    vecx_fn(free)(a);
+}
+
+static void vecx_check(eq)(void)
+{
+    struct vecx_name *a = vecx_fn(alloc)(8);
+    require_not_null(a);
+    for (size_t i = 0; i < 5; ++i)
+        a = vecx_fn(append)(a, (vecx_type) (i * 11 + 1));
+
+    struct vecx_name *b = vecx_fn(clone)(a);
+    require_not_null(b);
     expect(vecx_fn(eq)(a, b));
     expect(vecx_fn(eq)(a, a));
     expect(!vecx_fn(eq)(a, nullptr));
@@ -174,6 +210,11 @@ static void vecx_check(clone_and_eq)(void)
     vecx_fn(free)(a);
 }
 
+
+// -----------------------------------------------------------------------------
+// sort
+// -----------------------------------------------------------------------------
+
 static int vecx_fn(test_cmp_ctx)(const void *l, const void *r, void *raw)
 {
     struct vec_sort_ctx *ctx = raw;
@@ -184,15 +225,12 @@ static int vecx_fn(test_cmp_ctx)(const void *l, const void *r, void *raw)
     return ctx->desc ? -ord : ord;
 }
 
-static void vecx_check(sort_ops)(void)
+static void vecx_check(sort)(void)
 {
-    // Empty and single-element sorts are safe.
+    // Single-element sort is safe.
     struct vecx_name *s1 = vecx_fn(append)(nullptr, (vecx_type) 77);
     vecx_fn(sort)(s1);
     expect_eq(s1->vals[0], (vecx_type) 77);
-    struct vec_sort_ctx ctx = { .xor_mask = 0, .desc = true, .calls = 0 };
-    vecx_fn(sort_fn)(s1, vecx_fn(test_cmp_ctx), &ctx);
-    expect_eq(ctx.calls, 0ULL);
     vecx_fn(free)(s1);
 
     // Extreme values + duplicates test overflow-free comparator.
@@ -207,7 +245,7 @@ static void vecx_check(sort_ops)(void)
     for (size_t i = 1; i < vecx_fn(len)(v); ++i)
         expect_le_f(v->vals[i - 1], v->vals[i], "i=%zu", i);
 
-    // Deterministic RNG multi-element sort + sort_fn with ctx.
+    // Deterministic RNG multi-element sort.
     struct rng rng = make_rng(0);
     vecx_fn(free)(v);
     v = nullptr;
@@ -218,6 +256,26 @@ static void vecx_check(sort_ops)(void)
     vecx_fn(sort)(v);
     for (size_t i = 1; i < n; ++i)
         expect_le_f(v->vals[i - 1], v->vals[i], "asc i=%zu", i);
+
+    vecx_fn(free)(v);
+}
+
+static void vecx_check(sort_fn)(void)
+{
+    // Single-element sort_fn performs zero comparisons.
+    struct vecx_name *s1 = vecx_fn(append)(nullptr, (vecx_type) 77);
+    struct vec_sort_ctx ctx = { .xor_mask = 0, .desc = true, .calls = 0 };
+    vecx_fn(sort_fn)(s1, vecx_fn(test_cmp_ctx), &ctx);
+    expect_eq(ctx.calls, 0ULL);
+    expect_eq(s1->vals[0], (vecx_type) 77);
+    vecx_fn(free)(s1);
+
+    // Deterministic RNG multi-element sort_fn with ctx.
+    struct rng rng = make_rng(0);
+    struct vecx_name *v = nullptr;
+    constexpr size_t n = 64;
+    for (size_t i = 0; i < n; ++i)
+        v = vecx_fn(append)(v, (vecx_type) rng_step(&rng));
 
     ctx = (struct vec_sort_ctx) {
         .xor_mask = (vecx_type) 0x5a5a5a5a5a5a5a5aULL,
@@ -236,6 +294,10 @@ static void vecx_check(sort_ops)(void)
 }
 
 #ifdef vecx_save
+
+// -----------------------------------------------------------------------------
+// save
+// -----------------------------------------------------------------------------
 
 #define vecx_save_write vecx_cat(save_write, vecx_name)
 #define vecx_save_read  vecx_cat(save_read, vecx_name)
@@ -291,13 +353,29 @@ static void vecx_check(save_load)(void)
         many = vecx_fn(append)(many, (vecx_type) (i * 97 + 13));
     save_mem_reset(save);
     vecx_save_write(save, many);
-    size_t written = save_len(save);
     save_mem_reset(save);
     expect(vecx_save_read(save, &loaded));
     expect(vecx_fn(eq)(loaded, many));
     expect_eq(vecx_fn(cap)(loaded), vecx_fn(cap)(many));
 
-    // 6. Corrupted start magic.
+    vecx_fn(free)(many);
+    vecx_fn(free)(loaded);
+    save_mem_free(save);
+}
+
+static void vecx_check(load_corruption)(void)
+{
+    struct save *save = save_mem_alloc();
+    require_not_null(save);
+
+    struct vecx_name *many = nullptr;
+    for (size_t i = 0; i < 100; ++i)
+        many = vecx_fn(append)(many, (vecx_type) (i * 97 + 13));
+    save_mem_reset(save);
+    vecx_save_write(save, many);
+    size_t written = save_len(save);
+
+    // 1. Corrupted start magic.
     uint8_t *bytes = save_bytes(save);
     uint8_t orig_start = bytes[0];
     bytes[0] ^= 0x55;
@@ -307,7 +385,7 @@ static void vecx_check(save_load)(void)
     expect_null(bad);
     bytes[0] = orig_start;
 
-    // 7. Corrupted trailing magic.
+    // 2. Corrupted trailing magic.
     size_t end_off = written - 1;
     uint8_t orig_end = bytes[end_off];
     bytes[end_off] ^= 0x55;
@@ -316,7 +394,7 @@ static void vecx_check(save_load)(void)
     expect_null(bad);
     bytes[end_off] = orig_end;
 
-    // 8. Bogus huge cap with len == 0 fails without huge allocation.
+    // 3. Bogus huge cap with len == 0 fails without huge allocation.
     save_mem_reset(save);
     save_write_magic(save, vecx_save_magic);
     save_write_value(save, (uint32_t) 0);
@@ -327,7 +405,6 @@ static void vecx_check(save_load)(void)
     expect_null(bad);
 
     vecx_fn(free)(many);
-    vecx_fn(free)(loaded);
     save_mem_free(save);
 }
 
@@ -336,6 +413,11 @@ static void vecx_check(save_load)(void)
 #undef vecx_save_magic
 
 #endif
+
+
+// -----------------------------------------------------------------------------
+// footer
+// -----------------------------------------------------------------------------
 
 #undef vecx_cat_impl
 #undef vecx_cat

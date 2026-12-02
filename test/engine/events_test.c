@@ -40,7 +40,7 @@ static void events_check_mouse_proj(
 // cases
 // -----------------------------------------------------------------------------
 
-static void events_mods_helpers(void)
+static void t_events_mods_helpers(void)
 {
     expect(ev_mods_allows(ev_mods_nil, ev_mods_nil));
     expect(ev_mods_allows(ev_mods_ctrl, ev_mods_ctrl | ev_mods_shift));
@@ -53,7 +53,7 @@ static void events_mods_helpers(void)
     expect(ev_mods_has(ev_mods_alt, ev_mods_nil));
 }
 
-static void events_key_queue_and_consume(void)
+static void t_events_key_queue_and_consume(void)
 {
     engine_test_begin();
 
@@ -104,7 +104,7 @@ static void events_key_queue_and_consume(void)
     engine_test_end();
 }
 
-static void events_text_queue_and_consume(void)
+static void t_events_text_queue_and_consume(void)
 {
     engine_test_begin();
 
@@ -142,7 +142,7 @@ static void events_text_queue_and_consume(void)
     engine_test_end();
 }
 
-static void events_button_queue_and_state(void)
+static void t_events_button_queue_and_state(void)
 {
     engine_test_begin();
 
@@ -186,7 +186,7 @@ static void events_button_queue_and_state(void)
     engine_test_end();
 }
 
-static void events_scroll_queue_and_consume(void)
+static void t_events_scroll_queue_and_consume(void)
 {
     engine_test_begin();
 
@@ -216,7 +216,7 @@ static void events_scroll_queue_and_consume(void)
     engine_test_end();
 }
 
-static void events_mouse_delta_and_in(void)
+static void t_events_mouse_delta_and_in(void)
 {
     engine_test_begin();
 
@@ -264,7 +264,7 @@ static void events_mouse_delta_and_in(void)
     engine_test_end();
 }
 
-static void events_mouse_dpi_projection(void)
+static void t_events_mouse_dpi_projection(void)
 {
     engine_test_begin();
 
@@ -324,7 +324,7 @@ static void events_mouse_dpi_projection(void)
     engine_test_end();
 }
 
-static void events_queue_overflow(void)
+static void t_events_queue_overflow(void)
 {
     engine_test_begin();
     test_stderr_clear();
@@ -354,7 +354,7 @@ static void events_queue_overflow(void)
     engine_test_end();
 }
 
-static void events_loop_redraw_and_wake(void)
+static void t_events_loop_redraw_and_wake(void)
 {
     engine_test_begin();
 

@@ -7,7 +7,7 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void clipboard_copy_paste(void)
+static void t_clipboard_copy_paste(void)
 {
     ui_test_begin();
 
@@ -39,7 +39,7 @@ static void clipboard_copy_paste(void)
     ui_test_end();
 }
 
-static void clipboard_hex(void)
+static void t_clipboard_hex(void)
 {
     ui_test_begin();
 

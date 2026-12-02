@@ -80,7 +80,7 @@ ringx_type ringx_fn(peek) (const struct ringx_name *ring)
 ringx_type ringx_fn(pop) (struct ringx_name *ring)
 {
     if (ringx_fn(empty)(ring)) return 0;
-    ringx_type val = locus_xchg(ring->vals + (ring->tail % ring->cap), 0);
+    ringx_type val = locus_xchg(ring->vals + (ring->tail % ring->cap), (ringx_type) 0);
     ring->tail++;
     return val;
 }

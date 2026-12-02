@@ -7,13 +7,23 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void widget_create_and_valid(void)
+static void t_widget_valid(void)
 {
     ui_test_begin();
 
     struct ui_widget zero = {0};
     expect(!ui_widget_valid(nullptr));
     expect(!ui_widget_valid(&zero));
+
+    struct ui_widget w = make_ui_widget(make_dim(24, 16));
+    expect(ui_widget_valid(&w));
+
+    ui_test_end();
+}
+
+static void t_widget_init_and_set_dim(void)
+{
+    ui_test_begin();
 
     struct ui_widget w = make_ui_widget(make_dim(24, 16));
     expect(ui_widget_valid(&w));
@@ -44,7 +54,7 @@ static void widget_create_and_valid(void)
     ui_test_end();
 }
 
-static void widget_active_states(void)
+static void t_widget_active_states(void)
 {
     ui_test_begin();
 
@@ -75,7 +85,7 @@ static void widget_active_states(void)
     ui_test_end();
 }
 
-static void widget_hover_states(void)
+static void t_widget_hover_states(void)
 {
     ui_test_begin();
 
@@ -101,7 +111,7 @@ static void widget_hover_states(void)
     ui_test_end();
 }
 
-static void widget_visible_and_disabled_focus(void)
+static void t_widget_visible(void)
 {
     ui_test_begin();
 
@@ -127,6 +137,37 @@ static void widget_visible_and_disabled_focus(void)
 
     ui_widget_visible(&b, true);
     expect(b.visible);
+
+    ui_widget_visible_n(nullptr, 0, false);
+
+    ui_focus_acquire(p, &a);
+    ui_widget_visible_n(elems, array_len(elems), false);
+    expect(!a.visible && !b.visible && !c.visible);
+    expect_null(ui_focus_element());
+    expect_null(p->focus);
+
+    ui_widget_visible_n(elems, array_len(elems), true);
+    expect(a.visible && b.visible && c.visible);
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void t_widget_disabled(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("w"));
+    require_not_null(p);
+
+    struct ui_widget a = make_ui_widget(make_dim(10, 10));
+    struct ui_widget b = make_ui_widget(make_dim(10, 10));
+    struct ui_widget c = make_ui_widget(make_dim(10, 10));
+    void *elems[] = { &a, &b, &c };
+
+    ui_focus_register_n(p, elems, array_len(elems));
+    ui_panel_focus(p);
+
     ui_focus_acquire(p, &b);
     expect_eq(ui_focus_element(), &b);
 
@@ -138,17 +179,7 @@ static void widget_visible_and_disabled_focus(void)
     ui_widget_disabled(&b, false);
     expect(!b.disabled);
 
-    ui_widget_visible_n(nullptr, 0, false);
     ui_widget_disabled_n(nullptr, 0, true);
-
-    ui_focus_acquire(p, &a);
-    ui_widget_visible_n(elems, array_len(elems), false);
-    expect(!a.visible && !b.visible && !c.visible);
-    expect_null(ui_focus_element());
-    expect_null(p->focus);
-
-    ui_widget_visible_n(elems, array_len(elems), true);
-    expect(a.visible && b.visible && c.visible);
 
     ui_focus_acquire(p, &c);
     ui_widget_disabled_n(elems, array_len(elems), true);
@@ -163,7 +194,7 @@ static void widget_visible_and_disabled_focus(void)
     ui_test_end();
 }
 
-static void widget_set_and_set_nil(void)
+static void t_widget_set_and_set_nil(void)
 {
     ui_test_begin();
 
@@ -199,7 +230,7 @@ static void widget_check_balanced_layers(struct test_loc loc)
     test_scope_pop();
 }
 
-static void widget_render_focus_direct(void)
+static void t_widget_render_focus_direct(void)
 {
     ui_test_begin();
 
@@ -275,7 +306,7 @@ static void widget_apply_state(
     }
 }
 
-static void widget_render_all_focusable(void)
+static void t_widget_render_all_focusable(void)
 {
     ui_test_begin();
 
@@ -352,7 +383,7 @@ static void widget_check_layout_unchanged(
     test_scope_pop();
 }
 
-static void widget_hidden_render_skips_layout(void)
+static void t_widget_hidden_render_skips_layout(void)
 {
     ui_test_begin();
 
@@ -420,10 +451,12 @@ static void widget_hidden_render_skips_layout(void)
 // -----------------------------------------------------------------------------
 
 static const struct test_case widget_tests[] = {
-    test_case(widget_create_and_valid),
+    test_case(widget_valid),
+    test_case(widget_init_and_set_dim),
     test_case(widget_active_states),
     test_case(widget_hover_states),
-    test_case(widget_visible_and_disabled_focus),
+    test_case(widget_visible),
+    test_case(widget_disabled),
     test_case(widget_set_and_set_nil),
     test_case(widget_render_focus_direct),
     test_case(widget_render_all_focusable),

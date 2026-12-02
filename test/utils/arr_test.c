@@ -52,7 +52,7 @@ static void arr_test_check_zero_bytes(
 // tests
 // -----------------------------------------------------------------------------
 
-static void arr_empty_ops(void)
+static void t_arr_empty(void)
 {
     arr(uint32_t) a = {0};
 
@@ -63,59 +63,21 @@ static void arr_empty_ops(void)
     expect_null(arr_last(&a));
     expect_null(arr_end(&a));
 
-    arr_clear(&a);
+    arr_push(&a, 1U);
+    expect(!arr_empty(&a));
+    arr_pop(&a);
     expect(arr_empty(&a));
-    expect_null(a.v);
-
-    arr_trunc(&a, 0);
-    arr_trunc(&a, 5);
-    expect_eq(a.len, 0U);
-    expect_null(a.v);
-
-    arr_reserve(&a, 0);
-    expect_null(a.v);
-    expect_eq(a.cap, 0U);
-
-    expect_null(arr_grow(&a, 0));
-    expect_null(a.v);
-    expect_eq(a.len, 0U);
-    expect_eq(a.cap, 0U);
-
-    expect_null(arr_append(&a, nullptr, 0));
-    expect_null(a.v);
-    expect_eq(a.len, 0U);
-    expect_eq(a.cap, 0U);
-
-    arr_free(&a);
-    arr_free(&a);
-    expect_null(a.v);
-    expect_eq(a.len, 0U);
-    expect_eq(a.cap, 0U);
-
-    // Zero-size grow/append on a full non-empty array must not reallocate.
-    arr_reserve(&a, 2);
-    require_not_null(a.v);
-    uint32_t *base = a.v;
-    arr_push(&a, 10U);
-    arr_push(&a, 20U);
-    expect_eq(a.len, 2U);
-    expect_eq(a.cap, 2U);
-
-    expect_eq(arr_grow(&a, 0), base + 2);
-    expect_eq(a.v, base);
-    expect_eq(a.cap, 2U);
-
-    expect_eq(arr_append(&a, nullptr, 0), base + 2);
-    expect_eq(a.v, base);
-    expect_eq(a.len, 2U);
-    expect_eq(a.cap, 2U);
 
     arr_free(&a);
 }
 
-static void arr_reserve_ops(void)
+static void t_arr_reserve(void)
 {
     arr(uint64_t) a = {0};
+
+    arr_reserve(&a, 0);
+    expect_null(a.v);
+    expect_eq(a.cap, 0U);
 
     // First reserve uses exact cap (floor = 0) and zero-initializes.
     arr_reserve(&a, 5);
@@ -149,32 +111,16 @@ static void arr_reserve_ops(void)
     arr_test_check_zero_bytes(test_loc_here(), a.v + 5, 45 * sizeof(uint64_t));
 
     arr_free(&a);
+}
+
+static void t_arr_grow(void)
+{
+    arr(struct arr_test_pair) a = {0};
+
+    expect_null(arr_grow(&a, 0));
     expect_null(a.v);
     expect_eq(a.len, 0U);
     expect_eq(a.cap, 0U);
-
-    // Reserve below arr_init_cap (2) followed by arr_add past 2 doubles 2 -> 4.
-    arr_reserve(&a, 2);
-    expect_eq(a.cap, 2U);
-    *arr_add(&a) = 11;
-    *arr_add(&a) = 22;
-    expect_eq(a.len, 2U);
-    expect_eq(a.cap, 2U);
-
-    uint64_t *third = arr_add(&a);
-    require_not_null(third);
-    expect_eq(a.len, 3U);
-    expect_eq(a.cap, 4U);
-    expect_eq(*third, 0ULL);
-    expect_eq(a.v[0], 11ULL);
-    expect_eq(a.v[1], 22ULL);
-
-    arr_free(&a);
-}
-
-static void arr_grow_add_ops(void)
-{
-    arr(struct arr_test_pair) a = {0};
 
     // Initial grow uses floor = arr_init_cap (8) and does not bump len.
     struct arr_test_pair *tail = arr_grow(&a, 1);
@@ -190,16 +136,15 @@ static void arr_grow_add_ops(void)
     expect_eq(a.len, 0U);
     expect_eq(a.cap, arr_init_cap);
 
-    // arr_add increments len and returns zeroed slots.
-    for (uint32_t i = 0; i < arr_init_cap; ++i) {
-        struct arr_test_pair *slot = arr_add(&a);
-        require_not_null(slot);
-        expect_eq(slot->a, 0U);
-        expect_eq(slot->b, 0ULL);
-        slot->a = i + 1;
-        slot->b = (uint64_t) (i + 1) * 10;
-    }
+    for (uint32_t i = 0; i < arr_init_cap; ++i)
+        arr_push(&a, { .a = i + 1, .b = (uint64_t) (i + 1) * 10 });
     expect_eq(a.len, arr_init_cap);
+    expect_eq(a.cap, arr_init_cap);
+
+    // Zero-size grow on a full non-empty array must not reallocate.
+    struct arr_test_pair *base = a.v;
+    expect_eq(arr_grow(&a, 0), base + arr_init_cap);
+    expect_eq(a.v, base);
     expect_eq(a.cap, arr_init_cap);
 
     // Next grow doubles from 8 to 16 without bumping len.
@@ -220,17 +165,46 @@ static void arr_grow_add_ops(void)
     arr_test_check_zero_bytes(
             test_loc_here(), a.v + 8, 40 * sizeof(struct arr_test_pair));
 
-    // arr_clear keeps cap and does not wipe pooled bytes.
-    arr_clear(&a);
-    expect(arr_empty(&a));
-    expect_eq(a.cap, 48U);
-    expect_eq(a.v[0].a, 1U);
-    expect_eq(a.v[0].b, 10ULL);
-
     arr_free(&a);
 }
 
-static void arr_push_ops(void)
+static void t_arr_add(void)
+{
+    arr(struct arr_test_pair) a = {0};
+
+    // arr_add increments len and returns zeroed slots.
+    for (uint32_t i = 0; i < arr_init_cap; ++i) {
+        struct arr_test_pair *slot = arr_add(&a);
+        require_not_null(slot);
+        expect_eq(slot->a, 0U);
+        expect_eq(slot->b, 0ULL);
+        slot->a = i + 1;
+        slot->b = (uint64_t) (i + 1) * 10;
+    }
+    expect_eq(a.len, arr_init_cap);
+    expect_eq(a.cap, arr_init_cap);
+    arr_free(&a);
+
+    // Reserve below arr_init_cap (2) followed by arr_add past 2 doubles 2 -> 4.
+    arr(uint64_t) b = {0};
+    arr_reserve(&b, 2);
+    expect_eq(b.cap, 2U);
+    *arr_add(&b) = 11;
+    *arr_add(&b) = 22;
+    expect_eq(b.len, 2U);
+    expect_eq(b.cap, 2U);
+
+    uint64_t *third = arr_add(&b);
+    require_not_null(third);
+    expect_eq(b.len, 3U);
+    expect_eq(b.cap, 4U);
+    expect_eq(*third, 0ULL);
+    expect_eq(b.v[0], 11ULL);
+    expect_eq(b.v[1], 22ULL);
+    arr_free(&b);
+}
+
+static void t_arr_push(void)
 {
     arr(int) scalars = {0};
 
@@ -298,16 +272,30 @@ static void arr_push_ops(void)
     arr_free(&pairs);
 }
 
-static void arr_append_ops(void)
+static void t_arr_append(void)
 {
     arr(uint32_t) a = {0};
     const uint32_t src1[] = { 1, 2, 3 };
     const uint32_t src2[] = { 4, 5, 6, 7, 8, 9, 10 };
 
-    // Zero-count append with non-null src on empty array performs no alloc.
+    // Zero-count append on empty array performs no alloc.
+    expect_null(arr_append(&a, nullptr, 0));
     expect_null(arr_append(&a, src1, 0));
     expect_null(a.v);
+    expect_eq(a.len, 0U);
     expect_eq(a.cap, 0U);
+
+    // Zero-size append on a full non-empty array must not reallocate.
+    arr_reserve(&a, 2);
+    require_not_null(a.v);
+    uint32_t *base = a.v;
+    arr_push(&a, 10U);
+    arr_push(&a, 20U);
+    expect_eq(arr_append(&a, nullptr, 0), base + 2);
+    expect_eq(a.v, base);
+    expect_eq(a.len, 2U);
+    expect_eq(a.cap, 2U);
+    arr_free(&a);
 
     // Ignored return value.
     arr_append(&a, src1, array_len(src1));
@@ -332,9 +320,12 @@ static void arr_append_ops(void)
     arr_free(&a);
 }
 
-static void arr_access_pop_trunc(void)
+static void t_arr_at_last_end(void)
 {
     arr(int) a = {0};
+    expect_null(arr_last(&a));
+    expect_null(arr_end(&a));
+
     const int vals[] = { 10, 20, 30, 40, 50 };
     arr_append(&a, vals, array_len(vals));
 
@@ -349,6 +340,24 @@ static void arr_access_pop_trunc(void)
     *arr_at(&a, 1) = 25;
     expect_eq(a.v[1], 25);
 
+    arr_clear(&a);
+    expect_null(arr_last(&a));
+    expect_eq(arr_end(&a), a.v);
+
+    arr_free(&a);
+}
+
+static void t_arr_trunc(void)
+{
+    arr(int) a = {0};
+    arr_trunc(&a, 0);
+    arr_trunc(&a, 5);
+    expect_eq(a.len, 0U);
+    expect_null(a.v);
+
+    const int vals[] = { 10, 20, 30, 40, 50 };
+    arr_append(&a, vals, array_len(vals));
+
     // Truncate above and equal to len are no-ops.
     arr_trunc(&a, 100);
     expect_eq(a.len, 5U);
@@ -361,12 +370,25 @@ static void arr_access_pop_trunc(void)
     expect_eq(a.len, 3U);
     expect_eq(a.cap, cap);
     expect_eq(arr_end(&a), a.v + 3);
-    last = arr_last(&a);
+    int *last = arr_last(&a);
     require_not_null(last);
     expect_eq(*last, 30);
+    expect_eq(a.v[0], 10);
+    expect_eq(a.v[1], 20);
+
+    arr_free(&a);
+}
+
+static void t_arr_pop(void)
+{
+    arr(int) a = {0};
+    const int vals[] = { 10, 25, 30 };
+    arr_append(&a, vals, array_len(vals));
 
     expect_eq(arr_pop(&a), 30);
+    expect_eq(a.len, 2U);
     expect_eq(arr_pop(&a), 25);
+    expect_eq(a.len, 1U);
     expect_eq(arr_pop(&a), 10);
     expect(arr_empty(&a));
     expect_null(arr_last(&a));
@@ -375,7 +397,38 @@ static void arr_access_pop_trunc(void)
     arr_free(&a);
 }
 
-static void arr_typedef_cleanup(void)
+static void t_arr_clear_free(void)
+{
+    arr(struct arr_test_pair) a = {0};
+
+    arr_clear(&a);
+    expect(arr_empty(&a));
+    expect_null(a.v);
+
+    arr_free(&a);
+    arr_free(&a);
+    expect_null(a.v);
+    expect_eq(a.len, 0U);
+    expect_eq(a.cap, 0U);
+
+    arr_reserve(&a, 48);
+    arr_push(&a, { .a = 1, .b = 10 });
+    arr_push(&a, { .a = 2, .b = 20 });
+
+    // arr_clear keeps cap and does not wipe pooled bytes.
+    arr_clear(&a);
+    expect(arr_empty(&a));
+    expect_eq(a.cap, 48U);
+    expect_eq(a.v[0].a, 1U);
+    expect_eq(a.v[0].b, 10ULL);
+
+    arr_free(&a);
+    expect_null(a.v);
+    expect_eq(a.len, 0U);
+    expect_eq(a.cap, 0U);
+}
+
+static void t_arr_typedef_cleanup(void)
 {
     arr_test_pairs manual = {0};
     arr_test_push_pair(&manual, 7, 70);
@@ -401,7 +454,7 @@ static void arr_typedef_cleanup(void)
     }
 }
 
-static void arr_raw_helpers(void)
+static void t_arr_raw_reserve(void)
 {
     // arr_raw_reserve with non-default floor.
     void *buf = nullptr;
@@ -421,10 +474,13 @@ static void arr_raw_helpers(void)
     expect_eq(cap, 20U);
     arr_test_check_zero_bytes(test_loc_here(), buf, 20 * 32);
     mem_free(buf);
+}
 
+static void t_arr_raw_grow(void)
+{
     // arr_raw_grow with runtime stride (64 bytes) and custom floor (4).
-    buf = nullptr;
-    cap = 0;
+    void *buf = nullptr;
+    size_t cap = 0;
     size_t len = 0;
     buf = arr_raw_grow(buf, len, &cap, 64, 3, 4);
     require_not_null(buf);
@@ -438,7 +494,10 @@ static void arr_raw_helpers(void)
     expect_eq(cap, 8U);
     arr_test_check_zero_bytes(test_loc_here(), (uint8_t *) buf + 4 * 64, 4 * 64);
     mem_free(buf);
+}
 
+static void t_arr_raw_aliases(void)
+{
     // arr_raw_aliases boundary checks (enclosing buffer keeps all offsets in-bounds).
     uint8_t backing[10 * 64] = {0};
     const uint8_t *base = backing + 64;
@@ -456,7 +515,7 @@ static void arr_raw_helpers(void)
     expect(!arr_raw_aliases(base, 8, 64, base + 8 * 64 + 64));
 }
 
-static void arr_single_eval(void)
+static void t_arr_single_eval(void)
 {
     arr(int) pool[2] = {0};
     int a_calls = 0;
@@ -519,14 +578,21 @@ static void arr_single_eval(void)
 // suite
 // -----------------------------------------------------------------------------
 
+
 static const struct test_case arr_tests[] = {
-    test_case(arr_empty_ops),
-    test_case(arr_reserve_ops),
-    test_case(arr_grow_add_ops),
-    test_case(arr_push_ops),
-    test_case(arr_append_ops),
-    test_case(arr_access_pop_trunc),
+    test_case(arr_empty),
+    test_case(arr_reserve),
+    test_case(arr_grow),
+    test_case(arr_add),
+    test_case(arr_push),
+    test_case(arr_append),
+    test_case(arr_at_last_end),
+    test_case(arr_trunc),
+    test_case(arr_pop),
+    test_case(arr_clear_free),
     test_case(arr_typedef_cleanup),
-    test_case(arr_raw_helpers),
+    test_case(arr_raw_reserve),
+    test_case(arr_raw_grow),
+    test_case(arr_raw_aliases),
     test_case(arr_single_eval),
 };

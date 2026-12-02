@@ -22,6 +22,10 @@ void render_clip_push(struct rect clip);
 void render_clip_pop(void);
 
 
+// -----------------------------------------------------------------------------
+// primitives
+// -----------------------------------------------------------------------------
+
 struct line { struct pos a, b; };
 void render_line(
         render_layer, struct rgba, struct line);
@@ -68,6 +72,11 @@ void render_circle_fill_a(
         struct rgba center, struct rgba edge,
         struct pos, unit radius, size_t arcs,
         struct rect);
+
+
+// -----------------------------------------------------------------------------
+// text
+// -----------------------------------------------------------------------------
 
 void render_text(
         render_layer, struct font_spec,

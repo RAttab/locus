@@ -7,7 +7,7 @@
 
 
 // -----------------------------------------------------------------------------
-// events - io
+// mods & state
 // -----------------------------------------------------------------------------
 
 enum ev_state : uint8_t
@@ -37,6 +37,11 @@ static inline bool ev_mods_has(enum ev_mods mods, enum ev_mods mask)
     return (mods & mask) == mask;
 }
 
+
+// -----------------------------------------------------------------------------
+// key
+// -----------------------------------------------------------------------------
+
 enum ev_key_code : uint16_t
 {
     ev_key_nil = 0,
@@ -63,10 +68,20 @@ const struct ev_key *ev_next_key(const struct ev_key *);
 void ev_consume_key(const struct ev_key *);
 void ev_inject_key(uint16_t c, enum ev_state, enum ev_mods);
 
+
+// -----------------------------------------------------------------------------
+// text
+// -----------------------------------------------------------------------------
+
 struct ev_text { uint32_t codepoint; };
 const struct ev_text *ev_next_text(const struct ev_text *);
 void ev_consume_text(const struct ev_text *);
 void ev_inject_text(uint32_t codepoint);
+
+
+// -----------------------------------------------------------------------------
+// button
+// -----------------------------------------------------------------------------
 
 enum ev_button_code : uint8_t
 {
@@ -83,16 +98,31 @@ enum ev_state ev_button_state(uint8_t button);
 bool ev_button_down(uint8_t button);
 void ev_inject_button(uint8_t button, enum ev_state, enum ev_mods);
 
+
+// -----------------------------------------------------------------------------
+// scroll
+// -----------------------------------------------------------------------------
+
 struct ev_scroll { double dx, dy; };
 const struct ev_scroll *ev_next_scroll(const struct ev_scroll *);
 void ev_consume_scroll(const struct ev_scroll *);
 void ev_inject_scroll(double dx, double dy);
+
+
+// -----------------------------------------------------------------------------
+// mouse
+// -----------------------------------------------------------------------------
 
 struct ev_mouse { struct pos p, d; };
 const struct ev_mouse *ev_mouse(void);
 struct pos ev_mouse_pos(void);
 bool ev_mouse_in(struct rect);
 void ev_inject_mouse(struct pos, bool in);
+
+
+// -----------------------------------------------------------------------------
+// reset
+// -----------------------------------------------------------------------------
 
 void ev_inject_reset(void);
 

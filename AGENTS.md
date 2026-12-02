@@ -135,7 +135,10 @@ prefix for every commit in that stage.
    git reset master
    ```
    **Pause for human review** so the user can inspect and edit all stage changes
-   as uncommitted working-tree changes in their editor.
+   as uncommitted working-tree changes in their editor. Include a prioritized
+   list of high-signal review targets in the summary (production behavior
+   changes, complex state machines/invariants, and tricky edge cases) versus
+   mechanical edits that are safe to skim.
 6. **Restore Atomic Commits & Merge (`--no-ff`)**: After human approval:
    - Stage the working tree (`git add -A`) and inspect
      `git diff --cached <stage>-draft` so new files are tracked and manual

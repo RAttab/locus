@@ -38,23 +38,9 @@ static struct
     } cursor;
 } engine = {0};
 
-static void engine_reset_fields(void)
-{
-    engine.init = false;
-    engine.focused = false;
-    atomic_store_explicit(&engine.wake.redraw, false, memory_order_release);
-    atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
-    engine.wake.next = 0;
-
-    engine.view = (typeof(engine.view)) {0};
-
-    engine.window = nullptr;
-    engine.cursor = (typeof(engine.cursor)) {0};
-}
-
 
 // -----------------------------------------------------------------------------
-// engine
+// gl & glfw
 // -----------------------------------------------------------------------------
 
 #define glfw_fail(p)                                            \
@@ -311,25 +297,15 @@ bool engine_has_gl(void)
     return engine.window != nullptr;
 }
 
-void engine_test_init(struct rect area)
+void engine_populate(void)
 {
-    engine_reset_fields();
-    engine.init = true;
-    engine.view.area = area;
-    engine.view.win = rect_dim(area);
-    engine.view.viewport = rect_dim(area);
-    engine.view.scale = (struct engine_scale) { 1.0f, 1.0f };
-    render_clear();
-}
+    char path[PATH_MAX] = {0};
+    snprintf(path, sizeof(path), "%s/.locus", path_home());
 
-void engine_test_close(void)
-{
-    atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
-    render_close();
-    fonts_close();
-    engine_reset_fields();
+    int ret = mkdir(path, 0740);
+    if (ret && errno != EEXIST)
+        failf_errno("unable to create data dir '%s'", path);
 }
-
 
 struct rect engine_area(void)
 {
@@ -351,6 +327,21 @@ void engine_set_title(const char *title)
     assert(title);
     if (engine.window) glfwSetWindowTitle(engine.window, title);
 }
+
+static GLFWwindow *engine_window(void)
+{
+    return engine.window;
+}
+
+static struct dim engine_win_dim(void)
+{
+    return engine.view.win;
+}
+
+
+// -----------------------------------------------------------------------------
+// cursor
+// -----------------------------------------------------------------------------
 
 void engine_set_cursor(enum engine_cursor cursor)
 {
@@ -390,6 +381,11 @@ static void engine_cursor_apply(void)
     engine.cursor.active = cursor;
 }
 
+
+// -----------------------------------------------------------------------------
+// clipboard
+// -----------------------------------------------------------------------------
+
 void engine_clipboard_set(const struct strbuf *text)
 {
     if (!engine.window) return;
@@ -409,40 +405,10 @@ struct str engine_clipboard_get(struct strbuf *scratch)
     return strbuf_str(scratch);
 }
 
-static GLFWwindow *engine_window(void)
-{
-    return engine.window;
-}
-
-static struct dim engine_win_dim(void)
-{
-    return engine.view.win;
-}
 
 // -----------------------------------------------------------------------------
 // loop
 // -----------------------------------------------------------------------------
-
-void engine_redraw(void)
-{
-    atomic_store_explicit(&engine.wake.redraw, true, memory_order_release);
-    if (atomic_load_explicit(&engine.wake.ready, memory_order_acquire))
-        glfwPostEmptyEvent();
-}
-
-void engine_wake_at(sys_ts deadline)
-{
-    if (!deadline) return;
-    if (!engine.wake.next || deadline < engine.wake.next)
-        engine.wake.next = deadline;
-}
-
-sys_ts engine_test_take_wake(void)
-{
-    sys_ts next = engine.wake.next;
-    engine.wake.next = 0;
-    return next;
-}
 
 static void engine_wake_reset(void)
 {
@@ -496,6 +462,20 @@ void engine_loop(void)
     }
 }
 
+void engine_redraw(void)
+{
+    atomic_store_explicit(&engine.wake.redraw, true, memory_order_release);
+    if (atomic_load_explicit(&engine.wake.ready, memory_order_acquire))
+        glfwPostEmptyEvent();
+}
+
+void engine_wake_at(sys_ts deadline)
+{
+    if (!deadline) return;
+    if (!engine.wake.next || deadline < engine.wake.next)
+        engine.wake.next = deadline;
+}
+
 void engine_quit(void)
 {
     if (engine.window) {
@@ -506,15 +486,45 @@ void engine_quit(void)
 
 
 // -----------------------------------------------------------------------------
-// populate
+// test
 // -----------------------------------------------------------------------------
 
-void engine_populate(void)
+static void engine_reset_fields(void)
 {
-    char path[PATH_MAX] = {0};
-    snprintf(path, sizeof(path), "%s/.locus", path_home());
+    engine.init = false;
+    engine.focused = false;
+    atomic_store_explicit(&engine.wake.redraw, false, memory_order_release);
+    atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
+    engine.wake.next = 0;
 
-    int ret = mkdir(path, 0740);
-    if (ret && errno != EEXIST)
-        failf_errno("unable to create data dir '%s'", path);
+    engine.view = (typeof(engine.view)) {0};
+
+    engine.window = nullptr;
+    engine.cursor = (typeof(engine.cursor)) {0};
+}
+
+void engine_test_init(struct rect area)
+{
+    engine_reset_fields();
+    engine.init = true;
+    engine.view.area = area;
+    engine.view.win = rect_dim(area);
+    engine.view.viewport = rect_dim(area);
+    engine.view.scale = (struct engine_scale) { 1.0f, 1.0f };
+    render_clear();
+}
+
+void engine_test_close(void)
+{
+    atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
+    render_close();
+    fonts_close();
+    engine_reset_fields();
+}
+
+sys_ts engine_test_take_wake(void)
+{
+    sys_ts next = engine.wake.next;
+    engine.wake.next = 0;
+    return next;
 }

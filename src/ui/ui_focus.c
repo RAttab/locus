@@ -74,6 +74,9 @@ void ui_focus_register(struct ui_panel *panel, void *elem)
     assert(ui_widget_valid(w) && !w->focus.registered);
     assert(!w->panel || w->panel == panel);
 
+    if (ui_focus.element == w && ui_focus.panel != panel)
+        ui_focus_forget(w);
+
     w->panel = panel;
     w->focus.registered = true;
     w->focus.prev = panel->widgets.tail;
