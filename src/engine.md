@@ -77,18 +77,19 @@ threads.
   or capacity exhaustion.
 - Lazily initializes FreeType and shelf-packs glyphs into a single `2048x2048`
   `GL_R8` atlas texture (uploaded when `engine_has_gl()` is true; skipped in
-  headless mode while retaining glyph metrics and atlas UVs).
-- `font_mode_raster` rasterizes hinted bitmaps scaled by `engine_scale().y`;
+  non-GL mock tests (`!engine_has_gl()`, e.g. `engine_test_init()`) while
+  retaining glyph metrics and atlas UVs).
+- `font_mode_raster` rasterizes hinted bitmaps scaled by `engine_scale()`;
   `font_mode_sdf` renders `FT_RENDER_MODE_SDF` at `font_sdf_px` (`48`) and
   scales advances/quads proportionally to `spec.px`.
 - Provides `font_metrics()`, `font_measure()`, `font_cursor()`, and
   `font_hit_test()` with multi-line support, UTF-8 decoding (invalid sequences
-  yield `U+FFFD`), and kerning against real FreeType faces in both windowed and
-  headless test runs.
+  yield `U+FFFD`), and kerning against real FreeType faces in windowed,
+  headless EGL, and non-GL mock test runs.
 
 ### 4. Layered Batch Renderer & Offscreen Targets (`render.h`, `render.c`, `shaders.c`, `textures.c`)
-- Maintains `render.buffer[32][render_type_len]` (`prim_line`, `prim_tri`,
-  `tex`, `font`) and enables `glBlendFuncSeparate(GL_SRC_ALPHA,
+- Maintains `render.buffer[32][render_type_len]` (`render_type_prim_line`,
+  `render_type_prim_tri`, `render_type_tex`, `render_type_font`) and enables `glBlendFuncSeparate(GL_SRC_ALPHA,
   GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_ALPHA)` so transparent FBOs
   preserve destination alpha.
 - **Layer stack**: Every draw call requires a `render_layer` strictly `<
