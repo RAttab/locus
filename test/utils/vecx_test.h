@@ -22,6 +22,10 @@
 #define vecx_check(x) locus_concat(t_, vecx_cat(vecx_name, x))
 
 
+// -----------------------------------------------------------------------------
+// ops
+// -----------------------------------------------------------------------------
+
 static void vecx_check(alloc_empty)(void)
 {
     struct vecx_name *nil = nullptr;
@@ -206,6 +210,11 @@ static void vecx_check(eq)(void)
     vecx_fn(free)(a);
 }
 
+
+// -----------------------------------------------------------------------------
+// sort
+// -----------------------------------------------------------------------------
+
 static int vecx_fn(test_cmp_ctx)(const void *l, const void *r, void *raw)
 {
     struct vec_sort_ctx *ctx = raw;
@@ -285,6 +294,10 @@ static void vecx_check(sort_fn)(void)
 }
 
 #ifdef vecx_save
+
+// -----------------------------------------------------------------------------
+// save
+// -----------------------------------------------------------------------------
 
 #define vecx_save_write vecx_cat(save_write, vecx_name)
 #define vecx_save_read  vecx_cat(save_read, vecx_name)
@@ -400,6 +413,11 @@ static void vecx_check(load_corruption)(void)
 #undef vecx_save_magic
 
 #endif
+
+
+// -----------------------------------------------------------------------------
+// footer
+// -----------------------------------------------------------------------------
 
 #undef vecx_cat_impl
 #undef vecx_cat

@@ -431,129 +431,133 @@ static void heap_fuzz_check_all(
     test_scope_pop();
 }
 
+static constexpr size_t heap_fuzz_max_live = 192;
+
+struct heap_fuzz_state
+{
+    struct heap h;
+    struct heap_fuzz_slot slots[heap_fuzz_max_live];
+    size_t n_live;
+    uint8_t next_fill;
+};
+
+static void heap_fuzz_op_alloc(struct test_fuzz *fz, struct heap_fuzz_state *s)
+{
+    static const uint8_t zeros[64] = {0};
+
+    size_t sz = heap_fuzz_pick_size(fz);
+    heap_ix ix = heap_new(&s->h, sz);
+
+    expect_eq_f(ix % 8U, 0U, "align sz=%zu", sz);
+    expect_lt_f(ix, s->h.len, "bounds sz=%zu", sz);
+
+    void *ptr = heap_ptr(&s->h, ix);
+    expect_not_null(ptr);
+    expect_eq_f(heap_index(&s->h, ptr), ix, "index sz=%zu", sz);
+    expect_mem_eq_f(ptr, zeros, sz, "zero sz=%zu", sz);
+
+    struct heap_fuzz_slot slot = {
+        .ix = ix,
+        .sz = (uint8_t) sz,
+        .fill = s->next_fill++,
+    };
+    heap_fuzz_fill_slot(&s->h, slot);
+    s->slots[s->n_live++] = slot;
+
+    heap_fuzz_check_all(test_loc_here(), &s->h, s->slots, s->n_live);
+}
+
+static void heap_fuzz_op_free(struct test_fuzz *fz, struct heap_fuzz_state *s)
+{
+    if (s->n_live == 0) return;
+
+    size_t idx = test_fuzz_index(fz, s->n_live);
+    heap_del(&s->h, s->slots[idx].ix, s->slots[idx].sz);
+    s->slots[idx] = s->slots[--s->n_live];
+    heap_fuzz_check_all(test_loc_here(), &s->h, s->slots, s->n_live);
+}
+
+static void heap_fuzz_check_save(
+        struct test_fuzz *fz,
+        struct save *save,
+        struct heap_fuzz_state *s,
+        bool post_ops)
+{
+    static const uint8_t zeros[64] = {0};
+
+    save_mem_reset(save);
+    heap_save(&s->h, save);
+    size_t written = save_len(save);
+    save_mem_reset(save);
+
+    struct heap loaded;
+    heap_init(&loaded);
+    if (!expect(heap_load(&loaded, save))) {
+        heap_free(&loaded);
+        return;
+    }
+
+    expect_eq(save_len(save), written);
+    expect_eq(loaded.len, s->h.len);
+    heap_fuzz_check_all(test_loc_here(), &loaded, s->slots, s->n_live);
+    heap_free(&s->h);
+    s->h = loaded;
+
+    if (!post_ops) return;
+
+    // Verify post-load alloc/del remain valid (including mremap growth).
+    if (s->n_live > 0) {
+        heap_del(&s->h, s->slots[s->n_live - 1].ix, s->slots[s->n_live - 1].sz);
+        s->n_live--;
+    }
+    size_t extra_sz = heap_fuzz_pick_size(fz);
+    heap_ix extra_ix = heap_new(&s->h, extra_sz);
+    expect_eq(extra_ix % 8U, 0U);
+    expect_lt(extra_ix, s->h.len);
+    void *extra_ptr = heap_ptr(&s->h, extra_ix);
+    expect_eq(heap_index(&s->h, extra_ptr), extra_ix);
+    expect_mem_eq(extra_ptr, zeros, extra_sz);
+    if (s->n_live < heap_fuzz_max_live) {
+        struct heap_fuzz_slot slot = {
+            .ix = extra_ix,
+            .sz = (uint8_t) extra_sz,
+            .fill = s->next_fill,
+        };
+        heap_fuzz_fill_slot(&s->h, slot);
+        s->slots[s->n_live++] = slot;
+    }
+    heap_fuzz_check_all(test_loc_here(), &s->h, s->slots, s->n_live);
+}
+
 static void t_heap_fuzz(void)
 {
-    static constexpr size_t max_live = 192;
     static constexpr uint32_t op_weights[] = { 65, 25, 10 };
-    static const uint8_t zeros[64] = {0};
 
     struct save *save = save_mem_alloc();
     require_not_null(save);
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(32);
     while (test_fuzz_next(&fz)) {
-        struct heap h;
-        heap_init(&h);
-
-        struct heap_fuzz_slot slots[192] = {0};
-        size_t n_live = 0;
-        uint8_t next_fill = 1;
+        struct heap_fuzz_state s = { .next_fill = 1 };
+        heap_init(&s.h);
 
         size_t n_ops = (size_t) test_fuzz_range(&fz, 96, 256);
         for (size_t step = 0; step < n_ops && !test_failed() && !test_fuzz_eof(&fz); ++step) {
             test_scope("step=%zu", step) {
                 size_t op = test_fuzz_pick(&fz, op_weights, array_len(op_weights));
-                if (n_live >= max_live && op == 0) op = 1;
+                if (s.n_live >= heap_fuzz_max_live && op == 0) op = 1;
 
                 switch (op)
                 {
-                case 0: // new
-                {
-                    size_t sz = heap_fuzz_pick_size(&fz);
-                    heap_ix ix = heap_new(&h, sz);
-
-                    expect_eq_f(ix % 8U, 0U, "align sz=%zu", sz);
-                    expect_lt_f(ix, h.len, "bounds sz=%zu", sz);
-
-                    void *ptr = heap_ptr(&h, ix);
-                    expect_not_null(ptr);
-                    expect_eq_f(heap_index(&h, ptr), ix, "index sz=%zu", sz);
-                    expect_mem_eq_f(ptr, zeros, sz, "zero sz=%zu", sz);
-
-                    struct heap_fuzz_slot s = {
-                        .ix = ix,
-                        .sz = (uint8_t) sz,
-                        .fill = next_fill++,
-                    };
-                    heap_fuzz_fill_slot(&h, s);
-                    slots[n_live++] = s;
-
-                    heap_fuzz_check_all(test_loc_here(), &h, slots, n_live);
-                    break;
-                }
-                case 1: // del
-                {
-                    if (n_live > 0) {
-                        size_t idx = test_fuzz_index(&fz, n_live);
-                        heap_del(&h, slots[idx].ix, slots[idx].sz);
-                        slots[idx] = slots[--n_live];
-                        heap_fuzz_check_all(test_loc_here(), &h, slots, n_live);
-                    }
-                    break;
-                }
-                default: // save/load round-trip
-                {
-                    save_mem_reset(save);
-                    heap_save(&h, save);
-                    size_t written = save_len(save);
-                    save_mem_reset(save);
-
-                    struct heap loaded;
-                    heap_init(&loaded);
-                    if (expect(heap_load(&loaded, save))) {
-                        expect_eq(save_len(save), written);
-                        expect_eq(loaded.len, h.len);
-                        heap_fuzz_check_all(test_loc_here(), &loaded, slots, n_live);
-                        heap_free(&h);
-                        h = loaded;
-                    }
-                    else {
-                        heap_free(&loaded);
-                    }
-                    break;
-                }
+                case 0: { heap_fuzz_op_alloc(&fz, &s); break; }
+                case 1: { heap_fuzz_op_free(&fz, &s); break; }
+                default: { heap_fuzz_check_save(&fz, save, &s, false); break; }
                 }
             }
         }
 
-        save_mem_reset(save);
-        heap_save(&h, save);
-        size_t written = save_len(save);
-        save_mem_reset(save);
-
-        struct heap loaded;
-        heap_init(&loaded);
-        if (expect(heap_load(&loaded, save))) {
-            expect_eq(save_len(save), written);
-            expect_eq(loaded.len, h.len);
-            heap_fuzz_check_all(test_loc_here(), &loaded, slots, n_live);
-
-            // Verify post-load alloc/del remain valid (including mremap growth).
-            if (n_live > 0) {
-                heap_del(&loaded, slots[n_live - 1].ix, slots[n_live - 1].sz);
-                n_live--;
-            }
-            size_t extra_sz = heap_fuzz_pick_size(&fz);
-            heap_ix extra_ix = heap_new(&loaded, extra_sz);
-            expect_eq(extra_ix % 8U, 0U);
-            expect_lt(extra_ix, loaded.len);
-            void *extra_ptr = heap_ptr(&loaded, extra_ix);
-            expect_eq(heap_index(&loaded, extra_ptr), extra_ix);
-            expect_mem_eq(extra_ptr, zeros, extra_sz);
-            if (n_live < max_live) {
-                struct heap_fuzz_slot s = {
-                    .ix = extra_ix,
-                    .sz = (uint8_t) extra_sz,
-                    .fill = next_fill,
-                };
-                heap_fuzz_fill_slot(&loaded, s);
-                slots[n_live++] = s;
-            }
-            heap_fuzz_check_all(test_loc_here(), &loaded, slots, n_live);
-        }
-
-        heap_free(&loaded);
-        heap_free(&h);
+        heap_fuzz_check_save(&fz, save, &s, true);
+        heap_free(&s.h);
     }
 
     save_mem_free(save);

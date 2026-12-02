@@ -523,7 +523,16 @@ static void t_htable_load_corruption(void)
     save_mem_free(save);
 }
 
-static void htable_fuzz_fill_keys(struct test_fuzz *fz, uint64_t keys[64])
+struct htable_fuzz_state
+{
+    uint64_t keys[64];
+    uint64_t vals[64];
+    bool present[64];
+    struct htable ht;
+    size_t len;
+};
+
+static void htable_fuzz_init_keys(struct test_fuzz *fz, uint64_t keys[64])
 {
     // Share (hash & 63) across 24 keys to trigger window=8 cascade growth.
     uint64_t match = test_fuzz_range(fz, 0, 63);
@@ -545,145 +554,151 @@ static void htable_fuzz_fill_keys(struct test_fuzz *fz, uint64_t keys[64])
     }
 }
 
-static void t_htable_fuzz(void)
+static void htable_fuzz_step(struct test_fuzz *fz, struct htable_fuzz_state *s)
 {
     static constexpr uint32_t op_weights[] = { 35, 20, 15, 20, 5, 5 };
 
+    size_t op = test_fuzz_pick(fz, op_weights, array_len(op_weights));
+    switch (op)
+    {
+    case 0: // put
+    {
+        size_t idx = test_fuzz_index(fz, array_len(s->keys));
+        uint64_t val = test_fuzz_bool(fz)
+                ? test_fuzz_edge_u64(fz)
+                : test_fuzz_u64(fz);
+        struct htable_ret r = htable_put(&s->ht, s->keys[idx], val);
+        if (s->present[idx]) {
+            expect(!r.ok);
+            expect_eq(r.value, s->vals[idx]);
+        }
+        else {
+            expect(r.ok);
+            s->present[idx] = true;
+            s->vals[idx] = val;
+            s->len++;
+        }
+        break;
+    }
+    case 1: // get
+    {
+        size_t idx = test_fuzz_index(fz, array_len(s->keys));
+        struct htable_ret r = htable_get(&s->ht, s->keys[idx]);
+        if (s->present[idx]) {
+            expect(r.ok);
+            expect_eq(r.value, s->vals[idx]);
+        }
+        else {
+            expect(!r.ok);
+        }
+        break;
+    }
+    case 2: // xchg
+    {
+        size_t idx = test_fuzz_index(fz, array_len(s->keys));
+        uint64_t val = test_fuzz_bool(fz)
+                ? test_fuzz_edge_u64(fz)
+                : test_fuzz_u64(fz);
+        struct htable_ret r = htable_xchg(&s->ht, s->keys[idx], val);
+        if (s->present[idx]) {
+            expect(r.ok);
+            expect_eq(r.value, s->vals[idx]);
+            s->vals[idx] = val;
+        }
+        else {
+            expect(!r.ok);
+        }
+        break;
+    }
+    case 3: // del
+    {
+        size_t idx = test_fuzz_index(fz, array_len(s->keys));
+        struct htable_ret r = htable_del(&s->ht, s->keys[idx]);
+        if (s->present[idx]) {
+            expect(r.ok);
+            expect_eq(r.value, s->vals[idx]);
+            s->present[idx] = false;
+            s->vals[idx] = 0;
+            s->len--;
+        }
+        else {
+            expect(!r.ok);
+        }
+        break;
+    }
+    case 4: // reserve
+    {
+        size_t items = (size_t) test_fuzz_range(fz, 0, 128);
+        size_t prev_cap = s->ht.cap;
+        htable_reserve(&s->ht, items);
+        expect_ge(s->ht.cap, prev_cap);
+        break;
+    }
+    default: // clear
+    {
+        htable_clear(&s->ht);
+        memset(s->present, 0, sizeof(s->present));
+        memset(s->vals, 0, sizeof(s->vals));
+        s->len = 0;
+        expect_eq(s->ht.len, 0ULL);
+        expect_null(htable_next(&s->ht, nullptr));
+        break;
+    }
+    }
+    expect_eq(s->ht.len, s->len);
+}
+
+static void htable_fuzz_check_clone_save(
+        struct save *save, const struct htable_fuzz_state *s)
+{
+    htable_check_model(test_loc_here(), &s->ht, s->keys, s->vals, s->present, array_len(s->keys));
+
+    struct htable clone = htable_clone(&s->ht);
+    expect_eq(clone.len, s->ht.len);
+    expect_eq(clone.cap, s->ht.cap);
+    expect(htable_eq(&s->ht, &clone));
+    expect(htable_eq(&clone, &s->ht));
+    htable_check_model(test_loc_here(), &clone, s->keys, s->vals, s->present, array_len(s->keys));
+    if (s->ht.len > 0) {
+        htable_clear(&clone);
+        expect(!htable_eq(&s->ht, &clone));
+    }
+
+    save_mem_reset(save);
+    save_write_htable(save, &s->ht);
+    size_t written = save_len(save);
+    save_mem_reset(save);
+
+    struct htable loaded = {0};
+    expect(save_read_htable(save, &loaded));
+    expect_eq(save_len(save), written);
+    expect(htable_eq(&s->ht, &loaded));
+    expect(htable_eq(&loaded, &s->ht));
+    htable_check_model(test_loc_here(), &loaded, s->keys, s->vals, s->present, array_len(s->keys));
+
+    htable_free(&loaded);
+    htable_free(&clone);
+}
+
+static void t_htable_fuzz(void)
+{
     struct save *save = save_mem_alloc();
     require_not_null(save);
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
     while (test_fuzz_next(&fz)) {
-        uint64_t keys[64] = {0};
-        uint64_t vals[64] = {0};
-        bool present[64] = {0};
-        htable_fuzz_fill_keys(&fz, keys);
+        struct htable_fuzz_state s = {0};
+        htable_fuzz_init_keys(&fz, s.keys);
 
-        struct htable ht = {0};
-        size_t model_len = 0;
         size_t n_ops = (size_t) test_fuzz_range(&fz, 16, 96);
-
         for (size_t step = 0; step < n_ops && !test_failed() && !test_fuzz_eof(&fz); ++step) {
             test_scope("step=%zu", step) {
-                size_t op = test_fuzz_pick(&fz, op_weights, array_len(op_weights));
-                switch (op)
-                {
-                case 0: // put
-                {
-                    size_t idx = test_fuzz_index(&fz, array_len(keys));
-                    uint64_t val = test_fuzz_bool(&fz)
-                            ? test_fuzz_edge_u64(&fz)
-                            : test_fuzz_u64(&fz);
-                    struct htable_ret r = htable_put(&ht, keys[idx], val);
-                    if (present[idx]) {
-                        expect(!r.ok);
-                        expect_eq(r.value, vals[idx]);
-                    }
-                    else {
-                        expect(r.ok);
-                        present[idx] = true;
-                        vals[idx] = val;
-                        model_len++;
-                    }
-                    break;
-                }
-                case 1: // get
-                {
-                    size_t idx = test_fuzz_index(&fz, array_len(keys));
-                    struct htable_ret r = htable_get(&ht, keys[idx]);
-                    if (present[idx]) {
-                        expect(r.ok);
-                        expect_eq(r.value, vals[idx]);
-                    }
-                    else {
-                        expect(!r.ok);
-                    }
-                    break;
-                }
-                case 2: // xchg
-                {
-                    size_t idx = test_fuzz_index(&fz, array_len(keys));
-                    uint64_t val = test_fuzz_bool(&fz)
-                            ? test_fuzz_edge_u64(&fz)
-                            : test_fuzz_u64(&fz);
-                    struct htable_ret r = htable_xchg(&ht, keys[idx], val);
-                    if (present[idx]) {
-                        expect(r.ok);
-                        expect_eq(r.value, vals[idx]);
-                        vals[idx] = val;
-                    }
-                    else {
-                        expect(!r.ok);
-                    }
-                    break;
-                }
-                case 3: // del
-                {
-                    size_t idx = test_fuzz_index(&fz, array_len(keys));
-                    struct htable_ret r = htable_del(&ht, keys[idx]);
-                    if (present[idx]) {
-                        expect(r.ok);
-                        expect_eq(r.value, vals[idx]);
-                        present[idx] = false;
-                        vals[idx] = 0;
-                        model_len--;
-                    }
-                    else {
-                        expect(!r.ok);
-                    }
-                    break;
-                }
-                case 4: // reserve
-                {
-                    size_t items = (size_t) test_fuzz_range(&fz, 0, 128);
-                    size_t prev_cap = ht.cap;
-                    htable_reserve(&ht, items);
-                    expect_ge(ht.cap, prev_cap);
-                    break;
-                }
-                default: // clear
-                {
-                    htable_clear(&ht);
-                    memset(present, 0, sizeof(present));
-                    memset(vals, 0, sizeof(vals));
-                    model_len = 0;
-                    expect_eq(ht.len, 0ULL);
-                    expect_null(htable_next(&ht, nullptr));
-                    break;
-                }
-                }
-                expect_eq(ht.len, model_len);
+                htable_fuzz_step(&fz, &s);
             }
         }
 
-        htable_check_model(test_loc_here(), &ht, keys, vals, present, array_len(keys));
-
-        struct htable clone = htable_clone(&ht);
-        expect_eq(clone.len, ht.len);
-        expect_eq(clone.cap, ht.cap);
-        expect(htable_eq(&ht, &clone));
-        expect(htable_eq(&clone, &ht));
-        htable_check_model(test_loc_here(), &clone, keys, vals, present, array_len(keys));
-        if (ht.len > 0) {
-            htable_clear(&clone);
-            expect(!htable_eq(&ht, &clone));
-        }
-
-        save_mem_reset(save);
-        save_write_htable(save, &ht);
-        size_t written = save_len(save);
-        save_mem_reset(save);
-
-        struct htable loaded = {0};
-        expect(save_read_htable(save, &loaded));
-        expect_eq(save_len(save), written);
-        expect(htable_eq(&ht, &loaded));
-        expect(htable_eq(&loaded, &ht));
-        htable_check_model(test_loc_here(), &loaded, keys, vals, present, array_len(keys));
-
-        htable_free(&loaded);
-        htable_free(&clone);
-        htable_free(&ht);
+        htable_fuzz_check_clone_save(save, &s);
+        htable_free(&s.ht);
     }
 
     save_mem_free(save);

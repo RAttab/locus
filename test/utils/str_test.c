@@ -1192,18 +1192,11 @@ static void str_fuzz_check_num_parsers(struct str sub)
     }
 }
 
-static void str_fuzz_one(const uint8_t *data, size_t len)
+static void str_fuzz_check_slice_and_cmp(struct str s, size_t p0, size_t p1)
 {
-    locus_cleanup(str_exact_buf_free) struct str_exact_buf exact =
-            str_exact_buf_make(data, len);
-    require_not_null(exact.ptr);
-
-    struct str s = make_str(exact.ptr, len);
-    size_t p0 = len ? (data[0] % (len + 1)) : 0;
-    size_t p1 = len > 1 ? (data[len - 1] % (len + 1)) : len;
+    size_t len = s.len;
     size_t mid = len / 2;
 
-    // Slicing & trimming bounds and identities.
     str_fuzz_check_bounds(s, str_slice(s, p0, p1));
     str_fuzz_check_bounds(s, str_slice(s, p1, p0));
     str_fuzz_check_bounds(s, str_slice(s, 0, len + 7));
@@ -1229,7 +1222,6 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
     expect(str_ends_with(s, str_tail(s, p0)));
     expect(str_eq(str_trim(s), str_trim_left(str_trim_right(s))));
 
-    // Comparison reflexivity and antisymmetry on prefix/suffix splits.
     expect_eq(str_cmp(s, s), 0);
     expect_eq(str_cmp_ci(s, s), 0);
     expect(str_eq(s, s));
@@ -1248,9 +1240,11 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
     struct str split_b = str_drop_head(s, p0);
     expect_eq(str_cmp(split_a, split_b), -str_cmp(split_b, split_a));
     expect_eq(str_cmp_ci(split_a, split_b), -str_cmp_ci(split_b, split_a));
+}
 
-    // Lossless splitting & iteration progress.
-    const char delims[] = { ' ', '\n', len ? (char) data[0] : ':' };
+static void str_fuzz_check_split_and_iter(struct str s, char lead)
+{
+    const char delims[] = { ' ', '\n', lead };
     for (size_t i = 0; i < array_len(delims); ++i) {
         char delim = delims[i];
 
@@ -1258,7 +1252,7 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
         if (cut.ok) {
             str_fuzz_check_bounds(s, cut.head);
             str_fuzz_check_bounds(s, cut.tail);
-            expect_eq(cut.head.len + 1 + cut.tail.len, len);
+            expect_eq(cut.head.len + 1 + cut.tail.len, s.len);
             expect_eq(s.str[cut.head.len], delim);
             expect_eq(str_find_char(cut.head, delim), cut.head.len);
         }
@@ -1271,7 +1265,7 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
         if (rcut.ok) {
             str_fuzz_check_bounds(s, rcut.head);
             str_fuzz_check_bounds(s, rcut.tail);
-            expect_eq(rcut.head.len + 1 + rcut.tail.len, len);
+            expect_eq(rcut.head.len + 1 + rcut.tail.len, s.len);
             expect_eq(s.str[rcut.head.len], delim);
             expect_eq(str_rfind_char(rcut.tail, delim), rcut.tail.len);
         }
@@ -1288,16 +1282,17 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
         size_t prev_len = line_it.len;
         if (!str_next_line(&line_it, &line)) break;
         line_steps++;
-        expect_le(line_steps, len + 1);
+        expect_le(line_steps, s.len + 1);
         expect_lt(line_it.len, prev_len);
         str_fuzz_check_bounds(s, line);
         expect_eq(str_find_char(line, '\n'), line.len);
-        if (line_steps > len + 1) break;
+        if (line_steps > s.len + 1) break;
     }
     expect(str_empty(line_it));
 
-    for (size_t i = 0; i < 2; ++i) {
-        char delim = i == 0 ? ' ' : (len ? (char) data[0] : ',');
+    const char tok_delims[] = { ' ', s.len ? lead : ',' };
+    for (size_t i = 0; i < array_len(tok_delims); ++i) {
+        char delim = tok_delims[i];
         struct str tok_it = s;
         struct str tok = {0};
         size_t tok_steps = 0;
@@ -1305,21 +1300,19 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
             size_t prev_len = tok_it.len;
             if (!str_next_token(&tok_it, delim, &tok)) break;
             tok_steps++;
-            expect_le(tok_steps, len + 1);
+            expect_le(tok_steps, s.len + 1);
             expect_gt(tok.len, 0U);
             expect_lt(tok_it.len, prev_len);
             str_fuzz_check_bounds(s, tok);
             expect_eq(str_find_char(tok, delim), tok.len);
-            if (tok_steps > len + 1) break;
+            if (tok_steps > s.len + 1) break;
         }
         expect(str_empty(tok_it));
     }
+}
 
-    // Numeric prefix and strict parsers on exact-sized slices.
-    str_fuzz_check_num_parsers(s);
-    if (p0 > 0 && p0 < len) str_fuzz_check_num_parsers(str_drop_head(s, p0));
-
-    // UTF-8 decoding, encoding round-trip, and cursor stepping.
+static void str_fuzz_check_utf8(struct str s)
+{
     const char *it = s.str;
     const char *end = s.str + s.len;
     size_t utf_steps = 0;
@@ -1340,7 +1333,7 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
         expect_eq(str_utf8_decode(&eit, enc + enc_len), cp);
         expect_eq(eit, enc + enc_len);
 
-        if (utf_steps > len) break;
+        if (utf_steps > s.len) break;
     }
 
     size_t pos = 0;
@@ -1367,15 +1360,19 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
     }
     expect_eq(str_utf8_prev(s, 0), 0U);
     expect_le(str_utf8_prev(s, s.len + 7), s.len);
+}
 
-    // strbuf editing and save/load round-trip.
+static void str_fuzz_check_strbuf(struct str s, size_t p0, size_t p1, char fill)
+{
+    size_t mid = s.len / 2;
+
     locus_cleanup(strbuf_free) struct strbuf sb = {0};
     strbuf_set(&sb, s);
     expect_eq(sb.len, s.len);
     expect_eq(strbuf_cstr(&sb)[sb.len], '\0');
     if (s.len) expect_mem_eq(sb.str, s.str, s.len);
 
-    strbuf_append_n(&sb, len ? (char) data[0] : 'a', len % 17);
+    strbuf_append_n(&sb, fill, s.len % 17);
     expect_eq(strbuf_cstr(&sb)[sb.len], '\0');
 
     size_t ins_pos = sb.len ? (p0 % (sb.len + 1)) : 0;
@@ -1409,6 +1406,112 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
     if (s.len) expect_mem_eq(loaded.str, s.str, s.len);
 }
 
+static void str_fuzz_one(const uint8_t *data, size_t len)
+{
+    locus_cleanup(str_exact_buf_free) struct str_exact_buf exact =
+            str_exact_buf_make(data, len);
+    require_not_null(exact.ptr);
+
+    struct str s = make_str(exact.ptr, len);
+    size_t p0 = len ? (data[0] % (len + 1)) : 0;
+    size_t p1 = len > 1 ? (data[len - 1] % (len + 1)) : len;
+    char lead = len ? (char) data[0] : ':';
+
+    str_fuzz_check_slice_and_cmp(s, p0, p1);
+    str_fuzz_check_split_and_iter(s, lead);
+    str_fuzz_check_num_parsers(s);
+    if (p0 > 0 && p0 < len) str_fuzz_check_num_parsers(str_drop_head(s, p0));
+    str_fuzz_check_utf8(s);
+    str_fuzz_check_strbuf(s, p0, p1, len ? (char) data[0] : 'a');
+}
+
+static void str_fuzz_scaled(struct test_fuzz *fz)
+{
+    uint64_t uval = test_fuzz_edge_u64(fz);
+    char num_buf[32] = {0};
+    expect_eq(str_utoa(uval, num_buf, 20), 20U);
+    uint64_t parsed_u = 0;
+    expect(str_parse_u64(make_str(num_buf, 20), &parsed_u));
+    expect_eq(parsed_u, uval);
+
+    expect_eq(str_utox(uval, num_buf, 16), 16U);
+    uint64_t parsed_x = 0;
+    expect(str_parse_hex(make_str(num_buf, 16), &parsed_x));
+    expect_eq(parsed_x, uval);
+
+    int64_t ival = test_fuzz_edge_i64(fz);
+    int sn = snprintf(num_buf, sizeof(num_buf), "%ld", ival);
+    expect_gt(sn, 0);
+    int64_t parsed_i = 0;
+    expect(str_parse_i64(make_str(num_buf, (size_t) sn), &parsed_i));
+    expect_eq(parsed_i, ival);
+
+    char sc_buf[16] = {0};
+    expect_eq(str_scaled(uval, sc_buf, sizeof(sc_buf)), str_scaled_len);
+    for (size_t i = 0; i < str_scaled_len; ++i)
+        expect(sc_buf[i] >= ' ' && sc_buf[i] <= '~');
+
+    double fval = test_fuzz_bool(fz)
+        ? test_fuzz_f64(fz, 0.0, 1e12)
+        : test_fuzz_f64(fz, 0.0, 1e-6);
+    char sf_buf[32] = {0};
+    size_t sfn = str_scaled_f(fval, sf_buf, sizeof(sf_buf));
+    expect_gt(sfn, 0U);
+    expect_lt(sfn, sizeof(sf_buf));
+    expect_eq(sf_buf[sfn], '\0');
+}
+
+static size_t str_fuzz_gen_input(struct test_fuzz *fz, uint8_t *buf, size_t cap)
+{
+    size_t len = 0;
+    switch (test_fuzz_range(fz, 0, 5))
+    {
+    case 0:
+    {
+        len = test_fuzz_len(fz, 0, cap);
+        test_fuzz_bytes(fz, buf, len);
+        break;
+    }
+    case 1:
+    {
+        len = test_fuzz_len(fz, 0, cap);
+        for (size_t i = 0; i < len; ++i) {
+            uint64_t kind = test_fuzz_range(fz, 0, 3);
+            if (kind == 0) buf[i] = 0x00;
+            else if (kind == 1) buf[i] = (uint8_t) test_fuzz_range(fz, 0x80, 0xFF);
+            else buf[i] = (uint8_t) test_fuzz_range(fz, 0x01, 0x7F);
+        }
+        break;
+    }
+    case 2:
+    {
+        static constexpr char num_alpha[] = "-0123456789abcdefABCDEFxX+ ";
+        len = test_fuzz_cstr(fz, (char *) buf, cap, num_alpha);
+        break;
+    }
+    case 3:
+    {
+        static constexpr char ws_alpha[] = " \t\r\n,:;/\\ab01";
+        len = test_fuzz_cstr(fz, (char *) buf, cap, ws_alpha);
+        if (len > 0 && test_fuzz_bool(fz))
+            buf[test_fuzz_index(fz, len)] = '\0';
+        break;
+    }
+    case 4:
+    {
+        len = test_fuzz_utf8(fz, (char *) buf, cap, true);
+        break;
+    }
+    default:
+    {
+        len = test_fuzz_utf8(fz, (char *) buf, cap, true);
+        len = test_fuzz_mutate(fz, buf, len, cap);
+        break;
+    }
+    }
+    return len;
+}
+
 static void t_str_fuzz(void)
 {
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
@@ -1422,88 +1525,10 @@ static void t_str_fuzz(void)
             continue;
         }
 
-        // Round-trips for integer & scaled formatters.
-        uint64_t uval = test_fuzz_edge_u64(&fz);
-        char num_buf[32] = {0};
-        expect_eq(str_utoa(uval, num_buf, 20), 20U);
-        uint64_t parsed_u = 0;
-        expect(str_parse_u64(make_str(num_buf, 20), &parsed_u));
-        expect_eq(parsed_u, uval);
+        str_fuzz_scaled(&fz);
 
-        expect_eq(str_utox(uval, num_buf, 16), 16U);
-        uint64_t parsed_x = 0;
-        expect(str_parse_hex(make_str(num_buf, 16), &parsed_x));
-        expect_eq(parsed_x, uval);
-
-        int64_t ival = test_fuzz_edge_i64(&fz);
-        int sn = snprintf(num_buf, sizeof(num_buf), "%ld", ival);
-        expect_gt(sn, 0);
-        int64_t parsed_i = 0;
-        expect(str_parse_i64(make_str(num_buf, (size_t) sn), &parsed_i));
-        expect_eq(parsed_i, ival);
-
-        char sc_buf[16] = {0};
-        expect_eq(str_scaled(uval, sc_buf, sizeof(sc_buf)), str_scaled_len);
-        for (size_t i = 0; i < str_scaled_len; ++i)
-            expect(sc_buf[i] >= ' ' && sc_buf[i] <= '~');
-
-        double fval = test_fuzz_bool(&fz)
-            ? test_fuzz_f64(&fz, 0.0, 1e12)
-            : test_fuzz_f64(&fz, 0.0, 1e-6);
-        char sf_buf[32] = {0};
-        size_t sfn = str_scaled_f(fval, sf_buf, sizeof(sf_buf));
-        expect_gt(sfn, 0U);
-        expect_lt(sfn, sizeof(sf_buf));
-        expect_eq(sf_buf[sfn], '\0');
-
-        // Biased byte buffers: raw/NUL/high bytes, numeric/hex, spaces, UTF-8.
         uint8_t buf[512] = {0};
-        switch (test_fuzz_range(&fz, 0, 5))
-        {
-        case 0:
-        {
-            len = test_fuzz_len(&fz, 0, sizeof(buf));
-            test_fuzz_bytes(&fz, buf, len);
-            break;
-        }
-        case 1:
-        {
-            len = test_fuzz_len(&fz, 0, sizeof(buf));
-            for (size_t i = 0; i < len; ++i) {
-                uint64_t kind = test_fuzz_range(&fz, 0, 3);
-                if (kind == 0) buf[i] = 0x00;
-                else if (kind == 1) buf[i] = (uint8_t) test_fuzz_range(&fz, 0x80, 0xFF);
-                else buf[i] = (uint8_t) test_fuzz_range(&fz, 0x01, 0x7F);
-            }
-            break;
-        }
-        case 2:
-        {
-            static constexpr char num_alpha[] = "-0123456789abcdefABCDEFxX+ ";
-            len = test_fuzz_cstr(&fz, (char *) buf, sizeof(buf), num_alpha);
-            break;
-        }
-        case 3:
-        {
-            static constexpr char ws_alpha[] = " \t\r\n,:;/\\ab01";
-            len = test_fuzz_cstr(&fz, (char *) buf, sizeof(buf), ws_alpha);
-            if (len > 0 && test_fuzz_bool(&fz))
-                buf[test_fuzz_index(&fz, len)] = '\0';
-            break;
-        }
-        case 4:
-        {
-            len = test_fuzz_utf8(&fz, (char *) buf, sizeof(buf), true);
-            break;
-        }
-        default:
-        {
-            len = test_fuzz_utf8(&fz, (char *) buf, sizeof(buf), true);
-            len = test_fuzz_mutate(&fz, buf, len, sizeof(buf));
-            break;
-        }
-        }
-
+        len = str_fuzz_gen_input(&fz, buf, sizeof(buf));
         str_fuzz_one(buf, len);
     }
 }

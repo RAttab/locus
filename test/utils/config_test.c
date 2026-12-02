@@ -1042,6 +1042,78 @@ static void config_fuzz_format_node(
     strbuf_push(sb, ')');
 }
 
+static void config_fuzz_iter_mem(
+        struct test_fuzz *fz, const struct config_fuzz_node *nodes)
+{
+    locus_cleanup(strbuf_free) struct strbuf txt = {0};
+    config_fuzz_format_node(&txt, nodes, 0);
+    config_fuzz_parse_mem((const uint8_t *) strbuf_cstr(&txt), txt.len);
+
+    uint8_t mut[2048] = {0};
+    size_t mlen = locus_min(txt.len, sizeof(mut));
+    if (mlen) memcpy(mut, txt.str, mlen);
+    mlen = test_fuzz_mutate(fz, mut, mlen, sizeof(mut));
+    config_fuzz_parse_mem(mut, mlen);
+
+    uint8_t rand_buf[256] = {0};
+    size_t rlen = test_fuzz_len(fz, 0, sizeof(rand_buf));
+    test_fuzz_bytes(fz, rand_buf, rlen);
+    config_fuzz_parse_mem(rand_buf, rlen);
+}
+
+static void config_fuzz_iter_disk(
+        struct test_fuzz *fz,
+        const struct config_fuzz_node *nodes,
+        const char *path,
+        const char *bak_path,
+        bool large)
+{
+    int64_t hdr_ver = test_fuzz_edge_i64(fz);
+    uint64_t hdr_flags = test_fuzz_edge_u64(fz);
+    struct symbol hdr_tag = config_fuzz_gen_sym(fz);
+
+    if (!file_exists(path)) {
+        struct config seed_cfg = {0};
+        struct writer *seed_out = config_write(&seed_cfg, path);
+        require_not_null(seed_out);
+        writer_field(seed_out, "seed", word, 1);
+        expect(config_close(&seed_cfg));
+    }
+
+    struct config wcfg = {0};
+    struct writer *out = config_write(&wcfg, path);
+    require_not_null(out);
+
+    writer_open(out);
+    writer_symbol_str(out, "header");
+    writer_field(out, "version", word, hdr_ver);
+    writer_field(out, "flags", u64, hdr_flags);
+    writer_field(out, "tag", symbol, &hdr_tag);
+    config_fuzz_write_node(out, nodes, 0);
+    writer_close(out);
+    expect(config_close(&wcfg));
+
+    expect(file_exists(path));
+    expect(file_exists(bak_path));
+    if (large) expect_gt(file_len_p(path), sys_page_len);
+
+    struct config rcfg = {0};
+    struct reader *rin = config_read(&rcfg, path);
+    require_not_null(rin);
+
+    reader_open(rin);
+    reader_symbol_str(rin, "header");
+    expect_eq(reader_field(rin, "version", word), hdr_ver);
+    expect_eq(reader_field(rin, "flags", u64), hdr_flags);
+    struct symbol got_tag = reader_field(rin, "tag", symbol);
+    expect(symbol_eq(&got_tag, &hdr_tag));
+    config_fuzz_verify_node(rin, nodes, 0);
+    reader_close(rin);
+
+    expect(reader_peek_eof(rin));
+    expect(config_close(&rcfg));
+}
+
 static void t_config_fuzz(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir = {0};
@@ -1076,70 +1148,8 @@ static void t_config_fuzz(void)
 
         size_t n_nodes = 0;
         config_fuzz_gen_tree(&fz, nodes, &n_nodes, large);
-
-        // (a) In-memory fuzzing of valid, mutated, and raw random configs.
-        locus_cleanup(strbuf_free) struct strbuf txt = {0};
-        config_fuzz_format_node(&txt, nodes, 0);
-        config_fuzz_parse_mem((const uint8_t *) strbuf_cstr(&txt), txt.len);
-
-        uint8_t mut[2048] = {0};
-        size_t mlen = locus_min(txt.len, sizeof(mut));
-        if (mlen) memcpy(mut, txt.str, mlen);
-        mlen = test_fuzz_mutate(&fz, mut, mlen, sizeof(mut));
-        config_fuzz_parse_mem(mut, mlen);
-
-        uint8_t rand_buf[256] = {0};
-        size_t rlen = test_fuzz_len(&fz, 0, sizeof(rand_buf));
-        test_fuzz_bytes(&fz, rand_buf, rlen);
-        config_fuzz_parse_mem(rand_buf, rlen);
-
-        // (b) Every 4th iteration: config_write -> config_read round-trip + growth + .bak swap.
-        if (do_disk) {
-            int64_t hdr_ver = test_fuzz_edge_i64(&fz);
-            uint64_t hdr_flags = test_fuzz_edge_u64(&fz);
-            struct symbol hdr_tag = config_fuzz_gen_sym(&fz);
-
-            if (!file_exists(path)) {
-                struct config seed_cfg = {0};
-                struct writer *seed_out = config_write(&seed_cfg, path);
-                require_not_null(seed_out);
-                writer_field(seed_out, "seed", word, 1);
-                expect(config_close(&seed_cfg));
-            }
-
-            struct config wcfg = {0};
-            struct writer *out = config_write(&wcfg, path);
-            require_not_null(out);
-
-            writer_open(out);
-            writer_symbol_str(out, "header");
-            writer_field(out, "version", word, hdr_ver);
-            writer_field(out, "flags", u64, hdr_flags);
-            writer_field(out, "tag", symbol, &hdr_tag);
-            config_fuzz_write_node(out, nodes, 0);
-            writer_close(out);
-            expect(config_close(&wcfg));
-
-            expect(file_exists(path));
-            expect(file_exists(bak_path));
-            if (large) expect_gt(file_len_p(path), sys_page_len);
-
-            struct config rcfg = {0};
-            struct reader *rin = config_read(&rcfg, path);
-            require_not_null(rin);
-
-            reader_open(rin);
-            reader_symbol_str(rin, "header");
-            expect_eq(reader_field(rin, "version", word), hdr_ver);
-            expect_eq(reader_field(rin, "flags", u64), hdr_flags);
-            struct symbol got_tag = reader_field(rin, "tag", symbol);
-            expect(symbol_eq(&got_tag, &hdr_tag));
-            config_fuzz_verify_node(rin, nodes, 0);
-            reader_close(rin);
-
-            expect(reader_peek_eof(rin));
-            expect(config_close(&rcfg));
-        }
+        config_fuzz_iter_mem(&fz, nodes);
+        if (do_disk) config_fuzz_iter_disk(&fz, nodes, path, bak_path, large);
     }
 }
 

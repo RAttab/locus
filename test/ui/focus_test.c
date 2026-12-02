@@ -1148,8 +1148,375 @@ static void focus_fuzz_check_invariants(
     test_scope_pop();
 }
 
+static void focus_fuzz_op_panel_alloc(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    int pi = focus_fuzz_pick_panel(fz, s, false);
+    if (pi < 0) return;
+
+    s->panels[pi].ptr = ui_panel_alloc_title(make_dim(140, 140), ui_str_c("p"));
+    expect_not_null(s->panels[pi].ptr);
+    s->panels[pi].shown = true;
+    s->panels[pi].focus = -1;
+    s->panels[pi].reg_len = 0;
+}
+
+static void focus_fuzz_op_panel_free(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    int pi = focus_fuzz_pick_panel(fz, s, true);
+    if (pi >= 0) focus_fuzz_free_panel(s, (size_t) pi);
+}
+
+static void focus_fuzz_op_panel_state(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    int pi = focus_fuzz_pick_panel(fz, s, true);
+    if (pi < 0) return;
+
+    struct ui_panel *p = s->panels[pi].ptr;
+    switch (test_fuzz_range(fz, 0, 2))
+    {
+    case 0: {
+        ui_panel_show(p);
+        s->panels[pi].shown = true;
+        int fw = s->panels[pi].focus;
+        if (fw >= 0 && (!s->widgets[fw].visible || !s->widgets[fw].enabled))
+            s->panels[pi].focus = -1;
+        s->active_panel = pi;
+        s->active_elem = s->panels[pi].focus;
+        break;
+    }
+    case 1: {
+        ui_panel_hide(p);
+        s->panels[pi].shown = false;
+        if (s->active_panel == pi) {
+            s->active_panel = -1;
+            s->active_elem = -1;
+        }
+        break;
+    }
+    default: {
+        ui_panel_focus(p);
+        if (s->panels[pi].shown) {
+            int fw = s->panels[pi].focus;
+            if (fw >= 0 && (!s->widgets[fw].visible || !s->widgets[fw].enabled))
+                s->panels[pi].focus = -1;
+            s->active_panel = pi;
+            s->active_elem = s->panels[pi].focus;
+        }
+        break;
+    }
+    }
+}
+
+static void focus_fuzz_op_widget_alloc(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    int wi = focus_fuzz_pick_widget(fz, s, false);
+    if (wi < 0) return;
+
+    struct focus_fuzz_widget *mw = &s->widgets[wi];
+    int pi = test_fuzz_chance(fz, 2, 3) ? focus_fuzz_pick_panel(fz, s, true) : -1;
+    struct ui_panel *p = pi >= 0 ? s->panels[pi].ptr : nullptr;
+
+    mw->owner_freed = false;
+    mw->visible = true;
+    mw->enabled = true;
+
+    if (test_fuzz_bool(fz)) {
+        mw->kind = focus_fuzz_kind_input;
+        mw->u.in = ui_input_new(p, 8);
+        mw->owner = pi;
+        if (p && test_fuzz_chance(fz, 3, 4)) {
+            ui_focus_register(p, &mw->u.in.w);
+            mw->registered = true;
+            s->panels[pi].reg[s->panels[pi].reg_len++] = (size_t) wi;
+        }
+    }
+    else {
+        mw->kind = focus_fuzz_kind_button;
+        mw->u.btn = ui_button_new(ui_str_c("b"));
+        mw->owner = -1;
+        if (p && test_fuzz_chance(fz, 3, 4)) {
+            ui_focus_register(p, &mw->u.btn.w);
+            mw->owner = pi;
+            mw->registered = true;
+            s->panels[pi].reg[s->panels[pi].reg_len++] = (size_t) wi;
+        }
+    }
+}
+
+static void focus_fuzz_op_widget_free(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    int wi = focus_fuzz_pick_widget(fz, s, true);
+    if (wi >= 0) focus_fuzz_free_widget(s, (size_t) wi);
+}
+
+static void focus_fuzz_op_register_n(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    int pi = focus_fuzz_pick_panel(fz, s, true);
+    if (pi < 0) return;
+
+    void *elems[4] = {nullptr};
+    size_t idxs[4] = {0};
+    size_t n = 0;
+    size_t want = test_fuzz_range(fz, 0, 4);
+    for (size_t wi = 0; wi < focus_fuzz_max_widgets && n < want; ++wi) {
+        struct focus_fuzz_widget *mw = &s->widgets[wi];
+        if (mw->kind == focus_fuzz_kind_none) continue;
+        if (mw->registered || mw->owner_freed) continue;
+        if (mw->owner != -1 && mw->owner != pi) continue;
+        idxs[n] = wi;
+        elems[n] = focus_fuzz_widget_ptr(mw);
+        n++;
+    }
+
+    ui_focus_register_n(s->panels[pi].ptr, elems, n);
+    for (size_t i = 0; i < n; ++i) {
+        size_t wi = idxs[i];
+        if (s->active_elem == (int) wi && s->active_panel != pi)
+            focus_fuzz_forget(s, (int) wi);
+        s->widgets[wi].owner = pi;
+        s->widgets[wi].registered = true;
+        s->panels[pi].reg[s->panels[pi].reg_len++] = wi;
+    }
+}
+
+static void focus_fuzz_op_unregister_n(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    void *elems[4] = {nullptr};
+    int idxs[4] = { -1, -1, -1, -1 };
+    size_t n = test_fuzz_range(fz, 0, 4);
+    size_t count = 0;
+    for (size_t i = 0; i < n; ++i) {
+        int wi = test_fuzz_chance(fz, 1, 6)
+            ? -1
+            : focus_fuzz_pick_widget(fz, s, true);
+        bool dup = false;
+        for (size_t j = 0; j < count; ++j)
+            if (wi >= 0 && idxs[j] == wi) dup = true;
+        if (dup) continue;
+        idxs[count] = wi;
+        elems[count] = wi >= 0 ? focus_fuzz_widget_ptr(&s->widgets[wi]) : nullptr;
+        count++;
+    }
+
+    ui_focus_unregister_n(elems, count);
+    for (size_t i = 0; i < count; ++i) {
+        if (idxs[i] < 0) continue;
+        focus_fuzz_detach_widget(s, (size_t) idxs[i]);
+        focus_fuzz_forget(s, idxs[i]);
+    }
+}
+
+static void focus_fuzz_op_register(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    switch (test_fuzz_range(fz, 0, 3))
+    {
+    case 0: {
+        int pi = focus_fuzz_pick_panel(fz, s, true);
+        int wi = focus_fuzz_pick_widget(fz, s, true);
+        if (pi < 0 || wi < 0) return;
+
+        struct focus_fuzz_widget *mw = &s->widgets[wi];
+        if (mw->registered || mw->owner_freed || (mw->owner != -1 && mw->owner != pi))
+            return;
+
+        ui_focus_register(s->panels[pi].ptr, focus_fuzz_widget_ptr(mw));
+        if (s->active_elem == wi && s->active_panel != pi)
+            focus_fuzz_forget(s, wi);
+        mw->owner = pi;
+        mw->registered = true;
+        s->panels[pi].reg[s->panels[pi].reg_len++] = (size_t) wi;
+        break;
+    }
+    case 1: {
+        if (test_fuzz_chance(fz, 1, 8)) {
+            ui_focus_unregister(nullptr);
+            return;
+        }
+        int wi = focus_fuzz_pick_widget(fz, s, true);
+        if (wi >= 0) {
+            ui_focus_unregister(focus_fuzz_widget_ptr(&s->widgets[wi]));
+            focus_fuzz_detach_widget(s, (size_t) wi);
+            focus_fuzz_forget(s, wi);
+        }
+        break;
+    }
+    case 2: { focus_fuzz_op_register_n(fz, s); break; }
+    default: { focus_fuzz_op_unregister_n(fz, s); break; }
+    }
+}
+
+static void focus_fuzz_op_widget_flags(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    if (test_fuzz_chance(fz, 1, 3)) {
+        void *elems[4] = {nullptr};
+        size_t idxs[4] = {0};
+        size_t count = 0;
+        size_t want = test_fuzz_range(fz, 0, 4);
+        for (size_t i = 0; i < want; ++i) {
+            int wi = focus_fuzz_pick_widget(fz, s, true);
+            if (wi < 0) break;
+            bool dup = false;
+            for (size_t j = 0; j < count; ++j)
+                if (idxs[j] == (size_t) wi) dup = true;
+            if (dup) continue;
+            idxs[count] = (size_t) wi;
+            elems[count] = focus_fuzz_widget_ptr(&s->widgets[wi]);
+            count++;
+        }
+
+        bool flag = test_fuzz_bool(fz);
+        if (test_fuzz_bool(fz)) {
+            ui_widget_visible_n(elems, count, flag);
+            for (size_t i = 0; i < count; ++i)
+                focus_fuzz_set_visible(s, idxs[i], flag);
+        }
+        else {
+            ui_widget_disabled_n(elems, count, flag);
+            for (size_t i = 0; i < count; ++i)
+                focus_fuzz_set_disabled(s, idxs[i], flag);
+        }
+        return;
+    }
+
+    int wi = focus_fuzz_pick_widget(fz, s, true);
+    if (wi < 0) return;
+
+    struct ui_widget *w = focus_fuzz_widget_ptr(&s->widgets[wi]);
+    switch (test_fuzz_range(fz, 0, 3))
+    {
+    case 0: { ui_widget_show(w); focus_fuzz_set_visible(s, (size_t) wi, true); break; }
+    case 1: { ui_widget_hide(w); focus_fuzz_set_visible(s, (size_t) wi, false); break; }
+    case 2: { ui_widget_enable(w); focus_fuzz_set_disabled(s, (size_t) wi, false); break; }
+    default: { ui_widget_disable(w); focus_fuzz_set_disabled(s, (size_t) wi, true); break; }
+    }
+}
+
+static void focus_fuzz_op_focus(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    switch (test_fuzz_range(fz, 0, 2))
+    {
+    case 0: {
+        int wi = focus_fuzz_pick_widget(fz, s, true);
+        if (wi < 0 || s->widgets[wi].owner_freed) return;
+
+        struct focus_fuzz_widget *mw = &s->widgets[wi];
+        struct ui_panel *p = mw->owner >= 0 ? s->panels[mw->owner].ptr : nullptr;
+        ui_focus_acquire(p, focus_fuzz_widget_ptr(mw));
+        if (mw->visible && mw->enabled) {
+            if (mw->owner >= 0) {
+                s->panels[mw->owner].focus = wi;
+                if (s->panels[mw->owner].shown) {
+                    s->active_panel = mw->owner;
+                    s->active_elem = wi;
+                }
+            }
+            else {
+                s->active_panel = -1;
+                s->active_elem = wi;
+            }
+        }
+        break;
+    }
+    case 1: {
+        int wi = focus_fuzz_pick_widget(fz, s, true);
+        if (wi < 0 || s->widgets[wi].owner_freed) return;
+
+        struct focus_fuzz_widget *mw = &s->widgets[wi];
+        int pi = mw->owner;
+        if (test_fuzz_chance(fz, 1, 5))
+            pi = focus_fuzz_pick_panel(fz, s, true);
+        struct ui_panel *p = pi >= 0 ? s->panels[pi].ptr : nullptr;
+        ui_focus_release(p, focus_fuzz_widget_ptr(mw));
+        if (pi >= 0 && s->panels[pi].focus == wi)
+            s->panels[pi].focus = -1;
+        if (s->active_elem == wi && s->active_panel == pi)
+            s->active_elem = -1;
+        break;
+    }
+    default: {
+        if (test_fuzz_chance(fz, 1, 8)) {
+            ui_focus_forget(nullptr);
+            return;
+        }
+        int wi = focus_fuzz_pick_widget(fz, s, true);
+        if (wi >= 0) {
+            ui_focus_forget(focus_fuzz_widget_ptr(&s->widgets[wi]));
+            focus_fuzz_forget(s, wi);
+        }
+        break;
+    }
+    }
+}
+
+static void focus_fuzz_op_cycle(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    int pi = focus_fuzz_pick_panel(fz, s, true);
+    if (pi < 0) return;
+
+    bool reverse = test_fuzz_bool(fz);
+    bool got = ui_focus_cycle(s->panels[pi].ptr, reverse);
+    bool exp = focus_fuzz_model_cycle(s, (size_t) pi, reverse);
+    expect_eq(got, exp);
+}
+
+static void focus_fuzz_op_reset(struct test_fuzz *, struct focus_fuzz_state *s)
+{
+    ui_focus_reset();
+    s->active_panel = -1;
+    s->active_elem = -1;
+    for (size_t pi = 0; pi < focus_fuzz_max_panels; ++pi)
+        s->panels[pi].focus = -1;
+}
+
+static void focus_fuzz_teardown(
+        struct test_fuzz *fz, struct focus_fuzz_state *s)
+{
+    // Randomized teardown order to exercise arbitrary UAF/teardown sequences.
+    size_t ids[focus_fuzz_max_panels + focus_fuzz_max_widgets] = {0};
+    size_t count = 0;
+    for (size_t pi = 0; pi < focus_fuzz_max_panels; ++pi)
+        if (s->panels[pi].ptr) ids[count++] = pi;
+    for (size_t wi = 0; wi < focus_fuzz_max_widgets; ++wi)
+        if (s->widgets[wi].kind != focus_fuzz_kind_none)
+            ids[count++] = focus_fuzz_max_panels + wi;
+
+    test_fuzz_shuffle(fz, ids, count, sizeof(ids[0]));
+    for (size_t i = 0; i < count; ++i) {
+        size_t id = ids[i];
+        if (id < focus_fuzz_max_panels) focus_fuzz_free_panel(s, id);
+        else focus_fuzz_free_widget(s, id - focus_fuzz_max_panels);
+    }
+
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+}
+
 static void t_focus_fuzz(void)
 {
+    static const test_fuzz_op_t(struct focus_fuzz_state) ops[] = {
+        { 2, "panel_alloc",  focus_fuzz_op_panel_alloc },
+        { 1, "panel_free",   focus_fuzz_op_panel_free },
+        { 2, "panel_state",  focus_fuzz_op_panel_state },
+        { 4, "widget_alloc", focus_fuzz_op_widget_alloc },
+        { 2, "widget_free",  focus_fuzz_op_widget_free },
+        { 3, "register",     focus_fuzz_op_register },
+        { 3, "widget_flags", focus_fuzz_op_widget_flags },
+        { 4, "focus",        focus_fuzz_op_focus },
+        { 4, "cycle",        focus_fuzz_op_cycle },
+        { 1, "reset",        focus_fuzz_op_reset },
+    };
+
     ui_test_begin();
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
@@ -1163,389 +1530,8 @@ static void t_focus_fuzz(void)
         for (size_t i = 0; i < focus_fuzz_max_widgets; ++i)
             s.widgets[i].owner = -1;
 
-        size_t steps = test_fuzz_range(&fz, 16, 64);
-        for (size_t step = 0; step < steps && !test_failed() && !test_fuzz_eof(&fz); ++step) {
-            static constexpr uint32_t op_weights[] = {
-                2, // panel alloc
-                1, // panel free
-                2, // panel show/hide/focus
-                4, // widget alloc
-                2, // widget free
-                3, // register / unregister (single or _n)
-                3, // widget visible / disabled (single or _n)
-                4, // acquire / release / forget
-                4, // cycle (+1 / -1)
-                1, // reset
-            };
-            size_t op = test_fuzz_pick(&fz, op_weights, array_len(op_weights));
-
-            test_scope("step=%zu op=%zu", step, op) {
-                switch (op)
-                {
-                case 0: {
-                    int pi = focus_fuzz_pick_panel(&fz, &s, false);
-                    if (pi >= 0) {
-                        s.panels[pi].ptr = ui_panel_alloc_title(
-                                make_dim(140, 140), ui_str_c("p"));
-                        expect_not_null(s.panels[pi].ptr);
-                        s.panels[pi].shown = true;
-                        s.panels[pi].focus = -1;
-                        s.panels[pi].reg_len = 0;
-                    }
-                    break;
-                }
-
-                case 1: {
-                    int pi = focus_fuzz_pick_panel(&fz, &s, true);
-                    if (pi >= 0) focus_fuzz_free_panel(&s, (size_t) pi);
-                    break;
-                }
-
-                case 2: {
-                    int pi = focus_fuzz_pick_panel(&fz, &s, true);
-                    if (pi >= 0) {
-                        struct ui_panel *p = s.panels[pi].ptr;
-                        switch (test_fuzz_range(&fz, 0, 2))
-                        {
-                        case 0: {
-                            ui_panel_show(p);
-                            s.panels[pi].shown = true;
-                            int fw = s.panels[pi].focus;
-                            if (fw >= 0 && (!s.widgets[fw].visible || !s.widgets[fw].enabled))
-                                s.panels[pi].focus = -1;
-                            s.active_panel = pi;
-                            s.active_elem = s.panels[pi].focus;
-                            break;
-                        }
-                        case 1: {
-                            ui_panel_hide(p);
-                            s.panels[pi].shown = false;
-                            if (s.active_panel == pi) {
-                                s.active_panel = -1;
-                                s.active_elem = -1;
-                            }
-                            break;
-                        }
-                        default: {
-                            ui_panel_focus(p);
-                            if (s.panels[pi].shown) {
-                                int fw = s.panels[pi].focus;
-                                if (fw >= 0 && (!s.widgets[fw].visible || !s.widgets[fw].enabled))
-                                    s.panels[pi].focus = -1;
-                                s.active_panel = pi;
-                                s.active_elem = s.panels[pi].focus;
-                            }
-                            break;
-                        }
-                        }
-                    }
-                    break;
-                }
-
-                case 3: {
-                    int wi = focus_fuzz_pick_widget(&fz, &s, false);
-                    if (wi >= 0) {
-                        struct focus_fuzz_widget *mw = &s.widgets[wi];
-                        int pi = test_fuzz_chance(&fz, 2, 3)
-                            ? focus_fuzz_pick_panel(&fz, &s, true)
-                            : -1;
-                        struct ui_panel *p = pi >= 0 ? s.panels[pi].ptr : nullptr;
-
-                        if (test_fuzz_bool(&fz)) {
-                            mw->kind = focus_fuzz_kind_input;
-                            mw->u.in = ui_input_new(p, 8);
-                            mw->owner = pi;
-                            mw->owner_freed = false;
-                            mw->visible = true;
-                            mw->enabled = true;
-                            if (p && test_fuzz_chance(&fz, 3, 4)) {
-                                ui_focus_register(p, &mw->u.in.w);
-                                mw->registered = true;
-                                s.panels[pi].reg[s.panels[pi].reg_len++] = (size_t) wi;
-                            }
-                        }
-                        else {
-                            mw->kind = focus_fuzz_kind_button;
-                            mw->u.btn = ui_button_new(ui_str_c("b"));
-                            mw->owner = -1;
-                            mw->owner_freed = false;
-                            mw->visible = true;
-                            mw->enabled = true;
-                            if (p && test_fuzz_chance(&fz, 3, 4)) {
-                                ui_focus_register(p, &mw->u.btn.w);
-                                mw->owner = pi;
-                                mw->registered = true;
-                                s.panels[pi].reg[s.panels[pi].reg_len++] = (size_t) wi;
-                            }
-                        }
-                    }
-                    break;
-                }
-
-                case 4: {
-                    int wi = focus_fuzz_pick_widget(&fz, &s, true);
-                    if (wi >= 0) focus_fuzz_free_widget(&s, (size_t) wi);
-                    break;
-                }
-
-                case 5: {
-                    switch (test_fuzz_range(&fz, 0, 3))
-                    {
-                    case 0: {
-                        int pi = focus_fuzz_pick_panel(&fz, &s, true);
-                        int wi = focus_fuzz_pick_widget(&fz, &s, true);
-                        if (pi >= 0 && wi >= 0) {
-                            struct focus_fuzz_widget *mw = &s.widgets[wi];
-                            if (!mw->registered && !mw->owner_freed
-                                    && (mw->owner == -1 || mw->owner == pi))
-                            {
-                                ui_focus_register(s.panels[pi].ptr, focus_fuzz_widget_ptr(mw));
-                                if (s.active_elem == wi && s.active_panel != pi)
-                                    focus_fuzz_forget(&s, wi);
-                                mw->owner = pi;
-                                mw->registered = true;
-                                s.panels[pi].reg[s.panels[pi].reg_len++] = (size_t) wi;
-                            }
-                        }
-                        break;
-                    }
-                    case 1: {
-                        if (test_fuzz_chance(&fz, 1, 8)) {
-                            ui_focus_unregister(nullptr);
-                        }
-                        else {
-                            int wi = focus_fuzz_pick_widget(&fz, &s, true);
-                            if (wi >= 0) {
-                                ui_focus_unregister(focus_fuzz_widget_ptr(&s.widgets[wi]));
-                                focus_fuzz_detach_widget(&s, (size_t) wi);
-                                focus_fuzz_forget(&s, wi);
-                            }
-                        }
-                        break;
-                    }
-                    case 2: {
-                        int pi = focus_fuzz_pick_panel(&fz, &s, true);
-                        if (pi >= 0) {
-                            void *elems[4] = {nullptr};
-                            size_t idxs[4] = {0};
-                            size_t n = 0;
-                            size_t want = test_fuzz_range(&fz, 0, 4);
-                            for (size_t wi = 0; wi < focus_fuzz_max_widgets && n < want; ++wi) {
-                                struct focus_fuzz_widget *mw = &s.widgets[wi];
-                                if (mw->kind == focus_fuzz_kind_none) continue;
-                                if (mw->registered || mw->owner_freed) continue;
-                                if (mw->owner != -1 && mw->owner != pi) continue;
-                                idxs[n] = wi;
-                                elems[n] = focus_fuzz_widget_ptr(mw);
-                                n++;
-                            }
-                            ui_focus_register_n(s.panels[pi].ptr, elems, n);
-                            for (size_t i = 0; i < n; ++i) {
-                                size_t wi = idxs[i];
-                                if (s.active_elem == (int) wi && s.active_panel != pi)
-                                    focus_fuzz_forget(&s, (int) wi);
-                                s.widgets[wi].owner = pi;
-                                s.widgets[wi].registered = true;
-                                s.panels[pi].reg[s.panels[pi].reg_len++] = wi;
-                            }
-                        }
-                        break;
-                    }
-                    default: {
-                        void *elems[4] = {nullptr};
-                        int idxs[4] = { -1, -1, -1, -1 };
-                        size_t n = test_fuzz_range(&fz, 0, 4);
-                        size_t count = 0;
-                        for (size_t i = 0; i < n; ++i) {
-                            int wi = test_fuzz_chance(&fz, 1, 6)
-                                ? -1
-                                : focus_fuzz_pick_widget(&fz, &s, true);
-                            bool dup = false;
-                            for (size_t j = 0; j < count; ++j)
-                                if (wi >= 0 && idxs[j] == wi) dup = true;
-                            if (dup) continue;
-                            idxs[count] = wi;
-                            elems[count] = wi >= 0
-                                ? focus_fuzz_widget_ptr(&s.widgets[wi])
-                                : nullptr;
-                            count++;
-                        }
-                        ui_focus_unregister_n(elems, count);
-                        for (size_t i = 0; i < count; ++i) {
-                            if (idxs[i] < 0) continue;
-                            focus_fuzz_detach_widget(&s, (size_t) idxs[i]);
-                            focus_fuzz_forget(&s, idxs[i]);
-                        }
-                        break;
-                    }
-                    }
-                    break;
-                }
-
-                case 6: {
-                    if (test_fuzz_chance(&fz, 1, 3)) {
-                        void *elems[4] = {nullptr};
-                        size_t idxs[4] = {0};
-                        size_t count = 0;
-                        size_t want = test_fuzz_range(&fz, 0, 4);
-                        for (size_t i = 0; i < want; ++i) {
-                            int wi = focus_fuzz_pick_widget(&fz, &s, true);
-                            if (wi < 0) break;
-                            bool dup = false;
-                            for (size_t j = 0; j < count; ++j)
-                                if (idxs[j] == (size_t) wi) dup = true;
-                            if (dup) continue;
-                            idxs[count] = (size_t) wi;
-                            elems[count] = focus_fuzz_widget_ptr(&s.widgets[wi]);
-                            count++;
-                        }
-                        bool flag = test_fuzz_bool(&fz);
-                        if (test_fuzz_bool(&fz)) {
-                            ui_widget_visible_n(elems, count, flag);
-                            for (size_t i = 0; i < count; ++i)
-                                focus_fuzz_set_visible(&s, idxs[i], flag);
-                        }
-                        else {
-                            ui_widget_disabled_n(elems, count, flag);
-                            for (size_t i = 0; i < count; ++i)
-                                focus_fuzz_set_disabled(&s, idxs[i], flag);
-                        }
-                    }
-                    else {
-                        int wi = focus_fuzz_pick_widget(&fz, &s, true);
-                        if (wi >= 0) {
-                            struct ui_widget *w = focus_fuzz_widget_ptr(&s.widgets[wi]);
-                            switch (test_fuzz_range(&fz, 0, 3))
-                            {
-                            case 0: {
-                                ui_widget_show(w);
-                                focus_fuzz_set_visible(&s, (size_t) wi, true);
-                                break;
-                            }
-                            case 1: {
-                                ui_widget_hide(w);
-                                focus_fuzz_set_visible(&s, (size_t) wi, false);
-                                break;
-                            }
-                            case 2: {
-                                ui_widget_enable(w);
-                                focus_fuzz_set_disabled(&s, (size_t) wi, false);
-                                break;
-                            }
-                            default: {
-                                ui_widget_disable(w);
-                                focus_fuzz_set_disabled(&s, (size_t) wi, true);
-                                break;
-                            }
-                            }
-                        }
-                    }
-                    break;
-                }
-
-                case 7: {
-                    switch (test_fuzz_range(&fz, 0, 2))
-                    {
-                    case 0: {
-                        int wi = focus_fuzz_pick_widget(&fz, &s, true);
-                        if (wi >= 0 && !s.widgets[wi].owner_freed) {
-                            struct focus_fuzz_widget *mw = &s.widgets[wi];
-                            struct ui_panel *p = mw->owner >= 0 ? s.panels[mw->owner].ptr : nullptr;
-                            ui_focus_acquire(p, focus_fuzz_widget_ptr(mw));
-                            if (mw->visible && mw->enabled) {
-                                if (mw->owner >= 0) {
-                                    s.panels[mw->owner].focus = wi;
-                                    if (s.panels[mw->owner].shown) {
-                                        s.active_panel = mw->owner;
-                                        s.active_elem = wi;
-                                    }
-                                }
-                                else {
-                                    s.active_panel = -1;
-                                    s.active_elem = wi;
-                                }
-                            }
-                        }
-                        break;
-                    }
-                    case 1: {
-                        int wi = focus_fuzz_pick_widget(&fz, &s, true);
-                        if (wi >= 0 && !s.widgets[wi].owner_freed) {
-                            struct focus_fuzz_widget *mw = &s.widgets[wi];
-                            int pi = mw->owner;
-                            if (test_fuzz_chance(&fz, 1, 5))
-                                pi = focus_fuzz_pick_panel(&fz, &s, true);
-                            struct ui_panel *p = pi >= 0 ? s.panels[pi].ptr : nullptr;
-                            ui_focus_release(p, focus_fuzz_widget_ptr(mw));
-                            if (pi >= 0 && s.panels[pi].focus == wi)
-                                s.panels[pi].focus = -1;
-                            if (s.active_elem == wi && s.active_panel == pi)
-                                s.active_elem = -1;
-                        }
-                        break;
-                    }
-                    default: {
-                        if (test_fuzz_chance(&fz, 1, 8)) {
-                            ui_focus_forget(nullptr);
-                        }
-                        else {
-                            int wi = focus_fuzz_pick_widget(&fz, &s, true);
-                            if (wi >= 0) {
-                                ui_focus_forget(focus_fuzz_widget_ptr(&s.widgets[wi]));
-                                focus_fuzz_forget(&s, wi);
-                            }
-                        }
-                        break;
-                    }
-                    }
-                    break;
-                }
-
-                case 8: {
-                    int pi = focus_fuzz_pick_panel(&fz, &s, true);
-                    if (pi >= 0) {
-                        bool reverse = test_fuzz_bool(&fz);
-                        bool got = ui_focus_cycle(s.panels[pi].ptr, reverse);
-                        bool exp = focus_fuzz_model_cycle(&s, (size_t) pi, reverse);
-                        expect_eq(got, exp);
-                    }
-                    break;
-                }
-
-                default: {
-                    ui_focus_reset();
-                    s.active_panel = -1;
-                    s.active_elem = -1;
-                    for (size_t pi = 0; pi < focus_fuzz_max_panels; ++pi)
-                        s.panels[pi].focus = -1;
-                    break;
-                }
-                }
-
-                focus_fuzz_check_invariants(test_loc_here(), &s);
-            }
-        }
-
-        // Randomized teardown order to exercise arbitrary UAF/teardown sequences.
-        size_t ids[focus_fuzz_max_panels + focus_fuzz_max_widgets] = {0};
-        size_t count = 0;
-        for (size_t pi = 0; pi < focus_fuzz_max_panels; ++pi)
-            if (s.panels[pi].ptr) ids[count++] = pi;
-        for (size_t wi = 0; wi < focus_fuzz_max_widgets; ++wi)
-            if (s.widgets[wi].kind != focus_fuzz_kind_none)
-                ids[count++] = focus_fuzz_max_panels + wi;
-
-        test_fuzz_shuffle(&fz, ids, count, sizeof(ids[0]));
-        for (size_t i = 0; i < count; ++i) {
-            size_t id = ids[i];
-            if (id < focus_fuzz_max_panels)
-                focus_fuzz_free_panel(&s, id);
-            else
-                focus_fuzz_free_widget(&s, id - focus_fuzz_max_panels);
-        }
-
-        expect_null(ui_focus_panel());
-        expect_null(ui_focus_element());
+        test_fuzz_steps(&fz, &s, ops, 16, 64, focus_fuzz_check_invariants);
+        focus_fuzz_teardown(&fz, &s);
     }
 
     ui_test_end();

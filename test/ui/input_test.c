@@ -875,8 +875,159 @@ static uint16_t input_fuzz_key(struct test_fuzz *fz, enum ev_mods *out_mods)
     return keys[test_fuzz_index(fz, array_len(keys))];
 }
 
+static struct ui_input input_fuzz_new(struct test_fuzz *fz)
+{
+    struct ui_input_style st = test_fuzz_bool(fz)
+        ? ui_st.input.base
+        : ui_st.input.line;
+    if (test_fuzz_bool(fz))
+        st.font = ui_st.font.mono;
+    else if (test_fuzz_chance(fz, 1, 4))
+        st.font = ui_st.font.bold;
+
+    if (test_fuzz_chance(fz, 1, 4))
+        st.pad = make_dim(0, 0);
+
+    size_t width_cols = test_fuzz_range(fz, 0, 24);
+    struct ui_input in = ui_input_new_s(nullptr, &st, width_cols);
+    ui_input_clear(&in);
+    ui_input_focus(&in);
+    return in;
+}
+
+static void input_fuzz_op_text(struct test_fuzz *fz, struct ui_input *in)
+{
+    size_t burst = test_fuzz_range(fz, 1, 4);
+    for (size_t i = 0; i < burst; ++i)
+        ev_inject_text(input_fuzz_cp(fz));
+    (void) ui_input_event(in);
+    ev_inject_reset();
+}
+
+static void input_fuzz_op_key(struct test_fuzz *fz, struct ui_input *in)
+{
+    enum ev_mods mods = ev_mods_nil;
+    uint16_t key = input_fuzz_key(fz, &mods);
+    enum ev_state state = ev_state_down;
+    if (test_fuzz_chance(fz, 1, 6)) state = ev_state_repeat;
+    else if (test_fuzz_chance(fz, 1, 8)) state = ev_state_up;
+
+    ev_inject_key(key, state, mods);
+    bool ret = ui_input_event(in);
+    if (key == ev_key_return && state != ev_state_up
+            && ui_widget_active(in) && ui_focus_element() == in)
+    {
+        expect(ret);
+    }
+    ev_inject_reset();
+}
+
+static void input_fuzz_op_clipboard(struct test_fuzz *fz, struct ui_input *in)
+{
+    char clip[64] = {0};
+    if (test_fuzz_bool(fz)) {
+        size_t clen = input_fuzz_bytes_buf(fz, clip, sizeof(clip), true);
+        ui_clipboard_copy(clip, clen);
+    }
+
+    static constexpr uint16_t clip_keys[] = { 'c', 'v', 'x' };
+    uint16_t key = clip_keys[test_fuzz_index(fz, array_len(clip_keys))];
+    enum ev_mods mods = ev_mods_ctrl;
+    if (test_fuzz_bool(fz)) mods |= ev_mods_caps_lock;
+    if (test_fuzz_chance(fz, 1, 6)) mods |= ev_mods_shift;
+
+    ev_inject_key(key, ev_state_down, mods);
+    (void) ui_input_event(in);
+    ev_inject_reset();
+}
+
+static void input_fuzz_op_click(struct test_fuzz *fz, struct ui_input *in)
+{
+    struct pos p = {0};
+    if (test_fuzz_chance(fz, 3, 4)) {
+        unit span = locus_max(in->w.w + 8, (unit) 16);
+        unit rx = (unit) test_fuzz_irange(fz, -4, span);
+        unit ry = (unit) test_fuzz_irange(fz, 0, locus_max(in->w.h - 1, (unit) 0));
+        p = make_pos(in->w.x + rx, in->w.y + ry);
+    }
+    else {
+        p = make_pos(in->w.x + in->w.w + 50, in->w.y + in->w.h + 50);
+    }
+
+    ev_inject_mouse(p, true);
+    enum ev_state st_btn = test_fuzz_chance(fz, 4, 5)
+        ? ev_state_up
+        : ev_state_down;
+    uint8_t btn = test_fuzz_chance(fz, 5, 6)
+        ? ev_button_left
+        : ev_button_right;
+    ev_inject_button(btn, st_btn, ev_mods_nil);
+    (void) ui_input_event(in);
+    ev_inject_reset();
+}
+
+static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct ui_input *in)
+{
+    char buf[64] = {0};
+    if (test_fuzz_chance(fz, 1, 5)) {
+        ui_input_clear(in);
+    }
+    else if (test_fuzz_chance(fz, 1, 8)) {
+        ui_input_set(in, nullptr);
+    }
+    else {
+        (void) input_fuzz_bytes_buf(fz, buf, sizeof(buf), false);
+        ui_input_set(in, buf);
+    }
+
+    const char *s = nullptr;
+    size_t slen = ui_input_get_str(in, &s);
+    expect_not_null(s);
+    if (s) expect_eq(strlen(s), slen);
+
+    uint64_t uval = 0;
+    (void) ui_input_get_u64(in, &uval);
+    (void) ui_input_get_hex(in, &uval);
+
+    struct symbol sym = {0};
+    (void) ui_input_get_symbol(in, &sym);
+}
+
+static void input_fuzz_op_flags(struct test_fuzz *fz, struct ui_input *in)
+{
+    switch (test_fuzz_range(fz, 0, 4))
+    {
+    case 0: { ui_widget_hide(&in->w); break; }
+    case 1: { ui_widget_show(&in->w); break; }
+    case 2: { ui_widget_disable(&in->w); break; }
+    case 3: { ui_widget_enable(&in->w); break; }
+    default: { ui_input_focus(in); break; }
+    }
+}
+
+static void input_fuzz_op_render(struct test_fuzz *fz, struct ui_input *in)
+{
+    struct ui_layout layout = test_fuzz_chance(fz, 1, 5)
+        ? make_ui_layout(make_pos(10, 20), make_dim(2, 2))
+        : ui_test_layout();
+    ui_input_render(in, &layout);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+}
+
 static void t_input_fuzz(void)
 {
+    static const test_fuzz_op_t(struct ui_input) ops[] = {
+        { 5, "text",          input_fuzz_op_text },
+        { 5, "key",           input_fuzz_op_key },
+        { 3, "clipboard",     input_fuzz_op_clipboard },
+        { 3, "click",         input_fuzz_op_click },
+        { 3, "set_and_parse", input_fuzz_op_set_and_parse },
+        { 2, "flags",         input_fuzz_op_flags },
+        { 3, "render",        input_fuzz_op_render },
+    };
+
     ui_test_begin();
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
@@ -886,164 +1037,10 @@ static void t_input_fuzz(void)
         ui_clipboard_clear();
         ui_focus_reset();
 
-        struct ui_input_style st = test_fuzz_bool(&fz)
-            ? ui_st.input.base
-            : ui_st.input.line;
-        if (test_fuzz_bool(&fz))
-            st.font = ui_st.font.mono;
-        else if (test_fuzz_chance(&fz, 1, 4))
-            st.font = ui_st.font.bold;
-
-        if (test_fuzz_chance(&fz, 1, 4))
-            st.pad = make_dim(0, 0);
-
-        size_t width_cols = test_fuzz_range(&fz, 0, 24);
-        struct ui_input in = ui_input_new_s(nullptr, &st, width_cols);
-        ui_input_clear(&in);
-        ui_input_focus(&in);
+        struct ui_input in = input_fuzz_new(&fz);
         input_fuzz_check_invariants(test_loc_here(), &in);
 
-        size_t steps = test_fuzz_range(&fz, 8, 48);
-        for (size_t step = 0; step < steps && !test_failed() && !test_fuzz_eof(&fz); ++step) {
-            static constexpr uint32_t op_weights[] = {
-                5, // text events
-                5, // navigation / editing keys
-                3, // clipboard shortcuts & random paste
-                3, // mouse clicks inside / outside
-                3, // set / getters / clear
-                2, // hide / show / disable / enable / focus
-                3, // render
-            };
-            size_t op = test_fuzz_pick(&fz, op_weights, array_len(op_weights));
-
-            test_scope("step=%zu op=%zu", step, op) {
-                switch (op)
-                {
-                case 0: {
-                    size_t burst = test_fuzz_range(&fz, 1, 4);
-                    for (size_t i = 0; i < burst; ++i)
-                        ev_inject_text(input_fuzz_cp(&fz));
-                    (void) ui_input_event(&in);
-                    ev_inject_reset();
-                    break;
-                }
-
-                case 1: {
-                    enum ev_mods mods = ev_mods_nil;
-                    uint16_t key = input_fuzz_key(&fz, &mods);
-                    enum ev_state state = ev_state_down;
-                    if (test_fuzz_chance(&fz, 1, 6)) state = ev_state_repeat;
-                    else if (test_fuzz_chance(&fz, 1, 8)) state = ev_state_up;
-
-                    ev_inject_key(key, state, mods);
-                    bool ret = ui_input_event(&in);
-                    if (key == ev_key_return && state != ev_state_up
-                            && ui_widget_active(&in) && ui_focus_element() == &in)
-                    {
-                        expect(ret);
-                    }
-                    ev_inject_reset();
-                    break;
-                }
-
-                case 2: {
-                    char clip[64] = {0};
-                    if (test_fuzz_bool(&fz)) {
-                        size_t clen = input_fuzz_bytes_buf(&fz, clip, sizeof(clip), true);
-                        ui_clipboard_copy(clip, clen);
-                    }
-
-                    static constexpr uint16_t clip_keys[] = { 'c', 'v', 'x' };
-                    uint16_t key = clip_keys[test_fuzz_index(&fz, array_len(clip_keys))];
-                    enum ev_mods mods = ev_mods_ctrl;
-                    if (test_fuzz_bool(&fz)) mods |= ev_mods_caps_lock;
-                    if (test_fuzz_chance(&fz, 1, 6)) mods |= ev_mods_shift;
-
-                    ev_inject_key(key, ev_state_down, mods);
-                    (void) ui_input_event(&in);
-                    ev_inject_reset();
-                    break;
-                }
-
-                case 3: {
-                    struct pos p = {0};
-                    if (test_fuzz_chance(&fz, 3, 4)) {
-                        unit span = locus_max(in.w.w + 8, (unit) 16);
-                        unit rx = (unit) test_fuzz_irange(&fz, -4, span);
-                        unit ry = (unit) test_fuzz_irange(&fz, 0, locus_max(in.w.h - 1, (unit) 0));
-                        p = make_pos(in.w.x + rx, in.w.y + ry);
-                    }
-                    else {
-                        p = make_pos(in.w.x + in.w.w + 50, in.w.y + in.w.h + 50);
-                    }
-
-                    ev_inject_mouse(p, true);
-                    enum ev_state st_btn = test_fuzz_chance(&fz, 4, 5)
-                        ? ev_state_up
-                        : ev_state_down;
-                    uint8_t btn = test_fuzz_chance(&fz, 5, 6)
-                        ? ev_button_left
-                        : ev_button_right;
-                    ev_inject_button(btn, st_btn, ev_mods_nil);
-                    (void) ui_input_event(&in);
-                    ev_inject_reset();
-                    break;
-                }
-
-                case 4: {
-                    char buf[64] = {0};
-                    if (test_fuzz_chance(&fz, 1, 5)) {
-                        ui_input_clear(&in);
-                    }
-                    else if (test_fuzz_chance(&fz, 1, 8)) {
-                        ui_input_set(&in, nullptr);
-                    }
-                    else {
-                        (void) input_fuzz_bytes_buf(&fz, buf, sizeof(buf), false);
-                        ui_input_set(&in, buf);
-                    }
-
-                    const char *s = nullptr;
-                    size_t slen = ui_input_get_str(&in, &s);
-                    expect_not_null(s);
-                    if (s) expect_eq(strlen(s), slen);
-
-                    uint64_t uval = 0;
-                    (void) ui_input_get_u64(&in, &uval);
-                    (void) ui_input_get_hex(&in, &uval);
-
-                    struct symbol sym = {0};
-                    (void) ui_input_get_symbol(&in, &sym);
-                    break;
-                }
-
-                case 5: {
-                    switch (test_fuzz_range(&fz, 0, 4))
-                    {
-                    case 0: { ui_widget_hide(&in.w); break; }
-                    case 1: { ui_widget_show(&in.w); break; }
-                    case 2: { ui_widget_disable(&in.w); break; }
-                    case 3: { ui_widget_enable(&in.w); break; }
-                    default: { ui_input_focus(&in); break; }
-                    }
-                    break;
-                }
-
-                default: {
-                    struct ui_layout layout = test_fuzz_chance(&fz, 1, 5)
-                        ? make_ui_layout(make_pos(10, 20), make_dim(2, 2))
-                        : ui_test_layout();
-                    ui_input_render(&in, &layout);
-                    expect_eq(render_layer_push(1), 0);
-                    render_layer_pop();
-                    render_clear();
-                    break;
-                }
-                }
-
-                input_fuzz_check_invariants(test_loc_here(), &in);
-            }
-        }
+        test_fuzz_steps(&fz, &in, ops, 8, 48, input_fuzz_check_invariants);
 
         ui_input_free(&in);
         ev_inject_reset();
