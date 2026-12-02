@@ -73,6 +73,11 @@ void render_circle_fill_a(
         struct pos, unit radius, size_t arcs,
         struct rect);
 
+void render_tex(
+        render_layer, uint32_t tex, struct rgba tint, struct rect dst, struct uv);
+void render_tex_a(
+        render_layer, uint32_t tex, struct rgba tint, struct rect dst, struct uv, struct rect area);
+
 
 // -----------------------------------------------------------------------------
 // text
@@ -88,3 +93,33 @@ void render_text_halo_a(
         render_layer, struct font_spec,
         struct rgba fg, struct rgba halo, float halo_px,
         struct pos, struct rect area, struct str);
+
+
+// -----------------------------------------------------------------------------
+// target
+// -----------------------------------------------------------------------------
+
+struct render_target;
+
+struct render_target_opts
+{
+    struct dim viewport;       // Physical pixel dimensions (> 0)
+    struct rect area;          // Logical coordinate space; {0} -> {0, 0, viewport}
+    struct engine_scale scale; // {0} -> {1.0f, 1.0f}
+    uint8_t samples;           // 0 = no MSAA; >0 = MSAA (e.g. 4)
+};
+
+void render_target_free(struct render_target *);
+locus_alloc(render_target_free)
+struct render_target *render_target_alloc(struct render_target_opts opts);
+void render_target_resize(struct render_target *, struct dim viewport, struct rect area);
+
+struct dim render_target_viewport(const struct render_target *);
+struct rect render_target_area(const struct render_target *);
+uint32_t render_target_tex(const struct render_target *); // GLuint resolve texture
+
+void render_target_begin(struct render_target *, struct rgba clear);
+void render_target_end(void);
+[[nodiscard]] struct image render_target_read(const struct render_target *);
+void render_target_draw(
+        render_layer, const struct render_target *, struct rgba tint, struct rect dst);

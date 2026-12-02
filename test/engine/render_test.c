@@ -546,6 +546,70 @@ static void t_render_buffer_growth_and_clip_realloc(void)
     engine_test_end();
 }
 
+static void t_render_tex_quads_and_batching(void)
+{
+    engine_test_begin();
+
+    const struct rgba tint = make_rgba(255, 128, 64, 255);
+    const struct rect area = make_rect(0, 0, 100, 100);
+    render_layer l = render_layer_push(2);
+    struct render_buffer *buf = &render.buffer[l][render_type_tex];
+
+    // Zero or negative dst dimensions emit nothing.
+    render_tex(l, 7, tint, make_rect(0, 0, 0, 20), uv_top_down());
+    render_tex(l, 7, tint, make_rect(0, 0, 20, -4), uv_fbo());
+    render_check_buffer_empty(test_loc_here(), l, render_type_tex);
+
+    // Consecutive quads with the same texture and clip coalesce into one cmd.
+    render_tex_a(l, 10, tint, make_rect(0, 0, 50, 50), uv_top_down(), area);
+    render_tex_a(l, 10, rgba_white(), make_rect(50, 0, 50, 50), uv_fbo(), area);
+
+    // Switching texture splits the draw command even without a clip change.
+    render_tex_a(l, 20, rgba_white(), make_rect(0, 50, 50, 50), uv_top_down(), area);
+
+    // Same texture under a clip also splits the draw command.
+    const struct rect clip = make_rect(10, 10, 40, 40);
+    render_clip_push(clip);
+    render_tex_a(l, 20, rgba_white(), make_rect(50, 50, 50, 50), uv_fbo(), area);
+    render_clip_pop();
+
+    require(expect_eq(buf->verts.len, 16U));
+    expect_eq(buf->elems.len, 24U);
+    require(expect_eq(buf->cmds.len, 3U));
+
+    render_check_cmd(test_loc_here(), &buf->cmds.v[0], 0, 12, false, rect_nil());
+    expect_eq(buf->cmds.v[0].texture, 10U);
+    render_check_cmd(test_loc_here(), &buf->cmds.v[1], 12, 6, false, rect_nil());
+    expect_eq(buf->cmds.v[1].texture, 20U);
+    render_check_cmd(test_loc_here(), &buf->cmds.v[2], 18, 6, true, clip);
+    expect_eq(buf->cmds.v[2].texture, 20U);
+
+    // Verify top-down vs FBO UVs and vertex projection/tint.
+    const struct vertex_tex *v = buf->verts.data.tex;
+    // Quad 0: top-down (v0=0 at top, v1=1 at bottom)
+    expect_near(v[0].pos[0], render_check_ndc_x(0, area), 1e-5);
+    expect_near(v[0].pos[1], render_check_ndc_y(0, area), 1e-5);
+    expect_near(v[0].fg[0], 1.0, 1e-4);
+    expect_near(v[0].fg[1], 128.0 / 255.0, 1e-4);
+    expect_near(v[0].tex[0], 0.0, 1e-5);
+    expect_near(v[0].tex[1], 0.0, 1e-5);
+    expect_near(v[3].tex[0], 1.0, 1e-5);
+    expect_near(v[3].tex[1], 1.0, 1e-5);
+
+    // Quad 1: FBO (v0=1 at top, v1=0 at bottom)
+    expect_near(v[4].tex[0], 0.0, 1e-5);
+    expect_near(v[4].tex[1], 1.0, 1e-5);
+    expect_near(v[7].tex[0], 1.0, 1e-5);
+    expect_near(v[7].tex[1], 0.0, 1e-5);
+
+    render_layer_pop();
+    render_draw();
+    render_clear();
+    render_check_buffer_empty(test_loc_here(), l, render_type_tex);
+
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -564,4 +628,5 @@ static const struct test_case render_tests[] = {
     test_case(render_large_coord_projection),
     test_case(render_unbalanced_stack_diagnostics),
     test_case(render_buffer_growth_and_clip_realloc),
+    test_case(render_tex_quads_and_batching),
 };

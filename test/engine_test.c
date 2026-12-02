@@ -48,6 +48,7 @@ static bool test_take_redraw(void)
 
 #include "engine/events_test.c"
 #include "engine/fonts_test.c"
+#include "engine/headless_test.c"
 #include "engine/render_test.c"
 #include "engine/threads_test.c"
 #include "engine/types_test.c"
@@ -62,6 +63,7 @@ int main(int argc, char **argv)
     static const struct test_suite suites[] = {
         test_suite(events),
         test_suite(fonts),
+        test_suite(headless),
         test_suite(render),
         test_suite(threads),
         test_suite(types),

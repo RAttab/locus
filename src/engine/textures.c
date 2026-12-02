@@ -144,6 +144,10 @@ static void textures_close(void)
 {
     if (texture_len <= 1) return;
 
-    for (enum render_texture texture = 1; texture < texture_len; ++texture)
-        glDeleteTextures(1, textures + texture);
+    for (enum render_texture texture = 1; texture < texture_len; ++texture) {
+        if (textures[texture]) {
+            glDeleteTextures(1, textures + texture);
+            textures[texture] = 0;
+        }
+    }
 }

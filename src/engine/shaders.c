@@ -171,6 +171,10 @@ static void shaders_init(void)
 
 static void shaders_close(void)
 {
-    for (enum render_shader shader = 1; shader < shader_len; ++shader)
-        glDeleteProgram(shaders[shader]);
+    for (enum render_shader shader = 1; shader < shader_len; ++shader) {
+        if (shaders[shader]) {
+            glDeleteProgram(shaders[shader]);
+            shaders[shader] = 0;
+        }
+    }
 }
