@@ -311,6 +311,16 @@ fuzz-san-%: $(PREFIX)/san/test/%
 .PHONY: fuzz-san
 fuzz-san: $(foreach test,$(TEST),fuzz-san-$(test))
 
+.PHONY: fuzz-list
+fuzz-list: $(foreach test,$(TEST),$(PREFIX)/test/$(test))
+	@for mod in $(TEST); do \
+		cases=$$($(PREFIX)/test/$$mod -l --fuzz $(TEST_ARGS)); \
+		if [ -n "$$cases" ]; then \
+			echo -e "\e[32m[fuzz]\e[0m $$mod"; \
+			printf '  %s\n' $$cases; \
+		fi; \
+	done
+
 
 # -----------------------------------------------------------------------------
 # afl

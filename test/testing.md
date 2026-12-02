@@ -178,7 +178,7 @@ int main(int argc, char **argv)
   - Examples: `make TEST_ARGS="-s htable" test-utils`, `make TEST_ARGS="-s str -k parse" test-utils`, or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
   - Unmatched filters exit `2` with an error message on `stderr`.
 - Run specific modules: `make TEST="utils" test`, `make TEST="utils" san`, or `make TEST="utils" valgrind`.
-- Run randomized PRNG fuzzing: `make fuzz` or `make fuzz-san` (override `FUZZ_ITERS=10000` or `TEST_ARGS="-x htable_fuzz"`).
+- Run randomized PRNG fuzzing: `make fuzz` or `make fuzz-san` (override `FUZZ_ITERS=10000` or `TEST_ARGS="-x htable_fuzz"`), or list all fuzz cases with `make fuzz-list`.
 - Run coverage-guided AFL++ fuzzing (`afl-gcc-fast` + ASan/UBSan):
   - One-time per reboot kernel config: `make afl-setup` (`sudo sysctl -w kernel.core_pattern=core`).
   - Build instrumented binaries: `make afl-build`.
@@ -191,8 +191,10 @@ int main(int argc, char **argv)
   top-level `test/<mod>_test.c`, append `<mod>` to `TEST ?=` in
   [`Makefile`](../Makefile).
 
-## Writing Fuzz Cases (`test_fuzz`)
+## Writing Fuzz Cases (`test/fuzz.{h,c}`)
 
+- Fuzzing helpers live in [`test/fuzz.h`](fuzz.h) / [`test/fuzz.c`](fuzz.c)
+  (included by [`test/test.h`](test.h) / [`test/test.c`](test.c)).
 - Register fuzz cases with `test_fuzz_case(<comp>_fuzz)` in `<comp>_tests[]`.
   Default `make test`/`san`/`valgrind`/`check` runs all fuzz cases with a fixed
   deterministic seed and small `default_iters` so coverage and leak checks stay
@@ -228,6 +230,20 @@ int main(int argc, char **argv)
   directly via `test_fuzz_u64`/`range`/`irange`/`index`/`pick`/`edge_u64`/`utf8`
   and check `test_failed()` (or `test_fuzz_eof(&fz)`) in inner step loops. Both
   PRNG and `--afl`/`--input` modes work automatically.
+- **Keep fuzz loops shallow**: Because `while (test_fuzz_next(&fz))` plus step
+  loops and `test_scope(...)` already add several levels of nesting, factor
+  per-iteration bodies and per-operation handlers into small `static`
+  `<comp>_fuzz_*` helpers so `t_<comp>_fuzz()` stays concise and flat. For
+  weighted state-machine fuzzers, pair operation weights, names, and typed
+  handlers in a single table using `test_fuzz_op_t(state_t)` and drive the loop
+  via `test_fuzz_steps(&fz, &s, ops, min, max [, check_fn])`:
+  ```c
+  static const test_fuzz_op_t(struct foo_fuzz_state) ops[] = {
+      { 3, "put", foo_fuzz_op_put },
+      { 1, "del", foo_fuzz_op_del },
+  };
+  test_fuzz_steps(&fz, &s, ops, 16, 64, foo_fuzz_check_invariants);
+  ```
 - **Deterministic replay invariant**: Never condition PRNG draws on `fz.iters`,
   so `--seed <S> --iters <k + 1>` replays iteration `k` identically. Clear
   captured `stderr` via `test_stderr_clear()` at the top of negative-path
