@@ -19,24 +19,6 @@ tier (see [`AGENTS.md`](../AGENTS.md) for subagent routing):
 
 ## Docs — Agent Skills & Pre-Editor Doc Sync
 
-- **`[neon]` Add workspace skills (`.agents/skills/<name>/SKILL.md`)**:
-  - `new-test`: Unity per-module runners (`test/<mod>_test.c` +
-    `test/<mod>/<comp>_test.c`, `t_<comp>_*`, `test_case`/`test_fuzz_case`),
-    `test/fuzz.h` (`test_fuzz_open`/`input`/`steps`, `test_fuzz_op_t`),
-    `test_stderr_read`/`clear`, `test_tmp_dir`, mutation checks, and
-    `make test/san/valgrind/fuzz/afl-<mod>`.
-  - `add-resource`: C23 `#embed` (`--embed-dir=.`), `glslang --glsl-version 430`
-    validation, hybrid raster/SDF fonts (`font_load_mem`), `res/res.md`
-    updates, and `make shaders` / `make check`.
-  - `new-view`: `enum ux_view`, `ux_slot` vs. fixed-chrome `ux_slot_nil`,
-    `ux_view_def` including optional `.fn.elem` (`ux_elem_fn`) for scriptable
-    `(pos <view>.<elem>)` lookups, `ui_widget` / `ui_focus_register_n` /
-    `ui_panel` 3-layer contract, and `test/ux/ux_test.c` coverage.
-  - `ui-capture`: Headless CLI (`-H/--headless`, `-S/--size`, `-x/--scale`,
-    `--no-msaa`, `-s/--script`, `-e/--eval`, `-o/--shot`, `--dpi`,
-    `--software`), dotted S-expression script syntax (`(ux.reset/show/hide/toggle)`,
-    `(pos <view>[.<elem>] [(<dx> <dy>)])`, `(mouse.*)`, `(key.*)`, `(scroll ...)`,
-    `(shot ...)`), and reading captured PNG/WebP/JPEG outputs for visual checks.
 - **`[neon]` Sync repo docs to finalized foundation**:
   - [`AGENTS.md`](../AGENTS.md): Remove `src/res.S`/Opus/ALSA/CPU-pinned
     threads/240-column/`symbol` references; add `arr`/`image`; update `Common
