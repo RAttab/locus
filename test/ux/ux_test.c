@@ -1,0 +1,473 @@
+/* ux_test.c
+   Rémi Attab (remi.attab@gmail.com), 02 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// parse & lookup
+// -----------------------------------------------------------------------------
+
+static void t_ux_slot_and_view_parse(void)
+{
+    expect_eq(ux_slot_parse(str_lit("back")), ux_slot_back);
+    expect_eq(ux_slot_parse(str_lit("right")), ux_slot_right);
+    expect_eq(ux_slot_parse(str_lit("left")), ux_slot_left);
+    expect_eq(ux_slot_parse(str_lit("nil")), ux_slot_nil);
+    expect_eq(ux_slot_parse(str_lit("")), ux_slot_nil);
+    expect_eq(ux_slot_parse(str_lit("unknown")), ux_slot_nil);
+
+    static const enum ux_slot slots[] = { ux_slot_back, ux_slot_right, ux_slot_left };
+    for (size_t i = 0; i < array_len(slots); ++i)
+        expect_eq(ux_slot_parse(make_str_cstr(ux_slot_str(slots[i]))), slots[i]);
+
+    expect_eq(ux_view_parse(str_lit("toolbar")), ux_view_toolbar);
+    expect_eq(ux_view_parse(str_lit("status")), ux_view_status);
+    expect_eq(ux_view_parse(str_lit("editor")), ux_view_editor);
+    expect_eq(ux_view_parse(str_lit("nil")), ux_view_nil);
+    expect_eq(ux_view_parse(str_lit("")), ux_view_nil);
+    expect_eq(ux_view_parse(str_lit("unknown")), ux_view_nil);
+
+    for (enum ux_view v = 1; v < ux_view_len; ++v)
+        expect_eq(ux_view_parse(make_str_cstr(ux_view_str(v))), v);
+}
+
+static void t_ux_fixed_chrome_visibility(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    struct pos p = {0};
+    expect(ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+
+    // Hiding fixed-chrome view must hide panel without touching ux.slots[].
+    ux_hide(ux_view_toolbar);
+    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("open"))));
+    expect(!ux_elem_pos(ux_view_toolbar, str_lit("open"), &p));
+
+    // Repeated hide is safe.
+    ux_hide(ux_view_toolbar);
+    expect(!ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
+
+    // Showing fixed-chrome view restores visibility without OOB slot writes.
+    ux_show(ux_view_toolbar);
+    ux_show(ux_view_toolbar);
+    engine_step();
+    expect(ux_elem_pos(ux_view_toolbar, str_lit("open"), &p));
+
+    // Toggle flips fixed-chrome visibility cleanly.
+    ux_toggle(ux_view_toolbar);
+    expect(!ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
+    ux_toggle(ux_view_toolbar);
+    engine_step();
+    expect(ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
+
+    // ux_reset restores fixed-chrome views and clears cursor_panel.
+    ux_hide(ux_view_toolbar);
+    ux_reset();
+    expect_null(ux_cursor_panel());
+    engine_step();
+    expect(ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
+
+    ux_test_end();
+}
+
+static void t_ux_elem_lookup(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    struct rect panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    struct rect panel_empty = ux_elem_rect(ux_view_toolbar, str_lit(""));
+    struct rect r_new = ux_elem_rect(ux_view_toolbar, str_lit("new"));
+    struct rect r_open = ux_elem_rect(ux_view_toolbar, str_lit("open"));
+    struct rect r_save = ux_elem_rect(ux_view_toolbar, str_lit("save"));
+
+    expect(rect_eq(panel, panel_empty));
+    expect_gt(panel.w, 0);
+    expect_gt(panel.h, 0);
+
+    expect_gt(r_new.w, 0);
+    expect_gt(r_open.w, 0);
+    expect_gt(r_save.w, 0);
+    expect_lt(r_new.x, r_open.x);
+    expect_lt(r_open.x, r_save.x);
+    expect(rect_contains(panel, rect_pos(r_new)));
+    expect(rect_contains(panel, rect_pos(r_open)));
+    expect(rect_contains(panel, rect_pos(r_save)));
+
+    struct pos p_open = {0};
+    expect(ux_elem_pos(ux_view_toolbar, str_lit("open"), &p_open));
+    expect_eq(p_open.x, r_open.x + r_open.w / 2);
+    expect_eq(p_open.y, r_open.y + r_open.h / 2);
+
+    // Invalid views & elements return nil/false.
+    expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("open"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("open"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("bogus"))));
+    expect(!ux_elem_pos(ux_view_toolbar, str_lit("bogus"), &p_open));
+
+    ux_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+struct ux_fuzz_state
+{
+    struct writer *w;
+    bool toolbar_visible;
+};
+
+static void ux_fuzz_write_xy(struct test_fuzz *fz, struct writer *w)
+{
+    unit x = 0, y = 0;
+    switch (test_fuzz_range(fz, 0, 3))
+    {
+    case 0:
+    {
+        x = test_fuzz_irange(fz, 0, 639);
+        y = test_fuzz_irange(fz, 0, 39);
+        break;
+    }
+    case 1:
+    {
+        x = test_fuzz_irange(fz, 0, 639);
+        y = test_fuzz_irange(fz, 40, 399);
+        break;
+    }
+    case 2:
+    {
+        static constexpr unit edge_x[] = { 0, 1, 638, 639, 640, -1 };
+        static constexpr unit edge_y[] = { 0, 1, 398, 399, 400, -1 };
+        x = edge_x[test_fuzz_index(fz, array_len(edge_x))];
+        y = edge_y[test_fuzz_index(fz, array_len(edge_y))];
+        break;
+    }
+    default:
+    {
+        x = test_fuzz_irange(fz, -64, 704);
+        y = test_fuzz_irange(fz, -64, 464);
+        break;
+    }
+    }
+
+    writer_open(w);
+    writer_i64(w, x);
+    writer_i64(w, y);
+    writer_close(w);
+}
+
+static void ux_fuzz_write_elem_pos(struct test_fuzz *fz, struct writer *w)
+{
+    static const char *const targets[] = {
+        "toolbar", "toolbar.new", "toolbar.open", "toolbar.save", "toolbar.panel",
+    };
+    const char *target = targets[test_fuzz_index(fz, array_len(targets))];
+
+    writer_open(w);
+    writer_sym_cstr(w, "pos");
+    if (test_fuzz_bool(fz)) writer_sym_cstr(w, target);
+    else writer_str(w, make_str_cstr(target));
+
+    if (test_fuzz_bool(fz)) {
+        writer_open(w);
+        writer_i64(w, test_fuzz_irange(fz, -8, 8));
+        writer_i64(w, test_fuzz_irange(fz, -8, 8));
+        writer_close(w);
+    }
+    writer_close(w);
+}
+
+static void ux_fuzz_write_pos(
+        struct test_fuzz *fz, const struct ux_fuzz_state *s, bool allow_elem)
+{
+    if (allow_elem && s->toolbar_visible)
+        ux_fuzz_write_elem_pos(fz, s->w);
+    else
+        ux_fuzz_write_xy(fz, s->w);
+}
+
+static void ux_fuzz_write_button(struct test_fuzz *fz, struct writer *w)
+{
+    static const char *const btns[] = { "left", "right", "middle" };
+    writer_sym_cstr(w, btns[test_fuzz_index(fz, array_len(btns))]);
+}
+
+static void ux_fuzz_write_mods(struct test_fuzz *fz, struct writer *w)
+{
+    static const char *const mods[] = { "alt", "ctrl", "shift" };
+    uint64_t mask = test_fuzz_range(fz, 0, 7);
+    for (size_t i = 0; i < array_len(mods); ++i) {
+        if (mask & (1ULL << i)) writer_sym_cstr(w, mods[i]);
+    }
+}
+
+static void ux_fuzz_write_key(struct test_fuzz *fz, struct writer *w)
+{
+    static const char *const specials[] = {
+        "space", "escape", "return", "tab", "backspace", "insert", "delete",
+        "right", "left", "down", "up", "page_up", "page_down", "home", "end",
+    };
+
+    if (test_fuzz_bool(fz)) {
+        writer_sym_cstr(w, specials[test_fuzz_index(fz, array_len(specials))]);
+        return;
+    }
+
+    char c = (char) test_fuzz_range(fz, 32, 126);
+    struct str s = make_str(&c, 1);
+    if (test_fuzz_bool(fz) && token_is_symbol(s)) writer_sym(w, s);
+    else writer_str(w, s);
+}
+
+static void ux_fuzz_op_ux_show(struct test_fuzz *, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "ux.show");
+    writer_sym_cstr(s->w, "toolbar");
+    writer_close(s->w);
+    s->toolbar_visible = true;
+}
+
+static void ux_fuzz_op_ux_hide(struct test_fuzz *, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "ux.hide");
+    writer_sym_cstr(s->w, "toolbar");
+    writer_close(s->w);
+    s->toolbar_visible = false;
+}
+
+static void ux_fuzz_op_ux_toggle(struct test_fuzz *, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "ux.toggle");
+    writer_sym_cstr(s->w, "toolbar");
+    writer_close(s->w);
+    s->toolbar_visible = !s->toolbar_visible;
+}
+
+static void ux_fuzz_op_ux_reset(struct test_fuzz *, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "ux.reset");
+    writer_close(s->w);
+    s->toolbar_visible = true;
+}
+
+static void ux_fuzz_op_mouse_xy(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "mouse");
+    ux_fuzz_write_xy(fz, s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_mouse_elem(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "mouse");
+    ux_fuzz_write_pos(fz, s, true);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_mouse_leave(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "mouse.leave");
+    ux_fuzz_write_xy(fz, s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_click_xy(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "click");
+    ux_fuzz_write_button(fz, s->w);
+    ux_fuzz_write_xy(fz, s->w);
+    ux_fuzz_write_mods(fz, s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_click_elem(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "click");
+    ux_fuzz_write_button(fz, s->w);
+    ux_fuzz_write_pos(fz, s, true);
+    ux_fuzz_write_mods(fz, s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_button(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "button");
+    writer_sym_cstr(s->w, test_fuzz_bool(fz) ? "down" : "up");
+    ux_fuzz_write_button(fz, s->w);
+    ux_fuzz_write_mods(fz, s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_key(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    static const char *const states[] = { "down", "up", "repeat" };
+    writer_open_form(s->w, "key");
+    writer_sym_cstr(s->w, states[test_fuzz_index(fz, array_len(states))]);
+    ux_fuzz_write_key(fz, s->w);
+    ux_fuzz_write_mods(fz, s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_press(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "press");
+    ux_fuzz_write_key(fz, s->w);
+    ux_fuzz_write_mods(fz, s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_text(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    char buf[64] = {0};
+    size_t len = test_fuzz_bool(fz)
+        ? test_fuzz_ascii(fz, buf, sizeof(buf))
+        : test_fuzz_utf8(fz, buf, sizeof(buf), false);
+
+    writer_open_form(s->w, "text");
+    writer_str(s->w, make_str(buf, len));
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_scroll(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "scroll");
+    writer_open(s->w);
+    writer_f64(s->w, test_fuzz_f64(fz, -4.0, 4.0));
+    writer_f64(s->w, test_fuzz_f64(fz, -4.0, 4.0));
+    writer_close(s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_drag(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "drag");
+    ux_fuzz_write_button(fz, s->w);
+    ux_fuzz_write_pos(fz, s, test_fuzz_bool(fz));
+    ux_fuzz_write_pos(fz, s, test_fuzz_bool(fz));
+    if (test_fuzz_bool(fz))
+        writer_i64(s->w, test_fuzz_irange(fz, 1, 4));
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_frame(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "frame");
+    if (test_fuzz_bool(fz))
+        writer_i64(s->w, test_fuzz_irange(fz, 1, 3));
+    writer_close(s->w);
+}
+
+static void ux_fuzz_check_invariants(const struct ux_fuzz_state *s)
+{
+    static const char *const btns[] = { "new", "open", "save" };
+    struct rect panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+
+    if (!s->toolbar_visible) {
+        expect(rect_is_nil(panel));
+        for (size_t i = 0; i < array_len(btns); ++i)
+            expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, make_str_cstr(btns[i]))));
+        return;
+    }
+
+    expect(!rect_is_nil(panel));
+    expect_gt(panel.w, 0);
+    expect_gt(panel.h, 0);
+    for (size_t i = 0; i < array_len(btns); ++i) {
+        struct rect btn = ux_elem_rect(ux_view_toolbar, make_str_cstr(btns[i]));
+        expect_gt(btn.w, 0);
+        expect_gt(btn.h, 0);
+        expect_ge(btn.x, panel.x);
+        expect_ge(btn.y, panel.y);
+        expect_le(btn.x + btn.w, panel.x + panel.w);
+        expect_le(btn.y + btn.h, panel.y + panel.h);
+    }
+}
+
+static void t_ux_fuzz(void)
+{
+    static const test_fuzz_op_t(struct ux_fuzz_state) ops[] = {
+        { 2, "ux_show",     ux_fuzz_op_ux_show },
+        { 2, "ux_hide",     ux_fuzz_op_ux_hide },
+        { 2, "ux_toggle",   ux_fuzz_op_ux_toggle },
+        { 1, "ux_reset",    ux_fuzz_op_ux_reset },
+        { 4, "mouse_xy",    ux_fuzz_op_mouse_xy },
+        { 4, "mouse_elem",  ux_fuzz_op_mouse_elem },
+        { 2, "mouse_leave", ux_fuzz_op_mouse_leave },
+        { 3, "click_xy",    ux_fuzz_op_click_xy },
+        { 4, "click_elem",  ux_fuzz_op_click_elem },
+        { 2, "button",      ux_fuzz_op_button },
+        { 3, "key",         ux_fuzz_op_key },
+        { 3, "press",       ux_fuzz_op_press },
+        { 3, "text",        ux_fuzz_op_text },
+        { 2, "scroll",      ux_fuzz_op_scroll },
+        { 3, "drag",        ux_fuzz_op_drag },
+        { 3, "frame",       ux_fuzz_op_frame },
+    };
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(640, 400),
+        .no_msaa = true,
+    })));
+    engine_step();
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        ux_reset();
+        ev_inject_reset();
+
+        locus_cleanup(strbuf_free) struct strbuf script = {0};
+        locus_cleanup(config_close) struct config cfg = {0};
+        struct writer *w = config_write_mem(&cfg, &script);
+        require_not_null(w);
+
+        struct ux_fuzz_state s = { .w = w, .toolbar_visible = true };
+        test_fuzz_steps(&fz, &s, ops, 8, 32);
+        expect(config_commit(&cfg));
+
+        expect(ux_script_run_mem("ux_fuzz", strbuf_cstr(&script), script.len, 0));
+
+        char err_buf[4096] = {0};
+        size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+        if (err_len) {
+            struct str it = make_str(err_buf, locus_min(err_len, sizeof(err_buf) - 1));
+            struct str line = {0};
+            while (str_next_line(&it, &line)) {
+                expect_f(str_contains(line, str_lit("[gl:")) &&
+                                str_contains(line, str_lit(":info]")),
+                        "unexpected stderr: %.*s", (int) line.len, line.str);
+            }
+        }
+
+        engine_step();
+        ux_fuzz_check_invariants(&s);
+
+        if ((fz.iter % 4) == 0 || fz.iter + 1 == fz.iters) {
+            locus_cleanup(image_free) struct image img = engine_capture();
+            expect(!image_is_nil(img));
+            expect_eq(img.w, 640U);
+            expect_eq(img.h, 400U);
+        }
+    }
+
+    engine_close();
+}
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case ux_tests[] = {
+    test_case(ux_slot_and_view_parse),
+    test_case(ux_fixed_chrome_visibility),
+    test_case(ux_elem_lookup),
+    test_fuzz_case(ux_fuzz),
+};

@@ -1,0 +1,529 @@
+/* script_test.c
+   Rémi Attab (remi.attab@gmail.com), 02 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static void script_check_fail_n(
+        struct test_loc loc,
+        const char *label,
+        const char *src,
+        size_t len,
+        const char *exp_err)
+{
+    test_scope_push(loc, "case=%s", label);
+    test_stderr_clear();
+
+    expect(!ux_script_run_mem(label, src, len, 0));
+
+    char err_buf[512] = {0};
+    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+    expect_gt(err_len, 0U);
+    if (exp_err) expect_not_null(strstr(err_buf, exp_err));
+
+    test_scope_pop();
+}
+
+static void script_check_fail(
+        struct test_loc loc,
+        const char *label,
+        const char *src,
+        const char *exp_err)
+{
+    script_check_fail_n(loc, label, src, strlen(src), exp_err);
+}
+
+static bool script_rects_differ(const struct image *a, const struct image *b, struct rect r)
+{
+    uint32_t x0 = (uint32_t) locus_max(r.x, (unit) 0);
+    uint32_t y0 = (uint32_t) locus_max(r.y, (unit) 0);
+    uint32_t x1 = (uint32_t) locus_min(r.x + r.w, (unit) a->w);
+    uint32_t y1 = (uint32_t) locus_min(r.y + r.h, (unit) a->h);
+
+    for (uint32_t y = y0; y < y1; ++y) {
+        for (uint32_t x = x0; x < x1; ++x) {
+            struct rgba pa = *image_at((struct image *) a, x, y);
+            struct rgba pb = *image_at((struct image *) b, x, y);
+            if (pa.r != pb.r || pa.g != pb.g || pa.b != pb.b || pa.a != pb.a)
+                return true;
+        }
+    }
+    return false;
+}
+
+
+// -----------------------------------------------------------------------------
+// mock mode tests
+// -----------------------------------------------------------------------------
+
+static void t_script_primitives_and_pos(void)
+{
+    ux_test_begin();
+
+    // Empty memory script is a valid no-op, and nullptr script name defaults cleanly.
+    expect(ux_script_run_mem("empty", "", 0, 0));
+    expect(ux_script_run_mem("null_empty", nullptr, 0, 0));
+    expect(ux_script_run_mem(nullptr, "(frame)", 7, 0));
+
+    // Pending primitives accumulate on the frame without stepping until (frame).
+    static constexpr char src_pending[] =
+            "; comment\n"
+            "(mouse (pos toolbar.open (2 -1)))\n"
+            "(button down left alt shift)\n"
+            "(key down \"-\" ctrl)\n"
+            "(key repeat escape)\n"
+            "(text \"Hi!\\n\")\n"
+            "(scroll (0.5 -1.5))\n";
+    expect(ux_script_run_mem("pending", src_pending, sizeof(src_pending) - 1, 0));
+
+    struct pos open_pos = {0};
+    require(ux_elem_pos(ux_view_toolbar, str_lit("open"), &open_pos));
+    expect_eq(ev_mouse_pos().x, open_pos.x + 2);
+    expect_eq(ev_mouse_pos().y, open_pos.y - 1);
+    expect(ev_button_down(ev_button_left));
+
+    const struct ev_key *k1 = ev_next_key(nullptr);
+    require_not_null(k1);
+    expect_eq(k1->c, (uint16_t) '-');
+    expect_eq(k1->state, ev_state_down);
+    expect_eq(k1->mods, ev_mods_ctrl);
+
+    const struct ev_key *k2 = ev_next_key(k1);
+    require_not_null(k2);
+    expect_eq(k2->c, (uint16_t) ev_key_escape);
+    expect_eq(k2->state, ev_state_repeat);
+    expect_null(ev_next_key(k2));
+
+    static const uint32_t exp_cps[] = { 'H', 'i', '!', '\n' };
+    const struct ev_text *tx = nullptr;
+    for (size_t i = 0; i < array_len(exp_cps); ++i) {
+        tx = ev_next_text(tx);
+        require_not_null(tx);
+        expect_eq(tx->codepoint, exp_cps[i]);
+    }
+    expect_null(ev_next_text(tx));
+
+    const struct ev_scroll *sc = ev_next_scroll(nullptr);
+    require_not_null(sc);
+    expect_near(sc->dx, 0.5, 1e-12);
+    expect_near(sc->dy, -1.5, 1e-12);
+    expect_null(ev_next_scroll(sc));
+
+    // (frame) flushes queued events while button down state persists until up;
+    // mouse.leave sets mouse.in = false so ev_mouse() returns nullptr.
+    static constexpr char src_flush[] =
+            "(frame 2)\n"
+            "(button up left)\n"
+            "(frame)\n"
+            "(mouse.leave (15 25))\n";
+    expect(ux_script_run_mem("flush", src_flush, sizeof(src_flush) - 1, 0));
+    expect(!ev_button_down(ev_button_left));
+    expect_null(ev_mouse());
+    expect_eq(ev_mouse_pos().x, 15);
+    expect_eq(ev_mouse_pos().y, 25);
+
+    // Omitting .elem defaults to panel; quoted target and click / press / drag sugar.
+    static constexpr char src_panel_pos[] = "(mouse (pos toolbar))\n";
+    expect(ux_script_run_mem("panel_pos", src_panel_pos, sizeof(src_panel_pos) - 1, 0));
+    struct pos panel_pos = {0};
+    require(ux_elem_pos(ux_view_toolbar, str_lit("panel"), &panel_pos));
+    expect_eq(ev_mouse_pos().x, panel_pos.x);
+    expect_eq(ev_mouse_pos().y, panel_pos.y);
+
+    static constexpr char src_sugar[] =
+            "(click right (pos \"toolbar.save\") ctrl)\n"
+            "(press return alt)\n"
+            "(drag left (10 10) (50 30) 3)\n";
+    expect(ux_script_run_mem("sugar", src_sugar, sizeof(src_sugar) - 1, 0));
+    expect_eq(ev_mouse_pos().x, 50);
+    expect_eq(ev_mouse_pos().y, 30);
+    expect(!ev_button_down(ev_button_left));
+    expect(!ev_button_down(ev_button_right));
+    expect_null(ev_next_key(nullptr));
+    expect_null(ev_next_button(nullptr));
+    expect_null(ev_next_text(nullptr));
+    expect_null(ev_next_scroll(nullptr));
+
+    // (ux.*) visibility, toggle, flush-before-pos, & reset commands inside scripts.
+    static constexpr char src_ux[] =
+            "(ux.hide toolbar)\n"
+            "(frame)\n";
+    expect(ux_script_run_mem("ux_hide", src_ux, sizeof(src_ux) - 1, 0));
+    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+
+    static constexpr char src_ux_show_pos[] =
+            "(ux.show toolbar)\n"
+            "(mouse (pos toolbar.open))\n";
+    expect(ux_script_run_mem("ux_show_pos", src_ux_show_pos, sizeof(src_ux_show_pos) - 1, 0));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect_eq(ev_mouse_pos().x, open_pos.x);
+    expect_eq(ev_mouse_pos().y, open_pos.y);
+
+    static constexpr char src_ux_toggle[] = "(ux.toggle toolbar)\n(frame)\n";
+    expect(ux_script_run_mem("ux_toggle_off", src_ux_toggle, sizeof(src_ux_toggle) - 1, 0));
+    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect(ux_script_run_mem("ux_toggle_on", src_ux_toggle, sizeof(src_ux_toggle) - 1, 0));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+
+    static constexpr char src_ux_reset[] =
+            "(ux.hide toolbar)\n"
+            "(ux.reset)\n"
+            "(frame)\n";
+    expect(ux_script_run_mem("ux_reset", src_ux_reset, sizeof(src_ux_reset) - 1, 0));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+
+    // Empty text, valid & invalid UTF-8 text, and space/symbol keys.
+    static constexpr char src_text_key[] =
+            "(frame)\n"
+            "(text \"\")\n"
+            "(text \"caf\xc3\xa9 \xf0\x9f\x90\x89\xff\xfe\")\n"
+            "(key down \" \")\n"
+            "(key down a)\n";
+    expect(ux_script_run_mem("text_key", src_text_key, sizeof(src_text_key) - 1, 0));
+    static const uint32_t utf8_cps[] = {
+        'c', 'a', 'f', 0x00E9, ' ', 0x1F409, str_utf8_replacement, str_utf8_replacement,
+    };
+    const struct ev_text *utx = nullptr;
+    for (size_t i = 0; i < array_len(utf8_cps); ++i) {
+        utx = ev_next_text(utx);
+        require_not_null(utx);
+        expect_eq(utx->codepoint, utf8_cps[i]);
+    }
+    expect_null(ev_next_text(utx));
+
+    const struct ev_key *ks = ev_next_key(nullptr);
+    require_not_null(ks);
+    expect_eq(ks->c, (uint16_t) ' ');
+    expect_eq(ks->state, ev_state_down);
+    const struct ev_key *ka = ev_next_key(ks);
+    require_not_null(ka);
+    expect_eq(ka->c, (uint16_t) 'a');
+    expect_eq(ka->state, ev_state_down);
+    expect_null(ev_next_key(ka));
+
+    // Extreme coordinate drag does not trigger signed/float-to-int UB.
+    static constexpr char src_extreme_drag[] =
+            "(drag left (-9223372036854775808 0) (9223372036854775807 0) 1)\n";
+    expect(ux_script_run_mem("extreme_drag", src_extreme_drag, sizeof(src_extreme_drag) - 1, 0));
+    expect_eq(ev_mouse_pos().x, INT64_MAX);
+    expect_eq(ev_mouse_pos().y, 0);
+
+    ux_test_end();
+}
+
+static void t_script_file_and_stdin(void)
+{
+    ux_test_begin();
+
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_ux_script_XXXXXX");
+    require(dir.ok);
+
+    char empty_path[PATH_MAX] = {0};
+    ux_join_path(empty_path, sizeof(empty_path), dir.path, "empty.cfg");
+    test_write_file(test_loc_here(), empty_path, "", 0);
+    expect(ux_script_run_file(empty_path, 0));
+
+    char script_path[PATH_MAX] = {0};
+    ux_join_path(script_path, sizeof(script_path), dir.path, "move.cfg");
+    static constexpr char file_src[] = "(mouse (77 88)) (frame)";
+    test_write_file(test_loc_here(), script_path, file_src, sizeof(file_src) - 1);
+    expect(ux_script_run_file(script_path, 0));
+    expect_eq(ev_mouse_pos().x, 77);
+    expect_eq(ev_mouse_pos().y, 88);
+
+    // Pipe through STDIN_FILENO via "-" path.
+    int pfd[2] = { -1, -1 };
+    require(expect_eq(pipe(pfd), 0));
+    int saved_stdin = dup(STDIN_FILENO);
+    require(expect_ge(saved_stdin, 0));
+
+    static constexpr char stdin_src[] = "(mouse (11 22))";
+    ssize_t wr = write(pfd[1], stdin_src, sizeof(stdin_src) - 1);
+    expect_eq(wr, (ssize_t) (sizeof(stdin_src) - 1));
+    close(pfd[1]);
+
+    require(expect_ge(dup2(pfd[0], STDIN_FILENO), 0));
+    close(pfd[0]);
+    expect(ux_script_run_file("-", 0));
+    expect_eq(ev_mouse_pos().x, 11);
+    expect_eq(ev_mouse_pos().y, 22);
+
+    require(expect_ge(dup2(saved_stdin, STDIN_FILENO), 0));
+    close(saved_stdin);
+
+    // Missing file, empty path, directory, and > 1 MiB scripts (disk & stdin) fail cleanly.
+    test_stderr_clear();
+    char missing_path[PATH_MAX] = {0};
+    ux_join_path(missing_path, sizeof(missing_path), dir.path, "missing.cfg");
+    expect(!ux_script_run_file(missing_path, 0));
+    expect(!ux_script_run_file(dir.path, 0));
+    expect(!ux_script_run_file(nullptr, 0));
+    expect(!ux_script_run_file("", 0));
+
+    char big_path[PATH_MAX] = {0};
+    ux_join_path(big_path, sizeof(big_path), dir.path, "big.cfg");
+    constexpr size_t over_max = (1U << 20) + 1;
+    char *big_buf = mem_alloc(over_max);
+    require_not_null(big_buf);
+    memset(big_buf, ' ', over_max);
+    test_write_file(test_loc_here(), big_path, big_buf, over_max);
+    mem_free(big_buf);
+
+    test_stderr_clear();
+    expect(!ux_script_run_file(big_path, 0));
+    char err_buf[256] = {0};
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    expect_not_null(strstr(err_buf, "exceeds"));
+
+    int big_fd = open(big_path, O_RDONLY);
+    require(expect_ge(big_fd, 0));
+    int saved_stdin2 = dup(STDIN_FILENO);
+    require(expect_ge(saved_stdin2, 0));
+    require(expect_ge(dup2(big_fd, STDIN_FILENO), 0));
+    close(big_fd);
+    test_stderr_clear();
+    expect(!ux_script_run_file("-", 0));
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    expect_not_null(strstr(err_buf, "exceeds"));
+    require(expect_ge(dup2(saved_stdin2, STDIN_FILENO), 0));
+    close(saved_stdin2);
+
+    ux_test_end();
+}
+
+static void t_script_errors(void)
+{
+    ux_test_begin();
+
+    script_check_fail(test_loc_here(), "unknown_cmd", "(bogus)", "unknown script command");
+    script_check_fail(test_loc_here(), "extra_frame", "(frame 1 2)", "unexpected token");
+    script_check_fail(test_loc_here(), "extra_ux_reset", "(ux.reset extra)", "unexpected token");
+    script_check_fail(
+            test_loc_here(), "extra_scroll", "(scroll (1.0 2.0) extra)", "unexpected token");
+    script_check_fail(test_loc_here(), "extra_pos", "(mouse (1 2 3))", "unexpected token");
+    script_check_fail(test_loc_here(), "bad_frame_0", "(frame 0)", "out of range");
+    script_check_fail(test_loc_here(), "bad_frame_big", "(frame 10001)", "out of range");
+    script_check_fail(
+            test_loc_here(), "bad_drag_0", "(drag left (0 0) (10 10) 0)", "out of range");
+    script_check_fail(
+            test_loc_here(), "bad_drag_big", "(drag left (0 0) (10 10) 1001)", "out of range");
+    script_check_fail(test_loc_here(), "bad_view", "(ux.show nope)", "unknown ux view");
+    script_check_fail(test_loc_here(), "unreg_view", "(ux.show editor)", "not registered");
+    script_check_fail(
+            test_loc_here(), "bad_slot_for_view", "(ux.show toolbar back)",
+            "does not support slot");
+    script_check_fail(
+            test_loc_here(), "bad_pos_kw", "(mouse (bad toolbar.open))", "expected 'pos'");
+    script_check_fail(
+            test_loc_here(), "bad_pos_trailing_dot", "(mouse (pos toolbar.))",
+            "empty ux element");
+    script_check_fail(
+            test_loc_here(), "bad_pos_elem", "(mouse (pos toolbar.nope))",
+            "unknown or hidden");
+    script_check_fail(
+            test_loc_here(), "pos_overflow",
+            "(mouse (pos toolbar.open (9223372036854775807 0)))", "position offset overflow");
+    script_check_fail(
+            test_loc_here(), "hidden_pos",
+            "(ux.hide toolbar) (mouse (pos toolbar.open))", "unknown or hidden");
+    script_check_fail(test_loc_here(), "trunc_frame", "(frame 1", "unexpected token");
+    script_check_fail(test_loc_here(), "trunc_frame_eof", "(frame", "unexpected eof");
+    script_check_fail(test_loc_here(), "stray_close", ")", "unexpected ')'");
+    script_check_fail(test_loc_here(), "malformed_top", "#bad", "invalid character");
+    script_check_fail(
+            test_loc_here(), "trunc_pos", "(mouse (pos toolbar.open", "unexpected token");
+    script_check_fail(
+            test_loc_here(), "bad_btn_state", "(button hold left)", "symbol 'hold' not in table");
+    script_check_fail(
+            test_loc_here(), "bad_btn", "(button down thumb)", "symbol 'thumb' not in table");
+    script_check_fail(
+            test_loc_here(), "bad_mod", "(click left (1 2) hyper)", "symbol 'hyper' not in table");
+    script_check_fail(test_loc_here(), "bad_key", "(key down nonexistent)", "unknown key");
+    script_check_fail(test_loc_here(), "bad_key_str", "(key down \"ab\")", "invalid key string");
+    script_check_fail(test_loc_here(), "bad_key_nl", "(key down \"\\n\")", "invalid key string");
+    script_check_fail(test_loc_here(), "bad_key_del", "(key down \"\x7f\")", "invalid key string");
+    script_check_fail(
+            test_loc_here(), "shot_no_gl", "(shot \"out.png\")", "requires headless engine");
+    script_check_fail(test_loc_here(), "shot_empty", "(shot \"\")", "invalid screenshot path");
+    script_check_fail(test_loc_here(), "shot_dpi_0", "(shot \"out.png\" 0)", "out of range");
+    script_check_fail(
+            test_loc_here(), "shot_dpi_big", "(shot \"x.png\" 65536)", "out of range");
+    static constexpr char shot_nul[] = "(shot \"x\0y.png\")";
+    script_check_fail_n(
+            test_loc_here(), "shot_nul", shot_nul, sizeof(shot_nul) - 1,
+            "invalid screenshot path");
+    script_check_fail(
+            test_loc_here(), "load_unimpl", "(load \"map.locus\")", "not implemented yet");
+
+    // Stops on first error without executing subsequent commands.
+    test_stderr_clear();
+    expect(!ux_script_run_mem("stop_first", "(bogus) (mouse (99 99))", 23, 0));
+    expect_ne(ev_mouse_pos().x, 99);
+
+    ux_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// headless EGL screenshot test
+// -----------------------------------------------------------------------------
+
+static void t_script_headless_shots(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_ux_shot_XXXXXX");
+    require(dir.ok);
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(320, 200),
+        .no_msaa = true,
+    })));
+
+    char shot1[PATH_MAX] = {0};
+    char shot2[PATH_MAX] = {0};
+    char shot3[PATH_MAX] = {0};
+    char shot4[PATH_MAX] = {0};
+    ux_join_path(shot1, sizeof(shot1), dir.path, "01_init.png");
+    ux_join_path(shot2, sizeof(shot2), dir.path, "02_hover.png");
+    ux_join_path(shot3, sizeof(shot3), dir.path, "03_hidden.png");
+    ux_join_path(shot4, sizeof(shot4), dir.path, "04_default_dpi.png");
+
+    // Capture toolbar rect before hiding it.
+    engine_step();
+    struct rect r_open = ux_elem_rect(ux_view_toolbar, str_lit("open"));
+    struct rect r_panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    expect_gt(r_open.w, 0);
+    expect_gt(r_panel.w, 0);
+
+    locus_cleanup(strbuf_free) struct strbuf script = {0};
+    strbuf_fmt(&script,
+            "(ux.reset)\n"
+            "(shot \"%s\")\n"
+            "(mouse (pos toolbar.open))\n"
+            "(shot \"%s\")\n"
+            "(ux.hide toolbar)\n"
+            "(shot \"%s\" 300)\n",
+            shot1, shot2, shot3);
+
+    expect(ux_script_run_mem("headless.cfg", strbuf_cstr(&script), script.len, 0));
+
+    // Omitting dpi inherits default_dpi passed to ux_script_run_mem().
+    locus_cleanup(strbuf_free) struct strbuf dpi_script = {0};
+    strbuf_fmt(&dpi_script, "(shot \"%s\")\n", shot4);
+    expect(ux_script_run_mem("dpi.cfg", strbuf_cstr(&dpi_script), dpi_script.len, 144));
+
+    engine_close();
+
+    locus_cleanup(image_free) struct image img1 = image_load(shot1);
+    locus_cleanup(image_free) struct image img2 = image_load(shot2);
+    locus_cleanup(image_free) struct image img3 = image_load(shot3);
+    locus_cleanup(image_free) struct image img4 = image_load(shot4);
+
+    require(!image_is_nil(img1));
+    require(!image_is_nil(img2));
+    require(!image_is_nil(img3));
+    require(!image_is_nil(img4));
+
+    expect_eq(img1.w, 320U);
+    expect_eq(img1.h, 200U);
+    expect_eq(img3.dpi_x, 300U);
+    expect_eq(img3.dpi_y, 300U);
+    expect_eq(img4.dpi_x, 144U);
+    expect_eq(img4.dpi_y, 144U);
+
+    // Hover changes pixels inside the 'open' button, while background stays identical.
+    expect(script_rects_differ(&img1, &img2, r_open));
+    expect(!script_rects_differ(&img1, &img2, make_rect(0, 100, 320, 100)));
+
+    // Hiding the toolbar changes pixels in the toolbar panel and leaves it black.
+    expect(script_rects_differ(&img1, &img3, r_panel));
+    struct rgba bg = *image_at(&img3, (uint32_t) (r_open.x + 2), (uint32_t) (r_open.y + 2));
+    expect_eq(bg.r, 0U);
+    expect_eq(bg.g, 0U);
+    expect_eq(bg.b, 0U);
+    expect_eq(bg.a, 255U);
+}
+
+
+// -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+static void script_fuzz_one(const uint8_t *data, size_t len)
+{
+    ux_reset();
+    ev_inject_reset();
+    test_stderr_clear();
+
+    char *buf = mem_alloc(len ? len : 1);
+    require_not_null(buf);
+    if (len && data) memcpy(buf, data, len);
+
+    (void) ux_script_run_mem("fuzz.cfg", buf, len, 0);
+    mem_free(buf);
+}
+
+static void t_script_fuzz(void)
+{
+    ux_test_begin();
+
+    static const char *const corpus[] = {
+        "(mouse (10 20))",
+        "(mouse (pos toolbar.open (1 -1)))",
+        "(mouse (pos toolbar))",
+        "(mouse.leave (5 5))",
+        "(button down left alt)",
+        "(key down escape ctrl)",
+        "(text \"abc\\n\")",
+        "(scroll (0.5 -1.5))",
+        "(ux.hide toolbar) (ux.show toolbar)",
+        "(click left (pos toolbar.save))",
+        "(press space shift)",
+        "(drag left (0 0) (20 20) 2)",
+        "(frame 2)",
+    };
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    while (test_fuzz_next(&fz)) {
+        const uint8_t *in = nullptr;
+        size_t len = 0;
+        if (test_fuzz_input(&fz, &in, &len)) {
+            script_fuzz_one(in, len);
+            continue;
+        }
+
+        uint8_t buf[256] = {0};
+        if (test_fuzz_bool(&fz)) {
+            const char *seed = corpus[test_fuzz_index(&fz, array_len(corpus))];
+            len = strlen(seed);
+            memcpy(buf, seed, len);
+            len = test_fuzz_mutate(&fz, buf, len, sizeof(buf));
+        }
+        else {
+            len = test_fuzz_len(&fz, 0, sizeof(buf));
+            test_fuzz_bytes(&fz, buf, len);
+        }
+
+        script_fuzz_one(buf, len);
+    }
+
+    ux_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case script_tests[] = {
+    test_case(script_primitives_and_pos),
+    test_case(script_file_and_stdin),
+    test_case(script_errors),
+    test_case(script_headless_shots),
+    test_fuzz_case(script_fuzz),
+};

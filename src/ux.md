@@ -13,11 +13,12 @@ status logging.
 | File | Role |
 | :--- | :--- |
 | [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`). |
-| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c` and `ux/ux_toolbar.c`. |
+| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_toolbar.c`, and `ux/ux_script.c`. |
 | [`ux/types.h`](ux/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
-| [`ux/ux.h`](ux/ux.h) | Slot/view enums, `struct ux_view_state` interface, `ux_init`/`ux_close`, visibility & logging APIs. |
-| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers, `ux_show`/`hide`/`toggle`, `ux_log*`. |
-| [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save` buttons; action handlers stubbed). |
+| [`ux/ux.h`](ux/ux.h) | Slot/view enums & parsers, `struct ux_view_state` interface, `ux_init`/`ux_close`, visibility, element lookup, logging, and script runner APIs. |
+| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers, `ux_show`/`hide`/`toggle`, `ux_elem_rect`/`pos`, `ux_log*`. |
+| [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save` buttons; `ux_toolbar_elem` lookup; action handlers stubbed). |
+| [`ux/ux_script.c`](ux/ux_script.c) | S-expression UI automation & visibility script runner (`ux_script_run_mem()`, `ux_script_run_file()`). |
 
 ## Slots & Views Architecture
 
@@ -34,9 +35,77 @@ objects and an active slot table `ux.slots[ux_slot_len]`:
 
 Each view populates a `struct ux_view_state`:
 - `state`: Opaque view-owned state pointer.
-- `slots`: Bitmask of `enum ux_slot` positions the view is allowed to occupy.
+- `slots`: Bitmask of `enum ux_slot` positions the view is allowed to occupy (`ux_slot_nil` for fixed chrome).
 - `panel`: Optional `struct ui_panel *` managed automatically on show/hide/event/render.
-- `fn`: Optional callbacks `{ free, show, hide, event, render }`.
+- `fn`: Optional callbacks `{ free, show, hide, event, render, elem }`.
+
+`ux_slot_parse()` and `ux_view_parse()` invert `ux_slot_str()` / `ux_view_str()`.
+`ux_elem_rect()` and `ux_elem_pos()` query laid-out bounds or center coordinates
+of visible views (supporting `"panel"` / empty for `state->panel->w.r` and
+delegating named widgets to `fn.elem`). Fixed-chrome views (`slots == ux_slot_nil`)
+toggle `state->panel` directly in `ux_show()`/`ux_hide()`/`ux_toggle()` and are
+restored by `ux_reset()`.
+
+## Automation Scripts (`ux/ux_script.c`)
+
+`ux_script_run_mem()` and `ux_script_run_file()` execute S-expression scripts
+(parsed via [`utils/config`](utils.md), `;` line comments, 1 MiB file/`stdin`
+cap; `"-"` reads `stdin`; 0-byte scripts are a no-op). Execution stops on the
+first error.
+
+### Frame Semantics
+
+- **Frame 0 auto-layout**: The first input or `(pos ...)` lookup renders an
+  initial frame via `engine_step()` so widgets have laid-out screen rects.
+- **Primitive batching**: Input and `ux.*` primitives inject into the current
+  pending frame and set `frame_dirty = true` without stepping, allowing multiple
+  events on one frame until `(frame [n])`.
+- **Auto-flush**: `(pos ...)`, `(shot ...)`, and multi-frame sugar (`click`,
+  `press`, `drag`) step a frame first whenever Frame 0 has not rendered or
+  `frame_dirty` is set.
+
+### Argument Forms
+
+| Form | Syntax | Notes |
+| :--- | :--- | :--- |
+| `<pos>` | `(<x> <y>)` or `(pos <view>[.<elem>] [(<dx> <dy>)])` | Logical DIP coordinates, or center of a visible widget (`<view>` alone defaults to `panel`; quotes allowed for `<view>.<elem>`; optional integer offset `(<dx> <dy>)`). |
+| `<btn>` | `left` \| `right` \| `middle` | Mouse button code (`enum ev_button_code`). |
+| `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed into `enum ev_mods`. |
+| `<key>` | Printable char symbol/string (`a`, `"-"`, `" "`) or special name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`. |
+| `<view>` | `toolbar` \| `status` \| `editor` | Must be registered in `ux.views[]`. |
+| `<slot>` | `back` \| `right` \| `left` | Must be in `ux.views[view].slots`. |
+
+### Command Reference
+
+| Command | Category | Effect |
+| :--- | :--- | :--- |
+| `(mouse <pos>)` | Primitive | Injects cursor move (`in = true`). |
+| `(mouse.leave <pos>)` | Primitive | Injects cursor leave (`in = false`). |
+| `(button <down\|up> <btn> [<mods>...])` | Primitive | Injects mouse button press or release. |
+| `(key <down\|up\|repeat> <key> [<mods>...])` | Primitive | Injects keyboard event. |
+| `(text "<utf8>")` | Primitive | Decodes UTF-8 string and injects each codepoint via `ev_inject_text()`. |
+| `(scroll (<dx> <dy>))` | Primitive | Injects floating-point scroll delta. |
+| `(ux.reset)` | Primitive | Calls `ux_reset()`. |
+| `(ux.show <view> [<slot>])` | Primitive | Calls `ux_show()` or `ux_show_slot()`. |
+| `(ux.hide <view>)` | Primitive | Calls `ux_hide()`. |
+| `(ux.toggle <view>)` | Primitive | Calls `ux_toggle()`. |
+| `(frame [<n>])` | Barrier | Steps `n` frames (`1..10000`, default `1`) and clears `frame_dirty`. |
+| `(click <btn> <pos> [<mods>...])` | Sugar | Flushes pending state, steps `mouse` + `button down`, then steps `button up`. |
+| `(press <key> [<mods>...])` | Sugar | Flushes pending state, steps `key down`, then steps `key up`. |
+| `(drag <btn> <pos0> <pos1> [<steps>])` | Sugar | Flushes, steps press at `pos0`, `steps` (`1..1000`, default `1`) interpolated move frames, then release at `pos1`. |
+| `(shot "<path>" [<dpi>])` | Output | Flushes, captures headless framebuffer (`engine_capture()`), and writes image (format from extension; optional `dpi` in `1..65535`, defaults to caller `default_dpi`). Requires headless mode. |
+| `(load "<path>")` | Stub | Forward hook for `.locus` map loading (currently errors as unimplemented). |
+
+```lisp
+; Capture initial UI, hovered toolbar button, and hidden-chrome view
+(ux.reset)
+(shot "out/01_initial.png")
+(mouse (pos toolbar.open))
+(shot "out/02_hover.png")
+(click left (pos toolbar.open (2 -1)))
+(ux.hide toolbar)
+(shot "out/03_hidden.png" 300)
+```
 
 ## Event vs. Render Ordering
 

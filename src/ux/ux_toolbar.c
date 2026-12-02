@@ -7,6 +7,7 @@
 static void ux_toolbar_free(void *);
 static void ux_toolbar_event(void *);
 static void ux_toolbar_render(void *, struct ui_layout *);
+static struct rect ux_toolbar_elem(void *, struct str elem);
 
 
 // -----------------------------------------------------------------------------
@@ -39,6 +40,7 @@ void ux_toolbar_init(struct ux_view_state *state)
             .free = ux_toolbar_free,
             .event = ux_toolbar_event,
             .render = ux_toolbar_render,
+            .elem = ux_toolbar_elem,
         },
     };
 }
@@ -72,4 +74,14 @@ static void ux_toolbar_render(void *state, struct ui_layout *layout)
     ui_button_render(&tb->new, layout);
     ui_button_render(&tb->open, layout);
     ui_button_render(&tb->save, layout);
+}
+
+static struct rect ux_toolbar_elem(void *state, struct str elem)
+{
+    struct ux_toolbar *tb = state;
+    if (str_eq(elem, str_lit("new")))   return tb->new.w.visible ? tb->new.w.r : rect_nil();
+    if (str_eq(elem, str_lit("open")))  return tb->open.w.visible ? tb->open.w.r : rect_nil();
+    if (str_eq(elem, str_lit("save")))  return tb->save.w.visible ? tb->save.w.r : rect_nil();
+    if (str_eq(elem, str_lit("panel"))) return tb->panel->w.visible ? tb->panel->w.r : rect_nil();
+    return rect_nil();
 }
