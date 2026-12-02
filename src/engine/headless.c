@@ -33,7 +33,7 @@ static EGLDisplay egl_platform_display(EGLenum platform, void *native)
     return EGL_NO_DISPLAY;
 }
 
-// Attempt to initialize a display and bind a current OpenGL 4.3 Core context
+// Attempt to initialize a display and bind a current OpenGL 4.5 Core context
 // without any window system. Since all headless rendering targets an explicit
 // FBO (engine.headless.target), no real default framebuffer is needed: bind
 // EGL_NO_SURFACE when EGL_KHR_surfaceless_context is available, or a dummy 1x1
@@ -67,7 +67,7 @@ static bool egl_try_display(EGLDisplay dpy)
 
     const EGLint ctx_attribs[] = {
         EGL_CONTEXT_MAJOR_VERSION, 4,
-        EGL_CONTEXT_MINOR_VERSION, 3,
+        EGL_CONTEXT_MINOR_VERSION, 5,
         EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
         EGL_NONE,
     };
@@ -102,7 +102,7 @@ static bool egl_try_display(EGLDisplay dpy)
     return false;
 }
 
-// Acquire a windowless EGL display + OpenGL 4.3 Core context without touching
+// Acquire a windowless EGL display + OpenGL 4.5 Core context without touching
 // X11 or Wayland:
 // 1. Try Mesa's surfaceless platform first (works on Mesa GPU drivers and
 //    llvmpipe with zero display server or DRM master access).
@@ -197,7 +197,7 @@ bool engine_init_headless(struct engine_headless_opts opts)
     }
 
     if (!egl_init_context()) {
-        err("failed to initialize headless EGL OpenGL 4.3 context");
+        err("failed to initialize headless EGL OpenGL 4.5 context");
         return false;
     }
 

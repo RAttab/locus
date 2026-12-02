@@ -121,3 +121,30 @@ static inline struct uv make_uv(float u0, float v0, float u1, float v1)
 
 static inline struct uv uv_top_down(void) { return make_uv(0.0f, 0.0f, 1.0f, 1.0f); }
 static inline struct uv uv_fbo(void)      { return make_uv(0.0f, 1.0f, 1.0f, 0.0f); }
+
+
+// -----------------------------------------------------------------------------
+// render_proj
+// -----------------------------------------------------------------------------
+
+struct render_proj { double x, y, w, h; };
+
+static inline struct render_proj make_render_proj(double x, double y, double w, double h)
+{
+    return (struct render_proj) { .x = x, .y = y, .w = w, .h = h };
+}
+
+static inline struct render_proj render_proj_rect(struct rect r)
+{
+    return make_render_proj((double) r.x, (double) r.y, (double) r.w, (double) r.h);
+}
+
+static inline struct render_proj render_proj_nil(void)
+{
+    return make_render_proj(0.0, 0.0, 0.0, 0.0);
+}
+
+static inline bool render_proj_is_nil(struct render_proj p)
+{
+    return p.x == 0.0 && p.y == 0.0 && p.w == 0.0 && p.h == 0.0;
+}

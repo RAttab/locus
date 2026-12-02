@@ -35,7 +35,7 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 ### Windowed Mode (default)
 
 1. `engine_populate()` — Ensures `~/.locus` exists on disk.
-2. `engine_init()` — Initializes GLFW, OpenGL 4.3, embedded shaders/textures/fonts, renderer, and `ux_init()`.
+2. `engine_init()` — Initializes GLFW, OpenGL 4.5, embedded shaders/textures/fonts, renderer, and `ux_init()`.
 3. `engine_loop()` — Runs the event + render-on-demand loop until window close.
 4. `engine_close()` — Tears down UX, UI, GL, and GLFW.
 
@@ -44,7 +44,7 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 Activated automatically by `--headless`, `--size`, `--scale`, `--no-msaa`, `--script`, `--eval`, `--shot`, `--dpi`, or `--software`:
 
 1. `setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1)` when `--software` is set.
-2. `engine_init_headless()` — Creates an offscreen EGL OpenGL 4.3 context and FBO render target sized to `size * scale` (skips `engine_populate()` so read-only/sandboxed `$HOME` environments work cleanly).
+2. `engine_init_headless()` — Creates an offscreen EGL OpenGL 4.5 context and FBO render target sized to `size * scale` (skips `engine_populate()` so read-only/sandboxed `$HOME` environments work cleanly).
 3. Runs configured actions in order, short-circuiting on failure:
    1. `--script <path|->` via `ux_script_run_file()`.
    2. `--eval <expr>` via `ux_script_run_mem()`.

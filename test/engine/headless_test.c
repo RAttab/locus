@@ -219,6 +219,12 @@ static void t_headless_init_and_metrics(void)
     expect(engine_has_gl());
     expect(engine_is_headless());
     expect(!engine_should_quit());
+
+    GLint gl_maj = 0, gl_min = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &gl_maj);
+    glGetIntegerv(GL_MINOR_VERSION, &gl_min);
+    expect_eq(gl_maj, 4);
+    expect_ge(gl_min, 5);
     expect(rect_eq(engine_area(), make_rect(0, 0, 1280, 800)));
     expect_eq(engine_viewport().w, 1280);
     expect_eq(engine_viewport().h, 800);

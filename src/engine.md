@@ -1,7 +1,7 @@
 # Module: `engine`
 
 Hardware and OS abstraction layer: encapsulated GLFW windowed DPI shell,
-OS clipboard, event-blocking frame loop, OpenGL 4.3 batched layered renderer,
+OS clipboard, event-blocking frame loop, OpenGL 4.5 batched layered renderer,
 hybrid raster/SDF FreeType font atlas, RLE TGA textures, and one-shot worker
 threads.
 
@@ -10,11 +10,11 @@ threads.
 | File(s) | Role |
 | :--- | :--- |
 | [`engine.h`](engine.h), [`engine.c`](engine.c) | Umbrella header and unity TU `#include`-ing `engine/*.c` and `glad/gl.c`. |
-| [`engine/glad/gl.h`](engine/glad/gl.h), [`engine/glad/gl.c`](engine/glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.3 Core profile (refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
-| [`engine/types.h`](engine/types.h) | `unit` (`int64_t`), `struct pos`, `struct dim`, `struct rect`, and `struct uv` geometry helpers. |
+| [`engine/glad/gl.h`](engine/glad/gl.h), [`engine/glad/gl.c`](engine/glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.5 Core profile (refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
+| [`engine/types.h`](engine/types.h) | `unit` (`int64_t`), `struct pos`, `struct dim`, `struct rect`, `struct uv`, and `struct render_proj` geometry helpers. |
 | [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | Shared `engine` singleton state, `gl_error()` debug hook, DPI-aware `engine_area()`/`viewport`/`scale`, shared subsystem init/close, `engine_step()`, `~/.locus` setup, and `engine_test_*` mock hooks. |
-| [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.3 initialization/teardown, resize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
-| [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.3 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
+| [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, resize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
+| [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API. |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Decodes embedded 32-bit RLE `.tga` images into mipmapped `GL_TEXTURE_2D`s in `textures_init()` (no built-in textures currently registered). |
@@ -25,10 +25,11 @@ threads.
 ## Subsystems
 
 ### 1. Lifecycle, Window (GLFW), & Headless (EGL) (`engine.c`, `window.c`, `headless.c`)
-- Opens a resizable, decorated OpenGL 4.3 Core window (`1280x800` clamped to
-  monitor workarea) with `GLFW_SCALE_FRAMEBUFFER`, 4x MSAA, `GL_DEBUG_OUTPUT`
-  hooked to `gl_error()`, native cursors (`engine_set_cursor`), and OS
-  clipboard (`engine_clipboard_set` / `engine_clipboard_get`).
+- Opens a resizable, decorated OpenGL 4.5 Core window (`1280x800` clamped to
+  monitor workarea) with `GLFW_SCALE_FRAMEBUFFER`, `GLFW_SRGB_CAPABLE`, 8-bit
+  stencil, 4x MSAA, `GL_DEBUG_OUTPUT` hooked to `gl_error()`, native cursors
+  (`engine_set_cursor`), and OS clipboard (`engine_clipboard_set` /
+  `engine_clipboard_get`).
 - Computes `engine_area()` in logical DIPs: uses `win_dim` directly when
   framebuffer differs from window size (Wayland fractional/2x scaling) or
   divides framebuffer by `engine_scale()` when `win_dim == viewport` (X11/1x).
@@ -36,7 +37,7 @@ threads.
   (or `glfwWaitEventsTimeout()` until the earliest `engine_wake_at(deadline)`)
   so idle CPU/GPU usage is zero; `engine_redraw()` sets an atomic flag and
   calls `glfwPostEmptyEvent()` for cross-thread wakeups.
-- **Headless EGL context (`engine_init_headless`)**: Initializes an OpenGL 4.3
+- **Headless EGL context (`engine_init_headless`)**: Initializes an OpenGL 4.5
   Core context without a window via `EGL_PLATFORM_SURFACELESS_MESA` (falling
   back to `EGL_PLATFORM_DEVICE_EXT` via `eglQueryDevicesEXT`), using
   `EGL_NO_SURFACE` when `EGL_KHR_surfaceless_context` is advertised or a 1x1

@@ -190,6 +190,39 @@ static void t_types_rect_clamp_cases(void)
     types_check_clamp(test_loc_here(), neg, make_pos(-50, 50), make_pos(-20, -5));
 }
 
+static void t_types_render_proj_ops(void)
+{
+    struct render_proj z = render_proj_nil();
+    expect(render_proj_is_nil(z));
+    expect_eq(z.x, 0.0);
+    expect_eq(z.y, 0.0);
+    expect_eq(z.w, 0.0);
+    expect_eq(z.h, 0.0);
+
+    expect(render_proj_is_nil(make_render_proj(-0.0, 0.0, -0.0, 0.0)));
+    expect(!render_proj_is_nil(make_render_proj(1.0, 0.0, 0.0, 0.0)));
+    expect(!render_proj_is_nil(make_render_proj(0.0, 1.0, 0.0, 0.0)));
+    expect(!render_proj_is_nil(make_render_proj(0.0, 0.0, 1.0, 0.0)));
+    expect(!render_proj_is_nil(make_render_proj(0.0, 0.0, 0.0, 1.0)));
+    expect(!render_proj_is_nil(make_render_proj(NAN, 0.0, 0.0, 0.0)));
+
+    struct render_proj p = make_render_proj(1.25, -2.5, 1280.5, 800.75);
+    expect(!render_proj_is_nil(p));
+    expect_eq(p.x, 1.25);
+    expect_eq(p.y, -2.5);
+    expect_eq(p.w, 1280.5);
+    expect_eq(p.h, 800.75);
+
+    struct render_proj r = render_proj_rect(make_rect(-10, 20, 640, 480));
+    expect(!render_proj_is_nil(r));
+    expect_eq(r.x, -10.0);
+    expect_eq(r.y, 20.0);
+    expect_eq(r.w, 640.0);
+    expect_eq(r.h, 480.0);
+
+    expect(render_proj_is_nil(render_proj_rect(rect_nil())));
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -202,4 +235,5 @@ static const struct test_case types_tests[] = {
     test_case(types_rect_contains_cases),
     test_case(types_rect_intersects_cases),
     test_case(types_rect_clamp_cases),
+    test_case(types_render_proj_ops),
 };

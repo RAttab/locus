@@ -32,6 +32,26 @@ static inline bool rgba_is_nil(struct rgba c)
     return !c.r && !c.g && !c.b && !c.a;
 }
 
+static inline uint32_t rgba_pack(struct rgba c)
+{
+    return ((uint32_t) c.a << 24)
+        | ((uint32_t) c.b << 16)
+        | ((uint32_t) c.g << 8)
+        | (uint32_t) c.r;
+}
+
+
+// -----------------------------------------------------------------------------
+// srgb
+// -----------------------------------------------------------------------------
+
+float srgb_u8_to_linear(uint8_t v);
+uint8_t linear_to_srgb_u8(float v);
+
+void rgba_to_linear_premul(struct rgba c, float out[4]);
+struct rgba rgba_unpremul_srgb(const float linear_premul[4]);
+struct rgba rgba_unpremul_srgb_u8(struct rgba srgb_premul);
+
 // -----------------------------------------------------------------------------
 // hsv
 // -----------------------------------------------------------------------------

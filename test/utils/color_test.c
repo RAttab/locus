@@ -76,6 +76,153 @@ static void t_color_rgba(void)
     color_check_rgba_eq(test_loc_here(), rgba_yellow(), make_rgba(0xCC, 0xCC, 0x00, 0xFF));
 }
 
+static void t_color_pack(void)
+{
+    expect_eq(rgba_pack(rgba_nil()), 0U);
+    expect_eq(rgba_pack(make_rgba(0x01, 0x00, 0x00, 0x00)), 0x00000001U);
+    expect_eq(rgba_pack(make_rgba(0x00, 0x01, 0x00, 0x00)), 0x00000100U);
+    expect_eq(rgba_pack(make_rgba(0x00, 0x00, 0x01, 0x00)), 0x00010000U);
+    expect_eq(rgba_pack(make_rgba(0x00, 0x00, 0x00, 0x01)), 0x01000000U);
+    expect_eq(rgba_pack(make_rgba(0x12, 0x34, 0x56, 0x78)), 0x78563412U);
+    expect_eq(rgba_pack(rgba_white()), 0xFFFFFFFFU);
+    expect_eq(rgba_pack(rgba_red()), 0xFF0000CCU);
+}
+
+
+// -----------------------------------------------------------------------------
+// srgb
+// -----------------------------------------------------------------------------
+
+static void t_color_srgb_lut_and_roundtrip(void)
+{
+    expect_eq(srgb_u8_to_linear(0), 0.0f);
+    expect_eq(srgb_u8_to_linear(255), 1.0f);
+
+    float prev = -1.0f;
+    for (uint32_t i = 0; i <= 255; ++i) {
+        uint8_t u = (uint8_t) i;
+        float lin = srgb_u8_to_linear(u);
+
+        double x = (double) i / 255.0;
+        float exp = (float) (x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4));
+
+        expect_eq_f(lin, exp, "i=%u", i);
+        expect_gt_f(lin, prev, "i=%u", i);
+        expect_eq_f(linear_to_srgb_u8(lin), u, "i=%u", i);
+        prev = lin;
+    }
+
+    // Piecewise transfer boundaries and midpoint
+    expect_eq(linear_to_srgb_u8(0.0f), 0U);
+    expect_eq(linear_to_srgb_u8(0.0031308f), 10U);
+    expect_eq(linear_to_srgb_u8(0.0031309f), 10U);
+    expect_eq(linear_to_srgb_u8(0.5f), 188U);
+    expect_eq(linear_to_srgb_u8(1.0f), 255U);
+
+    // Clamping: negative, NaN, and >= 1.0 / +inf
+    expect_eq(linear_to_srgb_u8(-0.0f), 0U);
+    expect_eq(linear_to_srgb_u8(-0.25f), 0U);
+    expect_eq(linear_to_srgb_u8(-INFINITY), 0U);
+    expect_eq(linear_to_srgb_u8(NAN), 0U);
+    expect_eq(linear_to_srgb_u8(-NAN), 0U);
+    expect_eq(linear_to_srgb_u8(1.0001f), 255U);
+    expect_eq(linear_to_srgb_u8(4.5f), 255U);
+    expect_eq(linear_to_srgb_u8(INFINITY), 255U);
+}
+
+static void t_color_linear_premul(void)
+{
+    float out[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    rgba_to_linear_premul(make_rgba(255, 128, 64, 0), out);
+    expect_eq(out[0], 0.0f);
+    expect_eq(out[1], 0.0f);
+    expect_eq(out[2], 0.0f);
+    expect_eq(out[3], 0.0f);
+
+    rgba_to_linear_premul(make_rgba(0, 128, 255, 255), out);
+    expect_eq(out[0], 0.0f);
+    expect_eq(out[1], srgb_u8_to_linear(128));
+    expect_eq(out[2], 1.0f);
+    expect_eq(out[3], 1.0f);
+
+    float a128 = 128.0f / 255.0f;
+    rgba_to_linear_premul(make_rgba(100, 188, 255, 128), out);
+    expect_near(out[0], srgb_u8_to_linear(100) * a128, 1e-6);
+    expect_near(out[1], srgb_u8_to_linear(188) * a128, 1e-6);
+    expect_near(out[2], a128, 1e-6);
+    expect_eq(out[3], a128);
+
+    // Round-trip via rgba_unpremul_srgb across alphas
+    static constexpr uint8_t alphas[] = { 1, 17, 64, 128, 192, 254, 255 };
+    static constexpr uint8_t chans[] = { 0, 1, 10, 64, 128, 188, 254, 255 };
+    for (size_t ai = 0; ai < array_len(alphas); ++ai) {
+        for (size_t ri = 0; ri < array_len(chans); ++ri) {
+            struct rgba in = make_rgba(chans[ri], chans[(ri + 3) % array_len(chans)], 255 - chans[ri], alphas[ai]);
+            float premul[4] = {0};
+            rgba_to_linear_premul(in, premul);
+            struct rgba back = rgba_unpremul_srgb(premul);
+            color_check_rgba_eq(test_loc_here(), back, in);
+        }
+    }
+}
+
+static void t_color_unpremul_srgb_cases(void)
+{
+    // Non-positive or NaN alpha yields rgba_nil()
+    color_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, 0.0f }), rgba_nil());
+    color_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, -0.25f }), rgba_nil());
+    color_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, -INFINITY }), rgba_nil());
+    color_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, NAN }), rgba_nil());
+
+    // HDR / out-of-range / NaN channels with mid-alpha
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_unpremul_srgb((const float[4]) { 1.0f, 0.25f, -0.5f, 0.5f }),
+            make_rgba(255, 188, 0, 128));
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_unpremul_srgb((const float[4]) { NAN, 0.5f, 0.0f, 0.5f }),
+            make_rgba(0, 255, 0, 128));
+
+    // Alpha >= 1.0 clamps output alpha to 255 while un-premultiplying by actual alpha
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_unpremul_srgb((const float[4]) { 0.5f, 0.0f, 1.5f, 1.5f }),
+            make_rgba(156, 0, 255, 255));
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, INFINITY }),
+            make_rgba(0, 0, 0, 255));
+}
+
+static void t_color_unpremul_srgb_u8_cases(void)
+{
+    // Alpha 0 -> rgba_nil()
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_unpremul_srgb_u8(make_rgba(200, 100, 50, 0)),
+            rgba_nil());
+
+    // Alpha 255 -> exact identity fast path
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_unpremul_srgb_u8(make_rgba(1, 127, 254, 255)),
+            make_rgba(1, 127, 254, 255));
+
+    // Mid-alpha un-premultiply in linear space (188 -> lin 0.503 -> /0.502 -> 255;
+    // 138 -> lin 0.254 -> /0.502 -> 189; 128 -> lin 0.216 -> /0.502 -> 175)
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_unpremul_srgb_u8(make_rgba(188, 128, 138, 128)),
+            make_rgba(255, 175, 189, 128));
+
+    // Premultiplied RGB exceeding alpha clamps to 255
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_unpremul_srgb_u8(make_rgba(255, 188, 0, 128)),
+            make_rgba(255, 255, 0, 128));
+}
+
 
 // -----------------------------------------------------------------------------
 // hsv
@@ -171,6 +318,11 @@ static void t_color_hsv_roundtrip(void)
 
 static const struct test_case color_tests[] = {
     test_case(color_rgba),
+    test_case(color_pack),
+    test_case(color_srgb_lut_and_roundtrip),
+    test_case(color_linear_premul),
+    test_case(color_unpremul_srgb_cases),
+    test_case(color_unpremul_srgb_u8_cases),
     test_case(color_hsv_from_rgb),
     test_case(color_hsv_to_rgb),
     test_case(color_hsv_roundtrip),
