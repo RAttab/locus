@@ -5,7 +5,7 @@
 
 
 // -----------------------------------------------------------------------------
-// buffer
+// state
 // -----------------------------------------------------------------------------
 
 constexpr render_layer render_layer_cap = 32;
@@ -29,7 +29,6 @@ union vertex_ptr
     struct vertex_tex *tex;
     struct vertex_font *font;
 };
-
 
 enum render_type : unsigned
 {
@@ -59,7 +58,28 @@ struct render_buffer
     arr(struct render_cmd) cmds;
 };
 
-static bool render_clip_active(struct rect *out);
+static struct
+{
+    struct
+    {
+        render_layer top, max;
+        render_layer stack[render_layer_cap];
+        size_t len;
+    } layers;
+
+    struct
+    {
+        struct rect stack[render_clip_cap];
+        size_t len;
+    } clip;
+
+    struct render_buffer buffer[render_layer_cap][render_type_len];
+} render;
+
+
+// -----------------------------------------------------------------------------
+// buffer
+// -----------------------------------------------------------------------------
 
 // Converts a top-down logical DIP clip rect (in engine_area()) into a bottom-up
 // physical framebuffer pixel rect { x, y, w, h } for glScissor().
@@ -241,6 +261,13 @@ static void render_buffer_reserve_index(struct render_buffer *buffer, size_t len
     arr_grow(&buffer->elems, len);
 }
 
+static bool render_clip_active(struct rect *out)
+{
+    if (!render.clip.len) return false;
+    *out = render.clip.stack[render.clip.len - 1];
+    return true;
+}
+
 static void render_buffer_push_index(
         struct render_buffer *buffer, union vertex_ptr ptr)
 {
@@ -344,29 +371,20 @@ static void render_buffer_draw(struct render_buffer *buffer)
     glBindVertexArray(0);
 }
 
+static struct render_buffer *render_buffer(
+        render_layer layer, enum render_type type)
+{
+    assert(layer < render.layers.top);
+    struct render_buffer *buffer = &render.buffer[layer][type];
+
+    render_buffer_init(buffer, type);
+    return buffer;
+}
+
 
 // -----------------------------------------------------------------------------
 // render
 // -----------------------------------------------------------------------------
-
-static struct
-{
-    struct
-    {
-        render_layer top, max;
-        render_layer stack[render_layer_cap];
-        size_t len;
-    } layers;
-
-    struct
-    {
-        struct rect stack[render_clip_cap];
-        size_t len;
-    } clip;
-
-    struct render_buffer buffer[render_layer_cap][render_type_len];
-} render;
-
 
 static void render_init(void)
 {
@@ -391,6 +409,34 @@ static void render_close(void)
 
     render.layers = (typeof(render.layers)) {0};
     render.clip = (typeof(render.clip)) {0};
+}
+
+void render_clear(void)
+{
+    if (engine_has_gl())
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    for (render_layer layer = 0; layer < render.layers.max; ++layer)
+        for (enum render_type type = 0; type < render_type_len; ++type)
+            render_buffer_clear(&render.buffer[layer][type]);
+
+    render.layers.top = render.layers.max = render.layers.len = 0;
+    render.clip.len = 0;
+}
+
+void render_draw(void)
+{
+    if (render.layers.len)
+        errf("unbalanced layer stack: %zu", render.layers.len);
+    if (render.clip.len)
+        errf("unbalanced clip stack: %zu", render.clip.len);
+
+    for (render_layer layer = 0; layer < render.layers.max; ++layer)
+        for (enum render_type type = 0; type < render_type_len; ++type)
+            render_buffer_draw(&render.buffer[layer][type]);
+
+    if (engine_has_gl())
+        glfwSwapBuffers(engine_window());
 }
 
 render_layer render_layer_push(render_layer n)
@@ -449,54 +495,9 @@ void render_clip_pop(void)
     render.clip.len--;
 }
 
-static bool render_clip_active(struct rect *out)
-{
-    if (!render.clip.len) return false;
-    *out = render.clip.stack[render.clip.len - 1];
-    return true;
-}
-
-void render_clear(void)
-{
-    if (engine_has_gl())
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    for (render_layer layer = 0; layer < render.layers.max; ++layer)
-        for (enum render_type type = 0; type < render_type_len; ++type)
-            render_buffer_clear(&render.buffer[layer][type]);
-
-    render.layers.top = render.layers.max = render.layers.len = 0;
-    render.clip.len = 0;
-}
-
-void render_draw(void)
-{
-    if (render.layers.len)
-        errf("unbalanced layer stack: %zu", render.layers.len);
-    if (render.clip.len)
-        errf("unbalanced clip stack: %zu", render.clip.len);
-
-    for (render_layer layer = 0; layer < render.layers.max; ++layer)
-        for (enum render_type type = 0; type < render_type_len; ++type)
-            render_buffer_draw(&render.buffer[layer][type]);
-
-    if (engine_has_gl())
-        glfwSwapBuffers(engine_window());
-}
-
-static struct render_buffer *render_buffer(
-        render_layer layer, enum render_type type)
-{
-    assert(layer < render.layers.top);
-    struct render_buffer *buffer = &render.buffer[layer][type];
-
-    render_buffer_init(buffer, type);
-    return buffer;
-}
-
 
 // -----------------------------------------------------------------------------
-// render
+// primitives
 // -----------------------------------------------------------------------------
 
 // We do our projection math with doubles because some of the coordinate systems
@@ -539,23 +540,6 @@ static inline union vertex_ptr render_push_prim(
     render_project_pos(v.prim->pos, layer, pos, area);
     render_project_rgba(v.prim->fg, fg);
     return v;
-}
-
-static inline union vertex_ptr render_push_font(
-        struct render_buffer *buffer,
-        render_layer layer, double px, double py, struct rect area,
-        float u, float v, const float fg[4], const float halo[4],
-        float sdf_mode, float halo_dist)
-{
-    union vertex_ptr vp = render_buffer_push_vertex(buffer);
-    render_project_pos_f(vp.font->pos, layer, px, py, area);
-    vp.font->uv[0] = u;
-    vp.font->uv[1] = v;
-    memcpy(vp.font->fg, fg, sizeof(vp.font->fg));
-    memcpy(vp.font->halo, halo, sizeof(vp.font->halo));
-    vp.font->sdf[0] = sdf_mode;
-    vp.font->sdf[1] = halo_dist;
-    return vp;
 }
 
 void render_line(
@@ -768,6 +752,28 @@ void render_circle_fill_a(
         render_buffer_push_index(buffer, vp[i]);
         render_buffer_push_index(buffer, vp[i + 1]);
     }
+}
+
+
+// -----------------------------------------------------------------------------
+// text
+// -----------------------------------------------------------------------------
+
+static inline union vertex_ptr render_push_font(
+        struct render_buffer *buffer,
+        render_layer layer, double px, double py, struct rect area,
+        float u, float v, const float fg[4], const float halo[4],
+        float sdf_mode, float halo_dist)
+{
+    union vertex_ptr vp = render_buffer_push_vertex(buffer);
+    render_project_pos_f(vp.font->pos, layer, px, py, area);
+    vp.font->uv[0] = u;
+    vp.font->uv[1] = v;
+    memcpy(vp.font->fg, fg, sizeof(vp.font->fg));
+    memcpy(vp.font->halo, halo, sizeof(vp.font->halo));
+    vp.font->sdf[0] = sdf_mode;
+    vp.font->sdf[1] = halo_dist;
+    return vp;
 }
 
 // Emits one glyph quad (4 vertices, 2 triangles) into the deferred layer buffer.

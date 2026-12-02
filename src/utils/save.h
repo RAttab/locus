@@ -106,6 +106,11 @@ size_t save_copy(struct save *dst, struct save *src, size_t len);
 void save_write_magic(struct save *, enum save_magic);
 [[nodiscard]] bool save_read_magic(struct save *, enum save_magic exp);
 
+
+// -----------------------------------------------------------------------------
+// containers
+// -----------------------------------------------------------------------------
+
 void save_write_htable(struct save *, const struct htable *);
 bool save_read_htable(struct save *, struct htable *);
 
@@ -114,6 +119,11 @@ bool save_read_vec32(struct save *, struct vec32 **);
 
 void save_write_vec64(struct save *, const struct vec64 *);
 bool save_read_vec64(struct save *, struct vec64 **);
+
+
+// -----------------------------------------------------------------------------
+// prof
+// -----------------------------------------------------------------------------
 
 void save_prof(struct save *);
 void save_prof_dump(struct save *);

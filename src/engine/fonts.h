@@ -7,7 +7,7 @@
 
 
 // -----------------------------------------------------------------------------
-// fonts
+// face
 // -----------------------------------------------------------------------------
 
 enum font_face : uint8_t
@@ -26,6 +26,11 @@ constexpr enum font_face font_face_cap = 16;
 
 enum font_face font_load_mem(const uint8_t *data, size_t len);
 enum font_face font_load_file(const char *path);
+
+
+// -----------------------------------------------------------------------------
+// spec
+// -----------------------------------------------------------------------------
 
 enum font_mode : uint8_t
 {
@@ -54,6 +59,11 @@ static inline bool font_spec_eq(struct font_spec a, struct font_spec b)
 {
     return a.face == b.face && a.mode == b.mode && a.px == b.px;
 }
+
+
+// -----------------------------------------------------------------------------
+// metrics
+// -----------------------------------------------------------------------------
 
 struct font_metrics
 {

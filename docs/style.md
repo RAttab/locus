@@ -10,16 +10,17 @@ and GNU extensions where they reduce boilerplate or catch bugs.
 - **Header banner**: Every `.h`, `.c`, `.S`, and `Makefile` starts with the
   4-line author + FreeBSD attribution comment.
 - **Include guards**: Always `#pragma once`. Never `#ifndef` guards.
-- **Section dividers**: Group related declarations/definitions under 80-column
-  dashed banners:
+- **Header & section organization**: Group related structs, enums, constants,
+  and functions logically together rather than dumping all types at the top and
+  all functions at the bottom. Separate each logical group with an 80-column
+  dashed section banner so headers and source files are visually distinct and
+  easy to scan. Mirror the header's section ordering in the corresponding `.c`
+  file, placing `static` helpers immediately before the functions that use them:
   ```c
   // -----------------------------------------------------------------------------
   // section_name
   // -----------------------------------------------------------------------------
   ```
-- **Logical header ordering**: Keep each `struct` / `enum` together with its
-  associated constants and functions in logical sections, rather than separating
-  all types at the top and all functions at the bottom.
 - **Unity modules & centralized `#include`s**:
   - Top-level modules expose `src/<mod>.h` (public umbrella header) and compile
     via a single `src/<mod>.c` translation unit that `#include`s implementation
@@ -87,6 +88,10 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
     default: { assert(false); }
     }
     ```
+- **Function size & decomposition**: Keep functions focused and concise. When
+  a function grows large or needs section comments to separate distinct phases,
+  extract each phase into a named `static` helper instead of commenting blocks
+  inline.
 
 ## Language, Memory, & Error Idioms
 
@@ -132,6 +137,11 @@ injections like `DB_RES` and `LOCUS_BUILD_PREFIX`).
   - Wrap statement-only macros in `do { ... } while (false)`.
   - Implement value-typed generic containers with parameterized include headers
     (`utils/vecx.h`, `utils/ringx.h`) that `#undef` all parameters at EOF.
+- **Conditional compilation (`#ifdef`)**: Do not scatter `#ifdef` blocks inside
+  function bodies. Isolate platform/toolchain-specific code into dedicated
+  helper functions defined under a single top-level `#ifdef` / `#else` /
+  `#endif` pair (with no-op/default stubs in `#else`) so call sites stay
+  unconditional C (see `test_afl_*` in [`test/fuzz.c`](../test/fuzz.c)).
 - **Compiler attributes & builtins (no raw `__` in module code)**:
   - **Rule**: C23 `[[...]]` attributes (standard `[[nodiscard]]`, `[[noreturn]]`,
     `[[fallthrough]]`, `[[maybe_unused]]` and `[[gnu::...]]` such as

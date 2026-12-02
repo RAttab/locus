@@ -28,15 +28,6 @@ void ui_input_style_default(struct ui_style *s)
 // input
 // -----------------------------------------------------------------------------
 
-static struct rect ui_input_inner(const struct ui_input *input)
-{
-    unit x = input->w.x + input->s.pad.w;
-    unit y = input->w.y + input->s.pad.h;
-    unit w = locus_max(input->w.w - (2 * input->s.pad.w), (unit) 0);
-    unit h = locus_max(input->w.h - (2 * input->s.pad.h), (unit) 0);
-    return make_rect(x, y, w, h);
-}
-
 struct ui_input ui_input_new_s(
         struct ui_panel *panel, const struct ui_input_style *s, size_t len)
 {
@@ -144,70 +135,15 @@ bool ui_input_get_symbol(struct ui_input *input, struct symbol *ret)
     return symbol_parse(input->buf.str, input->buf.len, ret) >= 0;
 }
 
-static void ui_input_render_caret(
-        const struct ui_input *input, render_layer layer,
-        struct rect inner, struct str text)
+static struct rect ui_input_inner(const struct ui_input *input)
 {
-    sys_ts blink = input->s.carret.blink;
-    if (blink <= 0) return;
-
-    sys_ts phase = sys_now() / blink;
-    engine_wake_at((phase + 1) * blink);
-    if ((phase % 2) == 0) return;
-
-    unit caret_x = font_cursor(input->s.font, text, input->carret).x;
-    unit line_h = font_metrics(input->s.font).line_h;
-    unit cx0 = locus_max(inner.x, inner.x + caret_x - input->scroll_x);
-    unit cx1 = locus_min(inner.x + inner.w, inner.x + caret_x - input->scroll_x + 2);
-    if (cx1 <= cx0) return;
-
-    struct rect carret = {
-        .x = cx0,
-        .y = inner.y,
-        .w = cx1 - cx0,
-        .h = locus_min(line_h, inner.h),
-    };
-    render_rect_fill(layer, input->s.carret.fg, carret);
+    unit x = input->w.x + input->s.pad.w;
+    unit y = input->w.y + input->s.pad.h;
+    unit w = locus_max(input->w.w - (2 * input->s.pad.w), (unit) 0);
+    unit h = locus_max(input->w.h - (2 * input->s.pad.h), (unit) 0);
+    return make_rect(x, y, w, h);
 }
 
-void ui_input_render(struct ui_input *input, struct ui_layout *layout)
-{
-    if (!input->w.visible) return;
-    ui_layout_add(layout, &input->w);
-    ui_input_scroll_update(input);
-    if (ui_widget_hover(input)) engine_set_cursor(engine_cursor_ibeam);
-
-    const render_layer layer_bg = render_layer_push(3);
-    const render_layer layer_fg = layer_bg + 1;
-    const render_layer layer_cursor = layer_bg + 2;
-
-    bool focused = ui_focus_element() == input && ui_widget_active(input);
-    render_rect_fill(layer_bg, input->s.bg, input->w.r);
-    if (focused)
-        ui_widget_render_focus(layer_fg, input);
-    else
-        render_rect_line(layer_fg, input->s.border, input->w.r);
-
-    struct rect inner = ui_input_inner(input);
-    if (inner.w <= 0 || inner.h <= 0) {
-        render_layer_pop();
-        return;
-    }
-
-    struct str text = strbuf_str(&input->buf);
-    if (text.len) {
-        render_clip_push(inner);
-        render_text(
-                layer_fg, input->s.font, input->s.fg,
-                make_pos(inner.x - input->scroll_x, inner.y), text);
-        render_clip_pop();
-    }
-
-    if (focused)
-        ui_input_render_caret(input, layer_cursor, inner, text);
-
-    render_layer_pop();
-}
 
 // -----------------------------------------------------------------------------
 // event
@@ -363,4 +299,74 @@ bool ui_input_event(struct ui_input *input)
     }
 
     return ret;
+}
+
+
+// -----------------------------------------------------------------------------
+// render
+// -----------------------------------------------------------------------------
+
+static void ui_input_render_caret(
+        const struct ui_input *input, render_layer layer,
+        struct rect inner, struct str text)
+{
+    sys_ts blink = input->s.carret.blink;
+    if (blink <= 0) return;
+
+    sys_ts phase = sys_now() / blink;
+    engine_wake_at((phase + 1) * blink);
+    if ((phase % 2) == 0) return;
+
+    unit caret_x = font_cursor(input->s.font, text, input->carret).x;
+    unit line_h = font_metrics(input->s.font).line_h;
+    unit cx0 = locus_max(inner.x, inner.x + caret_x - input->scroll_x);
+    unit cx1 = locus_min(inner.x + inner.w, inner.x + caret_x - input->scroll_x + 2);
+    if (cx1 <= cx0) return;
+
+    struct rect carret = {
+        .x = cx0,
+        .y = inner.y,
+        .w = cx1 - cx0,
+        .h = locus_min(line_h, inner.h),
+    };
+    render_rect_fill(layer, input->s.carret.fg, carret);
+}
+
+void ui_input_render(struct ui_input *input, struct ui_layout *layout)
+{
+    if (!input->w.visible) return;
+    ui_layout_add(layout, &input->w);
+    ui_input_scroll_update(input);
+    if (ui_widget_hover(input)) engine_set_cursor(engine_cursor_ibeam);
+
+    const render_layer layer_bg = render_layer_push(3);
+    const render_layer layer_fg = layer_bg + 1;
+    const render_layer layer_cursor = layer_bg + 2;
+
+    bool focused = ui_focus_element() == input && ui_widget_active(input);
+    render_rect_fill(layer_bg, input->s.bg, input->w.r);
+    if (focused)
+        ui_widget_render_focus(layer_fg, input);
+    else
+        render_rect_line(layer_fg, input->s.border, input->w.r);
+
+    struct rect inner = ui_input_inner(input);
+    if (inner.w <= 0 || inner.h <= 0) {
+        render_layer_pop();
+        return;
+    }
+
+    struct str text = strbuf_str(&input->buf);
+    if (text.len) {
+        render_clip_push(inner);
+        render_text(
+                layer_fg, input->s.font, input->s.fg,
+                make_pos(inner.x - input->scroll_x, inner.y), text);
+        render_clip_pop();
+    }
+
+    if (focused)
+        ui_input_render_caret(input, layer_cursor, inner, text);
+
+    render_layer_pop();
 }

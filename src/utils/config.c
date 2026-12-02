@@ -10,69 +10,6 @@
 // reader
 // -----------------------------------------------------------------------------
 
-static bool reader_init(struct reader *reader, const char *path)
-{
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) {
-        errf_errno("unable to open config '%s'", path);
-        return false;
-    }
-
-    struct stat st = {0};
-    if (fstat(fd, &st) == -1) {
-        errf_errno("unable to stat config '%s'", path);
-        close(fd);
-        return false;
-    }
-
-    if (st.st_size <= 0) {
-        errf("unable to mmap empty config '%s'", path);
-        close(fd);
-        return false;
-    }
-
-    size_t len = (size_t) st.st_size;
-    const char *ptr = mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
-
-    if (ptr == MAP_FAILED) {
-        errf_errno("unable to mmap config '%s'", path);
-        return false;
-    }
-
-    reader->file = (struct mfile) { .ptr = ptr, .len = len };
-    reader->ctx = token_ctx_alloc(
-            &reader->tok, path, reader->file.ptr, reader->file.len);
-    return true;
-}
-
-static bool reader_free(struct reader *reader)
-{
-    mfile_close(&reader->file);
-    if (!reader->ctx) return false;
-
-    bool ok = token_ctx_ok(reader->ctx);
-    token_ctx_free(reader->ctx);
-    reader->ctx = nullptr;
-    return ok;
-}
-
-bool reader_goto_close(struct reader *reader)
-{
-    size_t depth = 0;
-
-    struct token token = {0};
-    while (token_next(&reader->tok, &token)->type != token_nil) {
-        if (token.type == token_open) depth++;
-        else if (token.type == token_close) {
-            if (!depth) return true;
-            depth--;
-        }
-    }
-
-    return false;
-}
-
 enum token_type reader_peek(struct reader *reader)
 {
     struct token token = {0};
@@ -99,6 +36,22 @@ void reader_close(struct reader *reader)
 {
     struct token token = {0};
     token_expect(&reader->tok, &token, token_close);
+}
+
+bool reader_goto_close(struct reader *reader)
+{
+    size_t depth = 0;
+
+    struct token token = {0};
+    while (token_next(&reader->tok, &token)->type != token_nil) {
+        if (token.type == token_open) depth++;
+        else if (token.type == token_close) {
+            if (!depth) return true;
+            depth--;
+        }
+    }
+
+    return false;
 }
 
 size_t reader_until_close(struct reader *reader, char *dst, size_t cap)
@@ -184,64 +137,6 @@ void reader_expect(struct reader *reader, hash_val hash)
 // -----------------------------------------------------------------------------
 
 constexpr size_t writer_chunks = sys_page_len;
-
-static void writer_out(struct writer *writer, char val);
-
-static bool writer_init(struct writer *writer, const char *path)
-{
-    writer->path = path;
-    writer->depth = 0;
-
-    writer->fd = file_create_tmp(path, writer_chunks);
-    if (writer->fd < 0) goto fail_create;
-
-    const size_t cap = writer_chunks;
-    writer->base = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, writer->fd, 0);
-    if (writer->base == MAP_FAILED) {
-        errf_errno("unable to mmap config tmp file '%s'", path);
-        goto fail_mmap;
-    }
-
-    writer->end = writer->base + cap;
-    writer->it = writer->base;
-    return true;
-
-  fail_mmap:
-    writer->base = nullptr;
-    close(writer->fd);
-    writer->fd = -1;
-    file_tmp_unlink(path);
-  fail_create:
-    return false;
-}
-
-static bool writer_free(struct writer *writer)
-{
-    assert(writer->base);
-    assert(writer->fd >= 0);
-
-    writer_out(writer, '\n');
-
-    size_t len = writer->it - writer->base;
-    if (ftruncate(writer->fd, len) == -1)
-        failf_errno("unable to truncate '%d' to '%zu'", writer->fd, len);
-
-    if (msync(writer->base, len, MS_SYNC) == -1)
-        failf_errno("unable to msync '%d'", writer->fd);
-
-    if (munmap(writer->base, writer->end - writer->base) == -1)
-        failf_errno("unable to unmap writer for '%s'", writer->path);
-
-    writer->base = nullptr;
-    writer->it = nullptr;
-    writer->end = nullptr;
-
-    close(writer->fd);
-    writer->fd = -1;
-
-    file_tmp_swap(writer->path);
-    return true;
-}
 
 static void writer_ensure(struct writer *writer, size_t len)
 {
@@ -367,6 +262,109 @@ void writer_atom(struct writer *writer, const struct symbol *val)
 // -----------------------------------------------------------------------------
 // config
 // -----------------------------------------------------------------------------
+
+static bool reader_init(struct reader *reader, const char *path)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        errf_errno("unable to open config '%s'", path);
+        return false;
+    }
+
+    struct stat st = {0};
+    if (fstat(fd, &st) == -1) {
+        errf_errno("unable to stat config '%s'", path);
+        close(fd);
+        return false;
+    }
+
+    if (st.st_size <= 0) {
+        errf("unable to mmap empty config '%s'", path);
+        close(fd);
+        return false;
+    }
+
+    size_t len = (size_t) st.st_size;
+    const char *ptr = mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+
+    if (ptr == MAP_FAILED) {
+        errf_errno("unable to mmap config '%s'", path);
+        return false;
+    }
+
+    reader->file = (struct mfile) { .ptr = ptr, .len = len };
+    reader->ctx = token_ctx_alloc(
+            &reader->tok, path, reader->file.ptr, reader->file.len);
+    return true;
+}
+
+static bool reader_free(struct reader *reader)
+{
+    mfile_close(&reader->file);
+    if (!reader->ctx) return false;
+
+    bool ok = token_ctx_ok(reader->ctx);
+    token_ctx_free(reader->ctx);
+    reader->ctx = nullptr;
+    return ok;
+}
+
+static bool writer_init(struct writer *writer, const char *path)
+{
+    writer->path = path;
+    writer->depth = 0;
+
+    writer->fd = file_create_tmp(path, writer_chunks);
+    if (writer->fd < 0) goto fail_create;
+
+    const size_t cap = writer_chunks;
+    writer->base = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, writer->fd, 0);
+    if (writer->base == MAP_FAILED) {
+        errf_errno("unable to mmap config tmp file '%s'", path);
+        goto fail_mmap;
+    }
+
+    writer->end = writer->base + cap;
+    writer->it = writer->base;
+    return true;
+
+  fail_mmap:
+    writer->base = nullptr;
+    close(writer->fd);
+    writer->fd = -1;
+    file_tmp_unlink(path);
+  fail_create:
+    return false;
+}
+
+static bool writer_free(struct writer *writer)
+{
+    assert(writer->base);
+    assert(writer->fd >= 0);
+
+    writer_out(writer, '\n');
+
+    size_t len = writer->it - writer->base;
+    if (ftruncate(writer->fd, len) == -1)
+        failf_errno("unable to truncate '%d' to '%zu'", writer->fd, len);
+
+    if (msync(writer->base, len, MS_SYNC) == -1)
+        failf_errno("unable to msync '%d'", writer->fd);
+
+    if (munmap(writer->base, writer->end - writer->base) == -1)
+        failf_errno("unable to unmap writer for '%s'", writer->path);
+
+    writer->base = nullptr;
+    writer->it = nullptr;
+    writer->end = nullptr;
+
+    close(writer->fd);
+    writer->fd = -1;
+
+    file_tmp_swap(writer->path);
+    return true;
+}
 
 struct reader *config_read(struct config *config, const char *path)
 {
