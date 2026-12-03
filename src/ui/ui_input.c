@@ -323,7 +323,7 @@ static void ui_input_render_caret(
         .w = cx1 - cx0,
         .h = locus_min(line_h, inner.h),
     };
-    render_rect_fill(layer, input->s.carret.fg, carret);
+    render_rect(layer, carret, (struct render_rect_opts) { .fill = input->s.carret.fg });
 }
 
 void ui_input_render(struct ui_input *input, struct ui_layout *layout)
@@ -338,11 +338,11 @@ void ui_input_render(struct ui_input *input, struct ui_layout *layout)
     const render_layer layer_cursor = layer_bg + 2;
 
     bool focused = ui_focus_element() == input && ui_widget_active(input);
-    render_rect_fill(layer_bg, input->s.bg, input->w.r);
-    if (focused)
-        ui_widget_render_focus(layer_fg, input);
-    else
-        render_rect_line(layer_fg, input->s.border, input->w.r);
+    render_rect(layer_bg, input->w.r, (struct render_rect_opts) {
+        .fill = input->s.bg,
+        .stroke = focused ? ui_st.rgba.focus : input->s.border,
+        .stroke_px = 1.0f,
+    });
 
     struct rect inner = ui_input_inner(input);
     if (inner.w <= 0 || inner.h <= 0) {
@@ -354,8 +354,9 @@ void ui_input_render(struct ui_input *input, struct ui_layout *layout)
     if (text.len) {
         render_clip_push(inner);
         render_text(
-                layer_fg, input->s.font, input->s.fg,
-                make_pos(inner.x - input->scroll_x, inner.y), text);
+                layer_fg, input->s.font,
+                make_pos(inner.x - input->scroll_x, inner.y), text,
+                (struct render_text_opts) { .fg = input->s.fg });
         render_clip_pop();
     }
 

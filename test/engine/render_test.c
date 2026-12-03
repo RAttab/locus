@@ -7,23 +7,13 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static float render_check_ndc_x(unit x, struct rect area)
-{
-    return (float) ((((double) x - (double) area.x) * 2.0) / (double) area.w - 1.0);
-}
-
-static float render_check_ndc_y(unit y, struct rect area)
-{
-    return (float) -((((double) y - (double) area.y) * 2.0) / (double) area.h - 1.0);
-}
-
 static void render_check_clip_state(
         struct test_loc loc, bool exp_active, size_t exp_depth, struct rect exp_clip)
 {
     test_scope_push(loc, "exp_active=%d exp_depth=%zu", exp_active, exp_depth);
     struct rect got = {0};
     expect_eq(render_clip_active(&got), exp_active);
-    expect_eq(render.clip.len, exp_depth);
+    expect_eq(render_active_pass()->clip.len, exp_depth);
     if (exp_active) {
         expect_eq(got.x, exp_clip.x);
         expect_eq(got.y, exp_clip.y);
@@ -33,11 +23,11 @@ static void render_check_clip_state(
     test_scope_pop();
 }
 
-static void render_check_buffer_empty(
-        struct test_loc loc, render_layer l, enum render_type type)
+static void render_check_layer_empty(struct test_loc loc, render_layer l)
 {
-    test_scope_push(loc, "layer=%u type=%u", l, type);
-    const struct render_buffer *buf = &render.buffer[l][type];
+    test_scope_push(loc, "layer=%u", l);
+    const struct render_layer_buf *buf = &render_active_pass()->buf[l];
+    expect_eq(buf->quads.len, 0U);
     expect_eq(buf->verts.len, 0U);
     expect_eq(buf->elems.len, 0U);
     expect_eq(buf->cmds.len, 0U);
@@ -47,12 +37,14 @@ static void render_check_buffer_empty(
 static void render_check_cmd(
         struct test_loc loc,
         const struct render_cmd *cmd,
+        enum render_cmd_kind kind,
         uint32_t offset,
         uint32_t count,
         bool has_clip,
         struct rect clip)
 {
-    test_scope_push(loc, "off=%u count=%u has_clip=%d", offset, count, has_clip);
+    test_scope_push(loc, "kind=%u off=%u count=%u has_clip=%d", kind, offset, count, has_clip);
+    expect_eq(cmd->kind, kind);
     expect_eq(cmd->offset, offset);
     expect_eq(cmd->count, count);
     expect_eq(cmd->has_clip, has_clip);
@@ -81,6 +73,23 @@ static void render_check_scissor(
     test_scope_pop();
 }
 
+static void render_check_px(
+        struct test_loc loc,
+        const struct image *img,
+        uint32_t x,
+        uint32_t y,
+        struct rgba exp,
+        int tol)
+{
+    test_scope_push(loc, "px=(%u,%u) exp=(%u,%u,%u,%u)", x, y, exp.r, exp.g, exp.b, exp.a);
+    struct rgba got = *image_at((struct image *) img, x, y);
+    expect_le(abs((int) got.r - (int) exp.r), tol);
+    expect_le(abs((int) got.g - (int) exp.g), tol);
+    expect_le(abs((int) got.b - (int) exp.b), tol);
+    expect_le(abs((int) got.a - (int) exp.a), tol);
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // cases
@@ -90,41 +99,42 @@ static void t_render_layer_stack(void)
 {
     engine_test_begin();
 
-    expect_eq(render.layers.top, 0);
-    expect_eq(render.layers.len, 0);
+    struct render_pass *pass = render_active_pass();
+    expect_eq(pass->layers.top, 0);
+    expect_eq(pass->layers.len, 0);
 
     render_layer l0 = render_layer_push(3);
     expect_eq(l0, 0);
-    expect_eq(render.layers.top, 3);
-    expect_eq(render.layers.len, 1);
+    expect_eq(pass->layers.top, 3);
+    expect_eq(pass->layers.len, 1);
 
     render_layer l1 = render_layer_push(2);
     expect_eq(l1, 3);
-    expect_eq(render.layers.top, 5);
-    expect_eq(render.layers.len, 2);
+    expect_eq(pass->layers.top, 5);
+    expect_eq(pass->layers.len, 2);
 
     render_layer_pop();
-    expect_eq(render.layers.top, 3);
-    expect_eq(render.layers.len, 1);
+    expect_eq(pass->layers.top, 3);
+    expect_eq(pass->layers.len, 1);
 
     // max is still 5 while top is 3: push_max returns 5 and sets top to 6.
     render_layer ov = render_layer_push_max();
     expect_eq(ov, 5);
-    expect_eq(render.layers.top, 6);
-    expect_eq(render.layers.len, 2);
+    expect_eq(pass->layers.top, 6);
+    expect_eq(pass->layers.len, 2);
 
     render_layer_pop();
     render_layer_pop();
-    expect_eq(render.layers.top, 0);
-    expect_eq(render.layers.len, 0);
+    expect_eq(pass->layers.top, 0);
+    expect_eq(pass->layers.len, 0);
 
     // render_clear() resets max as well as top/depth.
     (void) render_layer_push(4);
     render_clear();
-    expect_eq(render.layers.top, 0);
-    expect_eq(render.layers.len, 0);
+    expect_eq(pass->layers.top, 0);
+    expect_eq(pass->layers.len, 0);
     expect_eq(render_layer_push_max(), 0);
-    expect_eq(render.layers.top, 1);
+    expect_eq(pass->layers.top, 1);
     render_layer_pop();
 
     engine_test_end();
@@ -152,9 +162,15 @@ static void t_render_clip_stack_and_intersection(void)
     render_clip_push(make_rect(200, 200, 30, 30));
     struct rect disjoint = {0};
     expect(render_clip_active(&disjoint));
-    expect_eq(render.clip.len, 3);
+    expect_eq(render_active_pass()->clip.len, 3);
     expect_eq(disjoint.w, 0);
     expect_eq(disjoint.h, 0);
+
+    // Empty clip skips emitting quads/meshes altogether.
+    render_layer l = render_layer_push(1);
+    render_rect(l, make_rect(0, 0, 100, 100), (struct render_rect_opts) { .fill = rgba_white() });
+    render_check_layer_empty(test_loc_here(), l);
+    render_layer_pop();
 
     render_clip_pop();
     render_check_clip_state(test_loc_here(), true, 2, make_rect(50, 40, 60, 60));
@@ -168,40 +184,7 @@ static void t_render_clip_stack_and_intersection(void)
     engine_test_end();
 }
 
-static void t_render_prim_lines(void)
-{
-    engine_test_begin();
-
-    render_layer base = render_layer_push(2);
-    const struct rgba red = make_rgba(255, 0, 0, 255);
-    const struct rgba blue = make_rgba(0, 0, 255, 255);
-
-    render_line(base, red, (struct line) { make_pos(0, 0), make_pos(100, 50) });
-    render_line_gradient(base, red, make_pos(10, 10), blue, make_pos(20, 20));
-    require(expect_eq(render.buffer[base][render_type_prim_line].verts.len, 4));
-    expect_eq(render.buffer[base][render_type_prim_line].elems.len, 4);
-
-    const struct vertex_prim *line_v = render.buffer[base][render_type_prim_line].verts.data.prim;
-    expect_near(line_v[2].fg[0], 1.0, 1e-4);
-    expect_near(line_v[2].fg[2], 0.0, 1e-4);
-    expect_near(line_v[3].fg[0], 0.0, 1e-4);
-    expect_near(line_v[3].fg[2], 1.0, 1e-4);
-
-    render_rect_line(base + 1, red, make_rect(10, 20, 30, 40));
-    expect_eq(render.buffer[base + 1][render_type_prim_line].verts.len, 4);
-    expect_eq(render.buffer[base + 1][render_type_prim_line].elems.len, 8);
-
-    render_layer_pop();
-    render_draw();
-    render_clear();
-
-    render_check_buffer_empty(test_loc_here(), base, render_type_prim_line);
-    render_check_buffer_empty(test_loc_here(), base + 1, render_type_prim_line);
-
-    engine_test_end();
-}
-
-static void t_render_prim_tris(void)
+static void t_render_prim_rects_and_lines(void)
 {
     engine_test_begin();
 
@@ -209,28 +192,64 @@ static void t_render_prim_tris(void)
     const struct rgba red = make_rgba(255, 0, 0, 255);
     const struct rgba blue = make_rgba(0, 0, 255, 255);
 
-    render_triangle(base, blue, (struct triangle) {
-            make_pos(0, 0), make_pos(10, 0), make_pos(0, 10),
+    // Rect emits 1 quad with physical center, half-extents, radius, and stroke_px.
+    render_rect(base, make_rect(10, 20, 50, 20), (struct render_rect_opts) {
+        .fill = red,
+        .stroke = blue,
+        .stroke_px = 2.0f,
+        .radius = 4.0f,
     });
-    expect_eq(render.buffer[base][render_type_prim_tri].verts.len, 3);
-    expect_eq(render.buffer[base][render_type_prim_tri].elems.len, 3);
+    const struct render_layer_buf *b0 = &render_active_pass()->buf[base];
+    require(expect_eq(b0->quads.len, 1U));
+    expect_near(b0->quads.v[0].rect[0], 35.0, 1e-4);
+    expect_near(b0->quads.v[0].rect[1], 30.0, 1e-4);
+    expect_near(b0->quads.v[0].rect[2], 25.0, 1e-4);
+    expect_near(b0->quads.v[0].rect[3], 10.0, 1e-4);
+    expect_near(b0->quads.v[0].aux0[0], 4.0, 1e-4);
+    expect_near(b0->quads.v[0].aux0[1], 2.0, 1e-4);
+    expect_eq(b0->quads.v[0].meta[0], rgba_pack(red));
+    expect_eq(b0->quads.v[0].meta[1], rgba_pack(blue));
+    expect_eq(b0->quads.v[0].meta[2], (uint32_t) render_quad_rect);
 
-    render_rect_fill(base + 1, red, make_rect(10, 10, 50, 20));
-    expect_eq(render.buffer[base + 1][render_type_prim_tri].verts.len, 4);
-    expect_eq(render.buffer[base + 1][render_type_prim_tri].elems.len, 6);
+    // Zero/negative rect dimensions emit nothing.
+    render_rect(base + 2, make_rect(10, 10, 0, 20), (struct render_rect_opts) { .fill = red });
+    render_rect(base + 2, make_rect(10, 10, 20, -5), (struct render_rect_opts) { .fill = red });
+    render_check_layer_empty(test_loc_here(), base + 2);
 
-    // Zero or negative fill rect dimensions emit nothing.
-    render_rect_fill(base + 2, red, make_rect(10, 10, 0, 20));
-    render_rect_fill(base + 2, red, make_rect(10, 10, 20, -5));
-    render_check_buffer_empty(test_loc_here(), base + 2, render_type_prim_tri);
+    // Lines: solid defaults b_fg=a_fg; gradient stores distinct colors; round cap extends rect.z.
+    render_line(base + 1, (struct line) { make_pos(0, 10), make_pos(100, 10) },
+            (struct render_line_opts) { .a_fg = red, .width = 4.0f, .cap = render_cap_round });
+    render_line(base + 1, (struct line) { make_pos(10, 10), make_pos(10, 30) },
+            (struct render_line_opts) {
+                .a_fg = red, .b_fg = blue, .width = 2.0f, .cap = render_cap_butt,
+            });
+
+    const struct render_layer_buf *b1 = &render_active_pass()->buf[base + 1];
+    require(expect_eq(b1->quads.len, 2U));
+    expect_near(b1->quads.v[0].rect[0], 50.0, 1e-4);
+    expect_near(b1->quads.v[0].rect[1], 10.0, 1e-4);
+    expect_near(b1->quads.v[0].rect[2], 52.0, 1e-4); // half_len (50) + half_w (2)
+    expect_near(b1->quads.v[0].rect[3], 2.0, 1e-4);
+    expect_near(b1->quads.v[0].aux0[0], 50.0, 1e-4);
+    expect_near(b1->quads.v[0].aux0[1], 2.0, 1e-4);
+    expect_eq(b1->quads.v[0].meta[0], rgba_pack(red));
+    expect_eq(b1->quads.v[0].meta[1], rgba_pack(red));
+    expect_eq(b1->quads.v[0].meta[2], (uint32_t) render_quad_line);
+    expect_eq(b1->quads.v[0].meta[3], (uint32_t) render_cap_round);
+
+    expect_near(b1->quads.v[1].rect[2], 10.0, 1e-4); // butt cap: no extension
+    expect_near(b1->quads.v[1].aux1[0], 0.0, 1e-4);
+    expect_near(b1->quads.v[1].aux1[1], 1.0, 1e-4);
+    expect_eq(b1->quads.v[1].meta[0], rgba_pack(red));
+    expect_eq(b1->quads.v[1].meta[1], rgba_pack(blue));
+    expect_eq(b1->quads.v[1].meta[3], (uint32_t) render_cap_butt);
 
     render_layer_pop();
     render_draw();
     render_clear();
 
-    render_check_buffer_empty(test_loc_here(), base, render_type_prim_tri);
-    render_check_buffer_empty(test_loc_here(), base + 1, render_type_prim_tri);
-
+    render_check_layer_empty(test_loc_here(), base);
+    render_check_layer_empty(test_loc_here(), base + 1);
     engine_test_end();
 }
 
@@ -238,25 +257,47 @@ static void t_render_prim_circles(void)
 {
     engine_test_begin();
 
-    render_layer base = render_layer_push(1);
+    render_layer base = render_layer_push(2);
     const struct rgba red = make_rgba(255, 0, 0, 255);
     const struct rgba blue = make_rgba(0, 0, 255, 255);
+    const struct rgba white = make_rgba(255, 255, 255, 255);
 
-    render_circle_line(base, red, make_pos(200, 200), 40, 3);
-    expect_eq(render.buffer[base][render_type_prim_line].verts.len, 12);
-    expect_eq(render.buffer[base][render_type_prim_line].elems.len, 24);
+    // Solid or 2-color gradient circle emits 1 quad.
+    render_circle(base, make_pos(200, 200), 40.0, (struct render_circle_opts) {
+        .center = red,
+        .edge = blue,
+    });
+    const struct render_layer_buf *b0 = &render_active_pass()->buf[base];
+    require(expect_eq(b0->quads.len, 1U));
+    expect_eq(b0->quads.v[0].meta[0], rgba_pack(red));
+    expect_eq(b0->quads.v[0].meta[1], rgba_pack(blue));
+    expect_eq(b0->quads.v[0].meta[2], (uint32_t) render_quad_circle);
 
-    render_circle_fill(base, red, blue, make_pos(200, 200), 40, 3);
-    expect_eq(render.buffer[base][render_type_prim_tri].verts.len, 13);
-    expect_eq(render.buffer[base][render_type_prim_tri].elems.len, 36);
+    // Gradient + stroke emits 2 quads (fill gradient disc + ring stroke).
+    render_circle(base + 1, make_pos(100, 100), 30.0, (struct render_circle_opts) {
+        .center = red,
+        .edge = blue,
+        .stroke = white,
+        .stroke_px = 3.0f,
+    });
+    const struct render_layer_buf *b1 = &render_active_pass()->buf[base + 1];
+    require(expect_eq(b1->quads.len, 2U));
+    expect_eq(b1->quads.v[0].meta[0], rgba_pack(red));
+    expect_eq(b1->quads.v[0].meta[1], rgba_pack(blue));
+    expect_near(b1->quads.v[0].aux0[1], 0.0, 1e-4);
+    expect_eq(b1->quads.v[1].meta[0], rgba_pack(rgba_nil()));
+    expect_eq(b1->quads.v[1].meta[1], rgba_pack(white));
+    expect_near(b1->quads.v[1].aux0[1], 3.0, 1e-4);
+
+    // Degenerate radius emits nothing.
+    render_circle(base + 1, make_pos(100, 100), 0.0, (struct render_circle_opts) { .center = red });
+    render_circle(base + 1, make_pos(100, 100), -5.0, (struct render_circle_opts) { .center = red });
+    expect_eq(b1->quads.len, 2U);
 
     render_layer_pop();
-    render_draw();
     render_clear();
-
-    render_check_buffer_empty(test_loc_here(), base, render_type_prim_line);
-    render_check_buffer_empty(test_loc_here(), base, render_type_prim_tri);
-
+    render_check_layer_empty(test_loc_here(), base);
+    render_check_layer_empty(test_loc_here(), base + 1);
     engine_test_end();
 }
 
@@ -267,60 +308,46 @@ static void t_render_cmd_coalescing_and_clip(void)
     const struct rgba white = make_rgba(255, 255, 255, 255);
     const struct font_spec f = make_font(font_face_ui, 16);
     render_layer l = render_layer_push(1);
+    const struct render_layer_buf *buf = &render_active_pass()->buf[l];
 
-    // Consecutive unclipped draws coalesce into a single draw command.
-    render_rect_line(l, white, make_rect(10, 10, 40, 20));
-    render_line(l, white, (struct line) { make_pos(0, 0), make_pos(20, 20) });
-    expect_eq(render.buffer[l][render_type_prim_line].elems.len, 10);
-    require(expect_eq(render.buffer[l][render_type_prim_line].cmds.len, 1));
+    // Consecutive quad_prim draws coalesce regardless of shape (rect, line, circle).
+    render_rect(l, make_rect(10, 10, 40, 20), (struct render_rect_opts) { .fill = white });
+    render_line(l, (struct line) { make_pos(0, 0), make_pos(20, 20) },
+            (struct render_line_opts) { .a_fg = white });
+    render_circle(l, make_pos(50, 50), 10.0, (struct render_circle_opts) { .center = white });
+    expect_eq(buf->quads.len, 3U);
+    require(expect_eq(buf->cmds.len, 1U));
     render_check_cmd(
-            test_loc_here(), &render.buffer[l][render_type_prim_line].cmds.v[0],
-            0, 10, false, rect_nil());
+            test_loc_here(), &buf->cmds.v[0], render_cmd_quad_prim,
+            0, 3, false, rect_nil());
 
-    // Clipping splits commands for lines, tris, and text; identical clip coalesces.
+    // Submission order is preserved within the layer: prim -> font -> prim under clip.
     const struct rect c1 = make_rect(20, 30, 100, 60);
     const struct rect c2 = make_rect(40, 40, 50, 30);
     render_clip_push(c1);
-    render_rect_line(l, white, make_rect(0, 0, 200, 200));
-    render_rect_fill(l, white, make_rect(0, 0, 200, 200));
-    render_circle_fill(l, white, white, make_pos(50, 50), 20, 2);
-    render_text(l, f, white, make_pos(25, 35), str_lit("ab"));
+    render_rect(l, make_rect(0, 0, 200, 200), (struct render_rect_opts) { .fill = white });
+    render_text(l, f, make_pos(25, 35), str_lit("ab"), (struct render_text_opts) { .fg = white });
+    render_rect(l, make_rect(10, 10, 20, 20), (struct render_rect_opts) { .fill = white });
 
     // Nested clip intersects c1 & c2 -> { 40, 40, 50, 30 } and starts a new cmd.
     render_clip_push(c2);
-    render_rect_line(l, white, make_rect(35, 35, 80, 40));
-    render_text(l, f, white, make_pos(45, 45), str_lit("c"));
+    render_text(l, f, make_pos(45, 45), str_lit("c"), (struct render_text_opts) { .fg = white });
     render_clip_pop();
     render_clip_pop();
 
     // Unclipped draw after pop starts a fresh unclipped cmd.
-    render_rect_line(l, white, make_rect(0, 0, 10, 10));
+    render_rect(l, make_rect(0, 0, 10, 10), (struct render_rect_opts) { .fill = white });
 
-    // Line buffer: [unclipped 10] [c1 8] [c2 8] [unclipped 8].
-    require(expect_eq(render.buffer[l][render_type_prim_line].cmds.len, 4));
-    const struct render_cmd *line_cmds = render.buffer[l][render_type_prim_line].cmds.v;
-    render_check_cmd(test_loc_here(), &line_cmds[1], 10, 8, true, c1);
-    render_check_cmd(test_loc_here(), &line_cmds[2], 18, 8, true, c2);
-    render_check_cmd(test_loc_here(), &line_cmds[3], 26, 8, false, rect_nil());
-
-    // Tri buffer: rect_fill (6) + circle_fill (24) coalesced under c1.
-    require(expect_eq(render.buffer[l][render_type_prim_tri].cmds.len, 1));
-    render_check_cmd(
-            test_loc_here(), &render.buffer[l][render_type_prim_tri].cmds.v[0],
-            0, 30, true, c1);
-
-    // Font buffer: "ab" (12) under c1, "c" (6) under c2.
-    require(expect_eq(render.buffer[l][render_type_font].cmds.len, 2));
-    const struct render_cmd *font_cmds = render.buffer[l][render_type_font].cmds.v;
-    render_check_cmd(test_loc_here(), &font_cmds[0], 0, 12, true, c1);
-    render_check_cmd(test_loc_here(), &font_cmds[1], 12, 6, true, c2);
+    require(expect_eq(buf->cmds.len, 6U));
+    render_check_cmd(test_loc_here(), &buf->cmds.v[1], render_cmd_quad_prim, 3, 1, true, c1);
+    render_check_cmd(test_loc_here(), &buf->cmds.v[2], render_cmd_quad_font, 4, 2, true, c1);
+    render_check_cmd(test_loc_here(), &buf->cmds.v[3], render_cmd_quad_prim, 6, 1, true, c1);
+    render_check_cmd(test_loc_here(), &buf->cmds.v[4], render_cmd_quad_font, 7, 1, true, c2);
+    render_check_cmd(test_loc_here(), &buf->cmds.v[5], render_cmd_quad_prim, 8, 1, false, rect_nil());
 
     render_layer_pop();
     render_clear();
-    render_check_buffer_empty(test_loc_here(), l, render_type_prim_line);
-    render_check_buffer_empty(test_loc_here(), l, render_type_prim_tri);
-    render_check_buffer_empty(test_loc_here(), l, render_type_font);
-
+    render_check_layer_empty(test_loc_here(), l);
     engine_test_end();
 }
 
@@ -367,43 +394,55 @@ static void t_render_scissor_rect(void)
     engine_test_end();
 }
 
-static void t_render_text_raster(void)
+static void t_render_text_raster_and_rotation(void)
 {
     engine_test_begin();
 
     const struct rgba fg = make_rgba(255, 255, 255, 255);
-    const struct rect area = engine_area();
+    const struct render_proj area = render_proj_rect(engine_area());
 
-    // Empty and whitespace-only strings emit 0 vertices.
-    render_layer l = render_layer_push(2);
+    // Empty and whitespace-only strings emit 0 quads.
+    render_layer l = render_layer_push(3);
     const struct font_spec f_raster = make_font(font_face_mono, 16);
-    render_text(l, f_raster, fg, make_pos(10, 10), str_nil());
-    render_text(l, f_raster, fg, make_pos(10, 10), str_lit("  \n "));
-    expect_eq(render.buffer[l][render_type_font].verts.len, 0);
+    render_text(l, f_raster, make_pos(10, 10), str_nil(), (struct render_text_opts) { .fg = fg });
+    render_text(l, f_raster, make_pos(10, 10), str_lit("  \n "), (struct render_text_opts) { .fg = fg });
+    const struct render_pass *pass = render_active_pass();
+    expect_eq(pass->buf[l].quads.len, 0U);
 
-    // "a b\nc" -> 3 visible glyphs = 12 vertices, 18 indices.
-    render_text(l, f_raster, fg, make_pos(10, 10), str_lit("a b\nc"));
-    require(expect_eq(render.buffer[l][render_type_font].verts.len, 12));
-    expect_eq(render.buffer[l][render_type_font].elems.len, 18);
+    // "a b\nc" -> 3 visible glyphs = 3 quads.
+    render_text(l, f_raster, make_pos(10, 10), str_lit("a b\nc"), (struct render_text_opts) { .fg = fg });
+    require(expect_eq(pass->buf[l].quads.len, 3U));
+    expect_gt(pass->buf[l].quads.v[2].rect[1], pass->buf[l].quads.v[0].rect[1]); // newline increases Y
 
-    const struct vertex_font *fv0 = render.buffer[l][render_type_font].verts.data.font;
-    expect_lt(fv0[8].pos[1], fv0[0].pos[1]);
+    // Real FreeType raster glyph UVs & aux1.zw={0, 0}.
+    render_text(l + 1, f_raster, make_pos(100, 100), str_lit("M"),
+            (struct render_text_opts) { .fg = fg, .area = area });
+    require(expect_eq(pass->buf[l + 1].quads.len, 1U));
 
-    // Real FreeType raster glyph UVs & sdf={0, 0}.
-    render_text_a(l + 1, f_raster, fg, make_pos(100, 100), area, str_lit("M"));
-    require(expect_eq(render.buffer[l + 1][render_type_font].verts.len, 4));
+    const struct gpu_quad *q1 = &pass->buf[l + 1].quads.v[0];
+    expect_near(q1->aux1[0], 1.0, 1e-4);
+    expect_near(q1->aux1[1], 0.0, 1e-4);
+    expect_near(q1->aux1[2], 0.0, 1e-4);
+    expect_near(q1->aux1[3], 0.0, 1e-4);
+    expect_lt(q1->aux0[0], q1->aux0[2]);
+    expect_lt(q1->aux0[1], q1->aux0[3]);
+    expect_eq(q1->meta[2], 0U); // pad == 0 for font quads
 
-    const struct vertex_font *fv1 = render.buffer[l + 1][render_type_font].verts.data.font;
-    expect_near(fv1[0].sdf[0], 0.0, 1e-4);
-    expect_near(fv1[0].sdf[1], 0.0, 1e-4);
-    expect_lt(fv1[0].uv[0], fv1[3].uv[0]);
-    expect_lt(fv1[0].uv[1], fv1[3].uv[1]);
+    // Rotated SDF text sets (cos_a, sin_a) in aux1.xy and rotates glyph centers around pos.
+    const struct font_spec f_sdf = make_font_sdf(font_face_mono, 32);
+    render_text(l + 2, f_sdf, make_pos(200, 200), str_lit("AB"),
+            (struct render_text_opts) { .fg = fg, .angle = f32_pi * 0.5f });
+    require(expect_eq(pass->buf[l + 2].quads.len, 2U));
+    const struct gpu_quad *qr = &pass->buf[l + 2].quads.v[0];
+    expect_near(qr->aux1[0], 0.0, 1e-4);
+    expect_near(qr->aux1[1], 1.0, 1e-4);
+    expect_gt(pass->buf[l + 2].quads.v[1].rect[1], pass->buf[l + 2].quads.v[0].rect[1]);
 
     render_layer_pop();
     render_clear();
-    render_check_buffer_empty(test_loc_here(), l, render_type_font);
-    render_check_buffer_empty(test_loc_here(), l + 1, render_type_font);
-
+    render_check_layer_empty(test_loc_here(), l);
+    render_check_layer_empty(test_loc_here(), l + 1);
+    render_check_layer_empty(test_loc_here(), l + 2);
     engine_test_end();
 }
 
@@ -413,73 +452,79 @@ static void t_render_text_halo(void)
 
     const struct rgba fg = make_rgba(255, 255, 255, 255);
     const struct rgba halo = make_rgba(255, 0, 0, 255);
-    const struct rect area = engine_area();
+    const struct render_proj area = render_proj_rect(engine_area());
 
     render_layer l = render_layer_push(1);
     const struct font_spec f_sdf = make_font_sdf(font_face_mono, 32);
 
-    // SDF halo mode emits sdf = {1.0, halo_dist > 0} and halo RGBA.
-    render_text_halo_a(
-            l, f_sdf, fg, halo, 4.0f, make_pos(200, 200), area, str_lit("A"));
-    require(expect_eq(render.buffer[l][render_type_font].verts.len, 4));
+    // SDF halo mode emits aux1.zw = {1.0, halo_dist > 0} and halo RGBA.
+    render_text(l, f_sdf, make_pos(200, 200), str_lit("A"), (struct render_text_opts) {
+        .fg = fg, .halo = halo, .halo_px = 4.0f, .area = area,
+    });
+    const struct render_layer_buf *buf = &render_active_pass()->buf[l];
+    require(expect_eq(buf->quads.len, 1U));
 
-    const struct vertex_font *fv = render.buffer[l][render_type_font].verts.data.font;
-    expect_near(fv[0].sdf[0], 1.0, 1e-4);
-    expect_gt(fv[0].sdf[1], 0.0);
-    expect_le(fv[0].sdf[1], 0.4501);
-    expect_near(fv[0].halo[0], 1.0, 1e-4);
-    expect_near(fv[0].halo[1], 0.0, 1e-4);
+    expect_near(buf->quads.v[0].aux1[2], 1.0, 1e-4);
+    expect_gt(buf->quads.v[0].aux1[3], 0.0);
+    expect_le(buf->quads.v[0].aux1[3], 0.4501);
+    expect_eq(buf->quads.v[0].meta[1], rgba_pack(halo));
 
-    // SDF with halo_px <= 0 or rgba_nil() halo emits sdf = {1.0, 0.0}.
-    render_text_halo_a(
-            l, f_sdf, fg, halo, 0.0f, make_pos(200, 200), area, str_lit("A"));
-    render_text_halo_a(
-            l, f_sdf, fg, halo, -2.0f, make_pos(200, 200), area, str_lit("A"));
-    render_text_halo_a(
-            l, f_sdf, fg, rgba_nil(), 4.0f, make_pos(200, 200), area, str_lit("A"));
-    require(expect_eq(render.buffer[l][render_type_font].verts.len, 16));
-    fv = render.buffer[l][render_type_font].verts.data.font;
+    // SDF with halo_px <= 0 or rgba_nil() halo emits aux1.zw = {1.0, 0.0}.
+    render_text(l, f_sdf, make_pos(200, 200), str_lit("A"), (struct render_text_opts) {
+        .fg = fg, .halo = halo, .halo_px = 0.0f, .area = area,
+    });
+    render_text(l, f_sdf, make_pos(200, 200), str_lit("A"), (struct render_text_opts) {
+        .fg = fg, .halo = halo, .halo_px = -2.0f, .area = area,
+    });
+    render_text(l, f_sdf, make_pos(200, 200), str_lit("A"), (struct render_text_opts) {
+        .fg = fg, .halo = rgba_nil(), .halo_px = 4.0f, .area = area,
+    });
+    require(expect_eq(buf->quads.len, 4U));
     for (size_t q = 1; q <= 3; ++q) {
-        expect_near(fv[q * 4].sdf[0], 1.0, 1e-4);
-        expect_near(fv[q * 4].sdf[1], 0.0, 1e-4);
+        expect_near(buf->quads.v[q].aux1[2], 1.0, 1e-4);
+        expect_near(buf->quads.v[q].aux1[3], 0.0, 1e-4);
     }
 
     render_layer_pop();
     render_clear();
-    render_check_buffer_empty(test_loc_here(), l, render_type_font);
-
+    render_check_layer_empty(test_loc_here(), l);
     engine_test_end();
 }
 
-static void t_render_large_coord_projection(void)
+static void t_render_large_coord_and_proj_stack(void)
 {
     engine_test_begin();
 
     const unit mid = (unit) 1 << 31;
-    const struct rect area = make_rect(mid, mid, 1000, 1000);
+    const struct render_proj area = make_render_proj((double) mid, (double) mid, 1000.0, 1000.0);
     const struct rgba white = make_rgba(255, 255, 255, 255);
     render_layer l = render_layer_push(2);
 
-    render_rect_fill_a(l, white, make_rect(mid + 250, mid + 500, 250, 250), area);
-    require(expect_eq(render.buffer[l][render_type_prim_tri].verts.len, 4));
-
-    const struct vertex_prim *tri_v = render.buffer[l][render_type_prim_tri].verts.data.prim;
-    expect_near(tri_v[0].pos[0], render_check_ndc_x(mid + 250, area), 1e-5);
-    expect_near(tri_v[0].pos[1], render_check_ndc_y(mid + 500, area), 1e-5);
-    expect_near(tri_v[3].pos[0], render_check_ndc_x(mid + 500, area), 1e-5);
-    expect_near(tri_v[3].pos[1], render_check_ndc_y(mid + 750, area), 1e-5);
-
-    render_line_a(
-            l + 1, white,
+    // Push custom projection onto stack; opts.area = {0} inherits it.
+    render_proj_push(area);
+    render_rect(l, make_rect(mid + 250, mid + 500, 250, 250),
+            (struct render_rect_opts) { .fill = white });
+    render_line(l + 1,
             (struct line) { make_pos(mid + 100, mid + 200), make_pos(mid + 900, mid + 800) },
-            area);
-    require(expect_eq(render.buffer[l + 1][render_type_prim_line].verts.len, 2));
+            (struct render_line_opts) { .a_fg = white });
+    render_proj_pop();
 
-    const struct vertex_prim *line_v = render.buffer[l + 1][render_type_prim_line].verts.data.prim;
-    expect_near(line_v[0].pos[0], render_check_ndc_x(mid + 100, area), 1e-5);
-    expect_near(line_v[0].pos[1], render_check_ndc_y(mid + 200, area), 1e-5);
-    expect_near(line_v[1].pos[0], render_check_ndc_x(mid + 900, area), 1e-5);
-    expect_near(line_v[1].pos[1], render_check_ndc_y(mid + 800, area), 1e-5);
+    // Invalid projection (w <= 0) is guarded safely without div-by-zero.
+    render_proj_push(make_render_proj(0, 0, 0, 100));
+    render_rect(l, make_rect(0, 0, 10, 10), (struct render_rect_opts) { .fill = white });
+    render_proj_pop();
+
+    const struct render_pass *pass = render_active_pass();
+    require(expect_eq(pass->buf[l].quads.len, 1U));
+    // viewport is 1280x800, area is 1000x1000 -> sx=1.28, sy=0.8.
+    expect_near(pass->buf[l].quads.v[0].rect[0], 375.0 * 1.28, 1e-2);
+    expect_near(pass->buf[l].quads.v[0].rect[1], 625.0 * 0.8, 1e-2);
+    expect_near(pass->buf[l].quads.v[0].rect[2], 125.0 * 1.28, 1e-2);
+    expect_near(pass->buf[l].quads.v[0].rect[3], 125.0 * 0.8, 1e-2);
+
+    require(expect_eq(pass->buf[l + 1].quads.len, 1U));
+    expect_near(pass->buf[l + 1].quads.v[0].rect[0], 500.0 * 1.28, 1e-2);
+    expect_near(pass->buf[l + 1].quads.v[0].rect[1], 500.0 * 0.8, 1e-2);
 
     render_layer_pop();
     render_clear();
@@ -493,6 +538,7 @@ static void t_render_unbalanced_stack_diagnostics(void)
     test_stderr_clear();
     (void) render_layer_push(1);
     render_clip_push(make_rect(0, 0, 100, 100));
+    render_proj_push(make_render_proj(0, 0, 100, 100));
     render_draw();
 
     char buf[512] = {0};
@@ -500,7 +546,9 @@ static void t_render_unbalanced_stack_diagnostics(void)
     expect_gt(n, 0);
     expect_not_null(strstr(buf, "unbalanced layer stack: 1"));
     expect_not_null(strstr(buf, "unbalanced clip stack: 1"));
+    expect_not_null(strstr(buf, "unbalanced proj stack: 1"));
 
+    render_proj_pop();
     render_clip_pop();
     render_layer_pop();
     render_clear();
@@ -513,25 +561,23 @@ static void t_render_buffer_growth_and_clip_realloc(void)
 
     const struct rgba white = make_rgba(255, 255, 255, 255);
     render_layer l = render_layer_push(1);
-    struct render_buffer *buf = &render.buffer[l][render_type_prim_tri];
+    struct render_layer_buf *buf = &render_active_pass()->buf[l];
 
-    // 36 distinct clip-state draws emit 36 cmds (> 8), 144 vertices (> 128), and 216 indices.
+    // 36 distinct clip-state draws emit 36 cmds (> 8) and 36 quads.
     for (unit i = 0; i < 36; ++i) {
         render_clip_push(make_rect(i, 0, 100, 100));
-        render_rect_fill(l, white, make_rect(i, 0, 20, 20));
+        render_rect(l, make_rect(i, 0, 20, 20), (struct render_rect_opts) { .fill = white });
         render_clip_pop();
     }
 
-    expect_eq(buf->verts.len, 144U);
-    expect_eq(buf->verts.cap, 256U);
-    expect_eq(buf->elems.len, 216U);
-    expect_ge(buf->elems.cap, 216U);
+    expect_eq(buf->quads.len, 36U);
+    expect_ge(buf->quads.cap, 36U);
     require(expect_eq(buf->cmds.len, 36U));
     expect_eq(buf->cmds.cap, 64U);
 
     for (size_t i = 0; i < 36; ++i) {
-        expect_eq(buf->cmds.v[i].offset, (uint32_t) (i * 6));
-        expect_eq(buf->cmds.v[i].count, 6U);
+        expect_eq(buf->cmds.v[i].offset, (uint32_t) i);
+        expect_eq(buf->cmds.v[i].count, 1U);
         expect(buf->cmds.v[i].has_clip);
         expect(rect_eq(buf->cmds.v[i].clip, make_rect((unit) i, 0, 100, 100)));
     }
@@ -539,10 +585,8 @@ static void t_render_buffer_growth_and_clip_realloc(void)
     render_layer_pop();
     render_draw();
     render_clear();
-    expect_eq(buf->verts.len, 0U);
-    expect_eq(buf->elems.len, 0U);
+    expect_eq(buf->quads.len, 0U);
     expect_eq(buf->cmds.len, 0U);
-
     engine_test_end();
 }
 
@@ -551,63 +595,145 @@ static void t_render_tex_quads_and_batching(void)
     engine_test_begin();
 
     const struct rgba tint = make_rgba(255, 128, 64, 255);
-    const struct rect area = make_rect(0, 0, 100, 100);
+    const struct render_proj area = make_render_proj(0, 0, 100, 100);
     render_layer l = render_layer_push(2);
-    struct render_buffer *buf = &render.buffer[l][render_type_tex];
+    struct render_layer_buf *buf = &render_active_pass()->buf[l];
 
     // Zero or negative dst dimensions emit nothing.
-    render_tex(l, 7, tint, make_rect(0, 0, 0, 20), uv_top_down());
-    render_tex(l, 7, tint, make_rect(0, 0, 20, -4), uv_fbo());
-    render_check_buffer_empty(test_loc_here(), l, render_type_tex);
+    render_tex(l, 7, make_rect(0, 0, 0, 20), (struct render_tex_opts) { .tint = tint });
+    render_tex(l, 7, make_rect(0, 0, 20, -4), (struct render_tex_opts) { .tint = tint });
+    render_check_layer_empty(test_loc_here(), l);
 
-    // Consecutive quads with the same texture and clip coalesce into one cmd.
-    render_tex_a(l, 10, tint, make_rect(0, 0, 50, 50), uv_top_down(), area);
-    render_tex_a(l, 10, rgba_white(), make_rect(50, 0, 50, 50), uv_fbo(), area);
+    // Consecutive quads with the same texture, blend, and clip coalesce into one cmd.
+    render_tex(l, 10, make_rect(0, 0, 50, 50), (struct render_tex_opts) {
+        .tint = tint, .uv = uv_top_down(), .area = area,
+    });
+    render_tex(l, 10, make_rect(50, 0, 50, 50), (struct render_tex_opts) {
+        .uv = uv_fbo(), .flip_x = true, .flip_y = true, .area = area,
+    });
 
-    // Switching texture splits the draw command even without a clip change.
-    render_tex_a(l, 20, rgba_white(), make_rect(0, 50, 50, 50), uv_top_down(), area);
+    // Switching texture splits the draw command.
+    render_tex(l, 20, make_rect(0, 50, 50, 50), (struct render_tex_opts) { .area = area });
 
     // Same texture under a clip also splits the draw command.
     const struct rect clip = make_rect(10, 10, 40, 40);
     render_clip_push(clip);
-    render_tex_a(l, 20, rgba_white(), make_rect(50, 50, 50, 50), uv_fbo(), area);
+    render_tex(l, 20, make_rect(50, 50, 50, 50), (struct render_tex_opts) {
+        .uv = uv_fbo(), .area = area,
+    });
     render_clip_pop();
 
-    require(expect_eq(buf->verts.len, 16U));
-    expect_eq(buf->elems.len, 24U);
+    require(expect_eq(buf->quads.len, 4U));
     require(expect_eq(buf->cmds.len, 3U));
 
-    render_check_cmd(test_loc_here(), &buf->cmds.v[0], 0, 12, false, rect_nil());
+    render_check_cmd(test_loc_here(), &buf->cmds.v[0], render_cmd_quad_tex, 0, 2, false, rect_nil());
     expect_eq(buf->cmds.v[0].texture, 10U);
-    render_check_cmd(test_loc_here(), &buf->cmds.v[1], 12, 6, false, rect_nil());
+    render_check_cmd(test_loc_here(), &buf->cmds.v[1], render_cmd_quad_tex, 2, 1, false, rect_nil());
     expect_eq(buf->cmds.v[1].texture, 20U);
-    render_check_cmd(test_loc_here(), &buf->cmds.v[2], 18, 6, true, clip);
+    render_check_cmd(test_loc_here(), &buf->cmds.v[2], render_cmd_quad_tex, 3, 1, true, clip);
     expect_eq(buf->cmds.v[2].texture, 20U);
 
-    // Verify top-down vs FBO UVs and vertex projection/tint.
-    const struct vertex_tex *v = buf->verts.data.tex;
-    // Quad 0: top-down (v0=0 at top, v1=1 at bottom)
-    expect_near(v[0].pos[0], render_check_ndc_x(0, area), 1e-5);
-    expect_near(v[0].pos[1], render_check_ndc_y(0, area), 1e-5);
-    expect_near(v[0].fg[0], 1.0, 1e-4);
-    expect_near(v[0].fg[1], 128.0 / 255.0, 1e-4);
-    expect_near(v[0].tex[0], 0.0, 1e-5);
-    expect_near(v[0].tex[1], 0.0, 1e-5);
-    expect_near(v[3].tex[0], 1.0, 1e-5);
-    expect_near(v[3].tex[1], 1.0, 1e-5);
+    // Quad 0: tint, top-down UV, pad=0
+    expect_eq(buf->quads.v[0].meta[0], rgba_pack(tint));
+    expect_eq(buf->quads.v[0].meta[2], 0U);
+    expect_near(buf->quads.v[0].aux0[0], 0.0, 1e-5);
+    expect_near(buf->quads.v[0].aux0[1], 0.0, 1e-5);
+    expect_near(buf->quads.v[0].aux0[2], 1.0, 1e-5);
+    expect_near(buf->quads.v[0].aux0[3], 1.0, 1e-5);
 
-    // Quad 1: FBO (v0=1 at top, v1=0 at bottom)
-    expect_near(v[4].tex[0], 0.0, 1e-5);
-    expect_near(v[4].tex[1], 1.0, 1e-5);
-    expect_near(v[7].tex[0], 1.0, 1e-5);
-    expect_near(v[7].tex[1], 0.0, 1e-5);
+    // Quad 1: default tint=white, uv_fbo flipped X & Y -> (1, 0, 0, 1)
+    expect_eq(buf->quads.v[1].meta[0], rgba_pack(rgba_white()));
+    expect_near(buf->quads.v[1].aux0[0], 1.0, 1e-5);
+    expect_near(buf->quads.v[1].aux0[1], 0.0, 1e-5);
+    expect_near(buf->quads.v[1].aux0[2], 0.0, 1e-5);
+    expect_near(buf->quads.v[1].aux0[3], 1.0, 1e-5);
 
     render_layer_pop();
     render_draw();
     render_clear();
-    render_check_buffer_empty(test_loc_here(), l, render_type_tex);
-
+    render_check_layer_empty(test_loc_here(), l);
     engine_test_end();
+}
+
+static void t_render_mesh_and_blend_targets_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    // 1. render_mesh draws triangles and supports edge_aa and blend modes on srgb8 target.
+    struct render_target *rt_srgb = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt_srgb);
+
+    const struct render_mesh_vert verts[] = {
+        { .x = 0.0,  .y = 0.0,  .edge = 0.0f, .color = make_rgba(200, 0, 0, 255) },
+        { .x = 64.0, .y = 0.0,  .edge = 0.0f, .color = make_rgba(200, 0, 0, 255) },
+        { .x = 64.0, .y = 64.0, .edge = 0.0f, .color = make_rgba(200, 0, 0, 255) },
+        { .x = 0.0,  .y = 64.0, .edge = 0.0f, .color = make_rgba(200, 0, 0, 255) },
+    };
+    const uint32_t elems[] = { 0, 1, 2, 0, 2, 3 };
+
+    render_target_begin(rt_srgb, rgba_black());
+    render_layer l = render_layer_push(2);
+    render_mesh(l, verts, array_len(verts), elems, array_len(elems),
+            (struct render_mesh_opts) {0});
+    render_rect(l + 1, make_rect(16, 16, 32, 32), (struct render_rect_opts) {
+        .fill = make_rgba(0, 200, 0, 255),
+        .blend = render_blend_add,
+    });
+    render_rect(l + 1, make_rect(48, 0, 16, 16), (struct render_rect_opts) {
+        .fill = rgba_white(),
+        .blend = render_blend_erase,
+    });
+    render_text(l + 1, make_font(font_face_ui, 14), make_pos(4, 4), str_lit("Hi"),
+            (struct render_text_opts) { .fg = rgba_white() });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img_srgb = render_target_read(rt_srgb);
+    require(!image_is_nil(img_srgb));
+    render_check_px(test_loc_here(), &img_srgb, 8, 8, make_rgba(200, 0, 0, 255), 1);
+    render_check_px(test_loc_here(), &img_srgb, 32, 32, make_rgba(200, 200, 0, 255), 1);
+    render_check_px(test_loc_here(), &img_srgb, 56, 8, rgba_nil(), 0);
+    render_target_free(rt_srgb);
+
+    // 2. Test rgba8, rgba16f, and r8 render_target formats.
+    static const enum render_target_fmt fmts[] = {
+        render_target_fmt_rgba8,
+        render_target_fmt_rgba16f,
+        render_target_fmt_r8,
+    };
+    for (size_t i = 0; i < array_len(fmts); ++i) {
+        struct render_target *rt = render_target_alloc((struct render_target_opts) {
+            .viewport = make_dim(16, 16),
+            .fmt = fmts[i],
+            .stencil = true,
+        });
+        require_not_null(rt);
+
+        render_target_begin(rt, make_rgba(128, 64, 32, 255));
+        render_layer lf = render_layer_push(1);
+        render_rect(lf, make_rect(4, 4, 8, 8), (struct render_rect_opts) {
+            .fill = make_rgba(255, 255, 255, 255),
+        });
+        render_layer_pop();
+        render_target_end();
+
+        locus_cleanup(image_free) struct image img = render_target_read(rt);
+        require(!image_is_nil(img));
+        render_check_px(test_loc_here(), &img, 8, 8, make_rgba(255, 255, 255, 255), 0);
+        if (fmts[i] == render_target_fmt_r8) {
+            render_check_px(test_loc_here(), &img, 1, 1, make_rgba(128, 128, 128, 255), 0);
+        }
+        render_target_free(rt);
+    }
+
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
 }
 
 
@@ -618,15 +744,15 @@ static void t_render_tex_quads_and_batching(void)
 static const struct test_case render_tests[] = {
     test_case(render_layer_stack),
     test_case(render_clip_stack_and_intersection),
-    test_case(render_prim_lines),
-    test_case(render_prim_tris),
+    test_case(render_prim_rects_and_lines),
     test_case(render_prim_circles),
     test_case(render_cmd_coalescing_and_clip),
     test_case(render_scissor_rect),
-    test_case(render_text_raster),
+    test_case(render_text_raster_and_rotation),
     test_case(render_text_halo),
-    test_case(render_large_coord_projection),
+    test_case(render_large_coord_and_proj_stack),
     test_case(render_unbalanced_stack_diagnostics),
     test_case(render_buffer_growth_and_clip_realloc),
     test_case(render_tex_quads_and_batching),
+    test_case(render_mesh_and_blend_targets_gl),
 };

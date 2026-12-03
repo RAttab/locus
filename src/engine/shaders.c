@@ -11,22 +11,32 @@
 enum render_shader : unsigned
 {
     shader_nil = 0,
-    shader_prim,
-    shader_tex,
-    shader_font,
+    shader_quad_prim,
+    shader_quad_tex,
+    shader_quad_font,
+    shader_mesh,
     shader_len,
 };
 
-static GLuint shaders[shader_len];
-static GLuint shader_id(enum render_shader shader)
+struct shader_prog
+{
+    GLuint id;
+    GLint u_viewport;
+    GLint u_flags;
+};
+
+static struct shader_prog shaders[shader_len];
+
+static const struct shader_prog *shader_get(enum render_shader shader)
 {
     assert(shader && shader < shader_len);
 
-    GLuint id = shaders[shader];
-    assert(id);
+    const struct shader_prog *prog = &shaders[shader];
+    assert(prog->id);
 
-    return id;
+    return prog;
 }
+
 
 // -----------------------------------------------------------------------------
 // populate
@@ -44,28 +54,28 @@ struct shader
 
 static_assert(sizeof(GLchar) == sizeof(uint8_t));
 
-static constexpr uint8_t db_shader_prim_vert[] = {
-#embed "res/shaders/prim.vert"
+static constexpr uint8_t db_shader_quad_vert[] = {
+#embed "res/shaders/quad.vert"
 };
 
-static constexpr uint8_t db_shader_prim_frag[] = {
-#embed "res/shaders/prim.frag"
+static constexpr uint8_t db_shader_quad_prim_frag[] = {
+#embed "res/shaders/quad_prim.frag"
 };
 
-static constexpr uint8_t db_shader_tex_vert[] = {
-#embed "res/shaders/tex.vert"
+static constexpr uint8_t db_shader_quad_tex_frag[] = {
+#embed "res/shaders/quad_tex.frag"
 };
 
-static constexpr uint8_t db_shader_tex_frag[] = {
-#embed "res/shaders/tex.frag"
+static constexpr uint8_t db_shader_quad_font_frag[] = {
+#embed "res/shaders/quad_font.frag"
 };
 
-static constexpr uint8_t db_shader_font_vert[] = {
-#embed "res/shaders/font.vert"
+static constexpr uint8_t db_shader_mesh_vert[] = {
+#embed "res/shaders/mesh.vert"
 };
 
-static constexpr uint8_t db_shader_font_frag[] = {
-#embed "res/shaders/font.frag"
+static constexpr uint8_t db_shader_mesh_frag[] = {
+#embed "res/shaders/mesh.frag"
 };
 
 static const char *shaders_db(
@@ -74,46 +84,60 @@ static const char *shaders_db(
     switch (shader)
     {
 
-    case shader_prim: {
-        vert->name = "prim.vert";
+    case shader_quad_prim: {
+        vert->name = "quad.vert";
         vert->type = GL_VERTEX_SHADER;
-        vert->len = sizeof(db_shader_prim_vert);
-        vert->src = (const GLchar *) db_shader_prim_vert;
+        vert->len = sizeof(db_shader_quad_vert);
+        vert->src = (const GLchar *) db_shader_quad_vert;
 
-        frag->name = "prim.frag";
+        frag->name = "quad_prim.frag";
         frag->type = GL_FRAGMENT_SHADER;
-        frag->len = sizeof(db_shader_prim_frag);
-        frag->src = (const GLchar *) db_shader_prim_frag;
+        frag->len = sizeof(db_shader_quad_prim_frag);
+        frag->src = (const GLchar *) db_shader_quad_prim_frag;
 
-        return "prim";
+        return "quad_prim";
     }
 
-    case shader_tex: {
-        vert->name = "tex.vert";
+    case shader_quad_tex: {
+        vert->name = "quad.vert";
         vert->type = GL_VERTEX_SHADER;
-        vert->len = sizeof(db_shader_tex_vert);
-        vert->src = (const GLchar *) db_shader_tex_vert;
+        vert->len = sizeof(db_shader_quad_vert);
+        vert->src = (const GLchar *) db_shader_quad_vert;
 
-        frag->name = "tex.frag";
+        frag->name = "quad_tex.frag";
         frag->type = GL_FRAGMENT_SHADER;
-        frag->len = sizeof(db_shader_tex_frag);
-        frag->src = (const GLchar *) db_shader_tex_frag;
+        frag->len = sizeof(db_shader_quad_tex_frag);
+        frag->src = (const GLchar *) db_shader_quad_tex_frag;
 
-        return "tex";
+        return "quad_tex";
     }
 
-    case shader_font: {
-        vert->name = "font.vert";
+    case shader_quad_font: {
+        vert->name = "quad.vert";
         vert->type = GL_VERTEX_SHADER;
-        vert->len = sizeof(db_shader_font_vert);
-        vert->src = (const GLchar *) db_shader_font_vert;
+        vert->len = sizeof(db_shader_quad_vert);
+        vert->src = (const GLchar *) db_shader_quad_vert;
 
-        frag->name = "font.frag";
+        frag->name = "quad_font.frag";
         frag->type = GL_FRAGMENT_SHADER;
-        frag->len = sizeof(db_shader_font_frag);
-        frag->src = (const GLchar *) db_shader_font_frag;
+        frag->len = sizeof(db_shader_quad_font_frag);
+        frag->src = (const GLchar *) db_shader_quad_font_frag;
 
-        return "font";
+        return "quad_font";
+    }
+
+    case shader_mesh: {
+        vert->name = "mesh.vert";
+        vert->type = GL_VERTEX_SHADER;
+        vert->len = sizeof(db_shader_mesh_vert);
+        vert->src = (const GLchar *) db_shader_mesh_vert;
+
+        frag->name = "mesh.frag";
+        frag->type = GL_FRAGMENT_SHADER;
+        frag->len = sizeof(db_shader_mesh_frag);
+        frag->src = (const GLchar *) db_shader_mesh_frag;
+
+        return "mesh";
     }
 
     default: { assert(false); }
@@ -158,7 +182,12 @@ static void shaders_compile_program(enum render_shader shader)
         failf("[gl:shader:%s] %.*s", name, (unsigned) log_len, log);
     }
 
-    shaders[shader] = program;
+    shaders[shader] = (struct shader_prog) {
+        .id = program,
+        .u_viewport = glGetUniformLocation(program, "u_viewport"),
+        .u_flags = shader == shader_mesh ? glGetUniformLocation(program, "u_flags") : -1,
+    };
+
     glDeleteShader(vert.id);
     glDeleteShader(frag.id);
 }
@@ -172,9 +201,8 @@ static void shaders_init(void)
 static void shaders_close(void)
 {
     for (enum render_shader shader = 1; shader < shader_len; ++shader) {
-        if (shaders[shader]) {
-            glDeleteProgram(shaders[shader]);
-            shaders[shader] = 0;
-        }
+        if (shaders[shader].id)
+            glDeleteProgram(shaders[shader].id);
+        shaders[shader] = (struct shader_prog) {0};
     }
 }

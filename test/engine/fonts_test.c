@@ -77,10 +77,13 @@ static void fonts_check_dynamic_face(
     // Dynamic faces render cleanly in both raster and SDF modes.
     render_layer l = render_layer_push(2);
     const struct rgba white = make_rgba(255, 255, 255, 255);
-    render_text(l, spec, white, make_pos(10, 10), str_lit("Ab"));
-    render_text(l + 1, make_font_sdf(face, 32), white, make_pos(10, 40), str_lit("Cd"));
-    expect_eq(render.buffer[l][render_type_font].verts.len, 8);
-    expect_eq(render.buffer[l + 1][render_type_font].verts.len, 8);
+    render_text(l, spec, make_pos(10, 10), str_lit("Ab"),
+            (struct render_text_opts) { .fg = white });
+    render_text(l + 1, make_font_sdf(face, 32), make_pos(10, 40), str_lit("Cd"),
+            (struct render_text_opts) { .fg = white });
+    const struct render_pass *pass = render_active_pass();
+    expect_eq(pass->buf[l].quads.len, 2);
+    expect_eq(pass->buf[l + 1].quads.len, 2);
     render_layer_pop();
     render_clear();
 
@@ -495,8 +498,10 @@ static void t_fonts_oversized_glyph_and_recovery(void)
     const struct rgba white = make_rgba(255, 255, 255, 255);
 
     const struct font_spec huge = make_font(font_face_mono, 4000);
-    render_text(l, huge, white, pos_nil(), str_lit("A"));
-    expect_eq(render.buffer[l][render_type_font].verts.len, 0);
+    render_text(l, huge, pos_nil(), str_lit("A"),
+            (struct render_text_opts) { .fg = white });
+    const struct render_pass *pass = render_active_pass();
+    expect_eq(pass->buf[l].quads.len, 0);
 
     char err[512] = {0};
     size_t n = test_stderr_read(err, sizeof(err));
@@ -511,12 +516,13 @@ static void t_fonts_oversized_glyph_and_recovery(void)
     expect_gt(d.w, 0);
     expect_gt(d.h, 0);
 
-    render_text(l, norm, white, make_pos(10, 10), str_lit("A"));
-    require(expect_eq(render.buffer[l][render_type_font].verts.len, 4));
+    render_text(l, norm, make_pos(10, 10), str_lit("A"),
+            (struct render_text_opts) { .fg = white });
+    require(expect_eq(pass->buf[l].quads.len, 1));
 
-    const struct vertex_font *verts = render.buffer[l][render_type_font].verts.data.font;
-    expect_lt(verts[0].uv[0], verts[3].uv[0]);
-    expect_lt(verts[0].uv[1], verts[3].uv[1]);
+    const struct gpu_quad *quad = &pass->buf[l].quads.v[0];
+    expect_lt(quad->aux0[0], quad->aux0[2]);
+    expect_lt(quad->aux0[1], quad->aux0[3]);
 
     render_layer_pop();
     render_clear();

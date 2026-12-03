@@ -264,7 +264,10 @@ static void t_textures_draw_and_free(void)
 
     render_target_begin(rt, rgba_black());
     render_layer l = render_layer_push(1);
-    render_tex(l, tex, rgba_white(), make_rect(0, 0, 64, 64), uv_top_down());
+    render_tex(l, tex, make_rect(0, 0, 64, 64), (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .uv = uv_top_down(),
+    });
     render_layer_pop();
     render_target_end();
 

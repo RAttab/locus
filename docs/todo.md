@@ -19,22 +19,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Render — Rendering Primitives & Architecture Overhaul
 
-- **`[neon]` Split `render_*.c`, GL 4.5 DSA SSBO quad + mesh pipeline, linear/sRGB, nested FBOs, & UI/UX migration**:
-  - Split `src/engine/render.c` into `render.c`, `render_prim.c`,
-    `render_text.c`, and `render_target.c`.
-  - Replace `buffer[32][4]`, `GL_DEPTH_TEST`, `GL_LINES`, and circle VLAs with
-    per-layer submission-ordered `cmds` + `quads` + `mesh` staging arrays,
-    unified 64B Quad SSBO + Mesh VAO/VBO/EBO (GL 4.5 DSA high-water-mark
-    orphaning), `render_proj_push/pop`, and GLSL 450 `quad.*` + `mesh.*`
-    shaders (`render_rect`, `render_line`, `render_circle`, `render_tex`,
-    `render_text`, `render_mesh`).
-  - Enable `GL_FRAMEBUFFER_SRGB` and premultiplied blending (`enum render_blend`:
-    `over`, `add`, `mul`, `erase`, `copy`), 4-deep nested pass-slice stack in
-    `render_target.c`, `enum render_target_fmt` (`srgb8`, `rgba8`, `rgba16f`,
-    `r8`), optional `stencil`, linear premul clear, and linear un-premul
-    `render_target_read()`.
-  - Migrate all `src/ui/*` widgets and `src/ux/*` views directly to the new
-    `render_*` API (dropping legacy `_ex`/`*_a` wrappers).
 - **`[neon]` Add UI widget showcase panel & verify via `ui-capture`**:
   - Add a UX panel showcasing every UI widget (`panel`, `tabs`, `label`,
     `button`, `link`, `input`, `list`, `tree`, `scroll`, `tooltip`) and verify

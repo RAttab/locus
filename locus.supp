@@ -1,0 +1,7 @@
+{
+   mesa_libgallium_cond
+   Memcheck:Cond
+   obj:/usr/lib/libgallium-*.so
+   obj:/usr/lib/libgallium-*.so
+   obj:/usr/lib/libgallium-*.so
+}

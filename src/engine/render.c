@@ -10,38 +10,41 @@
 
 constexpr render_layer render_layer_cap = 32;
 constexpr size_t render_clip_cap = 16;
+constexpr size_t render_proj_cap = 16;
+constexpr size_t render_pass_cap = 4;
 
-struct [[gnu::packed]] vertex_prim { float pos[4]; float fg[4]; };
-struct [[gnu::packed]] vertex_tex  { float pos[4]; float fg[4]; float tex[2]; };
-struct [[gnu::packed]] vertex_font
+struct gpu_quad
 {
-    float pos[4];  // NDC (x, y, z-layer, 1.0)
-    float uv[2];   // Normalized top-down atlas UVs
-    float fg[4];   // Foreground RGBA
-    float halo[4]; // Optional SDF halo RGBA
-    float sdf[2];  // [0]: 0 = hinted raster, 1 = SDF; [1]: normalized halo width
+    float rect[4];
+    float aux0[4];
+    float aux1[4];
+    uint32_t meta[4];
 };
+static_assert(sizeof(struct gpu_quad) == 64);
 
-union vertex_ptr
+struct gpu_mesh_vert
 {
-    void *raw;
-    struct vertex_prim *prim;
-    struct vertex_tex *tex;
-    struct vertex_font *font;
+    float pos[2];
+    float uv[2];
+    float edge;
+    uint32_t rgba;
 };
+static_assert(sizeof(struct gpu_mesh_vert) == 24);
 
-enum render_type : unsigned
+enum render_cmd_kind : uint8_t
 {
-    render_type_nil = 0,
-    render_type_prim_line,
-    render_type_prim_tri,
-    render_type_tex,
-    render_type_font,
-    render_type_len,
+    render_cmd_nil = 0,
+    render_cmd_quad_prim,
+    render_cmd_quad_tex,
+    render_cmd_quad_font,
+    render_cmd_mesh,
 };
 
 struct render_cmd
 {
+    enum render_cmd_kind kind;
+    enum render_blend blend;
+    uint32_t flags;
     uint32_t offset;
     uint32_t count;
     GLuint texture;
@@ -49,42 +52,15 @@ struct render_cmd
     struct rect clip;
 };
 
-struct render_buffer
+struct render_layer_buf
 {
-    enum render_type type;
-
-    GLuint vao, vbo, ebo, shader, texture;
-
-    struct { union vertex_ptr data; size_t len, cap, stride; } verts;
+    arr(struct gpu_quad) quads;
+    arr(struct gpu_mesh_vert) verts;
     arr(uint32_t) elems;
     arr(struct render_cmd) cmds;
 };
 
-struct render_target
-{
-    struct dim viewport;
-    struct rect area;
-    struct engine_scale scale;
-    uint8_t samples;
-
-    struct
-    {
-        GLuint fbo;
-        GLuint color_rbo;
-        GLuint depth_rbo;
-    } msaa;
-
-    struct
-    {
-        GLuint fbo;
-        GLuint tex;
-        GLuint depth_rbo;
-    } resolve;
-};
-
-static_assert(sizeof(GLuint) == sizeof(uint32_t));
-
-static struct
+struct render_pass
 {
     struct
     {
@@ -101,19 +77,225 @@ static struct
 
     struct
     {
-        struct render_target *active;
-        GLint prev_fbo;
-        bool prev_scissor;
-        GLint prev_scissor_box[4];
-        struct engine_view prev_view;
-    } target;
+        struct render_proj stack[render_proj_cap];
+        size_t len;
+    } proj;
 
-    struct render_buffer buffer[render_layer_cap][render_type_len];
-} render;
+    struct render_layer_buf buf[render_layer_cap];
+
+    struct render_target *target;
+    struct engine_view prev_view;
+};
+
+struct render_xform
+{
+    struct render_proj proj;
+    struct dim vp;
+    double sx, sy, s;
+};
+
+static_assert(sizeof(GLuint) == sizeof(uint32_t));
+
+static struct
+{
+    struct
+    {
+        GLuint quad_vao, quad_ssbo;
+        size_t quad_cap;
+
+        GLuint mesh_vao, mesh_vbo, mesh_ebo;
+        size_t mesh_vbo_cap, mesh_ebo_cap;
+    } gl;
+
+    struct render_pass passes[render_pass_cap];
+    size_t pass_idx;
+} render = {0};
 
 
 // -----------------------------------------------------------------------------
-// buffer
+// pass & staging
+// -----------------------------------------------------------------------------
+
+static inline struct render_pass *render_active_pass(void)
+{
+    assert(render.pass_idx < render_pass_cap);
+    return &render.passes[render.pass_idx];
+}
+
+static void render_pass_reset(struct render_pass *pass)
+{
+    for (render_layer l = 0; l < pass->layers.max; ++l) {
+        arr_clear(&pass->buf[l].quads);
+        arr_clear(&pass->buf[l].verts);
+        arr_clear(&pass->buf[l].elems);
+        arr_clear(&pass->buf[l].cmds);
+    }
+
+    pass->layers.top = pass->layers.max = pass->layers.len = 0;
+    pass->clip.len = 0;
+    pass->proj.len = 0;
+    pass->target = nullptr;
+    pass->prev_view = (struct engine_view) {0};
+}
+
+static bool render_clip_active(struct rect *out)
+{
+    const struct render_pass *pass = &render.passes[render.pass_idx];
+    if (!pass->clip.len) return false;
+    *out = pass->clip.stack[pass->clip.len - 1];
+    return true;
+}
+
+static inline struct render_proj render_proj_resolve(struct render_proj area)
+{
+    if (!render_proj_is_nil(area)) return area;
+
+    const struct render_pass *pass = render_active_pass();
+    if (pass->proj.len) return pass->proj.stack[pass->proj.len - 1];
+
+    return render_proj_rect(engine_area());
+}
+
+static bool render_xform_init(struct render_proj area, struct render_xform *out)
+{
+    struct render_proj proj = render_proj_resolve(area);
+    struct dim vp = engine_viewport();
+    if (vp.w <= 0 || vp.h <= 0 ||
+        !isfinite(proj.x) || !isfinite(proj.y) ||
+        !isfinite(proj.w) || !isfinite(proj.h) ||
+        proj.w <= 0.0 || proj.h <= 0.0)
+    {
+        return false;
+    }
+
+    double sx = (double) vp.w / proj.w;
+    double sy = (double) vp.h / proj.h;
+    *out = (struct render_xform) {
+        .proj = proj,
+        .vp = vp,
+        .sx = sx,
+        .sy = sy,
+        .s = locus_min(sx, sy),
+    };
+    return true;
+}
+
+static void render_push_quad(
+        render_layer layer,
+        enum render_cmd_kind kind,
+        enum render_blend blend,
+        GLuint texture,
+        const struct gpu_quad *quad)
+{
+    struct render_pass *pass = render_active_pass();
+    assert(layer < pass->layers.top);
+
+    struct rect clip = {0};
+    bool has_clip = render_clip_active(&clip);
+    if (has_clip && (clip.w <= 0 || clip.h <= 0)) return;
+
+    struct render_layer_buf *buf = &pass->buf[layer];
+    assert(buf->quads.len < UINT32_MAX);
+    uint32_t offset = (uint32_t) buf->quads.len;
+    arr_push(&buf->quads, *quad);
+
+    struct render_cmd *last = arr_last(&buf->cmds);
+    if (likely(last
+            && last->kind == kind
+            && last->blend == blend
+            && last->texture == texture
+            && last->has_clip == has_clip
+            && (!has_clip || rect_eq(last->clip, clip))))
+    {
+        last->count++;
+    }
+    else {
+        arr_push(&buf->cmds, {
+            .kind = kind,
+            .blend = blend,
+            .offset = offset,
+            .count = 1,
+            .texture = texture,
+            .has_clip = has_clip,
+            .clip = clip,
+        });
+    }
+}
+
+static void render_push_mesh(
+        render_layer layer,
+        enum render_blend blend,
+        uint32_t flags,
+        GLuint texture,
+        const struct render_mesh_vert *verts, size_t vert_len,
+        const uint32_t *elems, size_t elem_len,
+        const struct render_xform *xf)
+{
+    struct render_pass *pass = render_active_pass();
+    assert(layer < pass->layers.top);
+
+    struct rect clip = {0};
+    bool has_clip = render_clip_active(&clip);
+    if (has_clip && (clip.w <= 0 || clip.h <= 0)) return;
+
+    struct render_layer_buf *buf = &pass->buf[layer];
+    assert(buf->verts.len <= UINT32_MAX && vert_len <= UINT32_MAX - buf->verts.len);
+    assert(buf->elems.len <= UINT32_MAX && elem_len <= UINT32_MAX - buf->elems.len);
+
+    uint32_t vert_base = (uint32_t) buf->verts.len;
+    uint32_t elem_base = (uint32_t) buf->elems.len;
+
+    struct gpu_mesh_vert *dst_v = arr_grow(&buf->verts, vert_len);
+    assert(dst_v);
+    for (size_t i = 0; i < vert_len; ++i) {
+        dst_v[i] = (struct gpu_mesh_vert) {
+            .pos = {
+                (float) ((verts[i].x - xf->proj.x) * xf->sx),
+                (float) ((verts[i].y - xf->proj.y) * xf->sy),
+            },
+            .uv = { verts[i].u, verts[i].v },
+            .edge = verts[i].edge,
+            .rgba = rgba_pack(verts[i].color),
+        };
+    }
+    buf->verts.len += vert_len;
+
+    uint32_t *dst_e = arr_grow(&buf->elems, elem_len);
+    assert(dst_e);
+    for (size_t i = 0; i < elem_len; ++i) {
+        assert(elems[i] < vert_len);
+        dst_e[i] = elems[i] + vert_base;
+    }
+    buf->elems.len += elem_len;
+
+    struct render_cmd *last = arr_last(&buf->cmds);
+    if (likely(last
+            && last->kind == render_cmd_mesh
+            && last->blend == blend
+            && last->flags == flags
+            && last->texture == texture
+            && last->has_clip == has_clip
+            && (!has_clip || rect_eq(last->clip, clip))))
+    {
+        last->count += (uint32_t) elem_len;
+    }
+    else {
+        arr_push(&buf->cmds, {
+            .kind = render_cmd_mesh,
+            .blend = blend,
+            .flags = flags,
+            .offset = elem_base,
+            .count = (uint32_t) elem_len,
+            .texture = texture,
+            .has_clip = has_clip,
+            .clip = clip,
+        });
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// flush & gl state
 // -----------------------------------------------------------------------------
 
 // Converts a top-down logical DIP clip rect (in engine_area()) into a bottom-up
@@ -141,322 +323,208 @@ static void render_scissor_rect(struct rect clip, int32_t out[4])
     out[3] = (int32_t) locus_max((unit) 0, py1 - py0);
 }
 
-static void render_vao_tex(struct render_buffer *buffer)
+static void render_apply_blend(enum render_blend blend)
 {
-    struct vertex_tex *verts = buffer->verts.data.tex;
-
-    glVertexAttribPointer(
-            0,
-            array_len(verts[0].pos), GL_FLOAT, GL_FALSE,
-            sizeof(verts[0]), (void *) offsetof(struct vertex_tex, pos));
-    glEnableVertexAttribArray(0);
-
-    glVertexAttribPointer(
-            1,
-            array_len(verts[0].fg), GL_FLOAT, GL_FALSE,
-            sizeof(verts[0]), (void *) offsetof(struct vertex_tex, fg));
-    glEnableVertexAttribArray(1);
-
-    glVertexAttribPointer(
-            2,
-            array_len(verts[0].tex), GL_FLOAT, GL_FALSE,
-            sizeof(verts[0]), (void *) offsetof(struct vertex_tex, tex));
-    glEnableVertexAttribArray(2);
-}
-
-static void render_vao_font(struct render_buffer *buffer)
-{
-    struct vertex_font *verts = buffer->verts.data.font;
-
-    glVertexAttribPointer(
-            0,
-            array_len(verts[0].pos), GL_FLOAT, GL_FALSE,
-            sizeof(verts[0]), (void *) offsetof(struct vertex_font, pos));
-    glEnableVertexAttribArray(0);
-
-    glVertexAttribPointer(
-            1,
-            array_len(verts[0].uv), GL_FLOAT, GL_FALSE,
-            sizeof(verts[0]), (void *) offsetof(struct vertex_font, uv));
-    glEnableVertexAttribArray(1);
-
-    glVertexAttribPointer(
-            2,
-            array_len(verts[0].fg), GL_FLOAT, GL_FALSE,
-            sizeof(verts[0]), (void *) offsetof(struct vertex_font, fg));
-    glEnableVertexAttribArray(2);
-
-    glVertexAttribPointer(
-            3,
-            array_len(verts[0].halo), GL_FLOAT, GL_FALSE,
-            sizeof(verts[0]), (void *) offsetof(struct vertex_font, halo));
-    glEnableVertexAttribArray(3);
-
-    glVertexAttribPointer(
-            4,
-            array_len(verts[0].sdf), GL_FLOAT, GL_FALSE,
-            sizeof(verts[0]), (void *) offsetof(struct vertex_font, sdf));
-    glEnableVertexAttribArray(4);
-}
-
-static void render_buffer_init(struct render_buffer *buffer, enum render_type type)
-{
-    if (likely(buffer->type == type)) return;
-
-    assert(!buffer->type);
-    buffer->type = type;
-
-    switch (type)
+    switch (blend)
     {
-    case render_type_prim_line:
-    case render_type_prim_tri: { buffer->verts.stride = sizeof(struct vertex_prim); break; }
-    case render_type_tex:      { buffer->verts.stride = sizeof(struct vertex_tex);  break; }
-    case render_type_font:     { buffer->verts.stride = sizeof(struct vertex_font); break; }
+    case render_blend_over:  { glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); break; }
+    case render_blend_add:   { glBlendFunc(GL_ONE, GL_ONE); break; }
+    case render_blend_mul:   { glBlendFunc(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA); break; }
+    case render_blend_erase: { glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA); break; }
+    case render_blend_copy:  { glBlendFunc(GL_ONE, GL_ZERO); break; }
     default: { assert(false); }
     }
+}
 
-    if (!engine_has_gl()) return;
-
-    glGenVertexArrays(1, &buffer->vao);
-    glBindVertexArray(buffer->vao);
-
-    glGenBuffers(1, &buffer->vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, buffer->vbo);
-
-    glGenBuffers(1, &buffer->ebo);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer->ebo);
-
-    switch (type)
+static enum render_shader render_cmd_shader(enum render_cmd_kind kind)
+{
+    switch (kind)
     {
-    case render_type_prim_line:
-    case render_type_prim_tri: {
-        buffer->shader = shader_id(shader_prim);
-        buffer->texture = 0;
-
-        struct vertex_prim *verts = buffer->verts.data.prim;
-
-        glVertexAttribPointer(
-                0,
-                array_len(verts[0].pos), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_prim, pos));
-        glEnableVertexAttribArray(0);
-
-        glVertexAttribPointer(
-                1,
-                array_len(verts[0].fg), GL_FLOAT, GL_FALSE,
-                sizeof(verts[0]), (void *) offsetof(struct vertex_prim, fg));
-        glEnableVertexAttribArray(1);
-
-        break;
+    case render_cmd_quad_prim: { return shader_quad_prim; }
+    case render_cmd_quad_tex:  { return shader_quad_tex; }
+    case render_cmd_quad_font: { return shader_quad_font; }
+    case render_cmd_mesh:      { return shader_mesh; }
+    default: { assert(false); return shader_nil; }
     }
-
-    case render_type_tex: {
-        buffer->shader = shader_id(shader_tex);
-        buffer->texture = 0;
-        render_vao_tex(buffer);
-        break;
-    }
-
-    case render_type_font: {
-        buffer->shader = shader_id(shader_font);
-        buffer->texture = fonts_tex();
-        render_vao_font(buffer);
-        break;
-    }
-
-    default: { assert(false); }
-    }
-
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindVertexArray(0);
 }
 
-static void render_buffer_close(struct render_buffer *buffer)
+static void render_orphan_reserve(GLuint buf, size_t *cap, size_t need_bytes)
 {
-    if (!buffer->type) return;
+    if (need_bytes > *cap) {
+        size_t next = locus_max(*cap ? *cap * 2 : (size_t) 4096, need_bytes);
+        glNamedBufferData(buf, (GLsizeiptr) next, nullptr, GL_STREAM_DRAW);
+        *cap = next;
+    }
+    else {
+        glNamedBufferData(buf, (GLsizeiptr) *cap, nullptr, GL_STREAM_DRAW);
+    }
+}
 
-    arr_free(&buffer->cmds);
-    arr_free(&buffer->elems);
-    mem_free(buffer->verts.data.raw);
+static bool render_pass_upload(
+        const struct render_pass *pass,
+        uint32_t base_quad[render_layer_cap],
+        uint32_t base_vert[render_layer_cap],
+        uint32_t base_elem[render_layer_cap])
+{
+    size_t total_quads = 0;
+    size_t total_verts = 0;
+    size_t total_elems = 0;
 
-    if (engine_has_gl()) {
-        glDeleteBuffers(1, &buffer->ebo);
-        glDeleteBuffers(1, &buffer->vbo);
-        glDeleteVertexArrays(1, &buffer->vao);
+    for (render_layer l = 0; l < pass->layers.max; ++l) {
+        const struct render_layer_buf *buf = &pass->buf[l];
+        base_quad[l] = (uint32_t) total_quads;
+        base_vert[l] = (uint32_t) total_verts;
+        base_elem[l] = (uint32_t) total_elems;
+        total_quads += buf->quads.len;
+        total_verts += buf->verts.len;
+        total_elems += buf->elems.len;
     }
 
-    *buffer = (struct render_buffer) {0};
-}
+    if (!total_quads && !total_elems) return false;
 
-static void render_buffer_reserve_vertex(struct render_buffer *buffer, size_t len)
-{
-    buffer->verts.data.raw = arr_raw_grow(
-            buffer->verts.data.raw, buffer->verts.len, &buffer->verts.cap,
-            buffer->verts.stride, len, 128);
-}
-
-static union vertex_ptr render_buffer_push_vertex(struct render_buffer *buffer)
-{
-    assert(buffer->type);
-    assert(buffer->verts.len < buffer->verts.cap);
-
-    union vertex_ptr ptr = {0};
-    switch (buffer->type)
-    {
-    case render_type_prim_line:
-    case render_type_prim_tri: { ptr.prim = buffer->verts.data.prim + buffer->verts.len; break; }
-    case render_type_tex: { ptr.tex = buffer->verts.data.tex + buffer->verts.len; break; }
-    case render_type_font: { ptr.font = buffer->verts.data.font + buffer->verts.len; break; }
-    default: { assert(false); }
+    if (total_quads) {
+        render_orphan_reserve(
+                render.gl.quad_ssbo, &render.gl.quad_cap,
+                total_quads * sizeof(struct gpu_quad));
+        for (render_layer l = 0; l < pass->layers.max; ++l) {
+            const struct render_layer_buf *buf = &pass->buf[l];
+            if (!buf->quads.len) continue;
+            glNamedBufferSubData(
+                    render.gl.quad_ssbo,
+                    (GLintptr) ((size_t) base_quad[l] * sizeof(struct gpu_quad)),
+                    (GLsizeiptr) (buf->quads.len * sizeof(struct gpu_quad)),
+                    buf->quads.v);
+        }
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, render.gl.quad_ssbo);
     }
 
-    buffer->verts.len++;
-    return ptr;
-}
+    if (total_verts && total_elems) {
+        render_orphan_reserve(
+                render.gl.mesh_vbo, &render.gl.mesh_vbo_cap,
+                total_verts * sizeof(struct gpu_mesh_vert));
+        render_orphan_reserve(
+                render.gl.mesh_ebo, &render.gl.mesh_ebo_cap,
+                total_elems * sizeof(uint32_t));
+        for (render_layer l = 0; l < pass->layers.max; ++l) {
+            const struct render_layer_buf *buf = &pass->buf[l];
+            if (!buf->verts.len || !buf->elems.len) continue;
+            glNamedBufferSubData(
+                    render.gl.mesh_vbo,
+                    (GLintptr) ((size_t) base_vert[l] * sizeof(struct gpu_mesh_vert)),
+                    (GLsizeiptr) (buf->verts.len * sizeof(struct gpu_mesh_vert)),
+                    buf->verts.v);
+            glNamedBufferSubData(
+                    render.gl.mesh_ebo,
+                    (GLintptr) ((size_t) base_elem[l] * sizeof(uint32_t)),
+                    (GLsizeiptr) (buf->elems.len * sizeof(uint32_t)),
+                    buf->elems.v);
+        }
+    }
 
-static void render_buffer_reserve_index(struct render_buffer *buffer, size_t len)
-{
-    arr_grow(&buffer->elems, len);
-}
-
-static bool render_clip_active(struct rect *out)
-{
-    if (!render.clip.len) return false;
-    *out = render.clip.stack[render.clip.len - 1];
     return true;
 }
 
-static void render_buffer_push_index_tex(
-        struct render_buffer *buffer, union vertex_ptr ptr, GLuint texture)
+static void render_pass_flush(struct render_pass *pass)
 {
-    assert(buffer->type);
-    assert(buffer->elems.len < buffer->elems.cap);
+    if (!engine_has_gl() || !pass->layers.max) return;
 
-    assert(ptr.raw >= buffer->verts.data.raw);
-    assert(ptr.raw < buffer->verts.data.raw + buffer->verts.len * buffer->verts.stride);
+    struct dim vp = engine_viewport();
+    if (vp.w <= 0 || vp.h <= 0) return;
 
-    ptrdiff_t index = 0;
-    switch (buffer->type)
-    {
-    case render_type_prim_line:
-    case render_type_prim_tri: { index = ptr.prim - buffer->verts.data.prim; break; }
-    case render_type_tex: { index = ptr.tex - buffer->verts.data.tex; break; }
-    case render_type_font: { index = ptr.font - buffer->verts.data.font; break; }
-    default: { assert(false); }
-    }
+    uint32_t base_quad[render_layer_cap] = {0};
+    uint32_t base_vert[render_layer_cap] = {0};
+    uint32_t base_elem[render_layer_cap] = {0};
+    if (!render_pass_upload(pass, base_quad, base_vert, base_elem)) return;
 
-    assert(index >= 0 && index < UINT32_MAX);
-    assert(buffer->elems.len < UINT32_MAX);
+    enum render_cmd_kind cur_kind = render_cmd_nil;
+    GLuint cur_vao = 0;
+    GLuint cur_prog = 0;
+    enum render_blend cur_blend = render_blend_over;
+    GLuint cur_tex = 0;
+    bool cur_scissor = false;
+    struct rect cur_clip = {0};
+    uint32_t cur_mesh_flags = UINT32_MAX;
 
-    struct rect clip = {0};
-    bool has_clip = render_clip_active(&clip);
-    struct render_cmd *last = arr_last(&buffer->cmds);
+    for (render_layer l = 0; l < pass->layers.max; ++l) {
+        const struct render_layer_buf *buf = &pass->buf[l];
+        for (size_t i = 0; i < buf->cmds.len; ++i) {
+            const struct render_cmd *cmd = &buf->cmds.v[i];
+            if (!cmd->count) continue;
 
-    if (likely(last
-            && last->texture == texture
-            && last->has_clip == has_clip
-            && (!has_clip || rect_eq(last->clip, clip))))
-        last->count++;
-    else {
-        arr_push(&buffer->cmds, {
-            .offset = (uint32_t) buffer->elems.len,
-            .count = 1,
-            .texture = texture,
-            .has_clip = has_clip,
-            .clip = clip,
-        });
-    }
+            if (cmd->has_clip) {
+                if (!cur_scissor || !rect_eq(cur_clip, cmd->clip)) {
+                    int32_t sc[4] = {0};
+                    render_scissor_rect(cmd->clip, sc);
+                    if (sc[2] <= 0 || sc[3] <= 0) continue;
 
-    buffer->elems.v[buffer->elems.len++] = (uint32_t) index;
-}
+                    if (!cur_scissor) { glEnable(GL_SCISSOR_TEST); cur_scissor = true; }
+                    glScissor(sc[0], sc[1], sc[2], sc[3]);
+                    cur_clip = cmd->clip;
+                }
+            }
+            else if (cur_scissor) {
+                glDisable(GL_SCISSOR_TEST);
+                cur_scissor = false;
+            }
 
-static void render_buffer_push_index(struct render_buffer *buffer, union vertex_ptr ptr)
-{
-    render_buffer_push_index_tex(buffer, ptr, 0);
-}
+            if (cmd->blend != cur_blend) {
+                render_apply_blend(cmd->blend);
+                cur_blend = cmd->blend;
+            }
 
-static void render_buffer_clear(struct render_buffer *buffer)
-{
-    buffer->verts.len = 0;
-    arr_clear(&buffer->elems);
-    arr_clear(&buffer->cmds);
-}
+            if (cmd->kind != cur_kind) {
+                const struct shader_prog *prog = shader_get(render_cmd_shader(cmd->kind));
+                if (prog->id != cur_prog) {
+                    glUseProgram(prog->id);
+                    glUniform2f(prog->u_viewport, (float) vp.w, (float) vp.h);
+                    cur_prog = prog->id;
+                    if (cmd->kind == render_cmd_mesh) cur_mesh_flags = UINT32_MAX;
+                }
 
-static void render_buffer_draw(struct render_buffer *buffer)
-{
-    if (!engine_has_gl()) return;
-    if (!buffer->type || !buffer->verts.len) return;
+                GLuint vao = cmd->kind == render_cmd_mesh
+                    ? render.gl.mesh_vao
+                    : render.gl.quad_vao;
+                if (vao != cur_vao) {
+                    glBindVertexArray(vao);
+                    cur_vao = vao;
+                }
+                cur_kind = cmd->kind;
+            }
 
-    glBindVertexArray(buffer->vao);
-    glBindBuffer(GL_ARRAY_BUFFER, buffer->vbo);
-    glBufferData(
-            GL_ARRAY_BUFFER,
-            buffer->verts.len * buffer->verts.stride,
-            buffer->verts.data.raw,
-            GL_DYNAMIC_DRAW);
-    glBufferData(
-            GL_ELEMENT_ARRAY_BUFFER,
-            buffer->elems.len * sizeof(*buffer->elems.v),
-            buffer->elems.v,
-            GL_DYNAMIC_DRAW);
+            if (cmd->kind != render_cmd_quad_prim && cmd->texture != cur_tex) {
+                glBindTextureUnit(0, cmd->texture);
+                cur_tex = cmd->texture;
+            }
 
-    GLenum draw = GL_TRIANGLES, texture = 0;
-    switch (buffer->type)
-    {
-    case render_type_prim_line: { draw = GL_LINES; break; }
-    case render_type_tex:
-    case render_type_font: { texture = GL_TEXTURE_2D; break; }
-    default: { break; }
-    }
+            if (cmd->kind == render_cmd_mesh) {
+                if (cmd->flags != cur_mesh_flags) {
+                    glUniform1ui(shader_get(shader_mesh)->u_flags, cmd->flags);
+                    cur_mesh_flags = cmd->flags;
+                }
 
-    glUseProgram(buffer->shader);
-    GLuint bound_tex = 0;
-    if (buffer->type == render_type_font) {
-        bound_tex = buffer->texture;
-        glBindTexture(texture, bound_tex);
-    }
-
-    static_assert(sizeof(*buffer->elems.v) == 4); // Matches GL_UNSIGNED_INT below.
-
-    bool scissor = false;
-    for (size_t i = 0; i < buffer->cmds.len; ++i) {
-        const struct render_cmd *cmd = &buffer->cmds.v[i];
-        if (!cmd->count) continue;
-
-        if (buffer->type == render_type_tex && cmd->texture != bound_tex) {
-            bound_tex = cmd->texture;
-            glBindTexture(GL_TEXTURE_2D, bound_tex);
+                const void *elem_off = (const void *) (
+                        (uintptr_t) (base_elem[l] + cmd->offset) * sizeof(uint32_t));
+                glDrawElementsBaseVertex(
+                        GL_TRIANGLES,
+                        (GLsizei) cmd->count,
+                        GL_UNSIGNED_INT,
+                        elem_off,
+                        (GLint) base_vert[l]);
+            }
+            else {
+                glDrawArrays(
+                        GL_TRIANGLES,
+                        (GLint) ((base_quad[l] + cmd->offset) * 6U),
+                        (GLsizei) (cmd->count * 6U));
+            }
         }
-
-        if (cmd->has_clip) {
-            int32_t sc[4] = {0};
-            render_scissor_rect(cmd->clip, sc);
-            if (sc[2] <= 0 || sc[3] <= 0) continue;
-
-            if (!scissor) { glEnable(GL_SCISSOR_TEST); scissor = true; }
-            glScissor(sc[0], sc[1], sc[2], sc[3]);
-        }
-        else if (scissor) { glDisable(GL_SCISSOR_TEST); scissor = false; }
-
-        const void *off = (const void *) ((uintptr_t) cmd->offset * sizeof(*buffer->elems.v));
-        glDrawElements(draw, (GLsizei) cmd->count, GL_UNSIGNED_INT, off);
     }
 
-    if (scissor) glDisable(GL_SCISSOR_TEST);
-    if (texture && bound_tex) glBindTexture(texture, 0);
-    glUseProgram(0);
-
-    glBindVertexArray(0);
-}
-
-static struct render_buffer *render_buffer(
-        render_layer layer, enum render_type type)
-{
-    assert(layer < render.layers.top);
-    struct render_buffer *buffer = &render.buffer[layer][type];
-
-    render_buffer_init(buffer, type);
-    return buffer;
+    if (cur_scissor) glDisable(GL_SCISSOR_TEST);
+    if (cur_blend != render_blend_over) render_apply_blend(render_blend_over);
+    if (cur_tex) glBindTextureUnit(0, 0);
+    if (cur_vao) glBindVertexArray(0);
+    if (cur_prog) glUseProgram(0);
 }
 
 
@@ -469,100 +537,144 @@ static void render_init(void)
     if (!engine_has_gl()) return;
 
     glEnable(GL_MULTISAMPLE);
-
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-
+    glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-
+    glEnable(GL_FRAMEBUFFER_SRGB);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendEquation(GL_FUNC_ADD);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-}
 
-static void render_reset_buffers(void)
-{
-    for (render_layer layer = 0; layer < render.layers.max; ++layer)
-        for (enum render_type type = 0; type < render_type_len; ++type)
-            render_buffer_clear(&render.buffer[layer][type]);
+    glCreateVertexArrays(1, &render.gl.quad_vao);
+    glCreateBuffers(1, &render.gl.quad_ssbo);
 
-    render.layers.top = render.layers.max = render.layers.len = 0;
-    render.clip.len = 0;
+    glCreateVertexArrays(1, &render.gl.mesh_vao);
+    glCreateBuffers(1, &render.gl.mesh_vbo);
+    glCreateBuffers(1, &render.gl.mesh_ebo);
+
+    glVertexArrayVertexBuffer(
+            render.gl.mesh_vao, 0, render.gl.mesh_vbo, 0, sizeof(struct gpu_mesh_vert));
+    glVertexArrayElementBuffer(render.gl.mesh_vao, render.gl.mesh_ebo);
+
+    glVertexArrayAttribFormat(
+            render.gl.mesh_vao, 0, 2, GL_FLOAT, GL_FALSE,
+            offsetof(struct gpu_mesh_vert, pos));
+    glVertexArrayAttribBinding(render.gl.mesh_vao, 0, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh_vao, 0);
+
+    glVertexArrayAttribFormat(
+            render.gl.mesh_vao, 1, 2, GL_FLOAT, GL_FALSE,
+            offsetof(struct gpu_mesh_vert, uv));
+    glVertexArrayAttribBinding(render.gl.mesh_vao, 1, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh_vao, 1);
+
+    glVertexArrayAttribFormat(
+            render.gl.mesh_vao, 2, 1, GL_FLOAT, GL_FALSE,
+            offsetof(struct gpu_mesh_vert, edge));
+    glVertexArrayAttribBinding(render.gl.mesh_vao, 2, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh_vao, 2);
+
+    glVertexArrayAttribIFormat(
+            render.gl.mesh_vao, 3, 1, GL_UNSIGNED_INT,
+            offsetof(struct gpu_mesh_vert, rgba));
+    glVertexArrayAttribBinding(render.gl.mesh_vao, 3, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh_vao, 3);
 }
 
 static void render_close(void)
 {
-    for (render_layer layer = 0; layer < render_layer_cap; ++layer)
-        for (enum render_type type = 0; type < render_type_len; ++type)
-            render_buffer_close(&render.buffer[layer][type]);
+    for (size_t p = 0; p < render_pass_cap; ++p) {
+        for (render_layer l = 0; l < render_layer_cap; ++l) {
+            struct render_layer_buf *buf = &render.passes[p].buf[l];
+            arr_free(&buf->quads);
+            arr_free(&buf->verts);
+            arr_free(&buf->elems);
+            arr_free(&buf->cmds);
+        }
+    }
 
-    render.layers = (typeof(render.layers)) {0};
-    render.clip = (typeof(render.clip)) {0};
-    render.target = (typeof(render.target)) {0};
+    if (engine_has_gl()) {
+        if (render.gl.quad_vao) glDeleteVertexArrays(1, &render.gl.quad_vao);
+        if (render.gl.quad_ssbo) glDeleteBuffers(1, &render.gl.quad_ssbo);
+        if (render.gl.mesh_vao) glDeleteVertexArrays(1, &render.gl.mesh_vao);
+        if (render.gl.mesh_vbo) glDeleteBuffers(1, &render.gl.mesh_vbo);
+        if (render.gl.mesh_ebo) glDeleteBuffers(1, &render.gl.mesh_ebo);
+    }
+
+    render = (typeof(render)) {0};
 }
 
 void render_clear(void)
 {
-    if (engine_has_gl())
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (engine_has_gl()) {
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    }
 
-    render_reset_buffers();
+    render.pass_idx = 0;
+    render_pass_reset(&render.passes[0]);
 }
 
 void render_draw(void)
 {
-    if (render.layers.len)
-        errf("unbalanced layer stack: %zu", render.layers.len);
-    if (render.clip.len)
-        errf("unbalanced clip stack: %zu", render.clip.len);
+    struct render_pass *pass = render_active_pass();
+    if (pass->layers.len)
+        errf("unbalanced layer stack: %zu", pass->layers.len);
+    if (pass->clip.len)
+        errf("unbalanced clip stack: %zu", pass->clip.len);
+    if (pass->proj.len)
+        errf("unbalanced proj stack: %zu", pass->proj.len);
 
-    for (render_layer layer = 0; layer < render.layers.max; ++layer)
-        for (enum render_type type = 0; type < render_type_len; ++type)
-            render_buffer_draw(&render.buffer[layer][type]);
+    render_pass_flush(pass);
 
-    if (engine_window() && !render.target.active)
+    if (engine_window() && !pass->target)
         glfwSwapBuffers(engine_window());
 }
 
 render_layer render_layer_push(render_layer n)
 {
-    assert(n + render.layers.top < render_layer_cap);
-    assert(render.layers.len + 1 < render_layer_cap);
+    struct render_pass *pass = render_active_pass();
+    assert(n + pass->layers.top < render_layer_cap);
+    assert(pass->layers.len + 1 < render_layer_cap);
 
-    render_layer prev = render.layers.top;
-    render.layers.top += n;
-    render.layers.max = locus_max(render.layers.max, render.layers.top);
+    render_layer prev = pass->layers.top;
+    pass->layers.top += n;
+    pass->layers.max = locus_max(pass->layers.max, pass->layers.top);
 
-    render.layers.stack[render.layers.len] = prev;
-    render.layers.len++;
+    pass->layers.stack[pass->layers.len] = prev;
+    pass->layers.len++;
 
     return prev;
 }
 
 render_layer render_layer_push_max(void)
 {
-    assert(render.layers.max >= render.layers.top);
-    render_layer max = render.layers.max;
-    render_layer_push((max - render.layers.top) + 1);
+    struct render_pass *pass = render_active_pass();
+    assert(pass->layers.max >= pass->layers.top);
+
+    render_layer max = pass->layers.max;
+    render_layer_push((max - pass->layers.top) + 1);
     return max;
 }
 
 void render_layer_pop(void)
 {
-    assert(render.layers.len);
+    struct render_pass *pass = render_active_pass();
+    assert(pass->layers.len);
 
-    render.layers.len--;
-    render.layers.top = render.layers.stack[render.layers.len];
+    pass->layers.len--;
+    pass->layers.top = pass->layers.stack[pass->layers.len];
 }
 
 void render_clip_push(struct rect clip)
 {
-    assert(render.clip.len < render_clip_cap);
+    struct render_pass *pass = render_active_pass();
+    assert(pass->clip.len < render_clip_cap);
 
     if (clip.w < 0) clip.w = 0;
     if (clip.h < 0) clip.h = 0;
 
-    if (render.clip.len) {
-        struct rect parent = render.clip.stack[render.clip.len - 1];
+    if (pass->clip.len) {
+        struct rect parent = pass->clip.stack[pass->clip.len - 1];
         unit x0 = locus_max(clip.x, parent.x);
         unit y0 = locus_max(clip.y, parent.y);
         unit x1 = locus_min(clip.x + clip.w, parent.x + parent.w);
@@ -570,741 +682,26 @@ void render_clip_push(struct rect clip)
         clip = make_rect(x0, y0, locus_max((unit) 0, x1 - x0), locus_max((unit) 0, y1 - y0));
     }
 
-    render.clip.stack[render.clip.len++] = clip;
+    pass->clip.stack[pass->clip.len++] = clip;
 }
 
 void render_clip_pop(void)
 {
-    assert(render.clip.len);
-    render.clip.len--;
+    struct render_pass *pass = render_active_pass();
+    assert(pass->clip.len);
+    pass->clip.len--;
 }
 
-
-// -----------------------------------------------------------------------------
-// primitives
-// -----------------------------------------------------------------------------
-
-// We do our projection math with doubles because some of the coordinate systems
-// won't fit in floats leading to inaccurate results. Once everything's been
-// normalized to the [-1, +1] range, we can truncate to float without any
-// signifcant loss of precision.
-static inline float render_project_ndc(double v, double o, double n)
+void render_proj_push(struct render_proj area)
 {
-    return (float) ((((v - o) * 2.0) / n) - 1.0);
+    struct render_pass *pass = render_active_pass();
+    assert(pass->proj.len < render_proj_cap);
+    pass->proj.stack[pass->proj.len++] = area;
 }
 
-static inline void render_project_pos_f(
-        float out[4], render_layer layer, double px, double py, struct rect area)
+void render_proj_pop(void)
 {
-    out[0] = render_project_ndc(px, area.x, area.w);
-    out[1] = -render_project_ndc(py, area.y, area.h);
-    out[2] = (float) (-(((double) layer) / render_layer_cap / 2.0));
-    out[3] = 1.0f;
-}
-
-static inline void render_project_pos(
-        float out[4], render_layer layer, struct pos pos, struct rect area)
-{
-    render_project_pos_f(out, layer, (double) pos.x, (double) pos.y, area);
-}
-
-static inline void render_project_rgba(float out[4], struct rgba rgba)
-{
-    out[0] = (float) rgba.r / UINT8_MAX;
-    out[1] = (float) rgba.g / UINT8_MAX;
-    out[2] = (float) rgba.b / UINT8_MAX;
-    out[3] = (float) rgba.a / UINT8_MAX;
-}
-
-static inline union vertex_ptr render_push_prim(
-        struct render_buffer *buffer,
-        render_layer layer, struct pos pos, struct rect area, struct rgba fg)
-{
-    union vertex_ptr v = render_buffer_push_vertex(buffer);
-    render_project_pos(v.prim->pos, layer, pos, area);
-    render_project_rgba(v.prim->fg, fg);
-    return v;
-}
-
-void render_line(render_layer layer, struct rgba fg, struct line line)
-{
-    render_line_a(layer, fg, line, engine_area());
-}
-
-void render_line_a(render_layer layer, struct rgba fg, struct line line, struct rect area)
-{
-    render_line_gradient_a(layer, fg, line.a, fg, line.b, area);
-}
-
-void render_line_gradient(
-        render_layer layer,
-        struct rgba a_fg, struct pos a,
-        struct rgba b_fg, struct pos b)
-{
-    render_line_gradient_a(layer, a_fg, a, b_fg, b, engine_area());
-}
-
-void render_line_gradient_a(
-        render_layer layer,
-        struct rgba a_fg, struct pos a,
-        struct rgba b_fg, struct pos b,
-        struct rect area)
-{
-    struct render_buffer *buffer = render_buffer(layer, render_type_prim_line);
-    render_buffer_reserve_vertex(buffer, 2);
-    render_buffer_reserve_index(buffer, 2);
-
-    union vertex_ptr va = render_push_prim(buffer, layer, a, area, a_fg);
-    union vertex_ptr vb = render_push_prim(buffer, layer, b, area, b_fg);
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vb);
-}
-
-void render_triangle(render_layer layer, struct rgba fg, struct triangle tri)
-{
-    render_triangle_a(layer, fg, tri, engine_area());
-}
-
-void render_triangle_a(render_layer layer, struct rgba fg, struct triangle tri, struct rect area)
-{
-    struct render_buffer *buffer = render_buffer(layer, render_type_prim_tri);
-    render_buffer_reserve_vertex(buffer, 3);
-    render_buffer_reserve_index(buffer, 3);
-
-    union vertex_ptr va = render_push_prim(buffer, layer, tri.a, area, fg);
-    union vertex_ptr vb = render_push_prim(buffer, layer, tri.b, area, fg);
-    union vertex_ptr vc = render_push_prim(buffer, layer, tri.c, area, fg);
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vb);
-    render_buffer_push_index(buffer, vc);
-}
-
-
-void render_rect_line(render_layer layer, struct rgba fg, struct rect r)
-{
-    render_rect_line_a(layer, fg, r, engine_area());
-}
-
-void render_rect_line_a(render_layer layer, struct rgba fg, struct rect r, struct rect area)
-{
-    struct render_buffer *buffer = render_buffer(layer, render_type_prim_line);
-    render_buffer_reserve_vertex(buffer, 4);
-    render_buffer_reserve_index(buffer, 8);
-
-    union vertex_ptr va = render_push_prim(buffer, layer, make_pos(r.x, r.y), area, fg);
-    union vertex_ptr vb = render_push_prim(buffer, layer, make_pos(r.x + r.w, r.y), area, fg);
-    union vertex_ptr vc = render_push_prim(buffer, layer, make_pos(r.x + r.w, r.y + r.h), area, fg);
-    union vertex_ptr vd = render_push_prim(buffer, layer, make_pos(r.x, r.y + r.h), area, fg);
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vb);
-
-    render_buffer_push_index(buffer, vb);
-    render_buffer_push_index(buffer, vc);
-
-    render_buffer_push_index(buffer, vc);
-    render_buffer_push_index(buffer, vd);
-
-    render_buffer_push_index(buffer, vd);
-    render_buffer_push_index(buffer, va);
-}
-
-void render_rect_fill(render_layer layer, struct rgba fg, struct rect r)
-{
-    render_rect_fill_a(layer, fg, r, engine_area());
-}
-
-void render_rect_fill_a(render_layer layer, struct rgba fg, struct rect r, struct rect area)
-{
-    if (r.w <= 0 || r.h <= 0) return;
-
-    struct render_buffer *buffer = render_buffer(layer, render_type_prim_tri);
-    render_buffer_reserve_vertex(buffer, 4);
-    render_buffer_reserve_index(buffer, 6);
-
-    union vertex_ptr va = render_push_prim(buffer, layer, make_pos(r.x, r.y), area, fg);
-    union vertex_ptr vb = render_push_prim(buffer, layer, make_pos(r.x + r.w, r.y), area, fg);
-    union vertex_ptr vc = render_push_prim(buffer, layer, make_pos(r.x, r.y + r.h), area, fg);
-    union vertex_ptr vd = render_push_prim(buffer, layer, make_pos(r.x + r.w, r.y + r.h), area, fg);
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vb);
-    render_buffer_push_index(buffer, vd);
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vc);
-    render_buffer_push_index(buffer, vd);
-}
-
-
-void render_circle_line(
-        render_layer layer,
-        struct rgba fg, struct pos pos,
-        unit radius, size_t arcs)
-{
-    render_circle_line_a(layer, fg, pos, radius, arcs, engine_area());
-}
-
-void render_circle_line_a(
-        render_layer layer,
-        struct rgba fg, struct pos pos,
-        unit radius, const size_t arcs,
-        struct rect area)
-{
-    const size_t vn = arcs * 4;
-    const float ar = 2 * f32_pi / vn;
-
-    struct render_buffer *buffer = render_buffer(layer, render_type_prim_line);
-    render_buffer_reserve_vertex(buffer, vn);
-    render_buffer_reserve_index(buffer, vn * 2);
-
-    float c[4] = {0};
-    render_project_rgba(c, fg);
-
-    union vertex_ptr vp[vn + 1];
-    for (size_t i = 0; i < vn; ++i) {
-        struct pos p = {
-            .x = pos.x + (unit) (radius * cos(i * ar)),
-            .y = pos.y + (unit) (radius * sin(i * ar)),
-        };
-
-        union vertex_ptr *v = vp + i;
-        *v = render_buffer_push_vertex(buffer);
-        render_project_pos(v->prim->pos, layer, p, area);
-        memcpy(v->prim->fg, c, sizeof(v->prim->fg));
-    }
-
-    vp[vn] = vp[0];
-    for (size_t i = 0; i < vn; ++i) {
-        render_buffer_push_index(buffer, vp[i]);
-        render_buffer_push_index(buffer, vp[i + 1]);
-    }
-}
-
-void render_circle_fill(
-        render_layer layer,
-        struct rgba center, struct rgba edge,
-        struct pos pos, unit radius, size_t arcs)
-{
-    render_circle_fill_a(layer, center, edge, pos, radius, arcs, engine_area());
-}
-
-void render_circle_fill_a(
-        render_layer layer,
-        struct rgba center, struct rgba edge,
-        struct pos pos, unit radius, const size_t arcs,
-        struct rect area)
-{
-    const size_t vn = arcs * 4;
-    const float ar = 2 * f32_pi / vn;
-
-    struct render_buffer *buffer = render_buffer(layer, render_type_prim_tri);
-    render_buffer_reserve_vertex(buffer, 1 + vn);
-    render_buffer_reserve_index(buffer, vn * 3);
-
-    union vertex_ptr vx = render_push_prim(buffer, layer, pos, area, center);
-
-    float e[4] = {0};
-    render_project_rgba(e, edge);
-
-    union vertex_ptr vp[vn + 1];
-    for (size_t i = 0; i < vn; ++i) {
-        struct pos p = {
-            .x = pos.x + (unit) (radius * cos(i * ar)),
-            .y = pos.y + (unit) (radius * sin(i * ar)),
-        };
-
-        union vertex_ptr *v = vp + i;
-        *v = render_buffer_push_vertex(buffer);
-        render_project_pos(v->prim->pos, layer, p, area);
-        memcpy(v->prim->fg, e, sizeof(v->prim->fg));
-    }
-
-    vp[vn] = vp[0];
-    for (size_t i = 0; i < vn; ++i) {
-        render_buffer_push_index(buffer, vx);
-        render_buffer_push_index(buffer, vp[i]);
-        render_buffer_push_index(buffer, vp[i + 1]);
-    }
-}
-
-static inline union vertex_ptr render_push_tex(
-        struct render_buffer *buffer,
-        render_layer layer, struct pos pos, struct rect area,
-        float u, float v, const float fg[4])
-{
-    union vertex_ptr vp = render_buffer_push_vertex(buffer);
-    render_project_pos(vp.tex->pos, layer, pos, area);
-    memcpy(vp.tex->fg, fg, sizeof(vp.tex->fg));
-    vp.tex->tex[0] = u;
-    vp.tex->tex[1] = v;
-    return vp;
-}
-
-void render_tex(render_layer layer, uint32_t tex, struct rgba tint, struct rect dst, struct uv uv)
-{
-    render_tex_a(layer, tex, tint, dst, uv, engine_area());
-}
-
-void render_tex_a(
-        render_layer layer, uint32_t tex, struct rgba tint, struct rect dst,
-        struct uv uv, struct rect area)
-{
-    assert(tex);
-    if (dst.w <= 0 || dst.h <= 0) return;
-
-    struct render_buffer *buffer = render_buffer(layer, render_type_tex);
-    render_buffer_reserve_vertex(buffer, 4);
-    render_buffer_reserve_index(buffer, 6);
-
-    float fg[4] = {0};
-    render_project_rgba(fg, tint);
-
-    union vertex_ptr va = render_push_tex(
-            buffer, layer, make_pos(dst.x, dst.y), area, uv.u0, uv.v0, fg);
-    union vertex_ptr vb = render_push_tex(
-            buffer, layer, make_pos(dst.x + dst.w, dst.y), area, uv.u1, uv.v0, fg);
-    union vertex_ptr vc = render_push_tex(
-            buffer, layer, make_pos(dst.x, dst.y + dst.h), area, uv.u0, uv.v1, fg);
-    union vertex_ptr vd = render_push_tex(
-            buffer, layer, make_pos(dst.x + dst.w, dst.y + dst.h), area, uv.u1, uv.v1, fg);
-
-    render_buffer_push_index_tex(buffer, va, tex);
-    render_buffer_push_index_tex(buffer, vb, tex);
-    render_buffer_push_index_tex(buffer, vd, tex);
-
-    render_buffer_push_index_tex(buffer, va, tex);
-    render_buffer_push_index_tex(buffer, vc, tex);
-    render_buffer_push_index_tex(buffer, vd, tex);
-}
-
-
-// -----------------------------------------------------------------------------
-// text
-// -----------------------------------------------------------------------------
-
-static inline union vertex_ptr render_push_font(
-        struct render_buffer *buffer,
-        render_layer layer, double px, double py, struct rect area,
-        float u, float v, const float fg[4], const float halo[4],
-        float sdf_mode, float halo_dist)
-{
-    union vertex_ptr vp = render_buffer_push_vertex(buffer);
-    render_project_pos_f(vp.font->pos, layer, px, py, area);
-    vp.font->uv[0] = u;
-    vp.font->uv[1] = v;
-    memcpy(vp.font->fg, fg, sizeof(vp.font->fg));
-    memcpy(vp.font->halo, halo, sizeof(vp.font->halo));
-    vp.font->sdf[0] = sdf_mode;
-    vp.font->sdf[1] = halo_dist;
-    return vp;
-}
-
-// Emits one glyph quad (4 vertices, 2 triangles) into the deferred layer buffer.
-static void render_text_push_quad(
-        struct render_buffer *buffer,
-        render_layer layer, struct rect area,
-        double gx0, double gy0, double gx1, double gy1,
-        float u0, float v0, float u1, float v1,
-        struct rgba fg, struct rgba halo,
-        float sdf_mode, float halo_dist)
-{
-    if (gx1 <= gx0 || gy1 <= gy0) return;
-
-    float fg_f[4] = {0}, halo_f[4] = {0};
-    render_project_rgba(fg_f, fg);
-    render_project_rgba(halo_f, halo);
-
-    union vertex_ptr va = render_push_font(
-            buffer, layer, gx0, gy0, area, u0, v0, fg_f, halo_f, sdf_mode, halo_dist);
-    union vertex_ptr vb = render_push_font(
-            buffer, layer, gx1, gy0, area, u1, v0, fg_f, halo_f, sdf_mode, halo_dist);
-    union vertex_ptr vc = render_push_font(
-            buffer, layer, gx0, gy1, area, u0, v1, fg_f, halo_f, sdf_mode, halo_dist);
-    union vertex_ptr vd = render_push_font(
-            buffer, layer, gx1, gy1, area, u1, v1, fg_f, halo_f, sdf_mode, halo_dist);
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vb);
-    render_buffer_push_index(buffer, vd);
-
-    render_buffer_push_index(buffer, va);
-    render_buffer_push_index(buffer, vc);
-    render_buffer_push_index(buffer, vd);
-}
-
-void render_text(
-        render_layer layer, struct font_spec spec,
-        struct rgba fg, struct pos pos, struct str text)
-{
-    render_text_halo_a(layer, spec, fg, rgba_nil(), 0.0f, pos, engine_area(), text);
-}
-
-void render_text_a(
-        render_layer layer, struct font_spec spec,
-        struct rgba fg, struct pos pos, struct rect area, struct str text)
-{
-    render_text_halo_a(layer, spec, fg, rgba_nil(), 0.0f, pos, area, text);
-}
-
-void render_text_halo_a(
-        render_layer layer, struct font_spec spec,
-        struct rgba fg, struct rgba halo, float halo_px,
-        struct pos pos, struct rect area, struct str text)
-{
-    if (!text.len) return;
-
-    struct render_buffer *buffer = render_buffer(layer, render_type_font);
-    render_buffer_reserve_vertex(buffer, 4 * text.len);
-    render_buffer_reserve_index(buffer, 6 * text.len);
-
-    // Convert halo_px (logical draw units) into SDF texel distance, then into
-    // normalized [0, 0.5) shader units (FreeType maps [-spread, +spread] onto
-    // [0.0, 1.0], so 2 * font_sdf_spread texels = 1.0 normalized distance).
-    // Capped at 0.45 to stay inside the padded SDF quad edge.
-    float sdf_mode = spec.mode == font_mode_sdf ? 1.0f : 0.0f;
-    float halo_dist = 0.0f;
-    if (spec.mode == font_mode_sdf && !rgba_is_nil(halo) && halo_px > 0.0f) {
-        float sdf_halo_px = halo_px * ((float) font_sdf_px / (float) locus_max(spec.px, (uint16_t) 1));
-        halo_dist = locus_bound(sdf_halo_px / (2.0f * font_sdf_spread), 0.0f, 0.45f);
-    }
-
-    const char *it = text.str;
-    const char *end = text.str + text.len;
-
-    struct engine_scale scale = fonts_scale();
-    double sdf_scale = spec.mode == font_mode_sdf
-        ? ((double) spec.px / (double) font_sdf_px)
-        : 1.0;
-
-    // pos.y is the top of the text box; shift down by ascent to get the glyph
-    // baseline (screen Y grows downward, while FreeType bearing_y grows upward).
-    struct font_pen pen = font_pen_init(spec);
-
-    while (it < end) {
-        uint32_t cp = str_utf8_decode(&it, end);
-        if (cp == '\n') {
-            font_pen_newline(&pen);
-            continue;
-        }
-        if (str_is_ctrl(cp)) continue;
-
-        double adv = 0.0;
-        const struct font_glyph *g = font_pen_step(&pen, cp, &adv);
-        if (!g) continue;
-
-        double draw_x = (double) pos.x + pen.x;
-        double baseline_y = (double) (pos.y + pen.y + pen.metrics.ascent);
-        pen.x += adv;
-        if (!g->bmp.w || !g->bmp.h) continue;
-
-        double gx0 = 0.0, gy0 = 0.0, gx1 = 0.0, gy1 = 0.0;
-        if (spec.mode == font_mode_raster) {
-            // Snap pen & baseline to physical framebuffer pixels so hinted
-            // UI glyphs align 1:1 with physical texels across all DPIs.
-            double snap_x = round(draw_x * (double) scale.x) / (double) scale.x;
-            double snap_y = round(baseline_y * (double) scale.y) / (double) scale.y;
-            gx0 = snap_x + ((double) g->bearing.x / (double) scale.x);
-            gy0 = snap_y - ((double) g->bearing.y / (double) scale.y);
-            gx1 = gx0 + ((double) g->bmp.w / (double) scale.x);
-            gy1 = gy0 + ((double) g->bmp.h / (double) scale.y);
-        }
-        else {
-            // SDF glyphs are cached at font_sdf_px and scaled freely to spec.px.
-            gx0 = draw_x + ((double) g->bearing.x * sdf_scale);
-            gy0 = baseline_y - ((double) g->bearing.y * sdf_scale);
-            gx1 = gx0 + ((double) g->bmp.w * sdf_scale);
-            gy1 = gy0 + ((double) g->bmp.h * sdf_scale);
-        }
-
-        render_text_push_quad(
-                buffer, layer, area,
-                gx0, gy0, gx1, gy1,
-                g->uv.u0, g->uv.v0, g->uv.u1, g->uv.v1,
-                fg, halo, sdf_mode, halo_dist);
-    }
-}
-
-
-// -----------------------------------------------------------------------------
-// target
-// -----------------------------------------------------------------------------
-
-static void render_target_init_gl(struct render_target *t)
-{
-    assert(engine_has_gl());
-    assert(t->viewport.w > 0 && t->viewport.h > 0);
-
-    GLsizei w = (GLsizei) t->viewport.w;
-    GLsizei h = (GLsizei) t->viewport.h;
-
-    GLint prev_draw = 0, prev_read = 0;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
-
-    glGenTextures(1, &t->resolve.tex);
-    glBindTexture(GL_TEXTURE_2D, t->resolve.tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_2D, 0);
-
-    glGenFramebuffers(1, &t->resolve.fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, t->resolve.fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->resolve.tex, 0);
-
-    if (t->samples == 0) {
-        glGenRenderbuffers(1, &t->resolve.depth_rbo);
-        glBindRenderbuffer(GL_RENDERBUFFER, t->resolve.depth_rbo);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
-        glFramebufferRenderbuffer(
-                GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t->resolve.depth_rbo);
-        glBindRenderbuffer(GL_RENDERBUFFER, 0);
-    }
-
-    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE)
-        failf("[gl:fbo] incomplete resolve framebuffer (0x%x)", status);
-
-    if (t->samples > 0) {
-        glGenRenderbuffers(1, &t->msaa.color_rbo);
-        glBindRenderbuffer(GL_RENDERBUFFER, t->msaa.color_rbo);
-        glRenderbufferStorageMultisample(GL_RENDERBUFFER, t->samples, GL_RGBA8, w, h);
-
-        glGenRenderbuffers(1, &t->msaa.depth_rbo);
-        glBindRenderbuffer(GL_RENDERBUFFER, t->msaa.depth_rbo);
-        glRenderbufferStorageMultisample(GL_RENDERBUFFER, t->samples, GL_DEPTH_COMPONENT24, w, h);
-        glBindRenderbuffer(GL_RENDERBUFFER, 0);
-
-        glGenFramebuffers(1, &t->msaa.fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, t->msaa.fbo);
-        glFramebufferRenderbuffer(
-                GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, t->msaa.color_rbo);
-        glFramebufferRenderbuffer(
-                GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t->msaa.depth_rbo);
-
-        status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        if (status != GL_FRAMEBUFFER_COMPLETE)
-            failf("[gl:fbo] incomplete msaa framebuffer (0x%x)", status);
-    }
-
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint) prev_draw);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) prev_read);
-}
-
-static void render_target_destroy_gl(struct render_target *t)
-{
-    if (!engine_has_gl()) return;
-
-    if (t->msaa.fbo) glDeleteFramebuffers(1, &t->msaa.fbo);
-    if (t->msaa.color_rbo) glDeleteRenderbuffers(1, &t->msaa.color_rbo);
-    if (t->msaa.depth_rbo) glDeleteRenderbuffers(1, &t->msaa.depth_rbo);
-
-    if (t->resolve.fbo) glDeleteFramebuffers(1, &t->resolve.fbo);
-    if (t->resolve.tex) glDeleteTextures(1, &t->resolve.tex);
-    if (t->resolve.depth_rbo) glDeleteRenderbuffers(1, &t->resolve.depth_rbo);
-
-    t->msaa = (typeof(t->msaa)) {0};
-    t->resolve = (typeof(t->resolve)) {0};
-}
-
-void render_target_free(struct render_target *t)
-{
-    if (!t) return;
-    assert(render.target.active != t);
-    render_target_destroy_gl(t);
-    mem_free(t);
-}
-
-[[gnu::noipa]]
-struct render_target *render_target_alloc(struct render_target_opts opts)
-{
-    assert(engine_has_gl());
-    assert(opts.viewport.w > 0 && opts.viewport.h > 0);
-    assert(opts.viewport.w <= INT32_MAX && opts.viewport.h <= INT32_MAX);
-
-    if (rect_is_nil(opts.area))
-        opts.area = make_rect(0, 0, opts.viewport.w, opts.viewport.h);
-    assert(opts.area.w > 0 && opts.area.h > 0);
-
-    if (opts.scale.x <= 0.0f) opts.scale.x = 1.0f;
-    if (opts.scale.y <= 0.0f) opts.scale.y = 1.0f;
-
-    uint8_t samples = opts.samples;
-    if (samples > 0) {
-        GLint max_samples = 0;
-        glGetIntegerv(GL_MAX_SAMPLES, &max_samples);
-        if (max_samples <= 0) samples = 0;
-        else samples = (uint8_t) locus_min((GLint) samples, locus_min(max_samples, (GLint) UINT8_MAX));
-    }
-
-    struct render_target *t = mem_alloc_t(t);
-    *t = (struct render_target) {
-        .viewport = opts.viewport,
-        .area = opts.area,
-        .scale = opts.scale,
-        .samples = samples,
-    };
-
-    render_target_init_gl(t);
-    return t;
-}
-
-void render_target_resize(struct render_target *t, struct dim viewport, struct rect area)
-{
-    assert(t);
-    assert(render.target.active != t);
-    assert(viewport.w > 0 && viewport.h > 0);
-    assert(viewport.w <= INT32_MAX && viewport.h <= INT32_MAX);
-
-    if (rect_is_nil(area))
-        area = make_rect(0, 0, viewport.w, viewport.h);
-    assert(area.w > 0 && area.h > 0);
-
-    t->area = area;
-    if (t->viewport.w == viewport.w && t->viewport.h == viewport.h)
-        return;
-
-    t->viewport = viewport;
-    render_target_destroy_gl(t);
-    render_target_init_gl(t);
-}
-
-struct dim render_target_viewport(const struct render_target *t)
-{
-    assert(t);
-    return t->viewport;
-}
-
-struct rect render_target_area(const struct render_target *t)
-{
-    assert(t);
-    return t->area;
-}
-
-uint32_t render_target_tex(const struct render_target *t)
-{
-    assert(t);
-    return (uint32_t) t->resolve.tex;
-}
-
-void render_target_begin(struct render_target *t, struct rgba clear)
-{
-    assert(t);
-    assert(engine_has_gl());
-    assert(!render.layers.len && !render.layers.max);
-    assert(!render.clip.len);
-    assert(!render.target.active);
-
-    GLint prev_fbo = 0;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
-    bool prev_scissor = glIsEnabled(GL_SCISSOR_TEST) != GL_FALSE;
-    GLint prev_scissor_box[4] = {0};
-    if (prev_scissor) glGetIntegerv(GL_SCISSOR_BOX, prev_scissor_box);
-
-    render.target.active = t;
-    render.target.prev_fbo = prev_fbo;
-    render.target.prev_scissor = prev_scissor;
-    memcpy(render.target.prev_scissor_box, prev_scissor_box, sizeof(prev_scissor_box));
-    render.target.prev_view = engine_view_push((struct engine_view) {
-        .area = t->area,
-        .win = rect_dim(t->area),
-        .viewport = t->viewport,
-        .scale = t->scale,
-    });
-
-    GLuint draw_fbo = t->samples > 0 ? t->msaa.fbo : t->resolve.fbo;
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_fbo);
-    glViewport(0, 0, (GLsizei) t->viewport.w, (GLsizei) t->viewport.h);
-
-    glDisable(GL_SCISSOR_TEST);
-    glClearColor(
-            (float) clear.r / UINT8_MAX,
-            (float) clear.g / UINT8_MAX,
-            (float) clear.b / UINT8_MAX,
-            (float) clear.a / UINT8_MAX);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-}
-
-void render_target_end(void)
-{
-    struct render_target *t = render.target.active;
-    assert(t);
-
-    render_draw();
-
-    if (t->samples > 0) {
-        GLint prev_read = 0;
-        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
-
-        glDisable(GL_SCISSOR_TEST);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, t->msaa.fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, t->resolve.fbo);
-        glBlitFramebuffer(
-                0, 0, (GLint) t->viewport.w, (GLint) t->viewport.h,
-                0, 0, (GLint) t->viewport.w, (GLint) t->viewport.h,
-                GL_COLOR_BUFFER_BIT, GL_NEAREST);
-
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) prev_read);
-    }
-
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint) render.target.prev_fbo);
-    if (render.target.prev_scissor) {
-        glScissor(
-                render.target.prev_scissor_box[0],
-                render.target.prev_scissor_box[1],
-                render.target.prev_scissor_box[2],
-                render.target.prev_scissor_box[3]);
-        glEnable(GL_SCISSOR_TEST);
-    }
-    else glDisable(GL_SCISSOR_TEST);
-
-    engine_view_pop(render.target.prev_view);
-    struct dim prev_vp = render.target.prev_view.viewport;
-    if (prev_vp.w > 0 && prev_vp.h > 0)
-        glViewport(0, 0, (GLsizei) prev_vp.w, (GLsizei) prev_vp.h);
-
-    render_reset_buffers();
-    render.target = (typeof(render.target)) {0};
-}
-
-struct image render_target_read(const struct render_target *t)
-{
-    assert(t);
-    assert(engine_has_gl());
-    assert(render.target.active != t);
-
-    if (t->viewport.w <= 0 || t->viewport.h <= 0)
-        return (struct image) {0};
-
-    struct image img = image_new((uint32_t) t->viewport.w, (uint32_t) t->viewport.h);
-    if (image_is_nil(img)) return img;
-
-    GLint prev_read = 0;
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
-
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, t->resolve.fbo);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(
-            0, 0, (GLsizei) t->viewport.w, (GLsizei) t->viewport.h,
-            GL_RGBA, GL_UNSIGNED_BYTE, img.px);
-
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) prev_read);
-
-    image_flip_y(&img);
-    return img;
-}
-
-void render_target_draw(
-        render_layer layer, const struct render_target *t,
-        struct rgba tint, struct rect dst)
-{
-    assert(t);
-    assert(render.target.active != t);
-    render_tex(layer, render_target_tex(t), tint, dst, uv_fbo());
+    struct render_pass *pass = render_active_pass();
+    assert(pass->proj.len);
+    pass->proj.len--;
 }

@@ -315,15 +315,21 @@ void ui_tree_render(struct ui_tree *tree, struct ui_layout *layout)
             bg = tree->s.idle.bg;
         }
 
-        render_rect_fill(layer_bg, bg, rect);
+        render_rect(layer_bg, rect, (struct render_rect_opts) { .fill = bg });
 
         pos.x += (unit) node->depth * tree->s.indent;
-        if (!node->leaf)
-            render_text(layer_fg, font, fg, pos, node->open ? str_lit("-") : str_lit("+"));
+        if (!node->leaf) {
+            render_text(
+                    layer_fg, font, pos,
+                    node->open ? str_lit("-") : str_lit("+"),
+                    (struct render_text_opts) { .fg = fg });
+        }
 
         pos.x += toggle_w;
-        if (node->str.len)
-            render_text(layer_fg, font, fg, pos, strbuf_str(&node->str));
+        if (node->str.len) {
+            render_text(layer_fg, font, pos, strbuf_str(&node->str),
+                    (struct render_text_opts) { .fg = fg });
+        }
 
         pos.x = inner.base.pos.x;
         pos.y += row_h;

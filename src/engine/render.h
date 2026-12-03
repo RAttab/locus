@@ -10,6 +10,16 @@
 // render
 // -----------------------------------------------------------------------------
 
+enum render_blend : uint8_t
+{
+    render_blend_over = 0,
+    render_blend_add,
+    render_blend_mul,
+    render_blend_erase,
+    render_blend_copy,
+    render_blend_len,
+};
+
 void render_clear(void);
 void render_draw(void);
 
@@ -21,62 +31,84 @@ void render_layer_pop(void);
 void render_clip_push(struct rect clip);
 void render_clip_pop(void);
 
+void render_proj_push(struct render_proj);
+void render_proj_pop(void);
+
 
 // -----------------------------------------------------------------------------
 // primitives
 // -----------------------------------------------------------------------------
 
+enum render_cap : uint8_t
+{
+    render_cap_round = 0,
+    render_cap_butt,
+    render_cap_square,
+};
+
 struct line { struct pos a, b; };
-void render_line(
-        render_layer, struct rgba, struct line);
-void render_line_a(
-        render_layer, struct rgba, struct line, struct rect);
 
-void render_line_gradient(
+struct render_rect_opts
+{
+    struct rgba fill, stroke;
+    float stroke_px, radius, angle;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+struct render_line_opts
+{
+    struct rgba a_fg, b_fg;
+    float width;
+    enum render_cap cap;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+struct render_circle_opts
+{
+    struct rgba center, edge, stroke;
+    float stroke_px, inner_radius, angle, spread, falloff;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+struct render_tex_opts
+{
+    struct rgba tint;
+    struct uv uv;
+    float angle;
+    struct pos pivot;
+    bool has_pivot, flip_x, flip_y;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+struct render_mesh_vert
+{
+    double x, y;
+    float u, v;
+    float edge;
+    struct rgba color;
+};
+
+struct render_mesh_opts
+{
+    uint32_t tex;
+    bool edge_aa;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+void render_rect(render_layer, struct rect dst, struct render_rect_opts);
+void render_line(render_layer, struct line, struct render_line_opts);
+void render_circle(render_layer, struct pos center, double radius, struct render_circle_opts);
+void render_tex(render_layer, uint32_t tex, struct rect dst, struct render_tex_opts);
+void render_mesh(
         render_layer,
-        struct rgba, struct pos,
-        struct rgba, struct pos);
-void render_line_gradient_a(
-        render_layer,
-        struct rgba, struct pos,
-        struct rgba, struct pos,
-        struct rect);
-
-struct triangle { struct pos a, b, c; };
-void render_triangle(
-        render_layer, struct rgba, struct triangle);
-void render_triangle_a(
-        render_layer, struct rgba, struct triangle, struct rect);
-
-void render_rect_line(
-        render_layer, struct rgba, struct rect);
-void render_rect_line_a(
-        render_layer, struct rgba, struct rect, struct rect);
-
-void render_rect_fill(
-        render_layer, struct rgba, struct rect);
-void render_rect_fill_a(
-        render_layer, struct rgba, struct rect, struct rect);
-
-void render_circle_line(
-        render_layer, struct rgba, struct pos, unit radius, size_t arcs);
-void render_circle_line_a(
-        render_layer, struct rgba, struct pos, unit radius, size_t arcs, struct rect);
-
-void render_circle_fill(
-        render_layer,
-        struct rgba center, struct rgba edge,
-        struct pos, unit radius, size_t arcs);
-void render_circle_fill_a(
-        render_layer,
-        struct rgba center, struct rgba edge,
-        struct pos, unit radius, size_t arcs,
-        struct rect);
-
-void render_tex(
-        render_layer, uint32_t tex, struct rgba tint, struct rect dst, struct uv);
-void render_tex_a(
-        render_layer, uint32_t tex, struct rgba tint, struct rect dst, struct uv, struct rect area);
+        const struct render_mesh_vert *verts, size_t vert_len,
+        const uint32_t *elems, size_t elem_len,
+        struct render_mesh_opts);
 
 
 // -----------------------------------------------------------------------------
@@ -113,21 +145,29 @@ void render_tex_free(uint32_t tex);
 // text
 // -----------------------------------------------------------------------------
 
+struct render_text_opts
+{
+    struct rgba fg, halo;
+    float halo_px, angle;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
 void render_text(
-        render_layer, struct font_spec,
-        struct rgba fg, struct pos, struct str);
-void render_text_a(
-        render_layer, struct font_spec,
-        struct rgba fg, struct pos, struct rect area, struct str);
-void render_text_halo_a(
-        render_layer, struct font_spec,
-        struct rgba fg, struct rgba halo, float halo_px,
-        struct pos, struct rect area, struct str);
+        render_layer, struct font_spec, struct pos, struct str, struct render_text_opts);
 
 
 // -----------------------------------------------------------------------------
 // target
 // -----------------------------------------------------------------------------
+
+enum render_target_fmt : uint8_t
+{
+    render_target_fmt_srgb8 = 0,
+    render_target_fmt_rgba8,
+    render_target_fmt_rgba16f,
+    render_target_fmt_r8,
+};
 
 struct render_target;
 
@@ -136,7 +176,9 @@ struct render_target_opts
     struct dim viewport;       // Physical pixel dimensions (> 0)
     struct rect area;          // Logical coordinate space; {0} -> {0, 0, viewport}
     struct engine_scale scale; // {0} -> {1.0f, 1.0f}
+    enum render_target_fmt fmt;
     uint8_t samples;           // 0 = no MSAA; >0 = MSAA (e.g. 4)
+    bool stencil;
 };
 
 void render_target_free(struct render_target *);
@@ -152,4 +194,4 @@ void render_target_begin(struct render_target *, struct rgba clear);
 void render_target_end(void);
 [[nodiscard]] struct image render_target_read(const struct render_target *);
 void render_target_draw(
-        render_layer, const struct render_target *, struct rgba tint, struct rect dst);
+        render_layer, const struct render_target *, struct rect dst, struct render_tex_opts);

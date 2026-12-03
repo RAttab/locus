@@ -184,9 +184,10 @@ void ui_list_render(struct ui_list *list, struct ui_layout *layout)
             bg = list->s.idle.bg;
         }
 
-        render_rect_fill(layer_bg, bg, rect);
+        render_rect(layer_bg, rect, (struct render_rect_opts) { .fill = bg });
         if (entry->str.len)
-            render_text(layer_fg, font, fg, pos, strbuf_str(&entry->str));
+            render_text(layer_fg, font, pos, strbuf_str(&entry->str),
+                    (struct render_text_opts) { .fg = fg });
         pos.y += row_h;
     }
     render_clip_pop();

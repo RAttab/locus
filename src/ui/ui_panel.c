@@ -176,15 +176,18 @@ struct ui_layout ui_panel_render(struct ui_panel *panel, struct ui_layout *layou
     const render_layer layer_title = layer_bg + 1;
     const render_layer layer_border = layer_bg + 2;
 
-    render_rect_fill(layer_bg, panel->s.bg, panel->w.r);
+    render_rect(layer_bg, panel->w.r, (struct render_rect_opts) { .fill = panel->s.bg });
 
     if (!panel->menu) {
         struct rgba title_bg = focused ? panel->s.focused.bg : panel->s.head.bg;
         struct rect title = panel->w.r;
         title.h = locus_min(panel->close.w.h + panel->s.margin.h, panel->w.h);
 
-        render_rect_fill(layer_title, title_bg, title);
-        render_rect_line(layer_border, panel->s.border, panel->w.r);
+        render_rect(layer_title, title, (struct render_rect_opts) { .fill = title_bg });
+        render_rect(layer_border, panel->w.r, (struct render_rect_opts) {
+            .stroke = panel->s.border,
+            .stroke_px = 1.0f,
+        });
     }
 
     struct ui_layout inner = make_ui_layout(
