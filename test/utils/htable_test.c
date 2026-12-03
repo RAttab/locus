@@ -424,105 +424,6 @@ static void t_htable_churn(void)
     mem_free(keys);
 }
 
-static void t_htable_save_load(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    // 1. Empty table round-trip overwrites a populated destination.
-    struct htable empty = {0};
-    struct htable loaded = {0};
-    expect(htable_put(&loaded, 99, 88).ok);
-
-    save_mem_reset(save);
-    save_write_htable(save, &empty);
-    save_mem_reset(save);
-    expect(save_read_htable(save, &loaded));
-    expect_eq(loaded.len, 0ULL);
-    expect_eq(loaded.cap, 0ULL);
-    expect_null(loaded.table);
-    expect(htable_eq(&empty, &loaded));
-
-    // 2. Populated + post-churn + colliding keys round-trip.
-    struct htable src = {0};
-    uint64_t coll[9] = {0};
-    utils_find_colliding_keys(coll, 8, 127, 0, 1);
-    utils_find_colliding_keys(&coll[8], 1, 127, 64, 1);
-
-    for (size_t i = 0; i < 9; ++i)
-        expect(htable_put(&src, coll[i], i * 17).ok);
-    for (uint64_t k = 100; k < 300; ++k)
-        expect(htable_put(&src, k, k ^ 0x55555555ULL).ok);
-    for (uint64_t k = 100; k < 200; k += 2)
-        expect(htable_del(&src, k).ok);
-
-    save_mem_reset(save);
-    save_write_htable(save, &src);
-    size_t written = save_len(save);
-    save_mem_reset(save);
-
-    expect(save_read_htable(save, &loaded));
-    expect_eq(save_len(save), written);
-    expect(htable_eq(&src, &loaded));
-    expect(htable_eq(&loaded, &src));
-
-    htable_free(&src);
-    htable_free(&loaded);
-    save_mem_free(save);
-}
-
-static void t_htable_load_corruption(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    struct htable src = {0};
-    expect(htable_put(&src, 10, 100).ok);
-    expect(htable_put(&src, 20, 200).ok);
-
-    save_mem_reset(save);
-    save_write_htable(save, &src);
-    size_t written = save_len(save);
-
-    // 1. Corrupted opening magic fails cleanly without leaking.
-    uint8_t *bytes = save_bytes(save);
-    uint8_t orig_start = bytes[0];
-    bytes[0] ^= 0x55;
-    save_mem_reset(save);
-    struct htable bad = {0};
-    expect(!save_read_htable(save, &bad));
-    expect_eq(bad.len, 0ULL);
-    bytes[0] = orig_start;
-    htable_free(&bad);
-
-    // 2. Corrupted trailing magic fails cleanly.
-    uint8_t orig_end = bytes[written - 1];
-    bytes[written - 1] ^= 0x55;
-    save_mem_reset(save);
-    expect(!save_read_htable(save, &bad));
-    expect_eq(bad.len, 0ULL);
-    expect_null(bad.table);
-    bytes[written - 1] = orig_end;
-
-    // 3. Duplicate keys in a corrupt stream fail cleanly without asserting.
-    save_mem_reset(save);
-    save_write_magic(save, save_magic_htable);
-    save_write_value(save, (uint64_t) 2);
-    save_write_value(save, (uint64_t) 42);
-    save_write_value(save, (uint64_t) 100);
-    save_write_value(save, (uint64_t) 42);
-    save_write_value(save, (uint64_t) 200);
-    save_write_magic(save, save_magic_htable);
-    save_mem_reset(save);
-    expect(!save_read_htable(save, &bad));
-    expect_eq(bad.len, 0ULL);
-    expect_null(bad.table);
-
-    htable_free(&bad);
-    htable_free(&src);
-    save_mem_free(save);
-}
-
 struct htable_fuzz_state
 {
     uint64_t keys[64];
@@ -648,8 +549,7 @@ static void htable_fuzz_step(struct test_fuzz *fz, struct htable_fuzz_state *s)
     expect_eq(s->ht.len, s->len);
 }
 
-static void htable_fuzz_check_clone_save(
-        struct save *save, const struct htable_fuzz_state *s)
+static void htable_fuzz_check_clone(const struct htable_fuzz_state *s)
 {
     htable_check_model(test_loc_here(), &s->ht, s->keys, s->vals, s->present, array_len(s->keys));
 
@@ -664,27 +564,11 @@ static void htable_fuzz_check_clone_save(
         expect(!htable_eq(&s->ht, &clone));
     }
 
-    save_mem_reset(save);
-    save_write_htable(save, &s->ht);
-    size_t written = save_len(save);
-    save_mem_reset(save);
-
-    struct htable loaded = {0};
-    expect(save_read_htable(save, &loaded));
-    expect_eq(save_len(save), written);
-    expect(htable_eq(&s->ht, &loaded));
-    expect(htable_eq(&loaded, &s->ht));
-    htable_check_model(test_loc_here(), &loaded, s->keys, s->vals, s->present, array_len(s->keys));
-
-    htable_free(&loaded);
     htable_free(&clone);
 }
 
 static void t_htable_fuzz(void)
 {
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
     while (test_fuzz_next(&fz)) {
         struct htable_fuzz_state s = {0};
@@ -697,11 +581,9 @@ static void t_htable_fuzz(void)
             }
         }
 
-        htable_fuzz_check_clone_save(save, &s);
+        htable_fuzz_check_clone(&s);
         htable_free(&s.ht);
     }
-
-    save_mem_free(save);
 }
 
 
@@ -720,7 +602,5 @@ static const struct test_case htable_tests[] = {
     test_case(htable_clone),
     test_case(htable_eq),
     test_case(htable_churn),
-    test_case(htable_save_load),
-    test_case(htable_load_corruption),
     test_fuzz_case(htable_fuzz),
 };

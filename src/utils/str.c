@@ -20,7 +20,6 @@ extern inline size_t strbuf_cap(const struct strbuf *buf);
 extern inline bool strbuf_empty(const struct strbuf *buf);
 extern inline const char *strbuf_cstr(const struct strbuf *buf);
 extern inline struct str strbuf_str(const struct strbuf *buf);
-extern inline void strbuf_save(const struct strbuf *buf, struct save *save);
 
 extern inline char str_hexchar(uint8_t val);
 extern inline uint8_t str_charhex(char val);
@@ -517,44 +516,6 @@ void strbuf_to_upper(struct strbuf *buf)
 void strbuf_to_lower(struct strbuf *buf)
 {
     if (buf->len) str_to_lower_case(buf->str, buf->len);
-}
-
-
-// -----------------------------------------------------------------------------
-// serialization
-// -----------------------------------------------------------------------------
-
-void str_save(struct str s, struct save *save)
-{
-    save_write_magic(save, save_magic_str);
-    assert(s.len <= UINT32_MAX);
-    uint32_t len = (uint32_t) s.len;
-    save_write_value(save, len);
-    if (len) save_write(save, s.str, len);
-    save_write_magic(save, save_magic_str);
-}
-
-bool strbuf_load(struct strbuf *buf, struct save *save)
-{
-    strbuf_clear(buf);
-    if (!save_read_magic(save, save_magic_str)) return false;
-
-    uint32_t len = 0;
-    if (save_read(save, &len, sizeof(len)) != sizeof(len)) goto fail;
-    if (len > save_cap(save) - save_len(save)) goto fail;
-
-    if (len) {
-        char *dst = strbuf_grow_tail(buf, len);
-        if (save_read(save, dst, len) != len) goto fail;
-        strbuf_commit(buf, len);
-    }
-
-    if (!save_read_magic(save, save_magic_str)) goto fail;
-    return true;
-
-  fail:
-    strbuf_clear(buf);
-    return false;
 }
 
 

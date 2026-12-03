@@ -14,9 +14,10 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
   mutable global state across cases; execution order or filtered subsets must
   not matter.
 - **Deterministic by default**: Use fixed inputs, fixed seeds (`make_rng(0)`),
-  and in-memory backends (`save_mem_alloc()`) rather than wall-clock timing or
-  `$HOME` state. Isolate any filesystem test (`utils/fs.h`, `save_file.c`) in a
-  unique temporary path and clean it up on exit.
+  and in-memory backends (`config_read_mem()`, `config_write_mem()`) rather than
+  wall-clock timing or `$HOME` state. Isolate any filesystem test (`utils/fs.h`,
+  `config_read()`/`config_write()`) in a unique temporary path and clean it up on
+  exit.
 - **Fuzzing exception**: Only dedicated fuzz tests may use non-deterministic
   inputs, and they **must** print the exact seed / reproducer input on failure.
 
@@ -52,8 +53,8 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
     and `{0}`-safe) and `test_write_file(loc, path, data, len)`.
 - Do not repeat multi-line setup/act/assert sequences for every test case.
 - Write small parameterized `<comp>_check_<behavior>(inputs..., expected...)`
-  helpers (see `ring_check_save_run()` in
-  [`utils/ring_test.c`](utils/ring_test.c)) and invoke them across normal,
+  helpers (see `bits_check_flip_case()` in
+  [`utils/bits_test.c`](utils/bits_test.c)) and invoke them across normal,
   boundary, empty, wrap-around, and growth cases from `<comp>_*` cases.
 - Preserve caller `file:line` and loop context via `test_scope(fmt, ...)` blocks
   or `struct test_loc` / `test_loc_here()` with `test_scope_push()` /
@@ -200,7 +201,7 @@ int main(int argc, char **argv)
   deterministic seed and small `default_iters` so coverage and leak checks stay
   fast and reproducible.
 - Drive each fuzz case with an RAII loop so read-only/in-memory one-time
-  fixtures (`ui_test_begin()`, `save_mem_alloc()`) live outside the loop (and
+  fixtures (`ui_test_begin()`) live outside the loop (and
   run before `__AFL_INIT()` in `--afl` mode). Exception: call
   `test_fuzz_open()` **before** `engine_init_headless()` or any multi-threaded
   driver init, since forking the AFL++ forkserver after Mesa/EGL spawns driver

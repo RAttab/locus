@@ -27,13 +27,11 @@ struct vec_sort_ctx
 #define vecx_name vec32
 #define vecx_type uint32_t
 #define vecx_max  UINT32_MAX
-#define vecx_save
 #include "vecx_test.h"
 
 #define vecx_name vec64
 #define vecx_type uint64_t
 #define vecx_max  UINT64_MAX
-#define vecx_save
 #include "vecx_test.h"
 
 
@@ -56,8 +54,6 @@ static const struct test_case vec_tests[] = {
     test_case(vec32_eq),
     test_case(vec32_sort),
     test_case(vec32_sort_fn),
-    test_case(vec32_save_load),
-    test_case(vec32_load_corruption),
     test_case(vec64_alloc_empty),
     test_case(vec64_grow),
     test_case(vec64_append),
@@ -65,6 +61,4 @@ static const struct test_case vec_tests[] = {
     test_case(vec64_eq),
     test_case(vec64_sort),
     test_case(vec64_sort_fn),
-    test_case(vec64_save_load),
-    test_case(vec64_load_corruption),
 };

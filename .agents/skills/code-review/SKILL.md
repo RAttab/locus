@@ -31,7 +31,7 @@ Inspect `git log --stat master..<stage>` and `git diff master..<stage>` (skip li
 
 ## 3. Internal Library Reuse
 Flag hand-rolled loops, allocators, parsers, or raw syscalls where Locus already provides an internal utility:
-- `utils`: `arr*`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `str_*`, `strbuf_*`, `mfile_*`, `config`/`token`, `save*`, `image_*`, `color` (`rgba_*`, `srgb_*`), `fs`/`path_*`, `rng_*`, `errf`/`failf`.
+- `utils`: `arr*`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `str_*`, `strbuf_*`, `mfile_*`, `config`/`token`, `image_*`, `color` (`rgba_*`, `srgb_*`), `fs`/`path_*`, `rng_*`, `errf`/`failf`.
 - `engine` / `ui`: `engine_area`/`viewport`/`scale`, `render_proj`, `ui_layout*`, `ui_focus*`, `ui_str*`.
 
 ## 4. UI / UX & Event Contracts

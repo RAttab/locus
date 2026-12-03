@@ -18,20 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Cleanup — Remove Binary Save Utils
-
-- **`[neon]` Remove `utils/save*` and commit to readable `utils/config` formats**:
-  - Delete `src/utils/save.h`, `src/utils/save.c`, `src/utils/save_mem.c`,
-    `src/utils/save_file.c`, `test/utils/save_test.c`, and any container
-    `*_save()` / `*_load()` binary serialization helpers across `src/utils/`
-    (`bits`, `htable`, `hset`, `ring`, `vec*`, etc.) and their tests.
-  - Keep `utils/config` / `utils/token` as the sole file serialization layer for
-    human-readable project and config formats.
-  - Sync affected docs (`docs/project.md`, `docs/architecture.md`,
-    `src/utils.md`, `test/testing.md`, `AGENTS.md`).
-
----
-
 ## Meshes — Complex Shapes & Polygons with Holes
 
 - **`[design]` Polygon triangulation with holes on `render_mesh()`**:

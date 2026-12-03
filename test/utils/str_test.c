@@ -544,102 +544,6 @@ static void t_str_strbuf_fmt_setf(void)
 
 
 // -----------------------------------------------------------------------------
-// save / load
-// -----------------------------------------------------------------------------
-
-static void str_check_load_fail(struct test_loc loc, const void *bytes, size_t len)
-{
-    test_scope_push(loc, "corrupt bytes len=%zu", len);
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-    size_t cap = save_cap(save);
-    require(len <= cap);
-    size_t pad = cap - len;
-    if (len) memcpy((uint8_t *) save_bytes(save) + pad, bytes, len);
-    save_read_skip(save, pad);
-
-    locus_cleanup(strbuf_free) struct strbuf out = strbuf_from(str_lit("keep"));
-    test_stderr_clear();
-    expect(!strbuf_load(&out, save));
-    expect_eq(out.len, 0U);
-    expect_str_eq(strbuf_cstr(&out), "");
-    save_mem_free(save);
-    test_scope_pop();
-}
-
-static void t_str_save_load(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    locus_cleanup(strbuf_free) struct strbuf big = {0};
-    strbuf_append_n(&big, 'A', 5000);
-    const char embedded[] = { 'x', '\0', 'y', 'z' };
-    struct str bin = make_str(embedded, sizeof(embedded));
-
-    str_save(str_nil(), save);
-    str_save(str_lit("hello"), save);
-    strbuf_save(&big, save);
-    str_save(bin, save);
-
-    size_t written = save_len(save);
-    save_mem_reset(save);
-
-    locus_cleanup(strbuf_free) struct strbuf out = {0};
-    expect(strbuf_load(&out, save));
-    expect_eq(out.len, 0U);
-    expect_str_eq(strbuf_cstr(&out), "");
-
-    expect(strbuf_load(&out, save));
-    expect_str_eq(strbuf_cstr(&out), "hello");
-
-    expect(strbuf_load(&out, save));
-    expect_eq(out.len, 5000U);
-    expect_eq(out.str[0], 'A');
-    expect_eq(out.str[4999], 'A');
-    expect_eq(out.str[5000], '\0');
-
-    expect(strbuf_load(&out, save));
-    expect_eq(out.len, sizeof(embedded));
-    expect_mem_eq(out.str, embedded, sizeof(embedded));
-    expect_eq(save_len(save), written);
-    save_mem_free(save);
-}
-
-static void t_str_load_corruption(void)
-{
-    str_check_load_fail(test_loc_here(), nullptr, 0);
-
-    const uint8_t bad_magic[] = { save_magic_vec32 };
-    str_check_load_fail(test_loc_here(), bad_magic, sizeof(bad_magic));
-
-    const uint8_t trunc_len[] = { save_magic_str, 0x05, 0x00 };
-    str_check_load_fail(test_loc_here(), trunc_len, sizeof(trunc_len));
-
-    const uint8_t huge_len[] = { save_magic_str, 0xFF, 0xFF, 0xFF, 0xFF, 'a', 'b' };
-    str_check_load_fail(test_loc_here(), huge_len, sizeof(huge_len));
-
-    const uint8_t trunc_payload[] = { save_magic_str, 0x04, 0x00, 0x00, 0x00, 'a', 'b' };
-    str_check_load_fail(test_loc_here(), trunc_payload, sizeof(trunc_payload));
-
-    const uint8_t missing_tail_magic[] = {
-        save_magic_str, 0x02, 0x00, 0x00, 0x00, 'a', 'b'
-    };
-    str_check_load_fail(test_loc_here(), missing_tail_magic, sizeof(missing_tail_magic));
-
-    const uint8_t empty_missing_tail_magic[] = {
-        save_magic_str, 0x00, 0x00, 0x00, 0x00
-    };
-    str_check_load_fail(test_loc_here(), empty_missing_tail_magic, sizeof(empty_missing_tail_magic));
-
-    const uint8_t bad_tail_magic[] = {
-        save_magic_str, 0x02, 0x00, 0x00, 0x00, 'a', 'b', save_magic_bits
-    };
-    str_check_load_fail(test_loc_here(), bad_tail_magic, sizeof(bad_tail_magic));
-}
-
-
-// -----------------------------------------------------------------------------
 // integer formatting & parsing
 // -----------------------------------------------------------------------------
 
@@ -1159,14 +1063,6 @@ static struct str_exact_buf str_exact_buf_make(const void *src, size_t len)
     return (struct str_exact_buf) { .ptr = ptr, .len = len };
 }
 
-static void str_save_cleanup(struct save **save)
-{
-    if (save && *save) {
-        save_mem_free(*save);
-        *save = nullptr;
-    }
-}
-
 static void str_fuzz_check_bounds(struct str base, struct str res)
 {
     expect_le(res.len, base.len);
@@ -1432,17 +1328,6 @@ static void str_fuzz_check_strbuf(struct str s, size_t p0, size_t p1, char fill)
     expect_eq(strbuf_cstr(&sb)[sb.len], '\0');
     strbuf_trunc(&sb, sb.len / 2);
     expect_eq(strbuf_cstr(&sb)[sb.len], '\0');
-
-    locus_cleanup(str_save_cleanup) struct save *save = save_mem_alloc();
-    require_not_null(save);
-    str_save(s, save);
-    save_mem_reset(save);
-
-    locus_cleanup(strbuf_free) struct strbuf loaded = {0};
-    expect(strbuf_load(&loaded, save));
-    expect_eq(loaded.len, s.len);
-    expect_eq(strbuf_cstr(&loaded)[loaded.len], '\0');
-    if (s.len) expect_mem_eq(loaded.str, s.str, s.len);
 }
 
 static void str_fuzz_one(const uint8_t *data, size_t len)
@@ -1600,8 +1485,6 @@ static const struct test_case str_tests[] = {
     test_case(str_strbuf_insert_erase),
     test_case(str_strbuf_replace),
     test_case(str_strbuf_fmt_setf),
-    test_case(str_save_load),
-    test_case(str_load_corruption),
     test_case(str_utoa),
     test_case(str_utox),
     test_case(str_atod),

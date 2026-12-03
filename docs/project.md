@@ -17,9 +17,8 @@ resources baked in.
   making print layouts and VTT exports first-class.
 - **Single-file portability**: Fonts and shaders compile straight into `.rodata`
   via C23 `#embed`; the binary runs without external installation directories.
-- **Crash-safe persistence**: Versioned binary saves (`utils/save.h`) and
-  S-expression configs (`utils/config.h`) commit via temporary files and atomic
-  hardlink swaps (`utils/fs.h`).
+- **Crash-safe persistence**: S-expression configs (`utils/config.h`) commit via
+  temporary files and atomic hardlink swaps (`utils/fs.h`).
 
 ## Core Tooling
 
@@ -46,7 +45,7 @@ resources baked in.
 
 The foundational layers are complete and covered by isolated unit, sanitizer,
 Valgrind, analyzer, and fuzz/AFL test suites (`test/*_test.c`): `utils`
-(`arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`,
+(`arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`,
 `config`/`token`, `image`, `str`, `color`, `fs`, `rng`), `engine` (windowed
 HiDPI GLFW + headless EGL context, OpenGL 4.5 DSA SSBO quad/mesh renderer with
 clip/projection stacks, linear/sRGB premultiplied compositing, and nested

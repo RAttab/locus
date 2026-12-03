@@ -75,49 +75,6 @@ void bits_grow(struct bits *bits, size_t len)
     }
 }
 
-bool bits_load(struct bits *bits, struct save *save)
-{
-    if (!save_read_magic(save, save_magic_bits)) goto fail;
-
-    typeof(bits->len) len = 0;
-    if (save_read(save, &len, sizeof(len)) != sizeof(len)) goto fail;
-
-    size_t words = u64_ceil_div(len, 64);
-    size_t bytes = 0;
-    if (ckd_mul(&bytes, words, sizeof(uint64_t))) goto fail;
-    if (bytes > save_cap(save) - save_len(save)) goto fail;
-
-    bits_free(bits);
-    bits_grow(bits, len);
-
-    uint64_t *arr = bits_array(bits);
-    uint64_t *end = arr + words;
-    if (bytes && save_read(save, arr, bytes) != bytes) goto fail;
-
-    size_t rem = len % 64;
-    if (rem) end[-1] &= (1ULL << rem) - 1;
-
-    if (!save_read_magic(save, save_magic_bits)) goto fail;
-    return true;
-
-  fail:
-    bits_free(bits);
-    return false;
-}
-
-void bits_save(const struct bits *bits, struct save *save)
-{
-    save_write_magic(save, save_magic_bits);
-
-    save_write_value(save, bits->len);
-
-    const uint64_t *end = bits_array_c(bits) + u64_ceil_div(bits->len, 64);
-    for (const uint64_t *it = bits_array_c(bits); it < end; ++it)
-        save_write_value(save, *it);
-
-    save_write_magic(save, save_magic_bits);
-}
-
 hash_val bits_hash(const struct bits *bits, hash_val hash)
 {
     hash = hash_value(hash, bits->len);
