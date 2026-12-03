@@ -34,7 +34,7 @@ void render_text(
         halo_dist = locus_bound(sdf_halo_px / (2.0f * font_sdf_spread), 0.0f, 0.45f);
     }
 
-    bool has_angle = opts.angle != 0.0f;
+    bool has_angle = opts.angle != 0.0f && isfinite(opts.angle);
     float cos_a = has_angle ? cosf(opts.angle) : 1.0f;
     float sin_a = has_angle ? sinf(opts.angle) : 0.0f;
     double origin_px_x = ((double) pos.x - xf.proj.x) * xf.sx;

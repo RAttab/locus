@@ -42,38 +42,7 @@ struct ux_showcase
     uint64_t clicks;
 };
 
-
-// -----------------------------------------------------------------------------
-// update
-// -----------------------------------------------------------------------------
-
-static void ux_showcase_update_visibility(struct ux_showcase *sc)
-{
-    bool widgets = ui_tabs_selected(&sc->tabs) == ux_showcase_tab_widgets;
-
-    void *primary[] = {
-        &sc->label, &sc->count, &sc->button, &sc->disabled,
-        &sc->link, &sc->input, &sc->list_hdr, &sc->list,
-        &sc->tree_hdr, &sc->tree,
-    };
-    ui_widget_visible_n(primary, array_len(primary), widgets);
-    ui_widget_visible(&sc->info, !widgets);
-}
-
-static void ux_showcase_update(struct ux_showcase *sc)
-{
-    strbuf_utoa(
-            strbuf_clear(ui_set(&sc->count)),
-            sc->clicks,
-            ux_showcase_count_width);
-
-    strbuf_setf(
-            ui_set(&sc->info),
-            "Tab: info | Clicks: %lu | List: %lu | Tree: %lu",
-            sc->clicks, sc->list.selected, sc->tree.selected);
-
-    ux_showcase_update_visibility(sc);
-}
+static void ux_showcase_update(struct ux_showcase *);
 
 
 // -----------------------------------------------------------------------------
@@ -252,6 +221,39 @@ static void ux_showcase_hide(void *)
 
 
 // -----------------------------------------------------------------------------
+// update
+// -----------------------------------------------------------------------------
+
+static void ux_showcase_update_visibility(struct ux_showcase *sc)
+{
+    bool widgets = ui_tabs_selected(&sc->tabs) == ux_showcase_tab_widgets;
+
+    void *primary[] = {
+        &sc->label, &sc->count, &sc->button, &sc->disabled,
+        &sc->link, &sc->input, &sc->list_hdr, &sc->list,
+        &sc->tree_hdr, &sc->tree,
+    };
+    ui_widget_visible_n(primary, array_len(primary), widgets);
+    ui_widget_visible(&sc->info, !widgets);
+}
+
+static void ux_showcase_update(struct ux_showcase *sc)
+{
+    strbuf_utoa(
+            strbuf_clear(ui_set(&sc->count)),
+            sc->clicks,
+            ux_showcase_count_width);
+
+    strbuf_setf(
+            ui_set(&sc->info),
+            "Tab: info | Clicks: %lu | List: %lu | Tree: %lu",
+            sc->clicks, sc->list.selected, sc->tree.selected);
+
+    ux_showcase_update_visibility(sc);
+}
+
+
+// -----------------------------------------------------------------------------
 // event
 // -----------------------------------------------------------------------------
 
@@ -279,7 +281,9 @@ static void ux_showcase_event(void *state)
     if (ui_input_event(&sc->input))
         ux_log(st_info, "showcase input: %s", strbuf_cstr(&sc->input.buf));
 
-    if (ui_list_event(&sc->list) || ui_tree_event(&sc->tree))
+    bool list_ev = ui_list_event(&sc->list);
+    bool tree_ev = ui_tree_event(&sc->tree);
+    if (list_ev || tree_ev)
         ux_showcase_update(sc);
 
     if (ui_widget_hover(&sc->button))

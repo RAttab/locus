@@ -190,6 +190,9 @@ static void t_ux_showcase_interaction(void)
     expect(ux_script_run_mem("toggle_on", toggle_on, sizeof(toggle_on) - 1, 0));
     expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
     expect(!rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("panel"))));
+    const struct ui_widget *fw = ui_focus_element();
+    require_not_null(fw);
+    expect(rect_eq(fw->r, ux_elem_rect(ux_view_showcase, str_lit("input"))));
 
     // Hovering button publishes tooltip; clicking increments counter.
     static constexpr char hover_btn[] = "(mouse (pos showcase.button))\n(frame)\n";
@@ -236,16 +239,66 @@ static void t_ux_showcase_interaction(void)
             "(click left (pos showcase.tree))\n";
     expect(ux_script_run_mem("list_tree", list_tree, sizeof(list_tree) - 1, 0));
 
-    // Clicking info tab switches tab content; clicking widgets tab restores controls.
+    // Tab and Shift+Tab cycle focus through showcase widgets, skipping disabled.
+    static const char *const tab_order[] = {
+        "tabs", "button", "link", "input", "list", "tree", "tabs",
+    };
+    expect_null(ui_focus_element());
+
+    for (size_t i = 0; i < array_len(tab_order); ++i) {
+        static constexpr char step_tab[] = "(press tab)\n";
+        expect(ux_script_run_mem("step_tab", step_tab, sizeof(step_tab) - 1, 0));
+        fw = ui_focus_element();
+        require_not_null(fw);
+        expect(rect_eq(fw->r, ux_elem_rect(ux_view_showcase, make_str_cstr(tab_order[i]))));
+    }
+
+    static const char *const shift_tab_order[] = {
+        "tree", "list", "input", "link", "button", "tabs",
+    };
+    for (size_t i = 0; i < array_len(shift_tab_order); ++i) {
+        static constexpr char step_shift_tab[] = "(press tab shift)\n";
+        expect(ux_script_run_mem("step_shift_tab", step_shift_tab, sizeof(step_shift_tab) - 1, 0));
+        fw = ui_focus_element();
+        require_not_null(fw);
+        expect(rect_eq(fw->r, ux_elem_rect(ux_view_showcase, make_str_cstr(shift_tab_order[i]))));
+    }
+
+    // Clicking info tab switches tab content; hidden widgets are excluded from focus/lookup.
     static constexpr char tab_info[] = "(click left (pos showcase.tab_info))\n";
     expect(ux_script_run_mem("tab_info", tab_info, sizeof(tab_info) - 1, 0));
     expect(!rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("info"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("button"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("input"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("list"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("tree"))));
+
+    static constexpr char tab_on_info[] = "(press tab)\n";
+    expect(ux_script_run_mem("tab_on_info", tab_on_info, sizeof(tab_on_info) - 1, 0));
+    fw = ui_focus_element();
+    require_not_null(fw);
+    expect(rect_eq(fw->r, ux_elem_rect(ux_view_showcase, str_lit("tabs"))));
 
     static constexpr char tab_widgets[] = "(click left (pos showcase.tab_widgets))\n";
     expect(ux_script_run_mem("tab_widgets", tab_widgets, sizeof(tab_widgets) - 1, 0));
     expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("info"))));
     expect(!rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("button"))));
+
+    // Panel X close button hides showcase and clears ux_slot_left.
+    struct ui_panel *sc_panel = ui_focus_panel();
+    require_not_null(sc_panel);
+    expect(rect_eq(sc_panel->w.r, ux_elem_rect(ux_view_showcase, str_lit("panel"))));
+    struct rect close_r = sc_panel->close.w.r;
+    expect_gt(close_r.w, 0);
+    expect_gt(close_r.h, 0);
+
+    char close_script[64] = {0};
+    int close_len = snprintf(close_script, sizeof(close_script), "(click left (%ld %ld))\n",
+            close_r.x + close_r.w / 2, close_r.y + close_r.h / 2);
+    require(expect_gt(close_len, 0));
+    expect(ux_script_run_mem("close_x", close_script, (size_t) close_len, 0));
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("panel"))));
 
     ux_test_end();
 }
@@ -303,7 +356,8 @@ static void ux_fuzz_write_xy(struct test_fuzz *fz, struct writer *w)
 static void ux_fuzz_write_elem_pos(struct test_fuzz *fz, struct writer *w)
 {
     static const char *const targets[] = {
-        "toolbar", "toolbar.new", "toolbar.open", "toolbar.save", "toolbar.panel",
+        "toolbar", "toolbar.new", "toolbar.open", "toolbar.save",
+        "toolbar.showcase", "toolbar.panel",
     };
     const char *target = targets[test_fuzz_index(fz, array_len(targets))];
 
@@ -363,28 +417,31 @@ static void ux_fuzz_write_key(struct test_fuzz *fz, struct writer *w)
     else writer_str(w, s);
 }
 
-static void ux_fuzz_op_ux_show(struct test_fuzz *, struct ux_fuzz_state *s)
+static void ux_fuzz_op_ux_show(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
+    bool toolbar = test_fuzz_bool(fz);
     writer_open_form(s->w, "ux.show");
-    writer_sym_cstr(s->w, "toolbar");
+    writer_sym_cstr(s->w, toolbar ? "toolbar" : "showcase");
     writer_close(s->w);
-    s->toolbar_visible = true;
+    if (toolbar) s->toolbar_visible = true;
 }
 
-static void ux_fuzz_op_ux_hide(struct test_fuzz *, struct ux_fuzz_state *s)
+static void ux_fuzz_op_ux_hide(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
+    bool toolbar = test_fuzz_bool(fz);
     writer_open_form(s->w, "ux.hide");
-    writer_sym_cstr(s->w, "toolbar");
+    writer_sym_cstr(s->w, toolbar ? "toolbar" : "showcase");
     writer_close(s->w);
-    s->toolbar_visible = false;
+    if (toolbar) s->toolbar_visible = false;
 }
 
-static void ux_fuzz_op_ux_toggle(struct test_fuzz *, struct ux_fuzz_state *s)
+static void ux_fuzz_op_ux_toggle(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
+    bool toolbar = test_fuzz_bool(fz);
     writer_open_form(s->w, "ux.toggle");
-    writer_sym_cstr(s->w, "toolbar");
+    writer_sym_cstr(s->w, toolbar ? "toolbar" : "showcase");
     writer_close(s->w);
-    s->toolbar_visible = !s->toolbar_visible;
+    if (toolbar) s->toolbar_visible = !s->toolbar_visible;
 }
 
 static void ux_fuzz_op_ux_reset(struct test_fuzz *, struct ux_fuzz_state *s)
@@ -501,29 +558,69 @@ static void ux_fuzz_op_frame(struct test_fuzz *fz, struct ux_fuzz_state *s)
     writer_close(s->w);
 }
 
+static void ux_fuzz_check_box_in_panel(
+        struct test_loc loc, struct rect panel, struct rect r)
+{
+    test_scope_push(loc, "panel=(%ld,%ld,%ld,%ld) elem=(%ld,%ld,%ld,%ld)",
+            panel.x, panel.y, panel.w, panel.h, r.x, r.y, r.w, r.h);
+    expect_gt(r.w, 0);
+    expect_gt(r.h, 0);
+    expect_ge(r.x, panel.x);
+    expect_ge(r.y, panel.y);
+    expect_le(r.x + r.w, panel.x + panel.w);
+    expect_le(r.y + r.h, panel.y + panel.h);
+    test_scope_pop();
+}
+
 static void ux_fuzz_check_invariants(const struct ux_fuzz_state *s)
 {
-    static const char *const btns[] = { "new", "open", "save" };
+    static const char *const btns[] = { "new", "open", "save", "showcase" };
     struct rect panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
 
     if (!s->toolbar_visible) {
         expect(rect_is_nil(panel));
         for (size_t i = 0; i < array_len(btns); ++i)
             expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, make_str_cstr(btns[i]))));
+    }
+    else {
+        expect(!rect_is_nil(panel));
+        expect_gt(panel.w, 0);
+        expect_gt(panel.h, 0);
+        for (size_t i = 0; i < array_len(btns); ++i) {
+            ux_fuzz_check_box_in_panel(
+                    test_loc_here(), panel,
+                    ux_elem_rect(ux_view_toolbar, make_str_cstr(btns[i])));
+        }
+    }
+
+    enum ux_view left = ux_slot(ux_slot_left);
+    struct rect sc_panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    if (left == ux_view_nil) {
+        expect(rect_is_nil(sc_panel));
+        expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("tabs"))));
         return;
     }
 
-    expect(!rect_is_nil(panel));
-    expect_gt(panel.w, 0);
-    expect_gt(panel.h, 0);
-    for (size_t i = 0; i < array_len(btns); ++i) {
-        struct rect btn = ux_elem_rect(ux_view_toolbar, make_str_cstr(btns[i]));
-        expect_gt(btn.w, 0);
-        expect_gt(btn.h, 0);
-        expect_ge(btn.x, panel.x);
-        expect_ge(btn.y, panel.y);
-        expect_le(btn.x + btn.w, panel.x + panel.w);
-        expect_le(btn.y + btn.h, panel.y + panel.h);
+    expect_eq(left, ux_view_showcase);
+    expect(!rect_is_nil(sc_panel));
+    expect_gt(sc_panel.w, 0);
+    expect_gt(sc_panel.h, 0);
+    ux_fuzz_check_box_in_panel(
+            test_loc_here(), sc_panel,
+            ux_elem_rect(ux_view_showcase, str_lit("tabs")));
+
+    struct rect info = ux_elem_rect(ux_view_showcase, str_lit("info"));
+    if (!rect_is_nil(info)) {
+        ux_fuzz_check_box_in_panel(test_loc_here(), sc_panel, info);
+        expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("button"))));
+    }
+    else {
+        static const char *const sc_elems[] = { "button", "link", "input", "list", "tree" };
+        for (size_t i = 0; i < array_len(sc_elems); ++i) {
+            ux_fuzz_check_box_in_panel(
+                    test_loc_here(), sc_panel,
+                    ux_elem_rect(ux_view_showcase, make_str_cstr(sc_elems[i])));
+        }
     }
 }
 
@@ -577,8 +674,9 @@ static void t_ux_fuzz(void)
             struct str it = make_str(err_buf, locus_min(err_len, sizeof(err_buf) - 1));
             struct str line = {0};
             while (str_next_line(&it, &line)) {
-                expect_f(str_contains(line, str_lit("[gl:")) &&
-                                str_contains(line, str_lit(":info]")),
+                expect_f((str_contains(line, str_lit("[gl:")) &&
+                                str_contains(line, str_lit(":info]"))) ||
+                                str_starts_with(line, str_lit("<inf> ")),
                         "unexpected stderr: %.*s", (int) line.len, line.str);
             }
         }

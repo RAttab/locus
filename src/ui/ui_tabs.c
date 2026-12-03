@@ -343,10 +343,11 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
             render_clip_pop();
         }
 
-        render_line(
-                l + layer_border,
-                (struct line) {{ ui->left.x, y1 }, { ui->left.x + ui->left.w, y1 }},
-                (struct render_line_opts) { .a_fg = ui->s.line });
+        if (h > 0) {
+            render_rect(l + layer_border,
+                    make_rect(ui->left.x, y1, ui->left.w, 1),
+                    (struct render_rect_opts) { .fill = ui->s.line });
+        }
     }
 
 
@@ -392,10 +393,12 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
             continue;
         }
 
-        const struct render_line_opts line_opts = { .a_fg = ui->s.line };
-        render_line(l + layer_border, (struct line) {{x0, y0}, {x0, y1}}, line_opts);
-        render_line(l + layer_border, (struct line) {{x0, y0}, {x1, y0}}, line_opts);
-        render_line(l + layer_border, (struct line) {{x1, y0}, {x1, y1}}, line_opts);
+        if (tab->w > 0 && h > 0) {
+            const struct render_rect_opts rect_opts = { .fill = ui->s.line };
+            render_rect(l + layer_border, make_rect(x0, y0, 1, h), rect_opts);
+            render_rect(l + layer_border, make_rect(x0, y0, tab->w, 1), rect_opts);
+            render_rect(l + layer_border, make_rect(x1 - 1, y0, 1, h), rect_opts);
+        }
     }
 
     { // right
@@ -416,10 +419,11 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
 
         const unit x1 = ui->w.x + ui->w.w;
         x_last = locus_min(x_last, x1);
-        render_line(
-                l + layer_border,
-                (struct line) {{x_last, y1}, {x1, y1}},
-                (struct render_line_opts) { .a_fg = ui->s.line });
+        if (h > 0) {
+            render_rect(l + layer_border,
+                    make_rect(x_last, y1, x1 - x_last, 1),
+                    (struct render_rect_opts) { .fill = ui->s.line });
+        }
     }
     ui_widget_render_focus(l + layer_fg, ui);
 

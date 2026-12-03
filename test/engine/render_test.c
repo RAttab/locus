@@ -137,6 +137,36 @@ static void t_render_layer_stack(void)
     expect_eq(pass->layers.top, 1);
     render_layer_pop();
 
+    // Reach layer 31 via render_layer_push_max() after max == 31, and via push(render_layer_cap).
+    render_layer p31 = render_layer_push(render_layer_cap - 1);
+    expect_eq(p31, 0);
+    expect_eq(pass->layers.top, render_layer_cap - 1);
+    render_layer_pop();
+
+    render_layer ov31 = render_layer_push_max();
+    expect_eq(ov31, render_layer_cap - 1);
+    expect_eq(pass->layers.top, render_layer_cap);
+    render_rect(ov31, make_rect(0, 0, 4, 4),
+            (struct render_rect_opts) { .fill = rgba_white() });
+    render_layer_pop();
+    expect_eq(pass->layers.top, 0);
+
+    render_layer full = render_layer_push(render_layer_cap);
+    expect_eq(full, 0);
+    expect_eq(pass->layers.top, render_layer_cap);
+    render_rect(full + render_layer_cap - 1, make_rect(0, 0, 4, 4),
+            (struct render_rect_opts) { .fill = rgba_white() });
+    render_layer_pop();
+    expect_eq(pass->layers.top, 0);
+
+    for (render_layer i = 0; i < render_layer_cap; ++i)
+        expect_eq(render_layer_push(1), i);
+    expect_eq(pass->layers.len, (size_t) render_layer_cap);
+    for (render_layer i = 0; i < render_layer_cap; ++i)
+        render_layer_pop();
+    expect_eq(pass->layers.len, 0U);
+    render_clear();
+
     engine_test_end();
 }
 
@@ -180,6 +210,16 @@ static void t_render_clip_stack_and_intersection(void)
 
     render_clip_pop();
     render_check_clip_state(test_loc_here(), false, 0, rect_nil());
+
+    // Extreme 64-bit clip rects intersect without signed overflow.
+    render_clip_push(make_rect(10, 20, 50, 50));
+    render_clip_push(make_rect(0, 0, INT64_MAX, 100));
+    render_check_clip_state(test_loc_here(), true, 2, make_rect(10, 20, 50, 50));
+    render_clip_push(make_rect(INT64_MIN, 0, INT64_MAX, 100));
+    render_check_clip_state(test_loc_here(), true, 3, make_rect(10, 20, 0, 50));
+    render_clip_pop();
+    render_clip_pop();
+    render_clip_pop();
 
     engine_test_end();
 }
@@ -273,10 +313,17 @@ static void t_render_prim_circles(void)
     expect_eq(b0->quads.v[0].meta[1], rgba_pack(blue));
     expect_eq(b0->quads.v[0].meta[2], (uint32_t) render_quad_circle);
 
-    // Gradient + stroke emits 2 quads (fill gradient disc + ring stroke).
+    // Gradient + stroke emits 1 quad with stroke packed in meta[3].
     render_circle(base + 1, make_pos(100, 100), 30.0, (struct render_circle_opts) {
         .center = red,
         .edge = blue,
+        .stroke = white,
+        .stroke_px = 3.0f,
+    });
+    // Falloff + stroke also emits 1 quad with stroke packed in meta[3].
+    render_circle(base + 1, make_pos(150, 150), 20.0, (struct render_circle_opts) {
+        .center = red,
+        .falloff = 2.0f,
         .stroke = white,
         .stroke_px = 3.0f,
     });
@@ -284,10 +331,16 @@ static void t_render_prim_circles(void)
     require(expect_eq(b1->quads.len, 2U));
     expect_eq(b1->quads.v[0].meta[0], rgba_pack(red));
     expect_eq(b1->quads.v[0].meta[1], rgba_pack(blue));
-    expect_near(b1->quads.v[0].aux0[1], 0.0, 1e-4);
-    expect_eq(b1->quads.v[1].meta[0], rgba_pack(rgba_nil()));
-    expect_eq(b1->quads.v[1].meta[1], rgba_pack(white));
+    expect_eq(b1->quads.v[0].meta[2], (uint32_t) render_quad_circle);
+    expect_eq(b1->quads.v[0].meta[3], rgba_pack(white));
+    expect_near(b1->quads.v[0].aux0[1], 3.0, 1e-4);
+
+    expect_eq(b1->quads.v[1].meta[0], rgba_pack(red));
+    expect_eq(b1->quads.v[1].meta[1], rgba_pack(rgba_nil()));
+    expect_eq(b1->quads.v[1].meta[2], (uint32_t) render_quad_circle);
+    expect_eq(b1->quads.v[1].meta[3], rgba_pack(white));
     expect_near(b1->quads.v[1].aux0[1], 3.0, 1e-4);
+    expect_near(b1->quads.v[1].aux0[3], 2.0, 1e-4);
 
     // Degenerate radius emits nothing.
     render_circle(base + 1, make_pos(100, 100), 0.0, (struct render_circle_opts) { .center = red });
@@ -390,6 +443,20 @@ static void t_render_scissor_rect(void)
             test_loc_here(),
             make_dim(1280, 800), make_dim(1280, 800), (struct engine_scale) { 1.0f, 1.0f },
             make_rect(10, 10, 0, 50), (const int32_t[]) { 0, 0, 0, 0 });
+
+    // Non-zero engine_area origin is subtracted before scaling.
+    struct engine_view prev = engine_view_push((struct engine_view) {
+        .area = make_rect(100, 50, 1280, 800),
+        .win = make_dim(1280, 800),
+        .viewport = make_dim(2560, 1600),
+        .scale = { 2.0f, 2.0f },
+    });
+    render_scissor_rect(make_rect(110, 70, 100, 50), sc);
+    expect_eq(sc[0], 20);
+    expect_eq(sc[1], 1460);
+    expect_eq(sc[2], 200);
+    expect_eq(sc[3], 100);
+    engine_view_pop(prev);
 
     engine_test_end();
 }
@@ -728,6 +795,9 @@ static void t_render_mesh_and_blend_targets_gl(void)
         render_check_px(test_loc_here(), &img, 8, 8, make_rgba(255, 255, 255, 255), 0);
         if (fmts[i] == render_target_fmt_r8) {
             render_check_px(test_loc_here(), &img, 1, 1, make_rgba(128, 128, 128, 255), 0);
+        }
+        else {
+            render_check_px(test_loc_here(), &img, 1, 1, make_rgba(128, 64, 32, 255), 1);
         }
         render_target_free(rt);
     }
@@ -1201,6 +1271,11 @@ static void t_render_nested_hdr_targets_gl(void)
     render_layer_pop();
     render_target_end();
 
+    // Verify lightmap alpha stayed bounded at 1.0 after additive draws (so unpremul keeps HDR).
+    locus_cleanup(image_free) struct image img_lm = render_target_read(lightmap);
+    require(!image_is_nil(img_lm));
+    render_check_px(test_loc_here(), &img_lm, 40, 32, make_rgba(255, 255, 255, 255), 0);
+
     locus_cleanup(image_free) struct image img = render_target_read(outer);
     require(!image_is_nil(img));
 
@@ -1231,6 +1306,159 @@ static void t_render_nested_hdr_targets_gl(void)
     engine_close();
 }
 
+static void t_render_prim_options_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 128),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+        .scale = { NAN, -1.0f },
+    });
+    require_not_null(rt);
+
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba green = make_rgba(0, 255, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+    const struct rgba white = make_rgba(255, 255, 255, 255);
+
+    // 1. Rotated rect, NaN angle guard, stroke-only rect, and layer 31 reachability.
+    render_target_begin(rt, blue);
+    render_layer l = render_layer_push(render_layer_cap);
+    // Horizontal 40x8 rect centered at (32, 32) rotated 90 deg -> vertical 8x40.
+    render_rect(l, make_rect(12, 28, 40, 8), (struct render_rect_opts) {
+        .fill = red, .angle = f32_pi * 0.5f,
+    });
+    // Stroke-only rect leaves interior blue.
+    render_rect(l, make_rect(72, 12, 40, 40), (struct render_rect_opts) {
+        .fill = rgba_nil(), .stroke = green, .stroke_px = 3.0f,
+    });
+    // Layer 31 overwrites layer 0; NaN angle falls back to unrotated.
+    render_rect(l, make_rect(12, 76, 20, 20), (struct render_rect_opts) { .fill = red });
+    render_rect(l + render_layer_cap - 1, make_rect(12, 76, 20, 20), (struct render_rect_opts) {
+        .fill = green, .angle = NAN,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img1 = render_target_read(rt);
+    require(!image_is_nil(img1));
+    render_check_px(test_loc_here(), &img1, 32, 16, red, 0);
+    render_check_px(test_loc_here(), &img1, 32, 48, red, 0);
+    render_check_px(test_loc_here(), &img1, 16, 32, blue, 0);
+    render_check_px(test_loc_here(), &img1, 48, 32, blue, 0);
+    render_check_px(test_loc_here(), &img1, 92, 32, blue, 0);
+    render_check_px(test_loc_here(), &img1, 73, 32, green, 0);
+    render_check_px(test_loc_here(), &img1, 110, 32, green, 0);
+    render_check_px(test_loc_here(), &img1, 22, 86, green, 0);
+
+    // 2. Circle hollow ring, stroke-only, and gradient+stroke / falloff+stroke under copy blend.
+    render_target_begin(rt, blue);
+    render_layer lc = render_layer_push(1);
+    render_circle(lc, make_pos(32, 32), 20.0, (struct render_circle_opts) {
+        .center = red, .inner_radius = 10.0f,
+    });
+    render_circle(lc, make_pos(96, 32), 20.0, (struct render_circle_opts) {
+        .center = rgba_nil(), .stroke = white, .stroke_px = 3.0f,
+    });
+    render_circle(lc, make_pos(32, 96), 20.0, (struct render_circle_opts) {
+        .center = red, .edge = green, .stroke = white, .stroke_px = 3.0f,
+        .blend = render_blend_copy,
+    });
+    render_circle(lc, make_pos(96, 96), 20.0, (struct render_circle_opts) {
+        .center = red, .falloff = 1.0f, .stroke = white, .stroke_px = 3.0f,
+        .blend = render_blend_copy,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img2 = render_target_read(rt);
+    require(!image_is_nil(img2));
+    // Hollow ring: center is background blue, ring is red, outside is blue.
+    render_check_px(test_loc_here(), &img2, 32, 32, blue, 0);
+    render_check_px(test_loc_here(), &img2, 47, 32, red, 0);
+    render_check_px(test_loc_here(), &img2, 56, 32, blue, 0);
+    // Stroke-only circle: interior blue, border white.
+    render_check_px(test_loc_here(), &img2, 96, 32, blue, 0);
+    render_check_px(test_loc_here(), &img2, 114, 32, white, 0);
+    // Gradient + stroke with render_blend_copy: center red (not erased!), mid mixed, border white.
+    struct rgba center_g = *image_at(&img2, 32, 96);
+    expect_gt(center_g.r, 240);
+    expect_lt(center_g.g, 60);
+    expect_eq(center_g.b, 0);
+    expect_eq(center_g.a, 255);
+    struct rgba mid_g = *image_at(&img2, 42, 96);
+    expect_gt(mid_g.r, 100);
+    expect_gt(mid_g.g, 100);
+    expect_lt(mid_g.b, 20);
+    expect_eq(mid_g.a, 255);
+    render_check_px(test_loc_here(), &img2, 50, 96, white, 0);
+    // Falloff + stroke with render_blend_copy: center near-opaque red, mid attenuated alpha, border white.
+    struct rgba center_f = *image_at(&img2, 96, 96);
+    expect_eq(center_f.r, 255);
+    expect_eq(center_f.g, 0);
+    expect_eq(center_f.b, 0);
+    expect_gt(center_f.a, 240);
+    struct rgba mid_f = *image_at(&img2, 106, 96);
+    expect_eq(mid_f.r, 255);
+    expect_eq(mid_f.g, 0);
+    expect_eq(mid_f.b, 0);
+    expect_gt(mid_f.a, 100);
+    expect_lt(mid_f.a, 160);
+    render_check_px(test_loc_here(), &img2, 114, 96, white, 0);
+
+    // 3. Textured quad pivot rotation and SDF text halo pixel test.
+    locus_cleanup(image_free) struct image tex_img = image_new(2, 2);
+    require(!image_is_nil(tex_img));
+    for (uint32_t y = 0; y < 2; ++y)
+        for (uint32_t x = 0; x < 2; ++x)
+            *image_at(&tex_img, x, y) = red;
+    uint32_t tex = render_tex_alloc(&tex_img, (struct render_tex_alloc_opts) {
+        .filter = render_filter_nearest, .no_mipmaps = true,
+    });
+    require(expect_ne(tex, 0U));
+
+    render_target_begin(rt, rgba_black());
+    render_layer lt = render_layer_push(1);
+    // Unrotated center at (44, 32) = pivot (32, 32) + (12, 0); rotated +90 deg -> (32, 44).
+    render_tex(lt, tex, make_rect(36, 28, 16, 8), (struct render_tex_opts) {
+        .has_pivot = true,
+        .pivot = make_pos(32, 32),
+        .angle = f32_pi * 0.5f,
+    });
+    render_text(lt, make_font_sdf(font_face_mono, 48), make_pos(64, 16), str_lit("M"),
+            (struct render_text_opts) {
+                .fg = white, .halo = red, .halo_px = 4.0f,
+            });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img3 = render_target_read(rt);
+    require(!image_is_nil(img3));
+    render_check_px(test_loc_here(), &img3, 32, 44, red, 0);
+    render_check_px(test_loc_here(), &img3, 44, 32, rgba_black(), 0);
+
+    bool has_fg = false;
+    bool has_halo = false;
+    for (uint32_t y = 16; y < 80; ++y) {
+        for (uint32_t x = 60; x < 124; ++x) {
+            struct rgba px = *image_at(&img3, x, y);
+            if (px.r > 230 && px.g > 230 && px.b > 230) has_fg = true;
+            if (px.r > 180 && px.g < 40 && px.b < 40) has_halo = true;
+        }
+    }
+    expect(has_fg);
+    expect(has_halo);
+
+    render_tex_free(tex);
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1257,4 +1485,5 @@ static const struct test_case render_tests[] = {
     test_case(render_mesh_textured_and_edge_aa_gl),
     test_case(render_blend_modes_gl),
     test_case(render_nested_hdr_targets_gl),
+    test_case(render_prim_options_gl),
 };

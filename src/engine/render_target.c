@@ -146,8 +146,8 @@ struct render_target *render_target_alloc(struct render_target_opts opts)
         opts.area = make_rect(0, 0, opts.viewport.w, opts.viewport.h);
     assert(opts.area.w > 0 && opts.area.h > 0);
 
-    if (opts.scale.x <= 0.0f) opts.scale.x = 1.0f;
-    if (opts.scale.y <= 0.0f) opts.scale.y = 1.0f;
+    if (!isfinite(opts.scale.x) || opts.scale.x <= 0.0f) opts.scale.x = 1.0f;
+    if (!isfinite(opts.scale.y) || opts.scale.y <= 0.0f) opts.scale.y = 1.0f;
 
     uint8_t samples = opts.samples;
     if (samples > 0) {
@@ -232,7 +232,7 @@ void render_target_begin(struct render_target *t, struct rgba clear)
     glDisable(GL_SCISSOR_TEST);
 
     float col[4] = {0};
-    if (t->fmt == render_target_fmt_srgb8) {
+    if (t->fmt == render_target_fmt_srgb8 || t->fmt == render_target_fmt_rgba16f) {
         rgba_to_linear_premul(clear, col);
     }
     else {

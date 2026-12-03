@@ -37,7 +37,7 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed `enum ev_mods`. |
 | `<key>` | Printable ASCII char/string (`a`, `"-"`, `" "`) or name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`. |
-| `<view>` | Registered `ux_view_str()` name (e.g. `toolbar`, `status`, `editor`) | Must be registered in `ux.views[]`. |
+| `<view>` | Registered `ux_view_str()` name (e.g. `toolbar`, `status`, `editor`, `showcase`) | Must be registered in `ux.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be supported in `ux.views[view].slots`. |
 
 ### Command Reference

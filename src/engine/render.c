@@ -312,10 +312,15 @@ static void render_scissor_rect(struct rect clip, int32_t out[4])
     double sx = (double) vp.w / (double) area.w;
     double sy = (double) vp.h / (double) area.h;
 
-    unit px0 = locus_bound((unit) floor((double) clip.x * sx), (unit) 0, vp.w);
-    unit px1 = locus_bound((unit) ceil((double) (clip.x + clip.w) * sx), (unit) 0, vp.w);
-    unit py0 = locus_bound((unit) floor((double) clip.y * sy), (unit) 0, vp.h);
-    unit py1 = locus_bound((unit) ceil((double) (clip.y + clip.h) * sy), (unit) 0, vp.h);
+    double cx0 = (double) clip.x - (double) area.x;
+    double cy0 = (double) clip.y - (double) area.y;
+    double cx1 = cx0 + (double) clip.w;
+    double cy1 = cy0 + (double) clip.h;
+
+    unit px0 = (unit) locus_bound(floor(cx0 * sx), 0.0, (double) vp.w);
+    unit px1 = (unit) locus_bound(ceil(cx1 * sx), 0.0, (double) vp.w);
+    unit py0 = (unit) locus_bound(floor(cy0 * sy), 0.0, (double) vp.h);
+    unit py1 = (unit) locus_bound(ceil(cy1 * sy), 0.0, (double) vp.h);
 
     out[0] = (int32_t) px0;
     out[1] = (int32_t) (vp.h - py1);
@@ -328,7 +333,7 @@ static void render_apply_blend(enum render_blend blend)
     switch (blend)
     {
     case render_blend_over:  { glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); break; }
-    case render_blend_add:   { glBlendFunc(GL_ONE, GL_ONE); break; }
+    case render_blend_add:   { glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE); break; }
     case render_blend_mul:   { glBlendFunc(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA); break; }
     case render_blend_erase: { glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA); break; }
     case render_blend_copy:  { glBlendFunc(GL_ONE, GL_ZERO); break; }
@@ -379,6 +384,10 @@ static bool render_pass_upload(
         total_verts += buf->verts.len;
         total_elems += buf->elems.len;
     }
+
+    assert(total_quads <= INT32_MAX / 6);
+    assert(total_verts <= UINT32_MAX);
+    assert(total_elems <= UINT32_MAX);
 
     if (!total_quads && !total_elems) return false;
 
@@ -633,8 +642,8 @@ void render_draw(void)
 render_layer render_layer_push(render_layer n)
 {
     struct render_pass *pass = render_active_pass();
-    assert(n + pass->layers.top < render_layer_cap);
-    assert(pass->layers.len + 1 < render_layer_cap);
+    assert((uint32_t) n + pass->layers.top <= render_layer_cap);
+    assert(pass->layers.len + 1 <= render_layer_cap);
 
     render_layer prev = pass->layers.top;
     pass->layers.top += n;
@@ -665,6 +674,23 @@ void render_layer_pop(void)
     pass->layers.top = pass->layers.stack[pass->layers.len];
 }
 
+static inline void render_span_intersect(
+        unit a0, unit aw, unit b0, unit bw, unit *out0, unit *outw)
+{
+    if (a0 <= b0) {
+        uint64_t dx = (uint64_t) b0 - (uint64_t) a0;
+        unit rem = dx >= (uint64_t) aw ? 0 : (unit) ((uint64_t) aw - dx);
+        *out0 = b0;
+        *outw = locus_min(rem, bw);
+    }
+    else {
+        uint64_t dx = (uint64_t) a0 - (uint64_t) b0;
+        unit rem = dx >= (uint64_t) bw ? 0 : (unit) ((uint64_t) bw - dx);
+        *out0 = a0;
+        *outw = locus_min(aw, rem);
+    }
+}
+
 void render_clip_push(struct rect clip)
 {
     struct render_pass *pass = render_active_pass();
@@ -675,11 +701,10 @@ void render_clip_push(struct rect clip)
 
     if (pass->clip.len) {
         struct rect parent = pass->clip.stack[pass->clip.len - 1];
-        unit x0 = locus_max(clip.x, parent.x);
-        unit y0 = locus_max(clip.y, parent.y);
-        unit x1 = locus_min(clip.x + clip.w, parent.x + parent.w);
-        unit y1 = locus_min(clip.y + clip.h, parent.y + parent.h);
-        clip = make_rect(x0, y0, locus_max((unit) 0, x1 - x0), locus_max((unit) 0, y1 - y0));
+        unit x0 = 0, w = 0, y0 = 0, h = 0;
+        render_span_intersect(clip.x, clip.w, parent.x, parent.w, &x0, &w);
+        render_span_intersect(clip.y, clip.h, parent.y, parent.h, &y0, &h);
+        clip = make_rect(x0, y0, w, h);
     }
 
     pass->clip.stack[pass->clip.len++] = clip;

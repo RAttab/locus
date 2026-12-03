@@ -188,6 +188,8 @@ static void shaders_compile_program(enum render_shader shader)
         .u_flags = shader == shader_mesh ? glGetUniformLocation(program, "u_flags") : -1,
     };
 
+    glDetachShader(program, vert.id);
+    glDetachShader(program, frag.id);
     glDeleteShader(vert.id);
     glDeleteShader(frag.id);
 }

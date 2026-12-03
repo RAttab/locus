@@ -11,6 +11,18 @@ flat in uvec4 v_meta;
 
 out vec4 fs_rgba;
 
+vec3 srgb_to_linear(vec3 c)
+{
+    bvec3 lo = lessThanEqual(c, vec3(0.04045));
+    return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lo);
+}
+
+vec4 unpack_srgb_premul(uint rgba_u)
+{
+    vec4 c = unpackUnorm4x8(rgba_u);
+    return vec4(srgb_to_linear(c.rgb) * c.a, c.a);
+}
+
 float sd_box(vec2 p, vec2 b)
 {
     vec2 q = abs(p) - b;
@@ -93,13 +105,17 @@ void main()
             float t = clamp(1.0 - r / max(outer_r, 1e-4), 0.0, 1.0);
             col = v_col0 * pow(t, falloff);
         }
-        else if (stroke_px > 0.0) {
-            float border_t = clamp(0.5 + d + stroke_px, 0.0, 1.0);
-            col = mix(v_col0, v_col1 + v_col0 * (1.0 - v_col1.a), border_t);
-        }
         else {
             float t = clamp(r / max(outer_r, 1e-4), 0.0, 1.0);
             col = mix(v_col0, v_col1, t);
+        }
+
+        if (stroke_px > 0.0) {
+            vec4 stroke_col = unpack_srgb_premul(v_meta.w);
+            if (stroke_col.a > 0.0) {
+                float border_t = clamp(0.5 + d + stroke_px, 0.0, 1.0);
+                col = mix(col, stroke_col + col * (1.0 - stroke_col.a), border_t);
+            }
         }
         fs_rgba = col * clamp(0.5 - d, 0.0, 1.0);
         return;

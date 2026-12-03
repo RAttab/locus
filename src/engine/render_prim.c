@@ -36,8 +36,9 @@ void render_rect(render_layer layer, struct rect dst, struct render_rect_opts op
     float stroke_px = (opts.stroke_px > 0.0f && opts.stroke.a > 0)
         ? opts.stroke_px * (float) xf.s
         : 0.0f;
-    float cos_a = opts.angle != 0.0f ? cosf(opts.angle) : 1.0f;
-    float sin_a = opts.angle != 0.0f ? sinf(opts.angle) : 0.0f;
+    bool has_angle = opts.angle != 0.0f && isfinite(opts.angle);
+    float cos_a = has_angle ? cosf(opts.angle) : 1.0f;
+    float sin_a = has_angle ? sinf(opts.angle) : 0.0f;
 
     struct gpu_quad q = {
         .rect = { (float) cx, (float) cy, (float) hw, (float) hh },
@@ -101,50 +102,24 @@ void render_circle(
         : 0.0f;
     float spread = (opts.spread > 0.0f && opts.spread < f32_pi) ? opts.spread : 0.0f;
     float falloff = opts.falloff > 0.0f ? opts.falloff : 0.0f;
-    float cos_a = opts.angle != 0.0f ? cosf(opts.angle) : 1.0f;
-    float sin_a = opts.angle != 0.0f ? sinf(opts.angle) : 0.0f;
+    bool has_angle = opts.angle != 0.0f && isfinite(opts.angle);
+    float cos_a = has_angle ? cosf(opts.angle) : 1.0f;
+    float sin_a = has_angle ? sinf(opts.angle) : 0.0f;
 
     struct rgba edge = rgba_is_nil(opts.edge) ? opts.center : opts.edge;
     bool has_stroke = opts.stroke_px > 0.0f && opts.stroke.a > 0;
     float stroke_px = has_stroke ? opts.stroke_px * (float) xf.s : 0.0f;
-    bool has_gradient = opts.center.r != edge.r
-        || opts.center.g != edge.g
-        || opts.center.b != edge.b
-        || opts.center.a != edge.a;
-
-    if ((has_gradient || falloff > 0.0f) && has_stroke) {
-        struct gpu_quad fill_q = {
-            .rect = { cx, cy, outer_r, outer_r },
-            .aux0 = { inner_r, 0.0f, spread, falloff },
-            .aux1 = { cos_a, sin_a, 0.0f, 0.0f },
-            .meta = {
-                rgba_pack(opts.center),
-                rgba_pack(falloff > 0.0f ? rgba_nil() : edge),
-                render_quad_circle, 0u,
-            },
-        };
-        render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &fill_q);
-
-        struct gpu_quad stroke_q = {
-            .rect = { cx, cy, outer_r, outer_r },
-            .aux0 = { inner_r, stroke_px, spread, 0.0f },
-            .aux1 = { cos_a, sin_a, 0.0f, 0.0f },
-            .meta = { rgba_pack(rgba_nil()), rgba_pack(opts.stroke), render_quad_circle, 0u },
-        };
-        render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &stroke_q);
-        return;
-    }
-
-    struct rgba col0 = opts.center;
-    struct rgba col1 = has_stroke
-        ? opts.stroke
-        : (falloff > 0.0f ? rgba_nil() : edge);
 
     struct gpu_quad q = {
         .rect = { cx, cy, outer_r, outer_r },
         .aux0 = { inner_r, stroke_px, spread, falloff },
         .aux1 = { cos_a, sin_a, 0.0f, 0.0f },
-        .meta = { rgba_pack(col0), rgba_pack(col1), render_quad_circle, 0u },
+        .meta = {
+            rgba_pack(opts.center),
+            rgba_pack(falloff > 0.0f ? rgba_nil() : edge),
+            render_quad_circle,
+            has_stroke ? rgba_pack(opts.stroke) : 0u,
+        },
     };
     render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &q);
 }
@@ -164,9 +139,10 @@ void render_tex(render_layer layer, uint32_t tex, struct rect dst, struct render
     double cx = x0 + hw;
     double cy = y0 + hh;
 
-    float cos_a = opts.angle != 0.0f ? cosf(opts.angle) : 1.0f;
-    float sin_a = opts.angle != 0.0f ? sinf(opts.angle) : 0.0f;
-    if (opts.has_pivot && opts.angle != 0.0f) {
+    bool has_angle = opts.angle != 0.0f && isfinite(opts.angle);
+    float cos_a = has_angle ? cosf(opts.angle) : 1.0f;
+    float sin_a = has_angle ? sinf(opts.angle) : 0.0f;
+    if (opts.has_pivot && has_angle) {
         double px = ((double) opts.pivot.x - xf.proj.x) * xf.sx;
         double py = ((double) opts.pivot.y - xf.proj.y) * xf.sy;
         double dx = cx - px;
