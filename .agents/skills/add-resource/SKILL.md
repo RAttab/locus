@@ -51,7 +51,7 @@ Bake runtime assets under `res/` into `.rodata` via C23 `#embed` (`--embed-dir=.
 
 - **Hybrid raster / SDF rendering**:
   - `make_font(face, px)` uses `font_mode_raster` (hinted bitmaps rasterized at `spec.px * engine_scale()`).
-  - `make_font_sdf(face, px)` uses `font_mode_sdf` (`FT_RENDER_MODE_SDF` cached once at `font_sdf_px = 48` with `font_sdf_spread = 8.0f`, scaled to `spec.px` for `render_text()` with optional `.halo` / `.halo_px` and `.area` / `render_proj_push()`).
+  - `make_font_sdf(face, px)` uses `font_mode_sdf` (`FT_RENDER_MODE_SDF` cached once at `font_sdf_px = 48` with `font_sdf_spread = 8.0f`, scaled to `spec.px` for `render_text()` with optional `.halo` / `.halo_width` and `.area` / `render_proj_push()`).
   - Both modes shelf-pack into the shared `2048x2048` `GL_R8` atlas (`font_atlas_pad = 1`).
 
 ### Update `res/res.md`

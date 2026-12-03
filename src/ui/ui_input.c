@@ -341,7 +341,7 @@ void ui_input_render(struct ui_input *input, struct ui_layout *layout)
     render_rect(layer_bg, input->w.r, (struct render_rect_opts) {
         .fill = input->s.bg,
         .stroke = focused ? ui_st.rgba.focus : input->s.border,
-        .stroke_px = 1.0f,
+        .stroke_width = 1.0f,
     });
 
     struct rect inner = ui_input_inner(input);

@@ -18,6 +18,7 @@ FUZZ_ARGS ?= --fuzz --seed random --iters $(FUZZ_ITERS)
 AFL_CC ?= afl-gcc-fast
 AFL_ENV := AFL_SKIP_CPUFREQ=1 ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0 UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1
 AFL_ARGS ?=
+unexport AFL_ARGS
 CASE ?=
 
 DEPS = glfw3 opengl freetype2 egl libpng libwebp libturbojpeg

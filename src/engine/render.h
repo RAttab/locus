@@ -51,7 +51,7 @@ struct line { struct pos a, b; };
 struct render_rect_opts
 {
     struct rgba fill, stroke;
-    float stroke_px, radius, angle;
+    float stroke_width, radius, angle;
     enum render_blend blend;
     struct render_proj area;
 };
@@ -68,7 +68,8 @@ struct render_line_opts
 struct render_circle_opts
 {
     struct rgba center, edge, stroke;
-    float stroke_px, inner_radius, angle, spread, falloff;
+    float stroke_width, inner_radius, angle, spread, falloff;
+    float core_radius, halo_falloff; // > 0 (core_radius < radius): dual-zone halo
     enum render_blend blend;
     struct render_proj area;
 };
@@ -148,7 +149,7 @@ void render_tex_free(uint32_t tex);
 struct render_text_opts
 {
     struct rgba fg, halo;
-    float halo_px, angle;
+    float halo_width, angle;
     enum render_blend blend;
     struct render_proj area;
 };

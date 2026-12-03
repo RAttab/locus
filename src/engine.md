@@ -134,7 +134,7 @@ threads.
     anti-aliasing (`opts.edge_aa`).
 - **Text (`render_text.c`)**: `render_text()` emits `quad_font` quads with
   physical pixel-snapping for unrotated raster glyphs (`font_mode_raster`) and
-  optional rotation and SDF halo distance (`opts.halo`, `opts.halo_px`) for
+  optional rotation and SDF halo distance (`opts.halo`, `opts.halo_width`) for
   `font_mode_sdf`.
 - **Offscreen render targets (`render_target.c`)**: `render_target_alloc()` /
   `render_target_resize()` / `render_target_free()` manage an optional

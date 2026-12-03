@@ -388,7 +388,7 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
         if (tab->user != ui->select.user) {
             render_rect(l + layer_border, rect, (struct render_rect_opts) {
                 .stroke = ui->s.line,
-                .stroke_px = 1.0f,
+                .stroke_width = 1.0f,
             });
             continue;
         }

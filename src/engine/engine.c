@@ -137,8 +137,8 @@ static GLAPIENTRY void gl_error(
 
 static void engine_apply_metrics(struct dim win_dim, struct dim viewport, struct engine_scale scale)
 {
-    if (!isfinite(scale.x) || scale.x <= 0.0f) scale.x = 1.0f;
-    if (!isfinite(scale.y) || scale.y <= 0.0f) scale.y = 1.0f;
+    scale.x = f32_pos_or(scale.x, 1.0f);
+    scale.y = f32_pos_or(scale.y, 1.0f);
 
     engine.view.win = win_dim;
     engine.view.viewport = viewport;

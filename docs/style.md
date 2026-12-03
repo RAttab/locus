@@ -187,6 +187,30 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     value struct (`struct htable_ret { bool ok; uint64_t value; }`). Use reverse
     `goto fail_*` labels for multi-step resource initialization cleanup.
 
+## GLSL Shader Style (`res/shaders/*`)
+
+- **Version & naming**: Target `#version 450 core` (validated via `make shaders`).
+  Use `snake_case` everywhere (`vs_*` vertex inputs, `v_*` varyings, `u_*`
+  uniforms, `fs_*` fragment outputs) and 4-space indentation matching C.
+- **No magic numbers for ABI contracts**: Declare named `const uint` constants
+  for every discriminant, enum value, or flag bit (e.g., `quad_kind_rect`,
+  `cap_round`, `mesh_flag_edge_aa`) and comment which C enum/file they match.
+- **Document packing & coordinate scales**: Open each shader with a brief header
+  stating its coordinate space, color space (`[linear premul]`), and packed SSBO
+  or vertex attribute fields. Annotate non-obvious variables and outputs with
+  their scale/frame using consistent unit tags:
+  - `[px]` — pass-relative physical pixels (`[0, u_viewport]`, top-down)
+  - `[px, rel center]` — pixel vector relative to shape center `(0, 0)`
+  - `[px, signed]` — signed pixel distance (`< 0` inside, `> 0` outside)
+  - `[NDC]` — OpenGL clip coordinates (`[-1, +1]`, bottom-up)
+  - `[0..1]` / `[-1..+1]` — normalized scalar or symmetric coordinate
+  - `[uv]` — texture coordinates; `[rad]` — angle in radians
+- **Break math into named local steps**: Prefer short, named intermediate
+  variables (`proj`, `closest`, `dist_to_edge`, `side`, `d_wedge`) and small
+  helpers (`sd_box`, `coverage_aa`, `apply_inset_stroke`) over dense nested
+  one-liners, with concise comments explaining the geometry. GLSL compilers
+  optimize local variables into SSA registers with zero runtime cost.
+
 ## Makefile Style
 
 - Separate logical sections (`config`, `top`, `shaders`, `locus`, `test`,

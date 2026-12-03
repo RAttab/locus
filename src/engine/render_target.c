@@ -146,8 +146,8 @@ struct render_target *render_target_alloc(struct render_target_opts opts)
         opts.area = make_rect(0, 0, opts.viewport.w, opts.viewport.h);
     assert(opts.area.w > 0 && opts.area.h > 0);
 
-    if (!isfinite(opts.scale.x) || opts.scale.x <= 0.0f) opts.scale.x = 1.0f;
-    if (!isfinite(opts.scale.y) || opts.scale.y <= 0.0f) opts.scale.y = 1.0f;
+    opts.scale.x = f32_pos_or(opts.scale.x, 1.0f);
+    opts.scale.y = f32_pos_or(opts.scale.y, 1.0f);
 
     uint8_t samples = opts.samples;
     if (samples > 0) {

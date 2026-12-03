@@ -42,14 +42,19 @@ static const struct shader_prog *shader_get(enum render_shader shader)
 // populate
 // -----------------------------------------------------------------------------
 
-struct shader
+struct shader_src
 {
     const char *name;
-
-    GLuint id;
-    GLenum type;
-    GLint len;
     const GLchar *src;
+    GLint len;
+};
+
+struct shader_spec
+{
+    const char *name;
+    struct shader_src vert;
+    struct shader_src frag;
+    bool has_flags;
 };
 
 static_assert(sizeof(GLchar) == sizeof(uint8_t));
@@ -78,99 +83,63 @@ static constexpr uint8_t db_shader_mesh_frag[] = {
 #embed "res/shaders/mesh.frag"
 };
 
-static const char *shaders_db(
-        enum render_shader shader, struct shader *vert, struct shader *frag)
+#define shader_src_make(n, arr) \
+    { .name = (n), .src = (const GLchar *) (arr), .len = (GLint) sizeof(arr) }
+
+static const struct shader_spec shaders_db[shader_len] = {
+    [shader_quad_prim] = {
+        .name = "quad_prim",
+        .vert = shader_src_make("quad.vert", db_shader_quad_vert),
+        .frag = shader_src_make("quad_prim.frag", db_shader_quad_prim_frag),
+    },
+    [shader_quad_tex] = {
+        .name = "quad_tex",
+        .vert = shader_src_make("quad.vert", db_shader_quad_vert),
+        .frag = shader_src_make("quad_tex.frag", db_shader_quad_tex_frag),
+    },
+    [shader_quad_font] = {
+        .name = "quad_font",
+        .vert = shader_src_make("quad.vert", db_shader_quad_vert),
+        .frag = shader_src_make("quad_font.frag", db_shader_quad_font_frag),
+    },
+    [shader_mesh] = {
+        .name = "mesh",
+        .vert = shader_src_make("mesh.vert", db_shader_mesh_vert),
+        .frag = shader_src_make("mesh.frag", db_shader_mesh_frag),
+        .has_flags = true,
+    },
+};
+
+#undef shader_src_make
+
+static GLuint shaders_compile_stage(GLuint program, GLenum type, struct shader_src stage)
 {
-    switch (shader)
-    {
-
-    case shader_quad_prim: {
-        vert->name = "quad.vert";
-        vert->type = GL_VERTEX_SHADER;
-        vert->len = sizeof(db_shader_quad_vert);
-        vert->src = (const GLchar *) db_shader_quad_vert;
-
-        frag->name = "quad_prim.frag";
-        frag->type = GL_FRAGMENT_SHADER;
-        frag->len = sizeof(db_shader_quad_prim_frag);
-        frag->src = (const GLchar *) db_shader_quad_prim_frag;
-
-        return "quad_prim";
-    }
-
-    case shader_quad_tex: {
-        vert->name = "quad.vert";
-        vert->type = GL_VERTEX_SHADER;
-        vert->len = sizeof(db_shader_quad_vert);
-        vert->src = (const GLchar *) db_shader_quad_vert;
-
-        frag->name = "quad_tex.frag";
-        frag->type = GL_FRAGMENT_SHADER;
-        frag->len = sizeof(db_shader_quad_tex_frag);
-        frag->src = (const GLchar *) db_shader_quad_tex_frag;
-
-        return "quad_tex";
-    }
-
-    case shader_quad_font: {
-        vert->name = "quad.vert";
-        vert->type = GL_VERTEX_SHADER;
-        vert->len = sizeof(db_shader_quad_vert);
-        vert->src = (const GLchar *) db_shader_quad_vert;
-
-        frag->name = "quad_font.frag";
-        frag->type = GL_FRAGMENT_SHADER;
-        frag->len = sizeof(db_shader_quad_font_frag);
-        frag->src = (const GLchar *) db_shader_quad_font_frag;
-
-        return "quad_font";
-    }
-
-    case shader_mesh: {
-        vert->name = "mesh.vert";
-        vert->type = GL_VERTEX_SHADER;
-        vert->len = sizeof(db_shader_mesh_vert);
-        vert->src = (const GLchar *) db_shader_mesh_vert;
-
-        frag->name = "mesh.frag";
-        frag->type = GL_FRAGMENT_SHADER;
-        frag->len = sizeof(db_shader_mesh_frag);
-        frag->src = (const GLchar *) db_shader_mesh_frag;
-
-        return "mesh";
-    }
-
-    default: { assert(false); }
-    }
-}
-
-static void shaders_compile_shader(GLuint program, struct shader *shader)
-{
-    shader->id = glCreateShader(shader->type);
-
-    glShaderSource(shader->id, 1, &shader->src, &shader->len);
-    glCompileShader(shader->id);
+    GLuint id = glCreateShader(type);
+    glShaderSource(id, 1, &stage.src, &stage.len);
+    glCompileShader(id);
 
     GLint status = GL_FALSE;
-    glGetShaderiv(shader->id, GL_COMPILE_STATUS, &status);
+    glGetShaderiv(id, GL_COMPILE_STATUS, &status);
     if (!status) {
         GLint log_len = 0;
         GLchar log[1024] = {0};
-        glGetShaderInfoLog(shader->id, sizeof(log), &log_len, log);
-        failf("[gl:shader:%s] %.*s", shader->name, (unsigned) log_len, log);
+        glGetShaderInfoLog(id, sizeof(log), &log_len, log);
+        failf("[gl:shader:%s] %.*s", stage.name, (int) log_len, log);
     }
 
-    glAttachShader(program, shader->id);
+    glAttachShader(program, id);
+    return id;
 }
 
 static void shaders_compile_program(enum render_shader shader)
 {
-    struct shader vert = {0}, frag = {0};
-    const char *name = shaders_db(shader, &vert, &frag);
+    assert(shader && shader < shader_len);
+    const struct shader_spec *spec = &shaders_db[shader];
+    assert(spec->name);
 
     GLuint program = glCreateProgram();
-    shaders_compile_shader(program, &vert);
-    shaders_compile_shader(program, &frag);
+    GLuint vert_id = shaders_compile_stage(program, GL_VERTEX_SHADER, spec->vert);
+    GLuint frag_id = shaders_compile_stage(program, GL_FRAGMENT_SHADER, spec->frag);
     glLinkProgram(program);
 
     GLint status = GL_FALSE;
@@ -179,19 +148,22 @@ static void shaders_compile_program(enum render_shader shader)
         GLint log_len = 0;
         GLchar log[1024] = {0};
         glGetProgramInfoLog(program, sizeof(log), &log_len, log);
-        failf("[gl:shader:%s] %.*s", name, (unsigned) log_len, log);
+        failf("[gl:shader:%s] %.*s", spec->name, (int) log_len, log);
     }
 
-    shaders[shader] = (struct shader_prog) {
+    struct shader_prog prog = {
         .id = program,
         .u_viewport = glGetUniformLocation(program, "u_viewport"),
-        .u_flags = shader == shader_mesh ? glGetUniformLocation(program, "u_flags") : -1,
+        .u_flags = spec->has_flags ? glGetUniformLocation(program, "u_flags") : -1,
     };
+    assert(prog.u_viewport >= 0);
+    if (spec->has_flags) assert(prog.u_flags >= 0);
+    shaders[shader] = prog;
 
-    glDetachShader(program, vert.id);
-    glDetachShader(program, frag.id);
-    glDeleteShader(vert.id);
-    glDeleteShader(frag.id);
+    glDetachShader(program, vert_id);
+    glDetachShader(program, frag_id);
+    glDeleteShader(vert_id);
+    glDeleteShader(frag_id);
 }
 
 static void shaders_init(void)

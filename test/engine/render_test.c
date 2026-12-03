@@ -236,7 +236,7 @@ static void t_render_prim_rects_and_lines(void)
     render_rect(base, make_rect(10, 20, 50, 20), (struct render_rect_opts) {
         .fill = red,
         .stroke = blue,
-        .stroke_px = 2.0f,
+        .stroke_width = 2.0f,
         .radius = 4.0f,
     });
     const struct render_layer_buf *b0 = &render_active_pass()->buf[base];
@@ -318,14 +318,14 @@ static void t_render_prim_circles(void)
         .center = red,
         .edge = blue,
         .stroke = white,
-        .stroke_px = 3.0f,
+        .stroke_width = 3.0f,
     });
     // Falloff + stroke also emits 1 quad with stroke packed in meta[3].
     render_circle(base + 1, make_pos(150, 150), 20.0, (struct render_circle_opts) {
         .center = red,
         .falloff = 2.0f,
         .stroke = white,
-        .stroke_px = 3.0f,
+        .stroke_width = 3.0f,
     });
     const struct render_layer_buf *b1 = &render_active_pass()->buf[base + 1];
     require(expect_eq(b1->quads.len, 2U));
@@ -526,7 +526,7 @@ static void t_render_text_halo(void)
 
     // SDF halo mode emits aux1.zw = {1.0, halo_dist > 0} and halo RGBA.
     render_text(l, f_sdf, make_pos(200, 200), str_lit("A"), (struct render_text_opts) {
-        .fg = fg, .halo = halo, .halo_px = 4.0f, .area = area,
+        .fg = fg, .halo = halo, .halo_width = 4.0f, .area = area,
     });
     const struct render_layer_buf *buf = &render_active_pass()->buf[l];
     require(expect_eq(buf->quads.len, 1U));
@@ -538,13 +538,13 @@ static void t_render_text_halo(void)
 
     // SDF with halo_px <= 0 or rgba_nil() halo emits aux1.zw = {1.0, 0.0}.
     render_text(l, f_sdf, make_pos(200, 200), str_lit("A"), (struct render_text_opts) {
-        .fg = fg, .halo = halo, .halo_px = 0.0f, .area = area,
+        .fg = fg, .halo = halo, .halo_width = 0.0f, .area = area,
     });
     render_text(l, f_sdf, make_pos(200, 200), str_lit("A"), (struct render_text_opts) {
-        .fg = fg, .halo = halo, .halo_px = -2.0f, .area = area,
+        .fg = fg, .halo = halo, .halo_width = -2.0f, .area = area,
     });
     render_text(l, f_sdf, make_pos(200, 200), str_lit("A"), (struct render_text_opts) {
-        .fg = fg, .halo = rgba_nil(), .halo_px = 4.0f, .area = area,
+        .fg = fg, .halo = rgba_nil(), .halo_width = 4.0f, .area = area,
     });
     require(expect_eq(buf->quads.len, 4U));
     for (size_t q = 1; q <= 3; ++q) {
@@ -1035,6 +1035,39 @@ static void t_render_circle_cone_falloff_gl(void)
     render_check_px(test_loc_here(), &img, 24, 30, rgba_black(), 0);
     render_check_px(test_loc_here(), &img, 10, 64, rgba_black(), 0);
 
+    // Dual-zone light halo: white core (r <= 24) transitions to pure red at r=24,
+    // then red outer halo fades smoothly to black across [24, 56].
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_circle(l, make_pos(64, 64), 56.0, (struct render_circle_opts) {
+        .center = rgba_white(),
+        .edge = make_rgba(255, 0, 0, 255),
+        .falloff = 1.0f,
+        .core_radius = 24.0f,
+        .halo_falloff = 2.0f,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image halo_img = render_target_read(rt);
+    require(!image_is_nil(halo_img));
+
+    // Center is bright white; core_radius boundary (r=24 -> x=88) is pure red;
+    // outer halo (r=40 -> x=104) is dimmer red with zero green/blue; outside is black.
+    render_check_px(test_loc_here(), &halo_img, 64, 64, rgba_white(), 3);
+    struct rgba p_core_mid = *image_at(&halo_img, 76, 64);
+    struct rgba p_core_edge = *image_at(&halo_img, 88, 64);
+    struct rgba p_halo_mid = *image_at(&halo_img, 104, 64);
+    expect_gt(p_core_mid.g, 100);
+    expect_lt(p_core_mid.g, 245);
+    render_check_px(test_loc_here(), &halo_img, 88, 64, make_rgba(255, 0, 0, 255), 8);
+    expect_gt(p_core_edge.r, p_halo_mid.r);
+    expect_gt(p_halo_mid.r, 40);
+    expect_lt(p_halo_mid.r, 180);
+    expect_eq(p_halo_mid.g, 0);
+    expect_eq(p_halo_mid.b, 0);
+    render_check_px(test_loc_here(), &halo_img, 124, 64, rgba_black(), 0);
+
     render_target_free(rt);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
     engine_close();
@@ -1334,7 +1367,7 @@ static void t_render_prim_options_gl(void)
     });
     // Stroke-only rect leaves interior blue.
     render_rect(l, make_rect(72, 12, 40, 40), (struct render_rect_opts) {
-        .fill = rgba_nil(), .stroke = green, .stroke_px = 3.0f,
+        .fill = rgba_nil(), .stroke = green, .stroke_width = 3.0f,
     });
     // Layer 31 overwrites layer 0; NaN angle falls back to unrotated.
     render_rect(l, make_rect(12, 76, 20, 20), (struct render_rect_opts) { .fill = red });
@@ -1362,14 +1395,14 @@ static void t_render_prim_options_gl(void)
         .center = red, .inner_radius = 10.0f,
     });
     render_circle(lc, make_pos(96, 32), 20.0, (struct render_circle_opts) {
-        .center = rgba_nil(), .stroke = white, .stroke_px = 3.0f,
+        .center = rgba_nil(), .stroke = white, .stroke_width = 3.0f,
     });
     render_circle(lc, make_pos(32, 96), 20.0, (struct render_circle_opts) {
-        .center = red, .edge = green, .stroke = white, .stroke_px = 3.0f,
+        .center = red, .edge = green, .stroke = white, .stroke_width = 3.0f,
         .blend = render_blend_copy,
     });
     render_circle(lc, make_pos(96, 96), 20.0, (struct render_circle_opts) {
-        .center = red, .falloff = 1.0f, .stroke = white, .stroke_px = 3.0f,
+        .center = red, .falloff = 1.0f, .stroke = white, .stroke_width = 3.0f,
         .blend = render_blend_copy,
     });
     render_layer_pop();
@@ -1431,7 +1464,7 @@ static void t_render_prim_options_gl(void)
     });
     render_text(lt, make_font_sdf(font_face_mono, 48), make_pos(64, 16), str_lit("M"),
             (struct render_text_opts) {
-                .fg = white, .halo = red, .halo_px = 4.0f,
+                .fg = white, .halo = red, .halo_width = 4.0f,
             });
     render_layer_pop();
     render_target_end();
@@ -1461,6 +1494,590 @@ static void t_render_prim_options_gl(void)
 
 
 // -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+struct render_fuzz_state
+{
+    size_t layer_depth;
+    render_layer layer_stack[render_layer_cap];
+    render_layer layer_top;
+    render_layer layer_max;
+    size_t clip_depth;
+    size_t proj_depth;
+};
+
+static float render_fuzz_f32(struct test_fuzz *fz)
+{
+    static constexpr float edges[] = {
+        0.0f, -0.0f, 0.5f, 1.0f, -1.0f, 2.0f, -2.0f,
+        f32_pi, f32_pi * 0.5f, 1e-20f, 1e20f, FLT_MAX, -FLT_MAX,
+        INFINITY, -INFINITY, NAN, -NAN,
+    };
+
+    switch (test_fuzz_range(fz, 0, 2))
+    {
+    case 0: { return edges[test_fuzz_index(fz, array_len(edges))]; }
+    case 1: { return (float) test_fuzz_f64(fz, -16.0, 64.0); }
+    default: { return (float) test_fuzz_f64(fz, -1e6, 1e6); }
+    }
+}
+
+static double render_fuzz_f64(struct test_fuzz *fz)
+{
+    static constexpr double edges[] = {
+        0.0, -0.0, 0.5, 1.0, -1.0, 64.0, 800.0, 1280.0,
+        (double) (1LL << 31), -((double) (1LL << 31)),
+        1e-320, 1e-40, 1e-6, 1e30, 1e300, DBL_MAX, -DBL_MAX,
+        INFINITY, -INFINITY, NAN, -NAN,
+    };
+
+    switch (test_fuzz_range(fz, 0, 2))
+    {
+    case 0: { return edges[test_fuzz_index(fz, array_len(edges))]; }
+    case 1: { return test_fuzz_f64(fz, -100.0, 1500.0); }
+    default: { return test_fuzz_f64(fz, -1e12, 1e12); }
+    }
+}
+
+static unit render_fuzz_unit(struct test_fuzz *fz)
+{
+    switch (test_fuzz_range(fz, 0, 2))
+    {
+    case 0: { return test_fuzz_irange(fz, -200, 1500); }
+    case 1: { return (1LL << 31) + test_fuzz_irange(fz, -500, 500); }
+    default: { return (unit) test_fuzz_edge_i64(fz); }
+    }
+}
+
+static struct pos render_fuzz_pos(struct test_fuzz *fz)
+{
+    return make_pos(render_fuzz_unit(fz), render_fuzz_unit(fz));
+}
+
+static struct rect render_fuzz_rect(struct test_fuzz *fz)
+{
+    if (test_fuzz_chance(fz, 2, 3)) {
+        return make_rect(
+                test_fuzz_irange(fz, -100, 1400),
+                test_fuzz_irange(fz, -100, 900),
+                test_fuzz_irange(fz, -16, 400),
+                test_fuzz_irange(fz, -16, 400));
+    }
+    return make_rect(
+            render_fuzz_unit(fz),
+            render_fuzz_unit(fz),
+            render_fuzz_unit(fz),
+            render_fuzz_unit(fz));
+}
+
+static struct rgba render_fuzz_rgba(struct test_fuzz *fz)
+{
+    switch (test_fuzz_range(fz, 0, 3))
+    {
+    case 0: { return rgba_nil(); }
+    case 1: { return rgba_white(); }
+    case 2: { return make_rgba(255, 0, 0, 128); }
+    default:
+    {
+        uint32_t raw = test_fuzz_u32(fz);
+        return make_rgba(
+                (uint8_t) raw,
+                (uint8_t) (raw >> 8),
+                (uint8_t) (raw >> 16),
+                (uint8_t) (raw >> 24));
+    }
+    }
+}
+
+static struct render_proj render_fuzz_proj(struct test_fuzz *fz, bool allow_nil)
+{
+    if (allow_nil && test_fuzz_bool(fz))
+        return render_proj_nil();
+
+    switch (test_fuzz_range(fz, 0, 5))
+    {
+    case 0: { return render_proj_nil(); }
+    case 1: { return make_render_proj(0.0, 0.0, 1280.0, 800.0); }
+    case 2:
+    {
+        double mid = (double) (1LL << 31);
+        return make_render_proj(mid + 0.5, mid + 0.5, 1000.0, 1000.0);
+    }
+    case 3:
+    {
+        return make_render_proj(
+                test_fuzz_f64(fz, -100.0, 100.0),
+                test_fuzz_f64(fz, -100.0, 100.0),
+                test_fuzz_f64(fz, -50.0, 2000.0),
+                test_fuzz_f64(fz, -50.0, 2000.0));
+    }
+    case 4:
+    {
+        return make_render_proj(
+                render_fuzz_f64(fz),
+                render_fuzz_f64(fz),
+                render_fuzz_f64(fz),
+                render_fuzz_f64(fz));
+    }
+    default:
+    {
+        return make_render_proj(
+                test_fuzz_f64(fz, 0.0, 10.0),
+                test_fuzz_f64(fz, 0.0, 10.0),
+                test_fuzz_bool(fz) ? 1e-320 : 1e-40,
+                test_fuzz_bool(fz) ? 1e-320 : 100.0);
+    }
+    }
+}
+
+static enum render_blend render_fuzz_blend(struct test_fuzz *fz)
+{
+    return (enum render_blend) test_fuzz_range(fz, 0, render_blend_len - 1);
+}
+
+static int render_fuzz_pick_layer(
+        struct test_fuzz *fz, const struct render_fuzz_state *s)
+{
+    if (!s->layer_top) return -1;
+    return (int) test_fuzz_range(fz, 0, s->layer_top - 1);
+}
+
+static void render_fuzz_check_invariants(
+        struct test_loc loc, const struct render_fuzz_state *s)
+{
+    test_scope_push(loc, "layer_depth=%zu top=%u max=%u clip=%zu proj=%zu",
+            s->layer_depth, s->layer_top, s->layer_max, s->clip_depth, s->proj_depth);
+
+    const struct render_pass *pass = render_active_pass();
+    expect_eq(pass->layers.len, s->layer_depth);
+    expect_eq(pass->layers.top, s->layer_top);
+    expect_eq(pass->layers.max, s->layer_max);
+    expect_eq(pass->clip.len, s->clip_depth);
+    expect_eq(pass->proj.len, s->proj_depth);
+
+    if (pass->clip.len > 0) {
+        struct rect top_clip = pass->clip.stack[pass->clip.len - 1];
+        expect_ge(top_clip.w, 0);
+        expect_ge(top_clip.h, 0);
+    }
+
+    for (render_layer l = 0; l < render_layer_cap; ++l) {
+        const struct render_layer_buf *buf = &pass->buf[l];
+        for (size_t i = 0; i < buf->quads.len; ++i) {
+            const struct gpu_quad *q = &buf->quads.v[i];
+            for (size_t k = 0; k < 4; ++k) {
+                expect_f(isfinite(q->rect[k]), "layer=%u quad=%zu rect[%zu]=%g", l, i, k, q->rect[k]);
+                expect_f(isfinite(q->aux0[k]), "layer=%u quad=%zu aux0[%zu]=%g", l, i, k, q->aux0[k]);
+                expect_f(isfinite(q->aux1[k]), "layer=%u quad=%zu aux1[%zu]=%g", l, i, k, q->aux1[k]);
+            }
+        }
+
+        for (size_t i = 0; i < buf->verts.len; ++i) {
+            const struct gpu_mesh_vert *v = &buf->verts.v[i];
+            expect(isfinite(v->pos[0]));
+            expect(isfinite(v->pos[1]));
+            expect(isfinite(v->uv[0]));
+            expect(isfinite(v->uv[1]));
+            expect(isfinite(v->edge));
+        }
+
+        for (size_t i = 0; i < buf->elems.len; ++i)
+            expect_lt(buf->elems.v[i], buf->verts.len);
+
+        for (size_t i = 0; i < buf->cmds.len; ++i) {
+            const struct render_cmd *cmd = &buf->cmds.v[i];
+            expect_gt(cmd->count, 0U);
+            expect_lt(cmd->blend, render_blend_len);
+            if (cmd->kind == render_cmd_mesh) {
+                expect_le((uint64_t) cmd->offset + cmd->count, (uint64_t) buf->elems.len);
+            }
+            else {
+                expect(cmd->kind == render_cmd_quad_prim
+                        || cmd->kind == render_cmd_quad_tex
+                        || cmd->kind == render_cmd_quad_font);
+                expect_le((uint64_t) cmd->offset + cmd->count, (uint64_t) buf->quads.len);
+            }
+        }
+    }
+
+    test_scope_pop();
+}
+
+static void render_fuzz_balance_and_flush(
+        struct test_loc loc, struct render_fuzz_state *s, bool clear)
+{
+    while (s->proj_depth > 0) {
+        render_proj_pop();
+        s->proj_depth--;
+    }
+    while (s->clip_depth > 0) {
+        render_clip_pop();
+        s->clip_depth--;
+    }
+    while (s->layer_depth > 0) {
+        render_layer_pop();
+        s->layer_depth--;
+        s->layer_top = s->layer_stack[s->layer_depth];
+    }
+
+    render_fuzz_check_invariants(loc, s);
+
+    test_stderr_clear();
+    render_draw();
+    char err[512] = {0};
+    expect_eq(test_stderr_read(err, sizeof(err)), 0U);
+
+    if (!clear) return;
+
+    render_clear();
+    s->layer_max = 0;
+    const struct render_pass *pass = render_active_pass();
+    expect_eq(pass->layers.top, 0U);
+    expect_eq(pass->layers.max, 0U);
+    expect_eq(pass->layers.len, 0U);
+    expect_eq(pass->clip.len, 0U);
+    expect_eq(pass->proj.len, 0U);
+    for (render_layer l = 0; l < render_layer_cap; ++l)
+        render_check_layer_empty(loc, l);
+}
+
+static void render_fuzz_op_layer_push(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    if (s->layer_depth >= render_layer_cap || s->layer_top >= render_layer_cap)
+        return;
+
+    render_layer rem = render_layer_cap - s->layer_top;
+    render_layer n = (render_layer) test_fuzz_range(
+            fz, 1, test_fuzz_bool(fz) ? locus_min(rem, (render_layer) 4) : rem);
+    render_layer prev = render_layer_push(n);
+    expect_eq(prev, s->layer_top);
+
+    s->layer_stack[s->layer_depth++] = prev;
+    s->layer_top = (render_layer) (s->layer_top + n);
+    s->layer_max = locus_max(s->layer_max, s->layer_top);
+}
+
+static void render_fuzz_op_layer_push_max(
+        struct test_fuzz *, struct render_fuzz_state *s)
+{
+    if (s->layer_depth >= render_layer_cap || s->layer_max >= render_layer_cap)
+        return;
+
+    render_layer prev_top = s->layer_top;
+    render_layer m = render_layer_push_max();
+    expect_eq(m, s->layer_max);
+
+    s->layer_stack[s->layer_depth++] = prev_top;
+    s->layer_top = (render_layer) (m + 1);
+    s->layer_max = s->layer_top;
+}
+
+static void render_fuzz_op_layer_pop(
+        struct test_fuzz *, struct render_fuzz_state *s)
+{
+    if (!s->layer_depth) return;
+    render_layer_pop();
+    s->layer_depth--;
+    s->layer_top = s->layer_stack[s->layer_depth];
+}
+
+static void render_fuzz_op_clip_push(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    if (s->clip_depth >= render_clip_cap) return;
+    render_clip_push(render_fuzz_rect(fz));
+    s->clip_depth++;
+}
+
+static void render_fuzz_op_clip_pop(
+        struct test_fuzz *, struct render_fuzz_state *s)
+{
+    if (!s->clip_depth) return;
+    render_clip_pop();
+    s->clip_depth--;
+}
+
+static void render_fuzz_op_proj_push(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    if (s->proj_depth >= render_proj_cap) return;
+    render_proj_push(render_fuzz_proj(fz, false));
+    s->proj_depth++;
+}
+
+static void render_fuzz_op_proj_pop(
+        struct test_fuzz *, struct render_fuzz_state *s)
+{
+    if (!s->proj_depth) return;
+    render_proj_pop();
+    s->proj_depth--;
+}
+
+static void render_fuzz_op_rect(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    render_rect((render_layer) l, render_fuzz_rect(fz), (struct render_rect_opts) {
+        .fill = render_fuzz_rgba(fz),
+        .stroke = render_fuzz_rgba(fz),
+        .stroke_width = render_fuzz_f32(fz),
+        .radius = render_fuzz_f32(fz),
+        .angle = render_fuzz_f32(fz),
+        .blend = render_fuzz_blend(fz),
+        .area = render_fuzz_proj(fz, true),
+    });
+}
+
+static void render_fuzz_op_line(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    struct pos a = render_fuzz_pos(fz);
+    struct pos b = test_fuzz_chance(fz, 1, 5) ? a : render_fuzz_pos(fz);
+    static constexpr enum render_cap caps[] = {
+        render_cap_round, render_cap_butt, render_cap_square,
+    };
+
+    render_line((render_layer) l, (struct line) { a, b }, (struct render_line_opts) {
+        .a_fg = render_fuzz_rgba(fz),
+        .b_fg = render_fuzz_rgba(fz),
+        .width = render_fuzz_f32(fz),
+        .cap = caps[test_fuzz_index(fz, array_len(caps))],
+        .blend = render_fuzz_blend(fz),
+        .area = render_fuzz_proj(fz, true),
+    });
+}
+
+static void render_fuzz_op_circle(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    render_circle((render_layer) l, render_fuzz_pos(fz), render_fuzz_f64(fz),
+            (struct render_circle_opts) {
+                .center = render_fuzz_rgba(fz),
+                .edge = render_fuzz_rgba(fz),
+                .stroke = render_fuzz_rgba(fz),
+                .stroke_width = render_fuzz_f32(fz),
+                .inner_radius = render_fuzz_f32(fz),
+                .angle = render_fuzz_f32(fz),
+                .spread = render_fuzz_f32(fz),
+                .falloff = render_fuzz_f32(fz),
+                .core_radius = render_fuzz_f32(fz),
+                .halo_falloff = render_fuzz_f32(fz),
+                .blend = render_fuzz_blend(fz),
+                .area = render_fuzz_proj(fz, true),
+            });
+}
+
+static void render_fuzz_op_tex(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    struct uv uv = uv_nil();
+    switch (test_fuzz_range(fz, 0, 3))
+    {
+    case 0: { uv = uv_nil(); break; }
+    case 1: { uv = uv_top_down(); break; }
+    case 2: { uv = uv_fbo(); break; }
+    default:
+    {
+        uv = make_uv(
+                render_fuzz_f32(fz), render_fuzz_f32(fz),
+                render_fuzz_f32(fz), render_fuzz_f32(fz));
+        break;
+    }
+    }
+
+    uint32_t tex = (uint32_t) test_fuzz_range(fz, 1, 4);
+    render_tex((render_layer) l, tex, render_fuzz_rect(fz), (struct render_tex_opts) {
+        .tint = render_fuzz_rgba(fz),
+        .uv = uv,
+        .angle = render_fuzz_f32(fz),
+        .pivot = render_fuzz_pos(fz),
+        .has_pivot = test_fuzz_bool(fz),
+        .flip_x = test_fuzz_bool(fz),
+        .flip_y = test_fuzz_bool(fz),
+        .blend = render_fuzz_blend(fz),
+        .area = render_fuzz_proj(fz, true),
+    });
+}
+
+static void render_fuzz_op_text(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    static constexpr uint16_t px_opts[] = { 8, 12, 16, 24, 32 };
+    enum font_face face = (enum font_face) test_fuzz_range(
+            fz, font_face_ui, font_face_len - 1);
+    uint16_t px = px_opts[test_fuzz_index(fz, array_len(px_opts))];
+    struct font_spec spec = test_fuzz_bool(fz)
+        ? make_font(face, px)
+        : make_font_sdf(face, px);
+
+    char buf[32] = { 0 };
+    size_t len = 0;
+    if (test_fuzz_chance(fz, 1, 4)) {
+        len = test_fuzz_len(fz, 0, sizeof(buf) - 1);
+        test_fuzz_bytes(fz, buf, len);
+    }
+    else {
+        len = test_fuzz_utf8(fz, buf, sizeof(buf), true);
+    }
+
+    render_text((render_layer) l, spec, render_fuzz_pos(fz), make_str(buf, len),
+            (struct render_text_opts) {
+                .fg = render_fuzz_rgba(fz),
+                .halo = render_fuzz_rgba(fz),
+                .halo_width = render_fuzz_f32(fz),
+                .angle = render_fuzz_f32(fz),
+                .blend = render_fuzz_blend(fz),
+                .area = render_fuzz_proj(fz, true),
+            });
+}
+
+static void render_fuzz_op_mesh(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    struct render_mesh_vert verts[8] = { 0 };
+    uint32_t elems[12] = { 0 };
+
+    size_t vert_len = (size_t) test_fuzz_range(fz, 1, array_len(verts));
+    for (size_t i = 0; i < vert_len; ++i) {
+        verts[i] = (struct render_mesh_vert) {
+            .x = render_fuzz_f64(fz),
+            .y = render_fuzz_f64(fz),
+            .u = render_fuzz_f32(fz),
+            .v = render_fuzz_f32(fz),
+            .edge = render_fuzz_f32(fz),
+            .color = render_fuzz_rgba(fz),
+        };
+    }
+
+    size_t elem_len = 0;
+    if (test_fuzz_chance(fz, 1, 4)) {
+        // Invalid/non-multiple-of-3 element count or null pointers.
+        static constexpr size_t bad_lens[] = { 0, 1, 2, 4, 5 };
+        elem_len = bad_lens[test_fuzz_index(fz, array_len(bad_lens))];
+    }
+    else {
+        elem_len = (size_t) test_fuzz_range(fz, 1, 4) * 3;
+    }
+
+    for (size_t i = 0; i < elem_len; ++i)
+        elems[i] = (uint32_t) test_fuzz_index(fz, vert_len);
+
+    const struct render_mesh_vert *vptr = test_fuzz_chance(fz, 1, 16) ? nullptr : verts;
+    const uint32_t *eptr = test_fuzz_chance(fz, 1, 16) ? nullptr : elems;
+    size_t vlen = test_fuzz_chance(fz, 1, 16) ? 0 : vert_len;
+
+    render_mesh((render_layer) l, vptr, vlen, eptr, elem_len, (struct render_mesh_opts) {
+        .tex = test_fuzz_bool(fz) ? (uint32_t) test_fuzz_range(fz, 1, 4) : 0,
+        .edge_aa = test_fuzz_bool(fz),
+        .blend = render_fuzz_blend(fz),
+        .area = render_fuzz_proj(fz, true),
+    });
+}
+
+static void render_fuzz_op_scissor(
+        struct test_fuzz *fz, struct render_fuzz_state *)
+{
+    struct rect clip = render_fuzz_rect(fz);
+    int32_t sc[4] = { 0 };
+    render_scissor_rect(clip, sc);
+
+    struct dim vp = engine_viewport();
+    expect_ge(sc[0], 0);
+    expect_ge(sc[1], 0);
+    expect_ge(sc[2], 0);
+    expect_ge(sc[3], 0);
+    expect_le((int64_t) sc[0] + sc[2], vp.w);
+    expect_le((int64_t) sc[1] + sc[3], vp.h);
+}
+
+static void render_fuzz_op_flush(
+        struct test_fuzz *, struct render_fuzz_state *s)
+{
+    render_fuzz_balance_and_flush(test_loc_here(), s, true);
+}
+
+static void t_render_fuzz(void)
+{
+    static const test_fuzz_op_t(struct render_fuzz_state) ops[] = {
+        { 3, "layer_push",     render_fuzz_op_layer_push },
+        { 1, "layer_push_max", render_fuzz_op_layer_push_max },
+        { 2, "layer_pop",      render_fuzz_op_layer_pop },
+        { 2, "clip_push",      render_fuzz_op_clip_push },
+        { 2, "clip_pop",       render_fuzz_op_clip_pop },
+        { 2, "proj_push",      render_fuzz_op_proj_push },
+        { 2, "proj_pop",       render_fuzz_op_proj_pop },
+        { 4, "rect",           render_fuzz_op_rect },
+        { 4, "line",           render_fuzz_op_line },
+        { 4, "circle",         render_fuzz_op_circle },
+        { 3, "tex",            render_fuzz_op_tex },
+        { 3, "text",           render_fuzz_op_text },
+        { 3, "mesh",           render_fuzz_op_mesh },
+        { 2, "scissor",        render_fuzz_op_scissor },
+        { 1, "flush",          render_fuzz_op_flush },
+    };
+
+    static const struct
+    {
+        struct dim win, vp;
+        struct engine_scale scale;
+    } view_presets[] = {
+        { { 1280, 800 }, { 1280, 800 }, { 1.0f, 1.0f } },
+        { { 1280, 800 }, { 2560, 1600 }, { 2.0f, 2.0f } },
+        { { 1280, 800 }, { 1920, 1200 }, { 1.5f, 1.5f } },
+        { { 64, 64 }, { 64, 64 }, { 1.0f, 1.0f } },
+    };
+
+    engine_test_begin();
+    fonts_ensure_ft();
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(64);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        render_clear();
+
+        if (fonts.atlas.shelf.y > font_atlas_h / 2) {
+            htable_clear(&fonts.glyphs.map);
+            arr_clear(&fonts.glyphs.list);
+            fonts.atlas.shelf = (typeof(fonts.atlas.shelf)) {
+                .x = font_atlas_pad,
+                .y = font_atlas_pad,
+            };
+            fonts.atlas.full = false;
+        }
+
+        auto vp = &view_presets[test_fuzz_index(&fz, array_len(view_presets))];
+        test_set_window(vp->win, vp->vp, vp->scale);
+
+        struct render_fuzz_state s = { 0 };
+        render_fuzz_op_layer_push(&fz, &s);
+        test_fuzz_steps(&fz, &s, ops, 16, 48, render_fuzz_check_invariants);
+        render_fuzz_balance_and_flush(test_loc_here(), &s, true);
+    }
+
+    engine_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
@@ -1486,4 +2103,5 @@ static const struct test_case render_tests[] = {
     test_case(render_blend_modes_gl),
     test_case(render_nested_hdr_targets_gl),
     test_case(render_prim_options_gl),
+    test_fuzz_case(render_fuzz),
 };

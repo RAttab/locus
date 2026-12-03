@@ -12,6 +12,7 @@ constexpr render_layer render_layer_cap = 32;
 constexpr size_t render_clip_cap = 16;
 constexpr size_t render_proj_cap = 16;
 constexpr size_t render_pass_cap = 4;
+constexpr uint32_t render_quad_verts = 6; // 2 triangles x 3 vertices per quad
 
 struct gpu_quad
 {
@@ -161,15 +162,17 @@ static bool render_xform_init(struct render_proj area, struct render_xform *out)
     struct render_proj proj = render_proj_resolve(area);
     struct dim vp = engine_viewport();
     if (vp.w <= 0 || vp.h <= 0 ||
-        !isfinite(proj.x) || !isfinite(proj.y) ||
-        !isfinite(proj.w) || !isfinite(proj.h) ||
-        proj.w <= 0.0 || proj.h <= 0.0)
+        !f64_all_finite(proj.x, proj.y) ||
+        !f64_is_pos(proj.w) || !f64_is_pos(proj.h))
     {
         return false;
     }
 
     double sx = (double) vp.w / proj.w;
     double sy = (double) vp.h / proj.h;
+    if (!f32_is_pos((float) sx) || !f32_is_pos((float) sy))
+        return false;
+
     *out = (struct render_xform) {
         .proj = proj,
         .vp = vp,
@@ -177,6 +180,27 @@ static bool render_xform_init(struct render_proj area, struct render_xform *out)
         .sy = sy,
         .s = locus_min(sx, sy),
     };
+    return true;
+}
+
+static inline bool render_angle(float angle, float *cos_a, float *sin_a)
+{
+    if (angle != 0.0f && isfinite(angle)) {
+        *cos_a = cosf(angle);
+        *sin_a = sinf(angle);
+        return true;
+    }
+    *cos_a = 1.0f;
+    *sin_a = 0.0f;
+    return false;
+}
+
+static inline bool render_quad_finite(const struct gpu_quad *q)
+{
+    for (size_t i = 0; i < 4; ++i) {
+        if (!f64_all_finite(q->rect[i], q->aux0[i], q->aux1[i]))
+            return false;
+    }
     return true;
 }
 
@@ -193,6 +217,7 @@ static void render_push_quad(
     struct rect clip = {0};
     bool has_clip = render_clip_active(&clip);
     if (has_clip && (clip.w <= 0 || clip.h <= 0)) return;
+    if (!render_quad_finite(quad)) return;
 
     struct render_layer_buf *buf = &pass->buf[layer];
     assert(buf->quads.len < UINT32_MAX);
@@ -237,6 +262,13 @@ static void render_push_mesh(
     struct rect clip = {0};
     bool has_clip = render_clip_active(&clip);
     if (has_clip && (clip.w <= 0 || clip.h <= 0)) return;
+
+    for (size_t i = 0; i < vert_len; ++i) {
+        float px = (float) ((verts[i].x - xf->proj.x) * xf->sx);
+        float py = (float) ((verts[i].y - xf->proj.y) * xf->sy);
+        if (!f64_all_finite(px, py, verts[i].u, verts[i].v, verts[i].edge))
+            return;
+    }
 
     struct render_layer_buf *buf = &pass->buf[layer];
     assert(buf->verts.len <= UINT32_MAX && vert_len <= UINT32_MAX - buf->verts.len);
@@ -385,7 +417,7 @@ static bool render_pass_upload(
         total_elems += buf->elems.len;
     }
 
-    assert(total_quads <= INT32_MAX / 6);
+    assert(total_quads <= INT32_MAX / render_quad_verts);
     assert(total_verts <= UINT32_MAX);
     assert(total_elems <= UINT32_MAX);
 
@@ -500,7 +532,7 @@ static void render_pass_flush(struct render_pass *pass)
                 cur_kind = cmd->kind;
             }
 
-            if (cmd->kind != render_cmd_quad_prim && cmd->texture != cur_tex) {
+            if (cmd->texture && cmd->texture != cur_tex) {
                 glBindTextureUnit(0, cmd->texture);
                 cur_tex = cmd->texture;
             }
@@ -523,8 +555,8 @@ static void render_pass_flush(struct render_pass *pass)
             else {
                 glDrawArrays(
                         GL_TRIANGLES,
-                        (GLint) ((base_quad[l] + cmd->offset) * 6U),
-                        (GLsizei) (cmd->count * 6U));
+                        (GLint) ((base_quad[l] + cmd->offset) * render_quad_verts),
+                        (GLsizei) (cmd->count * render_quad_verts));
             }
         }
     }

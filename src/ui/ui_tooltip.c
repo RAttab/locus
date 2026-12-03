@@ -112,7 +112,7 @@ void ui_tooltip_render(void)
     render_rect(layer_bg, rect, (struct render_rect_opts) {
         .fill = ui_tooltip.s.bg,
         .stroke = ui_tooltip.s.border,
-        .stroke_px = 1.0f,
+        .stroke_width = 1.0f,
     });
     if (s.len) {
         render_text(

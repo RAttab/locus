@@ -186,7 +186,7 @@ struct ui_layout ui_panel_render(struct ui_panel *panel, struct ui_layout *layou
         render_rect(layer_title, title, (struct render_rect_opts) { .fill = title_bg });
         render_rect(layer_border, panel->w.r, (struct render_rect_opts) {
             .stroke = panel->s.border,
-            .stroke_px = 1.0f,
+            .stroke_width = 1.0f,
         });
     }
 

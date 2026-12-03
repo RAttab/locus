@@ -9,6 +9,7 @@
 // static renderer/event/loop state without polluting production headers.
 #include "engine.c"
 
+#include <float.h>
 #include <math.h>
 #include <sched.h>
 

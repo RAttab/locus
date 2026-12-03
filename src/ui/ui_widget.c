@@ -46,6 +46,6 @@ void ui_widget_render_focus(render_layer layer, const void *elem)
     if (!ui_widget_active(w) || ui_focus_element() != w) return;
     render_rect(layer, w->r, (struct render_rect_opts) {
         .stroke = ui_st.rgba.focus,
-        .stroke_px = 1.0f,
+        .stroke_width = 1.0f,
     });
 }

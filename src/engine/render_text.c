@@ -23,20 +23,21 @@ void render_text(
     struct rect clip = {0};
     if (render_clip_active(&clip) && (clip.w <= 0 || clip.h <= 0)) return;
 
-    // Convert halo_px (logical draw units) into SDF texel distance, then into
+    // Convert halo_width (projection draw units) into SDF texel distance, then into
     // normalized [0, 0.45] shader units (FreeType maps [-spread, +spread] onto
     // [0.0, 1.0], so 2 * font_sdf_spread texels = 1.0 normalized distance).
     float sdf_mode = spec.mode == font_mode_sdf ? 1.0f : 0.0f;
+    float halo_w = f32_pos_or(opts.halo_width, 0.0f);
     float halo_dist = 0.0f;
-    if (spec.mode == font_mode_sdf && !rgba_is_nil(opts.halo) && opts.halo_px > 0.0f) {
-        float sdf_halo_px = opts.halo_px
+    if (spec.mode == font_mode_sdf && !rgba_is_nil(opts.halo) && halo_w > 0.0f) {
+        float sdf_halo_px = halo_w
             * ((float) font_sdf_px / (float) locus_max(spec.px, (uint16_t) 1));
-        halo_dist = locus_bound(sdf_halo_px / (2.0f * font_sdf_spread), 0.0f, 0.45f);
+        halo_dist = f32_finite_or(
+                locus_bound(sdf_halo_px / (2.0f * font_sdf_spread), 0.0f, 0.45f), 0.0f);
     }
 
-    bool has_angle = opts.angle != 0.0f && isfinite(opts.angle);
-    float cos_a = has_angle ? cosf(opts.angle) : 1.0f;
-    float sin_a = has_angle ? sinf(opts.angle) : 0.0f;
+    float cos_a = 1.0f, sin_a = 0.0f;
+    bool has_angle = render_angle(opts.angle, &cos_a, &sin_a);
     double origin_px_x = ((double) pos.x - xf.proj.x) * xf.sx;
     double origin_px_y = ((double) pos.y - xf.proj.y) * xf.sy;
 
@@ -68,7 +69,7 @@ void render_text(
         if (!g) continue;
 
         double draw_x = (double) pos.x + pen.x;
-        double baseline_y = (double) (pos.y + pen.y + pen.metrics.ascent);
+        double baseline_y = (double) pos.y + (double) pen.y + (double) pen.metrics.ascent;
         pen.x += adv;
         if (!g->bmp.w || !g->bmp.h) continue;
 

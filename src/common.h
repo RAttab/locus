@@ -86,6 +86,46 @@ constexpr size_t sys_page_len = 4096;
 
 
 // -----------------------------------------------------------------------------
+// float
+// -----------------------------------------------------------------------------
+
+inline bool f32_is_pos(float x)
+{
+    return x > 0.0f && isfinite(x);
+}
+
+inline bool f64_is_pos(double x)
+{
+    return x > 0.0 && isfinite(x);
+}
+
+inline float f32_finite_or(float x, float fallback)
+{
+    return isfinite(x) ? x : fallback;
+}
+
+inline float f32_pos_or(float x, float fallback)
+{
+    return f32_is_pos(x) ? x : fallback;
+}
+
+inline bool f64_all_finite_n(const double *vals, size_t n)
+{
+    for (size_t i = 0; i < n; ++i)
+        if (!isfinite(vals[i])) return false;
+    return true;
+}
+
+#define f64_all_finite_impl(uarr, ...)            \
+    ({                                            \
+        const double uarr[] = { __VA_ARGS__ };    \
+        f64_all_finite_n(uarr, array_len(uarr));  \
+    })
+#define f64_all_finite(...) \
+    f64_all_finite_impl(locus_unique(arr), __VA_ARGS__)
+
+
+// -----------------------------------------------------------------------------
 // mem
 // -----------------------------------------------------------------------------
 

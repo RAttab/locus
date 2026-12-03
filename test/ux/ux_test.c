@@ -645,13 +645,16 @@ static void t_ux_fuzz(void)
         { 3, "frame",       ux_fuzz_op_frame },
     };
 
+    // Start AFL++ forkserver before engine_init_headless() spawns Mesa driver
+    // threads (forking after EGL/DRM init deadlocks multi-threaded drivers).
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
+
     require(expect(engine_init_headless((struct engine_headless_opts) {
         .size = make_dim(640, 400),
         .no_msaa = true,
     })));
     engine_step();
 
-    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         ux_reset();
