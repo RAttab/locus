@@ -92,11 +92,12 @@ void ui_link_render(struct ui_link *link, struct ui_layout *layout)
     const render_layer layer_fg = layer_bg + 1;
 
     if (!rgba_is_nil(bg))
-        render_rect_fill(layer_bg, bg, link->w.r);
+        render_rect(layer_bg, link->w.r, (struct render_rect_opts) { .fill = bg });
 
     struct str s = ui_str_str(&link->str);
     if (s.len)
-        render_text(layer_fg, link->s.font, fg, rect_pos(link->w.r), s);
+        render_text(layer_fg, link->s.font, rect_pos(link->w.r), s,
+                (struct render_text_opts) { .fg = fg });
     ui_widget_render_focus(layer_fg, link);
 
     render_layer_pop();

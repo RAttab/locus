@@ -41,6 +41,7 @@ agents. Optimize for reading speed and accuracy.
 | [`docs/style.md`](style.md) | C23 and Makefile conventions plus recommended modern C/GCC idioms. |
 | [`docs/copy.md`](copy.md) | Documentation writing and maintenance rules (this file). |
 | [`docs/todo.md`](todo.md) | Actionable backlog of build blockers, audited bugs, cleanup items, and roadmap tasks. |
+| [`docs/ideas.md`](ideas.md) | Parked speculative ideas and design notes with trigger conditions and caveats. |
 | `src/*.md` | Per-module fast-orientation guide: file table, core types, data flow, and sharp edges. |
 | [`test/testing.md`](../test/testing.md) | Test isolation, parameterized `check_*` conventions, fuzz/AFL harness, and Valgrind usage. |
 | [`res/res.md`](../res/res.md) | Inventory, formats, and licensing of embedded fonts, shaders, and texture constraints. |

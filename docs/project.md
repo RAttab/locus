@@ -1,7 +1,7 @@
 # Project — Locus
 
 Locus is a native Linux desktop TTRPG map-making application written in C23 and
-OpenGL 4.3. It targets fast, low-latency authoring of battlemaps, dungeons, and
+OpenGL 4.5. It targets fast, low-latency authoring of battlemaps, dungeons, and
 regional maps, packaged as a single self-contained executable with all runtime
 resources baked in.
 
@@ -48,10 +48,10 @@ The foundational layers are complete and covered by isolated unit, sanitizer,
 Valgrind, analyzer, and fuzz/AFL test suites (`test/*_test.c`): `utils`
 (`arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`,
 `config`/`token`, `image`, `str`, `color`, `fs`, `rng`), `engine` (windowed
-HiDPI GLFW + headless EGL context, OpenGL 4.3 batched Z-layer renderer with clip
-stack and `render_target` FBOs, hybrid raster/SDF FreeType atlas, one-shot
-`worker` threads), `ui` (proportional layout and widgets), `ux` (slot manager,
-toolbar skeleton, and S-expression automation/capture scripts), and
-`editor/coord`. Next steps audit the rendering pipeline and build out `editor`
-map authoring and `ux` views (see [architecture.md](architecture.md) and
-[todo.md](todo.md)).
+HiDPI GLFW + headless EGL context, OpenGL 4.5 DSA SSBO quad/mesh renderer with
+clip/projection stacks, linear/sRGB premultiplied compositing, and nested
+`render_target` FBOs, hybrid raster/SDF FreeType atlas, one-shot `worker`
+threads), `ui` (proportional layout and widgets), `ux` (slot manager, toolbar
+skeleton, showcase panel, and S-expression automation/capture scripts), and
+`editor/coord`. Next steps build out `editor` map authoring and `ux` views (see
+[architecture.md](architecture.md) and [todo.md](todo.md)).

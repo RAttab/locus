@@ -59,9 +59,9 @@ static void headless_check_capture_scale(
             }
             expect(has_toolbar_px);
 
-            // Background well below the toolbar remains black opaque.
+            // Unoccupied right-side background well below the toolbar remains black opaque.
             headless_check_px(
-                    loc, &shot, shot.w / 2, shot.h - 10, make_rgba(0, 0, 0, 255), 0);
+                    loc, &shot, shot.w - 10, shot.h - 10, make_rgba(0, 0, 0, 255), 0);
         }
 
         // Subsequent step clears transient events while preserving mouse position.
@@ -97,10 +97,13 @@ static void headless_check_target_samples(struct test_loc loc, uint8_t samples)
         // Transparent clear + solid top-left rect + semi-transparent rect + clipped rect.
         render_target_begin(t, rgba_nil());
         render_layer l = render_layer_push(2);
-        render_rect_fill(l, make_rgba(255, 0, 0, 255), make_rect(0, 0, 32, 32));
-        render_rect_fill(l, make_rgba(0, 255, 0, 128), make_rect(32, 0, 32, 32));
+        render_rect(l, make_rect(0, 0, 32, 32),
+                (struct render_rect_opts) { .fill = make_rgba(255, 0, 0, 255) });
+        render_rect(l, make_rect(32, 0, 32, 32),
+                (struct render_rect_opts) { .fill = make_rgba(0, 255, 0, 128) });
         render_clip_push(make_rect(40, 40, 16, 16));
-        render_rect_fill(l + 1, make_rgba(0, 0, 255, 255), make_rect(0, 0, 64, 64));
+        render_rect(l + 1, make_rect(0, 0, 64, 64),
+                (struct render_rect_opts) { .fill = make_rgba(0, 0, 255, 255) });
         render_clip_pop();
         render_layer_pop();
         render_target_end();
@@ -149,13 +152,15 @@ static void headless_check_composite_samples(struct test_loc loc, uint8_t sample
     if (src && dst) {
         render_target_begin(src, rgba_nil());
         render_layer l0 = render_layer_push(1);
-        render_rect_fill(l0, make_rgba(255, 0, 0, 255), make_rect(0, 0, 32, 32));
+        render_rect(l0, make_rect(0, 0, 32, 32),
+                (struct render_rect_opts) { .fill = make_rgba(255, 0, 0, 255) });
         render_layer_pop();
         render_target_end();
 
         render_target_begin(dst, rgba_black());
         render_layer l1 = render_layer_push(1);
-        render_target_draw(l1, src, rgba_white(), make_rect(0, 0, 64, 64));
+        render_target_draw(l1, src, make_rect(0, 0, 64, 64),
+                (struct render_tex_opts) { .tint = rgba_white() });
         render_layer_pop();
         render_target_end();
 
@@ -219,6 +224,12 @@ static void t_headless_init_and_metrics(void)
     expect(engine_has_gl());
     expect(engine_is_headless());
     expect(!engine_should_quit());
+
+    GLint gl_maj = 0, gl_min = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &gl_maj);
+    glGetIntegerv(GL_MINOR_VERSION, &gl_min);
+    expect_eq(gl_maj, 4);
+    expect_ge(gl_min, 5);
     expect(rect_eq(engine_area(), make_rect(0, 0, 1280, 800)));
     expect_eq(engine_viewport().w, 1280);
     expect_eq(engine_viewport().h, 800);
@@ -252,9 +263,9 @@ static void t_headless_init_and_metrics(void)
 static void t_headless_step_and_capture(void)
 {
     headless_check_capture_scale(
-            test_loc_here(), make_dim(320, 200), (struct engine_scale) { 1.0f, 1.0f });
+            test_loc_here(), make_dim(640, 400), (struct engine_scale) { 1.0f, 1.0f });
     headless_check_capture_scale(
-            test_loc_here(), make_dim(320, 200), (struct engine_scale) { 2.0f, 2.0f });
+            test_loc_here(), make_dim(640, 400), (struct engine_scale) { 2.0f, 2.0f });
 }
 
 static void headless_check_state_preservation(struct test_loc loc, uint8_t samples)
@@ -268,50 +279,60 @@ static void headless_check_state_preservation(struct test_loc loc, uint8_t sampl
     struct render_target *t = render_target_alloc((struct render_target_opts) {
         .viewport = make_dim(64, 64),
         .samples = samples,
+        .stencil = true,
     });
     expect_not_null(prior);
     expect_not_null(t);
 
     if (prior && t) {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prior->resolve.fbo);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, prior->resolve.fbo);
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(1, 2, 3, 4);
+        // Nested pass: outer target queues a clipped draw, inner pass renders
+        // independently, then outer pass resumes and composites inner result.
+        render_target_begin(prior, make_rgba(0, 0, 0, 255));
+        render_layer pl = render_layer_push(2);
+        render_clip_push(make_rect(0, 0, 16, 32));
+        render_rect(pl, make_rect(0, 0, 32, 32),
+                (struct render_rect_opts) { .fill = make_rgba(0, 255, 0, 255) });
+        render_clip_pop();
 
         render_target_begin(t, make_rgba(10, 20, 30, 255));
         render_layer l = render_layer_push(1);
-        render_rect_fill(l, make_rgba(200, 50, 25, 255), make_rect(16, 16, 40, 40));
+        render_rect(l, make_rect(16, 16, 40, 40),
+                (struct render_rect_opts) { .fill = make_rgba(200, 50, 25, 255) });
         render_layer_pop();
         render_target_end();
 
-        GLint draw_fbo = 0, read_fbo = 0;
-        GLint sc_box[4] = {0};
+        GLint draw_fbo = 0;
+        GLint vp_box[4] = {0};
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fbo);
-        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo);
-        glGetIntegerv(GL_SCISSOR_BOX, sc_box);
+        glGetIntegerv(GL_VIEWPORT, vp_box);
         expect_eq(draw_fbo, (GLint) prior->resolve.fbo);
-        expect_eq(read_fbo, (GLint) prior->resolve.fbo);
-        expect(glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE);
-        expect_eq(sc_box[0], 1);
-        expect_eq(sc_box[1], 2);
-        expect_eq(sc_box[2], 3);
-        expect_eq(sc_box[3], 4);
+        expect_eq(vp_box[2], 32);
+        expect_eq(vp_box[3], 32);
 
+        render_target_draw(pl + 1, t, make_rect(16, 0, 16, 32),
+                (struct render_tex_opts) {0});
+        render_layer_pop();
+        render_target_end();
+
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, prior->resolve.fbo);
         locus_cleanup(image_free) struct image img = render_target_read(t);
-        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fbo);
+        GLint read_fbo = 0;
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo);
-        expect_eq(draw_fbo, (GLint) prior->resolve.fbo);
         expect_eq(read_fbo, (GLint) prior->resolve.fbo);
-        expect(glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE);
 
         expect(!image_is_nil(img));
         if (!image_is_nil(img)) {
-            // Prior scissor (1,2,3,4) must not clip clear or draw inside t.
             headless_check_px(loc, &img, 5, 5, make_rgba(10, 20, 30, 255), 0);
             headless_check_px(loc, &img, 40, 40, make_rgba(200, 50, 25, 255), 0);
         }
 
-        glDisable(GL_SCISSOR_TEST);
+        locus_cleanup(image_free) struct image pimg = render_target_read(prior);
+        expect(!image_is_nil(pimg));
+        if (!image_is_nil(pimg)) {
+            headless_check_px(loc, &pimg, 8, 16, make_rgba(0, 255, 0, 255), 0);
+            headless_check_px(loc, &pimg, 24, 16, make_rgba(200, 50, 25, 255), 1);
+        }
+
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
@@ -354,7 +375,8 @@ static void t_headless_render_target_resize(void)
 
         render_target_begin(t, rgba_black());
         render_layer l = render_layer_push(1);
-        render_rect_fill(l, make_rgba(0, 255, 0, 255), make_rect(0, 0, 20, 12));
+        render_rect(l, make_rect(0, 0, 20, 12),
+                (struct render_rect_opts) { .fill = make_rgba(0, 255, 0, 255) });
         render_layer_pop();
         render_target_end();
 
@@ -388,6 +410,45 @@ static void t_headless_render_target_composite(void)
     engine_close();
 }
 
+static void t_headless_render_target_srgb_unpremul(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_srgb8,
+        .stencil = true,
+    });
+    require_not_null(rt);
+
+    const struct rgba c0 = make_rgba(200, 100, 50, 128);
+    const struct rgba c1 = make_rgba(255, 180, 40, 64);
+    const struct rgba c2 = make_rgba(80, 220, 160, 192);
+
+    render_target_begin(rt, rgba_nil());
+    render_layer l = render_layer_push(1);
+    render_rect(l, make_rect(0, 0, 32, 32), (struct render_rect_opts) { .fill = c0 });
+    render_rect(l, make_rect(32, 0, 32, 32), (struct render_rect_opts) { .fill = c1 });
+    render_rect(l, make_rect(0, 32, 32, 32), (struct render_rect_opts) { .fill = c2 });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    headless_check_px(test_loc_here(), &img, 16, 16, c0, 2);
+    headless_check_px(test_loc_here(), &img, 48, 16, c1, 2);
+    headless_check_px(test_loc_here(), &img, 16, 48, c2, 2);
+    headless_check_px(test_loc_here(), &img, 48, 48, rgba_nil(), 0);
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -399,4 +460,5 @@ static const struct test_case headless_tests[] = {
     test_case(headless_render_target_readback),
     test_case(headless_render_target_resize),
     test_case(headless_render_target_composite),
+    test_case(headless_render_target_srgb_unpremul),
 };

@@ -48,12 +48,12 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
 | :--- | :--- | :--- |
 | Types | `struct <mod>_<name>` or terse domain noun | `struct ui_button`, `struct htable`, `struct coord` |
 | Scalar aliases | `typedef <underlying> <name>` | `unit`, `sys_ts`, `hash_val`, `render_layer` |
-| Functions | `<type>_<verb>` or `<mod>_<noun>_<verb>` | `htable_put()`, `ui_panel_render()`, `render_rect_fill()` |
+| Functions | `<type>_<verb>` or `<mod>_<noun>_<verb>` | `htable_put()`, `ui_panel_render()`, `render_rect()` |
 | Value constructors | `make_<type>(...)` | `make_pos()`, `make_rect()`, `make_rgba()`, `make_coord()` |
 | Zero / empty sentinels | `<type>_nil()` / `<type>_is_nil()` | `rect_nil()`, `rgba_is_nil()`, `coord_is_nil()` |
 | Lifecycle pairs | `make_<type>`, `<type>_new`, `<type>_init`, `<type>_alloc`, `<type>_open`/`_close`, `<mod>_init`/`_close`, `_clone`/`_copy`/`_clear`/`_reset`/`_free` | `ui_button_new()`, `bits_init()` / `bits_free()`, `vec64_alloc()`, `mfile_open()` / `mfile_close()` |
 | Enums | Fixed underlying type; `0` is `<stem>_nil`, count is `<stem>_len` | `enum ux_view : uint8_t { ux_view_nil = 0, ..., ux_view_len };` |
-| Projectionclip variants | `_a` suffix takes explicit clip/projection `struct rect area` | `render_line()` vs. `render_line_a()` |
+| Scoped projection | `render_proj_push()`/`pop()` sets stack default; `*_opts.area` overrides per call | `render_proj_push(proj)`, `render_line(..., .area = proj)` |
 | Styled constructors | `_s` suffix takes explicit style override | `ui_button_new()` vs. `ui_button_new_s()` |
 
 ### Lifecycle
@@ -186,6 +186,30 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   - **Expected runtime outcomes**: Return `bool`, `nullptr`, `-1` fd, or a small
     value struct (`struct htable_ret { bool ok; uint64_t value; }`). Use reverse
     `goto fail_*` labels for multi-step resource initialization cleanup.
+
+## GLSL Shader Style (`res/shaders/*`)
+
+- **Version & naming**: Target `#version 450 core` (validated via `make shaders`).
+  Use `snake_case` everywhere (`vs_*` vertex inputs, `v_*` varyings, `u_*`
+  uniforms, `fs_*` fragment outputs) and 4-space indentation matching C.
+- **No magic numbers for ABI contracts**: Declare named `const uint` constants
+  for every discriminant, enum value, or flag bit (e.g., `quad_kind_rect`,
+  `cap_round`, `mesh_flag_edge_aa`) and comment which C enum/file they match.
+- **Document packing & coordinate scales**: Open each shader with a brief header
+  stating its coordinate space, color space (`[linear premul]`), and packed SSBO
+  or vertex attribute fields. Annotate non-obvious variables and outputs with
+  their scale/frame using consistent unit tags:
+  - `[px]` — pass-relative physical pixels (`[0, u_viewport]`, top-down)
+  - `[px, rel center]` — pixel vector relative to shape center `(0, 0)`
+  - `[px, signed]` — signed pixel distance (`< 0` inside, `> 0` outside)
+  - `[NDC]` — OpenGL clip coordinates (`[-1, +1]`, bottom-up)
+  - `[0..1]` / `[-1..+1]` — normalized scalar or symmetric coordinate
+  - `[uv]` — texture coordinates; `[rad]` — angle in radians
+- **Break math into named local steps**: Prefer short, named intermediate
+  variables (`proj`, `closest`, `dist_to_edge`, `side`, `d_wedge`) and small
+  helpers (`sd_box`, `coverage_aa`, `apply_inset_stroke`) over dense nested
+  one-liners, with concise comments explaining the geometry. GLSL compilers
+  optimize local variables into SSA registers with zero runtime cost.
 
 ## Makefile Style
 

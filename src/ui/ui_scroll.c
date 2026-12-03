@@ -320,13 +320,17 @@ struct ui_layout ui_scroll_render(struct ui_scroll *scroll, struct ui_layout *la
     if (scroll->rows.show && scroll->cols.visible) scroll->cols.visible--;
 
     if (!rgba_is_nil(scroll->s.bg))
-        render_rect_fill(layer_bg, scroll->s.bg, scroll->w.r);
+        render_rect(layer_bg, scroll->w.r, (struct render_rect_opts) { .fill = scroll->s.bg });
 
-    if (scroll->rows.show)
-        render_rect_fill(layer_fg, scroll->s.fg, ui_scroll_rect_rows(scroll));
+    if (scroll->rows.show) {
+        render_rect(layer_fg, ui_scroll_rect_rows(scroll),
+                (struct render_rect_opts) { .fill = scroll->s.fg });
+    }
 
-    if (scroll->cols.show)
-        render_rect_fill(layer_fg, scroll->s.fg, ui_scroll_rect_cols(scroll));
+    if (scroll->cols.show) {
+        render_rect(layer_fg, ui_scroll_rect_cols(scroll),
+                (struct render_rect_opts) { .fill = scroll->s.fg });
+    }
 
     // The inner layout doesn't overlap with the scroll bars so we can safely
     // pop the layers.

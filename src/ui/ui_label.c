@@ -81,7 +81,7 @@ void ui_label_render(struct ui_label *label, struct ui_layout *layout)
     struct rgba bg = label->s.bg;
 
     if (!rgba_is_nil(bg))
-        render_rect_fill(layer_bg, bg, label->w.r);
+        render_rect(layer_bg, label->w.r, (struct render_rect_opts) { .fill = bg });
 
     struct str s = ui_str_str(&label->str);
     const char *start = s.str;
@@ -92,13 +92,15 @@ void ui_label_render(struct ui_label *label, struct ui_layout *layout)
 
     if (it > start) {
         struct str prefix = make_str(start, (size_t) (it - start));
-        render_text(layer_fg, label->s.font, label->s.zeroes, pos, prefix);
+        render_text(layer_fg, label->s.font, pos, prefix,
+                (struct render_text_opts) { .fg = label->s.zeroes });
         pos.x += font_measure(label->s.font, prefix).w;
     }
 
     if (it < end) {
         struct str rest = make_str(it, (size_t) (end - it));
-        render_text(layer_fg, label->s.font, fg, pos, rest);
+        render_text(layer_fg, label->s.font, pos, rest,
+                (struct render_text_opts) { .fg = fg });
     }
 
     render_layer_pop();

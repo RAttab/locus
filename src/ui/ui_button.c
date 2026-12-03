@@ -174,9 +174,9 @@ void ui_button_render(struct ui_button *button, struct ui_layout *layout)
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
 
-    render_rect_fill(layer_bg, bg, button->w.r);
+    render_rect(layer_bg, button->w.r, (struct render_rect_opts) { .fill = bg });
     if (str.len)
-        render_text(layer_fg, font, fg, pos, str);
+        render_text(layer_fg, font, pos, str, (struct render_text_opts) { .fg = fg });
     ui_widget_render_focus(layer_fg, button);
 
     render_layer_pop();

@@ -1,7 +1,7 @@
 # Locus — Agent Context & Guide
 
 Locus is a native Linux x86-64 TTRPG map-making desktop tool written in modern
-GNU C (`-std=gnu23` / C23+, GCC only) and OpenGL 4.3. It compiles as unity
+GNU C (`-std=gnu23` / C23+, GCC only) and OpenGL 4.5. It compiles as unity
 translation units into a **single portable executable** (`build/locus`) with all
 fonts and shaders baked into `.rodata` via C23 `#embed`.
 
@@ -28,14 +28,19 @@ Read only what your task requires:
   maintenance rules.
 - **Working list & backlog**: [`docs/todo.md`](docs/todo.md) — Ordered
   `[design]` / `[neon]` / `[hydrogen]` foundation stages, audited bugs, and
-  editor roadmap.
+  editor roadmap (parked speculative notes live in [`docs/ideas.md`](docs/ideas.md)).
 - **Testing rules**: [`test/testing.md`](test/testing.md) — Isolated suites,
   parameterized `check_*` helpers, fuzz/AFL harness, mandatory failure
   assertions, and Valgrind.
-- **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, GLSL 430 shaders,
-  and RLE TGA texture loader constraints.
-- **Workspace skills**: Task playbooks in `.agents/skills/`:
+- **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, GLSL 450 shaders,
+  and texture allocation constraints.
+- **Workspace skills** (`.agents/skills/`):
+  [`stage-loop`](.agents/skills/stage-loop/SKILL.md),
+  [`code-review`](.agents/skills/code-review/SKILL.md),
+  [`sync-docs`](.agents/skills/sync-docs/SKILL.md),
+  [`backlog`](.agents/skills/backlog/SKILL.md),
   [`new-test`](.agents/skills/new-test/SKILL.md),
+  [`afl-fuzz`](.agents/skills/afl-fuzz/SKILL.md),
   [`add-resource`](.agents/skills/add-resource/SKILL.md),
   [`new-view`](.agents/skills/new-view/SKILL.md), and
   [`ui-capture`](.agents/skills/ui-capture/SKILL.md).
@@ -46,7 +51,7 @@ Read only what your task requires:
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state, immediate-layout proportional widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
-- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, batched Z-layer OpenGL 4.3 renderer (`render_target`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
+- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
 - [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
 
 ## Common Commands
@@ -67,8 +72,9 @@ make afl-build              # Build AFL++ instrumented test binaries (afl-gcc-fa
 make afl-<mod> CASE=<case>  # Launch afl-fuzz campaign for a fuzz case
 make analyze                # Run gcc -fanalyzer -fsyntax-only across src/ and test/
 make check                  # Full pre-review gate: all, san, valgrind, and analyze
-make shaders                # Validate GLSL 430 shaders with glslang
+make shaders                # Validate GLSL 450 shaders with glslang
 make clean                  # Wipe and recreate build/
+./scripts/check-docs.sh     # Verify all relative Markdown links in docs & skills
 ```
 
 ## Critical Invariants
@@ -98,83 +104,18 @@ make clean                  # Wipe and recreate build/
    **silent on pass**, and **verbose on failure** (see [`test/testing.md`](test/testing.md)).
    When adding or changing tests, temporarily mutate the code under test to
    verify the tests fail as expected before finalizing a commit.
-6. **Keep docs current**: Update the relevant `src/<mod>.md` and [`docs/todo.md`](docs/todo.md)
-   whenever you fix listed bugs, add files, or change module behavior.
+6. **Keep docs current**: Follow [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
+   whenever you add/split files, change APIs/GL/build config, fix listed bugs,
+   or add skills.
 
-## Stage Execution & Human Review Protocol
+## Workflow Skills
 
-Work through [`docs/todo.md`](docs/todo.md) one stage per session (start fresh
-sessions between stages to keep context lean).
-
-### Model & Subagent Routing (Token-Budget Policy)
-
-Delegate sub-tasks into clean-context subagents (`invoke_subagent` or
-`run_workflow`) explicitly pinned to the tier matching their tag in
-[`docs/todo.md`](docs/todo.md) so multi-turn compile/test/mutation loops do not
-bloat the main conversation context:
-
-- **`[hydrogen]` -> `Model: "flash_lite"`**: Mechanical file/code deletions,
-  include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting.
-- **`[neon]` -> `Model: "flash"`**: Nontrivial implementation, build/Makefile
-  wiring, bug fixes, unit tests, and mutation verification (use
-  `Workspace: "share"` when fanning out disjoint modules in parallel).
-- **`[design]` & Pre-Gate Audit -> `Model: "pro"` (Carbon)**: Architectural
-  design specs/tradeoffs and the single-shot pre-review diff audit.
-
-### Per-Stage Loop
-
-Each stage heading in [`docs/todo.md`](docs/todo.md) starts with a short,
-descriptive name representing the work (e.g. `Render`, `Editor`). Use its
-lowercase form (`<stage>`, e.g. `render`) for branch names and its capitalized
-form (`<Stage>: <summary>`, e.g. `Render: add SDF rounded-rect primitive`) as
-the prefix for every commit in that stage.
-
-1. **Branch**: Create `<stage>` from `master` (`git checkout -b <stage> master`).
-2. **Design Gate (`[design]` tasks)**: Before implementing `[design]` items,
-   propose credible alternatives with concise tradeoff analysis plus concrete
-   header declarations and sample call-site code demonstrating API ergonomics.
-   **Pause for human approval** before migrating call sites.
-3. **Atomic Sub-Task Checkpoints**: Execute sub-tasks via their tagged subagent
-   tier (`flash_lite` / `flash`):
-   - Implement -> write/update silent, deterministic tests -> temporarily mutate
-     code under test to confirm failure + diagnostics -> revert mutation
-     (`git checkout -- <file>`) -> run `make check` -> remove completed items
-     from `docs/todo.md` (delete the stage section once empty) and update
-     affected docs/`src/<mod>.md`/skills -> create an **atomic commit** on
-     `<stage>` prefixed with `<Stage>: ...`.
-4. **Single-Shot `pro` Pre-Gate Audit**: On non-trivial implementation stages
-   (skip on pure deletion or formatting stages), once `make check` passes, spawn
-   one clean-context `research` subagent with `Model: "pro"` to audit
-   `git log -p master..<stage>` for subtle C logic/lifetime/signedness bugs,
-   missed opportunities to reuse internal Locus libraries (`utils`
-   `str_*`/`strbuf_*`/`mfile_*`/`arr*`/`config`, `engine`, `ui`) instead of
-   hand-rolled loops or raw syscalls, missing boundary test cases,
-   [`docs/style.md`](docs/style.md) drift, and documentation/skill drift
-   (`AGENTS.md`, `docs/*.md`, `src/*.md`, `res/res.md`, `test/testing.md`, and
-   `.agents/skills/*/SKILL.md` stay aligned with the stage's changes). Fold any
-   real fixes into the atomic commits and re-run `make check`.
-5. **Code Review Gate (Uncommitted Working Tree)**: Once green:
-   ```sh
-   git branch -f <stage>-draft HEAD
-   git reset master
-   ```
-   **Pause for human review** so the user can inspect and edit all stage changes
-   as uncommitted working-tree changes in their editor. Include a prioritized
-   list of high-signal review targets in the summary (production behavior
-   changes, complex state machines/invariants, and tricky edge cases) versus
-   mechanical edits that are safe to skim.
-6. **Restore Atomic Commits & Merge (`--no-ff`)**: After human approval:
-   - Stage the working tree (`git add -A`) and inspect
-     `git diff --cached <stage>-draft` so new files are tracked and manual
-     editor tweaks made during review are never clobbered:
-     - **If diff is empty**: restore the atomic commits cleanly via
-       `git reset --hard <stage>-draft`.
-     - **If user edited files**: fold that diff into the corresponding atomic
-       commit(s) on `<stage>-draft`, point `<stage>` to the updated tip,
-       and re-run `make check`.
-   - Merge into `master` keeping an explicit stage merge commit, then clean up:
-     ```sh
-     git checkout master
-     git merge --no-ff <stage>
-     git branch -d <stage> <stage>-draft
-     ```
+- **Stage execution & human review**: Load [`stage-loop`](.agents/skills/stage-loop/SKILL.md)
+  when working through [`docs/todo.md`](docs/todo.md) (branching, `[design]`
+  gate, subagent model routing, atomic checkpoints, uncommitted review gate, and
+  `--no-ff` merge).
+- **Pre-gate & on-demand audits**: Load [`code-review`](.agents/skills/code-review/SKILL.md)
+  (used by the `pro` reviewer on `master..<stage>`).
+- **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
+  for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
+  or promoting TODOs and IDEAs.

@@ -1,0 +1,26 @@
+#version 450 core
+
+// Fragment shader for textured quads (stamps, sprites, and offscreen FBO blits).
+// Both the sampled texture (uploaded premultiplied in linear/sRGB) and tint
+// (v_col0) are [linear premul], so component-wise multiplication preserves
+// premultiplied alpha.
+
+in vec2 v_local;        // [px, rel center] unused here
+in vec2 v_uv;           // [uv] interpolated texture coordinate
+in vec4 v_col0;         // [linear premul] tint color
+in vec4 v_col1;
+flat in vec4 v_rect;
+flat in vec4 v_aux0;
+flat in vec4 v_aux1;
+flat in uvec4 v_meta;
+
+layout(binding = 0) uniform sampler2D u_tex;
+
+out vec4 fs_rgba;       // [linear premul]
+
+void main()
+{
+    vec4 tex_col = texture(u_tex, v_uv); // [linear premul]
+    vec4 tint = v_col0;                  // [linear premul]
+    fs_rgba = tex_col * tint;
+}

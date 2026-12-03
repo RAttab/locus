@@ -11,7 +11,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 uvx --from glad2 glad \
-    --api=gl:core=4.3 \
+    --api=gl:core=4.5 \
     --extensions= \
     --out-path="$tmp" \
     c --loader

@@ -33,9 +33,10 @@ const char *ux_view_str(enum ux_view view)
     {
     case ux_view_nil:     { return "nil"; }
 
-    case ux_view_toolbar: { return "toolbar"; }
-    case ux_view_status:  { return "status"; }
-    case ux_view_editor:  { return "editor"; }
+    case ux_view_toolbar:  { return "toolbar"; }
+    case ux_view_status:   { return "status"; }
+    case ux_view_editor:   { return "editor"; }
+    case ux_view_showcase: { return "showcase"; }
 
     default:              { return "?"; }
     }
@@ -75,8 +76,10 @@ void ux_init(void)
     ui_tooltip_init();
 
     ux_toolbar_init(ux.views + ux_view_toolbar);
+    ux_showcase_init(ux.views + ux_view_showcase);
 
     ux_reset();
+    ux_show_slot(ux_view_showcase, ux_slot_left);
 }
 
 void ux_close(void)

@@ -13,7 +13,7 @@ Build `build/locus` first with `make locus`. Any headless, script, scale, size, 
 
 | Flag | Argument | Notes |
 | :--- | :--- | :--- |
-| `-H, --headless` | — | Windowless EGL OpenGL 4.3 Core mode. |
+| `-H, --headless` | — | Windowless EGL OpenGL 4.5 Core mode. |
 | `-S, --size` | `<WxH>` | Logical DIP viewport in `1..32768` (default `1280x800`). |
 | `-x, --scale` | `<S>` | DPI content scale in `(0, 16]` (default `1.0`). |
 | `--no-msaa` | — | Disable 4x MSAA on the headless root `render_target`. |
@@ -37,7 +37,7 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed `enum ev_mods`. |
 | `<key>` | Printable ASCII char/string (`a`, `"-"`, `" "`) or name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`. |
-| `<view>` | Registered `ux_view_str()` name (e.g. `toolbar`, `status`, `editor`) | Must be registered in `ux.views[]`. |
+| `<view>` | Registered `ux_view_str()` name (e.g. `toolbar`, `status`, `editor`, `showcase`) | Must be registered in `ux.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be supported in `ux.views[view].slots`. |
 
 ### Command Reference

@@ -5,149 +5,105 @@
 
 
 // -----------------------------------------------------------------------------
-// state
+// textures
 // -----------------------------------------------------------------------------
 
-enum render_texture : unsigned
+static_assert(sizeof(struct rgba) == 4);
+static_assert(sizeof(GLuint) == sizeof(uint32_t));
+
+static GLint textures_gl_wrap(enum render_wrap wrap)
 {
-    texture_nil = 0,
-    texture_len,
-};
-
-static GLuint textures[texture_len] = {0};
-[[maybe_unused]] static GLuint texture_id(enum render_texture texture)
-{
-    assert(texture && texture < texture_len);
-
-    GLuint id = textures[texture];
-    assert(id);
-
-    return id;
-}
-
-// -----------------------------------------------------------------------------
-// populate
-// -----------------------------------------------------------------------------
-
-struct texture_data
-{
-    const char *name;
-
-    uint32_t len;
-    const void *const bytes;
-
-    unit width, height;
-    uint32_t *img;
-};
-
-static struct texture_data textures_db(enum render_texture texture)
-{
-    switch (texture)
+    switch (wrap)
     {
-    default: { assert(false); return (struct texture_data) {0}; }
+    case render_wrap_clamp:  { return GL_CLAMP_TO_EDGE; }
+    case render_wrap_repeat: { return GL_REPEAT; }
+    case render_wrap_mirror: { return GL_MIRRORED_REPEAT; }
+    default: { assert(false); return GL_CLAMP_TO_EDGE; }
     }
 }
 
-// Reference: https://www.fileformat.info/format/tga/egff.htm
-static void textures_tga(struct texture_data *data)
+static GLint textures_gl_min_filter(enum render_filter filter, bool mipmaps)
 {
-    const void *tga = data->bytes;
-    const void *tga_end = tga + data->len;
-
-    const struct [[gnu::packed]]
+    switch (filter)
     {
-        uint8_t id_len;
-        uint8_t map_type;
-        uint8_t img_type;
-        struct [[gnu::packed]] { uint16_t first, len; uint8_t bits; } map;
-        struct [[gnu::packed]] { uint16_t x, y, w, h; uint8_t bits, desc; } img;
-    } *head = tga;
-    tga += sizeof(*head); assert(tga < tga_end);
-    tga += head->id_len;
+    case render_filter_linear:  { return mipmaps ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR; }
+    case render_filter_nearest: { return mipmaps ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST; }
+    default: { assert(false); return GL_LINEAR; }
+    }
+}
 
-    if (head->map_type)
-        failf("unsupported tga color map for '%s'", data->name);
-    if (head->img_type != 10)
-        failf("unsupported tga image type for '%s'", data->name);
-    if (head->img.bits != 32)
-        failf("unsupported tga image bits for '%s'", data->name);
-    if (head->img.x || head->img.y)
-        failf("unsupported tga image origin for '%s'", data->name);
+static GLint textures_gl_mag_filter(enum render_filter filter)
+{
+    switch (filter)
+    {
+    case render_filter_linear:  { return GL_LINEAR; }
+    case render_filter_nearest: { return GL_NEAREST; }
+    default: { assert(false); return GL_LINEAR; }
+    }
+}
 
-    data->width = head->img.w;
-    data->height = head->img.h;
+static inline struct rgba textures_premul_px(struct rgba c, bool linear_color)
+{
+    if (!c.a) return rgba_nil();
+    if (c.a == 255) return c;
 
-    size_t len = head->img.w * head->img.h;
-    data->img = mem_array_alloc_t(*data->img, len);
-
-    uint32_t *out = data->img;
-    uint32_t *const end = out + len;
-
-    constexpr uint8_t rle_mask = 0x80U;
-    uint32_t to_rgba(uint32_t c) { return (c << 8) | (c >> 24); }
-
-    while (out < end) {
-        const uint8_t *h = tga; tga += sizeof(*h);
-        uint8_t n = (*h & ~rle_mask) + 1;
-
-        if ((*h & rle_mask)) {
-            const uint32_t *c = tga; tga += sizeof(*c);
-            for (size_t i = 0; i < n; ++i, ++out) *out = to_rgba(*c);
-            continue;
-        }
-
-        for (size_t i = 0; i < n; ++i, ++out) {
-            const uint32_t *c = tga; tga += sizeof(*c);
-            *out = to_rgba(*c);
-        }
+    if (linear_color) {
+        return make_rgba(
+                (uint8_t) (((uint32_t) c.r * c.a + 127U) / 255U),
+                (uint8_t) (((uint32_t) c.g * c.a + 127U) / 255U),
+                (uint8_t) (((uint32_t) c.b * c.a + 127U) / 255U),
+                c.a);
     }
 
-    assert(tga <= tga_end);
-    assert(out == end);
+    float lin[4] = {0};
+    rgba_to_linear_premul(c, lin);
+    return make_rgba(
+            linear_to_srgb_u8(lin[0]),
+            linear_to_srgb_u8(lin[1]),
+            linear_to_srgb_u8(lin[2]),
+            c.a);
 }
 
-static void textures_load(enum render_texture texture)
+uint32_t render_tex_alloc(const struct image *img, struct render_tex_alloc_opts opts)
 {
-    struct texture_data data = textures_db(texture);
+    assert(engine_has_gl());
+    assert(img && !image_is_nil(*img));
+    assert(img->w <= INT32_MAX && img->h <= INT32_MAX);
 
-    GLuint id = 0;
-    glGenTextures(1, &id);
-    glBindTexture(GL_TEXTURE_2D, id);
+    size_t px_len = (size_t) img->w * (size_t) img->h;
+    struct rgba *buf = mem_array_alloc_t(*buf, px_len);
+    assert(buf);
+    for (size_t i = 0; i < px_len; ++i)
+        buf[i] = textures_premul_px(img->px[i], opts.linear_color);
 
-    textures_tga(&data);
-    glTexImage2D(
-            GL_TEXTURE_2D, 0,
-            GL_RGBA, data.width, data.height, 0,
-            GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, data.img);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    mem_free(data.img); data.img = nullptr;
+    GLenum internal_fmt = opts.linear_color ? GL_RGBA8 : GL_SRGB8_ALPHA8;
+    GLsizei levels = opts.no_mipmaps ? 1 : (GLsizei) stdc_bit_width(locus_max(img->w, img->h));
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    GLuint tex = 0;
+    glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+    glTextureStorage2D(tex, levels, internal_fmt, (GLsizei) img->w, (GLsizei) img->h);
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTextureSubImage2D(
+            tex, 0, 0, 0, (GLsizei) img->w, (GLsizei) img->h,
+            GL_RGBA, GL_UNSIGNED_BYTE, buf);
+    mem_free(buf);
 
-    glBindTexture(GL_TEXTURE_2D, 0);
-    textures[texture] = id;
+    if (levels > 1) glGenerateTextureMipmap(tex);
+
+    GLint gl_wrap = textures_gl_wrap(opts.wrap);
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, gl_wrap);
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, gl_wrap);
+    glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, textures_gl_min_filter(opts.filter, levels > 1));
+    glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, textures_gl_mag_filter(opts.filter));
+
+    return (uint32_t) tex;
 }
 
-static void textures_init(void)
+void render_tex_free(uint32_t tex)
 {
-    if (texture_len <= 1) return;
+    if (!tex || !engine_has_gl()) return;
 
-    for (enum render_texture texture = 1; texture < texture_len; ++texture)
-        textures_load(texture);
-}
-
-static void textures_close(void)
-{
-    if (texture_len <= 1) return;
-
-    for (enum render_texture texture = 1; texture < texture_len; ++texture) {
-        if (textures[texture]) {
-            glDeleteTextures(1, textures + texture);
-            textures[texture] = 0;
-        }
-    }
+    GLuint id = (GLuint) tex;
+    glDeleteTextures(1, &id);
 }

@@ -1,0 +1,71 @@
+---
+name: stage-loop
+description: Runs Locus's end-to-end stage execution workflow from `docs/todo.md`: branching, `[design]` approval gate, tiered subagent checkpoints (`[hydrogen]`/`[neon]`/`[design]`), mutation & `make check` verification, `pro` pre-gate audit (`code-review`), uncommitted human review gate, and `--no-ff` merge to `master`. Use whenever starting, executing, or merging a stage from `docs/todo.md`.
+---
+
+# Stage Execution & Human Review Protocol
+
+Work through [`docs/todo.md`](../../../docs/todo.md) one stage per session (start fresh sessions between stages to keep context lean).
+
+Each stage heading in `docs/todo.md` starts with a short descriptive name (e.g., `Render`, `Editor`). Use its lowercase form (`<stage>`, e.g. `render`) for the branch name and its capitalized form (`<Stage>: <summary>`, e.g. `Render: add SDF rounded-rect primitive`) as every commit prefix in that stage.
+
+## Model & Subagent Routing (Token-Budget Policy)
+
+Delegate sub-tasks into clean-context subagents (`invoke_subagent` or `run_workflow`) explicitly pinned to the tier matching their tag in `docs/todo.md` so multi-turn compile/test/mutation loops do not bloat the main conversation context:
+
+| Tag | Subagent `Model` | Scope |
+| :--- | :--- | :--- |
+| **`[hydrogen]`** | `"flash_lite"` | Mechanical file/code deletions, include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting. |
+| **`[neon]`** | `"flash"` | Nontrivial C implementation, build/Makefile wiring, bug fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules). |
+| **`[design]`** & Pre-Gate Audit | `"pro"` | Architectural design specs/tradeoffs and the single-shot pre-review diff audit. |
+
+## Per-Stage Loop
+
+### 1. Branch
+Create `<stage>` from `master`:
+```sh
+git checkout -b <stage> master
+```
+
+### 2. Design Gate (`[design]` tasks)
+Before implementing `[design]` items:
+1. Run architectural analysis on `Model: "pro"` to evaluate credible alternatives with concise complexity/benefit tradeoffs, concrete C23 header declarations, and sample call-site code demonstrating API ergonomics.
+2. Present the design (or place extensive specs into a markdown artifact for section-by-section walkthrough) and **pause for human approval** before migrating call sites.
+3. Once approved, replace the `[design]` entry in `docs/todo.md` with sequenced `[neon]` / `[hydrogen]` checkpoints.
+
+### 3. Atomic Sub-Task Checkpoints
+Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
+1. Implement the scoped change cleanly.
+2. Write/update silent, deterministic tests (load `new-test` when adding suites or fuzz cases; load `ui-capture` for visual UI/render changes).
+3. **Mutation verify**: temporarily inject a defect into the code under test, confirm the tests fail with clear diagnostics, and revert (`git checkout -- <file>`).
+4. Clean stray core dumps (`rm -f core.*`) and run `make check` (`all`, `san`, `valgrind`, `analyze`) plus `make shaders` if shaders changed.
+5. Remove completed items from `docs/todo.md` (delete the stage section once empty) and update affected docs/skills via `sync-docs`.
+6. Create an **atomic commit** on `<stage>` prefixed with `<Stage>: ...`.
+
+### 4. Single-Shot `pro` Pre-Gate Audit
+On non-trivial implementation stages (skip on pure deletion or formatting stages), once `make check` passes:
+1. Spawn one clean-context `research` subagent with `Model: "pro"` and instruct it to follow `.agents/skills/code-review/SKILL.md` across `master..<stage>`.
+2. Fold real fixes (plus regression tests and mutation checks) into `<stage>` via a `flash` subagent, run `sync-docs`, and re-run `make check`.
+3. *(Optional / when requested)*: Run AFL++ fuzzing (`afl-fuzz`) on changed/added fuzz suites and fold any fixes before the review gate.
+
+### 5. Code Review Gate (Uncommitted Working Tree)
+Once everything is green:
+```sh
+git branch -f <stage>-draft HEAD
+git reset master
+```
+**Pause for human review** so the user can inspect and edit all stage changes as uncommitted working-tree changes in their editor. Provide a prioritized summary separating:
+- **High-signal review targets**: production behavior changes, state machines/invariants, shaders, tricky edge cases, and Valgrind suppressions.
+- **Mechanical / safe-to-skim edits**: generated files, straightforward call-site migrations, routine tests, and doc syncs.
+
+### 6. Restore Atomic Commits & Merge (`--no-ff`)
+After human approval:
+1. Clean any stray `core.*`, stage the working tree (`git add -A`), and inspect `git diff --cached <stage>-draft` so new files are tracked and manual editor tweaks made during review are never clobbered:
+   - **If diff is empty**: restore the atomic commits cleanly via `git reset --hard <stage>-draft`.
+   - **If user (or post-gate edits) changed files**: fold that diff into the corresponding atomic commit(s) on `<stage>-draft` (or append a clean `<Stage>: ...` commit if distinct), point `<stage>` to the updated tip, and re-run `make check`.
+2. Merge into `master` preserving an explicit stage merge commit, then delete temporary branches:
+   ```sh
+   git checkout master
+   git merge --no-ff <stage>
+   git branch -d <stage> <stage>-draft
+   ```

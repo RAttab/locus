@@ -201,7 +201,10 @@ int main(int argc, char **argv)
   fast and reproducible.
 - Drive each fuzz case with an RAII loop so read-only/in-memory one-time
   fixtures (`ui_test_begin()`, `save_mem_alloc()`) live outside the loop (and
-  run before `__AFL_INIT()` in `--afl` mode). Open filesystem temp dirs
+  run before `__AFL_INIT()` in `--afl` mode). Exception: call
+  `test_fuzz_open()` **before** `engine_init_headless()` or any multi-threaded
+  driver init, since forking the AFL++ forkserver after Mesa/EGL spawns driver
+  threads deadlocks forked children. Open filesystem temp dirs
   (`test_tmp_dir_open()`) lazily inside the loop when `!dir.ok` so each AFL++
   persistent child owns and cleans up its own directory:
   ```c

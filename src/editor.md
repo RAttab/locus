@@ -51,9 +51,10 @@ Authoritative TTRPG map domain model and world-space coordinate math.
   coordinate deltas into logical screen units.
 - **Direct world rendering**: Rather than manually scaling every vertex to
   screen pixels, map views convert the visible viewport into a world
-  `struct coord_rect` and pass it as the projection `area` to `render_*_a()`,
-  letting `render.c`'s `double`-precision NDC projection map 32-bit world
-  coordinates straight to `[-1, +1]` clip space.
+  `struct coord_rect` and pass it as a `struct render_proj` via
+  `render_proj_push()` (or `*_opts.area`), letting `render.c`'s
+  `double`-precision projection map 32-bit world coordinates straight to
+  physical screen pixels before shader NDC conversion.
 - `coord_scale_inc(scale, dir)`: Steps `scale` out (`dir > 0`) or in (`dir < 0`)
   proportional to `2^(msb - 4)` so zoom speed stays uniform across scales.
 - `coord_scale_str()`: Formats zoom as 6 chars `"xTT.BB"` (`coord_scale_str_len`).

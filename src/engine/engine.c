@@ -137,8 +137,8 @@ static GLAPIENTRY void gl_error(
 
 static void engine_apply_metrics(struct dim win_dim, struct dim viewport, struct engine_scale scale)
 {
-    if (!isfinite(scale.x) || scale.x <= 0.0f) scale.x = 1.0f;
-    if (!isfinite(scale.y) || scale.y <= 0.0f) scale.y = 1.0f;
+    scale.x = f32_pos_or(scale.x, 1.0f);
+    scale.y = f32_pos_or(scale.y, 1.0f);
 
     engine.view.win = win_dim;
     engine.view.viewport = viewport;
@@ -206,7 +206,6 @@ static void engine_subsystems_init(void)
 {
     events_init();
     shaders_init();
-    textures_init();
     fonts_init();
     render_init();
     ux_init();
@@ -222,7 +221,6 @@ void engine_close(void)
     engine.headless.target = nullptr;
     render_close();
     fonts_close();
-    textures_close();
     shaders_close();
     events_close();
 

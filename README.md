@@ -1,7 +1,7 @@
 # Locus
 
 Native Linux x86-64 TTRPG map-making desktop tool written in GNU C23
-(`-std=gnu23`) and OpenGL 4.3, compiled into a single self-contained executable
+(`-std=gnu23`) and OpenGL 4.5, compiled into a single self-contained executable
 (`build/locus`) with fonts and shaders baked in via `#embed`.
 
 ## Quickstart

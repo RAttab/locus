@@ -333,18 +333,21 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
             if (hover && ev_mouse_in(rect)) {
                 struct rgba bg = ev_button_down(ev_button_left) ?
                     ui->s.pressed : ui->s.hover;
-                render_rect_fill(l + layer_bg, bg, rect);
+                render_rect(l + layer_bg, rect, (struct render_rect_opts) { .fill = bg });
             }
 
             render_clip_push(rect);
             struct pos pos = { rect.x + ui->s.pad.w, rect.y + ui->s.pad.h };
-            render_text(l + layer_fg, ui->s.font, ui->s.fg, pos, str_lit("<"));
+            render_text(l + layer_fg, ui->s.font, pos, str_lit("<"),
+                    (struct render_text_opts) { .fg = ui->s.fg });
             render_clip_pop();
         }
 
-        render_line(l + layer_border, ui->s.line, (struct line) {
-                    { ui->left.x, y1 },
-                    { ui->left.x + ui->left.w, y1 }});
+        if (h > 0) {
+            render_rect(l + layer_border,
+                    make_rect(ui->left.x, y1, ui->left.w, 1),
+                    (struct render_rect_opts) { .fill = ui->s.line });
+        }
     }
 
 
@@ -358,7 +361,7 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
         if (hover && ev_mouse_in(rect)) {
             struct rgba bg = ev_button_down(ev_button_left) ?
                 ui->s.pressed : ui->s.hover;
-            render_rect_fill(l + layer_bg, bg, rect);
+            render_rect(l + layer_bg, rect, (struct render_rect_opts) { .fill = bg });
         }
 
         struct font_spec font = tab->user == ui->select.user ?
@@ -366,12 +369,15 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
 
         render_clip_push(rect);
         struct pos pos = { .x = rect.x + ui->s.pad.w, .y = rect.y + ui->s.pad.h };
-        if (tab->str.len)
-            render_text(l + layer_fg, font, tab->fg, pos, strbuf_str(&tab->str));
+        if (tab->str.len) {
+            render_text(l + layer_fg, font, pos, strbuf_str(&tab->str),
+                    (struct render_text_opts) { .fg = tab->fg });
+        }
 
         if (ui->close.show) {
             pos.x = (rect.x + rect.w) - (ui->s.pad.w + close_w);
-            render_text(l + layer_fg, ui->s.font, ui->s.fg, pos, str_lit("x"));
+            render_text(l + layer_fg, ui->s.font, pos, str_lit("x"),
+                    (struct render_text_opts) { .fg = ui->s.fg });
         }
         render_clip_pop();
 
@@ -380,13 +386,19 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
         x_last = x1;
 
         if (tab->user != ui->select.user) {
-            render_rect_line(l + layer_border, ui->s.line, rect);
+            render_rect(l + layer_border, rect, (struct render_rect_opts) {
+                .stroke = ui->s.line,
+                .stroke_width = 1.0f,
+            });
             continue;
         }
 
-        render_line(l + layer_border, ui->s.line, (struct line) {{x0, y0}, {x0, y1}});
-        render_line(l + layer_border, ui->s.line, (struct line) {{x0, y0}, {x1, y0}});
-        render_line(l + layer_border, ui->s.line, (struct line) {{x1, y0}, {x1, y1}});
+        if (tab->w > 0 && h > 0) {
+            const struct render_rect_opts rect_opts = { .fill = ui->s.line };
+            render_rect(l + layer_border, make_rect(x0, y0, 1, h), rect_opts);
+            render_rect(l + layer_border, make_rect(x0, y0, tab->w, 1), rect_opts);
+            render_rect(l + layer_border, make_rect(x1 - 1, y0, 1, h), rect_opts);
+        }
     }
 
     { // right
@@ -395,19 +407,23 @@ void ui_tabs_render(struct ui_tabs *ui, struct ui_layout *layout)
             if (hover && ev_mouse_in(rect)) {
                 struct rgba bg = ev_button_down(ev_button_left) ?
                     ui->s.pressed : ui->s.hover;
-                render_rect_fill(l + layer_bg, bg, rect);
+                render_rect(l + layer_bg, rect, (struct render_rect_opts) { .fill = bg });
             }
 
             render_clip_push(rect);
             struct pos pos = { .x = rect.x + ui->s.pad.w, .y = rect.y + ui->s.pad.h };
-            render_text(l + layer_fg, ui->s.font, ui->s.fg, pos, str_lit(">"));
+            render_text(l + layer_fg, ui->s.font, pos, str_lit(">"),
+                    (struct render_text_opts) { .fg = ui->s.fg });
             render_clip_pop();
         }
 
         const unit x1 = ui->w.x + ui->w.w;
         x_last = locus_min(x_last, x1);
-        render_line(l + layer_border, ui->s.line, (struct line) {
-                    {x_last, y1}, {x1, y1}});
+        if (h > 0) {
+            render_rect(l + layer_border,
+                    make_rect(x_last, y1, x1 - x_last, 1),
+                    (struct render_rect_opts) { .fill = ui->s.line });
+        }
     }
     ui_widget_render_focus(l + layer_fg, ui);
 

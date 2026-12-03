@@ -109,13 +109,16 @@ void ui_tooltip_render(void)
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
 
-    render_rect_fill(layer_bg, ui_tooltip.s.bg, rect);
-    render_rect_line(layer_fg, ui_tooltip.s.border, rect);
+    render_rect(layer_bg, rect, (struct render_rect_opts) {
+        .fill = ui_tooltip.s.bg,
+        .stroke = ui_tooltip.s.border,
+        .stroke_width = 1.0f,
+    });
     if (s.len) {
         render_text(
-                layer_fg, ui_tooltip.s.font, ui_tooltip.s.fg,
+                layer_fg, ui_tooltip.s.font,
                 make_pos(rect.x + ui_tooltip.s.pad.w, rect.y + ui_tooltip.s.pad.h),
-                s);
+                s, (struct render_text_opts) { .fg = ui_tooltip.s.fg });
     }
 
     render_layer_pop();
