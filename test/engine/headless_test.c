@@ -59,9 +59,9 @@ static void headless_check_capture_scale(
             }
             expect(has_toolbar_px);
 
-            // Background well below the toolbar remains black opaque.
+            // Unoccupied right-side background well below the toolbar remains black opaque.
             headless_check_px(
-                    loc, &shot, shot.w / 2, shot.h - 10, make_rgba(0, 0, 0, 255), 0);
+                    loc, &shot, shot.w - 10, shot.h - 10, make_rgba(0, 0, 0, 255), 0);
         }
 
         // Subsequent step clears transient events while preserving mouse position.
@@ -263,9 +263,9 @@ static void t_headless_init_and_metrics(void)
 static void t_headless_step_and_capture(void)
 {
     headless_check_capture_scale(
-            test_loc_here(), make_dim(320, 200), (struct engine_scale) { 1.0f, 1.0f });
+            test_loc_here(), make_dim(640, 400), (struct engine_scale) { 1.0f, 1.0f });
     headless_check_capture_scale(
-            test_loc_here(), make_dim(320, 200), (struct engine_scale) { 2.0f, 2.0f });
+            test_loc_here(), make_dim(640, 400), (struct engine_scale) { 2.0f, 2.0f });
 }
 
 static void headless_check_state_preservation(struct test_loc loc, uint8_t samples)

@@ -19,11 +19,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Render — Rendering Primitives & Architecture Overhaul
 
-- **`[neon]` Add UI widget showcase panel & verify via `ui-capture`**:
-  - Add a UX panel showcasing every UI widget (`panel`, `tabs`, `label`,
-    `button`, `link`, `input`, `list`, `tree`, `scroll`, `tooltip`) and verify
-    rendering & `ui_style.c` linear-space overlay alphas via headless
-    `ui-capture` screenshots.
 - **`[neon]` White-box + headless pixel tests & docs sync**:
   - Expand `test/engine/` coverage for intra-layer ordering, `render_proj`,
     analytic AA (`--no-msaa`), `render_mesh`, all `render_blend` modes, nested

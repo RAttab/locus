@@ -44,11 +44,11 @@ void ui_style_init(void)
         s->rgba.list.hover = rgba_gray_a(0xFF, 0x22);
         s->rgba.list.selected = rgba_gray_a(0xFF, 0x11);
 
-        s->rgba.link.idle.fg = make_rgba(0x22, 0x22, 0xFF, 0xFF);
+        s->rgba.link.idle.fg = make_rgba(0x55, 0x99, 0xFF, 0xFF);
         s->rgba.link.idle.bg = s->rgba.bg;
-        s->rgba.link.hover.fg = make_rgba(0x00, 0x00, 0xCC, 0xFF);
+        s->rgba.link.hover.fg = make_rgba(0x88, 0xCC, 0xFF, 0xFF);
         s->rgba.link.hover.bg = s->rgba.bg;
-        s->rgba.link.pressed.fg = make_rgba(0x00, 0x00, 0x66, 0xFF);
+        s->rgba.link.pressed.fg = make_rgba(0x33, 0x77, 0xCC, 0xFF);
         s->rgba.link.pressed.bg = s->rgba.bg;
 
         s->rgba.map.sector = make_rgba(0x00, 0x33, 0x00, 0x88);

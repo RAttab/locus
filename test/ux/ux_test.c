@@ -24,6 +24,7 @@ static void t_ux_slot_and_view_parse(void)
     expect_eq(ux_view_parse(str_lit("toolbar")), ux_view_toolbar);
     expect_eq(ux_view_parse(str_lit("status")), ux_view_status);
     expect_eq(ux_view_parse(str_lit("editor")), ux_view_editor);
+    expect_eq(ux_view_parse(str_lit("showcase")), ux_view_showcase);
     expect_eq(ux_view_parse(str_lit("nil")), ux_view_nil);
     expect_eq(ux_view_parse(str_lit("")), ux_view_nil);
     expect_eq(ux_view_parse(str_lit("unknown")), ux_view_nil);
@@ -84,6 +85,7 @@ static void t_ux_elem_lookup(void)
     struct rect r_new = ux_elem_rect(ux_view_toolbar, str_lit("new"));
     struct rect r_open = ux_elem_rect(ux_view_toolbar, str_lit("open"));
     struct rect r_save = ux_elem_rect(ux_view_toolbar, str_lit("save"));
+    struct rect r_showcase = ux_elem_rect(ux_view_toolbar, str_lit("showcase"));
 
     expect(rect_eq(panel, panel_empty));
     expect_gt(panel.w, 0);
@@ -92,11 +94,14 @@ static void t_ux_elem_lookup(void)
     expect_gt(r_new.w, 0);
     expect_gt(r_open.w, 0);
     expect_gt(r_save.w, 0);
+    expect_gt(r_showcase.w, 0);
     expect_lt(r_new.x, r_open.x);
     expect_lt(r_open.x, r_save.x);
+    expect_lt(r_save.x, r_showcase.x);
     expect(rect_contains(panel, rect_pos(r_new)));
     expect(rect_contains(panel, rect_pos(r_open)));
     expect(rect_contains(panel, rect_pos(r_save)));
+    expect(rect_contains(panel, rect_pos(r_showcase)));
 
     struct pos p_open = {0};
     expect(ux_elem_pos(ux_view_toolbar, str_lit("open"), &p_open));
@@ -109,6 +114,138 @@ static void t_ux_elem_lookup(void)
     expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("panel"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("bogus"))));
     expect(!ux_elem_pos(ux_view_toolbar, str_lit("bogus"), &p_open));
+
+    ux_test_end();
+}
+
+static void t_ux_showcase_visibility_and_elem(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    // Showcase opens by default in ux_slot_left.
+    expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+
+    struct rect panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    expect_gt(panel.w, 0);
+    expect_gt(panel.h, 0);
+
+    static const char *const elems[] = {
+        "tabs", "tab_widgets", "tab_info", "label", "count",
+        "button", "disabled", "link", "input", "list", "tree",
+    };
+    for (size_t i = 0; i < array_len(elems); ++i) {
+        struct rect r = ux_elem_rect(ux_view_showcase, make_str_cstr(elems[i]));
+        expect_gt(r.w, 0);
+        expect_gt(r.h, 0);
+        expect_ge(r.x, panel.x);
+        expect_ge(r.y, panel.y);
+        expect_le(r.x + r.w, panel.x + panel.w);
+        expect_le(r.y + r.h, panel.y + panel.h);
+    }
+
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("info"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("bogus"))));
+
+    // Hiding clears the slot and returns nil rects for all elements.
+    ux_hide(ux_view_showcase);
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("button"))));
+
+    // Showing on ux_slot_left restores the left-docked panel.
+    ux_show_slot(ux_view_showcase, ux_slot_left);
+    engine_step();
+    expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    struct rect left_panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    expect_eq(left_panel.x, 0);
+
+    // Toggle hides and restores, and ux_reset clears dockable slots.
+    ux_toggle(ux_view_showcase);
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
+    ux_toggle(ux_view_showcase);
+    expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
+
+    ux_reset();
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("panel"))));
+
+    ux_test_end();
+}
+
+static void t_ux_showcase_interaction(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    // Toolbar button toggles showcase off and back on.
+    static constexpr char toggle_off[] = "(click left (pos toolbar.showcase))\n";
+    expect(ux_script_run_mem("toggle_off", toggle_off, sizeof(toggle_off) - 1, 0));
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("panel"))));
+
+    static constexpr char toggle_on[] = "(click left (pos toolbar.showcase))\n";
+    expect(ux_script_run_mem("toggle_on", toggle_on, sizeof(toggle_on) - 1, 0));
+    expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
+    expect(!rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("panel"))));
+
+    // Hovering button publishes tooltip; clicking increments counter.
+    static constexpr char hover_btn[] = "(mouse (pos showcase.button))\n(frame)\n";
+    expect(ux_script_run_mem("hover_btn", hover_btn, sizeof(hover_btn) - 1, 0));
+    expect(ui_tooltip_active());
+    expect(str_contains(ui_tooltip_str(), str_lit("Apply")));
+
+    test_stderr_clear();
+    static constexpr char click_btn[] = "(click left (pos showcase.button))\n";
+    expect(ux_script_run_mem("click_btn", click_btn, sizeof(click_btn) - 1, 0));
+    char log_buf[256] = {0};
+    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
+    expect_not_null(strstr(log_buf, "showcase apply (43)"));
+
+    // Clicking disabled button does nothing; clicking link resets counter.
+    test_stderr_clear();
+    static constexpr char click_disabled[] = "(click left (pos showcase.disabled))\n";
+    expect(ux_script_run_mem("click_disabled", click_disabled, sizeof(click_disabled) - 1, 0));
+    expect_eq(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
+
+    test_stderr_clear();
+    static constexpr char click_link[] = "(click left (pos showcase.link))\n";
+    expect(ux_script_run_mem("click_link", click_link, sizeof(click_link) - 1, 0));
+    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
+    expect_not_null(strstr(log_buf, "showcase reset"));
+
+    // Focusing input and typing + pressing Return logs updated text.
+    test_stderr_clear();
+    static constexpr char edit_input[] =
+            "(click left (pos showcase.input))\n"
+            "(text \" B2\")\n"
+            "(press return)\n";
+    expect(ux_script_run_mem("edit_input", edit_input, sizeof(edit_input) - 1, 0));
+    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
+    expect_not_null(strstr(log_buf, "showcase input: Dungeon Level 1 B2"));
+
+    // Scroll & click inside list and tree before switching tabs.
+    static constexpr char list_tree[] =
+            "(mouse (pos showcase.list))\n"
+            "(scroll (0 -2))\n"
+            "(click left (pos showcase.list))\n"
+            "(mouse (pos showcase.tree))\n"
+            "(scroll (0 -1))\n"
+            "(click left (pos showcase.tree))\n";
+    expect(ux_script_run_mem("list_tree", list_tree, sizeof(list_tree) - 1, 0));
+
+    // Clicking info tab switches tab content; clicking widgets tab restores controls.
+    static constexpr char tab_info[] = "(click left (pos showcase.tab_info))\n";
+    expect(ux_script_run_mem("tab_info", tab_info, sizeof(tab_info) - 1, 0));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("info"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("button"))));
+
+    static constexpr char tab_widgets[] = "(click left (pos showcase.tab_widgets))\n";
+    expect(ux_script_run_mem("tab_widgets", tab_widgets, sizeof(tab_widgets) - 1, 0));
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("info"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("button"))));
 
     ux_test_end();
 }
@@ -469,5 +606,7 @@ static const struct test_case ux_tests[] = {
     test_case(ux_slot_and_view_parse),
     test_case(ux_fixed_chrome_visibility),
     test_case(ux_elem_lookup),
+    test_case(ux_showcase_visibility_and_elem),
+    test_case(ux_showcase_interaction),
     test_fuzz_case(ux_fuzz),
 };

@@ -35,6 +35,7 @@ enum ux_view : uint8_t
     ux_view_toolbar,
     ux_view_status,
     ux_view_editor,
+    ux_view_showcase,
 
     ux_view_len,
 };
@@ -113,3 +114,4 @@ void ux_log(enum status_type, const char *fmt, ...);
 // -----------------------------------------------------------------------------
 
 void ux_toolbar_init(struct ux_view_state *);
+void ux_showcase_init(struct ux_view_state *);
