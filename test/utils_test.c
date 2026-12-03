@@ -51,7 +51,6 @@ static void utils_join_path(
 #include "utils/image_test.c"
 #include "utils/ring_test.c"
 #include "utils/rng_test.c"
-#include "utils/save_test.c"
 #include "utils/str_test.c"
 #include "utils/token_test.c"
 #include "utils/vec_test.c"
@@ -74,7 +73,6 @@ int main(int argc, char **argv)
         test_suite(image),
         test_suite(ring),
         test_suite(rng),
-        test_suite(save),
         test_suite(str),
         test_suite(token),
         test_suite(vec),

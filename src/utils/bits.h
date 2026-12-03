@@ -5,8 +5,6 @@
 
 #pragma once
 
-struct save;
-
 
 // -----------------------------------------------------------------------------
 // bitops
@@ -119,8 +117,6 @@ inline void bits_free(struct bits *bits)
 }
 
 void bits_grow(struct bits *, size_t);
-bool bits_load(struct bits *, struct save *);
-void bits_save(const struct bits *, struct save *);
 hash_val bits_hash(const struct bits *, hash_val);
 
 size_t bits_dump(const struct bits *bits, char *dst, size_t len);

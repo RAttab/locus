@@ -5,8 +5,6 @@
 
 #pragma once
 
-struct save;
-
 
 // -----------------------------------------------------------------------------
 // heap
@@ -29,6 +27,3 @@ heap_ix heap_index(struct heap *, const void *ptr);
 
 heap_ix heap_new(struct heap *, size_t size);
 void heap_del(struct heap *, heap_ix, size_t size);
-
-void heap_save(struct heap *, struct save *);
-bool heap_load(struct heap *, struct save *);

@@ -12,7 +12,7 @@
 
 // Important that ring_cap be much smaller then ring_it_t so that we can
 // properly set an ordering between ring_it_t values by comparing their deltas
-// against ring_cap. Important for computing save/load deltas.
+// against ring_cap.
 typedef uint32_t ring_it;
 constexpr size_t ring_cap = UINT16_MAX;
 
@@ -25,37 +25,11 @@ static inline size_t ring_delta(ring_it first, ring_it last)
 
 
 // -----------------------------------------------------------------------------
-// ack
-// -----------------------------------------------------------------------------
-
-struct ring_ack { ring_it head, tail; };
-
-static inline void ring_ack_reset(struct ring_ack *ack)
-{
-    *ack = (struct ring_ack) {0};
-}
-
-static inline uint64_t ring_ack_to_u64(struct ring_ack ack)
-{
-    return (((uint64_t) ack.tail) << 32) | ack.head;
-}
-
-static inline struct ring_ack ring_ack_from_u64(uint64_t ack)
-{
-    return (struct ring_ack) {
-        .tail = ack >> 32,
-        .head = ack & ((uint32_t) -1),
-    };
-}
-
-
-// -----------------------------------------------------------------------------
 // ring16
 // -----------------------------------------------------------------------------
 
 #define ringx_type uint16_t
 #define ringx_name ring16
-#define ringx_save
 #include "utils/ringx.h"
 
 
@@ -65,7 +39,6 @@ static inline struct ring_ack ring_ack_from_u64(uint64_t ack)
 
 #define ringx_type uint32_t
 #define ringx_name ring32
-#define ringx_save
 #include "utils/ringx.h"
 
 
@@ -75,5 +48,4 @@ static inline struct ring_ack ring_ack_from_u64(uint64_t ack)
 
 #define ringx_type uint64_t
 #define ringx_name ring64
-#define ringx_save
 #include "utils/ringx.h"

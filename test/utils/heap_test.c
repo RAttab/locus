@@ -211,180 +211,6 @@ static void t_heap_freelist_reuse(void)
     }
 }
 
-static void t_heap_save_load_empty(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    struct heap src;
-    heap_init(&src);
-
-    save_mem_reset(save);
-    heap_save(&src, save);
-    save_mem_reset(save);
-
-    // Loading empty over a pre-populated heap frees old pages cleanly.
-    struct heap dst;
-    heap_init(&dst);
-    heap_new(&dst, 32);
-    expect_gt(dst.len, 0U);
-
-    expect(heap_load(&dst, save));
-    expect_eq(dst.len, 0U);
-    expect_eq(dst.cap, 0U);
-    expect_null(dst.data);
-
-    // Loaded empty heap can subsequently allocate normally.
-    heap_ix ix = heap_new(&dst, 16);
-    heap_write_pattern(&dst, ix, 16, 42);
-    heap_check_pattern(test_loc_here(), &dst, ix, 16, 42);
-
-    heap_free(&dst);
-    heap_free(&src);
-    save_mem_free(save);
-}
-
-static void t_heap_save_load_single(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    struct heap single;
-    heap_init(&single);
-    heap_ix a = heap_new(&single, 8);
-    heap_ix b = heap_new(&single, 24);
-    heap_ix c = heap_new(&single, 64);
-    heap_write_pattern(&single, a, 8, 1);
-    heap_write_pattern(&single, b, 24, 2);
-    heap_write_pattern(&single, c, 64, 3);
-
-    save_mem_reset(save);
-    heap_save(&single, save);
-    save_mem_reset(save);
-
-    struct heap loaded;
-    heap_init(&loaded);
-    expect(heap_load(&loaded, save));
-    expect_eq(loaded.len, single.len);
-    heap_check_pattern(test_loc_here(), &loaded, a, 8, 1);
-    heap_check_pattern(test_loc_here(), &loaded, b, 24, 2);
-    heap_check_pattern(test_loc_here(), &loaded, c, 64, 3);
-
-    heap_free(&loaded);
-    heap_free(&single);
-    save_mem_free(save);
-}
-
-static void t_heap_save_load_multipage(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    struct heap multi;
-    heap_init(&multi);
-
-    constexpr size_t sz = 64;
-    constexpr size_t count = 10 * (sys_page_len / sz); // 640 slots (> 8 pages)
-    heap_ix *ixs = mem_array_alloc_t(*ixs, count);
-    require_not_null(ixs);
-
-    for (size_t i = 0; i < count; ++i) {
-        ixs[i] = heap_new(&multi, sz);
-        heap_write_pattern(&multi, ixs[i], sz, i);
-    }
-
-    // Free every 3rd slot to create non-trivial free-list holes across pages.
-    size_t freed_count = 0;
-    for (size_t i = 0; i < count; i += 3) {
-        heap_del(&multi, ixs[i], sz);
-        freed_count++;
-    }
-
-    save_mem_reset(save);
-    heap_save(&multi, save);
-    save_mem_reset(save);
-
-    // Load into already-populated `loaded` to test clean replacement.
-    struct heap loaded;
-    heap_init(&loaded);
-    heap_new(&loaded, 32);
-    expect(heap_load(&loaded, save));
-    expect_eq(loaded.len, multi.len);
-    expect_eq(loaded.cap, multi.len);
-
-    for (size_t i = 0; i < count; ++i) {
-        if (i % 3 == 0) continue;
-        heap_check_pattern(test_loc_here(), &loaded, ixs[i], sz, i);
-    }
-
-    // Reusing freed holes in the loaded heap must not increase loaded.len.
-    uint32_t saved_len = loaded.len;
-    for (size_t i = 0; i < freed_count; ++i) {
-        heap_ix hole = heap_new(&loaded, sz);
-        expect_eq(loaded.len, saved_len);
-        heap_write_pattern(&loaded, hole, sz, 9000 + i);
-    }
-
-    // Surviving allocations remain untouched, and further growth triggers mremap.
-    for (size_t i = 0; i < count; ++i) {
-        if (i % 3 == 0) continue;
-        heap_check_pattern(test_loc_here(), &loaded, ixs[i], sz, i);
-    }
-
-    heap_ix extra[100] = {0};
-    for (size_t i = 0; i < array_len(extra); ++i) {
-        extra[i] = heap_new(&loaded, sz);
-        heap_write_pattern(&loaded, extra[i], sz, 20000 + i);
-    }
-    expect_gt(loaded.len, saved_len);
-    for (size_t i = 0; i < array_len(extra); ++i)
-        heap_check_pattern(test_loc_here(), &loaded, extra[i], sz, 20000 + i);
-
-    mem_free(ixs);
-    heap_free(&loaded);
-    heap_free(&multi);
-    save_mem_free(save);
-}
-
-static void t_heap_load_corruption(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    struct heap src;
-    heap_init(&src);
-    heap_ix a = heap_new(&src, 16);
-    heap_write_pattern(&src, a, 16, 1);
-
-    save_mem_reset(save);
-    heap_save(&src, save);
-    size_t written = save_len(save);
-
-    // Corrupted start & trailing magic checks.
-    uint8_t *bytes = save_bytes(save);
-    uint8_t orig_start = bytes[0];
-    bytes[0] ^= 0x55;
-    save_mem_reset(save);
-    struct heap bad;
-    heap_init(&bad);
-    expect(!heap_load(&bad, save));
-    expect_null(bad.data);
-    bytes[0] = orig_start;
-
-    size_t end_off = written - 1;
-    uint8_t orig_end = bytes[end_off];
-    bytes[end_off] ^= 0x55;
-    save_mem_reset(save);
-    expect(!heap_load(&bad, save));
-    expect_null(bad.data);
-    expect_eq(bad.len, 0U);
-    bytes[end_off] = orig_end;
-
-    heap_free(&bad);
-    heap_free(&src);
-    save_mem_free(save);
-}
-
 struct heap_fuzz_slot
 {
     heap_ix ix;
@@ -477,64 +303,9 @@ static void heap_fuzz_op_free(struct test_fuzz *fz, struct heap_fuzz_state *s)
     heap_fuzz_check_all(test_loc_here(), &s->h, s->slots, s->n_live);
 }
 
-static void heap_fuzz_check_save(
-        struct test_fuzz *fz,
-        struct save *save,
-        struct heap_fuzz_state *s,
-        bool post_ops)
-{
-    static const uint8_t zeros[64] = {0};
-
-    save_mem_reset(save);
-    heap_save(&s->h, save);
-    size_t written = save_len(save);
-    save_mem_reset(save);
-
-    struct heap loaded;
-    heap_init(&loaded);
-    if (!expect(heap_load(&loaded, save))) {
-        heap_free(&loaded);
-        return;
-    }
-
-    expect_eq(save_len(save), written);
-    expect_eq(loaded.len, s->h.len);
-    heap_fuzz_check_all(test_loc_here(), &loaded, s->slots, s->n_live);
-    heap_free(&s->h);
-    s->h = loaded;
-
-    if (!post_ops) return;
-
-    // Verify post-load alloc/del remain valid (including mremap growth).
-    if (s->n_live > 0) {
-        heap_del(&s->h, s->slots[s->n_live - 1].ix, s->slots[s->n_live - 1].sz);
-        s->n_live--;
-    }
-    size_t extra_sz = heap_fuzz_pick_size(fz);
-    heap_ix extra_ix = heap_new(&s->h, extra_sz);
-    expect_eq(extra_ix % 8U, 0U);
-    expect_lt(extra_ix, s->h.len);
-    void *extra_ptr = heap_ptr(&s->h, extra_ix);
-    expect_eq(heap_index(&s->h, extra_ptr), extra_ix);
-    expect_mem_eq(extra_ptr, zeros, extra_sz);
-    if (s->n_live < heap_fuzz_max_live) {
-        struct heap_fuzz_slot slot = {
-            .ix = extra_ix,
-            .sz = (uint8_t) extra_sz,
-            .fill = s->next_fill,
-        };
-        heap_fuzz_fill_slot(&s->h, slot);
-        s->slots[s->n_live++] = slot;
-    }
-    heap_fuzz_check_all(test_loc_here(), &s->h, s->slots, s->n_live);
-}
-
 static void t_heap_fuzz(void)
 {
-    static constexpr uint32_t op_weights[] = { 65, 25, 10 };
-
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
+    static constexpr uint32_t op_weights[] = { 70, 30 };
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(32);
     while (test_fuzz_next(&fz)) {
@@ -550,17 +321,13 @@ static void t_heap_fuzz(void)
                 switch (op)
                 {
                 case 0: { heap_fuzz_op_alloc(&fz, &s); break; }
-                case 1: { heap_fuzz_op_free(&fz, &s); break; }
-                default: { heap_fuzz_check_save(&fz, save, &s, false); break; }
+                default: { heap_fuzz_op_free(&fz, &s); break; }
                 }
             }
         }
 
-        heap_fuzz_check_save(&fz, save, &s, true);
         heap_free(&s.h);
     }
-
-    save_mem_free(save);
 }
 
 
@@ -574,9 +341,5 @@ static const struct test_case heap_tests[] = {
     test_case(heap_unaligned_page_classes),
     test_case(heap_mremap_growth),
     test_case(heap_freelist_reuse),
-    test_case(heap_save_load_empty),
-    test_case(heap_save_load_single),
-    test_case(heap_save_load_multipage),
-    test_case(heap_load_corruption),
     test_fuzz_case(heap_fuzz),
 };

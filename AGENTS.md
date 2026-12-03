@@ -52,7 +52,7 @@ Read only what your task requires:
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state, immediate-layout proportional widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
 - [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
-- [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
+- [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
 
 ## Common Commands
 

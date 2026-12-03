@@ -577,194 +577,6 @@ static void t_bits_dump(void)
     bits_free(&a);
 }
 
-static void t_bits_save_load(void)
-{
-    static constexpr size_t lens[] = { 0, 1, 7, 63, 64, 65, 100, 128, 200 };
-
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    for (size_t i = 0; i < array_len(lens); ++i) {
-        size_t len = lens[i];
-        test_scope("len=%zu", len) {
-            struct bits src;
-            bits_test_make_pattern(&src, len, 5, 1);
-
-            save_mem_reset(save);
-            bits_save(&src, save);
-            save_mem_reset(save);
-
-            // Pre-populate dst with a larger heap bitset to verify clean reset.
-            struct bits dst;
-            bits_test_make_pattern(&dst, 200, 1, 0);
-
-            expect(bits_load(&dst, save));
-            expect_eq(dst.len, src.len);
-            expect(bits_eq(&dst, &src));
-            expect_eq(bits_hash(&dst, 0), bits_hash(&src, 0));
-
-            bits_free(&dst);
-            bits_free(&src);
-        }
-    }
-
-    // Sequential multi-bitset save/load framing check.
-    struct bits s1, s2, l1, l2;
-    bits_test_make_pattern(&s1, 33, 3, 0);
-    bits_test_make_pattern(&s2, 130, 7, 2);
-    bits_init(&l1);
-    bits_init(&l2);
-
-    save_mem_reset(save);
-    bits_save(&s1, save);
-    bits_save(&s2, save);
-    size_t written = save_len(save);
-    save_mem_reset(save);
-
-    expect(bits_load(&l1, save));
-    expect(bits_load(&l2, save));
-    expect_eq(save_len(save), written);
-    expect(bits_eq(&l1, &s1));
-    expect(bits_eq(&l2, &s2));
-
-    bits_free(&l2);
-    bits_free(&l1);
-    bits_free(&s2);
-    bits_free(&s1);
-
-    save_mem_free(save);
-}
-
-static void t_bits_load_bad_magic_trunc(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    struct bits src;
-    bits_test_make_pattern(&src, 100, 3, 1);
-
-    save_mem_reset(save);
-    bits_save(&src, save);
-    size_t written = save_len(save);
-    uint8_t *bytes = save_bytes(save);
-
-    // Bad start magic resets pre-populated dst and returns false.
-    uint8_t orig_start = bytes[0];
-    bytes[0] ^= 0x55;
-    save_mem_reset(save);
-    struct bits dst;
-    bits_test_make_pattern(&dst, 150, 2, 0);
-    expect(!bits_load(&dst, save));
-    expect_eq(dst.len, 0ULL);
-    expect(bits_inline(&dst));
-    bytes[0] = orig_start;
-
-    // Bad trailing magic resets pre-populated dst and returns false.
-    uint8_t orig_end = bytes[written - 1];
-    bytes[written - 1] ^= 0x55;
-    save_mem_reset(save);
-    bits_grow(&dst, 150);
-    bits_set(&dst, 100);
-    expect(!bits_load(&dst, save));
-    expect_eq(dst.len, 0ULL);
-    expect(bits_inline(&dst));
-    bytes[written - 1] = orig_end;
-
-    // Truncated len, truncated payload, and missing trailing magic near EOF.
-    uint8_t valid_copy[64] = {0};
-    require(written <= sizeof(valid_copy));
-    memcpy(valid_copy, bytes, written);
-
-    const size_t trunc_tails[] = {
-        5,              // start magic (1) + partial len (4)
-        1 + 8 + 8,      // start magic + len + 1 of 2 words
-        written - 1,    // full payload, missing trailing magic
-    };
-    for (size_t i = 0; i < array_len(trunc_tails); ++i) {
-        size_t tail = trunc_tails[i];
-        test_scope("trunc tail=%zu", tail) {
-            save_mem_reset(save);
-            size_t cap = save_cap(save);
-            size_t pad = cap - tail;
-            uint8_t *raw = save_bytes(save);
-            memset(raw, 0, pad);
-            memcpy(raw + pad, valid_copy, tail);
-            save_read_skip(save, pad);
-
-            bits_grow(&dst, 150);
-            expect(!bits_load(&dst, save));
-            expect_eq(dst.len, 0ULL);
-            expect(bits_inline(&dst));
-        }
-    }
-
-    bits_free(&dst);
-    bits_free(&src);
-    save_mem_free(save);
-}
-
-static void t_bits_load_bogus_and_dirty(void)
-{
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
-    struct bits dst;
-    bits_init(&dst);
-
-    // Bogus huge lengths (overflow-prone and exceeding remaining bytes).
-    static constexpr size_t bogus_lens[] = {
-        UINT64_MAX,
-        (1ULL << 61) + 1,
-        1000000ULL,
-    };
-    for (size_t i = 0; i < array_len(bogus_lens); ++i) {
-        test_scope("bogus_len=%zu", bogus_lens[i]) {
-            save_mem_reset(save);
-            save_write_magic(save, save_magic_bits);
-            save_write_value(save, bogus_lens[i]);
-            save_write_magic(save, save_magic_bits);
-            save_mem_reset(save);
-
-            bits_grow(&dst, 150);
-            expect(!bits_load(&dst, save));
-            expect_eq(dst.len, 0ULL);
-            expect(bits_inline(&dst));
-        }
-    }
-
-    // Dirty unused high bits in final word are masked on load (inline & heap).
-    static constexpr size_t dirty_lens[] = { 7, 70 };
-    for (size_t i = 0; i < array_len(dirty_lens); ++i) {
-        size_t len = dirty_lens[i];
-        test_scope("dirty_high len=%zu", len) {
-            struct bits clean;
-            bits_test_make_pattern(&clean, len, 2, 0);
-
-            save_mem_reset(save);
-            bits_save(&clean, save);
-            size_t words = u64_ceil_div(len, 64);
-            size_t last_word_off = 1 + sizeof(clean.len) + (words - 1) * sizeof(uint64_t);
-            uint64_t dirty_word = 0;
-            memcpy(&dirty_word, save_bytes(save) + last_word_off, sizeof(dirty_word));
-            dirty_word |= ~0ULL << (len % 64);
-            memcpy(save_bytes(save) + last_word_off, &dirty_word, sizeof(dirty_word));
-            save_mem_reset(save);
-
-            expect(bits_load(&dst, save));
-            expect_eq(dst.len, clean.len);
-            expect(bits_eq(&dst, &clean));
-            expect_eq(bits_count(&dst), bits_count(&clean));
-            expect_eq(bits_hash(&dst, 0), bits_hash(&clean, 0));
-            expect_eq(bits_array_c(&dst)[words - 1] >> (len % 64), 0ULL);
-
-            bits_free(&clean);
-        }
-    }
-
-    bits_free(&dst);
-    save_mem_free(save);
-}
-
 static size_t bits_fuzz_pick_len(struct test_fuzz *fz)
 {
     static constexpr size_t edge_lens[] = {
@@ -812,60 +624,6 @@ static void bits_fuzz_check_pair(
     expect_eq(bits_contains(a, b), bits_fuzz_model_contains(ma, la, mb, lb));
     expect_eq(bits_contains(b, a), bits_fuzz_model_contains(mb, lb, ma, la));
 
-    test_scope_pop();
-}
-
-static void bits_fuzz_check_save(
-        struct test_loc loc,
-        struct test_fuzz *fz,
-        struct save *save,
-        const struct bits *src,
-        const bool *model,
-        size_t len)
-{
-    test_scope_push(loc, "save len=%zu", len);
-
-    save_mem_reset(save);
-    bits_save(src, save);
-    size_t written = save_len(save);
-    save_mem_reset(save);
-
-    struct bits loaded;
-    bits_init(&loaded);
-    if (test_fuzz_bool(fz)) {
-        bits_grow(&loaded, 130);
-        bits_set(&loaded, 129);
-    }
-
-    expect(bits_load(&loaded, save));
-    expect_eq(save_len(save), written);
-    expect_eq(loaded.len, src->len);
-    expect(bits_eq(&loaded, src));
-    expect_eq(bits_hash(&loaded, 0), bits_hash(src, 0));
-    bits_check_model(test_loc_here(), &loaded, model, len);
-
-    if (len % 64 != 0) {
-        save_mem_reset(save);
-        bits_save(src, save);
-
-        size_t words = u64_ceil_div(len, 64);
-        size_t last_off = 1 + sizeof(src->len) + (words - 1) * sizeof(uint64_t);
-        uint8_t *bytes = save_bytes(save);
-        uint64_t word = 0;
-        memcpy(&word, bytes + last_off, sizeof(word));
-        word |= (test_fuzz_u64(fz) | 1ULL) << (len % 64);
-        memcpy(bytes + last_off, &word, sizeof(word));
-        save_mem_reset(save);
-
-        expect(bits_load(&loaded, save));
-        expect_eq(loaded.len, src->len);
-        expect(bits_eq(&loaded, src));
-        expect_eq(bits_count(&loaded), bits_count(src));
-        expect_eq(bits_hash(&loaded, 0), bits_hash(src, 0));
-        expect_eq(bits_array_c(&loaded)[words - 1] >> (len % 64), 0ULL);
-    }
-
-    bits_free(&loaded);
     test_scope_pop();
 }
 
@@ -982,9 +740,6 @@ static void bits_fuzz_step(struct test_fuzz *fz, struct bits_fuzz_state *s)
 
 static void t_bits_fuzz(void)
 {
-    struct save *save = save_mem_alloc();
-    require_not_null(save);
-
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
     while (test_fuzz_next(&fz)) {
         struct bits_fuzz_state s = {0};
@@ -1008,14 +763,10 @@ static void t_bits_fuzz(void)
         bits_fuzz_check_pair(test_loc_here(),
                              &s.sets[0], s.models[0], s.lens[0],
                              &s.sets[1], s.models[1], s.lens[1]);
-        bits_fuzz_check_save(test_loc_here(), &fz, save, &s.sets[0], s.models[0], s.lens[0]);
-        bits_fuzz_check_save(test_loc_here(), &fz, save, &s.sets[1], s.models[1], s.lens[1]);
 
         bits_free(&s.sets[1]);
         bits_free(&s.sets[0]);
     }
-
-    save_mem_free(save);
 }
 
 
@@ -1047,8 +798,5 @@ static const struct test_case bits_tests[] = {
     test_case(bits_contains),
     test_case(bits_hash),
     test_case(bits_dump),
-    test_case(bits_save_load),
-    test_case(bits_load_bad_magic_trunc),
-    test_case(bits_load_bogus_and_dirty),
     test_fuzz_case(bits_fuzz),
 };

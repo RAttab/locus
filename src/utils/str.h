@@ -5,8 +5,6 @@
 
 #pragma once
 
-struct save;
-
 
 // -----------------------------------------------------------------------------
 // str (non-owning immutable slice)
@@ -157,18 +155,6 @@ void strbuf_replace(struct strbuf *, size_t pos, size_t len, struct str repl);
 
 void strbuf_to_upper(struct strbuf *);
 void strbuf_to_lower(struct strbuf *);
-
-
-// -----------------------------------------------------------------------------
-// serialization (save_magic_str = 0x0A in utils/save.h)
-// -----------------------------------------------------------------------------
-
-void str_save(struct str, struct save *);
-inline void strbuf_save(const struct strbuf *buf, struct save *save)
-{
-    str_save(strbuf_str(buf), save);
-}
-[[nodiscard]] bool strbuf_load(struct strbuf *, struct save *);
 
 
 // -----------------------------------------------------------------------------
