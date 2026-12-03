@@ -2,7 +2,7 @@
 
 Hardware and OS abstraction layer: encapsulated GLFW windowed DPI shell,
 OS clipboard, event-blocking frame loop, OpenGL 4.5 batched layered renderer,
-hybrid raster/SDF FreeType font atlas, RLE TGA textures, and one-shot worker
+hybrid raster/SDF FreeType font atlas, runtime 2D textures, and one-shot worker
 threads.
 
 ## Files
@@ -17,7 +17,7 @@ threads.
 | [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API. |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 430 vertex/fragment pairs (`prim`, `tex`, `font`) in `shaders_init()`. |
-| [`engine/textures.c`](engine/textures.c) | Decodes embedded 32-bit RLE `.tga` images into mipmapped `GL_TEXTURE_2D`s in `textures_init()` (no built-in textures currently registered). |
+| [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas, and UTF-8 measurement/cursor/hit-test API. |
 | [`engine/render.h`](engine/render.h) / [`.c`](engine/render.c) | Z-layer stack, nested `render_clip_push`/`pop` stack, batched primitives, `render_tex*` textured quads, `render_text*`, and `render_target` offscreen MSAA/resolve FBOs. |
 | [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | On-demand one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) with automatic `engine_redraw()` wakeup on completion. |
@@ -103,9 +103,12 @@ threads.
   `render_draw()` applies hardware `glScissor` and texture bindings across
   every primitive type (lines, rects, triangles, circles, textured quads, text)
   and projects top-down DIP clips into bottom-up physical framebuffer pixels.
-- **Textured quads (`render_tex*`)**: `render_tex()` / `render_tex_a()` batch
-  textured quads into `render_type_tex` (coalescing consecutive commands with
-  matching texture ID and clip), with `uv_top_down()` for CPU-uploaded
+- **Textured quads (`render_tex*`)**: `render_tex_alloc()` / `render_tex_free()`
+  upload `struct image` pixels into premultiplied `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8`
+  by default or `GL_RGBA8` with `.linear_color`) with configurable wrap, filter,
+  and mipmap generation via OpenGL 4.5 DSA. `render_tex()` / `render_tex_a()`
+  batch textured quads into `render_type_tex` (coalescing consecutive commands
+  with matching texture ID and clip), with `uv_top_down()` for CPU-uploaded
   textures and `uv_fbo()` for bottom-up FBO textures (`struct uv` in
   `engine/types.h`).
 - **Offscreen render targets (`render_target`)**: `render_target_alloc()` /
@@ -139,5 +142,5 @@ threads.
 - [`test/engine_test.c`](../test/engine_test.c) includes `src/engine.c` directly
   for white-box testing of static renderer/event/loop state across
   [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `render`,
-  `fonts`, `threads`), executed via `make test-engine`, `make san-engine`, and
-  `make valgrind-engine`.
+  `textures`, `fonts`, `threads`), executed via `make test-engine`,
+  `make san-engine`, and `make valgrind-engine`.

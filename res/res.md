@@ -37,11 +37,3 @@ the build pipeline).
     `2048x2048` `GL_R8` atlas). `vs_sdf.x == 0` samples hinted grayscale coverage;
     `vs_sdf.x == 1` renders `fwidth`-antialiased SDF glyphs with optional outer
     halo (`vs_sdf.y`, `vs_halo`).
-
-### Textures (`src/engine/textures.c`)
-- No built-in textures are currently baked; `textures_tga()` remains ready for
-  32-bit RLE `.tga` assets:
-  - **Image type**: `10` (RLE-compressed true-color TGA; uncompressed type `2`
-    is rejected).
-  - **Depth**: `32` bits per pixel (BGRA in file, swizzled to RGBA8 in memory).
-  - **Origin & color map**: Origin `(0, 0)`, no color map (`map_type == 0`).

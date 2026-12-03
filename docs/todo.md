@@ -19,11 +19,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Render — Rendering Primitives & Architecture Overhaul
 
-- **`[neon]` Runtime `render_tex_alloc/free` & TGA removal**:
-  - Replace unused TGA loader in `src/engine/textures.c` with GL 4.5 DSA
-    `render_tex_alloc(const struct image *, opts)` / `render_tex_free()`
-    (`clamp`/`repeat`/`mirror`, `linear`/`nearest`, sRGB/linear, premultiplied
-    mipmaps).
 - **`[neon]` Split `render_*.c`, GL 4.5 DSA SSBO quad + mesh pipeline, linear/sRGB, nested FBOs, & UI/UX migration**:
   - Split `src/engine/render.c` into `render.c`, `render_prim.c`,
     `render_text.c`, and `render_target.c`.

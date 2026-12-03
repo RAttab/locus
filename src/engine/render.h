@@ -80,6 +80,36 @@ void render_tex_a(
 
 
 // -----------------------------------------------------------------------------
+// textures
+// -----------------------------------------------------------------------------
+
+enum render_wrap : uint8_t
+{
+    render_wrap_clamp = 0,
+    render_wrap_repeat,
+    render_wrap_mirror,
+};
+
+enum render_filter : uint8_t
+{
+    render_filter_linear = 0,
+    render_filter_nearest,
+};
+
+struct render_tex_alloc_opts
+{
+    enum render_wrap wrap;
+    enum render_filter filter;
+    bool linear_color; // false -> GL_SRGB8_ALPHA8 (default); true -> GL_RGBA8
+    bool no_mipmaps;
+};
+
+[[nodiscard]] uint32_t render_tex_alloc(
+        const struct image *, struct render_tex_alloc_opts);
+void render_tex_free(uint32_t tex);
+
+
+// -----------------------------------------------------------------------------
 // text
 // -----------------------------------------------------------------------------
 

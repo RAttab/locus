@@ -206,7 +206,6 @@ static void engine_subsystems_init(void)
 {
     events_init();
     shaders_init();
-    textures_init();
     fonts_init();
     render_init();
     ux_init();
@@ -222,7 +221,6 @@ void engine_close(void)
     engine.headless.target = nullptr;
     render_close();
     fonts_close();
-    textures_close();
     shaders_close();
     events_close();
 
