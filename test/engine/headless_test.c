@@ -410,6 +410,45 @@ static void t_headless_render_target_composite(void)
     engine_close();
 }
 
+static void t_headless_render_target_srgb_unpremul(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_srgb8,
+        .stencil = true,
+    });
+    require_not_null(rt);
+
+    const struct rgba c0 = make_rgba(200, 100, 50, 128);
+    const struct rgba c1 = make_rgba(255, 180, 40, 64);
+    const struct rgba c2 = make_rgba(80, 220, 160, 192);
+
+    render_target_begin(rt, rgba_nil());
+    render_layer l = render_layer_push(1);
+    render_rect(l, make_rect(0, 0, 32, 32), (struct render_rect_opts) { .fill = c0 });
+    render_rect(l, make_rect(32, 0, 32, 32), (struct render_rect_opts) { .fill = c1 });
+    render_rect(l, make_rect(0, 32, 32, 32), (struct render_rect_opts) { .fill = c2 });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    headless_check_px(test_loc_here(), &img, 16, 16, c0, 2);
+    headless_check_px(test_loc_here(), &img, 48, 16, c1, 2);
+    headless_check_px(test_loc_here(), &img, 16, 48, c2, 2);
+    headless_check_px(test_loc_here(), &img, 48, 48, rgba_nil(), 0);
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -421,4 +460,5 @@ static const struct test_case headless_tests[] = {
     test_case(headless_render_target_readback),
     test_case(headless_render_target_resize),
     test_case(headless_render_target_composite),
+    test_case(headless_render_target_srgb_unpremul),
 };

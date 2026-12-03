@@ -736,6 +736,501 @@ static void t_render_mesh_and_blend_targets_gl(void)
     engine_close();
 }
 
+static void t_render_intra_layer_order_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 128),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba green = make_rgba(0, 255, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+    const struct rgba white = make_rgba(255, 255, 255, 255);
+
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_rect(l, make_rect(10, 10, 100, 100), (struct render_rect_opts) { .fill = red });
+    render_text(l, make_font(font_face_mono, 32), make_pos(16, 20), str_lit("MMMM"),
+            (struct render_text_opts) { .fg = white });
+    render_line(l, (struct line) { make_pos(10, 80), make_pos(110, 80) },
+            (struct render_line_opts) { .a_fg = green, .width = 10.0f });
+    render_rect(l, make_rect(54, 15, 50, 80), (struct render_rect_opts) { .fill = blue });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    // Uncovered region of first rect remains red.
+    render_check_px(test_loc_here(), &img, 12, 12, red, 0);
+    // Middle line overwrites first rect outside second rect.
+    render_check_px(test_loc_here(), &img, 25, 80, green, 0);
+
+    // Middle text overwrites first rect on the left side (outside second rect).
+    bool has_white_glyph = false;
+    for (uint32_t y = 20; y < 56 && !has_white_glyph; ++y) {
+        for (uint32_t x = 16; x < 50 && !has_white_glyph; ++x) {
+            struct rgba px = *image_at(&img, x, y);
+            if (px.r > 200 && px.g > 200 && px.b > 200) has_white_glyph = true;
+        }
+    }
+    expect(has_white_glyph);
+
+    // Second rect overwrites both middle text and middle line on the same layer.
+    for (uint32_t y = 20; y < 90; y += 5) {
+        for (uint32_t x = 58; x < 100; x += 5)
+            render_check_px(test_loc_here(), &img, x, y, blue, 0);
+    }
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_render_proj_precision_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const unit off = (unit) 10000000;
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba green = make_rgba(0, 255, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+    const struct rgba yellow = make_rgba(255, 255, 0, 255);
+
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+
+    render_proj_push(make_render_proj((double) off, (double) off, 64.0, 64.0));
+    render_rect(l, make_rect(off + 8, off + 8, 16, 16),
+            (struct render_rect_opts) { .fill = red });
+    render_circle(l, make_pos(off + 44, off + 16), 8.0,
+            (struct render_circle_opts) { .center = green });
+    render_line(l, (struct line) { make_pos(off + 8, off + 48), make_pos(off + 28, off + 48) },
+            (struct render_line_opts) { .a_fg = blue, .width = 4.0f });
+    render_proj_pop();
+
+    // Sub-pixel projection offset (+0.5) paired with +0.5 mesh coords lands cleanly on [36, 52).
+    render_proj_push(make_render_proj((double) off + 0.5, (double) off + 0.5, 64.0, 64.0));
+    const struct render_mesh_vert mverts[] = {
+        { .x = (double) off + 36.5, .y = (double) off + 36.5, .color = yellow },
+        { .x = (double) off + 52.5, .y = (double) off + 36.5, .color = yellow },
+        { .x = (double) off + 52.5, .y = (double) off + 52.5, .color = yellow },
+        { .x = (double) off + 36.5, .y = (double) off + 52.5, .color = yellow },
+    };
+    const uint32_t melems[] = { 0, 1, 2, 0, 2, 3 };
+    render_mesh(l, mverts, array_len(mverts), melems, array_len(melems),
+            (struct render_mesh_opts) {0});
+    render_proj_pop();
+
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    render_check_px(test_loc_here(), &img, 7, 16, rgba_black(), 0);
+    render_check_px(test_loc_here(), &img, 8, 16, red, 0);
+    render_check_px(test_loc_here(), &img, 23, 16, red, 0);
+    render_check_px(test_loc_here(), &img, 24, 16, rgba_black(), 0);
+    render_check_px(test_loc_here(), &img, 44, 16, green, 0);
+    render_check_px(test_loc_here(), &img, 18, 48, blue, 0);
+    render_check_px(test_loc_here(), &img, 35, 44, rgba_black(), 0);
+    render_check_px(test_loc_here(), &img, 36, 44, yellow, 0);
+    render_check_px(test_loc_here(), &img, 51, 44, yellow, 0);
+    render_check_px(test_loc_here(), &img, 52, 44, rgba_black(), 0);
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void render_check_aa_region(
+        struct test_loc loc,
+        const struct image *img,
+        struct rect box,
+        uint8_t chan_idx)
+{
+    test_scope_push(loc, "box=(%ld,%ld,%ld,%ld) chan=%u", box.x, box.y, box.w, box.h, chan_idx);
+    bool has_solid = false;
+    bool has_aa = false;
+    for (unit y = box.y; y < box.y + box.h; ++y) {
+        for (unit x = box.x; x < box.x + box.w; ++x) {
+            struct rgba px = *image_at((struct image *) img, (uint32_t) x, (uint32_t) y);
+            const uint8_t ch[4] = { px.r, px.g, px.b, px.a };
+            uint8_t v = ch[chan_idx];
+            if (v >= 250) has_solid = true;
+            else if (v >= 10 && v <= 245) has_aa = true;
+        }
+    }
+    expect(has_solid);
+    expect(has_aa);
+    test_scope_pop();
+}
+
+static void t_render_analytic_aa_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 128),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+        .samples = 0,
+    });
+    require_not_null(rt);
+
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_line(l, (struct line) { make_pos(8, 8), make_pos(56, 40) },
+            (struct render_line_opts) { .a_fg = make_rgba(255, 0, 0, 255), .width = 3.0f });
+    render_rect(l, make_rect(68, 8, 48, 40),
+            (struct render_rect_opts) { .fill = make_rgba(0, 255, 0, 255), .radius = 12.0f });
+    render_circle(l, make_pos(64, 92), 24.0,
+            (struct render_circle_opts) { .center = make_rgba(0, 0, 255, 255) });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    render_check_aa_region(test_loc_here(), &img, make_rect(4, 4, 56, 42), 0);
+    render_check_aa_region(test_loc_here(), &img, make_rect(64, 4, 56, 48), 1);
+    render_check_aa_region(test_loc_here(), &img, make_rect(36, 64, 56, 56), 2);
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_render_circle_cone_falloff_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 128),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_circle(l, make_pos(24, 64), 80.0, (struct render_circle_opts) {
+        .center = rgba_white(),
+        .angle = 0.0f,
+        .spread = f32_pi * 0.25f,
+        .falloff = 2.0f,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    // Inside cone axis: intensity decays monotonically with distance.
+    struct rgba p_near = *image_at(&img, 28, 64);
+    struct rgba p_mid = *image_at(&img, 64, 64);
+    struct rgba p_far = *image_at(&img, 84, 64);
+    expect_gt(p_near.r, p_mid.r);
+    expect_gt(p_mid.r, p_far.r);
+    expect_gt(p_far.r, 0);
+
+    // Off-axis point inside the 45-degree half-angle cone is also lit.
+    struct rgba p_diag = *image_at(&img, 64, 80);
+    expect_gt(p_diag.r, 0);
+
+    // Outside radius and outside cone angle remain background black.
+    render_check_px(test_loc_here(), &img, 110, 64, rgba_black(), 0);
+    render_check_px(test_loc_here(), &img, 44, 30, rgba_black(), 0);
+    render_check_px(test_loc_here(), &img, 24, 30, rgba_black(), 0);
+    render_check_px(test_loc_here(), &img, 10, 64, rgba_black(), 0);
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_render_mesh_textured_and_edge_aa_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    // 1. Textured mesh with render_wrap_repeat and u > 1.0 tiles cleanly across the quad.
+    locus_cleanup(image_free) struct image tile = image_new(2, 2);
+    require(!image_is_nil(tile));
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+    *image_at(&tile, 0, 0) = red;
+    *image_at(&tile, 1, 0) = blue;
+    *image_at(&tile, 0, 1) = red;
+    *image_at(&tile, 1, 1) = blue;
+
+    uint32_t tex = render_tex_alloc(&tile, (struct render_tex_alloc_opts) {
+        .wrap = render_wrap_repeat,
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(tex, 0U));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct render_mesh_vert tverts[] = {
+        { .x = 0.0,  .y = 0.0,  .u = 0.0f, .v = 0.0f, .color = rgba_white() },
+        { .x = 64.0, .y = 0.0,  .u = 4.0f, .v = 0.0f, .color = rgba_white() },
+        { .x = 64.0, .y = 64.0, .u = 4.0f, .v = 1.0f, .color = rgba_white() },
+        { .x = 0.0,  .y = 64.0, .u = 0.0f, .v = 1.0f, .color = rgba_white() },
+    };
+    const uint32_t telems[] = { 0, 1, 2, 0, 2, 3 };
+
+    render_target_begin(rt, rgba_black());
+    render_layer lt = render_layer_push(1);
+    render_mesh(lt, tverts, array_len(tverts), telems, array_len(telems),
+            (struct render_mesh_opts) { .tex = tex });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image timg = render_target_read(rt);
+    require(!image_is_nil(timg));
+    render_check_px(test_loc_here(), &timg, 4, 32, red, 0);
+    render_check_px(test_loc_here(), &timg, 12, 32, blue, 0);
+    render_check_px(test_loc_here(), &timg, 20, 32, red, 0);
+    render_check_px(test_loc_here(), &timg, 28, 32, blue, 0);
+    render_check_px(test_loc_here(), &timg, 52, 32, red, 0);
+    render_check_px(test_loc_here(), &timg, 60, 32, blue, 0);
+
+    // 2. Ribbon mesh with edge_aa = true fades smoothly at edge = -1/+1 vs solid interior (edge = 0).
+    const struct rgba white = rgba_white();
+    const struct render_mesh_vert rverts[] = {
+        { .x = 16.0, .y = 8.0,  .edge = -1.0f, .color = white },
+        { .x = 18.0, .y = 8.0,  .edge =  0.0f, .color = white },
+        { .x = 46.0, .y = 8.0,  .edge =  0.0f, .color = white },
+        { .x = 48.0, .y = 8.0,  .edge =  1.0f, .color = white },
+        { .x = 16.0, .y = 56.0, .edge = -1.0f, .color = white },
+        { .x = 18.0, .y = 56.0, .edge =  0.0f, .color = white },
+        { .x = 46.0, .y = 56.0, .edge =  0.0f, .color = white },
+        { .x = 48.0, .y = 56.0, .edge =  1.0f, .color = white },
+    };
+    const uint32_t relems[] = {
+        0, 1, 5,  0, 5, 4,
+        1, 2, 6,  1, 6, 5,
+        2, 3, 7,  2, 7, 6,
+    };
+
+    render_target_begin(rt, rgba_black());
+    render_layer lr = render_layer_push(1);
+    render_mesh(lr, rverts, array_len(rverts), relems, array_len(relems),
+            (struct render_mesh_opts) { .edge_aa = true });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image rimg = render_target_read(rt);
+    require(!image_is_nil(rimg));
+    render_check_px(test_loc_here(), &rimg, 14, 32, rgba_black(), 0);
+    render_check_px(test_loc_here(), &rimg, 32, 32, white, 0);
+    render_check_px(test_loc_here(), &rimg, 50, 32, rgba_black(), 0);
+
+    struct rgba left_edge = *image_at(&rimg, 16, 32);
+    struct rgba right_edge = *image_at(&rimg, 47, 32);
+    expect_gt(left_edge.r, 10);
+    expect_lt(left_edge.r, 245);
+    expect_gt(right_edge.r, 10);
+    expect_lt(right_edge.r, 245);
+
+    render_target_free(rt);
+    render_tex_free(tex);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_render_blend_modes_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 32),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 32),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct rgba bg = make_rgba(128, 64, 200, 255);
+    const struct rgba c_over = make_rgba(255, 0, 0, 128);
+    const struct rgba c_add = make_rgba(128, 128, 0, 255);
+    const struct rgba c_mul = make_rgba(180, 180, 0, 255);
+    const struct rgba c_copy = make_rgba(0, 200, 100, 128);
+
+    render_target_begin(rt, bg);
+    render_layer l = render_layer_push(1);
+    render_rect(l, make_rect(4, 4, 20, 24),
+            (struct render_rect_opts) { .fill = c_over, .blend = render_blend_over });
+    render_rect(l, make_rect(28, 4, 20, 24),
+            (struct render_rect_opts) { .fill = c_add, .blend = render_blend_add });
+    render_rect(l, make_rect(52, 4, 20, 24),
+            (struct render_rect_opts) { .fill = c_mul, .blend = render_blend_mul });
+    render_rect(l, make_rect(76, 4, 20, 24),
+            (struct render_rect_opts) { .fill = rgba_white(), .blend = render_blend_erase });
+    render_rect(l, make_rect(100, 4, 20, 24),
+            (struct render_rect_opts) { .fill = c_copy, .blend = render_blend_copy });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    float bg_l[4] = {0};
+    rgba_to_linear_premul(bg, bg_l);
+
+    // 1. Over: src + dst * (1 - src.a)
+    float over_l[4] = {0};
+    rgba_to_linear_premul(c_over, over_l);
+    const struct rgba exp_over = make_rgba(
+            linear_to_srgb_u8(over_l[0] + bg_l[0] * (1.0f - over_l[3])),
+            linear_to_srgb_u8(over_l[1] + bg_l[1] * (1.0f - over_l[3])),
+            linear_to_srgb_u8(over_l[2] + bg_l[2] * (1.0f - over_l[3])),
+            255);
+    render_check_px(test_loc_here(), &img, 14, 16, exp_over, 2);
+
+    // 2. Add: src + dst
+    float add_l[4] = {0};
+    rgba_to_linear_premul(c_add, add_l);
+    const struct rgba exp_add = make_rgba(
+            linear_to_srgb_u8(add_l[0] + bg_l[0]),
+            linear_to_srgb_u8(add_l[1] + bg_l[1]),
+            linear_to_srgb_u8(add_l[2] + bg_l[2]),
+            255);
+    render_check_px(test_loc_here(), &img, 38, 16, exp_add, 2);
+
+    // 3. Mul: dst * src + dst * (1 - src.a)
+    float mul_l[4] = {0};
+    rgba_to_linear_premul(c_mul, mul_l);
+    const struct rgba exp_mul = make_rgba(
+            linear_to_srgb_u8(bg_l[0] * mul_l[0]),
+            linear_to_srgb_u8(bg_l[1] * mul_l[1]),
+            linear_to_srgb_u8(bg_l[2] * mul_l[2]),
+            255);
+    render_check_px(test_loc_here(), &img, 62, 16, exp_mul, 2);
+
+    // 4. Erase: dst * (1 - src.a) -> transparent nil
+    render_check_px(test_loc_here(), &img, 86, 16, rgba_nil(), 0);
+
+    // 5. Copy: overwrites dst RGBA including semi-transparent alpha
+    render_check_px(test_loc_here(), &img, 110, 16, c_copy, 2);
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_render_nested_hdr_targets_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    struct render_target *outer = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_srgb8,
+        .stencil = true,
+    });
+    struct render_target *lightmap = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_rgba16f,
+        .stencil = true,
+    });
+    require_not_null(outer);
+    require_not_null(lightmap);
+
+    const struct rgba bg = make_rgba(128, 128, 128, 255);
+    const struct rgba corner = make_rgba(200, 100, 50, 255);
+    const struct rgba light = make_rgba(231, 231, 231, 255); // sRGB 231 ~= 0.799 linear (~0.8)
+
+    // Begin outer target and queue background draws before nesting inner HDR pass.
+    render_target_begin(outer, rgba_black());
+    render_layer lo = render_layer_push(2);
+    render_rect(lo, make_rect(0, 0, 64, 64), (struct render_rect_opts) { .fill = bg });
+    render_rect(lo, make_rect(0, 0, 16, 16), (struct render_rect_opts) { .fill = corner });
+
+    // Nested rgba16f lightmap: white corner (1.0), two overlapping 0.8 additive lights (1.6 HDR).
+    render_target_begin(lightmap, rgba_black());
+    render_layer ll = render_layer_push(1);
+    render_rect(ll, make_rect(0, 0, 16, 16),
+            (struct render_rect_opts) { .fill = rgba_white(), .blend = render_blend_copy });
+    render_rect(ll, make_rect(16, 16, 32, 32),
+            (struct render_rect_opts) { .fill = light, .blend = render_blend_add });
+    render_rect(ll, make_rect(32, 16, 32, 32),
+            (struct render_rect_opts) { .fill = light, .blend = render_blend_add });
+    render_layer_pop();
+    render_target_end();
+
+    // Composite inner HDR lightmap onto outer target with multiply (0.5 linear exposure),
+    // proving HDR 1.6 > 1.0 was preserved in rgba16f and prior outer draws weren't wiped.
+    const struct rgba half_tint = make_rgba(188, 188, 188, 255); // sRGB 188 ~= 0.503 linear
+    render_target_draw(lo + 1, lightmap, make_rect(0, 0, 64, 64), (struct render_tex_opts) {
+        .tint = half_tint,
+        .blend = render_blend_mul,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(outer);
+    require(!image_is_nil(img));
+
+    float tint_l = srgb_u8_to_linear(188);
+    const struct rgba exp_corner = make_rgba(
+            linear_to_srgb_u8(srgb_u8_to_linear(corner.r) * tint_l),
+            linear_to_srgb_u8(srgb_u8_to_linear(corner.g) * tint_l),
+            linear_to_srgb_u8(srgb_u8_to_linear(corner.b) * tint_l),
+            255);
+    render_check_px(test_loc_here(), &img, 8, 8, exp_corner, 2);
+
+    // Single light: 0.8 * 0.5 * bg; overlapping HDR lights: 1.6 * 0.5 * bg (> clamped 1.0 * 0.5 * bg).
+    float bg_l = srgb_u8_to_linear(128);
+    float light_l = srgb_u8_to_linear(231);
+    uint8_t exp_single = linear_to_srgb_u8(bg_l * light_l * tint_l);
+    uint8_t exp_clamped = linear_to_srgb_u8(bg_l * 1.0f * tint_l);
+    uint8_t exp_hdr = linear_to_srgb_u8(bg_l * (light_l + light_l) * tint_l);
+    expect_gt(exp_hdr, exp_clamped);
+    expect_gt(exp_clamped, exp_single);
+
+    render_check_px(test_loc_here(), &img, 24, 32, make_rgba(exp_single, exp_single, exp_single, 255), 2);
+    render_check_px(test_loc_here(), &img, 40, 32, make_rgba(exp_hdr, exp_hdr, exp_hdr, 255), 2);
+    render_check_px(test_loc_here(), &img, 8, 56, rgba_black(), 0);
+
+    render_target_free(lightmap);
+    render_target_free(outer);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -755,4 +1250,11 @@ static const struct test_case render_tests[] = {
     test_case(render_buffer_growth_and_clip_realloc),
     test_case(render_tex_quads_and_batching),
     test_case(render_mesh_and_blend_targets_gl),
+    test_case(render_intra_layer_order_gl),
+    test_case(render_proj_precision_gl),
+    test_case(render_analytic_aa_gl),
+    test_case(render_circle_cone_falloff_gl),
+    test_case(render_mesh_textured_and_edge_aa_gl),
+    test_case(render_blend_modes_gl),
+    test_case(render_nested_hdr_targets_gl),
 };

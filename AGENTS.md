@@ -1,7 +1,7 @@
 # Locus — Agent Context & Guide
 
 Locus is a native Linux x86-64 TTRPG map-making desktop tool written in modern
-GNU C (`-std=gnu23` / C23+, GCC only) and OpenGL 4.3. It compiles as unity
+GNU C (`-std=gnu23` / C23+, GCC only) and OpenGL 4.5. It compiles as unity
 translation units into a **single portable executable** (`build/locus`) with all
 fonts and shaders baked into `.rodata` via C23 `#embed`.
 
@@ -32,8 +32,8 @@ Read only what your task requires:
 - **Testing rules**: [`test/testing.md`](test/testing.md) — Isolated suites,
   parameterized `check_*` helpers, fuzz/AFL harness, mandatory failure
   assertions, and Valgrind.
-- **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, GLSL 430 shaders,
-  and RLE TGA texture loader constraints.
+- **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, GLSL 450 shaders,
+  and texture allocation constraints.
 - **Workspace skills**: Task playbooks in `.agents/skills/`:
   [`new-test`](.agents/skills/new-test/SKILL.md),
   [`add-resource`](.agents/skills/add-resource/SKILL.md),
@@ -46,7 +46,7 @@ Read only what your task requires:
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state, immediate-layout proportional widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
-- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, batched Z-layer OpenGL 4.3 renderer (`render_target`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
+- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
 - [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `save*`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
 
 ## Common Commands
@@ -67,7 +67,7 @@ make afl-build              # Build AFL++ instrumented test binaries (afl-gcc-fa
 make afl-<mod> CASE=<case>  # Launch afl-fuzz campaign for a fuzz case
 make analyze                # Run gcc -fanalyzer -fsyntax-only across src/ and test/
 make check                  # Full pre-review gate: all, san, valgrind, and analyze
-make shaders                # Validate GLSL 430 shaders with glslang
+make shaders                # Validate GLSL 450 shaders with glslang
 make clean                  # Wipe and recreate build/
 ```
 

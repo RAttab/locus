@@ -17,17 +17,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Render — Rendering Primitives & Architecture Overhaul
-
-- **`[neon]` White-box + headless pixel tests & docs sync**:
-  - Expand `test/engine/` coverage for intra-layer ordering, `render_proj`,
-    analytic AA (`--no-msaa`), `render_mesh`, all `render_blend` modes, nested
-    `render_target`, `rgba16f` HDR accumulation, `render_tex_alloc` wrap/premul,
-    and `render_target_read()` un-premultiply accuracy; update affected docs
-    and skills.
-
----
-
 ## Editor — Locus Editor Roadmap (Post-Foundation)
 
 *Parked until foundation stages above are complete:*

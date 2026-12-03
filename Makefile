@@ -130,7 +130,7 @@ shaders: $(SHADERS)
 
 $(PREFIX)/shaders/%.glsl: res/shaders/%
 	@echo -e "\e[32m[shader]\e[0m $<"
-	@glslang --quiet --glsl-version 430 -l $<
+	@glslang --quiet --glsl-version 450 -l $<
 	@touch $@
 
 $(PREFIX)/obj/engine.o: $(SHADERS)

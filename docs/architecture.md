@@ -29,7 +29,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
 │   ├── ui/                # Proportional layout engine, widgets, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
-│   ├── engine/            # GLFW window, headless EGL, events, GL 4.3 renderer, fonts, workers
+│   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
 │   └── utils/             # Containers, mmap I/O, save, S-expr config, image, RNG, str
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
@@ -42,7 +42,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
 | **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree` *(draft)*, `save*`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
-| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.3 batched Z-layer renderer (`render_target` MSAA/resolve FBOs, scissor clips), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, RLE TGA loader, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
+| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-layout proportional widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_script` S-expression automation, slot/shortcut routing, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
@@ -56,7 +56,7 @@ flowchart TD
     ux["ux (views, toolbar, scripts)"] --> ui
     ui["ui (widgets & layout)"] --> engine
     ui --> editor
-    engine["engine (GLFW/EGL / GL 4.3 / FreeType / workers)"] -. "drives loop" .-> ux
+    engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
     engine --> editor
     editor["editor (world coords & map model)"] --> utils
     ui --> utils
@@ -100,8 +100,8 @@ white-box build exception in `Makefile` for `test/engine`, which includes
 
 1. **`engine_populate()`**: Ensures `~/.locus` exists.
 2. **`engine_init()`** (`engine/window.c`): Opens a resizable, decorated GLFW
-   OpenGL 4.3 Core window (`1280x800` clamped to monitor workarea, 4x MSAA,
-   `GLFW_SCALE_FRAMEBUFFER`), loads GLAD, compiles embedded GLSL 430 shaders,
+   OpenGL 4.5 Core window (`1280x800` clamped to monitor workarea, 4x MSAA,
+   `GLFW_SCALE_FRAMEBUFFER`), loads GLAD, compiles embedded GLSL 450 shaders,
    initializes FreeType and `render` buffers, and calls `ux_init()`.
 3. **`engine_loop()`**: Renders an initial frame, then blocks in
    `glfwWaitEvents()` (or `glfwWaitEventsTimeout()` until the earliest
@@ -115,7 +115,7 @@ Activated by `-H`/`--headless`, `-S`/`--size`, `-x`/`--scale`, `--no-msaa`,
 `-s`/`--script`, `-e`/`--eval`, `-o`/`--shot`, `--dpi`, or `--software`:
 
 1. **`engine_init_headless()`** (`engine/headless.c`): Acquires an offscreen
-   OpenGL 4.3 Core context via `EGL_PLATFORM_SURFACELESS_MESA` (falling back to
+   OpenGL 4.5 Core context via `EGL_PLATFORM_SURFACELESS_MESA` (falling back to
    `EGL_PLATFORM_DEVICE_EXT`), binds an offscreen `render_target` sized to
    `size * scale`, and initializes subsystems and `ux_init()` without touching
    `~/.locus`.
@@ -150,22 +150,25 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      key/mouse events in `ui_panel_event_consume()`.
 
 2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_draw()`, or wrapped in `render_target_begin()`/`end()` in headless mode)**:
-   - Drawing is batched on CPU into `render.buffer[layer][type]` (`32` max
-     Z-layers x `4` pipeline types: `render_type_prim_line`,
-     `render_type_prim_tri`, `render_type_tex`, `render_type_font`),
-     recording coalesced `render_cmd` ranges for hardware `glScissor` clips
-     (`render_clip_push`/`pop`, max depth `16`) and texture bindings.
+   - Drawing is staged on CPU per pass (`render_pass_cap = 4`) into
+     `pass->buf[layer]` (`32` max layers), storing `gpu_quad` instances,
+     `gpu_mesh_vert`/`uint32_t` mesh geometry, and coalesced `render_cmd` ranges
+     (`render_cmd_quad_prim`, `render_cmd_quad_tex`, `render_cmd_quad_font`,
+     `render_cmd_mesh`) for hardware `glScissor` clips (`render_clip_push`/`pop`,
+     max depth `16`), `render_blend` modes, and texture bindings.
    - Callers bracket draw calls with `render_layer_push(n)` /
-     `render_layer_pop()`, mapping integer layer `[0, 32)` to NDC `z` depth
-     with `GL_LEQUAL` depth testing and
-     `glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_ALPHA)`
-     blending.
+     `render_layer_pop()`; layers flush sequentially `[0, layers.max)` with
+     `GL_FRAMEBUFFER_SRGB` and linear premultiplied blending (default
+     `render_blend_over`: `GL_ONE, GL_ONE_MINUS_SRC_ALPHA`) without depth
+     testing, preserving exact intra-layer submission order.
    - `ux_render()` draws `ux_slot_back` first, calls `render_layer_push_max()`
      to draw `toolbar`, `status`, `left`, and `right` panels, then pushes again
-     for `ui_tooltip_render()` before `render_draw()` issues `glDrawElements`
-     per coalesced command range.
-   - `render_target` provides offscreen MSAA + resolved `GL_TEXTURE_2D` FBOs for
-     headless captures and cached render passes.
+     for `ui_tooltip_render()` before `render_draw()` uploads quads to an SSBO
+     (`glDrawArrays`) and meshes to VBO/EBO (`glDrawElementsBaseVertex`) via
+     OpenGL 4.5 DSA.
+   - `render_target` provides nested offscreen MSAA + resolved `GL_TEXTURE_2D`
+     FBOs (`srgb8`, `rgba8`, `rgba16f`, `r8` formats; optional 8-bit stencil)
+     for headless captures, HDR lighting, and cached render passes.
    - **Hybrid font atlas (`engine/fonts.c`)**: FreeType shelf-packs hinted
      raster glyphs (scaled by `engine_scale()`) and `FT_RENDER_MODE_SDF`
      glyphs (`48` px base) into a single `2048x2048` `GL_R8` `GL_TEXTURE_2D`
@@ -176,17 +179,18 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
 | Space | Type | Origin & Units | Purpose |
 | :--- | :--- | :--- | :--- |
 | **World Space** | `struct coord` (`uint32_t x, y`) | Top-left `(0, 0)`, center `(2^31-1, 2^31-1)`. 32 bits split into `8` top + `8` area + `16` sector bits (`TT.AA.SSSS` hex). | Authoritative map geometry. `coord_scale` (`min = 16`) scales screen deltas into world units (`coord_scale_mult`). |
-| **Logical UI / Area Space** | `struct rect engine_area()` (`int64_t unit`) | Top-left `(0, 0)` in device-independent pixels (DIPs): uses `win_dim` when framebuffer differs from window size, or `viewport / engine_scale()` when `win_dim == viewport`. | All `ui_layout`, widget hit-boxes, and `render_*` calls without an explicit `area` rect. |
-| **Viewport Space** | `struct dim engine_viewport()` | Physical framebuffer pixels (`width x height`). | OpenGL `glViewport` and hardware `glScissor` rects. |
-| **Clip Space (NDC)** | `float pos[4]` | `[-1, +1]` X/Y, `z = -layer / 64.0`. | Computed on CPU in `double` precision (`render_project_ndc`) before truncating to `float` VBO attributes. |
+| **Logical UI / Area Space** | `struct rect engine_area()` (`int64_t unit`) | Top-left `(0, 0)` in device-independent pixels (DIPs): uses `win_dim` when framebuffer differs from window size, or `viewport / engine_scale()` when `win_dim == viewport`. | All `ui_layout`, widget hit-boxes, and `render_*` calls without an explicit projection. |
+| **Viewport Space** | `struct dim engine_viewport()` | Physical framebuffer pixels (`width x height`). | OpenGL `glViewport`, `u_viewport` uniform, and hardware `glScissor` rects. |
+| **Physical / Clip Space** | `float` screen coords -> `vec2 ndc` | Top-left `(0, 0)` physical pixels mapped in shaders to `[-1, +1]` X/Y NDC with flipped Y. | Projected on CPU in `double` precision (`(coord - proj.origin) * scale` via `render_xform_init()`) before storing `float` SSBO/VBO coordinates. |
 
 **World-to-screen rendering idiom**: Map views compute the visible world
 `struct coord_rect` from `engine_area()` and camera `(pos, scale)`, convert that
-bounding box to a `struct rect render_area`, and pass raw 32-bit world
-coordinates directly into `render_*_a(..., render_area)`. Because `render.c`
-projects `(pos - area.origin) / area.dim` in `double` precision on the CPU,
-32-bit world coordinates (`~2^31`, exceeding `float`'s 24-bit mantissa) project
-into NDC `[-1, +1]` without precision loss or shader camera matrices.
+bounding box to a `struct render_proj`, and push it with `render_proj_push()`
+(or pass `.area` in `render_*_opts`) before submitting raw 32-bit world
+coordinates. Because `render.c` / `render_prim.c` project `(pos - proj.origin) *
+scale` in `double` precision on the CPU, 32-bit world coordinates (`~2^31`,
+exceeding `float`'s 24-bit mantissa) transform into physical screen coordinates
+without precision loss or shader camera matrices.
 
 ## Heritage: Extraction from Legion
 

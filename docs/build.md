@@ -15,7 +15,7 @@ time and embedded directly into the binary's `.rodata` section via C23
 | `make` | GNU Make build orchestration. |
 | `binutils` (`ar`) | Archiving `liblocus.a`. |
 | `pkg-config` | Resolving compiler and linker flags for external C libraries. |
-| `glslang` | Validating GLSL `#version 430 core` shaders in `res/shaders/`. |
+| `glslang` | Validating GLSL `#version 450 core` shaders in `res/shaders/`. |
 | `valgrind` | Memory-error and leak checking for `valgrind*` targets (optional for plain builds). |
 | `afl-gcc-fast`, `afl-fuzz` | Optional AFL++ compiler wrapper and fuzzer for coverage-guided `afl-*` targets. |
 
@@ -26,8 +26,8 @@ Resolved via `pkg-config` (`DEPS` in [`Makefile`](../Makefile)):
 | Dependency | `pkg-config` Name | Role |
 | :--- | :--- | :--- |
 | **GLFW 3** | `glfw3` | Resizable window management, monitor workarea/DPI queries, native cursors, clipboard, and keyboard/mouse/scroll input. |
-| **OpenGL 4.3** | `opengl` | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (GLAD 2.0.8 loader in [`src/engine/glad/`](../src/engine/glad), refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
-| **EGL** | `egl` | Windowless OpenGL 4.3 context initialization for headless rendering and captures. |
+| **OpenGL 4.5** | `opengl` | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (GLAD 2.0.8 loader in [`src/engine/glad/`](../src/engine/glad), refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
+| **EGL** | `egl` | Windowless OpenGL 4.5 context initialization for headless rendering and captures. |
 | **FreeType 2** | `freetype2` | In-memory OpenType (`.otf`) rasterization and `FT_RENDER_MODE_SDF` generation (`FT_Open_Face` with `FT_OPEN_MEMORY`). |
 | **libpng** | `libpng` | PNG image decoding/encoding with `pHYs` print DPI metadata. |
 | **libwebp** | `libwebp` | WebP lossy and lossless image decoding/encoding. |
@@ -35,7 +35,7 @@ Resolved via `pkg-config` (`DEPS` in [`Makefile`](../Makefile)):
 | **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`mremap`, `memfd_create`, `getrandom`). |
 
 **Runtime environment**:
-- Linux x86-64 with an OpenGL 4.3+ capable GPU/driver (or software Mesa via
+- Linux x86-64 with an OpenGL 4.5+ capable GPU/driver (or software Mesa via
   `--software` in headless mode).
 - `$HOME` set in the environment for windowed mode (`engine_populate()` creates
   `~/.locus`; headless mode skips `~/.locus`).
@@ -47,7 +47,7 @@ No external `res/` folder is read at runtime. All assets are embedded into
 
 ```mermaid
 flowchart LR
-    SH["res/shaders/*"] -- "glslang (--glsl-version 430)" --> BSH["build/shaders/*.glsl (stamp)"]
+    SH["res/shaders/*"] -- "glslang (--glsl-version 450)" --> BSH["build/shaders/*.glsl (stamp)"]
     F["res/font/*.otf"] -- "#embed" --> ENG["engine.c -> engine.o"]
     SH -- "#embed" --> ENG
     BSH -. "dep" .-> ENG
@@ -68,7 +68,7 @@ rebuild.
 
 1. Drop the source asset in the matching [`res/`](../res/res.md) subdirectory.
 2. Add a `static constexpr` `#embed "res/..."` array and register the enum
-   entry in the corresponding `engine/{fonts,textures,shaders}.c` loader.
+   entry in the corresponding `engine/{fonts,shaders}.c` loader.
 3. For shaders, `$(SHADERS)` automatically validates all `res/shaders/*` files
    with `glslang` before `engine.o` compiles.
 
@@ -103,7 +103,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make all` | Validate shaders, build `build/locus`, and run `$(TEST)`. |
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
-| `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 430`. |
+| `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils ui engine ux`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |

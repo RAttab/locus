@@ -1,6 +1,6 @@
 ---
 name: add-resource
-description: Embeds new fonts or GLSL 430 shaders into Locus via C23 #embed and updates loader tables and res/res.md. Use when adding or modifying files under res/ or registering embedded or runtime font faces.
+description: Embeds new fonts or GLSL 450 shaders into Locus via C23 #embed and updates loader tables and res/res.md. Use when adding or modifying files under res/ or registering embedded or runtime font faces.
 ---
 
 # Add Resource
@@ -11,14 +11,14 @@ Bake runtime assets under `res/` into `.rodata` via C23 `#embed` (`--embed-dir=.
 
 | Asset | Directory | Loader | Embed / Constraints |
 | :--- | :--- | :--- | :--- |
-| Shaders | `res/shaders/` | `src/engine/shaders.c` | GLSL `#version 430 core`, validated by `glslang --quiet --glsl-version 430 -l`. |
+| Shaders | `res/shaders/` | `src/engine/shaders.c` | GLSL `#version 450 core`, validated by `glslang --quiet --glsl-version 450 -l`. |
 | Fonts | `res/font/` | `src/engine/fonts.{h,c}` | Scalable OpenType/TrueType; max `font_face_cap` (`16`) faces total (built-in + runtime). |
 
 ## Step-by-Step
 
 ### Option A: Add or Edit a Shader (`res/shaders/`)
 
-1. Add `<name>.vert` and `<name>.frag` under `res/shaders/` targeting `#version 430 core`.
+1. Add `<name>.vert` and `<name>.frag` (or reuse `quad.vert` for SSBO quad programs) under `res/shaders/` targeting `#version 450 core`.
 2. Add `shader_<name>` before `shader_len` in `enum render_shader` in `src/engine/shaders.c`.
 3. Embed both sources and wire `shaders_db()` in `src/engine/shaders.c`:
    ```c
@@ -51,7 +51,7 @@ Bake runtime assets under `res/` into `.rodata` via C23 `#embed` (`--embed-dir=.
 
 - **Hybrid raster / SDF rendering**:
   - `make_font(face, px)` uses `font_mode_raster` (hinted bitmaps rasterized at `spec.px * engine_scale()`).
-  - `make_font_sdf(face, px)` uses `font_mode_sdf` (`FT_RENDER_MODE_SDF` cached once at `font_sdf_px = 48` with `font_sdf_spread = 8.0f`, scaled to `spec.px` for `render_text_a` / `render_text_halo_a`).
+  - `make_font_sdf(face, px)` uses `font_mode_sdf` (`FT_RENDER_MODE_SDF` cached once at `font_sdf_px = 48` with `font_sdf_spread = 8.0f`, scaled to `spec.px` for `render_text()` with optional `.halo` / `.halo_px` and `.area` / `render_proj_push()`).
   - Both modes shelf-pack into the shared `2048x2048` `GL_R8` atlas (`font_atlas_pad = 1`).
 
 ### Update `res/res.md`

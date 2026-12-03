@@ -13,7 +13,7 @@ Build `build/locus` first with `make locus`. Any headless, script, scale, size, 
 
 | Flag | Argument | Notes |
 | :--- | :--- | :--- |
-| `-H, --headless` | — | Windowless EGL OpenGL 4.3 Core mode. |
+| `-H, --headless` | — | Windowless EGL OpenGL 4.5 Core mode. |
 | `-S, --size` | `<WxH>` | Logical DIP viewport in `1..32768` (default `1280x800`). |
 | `-x, --scale` | `<S>` | DPI content scale in `(0, 16]` (default `1.0`). |
 | `--no-msaa` | — | Disable 4x MSAA on the headless root `render_target`. |
