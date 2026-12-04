@@ -46,7 +46,7 @@ Flag hand-rolled loops, allocators, parsers, or raw syscalls where Locus already
 - Any `locus.supp` additions are narrowly scoped to verified external driver frames (e.g., `obj:*/libgallium-*.so`), never masking Locus uninitialized reads or leaks.
 
 ## 6. Style & Documentation Sync
-- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, section banners, flat control flow.
+- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, section banners, flat control flow, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` where applicable).
 - Run the **Change → Affected Docs Matrix** in `.agents/skills/sync-docs/SKILL.md` and confirm `./scripts/check-docs.sh` passes with zero broken links and zero stale symbol/version references.
 
 ## Output Format

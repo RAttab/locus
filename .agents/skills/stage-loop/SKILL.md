@@ -16,8 +16,8 @@ Delegate sub-tasks into clean-context subagents (`invoke_subagent` or `run_workf
 | Tag | Subagent `Model` | Scope |
 | :--- | :--- | :--- |
 | **`[hydrogen]`** | `"flash_lite"` | Mechanical file/code deletions, include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting. |
-| **`[neon]`** | `"flash"` | Nontrivial C implementation, build/Makefile wiring, bug fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules). |
-| **`[design]`** & Pre-Gate Audit | `"pro"` | Architectural design specs/tradeoffs and the single-shot pre-review diff audit. |
+| **`[neon]`** | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules). |
+| **`[design]`**, Debugging, & Pre-Gate Audit | `"pro"` | Architectural design specs/tradeoffs, non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and the single-shot pre-review diff audit. |
 
 ## Per-Stage Loop
 

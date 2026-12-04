@@ -96,6 +96,13 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   a function grows large or needs section comments to separate distinct phases,
   extract each phase into a named `static` helper instead of commenting blocks
   inline.
+- **Comments on non-trivial math & algorithms**: Explain the *why*, geometric
+  invariants, coordinate/winding conventions, numerical tolerances, and phase
+  transitions in any C or GLSL code implementing non-trivial math or
+  algorithms—do not narrate obvious line-by-line code. When a matching visual
+  guide exists in [`algos/`](../algos/index.html), reference the relevant page
+  and section directly in the file or algorithm block comment (e.g., `See
+  algos/polygons.html (Eberly Hole Bridging)`).
 
 ## Language, Memory, & Error Idioms
 

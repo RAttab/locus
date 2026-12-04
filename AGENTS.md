@@ -39,6 +39,7 @@ Read only what your task requires:
   shader algorithms.
 - **Workspace skills** (`.agents/skills/`):
   [`stage-loop`](.agents/skills/stage-loop/SKILL.md),
+  [`debug`](.agents/skills/debug/SKILL.md),
   [`code-review`](.agents/skills/code-review/SKILL.md),
   [`sync-docs`](.agents/skills/sync-docs/SKILL.md),
   [`backlog`](.agents/skills/backlog/SKILL.md),
@@ -117,6 +118,9 @@ make clean                  # Wipe and recreate build/
   when working through [`docs/todo.md`](docs/todo.md) (branching, `[design]`
   gate, subagent model routing, atomic checkpoints, uncommitted review gate, and
   `--no-ff` merge).
+- **Debugging**: Load [`debug`](.agents/skills/debug/SKILL.md) (routes
+  non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
+  `Model: "pro"`).
 - **Pre-gate & on-demand audits**: Load [`code-review`](.agents/skills/code-review/SKILL.md)
   (used by the `pro` reviewer on `master..<stage>`).
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
