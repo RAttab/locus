@@ -20,13 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Geom — 2D Geometry, Curves, Paths, Booleans, & Ellipses
 
-- **`[neon]` Scaffold `geom` TU, `geom/types`, & `geom/curve` + `curve_fuzz`**:
-  - Wire `geom` into [`Makefile`](../Makefile) (`TEST`, `OBJECTS_LOCUS`), add
-    `src/geom.{h,c}`, `src/geom/types.h` (`pt2`, `pt2_arr`, `rect2`, vector
-    helpers), and `src/geom/curve.{h,c}` (adaptive `bulge`, `quad`, `cubic`,
-    `catmull_rom`, `ellipse`, splitters, and `curve_quad_from_midpoint`).
-  - Add `test/geom_test.c` and `test/geom/{types,curve}_test.c` with `curve_fuzz`
-    for AFL++, mutation verification, and `make check`.
 - **`[neon]` Implement `geom/path` builders & ribbon extrusion + `path_fuzz`**:
   - Implement `src/geom/path.{h,c}` (`struct path`, curve builders,
     `path_extrude()` with miter/bevel/round joins, miter limit, inner-corner
