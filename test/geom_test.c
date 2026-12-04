@@ -20,6 +20,7 @@
 #include "geom/path_test.c"
 #include "geom/poly_test.c"
 #include "geom/tri_test.c"
+#include "geom/bool_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -34,6 +35,7 @@ int main(int argc, char **argv)
         test_suite(path),
         test_suite(poly),
         test_suite(tri),
+        test_suite(bool),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

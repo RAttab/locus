@@ -18,8 +18,15 @@ struct tri_pt
 {
     struct pt2 norm;
     struct pt2 world;
+    bool pinned;
 };
 typedef arr(struct tri_pt) tri_pt_arr;
+
+struct tri_vref
+{
+    struct pt2 pt;
+    uint32_t idx;
+};
 
 struct tri_ring
 {
@@ -65,6 +72,20 @@ static inline bool tri_is_collinear(struct pt2 a, struct pt2 b, struct pt2 c)
     if (fabs(o) > tri_area_eps) return false;
     double d2 = pt2_dist2(a, b) * pt2_dist2(b, c);
     return (o * o) <= (tri_sin2_eps * d2);
+}
+
+static inline bool tri_is_spike(struct pt2 a, struct pt2 b, struct pt2 c)
+{
+    return (a.x - b.x) * (c.x - b.x) + (a.y - b.y) * (c.y - b.y) > 0.0;
+}
+
+static int tri_cmp_vref(const void *pa, const void *pb)
+{
+    const struct tri_vref *a = pa;
+    const struct tri_vref *b = pb;
+    if (a->pt.x != b->pt.x) return (a->pt.x < b->pt.x) ? -1 : 1;
+    if (a->pt.y != b->pt.y) return (a->pt.y < b->pt.y) ? -1 : 1;
+    return (a->idx > b->idx) - (a->idx < b->idx);
 }
 
 static double tri_signed_area(const struct tri_pt *pts, uint32_t len)
@@ -155,12 +176,17 @@ static bool tri_sanitize_rings(
     bool any = false;
     double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
 
+    locus_cleanup(arr_cleanup) arr(struct tri_vref) refs = {0};
+    arr_reserve(&refs, poly->verts.len);
+
     for (size_t i = 0; i < poly->rings.len; ++i) {
         if (!poly_ring_valid(poly, (uint32_t) i)) return false;
         struct poly_ring r = poly->rings.v[i];
         for (uint32_t j = 0; j < r.len; ++j) {
-            struct pt2 p = poly->verts.v[r.off + j];
+            uint32_t v_idx = r.off + j;
+            struct pt2 p = poly->verts.v[v_idx];
             if (!pt2_finite(p)) return false;
+            arr_push(&refs, ((struct tri_vref) { .pt = p, .idx = v_idx }));
             if (!any) {
                 min_x = max_x = p.x;
                 min_y = max_y = p.y;
@@ -184,40 +210,76 @@ static bool tri_sanitize_rings(
     if (!f64_is_pos(half_span) || !f64_all_finite(cx, cy, half_x, half_y))
         return false;
 
+    locus_cleanup(arr_cleanup) arr(uint8_t) shared = {0};
+    arr_reserve(&shared, poly->verts.len);
+    shared.len = poly->verts.len;
+    memset(shared.v, 0, shared.len);
+
+    if (refs.len > 1) {
+        qsort(refs.v, refs.len, sizeof(refs.v[0]), tri_cmp_vref);
+        double tol = tri_dup_eps * half_span;
+        for (size_t i = 0; i < refs.len; ++i) {
+            size_t j = i + 1;
+            while (j < refs.len && fabs(refs.v[j].pt.x - refs.v[i].pt.x) <= tol) {
+                if (fabs(refs.v[j].pt.y - refs.v[i].pt.y) <= tol) {
+                    shared.v[refs.v[i].idx] = 1;
+                    shared.v[refs.v[j].idx] = 1;
+                }
+                j++;
+            }
+        }
+    }
+
     for (size_t i = 0; i < poly->rings.len; ++i) {
         struct poly_ring r = poly->rings.v[i];
         if (r.len < 3) continue;
 
         size_t ring_off = pts->len;
         for (uint32_t j = 0; j < r.len; ++j) {
-            struct pt2 w = poly->verts.v[r.off + j];
+            uint32_t v_idx = r.off + j;
+            struct pt2 w = poly->verts.v[v_idx];
             struct pt2 n = make_pt2((w.x - cx) / half_span, (w.y - cy) / half_span);
             if (!pt2_finite(n)) return false;
 
+            bool pinned = shared.v[v_idx] != 0;
             bool skip = false;
             while (pts->len > ring_off) {
-                struct pt2 prev = pts->v[pts->len - 1].norm;
-                if (tri_pt_near(prev, n)) { skip = true; break; }
+                struct tri_pt *prev = &pts->v[pts->len - 1];
+                if (tri_pt_near(prev->norm, n)) {
+                    prev->pinned |= pinned;
+                    skip = true;
+                    break;
+                }
                 if (pts->len - ring_off < 2) break;
-                if (tri_is_collinear(pts->v[pts->len - 2].norm, prev, n)) {
+                struct pt2 a = pts->v[pts->len - 2].norm;
+                if (tri_is_collinear(a, prev->norm, n) &&
+                    (!prev->pinned || tri_is_spike(a, prev->norm, n))) {
                     pts->len--;
                     continue;
                 }
                 break;
             }
-            if (!skip) arr_push(pts, (struct tri_pt) { .norm = n, .world = w });
+            if (!skip) arr_push(pts, ((struct tri_pt) { .norm = n, .world = w, .pinned = pinned }));
         }
 
         size_t head = ring_off;
         while (pts->len - head >= 3) {
-            struct pt2 first = pts->v[head].norm;
-            struct pt2 last = pts->v[pts->len - 1].norm;
-            if (tri_pt_near(last, first)) { pts->len--; continue; }
-            if (tri_is_collinear(pts->v[pts->len - 2].norm, last, first)) {
+            struct tri_pt *first = &pts->v[head];
+            struct tri_pt *last = &pts->v[pts->len - 1];
+            if (tri_pt_near(last->norm, first->norm)) {
+                first->pinned |= last->pinned;
                 pts->len--;
                 continue;
             }
-            if (tri_is_collinear(last, first, pts->v[head + 1].norm)) {
+            struct pt2 p2 = pts->v[pts->len - 2].norm;
+            if (tri_is_collinear(p2, last->norm, first->norm) &&
+                (!last->pinned || tri_is_spike(p2, last->norm, first->norm))) {
+                pts->len--;
+                continue;
+            }
+            struct pt2 s2 = pts->v[head + 1].norm;
+            if (tri_is_collinear(last->norm, first->norm, s2) &&
+                (!first->pinned || tri_is_spike(last->norm, first->norm, s2))) {
                 head++;
                 continue;
             }
@@ -611,8 +673,21 @@ static uint32_t tri_find_hole_bridge(
 static void tri_splice_bridge(
         tri_node_arr *pool, uint32_t m_idx, uint32_t k_idx)
 {
-    uint32_t m2 = tri_alloc_node(pool, pool->v[m_idx].orig_idx, tri_node_pt(pool->v, m_idx));
-    uint32_t k2 = tri_alloc_node(pool, pool->v[k_idx].orig_idx, tri_node_pt(pool->v, k_idx));
+    struct pt2 mp = tri_node_pt(pool->v, m_idx);
+    struct pt2 kp = tri_node_pt(pool->v, k_idx);
+    if (tri_node_eq(mp, kp)) {
+        struct tri_node *v = pool->v;
+        uint32_t m_next = v[m_idx].next;
+        uint32_t k_next = v[k_idx].next;
+        v[m_idx].next = k_next;
+        v[k_next].prev = m_idx;
+        v[k_idx].next = m_next;
+        v[m_next].prev = k_idx;
+        return;
+    }
+
+    uint32_t m2 = tri_alloc_node(pool, pool->v[m_idx].orig_idx, mp);
+    uint32_t k2 = tri_alloc_node(pool, pool->v[k_idx].orig_idx, kp);
 
     struct tri_node *v = pool->v;
     uint32_t m_next = v[m_idx].next;
@@ -670,18 +745,59 @@ static uint32_t tri_filter_ring_dups(
 // helpers: earcut + 3-pass recovery
 // -----------------------------------------------------------------------------
 
+static double tri_orient_eps(struct pt2 a, struct pt2 b, struct pt2 c)
+{
+    double s1 = fabs(b.x - a.x) + fabs(b.y - a.y);
+    double s2 = fabs(c.x - a.x) + fabs(c.y - a.y);
+    return 1e-12 * s1 * s2;
+}
+
+static bool tri_ray_in_open_wedge(
+        struct pt2 v, struct pt2 r_cw, struct pt2 r_ccw, struct pt2 q)
+{
+    if (tri_node_eq(q, r_cw) || tri_node_eq(q, r_ccw)) return false;
+    return pt2_orient(v, r_cw, q) > tri_orient_eps(v, r_cw, q) &&
+           pt2_orient(v, q, r_ccw) > tri_orient_eps(v, q, r_ccw);
+}
+
+static bool tri_ray_along_dir(struct pt2 v, struct pt2 r, struct pt2 q)
+{
+    if (fabs(pt2_orient(v, r, q)) > tri_orient_eps(v, r, q)) return false;
+    return (r.x - v.x) * (q.x - v.x) + (r.y - v.y) * (q.y - v.y) > 0.0;
+}
+
+static bool tri_pinch_invades_corner(
+        const struct tri_node *pool, uint32_t p_idx,
+        struct pt2 v, struct pt2 r_cw, struct pt2 r_ccw)
+{
+    struct pt2 prev = tri_node_pt(pool, pool[p_idx].prev);
+    struct pt2 next = tri_node_pt(pool, pool[p_idx].next);
+    if (tri_ray_in_open_wedge(v, r_cw, r_ccw, prev) ||
+        tri_ray_in_open_wedge(v, r_cw, r_ccw, next))
+        return true;
+
+    return tri_ray_along_dir(v, r_ccw, prev) && tri_ray_along_dir(v, r_cw, next);
+}
+
 static bool tri_invades_ear(
         const struct tri_node *pool, uint32_t p_idx,
         struct pt2 a, struct pt2 b, struct pt2 c)
 {
     struct pt2 p = tri_node_pt(pool, p_idx);
-    if (tri_node_eq(p, a) || tri_node_eq(p, b) || tri_node_eq(p, c)) return false;
+    if (tri_node_eq(p, a)) return tri_pinch_invades_corner(pool, p_idx, a, b, c);
+    if (tri_node_eq(p, b)) return tri_pinch_invades_corner(pool, p_idx, b, c, a);
+    if (tri_node_eq(p, c)) return tri_pinch_invades_corner(pool, p_idx, c, a, b);
 
     struct pt2 prev = tri_node_pt(pool, pool[p_idx].prev);
     struct pt2 next = tri_node_pt(pool, pool[p_idx].next);
     if (pt2_orient(prev, p, next) > 0.0) return false;
 
-    return tri_point_in_tri_cw(a, b, c, p);
+    double eps_ab = -1e-12 * (fabs(b.x - a.x) + fabs(b.y - a.y));
+    double eps_bc = -1e-12 * (fabs(c.x - b.x) + fabs(c.y - b.y));
+    double eps_ca = -1e-12 * (fabs(a.x - c.x) + fabs(a.y - c.y));
+    return pt2_orient(a, b, p) >= eps_ab &&
+           pt2_orient(b, c, p) >= eps_bc &&
+           pt2_orient(c, a, p) >= eps_ca;
 }
 
 static bool tri_is_ear(const struct tri_node *pool, uint32_t ear, bool z_indexed)
@@ -814,12 +930,20 @@ static bool tri_node_ring_contains(
 static bool tri_diagonal_valid(
         const struct tri_node *pool, uint32_t head, uint32_t p_idx, uint32_t q_idx)
 {
+    struct pt2 p = tri_node_pt(pool, p_idx);
+    struct pt2 q = tri_node_pt(pool, q_idx);
+    if (tri_node_eq(p, q)) return false;
+
     if (!tri_locally_inside(pool, p_idx, q_idx) ||
         !tri_locally_inside(pool, q_idx, p_idx))
         return false;
 
-    struct pt2 p = tri_node_pt(pool, p_idx);
-    struct pt2 q = tri_node_pt(pool, q_idx);
+    if (tri_ray_along_dir(p, tri_node_pt(pool, pool[p_idx].prev), q) ||
+        tri_ray_along_dir(p, tri_node_pt(pool, pool[p_idx].next), q) ||
+        tri_ray_along_dir(q, tri_node_pt(pool, pool[q_idx].prev), p) ||
+        tri_ray_along_dir(q, tri_node_pt(pool, pool[q_idx].next), p))
+        return false;
+
     struct pt2 mid = make_pt2(0.5 * p.x + 0.5 * q.x, 0.5 * p.y + 0.5 * q.y);
     if (!tri_node_ring_contains(pool, head, mid)) return false;
 
@@ -832,7 +956,14 @@ static bool tri_diagonal_valid(
             bool touches_pq = tri_node_eq(a, p) || tri_node_eq(a, q) ||
                               tri_node_eq(b, p) || tri_node_eq(b, q);
             if (touches_pq) {
-                if (tri_segs_strict_cross(p, q, a, b)) return false;
+                if ((tri_node_eq(a, p) && tri_node_eq(b, q)) ||
+                    (tri_node_eq(a, q) && tri_node_eq(b, p)) ||
+                    (tri_node_eq(a, p) && tri_ray_along_dir(p, q, b)) ||
+                    (tri_node_eq(b, p) && tri_ray_along_dir(p, q, a)) ||
+                    (tri_node_eq(a, q) && tri_ray_along_dir(q, p, b)) ||
+                    (tri_node_eq(b, q) && tri_ray_along_dir(q, p, a)) ||
+                    tri_segs_strict_cross(p, q, a, b))
+                    return false;
             }
             else if (tri_segs_intersect(p, q, a, b)) {
                 return false;
@@ -922,6 +1053,35 @@ static void tri_earcut_component(
         while (n > 3 && steps < max_steps) {
             uint32_t prev = pool->v[ear].prev;
             uint32_t next = pool->v[ear].next;
+            uint32_t next2 = pool->v[next].next;
+            uint32_t prev2 = pool->v[prev].prev;
+
+            if (tri_node_eq(tri_node_pt(pool->v, prev), tri_node_pt(pool->v, next))) {
+                uint32_t after = next2;
+                tri_unlink_node(pool->v, ear, z_indexed);
+                tri_unlink_node(pool->v, next, z_indexed);
+                n -= 2;
+                steps++;
+                ear = after;
+                stop = ear;
+                continue;
+            }
+            if (tri_node_eq(tri_node_pt(pool->v, ear), tri_node_pt(pool->v, next2))) {
+                tri_unlink_node(pool->v, next, z_indexed);
+                tri_unlink_node(pool->v, next2, z_indexed);
+                n -= 2;
+                steps++;
+                stop = ear;
+                continue;
+            }
+            if (tri_node_eq(tri_node_pt(pool->v, ear), tri_node_pt(pool->v, prev2))) {
+                tri_unlink_node(pool->v, prev, z_indexed);
+                tri_unlink_node(pool->v, prev2, z_indexed);
+                n -= 2;
+                steps++;
+                stop = ear;
+                continue;
+            }
 
             if (tri_is_ear(pool->v, ear, z_indexed)) {
                 tri_emit_cw(out, pool->v, prev, ear, next);
@@ -1144,7 +1304,29 @@ bool poly_triangulate(const struct poly *poly, struct poly_mesh *out)
             uint32_t hole_head = tri_build_ring_nodes(
                     &pool, pts.v, hr->off, hr->len, hole_orig_base);
             uint32_t hole_k = hole_head + hr->max_x_idx;
-            uint32_t m_idx = tri_find_hole_bridge(pool.v, hole_k, outer_head);
+            uint32_t m_idx = tri_nil;
+
+            // Prefer an existing shared vertex so touching holes splice with zero bridge edge.
+            uint32_t h_cur = hole_head;
+            do {
+                struct pt2 hp = tri_node_pt(pool.v, h_cur);
+                uint32_t o_cur = outer_head;
+                do {
+                    if (tri_node_eq(hp, tri_node_pt(pool.v, o_cur)) &&
+                        tri_locally_inside(pool.v, o_cur, pool.v[h_cur].next) &&
+                        tri_locally_inside(pool.v, o_cur, pool.v[h_cur].prev)) {
+                        hole_k = h_cur;
+                        m_idx = o_cur;
+                        break;
+                    }
+                    o_cur = pool.v[o_cur].next;
+                } while (o_cur != outer_head);
+                if (m_idx != tri_nil) break;
+                h_cur = pool.v[h_cur].next;
+            } while (h_cur != hole_head);
+
+            if (m_idx == tri_nil)
+                m_idx = tri_find_hole_bridge(pool.v, hole_k, outer_head);
             if (m_idx == tri_nil) continue;
 
             tri_splice_bridge(&pool, m_idx, hole_k);

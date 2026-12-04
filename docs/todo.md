@@ -20,13 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Geom — 2D Geometry, Curves, Paths, Booleans, & Ellipses
 
-- **`[neon]` Implement `geom/bool` 2D sweep-line booleans + `bool_fuzz`**:
-  - Implement `src/geom/bool.{h,c}` (`poly_bool()` union/intersect/diff/xor and
-    `poly_clean()` via Martinez-Rueda–Feito sweep-line on `2^30` quantized
-    `int64_t` grid with `__int128` predicates/splits, coincident wall rules,
-    sharpest-turn + pinch-split contour chaining, and hard split cap).
-  - Add `test/geom/bool_test.c` with `bool_fuzz`, mutation verification, and
-    `make check`.
 - **`[neon]` Wire `engine/render` & `quad_prim.frag` (`render_ellipse`, `render_poly*`, `render_path*`, `wrap_x`/`wrap_y`)**:
   - Replace `.wrap` with `.wrap_x, .wrap_y` in
     [`src/engine/render.h`](../src/engine/render.h) and

@@ -13,3 +13,4 @@
 #include "geom/path.h"
 #include "geom/poly.h"
 #include "geom/tri.h"
+#include "geom/bool.h"
