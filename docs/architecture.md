@@ -1,7 +1,7 @@
 # Architecture
 
-Locus is structured as five library modules (`utils`, `engine`, `ui`, `ux`,
-`editor`) plus a thin executable entrypoint (`locus`), compiled as unity
+Locus is structured as six library modules (`utils`, `geom`, `engine`, `ui`,
+`ux`, `editor`) plus a thin executable entrypoint (`locus`), compiled as unity
 translation units into `liblocus.a` with baked binary resources (`#embed` into
 `.rodata`) in a single portable executable.
 
@@ -83,8 +83,8 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Centralized includes**: Individual `src/<mod>/*.h` and `src/<mod>/*.c` files
   do not manage their own `#include`s; dependencies are ordered once in
   `src/<mod>.h` and `src/<mod>.c`.
-- **Cycle breaking via `types.h`**: `engine/types.h`, `ui/types.h`, and
-  `ux/types.h` isolate base types/enums so sibling sub-headers—or other modules
+- **Cycle breaking via `types.h`**: `geom/types.h`, `engine/types.h`,
+  `ui/types.h`, and `ux/types.h` isolate base types/enums so sibling sub-headers—or other modules
   needing only types—can include `<mod>/types.h` without pulling the full
   `src/<mod>.h` umbrella and creating header cycles.
 - **Pros**: Fast clean builds, zero per-file `#include` bookkeeping, cross-file
@@ -93,8 +93,8 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Watch-out**: Declarations, `static` names, and macros carry across files
   within the same unity TU; `#undef` local helper macros at EOF.
 
-`build/liblocus.a` archives `common.o`, `utils.o`, `editor.o`, `ui.o`, `ux.o`,
-and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
+`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `editor.o`, `ui.o`,
+`ux.o`, and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
 Both `build/locus` and `build/test/*` link against `liblocus.a` (with a
 white-box build exception in `Makefile` for `test/engine`, which includes
 `src/engine.c` directly).

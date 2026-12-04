@@ -645,6 +645,140 @@ static void t_path_extrude_closed_and_degenerate(void)
     }
 }
 
+static void path_check_nonneg_orient(struct test_loc loc, const struct path_mesh *mesh)
+{
+    test_scope_push(loc, "verts=%zu elems=%zu", mesh->verts.len, mesh->elems.len);
+    for (size_t i = 0; i + 2 < mesh->elems.len; i += 3) {
+        struct path_vert a = mesh->verts.v[mesh->elems.v[i]];
+        struct path_vert b = mesh->verts.v[mesh->elems.v[i + 1]];
+        struct path_vert c = mesh->verts.v[mesh->elems.v[i + 2]];
+        double area2 = pt2_orient(
+                make_pt2(a.x, a.y), make_pt2(b.x, b.y), make_pt2(c.x, c.y));
+        expect_ge_f(area2, -1e-9, "tri %zu orient=%g", i / 3, area2);
+    }
+    test_scope_pop();
+}
+
+static void t_path_extrude_ubend(void)
+{
+    static constexpr enum path_join joins[] = {
+        path_join_miter, path_join_bevel, path_join_round,
+    };
+    static constexpr enum path_align aligns[] = {
+        path_align_center, path_align_left, path_align_right,
+    };
+
+    // Open short U-bend where d_fwd(join1) + d_back(join2) = 20 > seg1.len = 12.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt2(0.0, 0.0));
+        path_push(&p, make_pt2(0.0, 10.0));
+        path_push(&p, make_pt2(12.0, 10.0));
+        path_push(&p, make_pt2(12.0, 0.0));
+
+        locus_cleanup(path_mesh_free) struct path_mesh mesh = {0};
+        for (size_t j = 0; j < array_len(joins); ++j) {
+            for (size_t a = 0; a < array_len(aligns); ++a) {
+                path_extrude(&p, &mesh, (struct path_extrude_opts) {
+                    .width = 20.0,
+                    .tol = 0.25,
+                    .join = joins[j],
+                    .align = aligns[a],
+                });
+                path_check_mesh_valid(test_loc_here(), &mesh, true);
+                path_check_nonneg_orient(test_loc_here(), &mesh);
+                expect_gt(mesh.elems.len, 0U);
+                expect_gt(path_mesh_signed_area(&mesh), 0.0);
+            }
+        }
+    }
+
+    // Tight closed U-bend / C-shape (exercises wrap-around rail tracking on segs[0]).
+    {
+        static const struct pt2 c_pts[] = {
+            { 0.0, 0.0 },
+            { 50.0, 0.0 },
+            { 50.0, 12.0 },
+            { 15.0, 12.0 },
+            { 15.0, 24.0 },
+            { 50.0, 24.0 },
+            { 50.0, 36.0 },
+            { 0.0, 36.0 },
+        };
+        locus_cleanup(path_free) struct path p = { .closed = true };
+        path_add_pts(&p, c_pts, array_len(c_pts));
+
+        locus_cleanup(path_mesh_free) struct path_mesh mesh = {0};
+        for (size_t j = 0; j < array_len(joins); ++j) {
+            for (size_t a = 0; a < array_len(aligns); ++a) {
+                path_extrude(&p, &mesh, (struct path_extrude_opts) {
+                    .width = 20.0,
+                    .tol = 0.25,
+                    .join = joins[j],
+                    .align = aligns[a],
+                });
+                path_check_mesh_valid(test_loc_here(), &mesh, true);
+                path_check_nonneg_orient(test_loc_here(), &mesh);
+                expect_gt(mesh.elems.len, 0U);
+                expect_gt(path_mesh_signed_area(&mesh), 0.0);
+            }
+        }
+    }
+}
+
+static void t_path_extrude_budget_rollback(void)
+{
+    // 1. Round-join path exceeding path_max_verts rolls back cleanly to zero.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        for (size_t i = 0; i < 16384; ++i)
+            path_push(&p, make_pt2((double) i * 10.0, (i & 1) ? 10.0 : 0.0));
+
+        locus_cleanup(path_mesh_free) struct path_mesh mesh = {0};
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 20.0,
+            .tol = 1e-4,
+            .join = path_join_round,
+        });
+        expect_eq(mesh.verts.len, 0U);
+        expect_eq(mesh.elems.len, 0U);
+    }
+
+    // 2. Pre-populated output (via ring 0 of poly_extrude_rings) rolls back ring 1
+    //    atomically when segment emission hits path_max_verts.
+    {
+        locus_cleanup(poly_free) struct poly poly = {0};
+        poly_add_rect(&poly, 0.0, 0.0, 40.0, 40.0, poly_ring_outer);
+
+        locus_cleanup(path_mesh_free) struct path_mesh base = {0};
+        poly_extrude_rings(&poly, &base, (struct path_extrude_opts) {
+            .width = 4.0,
+            .join = path_join_miter,
+        });
+        require(expect_gt(base.verts.len, 0U));
+        require(expect_gt(base.elems.len, 0U));
+
+        // Add collinear points on top/bottom edges so joins emit 0 verts and the
+        // segment quad loop exhausts path_max_verts (4 * 262145 > 1 << 20).
+        constexpr size_t seg_n = (1u << 18) + 1;
+        locus_cleanup(arr_cleanup) pt2_arr ring1 = {0};
+        arr_reserve(&ring1, seg_n + 2);
+        for (size_t i = 0; i < seg_n; ++i)
+            arr_push(&ring1, make_pt2(100.0 + (double) i, 0.0));
+        arr_push(&ring1, make_pt2(100.0 + (double) (seg_n - 1), 20.0));
+        arr_push(&ring1, make_pt2(100.0, 20.0));
+        poly_add_ring(&poly, ring1.v, ring1.len, poly_ring_outer);
+
+        locus_cleanup(path_mesh_free) struct path_mesh mesh = {0};
+        poly_extrude_rings(&poly, &mesh, (struct path_extrude_opts) {
+            .width = 4.0,
+            .join = path_join_miter,
+        });
+        expect_eq(mesh.verts.len, base.verts.len);
+        expect_eq(mesh.elems.len, base.elems.len);
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -746,5 +880,7 @@ static const struct test_case path_tests[] = {
     test_case(path_extrude_joins),
     test_case(path_extrude_caps),
     test_case(path_extrude_closed_and_degenerate),
+    test_case(path_extrude_ubend),
+    test_case(path_extrude_budget_rollback),
     test_fuzz_case(path_fuzz),
 };

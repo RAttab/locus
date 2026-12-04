@@ -78,7 +78,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 (`-ggdb -march=native -std=gnu23 -fstrict-flex-arrays=3 -MMD -MP` plus strict
 `WARN_CFLAGS` with `-Werror` and `-Wtrampolines`):
 
-1. **Release build (`$(PREFIX)/`)**: `src/{common,utils,editor,ui,ux,engine}.c`
+1. **Release build (`$(PREFIX)/`)**: `src/{common,utils,geom,editor,ui,ux,engine}.c`
    -> `$(PREFIX)/obj/*.o` -> `$(PREFIX)/liblocus.a` using `CFLAGS` (`BASE_CFLAGS`
    + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`). Links
    `$(PREFIX)/locus` (`locus-main.o`, `locus.o`, `liblocus.a`) and
@@ -104,7 +104,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
-| `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils ui engine ux`). |
+| `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom ui engine ux`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
 | `make san-<name>` | Build and run a single sanitizer test binary `build/san/test/<name>`. |
@@ -128,7 +128,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
-| `TEST` | `utils ui engine ux` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
+| `TEST` | `utils geom ui engine ux` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
 | `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-s ring -k basics" test-utils`). |
 | `FUZZ_ITERS` | `2000` | Iteration count passed via `FUZZ_ARGS` (`--iters $(FUZZ_ITERS)`). |
 | `FUZZ_ARGS` | `--fuzz --seed random --iters $(FUZZ_ITERS)` | Flags passed to test binaries by `fuzz` and `fuzz-san` targets. |

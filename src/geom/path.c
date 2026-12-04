@@ -120,6 +120,8 @@ struct path_seg
     struct pt2 start_l, start_r;
     struct pt2 end_l, end_r;
     double len;
+    double start_used_l, start_used_r;
+    double end_used_l, end_used_r;
     float u_start, u_end;
 };
 
@@ -153,9 +155,14 @@ void path_mesh_clear(struct path_mesh *mesh)
     arr_clear(&mesh->elems);
 }
 
-static bool path_has_budget(const struct path_extrude_ctx *ctx, size_t extra_verts)
+static bool path_has_budget(struct path_extrude_ctx *ctx, size_t extra_verts)
 {
-    return !ctx->overflow && ctx->out->verts.len + extra_verts <= path_max_verts;
+    if (ctx->overflow || extra_verts > path_max_verts ||
+        ctx->out->verts.len > path_max_verts - extra_verts) {
+        ctx->overflow = true;
+        return false;
+    }
+    return true;
 }
 
 static uint32_t path_emit_vert(
@@ -455,16 +462,28 @@ static void path_extrude_join(
     double off_in = left_outer ? ctx->off_r : ctx->off_l;
 
     // Inner-corner fold clamp: if the inner miter point overshoots either
-    // adjacent segment length, clamp to P so segment quads cannot bowtie/invert.
+    // adjacent segment's remaining rail length, clamp to P so segment quads
+    // cannot bowtie/invert.
     struct pt2 m_in = p;
     bool inner_clamped = true;
     if (denom > path_denom_eps && off_in != 0.0) {
         struct pt2 cand = pt2_add(p, pt2_scale(m, off_in / denom));
         double d_back = pt2_dot(pt2_sub(p, cand), t1);
         double d_fwd = pt2_dot(pt2_sub(cand, p), t2);
-        if (pt2_finite(cand) && d_back <= prev->len && d_fwd <= next->len) {
+        double avail_prev = prev->len - (left_outer ? prev->start_used_r : prev->start_used_l);
+        double avail_next = next->len - (left_outer ? next->end_used_r : next->end_used_l);
+        if (pt2_finite(cand) && d_back >= 0.0 && d_fwd >= 0.0 &&
+                d_back <= avail_prev && d_fwd <= avail_next) {
             m_in = cand;
             inner_clamped = false;
+            if (left_outer) {
+                prev->end_used_r = d_back;
+                next->start_used_r = d_fwd;
+            }
+            else {
+                prev->end_used_l = d_back;
+                next->start_used_l = d_fwd;
+            }
         }
     }
 
@@ -639,27 +658,40 @@ static void path_extrude_ring_append(
         else if (ctx.cap == path_cap_round) {
             path_extrude_round_cap(
                     &ctx, first->p0, first->dir, first->norm, first->u_start, false);
-            path_extrude_round_cap(
-                    &ctx, last->p1, last->dir, last->norm, last->u_end, true);
+            if (!ctx.overflow) {
+                path_extrude_round_cap(
+                        &ctx, last->p1, last->dir, last->norm, last->u_end, true);
+            }
         }
     }
 
     // Closed loops bridge (segs[n-1], segs[0]) at i == 0; open paths join i >= 1.
-    for (size_t i = closed ? 0 : 1; i < segs.len; ++i) {
+    for (size_t i = closed ? 0 : 1; i < segs.len && !ctx.overflow; ++i) {
         size_t prev_idx = (i == 0) ? (segs.len - 1) : (i - 1);
         struct path_seg *prev = &segs.v[prev_idx];
         struct path_seg *next = &segs.v[i];
         path_extrude_join(&ctx, prev, next, next->p0, next->u_start);
-        if (ctx.overflow) break;
     }
 
-    for (size_t i = 0; i < segs.len; ++i) {
+    for (size_t i = 0; i < segs.len && !ctx.overflow; ++i) {
         if (!path_has_budget(&ctx, 4)) break;
         const struct path_seg *seg = &segs.v[i];
         uint32_t v0 = path_emit_vert(&ctx, seg->start_l, seg->u_start, 0.0f, -1.0f);
         uint32_t v1 = path_emit_vert(&ctx, seg->end_l, seg->u_end, 0.0f, -1.0f);
         uint32_t v2 = path_emit_vert(&ctx, seg->end_r, seg->u_end, 1.0f, +1.0f);
         uint32_t v3 = path_emit_vert(&ctx, seg->start_r, seg->u_start, 1.0f, +1.0f);
+        // Flip quad diagonal when an outer miter + clamped inner corner makes v1 or v3 reflex.
+        double a0 = pt2_orient(seg->start_l, seg->end_l, seg->end_r);
+        double a1 = pt2_orient(seg->start_l, seg->end_r, seg->start_r);
+        if (a0 < 0.0 || a1 < 0.0) {
+            double b0 = pt2_orient(seg->start_l, seg->end_l, seg->start_r);
+            double b1 = pt2_orient(seg->end_l, seg->end_r, seg->start_r);
+            if (b0 >= 0.0 && b1 >= 0.0) {
+                path_emit_tri(&ctx, v0, v1, v3);
+                path_emit_tri(&ctx, v1, v2, v3);
+                continue;
+            }
+        }
         path_emit_tri(&ctx, v0, v1, v2);
         path_emit_tri(&ctx, v0, v2, v3);
     }

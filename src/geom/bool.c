@@ -411,6 +411,14 @@ static void bool_tree_erase(
     bool_tree_rebalance(t, p);
 }
 
+static uint32_t bool_tree_first(const struct bool_tree *t)
+{
+    uint32_t cur = t->root;
+    while (cur != bool_nil && t->nodes.v[cur].left != bool_nil)
+        cur = t->nodes.v[cur].left;
+    return cur;
+}
+
 static uint32_t bool_tree_prev(const struct bool_tree *t, uint32_t u)
 {
     if (u == bool_nil) return bool_nil;
@@ -1282,14 +1290,12 @@ static bool bool_noding_pass(
     locus_cleanup(arr_cleanup) bool_i64_arr vert_ys = {0};
     locus_cleanup(arr_cleanup) bool_u32_arr vert_segs = {0};
     locus_cleanup(arr_cleanup) bool_u32_arr hit_segs = {0};
-    locus_cleanup(arr_cleanup) bool_u32_arr left_segs = {0};
 
     while (heap.len > 0) {
         int64_t x_s = heap.v[0].x;
         arr_clear(&y_pts);
         arr_clear(&vert_ys);
         arr_clear(&vert_segs);
-        arr_clear(&left_segs);
 
         // 1. Removals at x_s.
         while (heap.len > 0 && heap.v[0].x == x_s && heap.v[0].kind == bool_ev_right) {
@@ -1326,14 +1332,11 @@ static bool bool_noding_pass(
             arr_push(&vert_ys, v.p1.y);
 
             arr_clear(&hit_segs);
-            uint32_t cur = bool_tree_lower_bound(&tree, segs->v, x_s, v.p0.y);
             // If an earlier snap-rounded split inverted active tree order, fall back
             // to an in-order scan without early break so no crossing is missed.
-            if (*need_resweep) {
-                cur = tree.root;
-                while (cur != bool_nil && tree.nodes.v[cur].left != bool_nil)
-                    cur = tree.nodes.v[cur].left;
-            }
+            uint32_t cur = *need_resweep
+                ? bool_tree_first(&tree)
+                : bool_tree_lower_bound(&tree, segs->v, x_s, v.p0.y);
             while (cur != bool_nil) {
                 uint32_t h_id = tree.nodes.v[cur].seg;
                 struct bool_seg h = segs->v[h_id];
@@ -1380,7 +1383,6 @@ static bool bool_noding_pass(
 
             arr_push(&y_pts, s.p0.y);
             uint32_t u = bool_tree_insert(&tree, segs->v, ev.seg, x_s);
-            arr_push(&left_segs, ev.seg);
 
             uint32_t prev = bool_tree_prev(&tree, u);
             uint32_t prev_seg = (prev != bool_nil) ? tree.nodes.v[prev].seg : bool_nil;
@@ -1410,14 +1412,20 @@ static bool bool_noding_pass(
             arr_push(&vert_ys, yp);
 
             arr_clear(&hit_segs);
-            uint32_t cur = bool_tree_lower_bound(&tree, segs->v, x_s, yp);
+            uint32_t cur = *need_resweep
+                ? bool_tree_first(&tree)
+                : bool_tree_lower_bound(&tree, segs->v, x_s, yp);
             while (cur != bool_nil) {
                 uint32_t h_id = tree.nodes.v[cur].seg;
                 struct bool_seg h = segs->v[h_id];
                 int64_t dx = h.p1.x - h.p0.x;
                 int64_t dy = h.p1.y - h.p0.y;
                 bool_i128 num = (bool_i128) h.p0.y * dx + (bool_i128) dy * (x_s - h.p0.x);
-                if (num != (bool_i128) yp * dx) break;
+                if (num != (bool_i128) yp * dx) {
+                    if (!*need_resweep) break;
+                    cur = bool_tree_next(&tree, cur);
+                    continue;
+                }
                 if (h.p0.x < x_s && h.p1.x > x_s) arr_push(&hit_segs, h_id);
                 cur = bool_tree_next(&tree, cur);
             }
@@ -1481,16 +1489,18 @@ static bool bool_noding_pass(
 static bool bool_node_all(bool_seg_arr *segs, size_t split_budget)
 {
     size_t splits = 0;
+    bool need_resweep = false;
     for (size_t pass = 0; pass < bool_max_noding_passes; ++pass) {
         bool_compact_dedup_segs(segs);
         if (!segs->len) return true;
 
-        bool need_resweep = false;
+        need_resweep = false;
         if (!bool_noding_pass(segs, &need_resweep, &splits, split_budget))
             return false;
         if (!need_resweep) break;
     }
 
+    if (need_resweep) return false;
     bool_compact_dedup_segs(segs);
     return true;
 }

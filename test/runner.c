@@ -308,6 +308,7 @@ static bool test_run_case(
     if (!use_afl) test_stderr_end(cap, test_ctx.asserts.case_failures > 0);
 
     test_ctx.scope.len = 0;
+    test_fuzz_watchdog_disarm();
     test_ctx.runner.case_name = nullptr;
     return test_ctx.asserts.case_failures == 0;
 }

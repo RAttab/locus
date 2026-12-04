@@ -250,6 +250,7 @@ float sd_ellipse(vec2 p, vec2 r)
     }
 
     float e0 = r.x;                         // [px] major semi-axis (> 0)
+    if (e0 <= 1e-4) return length(p) - e0;
     if (abs(r.x - r.y) <= 1e-4 * e0) {
         return length(p) - e0;
     }

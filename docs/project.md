@@ -51,7 +51,7 @@ flattening, path stroke extrusion, multi-ring polygons, earcut triangulation,
 and Martinez-Rueda-Feito boolean operations), `engine` (windowed
 HiDPI GLFW + headless EGL context, OpenGL 4.5 DSA SSBO quad/mesh renderer with
 clip/projection stacks, analytic SDF primitives (`render_rect`, `render_line`,
-`render_circle`, ellipse), path and polygon meshes (`render_path`, `render_poly`),
+`render_circle`, `render_ellipse`), path and polygon meshes (`render_path`, `render_poly`),
 linear/sRGB premultiplied compositing, and nested `render_target` FBOs, hybrid
 raster/SDF FreeType atlas, one-shot `worker` threads), `ui` (proportional
 layout and widgets), `ux` (slot manager, toolbar skeleton, showcase panel,

@@ -134,7 +134,7 @@ section when empty). Tasks are tagged by execution tier (see
   texture loading, and searchable browser panel.
 - **Curves & patterned strokes (`engine/render`)**: Bézier/spline flattening
   into anti-aliased extruded triangle ribbons with arc-length repeating textures
-  and curved area boundaries on top of `render_mesh()` and the `Meshes` stage.
+  and curved area boundaries on top of `geom` and `render_poly()`/`render_path()`.
 - **Core map primitives & tools**:
   - **Areas** (polygon/rect/freeform rooms & terrain, holes, textured fills)
   - **Lines** (walls, paths, variable-width textured strokes, occluder flags)

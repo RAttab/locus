@@ -5,8 +5,6 @@
 
 #include "geom.h"
 
-#include <float.h>
-
 #include "geom/curve.c"
 #include "geom/path.c"
 #include "geom/poly.c"

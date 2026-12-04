@@ -1764,6 +1764,44 @@ static void t_render_ellipse_gl(void)
     render_check_px(test_loc_here(), &img2, 192, 155, green, 0); // between inner_ry=18 and outer_ry=24
     render_check_px(test_loc_here(), &img2, 192, 148, bg, 0);
 
+    // 3. Tiny-radius ellipse and pinhole subnormal/tiny cutout must stay finite (no NaN/black).
+    render_target_begin(rt, bg);
+    l = render_layer_push(1);
+
+    render_rect(l, make_rect(32, 32, 64, 32), (struct render_rect_opts) { .fill = blue });
+    render_ellipse(l, make_pt2(48.0, 48.0), 1e-5, 1e-6, (struct render_ellipse_opts) {
+        .fill = red,
+    });
+    render_ellipse(l, make_pt2(80.5, 48.5), 1e-5, 1e-6, (struct render_ellipse_opts) {
+        .fill = red,
+    });
+
+    render_ellipse(l, make_pt2(128.0, 128.0), 24.0, 12.0, (struct render_ellipse_opts) {
+        .fill = green, .inner_rx = 1e-35, .inner_ry = 0.5e-35,
+    });
+    render_ellipse(l, make_pt2(192.0, 128.0), 24.0, 12.0, (struct render_ellipse_opts) {
+        .fill = green, .inner_rx = 1e-40, .inner_ry = 0.5e-40,
+    });
+
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img3 = render_target_read(rt);
+    require(!image_is_nil(img3));
+
+    render_check_px(test_loc_here(), &img3, 48, 48, blue, 0);
+    struct rgba tiny_ctr = *image_at(&img3, 80, 48);
+    expect_gt(tiny_ctr.r, 100);
+    expect_gt(tiny_ctr.b, 100);
+    expect_eq(tiny_ctr.a, 255);
+
+    for (uint32_t y = 122; y < 134; ++y) {
+        for (uint32_t x = 114; x < 142; ++x)
+            render_check_px(test_loc_here(), &img3, x, y, green, 0);
+        for (uint32_t x = 178; x < 206; ++x)
+            render_check_px(test_loc_here(), &img3, x, y, green, 0);
+    }
+
     render_target_free(rt);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
     engine_close();
