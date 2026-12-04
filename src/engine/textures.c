@@ -91,9 +91,8 @@ uint32_t render_tex_alloc(const struct image *img, struct render_tex_alloc_opts 
 
     if (levels > 1) glGenerateTextureMipmap(tex);
 
-    GLint gl_wrap = textures_gl_wrap(opts.wrap);
-    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, gl_wrap);
-    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, gl_wrap);
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, textures_gl_wrap(opts.wrap_x));
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, textures_gl_wrap(opts.wrap_y));
     glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, textures_gl_min_filter(opts.filter, levels > 1));
     glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, textures_gl_mag_filter(opts.filter));
 

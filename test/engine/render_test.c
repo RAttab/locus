@@ -1091,7 +1091,8 @@ static void t_render_mesh_textured_and_edge_aa_gl(void)
     *image_at(&tile, 1, 1) = blue;
 
     uint32_t tex = render_tex_alloc(&tile, (struct render_tex_alloc_opts) {
-        .wrap = render_wrap_repeat,
+        .wrap_x = render_wrap_repeat,
+        .wrap_y = render_wrap_repeat,
         .filter = render_filter_nearest,
         .no_mipmaps = true,
     });
@@ -1488,6 +1489,464 @@ static void t_render_prim_options_gl(void)
 
     render_tex_free(tex);
     render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_render_prim_ellipses_and_geom_meshes(void)
+{
+    engine_test_begin();
+
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+    const struct rgba white = rgba_white();
+
+    render_layer base = render_layer_push(4);
+    const struct render_layer_buf *b0 = &render_active_pass()->buf[base];
+    const struct render_layer_buf *b1 = &render_active_pass()->buf[base + 1];
+    const struct render_layer_buf *b2 = &render_active_pass()->buf[base + 2];
+    const struct render_layer_buf *b3 = &render_active_pass()->buf[base + 3];
+
+    // 1. CPU circle fast-path: rx == ry (solid and circular inner) emits render_quad_circle.
+    render_ellipse(base, make_pt2(100.5, 200.5), 32.0, 32.0, (struct render_ellipse_opts) {
+        .fill = red, .edge = blue, .stroke = white, .stroke_width = 2.0f,
+        .inner_rx = 12.0, .inner_ry = 12.0,
+    });
+    require(expect_eq(b0->quads.len, 1U));
+    expect_eq(b0->quads.v[0].meta[2], (uint32_t) render_quad_circle);
+    expect_near(b0->quads.v[0].rect[0], 100.5, 1e-4);
+    expect_near(b0->quads.v[0].rect[1], 200.5, 1e-4);
+    expect_near(b0->quads.v[0].rect[2], 32.0, 1e-4);
+    expect_near(b0->quads.v[0].aux0[0], 12.0, 1e-4);
+    expect_eq(b0->quads.v[0].meta[3], rgba_pack(white));
+
+    // Circular outer with elliptical inner hole must NOT take circle fast-path.
+    render_ellipse(base, make_pt2(50.0, 50.0), 30.0, 30.0, (struct render_ellipse_opts) {
+        .fill = red, .inner_rx = 18.0, .inner_ry = 8.0,
+    });
+    require(expect_eq(b0->quads.len, 2U));
+    expect_eq(b0->quads.v[1].meta[2], (uint32_t) render_quad_ellipse);
+
+    // 2. ry > rx canonicalization: swaps outer & inner radii and rotates +pi/2.
+    render_ellipse(base + 1, make_pt2(120.0, 80.0), 15.0, 60.0, (struct render_ellipse_opts) {
+        .fill = red, .inner_rx = 6.0, .inner_ry = 24.0, .angle = 0.0f,
+    });
+    require(expect_eq(b1->quads.len, 1U));
+    expect_eq(b1->quads.v[0].meta[2], (uint32_t) render_quad_ellipse);
+    expect_near(b1->quads.v[0].rect[2], 60.0, 1e-4);
+    expect_near(b1->quads.v[0].rect[3], 15.0, 1e-4);
+    expect_near(b1->quads.v[0].aux0[0], 24.0, 1e-4);
+    expect_near(b1->quads.v[0].aux0[1], 6.0, 1e-4);
+    expect_near(b1->quads.v[0].aux1[0], 0.0, 1e-4); // cos(pi/2)
+    expect_near(b1->quads.v[0].aux1[1], 1.0, 1e-4); // sin(pi/2)
+
+    // 3. Guards: non-finite / <= 0 inputs skip or sanitize safely without NaN/Inf.
+    render_ellipse(base + 1, make_pt2(NAN, 10.0), 20.0, 10.0,
+            (struct render_ellipse_opts) { .fill = red });
+    render_ellipse(base + 1, make_pt2(10.0, INFINITY), 20.0, 10.0,
+            (struct render_ellipse_opts) { .fill = red });
+    render_ellipse(base + 1, make_pt2(10.0, 10.0), 0.0, 10.0,
+            (struct render_ellipse_opts) { .fill = red });
+    render_ellipse(base + 1, make_pt2(10.0, 10.0), 20.0, -5.0,
+            (struct render_ellipse_opts) { .fill = red });
+    render_ellipse(base + 1, make_pt2(10.0, 10.0), INFINITY, 10.0,
+            (struct render_ellipse_opts) { .fill = red });
+    render_ellipse(base + 1, make_pt2(10.0, 10.0), 20.0, 10.0,
+            (struct render_ellipse_opts) { .fill = red, .area = make_render_proj(0, 0, -1, 10) });
+    expect_eq(b1->quads.len, 1U);
+
+    // Non-finite angle/inner/stroke sanitize to 0 on an otherwise valid ellipse.
+    render_ellipse(base + 1, make_pt2(10.0, 10.0), 10.0, 20.0, (struct render_ellipse_opts) {
+        .fill = red, .stroke = white, .stroke_width = NAN,
+        .inner_rx = NAN, .inner_ry = 5.0, .angle = NAN,
+    });
+    require(expect_eq(b1->quads.len, 2U));
+    expect_near(b1->quads.v[1].aux0[0], 0.0, 1e-5);
+    expect_near(b1->quads.v[1].aux0[1], 0.0, 1e-5);
+    expect_near(b1->quads.v[1].aux0[2], 0.0, 1e-5);
+    expect_near(b1->quads.v[1].aux1[0], 0.0, 1e-5);
+    expect_near(b1->quads.v[1].aux1[1], 1.0, 1e-5);
+
+    // 4. Poly / poly_mesh staging, nil color rules, UV modes, and guards.
+    locus_cleanup(poly_free) struct poly poly = {0};
+    poly_add_rect(&poly, 10.0, 20.0, 40.0, 20.0, poly_ring_outer);
+
+    // Nil color with tex == 0 emits nothing; tex != 0 defaults to white.
+    render_poly(base + 2, &poly, (struct render_poly_opts) {0});
+    expect_eq(b2->verts.len, 0U);
+    render_poly(base + 2, &poly, (struct render_poly_opts) { .tex = 7 });
+    require(expect_eq(b2->verts.len, 4U));
+    require(expect_eq(b2->cmds.len, 1U));
+    expect_eq(b2->cmds.v[0].flags, 1U); // mesh_flag_tex only (no edge_aa)
+    expect_eq(b2->verts.v[0].rgba, rgba_pack(white));
+    // Planar bbox [0..1] UVs: (10,20)->(0,0), (50,40)->(1,1).
+    expect_near(b2->verts.v[0].uv[0], 0.0, 1e-5);
+    expect_near(b2->verts.v[0].uv[1], 0.0, 1e-5);
+    expect_near(b2->verts.v[2].uv[0], 1.0, 1e-5);
+    expect_near(b2->verts.v[2].uv[1], 1.0, 1e-5);
+
+    // Rotated tiled UVs (+pi/2 CW in Y-down): (50, 20) rel (10, 20) = (40, 0) -> lx=0, ly=-40.
+    render_poly(base + 2, &poly, (struct render_poly_opts) {
+        .color = red, .tex = 8,
+        .uv = { .x = 10.0, .y = 20.0, .w = 20.0, .h = 10.0, .angle = f32_pi * 0.5f },
+    });
+    require(expect_eq(b2->verts.len, 8U));
+    expect_near(b2->verts.v[5].uv[0], 0.0, 1e-5);
+    expect_near(b2->verts.v[5].uv[1], -4.0, 1e-5);
+
+    // Invalid poly_mesh (bad elem index, non-finite vertex) emits nothing.
+    struct pt2 bad_pts[] = { make_pt2(0, 0), make_pt2(10, 0), make_pt2(0, 10) };
+    uint32_t bad_elems[] = { 0, 1, 99 };
+    struct poly_mesh bad_pm = {
+        .verts = { .v = bad_pts, .len = 3, .cap = 3 },
+        .elems = { .v = bad_elems, .len = 3, .cap = 3 },
+    };
+    render_poly_mesh(base + 2, &bad_pm, (struct render_poly_opts) { .color = red });
+    expect_eq(b2->verts.len, 8U);
+
+    // 5. Path / path_mesh staging sets edge_aa (flags bit 1) and guards invalid input.
+    locus_cleanup(path_free) struct path path = {0};
+    path_push(&path, make_pt2(10.0, 10.0));
+    path_push(&path, make_pt2(110.0, 10.0));
+
+    render_path(base + 3, &path, (struct render_path_opts) { .width = 8.0 }); // nil color, no tex
+    expect_eq(b3->verts.len, 0U);
+    render_path(base + 3, &path, (struct render_path_opts) {
+        .tex = 5, .width = 8.0, .tile_len = 16.0,
+    });
+    expect_gt(b3->verts.len, 0U);
+    require(expect_eq(b3->cmds.len, 1U));
+    expect_eq(b3->cmds.v[0].flags, 3U); // mesh_flag_tex | mesh_flag_edge_aa
+
+    render_layer_pop();
+    render_draw();
+    render_clear();
+
+    engine_test_end();
+    // Verify render_close() freed all internal scratch buffers.
+    expect_null(render.scratch.poly.verts.v);
+    expect_null(render.scratch.poly.elems.v);
+    expect_null(render.scratch.path.verts.v);
+    expect_null(render.scratch.path.elems.v);
+    expect_null(render.scratch.verts.v);
+}
+
+static void t_render_ellipse_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(256, 256),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(256, 256),
+        .fmt = render_target_fmt_srgb8,
+        .samples = 0, // Non-MSAA verifies analytical SDF AA
+    });
+    require_not_null(rt);
+
+    const struct rgba bg = rgba_black();
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba green = make_rgba(0, 255, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+    const struct rgba white = rgba_white();
+
+    // 1. 1:1 circle fast-path, 20:1 rotated ellipse, and 100:1 rotated ellipse.
+    render_target_begin(rt, bg);
+    render_layer l = render_layer_push(1);
+
+    // 1:1 fast-path at (48, 48), r = 20.
+    render_ellipse(l, make_pt2(48.0, 48.0), 20.0, 20.0, (struct render_ellipse_opts) {
+        .fill = red,
+    });
+
+    // 20:1 rotated ellipse at (160, 56), rx = 40, ry = 2, angle = 0.4 rad.
+    render_ellipse(l, make_pt2(160.0, 56.0), 40.0, 2.0, (struct render_ellipse_opts) {
+        .fill = green, .angle = 0.4f,
+    });
+
+    // 100:1 rotated ellipse at (128, 170), rx = 100, ry = 1, angle = 0.3 rad.
+    render_ellipse(l, make_pt2(128.0, 170.0), 100.0, 1.0, (struct render_ellipse_opts) {
+        .fill = blue, .angle = 0.3f,
+    });
+
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img1 = render_target_read(rt);
+    require(!image_is_nil(img1));
+
+    // 1:1 fast-path: solid center, AA rim, black outside.
+    render_check_px(test_loc_here(), &img1, 48, 48, red, 0);
+    render_check_px(test_loc_here(), &img1, 80, 48, bg, 0);
+    render_check_aa_region(test_loc_here(), &img1, make_rect(24, 24, 48, 48), 0);
+
+    // 20:1 rotated: center and rotated major-axis points lit, off-axis black.
+    render_check_px(test_loc_here(), &img1, 160, 56, green, 0);
+    uint32_t gtip_x = (uint32_t) llround(160.0 + 30.0 * cos(0.4));
+    uint32_t gtip_y = (uint32_t) llround(56.0 + 30.0 * sin(0.4));
+    expect_gt(image_at(&img1, gtip_x, gtip_y)->g, 180);
+    render_check_px(test_loc_here(), &img1, 160, 46, bg, 0);
+    render_check_aa_region(test_loc_here(), &img1, make_rect(120, 32, 80, 48), 1);
+
+    // 100:1 rotated: center and far tip (r=92 along 0.3 rad) covered, perpendicular clear.
+    expect_gt(image_at(&img1, 128, 170)->b, 200);
+    uint32_t btip_x = (uint32_t) llround(128.0 + 92.0 * cos(0.3));
+    uint32_t btip_y = (uint32_t) llround(170.0 + 92.0 * sin(0.3));
+    expect_gt(image_at(&img1, btip_x, btip_y)->b, 80);
+    render_check_px(test_loc_here(), &img1, 128, 162, bg, 0);
+    render_check_px(test_loc_here(), &img1, 128, 178, bg, 0);
+
+    // 2. Stroked, radial gradient, swapped ry > rx hollow, and mixed hollow ellipses.
+    render_target_begin(rt, bg);
+    l = render_layer_push(1);
+
+    // Stroked ellipse at (64, 56), rx = 44, ry = 18.
+    render_ellipse(l, make_pt2(64.0, 56.0), 44.0, 18.0, (struct render_ellipse_opts) {
+        .fill = blue, .stroke = white, .stroke_width = 3.0f,
+    });
+
+    // Radial fill->edge gradient at (192, 56), rx = 48, ry = 22.
+    render_ellipse(l, make_pt2(192.0, 56.0), 48.0, 22.0, (struct render_ellipse_opts) {
+        .fill = red, .edge = green,
+    });
+
+    // Hollow ring with ry > rx canonicalization at (64, 176), rx = 20, ry = 50, inner = (8, 24).
+    render_ellipse(l, make_pt2(64.0, 176.0), 20.0, 50.0, (struct render_ellipse_opts) {
+        .fill = red, .stroke = white, .stroke_width = 2.5f,
+        .inner_rx = 8.0, .inner_ry = 24.0,
+    });
+
+    // Mixed aspect ratio hollow ring: outer rx > ry (48, 24), inner ry > rx (10, 18).
+    render_ellipse(l, make_pt2(192.0, 176.0), 48.0, 24.0, (struct render_ellipse_opts) {
+        .fill = green, .inner_rx = 10.0, .inner_ry = 18.0,
+    });
+
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img2 = render_target_read(rt);
+    require(!image_is_nil(img2));
+
+    // Stroked ellipse: blue center, white inset rim, black outside.
+    render_check_px(test_loc_here(), &img2, 64, 56, blue, 0);
+    render_check_px(test_loc_here(), &img2, 64, 39, white, 0);
+    render_check_px(test_loc_here(), &img2, 106, 56, white, 0);
+    render_check_px(test_loc_here(), &img2, 64, 34, bg, 0);
+
+    // Radial gradient: center near red (pixel center is +0.5 offset), mid blended, rim near green.
+    struct rgba grad_ctr = *image_at(&img2, 192, 56);
+    expect_gt(grad_ctr.r, 240);
+    expect_lt(grad_ctr.g, 60);
+    expect_eq(grad_ctr.b, 0);
+    expect_eq(grad_ctr.a, 255);
+    struct rgba grad_mid = *image_at(&img2, 216, 56);
+    expect_gt(grad_mid.r, 80);
+    expect_gt(grad_mid.g, 80);
+    struct rgba grad_rim = *image_at(&img2, 238, 56);
+    expect_gt(grad_rim.g, 200);
+    expect_lt(grad_rim.r, 50);
+
+    // Swapped ry > rx hollow stroked ring: hole center black, vertical & horizontal ring filled,
+    // both outer (y=127) and inner (y=151, inset into ring from inner_ry=24) rims stroked white.
+    render_check_px(test_loc_here(), &img2, 64, 176, bg, 0);
+    render_check_px(test_loc_here(), &img2, 64, 140, red, 0);
+    render_check_px(test_loc_here(), &img2, 78, 176, red, 0);
+    render_check_px(test_loc_here(), &img2, 64, 127, white, 2);
+    render_check_px(test_loc_here(), &img2, 64, 151, white, 2);
+    render_check_px(test_loc_here(), &img2, 92, 176, bg, 0);
+
+    // Mixed aspect hollow ring (inner_ry > inner_rx): center black, horizontal ring green,
+    // top/bottom thin rim near (192, 176 +- 21) is green, far outside black.
+    render_check_px(test_loc_here(), &img2, 192, 176, bg, 0);
+    render_check_px(test_loc_here(), &img2, 192, 164, bg, 0); // inside inner_ry=18
+    render_check_px(test_loc_here(), &img2, 218, 176, green, 0); // outside inner_rx=10, inside outer_rx=48
+    render_check_px(test_loc_here(), &img2, 192, 155, green, 0); // between inner_ry=18 and outer_ry=24
+    render_check_px(test_loc_here(), &img2, 192, 148, bg, 0);
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_render_poly_and_path_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 128),
+        .no_msaa = false,
+    })));
+
+    const struct rgba bg = rgba_black();
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba green = make_rgba(0, 255, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+    const struct rgba yellow = make_rgba(255, 255, 0, 255);
+    const struct rgba white = rgba_white();
+
+    // 1. 4x MSAA polygon with hole + rotated repeating tiled UVs + planar bbox [0..1] UVs.
+    struct render_target *rt_msaa = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+        .samples = 4,
+    });
+    require_not_null(rt_msaa);
+
+    // 2x2 stripe texture (col 0 = red, col 1 = blue) with repeat in both axes.
+    locus_cleanup(image_free) struct image stripe_img = image_new(2, 2);
+    require(!image_is_nil(stripe_img));
+    *image_at(&stripe_img, 0, 0) = red;
+    *image_at(&stripe_img, 1, 0) = blue;
+    *image_at(&stripe_img, 0, 1) = red;
+    *image_at(&stripe_img, 1, 1) = blue;
+    uint32_t stripe_tex = render_tex_alloc(&stripe_img, (struct render_tex_alloc_opts) {
+        .wrap_x = render_wrap_repeat,
+        .wrap_y = render_wrap_repeat,
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(stripe_tex, 0U));
+
+    // 2x2 quadrant texture for planar bbox [0..1] UV fit.
+    locus_cleanup(image_free) struct image quad_img = image_new(2, 2);
+    require(!image_is_nil(quad_img));
+    *image_at(&quad_img, 0, 0) = red;
+    *image_at(&quad_img, 1, 0) = green;
+    *image_at(&quad_img, 0, 1) = blue;
+    *image_at(&quad_img, 1, 1) = yellow;
+    uint32_t quad_tex = render_tex_alloc(&quad_img, (struct render_tex_alloc_opts) {
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(quad_tex, 0U));
+
+    // Polygon with elliptical hole: outer [8, 64) x [8, 120) with hole at (36, 64) r=(12, 16).
+    locus_cleanup(poly_free) struct poly holed = {0};
+    poly_add_rect(&holed, 8.0, 8.0, 56.0, 112.0, poly_ring_outer);
+    poly_add_ellipse(&holed, make_pt2(36.0, 64.0), 12.0, 16.0, 0.0, 0.25, poly_ring_hole);
+
+    // Rotated repeating tile mesh on right half: [72, 120) x [8, 56).
+    locus_cleanup(poly_free) struct poly tile_poly = {0};
+    poly_add_rect(&tile_poly, 72.0, 8.0, 48.0, 48.0, poly_ring_outer);
+    locus_cleanup(poly_mesh_free) struct poly_mesh tile_mesh = {0};
+    require(expect(poly_triangulate(&tile_poly, &tile_mesh)));
+
+    // Planar bbox [0..1] mesh on bottom-right: [72, 120) x [72, 120).
+    locus_cleanup(poly_free) struct poly bbox_poly = {0};
+    poly_add_rect(&bbox_poly, 72.0, 72.0, 48.0, 48.0, poly_ring_outer);
+    locus_cleanup(poly_mesh_free) struct poly_mesh bbox_mesh = {0};
+    require(expect(poly_triangulate(&bbox_poly, &bbox_mesh)));
+
+    render_target_begin(rt_msaa, bg);
+    render_layer lm = render_layer_push(1);
+    render_poly(lm, &holed, (struct render_poly_opts) { .color = green });
+    render_poly_mesh(lm, &tile_mesh, (struct render_poly_opts) {
+        .tex = stripe_tex,
+        .uv = { .x = 72.0, .y = 8.0, .w = 16.0, .h = 16.0, .angle = f32_pi * 0.5f },
+    });
+    render_poly_mesh(lm, &bbox_mesh, (struct render_poly_opts) { .tex = quad_tex });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image msaa_img = render_target_read(rt_msaa);
+    require(!image_is_nil(msaa_img));
+
+    // Holed polygon: filled interior, background hole, background exterior.
+    render_check_px(test_loc_here(), &msaa_img, 16, 20, green, 0);
+    render_check_px(test_loc_here(), &msaa_img, 36, 64, bg, 0);
+    render_check_px(test_loc_here(), &msaa_img, 3, 3, bg, 0);
+
+    // Rotated +pi/2 CW repeating vertical stripe -> horizontal red/blue bands repeating along Y.
+    render_check_px(test_loc_here(), &msaa_img, 96, 12, red, 0);
+    render_check_px(test_loc_here(), &msaa_img, 96, 20, blue, 0);
+    render_check_px(test_loc_here(), &msaa_img, 96, 28, red, 0);
+    render_check_px(test_loc_here(), &msaa_img, 96, 36, blue, 0);
+
+    // Planar bbox [0..1]: 4 quadrants on [72, 120) x [72, 120).
+    render_check_px(test_loc_here(), &msaa_img, 84, 84, red, 0);
+    render_check_px(test_loc_here(), &msaa_img, 108, 84, green, 0);
+    render_check_px(test_loc_here(), &msaa_img, 84, 108, blue, 0);
+    render_check_px(test_loc_here(), &msaa_img, 108, 108, yellow, 0);
+
+    render_target_free(rt_msaa);
+    render_tex_free(stripe_tex);
+    render_tex_free(quad_tex);
+
+    // 2. Non-MSAA path & path_mesh: repeat X / clamp Y texture + edge_aa + alignments.
+    struct render_target *rt_path = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+        .samples = 0,
+    });
+    require_not_null(rt_path);
+
+    uint32_t path_tex = render_tex_alloc(&quad_img, (struct render_tex_alloc_opts) {
+        .wrap_x = render_wrap_repeat,
+        .wrap_y = render_wrap_clamp,
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(path_tex, 0U));
+
+    locus_cleanup(path_free) struct path p_center = {0};
+    path_push(&p_center, make_pt2(16.0, 28.0));
+    path_push(&p_center, make_pt2(112.0, 28.0));
+
+    locus_cleanup(path_free) struct path p_left = {0};
+    path_push(&p_left, make_pt2(16.0, 72.0));
+    path_push(&p_left, make_pt2(112.0, 72.0));
+
+    locus_cleanup(path_free) struct path p_right = {0};
+    path_push(&p_right, make_pt2(16.0, 100.0));
+    path_push(&p_right, make_pt2(112.0, 100.0));
+
+    locus_cleanup(path_mesh_free) struct path_mesh pm_right = {0};
+    path_extrude(&p_right, &pm_right, (struct path_extrude_opts) {
+        .width = 12.0, .align = path_align_right,
+    });
+
+    render_target_begin(rt_path, bg);
+    render_layer lp = render_layer_push(1);
+    render_path(lp, &p_center, (struct render_path_opts) {
+        .tex = path_tex, .width = 16.0, .tile_len = 16.0, .align = path_align_center,
+    });
+    render_path(lp, &p_left, (struct render_path_opts) {
+        .color = white, .width = 12.0, .align = path_align_left,
+    });
+    render_path_mesh(lp, &pm_right, (struct render_path_mesh_opts) {
+        .color = green,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image path_img = render_target_read(rt_path);
+    require(!image_is_nil(path_img));
+
+    // Centered textured path repeats horizontally every 16 px; top half row 0, bottom half row 1.
+    render_check_px(test_loc_here(), &path_img, 20, 24, red, 0);
+    render_check_px(test_loc_here(), &path_img, 28, 24, green, 0);
+    render_check_px(test_loc_here(), &path_img, 36, 24, red, 0);
+    render_check_px(test_loc_here(), &path_img, 44, 24, green, 0);
+    render_check_px(test_loc_here(), &path_img, 20, 32, blue, 0);
+    render_check_px(test_loc_here(), &path_img, 28, 32, yellow, 0);
+    render_check_px(test_loc_here(), &path_img, 36, 32, blue, 0);
+
+    // One-sided path_align_left (+n_left = -Y): above y=72 is filled, below y=72 is bg,
+    // and boundary pixels (y=60, y=71) exhibit smooth fwidth() edge_aa.
+    render_check_px(test_loc_here(), &path_img, 64, 66, white, 0);
+    render_check_px(test_loc_here(), &path_img, 64, 76, bg, 0);
+    struct rgba edge_top = *image_at(&path_img, 64, 60);
+    struct rgba edge_bot = *image_at(&path_img, 64, 71);
+    expect_gt(edge_top.r, 10);
+    expect_lt(edge_top.r, 245);
+    expect_gt(edge_bot.r, 10);
+    expect_lt(edge_bot.r, 245);
+
+    // One-sided path_align_right (-n_left = +Y): below y=100 is filled, above y=100 is bg.
+    render_check_px(test_loc_here(), &path_img, 64, 106, green, 0);
+    render_check_px(test_loc_here(), &path_img, 64, 96, bg, 0);
+
+    render_target_free(rt_path);
+    render_tex_free(path_tex);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
     engine_close();
 }
@@ -1993,6 +2452,97 @@ static void render_fuzz_op_mesh(
     });
 }
 
+static void render_fuzz_op_ellipse(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    render_ellipse((render_layer) l,
+            make_pt2(render_fuzz_f64(fz), render_fuzz_f64(fz)),
+            render_fuzz_f64(fz), render_fuzz_f64(fz),
+            (struct render_ellipse_opts) {
+                .fill = render_fuzz_rgba(fz),
+                .edge = render_fuzz_rgba(fz),
+                .stroke = render_fuzz_rgba(fz),
+                .stroke_width = render_fuzz_f32(fz),
+                .inner_rx = render_fuzz_f64(fz),
+                .inner_ry = render_fuzz_f64(fz),
+                .angle = render_fuzz_f32(fz),
+                .blend = render_fuzz_blend(fz),
+                .area = render_fuzz_proj(fz, true),
+            });
+}
+
+static void render_fuzz_op_poly(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    locus_cleanup(poly_free) struct poly poly = {0};
+    size_t n = (size_t) test_fuzz_range(fz, 0, 8);
+    if (n > 0) {
+        poly_begin_ring(&poly, poly_ring_outer);
+        for (size_t i = 0; i < n; ++i)
+            poly_push(&poly, make_pt2(render_fuzz_f64(fz), render_fuzz_f64(fz)));
+    }
+
+    render_poly((render_layer) l, test_fuzz_chance(fz, 1, 16) ? nullptr : &poly,
+            (struct render_poly_opts) {
+                .color = render_fuzz_rgba(fz),
+                .tex = test_fuzz_bool(fz) ? (uint32_t) test_fuzz_range(fz, 1, 4) : 0,
+                .uv = {
+                    .x = render_fuzz_f64(fz),
+                    .y = render_fuzz_f64(fz),
+                    .w = render_fuzz_f64(fz),
+                    .h = render_fuzz_f64(fz),
+                    .angle = render_fuzz_f32(fz),
+                },
+                .blend = render_fuzz_blend(fz),
+                .area = render_fuzz_proj(fz, true),
+            });
+}
+
+static void render_fuzz_op_path(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    locus_cleanup(path_free) struct path path = {
+        .closed = test_fuzz_bool(fz),
+    };
+    size_t n = (size_t) test_fuzz_range(fz, 0, 8);
+    for (size_t i = 0; i < n; ++i)
+        path_push(&path, make_pt2(render_fuzz_f64(fz), render_fuzz_f64(fz)));
+
+    static constexpr enum path_join joins[] = {
+        path_join_miter, path_join_bevel, path_join_round,
+    };
+    static constexpr enum path_cap caps[] = {
+        path_cap_butt, path_cap_square, path_cap_round,
+    };
+    static constexpr enum path_align aligns[] = {
+        path_align_center, path_align_left, path_align_right,
+    };
+
+    render_path((render_layer) l, test_fuzz_chance(fz, 1, 16) ? nullptr : &path,
+            (struct render_path_opts) {
+                .color = render_fuzz_rgba(fz),
+                .tex = test_fuzz_bool(fz) ? (uint32_t) test_fuzz_range(fz, 1, 4) : 0,
+                .width = render_fuzz_f64(fz),
+                .miter_limit = render_fuzz_f64(fz),
+                .tol = render_fuzz_f64(fz),
+                .tile_len = render_fuzz_f64(fz),
+                .join = joins[test_fuzz_index(fz, array_len(joins))],
+                .cap = caps[test_fuzz_index(fz, array_len(caps))],
+                .align = aligns[test_fuzz_index(fz, array_len(aligns))],
+                .blend = render_fuzz_blend(fz),
+                .area = render_fuzz_proj(fz, true),
+            });
+}
+
 static void render_fuzz_op_scissor(
         struct test_fuzz *fz, struct render_fuzz_state *)
 {
@@ -2028,6 +2578,9 @@ static void t_render_fuzz(void)
         { 4, "rect",           render_fuzz_op_rect },
         { 4, "line",           render_fuzz_op_line },
         { 4, "circle",         render_fuzz_op_circle },
+        { 4, "ellipse",        render_fuzz_op_ellipse },
+        { 3, "poly",           render_fuzz_op_poly },
+        { 3, "path",           render_fuzz_op_path },
         { 3, "tex",            render_fuzz_op_tex },
         { 3, "text",           render_fuzz_op_text },
         { 3, "mesh",           render_fuzz_op_mesh },
@@ -2103,5 +2656,8 @@ static const struct test_case render_tests[] = {
     test_case(render_blend_modes_gl),
     test_case(render_nested_hdr_targets_gl),
     test_case(render_prim_options_gl),
+    test_case(render_prim_ellipses_and_geom_meshes),
+    test_case(render_ellipse_gl),
+    test_case(render_poly_and_path_gl),
     test_fuzz_case(render_fuzz),
 };

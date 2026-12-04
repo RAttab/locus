@@ -108,6 +108,13 @@ static struct
         size_t mesh_vbo_cap, mesh_ebo_cap;
     } gl;
 
+    struct
+    {
+        struct poly_mesh poly;
+        struct path_mesh path;
+        arr(struct render_mesh_vert) verts;
+    } scratch;
+
     struct render_pass passes[render_pass_cap];
     size_t pass_idx;
 } render = {0};
@@ -640,6 +647,10 @@ static void render_close(void)
         if (render.gl.mesh_vbo) glDeleteBuffers(1, &render.gl.mesh_vbo);
         if (render.gl.mesh_ebo) glDeleteBuffers(1, &render.gl.mesh_ebo);
     }
+
+    poly_mesh_free(&render.scratch.poly);
+    path_mesh_free(&render.scratch.path);
+    arr_free(&render.scratch.verts);
 
     render = (typeof(render)) {0};
 }

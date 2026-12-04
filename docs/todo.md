@@ -20,18 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Geom — 2D Geometry, Curves, Paths, Booleans, & Ellipses
 
-- **`[neon]` Wire `engine/render` & `quad_prim.frag` (`render_ellipse`, `render_poly*`, `render_path*`, `wrap_x`/`wrap_y`)**:
-  - Replace `.wrap` with `.wrap_x, .wrap_y` in
-    [`src/engine/render.h`](../src/engine/render.h) and
-    [`src/engine/textures.c`](../src/engine/textures.c) so path textures repeat
-    on X while clamping on Y.
-  - Add `render_ellipse()` (CPU circle fast-path + `ry > rx` canonicalization +
-    Eberly safeguarded `sd_ellipse()` in
-    [`res/shaders/quad_prim.frag`](../res/shaders/quad_prim.frag)),
-    `render_poly_mesh()`, `render_poly()`, `render_path_mesh()`, and
-    `render_path()` (scratch cleanup in `render_close()`).
-  - Extend `test/engine/{textures,render}_test.c` with staging, fuzz, and
-    headless EGL pixel tests + `make shaders && make check`.
 - **`[hydrogen]` Sync docs & clean up `docs/todo.md` (`sync-docs`)**:
   - Author `src/geom.md`, update `docs/architecture.md`, `src/engine.md`,
     `res/res.md`, `test/testing.md`, remove completed `Geom` items from
