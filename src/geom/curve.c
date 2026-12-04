@@ -3,11 +3,15 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+// Curve flattening & splitting in Y-down (+X right, +Y down) coordinates.
+// See algos/curves.html and algos/ellipses.html for derivations and diagrams.
+
 
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
+// Depth-D binary Bézier traversal holds at most D + 1 segments on the stack.
 constexpr size_t curve_stack_cap = 16;
 constexpr size_t curve_bulge_max_segs = 1024;
 constexpr double curve_bulge_eps = 1e-6;
@@ -30,10 +34,14 @@ static void curve_push_dedup(pt2_arr *out, struct pt2 p)
         arr_push(out, p);
 }
 
+// Circular bulge parameter: b = tan(theta / 4), where theta is the signed sweep
+// angle (> 0 curves toward +n_left in Y-down, < 0 toward -n_left).
+// See algos/curves.html (1. Per-Edge Circular Bulge (b = tan(θ / 4))).
 static bool curve_bulge_circle(
         struct pt2 p0, struct pt2 p1, double bulge,
         struct pt2 *out_c, double *out_r, double *out_a0, double *out_theta)
 {
+    // Treat tiny bulges as straight chords to avoid 1 / bulge overflow.
     if (fabs(bulge) < curve_bulge_eps) return false;
 
     double dx = p1.x - p0.x;
@@ -41,6 +49,10 @@ static bool curve_bulge_circle(
     double len = hypot(dx, dy);
     if (len <= 0.0 || !isfinite(len)) return false;
 
+    // From chord L and b = tan(theta/4):
+    //   signed apothem dc = (L/2) / tan(theta/2) = (L/4) * (1/b - b)
+    //   radius          r = (L/2) / sin(|theta|/2) = (L/4) * (1/|b| + |b|)
+    // Circle center sits at mid - dc * n_left (n_left is 90 deg CCW in Y-down).
     struct pt2 n_left = make_pt2(dy / len, -dx / len);
     struct pt2 mid = curve_mid(p0, p1);
     double dc = (len * 0.25) * (1.0 / bulge - bulge);
@@ -79,6 +91,8 @@ void curve_bulge_to(
         return;
     }
 
+    // Sagitta error for step angle da is r*(1 - cos(da/2)) = 2*r*sin^2(da/4) <= tol,
+    // giving step_half = da/2 = 2*asin(sqrt(0.5*tol/r)); ratio >= 2 fits in 1 chord.
     size_t n = 1;
     double ratio = tol / r;
     if (ratio < 2.0) {
@@ -108,12 +122,19 @@ void curve_bulge_to(
 // bezier
 // -----------------------------------------------------------------------------
 
+// Adaptive de Casteljau midpoint subdivision on an explicit LIFO stack.
+// See algos/curves.html (2. Quadratic & Cubic Bézier Adaptive Subdivision).
 struct curve_quad_seg
 {
     struct pt2 p0, p1, p2;
     size_t depth;
 };
 
+// Exact quadratic chord deviation peaks at t = 0.5:
+//   B(0.5) - 0.5*(p0 + p2) = -0.25*(p0 - 2*p1 + p2)
+// Squared comparison ||dd||^2 <= 16 * tol^2 avoids sqrt. Also underpins
+// midpoint drag reconstruction curve_quad_from_midpoint() in curve.h.
+// See algos/curves.html (Quadratic Bézier (P0, P1, P2)).
 void curve_quad_to(
         pt2_arr *out, struct pt2 p0, struct pt2 p1, struct pt2 p2, double tol)
 {
@@ -144,6 +165,7 @@ void curve_quad_to(
         struct pt2 q1 = curve_mid(s.p1, s.p2);
         struct pt2 m = curve_mid(q0, q1);
 
+        // Push right half first so LIFO popping emits vertices left-to-right.
         assert(sp + 2 <= curve_stack_cap);
         stack[sp++] = (struct curve_quad_seg) {
             .p0 = m, .p1 = q1, .p2 = s.p2, .depth = s.depth + 1,
@@ -160,6 +182,10 @@ struct curve_cubic_seg
     size_t depth;
 };
 
+// Wang/Hain flatness bound: e1 = 3*(c1 - lerp(p0, p3, 1/3)) and
+// e2 = 3*(c2 - lerp(p0, p3, 2/3)) catch S-curve inflections where B(0.5) sits on
+// the chord; max(||e1||, ||e2||) <= 16 * tol maps to err2 <= 256 * tol^2.
+// See algos/curves.html (Cubic Bézier (P0, C1, C2, P3)).
 void curve_cubic_to(
         pt2_arr *out,
         struct pt2 p0, struct pt2 c1, struct pt2 c2, struct pt2 p3,
@@ -199,6 +225,7 @@ void curve_cubic_to(
         struct pt2 r1 = curve_mid(q1, q2);
         struct pt2 m = curve_mid(r0, r1);
 
+        // Push right half first so LIFO popping emits vertices left-to-right.
         assert(sp + 2 <= curve_stack_cap);
         stack[sp++] = (struct curve_cubic_seg) {
             .p0 = m, .c1 = r1, .c2 = q2, .p3 = s.p3, .depth = s.depth + 1,
@@ -214,6 +241,9 @@ void curve_cubic_to(
 // catmull_rom
 // -----------------------------------------------------------------------------
 
+// Centripetal Catmull-Rom (alpha = 0.5) knot intervals d_i = ||P_i - P_{i-1}||^0.5
+// prevent cusps and self-intersecting loops on uneven point spacing.
+// See algos/curves.html (3. Centripetal Catmull-Rom Spline (α = 0.5)).
 static struct pt2 curve_catmull_handle(
         struct pt2 prev, struct pt2 curr, struct pt2 next,
         double d_prev, double d_next)
@@ -221,6 +251,8 @@ static struct pt2 curve_catmull_handle(
     if (d_prev <= curve_knot_eps || !isfinite(d_prev))
         return pt2_lerp(curr, next, 1.0 / 3.0);
 
+    // Analytical cubic Bézier handle matching C^1 centripetal tangent at curr:
+    //   H = curr + (d_prev^2*(next - curr) + d_next^2*(curr - prev)) / (3*d_prev*(d_prev + d_next))
     double denom = 3.0 * d_prev * (d_prev + d_next);
     double w_next = (d_prev * d_prev) / denom;
     double w_prev = (d_next * d_next) / denom;
@@ -252,6 +284,8 @@ void curve_catmull_rom(
     for (size_t i = 0; i < spans; ++i) {
         struct pt2 p1 = pts[i];
         struct pt2 p2 = pts[(i + 1) % len];
+        // Open ends synthesize reflected ghost points (natural zero-curvature ends);
+        // closed splines wrap indices modulo len and strip the duplicate pts[0] below.
         struct pt2 p0 = (i > 0) ? pts[i - 1]
                 : (closed ? pts[len - 1]
                           : make_pt2(2.0 * pts[0].x - pts[1].x,
@@ -280,6 +314,11 @@ void curve_catmull_rom(
 // ellipse
 // -----------------------------------------------------------------------------
 
+// Affine stretch of the unit circle by (rx, ry) scales chord sagitta by at
+// most r_max = max(rx, ry). Solving 2*r_max*sin^2(dt/4) <= tol gives
+// step = dt/2 = 2*asin(sqrt(0.5*tol/r_max)) and N = ceil(pi/step), emitting CW
+// Y-down vertices around center.
+// See algos/ellipses.html (3. Exact Sagitta Tessellation for poly_add_ellipse()).
 void curve_ellipse(
         pt2_arr *out,
         struct pt2 center, double rx, double ry, double angle, double tol)
@@ -332,6 +371,8 @@ void curve_ellipse(
 // splitters
 // -----------------------------------------------------------------------------
 
+// Exact parametric splitters at arbitrary t in (0, 1) for mid-curve editing.
+// Bulge split preserves circularity by splitting the central sweep theta -> t*theta, (1-t)*theta.
 void curve_bulge_split(
         struct pt2 p0, struct pt2 p1, double bulge, double t,
         struct pt2 *out_mid, double *out_bulge_a, double *out_bulge_b)
@@ -374,6 +415,7 @@ void curve_bulge_split(
     if (out_bulge_b) *out_bulge_b = bb;
 }
 
+// Exact de Casteljau subdivision at arbitrary t in (0, 1) for quadratic & cubic spans.
 void curve_quad_split(
         struct pt2 p0, struct pt2 p1, struct pt2 p2, double t,
         struct pt2 *out_a1, struct pt2 *out_mid, struct pt2 *out_b1)

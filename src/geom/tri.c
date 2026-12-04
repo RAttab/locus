@@ -3,6 +3,12 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+// Polygon triangulation with holes via Eberly rightmost-first hole bridging,
+// Morton Z-order spatial indexing (n > 64), and 3-pass iterative earcut recovery.
+// Output vertices retain untouched world coordinates while geometry predicates
+// run in normalized [-1, +1]^2 coordinates (CW outer > 0, CCW hole < 0 in Y-down).
+// See algos/polygons.html (2. Triangulation with Holes (Eberly Bridging + Ear-Clipping + Morton Z)).
+
 
 // -----------------------------------------------------------------------------
 // helpers: sanitize & geometry
@@ -66,6 +72,8 @@ static inline bool tri_pt_near(struct pt2 a, struct pt2 b)
     return fabs(a.x - b.x) <= tri_dup_eps && fabs(a.y - b.y) <= tri_dup_eps;
 }
 
+// Normalized sin^2 threshold rejects near-collinear vertices without dropping
+// sharp corners; 180-deg spikes (dot > 0) always collapse even when pinned.
 static inline bool tri_is_collinear(struct pt2 a, struct pt2 b, struct pt2 c)
 {
     double o = pt2_orient(a, b, c);
@@ -168,6 +176,11 @@ static struct pt2 tri_ring_interior_point(const struct tri_pt *pts, uint32_t len
     return pts[0].norm;
 }
 
+// Normalizes all rings into [-1, +1]^2 (preventing orient/area overflow at large
+// world coordinates and aligning directly to the 15-bit Morton Z grid) while
+// preserving original world coordinates for output. Marks vertices shared across
+// touching rings/loops as pinned so collinear cleanup never opens cracks or erases
+// shared hole-to-outer touch points.
 static bool tri_sanitize_rings(
         const struct poly *poly,
         tri_pt_arr *pts,
@@ -356,6 +369,8 @@ static bool tri_point_in_tri_any(struct pt2 a, struct pt2 b, struct pt2 c, struc
     return tri_point_in_tri_cw(a, c, b, p);
 }
 
+// Returns true iff ray a -> b lies inside the interior sector at vertex a
+// (CW winding in Y-down: convex sector uses AND, reflex sector uses OR).
 static bool tri_locally_inside(const struct tri_node *pool, uint32_t a_idx, uint32_t b_idx)
 {
     struct pt2 a = tri_node_pt(pool, a_idx);
@@ -409,6 +424,10 @@ static bool tri_segs_strict_cross(struct pt2 a, struct pt2 b, struct pt2 c, stru
            ((o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0));
 }
 
+// Quantizes [-1, +1] to 15-bit [0, 32767] and interleaves X/Y bits into a
+// 30-bit Morton Z-order code. Because bit-spreading preserves order on disjoint
+// bit planes, any point inside an ear's AABB falls within [z_min, z_max].
+// See algos/polygons.html (Morton Z-Order Bounding-Box Guarantee).
 static uint32_t tri_z_order(double x, double y)
 {
     uint32_t ix = (uint32_t) locus_bound((x + 1.0) * 16383.5, 0.0, 32767.0);
@@ -427,6 +446,7 @@ static uint32_t tri_z_order(double x, double y)
     return ix | (iy << 1);
 }
 
+// Bottom-up iterative merge sort along next_z/prev_z (O(n log n), zero stack recursion).
 static uint32_t tri_sort_z(struct tri_node *pool, uint32_t head)
 {
     if (head == tri_nil) return tri_nil;
@@ -541,6 +561,11 @@ static uint32_t tri_build_ring_nodes(
 // helpers: hole bridging (rightmost-first Eberly)
 // -----------------------------------------------------------------------------
 
+// Finds a mutually visible bridge vertex M on the combined outer ring for a
+// hole's rightmost vertex K. Sorting holes by descending max_x ensures every
+// unmerged hole lies strictly left of K, so the +X ray from K only meets outer
+// or already-bridged edges.
+// See algos/polygons.html (2. Triangulation with Holes (Eberly Bridging + Ear-Clipping + Morton Z)).
 static uint32_t tri_find_hole_bridge(
         const struct tri_node *pool, uint32_t hole_k, uint32_t outer_head)
 {
@@ -619,6 +644,9 @@ static uint32_t tri_find_hole_bridge(
     }
 
     // 2. Scan reflex vertices inside triangle(K, I, M_init) to guarantee visibility.
+    // Any invading reflex vertex occludes K->M_init; picking the one minimizing
+    // tan(angle) = |P.y - K.y| / (P.x - K.x) (closest dist2 on ties) yields a
+    // mutually visible bridge vertex M.
     struct pt2 i_pt = make_pt2(min_ix, k.y);
     struct pt2 m_init_pt = m_pt;
     double max_tri_x = locus_max(i_pt.x, m_init_pt.x);
@@ -670,6 +698,9 @@ static uint32_t tri_find_hole_bridge(
     return m;
 }
 
+// Splices hole K into combined ring at M: if M == K (touching vertex), rewires
+// pointers directly without zero-length edges; otherwise duplicates M and K to
+// insert a zero-width bidirectional bridge preserving CW outer + CCW hole order.
 static void tri_splice_bridge(
         tri_node_arr *pool, uint32_t m_idx, uint32_t k_idx)
 {
@@ -766,6 +797,10 @@ static bool tri_ray_along_dir(struct pt2 v, struct pt2 r, struct pt2 q)
     return (r.x - v.x) * (q.x - v.x) + (r.y - v.y) * (q.y - v.y) > 0.0;
 }
 
+// Pinch-vertex ear invasion test: when another loop vertex shares a corner
+// of ear (a, b, c), a plain point-in-triangle check would report "on boundary"
+// and block valid ears near bridges. Instead, reject only if either adjacent
+// edge enters the open interior wedge (r_cw, v, r_ccw) or hugs both edges.
 static bool tri_pinch_invades_corner(
         const struct tri_node *pool, uint32_t p_idx,
         struct pt2 v, struct pt2 r_cw, struct pt2 r_ccw)
@@ -779,6 +814,8 @@ static bool tri_pinch_invades_corner(
     return tri_ray_along_dir(v, r_ccw, prev) && tri_ray_along_dir(v, r_cw, next);
 }
 
+// Checks whether any remaining reflex or pinch vertex invades candidate ear
+// triangle (a, b, c) (with scale-aware -1e-12 edge tolerance for near-boundary hits).
 static bool tri_invades_ear(
         const struct tri_node *pool, uint32_t p_idx,
         struct pt2 a, struct pt2 b, struct pt2 c)
@@ -800,6 +837,10 @@ static bool tri_invades_ear(
            pt2_orient(c, a, p) >= eps_ca;
 }
 
+// Ear validity test: b must be strictly convex (orient(a, b, c) > 0) and contain
+// zero invading vertices. For n > 64, scans outward in both directions along the
+// Morton Z-list bounded by the triangle AABB's [min_z, max_z] interval.
+// See algos/polygons.html (Morton Z-Order Bounding-Box Guarantee).
 static bool tri_is_ear(const struct tri_node *pool, uint32_t ear, bool z_indexed)
 {
     uint32_t a_idx = pool[ear].prev;
@@ -882,6 +923,8 @@ static void tri_emit_cw(
     arr_push(&out->elems, pool[c].orig_idx);
 }
 
+// Pass 1 recovery: clips a 4-vertex local crossing (a->b x c->d) by emitting
+// triangle (a, b, c) and unlinking b so Pass 0 can resume.
 static bool tri_cure_local_intersections(
         struct tri_node *pool, uint32_t *head, uint32_t *count,
         bool z_indexed, struct poly_mesh *out)
@@ -975,6 +1018,9 @@ static bool tri_diagonal_valid(
     return true;
 }
 
+// Pass 2 recovery: splits a stalled ring along an unobstructed interior diagonal
+// (locally inside both endpoints, midpoint inside ring, zero crossings) and
+// pushes both sub-rings onto the explicit work stack (zero C recursion).
 static bool tri_split_diagonal(
         tri_node_arr *pool,
         uint32_t head, uint32_t count,
@@ -1021,6 +1067,12 @@ static bool tri_split_diagonal(
     return false;
 }
 
+// Iterative earcut with 3-pass recovery:
+//   Pass 0: clip strict ears (folding zero-length/spike pinch pairs as exposed).
+//   Pass 1: cure adjacent 4-vertex self-crossings when a full lap finds 0 ears.
+//   Pass 2: split along a valid interior diagonal onto the explicit work stack.
+//   Safety net: drop one stuck vertex so n strictly decreases (AFL++ totality).
+// See algos/polygons.html (Earcut 3-Pass Recovery (Live Editing & AFL++ Totality)).
 static void tri_earcut_component(
         tri_node_arr *pool,
         uint32_t head, uint32_t count,
@@ -1128,6 +1180,10 @@ static void tri_earcut_component(
 // helpers: convex fast-path & hole sorting
 // -----------------------------------------------------------------------------
 
+// O(n) simple convex fast-path test in Y-down: every turn must be CW (>= 0,
+// with >= 3 strict corners) and edge Y directions may reverse at most twice.
+// The Y-monotone reversal check rejects self-intersecting star polygons (e.g. a
+// CW pentagram has all turns > 0 yet winds 4*pi with > 2 Y reversals).
 static bool tri_is_simple_convex(const struct tri_pt *pts, uint32_t n)
 {
     if (n < 3) return false;
@@ -1306,7 +1362,8 @@ bool poly_triangulate(const struct poly *poly, struct poly_mesh *out)
             uint32_t hole_k = hole_head + hr->max_x_idx;
             uint32_t m_idx = tri_nil;
 
-            // Prefer an existing shared vertex so touching holes splice with zero bridge edge.
+            // Prefer an existing shared vertex so touching holes splice with zero bridge edge
+            // (requiring both incident hole edges to enter the outer interior sector at o_cur).
             uint32_t h_cur = hole_head;
             do {
                 struct pt2 hp = tri_node_pt(pool.v, h_cur);

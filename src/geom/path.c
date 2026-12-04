@@ -3,6 +3,11 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+// Polyline storage and triangle-ribbon stroke extrusion in Locus's top-down Y+
+// frame (+X right, +Y down). Left unit normal n_left = (dy, -dx)/len points
+// 90 deg CCW (outward on CW rings).
+// See algos/paths.html (1. Extruding a Polyline into a Triangle Ribbon (v_edge ∈ [−1, +1])).
+
 
 // -----------------------------------------------------------------------------
 // path
@@ -204,6 +209,8 @@ static struct path_extrude_opts path_norm_opts(struct path_extrude_opts opts)
     return opts;
 }
 
+// Maps stroke alignment into signed offsets along +n_left (left, v=0, edge=-1)
+// and -n_left (right, v=1, edge=+1), plus centerline pivot (center_v, center_edge).
 static void path_init_ctx(
         struct path_extrude_ctx *ctx, struct path_mesh *out, struct path_extrude_opts opts)
 {
@@ -283,6 +290,8 @@ static void path_extrude_single(struct path_extrude_ctx *ctx, struct pt2 p0)
     }
 }
 
+// Round cap centered at the stroke midpoint (handles asymmetric path_align).
+// See algos/paths.html (3. End Caps, Closed Loops & Arc-Length Repeating UVs).
 static void path_extrude_round_cap(
         struct path_extrude_ctx *ctx,
         struct pt2 p, struct pt2 dir, struct pt2 norm, float u_base, bool is_end)
@@ -313,6 +322,8 @@ static void path_extrude_round_cap(
     }
 }
 
+// 180-deg hairpin reversal round fan: symmetric end cap when centered, or a
+// semicircular fan around P on the active side when one-sided.
 static void path_extrude_reversal_round(
         struct path_extrude_ctx *ctx,
         struct pt2 p, struct pt2 dir1, struct pt2 norm1, float u_join)
@@ -351,6 +362,9 @@ static void path_extrude_reversal_round(
     }
 }
 
+// Outer circular arc fan for round joins. When the inner miter wasn't clamped
+// to P, bridge m_in across P to both outer rail endpoints before fanning out.
+// See algos/paths.html (2. Corner Joins (Miter, Bevel & Round) + Miter Limit).
 static void path_extrude_round_join(
         struct path_extrude_ctx *ctx,
         struct pt2 p, struct pt2 n1, struct pt2 n2,
@@ -408,6 +422,9 @@ static void path_extrude_round_join(
     else path_emit_tri(ctx, p_idx, o2_idx, prev_rim);
 }
 
+// Resolves segment-to-segment corner join at P: adjusts adjacent quads' inner
+// corners, emits miter/bevel/round outer geometry, and prevents inner foldover.
+// See algos/paths.html (2. Corner Joins (Miter, Bevel & Round) + Miter Limit).
 static void path_extrude_join(
         struct path_extrude_ctx *ctx,
         struct path_seg *prev, struct path_seg *next, struct pt2 p, float u_join)
@@ -419,6 +436,7 @@ static void path_extrude_join(
     double cross_t = pt2_cross(t1, t2);
     double dot_t = pt2_dot(t1, t2);
 
+    // Nearly straight forward continuation: abutting quad edges are already flush.
     if (fabs(cross_t) <= path_collinear_eps && dot_t > 0.0) return;
 
     if (dot_t <= -1.0 + path_collinear_eps) {
@@ -427,13 +445,17 @@ static void path_extrude_join(
         return;
     }
 
+    // Bisector m = normalize(n1 + n2); miter distance from P is off / dot(m, n1),
+    // where 1 / denom = 1 / cos(bend/2) is the miter-to-half-width ratio.
+    // In Y-down, cross_t > 0 turns right so the left side (+off_l) is outer.
     struct pt2 m = pt2_norm(pt2_add(n1, n2));
     double denom = pt2_dot(m, n1);
     bool left_outer = (cross_t > 0.0);
     double off_out = left_outer ? ctx->off_l : ctx->off_r;
     double off_in = left_outer ? ctx->off_r : ctx->off_l;
 
-    // Clamp inner miter point to P if it overshoots either adjacent segment.
+    // Inner-corner fold clamp: if the inner miter point overshoots either
+    // adjacent segment length, clamp to P so segment quads cannot bowtie/invert.
     struct pt2 m_in = p;
     bool inner_clamped = true;
     if (denom > path_denom_eps && off_in != 0.0) {
@@ -503,6 +525,9 @@ static void path_extrude_join(
     }
 }
 
+// Builds initial unjoined per-segment quads with left normal n_left = (dy, -dx)/len
+// and cumulative arc-length repeating UVs (u = s / tile_len along centerline).
+// See algos/paths.html (3. End Caps, Closed Loops & Arc-Length Repeating UVs).
 static bool path_extrude_build_segs(
         struct path_extrude_ctx *ctx,
         const struct pt2 *pts, size_t n, bool closed,
@@ -542,6 +567,13 @@ static bool path_extrude_build_segs(
     return true;
 }
 
+// Ribbon extrusion pipeline shared by open paths and closed poly rings:
+//   1. Collapse duplicate/sub-eps points (and wrap duplicates if closed).
+//   2. Build unjoined segment quads + arc-length UVs.
+//   3. Apply open-path end caps (butt, square, round) or wrap-seam join if closed.
+//   4. Resolve corner joins (updating quad corners + emitting bevel/round wedges).
+//   5. Emit each segment quad as 2 triangles (v=0/edge=-1 left, v=1/edge=+1 right).
+// Rolls back out atomically on vertex-budget or non-finite overflow.
 static void path_extrude_ring_append(
         const struct pt2 *pts, size_t len, bool closed,
         struct path_mesh *out, struct path_extrude_opts opts)
@@ -612,6 +644,7 @@ static void path_extrude_ring_append(
         }
     }
 
+    // Closed loops bridge (segs[n-1], segs[0]) at i == 0; open paths join i >= 1.
     for (size_t i = closed ? 0 : 1; i < segs.len; ++i) {
         size_t prev_idx = (i == 0) ? (segs.len - 1) : (i - 1);
         struct path_seg *prev = &segs.v[prev_idx];

@@ -3,6 +3,12 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+// Multi-ring polygon representation, point-in-polygon queries, and ring
+// classification in Y-down (+X right, +Y down) coordinates:
+//   CW  -> signed_area > 0 (outer/island rings)
+//   CCW -> signed_area < 0 (holes)
+// See algos/polygons.html (1. Winding, Shoelace Signed Area & Nesting).
+
 
 // -----------------------------------------------------------------------------
 // helpers
@@ -24,6 +30,8 @@ static inline bool poly_pts_finite(const struct pt2 *pts, size_t len)
     return true;
 }
 
+// Even-odd +X ray cast; half-open Y test (a.y > p.y) != (b.y > p.y) skips
+// horizontal edges and counts shared-vertex grazings exactly once.
 static bool poly_pts_ray_contains(const struct pt2 *pts, size_t len, struct pt2 p)
 {
     if (len < 3) return false;
@@ -53,6 +61,10 @@ static void poly_sort_f64(double *vals, size_t len)
     }
 }
 
+// Finds a guaranteed strict interior point for nesting tests (robust even for
+// concave rings where centroid/vertex probes fail). Probing at y_mid between
+// y_min and the next smallest vertex Y avoids all vertex hits and horizontal
+// edges, so sorted X crossings pair cleanly into inside/outside intervals.
 static struct pt2 poly_pts_interior_point(const struct pt2 *pts, size_t len)
 {
     if (!pts || !len) return pt2_nil();
@@ -118,6 +130,9 @@ struct poly_ring_meta
     bool is_hole;
 };
 
+// Resolves ring nesting roles: explicit outer/hole roles take precedence;
+// poly_ring_auto counts strictly larger-area enclosing rings via even-odd depth
+// (even = outer/island, odd = hole).
 static void poly_classify_rings(const struct poly *poly, struct poly_ring_meta *meta)
 {
     size_t n = poly->rings.len;
@@ -364,6 +379,9 @@ void poly_add_ellipse(
 // queries
 // -----------------------------------------------------------------------------
 
+// Shoelace signed area anchored at v[0] to minimize floating-point cancellation
+// at large coordinates. In Y-down (+X right, +Y down), CW > 0 and CCW < 0.
+// See algos/polygons.html (1. Winding, Shoelace Signed Area & Nesting).
 double poly_ring_signed_area(const struct poly *poly, uint32_t ring_idx)
 {
     if (!poly_ring_valid(poly, ring_idx)) return 0.0;
@@ -438,6 +456,8 @@ struct rect2 poly_bounds(const struct poly *poly)
     return r;
 }
 
+// Combines explicit outer/hole nesting depth (> 0 inside) with auto-ring
+// even-odd parity via XOR.
 bool poly_contains(const struct poly *poly, struct pt2 p)
 {
     if (!poly || !poly->rings.len || !pt2_finite(p)) return false;
@@ -466,6 +486,9 @@ bool poly_contains(const struct poly *poly, struct pt2 p)
     return (explicit_depth > 0) ^ auto_in;
 }
 
+// Strokes all resolved rings as closed ribbon loops. Enforces CW outer and CCW
+// hole winding before delegating to path_extrude_ring_append() so n_left
+// consistently points outward on outer walls and inward into holes.
 void poly_extrude_rings(
         const struct poly *poly, struct path_mesh *out, struct path_extrude_opts opts)
 {

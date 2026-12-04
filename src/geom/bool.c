@@ -3,11 +3,28 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+// Martinez-Rueda-Feito 2D polygon boolean operations & self-intersection cleanup:
+//   0. Quantize A and B onto a [-2^30, +2^30] integer grid and orient rings
+//      (outer CW area2 > 0, hole CCW area2 < 0 in Y-down) into p0 < p1 segments.
+//   1. Noding (bool_node_all): Bentley-Ottmann sweep + snap-rounding resweeps
+//      until zero edge crossings or partial collinear overlaps remain.
+//   2. Classification (bool_classify_sweep): static sweep over noded segments
+//      accumulating per-polygon winding in an augmented AVL tree to evaluate
+//      union / intersect / diff / xor (and poly_clean via self-union).
+//   3. Contour chaining (bool_chain_contours): walk kept directed edges into
+//      simple rings, resolving degree-4+ pinch corners via sharpest-turn order,
+//      simplifying collinear vertices, and dropping sub-ULP slivers.
+// See algos/booleans.html (Overview — 2D Polygon Boolean Operations (Union, Subtract, Intersect, XOR))
+// and (4. Robustness: Coincident Grid Walls & Snap-Rounding).
+
 
 // -----------------------------------------------------------------------------
 // types & exact arithmetic
 // -----------------------------------------------------------------------------
 
+// Coordinates are quantized into [-2^30, +2^30] (~31-bit signed span) so edge
+// deltas fit in int32_t-like range and 3-way cross-multiplied sweep predicates
+// (num * dx <= ~2^93) fit comfortably in signed __int128 without overflow.
 typedef __int128 bool_i128;
 
 constexpr int64_t bool_grid_max = (int64_t) (1LL << 30);
@@ -116,6 +133,9 @@ static inline int64_t bool_round_div_i128(bool_i128 num, bool_i128 den)
     return (int64_t) -(((-num) + (den / 2)) / den);
 }
 
+// Canonicalizes segment endpoints so p0 < p1 (strictly left-to-right when dx > 0).
+// Vertical segments carry da = db = 0 because they never cross an interior
+// scanline x_s; their left/right windings are probed directly in Phase 2.
 static struct bool_seg bool_make_canon_seg(
         struct bool_pt u, struct bool_pt v, int32_t da, int32_t db)
 {
@@ -172,6 +192,10 @@ static void bool_tree_free(struct bool_tree *t)
     t->free_head = bool_nil;
 }
 
+// Exact rational y(x_s) comparison between non-vertical active segments:
+//   y_a(x_s) = (a.p0.y * dx_a + dy_a * (x_s - a.p0.x)) / dx_a
+// Cross-multiplying by positive dx_a * dx_b avoids division/rounding; ties at
+// shared endpoints or crossings break by exact slope dy_a * dx_b - dy_b * dx_a.
 static int bool_seg_cmp(struct bool_seg a, struct bool_seg b, int64_t x_s)
 {
     int64_t dx_a = a.p1.x - a.p0.x;
@@ -447,6 +471,8 @@ static uint32_t bool_tree_lower_bound(
     return ans;
 }
 
+// Sums winding deltas strictly above node u (smaller Y in Y-down) in O(log n)
+// using augmented subtree totals sub_da/sub_db.
 static void bool_tree_above_wind(
         const struct bool_tree *t, uint32_t u, int32_t *out_a, int32_t *out_b)
 {
@@ -468,6 +494,8 @@ static void bool_tree_above_wind(
     *out_b = wb;
 }
 
+// Queries cumulative winding strictly above half-integer 2*y_mid (y_mid2) at x_s
+// for vertical segment left/right classification in O(log n).
 static void bool_tree_wind_at_y2(
         const struct bool_tree *t, const struct bool_seg *segs,
         int64_t x_s, int64_t y_mid2, int32_t *out_a, int32_t *out_b)
@@ -774,6 +802,9 @@ static int bool_cmp_seg_lex(const void *pa, const void *pb)
     return bool_pt_cmp(a->p1, b->p1);
 }
 
+// Compacts dead/zero-length segments, sorts lexicographically by (p0, p1), and
+// merges coincident edges by summing (da, db) so opposite-winding overlaps
+// cancel out cleanly.
 static void bool_compact_dedup_segs(bool_seg_arr *segs)
 {
     size_t keep = 0;
@@ -877,6 +908,9 @@ static size_t bool_dedup_i64(bool_i64_arr *vals)
     return w;
 }
 
+// Splits an active/future segment at intersection xpt > x_s immediately; if
+// grid rounding perturbs slope (non_collinear), marks need_resweep and
+// reinserts at x_s when needed so stale heap events skip via version mismatch.
 static bool bool_split_future_seg(
         bool_seg_arr *segs,
         bool_ev_arr *heap,
@@ -975,6 +1009,10 @@ static bool bool_record_split(
     return true;
 }
 
+// Exact intersection & collinear overlap test between active segments a and b.
+// Intersections split both segments on the integer grid (clamped to overlap box);
+// collinear overlaps split at interior endpoints so coincident sub-segments merge.
+// See algos/booleans.html (1. Step 1 — Sweep Left-to-Right & Subdivide All Crossings).
 static bool bool_check_pair(
         bool_seg_arr *segs,
         bool_ev_arr *heap,
@@ -1072,6 +1110,8 @@ static bool bool_check_pair(
     return true;
 }
 
+// Splits a continuing non-vertical segment passing through x_s at y_pt (due to
+// a vertical segment crossing or another edge's endpoint touching its interior).
 static bool bool_split_continuing_at_xs(
         bool_seg_arr *segs,
         bool_ev_arr *heap,
@@ -1145,6 +1185,8 @@ static bool bool_split_continuing_at_xs(
     return true;
 }
 
+// Orders batched pending splits per segment by dot-product projection along
+// (dx, dy) via qsort_r so slices advance monotonically from p0 to p1.
 static int bool_cmp_split_by_seg(const void *pa, const void *pb, void *ctx)
 {
     const struct bool_split *a = pa;
@@ -1199,6 +1241,11 @@ static bool bool_apply_pending_splits(
     return true;
 }
 
+// Bentley-Ottmann noding sweep at x_s in strict order:
+//   1. Removals (right)  2. Verticals (vert)  3. Insertions (left)
+//   4. Continuing edges through endpoint y_pts  5. Vertical subdivides.
+// Snap-rounded splits at/behind x_s queue into pending (need_resweep = true)
+// and slice after the sweep.
 static bool bool_noding_pass(
         bool_seg_arr *segs,
         bool *need_resweep,
@@ -1280,6 +1327,8 @@ static bool bool_noding_pass(
 
             arr_clear(&hit_segs);
             uint32_t cur = bool_tree_lower_bound(&tree, segs->v, x_s, v.p0.y);
+            // If an earlier snap-rounded split inverted active tree order, fall back
+            // to an in-order scan without early break so no crossing is missed.
             if (*need_resweep) {
                 cur = tree.root;
                 while (cur != bool_nil && tree.nodes.v[cur].left != bool_nil)
@@ -1427,6 +1476,8 @@ static bool bool_noding_pass(
     return bool_apply_pending_splits(segs, &pending, splits, split_budget);
 }
 
+// Repeats noding + deduplication until snap-rounding introduces zero slope
+// perturbations (need_resweep == false), bounded by pass and split limits.
 static bool bool_node_all(bool_seg_arr *segs, size_t split_budget)
 {
     size_t splits = 0;
@@ -1449,6 +1500,10 @@ static bool bool_node_all(bool_seg_arr *segs, size_t split_budget)
 // phase 2: boolean classification sweep
 // -----------------------------------------------------------------------------
 
+// Boolean membership truth table evaluated on both sides of each noded edge.
+// For poly_clean(), B is empty (in_b == false) and union keeps edges separating
+// winding > 0 from winding <= 0.
+// See algos/booleans.html (2. Step 2 — Inside/Outside Flags & Boolean Selection Table).
 static inline bool bool_eval(enum poly_bool_op op, bool in_a, bool in_b)
 {
     switch (op)
@@ -1477,6 +1532,11 @@ struct bool_vert_probe
     int32_t left_a, left_b;
 };
 
+// Phase 2 static sweep over fully noded segments:
+//   - Non-vertical edges compare solid(above) vs. solid(below = above + d);
+//     solid_below -> p0 -> p1 (CW top edge), solid_above -> p1 -> p0 (CW bottom / CCW hole).
+//   - Vertical edges probe winding just left of x_s (before removals) vs. just
+//     right of x_s (after insertions); solid_left -> p0 -> p1 (downward CW right edge).
 static void bool_classify_sweep(
         bool_seg_arr *segs,
         enum poly_bool_op op,
@@ -1614,6 +1674,10 @@ static size_t bool_find_outgoing_start(const bool_dir_arr *edges, struct bool_pt
     return lo;
 }
 
+// Ranks outgoing turn direction from incoming backward ray (bx, by) = prev - cur
+// in CCW order: (0, 180) CCW < 180 straight < (180, 360) CCW < 0 U-turn.
+// Because kept edges keep solid interior on the right in Y-down, minimal CCW
+// angle from back hugs each solid/hole contour without crossing at pinch corners.
 static int bool_turn_bucket(int64_t bx, int64_t by, int64_t dx, int64_t dy)
 {
     bool_i128 c = bool_cross_i128(bx, by, dx, dy);
@@ -1760,6 +1824,10 @@ static void bool_emit_simple_ring(
     }
 }
 
+// Walks directed half-edges into closed simple rings. Revisiting a vertex on
+// stk extracts the inner cycle immediately (splitting figure-8 pinches); pinch
+// tie-breaking uses bool_pick_next_edge() to stay on the sharpest interior turn.
+// See algos/booleans.html (3. Step 3 — Chaining Kept Segments into Clean struct poly Rings).
 static void bool_chain_contours(
         bool_dir_arr *edges,
         double cx, double cy, double half_span,
