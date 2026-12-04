@@ -18,16 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Geom — 2D Geometry, Curves, Paths, Booleans, & Ellipses
-
-- **`[hydrogen]` Sync docs & clean up `docs/todo.md` (`sync-docs`)**:
-  - Author `src/geom.md`, update `docs/architecture.md`, `src/engine.md`,
-    `res/res.md`, `test/testing.md`, remove completed `Geom` items from
-    `docs/todo.md`, and run `./scripts/check-docs.sh`, `make shaders`, and
-    `make check`.
-
----
-
 ## Lighting — 2D Lighting & Height-Aware Shadows
 
 - **`[design]` Lighting & shadows learning artifact + renderer architecture**:

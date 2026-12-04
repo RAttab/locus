@@ -51,6 +51,7 @@ Read only what your task requires:
 
 ### Submodule Guides
 
+- [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, and Martinez-Rueda-Feito booleans.
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
@@ -63,7 +64,7 @@ Read only what your task requires:
 ```sh
 make locus                  # Build standalone build/locus binary
 make run                    # Build and launch build/locus
-make test                   # Build and run TEST suites (default: utils ui engine ux)
+make test                   # Build and run TEST suites (default: utils geom ui engine ux)
 make test-<mod>             # Build and run test/<mod>_test.c (e.g. make test-utils)
 make san                    # Build and run TEST suites under ASan + UBSan
 make san-<mod>              # Build and run a single sanitizer suite (e.g. make san-ui)

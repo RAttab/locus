@@ -20,7 +20,7 @@ threads.
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas, and UTF-8 measurement/cursor/hit-test API. |
 | [`engine/render.h`](engine/render.h) / [`.c`](engine/render.c) | Pass/layer/clip/projection stacks (`render_pass_cap = 4`), blend modes (`render_blend`), and OpenGL 4.5 DSA SSBO quad + VBO/EBO mesh upload/flush. |
-| [`engine/render_prim.c`](engine/render_prim.c) | Analytic SDF quad primitives (`render_rect`, `render_line`, `render_circle`), textured quads (`render_tex`), and indexed triangle meshes (`render_mesh`). |
+| [`engine/render_prim.c`](engine/render_prim.c) | Analytic SDF quad primitives (`render_rect`, `render_line`, `render_circle`, `render_ellipse`), textured quads (`render_tex`), indexed meshes (`render_mesh`), and `geom` mesh helpers (`render_poly*`, `render_path*`). |
 | [`engine/render_text.c`](engine/render_text.c) | Raster pixel-snapped and rotated/haloed SDF text quad emission (`render_text`). |
 | [`engine/render_target.c`](engine/render_target.c) | Nested offscreen MSAA/resolve FBOs (`render_target_fmt` + optional stencil), linear/sRGB readback (`render_target_read`), and compositing (`render_target_draw`). |
 | [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | On-demand one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) with automatic `engine_redraw()` wakeup on completion. |
@@ -119,19 +119,25 @@ threads.
   coords in `double` precision via `render_xform_init()`.
 - **Primitives, textures, & meshes (`render_prim.c`, `textures.c`)**:
   - `render_rect()` (rounded corners, inner/outer border, rotation),
-    `render_line()` (`round`/`butt`/`square` caps, 2-stop gradient), and
+    `render_line()` (`round`/`butt`/`square` caps, 2-stop gradient),
     `render_circle()` (ring `inner_radius`, cone `angle`/`spread`, radial
-    `falloff`, gradient/stroke) all render via analytic SDF AA in
+    `falloff`, gradient/stroke), and `render_ellipse()` (CPU circle fast-path,
+    `ry > rx` `+pi/2` canonicalization, hollow `inner_rx`/`inner_ry`, radial
+    gradient/stroke via Eberly `sd_ellipse()`) all render via analytic SDF AA in
     `quad_prim.frag`.
   - `render_tex_alloc()` / `render_tex_free()` upload `struct image` pixels into
     premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` default or
-    `GL_RGBA8` with `.linear_color`) with configurable wrap (`clamp`, `repeat`,
-    `mirror`) and filter (`linear`, `nearest`) via OpenGL 4.5 DSA;
-    `render_tex()` emits tinted, flippable, pivot-rotatable textured quads
-    (`uv_top_down()` for CPU uploads, `uv_fbo()` for FBOs).
+    `GL_RGBA8` with `.linear_color`) with independent `.wrap_x`/`.wrap_y`
+    (`clamp`, `repeat`, `mirror`) and filter (`linear`, `nearest`) via OpenGL
+    4.5 DSA; `render_tex()` emits tinted, flippable, pivot-rotatable textured
+    quads (`uv_top_down()` for CPU uploads, `uv_fbo()` for FBOs).
   - `render_mesh()` submits indexed double-precision triangle meshes with
     optional texture sampling (`opts.tex`) and `fwidth(v_edge)` edge
-    anti-aliasing (`opts.edge_aa`).
+    anti-aliasing (`opts.edge_aa`). `render_poly_mesh()` / `render_poly()`
+    (tiled rotated `struct render_tile` or planar `[0..1]` bbox UVs, MSAA) and
+    `render_path_mesh()` / `render_path()` (arc-length UVs + `edge_aa`) bridge
+    [`geom`](geom.md) directly into `render_mesh()`, reusing internal
+    `render.scratch` buffers freed in `render_close()`.
 - **Text (`render_text.c`)**: `render_text()` emits `quad_font` quads with
   physical pixel-snapping for unrotated raster glyphs (`font_mode_raster`) and
   optional rotation and SDF halo distance (`opts.halo`, `opts.halo_width`) for

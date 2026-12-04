@@ -25,6 +25,8 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── locus/             # CLI parsing and windowed/headless startup (main.c)
 │   ├── editor.h / .c      # Map editor umbrella header & unity TU
 │   ├── editor/            # World coordinate space and map domain (coord.{h,c})
+│   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
+│   ├── geom/              # Curves, paths, polygons, triangulation, and booleans
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
 │   ├── ux/                # Screen slots, views, toolbar, shortcuts, scripts, log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
@@ -47,6 +49,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-layout proportional widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_script` S-expression automation, slot/shortcut routing, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
+| **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt2`, `rect2`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons (`poly`), Morton Z-order earcut triangulation (`tri`), and Martinez-Rueda-Feito boolean operations (`bool`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
@@ -59,7 +62,8 @@ flowchart TD
     ui --> editor
     engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
     engine --> editor
-    editor["editor (world coords & map model)"] --> utils
+    editor["editor (world coords & map model)"] --> geom
+    geom["geom (curves, paths, poly, tri, bool)"] --> utils
     ui --> utils
     engine --> utils
     engine --> res["res/ (#embed into .rodata)"]
