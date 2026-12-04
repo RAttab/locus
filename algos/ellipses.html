@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Ellipses & SDF</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  .pages a.active {
+    color: #f8fafc;
+    background: rgba(96, 165, 250, 0.16);
+    border-color: var(--accent);
+  }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 130px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — Ellipses & SDF</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#hybrid">1. Hybrid Strategy</a>
+      <a href="#gpu-quad">gpu_quad Packing</a>
+      <a href="#sd-ellipse">2. Eberly τ-Root SDF</a>
+      <a href="#sd-ellipse-steps">Step-by-Step Math</a>
+      <a href="#sagitta">3. Sagitta Tessellation</a>
+    </nav>
+  </header>
+
+
+  <section id="hybrid">
+    <h2>1. Hybrid Strategy: Analytic SDF Quad vs. Tessellated Ring</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>A single GPU quad running an exact distance shader makes vector ovals razor-sharp at any zoom with uniform-width borders—even without MSAA—whereas turning an oval into a polygon ring lets it carry repeating floor textures, punch elliptical holes out of rooms, and join future boolean ops. Offering both gives each tool the ideal representation.</p>
+    </div>
+    <p>Locus provides two complementary ellipse primitives so vector shapes stay razor-sharp at any zoom while textured/boolean map areas integrate cleanly with <code>struct poly</code>:</p>
+    <table>
+      <thead>
+        <tr><th>Primitive</th><th>Pipeline</th><th>Best For</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>render_ellipse()</code></td>
+          <td>1 quad (64 B SSBO) in <code>res/shaders/quad_prim.frag</code> (<code>quad_kind_ellipse = 4u</code>)</td>
+          <td>Vector fills, radial gradients, hollow rings, crisp 1 px AA even under <code>--no-msaa</code>, and uniform-thickness inset strokes at extreme eccentricities (up to 1000:1) with zero miter tip folds.</td>
+        </tr>
+        <tr>
+          <td><code>poly_add_ellipse()</code></td>
+          <td>Adaptive polyline ring inside <code>struct poly</code> &#x2192; <code>render_mesh()</code></td>
+          <td>Repeating tiled floor textures, elliptical holes cut inside rooms, and future boolean union/subtract.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 id="gpu-quad">Zero-ABI-Change 64-Byte <code>gpu_quad</code> Packing</h3>
+    <p><code>quad.vert</code> already expands any SDF quad (<code>meta.z != 0</code>) by <code>+1 px</code> for AA coverage and rotates into unrotated local space <code>v_local</code>:</p>
+    <table>
+      <thead>
+        <tr><th>Slot</th><th>Fields</th><th>Notes</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>rect</code></td><td><code>(cx, cy, rx, ry)</code> [px]</td><td>Scaled by <code>xf.s</code> matching <code>render_circle()</code>.</td></tr>
+        <tr><td><code>aux0</code></td><td><code>(inner_rx, inner_ry, stroke_px, 0)</code> [px]</td><td>Hollow elliptical ring cutout when <code>inner_rx, inner_ry &gt; 0</code>.</td></tr>
+        <tr><td><code>aux1</code></td><td><code>(cos_a, sin_a, 0, 0)</code></td><td>Rotation applied in <code>quad.vert</code>.</td></tr>
+        <tr><td><code>meta</code></td><td><code>(fill_rgba, edge_rgba, 4u, stroke_rgba)</code></td><td>Nil <code>edge</code> defaults to <code>fill</code>; radial blend uses <code>clamp(length(v_local / ab), 0, 1)</code>.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="sd-ellipse">
+    <h2>2. Eberly's Safeguarded &#x03C4;-Root Finder for Exact <code>sd_ellipse()</code></h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>We know query point p and want the closest rim point q. Instead of searching in 2D, we express q(&#x03C4;) as a 1D slider controlled by a single positive number &#x03C4; &gt; 0: as &#x03C4; grows from 0<sup>+</sup> to +&#x221E;, q(&#x03C4;) slides smoothly inward from far outside the ellipse toward the origin, crossing the rim once and only once at &#x03C4;*. Six safeguarded Newton steps lock onto &#x03C4;* inside a guaranteed bracket [lo, hi]; plugging &#x03C4;* back into q(&#x03C4;*) recovers q and gives exact signed pixel distance d for inset strokes and 1 px AA (~60 scalar float ops, well under 0.1 ms on GPU, and circles bypass it on CPU).</p>
+    </div>
+    <p>To get uniform-width inset strokes and exact 1 px anti-aliasing at any eccentricity, we need the true Euclidean distance <code>d</code> [px] from a fragment to the ellipse rim. First, we exploit four-way symmetry by folding the fragment into Quadrant I and sorting the semi-axes so the major axis lies along <code>+x</code> and scales to length <code>1</code>:</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Exact Ellipse SDF (Diagram &amp; Equations)</div>
+      <table>
+        <tr><td>r<sub>x</sub>, r<sub>y</sub></td><td>Input ellipse semi-axes in physical pixels (&gt; 0).</td></tr>
+        <tr><td>e<sub>0</sub></td><td>Major (larger) semi-axis: <code>max(r<sub>x</sub>, r<sub>y</sub>)</code> [px]. We divide all coordinates by e<sub>0</sub> so the normalized major axis is <code>1</code>.</td></tr>
+        <tr><td>e<sub>1</sub></td><td>Normalized minor semi-axis: <code>min(r<sub>x</sub>, r<sub>y</sub>) / e<sub>0</sub> &#x2208; (0, 1]</code> (labeled on the +y axis below).</td></tr>
+        <tr><td>p = (p<sub>x</sub>, p<sub>y</sub>)</td><td>Query point folded into Quadrant I (<code>|v_local|</code>, swapped if r<sub>y</sub> &gt; r<sub>x</sub>, then divided by e<sub>0</sub>).</td></tr>
+        <tr><td>q = (q<sub>x</sub>, q<sub>y</sub>)</td><td>Closest point on the normalized ellipse boundary to query point p.</td></tr>
+        <tr><td>f(x, y)</td><td>Implicit ellipse function <code>x<sup>2</sup> + (y / e<sub>1</sub>)<sup>2</sup> &#x2212; 1</code> (&lt; 0 inside, 0 on rim, &gt; 0 outside), with outward normal <code>&#x2207;f(q) &#x221D; (q<sub>x</sub>, q<sub>y</sub> / e<sub>1</sub><sup>2</sup>)</code>.</td></tr>
+        <tr><td>t</td><td>Lagrange multiplier enforcing perpendicularity: <code>p &#x2212; q = t &#x00B7; (q<sub>x</sub>, q<sub>y</sub> / e<sub>1</sub><sup>2</sup>)</code>.</td></tr>
+        <tr><td>&#x03C4;, &#x03C4;*</td><td>Shifted Lagrange parameter <code>&#x03C4; = t + e<sub>1</sub><sup>2</sup> &gt; 0</code>; <code>&#x03C4;*</code> is the unique positive root of <code>g(&#x03C4;) = 0</code>.</td></tr>
+        <tr><td>d<sub>2</sub></td><td>Normalized squared eccentricity <code>1 &#x2212; e<sub>1</sub><sup>2</sup> &#x2208; [0, 1)</code>; also the evolute cusp x-coordinate on the major axis.</td></tr>
+        <tr><td>n<sub>x</sub>, n<sub>y</sub></td><td>Shorthand scaled query coordinates: <code>n<sub>x</sub> = p<sub>x</sub></code> and <code>n<sub>y</sub> = e<sub>1</sub>&#x00B7;p<sub>y</sub></code>.</td></tr>
+        <tr><td>d</td><td>Final signed Euclidean distance in pixels: <code>sign &#x00B7; &#x2016;p &#x2212; q&#x2016; &#x00B7; e<sub>0</sub></code> (&lt; 0 inside, &gt; 0 outside).</td></tr>
+      </table>
+    </div>
+    <p>Why not shortcuts? Gradient-normalized SDFs (<code>f / |&#x2207;f|</code>) misestimate distance by up to 5&#x00D7; near sharp ellipse tips (pinching inset strokes), while closed-form cubic solvers divide by <code>(e<sub>0</sub><sup>2</sup> &#x2212; e<sub>1</sub><sup>2</sup>)</code> and lose precision near circles. Eberly handles near-circles directly (<code>|r<sub>x</sub> &#x2212; r<sub>y</sub>| &#x2264; 10<sup>&#x2212;4</sup> e<sub>0</sub></code>) and otherwise solves the strictly decreasing 1D root equation:</p>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mi>g</mi><mo>(</mo><mi>&#x03C4;</mi><mo>)</mo>
+              <mo>=</mo>
+              <msup>
+                <mrow>
+                  <mo>(</mo>
+                  <mfrac>
+                    <msub><mi>n</mi><mi>x</mi></msub>
+                    <mrow><mi>&#x03C4;</mi><mo>+</mo><msub><mi>d</mi><mn>2</mn></msub></mrow>
+                  </mfrac>
+                  <mo>)</mo>
+                </mrow>
+                <mn>2</mn>
+              </msup>
+              <mo>+</mo>
+              <msup>
+                <mrow>
+                  <mo>(</mo>
+                  <mfrac>
+                    <msub><mi>n</mi><mi>y</mi></msub>
+                    <mi>&#x03C4;</mi>
+                  </mfrac>
+                  <mo>)</mo>
+                </mrow>
+                <mn>2</mn>
+              </msup>
+              <mo>&#x2212;</mo><mn>1</mn><mo>=</mo><mn>0</mn>
+              <mo>,</mo><mspace width="1.6em"/>
+              <msub><mi>d</mi><mn>2</mn></msub><mo>=</mo><mn>1</mn><mo>&#x2212;</mo><msubsup><mi>e</mi><mn>1</mn><mn>2</mn></msubsup>
+              <mo>,</mo><mspace width="1em"/>
+              <msub><mi>n</mi><mi>x</mi></msub><mo>=</mo><msub><mi>p</mi><mi>x</mi></msub>
+              <mo>,</mo><mspace width="1em"/>
+              <msub><mi>n</mi><mi>y</mi></msub><mo>=</mo><msub><mi>e</mi><mn>1</mn></msub><msub><mi>p</mi><mi>y</mi></msub>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mi>q</mi><mo>=</mo>
+              <mrow>
+                <mo>(</mo>
+                <mfrac><msub><mi>p</mi><mi>x</mi></msub><mrow><msup><mi>&#x03C4;</mi><mo>*</mo></msup><mo>+</mo><msub><mi>d</mi><mn>2</mn></msub></mrow></mfrac>
+                <mo>,</mo><mspace width="0.5em"/>
+                <mfrac><mrow><msubsup><mi>e</mi><mn>1</mn><mn>2</mn></msubsup><msub><mi>p</mi><mi>y</mi></msub></mrow><msup><mi>&#x03C4;</mi><mo>*</mo></msup></mfrac>
+                <mo>)</mo>
+              </mrow>
+              <mo>,</mo><mspace width="2em"/>
+              <mi>d</mi><mo>=</mo>
+              <mi>sign</mi><mo>&#x22C5;</mo><mo>&#x2016;</mo><mi>p</mi><mo>&#x2212;</mo><mi>q</mi><mo>&#x2016;</mo><mo>&#x22C5;</mo><msub><mi>e</mi><mn>0</mn></msub>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">Six safeguarded Newton-bisection iterations converge to full <code>float32</code> precision from <code>1:1</code> to <code>1000:1</code>. Hollow elliptical rings combine outer and inner SDFs via CSG subtraction: <code>d = max(d_outer, &#x2212;sd_ellipse(v_local, inner_ab))</code>.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 360" width="900" height="360" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="e4-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+  <rect width="900" height="360" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- PANEL 1: Quadrant I Closest Point & Normal Condition -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Quadrant I Ellipse (Major Axis e₀ → 1, Minor Axis e₁ = 0.48)</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">At closest point q, (p − q) is strictly perpendicular to the tangent</text>
+
+    <!-- Axes -->
+    <line x1="55.0" y1="290.0" x2="395" y2="290.0" stroke="#475569" stroke-width="1.4"/>
+    <line x1="55.0" y1="290.0" x2="55.0" y2="70" stroke="#475569" stroke-width="1.4"/>
+    <text x="380" y="306.0" fill="#94a3b8" font-size="11">+x</text>
+    <text x="35.0" y="78" fill="#94a3b8" font-size="11">+y</text>
+
+    <!-- Uniform inset stroke band (exact Euclidean offset) -->
+    <polygon points="55.0,290.0 320.0,290.0 319.9,286.9 319.7,283.8 319.3,280.6 318.7,277.5 318.0,274.4 317.1,271.3 316.1,268.3 314.9,265.2 313.6,262.1 312.1,259.1 310.4,256.1 308.6,253.1 306.6,250.1 304.5,247.1 302.2,244.2 299.8,241.3 297.3,238.5 294.6,235.6 291.7,232.8 288.7,230.0 285.6,227.3 282.3,224.6 278.9,221.9 275.3,219.3 271.7,216.8 267.8,214.2 263.9,211.7 259.8,209.3 255.7,206.9 251.4,204.6 246.9,202.3 242.4,200.1 237.7,197.9 233.0,195.8 228.1,193.7 223.1,191.7 218.0,189.7 212.9,187.8 207.6,186.0 202.2,184.2 196.8,182.5 191.2,180.9 185.6,179.3 179.9,177.8 174.1,176.4 168.3,175.0 162.4,173.7 156.4,172.5 150.4,171.3 144.3,170.2 138.1,169.2 131.9,168.3 125.7,167.4 119.4,166.6 113.1,165.9 106.7,165.2 100.3,164.7 93.9,164.2 87.4,163.8 81.0,163.4 74.5,163.1 68.0,163.0 61.5,162.8 55.0,162.8" fill="#2563eb" fill-opacity="0.18"/>
+    <polyline points="296.1,290.0 296.1,288.1 296.0,286.2 295.7,284.3 295.4,282.3 294.9,280.4 294.3,278.4 293.7,276.4 292.9,274.3 292.0,272.2 290.9,270.1 289.7,268.0 288.4,265.8 287.0,263.6 285.4,261.4 283.7,259.2 281.8,256.9 279.7,254.6 277.6,252.4 275.2,250.1 272.8,247.8 270.2,245.5 267.4,243.2 264.5,241.0 261.4,238.7 258.2,236.5 254.9,234.2 251.4,232.1 247.8,229.9 244.1,227.8 240.2,225.7 236.2,223.6 232.1,221.6 227.8,219.6 223.4,217.6 219.0,215.7 214.4,213.9 209.7,212.1 204.9,210.3 200.0,208.6 194.9,206.9 189.8,205.4 184.6,203.8 179.4,202.3 174.0,200.9 168.5,199.6 163.0,198.3 157.4,197.0 151.8,195.9 146.0,194.8 140.2,193.7 134.4,192.8 128.5,191.9 122.5,191.1 116.5,190.3 110.5,189.6 104.4,189.0 98.3,188.4 92.2,188.0 86.0,187.6 79.8,187.2 73.7,187.0 67.4,186.8 61.2,186.7 55.0,186.6" fill="none" stroke="#34d399" stroke-width="1.8" stroke-dasharray="4,3"/>
+    <polyline points="320.0,290.0 319.9,286.9 319.7,283.8 319.3,280.6 318.7,277.5 318.0,274.4 317.1,271.3 316.1,268.3 314.9,265.2 313.6,262.1 312.1,259.1 310.4,256.1 308.6,253.1 306.6,250.1 304.5,247.1 302.2,244.2 299.8,241.3 297.3,238.5 294.6,235.6 291.7,232.8 288.7,230.0 285.6,227.3 282.3,224.6 278.9,221.9 275.3,219.3 271.7,216.8 267.8,214.2 263.9,211.7 259.8,209.3 255.7,206.9 251.4,204.6 246.9,202.3 242.4,200.1 237.7,197.9 233.0,195.8 228.1,193.7 223.1,191.7 218.0,189.7 212.9,187.8 207.6,186.0 202.2,184.2 196.8,182.5 191.2,180.9 185.6,179.3 179.9,177.8 174.1,176.4 168.3,175.0 162.4,173.7 156.4,172.5 150.4,171.3 144.3,170.2 138.1,169.2 131.9,168.3 125.7,167.4 119.4,166.6 113.1,165.9 106.7,165.2 100.3,164.7 93.9,164.2 87.4,163.8 81.0,163.4 74.5,163.1 68.0,163.0 61.5,162.8 55.0,162.8" fill="none" stroke="#60a5fa" stroke-width="2.8"/>
+
+    <!-- Tangent line at q -->
+    <line x1="316.7" y1="245.8" x2="218.8" y2="182.5" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="4,3"/>
+    <!-- Right-angle box -->
+    <polyline points="274.2,204.2 264.2,197.7 257.8,207.7" fill="none" stroke="#fbbf24" stroke-width="1.3"/>
+
+    <!-- Exact distance segment q -> p -->
+    <line x1="267.8" y1="214.2" x2="314.7" y2="141.6" stroke="#34d399" stroke-width="2.4" marker-end="url(#e4-green)"/>
+
+    <!-- Evolute cusp x = d2 = 1 - e1^2 on major axis -->
+    <circle cx="258.9" cy="290.0" r="4" fill="#fb923c"/>
+    <text x="206.0" y="306.0" fill="#fdba74" font-size="10.5" font-weight="700">d₂ = 1−e₁²</text>
+
+    <!-- Points q and p -->
+    <circle cx="267.8" cy="214.2" r="4.8" fill="#60a5fa"/>
+    <text x="251.8" y="231.2" fill="#93c5fd" font-size="12" font-weight="700">q</text>
+
+    <circle cx="314.7" cy="141.6" r="4.8" fill="#fbbf24"/>
+    <text x="322.7" y="145.6" fill="#fbbf24" font-size="12" font-weight="700">p</text>
+
+    <text x="64" y="215" fill="#6ee7b7" font-size="11">exact uniform inset</text>
+    <text x="64" y="230" fill="#6ee7b7" font-size="10.5">(no tip pinching!)</text>
+    <text x="296" y="306.0" fill="#93c5fd" font-size="10.5" font-weight="700">e₀ (major→1)</text>
+    <text x="6" y="160.0" fill="#93c5fd" font-size="10.5" font-weight="700">e₁</text><text x="6" y="173.0" fill="#94a3b8" font-size="9.5">(minor)</text>
+
+    <text x="20" y="330" fill="#cbd5e1" font-size="11">p − q = t · ∇f(q) links q directly to one scalar τ = t + e₁².</text>
+    <text x="20" y="346" fill="#94a3b8" font-size="10.5">Special case p_y ≈ 0 checks x &lt; d₂ analytically (zero division bugs).</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="438" y1="20" x2="438" y2="340" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- PANEL 2: Strictly Monotonic g(tau) = 0 -->
+  <g>
+    <text x="458" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Monotonic 1D Root g(τ) = 0 (6 Safeguarded Steps)</text>
+    <text x="458" y="46" fill="#94a3b8" font-size="11.5">Strictly decreasing on (0, +∞) → guaranteed unique root τ*</text>
+
+    <!-- Bracket shaded region [lo, hi] -->
+    <rect x="567.0" y="75.0" width="200.2" height="215.0" fill="#22c55e" fill-opacity="0.08"/>
+    <line x1="567.0" y1="75.0" x2="567.0" y2="290.0" stroke="#22c55e" stroke-opacity="0.4" stroke-dasharray="3,3"/>
+    <line x1="767.2" y1="75.0" x2="767.2" y2="290.0" stroke="#22c55e" stroke-opacity="0.4" stroke-dasharray="3,3"/>
+    <text x="561.0" y="69.0" fill="#86efac" font-size="10.5">lo</text>
+    <text x="761.2" y="69.0" fill="#86efac" font-size="10.5">hi</text>
+
+    <!-- Plot axes -->
+    <line x1="495.0" y1="75.0" x2="495.0" y2="290.0" stroke="#475569" stroke-width="1.4"/>
+    <line x1="495.0" y1="230.2" x2="870.0" y2="230.2" stroke="#64748b" stroke-width="1.4"/>
+    <line x1="495.0" y1="274.5" x2="870.0" y2="274.5" stroke="#334155" stroke-width="1.2" stroke-dasharray="4,4"/>
+
+    <text x="467.0" y="234.2" fill="#94a3b8" font-size="10.5">0</text>
+    <text x="463.0" y="278.5" fill="#64748b" font-size="10.5">−1</text>
+    <text x="860.0" y="224.2" fill="#94a3b8" font-size="11">τ</text>
+    <text x="501.0" y="87.0" fill="#94a3b8" font-size="10.5">g(τ) → +∞</text>
+
+    <!-- Curve g(tau) -->
+    <polyline points="534.9,79.9 537.4,96.9 539.8,111.4 542.2,123.8 544.6,134.5 547.1,143.9 549.5,152.1 551.9,159.4 554.4,165.9 556.8,171.7 559.2,177.0 561.6,181.7 564.1,186.0 566.5,189.9 568.9,193.5 571.3,196.8 573.8,199.8 576.2,202.6 578.6,205.3 581.1,207.7 583.5,209.9 585.9,212.1 588.3,214.1 590.8,215.9 593.2,217.7 595.6,219.3 598.1,220.9 600.5,222.4 602.9,223.8 605.3,225.1 607.8,226.4 610.2,227.6 612.6,228.7 615.1,229.8 617.5,230.9 619.9,231.9 622.3,232.8 624.8,233.8 627.2,234.6 629.6,235.5 632.1,236.3 634.5,237.1 636.9,237.9 639.3,238.6 641.8,239.3 644.2,240.0 646.6,240.6 649.0,241.3 651.5,241.9 653.9,242.5 656.3,243.0 658.8,243.6 661.2,244.1 663.6,244.7 666.0,245.2 668.5,245.7 670.9,246.1 673.3,246.6 675.8,247.0 678.2,247.5 680.6,247.9 683.0,248.3 685.5,248.7 687.9,249.1 690.3,249.5 692.8,249.9 695.2,250.2 697.6,250.6 700.0,251.0 702.5,251.3 704.9,251.6 707.3,251.9 709.7,252.3 712.2,252.6 714.6,252.9 717.0,253.2 719.5,253.4 721.9,253.7 724.3,254.0 726.7,254.3 729.2,254.5 731.6,254.8 734.0,255.0 736.5,255.3 738.9,255.5 741.3,255.8 743.7,256.0 746.2,256.2 748.6,256.5 751.0,256.7 753.5,256.9 755.9,257.1 758.3,257.3 760.7,257.5 763.2,257.7 765.6,257.9 768.0,258.1 770.4,258.3 772.9,258.5 775.3,258.7 777.7,258.8 780.2,259.0 782.6,259.2 785.0,259.3 787.4,259.5 789.9,259.7 792.3,259.8 794.7,260.0 797.2,260.1 799.6,260.3 802.0,260.4 804.4,260.6 806.9,260.7 809.3,260.9 811.7,261.0 814.2,261.2 816.6,261.3 819.0,261.4 821.4,261.6 823.9,261.7 826.3,261.8 828.7,261.9 831.2,262.1 833.6,262.2 836.0,262.3 838.4,262.4 840.9,262.5 843.3,262.7 845.7,262.8 848.1,262.9 850.6,263.0 853.0,263.1 855.4,263.2 857.9,263.3 860.3,263.4 862.7,263.5 865.1,263.6 867.6,263.7 870.0,263.8" fill="none" stroke="#38bdf8" stroke-width="2.6"/>
+
+    <!-- Newton tangent step from tau0 -> tau1 -->
+    <line x1="586.1" y1="212.2" x2="607.4" y2="230.2" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4,3"/>
+    <circle cx="586.1" cy="212.2" r="4" fill="#fbbf24"/>
+    <text x="594.1" y="208.2" fill="#fde68a" font-size="10.5">Newton tangent</text>
+
+    <!-- Unique root tau* -->
+    <circle cx="615.8" cy="230.2" r="5.5" fill="#34d399"/>
+    <text x="623.8" y="222.2" fill="#6ee7b7" font-size="12" font-weight="700">τ* = 0.451</text>
+
+    <text x="458" y="330" fill="#cbd5e1" font-size="11">Keep bracket [lo, hi]: accept Newton if inside, else bisect.</text>
+    <text x="458" y="346" fill="#94a3b8" font-size="10.5">Full float32 precision in 6 iterations from 1:1 up to 1000:1.</text>
+  </g>
+</svg>
+    </div>
+
+    <h3 id="sd-ellipse-steps">Step-by-Step Derivation of <code>sd_ellipse()</code></h3>
+
+    <p><strong>Step 1 — CPU Canonicalization, Circle Fast-Path, Fold &amp; Normalize by <code>e<sub>0</sub></code></strong></p>
+    <ul>
+      <li><strong>CPU circle fast-path (<code>render_ellipse()</code>)</strong>: when <code>|r<sub>x</sub> &#x2212; r<sub>y</sub>| &#x2264; 10<sup>&#x2212;4</sup> max(r<sub>x</sub>, r<sub>y</sub>)</code> and the inner cutout is absent or also near-circular (<code>inner_rx &#x2248; inner_ry</code>), emit a <code>render_quad_circle</code> quad directly on the CPU—skipping <code>eval_ellipse()</code> completely.</li>
+      <li><strong>CPU axis canonicalization</strong>: if <code>r<sub>y</sub> &gt; r<sub>x</sub></code>, swap <code>(r<sub>x</sub>, r<sub>y</sub>)</code> and <code>(inner_rx, inner_ry)</code> and add <code>+&#x03C0;/2</code> to the quad rotation (<code>(cos_a, sin_a) &#x2192; (&#x2212;sin_a, cos_a)</code>), so the outer ellipse always arrives in <code>quad_prim.frag</code> with <code>r<sub>x</sub> &#x2265; r<sub>y</sub></code>.</li>
+      <li><strong>Shader fold &amp; inner-hole guard</strong>: fold <code>p = |v_local|</code> into Quadrant I (four-way symmetry). Keep a 2-line uniform (<code>flat</code>, zero-divergence) axis swap and circle check inside <code>sd_ellipse(p, ab)</code> to safely handle mixed hollow rings (e.g., an elliptical outer rim with a circular or 90&#x00B0;-rotated inner hole).</li>
+      <li><strong>Normalize by <code>e<sub>0</sub></code></strong>: divide <code>p &#x2190; p / e<sub>0</sub></code> and <code>e<sub>1</sub> &#x2190; e<sub>1</sub> / e<sub>0</sub> &#x2208; (0, 1]</code> so the major semi-axis is <code>1</code>, preventing <code>float32</code> overflow at extreme zoom. (If <code>e<sub>1</sub> &#x2264; 10<sup>&#x2212;5</sup></code>, treat as a flat segment along <code>[0, 1]</code>: return <code>&#x2016;(max(p<sub>x</sub> &#x2212; 1, 0), p<sub>y</sub>)&#x2016; &#x00B7; e<sub>0</sub></code>.)</li>
+    </ul>
+
+    <p><strong>Step 2 — Express Closest Point <code>q</code> Using Lagrange Multiplier <code>t</code></strong></p>
+    <p>The normalized ellipse rim satisfies <code>f(x, y) = x<sup>2</sup> + (y / e<sub>1</sub>)<sup>2</sup> &#x2212; 1 = 0</code>. Its gradient gives the outward normal direction at any rim point <code>q = (q<sub>x</sub>, q<sub>y</sub>)</code>: <code>&#x2207;f(q) = 2(q<sub>x</sub>, q<sub>y</sub> / e<sub>1</sub><sup>2</sup>)</code>. At the closest point, <code>p &#x2212; q</code> must be parallel to that normal, so for some scalar <code>t</code>:</p>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <msub><mi>p</mi><mi>x</mi></msub><mo>&#x2212;</mo><msub><mi>q</mi><mi>x</mi></msub>
+              <mo>=</mo><mi>t</mi><mo>&#x22C5;</mo><msub><mi>q</mi><mi>x</mi></msub>
+              <mspace width="1.2em"/><mo>&#x27F9;</mo><mspace width="1.2em"/>
+              <msub><mi>q</mi><mi>x</mi></msub><mo>=</mo>
+              <mfrac><msub><mi>p</mi><mi>x</mi></msub><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></mfrac>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <msub><mi>p</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>q</mi><mi>y</mi></msub>
+              <mo>=</mo><mi>t</mi><mo>&#x22C5;</mo>
+              <mfrac><msub><mi>q</mi><mi>y</mi></msub><msubsup><mi>e</mi><mn>1</mn><mn>2</mn></msubsup></mfrac>
+              <mspace width="1.2em"/><mo>&#x27F9;</mo><mspace width="1.2em"/>
+              <msub><mi>q</mi><mi>y</mi></msub><mo>=</mo>
+              <mfrac><mrow><msubsup><mi>e</mi><mn>1</mn><mn>2</mn></msubsup><msub><mi>p</mi><mi>y</mi></msub></mrow><mrow><mi>t</mi><mo>+</mo><msubsup><mi>e</mi><mn>1</mn><mn>2</mn></msubsup></mrow></mfrac>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">Sign of <code>t</code>: outside the ellipse <code>p &#x2212; q</code> points outward (<code>t &gt; 0</code>); on the rim <code>t = 0</code>; inside, <code>p &#x2212; q</code> points inward (<code>&#x2212;e<sub>1</sub><sup>2</sup> &lt; t &lt; 0</code>).</div>
+    </div>
+
+    <p><strong>Step 3 — Shift to <code>&#x03C4; = t + e<sub>1</sub><sup>2</sup> &gt; 0</code> to Get One Monotonic Equation <code>g(&#x03C4;) = 0</code></strong></p>
+    <p>Because the closest point always has <code>t &gt; &#x2212;e<sub>1</sub><sup>2</sup></code>, substituting <code>&#x03C4; = t + e<sub>1</sub><sup>2</sup></code> shifts the domain cleanly to <code>&#x03C4; &gt; 0</code> and turns <code>t + 1</code> into <code>&#x03C4; + (1 &#x2212; e<sub>1</sub><sup>2</sup>) = &#x03C4; + d<sub>2</sub></code>. Requiring <code>q</code> to sit on the ellipse (<code>q<sub>x</sub><sup>2</sup> + (q<sub>y</sub> / e<sub>1</sub>)<sup>2</sup> &#x2212; 1 = 0</code>) with <code>n<sub>x</sub> = p<sub>x</sub></code>, <code>n<sub>y</sub> = e<sub>1</sub>&#x00B7;p<sub>y</sub></code> gives:</p>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mi>g</mi><mo>(</mo><mi>&#x03C4;</mi><mo>)</mo><mo>=</mo>
+              <msup><mrow><mo>(</mo><mfrac><msub><mi>n</mi><mi>x</mi></msub><mrow><mi>&#x03C4;</mi><mo>+</mo><msub><mi>d</mi><mn>2</mn></msub></mrow></mfrac><mo>)</mo></mrow><mn>2</mn></msup>
+              <mo>+</mo>
+              <msup><mrow><mo>(</mo><mfrac><msub><mi>n</mi><mi>y</mi></msub><mi>&#x03C4;</mi></mfrac><mo>)</mo></mrow><mn>2</mn></msup>
+              <mo>&#x2212;</mo><mn>1</mn><mo>=</mo><mn>0</mn>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mi>g</mi><mo>&#x2032;</mo><mo>(</mo><mi>&#x03C4;</mi><mo>)</mo><mo>=</mo>
+              <mo>&#x2212;</mo><mn>2</mn>
+              <mrow>
+                <mo>(</mo>
+                <mfrac><msubsup><mi>n</mi><mi>x</mi><mn>2</mn></msubsup><msup><mrow><mo>(</mo><mi>&#x03C4;</mi><mo>+</mo><msub><mi>d</mi><mn>2</mn></msub><mo>)</mo></mrow><mn>3</mn></msup></mfrac>
+                <mo>+</mo>
+                <mfrac><msubsup><mi>n</mi><mi>y</mi><mn>2</mn></msubsup><msup><mi>&#x03C4;</mi><mn>3</mn></msup></mfrac>
+                <mo>)</mo>
+              </mrow>
+              <mo>&lt;</mo><mn>0</mn>
+              <mspace width="1.2em"/><mtext>for all </mtext><mi>&#x03C4;</mi><mo>&gt;</mo><mn>0</mn>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">Since <code>g(&#x03C4;) &#x2192; +&#x221E;</code> as <code>&#x03C4; &#x2192; 0<sup>+</sup></code> (for <code>p<sub>y</sub> &gt; 0</code>), <code>g(&#x03C4;) &#x2192; &#x2212;1</code> as <code>&#x03C4; &#x2192; +&#x221E;</code>, and <code>g&#x2032;(&#x03C4;) &lt; 0</code> everywhere, there is <strong>always one unique positive root <code>&#x03C4;*</code></strong>.</div>
+    </div>
+
+    <p><strong>Step 4 — Handle the Major Axis <code>p<sub>y</sub> &#x2248; 0</code> Analytically (Evolute Cusp)</strong></p>
+    <p>If <code>p<sub>y</sub> = 0</code>, the <code>(n<sub>y</sub> / &#x03C4;)<sup>2</sup></code> term disappears, and the equation <code>q<sub>y</sub> = (e<sub>1</sub><sup>2</sup> &#x00B7; 0) / &#x03C4;</code> allows a non-zero <code>q<sub>y</sub></code> <em>only</em> when <code>&#x03C4; = 0</code> (giving <code>q<sub>x</sub> = p<sub>x</sub> / d<sub>2</sub></code>). Checking whether <code>p<sub>x</sub> &lt; d<sub>2</sub></code> solves this case exactly without iterating or dividing by zero:</p>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 275" width="820" height="275" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="c-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="c-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+  <rect width="820" height="275" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">Step 4 Special Case: Query Point on the Major Axis (p_y = 0)</text>
+  <text x="20" y="46" fill="#94a3b8" font-size="11.5">Why the cusp x = d₂ = 1 − e₁² splits the major axis into two completely different closest-point regimes</text>
+
+  <!-- Axes -->
+  <line x1="52.0" y1="225.0" x2="410" y2="225.0" stroke="#475569" stroke-width="1.4"/>
+  <line x1="52.0" y1="225.0" x2="52.0" y2="62" stroke="#475569" stroke-width="1.4"/>
+  <text x="414" y="229.0" fill="#94a3b8" font-size="11">+x</text>
+  <text x="32.0" y="70" fill="#94a3b8" font-size="11">+y</text>
+
+  <!-- Ellipse fill + rim -->
+  <polygon points="52.0,225.0 362.0,225.0 361.9,221.6 361.6,218.2 361.2,214.7 360.5,211.3 359.7,207.9 358.6,204.5 357.4,201.2 356.0,197.8 354.5,194.4 352.7,191.1 350.8,187.8 348.7,184.5 346.4,181.2 343.9,178.0 341.2,174.8 338.4,171.6 335.4,168.5 332.2,165.4 328.9,162.3 325.4,159.2 321.7,156.2 317.9,153.3 313.9,150.4 309.8,147.5 305.5,144.7 301.0,141.9 296.4,139.2 291.6,136.5 286.7,133.9 281.7,131.3 276.5,128.8 271.2,126.4 265.8,124.0 260.2,121.6 254.5,119.4 248.7,117.2 242.7,115.0 236.7,113.0 230.5,110.9 224.2,109.0 217.8,107.1 211.4,105.3 204.8,103.6 198.1,102.0 191.4,100.4 184.5,98.9 177.6,97.5 170.6,96.1 163.6,94.8 156.4,93.7 149.2,92.5 142.0,91.5 134.7,90.6 127.3,89.7 119.9,88.9 112.5,88.2 105.0,87.6 97.5,87.0 89.9,86.5 82.4,86.2 74.8,85.9 67.2,85.7 59.6,85.5 52.0,85.5" fill="#2563eb" fill-opacity="0.16"/>
+  <polyline points="362.0,225.0 361.9,221.6 361.6,218.2 361.2,214.7 360.5,211.3 359.7,207.9 358.6,204.5 357.4,201.2 356.0,197.8 354.5,194.4 352.7,191.1 350.8,187.8 348.7,184.5 346.4,181.2 343.9,178.0 341.2,174.8 338.4,171.6 335.4,168.5 332.2,165.4 328.9,162.3 325.4,159.2 321.7,156.2 317.9,153.3 313.9,150.4 309.8,147.5 305.5,144.7 301.0,141.9 296.4,139.2 291.6,136.5 286.7,133.9 281.7,131.3 276.5,128.8 271.2,126.4 265.8,124.0 260.2,121.6 254.5,119.4 248.7,117.2 242.7,115.0 236.7,113.0 230.5,110.9 224.2,109.0 217.8,107.1 211.4,105.3 204.8,103.6 198.1,102.0 191.4,100.4 184.5,98.9 177.6,97.5 170.6,96.1 163.6,94.8 156.4,93.7 149.2,92.5 142.0,91.5 134.7,90.6 127.3,89.7 119.9,88.9 112.5,88.2 105.0,87.6 97.5,87.0 89.9,86.5 82.4,86.2 74.8,85.9 67.2,85.7 59.6,85.5 52.0,85.5" fill="none" stroke="#60a5fa" stroke-width="2.8"/>
+
+  <!-- Tangent distance circles centered at p_A and p_B -->
+  <polyline points="305.3,225.0 305.2,219.0 304.7,212.9 304.0,206.9 302.9,201.0 301.6,195.1 300.0,189.3 298.1,183.5 295.9,177.9 293.5,172.4 290.8,167.0 287.8,161.7 284.6,156.6 281.1,151.7 277.4,146.9 273.4,142.3 269.3,137.9 264.9,133.8 260.3,129.8 255.5,126.1 250.6,122.6 245.5,119.4 240.2,116.4 234.8,113.7 229.3,111.3 223.7,109.1 217.9,107.2 212.1,105.6 206.2,104.3 200.3,103.2 194.3,102.5 188.2,102.0 182.2,101.9 176.2,102.0 170.1,102.5 164.1,103.2 158.2,104.3 152.3,105.6 146.5,107.2 140.7,109.1 135.1,111.3 129.6,113.7 124.2,116.4 118.9,119.4 113.8,122.6 108.9,126.1 104.1,129.8 99.5,133.8 95.1,137.9 91.0,142.3 87.0,146.9 83.3,151.7 79.8,156.6 76.6,161.7 73.6,167.0 70.9,172.4 68.5,177.9 66.3,183.5 64.4,189.3 62.8,195.1 61.5,201.0 60.4,206.9 59.7,212.9 59.2,219.0 59.1,225.0" fill="none" stroke="#34d399" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <polyline points="362.0,225.0 361.9,222.8 361.7,220.5 361.3,218.3 360.8,216.2 360.2,214.0 359.4,212.0 358.5,209.9 357.4,207.9 356.3,206.1 355.0,204.2 353.5,202.5 352.0,200.9 350.4,199.4 348.7,197.9 346.8,196.6 345.0,195.5 343.0,194.4 340.9,193.5 338.9,192.7 336.7,192.1 334.6,191.6 332.4,191.2 330.1,191.0 327.9,190.9 325.7,191.0 323.4,191.2 321.2,191.6 319.1,192.1 316.9,192.7 314.9,193.5 312.8,194.4 310.9,195.5 309.0,196.6 307.1,197.9 305.4,199.4 303.8,200.9 302.3,202.5 300.8,204.2 299.5,206.1 298.4,207.9 297.3,209.9 296.4,212.0 295.6,214.0 295.0,216.2 294.5,218.3 294.1,220.5 293.9,222.8 293.8,225.0" fill="none" stroke="#fbbf24" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4,3"/>
+
+  <!-- Case A arrow: p_A -> q_A -->
+  <line x1="182.2" y1="225.0" x2="213.3" y2="111.4" stroke="#34d399" stroke-width="2.4" marker-end="url(#c-green)"/>
+  <circle cx="182.2" cy="225.0" r="4.8" fill="#34d399"/>
+  <text x="170.2" y="243.0" fill="#6ee7b7" font-size="11.5" font-weight="700">p_A</text>
+  <circle cx="215.3" cy="106.4" r="4.8" fill="#34d399"/>
+  <text x="219.3" y="98.4" fill="#6ee7b7" font-size="11.5" font-weight="700">q_A (on rim!)</text>
+
+  <!-- Evolute cusp marker d2 -->
+  <line x1="299.2" y1="215.0" x2="299.2" y2="235.0" stroke="#fb923c" stroke-width="2"/>
+  <circle cx="299.2" cy="225.0" r="4.5" fill="#fb923c"/>
+  <text x="281.2" y="249.0" fill="#fdba74" font-size="11.5" font-weight="700">x = d₂</text>
+
+  <!-- Case B arrow: p_B -> tip (1, 0) -->
+  <line x1="327.9" y1="225.0" x2="356.0" y2="225.0" stroke="#fbbf24" stroke-width="2.6" marker-end="url(#c-amber)"/>
+  <circle cx="327.9" cy="225.0" r="4.8" fill="#fbbf24"/>
+  <text x="317.9" y="243.0" fill="#fde68a" font-size="11.5" font-weight="700">p_B</text>
+  <circle cx="362.0" cy="225.0" r="4.8" fill="#60a5fa"/>
+  <text x="354.0" y="243.0" fill="#93c5fd" font-size="11" font-weight="700">(1, 0)</text>
+
+  <!-- Explanatory cards on right -->
+  <g transform="translate(455, 66)">
+    <rect width="345" height="86" rx="8" fill="#121722" stroke="#1e3a32" stroke-width="1.3"/>
+    <text x="14" y="22" fill="#6ee7b7" font-size="12.5" font-weight="700">Case A: p_x &lt; d₂ (inside cusp)</text>
+    <text x="14" y="42" fill="#cbd5e1" font-size="11.5">The ceiling above is closer than the tip!</text>
+    <text x="14" y="60" fill="#94a3b8" font-size="11">q_x = p_x / d₂ &lt; 1,  q_y = e₁·√(1 − q_x²)</text>
+    <text x="14" y="76" fill="#6ee7b7" font-size="11">d = −‖p − q_A‖ · e₀</text>
+  </g>
+
+  <g transform="translate(455, 166)">
+    <rect width="345" height="86" rx="8" fill="#121722" stroke="#3d321c" stroke-width="1.3"/>
+    <text x="14" y="22" fill="#fde68a" font-size="12.5" font-weight="700">Case B: p_x ≥ d₂ (past cusp or outside)</text>
+    <text x="14" y="42" fill="#cbd5e1" font-size="11.5">p_x / d₂ ≥ 1 leaves the ellipse → closest is tip.</text>
+    <text x="14" y="60" fill="#94a3b8" font-size="11">q = (1, 0)  (no iteration needed!)</text>
+    <text x="14" y="76" fill="#fde68a" font-size="11">d = (p_x − 1) · e₀   (&lt; 0 inside, ≥ 0 outside)</text>
+  </g>
+</svg>
+    </div>
+
+    <p><strong>Step 5 — Guaranteed Bracket <code>[lo, hi]</code> &amp; 6 Safeguarded Newton-Bisection Steps</strong></p>
+    <p>For <code>p<sub>y</sub> &gt; 0</code>, compute <code>u = p<sub>x</sub><sup>2</sup> + (p<sub>y</sub> / e<sub>1</sub>)<sup>2</sup></code> (<code>&lt; 1</code> inside, <code>&#x2265; 1</code> outside). We get a mathematically guaranteed initial bracket where <code>g(lo) &#x2265; 0 &#x2265; g(hi)</code>:</p>
+    <ul>
+      <li><strong>Inside (<code>u &lt; 1</code>)</strong>: <code>lo = n<sub>y</sub></code> (here <code>(n<sub>y</sub>/n<sub>y</sub>)<sup>2</sup> = 1</code> so <code>g(lo) &#x2265; 0</code>), <code>hi = e<sub>1</sub><sup>2</sup></code> (here <code>t = 0</code> so <code>g(hi) = u &#x2212; 1 &lt; 0</code>).</li>
+      <li><strong>Outside (<code>u &#x2265; 1</code>)</strong>: <code>lo = max(n<sub>y</sub>, e<sub>1</sub><sup>2</sup>)</code> (both give <code>g &#x2265; 0</code>), <code>hi = &#x2016;(n<sub>x</sub>, n<sub>y</sub>)&#x2016;</code> (since <code>d<sub>2</sub> &#x2265; 0</code>, <code>(n<sub>x</sub>/(hi+d<sub>2</sub>))<sup>2</sup> + (n<sub>y</sub>/hi)<sup>2</sup> &#x2264; 1</code> so <code>g(hi) &#x2264; 0</code>).</li>
+    </ul>
+    <p>Repeat 6 times:</p>
+    <ol>
+      <li>Evaluate <code>g(&#x03C4;)</code> and <code>g&#x2032;(&#x03C4;)</code>.</li>
+      <li>Shrink the bracket: if <code>g(&#x03C4;) &gt; 0</code> set <code>lo = &#x03C4;</code>, else set <code>hi = &#x03C4;</code>.</li>
+      <li>Compute the Newton candidate <code>&#x03C4;<sub>new</sub> = &#x03C4; &#x2212; g(&#x03C4;) / g&#x2032;(&#x03C4;)</code>.</li>
+      <li><strong>Safeguard</strong>: if <code>lo &lt; &#x03C4;<sub>new</sub> &lt; hi</code>, take <code>&#x03C4; = &#x03C4;<sub>new</sub></code> (quadratic convergence: doubles digits per step); otherwise bisect <code>&#x03C4; = &#x00BD;(lo + hi)</code> (guaranteed progress).</li>
+    </ol>
+
+    <p><strong>Step 6 — Recover <code>q</code>, Undo Normalization, and Apply Sign</strong></p>
+    <ul>
+      <li>Closest point on the normalized rim: <code>q = (p<sub>x</sub> / (&#x03C4;* + d<sub>2</sub>), e<sub>1</sub><sup>2</sup> &#x00B7; p<sub>y</sub> / &#x03C4;*)</code>.</li>
+      <li>Pixel distance: <code>dist = &#x2016;p &#x2212; q&#x2016; &#x00B7; e<sub>0</sub></code>.</li>
+      <li>Signed distance: <code>d = (u &lt; 1.0) ? &#x2212;dist : +dist</code>.</li>
+      <li>Pass <code>d</code> straight into Locus's existing <code>apply_inset_stroke()</code> and <code>coverage_aa(d)</code>—the exact same helpers used by rects and circles!</li>
+    </ul>
+  </section>
+
+  <section id="sagitta">
+    <h2>3. Exact Sagitta Tessellation for <code>poly_add_ellipse()</code></h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>When turning an ellipse into a polygon ring, too few points look blocky and too many waste triangles. Stepping evenly around the ellipse's angle parameter automatically puts more vertices at the sharp, tightly curved ends and fewer along the flat sides—and a tidy trig identity gives the exact worst-case gap between chord and curve in one formula.</p>
+    </div>
+    <p>Sampling the parametric ellipse <code>P(t) = (r<sub>x</sub> cos t, r<sub>y</sub> sin t)</code> at <code>N</code> uniform parameter steps has two convenient properties: vertices automatically pack denser around high-curvature tips, and the midpoint of chord <code>[P(t&#x2212;h), P(t+h)]</code> equals <code>cos(h)&#x00B7;P(t)</code> identically—giving an exact closed-form segment count:</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Adaptive Ellipse Tessellation</div>
+      <table>
+        <tr><td>r<sub>x</sub>, r<sub>y</sub></td><td>Ellipse semi-axes in polygon/world units (&gt; 0).</td></tr>
+        <tr><td>t</td><td>Parametric angle in [0, 2&#x03C0;); P(t) = (r<sub>x</sub> cos t, r<sub>y</sub> sin t).</td></tr>
+        <tr><td>N</td><td>Number of polyline vertices around the ellipse (clamped to [8, 512]).</td></tr>
+        <tr><td>h</td><td>Half angular step between consecutive samples: <code>h = &#x03C0; / N</code> [rad].</td></tr>
+        <tr><td>e, e<sub>max</sub></td><td>Sagitta (perpendicular chord-to-curve error) and its maximum over the entire ellipse.</td></tr>
+        <tr><td>tol</td><td>Caller-specified maximum allowed chord error in polygon/world units.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>e</mi><mi>max</mi></msub>
+          <mo>=</mo>
+          <mi>max</mi><mo>(</mo><msub><mi>r</mi><mi>x</mi></msub><mo>,</mo><msub><mi>r</mi><mi>y</mi></msub><mo>)</mo>
+          <mo>&#x22C5;</mo>
+          <mrow>
+            <mo>(</mo>
+            <mn>1</mn><mo>&#x2212;</mo><mi>cos</mi>
+            <mfrac><mi>&#x03C0;</mi><mi>N</mi></mfrac>
+            <mo>)</mo>
+          </mrow>
+          <mo>&#x2264;</mo><mi>tol</mi>
+          <mspace width="1.5em"/><mo>&#x27F9;</mo><mspace width="1.5em"/>
+          <mi>N</mi><mo>=</mo>
+          <mrow>
+            <mo>&#x2308;</mo>
+            <mfrac>
+              <mi>&#x03C0;</mi>
+              <mrow>
+                <mi>arccos</mi>
+                <mo>(</mo>
+                <mn>1</mn><mo>&#x2212;</mo>
+                <mfrac><mi>tol</mi><mrow><mi>max</mi><mo>(</mo><msub><mi>r</mi><mi>x</mi></msub><mo>,</mo><msub><mi>r</mi><mi>y</mi></msub><mo>)</mo></mrow></mfrac>
+                <mo>)</mo>
+              </mrow>
+            </mfrac>
+            <mo>&#x2309;</mo>
+          </mrow>
+        </mrow>
+      </math>
+      <div class="eq-note"><code>N</code> is clamped to <code>[8, 512]</code> so tiny ellipses stay smooth and extreme fuzz inputs never blow up memory.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 250" width="840" height="250" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <rect width="840" height="250" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Left: Uniform parameter t clusters naturally at tight tips -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">poly_add_ellipse(): Uniform Δt Auto-Clusters at Tight Tips</text>
+    <text x="20" y="45" fill="#94a3b8" font-size="11.5">N = 16 steps in angle t: denser where curvature is highest, sparser on flat sides</text>
+
+    <ellipse cx="220.0" cy="134.0" rx="175.0" ry="68.0" fill="#2563eb" fill-opacity="0.16" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <polygon points="395.0,134.0 381.7,160.0 343.7,182.1 287.0,196.8 220.0,202.0 153.0,196.8 96.3,182.1 58.3,160.0 45.0,134.0 58.3,108.0 96.3,85.9 153.0,71.2 220.0,66.0 287.0,71.2 343.7,85.9 381.7,108.0" fill="none" stroke="#60a5fa" stroke-width="2.2"/>
+    <circle cx="395.0" cy="134.0" r="3.6" fill="#fbbf24"/>
+    <circle cx="381.7" cy="160.0" r="3.6" fill="#fbbf24"/>
+    <circle cx="343.7" cy="182.1" r="3.6" fill="#fbbf24"/>
+    <circle cx="287.0" cy="196.8" r="3.6" fill="#fbbf24"/>
+    <circle cx="220.0" cy="202.0" r="3.6" fill="#fbbf24"/>
+    <circle cx="153.0" cy="196.8" r="3.6" fill="#fbbf24"/>
+    <circle cx="96.3" cy="182.1" r="3.6" fill="#fbbf24"/>
+    <circle cx="58.3" cy="160.0" r="3.6" fill="#fbbf24"/>
+    <circle cx="45.0" cy="134.0" r="3.6" fill="#fbbf24"/>
+    <circle cx="58.3" cy="108.0" r="3.6" fill="#fbbf24"/>
+    <circle cx="96.3" cy="85.9" r="3.6" fill="#fbbf24"/>
+    <circle cx="153.0" cy="71.2" r="3.6" fill="#fbbf24"/>
+    <circle cx="220.0" cy="66.0" r="3.6" fill="#fbbf24"/>
+    <circle cx="287.0" cy="71.2" r="3.6" fill="#fbbf24"/>
+    <circle cx="343.7" cy="85.9" r="3.6" fill="#fbbf24"/>
+    <circle cx="381.7" cy="108.0" r="3.6" fill="#fbbf24"/>
+
+    <!-- Clean inside-right label -->
+    <text x="278" y="130" fill="#fbbf24" font-size="11" font-weight="700">tight spacing</text>
+    <text x="278" y="144" fill="#94a3b8" font-size="10.5">at sharp tips</text>
+    <text x="115" y="226" fill="#cbd5e1" font-size="11">N clamped to [8, 512] from tolerance tol</text>
+  </g>
+
+  <line x1="455" y1="20" x2="455" y2="230" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Right: Exact Sagitta Deviation Zoom -->
+  <g>
+    <text x="478" y="28" fill="#f1f5f9" font-size="14" font-weight="700">Exact Chord Error (Sagitta ≤ tol)</text>
+    <text x="478" y="45" fill="#94a3b8" font-size="11.5">Midpoint of chord is cos(h)·P(t) exactly</text>
+
+    <!-- Arc + chord -->
+    <path d="M 655.6,65.2 A 115.0,115.0 0 0 1 655.6,206.8" fill="none" stroke="#38bdf8" stroke-width="2.6"/>
+    <line x1="655.6" y1="65.2" x2="655.6" y2="206.8" stroke="#60a5fa" stroke-width="2" stroke-dasharray="5,3"/>
+
+    <!-- Sagitta error bar -->
+    <line x1="655.6" y1="136.0" x2="680.0" y2="136.0" stroke="#f87171" stroke-width="3"/>
+    <circle cx="655.6" cy="136.0" r="3.5" fill="#60a5fa"/>
+    <circle cx="680.0" cy="136.0" r="3.5" fill="#38bdf8"/>
+    <circle cx="655.6" cy="65.2" r="4" fill="#fbbf24"/>
+    <circle cx="655.6" cy="206.8" r="4" fill="#fbbf24"/>
+
+    <text x="599.6" y="69.2" fill="#fde68a" font-size="11">P(t−h)</text>
+    <text x="599.6" y="210.8" fill="#fde68a" font-size="11">P(t+h)</text>
+    <text x="609.6" y="140.0" fill="#fca5a5" font-size="11.5" font-weight="700">e ≤ tol</text>
+    <text x="688.0" y="140.0" fill="#7dd3fc" font-size="11" font-weight="700">P(t)</text>
+
+    <text x="478" y="228" fill="#cbd5e1" font-size="11">e_max = max(rx, ry) · (1 − cos(π / N))</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+
+  <footer>
+    <a href="index.html">&#x2190; Back to Locus Algorithms Index</a>
+  </footer>
+</div>
+</body>
+</html>

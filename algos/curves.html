@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Curves & Flattening</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  .pages a.active {
+    color: #f8fafc;
+    background: rgba(96, 165, 250, 0.16);
+    border-color: var(--accent);
+  }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 130px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — Curves & Flattening</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#overview">Overview</a>
+      <a href="#bulge">1. Circular Bulge</a>
+      <a href="#quadratic">2. Quadratic Bézier</a>
+      <a href="#cubic">Cubic Bézier</a>
+      <a href="#catmull-rom">3. Centripetal Catmull-Rom</a>
+    </nav>
+  </header>
+
+
+  <section id="overview">
+    <h2>Overview — Four Curve Primitives for Minimal-Control Map Editing</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Map authors want fast, low-clutter controls—grabbing a wall midpoint to bow an arch, or clicking points along a cave wall—while the renderer just wants flat polylines. All four curve types below flatten into the exact same point stream within a caller-chosen error tolerance, so editor UX stays simple without sacrificing geometry quality.</p>
+    </div>
+    <p>Every curve primitive in <code>src/geom/curve.{h,c}</code> adaptively flattens into <code>struct pt2</code> polyline vertices with maximum chord deviation <code>&#x2264; tol</code>, feeding directly into <code>struct path</code> (ribbon strokes) and <code>struct poly</code> (<code>poly_triangulate()</code>). Separating editor UX from low-level flattening lets Locus support both architectural precision and zero-handle organic drawing:</p>
+    <table>
+      <thead>
+        <tr><th>Primitive</th><th>Controls per Segment</th><th>Editing Feel</th><th>Ideal TTRPG Use Case</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>poly_bulge_to()</code></td><td><strong>1 scalar</strong> (<code>b = tan(&#x03B8;/4)</code>)</td><td>Drag an edge midpoint perpendicularly</td><td>Exact circular towers, arches, apses, alcoves.</td></tr>
+        <tr><td><code>poly_quad_to()</code></td><td><strong>1 point</strong> (dragged on-curve!)</td><td>Pull an edge midpoint in any direction</td><td>Asymmetric curved walls, arched paths, sweeping bends.</td></tr>
+        <tr><td><code>poly_cubic_to()</code></td><td><strong>2 points</strong> (<code>C<sub>1</sub>, C<sub>2</sub></code>)</td><td>Classic vector handles; universal backend</td><td>S-curves in one span; exact target backend for Catmull-Rom.</td></tr>
+        <tr><td><code>poly_catmull_rom()</code></td><td><strong>0 extra handles</strong> (+ corner flag)</td><td>Just click points—curve passes through every click</td><td>Caves, rivers, coastlines, cliffs, terrain biomes.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="bulge">
+    <h2>1. Per-Edge Circular Bulge (<code>b = tan(&#x03B8; / 4)</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Instead of storing center, radius, and sweep flags for a curved wall, bulge stores just one number: how far the middle of the edge bows out relative to half its length. Zero is a straight wall, &#x00B1;1 is a perfect semicircle, and dragging the edge midpoint sets that number directly—from which the exact circle center and radius fall right out.</p>
+    </div>
+    <p>AutoCAD/DXF-style bulge parameterizes any circular arc between two endpoints using a single signed scalar <code>b</code>:</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Circular Bulge Arc</div>
+      <table>
+        <tr><td>P<sub>0</sub>, P<sub>1</sub></td><td>Start and end points of the curved edge.</td></tr>
+        <tr><td>&#x0394;, L</td><td>Chord vector <code>P<sub>1</sub> &#x2212; P<sub>0</sub></code> and chord length <code>L = &#x2016;&#x0394;&#x2016;</code>.</td></tr>
+        <tr><td>M<sub>0</sub></td><td>Chord midpoint <code>&#x00BD;(P<sub>0</sub> + P<sub>1</sub>)</code>.</td></tr>
+        <tr><td>n&#x0302;</td><td>Outward unit normal perpendicular to the chord: <code>(&#x0394;<sub>y</sub>/L, &#x2212;&#x0394;<sub>x</sub>/L)</code> (outward on Y-down CW rings).</td></tr>
+        <tr><td>&#x03B8;</td><td>Signed central sweep angle of the circular arc in radians (&#x2212;2&#x03C0;, +2&#x03C0;).</td></tr>
+        <tr><td>b</td><td>Bulge scalar <code>tan(&#x03B8; / 4)</code>: 0 = straight, &#x00B1;1 = semicircle, |b| &gt; 1 = arc &gt; 180&#x00B0;.</td></tr>
+        <tr><td>h</td><td>Signed sagitta (perpendicular bow height of the arc midpoint above M<sub>0</sub>): <code>b &#x00B7; L / 2</code>.</td></tr>
+        <tr><td>C, R, d<sub>c</sub></td><td>Circle center C, circle radius R, and signed distance d<sub>c</sub> from M<sub>0</sub> to C along &#x2212;n&#x0302;.</td></tr>
+        <tr><td>tol, N</td><td>Max allowed chord error <code>tol</code> and resulting arc segment count <code>N</code>.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mi>h</mi><mo>=</mo><mi>b</mi><mo>&#x22C5;</mo><mfrac><mi>L</mi><mn>2</mn></mfrac>
+              <mo>,</mo><mspace width="2em"/>
+              <mi>&#x03B8;</mi><mo>=</mo><mn>4</mn><mi>arctan</mi><mo>(</mo><mi>b</mi><mo>)</mo>
+              <mo>,</mo><mspace width="2em"/>
+              <msub><mi>d</mi><mi>c</mi></msub><mo>=</mo><mfrac><mi>L</mi><mn>4</mn></mfrac>
+              <mrow><mo>(</mo><mfrac><mn>1</mn><mi>b</mi></mfrac><mo>&#x2212;</mo><mi>b</mi><mo>)</mo></mrow>
+              <mo>,</mo><mspace width="2em"/>
+              <mi>R</mi><mo>=</mo><mfrac><mi>L</mi><mn>4</mn></mfrac>
+              <mrow><mo>(</mo><mfrac><mn>1</mn><mrow><mo>|</mo><mi>b</mi><mo>|</mo></mrow></mfrac><mo>+</mo><mo>|</mo><mi>b</mi><mo>|</mo><mo>)</mo></mrow>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mi>C</mi><mo>=</mo><msub><mi>M</mi><mn>0</mn></msub><mo>&#x2212;</mo><msub><mi>d</mi><mi>c</mi></msub><mover><mi>n</mi><mo>^</mo></mover>
+              <mo>,</mo><mspace width="2.2em"/>
+              <mi>N</mi><mo>=</mo>
+              <mrow>
+                <mo>&#x2308;</mo>
+                <mfrac>
+                  <mrow><mo>|</mo><mi>&#x03B8;</mi><mo>|</mo></mrow>
+                  <mrow><mn>2</mn><mi>arccos</mi><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mfrac><mi>tol</mi><mi>R</mi></mfrac><mo>)</mo></mrow>
+                </mfrac>
+                <mo>&#x2309;</mo>
+              </mrow>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">When <code>|b| &lt; 10<sup>&#x2212;6</sup></code>, emit a straight edge <code>P<sub>1</sub></code> directly (avoiding <code>1 / b</code>). Note that <code>d<sub>c</sub></code> automatically flips sign when <code>|b| &gt; 1</code> (arcs &gt; 180&#x00B0;), so the exact same formula handles every arc from 0&#x00B0; to nearly 360&#x00B0;.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 350" width="860" height="350" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="b-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+  </defs>
+  <rect width="860" height="350" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 1: Exact Bulge Geometry -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Reconstructing Circle (C, R) from Bulge b</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">b = tan(θ/4) = 0.52 → drag edge midpoint by h = b·L/2</text>
+
+    <!-- Radius lines C -> P0, C -> P1, C -> Amid -->
+    <line x1="210.0" y1="306.2" x2="80.0" y2="215.0" stroke="#475569" stroke-width="1.3" stroke-dasharray="4,4"/>
+    <line x1="210.0" y1="306.2" x2="340.0" y2="215.0" stroke="#475569" stroke-width="1.3" stroke-dasharray="4,4"/>
+    <line x1="210.0" y1="306.2" x2="210.0" y2="215.0" stroke="#64748b" stroke-width="1.5" stroke-dasharray="3,3"/>
+
+    <!-- Chord P0 -> P1 -->
+    <line x1="80.0" y1="215.0" x2="340.0" y2="215.0" stroke="#64748b" stroke-width="2" stroke-dasharray="6,4"/>
+
+    <!-- Exact arc + flattened polyline -->
+    <polyline points="80.0,215.0 83.7,209.9 87.7,204.9 91.8,200.1 96.2,195.5 100.7,191.0 105.4,186.7 110.2,182.7 115.2,178.8 120.4,175.1 125.7,171.6 131.2,168.3 136.7,165.3 142.4,162.5 148.2,159.9 154.1,157.6 160.1,155.4 166.2,153.6 172.3,151.9 178.5,150.6 184.7,149.4 191.0,148.5 197.3,147.9 203.7,147.5 210.0,147.4 216.3,147.5 222.7,147.9 229.0,148.5 235.3,149.4 241.5,150.6 247.7,151.9 253.8,153.6 259.9,155.4 265.9,157.6 271.8,159.9 277.6,162.5 283.3,165.3 288.8,168.3 294.3,171.6 299.6,175.1 304.8,178.8 309.8,182.7 314.6,186.7 319.3,191.0 323.8,195.5 328.2,200.1 332.3,204.9 336.3,209.9 340.0,215.0" fill="none" stroke="#38bdf8" stroke-width="2.6"/>
+    <polyline points="80.0,215.0 115.2,178.8 160.1,155.4 210.0,147.4 259.9,155.4 304.8,178.8 340.0,215.0" fill="none" stroke="#fbbf24" stroke-opacity="0.7" stroke-width="1.4" stroke-dasharray="3,2"/>
+    <circle cx="115.2" cy="178.8" r="3.4" fill="#fbbf24"/>
+    <circle cx="160.1" cy="155.4" r="3.4" fill="#fbbf24"/>
+    <circle cx="210.0" cy="147.4" r="3.4" fill="#fbbf24"/>
+    <circle cx="259.9" cy="155.4" r="3.4" fill="#fbbf24"/>
+    <circle cx="304.8" cy="178.8" r="3.4" fill="#fbbf24"/>
+
+    <!-- Sagitta arrow M0 -> Amid -->
+    <line x1="210.0" y1="215.0" x2="210.0" y2="152.4" stroke="#f87171" stroke-width="2.5" marker-end="url(#b-red)"/>
+    <text x="218.0" y="185.2" fill="#fca5a5" font-size="11.5" font-weight="700">h = b·L/2</text>
+
+    <!-- Points -->
+    <circle cx="80.0" cy="215.0" r="4.8" fill="#60a5fa"/>
+    <text x="58.0" y="232.0" fill="#e2e8f0" font-size="12" font-weight="700">P₀</text>
+    <circle cx="340.0" cy="215.0" r="4.8" fill="#60a5fa"/>
+    <text x="346.0" y="232.0" fill="#e2e8f0" font-size="12" font-weight="700">P₁</text>
+    <circle cx="210.0" cy="215.0" r="3.5" fill="#94a3b8"/>
+    <text x="184.0" y="231.0" fill="#94a3b8" font-size="11">M₀</text>
+    <circle cx="210.0" cy="147.4" r="4.5" fill="#f87171"/>
+    <text x="182.0" y="137.4" fill="#fca5a5" font-size="11" font-weight="700">drag pt</text>
+    <circle cx="210.0" cy="306.2" r="4.5" fill="#34d399"/>
+    <text x="218.0" y="310.2" fill="#6ee7b7" font-size="11.5" font-weight="700">C (center)</text>
+
+    <!-- R and d_c annotations -->
+    <text x="123.0" y="274.6" fill="#94a3b8" font-size="11">R</text>
+    <text x="218.0" y="264.6" fill="#94a3b8" font-size="11">d_c</text>
+
+    <text x="20" y="332" fill="#cbd5e1" font-size="11">1 scalar per edge: exact circular arches, towers, and apses.</text>
+  </g>
+
+  <line x1="435" y1="20" x2="435" y2="330" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 2: Family of bulge values -->
+  <g>
+    <text x="456" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. One Scalar Controls the Full Arc Family</text>
+    <text x="456" y="46" fill="#94a3b8" font-size="11.5">b = 0 is straight · b = ±1 is a semicircle · |b| &gt; 1 is &gt;180°</text>
+
+    <!-- Arcs -->
+    <polyline points="500.0,195.0 500.3,185.8 501.2,176.7 502.7,167.7 504.8,158.8 507.4,150.0 510.7,141.4 514.4,133.1 518.8,125.0 523.6,117.2 528.9,109.8 534.7,102.7 541.0,96.0 547.7,89.7 554.8,83.9 562.2,78.6 570.0,73.8 578.1,69.4 586.4,65.7 595.0,62.4 603.8,59.8 612.7,57.7 621.7,56.2 630.8,55.3 640.0,55.0 649.2,55.3 658.3,56.2 667.3,57.7 676.2,59.8 685.0,62.4 693.6,65.7 701.9,69.4 710.0,73.8 717.8,78.6 725.2,83.9 732.3,89.7 739.0,96.0 745.3,102.7 751.1,109.8 756.4,117.2 761.2,125.0 765.6,133.1 769.3,141.4 772.6,150.0 775.2,158.8 777.3,167.7 778.8,176.7 779.7,185.8 780.0,195.0" fill="none" stroke="#c084fc" stroke-width="2.2"/>
+    <polyline points="500.0,195.0 504.5,190.1 509.1,185.4 513.9,180.9 518.8,176.6 523.9,172.4 529.2,168.4 534.5,164.6 540.0,161.0 545.7,157.5 551.4,154.3 557.3,151.3 563.2,148.5 569.3,145.9 575.4,143.5 581.7,141.3 588.0,139.4 594.3,137.7 600.7,136.2 607.2,134.9 613.7,133.9 620.3,133.0 626.8,132.5 633.4,132.1 640.0,132.0 646.6,132.1 653.2,132.5 659.7,133.0 666.3,133.9 672.8,134.9 679.3,136.2 685.7,137.7 692.0,139.4 698.3,141.3 704.6,143.5 710.7,145.9 716.8,148.5 722.7,151.3 728.6,154.3 734.3,157.5 740.0,161.0 745.5,164.6 750.8,168.4 756.1,172.4 761.2,176.6 766.1,180.9 770.9,185.4 775.5,190.1 780.0,195.0" fill="none" stroke="#38bdf8" stroke-width="2.6"/>
+    <line x1="500.0" y1="195.0" x2="780.0" y2="195.0" stroke="#94a3b8" stroke-width="2" stroke-dasharray="5,4"/>
+    <polyline points="500.0,195.0 504.5,199.9 509.1,204.6 513.9,209.1 518.8,213.4 523.9,217.6 529.2,221.6 534.5,225.4 540.0,229.0 545.7,232.5 551.4,235.7 557.3,238.7 563.2,241.5 569.3,244.1 575.4,246.5 581.7,248.7 588.0,250.6 594.3,252.3 600.7,253.8 607.2,255.1 613.7,256.1 620.3,257.0 626.8,257.5 633.4,257.9 640.0,258.0 646.6,257.9 653.2,257.5 659.7,257.0 666.3,256.1 672.8,255.1 679.3,253.8 685.7,252.3 692.0,250.6 698.3,248.7 704.6,246.5 710.7,244.1 716.8,241.5 722.7,238.7 728.6,235.7 734.3,232.5 740.0,229.0 745.5,225.4 750.8,221.6 756.1,217.6 761.2,213.4 766.1,209.1 770.9,204.6 775.5,199.9 780.0,195.0" fill="none" stroke="#34d399" stroke-width="2.4"/>
+
+    <!-- Labels -->
+    <text x="572" y="96" fill="#d8b4fe" font-size="11.5" font-weight="700">b = +1.0 (180° semicircle)</text>
+    <text x="576" y="160" fill="#7dd3fc" font-size="11.5" font-weight="700">b = +0.45 (outward arch)</text>
+    <text x="590" y="189" fill="#cbd5e1" font-size="11">b = 0 (straight wall)</text>
+    <text x="576" y="278" fill="#6ee7b7" font-size="11.5" font-weight="700">b = −0.45 (inward alcove)</text>
+
+    <circle cx="500.0" cy="195.0" r="4.8" fill="#60a5fa"/>
+    <text x="478.0" y="199.0" fill="#e2e8f0" font-size="12" font-weight="700">P₀</text>
+    <circle cx="780.0" cy="195.0" r="4.8" fill="#60a5fa"/>
+    <text x="788.0" y="199.0" fill="#e2e8f0" font-size="12" font-weight="700">P₁</text>
+
+    <text x="456" y="332" fill="#cbd5e1" font-size="11">In Y-down CW rings, b &gt; 0 bows outward; b &lt; 0 bows inward.</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+  <section id="quadratic">
+    <h2>2. Quadratic &amp; Cubic B&#x00E9;zier Adaptive Subdivision</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Think of a B&#x00E9;zier curve as a smooth path pulled magnetically toward one (quadratic) or two (cubic) handles. To turn it into line segments without wasting vertices on flat stretches, we check how far the handles pull the curve away from its straight chord: if it's close enough, emit one straight line; otherwise split the curve cleanly in half and check each half.</p>
+    </div>
+    <p>Both B&#x00E9;zier primitives flatten via iterative <strong>de Casteljau midpoint subdivision</strong> (fixed small stack capped at depth <code>10</code> &#x21D2; at most 1024 segments per span, zero recursion stack overflow).</p>
+
+    <h3>Quadratic B&#x00E9;zier (<code>P<sub>0</sub>, P<sub>1</sub>, P<sub>2</sub></code>)</h3>
+    <div class="syms">
+      <div class="syms-title">Variables — Quadratic &amp; Cubic B&#x00E9;zier</div>
+      <table>
+        <tr><td>t</td><td>Curve parameter in <code>[0, 1]</code> (0 at start endpoint, 1 at end endpoint).</td></tr>
+        <tr><td>B(t)</td><td>Evaluated point on the B&#x00E9;zier curve at parameter <code>t</code>.</td></tr>
+        <tr><td>P<sub>0</sub>, P<sub>1</sub>, P<sub>2</sub></td><td>Quadratic endpoints (P<sub>0</sub>, P<sub>2</sub>) and single off-curve control point (P<sub>1</sub>).</td></tr>
+        <tr><td>Q<sub>0</sub>, Q<sub>1</sub></td><td>de Casteljau midpoints of segments P<sub>0</sub>P<sub>1</sub> and P<sub>1</sub>P<sub>2</sub> (used to split at t = 0.5).</td></tr>
+        <tr><td>M, M<sub>chord</sub></td><td>Curve midpoint <code>B(0.5)</code> and straight chord midpoint <code>&#x00BD;(P<sub>0</sub> + P<sub>2</sub>)</code>.</td></tr>
+        <tr><td>d, tol</td><td>Exact quadratic midpoint deviation <code>&#x2016;M &#x2212; M<sub>chord</sub>&#x2016;</code> vs. flatness tolerance <code>tol</code>.</td></tr>
+        <tr><td>P<sub>0</sub>, C<sub>1</sub>, C<sub>2</sub>, P<sub>3</sub></td><td>Cubic endpoints (P<sub>0</sub>, P<sub>3</sub>) and two tangent control handles (C<sub>1</sub>, C<sub>2</sub>).</td></tr>
+        <tr><td>e<sub>1</sub>, e<sub>2</sub></td><td>Deviations of C<sub>1</sub> and C<sub>2</sub> from the chord's 1/3 and 2/3 points (Wang flatness bound).</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mi>B</mi><mo>(</mo><mi>t</mi><mo>)</mo>
+              <mo>=</mo>
+              <msup><mrow><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>t</mi><mo>)</mo></mrow><mn>2</mn></msup><msub><mi>P</mi><mn>0</mn></msub>
+              <mo>+</mo><mn>2</mn><mi>t</mi><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>t</mi><mo>)</mo><msub><mi>P</mi><mn>1</mn></msub>
+              <mo>+</mo><msup><mi>t</mi><mn>2</mn></msup><msub><mi>P</mi><mn>2</mn></msub>
+              <mo>,</mo><mspace width="1.8em"/>
+              <mi>d</mi><mo>=</mo><mfrac><mn>1</mn><mn>4</mn></mfrac>
+              <mo>&#x2016;</mo><msub><mi>P</mi><mn>0</mn></msub><mo>&#x2212;</mo><mn>2</mn><msub><mi>P</mi><mn>1</mn></msub><mo>+</mo><msub><mi>P</mi><mn>2</mn></msub><mo>&#x2016;</mo>
+              <mo>&#x2264;</mo><mi>tol</mi>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mtext>On-curve drag UX:</mtext><mspace width="1em"/>
+              <mi>M</mi><mo>=</mo><mi>B</mi><mo>(</mo><mn>0.5</mn><mo>)</mo><mo>=</mo>
+              <mfrac><mrow><msub><mi>P</mi><mn>0</mn></msub><mo>+</mo><mn>2</mn><msub><mi>P</mi><mn>1</mn></msub><mo>+</mo><msub><mi>P</mi><mn>2</mn></msub></mrow><mn>4</mn></mfrac>
+              <mspace width="1em"/><mo>&#x27F9;</mo><mspace width="1em"/>
+              <msub><mi>P</mi><mn>1</mn></msub><mo>=</mo><mn>2</mn><mi>M</mi><mo>&#x2212;</mo>
+              <mfrac><mrow><msub><mi>P</mi><mn>0</mn></msub><mo>+</mo><msub><mi>P</mi><mn>2</mn></msub></mrow><mn>2</mn></mfrac>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">Because <code>B(0.5) &#x2212; M<sub>chord</sub> = &#x00BC;(P<sub>0</sub> &#x2212; 2P<sub>1</sub> + P<sub>2</sub>)</code> is exact, checking flatness takes 3 vector ops (no square root when comparing <code>d<sup>2</sup> &#x2264; tol<sup>2</sup></code>). And inverting <code>M</code> lets users drag a handle <em>directly on the curve</em> instead of a floating off-curve control point.</div>
+    </div>
+
+    <h3 id="cubic">Cubic B&#x00E9;zier (<code>P<sub>0</sub>, C<sub>1</sub>, C<sub>2</sub>, P<sub>3</sub></code>)</h3>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mi>B</mi><mo>(</mo><mi>t</mi><mo>)</mo>
+              <mo>=</mo>
+              <msup><mrow><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>t</mi><mo>)</mo></mrow><mn>3</mn></msup><msub><mi>P</mi><mn>0</mn></msub>
+              <mo>+</mo><mn>3</mn><msup><mrow><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>t</mi><mo>)</mo></mrow><mn>2</mn></msup><mi>t</mi><msub><mi>C</mi><mn>1</mn></msub>
+              <mo>+</mo><mn>3</mn><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>t</mi><mo>)</mo><msup><mi>t</mi><mn>2</mn></msup><msub><mi>C</mi><mn>2</mn></msub>
+              <mo>+</mo><msup><mi>t</mi><mn>3</mn></msup><msub><mi>P</mi><mn>3</mn></msub>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mi>max</mi>
+              <mrow>
+                <mo>(</mo>
+                <mo>&#x2016;</mo><mn>3</mn><msub><mi>C</mi><mn>1</mn></msub><mo>&#x2212;</mo><mn>2</mn><msub><mi>P</mi><mn>0</mn></msub><mo>&#x2212;</mo><msub><mi>P</mi><mn>3</mn></msub><mo>&#x2016;</mo>
+                <mo>,</mo><mspace width="0.6em"/>
+                <mo>&#x2016;</mo><mn>3</mn><msub><mi>C</mi><mn>2</mn></msub><mo>&#x2212;</mo><msub><mi>P</mi><mn>0</mn></msub><mo>&#x2212;</mo><mn>2</mn><msub><mi>P</mi><mn>3</mn></msub><mo>&#x2016;</mo>
+                <mo>)</mo>
+              </mrow>
+              <mo>&#x2264;</mo><mn>16</mn><mo>&#x22C5;</mo><mi>tol</mi>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">Classic Wang / Hain flatness bound: measures how far <code>C<sub>1</sub></code> and <code>C<sub>2</sub></code> deviate from the chord's <code>1/3</code> and <code>2/3</code> points, catching S-curve inflection points even when the midpoint <code>B(0.5)</code> happens to sit on the chord.</div>
+    </div>
+
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" width="880" height="340" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <rect width="880" height="340" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 1: Quadratic Bezier -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Quadratic Bézier: Midpoint Split &amp; Flatness</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">1 control point P₁ (or drag M on the curve → P₁ = 2M − M_chord)</text>
+
+    <!-- Control polygon & chord -->
+    <polyline points="45.0,255.0 195.0,68.0 385.0,240.0"
+              fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="5,4"/>
+    <line x1="45.0" y1="255.0" x2="385.0" y2="240.0" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4,4"/>
+
+    <!-- de Casteljau Q0 -> Q1 tangent at M -->
+    <line x1="120.0" y1="161.5" x2="290.0" y2="154.0" stroke="#34d399" stroke-width="1.8" stroke-dasharray="4,3"/>
+
+    <!-- Exact flatness vector chord_m -> M (length = 1/4 |P0 - 2P1 + P2|) -->
+    <line x1="215.0" y1="247.5" x2="205.0" y2="157.8" stroke="#f87171" stroke-width="2.6"/>
+
+    <!-- Curve -->
+    <polyline points="45.0,255.0 51.3,247.4 57.6,240.0 63.9,233.0 70.3,226.3 76.7,219.9 83.1,213.9 89.6,208.1 96.1,202.6 102.7,197.5 109.2,192.7 115.9,188.1 122.5,183.9 129.2,180.0 135.9,176.5 142.7,173.2 149.4,170.2 156.3,167.6 163.1,165.2 170.0,163.2 176.9,161.5 183.9,160.1 190.9,159.0 197.9,158.2 205.0,157.8 212.1,157.6 219.2,157.7 226.4,158.2 233.6,159.0 240.9,160.1 248.1,161.5 255.4,163.2 262.8,165.2 270.2,167.6 277.6,170.2 285.0,173.2 292.5,176.4 300.0,180.0 307.6,183.9 315.2,188.1 322.8,192.6 330.4,197.5 338.1,202.6 345.9,208.1 353.6,213.8 361.4,219.9 369.2,226.3 377.1,233.0 385.0,240.0" fill="none" stroke="#38bdf8" stroke-width="2.8"/>
+
+    <!-- Dots & labels -->
+    <circle cx="45.0" cy="255.0" r="4.8" fill="#60a5fa"/>
+    <text x="33.0" y="273.0" fill="#e2e8f0" font-size="11.5" font-weight="700">P₀</text>
+    <circle cx="195.0" cy="68.0" r="5" fill="#fbbf24"/>
+    <text x="203.0" y="72.0" fill="#fbbf24" font-size="11.5" font-weight="700">P₁ (control)</text>
+    <circle cx="385.0" cy="240.0" r="4.8" fill="#60a5fa"/>
+    <text x="379.0" y="258.0" fill="#e2e8f0" font-size="11.5" font-weight="700">P₂</text>
+
+    <circle cx="120.0" cy="161.5" r="3.6" fill="#34d399"/>
+    <text x="96.0" y="155.5" fill="#6ee7b7" font-size="10.5">Q₀</text>
+    <circle cx="290.0" cy="154.0" r="3.6" fill="#34d399"/>
+    <text x="298.0" y="148.0" fill="#6ee7b7" font-size="10.5">Q₁</text>
+
+    <circle cx="205.0" cy="157.8" r="4.8" fill="#f87171"/>
+    <text x="214.0" y="151.8" fill="#fca5a5" font-size="11.5" font-weight="700">M = B(0.5)</text>
+    <circle cx="215.0" cy="247.5" r="3.5" fill="#94a3b8"/>
+    <text x="187.0" y="263.5" fill="#94a3b8" font-size="10.5">M_chord</text>
+    <text x="216.0" y="206.6" fill="#fca5a5" font-size="11" font-weight="700">d ≤ tol</text>
+
+    <text x="20" y="306" fill="#cbd5e1" font-size="11">If d = ¼‖P₀ − 2P₁ + P₂‖ ≤ tol → emit P₂.</text>
+    <text x="20" y="323" fill="#94a3b8" font-size="11">Else split into (P₀, Q₀, M) and (M, Q₁, P₂) (max depth 10).</text>
+  </g>
+
+  <line x1="440" y1="20" x2="440" y2="322" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 2: Cubic Bezier -->
+  <g>
+    <text x="462" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Cubic Bézier: S-Curves &amp; Chord Deviation</text>
+    <text x="462" y="46" fill="#94a3b8" font-size="11.5">2 handles C₁, C₂: also the target backend for Catmull-Rom</text>
+
+    <!-- Handle stems P0-C1 and P3-C2 -->
+    <line x1="495.0" y1="248.0" x2="540.0" y2="75.0" stroke="#fbbf24" stroke-opacity="0.7" stroke-width="1.6"/>
+    <line x1="825.0" y1="110.0" x2="748.0" y2="285.0" stroke="#fbbf24" stroke-opacity="0.7" stroke-width="1.6"/>
+    <!-- Chord P0 -> P3 -->
+    <line x1="495.0" y1="248.0" x2="825.0" y2="110.0" stroke="#64748b" stroke-width="1.6" stroke-dasharray="5,4"/>
+
+    <!-- Deviation lines from chord 1/3 and 2/3 points to C1 and C2 -->
+    <line x1="605.0" y1="202.0" x2="540.0" y2="75.0" stroke="#f87171" stroke-width="2" stroke-dasharray="3,2"/>
+    <line x1="715.0" y1="156.0" x2="748.0" y2="285.0" stroke="#f87171" stroke-width="2" stroke-dasharray="3,2"/>
+
+    <!-- Curve -->
+    <polyline points="495.0,248.0 497.2,240.2 499.7,232.9 502.4,226.1 505.3,219.9 508.4,214.1 511.7,208.8 515.2,204.0 518.9,199.6 522.8,195.6 526.9,192.0 531.2,188.8 535.6,186.0 540.1,183.5 544.9,181.4 549.7,179.6 554.7,178.1 559.9,176.8 565.1,175.8 570.5,175.1 576.0,174.6 581.6,174.3 587.2,174.2 593.0,174.2 598.9,174.5 604.8,174.8 610.8,175.3 616.9,175.9 623.0,176.6 629.2,177.3 635.4,178.1 641.7,178.9 648.0,179.8 654.3,180.6 660.6,181.4 667.0,182.2 673.3,182.9 679.7,183.6 686.0,184.2 692.3,184.6 698.6,185.0 704.9,185.1 711.1,185.2 717.3,185.0 723.4,184.7 729.5,184.2 735.5,183.4 741.4,182.4 747.3,181.1 753.1,179.5 758.7,177.6 764.3,175.4 769.8,172.9 775.2,170.0 780.4,166.8 785.6,163.1 790.6,159.1 795.4,154.6 800.1,149.7 804.7,144.3 809.1,138.5 813.3,132.2 817.4,125.3 821.3,117.9 825.0,110.0" fill="none" stroke="#c084fc" stroke-width="2.8"/>
+
+    <!-- Points -->
+    <circle cx="495.0" cy="248.0" r="4.8" fill="#60a5fa"/>
+    <text x="481.0" y="266.0" fill="#e2e8f0" font-size="11.5" font-weight="700">P₀</text>
+    <circle cx="825.0" cy="110.0" r="4.8" fill="#60a5fa"/>
+    <text x="833.0" y="114.0" fill="#e2e8f0" font-size="11.5" font-weight="700">P₃</text>
+
+    <circle cx="540.0" cy="75.0" r="4.8" fill="#fbbf24"/>
+    <text x="548.0" y="79.0" fill="#fbbf24" font-size="11.5" font-weight="700">C₁</text>
+    <circle cx="748.0" cy="285.0" r="4.8" fill="#fbbf24"/>
+    <text x="756.0" y="290.0" fill="#fbbf24" font-size="11.5" font-weight="700">C₂</text>
+
+    <circle cx="648.0" cy="179.8" r="4" fill="#34d399"/>
+    <text x="630.0" y="201.8" fill="#6ee7b7" font-size="10.5" font-weight="600">split t=0.5</text>
+
+    <text x="582" y="138" fill="#fca5a5" font-size="10.5">e₁</text>
+    <text x="735" y="230" fill="#fca5a5" font-size="10.5">e₂</text>
+
+    <text x="462" y="306" fill="#cbd5e1" font-size="11">Flat when max(‖3C₁−2P₀−P₃‖, ‖3C₂−P₀−2P₃‖) ≤ 16·tol.</text>
+    <text x="462" y="323" fill="#94a3b8" font-size="11">Iterative small stack (depth ≤ 10): zero recursion overflow.</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+  <section id="catmull-rom">
+    <h2>3. Centripetal Catmull-Rom Spline (<code>&#x03B1; = 0.5</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>When sketching organic caves or rivers, dragging tangent handles on every corner is tedious—you just want to click points and have a smooth curve pass right through them. Catmull-Rom computes automatic tangent handles from neighboring clicks; weighting those neighbors by the square root of segment length (centripetal, &#x03B1; = 0.5) guarantees the curve never twists into ugly self-crossing loops, and each span converts straight into a standard cubic B&#x00E9;zier for flattening.</p>
+    </div>
+    <p>An interpolating spline passes <strong>directly through every clicked vertex</strong> with zero handles to fiddle with. Choosing <strong>centripetal</strong> knot spacing (<code>&#x03B1; = 0.5</code>) rather than uniform spacing (<code>&#x03B1; = 0</code>) is mathematically guaranteed to prevent cusps and self-intersecting loops even when points are spaced unevenly.</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Centripetal Catmull-Rom to Cubic B&#x00E9;zier</div>
+      <table>
+        <tr><td>P<sub>0</sub>, P<sub>1</sub>, P<sub>2</sub>, P<sub>3</sub></td><td>Four consecutive spline vertices; this span draws the curve between <code>P<sub>1</sub></code> and <code>P<sub>2</sub></code> (P<sub>0</sub> and P<sub>3</sub> shape the entry/exit tangents).</td></tr>
+        <tr><td>&#x03B1;</td><td>Knot parameterization exponent: <code>0</code> = uniform (can loop), <code>0.5</code> = centripetal (guaranteed loop-free).</td></tr>
+        <tr><td>d<sub>1</sub>, d<sub>2</sub>, d<sub>3</sub></td><td>Knot intervals <code>&#x2016;P<sub>i</sub> &#x2212; P<sub>i&#x2212;1</sub>&#x2016;<sup>&#x03B1;</sup></code> (for &#x03B1; = 0.5, the square root of each chord length).</td></tr>
+        <tr><td>C<sub>1</sub>, C<sub>2</sub></td><td>Analytically derived cubic B&#x00E9;zier handles so span (P<sub>1</sub>, C<sub>1</sub>, C<sub>2</sub>, P<sub>2</sub>) feeds <code>poly_cubic_to()</code> directly.</td></tr>
+      </table>
+    </div>
+    <p>Every Catmull-Rom span converts analytically into a single cubic B&#x00E9;zier <code>(P<sub>1</sub>, C<sub>1</sub>, C<sub>2</sub>, P<sub>2</sub>)</code>:</p>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <msub><mi>d</mi><mn>1</mn></msub><mo>=</mo><msqrt><mo>&#x2016;</mo><msub><mi>P</mi><mn>1</mn></msub><mo>&#x2212;</mo><msub><mi>P</mi><mn>0</mn></msub><mo>&#x2016;</mo></msqrt>
+              <mo>,</mo><mspace width="1.8em"/>
+              <msub><mi>d</mi><mn>2</mn></msub><mo>=</mo><msqrt><mo>&#x2016;</mo><msub><mi>P</mi><mn>2</mn></msub><mo>&#x2212;</mo><msub><mi>P</mi><mn>1</mn></msub><mo>&#x2016;</mo></msqrt>
+              <mo>,</mo><mspace width="1.8em"/>
+              <msub><mi>d</mi><mn>3</mn></msub><mo>=</mo><msqrt><mo>&#x2016;</mo><msub><mi>P</mi><mn>3</mn></msub><mo>&#x2212;</mo><msub><mi>P</mi><mn>2</mn></msub><mo>&#x2016;</mo></msqrt>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <msub><mi>C</mi><mn>1</mn></msub><mo>=</mo>
+              <mfrac>
+                <mrow>
+                  <msubsup><mi>d</mi><mn>1</mn><mn>2</mn></msubsup><msub><mi>P</mi><mn>2</mn></msub>
+                  <mo>&#x2212;</mo><msubsup><mi>d</mi><mn>2</mn><mn>2</mn></msubsup><msub><mi>P</mi><mn>0</mn></msub>
+                  <mo>+</mo><mo>(</mo><mn>2</mn><msubsup><mi>d</mi><mn>1</mn><mn>2</mn></msubsup><mo>+</mo><mn>3</mn><msub><mi>d</mi><mn>1</mn></msub><msub><mi>d</mi><mn>2</mn></msub><mo>+</mo><msubsup><mi>d</mi><mn>2</mn><mn>2</mn></msubsup><mo>)</mo><msub><mi>P</mi><mn>1</mn></msub>
+                </mrow>
+                <mrow><mn>3</mn><msub><mi>d</mi><mn>1</mn></msub><mo>(</mo><msub><mi>d</mi><mn>1</mn></msub><mo>+</mo><msub><mi>d</mi><mn>2</mn></msub><mo>)</mo></mrow>
+              </mfrac>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <msub><mi>C</mi><mn>2</mn></msub><mo>=</mo>
+              <mfrac>
+                <mrow>
+                  <msubsup><mi>d</mi><mn>3</mn><mn>2</mn></msubsup><msub><mi>P</mi><mn>1</mn></msub>
+                  <mo>&#x2212;</mo><msubsup><mi>d</mi><mn>2</mn><mn>2</mn></msubsup><msub><mi>P</mi><mn>3</mn></msub>
+                  <mo>+</mo><mo>(</mo><mn>2</mn><msubsup><mi>d</mi><mn>3</mn><mn>2</mn></msubsup><mo>+</mo><mn>3</mn><msub><mi>d</mi><mn>3</mn></msub><msub><mi>d</mi><mn>2</mn></msub><mo>+</mo><msubsup><mi>d</mi><mn>2</mn><mn>2</mn></msubsup><mo>)</mo><msub><mi>P</mi><mn>2</mn></msub>
+                </mrow>
+                <mrow><mn>3</mn><msub><mi>d</mi><mn>3</mn></msub><mo>(</mo><msub><mi>d</mi><mn>3</mn></msub><mo>+</mo><msub><mi>d</mi><mn>2</mn></msub><mo>)</mo></mrow>
+              </mfrac>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note"><strong>Open chains &amp; sharp corners</strong>: For an open spline (or at a sharp-corner vertex joining a straight wall to an organic cave), reflect the phantom endpoint <code>P<sub>0</sub> = 2P<sub>1</sub> &#x2212; P<sub>2</sub></code> (natural zero-curvature end) or clamp <code>d<sub>1</sub> = 0 &#x21D2; C<sub>1</sub> = P<sub>1</sub> + &#x2153;(P<sub>2</sub> &#x2212; P<sub>1</sub>)</code>.</div>
+    </div>
+
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 345" width="880" height="345" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <rect width="880" height="345" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 1: Uniform vs Centripetal on uneven spacing -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Why Centripetal (α = 0.5) Beats Uniform (α = 0)</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Same 4 clicks with uneven spacing: α = 0 loops; α = 0.5 never loops</text>
+
+    <!-- Uniform (red dashed - self-intersecting loop!) -->
+    <polyline points="45.0,272.0 50.1,268.7 55.3,265.3 60.7,261.8 66.1,258.3 71.6,254.7 77.2,251.0 82.9,247.3 88.6,243.6 94.3,239.8 100.1,236.0 105.9,232.2 111.7,228.4 117.4,224.7 123.1,220.9 128.8,217.2 134.4,213.5 140.0,209.9 145.5,206.3 150.8,202.8 156.1,199.4 161.2,196.1 166.2,192.8 171.1,189.7 175.8,186.7 180.3,183.8 184.7,181.1 188.8,178.5 192.7,176.0 196.4,173.7 199.9,171.6 203.1,169.7 206.0,168.0 206.0,168.0 207.3,167.2 208.6,166.4 209.7,165.7 210.8,165.0 211.8,164.3 212.6,163.6 213.4,162.9 214.1,162.3 214.7,161.7 215.3,161.1 215.8,160.6 216.2,160.1 216.5,159.6 216.8,159.1 217.0,158.7 217.2,158.2 217.3,157.9 217.4,157.5 217.4,157.1 217.4,156.8 217.3,156.5 217.2,156.3 217.1,156.0 216.9,155.8 216.8,155.6 216.5,155.5 216.3,155.3 216.1,155.2 215.8,155.1 215.6,155.1 215.3,155.0 215.0,155.0 214.7,155.0 214.4,155.1 214.2,155.1 213.9,155.2 213.7,155.3 213.5,155.5 213.2,155.6 213.1,155.8 212.9,156.0 212.8,156.3 212.7,156.5 212.6,156.8 212.6,157.1 212.6,157.5 212.7,157.9 212.8,158.2 213.0,158.7 213.2,159.1 213.5,159.6 213.8,160.1 214.2,160.6 214.7,161.1 215.3,161.7 215.9,162.3 216.6,162.9 217.4,163.6 218.2,164.3 219.2,165.0 220.3,165.7 221.4,166.4 222.7,167.2 224.0,168.0 224.0,168.0 226.9,169.7 230.1,171.6 233.6,173.7 237.3,176.0 241.2,178.5 245.3,181.1 249.7,183.8 254.2,186.7 258.9,189.7 263.8,192.8 268.8,196.1 273.9,199.4 279.2,202.8 284.5,206.3 290.0,209.9 295.6,213.5 301.2,217.2 306.9,220.9 312.6,224.7 318.3,228.4 324.1,232.2 329.9,236.0 335.7,239.8 341.4,243.6 347.1,247.3 352.8,251.0 358.4,254.7 363.9,258.3 369.3,261.8 374.7,265.3 379.9,268.7 385.0,272.0" fill="none" stroke="#f87171" stroke-width="2.2" stroke-dasharray="5,3"/>
+    <!-- Centripetal (emerald solid - clean!) -->
+    <polyline points="45.0,272.0 50.1,268.7 55.3,265.2 60.7,261.6 66.2,257.9 71.8,254.1 77.4,250.2 83.1,246.3 88.9,242.3 94.7,238.2 100.6,234.2 106.4,230.1 112.3,226.0 118.1,221.9 123.9,217.9 129.6,214.0 135.3,210.0 140.9,206.2 146.4,202.5 151.8,198.8 157.1,195.3 162.2,192.0 167.2,188.7 172.1,185.7 176.8,182.8 181.2,180.1 185.5,177.6 189.6,175.4 193.4,173.4 196.9,171.6 200.2,170.1 203.3,168.9 206.0,168.0 206.0,168.0 206.4,167.9 206.8,167.8 207.1,167.7 207.5,167.6 207.9,167.5 208.2,167.4 208.5,167.3 208.9,167.2 209.2,167.1 209.5,167.0 209.8,166.9 210.1,166.9 210.4,166.8 210.6,166.7 210.9,166.7 211.2,166.6 211.5,166.5 211.7,166.5 212.0,166.4 212.2,166.4 212.5,166.4 212.7,166.3 212.9,166.3 213.2,166.2 213.4,166.2 213.6,166.2 213.9,166.2 214.1,166.2 214.3,166.1 214.6,166.1 214.8,166.1 215.0,166.1 215.2,166.1 215.4,166.1 215.7,166.1 215.9,166.2 216.1,166.2 216.4,166.2 216.6,166.2 216.8,166.2 217.1,166.3 217.3,166.3 217.5,166.4 217.8,166.4 218.0,166.4 218.3,166.5 218.5,166.5 218.8,166.6 219.1,166.7 219.4,166.7 219.6,166.8 219.9,166.9 220.2,166.9 220.5,167.0 220.8,167.1 221.1,167.2 221.5,167.3 221.8,167.4 222.1,167.5 222.5,167.6 222.9,167.7 223.2,167.8 223.6,167.9 224.0,168.0 224.0,168.0 226.7,168.9 229.8,170.1 233.1,171.6 236.6,173.4 240.4,175.4 244.5,177.6 248.8,180.1 253.2,182.8 257.9,185.7 262.8,188.7 267.8,192.0 272.9,195.3 278.2,198.8 283.6,202.5 289.1,206.2 294.7,210.0 300.4,214.0 306.1,217.9 311.9,221.9 317.7,226.0 323.6,230.1 329.4,234.2 335.3,238.2 341.1,242.3 346.9,246.3 352.6,250.2 358.2,254.1 363.8,257.9 369.3,261.6 374.7,265.2 379.9,268.7 385.0,272.0" fill="none" stroke="#34d399" stroke-width="2.8"/>
+
+    <!-- Clear annotations without overlapping curves -->
+    <text x="148" y="120" fill="#fca5a5" font-size="11.5" font-weight="700">α = 0 self-crossing loop!</text>
+    <line x1="215" y1="127" x2="215" y2="146" stroke="#f87171" stroke-width="1.3"/>
+    <text x="156" y="232" fill="#6ee7b7" font-size="11.5" font-weight="700">α = 0.5 stays clean ✓</text>
+
+    <!-- Clicked points -->
+    <circle cx="45.0" cy="272.0" r="4.8" fill="#60a5fa"/>
+    <text x="31.0" y="290.0" fill="#e2e8f0" font-size="11.5" font-weight="700">P₀</text>
+    <circle cx="206.0" cy="168.0" r="4.8" fill="#60a5fa"/>
+    <text x="184.0" y="172.0" fill="#e2e8f0" font-size="11.5" font-weight="700">P₁</text>
+    <circle cx="224.0" cy="168.0" r="4.8" fill="#60a5fa"/>
+    <text x="232.0" y="172.0" fill="#e2e8f0" font-size="11.5" font-weight="700">P₂</text>
+    <circle cx="385.0" cy="272.0" r="4.8" fill="#60a5fa"/>
+    <text x="391.0" y="290.0" fill="#e2e8f0" font-size="11.5" font-weight="700">P₃</text>
+
+    <text x="20" y="310" fill="#cbd5e1" font-size="11">Theorem (Yuksel et al. 2011): α = 0.5 guarantees zero cusps</text>
+    <text x="20" y="327" fill="#94a3b8" font-size="11">and zero self-intersections inside every span.</text>
+  </g>
+
+  <line x1="440" y1="20" x2="440" y2="328" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 2: Zero-handle organic cave + auto-derived cubic handles -->
+  <g>
+    <text x="462" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Zero-Handle Editing → Exact Cubic Backend</text>
+    <text x="462" y="46" fill="#94a3b8" font-size="11.5">User clicks 5 blue points; C₁, C₂ are computed automatically</text>
+
+    <!-- Filled organic cave polygon -->
+    <polygon points="510.0,120.0 511.8,117.6 513.8,115.3 516.2,113.1 518.8,111.0 521.7,109.1 524.8,107.3 528.2,105.6 531.7,104.0 535.5,102.5 539.5,101.1 543.6,99.9 547.9,98.7 552.4,97.6 557.0,96.6 561.7,95.8 566.4,95.0 571.3,94.3 576.3,93.6 581.3,93.1 586.3,92.6 591.4,92.2 596.5,91.9 601.6,91.7 606.7,91.5 611.7,91.4 616.7,91.3 621.7,91.3 626.5,91.3 631.3,91.4 636.0,91.6 640.6,91.8 645.0,92.0 645.0,92.0 649.9,92.3 655.1,92.7 660.5,93.2 666.0,93.8 671.7,94.5 677.5,95.2 683.5,96.1 689.5,97.0 695.6,98.1 701.8,99.2 708.0,100.4 714.1,101.6 720.3,103.0 726.4,104.4 732.5,106.0 738.5,107.6 744.4,109.3 750.1,111.1 755.7,113.0 761.1,114.9 766.4,117.0 771.4,119.1 776.2,121.3 780.7,123.6 784.9,126.0 788.9,128.5 792.5,131.0 795.8,133.6 798.7,136.4 801.2,139.2 803.3,142.0 805.0,145.0 805.0,145.0 806.1,147.6 807.0,150.4 807.7,153.4 808.2,156.5 808.6,159.9 808.7,163.3 808.7,166.9 808.5,170.6 808.1,174.3 807.6,178.2 806.9,182.1 806.0,186.1 805.1,190.1 803.9,194.2 802.7,198.2 801.3,202.3 799.7,206.3 798.1,210.3 796.3,214.3 794.4,218.2 792.4,222.0 790.4,225.7 788.2,229.4 785.9,232.9 783.5,236.3 781.1,239.5 778.6,242.6 776.0,245.5 773.3,248.2 770.6,250.7 767.8,252.9 765.0,255.0 765.0,255.0 760.8,257.6 756.0,260.0 750.7,262.2 744.9,264.2 738.6,266.1 732.0,267.8 725.0,269.2 717.7,270.6 710.0,271.7 702.2,272.6 694.1,273.4 685.8,274.0 677.4,274.3 668.9,274.6 660.3,274.6 651.7,274.5 643.0,274.1 634.5,273.6 626.0,273.0 617.6,272.1 609.4,271.1 601.4,269.8 593.6,268.5 586.1,266.9 578.8,265.1 572.0,263.2 565.5,261.1 559.4,258.8 553.8,256.4 548.6,253.8 544.0,251.0 540.0,248.0 540.0,248.0 537.2,245.5 534.5,242.7 531.8,239.7 529.3,236.4 526.8,232.9 524.5,229.2 522.2,225.2 520.1,221.1 518.1,216.9 516.2,212.5 514.4,208.0 512.7,203.4 511.2,198.7 509.8,194.0 508.5,189.2 507.3,184.4 506.3,179.6 505.4,174.8 504.7,170.1 504.1,165.4 503.7,160.8 503.4,156.2 503.3,151.8 503.4,147.5 503.6,143.3 504.0,139.4 504.5,135.6 505.3,132.0 506.2,128.6 507.3,125.5 508.5,122.6 510.0,120.0" fill="#2563eb" fill-opacity="0.22" stroke="#38bdf8" stroke-width="2.6" stroke-linejoin="round"/>
+
+    <!-- Auto-computed cubic handles for span 1->2 -->
+    <line x1="645.0" y1="92.0" x2="696.5" y2="95.0" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4,3"/>
+    <line x1="805.0" y1="145.0" x2="789.5" y2="113.0" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4,3"/>
+    <circle cx="696.5" cy="95.0" r="4" fill="#fbbf24"/>
+    <circle cx="789.5" cy="113.0" r="4" fill="#fbbf24"/>
+    <text x="702.5" y="89.0" fill="#fde68a" font-size="10.5" font-weight="700">auto C₁</text>
+    <text x="795.5" y="107.0" fill="#fde68a" font-size="10.5" font-weight="700">auto C₂</text>
+
+    <circle cx="510.0" cy="120.0" r="5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.5"/>
+    <circle cx="645.0" cy="92.0" r="5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.5"/>
+    <circle cx="805.0" cy="145.0" r="5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.5"/>
+    <circle cx="765.0" cy="255.0" r="5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.5"/>
+    <circle cx="540.0" cy="248.0" r="5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.5"/>
+
+    <text x="615" y="180" fill="#93c5fd" font-size="12" font-weight="700">Organic Cave /</text>
+    <text x="625" y="196" fill="#93c5fd" font-size="11.5">Terrain Area</text>
+
+    <text x="462" y="310" fill="#cbd5e1" font-size="11">Every span lowers analytically to one cubic Bézier (P₁, C₁, C₂, P₂)</text>
+    <text x="462" y="327" fill="#94a3b8" font-size="11">and reuses poly_cubic_to() flattening verbatim.</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+
+  <footer>
+    <a href="index.html">&#x2190; Back to Locus Algorithms Index</a>
+  </footer>
+</div>
+</body>
+</html>

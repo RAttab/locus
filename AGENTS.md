@@ -34,6 +34,9 @@ Read only what your task requires:
   assertions, and Valgrind.
 - **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, GLSL 450 shaders,
   and texture allocation constraints.
+- **Algorithm visual guides**: [`algos/index.html`](algos/index.html) —
+  Self-contained offline SVG + MathML references for geometry, rendering, and
+  shader algorithms.
 - **Workspace skills** (`.agents/skills/`):
   [`stage-loop`](.agents/skills/stage-loop/SKILL.md),
   [`code-review`](.agents/skills/code-review/SKILL.md),

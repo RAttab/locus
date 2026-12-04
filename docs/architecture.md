@@ -16,6 +16,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 ├── .agents/skills/        # Agent playbooks (new-test, add-resource, new-view, ui-capture)
 ├── scripts/               # Maintenance scripts (update-glad.sh)
 ├── docs/                  # Project, architecture, build, style, copy, todo, ideas docs
+├── algos/                 # Self-contained offline HTML math/algorithm learning guides
 ├── res/                   # Fonts and GLSL shaders (embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
 ├── src/

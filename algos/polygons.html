@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Polygons & Triangulation</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  .pages a.active {
+    color: #f8fafc;
+    background: rgba(96, 165, 250, 0.16);
+    border-color: var(--accent);
+  }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 130px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — Polygons & Triangulation</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#shoelace">1. Shoelace & Winding</a>
+      <a href="#nesting">Even-Odd Nesting</a>
+      <a href="#triangulation">2. Triangulation & Bridging</a>
+      <a href="#morton-z">Morton Z-Order</a>
+      <a href="#earcut-recovery">3-Pass Recovery</a>
+      <a href="#uv-projection">3. Tiled UVs</a>
+      <a href="#fill-aa">Fill AA vs v_edge</a>
+    </nav>
+  </header>
+
+
+  <section id="shoelace">
+    <h2>1. Winding, Shoelace Signed Area &amp; Nesting</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Before slicing a polygon into triangles, we need to know which direction each ring walks (clockwise vs. counter-clockwise) and which rings are holes inside others. Connecting every edge back to the origin creates signed triangles whose positive and negative outside wedges cancel out, giving exact area and winding in one pass; casting a horizontal ray counts how many rings wrap a point to separate rooms, courtyards, and islands.</p>
+    </div>
+    <p>Pure 2D geometry (<code>struct pt2</code>, <code>struct path</code>, <code>struct poly</code>, <code>struct poly_mesh</code>, curve flattening, booleans, and triangulation) lives in its own compilation unit <code>src/geom/</code> so <code>editor</code> and AFL++ fuzz tests stay completely decoupled from OpenGL. GPU submission (<code>render_poly_mesh()</code> / <code>render_poly()</code> / <code>render_path()</code>) lives in <code>src/engine/render*</code>.</p>
+    <p>Locus uses <strong>Y-down</strong> screen/world coordinates (<code>+X</code> right, <code>+Y</code> down). Each term of the shoelace sum is the 2D cross product <code>P<sub>i</sub> &#x00D7; P<sub>i+1</sub></code>—twice the signed area of &#x25B3;(O, P<sub>i</sub>, P<sub>i+1</sub>). Far edges sweep CW (+) and near edges sweep CCW (&#x2212;), cancelling everything outside the polygon.</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Winding &amp; Orientation</div>
+      <table>
+        <tr><td>O = (0, 0)</td><td>Coordinate origin used as the triangle-fan apex.</td></tr>
+        <tr><td>P<sub>i</sub> = (x<sub>i</sub>, y<sub>i</sub>)</td><td>Ordered ring vertices for i = 0, &#x2026;, n&#x2212;1 (with wrap P<sub>n</sub> = P<sub>0</sub>).</td></tr>
+        <tr><td>n</td><td>Number of vertices in the ring.</td></tr>
+        <tr><td>A, 2A</td><td>Signed area (and doubled signed area): &gt; 0 is CW in Y-down; &lt; 0 is CCW.</td></tr>
+        <tr><td>A, B, C</td><td>Three consecutive ring vertices (previous, current, next).</td></tr>
+        <tr><td>orient(A, B, C)</td><td>2D cross product (B &#x2212; A) &#x00D7; (C &#x2212; A): &gt; 0 convex right turn, &lt; 0 reflex left turn, 0 collinear.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mn>2</mn><mi>A</mi><mo>=</mo>
+          <munderover>
+            <mo>&#x2211;</mo>
+            <mrow><mi>i</mi><mo>=</mo><mn>0</mn></mrow>
+            <mrow><mi>n</mi><mo>&#x2212;</mo><mn>1</mn></mrow>
+          </munderover>
+          <mrow>
+            <mo>(</mo>
+            <msub><mi>x</mi><mi>i</mi></msub><msub><mi>y</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub>
+            <mo>&#x2212;</mo>
+            <msub><mi>y</mi><mi>i</mi></msub><msub><mi>x</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub>
+            <mo>)</mo>
+          </mrow>
+          <mo>,</mo>
+          <mspace width="2em"/>
+          <mi>orient</mi><mo>(</mo><mi>A</mi><mo>,</mo><mi>B</mi><mo>,</mo><mi>C</mi><mo>)</mo>
+          <mo>=</mo>
+          <mo>(</mo><msub><mi>B</mi><mi>x</mi></msub><mo>&#x2212;</mo><msub><mi>A</mi><mi>x</mi></msub><mo>)</mo>
+          <mo>(</mo><msub><mi>C</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>A</mi><mi>y</mi></msub><mo>)</mo>
+          <mo>&#x2212;</mo>
+          <mo>(</mo><msub><mi>B</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>A</mi><mi>y</mi></msub><mo>)</mo>
+          <mo>(</mo><msub><mi>C</mi><mi>x</mi></msub><mo>&#x2212;</mo><msub><mi>A</mi><mi>x</mi></msub><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note"><code>poly_triangulate()</code> never assumes caller winding: it computes <code>2A</code> on a working copy and reverses rings as needed so outer/island rings are always CW (<code>2A &gt; 0</code>) and holes are always CCW (<code>2A &lt; 0</code>).</div>
+    </div>
+    <div class="diagram" id="nesting">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="m-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="m-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+    <marker id="m-yellow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+  <rect width="820" height="340" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Left panel: Shoelace triangle cancellation -->
+  <g transform="translate(0, 0)">
+    <text x="22" y="28" fill="#f1f5f9" font-size="14" font-weight="700">Shoelace Cancellation from Origin O(0, 0)</text>
+    <text x="22" y="46" fill="#94a3b8" font-size="11.5">Y-down: CW far edges (+) cancel CCW near edges (−)</text>
+
+    <!-- Axes from O=(55, 78) -->
+    <line x1="55" y1="78" x2="385" y2="78" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="55" y1="78" x2="55" y2="305" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <text x="368" y="72" fill="#64748b" font-size="11">+X</text>
+    <text x="32" y="302" fill="#64748b" font-size="11">+Y</text>
+
+    <!-- Square A(190,145) B(320,145) C(320,275) D(190,275) -->
+    <!-- Positive wedges: O-B-C and O-C-D -->
+    <polygon points="55,78 320,145 320,275" fill="#10b981" fill-opacity="0.16"/>
+    <polygon points="55,78 320,275 190,275" fill="#10b981" fill-opacity="0.16"/>
+    <!-- Negative wedges: O-A-B and O-D-A -->
+    <polygon points="55,78 190,145 320,145" fill="#ef4444" fill-opacity="0.22"/>
+    <polygon points="55,78 190,275 190,145" fill="#ef4444" fill-opacity="0.22"/>
+
+    <!-- Rays from O to A, B, C, D -->
+    <line x1="55" y1="78" x2="190" y2="145" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,4"/>
+    <line x1="55" y1="78" x2="320" y2="145" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,4"/>
+    <line x1="55" y1="78" x2="320" y2="275" stroke="#475569" stroke-width="1" stroke-dasharray="4,4"/>
+    <line x1="55" y1="78" x2="190" y2="275" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,4"/>
+
+    <!-- Resulting surviving square -->
+    <rect x="190" y="145" width="130" height="130" fill="#2563eb" fill-opacity="0.28" stroke="none"/>
+    <!-- Directed edges: near edges red, far edges green -->
+    <line x1="190" y1="145" x2="314" y2="145" stroke="#f87171" stroke-width="2.6" marker-end="url(#m-red)"/>
+    <line x1="320" y1="145" x2="320" y2="269" stroke="#34d399" stroke-width="2.6" marker-end="url(#m-green)"/>
+    <line x1="320" y1="275" x2="196" y2="275" stroke="#34d399" stroke-width="2.6" marker-end="url(#m-green)"/>
+    <line x1="190" y1="275" x2="190" y2="151" stroke="#f87171" stroke-width="2.6" marker-end="url(#m-red)"/>
+
+    <!-- Origin + vertices -->
+    <circle cx="55" cy="78" r="4.5" fill="#f8fafc"/>
+    <text x="26" y="72" fill="#f8fafc" font-size="11.5" font-weight="700">O(0,0)</text>
+
+    <text x="174" y="138" fill="#e2e8f0" font-size="11.5" font-weight="700">A</text>
+    <text x="326" y="142" fill="#e2e8f0" font-size="11.5" font-weight="700">B</text>
+    <text x="326" y="284" fill="#e2e8f0" font-size="11.5" font-weight="700">C</text>
+    <text x="174" y="287" fill="#e2e8f0" font-size="11.5" font-weight="700">D</text>
+
+    <text x="218" y="205" fill="#93c5fd" font-size="12" font-weight="700">Net Area</text>
+    <text x="220" y="222" fill="#93c5fd" font-size="11.5">= +100</text>
+    <text x="148" y="102" fill="#fca5a5" font-size="11">−100 (cancels)</text>
+    <text x="80" y="202" fill="#fca5a5" font-size="11">−100</text>
+    <text x="328" y="213" fill="#6ee7b7" font-size="11">+200</text>
+    <text x="234" y="297" fill="#6ee7b7" font-size="11">+200</text>
+
+    <text x="22" y="324" fill="#cbd5e1" font-size="11">2A = −100 + 200 + 200 − 100 = +200 (CW)</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="415" y1="20" x2="415" y2="320" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Right panel: Even-Odd Nesting Depth -->
+  <g transform="translate(425, 0)">
+    <text x="18" y="28" fill="#f1f5f9" font-size="14" font-weight="700">Even-Odd Ray Nesting (poly_ring_auto)</text>
+    <text x="18" y="46" fill="#94a3b8" font-size="11.5">Depth 0, 2 = solid (CW) · Depth 1 = hole (CCW)</text>
+
+    <!-- Depth 0 outer -->
+    <rect x="28" y="72" width="330" height="222" rx="4" fill="#2563eb" fill-opacity="0.24" stroke="#60a5fa" stroke-width="2.5"/>
+    <text x="40" y="92" fill="#93c5fd" font-size="11.5" font-weight="700">Depth 0: Outer Dungeon (CW)</text>
+
+    <!-- Depth 1 hole -->
+    <rect x="70" y="108" width="246" height="156" rx="4" fill="#181e29" stroke="#fb923c" stroke-width="2.2"/>
+    <text x="82" y="128" fill="#fdba74" font-size="11.5" font-weight="700">Depth 1: Courtyard Hole (CCW)</text>
+
+    <!-- Depth 2 island -->
+    <rect x="122" y="148" width="142" height="84" rx="4" fill="#2563eb" fill-opacity="0.32" stroke="#34d399" stroke-width="2.2"/>
+    <text x="134" y="172" fill="#6ee7b7" font-size="11.5" font-weight="700">Depth 2: Fountain</text>
+    <text x="148" y="188" fill="#6ee7b7" font-size="11">Island (CW)</text>
+
+    <!-- +X ray from island vertex p=(122, 208) -->
+    <line x1="122" y1="208" x2="376" y2="208" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#m-yellow)"/>
+    <circle cx="122" cy="208" r="4.5" fill="#fbbf24"/>
+    <text x="108" y="204" fill="#fbbf24" font-size="11.5" font-weight="700">p</text>
+
+    <!-- Crossings on other rings: x=316 (Depth 1) and x=358 (Depth 0) -->
+    <circle cx="316" cy="208" r="4.5" fill="#fb923c"/>
+    <text x="322" y="226" fill="#fb923c" font-size="10.5" font-weight="700">#1</text>
+    <circle cx="358" cy="208" r="4.5" fill="#60a5fa"/>
+    <text x="364" y="226" fill="#60a5fa" font-size="10.5" font-weight="700">#2</text>
+
+    <text x="18" y="314" fill="#cbd5e1" font-size="11">Ray from p crosses 2 other rings → depth = 2 (even → island!)</text>
+    <text x="18" y="330" fill="#94a3b8" font-size="10.5">Half-open Y test avoids double-counting grazed vertices.</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+  <section id="triangulation">
+    <h2>2. Triangulation with Holes (Eberly Bridging + Ear-Clipping + Morton Z)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>OpenGL only draws triangles, not arbitrary rooms with pillar holes. First, we slice invisible zero-width seams from each hole (rightmost first) to the outer wall so everything becomes one single loop. Then we repeatedly snip off protruding convex corners ('ears') that contain no other vertices—using a Morton Z-order list to check only physically nearby vertices—until the entire room is tiled with triangles.</p>
+    </div>
+    <p>Each outer component and its attached holes are sanitized, normalized into <code>[-1, +1]</code> (preventing <code>DBL_MAX</code> overflow while keeping exact untouched <code>double</code> coordinates in <code>poly_mesh.verts</code>), bridged into one simple ring, and triangulated without adding Steiner points.</p>
+    <ul>
+      <li><strong>Convex fast-path (<code>O(n)</code>)</strong>: Pure convex rings with no holes (rects, holeless ellipses) skip ear-clipping and emit a direct triangle fan.</li>
+      <li><strong>Rightmost-first hole bridging</strong>: Holes are sorted by descending <code>max_x</code> (vertex <code>K</code>) and merged one by one into a growing <code>combined_ring</code>. Because every unprocessed hole lies to the left of <code>K</code>, a horizontal <code>+X</code> ray from <code>K</code> can only hit an outer wall or an already-merged hole.</li>
+      <li><strong>Ear-clipping &amp; Morton Z-order (<code>n &gt; 64</code>)</strong>: Locally convex corner <code>B</code> (<code>orient(A, B, C) &gt; 0</code>) is only a valid ear if zero other (reflex) vertices lie inside &#x25B3;ABC. A secondary doubly-linked list sorted by 30-bit interleaved Morton Z-code narrows each ear check to the triangle's local Z-slice <code>[min_z, max_z]</code>.</li>
+    </ul>
+
+    <div class="diagram" id="ear-search">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 440" width="1280" height="440" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arr-yellow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1280" height="440" fill="#12151c"/>
+
+  <!-- ================= PANEL 1: EAR TEST + INVADING SPIKE ================= -->
+  <g transform="translate(20, 20)">
+    <rect width="400" height="400" rx="10" fill="#1a1f2b" stroke="#2d3548" stroke-width="1.5"/>
+    <text x="20" y="30" fill="#f1f5f9" font-size="15" font-weight="700">1. Why Ear Search Scans for Invading Vertices</text>
+    <text x="20" y="49" fill="#94a3b8" font-size="12">B is convex (orient &gt; 0), yet spike X invades △ABC</text>
+
+    <!-- Polygon interior (CW in Y-down) -->
+    <polygon points="55,75 355,75 355,335 55,335 55,255 275,165 55,175"
+             fill="#2563eb" fill-opacity="0.25" stroke="#60a5fa" stroke-width="2.5" stroke-linejoin="round"/>
+
+    <!-- Candidate ear triangle A-B-C -->
+    <polygon points="55,75 355,75 355,335"
+             fill="#f59e0b" fill-opacity="0.18" stroke="none"/>
+    <!-- Candidate diagonal A -> C -->
+    <line x1="55" y1="75" x2="355" y2="335" stroke="#fbbf24" stroke-width="2" stroke-dasharray="7,5"/>
+    <text x="155" y="218" fill="#fbbf24" font-size="11.5" font-weight="600" transform="rotate(41, 155, 218)">diagonal A→C cuts notch!</text>
+
+    <!-- Empty notch label -->
+    <text x="65" y="218" fill="#94a3b8" font-size="12" font-style="italic">empty notch</text>
+
+    <!-- Vertices -->
+    <circle cx="55" cy="75" r="5" fill="#60a5fa"/>
+    <text x="42" y="67" fill="#e2e8f0" font-size="12" font-weight="700">A (v0)</text>
+
+    <circle cx="355" cy="75" r="5.5" fill="#fbbf24"/>
+    <text x="308" y="67" fill="#fbbf24" font-size="12" font-weight="700">B (v1)</text>
+
+    <circle cx="355" cy="335" r="5" fill="#60a5fa"/>
+    <text x="310" y="354" fill="#e2e8f0" font-size="12" font-weight="700">C (v2)</text>
+
+    <circle cx="55" cy="335" r="4" fill="#60a5fa"/>
+    <text x="45" y="354" fill="#94a3b8" font-size="12">D</text>
+
+    <!-- Invading vertex X -->
+    <circle cx="275" cy="165" r="11" fill="#ef4444" fill-opacity="0.25" stroke="#ef4444" stroke-width="1.5"/>
+    <circle cx="275" cy="165" r="4.5" fill="#ef4444"/>
+    <text x="220" y="146" fill="#fca5a5" font-size="12" font-weight="700">X (v500)</text>
+    <text x="200" y="128" fill="#f87171" font-size="11">inside △ABC → NOT an ear</text>
+
+    <text x="20" y="382" fill="#cbd5e1" font-size="11.5">X is 500 hops away in ring order, but right next to B in 2D.</text>
+  </g>
+
+  <!-- ================= PANEL 2: EBERLY HOLE BRIDGING ================= -->
+  <g transform="translate(440, 20)">
+    <rect width="400" height="400" rx="10" fill="#1a1f2b" stroke="#2d3548" stroke-width="1.5"/>
+    <text x="20" y="30" fill="#f1f5f9" font-size="15" font-weight="700">2. Eberly Bridging (Rightmost Hole First)</text>
+    <text x="20" y="49" fill="#94a3b8" font-size="12">Hole 2's +X ray hits Hole 1—already merged into ring</text>
+
+    <!-- Outer rectangle -->
+    <rect x="35" y="75" width="335" height="260" fill="#2563eb" fill-opacity="0.22" stroke="#60a5fa" stroke-width="2.5"/>
+
+    <!-- Hole 2 (left) -->
+    <polygon points="65,155 145,155 165,205 145,260 65,260"
+             fill="#1a1f2b" stroke="#fb923c" stroke-width="2.2" stroke-linejoin="round"/>
+    <text x="82" y="210" fill="#fdba74" font-size="12" font-weight="700">Hole 2</text>
+    <text x="84" y="226" fill="#94a3b8" font-size="10.5">(2nd)</text>
+
+    <!-- Hole 1 (right) -->
+    <polygon points="225,135 295,135 318,195 295,265 225,265"
+             fill="#1a1f2b" stroke="#fb923c" stroke-width="2.2" stroke-linejoin="round"/>
+    <text x="242" y="200" fill="#fdba74" font-size="12" font-weight="700">Hole 1</text>
+    <text x="246" y="216" fill="#94a3b8" font-size="10.5">(1st)</text>
+
+    <!-- Ray 1: K1 -> I1 on outer wall -->
+    <line x1="318" y1="195" x2="368" y2="195" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5,4" marker-end="url(#arr-yellow)"/>
+    <circle cx="370" cy="195" r="4" fill="#fbbf24"/>
+    <text x="374" y="199" fill="#fbbf24" font-size="11.5" font-weight="700">I₁</text>
+
+    <!-- Bridge 1: K1 === M1(370,75) -->
+    <line x1="318" y1="195" x2="370" y2="75" stroke="#34d399" stroke-width="2.8"/>
+    <text x="313" y="128" fill="#34d399" font-size="11.5" font-weight="700" transform="rotate(-66, 313, 128)">Bridge #1</text>
+
+    <!-- Ray 2: K2 -> I2 on Hole 1's left wall -->
+    <line x1="165" y1="205" x2="222" y2="205" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5,4" marker-end="url(#arr-yellow)"/>
+    <circle cx="225" cy="205" r="4" fill="#fbbf24"/>
+    <text x="230" y="209" fill="#fbbf24" font-size="11.5" font-weight="700">I₂</text>
+
+    <!-- Bridge 2: K2 === P(225,135) -->
+    <line x1="165" y1="205" x2="225" y2="135" stroke="#38bdf8" stroke-width="2.8"/>
+    <text x="132" y="150" fill="#38bdf8" font-size="11.5" font-weight="700">Bridge #2</text>
+
+    <!-- Key points -->
+    <circle cx="318" cy="195" r="4.5" fill="#fb923c"/>
+    <text x="303" y="185" fill="#fed7aa" font-size="11.5" font-weight="700">K₁</text>
+
+    <circle cx="370" cy="75" r="5" fill="#34d399"/>
+    <text x="342" y="68" fill="#6ee7b7" font-size="11.5" font-weight="700">M₁</text>
+
+    <circle cx="165" cy="205" r="4.5" fill="#fb923c"/>
+    <text x="148" y="196" fill="#fed7aa" font-size="11.5" font-weight="700">K₂</text>
+
+    <circle cx="225" cy="135" r="5" fill="#38bdf8"/>
+    <text x="206" y="128" fill="#7dd3fc" font-size="11.5" font-weight="700">M₂</text>
+
+    <text x="20" y="362" fill="#cbd5e1" font-size="11.5">1. K₁ bridges to M₁ → Hole 1 becomes part of outer ring.</text>
+    <text x="20" y="381" fill="#cbd5e1" font-size="11.5">2. K₂ hits Hole 1 at I₂ → bridges to M₂ (all one loop!).</text>
+  </g>
+
+  <!-- ================= PANEL 3: MORTON Z-ORDER CURVE ================= -->
+  <g transform="translate(860, 20)">
+    <rect width="400" height="400" rx="10" fill="#1a1f2b" stroke="#2d3548" stroke-width="1.5"/>
+    <text x="20" y="30" fill="#f1f5f9" font-size="15" font-weight="700">3. Morton Z-Order Spatial Index (4×4 Grid)</text>
+    <text x="20" y="49" fill="#94a3b8" font-size="12">Nearby 2D vertices sit next to each other in Z-order</text>
+
+    <!-- Highlight bbox quadrant z in [12, 15] -->
+    <rect x="205" y="195" width="160" height="140" fill="#22c55e" fill-opacity="0.16" stroke="#22c55e" stroke-width="2"/>
+
+    <!-- 4x4 Grid: origin (45, 55), cell 80x70 -->
+    <g stroke="#2d3548" stroke-width="1">
+      <rect x="45" y="55" width="320" height="280" fill="none" stroke="#475569" stroke-width="1.5"/>
+      <line x1="125" y1="55" x2="125" y2="335"/>
+      <line x1="205" y1="55" x2="205" y2="335" stroke="#64748b" stroke-width="1.5"/>
+      <line x1="285" y1="55" x2="285" y2="335"/>
+      <line x1="45" y1="125" x2="365" y2="125"/>
+      <line x1="45" y1="195" x2="365" y2="195" stroke="#64748b" stroke-width="1.5"/>
+      <line x1="45" y1="265" x2="365" y2="265"/>
+    </g>
+
+    <!-- Z-order curve through all 16 cell centers -->
+    <!-- Centers: x = 85, 165, 245, 325; y = 90, 160, 230, 300 -->
+    <polyline points="85,90 165,90 85,160 165,160 245,90 325,90 245,160 325,160 85,230 165,230 85,300 165,300 245,230 325,230 245,300 325,300"
+              fill="none" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="2"/>
+    <!-- Highlighted Z segment inside [12..15] -->
+    <polyline points="245,230 325,230 245,300 325,300"
+              fill="none" stroke="#4ade80" stroke-width="3"/>
+
+    <!-- Cell Z labels -->
+    <g font-size="11" fill="#64748b" font-weight="600">
+      <text x="53" y="72">0</text>   <text x="133" y="72">1</text>  <text x="213" y="72">4</text>  <text x="293" y="72">5</text>
+      <text x="53" y="142">2</text>  <text x="133" y="142">3</text> <text x="213" y="142">6</text> <text x="293" y="142">7</text>
+      <text x="53" y="212">8</text>  <text x="133" y="212">9</text>
+      <text x="53" y="282">10</text> <text x="133" y="282">11</text>
+    </g>
+    <g font-size="11.5" fill="#86efac" font-weight="700">
+      <text x="213" y="212">12</text> <text x="293" y="212">13</text>
+      <text x="213" y="282">14</text> <text x="293" y="282">15</text>
+    </g>
+
+    <!-- Candidate triangle inside cells 12..15 -->
+    <polygon points="222,250 338,220 340,322" fill="#fbbf24" fill-opacity="0.22" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4,3"/>
+    <circle cx="338" cy="220" r="4.5" fill="#fbbf24"/>
+    <text x="344" y="220" fill="#fbbf24" font-size="11.5" font-weight="700">B</text>
+
+    <!-- Nearby invading X in cell 12 (strictly inside triangle & adjacent to B in Z-list!) -->
+    <circle cx="272" cy="252" r="4.5" fill="#ef4444"/>
+    <text x="257" y="246" fill="#fca5a5" font-size="11.5" font-weight="700">X</text>
+
+    <text x="20" y="362" fill="#cbd5e1" font-size="11.5">△ABC bbox has z ∈ [12, 15] → skip cells 0..11 entirely.</text>
+    <text x="20" y="381" fill="#cbd5e1" font-size="11.5">Scan out from B (z=13): hits X (z=12) in 1 hop!</text>
+  </g>
+</svg>
+
+    </div>
+
+    <h3 id="morton-z">Morton Z-Order Bounding-Box Guarantee</h3>
+    <div class="syms">
+      <div class="syms-title">Variables — Hole Bridging &amp; Morton Z-Order</div>
+      <table>
+        <tr><td>K, I, M</td><td>Rightmost vertex of a hole (K), closest +X ray hit on the combined ring (I), and mutually visible bridge target vertex (M).</td></tr>
+        <tr><td>(x, y)</td><td>Normalized vertex coordinates quantized to a 15-bit integer grid [0..32767]<sup>2</sup>.</td></tr>
+        <tr><td>x<sub>min/max</sub>, y<sub>min/max</sub></td><td>Axis-aligned bounding box corners of candidate ear triangle &#x25B3;(A, B, C).</td></tr>
+        <tr><td>spread(u)</td><td>Interleaves the 15 bits of integer u with zeros (bit k &#x2192; bit 2k).</td></tr>
+        <tr><td>z(x, y)</td><td>30-bit Morton Z-code: <code>spread(x) | (spread(y) &lt;&lt; 1)</code>, sorting 2D neighbors close in 1D.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>x</mi><mi>min</mi></msub><mo>&#x2264;</mo><mi>x</mi><mo>&#x2264;</mo><msub><mi>x</mi><mi>max</mi></msub>
+          <mspace width="1em"/><mtext>and</mtext><mspace width="1em"/>
+          <msub><mi>y</mi><mi>min</mi></msub><mo>&#x2264;</mo><mi>y</mi><mo>&#x2264;</mo><msub><mi>y</mi><mi>max</mi></msub>
+          <mspace width="1.2em"/><mo>&#x27F9;</mo><mspace width="1.2em"/>
+          <mi>z</mi><mo>(</mo><msub><mi>x</mi><mi>min</mi></msub><mo>,</mo><msub><mi>y</mi><mi>min</mi></msub><mo>)</mo>
+          <mo>&#x2264;</mo>
+          <mi>z</mi><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo>
+          <mo>&#x2264;</mo>
+          <mi>z</mi><mo>(</mo><msub><mi>x</mi><mi>max</mi></msub><mo>,</mo><msub><mi>y</mi><mi>max</mi></msub><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">Bit-spreading preserves integer order and places X and Y on disjoint bits, so <code>z(x, y) = spread(x) + spread(y)</code> guarantees zero false negatives. Inner-loop AABB rejection and reflex-only filtering keep seam-crossing triangles cheap.</div>
+    </div>
+
+    <h3 id="earcut-recovery">Earcut 3-Pass Recovery (Live Editing &amp; AFL++ Totality)</h3>
+    <p>Pass 0 strips away all valid ears first. Only if a full lap finds zero strict ears (e.g. a mid-drag self-crossing or adversarial fuzz bytes) does the solver escalate through bounded recovery passes on the tiny remaining stub:</p>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 350" width="1120" height="350" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="r-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="r-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+    <marker id="r-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+  <rect width="1120" height="350" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- PANEL 1: Pass 1 - Local Self-Intersection Cure -->
+  <g transform="translate(16, 16)">
+    <rect width="352" height="318" rx="8" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+    <text x="16" y="26" fill="#fbbf24" font-size="13.5" font-weight="700">Pass 1: Cure Local Crossing (A-B × C-D)</text>
+    <text x="16" y="44" fill="#94a3b8" font-size="11">User drags a corner across a neighbor wall → 0 strict ears</text>
+
+    <!-- Before: 4-vertex local crossing A(45,105) -> B(210,195) -> C(180,85) -> D(55,210) -> E(45,250) -->
+    <!-- Let's draw clean A(55,95) -> B(205,175) -> C(155,75) -> D(295,180) where A-B crosses C-D? -->
+    <!-- Check intersection: A(55,155)->B(235,105) and C(255,175)->D(115,85): -->
+    <!-- A(55,165) -> B(235,115) (goes right-up); B->C(255,185) (goes down-right); C->D(105,90) (goes left-up, crosses A-B!) -->
+    <!-- Wait: let's make it super clean visually! -->
+    <!-- A=(60,185), B=(245,105), C=(270,185), D=(115,95): -->
+    <!-- Edge A->B goes from (60,185) to (245,105). Edge C->D goes from (270,185) to (115,95). They cross right near (168,138)! -->
+    <polygon points="60,185 245,105 270,185" fill="#fbbf24" fill-opacity="0.16" stroke="none"/>
+    <!-- Crossing edges highlighted in red -->
+    <line x1="60" y1="185" x2="239" y2="108" stroke="#f87171" stroke-width="2.5" marker-end="url(#r-red)"/>
+    <line x1="245" y1="105" x2="268" y2="178" stroke="#60a5fa" stroke-width="2.2" marker-end="url(#r-blue)"/>
+    <line x1="270" y1="185" x2="121" y2="99" stroke="#f87171" stroke-width="2.5" marker-end="url(#r-red)"/>
+    <!-- Rest of polygon faint -->
+    <polyline points="115,95 45,95 45,230 295,230 295,185 270,185" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="4,4"/>
+
+    <!-- Relinked shortcut A -> C (green dashed) -->
+    <line x1="60" y1="185" x2="263" y2="185" stroke="#34d399" stroke-width="2.4" stroke-dasharray="6,4" marker-end="url(#r-green)"/>
+    <text x="128" y="203" fill="#6ee7b7" font-size="11" font-weight="700">relink A → C (drop B)</text>
+
+    <!-- Exact crossing point ~ (175, 135) -->
+    <circle cx="176" cy="135" r="8" fill="#ef4444" fill-opacity="0.25" stroke="#ef4444" stroke-width="1.5"/>
+    <text x="150" y="116" fill="#fca5a5" font-size="10.5" font-weight="700">crossing!</text>
+
+    <!-- Vertices -->
+    <circle cx="60" cy="185" r="4.5" fill="#60a5fa"/>
+    <text x="42" y="182" fill="#e2e8f0" font-size="11.5" font-weight="700">A</text>
+    <circle cx="245" cy="105" r="4.5" fill="#fbbf24"/>
+    <text x="252" y="103" fill="#fbbf24" font-size="11.5" font-weight="700">B</text>
+    <circle cx="270" cy="185" r="4.5" fill="#60a5fa"/>
+    <text x="277" y="182" fill="#e2e8f0" font-size="11.5" font-weight="700">C</text>
+    <circle cx="115" cy="95" r="4.5" fill="#60a5fa"/>
+    <text x="112" y="84" fill="#e2e8f0" font-size="11.5" font-weight="700">D</text>
+
+    <text x="16" y="266" fill="#cbd5e1" font-size="11">1. Detect adjacent crossing A→B × C→D.</text>
+    <text x="16" y="284" fill="#cbd5e1" font-size="11">2. Emit △(A, B, C), unlink B, link A→C.</text>
+    <text x="16" y="302" fill="#94a3b8" font-size="11">Untangles the knot → resume Pass 0 (strict ears).</text>
+  </g>
+
+  <!-- PANEL 2: Pass 2 - Diagonal Split + Explicit Stack -->
+  <g transform="translate(384, 16)">
+    <rect width="352" height="318" rx="8" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+    <text x="16" y="26" fill="#38bdf8" font-size="13.5" font-weight="700">Pass 2: Split on Valid Diagonal (Iterative)</text>
+    <text x="16" y="44" fill="#94a3b8" font-size="11">Still stuck? Cut ring in two along an unobstructed chord</text>
+
+    <!-- Left half (Ring 1) and Right half (Ring 2) of a pinched/kissing hourglass-like polygon -->
+    <!-- Polygon: (40,80)-(175,115)-(310,80)-(310,225)-(175,190)-(40,225) -->
+    <polygon points="40,80 175,115 175,190 40,225" fill="#2563eb" fill-opacity="0.24" stroke="#60a5fa" stroke-width="2"/>
+    <polygon points="175,115 310,80 310,225 175,190" fill="#a855f7" fill-opacity="0.22" stroke="#c084fc" stroke-width="2"/>
+
+    <!-- Split diagonal P <-> Q -->
+    <line x1="175" y1="115" x2="175" y2="190" stroke="#34d399" stroke-width="3" stroke-dasharray="5,3"/>
+    <circle cx="175" cy="115" r="5" fill="#34d399"/>
+    <text x="169" y="102" fill="#6ee7b7" font-size="11.5" font-weight="700">P</text>
+    <circle cx="175" cy="190" r="5" fill="#34d399"/>
+    <text x="169" y="210" fill="#6ee7b7" font-size="11.5" font-weight="700">Q</text>
+
+    <!-- Midpoint inside check -->
+    <circle cx="175" cy="152" r="3.5" fill="#fbbf24"/>
+    <text x="182" y="140" fill="#fbbf24" font-size="10.5" font-weight="600">mid ✓</text>
+
+    <text x="72" y="156" fill="#93c5fd" font-size="12" font-weight="700">Ring 1</text>
+    <text x="246" y="156" fill="#d8b4fe" font-size="12" font-weight="700">Ring 2</text>
+
+    <text x="16" y="266" fill="#cbd5e1" font-size="11">Valid diagonal P↔Q: crosses 0 edges, locally inside</text>
+    <text x="16" y="284" fill="#cbd5e1" font-size="11">both P &amp; Q, and midpoint passes even-odd inside test.</text>
+    <text x="16" y="302" fill="#94a3b8" font-size="11">Push Ring 2 onto explicit work stack (0 C recursion!).</text>
+  </g>
+
+  <!-- PANEL 3: Termination State Machine -->
+  <g transform="translate(752, 16)">
+    <rect width="352" height="318" rx="8" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+    <text x="16" y="26" fill="#34d399" font-size="13.5" font-weight="700">Guaranteed Termination (AFL++ Safe)</text>
+    <text x="16" y="44" fill="#94a3b8" font-size="11">Every stall branch strictly reduces remaining vertices</text>
+
+    <!-- Boxes -->
+    <rect x="26" y="64" width="300" height="44" rx="7" fill="#1b2638" stroke="#60a5fa" stroke-width="1.5"/>
+    <text x="40" y="83" fill="#93c5fd" font-size="12" font-weight="700">Pass 0 — Strict Ear Clipping</text>
+    <text x="40" y="99" fill="#94a3b8" font-size="10.5">Normal fast path (handles ~99.9% of polygons)</text>
+
+    <line x1="176" y1="108" x2="176" y2="124" stroke="#64748b" stroke-width="1.6" marker-end="url(#r-blue)"/>
+    <text x="184" y="120" fill="#94a3b8" font-size="10">stuck (full lap, 0 ears)</text>
+
+    <rect x="26" y="126" width="300" height="44" rx="7" fill="#272219" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="40" y="145" fill="#fde68a" font-size="12" font-weight="700">Pass 1 — Cure Local Crossings</text>
+    <text x="40" y="161" fill="#94a3b8" font-size="10.5">Clip crossing 4-chains → back to Pass 0</text>
+
+    <line x1="176" y1="170" x2="176" y2="186" stroke="#64748b" stroke-width="1.6" marker-end="url(#r-blue)"/>
+    <text x="184" y="182" fill="#94a3b8" font-size="10">still stuck</text>
+
+    <rect x="26" y="188" width="300" height="44" rx="7" fill="#172430" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="40" y="207" fill="#7dd3fc" font-size="12" font-weight="700">Pass 2 — Split Diagonal onto Stack</text>
+    <text x="40" y="223" fill="#94a3b8" font-size="10.5">Splits into 2 smaller rings → back to Pass 0</text>
+
+    <line x1="176" y1="232" x2="176" y2="248" stroke="#64748b" stroke-width="1.6" marker-end="url(#r-red)"/>
+    <text x="184" y="244" fill="#fca5a5" font-size="10">no valid diagonal (tangled fuzz)</text>
+
+    <rect x="26" y="250" width="300" height="46" rx="7" fill="#2b191d" stroke="#f87171" stroke-width="1.5"/>
+    <text x="40" y="269" fill="#fca5a5" font-size="12" font-weight="700">Final Safety Net — Drop Stuck Vertex</text>
+    <text x="40" y="285" fill="#cbd5e1" font-size="10.5">n → n − 1 strictly: zero infinite loops, zero OOM</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+  <section id="uv-projection">
+    <h2>3. World-Space Tiled UVs &amp; Polygon Fill Anti-Aliasing</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Think of textured room fills like cutting a shape out of an infinite sheet of floor wallpaper: instead of stretching one texture from corner to corner, each vertex simply looks up where it lands on a repeating world-space tile grid so stone tiles flow seamlessly across triangle seams and around holes. Because ear triangles often have all three corners on the outer wall, interior fills rely on hardware 4&#x00D7; MSAA rather than ribbon edge AA.</p>
+    </div>
+    <p><code>struct poly_mesh</code> stores pure world <code>(x, y)</code> vertices and triangle indices (camera- and UV-independent). <code>render_poly_mesh()</code> projects each vertex via <code>render_xform_init()</code> and evaluates affine world-space UVs straight into the GPU mesh buffer with zero per-frame re-triangulation.</p>
+    <div class="syms">
+      <div class="syms-title">Variables — World-Space Affine UV Projection</div>
+      <table>
+        <tr><td>(x, y)</td><td>Vertex position in world / polygon space (double precision).</td></tr>
+        <tr><td>(o<sub>x</sub>, o<sub>y</sub>)</td><td>World-space anchor point that maps to texture coordinate (u, v) = (0, 0).</td></tr>
+        <tr><td>(dx, dy)</td><td>Anchor-relative vertex offset (x &#x2212; o<sub>x</sub>, y &#x2212; o<sub>y</sub>), computed in double.</td></tr>
+        <tr><td>(w, h)</td><td>World-space width and height of one full repeating texture tile (&gt; 0).</td></tr>
+        <tr><td>&#x03B8;</td><td>Tile rotation angle in radians around (o<sub>x</sub>, o<sub>y</sub>).</td></tr>
+        <tr><td>(u, v)</td><td>Output normalized texture coordinates passed to <code>mesh.vert</code> / <code>mesh.frag</code>.</td></tr>
+        <tr><td>v_edge</td><td>Per-vertex ribbon cross-width attribute in [&#x2212;1, +1] (0 for MSAA polygon fills).</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mi>dx</mi><mo>=</mo><mi>x</mi><mo>&#x2212;</mo><msub><mi>o</mi><mi>x</mi></msub>
+              <mo>,</mo><mspace width="2em"/>
+              <mi>dy</mi><mo>=</mo><mi>y</mi><mo>&#x2212;</mo><msub><mi>o</mi><mi>y</mi></msub>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mi>u</mi><mo>=</mo>
+              <mfrac>
+                <mrow><mi>dx</mi><mi>cos</mi><mi>&#x03B8;</mi><mo>+</mo><mi>dy</mi><mi>sin</mi><mi>&#x03B8;</mi></mrow>
+                <mi>w</mi>
+              </mfrac>
+              <mo>,</mo><mspace width="2em"/>
+              <mi>v</mi><mo>=</mo>
+              <mfrac>
+                <mrow><mo>&#x2212;</mo><mi>dx</mi><mi>sin</mi><mi>&#x03B8;</mi><mo>+</mo><mi>dy</mi><mi>cos</mi><mi>&#x03B8;</mi></mrow>
+                <mi>h</mi>
+              </mfrac>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">Subtracting <code>(o<sub>x</sub>, o<sub>y</sub>)</code> in <code>double</code> before dividing prevents tile jitter at large world coordinates. Leaving <code>uv.w &lt;= 0 || uv.h &lt;= 0</code> falls back to a planar <code>[0..1]</code> bounding-box fit; nil <code>color</code> with <code>tex != 0</code> defaults to <code>rgba_white()</code>.</div>
+    </div>
+
+    <div class="diagram" id="fill-aa">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 370" width="880" height="370" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="s3-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="s3-pink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f472b6"/>
+    </marker>
+    <!-- Clip path for L-shaped room WITH circular hole (evenodd rule) -->
+    <clipPath id="clip-lroom">
+      <path fill-rule="evenodd" d="M 45,75 L 385,75 L 385,205 L 225,205 L 225,315 L 45,315 Z M 155,145 m -36,0 a 36,36 0 1,0 72,0 a 36,36 0 1,0 -72,0"/>
+    </clipPath>
+  </defs>
+  <rect width="880" height="370" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- PANEL 1: World-Space Affine Tiled UVs -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. World-Space Affine Tiled UV Projection</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Tiles stay continuous across all triangles &amp; around holes</text>
+
+    <!-- Solid base + clipped rotated tile grid -->
+    <path fill-rule="evenodd" d="M 45,75 L 385,75 L 385,205 L 225,205 L 225,315 L 45,315 Z M 155,145 m -36,0 a 36,36 0 1,0 72,0 a 36,36 0 1,0 -72,0"
+          fill="#2563eb" fill-opacity="0.18"/>
+    <g clip-path="url(#clip-lroom)">
+      <line x1="32.4" y1="-346.5" x2="-241.2" y2="405.2" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-234.2" y1="-222.2" x2="517.5" y2="51.4" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="77.5" y1="-330.1" x2="-196.1" y2="421.6" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-250.6" y1="-177.1" x2="501.1" y2="96.5" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="122.6" y1="-313.7" x2="-151.0" y2="438.0" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-267.0" y1="-132.0" x2="484.7" y2="141.6" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="167.7" y1="-297.3" x2="-105.9" y2="454.5" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-283.5" y1="-86.9" x2="468.3" y2="186.7" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="212.8" y1="-280.9" x2="-60.8" y2="470.9" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-299.9" y1="-41.8" x2="451.9" y2="231.8" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="257.9" y1="-264.5" x2="-15.7" y2="487.3" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-316.3" y1="3.3" x2="435.5" y2="276.9" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="303.0" y1="-248.0" x2="29.4" y2="503.7" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-332.7" y1="48.4" x2="419.0" y2="322.0" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="348.1" y1="-231.6" x2="74.5" y2="520.1" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-349.1" y1="93.5" x2="402.6" y2="367.1" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="393.2" y1="-215.2" x2="119.6" y2="536.5" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-365.5" y1="138.6" x2="386.2" y2="412.2" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="438.3" y1="-198.8" x2="164.7" y2="553.0" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-382.0" y1="183.7" x2="369.8" y2="457.3" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="483.4" y1="-182.4" x2="209.8" y2="569.4" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-398.4" y1="228.8" x2="353.4" y2="502.4" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="528.5" y1="-166.0" x2="254.9" y2="585.8" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-414.8" y1="273.9" x2="337.0" y2="547.5" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="573.7" y1="-149.5" x2="300.0" y2="602.2" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-431.2" y1="319.0" x2="320.5" y2="592.7" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="618.8" y1="-133.1" x2="345.1" y2="618.6" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+      <line x1="-447.6" y1="364.1" x2="304.1" y2="637.8" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+    </g>
+
+    <!-- Faint triangle mesh lines inside L-room -->
+    <g stroke="#64748b" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="3,3">
+      <line x1="45" y1="75" x2="225" y2="205"/>
+      <line x1="385" y1="75" x2="225" y2="205"/>
+      <line x1="45" y1="315" x2="225" y2="205"/>
+    </g>
+
+    <!-- Room + hole outlines -->
+    <polygon points="45,75 385,75 385,205 225,205 225,315 45,315"
+             fill="none" stroke="#60a5fa" stroke-width="2.4" stroke-linejoin="round"/>
+    <circle cx="155" cy="145" r="36" fill="none" stroke="#fb923c" stroke-width="2.2"/>
+    <text x="140" y="149" fill="#fdba74" font-size="11" font-weight="700">hole</text>
+
+    <!-- UV Anchor (ox, oy) + rotated basis vectors u (w) and v (h) -->
+    <line x1="76.0" y1="95.0" x2="121.1" y2="111.4" stroke="#38bdf8" stroke-width="2.4" marker-end="url(#s3-cyan)"/>
+    <line x1="76.0" y1="95.0" x2="59.6" y2="140.1" stroke="#f472b6" stroke-width="2.4" marker-end="url(#s3-pink)"/>
+    <circle cx="76.0" cy="95.0" r="4.5" fill="#fbbf24"/>
+    <text x="82" y="89" fill="#fbbf24" font-size="11" font-weight="700">(ox, oy)</text>
+    <text x="125.1" y="115.4" fill="#38bdf8" font-size="11" font-weight="700">+u (w)</text>
+    <text x="57.6" y="154.1" fill="#f472b6" font-size="11" font-weight="700">+v (h)</text>
+
+    <text x="20" y="340" fill="#cbd5e1" font-size="11.5">(x − ox, y − oy) computed in double before dividing by (w, h):</text>
+    <text x="20" y="357" fill="#94a3b8" font-size="11">Zero tile jitter even at 2³¹ world coordinates.</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="425" y1="20" x2="425" y2="350" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- PANEL 2: Why v_edge Fails on Fills vs. MSAA + Ribbon -->
+  <g transform="translate(440, 0)">
+    <text x="10" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Why Fill AA Uses 4x MSAA (Not v_edge)</text>
+    <text x="10" y="46" fill="#94a3b8" font-size="11.5">Ear triangles have all 3 vertices on the outer perimeter</text>
+
+    <!-- Top sub-diagram: Broken v_edge=1.0 on boundary vertices -->
+    <g transform="translate(10, 62)">
+      <rect width="420" height="126" rx="8" fill="#121722" stroke="#3f262c" stroke-width="1.2"/>
+      <text x="12" y="20" fill="#fca5a5" font-size="12" font-weight="700">✗ Setting v_edge = 1.0 on boundary vertices breaks fills</text>
+
+      <!-- Pentagon ear triangle A(30,105) B(90,38) C(155,105) -->
+      <polygon points="30,105 90,38 155,105" fill="#ef4444" fill-opacity="0.14" stroke="#f87171" stroke-width="1.8" stroke-dasharray="4,3"/>
+      <polygon points="30,105 155,105 140,118 45,118" fill="#2563eb" fill-opacity="0.22" stroke="#60a5fa" stroke-width="1.5"/>
+      <circle cx="30" cy="105" r="4" fill="#ef4444"/>
+      <circle cx="90" cy="38" r="4" fill="#ef4444"/>
+      <circle cx="155" cy="105" r="4" fill="#ef4444"/>
+
+      <text x="176" y="54" fill="#e2e8f0" font-size="11">All 3 vertices of ear △ABC are</text>
+      <text x="176" y="70" fill="#e2e8f0" font-size="11">on the polygon boundary →</text>
+      <text x="176" y="88" fill="#fca5a5" font-size="11" font-weight="700">v_edge = 1.0 everywhere</text>
+      <text x="176" y="105" fill="#f87171" font-size="11">→ alpha = 0 (triangle erased!)</text>
+    </g>
+
+    <!-- Bottom sub-diagram: Clean separation (MSAA fill + edge_aa ribbon) -->
+    <g transform="translate(10, 200)">
+      <rect width="420" height="126" rx="8" fill="#121722" stroke="#1e3a32" stroke-width="1.2"/>
+      <text x="12" y="20" fill="#6ee7b7" font-size="12" font-weight="700">✓ Clean split: 4x MSAA Fill + Optional Perimeter Ribbon</text>
+
+      <!-- Filled polygon (MSAA, edge=0) -->
+      <polygon points="30,104 90,42 155,104 136,116 48,116" fill="#2563eb" fill-opacity="0.32" stroke="#34d399" stroke-width="5" stroke-linejoin="round"/>
+      <line x1="30" y1="104" x2="155" y2="104" stroke="#60a5fa" stroke-opacity="0.4" stroke-width="1" stroke-dasharray="3,3"/>
+
+      <text x="176" y="52" fill="#93c5fd" font-size="11" font-weight="700">Interior fill (edge=0, edge_aa=false):</text>
+      <text x="176" y="68" fill="#cbd5e1" font-size="11">Zoom-independent mesh + 4x MSAA.</text>
+      <text x="176" y="92" fill="#6ee7b7" font-size="11" font-weight="700">Border ribbon (edge ∈ [−1, +1]):</text>
+      <text x="176" y="108" fill="#cbd5e1" font-size="11">Walks poly→rings with edge_aa=true.</text>
+    </g>
+
+    <text x="10" y="346" fill="#94a3b8" font-size="11">Avoids zoom-coupled CPU skirts and translucent corner double-blending.</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+
+  <footer>
+    <a href="index.html">&#x2190; Back to Locus Algorithms Index</a>
+  </footer>
+</div>
+</body>
+</html>

@@ -18,30 +18,54 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Meshes — Complex Shapes & Polygons with Holes
+## Geom — 2D Geometry, Curves, Paths, Booleans, & Ellipses
 
-- **`[design]` Polygon triangulation with holes on `render_mesh()`**:
-  - Design the CPU polygon-with-holes representation (outer contour + hole
-    rings, winding rules, world-space tiled UV projection) and evaluate
-    triangulation algorithms (ear-clipping with hole bridging vs. monotone
-    partitioning) targeting `render_mesh()` in
-    [`src/engine/render.h`](../src/engine/render.h).
-  - Account for future integration with curved area boundaries and boolean
-    union/subtract in the Editor stage.
-- **`[design]` Ellipses (`engine/render` SDF primitive vs. mesh)**:
-  - Evaluate adding a dedicated `quad_kind_ellipse` SDF primitive in
-    [`res/shaders/quad_prim.frag`](../res/shaders/quad_prim.frag) +
-    `render_ellipse()` in [`src/engine/render.h`](../src/engine/render.h)
-    (exact `sdEllipse` vs. gradient-normalized SDF for uniform 1 px AA and inset
-    strokes with rotation, fill/stroke/ring support) versus tessellating
-    ellipses onto `render_mesh()` (needed if ellipses must support tiled
-    textures, holes, or boolean ops).
-- **`[neon]` Implement polygon-with-holes meshing, ellipses, & tests**:
-  - Implement approved triangulation, `render_mesh()` submission helpers, and
-    the chosen ellipse path with isolated unit, fuzz/AFL, and headless pixel
-    tests covering concave shapes, nested/multiple holes, high-eccentricity
-    rotated ellipses (AA & stroke uniformity), degenerate inputs, and repeating
-    tiled textures.
+- **`[neon]` Scaffold `geom` TU, `geom/types`, & `geom/curve` + `curve_fuzz`**:
+  - Wire `geom` into [`Makefile`](../Makefile) (`TEST`, `OBJECTS_LOCUS`), add
+    `src/geom.{h,c}`, `src/geom/types.h` (`pt2`, `pt2_arr`, `rect2`, vector
+    helpers), and `src/geom/curve.{h,c}` (adaptive `bulge`, `quad`, `cubic`,
+    `catmull_rom`, `ellipse`, splitters, and `curve_quad_from_midpoint`).
+  - Add `test/geom_test.c` and `test/geom/{types,curve}_test.c` with `curve_fuzz`
+    for AFL++, mutation verification, and `make check`.
+- **`[neon]` Implement `geom/path` builders & ribbon extrusion + `path_fuzz`**:
+  - Implement `src/geom/path.{h,c}` (`struct path`, curve builders,
+    `path_extrude()` with miter/bevel/round joins, miter limit, inner-corner
+    clamp, butt/square/round caps, `center`/`left`/`right` one-sided alignment,
+    and arc-length repeating UVs).
+  - Add `test/geom/path_test.c` with `path_fuzz`, mutation verification, and
+    `make check`.
+- **`[neon]` Implement `geom/poly` & `geom/tri` triangulation + `tri_fuzz`**:
+  - Implement `src/geom/poly.{h,c}` (`struct poly`, `struct poly_mesh`, curve
+    builders, `poly_extrude_rings()`, area/bounds/contains) and
+    `src/geom/tri.{h,c}` (`poly_triangulate()` with `[-1,+1]` normalization,
+    convex `O(n)` fast-path + pentagram guard, rightmost-first Eberly hole
+    bridging, 30-bit Morton Z-order for `n > 64`, and iterative 3-pass recovery).
+  - Add `test/geom/{poly,tri}_test.c` with `tri_fuzz`, mutation verification,
+    and `make check`.
+- **`[neon]` Implement `geom/bool` 2D sweep-line booleans + `bool_fuzz`**:
+  - Implement `src/geom/bool.{h,c}` (`poly_bool()` union/intersect/diff/xor and
+    `poly_clean()` via Martinez-Rueda–Feito sweep-line on `2^30` quantized
+    `int64_t` grid with `__int128` predicates/splits, coincident wall rules,
+    sharpest-turn + pinch-split contour chaining, and hard split cap).
+  - Add `test/geom/bool_test.c` with `bool_fuzz`, mutation verification, and
+    `make check`.
+- **`[neon]` Wire `engine/render` & `quad_prim.frag` (`render_ellipse`, `render_poly*`, `render_path*`, `wrap_x`/`wrap_y`)**:
+  - Replace `.wrap` with `.wrap_x, .wrap_y` in
+    [`src/engine/render.h`](../src/engine/render.h) and
+    [`src/engine/textures.c`](../src/engine/textures.c) so path textures repeat
+    on X while clamping on Y.
+  - Add `render_ellipse()` (CPU circle fast-path + `ry > rx` canonicalization +
+    Eberly safeguarded `sd_ellipse()` in
+    [`res/shaders/quad_prim.frag`](../res/shaders/quad_prim.frag)),
+    `render_poly_mesh()`, `render_poly()`, `render_path_mesh()`, and
+    `render_path()` (scratch cleanup in `render_close()`).
+  - Extend `test/engine/{textures,render}_test.c` with staging, fuzz, and
+    headless EGL pixel tests + `make shaders && make check`.
+- **`[hydrogen]` Sync docs & clean up `docs/todo.md` (`sync-docs`)**:
+  - Author `src/geom.md`, update `docs/architecture.md`, `src/engine.md`,
+    `res/res.md`, `test/testing.md`, remove completed `Geom` items from
+    `docs/todo.md`, and run `./scripts/check-docs.sh`, `make shaders`, and
+    `make check`.
 
 ---
 
@@ -105,6 +129,36 @@ section when empty). Tasks are tagged by execution tier (see
     widgets, modal overlays, states (idle, hover, focus, active, disabled,
     scrolled, tooltip), and 1×/2× HiDPI scales so they can be run routinely as
     part of the review gate.
+
+---
+
+## Fuzz — AFL++ Seed Corpora
+
+- **`[neon]` Generate seed corpora (`test/corpus/<case>/`) for AFL++ campaigns**:
+  - Add minimal valid binary/text seed files under `test/corpus/` so `make
+    afl-<mod>` starts with valid parser and decoder coverage instead of a single
+    `\0` byte—prioritizing `image_fuzz` (tiny valid PNG RGB/RGBA/Gray/Palette/
+    16-bit/Adam7, lossless & lossy WebP, and JPEG seeds), `config_fuzz`,
+    `token_fuzz`, and `script_fuzz`.
+  - Verify measurable bitmap coverage growth across seeded campaigns and ensure
+    `make fuzz-san` and `make check` stay green.
+
+---
+
+## Algos — Visual Shader Algorithm Reference
+
+- **`[neon]` Generate shader algorithm reference (`algos/shaders.html`)**:
+  - Author a self-contained offline HTML guide (inline SVG diagrams + native
+    MathML, matching [`algos/polygons.html`](../algos/polygons.html)) covering
+    Locus's GLSL 450 shaders: [`quad.vert`](../res/shaders/quad.vert) SSBO quad
+    pulling/padding/rotation, [`quad_prim.frag`](../res/shaders/quad_prim.frag)
+    analytic SDFs (rounded boxes, capsules/caps, circles/rings/cones/dual-zone
+    halos, inset strokes), [`quad_font.frag`](../res/shaders/quad_font.frag)
+    hybrid raster vs. SDF glyphs & halos, [`mesh.frag`](../res/shaders/mesh.frag)
+    `fwidth(v_edge)` ribbon AA, and sRGB/linear premultiplied compositing.
+  - Register `shaders.html` in [`algos/index.html`](../algos/index.html) (with
+    the standard `← Index` header link) and verify diagrams visually with
+    `rsvg-convert`.
 
 ---
 
