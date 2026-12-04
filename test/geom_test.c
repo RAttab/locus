@@ -18,6 +18,8 @@
 #include "geom/types_test.c"
 #include "geom/curve_test.c"
 #include "geom/path_test.c"
+#include "geom/poly_test.c"
+#include "geom/tri_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -30,6 +32,8 @@ int main(int argc, char **argv)
         test_suite(types),
         test_suite(curve),
         test_suite(path),
+        test_suite(poly),
+        test_suite(tri),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

@@ -9,3 +9,5 @@
 
 #include "geom/curve.c"
 #include "geom/path.c"
+#include "geom/poly.c"
+#include "geom/tri.c"

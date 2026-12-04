@@ -20,14 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Geom — 2D Geometry, Curves, Paths, Booleans, & Ellipses
 
-- **`[neon]` Implement `geom/poly` & `geom/tri` triangulation + `tri_fuzz`**:
-  - Implement `src/geom/poly.{h,c}` (`struct poly`, `struct poly_mesh`, curve
-    builders, `poly_extrude_rings()`, area/bounds/contains) and
-    `src/geom/tri.{h,c}` (`poly_triangulate()` with `[-1,+1]` normalization,
-    convex `O(n)` fast-path + pentagram guard, rightmost-first Eberly hole
-    bridging, 30-bit Morton Z-order for `n > 64`, and iterative 3-pass recovery).
-  - Add `test/geom/{poly,tri}_test.c` with `tri_fuzz`, mutation verification,
-    and `make check`.
 - **`[neon]` Implement `geom/bool` 2D sweep-line booleans + `bool_fuzz`**:
   - Implement `src/geom/bool.{h,c}` (`poly_bool()` union/intersect/diff/xor and
     `poly_clean()` via Martinez-Rueda–Feito sweep-line on `2^30` quantized
