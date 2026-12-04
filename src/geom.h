@@ -10,3 +10,4 @@
 
 #include "geom/types.h"
 #include "geom/curve.h"
+#include "geom/path.h"

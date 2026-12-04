@@ -8,3 +8,4 @@
 #include <float.h>
 
 #include "geom/curve.c"
+#include "geom/path.c"

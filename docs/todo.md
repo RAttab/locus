@@ -20,13 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Geom — 2D Geometry, Curves, Paths, Booleans, & Ellipses
 
-- **`[neon]` Implement `geom/path` builders & ribbon extrusion + `path_fuzz`**:
-  - Implement `src/geom/path.{h,c}` (`struct path`, curve builders,
-    `path_extrude()` with miter/bevel/round joins, miter limit, inner-corner
-    clamp, butt/square/round caps, `center`/`left`/`right` one-sided alignment,
-    and arc-length repeating UVs).
-  - Add `test/geom/path_test.c` with `path_fuzz`, mutation verification, and
-    `make check`.
 - **`[neon]` Implement `geom/poly` & `geom/tri` triangulation + `tri_fuzz`**:
   - Implement `src/geom/poly.{h,c}` (`struct poly`, `struct poly_mesh`, curve
     builders, `poly_extrude_rings()`, area/bounds/contains) and
