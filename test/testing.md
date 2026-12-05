@@ -196,7 +196,8 @@ int main(int argc, char **argv)
 ## Writing Fuzz Cases (`test/fuzz.{h,c}`)
 
 - Fuzzing helpers live in [`test/fuzz.h`](fuzz.h) / [`test/fuzz.c`](fuzz.c)
-  (included by [`test/test.h`](test.h) / [`test/test.c`](test.c)).
+  (included by [`test/test.h`](test.h) / [`test/test.c`](test.c), with the
+  watchdog in [`test/watchdog.c`](watchdog.c)).
 - Register fuzz cases with `test_fuzz_case(<comp>_fuzz)` in `<comp>_tests[]`.
   Default `make test`/`san`/`valgrind`/`check` runs all fuzz cases with a fixed
   deterministic seed and small `default_iters` so coverage and leak checks stay

@@ -12,7 +12,6 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -73,6 +72,7 @@ void test_scope_pop(void)
 // harness units
 // -----------------------------------------------------------------------------
 
+#include "watchdog.c"
 #include "fuzz.c"
 #include "assert.c"
 #include "stderr.c"
