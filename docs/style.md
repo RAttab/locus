@@ -92,10 +92,21 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   conditions to handle short/special/error cases with early `return` or
   `continue` (or `goto fail_*` when cleaning up resources) so the main path
   stays at top-level indentation.
-- **Function size & decomposition**: Keep functions focused and concise. When
-  a function grows large or needs section comments to separate distinct phases,
-  extract each phase into a named `static` helper instead of commenting blocks
-  inline.
+- **Function size & decomposition**: Target focused functions **`<= ~60` lines**
+  and nesting **`<= 3` levels**, and split single-file implementations exceeding
+  **`~700` lines** along crisp phase boundaries (`src/<mod>/<comp>_<phase>.c`,
+  ordered in `src/<mod>.c`). Whenever a function accumulates numbered step
+  comments (`// 1.`, `// 2.`)—especially during bug or fuzz hardening—extract
+  each phase into a named `static` helper instead of commenting blocks inline.
+- **Shared math & predicates**: Extract raw inline geometry or math primitives
+  (ray crossings, segment intersections, normalization frames, midpoints, arc
+  step counts) into `types.h` or a module-shared `<mod>/util.c` on the **second**
+  call site rather than duplicating them across sibling `.c` files. Give complex
+  intermediate terms descriptive local names instead of nesting dense formulas.
+- **Justify recovery & spatial-index machinery**: Document the measured win or
+  exact failure mode (with a targeted regression test) for every non-trivial
+  fast-path, fallback recovery pass, or spatial index; avoid speculative
+  complexity without a verified payoff.
 - **Comments on non-trivial math & algorithms**: Explain the *why*, geometric
   invariants, coordinate/winding conventions, numerical tolerances, and phase
   transitions in any C or GLSL code implementing non-trivial math or
@@ -147,7 +158,8 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     evaluation, and enforce type equality with `_Generic` where needed.
   - Wrap statement-only macros in `do { ... } while (false)`.
   - Implement value-typed generic containers with parameterized include headers
-    (`utils/vecx.h`, `utils/ringx.h`) that `#undef` all parameters at EOF.
+    (`utils/vecx.h`, `utils/ringx.h`, `utils/avlx.h`) that `#undef` all
+    parameters at EOF.
 - **Conditional compilation (`#ifdef`)**: Do not scatter `#ifdef` blocks inside
   function bodies. Isolate platform/toolchain-specific code into dedicated
   helper functions defined under a single top-level `#ifdef` / `#else` /

@@ -18,6 +18,21 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## Render — Reuse Geom Math in Renderer
+
+- **`[neon]` Audit `engine/render*.c` to reuse or extend `geom` math utilities (`engine/render*`)**:
+  - Inspect [`src/engine/render.c`](../src/engine/render.c),
+    [`src/engine/render_prim.c`](../src/engine/render_prim.c),
+    [`src/engine/render_mesh.c`](../src/engine/render_mesh.c), and
+    [`src/engine/render_text.c`](../src/engine/render_text.c) for hand-rolled
+    2D vector, rotation, bounding-box, projection, and midpoint math that can
+    reuse existing [`src/geom/types.h`](../src/geom/types.h) helpers (`pt_*`,
+    `bbox_*`) or promote clean shared 2D math helpers into `geom`.
+  - Refactor call sites without changing renderer behavior, add tests for any
+    new `geom` math helpers, and verify `make check` and `make fuzz-san`.
+
+---
+
 ## Lighting — 2D Lighting & Height-Aware Shadows
 
 - **`[design]` Lighting & shadows learning artifact + renderer architecture**:
@@ -81,8 +96,33 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Fuzz — AFL++ Seed Corpora
+## Test — Harness Watchdog, AFL++ Isolation & Seed Corpora
 
+- **`[neon]` Isolate AFL++ from hardware GPU & tune exec timeouts (`Makefile`, `test/`)**:
+  - Add `LIBGL_ALWAYS_SOFTWARE=1` to `AFL_ENV` in [`Makefile`](../Makefile) so
+    headless GL fuzz targets such as `ux_fuzz`
+    ([`test/ux/ux_test.c`](../test/ux/ux_test.c)) run on Mesa `llvmpipe`
+    instead of opening `/dev/dri/renderD128` (`amdgpu`), preventing rapid
+    open/`SIGKILL` churn from triggering `gpu_sched`/`amdgpu` kernel lockups.
+  - Wire explicit `-t <ms>+` AFL++ timeouts (e.g. `500+`–`1000+` ms for
+    `ux_fuzz`/`render_fuzz`, `100+` ms for `str_fuzz`/`token_fuzz`) and update
+    [`.agents/skills/afl-fuzz/SKILL.md`](../.agents/skills/afl-fuzz/SKILL.md)
+    and [`test/testing.md`](../test/testing.md) so slow inputs do not trigger
+    constant auto-calibrated 20–40 ms timeout `SIGKILL`/respawn storms.
+  - Verify `ux_fuzz` runs cleanly under `LIBGL_ALWAYS_SOFTWARE=1` with a short
+    AFL++ smoke campaign confirming minimal timeouts and no hardware DRM opens,
+    then run `make check` and `./scripts/check-docs.sh`.
+- **`[neon]` Extend timeout watchdog to all test cases (`test/`)**:
+  - Generalize the background watchdog thread in
+    [`test/fuzz.{h,c}`](../test/fuzz.c) and
+    [`test/runner.c`](../test/runner.c) so `--timeout <ms>` guards every
+    registered `test_case(...)` as well as each `test_fuzz_next()` iteration
+    (disabled under `--afl` and `--timeout 0`), printing the exact hung case
+    name (and fuzz iter/seed/repro when inside a fuzz loop) before calling
+    `abort()`.
+  - Account for slow headless EGL / Valgrind cases cleanly, update
+    [`test/testing.md`](../test/testing.md), and verify with a live timeout
+    mutation test plus `make check`.
 - **`[neon]` Generate seed corpora (`test/corpus/<case>/`) for AFL++ campaigns**:
   - Add minimal valid binary/text seed files under `test/corpus/` so `make
     afl-<mod>` starts with valid parser and decoder coverage instead of a single
@@ -91,6 +131,18 @@ section when empty). Tasks are tagged by execution tier (see
     `token_fuzz`, and `script_fuzz`.
   - Verify measurable bitmap coverage growth across seeded campaigns and ensure
     `make fuzz-san` and `make check` stay green.
+
+---
+
+## Utils — Cleanup
+
+- **`[hydrogen]` Evaluate & remove unused `utils/heap` slab allocator (`utils/heap`)**:
+  - [`src/utils/heap.{h,c}`](../src/utils/heap.h) has zero production callers
+    outside [`test/utils/heap_test.c`](../test/utils/heap_test.c). Confirm no
+    upcoming `editor`/`qtree` need for stable 32-bit `mremap` offsets, then
+    remove `src/utils/heap.{h,c}`, `test/utils/heap_test.c`, their entries in
+    `src/utils.{h,c}` and `test/utils_test.c`, and sync docs (`src/utils.md`,
+    `docs/architecture.md`, `AGENTS.md`).
 
 ---
 

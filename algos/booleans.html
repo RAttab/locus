@@ -174,10 +174,11 @@
     </div>
     <nav>
       <a href="#overview">Overview</a>
-      <a href="#sweep-events">1. Sweep &amp; Split</a>
-      <a href="#edge-flags">2. Inside/Outside Table</a>
+      <a href="#quantize">0. Quantize &amp; Dedup</a>
+      <a href="#noding">1. Hot-Pixel Noding</a>
+      <a href="#sweep">2. Augmented AVL Sweep</a>
       <a href="#contour-chain">3. Contour Chaining</a>
-      <a href="#precision">4. Grid Robustness</a>
+      <a href="#precision">4. Precision &amp; Limits</a>
     </nav>
   </header>
 
@@ -186,52 +187,85 @@
     <h2>Overview — 2D Polygon Boolean Operations (Union, Subtract, Intersect, XOR)</h2>
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
-      <p>Merging two dungeon rooms (Union), cutting a pit or doorway notch out of a room (Subtract), merging two overlapping holes, or clipping a rug to a floor (Intersect) are all the exact same problem: slice every crossing edge where two shapes meet, decide which boundary pieces belong to the result, and stitch the surviving pieces back into clean non-crossing rings.</p>
+      <p>Merging two dungeon rooms (Union), cutting a pit or doorway notch out of a room (Subtract), merging overlapping holes, clipping a rug to a floor (Intersect), or repairing a self-intersecting room (<code>poly_clean</code> = self-union) are all the exact same 4-stage pipeline: quantize onto an exact integer grid, snap-round every crossing so zero interior intersections remain, sweep once with an augmented AVL tree to keep only true boundary transitions, and stitch the surviving half-edges back into clean non-crossing rings.</p>
     </div>
-    <p>In Locus, boolean operations sit right in front of <code>poly_triangulate()</code>: they guarantee that arbitrary overlapping rooms, overlapping holes, and boundary-crossing cutouts always resolve into clean, non-crossing <code>struct poly</code> rings.</p>
+    <p>In Locus, boolean operations sit right in front of <code>poly_triangulate()</code>. The implementation is split across five phase files in <code>src/geom/</code>:</p>
     <table>
       <thead>
-        <tr><th>Algorithm</th><th>Approach</th><th>Tradeoffs for Locus</th></tr>
+        <tr><th>Phase</th><th>File</th><th>Responsibility</th></tr>
       </thead>
       <tbody>
         <tr>
-          <td><strong>Greiner-Hormann</strong></td>
-          <td>Walks both rings, inserts crossings, toggles entry/exit flags.</td>
-          <td>Short (~350 LOC), but notoriously fragile on shared edges &amp; vertices (common on grid-snapped rooms).</td>
+          <td><strong>Phase 0</strong></td>
+          <td><code>bool_quant.c</code></td>
+          <td>Normalize into <code>[-1, +1]&#x00B2;</code>, quantize to <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>, orient rings via exact <code>__int128</code> area, emit canonical <code>p0 &lt; p1</code> segments with winding deltas <code>(da, db)</code>, and merge coincident walls.</td>
         </tr>
         <tr>
-          <td><strong>Martinez-Rueda&#x2013;Feito</strong> <em>(Recommended)</em></td>
-          <td>Bentley-Ottmann vertical sweep-line + per-edge inside/outside flags + contour chaining.</td>
-          <td>Cleanly handles holes, overlapping holes, shared grid walls, notches, and splits in ~700&#x2013;900 LOC with <code>O((n + k) log n)</code> runtime.</td>
+          <td><strong>Phase 1</strong></td>
+          <td><code>bool_node.c</code></td>
+          <td>Iterative two-stage <strong>Hot-Pixel Snap Rounding</strong> (Hobby / Halperin-Packer ISR) so every crossing and near-miss snaps cleanly to integer grid points with zero missed intersections.</td>
         </tr>
         <tr>
-          <td><strong>Vatti / Clipper2</strong></td>
-          <td>Horizontal scanbeam sweep over quantized <code>int64_t</code> coordinates.</td>
-          <td>Gold standard for zero floating-point degeneracies, larger footprint (~1500+ LOC).</td>
+          <td><strong>Phase 2</strong></td>
+          <td><code>bool_sweep.c</code></td>
+          <td>Static left-to-right sweep over noded segments using a pool-backed augmented AVL tree (<code>utils/avlx.h</code>) for <code>O(log n)</code> cumulative winding queries, sloped edge classification, and two-sided vertical edge probing.</td>
+        </tr>
+        <tr>
+          <td><strong>Phase 3</strong></td>
+          <td><code>bool_chain.c</code></td>
+          <td>Walk surviving directed half-edges into simple rings via stack-based inner-cycle extraction, sharpest-turn pinch tie-breaking, collinear/spike cleanup, and unquantization back to <code>double</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Driver</strong></td>
+          <td><code>bool.c</code></td>
+          <td>Input validation, combined bbox normalization, split-budget sizing, and public <code>poly_bool()</code> / <code>poly_clean()</code> entry points.</td>
         </tr>
       </tbody>
     </table>
   </section>
 
-  <section id="sweep-events">
-    <h2>1. Step 1 — Sweep Left-to-Right &amp; Subdivide All Crossings</h2>
+  <section id="quantize">
+    <h2>0. Phase 0 — Grid Quantization, Winding Deltas &amp; Deduplication</h2>
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
-      <p>Imagine dragging a vertical laser scanner left-to-right across the map. At any X position, only the handful of edges currently touching the laser matter, kept sorted from top to bottom. Two edges can only cross if they become immediate neighbors on that laser—so we only test adjacent pairs, split them right at the crossing point, and keep sweeping until zero crossings exist anywhere.</p>
+      <p>Floating-point intersection points drift by 1 ULP, causing split edges to miss neighbors or trigger infinite split cascades. By normalizing both input polygons into <code>[-1, +1]&#x00B2;</code> and scaling onto an integer grid <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>, every endpoint equality test becomes exact, every orientation and sweep-line comparison runs in exact 128-bit integer arithmetic, and coincident walls from adjacent grid-snapped rooms automatically merge into a single segment whose winding deltas simply add together.</p>
     </div>
     <div class="syms">
-      <div class="syms-title">Variables — Sweep Line &amp; Segment Intersection</div>
+      <div class="syms-title">Variables — Phase 0 (<code>bool_quant.c</code>)</div>
       <table>
-        <tr><td>A, B</td><td>Input polygons (each may have multiple outer rings and holes).</td></tr>
-        <tr><td>x<sub>s</sub></td><td>Current X coordinate of the vertical sweep line moving left &#x2192; right.</td></tr>
-        <tr><td>Q</td><td>Min-heap priority queue of sweep events (edge start/end points &amp; discovered crossings), ordered by <code>(x, y)</code>.</td></tr>
-        <tr><td>S</td><td>Active status list of edges currently crossing <code>x = x<sub>s</sub></code>, kept ordered top-to-bottom by <code>y</code>.</td></tr>
-        <tr><td>e<sub>A</sub>, e<sub>B</sub></td><td>Two adjacent edges in <code>S</code> tested for intersection.</td></tr>
-        <tr><td>p, r / q, s</td><td>Segment endpoints &amp; vectors: <code>e<sub>A</sub> = p + t&#x00B7;r</code> and <code>e<sub>B</sub> = q + u&#x00B7;s</code> for <code>t, u &#x2208; [0, 1]</code>.</td></tr>
-        <tr><td>X</td><td>Computed intersection point where both edges are split into left and right sub-segments.</td></tr>
-        <tr><td>n, k</td><td>Total input edges (<code>n</code>) and total edge crossings (<code>k</code>); total sweep cost is <code>O((n + k) log n)</code>.</td></tr>
+        <tr><td>norm</td><td>Aspect-preserving similarity frame <code>{ center, half_span }</code> mapping the combined bbox of <code>A &#x222A; B</code> into <code>[-1, +1]&#x00B2;</code>.</td></tr>
+        <tr><td>bool_grid_max</td><td><code>2<sup>30</sup></code> (<code>1,073,741,824</code>): quantized integer coordinate range <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>.</td></tr>
+        <tr><td>p<sub>0</sub>, p<sub>1</sub></td><td>Canonical integer endpoints of a segment, ordered lexicographically so <code>p<sub>0</sub> &lt; p<sub>1</sub></code> (strictly left-to-right whenever <code>dx &gt; 0</code>).</td></tr>
+        <tr><td>da, db</td><td>Signed winding contribution of a non-vertical segment for polygon A / B: <code>+1</code> when the oriented ring edge runs left &#x2192; right (top wall, entering interior downward in Y-down), <code>&#x2212;1</code> when right &#x2192; left (bottom wall, leaving interior), and <code>0</code> for vertical edges (<code>dx = 0</code>).</td></tr>
       </table>
     </div>
+    <ol>
+      <li><strong>Quantize &amp; orient rings</strong> (<code>bool_quantize_ring</code>, <code>bool_resolve_qring_holes</code>): Snap vertices to <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>, collapse adjacent duplicates, compute exact <code>__int128</code> twice-signed area <code>area2</code>, resolve <code>poly_ring_auto</code> holes by even-odd containment (using a strict half-integer Y-slab interior point), and flip rings so outer walls are CW (<code>area2 &gt; 0</code>) and holes are CCW (<code>area2 &lt; 0</code>).</li>
+      <li><strong>Emit canonical segments</strong> (<code>bool_emit_poly_segs</code>): Every edge <code>u &#x2192; v</code> becomes a canonical segment <code>p<sub>0</sub> &lt; p<sub>1</sub></code> carrying <code>delta = +1</code> if <code>u.x &lt; v.x</code>, <code>&#x2212;1</code> if <code>u.x &gt; v.x</code>, or <code>0</code> if vertical.</li>
+      <li><strong>Merge coincident walls</strong> (<code>bool_compact_dedup_segs</code>): Lex-sort all segments and collapse identical <code>(p<sub>0</sub>, p<sub>1</sub>)</code> runs by summing <code>da</code> and <code>db</code>. Two back-to-back rooms sharing a wall cancel to <code>da = 0, db = 0</code> and vanish automatically; same-direction shared walls merge to <code>da = +1, db = +1</code> with zero special-case flags needed later.</li>
+    </ol>
+  </section>
+
+  <section id="noding">
+    <h2>1. Phase 1 — Two-Stage Hot-Pixel Snap Rounding (Noding)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Rounding a rational crossing point <code>X</code> to the nearest integer pixel <code>H</code> shifts the two crossing edges by up to half a grid unit. If a third nearby edge passes inside that same <code>1&#x00D7;1</code> pixel without being snapped to <code>H</code>, the rounded edge can jump across the third edge and invent a brand-new unsplit crossing. Hot-pixel snap rounding solves this cleanly in two non-mutating stages: first find every endpoint and rounded crossing (the "hot pixels"), then snap <em>every</em> edge passing through any hot pixel's open <code>1&#x00D7;1</code> square in one batch.</p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Variables — Phase 1 (<code>bool_node.c</code>)</div>
+      <table>
+        <tr><td>p, r / q, s</td><td>Canonical segment origins &amp; vectors: <code>e<sub>A</sub> = p + t&#x00B7;r</code> and <code>e<sub>B</sub> = q + u&#x00B7;s</code> in <code>int64_t</code>.</td></tr>
+        <tr><td>X &#x2192; H</td><td>Exact rational crossing rounded via half-away-from-zero <code>bool_round_div_i128()</code> to integer hot pixel <code>H = (H<sub>x</sub>, H<sub>y</sub>)</code>.</td></tr>
+        <tr><td>hot_pts</td><td>Sorted, deduplicated set of all segment endpoints and rounded crossing points discovered in Stage 1.</td></tr>
+        <tr><td>pending</td><td>Batch list of <code>(seg_id, split_pt)</code> records applied together in monotonic order along each segment after Stage 2.</td></tr>
+      </table>
+    </div>
+    <ol>
+      <li><strong>Stage 1 — Collect crossings without mutating</strong> (<code>bool_collect_crossings</code>): Sweep segments sorted by <code>p<sub>0</sub>.x</code>, maintaining an active X-interval set. Push every segment endpoint to <code>hot_pts</code>, test each overlapping Y-interval pair via exact <code>__int128</code> cross products (<code>bool_cross_vert_pair</code> / <code>bool_cross_sloped_pair</code>), round crossings to <code>H</code>, and record <code>H</code> in both <code>hot_pts</code> and <code>pending</code>.</li>
+      <li><strong>Stage 2 — Snap segments to hot pixels</strong> (<code>bool_snap_hot_pixels</code>): Sort and deduplicate <code>hot_pts</code>, sweep them against X-active segments, and for every segment whose interior passes through the open <code>1&#x00D7;1</code> pixel <code>(H<sub>x</sub> &#x2212; &#x00BD;, H<sub>x</sub> + &#x00BD;) &#x00D7; (H<sub>y</sub> &#x2212; &#x00BD;, H<sub>y</sub> + &#x00BD;)</code> (<code>bool_seg_hits_hot_pixel</code>), append <code>(seg, H)</code> to <code>pending</code>.</li>
+      <li><strong>Batch slice &amp; fixed-point loop</strong> (<code>bool_apply_pending_splits</code>, <code>bool_node_all</code>): Sort each segment's splits monotonically by <code>(pt.x, sign(dy)&#x00B7;pt.y)</code>, slice into sub-segments (dropping zero-length pieces), deduplicate/cancel coincident pieces, and repeat if any split perturbed a slope (<code>need_resweep</code>), capped at <code>bool_max_noding_passes = 64</code> and <code>bool_max_split_budget = 262144</code>.</li>
+    </ol>
     <div class="eq">
       <math display="block">
         <mrow>
@@ -240,158 +274,171 @@
             <mrow><mo>(</mo><mi>q</mi><mo>&#x2212;</mo><mi>p</mi><mo>)</mo><mo>&#x00D7;</mo><mi>s</mi></mrow>
             <mrow><mi>r</mi><mo>&#x00D7;</mo><mi>s</mi></mrow>
           </mfrac>
+          <mo>,</mo><mspace width="1.6em"/>
+          <mi>H</mi><mo>=</mo><mtext>round</mtext><mo>(</mo><mi>p</mi><mo>+</mo><mi>t</mi><mo>&#x22C5;</mo><mi>r</mi><mo>)</mo>
           <mo>,</mo><mspace width="2em"/>
-          <mi>u</mi><mo>=</mo>
-          <mfrac>
-            <mrow><mo>(</mo><mi>q</mi><mo>&#x2212;</mo><mi>p</mi><mo>)</mo><mo>&#x00D7;</mo><mi>r</mi></mrow>
-            <mrow><mi>r</mi><mo>&#x00D7;</mo><mi>s</mi></mrow>
-          </mfrac>
-          <mo>,</mo><mspace width="2em"/>
-          <mi>X</mi><mo>=</mo><mi>p</mi><mo>+</mo><mi>t</mi><mo>&#x22C5;</mo><mi>r</mi>
+          <mtext>hit</mtext><mo>(</mo><mi>e</mi><mo>,</mo><mi>H</mi><mo>)</mo><mo>:</mo><mspace width="0.5em"/>
+          <mrow><mo>|</mo><mn>2</mn><mo>(</mo><msub><mi>p</mi><mrow><mn>0</mn><mi>y</mi></mrow></msub><mi>dx</mi><mo>+</mo><mi>dy</mi><mo>(</mo><msub><mi>H</mi><mi>x</mi></msub><mo>&#x2212;</mo><msub><mi>p</mi><mrow><mn>0</mn><mi>x</mi></mrow></msub><mo>)</mo><mo>&#x2212;</mo><msub><mi>H</mi><mi>y</mi></msub><mi>dx</mi><mo>)</mo><mo>|</mo></mrow>
+          <mo>&lt;</mo><mi>dx</mi>
         </mrow>
       </math>
-      <div class="eq-note">When <code>r &#x00D7; s &#x2260; 0</code> and <code>t, u &#x2208; [0, 1]</code>, the edges cross at <code>X</code>. (When <code>r &#x00D7; s = 0</code> and collinear overlapping—like two grid-snapped rooms sharing a wall—split at the overlapping endpoints and mark the shared overlap!)</div>
+      <div class="eq-note">Left: exact <code>__int128</code> crossing rounded to integer grid point <code>H</code>. Right: division-free hot-pixel test checking whether segment <code>e</code> passes strictly within <code>&#x00BD;</code> grid unit vertically of <code>H</code> at <code>x = H<sub>x</sub></code> (plus the symmetric horizontal check at <code>y = H<sub>y</sub></code> for steep edges).</div>
     </div>
     <div class="diagram">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 330" width="880" height="330" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 325" width="880" height="325" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
   <defs>
-    <marker id="sw-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
-    </marker>
-    <marker id="sw-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <marker id="hp-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
     </marker>
+    <marker id="hp-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
   </defs>
-  <rect width="880" height="330" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+  <rect width="880" height="325" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
 
-  <!-- Panel 1: Sweep line x = x_s crossing A & B -->
+  <!-- Panel 1: Why naive rounding breaks topology -->
   <g>
-    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Vertical Sweep Line &amp; Active List S</text>
-    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Only edges touching x = x_s live in S, sorted top → bottom</text>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Why Naive Rounding Creates Phantom Crossings</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Rounding X → H pulls e_A / e_B across nearby edge e_C</text>
 
-    <!-- Polygon A (blue) -->
-    <polygon points="48,100 285,82 315,248 68,262" fill="#2563eb" fill-opacity="0.20" stroke="#60a5fa" stroke-width="2.4"/>
-    <text x="72" y="130" fill="#93c5fd" font-size="12" font-weight="700">Polygon A</text>
+    <!-- Faint integer grid lines around H=(220, 170), cell=80px -->
+    <g stroke="#263042" stroke-width="1">
+      <line x1="100" y1="70" x2="100" y2="270"/>
+      <line x1="180" y1="70" x2="180" y2="270"/>
+      <line x1="260" y1="70" x2="260" y2="270"/>
+      <line x1="340" y1="70" x2="340" y2="270"/>
+      <line x1="50" y1="90" x2="400" y2="90"/>
+      <line x1="50" y1="170" x2="400" y2="170"/>
+      <line x1="50" y1="250" x2="400" y2="250"/>
+    </g>
 
-    <!-- Polygon B (orange, overlapping A's right side) -->
-    <polygon points="180,140 390,115 395,278 195,212" fill="#f97316" fill-opacity="0.18" stroke="#fb923c" stroke-width="2.4"/>
-    <text x="308" y="168" fill="#fdba74" font-size="12" font-weight="700">Polygon B</text>
+    <!-- Open 1x1 hot pixel box around H=(220, 170): [180..260] x [130..210] -->
+    <rect x="180" y="130" width="80" height="80" fill="#fbbf24" fill-opacity="0.10" stroke="#fbbf24" stroke-width="1.4" stroke-dasharray="4,3"/>
 
-    <!-- Sweep line at x_s = 232 -->
-    <line x1="232" y1="62" x2="232" y2="288" stroke="#fbbf24" stroke-width="2" stroke-dasharray="6,4"/>
-    <line x1="238" y1="70" x2="268" y2="70" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#sw-amber)"/>
-    <text x="195" y="72" fill="#fbbf24" font-size="11.5" font-weight="700">x = x_s</text>
+    <!-- Original crossing edges e_A, e_B crossing at X=(204, 156) -->
+    <line x1="65" y1="102" x2="380" y2="224" stroke="#60a5fa" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="4,4"/>
+    <line x1="85" y1="242" x2="355" y2="84" stroke="#fb923c" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="4,4"/>
 
-    <!-- Active crossings along x_s = 232 (ordered top to bottom in S):
-         A top edge: (48,100)->(285,82): at x=232, y = 100 - 18*(184/237) = 86.0
-         B top edge: (180,140)->(390,115): at x=232, y = 140 - 25*(52/210) = 133.8
-         B bot edge: (180,140)->(195,212)->(395,278): at x=232, on (195,212)->(395,278): y = 212 + 66*(37/200) = 224.2
-         A bot edge: (68,262)->(315,248): at x=232, y = 262 - 14*(164/247) = 252.7 -->
-    <circle cx="232" cy="86" r="4.5" fill="#60a5fa" stroke="#fbbf24" stroke-width="1.5"/>
-    <text x="240" y="92" fill="#93c5fd" font-size="10.5" font-weight="700">S[0]: A top</text>
+    <!-- Nearby third edge e_C passing right between X and H -->
+    <line x1="65" y1="196" x2="385" y2="128" stroke="#c084fc" stroke-width="2.5"/>
+    <text x="352" y="122" fill="#d8b4fe" font-size="11.5" font-weight="700">e_C</text>
 
-    <circle cx="232" cy="134" r="4.5" fill="#fb923c" stroke="#fbbf24" stroke-width="1.5"/>
-    <text x="240" y="140" fill="#fdba74" font-size="10.5" font-weight="700">S[1]: B top</text>
+    <!-- Naively rounded segments bent to H=(220, 170), now crossing e_C! -->
+    <polyline points="65,102 220,170 380,224" fill="none" stroke="#f87171" stroke-width="2.2"/>
+    <text x="72" y="96" fill="#93c5fd" font-size="11" font-weight="700">e_A (bent)</text>
 
-    <circle cx="232" cy="224" r="4.5" fill="#fb923c" stroke="#fbbf24" stroke-width="1.5"/>
-    <text x="240" y="220" fill="#fdba74" font-size="10.5" font-weight="700">S[2]: B bot</text>
+    <!-- Exact X and rounded H -->
+    <circle cx="204" cy="156" r="4.5" fill="#94a3b8"/>
+    <text x="185" y="149" fill="#cbd5e1" font-size="10.5" font-weight="700">X</text>
 
-    <circle cx="232" cy="253" r="4.5" fill="#60a5fa" stroke="#fbbf24" stroke-width="1.5"/>
-    <text x="240" y="268" fill="#93c5fd" font-size="10.5" font-weight="700">S[3]: A bot</text>
+    <circle cx="220" cy="170" r="5.5" fill="#fbbf24"/>
+    <text x="228" y="182" fill="#fbbf24" font-size="11.5" font-weight="700">H</text>
 
-    <text x="20" y="310" fill="#cbd5e1" font-size="11">Only adjacent pairs in S (S[k], S[k+1]) ever need crossing tests!</text>
+    <!-- Unsplit crossing circle where bent e_A crosses e_C -->
+    <circle cx="206" cy="166" r="8" fill="#ef4444" fill-opacity="0.25" stroke="#ef4444" stroke-width="1.5"/>
+    <text x="268" y="200" fill="#fca5a5" font-size="11" font-weight="700">new crossing with e_C!</text>
+
+    <text x="20" y="294" fill="#cbd5e1" font-size="11">Without Stage 2, e_C is untouched and now crosses the bent edge.</text>
+    <text x="20" y="311" fill="#94a3b8" font-size="11">Even a 0.3-pixel shift can flip winding order in Phase 2.</text>
   </g>
 
-  <line x1="440" y1="20" x2="440" y2="312" stroke="#2a3345" stroke-width="1.5"/>
+  <line x1="440" y1="20" x2="440" y2="308" stroke="#2a3345" stroke-width="1.5"/>
 
-  <!-- Panel 2: Splitting two crossing segments at X -->
+  <!-- Panel 2: Stage 2 hot-pixel snap fixes everything -->
   <g transform="translate(460, 0)">
-    <text x="0" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Subdividing Every Crossing at X</text>
-    <text x="0" y="46" fill="#94a3b8" font-size="11.5">2 crossing edges → 4 clean sub-segments pushed to Q</text>
+    <text x="0" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Stage 2: Snap All Edges in H's Open 1×1 Pixel</text>
+    <text x="0" y="46" fill="#94a3b8" font-size="11.5">e_C traverses H's pixel → split e_C at H too (planar!)</text>
 
-    <!-- Before (top box) -->
-    <g transform="translate(0, 62)">
-      <rect width="398" height="102" rx="8" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
-      <text x="12" y="20" fill="#94a3b8" font-size="11" font-weight="700">Before: adjacent edges in S cross</text>
-      <line x1="48" y1="36" x2="225" y2="86" stroke="#60a5fa" stroke-width="2.6"/>
-      <line x1="48" y1="86" x2="225" y2="36" stroke="#fb923c" stroke-width="2.6"/>
-      <circle cx="136.5" cy="61" r="7" fill="#ef4444" fill-opacity="0.28" stroke="#ef4444" stroke-width="1.5"/>
-      <text x="25" y="40" fill="#93c5fd" font-size="11" font-weight="700">e_A</text>
-      <text x="25" y="90" fill="#fdba74" font-size="11" font-weight="700">e_B</text>
-      <text x="242" y="54" fill="#fca5a5" font-size="11.5" font-weight="700">Intersection X</text>
-      <text x="242" y="72" fill="#94a3b8" font-size="11">0 &lt; t &lt; 1 and 0 &lt; u &lt; 1</text>
+    <!-- Same grid -->
+    <g stroke="#263042" stroke-width="1">
+      <line x1="80" y1="70" x2="80" y2="270"/>
+      <line x1="160" y1="70" x2="160" y2="270"/>
+      <line x1="240" y1="70" x2="240" y2="270"/>
+      <line x1="320" y1="70" x2="320" y2="270"/>
+      <line x1="30" y1="90" x2="380" y2="90"/>
+      <line x1="30" y1="170" x2="380" y2="170"/>
+      <line x1="30" y1="250" x2="380" y2="250"/>
     </g>
 
-    <!-- Down arrow -->
-    <line x1="199" y1="168" x2="199" y2="188" stroke="#34d399" stroke-width="2" marker-end="url(#sw-green)"/>
+    <!-- Open 1x1 hot pixel around H=(200, 170): [160..240] x [130..210] -->
+    <rect x="160" y="130" width="80" height="80" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-width="1.6" stroke-dasharray="4,3"/>
+    <text x="165" y="124" fill="#6ee7b7" font-size="10.5" font-weight="700">open 1×1 hot pixel</text>
 
-    <!-- After (bottom box) -->
-    <g transform="translate(0, 192)">
-      <rect width="398" height="102" rx="8" fill="#121722" stroke="#1e3a32" stroke-width="1.2"/>
-      <text x="12" y="20" fill="#6ee7b7" font-size="11" font-weight="700">After: split at X (right halves re-queued into Q)</text>
-      <!-- Left halves -->
-      <line x1="48" y1="36" x2="132" y2="60" stroke="#60a5fa" stroke-width="2.6"/>
-      <line x1="48" y1="86" x2="132" y2="62" stroke="#fb923c" stroke-width="2.6"/>
-      <!-- Right halves -->
-      <line x1="141" y1="62" x2="225" y2="86" stroke="#38bdf8" stroke-width="2.6" stroke-dasharray="5,3"/>
-      <line x1="141" y1="60" x2="225" y2="36" stroke="#fbbf24" stroke-width="2.6" stroke-dasharray="5,3"/>
-      <circle cx="136.5" cy="61" r="4.8" fill="#34d399"/>
-      <text x="131" y="45" fill="#6ee7b7" font-size="11.5" font-weight="700">X</text>
+    <!-- All three edges cleanly meeting at H=(200, 170) -->
+    <polyline points="45,102 200,170 360,224" fill="none" stroke="#60a5fa" stroke-width="2.4"/>
+    <polyline points="65,242 200,170 335,84" fill="none" stroke="#fb923c" stroke-width="2.4"/>
+    <polyline points="45,196 200,170 365,128" fill="none" stroke="#c084fc" stroke-width="2.4"/>
 
-      <text x="242" y="48" fill="#93c5fd" font-size="11">e_A1, e_B1 end at X</text>
-      <text x="242" y="66" fill="#fde68a" font-size="11">e_A2, e_B2 start at X</text>
-      <text x="242" y="84" fill="#6ee7b7" font-size="11">Zero crossings remain!</text>
-    </g>
+    <circle cx="200" cy="170" r="6" fill="#34d399" stroke="#181e29" stroke-width="1.5"/>
+    <text x="210" y="164" fill="#6ee7b7" font-size="11.5" font-weight="700">H (all meet here)</text>
 
-    <text x="0" y="314" fill="#cbd5e1" font-size="11">After sweeping, all edges meet strictly at endpoints.</text>
+    <text x="52" y="96" fill="#93c5fd" font-size="11" font-weight="700">e_A</text>
+    <text x="68" y="255" fill="#fdba74" font-size="11" font-weight="700">e_B</text>
+    <text x="336" y="121" fill="#d8b4fe" font-size="11" font-weight="700">e_C</text>
+
+    <text x="0" y="294" fill="#6ee7b7" font-size="11" font-weight="600">All 6 sub-segments meet strictly at integer vertex H.</text>
+    <text x="0" y="311" fill="#94a3b8" font-size="11">Repeat until zero new splits → guaranteed planar graph.</text>
   </g>
 </svg>
     </div>
   </section>
 
-  <section id="edge-flags">
-    <h2>2. Step 2 — Inside/Outside Flags &amp; Boolean Selection Table</h2>
+  <section id="sweep">
+    <h2>2. Phase 2 — Static Augmented-AVL Sweep &amp; Boolean Classification</h2>
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
-      <p>Because active edges in S are ordered top-to-bottom along the vertical scanner, you always know whether the region right above edge e is inside or outside each polygon just by inspecting e's immediate neighbor above it in S. Once every subdivided segment knows whether it sits inside or outside the other polygon, choosing the surviving edges for Union, Subtract, Intersect, or XOR is a 4-line truth table.</p>
+      <p>Because Phase 1 already eliminated every interior crossing, no two active segments can ever swap vertical order during Phase 2—so we need no dynamic priority queue at all, just one static sorted event list. Active non-vertical edges live in an augmented AVL tree sorted top-to-bottom by exact rational <code>y(x<sub>s</sub>)</code>, where each node stores the total winding deltas <code>(sub_da, sub_db)</code> of its subtree. Summing the winding strictly above any edge takes <code>O(log n)</code>, and keeping an edge is a single comparison of whether the boolean predicate flips across it.</p>
     </div>
     <div class="syms">
-      <div class="syms-title">Variables — Per-Edge Classification Flags</div>
+      <div class="syms-title">Variables — Phase 2 (<code>bool_sweep.c</code> &amp; <code>utils/avlx.h</code>)</div>
       <table>
-        <tr><td>prev</td><td>Immediate neighbor edge directly above <code>e</code> in the active list <code>S</code> (or <code>nullptr</code> if <code>e</code> is topmost).</td></tr>
-        <tr><td>in_out</td><td>Boolean for <code>e</code>'s <em>own</em> polygon: does moving downward across <code>e</code> go from inside &#x2192; outside (<code>true</code>) or outside &#x2192; inside (<code>false</code>)?</td></tr>
-        <tr><td>other_in_out</td><td>Boolean for the <em>other</em> polygon: is edge <code>e</code> sitting inside the other polygon (<code>true</code>) or outside it (<code>false</code>)? Inherited in <code>O(1)</code> from <code>prev</code>!</td></tr>
-        <tr><td>edge_type</td><td>Handles exact coincident walls: <code>normal</code> (distinct edge), <code>same_transition</code> (both shapes have interior on the same side), <code>different_transition</code> (shapes touch back-to-back), or <code>non_contributing</code> (duplicate edge dropped).</td></tr>
+        <tr><td>x<sub>s</sub></td><td>Current X column processed in batch order: <strong>(1)</strong> <code>bool_ev_right</code> removals &#x2192; <strong>(2)</strong> <code>bool_ev_vert</code> left probes &#x2192; <strong>(3)</strong> <code>bool_ev_left</code> insertions, sloped classification, and vertical right probes.</td></tr>
+        <tr><td>bool_tree</td><td>Pool-backed augmented AVL tree (<code>utils/avlx.h</code>) ordered top-to-bottom by exact <code>__int128</code> cross-multiplied <code>y(x<sub>s</sub>)</code> (<code>bool_seg_cmp</code>, ties broken by exact slope). Survives 2-child deletions with stable 1-based handles stored in <code>seg.s_node</code>.</td></tr>
+        <tr><td>sub_da, sub_db</td><td>Augmented subtree winding sums on every AVL node, enabling <code>O(log n)</code> prefix-sum queries strictly above any node (<code>bool_tree_above_wind</code>) or half-integer midpoint <code>2&#x00B7;y<sub>mid</sub> = p<sub>0</sub>.y + p<sub>1</sub>.y</code> (<code>bool_tree_wind_at_y2</code>).</td></tr>
+        <tr><td>w<sub>a</sub>, w<sub>b</sub></td><td>Cumulative winding numbers strictly above a sloped edge (or on the left/right side of a vertical edge). Inside test is <code>in_a = (w<sub>a</sub> &gt; 0)</code>, <code>in_b = (w<sub>b</sub> &gt; 0)</code> (positive-winding rule).</td></tr>
       </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>solid</mi><mi>above</mi></msub><mo>=</mo>
+          <mi>eval</mi><mo>(</mo><mi>op</mi><mo>,</mo><mspace width="0.25em"/><msub><mi>w</mi><mi>a</mi></msub><mo>&gt;</mo><mn>0</mn><mo>,</mo><mspace width="0.25em"/><msub><mi>w</mi><mi>b</mi></msub><mo>&gt;</mo><mn>0</mn><mo>)</mo>
+          <mo>,</mo><mspace width="1.6em"/>
+          <msub><mi>solid</mi><mi>below</mi></msub><mo>=</mo>
+          <mi>eval</mi><mo>(</mo><mi>op</mi><mo>,</mo><mspace width="0.25em"/><msub><mi>w</mi><mi>a</mi></msub><mo>+</mo><mi>da</mi><mo>&gt;</mo><mn>0</mn><mo>,</mo><mspace width="0.25em"/><msub><mi>w</mi><mi>b</mi></msub><mo>+</mo><mi>db</mi><mo>&gt;</mo><mn>0</mn><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">Keep a sloped edge iff <code>solid<sub>above</sub> &#x2260; solid<sub>below</sub></code>, oriented <code>p<sub>0</sub> &#x2192; p<sub>1</sub></code> if <code>solid<sub>below</sub></code> (interior below = CW top wall) else <code>p<sub>1</sub> &#x2192; p<sub>0</sub></code>. Vertical edges probe <code>y<sub>mid2</sub> = p<sub>0</sub>.y + p<sub>1</sub>.y</code> <em>before</em> and <em>after</em> <code>bool_ev_left</code> insertions at <code>x<sub>s</sub></code>, keeping iff <code>solid<sub>left</sub> &#x2260; solid<sub>right</sub></code> (oriented <code>p<sub>0</sub> &#x2192; p<sub>1</sub></code> if <code>solid<sub>left</sub></code> = CW right wall).</div>
     </div>
     <table>
       <thead>
-        <tr><th>Operation</th><th>Keep Normal Edge of A?</th><th>Keep Normal Edge of B?</th><th>Coincident Shared Wall</th></tr>
+        <tr><th>Operation</th><th><code>bool_eval(op, in_a, in_b)</code></th><th>Merged Coincident Wall Behavior (Automatic via summed <code>da, db</code>!)</th></tr>
       </thead>
       <tbody>
         <tr>
           <td><strong>Union (<code>A &#x222A; B</code>)</strong></td>
-          <td><code>!other_in_out</code> (outside B)</td>
-          <td><code>!other_in_out</code> (outside A)</td>
-          <td>Keep 1 copy if <code>same_transition</code>; drop if touching back-to-back (rooms merge!)</td>
+          <td><code>in_a || in_b</code></td>
+          <td>Same-side walls carry <code>da, db</code> with same sign &#x2192; transitions <code>false &#x2194; true</code> (kept once). Back-to-back touching rooms have opposite signs &#x2192; both sides stay <code>true</code> (internal wall vanishes!).</td>
         </tr>
         <tr>
           <td><strong>Intersection (<code>A &#x2229; B</code>)</strong></td>
-          <td><code>other_in_out</code> (inside B)</td>
-          <td><code>other_in_out</code> (inside A)</td>
-          <td>Keep 1 copy if <code>same_transition</code>; drop if back-to-back</td>
+          <td><code>in_a &amp;&amp; in_b</code></td>
+          <td>Kept iff crossing flips <code>in_a &amp;&amp; in_b</code>; back-to-back touching rooms stay <code>false</code> on both sides (dropped).</td>
         </tr>
         <tr>
           <td><strong>Subtract (<code>A &#x2212; B</code>)</strong></td>
-          <td><code>!other_in_out</code> (outside B)</td>
-          <td><code>other_in_out</code> (inside A, reversed)</td>
-          <td>Keep 1 copy if <code>different_transition</code>; drop if <code>same_transition</code></td>
+          <td><code>in_a &amp;&amp; !in_b</code></td>
+          <td>Edges of B inside A flip <code>!in_b</code> in the opposite direction &#x2192; automatically emitted reversed as inner walls/notches.</td>
         </tr>
         <tr>
           <td><strong>XOR (<code>A &#x2295; B</code>)</strong></td>
-          <td>Always keep</td>
-          <td>Always keep</td>
-          <td>Drop (overlap cancels out)</td>
+          <td><code>in_a != in_b</code></td>
+          <td>Coincident walls flip both <code>in_a</code> and <code>in_b</code> together &#x2192; <code>in_a != in_b</code> stays unchanged (overlap cancels out).</td>
+        </tr>
+        <tr>
+          <td><strong>Clean (<code>poly_clean</code>)</strong></td>
+          <td><code>A &#x222A; &#x2205;</code> (<code>in_b = false</code>)</td>
+          <td>Keeps every edge separating winding <code>w<sub>a</sub> &gt; 0</code> from <code>w<sub>a</sub> &#x2264; 0</code>, resolving self-crossings and overlapping rings into simple contours.</td>
         </tr>
       </tbody>
     </table>
@@ -399,13 +446,11 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 315" width="880" height="315" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
   <rect width="880" height="315" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
 
-  <!-- Panel 1: Union A U B (keep edges OUTSIDE the other polygon) -->
+  <!-- Panel 1: Union A U B -->
   <g>
     <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Union (A ∪ B): Merge Two Overlapping Rooms</text>
-    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Keep every edge where other_in_out == false (outside other shape)</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Keep every edge where (in_a || in_b) flips across the wall</text>
 
-    <!-- Rect A: (55, 85) to (265, 245); Rect B: (190, 125) to (380, 215)
-         Crossings at (265, 125) and (265, 215) -->
     <!-- Filled union polygon -->
     <polygon points="55,85 265,85 265,125 380,125 380,215 265,215 265,245 55,245"
              fill="#10b981" fill-opacity="0.18" stroke="#34d399" stroke-width="2.8" stroke-linejoin="round"/>
@@ -431,7 +476,7 @@
   <!-- Panel 2: Difference A - B (Hole Crossing Outer Wall -> Clean Notch!) -->
   <g transform="translate(440, 0)">
     <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Subtract (A − B): Cutout Crossing Outer Wall</text>
-    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Keep A edges outside B + B edges inside A (reversed!)</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Keep every edge where (in_a &amp;&amp; !in_b) flips across the wall</text>
 
     <!-- Result of A - B: clean C-shaped notch! -->
     <polygon points="55,85 265,85 265,125 190,125 190,215 265,215 265,245 55,245"
@@ -456,19 +501,24 @@
   </section>
 
   <section id="contour-chain">
-    <h2>3. Step 3 — Chaining Kept Segments into Clean <code>struct poly</code> Rings</h2>
+    <h2>3. Phase 3 — Chaining Kept Segments into Clean <code>struct poly</code> Rings</h2>
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
-      <p>After filtering, every surviving segment is a piece of the final outline, and no two pieces cross. We sort endpoints so matching vertices sit next to each other, then walk from segment to segment around each closed loop. Whenever four segments touch at a shared pinch corner, always taking the sharpest turn keeps the two loops cleanly separated instead of weaving a figure-8.</p>
+      <p>Every surviving directed half-edge already has interior on its right (CW outer walls, CCW holes) and zero interior crossings. We sort edges by start vertex, flag degree-&#x2265;2 pinch vertices, and walk each contour on a stack: whenever a walk revisits a vertex already on the stack, we immediately slice off that inner cycle so figure-8 pinches decompose cleanly into simple rings, and at pinch corners we always take the sharpest CW interior turn.</p>
     </div>
     <div class="syms">
-      <div class="syms-title">Variables — Contour Extraction</div>
+      <div class="syms-title">Variables — Phase 3 (<code>bool_chain.c</code>)</div>
       <table>
-        <tr><td>M</td><td>List of surviving directed boundary segments from Step 2.</td></tr>
-        <tr><td>V</td><td>Shared vertex where 2 (normal) or 4+ (pinch corner) surviving segments meet.</td></tr>
-        <tr><td>Loop 1, Loop 2</td><td>Closed non-crossing rings emitted straight into <code>struct poly</code> with <code>poly_ring_auto</code>.</td></tr>
+        <tr><td>edges</td><td>Directed half-edges <code>u &#x2192; v</code> from Phase 2, sorted by <code>(u, v)</code> for <code>O(log n)</code> outgoing-edge lookup (<code>bool_find_outgoing_start</code>).</td></tr>
+        <tr><td>is_pinch</td><td>Compact <code>struct bits</code> bitset flagging vertices with outgoing degree <code>&gt; 1</code> (protected from collinear stripping so kissing loops keep their shared corner).</td></tr>
+        <tr><td>stk, seen_pos</td><td>Explicit walk stack and vertex-ID &#x2192; stack-index table: revisiting a stacked vertex pops and emits the inner simple cycle immediately (<code>bool_extract_loop_cycle</code>).</td></tr>
+        <tr><td>bool_turn_sector</td><td>Exact <code>__int128</code> 4-sector angular ordering relative to backward vector <code>back = prev_u &#x2212; cur_v</code>, picking the sharpest CW interior turn (<code>bool_pick_next_edge</code>).</td></tr>
       </table>
     </div>
+    <ol>
+      <li><strong>Walk &amp; split cycles</strong> (<code>bool_walk_contour</code>): Mark each traversed half-edge <code>used</code>, push vertices onto <code>stk</code>, extract inner cycles on revisit, and choose outgoing edges via exact <code>__int128</code> sharpest-turn order at degree-&#x2265;2 pinch corners.</li>
+      <li><strong>Strip &amp; unquantize</strong> (<code>bool_strip_ring</code>, <code>bool_emit_simple_ring</code>): Collapse collinear non-pinch vertices and 180&#x00B0; spikes in exact <code>__int128</code>, verify non-zero <code>area2</code> (labeling <code>poly_ring_outer</code> if <code>area2 &gt; 0</code> else <code>poly_ring_hole</code>), map integer grid coordinates back to <code>double</code> via <code>bool_unquantize_pt()</code>, and drop any sub-ULP collapsed float slivers.</li>
+    </ol>
     <div class="diagram">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 315" width="880" height="315" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
   <defs>
@@ -489,8 +539,7 @@
     <!-- Outer room CW -->
     <rect x="42" y="74" width="356" height="190" fill="#2563eb" fill-opacity="0.22" stroke="#60a5fa" stroke-width="2.5"/>
 
-    <!-- Merged peanut/L-step hole (H1: 95..220 x 110..205, H2: 185..335 x 145..232) -->
-    <!-- Exact union of H1 and H2: (95,110)-(220,110)-(220,145)-(335,145)-(335,232)-(185,232)-(185,205)-(95,205) -->
+    <!-- Merged peanut/L-step hole -->
     <polygon points="95,110 220,110 220,145 335,145 335,232 185,232 185,205 95,205"
              fill="#181e29" stroke="#fb923c" stroke-width="2.6" stroke-linejoin="round"/>
     <!-- Faint discarded overlap inside -->
@@ -515,13 +564,10 @@
     <text x="5" y="46" fill="#94a3b8" font-size="11.5">4 edges meet at V → pick tightest turn to keep 2 clean loops</text>
 
     <!-- Two kissing squares touching at V=(200, 170) -->
-    <!-- Left square (75, 95) to (200, 170) -> Wait: kissing corner at (200, 170)! -->
-    <!-- Square 1 (top-left): (80, 82) to (200, 170) -->
     <polygon points="80,82 200,82 200,170 80,170" fill="#2563eb" fill-opacity="0.22" stroke="#34d399" stroke-width="2.4"/>
-    <!-- Square 2 (bottom-right): (200, 170) to (325, 258) -->
     <polygon points="200,170 325,170 325,258 200,258" fill="#a855f7" fill-opacity="0.22" stroke="#c084fc" stroke-width="2.4"/>
 
-    <!-- Turn arrows at V=(200, 170) showing Loop 1 turns sharp LEFT back into Loop 1 -->
+    <!-- Turn arrows at V=(200, 170) -->
     <line x1="200" y1="125" x2="200" y2="162" stroke="#34d399" stroke-width="2.8" marker-end="url(#ch-green)"/>
     <line x1="196" y1="170" x2="152" y2="170" stroke="#34d399" stroke-width="2.8" marker-end="url(#ch-green)"/>
 
@@ -539,14 +585,14 @@
   </section>
 
   <section id="precision">
-    <h2>4. Robustness: Coincident Grid Walls &amp; Snap-Rounding</h2>
+    <h2>4. Robustness: Precision Headroom &amp; AFL++ Safety Limits</h2>
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
-      <p>TTRPG rooms snap to square grids, so two rooms sharing an exact wall or corner is the everyday case—not a rare edge case. Raw floating-point intersection coordinates can drift by 1 ULP, causing a split segment to miss its neighbor or trigger infinite split cascades. Quantizing or snap-rounding intersections onto a high-resolution integer grid eliminates drift and makes coincident-edge tests exact.</p>
+      <p>Choosing the exact grid resolution is a balancing act: high enough to avoid visible quantization jitter when mapping back to world space, yet small enough that triple products in exact rational sweep-line comparisons never overflow signed <code>__int128</code>.</p>
     </div>
     <ul>
-      <li><strong>Grid quantization (<code>int64_t</code>)</strong>: Scaling polygon coordinates into a 53-bit exact integer grid before sweeping (e.g., 1/65536 sub-unit resolution) makes vertex equality exact and uses exact 128-bit (<code>__int128</code>) cross products for zero-overflow orientation tests, then converts output vertices cleanly back to <code>double</code>.</li>
-      <li><strong>Degeneracy &amp; AFL++ safety</strong>: Drop zero-length edges upfront, skip non-finite inputs, bound maximum split events proportional to <code>n<sup>2</sup></code> (or a hard cap) so adversarial fuzz inputs can never OOM or hang, and run <code>poly_triangulate()</code> on the clean output rings.</li>
+      <li><strong><code>&#x00B1;2<sup>30</sup></code> grid + <code>__int128</code> overflow proof</strong>: With coordinates in <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>, edge deltas satisfy <code>|dx|, |dy| &#x2264; 2<sup>31</sup></code> and <code>|y<sub>0</sub>&#x00B7;dx + dy&#x00B7;(x<sub>s</sub> &#x2212; x<sub>0</sub>)| &#x2264; 2<sup>62</sup></code>, so the cross-multiplied comparison <code>num<sub>a</sub>&#x00B7;dx<sub>b</sub> &#x2212; num<sub>b</sub>&#x00B7;dx<sub>a</sub></code> stays below <code>2<sup>94</sup> &#x226A; 2<sup>127</sup> &#x2212; 1</code> (signed <code>__int128</code> max) with 33 bits of headroom.</li>
+      <li><strong>Bounded noding &amp; AFL++ totality</strong>: Non-finite polygons are rejected upfront (<code>geom_poly_validate</code>), noding stops after at most <code>bool_max_noding_passes = 64</code> passes or <code>bool_max_split_budget = 262,144</code> total splits (returning <code>false</code> cleanly rather than hanging or OOMing on adversarial inputs), and output is written to a temporary <code>struct poly</code> and swapped atomically into <code>out</code> (safe even when <code>out == a</code> or <code>out == b</code>).</li>
     </ul>
   </section>
 

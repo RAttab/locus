@@ -230,7 +230,7 @@
   <div class="cards">
     <a class="card" href="math_basics.html">
       <h2>Math Foundations</h2>
-      <p>Visual primer for the 2D building blocks used across Locus: vectors, normals, 2D rotation, lerp, dot &amp; cross products, implicit functions, gradients (&#x2207;f), SDF CSG, Lagrange multipliers, Newton-Raphson, <code>fwidth()</code>, and premultiplied alpha.</p>
+      <p>Visual primer for the 2D building blocks used across Locus: vectors, normals, 2D rotation, lerp, bbox similarity normalization (<code>geom_norm</code>), dot &amp; cross products, implicit functions, gradients (&#x2207;f), SDF CSG, Lagrange multipliers, Newton-Raphson, <code>fwidth()</code>, and premultiplied alpha.</p>
       <div class="tags">
         <span class="tag">Vectors</span>
         <span class="tag">Dot &amp; Cross</span>
@@ -241,10 +241,10 @@
 
     <a class="card" href="polygons.html">
       <h2>Polygons &amp; Triangulation</h2>
-      <p>Y-down shoelace signed area, even-odd ray nesting, Eberly rightmost-first hole bridging, ear-clipping with Morton Z-order spatial indexing, Earcut 3-pass recovery, world-space tiled UVs, and 4&#x00D7; MSAA fill AA.</p>
+      <p>P<sub>0</sub>-anchored Y-down shoelace area, multi-slab interior-point even-odd nesting, 3-phase Eberly hole bridging, ear-clipping with Morton Z-order indexing &amp; 3-pass recovery, <code>mesh_uv()</code> world-space tiled UVs, and 4&#x00D7; MSAA fill AA.</p>
       <div class="tags">
         <span class="tag">geom/poly</span>
-        <span class="tag">geom/tri</span>
+        <span class="tag">geom/poly_tri</span>
         <span class="tag">Eberly</span>
         <span class="tag">Morton Z</span>
       </div>
@@ -283,11 +283,11 @@
 
     <a class="card" href="booleans.html">
       <h2>2D Polygon Booleans</h2>
-      <p>Martinez-Rueda&#x2013;Feito sweep-line algorithm for union, subtract, intersect, and XOR: active edge splitting, inside/outside truth table, coincident grid walls, overlapping hole merging, and sharpest-turn contour chaining.</p>
+      <p>4-phase quantized boolean pipeline for union, subtract, intersect, XOR, and <code>poly_clean()</code>: <code>&#x00B1;2<sup>30</sup></code> grid quantization, 2-stage <code>__int128</code> hot-pixel snap rounding, augmented AVL (<code>utils/avlx.h</code>) winding sweep, and sharpest-turn contour chaining.</p>
       <div class="tags">
-        <span class="tag">Union / Sub</span>
-        <span class="tag">Sweep-Line</span>
-        <span class="tag">Holes</span>
+        <span class="tag">geom/bool</span>
+        <span class="tag">Hot-Pixel ISR</span>
+        <span class="tag">AVL Sweep</span>
       </div>
     </a>
   </div>

@@ -44,12 +44,12 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | Module | Umbrella / TU | Summary | Docs |
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
-| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
+| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `heap`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-layout proportional widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_script` S-expression automation, slot/shortcut routing, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
-| **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt2`, `rect2`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons (`poly`), Morton Z-order earcut triangulation (`tri`), and Martinez-Rueda-Feito boolean operations (`bool`). | [src/geom.md](../src/geom.md) |
+| **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), and Martinez-Rueda-Feito boolean operations (`bool`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
@@ -62,8 +62,9 @@ flowchart TD
     ui --> editor
     engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
     engine --> editor
+    engine --> geom
     editor["editor (world coords & map model)"] --> geom
-    geom["geom (curves, paths, poly, tri, bool)"] --> utils
+    geom["geom (curves, paths, poly, bool)"] --> utils
     ui --> utils
     engine --> utils
     engine --> res["res/ (#embed into .rodata)"]

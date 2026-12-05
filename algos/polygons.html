@@ -181,6 +181,7 @@
       <a href="#shoelace">1. Shoelace & Winding</a>
       <a href="#nesting">Even-Odd Nesting</a>
       <a href="#triangulation">2. Triangulation & Bridging</a>
+      <a href="#bridge-visibility">Bridge Visibility</a>
       <a href="#morton-z">Morton Z-Order</a>
       <a href="#earcut-recovery">3-Pass Recovery</a>
       <a href="#uv-projection">3. Tiled UVs</a>
@@ -195,7 +196,7 @@
       <div class="intuition-title">Intuition</div>
       <p>Before slicing a polygon into triangles, we need to know which direction each ring walks (clockwise vs. counter-clockwise) and which rings are holes inside others. Connecting every edge back to the origin creates signed triangles whose positive and negative outside wedges cancel out, giving exact area and winding in one pass; casting a horizontal ray counts how many rings wrap a point to separate rooms, courtyards, and islands.</p>
     </div>
-    <p>Pure 2D geometry (<code>struct pt2</code>, <code>struct path</code>, <code>struct poly</code>, <code>struct poly_mesh</code>, curve flattening, booleans, and triangulation) lives in its own compilation unit <code>src/geom/</code> so <code>editor</code> and AFL++ fuzz tests stay completely decoupled from OpenGL. GPU submission (<code>render_poly_mesh()</code> / <code>render_poly()</code> / <code>render_path()</code>) lives in <code>src/engine/render*</code>.</p>
+    <p>Pure 2D geometry (<code>struct pt</code>, <code>struct path</code>, <code>struct poly</code>, <code>struct mesh</code>, curve flattening, booleans, and triangulation) lives in its own compilation unit <code>src/geom/</code> so <code>editor</code> and AFL++ fuzz tests stay completely decoupled from OpenGL. GPU submission (<code>render_mesh()</code> / <code>render_poly()</code> / <code>render_path()</code>) lives in <code>src/engine/render*</code>.</p>
     <p>Locus uses <strong>Y-down</strong> screen/world coordinates (<code>+X</code> right, <code>+Y</code> down). Each term of the shoelace sum is the 2D cross product <code>P<sub>i</sub> &#x00D7; P<sub>i+1</sub></code>—twice the signed area of &#x25B3;(O, P<sub>i</sub>, P<sub>i+1</sub>). Far edges sweep CW (+) and near edges sweep CCW (&#x2212;), cancelling everything outside the polygon.</p>
     <div class="syms">
       <div class="syms-title">Variables — Winding &amp; Orientation</div>
@@ -235,7 +236,7 @@
           <mo>(</mo><msub><mi>C</mi><mi>x</mi></msub><mo>&#x2212;</mo><msub><mi>A</mi><mi>x</mi></msub><mo>)</mo>
         </mrow>
       </math>
-      <div class="eq-note"><code>poly_triangulate()</code> never assumes caller winding: it computes <code>2A</code> on a working copy and reverses rings as needed so outer/island rings are always CW (<code>2A &gt; 0</code>) and holes are always CCW (<code>2A &lt; 0</code>).</div>
+      <div class="eq-note">In code (<code>geom_ring_area_stride()</code>), the sum is anchored at <code>P<sub>0</sub></code> (<code>(P<sub>i</sub> &#x2212; P<sub>0</sub>) &#x00D7; (P<sub>i+1</sub> &#x2212; P<sub>0</sub>)</code>) to avoid floating-point cancellation at large world coordinates. For <code>poly_ring_auto</code> nesting (<code>geom_ring_classify()</code>), each ring probes a <em>strict interior point</em> chosen at the midpoint of the widest horizontal scanline chord inside its tallest vertex-free Y-slab (<code>geom_ring_interior_pt_stride()</code>)—never a boundary vertex, so touching holes cannot misclassify. <code>poly_triangulate()</code> reverses working copies as needed so outer/island rings are always CW (<code>2A &gt; 0</code>) and holes are always CCW (<code>2A &lt; 0</code>).</div>
     </div>
     <div class="diagram" id="nesting">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
@@ -349,11 +350,12 @@
       <div class="intuition-title">Intuition</div>
       <p>OpenGL only draws triangles, not arbitrary rooms with pillar holes. First, we slice invisible zero-width seams from each hole (rightmost first) to the outer wall so everything becomes one single loop. Then we repeatedly snip off protruding convex corners ('ears') that contain no other vertices—using a Morton Z-order list to check only physically nearby vertices—until the entire room is tiled with triangles.</p>
     </div>
-    <p>Each outer component and its attached holes are sanitized, normalized into <code>[-1, +1]</code> (preventing <code>DBL_MAX</code> overflow while keeping exact untouched <code>double</code> coordinates in <code>poly_mesh.verts</code>), bridged into one simple ring, and triangulated without adding Steiner points.</p>
+    <p>Each outer component and its attached holes are sanitized, normalized into <code>[-1, +1]</code> (preventing <code>DBL_MAX</code> overflow while keeping exact untouched <code>double</code> coordinates in <code>mesh.verts</code>), bridged into one simple ring, and triangulated without adding Steiner points.</p>
     <ul>
-      <li><strong>Convex fast-path (<code>O(n)</code>)</strong>: Pure convex rings with no holes (rects, holeless ellipses) skip ear-clipping and emit a direct triangle fan.</li>
-      <li><strong>Rightmost-first hole bridging</strong>: Holes are sorted by descending <code>max_x</code> (vertex <code>K</code>) and merged one by one into a growing <code>combined_ring</code>. Because every unprocessed hole lies to the left of <code>K</code>, a horizontal <code>+X</code> ray from <code>K</code> can only hit an outer wall or an already-merged hole.</li>
-      <li><strong>Ear-clipping &amp; Morton Z-order (<code>n &gt; 64</code>)</strong>: Locally convex corner <code>B</code> (<code>orient(A, B, C) &gt; 0</code>) is only a valid ear if zero other (reflex) vertices lie inside &#x25B3;ABC. A secondary doubly-linked list sorted by 30-bit interleaved Morton Z-code narrows each ear check to the triangle's local Z-slice <code>[min_z, max_z]</code>.</li>
+      <li><strong>Sanitize &amp; pin shared vertices (<code>tri_sanitize_rings</code>)</strong>: Normalizes into <code>[-1, +1]&#x00B2;</code>, marks vertices shared across rings/pinches in a <code>struct bits</code> bitset (<code>tri_mark_shared_verts</code>), collapses adjacent duplicates, strips non-pinned collinear points and 180&#x00B0; spikes (<code>tri_can_strip_vert</code>), and prunes degenerate rings relative to each ring's own <code>ring_span&#x00B2;</code>.</li>
+      <li><strong>Convex fast-path (<code>O(n)</code>)</strong>: Pure convex rings with no holes (verified CW with <code>&#x2264; 2</code> Y-direction reversals to reject self-crossing stars) skip ear-clipping and emit a direct triangle fan.</li>
+      <li><strong>Rightmost-first hole bridging (<code>poly_tri_bridge.c</code>)</strong>: Holes are sorted by descending <code>max_x</code> (vertex <code>K</code>) and merged one by one into a growing <code>combined_ring</code>. Touching holes with pinned vertices splice directly with zero bridge edge (<code>tri_find_shared_hole_vertex</code>); otherwise a 3-phase visibility solver picks <code>M</code> and <code>tri_filter_ring_dups()</code> collapses any zero-length seam duplicates in one <code>O(n)</code> pass.</li>
+      <li><strong>Ear-clipping &amp; Morton Z-order (<code>n &gt; 64</code>, <code>poly_tri_ear.c</code>)</strong>: Locally convex corner <code>B</code> (<code>orient(A, B, C) &gt; 0</code>) is only a valid ear if zero other (reflex) vertices lie inside &#x25B3;ABC. A secondary doubly-linked list sorted by 30-bit interleaved Morton Z-code narrows each ear check to the triangle's local Z-slice <code>[min_z, max_z]</code>.</li>
     </ul>
 
     <div class="diagram" id="ear-search">
@@ -527,6 +529,173 @@
 
     </div>
 
+    <h3 id="bridge-visibility">Eberly Bridge Visibility (3-Phase Target Selection)</h3>
+    <p>When merging a hole from its rightmost vertex <code>K</code>, we cannot splice at the ray hit <code>I</code> itself (mid-edge, which would invent a Steiner point); we must pick an <strong>existing outer vertex <code>M</code></strong> with an unobstructed line of sight from <code>K</code>. <code>tri_find_hole_bridge()</code> resolves <code>M</code> in three phases:</p>
+    <ul>
+      <li><strong>Phase 1 — <code>tri_bridge_ray_hit()</code></strong>: Casts a horizontal <code>+X</code> ray from <code>K</code> (inclusive of endpoints and horizontal edges so rays never slip through tips) to find the closest hit <code>I = (min_ix, K.y)</code> on edge <code>(P, Q)</code>, and initializes <code>M<sub>init</sub></code> to the rightmost endpoint of <code>(P, Q)</code>. Segment <code>K &#x2192; I</code> is clear, but diagonal <code>K &#x2192; M<sub>init</sub></code> may still be occluded by inward-pointing walls inside &#x25B3;(K, I, M<sub>init</sub>).</li>
+      <li><strong>Phase 2 — <code>tri_bridge_reflex_scan()</code></strong>: Applies <em>Eberly's Visibility Lemma</em>. Any outer wall crossing <code>K &#x2192; M<sub>init</sub></code> must poke a reflex vertex <code>R</code> into &#x25B3;(K, I, M<sub>init</sub>). Sweeping a ray anchored at <code>K</code> away from <code>K &#x2192; I</code> (<code>&#x03B8; = 0</code>) toward <code>K &#x2192; M<sub>init</sub></code>, the first reflex vertex hit minimizes <code>tan(&#x03B8;)</code> (tie-broken by smallest <code>dist&#x00B2;(K, R)</code> and <code>tri_locally_inside</code>) and is guaranteed visible from <code>K</code>.</li>
+      <li><strong>Phase 3 — <code>tri_bridge_tighten_vis()</code></strong>: Floating-point / degeneracy hardening pass. Scans outer edges <code>(A, B)</code> for any collinear/pinned vertex sitting on <code>(K, M)</code> or any grazing/crossing edge (e.g., from quantized walls or an earlier zero-width bridge seam), snapping <code>M</code> to the closest <code>tri_locally_inside</code> obstructing endpoint and repeating until <code>(K, M)</code> is completely clear.</li>
+    </ul>
+
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 350" width="1120" height="350" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="bv-yellow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="bv-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+  <rect width="1120" height="350" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- PANEL 1: Phase 1 - Ray Hit & Blocked Initial Candidate -->
+  <g transform="translate(20, 18)">
+    <rect width="346" height="314" rx="8" fill="#12161f" stroke="#2a3345" stroke-width="1.2"/>
+    <text x="16" y="26" fill="#f1f5f9" font-size="13.5" font-weight="700">Phase 1: +X Ray Hit (tri_bridge_ray_hit)</text>
+    <text x="16" y="44" fill="#94a3b8" font-size="11">K→I is clear, but K→M_init cuts inward teeth</text>
+
+    <!-- Outer polygon with two reflex teeth poking from top wall -->
+    <polygon points="24,66 184,66 218,132 234,66 244,66 258,158 276,66 318,66 274,244 24,244"
+             fill="#2563eb" fill-opacity="0.22" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round"/>
+
+    <!-- Visibility triangle (K, I, M_init) -->
+    <polygon points="118,184 289,184 318,66" fill="#fbbf24" fill-opacity="0.14" stroke="none"/>
+
+    <!-- Hole -->
+    <polygon points="44,142 100,142 118,184 100,222 44,222"
+             fill="#12161f" stroke="#fb923c" stroke-width="2" stroke-linejoin="round"/>
+    <text x="58" y="187" fill="#fdba74" font-size="11" font-weight="700">Hole</text>
+
+    <!-- +X ray K -> I -->
+    <line x1="118" y1="184" x2="283" y2="184" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5,4" marker-end="url(#bv-yellow)"/>
+    <!-- Blocked candidate K -> M_init -->
+    <line x1="118" y1="184" x2="318" y2="66" stroke="#f87171" stroke-width="2" stroke-dasharray="5,4"/>
+    <text x="148" y="133" fill="#fca5a5" font-size="10.5" font-weight="600" transform="rotate(-30, 148, 133)">blocked!</text>
+
+    <!-- Points -->
+    <circle cx="118" cy="184" r="4.5" fill="#fb923c"/>
+    <text x="103" y="176" fill="#fed7aa" font-size="11" font-weight="700">K</text>
+
+    <circle cx="289" cy="184" r="4" fill="#fbbf24"/>
+    <text x="296" y="188" fill="#fbbf24" font-size="11" font-weight="700">I</text>
+
+    <circle cx="318" cy="66" r="4.5" fill="#f87171"/>
+    <text x="292" y="59" fill="#fca5a5" font-size="11" font-weight="700">M_init</text>
+
+    <circle cx="274" cy="244" r="3.5" fill="#60a5fa"/>
+    <text x="280" y="251" fill="#94a3b8" font-size="10.5">Q</text>
+
+    <text x="16" y="276" fill="#cbd5e1" font-size="11">Closest +X hit I lies on edge (M_init, Q).</text>
+    <text x="16" y="294" fill="#cbd5e1" font-size="11">Check △(K, I, M_init) for occluding spikes.</text>
+  </g>
+
+  <!-- PANEL 2: Phase 2 - Reflex Angle Sweep -->
+  <g transform="translate(387, 18)">
+    <rect width="346" height="314" rx="8" fill="#12161f" stroke="#2a3345" stroke-width="1.2"/>
+    <text x="16" y="26" fill="#f1f5f9" font-size="13.5" font-weight="700">Phase 2: Reflex Scan (tri_bridge_reflex_scan)</text>
+    <text x="16" y="44" fill="#94a3b8" font-size="11">Sweep up from K→I; min tan(θ) is guaranteed visible</text>
+
+    <!-- Same outer polygon -->
+    <polygon points="24,66 184,66 218,132 234,66 244,66 258,158 276,66 318,66 274,244 24,244"
+             fill="#2563eb" fill-opacity="0.22" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round"/>
+
+    <!-- Visibility triangle (K, I, M_init) -->
+    <polygon points="118,184 289,184 318,66" fill="#fbbf24" fill-opacity="0.14" stroke="#fbbf24" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="3,3"/>
+
+    <!-- Hole -->
+    <polygon points="44,142 100,142 118,184 100,222 44,222"
+             fill="#12161f" stroke="#fb923c" stroke-width="2" stroke-linejoin="round"/>
+
+    <!-- Horizontal baseline K -> I -->
+    <line x1="118" y1="184" x2="289" y2="184" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,4"/>
+
+    <!-- Rejected higher-angle ray K -> R2 -->
+    <line x1="118" y1="184" x2="218" y2="132" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4,3"/>
+
+    <!-- Selected min-angle bridge K -> R1 -->
+    <line x1="118" y1="184" x2="258" y2="158" stroke="#34d399" stroke-width="2.6"/>
+
+    <!-- Angle arc theta1 -->
+    <path d="M 164,184 A 46,46 0 0,0 163,176" fill="none" stroke="#34d399" stroke-width="1.8"/>
+    <text x="169" y="181" fill="#6ee7b7" font-size="10.5" font-weight="700">θ₁</text>
+
+    <!-- Points -->
+    <circle cx="118" cy="184" r="4.5" fill="#fb923c"/>
+    <text x="103" y="176" fill="#fed7aa" font-size="11" font-weight="700">K</text>
+
+    <circle cx="218" cy="132" r="4.5" fill="#94a3b8"/>
+    <text x="201" y="125" fill="#cbd5e1" font-size="10.5" font-weight="600">R₂ (larger θ)</text>
+
+    <circle cx="258" cy="158" r="5" fill="#34d399"/>
+    <text x="262" y="168" fill="#6ee7b7" font-size="11" font-weight="700">R₁ = M</text>
+
+    <circle cx="289" cy="184" r="3.5" fill="#fbbf24"/>
+    <text x="295" y="188" fill="#fbbf24" font-size="10.5">I</text>
+
+    <text x="16" y="276" fill="#cbd5e1" font-size="11">Reflex tips inside △: R₁ has smaller tan(θ₁) than R₂.</text>
+    <text x="16" y="294" fill="#cbd5e1" font-size="11">Wedge between K→I and K→R₁ is empty → clear!</text>
+  </g>
+
+  <!-- PANEL 3: Phase 3 - Visibility Tightening -->
+  <g transform="translate(754, 18)">
+    <rect width="346" height="314" rx="8" fill="#12161f" stroke="#2a3345" stroke-width="1.2"/>
+    <text x="16" y="26" fill="#f1f5f9" font-size="13.5" font-weight="700">Phase 3: Tighten Vis (tri_bridge_tighten_vis)</text>
+    <text x="16" y="44" fill="#94a3b8" font-size="11">Snap M closer if a collinear vert or edge obstructs (K, M)</text>
+
+    <!-- Outer frame -->
+    <rect x="24" y="66" width="298" height="178" fill="#2563eb" fill-opacity="0.18" stroke="#60a5fa" stroke-width="2"/>
+
+    <!-- Hole -->
+    <polygon points="44,162 88,162 104,198 88,228 44,228"
+             fill="#12161f" stroke="#fb923c" stroke-width="2" stroke-linejoin="round"/>
+
+    <!-- Grazing / collinear prior-bridge or pinned outer edge passing through A on (K, M) -->
+    <!-- K=(104,198), M=(298,86): midpoint A=(201,142) -->
+    <polyline points="168,66 201,142 252,142 252,66"
+              fill="#12161f" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round"/>
+    <text x="188" y="96" fill="#7dd3fc" font-size="10" font-weight="600">grazing</text>
+    <text x="192" y="109" fill="#7dd3fc" font-size="10" font-weight="600">corner</text>
+
+    <!-- Original blocked tail A -> M -->
+    <line x1="201" y1="142" x2="298" y2="86" stroke="#f87171" stroke-width="2" stroke-dasharray="5,4"/>
+    <text x="236" y="128" fill="#fca5a5" font-size="10.5" font-weight="600" transform="rotate(-30, 236, 128)">clipped</text>
+
+    <!-- Tightened bridge K -> A -->
+    <line x1="104" y1="198" x2="201" y2="142" stroke="#34d399" stroke-width="2.8"/>
+    <text x="122" y="168" fill="#6ee7b7" font-size="10.5" font-weight="700" transform="rotate(-30, 122, 168)">tightened</text>
+
+    <!-- Points -->
+    <circle cx="104" cy="198" r="4.5" fill="#fb923c"/>
+    <text x="90" y="191" fill="#fed7aa" font-size="11" font-weight="700">K</text>
+
+    <circle cx="201" cy="142" r="5" fill="#34d399" stroke="#12161f" stroke-width="1"/>
+    <text x="194" y="161" fill="#6ee7b7" font-size="11" font-weight="700">A (new M)</text>
+
+    <circle cx="298" cy="86" r="4.5" fill="#f87171"/>
+    <text x="275" y="81" fill="#fca5a5" font-size="11" font-weight="700">old M</text>
+
+    <text x="16" y="276" fill="#cbd5e1" font-size="11">A lies on (K, M) with dist²(K, A) &lt; dist²(K, M).</text>
+    <text x="16" y="294" fill="#cbd5e1" font-size="11">Repeats until zero edges or verts obstruct (K, M).</text>
+  </g>
+</svg>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msup><mi>M</mi><mo>*</mo></msup>
+          <mo>=</mo>
+          <munder><mi>argmin</mi><mrow><mi>R</mi><mo>&#x2208;</mo><mtext>reflex</mtext><mo>&#x2229;</mo><mo>&#x25B3;</mo><mo>(</mo><mi>K</mi><mo>,</mo><mi>I</mi><mo>,</mo><msub><mi>M</mi><mi>init</mi></msub><mo>)</mo></mrow></munder>
+          <mfrac>
+            <mrow><mo>|</mo><msub><mi>R</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>K</mi><mi>y</mi></msub><mo>|</mo></mrow>
+            <mrow><msub><mi>R</mi><mi>x</mi></msub><mo>&#x2212;</mo><msub><mi>K</mi><mi>x</mi></msub></mrow>
+          </mfrac>
+        </mrow>
+      </math>
+      <div class="eq-note">Phase 2 minimizes <code>tan(&#x03B8;)</code> over reflex vertices inside &#x25B3;(K, I, M<sub>init</sub>) (breaking collinear ties by smallest <code>dist&#x00B2;(K, R)</code>); Phase 3 then shrinks <code>dist&#x00B2;(K, M)</code> monotonically whenever any collinear vertex or crossing edge still touches <code>(K, M)</code>.</div>
+    </div>
+
     <h3 id="morton-z">Morton Z-Order Bounding-Box Guarantee</h3>
     <div class="syms">
       <div class="syms-title">Variables — Hole Bridging &amp; Morton Z-Order</div>
@@ -688,7 +857,7 @@
       <div class="intuition-title">Intuition</div>
       <p>Think of textured room fills like cutting a shape out of an infinite sheet of floor wallpaper: instead of stretching one texture from corner to corner, each vertex simply looks up where it lands on a repeating world-space tile grid so stone tiles flow seamlessly across triangle seams and around holes. Because ear triangles often have all three corners on the outer wall, interior fills rely on hardware 4&#x00D7; MSAA rather than ribbon edge AA.</p>
     </div>
-    <p><code>struct poly_mesh</code> stores pure world <code>(x, y)</code> vertices and triangle indices (camera- and UV-independent). <code>render_poly_mesh()</code> projects each vertex via <code>render_xform_init()</code> and evaluates affine world-space UVs straight into the GPU mesh buffer with zero per-frame re-triangulation.</p>
+    <p><code>struct mesh</code> (<code>src/geom/mesh.{h,c}</code>) stores 32-byte world-space vertices (<code>x, y, u, v, edge, color</code>) and triangle indices (camera-independent). <code>mesh_uv(m, tile)</code> bakes either affine rotated world-space repeating tile UVs (<code>tile.w &gt; 0 &amp;&amp; tile.h &gt; 0</code>) or planar <code>[0..1]</code> bounding-box UVs directly into <code>m-&gt;verts</code>; <code>render_mesh()</code> then uploads baked UVs straight into the GPU mesh SSBO via <code>render_xform_init()</code> with zero per-frame re-triangulation (and <code>render_poly()</code> calls <code>mesh_uv()</code> automatically when <code>tex != 0</code>).</p>
     <div class="syms">
       <div class="syms-title">Variables — World-Space Affine UV Projection</div>
       <table>

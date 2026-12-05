@@ -174,6 +174,7 @@
     </div>
     <nav>
       <a href="#vectors">1. Vectors &amp; Rotation</a>
+      <a href="#bbox-norm">BBox Normalization</a>
       <a href="#dot-cross">2. Dot &amp; Cross Products</a>
       <a href="#gradients-sdf">3. Gradients &amp; SDFs</a>
       <a href="#lagrange-newton">4. Lagrange &amp; Newton</a>
@@ -314,6 +315,33 @@
     <text x="462" y="298" fill="#cbd5e1" font-size="11">lerp(a, b, t) = (1 − t)a + t·b powers colors, Béziers, &amp; AA.</text>
   </g>
 </svg>
+    </div>
+
+    <h3 id="bbox-norm">Bounding-Box Similarity Normalization (<code>geom_norm_from_bbox</code>)</h3>
+    <p>Both triangulation (<code>poly_tri.c</code>) and booleans (<code>bool.c</code> / <code>bool_quant.c</code>) map arbitrary world coordinates into a unit box <code>[-1, +1]&#x00B2;</code> before running geometric predicates, Morton Z-quantization, or <code>&#x00B1;2<sup>30</sup></code> integer snap-rounding:</p>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <msub><mi>c</mi><mi>x</mi></msub><mo>=</mo><mn>0.5</mn><msub><mi>x</mi><mn>0</mn></msub><mo>+</mo><mn>0.5</mn><msub><mi>x</mi><mn>1</mn></msub>
+              <mo>,</mo><mspace width="1.6em"/>
+              <msub><mi>c</mi><mi>y</mi></msub><mo>=</mo><mn>0.5</mn><msub><mi>y</mi><mn>0</mn></msub><mo>+</mo><mn>0.5</mn><msub><mi>y</mi><mn>1</mn></msub>
+              <mo>,</mo><mspace width="1.6em"/>
+              <mi>half_span</mi><mo>=</mo>
+              <mi>max</mi><mo>(</mo><mn>0.5</mn><msub><mi>x</mi><mn>1</mn></msub><mo>&#x2212;</mo><mn>0.5</mn><msub><mi>x</mi><mn>0</mn></msub><mo>,</mo><mspace width="0.4em"/><mn>0.5</mn><msub><mi>y</mi><mn>1</mn></msub><mo>&#x2212;</mo><mn>0.5</mn><msub><mi>y</mi><mn>0</mn></msub><mo>)</mo>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <msup><mi>p</mi><mo>&#x2032;</mo></msup><mo>=</mo>
+              <mfrac><mrow><mi>p</mi><mo>&#x2212;</mo><mi>c</mi></mrow><mi>half_span</mi></mfrac>
+              <mo>&#x2208;</mo><msup><mrow><mo>[</mo><mo>&#x2212;</mo><mn>1</mn><mo>,</mo><mo>+</mo><mn>1</mn><mo>]</mo></mrow><mn>2</mn></msup>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note"><strong>Two key details</strong>: (1) Dividing both axes by the same scalar <code>half_span</code> is a <em>similarity transform</em>, so angles, orientation signs, collinearity, and relative areas stay invariant. (2) Writing <code>0.5&#x00B7;a &#x00B1; 0.5&#x00B7;b</code> instead of <code>0.5&#x00B7;(a &#x00B1; b)</code> prevents <code>&#x00B1;DBL_MAX</code> overflow on extreme coordinates.</div>
     </div>
   </section>
 

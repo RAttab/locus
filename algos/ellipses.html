@@ -191,7 +191,7 @@
     <h2>1. Hybrid Strategy: Analytic SDF Quad vs. Tessellated Ring</h2>
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
-      <p>A single GPU quad running an exact distance shader makes vector ovals razor-sharp at any zoom with uniform-width borders—even without MSAA—whereas turning an oval into a polygon ring lets it carry repeating floor textures, punch elliptical holes out of rooms, and join future boolean ops. Offering both gives each tool the ideal representation.</p>
+      <p>A single GPU quad running an exact distance shader makes vector ovals razor-sharp at any zoom with uniform-width borders—even without MSAA—whereas turning an oval into a polygon ring lets it carry repeating floor textures, punch elliptical holes out of rooms, and participate in boolean ops (<code>poly_bool()</code>). Offering both gives each tool the ideal representation.</p>
     </div>
     <p>Locus provides two complementary ellipse primitives so vector shapes stay razor-sharp at any zoom while textured/boolean map areas integrate cleanly with <code>struct poly</code>:</p>
     <table>
@@ -206,8 +206,8 @@
         </tr>
         <tr>
           <td><code>poly_add_ellipse()</code></td>
-          <td>Adaptive polyline ring inside <code>struct poly</code> &#x2192; <code>render_mesh()</code></td>
-          <td>Repeating tiled floor textures, elliptical holes cut inside rooms, and future boolean union/subtract.</td>
+          <td>Adaptive polyline ring inside <code>struct poly</code> &#x2192; <code>poly_triangulate()</code> / <code>render_mesh()</code></td>
+          <td>Repeating tiled floor textures, elliptical holes cut inside rooms, and boolean union/subtract/intersect/XOR (<code>poly_bool()</code>).</td>
         </tr>
       </tbody>
     </table>
@@ -548,10 +548,10 @@
     </div>
 
     <p><strong>Step 5 — Guaranteed Bracket <code>[lo, hi]</code> &amp; 6 Safeguarded Newton-Bisection Steps</strong></p>
-    <p>For <code>p<sub>y</sub> &gt; 0</code>, compute <code>u = p<sub>x</sub><sup>2</sup> + (p<sub>y</sub> / e<sub>1</sub>)<sup>2</sup></code> (<code>&lt; 1</code> inside, <code>&#x2265; 1</code> outside). We get a mathematically guaranteed initial bracket where <code>g(lo) &#x2265; 0 &#x2265; g(hi)</code>:</p>
+    <p>Before iterating, <code>sd_ellipse()</code> handles degenerate flat segments (<code>e<sub>1</sub> &#x2264; 10<sup>&#x2212;5</sup></code>), the minor axis (<code>p<sub>x</sub> = 0 &#x21D2; (p<sub>y</sub> &#x2212; e<sub>1</sub>)&#x00B7;e<sub>0</sub></code>), and the major axis analytically. For <code>p<sub>x</sub>, p<sub>y</sub> &gt; 0</code>, compute <code>u = p<sub>x</sub><sup>2</sup> + (p<sub>y</sub> / e<sub>1</sub>)<sup>2</sup></code> (<code>&lt; 1</code> inside, <code>&#x2265; 1</code> outside) and a tightened convex-side lower bound so Newton marches monotonically toward <code>&#x03C4;*</code> across <code>1:1 .. 1000:1</code> aspects:</p>
     <ul>
-      <li><strong>Inside (<code>u &lt; 1</code>)</strong>: <code>lo = n<sub>y</sub></code> (here <code>(n<sub>y</sub>/n<sub>y</sub>)<sup>2</sup> = 1</code> so <code>g(lo) &#x2265; 0</code>), <code>hi = e<sub>1</sub><sup>2</sup></code> (here <code>t = 0</code> so <code>g(hi) = u &#x2212; 1 &lt; 0</code>).</li>
-      <li><strong>Outside (<code>u &#x2265; 1</code>)</strong>: <code>lo = max(n<sub>y</sub>, e<sub>1</sub><sup>2</sup>)</code> (both give <code>g &#x2265; 0</code>), <code>hi = &#x2016;(n<sub>x</sub>, n<sub>y</sub>)&#x2016;</code> (since <code>d<sub>2</sub> &#x2265; 0</code>, <code>(n<sub>x</sub>/(hi+d<sub>2</sub>))<sup>2</sup> + (n<sub>y</sub>/hi)<sup>2</sup> &#x2264; 1</code> so <code>g(hi) &#x2264; 0</code>).</li>
+      <li><strong>Inside (<code>u &lt; 1</code>)</strong>: <code>lo = max(n<sub>y</sub>, &#x2016;(n<sub>x</sub>, n<sub>y</sub>)&#x2016; &#x2212; d<sub>2</sub>)</code>, <code>hi = e<sub>1</sub><sup>2</sup></code> (starting at <code>&#x03C4; = lo</code>).</li>
+      <li><strong>Outside (<code>u &#x2265; 1</code>)</strong>: <code>lo = max(max(n<sub>y</sub>, &#x2016;(n<sub>x</sub>, n<sub>y</sub>)&#x2016; &#x2212; d<sub>2</sub>), e<sub>1</sub><sup>2</sup>)</code>, <code>hi = &#x2016;(n<sub>x</sub>, n<sub>y</sub>)&#x2016;</code> (starting at <code>&#x03C4; = lo</code>).</li>
     </ul>
     <p>Repeat 6 times:</p>
     <ol>
@@ -609,10 +609,11 @@
             <mfrac>
               <mi>&#x03C0;</mi>
               <mrow>
-                <mi>arccos</mi>
+                <mn>2</mn><mi>arcsin</mi>
                 <mo>(</mo>
-                <mn>1</mn><mo>&#x2212;</mo>
-                <mfrac><mi>tol</mi><mrow><mi>max</mi><mo>(</mo><msub><mi>r</mi><mi>x</mi></msub><mo>,</mo><msub><mi>r</mi><mi>y</mi></msub><mo>)</mo></mrow></mfrac>
+                <msqrt>
+                  <mfrac><mi>tol</mi><mrow><mn>2</mn><mi>max</mi><mo>(</mo><msub><mi>r</mi><mi>x</mi></msub><mo>,</mo><msub><mi>r</mi><mi>y</mi></msub><mo>)</mo></mrow></mfrac>
+                </msqrt>
                 <mo>)</mo>
               </mrow>
             </mfrac>
@@ -620,7 +621,7 @@
           </mrow>
         </mrow>
       </math>
-      <div class="eq-note"><code>N</code> is clamped to <code>[8, 512]</code> so tiny ellipses stay smooth and extreme fuzz inputs never blow up memory.</div>
+      <div class="eq-note"><code>geom_arc_steps()</code> uses the exact half-angle form <code>1 &#x2212; cos(&#x03C0;/N) = 2&#x00B7;sin&#x00B2;(&#x03C0;/(2N))</code> to avoid floating-point cancellation when <code>tol &#x226A; r<sub>max</sub></code>. <code>N</code> is clamped to <code>[8, 512]</code> (<code>curve_ellipse_min..max</code>) so tiny ellipses stay smooth and extreme fuzz inputs never blow up memory.</div>
     </div>
     <div class="diagram">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 250" width="840" height="250" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">

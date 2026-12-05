@@ -44,16 +44,17 @@ resources baked in.
 ## Current Status
 
 The foundational layers are complete and covered by isolated unit, sanitizer,
-Valgrind, analyzer, and fuzz/AFL test suites (`test/*_test.c`): `utils`
-(`arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`,
-`config`/`token`, `image`, `str`, `color`, `fs`, `rng`), `geom` (adaptive curve
-flattening, path stroke extrusion, multi-ring polygons, earcut triangulation,
-and Martinez-Rueda-Feito boolean operations), `engine` (windowed
-HiDPI GLFW + headless EGL context, OpenGL 4.5 DSA SSBO quad/mesh renderer with
-clip/projection stacks, analytic SDF primitives (`render_rect`, `render_line`,
-`render_circle`, `render_ellipse`), path and polygon meshes (`render_path`, `render_poly`),
-linear/sRGB premultiplied compositing, and nested `render_target` FBOs, hybrid
-raster/SDF FreeType atlas, one-shot `worker` threads), `ui` (proportional
-layout and widgets), `ux` (slot manager, toolbar skeleton, showcase panel,
-and S-expression automation/capture scripts), and `editor/coord`. Next steps build out `editor` map authoring and `ux` views (see
-[architecture.md](architecture.md) and [todo.md](todo.md)).
+Valgrind, analyzer, and fuzz/AFL test suites (`test/*_test.c`): `utils` (`arr`,
+`vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `config`/`token`, `image`,
+`str`, `color`, `fs`, `rng`), `geom` (adaptive curve flattening, path stroke
+extrusion, multi-ring polygons, earcut triangulation, and Martinez-Rueda-Feito
+boolean operations), `engine` (windowed HiDPI GLFW + headless EGL context,
+OpenGL 4.5 DSA SSBO quad/mesh renderer with clip/projection stacks, analytic SDF
+primitives (`render_rect`, `render_line`, `render_circle`, `render_ellipse`),
+path and polygon meshes (`render_path`, `render_poly`), linear/sRGB
+premultiplied compositing, and nested `render_target` FBOs, hybrid raster/SDF
+FreeType atlas, one-shot `worker` threads), `ui` (proportional layout and
+widgets), `ux` (slot manager, toolbar skeleton, showcase panel, and S-expression
+automation/capture scripts), and `editor/coord`. Next steps build out `editor`
+map authoring and `ux` views (see [architecture.md](architecture.md) and
+[todo.md](todo.md)).

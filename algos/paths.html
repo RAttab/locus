@@ -302,7 +302,13 @@
           <msub><mi>l</mi><mi>m</mi></msub><mo>&gt;</mo><mi>miter_limit</mi><mo>&#x22C5;</mo><mi>h</mi>
         </mrow>
       </math>
-      <div class="eq-note"><strong>Why <code>l<sub>m</sub> = h / (m&#x0302; &#x00B7; n&#x0302;<sub>1</sub>)</code>?</strong> The outer miter point <code>P + l<sub>m</sub>&#x00B7;m&#x0302;</code> must sit perpendicular distance <code>h</code> away from segment 1, so projecting <code>l<sub>m</sub>&#x00B7;m&#x0302;</code> onto <code>n&#x0302;<sub>1</sub></code> gives <code>l<sub>m</sub>(m&#x0302; &#x00B7; n&#x0302;<sub>1</sub>) = h</code>. On acute bends where the <em>inner</em> miter would overshoot the adjacent segment length, clamp the inner join to <code>P</code> to avoid self-folding triangles.</div>
+      <div class="eq-note"><strong>Why <code>l<sub>m</sub> = h / (m&#x0302; &#x00B7; n&#x0302;<sub>1</sub>)</code>?</strong> The outer miter point <code>P + l<sub>m</sub>&#x00B7;m&#x0302;</code> must sit perpendicular distance <code>h</code> away from segment 1, so projecting <code>l<sub>m</sub>&#x00B7;m&#x0302;</code> onto <code>n&#x0302;<sub>1</sub></code> gives <code>l<sub>m</sub>(m&#x0302; &#x00B7; n&#x0302;<sub>1</sub>) = h</code>. Three robustness steps in <code>src/geom/path.c</code> keep every corner fold-free:
+        <ol style="margin:6px 0 0 18px;padding:0;">
+          <li><strong>Inner-miter clamp</strong>: On acute bends where the inner miter would overshoot the adjacent segment length, clamp the inner join to <code>P</code>.</li>
+          <li><strong>180&#x00B0; hairpin U-turns</strong> (<code>path_extrude_hairpin</code>): Reversing segments emit a semicircular round cap (<code>path_join_round</code>) or flush butt/bevel seam rather than dividing by a near-zero bisector.</li>
+          <li><strong>Concave-quad diagonal flip</strong> (<code>path_extrude_emit_seg_quad</code>): When an outer miter + clamped inner corner makes a segment quad concave, flip the diagonal from <code>(v<sub>0</sub>, v<sub>2</sub>)</code> to <code>(v<sub>1</sub>, v<sub>3</sub>)</code> so both emitted triangles stay CW non-negative area.</li>
+        </ol>
+      </div>
     </div>
     <div class="diagram">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 305" width="880" height="305" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
@@ -394,7 +400,7 @@
           <msub><mi>u</mi><mi>i</mi></msub><mo>=</mo><mfrac><msub><mi>s</mi><mi>i</mi></msub><mi>tile_len</mi></mfrac>
         </mrow>
       </math>
-      <div class="eq-note">Paired with <code>render_wrap_repeat</code> textures, stone walls, rope bridges, rivers, and dashed trails repeat seamlessly around arbitrary curves with zero stretching. The exact same ribbon extruder strokes both open <code>struct path</code> polylines (<code>closed = false</code>) and every ring of a <code>struct poly</code> (<code>closed = true</code>).</div>
+      <div class="eq-note">Paired with <code>render_wrap_repeat</code> textures, stone walls, rope bridges, rivers, and dashed trails repeat seamlessly around arbitrary curves with zero stretching. The 5-stage pipeline in <code>path_extrude_ring_append()</code> handles both open <code>struct path</code> polylines (including single-point square/round stamps) and closed <code>poly_extrude_rings()</code> (first normalizing outer rings CW and holes CCW so <code>path_align_left</code> consistently points outward on outer walls and inward into holes), with a <code>1 &lt;&lt; 20</code> vertex budget (<code>path_has_budget()</code>) that rolls back atomically on overflow.</div>
     </div>
     <div class="diagram">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 305" width="880" height="305" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
@@ -402,7 +408,7 @@
 
   <!-- Panel 1: Open-Path End Caps -->
   <g>
-    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Open-Path End Caps (enum render_cap)</text>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Open-Path End Caps (enum path_cap)</text>
     <text x="20" y="46" fill="#94a3b8" font-size="11.5">Matches render_line() caps; closed loops skip caps</text>
 
     <!-- Butt cap -->

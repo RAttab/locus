@@ -193,7 +193,7 @@
       <div class="intuition-title">Intuition</div>
       <p>Map authors want fast, low-clutter controls—grabbing a wall midpoint to bow an arch, or clicking points along a cave wall—while the renderer just wants flat polylines. All four curve types below flatten into the exact same point stream within a caller-chosen error tolerance, so editor UX stays simple without sacrificing geometry quality.</p>
     </div>
-    <p>Every curve primitive in <code>src/geom/curve.{h,c}</code> adaptively flattens into <code>struct pt2</code> polyline vertices with maximum chord deviation <code>&#x2264; tol</code>, feeding directly into <code>struct path</code> (ribbon strokes) and <code>struct poly</code> (<code>poly_triangulate()</code>). Separating editor UX from low-level flattening lets Locus support both architectural precision and zero-handle organic drawing:</p>
+    <p>Every curve primitive in <code>src/geom/curve.{h,c}</code> adaptively flattens into <code>struct pt</code> polyline vertices with maximum chord deviation <code>&#x2264; tol</code> (default <code>geom_default_tol = 0.25</code>), feeding directly into <code>struct path</code> (ribbon strokes) and <code>struct poly</code> (<code>poly_triangulate()</code>). Exact parametric splitters (<code>curve_bulge_split()</code>, <code>curve_quad_split()</code>, <code>curve_cubic_split()</code>) also split any curve cleanly at arbitrary <code>t &#x2208; (0, 1)</code> for interactive mid-curve editing:</p>
     <table>
       <thead>
         <tr><th>Primitive</th><th>Controls per Segment</th><th>Editing Feel</th><th>Ideal TTRPG Use Case</th></tr>
@@ -253,7 +253,7 @@
                 <mo>&#x2308;</mo>
                 <mfrac>
                   <mrow><mo>|</mo><mi>&#x03B8;</mi><mo>|</mo></mrow>
-                  <mrow><mn>2</mn><mi>arccos</mi><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mfrac><mi>tol</mi><mi>R</mi></mfrac><mo>)</mo></mrow>
+                  <mrow><mn>4</mn><mi>arcsin</mi><mo>(</mo><msqrt><mfrac><mi>tol</mi><mrow><mn>2</mn><mi>R</mi></mrow></mfrac></msqrt><mo>)</mo></mrow>
                 </mfrac>
                 <mo>&#x2309;</mo>
               </mrow>
@@ -261,7 +261,7 @@
           </mtr>
         </mtable>
       </math>
-      <div class="eq-note">When <code>|b| &lt; 10<sup>&#x2212;6</sup></code>, emit a straight edge <code>P<sub>1</sub></code> directly (avoiding <code>1 / b</code>). Note that <code>d<sub>c</sub></code> automatically flips sign when <code>|b| &gt; 1</code> (arcs &gt; 180&#x00B0;), so the exact same formula handles every arc from 0&#x00B0; to nearly 360&#x00B0;.</div>
+      <div class="eq-note"><code>geom_arc_steps()</code> uses the exact half-angle identity <code>1 &#x2212; cos(&#x0394;&#x03B8;/2) = 2&#x00B7;sin&#x00B2;(&#x0394;&#x03B8;/4)</code> (avoiding cancellation in <code>arccos(1 &#x2212; tol/R)</code> when <code>tol &#x226A; R</code>), clamped to <code>[1, 1024]</code>. When <code>|b| &lt; 10<sup>&#x2212;6</sup></code>, emit a straight edge <code>P<sub>1</sub></code> directly; <code>d<sub>c</sub></code> automatically flips sign when <code>|b| &gt; 1</code> (arcs &gt; 180&#x00B0;).</div>
     </div>
     <div class="diagram">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 350" width="860" height="350" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
