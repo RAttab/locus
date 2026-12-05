@@ -11,7 +11,7 @@
 // -----------------------------------------------------------------------------
 
 constexpr uint64_t test_fuzz_default_seed = 0x4c4f43555346555aULL;
-constexpr uint64_t test_fuzz_default_timeout_ms = 5000;
+constexpr uint64_t test_default_timeout_ms = 5000;
 
 enum test_fuzz_mode : uint8_t
 {
@@ -20,7 +20,7 @@ enum test_fuzz_mode : uint8_t
     test_fuzz_mode_afl,
 };
 
-struct test_fuzz_watchdog
+struct test_watchdog
 {
     bool started;
     bool stop;
@@ -28,9 +28,11 @@ struct test_fuzz_watchdog
     pthread_mutex_t mu;
     pthread_cond_t cv;
 
-    locus_atomic(bool) active;
-    locus_atomic(uint64_t) tick;
-    locus_atomic(size_t) iter;
+    bool active;
+    bool in_fuzz;
+    uint64_t timeout_ms;
+    uint64_t armed_ns;
+    size_t iter;
 
     const char *case_name;
     const char *prog;
@@ -57,7 +59,6 @@ struct test_fuzz_state
         size_t len;
         const char *path;
     } input;
-    struct test_fuzz_watchdog watchdog;
 };
 
 

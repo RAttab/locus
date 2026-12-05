@@ -98,12 +98,12 @@ static void test_print_usage(const char *prog)
            "      --no-fuzz          Run only non-fuzz test cases\n"
            "      --seed <u64|random> Set fuzz PRNG root seed (decimal, 0x..., or random)\n"
            "      --iters <n>        Override fuzz iteration count (>= 1)\n"
-           "      --timeout <ms>     Per-iteration fuzz timeout in ms (0 disables, default %" PRIu64 ")\n"
+           "      --timeout <ms>     Per-case / fuzz-iteration timeout in ms (0 disables, default %" PRIu64 ")\n"
            "      --afl              Run single matched case in AFL++ persistent mode\n"
            "      --input <path>     Run fuzz case once with raw input bytes from <path>\n"
            "  -h, --help             Show this help message\n",
            prog ? prog : "test",
-           test_fuzz_default_timeout_ms);
+           test_default_timeout_ms);
 }
 
 static bool test_filter_push(
@@ -130,7 +130,7 @@ static int test_cli_parse(int argc, char **argv, struct test_cli *cli)
         .prog = (argc > 0 && argv && argv[0]) ? argv[0] : "test",
         .fuzz = {
             .seed = test_fuzz_default_seed,
-            .timeout_ms = test_fuzz_default_timeout_ms,
+            .timeout_ms = test_default_timeout_ms,
         },
     };
 
@@ -304,11 +304,12 @@ static bool test_run_case(
     test_fuzz_case_reset();
 
     if (!use_afl) test_stderr_begin(cap);
+    test_watchdog_begin_case(tc->name);
     tc->fn();
+    test_watchdog_end_case();
     if (!use_afl) test_stderr_end(cap, test_ctx.asserts.case_failures > 0);
 
     test_ctx.scope.len = 0;
-    test_fuzz_watchdog_disarm();
     test_ctx.runner.case_name = nullptr;
     return test_ctx.asserts.case_failures == 0;
 }
@@ -323,7 +324,7 @@ static int test_run_suites(
         .err.fd = -1,
         .fuzz = {
             .root_seed = test_fuzz_default_seed,
-            .timeout_ms = test_fuzz_default_timeout_ms,
+            .timeout_ms = test_default_timeout_ms,
         },
     };
 

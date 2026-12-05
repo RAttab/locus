@@ -91,6 +91,7 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --track-origins=yes
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --trace-children=yes
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --error-exitcode=1
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
+VALGRIND_TEST_ARGS ?= --timeout 30000
 
 OBJECTS_LOCUS := common utils geom editor ui ux engine
 OBJECTS_NO_ENGINE := $(filter-out engine,$(OBJECTS_LOCUS))
@@ -247,7 +248,7 @@ $(PREFIX)/vg/test/engine: $(PREFIX)/vg/obj/test-engine.o $(PREFIX)/vg/obj/test.o
 
 valgrind-%: $(PREFIX)/vg/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
-	@valgrind $(VALGRIND_FLAGS) $< $(TEST_ARGS)
+	@valgrind $(VALGRIND_FLAGS) $< $(VALGRIND_TEST_ARGS) $(TEST_ARGS)
 
 valgrind-run: $(PREFIX)/vg/locus
 	@echo -e "\e[32m[run]\e[0m $@"

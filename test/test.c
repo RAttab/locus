@@ -33,13 +33,14 @@ struct test_state
     struct test_assert_state asserts;
     struct test_scope_state scope;
     struct test_fuzz_state fuzz;
+    struct test_watchdog watchdog;
 };
 
 static struct test_state test_ctx = {
     .err.fd = -1,
     .fuzz = {
         .root_seed = test_fuzz_default_seed,
-        .timeout_ms = test_fuzz_default_timeout_ms,
+        .timeout_ms = test_default_timeout_ms,
     },
 };
 

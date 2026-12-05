@@ -22,18 +22,20 @@ static void test_fuzz_case_reset(void)
 // watchdog
 // -----------------------------------------------------------------------------
 
-static bool test_fuzz_watchdog_enabled(void)
+static bool test_watchdog_enabled(void)
 {
     return test_ctx.fuzz.mode != test_fuzz_mode_afl &&
            test_ctx.fuzz.timeout_ms > 0;
 }
 
-static uint64_t test_timespec_ns(struct timespec ts)
+static uint64_t test_monotonic_ns(void)
 {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t) ts.tv_sec * 1000000000ULL + (uint64_t) ts.tv_nsec;
 }
 
-static struct timespec test_fuzz_deadline(struct timespec now, uint64_t wait_ms)
+static struct timespec test_watchdog_deadline(struct timespec now, uint64_t wait_ms)
 {
     uint64_t ns = (uint64_t) now.tv_nsec + wait_ms * 1000000ULL;
     return (struct timespec) {
@@ -42,162 +44,194 @@ static struct timespec test_fuzz_deadline(struct timespec now, uint64_t wait_ms)
     };
 }
 
-[[noreturn]] static void test_fuzz_watchdog_abort(
-        struct test_fuzz_watchdog *wd,
+[[noreturn]] static void test_watchdog_abort(
+        const struct test_watchdog *wd,
         uint64_t timeout_ms)
 {
     const char *name = wd->case_name ? wd->case_name : "<unknown>";
     const char *prog = wd->prog ? wd->prog : "test";
-    size_t iter = atomic_load_explicit(&wd->iter, memory_order_acquire);
+    int fd = wd->out_fd >= 0 ? wd->out_fd : STDERR_FILENO;
 
-    if (wd->mode == test_fuzz_mode_input) {
+    if (!wd->in_fuzz) {
+        dprintf(fd,
+                "[TEST] %s timed out after %" PRIu64 " ms\n"
+                "  repro: %s -x %s\n",
+                name, timeout_ms,
+                prog, name);
+    }
+    else if (wd->mode == test_fuzz_mode_input) {
         const char *input = wd->input_path ? wd->input_path : "<mem>";
-        dprintf(wd->out_fd,
+        dprintf(fd,
                 "[FUZZ] %s timed out after %" PRIu64 " ms (input=%s len=%zu)\n"
                 "  repro: %s -x %s --input %s\n",
                 name, timeout_ms, input, wd->input_len,
                 prog, name, input);
     }
     else {
-        dprintf(wd->out_fd,
+        dprintf(fd,
                 "[FUZZ] %s timed out after %" PRIu64 " ms at iter=%zu/%zu "
                 "(seed=0x%016" PRIx64 " case=0x%016" PRIx64 ")\n"
                 "  repro: %s -x %s --seed 0x%016" PRIx64 " --iters %zu\n",
-                name, timeout_ms, iter, wd->iters,
+                name, timeout_ms, wd->iter, wd->iters,
                 wd->root_seed, wd->case_seed,
-                prog, name, wd->root_seed, iter + 1);
+                prog, name, wd->root_seed, wd->iter + 1);
     }
 
     abort();
 }
 
-static void *test_fuzz_watchdog_main(void *arg)
+static void *test_watchdog_main(void *arg)
 {
-    struct test_fuzz_watchdog *wd = arg;
-    uint64_t timeout_ms = test_ctx.fuzz.timeout_ms;
+    struct test_watchdog *wd = arg;
+    pthread_mutex_lock(&wd->mu);
+
+    uint64_t timeout_ms = wd->timeout_ms;
     uint64_t timeout_ns = 0;
     if (ckd_mul(&timeout_ns, timeout_ms, 1000000ULL))
         timeout_ns = UINT64_MAX;
-
     uint64_t poll_ms = locus_bound(timeout_ms / 4, 1ULL, 50ULL);
-    uint64_t last_tick = 0;
-    uint64_t stuck_since_ns = 0;
 
-    pthread_mutex_lock(&wd->mu);
     while (!wd->stop) {
         struct timespec now = {0};
         clock_gettime(CLOCK_MONOTONIC, &now);
-        struct timespec deadline = test_fuzz_deadline(now, poll_ms);
+        struct timespec deadline = test_watchdog_deadline(now, poll_ms);
 
         int rc = pthread_cond_timedwait(&wd->cv, &wd->mu, &deadline);
         if (wd->stop) break;
         if (rc != 0 && rc != ETIMEDOUT) continue;
+        if (!wd->active) continue;
 
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        uint64_t now_ns = test_timespec_ns(now);
-
-        if (!atomic_load_explicit(&wd->active, memory_order_acquire)) {
-            stuck_since_ns = 0;
-            continue;
-        }
-
-        uint64_t tick = atomic_load_explicit(&wd->tick, memory_order_acquire);
-        if (stuck_since_ns == 0 || tick != last_tick) {
-            last_tick = tick;
-            stuck_since_ns = now_ns;
-            continue;
-        }
-
-        if (now_ns <= stuck_since_ns || (now_ns - stuck_since_ns) < timeout_ns)
+        uint64_t now_ns = test_monotonic_ns();
+        if (now_ns <= wd->armed_ns || (now_ns - wd->armed_ns) < timeout_ns)
             continue;
 
-        if (!atomic_load_explicit(&wd->active, memory_order_acquire) ||
-            atomic_load_explicit(&wd->tick, memory_order_acquire) != last_tick)
-        {
-            stuck_since_ns = 0;
-            continue;
-        }
-
-        test_fuzz_watchdog_abort(wd, timeout_ms);
+        test_watchdog_abort(wd, timeout_ms);
     }
+
     pthread_mutex_unlock(&wd->mu);
     return nullptr;
 }
 
-static void test_fuzz_watchdog_bind(const struct test_fuzz *fz)
+static void test_watchdog_ensure_started(struct test_watchdog *wd)
 {
-    if (!test_fuzz_watchdog_enabled()) return;
+    if (wd->started) return;
 
-    struct test_fuzz_watchdog *wd = &test_ctx.fuzz.watchdog;
-    atomic_store_explicit(&wd->active, false, memory_order_release);
-
-    if (!wd->started) {
-        if (pthread_mutex_init(&wd->mu, nullptr) != 0) {
-            fprintf(test_out(), "error: failed to init fuzz watchdog mutex\n");
-            abort();
-        }
-
-        pthread_condattr_t attr;
-        if (pthread_condattr_init(&attr) != 0) {
-            fprintf(test_out(), "error: failed to init fuzz watchdog condattr\n");
-            abort();
-        }
-        if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) != 0 ||
-            pthread_cond_init(&wd->cv, &attr) != 0)
-        {
-            pthread_condattr_destroy(&attr);
-            fprintf(test_out(), "error: failed to init fuzz watchdog cond\n");
-            abort();
-        }
-        pthread_condattr_destroy(&attr);
+    if (pthread_mutex_init(&wd->mu, nullptr) != 0) {
+        fprintf(test_out(), "error: failed to init test watchdog mutex\n");
+        abort();
     }
 
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr) != 0) {
+        fprintf(test_out(), "error: failed to init test watchdog condattr\n");
+        abort();
+    }
+    if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) != 0 ||
+        pthread_cond_init(&wd->cv, &attr) != 0)
+    {
+        pthread_condattr_destroy(&attr);
+        fprintf(test_out(), "error: failed to init test watchdog cond\n");
+        abort();
+    }
+    pthread_condattr_destroy(&attr);
+
     pthread_mutex_lock(&wd->mu);
-    wd->case_name = test_ctx.runner.case_name;
+    wd->stop = false;
+    wd->active = false;
+    wd->in_fuzz = false;
+    wd->timeout_ms = test_ctx.fuzz.timeout_ms;
+    if (pthread_create(&wd->thread, nullptr, test_watchdog_main, wd) != 0) {
+        pthread_mutex_unlock(&wd->mu);
+        fprintf(test_out(), "error: failed to spawn test watchdog thread\n");
+        abort();
+    }
+    wd->started = true;
+    pthread_mutex_unlock(&wd->mu);
+}
+
+static void test_watchdog_begin_case(const char *case_name)
+{
+    if (!test_watchdog_enabled()) return;
+
+    struct test_watchdog *wd = &test_ctx.watchdog;
+    test_watchdog_ensure_started(wd);
+
+    pthread_mutex_lock(&wd->mu);
+    wd->case_name = case_name;
     wd->prog = test_ctx.runner.prog;
+    wd->out_fd = test_ctx.err.out ? fileno(test_ctx.err.out) : STDERR_FILENO;
+    wd->in_fuzz = false;
+    wd->iter = 0;
+    wd->mode = test_ctx.fuzz.mode;
+    wd->root_seed = test_ctx.fuzz.root_seed;
+    wd->case_seed = 0;
+    wd->iters = 0;
+    wd->input_path = test_ctx.fuzz.input.path;
+    wd->input_len = 0;
+    wd->armed_ns = test_monotonic_ns();
+    wd->active = true;
+    pthread_mutex_unlock(&wd->mu);
+}
+
+static void test_watchdog_bind_fuzz(const struct test_fuzz *fz)
+{
+    if (!test_watchdog_enabled()) return;
+
+    struct test_watchdog *wd = &test_ctx.watchdog;
+    pthread_mutex_lock(&wd->mu);
     wd->mode = fz->mode;
     wd->root_seed = fz->root_seed;
     wd->case_seed = fz->case_seed;
     wd->iters = fz->iters;
     wd->input_path = test_ctx.fuzz.input.path;
     wd->input_len = fz->input.len;
-    wd->out_fd = test_ctx.err.out ? fileno(test_ctx.err.out) : STDERR_FILENO;
-
-    if (!wd->started) {
-        if (pthread_create(&wd->thread, nullptr, test_fuzz_watchdog_main, wd) != 0) {
-            pthread_mutex_unlock(&wd->mu);
-            fprintf(test_out(), "error: failed to spawn fuzz watchdog thread\n");
-            abort();
-        }
-        wd->started = true;
-    }
     pthread_mutex_unlock(&wd->mu);
 }
 
-static void test_fuzz_watchdog_arm(size_t iter)
+static void test_watchdog_arm_fuzz(size_t iter)
 {
-    if (!test_fuzz_watchdog_enabled()) return;
+    if (!test_watchdog_enabled()) return;
 
-    struct test_fuzz_watchdog *wd = &test_ctx.fuzz.watchdog;
-    atomic_store_explicit(&wd->iter, iter, memory_order_relaxed);
-    atomic_fetch_add_explicit(&wd->tick, 1, memory_order_release);
-    atomic_store_explicit(&wd->active, true, memory_order_release);
+    struct test_watchdog *wd = &test_ctx.watchdog;
+    pthread_mutex_lock(&wd->mu);
+    wd->in_fuzz = true;
+    wd->iter = iter;
+    wd->armed_ns = test_monotonic_ns();
+    wd->active = true;
+    pthread_mutex_unlock(&wd->mu);
 }
 
-static void test_fuzz_watchdog_disarm(void)
+static void test_watchdog_leave_fuzz(void)
 {
-    if (!test_fuzz_watchdog_enabled()) return;
-    atomic_store_explicit(&test_ctx.fuzz.watchdog.active, false, memory_order_release);
+    if (!test_watchdog_enabled()) return;
+
+    struct test_watchdog *wd = &test_ctx.watchdog;
+    pthread_mutex_lock(&wd->mu);
+    wd->in_fuzz = false;
+    wd->armed_ns = test_monotonic_ns();
+    pthread_mutex_unlock(&wd->mu);
 }
 
-static void test_fuzz_watchdog_shutdown(void)
+static void test_watchdog_end_case(void)
 {
-    struct test_fuzz_watchdog *wd = &test_ctx.fuzz.watchdog;
+    if (!test_watchdog_enabled()) return;
+
+    struct test_watchdog *wd = &test_ctx.watchdog;
+    pthread_mutex_lock(&wd->mu);
+    wd->active = false;
+    wd->in_fuzz = false;
+    wd->case_name = nullptr;
+    pthread_mutex_unlock(&wd->mu);
+}
+
+static void test_watchdog_shutdown(void)
+{
+    struct test_watchdog *wd = &test_ctx.watchdog;
     if (!wd->started) return;
 
-    atomic_store_explicit(&wd->active, false, memory_order_release);
-
     pthread_mutex_lock(&wd->mu);
+    wd->active = false;
+    wd->in_fuzz = false;
     wd->stop = true;
     pthread_cond_signal(&wd->cv);
     pthread_mutex_unlock(&wd->mu);
@@ -205,16 +239,16 @@ static void test_fuzz_watchdog_shutdown(void)
     pthread_join(wd->thread, nullptr);
     pthread_cond_destroy(&wd->cv);
     pthread_mutex_destroy(&wd->mu);
-    wd->started = false;
+    *wd = (struct test_watchdog) {0};
 }
 
 static void test_fuzz_shutdown(void)
 {
-    test_fuzz_watchdog_shutdown();
+    test_watchdog_shutdown();
     free(test_ctx.fuzz.input.data);
     test_ctx.fuzz = (struct test_fuzz_state) {
         .root_seed = test_fuzz_default_seed,
-        .timeout_ms = test_fuzz_default_timeout_ms,
+        .timeout_ms = test_default_timeout_ms,
     };
 }
 
@@ -358,7 +392,7 @@ struct test_fuzz test_fuzz_open_at(struct test_loc loc, size_t default_iters)
         if (fz.iters == 0) fz.iters = 1;
     }
 
-    test_fuzz_watchdog_bind(&fz);
+    test_watchdog_bind_fuzz(&fz);
     return fz;
 }
 
@@ -366,14 +400,14 @@ bool test_fuzz_next(struct test_fuzz *fz)
 {
     assert(fz);
     if (fz->phase == test_fuzz_phase_done) {
-        test_fuzz_watchdog_disarm();
+        test_watchdog_leave_fuzz();
         return false;
     }
 
     if (fz->phase == test_fuzz_phase_running) {
         if (fz->mode != test_fuzz_mode_afl) test_scope_pop();
         if (test_ctx.asserts.case_failures > fz->start_failures) {
-            test_fuzz_watchdog_disarm();
+            test_watchdog_leave_fuzz();
             if (fz->mode == test_fuzz_mode_prng) test_fuzz_print_repro(fz);
             fz->phase = test_fuzz_phase_done;
             return false;
@@ -381,7 +415,7 @@ bool test_fuzz_next(struct test_fuzz *fz)
         fz->iter++;
     }
     else if (test_ctx.asserts.case_failures > fz->start_failures) {
-        test_fuzz_watchdog_disarm();
+        test_watchdog_leave_fuzz();
         fz->phase = test_fuzz_phase_done;
         return false;
     }
@@ -397,7 +431,7 @@ bool test_fuzz_next(struct test_fuzz *fz)
     }
 
     if (fz->iter >= fz->iters) {
-        test_fuzz_watchdog_disarm();
+        test_watchdog_leave_fuzz();
         fz->phase = test_fuzz_phase_done;
         return false;
     }
@@ -414,14 +448,14 @@ bool test_fuzz_next(struct test_fuzz *fz)
     }
 
     fz->phase = test_fuzz_phase_running;
-    test_fuzz_watchdog_arm(fz->iter);
+    test_watchdog_arm_fuzz(fz->iter);
     return true;
 }
 
 void test_fuzz_close(struct test_fuzz *fz)
 {
     if (!fz) return;
-    test_fuzz_watchdog_disarm();
+    test_watchdog_leave_fuzz();
 
     if (fz->phase == test_fuzz_phase_running) {
         if (fz->mode != test_fuzz_mode_afl) test_scope_pop();
