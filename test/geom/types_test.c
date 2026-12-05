@@ -192,6 +192,14 @@ static void t_types_bbox_basics(void)
     types_check_pt_near(test_loc_here(), bbox_center(inv), make_pt(30.0, 50.0), 1e-12);
     types_check_pt_near(test_loc_here(), bbox_half(inv), make_pt(-20.0, -30.0), 1e-12);
 
+    struct bbox wide = make_bbox(-1e308, -1e308, 1e308, 1e308);
+    expect(bbox_finite(wide));
+    expect(!bbox_empty(wide));
+    expect(pt_finite(bbox_center(wide)));
+    types_check_pt_near(test_loc_here(), bbox_center(wide), pt_nil(), 0.0);
+    expect(pt_finite(bbox_half(wide)));
+    types_check_pt_near(test_loc_here(), bbox_half(wide), make_pt(1e308, 1e308), 0.0);
+
     expect(bbox_empty(make_bbox(10.0, 20.0, 10.0, 80.0)));
     expect(bbox_empty(make_bbox(10.0, 20.0, 50.0, 20.0)));
     expect(bbox_empty(make_bbox(50.0, 20.0, 10.0, 80.0)));

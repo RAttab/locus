@@ -26,15 +26,13 @@ static inline bool geom_norm_from_bbox(
 {
     if (!any || !out || !bbox_finite(bb)) return false;
 
-    double cx = 0.5 * bb.x0 + 0.5 * bb.x1;
-    double cy = 0.5 * bb.y0 + 0.5 * bb.y1;
-    double half_x = 0.5 * bb.x1 - 0.5 * bb.x0;
-    double half_y = 0.5 * bb.y1 - 0.5 * bb.y0;
-    double half_span = fmax(half_x, half_y);
-    if (!f64_is_pos(half_span) || !f64_all_finite(cx, cy, half_x, half_y))
+    struct pt center = bbox_center(bb);
+    struct pt half = bbox_half(bb);
+    double half_span = fmax(half.x, half.y);
+    if (!f64_is_pos(half_span) || !pt_finite(center) || !pt_finite(half))
         return false;
 
-    *out = (struct geom_norm) { .center = make_pt(cx, cy), .half_span = half_span };
+    *out = (struct geom_norm) { .center = center, .half_span = half_span };
     return true;
 }
 

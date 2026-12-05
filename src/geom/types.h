@@ -112,7 +112,7 @@ static inline struct pt bbox_center(struct bbox r)
 }
 static inline struct pt bbox_half(struct bbox r)
 {
-    return make_pt(0.5 * bbox_w(r), 0.5 * bbox_h(r));
+    return make_pt(0.5 * r.x1 - 0.5 * r.x0, 0.5 * r.y1 - 0.5 * r.y0);
 }
 static inline bool bbox_empty(struct bbox r) { return !bbox_finite(r) || r.x1 <= r.x0 || r.y1 <= r.y0; }
 static inline bool bbox_contains(struct bbox r, struct pt p)

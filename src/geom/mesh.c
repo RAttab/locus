@@ -21,15 +21,13 @@ void mesh_uv(struct mesh *m, struct mesh_tile tile)
         double angle = isfinite(tile.angle) ? (double) tile.angle : 0.0;
         double cos_a = cos(angle);
         double sin_a = sin(angle);
+        struct pt origin = make_pt(tile.x, tile.y);
 
         for (size_t i = 0; i < m->verts.len; ++i) {
             struct mesh_vert *v = &m->verts.v[i];
-            double dx = v->x - tile.x;
-            double dy = v->y - tile.y;
-            double lx =  dx * cos_a + dy * sin_a;
-            double ly = -dx * sin_a + dy * cos_a;
-            float u = (float) (lx / tile.w);
-            float vv = (float) (ly / tile.h);
+            struct pt local = pt_rot(pt_sub(mesh_vert_pt(*v), origin), cos_a, -sin_a);
+            float u = (float) (local.x / tile.w);
+            float vv = (float) (local.y / tile.h);
             v->u = isfinite(u) ? u : 0.0f;
             v->v = isfinite(vv) ? vv : 0.0f;
         }

@@ -322,11 +322,8 @@ void curve_ellipse(
     arr_reserve(out, base_len + n);
     for (size_t i = 0; i < n; ++i) {
         double t = (double) i * step_t;
-        double lx = rx * cos(t);
-        double ly = ry * sin(t);
-        struct pt p = make_pt(
-                center.x + lx * ca - ly * sa,
-                center.y + lx * sa + ly * ca);
+        struct pt local = make_pt(rx * cos(t), ry * sin(t));
+        struct pt p = pt_add(center, pt_rot(local, ca, sa));
         if (!pt_finite(p)) {
             arr_trunc(out, base_len);
             return;

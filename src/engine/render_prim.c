@@ -22,6 +22,16 @@ enum render_quad_kind : uint32_t
     render_quad_ellipse = 4,
 };
 
+static inline float render_stroke_px(struct rgba stroke, float width, double scale)
+{
+    return stroke.a > 0 ? f32_pos_or(width * (float) scale, 0.0f) : 0.0f;
+}
+
+static inline bool render_radii_equal(double a, double b)
+{
+    return fabs(a - b) <= 1e-6 * fmax(a, b);
+}
+
 // Projects an axis-aligned or rotated rectangle (optional rounded corners and
 // inset border) into pass-relative physical pixels and packs a single SDF quad.
 void render_rect(render_layer layer, struct rect dst, struct render_rect_opts opts)
@@ -41,9 +51,7 @@ void render_rect(render_layer layer, struct rect dst, struct render_rect_opts op
     float r = f32_pos_or(opts.radius * (float) xf.s, 0.0f);
     r = locus_min(r, (float) locus_min(half.x, half.y));
 
-    float stroke_px = opts.stroke.a > 0
-        ? f32_pos_or(opts.stroke_width * (float) xf.s, 0.0f)
-        : 0.0f;
+    float stroke_px = render_stroke_px(opts.stroke, opts.stroke_width, xf.s);
 
     float cos_a = 1.0f, sin_a = 0.0f;
     render_angle(opts.angle, &cos_a, &sin_a);
@@ -144,9 +152,7 @@ static void render_push_circle(
     render_angle(opts.angle, &cos_a, &sin_a);
 
     struct rgba edge = rgba_is_nil(opts.edge) ? opts.center : opts.edge;
-    float stroke_px = opts.stroke.a > 0
-        ? f32_pos_or(opts.stroke_width * (float) xf.s, 0.0f)
-        : 0.0f;
+    float stroke_px = render_stroke_px(opts.stroke, opts.stroke_width, xf.s);
     bool has_stroke = stroke_px > 0.0f;
 
     // Packing for quad_prim.frag (quad_kind_circle):
@@ -188,20 +194,15 @@ void render_ellipse(
     if (!pt_finite(center) || !f64_is_pos(rx) || !f64_is_pos(ry)) return;
 
     bool has_inner = f64_is_pos(opts.inner_rx) && f64_is_pos(opts.inner_ry);
-    bool outer_circle = fabs(rx - ry) <= 1e-6 * fmax(rx, ry);
-    bool inner_circle = !has_inner
-        || fabs(opts.inner_rx - opts.inner_ry) <= 1e-6 * fmax(opts.inner_rx, opts.inner_ry);
-    if (outer_circle && inner_circle) {
+    if (render_radii_equal(rx, ry) &&
+        (!has_inner || render_radii_equal(opts.inner_rx, opts.inner_ry)))
+    {
         render_push_circle(layer, center, 0.5 * (rx + ry),
                 has_inner ? 0.5 * (opts.inner_rx + opts.inner_ry) : 0.0,
                 (struct render_circle_opts) {
-                    .center = opts.fill,
-                    .edge = opts.edge,
-                    .stroke = opts.stroke,
-                    .stroke_width = opts.stroke_width,
-                    .angle = opts.angle,
-                    .blend = opts.blend,
-                    .area = opts.area,
+                    .center = opts.fill, .edge = opts.edge,
+                    .stroke = opts.stroke, .stroke_width = opts.stroke_width,
+                    .angle = opts.angle, .blend = opts.blend, .area = opts.area,
                 });
         return;
     }
@@ -214,15 +215,9 @@ void render_ellipse(
     float fry = (float) (ry * xf.s);
     if (!pt_finite(c) || !f32_is_pos(frx) || !f32_is_pos(fry)) return;
 
-    float irx = 0.0f, iry = 0.0f;
-    if (has_inner) {
-        float sirx = (float) (opts.inner_rx * xf.s);
-        float siry = (float) (opts.inner_ry * xf.s);
-        if (f32_is_pos(sirx) && f32_is_pos(siry)) {
-            irx = sirx;
-            iry = siry;
-        }
-    }
+    float irx = has_inner ? f32_pos_or((float) (opts.inner_rx * xf.s), 0.0f) : 0.0f;
+    float iry = has_inner ? f32_pos_or((float) (opts.inner_ry * xf.s), 0.0f) : 0.0f;
+    if (irx == 0.0f || iry == 0.0f) irx = iry = 0.0f;
 
     float cos_a = 1.0f, sin_a = 0.0f;
     render_angle(opts.angle, &cos_a, &sin_a);
@@ -232,33 +227,23 @@ void render_ellipse(
     if (fry > frx) {
         frx = locus_xchg(&fry, frx);
         irx = locus_xchg(&iry, irx);
-
         struct pt rot = pt_perp_right(make_pt((double) cos_a, (double) sin_a));
         cos_a = (float) rot.x;
         sin_a = (float) rot.y;
     }
 
     struct rgba edge = rgba_is_nil(opts.edge) ? opts.fill : opts.edge;
-    float stroke_px = opts.stroke.a > 0
-        ? f32_pos_or(opts.stroke_width * (float) xf.s, 0.0f)
-        : 0.0f;
-    bool has_stroke = stroke_px > 0.0f;
+    float stroke_px = render_stroke_px(opts.stroke, opts.stroke_width, xf.s);
 
     // Packing for quad_prim.frag (quad_kind_ellipse):
-    //   rect = (cx, cy, rx, ry)
-    //   aux0 = (inner_rx, inner_ry, stroke_px, 0)
-    //   aux1 = (cos_a, sin_a, 0, 0)
-    //   meta = (fill_rgba, edge_rgba, render_quad_ellipse, stroke_rgba)
+    //   rect = (cx, cy, rx, ry), aux0 = (inner_rx, inner_ry, stroke_px, 0)
+    //   aux1 = (cos_a, sin_a, 0, 0), meta = (fill, edge, kind, stroke)
     struct gpu_quad q = {
         .rect = { (float) c.x, (float) c.y, frx, fry },
         .aux0 = { irx, iry, stroke_px, 0.0f },
         .aux1 = { cos_a, sin_a, 0.0f, 0.0f },
-        .meta = {
-            rgba_pack(opts.fill),
-            rgba_pack(edge),
-            render_quad_ellipse,
-            has_stroke ? rgba_pack(opts.stroke) : 0u,
-        },
+        .meta = { rgba_pack(opts.fill), rgba_pack(edge), render_quad_ellipse,
+                  stroke_px > 0.0f ? rgba_pack(opts.stroke) : 0u },
     };
     render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &q);
 }
