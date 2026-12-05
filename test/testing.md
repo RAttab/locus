@@ -184,7 +184,7 @@ int main(int argc, char **argv)
 - Run coverage-guided AFL++ fuzzing (`afl-gcc-fast` + ASan/UBSan):
   - One-time per reboot kernel config: `make afl-setup` (`sudo sysctl -w kernel.core_pattern=core`).
   - Build instrumented binaries: `make afl-build`.
-  - Launch campaign: `make afl-utils CASE=token_fuzz` (sets `LIBGL_ALWAYS_SOFTWARE=1` to keep headless GL targets on software Mesa `llvmpipe` instead of hardware DRM, and `-t $(AFL_TIMEOUT)` defaulting to `1000+` for `ux_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, and `100+` otherwise; override via `AFL_TIMEOUT=<ms>+` or `AFL_ARGS`).
+  - Launch campaign: `make afl-utils CASE=token_fuzz` (copies seeds from `test/corpus/<case>/` when present—checked in for `image_fuzz`, `config_fuzz`, `token_fuzz`, and `script_fuzz`—falling back to a `\0` seed; sets `LIBGL_ALWAYS_SOFTWARE=1` to keep headless GL targets on software Mesa `llvmpipe` instead of hardware DRM, and `-t $(AFL_TIMEOUT)` defaulting to `1000+` for `ux_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, and `100+` otherwise; override via `AFL_TIMEOUT=<ms>+` or `AFL_ARGS`).
   - Replay a crash under ASan or Valgrind: `make TEST_ARGS="-x token_fuzz --input <crash_file>" san-utils`.
 - Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/`, `test/test.c`, and `test/*_test.c`).
 - Run full pre-review gate: `make check` (`all`, `san`, `valgrind`, `analyze`).
