@@ -21,7 +21,6 @@
 #include "utils/str.h"
 #include "utils/image.h"
 #include "utils/bits.h"
-#include "utils/heap.h"
 #include "utils/htable.h"
 #include "utils/hset.h"
 #include "utils/vec.h"

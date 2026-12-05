@@ -21,7 +21,6 @@ Linux system wrappers (depends only on `common`).
 | [`utils/htable.h`](utils/htable.h) / [`.c`](utils/htable.c) | Open-addressed `uint64_t -> uint64_t` hash table (`8`-slot linear probe window, PCG hash). **Key `0` is reserved as empty (`assert(key)`)**. Value struct `{ len, cap, table }`; free with `htable_free()`. |
 | [`utils/hset.h`](utils/hset.h) / [`.c`](utils/hset.c) | Intrusive FAM open-addressed `uint64_t` set (`8`-slot probe window). **Key `0` is reserved (`assert(key)`)**; `nullptr` is valid empty; allocate via `hset_alloc()` / `hset_from(...)`, copy via `hset_clone()`, free via `hset_free()`. `hset_put()` returns new pointer on resize. Supports `eq`, `diff`, `union`, `intersect`. |
 | [`utils/bits.h`](utils/bits.h) / [`.c`](utils/bits.c) | Bitset with small-buffer optimization (`len <= 64` stored inline in `bits->bits`, `> 64` heap-allocated); `bits_init()` / `bits_free()` (resets to `{0}`), `bits_clear()`, `bits_copy()`, `u64_pop`/`clz`/`ctz`/`log2`, saturating adds, and `hash` support. |
-| [`utils/heap.h`](utils/heap.h) / [`.c`](utils/heap.c) | Anonymous `mmap`/`mremap` slab allocator for 8 size classes (`8, 16, ..., 64` bytes). Returns stable 32-bit byte offsets (`heap_ix`) that survive `mremap` relocation. |
 | [`utils/qtree.h`](utils/qtree.h) / [`.c`](utils/qtree.c) | *Uncompiled draft* of a 64-byte-node cache-aligned spatial quadtree keyed by `struct coord` (not included in `src/utils.h` / `src/utils.c`; needs repair—see [`docs/todo.md`](../docs/todo.md)). |
 
 ### Persistence & Configuration

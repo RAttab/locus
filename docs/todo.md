@@ -134,18 +134,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Utils — Cleanup
-
-- **`[hydrogen]` Evaluate & remove unused `utils/heap` slab allocator (`utils/heap`)**:
-  - [`src/utils/heap.{h,c}`](../src/utils/heap.h) has zero production callers
-    outside [`test/utils/heap_test.c`](../test/utils/heap_test.c). Confirm no
-    upcoming `editor`/`qtree` need for stable 32-bit `mremap` offsets, then
-    remove `src/utils/heap.{h,c}`, `test/utils/heap_test.c`, their entries in
-    `src/utils.{h,c}` and `test/utils_test.c`, and sync docs (`src/utils.md`,
-    `docs/architecture.md`, `AGENTS.md`).
-
----
-
 ## Algos — Visual Shader Algorithm Reference
 
 - **`[neon]` Generate shader algorithm reference (`algos/shaders.html`)**:
