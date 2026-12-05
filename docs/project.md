@@ -45,7 +45,7 @@ resources baked in.
 
 The foundational layers are complete and covered by isolated unit, sanitizer,
 Valgrind, analyzer, and fuzz/AFL test suites (`test/*_test.c`): `utils` (`arr`,
-`vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `config`/`token`, `image`,
+`vec*`, `ring*`, `htable`, `hset`, `bits`, `config`/`token`, `image`,
 `str`, `color`, `fs`, `rng`), `geom` (adaptive curve flattening, path stroke
 extrusion, multi-ring polygons, earcut triangulation, and Martinez-Rueda-Feito
 boolean operations), `engine` (windowed HiDPI GLFW + headless EGL context,

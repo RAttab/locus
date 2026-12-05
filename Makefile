@@ -16,9 +16,17 @@ FUZZ_ITERS ?= 2000
 FUZZ_ARGS ?= --fuzz --seed random --iters $(FUZZ_ITERS)
 
 AFL_CC ?= afl-gcc-fast
-AFL_ENV := AFL_SKIP_CPUFREQ=1 ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0 UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1
+AFL_ENV := $(AFL_ENV) AFL_SKIP_CPUFREQ=1
+AFL_ENV := $(AFL_ENV) LIBGL_ALWAYS_SOFTWARE=1
+AFL_ENV := $(AFL_ENV) ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0
+AFL_ENV := $(AFL_ENV) UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1
 AFL_ARGS ?=
 unexport AFL_ARGS
+AFL_TIMEOUT_ux_fuzz := 1000+
+AFL_TIMEOUT_render_fuzz := 1000+
+AFL_TIMEOUT_script_fuzz := 500+
+AFL_TIMEOUT_image_fuzz := 500+
+AFL_TIMEOUT ?= $(or $(AFL_TIMEOUT_$(CASE)),100+)
 CASE ?=
 
 DEPS = glfw3 opengl freetype2 egl libpng libwebp libturbojpeg
@@ -83,6 +91,7 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --track-origins=yes
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --trace-children=yes
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --error-exitcode=1
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
+VALGRIND_TEST_ARGS ?= --timeout 30000
 
 OBJECTS_LOCUS := common utils geom editor ui ux engine
 OBJECTS_NO_ENGINE := $(filter-out engine,$(OBJECTS_LOCUS))
@@ -239,7 +248,7 @@ $(PREFIX)/vg/test/engine: $(PREFIX)/vg/obj/test-engine.o $(PREFIX)/vg/obj/test.o
 
 valgrind-%: $(PREFIX)/vg/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
-	@valgrind $(VALGRIND_FLAGS) $< $(TEST_ARGS)
+	@valgrind $(VALGRIND_FLAGS) $< $(VALGRIND_TEST_ARGS) $(TEST_ARGS)
 
 valgrind-run: $(PREFIX)/vg/locus
 	@echo -e "\e[32m[run]\e[0m $@"
@@ -380,7 +389,7 @@ afl-%: $(PREFIX)/afl/test/%
 		printf '\0' > $(PREFIX)/afl/in/$(CASE)/seed; \
 	fi
 	@echo -e "\e[32m[afl]\e[0m $@ ($(CASE))"
-	@$(AFL_ENV) afl-fuzz -i $(PREFIX)/afl/in/$(CASE) -o $(PREFIX)/afl/out/$(CASE) $(AFL_ARGS) -- $< --afl -x $(CASE)
+	@$(AFL_ENV) afl-fuzz -i $(PREFIX)/afl/in/$(CASE) -o $(PREFIX)/afl/out/$(CASE) $(if $(filter -t -t%,$(AFL_ARGS)),,$(if $(AFL_TIMEOUT),-t $(AFL_TIMEOUT))) $(AFL_ARGS) -- $< --afl -x $(CASE)
 
 
 # -----------------------------------------------------------------------------

@@ -36,6 +36,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
 │   └── utils/             # Containers, mmap I/O, S-expr config, image, RNG, str
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
+    ├── corpus/            # Checked-in AFL++ seed corpora per fuzz case
     └── testing.md         # Testing and fuzzing guidelines
 ```
 
@@ -44,7 +45,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | Module | Umbrella / TU | Summary | Docs |
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
-| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `heap`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
+| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-layout proportional widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_script` S-expression automation, slot/shortcut routing, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |

@@ -106,7 +106,8 @@ threads.
   submission order without depth testing.
 - **Linear / sRGB premultiplied compositing**: Enables `GL_FRAMEBUFFER_SRGB`.
   Shaders unpack sRGB inputs to linear premultiplied RGBA; `render_blend` selects
-  `over` (`GL_ONE, GL_ONE_MINUS_SRC_ALPHA`, default), `add` (`GL_ONE, GL_ONE`),
+  `over` (`GL_ONE, GL_ONE_MINUS_SRC_ALPHA`, default), `add`
+  (`glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE)`),
   `mul` (`GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA`), `erase` (`GL_ZERO,
   GL_ONE_MINUS_SRC_ALPHA`), or `copy` (`GL_ONE, GL_ZERO`).
 - **Layer stack**: Every draw call requires a `render_layer` strictly `<

@@ -14,8 +14,9 @@ static inline bool render_mesh_pack_vert(
         const struct render_xform *xf,
         struct gpu_mesh_vert *out)
 {
-    float px = (float) ((src->x - xf->proj.x) * xf->sx);
-    float py = (float) ((src->y - xf->proj.y) * xf->sy);
+    struct pt p = render_xform_pt(xf, mesh_vert_pt(*src));
+    float px = (float) p.x;
+    float py = (float) p.y;
     if (!f64_all_finite(px, py, src->u, src->v, src->edge))
         return false;
 
@@ -41,13 +42,12 @@ static void render_push_mesh(
     struct render_pass *pass = render_active_pass();
     assert(layer < pass->layers.top);
 
-    if (!mesh || !mesh->verts.v || !mesh->verts.len ||
-        !mesh->elems.v || !mesh->elems.len || (mesh->elems.len % 3) != 0)
-        return;
+    assert(mesh && mesh->verts.v && mesh->verts.len &&
+           mesh->elems.v && mesh->elems.len && (mesh->elems.len % 3) == 0);
 
     struct rect clip = {0};
-    bool has_clip = render_clip_active(&clip);
-    if (has_clip && (clip.w <= 0 || clip.h <= 0)) return;
+    bool has_clip = false;
+    if (!render_clip_visible(&clip, &has_clip)) return;
 
     size_t vert_len = mesh->verts.len;
     size_t elem_len = mesh->elems.len;
@@ -78,29 +78,16 @@ static void render_push_mesh(
         dst_e[i] = mesh->elems.v[i] + vert_base;
     buf->elems.len += elem_len;
 
-    struct render_cmd *last = arr_last(&buf->cmds);
-    if (likely(last
-            && last->kind == render_cmd_mesh
-            && last->blend == blend
-            && last->flags == flags
-            && last->texture == texture
-            && last->has_clip == has_clip
-            && (!has_clip || rect_eq(last->clip, clip))))
-    {
-        last->count += (uint32_t) elem_len;
-    }
-    else {
-        arr_push(&buf->cmds, {
-            .kind = render_cmd_mesh,
-            .blend = blend,
-            .flags = flags,
-            .offset = elem_base,
-            .count = (uint32_t) elem_len,
-            .texture = texture,
-            .has_clip = has_clip,
-            .clip = clip,
-        });
-    }
+    render_buf_push_cmd(buf, (struct render_cmd) {
+        .kind = render_cmd_mesh,
+        .blend = blend,
+        .flags = flags,
+        .offset = elem_base,
+        .count = (uint32_t) elem_len,
+        .texture = texture,
+        .has_clip = has_clip,
+        .clip = clip,
+    });
 }
 
 

@@ -108,8 +108,8 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
 | `make san-<name>` | Build and run a single sanitizer test binary `build/san/test/<name>`. |
-| `make valgrind` | Run `$(TEST)` suites under Valgrind leak/origin checks using `locus.supp`. |
-| `make valgrind-<name>` | Run a single module test binary under Valgrind (e.g., `make valgrind-utils`). |
+| `make valgrind` | Run `$(TEST)` suites under Valgrind leak/origin checks using `locus.supp` and `$(VALGRIND_TEST_ARGS)` (`--timeout 30000`). |
+| `make valgrind-<name>` | Run a single module test binary under Valgrind with `$(VALGRIND_TEST_ARGS)` (e.g., `make valgrind-utils`). |
 | `make valgrind-run` | Run `build/vg/locus` under Valgrind. |
 | `make fuzz` | Run all fuzz cases across `$(TEST)` using `$(FUZZ_ARGS)` (`--fuzz --seed random --iters $(FUZZ_ITERS)`). |
 | `make fuzz-<name>` | Run fuzz cases in a single module binary (e.g., `make fuzz-utils`). |
@@ -118,7 +118,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make fuzz-list` | List all registered fuzz cases across `$(TEST)` modules. |
 | `make afl-build` | Build AFL++ instrumented test binaries in `build/afl/test/`. |
 | `make afl-setup` | Run `sudo sysctl -w kernel.core_pattern=core` once per reboot for `afl-fuzz`. |
-| `make afl-<name> CASE=<case>` | Launch `afl-fuzz` persistent mode on `<case>` in `build/afl/test/<name>` (seeds from `test/corpus/<CASE>/` if present). |
+| `make afl-<name> CASE=<case>` | Launch `afl-fuzz` persistent mode on `<case>` in `build/afl/test/<name>` (seeds from `test/corpus/<CASE>/` if present, `LIBGL_ALWAYS_SOFTWARE=1` via `AFL_ENV`, and `-t $(AFL_TIMEOUT)`). |
 | `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, and `test/*_test.c` TUs. |
 | `make check` | Aggregate pre-review gate running `all`, `san`, `valgrind`, and `analyze`. |
 | `make clean` | Delete `$(PREFIX)/` and recreate build directories. |
@@ -133,6 +133,8 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `FUZZ_ITERS` | `2000` | Iteration count passed via `FUZZ_ARGS` (`--iters $(FUZZ_ITERS)`). |
 | `FUZZ_ARGS` | `--fuzz --seed random --iters $(FUZZ_ITERS)` | Flags passed to test binaries by `fuzz` and `fuzz-san` targets. |
 | `AFL_CC` | `afl-gcc-fast` | Compiler wrapper used for `afl-*` builds. |
+| `AFL_ENV` | *(see `Makefile`)* | Environment variables passed to `afl-fuzz` (`AFL_SKIP_CPUFREQ=1`, `LIBGL_ALWAYS_SOFTWARE=1`, ASan/UBSan options). |
+| `AFL_TIMEOUT` | `1000+` / `500+` / `100+` | Per-exec timeout passed via `-t $(AFL_TIMEOUT)` (`1000+` for `ux_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` otherwise). |
 | `AFL_ARGS` | *(empty)* | Extra CLI flags forwarded to `afl-fuzz`. |
 | `CASE` | *(empty)* | Required fuzz test case name for `make afl-<name> CASE=<case>`. |
 | `WARN_CFLAGS` | *(see `Makefile`)* | Strict warning flags (`-Wall -Wextra -Werror -Wshadow -Wmissing-prototypes -Wtrampolines`, etc.). |
@@ -142,3 +144,4 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `VG_CFLAGS` | *(see `Makefile`)* | Valgrind build flags (`CFLAGS` + `-march=x86-64-v3`). |
 | `AFL_CFLAGS` | `$(SAN_CFLAGS)` | Compiler/linker flags for AFL++ instrumented builds. |
 | `VALGRIND_FLAGS` | *(see `Makefile`)* | Extra flags prepended to Valgrind invocations. |
+| `VALGRIND_TEST_ARGS` | `--timeout 30000` | Extra CLI flags passed to test binaries by `valgrind-%` targets. |
