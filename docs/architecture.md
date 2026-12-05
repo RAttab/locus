@@ -36,6 +36,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
 │   └── utils/             # Containers, mmap I/O, S-expr config, image, RNG, str
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
+    ├── corpus/            # Checked-in AFL++ seed corpora per fuzz case
     └── testing.md         # Testing and fuzzing guidelines
 ```
 

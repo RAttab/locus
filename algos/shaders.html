@@ -1,0 +1,1037 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Shaders &amp; GPU Pipeline</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  .pages a.active {
+    color: #f8fafc;
+    background: rgba(96, 165, 250, 0.16);
+    border-color: var(--accent);
+  }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 145px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — Shaders &amp; GPU Pipeline</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#quad-pulling">1. SSBO Quad Pulling</a>
+      <a href="#sdf-primitives">2. Analytic SDFs</a>
+      <a href="#sdf-lines">Lines &amp; Circles</a>
+      <a href="#font-shader">3. Hybrid Text &amp; Halos</a>
+      <a href="#mesh-ribbon">4. Meshes &amp; Ribbon AA</a>
+      <a href="#color-blend">5. sRGB &amp; Blend Modes</a>
+    </nav>
+  </header>
+
+
+  <section id="quad-pulling">
+    <h2>1. SSBO Quad Pulling, Padding &amp; Rotation (<code>quad.vert</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Instead of building 4 vertex structs and 6 index integers on the CPU for every rectangle, line, circle, sprite, or glyph, Locus packs one compact 64-byte descriptor per quad into an SSBO and binds an empty VAO. The vertex shader divides <code>gl_VertexID</code> by 6 to fetch the quad, rotates its corners into screen space, and hands the fragment shader unrotated local pixel coordinates so every SDF stays simple and axis-aligned.</p>
+    </div>
+    <p>All batched 2D quads (<code>render_cmd_quad_prim</code>, <code>render_cmd_quad_tex</code>, <code>render_cmd_quad_font</code>) share <code>res/shaders/quad.vert</code> and are submitted in <code>src/engine/render.c</code> via <code>glDrawArrays(GL_TRIANGLES, first * 6, count * 6)</code> on an empty VAO (<code>render.gl.quad_vao</code>).</p>
+
+    <div class="syms">
+      <div class="syms-title">Variables — SSBO Quad Vertex Pulling</div>
+      <table>
+        <tr><td>gl_VertexID</td><td>Built-in vertex counter across the draw call; 6 vertices per quad (2 triangles).</td></tr>
+        <tr><td>quad_id, corner_idx</td><td><code>uint(gl_VertexID) / 6u</code> (SSBO index) and <code>uint(gl_VertexID) % 6u</code> (corner lookup <code>0..5</code>).</td></tr>
+        <tr><td>corners[6]</td><td>Unit quad corners <code>(-1,-1), (+1,-1), (+1,+1), (-1,-1), (+1,+1), (-1,+1)</code> in Y-down space.</td></tr>
+        <tr><td>half_size</td><td>Unpadded shape half-extents <code>q.rect.zw</code> in physical pixels [px].</td></tr>
+        <tr><td>aa_pad</td><td>Conditional <code>+1.0 px</code> expansion when <code>q.meta.z != 0u</code> (<code>0.0</code> for <code>tex</code>/<code>font</code> so atlas UVs never bleed).</td></tr>
+        <tr><td>v_local</td><td>Unrotated pixel offset relative to shape center: <code>corner_sign * (half_size + aa_pad)</code> [px].</td></tr>
+        <tr><td>(cos_a, sin_a)</td><td>Unit rotation vector <code>q.aux1.xy</code> applied only to screen placement (<code>1, 0</code> when unrotated).</td></tr>
+        <tr><td>u_viewport</td><td>Active render target or window size <code>(W, H)</code> in physical pixels [px].</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>local</mi><mo>=</mo><msub><mi>corner</mi><mi>idx</mi></msub><mo>&#x22C5;</mo><mo>(</mo><mi>half_size</mi><mo>+</mo><mi>aa_pad</mi><mo>)</mo>
+          <mo>,</mo><mspace width="1.5em"/>
+          <mi>screen_pos</mi><mo>=</mo><mi>center</mi><mo>+</mo>
+          <mrow>
+            <mo>(</mo>
+            <mtable>
+              <mtr><mtd><mi>cos</mi><mi>a</mi></mtd><mtd><mo>&#x2212;</mo><mi>sin</mi><mi>a</mi></mtd></mtr>
+              <mtr><mtd><mi>sin</mi><mi>a</mi></mtd><mtd><mi>cos</mi><mi>a</mi></mtd></mtr>
+            </mtable>
+            <mo>)</mo>
+          </mrow>
+          <mi>local</mi>
+        </mrow>
+      </math>
+      <div class="eq-note"><strong>Y-down physical pixels &#x2192; OpenGL NDC:</strong> <code>ndc = (screen_pos / u_viewport) * 2.0 &#x2212; 1.0</code>, then <code>gl_Position = vec4(ndc.x, &#x2212;ndc.y, 0.0, 1.0)</code> flips Y from top-down screen space to bottom-up OpenGL clip space. Similarly, <code>render_scissor_rect()</code> in <code>render.c</code> maps top-down logical clip rects to bottom-up <code>glScissor(px0, vp.h &#x2212; py1, px1 &#x2212; px0, py1 &#x2212; py0)</code>.</div>
+    </div>
+
+    <div class="diagram" id="diagram-quad-pulling">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" width="880" height="340" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="s1-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="s1-pink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f472b6"/>
+    </marker>
+  </defs>
+  <rect width="880" height="340" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Empty-VAO Pulling &amp; +1 px AA Expansion (v_local)</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">quad_id = gl_VertexID / 6, corner_idx = gl_VertexID % 6</text>
+
+    <rect x="97.0" y="109.0" width="236.0" height="152.0" fill="#34d399" fill-opacity="0.10" stroke="#34d399" stroke-width="1.8" stroke-dasharray="5,3"/>
+    <line x1="97.0" y1="109.0" x2="333.0" y2="261.0" stroke="#64748b" stroke-width="1.3" stroke-dasharray="4,3"/>
+    <rect x="115.0" y="127.0" width="200.0" height="116.0" fill="#2563eb" fill-opacity="0.22" stroke="#60a5fa" stroke-width="2.2"/>
+
+    <line x1="215.0" y1="185.0" x2="293.0" y2="185.0" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#s1-amber)"/>
+    <line x1="215.0" y1="185.0" x2="215.0" y2="229.0" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#s1-amber)"/>
+    <circle cx="215.0" cy="185.0" r="4" fill="#fbbf24"/>
+    <text x="223.0" y="177.0" fill="#fde68a" font-size="11" font-weight="700">(0, 0)</text>
+    <text x="297.0" y="189.0" fill="#fde68a" font-size="11" font-weight="700">+X</text>
+    <text x="222.0" y="237.0" fill="#fde68a" font-size="11" font-weight="700">+Y</text>
+
+    <text x="241.0" y="159.0" fill="#94a3b8" font-size="10.5" font-weight="600">tri 0 (0,1,2)</text>
+    <text x="129.0" y="221.0" fill="#94a3b8" font-size="10.5" font-weight="600">tri 1 (3,4,5)</text>
+
+    <circle cx="97.0" cy="109.0" r="4" fill="#34d399"/>
+    <text x="93.0" y="101.0" fill="#6ee7b7" font-size="10.5" font-weight="700">0,3: (&#x2212;1,&#x2212;1)</text>
+
+    <circle cx="333.0" cy="109.0" r="4" fill="#34d399"/>
+    <text x="265.0" y="101.0" fill="#6ee7b7" font-size="10.5" font-weight="700">1: (+1,&#x2212;1)</text>
+
+    <circle cx="333.0" cy="261.0" r="4" fill="#34d399"/>
+    <text x="259.0" y="276.0" fill="#6ee7b7" font-size="10.5" font-weight="700">2,4: (+1,+1)</text>
+
+    <circle cx="97.0" cy="261.0" r="4" fill="#34d399"/>
+    <text x="93.0" y="276.0" fill="#6ee7b7" font-size="10.5" font-weight="700">5: (&#x2212;1,+1)</text>
+
+    <line x1="315.0" y1="173.0" x2="333.0" y2="173.0" stroke="#34d399" stroke-width="2"/>
+    <text x="339.0" y="177.0" fill="#6ee7b7" font-size="10.5" font-weight="700">+aa_pad</text>
+    <text x="339.0" y="191.0" fill="#94a3b8" font-size="10">1 px (SDF)</text>
+    <text x="339.0" y="204.0" fill="#94a3b8" font-size="10">0 px (tex/font)</text>
+
+    <text x="20" y="302" fill="#cbd5e1" font-size="11">v_local stays unrotated in [&#x2212;half_size &#x2212; aa_pad, +half_size + aa_pad].</text>
+    <text x="20" y="320" fill="#94a3b8" font-size="11">Fragment SDFs evaluate axis-aligned geometry at v_local.</text>
+  </g>
+
+  <line x1="440" y1="20" x2="440" y2="322" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="460" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Rotation &amp; Y-Down Pixel &#x2192; NDC Transform</text>
+    <text x="460" y="46" fill="#94a3b8" font-size="11.5">screen_pos = center + R(a)&#xB7;local;  ndc.y flipped for OpenGL</text>
+
+    <rect x="478.0" y="74.0" width="355.0" height="190.0" rx="4" fill="#121722" stroke="#475569" stroke-width="1.4"/>
+
+    <text x="486.0" y="90.0" fill="#94a3b8" font-size="10">px (0, 0) | NDC (&#x2212;1, +1)</text>
+    <text x="683.0" y="257.0" fill="#94a3b8" font-size="10">px (W, H) | NDC (+1, &#x2212;1)</text>
+
+    <polygon points="593.9,99.3 735.3,165.2 696.4,248.6 555.0,182.6" fill="#34d399" fill-opacity="0.10" stroke="#34d399" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <polygon points="608.6,112.6 731.8,170.1 701.4,235.4 578.2,177.9" fill="#2563eb" fill-opacity="0.24" stroke="#60a5fa" stroke-width="2.2"/>
+
+    <line x1="655.0" y1="174.0" x2="737.0" y2="174.0" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,3"/>
+    <line x1="655.0" y1="174.0" x2="740.2" y2="213.7" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#s1-amber)"/>
+    <line x1="655.0" y1="174.0" x2="630.5" y2="226.6" stroke="#f472b6" stroke-width="1.8" marker-end="url(#s1-pink)"/>
+    <circle cx="655.0" cy="174.0" r="4" fill="#fbbf24"/>
+
+    <path d="M 699.0,174.0 A 44,44 0 0 1 694.9,192.6" fill="none" stroke="#fbbf24" stroke-width="1.6"/>
+    <text x="704.0" y="188.0" fill="#fde68a" font-size="11" font-weight="700">a</text>
+
+    <line x1="651.0" y1="170.0" x2="546.0" y2="112.0" stroke="#93c5fd" stroke-width="1.1" stroke-dasharray="2,2"/>
+    <text x="488" y="108" fill="#93c5fd" font-size="11" font-weight="700">center (cx, cy)</text>
+
+    <text x="746.2" y="217.7" fill="#fde68a" font-size="10.5" font-weight="700">(cos a, sin a)</text>
+    <text x="552.5" y="239.6" fill="#f9a8d4" font-size="10.5" font-weight="700">(&#x2212;sin a, cos a)</text>
+
+    <text x="460" y="302" fill="#cbd5e1" font-size="11">ndc = (screen_pos / u_viewport) &#xB7; 2 &#x2212; 1</text>
+    <text x="460" y="320" fill="#6ee7b7" font-size="11">gl_Position = vec4(ndc.x, &#x2212;ndc.y, 0, 1)  (bottom-up GL NDC)</text>
+  </g>
+</svg>
+    </div>
+
+    <h3 id="gpu-quad-packing">64-Byte <code>gpu_quad</code> <code>std430</code> Packing Across All 5 Quad Kinds</h3>
+    <p><code>struct gpu_quad</code> (<code>static_assert(sizeof == 64)</code> in <code>src/engine/render.c</code>) binds at <code>layout(std430, binding = 0)</code> and packs four <code>vec4</code>/<code>uvec4</code> slots for every primitive:</p>
+    <table>
+      <thead>
+        <tr><th>Kind (<code>meta.z</code>)</th><th><code>rect</code> (bytes 0..15)</th><th><code>aux0</code> (bytes 16..31)</th><th><code>aux1</code> (bytes 32..47)</th><th><code>meta</code> (bytes 48..63)</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>0</code> (<code>tex</code> / <code>font</code>)<br>unpadded</td>
+          <td><code>(cx, cy, half_w, half_h)</code> [px]</td>
+          <td><code>(u0, v0, u1, v1)</code> [uv]</td>
+          <td><code>(cos_a, sin_a, sdf_mode, halo_dist)</code><br><code>sdf_mode</code>/<code>halo_dist</code> = <code>0</code> for <code>tex</code></td>
+          <td><code>(tint|fg, 0|halo, 0u, 0u)</code></td>
+        </tr>
+        <tr>
+          <td><code>1</code> (<code>rect</code>)<br>+1 px AA pad</td>
+          <td><code>(cx, cy, half_w, half_h)</code> [px]</td>
+          <td><code>(radius, stroke_px, 0, 0)</code> [px]</td>
+          <td><code>(cos_a, sin_a, 0, 0)</code></td>
+          <td><code>(fill_rgba, stroke_rgba, 1u, 0u)</code></td>
+        </tr>
+        <tr>
+          <td><code>2</code> (<code>line</code>)<br>+1 px AA pad</td>
+          <td><code>(mid_x, mid_y, extent_x, half_w)</code> [px]<br><code>extent_x = half_len + (butt ? 0 : half_w)</code></td>
+          <td><code>(half_len, half_w, 0, 0)</code> [px]</td>
+          <td><code>(cos_a, sin_a, 0, 0)</code><br><code>normalize(B &#x2212; A)</code></td>
+          <td><code>(a_fg, b_fg, 2u, cap)</code><br><code>0=round, 1=butt, 2=square</code></td>
+        </tr>
+        <tr>
+          <td><code>3</code> (<code>circle</code>)<br>+1 px AA pad</td>
+          <td><code>(cx, cy, outer_r, outer_r)</code> [px]</td>
+          <td><code>(inner_r, stroke_px, spread [rad], falloff)</code></td>
+          <td><code>(cos_a, sin_a, core_r [px], halo_falloff)</code></td>
+          <td><code>(center_rgba, edge_rgba, 3u, stroke_rgba)</code></td>
+        </tr>
+        <tr>
+          <td><code>4</code> (<code>ellipse</code>)<br>+1 px AA pad</td>
+          <td><code>(cx, cy, rx, ry)</code> [px]<br>CPU ensures <code>rx &#x2265; ry</code> (+&#x03C0;/2 rot)</td>
+          <td><code>(inner_rx, inner_ry, stroke_px, 0)</code> [px]</td>
+          <td><code>(cos_a, sin_a, 0, 0)</code></td>
+          <td><code>(fill_rgba, edge_rgba, 4u, stroke_rgba)</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+
+  <section id="sdf-primitives">
+    <h2>2. Analytic SDF Primitives (<code>quad_prim.frag</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Every vector primitive computes an exact signed pixel distance <code>d</code> (negative inside, zero on the rim, positive outside) from unrotated <code>v_local</code>. Because <code>d</code> is measured directly in physical pixels, one universal 1 px ramp gives crisp anti-aliasing at any zoom and lets a single quad composite both fill and inset border with zero extra geometry or double-blended seams.</p>
+    </div>
+
+    <h3 id="sdf-boxes">Rounded Boxes, Inset Strokes &amp; AA Coverage</h3>
+    <div class="syms">
+      <div class="syms-title">Variables — Box SDF, Inset Stroke &amp; Coverage</div>
+      <table>
+        <tr><td>p = v_local</td><td>Unrotated fragment position relative to shape center [px].</td></tr>
+        <tr><td>b = (half_w, half_h)</td><td>Rectangle half-extents <code>v_rect.zw</code> [px].</td></tr>
+        <tr><td>r</td><td>Corner radius clamped on CPU &amp; GPU: <code>min(v_aux0.x, min(b.x, b.y))</code> [px].</td></tr>
+        <tr><td>stroke_px</td><td>Inset border thickness <code>v_aux0.y</code> [px] (occupies <code>d &#x2208; [&#x2212;stroke_px, 0]</code>).</td></tr>
+        <tr><td>d</td><td>Signed Euclidean distance [px]: <code>&lt; 0</code> inside, <code>0</code> on boundary, <code>&gt; 0</code> outside.</td></tr>
+        <tr><td>border_t</td><td>Inner stroke-to-fill blend factor in <code>[0, 1]</code> across the 1 px band centered at <code>d = &#x2212;stroke_px</code>.</td></tr>
+        <tr><td>coverage_aa(d)</td><td>Outer 1 px edge coverage in <code>[0, 1]</code> across <code>d &#x2208; [&#x2212;0.5, +0.5]</code>.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>q</mi><mo>=</mo><mrow><mo>|</mo><mi>p</mi><mo>|</mo></mrow><mo>&#x2212;</mo><mi>b</mi>
+          <mo>,</mo><mspace width="1.2em"/>
+          <msub><mi>sd</mi><mi>box</mi></msub><mo>(</mo><mi>p</mi><mo>,</mo><mi>b</mi><mo>)</mo><mo>=</mo>
+          <mi>min</mi><mo>(</mo><mi>max</mi><mo>(</mo><msub><mi>q</mi><mi>x</mi></msub><mo>,</mo><msub><mi>q</mi><mi>y</mi></msub><mo>)</mo><mo>,</mo><mn>0</mn><mo>)</mo>
+          <mo>+</mo><mo>&#x2016;</mo><mi>max</mi><mo>(</mo><mi>q</mi><mo>,</mo><mn>0</mn><mo>)</mo><mo>&#x2016;</mo>
+          <mo>,</mo><mspace width="1.2em"/>
+          <msub><mi>sd</mi><mi>round_box</mi></msub><mo>(</mo><mi>p</mi><mo>,</mo><mi>b</mi><mo>,</mo><mi>r</mi><mo>)</mo><mo>=</mo>
+          <msub><mi>sd</mi><mi>box</mi></msub><mo>(</mo><mi>p</mi><mo>,</mo><mi>b</mi><mo>&#x2212;</mo><mi>r</mi><mo>)</mo><mo>&#x2212;</mo><mi>r</mi>
+        </mrow>
+      </math>
+      <div class="eq-note">Shrinking the box by <code>r</code> turns sharp corners into points at <code>&#xB1;(b &#x2212; r)</code>; subtracting <code>r</code> pushes the zero-contour outward by <code>r</code> everywhere so flat sides remain at <code>&#xB1;b</code> while corners become exact circular arcs of radius <code>r</code>.</div>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>border_t</mi><mo>=</mo><mi>clamp</mi><mo>(</mo><mn>0.5</mn><mo>+</mo><mi>d</mi><mo>+</mo><mi>stroke_px</mi><mo>,</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo>
+          <mo>,</mo><mspace width="1.5em"/>
+          <mi>col</mi><mo>=</mo><mi>mix</mi><mo>(</mo><mi>fill</mi><mo>,</mo><mspace width="0.25em"/><mi>stroke</mi><mo>+</mo><mi>fill</mi><mo>&#x22C5;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>stroke</mi><mi>a</mi></msub><mo>)</mo><mo>,</mo><mspace width="0.25em"/><mi>border_t</mi><mo>)</mo>
+          <mo>,</mo><mspace width="1.5em"/>
+          <msub><mi>coverage</mi><mi>aa</mi></msub><mo>(</mo><mi>d</mi><mo>)</mo><mo>=</mo><mi>clamp</mi><mo>(</mo><mn>0.5</mn><mo>&#x2212;</mo><mi>d</mi><mo>,</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">Because <code>apply_inset_stroke()</code> composites <code>stroke</code> over <code>fill</code> in premultiplied linear space before multiplying by <code>coverage_aa(d)</code>, translucent borders blend over the fill with no seam bleed and even <code>render_blend_copy</code> produces anti-aliased inner/outer borders in one draw call.</div>
+    </div>
+
+    <div class="diagram" id="diagram-round-box">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 310" width="880" height="310" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="s2a-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+  <rect width="880" height="310" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Rounded Box SDF: sd_box(p, b &#x2212; r) &#x2212; r</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Shrink sharp box by r on all sides, then puff outward by r</text>
+
+    <rect x="80.0" y="90.0" width="260.0" height="156.0" fill="none" stroke="#475569" stroke-width="1.3" stroke-dasharray="4,4"/>
+    <rect x="80.0" y="90.0" width="260.0" height="156.0" rx="28.0" fill="#2563eb" fill-opacity="0.20" stroke="#60a5fa" stroke-width="2.4"/>
+    <rect x="94.0" y="104.0" width="232.0" height="128.0" rx="14.0" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3,3"/>
+    <rect x="108.0" y="118.0" width="204.0" height="100.0" fill="#fbbf24" fill-opacity="0.10" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5,3"/>
+
+    <line x1="312.0" y1="118.0" x2="331.8" y2="98.2" stroke="#fbbf24" stroke-width="2" marker-end="url(#s2a-amber)"/>
+    <circle cx="312.0" cy="118.0" r="3.5" fill="#fbbf24"/>
+    <text x="342.0" y="90.0" fill="#fde68a" font-size="11.5" font-weight="700">r</text>
+
+    <line x1="210.0" y1="168.0" x2="340.0" y2="168.0" stroke="#94a3b8" stroke-width="1.2"/>
+    <line x1="210.0" y1="168.0" x2="210.0" y2="246.0" stroke="#94a3b8" stroke-width="1.2"/>
+    <circle cx="210.0" cy="168.0" r="3.5" fill="#e2e8f0"/>
+    <text x="265.0" y="162.0" fill="#cbd5e1" font-size="11">b.x</text>
+    <text x="216.0" y="211.0" fill="#cbd5e1" font-size="11">b.y</text>
+
+    <text x="114.0" y="134.0" fill="#fde68a" font-size="11" font-weight="700">core box (b &#x2212; r)</text>
+    <text x="80.0" y="265.0" fill="#93c5fd" font-size="11" font-weight="700">d = 0 (outer rim)</text>
+    <text x="218.0" y="265.0" fill="#7dd3fc" font-size="11">d = &#x2212;stroke_px (inner border)</text>
+  </g>
+
+  <line x1="440" y1="20" x2="440" y2="290" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="460" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Inset Stroke &amp; 1 px AA Coverage Ramps</text>
+    <text x="460" y="46" fill="#94a3b8" font-size="11.5">Single-quad premul compositing across signed distance d [px]</text>
+
+    <rect x="475.0" y="102.0" width="114.1" height="130.0" fill="#2563eb" fill-opacity="0.10"/>
+    <rect x="589.1" y="102.0" width="159.7" height="130.0" fill="#fbbf24" fill-opacity="0.10"/>
+
+    <line x1="475.0" y1="232.0" x2="840.0" y2="232.0" stroke="#64748b" stroke-width="1.4"/>
+    <line x1="748.8" y1="94.0" x2="748.8" y2="238.0" stroke="#60a5fa" stroke-width="1.3" stroke-dasharray="4,3"/>
+    <line x1="589.1" y1="94.0" x2="589.1" y2="238.0" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4,3"/>
+
+    <polyline points="475.0,232.0 566.2,232.0 611.9,102.0 840.0,102.0" fill="none" stroke="#fbbf24" stroke-width="2.6"/>
+    <polyline points="475.0,102.0 725.9,102.0 771.6,232.0 840.0,232.0" fill="none" stroke="#34d399" stroke-width="2.6"/>
+
+    <text x="461.0" y="106.0" fill="#94a3b8" font-size="10.5">1</text>
+    <text x="461.0" y="236.0" fill="#94a3b8" font-size="10.5">0</text>
+    <text x="561.1" y="251.0" fill="#fde68a" font-size="10.5" font-weight="700">&#x2212;stroke_px</text>
+    <text x="738.8" y="251.0" fill="#93c5fd" font-size="10.5" font-weight="700">d = 0</text>
+    <text x="711.9" y="266.0" fill="#6ee7b7" font-size="10">&#x2212;0.5</text>
+    <text x="761.6" y="266.0" fill="#6ee7b7" font-size="10">+0.5</text>
+    <text x="812.6" y="251.0" fill="#94a3b8" font-size="10.5">d [px] &#x2192;</text>
+
+    <text x="487.0" y="88.0" fill="#93c5fd" font-size="11" font-weight="700">Fill</text>
+    <text x="623.1" y="88.0" fill="#fde68a" font-size="11" font-weight="700">Inset Stroke</text>
+    <text x="777.6" y="88.0" fill="#94a3b8" font-size="11">Outside</text>
+
+    <text x="603.1" y="151.4" fill="#fde68a" font-size="10.5" font-weight="700">border_t = clamp(0.5 + d + stroke_px, 0, 1)</text>
+    <text x="481.0" y="200.8" fill="#6ee7b7" font-size="10.5" font-weight="700">coverage_aa = clamp(0.5 &#x2212; d, 0, 1)</text>
+
+    <text x="460" y="292" fill="#cbd5e1" font-size="11">out = mix(fill, stroke + fill&#xB7;(1 &#x2212; stroke.a), border_t) &#xB7; coverage_aa(d)</text>
+  </g>
+</svg>
+    </div>
+
+    <h3 id="sdf-lines">Variable-Width Lines &amp; Capsules (<code>eval_line</code>)</h3>
+    <p><code>render_line()</code> rotates the segment onto the local <code>+X</code> axis using <code>(cos_a, sin_a) = normalize(B &#x2212; A)</code>, centering the segment along <code>[&#x2212;half_len, +half_len]</code>. The quad X half-extent is <code>extent_x = half_len + (cap == cap_butt ? 0 : half_w)</code> so round and square caps fit inside the quad without clipping, while <code>aux0.x</code> preserves exact <code>half_len</code> for the endpoint color gradient <code>t</code> and SDF:</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Line Segment &amp; Cap SDF</div>
+      <table>
+        <tr><td>half_len, half_w</td><td>Half segment length <code>v_aux0.x</code> and half stroke width <code>v_aux0.y</code> [px].</td></tr>
+        <tr><td>t</td><td>Normalized longitudinal position in <code>[0, 1]</code>: <code>clamp((v_local.x + half_len) / (2 &#xB7; half_len), 0, 1)</code> (0 if <code>half_len = 0</code>).</td></tr>
+        <tr><td>v_col0, v_col1</td><td>Linear premultiplied endpoint colors at <code>A</code> (<code>a_fg</code>) and <code>B</code> (<code>b_fg</code>); interpolated as <code>mix(v_col0, v_col1, t)</code>.</td></tr>
+        <tr><td>cap (v_meta.w)</td><td>Cap discriminant: <code>0 = cap_round</code>, <code>1 = cap_butt</code>, <code>2 = cap_square</code>.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>d</mi><mo>=</mo>
+          <mrow>
+            <mo>{</mo>
+            <mtable columnalign="left left">
+              <mtr>
+                <mtd><msqrt><msup><mrow><mi>max</mi><mo>(</mo><mo>|</mo><msub><mi>p</mi><mi>x</mi></msub><mo>|</mo><mo>&#x2212;</mo><mi>half_len</mi><mo>,</mo><mn>0</mn><mo>)</mo></mrow><mn>2</mn></msup><mo>+</mo><msubsup><mi>p</mi><mi>y</mi><mn>2</mn></msubsup></msqrt><mo>&#x2212;</mo><mi>half_w</mi></mtd>
+                <mtd><mtext>if </mtext><mi>cap</mi><mo>=</mo><mi>cap_round</mi></mtd>
+              </mtr>
+              <mtr>
+                <mtd><msub><mi>sd</mi><mi>box</mi></msub><mo>(</mo><mi>p</mi><mo>,</mo><mspace width="0.2em"/><mo>(</mo><mi>half_len</mi><mo>,</mo><mspace width="0.2em"/><mi>half_w</mi><mo>)</mo><mo>)</mo></mtd>
+                <mtd><mtext>if </mtext><mi>cap</mi><mo>=</mo><mi>cap_butt</mi></mtd>
+              </mtr>
+              <mtr>
+                <mtd><msub><mi>sd</mi><mi>box</mi></msub><mo>(</mo><mi>p</mi><mo>,</mo><mspace width="0.2em"/><mo>(</mo><mi>half_len</mi><mo>+</mo><mi>half_w</mi><mo>,</mo><mspace width="0.2em"/><mi>half_w</mi><mo>)</mo><mo>)</mo></mtd>
+                <mtd><mtext>if </mtext><mi>cap</mi><mo>=</mo><mi>cap_square</mi></mtd>
+              </mtr>
+            </mtable>
+          </mrow>
+        </mrow>
+      </math>
+      <div class="eq-note">Note that for a zero-length segment (<code>len == 0</code>), <code>render_line()</code> skips <code>cap_butt</code> (zero area) while <code>cap_round</code> and <code>cap_square</code> still render a crisp disc or square dot of radius/half-side <code>half_w</code>.</div>
+    </div>
+
+    <h3 id="sdf-circles">Circles, Hollow Rings, Spotlight Cones &amp; Dual-Zone Halos (<code>eval_circle</code>)</h3>
+    <div class="syms">
+      <div class="syms-title">Variables — Circle, Ring, Wedge &amp; Dual-Zone Falloff</div>
+      <table>
+        <tr><td>r = &#x2016;v_local&#x2016;</td><td>Radial Euclidean distance from circle center [px]; normalized as <code>r_norm = clamp(r / max(outer_r, 1e&#x2212;4), 0, 1)</code>.</td></tr>
+        <tr><td>outer_r, inner_r</td><td>Outer radius <code>v_rect.z</code> and optional hollow inner radius <code>v_aux0.x</code> [px].</td></tr>
+        <tr><td>spread</td><td>Spotlight cone half-angle <code>v_aux0.z &#x2208; (0, &#x03C0;)</code> [rad] pointing along local <code>+X</code> (<code>0</code> disables wedge clipping).</td></tr>
+        <tr><td>pc, c</td><td>Y-folded point <code>pc = (v_local.x, |v_local.y|)</code> and upper cone boundary unit vector <code>c = (cos spread, sin spread)</code>.</td></tr>
+        <tr><td>core_r, falloff, halo_falloff</td><td>Two-zone light parameters: inner core radius <code>v_aux1.z</code> [px], core exponent <code>v_aux0.w</code>, and outer halo exponent <code>v_aux1.w</code>.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>d</mi><mi>ring</mi></msub><mo>=</mo>
+          <mrow><mo>{</mo>
+            <mtable columnalign="left left">
+              <mtr><mtd><mi>r</mi><mo>&#x2212;</mo><mi>outer_r</mi></mtd><mtd><mtext>if </mtext><mi>inner_r</mi><mo>=</mo><mn>0</mn></mtd></mtr>
+              <mtr><mtd><mi>max</mi><mo>(</mo><mi>r</mi><mo>&#x2212;</mo><mi>outer_r</mi><mo>,</mo><mspace width="0.2em"/><mi>inner_r</mi><mo>&#x2212;</mo><mi>r</mi><mo>)</mo></mtd><mtd><mtext>if </mtext><mi>inner_r</mi><mo>&gt;</mo><mn>0</mn></mtd></mtr>
+            </mtable>
+          </mrow>
+          <mo>,</mo><mspace width="1.4em"/>
+          <mi>proj</mi><mo>=</mo><mi>clamp</mi><mo>(</mo><mi>pc</mi><mo>&#x22C5;</mo><mi>c</mi><mo>,</mo><mspace width="0.2em"/><mn>0</mn><mo>,</mo><mspace width="0.2em"/><mi>outer_r</mi><mo>)</mo>
+          <mo>,</mo><mspace width="1.4em"/>
+          <msub><mi>d</mi><mi>wedge</mi></msub><mo>=</mo><mo>&#x2016;</mo><mi>pc</mi><mo>&#x2212;</mo><mi>c</mi><mo>&#x22C5;</mo><mi>proj</mi><mo>&#x2016;</mo><mo>&#x22C5;</mo><mi>sign</mi><mo>(</mo><msub><mi>c</mi><mi>x</mi></msub><msub><mi>pc</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>c</mi><mi>y</mi></msub><msub><mi>pc</mi><mi>x</mi></msub><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">When <code>spread &gt; 0</code>, CSG intersection <code>d = max(d_ring, d_wedge)</code> clips the circle or ring cleanly to the symmetric cone sector. For color evaluation: (1) if <code>core_r &gt; 0 &amp;&amp; halo_falloff &gt; 0</code>, <code>r &#x2264; core_r</code> blends <code>v_col1 &#x2192; v_col0</code> via <code>pow(1 &#x2212; r/core_r, falloff_eff)</code> (defaulting <code>falloff_eff = 1</code> when <code>falloff &#x2264; 0</code>) while <code>r &gt; core_r</code> fades <code>v_col1 * pow(1 &#x2212; (r &#x2212; core_r)/(outer_r &#x2212; core_r), halo_falloff)</code>; (2) else if <code>falloff &gt; 0</code>, single-zone attenuation evaluates <code>v_col0 * pow(1 &#x2212; r_norm, falloff)</code>; (3) otherwise <code>mix(v_col0, v_col1, r_norm)</code>. Finally, if <code>stroke_px &gt; 0</code>, <code>unpack_srgb_premul(v_meta.w)</code> passes into <code>apply_inset_stroke()</code> before <code>coverage_aa(d)</code>.</div>
+    </div>
+
+    <div class="diagram" id="diagram-lines-circles">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 350" width="880" height="350" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <linearGradient id="s2b-line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#f472b6" stop-opacity="0.75"/>
+    </linearGradient>
+    <radialGradient id="s2b-halo" cx="0" cy="0.5" r="1">
+      <stop offset="0%" stop-color="#fde68a" stop-opacity="0.65"/>
+      <stop offset="50%" stop-color="#fb923c" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#fb923c" stop-opacity="0.0"/>
+    </radialGradient>
+    <marker id="s2b-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+  </defs>
+  <rect width="880" height="350" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Canonical Line Caps in [&#x2212;half_len, +half_len]</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Endpoint gradient t = (v_local.x + half_len) / (2&#xB7;half_len)</text>
+
+    <line x1="115.0" y1="68" x2="115.0" y2="298" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="300.0" y1="68" x2="300.0" y2="298" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <text x="89.0" y="314" fill="#94a3b8" font-size="10.5">&#x2212;half_len</text>
+    <text x="276.0" y="314" fill="#94a3b8" font-size="10.5">+half_len</text>
+
+    <rect x="98.0" y="88.0" width="219.0" height="34.0" rx="17.0" fill="url(#s2b-line)" stroke="#60a5fa" stroke-width="2"/>
+    <line x1="115.0" y1="105" x2="300.0" y2="105" stroke="#fde68a" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <circle cx="115.0" cy="105" r="3.5" fill="#fbbf24"/>
+    <circle cx="300.0" cy="105" r="3.5" fill="#fbbf24"/>
+    <text x="24" y="109" fill="#93c5fd" font-size="11.5" font-weight="700">cap_round</text>
+    <text x="330" y="109" fill="#cbd5e1" font-size="10.5">&#x2016;(dx_end, y)&#x2016; &#x2212; hw</text>
+
+    <rect x="115.0" y="168.0" width="185.0" height="34.0" fill="url(#s2b-line)" stroke="#60a5fa" stroke-width="2"/>
+    <line x1="115.0" y1="185" x2="300.0" y2="185" stroke="#fde68a" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <circle cx="115.0" cy="185" r="3.5" fill="#fbbf24"/>
+    <circle cx="300.0" cy="185" r="3.5" fill="#fbbf24"/>
+    <text x="24" y="189" fill="#93c5fd" font-size="11.5" font-weight="700">cap_butt</text>
+    <text x="330" y="189" fill="#cbd5e1" font-size="10.5">sd_box(p, (hl, hw))</text>
+
+    <rect x="98.0" y="248.0" width="219.0" height="34.0" fill="url(#s2b-line)" stroke="#60a5fa" stroke-width="2"/>
+    <line x1="115.0" y1="265" x2="300.0" y2="265" stroke="#fde68a" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <circle cx="115.0" cy="265" r="3.5" fill="#fbbf24"/>
+    <circle cx="300.0" cy="265" r="3.5" fill="#fbbf24"/>
+    <text x="24" y="269" fill="#93c5fd" font-size="11.5" font-weight="700">cap_square</text>
+    <text x="330" y="269" fill="#cbd5e1" font-size="10.5">sd_box(p, (hl+hw, hw))</text>
+
+    <text x="20" y="335" fill="#94a3b8" font-size="10.5">extent_x = half_len + (cap == butt ? 0 : half_w); rotated onto A&#x2192;B in quad.vert</text>
+  </g>
+
+  <line x1="450" y1="20" x2="450" y2="335" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="468" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Spotlight Wedge &amp; Dual-Zone Halo (eval_circle)</text>
+    <text x="468" y="46" fill="#94a3b8" font-size="11.5">Fold pc = (x, |y|); intersect circle with wedge ray c = (cos &#x03B8;, sin &#x03B8;)</text>
+
+    <circle cx="582.0" cy="190.0" r="112.0" fill="none" stroke="#334155" stroke-width="1.2" stroke-dasharray="4,4"/>
+
+    <path d="M 582.0,190.0 L 677.0,130.6 A 112.0,112.0 0 0 1 677.0,249.4 Z" fill="url(#s2b-halo)" stroke="#60a5fa" stroke-width="2.2"/>
+    <path d="M 629.5,160.3 A 56.0,56.0 0 0 1 629.5,219.7" fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5,3"/>
+
+    <line x1="582.0" y1="190.0" x2="710.0" y2="190.0" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4,3"/>
+    <text x="714.0" y="194.0" fill="#94a3b8" font-size="11">+X</text>
+
+    <path d="M 622.0,190.0 A 40,40 0 0 0 615.9,168.8" fill="none" stroke="#fbbf24" stroke-width="1.8"/>
+    <text x="627.0" y="180.0" fill="#fde68a" font-size="10.5" font-weight="700">spread</text>
+
+    <line x1="635.7" y1="110.4" x2="656.3" y2="143.6" stroke="#f87171" stroke-width="2.2" marker-end="url(#s2b-red)"/>
+    <circle cx="635.7" cy="110.4" r="4.2" fill="#f87171"/>
+    <circle cx="656.3" cy="143.6" r="3.5" fill="#34d399"/>
+    <text x="611.7" y="104.4" fill="#fca5a5" font-size="11" font-weight="700">pc</text>
+    <text x="643.7" y="122.4" fill="#fca5a5" font-size="10.5" font-weight="700">d_wedge &gt; 0</text>
+    <text x="664.3" y="156.6" fill="#6ee7b7" font-size="10.5" font-weight="700">c&#xB7;proj</text>
+
+    <circle cx="582.0" cy="190.0" r="4" fill="#fde68a"/>
+    <text x="560.0" y="208.0" fill="#fde68a" font-size="10.5" font-weight="700">v_col0</text>
+    <text x="620.0" y="243.8" fill="#fde68a" font-size="10.5" font-weight="700">core_r</text>
+    <text x="672.0" y="277.7" fill="#93c5fd" font-size="10.5" font-weight="700">outer_r</text>
+
+    <g transform="translate(722, 82)">
+      <rect width="142" height="96" rx="7" fill="#121722" stroke="#2a3345" stroke-width="1.1"/>
+      <text x="10" y="20" fill="#fde68a" font-size="10.5" font-weight="700">r &#x2264; core_r:</text>
+      <text x="10" y="36" fill="#cbd5e1" font-size="10.5">col1 &#x2192; col0 (falloff)</text>
+      <text x="10" y="58" fill="#fdba74" font-size="10.5" font-weight="700">r &gt; core_r:</text>
+      <text x="10" y="74" fill="#cbd5e1" font-size="10.5">col1 &#x2192; 0 (halo_falloff)</text>
+    </g>
+
+    <text x="468" y="335" fill="#94a3b8" font-size="10.5">d = max(d_ring, d_wedge);  if (inner_r &gt; 0) d_ring = max(r &#x2212; outer_r, inner_r &#x2212; r)</text>
+  </g>
+</svg>
+    </div>
+
+    <h3 id="sdf-ellipses">Exact Ellipses (<code>quad_kind_ellipse = 4u</code>)</h3>
+    <p>Unlike axis-scaled approximate distance, <code>sd_ellipse()</code> computes exact pixel-space Euclidean distance by canonicalizing <code>rx &#x2265; ry</code> on CPU (adding <code>+&#x03C0;/2</code> rotation in <code>render_ellipse()</code>) and running 6 safeguarded Newton-Bisection steps on Eberly's shifted Lagrange root <code>&#x03C4;*</code>. Hollow elliptical rings compose <code>d = max(d_outer, &#x2212;sd_ellipse(v_local, inner_r))</code>, and radial gradients sample <code>r_norm = clamp(&#x2016;v_local / max(outer_r, 1e&#x2212;4)&#x2016;, 0, 1)</code>. See <a href="ellipses.html#sd-ellipse">Ellipses &amp; Exact SDF</a> for the full step-by-step derivation, evolute cusp handling, and diagrams.</p>
+  </section>
+
+
+  <section id="font-shader">
+    <h2>3. Hybrid Raster &amp; SDF Text (<code>quad_font.frag</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Small UI text looks sharpest when FreeType renders hinted pixel bitmaps aligned directly to physical pixels, whereas large map labels that zoom or rotate smoothly need a resolution-independent SDF atlas. <code>quad_font.frag</code> serves both from one <code>GL_R8</code> 2048&#xD7;2048 atlas: raster mode simply tints sampled coverage, while SDF mode measures screen-space slope with <code>fwidth()</code> so glyph edges and outer halos stay 1 px crisp at any zoom.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Variables — Hybrid Font Atlas &amp; Outer Halo</div>
+      <table>
+        <tr><td>sample_r</td><td>Single-channel <code>GL_R8</code> atlas sample in <code>[0, 1]</code> (<code>0.5</code> = glyph outline in SDF mode; <code>&gt; 0.5</code> inside).</td></tr>
+        <tr><td>v_aux1.z</td><td>Mode flag: <code>&lt; 0.5</code> hinted raster bitmap, <code>&#x2265; 0.5</code> FreeType <code>FT_RENDER_MODE_SDF</code>.</td></tr>
+        <tr><td>font_sdf_px, font_sdf_spread</td><td>Cached SDF atlas glyph size (<code>48 px</code>) and spread radius (<code>8.0 px</code>), mapping <code>[&#x2212;8, +8] px</code> to <code>[0, 1]</code>.</td></tr>
+        <tr><td>aa_half</td><td>Half-width of a 1 screen-pixel AA band in normalized SDF units: <code>clamp(fwidth(sample_r) * 0.5, 0.001, 0.49)</code>.</td></tr>
+        <tr><td>halo_dist</td><td>Normalized outer halo width <code>v_aux1.w &#x2208; [0, 0.45]</code> computed on CPU from <code>opts.halo_width</code>.</td></tr>
+        <tr><td>fg, halo</td><td>Premultiplied linear foreground (<code>v_col0</code>) and halo (<code>v_col1</code>) colors.</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>halo_dist</mi><mo>=</mo><mi>clamp</mi>
+          <mo>(</mo>
+          <mfrac>
+            <mrow><mi>halo_width</mi><mo>&#x22C5;</mo><mo>(</mo><mi>font_sdf_px</mi><mo>/</mo><mi>max</mi><mo>(</mo><mi>spec.px</mi><mo>,</mo><mn>1</mn><mo>)</mo><mo>)</mo></mrow>
+            <mrow><mn>2</mn><mo>&#x22C5;</mo><mi>font_sdf_spread</mi></mrow>
+          </mfrac>
+          <mo>,</mo><mspace width="0.25em"/><mn>0</mn><mo>,</mo><mspace width="0.25em"/><mn>0.45</mn>
+          <mo>)</mo>
+          <mo>,</mo><mspace width="1.5em"/>
+          <mi>aa_half</mi><mo>=</mo><mi>clamp</mi><mo>(</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>fwidth</mi><mo>(</mo><mi>sample_r</mi><mo>)</mo><mo>,</mo><mspace width="0.25em"/><mn>0.001</mn><mo>,</mo><mspace width="0.25em"/><mn>0.49</mn><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">Because FreeType maps <code>[&#x2212;font_sdf_spread, +font_sdf_spread]</code> onto <code>[0, 1]</code>, the total normalized span is <code>2 &#xB7; font_sdf_spread = 16 px</code>. Clamping <code>halo_dist &#x2264; 0.45</code> keeps the halo boundary inside the <code>1 px</code> padded atlas cell (<code>font_atlas_pad = 1</code>), and clamping <code>aa_half &#x2264; 0.49</code> ensures <code>0.5 &#x2212; aa_half &gt; 0</code> even under extreme minification.</div>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>fg</mi><mi>out</mi></msub><mo>=</mo><mi>fg</mi><mo>&#x22C5;</mo><mi>smoothstep</mi><mo>(</mo><mn>0.5</mn><mo>&#x2212;</mo><mi>aa_half</mi><mo>,</mo><mspace width="0.2em"/><mn>0.5</mn><mo>+</mo><mi>aa_half</mi><mo>,</mo><mspace width="0.2em"/><mi>sample_r</mi><mo>)</mo>
+          <mo>,</mo><mspace width="1.2em"/>
+          <mi>halo_edge</mi><mo>=</mo><mi>max</mi><mo>(</mo><mn>0.5</mn><mo>&#x2212;</mo><mi>halo_dist</mi><mo>,</mo><mspace width="0.2em"/><mi>aa_half</mi><mo>)</mo>
+          <mo>,</mo><mspace width="1.2em"/>
+          <msub><mi>fs</mi><mi>rgba</mi></msub><mo>=</mo><msub><mi>fg</mi><mi>out</mi></msub><mo>+</mo><msub><mi>halo</mi><mi>out</mi></msub><mo>&#x22C5;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>fg</mi><mrow><mi>out</mi><mo>,</mo><mi>a</mi></mrow></msub><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">In raster mode (<code>v_aux1.z &lt; 0.5</code>), <code>render_text()</code> snaps unrotated pen &amp; baseline coordinates to physical pixels (<code>round(coord * scale) / scale</code>) so hinted glyphs land 1:1 on framebuffer texels and <code>quad_font.frag</code> returns <code>fg * sample_r</code> directly.</div>
+    </div>
+
+    <div class="diagram" id="diagram-font-sdf">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 310" width="880" height="310" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="s3-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+  <rect width="880" height="310" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. SDF Glyph Thresholds &amp; Screen-Space AA Band</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">GL_R8 stores [&#x2212;8, +8] px mapped to [0, 1]; 0.5 = glyph outline</text>
+
+    <rect x="148.0" y="90.0" width="52.8" height="145.0" fill="#fb923c" fill-opacity="0.14"/>
+    <rect x="253.6" y="90.0" width="52.8" height="145.0" fill="#60a5fa" fill-opacity="0.16"/>
+
+    <line x1="60.0" y1="235.0" x2="500.0" y2="235.0" stroke="#64748b" stroke-width="1.4"/>
+    <line x1="60.0" y1="90.0" x2="60.0" y2="235.0" stroke="#64748b" stroke-width="1.4"/>
+
+    <line x1="280.0" y1="82.0" x2="280.0" y2="241.0" stroke="#60a5fa" stroke-width="1.4" stroke-dasharray="4,3"/>
+    <line x1="174.4" y1="82.0" x2="174.4" y2="241.0" stroke="#fb923c" stroke-width="1.4" stroke-dasharray="4,3"/>
+
+    <polyline points="60.0,235.0 63.7,235.0 67.3,235.0 71.0,235.0 74.7,235.0 78.3,235.0 82.0,235.0 85.7,235.0 89.3,235.0 93.0,235.0 96.7,235.0 100.3,235.0 104.0,235.0 107.7,235.0 111.3,235.0 115.0,235.0 118.7,235.0 122.3,235.0 126.0,235.0 129.7,235.0 133.3,235.0 137.0,235.0 140.7,235.0 144.3,235.0 148.0,235.0 151.7,232.9 155.3,227.1 159.0,218.2 162.7,206.7 166.3,193.2 170.0,178.3 173.7,162.5 177.3,146.7 181.0,131.8 184.7,118.3 188.3,106.8 192.0,97.9 195.7,92.1 199.3,90.0 203.0,90.0 206.7,90.0 210.3,90.0 214.0,90.0 217.7,90.0 221.3,90.0 225.0,90.0 228.7,90.0 232.3,90.0 236.0,90.0 239.7,90.0 243.3,90.0 247.0,90.0 250.7,90.0 254.3,90.0 258.0,90.0 261.7,90.0 265.3,90.0 269.0,90.0 272.7,90.0 276.3,90.0 280.0,90.0 283.7,90.0 287.3,90.0 291.0,90.0 294.7,90.0 298.3,90.0 302.0,90.0 305.7,90.0 309.3,90.0 313.0,90.0 316.7,90.0 320.3,90.0 324.0,90.0 327.7,90.0 331.3,90.0 335.0,90.0 338.7,90.0 342.3,90.0 346.0,90.0 349.7,90.0 353.3,90.0 357.0,90.0 360.7,90.0 364.3,90.0 368.0,90.0 371.7,90.0 375.3,90.0 379.0,90.0 382.7,90.0 386.3,90.0 390.0,90.0 393.7,90.0 397.3,90.0 401.0,90.0 404.7,90.0 408.3,90.0 412.0,90.0 415.7,90.0 419.3,90.0 423.0,90.0 426.7,90.0 430.3,90.0 434.0,90.0 437.7,90.0 441.3,90.0 445.0,90.0 448.7,90.0 452.3,90.0 456.0,90.0 459.7,90.0 463.3,90.0 467.0,90.0 470.7,90.0 474.3,90.0 478.0,90.0 481.7,90.0 485.3,90.0 489.0,90.0 492.7,90.0 496.3,90.0 500.0,90.0" fill="none" stroke="#fb923c" stroke-width="2.6"/>
+    <polyline points="60.0,235.0 63.7,235.0 67.3,235.0 71.0,235.0 74.7,235.0 78.3,235.0 82.0,235.0 85.7,235.0 89.3,235.0 93.0,235.0 96.7,235.0 100.3,235.0 104.0,235.0 107.7,235.0 111.3,235.0 115.0,235.0 118.7,235.0 122.3,235.0 126.0,235.0 129.7,235.0 133.3,235.0 137.0,235.0 140.7,235.0 144.3,235.0 148.0,235.0 151.7,235.0 155.3,235.0 159.0,235.0 162.7,235.0 166.3,235.0 170.0,235.0 173.7,235.0 177.3,235.0 181.0,235.0 184.7,235.0 188.3,235.0 192.0,235.0 195.7,235.0 199.3,235.0 203.0,235.0 206.7,235.0 210.3,235.0 214.0,235.0 217.7,235.0 221.3,235.0 225.0,235.0 228.7,235.0 232.3,235.0 236.0,235.0 239.7,235.0 243.3,235.0 247.0,235.0 250.7,235.0 254.3,234.9 258.0,232.3 261.7,225.7 265.3,216.1 269.0,204.2 272.7,190.4 276.3,175.4 280.0,159.6 283.7,144.0 287.3,129.3 291.0,116.2 294.7,105.3 298.3,97.0 302.0,91.8 305.7,90.0 309.3,90.0 313.0,90.0 316.7,90.0 320.3,90.0 324.0,90.0 327.7,90.0 331.3,90.0 335.0,90.0 338.7,90.0 342.3,90.0 346.0,90.0 349.7,90.0 353.3,90.0 357.0,90.0 360.7,90.0 364.3,90.0 368.0,90.0 371.7,90.0 375.3,90.0 379.0,90.0 382.7,90.0 386.3,90.0 390.0,90.0 393.7,90.0 397.3,90.0 401.0,90.0 404.7,90.0 408.3,90.0 412.0,90.0 415.7,90.0 419.3,90.0 423.0,90.0 426.7,90.0 430.3,90.0 434.0,90.0 437.7,90.0 441.3,90.0 445.0,90.0 448.7,90.0 452.3,90.0 456.0,90.0 459.7,90.0 463.3,90.0 467.0,90.0 470.7,90.0 474.3,90.0 478.0,90.0 481.7,90.0 485.3,90.0 489.0,90.0 492.7,90.0 496.3,90.0 500.0,90.0" fill="none" stroke="#60a5fa" stroke-width="2.6"/>
+
+    <line x1="280.0" y1="162.5" x2="178.4" y2="162.5" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#s3-amber)"/>
+    <text x="199.2" y="154.5" fill="#fde68a" font-size="10.5" font-weight="700">halo_dist</text>
+
+    <text x="44.0" y="94.0" fill="#94a3b8" font-size="10.5">1</text>
+    <text x="44.0" y="239.0" fill="#94a3b8" font-size="10.5">0</text>
+    <text x="54.0" y="253.0" fill="#94a3b8" font-size="10">0.0</text>
+    <text x="44.0" y="267.0" fill="#64748b" font-size="9.5">(&#x2212;8 px)</text>
+    <text x="146.4" y="253.0" fill="#fdba74" font-size="10" font-weight="700">halo_edge</text>
+    <text x="270.0" y="253.0" fill="#93c5fd" font-size="10.5" font-weight="700">0.5</text>
+    <text x="266.0" y="267.0" fill="#93c5fd" font-size="9.5">(0 px)</text>
+    <text x="490.0" y="253.0" fill="#94a3b8" font-size="10">1.0</text>
+    <text x="484.0" y="267.0" fill="#64748b" font-size="9.5">(+8 px)</text>
+
+    <text x="146.4" y="74.0" fill="#fdba74" font-size="10.5" font-weight="700">halo_alpha</text>
+    <text x="258.0" y="74.0" fill="#93c5fd" font-size="10.5" font-weight="700">fg_alpha</text>
+    <text x="350.4" y="121.9" fill="#93c5fd" font-size="10.5" font-weight="700">2&#xB7;aa_half = fwidth(sample_r)</text>
+    <text x="350.4" y="142.2" fill="#94a3b8" font-size="10">clamped to [0.001, 0.49]</text>
+  </g>
+
+  <line x1="532" y1="20" x2="532" y2="290" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="552" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Glyph Cross-Section &amp; Over Blend</text>
+    <text x="552" y="46" fill="#94a3b8" font-size="11.5">fg_out + halo_out &#xB7; (1 &#x2212; fg_out.a)</text>
+
+    <rect x="610" y="78" width="190" height="145" rx="34" fill="#fb923c" fill-opacity="0.35" stroke="#fb923c" stroke-width="2" stroke-dasharray="5,3"/>
+    <rect x="638" y="106" width="134" height="89" rx="18" fill="#2563eb" fill-opacity="0.55" stroke="#60a5fa" stroke-width="2.5"/>
+
+    <text x="705" y="147" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">fg_out</text>
+    <text x="705" y="166" text-anchor="middle" fill="#93c5fd" font-size="10.5">sample_r &#x2265; 0.5</text>
+
+    <text x="705" y="96" text-anchor="middle" fill="#fdba74" font-size="11" font-weight="700">halo_out (outer band)</text>
+
+    <rect x="554" y="238" width="304" height="54" rx="7" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+    <text x="566" y="258" fill="#6ee7b7" font-size="10.5" font-weight="700">Raster (v_aux1.z &lt; 0.5):</text>
+    <text x="698" y="258" fill="#cbd5e1" font-size="10.5">fs_rgba = fg &#xB7; sample_r</text>
+    <text x="566" y="278" fill="#93c5fd" font-size="10.5" font-weight="700">SDF (v_aux1.z &#x2265; 0.5):</text>
+    <text x="690" y="278" fill="#cbd5e1" font-size="10.5">fg_out over halo_out</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+
+  <section id="mesh-ribbon">
+    <h2>4. Indexed Meshes, Textured Quads &amp; Ribbon AA (<code>mesh.vert</code>, <code>mesh.frag</code>, <code>quad_tex.frag</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Complex polygons with holes and extruded stroke ribbons are triangulated on CPU and uploaded into indexed VBO/EBO buffers. Each ribbon vertex carries a cross-width coordinate <code>v_edge &#x2208; [&#x2212;1, +1]</code>; dividing distance-to-edge by <code>fwidth(v_edge)</code> turns any zoom level or variable stroke width into an exact 1 px fade along both rails without MSAA.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Variables — Indexed Mesh &amp; Ribbon Edge AA</div>
+      <table>
+        <tr><td>gpu_mesh_vert</td><td>24-byte vertex record: <code>pos[2]</code> (loc 0), <code>uv[2]</code> (loc 1), <code>edge</code> (loc 2), <code>rgba</code> (loc 3).</td></tr>
+        <tr><td>u_flags</td><td>Per-draw bitmask in <code>mesh.frag</code>: bit 0 (<code>1u</code>) = <code>mesh_flag_tex</code>, bit 1 (<code>2u</code>) = <code>mesh_flag_edge_aa</code>.</td></tr>
+        <tr><td>v_edge</td><td>Interpolated cross-width coordinate in <code>[&#x2212;1, +1]</code> (<code>&#x2212;1</code> left rail, <code>0</code> centerline, <code>+1</code> right rail).</td></tr>
+        <tr><td>px_step</td><td><code>max(fwidth(v_edge), 1e&#x2212;4)</code> — change in <code>v_edge</code> across 1 screen pixel.</td></tr>
+        <tr><td>edge_alpha</td><td>1 px anti-aliased edge fade in <code>[0, 1]</code> applied when bit 1 of <code>u_flags</code> is set.</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>dist_from_edge</mi><mo>=</mo><mn>1</mn><mo>&#x2212;</mo><mrow><mo>|</mo><mi>v_edge</mi><mo>|</mo></mrow>
+          <mo>,</mo><mspace width="1.5em"/>
+          <mi>px_step</mi><mo>=</mo><mi>max</mi><mo>(</mo><mi>fwidth</mi><mo>(</mo><mi>v_edge</mi><mo>)</mo><mo>,</mo><msup><mn>10</mn><mrow><mo>&#x2212;</mo><mn>4</mn></mrow></msup><mo>)</mo>
+          <mo>,</mo><mspace width="1.5em"/>
+          <mi>edge_alpha</mi><mo>=</mo><mi>clamp</mi><mo>(</mo><mfrac><mi>dist_from_edge</mi><mi>px_step</mi></mfrac><mo>,</mo><mspace width="0.25em"/><mn>0</mn><mo>,</mo><mspace width="0.25em"/><mn>1</mn><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note"><code>render_mesh()</code> sets <code>u_flags = (opts.tex ? 1u : 0u) | ((mesh-&gt;edge_aa || opts.edge_aa) ? 2u : 0u)</code> and draws batches via <code>glDrawElementsBaseVertex(GL_TRIANGLES, ..., base_vert[l])</code>. For extruded ribbons, see <a href="paths.html#ribbon">Paths &amp; Ribbon Strokes</a>; for polygons with holes, see <a href="polygons.html#fill-aa">Polygons &amp; Triangulation</a>. Meanwhile, sprite and offscreen FBO quads route through <code>quad_tex.frag</code>, which simply outputs <code>texture(u_tex, v_uv) * v_col0</code> (preserving linear premultiplied alpha).</div>
+    </div>
+
+    <div class="diagram" id="diagram-mesh-ribbon">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 300" width="880" height="300" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <rect width="880" height="300" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. gpu_mesh_vert (24 B) &amp; u_flags Bitmask</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">glDrawElementsBaseVertex(GL_TRIANGLES, ...) on mesh_vao</text>
+
+    <g transform="translate(22, 74)">
+      <rect x="0" y="0" width="132" height="58" rx="4" fill="#2563eb" fill-opacity="0.24" stroke="#60a5fa" stroke-width="1.8"/>
+      <text x="66" y="24" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">pos[2]</text>
+      <text x="66" y="42" text-anchor="middle" fill="#cbd5e1" font-size="10.5">loc 0 &#xB7; 8 B (vec2)</text>
+
+      <rect x="132" y="0" width="132" height="58" rx="4" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.8"/>
+      <text x="198" y="24" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">uv[2]</text>
+      <text x="198" y="42" text-anchor="middle" fill="#cbd5e1" font-size="10.5">loc 1 &#xB7; 8 B (vec2)</text>
+
+      <rect x="264" y="0" width="66" height="58" rx="4" fill="#fbbf24" fill-opacity="0.16" stroke="#fbbf24" stroke-width="1.8"/>
+      <text x="297" y="24" text-anchor="middle" fill="#fde68a" font-size="12" font-weight="700">edge</text>
+      <text x="297" y="42" text-anchor="middle" fill="#cbd5e1" font-size="10">loc 2 &#xB7; 4 B</text>
+
+      <rect x="330" y="0" width="66" height="58" rx="4" fill="#f472b6" fill-opacity="0.18" stroke="#f472b6" stroke-width="1.8"/>
+      <text x="363" y="24" text-anchor="middle" fill="#f9a8d4" font-size="12" font-weight="700">rgba</text>
+      <text x="363" y="42" text-anchor="middle" fill="#cbd5e1" font-size="10">loc 3 &#xB7; 4 B</text>
+
+      <text x="0" y="75" fill="#94a3b8" font-size="10">0</text>
+      <text x="128" y="75" fill="#94a3b8" font-size="10">8</text>
+      <text x="258" y="75" fill="#94a3b8" font-size="10">16</text>
+      <text x="324" y="75" fill="#94a3b8" font-size="10">20</text>
+      <text x="382" y="75" fill="#94a3b8" font-size="10">24 B</text>
+    </g>
+
+    <g transform="translate(22, 174)">
+      <rect width="396" height="96" rx="8" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+      <text x="14" y="22" fill="#f1f5f9" font-size="12" font-weight="700">u_flags Bitmask (mesh.frag)</text>
+      <text x="14" y="46" fill="#6ee7b7" font-size="11" font-weight="700">Bit 0 (1u) mesh_flag_tex:</text>
+      <text x="180" y="46" fill="#cbd5e1" font-size="11">col *= texture(u_tex, v_uv)</text>
+      <text x="14" y="68" fill="#fde68a" font-size="11" font-weight="700">Bit 1 (2u) mesh_flag_edge_aa:</text>
+      <text x="200" y="68" fill="#cbd5e1" font-size="11">col *= edge_alpha(v_edge)</text>
+      <text x="14" y="87" fill="#94a3b8" font-size="10">Set from opts.tex and (mesh-&gt;edge_aa || opts.edge_aa)</text>
+    </g>
+  </g>
+
+  <line x1="444" y1="20" x2="444" y2="282" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="466" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Ribbon Edge AA via fwidth(v_edge)</text>
+    <text x="466" y="46" fill="#94a3b8" font-size="11.5">Zoom-invariant 1 px fade at left (v_edge=&#x2212;1) &amp; right (+1) rails</text>
+
+    <rect x="472.0" y="99.0" width="33.8" height="125.0" fill="#38bdf8" fill-opacity="0.15"/>
+    <rect x="814.2" y="99.0" width="33.8" height="125.0" fill="#f472b6" fill-opacity="0.15"/>
+
+    <line x1="472.0" y1="224.0" x2="848.0" y2="224.0" stroke="#64748b" stroke-width="1.4"/>
+    <line x1="660.0" y1="99.0" x2="660.0" y2="230.0" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4,3"/>
+
+    <polyline points="472.0,224.0 505.8,99.0 814.2,99.0 848.0,224.0" fill="none" stroke="#34d399" stroke-width="2.8"/>
+
+    <text x="458.0" y="103.0" fill="#94a3b8" font-size="10.5">1</text>
+    <text x="458.0" y="228.0" fill="#94a3b8" font-size="10.5">0</text>
+    <text x="462.0" y="242.0" fill="#38bdf8" font-size="10.5" font-weight="700">&#x2212;1</text>
+    <text x="655.0" y="242.0" fill="#fde68a" font-size="10.5" font-weight="700">0</text>
+    <text x="840.0" y="242.0" fill="#f472b6" font-size="10.5" font-weight="700">+1</text>
+    <text x="474.0" y="87.0" fill="#7dd3fc" font-size="10.5" font-weight="700">1 px</text>
+    <text x="816.2" y="87.0" fill="#f9a8d4" font-size="10.5" font-weight="700">1 px</text>
+    <text x="660.0" y="87.0" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">edge_alpha = 1.0</text>
+
+    <text x="466" y="264" fill="#cbd5e1" font-size="11">px_step = max(fwidth(v_edge), 1e-4)</text>
+    <text x="466" y="282" fill="#6ee7b7" font-size="11">edge_alpha = clamp((1 &#x2212; |v_edge|) / px_step, 0, 1)</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+
+  <section id="color-blend">
+    <h2>5. Color Space &amp; Premultiplied Compositing (<code>color.h</code>, <code>render.c</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Blending gamma-encoded sRGB bytes directly causes dark halos around anti-aliased edges and wrong light addition. Locus keeps every CPU-supplied <code>struct rgba</code> in straight sRGB8, decodes and premultiplies into linear float at the vertex/upload boundary, enables <code>GL_FRAMEBUFFER_SRGB</code> so OpenGL blends in physical linear light, and uses a special alpha-capping blend factor for additive lights on <code>GL_RGBA16F</code> buffers.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Variables — sRGB Transfer &amp; Premultiplied RGBA</div>
+      <table>
+        <tr><td>rgba_pack(c)</td><td>Little-endian 32-bit packing in <code>color.h</code>: <code>(c.a &lt;&lt; 24) | (c.b &lt;&lt; 16) | (c.g &lt;&lt; 8) | c.r</code>.</td></tr>
+        <tr><td>c = (r, g, b, a)</td><td>Unpacked straight sRGB components in <code>[0, 1]</code> via <code>unpackUnorm4x8(rgba_u)</code>.</td></tr>
+        <tr><td>C<sub>lin</sub>, C<sub>srgb</sub></td><td>Linear light intensity and IEC 61966-2-1 sRGB value in <code>[0, 1]</code>.</td></tr>
+        <tr><td>S = (S<sub>rgb</sub>, S<sub>a</sub>)</td><td>Shader output fragment color in <code>[linear premul]</code> (<code>S<sub>rgb</sub> = C<sub>lin</sub> &#xB7; S<sub>a</sub></code>).</td></tr>
+        <tr><td>D = (D<sub>rgb</sub>, D<sub>a</sub>)</td><td>Destination framebuffer color in linear premultiplied space (converted by <code>GL_FRAMEBUFFER_SRGB</code> when sRGB8).</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>C</mi><mi>lin</mi></msub><mo>=</mo>
+          <mrow><mo>{</mo>
+            <mtable columnalign="left left">
+              <mtr><mtd><msub><mi>C</mi><mi>srgb</mi></msub><mo>/</mo><mn>12.92</mn></mtd><mtd><mtext>if </mtext><msub><mi>C</mi><mi>srgb</mi></msub><mo>&#x2264;</mo><mn>0.04045</mn></mtd></mtr>
+              <mtr><mtd><msup><mrow><mo>(</mo><mfrac><mrow><msub><mi>C</mi><mi>srgb</mi></msub><mo>+</mo><mn>0.055</mn></mrow><mn>1.055</mn></mfrac><mo>)</mo></mrow><mn>2.4</mn></msup></mtd><mtd><mtext>otherwise</mtext></mtd></mtr>
+            </mtable>
+          </mrow>
+          <mo>,</mo><mspace width="1.5em"/>
+          <msub><mi>C</mi><mi>srgb</mi></msub><mo>=</mo>
+          <mrow><mo>{</mo>
+            <mtable columnalign="left left">
+              <mtr><mtd><mn>12.92</mn><mo>&#x22C5;</mo><msub><mi>C</mi><mi>lin</mi></msub></mtd><mtd><mtext>if </mtext><msub><mi>C</mi><mi>lin</mi></msub><mo>&#x2264;</mo><mn>0.0031308</mn></mtd></mtr>
+              <mtr><mtd><mn>1.055</mn><mo>&#x22C5;</mo><msubsup><mi>C</mi><mi>lin</mi><mrow><mn>1</mn><mo>/</mo><mn>2.4</mn></mrow></msubsup><mo>&#x2212;</mo><mn>0.055</mn></mtd><mtd><mtext>otherwise</mtext></mtd></mtr>
+            </mtable>
+          </mrow>
+        </mrow>
+      </math>
+      <div class="eq-note"><code>quad.vert</code>, <code>quad_prim.frag</code>, and <code>mesh.vert</code> run exact <code>srgb_to_linear()</code> matching the 256-entry <code>srgb_linear_lut[]</code> in <code>src/utils/color.c</code>, then multiply <code>rgb * a</code> in <code>unpack_srgb_premul()</code>. Likewise, <code>textures_premul_px()</code> in <code>src/engine/textures.c</code> premultiplies in linear space before re-encoding sRGB for <code>GL_SRGB8_ALPHA8</code> (or integer linear premul for <code>GL_RGBA8</code>). With <code>glEnable(GL_FRAMEBUFFER_SRGB)</code> set in <code>render_init()</code>, <code>srgb8</code> targets and the default swapchain decode/encode in hardware during blending, while <code>rgba16f</code> targets store unbounded linear floats directly.</div>
+    </div>
+
+    <div class="diagram" id="diagram-color-blend">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 315" width="880" height="315" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="s5-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+  </defs>
+  <rect width="880" height="315" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. IEC 61966-2-1 sRGB &#x2192; Linear Decode</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">sRGB 0.5 encodes ~0.214 linear light energy</text>
+
+    <rect x="64.0" y="78.0" width="325.0" height="160.0" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+    <polyline points="64.0,238.0 389.0,78.0" fill="none" stroke="#475569" stroke-width="1.3" stroke-dasharray="4,4"/>
+    <polyline points="64.0,238.0 67.2,237.9 70.5,237.8 73.8,237.6 77.0,237.5 80.2,237.4 83.5,237.2 86.8,237.0 90.0,236.8 93.2,236.6 96.5,236.4 99.8,236.1 103.0,235.9 106.2,235.5 109.5,235.2 112.8,234.9 116.0,234.5 119.2,234.1 122.5,233.6 125.8,233.2 129.0,232.7 132.2,232.2 135.5,231.7 138.8,231.1 142.0,230.5 145.2,229.9 148.5,229.2 151.8,228.5 155.0,227.8 158.2,227.1 161.5,226.3 164.8,225.5 168.0,224.6 171.2,223.8 174.5,222.9 177.8,221.9 181.0,221.0 184.2,220.0 187.5,218.9 190.8,217.8 194.0,216.7 197.2,215.6 200.5,214.4 203.8,213.2 207.0,212.0 210.2,210.7 213.5,209.4 216.8,208.0 220.0,206.6 223.2,205.2 226.5,203.8 229.8,202.3 233.0,200.7 236.2,199.1 239.5,197.5 242.8,195.9 246.0,194.2 249.2,192.5 252.5,190.7 255.8,188.9 259.0,187.0 262.2,185.1 265.5,183.2 268.8,181.2 272.0,179.2 275.2,177.2 278.5,175.1 281.8,173.0 285.0,170.8 288.2,168.6 291.5,166.3 294.8,164.0 298.0,161.7 301.2,159.3 304.5,156.9 307.8,154.4 311.0,151.9 314.2,149.3 317.5,146.7 320.8,144.1 324.0,141.4 327.2,138.7 330.5,135.9 333.8,133.1 337.0,130.2 340.2,127.3 343.5,124.3 346.8,121.3 350.0,118.3 353.2,115.2 356.5,112.0 359.8,108.8 363.0,105.6 366.2,102.3 369.5,99.0 372.8,95.6 376.0,92.2 379.2,88.7 382.5,85.2 385.8,81.6 389.0,78.0" fill="none" stroke="#60a5fa" stroke-width="2.8"/>
+
+    <line x1="226.5" y1="238.0" x2="226.5" y2="203.8" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="3,3"/>
+    <line x1="64.0" y1="203.8" x2="226.5" y2="203.8" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="3,3"/>
+    <circle cx="226.5" cy="203.8" r="4.5" fill="#fbbf24"/>
+    <text x="234.5" y="215.8" fill="#fde68a" font-size="10.5" font-weight="700">(0.5, 0.214)</text>
+
+    <text x="42.0" y="83.0" fill="#94a3b8" font-size="10.5">1.0</text>
+    <text x="42.0" y="242.0" fill="#94a3b8" font-size="10.5">0.0</text>
+    <text x="216.5" y="254.0" fill="#fde68a" font-size="10.5">0.5</text>
+    <text x="373.0" y="254.0" fill="#94a3b8" font-size="10.5">1.0</text>
+    <text x="159.0" y="272.0" fill="#cbd5e1" font-size="11">Input sRGB channel c &#x2208; [0, 1]</text>
+    <text x="18" y="182.0" fill="#cbd5e1" font-size="11" transform="rotate(-90 18 182.0)">Linear</text>
+
+    <text x="20" y="296" fill="#94a3b8" font-size="10.5">GLSL unpack_srgb_premul() multiplies by c.a after decode.</text>
+  </g>
+
+  <line x1="436" y1="20" x2="436" y2="296" stroke="#2a3345" stroke-width="1.5"/>
+
+  <g>
+    <text x="458" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Linear Pipeline &amp; Additive Alpha Cap</text>
+    <text x="458" y="46" fill="#94a3b8" font-size="11.5">render_blend_add caps A_out &#x2264; 1.0 via GL_ONE_MINUS_DST_ALPHA</text>
+
+    <g transform="translate(458, 62)">
+      <rect x="0" y="0" width="118" height="38" rx="6" fill="#121722" stroke="#60a5fa" stroke-width="1.3"/>
+      <text x="59" y="16" text-anchor="middle" fill="#93c5fd" font-size="10.5" font-weight="700">CPU / Texture</text>
+      <text x="59" y="30" text-anchor="middle" fill="#cbd5e1" font-size="9.5">sRGB8 straight/premul</text>
+
+      <line x1="118" y1="19" x2="136" y2="19" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#s5-blue)"/>
+
+      <rect x="138" y="0" width="128" height="38" rx="6" fill="#121722" stroke="#34d399" stroke-width="1.3"/>
+      <text x="202" y="16" text-anchor="middle" fill="#6ee7b7" font-size="10.5" font-weight="700">Shader Blend</text>
+      <text x="202" y="30" text-anchor="middle" fill="#cbd5e1" font-size="9.5">[linear premul] vec4</text>
+
+      <line x1="266" y1="19" x2="284" y2="19" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#s5-blue)"/>
+
+      <rect x="286" y="0" width="116" height="38" rx="6" fill="#121722" stroke="#fbbf24" stroke-width="1.3"/>
+      <text x="344" y="16" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700">Framebuffer</text>
+      <text x="344" y="30" text-anchor="middle" fill="#cbd5e1" font-size="9.5">sRGB8 / RGBA16F</text>
+    </g>
+
+    <line x1="492.0" y1="245.0" x2="832.0" y2="245.0" stroke="#64748b" stroke-width="1.4"/>
+    <line x1="492.0" y1="130.0" x2="492.0" y2="245.0" stroke="#64748b" stroke-width="1.4"/>
+    <line x1="492.0" y1="168.3" x2="832.0" y2="168.3" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4,3"/>
+
+    <polyline points="492.0,206.7 498.8,205.1 505.6,203.6 512.4,202.1 519.2,200.5 526.0,199.0 532.8,197.5 539.6,195.9 546.4,194.4 553.2,192.9 560.0,191.3 566.8,189.8 573.6,188.3 580.4,186.7 587.2,185.2 594.0,183.7 600.8,182.1 607.6,180.6 614.4,179.1 621.2,177.5 628.0,176.0 634.8,174.5 641.6,172.9 648.4,171.4 655.2,169.9 662.0,168.3 668.8,166.8 675.6,165.3 682.4,163.7 689.2,162.2 696.0,160.7 702.8,159.1 709.6,157.6 716.4,156.1 723.2,154.5 730.0,153.0 736.8,151.5 743.6,149.9 750.4,148.4 757.2,146.9 764.0,145.3 770.8,143.8 777.6,142.3 784.4,140.7 791.2,139.2 798.0,137.7 804.8,136.1 811.6,134.6 818.4,133.1 825.2,131.5 832.0,130.0" fill="none" stroke="#f87171" stroke-width="2.2" stroke-dasharray="5,3"/>
+    <polyline points="492.0,206.7 498.8,205.9 505.6,205.1 512.4,204.4 519.2,203.6 526.0,202.8 532.8,202.1 539.6,201.3 546.4,200.5 553.2,199.8 560.0,199.0 566.8,198.2 573.6,197.5 580.4,196.7 587.2,195.9 594.0,195.2 600.8,194.4 607.6,193.6 614.4,192.9 621.2,192.1 628.0,191.3 634.8,190.6 641.6,189.8 648.4,189.0 655.2,188.3 662.0,187.5 668.8,186.7 675.6,186.0 682.4,185.2 689.2,184.4 696.0,183.7 702.8,182.9 709.6,182.1 716.4,181.4 723.2,180.6 730.0,179.8 736.8,179.1 743.6,178.3 750.4,177.5 757.2,176.8 764.0,176.0 770.8,175.2 777.6,174.5 784.4,173.7 791.2,172.9 798.0,172.2 804.8,171.4 811.6,170.6 818.4,169.9 825.2,169.1 832.0,168.3" fill="none" stroke="#34d399" stroke-width="2.8"/>
+
+    <text x="468.0" y="134.0" fill="#94a3b8" font-size="10">1.5</text>
+    <text x="468.0" y="172.3" fill="#fde68a" font-size="10" font-weight="700">1.0</text>
+    <text x="468.0" y="249.0" fill="#94a3b8" font-size="10">0.0</text>
+    <text x="487.0" y="261.0" fill="#94a3b8" font-size="10">0</text>
+    <text x="824.0" y="261.0" fill="#94a3b8" font-size="10">1</text>
+    <text x="600.8" y="263.0" fill="#cbd5e1" font-size="10.5">Destination alpha A_dst (with A_src = 0.5)</text>
+
+    <text x="573.6" y="143.8" fill="#fca5a5" font-size="10.5" font-weight="700">GL_ONE: overflows 1.0</text>
+    <text x="648.4" y="212.8" fill="#6ee7b7" font-size="10.5" font-weight="700">1 &#x2212; A_dst: bounded &#x2264; 1.0</text>
+
+    <text x="458" y="296" fill="#94a3b8" font-size="10.5">RGB sums freely for HDR glow; alpha saturates cleanly on RGBA16F.</text>
+  </g>
+</svg>
+    </div>
+
+    <h3 id="blend-modes">All 5 Locus Blend Modes (<code>render_apply_blend()</code>)</h3>
+    <p>Every shader emits premultiplied linear RGBA, and <code>glBlendEquation(GL_FUNC_ADD)</code> stays active across all 5 blend modes in <code>src/engine/render.c</code>:</p>
+    <table>
+      <thead>
+        <tr><th>Enum (<code>render_blend</code>)</th><th>OpenGL Blend State</th><th>Result Equation (<code>RGB</code>, <code>Alpha</code>)</th><th>Typical Use</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>render_blend_over</code></td>
+          <td><code>glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)</code></td>
+          <td><code>S + D &#xB7; (1 &#x2212; S<sub>a</sub>)</code></td>
+          <td>Default Porter-Duff source-over compositing</td>
+        </tr>
+        <tr>
+          <td><code>render_blend_add</code></td>
+          <td><code>glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE)</code></td>
+          <td><code>RGB: S<sub>rgb</sub> + D<sub>rgb</sub></code><br><code>A: S<sub>a</sub> &#xB7; (1 &#x2212; D<sub>a</sub>) + D<sub>a</sub></code></td>
+          <td>HDR lights &amp; additive glows on <code>rgba16f</code> without overflowing <code>A &#x2264; 1.0</code></td>
+        </tr>
+        <tr>
+          <td><code>render_blend_mul</code></td>
+          <td><code>glBlendFunc(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA)</code></td>
+          <td><code>S &#xB7; D + D &#xB7; (1 &#x2212; S<sub>a</sub>)</code></td>
+          <td>Multiplicative shadows, lightmaps, and tinting</td>
+        </tr>
+        <tr>
+          <td><code>render_blend_erase</code></td>
+          <td><code>glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA)</code></td>
+          <td><code>D &#xB7; (1 &#x2212; S<sub>a</sub>)</code></td>
+          <td>Punching soft/AA cutouts out of an offscreen layer</td>
+        </tr>
+        <tr>
+          <td><code>render_blend_copy</code></td>
+          <td><code>glBlendFunc(GL_ONE, GL_ZERO)</code></td>
+          <td><code>S</code></td>
+          <td>Replacing framebuffer texels directly (e.g. offscreen masks)</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+
+  <footer>
+    <a href="index.html">&#x2190; Back to Locus Algorithms Index</a>
+  </footer>
+</div>
+</body>
+</html>

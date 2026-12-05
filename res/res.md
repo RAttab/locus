@@ -46,3 +46,5 @@ the build pipeline).
     `vs_uv`, `vs_edge`, `vs_rgba` unpacked to linear premultiplied RGBA) with
     optional texture sampling (`u_flags & 1u`) and `fwidth(v_edge)` edge
     anti-aliasing (`u_flags & 2u`).
+- **Visual guide**: See [`algos/shaders.html`](../algos/shaders.html) for
+  packing layouts, analytic SDF formulas, and blend-mode math.
