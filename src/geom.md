@@ -6,12 +6,14 @@
 
 | Header / Source | Core Types & Functions | Description |
 | :--- | :--- | :--- |
-| `src/geom/types.h` | `struct pt2`, `struct rect2`, `geom_default_tol` | Basic 2D point (`x`, `y`), bounding box (`x0`, `y0`, `x1`, `y1`), vector math (`pt2_add`, `pt2_sub`, `pt2_dot`, `pt2_cross`, `pt2_orient`), and rectangle queries (`rect2_contains`, `rect2_intersects`). |
+| `src/geom/types.h` | `struct pt`, `struct bbox`, `geom_default_tol` | Basic 2D point (`x`, `y`), bounding box (`x0`, `y0`, `x1`, `y1`), vector math (`pt_add`, `pt_sub`, `pt_mid`, `pt_madd`, `pt_polar`, `pt_dot`, `pt_cross`, `pt_orient`), and bbox queries (`bbox_from_pts_stride`, `bbox_contains`, `bbox_intersects`). |
+| `src/geom/util.c` | `geom_norm_*`, `geom_ray_cross_x`, `geom_ring_*`, `geom_segs_*`, `geom_pt_in_tri*`, `geom_arc_steps` | Internal shared math/predicate/ring utilities: normalization frames, half-open ray crossings, multi-slab interior-point probing, even-odd ring classification, segment/triangle predicates, and sagitta arc step sizing. |
+| `src/geom/mesh.{h,c}` | `struct mesh`, `struct mesh_vert`, `struct mesh_tile`, `mesh_free`, `mesh_clear`, `mesh_uv` | Unified 32-byte CPU triangle mesh (`verts`, `elems`, `edge_aa`) with `mesh_uv()` planar `[0..1]` bbox and rotated repeating world-space tile UV projection. |
 | `src/geom/curve.{h,c}` | `curve_bulge_to`, `curve_quad_to`, `curve_cubic_to`, `curve_catmull_rom`, `curve_ellipse`, `curve_*_split` | Iterative adaptive curve flattening with sagitta tolerance <= `tol`, Catmull-Rom spline conversion, ellipse tessellation, and exact parameter `t` splitters. |
-| `src/geom/path.{h,c}` | `struct path`, `struct path_mesh`, `struct path_vert`, `path_extrude`, `path_extrude_opts` | Open/closed paths with bulges, quadratic, and cubic segments; stroke extrusion with miter/bevel/round joins, butt/square/round caps, and center/left/right alignments. |
+| `src/geom/path.{h,c}` | `struct path`, `path_extrude`, `path_extrude_opts` | Open/closed paths with bulges, quadratic, and cubic segments; stroke extrusion into `struct mesh` (`edge_aa = true`) with miter/bevel/round joins, butt/square/round caps, and center/left/right alignments. |
 | `src/geom/poly.{h,c}` | `struct poly`, `struct poly_ring`, `enum poly_ring_role`, `poly_add_*`, `poly_contains`, `poly_extrude_rings` | Multi-ring polygons with automatic or explicit outer (CW) and hole (CCW) ring roles, shape/ring builders, containment tests, and ring stroke extrusion. |
-| `src/geom/tri.{h,c}` | `poly_triangulate` | Morton Z-order earcut triangulation supporting complex polygons with islands and holes into `struct poly_mesh`. |
-| `src/geom/bool.{h,c}` | `enum poly_bool_op`, `poly_bool`, `poly_clean` | Martinez-Rueda-Feito quantized `2^30` integer sweep-line boolean operations (union, intersection, difference, xor) and self-intersection cleanup using `__int128` exact predicates. |
+| `src/geom/poly_tri_{bridge,ear}.c`, `poly_tri.c` | `poly_triangulate` | Phase-split earcut triangulation (`poly_tri_bridge.c`: shared ring/node pool + Eberly rightmost-first hole bridging; `poly_tri_ear.c`: Morton Z-order + 3-pass recovery; `poly_tri.c`: sanitization, role/parent hierarchy, convex fast-path) into `struct mesh` (`edge_aa = false`). |
+| `src/geom/bool_{quant,node,sweep,chain}.c`, `bool.{h,c}` | `enum poly_bool_op`, `poly_bool`, `poly_clean` | Phase-split Martinez-Rueda-Feito booleans (`bool_quant.c`: `2^30` quantization + `__int128` predicates; `bool_node.c`: 2-stage `__int128` hot-pixel snap rounding; `bool_sweep.c`: augmented `utils/avlx.h` classification sweep; `bool_chain.c`: sharpest-turn contour chaining; `bool.c`: entrypoints). |
 
 ## Data Flow & Invariants
 

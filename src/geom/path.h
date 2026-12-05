@@ -12,7 +12,7 @@
 
 struct path
 {
-    pt2_arr pts;
+    pt_arr pts;
     bool closed;
 };
 
@@ -20,19 +20,19 @@ void path_free(struct path *);
 void path_clear(struct path *);
 [[nodiscard]] struct path path_clone(const struct path *);
 
-void path_push(struct path *, struct pt2);
-void path_add_pts(struct path *, const struct pt2 *pts, size_t len);
-void path_bulge_to(struct path *, struct pt2 end, double bulge, double tol);
-void path_quad_to(struct path *, struct pt2 p1, struct pt2 p2, double tol);
-void path_cubic_to(struct path *, struct pt2 c1, struct pt2 c2, struct pt2 p3, double tol);
+void path_push(struct path *, struct pt);
+void path_add_pts(struct path *, const struct pt *pts, size_t len);
+void path_bulge_to(struct path *, struct pt end, double bulge, double tol);
+void path_quad_to(struct path *, struct pt p1, struct pt p2, double tol);
+void path_cubic_to(struct path *, struct pt c1, struct pt c2, struct pt p3, double tol);
 
 // Forwards to curve_catmull_rom(). When path was empty and points are emitted,
 // sets path->closed = closed to match caller intent.
 void path_catmull_rom(
-        struct path *, const struct pt2 *pts, size_t len, bool closed, double tol);
+        struct path *, const struct pt *pts, size_t len, bool closed, double tol);
 
 double path_length(const struct path *);
-struct rect2 path_bounds(const struct path *);
+struct bbox path_bounds(const struct path *);
 
 
 // -----------------------------------------------------------------------------
@@ -71,20 +71,4 @@ struct path_extrude_opts
     enum path_align align;
 };
 
-struct path_vert
-{
-    double x, y;
-    float u, v;
-    float edge;            // [-1..+1]: -1 left rail, +1 right rail, 0 centerline
-};
-
-struct path_mesh
-{
-    arr(struct path_vert) verts;
-    arr(uint32_t) elems;
-};
-
-void path_mesh_free(struct path_mesh *);
-void path_mesh_clear(struct path_mesh *);
-
-void path_extrude(const struct path *, struct path_mesh *out, struct path_extrude_opts);
+void path_extrude(const struct path *, struct mesh *out, struct path_extrude_opts);

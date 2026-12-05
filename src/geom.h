@@ -9,8 +9,8 @@
 #include "utils.h"
 
 #include "geom/types.h"
+#include "geom/mesh.h"
 #include "geom/curve.h"
 #include "geom/path.h"
 #include "geom/poly.h"
-#include "geom/tri.h"
 #include "geom/bool.h"

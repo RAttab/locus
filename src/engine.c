@@ -45,6 +45,7 @@ static void headless_close(void);
 #include "engine/fonts.c"
 #include "engine/render.c"
 #include "engine/render_prim.c"
+#include "engine/render_mesh.c"
 #include "engine/render_text.c"
 #include "engine/render_target.c"
 #include "engine/engine.c"

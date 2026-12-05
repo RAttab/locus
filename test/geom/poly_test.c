@@ -9,12 +9,13 @@
 // -----------------------------------------------------------------------------
 
 static void poly_check_extrude_valid(
-        struct test_loc loc, const struct path_mesh *mesh)
+        struct test_loc loc, const struct mesh *mesh)
 {
     test_scope_push(loc, "verts=%zu elems=%zu", mesh->verts.len, mesh->elems.len);
     expect_eq(mesh->elems.len % 3, 0U);
+    if (mesh->elems.len > 0) expect(mesh->edge_aa);
     for (size_t i = 0; i < mesh->verts.len; ++i) {
-        struct path_vert v = mesh->verts.v[i];
+        struct mesh_vert v = mesh->verts.v[i];
         expect(f64_all_finite(v.x, v.y, (double) v.u, (double) v.v, (double) v.edge));
     }
     for (size_t i = 0; i < mesh->elems.len; ++i)
@@ -32,8 +33,8 @@ static void t_poly_lifecycle_and_clone(void)
     struct poly p = {0};
     expect_near(poly_signed_area(&p), 0.0, 0.0);
     expect_near(poly_area(&p), 0.0, 0.0);
-    expect(rect2_is_nil(poly_bounds(&p)));
-    expect(!poly_contains(&p, make_pt2(0.0, 0.0)));
+    expect(bbox_is_nil(poly_bounds(&p)));
+    expect(!poly_contains(&p, make_pt(0.0, 0.0)));
 
     poly_free(nullptr);
     poly_clear(nullptr);
@@ -42,11 +43,11 @@ static void t_poly_lifecycle_and_clone(void)
     expect_near(poly_ring_signed_area(nullptr, 0), 0.0, 0.0);
     expect_near(poly_signed_area(nullptr), 0.0, 0.0);
     expect_near(poly_area(nullptr), 0.0, 0.0);
-    expect(rect2_is_nil(poly_bounds(nullptr)));
-    expect(!poly_contains(nullptr, make_pt2(0.0, 0.0)));
+    expect(bbox_is_nil(poly_bounds(nullptr)));
+    expect(!poly_contains(nullptr, make_pt(0.0, 0.0)));
 
-    poly_mesh_free(nullptr);
-    poly_mesh_clear(nullptr);
+    mesh_free(nullptr);
+    mesh_clear(nullptr);
 
     poly_add_rect(&p, 0.0, 0.0, 100.0, 50.0, poly_ring_outer);
     expect_eq(p.rings.len, 1U);
@@ -67,14 +68,15 @@ static void t_poly_lifecycle_and_clone(void)
     expect_null(p.verts.v);
     expect_null(p.rings.v);
 
-    struct poly_mesh mesh = {0};
-    arr_push(&mesh.verts, make_pt2(1.0, 2.0));
+    struct mesh mesh = { .edge_aa = true };
+    arr_push(&mesh.verts, (struct mesh_vert) { .x = 1.0, .y = 2.0 });
     arr_push(&mesh.elems, 0U);
-    poly_mesh_clear(&mesh);
+    mesh_clear(&mesh);
     expect_eq(mesh.verts.len, 0U);
     expect_eq(mesh.elems.len, 0U);
+    expect(!mesh.edge_aa);
     expect_gt(mesh.verts.cap, 0U);
-    poly_mesh_free(&mesh);
+    mesh_free(&mesh);
     expect_null(mesh.verts.v);
     expect_null(mesh.elems.v);
 }
@@ -84,12 +86,12 @@ static void t_poly_builders(void)
     // Implicit ring on poly_push + explicit ring indices.
     {
         locus_cleanup(poly_free) struct poly p = {0};
-        poly_push(&p, make_pt2(NAN, 0.0));
+        poly_push(&p, make_pt(NAN, 0.0));
         expect_eq(p.rings.len, 0U);
 
-        poly_push(&p, make_pt2(0.0, 0.0));
-        poly_push(&p, make_pt2(100.0, 0.0));
-        poly_push(&p, make_pt2(100.0, 100.0));
+        poly_push(&p, make_pt(0.0, 0.0));
+        poly_push(&p, make_pt(100.0, 0.0));
+        poly_push(&p, make_pt(100.0, 100.0));
         expect_eq(p.rings.len, 1U);
         expect_eq(p.rings.v[0].role, poly_ring_auto);
         expect_eq(p.rings.v[0].off, 0U);
@@ -101,38 +103,38 @@ static void t_poly_builders(void)
         expect_eq(p.rings.v[1].len, 0U);
 
         // Curve builder on empty ring 1 must push endpoint, not chain from ring 0!
-        poly_bulge_to(&p, make_pt2(20.0, 20.0), 0.5, 0.25);
+        poly_bulge_to(&p, make_pt(20.0, 20.0), 0.5, 0.25);
         expect_eq(p.rings.v[1].len, 1U);
-        expect(pt2_eq(p.verts.v[3], make_pt2(20.0, 20.0)));
+        expect(pt_eq(p.verts.v[3], make_pt(20.0, 20.0)));
     }
 
     // Curve builders on poly match curve_*_to exactly.
     {
         locus_cleanup(poly_free) struct poly p = {0};
-        locus_cleanup(arr_cleanup) pt2_arr ref = {0};
+        locus_cleanup(arr_cleanup) pt_arr ref = {0};
 
         poly_begin_ring(&p, poly_ring_outer);
-        poly_push(&p, make_pt2(0.0, 0.0));
-        poly_bulge_to(&p, make_pt2(100.0, 0.0), 0.35, 0.25);
-        poly_quad_to(&p, make_pt2(140.0, 60.0), make_pt2(100.0, 120.0), 0.25);
-        poly_cubic_to(&p, make_pt2(60.0, 160.0), make_pt2(20.0, 80.0), make_pt2(0.0, 120.0), 0.25);
+        poly_push(&p, make_pt(0.0, 0.0));
+        poly_bulge_to(&p, make_pt(100.0, 0.0), 0.35, 0.25);
+        poly_quad_to(&p, make_pt(140.0, 60.0), make_pt(100.0, 120.0), 0.25);
+        poly_cubic_to(&p, make_pt(60.0, 160.0), make_pt(20.0, 80.0), make_pt(0.0, 120.0), 0.25);
 
-        arr_push(&ref, make_pt2(0.0, 0.0));
-        curve_bulge_to(&ref, make_pt2(0.0, 0.0), make_pt2(100.0, 0.0), 0.35, 0.25);
-        curve_quad_to(&ref, make_pt2(100.0, 0.0), make_pt2(140.0, 60.0),
-                make_pt2(100.0, 120.0), 0.25);
-        curve_cubic_to(&ref, make_pt2(100.0, 120.0), make_pt2(60.0, 160.0),
-                make_pt2(20.0, 80.0), make_pt2(0.0, 120.0), 0.25);
+        arr_push(&ref, make_pt(0.0, 0.0));
+        curve_bulge_to(&ref, make_pt(0.0, 0.0), make_pt(100.0, 0.0), 0.35, 0.25);
+        curve_quad_to(&ref, make_pt(100.0, 0.0), make_pt(140.0, 60.0),
+                make_pt(100.0, 120.0), 0.25);
+        curve_cubic_to(&ref, make_pt(100.0, 120.0), make_pt(60.0, 160.0),
+                make_pt(20.0, 80.0), make_pt(0.0, 120.0), 0.25);
 
         expect_eq(p.rings.v[0].len, ref.len);
         require(p.verts.len == ref.len);
         for (size_t i = 0; i < ref.len; ++i)
-            expect(pt2_eq(p.verts.v[i], ref.v[i]));
+            expect(pt_eq(p.verts.v[i], ref.v[i]));
     }
 
     // poly_catmull_rom on new ring after previous ring ending at pts[0] keeps pts[0].
     {
-        static const struct pt2 ctrl[] = {
+        static const struct pt ctrl[] = {
             { 100.0, 100.0 },
             { 200.0, 100.0 },
             { 200.0, 200.0 },
@@ -140,14 +142,14 @@ static void t_poly_builders(void)
         };
         locus_cleanup(poly_free) struct poly p = {0};
         poly_begin_ring(&p, poly_ring_outer);
-        poly_push(&p, make_pt2(0.0, 0.0));
-        poly_push(&p, make_pt2(300.0, 0.0));
-        poly_push(&p, make_pt2(100.0, 100.0)); // Ends at ctrl[0]!
+        poly_push(&p, make_pt(0.0, 0.0));
+        poly_push(&p, make_pt(300.0, 0.0));
+        poly_push(&p, make_pt(100.0, 100.0)); // Ends at ctrl[0]!
 
         poly_begin_ring(&p, poly_ring_hole);
         poly_catmull_rom(&p, ctrl, array_len(ctrl), true, 0.5);
         expect_gt(p.rings.v[1].len, 4U);
-        expect(pt2_eq(p.verts.v[p.rings.v[1].off], ctrl[0]));
+        expect(pt_eq(p.verts.v[p.rings.v[1].off], ctrl[0]));
     }
 
     // add_path, add_rect, add_ellipse, and invalid arg rejection.
@@ -156,18 +158,18 @@ static void t_poly_builders(void)
         poly_add_rect(&p, 0.0, 0.0, 0.0, 10.0, poly_ring_outer);
         poly_add_rect(&p, 0.0, 0.0, 10.0, -5.0, poly_ring_outer);
         poly_add_rect(&p, NAN, 0.0, 10.0, 10.0, poly_ring_outer);
-        poly_add_ellipse(&p, make_pt2(0.0, 0.0), -1.0, 10.0, 0.0, 0.25, poly_ring_outer);
+        poly_add_ellipse(&p, make_pt(0.0, 0.0), -1.0, 10.0, 0.0, 0.25, poly_ring_outer);
         expect_eq(p.rings.len, 0U);
 
         locus_cleanup(path_free) struct path path = { .closed = true };
-        path_push(&path, make_pt2(0.0, 0.0));
-        path_push(&path, make_pt2(50.0, 0.0));
-        path_push(&path, make_pt2(50.0, 50.0));
+        path_push(&path, make_pt(0.0, 0.0));
+        path_push(&path, make_pt(50.0, 0.0));
+        path_push(&path, make_pt(50.0, 50.0));
         poly_add_path(&p, &path, poly_ring_outer);
         expect_eq(p.rings.len, 1U);
         expect_eq(p.rings.v[0].len, 3U);
 
-        poly_add_ellipse(&p, make_pt2(25.0, 25.0), 10.0, 5.0, 0.2, 0.25, poly_ring_hole);
+        poly_add_ellipse(&p, make_pt(25.0, 25.0), 10.0, 5.0, 0.2, 0.25, poly_ring_hole);
         expect_eq(p.rings.len, 2U);
         expect_gt(p.rings.v[1].len, 8U);
         expect_gt(poly_ring_signed_area(&p, 1), 0.0); // curve_ellipse emits CW Y-down
@@ -188,7 +190,7 @@ static void t_poly_areas_and_bounds(void)
         expect_near(poly_ring_signed_area(&p, 0), 5000.0, 1e-9);
         expect_near(poly_ring_signed_area(&p, 1), 0.0, 0.0);
 
-        static const struct pt2 ccw[] = {
+        static const struct pt ccw[] = {
             { 10.0, 10.0 },
             { 10.0, 30.0 },
             { 40.0, 30.0 },
@@ -220,7 +222,7 @@ static void t_poly_areas_and_bounds(void)
         poly_add_rect(&p, 40.0, 40.0, 20.0, 20.0, poly_ring_auto);
         expect_near(poly_area(&p), 6800.0, 1e-9);
 
-        struct rect2 bb = poly_bounds(&p);
+        struct bbox bb = poly_bounds(&p);
         expect_near(bb.x0, 0.0, 1e-12);
         expect_near(bb.y0, 0.0, 1e-12);
         expect_near(bb.x1, 100.0, 1e-12);
@@ -234,6 +236,18 @@ static void t_poly_areas_and_bounds(void)
         poly_add_rect(&p, 0.0, 0.0, 50.0, 50.0, poly_ring_hole);
         expect_near(poly_area(&p), 0.0, 0.0);
     }
+
+    // Empty ring with nullptr verts must not trigger UB on verts.v + r.off.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        locus_cleanup(poly_free) struct poly out = {0};
+        poly_begin_ring(&p, poly_ring_outer);
+        require(p.verts.v == nullptr);
+        expect(bbox_is_nil(poly_bounds(&p)));
+        expect_near(poly_area(&p), 0.0, 0.0);
+        expect(poly_clean(&p, &out));
+        expect_eq(out.rings.len, 0U);
+    }
 }
 
 static void t_poly_contains(void)
@@ -245,17 +259,17 @@ static void t_poly_contains(void)
         poly_add_rect(&p, 20.0, 20.0, 60.0, 60.0, poly_ring_auto);
         poly_add_rect(&p, 40.0, 40.0, 20.0, 20.0, poly_ring_auto);
 
-        expect(!poly_contains(&p, make_pt2(-5.0, 50.0)));
-        expect(!poly_contains(&p, make_pt2(105.0, 50.0)));
-        expect(poly_contains(&p, make_pt2(10.0, 10.0)));
-        expect(!poly_contains(&p, make_pt2(30.0, 30.0)));  // Inside hole
-        expect(poly_contains(&p, make_pt2(50.0, 50.0)));   // Inside island
-        expect(!poly_contains(&p, make_pt2(NAN, 50.0)));
+        expect(!poly_contains(&p, make_pt(-5.0, 50.0)));
+        expect(!poly_contains(&p, make_pt(105.0, 50.0)));
+        expect(poly_contains(&p, make_pt(10.0, 10.0)));
+        expect(!poly_contains(&p, make_pt(30.0, 30.0)));  // Inside hole
+        expect(poly_contains(&p, make_pt(50.0, 50.0)));   // Inside island
+        expect(!poly_contains(&p, make_pt(NAN, 50.0)));
     }
 
     // Vertex-grazing horizontal ray: L-shape / notch vertex at y == 50.
     {
-        static const struct pt2 shape[] = {
+        static const struct pt shape[] = {
             { 0.0, 0.0 },
             { 100.0, 0.0 },
             { 100.0, 100.0 },
@@ -265,10 +279,10 @@ static void t_poly_contains(void)
         locus_cleanup(poly_free) struct poly p = {0};
         poly_add_ring(&p, shape, array_len(shape), poly_ring_auto);
 
-        expect(poly_contains(&p, make_pt2(10.0, 50.0)));
-        expect(poly_contains(&p, make_pt2(90.0, 50.0)));
-        expect(!poly_contains(&p, make_pt2(-10.0, 50.0)));
-        expect(!poly_contains(&p, make_pt2(50.0, 80.0))); // Below reflex notch
+        expect(poly_contains(&p, make_pt(10.0, 50.0)));
+        expect(poly_contains(&p, make_pt(90.0, 50.0)));
+        expect(!poly_contains(&p, make_pt(-10.0, 50.0)));
+        expect(!poly_contains(&p, make_pt(50.0, 80.0))); // Below reflex notch
     }
 
     // Explicit outer + hole + stray uncontained hole + island.
@@ -279,10 +293,10 @@ static void t_poly_contains(void)
         poly_add_rect(&p, 40.0, 40.0, 20.0, 20.0, poly_ring_outer);
         poly_add_rect(&p, 200.0, 0.0, 40.0, 40.0, poly_ring_hole); // Stray uncontained hole
 
-        expect(poly_contains(&p, make_pt2(10.0, 10.0)));
-        expect(!poly_contains(&p, make_pt2(30.0, 30.0)));
-        expect(poly_contains(&p, make_pt2(50.0, 50.0)));
-        expect(!poly_contains(&p, make_pt2(220.0, 20.0))); // Stray hole must NOT invert exterior
+        expect(poly_contains(&p, make_pt(10.0, 10.0)));
+        expect(!poly_contains(&p, make_pt(30.0, 30.0)));
+        expect(poly_contains(&p, make_pt(50.0, 50.0)));
+        expect(!poly_contains(&p, make_pt(220.0, 20.0))); // Stray hole must NOT invert exterior
     }
 }
 
@@ -293,8 +307,8 @@ static void t_poly_extrude_rings(void)
     poly_add_rect(&p, 0.0, 0.0, 100.0, 100.0, poly_ring_outer);
     poly_add_rect(&p, 25.0, 25.0, 50.0, 50.0, poly_ring_hole);
 
-    locus_cleanup(path_mesh_free) struct path_mesh mesh = {0};
-    arr_push(&mesh.verts, (struct path_vert) { .x = 999.0, .y = 999.0 }); // Must be cleared
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    arr_push(&mesh.verts, (struct mesh_vert) { .x = 999.0, .y = 999.0 }); // Must be cleared
 
     poly_extrude_rings(&p, &mesh, (struct path_extrude_opts) {
         .width = 5.0,

@@ -119,12 +119,12 @@ void render_line(render_layer layer, struct line line, struct render_line_opts o
 // (spread in (0, pi)), radial light falloff (falloff > 0), and/or inset stroke.
 static void render_push_circle(
         render_layer layer,
-        struct pt2 center,
+        struct pt center,
         double radius,
         double inner_radius,
         struct render_circle_opts opts)
 {
-    if (!pt2_finite(center) || !f64_is_pos(radius)) return;
+    if (!pt_finite(center) || !f64_is_pos(radius)) return;
 
     struct render_xform xf = {0};
     if (!render_xform_init(opts.area, &xf)) return;
@@ -181,7 +181,7 @@ void render_circle(
         render_layer layer, struct pos center, double radius, struct render_circle_opts opts)
 {
     render_push_circle(
-            layer, make_pt2((double) center.x, (double) center.y),
+            layer, make_pt((double) center.x, (double) center.y),
             radius, (double) opts.inner_radius, opts);
 }
 
@@ -190,9 +190,9 @@ void render_circle(
 // via +pi/2 rotation so quad_prim.frag always receives outer rx >= ry.
 // See algos/ellipses.html (1. Hybrid Strategy & 2. Eberly's Safeguarded tau-Root).
 void render_ellipse(
-        render_layer layer, struct pt2 center, double rx, double ry, struct render_ellipse_opts opts)
+        render_layer layer, struct pt center, double rx, double ry, struct render_ellipse_opts opts)
 {
-    if (!pt2_finite(center) || !f64_is_pos(rx) || !f64_is_pos(ry)) return;
+    if (!pt_finite(center) || !f64_is_pos(rx) || !f64_is_pos(ry)) return;
 
     bool has_inner = f64_is_pos(opts.inner_rx) && f64_is_pos(opts.inner_ry);
     bool outer_circle = fabs(rx - ry) <= 1e-6 * fmax(rx, ry);
@@ -334,200 +334,4 @@ void render_tex(render_layer layer, uint32_t tex, struct rect dst, struct render
         .meta = { rgba_pack(tint), 0u, render_quad_tex, 0u },
     };
     render_push_quad(layer, render_cmd_quad_tex, opts.blend, (GLuint) tex, &q);
-}
-
-// Emits an indexed GL_TRIANGLES mesh (triangles, complex polygons, and extruded
-// curve ribbons) into the active layer's mesh buffer.
-void render_mesh(
-        render_layer layer,
-        const struct render_mesh_vert *verts, size_t vert_len,
-        const uint32_t *elems, size_t elem_len,
-        struct render_mesh_opts opts)
-{
-    if (!verts || !vert_len || !elems || !elem_len || (elem_len % 3) != 0) return;
-
-    struct render_xform xf = {0};
-    if (!render_xform_init(opts.area, &xf)) return;
-
-    // Bitmask matching mesh.frag u_flags: bit 0 = textured, bit 1 = ribbon edge AA.
-    uint32_t flags = (opts.tex ? 1u : 0u) | (opts.edge_aa ? 2u : 0u);
-    render_push_mesh(
-            layer, opts.blend, flags, (GLuint) opts.tex,
-            verts, vert_len, elems, elem_len, &xf);
-}
-
-static inline bool render_mesh_color(struct rgba color, uint32_t tex, struct rgba *out)
-{
-    if (rgba_is_nil(color)) {
-        if (!tex) return false;
-        *out = rgba_white();
-        return true;
-    }
-    *out = color;
-    return true;
-}
-
-// Emits a triangulated polygon mesh with either rotated world-space repeating
-// tile UVs (uv.w > 0 && uv.h > 0) or planar [0..1] mesh bounding-box UVs.
-void render_poly_mesh(
-        render_layer layer, const struct poly_mesh *mesh, struct render_poly_opts opts)
-{
-    if (!mesh || !mesh->verts.len || !mesh->elems.len || (mesh->elems.len % 3) != 0)
-        return;
-
-    struct rgba color = {0};
-    if (!render_mesh_color(opts.color, opts.tex, &color)) return;
-    if (!f64_all_finite(opts.uv.x, opts.uv.y, opts.uv.w, opts.uv.h)) return;
-
-    struct render_xform xf = {0};
-    if (!render_xform_init(opts.area, &xf)) return;
-
-    for (size_t i = 0; i < mesh->elems.len; ++i)
-        if (mesh->elems.v[i] >= mesh->verts.len) return;
-    for (size_t i = 0; i < mesh->verts.len; ++i)
-        if (!pt2_finite(mesh->verts.v[i])) return;
-
-    bool tiled = opts.uv.w > 0.0 && opts.uv.h > 0.0;
-    float cos_a = 1.0f, sin_a = 0.0f;
-    double min_x = 0.0, min_y = 0.0, span_x = 0.0, span_y = 0.0;
-
-    if (tiled) {
-        render_angle(opts.uv.angle, &cos_a, &sin_a);
-    }
-    else {
-        struct rect2 bb = rect2_from_pts(mesh->verts.v, mesh->verts.len);
-        min_x = bb.x0;
-        min_y = bb.y0;
-        span_x = rect2_w(bb);
-        span_y = rect2_h(bb);
-    }
-
-    arr_clear(&render.scratch.verts);
-    arr_reserve(&render.scratch.verts, mesh->verts.len);
-    for (size_t i = 0; i < mesh->verts.len; ++i) {
-        struct pt2 p = mesh->verts.v[i];
-        float u = 0.0f, v = 0.0f;
-
-        if (tiled) {
-            // Rotate world offset by -uv.angle so positive uv.angle rotates the
-            // tiled pattern clockwise in top-down (+X right, +Y down) space.
-            double dx = p.x - opts.uv.x;
-            double dy = p.y - opts.uv.y;
-            double lx =  dx * (double) cos_a + dy * (double) sin_a;
-            double ly = -dx * (double) sin_a + dy * (double) cos_a;
-            u = (float) (lx / opts.uv.w);
-            v = (float) (ly / opts.uv.h);
-        }
-        else {
-            u = (span_x > 0.0 && isfinite(span_x)) ? (float) ((p.x - min_x) / span_x) : 0.0f;
-            v = (span_y > 0.0 && isfinite(span_y)) ? (float) ((p.y - min_y) / span_y) : 0.0f;
-        }
-
-        if (!isfinite(u) || !isfinite(v)) return;
-
-        arr_push(&render.scratch.verts, (struct render_mesh_vert) {
-            .x = p.x,
-            .y = p.y,
-            .u = u,
-            .v = v,
-            .edge = 0.0f,
-            .color = color,
-        });
-    }
-
-    render_mesh(layer, render.scratch.verts.v, render.scratch.verts.len,
-            mesh->elems.v, mesh->elems.len, (struct render_mesh_opts) {
-                .tex = opts.tex,
-                .edge_aa = false,
-                .blend = opts.blend,
-                .area = opts.area,
-            });
-}
-
-void render_poly(render_layer layer, const struct poly *poly, struct render_poly_opts opts)
-{
-    if (!poly || !poly->rings.len) return;
-
-    struct rgba color = {0};
-    if (!render_mesh_color(opts.color, opts.tex, &color)) return;
-
-    struct render_xform xf = {0};
-    if (!render_xform_init(opts.area, &xf)) return;
-
-    poly_mesh_clear(&render.scratch.poly);
-    if (!poly_triangulate(poly, &render.scratch.poly)) return;
-    render_poly_mesh(layer, &render.scratch.poly, opts);
-}
-
-// Emits an extruded triangle-ribbon mesh with arc-length UVs and fwidth()
-// edge anti-aliasing via mesh.frag (mesh_flag_edge_aa).
-// See algos/paths.html (1. Extruding a Polyline into a Triangle Ribbon).
-void render_path_mesh(
-        render_layer layer, const struct path_mesh *mesh, struct render_path_mesh_opts opts)
-{
-    if (!mesh || !mesh->verts.len || !mesh->elems.len || (mesh->elems.len % 3) != 0)
-        return;
-
-    struct rgba color = {0};
-    if (!render_mesh_color(opts.color, opts.tex, &color)) return;
-
-    struct render_xform xf = {0};
-    if (!render_xform_init(opts.area, &xf)) return;
-
-    for (size_t i = 0; i < mesh->elems.len; ++i)
-        if (mesh->elems.v[i] >= mesh->verts.len) return;
-    for (size_t i = 0; i < mesh->verts.len; ++i) {
-        const struct path_vert *v = &mesh->verts.v[i];
-        if (!f64_all_finite(v->x, v->y, v->u, v->v, v->edge)) return;
-    }
-
-    arr_clear(&render.scratch.verts);
-    arr_reserve(&render.scratch.verts, mesh->verts.len);
-    for (size_t i = 0; i < mesh->verts.len; ++i) {
-        const struct path_vert *v = &mesh->verts.v[i];
-        arr_push(&render.scratch.verts, (struct render_mesh_vert) {
-            .x = v->x,
-            .y = v->y,
-            .u = v->u,
-            .v = v->v,
-            .edge = v->edge,
-            .color = color,
-        });
-    }
-
-    render_mesh(layer, render.scratch.verts.v, render.scratch.verts.len,
-            mesh->elems.v, mesh->elems.len, (struct render_mesh_opts) {
-                .tex = opts.tex,
-                .edge_aa = true,
-                .blend = opts.blend,
-                .area = opts.area,
-            });
-}
-
-void render_path(render_layer layer, const struct path *path, struct render_path_opts opts)
-{
-    if (!path || !path->pts.len || !f64_is_pos(opts.width)) return;
-
-    struct rgba color = {0};
-    if (!render_mesh_color(opts.color, opts.tex, &color)) return;
-
-    struct render_xform xf = {0};
-    if (!render_xform_init(opts.area, &xf)) return;
-
-    path_mesh_clear(&render.scratch.path);
-    path_extrude(path, &render.scratch.path, (struct path_extrude_opts) {
-        .width = opts.width,
-        .miter_limit = opts.miter_limit,
-        .tol = opts.tol,
-        .tile_len = opts.tile_len,
-        .join = opts.join,
-        .cap = opts.cap,
-        .align = opts.align,
-    });
-    render_path_mesh(layer, &render.scratch.path, (struct render_path_mesh_opts) {
-        .color = color,
-        .tex = opts.tex,
-        .blend = opts.blend,
-        .area = opts.area,
-    });
 }

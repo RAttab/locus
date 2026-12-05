@@ -85,18 +85,11 @@ struct render_tex_opts
     struct render_proj area;
 };
 
-struct render_mesh_vert
-{
-    double x, y;
-    float u, v;
-    float edge;
-    struct rgba color;
-};
-
 struct render_mesh_opts
 {
+    struct rgba color;     // Fallback when vert.color is nil (tex != 0 defaults to white)
     uint32_t tex;
-    bool edge_aa;
+    bool edge_aa;          // OR'd with mesh->edge_aa
     enum render_blend blend;
     struct render_proj area;
 };
@@ -110,25 +103,11 @@ struct render_ellipse_opts
     struct render_proj area;
 };
 
-struct render_tile
-{
-    double x, y, w, h; // w <= 0 || h <= 0 -> planar [0..1] mesh bbox fit
-    float angle;
-};
-
 struct render_poly_opts
 {
     struct rgba color; // nil color with tex != 0 defaults to rgba_white()
     uint32_t tex;
-    struct render_tile uv;
-    enum render_blend blend;
-    struct render_proj area;
-};
-
-struct render_path_mesh_opts
-{
-    struct rgba color; // nil color with tex != 0 defaults to rgba_white()
-    uint32_t tex;
+    struct mesh_tile uv;
     enum render_blend blend;
     struct render_proj area;
 };
@@ -149,16 +128,10 @@ void render_rect(render_layer, struct rect dst, struct render_rect_opts);
 void render_line(render_layer, struct line, struct render_line_opts);
 void render_circle(render_layer, struct pos center, double radius, struct render_circle_opts);
 void render_ellipse(
-        render_layer, struct pt2 center, double rx, double ry, struct render_ellipse_opts);
+        render_layer, struct pt center, double rx, double ry, struct render_ellipse_opts);
 void render_tex(render_layer, uint32_t tex, struct rect dst, struct render_tex_opts);
-void render_mesh(
-        render_layer,
-        const struct render_mesh_vert *verts, size_t vert_len,
-        const uint32_t *elems, size_t elem_len,
-        struct render_mesh_opts);
-void render_poly_mesh(render_layer, const struct poly_mesh *, struct render_poly_opts);
+void render_mesh(render_layer, const struct mesh *, struct render_mesh_opts);
 void render_poly(render_layer, const struct poly *, struct render_poly_opts);
-void render_path_mesh(render_layer, const struct path_mesh *, struct render_path_mesh_opts);
 void render_path(render_layer, const struct path *, struct render_path_opts);
 
 

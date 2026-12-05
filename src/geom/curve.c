@@ -22,15 +22,10 @@ static inline double curve_norm_tol(double tol)
     return tol <= 0.0 ? geom_default_tol : tol;
 }
 
-static inline struct pt2 curve_mid(struct pt2 a, struct pt2 b)
+static void curve_push_dedup(pt_arr *out, struct pt p)
 {
-    return make_pt2(0.5 * a.x + 0.5 * b.x, 0.5 * a.y + 0.5 * b.y);
-}
-
-static void curve_push_dedup(pt2_arr *out, struct pt2 p)
-{
-    const struct pt2 *tail = arr_last(out);
-    if (!tail || !pt2_eq(*tail, p))
+    const struct pt *tail = arr_last(out);
+    if (!tail || !pt_eq(*tail, p))
         arr_push(out, p);
 }
 
@@ -38,8 +33,8 @@ static void curve_push_dedup(pt2_arr *out, struct pt2 p)
 // angle (> 0 curves toward +n_left in Y-down, < 0 toward -n_left).
 // See algos/curves.html (1. Per-Edge Circular Bulge (b = tan(θ / 4))).
 static bool curve_bulge_circle(
-        struct pt2 p0, struct pt2 p1, double bulge,
-        struct pt2 *out_c, double *out_r, double *out_a0, double *out_theta)
+        struct pt p0, struct pt p1, double bulge,
+        struct pt *out_c, double *out_r, double *out_a0, double *out_theta)
 {
     // Treat tiny bulges as straight chords to avoid 1 / bulge overflow.
     if (fabs(bulge) < curve_bulge_eps) return false;
@@ -53,14 +48,14 @@ static bool curve_bulge_circle(
     //   signed apothem dc = (L/2) / tan(theta/2) = (L/4) * (1/b - b)
     //   radius          r = (L/2) / sin(|theta|/2) = (L/4) * (1/|b| + |b|)
     // Circle center sits at mid - dc * n_left (n_left is 90 deg CCW in Y-down).
-    struct pt2 n_left = make_pt2(dy / len, -dx / len);
-    struct pt2 mid = curve_mid(p0, p1);
+    struct pt n_left = make_pt(dy / len, -dx / len);
+    struct pt mid = pt_mid(p0, p1);
     double dc = (len * 0.25) * (1.0 / bulge - bulge);
     double abs_b = fabs(bulge);
     double r = (len * 0.25) * (1.0 / abs_b + abs_b);
-    struct pt2 c = pt2_sub(mid, pt2_scale(n_left, dc));
+    struct pt c = pt_madd(mid, n_left, -dc);
 
-    if (!isfinite(r) || r <= 0.0 || !pt2_finite(c)) return false;
+    if (!isfinite(r) || r <= 0.0 || !pt_finite(c)) return false;
 
     *out_c = c;
     *out_r = r;
@@ -75,14 +70,14 @@ static bool curve_bulge_circle(
 // -----------------------------------------------------------------------------
 
 void curve_bulge_to(
-        pt2_arr *out, struct pt2 p0, struct pt2 p1, double bulge, double tol)
+        pt_arr *out, struct pt p0, struct pt p1, double bulge, double tol)
 {
-    if (!out || !pt2_finite(p0) || !pt2_finite(p1)) return;
+    if (!out || !pt_finite(p0) || !pt_finite(p1)) return;
     if (!isfinite(bulge) || !isfinite(tol)) return;
 
     tol = curve_norm_tol(tol);
 
-    struct pt2 c = {0};
+    struct pt c = {0};
     double r = 0.0;
     double a0 = 0.0;
     double theta = 0.0;
@@ -91,28 +86,15 @@ void curve_bulge_to(
         return;
     }
 
-    // Sagitta error for step angle da is r*(1 - cos(da/2)) = 2*r*sin^2(da/4) <= tol,
-    // giving step_half = da/2 = 2*asin(sqrt(0.5*tol/r)); ratio >= 2 fits in 1 chord.
-    size_t n = 1;
-    double ratio = tol / r;
-    if (ratio < 2.0) {
-        double step_half = 2.0 * asin(sqrt(0.5 * ratio));
-        if (step_half <= 0.0 || !isfinite(step_half))
-            n = curve_bulge_max_segs;
-        else {
-            double raw = ceil(fabs(theta) / (2.0 * step_half));
-            if (!isfinite(raw) || raw >= (double) curve_bulge_max_segs)
-                n = curve_bulge_max_segs;
-            else
-                n = locus_bound((size_t) raw, 1U, curve_bulge_max_segs);
-        }
-    }
+    // Bulge collapses to 1 chord when ratio = tol/r >= 2.0 (max sagitta <= 2*r <= tol).
+    // See geom_arc_steps() and algos/curves.html (1. Per-Edge Circular Bulge).
+    size_t n = geom_arc_steps(r, theta, tol, 1, curve_bulge_max_segs);
 
     arr_reserve(out, out->len + n);
     for (size_t i = 1; i < n; ++i) {
         double a = a0 + theta * ((double) i / (double) n);
-        struct pt2 p = make_pt2(c.x + r * cos(a), c.y + r * sin(a));
-        if (pt2_finite(p)) arr_push(out, p);
+        struct pt p = pt_polar(c, r, a);
+        if (pt_finite(p)) arr_push(out, p);
     }
     arr_push(out, p1);
 }
@@ -126,7 +108,7 @@ void curve_bulge_to(
 // See algos/curves.html (2. Quadratic & Cubic Bézier Adaptive Subdivision).
 struct curve_quad_seg
 {
-    struct pt2 p0, p1, p2;
+    struct pt p0, p1, p2;
     size_t depth;
 };
 
@@ -136,9 +118,9 @@ struct curve_quad_seg
 // midpoint drag reconstruction curve_quad_from_midpoint() in curve.h.
 // See algos/curves.html (Quadratic Bézier (P0, P1, P2)).
 void curve_quad_to(
-        pt2_arr *out, struct pt2 p0, struct pt2 p1, struct pt2 p2, double tol)
+        pt_arr *out, struct pt p0, struct pt p1, struct pt p2, double tol)
 {
-    if (!out || !pt2_finite(p0) || !pt2_finite(p1) || !pt2_finite(p2)) return;
+    if (!out || !pt_finite(p0) || !pt_finite(p1) || !pt_finite(p2)) return;
     if (!isfinite(tol)) return;
 
     tol = curve_norm_tol(tol);
@@ -161,9 +143,9 @@ void curve_quad_to(
             continue;
         }
 
-        struct pt2 q0 = curve_mid(s.p0, s.p1);
-        struct pt2 q1 = curve_mid(s.p1, s.p2);
-        struct pt2 m = curve_mid(q0, q1);
+        struct pt q0 = pt_mid(s.p0, s.p1);
+        struct pt q1 = pt_mid(s.p1, s.p2);
+        struct pt m = pt_mid(q0, q1);
 
         // Push right half first so LIFO popping emits vertices left-to-right.
         assert(sp + 2 <= curve_stack_cap);
@@ -178,7 +160,7 @@ void curve_quad_to(
 
 struct curve_cubic_seg
 {
-    struct pt2 p0, c1, c2, p3;
+    struct pt p0, c1, c2, p3;
     size_t depth;
 };
 
@@ -187,12 +169,12 @@ struct curve_cubic_seg
 // the chord; max(||e1||, ||e2||) <= 16 * tol maps to err2 <= 256 * tol^2.
 // See algos/curves.html (Cubic Bézier (P0, C1, C2, P3)).
 void curve_cubic_to(
-        pt2_arr *out,
-        struct pt2 p0, struct pt2 c1, struct pt2 c2, struct pt2 p3,
+        pt_arr *out,
+        struct pt p0, struct pt c1, struct pt c2, struct pt p3,
         double tol)
 {
-    if (!out || !pt2_finite(p0) || !pt2_finite(c1) ||
-        !pt2_finite(c2) || !pt2_finite(p3))
+    if (!out || !pt_finite(p0) || !pt_finite(c1) ||
+        !pt_finite(c2) || !pt_finite(p3))
         return;
     if (!isfinite(tol)) return;
 
@@ -218,12 +200,12 @@ void curve_cubic_to(
             continue;
         }
 
-        struct pt2 q0 = curve_mid(s.p0, s.c1);
-        struct pt2 q1 = curve_mid(s.c1, s.c2);
-        struct pt2 q2 = curve_mid(s.c2, s.p3);
-        struct pt2 r0 = curve_mid(q0, q1);
-        struct pt2 r1 = curve_mid(q1, q2);
-        struct pt2 m = curve_mid(r0, r1);
+        struct pt q0 = pt_mid(s.p0, s.c1);
+        struct pt q1 = pt_mid(s.c1, s.c2);
+        struct pt q2 = pt_mid(s.c2, s.p3);
+        struct pt r0 = pt_mid(q0, q1);
+        struct pt r1 = pt_mid(q1, q2);
+        struct pt m = pt_mid(r0, r1);
 
         // Push right half first so LIFO popping emits vertices left-to-right.
         assert(sp + 2 <= curve_stack_cap);
@@ -244,12 +226,12 @@ void curve_cubic_to(
 // Centripetal Catmull-Rom (alpha = 0.5) knot intervals d_i = ||P_i - P_{i-1}||^0.5
 // prevent cusps and self-intersecting loops on uneven point spacing.
 // See algos/curves.html (3. Centripetal Catmull-Rom Spline (α = 0.5)).
-static struct pt2 curve_catmull_handle(
-        struct pt2 prev, struct pt2 curr, struct pt2 next,
+static struct pt curve_catmull_handle(
+        struct pt prev, struct pt curr, struct pt next,
         double d_prev, double d_next)
 {
     if (d_prev <= curve_knot_eps || !isfinite(d_prev))
-        return pt2_lerp(curr, next, 1.0 / 3.0);
+        return pt_lerp(curr, next, 1.0 / 3.0);
 
     // Analytical cubic Bézier handle matching C^1 centripetal tangent at curr:
     //   H = curr + (d_prev^2*(next - curr) + d_next^2*(curr - prev)) / (3*d_prev*(d_prev + d_next))
@@ -257,18 +239,23 @@ static struct pt2 curve_catmull_handle(
     double w_next = (d_prev * d_prev) / denom;
     double w_prev = (d_next * d_next) / denom;
 
-    struct pt2 h = make_pt2(
+    struct pt h = make_pt(
             curr.x + w_next * (next.x - curr.x) + w_prev * (curr.x - prev.x),
             curr.y + w_next * (next.y - curr.y) + w_prev * (curr.y - prev.y));
-    return pt2_finite(h) ? h : pt2_lerp(curr, next, 1.0 / 3.0);
+    return pt_finite(h) ? h : pt_lerp(curr, next, 1.0 / 3.0);
+}
+
+static inline struct pt curve_catmull_ghost(struct pt a, struct pt b)
+{
+    return make_pt(2.0 * a.x - b.x, 2.0 * a.y - b.y);
 }
 
 void curve_catmull_rom(
-        pt2_arr *out, const struct pt2 *pts, size_t len, bool closed, double tol)
+        pt_arr *out, const struct pt *pts, size_t len, bool closed, double tol)
 {
     if (!out || !pts || !len || !isfinite(tol)) return;
     for (size_t i = 0; i < len; ++i)
-        if (!pt2_finite(pts[i])) return;
+        if (!pt_finite(pts[i])) return;
 
     tol = curve_norm_tol(tol);
     curve_push_dedup(out, pts[0]);
@@ -282,30 +269,26 @@ void curve_catmull_rom(
     size_t spans = closed ? len : len - 1;
 
     for (size_t i = 0; i < spans; ++i) {
-        struct pt2 p1 = pts[i];
-        struct pt2 p2 = pts[(i + 1) % len];
+        struct pt p1 = pts[i];
+        struct pt p2 = pts[(i + 1) % len];
         // Open ends synthesize reflected ghost points (natural zero-curvature ends);
         // closed splines wrap indices modulo len and strip the duplicate pts[0] below.
-        struct pt2 p0 = (i > 0) ? pts[i - 1]
-                : (closed ? pts[len - 1]
-                          : make_pt2(2.0 * pts[0].x - pts[1].x,
-                                     2.0 * pts[0].y - pts[1].y));
-        struct pt2 p3 = (i + 2 < len) ? pts[i + 2]
-                : (closed ? pts[(i + 2) % len]
-                          : make_pt2(2.0 * pts[len - 1].x - pts[len - 2].x,
-                                     2.0 * pts[len - 1].y - pts[len - 2].y));
+        struct pt p0 = (i > 0) ? pts[i - 1]
+                : (closed ? pts[len - 1] : curve_catmull_ghost(pts[0], pts[1]));
+        struct pt p3 = (i + 2 < len) ? pts[i + 2]
+                : (closed ? pts[(i + 2) % len] : curve_catmull_ghost(pts[len - 1], pts[len - 2]));
 
-        double d1 = sqrt(pt2_dist(p0, p1));
-        double d2 = sqrt(pt2_dist(p1, p2));
-        double d3 = sqrt(pt2_dist(p2, p3));
+        double d1 = sqrt(pt_dist(p0, p1));
+        double d2 = sqrt(pt_dist(p1, p2));
+        double d3 = sqrt(pt_dist(p2, p3));
         if (d2 <= curve_knot_eps || !isfinite(d2)) continue;
 
-        struct pt2 c1 = curve_catmull_handle(p0, p1, p2, d1, d2);
-        struct pt2 c2 = curve_catmull_handle(p3, p2, p1, d3, d2);
+        struct pt c1 = curve_catmull_handle(p0, p1, p2, d1, d2);
+        struct pt c2 = curve_catmull_handle(p3, p2, p1, d3, d2);
         curve_cubic_to(out, p1, c1, c2, p2, tol);
     }
 
-    if (closed && out->len > first_len && pt2_eq(*arr_last(out), pts[0]))
+    if (closed && out->len > first_len && pt_eq(*arr_last(out), pts[0]))
         out->len--;
 }
 
@@ -320,30 +303,16 @@ void curve_catmull_rom(
 // Y-down vertices around center.
 // See algos/ellipses.html (3. Exact Sagitta Tessellation for poly_add_ellipse()).
 void curve_ellipse(
-        pt2_arr *out,
-        struct pt2 center, double rx, double ry, double angle, double tol)
+        pt_arr *out,
+        struct pt center, double rx, double ry, double angle, double tol)
 {
-    if (!out || !pt2_finite(center)) return;
+    if (!out || !pt_finite(center)) return;
     if (!f64_is_pos(rx) || !f64_is_pos(ry)) return;
     if (!isfinite(angle) || !isfinite(tol)) return;
 
     tol = curve_norm_tol(tol);
-    double r_max = locus_max(rx, ry);
-    double ratio = tol / r_max;
-
-    size_t n = curve_ellipse_min;
-    if (ratio < 1.0) {
-        double step = 2.0 * asin(sqrt(0.5 * ratio));
-        if (step <= 0.0 || !isfinite(step))
-            n = curve_ellipse_max;
-        else {
-            double raw = ceil(M_PI / step);
-            if (!isfinite(raw) || raw >= (double) curve_ellipse_max)
-                n = curve_ellipse_max;
-            else
-                n = locus_bound((size_t) raw, curve_ellipse_min, curve_ellipse_max);
-        }
-    }
+    size_t n = geom_arc_steps(
+            locus_max(rx, ry), 2.0 * M_PI, tol, curve_ellipse_min, curve_ellipse_max);
 
     double ca = cos(angle);
     double sa = sin(angle);
@@ -355,10 +324,10 @@ void curve_ellipse(
         double t = (double) i * step_t;
         double lx = rx * cos(t);
         double ly = ry * sin(t);
-        struct pt2 p = make_pt2(
+        struct pt p = make_pt(
                 center.x + lx * ca - ly * sa,
                 center.y + lx * sa + ly * ca);
-        if (!pt2_finite(p)) {
+        if (!pt_finite(p)) {
             arr_trunc(out, base_len);
             return;
         }
@@ -374,13 +343,13 @@ void curve_ellipse(
 // Exact parametric splitters at arbitrary t in (0, 1) for mid-curve editing.
 // Bulge split preserves circularity by splitting the central sweep theta -> t*theta, (1-t)*theta.
 void curve_bulge_split(
-        struct pt2 p0, struct pt2 p1, double bulge, double t,
-        struct pt2 *out_mid, double *out_bulge_a, double *out_bulge_b)
+        struct pt p0, struct pt p1, double bulge, double t,
+        struct pt *out_mid, double *out_bulge_a, double *out_bulge_b)
 {
-    if (!pt2_finite(p0) || !pt2_finite(p1) || !isfinite(bulge) || !isfinite(t))
+    if (!pt_finite(p0) || !pt_finite(p1) || !isfinite(bulge) || !isfinite(t))
         return;
 
-    struct pt2 mid = p0;
+    struct pt mid = p0;
     double ba = 0.0;
     double bb = 0.0;
 
@@ -395,16 +364,15 @@ void curve_bulge_split(
         bb = 0.0;
     }
     else {
-        struct pt2 c = {0};
+        struct pt c = {0};
         double r = 0.0;
         double a0 = 0.0;
         double theta = 0.0;
-        if (!curve_bulge_circle(p0, p1, bulge, &c, &r, &a0, &theta)) {
-            mid = pt2_lerp(p0, p1, t);
-        }
+        if (!curve_bulge_circle(p0, p1, bulge, &c, &r, &a0, &theta))
+            mid = pt_lerp(p0, p1, t);
         else {
             double a_t = a0 + t * theta;
-            mid = make_pt2(c.x + r * cos(a_t), c.y + r * sin(a_t));
+            mid = pt_polar(c, r, a_t);
             ba = tan(t * theta * 0.25);
             bb = tan((1.0 - t) * theta * 0.25);
         }
@@ -417,13 +385,13 @@ void curve_bulge_split(
 
 // Exact de Casteljau subdivision at arbitrary t in (0, 1) for quadratic & cubic spans.
 void curve_quad_split(
-        struct pt2 p0, struct pt2 p1, struct pt2 p2, double t,
-        struct pt2 *out_a1, struct pt2 *out_mid, struct pt2 *out_b1)
+        struct pt p0, struct pt p1, struct pt p2, double t,
+        struct pt *out_a1, struct pt *out_mid, struct pt *out_b1)
 {
-    if (!pt2_finite(p0) || !pt2_finite(p1) || !pt2_finite(p2) || !isfinite(t))
+    if (!pt_finite(p0) || !pt_finite(p1) || !pt_finite(p2) || !isfinite(t))
         return;
 
-    struct pt2 a1, mid, b1;
+    struct pt a1, mid, b1;
     if (t <= 0.0) {
         a1 = p0;
         mid = p0;
@@ -435,9 +403,9 @@ void curve_quad_split(
         b1 = p2;
     }
     else {
-        a1 = pt2_lerp(p0, p1, t);
-        b1 = pt2_lerp(p1, p2, t);
-        mid = pt2_lerp(a1, b1, t);
+        a1 = pt_lerp(p0, p1, t);
+        b1 = pt_lerp(p1, p2, t);
+        mid = pt_lerp(a1, b1, t);
     }
 
     if (out_a1) *out_a1 = a1;
@@ -446,15 +414,15 @@ void curve_quad_split(
 }
 
 void curve_cubic_split(
-        struct pt2 p0, struct pt2 c1, struct pt2 c2, struct pt2 p3, double t,
-        struct pt2 *out_a1, struct pt2 *out_a2, struct pt2 *out_mid,
-        struct pt2 *out_b1, struct pt2 *out_b2)
+        struct pt p0, struct pt c1, struct pt c2, struct pt p3, double t,
+        struct pt *out_a1, struct pt *out_a2, struct pt *out_mid,
+        struct pt *out_b1, struct pt *out_b2)
 {
-    if (!pt2_finite(p0) || !pt2_finite(c1) || !pt2_finite(c2) ||
-        !pt2_finite(p3) || !isfinite(t))
+    if (!pt_finite(p0) || !pt_finite(c1) || !pt_finite(c2) ||
+        !pt_finite(p3) || !isfinite(t))
         return;
 
-    struct pt2 a1, a2, mid, b1, b2;
+    struct pt a1, a2, mid, b1, b2;
     if (t <= 0.0) {
         a1 = p0;
         a2 = p0;
@@ -470,12 +438,12 @@ void curve_cubic_split(
         b2 = p3;
     }
     else {
-        struct pt2 q1 = pt2_lerp(c1, c2, t);
-        a1 = pt2_lerp(p0, c1, t);
-        b2 = pt2_lerp(c2, p3, t);
-        a2 = pt2_lerp(a1, q1, t);
-        b1 = pt2_lerp(q1, b2, t);
-        mid = pt2_lerp(a2, b1, t);
+        struct pt q1 = pt_lerp(c1, c2, t);
+        a1 = pt_lerp(p0, c1, t);
+        b2 = pt_lerp(c2, p3, t);
+        a2 = pt_lerp(a1, q1, t);
+        b1 = pt_lerp(q1, b2, t);
+        mid = pt_lerp(a2, b1, t);
     }
 
     if (out_a1) *out_a1 = a1;

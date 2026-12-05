@@ -736,18 +736,21 @@ static void t_render_mesh_and_blend_targets_gl(void)
     });
     require_not_null(rt_srgb);
 
-    const struct render_mesh_vert verts[] = {
+    struct mesh_vert verts[] = {
         { .x = 0.0,  .y = 0.0,  .edge = 0.0f, .color = make_rgba(200, 0, 0, 255) },
         { .x = 64.0, .y = 0.0,  .edge = 0.0f, .color = make_rgba(200, 0, 0, 255) },
         { .x = 64.0, .y = 64.0, .edge = 0.0f, .color = make_rgba(200, 0, 0, 255) },
         { .x = 0.0,  .y = 64.0, .edge = 0.0f, .color = make_rgba(200, 0, 0, 255) },
     };
-    const uint32_t elems[] = { 0, 1, 2, 0, 2, 3 };
+    uint32_t elems[] = { 0, 1, 2, 0, 2, 3 };
+    const struct mesh m = {
+        .verts = { .v = verts, .len = array_len(verts), .cap = array_len(verts) },
+        .elems = { .v = elems, .len = array_len(elems), .cap = array_len(elems) },
+    };
 
     render_target_begin(rt_srgb, rgba_black());
     render_layer l = render_layer_push(2);
-    render_mesh(l, verts, array_len(verts), elems, array_len(elems),
-            (struct render_mesh_opts) {0});
+    render_mesh(l, &m, (struct render_mesh_opts) {0});
     render_rect(l + 1, make_rect(16, 16, 32, 32), (struct render_rect_opts) {
         .fill = make_rgba(0, 200, 0, 255),
         .blend = render_blend_add,
@@ -897,15 +900,18 @@ static void t_render_proj_precision_gl(void)
 
     // Sub-pixel projection offset (+0.5) paired with +0.5 mesh coords lands cleanly on [36, 52).
     render_proj_push(make_render_proj((double) off + 0.5, (double) off + 0.5, 64.0, 64.0));
-    const struct render_mesh_vert mverts[] = {
+    struct mesh_vert mverts[] = {
         { .x = (double) off + 36.5, .y = (double) off + 36.5, .color = yellow },
         { .x = (double) off + 52.5, .y = (double) off + 36.5, .color = yellow },
         { .x = (double) off + 52.5, .y = (double) off + 52.5, .color = yellow },
         { .x = (double) off + 36.5, .y = (double) off + 52.5, .color = yellow },
     };
-    const uint32_t melems[] = { 0, 1, 2, 0, 2, 3 };
-    render_mesh(l, mverts, array_len(mverts), melems, array_len(melems),
-            (struct render_mesh_opts) {0});
+    uint32_t melems[] = { 0, 1, 2, 0, 2, 3 };
+    const struct mesh mm = {
+        .verts = { .v = mverts, .len = array_len(mverts), .cap = array_len(mverts) },
+        .elems = { .v = melems, .len = array_len(melems), .cap = array_len(melems) },
+    };
+    render_mesh(l, &mm, (struct render_mesh_opts) {0});
     render_proj_pop();
 
     render_layer_pop();
@@ -1104,18 +1110,21 @@ static void t_render_mesh_textured_and_edge_aa_gl(void)
     });
     require_not_null(rt);
 
-    const struct render_mesh_vert tverts[] = {
+    struct mesh_vert tverts[] = {
         { .x = 0.0,  .y = 0.0,  .u = 0.0f, .v = 0.0f, .color = rgba_white() },
         { .x = 64.0, .y = 0.0,  .u = 4.0f, .v = 0.0f, .color = rgba_white() },
         { .x = 64.0, .y = 64.0, .u = 4.0f, .v = 1.0f, .color = rgba_white() },
         { .x = 0.0,  .y = 64.0, .u = 0.0f, .v = 1.0f, .color = rgba_white() },
     };
-    const uint32_t telems[] = { 0, 1, 2, 0, 2, 3 };
+    uint32_t telems[] = { 0, 1, 2, 0, 2, 3 };
+    const struct mesh tmesh = {
+        .verts = { .v = tverts, .len = array_len(tverts), .cap = array_len(tverts) },
+        .elems = { .v = telems, .len = array_len(telems), .cap = array_len(telems) },
+    };
 
     render_target_begin(rt, rgba_black());
     render_layer lt = render_layer_push(1);
-    render_mesh(lt, tverts, array_len(tverts), telems, array_len(telems),
-            (struct render_mesh_opts) { .tex = tex });
+    render_mesh(lt, &tmesh, (struct render_mesh_opts) { .tex = tex });
     render_layer_pop();
     render_target_end();
 
@@ -1130,7 +1139,7 @@ static void t_render_mesh_textured_and_edge_aa_gl(void)
 
     // 2. Ribbon mesh with edge_aa = true fades smoothly at edge = -1/+1 vs solid interior (edge = 0).
     const struct rgba white = rgba_white();
-    const struct render_mesh_vert rverts[] = {
+    struct mesh_vert rverts[] = {
         { .x = 16.0, .y = 8.0,  .edge = -1.0f, .color = white },
         { .x = 18.0, .y = 8.0,  .edge =  0.0f, .color = white },
         { .x = 46.0, .y = 8.0,  .edge =  0.0f, .color = white },
@@ -1140,16 +1149,19 @@ static void t_render_mesh_textured_and_edge_aa_gl(void)
         { .x = 46.0, .y = 56.0, .edge =  0.0f, .color = white },
         { .x = 48.0, .y = 56.0, .edge =  1.0f, .color = white },
     };
-    const uint32_t relems[] = {
+    uint32_t relems[] = {
         0, 1, 5,  0, 5, 4,
         1, 2, 6,  1, 6, 5,
         2, 3, 7,  2, 7, 6,
     };
+    const struct mesh rmesh = {
+        .verts = { .v = rverts, .len = array_len(rverts), .cap = array_len(rverts) },
+        .elems = { .v = relems, .len = array_len(relems), .cap = array_len(relems) },
+    };
 
     render_target_begin(rt, rgba_black());
     render_layer lr = render_layer_push(1);
-    render_mesh(lr, rverts, array_len(rverts), relems, array_len(relems),
-            (struct render_mesh_opts) { .edge_aa = true });
+    render_mesh(lr, &rmesh, (struct render_mesh_opts) { .edge_aa = true });
     render_layer_pop();
     render_target_end();
 
@@ -1508,7 +1520,7 @@ static void t_render_prim_ellipses_and_geom_meshes(void)
     const struct render_layer_buf *b3 = &render_active_pass()->buf[base + 3];
 
     // 1. CPU circle fast-path: rx == ry (solid and circular inner) emits render_quad_circle.
-    render_ellipse(base, make_pt2(100.5, 200.5), 32.0, 32.0, (struct render_ellipse_opts) {
+    render_ellipse(base, make_pt(100.5, 200.5), 32.0, 32.0, (struct render_ellipse_opts) {
         .fill = red, .edge = blue, .stroke = white, .stroke_width = 2.0f,
         .inner_rx = 12.0, .inner_ry = 12.0,
     });
@@ -1521,14 +1533,14 @@ static void t_render_prim_ellipses_and_geom_meshes(void)
     expect_eq(b0->quads.v[0].meta[3], rgba_pack(white));
 
     // Circular outer with elliptical inner hole must NOT take circle fast-path.
-    render_ellipse(base, make_pt2(50.0, 50.0), 30.0, 30.0, (struct render_ellipse_opts) {
+    render_ellipse(base, make_pt(50.0, 50.0), 30.0, 30.0, (struct render_ellipse_opts) {
         .fill = red, .inner_rx = 18.0, .inner_ry = 8.0,
     });
     require(expect_eq(b0->quads.len, 2U));
     expect_eq(b0->quads.v[1].meta[2], (uint32_t) render_quad_ellipse);
 
     // 2. ry > rx canonicalization: swaps outer & inner radii and rotates +pi/2.
-    render_ellipse(base + 1, make_pt2(120.0, 80.0), 15.0, 60.0, (struct render_ellipse_opts) {
+    render_ellipse(base + 1, make_pt(120.0, 80.0), 15.0, 60.0, (struct render_ellipse_opts) {
         .fill = red, .inner_rx = 6.0, .inner_ry = 24.0, .angle = 0.0f,
     });
     require(expect_eq(b1->quads.len, 1U));
@@ -1541,22 +1553,22 @@ static void t_render_prim_ellipses_and_geom_meshes(void)
     expect_near(b1->quads.v[0].aux1[1], 1.0, 1e-4); // sin(pi/2)
 
     // 3. Guards: non-finite / <= 0 inputs skip or sanitize safely without NaN/Inf.
-    render_ellipse(base + 1, make_pt2(NAN, 10.0), 20.0, 10.0,
+    render_ellipse(base + 1, make_pt(NAN, 10.0), 20.0, 10.0,
             (struct render_ellipse_opts) { .fill = red });
-    render_ellipse(base + 1, make_pt2(10.0, INFINITY), 20.0, 10.0,
+    render_ellipse(base + 1, make_pt(10.0, INFINITY), 20.0, 10.0,
             (struct render_ellipse_opts) { .fill = red });
-    render_ellipse(base + 1, make_pt2(10.0, 10.0), 0.0, 10.0,
+    render_ellipse(base + 1, make_pt(10.0, 10.0), 0.0, 10.0,
             (struct render_ellipse_opts) { .fill = red });
-    render_ellipse(base + 1, make_pt2(10.0, 10.0), 20.0, -5.0,
+    render_ellipse(base + 1, make_pt(10.0, 10.0), 20.0, -5.0,
             (struct render_ellipse_opts) { .fill = red });
-    render_ellipse(base + 1, make_pt2(10.0, 10.0), INFINITY, 10.0,
+    render_ellipse(base + 1, make_pt(10.0, 10.0), INFINITY, 10.0,
             (struct render_ellipse_opts) { .fill = red });
-    render_ellipse(base + 1, make_pt2(10.0, 10.0), 20.0, 10.0,
+    render_ellipse(base + 1, make_pt(10.0, 10.0), 20.0, 10.0,
             (struct render_ellipse_opts) { .fill = red, .area = make_render_proj(0, 0, -1, 10) });
     expect_eq(b1->quads.len, 1U);
 
     // Non-finite angle/inner/stroke sanitize to 0 on an otherwise valid ellipse.
-    render_ellipse(base + 1, make_pt2(10.0, 10.0), 10.0, 20.0, (struct render_ellipse_opts) {
+    render_ellipse(base + 1, make_pt(10.0, 10.0), 10.0, 20.0, (struct render_ellipse_opts) {
         .fill = red, .stroke = white, .stroke_width = NAN,
         .inner_rx = NAN, .inner_ry = 5.0, .angle = NAN,
     });
@@ -1567,7 +1579,7 @@ static void t_render_prim_ellipses_and_geom_meshes(void)
     expect_near(b1->quads.v[1].aux1[0], 0.0, 1e-5);
     expect_near(b1->quads.v[1].aux1[1], 1.0, 1e-5);
 
-    // 4. Poly / poly_mesh staging, nil color rules, UV modes, and guards.
+    // 4. Poly / mesh staging, nil color rules, UV modes, and guards.
     locus_cleanup(poly_free) struct poly poly = {0};
     poly_add_rect(&poly, 10.0, 20.0, 40.0, 20.0, poly_ring_outer);
 
@@ -1594,20 +1606,29 @@ static void t_render_prim_ellipses_and_geom_meshes(void)
     expect_near(b2->verts.v[5].uv[0], 0.0, 1e-5);
     expect_near(b2->verts.v[5].uv[1], -4.0, 1e-5);
 
-    // Invalid poly_mesh (bad elem index, non-finite vertex) emits nothing.
-    struct pt2 bad_pts[] = { make_pt2(0, 0), make_pt2(10, 0), make_pt2(0, 10) };
+    // Invalid mesh (bad elem index, non-finite vertex, nil color without tex) emits nothing.
+    struct mesh_vert bad_verts[] = {
+        { .x = 0, .y = 0 }, { .x = 10, .y = 0 }, { .x = 0, .y = 10 },
+    };
     uint32_t bad_elems[] = { 0, 1, 99 };
-    struct poly_mesh bad_pm = {
-        .verts = { .v = bad_pts, .len = 3, .cap = 3 },
+    struct mesh bad_pm = {
+        .verts = { .v = bad_verts, .len = 3, .cap = 3 },
         .elems = { .v = bad_elems, .len = 3, .cap = 3 },
     };
-    render_poly_mesh(base + 2, &bad_pm, (struct render_poly_opts) { .color = red });
+    render_mesh(base + 2, &bad_pm, (struct render_mesh_opts) { .color = red });
+    expect_eq(b2->verts.len, 8U);
+    bad_elems[2] = 2;
+    bad_verts[1].x = NAN;
+    render_mesh(base + 2, &bad_pm, (struct render_mesh_opts) { .color = red });
+    expect_eq(b2->verts.len, 8U);
+    bad_verts[1].x = 10.0;
+    render_mesh(base + 2, &bad_pm, (struct render_mesh_opts) {0});
     expect_eq(b2->verts.len, 8U);
 
-    // 5. Path / path_mesh staging sets edge_aa (flags bit 1) and guards invalid input.
+    // 5. Path / ribbon mesh staging sets edge_aa (flags bit 1) and guards invalid input.
     locus_cleanup(path_free) struct path path = {0};
-    path_push(&path, make_pt2(10.0, 10.0));
-    path_push(&path, make_pt2(110.0, 10.0));
+    path_push(&path, make_pt(10.0, 10.0));
+    path_push(&path, make_pt(110.0, 10.0));
 
     render_path(base + 3, &path, (struct render_path_opts) { .width = 8.0 }); // nil color, no tex
     expect_eq(b3->verts.len, 0U);
@@ -1623,12 +1644,9 @@ static void t_render_prim_ellipses_and_geom_meshes(void)
     render_clear();
 
     engine_test_end();
-    // Verify render_close() freed all internal scratch buffers.
-    expect_null(render.scratch.poly.verts.v);
-    expect_null(render.scratch.poly.elems.v);
-    expect_null(render.scratch.path.verts.v);
-    expect_null(render.scratch.path.elems.v);
+    // Verify render_close() freed internal scratch mesh.
     expect_null(render.scratch.verts.v);
+    expect_null(render.scratch.elems.v);
 }
 
 static void t_render_ellipse_gl(void)
@@ -1656,17 +1674,17 @@ static void t_render_ellipse_gl(void)
     render_layer l = render_layer_push(1);
 
     // 1:1 fast-path at (48, 48), r = 20.
-    render_ellipse(l, make_pt2(48.0, 48.0), 20.0, 20.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(48.0, 48.0), 20.0, 20.0, (struct render_ellipse_opts) {
         .fill = red,
     });
 
     // 20:1 rotated ellipse at (160, 56), rx = 40, ry = 2, angle = 0.4 rad.
-    render_ellipse(l, make_pt2(160.0, 56.0), 40.0, 2.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(160.0, 56.0), 40.0, 2.0, (struct render_ellipse_opts) {
         .fill = green, .angle = 0.4f,
     });
 
     // 100:1 rotated ellipse at (128, 170), rx = 100, ry = 1, angle = 0.3 rad.
-    render_ellipse(l, make_pt2(128.0, 170.0), 100.0, 1.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(128.0, 170.0), 100.0, 1.0, (struct render_ellipse_opts) {
         .fill = blue, .angle = 0.3f,
     });
 
@@ -1702,23 +1720,23 @@ static void t_render_ellipse_gl(void)
     l = render_layer_push(1);
 
     // Stroked ellipse at (64, 56), rx = 44, ry = 18.
-    render_ellipse(l, make_pt2(64.0, 56.0), 44.0, 18.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(64.0, 56.0), 44.0, 18.0, (struct render_ellipse_opts) {
         .fill = blue, .stroke = white, .stroke_width = 3.0f,
     });
 
     // Radial fill->edge gradient at (192, 56), rx = 48, ry = 22.
-    render_ellipse(l, make_pt2(192.0, 56.0), 48.0, 22.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(192.0, 56.0), 48.0, 22.0, (struct render_ellipse_opts) {
         .fill = red, .edge = green,
     });
 
     // Hollow ring with ry > rx canonicalization at (64, 176), rx = 20, ry = 50, inner = (8, 24).
-    render_ellipse(l, make_pt2(64.0, 176.0), 20.0, 50.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(64.0, 176.0), 20.0, 50.0, (struct render_ellipse_opts) {
         .fill = red, .stroke = white, .stroke_width = 2.5f,
         .inner_rx = 8.0, .inner_ry = 24.0,
     });
 
     // Mixed aspect ratio hollow ring: outer rx > ry (48, 24), inner ry > rx (10, 18).
-    render_ellipse(l, make_pt2(192.0, 176.0), 48.0, 24.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(192.0, 176.0), 48.0, 24.0, (struct render_ellipse_opts) {
         .fill = green, .inner_rx = 10.0, .inner_ry = 18.0,
     });
 
@@ -1769,17 +1787,17 @@ static void t_render_ellipse_gl(void)
     l = render_layer_push(1);
 
     render_rect(l, make_rect(32, 32, 64, 32), (struct render_rect_opts) { .fill = blue });
-    render_ellipse(l, make_pt2(48.0, 48.0), 1e-5, 1e-6, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(48.0, 48.0), 1e-5, 1e-6, (struct render_ellipse_opts) {
         .fill = red,
     });
-    render_ellipse(l, make_pt2(80.5, 48.5), 1e-5, 1e-6, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(80.5, 48.5), 1e-5, 1e-6, (struct render_ellipse_opts) {
         .fill = red,
     });
 
-    render_ellipse(l, make_pt2(128.0, 128.0), 24.0, 12.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(128.0, 128.0), 24.0, 12.0, (struct render_ellipse_opts) {
         .fill = green, .inner_rx = 1e-35, .inner_ry = 0.5e-35,
     });
-    render_ellipse(l, make_pt2(192.0, 128.0), 24.0, 12.0, (struct render_ellipse_opts) {
+    render_ellipse(l, make_pt(192.0, 128.0), 24.0, 12.0, (struct render_ellipse_opts) {
         .fill = green, .inner_rx = 1e-40, .inner_ry = 0.5e-40,
     });
 
@@ -1860,28 +1878,29 @@ static void t_render_poly_and_path_gl(void)
     // Polygon with elliptical hole: outer [8, 64) x [8, 120) with hole at (36, 64) r=(12, 16).
     locus_cleanup(poly_free) struct poly holed = {0};
     poly_add_rect(&holed, 8.0, 8.0, 56.0, 112.0, poly_ring_outer);
-    poly_add_ellipse(&holed, make_pt2(36.0, 64.0), 12.0, 16.0, 0.0, 0.25, poly_ring_hole);
+    poly_add_ellipse(&holed, make_pt(36.0, 64.0), 12.0, 16.0, 0.0, 0.25, poly_ring_hole);
 
     // Rotated repeating tile mesh on right half: [72, 120) x [8, 56).
     locus_cleanup(poly_free) struct poly tile_poly = {0};
     poly_add_rect(&tile_poly, 72.0, 8.0, 48.0, 48.0, poly_ring_outer);
-    locus_cleanup(poly_mesh_free) struct poly_mesh tile_mesh = {0};
+    locus_cleanup(mesh_free) struct mesh tile_mesh = {0};
     require(expect(poly_triangulate(&tile_poly, &tile_mesh)));
+    mesh_uv(&tile_mesh, (struct mesh_tile) {
+        .x = 72.0, .y = 8.0, .w = 16.0, .h = 16.0, .angle = f32_pi * 0.5f,
+    });
 
     // Planar bbox [0..1] mesh on bottom-right: [72, 120) x [72, 120).
     locus_cleanup(poly_free) struct poly bbox_poly = {0};
     poly_add_rect(&bbox_poly, 72.0, 72.0, 48.0, 48.0, poly_ring_outer);
-    locus_cleanup(poly_mesh_free) struct poly_mesh bbox_mesh = {0};
+    locus_cleanup(mesh_free) struct mesh bbox_mesh = {0};
     require(expect(poly_triangulate(&bbox_poly, &bbox_mesh)));
+    mesh_uv(&bbox_mesh, (struct mesh_tile) {0});
 
     render_target_begin(rt_msaa, bg);
     render_layer lm = render_layer_push(1);
     render_poly(lm, &holed, (struct render_poly_opts) { .color = green });
-    render_poly_mesh(lm, &tile_mesh, (struct render_poly_opts) {
-        .tex = stripe_tex,
-        .uv = { .x = 72.0, .y = 8.0, .w = 16.0, .h = 16.0, .angle = f32_pi * 0.5f },
-    });
-    render_poly_mesh(lm, &bbox_mesh, (struct render_poly_opts) { .tex = quad_tex });
+    render_mesh(lm, &tile_mesh, (struct render_mesh_opts) { .tex = stripe_tex });
+    render_mesh(lm, &bbox_mesh, (struct render_mesh_opts) { .tex = quad_tex });
     render_layer_pop();
     render_target_end();
 
@@ -1909,7 +1928,7 @@ static void t_render_poly_and_path_gl(void)
     render_tex_free(stripe_tex);
     render_tex_free(quad_tex);
 
-    // 2. Non-MSAA path & path_mesh: repeat X / clamp Y texture + edge_aa + alignments.
+    // 2. Non-MSAA path & ribbon mesh: repeat X / clamp Y texture + edge_aa + alignments.
     struct render_target *rt_path = render_target_alloc((struct render_target_opts) {
         .viewport = make_dim(128, 128),
         .fmt = render_target_fmt_srgb8,
@@ -1926,18 +1945,18 @@ static void t_render_poly_and_path_gl(void)
     require(expect_ne(path_tex, 0U));
 
     locus_cleanup(path_free) struct path p_center = {0};
-    path_push(&p_center, make_pt2(16.0, 28.0));
-    path_push(&p_center, make_pt2(112.0, 28.0));
+    path_push(&p_center, make_pt(16.0, 28.0));
+    path_push(&p_center, make_pt(112.0, 28.0));
 
     locus_cleanup(path_free) struct path p_left = {0};
-    path_push(&p_left, make_pt2(16.0, 72.0));
-    path_push(&p_left, make_pt2(112.0, 72.0));
+    path_push(&p_left, make_pt(16.0, 72.0));
+    path_push(&p_left, make_pt(112.0, 72.0));
 
     locus_cleanup(path_free) struct path p_right = {0};
-    path_push(&p_right, make_pt2(16.0, 100.0));
-    path_push(&p_right, make_pt2(112.0, 100.0));
+    path_push(&p_right, make_pt(16.0, 100.0));
+    path_push(&p_right, make_pt(112.0, 100.0));
 
-    locus_cleanup(path_mesh_free) struct path_mesh pm_right = {0};
+    locus_cleanup(mesh_free) struct mesh pm_right = {0};
     path_extrude(&p_right, &pm_right, (struct path_extrude_opts) {
         .width = 12.0, .align = path_align_right,
     });
@@ -1950,7 +1969,7 @@ static void t_render_poly_and_path_gl(void)
     render_path(lp, &p_left, (struct render_path_opts) {
         .color = white, .width = 12.0, .align = path_align_left,
     });
-    render_path_mesh(lp, &pm_right, (struct render_path_mesh_opts) {
+    render_mesh(lp, &pm_right, (struct render_mesh_opts) {
         .color = green,
     });
     render_layer_pop();
@@ -2450,12 +2469,12 @@ static void render_fuzz_op_mesh(
     int l = render_fuzz_pick_layer(fz, s);
     if (l < 0) return;
 
-    struct render_mesh_vert verts[8] = { 0 };
+    struct mesh_vert verts[8] = { 0 };
     uint32_t elems[12] = { 0 };
 
     size_t vert_len = (size_t) test_fuzz_range(fz, 1, array_len(verts));
     for (size_t i = 0; i < vert_len; ++i) {
-        verts[i] = (struct render_mesh_vert) {
+        verts[i] = (struct mesh_vert) {
             .x = render_fuzz_f64(fz),
             .y = render_fuzz_f64(fz),
             .u = render_fuzz_f32(fz),
@@ -2478,16 +2497,23 @@ static void render_fuzz_op_mesh(
     for (size_t i = 0; i < elem_len; ++i)
         elems[i] = (uint32_t) test_fuzz_index(fz, vert_len);
 
-    const struct render_mesh_vert *vptr = test_fuzz_chance(fz, 1, 16) ? nullptr : verts;
-    const uint32_t *eptr = test_fuzz_chance(fz, 1, 16) ? nullptr : elems;
+    struct mesh_vert *vptr = test_fuzz_chance(fz, 1, 16) ? nullptr : verts;
+    uint32_t *eptr = test_fuzz_chance(fz, 1, 16) ? nullptr : elems;
     size_t vlen = test_fuzz_chance(fz, 1, 16) ? 0 : vert_len;
-
-    render_mesh((render_layer) l, vptr, vlen, eptr, elem_len, (struct render_mesh_opts) {
-        .tex = test_fuzz_bool(fz) ? (uint32_t) test_fuzz_range(fz, 1, 4) : 0,
+    const struct mesh mesh = {
+        .verts = { .v = vptr, .len = vlen, .cap = vlen },
+        .elems = { .v = eptr, .len = elem_len, .cap = elem_len },
         .edge_aa = test_fuzz_bool(fz),
-        .blend = render_fuzz_blend(fz),
-        .area = render_fuzz_proj(fz, true),
-    });
+    };
+
+    render_mesh((render_layer) l, test_fuzz_chance(fz, 1, 16) ? nullptr : &mesh,
+            (struct render_mesh_opts) {
+                .color = render_fuzz_rgba(fz),
+                .tex = test_fuzz_bool(fz) ? (uint32_t) test_fuzz_range(fz, 1, 4) : 0,
+                .edge_aa = test_fuzz_bool(fz),
+                .blend = render_fuzz_blend(fz),
+                .area = render_fuzz_proj(fz, true),
+            });
 }
 
 static void render_fuzz_op_ellipse(
@@ -2497,7 +2523,7 @@ static void render_fuzz_op_ellipse(
     if (l < 0) return;
 
     render_ellipse((render_layer) l,
-            make_pt2(render_fuzz_f64(fz), render_fuzz_f64(fz)),
+            make_pt(render_fuzz_f64(fz), render_fuzz_f64(fz)),
             render_fuzz_f64(fz), render_fuzz_f64(fz),
             (struct render_ellipse_opts) {
                 .fill = render_fuzz_rgba(fz),
@@ -2523,7 +2549,7 @@ static void render_fuzz_op_poly(
     if (n > 0) {
         poly_begin_ring(&poly, poly_ring_outer);
         for (size_t i = 0; i < n; ++i)
-            poly_push(&poly, make_pt2(render_fuzz_f64(fz), render_fuzz_f64(fz)));
+            poly_push(&poly, make_pt(render_fuzz_f64(fz), render_fuzz_f64(fz)));
     }
 
     render_poly((render_layer) l, test_fuzz_chance(fz, 1, 16) ? nullptr : &poly,
@@ -2553,7 +2579,7 @@ static void render_fuzz_op_path(
     };
     size_t n = (size_t) test_fuzz_range(fz, 0, 8);
     for (size_t i = 0; i < n; ++i)
-        path_push(&path, make_pt2(render_fuzz_f64(fz), render_fuzz_f64(fz)));
+        path_push(&path, make_pt(render_fuzz_f64(fz), render_fuzz_f64(fz)));
 
     static constexpr enum path_join joins[] = {
         path_join_miter, path_join_bevel, path_join_round,
