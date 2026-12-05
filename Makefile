@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= utils ui engine ux
+TEST ?= utils geom ui engine ux
 TEST_ARGS ?=
 
 FUZZ_ITERS ?= 2000
@@ -84,7 +84,7 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --trace-children=yes
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --error-exitcode=1
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
 
-OBJECTS_LOCUS := common utils editor ui ux engine
+OBJECTS_LOCUS := common utils geom editor ui ux engine
 OBJECTS_NO_ENGINE := $(filter-out engine,$(OBJECTS_LOCUS))
 
 

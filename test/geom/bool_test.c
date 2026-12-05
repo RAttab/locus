@@ -1,0 +1,812 @@
+/* bool_test.c
+   Rémi Attab (remi.attab@gmail.com), 04 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static void bool_check_valid_poly(
+        struct test_loc loc,
+        const struct poly *p,
+        bool check_tri,
+        double area_eps)
+{
+    test_scope_push(loc, "rings=%zu verts=%zu", p->rings.len, p->verts.len);
+
+    for (size_t i = 0; i < p->rings.len; ++i) {
+        struct poly_ring r = p->rings.v[i];
+        expect_le(r.off, p->verts.len);
+        expect_le(r.len, p->verts.len - r.off);
+        expect_ge(r.len, 3U);
+
+        double sa = poly_ring_signed_area(p, (uint32_t) i);
+        expect_ne(sa, 0.0);
+        if (r.role == poly_ring_outer) expect_gt(sa, 0.0);
+        if (r.role == poly_ring_hole) expect_lt(sa, 0.0);
+    }
+
+    for (size_t i = 0; i < p->verts.len; ++i)
+        expect_f(pt_finite(p->verts.v[i]), "non-finite vert %zu", i);
+
+    if (check_tri && p->rings.len > 0) {
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        bool ok = poly_triangulate(p, &mesh);
+        expect(ok);
+        if (ok) {
+            expect_gt(mesh.elems.len, 0U);
+            expect_eq(mesh.elems.len % 3, 0U);
+            double tri_area = 0.0;
+            for (size_t i = 0; i + 2 < mesh.elems.len; i += 3) {
+                struct pt a = mesh_vert_pt(mesh.verts.v[mesh.elems.v[i]]);
+                struct pt b = mesh_vert_pt(mesh.verts.v[mesh.elems.v[i + 1]]);
+                struct pt c = mesh_vert_pt(mesh.verts.v[mesh.elems.v[i + 2]]);
+                double o = pt_orient(a, b, c);
+                expect_ge(o, -1e-7);
+                tri_area += 0.5 * fabs(o);
+            }
+            expect_near(tri_area, poly_area(p), area_eps);
+        }
+    }
+
+    test_scope_pop();
+}
+
+static void bool_check_algebra(
+        struct test_loc loc,
+        const struct poly *a,
+        const struct poly *b,
+        double area_eps)
+{
+    test_scope_push(loc, "areaA=%g areaB=%g", poly_area(a), poly_area(b));
+
+    locus_cleanup(poly_free) struct poly u = {0};
+    locus_cleanup(poly_free) struct poly n = {0};
+    locus_cleanup(poly_free) struct poly d = {0};
+    locus_cleanup(poly_free) struct poly x = {0};
+
+    expect(poly_bool(a, b, poly_bool_union, &u));
+    expect(poly_bool(a, b, poly_bool_intersect, &n));
+    expect(poly_bool(a, b, poly_bool_diff, &d));
+    expect(poly_bool(a, b, poly_bool_xor, &x));
+
+    bool_check_valid_poly(test_loc_here(), &u, true, area_eps);
+    bool_check_valid_poly(test_loc_here(), &n, true, area_eps);
+    bool_check_valid_poly(test_loc_here(), &d, true, area_eps);
+    bool_check_valid_poly(test_loc_here(), &x, true, area_eps);
+
+    double aa = poly_area(a);
+    double ab = poly_area(b);
+    double au = poly_area(&u);
+    double an = poly_area(&n);
+    double ad = poly_area(&d);
+    double ax = poly_area(&x);
+
+    expect_near(au + an, aa + ab, area_eps);
+    expect_near(ad + an, aa, area_eps);
+    expect_near(ax, au - an, area_eps);
+
+    test_scope_pop();
+}
+
+
+// -----------------------------------------------------------------------------
+// core boolean ops & area algebra
+// -----------------------------------------------------------------------------
+
+static void t_bool_ops_and_algebra(void)
+{
+    // Overlapping rectangles.
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, 0.0, 0.0, 100.0, 80.0, poly_ring_outer);
+        poly_add_rect(&b, 60.0, 30.0, 100.0, 80.0, poly_ring_outer);
+
+        bool_check_algebra(test_loc_here(), &a, &b, 1e-5);
+
+        locus_cleanup(poly_free) struct poly inter = {0};
+        expect(poly_bool(&a, &b, poly_bool_intersect, &inter));
+        expect_near(poly_area(&inter), 40.0 * 50.0, 1e-6);
+        expect(poly_contains(&inter, make_pt(80.0, 55.0)));
+        expect(!poly_contains(&inter, make_pt(20.0, 20.0)));
+    }
+
+    // Overlapping rotated triangles / sloped intersections.
+    {
+        static const struct pt tri_a[] = {
+            { 0.0, 50.0 }, { 120.0, 10.0 }, { 90.0, 130.0 },
+        };
+        static const struct pt tri_b[] = {
+            { 30.0, 0.0 }, { 140.0, 80.0 }, { 10.0, 110.0 },
+        };
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_ring(&a, tri_a, array_len(tri_a), poly_ring_outer);
+        poly_add_ring(&b, tri_b, array_len(tri_b), poly_ring_outer);
+
+        bool_check_algebra(test_loc_here(), &a, &b, 1e-4);
+    }
+
+    // Overlapping ellipses.
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_ellipse(&a, make_pt(100.0, 100.0), 60.0, 40.0, 0.3, 0.5, poly_ring_outer);
+        poly_add_ellipse(&b, make_pt(145.0, 115.0), 50.0, 45.0, -0.4, 0.5, poly_ring_outer);
+
+        bool_check_algebra(test_loc_here(), &a, &b, 1e-3);
+    }
+
+    // Concave L-shape minus cross-bar.
+    {
+        static const struct pt l_shape[] = {
+            { 0.0, 0.0 }, { 120.0, 0.0 }, { 120.0, 40.0 },
+            { 40.0, 40.0 }, { 40.0, 120.0 }, { 0.0, 120.0 },
+        };
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_ring(&a, l_shape, array_len(l_shape), poly_ring_auto);
+        poly_add_rect(&b, 20.0, 20.0, 60.0, 60.0, poly_ring_auto);
+
+        bool_check_algebra(test_loc_here(), &a, &b, 1e-5);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// TTRPG grid walls, holes, notches, splits, pinch vertices, & islands
+// -----------------------------------------------------------------------------
+
+static void t_bool_grid_walls_and_pinch(void)
+{
+    // Two grid-snapped squares touching along exact vertical wall -> single 4-vertex rect!
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, 0.0, 0.0, 10.0, 10.0, poly_ring_outer);
+        poly_add_rect(&b, 10.0, 0.0, 10.0, 10.0, poly_ring_outer);
+
+        locus_cleanup(poly_free) struct poly out = {0};
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        bool_check_valid_poly(test_loc_here(), &out, true, 1e-5);
+        expect_eq(out.rings.len, 1U);
+        expect_eq(out.verts.len, 4U);
+        expect_near(poly_area(&out), 200.0, 1e-5);
+        expect(poly_contains(&out, make_pt(10.0, 5.0)));
+
+        // Disjoint interior -> empty intersection, diff keeps A, xor merges both.
+        locus_cleanup(poly_free) struct poly inter = {0};
+        expect(poly_bool(&a, &b, poly_bool_intersect, &inter));
+        expect_eq(inter.rings.len, 0U);
+
+        locus_cleanup(poly_free) struct poly diff = {0};
+        expect(poly_bool(&a, &b, poly_bool_diff, &diff));
+        expect_eq(diff.rings.len, 1U);
+        expect_near(poly_area(&diff), 100.0, 1e-5);
+
+        locus_cleanup(poly_free) struct poly x = {0};
+        expect(poly_bool(&a, &b, poly_bool_xor, &x));
+        expect_eq(x.rings.len, 1U);
+        expect_near(poly_area(&x), 200.0, 1e-5);
+    }
+
+    // Two grid-snapped squares touching along exact horizontal wall -> single 4-vertex rect!
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, 0.0, 0.0, 10.0, 10.0, poly_ring_outer);
+        poly_add_rect(&b, 0.0, 10.0, 10.0, 10.0, poly_ring_outer);
+
+        locus_cleanup(poly_free) struct poly out = {0};
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        bool_check_valid_poly(test_loc_here(), &out, true, 1e-5);
+        expect_eq(out.rings.len, 1U);
+        expect_eq(out.verts.len, 4U);
+        expect_near(poly_area(&out), 200.0, 1e-5);
+    }
+
+    // T-junction vertical wall: [0,10]x[4,6] union [10,20]x[0,10] -> single 8-vertex T-room!
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, 0.0, 4.0, 10.0, 2.0, poly_ring_outer);
+        poly_add_rect(&b, 10.0, 0.0, 10.0, 10.0, poly_ring_outer);
+
+        locus_cleanup(poly_free) struct poly out = {0};
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        bool_check_valid_poly(test_loc_here(), &out, true, 1e-5);
+        expect_eq(out.rings.len, 1U);
+        expect_eq(out.verts.len, 8U);
+        expect_near(poly_area(&out), 120.0, 1e-5);
+    }
+
+    // Diagonal pinch vertex: two squares touching at (10, 10) -> 2 clean simple rings!
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, 0.0, 0.0, 10.0, 10.0, poly_ring_outer);
+        poly_add_rect(&b, 10.0, 10.0, 10.0, 10.0, poly_ring_outer);
+
+        locus_cleanup(poly_free) struct poly out = {0};
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        bool_check_valid_poly(test_loc_here(), &out, true, 1e-5);
+        expect_eq(out.rings.len, 2U);
+        expect_eq(out.verts.len, 8U);
+        expect_near(poly_area(&out), 200.0, 1e-5);
+    }
+
+    // Two diagonal holes kissing at (50, 50) inside a room -> 1 outer + 2 simple holes!
+    {
+        locus_cleanup(poly_free) struct poly room = {0};
+        poly_add_rect(&room, 0.0, 0.0, 100.0, 100.0, poly_ring_outer);
+        poly_add_rect(&room, 20.0, 20.0, 30.0, 30.0, poly_ring_hole);
+        poly_add_rect(&room, 50.0, 50.0, 30.0, 30.0, poly_ring_hole);
+
+        locus_cleanup(poly_free) struct poly clean = {0};
+        expect(poly_clean(&room, &clean));
+        bool_check_valid_poly(test_loc_here(), &clean, true, 1e-4);
+        expect_eq(clean.rings.len, 3U);
+        expect_near(poly_area(&clean), 10000.0 - 900.0 - 900.0, 1e-4);
+    }
+}
+
+static void t_bool_holes_notches_splits_islands(void)
+{
+    // Two overlapping interior holes merged by poly_clean() AND sequential diff.
+    {
+        locus_cleanup(poly_free) struct poly raw = {0};
+        poly_add_rect(&raw, 0.0, 0.0, 400.0, 300.0, poly_ring_outer);
+        poly_add_rect(&raw, 60.0, 60.0, 120.0, 100.0, poly_ring_hole);
+        poly_add_rect(&raw, 140.0, 100.0, 140.0, 100.0, poly_ring_hole);
+
+        // Expected hole union area = 120*100 + 140*100 - 40*60 = 23600.
+        double expected = 120000.0 - 23600.0;
+
+        locus_cleanup(poly_free) struct poly clean = {0};
+        expect(poly_clean(&raw, &clean));
+        bool_check_valid_poly(test_loc_here(), &clean, true, 1e-4);
+        expect_eq(clean.rings.len, 2U); // 1 outer + 1 merged peanut hole
+        expect_near(poly_area(&clean), expected, 1e-4);
+
+        // Sequential poly_bool_diff produces exact same topology & area.
+        locus_cleanup(poly_free) struct poly r = {0};
+        locus_cleanup(poly_free) struct poly h1 = {0};
+        locus_cleanup(poly_free) struct poly h2 = {0};
+        poly_add_rect(&r, 0.0, 0.0, 400.0, 300.0, poly_ring_outer);
+        poly_add_rect(&h1, 60.0, 60.0, 120.0, 100.0, poly_ring_outer);
+        poly_add_rect(&h2, 140.0, 100.0, 140.0, 100.0, poly_ring_outer);
+
+        expect(poly_bool(&r, &h1, poly_bool_diff, &r));
+        expect(poly_bool(&r, &h2, poly_bool_diff, &r));
+        bool_check_valid_poly(test_loc_here(), &r, true, 1e-4);
+        expect_eq(r.rings.len, 2U);
+        expect_near(poly_area(&r), expected, 1e-4);
+    }
+
+    // Hole crossing the outer wall -> 1 C-shaped notched outer ring, 0 holes!
+    {
+        locus_cleanup(poly_free) struct poly raw = {0};
+        poly_add_rect(&raw, 0.0, 0.0, 100.0, 100.0, poly_ring_outer);
+        poly_add_rect(&raw, 60.0, 25.0, 80.0, 50.0, poly_ring_hole);
+
+        locus_cleanup(poly_free) struct poly clean = {0};
+        expect(poly_clean(&raw, &clean));
+        bool_check_valid_poly(test_loc_here(), &clean, true, 1e-4);
+        expect_eq(clean.rings.len, 1U);
+        expect_eq(clean.rings.v[0].role, poly_ring_outer);
+        expect_near(poly_area(&clean), 10000.0 - 40.0 * 50.0, 1e-4);
+        expect(!poly_contains(&clean, make_pt(80.0, 50.0)));
+        expect(poly_contains(&clean, make_pt(30.0, 50.0)));
+    }
+
+    // Cutout slicing a room completely in half -> 2 disjoint outer rings!
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, 0.0, 0.0, 100.0, 100.0, poly_ring_outer);
+        poly_add_rect(&b, 40.0, -10.0, 20.0, 120.0, poly_ring_outer);
+
+        locus_cleanup(poly_free) struct poly out = {0};
+        expect(poly_bool(&a, &b, poly_bool_diff, &out));
+        bool_check_valid_poly(test_loc_here(), &out, true, 1e-4);
+        expect_eq(out.rings.len, 2U);
+        expect_near(poly_area(&out), 8000.0, 1e-4);
+        expect(poly_contains(&out, make_pt(20.0, 50.0)));
+        expect(poly_contains(&out, make_pt(80.0, 50.0)));
+        expect(!poly_contains(&out, make_pt(50.0, 50.0)));
+    }
+
+    // Island inside a hole (depth 0 / 1 / 2) preserved across poly_clean & poly_bool!
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        poly_add_rect(&a, 0.0, 0.0, 200.0, 200.0, poly_ring_auto);
+        poly_add_rect(&a, 30.0, 30.0, 140.0, 140.0, poly_ring_auto);
+        poly_add_rect(&a, 70.0, 70.0, 60.0, 60.0, poly_ring_auto);
+
+        double expected_a = 40000.0 - 19600.0 + 3600.0;
+        locus_cleanup(poly_free) struct poly clean = {0};
+        expect(poly_clean(&a, &clean));
+        bool_check_valid_poly(test_loc_here(), &clean, true, 1e-4);
+        expect_eq(clean.rings.len, 3U);
+        expect_near(poly_area(&clean), expected_a, 1e-4);
+        expect(poly_contains(&clean, make_pt(100.0, 100.0)));
+        expect(!poly_contains(&clean, make_pt(50.0, 50.0)));
+        expect(poly_contains(&clean, make_pt(15.0, 15.0)));
+
+        // Union with a bridge crossing the hole into the island!
+        locus_cleanup(poly_free) struct poly bridge = {0};
+        poly_add_rect(&bridge, 10.0, 90.0, 100.0, 20.0, poly_ring_outer);
+
+        locus_cleanup(poly_free) struct poly joined = {0};
+        expect(poly_bool(&clean, &bridge, poly_bool_union, &joined));
+        bool_check_valid_poly(test_loc_here(), &joined, true, 1e-5);
+        expect(poly_contains(&joined, make_pt(50.0, 100.0)));
+        expect(!poly_contains(&joined, make_pt(50.0, 50.0)));
+    }
+
+    // Curved room with overlapping elliptical holes -> poly_clean -> poly_triangulate.
+    {
+        locus_cleanup(poly_free) struct poly raw = {0};
+        poly_begin_ring(&raw, poly_ring_outer);
+        poly_push(&raw, make_pt(100.0, 100.0));
+        poly_bulge_to(&raw, make_pt(400.0, 100.0), 0.45, 0.25);
+        poly_quad_to(&raw, make_pt(460.0, 220.0), make_pt(400.0, 340.0), 0.25);
+        poly_push(&raw, make_pt(100.0, 340.0));
+        poly_add_ellipse(&raw, make_pt(210.0, 220.0), 65.0, 40.0, 0.3, 0.25, poly_ring_hole);
+        poly_add_ellipse(&raw, make_pt(275.0, 235.0), 55.0, 45.0, -0.2, 0.25, poly_ring_hole);
+
+        locus_cleanup(poly_free) struct poly clean = {0};
+        expect(poly_clean(&raw, &clean));
+        bool_check_valid_poly(test_loc_here(), &clean, true, 1e-3);
+        expect_eq(clean.rings.len, 2U); // 1 outer + 1 merged hole
+        expect(!poly_contains(&clean, make_pt(245.0, 225.0)));
+        expect(poly_contains(&clean, make_pt(120.0, 140.0)));
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// aliasing, extreme scales, & degeneracies
+// -----------------------------------------------------------------------------
+
+static void t_bool_aliasing_scales_degenerates(void)
+{
+    // In-place aliasing: out == a, out == b, and poly_clean(a, a).
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, 0.0, 0.0, 100.0, 100.0, poly_ring_outer);
+        poly_add_rect(&b, 50.0, 0.0, 100.0, 100.0, poly_ring_outer);
+
+        expect(poly_bool(&a, &b, poly_bool_union, &a));
+        expect_near(poly_area(&a), 15000.0, 1e-4);
+
+        expect(poly_bool(&a, &b, poly_bool_intersect, &b));
+        expect_near(poly_area(&b), 10000.0, 1e-4);
+
+        poly_add_rect(&a, 10.0, 10.0, 40.0, 40.0, poly_ring_hole);
+        expect(poly_clean(&a, &a));
+        expect_near(poly_area(&a), 15000.0 - 1600.0, 1e-4);
+    }
+
+    // Extreme sub-pixel scale (1e-5).
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, 0.0, 0.0, 2e-5, 2e-5, poly_ring_outer);
+        poly_add_rect(&b, 1e-5, 0.0, 2e-5, 2e-5, poly_ring_outer);
+
+        locus_cleanup(poly_free) struct poly out = {0};
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        bool_check_valid_poly(test_loc_here(), &out, true, 1e-14);
+        expect_near(poly_area(&out), 6e-10, 1e-14);
+    }
+
+    // Extreme large world coordinates (1e9 and 2^30).
+    {
+        double base = 1e9;
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, base, base, 100.0, 100.0, poly_ring_outer);
+        poly_add_rect(&b, base + 40.0, base + 20.0, 100.0, 100.0, poly_ring_outer);
+
+        bool_check_algebra(test_loc_here(), &a, &b, 1e-3);
+
+        double big = (double) (1ULL << 30);
+        poly_clear(&a);
+        poly_clear(&b);
+        poly_add_rect(&a, big, big, 200.0, 120.0, poly_ring_outer);
+        poly_add_rect(&b, big + 50.0, big + 30.0, 100.0, 60.0, poly_ring_outer);
+        bool_check_algebra(test_loc_here(), &a, &b, 1e-3);
+    }
+
+    // Degenerate / empty / identical / non-finite inputs.
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly out = {0};
+
+        // Null out -> false.
+        expect(!poly_bool(&a, &b, poly_bool_union, nullptr));
+        expect(!poly_clean(&a, nullptr));
+
+        // Both empty -> true & clears out.
+        poly_add_rect(&out, 0.0, 0.0, 10.0, 10.0, poly_ring_outer);
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        expect_eq(out.rings.len, 0U);
+        expect(poly_clean(nullptr, &out));
+        expect_eq(out.rings.len, 0U);
+
+        // Disjoint intersection, A - A, A xor A -> true & empty out.
+        poly_add_rect(&a, 0.0, 0.0, 40.0, 40.0, poly_ring_outer);
+        poly_add_rect(&b, 100.0, 0.0, 40.0, 40.0, poly_ring_outer);
+        expect(poly_bool(&a, &b, poly_bool_intersect, &out));
+        expect_eq(out.rings.len, 0U);
+        expect(poly_bool(&a, &a, poly_bool_diff, &out));
+        expect_eq(out.rings.len, 0U);
+        expect(poly_bool(&a, &a, poly_bool_xor, &out));
+        expect_eq(out.rings.len, 0U);
+        expect(poly_bool(&a, &a, poly_bool_union, &out));
+        expect_near(poly_area(&out), 1600.0, 1e-6);
+
+        // One side nullptr -> union/diff/xor preserve valid side, intersect clears.
+        expect(poly_bool(&a, nullptr, poly_bool_union, &out));
+        expect_near(poly_area(&out), 1600.0, 1e-6);
+        expect(poly_bool(nullptr, &a, poly_bool_union, &out));
+        expect_near(poly_area(&out), 1600.0, 1e-6);
+        expect(poly_bool(nullptr, &a, poly_bool_diff, &out));
+        expect_eq(out.rings.len, 0U);
+
+        // NaN / Inf coordinate -> false and clears out (including out == a aliasing).
+        b.verts.v[1].x = NAN;
+        expect(!poly_bool(&a, &b, poly_bool_union, &out));
+        expect_eq(out.rings.len, 0U);
+
+        b.verts.v[1].x = INFINITY;
+        expect(!poly_clean(&b, &b));
+        expect_eq(b.rings.len, 0U);
+    }
+}
+
+
+static void t_bool_pinch_tri_regression(void)
+{
+    // Iter-3992 regression: chain of touching holes sharing pinch vertices (including
+    // (10, 40) where hole 5 and hole 6 meet) inside a concave outer contour.
+    {
+        static const struct pt outer[] = {
+            { -44.4, 83.2 }, { -30.0, 40.0 }, { -31.125, 38.125 }, { -25.0, 25.0 },
+            { -20.0, 10.0 }, { -18.75, 8.75 }, { -18.308823532424867, 10.66176475957036 },
+            { -16.25, 6.25 }, { -10.0, 0.0 }, { 7.6923077227547765, -17.692307718098164 },
+            { 72.727272775955498, 30.0 }, { 40.0, 30.0 }, { 40.0, 50.0 }, { 80.0, 50.0 },
+            { 80.0, 110.0 }, { 40.0, 110.0 }, { 40.0, 80.0 },
+            { -3.9999999804422259, 72.666666600853205 },
+            { -6.9230769528076053, 60.0 }, { 5.7142856763675809, 60.0 },
+            { -25.263157929293811, 41.929824594408274 },
+            { -22.039999975822866, 59.120000097900629 },
+        };
+        static const struct pt hole_top[] = {
+            { 40.0, 80.0 }, { 40.0, 70.0 }, { 22.857142728753388, 70.0 },
+        };
+        static const struct pt hole_chain_a[] = {
+            { 10.0, 35.384615361690521 }, { 10.0, 10.0 }, { -10.0, 10.0 },
+            { -10.0, 30.0 }, { 5.0, 30.0 }, { -10.0, 46.153846234083176 },
+            { -10.094786784611642, 46.255924310535192 },
+            { -10.0, 46.666667088866234 },
+            { -9.2307692160829902, 50.0 }, { -5.8333334280177951, 50.0 },
+        };
+        static const struct pt hole_chain_b[] = {
+            { 10.0, 40.0 }, { 20.0, 30.0 }, { 15.833333344198763, 30.0 },
+            { 10.0, 35.384615361690521 },
+        };
+        static const struct pt hole_chain_c[] = {
+            { 10.0, 50.0 }, { 10.0, 40.0 }, { 0.0, 50.0 },
+        };
+        static const struct pt hole_chain_d[] = {
+            { 10.0, 60.0 }, { 30.0, 60.0 }, { 30.0, 50.0 }, { 10.0, 50.0 },
+        };
+        static const struct pt hole_chain_e[] = {
+            { 5.7142856763675809, 60.0 }, { 10.0, 62.5 }, { 10.0, 60.0 },
+        };
+
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole_top, array_len(hole_top), poly_ring_hole);
+        poly_add_ring(&p, hole_chain_a, array_len(hole_chain_a), poly_ring_hole);
+        poly_add_ring(&p, hole_chain_b, array_len(hole_chain_b), poly_ring_hole);
+        poly_add_ring(&p, hole_chain_c, array_len(hole_chain_c), poly_ring_hole);
+        poly_add_ring(&p, hole_chain_d, array_len(hole_chain_d), poly_ring_hole);
+        poly_add_ring(&p, hole_chain_e, array_len(hole_chain_e), poly_ring_hole);
+
+        bool_check_valid_poly(test_loc_here(), &p, true, 1e-4);
+
+        locus_cleanup(poly_free) struct poly cleaned = {0};
+        expect(poly_clean(&p, &cleaned));
+        bool_check_valid_poly(test_loc_here(), &cleaned, true, 1e-4);
+        expect_near(poly_area(&cleaned), poly_area(&p), 1e-4);
+    }
+
+    // Iter-7117 regression: smooth collinear pinch vertex on a diagonal outer edge
+    // shared with an interior hole must not be stripped during triangulation.
+    {
+        static const struct pt outer[] = {
+            { 0.0, 0.0 },
+            { 90.0, 0.0 },
+            { 74.717993986695205, 25.282006019633776 },
+            { 60.000000016478772, 39.999999989850203 },
+            { 55.555555627552863, 44.444444378776105 },
+            { 60.0, 60.0 },
+            { 0.0, 60.0 },
+        };
+        static const struct pt hole[] = {
+            { 60.000000016478772, 39.999999989850203 },
+            { 54.782022363683552, 31.303370737338206 },
+            { 49.090909105540604, 21.818181804953255 },
+            { 52.672164291988352, 34.352574788706995 },
+            { 54.430379717496663, 40.506329031206135 },
+        };
+
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_hole);
+
+        bool_check_valid_poly(test_loc_here(), &p, true, 1e-4);
+
+        locus_cleanup(poly_free) struct poly cleaned = {0};
+        expect(poly_clean(&p, &cleaned));
+        bool_check_valid_poly(test_loc_here(), &cleaned, true, 1e-4);
+        expect_near(poly_area(&cleaned), poly_area(&p), 1e-4);
+    }
+
+    // Iter-9413 regression: horizontal hole bridge targeting a vertex shared with an
+    // already-spliced hole must not see transient zero-length duplicate bridge edges.
+    {
+        static const struct pt outer[] = {
+            { -90.0, -90.0 }, { -26.031746044754982, -30.952380890958011 },
+            { 0.0, -70.0 }, { 20.0, -30.0 }, { 20.0, -50.0 }, { 80.0, -50.0 },
+            { 80.0, 10.0 }, { -40.0, 10.0 }, { -40.0, 0.0 }, { -45.0, 0.0 },
+            { -45.714285741560161, -1.4285714644938707 },
+            { -26.666666641831398, -30.0 }, { -50.0, -30.0 }, { -50.0, -10.0 },
+        };
+        static const struct pt hole_touch[] = {
+            { 20.0, -30.0 }, { 30.0, -10.0 }, { 40.0, -10.0 }, { 40.0, -30.0 },
+        };
+        static const struct pt hole_ray[] = {
+            { -25.0, -30.0 }, { 10.0, 2.3076922865584493 }, { 10.0, -30.0 },
+        };
+
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole_touch, array_len(hole_touch), poly_ring_hole);
+        poly_add_ring(&p, hole_ray, array_len(hole_ray), poly_ring_hole);
+
+        bool_check_valid_poly(test_loc_here(), &p, true, 1e-4);
+
+        locus_cleanup(poly_free) struct poly cleaned = {0};
+        expect(poly_clean(&p, &cleaned));
+        bool_check_valid_poly(test_loc_here(), &cleaned, true, 1e-4);
+        expect_near(poly_area(&cleaned), poly_area(&p), 1e-4);
+    }
+
+    // Iter-635 regression: vertical edge sweep-hit filtering when an earlier crossing
+    // set need_resweep=true must not clamp or split non-intersecting active edges.
+    {
+        static const struct pt a_pts[] = {
+            { -80.0, -50.0 }, { 80.0, -70.0 }, { 30.0, -30.0 }, { 50.0, -30.0 },
+            { 50.0, 0.0 }, { 18.75, 0.0 }, { 0.0, 50.0 },
+        };
+        static const struct pt b_r0[] = {
+            { -50.0, -70.0 }, { 90.0, 0.0 }, { -43.0, -49.0 },
+        };
+        static const struct pt b_r1[] = {
+            { -33.333333333333336, -20.0 }, { -20.0, -10.0 }, { -30.0, -10.0 },
+        };
+
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_ring(&a, a_pts, array_len(a_pts), poly_ring_outer);
+        poly_add_ring(&b, b_r0, array_len(b_r0), poly_ring_outer);
+        poly_add_ring(&b, b_r1, array_len(b_r1), poly_ring_outer);
+        poly_add_rect(&b, -30.0, 10.0, 20.0, 60.0, poly_ring_outer);
+        poly_add_rect(&b, 10.0, 0.0, 30.0, 30.0, poly_ring_outer);
+
+        bool_check_algebra(test_loc_here(), &a, &b, 1e-3);
+    }
+}
+
+static void t_bool_snap_round_regression(void)
+{
+    // Crossing diagonal walls with an adjacent near-collinear edge passing
+    // inside the same quantized hot pixel must not trigger split-budget
+    // leapfrog avalanches in Phase 1 noding.
+    {
+        static const struct pt a_r3[] = {
+            { 0.0, 0.0 }, { -70.0, 0.0 }, { -100.0, 40.0 }, { 0.0, 0.0 },
+            { -70.0, -10.0 }, { 30.0, 30.0 }, { 30.0, 30.0 }, { 30.0, 30.0 },
+            { 0.0, 30.0 }, { -80.0, 50.0 }, { -80.0, -80.0 }, { -30.0, 30.0 },
+        };
+        static const struct pt b_r0[] = {
+            { -100.0, 40.0 }, { 0.0, 0.0 }, { -70.0, -10.0 }, { 30.0, 30.0 },
+            { 30.0, 30.0 }, { 30.0, 30.0 }, { 30.0, 30.0 }, { 30.0, 30.0 },
+        };
+        static const struct pt b_r1[] = {
+            { 30.0, 30.0 }, { 80.0, 30.0 }, { 80.0, 80.0 }, { 30.0, 80.0 },
+        };
+
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_rect(&a, -50.0, -50.0, 30.0, 50.0, poly_ring_hole);
+        poly_add_rect(&a, -50.0, -50.0, 50.0, 40.0, poly_ring_outer);
+        poly_add_rect(&a, -50.0, 0.0, 40.0, 10.0, poly_ring_auto);
+        poly_add_ring(&a, a_r3, array_len(a_r3), poly_ring_auto);
+
+        poly_add_ring(&b, b_r0, array_len(b_r0), poly_ring_hole);
+        poly_add_ring(&b, b_r1, array_len(b_r1), poly_ring_outer);
+        poly_add_rect(&b, 30.0, -30.0, 10.0, 10.0, poly_ring_outer);
+        poly_add_rect(&b, -30.0, -30.0, 10.0, 50.0, poly_ring_auto);
+
+        locus_cleanup(poly_free) struct poly out = {0};
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        bool_check_valid_poly(test_loc_here(), &out, true, 1e-2);
+
+        locus_cleanup(poly_free) struct poly ca = {0};
+        locus_cleanup(poly_free) struct poly cb = {0};
+        expect(poly_clean(&a, &ca));
+        expect(poly_clean(&b, &cb));
+        bool_check_algebra(test_loc_here(), &ca, &cb, 1e-2);
+    }
+
+    // Minimal 3-segment near-crossing hot-pixel configuration where two shallow
+    // lines cross near (0.4, 0.2) and a third passes 0.14 units away.
+    {
+        static const struct pt tri_a[] = {
+            { -200.0, 0.0 }, { 200.0, 100.0 }, { 200.0, 200.0 }, { -200.0, 200.0 },
+        };
+        static const struct pt tri_b[] = {
+            { -200.0, 30.0 }, { 200.0, 70.0 }, { 200.0, -200.0 },
+        };
+        static const struct pt tri_c[] = {
+            { -200.0, 50.0 + 1e-7 }, { 200.0, 50.0 + 1e-7 }, { 200.0, -150.0 },
+        };
+
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        poly_add_ring(&a, tri_a, array_len(tri_a), poly_ring_outer);
+        poly_add_ring(&b, tri_b, array_len(tri_b), poly_ring_outer);
+        poly_add_ring(&b, tri_c, array_len(tri_c), poly_ring_outer);
+
+        locus_cleanup(poly_free) struct poly ca = {0};
+        locus_cleanup(poly_free) struct poly cb = {0};
+        expect(poly_clean(&a, &ca));
+        expect(poly_clean(&b, &cb));
+        bool_check_algebra(test_loc_here(), &ca, &cb, 1e-2);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+static void bool_fuzz_build_poly(struct test_fuzz *fz, struct poly *p, bool *has_nonfinite)
+{
+    poly_clear(p);
+
+    static constexpr enum poly_ring_role roles[] = {
+        poly_ring_auto, poly_ring_outer, poly_ring_hole,
+    };
+
+    bool grid_mode = test_fuzz_chance(fz, 1, 2);
+    size_t rings = test_fuzz_len(fz, 0, 5);
+
+    for (size_t r = 0; r < rings; ++r) {
+        enum poly_ring_role role = roles[test_fuzz_index(fz, array_len(roles))];
+        if (grid_mode && test_fuzz_chance(fz, 2, 3)) {
+            int64_t x = test_fuzz_irange(fz, -5, 5) * 10;
+            int64_t y = test_fuzz_irange(fz, -5, 5) * 10;
+            int64_t w = test_fuzz_irange(fz, 1, 6) * 10;
+            int64_t h = test_fuzz_irange(fz, 1, 6) * 10;
+            poly_add_rect(p, (double) x, (double) y, (double) w, (double) h, role);
+            continue;
+        }
+
+        uint32_t idx = poly_begin_ring(p, role);
+        size_t n = test_fuzz_len(fz, 0, 12);
+        for (size_t i = 0; i < n; ++i) {
+            struct pt pt = pt_nil();
+            if (test_fuzz_chance(fz, 1, 64)) {
+                static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
+                pt = make_pt(
+                        bad[test_fuzz_index(fz, array_len(bad))],
+                        test_fuzz_f64(fz, -100.0, 100.0));
+                *has_nonfinite = true;
+            }
+            else if (grid_mode) {
+                pt = make_pt(
+                        (double) (test_fuzz_irange(fz, -10, 10) * 10),
+                        (double) (test_fuzz_irange(fz, -10, 10) * 10));
+            }
+            else {
+                pt = make_pt(
+                        test_fuzz_f64(fz, -200.0, 200.0),
+                        test_fuzz_f64(fz, -200.0, 200.0));
+            }
+            arr_push(&p->verts, pt);
+            p->rings.v[idx].len++;
+        }
+    }
+}
+
+static void bool_fuzz_one(
+        struct test_fuzz *fz, struct poly *a, struct poly *b, struct poly *out)
+{
+    bool bad_in = false;
+    bool_fuzz_build_poly(fz, a, &bad_in);
+    bool_fuzz_build_poly(fz, b, &bad_in);
+
+    static constexpr enum poly_bool_op ops[] = {
+        poly_bool_union, poly_bool_intersect, poly_bool_diff, poly_bool_xor,
+    };
+    enum poly_bool_op op = ops[test_fuzz_index(fz, array_len(ops))];
+
+    bool ok = poly_bool(a, b, op, out);
+    if (bad_in) {
+        expect(!ok);
+        expect_eq(out->rings.len, 0U);
+        return;
+    }
+
+    if (ok) {
+        bool check_tri = (out->rings.len > 0 && out->verts.len <= 256);
+        bool_check_valid_poly(test_loc_here(), out, check_tri, 1e-2);
+    }
+    else {
+        expect_eq(out->rings.len, 0U);
+    }
+
+    if (test_fuzz_chance(fz, 1, 4)) {
+        bool ok_clean = poly_clean(a, out);
+        if (ok_clean && out->rings.len > 0 && out->verts.len <= 256)
+            bool_check_valid_poly(test_loc_here(), out, true, 1e-2);
+    }
+
+    if (test_fuzz_chance(fz, 1, 8)) {
+        locus_cleanup(poly_free) struct poly ca = {0};
+        locus_cleanup(poly_free) struct poly cb = {0};
+        if (poly_clean(a, &ca) && poly_clean(b, &cb) &&
+            ca.verts.len <= 128 && cb.verts.len <= 128) {
+            bool_check_algebra(test_loc_here(), &ca, &cb, 1e-2);
+        }
+    }
+}
+
+static void t_bool_fuzz(void)
+{
+    locus_cleanup(poly_free) struct poly a = {0};
+    locus_cleanup(poly_free) struct poly b = {0};
+    locus_cleanup(poly_free) struct poly out = {0};
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        bool_fuzz_one(&fz, &a, &b, &out);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case bool_tests[] = {
+    test_case(bool_ops_and_algebra),
+    test_case(bool_grid_walls_and_pinch),
+    test_case(bool_holes_notches_splits_islands),
+    test_case(bool_aliasing_scales_degenerates),
+    test_case(bool_pinch_tri_regression),
+    test_case(bool_snap_round_regression),
+    test_fuzz_case(bool_fuzz),
+};

@@ -1,6 +1,6 @@
 ---
 name: stage-loop
-description: Runs Locus's end-to-end stage execution workflow from `docs/todo.md`: branching, `[design]` approval gate, tiered subagent checkpoints (`[hydrogen]`/`[neon]`/`[design]`), mutation & `make check` verification, `pro` pre-gate audit (`code-review`), uncommitted human review gate, and `--no-ff` merge to `master`. Use whenever starting, executing, or merging a stage from `docs/todo.md`.
+description: Runs Locus's end-to-end stage execution workflow from `docs/todo.md`: branching, `[design]` approval gate, tiered subagent checkpoints (`[hydrogen]`/`[neon]`/`[design]`), mutation & `make check` verification, parallel `pro` pre-gate audits (`code-review`), uncommitted human review gate, and `--no-ff` merge to `master`. Use whenever starting, executing, or merging a stage from `docs/todo.md`.
 ---
 
 # Stage Execution & Human Review Protocol
@@ -16,8 +16,8 @@ Delegate sub-tasks into clean-context subagents (`invoke_subagent` or `run_workf
 | Tag | Subagent `Model` | Scope |
 | :--- | :--- | :--- |
 | **`[hydrogen]`** | `"flash_lite"` | Mechanical file/code deletions, include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting. |
-| **`[neon]`** | `"flash"` | Nontrivial C implementation, build/Makefile wiring, bug fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules). |
-| **`[design]`** & Pre-Gate Audit | `"pro"` | Architectural design specs/tradeoffs and the single-shot pre-review diff audit. |
+| **`[neon]`** | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules). |
+| **`[design]`**, Debugging, & Pre-Gate Audits | `"pro"` | Architectural design specs/tradeoffs, non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and parallel pre-review diff audits. |
 
 ## Per-Stage Loop
 
@@ -29,7 +29,7 @@ git checkout -b <stage> master
 
 ### 2. Design Gate (`[design]` tasks)
 Before implementing `[design]` items:
-1. Run architectural analysis on `Model: "pro"` to evaluate credible alternatives with concise complexity/benefit tradeoffs, concrete C23 header declarations, and sample call-site code demonstrating API ergonomics.
+1. Run architectural analysis on `Model: "pro"` to evaluate credible alternatives with concise complexity/benefit tradeoffs, concrete C23 header declarations, and sample call-site code demonstrating API ergonomics. For algorithmic or multi-phase stages, specify upfront: (a) phase `.c` file breakdown (`<= ~700` lines/file), (b) existing `geom`/`utils` primitives to reuse, and (c) explicit non-goals or deferred optimizations.
 2. Present the design (or place extensive specs into a markdown artifact for section-by-section walkthrough) and **pause for human approval** before migrating call sites.
 3. Once approved, replace the `[design]` entry in `docs/todo.md` with sequenced `[neon]` / `[hydrogen]` checkpoints.
 
@@ -38,14 +38,16 @@ Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
 1. Implement the scoped change cleanly.
 2. Write/update silent, deterministic tests (load `new-test` when adding suites or fuzz cases; load `ui-capture` for visual UI/render changes).
 3. **Mutation verify**: temporarily inject a defect into the code under test, confirm the tests fail with clear diagnostics, and revert (`git checkout -- <file>`).
-4. Clean stray core dumps (`rm -f core.*`) and run `make check` (`all`, `san`, `valgrind`, `analyze`) plus `make shaders` if shaders changed.
+4. Clean stray core dumps (`rm -f core.*`), run a quick structural check on modified files (`<= ~60L` functions, nesting `<= 3`, no duplicated loops/predicates across sibling `.c` files—especially after `debug`/AFL hardening fixes), and run `make check` (`all`, `san`, `valgrind`, `analyze`) plus `make shaders` if shaders changed.
 5. Remove completed items from `docs/todo.md` (delete the stage section once empty) and update affected docs/skills via `sync-docs`.
 6. Create an **atomic commit** on `<stage>` prefixed with `<Stage>: ...`.
 
-### 4. Single-Shot `pro` Pre-Gate Audit
+### 4. Parallel `pro` Pre-Gate Audits
 On non-trivial implementation stages (skip on pure deletion or formatting stages), once `make check` passes:
-1. Spawn one clean-context `research` subagent with `Model: "pro"` and instruct it to follow `.agents/skills/code-review/SKILL.md` across `master..<stage>`.
-2. Fold real fixes (plus regression tests and mutation checks) into `<stage>` via a `flash` subagent, run `sync-docs`, and re-run `make check`.
+1. Spawn **two** clean-context `research` subagents with `Model: "pro"` **in parallel** over `master..<stage>`, each following its assigned track in [`code-review`](../code-review/SKILL.md):
+   - **Track A (`Correctness Reviewer`)**: C23 safety/UB/numeric edge cases, GL/shader/color invariants, UI/UX contracts, and test/fuzz/Valgrind coverage.
+   - **Track B (`Integration & Reuse Reviewer`)**: mandatory pre-read of `src/utils.md`, `src/common.h`, `docs/style.md`, and touched/dependency `src/<mod>.md` guides; diff inventory for missed utility reuse, duplication, structural footprint (`> ~60L` / `> ~700L`), style, and doc sync.
+2. Fold findings sequentially into `<stage>` via `flash` subagent(s) (apply reuse/structural refactors and correctness fixes cleanly, add regression tests and mutation checks, run `sync-docs`, and re-run `make check`).
 3. *(Optional / when requested)*: Run AFL++ fuzzing (`afl-fuzz`) on changed/added fuzz suites and fold any fixes before the review gate.
 
 ### 5. Code Review Gate (Uncommitted Working Tree)

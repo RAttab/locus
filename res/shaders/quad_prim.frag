@@ -1,7 +1,7 @@
 #version 450 core
 
 // Analytic SDF fragment shader for vector primitives (rects, rounded rects,
-// variable-width lines with caps, circles, rings, and spotlight cones).
+// variable-width lines with caps, circles, ellipses, rings, and spotlight cones).
 // All geometry coordinates are [px, rel center], all SDF distances are
 // [px, signed] (< 0 inside, > 0 outside), and output is [linear premul] RGBA.
 
@@ -17,9 +17,10 @@ flat in uvec4 v_meta;   // (rgba0, rgba1, kind, flags_or_rgba2)
 out vec4 fs_rgba;       // [linear premul]
 
 // Shape kinds in v_meta.z (must match enum render_quad_kind in render_prim.c).
-const uint quad_kind_rect   = 1u;
-const uint quad_kind_line   = 2u;
-const uint quad_kind_circle = 3u;
+const uint quad_kind_rect    = 1u;
+const uint quad_kind_line    = 2u;
+const uint quad_kind_circle  = 3u;
+const uint quad_kind_ellipse = 4u;
 
 // Line cap styles in v_meta.w (must match enum render_cap in render.h).
 const uint cap_round  = 0u;
@@ -227,14 +228,122 @@ vec4 eval_circle()
 
 
 // -----------------------------------------------------------------------------
+// ellipse / hollow elliptical ring with radial gradient & inset stroke
+//   v_rect.zw = (rx [px], ry [px])
+//   v_aux0    = (inner_rx [px], inner_ry [px], stroke_px [px], 0)
+//   v_col0    = fill [linear premul], v_col1 = edge [linear premul]
+//   v_meta.w  = packed stroke RGBA8
+// See algos/ellipses.html (2. Eberly's Safeguarded tau-Root Finder for Exact sd_ellipse()).
+// -----------------------------------------------------------------------------
+
+// Exact signed Euclidean distance [px, signed] to an axis-aligned ellipse
+// centered at (0, 0) with semi-axes `r = (rx, ry)` [px].
+float sd_ellipse(vec2 p, vec2 r)
+{
+    p = abs(p);                             // [px, rel center] fold into Quadrant I
+
+    // Uniform (flat) axis swap so mixed hollow rings with inner_ry > inner_rx
+    // keep zero warp divergence while orienting major axis along +X.
+    if (r.y > r.x) {
+        p = p.yx;
+        r = r.yx;
+    }
+
+    float e0 = r.x;                         // [px] major semi-axis (> 0)
+    if (e0 <= 1e-4) return length(p) - e0;
+    if (abs(r.x - r.y) <= 1e-4 * e0) {
+        return length(p) - e0;
+    }
+
+    vec2 pn = p / e0;                       // normalized coords (major axis == 1)
+    float e1 = r.y / e0;                    // normalized minor axis in (0, 1]
+    if (e1 <= 1e-5) {
+        return length(vec2(max(pn.x - 1.0, 0.0), pn.y)) * e0;
+    }
+
+    // Minor axis (pn.x == 0): closest rim point is always (0, e1) since e1 <= 1.
+    if (pn.x <= 0.0) {
+        return (pn.y - e1) * e0;
+    }
+
+    float e1_sq = e1 * e1;
+    float d2 = 1.0 - e1_sq;                 // normalized evolute cusp x-coord in (0, 1)
+    float nx = pn.x;
+    float ny = e1 * pn.y;
+
+    // Major axis (pn.y == 0): resolve evolute cusp analytically to avoid 0/0.
+    if (ny <= 0.0) {
+        if (pn.x < d2) {
+            float qx = pn.x / d2;
+            float qy = e1 * sqrt(max(1.0 - qx * qx, 0.0));
+            return -length(pn - vec2(qx, qy)) * e0;
+        }
+        return (pn.x - 1.0) * e0;
+    }
+
+    // Implicit ellipse value (< 1 inside, >= 1 outside) and guaranteed root bracket [lo, hi].
+    float u = pn.x * pn.x + (pn.y / e1) * (pn.y / e1);
+    float lo = max(ny, length(vec2(nx, ny)) - d2);
+    float hi = (u < 1.0) ? e1_sq : length(vec2(nx, ny));
+    if (u >= 1.0) {
+        lo = max(lo, e1_sq);
+    }
+    lo = min(lo, hi);
+
+    // Start at the convex-side lower bound so safeguarded Newton marches monotonically
+    // toward tau* and never overshoots into slow bisection across 1:1 .. 1000:1 aspects.
+    float tau = lo;
+    for (int i = 0; i < 6; ++i) {
+        float t1 = tau + d2;
+        float rx_t = nx / t1;
+        float ry_t = ny / tau;
+        float g = rx_t * rx_t + ry_t * ry_t - 1.0;
+
+        if (g > 0.0) lo = max(lo, tau);
+        else         hi = min(hi, tau);
+
+        float gp = -2.0 * (rx_t * rx_t / t1 + ry_t * ry_t / tau);
+        float tau_new = (gp != 0.0) ? (tau - g / gp) : 0.5 * (lo + hi);
+        tau = (tau_new > lo && tau_new < hi) ? tau_new : 0.5 * (lo + hi);
+    }
+
+    vec2 q = vec2(pn.x / (tau + d2), (e1_sq * pn.y) / tau); // closest point on normalized rim
+    float dist = length(pn - q) * e0;       // [px] unsigned Euclidean distance
+    return (u < 1.0) ? -dist : dist;        // [px, signed]
+}
+
+vec4 eval_ellipse()
+{
+    vec2 outer_r = v_rect.zw;               // [px] (rx, ry)
+    vec2 inner_r = v_aux0.xy;               // [px] (inner_rx, inner_ry)
+    float stroke_px = v_aux0.z;             // [px]
+
+    float d = sd_ellipse(v_local, outer_r); // [px, signed]
+    if (inner_r.x > 0.0 && inner_r.y > 0.0) {
+        d = max(d, -sd_ellipse(v_local, inner_r));
+    }
+
+    float r_norm = clamp(length(v_local / max(outer_r, vec2(1e-4))), 0.0, 1.0); // [0..1]
+    vec4 col = mix(v_col0, v_col1, r_norm); // [linear premul]
+
+    if (stroke_px > 0.0) {
+        vec4 stroke_col = unpack_srgb_premul(v_meta.w);
+        col = apply_inset_stroke(col, stroke_col, d, stroke_px);
+    }
+    return col * coverage_aa(d);
+}
+
+
+// -----------------------------------------------------------------------------
 // main
 // -----------------------------------------------------------------------------
 
 void main()
 {
     uint kind = v_meta.z;
-    if (kind == quad_kind_rect)        fs_rgba = eval_rect();
-    else if (kind == quad_kind_line)   fs_rgba = eval_line();
-    else if (kind == quad_kind_circle) fs_rgba = eval_circle();
-    else                               fs_rgba = vec4(0.0);
+    if (kind == quad_kind_rect)         fs_rgba = eval_rect();
+    else if (kind == quad_kind_line)    fs_rgba = eval_line();
+    else if (kind == quad_kind_circle)  fs_rgba = eval_circle();
+    else if (kind == quad_kind_ellipse) fs_rgba = eval_ellipse();
+    else                                fs_rgba = vec4(0.0);
 }

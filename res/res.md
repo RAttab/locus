@@ -32,7 +32,9 @@ the build pipeline).
   - `quad_prim` (`quad.vert` + `quad_prim.frag`): SSBO-backed (`binding = 0`,
     `struct gpu_quad`) analytic SDF primitives (`render_quad_rect` rounded/stroked
     rects, `render_quad_line` round/butt/square gradient lines, `render_quad_circle`
-    rings/cones/falloff circles), unpacking sRGB colors to linear premultiplied RGBA.
+    rings/cones/falloff circles, `render_quad_ellipse` hollow/stroked ellipses via
+    Eberly safeguarded `sd_ellipse()`), unpacking sRGB colors to linear
+    premultiplied RGBA.
   - `quad_tex` (`quad.vert` + `quad_tex.frag`): SSBO-backed textured quads
     sampling premultiplied `sampler2D u_tex` (`binding = 0`) multiplied by linear
     tint `v_col0`.

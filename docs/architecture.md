@@ -1,7 +1,7 @@
 # Architecture
 
-Locus is structured as five library modules (`utils`, `engine`, `ui`, `ux`,
-`editor`) plus a thin executable entrypoint (`locus`), compiled as unity
+Locus is structured as six library modules (`utils`, `geom`, `engine`, `ui`,
+`ux`, `editor`) plus a thin executable entrypoint (`locus`), compiled as unity
 translation units into `liblocus.a` with baked binary resources (`#embed` into
 `.rodata`) in a single portable executable.
 
@@ -16,6 +16,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 ├── .agents/skills/        # Agent playbooks (new-test, add-resource, new-view, ui-capture)
 ├── scripts/               # Maintenance scripts (update-glad.sh)
 ├── docs/                  # Project, architecture, build, style, copy, todo, ideas docs
+├── algos/                 # Self-contained offline HTML math/algorithm learning guides
 ├── res/                   # Fonts and GLSL shaders (embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
 ├── src/
@@ -24,6 +25,8 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── locus/             # CLI parsing and windowed/headless startup (main.c)
 │   ├── editor.h / .c      # Map editor umbrella header & unity TU
 │   ├── editor/            # World coordinate space and map domain (coord.{h,c})
+│   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
+│   ├── geom/              # Curves, paths, polygons, triangulation, and booleans
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
 │   ├── ux/                # Screen slots, views, toolbar, shortcuts, scripts, log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
@@ -41,11 +44,12 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | Module | Umbrella / TU | Summary | Docs |
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
-| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
+| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `heap`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-layout proportional widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_script` S-expression automation, slot/shortcut routing, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
+| **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), and Martinez-Rueda-Feito boolean operations (`bool`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
@@ -58,7 +62,9 @@ flowchart TD
     ui --> editor
     engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
     engine --> editor
-    editor["editor (world coords & map model)"] --> utils
+    engine --> geom
+    editor["editor (world coords & map model)"] --> geom
+    geom["geom (curves, paths, poly, bool)"] --> utils
     ui --> utils
     engine --> utils
     engine --> res["res/ (#embed into .rodata)"]
@@ -78,8 +84,8 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Centralized includes**: Individual `src/<mod>/*.h` and `src/<mod>/*.c` files
   do not manage their own `#include`s; dependencies are ordered once in
   `src/<mod>.h` and `src/<mod>.c`.
-- **Cycle breaking via `types.h`**: `engine/types.h`, `ui/types.h`, and
-  `ux/types.h` isolate base types/enums so sibling sub-headers—or other modules
+- **Cycle breaking via `types.h`**: `geom/types.h`, `engine/types.h`,
+  `ui/types.h`, and `ux/types.h` isolate base types/enums so sibling sub-headers—or other modules
   needing only types—can include `<mod>/types.h` without pulling the full
   `src/<mod>.h` umbrella and creating header cycles.
 - **Pros**: Fast clean builds, zero per-file `#include` bookkeeping, cross-file
@@ -88,8 +94,8 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Watch-out**: Declarations, `static` names, and macros carry across files
   within the same unity TU; `#undef` local helper macros at EOF.
 
-`build/liblocus.a` archives `common.o`, `utils.o`, `editor.o`, `ui.o`, `ux.o`,
-and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
+`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `editor.o`, `ui.o`,
+`ux.o`, and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
 Both `build/locus` and `build/test/*` link against `liblocus.a` (with a
 white-box build exception in `Makefile` for `test/engine`, which includes
 `src/engine.c` directly).

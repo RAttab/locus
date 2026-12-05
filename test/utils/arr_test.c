@@ -574,6 +574,283 @@ static void t_arr_single_eval(void)
 }
 
 
+static int arr_test_cmp_u32(const void *pa, const void *pb)
+{
+    uint32_t a = *(const uint32_t *) pa;
+    uint32_t b = *(const uint32_t *) pb;
+    return (a > b) - (a < b);
+}
+
+static int arr_test_cmp_u32_dir(const void *pa, const void *pb, void *ctx)
+{
+    int dir = *(const int *) ctx;
+    return dir * arr_test_cmp_u32(pa, pb);
+}
+
+static int arr_test_cmp_pair(const void *pa, const void *pb)
+{
+    const struct arr_test_pair *a = pa;
+    const struct arr_test_pair *b = pb;
+    if (a->a != b->a) return (a->a > b->a) - (a->a < b->a);
+    return (a->b > b->b) - (a->b < b->b);
+}
+
+static void t_arr_sort_and_unique(void)
+{
+    // Empty and 1-element arrays stay untouched without null-pointer qsort UB.
+    {
+        locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+        int desc = -1;
+        arr_sort(&a, arr_test_cmp_u32);
+        arr_sort_r(&a, arr_test_cmp_u32_dir, &desc);
+        arr_unique(&a, arr_test_cmp_u32);
+        expect_eq(a.len, 0U);
+
+        arr_push(&a, 42U);
+        arr_sort(&a, arr_test_cmp_u32);
+        arr_unique(&a, arr_test_cmp_u32);
+        expect_eq(a.len, 1U);
+        expect_eq(a.v[0], 42U);
+    }
+
+    // Scalar sort, reverse context sort_r, and unique compaction.
+    {
+        locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+        const uint32_t vals[] = { 5, 1, 3, 1, 5, 5, 2, 3 };
+        arr_append(&a, vals, array_len(vals));
+
+        int desc = -1;
+        arr_sort_r(&a, arr_test_cmp_u32_dir, &desc);
+        expect_eq(a.v[0], 5U);
+        expect_eq(a.v[a.len - 1], 1U);
+
+        arr_sort(&a, arr_test_cmp_u32);
+        arr_unique(&a, arr_test_cmp_u32);
+        const uint32_t exp[] = { 1, 2, 3, 5 };
+        require(expect_eq(a.len, array_len(exp)));
+        for (size_t i = 0; i < array_len(exp); ++i)
+            expect_eq(a.v[i], exp[i]);
+
+        // All-equal array collapses to length 1.
+        arr_clear(&a);
+        for (size_t i = 0; i < 6; ++i) arr_push(&a, 7U);
+        arr_unique(&a, arr_test_cmp_u32);
+        expect_eq(a.len, 1U);
+        expect_eq(a.v[0], 7U);
+    }
+
+    // Struct sort + unique preserves first occurrence of each distinct element.
+    {
+        locus_cleanup(arr_cleanup) arr_test_pairs p = {0};
+        arr_test_push_pair(&p, 2, 20);
+        arr_test_push_pair(&p, 1, 10);
+        arr_test_push_pair(&p, 2, 20);
+        arr_test_push_pair(&p, 1, 30);
+        arr_test_push_pair(&p, 1, 10);
+
+        arr_sort(&p, arr_test_cmp_pair);
+        arr_unique(&p, arr_test_cmp_pair);
+        require(expect_eq(p.len, 3U));
+        expect_eq(p.v[0].a, 1U); expect_eq(p.v[0].b, 10U);
+        expect_eq(p.v[1].a, 1U); expect_eq(p.v[1].b, 30U);
+        expect_eq(p.v[2].a, 2U); expect_eq(p.v[2].b, 20U);
+    }
+}
+
+static void t_arr_reverse(void)
+{
+    // Empty and 1-element arrays/slices stay untouched without null-pointer UB.
+    {
+        locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+        arr_reverse(&a);
+        arr_reverse_slice(&a, 0, 0);
+        expect_null(a.v);
+        expect_eq(a.len, 0U);
+
+        arr_push(&a, 42U);
+        arr_reverse(&a);
+        arr_reverse_slice(&a, 0, 1);
+        arr_reverse_slice(&a, 1, 0);
+        expect_eq(a.len, 1U);
+        expect_eq(a.v[0], 42U);
+    }
+
+    // Whole-array reverse for even and odd lengths.
+    {
+        locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+        const uint32_t even[] = { 1, 2, 3, 4 };
+        arr_append(&a, even, array_len(even));
+        arr_reverse(&a);
+        const uint32_t exp_even[] = { 4, 3, 2, 1 };
+        for (size_t i = 0; i < array_len(exp_even); ++i)
+            expect_eq(a.v[i], exp_even[i]);
+
+        arr_push(&a, 0U);
+        arr_reverse(&a);
+        const uint32_t exp_odd[] = { 0, 1, 2, 3, 4 };
+        for (size_t i = 0; i < array_len(exp_odd); ++i)
+            expect_eq(a.v[i], exp_odd[i]);
+    }
+
+    // Slice reverse preserves neighbors across prefix, middle, suffix, and empty slices.
+    {
+        locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+        const uint32_t init[] = { 10, 20, 30, 40, 50, 60 };
+        arr_append(&a, init, array_len(init));
+
+        arr_reverse_slice(&a, 1, 4);
+        const uint32_t exp_mid[] = { 10, 50, 40, 30, 20, 60 };
+        for (size_t i = 0; i < array_len(exp_mid); ++i)
+            expect_eq(a.v[i], exp_mid[i]);
+
+        arr_reverse_slice(&a, 0, 2);
+        arr_reverse_slice(&a, 4, 2);
+        arr_reverse_slice(&a, 3, 1);
+        arr_reverse_slice(&a, 6, 0);
+        const uint32_t exp_edges[] = { 50, 10, 40, 30, 60, 20 };
+        for (size_t i = 0; i < array_len(exp_edges); ++i)
+            expect_eq(a.v[i], exp_edges[i]);
+    }
+
+    // Large struct (> 256-byte chunk buffer) exercises multi-chunk swap.
+    {
+        struct big_elem { uint32_t tag; uint8_t pad[300]; uint32_t tail; };
+        locus_cleanup(arr_cleanup) arr(struct big_elem) b = {0};
+        for (uint32_t i = 0; i < 5; ++i) {
+            struct big_elem e = { .tag = i + 1, .tail = (i + 1) * 100 };
+            memset(e.pad, (int) (0xA0 + i), sizeof(e.pad));
+            arr_push(&b, e);
+        }
+
+        arr_reverse(&b);
+        for (uint32_t i = 0; i < 5; ++i) {
+            uint32_t orig = 4 - i;
+            expect_eq(b.v[i].tag, orig + 1);
+            expect_eq(b.v[i].tail, (orig + 1) * 100);
+            expect_eq(b.v[i].pad[0], (uint8_t) (0xA0 + orig));
+            expect_eq(b.v[i].pad[sizeof(b.v[i].pad) - 1], (uint8_t) (0xA0 + orig));
+        }
+    }
+}
+
+static void t_arr_resize(void)
+{
+    locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+
+    // Resizing empty array to 0 performs no allocation.
+    arr_resize(&a, 0);
+    expect_null(a.v);
+    expect_eq(a.len, 0U);
+    expect_eq(a.cap, 0U);
+
+    // Growing zero-initializes all new elements.
+    arr_resize(&a, 5);
+    require_not_null(a.v);
+    expect_eq(a.len, 5U);
+    expect_eq(a.cap, 5U);
+    for (size_t i = 0; i < 5; ++i) expect_eq(a.v[i], 0U);
+
+    for (uint32_t i = 0; i < 5; ++i) a.v[i] = i + 10;
+
+    // Shrinking preserves surviving prefix and capacity.
+    arr_resize(&a, 2);
+    expect_eq(a.len, 2U);
+    expect_eq(a.cap, 5U);
+    expect_eq(a.v[0], 10U);
+    expect_eq(a.v[1], 11U);
+
+    // Growing back within existing capacity zeroes stale tail slots.
+    arr_resize(&a, 5);
+    expect_eq(a.len, 5U);
+    expect_eq(a.cap, 5U);
+    expect_eq(a.v[0], 10U);
+    expect_eq(a.v[1], 11U);
+    expect_eq(a.v[2], 0U);
+    expect_eq(a.v[3], 0U);
+    expect_eq(a.v[4], 0U);
+
+    // Growing past capacity preserves prefix and zeroes new tail.
+    arr_resize(&a, 12);
+    expect_eq(a.len, 12U);
+    expect_ge(a.cap, 12U);
+    expect_eq(a.v[0], 10U);
+    expect_eq(a.v[1], 11U);
+    for (size_t i = 2; i < 12; ++i) expect_eq(a.v[i], 0U);
+}
+
+static void t_arr_erase(void)
+{
+    // Empty zero-length erase does not allocate or fault.
+    {
+        locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+        arr_erase_slice(&a, 0, 0);
+        expect_null(a.v);
+        expect_eq(a.len, 0U);
+    }
+
+    // Single-element erase and slice erases at start, middle, end, and full.
+    {
+        locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+        const uint32_t init[] = { 10, 20, 30, 40, 50, 60, 70 };
+        arr_append(&a, init, array_len(init));
+
+        arr_erase(&a, 0);
+        arr_erase(&a, a.len - 1);
+        arr_erase_slice(&a, 1, 2);
+        arr_erase_slice(&a, 1, 0);
+        arr_erase_slice(&a, a.len, 0);
+
+        const uint32_t exp[] = { 20, 50, 60 };
+        require(expect_eq(a.len, array_len(exp)));
+        for (size_t i = 0; i < array_len(exp); ++i)
+            expect_eq(a.v[i], exp[i]);
+
+        arr_erase_slice(&a, 0, a.len);
+        expect_eq(a.len, 0U);
+    }
+}
+
+static void t_arr_copy(void)
+{
+    locus_cleanup(arr_cleanup) arr(uint32_t) src = {0};
+    locus_cleanup(arr_cleanup) arr(uint32_t) dst = {0};
+
+    // Empty -> empty performs no allocation.
+    arr_copy(&dst, &src);
+    expect_null(dst.v);
+    expect_eq(dst.len, 0U);
+
+    // Populated -> empty copies all elements into independent storage.
+    const uint32_t vals[] = { 1, 2, 3, 4 };
+    arr_append(&src, vals, array_len(vals));
+    arr_copy(&dst, &src);
+    require(expect_eq(dst.len, array_len(vals)));
+    expect_ne(dst.v, src.v);
+    for (size_t i = 0; i < array_len(vals); ++i)
+        expect_eq(dst.v[i], vals[i]);
+
+    // Overwriting longer dst with shorter src replaces contents cleanly.
+    arr_trunc(&src, 2);
+    src.v[0] = 99;
+    arr_copy(&dst, &src);
+    require(expect_eq(dst.len, 2U));
+    expect_eq(dst.v[0], 99U);
+    expect_eq(dst.v[1], 2U);
+
+    // Self-copy is a safe no-op.
+    arr_copy(&dst, &dst);
+    require(expect_eq(dst.len, 2U));
+    expect_eq(dst.v[0], 99U);
+    expect_eq(dst.v[1], 2U);
+
+    // Copying from empty clears dst without freeing its buffer.
+    arr_clear(&src);
+    arr_copy(&dst, &src);
+    expect_eq(dst.len, 0U);
+    expect_not_null(dst.v);
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -595,4 +872,9 @@ static const struct test_case arr_tests[] = {
     test_case(arr_raw_grow),
     test_case(arr_raw_aliases),
     test_case(arr_single_eval),
+    test_case(arr_sort_and_unique),
+    test_case(arr_reverse),
+    test_case(arr_resize),
+    test_case(arr_erase),
+    test_case(arr_copy),
 };

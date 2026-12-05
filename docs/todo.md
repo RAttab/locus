@@ -18,30 +18,18 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Meshes — Complex Shapes & Polygons with Holes
+## Render — Reuse Geom Math in Renderer
 
-- **`[design]` Polygon triangulation with holes on `render_mesh()`**:
-  - Design the CPU polygon-with-holes representation (outer contour + hole
-    rings, winding rules, world-space tiled UV projection) and evaluate
-    triangulation algorithms (ear-clipping with hole bridging vs. monotone
-    partitioning) targeting `render_mesh()` in
-    [`src/engine/render.h`](../src/engine/render.h).
-  - Account for future integration with curved area boundaries and boolean
-    union/subtract in the Editor stage.
-- **`[design]` Ellipses (`engine/render` SDF primitive vs. mesh)**:
-  - Evaluate adding a dedicated `quad_kind_ellipse` SDF primitive in
-    [`res/shaders/quad_prim.frag`](../res/shaders/quad_prim.frag) +
-    `render_ellipse()` in [`src/engine/render.h`](../src/engine/render.h)
-    (exact `sdEllipse` vs. gradient-normalized SDF for uniform 1 px AA and inset
-    strokes with rotation, fill/stroke/ring support) versus tessellating
-    ellipses onto `render_mesh()` (needed if ellipses must support tiled
-    textures, holes, or boolean ops).
-- **`[neon]` Implement polygon-with-holes meshing, ellipses, & tests**:
-  - Implement approved triangulation, `render_mesh()` submission helpers, and
-    the chosen ellipse path with isolated unit, fuzz/AFL, and headless pixel
-    tests covering concave shapes, nested/multiple holes, high-eccentricity
-    rotated ellipses (AA & stroke uniformity), degenerate inputs, and repeating
-    tiled textures.
+- **`[neon]` Audit `engine/render*.c` to reuse or extend `geom` math utilities (`engine/render*`)**:
+  - Inspect [`src/engine/render.c`](../src/engine/render.c),
+    [`src/engine/render_prim.c`](../src/engine/render_prim.c),
+    [`src/engine/render_mesh.c`](../src/engine/render_mesh.c), and
+    [`src/engine/render_text.c`](../src/engine/render_text.c) for hand-rolled
+    2D vector, rotation, bounding-box, projection, and midpoint math that can
+    reuse existing [`src/geom/types.h`](../src/geom/types.h) helpers (`pt_*`,
+    `bbox_*`) or promote clean shared 2D math helpers into `geom`.
+  - Refactor call sites without changing renderer behavior, add tests for any
+    new `geom` math helpers, and verify `make check` and `make fuzz-san`.
 
 ---
 
@@ -108,6 +96,73 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## Test — Harness Watchdog, AFL++ Isolation & Seed Corpora
+
+- **`[neon]` Isolate AFL++ from hardware GPU & tune exec timeouts (`Makefile`, `test/`)**:
+  - Add `LIBGL_ALWAYS_SOFTWARE=1` to `AFL_ENV` in [`Makefile`](../Makefile) so
+    headless GL fuzz targets such as `ux_fuzz`
+    ([`test/ux/ux_test.c`](../test/ux/ux_test.c)) run on Mesa `llvmpipe`
+    instead of opening `/dev/dri/renderD128` (`amdgpu`), preventing rapid
+    open/`SIGKILL` churn from triggering `gpu_sched`/`amdgpu` kernel lockups.
+  - Wire explicit `-t <ms>+` AFL++ timeouts (e.g. `500+`–`1000+` ms for
+    `ux_fuzz`/`render_fuzz`, `100+` ms for `str_fuzz`/`token_fuzz`) and update
+    [`.agents/skills/afl-fuzz/SKILL.md`](../.agents/skills/afl-fuzz/SKILL.md)
+    and [`test/testing.md`](../test/testing.md) so slow inputs do not trigger
+    constant auto-calibrated 20–40 ms timeout `SIGKILL`/respawn storms.
+  - Verify `ux_fuzz` runs cleanly under `LIBGL_ALWAYS_SOFTWARE=1` with a short
+    AFL++ smoke campaign confirming minimal timeouts and no hardware DRM opens,
+    then run `make check` and `./scripts/check-docs.sh`.
+- **`[neon]` Extend timeout watchdog to all test cases (`test/`)**:
+  - Generalize the background watchdog thread in
+    [`test/fuzz.{h,c}`](../test/fuzz.c) and
+    [`test/runner.c`](../test/runner.c) so `--timeout <ms>` guards every
+    registered `test_case(...)` as well as each `test_fuzz_next()` iteration
+    (disabled under `--afl` and `--timeout 0`), printing the exact hung case
+    name (and fuzz iter/seed/repro when inside a fuzz loop) before calling
+    `abort()`.
+  - Account for slow headless EGL / Valgrind cases cleanly, update
+    [`test/testing.md`](../test/testing.md), and verify with a live timeout
+    mutation test plus `make check`.
+- **`[neon]` Generate seed corpora (`test/corpus/<case>/`) for AFL++ campaigns**:
+  - Add minimal valid binary/text seed files under `test/corpus/` so `make
+    afl-<mod>` starts with valid parser and decoder coverage instead of a single
+    `\0` byte—prioritizing `image_fuzz` (tiny valid PNG RGB/RGBA/Gray/Palette/
+    16-bit/Adam7, lossless & lossy WebP, and JPEG seeds), `config_fuzz`,
+    `token_fuzz`, and `script_fuzz`.
+  - Verify measurable bitmap coverage growth across seeded campaigns and ensure
+    `make fuzz-san` and `make check` stay green.
+
+---
+
+## Utils — Cleanup
+
+- **`[hydrogen]` Evaluate & remove unused `utils/heap` slab allocator (`utils/heap`)**:
+  - [`src/utils/heap.{h,c}`](../src/utils/heap.h) has zero production callers
+    outside [`test/utils/heap_test.c`](../test/utils/heap_test.c). Confirm no
+    upcoming `editor`/`qtree` need for stable 32-bit `mremap` offsets, then
+    remove `src/utils/heap.{h,c}`, `test/utils/heap_test.c`, their entries in
+    `src/utils.{h,c}` and `test/utils_test.c`, and sync docs (`src/utils.md`,
+    `docs/architecture.md`, `AGENTS.md`).
+
+---
+
+## Algos — Visual Shader Algorithm Reference
+
+- **`[neon]` Generate shader algorithm reference (`algos/shaders.html`)**:
+  - Author a self-contained offline HTML guide (inline SVG diagrams + native
+    MathML, matching [`algos/polygons.html`](../algos/polygons.html)) covering
+    Locus's GLSL 450 shaders: [`quad.vert`](../res/shaders/quad.vert) SSBO quad
+    pulling/padding/rotation, [`quad_prim.frag`](../res/shaders/quad_prim.frag)
+    analytic SDFs (rounded boxes, capsules/caps, circles/rings/cones/dual-zone
+    halos, inset strokes), [`quad_font.frag`](../res/shaders/quad_font.frag)
+    hybrid raster vs. SDF glyphs & halos, [`mesh.frag`](../res/shaders/mesh.frag)
+    `fwidth(v_edge)` ribbon AA, and sRGB/linear premultiplied compositing.
+  - Register `shaders.html` in [`algos/index.html`](../algos/index.html) (with
+    the standard `← Index` header link) and verify diagrams visually with
+    `rsvg-convert`.
+
+---
+
 ## Editor — Locus Editor Roadmap (Post-Foundation)
 
 *Parked until foundation stages above are complete:*
@@ -131,7 +186,7 @@ section when empty). Tasks are tagged by execution tier (see
   texture loading, and searchable browser panel.
 - **Curves & patterned strokes (`engine/render`)**: Bézier/spline flattening
   into anti-aliased extruded triangle ribbons with arc-length repeating textures
-  and curved area boundaries on top of `render_mesh()` and the `Meshes` stage.
+  and curved area boundaries on top of `geom` and `render_poly()`/`render_path()`.
 - **Core map primitives & tools**:
   - **Areas** (polygon/rect/freeform rooms & terrain, holes, textured fills)
   - **Lines** (walls, paths, variable-width textured strokes, occluder flags)

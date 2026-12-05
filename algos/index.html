@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus — Algorithm Visual References</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  .pages a.active {
+    color: #f8fafc;
+    background: rgba(96, 165, 250, 0.16);
+    border-color: var(--accent);
+  }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 130px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 18px;
+    margin-top: 18px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px 22px;
+    text-decoration: none;
+    color: var(--text);
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .card:hover {
+    border-color: var(--accent);
+    background: var(--card2);
+  }
+  .card h2 {
+    margin: 0 0 8px;
+    padding: 0;
+    border: none;
+    font-size: 16.5px;
+    color: #93c5fd;
+  }
+  .card p {
+    margin: 0 0 12px;
+    font-size: 13.5px;
+    color: var(--muted);
+    flex: 1;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .tag {
+    font-size: 11.5px;
+    color: #cbd5e1;
+    background: #0b0f16;
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus — Algorithm Visual References</h1>
+    </div>
+    <p style="margin: 0; font-size: 13.5px; color: var(--muted);">
+      Self-contained offline SVG + MathML visual guides for Locus geometry, rendering, and shader algorithms.
+    </p>
+  </header>
+
+  <div class="cards">
+    <a class="card" href="math_basics.html">
+      <h2>Math Foundations</h2>
+      <p>Visual primer for the 2D building blocks used across Locus: vectors, normals, 2D rotation, lerp, bbox similarity normalization (<code>geom_norm</code>), dot &amp; cross products, implicit functions, gradients (&#x2207;f), SDF CSG, Lagrange multipliers, Newton-Raphson, <code>fwidth()</code>, and premultiplied alpha.</p>
+      <div class="tags">
+        <span class="tag">Vectors</span>
+        <span class="tag">Dot &amp; Cross</span>
+        <span class="tag">&#x2207;f &amp; SDF</span>
+        <span class="tag">Newton</span>
+      </div>
+    </a>
+
+    <a class="card" href="polygons.html">
+      <h2>Polygons &amp; Triangulation</h2>
+      <p>P<sub>0</sub>-anchored Y-down shoelace area, multi-slab interior-point even-odd nesting, 3-phase Eberly hole bridging, ear-clipping with Morton Z-order indexing &amp; 3-pass recovery, <code>mesh_uv()</code> world-space tiled UVs, and 4&#x00D7; MSAA fill AA.</p>
+      <div class="tags">
+        <span class="tag">geom/poly</span>
+        <span class="tag">geom/poly_tri</span>
+        <span class="tag">Eberly</span>
+        <span class="tag">Morton Z</span>
+      </div>
+    </a>
+
+    <a class="card" href="ellipses.html">
+      <h2>Ellipses &amp; Exact SDF</h2>
+      <p>Hybrid SDF quad vs. tessellated ring tradeoffs, 64-byte <code>gpu_quad</code> packing, Eberly's safeguarded &#x03C4;-root finder for exact pixel distance and uniform inset strokes, and closed-form sagitta tessellation.</p>
+      <div class="tags">
+        <span class="tag">quad_prim.frag</span>
+        <span class="tag">render_ellipse</span>
+        <span class="tag">SDF</span>
+      </div>
+    </a>
+
+    <a class="card" href="curves.html">
+      <h2>Curves &amp; Flattening</h2>
+      <p>Minimal-control map editing curves: per-edge circular bulge, quadratic &amp; cubic B&#x00E9;zier de Casteljau subdivision with exact flatness bounds, and centripetal Catmull-Rom splines (&#x03B1; = 0.5) lowered analytically to cubics.</p>
+      <div class="tags">
+        <span class="tag">geom/curve</span>
+        <span class="tag">Bulge</span>
+        <span class="tag">B&#x00E9;zier</span>
+        <span class="tag">Catmull-Rom</span>
+      </div>
+    </a>
+
+    <a class="card" href="paths.html">
+      <h2>Paths &amp; Ribbon Strokes</h2>
+      <p>Extruding open paths and closed polygon perimeters into anti-aliased triangle ribbons (<code>v_edge &#x2208; [&#x2212;1, +1]</code>): miter/bevel/round joins with miter limit, butt/square/round end caps, and arc-length repeating UVs.</p>
+      <div class="tags">
+        <span class="tag">geom/path</span>
+        <span class="tag">mesh.frag</span>
+        <span class="tag">Joins &amp; Caps</span>
+      </div>
+    </a>
+
+    <a class="card" href="booleans.html">
+      <h2>2D Polygon Booleans</h2>
+      <p>4-phase quantized boolean pipeline for union, subtract, intersect, XOR, and <code>poly_clean()</code>: <code>&#x00B1;2<sup>30</sup></code> grid quantization, 2-stage <code>__int128</code> hot-pixel snap rounding, augmented AVL (<code>utils/avlx.h</code>) winding sweep, and sharpest-turn contour chaining.</p>
+      <div class="tags">
+        <span class="tag">geom/bool</span>
+        <span class="tag">Hot-Pixel ISR</span>
+        <span class="tag">AVL Sweep</span>
+      </div>
+    </a>
+  </div>
+</div>
+</body>
+</html>

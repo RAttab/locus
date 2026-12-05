@@ -29,8 +29,8 @@ and GNU extensions where they reduce boilerplate or catch bugs.
     all header and source `#include`s in topological order at the `src/<mod>.h`
     and `src/<mod>.c` level.
   - **`<mod>/types.h` for cycle breaking**: Modules provide `src/<mod>/types.h`
-    (still present in `engine/types.h`, `ui/types.h`, and `ux/types.h`) for
-    foundational types, enums, and forward declarations. `src/<mod>.h` includes
+    (still present in `geom/types.h`, `engine/types.h`, `ui/types.h`, and
+    `ux/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
     `<mod>/types.h` first, and other modules may `#include "<mod>/types.h"`
     directly to avoid cyclic umbrella-header dependencies.
 - **Internal linkage**: Because submodules share a translation unit, keep
@@ -92,10 +92,28 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   conditions to handle short/special/error cases with early `return` or
   `continue` (or `goto fail_*` when cleaning up resources) so the main path
   stays at top-level indentation.
-- **Function size & decomposition**: Keep functions focused and concise. When
-  a function grows large or needs section comments to separate distinct phases,
-  extract each phase into a named `static` helper instead of commenting blocks
-  inline.
+- **Function size & decomposition**: Target focused functions **`<= ~60` lines**
+  and nesting **`<= 3` levels**, and split single-file implementations exceeding
+  **`~700` lines** along crisp phase boundaries (`src/<mod>/<comp>_<phase>.c`,
+  ordered in `src/<mod>.c`). Whenever a function accumulates numbered step
+  comments (`// 1.`, `// 2.`)—especially during bug or fuzz hardening—extract
+  each phase into a named `static` helper instead of commenting blocks inline.
+- **Shared math & predicates**: Extract raw inline geometry or math primitives
+  (ray crossings, segment intersections, normalization frames, midpoints, arc
+  step counts) into `types.h` or a module-shared `<mod>/util.c` on the **second**
+  call site rather than duplicating them across sibling `.c` files. Give complex
+  intermediate terms descriptive local names instead of nesting dense formulas.
+- **Justify recovery & spatial-index machinery**: Document the measured win or
+  exact failure mode (with a targeted regression test) for every non-trivial
+  fast-path, fallback recovery pass, or spatial index; avoid speculative
+  complexity without a verified payoff.
+- **Comments on non-trivial math & algorithms**: Explain the *why*, geometric
+  invariants, coordinate/winding conventions, numerical tolerances, and phase
+  transitions in any C or GLSL code implementing non-trivial math or
+  algorithms—do not narrate obvious line-by-line code. When a matching visual
+  guide exists in [`algos/`](../algos/index.html), reference the relevant page
+  and section directly in the file or algorithm block comment (e.g., `See
+  algos/polygons.html (Eberly Hole Bridging)`).
 
 ## Language, Memory, & Error Idioms
 
@@ -140,7 +158,8 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     evaluation, and enforce type equality with `_Generic` where needed.
   - Wrap statement-only macros in `do { ... } while (false)`.
   - Implement value-typed generic containers with parameterized include headers
-    (`utils/vecx.h`, `utils/ringx.h`) that `#undef` all parameters at EOF.
+    (`utils/vecx.h`, `utils/ringx.h`, `utils/avlx.h`) that `#undef` all
+    parameters at EOF.
 - **Conditional compilation (`#ifdef`)**: Do not scatter `#ifdef` blocks inside
   function bodies. Isolate platform/toolchain-specific code into dedicated
   helper functions defined under a single top-level `#ifdef` / `#else` /

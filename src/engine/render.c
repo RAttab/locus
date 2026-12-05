@@ -108,6 +108,8 @@ static struct
         size_t mesh_vbo_cap, mesh_ebo_cap;
     } gl;
 
+    struct mesh scratch;
+
     struct render_pass passes[render_pass_cap];
     size_t pass_idx;
 } render = {0};
@@ -240,84 +242,6 @@ static void render_push_quad(
             .blend = blend,
             .offset = offset,
             .count = 1,
-            .texture = texture,
-            .has_clip = has_clip,
-            .clip = clip,
-        });
-    }
-}
-
-static void render_push_mesh(
-        render_layer layer,
-        enum render_blend blend,
-        uint32_t flags,
-        GLuint texture,
-        const struct render_mesh_vert *verts, size_t vert_len,
-        const uint32_t *elems, size_t elem_len,
-        const struct render_xform *xf)
-{
-    struct render_pass *pass = render_active_pass();
-    assert(layer < pass->layers.top);
-
-    struct rect clip = {0};
-    bool has_clip = render_clip_active(&clip);
-    if (has_clip && (clip.w <= 0 || clip.h <= 0)) return;
-
-    for (size_t i = 0; i < vert_len; ++i) {
-        float px = (float) ((verts[i].x - xf->proj.x) * xf->sx);
-        float py = (float) ((verts[i].y - xf->proj.y) * xf->sy);
-        if (!f64_all_finite(px, py, verts[i].u, verts[i].v, verts[i].edge))
-            return;
-    }
-
-    struct render_layer_buf *buf = &pass->buf[layer];
-    assert(buf->verts.len <= UINT32_MAX && vert_len <= UINT32_MAX - buf->verts.len);
-    assert(buf->elems.len <= UINT32_MAX && elem_len <= UINT32_MAX - buf->elems.len);
-
-    uint32_t vert_base = (uint32_t) buf->verts.len;
-    uint32_t elem_base = (uint32_t) buf->elems.len;
-
-    struct gpu_mesh_vert *dst_v = arr_grow(&buf->verts, vert_len);
-    assert(dst_v);
-    for (size_t i = 0; i < vert_len; ++i) {
-        dst_v[i] = (struct gpu_mesh_vert) {
-            .pos = {
-                (float) ((verts[i].x - xf->proj.x) * xf->sx),
-                (float) ((verts[i].y - xf->proj.y) * xf->sy),
-            },
-            .uv = { verts[i].u, verts[i].v },
-            .edge = verts[i].edge,
-            .rgba = rgba_pack(verts[i].color),
-        };
-    }
-    buf->verts.len += vert_len;
-
-    uint32_t *dst_e = arr_grow(&buf->elems, elem_len);
-    assert(dst_e);
-    for (size_t i = 0; i < elem_len; ++i) {
-        assert(elems[i] < vert_len);
-        dst_e[i] = elems[i] + vert_base;
-    }
-    buf->elems.len += elem_len;
-
-    struct render_cmd *last = arr_last(&buf->cmds);
-    if (likely(last
-            && last->kind == render_cmd_mesh
-            && last->blend == blend
-            && last->flags == flags
-            && last->texture == texture
-            && last->has_clip == has_clip
-            && (!has_clip || rect_eq(last->clip, clip))))
-    {
-        last->count += (uint32_t) elem_len;
-    }
-    else {
-        arr_push(&buf->cmds, {
-            .kind = render_cmd_mesh,
-            .blend = blend,
-            .flags = flags,
-            .offset = elem_base,
-            .count = (uint32_t) elem_len,
             .texture = texture,
             .has_clip = has_clip,
             .clip = clip,
@@ -640,6 +564,8 @@ static void render_close(void)
         if (render.gl.mesh_vbo) glDeleteBuffers(1, &render.gl.mesh_vbo);
         if (render.gl.mesh_ebo) glDeleteBuffers(1, &render.gl.mesh_ebo);
     }
+
+    mesh_free(&render.scratch);
 
     render = (typeof(render)) {0};
 }

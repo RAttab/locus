@@ -34,8 +34,12 @@ Read only what your task requires:
   assertions, and Valgrind.
 - **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, GLSL 450 shaders,
   and texture allocation constraints.
+- **Algorithm visual guides**: [`algos/index.html`](algos/index.html) —
+  Self-contained offline SVG + MathML references for geometry, rendering, and
+  shader algorithms.
 - **Workspace skills** (`.agents/skills/`):
   [`stage-loop`](.agents/skills/stage-loop/SKILL.md),
+  [`debug`](.agents/skills/debug/SKILL.md),
   [`code-review`](.agents/skills/code-review/SKILL.md),
   [`sync-docs`](.agents/skills/sync-docs/SKILL.md),
   [`backlog`](.agents/skills/backlog/SKILL.md),
@@ -47,19 +51,20 @@ Read only what your task requires:
 
 ### Submodule Guides
 
+- [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, and Martinez-Rueda-Feito booleans.
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state, immediate-layout proportional widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
 - [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
-- [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `htable`, `hset`, `bits`, `heap`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
+- [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `heap`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
 
 ## Common Commands
 
 ```sh
 make locus                  # Build standalone build/locus binary
 make run                    # Build and launch build/locus
-make test                   # Build and run TEST suites (default: utils ui engine ux)
+make test                   # Build and run TEST suites (default: utils geom ui engine ux)
 make test-<mod>             # Build and run test/<mod>_test.c (e.g. make test-utils)
 make san                    # Build and run TEST suites under ASan + UBSan
 make san-<mod>              # Build and run a single sanitizer suite (e.g. make san-ui)
@@ -114,8 +119,11 @@ make clean                  # Wipe and recreate build/
   when working through [`docs/todo.md`](docs/todo.md) (branching, `[design]`
   gate, subagent model routing, atomic checkpoints, uncommitted review gate, and
   `--no-ff` merge).
+- **Debugging**: Load [`debug`](.agents/skills/debug/SKILL.md) (routes
+  non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
+  `Model: "pro"`).
 - **Pre-gate & on-demand audits**: Load [`code-review`](.agents/skills/code-review/SKILL.md)
-  (used by the `pro` reviewer on `master..<stage>`).
+  (parallel Correctness + Integration/Reuse `pro` reviewers on `master..<stage>`).
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
   for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
   or promoting TODOs and IDEAs.

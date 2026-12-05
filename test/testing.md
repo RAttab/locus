@@ -174,6 +174,7 @@ int main(int argc, char **argv)
   - `--no-fuzz`: Skip `test_fuzz_case(...)` cases.
   - `--seed <u64|random>`: Set root PRNG seed (decimal, `0x...` hex, or `random` via `getrandom()`). Default: fixed `test_fuzz_default_seed`.
   - `--iters <n>`: Override each fuzz loop's default iteration count verbatim (`n >= 1`).
+  - `--timeout <ms>`: Set per-iteration fuzz watchdog limit in milliseconds (`0` disables; default: `5000`). Disabled under `--afl`.
   - `--input <path>`: Replay a raw byte input file (e.g., an AFL++ crash artifact) through a fuzz case for 1 iteration with full `[FAIL]` diagnostics.
   - `--afl`: Run a single matched fuzz case in AFL++ persistent mode (`__AFL_INIT()` + `__AFL_LOOP(10000)`), aborting immediately on assertion failure (requires `build/afl/test/<mod>`).
   - Examples: `make TEST_ARGS="-s htable" test-utils`, `make TEST_ARGS="-s str -k parse" test-utils`, or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
@@ -200,6 +201,11 @@ int main(int argc, char **argv)
   Default `make test`/`san`/`valgrind`/`check` runs all fuzz cases with a fixed
   deterministic seed and small `default_iters` so coverage and leak checks stay
   fast and reproducible.
+- Every non-AFL fuzz loop is monitored by a lazy background watchdog thread
+  (`--timeout <ms>`, default `5000` ms; disabled with `--timeout 0` and never
+  spawned under `--afl` or `--no-fuzz`). If a single `test_fuzz_next()`
+  iteration exceeds the limit, the watchdog prints the failing case, iteration,
+  seed, and reproducer command directly to stderr and calls `abort()`.
 - Drive each fuzz case with an RAII loop so read-only/in-memory one-time
   fixtures (`ui_test_begin()`) live outside the loop (and
   run before `__AFL_INIT()` in `--afl` mode). Exception: call

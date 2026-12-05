@@ -10,12 +10,15 @@
 #include <getopt.h>
 #include <inttypes.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 
@@ -34,7 +37,10 @@ struct test_state
 
 static struct test_state test_ctx = {
     .err.fd = -1,
-    .fuzz.root_seed = test_fuzz_default_seed,
+    .fuzz = {
+        .root_seed = test_fuzz_default_seed,
+        .timeout_ms = test_fuzz_default_timeout_ms,
+    },
 };
 
 static FILE *test_out(void)

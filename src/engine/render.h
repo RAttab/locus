@@ -85,18 +85,41 @@ struct render_tex_opts
     struct render_proj area;
 };
 
-struct render_mesh_vert
-{
-    double x, y;
-    float u, v;
-    float edge;
-    struct rgba color;
-};
-
 struct render_mesh_opts
 {
+    struct rgba color;     // Fallback when vert.color is nil (tex != 0 defaults to white)
     uint32_t tex;
-    bool edge_aa;
+    bool edge_aa;          // OR'd with mesh->edge_aa
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+struct render_ellipse_opts
+{
+    struct rgba fill, edge, stroke; // nil edge -> solid fill
+    double inner_rx, inner_ry;
+    float stroke_width, angle;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+struct render_poly_opts
+{
+    struct rgba color; // nil color with tex != 0 defaults to rgba_white()
+    uint32_t tex;
+    struct mesh_tile uv;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+struct render_path_opts
+{
+    struct rgba color;
+    uint32_t tex;
+    double width, miter_limit, tol, tile_len;
+    enum path_join join;
+    enum path_cap cap;
+    enum path_align align;
     enum render_blend blend;
     struct render_proj area;
 };
@@ -104,12 +127,12 @@ struct render_mesh_opts
 void render_rect(render_layer, struct rect dst, struct render_rect_opts);
 void render_line(render_layer, struct line, struct render_line_opts);
 void render_circle(render_layer, struct pos center, double radius, struct render_circle_opts);
+void render_ellipse(
+        render_layer, struct pt center, double rx, double ry, struct render_ellipse_opts);
 void render_tex(render_layer, uint32_t tex, struct rect dst, struct render_tex_opts);
-void render_mesh(
-        render_layer,
-        const struct render_mesh_vert *verts, size_t vert_len,
-        const uint32_t *elems, size_t elem_len,
-        struct render_mesh_opts);
+void render_mesh(render_layer, const struct mesh *, struct render_mesh_opts);
+void render_poly(render_layer, const struct poly *, struct render_poly_opts);
+void render_path(render_layer, const struct path *, struct render_path_opts);
 
 
 // -----------------------------------------------------------------------------
@@ -131,7 +154,7 @@ enum render_filter : uint8_t
 
 struct render_tex_alloc_opts
 {
-    enum render_wrap wrap;
+    enum render_wrap wrap_x, wrap_y; // Default {0} -> (clamp, clamp); paths use .wrap_x = repeat
     enum render_filter filter;
     bool linear_color; // false -> GL_SRGB8_ALPHA8 (default); true -> GL_RGBA8
     bool no_mipmaps;

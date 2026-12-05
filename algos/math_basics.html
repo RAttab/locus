@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Math Foundations</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 145px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — Math Foundations</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#vectors">1. Vectors &amp; Rotation</a>
+      <a href="#bbox-norm">BBox Normalization</a>
+      <a href="#dot-cross">2. Dot &amp; Cross Products</a>
+      <a href="#gradients-sdf">3. Gradients &amp; SDFs</a>
+      <a href="#lagrange-newton">4. Lagrange &amp; Newton</a>
+      <a href="#shaders-math">5. fwidth &amp; Premul Alpha</a>
+    </nav>
+  </header>
+
+
+  <section id="vectors">
+    <h2>1. 2D Vectors, Normalization, 90&#x00B0; Normals, Lerp &amp; Rotation</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>A vector is just an arrow representing a step from one point to another (direction + distance). Dividing by its length gives a pure direction of size 1; swapping its X and Y with a sign flip turns it 90&#x00B0; to find a wall's perpendicular normal; and linear interpolation slides smoothly along a line from start to finish.</p>
+    </div>
+    <p>Locus uses <strong>Y-down</strong> screen and world coordinates (<code>+X</code> right, <code>+Y</code> down). Almost every geometry and shader algorithm starts by turning two points into a displacement vector, normalizing it to length 1, or rotating it.</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Vectors, Interpolation &amp; Rotation</div>
+      <table>
+        <tr><td>A, B</td><td>2D points in world or screen space.</td></tr>
+        <tr><td>v = (v<sub>x</sub>, v<sub>y</sub>)</td><td>2D displacement vector <code>B &#x2212; A</code>.</td></tr>
+        <tr><td>&#x2016;v&#x2016;</td><td>Euclidean length (magnitude) of <code>v</code>: <code>&#x221A;(v<sub>x</sub><sup>2</sup> + v<sub>y</sub><sup>2</sup>)</code>.</td></tr>
+        <tr><td>v&#x0302;</td><td>Unit vector pointing along <code>v</code> with length 1: <code>v / &#x2016;v&#x2016;</code>.</td></tr>
+        <tr><td>n&#x0302;<sub>L</sub>, n&#x0302;<sub>R</sub></td><td>Unit perpendicular (normal) vectors rotated 90&#x00B0; CCW (left/outward on CW rings) and 90&#x00B0; CW (right/inward).</td></tr>
+        <tr><td>a, b, t</td><td>Start value <code>a</code>, end value <code>b</code>, and blend fraction <code>t &#x2208; [0, 1]</code>.</td></tr>
+        <tr><td>&#x03B8;</td><td>Rotation angle in radians (positive <code>+&#x03B8;</code> rotates CW in Y-down space).</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mo>&#x2016;</mo><mi>v</mi><mo>&#x2016;</mo>
+              <mo>=</mo><msqrt><msubsup><mi>v</mi><mi>x</mi><mn>2</mn></msubsup><mo>+</mo><msubsup><mi>v</mi><mi>y</mi><mn>2</mn></msubsup></msqrt>
+              <mo>,</mo><mspace width="1.8em"/>
+              <mover><mi>v</mi><mo>^</mo></mover><mo>=</mo><mfrac><mi>v</mi><mrow><mo>&#x2016;</mo><mi>v</mi><mo>&#x2016;</mo></mrow></mfrac>
+              <mo>,</mo><mspace width="1.8em"/>
+              <mi>lerp</mi><mo>(</mo><mi>a</mi><mo>,</mo><mi>b</mi><mo>,</mo><mi>t</mi><mo>)</mo>
+              <mo>=</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>t</mi><mo>)</mo><mi>a</mi><mo>+</mo><mi>t</mi><mi>b</mi>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mi>x</mi><mo>&#x2032;</mo><mo>=</mo><mi>x</mi><mi>cos</mi><mi>&#x03B8;</mi><mo>&#x2212;</mo><mi>y</mi><mi>sin</mi><mi>&#x03B8;</mi>
+              <mo>,</mo><mspace width="2em"/>
+              <mi>y</mi><mo>&#x2032;</mo><mo>=</mo><mi>x</mi><mi>sin</mi><mi>&#x03B8;</mi><mo>+</mo><mi>y</mi><mi>cos</mi><mi>&#x03B8;</mi>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note"><strong>Where used</strong>: <code>quad.vert</code> quad rotation, world-space tiled UVs, circular bulge normals, Bézier de Casteljau splits, and color blending.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 315" width="880" height="315" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="mb-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="mb-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="mb-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="mb-pink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f472b6"/>
+    </marker>
+  </defs>
+  <rect width="880" height="315" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 1: Vectors, Unit Vector & Normals -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Displacement v, Unit Vector v̂ &amp; 90° Normals</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">Y-down coordinates (+X right, +Y down)</text>
+
+    <!-- Coordinate axes hint -->
+    <line x1="30" y1="68" x2="72" y2="68" stroke="#475569" stroke-width="1.4"/>
+    <line x1="30" y1="68" x2="30" y2="108" stroke="#475569" stroke-width="1.4"/>
+    <text x="76" y="72" fill="#64748b" font-size="10.5">+X</text>
+    <text x="23" y="121" fill="#64748b" font-size="10.5">+Y</text>
+
+    <!-- Components vx, vy dashed right triangle -->
+    <line x1="80.0" y1="215.0" x2="320.0" y2="215.0" stroke="#475569" stroke-width="1.3" stroke-dasharray="4,4"/>
+    <line x1="320.0" y1="215.0" x2="320.0" y2="125.0" stroke="#475569" stroke-width="1.3" stroke-dasharray="4,4"/>
+    <text x="192.0" y="231.0" fill="#94a3b8" font-size="11">v_x</text>
+    <text x="328.0" y="174.0" fill="#94a3b8" font-size="11">v_y</text>
+
+    <!-- Vector v = B - A -->
+    <line x1="80.0" y1="215.0" x2="316.0" y2="127.0" stroke="#60a5fa" stroke-width="2.6" marker-end="url(#mb-blue)"/>
+    <!-- Unit vector v_hat overlaid at start -->
+    <line x1="80.0" y1="215.0" x2="145.5" y2="190.4" stroke="#fbbf24" stroke-width="3.2" marker-end="url(#mb-amber)"/>
+    <text x="127.5" y="180.4" fill="#fbbf24" font-size="11.5" font-weight="700">v̂ (len 1)</text>
+
+    <!-- Left (outward CW) and Right (inward CW) unit normals from midpoint -->
+    <line x1="200.0" y1="170.0" x2="176.8" y2="108.2" stroke="#34d399" stroke-width="2.2" marker-end="url(#mb-green)"/>
+    <text x="94.8" y="102.2" fill="#6ee7b7" font-size="11" font-weight="700">n̂_L = (v̂_y, −v̂_x)</text>
+
+    <line x1="200.0" y1="170.0" x2="223.2" y2="231.8" stroke="#f472b6" stroke-width="2.2" marker-end="url(#mb-pink)"/>
+    <text x="231.2" y="235.8" fill="#f9a8d4" font-size="11" font-weight="700">n̂_R = (−v̂_y, v̂_x)</text>
+
+    <circle cx="80.0" cy="215.0" r="4.5" fill="#e2e8f0"/>
+    <text x="62.0" y="231.0" fill="#e2e8f0" font-size="12" font-weight="700">A</text>
+    <circle cx="320.0" cy="125.0" r="4.5" fill="#60a5fa"/>
+    <text x="328.0" y="121.0" fill="#93c5fd" font-size="12" font-weight="700">B</text>
+    <text x="235" y="138" fill="#93c5fd" font-size="11.5" font-weight="700">v = B − A</text>
+
+    <text x="20" y="294" fill="#cbd5e1" font-size="11">Swap components &amp; negate one sign to rotate any 2D vector by ±90°.</text>
+  </g>
+
+  <line x1="440" y1="20" x2="440" y2="295" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 2: 2D Rotation & Lerp -->
+  <g>
+    <text x="462" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. 2D Rotation by θ &amp; Linear Interpolation</text>
+    <text x="462" y="46" fill="#94a3b8" font-size="11.5">Positive θ rotates CW in Y-down screen space</text>
+
+    <!-- Rotation diagram in upper half -->
+    <circle cx="560.0" cy="148.0" r="82.0" fill="none" stroke="#2a3345" stroke-width="1.2" stroke-dasharray="3,3"/>
+    <line x1="560.0" y1="148.0" x2="638.0" y2="122.7" stroke="#60a5fa" stroke-width="2.4" marker-end="url(#mb-blue)"/>
+    <line x1="560.0" y1="148.0" x2="631.0" y2="189.0" stroke="#34d399" stroke-width="2.4" marker-end="url(#mb-green)"/>
+    <path d="M 603.7,133.8 A 46.0,46.0 0 0 1 599.8,171.0" fill="none" stroke="#fbbf24" stroke-width="2" marker-end="url(#mb-amber)"/>
+    <circle cx="560.0" cy="148.0" r="4" fill="#e2e8f0"/>
+    <text x="538.0" y="152.0" fill="#e2e8f0" font-size="11.5" font-weight="700">O</text>
+    <text x="646.0" y="126.7" fill="#93c5fd" font-size="11.5" font-weight="700">v = (x, y)</text>
+    <text x="639.0" y="193.0" fill="#6ee7b7" font-size="11.5" font-weight="700">v' = (x', y')</text>
+    <text x="612.0" y="164.0" fill="#fbbf24" font-size="12" font-weight="700">+θ</text>
+
+    <!-- Lerp bar in lower half -->
+    <line x1="490" y1="252" x2="820" y2="252" stroke="#475569" stroke-width="2.5"/>
+    <line x1="490" y1="252" x2="605" y2="252" stroke="#38bdf8" stroke-width="3.5"/>
+    <circle cx="490" cy="252" r="4.8" fill="#60a5fa"/>
+    <circle cx="605" cy="252" r="5.2" fill="#fbbf24"/>
+    <circle cx="820" cy="252" r="4.8" fill="#60a5fa"/>
+    <text x="476" y="274" fill="#e2e8f0" font-size="11">a (t=0)</text>
+    <text x="562" y="274" fill="#fbbf24" font-size="11" font-weight="700">lerp(a, b, 0.35)</text>
+    <text x="798" y="274" fill="#e2e8f0" font-size="11">b (t=1)</text>
+
+    <text x="462" y="298" fill="#cbd5e1" font-size="11">lerp(a, b, t) = (1 − t)a + t·b powers colors, Béziers, &amp; AA.</text>
+  </g>
+</svg>
+    </div>
+
+    <h3 id="bbox-norm">Bounding-Box Similarity Normalization (<code>geom_norm_from_bbox</code>)</h3>
+    <p>Both triangulation (<code>poly_tri.c</code>) and booleans (<code>bool.c</code> / <code>bool_quant.c</code>) map arbitrary world coordinates into a unit box <code>[-1, +1]&#x00B2;</code> before running geometric predicates, Morton Z-quantization, or <code>&#x00B1;2<sup>30</sup></code> integer snap-rounding:</p>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <msub><mi>c</mi><mi>x</mi></msub><mo>=</mo><mn>0.5</mn><msub><mi>x</mi><mn>0</mn></msub><mo>+</mo><mn>0.5</mn><msub><mi>x</mi><mn>1</mn></msub>
+              <mo>,</mo><mspace width="1.6em"/>
+              <msub><mi>c</mi><mi>y</mi></msub><mo>=</mo><mn>0.5</mn><msub><mi>y</mi><mn>0</mn></msub><mo>+</mo><mn>0.5</mn><msub><mi>y</mi><mn>1</mn></msub>
+              <mo>,</mo><mspace width="1.6em"/>
+              <mi>half_span</mi><mo>=</mo>
+              <mi>max</mi><mo>(</mo><mn>0.5</mn><msub><mi>x</mi><mn>1</mn></msub><mo>&#x2212;</mo><mn>0.5</mn><msub><mi>x</mi><mn>0</mn></msub><mo>,</mo><mspace width="0.4em"/><mn>0.5</mn><msub><mi>y</mi><mn>1</mn></msub><mo>&#x2212;</mo><mn>0.5</mn><msub><mi>y</mi><mn>0</mn></msub><mo>)</mo>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <msup><mi>p</mi><mo>&#x2032;</mo></msup><mo>=</mo>
+              <mfrac><mrow><mi>p</mi><mo>&#x2212;</mo><mi>c</mi></mrow><mi>half_span</mi></mfrac>
+              <mo>&#x2208;</mo><msup><mrow><mo>[</mo><mo>&#x2212;</mo><mn>1</mn><mo>,</mo><mo>+</mo><mn>1</mn><mo>]</mo></mrow><mn>2</mn></msup>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note"><strong>Two key details</strong>: (1) Dividing both axes by the same scalar <code>half_span</code> is a <em>similarity transform</em>, so angles, orientation signs, collinearity, and relative areas stay invariant. (2) Writing <code>0.5&#x00B7;a &#x00B1; 0.5&#x00B7;b</code> instead of <code>0.5&#x00B7;(a &#x00B1; b)</code> prevents <code>&#x00B1;DBL_MAX</code> overflow on extreme coordinates.</div>
+    </div>
+  </section>
+
+  <section id="dot-cross">
+    <h2>2. Dot Product (<code>a &#x00B7; b</code>) &amp; 2D Cross Product (<code>a &#x00D7; b</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Think of the dot product as shining a flashlight straight down onto one arrow to measure the shadow cast by the other (how much they agree). Think of the 2D cross product as measuring the signed area of the box spanned by two arrows—telling you instantly whether you turned left, turned right, or stayed straight.</p>
+    </div>
+    <p>These two 2-multiply operations are the workhorses of 2D computational geometry: the <strong>dot product</strong> measures how much two vectors point the <em>same</em> way (projection), while the <strong>2D cross product</strong> measures how much they are <em>perpendicular</em> (signed area &amp; turning direction).</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Dot &amp; 2D Cross Products</div>
+      <table>
+        <tr><td>a = (a<sub>x</sub>, a<sub>y</sub>)</td><td>First 2D vector.</td></tr>
+        <tr><td>b = (b<sub>x</sub>, b<sub>y</sub>)</td><td>Second 2D vector (or unit vector b&#x0302; when projecting).</td></tr>
+        <tr><td>&#x03C6;</td><td>Angle between <code>a</code> and <code>b</code>.</td></tr>
+        <tr><td>a &#x00B7; b</td><td>Scalar dot product: <code>&gt; 0</code> acute (&lt;90&#x00B0;), <code>0</code> perpendicular (90&#x00B0;), <code>&lt; 0</code> obtuse (&gt;90&#x00B0;).</td></tr>
+        <tr><td>a &#x00D7; b</td><td>2D scalar cross product (z-component of 3D cross): signed parallelogram area; in Y-down, <code>&gt; 0</code> = CW sweep, <code>&lt; 0</code> = CCW sweep, <code>0</code> = parallel/collinear.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mi>a</mi><mo>&#x22C5;</mo><mi>b</mi>
+              <mo>=</mo><msub><mi>a</mi><mi>x</mi></msub><msub><mi>b</mi><mi>x</mi></msub><mo>+</mo><msub><mi>a</mi><mi>y</mi></msub><msub><mi>b</mi><mi>y</mi></msub>
+              <mo>=</mo><mo>&#x2016;</mo><mi>a</mi><mo>&#x2016;</mo><mo>&#x2016;</mo><mi>b</mi><mo>&#x2016;</mo><mi>cos</mi><mi>&#x03C6;</mi>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mi>a</mi><mo>&#x00D7;</mo><mi>b</mi>
+              <mo>=</mo><msub><mi>a</mi><mi>x</mi></msub><msub><mi>b</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>a</mi><mi>y</mi></msub><msub><mi>b</mi><mi>x</mi></msub>
+              <mo>=</mo><mo>&#x2016;</mo><mi>a</mi><mo>&#x2016;</mo><mo>&#x2016;</mo><mi>b</mi><mo>&#x2016;</mo><mi>sin</mi><mi>&#x03C6;</mi>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note"><strong>Where used</strong>: Dot product projects onto cone rays in <code>quad_prim.frag</code> and computes light angles. Cross product powers Shoelace area, <code>orient(A, B, C)</code>, point-in-triangle tests, segment intersections, and 2D visibility/shadow polygons.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 315" width="880" height="315" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="dc-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="dc-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="dc-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+  <rect width="880" height="315" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 1: Dot Product & Projection -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Dot Product (a · b): Alignment &amp; Shadow Length</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">&gt; 0 same side · = 0 perpendicular (90°) · &lt; 0 opposite</text>
+
+    <!-- Perpendicular guide line (dot = 0 boundary) -->
+    <line x1="75.0" y1="72" x2="75.0" y2="255" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,4"/>
+    <text x="27.0" y="86" fill="#f87171" font-size="10.5">a·b &lt; 0</text>
+    <text x="83.0" y="86" fill="#6ee7b7" font-size="10.5">a·b &gt; 0</text>
+
+    <!-- Projection drop + right-angle square -->
+    <line x1="244.4" y1="92.6" x2="244.4" y2="225.0" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="4,3"/>
+    <polyline points="234.4,225.0 234.4,215.0 244.4,215.0" fill="none" stroke="#fbbf24" stroke-width="1.2"/>
+
+    <!-- Vectors b, a, and highlighted shadow -->
+    <line x1="75.0" y1="225.0" x2="355.0" y2="225.0" stroke="#60a5fa" stroke-width="2.4" marker-end="url(#dc-blue)"/>
+    <line x1="75.0" y1="225.0" x2="244.4" y2="225.0" stroke="#fbbf24" stroke-width="4"/>
+    <line x1="75.0" y1="225.0" x2="244.4" y2="92.6" stroke="#34d399" stroke-width="2.6" marker-end="url(#dc-green)"/>
+
+    <!-- Angle arc phi -->
+    <path d="M 127.0,225.0 A 52.0,52.0 0 0 0 116.0,193.0" fill="none" stroke="#cbd5e1" stroke-width="1.5"/>
+    <text x="132.0" y="209.0" fill="#e2e8f0" font-size="12">φ</text>
+
+    <circle cx="75.0" cy="225.0" r="4" fill="#e2e8f0"/>
+    <text x="252.4" y="96.6" fill="#6ee7b7" font-size="12" font-weight="700">a</text>
+    <text x="363.0" y="229.0" fill="#93c5fd" font-size="12" font-weight="700">b (unit b̂)</text>
+    <text x="117.7" y="243.0" fill="#fbbf24" font-size="11.5" font-weight="700">shadow = a · b̂</text>
+
+    <text x="20" y="294" fill="#cbd5e1" font-size="11">Closest point on ray/segment: clamp(a · b̂, 0, L) · b̂.</text>
+  </g>
+
+  <line x1="440" y1="20" x2="440" y2="295" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 2: 2D Cross Product (Signed Area & Turn) -->
+  <g>
+    <text x="462" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. 2D Cross Product (a × b): Signed Area &amp; Turn</text>
+    <text x="462" y="46" fill="#94a3b8" font-size="11.5">Parallelogram area = |a × b| · triangle = ½|a × b|</text>
+
+    <!-- Shaded parallelogram & triangle diagonal -->
+    <polygon points="495.0,95.0 710.0,115.0 775.0,260.0 560.0,240.0"
+             fill="#2563eb" fill-opacity="0.18" stroke="#475569" stroke-width="1.3" stroke-dasharray="4,3"/>
+    <polygon points="495.0,95.0 710.0,115.0 560.0,240.0"
+             fill="#34d399" fill-opacity="0.16"/>
+    <line x1="710.0" y1="115.0" x2="560.0" y2="240.0" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3"/>
+
+    <!-- Vectors a and b -->
+    <line x1="495.0" y1="95.0" x2="710.0" y2="115.0" stroke="#60a5fa" stroke-width="2.6" marker-end="url(#dc-blue)"/>
+    <line x1="495.0" y1="95.0" x2="560.0" y2="240.0" stroke="#34d399" stroke-width="2.6" marker-end="url(#dc-green)"/>
+
+    <!-- CW sweep arrow from a to b -->
+    <path d="M 542.8,99.4 A 48.0,48.0 0 0 1 514.6,138.8" fill="none" stroke="#fbbf24" stroke-width="2" marker-end="url(#dc-amber)"/>
+    <text x="545.0" y="149.0" fill="#fbbf24" font-size="11.5" font-weight="700">CW (+)</text>
+
+    <circle cx="495.0" cy="95.0" r="4" fill="#e2e8f0"/>
+    <text x="479.0" y="89.0" fill="#e2e8f0" font-size="11.5" font-weight="700">O</text>
+    <text x="718.0" y="119.0" fill="#93c5fd" font-size="12" font-weight="700">a</text>
+    <text x="542.0" y="254.0" fill="#6ee7b7" font-size="12" font-weight="700">b</text>
+
+    <text x="646" y="198" fill="#93c5fd" font-size="11.5" font-weight="700">Area = |a × b|</text>
+    <text x="580" y="162" fill="#6ee7b7" font-size="11">△ = ½|a × b|</text>
+
+    <text x="462" y="294" fill="#cbd5e1" font-size="11">Y-down: a × b &gt; 0 is CW right turn; &lt; 0 is CCW left turn.</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+  <section id="gradients-sdf">
+    <h2>3. Implicit Functions, Gradients (<code>&#x2207;f</code>) &amp; Signed Distance Fields (SDFs)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Picture a shape as a sunken valley on a topographic map: below sea level (&lt; 0) is inside, sea level (= 0) is the coastline, and above sea level (&gt; 0) is outside. The gradient points straight uphill—always perpendicular to the coastline. If the slope is exactly 1 everywhere, the elevation IS the true pixel distance to the edge (an SDF), letting shaders draw crisp anti-aliased fills, borders, and boolean cutouts in a few lines.</p>
+    </div>
+    <p>An <strong>implicit function</strong> <code>f(x, y)</code> describes a shape by its sign: negative inside, zero on the boundary, positive outside. Its <strong>gradient</strong> <code>&#x2207;f</code> is the vector of partial derivatives—it always points in the direction of steepest increase, which is <strong>strictly perpendicular to the shape's boundary</strong> (the outward normal).</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Gradients &amp; SDFs</div>
+      <table>
+        <tr><td>f(x, y)</td><td>Scalar function of 2D position: <code>&lt; 0</code> inside, <code>= 0</code> on rim, <code>&gt; 0</code> outside.</td></tr>
+        <tr><td>&#x2202;f/&#x2202;x, &#x2202;f/&#x2202;y</td><td>Partial derivatives: how fast <code>f</code> changes when nudging only <code>x</code> or only <code>y</code>.</td></tr>
+        <tr><td>&#x2207;f</td><td>Gradient vector <code>(&#x2202;f/&#x2202;x, &#x2202;f/&#x2202;y)</code>: points outward, perpendicular to contour curves <code>f = const</code>.</td></tr>
+        <tr><td>d, d<sub>1</sub>, d<sub>2</sub></td><td>Exact signed Euclidean distances [px] (an SDF has <code>&#x2016;&#x2207;d&#x2016; = 1</code> everywhere).</td></tr>
+        <tr><td>coverage_aa(d)</td><td>1 px anti-aliasing alpha ramp across <code>d &#x2208; [&#x2212;0.5, +0.5]</code>: <code>clamp(0.5 &#x2212; d, 0, 1)</code>.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mo>&#x2207;</mo><mi>f</mi><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo>
+              <mo>=</mo>
+              <mrow>
+                <mo>(</mo>
+                <mfrac><mrow><mo>&#x2202;</mo><mi>f</mi></mrow><mrow><mo>&#x2202;</mo><mi>x</mi></mrow></mfrac>
+                <mo>,</mo><mspace width="0.5em"/>
+                <mfrac><mrow><mo>&#x2202;</mo><mi>f</mi></mrow><mrow><mo>&#x2202;</mo><mi>y</mi></mrow></mfrac>
+                <mo>)</mo>
+              </mrow>
+              <mo>,</mo><mspace width="2em"/>
+              <mtext>Example (ellipse):</mtext><mspace width="0.6em"/>
+              <mi>f</mi><mo>=</mo><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mfrac><msup><mi>y</mi><mn>2</mn></msup><msubsup><mi>e</mi><mn>1</mn><mn>2</mn></msubsup></mfrac><mo>&#x2212;</mo><mn>1</mn>
+              <mspace width="0.8em"/><mo>&#x27F9;</mo><mspace width="0.8em"/>
+              <mo>&#x2207;</mo><mi>f</mi><mo>=</mo>
+              <mrow><mo>(</mo><mn>2</mn><mi>x</mi><mo>,</mo><mspace width="0.4em"/><mfrac><mrow><mn>2</mn><mi>y</mi></mrow><msubsup><mi>e</mi><mn>1</mn><mn>2</mn></msubsup></mfrac><mo>)</mo></mrow>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <msub><mi>d</mi><mtext>union</mtext></msub><mo>=</mo><mi>min</mi><mo>(</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><msub><mi>d</mi><mn>2</mn></msub><mo>)</mo>
+              <mo>,</mo><mspace width="1.6em"/>
+              <msub><mi>d</mi><mtext>intersect</mtext></msub><mo>=</mo><mi>max</mi><mo>(</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><msub><mi>d</mi><mn>2</mn></msub><mo>)</mo>
+              <mo>,</mo><mspace width="1.6em"/>
+              <msub><mi>d</mi><mtext>sub</mtext></msub><mo>=</mo><mi>max</mi><mo>(</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>&#x2212;</mo><msub><mi>d</mi><mn>2</mn></msub><mo>)</mo>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note"><strong>Why <code>f / &#x2016;&#x2207;f&#x2016;</code> is only an approximation</strong>: dividing by <code>&#x2016;&#x2207;f&#x2016;</code> estimates distance assuming <code>f</code> increases linearly at its local slope. That works well right on a gently curved rim, but breaks down where curvature is tight (like thin ellipse tips)—which is why <code>sd_ellipse()</code> solves for the true closest point <code>q</code>.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 315" width="880" height="315" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="gc-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <!-- Clip paths for CSG visual -->
+    <clipPath id="csg-a">
+      <circle cx="56" cy="54" r="34"/>
+    </clipPath>
+    <mask id="csg-sub">
+      <rect width="140" height="120" fill="white"/>
+      <circle cx="88" cy="54" r="34" fill="black"/>
+    </mask>
+  </defs>
+  <rect width="880" height="315" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 1: Level curves & gradient ∇f -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Implicit Level Sets f(x, y) &amp; Gradient ∇f</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">∇f always points outward &amp; perpendicular to the boundary</text>
+
+    <!-- Outer level f > 0 -->
+    <ellipse cx="205.0" cy="175.0" rx="155.8" ry="81.8" fill="none" stroke="#475569" stroke-width="1.3" stroke-dasharray="4,4"/>
+    <!-- Boundary f = 0 -->
+    <ellipse cx="205.0" cy="175.0" rx="118.0" ry="62.0" fill="#2563eb" fill-opacity="0.24" stroke="#60a5fa" stroke-width="2.6"/>
+    <!-- Inner level f < 0 -->
+    <ellipse cx="205.0" cy="175.0" rx="64.9" ry="34.1" fill="none" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.3" stroke-dasharray="4,4"/>
+
+    <line x1="305.1" y1="142.1" x2="328.2" y2="114.6" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#gc-amber)"/>
+    <circle cx="305.1" cy="142.1" r="3.6" fill="#60a5fa"/>
+    <line x1="305.1" y1="207.9" x2="328.2" y2="235.4" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#gc-amber)"/>
+    <circle cx="305.1" cy="207.9" r="3.6" fill="#60a5fa"/>
+    <line x1="104.9" y1="207.9" x2="81.8" y2="235.4" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#gc-amber)"/>
+    <circle cx="104.9" cy="207.9" r="3.6" fill="#60a5fa"/>
+    <line x1="104.9" y1="142.1" x2="81.8" y2="114.6" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#gc-amber)"/>
+    <circle cx="104.9" cy="142.1" r="3.6" fill="#60a5fa"/>
+
+    <text x="172" y="179" fill="#6ee7b7" font-size="11.5" font-weight="700">f &lt; 0 (inside)</text>
+    <text x="176" y="106" fill="#93c5fd" font-size="11" font-weight="700">f = 0 (rim)</text>
+    <text x="336" y="114" fill="#fbbf24" font-size="11.5" font-weight="700">∇f (outward)</text>
+    <text x="308" y="256" fill="#94a3b8" font-size="11">f &gt; 0 (outside)</text>
+
+    <text x="20" y="294" fill="#cbd5e1" font-size="11">An SDF is an implicit f whose ‖∇f‖ = 1 everywhere (true distance).</text>
+  </g>
+
+  <line x1="430" y1="20" x2="430" y2="295" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 2: SDF CSG Operations -->
+  <g transform="translate(450, 0)">
+    <text x="0" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Combining SDFs (CSG Boolean Ops)</text>
+    <text x="0" y="46" fill="#94a3b8" font-size="11.5">Used for hollow rings, spotlight cones, &amp; inset borders</text>
+
+    <!-- Union: min(d1, d2) -->
+    <g transform="translate(0, 74)">
+      <rect width="130" height="170" rx="8" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+      <text x="16" y="22" fill="#93c5fd" font-size="12" font-weight="700">Union</text>
+      <circle cx="48" cy="78" r="28" fill="#2563eb" fill-opacity="0.45" stroke="#60a5fa" stroke-width="1.8"/>
+      <circle cx="82" cy="78" r="28" fill="#2563eb" fill-opacity="0.45" stroke="#60a5fa" stroke-width="1.8"/>
+      <text x="14" y="136" fill="#e2e8f0" font-size="11.5" font-weight="600">min(d₁, d₂)</text>
+      <text x="14" y="154" fill="#94a3b8" font-size="10.5">inside A OR B</text>
+    </g>
+
+    <!-- Intersection: max(d1, d2) -->
+    <g transform="translate(140, 74)">
+      <rect width="130" height="170" rx="8" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+      <text x="16" y="22" fill="#6ee7b7" font-size="12" font-weight="700">Intersection</text>
+      <g transform="translate(0, 24)">
+        <circle cx="56" cy="54" r="34" fill="none" stroke="#475569" stroke-width="1.3" stroke-dasharray="3,3"/>
+        <circle cx="88" cy="54" r="34" fill="none" stroke="#475569" stroke-width="1.3" stroke-dasharray="3,3"/>
+        <circle cx="88" cy="54" r="34" fill="#10b981" fill-opacity="0.45" stroke="#34d399" stroke-width="2" clip-path="url(#csg-a)"/>
+      </g>
+      <text x="14" y="136" fill="#e2e8f0" font-size="11.5" font-weight="600">max(d₁, d₂)</text>
+      <text x="14" y="154" fill="#94a3b8" font-size="10.5">inside A AND B</text>
+    </g>
+
+    <!-- Subtraction: max(d1, -d2) -->
+    <g transform="translate(280, 74)">
+      <rect width="130" height="170" rx="8" fill="#121722" stroke="#2a3345" stroke-width="1.2"/>
+      <text x="16" y="22" fill="#fdba74" font-size="12" font-weight="700">Subtract A − B</text>
+      <g transform="translate(0, 24)">
+        <circle cx="56" cy="54" r="34" fill="#f97316" fill-opacity="0.42" stroke="#fb923c" stroke-width="2" mask="url(#csg-sub)"/>
+        <circle cx="88" cy="54" r="34" fill="none" stroke="#475569" stroke-width="1.3" stroke-dasharray="3,3"/>
+      </g>
+      <text x="14" y="136" fill="#e2e8f0" font-size="11.5" font-weight="600">max(d₁, −d₂)</text>
+      <text x="14" y="154" fill="#94a3b8" font-size="10.5">hollow rings!</text>
+    </g>
+
+    <text x="0" y="294" fill="#cbd5e1" font-size="11">Negating an SDF (−d₂) flips its inside and outside cleanly.</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+  <section id="lagrange-newton">
+    <h2>4. Lagrange Multipliers &amp; Newton-Raphson Root Finding</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>To find the closest point on a curve, blow up a balloon centered at your query point until it first kisses the curve: at that kiss point, both surfaces share the same tangent, so their normals line up (Lagrange's trick). To solve the resulting 1D equation when no closed-form formula exists, slide down the curve's tangent line to where it hits zero—repeating a handful of times locks onto the answer to full floating-point precision (Newton-Raphson).</p>
+    </div>
+    <p>Two classic calculus tools team up inside <code>sd_ellipse()</code> (and show up throughout curve and optimization math):</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Constrained Distance &amp; Root Finding</div>
+      <table>
+        <tr><td>p, q</td><td>Fixed query point <code>p</code> and unknown closest point <code>q</code> constrained to lie on <code>f(q) = 0</code>.</td></tr>
+        <tr><td>t</td><td>Lagrange multiplier: scalar ratio between the distance normal <code>(p &#x2212; q)</code> and constraint normal <code>&#x2207;f(q)</code>.</td></tr>
+        <tr><td>g(x), g&#x2032;(x)</td><td>Smooth 1D function whose root <code>g(x*) = 0</code> we want, and its derivative (tangent slope).</td></tr>
+        <tr><td>x<sub>k</sub>, x<sub>k+1</sub></td><td>Current guess and next Newton iterate.</td></tr>
+        <tr><td>[lo, hi]</td><td>Safeguard bracket guaranteed to trap root <code>x*</code> (<code>g(lo)</code> and <code>g(hi)</code> have opposite signs).</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mtext>Lagrange condition:</mtext><mspace width="1em"/>
+              <mi>p</mi><mo>&#x2212;</mo><mi>q</mi><mo>=</mo><mi>t</mi><mo>&#x22C5;</mo><mo>&#x2207;</mo><mi>f</mi><mo>(</mo><mi>q</mi><mo>)</mo>
+              <mspace width="1.2em"/><mtext>with </mtext><mi>f</mi><mo>(</mo><mi>q</mi><mo>)</mo><mo>=</mo><mn>0</mn>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mtext>Newton-Raphson step:</mtext><mspace width="1em"/>
+              <msub><mi>x</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub>
+              <mo>=</mo>
+              <msub><mi>x</mi><mi>k</mi></msub>
+              <mo>&#x2212;</mo>
+              <mfrac><mrow><mi>g</mi><mo>(</mo><msub><mi>x</mi><mi>k</mi></msub><mo>)</mo></mrow><mrow><mi>g</mi><mo>&#x2032;</mo><mo>(</mo><msub><mi>x</mi><mi>k</mi></msub><mo>)</mo></mrow></mfrac>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note"><strong>Intuition for Lagrange multipliers</strong>: inflate a circle centered at <code>p</code> until it first touches <code>f(q) = 0</code>. At the touch point <code>q</code>, both curves share the same tangent line, so their normals <code>p &#x2212; q</code> and <code>&#x2207;f(q)</code> must point along the same line!</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 315" width="880" height="315" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="ln-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+  <rect width="880" height="315" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 1: Visual Proof of Lagrange Multiplier -->
+  <g>
+    <text x="20" y="28" fill="#f1f5f9" font-size="14" font-weight="700">1. Lagrange Multiplier: Expanding Distance Circle</text>
+    <text x="20" y="46" fill="#94a3b8" font-size="11.5">First contact point q is where circle &amp; curve share a tangent</text>
+
+    <!-- Constraint curve f(q) = 0 -->
+    <polygon points="30.0,242.0 30.0,242.0 30.1,239.3 30.4,236.7 30.9,234.0 31.6,231.4 32.5,228.7 33.6,226.1 34.9,223.5 36.4,221.0 38.0,218.5 39.9,216.0 41.9,213.5 44.2,211.1 46.6,208.8 49.2,206.5 51.9,204.2 54.8,202.0 57.9,199.9 61.1,197.8 64.5,195.8 68.1,193.9 71.8,192.1 75.6,190.3 79.5,188.6 83.6,187.0 87.8,185.5 92.1,184.0 96.5,182.7 101.0,181.4 105.6,180.2 110.3,179.2 115.0,178.2 119.8,177.3 124.7,176.6 129.7,175.9 134.6,175.3 139.7,174.8 144.7,174.5 149.8,174.2 154.9,174.1 160.0,174.0 165.1,174.1 170.2,174.2 175.3,174.5 180.3,174.8 185.4,175.3 190.3,175.9 195.3,176.6 200.2,177.3 205.0,178.2 209.7,179.2 214.4,180.2 219.0,181.4 223.5,182.7 227.9,184.0 232.2,185.5 236.4,187.0 240.5,188.6 244.4,190.3 248.2,192.1 251.9,193.9 255.5,195.8 258.9,197.8 262.1,199.9 265.2,202.0 268.1,204.2 270.8,206.5 273.4,208.8 275.8,211.1 278.1,213.5 280.1,216.0 282.0,218.5 283.6,221.0 285.1,223.5 286.4,226.1 287.5,228.7 288.4,231.4 289.1,234.0 289.6,236.7 289.9,239.3 290.0,242.0 290.0,242.0" fill="#2563eb" fill-opacity="0.20"/>
+    <polyline points="30.0,242.0 30.1,239.3 30.4,236.7 30.9,234.0 31.6,231.4 32.5,228.7 33.6,226.1 34.9,223.5 36.4,221.0 38.0,218.5 39.9,216.0 41.9,213.5 44.2,211.1 46.6,208.8 49.2,206.5 51.9,204.2 54.8,202.0 57.9,199.9 61.1,197.8 64.5,195.8 68.1,193.9 71.8,192.1 75.6,190.3 79.5,188.6 83.6,187.0 87.8,185.5 92.1,184.0 96.5,182.7 101.0,181.4 105.6,180.2 110.3,179.2 115.0,178.2 119.8,177.3 124.7,176.6 129.7,175.9 134.6,175.3 139.7,174.8 144.7,174.5 149.8,174.2 154.9,174.1 160.0,174.0 165.1,174.1 170.2,174.2 175.3,174.5 180.3,174.8 185.4,175.3 190.3,175.9 195.3,176.6 200.2,177.3 205.0,178.2 209.7,179.2 214.4,180.2 219.0,181.4 223.5,182.7 227.9,184.0 232.2,185.5 236.4,187.0 240.5,188.6 244.4,190.3 248.2,192.1 251.9,193.9 255.5,195.8 258.9,197.8 262.1,199.9 265.2,202.0 268.1,204.2 270.8,206.5 273.4,208.8 275.8,211.1 278.1,213.5 280.1,216.0 282.0,218.5 283.6,221.0 285.1,223.5 286.4,226.1 287.5,228.7 288.4,231.4 289.1,234.0 289.6,236.7 289.9,239.3 290.0,242.0" fill="none" stroke="#60a5fa" stroke-width="2.6"/>
+
+    <!-- Expanding concentric circles centered at p -->
+    <circle cx="296.0" cy="144.0" r="34.0" fill="none" stroke="#475569" stroke-width="1.2" stroke-dasharray="3,3"/>
+    <circle cx="296.0" cy="144.0" r="65.3" fill="none" stroke="#34d399" stroke-width="2" stroke-dasharray="5,3"/>
+
+    <!-- Shared tangent line at q -->
+    <line x1="211.9" y1="167.7" x2="309.5" y2="230.3" stroke="#fbbf24" stroke-width="1.8"/>
+
+    <!-- Collinear normal q -> p -->
+    <line x1="260.7" y1="199.0" x2="292.0" y2="148.0" stroke="#34d399" stroke-width="2.4" marker-end="url(#ln-green)"/>
+
+    <circle cx="260.7" cy="199.0" r="4.8" fill="#60a5fa"/>
+    <text x="246.7" y="217.0" fill="#93c5fd" font-size="12" font-weight="700">q</text>
+    <circle cx="296.0" cy="144.0" r="4.8" fill="#fbbf24"/>
+    <text x="305.0" y="148.0" fill="#fbbf24" font-size="12" font-weight="700">p</text>
+
+    <text x="68" y="226" fill="#93c5fd" font-size="11.5" font-weight="700">f(q) = 0</text>
+    <text x="312" y="218" fill="#6ee7b7" font-size="10.5">first touch!</text>
+    <text x="20" y="294" fill="#cbd5e1" font-size="11">Shared tangent ⇔ parallel normals: p − q = t · ∇f(q).</text>
+  </g>
+
+  <line x1="440" y1="20" x2="440" y2="295" stroke="#2a3345" stroke-width="1.5"/>
+
+  <!-- Panel 2: Newton-Raphson Tangent Jump -->
+  <g>
+    <text x="462" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Newton-Raphson Root Finding (g(x*) = 0)</text>
+    <text x="462" y="46" fill="#94a3b8" font-size="11.5">Follow the tangent slope g'(x_k) straight to the x-axis</text>
+
+    <!-- Axes -->
+    <line x1="485.0" y1="76.0" x2="485.0" y2="260.0" stroke="#475569" stroke-width="1.4"/>
+    <line x1="485.0" y1="209.2" x2="845.0" y2="209.2" stroke="#64748b" stroke-width="1.4"/>
+    <text x="467.0" y="213.2" fill="#94a3b8" font-size="10.5">0</text>
+    <text x="849.0" y="213.2" fill="#94a3b8" font-size="11">x</text>
+
+    <!-- Curve g(x) -->
+    <polyline points="485.0,91.9 488.6,96.3 492.2,100.6 495.8,104.8 499.4,108.9 503.0,112.9 506.6,116.7 510.2,120.4 513.8,124.1 517.4,127.6 521.0,131.0 524.6,134.3 528.2,137.5 531.8,140.6 535.4,143.7 539.0,146.6 542.6,149.5 546.2,152.2 549.8,154.9 553.4,157.5 557.0,160.1 560.6,162.5 564.2,164.9 567.8,167.2 571.4,169.5 575.0,171.7 578.6,173.8 582.2,175.8 585.8,177.8 589.4,179.8 593.0,181.7 596.6,183.5 600.2,185.3 603.8,187.0 607.4,188.7 611.0,190.3 614.6,191.9 618.2,193.4 621.8,194.9 625.4,196.3 629.0,197.7 632.6,199.1 636.2,200.4 639.8,201.7 643.4,202.9 647.0,204.1 650.6,205.3 654.2,206.4 657.8,207.5 661.4,208.6 665.0,209.6 668.6,210.7 672.2,211.6 675.8,212.6 679.4,213.5 683.0,214.4 686.6,215.3 690.2,216.1 693.8,216.9 697.4,217.7 701.0,218.5 704.6,219.3 708.2,220.0 711.8,220.7 715.4,221.4 719.0,222.0 722.6,222.7 726.2,223.3 729.8,223.9 733.4,224.5 737.0,225.1 740.6,225.7 744.2,226.2 747.8,226.7 751.4,227.2 755.0,227.7 758.6,228.2 762.2,228.7 765.8,229.1 769.4,229.6 773.0,230.0 776.6,230.4 780.2,230.8 783.8,231.2 787.4,231.6 791.0,231.9 794.6,232.3 798.2,232.6 801.8,233.0 805.4,233.3 809.0,233.6 812.6,233.9 816.2,234.2 819.8,234.5 823.4,234.8 827.0,235.1 830.6,235.3 834.2,235.6 837.8,235.8 841.4,236.1 845.0,236.3" fill="none" stroke="#38bdf8" stroke-width="2.6"/>
+
+    <!-- Vertical drop from x0 to curve + tangent line x0 -> x1 -->
+    <line x1="537.4" y1="209.2" x2="537.4" y2="145.3" stroke="#475569" stroke-width="1.3" stroke-dasharray="3,3"/>
+    <line x1="537.4" y1="145.3" x2="615.8" y2="209.2" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5,3"/>
+
+    <!-- Step 1: x1 -> curve -> tangent -> x2 -->
+    <line x1="615.8" y1="209.2" x2="615.8" y2="192.4" stroke="#475569" stroke-width="1.3" stroke-dasharray="3,3"/>
+    <line x1="615.8" y1="192.4" x2="655.3" y2="209.2" stroke="#c084fc" stroke-width="2" stroke-dasharray="4,2"/>
+
+    <!-- Points -->
+    <circle cx="537.4" cy="145.3" r="4.2" fill="#fbbf24"/>
+    <circle cx="537.4" cy="209.2" r="3.6" fill="#fbbf24"/>
+    <text x="529.4" y="227.2" fill="#fde68a" font-size="11" font-weight="700">x₀</text>
+
+    <circle cx="615.8" cy="209.2" r="4" fill="#c084fc"/>
+    <text x="607.8" y="227.2" fill="#d8b4fe" font-size="11" font-weight="700">x₁</text>
+
+    <circle cx="663.6" cy="209.2" r="5.2" fill="#34d399"/>
+    <text x="671.6" y="199.2" fill="#6ee7b7" font-size="11.5" font-weight="700">x* (root)</text>
+    <text x="549.4" y="143.3" fill="#fde68a" font-size="10.5">tangent slope g'(x₀)</text>
+
+    <text x="462" y="294" fill="#cbd5e1" font-size="11">xₖ₊₁ = xₖ − g(xₖ)/g'(xₖ) doubles accuracy each step.</text>
+  </g>
+</svg>
+    </div>
+  </section>
+
+  <section id="shaders-math">
+    <h2>5. Shader Essentials: <code>fwidth()</code> &amp; Premultiplied Linear Alpha</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>The GPU always shades pixels in 2&#x00D7;2 blocks, so it can compare any value with the pixel right next door for free (fwidth) to know how wide 1 screen pixel is at any zoom level. Meanwhile, storing colors already multiplied by their opacity (premultiplied alpha) stops transparent borders from bleeding ugly dark fringes when blended or scaled.</p>
+    </div>
+    <p>Two GPU-specific concepts appear across <code>res/shaders/*.frag</code> and will come up again in the Lighting stage:</p>
+    <div class="syms">
+      <div class="syms-title">Variables — Screen-Space Derivatives &amp; Compositing</div>
+      <table>
+        <tr><td>v</td><td>Any interpolated fragment shader value (e.g. <code>v_edge</code> in <code>mesh.frag</code> or SDF glyph distance in <code>quad_font.frag</code>).</td></tr>
+        <tr><td>dFdx(v), dFdy(v)</td><td>How much <code>v</code> changes between adjacent horizontal/vertical pixels in the GPU's 2&#x00D7;2 fragment quad.</td></tr>
+        <tr><td>fwidth(v)</td><td><code>|dFdx(v)| + |dFdy(v)|</code>: approximate change in <code>v</code> across 1 screen pixel.</td></tr>
+        <tr><td>C<sub>rgb</sub>, &#x03B1;</td><td>Linear RGB color channels and opacity in <code>[0, 1]</code>.</td></tr>
+        <tr><td>C<sub>premul</sub></td><td>Premultiplied color <code>(C<sub>rgb</sub> &#x00B7; &#x03B1;, &#x03B1;)</code>: color already weighted by opacity.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mtext>Pixel-independent AA:</mtext><mspace width="1em"/>
+              <msub><mi>d</mi><mtext>px</mtext></msub>
+              <mo>=</mo>
+              <mfrac><msub><mi>d</mi><mtext>units</mtext></msub><mrow><mi>max</mi><mo>(</mo><mi>fwidth</mi><mo>(</mo><mi>v</mi><mo>)</mo><mo>,</mo><mspace width="0.3em"/><msup><mn>10</mn><mrow><mo>&#x2212;</mo><mn>4</mn></mrow></msup><mo>)</mo></mrow></mfrac>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mtext>Premultiplied source-over:</mtext><mspace width="1em"/>
+              <msub><mi>C</mi><mtext>out</mtext></msub>
+              <mo>=</mo>
+              <msub><mi>C</mi><mtext>src</mtext></msub>
+              <mo>+</mo>
+              <msub><mi>C</mi><mtext>dst</mtext></msub><mo>&#x22C5;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>&#x03B1;</mi><mtext>src</mtext></msub><mo>)</mo>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note"><strong>Why premultiplied + linear?</strong> When filtering textures or blending semi-transparent FBOs (<code>render_target</code>), straight alpha bleeds transparent black RGB into edges creating dark halos. Premultiplied linear blending (<code>GL_ONE, GL_ONE_MINUS_SRC_ALPHA</code> with <code>GL_FRAMEBUFFER_SRGB</code>) eliminates dark fringes and makes nested offscreen targets associative.</div>
+    </div>
+  </section>
+
+
+  <footer>
+    <a href="index.html">&#x2190; Back to Locus Algorithms Index</a>
+  </footer>
+</div>
+</body>
+</html>

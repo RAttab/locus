@@ -10,6 +10,9 @@
 //   2 = line       (aux0 = [px] half_len, [px] half_w, 0, 0; meta.w = cap enum)
 //   3 = circle     (aux0 = [px] inner_r, [px] stroke_px, [rad] spread, falloff;
 //                   aux1.zw = [px] core_r, halo_falloff; meta.w = stroke RGBA8)
+//   4 = ellipse    (rect.zw = [px] (rx, ry);
+//                   aux0 = [px] inner_rx, inner_ry, stroke_px, 0;
+//                   meta.w = stroke RGBA8)
 //
 // Common fields:
 //   rect = (cx [px], cy [px], half_w [px], half_h [px])

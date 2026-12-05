@@ -1,0 +1,713 @@
+/* tri_test.c
+   Rémi Attab (remi.attab@gmail.com), 04 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static void tri_check_valid_mesh(
+        struct test_loc loc,
+        const struct poly *poly,
+        const struct mesh *mesh,
+        bool check_area,
+        double area_eps,
+        bool check_centroids)
+{
+    test_scope_push(loc, "verts=%zu elems=%zu", mesh->verts.len, mesh->elems.len);
+    expect(!mesh->edge_aa);
+    expect_gt(mesh->verts.len, 0U);
+    expect_gt(mesh->elems.len, 0U);
+    expect_eq(mesh->elems.len % 3, 0U);
+
+    for (size_t i = 0; i < mesh->verts.len; ++i) {
+        struct mesh_vert v = mesh->verts.v[i];
+        expect_f(pt_finite(mesh_vert_pt(v)), "non-finite vert %zu", i);
+        expect_f(f64_all_finite((double) v.u, (double) v.v, (double) v.edge),
+                "non-finite uv/edge vert %zu", i);
+        expect_near(v.edge, 0.0, 0.0);
+        expect_ge_f(v.u, -1e-6f, "vert %zu u=%g", i, v.u);
+        expect_le_f(v.u, 1.0f + 1e-6f, "vert %zu u=%g", i, v.u);
+        expect_ge_f(v.v, -1e-6f, "vert %zu v=%g", i, v.v);
+        expect_le_f(v.v, 1.0f + 1e-6f, "vert %zu v=%g", i, v.v);
+    }
+
+    for (size_t i = 0; i < mesh->elems.len; ++i)
+        expect_lt_f(mesh->elems.v[i], mesh->verts.len, "elem %zu out of range", i);
+
+    double area_sum = 0.0;
+    for (size_t i = 0; i + 2 < mesh->elems.len; i += 3) {
+        uint32_t i0 = mesh->elems.v[i];
+        uint32_t i1 = mesh->elems.v[i + 1];
+        uint32_t i2 = mesh->elems.v[i + 2];
+        if (i0 >= mesh->verts.len || i1 >= mesh->verts.len || i2 >= mesh->verts.len)
+            continue;
+
+        struct pt a = mesh_vert_pt(mesh->verts.v[i0]);
+        struct pt b = mesh_vert_pt(mesh->verts.v[i1]);
+        struct pt c = mesh_vert_pt(mesh->verts.v[i2]);
+        double o = pt_orient(a, b, c);
+        expect_ge_f(o, -1e-9, "inverted tri %zu orient=%g", i / 3, o);
+        area_sum += 0.5 * fabs(o);
+
+        if (check_centroids && o > 1e-10) {
+            double max_x = locus_max(fabs(a.x), locus_max(fabs(b.x), fabs(c.x)));
+            double max_y = locus_max(fabs(a.y), locus_max(fabs(b.y), fabs(c.y)));
+            double coord_scale = locus_max(1.0, locus_max(max_x, max_y));
+            double max_edge = locus_max(pt_dist(a, b), locus_max(pt_dist(b, c), pt_dist(c, a)));
+            // Anchor centroid at `a` to preserve precision when |coord| is large, and
+            // skip sub-precision slivers whose height <= ~8 ULPs where no representable
+            // double centroid exists strictly inside all three edges.
+            if (max_edge > 0.0 && (o / max_edge) > 8.0 * DBL_EPSILON * coord_scale) {
+                struct pt cen = make_pt(
+                        a.x + ((b.x - a.x) + (c.x - a.x)) / 3.0,
+                        a.y + ((b.y - a.y) + (c.y - a.y)) / 3.0);
+                if (pt_orient(a, b, cen) > 0.0 &&
+                    pt_orient(b, c, cen) > 0.0 &&
+                    pt_orient(c, a, cen) > 0.0) {
+                    expect_f(poly_contains(poly, cen),
+                            "tri %zu centroid (%g,%g) outside poly", i / 3, cen.x, cen.y);
+                }
+            }
+        }
+    }
+
+    if (check_area)
+        expect_near(area_sum, poly_area(poly), area_eps);
+
+    test_scope_pop();
+}
+
+
+// -----------------------------------------------------------------------------
+// convex, pentagram guard, & concave
+// -----------------------------------------------------------------------------
+
+static void t_tri_convex_and_pentagram(void)
+{
+    // Convex rect -> O(n) fan: 4 verts, 2 tris.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 10.0, 20.0, 100.0, 50.0, poly_ring_outer);
+
+        locus_cleanup(mesh_free) struct mesh mesh = { .edge_aa = true };
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-9, true);
+        expect_eq(mesh.verts.len, 4U);
+        expect_eq(mesh.elems.len, 6U);
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            expect_eq(mesh.verts.v[i].u, 0.0f);
+            expect_eq(mesh.verts.v[i].v, 0.0f);
+        }
+
+        // Planar [0..1] bbox UV bake via mesh_uv().
+        mesh_uv(&mesh, (struct mesh_tile) {0});
+        expect_near(mesh.verts.v[0].u, 0.0, 1e-6);
+        expect_near(mesh.verts.v[0].v, 0.0, 1e-6);
+        expect_near(mesh.verts.v[1].u, 1.0, 1e-6);
+        expect_near(mesh.verts.v[1].v, 0.0, 1e-6);
+        expect_near(mesh.verts.v[2].u, 1.0, 1e-6);
+        expect_near(mesh.verts.v[2].v, 1.0, 1e-6);
+        expect_near(mesh.verts.v[3].u, 0.0, 1e-6);
+        expect_near(mesh.verts.v[3].v, 1.0, 1e-6);
+
+        // Rotated repeating tile UV bake (+pi/2 CW in Y-down):
+        // (110, 20) rel (10, 20) = (100, 0) -> lx = 0, ly = -100 -> u = 0, v = -10.
+        mesh_uv(&mesh, (struct mesh_tile) {
+            .x = 10.0, .y = 20.0, .w = 20.0, .h = 10.0, .angle = (float) (0.5 * M_PI),
+        });
+        expect_near(mesh.verts.v[0].u, 0.0, 1e-5);
+        expect_near(mesh.verts.v[0].v, 0.0, 1e-5);
+        expect_near(mesh.verts.v[1].u, 0.0, 1e-5);
+        expect_near(mesh.verts.v[1].v, -10.0, 1e-5);
+
+        // Non-finite tile is ignored without corrupting existing UVs.
+        mesh_uv(&mesh, (struct mesh_tile) { .x = NAN, .w = 10.0, .h = 10.0 });
+        expect_near(mesh.verts.v[1].v, -10.0, 1e-5);
+    }
+
+    // Rotated ellipse -> O(n) fan: exact N-2 triangles.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ellipse(&p, make_pt(200.0, 150.0), 80.0, 40.0, 0.4, 0.25, poly_ring_outer);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-7, true);
+        expect_eq(mesh.elems.len, (mesh.verts.len - 2) * 3);
+    }
+
+    // Self-intersecting CW pentagram: every corner has orient > 0, yet Y-reversals == 4 > 2!
+    // Must reject the O(n) fan fast-path (a fan from v0 would emit 3 convex-hull-covering tris).
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        struct pt star[5] = {0};
+        for (size_t i = 0; i < 5; ++i) {
+            double a = (double) ((i * 2) % 5) * (2.0 * M_PI / 5.0) + 0.314;
+            star[i] = make_pt(100.0 * cos(a), 100.0 * sin(a));
+        }
+        poly_add_ring(&p, star, 5, poly_ring_outer);
+
+        // Verify all 5 corners are strictly CW convex (so only Y-reversal check catches it!).
+        for (size_t i = 0; i < 5; ++i) {
+            expect_gt(pt_orient(star[(i + 4) % 5], star[i], star[(i + 1) % 5]), 0.0);
+        }
+
+        // Fast-path fan from v0 would make v0 the apex of all 3 triangles.
+        // Verify the Y-reversal pentagram guard rejected the fan fast-path!
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, false, 0.0, false);
+
+        size_t v0_uses = 0;
+        for (size_t i = 0; i < mesh.elems.len; ++i)
+            if (mesh.elems.v[i] == 0U) v0_uses++;
+        expect_lt(v0_uses, mesh.elems.len / 3);
+    }
+}
+
+static void t_tri_concave_shapes(void)
+{
+    // Deep invading spike (Panel 1 of algos/polygons.html).
+    {
+        static const struct pt pts[] = {
+            { 55.0, 75.0 },
+            { 355.0, 75.0 },
+            { 355.0, 335.0 },
+            { 55.0, 335.0 },
+            { 55.0, 255.0 },
+            { 275.0, 165.0 }, // Invades triangle(v0, v1, v2)
+            { 55.0, 175.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, pts, array_len(pts), poly_ring_auto);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-8, true);
+    }
+
+    // Concave comb with 5 teeth.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_begin_ring(&p, poly_ring_outer);
+        poly_push(&p, make_pt(0.0, 0.0));
+        for (int i = 0; i < 5; ++i) {
+            double x = (double) i * 40.0;
+            poly_push(&p, make_pt(x + 20.0, 0.0));
+            poly_push(&p, make_pt(x + 20.0, 80.0));
+            poly_push(&p, make_pt(x + 30.0, 80.0));
+            poly_push(&p, make_pt(x + 30.0, 0.0));
+        }
+        poly_push(&p, make_pt(220.0, 0.0));
+        poly_push(&p, make_pt(220.0, 120.0));
+        poly_push(&p, make_pt(0.0, 120.0));
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-8, true);
+    }
+
+    // Spiral corridor (CCW caller winding to verify auto-reversal).
+    {
+        static const struct pt spiral[] = {
+            { 0.0, 0.0 },
+            { 0.0, 200.0 },
+            { 200.0, 200.0 },
+            { 200.0, 20.0 },
+            { 40.0, 20.0 },
+            { 40.0, 160.0 },
+            { 160.0, 160.0 },
+            { 160.0, 60.0 },
+            { 80.0, 60.0 },
+            { 80.0, 120.0 },
+            { 120.0, 120.0 },
+            { 120.0, 80.0 },
+            { 140.0, 80.0 },
+            { 140.0, 140.0 },
+            { 60.0, 140.0 },
+            { 60.0, 40.0 },
+            { 180.0, 40.0 },
+            { 180.0, 180.0 },
+            { 20.0, 180.0 },
+            { 20.0, 0.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, spiral, array_len(spiral), poly_ring_auto);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-7, true);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// holes, islands, & Morton Z-order
+// -----------------------------------------------------------------------------
+
+static void t_tri_holes_and_islands(void)
+{
+    // Two side-by-side holes (left hole's +X ray hits right hole!).
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 0.0, 0.0, 300.0, 200.0, poly_ring_outer);
+
+        static const struct pt hole_left[] = {
+            { 40.0, 60.0 }, { 100.0, 60.0 }, { 120.0, 100.0 },
+            { 100.0, 140.0 }, { 40.0, 140.0 },
+        };
+        static const struct pt hole_right[] = {
+            { 170.0, 50.0 }, { 230.0, 50.0 }, { 250.0, 100.0 },
+            { 230.0, 150.0 }, { 170.0, 150.0 },
+        };
+        poly_add_ring(&p, hole_left, array_len(hole_left), poly_ring_hole);
+        poly_add_ring(&p, hole_right, array_len(hole_right), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-7, true);
+    }
+
+    // Two vertically stacked holes both bridging to the SAME outer vertex M=(200, 0).
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 0.0, 0.0, 200.0, 200.0, poly_ring_auto);
+        poly_add_rect(&p, 40.0, 20.0, 100.0, 50.0, poly_ring_auto);
+        poly_add_rect(&p, 40.0, 110.0, 100.0, 50.0, poly_ring_auto);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-7, true);
+    }
+
+    // Hole sharing a vertex with outer boundary (K == M).
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 0.0, 0.0, 100.0, 100.0, poly_ring_outer);
+        static const struct pt hole[] = {
+            { 30.0, 30.0 }, { 100.0, 50.0 }, { 30.0, 70.0 },
+        };
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-7, true);
+    }
+
+    // 3 holes: leftmost hole's visibility wedge spans two closer holes on right.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 0.0, 0.0, 400.0, 300.0, poly_ring_outer);
+        poly_add_rect(&p, 29.0, 174.0, 52.0, 48.0, poly_ring_hole);
+        poly_add_ellipse(&p, make_pt(145.0, 110.0), 16.0, 12.0, 0.2, 0.5, poly_ring_hole);
+        poly_add_ellipse(&p, make_pt(235.0, 117.0), 22.0, 14.0, 0.2, 0.5, poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-6, true);
+    }
+
+    // 4-level nesting with mixed caller windings: outer (CCW) -> hole (CW) -> island (CCW) -> hole (CW).
+    {
+        static const struct pt ccw_outer[] = {
+            { 0.0, 0.0 }, { 0.0, 400.0 }, { 400.0, 400.0 }, { 400.0, 0.0 },
+        };
+        static const struct pt ccw_island[] = {
+            { 100.0, 100.0 }, { 100.0, 300.0 }, { 300.0, 300.0 }, { 300.0, 100.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, ccw_outer, array_len(ccw_outer), poly_ring_auto);
+        poly_add_rect(&p, 40.0, 40.0, 320.0, 320.0, poly_ring_auto);   // CW hole
+        poly_add_ring(&p, ccw_island, array_len(ccw_island), poly_ring_auto);
+        poly_add_rect(&p, 150.0, 150.0, 100.0, 100.0, poly_ring_auto); // CW hole-in-island
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-6, true);
+    }
+}
+
+static void t_tri_large_morton(void)
+{
+    // Curved room + two elliptical holes (> 200 vertices -> Morton Z-order path).
+    locus_cleanup(poly_free) struct poly p = {0};
+    poly_begin_ring(&p, poly_ring_outer);
+    poly_push(&p, make_pt(100.0, 100.0));
+    poly_bulge_to(&p, make_pt(500.0, 100.0), 0.45, 0.1);
+    poly_quad_to(&p, make_pt(560.0, 260.0), make_pt(500.0, 420.0), 0.1);
+    poly_cubic_to(&p, make_pt(360.0, 480.0), make_pt(220.0, 380.0), make_pt(100.0, 420.0), 0.1);
+    poly_add_ellipse(&p, make_pt(220.0, 260.0), 65.0, 40.0, 0.3, 0.05, poly_ring_hole);
+    poly_add_ellipse(&p, make_pt(380.0, 260.0), 55.0, 45.0, -0.25, 0.05, poly_ring_hole);
+
+    expect_gt(p.verts.len, 100U);
+
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    expect(poly_triangulate(&p, &mesh));
+    tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-5, true);
+}
+
+
+// -----------------------------------------------------------------------------
+// degeneracies, huge world coords, & 3-pass recovery
+// -----------------------------------------------------------------------------
+
+static void t_tri_degenerates_and_recovery(void)
+{
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+
+    // Null & empty.
+    expect(!poly_triangulate(nullptr, &mesh));
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        arr_push(&mesh.verts, (struct mesh_vert) { .x = 1.0, .y = 1.0 });
+        arr_push(&mesh.elems, 0U);
+        mesh.edge_aa = true;
+        expect(!poly_triangulate(&p, &mesh));
+        expect_eq(mesh.verts.len, 0U);
+        expect_eq(mesh.elems.len, 0U);
+        expect(!mesh.edge_aa);
+
+        // < 3 vertices & zero-area collinear ring.
+        poly_push(&p, make_pt(0.0, 0.0));
+        poly_push(&p, make_pt(10.0, 0.0));
+        poly_push(&p, make_pt(20.0, 0.0));
+        expect(!poly_triangulate(&p, &mesh));
+
+        // NaN vertex rejected cleanly.
+        poly_clear(&p);
+        poly_add_rect(&p, 0.0, 0.0, 50.0, 50.0, poly_ring_outer);
+        p.verts.v[1].y = NAN;
+        expect(!poly_triangulate(&p, &mesh));
+    }
+
+    // Collinear spikes & consecutive duplicate vertices stripped cleanly.
+    {
+        static const struct pt pts[] = {
+            { 0.0, 0.0 },
+            { 0.0, 0.0 },
+            { 50.0, 0.0 },
+            { 120.0, 0.0 }, // Collinear spike out to 120 and back to 100
+            { 100.0, 0.0 },
+            { 100.0, 100.0 },
+            { 50.0, 100.0 },
+            { 0.0, 100.0 },
+            { 0.0, 0.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, pts, array_len(pts), poly_ring_outer);
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-8, true);
+    }
+
+    // Stray uncontained hole alone -> false; with valid outer -> outer triangulates cleanly.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 200.0, 200.0, 40.0, 40.0, poly_ring_hole);
+        expect(!poly_triangulate(&p, &mesh));
+
+        poly_add_rect(&p, 0.0, 0.0, 100.0, 100.0, poly_ring_outer);
+        expect(poly_triangulate(&p, &mesh));
+        expect_eq(mesh.elems.len, 6U);
+        double area_sum = 0.0;
+        for (size_t i = 0; i + 2 < mesh.elems.len; i += 3) {
+            area_sum += 0.5 * fabs(pt_orient(
+                    mesh_vert_pt(mesh.verts.v[mesh.elems.v[i]]),
+                    mesh_vert_pt(mesh.verts.v[mesh.elems.v[i + 1]]),
+                    mesh_vert_pt(mesh.verts.v[mesh.elems.v[i + 2]])));
+        }
+        expect_near(area_sum, 10000.0, 1e-7);
+    }
+
+    // Huge ~2^31 world coordinates preserve exact untouched doubles in out->verts.
+    {
+        double base = (double) (1ULL << 31);
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, base, base, 200.0, 120.0, poly_ring_outer);
+        poly_add_rect(&p, base + 40.0, base + 30.0, 50.0, 40.0, poly_ring_hole);
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-3, true);
+        expect(pt_eq(mesh_vert_pt(mesh.verts.v[0]), make_pt(base, base)));
+    }
+
+    // Asymmetric self-intersecting bowtie triggers recovery and terminates cleanly.
+    {
+        static const struct pt bowtie[] = {
+            { 0.0, 0.0 },
+            { 140.0, 100.0 },
+            { 100.0, 0.0 },
+            { 0.0, 60.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, bowtie, array_len(bowtie), poly_ring_outer);
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, false, 0.0, false);
+    }
+}
+
+static void t_tri_precision_and_bridging_regression(void)
+{
+    // 1. Sub-precision 1-ULP and 2-ULP adjacent holes near 2^31 must triangulate
+    //    cleanly without spurious centroid containment failures.
+    {
+        double base = (double) (1ULL << 31);
+        double y_top_1ulp = nextafter(base + 100.0, INFINITY);
+        double y_top_2ulp = nextafter(y_top_1ulp, INFINITY);
+        double hole2_ys[2] = { y_top_1ulp, y_top_2ulp };
+        for (size_t i = 0; i < array_len(hole2_ys); ++i) {
+            locus_cleanup(poly_free) struct poly p = {0};
+            poly_add_rect(&p, base, base, 400.0, 300.0, poly_ring_outer);
+            poly_add_rect(&p, base + 55.0, base + 60.0, 40.0, 40.0, poly_ring_hole);
+            poly_add_rect(&p, base + 145.0, hole2_ys[i], 40.0, 40.0, poly_ring_hole);
+
+            locus_cleanup(mesh_free) struct mesh mesh = {0};
+            expect(poly_triangulate(&p, &mesh));
+            tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-3, true);
+        }
+    }
+
+    // 2. Tiny disjoint triangles far apart inside a large bounding span must
+    //    scale their minimum-area check per ring instead of global span.
+    {
+        static const struct pt tri_a[] = {
+            { 20.0, 20.0 }, { 20.0 + 1e-7, 20.0 }, { 20.0, 20.0 + 1e-7 },
+        };
+        static const struct pt tri_b[] = {
+            { 30.0, 30.0 }, { 30.0 + 1e-7, 30.0 }, { 30.0, 30.0 + 1e-7 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, tri_a, array_len(tri_a), poly_ring_outer);
+        poly_add_ring(&p, tri_b, array_len(tri_b), poly_ring_outer);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        expect_eq(mesh.elems.len, 6U);
+        expect_near(poly_area(&p), 1e-14, 1e-18);
+    }
+
+    // 3. Auto-role hole sharing a topmost pinch vertex with a 1e-8 Y-step sliver
+    //    must find a valid interior point from a taller Y-slab.
+    {
+        static const struct pt outer[] = {
+            { -90.0, -90.0 }, { 90.0, -90.0 }, { 90.0, 90.0 }, { -90.0, 90.0 },
+        };
+        static const struct pt hole[] = {
+            { -90.0, -90.0 }, { -89.999999, -90.0 + 1e-8 }, { -40.0, 0.0 }, { -90.0, 0.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_auto);
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_auto);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+        expect(!poly_contains(&p, make_pt(-70.0, -20.0)));
+    }
+
+    // 4. Multiple holes and an outer reflex corner aligned along a quantized
+    //    slope: bridge visibility tightening avoids overlapping earlier bridges.
+    {
+        static const struct pt outer[] = {
+            { -64.705882338439613, -88.23529412924831 },
+            { 64.705882338439613, 41.176470547630917 },
+            { 29.411764726184542, 21.92513366821906 },
+            { 29.411764726184542, 64.705882387744929 },
+            { -64.705882338439613, 100.0 },
+        };
+        static const struct pt hole1[] = {
+            { 5.8823529846811586, 9.0909090819444885 },
+            { 5.8823529846811586, 17.647058806127536 },
+            { 17.647058855432848, 17.647058806127536 },
+            { 17.647058855432848, 15.508021375081774 },
+        };
+        static const struct pt hole2[] = {
+            { -29.411764726184542, -10.16042779746737 },
+            { -29.411764726184542, 17.647058806127536 },
+            { -5.8823528860705326, 17.647058806127536 },
+            { -5.8823528860705326, 2.6737967888072024 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole1, array_len(hole1), poly_ring_hole);
+        poly_add_ring(&p, hole2, array_len(hole2), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
+
+    // 5. Narrow 1e-7 pinch corridor turning into a concave pocket: earcut must
+    //    reject invading convex sliver tips and split-diagonal must keep CW area.
+    {
+        static const struct pt ring16[] = {
+            { -100.0000000372529, -100.0 },
+            { 60.000000018626451, -70.000000018626451 },
+            { 80.000000037252903, -90.000000037252903 },
+            { 30.000000037252903, 40.000000037252903 },
+            { 14.000000022351742, 13.999999966472387 },
+            { -20.000000055879354, -20.000000018626451 },
+            { -30.000000018626451, -20.000000018626451 },
+            { -30.000000018626451, -30.000000074505806 },
+            { -29.999999925494194, -29.999999981373549 },
+            { -19.999999962747097, -29.999999981373549 },
+            { -19.999999962747097, -20.000000018626451 },
+            { 13.999999929219484, 13.99999987334013 },
+            { -50.000000037252903, -90.000000037252903 },
+            { -89.999999981373549, -90.000000037252903 },
+            { -39.999999981373549, -40.000000037252903 },
+            { -39.999999981373549, -39.999999944120646 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, ring16, array_len(ring16), poly_ring_outer);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, false);
+    }
+
+    // 6. Hole and outer wall separated by 1e-7 across a bridge vertex must not
+    //    split off an inverted negative-area hole loop during Pass 2 recovery.
+    {
+        static const struct pt outer[] = {
+            { -100.0000000372529, -100.0 },
+            { 80.000000037252903, -90.000000037252903 },
+            { 30.000000037252903, 40.000000037252903 },
+            { 14.000000022351742, 13.999999966472387 },
+            { -10.0, -9.999999962747097 },
+            { -30.000000018626451, -9.999999962747097 },
+            { -30.000000018626451, -29.999999981373549 },
+            { 19.999999981373549, -29.999999981373549 },
+            { 19.999999981373549, -40.000000037252903 },
+            { -19.230769239366055, -40.000000037252903 },
+            { -50.000000037252903, -90.000000037252903 },
+            { -89.999999981373549, -90.000000037252903 },
+            { -39.999999981373549, -40.000000037252903 },
+            { -39.999999981373549, -39.999999944120646 },
+        };
+        static const struct pt hole[] = {
+            { -9.9999999068677425, -9.999999962747097 },
+            { 13.999999929219484, 13.99999987334013 },
+            { -0.76923076063394547, -9.999999962747097 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, false);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+static struct pt tri_fuzz_pt(struct test_fuzz *fz, double base)
+{
+    if (test_fuzz_chance(fz, 1, 64)) {
+        static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
+        return make_pt(
+                bad[test_fuzz_index(fz, array_len(bad))],
+                test_fuzz_f64(fz, -100.0, 100.0));
+    }
+    if (test_fuzz_chance(fz, 1, 16)) {
+        return make_pt(
+                base + test_fuzz_f64(fz, -1e-4, 1e-4),
+                base + test_fuzz_f64(fz, -1e-4, 1e-4));
+    }
+    return make_pt(
+            base + test_fuzz_f64(fz, -500.0, 500.0),
+            base + test_fuzz_f64(fz, -500.0, 500.0));
+}
+
+static void tri_fuzz_one(struct test_fuzz *fz, struct poly *p, struct mesh *mesh)
+{
+    poly_clear(p);
+
+    static constexpr enum poly_ring_role roles[] = {
+        poly_ring_auto, poly_ring_outer, poly_ring_hole,
+    };
+
+    double base = test_fuzz_chance(fz, 1, 8) ? (double) (1ULL << 31) : 0.0;
+    bool injected_nonfinite = false;
+
+    if (test_fuzz_chance(fz, 1, 3)) {
+        // Structured room with strictly disjoint holes to verify bridging + Morton + area.
+        poly_add_rect(p, base, base, 400.0, 300.0, poly_ring_outer);
+        size_t nholes = test_fuzz_len(fz, 1, 4);
+        for (size_t h = 0; h < nholes; ++h) {
+            double cx = base + 55.0 + (double) h * 90.0;
+            double cy = base + test_fuzz_f64(fz, 55.0, 245.0);
+            double rx = test_fuzz_f64(fz, 10.0, 26.0);
+            double ry = test_fuzz_f64(fz, 10.0, 26.0);
+            if (test_fuzz_chance(fz, 1, 4)) {
+                double tol = test_fuzz_chance(fz, 1, 4) ? 0.05 : 0.5;
+                poly_add_ellipse(
+                        p, make_pt(cx, cy), rx, ry, 0.2, tol, poly_ring_hole);
+            }
+            else {
+                poly_add_rect(p, cx - rx, cy - ry, 2.0 * rx, 2.0 * ry, poly_ring_hole);
+            }
+        }
+        if (poly_triangulate(p, mesh))
+            tri_check_valid_mesh(test_loc_here(), p, mesh, true, 1e-3, true);
+        return;
+    }
+
+    size_t rings = test_fuzz_len(fz, 0, 5);
+    for (size_t r = 0; r < rings; ++r) {
+        enum poly_ring_role role = roles[test_fuzz_index(fz, array_len(roles))];
+        uint32_t idx = poly_begin_ring(p, role);
+        size_t n = test_fuzz_len(fz, 0, 32);
+        for (size_t i = 0; i < n; ++i) {
+            struct pt pt = tri_fuzz_pt(fz, base);
+            if (p->rings.v[idx].len > 0 && pt_finite(pt) && test_fuzz_chance(fz, 1, 8)) {
+                pt = p->verts.v[p->rings.v[idx].off + p->rings.v[idx].len - 1];
+            }
+            if (!pt_finite(pt)) injected_nonfinite = true;
+            arr_push(&p->verts, pt);
+            p->rings.v[idx].len++;
+        }
+    }
+
+    bool ok = poly_triangulate(p, mesh);
+    if (injected_nonfinite) expect(!ok);
+    if (ok) {
+        tri_check_valid_mesh(test_loc_here(), p, mesh, false, 0.0, false);
+    }
+    else {
+        expect_eq(mesh->verts.len, 0U);
+        expect_eq(mesh->elems.len, 0U);
+    }
+}
+
+static void t_tri_fuzz(void)
+{
+    locus_cleanup(poly_free) struct poly p = {0};
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        tri_fuzz_one(&fz, &p, &mesh);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case tri_tests[] = {
+    test_case(tri_convex_and_pentagram),
+    test_case(tri_concave_shapes),
+    test_case(tri_holes_and_islands),
+    test_case(tri_large_morton),
+    test_case(tri_degenerates_and_recovery),
+    test_case(tri_precision_and_bridging_regression),
+    test_fuzz_case(tri_fuzz),
+};

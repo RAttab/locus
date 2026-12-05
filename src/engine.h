@@ -7,6 +7,7 @@
 
 #include "common.h"
 #include "utils.h"
+#include "geom.h"
 
 #include "engine/types.h"
 #include "engine/engine.h"

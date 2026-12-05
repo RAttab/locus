@@ -16,6 +16,12 @@ constexpr size_t arr_init_cap = 8;
         void *data, size_t *cap, size_t elem, size_t need, size_t floor);
 [[nodiscard]] void *arr_raw_grow(
         void *data, size_t len, size_t *cap, size_t elem, size_t extra, size_t floor);
+size_t arr_raw_unique(
+        void *data, size_t len, size_t elem,
+        int (*cmp)(const void *, const void *));
+void arr_raw_reverse(void *data, size_t len, size_t elem);
+void arr_raw_erase(
+        void *data, size_t len, size_t elem, size_t off, size_t count);
 
 [[nodiscard]] inline bool arr_raw_aliases(
         const void *data, size_t cap, size_t elem, const void *ptr)
@@ -173,3 +179,93 @@ inline void arr_cleanup(void *raw)
     })
 #define arr_end(_a) \
     arr_end_impl((_a), locus_unique(a))
+
+#define arr_sort_impl(_a, _cmp, ua, ucmp)                       \
+    do {                                                        \
+        typeof(_a) ua = (_a);                                   \
+        int (*ucmp)(const void *, const void *) = (_cmp);       \
+        if (ua->len > 1) qsort(ua->v, ua->len, sizeof(*ua->v), ucmp); \
+    } while (false)
+#define arr_sort(_a, _cmp) \
+    arr_sort_impl((_a), (_cmp), locus_unique(a), locus_unique(cmp))
+
+#define arr_sort_r_impl(_a, _cmp, _ctx, ua, ucmp, uctx)         \
+    do {                                                        \
+        typeof(_a) ua = (_a);                                   \
+        int (*ucmp)(const void *, const void *, void *) = (_cmp); \
+        void *uctx = (_ctx);                                    \
+        if (ua->len > 1) qsort_r(ua->v, ua->len, sizeof(*ua->v), ucmp, uctx); \
+    } while (false)
+#define arr_sort_r(_a, _cmp, _ctx) \
+    arr_sort_r_impl((_a), (_cmp), (_ctx), locus_unique(a), locus_unique(cmp), locus_unique(ctx))
+
+// Compacts consecutive equal elements (cmp(a, b) == 0) in a sorted arr in-place.
+#define arr_unique_impl(_a, _cmp, ua, ucmp)                     \
+    do {                                                        \
+        typeof(_a) ua = (_a);                                   \
+        int (*ucmp)(const void *, const void *) = (_cmp);       \
+        ua->len = arr_raw_unique(ua->v, ua->len, sizeof(*ua->v), ucmp); \
+    } while (false)
+#define arr_unique(_a, _cmp) \
+    arr_unique_impl((_a), (_cmp), locus_unique(a), locus_unique(cmp))
+
+#define arr_reverse_slice_impl(_a, _off, _len, ua, uoff, ulen)          \
+    do {                                                                \
+        typeof(_a) ua = (_a);                                           \
+        size_t uoff = (_off);                                           \
+        size_t ulen = (_len);                                           \
+        assert(uoff <= ua->len && ulen <= ua->len - uoff);              \
+        if (ulen > 1) arr_raw_reverse(ua->v + uoff, ulen, sizeof(*ua->v)); \
+    } while (false)
+#define arr_reverse_slice(_a, _off, _len)                               \
+    arr_reverse_slice_impl(                                             \
+            (_a), (_off), (_len),                                       \
+            locus_unique(a), locus_unique(off), locus_unique(len))
+
+#define arr_reverse_impl(_a, ua)                                        \
+    do {                                                                \
+        typeof(_a) ua = (_a);                                           \
+        if (ua->len > 1) arr_raw_reverse(ua->v, ua->len, sizeof(*ua->v)); \
+    } while (false)
+#define arr_reverse(_a) \
+    arr_reverse_impl((_a), locus_unique(a))
+
+#define arr_resize_impl(_a, _len, ua, ulen)                             \
+    do {                                                                \
+        typeof(_a) ua = (_a);                                           \
+        size_t ulen = (_len);                                           \
+        if (ulen > ua->len) {                                           \
+            arr_reserve(ua, ulen);                                      \
+            assert(ua->v);                                              \
+            memset(ua->v + ua->len, 0, (ulen - ua->len) * sizeof(*ua->v)); \
+        }                                                               \
+        ua->len = ulen;                                                 \
+    } while (false)
+#define arr_resize(_a, _len) \
+    arr_resize_impl((_a), (_len), locus_unique(a), locus_unique(len))
+
+#define arr_erase_slice_impl(_a, _off, _len, ua, uoff, ulen)            \
+    do {                                                                \
+        typeof(_a) ua = (_a);                                           \
+        size_t uoff = (_off);                                           \
+        size_t ulen = (_len);                                           \
+        arr_raw_erase(ua->v, ua->len, sizeof(*ua->v), uoff, ulen);      \
+        ua->len -= ulen;                                                \
+    } while (false)
+#define arr_erase_slice(_a, _off, _len)                                 \
+    arr_erase_slice_impl(                                               \
+            (_a), (_off), (_len),                                       \
+            locus_unique(a), locus_unique(off), locus_unique(len))
+
+#define arr_erase(_a, _ix) arr_erase_slice((_a), (_ix), 1)
+
+#define arr_copy_impl(_dst, _src, udst, usrc)                           \
+    do {                                                                \
+        typeof(_dst) udst = (_dst);                                     \
+        typeof(_src) usrc = (_src);                                     \
+        if (unlikely((const void *) udst == (const void *) usrc)) break;\
+        udst->len = 0;                                                  \
+        (void) arr_append(udst, usrc->v, usrc->len);                    \
+    } while (false)
+#define arr_copy(_dst, _src) \
+    arr_copy_impl((_dst), (_src), locus_unique(dst), locus_unique(src))

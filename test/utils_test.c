@@ -38,10 +38,65 @@ static void utils_join_path(
 
 
 // -----------------------------------------------------------------------------
+// avl instantiations
+// -----------------------------------------------------------------------------
+
+struct avl_u64_ctx
+{
+    bool desc;
+};
+
+static inline int avl_u64_cmp(
+        const uint64_t *a, const uint64_t *b, const struct avl_u64_ctx *ctx)
+{
+    int c = (*a < *b) ? -1 : ((*a > *b) ? 1 : 0);
+    return (ctx && ctx->desc) ? -c : c;
+}
+
+#define avlx_name avl_u64
+#define avlx_type uint64_t
+#define avlx_ctx const struct avl_u64_ctx *
+#define avlx_cmp(a, b, ctx) avl_u64_cmp((a), (b), (ctx))
+#include "utils/avlx.h"
+
+struct avl_aug_val
+{
+    int64_t key;
+    int64_t weight;
+    int64_t sub_sum;
+    uint32_t sub_count;
+    uint32_t seq;
+};
+
+static inline int avl_aug_cmp(
+        const struct avl_aug_val *a, const struct avl_aug_val *b, int64_t)
+{
+    if (a->key != b->key) return (a->key < b->key) ? -1 : 1;
+    return 0;
+}
+
+#define avlx_name avl_aug
+#define avlx_type struct avl_aug_val
+#define avlx_ctx int64_t
+#define avlx_cmp(a, b, ctx) avl_aug_cmp((a), (b), (ctx))
+#define avlx_aug(n, l, r)                                                    \
+    do {                                                                     \
+        (n)->val.sub_sum = (n)->val.weight                                   \
+            + ((l) ? (l)->val.sub_sum : 0)                                   \
+            + ((r) ? (r)->val.sub_sum : 0);                                  \
+        (n)->val.sub_count = 1u                                              \
+            + ((l) ? (l)->val.sub_count : 0u)                                \
+            + ((r) ? (r)->val.sub_count : 0u);                               \
+    } while (false)
+#include "utils/avlx.h"
+
+
+// -----------------------------------------------------------------------------
 // suites
 // -----------------------------------------------------------------------------
 
 #include "utils/arr_test.c"
+#include "utils/avl_test.c"
 #include "utils/bits_test.c"
 #include "utils/color_test.c"
 #include "utils/config_test.c"
@@ -64,6 +119,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(arr),
+        test_suite(avl),
         test_suite(bits),
         test_suite(color),
         test_suite(config),
