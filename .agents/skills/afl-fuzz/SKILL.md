@@ -30,11 +30,12 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
 
 ## Running Campaigns
 
-`Makefile` wires `AFL_SKIP_CPUFREQ=1`, `ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0`, `UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1`, seed copy from `test/corpus/<case>/` (falling back to a `\0` seed), and output to `build/afl/out/<case>/default/`.
+`Makefile` wires `AFL_SKIP_CPUFREQ=1`, `LIBGL_ALWAYS_SOFTWARE=1` (forcing Mesa `llvmpipe` instead of `/dev/dri/renderD*` hardware DRM for headless GL harnesses), `ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0`, `UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1`, per-case `-t <ms>+` timeouts via `AFL_TIMEOUT` (`1000+` for `ux_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` default), seed copy from `test/corpus/<case>/` (falling back to a `\0` seed), and output to `build/afl/out/<case>/default/`.
 
-- **Single time-boxed run** (`AFL_NO_UI=1` suppresses TUI escape noise; `-V <secs>` sets duration; `-b <cpu>` pins a core):
+- **Single time-boxed run** (`AFL_NO_UI=1` suppresses TUI escape noise; `-V <secs>` sets duration; `-b <cpu>` pins a core; override `-t` with `AFL_TIMEOUT=<ms>+` or `AFL_ARGS="-t ..."`):
   ```sh
   AFL_NO_UI=1 make afl-<mod> CASE=<case> AFL_ARGS="-V 600 -b 20"
+  AFL_NO_UI=1 make afl-ux CASE=ux_fuzz AFL_TIMEOUT=2000+ AFL_ARGS="-V 600"
   ```
 - **Parallel campaigns across disjoint cases**: Check core count (`nproc`), build once via `make afl-build`, then launch one background command per case pinned to distinct `-b <cpu>` IDs (set `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds` above the `-V` limit so each campaign wakes you on completion without polling):
   ```sh
