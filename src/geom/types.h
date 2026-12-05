@@ -67,6 +67,18 @@ static inline struct pt pt_norm(struct pt a)
 static inline struct pt pt_perp_left(struct pt v) { return make_pt(v.y, -v.x); }
 static inline struct pt pt_perp_right(struct pt v) { return make_pt(-v.y, v.x); }
 
+// Y-down CW rotation matching pt_polar(): (cos_a, sin_a) = (cos(a), sin(a)).
+static inline struct pt pt_rot(struct pt p, double cos_a, double sin_a)
+{
+    return make_pt(p.x * cos_a - p.y * sin_a, p.x * sin_a + p.y * cos_a);
+}
+
+static inline struct pt pt_rot_around(
+        struct pt p, struct pt origin, double cos_a, double sin_a)
+{
+    return pt_add(origin, pt_rot(pt_sub(p, origin), cos_a, sin_a));
+}
+
 // > 0: CW right turn in Y-down; < 0: CCW left turn; 0: collinear.
 static inline double pt_orient(struct pt a, struct pt b, struct pt c)
 {
@@ -94,6 +106,14 @@ static inline bool bbox_is_nil(struct bbox r)
 static inline bool bbox_finite(struct bbox r) { return f64_all_finite(r.x0, r.y0, r.x1, r.y1); }
 static inline double bbox_w(struct bbox r) { return r.x1 - r.x0; }
 static inline double bbox_h(struct bbox r) { return r.y1 - r.y0; }
+static inline struct pt bbox_center(struct bbox r)
+{
+    return pt_mid(make_pt(r.x0, r.y0), make_pt(r.x1, r.y1));
+}
+static inline struct pt bbox_half(struct bbox r)
+{
+    return make_pt(0.5 * bbox_w(r), 0.5 * bbox_h(r));
+}
 static inline bool bbox_empty(struct bbox r) { return !bbox_finite(r) || r.x1 <= r.x0 || r.y1 <= r.y0; }
 static inline bool bbox_contains(struct bbox r, struct pt p)
 {

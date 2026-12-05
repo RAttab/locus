@@ -18,21 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Render — Reuse Geom Math in Renderer
-
-- **`[neon]` Audit `engine/render*.c` to reuse or extend `geom` math utilities (`engine/render*`)**:
-  - Inspect [`src/engine/render.c`](../src/engine/render.c),
-    [`src/engine/render_prim.c`](../src/engine/render_prim.c),
-    [`src/engine/render_mesh.c`](../src/engine/render_mesh.c), and
-    [`src/engine/render_text.c`](../src/engine/render_text.c) for hand-rolled
-    2D vector, rotation, bounding-box, projection, and midpoint math that can
-    reuse existing [`src/geom/types.h`](../src/geom/types.h) helpers (`pt_*`,
-    `bbox_*`) or promote clean shared 2D math helpers into `geom`.
-  - Refactor call sites without changing renderer behavior, add tests for any
-    new `geom` math helpers, and verify `make check` and `make fuzz-san`.
-
----
-
 ## Lighting — 2D Lighting & Height-Aware Shadows
 
 - **`[design]` Lighting & shadows learning artifact + renderer architecture**:

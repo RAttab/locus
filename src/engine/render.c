@@ -185,6 +185,32 @@ static bool render_xform_init(struct render_proj area, struct render_xform *out)
     return true;
 }
 
+static inline struct pt render_xform_pt(const struct render_xform *xf, struct pt p)
+{
+    return make_pt((p.x - xf->proj.x) * xf->sx, (p.y - xf->proj.y) * xf->sy);
+}
+
+static inline struct pt render_xform_pos(const struct render_xform *xf, struct pos p)
+{
+    return render_xform_pt(xf, make_pt((double) p.x, (double) p.y));
+}
+
+static inline struct bbox render_xform_box(const struct render_xform *xf, struct bbox b)
+{
+    struct pt p0 = render_xform_pt(xf, make_pt(b.x0, b.y0));
+    struct pt p1 = render_xform_pt(xf, make_pt(b.x1, b.y1));
+    return make_bbox(p0.x, p0.y, p1.x, p1.y);
+}
+
+static inline struct bbox render_xform_rect(const struct render_xform *xf, struct rect r)
+{
+    double x0 = (double) r.x - xf->proj.x;
+    double y0 = (double) r.y - xf->proj.y;
+    return make_bbox(
+            x0 * xf->sx, y0 * xf->sy,
+            (x0 + (double) r.w) * xf->sx, (y0 + (double) r.h) * xf->sy);
+}
+
 static inline bool render_angle(float angle, float *cos_a, float *sin_a)
 {
     if (angle != 0.0f && isfinite(angle)) {
@@ -259,27 +285,27 @@ static void render_push_quad(
 static void render_scissor_rect(struct rect clip, int32_t out[4])
 {
     struct rect area = engine_area();
-    struct dim vp = engine_viewport();
-    if (area.w <= 0 || area.h <= 0 || vp.w <= 0 || vp.h <= 0 || clip.w <= 0 || clip.h <= 0) {
+    struct render_xform xf = {0};
+    if (clip.w <= 0 || clip.h <= 0 || area.w <= 0 || area.h <= 0 ||
+        !render_xform_init(render_proj_rect(area), &xf))
+    {
         out[0] = out[1] = out[2] = out[3] = 0;
         return;
     }
 
-    double sx = (double) vp.w / (double) area.w;
-    double sy = (double) vp.h / (double) area.h;
+    struct bbox px = render_xform_rect(&xf, clip);
+    if (!bbox_finite(px)) {
+        out[0] = out[1] = out[2] = out[3] = 0;
+        return;
+    }
 
-    double cx0 = (double) clip.x - (double) area.x;
-    double cy0 = (double) clip.y - (double) area.y;
-    double cx1 = cx0 + (double) clip.w;
-    double cy1 = cy0 + (double) clip.h;
-
-    unit px0 = (unit) locus_bound(floor(cx0 * sx), 0.0, (double) vp.w);
-    unit px1 = (unit) locus_bound(ceil(cx1 * sx), 0.0, (double) vp.w);
-    unit py0 = (unit) locus_bound(floor(cy0 * sy), 0.0, (double) vp.h);
-    unit py1 = (unit) locus_bound(ceil(cy1 * sy), 0.0, (double) vp.h);
+    unit px0 = (unit) locus_bound(floor(px.x0), 0.0, (double) xf.vp.w);
+    unit px1 = (unit) locus_bound(ceil(px.x1), 0.0, (double) xf.vp.w);
+    unit py0 = (unit) locus_bound(floor(px.y0), 0.0, (double) xf.vp.h);
+    unit py1 = (unit) locus_bound(ceil(px.y1), 0.0, (double) xf.vp.h);
 
     out[0] = (int32_t) px0;
-    out[1] = (int32_t) (vp.h - py1);
+    out[1] = (int32_t) (xf.vp.h - py1);
     out[2] = (int32_t) locus_max((unit) 0, px1 - px0);
     out[3] = (int32_t) locus_max((unit) 0, py1 - py0);
 }

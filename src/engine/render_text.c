@@ -38,8 +38,7 @@ void render_text(
 
     float cos_a = 1.0f, sin_a = 0.0f;
     bool has_angle = render_angle(opts.angle, &cos_a, &sin_a);
-    double origin_px_x = ((double) pos.x - xf.proj.x) * xf.sx;
-    double origin_px_y = ((double) pos.y - xf.proj.y) * xf.sy;
+    struct pt origin = render_xform_pos(&xf, pos);
 
     uint32_t fg_packed = rgba_pack(opts.fg);
     uint32_t halo_packed = rgba_pack(opts.halo);
@@ -95,23 +94,16 @@ void render_text(
             gy1 = gy0 + ((double) g->bmp.h * sdf_scale);
         }
 
-        double px0 = (gx0 - xf.proj.x) * xf.sx;
-        double py0 = (gy0 - xf.proj.y) * xf.sy;
-        double hw = (gx1 - gx0) * xf.sx * 0.5;
-        double hh = (gy1 - gy0) * xf.sy * 0.5;
-        if (hw <= 0.0 || hh <= 0.0) continue;
+        struct bbox box = render_xform_box(&xf, make_bbox(gx0, gy0, gx1, gy1));
+        if (bbox_empty(box)) continue;
 
-        double cx = px0 + hw;
-        double cy = py0 + hh;
-        if (has_angle) {
-            double dx = cx - origin_px_x;
-            double dy = cy - origin_px_y;
-            cx = origin_px_x + dx * (double) cos_a - dy * (double) sin_a;
-            cy = origin_px_y + dx * (double) sin_a + dy * (double) cos_a;
-        }
+        struct pt half = bbox_half(box);
+        struct pt center = bbox_center(box);
+        if (has_angle)
+            center = pt_rot_around(center, origin, (double) cos_a, (double) sin_a);
 
         struct gpu_quad q = {
-            .rect = { (float) cx, (float) cy, (float) hw, (float) hh },
+            .rect = { (float) center.x, (float) center.y, (float) half.x, (float) half.y },
             .aux0 = { g->uv.u0, g->uv.v0, g->uv.u1, g->uv.v1 },
             .aux1 = { cos_a, sin_a, sdf_mode, halo_dist },
             .meta = { fg_packed, halo_packed, 0u, 0u },

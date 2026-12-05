@@ -114,6 +114,47 @@ static void t_types_pt_metric_and_orient(void)
     expect_near(pt_orient(p0, p1, make_pt(25.0, 0.0)), 0.0, 1e-12);
 }
 
+static void t_types_pt_rot(void)
+{
+    struct pt p = make_pt(3.0, -4.0);
+
+    // Zero angle and cardinal 90/180/270-deg CW rotations in Y-down space.
+    types_check_pt_near(test_loc_here(), pt_rot(pt_nil(), 0.0, 1.0), pt_nil(), 1e-12);
+    types_check_pt_near(test_loc_here(), pt_rot(p, 1.0, 0.0), p, 1e-12);
+    types_check_pt_near(test_loc_here(), pt_rot(p, 0.0, 1.0), pt_perp_right(p), 1e-12);
+    types_check_pt_near(test_loc_here(), pt_rot(p, -1.0, 0.0), make_pt(-3.0, 4.0), 1e-12);
+    types_check_pt_near(test_loc_here(), pt_rot(p, 0.0, -1.0), pt_perp_left(p), 1e-12);
+
+    // Arbitrary angle matches pt_polar() and preserves vector length.
+    double a = 0.7;
+    double ca = cos(a);
+    double sa = sin(a);
+    struct pt r = pt_rot(p, ca, sa);
+    types_check_pt_near(
+            test_loc_here(), r, pt_polar(pt_nil(), pt_len(p), atan2(p.y, p.x) + a), 1e-12);
+    expect_near(pt_len(r), pt_len(p), 1e-12);
+
+    // Pivot rotation: zero-offset, zero-angle, cardinal, negative, and arbitrary angle.
+    struct pt origin = make_pt(-10.0, 5.0);
+    types_check_pt_near(test_loc_here(), pt_rot_around(origin, origin, ca, sa), origin, 1e-12);
+    types_check_pt_near(
+            test_loc_here(), pt_rot_around(p, pt_nil(), ca, sa), pt_rot(p, ca, sa), 1e-12);
+    types_check_pt_near(test_loc_here(), pt_rot_around(p, origin, 1.0, 0.0), p, 1e-12);
+    types_check_pt_near(
+            test_loc_here(),
+            pt_rot_around(make_pt(-6.0, 5.0), origin, 0.0, 1.0),
+            make_pt(-10.0, 9.0), 1e-12);
+
+    struct pt around = pt_rot_around(make_pt(-6.0, 5.0), origin, ca, sa);
+    types_check_pt_near(test_loc_here(), around, pt_polar(origin, 4.0, a), 1e-12);
+    expect_near(pt_dist(around, origin), 4.0, 1e-12);
+
+    // Non-finite inputs propagate non-finite outputs without crashing.
+    expect(!pt_finite(pt_rot(make_pt(NAN, 1.0), 1.0, 0.0)));
+    expect(!pt_finite(pt_rot(p, INFINITY, 0.0)));
+    expect(!pt_finite(pt_rot_around(p, make_pt(0.0, -INFINITY), 1.0, 0.0)));
+}
+
 
 // -----------------------------------------------------------------------------
 // bbox
@@ -127,6 +168,8 @@ static void t_types_bbox_basics(void)
     expect(bbox_empty(nil));
     expect_near(bbox_w(nil), 0.0, 0.0);
     expect_near(bbox_h(nil), 0.0, 0.0);
+    types_check_pt_near(test_loc_here(), bbox_center(nil), pt_nil(), 0.0);
+    types_check_pt_near(test_loc_here(), bbox_half(nil), pt_nil(), 0.0);
 
     struct bbox r = make_bbox(10.0, 20.0, 50.0, 80.0);
     expect(!bbox_is_nil(r));
@@ -134,6 +177,20 @@ static void t_types_bbox_basics(void)
     expect(!bbox_empty(r));
     expect_near(bbox_w(r), 40.0, 1e-12);
     expect_near(bbox_h(r), 60.0, 1e-12);
+    types_check_pt_near(test_loc_here(), bbox_center(r), make_pt(30.0, 50.0), 1e-12);
+    types_check_pt_near(test_loc_here(), bbox_half(r), make_pt(20.0, 30.0), 1e-12);
+
+    struct bbox neg = make_bbox(-12.0, -20.0, 4.0, -6.0);
+    types_check_pt_near(test_loc_here(), bbox_center(neg), make_pt(-4.0, -13.0), 1e-12);
+    types_check_pt_near(test_loc_here(), bbox_half(neg), make_pt(8.0, 7.0), 1e-12);
+
+    struct bbox dot = bbox_from_pt(make_pt(7.5, -2.5));
+    types_check_pt_near(test_loc_here(), bbox_center(dot), make_pt(7.5, -2.5), 1e-12);
+    types_check_pt_near(test_loc_here(), bbox_half(dot), pt_nil(), 1e-12);
+
+    struct bbox inv = make_bbox(50.0, 80.0, 10.0, 20.0);
+    types_check_pt_near(test_loc_here(), bbox_center(inv), make_pt(30.0, 50.0), 1e-12);
+    types_check_pt_near(test_loc_here(), bbox_half(inv), make_pt(-20.0, -30.0), 1e-12);
 
     expect(bbox_empty(make_bbox(10.0, 20.0, 10.0, 80.0)));
     expect(bbox_empty(make_bbox(10.0, 20.0, 50.0, 20.0)));
@@ -144,6 +201,10 @@ static void t_types_bbox_basics(void)
     expect(!bbox_finite(bad));
     expect(bbox_empty(bad));
     expect(!bbox_finite(make_bbox(0.0, 0.0, 10.0, INFINITY)));
+    expect(!pt_finite(bbox_center(bad)));
+    expect(!pt_finite(bbox_half(bad)));
+    expect(!pt_finite(bbox_center(make_bbox(0.0, 0.0, 10.0, INFINITY))));
+    expect(!pt_finite(bbox_half(make_bbox(0.0, 0.0, 10.0, INFINITY))));
 }
 
 static void t_types_bbox_queries_and_build(void)
@@ -208,6 +269,7 @@ static const struct test_case types_tests[] = {
     test_case(types_pt_basics),
     test_case(types_pt_arith),
     test_case(types_pt_metric_and_orient),
+    test_case(types_pt_rot),
     test_case(types_bbox_basics),
     test_case(types_bbox_queries_and_build),
 };

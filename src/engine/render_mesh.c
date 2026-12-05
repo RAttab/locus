@@ -14,8 +14,9 @@ static inline bool render_mesh_pack_vert(
         const struct render_xform *xf,
         struct gpu_mesh_vert *out)
 {
-    float px = (float) ((src->x - xf->proj.x) * xf->sx);
-    float py = (float) ((src->y - xf->proj.y) * xf->sy);
+    struct pt p = render_xform_pt(xf, make_pt(src->x, src->y));
+    float px = (float) p.x;
+    float py = (float) p.y;
     if (!f64_all_finite(px, py, src->u, src->v, src->edge))
         return false;
 

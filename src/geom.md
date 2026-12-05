@@ -6,7 +6,7 @@
 
 | Header / Source | Core Types & Functions | Description |
 | :--- | :--- | :--- |
-| `src/geom/types.h` | `struct pt`, `struct bbox`, `geom_default_tol` | Basic 2D point (`x`, `y`), bounding box (`x0`, `y0`, `x1`, `y1`), vector math (`pt_add`, `pt_sub`, `pt_mid`, `pt_madd`, `pt_polar`, `pt_dot`, `pt_cross`, `pt_orient`), and bbox queries (`bbox_from_pts_stride`, `bbox_contains`, `bbox_intersects`). |
+| `src/geom/types.h` | `struct pt`, `struct bbox`, `geom_default_tol` | Basic 2D point (`x`, `y`), bounding box (`x0`, `y0`, `x1`, `y1`), vector math (`pt_add`, `pt_sub`, `pt_mid`, `pt_madd`, `pt_polar`, `pt_rot`, `pt_rot_around`, `pt_dot`, `pt_cross`, `pt_orient`), and bbox queries (`bbox_center`, `bbox_half`, `bbox_from_pts_stride`, `bbox_contains`, `bbox_intersects`). |
 | `src/geom/util.c` | `geom_norm_*`, `geom_ray_cross_x`, `geom_ring_*`, `geom_segs_*`, `geom_pt_in_tri*`, `geom_arc_steps` | Internal shared math/predicate/ring utilities: normalization frames, half-open ray crossings, multi-slab interior-point probing, even-odd ring classification, segment/triangle predicates, and sagitta arc step sizing. |
 | `src/geom/mesh.{h,c}` | `struct mesh`, `struct mesh_vert`, `struct mesh_tile`, `mesh_free`, `mesh_clear`, `mesh_uv` | Unified 32-byte CPU triangle mesh (`verts`, `elems`, `edge_aa`) with `mesh_uv()` planar `[0..1]` bbox and rotated repeating world-space tile UV projection. |
 | `src/geom/curve.{h,c}` | `curve_bulge_to`, `curve_quad_to`, `curve_cubic_to`, `curve_catmull_rom`, `curve_ellipse`, `curve_*_split` | Iterative adaptive curve flattening with sagitta tolerance <= `tol`, Catmull-Rom spline conversion, ellipse tessellation, and exact parameter `t` splitters. |
