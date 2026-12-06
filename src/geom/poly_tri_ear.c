@@ -168,7 +168,7 @@ static bool tri_invades_ear(
     if (!pt_eq(next, a) && !pt_eq(next, c) && geom_segs_strict_cross(a, c, p, next))
         return true;
 
-    if (pt_orient(prev, p, next) > 0.0) return false;
+    if (tri_turn_orient(prev, p, next) > 0.0) return false;
 
     // Negative reflex tolerance -max(tri_orient_eps, 1e-13 * L1) catches reflex
     // vertices grazing an ear edge up to floating-point rounding.
@@ -198,7 +198,7 @@ static bool tri_is_ear(const struct tri_node *pool, uint32_t ear, bool z_indexed
     struct pt b = tri_node_pt(pool, ear);
     struct pt c = tri_node_pt(pool, c_idx);
 
-    if (pt_orient(a, b, c) <= 0.0) return false;
+    if (tri_turn_orient(a, b, c) <= 0.0) return false;
 
     struct bbox bb = bbox_expand(bbox_expand(bbox_from_pt(a), b), c);
     if (!z_indexed) {

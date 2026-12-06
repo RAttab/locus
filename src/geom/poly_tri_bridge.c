@@ -102,6 +102,14 @@ static inline double tri_orient_tol(struct pt a, struct pt b, struct pt c)
     return locus_max(tri_orient_eps(a, b, c), 1e-13 * s1);
 }
 
+// Vertex-anchored turn cross product (a - prev) x (next - a): mathematically equal
+// to pt_orient(prev, a, next), avoiding catastrophic cancellation when one edge
+// is ~1e-9 and the other is O(1).
+static inline double tri_turn_orient(struct pt prev, struct pt a, struct pt next)
+{
+    return pt_cross(pt_sub(a, prev), pt_sub(next, a));
+}
+
 // Returns true iff ray a -> b lies inside the interior sector at vertex a
 // (CW winding in Y-down: convex sector uses AND, reflex sector uses OR).
 static bool tri_locally_inside(const struct tri_node *pool, uint32_t a_idx, uint32_t b_idx)
@@ -111,7 +119,7 @@ static bool tri_locally_inside(const struct tri_node *pool, uint32_t a_idx, uint
     struct pt prev = tri_node_pt(pool, pool[a_idx].prev);
     struct pt next = tri_node_pt(pool, pool[a_idx].next);
 
-    if (pt_orient(prev, a, next) >= 0.0)
+    if (tri_turn_orient(prev, a, next) >= 0.0)
         return pt_orient(a, b, prev) >= 0.0 && pt_orient(a, next, b) >= 0.0;
     return pt_orient(a, b, prev) >= 0.0 || pt_orient(a, next, b) >= 0.0;
 }
@@ -307,7 +315,7 @@ static uint32_t tri_bridge_reflex_scan(
 
         struct pt prev = tri_node_pt(pool, pool[p_idx].prev);
         struct pt next = tri_node_pt(pool, pool[p_idx].next);
-        if (pt_orient(prev, p, next) > 0.0) continue;
+        if (tri_turn_orient(prev, p, next) > 0.0) continue;
 
         double tan_cur = (p.x > k.x)
             ? fabs(p.y - k.y) / (p.x - k.x)

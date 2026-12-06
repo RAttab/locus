@@ -856,6 +856,92 @@ static void t_tri_precision_and_bridging_regression(void)
         expect(poly_triangulate(&p, &mesh));
         tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
     }
+
+    // 14. Near-collinear reflex hole corner ending in a ~1e-9 micro-bridge
+    //     to (50, 10): vertex-anchored tri_turn_orient() preserves the -8.67e-19
+    //     reflex turn in tri_locally_inside() instead of cancelling to 0.0.
+    {
+        static const struct pt outer[] = {
+            { -51.42857143111496, 81.428571473337527 },
+            { -29.999999932850862, -80.0 },
+            { 9.9999999808648425, -40.000000007121876 },
+            { 9.9999999808648425, -1.4243757284759795e-08 },
+            { 50.000000052905385, -1.4243757284759795e-08 },
+            { 50.000000052905385, 9.9999999443945633 },
+            { 89.99999996662109, -29.999999969321138 },
+            { 89.99999996662109, 90.000000009313226 },
+            { 29.999999977303904, 90.000000009313226 },
+        };
+        static const struct pt hole1[] = {
+            { 29.999999977303904, 30.000000019996044 },
+            { 31.11111110141092, 28.888888895889025 },
+            { 30.90909090422441, 28.636363550452863 },
+        };
+        static const struct pt hole2[] = {
+            { 32.608695608362282, 26.086956533827269 },
+            { 32.99999995697916, 26.99999996115837 },
+            { 49.999999973742966, 10.000000023556982 },
+            { 43.333333308263278, 10.000000023556982 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole1, array_len(hole1), poly_ring_hole);
+        poly_add_ring(&p, hole2, array_len(hole2), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
+
+    // 15. Micro-step outer corner (60, -70) preceded by a long prior hole bridge
+    //     along x + y = -10: tri_turn_orient() preserves the -8.67e-19 reflex
+    //     turn at the copied bridge node so trailing holes split cleanly.
+    {
+        static const struct pt outer[] = {
+            { -100.00000001862645, 29.999999981373549 },
+            { -80.0, -79.999999981373549 },
+            { -60.000000074505806, -100.0 },
+            { -59.999999981373549, -59.999999962747097 },
+            { -30.0, -59.999999962747097 },
+            { -20.000000037252903, -50.0 },
+            { 29.999999962747097, -50.0 },
+            { 29.999999962747097, -40.000000037252903 },
+            { 59.999999944120646, -69.999999925494194 },
+            { 60.000000037252903, -70.000000018626451 },
+            { 30.454545449465513, 30.454545468091965 },
+            { 10.000000037252903, 100.0 },
+            { -89.99999986961484, 89.999999944120646 },
+        };
+        static const struct pt hole_r5[] = {
+            { -6.1111111380159855, -6.111111119389534 },
+            { -5.0, -5.000000074505806 },
+            { -2.5000000558793545, -7.5000000186264515 },
+        };
+        static const struct pt hole_r3[] = {
+            { -47.999999970197678, 9.999999962747097 },
+            { -20.000000037252903, 9.999999962747097 },
+            { -10.000000074505806, 0.0 },
+            { -13.333333395421505, -3.333333320915699 },
+            { -20.000000037252903, -0.76923081651329994 },
+        };
+        static const struct pt hole_r2[] = {
+            { -60.000000074505806, 14.615384582430124 },
+            { -60.000000074505806, 50.0 },
+            { -50.000000018626451, 40.000000037252903 },
+            { -50.000000018626451, 28.000000026077032 },
+            { -27.272727265954018, 17.272727284580469 },
+            { -50.000000018626451, 10.769230779260397 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole_r5, array_len(hole_r5), poly_ring_hole);
+        poly_add_ring(&p, hole_r3, array_len(hole_r3), poly_ring_hole);
+        poly_add_ring(&p, hole_r2, array_len(hole_r2), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
 }
 
 

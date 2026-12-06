@@ -35,7 +35,7 @@ static inline bool tri_pt_near(struct pt a, struct pt b)
 // dropping sharp corners; 180-deg spikes (dot > 0) collapse even when pinned.
 static inline bool tri_is_collinear(struct pt a, struct pt b, struct pt c)
 {
-    double o = pt_orient(a, b, c);
+    double o = tri_turn_orient(a, b, c);
     if (fabs(o) > tri_area_eps) return false;
     double d2 = pt_dist2(a, b) * pt_dist2(b, c);
     return (o * o) <= (tri_sin2_eps * d2);
@@ -253,7 +253,7 @@ static bool tri_is_simple_convex(const struct tri_pt *pts, uint32_t n)
         struct pt a = pts[(i + n - 1) % n].norm;
         struct pt b = pts[i].norm;
         struct pt c = pts[(i + 1) % n].norm;
-        double o = pt_orient(a, b, c);
+        double o = tri_turn_orient(a, b, c);
         if (o < 0.0) return false;
         if (o > 0.0) strict_pos++;
 
