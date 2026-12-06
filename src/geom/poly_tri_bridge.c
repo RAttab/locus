@@ -94,6 +94,14 @@ static inline double tri_orient_eps(struct pt a, struct pt b, struct pt c)
     return 1e-12 * s1 * s2;
 }
 
+// Clamps orientation tolerance away from zero near endpoints (|c - a| -> 0) so
+// ULP-perturbed collinear vertices near K do not slip under DBL_EPSILON.
+static inline double tri_orient_tol(struct pt a, struct pt b, struct pt c)
+{
+    double s1 = fabs(b.x - a.x) + fabs(b.y - a.y);
+    return locus_max(tri_orient_eps(a, b, c), 1e-13 * s1);
+}
+
 // Returns true iff ray a -> b lies inside the interior sector at vertex a
 // (CW winding in Y-down: convex sector uses AND, reflex sector uses OR).
 static bool tri_locally_inside(const struct tri_node *pool, uint32_t a_idx, uint32_t b_idx)
@@ -304,6 +312,7 @@ static uint32_t tri_bridge_tighten_vis(
         double better_d2 = pt_dist2(k, m_pt);
 
         uint32_t e = outer_head;
+        struct pt d_km = pt_sub(m_pt, k);
         do {
             uint32_t e_next = pool[e].next;
             struct pt a = tri_node_pt(pool, e);
@@ -311,16 +320,20 @@ static uint32_t tri_bridge_tighten_vis(
             bool end_a = pt_eq(a, k) || pt_eq(a, m_pt);
             bool end_b = pt_eq(b, k) || pt_eq(b, m_pt);
 
-            bool hits_a = !end_a && geom_on_seg(k, m_pt, a) &&
-                fabs(pt_orient(k, m_pt, a)) <= tri_orient_eps(k, m_pt, a);
-            bool crosses = geom_segs_strict_cross(k, m_pt, a, b) ||
-                (!end_a && !end_b && geom_segs_intersect(k, m_pt, a, b));
+            // Enforce Eberly's half-plane invariant (x >= k.x): unmerged holes and
+            // hole K's own edges occupy x <= k.x outside outer_head.
+            bool hits_a = !end_a && a.x >= k.x &&
+                pt_dot(pt_sub(a, k), d_km) > 0.0 &&
+                fabs(pt_orient(k, m_pt, a)) <= tri_orient_tol(k, m_pt, a);
+            bool crosses = geom_segs_strict_cross(k, m_pt, a, b);
 
-            if ((hits_a || crosses) && !end_a && tri_locally_inside(pool, e, hole_k)) {
+            if ((hits_a || (crosses && a.x >= k.x)) && !end_a &&
+                tri_locally_inside(pool, e, hole_k)) {
                 double d2 = pt_dist2(k, a);
                 if (d2 < better_d2) { better_d2 = d2; better = e; }
             }
-            if (crosses && !end_b && tri_locally_inside(pool, e_next, hole_k)) {
+            if (crosses && b.x >= k.x && !end_b &&
+                tri_locally_inside(pool, e_next, hole_k)) {
                 double d2 = pt_dist2(k, b);
                 if (d2 < better_d2) { better_d2 = d2; better = e_next; }
             }

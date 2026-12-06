@@ -701,6 +701,61 @@ static void t_tri_precision_and_bridging_regression(void)
         expect(poly_triangulate(&p, &mesh));
         tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
     }
+
+    // 10. Near-collinear reflex outer vertex within ~1e-9 of hole K along
+    //     candidate bridge (K, M): tri_orient_tol() endpoint clamp catches it
+    //     so bridge does not skim past the narrow notch and cause earcut failure.
+    {
+        static const struct pt outer[] = {
+            { -90.000000013969839, -89.999999962747097 },
+            { 70.000000027939677, -89.999999962747097 },
+            { 90.0, 89.999999962747097 },
+            { 29.999999995343387, 29.999999958090484 },
+            { 27.14285715483129, 29.999999958090484 },
+            { 27.894736896269023, 27.89473685901612 },
+            { 10.000000023283064, 10.000000074505806 },
+            { 14.999999972060323, 29.999999958090484 },
+            { -90.000000013969839, 89.999999962747097 },
+        };
+        static const struct pt hole[] = {
+            { -20.000000023283064, -19.999999972060323 },
+            { -20.000000023283064, 24.999999832361937 },
+            { 9.9999999348074198, 9.9999999860301614 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
+
+    // 11. Collinear outer vertex (80, 80) falling 1 ULP outside reflex-scan
+    //     triangle (K, I, M) followed by (0, 80) left of K.x: tighten_vis must
+    //     not treat endpoint touching as a crossing and jump backward left of K.
+    {
+        static const struct pt outer[] = {
+            { -70.000000041909516, -90.000000013969839 },
+            { 70.000000027939677, -90.000000013969839 },
+            { 90.0, 90.0 },
+            { 80.000000013969839, 80.000000013969839 },
+            { 3.7252902984619141e-08, 80.000000013969839 },
+            { -16.666666665114462, 29.999999995343387 },
+        };
+        static const struct pt hole[] = {
+            { 14.000000017695129, 29.999999995343387 },
+            { 20.000000009313226, 60.000000041909516 },
+            { 29.999999995343387, 29.999999995343387 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
 }
 
 

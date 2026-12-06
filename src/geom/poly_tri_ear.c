@@ -172,13 +172,9 @@ static bool tri_invades_ear(
 
     // Negative reflex tolerance -max(tri_orient_eps, 1e-13 * L1) catches reflex
     // vertices grazing an ear edge up to floating-point rounding.
-    double eps_ab = -locus_max(
-            tri_orient_eps(a, b, p), 1e-13 * (fabs(b.x - a.x) + fabs(b.y - a.y)));
-    double eps_bc = -locus_max(
-            tri_orient_eps(b, c, p), 1e-13 * (fabs(c.x - b.x) + fabs(c.y - b.y)));
-    double eps_ca = -locus_max(
-            tri_orient_eps(c, a, p), 1e-13 * (fabs(a.x - c.x) + fabs(a.y - c.y)));
-    return o_ab >= eps_ab && o_bc >= eps_bc && o_ca >= eps_ca;
+    return o_ab >= -tri_orient_tol(a, b, p) &&
+           o_bc >= -tri_orient_tol(b, c, p) &&
+           o_ca >= -tri_orient_tol(c, a, p);
 }
 
 static inline bool tri_node_invades_ear_box(
