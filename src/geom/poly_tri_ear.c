@@ -125,8 +125,9 @@ static bool tri_ray_along_dir(struct pt v, struct pt r, struct pt q)
 
 // Pinch-vertex ear invasion test: when another loop vertex shares a corner
 // of ear (a, b, c), a plain point-in-triangle check would report "on boundary"
-// and block valid ears near bridges. Instead, reject only if either adjacent
-// edge enters the open interior wedge (r_cw, v, r_ccw) or hugs both edges.
+// and block valid ears near bridges. Instead, reject if either adjacent edge
+// enters the open interior wedge (r_cw, v, r_ccw), or if the pair hugs both
+// ear edges in either winding (CW overlap or CCW reverse-wound empty corridor).
 static bool tri_pinch_invades_corner(
         const struct tri_node *pool, uint32_t p_idx,
         struct pt v, struct pt r_cw, struct pt r_ccw)
@@ -137,7 +138,8 @@ static bool tri_pinch_invades_corner(
         tri_ray_in_open_wedge(v, r_cw, r_ccw, next))
         return true;
 
-    return tri_ray_along_dir(v, r_ccw, prev) && tri_ray_along_dir(v, r_cw, next);
+    return (tri_ray_along_dir(v, r_ccw, prev) && tri_ray_along_dir(v, r_cw, next)) ||
+           (tri_ray_along_dir(v, r_cw, prev) && tri_ray_along_dir(v, r_ccw, next));
 }
 
 // Checks whether any remaining reflex, strictly-interior, or crossing-edge

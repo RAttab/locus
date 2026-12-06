@@ -114,9 +114,28 @@ static inline bool geom_on_seg(struct pt a, struct pt b, struct pt p)
            p.y >= locus_min(a.y, b.y) && p.y <= locus_max(a.y, b.y);
 }
 
+static inline bool geom_interval_overlap(
+        double a0, double a1, double b0, double b1, bool open)
+{
+    if (a0 > a1) { double t = a0; a0 = a1; a1 = t; }
+    if (b0 > b1) { double t = b0; b0 = b1; b1 = t; }
+    return open ? (a1 > b0 && b1 > a0) : (a1 >= b0 && b1 >= a0);
+}
+
+static inline bool geom_segs_bbox_overlap(
+        struct pt a, struct pt b, struct pt c, struct pt d, bool open)
+{
+    return geom_interval_overlap(a.x, b.x, c.x, d.x, open) &&
+           geom_interval_overlap(a.y, b.y, c.y, d.y, open);
+}
+
 static bool geom_segs_strict_cross(
         struct pt a, struct pt b, struct pt c, struct pt d)
 {
+    // Open-bbox rejection prevents 1-ULP orientation sign flips from turning
+    // disjoint near-collinear segments into false crossings.
+    if (!geom_segs_bbox_overlap(a, b, c, d, true)) return false;
+
     double o1 = pt_orient(a, b, c);
     double o2 = pt_orient(a, b, d);
     double o3 = pt_orient(c, d, a);
@@ -127,11 +146,7 @@ static bool geom_segs_strict_cross(
 static bool geom_segs_intersect(
         struct pt a, struct pt b, struct pt c, struct pt d)
 {
-    if (locus_max(a.x, b.x) < locus_min(c.x, d.x) ||
-        locus_max(c.x, d.x) < locus_min(a.x, b.x) ||
-        locus_max(a.y, b.y) < locus_min(c.y, d.y) ||
-        locus_max(c.y, d.y) < locus_min(a.y, b.y))
-        return false;
+    if (!geom_segs_bbox_overlap(a, b, c, d, false)) return false;
 
     double o1 = pt_orient(a, b, c);
     double o2 = pt_orient(a, b, d);
@@ -365,7 +380,7 @@ static inline void geom_ring_buf_init(struct geom_ring_buf *buf, size_t len)
     buf->len = len;
     buf->v = (len <= geom_ring_stack_cap)
         ? buf->stack
-        : mem_array_alloc_t(buf->v, len);
+        : mem_array_alloc_t(*buf->v, len);
 }
 
 static bool geom_ring_encloses(

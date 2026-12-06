@@ -599,6 +599,108 @@ static void t_tri_precision_and_bridging_regression(void)
         expect(poly_triangulate(&p, &mesh));
         tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, false);
     }
+
+    // 7. Disjoint near-collinear outer edge aligned along a diagonal bridge must
+    //    not false-cross in geom_segs_strict_cross() and pull M left of K.
+    {
+        static const struct pt outer[] = {
+            { -59.99999996740371, 79.999999976716936 },
+            { 4.9999999860301614, 15.000000023283064 },
+            { -2.0, 0.0 },
+            { -10.0, -32.35 },
+            { 49.99999996740371, -50.000000018626451 },
+            { 49.99999996740371, -29.999999958090484 },
+            { 60.000000041909516, -40.00000003259629 },
+            { 55.0, 10.0 },
+            { 90.0, 89.999999962747097 },
+        };
+        static const struct pt hole[] = {
+            { 3.7252902984619141e-08, 0.0 },
+            { 6.6666666651144624, 13.333333344198763 },
+            { 20.000000009313226, 0.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
+
+    // 8. Reverse-wound pinch loop matching a candidate ear's corner rays must
+    //    reject the empty ear in tri_pinch_invades_corner() instead of double-emitting.
+    {
+        static const struct pt corridor[] = {
+            { 0.0, 0.0 }, { 0.0, 2.0 }, { 4.0, 10.0 }, { 1.0, 10.0 }, { 0.0, 10.0 },
+            { 0.0, 9.0 }, { 1.0, 10.0 }, { 4.0, 10.0 }, { 0.0, 2.0 }, { -5.0, 3.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, corridor, array_len(corridor), poly_ring_outer);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-6, true);
+    }
+
+    // 9. Minimized 7-ring touching-hole chain from bool_fuzz (exposes reverse-wound
+    //    pinch corridor in tri_pinch_invades_corner() after hole bridging).
+    {
+        static const struct pt outer[] = {
+            { -70.000000006984919, -69.99999999650754 },
+            { -15.51886791467693, -60.094339622861163 },
+            { -70.000000006984919, 79.999999968567863 },
+            { -70.000000006984919, -40.00000000349246 },
+            { -50.000000011641532, -40.00000000349246 },
+            { -50.000000011641532, -40.666666630267478 },
+            { -58.51851851713878, -46.913580225800729 },
+            { -70.000000006984919, -45.000000002328306 },
+        };
+        static const struct pt h1[] = {
+            { -49.090909150175072, -40.00000000349246 },
+            { -49.999999937135726, -40.00000000349246 },
+            { -35.223880648793681, -26.865671730631572 },
+            { -36.694214954810633, -30.909090867287226 },
+        };
+        static const struct pt h2[] = {
+            { -46.666666654249035, -40.00000000349246 },
+            { -37.757009356804886, -33.831775714915295 },
+            { -40.000000013969839, -40.00000000349246 },
+        };
+        static const struct pt h3[] = {
+            { -40.000000461004674, -49.999999926658347 },
+            { -40.000000013969839, -49.999999926658347 },
+            { -40.000000013969839, -50.000000001164153 },
+        };
+        static const struct pt h4[] = {
+            { -50.000000011641532, -48.333333359720804 },
+            { -40.000000461004674, -49.999999926658347 },
+            { -50.000000011641532, -49.999999926658347 },
+        };
+        static const struct pt h5[] = {
+            { -50.000000011641532, -42.307692322109901 },
+            { -50.000000011641532, -48.333333359720804 },
+            { -57.014925415391353, -47.164179163015405 },
+        };
+        static const struct pt h6[] = {
+            { -50.000000011641532, -40.666666630267478 },
+            { -49.090909150175072, -40.00000000349246 },
+            { -46.666666654249035, -40.00000000349246 },
+            { -50.000000011641532, -42.307692322109901 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, h1, array_len(h1), poly_ring_hole);
+        poly_add_ring(&p, h2, array_len(h2), poly_ring_hole);
+        poly_add_ring(&p, h3, array_len(h3), poly_ring_hole);
+        poly_add_ring(&p, h4, array_len(h4), poly_ring_hole);
+        poly_add_ring(&p, h5, array_len(h5), poly_ring_hole);
+        poly_add_ring(&p, h6, array_len(h6), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
 }
 
 

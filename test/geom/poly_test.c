@@ -337,6 +337,57 @@ static void t_poly_extrude_rings(void)
     expect(!saw_hole_wrong_20);
 }
 
+static double poly_mesh_area(const struct mesh *mesh)
+{
+    double sum = 0.0;
+    for (size_t i = 0; i + 2 < mesh->elems.len; i += 3) {
+        struct pt a = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i]]);
+        struct pt b = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 1]]);
+        struct pt c = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 2]]);
+        sum += 0.5 * fabs(pt_orient(a, b, c));
+    }
+    return sum;
+}
+
+static void t_poly_many_rings(void)
+{
+    // > geom_ring_stack_cap (32) rings exercises heap fallback in geom_ring_buf_init().
+    locus_cleanup(poly_free) struct poly p = {0};
+    for (size_t i = 0; i < 20; ++i) {
+        double x = (double) (i % 5) * 30.0;
+        double y = (double) (i / 5) * 30.0;
+        poly_add_rect(&p, x, y, 20.0, 20.0, poly_ring_auto);
+        poly_add_rect(&p, x + 5.0, y + 5.0, 10.0, 10.0, poly_ring_auto);
+    }
+    expect_eq(p.rings.len, 40U);
+    expect_near(poly_area(&p), 6000.0, 1e-6);
+
+    locus_cleanup(mesh_free) struct mesh extrude = {0};
+    poly_extrude_rings(&p, &extrude, (struct path_extrude_opts) {
+        .width = 2.0, .align = path_align_center, .join = path_join_miter,
+    });
+    poly_check_extrude_valid(test_loc_here(), &extrude);
+    expect_eq(extrude.elems.len, 40U * 24U);
+
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    expect(poly_triangulate(&p, &mesh));
+    expect_eq(mesh.elems.len, 20U * 8U * 3U);
+    expect_near(poly_mesh_area(&mesh), 6000.0, 1e-6);
+
+    locus_cleanup(poly_free) struct poly b = {0};
+    poly_add_rect(&b, 200.0, 0.0, 20.0, 20.0, poly_ring_auto);
+    poly_add_rect(&b, 205.0, 5.0, 10.0, 10.0, poly_ring_auto);
+
+    locus_cleanup(poly_free) struct poly out = {0};
+    expect(poly_bool(&p, &b, poly_bool_union, &out));
+    expect_eq(out.rings.len, 42U);
+    expect_near(poly_area(&out), 6300.0, 1e-4);
+
+    expect(poly_triangulate(&out, &mesh));
+    expect_eq(mesh.elems.len, 21U * 8U * 3U);
+    expect_near(poly_mesh_area(&mesh), 6300.0, 1e-4);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -348,4 +399,5 @@ static const struct test_case poly_tests[] = {
     test_case(poly_areas_and_bounds),
     test_case(poly_contains),
     test_case(poly_extrude_rings),
+    test_case(poly_many_rings),
 };
