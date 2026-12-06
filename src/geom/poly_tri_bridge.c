@@ -189,20 +189,54 @@ static uint32_t tri_filter_ring_dups(
 // helpers: hole bridging (rightmost-first Eberly)
 // -----------------------------------------------------------------------------
 
+static double tri_sector_width(const struct tri_node *pool, uint32_t v_idx)
+{
+    struct pt a = tri_node_pt(pool, v_idx);
+    struct pt u = pt_sub(tri_node_pt(pool, pool[v_idx].prev), a);
+    struct pt w = pt_sub(tri_node_pt(pool, pool[v_idx].next), a);
+
+    // Interior CW sweep in Y-down from outgoing edge (a -> next) to incoming (a -> prev).
+    double cross = pt_cross(w, u);
+    if (cross == 0.0) cross = 0.0;
+    double ang = atan2(cross, pt_dot(w, u));
+    if (ang < 0.0) ang += 2.0 * M_PI;
+    return ang;
+}
+
+// Among all node copies sharing m_pt whose interior sector contains target1
+// (and target2 when != tri_nil), select the narrowest sector so nested pinches
+// and already-split bridges preserve strict angular order around m_pt.
+static uint32_t tri_find_narrowest_copy(
+        const struct tri_node *pool, uint32_t outer_head, struct pt m_pt,
+        uint32_t target1, uint32_t target2, uint32_t seed)
+{
+    uint32_t best = tri_nil;
+    double best_w = INFINITY;
+
+    uint32_t p = outer_head;
+    do {
+        if (pt_eq(tri_node_pt(pool, p), m_pt) &&
+            tri_locally_inside(pool, p, target1) &&
+            (target2 == tri_nil || tri_locally_inside(pool, p, target2))) {
+            double w = tri_sector_width(pool, p);
+            if (w < best_w || (w == best_w && p == seed)) {
+                best_w = w;
+                best = p;
+            }
+        }
+        p = pool[p].next;
+    } while (p != outer_head);
+
+    return best;
+}
+
 static uint32_t tri_pick_local_copy(
         const struct tri_node *pool, uint32_t outer_head,
         uint32_t m, uint32_t target)
 {
-    if (tri_locally_inside(pool, m, target)) return m;
-
-    struct pt m_pt = tri_node_pt(pool, m);
-    uint32_t p = outer_head;
-    do {
-        if (pt_eq(tri_node_pt(pool, p), m_pt) && tri_locally_inside(pool, p, target))
-            return p;
-        p = pool[p].next;
-    } while (p != outer_head);
-    return m;
+    uint32_t best = tri_find_narrowest_copy(
+            pool, outer_head, tri_node_pt(pool, m), target, tri_nil, m);
+    return (best != tri_nil) ? best : m;
 }
 
 // Phase 1: cast +X ray from hole vertex K to find closest intersecting edge (P, Q)
@@ -294,6 +328,15 @@ static uint32_t tri_bridge_reflex_scan(
     return m;
 }
 
+static inline bool tri_pt_hits_bridge(
+        struct pt k, struct pt m_pt, struct pt d_km, struct pt p)
+{
+    if (pt_eq(p, k) || pt_eq(p, m_pt)) return false;
+    if ((m_pt.x > k.x) ? (p.x <= k.x) : (p.x < k.x)) return false;
+    return pt_dot(pt_sub(p, k), d_km) > 0.0 &&
+           fabs(pt_orient(k, m_pt, p)) <= tri_orient_tol(k, m_pt, p);
+}
+
 // Phase 3: tightens visibility along (K, M) against any crossing outer edge or
 // near-collinear vertex lying on the candidate bridge so quantized walls do not
 // produce overlapping collinear bridge edges.
@@ -310,6 +353,7 @@ static uint32_t tri_bridge_tighten_vis(
     for (uint32_t iter = 0; iter < max_nodes; ++iter) {
         uint32_t better = tri_nil;
         double better_d2 = pt_dist2(k, m_pt);
+        bool strict_right = m_pt.x > k.x;
 
         uint32_t e = outer_head;
         struct pt d_km = pt_sub(m_pt, k);
@@ -320,19 +364,22 @@ static uint32_t tri_bridge_tighten_vis(
             bool end_a = pt_eq(a, k) || pt_eq(a, m_pt);
             bool end_b = pt_eq(b, k) || pt_eq(b, m_pt);
 
-            // Enforce Eberly's half-plane invariant (x >= k.x): unmerged holes and
-            // hole K's own edges occupy x <= k.x outside outer_head.
-            bool hits_a = !end_a && a.x >= k.x &&
-                pt_dot(pt_sub(a, k), d_km) > 0.0 &&
-                fabs(pt_orient(k, m_pt, a)) <= tri_orient_tol(k, m_pt, a);
-            bool crosses = geom_segs_strict_cross(k, m_pt, a, b);
+            // Enforce Eberly's half-plane invariant (strictly x > k.x whenever
+            // the bridge leaves x = k.x): hole K and unmerged holes share x <= k.x.
+            // Ignore strict-cross sign flips when either endpoint already hits (k, m_pt).
+            bool hits_a = tri_pt_hits_bridge(k, m_pt, d_km, a);
+            bool hits_b = tri_pt_hits_bridge(k, m_pt, d_km, b);
+            bool crosses = !hits_a && !hits_b &&
+                geom_segs_strict_cross(k, m_pt, a, b);
+            bool a_ok = strict_right ? (a.x > k.x) : (a.x >= k.x);
+            bool b_ok = strict_right ? (b.x > k.x) : (b.x >= k.x);
 
-            if ((hits_a || (crosses && a.x >= k.x)) && !end_a &&
+            if ((hits_a || (crosses && a_ok)) && !end_a &&
                 tri_locally_inside(pool, e, hole_k)) {
                 double d2 = pt_dist2(k, a);
                 if (d2 < better_d2) { better_d2 = d2; better = e; }
             }
-            if (crosses && b.x >= k.x && !end_b &&
+            if (crosses && b_ok && !end_b &&
                 tri_locally_inside(pool, e_next, hole_k)) {
                 double d2 = pt_dist2(k, b);
                 if (d2 < better_d2) { better_d2 = d2; better = e_next; }
@@ -436,17 +483,13 @@ static uint32_t tri_find_shared_hole_vertex(
     for (uint32_t j = 0; j < hr->len; ++j) {
         if (!pts[hr->off + j].pinned) continue;
         uint32_t h_cur = hole_head + j;
-        struct pt hp = tri_node_pt(pool, h_cur);
-        uint32_t o_cur = outer_head;
-        do {
-            if (pt_eq(hp, tri_node_pt(pool, o_cur)) &&
-                tri_locally_inside(pool, o_cur, pool[h_cur].next) &&
-                tri_locally_inside(pool, o_cur, pool[h_cur].prev)) {
-                *out_hole_k = h_cur;
-                return o_cur;
-            }
-            o_cur = pool[o_cur].next;
-        } while (o_cur != outer_head);
+        uint32_t best_o = tri_find_narrowest_copy(
+                pool, outer_head, tri_node_pt(pool, h_cur),
+                pool[h_cur].next, pool[h_cur].prev, tri_nil);
+        if (best_o != tri_nil) {
+            *out_hole_k = h_cur;
+            return best_o;
+        }
     }
     return tri_nil;
 }

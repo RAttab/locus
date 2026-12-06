@@ -756,6 +756,106 @@ static void t_tri_precision_and_bridging_regression(void)
         expect(poly_triangulate(&p, &mesh));
         tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
     }
+
+    // 12. 1-ULP near-collinear reflex vertex (50, 50) along bridge (K=(20,20), M=(100,100)):
+    //     tighten_vis must not let geom_segs_strict_cross jump past (50,50) onto
+    //     x == K.x ((20, 50) -> (20, 28.33)), slicing over hole edge (20, 20)->(20, 28).
+    {
+        static const struct pt outer[] = {
+            { -29.999999981373549, -40.000000037252903 },
+            { 19.999999972060323, -40.000000037252903 },
+            { 19.999999972060323, -25.833333265036345 },
+            { 64.070351775735617, -22.160803982988 },
+            { 99.999999981373549, 100.0 },
+            { 49.999999944120646, 49.999999962747097 },
+            { 19.999999972060323, 49.999999962747097 },
+            { 19.999999972060323, 28.333333302289248 },
+            { 12.857142835855484, 19.999999990686774 },
+            { 4.2857142724096775, 10.0 },
+            { -10.0, -6.6666666232049465 },
+            { -10.0, 10.0 },
+            { -29.999999981373549, 10.0 },
+        };
+        static const struct pt hole[] = {
+            { -10.0, -9.9999999813735485 },
+            { -10.0, -8.0000000167638063 },
+            { 5.0000000279396772, 10.0 },
+            { 13.33333333954215, 19.999999990686774 },
+            { 19.999999972060323, 28.000000016763806 },
+            { 19.999999972060323, 19.999999990686774 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
+
+    // 13. Touching holes + multiple bridges converging on shared vertex (20, 20):
+    //     tri_pick_local_copy() must select the narrowest enclosing sector rather
+    //     than the first wide touching corner so bridges stay angularly ordered.
+    {
+        static const struct pt outer[] = {
+            { -79.999999981373549, 40.000000062088176 },
+            { -79.303797427636908, -79.999999981373549 },
+            { 90.000000010348032, -40.000000022765661 },
+            { 100.0, 40.000000062088176 },
+            { 100.0, 100.0 },
+            { -69.99999999172158, 100.0 },
+            { -47.721518942701159, 65.569620219828181 },
+            { -35.789473759860059, 40.000000062088176 },
+            { -40.000000022765661, 40.000000062088176 },
+            { -43.529411744375047, 40.000000062088176 },
+        };
+        static const struct pt hole_r1[] = {
+            { 19.999999998965198, 19.999999998965198 },
+            { 24.000000095408822, 25.333333488829709 },
+            { 40.000000062088176, 40.000000062088176 },
+            { 43.846153930052481, 33.846153856581473 },
+            { 13.07692315397609, 3.0769230805050869 },
+            { 10.454545505297832, 7.2727272010436561 },
+        };
+        static const struct pt hole_r2[] = {
+            { -40.000000022765661, 40.000000062088176 },
+            { -30.000000033113693, 29.999999988617169 },
+            { 19.999999998965198, 29.999999988617169 },
+            { 19.999999998965198, 19.999999998965198 },
+            { -23.636363676062437, 19.999999998965198 },
+            { -24.872727334616009, 19.19999997967647 },
+            { -25.454545492362797, 19.999999998965198 },
+            { -30.000000033113693, 19.999999998965198 },
+            { -30.000000033113693, 26.249999961065541 },
+        };
+        static const struct pt hole_r10[] = {
+            { -23.404255282402424, 17.18085113838513 },
+            { -22.0000000078645, 18.000000034562415 },
+            { -22.857142897647996, 16.428571389322833 },
+        };
+        static const struct pt hole_r9[] = {
+            { -29.550561798369039, 13.595505635813343 },
+            { -29.199999930005937, 13.800000017115639 },
+            { -26.499999990635033, 9.7500000242402578 },
+            { -27.014925364299891, 8.8059701585515118 },
+        };
+        static const struct pt hole_r8[] = {
+            { -31.428571544025864, 17.142857228597951 },
+            { -30.410958878239519, 15.616438313737467 },
+            { -30.567010301624009, 15.515463956992301 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole_r1, array_len(hole_r1), poly_ring_hole);
+        poly_add_ring(&p, hole_r2, array_len(hole_r2), poly_ring_hole);
+        poly_add_ring(&p, hole_r10, array_len(hole_r10), poly_ring_hole);
+        poly_add_ring(&p, hole_r9, array_len(hole_r9), poly_ring_hole);
+        poly_add_ring(&p, hole_r8, array_len(hole_r8), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
 }
 
 
