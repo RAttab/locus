@@ -28,6 +28,8 @@ void vis_seg_add_poly(vis_seg_arr *segs, const struct poly *);
 // Computes CW visibility polygon around origin in Y-down space.
 // Handles crossing, shared-endpoint, and collinear segments.
 // Returns false on non-finite input, invalid enclosure, or split-budget overflow.
+// Produces an empty polygon (out->rings.len == 0, returning true) when the
+// representable visibility region collapses to zero area in world coordinates.
 [[nodiscard]] bool vis_poly(
         struct pt origin,
         const struct vis_seg *segs, size_t len,

@@ -510,12 +510,12 @@ static void tri_earcut_loop(
         ear = next;
         if (ear != stop) continue;
 
-        // Full lap with zero padded ears: escalate through crossing cure,
-        // exact zero-tolerance ear pass (hairline slivers), diagonal split,
-        // and final vertex-drop totality fallback.
+        // Full lap with zero padded ears: escalate through exact zero-tolerance
+        // ear pass (valid hairline slivers) before local crossing cure, diagonal
+        // split, and final vertex-drop totality fallback.
         (*steps)++;
-        if (tri_cure_local_intersections(pool->v, &ear, &n, z_indexed, out) ||
-            tri_clip_strict_ear(pool->v, &ear, &n, steps, z_indexed, out)) {
+        if (tri_clip_strict_ear(pool->v, &ear, &n, steps, z_indexed, out) ||
+            tri_cure_local_intersections(pool->v, &ear, &n, z_indexed, out)) {
             stop = ear;
             continue;
         }

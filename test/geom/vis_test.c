@@ -95,6 +95,76 @@ static void vis_test_append_enclosure(
     vis_seg_add_poly(all, &enc);
 }
 
+static double vis_test_brute_ray(
+        struct pt origin,
+        struct pt dir,
+        const struct vis_seg *segs,
+        size_t len)
+{
+    double best = INFINITY;
+    for (size_t s = 0; s < len; ++s) {
+        struct pt ar = pt_sub(segs[s].a, origin);
+        struct pt br = pt_sub(segs[s].b, origin);
+        _Float128 c = (_Float128) ar.x * (_Float128) br.y - (_Float128) ar.y * (_Float128) br.x;
+        if (c == 0) continue;
+        _Float128 dx = (_Float128) br.x - (_Float128) ar.x;
+        _Float128 dy = (_Float128) br.y - (_Float128) ar.y;
+        double max_c = locus_max(
+                locus_max(fabs(ar.x), fabs(ar.y)),
+                locus_max(fabs(br.x), fabs(br.y)));
+        _Float128 tol = (_Float128) 0x1p-49 * (_Float128) max_c;
+        if ((c * c) <= (tol * tol) * (dx * dx + dy * dy)) continue;
+        double t = 0.0;
+        if (vis_test_ray_seg(origin, dir, segs[s].a, segs[s].b, &t))
+            best = fmin(best, t);
+    }
+    return best;
+}
+
+static bool vis_test_world_collapsed(
+        struct pt origin,
+        const struct vis_seg *segs,
+        size_t len,
+        struct vis_opts opts,
+        bool use_cone)
+{
+    if (use_cone && opts.spread < 1e-12) return true;
+
+    locus_cleanup(arr_cleanup) vis_seg_arr all = {0};
+    if (len) arr_append(&all, segs, len);
+    vis_test_append_enclosure(origin, opts, &all);
+
+    bool check_bounds = bbox_finite(opts.bounds) &&
+        origin.x > opts.bounds.x0 && origin.x < opts.bounds.x1 &&
+        origin.y > opts.bounds.y0 && origin.y < opts.bounds.y1;
+
+    constexpr size_t n_rays = 9;
+    struct pt hits[n_rays];
+    for (size_t i = 0; i < n_rays; ++i) {
+        double a = use_cone
+            ? (opts.dir - opts.spread + (2.0 * opts.spread * (double) i) / (double) (n_rays - 1))
+            : ((2.0 * M_PI * (double) i) / (double) n_rays);
+        struct pt dir = make_pt(cos(a), sin(a));
+        double best_t = vis_test_brute_ray(origin, dir, all.v, all.len);
+        if (!isfinite(best_t)) return false;
+
+        struct pt p = pt_madd(origin, dir, best_t);
+        if (check_bounds) {
+            p.x = locus_bound(p.x, opts.bounds.x0, opts.bounds.x1);
+            p.y = locus_bound(p.y, opts.bounds.y0, opts.bounds.y1);
+        }
+        hits[i] = p;
+    }
+
+    double origin_scale = fmax(1.0, fmax(fabs(origin.x), fabs(origin.y)));
+    double ulp_tol = 4.0 * DBL_EPSILON * origin_scale;
+    struct pt ref = use_cone ? hits[0] : origin;
+    for (size_t i = 0; i < n_rays; ++i) {
+        if (pt_dist(ref, hits[i]) > ulp_tol) return false;
+    }
+    return true;
+}
+
 static void vis_check_poly_valid(
         struct test_loc loc,
         struct pt origin,
@@ -192,23 +262,7 @@ static void vis_check_poly_valid(
             if (vis_test_ray_near_endpoint(origin, dir, all.v, all.len, pts, r.len))
                 continue;
 
-            double best_brute = INFINITY;
-            for (size_t s = 0; s < all.len; ++s) {
-                struct pt ar = pt_sub(all.v[s].a, origin);
-                struct pt br = pt_sub(all.v[s].b, origin);
-                _Float128 c = (_Float128) ar.x * (_Float128) br.y - (_Float128) ar.y * (_Float128) br.x;
-                if (c == 0) continue;
-                _Float128 dx = (_Float128) br.x - (_Float128) ar.x;
-                _Float128 dy = (_Float128) br.y - (_Float128) ar.y;
-                double max_c = locus_max(
-                        locus_max(fabs(ar.x), fabs(ar.y)),
-                        locus_max(fabs(br.x), fabs(br.y)));
-                _Float128 tol = (_Float128) 0x1p-49 * (_Float128) max_c;
-                if ((c * c) <= (tol * tol) * (dx * dx + dy * dy)) continue;
-                double t = 0.0;
-                if (vis_test_ray_seg(origin, dir, all.v[s].a, all.v[s].b, &t))
-                    best_brute = fmin(best_brute, t);
-            }
+            double best_brute = vis_test_brute_ray(origin, dir, all.v, all.len);
 
             double best_poly = INFINITY;
             size_t poly_hits = 0;
@@ -816,6 +870,141 @@ static void t_vis_reg_hairline_slivers(void)
     expect_eq(out.rings.len, 0U);
 }
 
+static void t_vis_reg_snap_noding(void)
+{
+    // AFL++ round 3 (id:000009): ULP-separated overlapping slope-4/5 segments
+    // crossed by transverse edges must unify via Stage 2 hot-point snapping
+    // rather than ping-ponging across 32 noding passes.
+    struct pt origin = make_pt(-116.86274509803924, -116.86274509803924);
+    struct vis_opts opts = {
+        .bounds = make_bbox(
+                -173.8759431508096, -173.88235287813544,
+                -29.970464101024746, 18.127489276489868),
+    };
+    struct vis_seg segs[] = {
+        { make_pt(-216.86274509803923, -206.86274509803923), make_pt(-16.862745098039241, -46.862745098039241) },
+        { make_pt(-16.862745098039241, -46.862745098039241), make_pt(-166.86274509803923, -166.86274509803923) },
+        { make_pt(-216.86274509803923, -206.86274509803923), make_pt(-66.862745098039241, -86.862745098039241) },
+        { make_pt(-66.862745098039255, -86.862745098039255), make_pt(-166.86274509803923, -166.86274509803923) },
+        { make_pt(-66.862745098039255, -66.862745098039255), make_pt(-166.86274509803923, -226.86274509803923) },
+        { make_pt(-166.86274509803923, -226.86274509803923), make_pt(-66.862745098039255, -6.8627450980392553) },
+    };
+    vis_check_reg_case(test_loc_here(), origin, segs, array_len(segs), opts);
+}
+
+static void t_vis_reg_cone_world_collapse(void)
+{
+    // AFL++ round 3 (id:000002 / id:000018): spotlight cones whose visible
+    // wedge collapses below world-space double ULP resolution (either a wall
+    // < 0.5 ULP from a 1e9 origin or a narrow cone hitting a close wall so both
+    // rays round to one world point) must return true with an empty polygon.
+    locus_cleanup(poly_free) struct poly out = {0};
+
+    struct pt orig_big = make_pt(1e9, 1e9);
+    struct vis_seg seg_big[] = {
+        { make_pt(999999948.82352936, 999999948.82352948), make_pt(1000000001.7647059, 1000000001.7647059) },
+    };
+    struct vis_opts opts_big = {
+        .max_radius = 80.039215686274488,
+        .dir = 2.5847486041709304,
+        .spread = 0.14319205847851857,
+        .tol = 0.25,
+    };
+    expect(vis_poly(orig_big, seg_big, array_len(seg_big), opts_big, &out));
+    expect_eq(out.rings.len, 0U);
+    expect(vis_test_world_collapsed(orig_big, seg_big, array_len(seg_big), opts_big, true));
+
+    struct pt orig_close = make_pt(192.7661597706844, 123.04687433499515);
+    struct vis_seg seg_close[] = {
+        { make_pt(141.58968918244909, 71.870403799352303), make_pt(194.53086565303732, 124.81158021516529) },
+    };
+    struct vis_opts opts_close = {
+        .max_radius = 194.08660288935235,
+        .dir = 0.22175947409243646,
+        .spread = 1.0018754424471942e-06,
+        .tol = 0.25,
+    };
+    expect(vis_poly(orig_close, seg_close, array_len(seg_close), opts_close, &out));
+    expect_eq(out.rings.len, 0U);
+    expect(vis_test_world_collapsed(orig_close, seg_close, array_len(seg_close), opts_close, true));
+}
+
+static void t_vis_reg_hairline_tri_dup(void)
+{
+    // AFL++ round 3 (id:000013 / id:000015): valid hairline corridor polygons
+    // with normalized area (~1e-13 >> tri_area_eps) and ~1e-13 normalized short
+    // edges must not collapse under tri_dup_eps during triangulation sanitization.
+    struct pt orig = make_pt(192.76615977068712, 123.04687433499515);
+    struct vis_opts opts13 = { .max_radius = 15.984787047260319, .tol = 0.25 };
+    struct vis_seg segs13[] = {
+        { make_pt(223.94263035912715, 154.21156537150998), make_pt(141.58968918245182, 71.870403746289057) },
+        { make_pt(67.472051064325001, -2.1007591101801211), make_pt(149.82498330009889, 80.105697864408739) },
+        { make_pt(149.82498330009889, 80.105697864408739), make_pt(251.00145388833417, 181.2821684526422) },
+        { make_pt(251.00145388833417, 181.2821684526422), make_pt(134.53086565304008, 64.811580217348109) },
+        { make_pt(134.53086565304008, 64.811580217348109), make_pt(141.58968918245182, 71.870403746755244) },
+    };
+    vis_check_reg_case(test_loc_here(), orig, segs13, array_len(segs13), opts13);
+
+    struct vis_opts opts15 = { .max_radius = 194.08659368788531, .tol = 0.25 };
+    struct vis_seg segs15[] = {
+        { make_pt(223.94263035912715, 249.51746257028924), make_pt(141.58968918245182, 71.870403746289085) },
+        { make_pt(67.472051064325001, -2.1007591101801211), make_pt(149.82498330009889, 80.105697864408739) },
+        { make_pt(149.82498330009889, 80.105697864408739), make_pt(251.00145388833417, 181.2821684526422) },
+        { make_pt(251.00145388833417, 181.2821684526422), make_pt(134.53086565304008, 64.811580217348109) },
+        { make_pt(134.53086565304008, 64.811580217348109), make_pt(141.58968918245182, 71.870403746755244) },
+        { make_pt(141.58968918245182, 71.870403746755244), make_pt(251.00145388833417, 181.28216845264254) },
+        { make_pt(251.00145388833417, 181.28216845264254), make_pt(134.53086565304008, 64.811580217347768) },
+    };
+    vis_check_reg_case(test_loc_here(), orig, segs15, array_len(segs15), opts15);
+}
+
+static void t_vis_reg_hairline_strict_ear(void)
+{
+    // AFL++ round 3 (id:000000): hairline sliver stalled under padded Pass 0
+    // must escalate to exact strict ear clipping before tri_cure_local_intersections
+    // so 1-ULP double normalization noise cannot trigger a false crossing triangle.
+    struct pt orig = make_pt(192.76615977068832, 123.04687433499515);
+    struct vis_opts opts = { .max_radius = 194.08660288935235, .tol = 0.25 };
+    struct vis_seg segs[] = {
+        { make_pt(223.94263035912834, 154.21156537150998), make_pt(141.59426681917176, 71.870403746289057) },
+        { make_pt(67.472051064325157, -2.2472434851801211), make_pt(149.82498330010009, 80.105697864409564) },
+        { make_pt(149.82498330010009, 80.105697864406906), make_pt(67.471997805825652, -2.2561124832080992) },
+        { make_pt(141.58968918245301, 71.87040374696528), make_pt(67.460696764874001, 124.81158021734808) },
+        { make_pt(67.460696764874001, 124.81158021734808), make_pt(141.58967018347249, 71.870353258123373) },
+        { make_pt(141.58967018347249, 71.870353258123373), make_pt(243.94264935790414, 174.22339541186693) },
+        { make_pt(243.94264935790414, 174.22339541186693), make_pt(141.58967018347249, 71.870353258123373) },
+    };
+    vis_check_reg_case(test_loc_here(), orig, segs, array_len(segs), opts);
+
+    // Direct minimal 7-vertex simple CW polygon extracted from id:000000 whose
+    // padded Pass 0 loop stalls while 1-ULP double normalization flips a sign
+    // on an adjacent edge: strict ear clipping must run before crossing cure.
+    struct pt ring7[] = {
+        make_pt(329.89921791051592, 260.12811884908092),
+        make_pt(-1.1819213877159314, 125.77829012071726),
+        make_pt(141.58968918245301, 71.87040374696528),
+        make_pt(141.58965181322446, 71.87036637773673),
+        make_pt(149.82498330010009, 80.105697864409564),
+        make_pt(149.82498330010009, 80.105697864406906),
+        make_pt(141.59426681917176, 71.870403746289057),
+    };
+    locus_cleanup(poly_free) struct poly poly7 = {0};
+    poly_add_ring(&poly7, ring7, array_len(ring7), poly_ring_outer);
+    locus_cleanup(mesh_free) struct mesh mesh7 = {0};
+    expect(poly_triangulate(&poly7, &mesh7));
+    double area7 = poly_area(&poly7);
+    double tri_area7 = 0.0;
+    for (size_t i = 0; i + 2 < mesh7.elems.len; i += 3) {
+        struct pt a = mesh_vert_pt(mesh7.verts.v[mesh7.elems.v[i]]);
+        struct pt b = mesh_vert_pt(mesh7.verts.v[mesh7.elems.v[i + 1]]);
+        struct pt c = mesh_vert_pt(mesh7.verts.v[mesh7.elems.v[i + 2]]);
+        double o = pt_orient(a, b, c);
+        expect_ge(o, -1e-9);
+        tri_area7 += 0.5 * fabs(o);
+    }
+    expect_near(tri_area7, area7, fmax(1e-6, area7 * 1e-7));
+}
+
 static void t_vis_regressions_afl(void)
 {
     t_vis_reg_half_cones();
@@ -825,6 +1014,10 @@ static void t_vis_regressions_afl(void)
     t_vis_reg_ring_simplify();
     t_vis_reg_oracle_graze();
     t_vis_reg_hairline_slivers();
+    t_vis_reg_snap_noding();
+    t_vis_reg_cone_world_collapse();
+    t_vis_reg_hairline_tri_dup();
+    t_vis_reg_hairline_strict_ear();
 }
 
 static void t_vis_errors_and_split_budget(void)
@@ -998,7 +1191,7 @@ static void vis_fuzz_one(struct test_fuzz *fz, struct poly *out)
     }
 
     if (out->rings.len == 0) {
-        expect(use_cone && opts.spread < 1e-12);
+        expect(vis_test_world_collapsed(origin, segs.v, segs.len, opts, use_cone));
         return;
     }
 

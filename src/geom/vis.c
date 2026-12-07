@@ -509,16 +509,18 @@ static bool vis_finalize_poly(
     // Re-dedup exact world duplicates and boundary-collinear points introduced by
     // adding large origins (e.g. 1e9) or clamping onto opts.bounds, preserving
     // the spotlight cone apex at origin so 180-degree cones never drift off origin.
+    // If world-space quantization collapses the polygon to zero representable
+    // area, return true with an empty output polygon (same contract as tiny cones).
     vis_simplify_ring(pts, 0.0, use_cone, origin);
     if (pts->len < 3) {
         poly_clear(out);
-        return vis_tiny_cone(use_cone, opts);
+        return true;
     }
 
     double area = geom_ring_area_stride(pts->v, sizeof(pts->v[0]), pts->len);
     if (!(area > 0.0)) {
         poly_clear(out);
-        return vis_tiny_cone(use_cone, opts);
+        return true;
     }
 
     poly_clear(out);

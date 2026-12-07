@@ -14,10 +14,12 @@
 // helpers: sanitize & normalization
 // -----------------------------------------------------------------------------
 
-// Tolerances in normalized [-1, +1]^2 space (~4 orders above double ULP 2.2e-16).
-constexpr double tri_dup_eps = 1e-12;  // near-duplicate vertex collapse
-constexpr double tri_area_eps = 1e-15; // min ring area relative to ring_span^2
-constexpr double tri_sin2_eps = 1e-24; // collinearity: sin^2(theta) <= (1e-12)^2
+// Tolerances in normalized [-1, +1]^2 space. Keep tri_dup_eps (~2 ULPs) strictly
+// below tri_area_eps so valid hairline corridors do not collapse during cleanup.
+constexpr double tri_dup_eps = 0x1p-51;   // ~2 ULPs near-duplicate vertex collapse
+constexpr double tri_shared_eps = 1e-12;  // cross-ring pinch-point pinning tolerance
+constexpr double tri_area_eps = 1e-15;    // min ring area relative to ring_span^2
+constexpr double tri_sin2_eps = 1e-24;    // collinearity: sin^2(theta) <= (1e-12)^2
 
 struct tri_vref
 {
@@ -91,7 +93,7 @@ static void tri_mark_shared_verts(
     if (refs->len <= 1) return;
 
     arr_sort(refs, tri_cmp_vref);
-    double tol = tri_dup_eps * half_span;
+    double tol = tri_shared_eps * half_span;
     for (size_t i = 0; i < refs->len; ++i) {
         for (size_t j = i + 1; j < refs->len; ++j) {
             if (fabs(refs->v[j].pt.x - refs->v[i].pt.x) > tol) break;
