@@ -27,7 +27,16 @@ speculative patches on algorithmic or invariant failures.
   build/san/test/<mod> -x <case> --input <path>
   ```
 - For hangs or suspected infinite loops, bound execution with `--timeout <ms>`
-  (or capture all thread stacks under `gdb -batch -ex run -ex 'thread apply all bt'`).
+  or capture stacks non-interactively under `gdb`:
+  ```sh
+  gdb -batch -q -ex 'set debuginfod enabled off' -ex run \
+      -ex 'thread apply all bt' ./build/san/test/<mod> < /dev/null
+  ```
+  Never split multi-line GDB blocks (`if`/`while`/`define` ... `end`) across
+  separate `-ex` flags (GDB opens a `>` continuation prompt and blocks on
+  stdin); put multi-line commands in a `-x <script>` file, always redirect
+  `< /dev/null`, and set `NotificationTimeoutSeconds` on `run_command` so a
+  wedged debugger never stalls the session.
 - For memory/leak/origin bugs, reproduce under Valgrind (`make valgrind-<mod>
   TEST_ARGS="-x <case>"`).
 - **Minimize the failing input** before changing production code (strip rings,
