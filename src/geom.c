@@ -57,6 +57,7 @@ struct vis_seg_w
     struct pt a, b;
     bool a_is_zero;
     bool b_is_2pi;
+    bool end_at_umin;
     uint32_t node;
 };
 
@@ -64,6 +65,7 @@ struct vis_sweep_ctx
 {
     const struct vis_seg_w *segs;
     struct pt u;
+    bool at_umin;
 };
 
 static int vis_tree_cmp_vals(

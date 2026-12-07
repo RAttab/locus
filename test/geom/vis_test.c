@@ -581,6 +581,131 @@ static void t_vis_regressions(void)
     }
 }
 
+static void t_vis_reg_half_cones(void)
+{
+    // 180-degree cones with perturbed max_radius dir and close_edge bounds:
+    // apex must remain exact at origin across both simplification passes.
+    struct vis_opts circle_opts = {
+        .max_radius = 80.0,
+        .dir = -M_PI + 2.6e-13,
+        .spread = 0.5 * M_PI,
+        .tol = 0.25,
+    };
+    struct pt c_orig = make_pt(-62.5, 200.0);
+    locus_cleanup(poly_free) struct poly out = {0};
+    expect(vis_poly(c_orig, nullptr, 0, circle_opts, &out));
+    vis_check_poly_valid(test_loc_here(), c_orig, nullptr, 0, circle_opts, &out, true);
+
+    struct pt b_orig = make_pt(87.622231128453109, 98.039544809098345);
+    struct vis_opts box_opts = {
+        .bounds = make_bbox(b_orig.x - 1e-4, -47.0, 121.0, 194.0),
+        .max_radius = 112.8,
+        .dir = -M_PI,
+        .spread = 0.5 * M_PI,
+        .tol = 0.25,
+    };
+    expect(vis_poly(b_orig, nullptr, 0, box_opts, &out));
+    vis_check_poly_valid(test_loc_here(), b_orig, nullptr, 0, box_opts, &out, true);
+
+    bool has_apex = false;
+    for (size_t i = 0; i < out.verts.len; ++i)
+        if (pt_eq(out.verts.v[i], b_orig)) has_apex = true;
+    expect(has_apex);
+
+    // Just-over-180 reflex cone must not be confused with a 360 wrap-around.
+    struct vis_opts just_over = {
+        .max_radius = 100.0,
+        .dir = 0.0,
+        .spread = 0.5 * M_PI + 1e-13,
+        .tol = 0.25,
+    };
+    expect(vis_poly(pt_nil(), nullptr, 0, just_over, &out));
+    vis_check_poly_valid(test_loc_here(), pt_nil(), nullptr, 0, just_over, &out, true);
+    expect_lt(poly_area(&out), 20000.0);
+}
+
+static void t_vis_reg_sweep_ties(void)
+{
+    locus_cleanup(poly_free) struct poly out = {0};
+
+    // 1-ULP-shifted overlapping segments crossed near +X (u_min = (1, 0)):
+    // exact vis_on_umin + at_umin projection ordering avoids backward slope flip.
+    struct pt orig_umin = make_pt(-116.86274509803924, -116.85626011268768);
+    struct vis_seg segs_umin[] = {
+        { make_pt(-216.86274509803923, -206.85626011268766), make_pt(-16.862745098039241, -46.856260112687679) },
+        { make_pt(-16.862745098039241, -46.856260112687679), make_pt(-166.86274509803923, -166.85626011268766) },
+        { make_pt(-106.86274509803924, -106.85626011268768), make_pt(-86.862745098039241, -186.85626011268766) },
+        { make_pt(-16.862745098039241, -186.85626011268766), make_pt(-216.86274509803923, -46.856260112687693) },
+        { make_pt(-86.862745098039241, -86.856260112687679), make_pt(-146.86274509803923, -26.856260112687679) },
+    };
+    struct vis_opts opts_umin = {
+        .bounds = make_bbox(-174.0, -174.0, -30.0, 18.0),
+    };
+    expect(vis_poly(orig_umin, segs_umin, array_len(segs_umin), opts_umin, &out));
+    vis_check_poly_valid(
+            test_loc_here(), orig_umin, segs_umin, array_len(segs_umin), opts_umin, &out, true);
+
+    // Equal ray-distance tie (diff == 0) with !pt_eq(sa.a, sb.a) at interior ray
+    // (-50, -50) relative: turn tie-breaker orders closer wall ahead of segment ID.
+    struct pt orig_tie = make_pt(-116.86274509803924, -116.86274509803924);
+    struct vis_seg segs_tie[] = {
+        { make_pt(-216.86274509803923, -206.86274509803923), make_pt(-16.862745098039241, -46.862745098039241) },
+        { make_pt(-16.862745098039241, -46.862745098039241), make_pt(-166.86274509803923, -166.86274509803923) },
+        { make_pt(-166.86274509803923, -166.86274509803923), make_pt(-86.862745098039241, -96.862745098039241) },
+        { make_pt(-216.86274509803923, -126.86274509803924), make_pt(-16.862745098039255, -106.86274509803924) },
+    };
+    struct vis_opts opts_tie = {
+        .bounds = make_bbox(-173.8759431508096, -173.88235294117649, -29.971827855297207, 18.127489276489868),
+    };
+    expect(vis_poly(orig_tie, segs_tie, array_len(segs_tie), opts_tie, &out));
+    vis_check_poly_valid(
+            test_loc_here(), orig_tie, segs_tie, array_len(segs_tie), opts_tie, &out, true);
+}
+
+static void t_vis_reg_axis_noding(void)
+{
+    // Nearly-coincident shifted segments crossed near x = 0 (y ~ -10):
+    // coordinate snapping must scale by max pair extent, not near-zero x.
+    struct pt origin = make_pt(-116.86274509803924, -116.86276819483909);
+    struct vis_seg segs[] = {
+        { make_pt(-216.86274509803923, -206.86276819483908), make_pt(-16.862745098039241, -46.862768194839092) },
+        { make_pt(-16.862745098039241, -46.862768194839092), make_pt(-166.86274509803923, -166.86276819483908) },
+        { make_pt(-146.86274509803923, -186.86276819483908), make_pt(-106.86274509803924, -106.86276819483909) },
+    };
+    struct vis_opts opts = {
+        .bounds = make_bbox(-182.0, -174.0, -30.0, 18.0),
+    };
+    locus_cleanup(poly_free) struct poly out = {0};
+    expect(vis_poly(origin, segs, array_len(segs), opts, &out));
+    vis_check_poly_valid(test_loc_here(), origin, segs, array_len(segs), opts, &out, true);
+
+    // Rotated cone near-u_min walls where one starts slightly further in u_min but
+    // bends past the closer wall near +u_min.
+    double a0 = 0.2;
+    double ca = cos(a0), sa = sin(a0);
+    double b_x = 12.5 + 2e-15;
+    struct vis_seg rot[] = {
+        { make_pt(12.5 * ca - 1e-15 * sa, 12.5 * sa + 1e-15 * ca),
+          make_pt(40.0 * ca - 10.0 * sa, 40.0 * sa + 10.0 * ca) },
+        { make_pt(b_x * ca - 2e-15 * sa, b_x * sa + 2e-15 * ca),
+          make_pt(12.5 * ca - 10.0 * sa, 12.5 * sa + 10.0 * ca) },
+    };
+    struct vis_opts rot_opts = {
+        .bounds = make_bbox(-50.0, -50.0, 50.0, 50.0),
+        .dir = a0 + 0.5,
+        .spread = 0.5,
+    };
+    expect(vis_poly(pt_nil(), rot, array_len(rot), rot_opts, &out));
+    vis_check_poly_valid(test_loc_here(), pt_nil(), rot, array_len(rot), rot_opts, &out, true);
+}
+
+static void t_vis_regressions_afl(void)
+{
+    t_vis_reg_half_cones();
+    t_vis_reg_sweep_ties();
+    t_vis_reg_axis_noding();
+}
+
 static void t_vis_errors_and_split_budget(void)
 {
     struct vis_opts ok_opts = { .bounds = make_bbox(0.0, 0.0, 100.0, 100.0) };
@@ -781,6 +906,7 @@ static const struct test_case vis_tests[] = {
     test_case(vis_spotlight_cones),
     test_case(vis_path_and_poly_helpers),
     test_case(vis_regressions),
+    test_case(vis_regressions_afl),
     test_case(vis_errors_and_split_budget),
     test_fuzz_case(vis_fuzz),
 };

@@ -97,16 +97,10 @@ static inline int vis_half(struct pt v, struct pt u_min)
     return (vis_dot128(u_min, v) > 0) ? 0 : 1;
 }
 
-// Matches vertices aligned with +u_min within vis_origin_collinear_eps so
-// non-axis-aligned cone start rays never split off a sub-ULP sliver gap.
+// Matches vertices aligned strictly with +u_min (u_min x v == 0, u_min . v > 0).
 static inline bool vis_on_umin(struct pt v, struct pt u_min)
 {
-    vis_f128 d = vis_dot128(u_min, v);
-    if (d <= 0) return false;
-    vis_f128 c = vis_cross128(u_min, v);
-    if (c == 0) return true;
-    vis_f128 tol = (vis_f128) vis_origin_collinear_eps;
-    return (c * c) <= (tol * tol) * vis_dot128(u_min, u_min) * vis_dot128(v, v);
+    return vis_cross128(u_min, v) == 0 && vis_dot128(u_min, v) > 0;
 }
 
 static inline int vis_cmp_ray(struct pt a, struct pt b, struct pt u_min)
@@ -171,7 +165,8 @@ static bool vis_validate_inputs(
         // treat as a full 360 sweep rather than emitting a sub-epsilon slit.
         vis_f128 c = vis_cross128(u0, u1);
         if (opts.spread > 0.5 * M_PI &&
-            (c >= -(vis_f128) vis_min_cone_spread || vis_on_umin(u1, u0))) {
+            vis_dot128(u0, u1) > 0 &&
+            c >= -(vis_f128) vis_min_cone_spread) {
             return true;
         }
 
@@ -321,11 +316,16 @@ static inline void vis_push_split_if_strict(
     arr_push(splits, ((struct vis_split) { .seg = seg, .p = p }));
 }
 
-static inline bool vis_pt_within_ulps(struct pt a, struct pt b)
+static inline double vis_pt_max_coord(struct pt a, struct pt b)
 {
-    double tx = vis_origin_collinear_eps * fmax(fabs(a.x), fabs(b.x));
-    double ty = vis_origin_collinear_eps * fmax(fabs(a.y), fabs(b.y));
-    return fabs(a.x - b.x) <= tx && fabs(a.y - b.y) <= ty;
+    return fmax(fmax(fabs(a.x), fabs(a.y)), fmax(fabs(b.x), fabs(b.y)));
+}
+
+static inline bool vis_pt_within_ulps(struct pt a, struct pt b, double scale)
+{
+    double s = fmax(scale, vis_pt_max_coord(a, b));
+    double tol = vis_origin_collinear_eps * s;
+    return fabs(a.x - b.x) <= tol && fabs(a.y - b.y) <= tol;
 }
 
 // Solves p = a + t * (b - a) at the 113-bit crossing of a->b and c->d using
@@ -358,14 +358,16 @@ static void vis_cross_proper_pair(
     p.y = locus_bound(p.y, iy0, iy1);
 
     // Snap near-endpoint crossings onto an existing endpoint inside the shared
-    // bbox so 1-ULP rounding cannot march a split point across 32 passes.
+    // bbox using the pair's coordinate scale so 1-ULP rounding near an axis
+    // cannot march a split point across 32 passes.
+    double scale = fmax(vis_pt_max_coord(a, b), vis_pt_max_coord(c, d));
     struct pt ends[4] = { a, b, c, d };
     double best_d2 = INFINITY;
     struct pt snapped = p;
     for (size_t k = 0; k < 4; ++k) {
         struct pt e = ends[k];
         if (e.x < ix0 || e.x > ix1 || e.y < iy0 || e.y > iy1) continue;
-        if (!vis_pt_within_ulps(p, e)) continue;
+        if (!vis_pt_within_ulps(p, e, scale)) continue;
         double d2 = pt_dist2(p, e);
         if (d2 < best_d2) {
             best_d2 = d2;
@@ -571,6 +573,13 @@ static void vis_emit_orient_split_umin(
     if (pt_eq(p_cut, s.b) || vis_cross128(p_cut, s.b) <= 0) {
         if (vis_cross128(u_min, s.a) < 0)
             arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = s.b, .b_is_2pi = true }));
+        // If s.b sits <= 0.5 ULP past rotated u_min so p_cut snapped onto s.b,
+        // retain the crossing span [0, angle(s.b)] on u_min with no sub-ULP gap.
+        if (vis_cross128(u_min, s.b) > 0) {
+            arr_push(out, ((struct vis_seg_w) {
+                .a = s.a, .b = s.b, .a_is_zero = true, .end_at_umin = true,
+            }));
+        }
         return;
     }
 

@@ -47,10 +47,45 @@ void vis_seg_add_poly(vis_seg_arr *segs, const struct poly *poly)
 // active tree comparator & ray intersection
 // -----------------------------------------------------------------------------
 
+static inline int vis_half128(struct pt u, vis_f128 vx, vis_f128 vy)
+{
+    vis_f128 c = (vis_f128) u.x * vy - (vis_f128) u.y * vx;
+    if (c > 0) return 0;
+    if (c < 0) return 1;
+    vis_f128 d = (vis_f128) u.x * vx + (vis_f128) u.y * vy;
+    return (d > 0) ? 0 : 1;
+}
+
+static inline int vis_cmp_turn(
+        struct pt u,
+        struct vis_seg_w sa,
+        struct vis_seg_w sb,
+        uint32_t ia,
+        uint32_t ib,
+        bool rev)
+{
+    vis_f128 ax = (vis_f128) sa.b.x - (vis_f128) sa.a.x;
+    vis_f128 ay = (vis_f128) sa.b.y - (vis_f128) sa.a.y;
+    vis_f128 bx = (vis_f128) sb.b.x - (vis_f128) sb.a.x;
+    vis_f128 by = (vis_f128) sb.b.y - (vis_f128) sb.a.y;
+    int ha = vis_half128(u, ax, ay);
+    int hb = vis_half128(u, bx, by);
+    int cmp = 0;
+    if (ha != hb) cmp = (ha > hb) ? -1 : 1;
+    else {
+        vis_f128 c = ax * by - ay * bx;
+        if (c > 0) cmp = 1;
+        else if (c < 0) cmp = -1;
+    }
+    if (cmp != 0) return rev ? -cmp : cmp;
+    return vis_cmp_u32(ia, ib);
+}
+
 // Compares active wall ray distances t_i = (A_i x (B_i - A_i)) / (u x (B_i - A_i))
 // by cross-multiplying numerators and denominators in 113-bit precision.
-// Shared-start ties use (B_a - A) x (B_b - A) to pick the edge bending closer
-// to origin immediately past ray u (algos/lighting.html, Sec. 2.3).
+// At u_min (at_umin) or on equal ray-distance ties (diff == 0), uses
+// (B_a - A_a) x (B_b - A_b) to pick the edge bending closer to origin past ray u
+// (algos/lighting.html, Sec. 2.3).
 static int vis_tree_cmp_vals(
         const uint32_t *a,
         const uint32_t *b,
@@ -62,12 +97,18 @@ static int vis_tree_cmp_vals(
 
     struct vis_seg_w sa = ctx->segs[ia];
     struct vis_seg_w sb = ctx->segs[ib];
+    if (pt_eq(sa.a, sb.a)) return vis_cmp_turn(ctx->u, sa, sb, ia, ib, false);
 
-    if (pt_eq(sa.a, sb.a)) {
-        vis_f128 c = vis_orient128(sa.a, sa.b, sb.b);
-        if (c > 0) return 1;
-        if (c < 0) return -1;
-        return vis_cmp_u32(ia, ib);
+    if (ctx->at_umin) {
+        struct pt pa = sa.end_at_umin ? sa.b : sa.a;
+        struct pt pb = sb.end_at_umin ? sb.b : sb.a;
+        vis_f128 da = vis_dot128(ctx->u, pa);
+        vis_f128 db = vis_dot128(ctx->u, pb);
+        if (da < db) return -1;
+        if (da > db) return 1;
+        if (sa.end_at_umin != sb.end_at_umin)
+            return sa.end_at_umin ? -1 : 1;
+        return vis_cmp_turn(ctx->u, sa, sb, ia, ib, sa.end_at_umin);
     }
 
     vis_f128 num_a = vis_cross128(sa.a, sa.b);
@@ -82,21 +123,21 @@ static int vis_tree_cmp_vals(
         vis_f128 tb = (den_b > 0) ? (num_b / den_b) : (vis_dot128(sb.a, ctx->u) / uu);
         if (ta < tb) return -1;
         if (ta > tb) return 1;
-        return vis_cmp_u32(ia, ib);
+        return vis_cmp_turn(ctx->u, sa, sb, ia, ib, false);
     }
 
     vis_f128 diff = num_a * den_b - num_b * den_a;
     if (diff < 0) return -1;
     if (diff > 0) return 1;
-    return vis_cmp_u32(ia, ib);
+    return vis_cmp_turn(ctx->u, sa, sb, ia, ib, false);
 }
 
 // Computes where ray u intersects segment s via alpha = (s.a x u) / (u x (s.b - s.a)),
 // snapping exact endpoint rays directly to preserve shared corners (algos/lighting.html, Sec. 2.3).
 static struct pt vis_ray_hit(struct pt u, uint8_t ray_tag, struct vis_seg_w s)
 {
-    if (ray_tag == 0 && s.a_is_zero) return s.a;
-    if (ray_tag == 2 && s.b_is_2pi) return s.b;
+    if (ray_tag == 0 && s.a_is_zero && vis_cross128(u, s.a) == 0) return s.a;
+    if (ray_tag == 2 && s.b_is_2pi && vis_cross128(u, s.b) == 0) return s.b;
     if (ray_tag == 1) {
         if (!s.a_is_zero && vis_dot128(s.a, u) > 0 && vis_cross128(s.a, u) == 0)
             return s.a;
@@ -166,7 +207,8 @@ static void vis_apply_batch(
         const struct vis_ev *evs,
         size_t b0,
         size_t b1,
-        struct pt ray_u)
+        struct pt ray_u,
+        uint8_t ray_tag)
 {
     for (size_t k = b0; k < b1; ++k) {
         if (!evs[k].is_end) continue;
@@ -175,7 +217,7 @@ static void vis_apply_batch(
         segs->v[sid].node = vis_tree_nil;
     }
 
-    struct vis_sweep_ctx ctx = { .segs = segs->v, .u = ray_u };
+    struct vis_sweep_ctx ctx = { .segs = segs->v, .u = ray_u, .at_umin = (ray_tag == 0) };
     for (size_t k = b0; k < b1; ++k) {
         if (evs[k].is_end) continue;
         uint32_t sid = evs[k].seg;
@@ -244,7 +286,7 @@ static bool vis_run_sweep(
         uint32_t w_prev = n_prev ? *vis_tree_cval(&tree, n_prev) : UINT32_MAX;
 
         struct pt ray_u = (e0.ray_tag != 1) ? u_min : e0.v;
-        vis_apply_batch(&tree, segs, evs.v, idx, b1, ray_u);
+        vis_apply_batch(&tree, segs, evs.v, idx, b1, ray_u, e0.ray_tag);
 
         uint32_t n_next = vis_tree_first(&tree);
         uint32_t w_next = n_next ? *vis_tree_cval(&tree, n_next) : UINT32_MAX;
@@ -294,26 +336,45 @@ static bool vis_pts_close(struct pt a, struct pt b, vis_f128 eps2)
     return (dx * dx + dy * dy) <= eps2;
 }
 
-static bool vis_ring_dedup_close(pt_arr *pts, vis_f128 eps2)
+static bool vis_ring_dedup_close(pt_arr *pts, vis_f128 eps2, bool keep_apex)
 {
+    if (pts->len < 2) return false;
     bool changed = false;
+    size_t end = keep_apex ? (pts->len - 1) : pts->len;
+    struct pt apex = pts->v[pts->len - 1];
+
     size_t w = 0;
-    for (size_t i = 0; i < pts->len; ++i) {
+    for (size_t i = 0; i < end; ++i) {
         if (w > 0 && vis_pts_close(pts->v[w - 1], pts->v[i], eps2)) {
             changed = true;
             continue;
         }
         pts->v[w++] = pts->v[i];
     }
-    while (w >= 2 && vis_pts_close(pts->v[w - 1], pts->v[0], eps2)) {
+
+    if (!keep_apex) {
+        while (w >= 2 && vis_pts_close(pts->v[w - 1], pts->v[0], eps2)) {
+            w--;
+            changed = true;
+        }
+        pts->len = w;
+        return changed;
+    }
+
+    while (w > 0 && vis_pts_close(pts->v[w - 1], apex, eps2)) {
         w--;
         changed = true;
     }
     pts->len = w;
+    if (pts->len > 0 && vis_pts_close(pts->v[0], apex, eps2)) {
+        arr_erase(pts, 0);
+        changed = true;
+    }
+    arr_push(pts, apex);
     return changed;
 }
 
-static bool vis_ring_strip_collinear(pt_arr *pts)
+static bool vis_ring_strip_collinear(pt_arr *pts, bool keep_apex)
 {
     if (pts->len < 3) return false;
 
@@ -330,7 +391,7 @@ static bool vis_ring_strip_collinear(pt_arr *pts)
     pts->v[w++] = pts->v[n - 1];
     pts->len = w;
 
-    if (pts->len >= 3 &&
+    if (!keep_apex && pts->len >= 3 &&
         vis_pts_collinear_fwd(pts->v[pts->len - 2], pts->v[pts->len - 1], pts->v[0])) {
         pts->len--;
         changed = true;
@@ -343,7 +404,7 @@ static bool vis_ring_strip_collinear(pt_arr *pts)
     return changed;
 }
 
-static void vis_simplify_ring(pt_arr *pts, double merge_eps)
+static void vis_simplify_ring(pt_arr *pts, double merge_eps, bool keep_apex)
 {
     if (pts->len < 3) return;
 
@@ -359,9 +420,9 @@ static void vis_simplify_ring(pt_arr *pts, double merge_eps)
     }
 
     while (pts->len >= 3) {
-        bool changed = vis_ring_dedup_close(pts, eps2);
+        bool changed = vis_ring_dedup_close(pts, eps2, keep_apex);
         if (pts->len < 3) break;
-        changed |= vis_ring_strip_collinear(pts);
+        changed |= vis_ring_strip_collinear(pts, keep_apex);
         if (!changed) break;
     }
 }
@@ -378,7 +439,7 @@ static bool vis_finalize_poly(
         pt_arr *pts,
         struct poly *out)
 {
-    vis_simplify_ring(pts, vis_ring_merge_eps);
+    vis_simplify_ring(pts, vis_ring_merge_eps, use_cone);
     if (pts->len < 3) {
         poly_clear(out);
         return vis_tiny_cone(use_cone, opts);
@@ -399,8 +460,9 @@ static bool vis_finalize_poly(
     }
 
     // Re-dedup exact world duplicates and boundary-collinear points introduced by
-    // adding large origins (e.g. 1e9) or clamping onto opts.bounds.
-    vis_simplify_ring(pts, 0.0);
+    // adding large origins (e.g. 1e9) or clamping onto opts.bounds, preserving
+    // the spotlight cone apex at origin so 180-degree cones never drift off origin.
+    vis_simplify_ring(pts, 0.0, use_cone);
     if (pts->len < 3) {
         poly_clear(out);
         return vis_tiny_cone(use_cone, opts);
