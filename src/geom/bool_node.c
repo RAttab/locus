@@ -3,6 +3,18 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+// Phase 1 Euclidean X-sweep noding and two-stage hot-pixel Iterated Snap
+// Rounding (ISR) on [-2^30, +2^30] integer coordinates.
+//
+// References:
+// - Hobby (1999), "Practical Segment Intersection with Finite Precision Output",
+//   CGTA 13(4); Halperin & Packer (2002), "Iterated Snap Rounding", CGTA 23(2)
+//   (two-stage hot-pixel ISR).
+// - Bentley & Ottmann (1979), "Algorithms for Reporting and Counting Geometric
+//   Intersections", IEEE Trans. Comput. C-28(9) (X-sweep intersection reporting).
+//
+// See algos/booleans.html (1. Phase 1 — Two-Stage Hot-Pixel Snap Rounding (Noding)).
+
 
 // -----------------------------------------------------------------------------
 // phase 1: two-stage hot-pixel snap rounding (noding)

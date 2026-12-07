@@ -5,6 +5,14 @@
 
 // Morton Z-order spatial indexing and iterative 3-pass earcut triangulation
 // on normalized [-1, +1]^2 CW rings.
+//
+// References:
+// - Morton (1966), "A Computer Oriented Geodetic Data Base and a New Technique
+//   in File Sequencing", IBM (Z-order spatial curve).
+// - Meisters (1975), "Polygons Have Ears", Am. Math. Monthly 82(6).
+// - Held (2001), "FIST: Fast Industrial-Strength Triangulation of Polygons",
+//   Algorithmica 30(4); Agafonkin, Mapbox earcut (3-pass ear-clipping recovery).
+//
 // See algos/polygons.html (2. Triangulation with Holes (Eberly Bridging + Ear-Clipping + Morton Z)).
 
 

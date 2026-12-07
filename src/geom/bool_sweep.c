@@ -3,6 +3,18 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+// Phase 2 static plane-sweep winding classification over fully noded segments
+// using an augmented AVL tree and exact 128-bit rational predicates.
+//
+// References:
+// - Martínez, Rueda & Feito (2009), "A new algorithm for computing Boolean
+//   operations on polygons", Computers & Geosciences 35(6); Martínez et al.
+//   (2013), Advances in Engineering Software 64 (plane-sweep winding labeling).
+// - Bentley & Ottmann (1979), "Algorithms for Reporting and Counting Geometric
+//   Intersections", IEEE Trans. Comput. C-28(9) (X-sweep event structure).
+//
+// See algos/booleans.html (2. Phase 2 — Static Augmented-AVL Sweep & Boolean Classification).
+
 
 // -----------------------------------------------------------------------------
 // phase 2: boolean classification sweep

@@ -6,6 +6,11 @@
 // Shared triangulation node-pool/ring data model, ring doubly-linked list
 // construction, and Eberly rightmost-first hole bridging with visibility-
 // triangle reflex scanning and edge tightening.
+//
+// References:
+// - Eberly (2002/2008), "Triangulation by Ear Clipping", Geometric Tools
+//   (rightmost-first hole bridging & visibility lemma).
+//
 // See algos/polygons.html (2. Triangulation with Holes (Eberly Bridging + Ear-Clipping + Morton Z)).
 
 
