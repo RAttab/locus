@@ -110,16 +110,19 @@ static uint32_t tri_sort_z(struct tri_node *pool, uint32_t head)
 // -----------------------------------------------------------------------------
 
 static bool tri_ray_in_open_wedge(
-        struct pt v, struct pt r_cw, struct pt r_ccw, struct pt q)
+        struct pt v, struct pt r_cw, struct pt r_ccw, struct pt q, bool strict)
 {
     if (pt_eq(q, r_cw) || pt_eq(q, r_ccw)) return false;
-    return pt_orient(v, r_cw, q) > tri_orient_eps(v, r_cw, q) &&
-           pt_orient(v, q, r_ccw) > tri_orient_eps(v, q, r_ccw);
+    double tol_cw = strict ? 0.0 : tri_orient_eps(v, r_cw, q);
+    double tol_ccw = strict ? 0.0 : tri_orient_eps(v, q, r_ccw);
+    return pt_orient(v, r_cw, q) > tol_cw && pt_orient(v, q, r_ccw) > tol_ccw;
 }
 
-static bool tri_ray_along_dir(struct pt v, struct pt r, struct pt q)
+static bool tri_ray_along_dir(
+        struct pt v, struct pt r, struct pt q, bool strict)
 {
-    if (fabs(pt_orient(v, r, q)) > tri_orient_eps(v, r, q)) return false;
+    double tol = strict ? 0.0 : tri_orient_eps(v, r, q);
+    if (fabs(pt_orient(v, r, q)) > tol) return false;
     return pt_dot(pt_sub(r, v), pt_sub(q, v)) > 0.0;
 }
 
@@ -130,28 +133,30 @@ static bool tri_ray_along_dir(struct pt v, struct pt r, struct pt q)
 // ear edges in either winding (CW overlap or CCW reverse-wound empty corridor).
 static bool tri_pinch_invades_corner(
         const struct tri_node *pool, uint32_t p_idx,
-        struct pt v, struct pt r_cw, struct pt r_ccw)
+        struct pt v, struct pt r_cw, struct pt r_ccw, bool strict)
 {
     struct pt prev = tri_node_pt(pool, pool[p_idx].prev);
     struct pt next = tri_node_pt(pool, pool[p_idx].next);
-    if (tri_ray_in_open_wedge(v, r_cw, r_ccw, prev) ||
-        tri_ray_in_open_wedge(v, r_cw, r_ccw, next))
+    if (tri_ray_in_open_wedge(v, r_cw, r_ccw, prev, strict) ||
+        tri_ray_in_open_wedge(v, r_cw, r_ccw, next, strict))
         return true;
 
-    return (tri_ray_along_dir(v, r_ccw, prev) && tri_ray_along_dir(v, r_cw, next)) ||
-           (tri_ray_along_dir(v, r_cw, prev) && tri_ray_along_dir(v, r_ccw, next));
+    return (tri_ray_along_dir(v, r_ccw, prev, strict) &&
+            tri_ray_along_dir(v, r_cw, next, strict)) ||
+           (tri_ray_along_dir(v, r_cw, prev, strict) &&
+            tri_ray_along_dir(v, r_ccw, next, strict));
 }
 
 // Checks whether any remaining reflex, strictly-interior, or crossing-edge
 // vertex invades candidate ear triangle (a, b, c).
 static bool tri_invades_ear(
         const struct tri_node *pool, uint32_t p_idx,
-        struct pt a, struct pt b, struct pt c)
+        struct pt a, struct pt b, struct pt c, bool strict)
 {
     struct pt p = tri_node_pt(pool, p_idx);
-    if (pt_eq(p, a)) return tri_pinch_invades_corner(pool, p_idx, a, b, c);
-    if (pt_eq(p, b)) return tri_pinch_invades_corner(pool, p_idx, b, c, a);
-    if (pt_eq(p, c)) return tri_pinch_invades_corner(pool, p_idx, c, a, b);
+    if (pt_eq(p, a)) return tri_pinch_invades_corner(pool, p_idx, a, b, c, strict);
+    if (pt_eq(p, b)) return tri_pinch_invades_corner(pool, p_idx, b, c, a, strict);
+    if (pt_eq(p, c)) return tri_pinch_invades_corner(pool, p_idx, c, a, b, strict);
 
     double o_ab = pt_orient(a, b, p);
     double o_bc = pt_orient(b, c, p);
@@ -169,6 +174,7 @@ static bool tri_invades_ear(
         return true;
 
     if (tri_turn_orient(prev, p, next) > 0.0) return false;
+    if (strict) return o_ab >= 0.0 && o_bc >= 0.0 && o_ca >= 0.0;
 
     // Negative reflex tolerance -max(tri_orient_eps, 1e-13 * L1) catches reflex
     // vertices grazing an ear edge up to floating-point rounding.
@@ -179,18 +185,19 @@ static bool tri_invades_ear(
 
 static inline bool tri_node_invades_ear_box(
         const struct tri_node *pool, uint32_t p, uint32_t a_idx, uint32_t c_idx,
-        struct pt a, struct pt b, struct pt c, struct bbox bb)
+        struct pt a, struct pt b, struct pt c, struct bbox bb, bool strict)
 {
     return p != a_idx && p != c_idx &&
            bbox_contains(bb, tri_node_pt(pool, p)) &&
-           tri_invades_ear(pool, p, a, b, c);
+           tri_invades_ear(pool, p, a, b, c, strict);
 }
 
 // Ear validity test: b must be strictly convex (orient(a, b, c) > 0) and contain
 // zero invading vertices. For n > 64, scans outward in both directions along the
 // Morton Z-list bounded by the triangle AABB's [min_z, max_z] interval.
 // See algos/polygons.html (Morton Z-Order Bounding-Box Guarantee).
-static bool tri_is_ear(const struct tri_node *pool, uint32_t ear, bool z_indexed)
+static bool tri_is_ear(
+        const struct tri_node *pool, uint32_t ear, bool z_indexed, bool strict)
 {
     uint32_t a_idx = pool[ear].prev;
     uint32_t c_idx = pool[ear].next;
@@ -202,9 +209,10 @@ static bool tri_is_ear(const struct tri_node *pool, uint32_t ear, bool z_indexed
 
     struct bbox bb = bbox_expand(bbox_expand(bbox_from_pt(a), b), c);
     if (!z_indexed) {
-        for (uint32_t p = pool[c_idx].next; p != a_idx; p = pool[p].next)
-            if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb))
+        for (uint32_t p = pool[c_idx].next; p != a_idx; p = pool[p].next) {
+            if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb, strict))
                 return false;
+        }
         return true;
     }
 
@@ -215,17 +223,21 @@ static bool tri_is_ear(const struct tri_node *pool, uint32_t ear, bool z_indexed
 
     while (p != tri_nil && pool[p].z <= max_z &&
            n != tri_nil && pool[n].z >= min_z) {
-        if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb)) return false;
+        if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb, strict))
+            return false;
         p = pool[p].next_z;
-        if (tri_node_invades_ear_box(pool, n, a_idx, c_idx, a, b, c, bb)) return false;
+        if (tri_node_invades_ear_box(pool, n, a_idx, c_idx, a, b, c, bb, strict))
+            return false;
         n = pool[n].prev_z;
     }
     while (p != tri_nil && pool[p].z <= max_z) {
-        if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb)) return false;
+        if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb, strict))
+            return false;
         p = pool[p].next_z;
     }
     while (n != tri_nil && pool[n].z >= min_z) {
-        if (tri_node_invades_ear_box(pool, n, a_idx, c_idx, a, b, c, bb)) return false;
+        if (tri_node_invades_ear_box(pool, n, a_idx, c_idx, a, b, c, bb, strict))
+            return false;
         n = pool[n].prev_z;
     }
     return true;
@@ -295,7 +307,8 @@ static bool tri_node_ring_contains(
 }
 
 static bool tri_diagonal_valid(
-        const struct tri_node *pool, uint32_t head, uint32_t p_idx, uint32_t q_idx)
+        const struct tri_node *pool, uint32_t head,
+        uint32_t p_idx, uint32_t q_idx, bool strict)
 {
     struct pt p = tri_node_pt(pool, p_idx);
     struct pt q = tri_node_pt(pool, q_idx);
@@ -305,10 +318,10 @@ static bool tri_diagonal_valid(
         !tri_locally_inside(pool, q_idx, p_idx))
         return false;
 
-    if (tri_ray_along_dir(p, tri_node_pt(pool, pool[p_idx].prev), q) ||
-        tri_ray_along_dir(p, tri_node_pt(pool, pool[p_idx].next), q) ||
-        tri_ray_along_dir(q, tri_node_pt(pool, pool[q_idx].prev), p) ||
-        tri_ray_along_dir(q, tri_node_pt(pool, pool[q_idx].next), p))
+    if (tri_ray_along_dir(p, tri_node_pt(pool, pool[p_idx].prev), q, strict) ||
+        tri_ray_along_dir(p, tri_node_pt(pool, pool[p_idx].next), q, strict) ||
+        tri_ray_along_dir(q, tri_node_pt(pool, pool[q_idx].prev), p, strict) ||
+        tri_ray_along_dir(q, tri_node_pt(pool, pool[q_idx].next), p, strict))
         return false;
 
     if (!tri_node_ring_contains(pool, head, pt_mid(p, q))) return false;
@@ -323,10 +336,10 @@ static bool tri_diagonal_valid(
             if (touches_pq) {
                 if ((pt_eq(a, p) && pt_eq(b, q)) ||
                     (pt_eq(a, q) && pt_eq(b, p)) ||
-                    (pt_eq(a, p) && tri_ray_along_dir(p, q, b)) ||
-                    (pt_eq(b, p) && tri_ray_along_dir(p, q, a)) ||
-                    (pt_eq(a, q) && tri_ray_along_dir(q, p, b)) ||
-                    (pt_eq(b, q) && tri_ray_along_dir(q, p, a)) ||
+                    (pt_eq(a, p) && tri_ray_along_dir(p, q, b, strict)) ||
+                    (pt_eq(b, p) && tri_ray_along_dir(p, q, a, strict)) ||
+                    (pt_eq(a, q) && tri_ray_along_dir(q, p, b, strict)) ||
+                    (pt_eq(b, q) && tri_ray_along_dir(q, p, a, strict)) ||
                     geom_segs_strict_cross(p, q, a, b))
                     return false;
             }
@@ -356,21 +369,17 @@ static double tri_subloop_signed_area(
     return 0.5 * sum;
 }
 
-// Pass 2 recovery: splits a stalled ring along an unobstructed interior diagonal
-// (locally inside both endpoints, midpoint inside ring, zero crossings, and
-// strictly positive CW area on both sub-loops) onto the explicit work stack.
-static bool tri_split_diagonal(
+static bool tri_split_diagonal_pass(
         tri_node_arr *pool,
         uint32_t head, uint32_t count,
+        bool strict,
         tri_job_arr *stack)
 {
-    if (count < 4) return false;
-
     uint32_t p = head;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t q = pool->v[pool->v[p].next].next;
         for (uint32_t step = 2; step + 2 <= count; ++step) {
-            if (tri_diagonal_valid(pool->v, head, p, q) &&
+            if (tri_diagonal_valid(pool->v, head, p, q, strict) &&
                 tri_subloop_signed_area(pool->v, p, q) > 0.0 &&
                 tri_subloop_signed_area(pool->v, q, p) > 0.0) {
                 uint32_t p2 = tri_push_node(
@@ -401,6 +410,46 @@ static bool tri_split_diagonal(
             q = pool->v[q].next;
         }
         p = pool->v[p].next;
+    }
+    return false;
+}
+
+// Pass 2 recovery: splits a stalled ring along an unobstructed interior diagonal
+// (locally inside both endpoints, midpoint inside ring, zero crossings, and
+// strictly positive CW area on both sub-loops) onto the explicit work stack.
+static bool tri_split_diagonal(
+        tri_node_arr *pool,
+        uint32_t head, uint32_t count,
+        tri_job_arr *stack)
+{
+    if (count < 4) return false;
+    return tri_split_diagonal_pass(pool, head, count, false, stack) ||
+           tri_split_diagonal_pass(pool, head, count, true, stack);
+}
+
+static void tri_clip_ear_node(
+        struct tri_node *pool, uint32_t ear, uint32_t *n, size_t *steps,
+        bool z_indexed, struct mesh *out)
+{
+    tri_emit_cw(out, pool, pool[ear].prev, ear, pool[ear].next);
+    tri_unlink_node(pool, ear, z_indexed);
+    (*n)--;
+    (*steps)++;
+}
+
+static bool tri_clip_strict_ear(
+        struct tri_node *pool, uint32_t *ear, uint32_t *n, size_t *steps,
+        bool z_indexed, struct mesh *out)
+{
+    uint32_t cur = *ear;
+    for (uint32_t i = 0; i < *n; ++i) {
+        uint32_t next = pool[cur].next;
+        if (tri_is_ear(pool, cur, z_indexed, true)) {
+            tri_clip_ear_node(pool, cur, n, steps, z_indexed, out);
+            *ear = pool[next].next;
+            return true;
+        }
+        cur = next;
     }
     return false;
 }
@@ -450,13 +499,9 @@ static void tri_earcut_loop(
             continue;
         }
 
-        uint32_t prev = pool->v[ear].prev;
         uint32_t next = pool->v[ear].next;
-        if (tri_is_ear(pool->v, ear, z_indexed)) {
-            tri_emit_cw(out, pool->v, prev, ear, next);
-            tri_unlink_node(pool->v, ear, z_indexed);
-            n--;
-            (*steps)++;
+        if (tri_is_ear(pool->v, ear, z_indexed, false)) {
+            tri_clip_ear_node(pool->v, ear, &n, steps, z_indexed, out);
             ear = pool->v[next].next;
             stop = ear;
             continue;
@@ -465,9 +510,12 @@ static void tri_earcut_loop(
         ear = next;
         if (ear != stop) continue;
 
-        // Full lap with zero strict ears: escalate through 3-pass recovery.
+        // Full lap with zero padded ears: escalate through crossing cure,
+        // exact zero-tolerance ear pass (hairline slivers), diagonal split,
+        // and final vertex-drop totality fallback.
         (*steps)++;
-        if (tri_cure_local_intersections(pool->v, &ear, &n, z_indexed, out)) {
+        if (tri_cure_local_intersections(pool->v, &ear, &n, z_indexed, out) ||
+            tri_clip_strict_ear(pool->v, &ear, &n, steps, z_indexed, out)) {
             stop = ear;
             continue;
         }
@@ -488,9 +536,10 @@ static void tri_earcut_loop(
     }
 }
 
-// Iterative earcut with 3-pass recovery:
-//   Pass 0: clip strict ears (folding zero-length/spike pinch pairs as exposed).
-//   Pass 1: cure adjacent 4-vertex self-crossings when a full lap finds 0 ears.
+// Iterative earcut with padded + exact recovery:
+//   Pass 0: clip padded ears (folding zero-length/spike pinch pairs as exposed).
+//   Pass 1: cure adjacent 4-vertex self-crossings, else try a strict zero-tol ear
+//           (resolving valid sub-tol hairline slivers) when Pass 0 stalls.
 //   Pass 2: split along a valid interior diagonal onto the explicit work stack.
 //   Safety net: drop one stuck vertex so n strictly decreases (AFL++ totality).
 // See algos/polygons.html (Earcut 3-Pass Recovery (Live Editing & AFL++ Totality)).

@@ -336,7 +336,41 @@ static bool vis_pts_close(struct pt a, struct pt b, vis_f128 eps2)
     return (dx * dx + dy * dy) <= eps2;
 }
 
-static bool vis_ring_dedup_close(pt_arr *pts, vis_f128 eps2, bool keep_apex)
+// Dropping intermediate vertex b in a -> b -> c must keep chord a -> c
+// strictly CW around origin (never flipping across origin) and limit
+// triangle-area perturbation relative to (origin, a, c) and (origin, a, b, c).
+static bool vis_ring_preserves_star(
+        struct pt origin, struct pt a, struct pt b, struct pt c)
+{
+    struct pt ar = pt_sub(a, origin);
+    struct pt br = pt_sub(b, origin);
+    struct pt cr = pt_sub(c, origin);
+    vis_f128 area_ac = vis_cross128(ar, cr);
+    if (area_ac <= 0) return false;
+
+    vis_f128 dev = vis_orient128(ar, br, cr);
+    if (dev < 0) dev = -dev;
+    if (dev * 100 > area_ac) return false;
+
+    vis_f128 sum = vis_cross128(ar, br) + vis_cross128(br, cr);
+    return sum > 0 && dev * 100 <= sum;
+}
+
+static bool vis_ring_can_strip(
+        struct pt origin, struct pt a, struct pt b, struct pt c)
+{
+    return vis_pts_collinear_fwd(a, b, c) && vis_ring_preserves_star(origin, a, b, c);
+}
+
+static bool vis_ring_can_dedup(
+        struct pt origin, struct pt a, struct pt b, struct pt next, bool has_next)
+{
+    if (pt_eq(a, b)) return true;
+    return has_next && vis_ring_preserves_star(origin, a, b, next);
+}
+
+static bool vis_ring_dedup_close(
+        pt_arr *pts, vis_f128 eps2, bool keep_apex, struct pt origin)
 {
     if (pts->len < 2) return false;
     bool changed = false;
@@ -346,14 +380,23 @@ static bool vis_ring_dedup_close(pt_arr *pts, vis_f128 eps2, bool keep_apex)
     size_t w = 0;
     for (size_t i = 0; i < end; ++i) {
         if (w > 0 && vis_pts_close(pts->v[w - 1], pts->v[i], eps2)) {
-            changed = true;
-            continue;
+            bool has_next = !keep_apex || (i + 1 < end);
+            struct pt next = (i + 1 < end) ? pts->v[i + 1] : pts->v[0];
+            if (vis_ring_can_dedup(origin, pts->v[w - 1], pts->v[i], next, has_next)) {
+                changed = true;
+                continue;
+            }
         }
         pts->v[w++] = pts->v[i];
     }
 
     if (!keep_apex) {
         while (w >= 2 && vis_pts_close(pts->v[w - 1], pts->v[0], eps2)) {
+            bool same = pt_eq(pts->v[w - 1], pts->v[0]);
+            if (!same && !(w >= 3 && vis_ring_preserves_star(
+                    origin, pts->v[w - 2], pts->v[w - 1], pts->v[0]))) {
+                break;
+            }
             w--;
             changed = true;
         }
@@ -374,37 +417,41 @@ static bool vis_ring_dedup_close(pt_arr *pts, vis_f128 eps2, bool keep_apex)
     return changed;
 }
 
-static bool vis_ring_strip_collinear(pt_arr *pts, bool keep_apex)
+static bool vis_ring_strip_collinear(pt_arr *pts, bool keep_apex, struct pt origin)
 {
     if (pts->len < 3) return false;
 
     bool changed = false;
-    size_t n = pts->len;
+    size_t n = keep_apex ? (pts->len - 1) : pts->len;
     size_t w = 1;
     for (size_t i = 1; i + 1 < n; ++i) {
-        if (vis_pts_collinear_fwd(pts->v[w - 1], pts->v[i], pts->v[i + 1])) {
+        if (vis_ring_can_strip(origin, pts->v[w - 1], pts->v[i], pts->v[i + 1])) {
             changed = true;
             continue;
         }
         pts->v[w++] = pts->v[i];
     }
-    pts->v[w++] = pts->v[n - 1];
+    if (n > 1) pts->v[w++] = pts->v[n - 1];
+    if (keep_apex) pts->v[w++] = pts->v[pts->len - 1];
     pts->len = w;
 
-    if (!keep_apex && pts->len >= 3 &&
-        vis_pts_collinear_fwd(pts->v[pts->len - 2], pts->v[pts->len - 1], pts->v[0])) {
+    if (keep_apex) return changed;
+
+    if (pts->len >= 3 &&
+        vis_ring_can_strip(origin, pts->v[pts->len - 2], pts->v[pts->len - 1], pts->v[0])) {
         pts->len--;
         changed = true;
     }
     if (pts->len >= 3 &&
-        vis_pts_collinear_fwd(pts->v[pts->len - 1], pts->v[0], pts->v[1])) {
+        vis_ring_can_strip(origin, pts->v[pts->len - 1], pts->v[0], pts->v[1])) {
         arr_erase(pts, 0);
         changed = true;
     }
     return changed;
 }
 
-static void vis_simplify_ring(pt_arr *pts, double merge_eps, bool keep_apex)
+static void vis_simplify_ring(
+        pt_arr *pts, double merge_eps, bool keep_apex, struct pt origin)
 {
     if (pts->len < 3) return;
 
@@ -412,17 +459,17 @@ static void vis_simplify_ring(pt_arr *pts, double merge_eps, bool keep_apex)
     if (merge_eps > 0.0) {
         double max_coord = 0.0;
         for (size_t i = 0; i < pts->len; ++i) {
-            max_coord = locus_max(max_coord, fabs(pts->v[i].x));
-            max_coord = locus_max(max_coord, fabs(pts->v[i].y));
+            max_coord = locus_max(max_coord, fabs(pts->v[i].x - origin.x));
+            max_coord = locus_max(max_coord, fabs(pts->v[i].y - origin.y));
         }
         vis_f128 eps = (vis_f128) merge_eps * (vis_f128) (max_coord > 0.0 ? max_coord : 1.0);
         eps2 = eps * eps;
     }
 
     while (pts->len >= 3) {
-        bool changed = vis_ring_dedup_close(pts, eps2, keep_apex);
+        bool changed = vis_ring_dedup_close(pts, eps2, keep_apex, origin);
         if (pts->len < 3) break;
-        changed |= vis_ring_strip_collinear(pts, keep_apex);
+        changed |= vis_ring_strip_collinear(pts, keep_apex, origin);
         if (!changed) break;
     }
 }
@@ -439,7 +486,7 @@ static bool vis_finalize_poly(
         pt_arr *pts,
         struct poly *out)
 {
-    vis_simplify_ring(pts, vis_ring_merge_eps, use_cone);
+    vis_simplify_ring(pts, vis_ring_merge_eps, use_cone, pt_nil());
     if (pts->len < 3) {
         poly_clear(out);
         return vis_tiny_cone(use_cone, opts);
@@ -462,7 +509,7 @@ static bool vis_finalize_poly(
     // Re-dedup exact world duplicates and boundary-collinear points introduced by
     // adding large origins (e.g. 1e9) or clamping onto opts.bounds, preserving
     // the spotlight cone apex at origin so 180-degree cones never drift off origin.
-    vis_simplify_ring(pts, 0.0, use_cone);
+    vis_simplify_ring(pts, 0.0, use_cone, origin);
     if (pts->len < 3) {
         poly_clear(out);
         return vis_tiny_cone(use_cone, opts);
@@ -494,8 +541,10 @@ bool vis_poly(
     if (!vis_validate_inputs(origin, segs, len, opts, &use_cone, &u_min, &u_max))
         return false;
 
-    if (use_cone && opts.spread < 0.5 * M_PI && vis_cross128(u_min, u_max) <= 0)
+    if (vis_tiny_cone(use_cone, opts) ||
+        (use_cone && opts.spread < 0.5 * M_PI && vis_cross128(u_min, u_max) <= 0)) {
         return true;
+    }
 
     locus_cleanup(arr_cleanup) vis_seg_w_arr work = {0};
     if (!vis_prepare_segments(origin, segs, len, opts, u_min, &work))
