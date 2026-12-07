@@ -6,6 +6,12 @@
 // Phase 2 angular-sweep visibility polygon builder in Y-down (+X right, +Y down)
 // coordinates using an active AVL tree (utils/avlx.h), batch-by-ray event
 // processing, and exact 113-bit ordering predicates.
+//
+// References:
+// - Lee (1978), "Proximity and Reachability in the Plane"; Asano (1985),
+//   "An efficient algorithm for finding the visibility polygon for a polygonal
+//   region with holes", Trans. IEICE E68(9) (O(n log n) angular sweep).
+//
 // See algos/lighting.html (2. CPU 2D Angular-Sweep Visibility Polygons).
 
 
@@ -252,9 +258,10 @@ static bool vis_emit_batch_verts(
     return true;
 }
 
-// Sweeps all angular batches CW from +u_min, updating the active tree for every
-// collinear event before querying min(T) so shared corners never leak spikes.
-// Cone sweeps stop at u_max and append origin (0,0) (algos/lighting.html, Sec. 2.2 & 2.4).
+// Sweeps all angular batches CW from +u_min (Lee 1978; Asano 1985), updating
+// the active tree for every collinear event before querying min(T) so shared
+// corners never leak spikes. Cone sweeps stop at u_max and append origin (0,0)
+// (algos/lighting.html, Sec. 2.2 & 2.4).
 static bool vis_run_sweep(
         vis_seg_w_arr *segs,
         bool use_cone,

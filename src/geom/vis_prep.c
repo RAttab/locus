@@ -5,8 +5,16 @@
 
 // Phase 1 preparation for CPU 2D visibility polygons: enclosure construction,
 // exact 113-bit orientation filtering, Euclidean X-sweep noding of crossings /
-// T-junctions / collinear overlaps, and single-pass orientation + reference-ray
-// (+X / cone start) splitting.
+// T-junctions / collinear overlaps, hot-point Iterated Snap Rounding, and
+// single-pass orientation + reference-ray (+X / cone start) splitting.
+//
+// References:
+// - Lee (1978), "Proximity and Reachability in the Plane"; Asano (1985),
+//   "An efficient algorithm for finding the visibility polygon for a polygonal
+//   region with holes", Trans. IEICE E68(9) (angular visibility sweep).
+// - Hobby (1999), "Practical Segment Intersection with Finite Precision Output",
+//   CGTA 13(4); Halperin & Packer (2002), "Iterated Snap Rounding", CGTA 23(2).
+//
 // See algos/lighting.html (2. CPU 2D Angular-Sweep Visibility Polygons).
 
 
@@ -19,7 +27,8 @@ typedef _Float128 vis_f128;
 constexpr size_t vis_max_split_budget = 1u << 18;
 constexpr size_t vis_max_node_passes = 32;
 constexpr double vis_origin_collinear_eps = 0x1p-49; // ~8 ULPs at unit scale
-constexpr double vis_node_snap_eps = 0x1p-51;        // ~2 ULPs hot-point snap radius
+constexpr double vis_node_snap_eps = 0x1p-51;        // ~2 ULPs hot-pixel hit half-width
+constexpr double vis_node_cluster_eps = 0x1p-49;     // ~8 ULPs = 4 * snap_eps cluster radius
 constexpr double vis_collinear_sin2_eps = 1e-24;
 constexpr double vis_ring_merge_eps = vis_origin_collinear_eps;
 constexpr double vis_min_cone_spread = 1e-12;
@@ -32,6 +41,22 @@ struct vis_split
     struct pt p;
 };
 typedef arr(struct vis_split) vis_split_arr;
+
+struct vis_hot_pt
+{
+    struct pt p;
+    uint32_t rep;
+    uint8_t prio;
+};
+typedef arr(struct vis_hot_pt) vis_hot_arr;
+
+struct vis_rep_grid
+{
+    pt_arr reps;
+    arr(uint32_t) heads;
+    arr(uint32_t) next;
+    size_t mask;
+};
 
 static inline vis_f128 vis_cross128(struct pt a, struct pt b)
 {
@@ -63,12 +88,6 @@ static inline vis_f128 vis_orient128(struct pt a, struct pt b, struct pt c)
 static inline int vis_cmp_u32(uint32_t a, uint32_t b)
 {
     return (a > b) - (a < b);
-}
-
-static inline int vis_cmp_axis(double a, double b, double dir)
-{
-    if (a == b) return 0;
-    return (dir >= 0.0) ? ((a < b) ? -1 : 1) : ((a > b) ? -1 : 1);
 }
 
 // Evaluates a + t * (b - a) in 113-bit precision with t clamped to [0, 1] and
@@ -393,9 +412,14 @@ static inline void vis_push_split_if_strict(
     arr_push(splits, ((struct vis_split) { .seg = seg, .p = p }));
 }
 
+static inline double vis_pt_scale(struct pt p)
+{
+    return fmax(fabs(p.x), fabs(p.y));
+}
+
 static inline double vis_pt_max_coord(struct pt a, struct pt b)
 {
-    return fmax(fmax(fabs(a.x), fabs(a.y)), fmax(fabs(b.x), fabs(b.y)));
+    return fmax(vis_pt_scale(a), vis_pt_scale(b));
 }
 
 static inline bool vis_pt_within_ulps(struct pt a, struct pt b, double scale)
@@ -491,19 +515,31 @@ static int vis_cmp_split_seg(const void *pa, const void *pb)
     return vis_cmp_u32(a->seg, b->seg);
 }
 
-static int vis_cmp_pt_along(const void *pa, const void *pb, void *ctx)
+static int vis_cmp_pt_proj(const void *pa, const void *pb, void *ctx)
 {
     const struct pt *a = pa;
     const struct pt *b = pb;
     const struct vis_seg_w *s = ctx;
-    double dx = s->b.x - s->a.x;
-    double dy = s->b.y - s->a.y;
-    if (fabs(dx) >= fabs(dy)) {
-        int c = vis_cmp_axis(a->x, b->x, dx);
-        return c ? c : vis_cmp_axis(a->y, b->y, dy);
-    }
-    int c = vis_cmp_axis(a->y, b->y, dy);
-    return c ? c : vis_cmp_axis(a->x, b->x, dx);
+    vis_f128 dx = (vis_f128) s->b.x - (vis_f128) s->a.x;
+    vis_f128 dy = (vis_f128) s->b.y - (vis_f128) s->a.y;
+    vis_f128 ta = ((vis_f128) a->x - (vis_f128) s->a.x) * dx +
+                  ((vis_f128) a->y - (vis_f128) s->a.y) * dy;
+    vis_f128 tb = ((vis_f128) b->x - (vis_f128) s->a.x) * dx +
+                  ((vis_f128) b->y - (vis_f128) s->a.y) * dy;
+    if (ta != tb) return (ta < tb) ? -1 : 1;
+    return geom_cmp_pt(*a, *b);
+}
+
+static inline bool vis_pt_strict_proj(struct pt a, struct pt b, struct pt p)
+{
+    if (pt_eq(p, a) || pt_eq(p, b)) return false;
+    vis_f128 dx = (vis_f128) b.x - (vis_f128) a.x;
+    vis_f128 dy = (vis_f128) b.y - (vis_f128) a.y;
+    vis_f128 dot_a = ((vis_f128) p.x - (vis_f128) a.x) * dx +
+                     ((vis_f128) p.y - (vis_f128) a.y) * dy;
+    vis_f128 dot_b = ((vis_f128) b.x - (vis_f128) p.x) * dx +
+                     ((vis_f128) b.y - (vis_f128) p.y) * dy;
+    return dot_a > 0 && dot_b > 0;
 }
 
 static inline void vis_push_noded_piece(
@@ -530,16 +566,13 @@ static void vis_apply_seg_splits(
     arr_clear(pts);
     for (size_t k = k0; k < k1; ++k)
         arr_push(pts, splits[k].p);
-    arr_sort_r(pts, vis_cmp_pt_along, &s);
+    arr_sort_r(pts, vis_cmp_pt_proj, &s);
 
     struct pt prev = s.a;
     for (size_t m = 0; m < pts->len; ++m) {
         struct pt p = pts->v[m];
         if (pt_eq(p, prev) || pt_eq(p, s.b)) continue;
-        if (vis_cmp_pt_along(&prev, &p, &s) >= 0 ||
-            vis_cmp_pt_along(&p, &s.b, &s) >= 0) {
-            continue;
-        }
+        if (!vis_pt_strict_proj(prev, s.b, p)) continue;
         bool is_first = pt_eq(prev, s.a);
         vis_push_noded_piece(u_min, (struct vis_seg_w) {
             .a = prev,
@@ -565,9 +598,15 @@ static int vis_cmp_pt_lex(const void *pa, const void *pb)
     return geom_cmp_pt(*(const struct pt *) pa, *(const struct pt *) pb);
 }
 
-static inline double vis_seg_snap_r(struct vis_seg_w s)
+static inline double vis_pt_snap_r(struct pt h)
 {
-    return vis_node_snap_eps * vis_pt_max_coord(s.a, s.b);
+    double s = vis_pt_scale(h);
+    return (s < 0x1p-959) ? 0.0 : vis_node_snap_eps * s;
+}
+
+static inline double vis_seg_snap_bound_r(struct vis_seg_w s)
+{
+    return 2.0 * vis_node_snap_eps * vis_pt_max_coord(s.a, s.b);
 }
 
 static int vis_cmp_seg_snap_x(const void *pa, const void *pb, void *ctx)
@@ -575,8 +614,8 @@ static int vis_cmp_seg_snap_x(const void *pa, const void *pb, void *ctx)
     uint32_t ia = *(const uint32_t *) pa;
     uint32_t ib = *(const uint32_t *) pb;
     const struct vis_seg_w *segs = ctx;
-    double xa = locus_min(segs[ia].a.x, segs[ia].b.x) - vis_seg_snap_r(segs[ia]);
-    double xb = locus_min(segs[ib].a.x, segs[ib].b.x) - vis_seg_snap_r(segs[ib]);
+    double xa = locus_min(segs[ia].a.x, segs[ia].b.x) - vis_seg_snap_bound_r(segs[ia]);
+    double xb = locus_min(segs[ib].a.x, segs[ib].b.x) - vis_seg_snap_bound_r(segs[ib]);
     if (xa != xb) return (xa < xb) ? -1 : 1;
     return vis_cmp_u32(ia, ib);
 }
@@ -585,11 +624,12 @@ static bool vis_seg_hits_hot_pt(struct vis_seg_w s, struct pt h)
 {
     if (pt_eq(h, s.a) || pt_eq(h, s.b)) return false;
 
-    double r = vis_seg_snap_r(s);
-    if (h.y < locus_min(s.a.y, s.b.y) - r || h.y > locus_max(s.a.y, s.b.y) + r)
+    double r = vis_pt_snap_r(h);
+    if (r <= 0.0) return false;
+    if (h.x < locus_min(s.a.x, s.b.x) - r || h.x > locus_max(s.a.x, s.b.x) + r ||
+        h.y < locus_min(s.a.y, s.b.y) - r || h.y > locus_max(s.a.y, s.b.y) + r) {
         return false;
-    if (vis_cmp_pt_along(&s.a, &h, &s) >= 0 || vis_cmp_pt_along(&h, &s.b, &s) >= 0)
-        return false;
+    }
 
     vis_f128 dx = (vis_f128) s.b.x - (vis_f128) s.a.x;
     vis_f128 dy = (vis_f128) s.b.y - (vis_f128) s.a.y;
@@ -640,19 +680,216 @@ static bool vis_collect_pass_splits(
     return true;
 }
 
-static void vis_collect_hot_pts(
-        const vis_seg_w_arr *segs, const vis_split_arr *splits, pt_arr *hot_pts)
+static inline int vis_pt_binade(struct pt p)
 {
-    arr_clear(hot_pts);
-    arr_reserve(hot_pts, segs->len * 2 + splits->len);
+    double s = vis_pt_scale(p);
+    return (s < 0x1p-960) ? INT_MIN : ilogb(s);
+}
+
+static inline double vis_binade_cell(int b)
+{
+    return (b == INT_MIN) ? 0.0 : ldexp(1.0, b - 47);
+}
+
+static inline uint64_t vis_hash_cell(int b, int64_t ix, int64_t iy)
+{
+    uint64_t h = hash_u64((uint64_t) (uint32_t) b);
+    h = hash_u64(h ^ (uint64_t) ix);
+    return hash_u64(h ^ (uint64_t) iy);
+}
+
+static void vis_rep_grid_free(struct vis_rep_grid *g)
+{
+    arr_free(&g->reps);
+    arr_free(&g->heads);
+    arr_free(&g->next);
+    g->mask = 0;
+}
+
+static void vis_rep_grid_init(struct vis_rep_grid *g, size_t expected)
+{
+    size_t want = locus_max((size_t) 16, expected * 2);
+    size_t cap = stdc_bit_ceil(want);
+    arr_resize(&g->heads, cap);
+    arr_reserve(&g->reps, expected);
+    arr_reserve(&g->next, expected);
+    g->mask = cap - 1;
+}
+
+static void vis_grid_search_bucket(
+        const struct vis_rep_grid *g,
+        struct pt p,
+        double sp,
+        uint64_t slot,
+        vis_f128 *best_d2,
+        uint32_t *best_rep)
+{
+    for (uint32_t cur = g->heads.v[slot]; cur; cur = g->next.v[cur - 1]) {
+        uint32_t rid = cur - 1;
+        struct pt r = g->reps.v[rid];
+        double smax = fmax(sp, vis_pt_scale(r));
+        vis_f128 rad = (smax < 0x1p-959)
+            ? 0
+            : (vis_f128) vis_node_cluster_eps * (vis_f128) smax;
+        vis_f128 rx = (vis_f128) p.x - (vis_f128) r.x;
+        vis_f128 ry = (vis_f128) p.y - (vis_f128) r.y;
+        vis_f128 d2 = rx * rx + ry * ry;
+        if (d2 <= rad * rad && (d2 < *best_d2 || (d2 == *best_d2 && rid < *best_rep))) {
+            *best_d2 = d2;
+            *best_rep = rid;
+        }
+    }
+}
+
+static void vis_grid_search_binade(
+        const struct vis_rep_grid *g,
+        struct pt p,
+        int b,
+        vis_f128 *best_d2,
+        uint32_t *best_rep)
+{
+    double sp = vis_pt_scale(p);
+    if (b == INT_MIN) {
+        uint64_t slot = vis_hash_cell(INT_MIN, 0, 0) & g->mask;
+        vis_grid_search_bucket(g, p, sp, slot, best_d2, best_rep);
+        return;
+    }
+
+    double cell = vis_binade_cell(b);
+    int64_t ix0 = (int64_t) floor(p.x / cell);
+    int64_t iy0 = (int64_t) floor(p.y / cell);
+    for (int dx = -1; dx <= 1; ++dx) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            uint64_t slot = vis_hash_cell(b, ix0 + dx, iy0 + dy) & g->mask;
+            vis_grid_search_bucket(g, p, sp, slot, best_d2, best_rep);
+        }
+    }
+}
+
+static uint32_t vis_rep_grid_find(const struct vis_rep_grid *g, struct pt p)
+{
+    int b = vis_pt_binade(p);
+    vis_f128 best_d2 = (vis_f128) INFINITY;
+    uint32_t best_rep = UINT32_MAX;
+    vis_grid_search_binade(g, p, b, &best_d2, &best_rep);
+    if (b == INT_MIN) return best_rep;
+
+    double s = vis_pt_scale(p);
+    double lo = ldexp(1.0, b);
+    double hi = ldexp(1.0, b + 1);
+    if (b > -960 && s <= lo * (1.0 + 4.0 * vis_node_cluster_eps))
+        vis_grid_search_binade(g, p, b - 1, &best_d2, &best_rep);
+    if (s >= hi * (1.0 - 4.0 * vis_node_cluster_eps))
+        vis_grid_search_binade(g, p, b + 1, &best_d2, &best_rep);
+    return best_rep;
+}
+
+static uint32_t vis_rep_grid_insert(struct vis_rep_grid *g, struct pt p)
+{
+    uint32_t id = (uint32_t) g->reps.len;
+    arr_push(&g->reps, p);
+
+    int b = vis_pt_binade(p);
+    int64_t ix = 0, iy = 0;
+    if (b != INT_MIN) {
+        double cell = vis_binade_cell(b);
+        ix = (int64_t) floor(p.x / cell);
+        iy = (int64_t) floor(p.y / cell);
+    }
+    uint64_t slot = vis_hash_cell(b, ix, iy) & g->mask;
+    arr_push(&g->next, g->heads.v[slot]);
+    g->heads.v[slot] = id + 1;
+    return id;
+}
+
+static int vis_cmp_hot_lex(const void *pa, const void *pb)
+{
+    const struct vis_hot_pt *a = pa;
+    const struct vis_hot_pt *b = pb;
+    int c = geom_cmp_pt(a->p, b->p);
+    if (c != 0) return c;
+    return (b->prio > a->prio) - (b->prio < a->prio);
+}
+
+static int vis_cmp_hot_order(const void *pa, const void *pb, void *ctx)
+{
+    uint32_t ia = *(const uint32_t *) pa;
+    uint32_t ib = *(const uint32_t *) pb;
+    const struct vis_hot_pt *hot = ctx;
+    if (hot[ia].prio != hot[ib].prio)
+        return (hot[ib].prio > hot[ia].prio) - (hot[ib].prio < hot[ia].prio);
+    return vis_cmp_u32(ia, ib);
+}
+
+static uint32_t vis_hot_lookup(const vis_hot_arr *hot, struct pt p)
+{
+    size_t lo = 0, hi = hot->len;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        int c = geom_cmp_pt(hot->v[mid].p, p);
+        if (c == 0) return hot->v[mid].rep;
+        if (c < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    assert(false);
+    return UINT32_MAX;
+}
+
+static inline uint8_t vis_hot_end_prio(
+        struct vis_seg_w s, bool is_a, bool keep_orient)
+{
+    if (!keep_orient) return 1;
+    bool anchored = is_a
+        ? (s.a_is_zero || s.end_at_umin)
+        : (s.b_is_2pi || s.end_at_umin);
+    return anchored ? 2 : 1;
+}
+
+// Clusters all segment endpoints and raw intersection points into pairwise
+// disjoint canonical representatives separated by > vis_node_cluster_eps * scale
+// so nearby floating-point intersections unify instead of drifting across passes.
+static void vis_cluster_hot_pts(
+        const vis_seg_w_arr *segs,
+        const vis_split_arr *splits,
+        bool keep_orient,
+        vis_hot_arr *hot,
+        pt_arr *reps)
+{
+    arr_clear(hot);
+    arr_reserve(hot, segs->len * 2 + splits->len);
     for (size_t i = 0; i < segs->len; ++i) {
-        arr_push(hot_pts, segs->v[i].a);
-        arr_push(hot_pts, segs->v[i].b);
+        struct vis_seg_w s = segs->v[i];
+        arr_push(hot, ((struct vis_hot_pt) { .p = s.a, .prio = vis_hot_end_prio(s, true, keep_orient) }));
+        arr_push(hot, ((struct vis_hot_pt) { .p = s.b, .prio = vis_hot_end_prio(s, false, keep_orient) }));
     }
     for (size_t k = 0; k < splits->len; ++k)
-        arr_push(hot_pts, splits->v[k].p);
-    arr_sort(hot_pts, vis_cmp_pt_lex);
-    arr_unique(hot_pts, vis_cmp_pt_lex);
+        arr_push(hot, ((struct vis_hot_pt) { .p = splits->v[k].p, .prio = 0 }));
+
+    arr_sort(hot, vis_cmp_hot_lex);
+    size_t write = 0;
+    for (size_t i = 0; i < hot->len; ++i) {
+        if (write > 0 && pt_eq(hot->v[write - 1].p, hot->v[i].p)) continue;
+        hot->v[write++] = hot->v[i];
+    }
+    hot->len = write;
+
+    locus_cleanup(arr_cleanup) arr(uint32_t) order = {0};
+    arr_reserve(&order, hot->len);
+    for (uint32_t i = 0; i < (uint32_t) hot->len; ++i)
+        arr_push(&order, i);
+    arr_sort_r(&order, vis_cmp_hot_order, hot->v);
+
+    locus_cleanup(vis_rep_grid_free) struct vis_rep_grid grid = {0};
+    vis_rep_grid_init(&grid, hot->len);
+    for (size_t oi = 0; oi < order.len; ++oi) {
+        uint32_t idx = order.v[oi];
+        uint32_t rep = vis_rep_grid_find(&grid, hot->v[idx].p);
+        if (rep == UINT32_MAX) rep = vis_rep_grid_insert(&grid, hot->v[idx].p);
+        hot->v[idx].rep = rep;
+    }
+
+    arr_clear(reps);
+    arr_append(reps, grid.reps.v, grid.reps.len);
 }
 
 static int vis_cmp_split_pt_seg(const void *pa, const void *pb)
@@ -675,46 +912,92 @@ static inline bool vis_split_has_seg(
     return false;
 }
 
-// Stage 2 hot-point snap rounding: splits every segment whose interior enters
-// the ~2-ULP box around any endpoint or crossing point so shallow ULP-separated
-// overlaps unify onto shared vertices instead of cascading across passes.
+static void vis_remap_segs_and_splits(
+        const vis_seg_w_arr *segs,
+        const vis_hot_arr *hot,
+        const pt_arr *reps,
+        vis_seg_w_arr *snapped,
+        vis_split_arr *splits,
+        bool *changed)
+{
+    locus_cleanup(arr_cleanup) arr(uint32_t) seg_map = {0};
+    arr_reserve(&seg_map, segs->len);
+    arr_clear(snapped);
+    arr_reserve(snapped, segs->len);
+
+    for (size_t i = 0; i < segs->len; ++i) {
+        struct vis_seg_w s = segs->v[i];
+        struct pt ra = reps->v[vis_hot_lookup(hot, s.a)];
+        struct pt rb = reps->v[vis_hot_lookup(hot, s.b)];
+        if (!pt_eq(ra, s.a) || !pt_eq(rb, s.b)) *changed = true;
+        if (pt_eq(ra, rb)) {
+            arr_push(&seg_map, UINT32_MAX);
+            continue;
+        }
+        s.a = ra;
+        s.b = rb;
+        arr_push(&seg_map, (uint32_t) snapped->len);
+        arr_push(snapped, s);
+    }
+
+    size_t write = 0;
+    for (size_t k = 0; k < splits->len; ++k) {
+        uint32_t si = seg_map.v[splits->v[k].seg];
+        if (si == UINT32_MAX) continue;
+        struct pt rp = reps->v[vis_hot_lookup(hot, splits->v[k].p)];
+        struct vis_seg_w s = snapped->v[si];
+        if (!vis_pt_strict_proj(s.a, s.b, rp)) continue;
+        splits->v[write++] = (struct vis_split) { .seg = si, .p = rp };
+    }
+    splits->len = write;
+    arr_sort(splits, vis_cmp_split_pt_seg);
+    arr_unique(splits, vis_cmp_split_pt_seg);
+}
+
+// Stage 2 hot-point Iterated Snap Rounding (Hobby 1999; Halperin & Packer 2002):
+// clusters hot points into disjoint canonical representatives, snaps endpoints
+// and crossing splits onto them, and splits any segment entering a hot pixel.
 static bool vis_snap_hot_pts(
         const vis_seg_w_arr *segs,
+        bool keep_orient,
         size_t split_budget,
         size_t total_splits,
-        vis_split_arr *splits)
+        vis_seg_w_arr *snapped,
+        vis_split_arr *splits,
+        bool *changed)
 {
+    locus_cleanup(arr_cleanup) vis_hot_arr hot = {0};
+    locus_cleanup(arr_cleanup) pt_arr reps = {0};
+    vis_cluster_hot_pts(segs, splits, keep_orient, &hot, &reps);
+    vis_remap_segs_and_splits(segs, &hot, &reps, snapped, splits, changed);
+    arr_sort(&reps, vis_cmp_pt_lex);
+
     size_t n0 = splits->len;
-    arr_sort(splits, vis_cmp_split_pt_seg);
-
-    locus_cleanup(arr_cleanup) pt_arr hot_pts = {0};
-    vis_collect_hot_pts(segs, splits, &hot_pts);
-
     locus_cleanup(arr_cleanup) arr(uint32_t) order = {0};
     locus_cleanup(arr_cleanup) arr(uint32_t) active = {0};
-    arr_reserve(&order, segs->len);
-    for (uint32_t i = 0; i < (uint32_t) segs->len; ++i)
+    arr_reserve(&order, snapped->len);
+    for (uint32_t i = 0; i < (uint32_t) snapped->len; ++i)
         arr_push(&order, i);
-    arr_sort_r(&order, vis_cmp_seg_snap_x, segs->v);
+    arr_sort_r(&order, vis_cmp_seg_snap_x, snapped->v);
 
     size_t seg_cur = 0, sp0 = 0;
-    for (size_t hi = 0; hi < hot_pts.len; ++hi) {
-        struct pt h = hot_pts.v[hi];
+    for (size_t hi = 0; hi < reps.len; ++hi) {
+        struct pt h = reps.v[hi];
         while (sp0 < n0 && geom_cmp_pt(splits->v[sp0].p, h) < 0) sp0++;
         size_t sp1 = sp0;
         while (sp1 < n0 && pt_eq(splits->v[sp1].p, h)) sp1++;
 
         for (size_t a_i = 0; a_i < active.len; ) {
-            struct vis_seg_w s = segs->v[active.v[a_i]];
-            if (locus_max(s.a.x, s.b.x) + vis_seg_snap_r(s) < h.x)
+            struct vis_seg_w s = snapped->v[active.v[a_i]];
+            if (locus_max(s.a.x, s.b.x) + vis_seg_snap_bound_r(s) < h.x)
                 active.v[a_i] = active.v[--active.len];
             else
                 a_i++;
         }
         while (seg_cur < order.len) {
             uint32_t sid = order.v[seg_cur];
-            struct vis_seg_w s = segs->v[sid];
-            double r = vis_seg_snap_r(s);
+            struct vis_seg_w s = snapped->v[sid];
+            double r = vis_seg_snap_bound_r(s);
             if (locus_min(s.a.x, s.b.x) - r > h.x) break;
             seg_cur++;
             if (locus_max(s.a.x, s.b.x) + r >= h.x) arr_push(&active, sid);
@@ -722,7 +1005,7 @@ static bool vis_snap_hot_pts(
         for (size_t a_i = 0; a_i < active.len; ++a_i) {
             uint32_t sid = active.v[a_i];
             if (vis_split_has_seg(splits->v, sp0, sp1, sid)) continue;
-            if (!vis_seg_hits_hot_pt(segs->v[sid], h)) continue;
+            if (!vis_seg_hits_hot_pt(snapped->v[sid], h)) continue;
             arr_push(splits, ((struct vis_split) { .seg = sid, .p = h }));
             if (total_splits + splits->len > split_budget) return false;
         }
@@ -738,6 +1021,7 @@ static bool vis_node_segments(
         bool keep_orient)
 {
     locus_cleanup(arr_cleanup) vis_split_arr splits = {0};
+    locus_cleanup(arr_cleanup) vis_seg_w_arr snapped = {0};
     locus_cleanup(arr_cleanup) vis_seg_w_arr next = {0};
     locus_cleanup(arr_cleanup) pt_arr pts = {0};
 
@@ -749,26 +1033,31 @@ static bool vis_node_segments(
         if (!vis_collect_pass_splits(segs, split_budget, *total_splits, &splits))
             return false;
         if (!splits.len) return true;
-        if (!vis_snap_hot_pts(segs, split_budget, *total_splits, &splits))
+
+        bool changed = false;
+        if (!vis_snap_hot_pts(
+                segs, keep_orient, split_budget, *total_splits,
+                &snapped, &splits, &changed)) {
             return false;
+        }
 
         arr_sort(&splits, vis_cmp_split_seg);
         arr_clear(&next);
         size_t applied = 0;
         size_t k = 0;
-        for (uint32_t i = 0; i < (uint32_t) segs->len; ++i) {
+        for (uint32_t i = 0; i < (uint32_t) snapped.len; ++i) {
             size_t k0 = k;
             while (k < splits.len && splits.v[k].seg == i)
                 k++;
-            if (k == k0) arr_push(&next, segs->v[i]);
+            if (k == k0) vis_push_noded_piece(u_min, snapped.v[i], keep_orient, &next);
             else {
                 vis_apply_seg_splits(
-                        u_min, segs->v[i], splits.v, k0, k,
+                        u_min, snapped.v[i], splits.v, k0, k,
                         keep_orient, &pts, &next, &applied);
             }
         }
 
-        if (!applied) return true;
+        if (!changed && !applied) return true;
         *total_splits += applied;
         if (*total_splits > split_budget) return false;
         arr_copy(segs, &next);

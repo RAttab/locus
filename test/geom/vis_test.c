@@ -11,12 +11,10 @@
 static bool vis_test_ray_seg(
         struct pt origin, struct pt dir, struct pt a, struct pt b, double *out_t)
 {
-    struct pt ar = pt_sub(a, origin);
-    struct pt br = pt_sub(b, origin);
-    _Float128 ax = (_Float128) ar.x;
-    _Float128 ay = (_Float128) ar.y;
-    _Float128 bx = (_Float128) br.x;
-    _Float128 by = (_Float128) br.y;
+    _Float128 ax = (_Float128) a.x - (_Float128) origin.x;
+    _Float128 ay = (_Float128) a.y - (_Float128) origin.y;
+    _Float128 bx = (_Float128) b.x - (_Float128) origin.x;
+    _Float128 by = (_Float128) b.y - (_Float128) origin.y;
     _Float128 v2x = bx - ax;
     _Float128 v2y = by - ay;
     _Float128 len2 = v2x * v2x + v2y * v2y;
@@ -252,8 +250,17 @@ static void vis_check_poly_valid(
             if (pt_dist(origin, a) <= 1e-9 || pt_dist(origin, b) <= 1e-9) continue;
             if (fabs(pt_orient(origin, a, b)) <= coord_eps * pt_dist(a, b)) continue;
 
-            struct pt mid = pt_mid(a, b);
-            struct pt dir = pt_norm(pt_sub(mid, origin));
+            // Compute edge midpoint relative to origin in extended precision so
+            // 1-ULP world-coordinate edges at large origins (e.g. 1e9) do not
+            // round mid onto an adjacent corner off segment [a, b].
+            long double mx = 0.5L * (((long double) a.x - (long double) origin.x) +
+                                     ((long double) b.x - (long double) origin.x));
+            long double my = 0.5L * (((long double) a.y - (long double) origin.y) +
+                                     ((long double) b.y - (long double) origin.y));
+            long double ml = hypotl(mx, my);
+            struct pt dir = (ml > 0.0L && isfinite((double) ml))
+                ? make_pt((double) (mx / ml), (double) (my / ml))
+                : pt_nil();
             if (pt_is_nil(dir)) continue;
 
             double ang = atan2(dir.y, dir.x);
@@ -1005,6 +1012,91 @@ static void t_vis_reg_hairline_strict_ear(void)
     expect_near(tri_area7, area7, fmax(1e-6, area7 * 1e-7));
 }
 
+static void t_vis_reg_large_origin_sub_ulp_cone(void)
+{
+    // AFL++ round 4 (id:000000 / id:000003): narrow spotlight cone at large
+    // world origin hitting a close wall so the two cone endpoints lie 1 ULP
+    // apart in world space; midpoint oracle ray must evaluate relative to origin.
+    struct pt orig0 = make_pt(981864818.29752707, 981864818.29752707);
+    struct vis_opts opts0 = {
+        .max_radius = 105.0000888283344,
+        .dir = 0.22175947409243646,
+        .spread = 0.0015618617968150878,
+        .tol = 0.5,
+    };
+    struct vis_seg segs0[] = {
+        { make_pt(981864767.12107432, 981864767.12105644), make_pt(981864820.06223297, 981864820.06220663) },
+    };
+    vis_check_reg_case(test_loc_here(), orig0, segs0, array_len(segs0), opts0);
+
+    struct pt orig3 = make_pt(14083238.08557847, 14083238.08557847);
+    struct vis_opts opts3 = {
+        .max_radius = 105.0000888283344,
+        .dir = 0.22175947189805933,
+        .spread = 0.0015618617968150878,
+        .tol = 0.5,
+    };
+    struct vis_seg segs3[] = {
+        { make_pt(14083186.909125762, 14083186.909107881), make_pt(14083239.850284351, 14083239.850284548) },
+    };
+    vis_check_reg_case(test_loc_here(), orig3, segs3, array_len(segs3), opts3);
+}
+
+static void t_vis_reg_hot_cluster_converge(void)
+{
+    // AFL++ round 4 (id:000004 / id:000021): 4-way crossing near (50/3, 10/3)
+    // relative with 1-ULP perturbed endpoints produces multiple distinct split
+    // points inside one hot cluster; Iterated Snap Rounding must cluster them
+    // into a single canonical representative rather than zig-zagging 32 passes.
+    struct pt orig4 = make_pt(-116.86274509803924, -116.86274509803924);
+    struct vis_opts opts4 = {
+        .bounds = make_bbox(
+                -173.8759431508096, -173.88235287813544,
+                -29.971828097441076, 18.540086932739868),
+    };
+    struct vis_seg segs4[] = {
+        { make_pt(-216.86274509803923, -206.86274509803923), make_pt(-16.862745098039241, -46.862745098039241) },
+        { make_pt(-16.862745098039241, -46.862745098039241), make_pt(-166.86274509803923, -166.86274509803923) },
+        { make_pt(-66.862745098039255, -56.862745098039255), make_pt(-166.86274509803923, -226.86274509803923) },
+        { make_pt(-106.86274509803924, -106.86274509803924), make_pt(-26.862745098039241, -186.86274509803923) },
+    };
+    vis_check_reg_case(test_loc_here(), orig4, segs4, array_len(segs4), opts4);
+
+    // 1-ULP shifted cluster at (-50/3, -70/3) relative (id:000021).
+    struct pt orig21 = make_pt(-199.97951133578434, -57.254934840129323);
+    struct vis_opts opts21 = {
+        .bounds = make_bbox(
+                -326.84225622966301, -184.11767993816852,
+                -109.37774284228038, 77.735299534399786),
+    };
+    struct vis_seg segs21[] = {
+        { make_pt(-299.97951133578431, -147.25493484012932), make_pt(-99.979511335784338, 12.745065159870677) },
+        { make_pt(-99.979511335784338, 12.745065159870677), make_pt(-249.97951133578434, -107.25493484012932) },
+        { make_pt(-169.97951133578434, -127.25493484012932), make_pt(-249.97951133578434, -47.254934840129323) },
+        { make_pt(-269.97951133578431, -147.25493484012932), make_pt(-189.97951133578434, -47.254934840129323) },
+    };
+    vis_check_reg_case(test_loc_here(), orig21, segs21, array_len(segs21), opts21);
+
+    // Rotated cone straddling u_min with a multi-segment cluster crossing at u_min.
+    double a_min = 0.35;
+    double ca = cos(a_min), sa = sin(a_min);
+    struct pt p_u = make_pt(30.0 * ca, 30.0 * sa);
+    struct vis_opts opts_umin = {
+        .bounds = make_bbox(-100.0, -100.0, 100.0, 100.0),
+        .dir = a_min + 0.5,
+        .spread = 0.5,
+    };
+    struct vis_seg segs_umin[] = {
+        { make_pt(p_u.x - 10.0 * sa, p_u.y + 10.0 * ca),
+          make_pt(p_u.x + 12.0 * sa, p_u.y - 12.0 * ca) },
+        { make_pt(p_u.x - 10.0 * ca - 5.0 * sa, p_u.y - 10.0 * sa + 5.0 * ca + 1e-15),
+          make_pt(p_u.x + 10.0 * ca + 5.0 * sa, p_u.y + 10.0 * sa - 5.0 * ca) },
+        { make_pt(p_u.x - 5.0 * ca - 8.0 * sa, p_u.y - 5.0 * sa + 8.0 * ca),
+          make_pt(p_u.x + 5.0 * ca + 8.0 * sa + 1e-15, p_u.y + 5.0 * sa - 8.0 * ca) },
+    };
+    vis_check_reg_case(test_loc_here(), pt_nil(), segs_umin, array_len(segs_umin), opts_umin);
+}
+
 static void t_vis_regressions_afl(void)
 {
     t_vis_reg_half_cones();
@@ -1018,6 +1110,8 @@ static void t_vis_regressions_afl(void)
     t_vis_reg_cone_world_collapse();
     t_vis_reg_hairline_tri_dup();
     t_vis_reg_hairline_strict_ear();
+    t_vis_reg_large_origin_sub_ulp_cone();
+    t_vis_reg_hot_cluster_converge();
 }
 
 static void t_vis_errors_and_split_budget(void)
