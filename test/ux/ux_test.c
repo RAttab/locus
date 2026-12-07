@@ -25,6 +25,7 @@ static void t_ux_slot_and_view_parse(void)
     expect_eq(ux_view_parse(str_lit("status")), ux_view_status);
     expect_eq(ux_view_parse(str_lit("editor")), ux_view_editor);
     expect_eq(ux_view_parse(str_lit("showcase")), ux_view_showcase);
+    expect_eq(ux_view_parse(str_lit("light")), ux_view_light);
     expect_eq(ux_view_parse(str_lit("nil")), ux_view_nil);
     expect_eq(ux_view_parse(str_lit("")), ux_view_nil);
     expect_eq(ux_view_parse(str_lit("unknown")), ux_view_nil);
@@ -86,6 +87,7 @@ static void t_ux_elem_lookup(void)
     struct rect r_open = ux_elem_rect(ux_view_toolbar, str_lit("open"));
     struct rect r_save = ux_elem_rect(ux_view_toolbar, str_lit("save"));
     struct rect r_showcase = ux_elem_rect(ux_view_toolbar, str_lit("showcase"));
+    struct rect r_light = ux_elem_rect(ux_view_toolbar, str_lit("light"));
 
     expect(rect_eq(panel, panel_empty));
     expect_gt(panel.w, 0);
@@ -95,13 +97,16 @@ static void t_ux_elem_lookup(void)
     expect_gt(r_open.w, 0);
     expect_gt(r_save.w, 0);
     expect_gt(r_showcase.w, 0);
+    expect_gt(r_light.w, 0);
     expect_lt(r_new.x, r_open.x);
     expect_lt(r_open.x, r_save.x);
     expect_lt(r_save.x, r_showcase.x);
+    expect_lt(r_showcase.x, r_light.x);
     expect(rect_contains(panel, rect_pos(r_new)));
     expect(rect_contains(panel, rect_pos(r_open)));
     expect(rect_contains(panel, rect_pos(r_save)));
     expect(rect_contains(panel, rect_pos(r_showcase)));
+    expect(rect_contains(panel, rect_pos(r_light)));
 
     struct pos p_open = {0};
     expect(ux_elem_pos(ux_view_toolbar, str_lit("open"), &p_open));
@@ -303,6 +308,75 @@ static void t_ux_showcase_interaction(void)
     ux_test_end();
 }
 
+static void t_ux_light_visibility_and_elem(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    // Light view starts hidden in ux_slot_back.
+    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("sun"))));
+
+    // Toolbar "light" click toggles light view on in ux_slot_back alongside showcase.
+    static constexpr char toggle_on[] = "(click left (pos toolbar.light))\n";
+    expect(ux_script_run_mem("light_on", toggle_on, sizeof(toggle_on) - 1, 0));
+    expect_eq(ux_slot(ux_slot_back), ux_view_light);
+
+    struct rect tb = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    struct rect sc = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    struct rect canvas = ux_elem_rect(ux_view_light, str_lit("canvas"));
+    expect_gt(canvas.w, 0);
+    expect_gt(canvas.h, 0);
+    expect_ge(canvas.x, sc.x + sc.w);
+    expect_ge(canvas.y, tb.y + tb.h);
+
+    static const char *const elems[] = {
+        "sun", "ao", "objs", "hard", "roof", "scale", "vis", "status", "canvas",
+    };
+    for (size_t i = 0; i < array_len(elems); ++i) {
+        struct rect r = ux_elem_rect(ux_view_light, make_str_cstr(elems[i]));
+        expect_gt(r.w, 0);
+        expect_gt(r.h, 0);
+        expect_ge(r.x, sc.x + sc.w);
+        expect_ge(r.y, tb.y + tb.h);
+    }
+
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("bogus"))));
+
+    // Mock-mode clicks and drags succeed safely when engine_has_gl() is false.
+    static constexpr char mock_interact[] =
+            "(click left (pos light.sun))\n"
+            "(click left (pos light.vis))\n"
+            "(drag left (pos light.canvas (-40 -20)) (pos light.canvas (40 20)) 2)\n";
+    expect(ux_script_run_mem("mock_interact", mock_interact, sizeof(mock_interact) - 1, 0));
+
+    // Toolbar "light" click toggles light view off and clears all element rects.
+    expect(ux_script_run_mem("light_off", toggle_on, sizeof(toggle_on) - 1, 0));
+    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("sun"))));
+
+    // ux_show / ux_hide / ux_toggle / ux_reset round-trip cleanly.
+    ux_show(ux_view_light);
+    engine_step();
+    expect_eq(ux_slot(ux_slot_back), ux_view_light);
+    expect(!rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
+
+    ux_hide(ux_view_light);
+    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
+
+    ux_toggle(ux_view_light);
+    expect_eq(ux_slot(ux_slot_back), ux_view_light);
+    ux_reset();
+    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
+
+    ux_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -357,7 +431,7 @@ static void ux_fuzz_write_elem_pos(struct test_fuzz *fz, struct writer *w)
 {
     static const char *const targets[] = {
         "toolbar", "toolbar.new", "toolbar.open", "toolbar.save",
-        "toolbar.showcase", "toolbar.panel",
+        "toolbar.showcase", "toolbar.light", "toolbar.panel",
     };
     const char *target = targets[test_fuzz_index(fz, array_len(targets))];
 
@@ -574,7 +648,7 @@ static void ux_fuzz_check_box_in_panel(
 
 static void ux_fuzz_check_invariants(const struct ux_fuzz_state *s)
 {
-    static const char *const btns[] = { "new", "open", "save", "showcase" };
+    static const char *const btns[] = { "new", "open", "save", "showcase", "light" };
     struct rect panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
 
     if (!s->toolbar_visible) {
@@ -709,5 +783,6 @@ static const struct test_case ux_tests[] = {
     test_case(ux_elem_lookup),
     test_case(ux_showcase_visibility_and_elem),
     test_case(ux_showcase_interaction),
+    test_case(ux_light_visibility_and_elem),
     test_fuzz_case(ux_fuzz),
 };

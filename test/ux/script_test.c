@@ -449,6 +449,103 @@ static void t_script_headless_shots(void)
     expect_eq(bg.a, 255U);
 }
 
+static void t_script_light_headless(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_ux_light_XXXXXX");
+    require(dir.ok);
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    })));
+
+    char shot1[PATH_MAX] = {0};
+    char shot2[PATH_MAX] = {0};
+    char shot3[PATH_MAX] = {0};
+    char shot4[PATH_MAX] = {0};
+    ux_join_path(shot1, sizeof(shot1), dir.path, "01_default.png");
+    ux_join_path(shot2, sizeof(shot2), dir.path, "02_drag.png");
+    ux_join_path(shot3, sizeof(shot3), dir.path, "03_no_roof.png");
+    ux_join_path(shot4, sizeof(shot4), dir.path, "04_night_vis.png");
+
+    static constexpr char show_src[] = "(ux.reset)\n(ux.show light)\n(frame)\n";
+    expect(ux_script_run_mem("light_show", show_src, sizeof(show_src) - 1, 0));
+
+    struct rect r_canvas = ux_elem_rect(ux_view_light, str_lit("canvas"));
+    struct rect r_sun = ux_elem_rect(ux_view_light, str_lit("sun"));
+    struct rect r_roof = ux_elem_rect(ux_view_light, str_lit("roof"));
+    struct rect r_scale = ux_elem_rect(ux_view_light, str_lit("scale"));
+    struct rect r_vis = ux_elem_rect(ux_view_light, str_lit("vis"));
+    struct rect r_status = ux_elem_rect(ux_view_light, str_lit("status"));
+    expect_gt(r_canvas.w, 0);
+    expect_gt(r_sun.w, 0);
+    expect_gt(r_roof.w, 0);
+    expect_gt(r_scale.w, 0);
+    expect_gt(r_vis.w, 0);
+    expect_gt(r_status.w, 0);
+
+    locus_cleanup(strbuf_free) struct strbuf script = {0};
+    strbuf_fmt(&script,
+            "(shot \"%s\")\n"
+            "(drag left (pos light.canvas (-180 -20)) (pos light.canvas (100 30)) 3)\n"
+            "(shot \"%s\")\n"
+            "(click left (pos light.roof))\n"
+            "(mouse (pos light.canvas))\n"
+            "(shot \"%s\")\n"
+            "(click left (pos light.sun))\n"
+            "(click left (pos light.vis))\n"
+            "(click left (pos light.scale))\n"
+            "(mouse (pos light.canvas))\n"
+            "(shot \"%s\")\n",
+            shot1, shot2, shot3, shot4);
+
+    expect(ux_script_run_mem("light_headless", strbuf_cstr(&script), script.len, 0));
+    engine_close();
+
+    locus_cleanup(image_free) struct image img1 = image_load(shot1);
+    locus_cleanup(image_free) struct image img2 = image_load(shot2);
+    locus_cleanup(image_free) struct image img3 = image_load(shot3);
+    locus_cleanup(image_free) struct image img4 = image_load(shot4);
+
+    require(!image_is_nil(img1));
+    require(!image_is_nil(img2));
+    require(!image_is_nil(img3));
+    require(!image_is_nil(img4));
+
+    expect_eq(img1.w, 1280U);
+    expect_eq(img1.h, 800U);
+
+    // Dragging the torch updates both the rendered lit canvas and torch status text.
+    expect(script_rects_differ(&img1, &img2, r_canvas));
+    expect(script_rects_differ(&img1, &img2, r_status));
+
+    // Toggling roof off lets outdoor ambient/sun into the tavern interior and updates the roof button.
+    uint32_t tx = (uint32_t) (r_canvas.x + (r_canvas.w * 78) / 100);
+    uint32_t ty = (uint32_t) (r_canvas.y + (r_canvas.h * 22) / 100);
+    struct rgba roof_on_px = *image_at(&img2, tx, ty);
+    struct rgba roof_off_px = *image_at(&img3, tx, ty);
+    expect_gt((int) roof_off_px.b, (int) roof_on_px.b + 10);
+
+    uint32_t gx = (uint32_t) (r_canvas.x + (r_canvas.w * 50) / 100);
+    uint32_t gy = (uint32_t) (r_canvas.y + (r_canvas.h * 34) / 100);
+    struct rgba glass_on = *image_at(&img2, gx, gy);
+    struct rgba glass_off = *image_at(&img3, gx, gy);
+    expect_gt((int) glass_off.g, (int) glass_on.g + 20);
+    expect(script_rects_differ(&img2, &img3, r_roof));
+
+    // Toggling sun off darkens outdoor lawn, vis on draws overlay, and scale button updates.
+    struct rgba lawn_sun = *image_at(
+            &img3, (uint32_t) (r_canvas.x + 24), (uint32_t) (r_canvas.y + 24));
+    struct rgba lawn_night = *image_at(
+            &img4, (uint32_t) (r_canvas.x + 24), (uint32_t) (r_canvas.y + 24));
+    expect_gt((int) lawn_sun.g, (int) lawn_night.g + 40);
+    expect(script_rects_differ(&img3, &img4, r_canvas));
+    expect(script_rects_differ(&img3, &img4, r_sun));
+    expect(script_rects_differ(&img3, &img4, r_vis));
+    expect(script_rects_differ(&img3, &img4, r_scale));
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -525,5 +622,6 @@ static const struct test_case script_tests[] = {
     test_case(script_file_and_stdin),
     test_case(script_errors),
     test_case(script_headless_shots),
+    test_case(script_light_headless),
     test_fuzz_case(script_fuzz),
 };

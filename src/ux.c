@@ -11,4 +11,5 @@
 #include "ux/ux.c"
 #include "ux/ux_toolbar.c"
 #include "ux/ux_showcase.c"
+#include "ux/ux_light.c"
 #include "ux/ux_script.c"
