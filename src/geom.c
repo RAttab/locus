@@ -60,11 +60,6 @@ struct vis_seg_w
     uint32_t node;
 };
 
-struct vis_tree_val
-{
-    uint32_t seg;
-};
-
 struct vis_sweep_ctx
 {
     const struct vis_seg_w *segs;
@@ -72,12 +67,12 @@ struct vis_sweep_ctx
 };
 
 static int vis_tree_cmp_vals(
-        const struct vis_tree_val *a,
-        const struct vis_tree_val *b,
+        const uint32_t *a,
+        const uint32_t *b,
         const struct vis_sweep_ctx *ctx);
 
 #define avlx_name vis_tree
-#define avlx_type struct vis_tree_val
+#define avlx_type uint32_t
 #define avlx_ctx  const struct vis_sweep_ctx *
 #define avlx_cmp(a, b, ctx) vis_tree_cmp_vals((a), (b), (ctx))
 #include "utils/avlx.h"

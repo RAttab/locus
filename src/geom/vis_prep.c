@@ -4,8 +4,9 @@
 */
 
 // Phase 1 preparation for CPU 2D visibility polygons: enclosure construction,
-// exact 128-bit orientation filtering, reference-ray (+X / cone start) splitting,
-// and iterative X-sweep noding of crossings, T-junctions, and collinear overlaps.
+// exact 113-bit orientation filtering, Euclidean X-sweep noding of crossings /
+// T-junctions / collinear overlaps, and single-pass orientation + reference-ray
+// (+X / cone start) splitting.
 // See algos/lighting.html (2. CPU 2D Angular-Sweep Visibility Polygons).
 
 
@@ -18,6 +19,9 @@ typedef _Float128 vis_f128;
 constexpr size_t vis_max_split_budget = 1u << 18;
 constexpr size_t vis_max_node_passes = 32;
 constexpr double vis_origin_collinear_eps = 0x1p-49; // ~8 ULPs at unit scale
+constexpr double vis_collinear_sin2_eps = 1e-24;
+constexpr double vis_ring_merge_eps = 1e-12;
+constexpr double vis_min_cone_spread = 1e-12;
 
 typedef arr(struct vis_seg_w) vis_seg_w_arr;
 
@@ -55,9 +59,36 @@ static inline vis_f128 vis_orient128(struct pt a, struct pt b, struct pt c)
     return abx * acy - aby * acx;
 }
 
+static inline int vis_cmp_u32(uint32_t a, uint32_t b)
+{
+    return (a > b) - (a < b);
+}
+
+static inline int vis_cmp_axis(double a, double b, double dir)
+{
+    if (a == b) return 0;
+    return (dir >= 0.0) ? ((a < b) ? -1 : 1) : ((a > b) ? -1 : 1);
+}
+
+// Evaluates a + t * (b - a) in 113-bit precision with t clamped to [0, 1] and
+// rounds inside the segment's double bounding box to prevent 1-ULP overshoot.
+static inline struct pt vis_lerp128_clamped(struct pt a, struct pt b, vis_f128 t)
+{
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    double x0 = locus_min(a.x, b.x), x1 = locus_max(a.x, b.x);
+    double y0 = locus_min(a.y, b.y), y1 = locus_max(a.y, b.y);
+    vis_f128 dx = (vis_f128) b.x - (vis_f128) a.x;
+    vis_f128 dy = (vis_f128) b.y - (vis_f128) a.y;
+    return make_pt(
+            locus_bound((double) ((vis_f128) a.x + t * dx), x0, x1),
+            locus_bound((double) ((vis_f128) a.y + t * dy), y0, y1));
+}
+
 // Y-down CW half-plane index relative to reference zero-ray u_min:
 //   0 for [0, pi)   (u_min x v > 0, or collinear with u_min . v > 0)
 //   1 for [pi, 2pi)
+// See algos/lighting.html (2.3 Exact Ordering Without atan2 Traps).
 static inline int vis_half(struct pt v, struct pt u_min)
 {
     vis_f128 c = vis_cross128(u_min, v);
@@ -66,9 +97,16 @@ static inline int vis_half(struct pt v, struct pt u_min)
     return (vis_dot128(u_min, v) > 0) ? 0 : 1;
 }
 
+// Matches vertices aligned with +u_min within vis_origin_collinear_eps so
+// non-axis-aligned cone start rays never split off a sub-ULP sliver gap.
 static inline bool vis_on_umin(struct pt v, struct pt u_min)
 {
-    return vis_cross128(u_min, v) == 0 && vis_dot128(u_min, v) > 0;
+    vis_f128 d = vis_dot128(u_min, v);
+    if (d <= 0) return false;
+    vis_f128 c = vis_cross128(u_min, v);
+    if (c == 0) return true;
+    vis_f128 tol = (vis_f128) vis_origin_collinear_eps;
+    return (c * c) <= (tol * tol) * vis_dot128(u_min, u_min) * vis_dot128(v, v);
 }
 
 static inline int vis_cmp_ray(struct pt a, struct pt b, struct pt u_min)
@@ -113,8 +151,8 @@ static bool vis_validate_inputs(
         return false;
 
     for (size_t i = 0; i < len; ++i) {
-        if (!pt_finite(segs[i].a) || !pt_finite(segs[i].b)) return false;
-        if (!pt_finite(pt_sub(segs[i].a, origin)) || !pt_finite(pt_sub(segs[i].b, origin)))
+        if (!pt_finite(pt_sub(segs[i].a, origin)) ||
+            !pt_finite(pt_sub(segs[i].b, origin)))
             return false;
     }
 
@@ -129,9 +167,13 @@ static bool vis_validate_inputs(
         struct pt u1 = make_pt(cos(a_max), sin(a_max));
         if (!pt_finite(u0) || !pt_finite(u1)) return false;
 
-        // If 2 * spread rounds across 2*pi back onto u0, treat as full 360 sweep.
+        // If 2 * spread reaches or wraps back onto u0 within vis_min_cone_spread,
+        // treat as a full 360 sweep rather than emitting a sub-epsilon slit.
         vis_f128 c = vis_cross128(u0, u1);
-        if (opts.spread > 0.5 * M_PI && c >= 0) return true;
+        if (opts.spread > 0.5 * M_PI &&
+            (c >= -(vis_f128) vis_min_cone_spread || vis_on_umin(u1, u0))) {
+            return true;
+        }
 
         *out_use_cone = true;
         *out_umin = u0;
@@ -140,11 +182,30 @@ static bool vis_validate_inputs(
     return true;
 }
 
+// Filters radial / zero-width walls whose perpendicular distance to origin is
+// within vis_origin_collinear_eps * max_c (algos/lighting.html, Sec. 2.4).
+static inline bool vis_origin_collinear(struct pt a, struct pt b)
+{
+    vis_f128 c = vis_cross128(a, b);
+    if (c == 0) return true;
+
+    vis_f128 dx = (vis_f128) b.x - (vis_f128) a.x;
+    vis_f128 dy = (vis_f128) b.y - (vis_f128) a.y;
+    vis_f128 len2 = dx * dx + dy * dy;
+    double max_c = locus_max(
+            locus_max(fabs(a.x), fabs(a.y)),
+            locus_max(fabs(b.x), fabs(b.y)));
+    vis_f128 tol = (vis_f128) vis_origin_collinear_eps * (vis_f128) max_c;
+    return (c * c) <= (tol * tol) * len2;
+}
+
 static bool vis_push_rel_seg(
         struct pt a_rel, struct pt b_rel, vis_seg_w_arr *out)
 {
     if (!pt_finite(a_rel) || !pt_finite(b_rel)) return false;
-    if (pt_eq(a_rel, b_rel)) return true;
+    if (pt_eq(a_rel, b_rel) || vis_origin_collinear(a_rel, b_rel)) return true;
+    if (geom_cmp_pt(a_rel, b_rel) > 0)
+        a_rel = locus_xchg(&b_rel, a_rel);
     arr_push(out, ((struct vis_seg_w) { .a = a_rel, .b = b_rel }));
     return true;
 }
@@ -189,85 +250,6 @@ static bool vis_add_enclosure(
 
 
 // -----------------------------------------------------------------------------
-// orientation & reference-ray (+X / u_min) splitting
-// -----------------------------------------------------------------------------
-
-static inline bool vis_origin_collinear(struct pt a, struct pt b)
-{
-    vis_f128 c = vis_cross128(a, b);
-    if (c == 0) return true;
-
-    vis_f128 dx = (vis_f128) b.x - (vis_f128) a.x;
-    vis_f128 dy = (vis_f128) b.y - (vis_f128) a.y;
-    vis_f128 len2 = dx * dx + dy * dy;
-    double max_c = locus_max(
-            locus_max(fabs(a.x), fabs(a.y)),
-            locus_max(fabs(b.x), fabs(b.y)));
-    vis_f128 tol = (vis_f128) vis_origin_collinear_eps * (vis_f128) max_c;
-    return (c * c) <= (tol * tol) * len2;
-}
-
-static void vis_emit_orient_split_umin(
-        struct pt u_min, struct vis_seg_w s, vis_seg_w_arr *out)
-{
-    if (pt_eq(s.a, s.b) || vis_origin_collinear(s.a, s.b)) return;
-    vis_f128 c = vis_cross128(s.a, s.b);
-    if (c < 0) {
-        struct pt tmp = s.a;
-        s.a = s.b;
-        s.b = tmp;
-        bool btmp = s.a_is_zero;
-        s.a_is_zero = s.b_is_2pi;
-        s.b_is_2pi = btmp;
-    }
-
-    if (vis_on_umin(s.a, u_min)) s.a_is_zero = true;
-    if (vis_on_umin(s.b, u_min)) s.b_is_2pi = true;
-    if (s.a_is_zero && s.b_is_2pi) return;
-    if (s.a_is_zero && vis_cross128(u_min, s.b) <= 0) return;
-    if (s.b_is_2pi && vis_cross128(u_min, s.a) >= 0) return;
-
-    if (s.a_is_zero || s.b_is_2pi ||
-        vis_half(s.a, u_min) != 1 || vis_half(s.b, u_min) != 0) {
-        arr_push(out, s);
-        return;
-    }
-
-    struct pt p_cut = pt_nil();
-    if (u_min.x == 1.0 && u_min.y == 0.0) {
-        vis_f128 dy = (vis_f128) s.b.y - (vis_f128) s.a.y;
-        vis_f128 t = -(vis_f128) s.a.y / dy;
-        double x_cut = (double) ((vis_f128) s.a.x + t * ((vis_f128) s.b.x - (vis_f128) s.a.x));
-        p_cut = make_pt(x_cut, 0.0);
-    }
-    else {
-        vis_f128 num = vis_cross128(s.a, u_min);
-        vis_f128 den = num + vis_cross128(u_min, s.b);
-        vis_f128 t = num / den;
-        p_cut = make_pt(
-                (double) ((vis_f128) s.a.x + t * ((vis_f128) s.b.x - (vis_f128) s.a.x)),
-                (double) ((vis_f128) s.a.y + t * ((vis_f128) s.b.y - (vis_f128) s.a.y)));
-    }
-
-    if (pt_eq(p_cut, s.a)) {
-        if (vis_cross128(u_min, s.b) > 0)
-            arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = s.b, .a_is_zero = true }));
-        return;
-    }
-    if (pt_eq(p_cut, s.b)) {
-        if (vis_cross128(u_min, s.a) < 0)
-            arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = s.b, .b_is_2pi = true }));
-        return;
-    }
-
-    if (vis_cross128(s.a, p_cut) > 0)
-        arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = p_cut, .b_is_2pi = true }));
-    if (vis_cross128(p_cut, s.b) > 0)
-        arr_push(out, ((struct vis_seg_w) { .a = p_cut, .b = s.b, .a_is_zero = true }));
-}
-
-
-// -----------------------------------------------------------------------------
 // x-sweep intersection & t-junction noding
 // -----------------------------------------------------------------------------
 
@@ -283,6 +265,12 @@ static int vis_cmp_seg_lex(const void *pa, const void *pb)
 static void vis_dedup_segs(vis_seg_w_arr *segs)
 {
     if (segs->len <= 1) return;
+    for (size_t i = 0; i < segs->len; ++i) {
+        if (geom_cmp_pt(segs->v[i].a, segs->v[i].b) > 0) {
+            segs->v[i].a = locus_xchg(&segs->v[i].b, segs->v[i].a);
+            segs->v[i].a_is_zero = locus_xchg(&segs->v[i].b_is_2pi, segs->v[i].a_is_zero);
+        }
+    }
     arr_sort(segs, vis_cmp_seg_lex);
 
     size_t write = 0;
@@ -310,17 +298,39 @@ static int vis_cmp_seg_min_x(const void *pa, const void *pb, void *ctx)
     double xa = locus_min(segs[ia].a.x, segs[ia].b.x);
     double xb = locus_min(segs[ib].a.x, segs[ib].b.x);
     if (xa != xb) return (xa < xb) ? -1 : 1;
-    return (ia > ib) - (ia < ib);
+    return vis_cmp_u32(ia, ib);
+}
+
+static inline bool vis_strict_seg_interior(struct pt a, struct pt b, struct pt p)
+{
+    if (pt_eq(p, a) || pt_eq(p, b)) return false;
+    if (!geom_on_seg(a, b, p)) return false;
+    vis_f128 dx = (vis_f128) b.x - (vis_f128) a.x;
+    vis_f128 dy = (vis_f128) b.y - (vis_f128) a.y;
+    vis_f128 t0 = ((vis_f128) p.x - (vis_f128) a.x) * dx +
+                  ((vis_f128) p.y - (vis_f128) a.y) * dy;
+    vis_f128 t1 = ((vis_f128) b.x - (vis_f128) p.x) * dx +
+                  ((vis_f128) b.y - (vis_f128) p.y) * dy;
+    return t0 > 0 && t1 > 0;
 }
 
 static inline void vis_push_split_if_strict(
         uint32_t seg, struct pt a, struct pt b, struct pt p, vis_split_arr *splits)
 {
-    if (pt_eq(p, a) || pt_eq(p, b)) return;
-    if (!geom_on_seg(a, b, p)) return;
+    if (!vis_strict_seg_interior(a, b, p)) return;
     arr_push(splits, ((struct vis_split) { .seg = seg, .p = p }));
 }
 
+static inline bool vis_pt_within_ulps(struct pt a, struct pt b)
+{
+    double tx = vis_origin_collinear_eps * fmax(fabs(a.x), fabs(b.x));
+    double ty = vis_origin_collinear_eps * fmax(fabs(a.y), fabs(b.y));
+    return fabs(a.x - b.x) <= tx && fabs(a.y - b.y) <= ty;
+}
+
+// Solves p = a + t * (b - a) at the 113-bit crossing of a->b and c->d using
+// t = ((c - a) x (d - c)) / ((b - a) x (d - c)) clamped to both segments'
+// shared bounding box (algos/lighting.html, Sec. 2.2).
 static void vis_cross_proper_pair(
         uint32_t i, struct pt a, struct pt b,
         uint32_t j, struct pt c, struct pt d,
@@ -336,8 +346,6 @@ static void vis_cross_proper_pair(
     vis_f128 qpx = (vis_f128) c.x - (vis_f128) a.x;
     vis_f128 qpy = (vis_f128) c.y - (vis_f128) a.y;
     vis_f128 t = (qpx * sy - qpy * sx) / denom;
-    if (t < 0) t = 0;
-    if (t > 1) t = 1;
 
     double ix0 = locus_max(locus_min(a.x, b.x), locus_min(c.x, d.x));
     double ix1 = locus_min(locus_max(a.x, b.x), locus_max(c.x, d.x));
@@ -345,13 +353,29 @@ static void vis_cross_proper_pair(
     double iy1 = locus_min(locus_max(a.y, b.y), locus_max(c.y, d.y));
     if (ix0 > ix1 || iy0 > iy1) return;
 
-    struct pt p = make_pt(
-            locus_bound((double) ((vis_f128) a.x + t * rx), ix0, ix1),
-            locus_bound((double) ((vis_f128) a.y + t * ry), iy0, iy1));
-    if (!pt_eq(p, a) && !pt_eq(p, b))
-        arr_push(splits, ((struct vis_split) { .seg = i, .p = p }));
-    if (!pt_eq(p, c) && !pt_eq(p, d))
-        arr_push(splits, ((struct vis_split) { .seg = j, .p = p }));
+    struct pt p = vis_lerp128_clamped(a, b, t);
+    p.x = locus_bound(p.x, ix0, ix1);
+    p.y = locus_bound(p.y, iy0, iy1);
+
+    // Snap near-endpoint crossings onto an existing endpoint inside the shared
+    // bbox so 1-ULP rounding cannot march a split point across 32 passes.
+    struct pt ends[4] = { a, b, c, d };
+    double best_d2 = INFINITY;
+    struct pt snapped = p;
+    for (size_t k = 0; k < 4; ++k) {
+        struct pt e = ends[k];
+        if (e.x < ix0 || e.x > ix1 || e.y < iy0 || e.y > iy1) continue;
+        if (!vis_pt_within_ulps(p, e)) continue;
+        double d2 = pt_dist2(p, e);
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            snapped = e;
+        }
+    }
+    p = snapped;
+
+    vis_push_split_if_strict(i, a, b, p, splits);
+    vis_push_split_if_strict(j, c, d, p, splits);
 }
 
 static void vis_cross_pair(
@@ -385,7 +409,7 @@ static int vis_cmp_split_seg(const void *pa, const void *pb)
 {
     const struct vis_split *a = pa;
     const struct vis_split *b = pb;
-    return (a->seg > b->seg) - (a->seg < b->seg);
+    return vis_cmp_u32(a->seg, b->seg);
 }
 
 static int vis_cmp_pt_along(const void *pa, const void *pb, void *ctx)
@@ -396,23 +420,21 @@ static int vis_cmp_pt_along(const void *pa, const void *pb, void *ctx)
     double dx = s->b.x - s->a.x;
     double dy = s->b.y - s->a.y;
     if (fabs(dx) >= fabs(dy)) {
-        if (a->x != b->x) return (dx > 0.0) ? ((a->x < b->x) ? -1 : 1) : ((a->x > b->x) ? -1 : 1);
-        if (a->y != b->y) return (dy >= 0.0) ? ((a->y < b->y) ? -1 : 1) : ((a->y > b->y) ? -1 : 1);
-        return 0;
+        int c = vis_cmp_axis(a->x, b->x, dx);
+        return c ? c : vis_cmp_axis(a->y, b->y, dy);
     }
-    if (a->y != b->y) return (dy > 0.0) ? ((a->y < b->y) ? -1 : 1) : ((a->y > b->y) ? -1 : 1);
-    if (a->x != b->x) return (dx >= 0.0) ? ((a->x < b->x) ? -1 : 1) : ((a->x > b->x) ? -1 : 1);
-    return 0;
+    int c = vis_cmp_axis(a->y, b->y, dy);
+    return c ? c : vis_cmp_axis(a->x, b->x, dx);
 }
 
 static void vis_apply_seg_splits(
-        struct pt u_min,
         struct vis_seg_w s,
         const struct vis_split *splits,
         size_t k0,
         size_t k1,
         pt_arr *pts,
-        vis_seg_w_arr *next)
+        vis_seg_w_arr *next,
+        bool *did_split)
 {
     arr_clear(pts);
     for (size_t k = k0; k < k1; ++k)
@@ -420,20 +442,20 @@ static void vis_apply_seg_splits(
     arr_sort_r(pts, vis_cmp_pt_along, &s);
 
     struct pt prev = s.a;
-    bool prev_zero = s.a_is_zero;
+    bool split_here = false;
     for (size_t m = 0; m < pts->len; ++m) {
         struct pt p = pts->v[m];
         if (pt_eq(p, prev) || pt_eq(p, s.b)) continue;
-        if (vis_cross128(prev, p) <= 0 || vis_cross128(p, s.b) <= 0) continue;
-        vis_emit_orient_split_umin(u_min, (struct vis_seg_w) {
-            .a = prev, .b = p, .a_is_zero = prev_zero,
-        }, next);
+        if (vis_cmp_pt_along(&prev, &p, &s) >= 0 ||
+            vis_cmp_pt_along(&p, &s.b, &s) >= 0) {
+            continue;
+        }
+        arr_push(next, ((struct vis_seg_w) { .a = prev, .b = p }));
         prev = p;
-        prev_zero = false;
+        split_here = true;
     }
-    vis_emit_orient_split_umin(u_min, (struct vis_seg_w) {
-        .a = prev, .b = s.b, .a_is_zero = prev_zero, .b_is_2pi = s.b_is_2pi,
-    }, next);
+    arr_push(next, ((struct vis_seg_w) { .a = prev, .b = s.b }));
+    if (split_here) *did_split = true;
 }
 
 static bool vis_collect_pass_splits(
@@ -470,8 +492,7 @@ static bool vis_collect_pass_splits(
     return true;
 }
 
-static bool vis_node_segments(
-        struct pt u_min, vis_seg_w_arr *segs, size_t split_budget)
+static bool vis_node_segments(vis_seg_w_arr *segs, size_t split_budget)
 {
     locus_cleanup(arr_cleanup) vis_split_arr splits = {0};
     locus_cleanup(arr_cleanup) vis_seg_w_arr next = {0};
@@ -489,20 +510,72 @@ static bool vis_node_segments(
 
         arr_sort(&splits, vis_cmp_split_seg);
         arr_clear(&next);
+        bool did_split = false;
         size_t k = 0;
         for (uint32_t i = 0; i < (uint32_t) segs->len; ++i) {
             size_t k0 = k;
             while (k < splits.len && splits.v[k].seg == i)
                 k++;
             if (k == k0) arr_push(&next, segs->v[i]);
-            else vis_apply_seg_splits(u_min, segs->v[i], splits.v, k0, k, &pts, &next);
+            else vis_apply_seg_splits(segs->v[i], splits.v, k0, k, &pts, &next, &did_split);
         }
 
+        if (!did_split) return true;
         arr_copy(segs, &next);
         if (segs->len > split_budget) return false;
     }
 
     return false;
+}
+
+
+// -----------------------------------------------------------------------------
+// orientation & reference-ray (+X / u_min) splitting
+// -----------------------------------------------------------------------------
+
+// Orients each noded segment CW around origin (a x b > 0) and splits once at
+// +u_min via t = (a x u_min) / ((a x u_min) + (u_min x b)) so all sweep
+// intervals live cleanly in [0, 2*pi] (algos/lighting.html, Sec. 2.2 & 2.4).
+static void vis_emit_orient_split_umin(
+        struct pt u_min, struct vis_seg_w s, vis_seg_w_arr *out)
+{
+    if (pt_eq(s.a, s.b) || vis_origin_collinear(s.a, s.b)) return;
+    vis_f128 c = vis_cross128(s.a, s.b);
+    if (c < 0) {
+        s.a = locus_xchg(&s.b, s.a);
+        s.a_is_zero = locus_xchg(&s.b_is_2pi, s.a_is_zero);
+    }
+
+    if (vis_on_umin(s.a, u_min)) s.a_is_zero = true;
+    if (vis_on_umin(s.b, u_min)) s.b_is_2pi = true;
+    if (s.a_is_zero && s.b_is_2pi) return;
+    if (s.a_is_zero && vis_cross128(u_min, s.b) <= 0) return;
+    if (s.b_is_2pi && vis_cross128(u_min, s.a) >= 0) return;
+
+    if (s.a_is_zero || s.b_is_2pi ||
+        vis_half(s.a, u_min) != 1 || vis_half(s.b, u_min) != 0) {
+        arr_push(out, s);
+        return;
+    }
+
+    vis_f128 num = vis_cross128(s.a, u_min);
+    vis_f128 den = num + vis_cross128(u_min, s.b);
+    struct pt p_cut = vis_lerp128_clamped(s.a, s.b, num / den);
+    if (u_min.x == 1.0 && u_min.y == 0.0) p_cut.y = 0.0;
+
+    if (pt_eq(p_cut, s.a) || vis_cross128(s.a, p_cut) <= 0) {
+        if (vis_cross128(u_min, s.b) > 0)
+            arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = s.b, .a_is_zero = true }));
+        return;
+    }
+    if (pt_eq(p_cut, s.b) || vis_cross128(p_cut, s.b) <= 0) {
+        if (vis_cross128(u_min, s.a) < 0)
+            arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = s.b, .b_is_2pi = true }));
+        return;
+    }
+
+    arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = p_cut, .b_is_2pi = true }));
+    arr_push(out, ((struct vis_seg_w) { .a = p_cut, .b = s.b, .a_is_zero = true }));
 }
 
 static bool vis_prepare_segments(
@@ -523,15 +596,18 @@ static bool vis_prepare_segments(
         if (!vis_push_rel_seg(a_rel, b_rel, &raw)) return false;
     }
 
-    arr_clear(out_segs);
-    arr_reserve(out_segs, raw.len + 8);
-    for (size_t i = 0; i < raw.len; ++i)
-        vis_emit_orient_split_umin(u_min, raw.v[i], out_segs);
-
-    size_t n_init = out_segs->len;
+    size_t n_init = raw.len;
     size_t split_budget = (n_init > 512)
         ? vis_max_split_budget
         : locus_min(n_init * n_init + 4096, vis_max_split_budget);
 
-    return vis_node_segments(u_min, out_segs, split_budget);
+    // Node purely in 2D Euclidean space before +u_min splitting so crossing
+    // walls never re-split at u_min or leave a non-axis-aligned sliver gap.
+    if (!vis_node_segments(&raw, split_budget)) return false;
+
+    arr_clear(out_segs);
+    arr_reserve(out_segs, raw.len + 8);
+    for (size_t i = 0; i < raw.len; ++i)
+        vis_emit_orient_split_umin(u_min, raw.v[i], out_segs);
+    return true;
 }
