@@ -14,4 +14,5 @@
 #include "engine/threads.h"
 #include "engine/fonts.h"
 #include "engine/render.h"
+#include "engine/light.h"
 #include "engine/events.h"

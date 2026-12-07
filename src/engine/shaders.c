@@ -15,6 +15,11 @@ enum render_shader : unsigned
     shader_quad_tex,
     shader_quad_font,
     shader_mesh,
+    shader_light_height,
+    shader_light_mip,
+    shader_light_ao,
+    shader_light_accum,
+    shader_light_composite,
     shader_len,
 };
 
@@ -55,6 +60,7 @@ struct shader_spec
     struct shader_src vert;
     struct shader_src frag;
     bool has_flags;
+    bool no_viewport;
 };
 
 static_assert(sizeof(GLchar) == sizeof(uint8_t));
@@ -83,6 +89,38 @@ static constexpr uint8_t db_shader_mesh_frag[] = {
 #embed "res/shaders/mesh.frag"
 };
 
+static constexpr uint8_t db_shader_light_height_vert[] = {
+#embed "res/shaders/light_height.vert"
+};
+
+static constexpr uint8_t db_shader_light_height_frag[] = {
+#embed "res/shaders/light_height.frag"
+};
+
+static constexpr uint8_t db_shader_light_fs_vert[] = {
+#embed "res/shaders/light_fs.vert"
+};
+
+static constexpr uint8_t db_shader_light_mip_frag[] = {
+#embed "res/shaders/light_mip.frag"
+};
+
+static constexpr uint8_t db_shader_light_ao_frag[] = {
+#embed "res/shaders/light_ao.frag"
+};
+
+static constexpr uint8_t db_shader_light_accum_vert[] = {
+#embed "res/shaders/light_accum.vert"
+};
+
+static constexpr uint8_t db_shader_light_accum_frag[] = {
+#embed "res/shaders/light_accum.frag"
+};
+
+static constexpr uint8_t db_shader_light_composite_frag[] = {
+#embed "res/shaders/light_composite.frag"
+};
+
 #define shader_src_make(n, arr) \
     { .name = (n), .src = (const GLchar *) (arr), .len = (GLint) sizeof(arr) }
 
@@ -107,6 +145,35 @@ static const struct shader_spec shaders_db[shader_len] = {
         .vert = shader_src_make("mesh.vert", db_shader_mesh_vert),
         .frag = shader_src_make("mesh.frag", db_shader_mesh_frag),
         .has_flags = true,
+    },
+    [shader_light_height] = {
+        .name = "light_height",
+        .vert = shader_src_make("light_height.vert", db_shader_light_height_vert),
+        .frag = shader_src_make("light_height.frag", db_shader_light_height_frag),
+        .no_viewport = true,
+    },
+    [shader_light_mip] = {
+        .name = "light_mip",
+        .vert = shader_src_make("light_fs.vert", db_shader_light_fs_vert),
+        .frag = shader_src_make("light_mip.frag", db_shader_light_mip_frag),
+        .no_viewport = true,
+    },
+    [shader_light_ao] = {
+        .name = "light_ao",
+        .vert = shader_src_make("light_fs.vert", db_shader_light_fs_vert),
+        .frag = shader_src_make("light_ao.frag", db_shader_light_ao_frag),
+        .no_viewport = true,
+    },
+    [shader_light_accum] = {
+        .name = "light_accum",
+        .vert = shader_src_make("light_accum.vert", db_shader_light_accum_vert),
+        .frag = shader_src_make("light_accum.frag", db_shader_light_accum_frag),
+        .no_viewport = true,
+    },
+    [shader_light_composite] = {
+        .name = "light_composite",
+        .vert = shader_src_make("quad.vert", db_shader_quad_vert),
+        .frag = shader_src_make("light_composite.frag", db_shader_light_composite_frag),
     },
 };
 
@@ -153,10 +220,10 @@ static void shaders_compile_program(enum render_shader shader)
 
     struct shader_prog prog = {
         .id = program,
-        .u_viewport = glGetUniformLocation(program, "u_viewport"),
+        .u_viewport = spec->no_viewport ? -1 : glGetUniformLocation(program, "u_viewport"),
         .u_flags = spec->has_flags ? glGetUniformLocation(program, "u_flags") : -1,
     };
-    assert(prog.u_viewport >= 0);
+    if (!spec->no_viewport) assert(prog.u_viewport >= 0);
     if (spec->has_flags) assert(prog.u_flags >= 0);
     shaders[shader] = prog;
 

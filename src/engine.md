@@ -16,7 +16,7 @@ threads.
 | [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, resize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
 | [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API. |
-| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`) in `shaders_init()`. |
+| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_composite`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas, and UTF-8 measurement/cursor/hit-test API. |
 | [`engine/render.h`](engine/render.h) / [`.c`](engine/render.c) | Pass/layer/clip/projection stacks (`render_pass_cap = 4`), blend modes (`render_blend`), and OpenGL 4.5 DSA SSBO quad + VBO/EBO mesh upload/flush. |
@@ -24,6 +24,7 @@ threads.
 | [`engine/render_mesh.c`](engine/render_mesh.c) | Unified [`geom`](geom.md) triangle mesh staging (`render_mesh`) and immediate `render_poly` / `render_path` helpers. |
 | [`engine/render_text.c`](engine/render_text.c) | Raster pixel-snapped and rotated/haloed SDF text quad emission (`render_text`). |
 | [`engine/render_target.c`](engine/render_target.c) | Nested offscreen MSAA/resolve FBOs (`render_target_fmt` + optional stencil), linear/sRGB readback (`render_target_read`), and compositing (`render_target_draw`). |
+| [`engine/light.h`](engine/light.h), [`light_gl.c`](engine/light_gl.c), [`light_cull.c`](engine/light_cull.c), [`light.c`](engine/light.c) | Reusable `render_light` GPU 2D lighting/shadow pipeline: padded `GL_RG16F` height buffer + `2x2 max()` mip pyramid, cached `GL_R8` contact AO, `std430` culled wall/light SSBOs, `GL_RGBA16F` HDR accumulation, and soft-shoulder `render_light_composite()`. |
 | [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | On-demand one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) with automatic `engine_redraw()` wakeup on completion. |
 
 ## Subsystems
@@ -159,7 +160,13 @@ threads.
 - `render_draw()` logs errors if the layer, clip, or projection stack is
   unbalanced at frame end.
 
-### 5. One-Shot Worker Threads (`threads.h`, `threads.c`)
+### 5. GPU 2D Lighting, Shadows, AO, & HDR Compositing (`light.h`, `light*.c`)
+- `render_light_alloc()` / `render_light_resize()` / `render_light_set_quality()` / `render_light_free()` manage reusable GPU targets (`GL_RG16F` overscan-padded height buffer with full `2x2 max()` mip pyramid, cached `GL_R8` contact AO, `GL_RGBA16F` HDR lightmap, lazily-allocated `static_lightmap`, and `std430` SSBOs at `binding = 1..3`) with `world_area`-relative double-precision subtraction for 32-bit world coordinates.
+- **Object height buffer (Pass 1 / 1b)**: `render_light_obj_tex()`, `render_light_obj_poly()`, and `render_light_obj_layer()` stamp per-object `(height, opacity)` with `GL_MAX` blending and `alpha_cut` discard; `light_mip.frag` builds the conservative `max()` mip chain up to `1x1` `h_max`.
+- **Contact AO & HDR accumulation (Pass 2 / 3)**: `light_ao.frag` caches 8-direction jittered height + wall-base contact AO into `GL_R8`. `light_accum` seeds ambient (`ambient_out`/`ambient_in` via optional `R8` `roof_mask`), adds directional sun with `(1 - roof_mask)` early-out, and instances local point/spotlight bounding quads with dual-zone/single-zone 2D radial falloff, 64-bit `uvec2` projected-emitter soft penumbras (or `hard_wall_shadows`), finite-height soft tip `s_z`, RGB stained-glass `tint` & `opacity`, per-wall `bleed`, and jittered mip-accelerated 3D raymarching.
+- **Pass-level caching & compositing (Pass 4)**: Domain dirty bits (`walls`, `mips`, `ao`, `static_pass`, `final_pass`) skip unchanged passes across `render_light_solve()`, and `render_light_dyn_*()` isolates moving lights from cached static lighting. `render_light_composite()` stages `render_cmd_light_composite` into `render.c` to multiply linear albedo by `exposure * E_HDR` with max-channel identity-knee (`k = 0.80` default, `1.0` raw clamp) rational soft-shoulder tone mapping.
+
+### 6. One-Shot Worker Threads (`threads.h`, `threads.c`)
 - `worker_cpu_count()` queries `_SC_NPROCESSORS_ONLN` (minimum `1`).
 - `worker_spawn(fn, ctx)` starts a single `pthread` running `fn(w, ctx)`, sets
   `worker_done(w)` on return, and calls `engine_redraw()` to wake
@@ -172,6 +179,6 @@ threads.
 
 - [`test/engine_test.c`](../test/engine_test.c) includes `src/engine.c` directly
   for white-box testing of static renderer/event/loop state across
-  [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `render`,
+  [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `light`, `render`,
   `textures`, `fonts`, `threads`), executed via `make test-engine`,
   `make san-engine`, and `make valgrind-engine`.

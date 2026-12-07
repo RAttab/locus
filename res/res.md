@@ -9,7 +9,7 @@ the build pipeline).
 | Directory | Files | Baked Arrays (`#embed`) | Loader |
 | :--- | :--- | :--- | :--- |
 | `res/font/` | 3 `IbmPlexSans{Regular,Bold,Italic}.otf` + 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{ui,mono}_{regular,bold,italic}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
-| `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
+| `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,ao,composite}.frag`, `light_accum.{vert,frag}` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,light_*}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
 
 ## Formats & Constraints
 
@@ -46,5 +46,21 @@ the build pipeline).
     `vs_uv`, `vs_edge`, `vs_rgba` unpacked to linear premultiplied RGBA) with
     optional texture sampling (`u_flags & 1u`) and `fwidth(v_edge)` edge
     anti-aliasing (`u_flags & 2u`).
-- **Visual guide**: See [`algos/shaders.html`](../algos/shaders.html) for
-  packing layouts, analytic SDF formulas, and blend-mode math.
+  - `light_height` (`light_height.vert` + `light_height.frag`): Pass 1 object
+    height stamping (`GL_RG16F` with `GL_MAX` blending and `alpha_cut` discard)
+    for textured sprites, triangulated polygons, and uniform-height RGBA targets.
+  - `light_mip` (`light_fs.vert` + `light_mip.frag`): Pass 1b `2x2 max()`
+    downsample with conservative odd-dimension handling up to `1x1` `h_max`.
+  - `light_ao` (`light_fs.vert` + `light_ao.frag`): Pass 2 8-direction jittered
+    height-buffer and wall-base contact AO into cached `GL_R8`.
+  - `light_accum` (`light_accum.vert` + `light_accum.frag`): Pass 3 `GL_RGBA16F`
+    HDR accumulation (ambient*AO with optional `R8` `roof_mask`, global sun, and
+    instanced local point/cone lights with SSBO walls at `binding = 1..3` and
+    coarse-to-fine mip raymarching).
+  - `light_composite` (`quad.vert` + `light_composite.frag`): Pass 4 HDR
+    compositing (`albedo * exposure * E_HDR`) with max-channel identity-knee
+    rational soft-shoulder tone mapping preserving premultiplied alpha.
+- **Visual guides**: See [`algos/shaders.html`](../algos/shaders.html) for
+  packing layouts, analytic SDF formulas, and blend-mode math, and
+  [`algos/lighting.html`](../algos/lighting.html) for the 2.5D lighting, shadow,
+  AO, and HDR compositing pipeline.
