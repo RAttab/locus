@@ -49,7 +49,9 @@ speculative patches on algorithmic or invariant failures.
   quantization grid, sweep-line status ordering, ear/bridge validity, premul
   color space, GL clip/layer/pass stacks).
 - Form a concrete root-cause hypothesis and confirm it with targeted diagnostic
-  prints or assertions before editing production logic.
+  prints (`dbg()` / `dbgf()` from `src/common.h` write unbuffered to `stderr`
+  with `file:line`, which `test_main()` dumps automatically on test failure) or
+  assertions before editing production logic.
 - **Never** stack speculative guards or silent `if (!ptr) return;` fallbacks
   that mask a broken upstream invariant.
 
