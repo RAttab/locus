@@ -193,7 +193,7 @@ static bool light_sanitize_height_op(float height, float opacity, float *out_h, 
     return true;
 }
 
-static bool light_push_obj_quad(
+static bool light_fill_obj_quad(
         struct render_light *rl, struct rect dst, struct render_tex_opts tex_opts)
 {
     double ox = (double) rl->opts.world_area.x;
@@ -255,7 +255,7 @@ void render_light_obj_tex(
 
     float h = 0.0f, op = 0.0f;
     if (!light_sanitize_height_op(height, opacity, &h, &op)) return;
-    if (!light_push_obj_quad(rl, dst, tex_opts)) return;
+    if (!light_fill_obj_quad(rl, dst, tex_opts)) return;
 
     light_gl_stamp_height(rl, (GLuint) tex, light_height_tex, h, op);
     light_dirty_objs(rl, true);

@@ -157,11 +157,11 @@ static struct light_gl_saved light_gl_save(void)
     return st;
 }
 
-static void light_gl_restore(struct light_gl_saved st)
+static void light_gl_restore(struct light_gl_saved *st)
 {
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint) st.draw_fbo);
-    glViewport(st.vp[0], st.vp[1], st.vp[2], st.vp[3]);
-    if (st.scissor) glEnable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint) st->draw_fbo);
+    glViewport(st->vp[0], st->vp[1], st->vp[2], st->vp[3]);
+    if (st->scissor) glEnable(GL_SCISSOR_TEST);
     else glDisable(GL_SCISSOR_TEST);
 
     glEnable(GL_BLEND);
@@ -391,6 +391,7 @@ static void light_gl_stamp_height(
 {
     if (!rl->h_verts.len || !rl->h_elems.len) return;
 
+    [[maybe_unused]] locus_cleanup(light_gl_restore)
     struct light_gl_saved saved = light_gl_save();
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->height.fbo);
     glViewport(0, 0, (GLsizei) rl->height_vp.w, (GLsizei) rl->height_vp.h);
@@ -418,14 +419,13 @@ static void light_gl_stamp_height(
     if (tex) glBindTextureUnit(0, tex);
     glBindVertexArray(rl->hgeom.vao);
     glDrawElements(GL_TRIANGLES, (GLsizei) rl->h_elems.len, GL_UNSIGNED_INT, nullptr);
-
-    light_gl_restore(saved);
 }
 
 static void light_gl_build_mips(struct render_light *rl)
 {
     if (rl->height.levels <= 1) return;
 
+    [[maybe_unused]] locus_cleanup(light_gl_restore)
     struct light_gl_saved saved = light_gl_save();
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
@@ -458,7 +458,6 @@ static void light_gl_build_mips(struct render_light *rl)
 
     glTextureParameteri(rl->height.tex, GL_TEXTURE_BASE_LEVEL, 0);
     glTextureParameteri(rl->height.tex, GL_TEXTURE_MAX_LEVEL, rl->height.levels - 1);
-    light_gl_restore(saved);
 }
 
 static void light_gl_run_ao(struct render_light *rl)
@@ -468,6 +467,7 @@ static void light_gl_run_ao(struct render_light *rl)
         return;
     }
 
+    [[maybe_unused]] locus_cleanup(light_gl_restore)
     struct light_gl_saved saved = light_gl_save();
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
@@ -493,8 +493,6 @@ static void light_gl_run_ao(struct render_light *rl)
     if (rl->gpu_walls.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, rl->ssbo.walls);
     glBindVertexArray(rl->fs_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-
-    light_gl_restore(saved);
 }
 
 static void light_gl_bind_accum_common(struct render_light *rl)
@@ -559,6 +557,7 @@ static void light_gl_bind_accum_common(struct render_light *rl)
 
 static void light_gl_run_static(struct render_light *rl)
 {
+    [[maybe_unused]] locus_cleanup(light_gl_restore)
     struct light_gl_saved saved = light_gl_save();
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->accum.fbo);
     glViewport(0, 0, (GLsizei) rl->light_vp.w, (GLsizei) rl->light_vp.h);
@@ -587,8 +586,6 @@ static void light_gl_run_static(struct render_light *rl)
         glUniform1ui(rl->locs.accum.light_base, 0u);
         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu_static_cnt);
     }
-
-    light_gl_restore(saved);
 }
 
 static void light_gl_copy_tex(
@@ -604,6 +601,7 @@ static void light_gl_run_dyn(struct render_light *rl)
 {
     if (!rl->gpu_dyn_cnt) return;
 
+    [[maybe_unused]] locus_cleanup(light_gl_restore)
     struct light_gl_saved saved = light_gl_save();
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->accum.fbo);
     glViewport(0, 0, (GLsizei) rl->light_vp.w, (GLsizei) rl->light_vp.h);
@@ -617,6 +615,4 @@ static void light_gl_run_dyn(struct render_light *rl)
     glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
     glUniform1ui(rl->locs.accum.light_base, rl->gpu_static_cnt);
     glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu_dyn_cnt);
-
-    light_gl_restore(saved);
 }
