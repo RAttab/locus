@@ -65,7 +65,8 @@ Explicitly inventory every new container, scratch buffer, flag/mask array, tree/
 - **Cross-module & intra-module reuse**: flag `>= 2` copies of ray-casts, comparators, normalization frames, projections, or cleanup loops across sibling `.c` files (extract to `<mod>/types.h` or `<mod>/util.c`), reuse `geom` (`pt2_*`, `rect2_*`, `mesh*`, `curve_*`, `path_*`, `poly_*`), `engine` (`engine_area`/`viewport`/`scale`, `render_proj`), and `ui` (`ui_layout*`, `ui_focus*`, `ui_str*`), and flag general-purpose data structures embedded in a domain module that belong in `src/utils/`.
 
 ### 2. Style Compliance
-- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` where applicable).
+- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` and citing source papers/specs where applicable).
+- For any new or modified GLSL shader (`res/shaders/*`), explicitly verify it matches the commenting density and structure of [`res/shaders/quad_prim.frag`](../../../res/shaders/quad_prim.frag): file header with spaces/papers, unit tags on every uniform/SSBO/varying/output, 80-column section banners, helper doc comments, and conceptual step comments through multi-step math. Flag under-commented shaders as actionable findings.
 
 ### 3. Documentation & Skill Sync
 - Run the **Change → Affected Docs Matrix** in [`sync-docs`](../sync-docs/SKILL.md) and confirm `./scripts/check-docs.sh` passes with zero broken links and zero stale symbol/version references.
