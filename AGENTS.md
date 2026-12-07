@@ -51,12 +51,12 @@ Read only what your task requires:
 
 ### Submodule Guides
 
-- [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, and Martinez-Rueda-Feito booleans.
+- [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state, immediate-layout proportional widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
-- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
+- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
 - [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
 
 ## Common Commands

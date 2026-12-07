@@ -28,7 +28,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Curves, paths, polygons, triangulation, booleans, and visibility
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
-│   ├── ux/                # Screen slots, views, toolbar, shortcuts, scripts, log
+│   ├── ux/                # Screen slots, views, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
 │   ├── ui/                # Proportional layout engine, widgets, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
@@ -65,7 +65,7 @@ flowchart TD
     engine --> editor
     engine --> geom
     editor["editor (world coords & map model)"] --> geom
-    geom["geom (curves, paths, poly, bool)"] --> utils
+    geom["geom (curves, paths, poly, bool, vis)"] --> utils
     ui --> utils
     engine --> utils
     engine --> res["res/ (#embed into .rodata)"]

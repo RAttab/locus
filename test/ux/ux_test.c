@@ -360,6 +360,8 @@ static void t_ux_light_visibility_and_elem(void)
 
     // ux_show / ux_hide / ux_toggle / ux_reset round-trip cleanly.
     ux_show(ux_view_light);
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("sun"))));
     engine_step();
     expect_eq(ux_slot(ux_slot_back), ux_view_light);
     expect(!rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
@@ -491,29 +493,41 @@ static void ux_fuzz_write_key(struct test_fuzz *fz, struct writer *w)
     else writer_str(w, s);
 }
 
+static const char *ux_fuzz_pick_view(
+        struct test_fuzz *fz, bool *is_toolbar)
+{
+    static const char *const views[] = { "toolbar", "showcase", "light" };
+    size_t idx = test_fuzz_index(fz, array_len(views));
+    *is_toolbar = (idx == 0);
+    return views[idx];
+}
+
 static void ux_fuzz_op_ux_show(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
-    bool toolbar = test_fuzz_bool(fz);
+    bool toolbar = false;
+    const char *view = ux_fuzz_pick_view(fz, &toolbar);
     writer_open_form(s->w, "ux.show");
-    writer_sym_cstr(s->w, toolbar ? "toolbar" : "showcase");
+    writer_sym_cstr(s->w, view);
     writer_close(s->w);
     if (toolbar) s->toolbar_visible = true;
 }
 
 static void ux_fuzz_op_ux_hide(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
-    bool toolbar = test_fuzz_bool(fz);
+    bool toolbar = false;
+    const char *view = ux_fuzz_pick_view(fz, &toolbar);
     writer_open_form(s->w, "ux.hide");
-    writer_sym_cstr(s->w, toolbar ? "toolbar" : "showcase");
+    writer_sym_cstr(s->w, view);
     writer_close(s->w);
     if (toolbar) s->toolbar_visible = false;
 }
 
 static void ux_fuzz_op_ux_toggle(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
-    bool toolbar = test_fuzz_bool(fz);
+    bool toolbar = false;
+    const char *view = ux_fuzz_pick_view(fz, &toolbar);
     writer_open_form(s->w, "ux.toggle");
-    writer_sym_cstr(s->w, toolbar ? "toolbar" : "showcase");
+    writer_sym_cstr(s->w, view);
     writer_close(s->w);
     if (toolbar) s->toolbar_visible = !s->toolbar_visible;
 }
@@ -624,6 +638,65 @@ static void ux_fuzz_op_drag(struct test_fuzz *fz, struct ux_fuzz_state *s)
     writer_close(s->w);
 }
 
+static void ux_fuzz_write_light_pos(
+        struct test_fuzz *fz, struct writer *w, const char *target, unit range)
+{
+    writer_open(w);
+    writer_sym_cstr(w, "pos");
+    writer_sym_cstr(w, target);
+    if (test_fuzz_bool(fz)) {
+        writer_open(w);
+        writer_i64(w, test_fuzz_irange(fz, -range, range));
+        writer_i64(w, test_fuzz_irange(fz, -range, range));
+        writer_close(w);
+    }
+    writer_close(w);
+}
+
+static void ux_fuzz_op_light_click(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    static const char *const always_fit[] = { "light.sun", "light.ao", "light.canvas" };
+    static const char *const full_fit[] = {
+        "light.sun", "light.ao", "light.objs", "light.hard",
+        "light.roof", "light.scale", "light.vis", "light.canvas",
+    };
+
+    bool hide_sc = test_fuzz_bool(fz);
+    if (hide_sc) {
+        writer_open_form(s->w, "ux.hide");
+        writer_sym_cstr(s->w, "showcase");
+        writer_close(s->w);
+    }
+    writer_open_form(s->w, "ux.show");
+    writer_sym_cstr(s->w, "light");
+    writer_close(s->w);
+
+    const char *target = hide_sc
+        ? full_fit[test_fuzz_index(fz, array_len(full_fit))]
+        : always_fit[test_fuzz_index(fz, array_len(always_fit))];
+
+    writer_open_form(s->w, "click");
+    ux_fuzz_write_button(fz, s->w);
+    ux_fuzz_write_light_pos(fz, s->w, target, 8);
+    ux_fuzz_write_mods(fz, s->w);
+    writer_close(s->w);
+}
+
+static void ux_fuzz_op_light_drag(struct test_fuzz *fz, struct ux_fuzz_state *s)
+{
+    writer_open_form(s->w, "ux.show");
+    writer_sym_cstr(s->w, "light");
+    writer_close(s->w);
+
+    writer_open_form(s->w, "drag");
+    ux_fuzz_write_button(fz, s->w);
+    ux_fuzz_write_light_pos(fz, s->w, "light.canvas", 60);
+    ux_fuzz_write_light_pos(fz, s->w, "light.canvas", 60);
+    if (test_fuzz_bool(fz))
+        writer_i64(s->w, test_fuzz_irange(fz, 1, 4));
+    writer_close(s->w);
+}
+
 static void ux_fuzz_op_frame(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
     writer_open_form(s->w, "frame");
@@ -672,29 +745,65 @@ static void ux_fuzz_check_invariants(const struct ux_fuzz_state *s)
     if (left == ux_view_nil) {
         expect(rect_is_nil(sc_panel));
         expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("tabs"))));
+    }
+    else {
+        expect_eq(left, ux_view_showcase);
+        expect(!rect_is_nil(sc_panel));
+        expect_gt(sc_panel.w, 0);
+        expect_gt(sc_panel.h, 0);
+        ux_fuzz_check_box_in_panel(
+                test_loc_here(), sc_panel,
+                ux_elem_rect(ux_view_showcase, str_lit("tabs")));
+
+        struct rect info = ux_elem_rect(ux_view_showcase, str_lit("info"));
+        if (!rect_is_nil(info)) {
+            ux_fuzz_check_box_in_panel(test_loc_here(), sc_panel, info);
+            expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("button"))));
+        }
+        else {
+            static const char *const sc_elems[] = { "button", "link", "input", "list", "tree" };
+            for (size_t i = 0; i < array_len(sc_elems); ++i) {
+                ux_fuzz_check_box_in_panel(
+                        test_loc_here(), sc_panel,
+                        ux_elem_rect(ux_view_showcase, make_str_cstr(sc_elems[i])));
+            }
+        }
+    }
+
+    static const char *const lx_bar[] = {
+        "sun", "ao", "objs", "hard", "roof", "scale", "vis", "status",
+    };
+    enum ux_view back = ux_slot(ux_slot_back);
+    if (back == ux_view_nil) {
+        for (size_t i = 0; i < array_len(lx_bar); ++i)
+            expect(rect_is_nil(ux_elem_rect(ux_view_light, make_str_cstr(lx_bar[i]))));
+        expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
         return;
     }
 
-    expect_eq(left, ux_view_showcase);
-    expect(!rect_is_nil(sc_panel));
-    expect_gt(sc_panel.w, 0);
-    expect_gt(sc_panel.h, 0);
-    ux_fuzz_check_box_in_panel(
-            test_loc_here(), sc_panel,
-            ux_elem_rect(ux_view_showcase, str_lit("tabs")));
-
-    struct rect info = ux_elem_rect(ux_view_showcase, str_lit("info"));
-    if (!rect_is_nil(info)) {
-        ux_fuzz_check_box_in_panel(test_loc_here(), sc_panel, info);
-        expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("button"))));
+    expect_eq(back, ux_view_light);
+    struct rect area = make_rect(0, 0, 640, 400);
+    if (s->toolbar_visible) {
+        area.y = locus_max(area.y, panel.y + panel.h);
+        area.h = 400 - area.y;
     }
-    else {
-        static const char *const sc_elems[] = { "button", "link", "input", "list", "tree" };
-        for (size_t i = 0; i < array_len(sc_elems); ++i) {
-            ux_fuzz_check_box_in_panel(
-                    test_loc_here(), sc_panel,
-                    ux_elem_rect(ux_view_showcase, make_str_cstr(sc_elems[i])));
-        }
+    if (left != ux_view_nil) {
+        area.x = locus_max(area.x, sc_panel.x + sc_panel.w);
+        area.w = 640 - area.x;
+    }
+
+    struct rect canvas = ux_elem_rect(ux_view_light, str_lit("canvas"));
+    ux_fuzz_check_box_in_panel(test_loc_here(), area, canvas);
+
+    struct rect sun = ux_elem_rect(ux_view_light, str_lit("sun"));
+    ux_fuzz_check_box_in_panel(test_loc_here(), area, sun);
+    expect_le(sun.y + sun.h, canvas.y);
+
+    for (size_t i = 0; i < array_len(lx_bar); ++i) {
+        struct rect r = ux_elem_rect(ux_view_light, make_str_cstr(lx_bar[i]));
+        if (rect_is_nil(r)) continue;
+        ux_fuzz_check_box_in_panel(test_loc_here(), area, r);
+        expect_le(r.y + r.h, canvas.y);
     }
 }
 
@@ -716,6 +825,8 @@ static void t_ux_fuzz(void)
         { 3, "text",        ux_fuzz_op_text },
         { 2, "scroll",      ux_fuzz_op_scroll },
         { 3, "drag",        ux_fuzz_op_drag },
+        { 3, "light_click", ux_fuzz_op_light_click },
+        { 2, "light_drag",  ux_fuzz_op_light_drag },
         { 3, "frame",       ux_fuzz_op_frame },
     };
 

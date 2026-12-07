@@ -13,12 +13,13 @@ status logging.
 | File | Role |
 | :--- | :--- |
 | [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`). |
-| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_toolbar.c`, `ux/ux_showcase.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
+| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_toolbar.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
 | [`ux/types.h`](ux/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
 | [`ux/ux.h`](ux/ux.h) | Slot/view enums & parsers, `struct ux_view_state` interface, `ux_init`/`ux_close`, visibility, element lookup, logging, and script runner APIs. |
 | [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers, `ux_show`/`hide`/`toggle`, `ux_elem_rect`/`pos`, `ux_log*`. |
 | [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save`, `showcase`, `light` buttons; `ux_toolbar_elem` lookup). |
 | [`ux/ux_showcase.c`](ux/ux_showcase.c) | Widget showcase panel (`ux_showcase_init`; exercises `ui_panel`, `ui_tabs`, `ui_label`, `ui_button`, `ui_link`, `ui_input`, `ui_list`, `ui_tree`, `ui_scroll`, and `ui_tooltip`; docked in `ux_slot_left` by default in `ux_init()`). |
+| [`ux/ux_light_scene.c`](ux/ux_light_scene.c) | Lighting sandbox scene definition (`ux_light_walls`, procedural tree canopy texture, ground/prop/roof-mask target painting, and `render_light` scene sync). |
 | [`ux/ux_light.c`](ux/ux_light.c) | Interactive 2D lighting sandbox (`ux_light_init`; `ux_slot_back` courtyard + cutaway tavern scene with `sun`, `ao`, `objs`, `hard`, `roof`, `scale`, `vis` toggles and draggable dynamic torch). |
 | [`ux/ux_script.c`](ux/ux_script.c) | S-expression UI automation & visibility script runner (`ux_script_run_mem()`, `ux_script_run_file()`). |
 

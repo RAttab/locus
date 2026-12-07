@@ -102,7 +102,7 @@ threads.
   `32` layers (`pass->buf[layer]`) storing `gpu_quad` instances (64 bytes, SSBO
   `binding = 0`), `gpu_mesh_vert`/`uint32_t` mesh geometry (VBO/EBO), and
   coalesced `render_cmd` ranges (`render_cmd_quad_prim`, `render_cmd_quad_tex`,
-  `render_cmd_quad_font`, `render_cmd_mesh`). Consecutive commands coalesce only
+  `render_cmd_quad_font`, `render_cmd_mesh`, `render_cmd_light_composite`). Consecutive commands coalesce only
   when kind, blend, flags, texture, and clip match, preserving exact intra-layer
   submission order without depth testing.
 - **Linear / sRGB premultiplied compositing**: Enables `GL_FRAMEBUFFER_SRGB`.
