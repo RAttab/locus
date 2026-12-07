@@ -176,6 +176,19 @@ static void t_script_primitives_and_pos(void)
     expect(ux_script_run_mem("ux_reset", src_ux_reset, sizeof(src_ux_reset) - 1, 0));
     expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
 
+    // Pending input events must flush before imperative (ux.*) commands so a
+    // prior release on toolbar.light cannot retroactively undo (ux.show light).
+    static constexpr char src_ux_event_order[] =
+            "(mouse (pos toolbar.light))\n"
+            "(button up left)\n"
+            "(ux.show light)\n"
+            "(mouse (pos light.sun))\n"
+            "(ux.reset)\n"
+            "(frame)\n";
+    expect(ux_script_run_mem("ux_event_order",
+            src_ux_event_order, sizeof(src_ux_event_order) - 1, 0));
+    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+
     // Empty text, valid & invalid UTF-8 text, and space/symbol keys.
     static constexpr char src_text_key[] =
             "(frame)\n"

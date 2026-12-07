@@ -80,4 +80,5 @@ static int vis_tree_cmp_vals(
 #include "utils/avlx.h"
 
 #include "geom/vis_prep.c"
+#include "geom/vis_node.c"
 #include "geom/vis.c"
