@@ -14,3 +14,4 @@
 #include "geom/path.h"
 #include "geom/poly.h"
 #include "geom/bool.h"
+#include "geom/vis.h"

@@ -21,6 +21,7 @@
 #include "geom/poly_test.c"
 #include "geom/tri_test.c"
 #include "geom/bool_test.c"
+#include "geom/vis_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -36,6 +37,7 @@ int main(int argc, char **argv)
         test_suite(poly),
         test_suite(tri),
         test_suite(bool),
+        test_suite(vis),
     };
 
     return test_main(argc, argv, suites, array_len(suites));
