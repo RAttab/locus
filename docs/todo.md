@@ -18,25 +18,54 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Lighting — 2D Lighting & Height-Aware Shadows
+## Lighting — 2D Lighting, Visibility & Height-Aware Shadows
 
-- **`[design]` Lighting & shadows learning artifact + renderer architecture**:
-  - Start by generating an educational design artifact walking through 2D
-    lighting and shadow techniques in OpenGL 4.5 (reviewed section-by-section
-    before implementation).
-  - Design renderer support for:
-    - **Wall light occlusion** (wall segments blocking light via visibility
-      polygons / shadow geometry / stencil masking).
-    - **Object-layer shadows** (casting shadows from a rendered layer of
-      objects / silhouettes).
-    - **Height-aware shadow length** (using light height and object height to
-      determine shadow projection length and soft falloff).
-  - Settle concrete `engine/render` API specs, FBO/shader passes (`rgba16f`
-    lightmap, `r8`/stencil shadow masks), and follow up with `[neon]` items.
-- **`[neon]` Implement approved 2D lighting & shadow passes**:
-  - Implement wall occlusion, object-layer shadow casting with height-driven
-    shadow lengths, and HDR lightmap compositing in `src/engine/`, with
-    headless pixel, visual `ui-capture`, and fuzz tests.
+*Approved design & header spec: [`algos/lighting.html`](../algos/lighting.html#sec6-spec).*
+
+- **`[neon]` CPU 2D visibility polygon (`geom/vis`)**:
+  - Implement phase-split angular-sweep 2D visibility in `src/geom/vis.h`,
+    `src/geom/vis_prep.c`, and `src/geom/vis.c` (reusing `utils/avlx.h`,
+    `geom_arc_steps()`, and [`struct poly`](../src/geom/poly.h)): segment
+    helpers (`vis_seg_add`, `vis_seg_add_path`, `vis_seg_add_poly`) and
+    `vis_poly()` handling crossing, shared-endpoint, and collinear walls,
+    `bounds`/`max_radius`, and optional cone `spread` -> CW `struct poly`.
+  - Add isolated unit tests and a PRNG + AFL++ fuzz suite (`vis_fuzz`) in
+    `test/geom/vis_test.c`.
+- **`[neon]` GPU 2D lighting, shadows, AO & HDR compositing (`engine/light`)**:
+  - Implement reusable `struct render_light` in `src/engine/light.h`,
+    `src/engine/light_gl.c`, `src/engine/light_cull.c`, and
+    `src/engine/light.c` plus 5 embedded GLSL 450 shaders (`light_height`,
+    `light_mip`, `light_ao`, `light_accum`, `light_composite`) in
+    `res/shaders/`:
+    - **Light types**: Ambient (outdoor/indoor via optional `R8` `roof_mask`),
+      global directional sun/moon, point, and spotlight cone, with smooth power
+      and TTRPG dual-zone bright/dim 2D horizontal falloff (`z` drives 3D shadow
+      projection, receiver clearance, and soft tip fade).
+    - **Wall occluders**: Full-height and finite-height segments (`path`/`poly`
+      helpers), 64-bit projected-emitter soft penumbras from `source_radius`
+      (`0` -> 1 px AA hard edges), RGB tint/opacity (`T_glass`), and per-wall
+      light-bleed offset (`b_wall`), CPU-culled into `std430` SSBOs.
+    - **Object-layer shadows**: Padded (`overscan`) `RG16F` height/opacity
+      buffer with `GL_MAX` blending (per-object `tex`/`poly` + uniform-height
+      RGBA `render_target` adapter), `2x2 max()` mip pyramid + top `1x1`
+      `h_max`, and jittered coarse-to-fine 3D raymarching with receiver testing.
+    - **Contact AO, caching & HDR compositing**: 8-direction height + wall-base
+      Contact AO cached in `R8`, granular domain dirty flags
+      (`walls`/`objs`/`srcs`/`dyn` + lazily-allocated `static_lightmap`),
+      software-GL quality knobs (`scale`, `disable_obj_shadows`,
+      `disable_contact_ao`, `hard_wall_shadows`, `max_march_steps`), `RGBA16F`
+      instanced additive accumulation, and max-channel identity-knee
+      (`k = 0.80`) rational soft-shoulder tone mapping + exposure.
+  - Add headless EGL pixel/regression tests, shader validation (`make shaders`),
+    and sanitizer/Valgrind coverage in `test/engine/light_test.c`.
+- **`[neon]` Interactive lighting sandbox, visual capture & AFL++ hardening (`ux`)**:
+  - Add an interactive lighting sandbox view/scene in `src/ux/` (alongside
+    [`src/ux/ux_showcase.c`](../src/ux/ux_showcase.c)) demonstrating walls
+    (full/finite/tinted/bleed), mixed-height objects, indoor `roof_mask`,
+    contact AO, sun + static/dynamic lights, quality toggles, and live
+    mouse-drag inspection.
+  - Add headless `ux_script` visual regression captures via `ui-capture` and run
+    an AFL++ fuzz/fix loop on `vis_fuzz` until clean.
 
 ---
 
