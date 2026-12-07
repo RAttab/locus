@@ -8,6 +8,156 @@
 
 
 // -----------------------------------------------------------------------------
+// gpu layouts & state
+// -----------------------------------------------------------------------------
+
+constexpr uint32_t light_wall_flag_inf = 1u;
+
+constexpr uint32_t light_accum_flag_roof      = 1u;
+constexpr uint32_t light_accum_flag_no_objs   = 2u;
+constexpr uint32_t light_accum_flag_hard_wall = 4u;
+
+enum light_pass_mode : int32_t
+{
+    light_pass_ambient = 0,
+    light_pass_sun     = 1,
+    light_pass_local   = 2,
+};
+
+enum light_height_mode : int32_t
+{
+    light_height_tex  = 0,
+    light_height_poly = 1,
+};
+
+struct gpu_wall
+{
+    float ab[4];
+    float h_op_bleed[4];
+    float tint[4];
+};
+static_assert(sizeof(struct gpu_wall) == 48);
+
+struct gpu_light
+{
+    float pos_z_rs[4];
+    float rad_core_k[4];
+    float dir_spread_soft[4];
+    float col_center[4];
+    float col_edge[4];
+    uint32_t wall_slice[4];
+};
+static_assert(sizeof(struct gpu_light) == 96);
+
+struct light_height_vert
+{
+    float pos[2];
+    float uv[2];
+};
+static_assert(sizeof(struct light_height_vert) == 16);
+
+struct render_light
+{
+    struct render_light_opts opts;
+    struct render_light_env env;
+    struct dim light_vp;
+    struct dim height_vp;
+    struct render_proj pad_rect;
+
+    struct
+    {
+        bool walls;
+        bool mips;
+        bool ao;
+        bool static_pass;
+        bool final_pass;
+    } dirty;
+
+    struct
+    {
+        bool static_valid;
+        bool lightmap_is_static;
+        bool has_objs;
+    } cache;
+
+    arr(struct render_light_wall) walls;
+    arr(struct render_light_src) statics;
+    arr(struct render_light_src) dyns;
+
+    arr(struct gpu_wall) gpu_walls;
+    arr(uint32_t) gpu_wall_idx;
+    arr(struct gpu_light) gpu_lights;
+    uint32_t sun_wall_off;
+    uint32_t sun_wall_cnt;
+    uint32_t gpu_static_cnt;
+    uint32_t gpu_dyn_cnt;
+
+    arr(struct light_height_vert) h_verts;
+    arr(uint32_t) h_elems;
+    struct mesh scratch;
+
+    struct
+    {
+        GLuint tex, fbo, mip_fbo;
+        GLsizei levels;
+    } height;
+
+    struct { GLuint tex, fbo; } ao;
+    struct { GLuint tex, fbo; } accum;
+    struct { GLuint tex, fbo; } static_lm;
+
+    struct
+    {
+        GLuint walls, wall_idx, lights;
+        size_t walls_cap, wall_idx_cap, lights_cap;
+    } ssbo;
+
+    struct
+    {
+        GLuint vao, vbo, ebo;
+        size_t vbo_cap, ebo_cap;
+    } hgeom;
+
+    // OpenGL 4.5 Core requires a non-zero VAO bound even for VBO-less gl_VertexID / SSBO draws.
+    GLuint fs_vao;
+
+    struct
+    {
+        struct { GLint pad_rect, mode, params; } height;
+        struct { GLint src_size, dst_size; } mip;
+        struct { GLint light_vp, world_rect, pad_rect, ao_params, wall_count, has_objs; } ao;
+        struct
+        {
+            GLint pass_mode, light_base, light_vp, world_rect, pad_rect, roof_rect;
+            GLint amb_out, amb_in, sun_col, sun_dir, sun_slice, flags, march_cfg;
+        } accum;
+    } locs;
+};
+
+static void light_gl_init(struct render_light *rl);
+static void light_gl_free(struct render_light *rl);
+static void light_gl_init_targets(struct render_light *rl);
+static void light_gl_destroy_targets(struct render_light *rl);
+static void light_gl_ensure_static_lm(struct render_light *rl);
+static void light_gl_upload_buf(GLuint buf, size_t *cap, const void *data, size_t bytes);
+static void light_gl_clear_height(struct render_light *rl);
+static void light_gl_stamp_height(
+        struct render_light *rl, GLuint tex, enum light_height_mode mode,
+        float height, float opacity);
+static void light_gl_build_mips(struct render_light *rl);
+static void light_gl_run_ao(struct render_light *rl);
+static void light_gl_run_static(struct render_light *rl);
+static void light_gl_copy_tex(struct render_light *rl, GLuint src_tex, GLuint dst_tex);
+static void light_gl_run_dyn(struct render_light *rl);
+
+static struct render_light_opts light_sanitize_opts(struct render_light_opts opts);
+static struct render_light_env light_sanitize_env(struct render_light_env env);
+static bool light_sanitize_src(struct render_light_src in, struct render_light_src *out);
+static void light_pack_walls(struct render_light *rl);
+static void light_cull_and_pack_all(struct render_light *rl);
+
+
+// -----------------------------------------------------------------------------
 // lifecycle
 // -----------------------------------------------------------------------------
 

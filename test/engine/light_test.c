@@ -845,6 +845,20 @@ static void t_light_regression_guards_and_hdr_overflow(void)
             (struct render_light_composite_opts) { .exposure = 100.0f, .shoulder_knee = 1.0f });
     engine_check_px(test_loc_here(), &inf_raw, 64, 64, rgba_white(), 4);
 
+    // 4. Off-screen lights outside world_area are culled; overlapping lights are packed.
+    render_light_clear(rl);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(-100.0, 64.0), .radius = 40.0f, .center = rgba_white(),
+    });
+    render_light_solve(rl);
+    expect_eq(rl->gpu_static_cnt, 0U);
+
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(-20.0, 64.0), .radius = 40.0f, .center = rgba_white(),
+    });
+    render_light_solve(rl);
+    expect_eq(rl->gpu_static_cnt, 1U);
+
     render_light_free(rl);
     render_target_free(albedo);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);

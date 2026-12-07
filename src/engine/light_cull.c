@@ -223,11 +223,12 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
     double ww = (double) rl->opts.world_area.w;
     double wh = (double) rl->opts.world_area.h;
 
-    uint32_t wall_off = (uint32_t) rl->gpu_wall_idx.len;
     bool visible = (lx + s->radius >= 0.0 && lx - s->radius <= ww &&
                     ly + s->radius >= 0.0 && ly - s->radius <= wh);
+    if (!visible) return;
 
-    if (visible && rl->gpu_walls.len) {
+    uint32_t wall_off = (uint32_t) rl->gpu_wall_idx.len;
+    if (rl->gpu_walls.len) {
         struct pt l_pt = make_pt(lx, ly);
         double r_cull = (double) s->radius + (double) s->source_radius;
         double r_cull2 = r_cull * r_cull;
