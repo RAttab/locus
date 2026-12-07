@@ -233,6 +233,7 @@
       <a href="#sec4-objects">4. Object Height-Buffer Shadows</a>
       <a href="#sec5-ao-hdr">5. Contact AO &amp; HDR Tone Mapping</a>
       <a href="#sec6-spec">6. Locus API &amp; File Spec</a>
+      <a href="#references">References</a>
     </nav>
   </header>
 
@@ -3482,6 +3483,18 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
       and 2D screen-tile wall binning for the global sun (add only if profiling shows &gt;100
       sun-visible walls bottlenecking).
     </div>
+  </section>
+
+  <section id="references">
+    <h2>References</h2>
+    <ul>
+      <li><strong>Der-Tsai Lee</strong>, <em>"Proximity and Reachability in the Plane"</em>, PhD thesis, University of Illinois at Urbana-Champaign, 1978, and <strong>Tetsuo Asano</strong>, <em>"An efficient algorithm for finding the visibility polygon for a polygonal region with holes"</em>, <em>Transactions of the IEICE</em> E68(9), 1985 (<code>O(n log n)</code> angular-sweep visibility polygons).</li>
+      <li><strong>Jorge Jimenez</strong>, <em>"Next Generation Post Processing in Call of Duty: Advanced Warfare"</em>, <em>ACM SIGGRAPH 2014 Advances in Real-Time Rendering</em> (Interleaved Gradient Noise, IGN).</li>
+      <li><strong>Art Tevs, Ivo Ihrke &amp; Hans-Peter Seidel</strong>, <em>"Maximum Mipmaps for Fast, Accurate, and Scalable Dynamic Height Field Rendering"</em>, <em>ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games (I3D)</em>, 2008 (max-height mip pyramid raymarching).</li>
+      <li><strong>John Amanatides &amp; Andrew Woo</strong>, <em>"A Fast Voxel Traversal Algorithm for Ray Tracing"</em>, <em>Eurographics</em>, 1987 (grid cell DDA traversal).</li>
+      <li><strong>Louis Bavoil, Miguel Sainz &amp; Rouslan Dimitrov</strong>, <em>"Image-Space Horizon-Based Ambient Occlusion"</em> (HBAO), <em>ACM SIGGRAPH 2008 Talks</em> (horizon angle <code>sin(ψ)</code> contact AO).</li>
+      <li><strong>Erik Reinhard, Michael Stark, Peter Shirley &amp; James Ferwerda</strong>, <em>"Photographic Tone Reproduction for Digital Images"</em>, <em>ACM SIGGRAPH</em>, 2002 (rational highlight compression), and <strong>Timothy Lottes</strong>, <em>"Advanced Techniques and Optimization of HDR Color Pipelines"</em>, <em>GDC</em>, 2016 (hue-preserving soft-shoulder HDR tone mapping).</li>
+    </ul>
   </section>
 
   <footer>
