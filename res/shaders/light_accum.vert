@@ -5,6 +5,7 @@
 // world-clipped bounding quads for local point/cone lights.
 // All world coordinates are relative to world_area origin [world units, Y-down].
 
+// matches struct gpu_light in src/engine/light_gl.c
 struct gpu_light
 {
     vec4 pos_z_rs;        // (rel_x, rel_y, z, source_radius)
@@ -12,7 +13,7 @@ struct gpu_light
     vec4 dir_spread_soft; // (cos_angle, sin_angle, spread, cone_soft)
     vec4 col_center;      // (r, g, b, 0) linear radiance * intensity
     vec4 col_edge;        // (r, g, b, 0) linear radiance * intensity
-    uvec4 wall_slice;     // (wall_offset, wall_count, flags, 0)
+    uvec4 wall_slice;     // (wall_offset, wall_count, 0, 0)
 };
 
 layout(std430, binding = 3) readonly buffer light_buf
@@ -20,13 +21,13 @@ layout(std430, binding = 3) readonly buffer light_buf
     gpu_light lights[];
 };
 
-uniform int u_pass_mode;   // 0 = ambient seed, 1 = sun, 2 = local light
+uniform int u_pass_mode;   // matches enum light_pass_mode in src/engine/light_gl.c
 uniform uint u_light_base; // starting index in lights[] for instanced draw
 uniform vec4 u_world_rect; // (0, 0, world_w, world_h) [world rel]
 
 flat out uint v_light_idx;
 
-const int pass_local = 2;
+const int pass_local = 2; // light_pass_local
 
 const vec2 fs_tri[3] = vec2[3](
     vec2(-1.0, -1.0),

@@ -3,6 +3,7 @@
 // Pass 2: 8-direction jittered height-buffer + wall-base contact AO into GL_R8.
 // See algos/lighting.html (5.1 Pass 2 - Height-Aware Contact Ambient Occlusion).
 
+// matches struct gpu_wall in src/engine/light_gl.c
 struct gpu_wall
 {
     vec4 ab;         // (ax, ay, bx, by) [world rel]
@@ -20,13 +21,13 @@ layout(binding = 0) uniform sampler2D u_height_tex;
 uniform vec2 u_light_vp;   // [px] AO / lightmap resolution
 uniform vec4 u_world_rect; // (0, 0, world_w, world_h) [world rel]
 uniform vec4 u_pad_rect;   // (pad_x0, pad_y0, pad_w, pad_h) [world rel]
-uniform vec2 u_ao_params;  // (ao_radius, ao_strength)
+uniform vec2 u_ao_params;  // (ao_radius [world], ao_strength [0..1])
 uniform uint u_wall_count;
 uniform int u_has_objs;
 
 out vec4 fs_ao;
 
-const uint wall_flag_inf = 1u;
+const uint wall_flag_inf = 1u; // matches light_wall_flag_inf in src/engine/light_gl.c
 const float two_pi = 6.28318530718;
 
 float ign(vec2 px)
@@ -49,6 +50,21 @@ vec2 sample_height(vec2 q)
     return textureLod(u_height_tex, uv, 0.0).rg;
 }
 
+// sin(psi) = dh / sqrt(dh^2 + dist^2) horizon angle blockage (Section 5.1).
+float horizon_sin(float dh, float dist)
+{
+    return (dh > 0.0) ? (dh / sqrt(dh * dh + dist * dist)) : 0.0;
+}
+
+// Evaluates one sample ring at distance r using 1.25 * R_ao decay so the outer
+// ring retains gentle weight (Section 5.1).
+float sample_obj_ring(vec2 p, float z_recv, vec2 dir, float r, float inv_decay)
+{
+    vec2 s = sample_height(p + dir * r);
+    float dh = max(s.x - z_recv, 0.0);
+    return s.y * horizon_sin(dh, r) * (1.0 - r * inv_decay);
+}
+
 float eval_obj_ao(vec2 p, float z_recv, float r_ao)
 {
     if (u_has_objs == 0) return 0.0;
@@ -61,17 +77,8 @@ float eval_obj_ao(vec2 p, float z_recv, float r_ao)
     for (int n = 0; n < 8; ++n) {
         float ang = base_ang + float(n) * (two_pi / 8.0);
         vec2 dir = vec2(cos(ang), sin(ang));
-
-        vec2 s0 = sample_height(p + dir * r_inner);
-        float dh0 = max(s0.x - z_recv, 0.0);
-        float h0 = (dh0 > 0.0) ? (dh0 / sqrt(dh0 * dh0 + r_inner * r_inner)) : 0.0;
-        float occ0 = s0.y * h0 * (1.0 - r_inner * inv_decay);
-
-        vec2 s1 = sample_height(p + dir * r_ao);
-        float dh1 = max(s1.x - z_recv, 0.0);
-        float h1 = (dh1 > 0.0) ? (dh1 / sqrt(dh1 * dh1 + r_ao * r_ao)) : 0.0;
-        float occ1 = s1.y * h1 * (1.0 - r_ao * inv_decay);
-
+        float occ0 = sample_obj_ring(p, z_recv, dir, r_inner, inv_decay);
+        float occ1 = sample_obj_ring(p, z_recv, dir, r_ao, inv_decay);
         sum += max(occ0, occ1);
     }
     return sum * 0.125;
@@ -96,12 +103,7 @@ float eval_wall_ao(vec2 p, float z_recv, float r_ao)
         if (d_seg >= r_ao) continue;
 
         bool is_inf = (uint(w.h_op_bleed.w) & wall_flag_inf) != 0u;
-        float horiz = 1.0;
-        if (!is_inf) {
-            float dh = max(w.h_op_bleed.x - z_recv, 0.0);
-            horiz = (dh > 0.0) ? (dh / sqrt(dh * dh + d_seg * d_seg)) : 0.0;
-        }
-
+        float horiz = is_inf ? 1.0 : horizon_sin(max(w.h_op_bleed.x - z_recv, 0.0), d_seg);
         float fall = 1.0 - d_seg / r_ao;
         occ_wall = max(occ_wall, w.h_op_bleed.y * fall * fall * horiz);
         if (occ_wall >= 0.999) break;

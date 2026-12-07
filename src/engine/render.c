@@ -379,6 +379,35 @@ static void render_orphan_reserve(GLuint buf, size_t *cap, size_t need_bytes)
     }
 }
 
+static GLuint render_gl_make_tex(
+        GLenum fmt, GLsizei w, GLsizei h, GLsizei levels, GLint min_f, GLint mag_f)
+{
+    GLuint tex = 0;
+    glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+    glTextureStorage2D(tex, levels, fmt, w, h);
+    glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, min_f);
+    glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, mag_f);
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return tex;
+}
+
+static GLuint render_gl_make_fbo(
+        GLuint tex, GLint level, GLuint stencil_rbo, const char *tag)
+{
+    GLuint fbo = 0;
+    glCreateFramebuffers(1, &fbo);
+    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, tex, level);
+    if (stencil_rbo) {
+        glNamedFramebufferRenderbuffer(
+                fbo, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, stencil_rbo);
+    }
+    GLenum status = glCheckNamedFramebufferStatus(fbo, GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+        failf("[gl:%s] incomplete framebuffer (0x%x)", tag, status);
+    return fbo;
+}
+
 static bool render_pass_upload(
         const struct render_pass *pass,
         uint32_t base_quad[render_layer_cap],

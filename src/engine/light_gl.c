@@ -18,9 +18,18 @@ constexpr uint32_t light_accum_flag_roof      = 1u;
 constexpr uint32_t light_accum_flag_no_objs   = 2u;
 constexpr uint32_t light_accum_flag_hard_wall = 4u;
 
-constexpr int32_t light_pass_ambient = 0;
-constexpr int32_t light_pass_sun     = 1;
-constexpr int32_t light_pass_local   = 2;
+enum light_pass_mode : int32_t
+{
+    light_pass_ambient = 0,
+    light_pass_sun     = 1,
+    light_pass_local   = 2,
+};
+
+enum light_height_mode : int32_t
+{
+    light_height_tex  = 0,
+    light_height_poly = 1,
+};
 
 struct gpu_wall
 {
@@ -61,10 +70,7 @@ struct render_light
     struct render_light_env env;
     struct dim light_vp;
     struct dim height_vp;
-    struct
-    {
-        double x, y, w, h;
-    } pad_rect;
+    struct render_proj pad_rect;
 
     struct
     {
@@ -91,6 +97,8 @@ struct render_light
     arr(struct gpu_light) gpu_lights;
     uint32_t sun_wall_off;
     uint32_t sun_wall_cnt;
+    uint32_t gpu_static_cnt;
+    uint32_t gpu_dyn_cnt;
 
     arr(struct light_height_vert) h_verts;
     arr(uint32_t) h_elems;
@@ -123,7 +131,7 @@ struct render_light
     struct
     {
         struct { GLint pad_rect, mode, params; } height;
-        struct { GLint src_tex, src_level, src_size, dst_size; } mip;
+        struct { GLint src_size, dst_size; } mip;
         struct { GLint light_vp, world_rect, pad_rect, ao_params, wall_count, has_objs; } ao;
         struct
         {
@@ -137,6 +145,8 @@ struct render_light
 // -----------------------------------------------------------------------------
 // gl state & buffer helpers
 // -----------------------------------------------------------------------------
+
+static void light_dirty_walls(struct render_light *);
 
 static struct light_gl_saved light_gl_save(void)
 {
@@ -173,39 +183,17 @@ static void light_gl_upload_buf(
         GLuint buf, size_t *cap, const void *data, size_t bytes)
 {
     if (!bytes) return;
-    if (bytes > *cap) {
-        size_t next = locus_max(*cap ? *cap * 2 : (size_t) 4096, bytes);
-        glNamedBufferData(buf, (GLsizeiptr) next, nullptr, GL_STREAM_DRAW);
-        *cap = next;
-    }
-    else {
-        glNamedBufferData(buf, (GLsizeiptr) *cap, nullptr, GL_STREAM_DRAW);
-    }
+    render_orphan_reserve(buf, cap, bytes);
     glNamedBufferSubData(buf, 0, (GLsizeiptr) bytes, data);
 }
 
-static GLuint light_gl_make_tex(
-        GLenum fmt, GLsizei w, GLsizei h, GLsizei levels, GLint min_f, GLint mag_f)
+static void light_gl_clear_fbo(GLuint fbo, float v)
 {
-    GLuint tex = 0;
-    glCreateTextures(GL_TEXTURE_2D, 1, &tex);
-    glTextureStorage2D(tex, levels, fmt, w, h);
-    glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, min_f);
-    glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, mag_f);
-    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    return tex;
-}
-
-static GLuint light_gl_make_fbo(GLuint tex, GLint level, const char *tag)
-{
-    GLuint fbo = 0;
-    glCreateFramebuffers(1, &fbo);
-    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, tex, level);
-    GLenum status = glCheckNamedFramebufferStatus(fbo, GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE)
-        failf("[gl:light:%s] incomplete framebuffer (0x%x)", tag, status);
-    return fbo;
+    bool scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
+    if (scissor) glDisable(GL_SCISSOR_TEST);
+    float col[4] = { v, v, v, v };
+    glClearNamedFramebufferfv(fbo, GL_COLOR, 0, col);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
 }
 
 
@@ -221,8 +209,6 @@ static void light_gl_query_locs(struct render_light *rl)
     rl->locs.height.params = glGetUniformLocation(ph, "u_params");
 
     GLuint pm = shader_get(shader_light_mip)->id;
-    rl->locs.mip.src_tex = glGetUniformLocation(pm, "u_src_tex");
-    rl->locs.mip.src_level = glGetUniformLocation(pm, "u_src_level");
     rl->locs.mip.src_size = glGetUniformLocation(pm, "u_src_size");
     rl->locs.mip.dst_size = glGetUniformLocation(pm, "u_dst_size");
 
@@ -275,24 +261,33 @@ static void light_gl_destroy_targets(struct render_light *rl)
 
 static void light_gl_compute_dims(struct render_light *rl)
 {
-    unit lw = locus_max((unit) 1, (unit) lround((double) rl->opts.viewport.w * rl->opts.scale));
-    unit lh = locus_max((unit) 1, (unit) lround((double) rl->opts.viewport.h * rl->opts.scale));
+    GLint max_tex = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+    unit tex_cap = (max_tex > 0) ? (unit) locus_min(max_tex, (GLint) INT32_MAX) : (unit) 16384;
+    double max_dim = (double) tex_cap;
+
+    unit lw = (unit) locus_bound(round((double) rl->opts.viewport.w * rl->opts.scale), 1.0, max_dim);
+    unit lh = (unit) locus_bound(round((double) rl->opts.viewport.h * rl->opts.scale), 1.0, max_dim);
     rl->light_vp = make_dim(lw, lh);
 
     double px_per_x = (double) lw / (double) rl->opts.world_area.w;
     double px_per_y = (double) lh / (double) rl->opts.world_area.h;
 
     // Align overscan border to exact height-buffer texel boundaries around world_area.
-    unit pad_px_x = (unit) ceil((double) rl->opts.overscan * px_per_x);
-    unit pad_px_y = (unit) ceil((double) rl->opts.overscan * px_per_y);
+    double max_pad_x = floor((double) (tex_cap - lw) * 0.5);
+    double max_pad_y = floor((double) (tex_cap - lh) * 0.5);
+    double raw_pad_x = ceil((double) rl->opts.overscan * px_per_x);
+    double raw_pad_y = ceil((double) rl->opts.overscan * px_per_y);
+    unit pad_px_x = (unit) locus_bound(isfinite(raw_pad_x) ? raw_pad_x : max_pad_x, 0.0, max_pad_x);
+    unit pad_px_y = (unit) locus_bound(isfinite(raw_pad_y) ? raw_pad_y : max_pad_y, 0.0, max_pad_y);
     double pad_wx = (double) pad_px_x / px_per_x;
     double pad_wy = (double) pad_px_y / px_per_y;
 
     rl->height_vp = make_dim(lw + 2 * pad_px_x, lh + 2 * pad_px_y);
-    rl->pad_rect.x = -pad_wx;
-    rl->pad_rect.y = -pad_wy;
-    rl->pad_rect.w = (double) rl->opts.world_area.w + 2.0 * pad_wx;
-    rl->pad_rect.h = (double) rl->opts.world_area.h + 2.0 * pad_wy;
+    rl->pad_rect = make_render_proj(
+            -pad_wx, -pad_wy,
+            (double) rl->opts.world_area.w + 2.0 * pad_wx,
+            (double) rl->opts.world_area.h + 2.0 * pad_wy);
 }
 
 static void light_gl_init_targets(struct render_light *rl)
@@ -304,27 +299,22 @@ static void light_gl_init_targets(struct render_light *rl)
     GLsizei hh = (GLsizei) rl->height_vp.h;
     GLsizei levels = (GLsizei) stdc_bit_width((uint64_t) locus_max(hw, hh));
     rl->height.levels = locus_max(levels, 1);
-    rl->height.tex = light_gl_make_tex(
+    rl->height.tex = render_gl_make_tex(
             GL_RG16F, hw, hh, rl->height.levels, GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST);
-    rl->height.fbo = light_gl_make_fbo(rl->height.tex, 0, "height");
+    rl->height.fbo = render_gl_make_fbo(rl->height.tex, 0, 0, "light:height");
     glCreateFramebuffers(1, &rl->height.mip_fbo);
 
     GLsizei lw = (GLsizei) rl->light_vp.w;
     GLsizei lh = (GLsizei) rl->light_vp.h;
-    rl->ao.tex = light_gl_make_tex(GL_R8, lw, lh, 1, GL_LINEAR, GL_LINEAR);
-    rl->ao.fbo = light_gl_make_fbo(rl->ao.tex, 0, "ao");
+    rl->ao.tex = render_gl_make_tex(GL_R8, lw, lh, 1, GL_LINEAR, GL_LINEAR);
+    rl->ao.fbo = render_gl_make_fbo(rl->ao.tex, 0, 0, "light:ao");
 
-    rl->accum.tex = light_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
-    rl->accum.fbo = light_gl_make_fbo(rl->accum.tex, 0, "accum");
+    rl->accum.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
+    rl->accum.fbo = render_gl_make_fbo(rl->accum.tex, 0, 0, "light:accum");
 
-    float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    float one[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    bool scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
-    if (scissor) glDisable(GL_SCISSOR_TEST);
-    glClearNamedFramebufferfv(rl->height.fbo, GL_COLOR, 0, zero);
-    glClearNamedFramebufferfv(rl->ao.fbo, GL_COLOR, 0, one);
-    glClearNamedFramebufferfv(rl->accum.fbo, GL_COLOR, 0, zero);
-    if (scissor) glEnable(GL_SCISSOR_TEST);
+    light_gl_clear_fbo(rl->height.fbo, 0.0f);
+    light_gl_clear_fbo(rl->ao.fbo, 1.0f);
+    light_gl_clear_fbo(rl->accum.fbo, 0.0f);
 }
 
 static void light_gl_ensure_static_lm(struct render_light *rl)
@@ -332,8 +322,8 @@ static void light_gl_ensure_static_lm(struct render_light *rl)
     if (rl->static_lm.tex) return;
     GLsizei lw = (GLsizei) rl->light_vp.w;
     GLsizei lh = (GLsizei) rl->light_vp.h;
-    rl->static_lm.tex = light_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
-    rl->static_lm.fbo = light_gl_make_fbo(rl->static_lm.tex, 0, "static");
+    rl->static_lm.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
+    rl->static_lm.fbo = render_gl_make_fbo(rl->static_lm.tex, 0, 0, "light:static");
 }
 
 static void light_gl_init(struct render_light *rl)
@@ -392,15 +382,12 @@ static void light_gl_free(struct render_light *rl)
 static void light_gl_clear_height(struct render_light *rl)
 {
     if (!engine_has_gl()) return;
-    bool scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
-    if (scissor) glDisable(GL_SCISSOR_TEST);
-    float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    glClearNamedFramebufferfv(rl->height.fbo, GL_COLOR, 0, zero);
-    if (scissor) glEnable(GL_SCISSOR_TEST);
+    light_gl_clear_fbo(rl->height.fbo, 0.0f);
 }
 
 static void light_gl_stamp_height(
-        struct render_light *rl, GLuint tex, int mode, float height, float opacity)
+        struct render_light *rl, GLuint tex, enum light_height_mode mode,
+        float height, float opacity)
 {
     if (!rl->h_verts.len || !rl->h_elems.len) return;
 
@@ -425,7 +412,7 @@ static void light_gl_stamp_height(
             rl->locs.height.pad_rect,
             (float) rl->pad_rect.x, (float) rl->pad_rect.y,
             (float) rl->pad_rect.w, (float) rl->pad_rect.h);
-    glUniform1i(rl->locs.height.mode, mode);
+    glUniform1i(rl->locs.height.mode, (GLint) mode);
     glUniform4f(rl->locs.height.params, height, opacity, rl->opts.alpha_cut, 0.0f);
 
     if (tex) glBindTextureUnit(0, tex);
@@ -447,7 +434,6 @@ static void light_gl_build_mips(struct render_light *rl)
     glUseProgram(shader_get(shader_light_mip)->id);
     glBindVertexArray(rl->fs_vao);
     glBindTextureUnit(0, rl->height.tex);
-    glUniform1i(rl->locs.mip.src_tex, 0);
 
     GLsizei sw = (GLsizei) rl->height_vp.w;
     GLsizei sh = (GLsizei) rl->height_vp.h;
@@ -462,7 +448,6 @@ static void light_gl_build_mips(struct render_light *rl)
 
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->height.mip_fbo);
         glViewport(0, 0, dw, dh);
-        glUniform1i(rl->locs.mip.src_level, 0);
         glUniform2i(rl->locs.mip.src_size, sw, sh);
         glUniform2i(rl->locs.mip.dst_size, dw, dh);
         glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -478,17 +463,15 @@ static void light_gl_build_mips(struct render_light *rl)
 
 static void light_gl_run_ao(struct render_light *rl)
 {
+    if (rl->opts.disable_contact_ao) {
+        light_gl_clear_fbo(rl->ao.fbo, 1.0f);
+        return;
+    }
+
     struct light_gl_saved saved = light_gl_save();
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_FRAMEBUFFER_SRGB);
-
-    if (rl->opts.disable_contact_ao) {
-        float one[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-        glClearNamedFramebufferfv(rl->ao.fbo, GL_COLOR, 0, one);
-        light_gl_restore(saved);
-        return;
-    }
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->ao.fbo);
     glViewport(0, 0, (GLsizei) rl->light_vp.w, (GLsizei) rl->light_vp.h);
@@ -599,10 +582,10 @@ static void light_gl_run_static(struct render_light *rl)
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
-    if (rl->statics.len) {
+    if (rl->gpu_static_cnt) {
         glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
         glUniform1ui(rl->locs.accum.light_base, 0u);
-        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->statics.len);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu_static_cnt);
     }
 
     light_gl_restore(saved);
@@ -619,7 +602,7 @@ static void light_gl_copy_tex(
 
 static void light_gl_run_dyn(struct render_light *rl)
 {
-    if (!rl->dyns.len) return;
+    if (!rl->gpu_dyn_cnt) return;
 
     struct light_gl_saved saved = light_gl_save();
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->accum.fbo);
@@ -632,8 +615,8 @@ static void light_gl_run_dyn(struct render_light *rl)
 
     light_gl_bind_accum_common(rl);
     glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
-    glUniform1ui(rl->locs.accum.light_base, (uint32_t) rl->statics.len);
-    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->dyns.len);
+    glUniform1ui(rl->locs.accum.light_base, rl->gpu_static_cnt);
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu_dyn_cnt);
 
     light_gl_restore(saved);
 }

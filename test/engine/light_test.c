@@ -8,13 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-struct light_px_expect
-{
-    uint32_t x, y;
-    struct rgba col;
-    int tol;
-};
-
 static struct render_target *light_make_albedo(struct dim vp, struct rgba fill)
 {
     struct render_target *rt = render_target_alloc((struct render_target_opts) {
@@ -62,19 +55,6 @@ static struct image light_solve_and_read(
 {
     render_light_solve(rl);
     return light_composite_read(vp, rl, albedo, rgba_black(), opts);
-}
-
-static void light_check_px(
-        struct test_loc loc, const struct image *img, struct light_px_expect exp)
-{
-    test_scope_push(loc, "px=(%u,%u) exp=(%u,%u,%u,%u) tol=%d",
-            exp.x, exp.y, exp.col.r, exp.col.g, exp.col.b, exp.col.a, exp.tol);
-    struct rgba got = *image_at((struct image *) img, exp.x, exp.y);
-    expect_le(abs((int) got.r - (int) exp.col.r), exp.tol);
-    expect_le(abs((int) got.g - (int) exp.col.g), exp.tol);
-    expect_le(abs((int) got.b - (int) exp.col.b), exp.tol);
-    expect_le(abs((int) got.a - (int) exp.col.a), exp.tol);
-    test_scope_pop();
 }
 
 static uint32_t light_make_alpha_sprite(uint32_t w, uint32_t h, struct rect opaque_box)
@@ -130,7 +110,7 @@ static void t_light_ambient_and_tonemap(void)
 
     locus_cleanup(image_free) struct image exact_img = light_solve_and_read(
             vp, rl, albedo, (struct render_light_composite_opts) {0});
-    light_check_px(test_loc_here(), &exact_img, (struct light_px_expect) { 64, 64, swatch, 1 });
+    engine_check_px(test_loc_here(), &exact_img, 64, 64, swatch, 1);
 
     // 2. White albedo (linear 1.0): knee 0.80 -> f(1.0) = 0.90 -> sRGB ~243; knee 1.0 -> 255.
     struct render_target *white_alb = light_make_albedo(vp, rgba_white());
@@ -143,7 +123,7 @@ static void t_light_ambient_and_tonemap(void)
     struct rgba p80 = *image_at(&knee80, 64, 64);
     expect_lt(p80.r, 250);
     expect_gt(p80.r, 235);
-    light_check_px(test_loc_here(), &knee100, (struct light_px_expect) { 64, 64, rgba_white(), 0 });
+    engine_check_px(test_loc_here(), &knee100, 64, 64, rgba_white(), 0);
 
     // 3. Exposure scaling: 0.5x dims linear light by half.
     locus_cleanup(image_free) struct image exp_half = light_composite_read(
@@ -194,9 +174,7 @@ static void t_light_ambient_and_tonemap(void)
     locus_cleanup(image_free) struct image semi_img = light_composite_read(
             vp, rl, semi_alb, rgba_nil(),
             (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
-    light_check_px(test_loc_here(), &semi_img, (struct light_px_expect) {
-        64, 64, make_rgba(200, 100, 50, 128), 3,
-    });
+    engine_check_px(test_loc_here(), &semi_img, 64, 64, make_rgba(200, 100, 50, 128), 3);
 
     render_light_free(rl);
     render_target_free(albedo);
@@ -262,13 +240,13 @@ static void t_light_point_and_spotlight_falloff(void)
     struct rgba p_halo = *image_at(&img, 104, 64); // d = 40 (halfway in halo [25, 55])
     expect_gt(p_halo.b, 140);
     expect_lt(p_halo.b, p_rim.b);
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 122, 64, rgba_black(), 1 });
+    engine_check_px(test_loc_here(), &img, 122, 64, rgba_black(), 1);
 
     // Spotlight cone: along +X lit, perpendicular (+Y) black, behind (-X) black, rim feathered.
     struct rgba c_axis = *image_at(&img, 212, 64); // d = 20 along +X
     expect_gt(c_axis.g, 160);
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 192, 94, rgba_black(), 1 });
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 172, 64, rgba_black(), 1 });
+    engine_check_px(test_loc_here(), &img, 192, 94, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &img, 172, 64, rgba_black(), 1);
     // At dx=30, dy=11 -> atan2(11, 30) = 0.351 rad (inside soft band [0.30, 0.45]).
     struct rgba c_edge = *image_at(&img, 222, 75);
     expect_gt(c_edge.g, 20);
@@ -368,13 +346,13 @@ static void t_light_walls_penumbra_corner_height_glass_bleed(void)
     // Q1: lit in front, zero leak straight behind shared corner (64, 64), soft penumbra past (64, 36).
     // Ray from (36, 64) through (64, 36) passes (78, 22). At (78, 25) penumbra is partial; at (78, 20) outside.
     expect_gt(image_at(&img, 54, 64)->r, 150);
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 80, 64, rgba_black(), 1 });
+    engine_check_px(test_loc_here(), &img, 80, 64, rgba_black(), 1);
     struct rgba pen = *image_at(&img, 78, 25);
     expect_gt(pen.r, 15);
     expect_lt(pen.r, 180);
 
     // Q2: finite-height wall shadow at x=196 (inside shadow <= 204) is dark; x=212 (past tip) is lit.
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 196, 64, rgba_black(), 2 });
+    engine_check_px(test_loc_here(), &img, 196, 64, rgba_black(), 2);
     expect_gt(image_at(&img, 212, 64)->r, 80);
 
     // Q3: blue stained glass transmits B >> G > R; translucent 50% wall dims grey.
@@ -388,15 +366,15 @@ static void t_light_walls_penumbra_corner_height_glass_bleed(void)
 
     // Q4: bleed = 8 lets x=188 (4 past wall 184) stay lit, while x=196 (12 past wall) is shadowed.
     expect_gt(image_at(&img, 188, 184)->r, 120);
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 196, 184, rgba_black(), 1 });
+    engine_check_px(test_loc_here(), &img, 196, 184, rgba_black(), 1);
 
     // Hard wall shadow toggle removes soft penumbra at (78, 25) (inside shadow -> 0) and leaves (76, 20) lit.
     render_light_set_quality(rl, (struct render_light_opts) { .hard_wall_shadows = true });
     locus_cleanup(image_free) struct image hard_img = light_solve_and_read(
             vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
     expect_gt(image_at(&hard_img, 76, 20)->r, 20);
-    light_check_px(test_loc_here(), &hard_img, (struct light_px_expect) { 78, 25, rgba_black(), 1 });
-    light_check_px(test_loc_here(), &hard_img, (struct light_px_expect) { 80, 64, rgba_black(), 1 });
+    engine_check_px(test_loc_here(), &hard_img, 78, 25, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &hard_img, 80, 64, rgba_black(), 1);
 
     // Path & poly wall submission helpers.
     render_light_walls_clear(rl);
@@ -421,8 +399,8 @@ static void t_light_walls_penumbra_corner_height_glass_bleed(void)
 
     locus_cleanup(image_free) struct image pp_img = light_solve_and_read(
             vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
-    light_check_px(test_loc_here(), &pp_img, (struct light_px_expect) { 100, 70, rgba_black(), 1 });
-    light_check_px(test_loc_here(), &pp_img, (struct light_px_expect) { 190, 160, rgba_black(), 1 });
+    engine_check_px(test_loc_here(), &pp_img, 100, 70, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &pp_img, 190, 160, rgba_black(), 1);
 
     render_light_free(rl);
     render_target_free(albedo);
@@ -494,15 +472,15 @@ static void t_light_objects_height_clearance_and_overscan(void)
             vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
 
     // 1. Top half of sprite (y=41..47) blocks ray -> shadow at (98, 42); bottom half (y=54) -> lit!
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 98, 42, rgba_black(), 2 });
+    engine_check_px(test_loc_here(), &img, 98, 42, rgba_black(), 2);
     expect_gt(image_at(&img, 98, 54)->r, 40);
 
     // 2. Tall prop top (88, 152) lit despite z=5 < h=8; shorter prop (115, 152) shadowed by tall prop.
     expect_gt(image_at(&img, 88, 152)->r, 120);
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 115, 152, rgba_black(), 2 });
+    engine_check_px(test_loc_here(), &img, 115, 152, rgba_black(), 2);
 
     // 3. obj_layer rect at (180, 40, 16, 16) shadows (200, 48), outside (196, 64) stays lit.
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) { 200, 48, rgba_black(), 2 });
+    engine_check_px(test_loc_here(), &img, 200, 48, rgba_black(), 2);
     expect_gt(image_at(&img, 196, 64)->r, 100);
 
     // 4. Overscan off-screen prop at x=-18..0 casts sun shadow into visible viewport (x=8, y=212).
@@ -521,7 +499,7 @@ static void t_light_objects_height_clearance_and_overscan(void)
 
     locus_cleanup(image_free) struct image sun_img = light_solve_and_read(
             vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
-    light_check_px(test_loc_here(), &sun_img, (struct light_px_expect) { 8, 212, rgba_black(), 2 });
+    engine_check_px(test_loc_here(), &sun_img, 8, 212, rgba_black(), 2);
     expect_gt(image_at(&sun_img, 8, 240)->r, 240);
 
     // 5. disable_obj_shadows disables object shadows cleanly.
@@ -553,7 +531,7 @@ static void t_light_objects_height_clearance_and_overscan(void)
     render_light_set_quality(rl, (struct render_light_opts) { .max_march_steps = 32 });
     locus_cleanup(image_free) struct image step32 = light_solve_and_read(
             vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
-    light_check_px(test_loc_here(), &step32, (struct light_px_expect) { 160, 128, rgba_black(), 2 });
+    engine_check_px(test_loc_here(), &step32, 160, 128, rgba_black(), 2);
 
     render_tex_free(top_sprite);
     render_target_free(layer_rt);
@@ -619,9 +597,7 @@ static void t_light_sun_roof_mask_and_ao(void)
             vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
 
     // Indoors (32, 32): sun blocked, receives ambient_in (~40, 40, 60).
-    light_check_px(test_loc_here(), &img, (struct light_px_expect) {
-        32, 32, make_rgba(40, 40, 60, 255), 3,
-    });
+    engine_check_px(test_loc_here(), &img, 32, 32, make_rgba(40, 40, 60, 255), 3);
 
     // Indoors contact AO right next to pillar (38, 88) is darker than open indoor floor (32, 32).
     struct rgba ao_near = *image_at(&img, 38, 88);
@@ -637,9 +613,7 @@ static void t_light_sun_roof_mask_and_ao(void)
     render_light_set_quality(rl, (struct render_light_opts) { .disable_contact_ao = true });
     locus_cleanup(image_free) struct image no_ao = light_solve_and_read(
             vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
-    light_check_px(test_loc_here(), &no_ao, (struct light_px_expect) {
-        38, 88, make_rgba(40, 40, 60, 255), 3,
-    });
+    engine_check_px(test_loc_here(), &no_ao, 38, 88, make_rgba(40, 40, 60, 255), 3);
 
     render_light_free(rl);
     render_target_free(roof);
@@ -731,7 +705,7 @@ static void t_light_caching_resize_scale_and_edge_inputs(void)
     locus_cleanup(image_free) struct image big_img = light_solve_and_read(
             vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
     expect_gt(image_at(&big_img, 64, 64)->r, 200);
-    light_check_px(test_loc_here(), &big_img, (struct light_px_expect) { 90, 64, rgba_black(), 1 });
+    engine_check_px(test_loc_here(), &big_img, 90, 64, rgba_black(), 1);
 
     // 3. Non-finite & degenerate inputs do not crash or poison GPU state.
     render_light_wall(rl, (struct render_light_wall) {
@@ -764,6 +738,313 @@ static void t_light_caching_resize_scale_and_edge_inputs(void)
     engine_close();
 }
 
+static uint32_t light_make_alpha_fringe_sprite(
+        uint32_t w, uint32_t h, struct rect opaque_box, uint8_t bg_alpha)
+{
+    locus_cleanup(image_free) struct image img = image_new(w, h);
+    assert(!image_is_nil(img));
+
+    const struct rgba faint = make_rgba(255, 255, 255, bg_alpha);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            bool inside = (int64_t) x >= opaque_box.x &&
+                          (int64_t) x < opaque_box.x + opaque_box.w &&
+                          (int64_t) y >= opaque_box.y &&
+                          (int64_t) y < opaque_box.y + opaque_box.h;
+            *image_at(&img, x, y) = inside ? rgba_white() : faint;
+        }
+    }
+
+    uint32_t tex = render_tex_alloc(&img, (struct render_tex_alloc_opts) {
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    assert(tex != 0U);
+    return tex;
+}
+
+
+// -----------------------------------------------------------------------------
+// tests: regression guards, long-range march, resize & obj_tex transforms
+// -----------------------------------------------------------------------------
+
+static void t_light_regression_guards_and_hdr_overflow(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = make_rect(0, 0, 128, 128),
+        .disable_contact_ao = true,
+    });
+    require_not_null(rl);
+
+    // 1. Overhead sun (sun_elevation = pi/2) must stay positive (no inverted full-map shadow).
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient_out = rgba_black(),
+        .has_sun = true,
+        .sun_color = rgba_white(),
+        .sun_intensity = 1.0f,
+        .sun_azimuth = 0.0f,
+        .sun_elevation = f32_pi * 0.5f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(40.0, 20.0), .b = make_pt(40.0, 108.0), .height = 8.0f,
+    });
+    locus_cleanup(poly_free) struct poly sun_obj = {0};
+    poly_add_rect(&sun_obj, 80.0, 40.0, 16.0, 48.0, poly_ring_outer);
+    render_light_obj_poly(rl, &sun_obj, 8.0f, 1.0f);
+
+    locus_cleanup(image_free) struct image overhead_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &overhead_img, 20, 64, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &overhead_img, 60, 64, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &overhead_img, 112, 64, rgba_white(), 1);
+
+    // 2. wall.bleed >= d must not extrapolate bogus shadows from behind the light.
+    render_light_clear(rl);
+    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(64.0, 64.0), .z = 10.0f, .radius = 80.0f, .center = rgba_white(),
+    });
+    // From P=(72, 64), d=8 <= bleed=10 while endpoint (58, 60) sits behind L=(64, 64).
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(58.0, 60.0), .b = make_pt(70.0, 68.0), .bleed = 10.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(80.0, 32.0), .b = make_pt(80.0, 96.0), .bleed = 10.0f,
+    });
+
+    locus_cleanup(image_free) struct image bleed_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&bleed_img, 72, 64)->r, 200);
+    expect_gt(image_at(&bleed_img, 84, 64)->r, 120);
+    engine_check_px(test_loc_here(), &bleed_img, 96, 64, rgba_black(), 1);
+
+    // 3. RGBA16F HDR overflow (Inf) and huge exposure must tone-map to finite bright pixels (zero NaN/black).
+    render_light_clear(rl);
+    struct render_light_src over_src = {
+        .pos = make_pt(64.0, 64.0), .z = 10.0f, .radius = 60.0f,
+        .center = rgba_white(), .intensity = 40000.0f,
+    };
+    render_light_add(rl, over_src);
+    render_light_add(rl, over_src);
+
+    locus_cleanup(image_free) struct image inf_soft = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) {
+                .exposure = 100.0f, .shoulder_knee = 0.80f,
+            });
+    engine_check_px(test_loc_here(), &inf_soft, 64, 64, rgba_white(), 4);
+
+    locus_cleanup(image_free) struct image inf_raw = light_composite_read(
+            vp, rl, albedo, rgba_black(),
+            (struct render_light_composite_opts) { .exposure = 100.0f, .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &inf_raw, 64, 64, rgba_white(), 4);
+
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_long_range_march_and_resize_and_quality(void)
+{
+    // 1. Long-range tall object shadow (> 260 px from caster) at default max_march_steps=32:
+    //    must cast a continuous shadow with zero comb/fringe cutoff.
+    const struct dim long_vp = make_dim(512, 256);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = long_vp, .no_msaa = true,
+    })));
+
+    struct render_target *long_alb = light_make_albedo(long_vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = long_vp,
+        .world_area = make_rect(0, 0, 512, 256),
+        .disable_contact_ao = true,
+    });
+    require_not_null(rl);
+
+    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    locus_cleanup(poly_free) struct poly pillar = {0};
+    poly_add_rect(&pillar, 80.0, 120.0, 8.0, 16.0, poly_ring_outer);
+    render_light_obj_poly(rl, &pillar, 10.0f, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(40.0, 128.0), .z = 5.0f, .radius = 450.0f,
+        .falloff = 0.25f, .center = rgba_white(),
+    });
+
+    locus_cleanup(image_free) struct image long_img = light_solve_and_read(
+            long_vp, rl, long_alb, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    for (uint32_t x = 96; x <= 450; x += 4) {
+        for (uint32_t y = 124; y <= 132; y += 2)
+            engine_check_px(test_loc_here(), &long_img, x, y, rgba_black(), 2);
+    }
+    expect_gt(image_at(&long_img, 200, 48)->r, 120);
+    expect_gt(image_at(&long_img, 400, 24)->r, 80);
+
+    // 2. Overscan/viewport dimension clamping against GL_MAX_TEXTURE_SIZE without overflow.
+    struct render_light dim_probe = {
+        .opts = light_sanitize_opts((struct render_light_opts) {
+            .viewport = make_dim(INT32_MAX, INT32_MAX),
+            .world_area = make_rect(0, 0, 128, 128),
+            .scale = 2.0f,
+            .overscan = 1e30f,
+        }),
+    };
+    light_gl_compute_dims(&dim_probe);
+    expect_gt(dim_probe.light_vp.w, 0);
+    expect_le(dim_probe.light_vp.w, INT32_MAX);
+    expect_gt(dim_probe.height_vp.w, 0);
+    expect_le(dim_probe.height_vp.w, INT32_MAX);
+    expect(f64_all_finite(dim_probe.pad_rect.x, dim_probe.pad_rect.y,
+                          dim_probe.pad_rect.w, dim_probe.pad_rect.h));
+
+    // 3. render_light_resize() changes viewport dimensions cleanly, and
+    //    render_light_set_quality() toggling disable_obj_shadows true -> false rebuilds mips.
+    const struct dim new_vp = make_dim(256, 160);
+    struct render_target *new_alb = light_make_albedo(new_vp, rgba_white());
+    render_light_free(rl);
+    rl = render_light_alloc((struct render_light_opts) {
+        .viewport = make_dim(128, 128),
+        .world_area = make_rect(0, 0, 128, 128),
+        .disable_contact_ao = true,
+        .disable_obj_shadows = true,
+    });
+    require_not_null(rl);
+
+    render_light_resize(rl, new_vp, make_rect(0, 0, 256, 160));
+    expect_eq(rl->light_vp.w, 256);
+    expect_eq(rl->light_vp.h, 160);
+
+    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    locus_cleanup(poly_free) struct poly box = {0};
+    poly_add_rect(&box, 80.0, 64.0, 16.0, 32.0, poly_ring_outer);
+    render_light_obj_poly(rl, &box, 10.0f, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(56.0, 80.0), .z = 5.0f, .radius = 80.0f, .center = rgba_white(),
+    });
+
+    // While disable_obj_shadows=true, (108, 80) behind box stays lit.
+    locus_cleanup(image_free) struct image off_img = light_solve_and_read(
+            new_vp, rl, new_alb, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&off_img, 108, 80)->r, 80);
+
+    // Toggling disable_obj_shadows true -> false without re-stamping triggers mip build + shadow.
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_obj_shadows = false, .disable_contact_ao = true,
+    });
+    locus_cleanup(image_free) struct image on_img = light_solve_and_read(
+            new_vp, rl, new_alb, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &on_img, 108, 80, rgba_black(), 2);
+
+    // Non-finite float32 relative coordinates are rejected cleanly without GPU errors.
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(1e40, 0.0), .b = make_pt(1e40, 20.0),
+    });
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(1e40, 0.0), .radius = 50.0f, .center = rgba_white(),
+    });
+    locus_cleanup(poly_free) struct poly huge_p = {0};
+    poly_add_rect(&huge_p, 1e40, 0.0, 10.0, 10.0, poly_ring_outer);
+    render_light_obj_poly(rl, &huge_p, 10.0f, 1.0f);
+    render_light_solve(rl);
+
+    render_light_free(rl);
+    render_target_free(new_alb);
+    render_target_free(long_alb);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_obj_tex_transforms_alpha_cut_and_opacity(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = make_rect(0, 0, 128, 128),
+        .disable_contact_ao = true,
+    });
+    require_not_null(rl);
+
+    // Top-half opaque sprite with faint alpha=25 (< alpha_cut=0.2) in bottom half.
+    uint32_t top_spr = light_make_alpha_fringe_sprite(16, 16, make_rect(0, 0, 16, 7), 25);
+    // Left-half opaque sprite with faint alpha=25 in right half.
+    uint32_t left_spr = light_make_alpha_fringe_sprite(16, 16, make_rect(0, 0, 7, 16), 25);
+
+    // 1. angle = +pi/2 rotates top opaque half -> right side; alpha=25 half -> left side (discarded).
+    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_obj_tex(rl, top_spr, make_rect(48, 48, 16, 16), (struct render_tex_opts) {
+        .angle = f32_pi * 0.5f,
+    }, 10.0f, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(56.0, 24.0), .z = 5.0f, .radius = 70.0f, .center = rgba_white(),
+    });
+
+    locus_cleanup(image_free) struct image rot_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &rot_img, 60, 74, rgba_black(), 2);
+    expect_gt(image_at(&rot_img, 52, 74)->r, 80);
+
+    // 2. flip_y flips top opaque half -> bottom; alpha_cut discards faint top half.
+    render_light_objs_clear(rl);
+    render_light_srcs_clear(rl);
+    render_light_obj_tex(rl, top_spr, make_rect(48, 48, 16, 16), (struct render_tex_opts) {
+        .flip_y = true,
+    }, 10.0f, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(24.0, 56.0), .z = 5.0f, .radius = 70.0f, .center = rgba_white(),
+    });
+
+    locus_cleanup(image_free) struct image fy_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &fy_img, 74, 60, rgba_black(), 2);
+    expect_gt(image_at(&fy_img, 74, 52)->r, 80);
+
+    // 3. flip_x flips left opaque half -> right; light above casts shadow below right half only.
+    render_light_objs_clear(rl);
+    render_light_srcs_clear(rl);
+    render_light_obj_tex(rl, left_spr, make_rect(48, 48, 16, 16), (struct render_tex_opts) {
+        .flip_x = true,
+    }, 10.0f, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(56.0, 24.0), .z = 5.0f, .radius = 70.0f, .center = rgba_white(),
+    });
+
+    locus_cleanup(image_free) struct image fx_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &fx_img, 60, 74, rgba_black(), 2);
+    expect_gt(image_at(&fx_img, 52, 74)->r, 80);
+
+    // 4. opacity = 0.0f stamps zero shadow opacity -> pixels behind remain brightly lit.
+    render_light_objs_clear(rl);
+    render_light_srcs_clear(rl);
+    render_light_obj_tex(rl, top_spr, make_rect(48, 48, 16, 16),
+            (struct render_tex_opts) {0}, 10.0f, 0.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(24.0, 56.0), .z = 5.0f, .radius = 70.0f, .center = rgba_white(),
+    });
+
+    locus_cleanup(image_free) struct image op0_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&op0_img, 74, 52)->r, 80);
+
+    render_tex_free(top_spr);
+    render_tex_free(left_spr);
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -776,4 +1057,7 @@ static const struct test_case light_tests[] = {
     test_case(light_objects_height_clearance_and_overscan),
     test_case(light_sun_roof_mask_and_ao),
     test_case(light_caching_resize_scale_and_edge_inputs),
+    test_case(light_regression_guards_and_hdr_overflow),
+    test_case(light_long_range_march_and_resize_and_quality),
+    test_case(light_obj_tex_transforms_alpha_cut_and_opacity),
 };

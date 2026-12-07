@@ -5,6 +5,7 @@
 // point/spotlight cones with 64-bit penumbra / single-ray walls and mip-accelerated
 // heightfield raymarching. See algos/lighting.html (Sections 1, 3, 4).
 
+// matches struct gpu_wall and struct gpu_light in src/engine/light_gl.c
 struct gpu_wall
 {
     vec4 ab;         // (ax, ay, bx, by) [world rel]
@@ -19,7 +20,7 @@ struct gpu_light
     vec4 dir_spread_soft; // (cos_angle, sin_angle, spread, cone_soft)
     vec4 col_center;      // (r, g, b, 0) linear radiance * intensity
     vec4 col_edge;        // (r, g, b, 0) linear radiance * intensity
-    uvec4 wall_slice;     // (wall_offset, wall_count, flags, 0)
+    uvec4 wall_slice;     // (wall_offset, wall_count, 0, 0)
 };
 
 layout(std430, binding = 1) readonly buffer wall_buf
@@ -41,7 +42,7 @@ layout(binding = 0) uniform sampler2D u_height_tex;
 layout(binding = 4) uniform sampler2D u_ao_tex;
 layout(binding = 5) uniform sampler2D u_roof_tex;
 
-uniform int u_pass_mode;   // 0 = ambient seed, 1 = sun, 2 = local light
+uniform int u_pass_mode;   // matches enum light_pass_mode in src/engine/light_gl.c
 uniform vec2 u_light_vp;   // [px] lightmap dimensions
 uniform vec4 u_world_rect; // (0, 0, world_w, world_h) [world rel]
 uniform vec4 u_pad_rect;   // (pad_x0, pad_y0, pad_w, pad_h) [world rel]
@@ -51,25 +52,31 @@ uniform vec4 u_amb_in;     // linear RGB indoor ambient
 uniform vec4 u_sun_col;    // linear RGB sun radiance
 uniform vec4 u_sun_dir;    // (-cos(az), -sin(az), tan(elev), tan(beta))
 uniform uvec2 u_sun_slice; // (wall_offset, wall_count)
-uniform uint u_flags;      // bit 0: roof_mask, bit 1: no_objs, bit 2: hard_walls
+uniform uint u_flags;      // matches light_accum_flag_* in src/engine/light_gl.c
 uniform ivec2 u_march_cfg; // (max_march_steps, max_mip_level)
 
 flat in uint v_light_idx;
 
 out vec4 fs_hdr;
 
-const int pass_ambient = 0;
-const int pass_sun     = 1;
-const int pass_local   = 2;
+const int pass_ambient = 0; // light_pass_ambient
+const int pass_sun     = 1; // light_pass_sun
+const int pass_local   = 2; // light_pass_local
 
-const uint flag_roof_mask = 1u;
-const uint flag_no_objs   = 2u;
-const uint flag_hard_wall = 4u;
-const uint wall_flag_inf  = 1u;
+const uint flag_roof_mask = 1u; // light_accum_flag_roof
+const uint flag_no_objs   = 2u; // light_accum_flag_no_objs
+const uint flag_hard_wall = 4u; // light_accum_flag_hard_wall
+const uint wall_flag_inf  = 1u; // light_wall_flag_inf
 
+// Interleaved gradient noise in [0, 1) for banding-free dither & jitter (Section 4.4).
 float ign(vec2 px)
 {
     return fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+}
+
+float max3(vec3 v)
+{
+    return max(v.r, max(v.g, v.b));
 }
 
 vec2 height_uv(vec2 q)
@@ -116,6 +123,8 @@ int emitter_bit(float u, float j_bias)
     return clamp(int(round((u * 0.5 + 0.5) * 64.0 + j_bias)), 0, 64);
 }
 
+// Transforms wall endpoints into P's light-aligned frame and clips to [x_min, d_limit]
+// so bleed walls keep thick wall artwork lit without corrupting behind-light segments (Section 3.1-3.2).
 bool clip_wall_local(
         vec2 p, vec2 d_hat, float d_limit, bool has_upper,
         vec2 wa, vec2 wb, float bleed, out vec2 out_a, out vec2 out_b)
@@ -126,6 +135,7 @@ bool clip_wall_local(
     vec2 b = vec2(dot(rb, d_hat), d_hat.x * rb.y - d_hat.y * rb.x);
 
     float x_min = max(bleed, 1e-4);
+    if (has_upper && d_limit <= x_min) return false;
     if (a.x < x_min && b.x < x_min) return false;
     if (has_upper && a.x > d_limit && b.x > d_limit) return false;
 
@@ -150,60 +160,60 @@ bool clip_wall_local(
     return true;
 }
 
+bool ray_cross_wall_x(vec2 a, vec2 b, out float x_hit)
+{
+    bool cross = (a.y <= 0.0 && b.y >= 0.0) || (b.y <= 0.0 && a.y >= 0.0);
+    if (!cross) return false;
+    float dy = b.y - a.y;
+    float t_ray = (abs(dy) > 1e-8) ? clamp(-a.y / dy, 0.0, 1.0) : 0.5;
+    x_hit = mix(a.x, b.x, t_ray);
+    return true;
+}
+
+// Projects clipped wall segment onto normalized emitter bar [-1, +1] (Section 3.1).
+bool wall_emitter_bounds(
+        vec2 a, vec2 b, bool hard, float scale,
+        out float x_hit, out float cov_w, out float u_lo, out float u_hi)
+{
+    cov_w = 1.0;
+    u_lo = 0.0;
+    u_hi = 0.0;
+    if (hard) return ray_cross_wall_x(a, b, x_hit);
+
+    float u_a = (a.y / a.x) * scale;
+    float u_b = (b.y / b.x) * scale;
+    u_lo = min(u_a, u_b);
+    u_hi = max(u_a, u_b);
+    if (u_hi <= -1.0 || u_lo >= 1.0) return false;
+
+    cov_w = max(min(u_hi, 1.0) - max(u_lo, -1.0), 0.0) * 0.5;
+    if (!ray_cross_wall_x(a, b, x_hit)) x_hit = (abs(a.y) < abs(b.y)) ? a.x : b.x;
+    return true;
+}
+
+// Evaluates wall occlusion over culled wall_idx slice via 64-bit uvec2 bitmask
+// (preventing joint leaks at shared corners) and RGB glass tinting (Section 3.1-3.2).
 vec3 eval_walls(
         vec2 p, float z_recv, vec2 d_hat, float d_l, bool is_sun,
-        float slope, float pen_slope, float r_eff,
-        uint wall_off, uint wall_cnt, bool use_idx)
+        float slope, float pen_slope, float r_eff, uint wall_off, uint wall_cnt)
 {
     if (wall_cnt == 0u) return vec3(1.0);
 
     bool hard = (u_flags & flag_hard_wall) != 0u || (is_sun && pen_slope <= 0.0);
+    float scale = is_sun ? (1.0 / max(pen_slope, 1e-8)) : (d_l / r_eff);
     float j_bias = ign(gl_FragCoord.xy) - 0.5;
     uvec2 vis_bits = uvec2(0xFFFFFFFFu, 0xFFFFFFFFu);
     vec3 t_tint = vec3(1.0);
 
     for (uint i = 0u; i < wall_cnt; ++i) {
-        uint wid = use_idx ? wall_idx[wall_off + i] : (wall_off + i);
-        gpu_wall w = walls[wid];
-
+        gpu_wall w = walls[wall_idx[wall_off + i]];
         vec2 a, b;
         if (!clip_wall_local(p, d_hat, d_l, !is_sun, w.ab.xy, w.ab.zw, w.h_op_bleed.z, a, b)) {
             continue;
         }
 
-        float x_hit;
-        float cov_w = 1.0;
-        float u_lo = 0.0;
-        float u_hi = 0.0;
-
-        if (hard) {
-            bool cross = (a.y <= 0.0 && b.y >= 0.0) || (b.y <= 0.0 && a.y >= 0.0);
-            if (!cross) continue;
-            float dy = b.y - a.y;
-            float t_ray = abs(dy) > 1e-8 ? clamp(-a.y / dy, 0.0, 1.0) : 0.5;
-            x_hit = mix(a.x, b.x, t_ray);
-        }
-        else {
-            float u_a = is_sun
-                ? (a.y / (a.x * pen_slope))
-                : ((a.y * d_l) / (a.x * r_eff));
-            float u_b = is_sun
-                ? (b.y / (b.x * pen_slope))
-                : ((b.y * d_l) / (b.x * r_eff));
-            u_lo = min(u_a, u_b);
-            u_hi = max(u_a, u_b);
-            if (u_hi <= -1.0 || u_lo >= 1.0) continue;
-
-            cov_w = max(min(u_hi, 1.0) - max(u_lo, -1.0), 0.0) * 0.5;
-            if ((a.y <= 0.0 && b.y >= 0.0) || (b.y <= 0.0 && a.y >= 0.0)) {
-                float dy = b.y - a.y;
-                float t_ray = abs(dy) > 1e-8 ? clamp(-a.y / dy, 0.0, 1.0) : 0.5;
-                x_hit = mix(a.x, b.x, t_ray);
-            }
-            else {
-                x_hit = (abs(a.y) < abs(b.y)) ? a.x : b.x;
-            }
-        }
+        float x_hit = 0.0, cov_w = 1.0, u_lo = 0.0, u_hi = 0.0;
+        if (!wall_emitter_bounds(a, b, hard, scale, x_hit, cov_w, u_lo, u_hi)) continue;
 
         bool is_inf = (uint(w.h_op_bleed.w) & wall_flag_inf) != 0u;
         float s_z = 1.0;
@@ -216,16 +226,13 @@ vec3 eval_walls(
 
         vec3 glass = w.tint.rgb;
         float op = w.h_op_bleed.y;
-        bool is_opaque = (max(glass.r, max(glass.g, glass.b)) <= 1e-5) && (op >= 0.999);
-
+        bool is_opaque = (max3(glass) <= 1e-5) && (op >= 0.999);
         if (hard) {
             t_tint *= mix(vec3(1.0), glass, s_z * op);
-            if (max(t_tint.r, max(t_tint.g, t_tint.b)) <= 1e-5) return vec3(0.0);
+            if (max3(t_tint) <= 1e-5) return vec3(0.0);
         }
         else if (is_opaque && s_z >= 0.999) {
-            int b_lo = emitter_bit(u_lo, j_bias);
-            int b_hi = emitter_bit(u_hi, j_bias);
-            vis_bits &= ~mask_range64(b_lo, b_hi);
+            vis_bits &= ~mask_range64(emitter_bit(u_lo, j_bias), emitter_bit(u_hi, j_bias));
             if ((vis_bits.x | vis_bits.y) == 0u) return vec3(0.0);
         }
         else {
@@ -233,33 +240,65 @@ vec3 eval_walls(
         }
     }
 
-    float vis = float(bitCount(vis_bits.x) + bitCount(vis_bits.y)) / 64.0;
-    return vis * t_tint;
+    return (float(bitCount(vis_bits.x) + bitCount(vis_bits.y)) / 64.0) * t_tint;
 }
 
-float pad_exit_dist(vec2 p, vec2 d_hat)
+// Forward exit distance for ray p + t * v leaving box [bmin, bmax].
+// min_adv prevents stalling on exact negative-facing boundaries when |v| is tiny.
+float box_exit_dist(vec2 p, vec2 v, vec2 bmin, vec2 bmax, vec2 min_adv)
 {
-    vec2 pmax = u_pad_rect.xy + u_pad_rect.zw;
-    float tx = (d_hat.x > 1e-8)
-        ? ((pmax.x - p.x) / d_hat.x)
-        : ((d_hat.x < -1e-8) ? ((u_pad_rect.x - p.x) / d_hat.x) : 1e30);
-    float ty = (d_hat.y > 1e-8)
-        ? ((pmax.y - p.y) / d_hat.y)
-        : ((d_hat.y < -1e-8) ? ((u_pad_rect.y - p.y) / d_hat.y) : 1e30);
+    float v_eps = 1e-6 * max(abs(v.x), abs(v.y));
+    float tx = (v.x > v_eps)
+        ? max((bmax.x - p.x) / v.x, min_adv.x / v.x)
+        : ((v.x < -v_eps) ? max((bmin.x - p.x) / v.x, min_adv.x / -v.x) : 1e30);
+    float ty = (v.y > v_eps)
+        ? max((bmax.y - p.y) / v.y, min_adv.y / v.y)
+        : ((v.y < -v_eps) ? max((bmin.y - p.y) / v.y, min_adv.y / -v.y) : 1e30);
     return max(min(tx, ty), 0.0);
 }
 
-float cell_exit_step(vec2 pos_tex0, vec2 v_tex0, ivec2 lo, ivec2 hi, float eps)
+// Descends mip pyramid until a cell's conservative max height is below the ray,
+// then leaps across the cell and promotes m toward max_mip (Section 4.3).
+bool leap_mip_cell(
+        vec2 pos_tex0, vec2 v_tex0, ivec2 size0, ivec2 p0,
+        float z_recv, float net_slope, float eps_z, float delta_s,
+        float s_limit, int max_mip,
+        inout float s, inout int m, inout bool on_self)
 {
-    float tx = (v_tex0.x > 1e-8)
-        ? ((float(hi.x) - pos_tex0.x) / v_tex0.x)
-        : ((v_tex0.x < -1e-8) ? ((float(lo.x) - pos_tex0.x) / v_tex0.x) : 1e30);
-    float ty = (v_tex0.y > 1e-8)
-        ? ((float(hi.y) - pos_tex0.y) / v_tex0.y)
-        : ((v_tex0.y < -1e-8) ? ((float(lo.y) - pos_tex0.y) / v_tex0.y) : 1e30);
-    return max(min(tx, ty), 0.0) + eps;
+    vec2 min_adv = 4e-6 * max(abs(pos_tex0), vec2(1.0));
+    while (m > 0) {
+        ivec2 mip_sz = textureSize(u_height_tex, m);
+        ivec2 cell = min(p0 >> m, mip_sz - 1);
+        float h_mip = texelFetch(u_height_tex, cell, m).r;
+
+        ivec2 lo = cell << m;
+        ivec2 hi = mix((cell + 1) << m, size0, equal(cell, mip_sz - 1));
+        float ds_exit = box_exit_dist(pos_tex0, v_tex0, vec2(lo), vec2(hi), min_adv)
+            + 0.05 * delta_s;
+        float s_next = min(s + ds_exit, s_limit);
+
+        float z_lo_min = z_recv + min(s * net_slope, s_next * net_slope) + eps_z;
+        if (h_mip <= max(z_lo_min, 0.0)) {
+            if (h_mip < z_recv - eps_z) on_self = false;
+            s = s_next;
+            m = min(m + 1, max_mip);
+            return true;
+        }
+        m--;
+    }
+    return false;
 }
 
+float eval_height_occ(
+        vec2 hs, float s, float z_recv, float slope, float pen_slope, float eps_z)
+{
+    if (hs.y <= 0.0 || hs.x <= 0.0) return 0.0;
+    float z_ray = z_recv + s * slope + eps_z;
+    float dz = max(s * pen_slope, 1e-4);
+    return hs.y * smoothstep(z_ray - dz, z_ray + dz, hs.x);
+}
+
+// Mip-accelerated 3D heightfield raymarch with IGN jitter and self-clearance (Section 4.2-4.4).
 float march_height_field(
         vec2 p, float z_recv, vec2 d_hat, float s_limit,
         float slope, float pen_slope, float delta_s, float eps_z)
@@ -267,24 +306,22 @@ float march_height_field(
     if ((u_flags & flag_no_objs) != 0u) return 1.0;
 
     ivec2 size0 = textureSize(u_height_tex, 0);
-    float h_max = texelFetch(u_height_tex, ivec2(0, 0), u_march_cfg.y).r;
+    int max_mip = u_march_cfg.y;
+    float h_max = texelFetch(u_height_tex, ivec2(0, 0), max_mip).r;
     if (h_max <= 0.0) return 1.0;
 
     if (slope > pen_slope) {
         if (h_max <= z_recv + eps_z) return 1.0;
-        float s_cap = max((h_max - z_recv - eps_z) / (slope - pen_slope), 0.0);
-        s_limit = min(s_limit, s_cap);
+        s_limit = min(s_limit, max((h_max - z_recv - eps_z) / (slope - pen_slope), 0.0));
     }
-    s_limit = min(s_limit, pad_exit_dist(p, d_hat));
+    s_limit = min(s_limit, box_exit_dist(p, d_hat, u_pad_rect.xy, u_pad_rect.xy + u_pad_rect.zw, vec2(0.0)));
 
     float s = delta_s + ign(gl_FragCoord.xy) * delta_s;
     if (s >= s_limit) return 1.0;
 
     vec2 texel_world = u_pad_rect.zw / vec2(size0);
     vec2 v_tex0 = vec2(d_hat.x / texel_world.x, -d_hat.y / texel_world.y);
-
-    int max_m = min(3, u_march_cfg.y);
-    int m = max_m;
+    int m = min(3, max_mip);
     float occ_max = 0.0;
     float net_slope = slope - pen_slope;
     bool on_self = (z_recv > 0.0);
@@ -297,57 +334,26 @@ float march_height_field(
 
         vec2 pos_tex0 = huv * vec2(size0);
         ivec2 p0 = clamp(ivec2(pos_tex0), ivec2(0), size0 - 1);
-
-        bool leaped = false;
-        while (m > 0) {
-            ivec2 mip_sz = textureSize(u_height_tex, m);
-            ivec2 cell = min(p0 >> m, mip_sz - 1);
-            float h_mip = texelFetch(u_height_tex, cell, m).r;
-
-            ivec2 lo = cell << m;
-            ivec2 hi = mix((cell + 1) << m, size0, equal(cell, mip_sz - 1));
-            float ds_exit = cell_exit_step(pos_tex0, v_tex0, lo, hi, 0.05 * delta_s);
-            float s_next = min(s + ds_exit, s_limit);
-
-            float z_lo_min = z_recv + min(s * net_slope, s_next * net_slope) + eps_z;
-            if (h_mip <= z_lo_min) {
-                if (h_mip < z_recv - eps_z) on_self = false;
-                s = s_next;
-                m = min(m + 1, max_m);
-                leaped = true;
-                break;
-            }
-            m--;
+        if (leap_mip_cell(pos_tex0, v_tex0, size0, p0, z_recv, net_slope, eps_z,
+                          delta_s, s_limit, max_mip, s, m, on_self))
+        {
+            continue;
         }
-
-        if (leaped) continue;
 
         vec2 hs = texelFetch(u_height_tex, p0, 0).rg;
-        if (on_self) {
-            if (hs.x < z_recv - eps_z) {
-                on_self = false;
-            }
-            else if (hs.x <= z_recv + eps_z) {
-                s += delta_s;
-                m = min(m + 1, max_m);
-                continue;
-            }
-        }
-
-        if (hs.y > 0.0 && hs.x > 0.0) {
-            float z_ray = z_recv + s * slope + eps_z;
-            float dz = max(s * pen_slope, 1e-4);
-            float occ = hs.y * smoothstep(z_ray - dz, z_ray + dz, hs.x);
-            occ_max = max(occ_max, occ);
+        if (on_self && hs.x < z_recv - eps_z) on_self = false;
+        if (!on_self || hs.x > z_recv + eps_z) {
+            occ_max = max(occ_max, eval_height_occ(hs, s, z_recv, slope, pen_slope, eps_z));
         }
 
         s += delta_s;
-        m = min(m + 1, max_m);
+        m = min(m + 1, max_mip);
     }
 
     return 1.0 - occ_max;
 }
 
+// Dual-zone TTRPG radial intensity or single-zone power falloff in 2D (Section 1.2).
 vec3 eval_radial_intensity(gpu_light l, float d)
 {
     float r_out = l.rad_core_k.x;
@@ -369,6 +375,7 @@ vec3 eval_radial_intensity(gpu_light l, float d)
     return l.col_center.rgb * t;
 }
 
+// Spotlight angular beam feather mask (Section 3.3).
 float eval_cone_mask(gpu_light l, vec2 d_from_light)
 {
     float spread = l.dir_spread_soft.z;
@@ -382,75 +389,48 @@ float eval_cone_mask(gpu_light l, vec2 d_from_light)
     return 1.0 - smoothstep(max(spread - soft, 0.0), spread, gamma);
 }
 
-void main()
+vec4 eval_ambient_pass(vec2 p, vec2 fbo_uv)
 {
-    vec2 fbo_uv = gl_FragCoord.xy / u_light_vp;
-    vec2 t_world = vec2(fbo_uv.x, 1.0 - fbo_uv.y);
-    vec2 p = u_world_rect.xy + t_world * u_world_rect.zw;
+    float ao = textureLod(u_ao_tex, fbo_uv, 0.0).r;
+    float roof = sample_roof(p);
+    vec3 amb = mix(u_amb_out.rgb, u_amb_in.rgb, roof);
+    return vec4(amb * ao, 1.0);
+}
 
-    if (u_pass_mode == pass_ambient) {
-        float ao = textureLod(u_ao_tex, fbo_uv, 0.0).r;
-        float roof = sample_roof(p);
-        vec3 amb = mix(u_amb_out.rgb, u_amb_in.rgb, roof);
-        fs_hdr = vec4(amb * ao, 1.0);
-        return;
-    }
+vec4 eval_sun_pass(vec2 p, float delta_s)
+{
+    float sky = 1.0 - sample_roof(p);
+    if (sky <= 1e-4) return vec4(0.0);
 
-    vec2 px_world = u_world_rect.zw / u_light_vp;
-    float delta_px = min(px_world.x, px_world.y);
-    ivec2 h_sz = textureSize(u_height_tex, 0);
-    vec2 h_texel = u_pad_rect.zw / vec2(h_sz);
-    float delta_s = min(h_texel.x, h_texel.y);
+    float z_recv = sample_z_recv(p);
+    vec2 d_hat = u_sun_dir.xy;
+    float slope = u_sun_dir.z;
+    float pen_slope = u_sun_dir.w;
+    float eps_z = 1e-3 + 1e-3 * z_recv;
 
-    if (u_pass_mode == pass_sun) {
-        float roof = sample_roof(p);
-        float sky = 1.0 - roof;
-        if (sky <= 1e-4) {
-            fs_hdr = vec4(0.0);
-            return;
-        }
-
-        float z_recv = sample_z_recv(p);
-        vec2 d_hat = u_sun_dir.xy;
-        float slope = u_sun_dir.z;
-        float pen_slope = u_sun_dir.w;
-        float eps_z = 1e-3 + 1e-3 * z_recv;
-
-        vec3 t_wall = eval_walls(
+    vec3 t_wall = eval_walls(
             p, z_recv, d_hat, 0.0, true, slope, pen_slope, 0.0,
-            u_sun_slice.x, u_sun_slice.y, true);
-        if (max(t_wall.r, max(t_wall.g, t_wall.b)) <= 1e-5) {
-            fs_hdr = vec4(0.0);
-            return;
-        }
+            u_sun_slice.x, u_sun_slice.y);
+    if (max3(t_wall) <= 1e-5) return vec4(0.0);
 
-        float v_obj = march_height_field(
+    float v_obj = march_height_field(
             p, z_recv, d_hat, 1e30, slope, pen_slope, delta_s, eps_z);
-        fs_hdr = vec4(u_sun_col.rgb * sky * t_wall * v_obj, 0.0);
-        return;
-    }
+    return vec4(u_sun_col.rgb * sky * t_wall * v_obj, 0.0);
+}
 
+vec4 eval_local_pass(vec2 p, float delta_px, float delta_s)
+{
     gpu_light l = lights[v_light_idx];
     vec2 to_light = l.pos_z_rs.xy - p;
     float d = length(to_light);
-    float r_out = l.rad_core_k.x;
-    if (d > r_out) {
-        fs_hdr = vec4(0.0);
-        return;
-    }
+    if (d > l.rad_core_k.x) return vec4(0.0);
 
     vec3 i_rad = eval_radial_intensity(l, d);
-    if (d <= 1e-4) {
-        fs_hdr = vec4(i_rad, 0.0);
-        return;
-    }
+    if (d <= 1e-4) return vec4(i_rad, 0.0);
 
     vec2 d_hat = to_light / d;
     i_rad *= eval_cone_mask(l, -d_hat);
-    if (max(i_rad.r, max(i_rad.g, i_rad.b)) <= 1e-6) {
-        fs_hdr = vec4(0.0);
-        return;
-    }
+    if (max3(i_rad) <= 1e-6) return vec4(0.0);
 
     float z_recv = sample_z_recv(p);
     float r_eff = max(l.pos_z_rs.w, 0.5 * delta_px);
@@ -459,14 +439,35 @@ void main()
     float eps_z = 1e-3 + 1e-3 * z_recv;
 
     vec3 t_wall = eval_walls(
-        p, z_recv, d_hat, d, false, slope, pen_slope, r_eff,
-        l.wall_slice.x, l.wall_slice.y, true);
-    if (max(t_wall.r, max(t_wall.g, t_wall.b)) <= 1e-5) {
-        fs_hdr = vec4(0.0);
+            p, z_recv, d_hat, d, false, slope, pen_slope, r_eff,
+            l.wall_slice.x, l.wall_slice.y);
+    if (max3(t_wall) <= 1e-5) return vec4(0.0);
+
+    float v_obj = march_height_field(
+            p, z_recv, d_hat, d, slope, pen_slope, delta_s, eps_z);
+    return vec4(i_rad * t_wall * v_obj, 0.0);
+}
+
+void main()
+{
+    vec2 fbo_uv = gl_FragCoord.xy / u_light_vp;
+    vec2 t_world = vec2(fbo_uv.x, 1.0 - fbo_uv.y);
+    vec2 p = u_world_rect.xy + t_world * u_world_rect.zw;
+
+    if (u_pass_mode == pass_ambient) {
+        fs_hdr = eval_ambient_pass(p, fbo_uv);
         return;
     }
 
-    float v_obj = march_height_field(
-        p, z_recv, d_hat, d, slope, pen_slope, delta_s, eps_z);
-    fs_hdr = vec4(i_rad * t_wall * v_obj, 0.0);
+    vec2 px_world = u_world_rect.zw / u_light_vp;
+    float delta_px = min(px_world.x, px_world.y);
+    vec2 h_texel = u_pad_rect.zw / vec2(textureSize(u_height_tex, 0));
+    float delta_s = min(h_texel.x, h_texel.y);
+
+    if (u_pass_mode == pass_sun) {
+        fs_hdr = eval_sun_pass(p, delta_s);
+        return;
+    }
+
+    fs_hdr = eval_local_pass(p, delta_px, delta_s);
 }

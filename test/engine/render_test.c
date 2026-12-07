@@ -73,23 +73,6 @@ static void render_check_scissor(
     test_scope_pop();
 }
 
-static void render_check_px(
-        struct test_loc loc,
-        const struct image *img,
-        uint32_t x,
-        uint32_t y,
-        struct rgba exp,
-        int tol)
-{
-    test_scope_push(loc, "px=(%u,%u) exp=(%u,%u,%u,%u)", x, y, exp.r, exp.g, exp.b, exp.a);
-    struct rgba got = *image_at((struct image *) img, x, y);
-    expect_le(abs((int) got.r - (int) exp.r), tol);
-    expect_le(abs((int) got.g - (int) exp.g), tol);
-    expect_le(abs((int) got.b - (int) exp.b), tol);
-    expect_le(abs((int) got.a - (int) exp.a), tol);
-    test_scope_pop();
-}
-
 
 // -----------------------------------------------------------------------------
 // cases
@@ -766,9 +749,9 @@ static void t_render_mesh_and_blend_targets_gl(void)
 
     locus_cleanup(image_free) struct image img_srgb = render_target_read(rt_srgb);
     require(!image_is_nil(img_srgb));
-    render_check_px(test_loc_here(), &img_srgb, 8, 8, make_rgba(200, 0, 0, 255), 1);
-    render_check_px(test_loc_here(), &img_srgb, 32, 32, make_rgba(200, 200, 0, 255), 1);
-    render_check_px(test_loc_here(), &img_srgb, 56, 8, rgba_nil(), 0);
+    engine_check_px(test_loc_here(), &img_srgb, 8, 8, make_rgba(200, 0, 0, 255), 1);
+    engine_check_px(test_loc_here(), &img_srgb, 32, 32, make_rgba(200, 200, 0, 255), 1);
+    engine_check_px(test_loc_here(), &img_srgb, 56, 8, rgba_nil(), 0);
     render_target_free(rt_srgb);
 
     // 2. Test rgba8, rgba16f, and r8 render_target formats.
@@ -795,12 +778,12 @@ static void t_render_mesh_and_blend_targets_gl(void)
 
         locus_cleanup(image_free) struct image img = render_target_read(rt);
         require(!image_is_nil(img));
-        render_check_px(test_loc_here(), &img, 8, 8, make_rgba(255, 255, 255, 255), 0);
+        engine_check_px(test_loc_here(), &img, 8, 8, make_rgba(255, 255, 255, 255), 0);
         if (fmts[i] == render_target_fmt_r8) {
-            render_check_px(test_loc_here(), &img, 1, 1, make_rgba(128, 128, 128, 255), 0);
+            engine_check_px(test_loc_here(), &img, 1, 1, make_rgba(128, 128, 128, 255), 0);
         }
         else {
-            render_check_px(test_loc_here(), &img, 1, 1, make_rgba(128, 64, 32, 255), 1);
+            engine_check_px(test_loc_here(), &img, 1, 1, make_rgba(128, 64, 32, 255), 1);
         }
         render_target_free(rt);
     }
@@ -842,9 +825,9 @@ static void t_render_intra_layer_order_gl(void)
     require(!image_is_nil(img));
 
     // Uncovered region of first rect remains red.
-    render_check_px(test_loc_here(), &img, 12, 12, red, 0);
+    engine_check_px(test_loc_here(), &img, 12, 12, red, 0);
     // Middle line overwrites first rect outside second rect.
-    render_check_px(test_loc_here(), &img, 25, 80, green, 0);
+    engine_check_px(test_loc_here(), &img, 25, 80, green, 0);
 
     // Middle text overwrites first rect on the left side (outside second rect).
     bool has_white_glyph = false;
@@ -859,7 +842,7 @@ static void t_render_intra_layer_order_gl(void)
     // Second rect overwrites both middle text and middle line on the same layer.
     for (uint32_t y = 20; y < 90; y += 5) {
         for (uint32_t x = 58; x < 100; x += 5)
-            render_check_px(test_loc_here(), &img, x, y, blue, 0);
+            engine_check_px(test_loc_here(), &img, x, y, blue, 0);
     }
 
     render_target_free(rt);
@@ -920,16 +903,16 @@ static void t_render_proj_precision_gl(void)
     locus_cleanup(image_free) struct image img = render_target_read(rt);
     require(!image_is_nil(img));
 
-    render_check_px(test_loc_here(), &img, 7, 16, rgba_black(), 0);
-    render_check_px(test_loc_here(), &img, 8, 16, red, 0);
-    render_check_px(test_loc_here(), &img, 23, 16, red, 0);
-    render_check_px(test_loc_here(), &img, 24, 16, rgba_black(), 0);
-    render_check_px(test_loc_here(), &img, 44, 16, green, 0);
-    render_check_px(test_loc_here(), &img, 18, 48, blue, 0);
-    render_check_px(test_loc_here(), &img, 35, 44, rgba_black(), 0);
-    render_check_px(test_loc_here(), &img, 36, 44, yellow, 0);
-    render_check_px(test_loc_here(), &img, 51, 44, yellow, 0);
-    render_check_px(test_loc_here(), &img, 52, 44, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 7, 16, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 8, 16, red, 0);
+    engine_check_px(test_loc_here(), &img, 23, 16, red, 0);
+    engine_check_px(test_loc_here(), &img, 24, 16, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 44, 16, green, 0);
+    engine_check_px(test_loc_here(), &img, 18, 48, blue, 0);
+    engine_check_px(test_loc_here(), &img, 35, 44, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 36, 44, yellow, 0);
+    engine_check_px(test_loc_here(), &img, 51, 44, yellow, 0);
+    engine_check_px(test_loc_here(), &img, 52, 44, rgba_black(), 0);
 
     render_target_free(rt);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
@@ -1036,10 +1019,10 @@ static void t_render_circle_cone_falloff_gl(void)
     expect_gt(p_diag.r, 0);
 
     // Outside radius and outside cone angle remain background black.
-    render_check_px(test_loc_here(), &img, 110, 64, rgba_black(), 0);
-    render_check_px(test_loc_here(), &img, 44, 30, rgba_black(), 0);
-    render_check_px(test_loc_here(), &img, 24, 30, rgba_black(), 0);
-    render_check_px(test_loc_here(), &img, 10, 64, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 110, 64, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 44, 30, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 24, 30, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 10, 64, rgba_black(), 0);
 
     // Dual-zone light halo: white core (r <= 24) transitions to pure red at r=24,
     // then red outer halo fades smoothly to black across [24, 56].
@@ -1060,19 +1043,19 @@ static void t_render_circle_cone_falloff_gl(void)
 
     // Center is bright white; core_radius boundary (r=24 -> x=88) is pure red;
     // outer halo (r=40 -> x=104) is dimmer red with zero green/blue; outside is black.
-    render_check_px(test_loc_here(), &halo_img, 64, 64, rgba_white(), 3);
+    engine_check_px(test_loc_here(), &halo_img, 64, 64, rgba_white(), 3);
     struct rgba p_core_mid = *image_at(&halo_img, 76, 64);
     struct rgba p_core_edge = *image_at(&halo_img, 88, 64);
     struct rgba p_halo_mid = *image_at(&halo_img, 104, 64);
     expect_gt(p_core_mid.g, 100);
     expect_lt(p_core_mid.g, 245);
-    render_check_px(test_loc_here(), &halo_img, 88, 64, make_rgba(255, 0, 0, 255), 8);
+    engine_check_px(test_loc_here(), &halo_img, 88, 64, make_rgba(255, 0, 0, 255), 8);
     expect_gt(p_core_edge.r, p_halo_mid.r);
     expect_gt(p_halo_mid.r, 40);
     expect_lt(p_halo_mid.r, 180);
     expect_eq(p_halo_mid.g, 0);
     expect_eq(p_halo_mid.b, 0);
-    render_check_px(test_loc_here(), &halo_img, 124, 64, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &halo_img, 124, 64, rgba_black(), 0);
 
     render_target_free(rt);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
@@ -1130,12 +1113,12 @@ static void t_render_mesh_textured_and_edge_aa_gl(void)
 
     locus_cleanup(image_free) struct image timg = render_target_read(rt);
     require(!image_is_nil(timg));
-    render_check_px(test_loc_here(), &timg, 4, 32, red, 0);
-    render_check_px(test_loc_here(), &timg, 12, 32, blue, 0);
-    render_check_px(test_loc_here(), &timg, 20, 32, red, 0);
-    render_check_px(test_loc_here(), &timg, 28, 32, blue, 0);
-    render_check_px(test_loc_here(), &timg, 52, 32, red, 0);
-    render_check_px(test_loc_here(), &timg, 60, 32, blue, 0);
+    engine_check_px(test_loc_here(), &timg, 4, 32, red, 0);
+    engine_check_px(test_loc_here(), &timg, 12, 32, blue, 0);
+    engine_check_px(test_loc_here(), &timg, 20, 32, red, 0);
+    engine_check_px(test_loc_here(), &timg, 28, 32, blue, 0);
+    engine_check_px(test_loc_here(), &timg, 52, 32, red, 0);
+    engine_check_px(test_loc_here(), &timg, 60, 32, blue, 0);
 
     // 2. Ribbon mesh with edge_aa = true fades smoothly at edge = -1/+1 vs solid interior (edge = 0).
     const struct rgba white = rgba_white();
@@ -1167,9 +1150,9 @@ static void t_render_mesh_textured_and_edge_aa_gl(void)
 
     locus_cleanup(image_free) struct image rimg = render_target_read(rt);
     require(!image_is_nil(rimg));
-    render_check_px(test_loc_here(), &rimg, 14, 32, rgba_black(), 0);
-    render_check_px(test_loc_here(), &rimg, 32, 32, white, 0);
-    render_check_px(test_loc_here(), &rimg, 50, 32, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &rimg, 14, 32, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &rimg, 32, 32, white, 0);
+    engine_check_px(test_loc_here(), &rimg, 50, 32, rgba_black(), 0);
 
     struct rgba left_edge = *image_at(&rimg, 16, 32);
     struct rgba right_edge = *image_at(&rimg, 47, 32);
@@ -1232,7 +1215,7 @@ static void t_render_blend_modes_gl(void)
             linear_to_srgb_u8(over_l[1] + bg_l[1] * (1.0f - over_l[3])),
             linear_to_srgb_u8(over_l[2] + bg_l[2] * (1.0f - over_l[3])),
             255);
-    render_check_px(test_loc_here(), &img, 14, 16, exp_over, 2);
+    engine_check_px(test_loc_here(), &img, 14, 16, exp_over, 2);
 
     // 2. Add: src + dst
     float add_l[4] = {0};
@@ -1242,7 +1225,7 @@ static void t_render_blend_modes_gl(void)
             linear_to_srgb_u8(add_l[1] + bg_l[1]),
             linear_to_srgb_u8(add_l[2] + bg_l[2]),
             255);
-    render_check_px(test_loc_here(), &img, 38, 16, exp_add, 2);
+    engine_check_px(test_loc_here(), &img, 38, 16, exp_add, 2);
 
     // 3. Mul: dst * src + dst * (1 - src.a)
     float mul_l[4] = {0};
@@ -1252,13 +1235,13 @@ static void t_render_blend_modes_gl(void)
             linear_to_srgb_u8(bg_l[1] * mul_l[1]),
             linear_to_srgb_u8(bg_l[2] * mul_l[2]),
             255);
-    render_check_px(test_loc_here(), &img, 62, 16, exp_mul, 2);
+    engine_check_px(test_loc_here(), &img, 62, 16, exp_mul, 2);
 
     // 4. Erase: dst * (1 - src.a) -> transparent nil
-    render_check_px(test_loc_here(), &img, 86, 16, rgba_nil(), 0);
+    engine_check_px(test_loc_here(), &img, 86, 16, rgba_nil(), 0);
 
     // 5. Copy: overwrites dst RGBA including semi-transparent alpha
-    render_check_px(test_loc_here(), &img, 110, 16, c_copy, 2);
+    engine_check_px(test_loc_here(), &img, 110, 16, c_copy, 2);
 
     render_target_free(rt);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
@@ -1320,7 +1303,7 @@ static void t_render_nested_hdr_targets_gl(void)
     // Verify lightmap alpha stayed bounded at 1.0 after additive draws (so unpremul keeps HDR).
     locus_cleanup(image_free) struct image img_lm = render_target_read(lightmap);
     require(!image_is_nil(img_lm));
-    render_check_px(test_loc_here(), &img_lm, 40, 32, make_rgba(255, 255, 255, 255), 0);
+    engine_check_px(test_loc_here(), &img_lm, 40, 32, make_rgba(255, 255, 255, 255), 0);
 
     locus_cleanup(image_free) struct image img = render_target_read(outer);
     require(!image_is_nil(img));
@@ -1331,7 +1314,7 @@ static void t_render_nested_hdr_targets_gl(void)
             linear_to_srgb_u8(srgb_u8_to_linear(corner.g) * tint_l),
             linear_to_srgb_u8(srgb_u8_to_linear(corner.b) * tint_l),
             255);
-    render_check_px(test_loc_here(), &img, 8, 8, exp_corner, 2);
+    engine_check_px(test_loc_here(), &img, 8, 8, exp_corner, 2);
 
     // Single light: 0.8 * 0.5 * bg; overlapping HDR lights: 1.6 * 0.5 * bg (> clamped 1.0 * 0.5 * bg).
     float bg_l = srgb_u8_to_linear(128);
@@ -1342,9 +1325,9 @@ static void t_render_nested_hdr_targets_gl(void)
     expect_gt(exp_hdr, exp_clamped);
     expect_gt(exp_clamped, exp_single);
 
-    render_check_px(test_loc_here(), &img, 24, 32, make_rgba(exp_single, exp_single, exp_single, 255), 2);
-    render_check_px(test_loc_here(), &img, 40, 32, make_rgba(exp_hdr, exp_hdr, exp_hdr, 255), 2);
-    render_check_px(test_loc_here(), &img, 8, 56, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img, 24, 32, make_rgba(exp_single, exp_single, exp_single, 255), 2);
+    engine_check_px(test_loc_here(), &img, 40, 32, make_rgba(exp_hdr, exp_hdr, exp_hdr, 255), 2);
+    engine_check_px(test_loc_here(), &img, 8, 56, rgba_black(), 0);
 
     render_target_free(lightmap);
     render_target_free(outer);
@@ -1392,14 +1375,14 @@ static void t_render_prim_options_gl(void)
 
     locus_cleanup(image_free) struct image img1 = render_target_read(rt);
     require(!image_is_nil(img1));
-    render_check_px(test_loc_here(), &img1, 32, 16, red, 0);
-    render_check_px(test_loc_here(), &img1, 32, 48, red, 0);
-    render_check_px(test_loc_here(), &img1, 16, 32, blue, 0);
-    render_check_px(test_loc_here(), &img1, 48, 32, blue, 0);
-    render_check_px(test_loc_here(), &img1, 92, 32, blue, 0);
-    render_check_px(test_loc_here(), &img1, 73, 32, green, 0);
-    render_check_px(test_loc_here(), &img1, 110, 32, green, 0);
-    render_check_px(test_loc_here(), &img1, 22, 86, green, 0);
+    engine_check_px(test_loc_here(), &img1, 32, 16, red, 0);
+    engine_check_px(test_loc_here(), &img1, 32, 48, red, 0);
+    engine_check_px(test_loc_here(), &img1, 16, 32, blue, 0);
+    engine_check_px(test_loc_here(), &img1, 48, 32, blue, 0);
+    engine_check_px(test_loc_here(), &img1, 92, 32, blue, 0);
+    engine_check_px(test_loc_here(), &img1, 73, 32, green, 0);
+    engine_check_px(test_loc_here(), &img1, 110, 32, green, 0);
+    engine_check_px(test_loc_here(), &img1, 22, 86, green, 0);
 
     // 2. Circle hollow ring, stroke-only, and gradient+stroke / falloff+stroke under copy blend.
     render_target_begin(rt, blue);
@@ -1424,12 +1407,12 @@ static void t_render_prim_options_gl(void)
     locus_cleanup(image_free) struct image img2 = render_target_read(rt);
     require(!image_is_nil(img2));
     // Hollow ring: center is background blue, ring is red, outside is blue.
-    render_check_px(test_loc_here(), &img2, 32, 32, blue, 0);
-    render_check_px(test_loc_here(), &img2, 47, 32, red, 0);
-    render_check_px(test_loc_here(), &img2, 56, 32, blue, 0);
+    engine_check_px(test_loc_here(), &img2, 32, 32, blue, 0);
+    engine_check_px(test_loc_here(), &img2, 47, 32, red, 0);
+    engine_check_px(test_loc_here(), &img2, 56, 32, blue, 0);
     // Stroke-only circle: interior blue, border white.
-    render_check_px(test_loc_here(), &img2, 96, 32, blue, 0);
-    render_check_px(test_loc_here(), &img2, 114, 32, white, 0);
+    engine_check_px(test_loc_here(), &img2, 96, 32, blue, 0);
+    engine_check_px(test_loc_here(), &img2, 114, 32, white, 0);
     // Gradient + stroke with render_blend_copy: center red (not erased!), mid mixed, border white.
     struct rgba center_g = *image_at(&img2, 32, 96);
     expect_gt(center_g.r, 240);
@@ -1441,7 +1424,7 @@ static void t_render_prim_options_gl(void)
     expect_gt(mid_g.g, 100);
     expect_lt(mid_g.b, 20);
     expect_eq(mid_g.a, 255);
-    render_check_px(test_loc_here(), &img2, 50, 96, white, 0);
+    engine_check_px(test_loc_here(), &img2, 50, 96, white, 0);
     // Falloff + stroke with render_blend_copy: center near-opaque red, mid attenuated alpha, border white.
     struct rgba center_f = *image_at(&img2, 96, 96);
     expect_eq(center_f.r, 255);
@@ -1454,7 +1437,7 @@ static void t_render_prim_options_gl(void)
     expect_eq(mid_f.b, 0);
     expect_gt(mid_f.a, 100);
     expect_lt(mid_f.a, 160);
-    render_check_px(test_loc_here(), &img2, 114, 96, white, 0);
+    engine_check_px(test_loc_here(), &img2, 114, 96, white, 0);
 
     // 3. Textured quad pivot rotation and SDF text halo pixel test.
     locus_cleanup(image_free) struct image tex_img = image_new(2, 2);
@@ -1484,8 +1467,8 @@ static void t_render_prim_options_gl(void)
 
     locus_cleanup(image_free) struct image img3 = render_target_read(rt);
     require(!image_is_nil(img3));
-    render_check_px(test_loc_here(), &img3, 32, 44, red, 0);
-    render_check_px(test_loc_here(), &img3, 44, 32, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img3, 32, 44, red, 0);
+    engine_check_px(test_loc_here(), &img3, 44, 32, rgba_black(), 0);
 
     bool has_fg = false;
     bool has_halo = false;
@@ -1695,16 +1678,16 @@ static void t_render_ellipse_gl(void)
     require(!image_is_nil(img1));
 
     // 1:1 fast-path: solid center, AA rim, black outside.
-    render_check_px(test_loc_here(), &img1, 48, 48, red, 0);
-    render_check_px(test_loc_here(), &img1, 80, 48, bg, 0);
+    engine_check_px(test_loc_here(), &img1, 48, 48, red, 0);
+    engine_check_px(test_loc_here(), &img1, 80, 48, bg, 0);
     render_check_aa_region(test_loc_here(), &img1, make_rect(24, 24, 48, 48), 0);
 
     // 20:1 rotated: center and rotated major-axis points lit, off-axis black.
-    render_check_px(test_loc_here(), &img1, 160, 56, green, 0);
+    engine_check_px(test_loc_here(), &img1, 160, 56, green, 0);
     uint32_t gtip_x = (uint32_t) llround(160.0 + 30.0 * cos(0.4));
     uint32_t gtip_y = (uint32_t) llround(56.0 + 30.0 * sin(0.4));
     expect_gt(image_at(&img1, gtip_x, gtip_y)->g, 180);
-    render_check_px(test_loc_here(), &img1, 160, 46, bg, 0);
+    engine_check_px(test_loc_here(), &img1, 160, 46, bg, 0);
     render_check_aa_region(test_loc_here(), &img1, make_rect(120, 32, 80, 48), 1);
 
     // 100:1 rotated: center and far tip (r=92 along 0.3 rad) covered, perpendicular clear.
@@ -1712,8 +1695,8 @@ static void t_render_ellipse_gl(void)
     uint32_t btip_x = (uint32_t) llround(128.0 + 92.0 * cos(0.3));
     uint32_t btip_y = (uint32_t) llround(170.0 + 92.0 * sin(0.3));
     expect_gt(image_at(&img1, btip_x, btip_y)->b, 80);
-    render_check_px(test_loc_here(), &img1, 128, 162, bg, 0);
-    render_check_px(test_loc_here(), &img1, 128, 178, bg, 0);
+    engine_check_px(test_loc_here(), &img1, 128, 162, bg, 0);
+    engine_check_px(test_loc_here(), &img1, 128, 178, bg, 0);
 
     // 2. Stroked, radial gradient, swapped ry > rx hollow, and mixed hollow ellipses.
     render_target_begin(rt, bg);
@@ -1747,10 +1730,10 @@ static void t_render_ellipse_gl(void)
     require(!image_is_nil(img2));
 
     // Stroked ellipse: blue center, white inset rim, black outside.
-    render_check_px(test_loc_here(), &img2, 64, 56, blue, 0);
-    render_check_px(test_loc_here(), &img2, 64, 39, white, 0);
-    render_check_px(test_loc_here(), &img2, 106, 56, white, 0);
-    render_check_px(test_loc_here(), &img2, 64, 34, bg, 0);
+    engine_check_px(test_loc_here(), &img2, 64, 56, blue, 0);
+    engine_check_px(test_loc_here(), &img2, 64, 39, white, 0);
+    engine_check_px(test_loc_here(), &img2, 106, 56, white, 0);
+    engine_check_px(test_loc_here(), &img2, 64, 34, bg, 0);
 
     // Radial gradient: center near red (pixel center is +0.5 offset), mid blended, rim near green.
     struct rgba grad_ctr = *image_at(&img2, 192, 56);
@@ -1767,20 +1750,20 @@ static void t_render_ellipse_gl(void)
 
     // Swapped ry > rx hollow stroked ring: hole center black, vertical & horizontal ring filled,
     // both outer (y=127) and inner (y=151, inset into ring from inner_ry=24) rims stroked white.
-    render_check_px(test_loc_here(), &img2, 64, 176, bg, 0);
-    render_check_px(test_loc_here(), &img2, 64, 140, red, 0);
-    render_check_px(test_loc_here(), &img2, 78, 176, red, 0);
-    render_check_px(test_loc_here(), &img2, 64, 127, white, 2);
-    render_check_px(test_loc_here(), &img2, 64, 151, white, 2);
-    render_check_px(test_loc_here(), &img2, 92, 176, bg, 0);
+    engine_check_px(test_loc_here(), &img2, 64, 176, bg, 0);
+    engine_check_px(test_loc_here(), &img2, 64, 140, red, 0);
+    engine_check_px(test_loc_here(), &img2, 78, 176, red, 0);
+    engine_check_px(test_loc_here(), &img2, 64, 127, white, 2);
+    engine_check_px(test_loc_here(), &img2, 64, 151, white, 2);
+    engine_check_px(test_loc_here(), &img2, 92, 176, bg, 0);
 
     // Mixed aspect hollow ring (inner_ry > inner_rx): center black, horizontal ring green,
     // top/bottom thin rim near (192, 176 +- 21) is green, far outside black.
-    render_check_px(test_loc_here(), &img2, 192, 176, bg, 0);
-    render_check_px(test_loc_here(), &img2, 192, 164, bg, 0); // inside inner_ry=18
-    render_check_px(test_loc_here(), &img2, 218, 176, green, 0); // outside inner_rx=10, inside outer_rx=48
-    render_check_px(test_loc_here(), &img2, 192, 155, green, 0); // between inner_ry=18 and outer_ry=24
-    render_check_px(test_loc_here(), &img2, 192, 148, bg, 0);
+    engine_check_px(test_loc_here(), &img2, 192, 176, bg, 0);
+    engine_check_px(test_loc_here(), &img2, 192, 164, bg, 0); // inside inner_ry=18
+    engine_check_px(test_loc_here(), &img2, 218, 176, green, 0); // outside inner_rx=10, inside outer_rx=48
+    engine_check_px(test_loc_here(), &img2, 192, 155, green, 0); // between inner_ry=18 and outer_ry=24
+    engine_check_px(test_loc_here(), &img2, 192, 148, bg, 0);
 
     // 3. Tiny-radius ellipse and pinhole subnormal/tiny cutout must stay finite (no NaN/black).
     render_target_begin(rt, bg);
@@ -1807,7 +1790,7 @@ static void t_render_ellipse_gl(void)
     locus_cleanup(image_free) struct image img3 = render_target_read(rt);
     require(!image_is_nil(img3));
 
-    render_check_px(test_loc_here(), &img3, 48, 48, blue, 0);
+    engine_check_px(test_loc_here(), &img3, 48, 48, blue, 0);
     struct rgba tiny_ctr = *image_at(&img3, 80, 48);
     expect_gt(tiny_ctr.r, 100);
     expect_gt(tiny_ctr.b, 100);
@@ -1815,9 +1798,9 @@ static void t_render_ellipse_gl(void)
 
     for (uint32_t y = 122; y < 134; ++y) {
         for (uint32_t x = 114; x < 142; ++x)
-            render_check_px(test_loc_here(), &img3, x, y, green, 0);
+            engine_check_px(test_loc_here(), &img3, x, y, green, 0);
         for (uint32_t x = 178; x < 206; ++x)
-            render_check_px(test_loc_here(), &img3, x, y, green, 0);
+            engine_check_px(test_loc_here(), &img3, x, y, green, 0);
     }
 
     render_target_free(rt);
@@ -1908,21 +1891,21 @@ static void t_render_poly_and_path_gl(void)
     require(!image_is_nil(msaa_img));
 
     // Holed polygon: filled interior, background hole, background exterior.
-    render_check_px(test_loc_here(), &msaa_img, 16, 20, green, 0);
-    render_check_px(test_loc_here(), &msaa_img, 36, 64, bg, 0);
-    render_check_px(test_loc_here(), &msaa_img, 3, 3, bg, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 16, 20, green, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 36, 64, bg, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 3, 3, bg, 0);
 
     // Rotated +pi/2 CW repeating vertical stripe -> horizontal red/blue bands repeating along Y.
-    render_check_px(test_loc_here(), &msaa_img, 96, 12, red, 0);
-    render_check_px(test_loc_here(), &msaa_img, 96, 20, blue, 0);
-    render_check_px(test_loc_here(), &msaa_img, 96, 28, red, 0);
-    render_check_px(test_loc_here(), &msaa_img, 96, 36, blue, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 96, 12, red, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 96, 20, blue, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 96, 28, red, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 96, 36, blue, 0);
 
     // Planar bbox [0..1]: 4 quadrants on [72, 120) x [72, 120).
-    render_check_px(test_loc_here(), &msaa_img, 84, 84, red, 0);
-    render_check_px(test_loc_here(), &msaa_img, 108, 84, green, 0);
-    render_check_px(test_loc_here(), &msaa_img, 84, 108, blue, 0);
-    render_check_px(test_loc_here(), &msaa_img, 108, 108, yellow, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 84, 84, red, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 108, 84, green, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 84, 108, blue, 0);
+    engine_check_px(test_loc_here(), &msaa_img, 108, 108, yellow, 0);
 
     render_target_free(rt_msaa);
     render_tex_free(stripe_tex);
@@ -1979,18 +1962,18 @@ static void t_render_poly_and_path_gl(void)
     require(!image_is_nil(path_img));
 
     // Centered textured path repeats horizontally every 16 px; top half row 0, bottom half row 1.
-    render_check_px(test_loc_here(), &path_img, 20, 24, red, 0);
-    render_check_px(test_loc_here(), &path_img, 28, 24, green, 0);
-    render_check_px(test_loc_here(), &path_img, 36, 24, red, 0);
-    render_check_px(test_loc_here(), &path_img, 44, 24, green, 0);
-    render_check_px(test_loc_here(), &path_img, 20, 32, blue, 0);
-    render_check_px(test_loc_here(), &path_img, 28, 32, yellow, 0);
-    render_check_px(test_loc_here(), &path_img, 36, 32, blue, 0);
+    engine_check_px(test_loc_here(), &path_img, 20, 24, red, 0);
+    engine_check_px(test_loc_here(), &path_img, 28, 24, green, 0);
+    engine_check_px(test_loc_here(), &path_img, 36, 24, red, 0);
+    engine_check_px(test_loc_here(), &path_img, 44, 24, green, 0);
+    engine_check_px(test_loc_here(), &path_img, 20, 32, blue, 0);
+    engine_check_px(test_loc_here(), &path_img, 28, 32, yellow, 0);
+    engine_check_px(test_loc_here(), &path_img, 36, 32, blue, 0);
 
     // One-sided path_align_left (+n_left = -Y): above y=72 is filled, below y=72 is bg,
     // and boundary pixels (y=60, y=71) exhibit smooth fwidth() edge_aa.
-    render_check_px(test_loc_here(), &path_img, 64, 66, white, 0);
-    render_check_px(test_loc_here(), &path_img, 64, 76, bg, 0);
+    engine_check_px(test_loc_here(), &path_img, 64, 66, white, 0);
+    engine_check_px(test_loc_here(), &path_img, 64, 76, bg, 0);
     struct rgba edge_top = *image_at(&path_img, 64, 60);
     struct rgba edge_bot = *image_at(&path_img, 64, 71);
     expect_gt(edge_top.r, 10);
@@ -1999,8 +1982,8 @@ static void t_render_poly_and_path_gl(void)
     expect_lt(edge_bot.r, 245);
 
     // One-sided path_align_right (-n_left = +Y): below y=100 is filled, above y=100 is bg.
-    render_check_px(test_loc_here(), &path_img, 64, 106, green, 0);
-    render_check_px(test_loc_here(), &path_img, 64, 96, bg, 0);
+    engine_check_px(test_loc_here(), &path_img, 64, 106, green, 0);
+    engine_check_px(test_loc_here(), &path_img, 64, 96, bg, 0);
 
     render_target_free(rt_path);
     render_tex_free(path_tex);

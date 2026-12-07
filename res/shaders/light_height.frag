@@ -8,12 +8,12 @@ in vec2 v_uv;
 
 layout(binding = 0) uniform sampler2D u_tex;
 
-uniform int u_mode;    // 0 = textured quad (sprite or RGBA layer), 1 = polygon
-uniform vec4 u_params; // (height, opacity, alpha_cut, 0)
+uniform int u_mode;    // matches enum light_height_mode in src/engine/light_gl.c
+uniform vec4 u_params; // (height [world], opacity [0..1], alpha_cut [0..1], 0)
 
 out vec4 fs_rg;
 
-const int height_mode_tex = 0;
+const int height_mode_tex = 0; // light_height_tex
 
 void main()
 {

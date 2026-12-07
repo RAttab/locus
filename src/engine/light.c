@@ -11,15 +11,33 @@
 // lifecycle
 // -----------------------------------------------------------------------------
 
-static void light_dirty_all(struct render_light *rl)
+static void light_dirty_static(struct render_light *rl)
 {
-    rl->dirty.walls = true;
-    rl->dirty.mips = true;
-    rl->dirty.ao = true;
     rl->dirty.static_pass = true;
     rl->dirty.final_pass = true;
     rl->cache.static_valid = false;
+}
+
+static void light_dirty_walls(struct render_light *rl)
+{
+    rl->dirty.walls = true;
+    rl->dirty.ao = true;
+    light_dirty_static(rl);
+}
+
+static void light_dirty_objs(struct render_light *rl, bool has_objs)
+{
+    rl->cache.has_objs = has_objs;
+    rl->dirty.mips = true;
+    rl->dirty.ao = true;
+    light_dirty_static(rl);
+}
+
+static void light_dirty_all(struct render_light *rl)
+{
+    rl->dirty.mips = true;
     rl->cache.lightmap_is_static = false;
+    light_dirty_walls(rl);
 }
 
 void render_light_free(struct render_light *rl)
@@ -56,6 +74,7 @@ void render_light_resize(
 {
     assert(rl);
     assert(viewport.w > 0 && viewport.h > 0);
+    assert(viewport.w <= INT32_MAX && viewport.h <= INT32_MAX);
 
     if (rect_is_nil(world_area))
         world_area = make_rect(0, 0, viewport.w, viewport.h);
@@ -121,11 +140,7 @@ void render_light_set_quality(struct render_light *rl, struct render_light_opts 
     }
 
     if (ao_changed) rl->dirty.ao = true;
-    if (ao_changed || pass_changed) {
-        rl->dirty.static_pass = true;
-        rl->dirty.final_pass = true;
-        rl->cache.static_valid = false;
-    }
+    if (ao_changed || pass_changed) light_dirty_static(rl);
 }
 
 
@@ -153,32 +168,21 @@ void render_light_set_env(struct render_light *rl, struct render_light_env env)
     }
 
     rl->env = clean;
-    rl->dirty.static_pass = true;
-    rl->dirty.final_pass = true;
-    rl->cache.static_valid = false;
+    light_dirty_static(rl);
 }
 
 void render_light_walls_clear(struct render_light *rl)
 {
     assert(rl);
     arr_clear(&rl->walls);
-    rl->dirty.walls = true;
-    rl->dirty.ao = true;
-    rl->dirty.static_pass = true;
-    rl->dirty.final_pass = true;
-    rl->cache.static_valid = false;
+    light_dirty_walls(rl);
 }
 
 void render_light_objs_clear(struct render_light *rl)
 {
     assert(rl);
     light_gl_clear_height(rl);
-    rl->cache.has_objs = false;
-    rl->dirty.mips = true;
-    rl->dirty.ao = true;
-    rl->dirty.static_pass = true;
-    rl->dirty.final_pass = true;
-    rl->cache.static_valid = false;
+    light_dirty_objs(rl, false);
 }
 
 static bool light_sanitize_height_op(float height, float opacity, float *out_h, float *out_op)
@@ -186,6 +190,54 @@ static bool light_sanitize_height_op(float height, float opacity, float *out_h, 
     if (!f32_is_pos(height)) return false;
     *out_h = locus_min(height, 65000.0f);
     *out_op = isfinite(opacity) ? locus_bound(opacity, 0.0f, 1.0f) : 0.0f;
+    return true;
+}
+
+static bool light_push_obj_quad(
+        struct render_light *rl, struct rect dst, struct render_tex_opts tex_opts)
+{
+    double ox = (double) rl->opts.world_area.x;
+    double oy = (double) rl->opts.world_area.y;
+    double x0 = (double) dst.x - ox;
+    double y0 = (double) dst.y - oy;
+    double x1 = x0 + (double) dst.w;
+    double y1 = y0 + (double) dst.h;
+
+    struct pt corners[4] = {
+        make_pt(x0, y0), make_pt(x1, y0), make_pt(x1, y1), make_pt(x0, y1),
+    };
+
+    float cos_a = 1.0f, sin_a = 0.0f;
+    if (render_angle(tex_opts.angle, &cos_a, &sin_a)) {
+        struct pt pivot = tex_opts.has_pivot
+            ? make_pt((double) tex_opts.pivot.x - ox, (double) tex_opts.pivot.y - oy)
+            : make_pt(0.5 * (x0 + x1), 0.5 * (y0 + y1));
+        if (pt_finite(pivot)) {
+            for (size_t i = 0; i < 4; ++i)
+                corners[i] = pt_rot_around(corners[i], pivot, cos_a, sin_a);
+        }
+    }
+
+    struct uv uv = uv_is_nil(tex_opts.uv) ? uv_top_down() : tex_opts.uv;
+    if (!f64_all_finite(uv.u0, uv.v0, uv.u1, uv.v1)) return false;
+    if (tex_opts.flip_x) uv.u0 = locus_xchg(&uv.u1, uv.u0);
+    if (tex_opts.flip_y) uv.v0 = locus_xchg(&uv.v1, uv.v0);
+
+    float u[4] = { uv.u0, uv.u1, uv.u1, uv.u0 };
+    float v[4] = { uv.v0, uv.v0, uv.v1, uv.v1 };
+    struct light_height_vert verts[4] = {0};
+    for (size_t i = 0; i < 4; ++i) {
+        float fx = (float) corners[i].x;
+        float fy = (float) corners[i].y;
+        if (!f64_all_finite(fx, fy)) return false;
+        verts[i] = (struct light_height_vert) { .pos = { fx, fy }, .uv = { u[i], v[i] } };
+    }
+
+    static constexpr uint32_t quad_idx[6] = { 0, 1, 2, 0, 2, 3 };
+    arr_clear(&rl->h_verts);
+    arr_clear(&rl->h_elems);
+    arr_append(&rl->h_verts, verts, array_len(verts));
+    arr_append(&rl->h_elems, quad_idx, array_len(quad_idx));
     return true;
 }
 
@@ -203,62 +255,10 @@ void render_light_obj_tex(
 
     float h = 0.0f, op = 0.0f;
     if (!light_sanitize_height_op(height, opacity, &h, &op)) return;
+    if (!light_push_obj_quad(rl, dst, tex_opts)) return;
 
-    double ox = (double) rl->opts.world_area.x;
-    double oy = (double) rl->opts.world_area.y;
-    double x0 = (double) dst.x - ox;
-    double y0 = (double) dst.y - oy;
-    double x1 = x0 + (double) dst.w;
-    double y1 = y0 + (double) dst.h;
-
-    struct pt corners[4] = {
-        make_pt(x0, y0),
-        make_pt(x1, y0),
-        make_pt(x1, y1),
-        make_pt(x0, y1),
-    };
-
-    float cos_a = 1.0f, sin_a = 0.0f;
-    if (render_angle(tex_opts.angle, &cos_a, &sin_a)) {
-        struct pt pivot = tex_opts.has_pivot
-            ? make_pt((double) tex_opts.pivot.x - ox, (double) tex_opts.pivot.y - oy)
-            : make_pt(0.5 * (x0 + x1), 0.5 * (y0 + y1));
-        if (pt_finite(pivot)) {
-            for (size_t i = 0; i < 4; ++i)
-                corners[i] = pt_rot_around(corners[i], pivot, cos_a, sin_a);
-        }
-    }
-
-    struct uv uv = uv_is_nil(tex_opts.uv) ? uv_top_down() : tex_opts.uv;
-    if (!f64_all_finite(uv.u0, uv.v0, uv.u1, uv.v1)) return;
-    if (tex_opts.flip_x) uv.u0 = locus_xchg(&uv.u1, uv.u0);
-    if (tex_opts.flip_y) uv.v0 = locus_xchg(&uv.v1, uv.v0);
-
-    arr_clear(&rl->h_verts);
-    arr_clear(&rl->h_elems);
-    arr_push(&rl->h_verts, ((struct light_height_vert) {
-        .pos = { (float) corners[0].x, (float) corners[0].y }, .uv = { uv.u0, uv.v0 },
-    }));
-    arr_push(&rl->h_verts, ((struct light_height_vert) {
-        .pos = { (float) corners[1].x, (float) corners[1].y }, .uv = { uv.u1, uv.v0 },
-    }));
-    arr_push(&rl->h_verts, ((struct light_height_vert) {
-        .pos = { (float) corners[2].x, (float) corners[2].y }, .uv = { uv.u1, uv.v1 },
-    }));
-    arr_push(&rl->h_verts, ((struct light_height_vert) {
-        .pos = { (float) corners[3].x, (float) corners[3].y }, .uv = { uv.u0, uv.v1 },
-    }));
-
-    static constexpr uint32_t quad_idx[6] = { 0, 1, 2, 0, 2, 3 };
-    for (size_t i = 0; i < 6; ++i) arr_push(&rl->h_elems, quad_idx[i]);
-
-    light_gl_stamp_height(rl, (GLuint) tex, 0, h, op);
-    rl->cache.has_objs = true;
-    rl->dirty.mips = true;
-    rl->dirty.ao = true;
-    rl->dirty.static_pass = true;
-    rl->dirty.final_pass = true;
-    rl->cache.static_valid = false;
+    light_gl_stamp_height(rl, (GLuint) tex, light_height_tex, h, op);
+    light_dirty_objs(rl, true);
 }
 
 void render_light_obj_poly(
@@ -275,24 +275,24 @@ void render_light_obj_poly(
     double oy = (double) rl->opts.world_area.y;
 
     arr_clear(&rl->h_verts);
-    arr_clear(&rl->h_elems);
+    arr_reserve(&rl->h_verts, rl->scratch.verts.len);
     for (size_t i = 0; i < rl->scratch.verts.len; ++i) {
         const struct mesh_vert *v = &rl->scratch.verts.v[i];
+        float fx = (float) (v->x - ox);
+        float fy = (float) (v->y - oy);
+        if (!f64_all_finite(fx, fy)) {
+            arr_clear(&rl->h_verts);
+            return;
+        }
         arr_push(&rl->h_verts, ((struct light_height_vert) {
-            .pos = { (float) (v->x - ox), (float) (v->y - oy) },
+            .pos = { fx, fy },
             .uv = { 0.0f, 0.0f },
         }));
     }
-    for (size_t i = 0; i < rl->scratch.elems.len; ++i)
-        arr_push(&rl->h_elems, rl->scratch.elems.v[i]);
+    arr_copy(&rl->h_elems, &rl->scratch.elems);
 
-    light_gl_stamp_height(rl, 0, 1, h, op);
-    rl->cache.has_objs = true;
-    rl->dirty.mips = true;
-    rl->dirty.ao = true;
-    rl->dirty.static_pass = true;
-    rl->dirty.final_pass = true;
-    rl->cache.static_valid = false;
+    light_gl_stamp_height(rl, 0, light_height_poly, h, op);
+    light_dirty_objs(rl, true);
 }
 
 void render_light_obj_layer(
@@ -315,9 +315,7 @@ void render_light_srcs_clear(struct render_light *rl)
 {
     assert(rl);
     arr_clear(&rl->statics);
-    rl->dirty.static_pass = true;
-    rl->dirty.final_pass = true;
-    rl->cache.static_valid = false;
+    light_dirty_static(rl);
 }
 
 void render_light_add(struct render_light *rl, struct render_light_src src)
@@ -327,9 +325,7 @@ void render_light_add(struct render_light *rl, struct render_light_src src)
     if (!light_sanitize_src(src, &clean)) return;
 
     arr_push(&rl->statics, clean);
-    rl->dirty.static_pass = true;
-    rl->dirty.final_pass = true;
-    rl->cache.static_valid = false;
+    light_dirty_static(rl);
 }
 
 void render_light_dyn_clear(struct render_light *rl)
@@ -353,6 +349,30 @@ void render_light_dyn_add(struct render_light *rl, struct render_light_src src)
 // -----------------------------------------------------------------------------
 // solve & composite
 // -----------------------------------------------------------------------------
+
+static void light_solve_final(struct render_light *rl)
+{
+    if (!rl->dirty.final_pass) return;
+
+    if (rl->gpu_dyn_cnt) {
+        light_gl_ensure_static_lm(rl);
+        if (rl->cache.static_valid) {
+            light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
+        }
+        else {
+            light_gl_copy_tex(rl, rl->accum.tex, rl->static_lm.tex);
+            rl->cache.static_valid = true;
+        }
+        light_gl_run_dyn(rl);
+        rl->cache.lightmap_is_static = false;
+    }
+    else if (!rl->cache.lightmap_is_static) {
+        assert(rl->cache.static_valid);
+        light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
+        rl->cache.lightmap_is_static = true;
+    }
+    rl->dirty.final_pass = false;
+}
 
 void render_light_solve(struct render_light *rl)
 {
@@ -401,26 +421,7 @@ void render_light_solve(struct render_light *rl)
         rl->cache.static_valid = false;
     }
 
-    if (rl->dirty.final_pass) {
-        if (rl->dyns.len) {
-            light_gl_ensure_static_lm(rl);
-            if (rl->cache.static_valid) {
-                light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
-            }
-            else {
-                light_gl_copy_tex(rl, rl->accum.tex, rl->static_lm.tex);
-                rl->cache.static_valid = true;
-            }
-            light_gl_run_dyn(rl);
-            rl->cache.lightmap_is_static = false;
-        }
-        else if (!rl->cache.lightmap_is_static) {
-            assert(rl->cache.static_valid);
-            light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
-            rl->cache.lightmap_is_static = true;
-        }
-        rl->dirty.final_pass = false;
-    }
+    light_solve_final(rl);
 }
 
 uint32_t render_light_tex(const struct render_light *rl)
