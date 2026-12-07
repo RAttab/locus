@@ -1,0 +1,1407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — OpenGL 4.5 &amp; Graphics Terminology</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --orange: #fb923c;
+    --purple: #c084fc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  pre {
+    background: #0b0f16;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    margin: 12px 0 16px;
+    line-height: 1.48;
+  }
+  pre code {
+    background: transparent;
+    padding: 0;
+    color: #cbd5e1;
+    font-size: 12.6px;
+  }
+  .tok-cm { color: #64748b; font-style: italic; }
+  .tok-pp { color: #c084fc; font-weight: 600; }
+  .tok-kw { color: #c084fc; }
+  .tok-ty { color: #38bdf8; }
+  .tok-fn { color: #60a5fa; }
+  .tok-nu { color: #fbbf24; }
+  .tok-st { color: #34d399; }
+  .tok-at { color: #fb923c; }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 155px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  .callout-amber {
+    background: rgba(251, 191, 36, 0.07);
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    border-left: 3px solid var(--amber);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0 14px;
+    font-size: 13.8px;
+  }
+  .callout-amber strong { color: var(--amber); }
+  .pill {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: #0b0f16;
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+  .pill-green { color: var(--green); border-color: rgba(52, 211, 153, 0.4); }
+  .pill-amber { color: var(--amber); border-color: rgba(251, 191, 36, 0.4); }
+  .pill-blue  { color: var(--accent); border-color: rgba(96, 165, 250, 0.4); }
+  .az-grid td:first-child { width: 82px; white-space: nowrap; font-weight: 700; color: #93c5fd; }
+  .az-grid td:nth-child(2) { width: 230px; color: #cbd5e1; }
+  .az-grid td a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .az-grid td a:hover { text-decoration: underline; }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — OpenGL 4.5 &amp; Graphics Terminology</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#az-index">A&#x2013;Z Acronym Index</a>
+      <a href="#sec1-pipeline">1. GPU Objects &amp; Draw Pipeline</a>
+      <a href="#sec2-fbo">2. Framebuffers, Textures &amp; Mips</a>
+      <a href="#sec3-coords">3. Coordinate Spaces &amp; Rasterization</a>
+      <a href="#sec4-shaders">4. Shaders &amp; std430 Layouts</a>
+      <a href="#sec5-color-light">5. Color Space, Blending &amp; Lighting</a>
+    </nav>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- QUICK A-Z ACRONYM INDEX                                               -->
+  <!-- ===================================================================== -->
+  <section id="az-index">
+    <h2>Quick A&#x2013;Z Acronym Index</h2>
+
+    <div class="intuition">
+      <div class="intuition-title">How to Use This Reference</div>
+      <p>
+        Every acronym and rendering term below appears in Locus's OpenGL 4.5 Core renderer
+        (<code>src/engine/</code>) or GLSL 450 shaders (<code>res/shaders/</code>). Scan this table
+        for a one-line plain-English meaning, then click a section link for diagrams, memory rules,
+        and exact Locus symbols.
+      </p>
+    </div>
+
+    <table class="az-grid">
+      <thead>
+        <tr>
+          <th>Acronym</th>
+          <th>Expansion</th>
+          <th>Plain-English Meaning &amp; Locus Usage</th>
+          <th>Section</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>AA</code></td>
+          <td>Anti-Aliasing</td>
+          <td>Softening jagged stair-stepped polygon or SDF edges by blending fractional pixel coverage (<code>fwidth()</code> in <code>mesh.frag</code>, <code>quad_prim.frag</code>, 4&#x00D7; MSAA).</td>
+          <td><a href="#sec5-color-light">&#xA7;5</a></td>
+        </tr>
+        <tr>
+          <td><code>AO</code></td>
+          <td>Ambient Occlusion</td>
+          <td>Darkening tight corners and object bases where ambient sky light cannot easily reach (cached <code>GL_R8</code> pass in <code>light_ao.frag</code>).</td>
+          <td><a href="#sec5-color-light">&#xA7;5</a></td>
+        </tr>
+        <tr>
+          <td><code>DIP</code></td>
+          <td>Device-Independent Pixel</td>
+          <td>Logical UI/window coordinate unit decoupled from physical display density; multiplied by HiDPI scale to get physical framebuffer pixels.</td>
+          <td><a href="#sec3-coords">&#xA7;3</a></td>
+        </tr>
+        <tr>
+          <td><code>DSA</code></td>
+          <td>Direct State Access</td>
+          <td>OpenGL 4.5 API style (<code>glCreate*</code>, <code>glNamedBufferData</code>, <code>glTextureStorage2D</code>) that mutates GPU objects by handle without global bind-to-edit calls.</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>EBO</code></td>
+          <td>Element Buffer Object</td>
+          <td>GPU buffer holding <code>uint32_t</code> triangle vertex indices so shared vertices are reused (<code>mesh_ebo</code>, <code>hgeom.ebo</code>). Alias of <code>IBO</code>.</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>EGL</code></td>
+          <td>Embedded-System Graphics Library</td>
+          <td>Platform glue that creates a windowless OpenGL 4.5 context in <code>src/engine/headless.c</code> via <code>EGL_PLATFORM_SURFACELESS_MESA</code> or device enumeration.</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>FBO</code></td>
+          <td>Framebuffer Object</td>
+          <td>Offscreen render target container binding color/stencil textures or RBOs (<code>render_target.c</code>, <code>light.height.fbo</code>, <code>light.accum.fbo</code>).</td>
+          <td><a href="#sec2-fbo">&#xA7;2</a></td>
+        </tr>
+        <tr>
+          <td><code>GLAD</code></td>
+          <td>GL Loader Generator</td>
+          <td>Runtime function-pointer loader (<code>gladLoadGL</code> in <code>window.c</code> &amp; <code>headless.c</code>) resolving OpenGL 4.5 entry points from the active driver.</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>GLFW</code></td>
+          <td>Graphics Library Framework</td>
+          <td>Cross-platform window, OS event loop, HiDPI metric, and OpenGL context manager used in <code>window.c</code> &amp; <code>events.c</code>.</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>GLSL</code></td>
+          <td>OpenGL Shading Language</td>
+          <td>C-like GPU shader language (<code>#version 450 core</code>) compiled into vertex and fragment stages in <code>src/engine/shaders.c</code>.</td>
+          <td><a href="#sec4-shaders">&#xA7;4</a></td>
+        </tr>
+        <tr>
+          <td><code>HDR</code></td>
+          <td>High Dynamic Range</td>
+          <td>Storing light intensities above <code>1.0</code> in floating-point targets (<code>GL_RGBA16F</code> up to <code>65504.0</code>) before tone mapping to screen range.</td>
+          <td><a href="#sec5-color-light">&#xA7;5</a></td>
+        </tr>
+        <tr>
+          <td><code>IBO</code></td>
+          <td>Index Buffer Object</td>
+          <td>Alternative name for <code>EBO</code>: an array of vertex indices consumed by <code>glDrawElements*</code>.</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>LDR</code></td>
+          <td>Low Dynamic Range</td>
+          <td>Standard displayable <code>[0, 1]</code> (8-bit per channel) color range produced after tone mapping and written to the window or <code>GL_SRGB8_ALPHA8</code> FBO.</td>
+          <td><a href="#sec5-color-light">&#xA7;5</a></td>
+        </tr>
+        <tr>
+          <td><code>LOD</code></td>
+          <td>Level of Detail</td>
+          <td>Integer or fractional mipmap pyramid level; <code>0</code> is full resolution, higher levels halve dimensions (<code>light_mip.frag</code>, <code>texelFetch</code>, <code>textureLod</code>).</td>
+          <td><a href="#sec2-fbo">&#xA7;2</a></td>
+        </tr>
+        <tr>
+          <td><code>MSAA</code></td>
+          <td>Multisample Anti-Aliasing</td>
+          <td>Hardware coverage sampling at <code>N</code> sub-pixel locations per pixel (<code>GLFW_SAMPLES = 4</code>, <code>color_rbo</code>) resolved via <code>glBlitNamedFramebuffer</code>.</td>
+          <td><a href="#sec2-fbo">&#xA7;2</a></td>
+        </tr>
+        <tr>
+          <td><code>NDC</code></td>
+          <td>Normalized Device Coordinates</td>
+          <td>OpenGL's canonical cube <code>[-1, +1]&#xB3;</code> where <code>(-1, -1)</code> is bottom-left and <code>(+1, +1)</code> is top-right; vertex shaders output clip coords mapped here.</td>
+          <td><a href="#sec3-coords">&#xA7;3</a></td>
+        </tr>
+        <tr>
+          <td><code>RBO</code></td>
+          <td>Renderbuffer Object</td>
+          <td>GPU surface optimized purely as an FBO render/blit attachment (<code>msaa.color_rbo</code>, <code>stencil_rbo</code>); cannot be directly sampled by shaders.</td>
+          <td><a href="#sec2-fbo">&#xA7;2</a></td>
+        </tr>
+        <tr>
+          <td><code>SDF</code></td>
+          <td>Signed Distance Field</td>
+          <td>Function returning exact signed distance to a shape boundary (<code>&lt; 0</code> inside, <code>&gt; 0</code> outside) for resolution-independent strokes, halos, and AA (<code>quad_prim.frag</code>).</td>
+          <td><a href="#sec5-color-light">&#xA7;5</a></td>
+        </tr>
+        <tr>
+          <td><code>sRGB</code></td>
+          <td>Standard RGB</td>
+          <td>Perceptually gamma-encoded color space (IEC 61966-2-1, ~&#x3B3; 2.2) matching monitors; decoded to linear before math and re-encoded on output.</td>
+          <td><a href="#sec5-color-light">&#xA7;5</a></td>
+        </tr>
+        <tr>
+          <td><code>SSBO</code></td>
+          <td>Shader Storage Buffer Object</td>
+          <td>Large, runtime-sized GPU buffer readable by shaders via <code>std430</code> layout (<code>quad_ssbo</code>, <code>walls</code>, <code>wall_idx</code>, <code>lights</code>).</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>UBO</code></td>
+          <td>Uniform Buffer Object</td>
+          <td>Small (~64 KiB) read-only constant block shared across shader invocations using stricter <code>std140</code> alignment rules.</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>UV</code></td>
+          <td>Texture Coordinates (U, V)</td>
+          <td>Normalized 2D coordinates (typically <code>[0, 1]&#xB2;</code>) addressing texels on a 2D image or atlas (<code>uv_top_down()</code> vs <code>uv_fbo()</code>).</td>
+          <td><a href="#sec2-fbo">&#xA7;2</a></td>
+        </tr>
+        <tr>
+          <td><code>VAO</code></td>
+          <td>Vertex Array Object</td>
+          <td>State object describing vertex attribute bindings and EBO linkage; GL 4.5 Core requires a bound VAO (even an empty one like <code>quad_vao</code> / <code>fs_vao</code>) for every draw.</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+        <tr>
+          <td><code>VBO</code></td>
+          <td>Vertex Buffer Object</td>
+          <td>GPU memory buffer holding per-vertex attribute structs such as <code>gpu_mesh_vert</code> (<code>mesh_vbo</code>) or <code>light_height_vert</code> (<code>hgeom.vbo</code>).</td>
+          <td><a href="#sec1-pipeline">&#xA7;1</a></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 1                                                             -->
+  <!-- ===================================================================== -->
+  <section id="sec1-pipeline">
+    <h2>1. GPU Objects &amp; Draw Pipeline</h2>
+
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        The CPU and GPU live across a PCIe/driver boundary: instead of drawing shapes one pixel at a
+        time on the CPU, Locus packs geometry and quad records into flat C arrays, uploads them in
+        bulk into GPU buffers, and triggers fixed-function rasterization between two programmable
+        GLSL stages—the <strong>vertex shader</strong> (places corners) and the
+        <strong>fragment shader</strong> (colors covered pixels).
+      </p>
+    </div>
+
+    <div class="diagram" id="diag-pipeline">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 315" width="1040" height="315" font-family="ui-sans-serif, system-ui, sans-serif">
+        <defs>
+          <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#60a5fa"/>
+          </marker>
+          <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#c084fc"/>
+          </marker>
+        </defs>
+
+        <rect width="1040" height="315" rx="10" fill="#0b0f16" stroke="#2a3345"/>
+        <text x="20" y="26" fill="#f8fafc" font-size="13.5" font-weight="700">Locus OpenGL 4.5 Draw Pipeline — Mesh Path vs. SSBO-Pulled Quad &amp; Fullscreen Paths</text>
+
+        <!-- CPU Staging -->
+        <rect x="20" y="58" width="142" height="190" rx="8" fill="#161c26" stroke="#3b82f6" stroke-width="1.4"/>
+        <text x="91" y="79" text-anchor="middle" fill="#93c5fd" font-size="12.5" font-weight="700">CPU Buffers</text>
+        <text x="91" y="96" text-anchor="middle" fill="#94a3b8" font-size="10.5">render_layer_buf</text>
+        <rect x="32" y="108" width="118" height="36" rx="5" fill="#111622" stroke="#2a3345"/>
+        <text x="91" y="124" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="600">verts[] + elems[]</text>
+        <text x="91" y="138" text-anchor="middle" fill="#94a3b8" font-size="9.5">24 B vertex, u32 idx</text>
+        <rect x="32" y="152" width="118" height="36" rx="5" fill="#111622" stroke="#2a3345"/>
+        <text x="91" y="168" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="600">quads[]</text>
+        <text x="91" y="182" text-anchor="middle" fill="#94a3b8" font-size="9.5">64 B gpu_quad</text>
+        <rect x="32" y="196" width="118" height="38" rx="5" fill="#111622" stroke="#2a3345"/>
+        <text x="91" y="212" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="600">walls[] / lights[]</text>
+        <text x="91" y="226" text-anchor="middle" fill="#94a3b8" font-size="9.5">48 B / 96 B std430</text>
+
+        <!-- GPU Buffers -->
+        <rect x="198" y="58" width="144" height="190" rx="8" fill="#161c26" stroke="#34d399" stroke-width="1.4"/>
+        <text x="270" y="79" text-anchor="middle" fill="#6ee7b7" font-size="12.5" font-weight="700">GPU Buffers</text>
+        <text x="270" y="96" text-anchor="middle" fill="#94a3b8" font-size="10.5">glNamedBufferData</text>
+        <rect x="210" y="108" width="120" height="44" rx="5" fill="#111622" stroke="#34d399" stroke-opacity="0.5"/>
+        <text x="270" y="126" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700">VBO + EBO</text>
+        <text x="270" y="142" text-anchor="middle" fill="#94a3b8" font-size="9.5">mesh_vbo, mesh_ebo</text>
+        <rect x="210" y="164" width="120" height="70" rx="5" fill="#111622" stroke="#c084fc" stroke-opacity="0.6"/>
+        <text x="270" y="183" text-anchor="middle" fill="#d8b4fe" font-size="11" font-weight="700">SSBOs</text>
+        <text x="270" y="199" text-anchor="middle" fill="#cbd5e1" font-size="9.5">binding 0: quad_ssbo</text>
+        <text x="270" y="213" text-anchor="middle" fill="#cbd5e1" font-size="9.5">binding 1..3: light</text>
+        <text x="270" y="227" text-anchor="middle" fill="#94a3b8" font-size="9">(orphaned STREAM_DRAW)</text>
+
+        <!-- VAO -->
+        <rect x="378" y="58" width="114" height="190" rx="8" fill="#161c26" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="435" y="79" text-anchor="middle" fill="#fcd34d" font-size="12.5" font-weight="700">VAO</text>
+        <text x="435" y="96" text-anchor="middle" fill="#94a3b8" font-size="10">Required in Core</text>
+        <rect x="388" y="108" width="94" height="44" rx="5" fill="#111622" stroke="#fbbf24" stroke-opacity="0.5"/>
+        <text x="435" y="126" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">mesh_vao</text>
+        <text x="435" y="141" text-anchor="middle" fill="#94a3b8" font-size="9.5">4 attribs + EBO</text>
+        <rect x="388" y="164" width="94" height="70" rx="5" fill="#111622" stroke="#2a3345"/>
+        <text x="435" y="184" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">quad_vao</text>
+        <text x="435" y="198" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">fs_vao</text>
+        <text x="435" y="214" text-anchor="middle" fill="#94a3b8" font-size="9.5">empty (0 attribs)</text>
+        <text x="435" y="227" text-anchor="middle" fill="#94a3b8" font-size="9">uses gl_VertexID</text>
+
+        <!-- Vertex Shader -->
+        <rect x="528" y="58" width="118" height="190" rx="8" fill="#161c26" stroke="#c084fc" stroke-width="1.4"/>
+        <text x="587" y="80" text-anchor="middle" fill="#d8b4fe" font-size="12.5" font-weight="700">Vertex Shader</text>
+        <text x="587" y="98" text-anchor="middle" fill="#94a3b8" font-size="10">Programmable</text>
+        <text x="587" y="124" text-anchor="middle" fill="#cbd5e1" font-size="10.5">Pulls VBO or SSBO</text>
+        <text x="587" y="142" text-anchor="middle" fill="#cbd5e1" font-size="10.5">Y-down px &#x2192; NDC</text>
+        <rect x="538" y="158" width="98" height="74" rx="5" fill="#111622" stroke="#2a3345"/>
+        <text x="587" y="176" text-anchor="middle" fill="#93c5fd" font-size="10" font-weight="600">Outputs:</text>
+        <text x="587" y="193" text-anchor="middle" fill="#e2e8f0" font-size="10">gl_Position</text>
+        <text x="587" y="209" text-anchor="middle" fill="#e2e8f0" font-size="10">smooth v_uv, v_col</text>
+        <text x="587" y="224" text-anchor="middle" fill="#e2e8f0" font-size="10">flat v_rect, v_meta</text>
+
+        <!-- Rasterizer -->
+        <rect x="680" y="58" width="106" height="190" rx="8" fill="#161c26" stroke="#64748b" stroke-width="1.4"/>
+        <text x="733" y="80" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Rasterizer</text>
+        <text x="733" y="98" text-anchor="middle" fill="#94a3b8" font-size="10">Fixed-Function</text>
+        <text x="733" y="126" text-anchor="middle" fill="#cbd5e1" font-size="10">Clip to [-1, +1]</text>
+        <text x="733" y="144" text-anchor="middle" fill="#cbd5e1" font-size="10">Viewport transform</text>
+        <text x="733" y="162" text-anchor="middle" fill="#cbd5e1" font-size="10">Scissor test</text>
+        <text x="733" y="180" text-anchor="middle" fill="#cbd5e1" font-size="10">2&#xD7;2 pixel quads</text>
+        <text x="733" y="198" text-anchor="middle" fill="#cbd5e1" font-size="10">MSAA coverage</text>
+        <text x="733" y="224" text-anchor="middle" fill="#94a3b8" font-size="10">&#x2192; Fragments</text>
+
+        <!-- Fragment Shader -->
+        <rect x="820" y="58" width="104" height="190" rx="8" fill="#161c26" stroke="#c084fc" stroke-width="1.4"/>
+        <text x="872" y="80" text-anchor="middle" fill="#d8b4fe" font-size="12" font-weight="700">Fragment</text>
+        <text x="872" y="96" text-anchor="middle" fill="#d8b4fe" font-size="12" font-weight="700">Shader</text>
+        <text x="872" y="122" text-anchor="middle" fill="#cbd5e1" font-size="10">SDF eval / texture</text>
+        <text x="872" y="139" text-anchor="middle" fill="#cbd5e1" font-size="10">fwidth() AA</text>
+        <text x="872" y="156" text-anchor="middle" fill="#cbd5e1" font-size="10">discard / raymarch</text>
+        <rect x="829" y="172" width="86" height="60" rx="5" fill="#111622" stroke="#2a3345"/>
+        <text x="872" y="191" text-anchor="middle" fill="#93c5fd" font-size="10" font-weight="600">Writes:</text>
+        <text x="872" y="207" text-anchor="middle" fill="#e2e8f0" font-size="10">out vec4</text>
+        <text x="872" y="222" text-anchor="middle" fill="#94a3b8" font-size="9.5">linear premul</text>
+
+        <!-- Blend + FBO -->
+        <rect x="954" y="58" width="68" height="190" rx="8" fill="#161c26" stroke="#34d399" stroke-width="1.4"/>
+        <text x="988" y="80" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">Blend</text>
+        <text x="988" y="96" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">&amp; FBO</text>
+        <text x="988" y="122" text-anchor="middle" fill="#cbd5e1" font-size="9.5">FUNC_ADD</text>
+        <text x="988" y="137" text-anchor="middle" fill="#cbd5e1" font-size="9.5">or MAX</text>
+        <text x="988" y="156" text-anchor="middle" fill="#cbd5e1" font-size="9.5">sRGB</text>
+        <text x="988" y="170" text-anchor="middle" fill="#cbd5e1" font-size="9.5">encode</text>
+        <line x1="964" y1="184" x2="1012" y2="184" stroke="#2a3345"/>
+        <text x="988" y="202" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">RBO /</text>
+        <text x="988" y="217" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">Tex /</text>
+        <text x="988" y="232" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">Win 0</text>
+
+        <!-- Arrows between boxes -->
+        <line x1="162" y1="128" x2="196" y2="128" stroke="#60a5fa" stroke-width="2" marker-end="url(#arr-blue)"/>
+        <line x1="162" y1="196" x2="196" y2="196" stroke="#60a5fa" stroke-width="2" marker-end="url(#arr-blue)"/>
+        <line x1="342" y1="130" x2="376" y2="130" stroke="#34d399" stroke-width="2" marker-end="url(#arr-green)"/>
+        <path d="M 342 199 L 360 199 L 360 278 L 587 278 L 587 250" fill="none" stroke="#c084fc" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arr-purple)"/>
+        <line x1="492" y1="150" x2="526" y2="150" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr-amber)"/>
+        <line x1="646" y1="150" x2="678" y2="150" stroke="#c084fc" stroke-width="2" marker-end="url(#arr-purple)"/>
+        <line x1="786" y1="150" x2="818" y2="150" stroke="#60a5fa" stroke-width="2" marker-end="url(#arr-blue)"/>
+        <line x1="924" y1="150" x2="952" y2="150" stroke="#34d399" stroke-width="2" marker-end="url(#arr-green)"/>
+
+        <!-- Footer legend -->
+        <text x="20" y="298" fill="#94a3b8" font-size="11">Dashed purple bypass: SSBOs feed vertex/fragment shaders directly via layout(std430, binding = N); an empty VAO is still bound to satisfy Core Profile draw validation.</text>
+      </svg>
+    </div>
+
+    <h3 id="sec1-context">Context, Profile &amp; Platform Glue</h3>
+    <table>
+      <thead>
+        <tr><th>Term</th><th>Plain-English Definition</th><th>How Locus Uses It</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>OpenGL 4.5 Core Profile</strong></td>
+          <td>Modern OpenGL specification that removes legacy fixed-function matrix stacks and immediate mode (<code>glBegin</code>/<code>glEnd</code>), guaranteeing programmable shaders, DSA, and SSBOs.</td>
+          <td>Requested via <code>GLFW_OPENGL_CORE_PROFILE</code> (4.5) in <code>src/engine/window.c</code> and <code>EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT</code> in <code>src/engine/headless.c</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>DSA (Direct State Access)</strong></td>
+          <td>An OpenGL 4.5 API convention where objects are created with <code>glCreate*</code> and edited directly by integer handle (e.g. <code>glNamedBufferData</code>, <code>glTextureStorage2D</code>) instead of mutating whatever happens to be bound to a global slot.</td>
+          <td>Used throughout <code>render.c</code>, <code>render_target.c</code>, <code>textures.c</code>, and <code>light_gl.c</code> (<code>glCreateBuffers</code>, <code>glBindTextureUnit</code>, <code>glNamedFramebufferTexture</code>).</td>
+        </tr>
+        <tr>
+          <td><strong>GLAD</strong></td>
+          <td>An open-source C/C++ OpenGL function-pointer loader. Because OS libraries only export OpenGL 1.1 symbols statically, GLAD queries every GL 4.5 function address at runtime after context creation.</td>
+          <td><code>gladLoadGL(glfwGetProcAddress)</code> in <code>window.c</code>; <code>gladLoadGL((GLADloadfunc) eglGetProcAddress)</code> in <code>headless.c</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>GLFW</strong></td>
+          <td>Lightweight desktop library that creates an OS window, initializes an OpenGL context, reports physical vs. DIP sizes, and dispatches keyboard/mouse events.</td>
+          <td><code>src/engine/window.c</code> (window creation, HiDPI scale callbacks, <code>glfwWaitEvents()</code>) and <code>src/engine/events.c</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>EGL (Surfaceless Headless)</strong></td>
+          <td>Khronos API bridging OpenGL with native display surfaces—or <em>no</em> display server at all. Allows CI, tests, and screenshot scripts to render offscreen without X11 or Wayland.</td>
+          <td><code>src/engine/headless.c</code> tries <code>EGL_PLATFORM_SURFACELESS_MESA</code> first, then enumerates devices via <code>EGL_EXT_platform_device</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Mesa <code>llvmpipe</code></strong></td>
+          <td>Mesa's LLVM-JIT CPU software rasterizer implementing full OpenGL 4.5 Core on the CPU when no hardware GPU driver is attached.</td>
+          <td>Automatically backs <code>EGL_PLATFORM_SURFACELESS_MESA</code> in headless test runs (<code>headless.c</code>), producing deterministic pixel captures without a display server.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 id="sec1-buffers">VAO, VBO, EBO/IBO, SSBO, UBO &amp; Buffer Orphaning</h3>
+    <table>
+      <thead>
+        <tr><th>Object</th><th>What It Stores / Does</th><th>Locus Symbols &amp; Usage</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>VAO</strong><br><span class="pill pill-amber">Required</span></td>
+          <td><em>Vertex Array Object</em>: metadata describing vertex attribute layout (offsets, types, stride) and which EBO is attached. In OpenGL 4.5 Core, drawing with <strong>no VAO bound is an invalid operation</strong>, even when the vertex shader generates positions procedurally from <code>gl_VertexID</code>.</td>
+          <td><code>render.gl.mesh_vao</code> &amp; <code>rl-&gt;hgeom.vao</code> describe real vertex attributes; <code>render.gl.quad_vao</code> and <code>rl-&gt;fs_vao</code> are intentionally <em>empty</em> VAOs bound for VBO-less SSBO/fullscreen draws.</td>
+        </tr>
+        <tr>
+          <td><strong>VBO</strong></td>
+          <td><em>Vertex Buffer Object</em>: raw GPU byte buffer containing packed per-vertex attributes.</td>
+          <td><code>render.gl.mesh_vbo</code> stores 24-byte <code>struct gpu_mesh_vert</code>; <code>rl-&gt;hgeom.vbo</code> stores 16-byte <code>struct light_height_vert</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>EBO / IBO</strong></td>
+          <td><em>Element / Index Buffer Object</em>: array of 32-bit vertex indices forming triangles while reusing shared vertices across adjacent triangles.</td>
+          <td><code>render.gl.mesh_ebo</code> drawn with <code>glDrawElementsBaseVertex</code>; <code>rl-&gt;hgeom.ebo</code> drawn with <code>glDrawElements</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>SSBO</strong></td>
+          <td><em>Shader Storage Buffer Object</em>: large (128 MiB+ minimum in GL 4.5), runtime-sized buffer array indexed arbitrarily in shaders via <code>layout(std430, binding = N)</code>.</td>
+          <td>Binding <code>0</code>: <code>quad_ssbo</code> (<code>gpu_quad quads[]</code>); bindings <code>1..3</code>: <code>ssbo.walls</code>, <code>ssbo.wall_idx</code>, <code>ssbo.lights</code> in <code>light_gl.c</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>UBO</strong></td>
+          <td><em>Uniform Buffer Object</em>: fast read-only constant buffer capped at a small fixed size (~64 KiB) with stricter <code>std140</code> padding rules.</td>
+          <td>Locus uses individual <code>glUniform*</code> calls for small per-pass constants and <strong>SSBOs</strong> instead of UBOs for dynamic lists of quads, walls, and lights.</td>
+        </tr>
+        <tr>
+          <td><strong>Buffer Orphaning</strong><br><code>GL_STREAM_DRAW</code></td>
+          <td>Before uploading a new frame's vertices or SSBO records, calling <code>glNamedBufferData(buf, cap, nullptr, GL_STREAM_DRAW)</code> tells the driver "discard the old contents." If the GPU is still reading the previous frame's data, the driver hands out a fresh memory block immediately instead of stalling the CPU.</td>
+          <td><code>render_orphan_reserve()</code> in <code>src/engine/render.c</code>, shared by both <code>render_pass_upload()</code> and <code>light_gl_upload_buf()</code>, followed by <code>glNamedBufferSubData()</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout-amber">
+      <strong>Why Empty VAOs Exist in Locus:</strong> In compatibility contexts (or Direct3D), you could call
+      <code>glDrawArrays</code> with no vertex buffer or descriptor object at all. OpenGL 4.5 Core
+      forbids drawing when VAO <code>0</code> is bound (<code>GL_INVALID_OPERATION</code>). That is why
+      <code>render_init()</code> creates <code>quad_vao</code> and <code>light_gl_init()</code> creates
+      <code>fs_vao</code> with zero attributes enabled—just to make <code>glDrawArrays(GL_TRIANGLES, ...)</code>
+      legal while <code>quad.vert</code> / <code>light_accum.vert</code> pull all data from SSBOs via <code>gl_VertexID</code>.
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 2                                                             -->
+  <!-- ===================================================================== -->
+  <section id="sec2-fbo">
+    <h2>2. Framebuffers, Textures, Mips &amp; Feedback Loops</h2>
+
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        Instead of drawing straight to the window, Locus often draws into offscreen
+        <strong>Framebuffer Objects (FBOs)</strong>—for 4&#x00D7; MSAA anti-aliasing, HDR lighting
+        accumulation, or mipmapped height fields. Because shaders cannot sample multisampled
+        renderbuffers directly and OpenGL forbids reading and writing the exact same mip level
+        simultaneously, Locus uses explicit resolve blits and mip-level isolation.
+      </p>
+    </div>
+
+    <div class="diagram" id="diag-fbo-mip">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 365" width="1040" height="365" font-family="ui-sans-serif, system-ui, sans-serif">
+        <defs>
+          <marker id="arr2-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#60a5fa"/>
+          </marker>
+          <marker id="arr2-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="arr2-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+        </defs>
+
+        <rect width="1040" height="365" rx="10" fill="#0b0f16" stroke="#2a3345"/>
+
+        <!-- Panel A: MSAA RBO -> Resolve FBO -> Tex -->
+        <rect x="16" y="16" width="494" height="333" rx="8" fill="#111622" stroke="#2a3345"/>
+        <text x="32" y="40" fill="#f8fafc" font-size="13" font-weight="700">(A) MSAA RBO &#x2192; Resolve FBO &#x2192; Sampleable Texture</text>
+        <text x="32" y="57" fill="#94a3b8" font-size="10.5">src/engine/render_target.c (4&#xD7; MSAA offscreen target)</text>
+
+        <!-- MSAA FBO box -->
+        <rect x="32" y="76" width="176" height="174" rx="8" fill="#161c26" stroke="#fbbf24" stroke-width="1.3"/>
+        <text x="120" y="96" text-anchor="middle" fill="#fcd34d" font-size="12" font-weight="700">t-&gt;msaa.fbo</text>
+        <text x="120" y="111" text-anchor="middle" fill="#94a3b8" font-size="9.5">GL_DRAW_FRAMEBUFFER</text>
+        <rect x="44" y="124" width="152" height="52" rx="5" fill="#0b0f16" stroke="#fbbf24" stroke-opacity="0.5"/>
+        <text x="120" y="143" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="600">msaa.color_rbo</text>
+        <text x="120" y="158" text-anchor="middle" fill="#94a3b8" font-size="9.5">N samples / px (RBO)</text>
+        <text x="120" y="170" text-anchor="middle" fill="#fb923c" font-size="9">not directly sampleable</text>
+        <rect x="44" y="186" width="152" height="50" rx="5" fill="#0b0f16" stroke="#2a3345"/>
+        <text x="120" y="206" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-weight="600">msaa.stencil_rbo</text>
+        <text x="120" y="222" text-anchor="middle" fill="#94a3b8" font-size="9.5">GL_STENCIL_INDEX8</text>
+
+        <!-- Resolve arrow -->
+        <line x1="210" y1="150" x2="294" y2="150" stroke="#34d399" stroke-width="2.2" marker-end="url(#arr2-green)"/>
+        <text x="252" y="128" text-anchor="middle" fill="#6ee7b7" font-size="10" font-weight="700">Resolve Blit</text>
+        <text x="252" y="142" text-anchor="middle" fill="#94a3b8" font-size="9">glBlitNamed-</text>
+        <text x="252" y="166" text-anchor="middle" fill="#94a3b8" font-size="9">Framebuffer</text>
+        <text x="252" y="178" text-anchor="middle" fill="#94a3b8" font-size="9">(GL_NEAREST)</text>
+
+        <!-- Resolve FBO box -->
+        <rect x="298" y="76" width="194" height="174" rx="8" fill="#161c26" stroke="#34d399" stroke-width="1.3"/>
+        <text x="395" y="96" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">t-&gt;resolve.fbo</text>
+        <text x="395" y="111" text-anchor="middle" fill="#94a3b8" font-size="9.5">Single-sample target</text>
+        <rect x="310" y="124" width="170" height="62" rx="5" fill="#0b0f16" stroke="#60a5fa" stroke-width="1.2"/>
+        <text x="395" y="144" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">resolve.tex</text>
+        <text x="395" y="160" text-anchor="middle" fill="#cbd5e1" font-size="9.5">GL_COLOR_ATTACHMENT0</text>
+        <text x="395" y="175" text-anchor="middle" fill="#34d399" font-size="9.5">1 sample / px (averaged)</text>
+        <rect x="310" y="196" width="170" height="42" rx="5" fill="#0b0f16" stroke="#2a3345"/>
+        <text x="395" y="214" text-anchor="middle" fill="#cbd5e1" font-size="10">render_target_tex(t)</text>
+        <text x="395" y="229" text-anchor="middle" fill="#94a3b8" font-size="9">sampled via uv_fbo()</text>
+
+        <!-- Footer note Panel A -->
+        <rect x="32" y="264" width="460" height="70" rx="6" fill="#0b0f16" stroke="#2a3345"/>
+        <text x="44" y="284" fill="#e2e8f0" font-size="10.5" font-weight="600">Why two FBOs?</text>
+        <text x="44" y="302" fill="#94a3b8" font-size="10">1. Draw calls rasterize into N-sample RBOs for smooth polygon edges.</text>
+        <text x="44" y="319" fill="#94a3b8" font-size="10">2. render_target_end() resolves N&#x2192;1 samples into resolve.tex for sampler2D.</text>
+
+        <!-- Panel B: Mip Pyramid + GL 4.5 Feedback Loop Avoidance -->
+        <rect x="526" y="16" width="498" height="333" rx="8" fill="#111622" stroke="#2a3345"/>
+        <text x="542" y="40" fill="#f8fafc" font-size="13" font-weight="700">(B) Max-Height Mip Pyramid &amp; Feedback-Loop Exclusion</text>
+        <text x="542" y="57" fill="#94a3b8" font-size="10.5">light_gl_build_mips() + GL 4.5 &#xA7;9.3.1 (GL_RG16F height.tex)</text>
+
+        <!-- Mip levels stacked -->
+        <rect x="546" y="80" width="176" height="46" rx="5" fill="#161c26" stroke="#60a5fa" stroke-width="1.3"/>
+        <text x="634" y="100" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">Mip 0: W &#xD7; H</text>
+        <text x="634" y="116" text-anchor="middle" fill="#94a3b8" font-size="9.5">Full-res (height, opacity)</text>
+
+        <rect x="568" y="142" width="132" height="44" rx="5" fill="#161c26" stroke="#34d399" stroke-width="1.4"/>
+        <text x="634" y="161" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">Mip lvl &#x2212; 1</text>
+        <text x="634" y="177" text-anchor="middle" fill="#cbd5e1" font-size="9.5">BASE = MAX = lvl &#x2212; 1</text>
+
+        <rect x="590" y="204" width="88" height="44" rx="5" fill="#161c26" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="634" y="223" text-anchor="middle" fill="#fcd34d" font-size="11" font-weight="700">Mip lvl</text>
+        <text x="634" y="238" text-anchor="middle" fill="#cbd5e1" font-size="9.5">FBO attach lvl</text>
+
+        <rect x="614" y="254" width="40" height="30" rx="5" fill="#161c26" stroke="#64748b"/>
+        <text x="634" y="273" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">1&#xD7;1</text>
+
+        <!-- Downsample arrows -->
+        <line x1="634" y1="126" x2="634" y2="140" stroke="#60a5fa" stroke-width="1.5" marker-end="url(#arr2-blue)"/>
+        <line x1="634" y1="186" x2="634" y2="202" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr2-amber)"/>
+        <line x1="634" y1="248" x2="634" y2="253" stroke="#60a5fa" stroke-width="1.5" stroke-dasharray="3,2"/>
+
+        <!-- Right side explanation box in Panel B -->
+        <rect x="742" y="80" width="266" height="170" rx="7" fill="#161c26" stroke="#2a3345"/>
+        <text x="756" y="102" fill="#6ee7b7" font-size="11" font-weight="700">Read Set (Sampler u_src_tex)</text>
+        <text x="756" y="119" fill="#cbd5e1" font-size="10">GL_TEXTURE_BASE_LEVEL = lvl &#x2212; 1</text>
+        <text x="756" y="135" fill="#cbd5e1" font-size="10">GL_TEXTURE_MAX_LEVEL  = lvl &#x2212; 1</text>
+        <text x="756" y="151" fill="#94a3b8" font-size="9.5">texelFetch(..., 0) reads level BASE (lvl&#x2212;1)</text>
+
+        <line x1="756" y1="164" x2="994" y2="164" stroke="#2a3345"/>
+
+        <text x="756" y="185" fill="#fcd34d" font-size="11" font-weight="700">Write Set (height.mip_fbo)</text>
+        <text x="756" y="202" fill="#cbd5e1" font-size="10">glNamedFramebufferTexture(..., lvl)</text>
+        <text x="756" y="218" fill="#94a3b8" font-size="9.5">Read &#x2229; Write = {lvl&#x2212;1} &#x2229; {lvl} = &#x2205;</text>
+        <text x="756" y="235" fill="#34d399" font-size="10" font-weight="600">&#x21D2; Zero feedback loop!</text>
+
+        <!-- Bracket connectors from right box to mip boxes -->
+        <line x1="742" y1="158" x2="704" y2="158" stroke="#34d399" stroke-width="1.6" marker-end="url(#arr2-green)"/>
+        <line x1="742" y1="226" x2="682" y2="226" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#arr2-amber)"/>
+
+        <!-- Footer note Panel B -->
+        <rect x="542" y="294" width="466" height="44" rx="6" fill="#0b0f16" stroke="#2a3345"/>
+        <text x="554" y="313" fill="#94a3b8" font-size="10">After the loop, restore BASE_LEVEL = 0 and MAX_LEVEL = levels &#x2212; 1</text>
+        <text x="554" y="328" fill="#94a3b8" font-size="10">so pass 3 raymarching can sample the entire mipmap pyramid.</text>
+      </svg>
+    </div>
+
+    <h3 id="sec2-targets">FBO, RBO, MSAA &amp; Attachments</h3>
+    <ul>
+      <li>
+        <strong>FBO (Framebuffer Object):</strong> A lightweight container that groups renderable
+        <em>attachments</em> (color, depth, stencil). FBO <code>0</code> is the OS window's default
+        backbuffer; any non-zero FBO created by <code>glCreateFramebuffers()</code> renders offscreen.
+        Before drawing, Locus checks <code>glCheckNamedFramebufferStatus(fbo, GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE</code>.
+      </li>
+      <li>
+        <strong>Attachments:</strong> Slots on an FBO such as <code>GL_COLOR_ATTACHMENT0</code>
+        (where fragment shader <code>out vec4</code> writes go) and <code>GL_STENCIL_ATTACHMENT</code>
+        (8-bit per-pixel mask used for clipping or masking).
+      </li>
+      <li>
+        <strong>RBO (Renderbuffer Object):</strong> Image memory formatted strictly for FBO attachments
+        (not shaders). In <code>src/engine/render_target.c</code>, <code>msaa.color_rbo</code> and
+        <code>stencil_rbo</code> are RBOs because hardware drivers store multisample buffers in compressed
+        tile formats that cannot be bound directly to a <code>sampler2D</code>.
+      </li>
+      <li>
+        <strong>MSAA &amp; Resolve Blit:</strong> Multisample anti-aliasing evaluates fragment coverage at
+        <code>N</code> sub-pixel sample points per pixel (<code>GLFW_SAMPLES = 4</code> on the window;
+        <code>glNamedRenderbufferStorageMultisample()</code> on offscreen targets) while running the fragment
+        shader only once per pixel on smooth interiors. At <code>render_target_end()</code>,
+        <code>glBlitNamedFramebuffer()</code> averages the <code>N</code> samples down into <code>resolve.tex</code>
+        using <code>GL_NEAREST</code> (required by GL 4.5 for same-size multisample resolves).
+      </li>
+    </ul>
+
+    <h3 id="sec2-tex">Textures, Texels, UV/ST, Wrap, Filter &amp; Mipmaps</h3>
+    <ul>
+      <li>
+        <strong>Texel:</strong> A single pixel element inside a GPU texture (distinct from a screen pixel
+        in the viewport).
+      </li>
+      <li>
+        <strong>UV / ST:</strong> Normalized 2D texture coordinates where <code>u</code> (OpenGL wrap axis
+        <code>S</code>) runs horizontally and <code>v</code> (axis <code>T</code>) runs vertically across
+        <code>[0, 1]</code>.
+      </li>
+      <li>
+        <strong>Sampler &amp; Texture Unit:</strong> Shaders declare <code>layout(binding = k) uniform sampler2D</code>.
+        On the CPU, <code>glBindTextureUnit(k, tex)</code> connects texture handle <code>tex</code> to unit
+        <code>k</code> (e.g. unit <code>0</code> for albedo/height, unit <code>1</code> for lightmap in
+        <code>light_composite.frag</code>, units <code>4</code> &amp; <code>5</code> for AO &amp; roof mask in
+        <code>light_accum.frag</code>).
+      </li>
+      <li>
+        <strong>Wrap &amp; Filter Modes (<code>src/engine/textures.c</code>):</strong>
+        <ul>
+          <li><code>GL_CLAMP_TO_EDGE</code> (default): clamps out-of-range UVs to border texels without bleeding.</li>
+          <li><code>GL_REPEAT</code> / <code>GL_MIRRORED_REPEAT</code>: tiles textures seamlessly (used by stroked paths and tiled polygon fills).</li>
+          <li><code>GL_NEAREST</code> vs. <code>GL_LINEAR</code>: point-sampling (crisp pixel art or exact height texels) vs. bilinear 2&#xD7;2 interpolation.</li>
+          <li><code>GL_LINEAR_MIPMAP_LINEAR</code> (trilinear) vs. <code>GL_NEAREST_MIPMAP_NEAREST</code> (exact mip level lookup without cross-level blending, required for conservative max-height raymarching).</li>
+        </ul>
+      </li>
+      <li>
+        <strong>Mipmap Pyramid &amp; LOD:</strong> A chain of downsampled images from level <code>0</code>
+        (<code>W &#xD7; H</code>) up to <code>1 &#xD7; 1</code> (<code>stdc_bit_width(max(w, h))</code> levels).
+        Standard textures call <code>glGenerateTextureMipmap(tex)</code> (box-filter average), whereas
+        <code>light_mip.frag</code> builds a conservative <code>max()</code> pyramid.
+      </li>
+      <li>
+        <strong><code>texelFetch</code> vs. <code>textureLod</code>:</strong>
+        <code>texelFetch(tex, ivec2(ix, iy), lod)</code> reads one exact integer texel coordinate at mip
+        <code>lod</code> with zero filtering or wrap clamping (used in <code>light_mip.frag</code> and
+        <code>light_accum.frag</code>). <code>textureLod(tex, uv, lod)</code> uses normalized <code>[0, 1]</code>
+        UVs, applies wrap/filter modes, and skips automatic screen-derivative LOD selection.
+      </li>
+      <li>
+        <strong>Rendering Feedback Loops (GL 4.5 &#xA7;9.3.1):</strong> If a shader samples from the same texture
+        mip level currently attached to the active draw FBO, reads are undefined. Setting
+        <code>GL_TEXTURE_BASE_LEVEL = lvl - 1</code> and <code>GL_TEXTURE_MAX_LEVEL = lvl - 1</code> before
+        rendering into mip <code>lvl</code> makes the sampled level set strictly disjoint from the write attachment.
+      </li>
+    </ul>
+
+    <h3 id="sec2-formats">Internal Texture &amp; Renderbuffer Formats in Locus</h3>
+    <table>
+      <thead>
+        <tr><th>GL Format</th><th>Channels &amp; Bit Depth</th><th>Encoding / Range</th><th>Where Locus Uses It</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>GL_SRGB8_ALPHA8</code></td>
+          <td>RGBA, 8 bits/ch (32 bpp)</td>
+          <td>RGB is sRGB-encoded; Alpha is linear <code>[0, 1]</code>. GPU auto-decodes on texture read and auto-encodes when <code>GL_FRAMEBUFFER_SRGB</code> is enabled.</td>
+          <td>Default sprites/textures (<code>textures.c</code>) and color offscreen targets (<code>render_target_fmt_srgb8</code>).</td>
+        </tr>
+        <tr>
+          <td><code>GL_RGBA8</code></td>
+          <td>RGBA, 8 bits/ch (32 bpp)</td>
+          <td>Linear unsigned normalized <code>[0, 1]</code> (<code>1/255</code> steps). No sRGB conversion on read/write.</td>
+          <td>Data/linear-color textures (<code>opts.linear_color = true</code>) and <code>render_target_fmt_rgba8</code>.</td>
+        </tr>
+        <tr>
+          <td><code>GL_RGBA16F</code></td>
+          <td>RGBA, 16-bit half-float (64 bpp)</td>
+          <td>Linear IEEE 754 binary16. Max finite value is <strong><code>65504.0</code></strong>; values above overflow to <code>inf</code>.</td>
+          <td>HDR lightmaps <code>accum.tex</code> &amp; <code>static_lm.tex</code> (clamped to <code>65504.0</code> in <code>light_composite.frag</code>).</td>
+        </tr>
+        <tr>
+          <td><code>GL_RG16F</code></td>
+          <td>RG, 16-bit half-float (32 bpp)</td>
+          <td>Two linear half-float channels: <code>R</code> = object height, <code>G</code> = shadow opacity.</td>
+          <td>Mipmapped object height buffer <code>height.tex</code> (<code>light_gl.c</code>, <code>light_height.frag</code>).</td>
+        </tr>
+        <tr>
+          <td><code>GL_R8</code></td>
+          <td>Red only, 8-bit unorm (8 bpp)</td>
+          <td>Single linear scalar channel <code>[0, 1]</code>.</td>
+          <td>FreeType glyph atlas (<code>fonts.c</code>, 4 MiB) and cached contact AO texture <code>ao.tex</code> (<code>light_gl.c</code>).</td>
+        </tr>
+        <tr>
+          <td><code>GL_STENCIL_INDEX8</code></td>
+          <td>Stencil, 8-bit integer (8 bpp)</td>
+          <td>Integer mask buffer <code>0..255</code> used for stencil tests/clears.</td>
+          <td>Optional stencil RBO on window (<code>GLFW_STENCIL_BITS = 8</code>) and offscreen targets (<code>render_target.c</code>).</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 3                                                             -->
+  <!-- ===================================================================== -->
+  <section id="sec3-coords">
+    <h2>3. Coordinate Spaces &amp; Rasterization</h2>
+
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        2D UI and game engines naturally think <strong>top-down</strong>: <code>(0, 0)</code> is the
+        top-left corner and <code>+Y</code> points downward. OpenGL thinks <strong>bottom-up</strong>:
+        NDC <code>(-1, -1)</code>, <code>glScissor</code>, and FBO texture row <code>0</code> all sit at the
+        bottom. Every draw in Locus bridges these two conventions cleanly at the shader/API boundary.
+      </p>
+    </div>
+
+    <div class="diagram" id="diag-coords">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 310" width="1040" height="310" font-family="ui-sans-serif, system-ui, sans-serif">
+        <defs>
+          <marker id="arr3-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#60a5fa"/>
+          </marker>
+          <marker id="arr3-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="arr3-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+        </defs>
+
+        <rect width="1040" height="310" rx="10" fill="#0b0f16" stroke="#2a3345"/>
+
+        <!-- Box 1: Locus Y-down World/DIP/Pixel Space -->
+        <rect x="16" y="16" width="320" height="278" rx="8" fill="#111622" stroke="#2a3345"/>
+        <text x="32" y="39" fill="#93c5fd" font-size="12.5" font-weight="700">1. Locus Y-Down (DIP / Pixel)</text>
+        <text x="32" y="55" fill="#94a3b8" font-size="10">render_scissor_rect(), quad.vert inputs</text>
+
+        <rect x="52" y="82" width="236" height="148" rx="4" fill="#161c26" stroke="#60a5fa" stroke-width="1.3"/>
+        <circle cx="52" cy="82" r="4" fill="#60a5fa"/>
+        <text x="62" y="100" fill="#93c5fd" font-size="10" font-weight="700">(0, 0) top-left</text>
+        <line x1="52" y1="82" x2="114" y2="82" stroke="#60a5fa" stroke-width="2" marker-end="url(#arr3-blue)"/>
+        <text x="118" y="75" fill="#93c5fd" font-size="10" font-weight="700">+X</text>
+        <line x1="52" y1="82" x2="52" y2="140" stroke="#60a5fa" stroke-width="2" marker-end="url(#arr3-blue)"/>
+        <text x="30" y="148" fill="#93c5fd" font-size="10" font-weight="700">+Y</text>
+
+        <!-- Sample clip rect inside -->
+        <rect x="128" y="108" width="110" height="62" fill="#2563eb" fill-opacity="0.22" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="183" y="136" text-anchor="middle" fill="#fcd34d" font-size="10.5" font-weight="700">clip rect</text>
+        <text x="183" y="152" text-anchor="middle" fill="#cbd5e1" font-size="9.5">[px0..px1] &#xD7; [py0..py1]</text>
+        <text x="170" y="248" text-anchor="middle" fill="#cbd5e1" font-size="10">glScissor y = vp.h &#x2212; py1</text>
+        <text x="170" y="266" text-anchor="middle" fill="#94a3b8" font-size="9.5">bottom-left origin for GL scissor</text>
+
+        <!-- Box 2: OpenGL Bottom-Up NDC [-1, +1] -->
+        <rect x="358" y="16" width="320" height="278" rx="8" fill="#111622" stroke="#2a3345"/>
+        <text x="374" y="39" fill="#6ee7b7" font-size="12.5" font-weight="700">2. OpenGL Y-Up NDC [-1, +1]&#xB2;</text>
+        <text x="374" y="55" fill="#94a3b8" font-size="10">gl_Position = vec4(ndc.x, -ndc.y, 0, 1)</text>
+
+        <rect x="400" y="76" width="236" height="154" rx="4" fill="#161c26" stroke="#34d399" stroke-width="1.3"/>
+        <!-- Axes crossing at center (518, 153) -->
+        <line x1="400" y1="153" x2="636" y2="153" stroke="#2a3345" stroke-dasharray="4,3"/>
+        <line x1="518" y1="76" x2="518" y2="230" stroke="#2a3345" stroke-dasharray="4,3"/>
+        <circle cx="518" cy="153" r="3.5" fill="#cbd5e1"/>
+        <text x="525" y="148" fill="#cbd5e1" font-size="9.5">(0, 0)</text>
+
+        <!-- Origin bottom-left (-1,-1) -->
+        <circle cx="400" cy="230" r="4" fill="#34d399"/>
+        <text x="408" y="222" fill="#6ee7b7" font-size="10" font-weight="700">(&#x2212;1, &#x2212;1) bottom-left</text>
+        <text x="630" y="92" text-anchor="end" fill="#6ee7b7" font-size="10" font-weight="700">(+1, +1) top-right</text>
+
+        <!-- Upward +Y arrow from center -->
+        <line x1="518" y1="153" x2="518" y2="96" stroke="#34d399" stroke-width="2" marker-end="url(#arr3-green)"/>
+        <text x="526" y="102" fill="#6ee7b7" font-size="10">+Y</text>
+        <line x1="518" y1="153" x2="578" y2="153" stroke="#34d399" stroke-width="2" marker-end="url(#arr3-green)"/>
+        <text x="584" y="157" fill="#6ee7b7" font-size="10">+X</text>
+
+        <text x="518" y="250" text-anchor="middle" fill="#cbd5e1" font-size="10">y_ndc = 1 &#x2212; 2 &#xB7; (y_px / vp.h)</text>
+        <text x="518" y="268" text-anchor="middle" fill="#94a3b8" font-size="9.5">Viewport maps [&#x2212;1, +1] back to pixels</text>
+
+        <!-- Box 3: FBO Texture uv_fbo() Flip -->
+        <rect x="700" y="16" width="324" height="278" rx="8" fill="#111622" stroke="#2a3345"/>
+        <text x="716" y="39" fill="#fcd34d" font-size="12.5" font-weight="700">3. FBO Texture &amp; uv_fbo() Flip</text>
+        <text x="716" y="55" fill="#94a3b8" font-size="10">types.h: uv_fbo() = (0, 1, 1, 0)</text>
+
+        <rect x="744" y="76" width="236" height="154" rx="4" fill="#161c26" stroke="#fbbf24" stroke-width="1.3"/>
+        <text x="862" y="96" text-anchor="middle" fill="#fcd34d" font-size="10.5" font-weight="700">Top of FBO image: v = 1.0</text>
+        <text x="862" y="114" text-anchor="middle" fill="#94a3b8" font-size="9.5">(written at NDC y = +1)</text>
+        <!-- Upright F letter inside to show orientation -->
+        <text x="862" y="172" text-anchor="middle" fill="#e2e8f0" font-size="34" font-weight="700">F</text>
+        <text x="862" y="206" text-anchor="middle" fill="#94a3b8" font-size="9.5">(written at NDC y = &#x2212;1, row 0)</text>
+        <text x="862" y="222" text-anchor="middle" fill="#fcd34d" font-size="10.5" font-weight="700">Bottom of FBO image: v = 0.0</text>
+
+        <text x="862" y="250" text-anchor="middle" fill="#cbd5e1" font-size="10">Quad top samples v0 = 1.0; bottom samples v1 = 0.0</text>
+        <text x="862" y="268" text-anchor="middle" fill="#94a3b8" font-size="9.5">CPU images upload row 0 at top &#x2192; uv_top_down() (0..1)</text>
+      </svg>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Coordinate Conversions</div>
+      <table>
+        <tr><td>x_px, y_px</td><td>Top-down screen/framebuffer pixel coordinates, with (0, 0) at top-left and y_px increasing downward [px]</td></tr>
+        <tr><td>vp.w, vp.h</td><td>Active viewport width and height in physical framebuffer pixels (<code>u_viewport</code> in shaders) [px]</td></tr>
+        <tr><td>x_ndc, y_ndc</td><td>Normalized Device Coordinates in [&#x2212;1, +1]&#xB2;, with (&#x2212;1, &#x2212;1) at bottom-left [dimensionless]</td></tr>
+        <tr><td>px0, px1, py0, py1</td><td>Integer-snapped top-down pixel bounds of a clip rectangle (<code>floor</code> on min, <code>ceil</code> on max) [px]</td></tr>
+        <tr><td>x_sc, y_sc, w_sc, h_sc</td><td>Bottom-up rectangle passed to <code>glScissor(x_sc, y_sc, w_sc, h_sc)</code> [px]</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>x</mi><mtext>ndc</mtext></msub>
+          <mo>=</mo>
+          <mn>2</mn><mo>&#x22C5;</mo>
+          <mfrac><msub><mi>x</mi><mtext>px</mtext></msub><msub><mi>vp</mi><mi>w</mi></msub></mfrac>
+          <mo>&#x2212;</mo><mn>1</mn>
+          <mo>,</mo><mspace width="1.8em"/>
+          <msub><mi>y</mi><mtext>ndc</mtext></msub>
+          <mo>=</mo>
+          <mn>1</mn><mo>&#x2212;</mo>
+          <mn>2</mn><mo>&#x22C5;</mo>
+          <mfrac><msub><mi>y</mi><mtext>px</mtext></msub><msub><mi>vp</mi><mi>h</mi></msub></mfrac>
+          <mo>,</mo><mspace width="1.8em"/>
+          <msub><mi>y</mi><mtext>sc</mtext></msub>
+          <mo>=</mo>
+          <msub><mi>vp</mi><mi>h</mi></msub><mo>&#x2212;</mo><msub><mi>py</mi><mn>1</mn></msub>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Notice that <code>glScissor</code> anchors <code>(x_sc, y_sc)</code> at the <em>bottom-left</em> corner,
+        so top-down bottom edge <code>py1</code> becomes <code>vp.h - py1</code> in <code>render_scissor_rect()</code>.
+      </div>
+    </div>
+
+    <h3 id="sec3-terms">Spaces, Rasterization &amp; Drawing Patterns</h3>
+    <table>
+      <thead>
+        <tr><th>Term</th><th>Plain-English Meaning</th><th>Locus Details</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>DIP &amp; HiDPI Scale</strong></td>
+          <td>A <em>Device-Independent Pixel</em> is a logical UI unit (~1/96 in). On a 2&#xD7; Retina/4K monitor, <code>scale = 2.0</code> means 1 DIP equals 2&#xD7;2 physical pixels.</td>
+          <td><code>glfwGetWindowSize()</code> returns DIPs; <code>glfwGetFramebufferSize()</code> returns physical pixels; <code>glfwGetWindowContentScale()</code> (and <code>GLFW_SCALE_FRAMEBUFFER</code>) provides <code>engine_scale</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Viewport</strong></td>
+          <td>The active rectangle of framebuffer pixels that NDC <code>[-1, +1]&#xB2;</code> maps onto.</td>
+          <td><code>glViewport(0, 0, w, h)</code> in <code>render_target.c</code> &amp; <code>light_gl.c</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Scissor</strong></td>
+          <td>A fast rectangular pixel discard box applied after rasterization. Unlike projections, scissor coordinates are always bottom-up physical pixels.</td>
+          <td><code>render_clip_push()</code> pushes a top-down DIP rect; <code>render_scissor_rect()</code> converts it and calls <code>glScissor()</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Clip Space &amp; NDC</strong></td>
+          <td>Vertex shaders output 4D <em>clip space</em> <code>gl_Position = (x, y, z, w)</code>. The GPU clips triangles against <code>&#x2212;w &#x2264; x, y, z &#x2264; +w</code> and divides by <code>w</code> to get 3D <em>NDC</em> <code>[-1, +1]&#xB3;</code>. For 2D orthographic Locus draws, <code>w = 1.0</code>.</td>
+          <td>Returning <code>vec4(-2.0, -2.0, 0.0, 1.0)</code> in <code>light_accum.vert</code> culls empty clipped lights before rasterization.</td>
+        </tr>
+        <tr>
+          <td><strong>Fragment</strong></td>
+          <td>A candidate pixel (plus interpolated varyings) produced when a triangle covers a pixel center (or sample). May be discarded before reaching the framebuffer.</td>
+          <td>Evaluated per pixel by <code>quad_prim.frag</code>, <code>mesh.frag</code>, <code>light_accum.frag</code>, etc.</td>
+        </tr>
+        <tr>
+          <td><strong><code>uv_fbo()</code> Flip</strong></td>
+          <td>OpenGL renders NDC <code>y = -1</code> (bottom) into row <code>0</code> of an FBO texture, whereas CPU PNGs store row <code>0</code> at the top.</td>
+          <td><code>src/engine/types.h</code> defines <code>uv_fbo()</code> as <code>(0, 1, 1, 0)</code> so <code>render_target_draw()</code> samples FBOs right-side up.</td>
+        </tr>
+        <tr>
+          <td><strong>Instanced Drawing</strong></td>
+          <td>Issuing <code>K</code> copies of a template primitive in one draw call via <code>glDrawArraysInstanced(GL_TRIANGLES, 0, 6, K)</code>. Each copy gets a unique <code>gl_InstanceID &#x2208; [0, K-1]</code>.</td>
+          <td><code>light_gl_run_static()</code> &amp; <code>light_gl_run_dyn()</code> draw one instanced bounding quad per local light using <code>u_light_base + uint(gl_InstanceID)</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>3-Vertex Fullscreen Triangle</strong></td>
+          <td>Instead of drawing a 2-triangle quad (6 vertices) to cover the screen, draw <strong>one oversized triangle</strong>: <code>(-1, -1)</code>, <code>(3, -1)</code>, <code>(-1, 3)</code>. Hardware clipping trims it cleanly to <code>[-1, +1]&#xB2;</code>, eliminating the shared diagonal seam where 2&#xD7;2 pixel quads would run twice (overdraw) and confuse derivatives.</td>
+          <td>Used in <code>res/shaders/light_fs.vert</code> (<code>light_mip</code>, <code>light_ao</code>) and <code>res/shaders/light_accum.vert</code> (ambient &amp; sun passes) with <code>glDrawArrays(GL_TRIANGLES, 0, 3)</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 4                                                             -->
+  <!-- ===================================================================== -->
+  <section id="sec4-shaders">
+    <h2>4. Shaders, Memory Layouts (<code>std430</code>) &amp; GLSL</h2>
+
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        C structs on the CPU and GLSL structs on the GPU share raw bytes with zero runtime
+        reflection. If C puts a <code>float</code> at byte offset 12 while GLSL expects it at byte
+        offset 16, every field shifts silently into garbage. Locus avoids alignment traps by
+        packing every SSBO struct into explicit 16-byte <code>vec4</code> / <code>uvec4</code> rows
+        guarded by C23 <code>static_assert</code>.
+      </p>
+    </div>
+
+    <h3 id="sec4-glsl">GLSL <code>#version 450 core</code> Pipeline Concepts</h3>
+    <ul>
+      <li>
+        <strong>Vertex &amp; Fragment Stages:</strong> <code>src/engine/shaders.c</code> embeds GLSL
+        source directly into the binary with C23 <code>#embed</code>, compiles each stage with
+        <code>glCompileShader()</code>, and links them into a program. The vertex shader runs once
+        per vertex (e.g. 6 times per quad); the fragment shader runs once per covered pixel.
+      </li>
+      <li>
+        <strong>Uniforms:</strong> Read-only variables constant across an entire draw call
+        (e.g. <code>uniform vec2 u_viewport</code>, <code>uniform uint u_flags</code>).
+      </li>
+      <li>
+        <strong>Attributes (<code>in</code> in vertex shader):</strong> Per-vertex inputs fed by a
+        configured VAO/VBO (e.g. <code>mesh.vert</code> inputs <code>pos</code>, <code>uv</code>,
+        <code>edge</code>, <code>rgba</code>).
+      </li>
+      <li>
+        <strong>Varyings (<code>out</code> &#x2192; <code>in</code>, <code>flat</code>):</strong>
+        Values passed from vertex shader to fragment shader. By default, hardware interpolates them
+        barycentrically across each triangle (<code>v_uv</code>, <code>v_local</code>). Marking a varying
+        <code>flat</code> (required for integers like <code>flat out uvec4 v_meta</code> and used on
+        <code>v_rect</code>, <code>v_aux0</code>, <code>v_aux1</code> in <code>quad.vert</code>) copies the
+        provoking vertex's value unchanged without wasting interpolation hardware.
+      </li>
+      <li>
+        <strong><code>std430</code> vs. <code>std140</code> Alignment:</strong>
+        <ul>
+          <li><code>std140</code> (for UBOs): rounds array strides and struct sizes up to multiples of <strong>16 bytes</strong> (a <code>float[]</code> array wastes 12 bytes per element!).</li>
+          <li><code>std430</code> (for SSBOs): tightens scalar and <code>vec2</code> array strides to their natural alignment (4 B / 8 B), <strong>except <code>vec3</code> still has 16-byte alignment</strong>.</li>
+          <li><strong>Locus rule:</strong> Never put bare <code>vec3</code> or odd floats in shared SSBO structs. Pack every struct into 16-byte <code>vec4</code> / <code>uvec4</code> rows and assert exact size in C:</li>
+        </ul>
+      </li>
+    </ul>
+
+    <pre><code>// C side (src/engine/render.c &amp; src/engine/light_gl.c)
+struct gpu_quad { float rect[4]; float aux0[4]; float aux1[4]; uint32_t meta[4]; };
+static_assert(sizeof(struct gpu_quad) == 64);
+
+struct gpu_wall { float ab[4]; float h_op_bleed[4]; float tint[4]; };
+static_assert(sizeof(struct gpu_wall) == 48);
+
+struct gpu_light { float pos_z_rs[4]; float rad_core_k[4]; float dir_spread_soft[4];
+                   float col_center[4]; float col_edge[4]; uint32_t wall_slice[4]; };
+static_assert(sizeof(struct gpu_light) == 96);
+
+// GLSL side (res/shaders/quad.vert)
+layout(std430, binding = 0) readonly buffer quad_buf { gpu_quad quads[]; };</code></pre>
+
+    <h3 id="sec4-builtins">Derivatives, <code>discard</code>, Swizzling &amp; Built-ins</h3>
+    <table>
+      <thead>
+        <tr><th>GLSL Feature</th><th>How It Works</th><th>Locus Example</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong><code>dFdx(p)</code>, <code>dFdy(p)</code>, <code>fwidth(p)</code></strong></td>
+          <td>GPUs always shade fragments in 2&#xD7;2 pixel quads so adjacent pixels can subtract values: <code>dFdx</code> is horizontal change per pixel, <code>dFdy</code> is vertical change, and <code>fwidth(p) = abs(dFdx(p)) + abs(dFdy(p))</code> approximates change across 1 pixel regardless of zoom.</td>
+          <td><code>mesh.frag</code> uses <code>fwidth(v_edge)</code> for 1-pixel anti-aliased ribbon edges; <code>quad_font.frag</code> uses <code>fwidth(sample_r)</code> for zoom-invariant SDF text.</td>
+        </tr>
+        <tr>
+          <td><strong><code>discard</code></strong></td>
+          <td>Aborts the current fragment immediately so it writes nothing to color, depth, or stencil buffers.</td>
+          <td><code>light_height.frag</code> executes <code>if (alpha &lt; u_params.z) discard;</code> so transparent sprite margins do not stamp false shadow heights.</td>
+        </tr>
+        <tr>
+          <td><strong>Swizzling</strong></td>
+          <td>Reordering or slicing vector components with <code>.xyzw</code> or <code>.rgba</code> syntax (e.g. <code>q.rect.zw</code>, <code>c.rgb</code>, <code>texel.rg</code>).</td>
+          <td>Used everywhere in GLSL to unpack packed <code>vec4</code> rows without extra temporaries.</td>
+        </tr>
+        <tr>
+          <td><strong><code>gl_Position</code></strong></td>
+          <td>Vertex shader output: clip-space <code>vec4(x, y, z, w)</code> telling the rasterizer where the vertex sits.</td>
+          <td>Mapped from top-down pixel or world coordinates to bottom-up NDC in <code>quad.vert</code> &amp; <code>light_accum.vert</code>.</td>
+        </tr>
+        <tr>
+          <td><strong><code>gl_FragCoord</code></strong></td>
+          <td>Fragment shader input: pixel center coordinates <code>(x + 0.5, y + 0.5)</code> in bottom-up window/FBO space.</td>
+          <td><code>ivec2(gl_FragCoord.xy)</code> indexes exact output pixels in <code>light_mip.frag</code> &amp; <code>light_accum.frag</code>.</td>
+        </tr>
+        <tr>
+          <td><strong><code>gl_VertexID</code></strong></td>
+          <td>Vertex shader integer input: index of the current vertex within the draw call (<code>0, 1, 2, ...</code>).</td>
+          <td><code>quad.vert</code> computes <code>quad_id = uint(gl_VertexID) / 6u</code> and <code>corner_idx = uint(gl_VertexID) % 6u</code> to pull quads without a VBO.</td>
+        </tr>
+        <tr>
+          <td><strong><code>gl_InstanceID</code></strong></td>
+          <td>Vertex shader integer input: index of the current instance in <code>glDrawArraysInstanced</code>.</td>
+          <td><code>light_accum.vert</code> computes <code>u_light_base + uint(gl_InstanceID)</code> to fetch each local light from <code>lights[]</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout-amber">
+      <strong>Derivative Rule (Uniform Control Flow):</strong> Because <code>fwidth()</code> exchanges
+      values between the 4 pixels of a 2&#xD7;2 hardware quad, calling it inside a divergent
+      <code>if</code> branch (where some pixels in the 2&#xD7;2 block skip the branch) yields undefined
+      derivatives. In <code>mesh.frag</code> and <code>quad_font.frag</code>, <code>u_flags</code> and
+      <code>v_aux1.z</code> are uniform across the whole primitive, keeping derivatives valid.
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 5                                                             -->
+  <!-- ===================================================================== -->
+  <section id="sec5-color-light">
+    <h2>5. Color Space, Blending &amp; Lighting Jargon</h2>
+
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        Monitors display gamma-compressed <strong>sRGB</strong> values, but physically accurate
+        alpha blending and light addition only work in <strong>linear</strong> light space with
+        <strong>premultiplied alpha</strong>. Locus converts incoming sRGB bytes to linear
+        premultiplied floats on upload/unpack, blends and accumulates lighting linearly (even in HDR
+        above <code>1.0</code>), and tone-maps back to sRGB only at final presentation.
+      </p>
+    </div>
+
+    <h3 id="sec5-color">sRGB vs. Linear, <code>GL_FRAMEBUFFER_SRGB</code> &amp; Premultiplied Alpha</h3>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Color Encoding &amp; Premultiplication</div>
+      <table>
+        <tr><td>c_srgb</td><td>Normalized straight sRGB channel in [0, 1] unpacked from 8-bit <code>RGBA8</code> [dimensionless]</td></tr>
+        <tr><td>c_lin</td><td>Linear-light intensity in [0, 1] matching physical photon energy ratios [dimensionless]</td></tr>
+        <tr><td>a</td><td>Straight pixel opacity (alpha) in [0, 1] [dimensionless]</td></tr>
+        <tr><td>C_premul</td><td>Premultiplied linear color vector <code>(c_lin.rgb &#xB7; a, a)</code> emitted by all Locus color shaders</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>c</mi><mtext>lin</mtext></msub>
+          <mo>=</mo>
+          <mrow>
+            <mo>{</mo>
+            <mtable>
+              <mtr>
+                <mtd><mfrac><msub><mi>c</mi><mtext>srgb</mtext></msub><mn>12.92</mn></mfrac></mtd>
+                <mtd><mtext>if&#xA0;</mtext><msub><mi>c</mi><mtext>srgb</mtext></msub><mo>&#x2264;</mo><mn>0.04045</mn></mtd>
+              </mtr>
+              <mtr>
+                <mtd><msup><mrow><mo>(</mo><mfrac><mrow><msub><mi>c</mi><mtext>srgb</mtext></msub><mo>+</mo><mn>0.055</mn></mrow><mn>1.055</mn></mfrac><mo>)</mo></mrow><mn>2.4</mn></msup></mtd>
+                <mtd><mtext>otherwise</mtext></mtd>
+              </mtr>
+            </mtable>
+          </mrow>
+          <mo>,</mo><mspace width="1.8em"/>
+          <msub><mi>C</mi><mtext>premul</mtext></msub>
+          <mo>=</mo>
+          <mrow><mo>(</mo><mrow><msub><mi>c</mi><mtext>lin</mtext></msub><mo>&#xB7;</mo><mi>a</mi></mrow><mo>,</mo><mi>a</mi><mo>)</mo></mrow>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        IEC 61966-2-1 sRGB decode implemented in <code>unpack_srgb_premul()</code> (<code>quad.vert</code>)
+        and <code>textures_premul_px()</code> (<code>textures.c</code>).
+      </div>
+    </div>
+
+    <ul>
+      <li>
+        <strong><code>GL_FRAMEBUFFER_SRGB</code>:</strong> Enabled by default in <code>render_init()</code>.
+        When drawing to an sRGB-capable target (the window or <code>GL_SRGB8_ALPHA8</code> FBO), the GPU
+        linearizes the destination pixel before blending and encodes the blended linear result back into
+        sRGB on write. Passes writing raw data or HDR floats (<code>light_height</code>, <code>light_mip</code>,
+        <code>light_ao</code>, <code>light_accum</code>) explicitly call <code>glDisable(GL_FRAMEBUFFER_SRGB)</code>.
+      </li>
+      <li>
+        <strong>Premultiplied Alpha:</strong> Storing <code>(R&#xB7;&#x3B1;, G&#xB7;&#x3B1;, B&#xB7;&#x3B1;, &#x3B1;)</code>
+        prevents dark halos when bilinear texture filtering interpolates an opaque edge against transparent
+        black <code>(0,0,0,0)</code>, and makes Porter-Duff compositing associative across offscreen FBOs.
+      </li>
+    </ul>
+
+    <h3 id="sec5-blend">Blend Equations &amp; All 5 Locus Blend Modes</h3>
+    <p>
+      For normal color drawing, Locus keeps <code>glBlendEquation(GL_FUNC_ADD)</code> active and switches
+      weights in <code>render_apply_blend()</code> (<code>src/engine/render.c</code>). For height stamping
+      (<code>light_gl_stamp_height()</code>), it switches to <code>glBlendEquation(GL_MAX)</code> with
+      <code>glBlendFunc(GL_ONE, GL_ONE)</code> so overlapping tall objects retain the maximum height regardless
+      of draw order.
+    </p>
+    <table>
+      <thead>
+        <tr><th>Mode (<code>render_blend</code>)</th><th>OpenGL Blend Call</th><th>Result (<code>S</code> = source, <code>D</code> = dest)</th><th>Purpose</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>render_blend_over</code></td>
+          <td><code>glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)</code></td>
+          <td><code>S + D &#xB7; (1 &#x2212; S<sub>a</sub>)</code></td>
+          <td>Standard premultiplied alpha-over compositing.</td>
+        </tr>
+        <tr>
+          <td><code>render_blend_add</code></td>
+          <td><code>glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE)</code></td>
+          <td><code>RGB: S<sub>rgb</sub> + D<sub>rgb</sub></code>, <code>A: S<sub>a</sub>(1&#x2212;D<sub>a</sub>)+D<sub>a</sub></code></td>
+          <td>Additive glow/lights while keeping destination alpha clamped <code>&#x2264; 1.0</code>.</td>
+        </tr>
+        <tr>
+          <td><code>render_blend_mul</code></td>
+          <td><code>glBlendFunc(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA)</code></td>
+          <td><code>S &#xB7; D + D &#xB7; (1 &#x2212; S<sub>a</sub>)</code></td>
+          <td>Multiplicative shadows &amp; color tinting.</td>
+        </tr>
+        <tr>
+          <td><code>render_blend_erase</code></td>
+          <td><code>glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA)</code></td>
+          <td><code>D &#xB7; (1 &#x2212; S<sub>a</sub>)</code></td>
+          <td>Carving anti-aliased cutouts out of an FBO mask.</td>
+        </tr>
+        <tr>
+          <td><code>render_blend_copy</code></td>
+          <td><code>glBlendFunc(GL_ONE, GL_ZERO)</code></td>
+          <td><code>S</code></td>
+          <td>Raw overwrite (copies alpha &amp; RGB directly).</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 id="sec5-lighting">HDR, Albedo, Tone Mapping, SDF, AA, AO &amp; CPU Culling</h3>
+    <table>
+      <thead>
+        <tr><th>Term</th><th>Plain-English Definition</th><th>Locus Implementation</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>LDR vs. HDR</strong></td>
+          <td><em>Low Dynamic Range</em> caps colors at <code>1.0</code> (monitors); <em>High Dynamic Range</em> lets overlapping torches and sunbeams sum freely above <code>1.0</code> without clipping before tone mapping.</td>
+          <td><code>accum.tex</code> uses <code>GL_RGBA16F</code> (max <code>65504.0</code>); final output targets use <code>GL_SRGB8_ALPHA8</code> LDR.</td>
+        </tr>
+        <tr>
+          <td><strong>Albedo</strong></td>
+          <td>A surface's unlit base diffuse reflectance color (what color it looks like under neutral white light of intensity <code>1.0</code>).</td>
+          <td>Rendered into an offscreen <code>render_target</code> and bound to unit <code>0</code> (<code>u_albedo</code>) in <code>light_composite.frag</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Irradiance &amp; Radiance</strong></td>
+          <td><em>Radiance</em> is directional light energy emitted along a ray (a torch's color &#xD7; intensity). <em>Irradiance</em> (<code>E_HDR</code>) is the total incoming light arriving at a point from all lights + sun + ambient.</td>
+          <td><code>light_accum.frag</code> sums radiance contributions into <code>E_HDR</code> stored in <code>accum.tex</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Tone Mapping &amp; Soft Shoulder</strong></td>
+          <td>Compressing unbounded HDR values down into displayable <code>[0, 1]</code> LDR without harsh clipping or hue shifts.</td>
+          <td><code>light_composite.frag</code> keeps <code>max_channel &#x2264; k</code> (identity knee) untouched, then smoothly compresses highlights above <code>k</code> via <code>k + (1 &#x2212; k) &#xB7; over / (over + 1 &#x2212; k)</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>SDF (Signed Distance Field)</strong></td>
+          <td>Scalar function returning exact distance to a shape boundary (negative inside, zero on boundary, positive outside).</td>
+          <td><code>quad_prim.frag</code> evaluates rounded rects, capsules, spotlight cones, and exact ellipses; <code>quad_font.frag</code> renders crisp scaled glyphs + halos.</td>
+        </tr>
+        <tr>
+          <td><strong>AA (Anti-Aliasing)</strong></td>
+          <td>Smoothing staircase artifacts on diagonal/curved edges using subpixel coverage (4&#x00D7; MSAA) or a 1-pixel analytic SDF ramp.</td>
+          <td><code>clamp(0.5 - sd, 0, 1)</code> on <code>+1 px</code> padded quads in <code>quad_prim.frag</code>; <code>fwidth()</code> ramp in <code>mesh.frag</code>; MSAA in <code>render_target.c</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>AO (Ambient Occlusion)</strong></td>
+          <td>Contact shadowing that darkens corners near walls and tall objects by checking nearby occluders in a short radius.</td>
+          <td><code>light_ao.frag</code> writes a cached scalar factor in <code>[0, 1]</code> to <code>GL_R8</code> <code>ao.tex</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>CPU Culling</strong></td>
+          <td>Filtering out off-screen or out-of-range lights and walls on the CPU before uploading SSBOs, so the GPU does not waste cycles testing irrelevant occluders.</td>
+          <td><code>src/engine/light_cull.c</code> builds per-light bounding-circle wall index slices (<code>gpu_wall_idx[]</code>) and sun-slab slices.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    Locus Algorithm Visual References — <a href="index.html">Back to Index</a>
+  </footer>
+</div>
+<script>
+(() => {
+  const KW = new Set([
+    'struct','enum','union','typedef','const','static','inline','constexpr',
+    'return','if','else','for','while','do','switch','case','default','break',
+    'continue','sizeof','alignof','true','false','nullptr','in','out','flat',
+    'layout','readonly','buffer','uniform'
+  ]);
+  const TY = new Set([
+    'void','bool','char','short','int','long','float','double','size_t',
+    'int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t',
+    'vec2','vec3','vec4','uvec2','uvec4','ivec2','sampler2D','gpu_quad','gpu_wall','gpu_light'
+  ]);
+  const AT = new Set(['std430','binding','static_assert']);
+  const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const rx = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[a-zA-Z_]\w*|\[\[[^\]]+\]\]|"(?:\\.|[^"\\])*"|\b(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?[fFuUlL]*)\b|\b[a-zA-Z_]\w*\b/g;
+
+  for (const el of document.querySelectorAll('pre > code')) {
+    const src = el.textContent;
+    let out = '', last = 0, prevKw = '';
+    for (const m of src.matchAll(rx)) {
+      const tok = m[0], idx = m.index;
+      out += esc(src.slice(last, idx));
+      let cls = '';
+      if (tok.startsWith('/*') || tok.startsWith('//')) cls = 'tok-cm';
+      else if (tok.startsWith('#')) cls = 'tok-pp';
+      else if (tok.startsWith('[[')) cls = 'tok-at';
+      else if (tok.startsWith('"')) cls = 'tok-st';
+      else if (/^\d/.test(tok)) cls = 'tok-nu';
+      else if (KW.has(tok)) cls = 'tok-kw';
+      else if (TY.has(tok) || prevKw === 'struct' || prevKw === 'enum') cls = 'tok-ty';
+      else if (AT.has(tok)) cls = 'tok-at';
+      else if (src[idx + tok.length] === '(') cls = 'tok-fn';
+
+      out += cls ? `<span class="${cls}">${esc(tok)}</span>` : esc(tok);
+      prevKw = (cls === 'tok-kw') ? tok : '';
+      last = idx + tok.length;
+    }
+    el.innerHTML = out + esc(src.slice(last));
+  }
+})();
+</script>
+</body>
+</html>
