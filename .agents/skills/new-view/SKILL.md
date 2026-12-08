@@ -28,27 +28,34 @@ Implement concrete application views under `src/ux/ux_<name>.c`, register them i
 
 Keep all `#include`s out of `src/ux/ux_<name>.c` (managed in `src/ux.h` / `src/ux.c`) and keep internal helpers/callbacks `static`.
 
-1. **Allocate `panel` before the compound literal**: `ui_input_new(panel, cap)` requires a non-null `panel` at evaluation time. Use `ui_panel_alloc_title(dim, ui_str_c("..."))` for docked panels, `ui_panel_alloc_menu(dim)` for non-focus-stealing chrome, or omit `panel` for `ux_slot_back` canvas views.
-2. **Register tab focus**: Every widget has `struct ui_widget w` at offset `0`. Register tabbable controls in `init` with `ui_focus_register_n(panel, focus, array_len(focus))` (inputs still need this in addition to `ui_input_new(panel, ...)`).
-3. **Respect the panel event & 3-layer render contracts**:
+1. **Group UI widgets in an anonymous `ui` struct**: Place `struct ui_panel *panel` (when present) and all child `ui_*` widgets inside `struct { ... } ui;` on `struct ux_<name>`, keeping domain/view state outside it so widget names never collide with state fields and UI vs. non-UI members stay obvious (`ex->ui.name` vs. `ex->name`).
+2. **Allocate `panel` before the compound literal**: `ui_input_new(panel, cap)` requires a non-null `panel` at evaluation time. Use `ui_panel_alloc_title(dim, ui_str_c("..."))` for docked panels, `ui_panel_alloc_menu(dim)` for non-focus-stealing chrome, or omit `panel` for `ux_slot_back` canvas views.
+3. **Register tab focus**: Every widget has `struct ui_widget w` at offset `0`. Register tabbable controls in `init` with `ui_focus_register_n(panel, focus, array_len(focus))` (inputs still need this in addition to `ui_input_new(panel, ...)`).
+4. **Respect the panel event & 3-layer render contracts**:
    - `ux_event()` calls `ui_panel_event(state->panel)` before `fn.event()` and `ui_panel_event_consume(state->panel)` afterward—never call `ui_panel_event()` inside `fn.event()`.
    - `ux_render()` calls `ui_panel_render(state->panel, &layout)` which pushes **3 layers** (`bg`, `title`, `border`) and pops them after `fn.render(state, &inner)`. Never pop those 3 layers inside `fn.render()`, and balance any extra `render_layer_push(n)` / `render_layer_pop()` pairs you open.
    - Keep `fn.render()` purely declarative; sync model state into widgets inside a `static void ux_<name>_update(...)` helper called from `fn.show` and state-mutating `fn.event` paths.
-4. **Implement `.fn.elem`** for named interactive controls, returning `rect_nil()` when hidden:
+   - Avoid one-off per-widget `s.*` color/style overrides inside views; if a visual state (e.g. active/toggled) repeats across controls, promote it into a shared `ui_st` preset in `src/ui/ui_style.c` or a dedicated `ui_*` widget instead.
+5. **Implement `.fn.elem`** for named interactive controls, returning `rect_nil()` when hidden:
 
 ```c
 struct ux_example
 {
-    struct ui_panel *panel;
-    struct ui_input name;
-    struct ui_button apply;
+    struct
+    {
+        struct ui_panel *panel;
+        struct ui_input name;
+        struct ui_button apply;
+    } ui;
+
+    uint64_t selected;
 };
 
 static struct rect ux_example_elem(void *state, struct str elem)
 {
     struct ux_example *ex = state;
-    if (str_eq(elem, str_lit("name")))  return ex->name.w.visible ? ex->name.w.r : rect_nil();
-    if (str_eq(elem, str_lit("apply"))) return ex->apply.w.visible ? ex->apply.w.r : rect_nil();
+    if (str_eq(elem, str_lit("name")))  return ex->ui.name.w.visible ? ex->ui.name.w.r : rect_nil();
+    if (str_eq(elem, str_lit("apply"))) return ex->ui.apply.w.visible ? ex->ui.apply.w.r : rect_nil();
     return rect_nil();
 }
 
@@ -59,13 +66,15 @@ void ux_example_init(struct ux_view_state *state)
 
     struct ux_example *ex = mem_alloc_t(ex);
     *ex = (struct ux_example) {
-        .panel = panel,
-        .name = ui_input_new(panel, 24),
-        .apply = ui_button_new(ui_str_c("apply")),
+        .ui = {
+            .panel = panel,
+            .name = ui_input_new(panel, 24),
+            .apply = ui_button_new(ui_str_c("apply")),
+        },
     };
-    ui_widget_set_dim(&ex->apply, make_dim(ui_layout_inf, ex->apply.w.size.h));
+    ui_widget_set_dim(&ex->ui.apply, make_dim(ui_layout_inf, ex->ui.apply.w.size.h));
 
-    void *focus[] = { &ex->name, &ex->apply };
+    void *focus[] = { &ex->ui.name, &ex->ui.apply };
     ui_focus_register_n(panel, focus, array_len(focus));
 
     *state = (struct ux_view_state) {

@@ -4,6 +4,15 @@
 // variable-width lines with caps, circles, ellipses, rings, and spotlight cones).
 // All geometry coordinates are [px, rel center], all SDF distances are
 // [px, signed] (< 0 inside, > 0 outside), and output is [linear premul] RGBA.
+//
+// References:
+//   - Inigo Quilez, "2D Distance Functions" (analytic box, rounded box,
+//     capsule/segment, and symmetric cone/wedge SDF primitives).
+//   - David Eberly, "Distance from a Point to an Ellipse, an Ellipsoid, or a
+//     Hyperellipsoid" (Geometric Tools) for safeguarded tau-root sd_ellipse.
+//   - Porter & Duff, "Compositing Digital Images" (ACM SIGGRAPH 1984) for
+//     premultiplied source-over stroke compositing.
+//   - IEC 61966-2-1:1999 (sRGB transfer function decode in unpack_srgb_premul).
 
 in vec2 v_local;        // [px, rel center] unrotated offset from shape center
 in vec2 v_uv;           // [uv] unused here

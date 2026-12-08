@@ -66,26 +66,14 @@ static void render_target_init_gl(struct render_target *t)
     GLsizei w = (GLsizei) t->viewport.w;
     GLsizei h = (GLsizei) t->viewport.h;
 
-    glCreateTextures(GL_TEXTURE_2D, 1, &t->resolve.tex);
-    glTextureStorage2D(t->resolve.tex, 1, internal_fmt, w, h);
-    glTextureParameteri(t->resolve.tex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTextureParameteri(t->resolve.tex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTextureParameteri(t->resolve.tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTextureParameteri(t->resolve.tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    glCreateFramebuffers(1, &t->resolve.fbo);
-    glNamedFramebufferTexture(t->resolve.fbo, GL_COLOR_ATTACHMENT0, t->resolve.tex, 0);
+    t->resolve.tex = render_gl_make_tex(internal_fmt, w, h, 1, GL_LINEAR, GL_LINEAR);
 
     if (t->samples == 0 && t->stencil) {
         glCreateRenderbuffers(1, &t->resolve.stencil_rbo);
         glNamedRenderbufferStorage(t->resolve.stencil_rbo, GL_STENCIL_INDEX8, w, h);
-        glNamedFramebufferRenderbuffer(
-                t->resolve.fbo, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t->resolve.stencil_rbo);
     }
-
-    GLenum status = glCheckNamedFramebufferStatus(t->resolve.fbo, GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE)
-        failf("[gl:fbo] incomplete resolve framebuffer (0x%x)", status);
+    t->resolve.fbo = render_gl_make_fbo(
+            t->resolve.tex, 0, t->resolve.stencil_rbo, "fbo:resolve");
 
     if (t->samples > 0) {
         glCreateRenderbuffers(1, &t->msaa.color_rbo);
@@ -104,7 +92,7 @@ static void render_target_init_gl(struct render_target *t)
                     t->msaa.fbo, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t->msaa.stencil_rbo);
         }
 
-        status = glCheckNamedFramebufferStatus(t->msaa.fbo, GL_FRAMEBUFFER);
+        GLenum status = glCheckNamedFramebufferStatus(t->msaa.fbo, GL_FRAMEBUFFER);
         if (status != GL_FRAMEBUFFER_COMPLETE)
             failf("[gl:fbo] incomplete msaa framebuffer (0x%x)", status);
     }

@@ -7,6 +7,15 @@
 // Morton Z-order spatial indexing (n > 64), and 3-pass iterative earcut recovery.
 // Output vertices retain untouched world coordinates while geometry predicates
 // run in normalized [-1, +1]^2 coordinates (CW outer > 0, CCW hole < 0 in Y-down).
+//
+// References:
+// - Eberly (2002/2008), "Triangulation by Ear Clipping", Geometric Tools.
+// - Morton (1966), "A Computer Oriented Geodetic Data Base and a New Technique
+//   in File Sequencing", IBM (Morton Z-order curve).
+// - Meisters (1975), "Polygons Have Ears", Am. Math. Monthly 82(6).
+// - Held (2001), "FIST: Fast Industrial-Strength Triangulation of Polygons",
+//   Algorithmica 30(4); Agafonkin, Mapbox earcut (Morton Z + 3-pass recovery).
+//
 // See algos/polygons.html (2. Triangulation with Holes (Eberly Bridging + Ear-Clipping + Morton Z)).
 
 
@@ -14,10 +23,12 @@
 // helpers: sanitize & normalization
 // -----------------------------------------------------------------------------
 
-// Tolerances in normalized [-1, +1]^2 space (~4 orders above double ULP 2.2e-16).
-constexpr double tri_dup_eps = 1e-12;  // near-duplicate vertex collapse
-constexpr double tri_area_eps = 1e-15; // min ring area relative to ring_span^2
-constexpr double tri_sin2_eps = 1e-24; // collinearity: sin^2(theta) <= (1e-12)^2
+// Tolerances in normalized [-1, +1]^2 space. Keep tri_dup_eps (~2 ULPs) strictly
+// below tri_area_eps so valid hairline corridors do not collapse during cleanup.
+constexpr double tri_dup_eps = 0x1p-51;   // ~2 ULPs near-duplicate vertex collapse
+constexpr double tri_shared_eps = 1e-12;  // cross-ring pinch-point pinning tolerance
+constexpr double tri_area_eps = 1e-15;    // min ring area relative to ring_span^2
+constexpr double tri_sin2_eps = 1e-24;    // collinearity: sin^2(theta) <= (1e-12)^2
 
 struct tri_vref
 {
@@ -91,7 +102,7 @@ static void tri_mark_shared_verts(
     if (refs->len <= 1) return;
 
     arr_sort(refs, tri_cmp_vref);
-    double tol = tri_dup_eps * half_span;
+    double tol = tri_shared_eps * half_span;
     for (size_t i = 0; i < refs->len; ++i) {
         for (size_t j = i + 1; j < refs->len; ++j) {
             if (fabs(refs->v[j].pt.x - refs->v[i].pt.x) > tol) break;

@@ -18,7 +18,7 @@ Bake runtime assets under `res/` into `.rodata` via C23 `#embed` (`--embed-dir=.
 
 ### Option A: Add or Edit a Shader (`res/shaders/`)
 
-1. Add `<name>.vert` and `<name>.frag` (or reuse `quad.vert` for SSBO quad programs) under `res/shaders/` targeting `#version 450 core`.
+1. Add `<name>.vert` and `<name>.frag` (or reuse `quad.vert` for SSBO quad programs) under `res/shaders/` targeting `#version 450 core`. Follow the **GLSL Shader Style** rules in [`docs/style.md`](../../../docs/style.md) (modeled on [`res/shaders/quad_prim.frag`](../../../res/shaders/quad_prim.frag)): header comment with coordinate/color spaces and source paper citations, unit tags on every uniform/SSBO/varying/output, 80-column section banners, helper block comments, and step comments guiding readers through non-trivial math.
 2. Add `shader_<name>` before `shader_len` in `enum render_shader` in `src/engine/shaders.c`.
 3. Embed both sources and wire `shaders_db()` in `src/engine/shaders.c`:
    ```c

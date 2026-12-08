@@ -18,28 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Lighting — 2D Lighting & Height-Aware Shadows
-
-- **`[design]` Lighting & shadows learning artifact + renderer architecture**:
-  - Start by generating an educational design artifact walking through 2D
-    lighting and shadow techniques in OpenGL 4.5 (reviewed section-by-section
-    before implementation).
-  - Design renderer support for:
-    - **Wall light occlusion** (wall segments blocking light via visibility
-      polygons / shadow geometry / stencil masking).
-    - **Object-layer shadows** (casting shadows from a rendered layer of
-      objects / silhouettes).
-    - **Height-aware shadow length** (using light height and object height to
-      determine shadow projection length and soft falloff).
-  - Settle concrete `engine/render` API specs, FBO/shader passes (`rgba16f`
-    lightmap, `r8`/stencil shadow masks), and follow up with `[neon]` items.
-- **`[neon]` Implement approved 2D lighting & shadow passes**:
-  - Implement wall occlusion, object-layer shadow casting with height-driven
-    shadow lengths, and HDR lightmap compositing in `src/engine/`, with
-    headless pixel, visual `ui-capture`, and fuzz tests.
-
----
-
 ## UI — Modernize UI Toolkit, Icons & Visual Review Gate
 
 - **`[design]` UI modernization, new editor widgets, SVG icons, & tooltips**:
@@ -58,7 +36,9 @@ section when empty). Tasks are tagged by execution tier (see
     - **Modal dialog boxes** (dimmed backdrop, focus trap, confirm/cancel/alert
       flows for New Map, Export, and unsaved-changes prompts).
     - **Checkboxes & toggle buttons** (snap-to-grid, occluder flags, layer
-      visibility/lock, active tool states).
+      visibility/lock, active tool states; replace the temporary one-off button
+      style overrides in [`ux_light_update_ui()`](../src/ux/ux_light.c) with the
+      shared toggle widget / `ui_st` active style).
     - **Sliders & numeric scrubbers** (opacity, stroke width, rotation, light
       radius/height/intensity).
     - **Dropdown / combo selectors & popup/context menus** (blend modes, font
@@ -69,6 +49,20 @@ section when empty). Tasks are tagged by execution tier (see
   - Define visual refresh parameters in [`ui_style.c`](../src/ui/ui_style.c)
     using `render_rect()` SDF primitives (rounded corners, inset borders,
     spacing, focus/hover polish).
+  - Design proper slot/safe-area layout in [`ux.c`](../src/ux/ux.c) so
+    `ux_slot_back` views receive (or can query) the current-frame area
+    unoccluded by `toolbar`, `status`, `left`, and `right` panels—replacing the
+    ad-hoc sibling-panel probing in
+    [`ux_light_compute_layout()`](../src/ux/ux_light.c).
+  - Bake mock/non-GL fallback handling into the `ui`/`engine` rendering
+    framework so `src/ux/` views never branch on `engine_has_gl()` directly
+    (removing the guard in [`ux_light_render_canvas()`](../src/ux/ux_light.c)).
+  - Look into improvements to the event interface
+    ([`events.h`](../src/engine/events.h)) for cleaner, less boilerplate-heavy
+    use in `ui` and `ux`.
+  - Design contextual menus (right-click popups / context-sensitive action
+    menus) and interactive panel resizing (draggable docked panel edges /
+    splitter handles in [`ui_panel`](../src/ui/ui_panel.h)).
 - **`[neon]` Implement UI modernization, new widgets, & visual review `ux_script` suite**:
   - Implement the approved SVG/icon library, button/label image support,
     universal tooltips, new widgets (progress bar, modals, checkboxes, sliders,

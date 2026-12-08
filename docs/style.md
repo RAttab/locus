@@ -114,6 +114,13 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   guide exists in [`algos/`](../algos/index.html), reference the relevant page
   and section directly in the file or algorithm block comment (e.g., `See
   algos/polygons.html (Eberly Hole Bridging)`).
+- **Cite source papers & specifications**: Whenever C code, a GLSL shader, or an
+  `algos/*.html` page implements a published algorithm or technical standard
+  (e.g., Martínez–Rueda–Feito, Hobby / Halperin–Packer ISR, Eberly, Tevs et al.,
+  Jimenez IGN, Bavoil et al. HBAO, Porter–Duff, IEC 61966-2-1, OpenGL 4.5), cite
+  the author(s), paper/spec title (or topic), and year in the algorithm block
+  comment and list full bibliographic citations in `<section id="references">` of
+  the corresponding `algos/*.html` guide.
 
 ## Language, Memory, & Error Idioms
 
@@ -208,27 +215,44 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
 
 ## GLSL Shader Style (`res/shaders/*`)
 
+Use [`res/shaders/quad_prim.frag`](../res/shaders/quad_prim.frag) as the
+canonical commenting and structure reference for every new or edited shader:
+
 - **Version & naming**: Target `#version 450 core` (validated via `make shaders`).
   Use `snake_case` everywhere (`vs_*` vertex inputs, `v_*` varyings, `u_*`
   uniforms, `fs_*` fragment outputs) and 4-space indentation matching C.
-- **No magic numbers for ABI contracts**: Declare named `const uint` constants
-  for every discriminant, enum value, or flag bit (e.g., `quad_kind_rect`,
-  `cap_round`, `mesh_flag_edge_aa`) and comment which C enum/file they match.
-- **Document packing & coordinate scales**: Open each shader with a brief header
-  stating its coordinate space, color space (`[linear premul]`), and packed SSBO
-  or vertex attribute fields. Annotate non-obvious variables and outputs with
-  their scale/frame using consistent unit tags:
-  - `[px]` — pass-relative physical pixels (`[0, u_viewport]`, top-down)
-  - `[px, rel center]` — pixel vector relative to shape center `(0, 0)`
-  - `[px, signed]` — signed pixel distance (`< 0` inside, `> 0` outside)
-  - `[NDC]` — OpenGL clip coordinates (`[-1, +1]`, bottom-up)
-  - `[0..1]` / `[-1..+1]` — normalized scalar or symmetric coordinate
-  - `[uv]` — texture coordinates; `[rad]` — angle in radians
-- **Break math into named local steps**: Prefer short, named intermediate
-  variables (`proj`, `closest`, `dist_to_edge`, `side`, `d_wedge`) and small
-  helpers (`sd_box`, `coverage_aa`, `apply_inset_stroke`) over dense nested
-  one-liners, with concise comments explaining the geometry. GLSL compilers
-  optimize local variables into SSA registers with zero runtime cost.
+- **No magic numbers for ABI contracts**: Declare named `const uint` / `const int`
+  constants for every discriminant, pass mode, enum value, or flag bit (e.g.,
+  `quad_kind_rect`, `cap_round`, `pass_local`, `wall_flag_inf`) and comment which
+  C enum/file they match.
+- **File header, section banners & unit tags**:
+  - Open each shader with a header comment stating its pass role, coordinate
+    spaces, color/radiance space (`[linear premul]`, `[linear HDR]`), `algos/`
+    cross-reference, and source paper/spec citations.
+  - Organize non-trivial shaders into 80-column dashed section banners
+    (`// ---...`) summarizing the packed inputs/outputs for each logical stage.
+  - Annotate **every** uniform, SSBO/buffer field, `in`/`out` varying, and
+    non-obvious local variable with consistent unit tags:
+    - `[world]` — Y-down world units (usually relative to `world_area` origin)
+    - `[px]` — pass-relative physical pixels (`[0, u_viewport]`, top-down)
+    - `[px, rel center]` — pixel vector relative to shape center `(0, 0)`
+    - `[px, signed]` — signed pixel distance (`< 0` inside, `> 0` outside)
+    - `[NDC]` — OpenGL clip coordinates (`[-1, +1]`, bottom-up)
+    - `[0..1]` / `[-1..+1]` — normalized scalar or symmetric coordinate
+    - `[uv]` — texture coordinates; `[rad]` — angle in radians
+    - `[linear premul]` / `[linear HDR]` — linear premultiplied or unclamped HDR radiance
+- **Guide the reader through the math**:
+  - Every non-trivial helper function must have a short block comment stating
+    what geometric or physical quantity it computes, its parameter/return units,
+    edge/bias invariants, and source paper citation where applicable.
+  - Break dense formulas into short, named intermediate variables (`proj`,
+    `closest`, `dist_to_edge`, `x_hit`, `z_ray`, `dz_pen`) and small focused
+    helpers (`sd_box`, `coverage_aa`, `clip_wall_local`, `leap_mip_cell`)—GLSL
+    compilers fold locals into SSA registers at zero runtime cost.
+  - Inside multi-step math (coordinate-frame transforms, slab clipping,
+    emitter projection, DDA/mip stepping, occlusion ramps, tone curves), add a
+    1-line comment before each conceptual step explaining *what* the math is
+    doing and *why* any bias/clamp/early-out is required.
 
 ## Makefile Style
 

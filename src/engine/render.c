@@ -39,6 +39,7 @@ enum render_cmd_kind : uint8_t
     render_cmd_quad_tex,
     render_cmd_quad_font,
     render_cmd_mesh,
+    render_cmd_light_composite,
 };
 
 struct render_cmd
@@ -49,6 +50,7 @@ struct render_cmd
     uint32_t offset;
     uint32_t count;
     GLuint texture;
+    GLuint texture2;
     bool has_clip;
     struct rect clip;
 };
@@ -250,6 +252,7 @@ static void render_buf_push_cmd(struct render_layer_buf *buf, struct render_cmd 
             && last->blend == cmd.blend
             && last->flags == cmd.flags
             && last->texture == cmd.texture
+            && last->texture2 == cmd.texture2
             && last->has_clip == cmd.has_clip
             && (!cmd.has_clip || rect_eq(last->clip, cmd.clip))))
     {
@@ -260,11 +263,12 @@ static void render_buf_push_cmd(struct render_layer_buf *buf, struct render_cmd 
     arr_push(&buf->cmds, cmd);
 }
 
-static void render_push_quad(
+static void render_push_quad_ex(
         render_layer layer,
         enum render_cmd_kind kind,
         enum render_blend blend,
         GLuint texture,
+        GLuint texture2,
         const struct gpu_quad *quad)
 {
     struct render_pass *pass = render_active_pass();
@@ -286,9 +290,20 @@ static void render_push_quad(
         .offset = offset,
         .count = 1,
         .texture = texture,
+        .texture2 = texture2,
         .has_clip = has_clip,
         .clip = clip,
     });
+}
+
+static void render_push_quad(
+        render_layer layer,
+        enum render_cmd_kind kind,
+        enum render_blend blend,
+        GLuint texture,
+        const struct gpu_quad *quad)
+{
+    render_push_quad_ex(layer, kind, blend, texture, 0, quad);
 }
 
 
@@ -345,8 +360,9 @@ static enum render_shader render_cmd_shader(enum render_cmd_kind kind)
     {
     case render_cmd_quad_prim: { return shader_quad_prim; }
     case render_cmd_quad_tex:  { return shader_quad_tex; }
-    case render_cmd_quad_font: { return shader_quad_font; }
-    case render_cmd_mesh:      { return shader_mesh; }
+    case render_cmd_quad_font:       { return shader_quad_font; }
+    case render_cmd_mesh:            { return shader_mesh; }
+    case render_cmd_light_composite: { return shader_light_composite; }
     default: { assert(false); return shader_nil; }
     }
 }
@@ -361,6 +377,35 @@ static void render_orphan_reserve(GLuint buf, size_t *cap, size_t need_bytes)
     else {
         glNamedBufferData(buf, (GLsizeiptr) *cap, nullptr, GL_STREAM_DRAW);
     }
+}
+
+static GLuint render_gl_make_tex(
+        GLenum fmt, GLsizei w, GLsizei h, GLsizei levels, GLint min_f, GLint mag_f)
+{
+    GLuint tex = 0;
+    glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+    glTextureStorage2D(tex, levels, fmt, w, h);
+    glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, min_f);
+    glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, mag_f);
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return tex;
+}
+
+static GLuint render_gl_make_fbo(
+        GLuint tex, GLint level, GLuint stencil_rbo, const char *tag)
+{
+    GLuint fbo = 0;
+    glCreateFramebuffers(1, &fbo);
+    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, tex, level);
+    if (stencil_rbo) {
+        glNamedFramebufferRenderbuffer(
+                fbo, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, stencil_rbo);
+    }
+    GLenum status = glCheckNamedFramebufferStatus(fbo, GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+        failf("[gl:%s] incomplete framebuffer (0x%x)", tag, status);
+    return fbo;
 }
 
 static bool render_pass_upload(
@@ -439,6 +484,7 @@ struct render_flush_state
     GLuint prog;
     enum render_blend blend;
     GLuint tex;
+    GLuint tex2;
     bool scissor;
     struct rect clip;
     uint32_t mesh_flags;
@@ -499,6 +545,11 @@ static void render_flush_state(struct render_flush_state *st, const struct rende
     if (cmd->texture && cmd->texture != st->tex) {
         glBindTextureUnit(0, cmd->texture);
         st->tex = cmd->texture;
+    }
+
+    if (cmd->texture2 && cmd->texture2 != st->tex2) {
+        glBindTextureUnit(1, cmd->texture2);
+        st->tex2 = cmd->texture2;
     }
 
     if (cmd->kind == render_cmd_mesh && cmd->flags != st->mesh_flags) {
@@ -562,6 +613,7 @@ static void render_pass_flush(struct render_pass *pass)
     if (st.scissor) glDisable(GL_SCISSOR_TEST);
     if (st.blend != render_blend_over) render_apply_blend(render_blend_over);
     if (st.tex) glBindTextureUnit(0, 0);
+    if (st.tex2) glBindTextureUnit(1, 0);
     if (st.vao) glBindVertexArray(0);
     if (st.prog) glUseProgram(0);
 }

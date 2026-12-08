@@ -1,6 +1,6 @@
 # Geom — 2D Geometry & Polygons
 
-`src/geom.{h,c}` provides a standalone 2D geometry unity translation unit depending only on `common` and `utils`. It has zero OpenGL or UI coupling and implements robust geometric primitives, curve flattening, polygon offset extrusion, earcut triangulation, and Martinez-Rueda-Feito boolean operations.
+`src/geom.{h,c}` provides a standalone 2D geometry unity translation unit depending only on `common` and `utils`. It has zero OpenGL or UI coupling and implements robust geometric primitives, curve flattening, polygon offset extrusion, earcut triangulation, Martinez-Rueda-Feito boolean operations, and CPU 2D visibility polygons.
 
 ## File & API Summary
 
@@ -14,6 +14,7 @@
 | `src/geom/poly.{h,c}` | `struct poly`, `struct poly_ring`, `enum poly_ring_role`, `poly_add_*`, `poly_contains`, `poly_extrude_rings` | Multi-ring polygons with automatic or explicit outer (CW) and hole (CCW) ring roles, shape/ring builders, containment tests, and ring stroke extrusion. |
 | `src/geom/poly_tri_{bridge,ear}.c`, `poly_tri.c` | `poly_triangulate` | Phase-split earcut triangulation (`poly_tri_bridge.c`: shared ring/node pool + Eberly rightmost-first hole bridging; `poly_tri_ear.c`: Morton Z-order + 3-pass recovery; `poly_tri.c`: sanitization, role/parent hierarchy, convex fast-path) into `struct mesh` (`edge_aa = false`). |
 | `src/geom/bool_{quant,node,sweep,chain}.c`, `bool.{h,c}` | `enum poly_bool_op`, `poly_bool`, `poly_clean` | Phase-split Martinez-Rueda-Feito booleans (`bool_quant.c`: `2^30` quantization + `__int128` predicates; `bool_node.c`: 2-stage `__int128` hot-pixel snap rounding; `bool_sweep.c`: augmented `utils/avlx.h` classification sweep; `bool_chain.c`: sharpest-turn contour chaining; `bool.c`: entrypoints). |
+| `src/geom/vis.h`, `vis_prep.c`, `vis_node.c`, `vis.c` | `struct vis_seg`, `vis_seg_arr`, `struct vis_opts`, `vis_seg_add*`, `vis_poly` | Phase-split CPU 2D angular-sweep visibility polygons (`vis_prep.c`: enclosure construction, exact 113-bit `_Float128` predicates, pairwise crossings, and reference-ray splitting; `vis_node.c`: iterative X-sweep noding and hot-point Iterated Snap Rounding; `vis.c`: `utils/avlx.h` active sweep, batch-by-ray emission, cone wedges, collinear simplification). |
 
 ## Data Flow & Invariants
 
@@ -23,6 +24,6 @@
 
 ## Testing & Fuzzing
 
-Tested via `test/geom_test.c` (`make test-geom`), covering types, curve flattening, path extrusion, polygon queries, triangulation, and boolean operations, including PRNG fuzz suites (`curve_fuzz`, `path_fuzz`, `tri_fuzz`, `bool_fuzz`).
+Tested via `test/geom_test.c` (`make test-geom`), covering types, curve flattening, path extrusion, polygon queries, triangulation, boolean operations, and visibility polygons, including PRNG/AFL++ fuzz suites (`curve_fuzz`, `path_fuzz`, `tri_fuzz`, `bool_fuzz`, `vis_fuzz`).
 
 See visual references in [`../algos/index.html`](../algos/index.html).

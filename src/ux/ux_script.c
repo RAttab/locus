@@ -12,6 +12,7 @@ struct ux_script_ctx
 {
     bool rendered;
     bool frame_dirty;
+    bool events_dirty;
     uint32_t default_dpi;
 };
 
@@ -20,6 +21,7 @@ static void ux_script_step(struct ux_script_ctx *ctx)
     engine_step();
     ctx->rendered = true;
     ctx->frame_dirty = false;
+    ctx->events_dirty = false;
 }
 
 static void ux_script_ensure_frame0(struct ux_script_ctx *ctx)
@@ -30,6 +32,11 @@ static void ux_script_ensure_frame0(struct ux_script_ctx *ctx)
 static void ux_script_flush(struct ux_script_ctx *ctx)
 {
     if (!ctx->rendered || ctx->frame_dirty) ux_script_step(ctx);
+}
+
+static void ux_script_flush_events(struct ux_script_ctx *ctx)
+{
+    if (ctx->events_dirty) ux_script_step(ctx);
 }
 
 
@@ -244,6 +251,7 @@ static bool ux_script_cmd_mouse_impl(struct ux_script_ctx *ctx, struct reader *i
     ux_script_ensure_frame0(ctx);
     ev_inject_mouse(pos, in_area);
     ctx->frame_dirty = true;
+    ctx->events_dirty = true;
     return true;
 }
 
@@ -275,6 +283,7 @@ static bool ux_script_cmd_button(struct ux_script_ctx *ctx, struct reader *in)
     ux_script_ensure_frame0(ctx);
     ev_inject_button(btn, (enum ev_state) state_val, mods);
     ctx->frame_dirty = true;
+    ctx->events_dirty = true;
     return true;
 }
 
@@ -297,6 +306,7 @@ static bool ux_script_cmd_key(struct ux_script_ctx *ctx, struct reader *in)
     ux_script_ensure_frame0(ctx);
     ev_inject_key(key, (enum ev_state) state_val, mods);
     ctx->frame_dirty = true;
+    ctx->events_dirty = true;
     return true;
 }
 
@@ -316,6 +326,7 @@ static bool ux_script_cmd_text(struct ux_script_ctx *ctx, struct reader *in)
     }
 
     ctx->frame_dirty = true;
+    ctx->events_dirty = true;
     return true;
 }
 
@@ -328,12 +339,14 @@ static bool ux_script_cmd_scroll(struct ux_script_ctx *ctx, struct reader *in)
     ux_script_ensure_frame0(ctx);
     ev_inject_scroll(dx, dy);
     ctx->frame_dirty = true;
+    ctx->events_dirty = true;
     return true;
 }
 
 static bool ux_script_cmd_ux_reset(struct ux_script_ctx *ctx, struct reader *in)
 {
     if (!reader_close(in)) return false;
+    ux_script_flush_events(ctx);
     ux_reset();
     ctx->frame_dirty = true;
     return true;
@@ -348,14 +361,14 @@ static bool ux_script_cmd_ux_show(struct ux_script_ctx *ctx, struct reader *in)
     if (reader_more(in) && !ux_script_read_slot(in, &slot)) return false;
     if (!reader_close(in)) return false;
 
-    if (slot) {
-        if ((ux.views[view].slots & slot) != slot) {
-            reader_errf(in, "ux view '%s' does not support slot '%s'",
-                    ux_view_str(view), ux_slot_str(slot));
-            return false;
-        }
-        ux_show_slot(view, slot);
+    if (slot && (ux.views[view].slots & slot) != slot) {
+        reader_errf(in, "ux view '%s' does not support slot '%s'",
+                ux_view_str(view), ux_slot_str(slot));
+        return false;
     }
+
+    ux_script_flush_events(ctx);
+    if (slot) ux_show_slot(view, slot);
     else ux_show(view);
 
     ctx->frame_dirty = true;
@@ -367,6 +380,7 @@ static bool ux_script_cmd_ux_hide(struct ux_script_ctx *ctx, struct reader *in)
     enum ux_view view = ux_view_nil;
     if (!ux_script_read_view(in, &view) || !reader_close(in)) return false;
 
+    ux_script_flush_events(ctx);
     ux_hide(view);
     ctx->frame_dirty = true;
     return true;
@@ -377,6 +391,7 @@ static bool ux_script_cmd_ux_toggle(struct ux_script_ctx *ctx, struct reader *in
     enum ux_view view = ux_view_nil;
     if (!ux_script_read_view(in, &view) || !reader_close(in)) return false;
 
+    ux_script_flush_events(ctx);
     ux_toggle(view);
     ctx->frame_dirty = true;
     return true;

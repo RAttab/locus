@@ -4,6 +4,9 @@
 // quad_font). Drawn with glDrawArrays(GL_TRIANGLES, first * 6, count * 6) on
 // an empty VAO; each quad is 64 bytes matching struct gpu_quad in render.c.
 //
+// References:
+//   - IEC 61966-2-1:1999 for sRGB -> linear color decode in srgb_to_linear().
+//
 // Field packing by quad kind (meta.z):
 //   0 = tex / font (unpadded; aux0 = [uv] bounds)
 //   1 = rect       (aux0 = [px] radius, [px] stroke_px, 0, 0)

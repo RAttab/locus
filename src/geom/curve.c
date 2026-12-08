@@ -4,6 +4,17 @@
 */
 
 // Curve flattening & splitting in Y-down (+X right, +Y down) coordinates.
+//
+// References:
+// - de Casteljau (1959); Farin (2002), "Curves and Surfaces for CAGD" (5th ed.)
+//   (recursive midpoint subdivision).
+// - Wang (1984), Zhejiang Univ. J.; Hain et al. (2005), "Fast, precise flattening
+//   of cubic Bézier path and offset curves", Computers & Graphics 29(5)
+//   (cubic flatness bound).
+// - Catmull & Rom (1974); Barry & Goldman (1988); Yuksel, Schaefer & Keyser
+//   (2011), "Parameterization and Applications of Catmull-Rom Curves", CAD 43(7)
+//   (centripetal alpha = 0.5 cusp/loop-free Catmull-Rom splines).
+//
 // See algos/curves.html and algos/ellipses.html for derivations and diagrams.
 
 

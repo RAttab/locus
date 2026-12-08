@@ -1,11 +1,11 @@
 ---
 name: code-review
-description: Two-track pre-gate and on-demand code review checklists for Locus—Track A (Correctness, Safety & Contracts) and Track B (Codebase Integration, Reuse & Structure, with mandatory pre-read of `src/utils.md`, `src/common.h`, and module guides)—plus on-demand Simplify Pass mode. Load when auditing `git log -p master..<stage>` or reviewing substantial changes.
+description: Three-track pre-gate and on-demand code review checklists for Locus—Track A (Correctness, Safety & Contracts), Track B (Codebase Integration, Reuse, Style & Docs, with mandatory pre-read of `src/utils.md`, `src/common.h`, and module guides), and Track C (Simplification, Decomposition & Structural Clarity). Load when auditing `git log -p master..<stage>` or reviewing substantial changes.
 ---
 
 # Code Review Checklists (Parallel `pro` Pre-Gate Audits)
 
-Pre-gate review runs as **two parallel `pro` tracks** over `master..<stage>` so correctness/bug hunting and whole-codebase reuse/cohesion do not compete for attention. Both tracks inspect `git log --stat master..<stage>` and `git diff master..<stage>` (skip line-by-line review of generated `src/engine/glad/gl.{h,c}` except verifying the requested OpenGL version header).
+Pre-gate review runs as **three parallel `pro` tracks** over `master..<stage>` so correctness/bug hunting, whole-codebase reuse/cohesion, and structural simplification do not compete for attention. All three tracks inspect `git log --stat master..<stage>` and `git diff master..<stage>` (skip line-by-line review of generated `src/engine/glad/gl.{h,c}` except verifying the requested OpenGL version header).
 
 ## Track A: Correctness, Safety & Contracts
 
@@ -35,6 +35,8 @@ Pre-gate review runs as **two parallel `pro` tracks** over `master..<stage>` so 
 - `ui_panel_render()` leaves 3 layers pushed for `ux_render()` to pop; all other widgets balance their own `render_layer_push/pop` and `render_clip_push/pop`.
 - Focusable widgets register in `ui_focus` in logical Tab order and hide cleanly when inactive/switched tabs.
 - `ux_*_elem()` returns `rect_nil()` when hidden and accurate `w.r` when visible; `ux_view_str` / `ux_view_parse` stay symmetric.
+- `struct ux_<name>` groups all `ui_*` widgets (including `panel`) inside an anonymous `struct { ... } ui;` member, separate from view/domain state.
+- Flag one-off per-widget `s.*` color/style overrides inside `src/ux/`; repeated visual states belong in shared `ui_st` presets (`src/ui/ui_style.c`) or dedicated `ui_*` widgets.
 - 1px borders align on pixel centers (use `render_rect` fills/strokes rather than integer-boundary `render_line` hairlines) and look crisp at both 1× and 2× HiDPI.
 
 ### 4. Testing, Fuzzing & Valgrind Hygiene
@@ -48,7 +50,7 @@ Return a concise, prioritized report with **only real, actionable findings** (ci
 2. **Moderate / Edge Case** — boundary failure, missing coverage, non-trivial contract risk.
 3. **Minor / Test & Hygiene** — test, fuzz, or Valgrind polish.
 
-## Track B: Codebase Integration, Reuse & Structure
+## Track B: Codebase Integration, Reuse, Style & Docs
 
 ### 0. Mandatory Pre-Read (Before Inspecting the Diff)
 Do **not** rely on memory of what utilities exist. Before reading `git diff master..<stage>`, read:
@@ -64,9 +66,9 @@ Explicitly inventory every new container, scratch buffer, flag/mask array, tree/
 - **I/O, parsing, color & RNG**: raw syscalls, `fopen`, manual `mmap`, ad-hoc parsers/formatters, or duplicate sRGB/premul math → replace with `fs`/`mfile_*`, `config`/`token`, `image_*`, `color` (`rgba_*`, `srgb_*`), `rng_*`, `errf`/`failf`.
 - **Cross-module & intra-module reuse**: flag `>= 2` copies of ray-casts, comparators, normalization frames, projections, or cleanup loops across sibling `.c` files (extract to `<mod>/types.h` or `<mod>/util.c`), reuse `geom` (`pt2_*`, `rect2_*`, `mesh*`, `curve_*`, `path_*`, `poly_*`), `engine` (`engine_area`/`viewport`/`scale`, `render_proj`), and `ui` (`ui_layout*`, `ui_focus*`, `ui_str*`), and flag general-purpose data structures embedded in a domain module that belong in `src/utils/`.
 
-### 2. Structural Footprint & Style Compliance
-- Inventory file/function line counts across touched `.c` files: flag functions `> ~60` lines, nesting `> 3` levels, numbered step comments (`// 1.`, `// 2.`) that should be named `static` helpers, single `.c` files `> ~700` lines that split cleanly by phase, and unexplained magic tolerances or speculative fast-paths.
-- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, section banners, flat control flow, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` where applicable).
+### 2. Style Compliance
+- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` and citing source papers/specs where applicable).
+- For any new or modified GLSL shader (`res/shaders/*`), explicitly verify it matches the commenting density and structure of [`res/shaders/quad_prim.frag`](../../../res/shaders/quad_prim.frag): file header with spaces/papers, unit tags on every uniform/SSBO/varying/output, 80-column section banners, helper doc comments, and conceptual step comments through multi-step math. Flag under-commented shaders as actionable findings.
 
 ### 3. Documentation & Skill Sync
 - Run the **Change → Affected Docs Matrix** in [`sync-docs`](../sync-docs/SKILL.md) and confirm `./scripts/check-docs.sh` passes with zero broken links and zero stale symbol/version references.
@@ -74,11 +76,25 @@ Explicitly inventory every new container, scratch buffer, flag/mask array, tree/
 ### Track B Output Format
 Treat codebase cohesion and idiomatic reuse as first-class findings—do **not** self-censor wrong-primitive or duplication findings just because the code is memory-safe. Cite exact `path:line` and concrete replacement/refactor:
 1. **Missed Reuse / Wrong Primitive** — what was written, which `utils`/`common`/module primitive replaces it, or what should be extracted to `src/utils/` / `<mod>/util.c`.
-2. **Structural / Readability** — oversized files/functions, deep nesting, duplication, or speculative complexity with concrete split/extraction steps.
-3. **Style & Docs** — `docs/style.md` violations and `sync-docs` drift.
+2. **Style & Docs** — `docs/style.md` violations and `sync-docs` drift.
 
-## Simplify Pass Mode (On-Demand `pro` Refactor Audit)
-When asked to simplify a complex module outside the normal pre-gate audit:
-1. Run Track B's file/function line-count, duplication, and reusable-utility inventory across the target module.
-2. Produce a 100% behavior-preserving phase-split & helper-extraction blueprint plus a separate **Optional Cuts** table (LOC saved vs. perf/correctness tradeoff) and sequenced `[hydrogen]`/`[neon]` handoff checkpoints.
-3. Pause for human approval, then verify every handoff checkpoint against `make all san analyze`, `make valgrind-<mod>`, `fuzz-san`, and any saved AFL++ seed corpus.
+## Track C: Simplification, Decomposition & Structural Clarity
+
+Runs in parallel during pre-gate review (and can also be invoked standalone on demand against any existing module outside a stage diff). Focus exclusively on making the code smaller, flatter, and easier to read without changing behavior—plus surfacing optional cuts with explicit tradeoffs.
+
+### 1. Structural Footprint & Decomposition
+- Inventory file and function line counts across all touched `.c` files:
+  - Flag functions `> ~60` lines or control-flow nesting `> 3` levels that flatten cleanly via early returns or helper extraction.
+  - Flag numbered step comments (`// 1.`, `// 2.`) or repeated inline idioms that belong in small named `static` helpers.
+  - Flag single `.c` files `> ~700` lines that split cleanly by phase (e.g., prep/quant/sweep/chain).
+
+### 2. Redundancy, Indirection & Speculative Complexity
+- Flag dead parameters, unreachable/redundant branches, single-use wrapper structs or unnecessary indirection, duplicated micro-loops/predicates within a module, and unexplained magic tolerances.
+- Flag speculative fast-paths or premature caching/optimizations whose complexity outweighs their measured benefit—move these to **Optional Cuts** with an explicit tradeoff.
+
+### Track C Output Format
+Return a concise, actionable simplification blueprint citing exact `path:line`:
+1. **Behavior-Preserving Simplifications** — concrete helper extractions, phase splits, control-flow flattening, or dead-code/indirection removals ready to fold directly into `<stage>`.
+2. **Optional Cuts** — a compact table (`Change`, `LOC Saved`, `Perf / Correctness Tradeoff`) for higher-leverage cuts requiring a human or coordinator call.
+
+*(Standalone on-demand mode: when asked to simplify an existing module outside pre-gate review, pause for human approval on the blueprint + Optional Cuts table, sequence the approved work into `[hydrogen]`/`[neon]` checkpoints, and verify each against `make all san analyze`, `make valgrind-<mod>`, `fuzz-san`, and any saved AFL++ seed corpus.)*

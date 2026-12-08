@@ -3,6 +3,9 @@
 // Vertex shader for indexed triangle meshes (render_mesh: triangles, complex
 // polygons with holes, and extruded curve ribbons).
 // Vertex attributes match struct gpu_mesh_vert (24 bytes) in render.c.
+//
+// References:
+//   - IEC 61966-2-1:1999 for sRGB -> linear color decode in srgb_to_linear().
 
 layout(location = 0) in vec2 vs_pos;   // [px] pass-relative physical pixels (top-down)
 layout(location = 1) in vec2 vs_uv;    // [uv] world-tiled or curve arc-length UV

@@ -3,6 +3,13 @@
 // Fragment shader for hybrid FreeType font atlas quads (single-channel GL_R8).
 // Outputs [linear premul] RGBA.
 //
+// References:
+//   - Chris Green (Valve), "Improved Alpha-Tested Magnification for Vector
+//     Textures and Special Effects" (ACM SIGGRAPH 2007) for SDF glyph edges
+//     and outer halos.
+//   - Porter & Duff, "Compositing Digital Images" (ACM SIGGRAPH 1984) for
+//     premultiplied source-over fg-over-halo compositing.
+//
 // Packed parameters from quad.vert:
 //   v_col0   = foreground color [linear premul]
 //   v_col1   = optional SDF halo color [linear premul]

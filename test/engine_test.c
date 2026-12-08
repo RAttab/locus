@@ -42,6 +42,24 @@ static bool test_take_redraw(void)
     return atomic_exchange_explicit(&engine.wake.redraw, false, memory_order_acq_rel);
 }
 
+static void engine_check_px(
+        struct test_loc loc,
+        const struct image *img,
+        uint32_t x,
+        uint32_t y,
+        struct rgba exp,
+        int tol)
+{
+    test_scope_push(loc, "px=(%u,%u) exp=(%u,%u,%u,%u) tol=%d",
+            x, y, exp.r, exp.g, exp.b, exp.a, tol);
+    struct rgba got = *image_at((struct image *) img, x, y);
+    expect_le(abs((int) got.r - (int) exp.r), tol);
+    expect_le(abs((int) got.g - (int) exp.g), tol);
+    expect_le(abs((int) got.b - (int) exp.b), tol);
+    expect_le(abs((int) got.a - (int) exp.a), tol);
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // suites
@@ -50,6 +68,7 @@ static bool test_take_redraw(void)
 #include "engine/events_test.c"
 #include "engine/fonts_test.c"
 #include "engine/headless_test.c"
+#include "engine/light_test.c"
 #include "engine/render_test.c"
 #include "engine/textures_test.c"
 #include "engine/threads_test.c"
@@ -66,6 +85,7 @@ int main(int argc, char **argv)
         test_suite(events),
         test_suite(fonts),
         test_suite(headless),
+        test_suite(light),
         test_suite(render),
         test_suite(textures),
         test_suite(threads),

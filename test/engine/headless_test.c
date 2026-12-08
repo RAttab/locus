@@ -8,23 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void headless_check_px(
-        struct test_loc loc,
-        const struct image *img,
-        uint32_t x,
-        uint32_t y,
-        struct rgba exp,
-        int tol)
-{
-    test_scope_push(loc, "px=(%u,%u) exp=(%u,%u,%u,%u)", x, y, exp.r, exp.g, exp.b, exp.a);
-    struct rgba got = *image_at((struct image *) img, x, y);
-    expect_le(abs((int) got.r - (int) exp.r), tol);
-    expect_le(abs((int) got.g - (int) exp.g), tol);
-    expect_le(abs((int) got.b - (int) exp.b), tol);
-    expect_le(abs((int) got.a - (int) exp.a), tol);
-    test_scope_pop();
-}
-
 static void headless_check_capture_scale(
         struct test_loc loc, struct dim size, struct engine_scale scale)
 {
@@ -60,7 +43,7 @@ static void headless_check_capture_scale(
             expect(has_toolbar_px);
 
             // Unoccupied right-side background well below the toolbar remains black opaque.
-            headless_check_px(
+            engine_check_px(
                     loc, &shot, shot.w - 10, shot.h - 10, make_rgba(0, 0, 0, 255), 0);
         }
 
@@ -115,17 +98,17 @@ static void headless_check_target_samples(struct test_loc loc, uint8_t samples)
             expect_eq(img.h, 64U);
 
             // Top-left quadrant: solid red (proves top-down readback).
-            headless_check_px(loc, &img, 10, 10, make_rgba(255, 0, 0, 255), 0);
+            engine_check_px(loc, &img, 10, 10, make_rgba(255, 0, 0, 255), 0);
             // Bottom-left quadrant: untouched transparent clear.
-            headless_check_px(loc, &img, 10, 50, make_rgba(0, 0, 0, 0), 0);
+            engine_check_px(loc, &img, 10, 50, make_rgba(0, 0, 0, 0), 0);
             // Top-right quadrant: ~50% alpha green preserved via glBlendFuncSeparate.
             struct rgba tr = *image_at(&img, 48, 10);
             expect_ge(tr.a, 120);
             expect_le(tr.a, 136);
             expect_gt(tr.g, 0);
             // Clipped blue rect inside {40,40,16,16}, untouched outside.
-            headless_check_px(loc, &img, 48, 48, make_rgba(0, 0, 255, 255), 0);
-            headless_check_px(loc, &img, 36, 48, make_rgba(0, 0, 0, 0), 0);
+            engine_check_px(loc, &img, 48, 48, make_rgba(0, 0, 255, 255), 0);
+            engine_check_px(loc, &img, 36, 48, make_rgba(0, 0, 0, 0), 0);
         }
 
         render_target_free(t);
@@ -167,10 +150,10 @@ static void headless_check_composite_samples(struct test_loc loc, uint8_t sample
         locus_cleanup(image_free) struct image img = render_target_read(dst);
         expect(!image_is_nil(img));
         if (!image_is_nil(img)) {
-            headless_check_px(loc, &img, 10, 10, make_rgba(255, 0, 0, 255), 0);
-            headless_check_px(loc, &img, 10, 50, make_rgba(0, 0, 0, 255), 0);
-            headless_check_px(loc, &img, 50, 10, make_rgba(0, 0, 0, 255), 0);
-            headless_check_px(loc, &img, 50, 50, make_rgba(0, 0, 0, 255), 0);
+            engine_check_px(loc, &img, 10, 10, make_rgba(255, 0, 0, 255), 0);
+            engine_check_px(loc, &img, 10, 50, make_rgba(0, 0, 0, 255), 0);
+            engine_check_px(loc, &img, 50, 10, make_rgba(0, 0, 0, 255), 0);
+            engine_check_px(loc, &img, 50, 50, make_rgba(0, 0, 0, 255), 0);
         }
     }
 
@@ -322,15 +305,15 @@ static void headless_check_state_preservation(struct test_loc loc, uint8_t sampl
 
         expect(!image_is_nil(img));
         if (!image_is_nil(img)) {
-            headless_check_px(loc, &img, 5, 5, make_rgba(10, 20, 30, 255), 0);
-            headless_check_px(loc, &img, 40, 40, make_rgba(200, 50, 25, 255), 0);
+            engine_check_px(loc, &img, 5, 5, make_rgba(10, 20, 30, 255), 0);
+            engine_check_px(loc, &img, 40, 40, make_rgba(200, 50, 25, 255), 0);
         }
 
         locus_cleanup(image_free) struct image pimg = render_target_read(prior);
         expect(!image_is_nil(pimg));
         if (!image_is_nil(pimg)) {
-            headless_check_px(loc, &pimg, 8, 16, make_rgba(0, 255, 0, 255), 0);
-            headless_check_px(loc, &pimg, 24, 16, make_rgba(200, 50, 25, 255), 1);
+            engine_check_px(loc, &pimg, 8, 16, make_rgba(0, 255, 0, 255), 0);
+            engine_check_px(loc, &pimg, 24, 16, make_rgba(200, 50, 25, 255), 1);
         }
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -385,8 +368,8 @@ static void t_headless_render_target_resize(void)
         if (!image_is_nil(img)) {
             expect_eq(img.w, 80U);
             expect_eq(img.h, 48U);
-            headless_check_px(test_loc_here(), &img, 10, 10, make_rgba(0, 255, 0, 255), 0);
-            headless_check_px(test_loc_here(), &img, 50, 30, make_rgba(0, 0, 0, 255), 0);
+            engine_check_px(test_loc_here(), &img, 10, 10, make_rgba(0, 255, 0, 255), 0);
+            engine_check_px(test_loc_here(), &img, 50, 30, make_rgba(0, 0, 0, 255), 0);
         }
 
         // Same viewport with updated area preserves dimensions and updates logical area.
@@ -439,10 +422,10 @@ static void t_headless_render_target_srgb_unpremul(void)
     locus_cleanup(image_free) struct image img = render_target_read(rt);
     require(!image_is_nil(img));
 
-    headless_check_px(test_loc_here(), &img, 16, 16, c0, 2);
-    headless_check_px(test_loc_here(), &img, 48, 16, c1, 2);
-    headless_check_px(test_loc_here(), &img, 16, 48, c2, 2);
-    headless_check_px(test_loc_here(), &img, 48, 48, rgba_nil(), 0);
+    engine_check_px(test_loc_here(), &img, 16, 16, c0, 2);
+    engine_check_px(test_loc_here(), &img, 48, 16, c1, 2);
+    engine_check_px(test_loc_here(), &img, 16, 48, c2, 2);
+    engine_check_px(test_loc_here(), &img, 48, 48, rgba_nil(), 0);
 
     render_target_free(rt);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);

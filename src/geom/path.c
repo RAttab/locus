@@ -6,6 +6,13 @@
 // Polyline storage and triangle-ribbon stroke extrusion in Locus's top-down Y+
 // frame (+X right, +Y down). Left unit normal n_left = (dy, -dx)/len points
 // 90 deg CCW (outward on CW rings).
+//
+// References:
+// - W3C SVG 1.1 / SVG 2 Specification (Painting: Filling, Stroking and Marker
+//   Symbols — miter/bevel/round joins, miter limit, butt/square/round caps).
+// - Adobe Systems Inc. (1999), "PostScript Language Reference Manual" (3rd ed.)
+//   (stroke path geometry & miter limit).
+//
 // See algos/paths.html (1. Extruding a Polyline into a Triangle Ribbon (v_edge ∈ [−1, +1])).
 
 

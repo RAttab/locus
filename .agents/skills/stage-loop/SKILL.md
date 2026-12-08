@@ -44,10 +44,11 @@ Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
 
 ### 4. Parallel `pro` Pre-Gate Audits
 On non-trivial implementation stages (skip on pure deletion or formatting stages), once `make check` passes:
-1. Spawn **two** clean-context `research` subagents with `Model: "pro"` **in parallel** over `master..<stage>`, each following its assigned track in [`code-review`](../code-review/SKILL.md):
+1. Spawn **three** clean-context `research` subagents with `Model: "pro"` **in parallel** over `master..<stage>`, each following its assigned track in [`code-review`](../code-review/SKILL.md):
    - **Track A (`Correctness Reviewer`)**: C23 safety/UB/numeric edge cases, GL/shader/color invariants, UI/UX contracts, and test/fuzz/Valgrind coverage.
-   - **Track B (`Integration & Reuse Reviewer`)**: mandatory pre-read of `src/utils.md`, `src/common.h`, `docs/style.md`, and touched/dependency `src/<mod>.md` guides; diff inventory for missed utility reuse, duplication, structural footprint (`> ~60L` / `> ~700L`), style, and doc sync.
-2. Fold findings sequentially into `<stage>` via `flash` subagent(s) (apply reuse/structural refactors and correctness fixes cleanly, add regression tests and mutation checks, run `sync-docs`, and re-run `make check`).
+   - **Track B (`Integration & Reuse Reviewer`)**: mandatory pre-read of `src/utils.md`, `src/common.h`, `docs/style.md`, and touched/dependency `src/<mod>.md` guides; diff inventory for missed utility reuse, cross-module duplication, style, and doc sync.
+   - **Track C (`Simplification Reviewer`)**: file/function footprint (`> ~60L` / `> ~700L`, nesting `> 3`), phase splits, helper extractions, dead indirection, and speculative complexity (behavior-preserving simplifications + Optional Cuts table).
+2. Fold findings sequentially into `<stage>` via `flash` subagent(s) (apply correctness fixes, reuse refactors, and approved simplifications cleanly, add regression tests and mutation checks, run `sync-docs`, and re-run `make check`).
 3. *(Optional / when requested)*: Run AFL++ fuzzing (`afl-fuzz`) on changed/added fuzz suites and fold any fixes before the review gate.
 
 ### 5. Code Review Gate (Uncommitted Working Tree)

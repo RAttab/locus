@@ -49,3 +49,36 @@ static void bool_tree_aug_vals(
 #include "geom/bool_sweep.c"
 #include "geom/bool_chain.c"
 #include "geom/bool.c"
+
+// Instantiate pool-backed AVL tree for 2D visibility sweep active wall status
+// (comparator implemented in geom/vis.c).
+struct vis_seg_w
+{
+    struct pt a, b;
+    bool a_is_zero;
+    bool b_is_2pi;
+    bool end_at_umin;
+    uint32_t node;
+};
+
+struct vis_sweep_ctx
+{
+    const struct vis_seg_w *segs;
+    struct pt u;
+    bool at_umin;
+};
+
+static int vis_tree_cmp_vals(
+        const uint32_t *a,
+        const uint32_t *b,
+        const struct vis_sweep_ctx *ctx);
+
+#define avlx_name vis_tree
+#define avlx_type uint32_t
+#define avlx_ctx  const struct vis_sweep_ctx *
+#define avlx_cmp(a, b, ctx) vis_tree_cmp_vals((a), (b), (ctx))
+#include "utils/avlx.h"
+
+#include "geom/vis_prep.c"
+#include "geom/vis_node.c"
+#include "geom/vis.c"

@@ -15,6 +15,15 @@
 //   3. Contour chaining (bool_chain_contours): walk kept directed edges into
 //      simple rings, resolving degree-4+ pinch corners via sharpest-turn order,
 //      simplifying collinear vertices, and dropping sub-ULP slivers.
+//
+// References:
+// - Martínez, Rueda & Feito (2009), "A new algorithm for computing Boolean
+//   operations on polygons", Computers & Geosciences 35(6); Martínez, Ogayar,
+//   Jiménez & Rueda (2013), "A simple algorithm for Boolean operations on
+//   polygons", Advances in Engineering Software 64.
+// - Hobby (1999), "Practical Segment Intersection with Finite Precision Output",
+//   CGTA 13(4); Halperin & Packer (2002), "Iterated Snap Rounding", CGTA 23(2).
+//
 // See algos/booleans.html (Overview — 2D Polygon Boolean Operations (Union, Subtract, Intersect, XOR))
 // and (1. Phase 1 — Two-Stage Hot-Pixel Snap Rounding (Noding)).
 

@@ -27,7 +27,16 @@ speculative patches on algorithmic or invariant failures.
   build/san/test/<mod> -x <case> --input <path>
   ```
 - For hangs or suspected infinite loops, bound execution with `--timeout <ms>`
-  (or capture all thread stacks under `gdb -batch -ex run -ex 'thread apply all bt'`).
+  or capture stacks non-interactively under `gdb`:
+  ```sh
+  gdb -batch -q -ex 'set debuginfod enabled off' -ex run \
+      -ex 'thread apply all bt' ./build/san/test/<mod> < /dev/null
+  ```
+  Never split multi-line GDB blocks (`if`/`while`/`define` ... `end`) across
+  separate `-ex` flags (GDB opens a `>` continuation prompt and blocks on
+  stdin); put multi-line commands in a `-x <script>` file, always redirect
+  `< /dev/null`, and set `NotificationTimeoutSeconds` on `run_command` so a
+  wedged debugger never stalls the session.
 - For memory/leak/origin bugs, reproduce under Valgrind (`make valgrind-<mod>
   TEST_ARGS="-x <case>"`).
 - **Minimize the failing input** before changing production code (strip rings,
@@ -40,7 +49,9 @@ speculative patches on algorithmic or invariant failures.
   quantization grid, sweep-line status ordering, ear/bridge validity, premul
   color space, GL clip/layer/pass stacks).
 - Form a concrete root-cause hypothesis and confirm it with targeted diagnostic
-  prints or assertions before editing production logic.
+  prints (`dbg()` / `dbgf()` from `src/common.h` write unbuffered to `stderr`
+  with `file:line`, which `test_main()` dumps automatically on test failure) or
+  assertions before editing production logic.
 - **Never** stack speculative guards or silent `if (!ptr) return;` fallbacks
   that mask a broken upstream invariant.
 
