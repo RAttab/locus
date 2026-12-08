@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Locus cartography compass emblem (original multicolor icon) -->
+  <circle cx="32" cy="32" r="27" fill="#1e293b" stroke="#cbd5e1" stroke-width="2.5"/>
+  <circle cx="32" cy="32" r="20" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <!-- Cardinal diamond points -->
+  <polygon points="32,7 38,32 32,27 26,32" fill="#f59e0b"/>
+  <polygon points="32,57 38,32 32,37 26,32" fill="#94a3b8"/>
+  <polygon points="57,32 32,26 37,32 32,38" fill="#64748b"/>
+  <polygon points="7,32 32,26 27,32 32,38" fill="#64748b"/>
+  <!-- Center reticle -->
+  <circle cx="32" cy="32" r="4.5" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
+</svg>

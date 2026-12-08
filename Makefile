@@ -149,6 +149,21 @@ $(PREFIX)/obj/engine.o: $(SHADERS)
 
 
 # -----------------------------------------------------------------------------
+# icons
+# -----------------------------------------------------------------------------
+
+.PHONY: icons-fetch
+icons-fetch:
+	@echo -e "\e[32m[icons]\e[0m fetch"
+	@python3 scripts/update-icons.py fetch
+
+.PHONY: icons
+icons:
+	@echo -e "\e[32m[icons]\e[0m build"
+	@python3 scripts/update-icons.py build
+
+
+# -----------------------------------------------------------------------------
 # locus
 # -----------------------------------------------------------------------------
 

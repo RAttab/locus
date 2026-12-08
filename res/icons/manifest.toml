@@ -1,0 +1,114 @@
+# Locus UI icon manifest.
+# Run `make icons` to fetch upstream packs (if missing) and regenerate
+# res/icons/atlas.webp, src/engine/icons_db.h, and src/engine/icons_db.c.
+
+[atlas]
+buckets = [16, 24, 32, 48, 64]
+padding = 2
+stroke_width = 1.5
+output = "res/icons/atlas.webp"
+header = "src/engine/icons_db.h"
+source = "src/engine/icons_db.c"
+preview = "build/icons/preview.png"
+
+[sources.tabler]
+version = "3.56.0"
+license = "MIT"
+url = "https://registry.npmjs.org/@tabler/icons/-/icons-3.56.0.tgz"
+sha256 = "571b5d11a6bf6b592708536f30664269c9d8f68ba9d8b1197582b9aeeee7cc6f"
+strip = 1
+root = "icons"
+homepage = "https://tabler.io/icons"
+
+# Curated UI & TTRPG map-editor icons (snake_case -> enum icon_<name>).
+# Any `tabler:outline/<name>` entry automatically pairs with `tabler:filled/<name>`
+# when Tabler ships a filled variant (selectable via `icon_style_filled`).
+# Optional table keys: `src`, `filled` (path or false), `color = true`, `stroke_width`.
+[icons]
+# Brand / custom multicolor
+locus_emblem = { src = "custom:locus_emblem.svg", color = true }
+
+# File & app actions
+file_new = "tabler:outline/file-plus"
+file_open = "tabler:outline/folder-open"
+file_save = "tabler:outline/device-floppy"
+export = "tabler:outline/download"
+undo = "tabler:outline/arrow-back-up"
+redo = "tabler:outline/arrow-forward-up"
+copy = "tabler:outline/copy"
+paste = "tabler:outline/clipboard"
+trash = "tabler:outline/trash"
+settings = "tabler:outline/settings"
+search = "tabler:outline/search"
+
+# Widget chrome & status
+close = "tabler:outline/x"
+check = "tabler:outline/check"
+plus = "tabler:outline/plus"
+minus = "tabler:outline/minus"
+chevron_up = "tabler:outline/chevron-up"
+chevron_down = "tabler:outline/chevron-down"
+chevron_left = "tabler:outline/chevron-left"
+chevron_right = "tabler:outline/chevron-right"
+menu = "tabler:outline/menu-2"
+dots = "tabler:outline/dots-vertical"
+info = "tabler:outline/info-circle"
+warn = "tabler:outline/alert-triangle"
+error = "tabler:outline/alert-circle"
+showcase = "tabler:outline/components"
+
+# Panels, viewport, & grid
+panel_left = "tabler:outline/layout-sidebar"
+panel_right = "tabler:outline/layout-sidebar-right"
+zoom_in = "tabler:outline/zoom-in"
+zoom_out = "tabler:outline/zoom-out"
+zoom_fit = "tabler:outline/maximize"
+pan = "tabler:outline/zoom-pan"
+grid = "tabler:outline/grid-pattern"
+snap = "tabler:outline/magnet"
+ruler = "tabler:outline/ruler-2"
+
+# Layers & hierarchy
+layers = "tabler:outline/stack-2"
+eye = "tabler:outline/eye"
+eye_off = "tabler:outline/eye-off"
+lock = "tabler:outline/lock"
+lock_open = "tabler:outline/lock-open"
+folder = "tabler:outline/folder"
+folder_open = "tabler:outline/folder-open"
+
+# Selection & transforms
+select = "tabler:outline/pointer"
+move = "tabler:outline/arrows-move"
+rotate = "tabler:outline/rotate-clockwise"
+flip_h = "tabler:outline/flip-horizontal"
+flip_v = "tabler:outline/flip-vertical"
+
+# Map geometry & drawing tools
+polygon = "tabler:outline/lasso-polygon"
+rect = "tabler:outline/square"
+circle = "tabler:outline/circle"
+line = "tabler:outline/line"
+curve = "tabler:outline/vector-bezier-2"
+brush = "tabler:outline/pencil"
+eraser = "tabler:outline/eraser"
+fill = "tabler:outline/droplet"
+bool_union = "tabler:outline/layers-union"
+bool_subtract = "tabler:outline/layers-difference"
+
+# TTRPG map elements (walls, doors, props, text, lighting)
+wall = "tabler:outline/wall"
+door = "tabler:outline/door"
+stamp = "tabler:outline/triangle-square-circle"
+tree = "tabler:outline/leaf"
+text = "tabler:outline/typeface"
+align_left = "tabler:outline/align-left"
+align_center = "tabler:outline/align-center"
+align_right = "tabler:outline/align-right"
+light = "tabler:outline/bulb"
+torch = "tabler:outline/flame"
+sun = "tabler:outline/sun"
+sun_off = "tabler:outline/sun-off"
+shadow = "tabler:outline/shadow"
+roof = "tabler:outline/home"
+visibility = "tabler:outline/radar"
