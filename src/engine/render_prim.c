@@ -292,3 +292,35 @@ void render_tex(render_layer layer, uint32_t tex, struct rect dst, struct render
     };
     render_push_quad(layer, render_cmd_quad_tex, opts.blend, (GLuint) tex, &q);
 }
+
+// Emits a DPI-scaled UI icon centered with preserved square aspect ratio inside
+// dst. Cleanly no-ops on icon_nil or when no GL context is active.
+void render_icon(
+        render_layer layer, enum icon_id id, struct rect dst, struct render_icon_opts opts)
+{
+    if (!icon_valid(id) || !icon_style_valid(opts.style) || !engine_has_gl() || !icons.tex)
+        return;
+    if (dst.w <= 0 || dst.h <= 0) return;
+
+    struct render_xform xf = {0};
+    if (!render_xform_init(opts.area, &xf)) return;
+
+    unit side = locus_min(dst.w, dst.h);
+    struct rect fit = make_rect(
+            dst.x + (dst.w - side) / 2,
+            dst.y + (dst.h - side) / 2,
+            side, side);
+
+    struct engine_scale scale = { (float) xf.sx, (float) xf.sy };
+    struct icon_sprite sp = icons_sprite(id, opts.style, icons_bucket_idx(side, scale));
+
+    render_tex(layer, sp.tex, fit, (struct render_tex_opts) {
+        .tint = opts.tint,
+        .uv = sp.uv,
+        .angle = opts.angle,
+        .flip_x = opts.flip_x,
+        .flip_y = opts.flip_y,
+        .blend = opts.blend,
+        .area = opts.area,
+    });
+}

@@ -182,6 +182,23 @@ void render_text(
 
 
 // -----------------------------------------------------------------------------
+// icons
+// -----------------------------------------------------------------------------
+
+struct render_icon_opts
+{
+    enum icon_style style; // Default {0} -> icon_style_outline; icon_style_filled for selected tools
+    struct rgba tint;      // {0} -> rgba_white()
+    float angle;
+    bool flip_x, flip_y;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+void render_icon(render_layer, enum icon_id, struct rect dst, struct render_icon_opts);
+
+
+// -----------------------------------------------------------------------------
 // target
 // -----------------------------------------------------------------------------
 

@@ -68,6 +68,7 @@ static void engine_check_px(
 #include "engine/events_test.c"
 #include "engine/fonts_test.c"
 #include "engine/headless_test.c"
+#include "engine/icons_test.c"
 #include "engine/light_test.c"
 #include "engine/render_test.c"
 #include "engine/textures_test.c"
@@ -85,6 +86,7 @@ int main(int argc, char **argv)
         test_suite(events),
         test_suite(fonts),
         test_suite(headless),
+        test_suite(icons),
         test_suite(light),
         test_suite(render),
         test_suite(textures),
