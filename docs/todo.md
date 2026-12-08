@@ -18,15 +18,27 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## UI — Modernize UI Toolkit, Icons & Visual Review Gate
+## Assets — Embedded SVG & Icon Asset Library
 
-- **`[design]` UI modernization, new editor widgets, SVG icons, & tooltips**:
+- **`[design]` SVG rasterization & embedded icon/asset library**:
   - Evaluate SVG rasterization options (lightweight C library vs. build-time
-    rasterized assets) and design an embedded/runtime icon library API for
-    pulling crisp DPI-scaled icons.
+    rasterized assets) and design an embedded/runtime icon & UI asset library
+    API for pulling crisp DPI-scaled icons (atlas/texture caching, tintable
+    monochrome vs. multicolor icons, 1×/2× HiDPI scaling, and `res/` `#embed` /
+    `Makefile` pipeline).
+- **`[neon]` Implement embedded icon/asset library & verification**:
+  - Implement the approved SVG/icon asset library, populate an initial set of
+    UI/editor icons under `res/`, sync `res/res.md` and `add-resource`, and add
+    unit + headless-GL pixel/HiDPI verification tests.
+
+---
+
+## UI — Modernize UI Toolkit & Visual Review Gate
+
+- **`[design]` UI modernization, new editor widgets, & tooltips**:
   - Design image/icon support in [`ui_button`](../src/ui/ui_button.h) and
-    [`ui_label`](../src/ui/ui_label.h) (icon-only, text-only, icon+text layout,
-    tinting/disabled states).
+    [`ui_label`](../src/ui/ui_label.h) backed by the `Assets` icon library
+    (icon-only, text-only, icon+text layout, tinting/disabled states).
   - Design universal tooltip support across all interactive widgets (revisiting
     optional tooltip fields on `struct ui_widget` vs. helper registration,
     accounting for static vs. dynamic text and struct size).
@@ -64,10 +76,12 @@ section when empty). Tasks are tagged by execution tier (see
     menus) and interactive panel resizing (draggable docked panel edges /
     splitter handles in [`ui_panel`](../src/ui/ui_panel.h)).
 - **`[neon]` Implement UI modernization, new widgets, & visual review `ux_script` suite**:
-  - Implement the approved SVG/icon library, button/label image support,
-    universal tooltips, new widgets (progress bar, modals, checkboxes, sliders,
-    dropdowns/menus, color picker, collapsible sections), and rounded-corner /
-    border styling across `src/ui/` and `src/ux/ux_showcase.c`.
+  - Implement button/label icon support, universal tooltips, new widgets
+    (progress bar, modals, checkboxes, sliders, dropdowns/menus, color picker,
+    collapsible sections), slot/safe-area layout, non-GL framework fallback,
+    event-interface polish, contextual menus & panel resizing, and
+    rounded-corner / border styling across `src/ui/`, `src/ux/`, and
+    `src/ux/ux_showcase.c`.
   - Create a curated set of headless `ux_script` capture scripts covering all
     widgets, modal overlays, states (idle, hover, focus, active, disabled,
     scrolled, tooltip), and 1×/2× HiDPI scales so they can be run routinely as
