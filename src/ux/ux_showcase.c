@@ -8,7 +8,6 @@ static void ux_showcase_free(void *);
 static void ux_showcase_show(void *);
 static void ux_showcase_hide(void *);
 static void ux_showcase_event(void *);
-static void ux_showcase_render(void *, struct ui_layout *);
 static struct rect ux_showcase_elem(void *, struct str elem);
 
 
@@ -28,6 +27,8 @@ enum ux_showcase_tab : uint64_t
 struct ux_showcase
 {
     struct ui_panel *panel;
+    ui_block body_widgets;
+    ui_block body_info;
 
     struct ui_tabs tabs;
     struct ui_label label, count;
@@ -99,14 +100,20 @@ static void ux_showcase_populate_tree(struct ui_tree *tree)
 
     uint64_t next_id = 1;
     ui_tree_node root = ui_tree_index(tree);
-    strbuf_set_cstr(ui_tree_add(tree, ui_tree_node_nil, next_id++), "Map");
+    strbuf_set_cstr(
+            ui_tree_add_opts(tree, ui_tree_node_nil, next_id++,
+                (struct ui_tree_add_opts) { .icon = icon_layers }),
+            "Map");
 
     uint64_t select_id = 0;
     uint64_t expand_ids[array_len(groups)] = {0};
 
     for (size_t g = 0; g < array_len(groups); ++g) {
         ui_tree_node grp = ui_tree_index(tree);
-        strbuf_set_cstr(ui_tree_add(tree, root, next_id++), groups[g].name);
+        strbuf_set_cstr(
+                ui_tree_add_opts(tree, root, next_id++,
+                    (struct ui_tree_add_opts) { .icon = icon_folder }),
+                groups[g].name);
 
         for (size_t c = 0; c < groups[g].len; ++c) {
             uint64_t id = next_id++;
@@ -126,43 +133,66 @@ void ux_showcase_init(struct ux_view_state *state)
 {
     struct ui_panel *panel = ui_panel_alloc_title(
             make_dim(ux_showcase_width, ui_layout_inf),
-            ui_str_c("showcase"));
+            "Showcase");
 
     struct ux_showcase *sc = mem_alloc_t(sc);
     *sc = (struct ux_showcase) {
         .panel = panel,
-        .tabs = ui_tabs_new(16, false),
-        .label = ui_label_new_s(&ui_st.label.bold, ui_str_c("Controls")),
-        .count = ui_label_new(ui_str_v(ux_showcase_count_width)),
-        .button = ui_button_new(ui_str_c("Apply")),
-        .disabled = ui_button_new(ui_str_c("Disabled")),
-        .link = ui_link_new(ui_str_c("Reset")),
-        .input = ui_input_new(panel, 28),
-        .list_hdr = ui_label_new_s(&ui_st.label.bold, ui_str_c("Palette")),
-        .list = ui_list_new(make_dim(ui_layout_inf, ui_layout_inf), 24),
-        .tree_hdr = ui_label_new_s(&ui_st.label.bold, ui_str_c("Layers")),
-        .tree = ui_tree_new(make_dim(ui_layout_inf, ui_layout_inf), 24),
-        .info = ui_label_new(ui_str_v(64)),
+        .body_widgets = ui_block_nil,
+        .body_info = ui_block_nil,
+        .tabs = ui_tabs(.id = "tabs"),
+        .label = ui_label(.text = "Controls", .variant = ui_label_bold, .id = "label"),
+        .count = ui_label(.str = ui_str_v(ux_showcase_count_width), .variant = ui_label_mono, .id = "count"),
+        .button = ui_button(
+                .text = "Apply", .variant = ui_btn_primary,
+                .id = "button", .tooltip = "Apply changes and increment counter"),
+        .disabled = ui_button(.text = "Disabled", .id = "disabled"),
+        .link = ui_link(.text = "Reset", .id = "link", .tooltip = "Reset counter to zero"),
+        .input = ui_input(.placeholder = "Map name", .value = "Dungeon Level 1", .id = "input"),
+        .list_hdr = ui_label(.text = "Palette", .variant = ui_label_bold),
+        .list = ui_list(.id = "list"),
+        .tree_hdr = ui_label(.text = "Layers", .variant = ui_label_bold),
+        .tree = ui_tree(.id = "tree"),
+        .info = ui_label(.str = ui_str_buf_new(64), .variant = ui_label_small, .id = "info"),
         .clicks = 42,
     };
 
-    ui_widget_set_dim(&sc->input, make_dim(ui_layout_inf, sc->input.w.size.h));
     ui_widget_disable(&sc->disabled);
-    ui_input_set(&sc->input, "Dungeon Level 1");
 
-    strbuf_set_cstr(ui_tabs_add(&sc->tabs, ux_showcase_tab_widgets), "widgets");
-    strbuf_set_cstr(ui_tabs_add(&sc->tabs, ux_showcase_tab_info), "info");
+    strbuf_set_cstr(ui_tabs_add(&sc->tabs, ux_showcase_tab_widgets), "Widgets");
+    strbuf_set_cstr(ui_tabs_add(&sc->tabs, ux_showcase_tab_info), "Info");
     ui_tabs_select(&sc->tabs, ux_showcase_tab_widgets);
 
     ux_showcase_populate_list(&sc->list);
     ux_showcase_populate_tree(&sc->tree);
-    ux_showcase_update(sc);
 
-    void *focus[] = {
-        &sc->tabs, &sc->button, &sc->disabled, &sc->link,
-        &sc->input, &sc->list, &sc->tree,
-    };
-    ui_focus_register_n(panel, focus, array_len(focus));
+    ui_layout_build(panel) {
+        ui_item(&sc->tabs);
+
+        ui_col(.gap = ui_st.gap.md, .h = ui_grow(1), .handle = &sc->body_widgets) {
+            ui_row(.gap = ui_st.gap.sm, .align = ui_align_center) {
+                ui_item(&sc->label);
+                ui_spacer();
+                ui_item(&sc->count);
+                ui_item(&sc->link);
+            }
+            ui_grid(2, .gap = ui_st.gap.sm, .cols = { ui_grow(1), ui_grow(1) }) {
+                ui_item(&sc->button);
+                ui_item(&sc->disabled);
+            }
+            ui_item(&sc->input, .w = ui_grow(1));
+            ui_item(&sc->list_hdr);
+            ui_item(&sc->list, .w = ui_grow(1), .h = ui_grow(1));
+            ui_item(&sc->tree_hdr);
+            ui_item(&sc->tree, .w = ui_grow(1), .h = ui_grow(1));
+        }
+
+        ui_col(.gap = ui_st.gap.md, .h = ui_grow(1), .hidden = true, .handle = &sc->body_info) {
+            ui_item(&sc->info, .w = ui_grow(1));
+        }
+    }
+
+    ux_showcase_update(sc);
 
     *state = (struct ux_view_state) {
         .state = sc,
@@ -174,7 +204,6 @@ void ux_showcase_init(struct ux_view_state *state)
             .show = ux_showcase_show,
             .hide = ux_showcase_hide,
             .event = ux_showcase_event,
-            .render = ux_showcase_render,
             .elem = ux_showcase_elem,
         },
     };
@@ -183,22 +212,7 @@ void ux_showcase_init(struct ux_view_state *state)
 static void ux_showcase_free(void *state)
 {
     struct ux_showcase *sc = state;
-
     ui_panel_free(sc->panel);
-
-    ui_tabs_free(&sc->tabs);
-    ui_label_free(&sc->label);
-    ui_label_free(&sc->count);
-    ui_button_free(&sc->button);
-    ui_button_free(&sc->disabled);
-    ui_link_free(&sc->link);
-    ui_input_free(&sc->input);
-    ui_label_free(&sc->list_hdr);
-    ui_list_free(&sc->list);
-    ui_label_free(&sc->tree_hdr);
-    ui_tree_free(&sc->tree);
-    ui_label_free(&sc->info);
-
     mem_free(sc);
 }
 
@@ -227,14 +241,8 @@ static void ux_showcase_hide(void *)
 static void ux_showcase_update_visibility(struct ux_showcase *sc)
 {
     bool widgets = ui_tabs_selected(&sc->tabs) == ux_showcase_tab_widgets;
-
-    void *primary[] = {
-        &sc->label, &sc->count, &sc->button, &sc->disabled,
-        &sc->link, &sc->input, &sc->list_hdr, &sc->list,
-        &sc->tree_hdr, &sc->tree,
-    };
-    ui_widget_visible_n(primary, array_len(primary), widgets);
-    ui_widget_visible(&sc->info, !widgets);
+    ui_block_visible(&sc->panel->layout, sc->body_widgets, widgets);
+    ui_block_visible(&sc->panel->layout, sc->body_info, !widgets);
 }
 
 static void ux_showcase_update(struct ux_showcase *sc)
@@ -285,71 +293,6 @@ static void ux_showcase_event(void *state)
     bool tree_ev = ui_tree_event(&sc->tree);
     if (list_ev || tree_ev)
         ux_showcase_update(sc);
-
-    if (ui_widget_hover(&sc->button))
-        ui_tooltip_set(sc->button.w.r, ui_str_c("Apply changes and increment counter"));
-    else if (ui_widget_hover(&sc->link))
-        ui_tooltip_set(sc->link.w.r, ui_str_c("Reset counter to zero"));
-    else if (ev_mouse_in(sc->panel->w.r))
-        ui_tooltip_unset();
-}
-
-
-// -----------------------------------------------------------------------------
-// render
-// -----------------------------------------------------------------------------
-
-static void ux_showcase_render(void *state, struct ui_layout *layout)
-{
-    struct ux_showcase *sc = state;
-
-    ui_tabs_render(&sc->tabs, layout);
-    ui_layout_next_row(layout);
-    ui_layout_sep_y(layout, 4);
-
-    if (ui_tabs_selected(&sc->tabs) != ux_showcase_tab_widgets) {
-        ui_label_render(&sc->info, layout);
-        ui_layout_next_row(layout);
-        return;
-    }
-
-    ui_label_render(&sc->label, layout);
-    ui_layout_dir_hori(layout, ui_layout_right_left);
-    ui_link_render(&sc->link, layout);
-    ui_layout_sep_col(layout);
-    ui_label_render(&sc->count, layout);
-    ui_layout_dir_hori(layout, ui_layout_left_right);
-    ui_layout_next_row(layout);
-    ui_layout_sep_y(layout, 4);
-
-    ui_button_render(&sc->button, layout);
-    ui_layout_sep_col(layout);
-    ui_button_render(&sc->disabled, layout);
-    ui_layout_next_row(layout);
-    ui_layout_sep_y(layout, 6);
-
-    ui_input_render(&sc->input, layout);
-    ui_layout_next_row(layout);
-    ui_layout_sep_y(layout, 8);
-
-    unit rem_h = ui_layout_remaining(layout).h;
-    unit hdr_h = sc->list_hdr.w.size.h + sc->tree_hdr.w.size.h + 16;
-    unit list_h = locus_max((rem_h - hdr_h) / 2, (unit) 0);
-    ui_widget_set_dim(&sc->list, make_dim(ui_layout_inf, list_h));
-    ui_widget_set_dim(&sc->tree, make_dim(ui_layout_inf, ui_layout_inf));
-
-    ui_label_render(&sc->list_hdr, layout);
-    ui_layout_next_row(layout);
-    ui_layout_sep_y(layout, 2);
-    ui_list_render(&sc->list, layout);
-    ui_layout_next_row(layout);
-    ui_layout_sep_y(layout, 8);
-
-    ui_label_render(&sc->tree_hdr, layout);
-    ui_layout_next_row(layout);
-    ui_layout_sep_y(layout, 2);
-    ui_tree_render(&sc->tree, layout);
-    ui_layout_next_row(layout);
 }
 
 
@@ -360,30 +303,9 @@ static void ux_showcase_render(void *state, struct ui_layout *layout)
 static struct rect ux_showcase_elem(void *state, struct str elem)
 {
     struct ux_showcase *sc = state;
-    if (str_eq(elem, str_lit("panel")))    return sc->panel->w.visible ? sc->panel->w.r : rect_nil();
-    if (str_eq(elem, str_lit("tabs")))     return sc->tabs.w.visible ? sc->tabs.w.r : rect_nil();
-    if (str_eq(elem, str_lit("label")))    return sc->label.w.visible ? sc->label.w.r : rect_nil();
-    if (str_eq(elem, str_lit("count")))    return sc->count.w.visible ? sc->count.w.r : rect_nil();
-    if (str_eq(elem, str_lit("button")))   return sc->button.w.visible ? sc->button.w.r : rect_nil();
-    if (str_eq(elem, str_lit("disabled"))) return sc->disabled.w.visible ? sc->disabled.w.r : rect_nil();
-    if (str_eq(elem, str_lit("link")))     return sc->link.w.visible ? sc->link.w.r : rect_nil();
-    if (str_eq(elem, str_lit("input")))    return sc->input.w.visible ? sc->input.w.r : rect_nil();
-    if (str_eq(elem, str_lit("list")))     return sc->list.w.visible ? sc->list.w.r : rect_nil();
-    if (str_eq(elem, str_lit("tree")))     return sc->tree.w.visible ? sc->tree.w.r : rect_nil();
-    if (str_eq(elem, str_lit("info")))     return sc->info.w.visible ? sc->info.w.r : rect_nil();
-    if (str_eq(elem, str_lit("tab_widgets")) || str_eq(elem, str_lit("tab_info"))) {
-        if (!sc->tabs.w.visible) return rect_nil();
-        uint64_t id = str_eq(elem, str_lit("tab_widgets"))
-            ? ux_showcase_tab_widgets : ux_showcase_tab_info;
-        for (size_t i = 0; i < sc->tabs.list.len; ++i) {
-            const struct ui_tab *tab = &sc->tabs.list.v[i];
-            if (tab->user == id && !tab->hidden) {
-                return make_rect(
-                        tab->x, sc->tabs.w.y,
-                        tab->w, locus_max(sc->tabs.w.h - sc->tabs.s.margin, (unit) 0));
-            }
-        }
-        return rect_nil();
-    }
+    if (str_eq(elem, str_lit("tab_widgets")))
+        return ui_tabs_tab_rect(&sc->tabs, ux_showcase_tab_widgets);
+    if (str_eq(elem, str_lit("tab_info")))
+        return ui_tabs_tab_rect(&sc->tabs, ux_showcase_tab_info);
     return rect_nil();
 }

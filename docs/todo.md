@@ -27,31 +27,6 @@ panel-owned pooled layout nodes, borrowed static strings/tooltips, `const` style
 pointers, recycled scratch buffers). Defer `ux.c` safe-area slot rework and
 movable panels (only modals float; panel resizing uses `ui_splitter`).
 
-- **`[neon]` Core `ui` foundations (style, widget ergonomics, retained DSL layout, overlays)**:
-  - Refresh [`ui_style.{h,c}`](../src/ui/ui_style.h) with semantic dark
-    drafting-table tokens (`docs/visual.md`), shared `const` widget style
-    presets, and SDF rounded-rect / `1px` border styling; retire Legion palette
-    relics and leading-zero label dimming.
-  - Upgrade [`ui_widget.{h,c}`](../src/ui/ui_widget.h) with `ui_widget_ops`
-    (`measure`, `render`, `free`), optional `.id` (auto `ux_script` lookup),
-    universal hover `.tooltip` (auto-published), and global pointer capture
-    (`ui_capture_*`).
-  - Replace column-based [`ui_layout.{h,c}`](../src/ui/ui_layout.h) with a
-    cached retained layout tree (`arr(struct ui_node)` pool, dirty propagation,
-    auto-aligned `ui_grid` columns, `ui_row`/`ui_col` flex + spacers, cascading
-    visibility, automatic visual-order Tab cycling, and C23 scoped `for`-loop
-    visual DSL `ui_layout_build(panel) { ... }`).
-  - Add fixed-cap `ui_overlay` z-stack (`src/ui/ui_overlay.{h,c}`) for popups
-    and modals (dimmed backdrop, input blocking, focus trap, Escape/outside-click
-    dismiss, viewport clamping/flipping) and wire into [`ux.c`](../src/ux/ux.c).
-- **`[neon]` Upgrade existing widgets to new foundations & icon support**:
-  - Migrate `ui_label`, `ui_button` (icon-only/text-only/icon+text, `base` /
-    `primary` / `ghost` / `danger` variants, toggle mode with `icon_style_filled`),
-    `ui_link`, `ui_input` (`ui_input_get_f64`), `ui_list` (icons + double-click
-    activate), `ui_tree`, `ui_tabs`, `ui_scroll` (pixel-smooth + capture),
-    `ui_panel` (owns `ui_layout_tree`, automatic render/focus/teardown), and
-    `ui_tooltip` to `*_opts` constructors, shared style pointers, and DIP/flex
-    sizing (dropping legacy `chars`/`cols` parameters).
 - **`[neon]` Implement new editor & desktop widgets**:
   - `ui_checkbox`, `ui_sep` (auto-oriented hairline), `ui_section` (collapsible
     inspector block), `ui_progress` (determinate & motivated indeterminate via
@@ -60,9 +35,10 @@ movable panels (only modals float; panel resizing uses `ui_splitter`).
   - `ui_slider`: unified Blender-style numeric bar / scrubber (bounded fill bar
     + unbounded drag scrubber, `Shift` fine / `Ctrl` snap, click/double-click
     inline numeric edit).
-  - `ui_menu` + shared pooled `ui_context_menu` (icons, shortcut hints,
-    checkable/radio items, disabled/danger states, separators, keyboard nav,
-    nested submenus) and `ui_dropdown` backed by `ui_menu`.
+  - `ui_menu` + shared pooled `ui_context_menu` (icons, structured `ui_shortcut`
+    match/format hints, checkable/radio items, disabled/danger states,
+    separators, keyboard nav, nested submenus) and `ui_dropdown` backed by
+    `ui_menu`.
   - `ui_color`: swatch (+ optional hex input) opening an overlay popover with
     GPU `render_mesh()` 2D SV square, Hue/Alpha bars, RGB/HSV/Hex inputs,
     caller-curated swatch presets, and recent colors.
@@ -92,6 +68,11 @@ movable panels (only modals float; panel resizing uses `ui_splitter`).
   restore window position, size, maximized/windowed state, and monitor across
   sessions using `utils/config` so Locus re-opens where it was last closed
   (with safe clamping when monitors change).
+- **Command & keybinding registry (`ux`)**: Centralized scoped keyboard
+  shortcuts (global, canvas/tool, and panel scopes) backed by `ui_shortcut` so
+  menus, buttons, and tooltips stay in sync with active bindings; auto-suppress
+  unmodified shortcuts during text input, detect conflicts, persist user
+  remappings in `~/.locus/config`, and provide a `?` shortcut reference modal.
 - **Grid + print DPI coordinate system (`editor/coord`)**: Replace Legion's
   `top.area.sector` `struct coord` (`src/editor/coord.{h,c}`, including its
   `1 <<` shift-width and half-open/closed rect bugs) with a print-map coordinate

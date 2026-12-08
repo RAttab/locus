@@ -7,52 +7,174 @@
 
 
 // -----------------------------------------------------------------------------
-// style
+// widget style structs
+// -----------------------------------------------------------------------------
+
+struct ui_label_style
+{
+    struct font_spec font;
+    struct rgba fg, bg, disabled;
+    unit icon_px, gap;
+};
+
+struct ui_button_state
+{
+    struct font_spec font;
+    struct rgba fg, bg, border;
+};
+
+struct ui_button_style
+{
+    unit height;
+    struct dim pad;
+    float radius;
+    unit icon_px, gap;
+    enum ui_align align;
+    struct ui_button_state idle, hover, pressed, disabled;
+};
+
+struct ui_link_style
+{
+    struct font_spec font;
+    struct { struct rgba fg, bg; } idle, hover, pressed, disabled;
+};
+
+struct ui_input_style
+{
+    unit height;
+    struct dim pad;
+    float radius;
+    struct font_spec font;
+    struct rgba fg, placeholder, bg, border, border_focus, disabled_fg, disabled_bg;
+    struct { struct rgba fg; sys_ts blink; } carret;
+};
+
+struct ui_list_style
+{
+    unit row_h;
+    struct dim pad;
+    float radius, row_radius;
+    struct rgba bg, border;
+    struct { struct font_spec font; struct rgba fg, bg; } idle, hover, selected, selected_hover;
+};
+
+struct ui_tree_style
+{
+    unit row_h, indent;
+    struct dim pad;
+    float radius, row_radius;
+    struct rgba bg, border;
+    struct { struct font_spec font; struct rgba fg, bg; } idle, hover, selected, selected_hover;
+};
+
+struct ui_tabs_style
+{
+    unit height;
+    struct dim pad;
+    struct font_spec font, bold;
+    struct rgba bg, fg, fg_active, border, hover, pressed, accent;
+};
+
+
+// -----------------------------------------------------------------------------
+// style singleton
 // -----------------------------------------------------------------------------
 
 extern struct ui_style
 {
     struct
     {
-        struct rgba fg, bg;
-        struct rgba in, out, work;
-        struct rgba error, warn, info;
-        struct rgba waiting, working;
-        struct rgba active, disabled, focus;
-        struct rgba carret;
-        struct { struct rgba fg, bg; } index;
-        struct { struct rgba bg, border, hover; } box;
-        struct { struct rgba hover, selected; } list;
-        struct { struct { struct rgba fg, bg; } idle, hover, pressed; } link;
+        struct
+        {
+            struct rgba canvas, well, panel, header;
+            struct rgba ctrl, ctrl_hover, ctrl_pressed, ctrl_disabled;
+            struct rgba backdrop;
+        } bg;
 
-        struct {
-            struct rgba sector, area;
-            struct { struct rgba center, edge; size_t arcs; } active;
-        } map;
+        struct
+        {
+            struct rgba subtle, base, strong, focus;
+        } border;
 
+        struct
+        {
+            struct rgba base, strong, muted, disabled, inverse;
+        } fg;
+
+        struct
+        {
+            struct rgba fg, bg, border;
+        } accent;
+
+        struct
+        {
+            struct rgba bg, hover;
+        } select;
+
+        struct
+        {
+            struct rgba bg, hover, border;
+        } primary;
+
+        struct
+        {
+            struct rgba ok, warn, error;
+        } status;
+
+        struct
+        {
+            struct rgba bg, border;
+        } danger;
     } rgba;
-
-    struct { struct font_spec base, bold, italic, mono; } font;
-    struct { struct dim box; } pad;
-    struct { sys_ts blink; } carret;
 
     struct
     {
-        struct ui_label_style base, bold;
-        struct ui_label_style index;
-        struct ui_label_style in, out, work;
-        struct ui_label_style active, waiting, error;
-        struct ui_label_style required;
+        struct font_spec base, bold, small, header, caption, mono, mono_sm;
+    } font;
+
+    struct
+    {
+        unit ctrl_h, row_h, bar_h, toolbar_h, status_h;
+        unit check_box, progress_h, scroll_w, splitter_hit, splitter_vis;
+        unit icon_sm, icon_md, icon_lg;
+    } metric;
+
+    struct
+    {
+        float ctrl, panel, popup, row;
+    } radius;
+
+    struct
+    {
+        unit xs, sm, md, lg;
+    } gap;
+
+    struct
+    {
+        struct dim panel, ctrl, menu, well;
+    } pad;
+
+    struct
+    {
+        sys_ts blink;
+    } carret;
+
+    struct
+    {
+        struct ui_label_style base, bold, muted, small, header, caption;
+        struct ui_label_style mono, mono_sm;
+        struct ui_label_style ok, warn, error;
     } label;
 
     struct
     {
-        struct ui_button_style base;
-        struct ui_button_style line;
-        struct { struct ui_button_style close, open; } list;
+        struct ui_button_style base, primary, ghost, danger, active, toolbar;
     } button;
 
-    struct { struct ui_input_style base, line; } input;
+    struct
+    {
+        struct ui_input_style base, mono;
+    } input;
 
     struct ui_link_style link;
     struct ui_tooltip_style tooltip;
@@ -60,8 +182,14 @@ extern struct ui_style
     struct ui_list_style list;
     struct ui_tree_style tree;
     struct ui_tabs_style tabs;
-    struct ui_panel_style panel;
+
+    struct
+    {
+        struct ui_panel_style docked, framed, menu;
+    } panel;
 
 } ui_st;
 
 void ui_style_init(void);
+void ui_init(void);
+void ui_close(void);

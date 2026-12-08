@@ -15,6 +15,7 @@ struct ui_tooltip_style
     struct font_spec font;
     struct rgba fg, bg, border;
     struct dim pad;
+    float radius;
 };
 
 void ui_tooltip_style_default(struct ui_style *);

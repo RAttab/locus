@@ -10,24 +10,27 @@
 // link
 // -----------------------------------------------------------------------------
 
-struct ui_link_style
+struct ui_link_opts
 {
-    struct font_spec font;
-    struct { struct rgba fg, bg; } idle, hover, pressed, disabled;
+    const char *text;
+    struct ui_str str;
+    const struct ui_link_style *style;
+    const char *id;
+    const char *tooltip;
 };
-
-void ui_link_style_default(struct ui_style *);
 
 struct ui_link
 {
     struct ui_widget w;
-    struct ui_link_style s;
+    const struct ui_link_style *s;
     struct ui_str str;
 };
 
 static_assert(offsetof(struct ui_link, w) == 0);
 
-struct ui_link ui_link_new(struct ui_str);
+[[nodiscard]] struct ui_link ui_link_new(struct ui_link_opts);
+#define ui_link(...) ui_link_new((struct ui_link_opts) { __VA_ARGS__ })
+
 void ui_link_free(struct ui_link *);
 bool ui_link_event(struct ui_link *);
-void ui_link_render(struct ui_link *, struct ui_layout *);
+void ui_link_render(struct ui_link *);

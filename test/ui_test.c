@@ -19,25 +19,14 @@ static void ui_test_begin(void)
 {
     engine_test_init(make_rect(0, 0, 1920, 1080));
     ev_inject_reset();
-    ui_style_init();
-    ui_clipboard_init();
-    ui_tooltip_init();
-    ui_focus_init();
+    ui_init();
 }
 
 static void ui_test_end(void)
 {
-    ui_focus_close();
-    ui_tooltip_close();
-    ui_clipboard_close();
+    ui_close();
     ev_inject_reset();
     engine_test_close();
-}
-
-static struct ui_layout ui_test_layout(void)
-{
-    struct rect area = engine_area();
-    return make_ui_layout(rect_pos(area), rect_dim(area));
 }
 
 
@@ -53,6 +42,7 @@ static struct ui_layout ui_test_layout(void)
 #include "ui/layout_test.c"
 #include "ui/link_test.c"
 #include "ui/list_test.c"
+#include "ui/overlay_test.c"
 #include "ui/panel_test.c"
 #include "ui/scroll_test.c"
 #include "ui/str_test.c"
@@ -78,6 +68,7 @@ int main(int argc, char **argv)
         test_suite(layout),
         test_suite(link),
         test_suite(list),
+        test_suite(overlay),
         test_suite(panel),
         test_suite(scroll),
         test_suite(str),

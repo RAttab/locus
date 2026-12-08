@@ -5,15 +5,213 @@
 
 
 // -----------------------------------------------------------------------------
+// capture
+// -----------------------------------------------------------------------------
+
+static struct
+{
+    struct ui_widget *widget;
+    enum ev_button_code button;
+} ui_capture = {0};
+
+void ui_capture_init(void)
+{
+    ui_capture = (typeof(ui_capture)) {0};
+}
+
+void ui_capture_close(void)
+{
+    if (ui_capture.widget) ui_capture.widget->pressed = false;
+    ui_capture = (typeof(ui_capture)) {0};
+}
+
+void ui_capture_set(void *elem, enum ev_button_code btn)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+
+    if (ui_capture.widget && ui_capture.widget != w)
+        ui_capture.widget->pressed = false;
+
+    ui_capture.widget = w;
+    ui_capture.button = btn;
+}
+
+void ui_capture_release(void *elem)
+{
+    if (!elem || ui_capture.widget != elem) return;
+    ui_capture.widget->pressed = false;
+    ui_capture = (typeof(ui_capture)) {0};
+}
+
+bool ui_capture_is(const void *elem)
+{
+    return elem && ui_capture.widget == elem;
+}
+
+bool ui_capture_any(void)
+{
+    return ui_capture.widget != nullptr;
+}
+
+void *ui_capture_widget(void)
+{
+    return ui_capture.widget;
+}
+
+enum ev_button_code ui_capture_button(void)
+{
+    return ui_capture.button;
+}
+
+
+// -----------------------------------------------------------------------------
+// shortcut
+// -----------------------------------------------------------------------------
+
+static const char *ui_shortcut_key_name(uint16_t key, char buf[2])
+{
+    switch (key)
+    {
+    case ev_key_space:     { return "Space"; }
+    case ev_key_escape:    { return "Esc"; }
+    case ev_key_return:    { return "Enter"; }
+    case ev_key_tab:       { return "Tab"; }
+    case ev_key_backspace: { return "Backspace"; }
+    case ev_key_insert:    { return "Ins"; }
+    case ev_key_delete:    { return "Del"; }
+    case ev_key_right:     { return "Right"; }
+    case ev_key_left:      { return "Left"; }
+    case ev_key_down:      { return "Down"; }
+    case ev_key_up:        { return "Up"; }
+    case ev_key_page_up:   { return "PgUp"; }
+    case ev_key_page_down: { return "PgDn"; }
+    case ev_key_home:      { return "Home"; }
+    case ev_key_end:       { return "End"; }
+    default:               { break; }
+    }
+
+    if (key >= 33 && key <= 126) {
+        buf[0] = str_upper_case((char) key);
+        buf[1] = '\0';
+        return buf;
+    }
+
+    return nullptr;
+}
+
+bool ui_shortcut_match(struct ui_shortcut sc)
+{
+    if (ui_shortcut_is_nil(sc)) return false;
+    return ev_key_press(sc.key, sc.mods);
+}
+
+static size_t ui_shortcut_append(char *dst, size_t cap, size_t pos, const char *s)
+{
+    size_t slen = strlen(s);
+    size_t avail = (cap - 1) - pos;
+    size_t n = locus_min(slen, avail);
+    if (n) memcpy(dst + pos, s, n);
+    return pos + n;
+}
+
+size_t ui_shortcut_fmt(struct ui_shortcut sc, char *dst, size_t cap)
+{
+    if (!dst || !cap) return 0;
+    dst[0] = '\0';
+    if (ui_shortcut_is_nil(sc)) return 0;
+
+    char key_buf[2] = {0};
+    const char *key_name = ui_shortcut_key_name(sc.key, key_buf);
+    if (!key_name) return 0;
+
+    size_t pos = 0;
+    if (sc.mods & ev_mods_ctrl)  pos = ui_shortcut_append(dst, cap, pos, "Ctrl+");
+    if (sc.mods & ev_mods_alt)   pos = ui_shortcut_append(dst, cap, pos, "Alt+");
+    if (sc.mods & ev_mods_shift) pos = ui_shortcut_append(dst, cap, pos, "Shift+");
+    pos = ui_shortcut_append(dst, cap, pos, key_name);
+
+    dst[pos] = '\0';
+    return pos;
+}
+
+
+// -----------------------------------------------------------------------------
 // widget
 // -----------------------------------------------------------------------------
+
+void ui_widget_free(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!w || !ui_widget_valid(w)) return;
+
+    ui_capture_release(w);
+    ui_focus_unregister(w);
+    ui_str_free(&w->tooltip);
+}
+
+void ui_widget_dirty(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!w || !ui_widget_valid(w)) return;
+    if (w->tree) w->tree->dirty = true;
+}
+
+void ui_widget_set_dim(void *elem, struct dim d)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    w->size = d;
+    w->dim = d;
+    ui_widget_dirty(w);
+}
+
+void ui_widget_set_tooltip(void *elem, struct ui_str tooltip)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    ui_str_free(&w->tooltip);
+    w->tooltip = tooltip;
+}
+
+void ui_widget_set_id(void *elem, const char *id)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    w->id = id;
+}
+
+bool ui_widget_active(const void *elem)
+{
+    const struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    if (!w->visible || w->disabled) return false;
+    if (w->tree && w->node_ix != ui_widget_no_node)
+        return ui_block_is_visible(w->tree, w->node_ix);
+    return true;
+}
+
+bool ui_widget_hover(const void *elem)
+{
+    const struct ui_widget *w = elem;
+    if (!ui_widget_active(w)) return false;
+    if (ui_capture_any() && !ui_capture_is(w)) return false;
+    if (ui_overlay_blocks_panel(w->panel)) return false;
+    return ev_mouse_in(w->r);
+}
 
 void ui_widget_visible(void *elem, bool visible)
 {
     struct ui_widget *w = elem;
     assert(ui_widget_valid(w));
+    if (w->visible == visible) return;
+
     w->visible = visible;
-    if (!visible) ui_focus_forget(w);
+    ui_widget_dirty(w);
+    if (!visible) {
+        ui_focus_forget(w);
+        ui_capture_release(w);
+    }
 }
 
 void ui_widget_visible_n(void *const *elems, size_t len, bool visible)
@@ -28,8 +226,13 @@ void ui_widget_disabled(void *elem, bool disabled)
 {
     struct ui_widget *w = elem;
     assert(ui_widget_valid(w));
+    if (w->disabled == disabled) return;
+
     w->disabled = disabled;
-    if (disabled) ui_focus_forget(w);
+    if (disabled) {
+        ui_focus_forget(w);
+        ui_capture_release(w);
+    }
 }
 
 void ui_widget_disabled_n(void *const *elems, size_t len, bool disabled)
@@ -40,12 +243,13 @@ void ui_widget_disabled_n(void *const *elems, size_t len, bool disabled)
         ui_widget_disabled(elems[i], disabled);
 }
 
-void ui_widget_render_focus(render_layer layer, const void *elem)
+void ui_widget_render_focus(render_layer layer, const void *elem, float radius)
 {
     const struct ui_widget *w = elem;
     if (!ui_widget_active(w) || ui_focus_element() != w) return;
     render_rect(layer, w->r, (struct render_rect_opts) {
-        .stroke = ui_st.rgba.focus,
+        .stroke = ui_st.rgba.border.focus,
         .stroke_width = 1.0f,
+        .radius = radius,
     });
 }

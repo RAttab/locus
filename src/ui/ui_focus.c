@@ -27,6 +27,13 @@ static void ui_focus_detach_widgets(struct ui_panel *panel)
     panel->widgets = (typeof(panel->widgets)) {0};
 }
 
+static struct ui_widget *ui_focus_list_step(
+        struct ui_panel *panel, struct ui_widget *w, bool reverse)
+{
+    return reverse
+        ? (w->focus.prev ? w->focus.prev : panel->widgets.tail)
+        : (w->focus.next ? w->focus.next : panel->widgets.head);
+}
 
 void ui_focus_init(void)
 {
@@ -55,7 +62,6 @@ void ui_focus_reset(void)
         p->focus = nullptr;
 }
 
-
 struct ui_panel *ui_focus_panel(void)
 {
     return ui_focus.panel;
@@ -65,7 +71,6 @@ void *ui_focus_element(void)
 {
     return ui_focus.element;
 }
-
 
 void ui_focus_register(struct ui_panel *panel, void *elem)
 {
@@ -130,18 +135,25 @@ void ui_focus_unregister_n(void *const *elems, size_t len)
 bool ui_focus_cycle(struct ui_panel *panel, bool reverse)
 {
     assert(panel && ui_widget_valid(&panel->w));
-    if (!panel->w.visible || !panel->widgets.head) return false;
+    if (!panel->w.visible) return false;
+
+    if (panel->layout.root != ui_block_nil && panel->layout.nodes.len > 0) {
+        struct ui_widget *cur = (ui_focus.panel == panel) ? ui_focus.element : nullptr;
+        struct ui_widget *next = nullptr;
+        if (ui_layout_focus_cycle(&panel->layout, cur, reverse, &next)) {
+            ui_focus_acquire(panel, next);
+            return true;
+        }
+        if (cur && !ui_widget_active(cur)) ui_focus_release(panel, cur);
+        return false;
+    }
+
+    if (!panel->widgets.head) return false;
 
     struct ui_widget *cur = ui_focus.element;
     if (ui_focus.panel == panel && cur && cur->focus.registered && cur->panel == panel) {
-        struct ui_widget *step(struct ui_widget *w)
-        {
-            return reverse
-                ? (w->focus.prev ? w->focus.prev : panel->widgets.tail)
-                : (w->focus.next ? w->focus.next : panel->widgets.head);
-        }
-
-        for (struct ui_widget *it = step(cur); it != cur; it = step(it)) {
+        for (struct ui_widget *it = ui_focus_list_step(panel, cur, reverse);
+             it != cur; it = ui_focus_list_step(panel, it, reverse)) {
             if (!ui_widget_active(it)) continue;
             ui_focus_acquire(panel, it);
             return true;
@@ -161,7 +173,6 @@ bool ui_focus_cycle(struct ui_panel *panel, bool reverse)
 
     return false;
 }
-
 
 void ui_focus_panel_register(struct ui_panel *panel)
 {
@@ -194,7 +205,6 @@ void ui_focus_panel_unregister(struct ui_panel *panel)
         ui_focus.element = nullptr;
     }
 }
-
 
 void ui_focus_acquire(struct ui_panel *panel, void *elem)
 {
@@ -237,7 +247,6 @@ void ui_focus_forget(void *elem)
     if (ui_focus.element == w)
         ui_focus.element = nullptr;
 }
-
 
 void ui_focus_panel_acquire(struct ui_panel *panel)
 {

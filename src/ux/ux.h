@@ -47,7 +47,7 @@ enum ux_view ux_view_parse(struct str);
 
 typedef void (*ux_state_fn) (void *);
 typedef void (*ux_event_fn) (void *);
-typedef void (*ux_render_fn) (void *, struct ui_layout *);
+typedef void (*ux_render_fn) (void *, struct rect area);
 typedef struct rect (*ux_elem_fn) (void *, struct str elem);
 
 struct ux_view_state

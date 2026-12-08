@@ -11,12 +11,18 @@ static void t_list_add_and_clear(void)
 {
     ui_test_begin();
 
-    struct ui_list list = ui_list_new(make_dim(160, 80), 16);
+    struct ui_list list = ui_list();
+    expect(list.w.tabbable);
+    expect_eq(list.row_h, ui_st.list.row_h);
 
     strbuf_set_cstr(ui_list_add(&list, 10), "alpha");
-    strbuf_set_cstr(ui_list_add(&list, 20), "beta");
+    strbuf_set_cstr(ui_list_add_opts(&list, 20,
+            (struct ui_list_add_opts) { .icon = icon_folder, .icon_right = icon_eye }),
+            "beta");
     expect_eq(list.entries.len, 2);
     expect_eq(list.selected, 0);
+    expect_eq(list.entries.v[1].icon, icon_folder);
+    expect_eq(list.entries.v[1].icon_right, icon_eye);
 
     size_t old_cap = list.entries.cap;
     const char *old_buf = list.entries.v[0].str.str;
@@ -24,11 +30,12 @@ static void t_list_add_and_clear(void)
     expect_eq(list.entries.len, 0);
     expect_eq(list.entries.cap, old_cap);
 
-    // Re-adding reuses pooled strbuf capacity without reallocating.
+    // Re-adding reuses pooled strbuf capacity without reallocating and clears opts.
     struct strbuf *reused = ui_list_add(&list, 30);
     strbuf_set_cstr(reused, "gamma");
     expect_eq(reused->str, old_buf);
     expect_eq(list.entries.len, 1);
+    expect_eq(list.entries.v[0].icon, icon_nil);
 
     ui_list_free(&list);
     expect_null(list.entries.v);
@@ -41,66 +48,114 @@ static void t_list_select_and_deselect(void)
 {
     ui_test_begin();
 
-    struct ui_list list = ui_list_new(make_dim(160, 80), 16);
+    struct ui_list list = ui_list();
     strbuf_set_cstr(ui_list_add(&list, 10), "alpha");
     strbuf_set_cstr(ui_list_add(&list, 20), "beta");
 
     expect(ui_list_select(&list, 20));
-    expect_eq(list.selected, 20);
+    expect_eq(ui_list_selected(&list), 20);
 
     expect(!ui_list_select(&list, 999));
-    expect_eq(list.selected, 0);
+    expect_eq(ui_list_selected(&list), 0);
 
     expect(ui_list_select(&list, 10));
-    expect_eq(list.selected, 10);
+    expect_eq(ui_list_selected(&list), 10);
     ui_list_deselect(&list);
-    expect_eq(list.selected, 0);
+    expect_eq(ui_list_selected(&list), 0);
 
     ui_list_free(&list);
     ui_test_end();
 }
 
-static void t_list_event_click(void)
+static void t_list_event_click_and_activate(void)
 {
     ui_test_begin();
 
-    struct ui_list list = ui_list_new(make_dim(160, 80), 16);
+    struct ui_list list = ui_list();
+    list.w.r = make_rect(0, 0, 160, 120);
     strbuf_set_cstr(ui_list_add(&list, 101), "row0");
     strbuf_set_cstr(ui_list_add(&list, 202), "row1");
+    strbuf_set_cstr(ui_list_add_opts(&list, 303,
+            (struct ui_list_add_opts) { .disabled = true }), "row2_dis");
 
-    struct ui_layout layout = ui_test_layout();
-    ui_list_render(&list, &layout);
+    ui_list_render(&list);
     render_clear();
 
-    struct font_metrics m = font_metrics(list.s.idle.font);
-    struct pos row1 = make_pos(list.w.x + m.mono_w, list.w.y + m.line_h + 2);
+    unit y0 = list.w.y + list.s->pad.h;
+    struct pos row1 = make_pos(list.w.x + 20, y0 + list.row_h + 4);
+    struct pos row2 = make_pos(list.w.x + 20, y0 + 2 * list.row_h + 4);
 
-    // Click must fire only on ev_state_up, never ev_state_down.
+    // Click down selects row1; ev_state_up consumes without re-firing.
     ev_inject_mouse(row1, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    expect_eq(ui_list_event(&list), 0);
-    expect_eq(list.selected, 0);
-    expect_not_null(ev_next_button(nullptr));
-    ev_inject_reset();
-
-    ev_inject_mouse(row1, true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_list_event(&list), 202);
-    expect_eq(list.selected, 202);
+    expect_eq(ui_list_selected(&list), 202);
+    expect(!ui_list_activated(&list));
     expect_null(ev_next_button(nullptr));
 
-    // Clicking empty row below entries consumes click and returns 0.
-    ev_inject_mouse(make_pos(list.w.x + m.mono_w, list.w.y + 3 * m.line_h + 2), true);
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_list_event(&list), 0);
-    expect_eq(list.selected, 202);
+    expect_null(ev_next_button(nullptr));
+
+    // Double-click activates row1.
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    expect_eq(ui_list_event(&list), 202);
+    expect(ui_list_activated(&list));
+
+    // Disabled row ignores selection.
+    ev_inject_mouse(row2, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0);
+    expect_eq(ui_list_selected(&list), 202);
+
+    // Clicking empty row below entries consumes click and keeps selection.
+    ev_inject_mouse(make_pos(list.w.x + 20, y0 + 4 * list.row_h + 4), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0);
+    expect_eq(ui_list_selected(&list), 202);
     expect_null(ev_next_button(nullptr));
 
     // Clicking outside leaves event unconsumed.
     ev_inject_mouse(make_pos(500, 500), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_list_event(&list), 0);
     expect_not_null(ev_next_button(nullptr));
+
+    ui_list_free(&list);
+    ui_test_end();
+}
+
+static void t_list_keyboard_nav(void)
+{
+    ui_test_begin();
+
+    struct ui_list list = ui_list();
+    list.w.r = make_rect(0, 0, 160, 60);
+    for (uint64_t i = 1; i <= 6; ++i)
+        strbuf_setf(ui_list_add(&list, i * 10), "item_%lu", i);
+
+    ui_list_render(&list);
+    render_clear();
+    ui_focus_acquire(nullptr, &list.w);
+
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 10);
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 20);
+    ev_inject_key(ev_key_end, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 60);
+    expect_gt(list.scroll.y.off, 0);
+
+    ev_inject_key(ev_key_home, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 10);
+    expect_eq(list.scroll.y.off, 0);
+
+    ev_inject_key(ev_key_page_down, ev_state_down, ev_mods_nil);
+    expect_gt(ui_list_event(&list), 10);
+
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), ui_list_selected(&list));
+    expect(ui_list_activated(&list));
 
     ui_list_free(&list);
     ui_test_end();
@@ -110,7 +165,7 @@ static void t_list_realloc_pool_and_free(void)
 {
     ui_test_begin();
 
-    struct ui_list list = ui_list_new(make_dim(160, 80), 16);
+    struct ui_list list = ui_list();
 
     for (size_t i = 1; i <= 12; ++i)
         strbuf_setf(ui_list_add(&list, i), "item_%zu", i);
@@ -127,7 +182,6 @@ static void t_list_realloc_pool_and_free(void)
     expect_eq(list.entries.len, 0U);
     expect_eq(list.entries.cap, 16U);
 
-    // Re-add < 8 entries so free covers active [0..2], pooled [3..11], and zeroed [12..15].
     for (size_t i = 0; i < 3; ++i) {
         struct strbuf *sb = ui_list_add(&list, 100 + i);
         expect_eq(sb->len, 0U);
@@ -154,6 +208,7 @@ static void t_list_realloc_pool_and_free(void)
 static const struct test_case list_tests[] = {
     test_case(list_add_and_clear),
     test_case(list_select_and_deselect),
-    test_case(list_event_click),
+    test_case(list_event_click_and_activate),
+    test_case(list_keyboard_nav),
     test_case(list_realloc_pool_and_free),
 };

@@ -246,9 +246,11 @@ static void t_ux_showcase_interaction(void)
 
     // Tab and Shift+Tab cycle focus through showcase widgets, skipping disabled.
     static const char *const tab_order[] = {
-        "tabs", "button", "link", "input", "list", "tree", "tabs",
+        "tabs", "link", "button", "input", "list", "tree", "tabs",
     };
-    expect_null(ui_focus_element());
+    fw = ui_focus_element();
+    require_not_null(fw);
+    expect(rect_eq(fw->r, ux_elem_rect(ux_view_showcase, str_lit("tree"))));
 
     for (size_t i = 0; i < array_len(tab_order); ++i) {
         static constexpr char step_tab[] = "(press tab)\n";
@@ -259,7 +261,7 @@ static void t_ux_showcase_interaction(void)
     }
 
     static const char *const shift_tab_order[] = {
-        "tree", "list", "input", "link", "button", "tabs",
+        "tree", "list", "input", "button", "link", "tabs",
     };
     for (size_t i = 0; i < array_len(shift_tab_order); ++i) {
         static constexpr char step_shift_tab[] = "(press tab shift)\n";
@@ -293,7 +295,7 @@ static void t_ux_showcase_interaction(void)
     struct ui_panel *sc_panel = ui_focus_panel();
     require_not_null(sc_panel);
     expect(rect_eq(sc_panel->w.r, ux_elem_rect(ux_view_showcase, str_lit("panel"))));
-    struct rect close_r = sc_panel->close.w.r;
+    struct rect close_r = ui_panel_close_rect(sc_panel);
     expect_gt(close_r.w, 0);
     expect_gt(close_r.h, 0);
 

@@ -7,221 +7,207 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void t_layout_nil(void)
+static void t_layout_row_col_grow_and_pct(void)
 {
     ui_test_begin();
 
-    struct ui_layout nil = ui_layout_nil();
-    expect(ui_layout_is_nil(nil));
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
 
-    struct ui_layout l = make_ui_layout(make_pos(10, 20), make_dim(200, 100));
-    expect(!ui_layout_is_nil(l));
-    expect_eq(l.dir, ui_layout_left_right);
+    struct ui_widget fixed = make_ui_widget(make_dim(50, 20));
+    struct ui_widget g1 = make_ui_widget(make_dim(10, 20));
+    struct ui_widget g2 = make_ui_widget(make_dim(10, 20));
+    struct ui_widget half = make_ui_widget(make_dim(10, 20));
 
+    ui_layout_build_tree(&tree) {
+        ui_row(.gap = 10, .pad = make_dim(5, 4), .h = ui_px(40)) {
+            ui_item(&fixed);
+            ui_item(&g1, .w = ui_grow(1.0f));
+            ui_item(&g2, .w = ui_grow(2.0f));
+            ui_item(&half, .w = ui_pct(0.25f));
+        }
+    }
+
+    // Total width = 300; inner = 300 - 10 = 290; gaps = 3*10 = 30; dist_avail = 260.
+    // fixed = 50, pct(0.25 of 260) = 65 -> rem = 260 - 115 = 145.
+    // g1 = floor(145/3) = 48 (+1 leftover -> 49), g2 = floor(290/3) = 96.
+    ui_layout_solve(&tree, make_rect(10, 20, 300, 100));
+    expect_eq(fixed.r.x, 15);
+    expect_eq(fixed.r.w, 50);
+    expect_eq(g1.r.w, 49);
+    expect_eq(g2.r.w, 96);
+    expect_eq(half.r.w, 65);
+    expect_eq(fixed.r.w + g1.r.w + g2.r.w + half.r.w + 30, 290);
+    expect_eq(half.r.x + half.r.w, 10 + 300 - 5);
+
+    // Min/max clamp on grow tracks.
+    struct ui_widget c1 = make_ui_widget(make_dim(10, 20));
+    struct ui_widget c2 = make_ui_widget(make_dim(10, 20));
+    ui_layout_build_tree(&tree) {
+        ui_row(.gap = 0) {
+            ui_item(&c1, .w = ui_len_clamp(ui_grow(1.0f), 0, 40));
+            ui_item(&c2, .w = ui_len_clamp(ui_grow(1.0f), 0, 0));
+        }
+    }
+    ui_layout_solve(&tree, make_rect(0, 0, 200, 40));
+    expect_eq(c1.r.w, 40);
+    expect_eq(c2.r.w, 160);
+
+    ui_layout_tree_free(&tree);
     ui_test_end();
 }
 
-static void t_layout_add_and_reflow(void)
+static void t_layout_grid_alignment_and_span(void)
 {
     ui_test_begin();
 
-    struct ui_layout l = make_ui_layout(make_pos(10, 20), make_dim(200, 100));
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
 
-    struct ui_widget a = make_ui_widget(make_dim(40, 16));
-    ui_layout_add(&l, &a);
-    expect_eq(a.x, 10);
-    expect_eq(a.y, 20);
-    expect_eq(l.row.pos.x, 50);
-    expect_eq(l.row.dim.w, 160);
+    struct ui_widget l1 = make_ui_widget(make_dim(40, 20));
+    struct ui_widget v1 = make_ui_widget(make_dim(60, 20));
+    struct ui_widget l2 = make_ui_widget(make_dim(80, 24));
+    struct ui_widget v2 = make_ui_widget(make_dim(50, 24));
+    struct ui_widget span = make_ui_widget(make_dim(20, 26));
 
-    struct ui_widget inf = make_ui_widget(make_dim(ui_layout_inf, 20));
-    ui_layout_add(&l, &inf);
-    expect_eq(inf.x, 50);
-    expect_eq(inf.w, 160);
+    ui_layout_build_tree(&tree) {
+        ui_grid(2, .gap = 8, .gap_y = 6, .cols = { ui_fit(), ui_grow(1.0f) }) {
+            ui_item(&l1); ui_item(&v1);
+            ui_item(&l2); ui_item(&v2);
+            ui_item(&span, .col_span = 2, .w = ui_grow(1.0f));
+        }
+    }
 
-    ui_layout_next_row(&l);
-    expect_eq(l.row.pos.x, 10);
-    expect_eq(l.row.pos.y, 40);
-    expect_eq(l.row.dim.w, 200);
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 200));
 
-    struct dim rem = ui_layout_remaining(&l);
-    expect_eq(rem.w, 200);
-    expect_eq(rem.h, 80);
+    // Col 0 auto-fits widest child across both rows (80), aligning v1 and v2 cleanly.
+    expect_eq(l1.r.x, 0);
+    expect_eq(l2.r.x, 0);
+    expect_eq(v1.r.x, 88);
+    expect_eq(v2.r.x, 88);
+    expect_eq(v1.r.w, 300 - 88);
+    expect_eq(v2.r.w, 300 - 88);
 
-    // ui_layout_inf preserves requested size across grow and shrink passes.
-    struct ui_widget fill = make_ui_widget(make_dim(ui_layout_inf, ui_layout_inf));
-    struct ui_widget fixed = make_ui_widget(make_dim(100, 30));
+    // Row heights & gaps.
+    expect_eq(l1.r.y, 0);
+    expect_eq(l2.r.y, 20 + 6);
+    expect_eq(span.r.y, 20 + 6 + 24 + 6);
+    expect_eq(span.r.w, 300);
 
-    l = make_ui_layout(make_pos(0, 0), make_dim(400, 200));
-    ui_layout_add(&l, &fixed);
-    ui_layout_add(&l, &fill);
-    expect_eq(fixed.w, 100);
-    expect_eq(fixed.h, 30);
-    expect_eq(fill.x, 100);
-    expect_eq(fill.w, 300);
-    expect_eq(fill.h, 200);
-    expect_eq(fill.size.w, ui_layout_inf);
-    expect_eq(fill.size.h, ui_layout_inf);
-
-    // Shrink container smaller than fixed widget: clamps cleanly, restores on grow.
-    l = make_ui_layout(make_pos(0, 0), make_dim(40, 12));
-    ui_layout_add(&l, &fixed);
-    expect_eq(fixed.w, 40);
-    expect_eq(fixed.h, 12);
-    expect_eq(fixed.size.w, 100);
-    expect_eq(fixed.size.h, 30);
-    expect_eq(l.row.dim.w, 0);
-
-    ui_layout_add(&l, &fill);
-    expect_eq(fill.w, 0);
-    expect_eq(fill.h, 12);
-    expect_eq(fill.size.w, ui_layout_inf);
-    expect_eq(fill.size.h, ui_layout_inf);
-
-    // Grow back up: both widgets recover full/expanded geometry.
-    l = make_ui_layout(make_pos(0, 0), make_dim(600, 300));
-    ui_layout_add(&l, &fixed);
-    ui_layout_add(&l, &fill);
-    expect_eq(fixed.w, 100);
-    expect_eq(fixed.h, 30);
-    expect_eq(fill.w, 500);
-    expect_eq(fill.h, 300);
-
+    ui_layout_tree_free(&tree);
     ui_test_end();
 }
 
-static void t_layout_dirs(void)
+static void t_layout_dirty_cache_and_rebuild(void)
 {
     ui_test_begin();
 
-    struct ui_layout l = make_ui_layout(make_pos(0, 0), make_dim(200, 100));
-    ui_layout_dir(&l, ui_layout_right_left | ui_layout_down_up);
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
 
-    struct ui_widget w = make_ui_widget(make_dim(30, 10));
-    ui_layout_add(&l, &w);
-    expect_eq(w.x, 170);
-    expect_eq(w.y, 90);
+    struct ui_widget a = make_ui_widget(make_dim(40, 20));
+    struct ui_widget b = make_ui_widget(make_dim(50, 20));
+    ui_block blk = ui_block_nil;
 
-    // Right-to-left + down-to-up clamping when container is smaller than widget.
-    struct ui_widget fixed = make_ui_widget(make_dim(100, 30));
-    l = make_ui_layout(make_pos(5, 7), make_dim(20, 10));
-    ui_layout_dir(&l, ui_layout_right_left | ui_layout_down_up);
-    ui_layout_add(&l, &fixed);
-    expect_eq(fixed.x, 5);
-    expect_eq(fixed.y, 7);
-    expect_eq(fixed.w, 20);
-    expect_eq(fixed.h, 10);
+    ui_layout_build_tree(&tree) {
+        ui_col(.gap = 4, .handle = &blk) {
+            ui_item(&a);
+        }
+    }
 
-    struct ui_layout s = make_ui_layout(make_pos(70, 35), make_dim(140, 75));
-    ui_layout_dir_hori(&s, ui_layout_right_left);
-    expect_eq(s.dir & ui_layout_hori_mask, ui_layout_right_left);
-    ui_layout_dir_vert(&s, ui_layout_down_up);
-    expect_eq(s.dir & ui_layout_vert_mask, ui_layout_down_up);
+    expect(tree.dirty);
+    ui_layout_solve(&tree, make_rect(0, 0, 200, 100));
+    expect(!tree.dirty);
+    expect_eq(a.r.w, 40);
 
+    // Mutate a.r externally; solving with same area and !dirty must be an O(1) no-op.
+    a.r.w = 999;
+    ui_layout_solve(&tree, make_rect(0, 0, 200, 100));
+    expect_eq(a.r.w, 999);
+
+    // Area change triggers solve.
+    ui_layout_solve(&tree, make_rect(0, 0, 220, 100));
+    expect_eq(a.r.w, 40);
+
+    // ui_layout_rebuild replaces children of blk and marks dirty.
+    ui_layout_rebuild(&tree, blk) {
+        ui_item(&a);
+        ui_item(&b);
+    }
+    expect(tree.dirty);
+    ui_layout_solve(&tree, make_rect(0, 0, 220, 100));
+    expect(!tree.dirty);
+    expect_eq(b.r.y, 24);
+
+    ui_layout_tree_free(&tree);
     ui_test_end();
 }
 
-static void t_layout_split(void)
+static void t_layout_block_visible_focus_and_id(void)
 {
     ui_test_begin();
 
-    struct ui_layout s = make_ui_layout(make_pos(10, 10), make_dim(200, 100));
-    struct ui_layout left = ui_layout_split_x(&s, 60);
-    expect_eq(left.base.pos.x, 10);
-    expect_eq(left.base.dim.w, 60);
-    expect_eq(s.base.pos.x, 70);
-    expect_eq(s.base.dim.w, 140);
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(240, 200), "lay");
+    require_not_null(p);
 
-    struct ui_layout top = ui_layout_split_y(&s, 25);
-    expect_eq(top.base.pos.y, 10);
-    expect_eq(top.base.dim.h, 25);
-    expect_eq(s.base.pos.y, 35);
-    expect_eq(s.row.pos.y, 35);
+    struct ui_button b1 = ui_button(.text = "One", .id = "b1");
+    struct ui_button b2 = ui_button(.text = "Two", .id = "b2");
+    struct ui_button b3 = ui_button(.text = "Three", .id = "b3");
+    struct rect slot = rect_nil();
+    ui_block sec = ui_block_nil;
 
-    struct ui_layout bot_src = make_ui_layout(make_pos(0, 0), make_dim(100, 100));
-    ui_layout_dir_vert(&bot_src, ui_layout_down_up);
-    struct ui_layout bot = ui_layout_split_y(&bot_src, 25);
-    expect_eq(bot.base.pos.y, 75);
-    expect_eq(bot.base.dim.h, 25);
-    expect_eq(bot_src.base.dim.h, 75);
+    ui_layout_build(p) {
+        ui_item(&b1);
+        ui_col(.gap = 4, .handle = &sec) {
+            ui_item(&b2);
+            ui_rect_slot(&slot, .w = ui_grow(1), .h = ui_px(30));
+        }
+        ui_item(&b3);
+    }
 
-    // Splits clamp cleanly on tiny/zero rects.
-    struct ui_layout tiny = make_ui_layout(make_pos(10, 10), make_dim(12, 8));
-    struct ui_layout sx = ui_layout_split_x(&tiny, 50);
-    expect_eq(sx.base.dim.w, 12);
-    expect_eq(sx.base.dim.h, 8);
-    expect_eq(tiny.base.dim.w, 0);
+    ui_panel_render(p, make_rect(0, 0, 240, 200));
+    render_clear();
+    expect_gt(b2.w.r.w, 0);
+    expect_eq(slot.h, 30);
+    unit b3_y_open = b3.w.r.y;
 
-    struct ui_layout sy = ui_layout_split_y(&sx, 50);
-    expect_eq(sy.base.dim.h, 8);
-    expect_eq(sx.base.dim.h, 0);
+    // ui_layout_find_id resolves attached widgets by .id.
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("b1")), &b1.w);
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("b2")), &b2.w);
+    expect_null(ui_layout_find_id(&p->layout, str_lit("missing")));
 
-    ui_test_end();
-}
+    // Focus b2 inside sec, then hide sec -> focus cleared, rects cleared, b3 shifts up.
+    ui_focus_acquire(p, &b2.w);
+    expect_eq(ui_focus_element(), &b2.w);
 
-static void t_layout_sep_and_row(void)
-{
-    ui_test_begin();
+    ui_block_visible(&p->layout, sec, false);
+    expect(!ui_block_is_visible(&p->layout, b2.w.node_ix));
+    expect(!ui_widget_active(&b2));
+    expect_null(ui_focus_element());
 
-    struct font_metrics m = font_metrics(ui_st.font.base);
-    struct ui_layout s = make_ui_layout(make_pos(70, 35), make_dim(140, 75));
+    ui_panel_render(p, make_rect(0, 0, 240, 200));
+    render_clear();
+    expect(rect_is_nil(b2.w.r));
+    expect(rect_is_nil(slot));
+    expect_lt(b3.w.r.y, b3_y_open);
 
-    ui_layout_sep_y(&s, 5);
-    ui_layout_sep_row(&s);
-    expect_eq(s.row.pos.y, 35 + 5 + m.line_h);
+    // Focus cycle skips hidden b2: b1 -> b3 -> b1 (forward) and b3 -> b1 (reverse).
+    struct ui_widget *next = nullptr;
+    expect(ui_layout_focus_cycle(&p->layout, nullptr, false, &next));
+    expect_eq(next, &b1.w);
+    expect(ui_layout_focus_cycle(&p->layout, &b1.w, false, &next));
+    expect_eq(next, &b3.w);
+    expect(ui_layout_focus_cycle(&p->layout, &b3.w, false, &next));
+    expect_eq(next, &b1.w);
+    expect(ui_layout_focus_cycle(&p->layout, &b1.w, true, &next));
+    expect_eq(next, &b3.w);
 
-    ui_layout_sep_col(&s);
-    ui_layout_sep_cols(&s, 2);
-    expect_eq(s.row.pos.x, 70 + 3 * m.space_w);
+    // Re-show sec and verify b2 re-enters focus cycle.
+    ui_block_visible(&p->layout, sec, true);
+    expect(ui_layout_focus_cycle(&p->layout, &b1.w, false, &next));
+    expect_eq(next, &b2.w);
 
-    // Separators and next_row clamp cleanly on tiny/zero rects.
-    struct ui_layout sep = make_ui_layout(make_pos(0, 0), make_dim(10, 6));
-    ui_layout_sep_x(&sep, 40);
-    expect_eq(sep.row.pos.x, 10);
-    expect_eq(sep.row.dim.w, 0);
-    ui_layout_sep_col(&sep);
-    expect_eq(sep.row.pos.x, 10);
-    expect_eq(sep.row.dim.w, 0);
-
-    ui_layout_next_row(&sep);
-    ui_layout_sep_y(&sep, 40);
-    expect_eq(sep.row.pos.y, 6);
-    ui_layout_sep_row(&sep);
-    expect_eq(sep.row.pos.y, 6);
-    expect_eq(ui_layout_remaining(&sep).h, 0);
-
-    ui_test_end();
-}
-
-static void t_layout_tab_mid_inner(void)
-{
-    ui_test_begin();
-
-    struct font_metrics m = font_metrics(ui_st.font.base);
-    struct ui_layout s = make_ui_layout(make_pos(70, 35), make_dim(140, 75));
-
-    ui_layout_tab(&s, 6);
-    expect_eq(s.row.pos.x, 70 + 6 * m.space_w);
-
-    ui_layout_mid(&s, 40);
-    expect_eq(s.row.pos.x, 70 + (140 / 2 - 20));
-    expect_eq(s.row.dim.w, 40);
-
-    struct ui_layout inner = ui_layout_inner(&s);
-    expect_eq(inner.base.pos.x, s.row.pos.x);
-    expect_eq(inner.base.dim.w, s.row.dim.w);
-
-    // Tabs and mid clamp cleanly on tiny/zero rects.
-    struct ui_layout tab_l = make_ui_layout(make_pos(0, 0), make_dim(10, 10));
-    ui_layout_tab(&tab_l, 20);
-    expect_eq(tab_l.row.pos.x, 10);
-    expect_eq(tab_l.row.dim.w, 0);
-
-    struct ui_layout mid_l = make_ui_layout(make_pos(0, 0), make_dim(10, 10));
-    ui_layout_mid(&mid_l, 50);
-    expect_eq(mid_l.row.pos.x, 0);
-    expect_eq(mid_l.row.dim.w, 10);
-
+    ui_panel_free(p);
     ui_test_end();
 }
 
@@ -231,10 +217,8 @@ static void t_layout_tab_mid_inner(void)
 // -----------------------------------------------------------------------------
 
 static const struct test_case layout_tests[] = {
-    test_case(layout_nil),
-    test_case(layout_add_and_reflow),
-    test_case(layout_dirs),
-    test_case(layout_split),
-    test_case(layout_sep_and_row),
-    test_case(layout_tab_mid_inner),
+    test_case(layout_row_col_grow_and_pct),
+    test_case(layout_grid_alignment_and_span),
+    test_case(layout_dirty_cache_and_rebuild),
+    test_case(layout_block_visible_focus_and_id),
 };

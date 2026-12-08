@@ -10,22 +10,23 @@
 // input
 // -----------------------------------------------------------------------------
 
-
-struct ui_input_style
+struct ui_input_opts
 {
-    struct dim pad;
-    struct font_spec font;
-    struct rgba fg, bg, border;
-    struct { struct rgba fg; sys_ts blink; } carret;
+    const char *placeholder;
+    const char *value;
+    bool mono;
+    size_t max_len;
+    const struct ui_input_style *style;
+    const char *id;
+    const char *tooltip;
 };
-
-void ui_input_style_default(struct ui_style *);
-
 
 struct ui_input
 {
     struct ui_widget w;
-    struct ui_input_style s;
+    const struct ui_input_style *s;
+    struct ui_str placeholder;
+    size_t max_len;
 
     unit scroll_x;
     struct strbuf buf;
@@ -34,11 +35,11 @@ struct ui_input
 
 static_assert(offsetof(struct ui_input, w) == 0);
 
-[[nodiscard]] struct ui_input ui_input_new(struct ui_panel *, size_t len);
-[[nodiscard]] struct ui_input ui_input_new_s(
-        struct ui_panel *, const struct ui_input_style *, size_t len);
-void ui_input_free(struct ui_input *);
+[[nodiscard]] struct ui_input ui_input_new(struct ui_input_opts);
+#define ui_input(...) ui_input_new((struct ui_input_opts) { __VA_ARGS__ })
 
+void ui_input_free(struct ui_input *);
+void ui_input_set_panel(struct ui_input *, struct ui_panel *);
 void ui_input_focus(struct ui_input *);
 
 void ui_input_clear(struct ui_input *);
@@ -47,6 +48,7 @@ void ui_input_set(struct ui_input *, const char *str);
 size_t ui_input_get_str(struct ui_input *, const char **str);
 bool ui_input_get_u64(struct ui_input *, uint64_t *ret);
 bool ui_input_get_hex(struct ui_input *, uint64_t *ret);
+bool ui_input_get_f64(struct ui_input *, double *ret);
 
 bool ui_input_event(struct ui_input *);
-void ui_input_render(struct ui_input *, struct ui_layout *);
+void ui_input_render(struct ui_input *);

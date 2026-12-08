@@ -85,12 +85,14 @@ static void t_widget_active_states(void)
     ui_test_end();
 }
 
-static void t_widget_hover_states(void)
+static void t_widget_hover_and_capture(void)
 {
     ui_test_begin();
 
     struct ui_widget w = make_ui_widget(make_dim(40, 20));
+    struct ui_widget other = make_ui_widget(make_dim(40, 20));
     w.r = make_rect(10, 10, 40, 20);
+    other.r = make_rect(100, 10, 40, 20);
 
     const struct pos inside = make_pos(20, 15);
     const struct pos outside = make_pos(200, 200);
@@ -108,6 +110,111 @@ static void t_widget_hover_states(void)
         }
     }
 
+    // Foreign capture blocks hover on other widgets, allows captured widget.
+    ui_widget_visible(&w, true);
+    ui_widget_disabled(&w, false);
+    ui_capture_set(&other, ev_button_left);
+    expect(ui_capture_any());
+    expect(ui_capture_is(&other));
+    expect(!ui_capture_is(&w));
+    expect_eq(ui_capture_widget(), &other);
+    expect_eq(ui_capture_button(), ev_button_left);
+
+    ev_inject_mouse(inside, true);
+    expect(!ui_widget_hover(&w));
+
+    ev_inject_mouse(make_pos(110, 15), true);
+    expect(ui_widget_hover(&other));
+
+    // Hiding or disabling releases capture automatically.
+    ui_widget_hide(&other);
+    expect(!ui_capture_any());
+
+    ui_widget_show(&other);
+    ui_capture_set(&other, ev_button_left);
+    ui_widget_disable(&other);
+    expect(!ui_capture_any());
+
+    ui_capture_release(&w);
+    ui_test_end();
+}
+
+static void t_widget_shortcut(void)
+{
+    ui_test_begin();
+
+    struct ui_shortcut nil = ui_shortcut_nil();
+    expect(ui_shortcut_is_nil(nil));
+    expect(!ui_shortcut_match(nil));
+
+    char buf[32] = {0};
+    expect_eq(ui_shortcut_fmt(nil, buf, sizeof(buf)), 0);
+    expect_str_eq(buf, "");
+
+    struct ui_shortcut sc_dup = make_ui_shortcut('d', ev_mods_ctrl | ev_mods_shift);
+    expect(!ui_shortcut_is_nil(sc_dup));
+    expect_eq(ui_shortcut_fmt(sc_dup, buf, sizeof(buf)), 12);
+    expect_str_eq(buf, "Ctrl+Shift+D");
+
+    expect_eq(ui_shortcut_fmt(make_ui_shortcut(ev_key_delete, ev_mods_nil), buf, sizeof(buf)), 3);
+    expect_str_eq(buf, "Del");
+
+    expect_eq(ui_shortcut_fmt(make_ui_shortcut(ev_key_space, ev_mods_nil), buf, sizeof(buf)), 5);
+    expect_str_eq(buf, "Space");
+
+    expect_eq(ui_shortcut_fmt(make_ui_shortcut(ev_key_escape, ev_mods_alt), buf, sizeof(buf)), 7);
+    expect_str_eq(buf, "Alt+Esc");
+
+    // Truncation clamps cleanly and NUL-terminates.
+    char tiny[6] = {0};
+    expect_eq(ui_shortcut_fmt(sc_dup, tiny, sizeof(tiny)), 5);
+    expect_str_eq(tiny, "Ctrl+");
+
+    // Matching consumes matching key press and ignores non-matching.
+    ev_inject_key('d', ev_state_down, ev_mods_ctrl);
+    expect(!ui_shortcut_match(sc_dup));
+    expect_not_null(ev_next_key(nullptr));
+    ev_inject_reset();
+
+    ev_inject_key('d', ev_state_down, ev_mods_ctrl | ev_mods_shift);
+    expect(ui_shortcut_match(sc_dup));
+    expect_null(ev_next_key(nullptr));
+
+    ui_test_end();
+}
+
+static void t_widget_universal_tooltip(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 140), "tips");
+    require_not_null(p);
+
+    struct ui_button b1 = ui_button(.text = "Save", .tooltip = "Save project");
+    struct ui_button b2 = ui_button(.text = "Plain");
+    ui_layout_build(p) {
+        ui_row(.gap = 4) {
+            ui_item(&b1);
+            ui_item(&b2);
+        }
+    }
+
+    ui_panel_render(p, make_rect(0, 0, 220, 140));
+    render_clear();
+
+    // Hovering b1 publishes its tooltip automatically during ui_panel_event.
+    ev_inject_mouse(make_pos(b1.w.x + 4, b1.w.y + 4), true);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "Save project");
+
+    // Disabled widget does not publish tooltip.
+    ui_tooltip_unset();
+    ui_widget_disable(&b1);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect(!ui_tooltip_active());
+
+    ui_panel_free(p);
     ui_test_end();
 }
 
@@ -115,7 +222,7 @@ static void t_widget_visible(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("w"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), "w");
     require_not_null(p);
 
     struct ui_widget a = make_ui_widget(make_dim(10, 10));
@@ -157,7 +264,7 @@ static void t_widget_disabled(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("w"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), "w");
     require_not_null(p);
 
     struct ui_widget a = make_ui_widget(make_dim(10, 10));
@@ -198,10 +305,10 @@ static void t_widget_set_and_set_nil(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("lbl"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), "lbl");
     require_not_null(p);
 
-    struct ui_label lbl = ui_label_new(ui_str_v(8));
+    struct ui_label lbl = ui_label(.str = ui_str_v(8));
     ui_focus_register(p, &lbl);
     ui_focus_acquire(p, &lbl);
     expect_eq(ui_focus_element(), &lbl.w);
@@ -237,35 +344,31 @@ static void t_widget_render_focus_direct(void)
     struct ui_widget w = make_ui_widget(make_dim(32, 16));
     w.r = make_rect(10, 10, 32, 16);
 
-    // Unfocused: returns early without touching render buffers (top == 0).
-    ui_widget_render_focus(0, &w);
+    ui_widget_render_focus(0, &w, ui_st.radius.ctrl);
     widget_check_balanced_layers(test_loc_here());
 
-    // Focused & active: draws focus outline on the pushed layer.
     ui_focus_acquire(nullptr, &w);
     expect_eq(ui_focus_element(), &w);
     render_layer layer = render_layer_push(1);
-    ui_widget_render_focus(layer, &w);
+    ui_widget_render_focus(layer, &w, ui_st.radius.ctrl);
     render_layer_pop();
     widget_check_balanced_layers(test_loc_here());
 
-    // Hidden while focused: returns early without touching render buffers.
     w.visible = false;
     expect(!ui_widget_active(&w));
-    ui_widget_render_focus(0, &w);
+    ui_widget_render_focus(0, &w, ui_st.radius.ctrl);
     widget_check_balanced_layers(test_loc_here());
     w.visible = true;
 
-    // Disabled while focused: returns early without touching render buffers.
     w.disabled = true;
     expect(!ui_widget_active(&w));
-    ui_widget_render_focus(0, &w);
+    ui_widget_render_focus(0, &w, ui_st.radius.ctrl);
     widget_check_balanced_layers(test_loc_here());
     w.disabled = false;
 
     ui_widget_hide(&w);
     expect_null(ui_focus_element());
-    ui_widget_render_focus(0, &w);
+    ui_widget_render_focus(0, &w, ui_st.radius.ctrl);
     widget_check_balanced_layers(test_loc_here());
 
     render_clear();
@@ -310,15 +413,15 @@ static void t_widget_render_all_focusable(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(320, 320), ui_str_c("focus"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(320, 320), "focus");
     require_not_null(p);
 
-    struct ui_button btn = ui_button_new(ui_str_c("save"));
-    struct ui_input in = ui_input_new(p, 10);
-    struct ui_link link = ui_link_new(ui_str_c("docs"));
-    struct ui_list list = ui_list_new(make_dim(120, 48), 10);
-    struct ui_tabs tabs = ui_tabs_new(8, true);
-    struct ui_tree tree = ui_tree_new(make_dim(120, 48), 10);
+    struct ui_button btn = ui_button(.text = "save");
+    struct ui_input in = ui_input();
+    struct ui_link link = ui_link(.text = "docs");
+    struct ui_list list = ui_list();
+    struct ui_tabs tabs = ui_tabs(.closable = true);
+    struct ui_tree tree = ui_tree();
 
     ui_input_set(&in, "abc");
     strbuf_set_cstr(ui_list_add(&list, 1), "row1");
@@ -329,8 +432,16 @@ static void t_widget_render_all_focusable(void)
     strbuf_set_cstr(ui_tree_add(&tree, root_node, 2), "leaf");
     (void) ui_tree_select(&tree, 2);
 
+    ui_layout_build(p) {
+        ui_item(&btn);
+        ui_item(&in, .w = ui_grow(1));
+        ui_item(&link);
+        ui_item(&list, .w = ui_grow(1), .h = ui_px(48));
+        ui_item(&tabs);
+        ui_item(&tree, .w = ui_grow(1), .h = ui_px(48));
+    }
+
     void *elems[] = { &btn, &in, &link, &list, &tabs, &tree };
-    ui_focus_register_n(p, elems, array_len(elems));
     ui_panel_focus(p);
 
     for (enum widget_render_state st = 0; st < widget_state_len; ++st) {
@@ -340,108 +451,13 @@ static void t_widget_render_all_focusable(void)
             for (size_t j = 0; j < array_len(elems); ++j)
                 widget_apply_state(p, elems[j], j == i ? st : widget_state_unfocused);
 
-            struct ui_layout root = ui_test_layout();
-            struct ui_layout layout = ui_panel_render(p, &root);
-
-            ui_button_render(&btn, &layout);
-            ui_layout_next_row(&layout);
-            ui_input_render(&in, &layout);
-            ui_layout_next_row(&layout);
-            ui_link_render(&link, &layout);
-            ui_layout_next_row(&layout);
-            ui_list_render(&list, &layout);
-            ui_layout_next_row(&layout);
-            ui_tabs_render(&tabs, &layout);
-            ui_layout_next_row(&layout);
-            ui_tree_render(&tree, &layout);
-
-            render_layer_pop();
+            ui_panel_render(p, make_rect(0, 0, 320, 320));
             widget_check_balanced_layers(test_loc_here());
             render_clear();
         }
     }
 
-    ui_tree_free(&tree);
-    ui_tabs_free(&tabs);
-    ui_list_free(&list);
-    ui_link_free(&link);
-    ui_input_free(&in);
-    ui_button_free(&btn);
     ui_panel_free(p);
-    ui_test_end();
-}
-
-static void widget_check_layout_unchanged(
-        struct test_loc loc, struct ui_layout before, struct ui_layout after)
-{
-    test_scope_push(loc, "hidden render layout unchanged");
-    expect_eq(after.row.pos.x, before.row.pos.x);
-    expect_eq(after.row.pos.y, before.row.pos.y);
-    expect_eq(after.row.dim.w, before.row.dim.w);
-    expect_eq(after.row.dim.h, before.row.dim.h);
-    widget_check_balanced_layers(loc);
-    test_scope_pop();
-}
-
-static void t_widget_hidden_render_skips_layout(void)
-{
-    ui_test_begin();
-
-    struct ui_button btn = ui_button_new(ui_str_c("save"));
-    struct ui_input in = ui_input_new(nullptr, 10);
-    struct ui_label lbl = ui_label_new(ui_str_c("hello"));
-    struct ui_link link = ui_link_new(ui_str_c("docs"));
-    struct ui_list list = ui_list_new(make_dim(120, 48), 10);
-    struct ui_scroll scroll = ui_scroll_new(make_dim(120, 48), make_dim(8, 16));
-    struct ui_tabs tabs = ui_tabs_new(8, true);
-    struct ui_tree tree = ui_tree_new(make_dim(120, 48), 10);
-
-    strbuf_set_cstr(ui_list_add(&list, 1), "row1");
-    strbuf_set_cstr(ui_tabs_add(&tabs, 1), "tab1");
-    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 1), "root");
-
-    void *elems[] = { &btn, &in, &lbl, &link, &list, &scroll, &tabs, &tree };
-    ui_widget_visible_n(elems, array_len(elems), false);
-
-    struct ui_layout layout = ui_test_layout();
-    ui_layout_sep_x(&layout, 12);
-    const struct ui_layout before = layout;
-
-    ui_button_render(&btn, &layout);
-    widget_check_layout_unchanged(test_loc_here(), before, layout);
-
-    ui_input_render(&in, &layout);
-    widget_check_layout_unchanged(test_loc_here(), before, layout);
-
-    ui_label_render(&lbl, &layout);
-    widget_check_layout_unchanged(test_loc_here(), before, layout);
-
-    ui_link_render(&link, &layout);
-    widget_check_layout_unchanged(test_loc_here(), before, layout);
-
-    ui_list_render(&list, &layout);
-    widget_check_layout_unchanged(test_loc_here(), before, layout);
-
-    struct ui_layout inner = ui_scroll_render(&scroll, &layout);
-    expect(ui_layout_is_nil(inner));
-    widget_check_layout_unchanged(test_loc_here(), before, layout);
-
-    ui_tabs_render(&tabs, &layout);
-    widget_check_layout_unchanged(test_loc_here(), before, layout);
-
-    ui_tree_render(&tree, &layout);
-    widget_check_layout_unchanged(test_loc_here(), before, layout);
-
-    render_clear();
-
-    ui_tree_free(&tree);
-    ui_tabs_free(&tabs);
-    ui_scroll_free(&scroll);
-    ui_list_free(&list);
-    ui_link_free(&link);
-    ui_label_free(&lbl);
-    ui_input_free(&in);
-    ui_button_free(&btn);
     ui_test_end();
 }
 
@@ -454,11 +470,12 @@ static const struct test_case widget_tests[] = {
     test_case(widget_valid),
     test_case(widget_init_and_set_dim),
     test_case(widget_active_states),
-    test_case(widget_hover_states),
+    test_case(widget_hover_and_capture),
+    test_case(widget_shortcut),
+    test_case(widget_universal_tooltip),
     test_case(widget_visible),
     test_case(widget_disabled),
     test_case(widget_set_and_set_nil),
     test_case(widget_render_focus_direct),
     test_case(widget_render_all_focusable),
-    test_case(widget_hidden_render_skips_layout),
 };

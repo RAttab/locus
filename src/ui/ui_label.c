@@ -5,106 +5,170 @@
 
 
 // -----------------------------------------------------------------------------
-// style
+// helpers
 // -----------------------------------------------------------------------------
 
-void ui_label_style_default(struct ui_style *s)
+static const struct ui_label_style *ui_label_style_for(enum ui_label_variant v)
 {
-    void set_fg(struct ui_label_style *label, struct rgba color)
+    switch (v)
     {
-        *label = s->label.base;
-        label->fg = color;
+    case ui_label_base:    { return &ui_st.label.base; }
+    case ui_label_bold:    { return &ui_st.label.bold; }
+    case ui_label_small:   { return &ui_st.label.small; }
+    case ui_label_header:  { return &ui_st.label.header; }
+    case ui_label_muted:   { return &ui_st.label.muted; }
+    case ui_label_mono:    { return &ui_st.label.mono; }
+    case ui_label_error:   { return &ui_st.label.error; }
+    case ui_label_warn:    { return &ui_st.label.warn; }
+    case ui_label_ok:      { return &ui_st.label.ok; }
+    case ui_label_caption: { return &ui_st.label.caption; }
+    case ui_label_mono_sm: { return &ui_st.label.mono_sm; }
+    default:               { assert(false); }
     }
-
-    s->label.base = (struct ui_label_style) {
-        .font = s->font.base,
-        .fg = s->rgba.fg,
-        .bg = s->rgba.bg,
-        .zeroes = rgba_gray(0xCC),
-        .disabled = s->rgba.disabled,
-    };
-
-    s->label.index = s->label.base;
-    s->label.index.fg = s->rgba.index.fg;
-    s->label.index.bg = s->rgba.index.bg;
-    s->label.index.zeroes = s->rgba.index.fg;
-
-    s->label.bold = s->label.base;
-    s->label.bold.font = s->font.bold;
-
-    set_fg(&s->label.in, s->rgba.in);
-    set_fg(&s->label.out, s->rgba.out);
-    set_fg(&s->label.work, s->rgba.work);
-    set_fg(&s->label.active, s->rgba.active);
-    set_fg(&s->label.waiting, s->rgba.waiting);
-    set_fg(&s->label.error, s->rgba.error);
-    set_fg(&s->label.required, rgba_red());
 }
+
+static unit ui_label_icon_px(const struct ui_label *label)
+{
+    if (!icon_valid(label->icon)) return 0;
+    return label->icon_px > 0 ? label->icon_px : label->s->icon_px;
+}
+
+static struct dim ui_label_intrinsic(const struct ui_label *label)
+{
+    unit icon_sz = ui_label_icon_px(label);
+    bool has_icon = icon_sz > 0;
+    bool has_text = (label->str.cols > 0) || !ui_str_empty(&label->str);
+    struct dim td = has_text ? ui_str_dim(&label->str, label->s->font) : dim_nil();
+
+    if (has_icon && has_text) {
+        return make_dim(
+                icon_sz + label->s->gap + td.w,
+                locus_max(icon_sz, td.h));
+    }
+    if (has_icon) return make_dim(icon_sz, icon_sz);
+    return td;
+}
+
+static struct dim ui_label_op_measure(const struct ui_widget *w, struct dim)
+{
+    return ui_label_intrinsic((const struct ui_label *) w);
+}
+
+static void ui_label_op_render(struct ui_widget *w)
+{
+    ui_label_render((struct ui_label *) w);
+}
+
+static void ui_label_op_free(struct ui_widget *w)
+{
+    ui_label_free((struct ui_label *) w);
+}
+
+static const struct ui_widget_ops ui_label_ops = {
+    .measure = ui_label_op_measure,
+    .render = ui_label_op_render,
+    .free = ui_label_op_free,
+};
 
 
 // -----------------------------------------------------------------------------
 // label
 // -----------------------------------------------------------------------------
 
-struct ui_label ui_label_new_s(
-        const struct ui_label_style *s,
-        struct ui_str str)
+struct ui_label ui_label_new(struct ui_label_opts opts)
 {
-    return (struct ui_label) {
-        .w = make_ui_widget(ui_str_dim(&str, s->font)),
-        .s = *s,
-        .str = str,
-    };
-}
+    const struct ui_label_style *s = opts.style
+        ? opts.style
+        : ui_label_style_for(opts.variant);
+    assert(s);
 
-struct ui_label ui_label_new(struct ui_str str)
-{
-    return ui_label_new_s(&ui_st.label.base, str);
+    struct ui_str str = opts.str;
+    if (ui_str_empty(&str) && !str.cols && opts.text)
+        str = ui_str_c(opts.text);
+
+    struct ui_label label = {
+        .s = s,
+        .str = str,
+        .icon = opts.icon,
+        .icon_style = opts.icon_style,
+        .icon_px = opts.icon_px,
+        .align = opts.align,
+    };
+
+    struct dim d = ui_label_intrinsic(&label);
+    label.w = make_ui_widget(d);
+    label.w.ops = &ui_label_ops;
+    label.w.id = opts.id;
+    label.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();
+    return label;
 }
 
 void ui_label_free(struct ui_label *label)
 {
+    if (!label) return;
+    ui_widget_free(&label->w);
     ui_str_free(&label->str);
     *label = (struct ui_label) {0};
 }
 
-void ui_label_render(struct ui_label *label, struct ui_layout *layout)
+void ui_label_render(struct ui_label *label)
 {
+    assert(label);
     if (!label->w.visible) return;
-    ui_layout_add(layout, &label->w);
+    if (label->w.w <= 0 || label->w.h <= 0) return;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
 
-    struct pos pos = rect_pos(label->w.r);
-    struct rgba fg = label->w.disabled ? label->s.disabled : label->s.fg;
-    struct rgba bg = label->s.bg;
+    struct rgba fg = label->w.disabled
+        ? label->s->disabled
+        : (!rgba_is_nil(label->fg) ? label->fg : label->s->fg);
 
-    if (!rgba_is_nil(bg))
-        render_rect(layer_bg, label->w.r, (struct render_rect_opts) { .fill = bg });
+    if (!rgba_is_nil(label->s->bg))
+        render_rect(layer_bg, label->w.r, (struct render_rect_opts) { .fill = label->s->bg });
 
+    unit icon_sz = ui_label_icon_px(label);
+    bool has_icon = icon_sz > 0;
     struct str s = ui_str_str(&label->str);
-    const char *start = s.str;
-    const char *end = s.len ? start + s.len : start;
+    bool has_text = s.len > 0;
 
-    const char *it = start;
-    if (!label->w.disabled) while (it < end && *it == '0') ++it;
+    if (has_icon || has_text) {
+        unit text_w = has_text ? font_measure(label->s->font, s).w : 0;
+        unit gap = (has_icon && has_text) ? label->s->gap : 0;
+        unit content_w = icon_sz + gap + text_w;
 
-    if (it > start) {
-        struct str prefix = make_str(start, (size_t) (it - start));
-        render_text(layer_fg, label->s.font, pos, prefix,
-                (struct render_text_opts) { .fg = label->s.zeroes });
-        pos.x += font_measure(label->s.font, prefix).w;
-    }
+        unit x = label->w.x;
+        if (label->align == ui_align_center)
+            x += locus_max((label->w.w - content_w) / 2, (unit) 0);
+        else if (label->align == ui_align_end)
+            x += locus_max(label->w.w - content_w, (unit) 0);
 
-    if (it < end) {
-        struct str rest = make_str(it, (size_t) (end - it));
-        render_text(layer_fg, label->s.font, pos, rest,
-                (struct render_text_opts) { .fg = fg });
+        bool clipped = content_w > label->w.w || icon_sz > label->w.h;
+        if (clipped) render_clip_push(label->w.r);
+
+        if (has_icon) {
+            unit iy = label->w.y + (label->w.h - icon_sz) / 2;
+            render_icon(layer_fg, label->icon, make_rect(x, iy, icon_sz, icon_sz),
+                    (struct render_icon_opts) {
+                        .style = label->icon_style,
+                        .tint = icon_is_color(label->icon) ? rgba_nil() : fg,
+                    });
+            x += icon_sz + gap;
+        }
+
+        if (has_text) {
+            unit line_h = font_metrics(label->s->font).line_h;
+            unit ty = label->w.y + (label->w.h - line_h) / 2;
+            render_text(layer_fg, label->s->font, make_pos(x, ty), s,
+                    (struct render_text_opts) { .fg = fg });
+        }
+
+        if (clipped) render_clip_pop();
     }
 
     render_layer_pop();
 }
+
 
 // -----------------------------------------------------------------------------
 // label values
@@ -116,28 +180,31 @@ struct ui_values ui_values_new(const struct ui_value *list, size_t len)
         .len = len,
         .list = mem_array_alloc_t(*list, len),
     };
-    memcpy(values.list, list, len * sizeof(*list));
+    if (len) memcpy(values.list, list, len * sizeof(*list));
     return values;
 }
 
 void ui_values_free(struct ui_values *values)
 {
+    if (!values) return;
     mem_free(values->list);
     *values = (struct ui_values) {0};
 }
 
 void ui_values_set(struct ui_values *values, struct ui_label *label, uint64_t user)
 {
+    assert(values && label);
     const struct ui_value *it = values->list;
     const struct ui_value *end = it + values->len;
 
     for (; it < end; it++) {
         if (it->user != user) continue;
 
-        label->s.fg = it->fg;
+        label->fg = it->fg;
         strbuf_set_cstr(ui_set(label), it->str);
         return;
     }
 
+    label->fg = rgba_nil();
     ui_set_nil(label);
 }

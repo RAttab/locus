@@ -13,23 +13,22 @@
 #include "editor.h"
 
 #include "ui/types.h"
+#include "ui/ui_str.h"
 #include "ui/ui_widget.h"
+#include "ui/ui_overlay.h"
 
 #include "ui/ui_clipboard.h"
-#include "ui/ui_layout.h"
 #include "ui/ui_scroll.h"
-#include "ui/ui_str.h"
+#include "ui/ui_layout.h"
+#include "ui/ui_tooltip.h"
+#include "ui/ui_panel.h"
+#include "ui/ui_focus.h"
+#include "ui/ui_style.h"
 
 #include "ui/ui_label.h"
 #include "ui/ui_link.h"
 #include "ui/ui_button.h"
 #include "ui/ui_input.h"
-#include "ui/ui_tooltip.h"
-
 #include "ui/ui_tabs.h"
 #include "ui/ui_list.h"
 #include "ui/ui_tree.h"
-
-#include "ui/ui_panel.h"
-#include "ui/ui_focus.h"
-#include "ui/ui_style.h"

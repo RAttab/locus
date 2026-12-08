@@ -53,12 +53,12 @@ static void t_focus_widget_magic_and_valid(void)
     expect(w.visible);
     expect(!w.disabled);
 
-    struct ui_input in = ui_input_new(nullptr, 8);
-    struct ui_button btn = ui_button_new(ui_str_c("ok"));
-    struct ui_link link = ui_link_new(ui_str_c("ref"));
-    struct ui_list list = ui_list_new(make_dim(80, 40), 8);
-    struct ui_tabs tabs = ui_tabs_new(8, false);
-    struct ui_tree tree = ui_tree_new(make_dim(80, 40), 8);
+    struct ui_input in = ui_input();
+    struct ui_button btn = ui_button(.text = "ok");
+    struct ui_link link = ui_link(.text = "ref");
+    struct ui_list list = ui_list();
+    struct ui_tabs tabs = ui_tabs();
+    struct ui_tree tree = ui_tree();
 
     expect(ui_widget_valid(&in.w));
     expect(ui_widget_valid(&btn.w));
@@ -98,7 +98,7 @@ static void t_focus_standalone_and_panel_switch(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
     require_not_null(p1);
 
     focus_check_active(test_loc_here(), nullptr, nullptr);
@@ -132,8 +132,8 @@ static void t_focus_multi_panel_memory(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
@@ -174,8 +174,8 @@ static void t_focus_hidden_panel(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
@@ -203,11 +203,12 @@ static void t_focus_teardown_order_uaf(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(100, 100), "p");
     require_not_null(p);
 
-    struct ui_input in = ui_input_new(p, 16);
-    struct ui_button btn = ui_button_new(ui_str_c("ok"));
+    struct ui_input in = ui_input();
+    ui_input_set_panel(&in, p);
+    struct ui_button btn = ui_button(.text = "ok");
     ui_focus_register(p, &in.w);
     ui_focus_register(p, &btn.w);
     ui_input_focus(&in);
@@ -232,13 +233,15 @@ static void t_focus_forget_and_churn(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
-    struct ui_input in1 = ui_input_new(p1, 16);
-    struct ui_input in2 = ui_input_new(p2, 16);
+    struct ui_input in1 = ui_input();
+    struct ui_input in2 = ui_input();
+    ui_input_set_panel(&in1, p1);
+    ui_input_set_panel(&in2, p2);
 
     ui_input_focus(&in1);
     ui_input_focus(&in2);
@@ -258,7 +261,7 @@ static void t_focus_forget_and_churn(void)
     ui_panel_free(p2);
     focus_check_active(test_loc_here(), nullptr, nullptr);
 
-    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p3"));
+    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), "p3");
     require_not_null(p3);
     expect_null(p3->focus);
     ui_panel_focus(p3);
@@ -276,8 +279,8 @@ static void t_focus_reset_preserves_panels(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
@@ -310,9 +313,9 @@ static void t_focus_unregister_middle_and_tail(void)
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e3 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
-    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p3"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
+    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), "p3");
     require_not_null(p1);
     require_not_null(p2);
     require_not_null(p3);
@@ -358,8 +361,8 @@ static void t_focus_close_with_registered_panels(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
@@ -394,7 +397,7 @@ static void t_focus_cycle_empty_single(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "form");
     require_not_null(p);
 
     // Empty panel returns false.
@@ -403,7 +406,8 @@ static void t_focus_cycle_empty_single(void)
     focus_check_cycle(test_loc_here(), p, true, false, p, nullptr);
 
     // Single widget wraps to itself in both directions.
-    struct ui_input in1 = ui_input_new(p, 8);
+    struct ui_input in1 = ui_input();
+    ui_input_set_panel(&in1, p);
     ui_focus_register(p, &in1.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
@@ -418,12 +422,14 @@ static void t_focus_cycle_wrap(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "form");
     require_not_null(p);
 
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
+    struct ui_input in1 = ui_input();
+    ui_input_set_panel(&in1, p);
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
+    ui_input_set_panel(&in2, p);
 
     // Register mixed input + button widgets in order: [in1, btn1, in2].
     ui_focus_register(p, &in1.w);
@@ -464,12 +470,14 @@ static void t_focus_cycle_hidden_widgets(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "form");
     require_not_null(p);
 
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
+    struct ui_input in1 = ui_input();
+    ui_input_set_panel(&in1, p);
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
+    ui_input_set_panel(&in2, p);
 
     ui_focus_register(p, &in1.w);
     ui_focus_register(p, &btn1.w);
@@ -518,10 +526,10 @@ static void t_focus_cycle_hidden_panel(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "form");
     require_not_null(p);
 
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
+    struct ui_button btn1 = ui_button(.text = "mid");
     ui_focus_register(p, &btn1.w);
     ui_focus_acquire(p, &btn1.w);
     focus_check_active(test_loc_here(), p, &btn1.w);
@@ -548,7 +556,7 @@ static void t_focus_widget_unregister_positions(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("list"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "list");
     require_not_null(p);
 
     struct ui_widget w1 = make_ui_widget(make_dim(10, 10));
@@ -597,14 +605,17 @@ static void t_focus_register_unregister_n(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("sec"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), "sec");
     require_not_null(p);
 
-    struct ui_input header = ui_input_new(p, 8);
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
-    struct ui_button footer = ui_button_new(ui_str_c("ok"));
+    struct ui_input header = ui_input();
+    ui_input_set_panel(&header, p);
+    struct ui_input in1 = ui_input();
+    ui_input_set_panel(&in1, p);
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
+    ui_input_set_panel(&in2, p);
+    struct ui_button footer = ui_button(.text = "ok");
 
     void *section[] = { &in1, &btn1, &in2 };
     ui_focus_register(p, &header);
@@ -642,14 +653,17 @@ static void t_focus_cycle_collapsible_section(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("sec"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), "sec");
     require_not_null(p);
 
-    struct ui_input header = ui_input_new(p, 8);
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
-    struct ui_button footer = ui_button_new(ui_str_c("ok"));
+    struct ui_input header = ui_input();
+    ui_input_set_panel(&header, p);
+    struct ui_input in1 = ui_input();
+    ui_input_set_panel(&in1, p);
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
+    ui_input_set_panel(&in2, p);
+    struct ui_button footer = ui_button(.text = "ok");
 
     void *section[] = { &in1, &btn1, &in2 };
     ui_focus_register(p, &header);
@@ -697,14 +711,17 @@ static void t_focus_disabled_single(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("dis"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), "dis");
     require_not_null(p);
 
-    struct ui_input header = ui_input_new(p, 8);
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
-    struct ui_button footer = ui_button_new(ui_str_c("ok"));
+    struct ui_input header = ui_input();
+    ui_input_set_panel(&header, p);
+    struct ui_input in1 = ui_input();
+    ui_input_set_panel(&in1, p);
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
+    ui_input_set_panel(&in2, p);
+    struct ui_button footer = ui_button(.text = "ok");
 
     void *section[] = { &in1, &btn1, &in2 };
     ui_focus_register(p, &header);
@@ -760,14 +777,17 @@ static void t_focus_disabled_bulk(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("dis"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), "dis");
     require_not_null(p);
 
-    struct ui_input header = ui_input_new(p, 8);
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
-    struct ui_button footer = ui_button_new(ui_str_c("ok"));
+    struct ui_input header = ui_input();
+    ui_input_set_panel(&header, p);
+    struct ui_input in1 = ui_input();
+    ui_input_set_panel(&in1, p);
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
+    ui_input_set_panel(&in2, p);
+    struct ui_button footer = ui_button(.text = "ok");
 
     void *section[] = { &in1, &btn1, &in2 };
     ui_focus_register(p, &header);
@@ -1154,7 +1174,7 @@ static void focus_fuzz_op_panel_alloc(
     int pi = focus_fuzz_pick_panel(fz, s, false);
     if (pi < 0) return;
 
-    s->panels[pi].ptr = ui_panel_alloc_title(make_dim(140, 140), ui_str_c("p"));
+    s->panels[pi].ptr = ui_panel_alloc_title(make_dim(140, 140), "p");
     expect_not_null(s->panels[pi].ptr);
     s->panels[pi].shown = true;
     s->panels[pi].focus = -1;
@@ -1226,7 +1246,8 @@ static void focus_fuzz_op_widget_alloc(
 
     if (test_fuzz_bool(fz)) {
         mw->kind = focus_fuzz_kind_input;
-        mw->u.in = ui_input_new(p, 8);
+        mw->u.in = ui_input();
+        ui_input_set_panel(&mw->u.in, p);
         mw->owner = pi;
         if (p && test_fuzz_chance(fz, 3, 4)) {
             ui_focus_register(p, &mw->u.in.w);
@@ -1236,7 +1257,7 @@ static void focus_fuzz_op_widget_alloc(
     }
     else {
         mw->kind = focus_fuzz_kind_button;
-        mw->u.btn = ui_button_new(ui_str_c("b"));
+        mw->u.btn = ui_button(.text = "b");
         mw->owner = -1;
         if (p && test_fuzz_chance(fz, 3, 4)) {
             ui_focus_register(p, &mw->u.btn.w);

@@ -55,7 +55,9 @@ static void input_check_click_caret(
         size_t exp_caret)
 {
     test_scope_push(loc, "rel_x=%ld exp_caret=%zu", rel_x, exp_caret);
-    ev_inject_mouse(make_pos(in->w.x + in->s.pad.w + rel_x, in->w.y + in->s.pad.h), true);
+    ev_inject_mouse(make_pos(in->w.x + in->s->pad.w + rel_x, in->w.y + in->s->pad.h), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(in);
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     (void) ui_input_event(in);
     expect_eq(in->carret, exp_caret);
@@ -72,27 +74,34 @@ static void t_input_standalone_and_click(void)
 {
     ui_test_begin();
 
-    struct ui_layout layout = ui_test_layout();
-    struct ui_input in = ui_input_new(nullptr, 10);
+    struct ui_input in = ui_input(.placeholder = "Search...");
     expect_null(in.w.panel);
+    expect(in.w.tabbable);
 
     ui_input_set(&in, "hello");
-    ui_input_render(&in, &layout);
+    in.w.r = make_rect(0, 0, in.w.size.w, in.w.size.h);
+    ui_input_render(&in);
     render_clear();
 
     // Click at col 3 inside input box.
-    unit col3_x = font_cursor(in.s.font, strbuf_str(&in.buf), 3).x;
-    ev_inject_mouse(make_pos(in.w.x + in.s.pad.w + col3_x, in.w.y + in.s.pad.h), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    unit col3_x = font_cursor(in.s->font, strbuf_str(&in.buf), 3).x;
+    ev_inject_mouse(make_pos(in.w.x + in.s->pad.w + col3_x, in.w.y + in.s->pad.h), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect(!ui_input_event(&in));
     expect_eq(ui_focus_panel(), nullptr);
     expect_eq(ui_focus_element(), &in.w);
     expect_eq(in.carret, 3);
+    expect(ui_capture_is(&in));
     expect_null(ev_next_button(nullptr));
 
-    // Click outside blurs standalone input.
-    ev_inject_mouse(make_pos(500, 500), true);
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect(!ui_input_event(&in));
+    expect(!ui_capture_any());
+    expect_null(ev_next_button(nullptr));
+
+    // Click outside blurs standalone input without consuming the event.
+    ev_inject_mouse(make_pos(500, 500), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     (void) ui_input_event(&in);
     expect_null(ui_focus_element());
     expect_not_null(ev_next_button(nullptr));
@@ -105,24 +114,20 @@ static void t_input_cross_panel_memory(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(160, 80), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(160, 80), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(160, 80), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(160, 80), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
-    struct ui_input in1 = ui_input_new(p1, 10);
-    struct ui_input in2 = ui_input_new(p2, 10);
+    struct ui_input in1 = ui_input();
+    struct ui_input in2 = ui_input();
+    ui_layout_build(p1) { ui_item(&in1, .w = ui_grow(1)); }
+    ui_layout_build(p2) { ui_item(&in2, .w = ui_grow(1)); }
     expect_eq(in1.w.panel, p1);
     expect_eq(in2.w.panel, p2);
 
-    struct ui_layout root = ui_test_layout();
-    struct ui_layout l1 = ui_panel_render(p1, &root);
-    ui_input_render(&in1, &l1);
-    render_layer_pop();
-
-    struct ui_layout l2 = ui_panel_render(p2, &root);
-    ui_input_render(&in2, &l2);
-    render_layer_pop();
+    ui_panel_render(p1, make_rect(0, 0, 160, 80));
+    ui_panel_render(p2, make_rect(200, 0, 160, 80));
     render_clear();
 
     // Focus in1 in p1, then click in2 in p2 (both orders).
@@ -134,22 +139,25 @@ static void t_input_cross_panel_memory(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     (void) ui_panel_event(p2);
     (void) ui_panel_event(p1);
+    (void) ui_input_event(&in2);
+    expect_eq(ui_focus_element(), &in2.w);
+
+    // Even when in1 sees the click outside its bounds, p1->focus must stay &in1.w.
+    (void) ui_input_event(&in1);
+    expect_eq(p1->focus, &in1.w);
+    expect_eq(ui_focus_panel(), p2);
+    expect_eq(ui_focus_element(), &in2.w);
     ev_inject_reset();
 
     ev_inject_mouse(input_rect_center(in2.w.r), true);
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     (void) ui_input_event(&in2);
-    expect_eq(ui_focus_element(), &in2.w);
-
-    // Even when in1 sees the click-up outside its bounds, p1->focus must stay &in1.w.
-    (void) ui_input_event(&in1);
-    expect_eq(p1->focus, &in1.w);
-    expect_eq(ui_focus_panel(), p2);
-    expect_eq(ui_focus_element(), &in2.w);
+    expect(!ui_capture_any());
+    ev_inject_reset();
 
     // Clicking empty space in p2 does not clear p1's remembered focus either.
     ev_inject_mouse(make_pos(p2->w.x + 2, p2->w.y + p2->w.h - 2), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     (void) ui_input_event(&in2);
     expect_null(ui_focus_element());
     expect_null(p2->focus);
@@ -161,8 +169,6 @@ static void t_input_cross_panel_memory(void)
     expect_eq(ui_focus_panel(), p1);
     expect_eq(ui_focus_element(), &in1.w);
 
-    ui_input_free(&in2);
-    ui_input_free(&in1);
     ui_panel_free(p2);
     ui_panel_free(p1);
     ui_test_end();
@@ -172,7 +178,9 @@ static void t_input_edit_navigation(void)
 {
     ui_test_begin();
 
-    struct ui_input in = ui_input_new(nullptr, 4);
+    struct ui_input in = ui_input();
+    unit box_w = 4 * font_metrics(in.s->font).mono_w + 2 * in.s->pad.w;
+    in.w.r = make_rect(0, 0, box_w, in.s->height);
     ui_input_focus(&in);
 
     input_send_str(&in, "ab");
@@ -186,10 +194,10 @@ static void t_input_edit_navigation(void)
     expect_str_eq(s, "abC!");
     expect_eq(in.carret, 4);
 
-    unit inner_w = in.w.w - (2 * in.s.pad.w);
+    unit inner_w = in.w.w - (2 * in.s->pad.w);
     unit caret_w = locus_min((unit) 2, inner_w);
     unit exp_scroll_4 = locus_max(
-            (font_cursor(in.s.font, strbuf_str(&in.buf), in.carret).x + caret_w) - inner_w,
+            (font_cursor(in.s->font, strbuf_str(&in.buf), in.carret).x + caret_w) - inner_w,
             (unit) 0);
     expect_eq(in.scroll_x, exp_scroll_4);
 
@@ -198,7 +206,7 @@ static void t_input_edit_navigation(void)
     expect_str_eq(strbuf_cstr(&in.buf), "abC!xy");
     expect_eq(in.carret, 6);
     unit exp_scroll_6 = locus_max(
-            (font_cursor(in.s.font, strbuf_str(&in.buf), in.carret).x + caret_w) - inner_w,
+            (font_cursor(in.s->font, strbuf_str(&in.buf), in.carret).x + caret_w) - inner_w,
             (unit) 0);
     expect_gt(in.scroll_x, 0);
     expect_eq(in.scroll_x, exp_scroll_6);
@@ -232,8 +240,8 @@ static void t_input_clipboard(void)
 {
     ui_test_begin();
 
-    struct ui_input in = ui_input_new(nullptr, 8);
-    struct ui_input dst = ui_input_new(nullptr, 8);
+    struct ui_input in = ui_input();
+    struct ui_input dst = ui_input();
     ui_input_set(&in, "aC!y");
     ui_input_focus(&in);
 
@@ -284,7 +292,7 @@ static void t_input_set_strip(void)
 {
     ui_test_begin();
 
-    struct ui_input in = ui_input_new(nullptr, 8);
+    struct ui_input in = ui_input();
     ui_input_set(&in, "foo\nbar\r\tbaz\x01\x7F");
     expect_str_eq(strbuf_cstr(&in.buf), "foobarbaz");
     expect_eq(in.carret, 0);
@@ -294,6 +302,17 @@ static void t_input_set_strip(void)
     expect_str_eq(strbuf_cstr(&in.buf), "");
     expect_eq(in.carret, 0);
 
+    // max_len clamps cleanly and placeholder/mono options work.
+    struct ui_input lim = ui_input(
+            .placeholder = "hint", .value = "abcdef", .mono = true, .max_len = 4);
+    expect_eq(lim.s, &ui_st.input.mono);
+    expect_str_eq(strbuf_cstr(&lim.buf), "abcd");
+    lim.w.r = make_rect(0, 0, lim.w.size.w, lim.w.size.h);
+    ui_input_clear(&lim);
+    ui_input_render(&lim);
+    render_clear();
+
+    ui_input_free(&lim);
     ui_input_free(&in);
     ui_test_end();
 }
@@ -302,11 +321,11 @@ static void t_input_unconsumed_and_guards(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), "form");
     require_not_null(p);
 
-    struct ui_input a = ui_input_new(p, 8);
-    ui_focus_register(p, &a.w);
+    struct ui_input a = ui_input();
+    ui_layout_build(p) { ui_item(&a, .w = ui_grow(1)); }
 
     // Escape, Ctrl+S, Alt+A remain unconsumed by ui_input_event().
     ui_input_focus(&a);
@@ -321,10 +340,7 @@ static void t_input_unconsumed_and_guards(void)
     ui_widget_show(&a.w);
 
     // Disabled input ignores both click and key events.
-    struct ui_layout root = ui_test_layout();
-    struct ui_layout layout = ui_panel_render(p, &root);
-    ui_input_render(&a, &layout);
-    render_layer_pop();
+    ui_panel_render(p, make_rect(0, 0, 120, 120));
     render_clear();
 
     ui_input_focus(&a);
@@ -333,7 +349,7 @@ static void t_input_unconsumed_and_guards(void)
     expect_null(ui_focus_element());
 
     ev_inject_mouse(input_rect_center(a.w.r), true);
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect(!ui_input_event(&a));
     expect_null(ui_focus_element());
     expect_not_null(ev_next_button(nullptr));
@@ -347,7 +363,6 @@ static void t_input_unconsumed_and_guards(void)
     a.w.disabled = true;
     input_check_unconsumed_key(test_loc_here(), &a, ev_key_return, ev_mods_nil);
 
-    ui_input_free(&a);
     ui_panel_free(p);
     ui_test_end();
 }
@@ -356,15 +371,17 @@ static void t_input_tab_cycle(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), "form");
     require_not_null(p);
 
-    struct ui_input a = ui_input_new(p, 8);
-    struct ui_input b = ui_input_new(p, 8);
-    struct ui_input c = ui_input_new(p, 8);
-    ui_focus_register(p, &a.w);
-    ui_focus_register(p, &b.w);
-    ui_focus_register(p, &c.w);
+    struct ui_input a = ui_input();
+    struct ui_input b = ui_input();
+    struct ui_input c = ui_input();
+    ui_layout_build(p) {
+        ui_item(&a, .w = ui_grow(1));
+        ui_item(&b, .w = ui_grow(1));
+        ui_item(&c, .w = ui_grow(1));
+    }
 
     // Panel focused without element focused -> Tab focuses first field.
     ui_panel_focus(p);
@@ -398,9 +415,6 @@ static void t_input_tab_cycle(void)
     expect_eq(ui_focus_element(), &b.w);
     expect_null(ev_next_key(nullptr));
 
-    ui_input_free(&c);
-    ui_input_free(&b);
-    ui_input_free(&a);
     ui_panel_free(p);
     ui_test_end();
 }
@@ -410,24 +424,23 @@ static void t_input_cycle_boundaries(void)
     ui_test_begin();
 
     // Empty panel returns false without consuming Tab.
-    struct ui_panel *empty = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("empty"));
+    struct ui_panel *empty = ui_panel_alloc_title(make_dim(120, 120), "empty");
     require_not_null(empty);
     ui_panel_focus(empty);
     input_check_tab(test_loc_here(), empty, ev_mods_nil, nullptr, false);
 
     // Single-element panel list with Tab and Shift+Tab keeps focus on that element.
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), ui_str_c("one"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 120), "one");
     require_not_null(p);
 
-    struct ui_input one = ui_input_new(p, 8);
-    ui_focus_register(p, &one.w);
+    struct ui_input one = ui_input();
+    ui_layout_build(p) { ui_item(&one, .w = ui_grow(1)); }
     ui_panel_focus(p);
     expect_null(ui_focus_element());
 
     input_check_tab(test_loc_here(), p, ev_mods_nil, &one.w, true);
     input_check_tab(test_loc_here(), p, ev_mods_shift, &one.w, true);
 
-    ui_input_free(&one);
     ui_panel_free(p);
     ui_panel_free(empty);
     ui_test_end();
@@ -437,7 +450,7 @@ static void t_input_get_str(void)
 {
     ui_test_begin();
 
-    struct ui_input in = ui_input_new(nullptr, 16);
+    struct ui_input in = ui_input();
     const char *s = nullptr;
 
     ui_input_set(&in, "  alpha ");
@@ -456,7 +469,7 @@ static void t_input_get_u64(void)
 {
     ui_test_begin();
 
-    struct ui_input in = ui_input_new(nullptr, 16);
+    struct ui_input in = ui_input();
     uint64_t u = 0;
 
     ui_input_set(&in, " 42 ");
@@ -477,7 +490,7 @@ static void t_input_get_hex(void)
 {
     ui_test_begin();
 
-    struct ui_input in = ui_input_new(nullptr, 16);
+    struct ui_input in = ui_input();
     uint64_t u = 0;
 
     ui_input_set(&in, " 0xbeef ");
@@ -494,11 +507,32 @@ static void t_input_get_hex(void)
     ui_test_end();
 }
 
+static void t_input_get_f64(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input();
+    double v = 0.0;
+
+    ui_input_set(&in, " -12.5 ");
+    expect(ui_input_get_f64(&in, &v));
+    expect_near(v, -12.5, 1e-12);
+
+    ui_input_set(&in, "3.25x");
+    expect(!ui_input_get_f64(&in, &v));
+
+    ui_input_clear(&in);
+    expect(!ui_input_get_f64(&in, &v));
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
 static void t_input_utf8_and_key_isolation(void)
 {
     ui_test_begin();
 
-    struct ui_input in = ui_input_new(nullptr, 16);
+    struct ui_input in = ui_input();
 
     // Unfocused input ignores and does not consume text events.
     ev_inject_text('q');
@@ -567,37 +601,40 @@ static void t_input_caret_wake(void)
 {
     ui_test_begin();
 
-    struct ui_layout layout = ui_test_layout();
-    struct ui_input in = ui_input_new(nullptr, 10);
+    struct ui_input in = ui_input();
+    in.w.r = make_rect(0, 0, in.w.size.w, in.w.size.h);
 
     // Unfocused input does not schedule a wake deadline.
-    ui_input_render(&in, &layout);
+    ui_input_render(&in);
     render_clear();
     expect_eq(engine_test_take_wake(), 0);
 
     // Focused input schedules a non-zero wake deadline for caret blink.
     ui_input_focus(&in);
-    ui_input_render(&in, &layout);
+    ui_input_render(&in);
     render_clear();
     expect_gt(engine_test_take_wake(), 0);
 
     // Disabled-while-focused input does not schedule a wake deadline.
     in.w.disabled = true;
-    ui_input_render(&in, &layout);
+    ui_input_render(&in);
     render_clear();
     expect_eq(engine_test_take_wake(), 0);
     in.w.disabled = false;
 
     // Zero blink rate suppresses wake scheduling even when focused.
-    in.s.carret.blink = 0;
-    ui_input_render(&in, &layout);
+    const struct ui_input_style *orig = in.s;
+    struct ui_input_style no_blink = *orig;
+    no_blink.carret.blink = 0;
+    in.s = &no_blink;
+    ui_input_render(&in);
     render_clear();
     expect_eq(engine_test_take_wake(), 0);
 
     // Releasing focus stops scheduling wakeups.
-    in.s.carret.blink = ui_st.carret.blink;
+    in.s = orig;
     ui_focus_release(nullptr, &in.w);
-    ui_input_render(&in, &layout);
+    ui_input_render(&in);
     render_clear();
     expect_eq(engine_test_take_wake(), 0);
 
@@ -612,11 +649,10 @@ static void t_input_proportional_hit(void)
     struct font_spec font = ui_st.input.base.font;
     struct font_metrics m = font_metrics(font);
 
-    // len=6 -> inner_w = 6 * mono_w; "iiWW" fits without scrolling because 'i' is narrow.
-    struct ui_layout layout = ui_test_layout();
-    struct ui_input in = ui_input_new(nullptr, 6);
+    struct ui_input in = ui_input();
+    in.w.r = make_rect(0, 0, 6 * m.mono_w + 2 * in.s->pad.w, in.s->height);
     ui_input_set(&in, "iiWW");
-    ui_input_render(&in, &layout);
+    ui_input_render(&in);
     render_clear();
     expect_eq(in.scroll_x, 0);
 
@@ -629,11 +665,11 @@ static void t_input_proportional_hit(void)
     expect_gt(x4 - x2, 2 * m.mono_w);
 
     const struct { unit rel_x; size_t exp_caret; } clicks[] = {
-        { 0, 0 },                  // start of first 'i'
-        { x1, 1 },                 // boundary between 'i'[0] and 'i'[1]
-        { x2 + 1, 2 },             // left half of first 'W' -> offset 2 (mono would pick earlier)
-        { (x2 + x3) / 2 + 2, 3 },  // right half of first 'W' -> offset 3
-        { (x3 + x4) / 2 + 2, 4 },  // right half of second 'W' -> end
+        { 0, 0 },
+        { x1, 1 },
+        { x2 + 1, 2 },
+        { (x2 + x3) / 2 + 2, 3 },
+        { (x3 + x4) / 2 + 2, 4 },
     };
 
     for (size_t i = 0; i < array_len(clicks); ++i)
@@ -648,12 +684,12 @@ static void t_input_proportional_scroll(void)
     ui_test_begin();
 
     struct font_spec font = ui_st.input.base.font;
+    struct font_metrics m = font_metrics(font);
 
-    // Overflow proportional text ("WWWW") in len=4 box scrolls by pixel width.
-    struct ui_input narrow = ui_input_new(nullptr, 4);
-    unit narrow_inner_w = narrow.w.w - (2 * narrow.s.pad.w);
-    struct ui_layout layout = ui_test_layout();
-    ui_input_render(&narrow, &layout);
+    struct ui_input narrow = ui_input();
+    narrow.w.r = make_rect(0, 0, 4 * m.mono_w + 2 * narrow.s->pad.w, narrow.s->height);
+    unit narrow_inner_w = narrow.w.w - (2 * narrow.s->pad.w);
+    ui_input_render(&narrow);
     render_clear();
 
     ui_input_focus(&narrow);
@@ -663,14 +699,11 @@ static void t_input_proportional_scroll(void)
     expect_gt(wwww_w, narrow_inner_w);
     expect_eq(narrow.scroll_x, (wwww_w + 2) - narrow_inner_w);
 
-    // Render clipped scrolled text + caret with balanced layers.
-    layout = ui_test_layout();
-    ui_input_render(&narrow, &layout);
+    ui_input_render(&narrow);
     expect_eq(render_layer_push(1), 0);
     render_layer_pop();
     render_clear();
 
-    // Click inside scrolled viewport accounts for scroll_x.
     unit cx2 = font_cursor(font, str_lit("WWWW"), 2).x;
     unit cx3 = font_cursor(font, str_lit("WWWW"), 3).x;
     unit rel2 = cx2 - narrow.scroll_x;
@@ -681,7 +714,6 @@ static void t_input_proportional_scroll(void)
     input_check_click_caret(test_loc_here(), &narrow, rel2, 2);
     input_check_click_caret(test_loc_here(), &narrow, rel3, 3);
 
-    // Multi-byte UTF-8 click hit-test with scroll_x > 0 ("Waé€W").
     const struct str utf8 = str_lit("Wa\xC3\xA9\xE2\x82\xACW");
     ui_input_clear(&narrow);
     ui_input_focus(&narrow);
@@ -859,19 +891,10 @@ static uint16_t input_fuzz_key(struct test_fuzz *fz, enum ev_mods *out_mods)
 
 static struct ui_input input_fuzz_new(struct test_fuzz *fz)
 {
-    struct ui_input_style st = test_fuzz_bool(fz)
-        ? ui_st.input.base
-        : ui_st.input.line;
-    if (test_fuzz_bool(fz))
-        st.font = ui_st.font.mono;
-    else if (test_fuzz_chance(fz, 1, 4))
-        st.font = ui_st.font.bold;
-
-    if (test_fuzz_chance(fz, 1, 4))
-        st.pad = make_dim(0, 0);
-
-    size_t width_cols = test_fuzz_range(fz, 0, 24);
-    struct ui_input in = ui_input_new_s(nullptr, &st, width_cols);
+    bool mono = test_fuzz_bool(fz);
+    size_t max_len = test_fuzz_chance(fz, 1, 3) ? test_fuzz_range(fz, 1, 24) : 0;
+    struct ui_input in = ui_input(.mono = mono, .max_len = max_len);
+    in.w.r = make_rect(0, 0, test_fuzz_range(fz, 20, 200), in.s->height);
     ui_input_clear(&in);
     ui_input_focus(&in);
     return in;
@@ -970,6 +993,8 @@ static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct ui_input *i
     uint64_t uval = 0;
     (void) ui_input_get_u64(in, &uval);
     (void) ui_input_get_hex(in, &uval);
+    double fval = 0.0;
+    (void) ui_input_get_f64(in, &fval);
 }
 
 static void input_fuzz_op_flags(struct test_fuzz *fz, struct ui_input *in)
@@ -986,10 +1011,10 @@ static void input_fuzz_op_flags(struct test_fuzz *fz, struct ui_input *in)
 
 static void input_fuzz_op_render(struct test_fuzz *fz, struct ui_input *in)
 {
-    struct ui_layout layout = test_fuzz_chance(fz, 1, 5)
-        ? make_ui_layout(make_pos(10, 20), make_dim(2, 2))
-        : ui_test_layout();
-    ui_input_render(in, &layout);
+    in->w.r = test_fuzz_chance(fz, 1, 5)
+        ? make_rect(10, 20, 2, 2)
+        : make_rect(0, 0, in->w.size.w, in->w.size.h);
+    ui_input_render(in);
     expect_eq(render_layer_push(1), 0);
     render_layer_pop();
     render_clear();
@@ -1047,6 +1072,7 @@ static const struct test_case input_tests[] = {
     test_case(input_get_str),
     test_case(input_get_u64),
     test_case(input_get_hex),
+    test_case(input_get_f64),
     test_case(input_utf8_and_key_isolation),
     test_case(input_caret_wake),
     test_case(input_proportional_hit),

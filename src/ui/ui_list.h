@@ -14,44 +14,54 @@ struct ui_list_entry
 {
     struct strbuf str;
     uint64_t user;
+    enum icon_id icon;
+    enum icon_id icon_right;
+    bool disabled;
 };
 
-
-struct ui_list_style
+struct ui_list_add_opts
 {
-    struct {
-        struct font_spec font;
-        struct rgba fg, bg;
-    } idle, hover, selected;
+    enum icon_id icon;
+    enum icon_id icon_right;
+    bool disabled;
 };
 
-void ui_list_style_default(struct ui_style *);
-
+struct ui_list_opts
+{
+    const struct ui_list_style *style;
+    unit row_h;
+    const char *id;
+    const char *tooltip;
+};
 
 struct ui_list
 {
     struct ui_widget w;
-    struct ui_list_style s;
+    const struct ui_list_style *s;
+    unit row_h;
 
     struct ui_scroll scroll;
-    size_t chars;
-
     arr(struct ui_list_entry) entries;
 
     uint64_t selected;
+    bool activated;
 };
 
 static_assert(offsetof(struct ui_list, w) == 0);
 
+[[nodiscard]] struct ui_list ui_list_new(struct ui_list_opts);
+#define ui_list(...) ui_list_new((struct ui_list_opts) { __VA_ARGS__ })
 
-struct ui_list ui_list_new(struct dim, size_t chars);
 void ui_list_free(struct ui_list *);
 
 void ui_list_deselect(struct ui_list *);
 bool ui_list_select(struct ui_list *, uint64_t user);
+uint64_t ui_list_selected(const struct ui_list *);
+bool ui_list_activated(const struct ui_list *);
 
 void ui_list_clear(struct ui_list *);
 struct strbuf *ui_list_add(struct ui_list *, uint64_t user);
+struct strbuf *ui_list_add_opts(struct ui_list *, uint64_t user, struct ui_list_add_opts);
 
 uint64_t ui_list_event(struct ui_list *);
-void ui_list_render(struct ui_list *, struct ui_layout *);
+void ui_list_render(struct ui_list *);

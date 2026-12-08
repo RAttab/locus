@@ -11,14 +11,28 @@
 // -----------------------------------------------------------------------------
 
 constexpr uint32_t ui_widget_magic = 0x55495747U;
+constexpr uint32_t ui_widget_no_node = UINT32_MAX;
+
+struct ui_widget_ops
+{
+    struct dim (*measure)(const struct ui_widget *, struct dim avail);
+    void (*render)(struct ui_widget *);
+    void (*free)(struct ui_widget *);
+};
 
 struct ui_widget
 {
     uint32_t magic;
     bool visible;
     bool disabled;
+    bool tabbable;
+    bool pressed;
 
-    struct dim size; // Requested size (axes may be ui_layout_inf)
+    const struct ui_widget_ops *ops;
+    const char *id;
+    struct ui_str tooltip;
+
+    struct dim size; // Intrinsic or explicit requested size (axes may be ui_layout_inf)
     union
     {
         struct rect r;
@@ -27,6 +41,9 @@ struct ui_widget
     };
 
     struct ui_panel *panel;
+    struct ui_layout_tree *tree;
+    uint32_t node_ix;
+
     struct { struct ui_widget *prev, *next; bool registered; } focus;
 };
 
@@ -39,6 +56,7 @@ static inline struct ui_widget make_ui_widget(struct dim d)
         .visible = true,
         .size = d,
         .r = make_rect(0, 0, d.w, d.h),
+        .node_ix = ui_widget_no_node,
     };
 }
 
@@ -53,26 +71,14 @@ static inline void ui_widget_init(struct ui_widget *w, struct dim d)
     *w = make_ui_widget(d);
 }
 
-static inline void ui_widget_set_dim(void *elem, struct dim d)
-{
-    struct ui_widget *w = elem;
-    assert(ui_widget_valid(w));
-    w->size = d;
-    w->dim = d;
-}
+void ui_widget_free(void *elem);
+void ui_widget_dirty(void *elem);
+void ui_widget_set_dim(void *elem, struct dim d);
+void ui_widget_set_tooltip(void *elem, struct ui_str tooltip);
+void ui_widget_set_id(void *elem, const char *id);
 
-static inline bool ui_widget_active(const void *elem)
-{
-    const struct ui_widget *w = elem;
-    assert(ui_widget_valid(w));
-    return w->visible && !w->disabled;
-}
-
-static inline bool ui_widget_hover(const void *elem)
-{
-    const struct ui_widget *w = elem;
-    return ui_widget_active(w) && ev_mouse_in(w->r);
-}
+bool ui_widget_active(const void *elem);
+bool ui_widget_hover(const void *elem);
 
 void ui_widget_visible(void *elem, bool visible);
 void ui_widget_visible_n(void *const *elems, size_t len, bool visible);
@@ -84,4 +90,27 @@ void ui_widget_disabled_n(void *const *elems, size_t len, bool disabled);
 static inline void ui_widget_enable(void *elem) { ui_widget_disabled(elem, false); }
 static inline void ui_widget_disable(void *elem) { ui_widget_disabled(elem, true); }
 
-void ui_widget_render_focus(render_layer layer, const void *elem);
+void ui_widget_render_focus(render_layer layer, const void *elem, float radius);
+
+
+// -----------------------------------------------------------------------------
+// capture
+// -----------------------------------------------------------------------------
+
+void ui_capture_init(void);
+void ui_capture_close(void);
+
+void ui_capture_set(void *elem, enum ev_button_code btn);
+void ui_capture_release(void *elem);
+bool ui_capture_is(const void *elem);
+bool ui_capture_any(void);
+void *ui_capture_widget(void);
+enum ev_button_code ui_capture_button(void);
+
+
+// -----------------------------------------------------------------------------
+// shortcut
+// -----------------------------------------------------------------------------
+
+bool ui_shortcut_match(struct ui_shortcut sc);
+size_t ui_shortcut_fmt(struct ui_shortcut sc, char *dst, size_t cap);

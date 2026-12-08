@@ -8,7 +8,9 @@
 // str
 // -----------------------------------------------------------------------------
 
+extern inline struct ui_str ui_str_nil(void);
 extern inline struct str ui_str_str(const struct ui_str *);
+extern inline bool ui_str_empty(const struct ui_str *);
 extern inline size_t ui_str_cols(const struct ui_str *);
 
 struct dim ui_str_dim(const struct ui_str *s, struct font_spec font)
@@ -34,6 +36,16 @@ struct ui_str ui_str_s(struct str view)
     };
 }
 
+struct ui_str ui_str_buf_new(size_t cap)
+{
+    struct ui_str s = {
+        .owned = true,
+        .cols = 0,
+    };
+    strbuf_init(&s.buf, cap);
+    return s;
+}
+
 struct ui_str ui_str_v(uint16_t cols)
 {
     struct ui_str s = {
@@ -46,6 +58,7 @@ struct ui_str ui_str_v(uint16_t cols)
 
 void ui_str_free(struct ui_str *s)
 {
+    if (!s) return;
     if (s->owned) strbuf_free(&s->buf);
     *s = (struct ui_str) {0};
 }

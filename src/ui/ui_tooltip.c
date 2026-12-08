@@ -11,11 +11,12 @@
 void ui_tooltip_style_default(struct ui_style *s)
 {
     s->tooltip = (struct ui_tooltip_style) {
-        .font = s->font.base,
-        .fg = s->rgba.fg,
-        .bg = s->rgba.box.bg,
-        .border = s->rgba.box.border,
-        .pad = s->pad.box,
+        .font = s->font.small,
+        .fg = s->rgba.fg.base,
+        .bg = s->rgba.bg.panel,
+        .border = s->rgba.border.strong,
+        .pad = s->pad.ctrl,
+        .radius = s->radius.ctrl,
     };
 }
 
@@ -31,7 +32,6 @@ static struct ui_tooltip
     struct rowcol rc;
     struct rect rect;
 } ui_tooltip = {0};
-
 
 void ui_tooltip_init(void)
 {
@@ -90,21 +90,23 @@ void ui_tooltip_render(void)
     struct pos cursor = ev_mouse_pos();
     if (!rect_contains(ui_tooltip.rect, cursor)) return;
 
-    struct rect area = engine_area();
     struct str s = ui_str_str(&ui_tooltip.str);
-    constexpr unit cursor_w = 16;
+    if (!s.len) return;
+
+    struct rect area = engine_area();
     struct dim text_dim = font_measure(ui_tooltip.s.font, s);
     struct dim box = make_dim(
             text_dim.w + (ui_tooltip.s.pad.w * 2),
             text_dim.h + (ui_tooltip.s.pad.h * 2));
 
-    bool right = cursor.x + cursor_w + box.w <= area.x + area.w;
-    bool left = cursor.x - box.w >= area.x;
-
-    struct rect rect = {
-        .x = right || !left ? cursor.x + cursor_w : cursor.x - box.w,
-        .y = cursor.y, .w = box.w, .h = box.h
-    };
+    constexpr unit cursor_dx = 14;
+    constexpr unit cursor_h = 18;
+    struct rect anchor = make_rect(cursor.x + cursor_dx, cursor.y, 0, cursor_h);
+    struct rect rect = ui_rect_clamp_popup(anchor, box, area, true);
+    if (cursor.x + cursor_dx + box.w > area.x + area.w &&
+        cursor.x - 4 - box.w >= area.x) {
+        rect.x = cursor.x - 4 - box.w;
+    }
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
@@ -113,13 +115,12 @@ void ui_tooltip_render(void)
         .fill = ui_tooltip.s.bg,
         .stroke = ui_tooltip.s.border,
         .stroke_width = 1.0f,
+        .radius = ui_tooltip.s.radius,
     });
-    if (s.len) {
-        render_text(
-                layer_fg, ui_tooltip.s.font,
-                make_pos(rect.x + ui_tooltip.s.pad.w, rect.y + ui_tooltip.s.pad.h),
-                s, (struct render_text_opts) { .fg = ui_tooltip.s.fg });
-    }
+    render_text(
+            layer_fg, ui_tooltip.s.font,
+            make_pos(rect.x + ui_tooltip.s.pad.w, rect.y + ui_tooltip.s.pad.h),
+            s, (struct render_text_opts) { .fg = ui_tooltip.s.fg });
 
     render_layer_pop();
 }
