@@ -158,6 +158,7 @@ void ui_builder_pop(ui_block);
 ui_block ui_builder_spacer(void);
 ui_block ui_builder_item(void *elem, struct ui_item_opts);
 ui_block ui_builder_rect_slot(struct rect *out, struct ui_item_opts);
+ui_block ui_builder_section_push(void *elem, ui_block *content, bool open, struct ui_box_opts);
 
 #define ui_layout_build_tree_impl(tree_, ub, ud)                \
     for (struct ui_builder ub = {0},                            \
@@ -200,6 +201,17 @@ ui_block ui_builder_rect_slot(struct rect *out, struct ui_item_opts);
 
 #define ui_rect_slot(rect_ptr, ...) \
     ui_builder_rect_slot((rect_ptr), (struct ui_item_opts) { __VA_ARGS__ })
+
+#define ui_section_impl(sec_, usec, ublk, ...)                            \
+    for (struct ui_section *usec = (sec_); usec; usec = nullptr)          \
+        for (ui_block ublk = ui_builder_section_push(                     \
+                     usec, &usec->content, usec->open,                    \
+                     (struct ui_box_opts) { __VA_ARGS__ });               \
+             ublk != ui_block_nil;                                        \
+             ui_builder_pop(ublk), ublk = ui_block_nil)
+
+#define ui_section(sec, ...) \
+    ui_section_impl((sec), locus_unique(ui_sec), locus_unique(ui_blk), __VA_ARGS__)
 
 
 // -----------------------------------------------------------------------------

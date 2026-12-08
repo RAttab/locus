@@ -75,6 +75,55 @@ struct ui_tabs_style
     struct rgba bg, fg, fg_active, border, hover, pressed, accent;
 };
 
+struct ui_checkbox_style
+{
+    unit height, box_sz, gap;
+    float radius;
+    struct font_spec font;
+    struct { struct rgba fg, bg, border, check; } unchecked, checked, disabled;
+    struct { struct rgba fg, border; } hover;
+};
+
+struct ui_sep_style
+{
+    unit thickness, inset;
+    struct rgba color;
+};
+
+struct ui_section_style
+{
+    unit height, icon_px, gap;
+    struct dim pad;
+    float radius;
+    struct font_spec font;
+    struct { struct rgba fg, bg, icon; } idle, hover, pressed, disabled;
+};
+
+struct ui_progress_style
+{
+    unit height;
+    float radius;
+    float indet_frac;
+    sys_ts period;
+    struct rgba bg, border, fill;
+};
+
+struct ui_splitter_style
+{
+    unit hit_w, vis_w;
+    struct rgba idle, hover, drag;
+};
+
+struct ui_slider_style
+{
+    unit height;
+    struct dim pad;
+    float radius;
+    struct font_spec font, unit_font;
+    struct rgba fg, unit_fg, bg, fill, fill_edge, border, border_hover, border_focus;
+    struct rgba disabled_fg, disabled_bg, disabled_fill;
+};
+
 
 // -----------------------------------------------------------------------------
 // style singleton
@@ -182,6 +231,12 @@ extern struct ui_style
     struct ui_list_style list;
     struct ui_tree_style tree;
     struct ui_tabs_style tabs;
+    struct ui_checkbox_style checkbox;
+    struct ui_sep_style sep;
+    struct ui_section_style section;
+    struct ui_progress_style progress;
+    struct ui_splitter_style splitter;
+    struct ui_slider_style slider;
 
     struct
     {

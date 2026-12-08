@@ -79,6 +79,7 @@ void ui_widget_set_id(void *elem, const char *id);
 
 bool ui_widget_active(const void *elem);
 bool ui_widget_hover(const void *elem);
+bool ui_widget_activate_event(void *elem);
 
 void ui_widget_visible(void *elem, bool visible);
 void ui_widget_visible_n(void *const *elems, size_t len, bool visible);

@@ -35,6 +35,7 @@ static void ui_test_end(void)
 // -----------------------------------------------------------------------------
 
 #include "ui/button_test.c"
+#include "ui/checkbox_test.c"
 #include "ui/clipboard_test.c"
 #include "ui/focus_test.c"
 #include "ui/input_test.c"
@@ -44,7 +45,11 @@ static void ui_test_end(void)
 #include "ui/list_test.c"
 #include "ui/overlay_test.c"
 #include "ui/panel_test.c"
+#include "ui/progress_test.c"
 #include "ui/scroll_test.c"
+#include "ui/sep_section_test.c"
+#include "ui/slider_test.c"
+#include "ui/splitter_test.c"
 #include "ui/str_test.c"
 #include "ui/style_test.c"
 #include "ui/tabs_test.c"
@@ -61,6 +66,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(button),
+        test_suite(checkbox),
         test_suite(clipboard),
         test_suite(focus),
         test_suite(input),
@@ -70,7 +76,11 @@ int main(int argc, char **argv)
         test_suite(list),
         test_suite(overlay),
         test_suite(panel),
+        test_suite(progress),
         test_suite(scroll),
+        test_suite(sep_section),
+        test_suite(slider),
+        test_suite(splitter),
         test_suite(str),
         test_suite(style),
         test_suite(tabs),

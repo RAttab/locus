@@ -236,6 +236,16 @@ ui_block ui_builder_rect_slot(struct rect *out, struct ui_item_opts opts)
     return ix;
 }
 
+ui_block ui_builder_section_push(
+        void *elem, ui_block *content, bool open, struct ui_box_opts opts)
+{
+    ui_builder_item(elem, (struct ui_item_opts) { .align = ui_align_stretch });
+    opts.handle = content;
+    opts.hidden = !open;
+    if (!opts.align) opts.align = ui_align_stretch;
+    return ui_builder_push(ui_node_col, 0, opts);
+}
+
 
 // -----------------------------------------------------------------------------
 // visibility & helpers

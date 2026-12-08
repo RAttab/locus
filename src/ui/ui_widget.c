@@ -200,6 +200,39 @@ bool ui_widget_hover(const void *elem)
     return ev_mouse_in(w->r);
 }
 
+bool ui_widget_activate_event(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!ui_widget_active(w)) return false;
+
+    bool ret = false;
+    ev_foreach_button(ev) {
+        if (ev->button != ev_button_left) continue;
+
+        if (ev->state == ev_state_down) {
+            if (!ui_widget_hover(w)) continue;
+            w->pressed = true;
+            ui_capture_set(w, ev_button_left);
+            ev_consume_button(ev);
+        }
+        else if (ev->state == ev_state_up && ui_capture_is(w)) {
+            bool hit = ev_mouse_in(w->r);
+            ui_capture_release(w);
+            ev_consume_button(ev);
+            if (hit) ret = true;
+        }
+    }
+
+    if (ui_focus_element() == w) {
+        if (ev_key_press(ev_key_return, ev_mods_nil) ||
+            ev_key_press(ev_key_space, ev_mods_nil)) {
+            ret = true;
+        }
+    }
+
+    return ret;
+}
+
 void ui_widget_visible(void *elem, bool visible)
 {
     struct ui_widget *w = elem;

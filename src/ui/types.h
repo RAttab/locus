@@ -12,6 +12,7 @@ struct ui_widget;
 struct ui_widget_ops;
 struct ui_overlay;
 struct ui_scroll;
+struct ui_section;
 
 
 // -----------------------------------------------------------------------------

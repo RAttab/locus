@@ -69,6 +69,26 @@ static void t_style_defaults(void)
     expect_eq(ui_st.panel.framed.radius, ui_st.radius.panel);
     expect_gt(ui_st.panel.docked.pad.w, 0);
 
+    expect_eq(ui_st.checkbox.height, ui_st.metric.row_h);
+    expect_eq(ui_st.checkbox.box_sz, ui_st.metric.check_box);
+    expect(!rgba_is_nil(ui_st.checkbox.checked.check));
+
+    expect_eq(ui_st.sep.thickness, 1);
+    expect(!rgba_is_nil(ui_st.sep.color));
+
+    expect_eq(ui_st.section.height, ui_st.metric.row_h);
+    expect(font_spec_eq(ui_st.section.font, ui_st.font.header));
+
+    expect_eq(ui_st.progress.height, ui_st.metric.progress_h);
+    expect(!rgba_is_nil(ui_st.progress.fill));
+
+    expect_eq(ui_st.splitter.hit_w, ui_st.metric.splitter_hit);
+    expect_eq(ui_st.splitter.vis_w, ui_st.metric.splitter_vis);
+
+    expect_eq(ui_st.slider.height, ui_st.metric.ctrl_h);
+    expect(font_spec_eq(ui_st.slider.font, ui_st.font.mono));
+    expect(font_spec_eq(ui_st.slider.unit_font, ui_st.font.mono_sm));
+
     ui_test_end();
 }
 
