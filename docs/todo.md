@@ -18,21 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Assets — Embedded SVG & Icon Asset Library
-
-- **`[design]` SVG rasterization & embedded icon/asset library**:
-  - Evaluate SVG rasterization options (lightweight C library vs. build-time
-    rasterized assets) and design an embedded/runtime icon & UI asset library
-    API for pulling crisp DPI-scaled icons (atlas/texture caching, tintable
-    monochrome vs. multicolor icons, 1×/2× HiDPI scaling, and `res/` `#embed` /
-    `Makefile` pipeline).
-- **`[neon]` Implement embedded icon/asset library & verification**:
-  - Implement the approved SVG/icon asset library, populate an initial set of
-    UI/editor icons under `res/`, sync `res/res.md` and `add-resource`, and add
-    unit + headless-GL pixel/HiDPI verification tests.
-
----
-
 ## UI — Modernize UI Toolkit & Visual Review Gate
 
 - **`[design]` UI modernization, new editor widgets, & tooltips**:

@@ -1,6 +1,6 @@
 ---
 name: add-resource
-description: Embeds new fonts or GLSL 450 shaders into Locus via C23 #embed and updates loader tables and res/res.md. Use when adding or modifying files under res/ or registering embedded or runtime font faces.
+description: Embeds new fonts, UI icons, or GLSL 450 shaders into Locus via C23 #embed and updates loader tables and res/res.md. Use when adding or modifying files under res/ or registering embedded or runtime font faces or UI icons.
 ---
 
 # Add Resource
@@ -13,6 +13,7 @@ Bake runtime assets under `res/` into `.rodata` via C23 `#embed` (`--embed-dir=.
 | :--- | :--- | :--- | :--- |
 | Shaders | `res/shaders/` | `src/engine/shaders.c` | GLSL `#version 450 core`, validated by `glslang --quiet --glsl-version 450 -l`. |
 | Fonts | `res/font/` | `src/engine/fonts.{h,c}` | Scalable OpenType/TrueType; max `font_face_cap` (`16`) faces total (built-in + runtime). |
+| UI Icons | `res/icons/` | `src/engine/icons_db.{h,c}`, `src/engine/icons.{h,c}` | Pre-packed lossless WebP atlas (`res/icons/atlas.webp`) at `{16, 24, 32, 48, 64}` px in `outline` + `filled` styles; regenerated via `make icons`. |
 
 ## Step-by-Step
 
@@ -53,6 +54,26 @@ Bake runtime assets under `res/` into `.rodata` via C23 `#embed` (`--embed-dir=.
   - `make_font(face, px)` uses `font_mode_raster` (hinted bitmaps rasterized at `spec.px * engine_scale()`).
   - `make_font_sdf(face, px)` uses `font_mode_sdf` (`FT_RENDER_MODE_SDF` cached once at `font_sdf_px = 48` with `font_sdf_spread = 8.0f`, scaled to `spec.px` for `render_text()` with optional `.halo` / `.halo_width` and `.area` / `render_proj_push()`).
   - Both modes shelf-pack into the shared `2048x2048` `GL_R8` atlas (`font_atlas_pad = 1`).
+
+### Option C: Add or Update a UI Icon (`res/icons/`)
+
+1. Edit [`res/icons/manifest.toml`](../../../res/icons/manifest.toml) under `[icons]`:
+   - Upstream Tabler icon (auto-pairs `outline/` + `filled/` when Tabler ships a filled glyph):
+     ```toml
+     my_tool = "tabler:outline/<tabler-name>"
+     ```
+   - Custom SVG or raster image (drop file in `res/icons/custom/`):
+     ```toml
+     my_badge = { src = "custom:my_badge.svg", color = true }
+     ```
+   - Optional overrides: `filled = "tabler:filled/<alt>"` or `filled = false`, `stroke_width = 2.0`, `color = true`.
+2. Regenerate the baked atlas, generated C DB, and visual preview contact sheet:
+   ```sh
+   make icons
+   ```
+   Inspect `build/icons/preview.png` (gitignored) to verify stroke weight, alignment, and `outline`/`filled` pairing.
+3. Commit `res/icons/manifest.toml`, any `res/icons/custom/*` files, `res/icons/atlas.webp`, `src/engine/icons_db.h`, and `src/engine/icons_db.c` (never commit `res/icons/upstream/`).
+4. If adding a new upstream pack under `[sources.<pack>]`, pin its `sha256` and add third-party attribution to [`README.md`](../../../README.md).
 
 ### Update `res/res.md`
 

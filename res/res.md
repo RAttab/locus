@@ -9,6 +9,7 @@ the build pipeline).
 | Directory | Files | Baked Arrays (`#embed`) | Loader |
 | :--- | :--- | :--- | :--- |
 | `res/font/` | 3 `IbmPlexSans{Regular,Bold,Italic}.otf` + 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{ui,mono}_{regular,bold,italic}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
+| `res/icons/` | `manifest.toml`, `atlas.webp`, `custom/locus_emblem.svg` (plus gitignored `upstream/` cache) | `db_icons_atlas` | [`src/engine/icons_db.c`](../src/engine/icons_db.c), [`src/engine/icons.c`](../src/engine/icons.c) |
 | `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,ao,composite}.frag`, `light_accum.{vert,frag}` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,light_*}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
 
 ## Formats & Constraints
@@ -24,6 +25,28 @@ the build pipeline).
   scalable faces from memory/file via FreeType and shelf-packs hinted raster and
   `FT_RENDER_MODE_SDF` glyphs on demand into a `2048x2048` `GL_R8` atlas
   texture.
+
+### UI Icons (`res/icons/`)
+- **Sources & licensing**: Primary UI icons are sourced from **Tabler Icons**
+  (`v3.56.0`, MIT License, Copyright (c) 2020–2026 Paweł Kuna) via pinned
+  SHA-256 tarball cached locally in gitignored `res/icons/upstream/tabler/`,
+  paired with committed custom SVGs/rasters in `res/icons/custom/` (e.g.
+  multicolor `locus_emblem.svg`).
+- **Manifest & regeneration**: [`res/icons/manifest.toml`](icons/manifest.toml)
+  declares pinned upstream sources, defaults (`buckets = [16, 24, 32, 48, 64]`,
+  `padding = 2`, `stroke_width = 1.5`), and the curated icon roster. Run
+  `make icons` (`scripts/update-icons.py`) to fetch missing upstream packs,
+  rasterize all `outline` + paired `filled` variants across all 5 physical
+  buckets, pack `res/icons/atlas.webp` (lossless WebP), regenerate
+  [`src/engine/icons_db.h`](../src/engine/icons_db.h) and
+  [`src/engine/icons_db.c`](../src/engine/icons_db.c), and write a visual
+  contact sheet to `build/icons/preview.png`.
+- **Color & GPU upload**: Monochrome icons normalize strokes/fills to `#ffffff`
+  for arbitrary linear premultiplied tinting via `quad_tex.frag`; icons marked
+  `color = true` preserve original RGB hues in the same `GL_SRGB8_ALPHA8`
+  atlas (`no_mipmaps = true`, `GL_LINEAR`, `GL_CLAMP_TO_EDGE`, `2px` gutter
+  padding). `icons_init()` decodes and uploads `db_icons_atlas` once at startup
+  when `engine_has_gl()` is true.
 
 ### Shaders (`res/shaders/`)
 - **Target**: GLSL `#version 450 core`, validated at build time with
