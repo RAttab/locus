@@ -20,57 +20,77 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## UI — Modernize UI Toolkit & Visual Review Gate
 
-- **`[design]` UI modernization, new editor widgets, & tooltips**:
-  - Design image/icon support in [`ui_button`](../src/ui/ui_button.h) and
-    [`ui_label`](../src/ui/ui_label.h) backed by the `Assets` icon library
-    (icon-only, text-only, icon+text layout, tinting/disabled states).
-  - Design universal tooltip support across all interactive widgets (revisiting
-    optional tooltip fields on `struct ui_widget` vs. helper registration,
-    accounting for static vs. dynamic text and struct size).
-  - Design missing desktop/editor widgets leveraging the new SDF primitives:
-    - **Progress bars** (determinate & indeterminate, for exports and background
-      `worker` tasks).
-    - **Modal dialog boxes** (dimmed backdrop, focus trap, confirm/cancel/alert
-      flows for New Map, Export, and unsaved-changes prompts).
-    - **Checkboxes & toggle buttons** (snap-to-grid, occluder flags, layer
-      visibility/lock, active tool states; replace the temporary one-off button
-      style overrides in [`ux_light_update_ui()`](../src/ux/ux_light.c) with the
-      shared toggle widget / `ui_st` active style).
-    - **Sliders & numeric scrubbers** (opacity, stroke width, rotation, light
-      radius/height/intensity).
-    - **Dropdown / combo selectors & popup/context menus** (blend modes, font
-      faces, grid presets, right-click actions).
-    - **Color swatches / color picker** (fills, tints, light/halo colors).
-    - **Separators & collapsible inspector sections** (organizing dense tool and
-      property panels).
-  - Define visual refresh parameters in [`ui_style.c`](../src/ui/ui_style.c)
-    using `render_rect()` SDF primitives (rounded corners, inset borders,
-    spacing, focus/hover polish).
-  - Design proper slot/safe-area layout in [`ux.c`](../src/ux/ux.c) so
-    `ux_slot_back` views receive (or can query) the current-frame area
-    unoccluded by `toolbar`, `status`, `left`, and `right` panels—replacing the
-    ad-hoc sibling-panel probing in
-    [`ux_light_compute_layout()`](../src/ux/ux_light.c).
-  - Bake mock/non-GL fallback handling into the `ui`/`engine` rendering
-    framework so `src/ux/` views never branch on `engine_has_gl()` directly
-    (removing the guard in [`ux_light_render_canvas()`](../src/ux/ux_light.c)).
-  - Look into improvements to the event interface
-    ([`events.h`](../src/engine/events.h)) for cleaner, less boilerplate-heavy
-    use in `ui` and `ux`.
-  - Design contextual menus (right-click popups / context-sensitive action
-    menus) and interactive panel resizing (draggable docked panel edges /
-    splitter handles in [`ui_panel`](../src/ui/ui_panel.h)).
-- **`[neon]` Implement UI modernization, new widgets, & visual review `ux_script` suite**:
-  - Implement button/label icon support, universal tooltips, new widgets
-    (progress bar, modals, checkboxes, sliders, dropdowns/menus, color picker,
-    collapsible sections), slot/safe-area layout, non-GL framework fallback,
-    event-interface polish, contextual menus & panel resizing, and
-    rounded-corner / border styling across `src/ui/`, `src/ux/`, and
-    `src/ux/ux_showcase.c`.
-  - Create a curated set of headless `ux_script` capture scripts covering all
-    widgets, modal overlays, states (idle, hover, focus, active, disabled,
-    scrolled, tooltip), and 1×/2× HiDPI scales so they can be run routinely as
-    part of the review gate.
+Visual language settled in [`docs/visual.md`](visual.md) (dark drafting-table,
+compact precision-tool Option A: `r=3px`, `ctrl_h=26px`, `pad=8px`, zero LLM UI
+smells). Keep steady-state frames allocation-free (value-embedded widgets,
+panel-owned pooled layout nodes, borrowed static strings/tooltips, `const` style
+pointers, recycled scratch buffers). Defer `ux.c` safe-area slot rework and
+movable panels (only modals float; panel resizing uses `ui_splitter`).
+
+- **`[neon]` Engine & utils prerequisites (`events`, non-GL fallback, `fs`)**:
+  - Add click-count / double-click detection (`ev_button.clicks`), caps-lock-safe
+    `ev_mods_eq()`, match-and-consume helpers (`ev_click`, `ev_dblclick`,
+    `ev_button_press`/`release`, `ev_key_press`/`repeat`, `ev_consume_all_*`),
+    and `ev_foreach_*` macros in [`src/engine/events.h`](../src/engine/events.h).
+  - Bake non-GL mock fallback into `render_target` / `render_light` so `src/ux/`
+    never branches on `engine_has_gl()` directly (remove guard in
+    [`ux_light_render_canvas()`](../src/ux/ux_light.c)).
+  - Add `file_stat()`, `dir_create()`, and `path_parent()` to
+    [`src/utils/fs.h`](../src/utils/fs.h) for `ui_file_dialog`.
+- **`[neon]` Core `ui` foundations (style, widget ergonomics, retained DSL layout, overlays)**:
+  - Refresh [`ui_style.{h,c}`](../src/ui/ui_style.h) with semantic dark
+    drafting-table tokens (`docs/visual.md`), shared `const` widget style
+    presets, and SDF rounded-rect / `1px` border styling; retire Legion palette
+    relics and leading-zero label dimming.
+  - Upgrade [`ui_widget.{h,c}`](../src/ui/ui_widget.h) with `ui_widget_ops`
+    (`measure`, `render`, `free`), optional `.id` (auto `ux_script` lookup),
+    universal hover `.tooltip` (auto-published), and global pointer capture
+    (`ui_capture_*`).
+  - Replace column-based [`ui_layout.{h,c}`](../src/ui/ui_layout.h) with a
+    cached retained layout tree (`arr(struct ui_node)` pool, dirty propagation,
+    auto-aligned `ui_grid` columns, `ui_row`/`ui_col` flex + spacers, cascading
+    visibility, automatic visual-order Tab cycling, and C23 scoped `for`-loop
+    visual DSL `ui_layout_build(panel) { ... }`).
+  - Add fixed-cap `ui_overlay` z-stack (`src/ui/ui_overlay.{h,c}`) for popups
+    and modals (dimmed backdrop, input blocking, focus trap, Escape/outside-click
+    dismiss, viewport clamping/flipping) and wire into [`ux.c`](../src/ux/ux.c).
+- **`[neon]` Upgrade existing widgets to new foundations & icon support**:
+  - Migrate `ui_label`, `ui_button` (icon-only/text-only/icon+text, `base` /
+    `primary` / `ghost` / `danger` variants, toggle mode with `icon_style_filled`),
+    `ui_link`, `ui_input` (`ui_input_get_f64`), `ui_list` (icons + double-click
+    activate), `ui_tree`, `ui_tabs`, `ui_scroll` (pixel-smooth + capture),
+    `ui_panel` (owns `ui_layout_tree`, automatic render/focus/teardown), and
+    `ui_tooltip` to `*_opts` constructors, shared style pointers, and DIP/flex
+    sizing (dropping legacy `chars`/`cols` parameters).
+- **`[neon]` Implement new editor & desktop widgets**:
+  - `ui_checkbox`, `ui_sep` (auto-oriented hairline), `ui_section` (collapsible
+    inspector block), `ui_progress` (determinate & motivated indeterminate via
+    `engine_wake_at()`), and `ui_splitter` (draggable pane resizer with min/max
+    clamp and double-click reset).
+  - `ui_slider`: unified Blender-style numeric bar / scrubber (bounded fill bar
+    + unbounded drag scrubber, `Shift` fine / `Ctrl` snap, click/double-click
+    inline numeric edit).
+  - `ui_menu` + shared pooled `ui_context_menu` (icons, shortcut hints,
+    checkable/radio items, disabled/danger states, separators, keyboard nav,
+    nested submenus) and `ui_dropdown` backed by `ui_menu`.
+  - `ui_color`: swatch (+ optional hex input) opening an overlay popover with
+    GPU `render_mesh()` 2D SV square, Hue/Alpha bars, RGB/HSV/Hex inputs,
+    caller-curated swatch presets, and recent colors.
+  - `ui_modal` (dimmed backdrop, focus trap, confirm/alert helpers) and
+    `ui_file_dialog` (Open File, Save File, Pick Folder; editable
+    path/breadcrumb bar, Quick Places sidebar, extension filter dropdown,
+    hidden-files toggle, New Folder, and Save overwrite confirmation).
+- **`[neon]` Minimal `ux` migration, `ux_showcase`, & visual review `ux_script` suite**:
+  - Update [`ux_toolbar.c`](../src/ux/ux_toolbar.c) and
+    [`ux_light.c`](../src/ux/ux_light.c) cleanly onto the new APIs (icon buttons,
+    shared toggle buttons, tooltips; no `ux.c` safe-area rework).
+  - Expand [`ux_showcase.c`](../src/ux/ux_showcase.c) to exercise every widget,
+    collapsible section, splitter, context menu, color picker (with curated
+    lighting presets), modal, and file dialog.
+  - Add isolated unit tests (`test/ui/*_test.c`) and a curated headless
+    `ux_script` capture suite covering all widgets, popups/modals, states (idle,
+    hover, focus, active, disabled, scrolled, tooltip), and `1x`/`2x` HiDPI
+    scales audited against [`docs/visual.md`](visual.md).
 
 ---
 

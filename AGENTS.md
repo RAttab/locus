@@ -24,6 +24,8 @@ Read only what your task requires:
   `libturbojpeg`), and C23 `#embed` asset baking.
 - **C & Make conventions**: [`docs/style.md`](docs/style.md) — Naming, bracing,
   allocator/container idioms, and recommended C23/GCC extensions.
+- **Visual language**: [`docs/visual.md`](docs/visual.md) — Dark drafting-table
+  palette, typography, spacing/radii, interaction states, and LLM UI anti-patterns.
 - **Documentation rules**: [`docs/copy.md`](docs/copy.md) — Terse, present-tense
   maintenance rules.
 - **Working list & backlog**: [`docs/todo.md`](docs/todo.md) — Ordered
