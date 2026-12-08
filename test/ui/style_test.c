@@ -89,6 +89,16 @@ static void t_style_defaults(void)
     expect(font_spec_eq(ui_st.slider.font, ui_st.font.mono));
     expect(font_spec_eq(ui_st.slider.unit_font, ui_st.font.mono_sm));
 
+    expect_eq(ui_st.menu.row_h, ui_st.metric.row_h);
+    expect(font_spec_eq(ui_st.menu.font, ui_st.font.small));
+    expect(font_spec_eq(ui_st.menu.shortcut_font, ui_st.font.mono_sm));
+
+    expect_eq(ui_st.dropdown.height, ui_st.metric.ctrl_h);
+    expect(font_spec_eq(ui_st.dropdown.font, ui_st.font.base));
+
+    expect_eq(ui_st.color.swatch_sz, ui_st.metric.ctrl_h);
+    expect(!rgba_is_nil(ui_st.color.pop_bg));
+
     ui_test_end();
 }
 

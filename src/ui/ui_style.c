@@ -390,6 +390,92 @@ static void ui_style_init_widgets(struct ui_style *s)
         .disabled_bg = s->rgba.bg.ctrl_disabled,
         .disabled_fill = s->rgba.bg.ctrl,
     };
+
+    s->menu = (struct ui_menu_style) {
+        .row_h = s->metric.row_h,
+        .sep_h = 9,
+        .icon_px = s->metric.icon_sm,
+        .gap = s->gap.md,
+        .min_w = 120,
+        .pad = s->pad.menu,
+        .row_pad = make_dim(s->gap.md, 0),
+        .radius = s->radius.popup,
+        .row_radius = s->radius.row,
+        .font = s->font.small,
+        .shortcut_font = s->font.mono_sm,
+        .bg = s->rgba.bg.panel,
+        .border = s->rgba.border.strong,
+        .sep = s->rgba.border.subtle,
+        .fg = s->rgba.fg.base,
+        .fg_hover = s->rgba.fg.strong,
+        .fg_disabled = s->rgba.fg.disabled,
+        .fg_danger = s->rgba.status.error,
+        .fg_shortcut = s->rgba.fg.muted,
+        .fg_icon = s->rgba.fg.muted,
+        .check = s->rgba.accent.fg,
+        .row_hover = s->rgba.select.bg,
+    };
+
+    s->dropdown = (struct ui_dropdown_style) {
+        .height = s->metric.ctrl_h,
+        .icon_px = s->metric.icon_sm,
+        .gap = s->gap.sm,
+        .min_w = 96,
+        .pad = s->pad.ctrl,
+        .radius = s->radius.ctrl,
+        .font = s->font.base,
+        .placeholder = s->rgba.fg.muted,
+        .idle = {
+            .fg = s->rgba.fg.base,
+            .bg = s->rgba.bg.ctrl,
+            .border = s->rgba.border.base,
+            .chevron = s->rgba.fg.muted,
+        },
+        .hover = {
+            .fg = s->rgba.fg.strong,
+            .bg = s->rgba.bg.ctrl_hover,
+            .border = s->rgba.border.strong,
+            .chevron = s->rgba.fg.strong,
+        },
+        .open = {
+            .fg = s->rgba.fg.strong,
+            .bg = s->rgba.bg.ctrl_pressed,
+            .border = s->rgba.border.focus,
+            .chevron = s->rgba.accent.fg,
+        },
+        .disabled = {
+            .fg = s->rgba.fg.disabled,
+            .bg = s->rgba.bg.ctrl_disabled,
+            .border = s->rgba.border.subtle,
+            .chevron = s->rgba.fg.disabled,
+        },
+    };
+
+    s->color = (struct ui_color_style) {
+        .swatch_sz = s->metric.ctrl_h,
+        .gap = s->gap.sm,
+        .checker_sz = 6,
+        .pop_sv_w = 196,
+        .pop_sv_h = 150,
+        .pop_bar_h = 14,
+        .pop_preset_sz = 21,
+        .pop_pad = s->pad.panel,
+        .radius = s->radius.ctrl,
+        .pop_radius = s->radius.popup,
+        .preset_radius = s->radius.row,
+        .border = s->rgba.border.strong,
+        .border_hover = s->rgba.fg.muted,
+        .border_focus = s->rgba.border.focus,
+        .disabled_bg = s->rgba.bg.ctrl_disabled,
+        .pop_bg = s->rgba.bg.panel,
+        .pop_border = s->rgba.border.strong,
+        .checker_a = s->rgba.bg.ctrl,
+        .checker_b = s->rgba.bg.well,
+        .slot_empty_bg = s->rgba.bg.well,
+        .slot_empty_border = s->rgba.border.subtle,
+        .reticle_outer = s->rgba.bg.canvas,
+        .reticle_inner = s->rgba.fg.strong,
+    };
 }
 
 void ui_style_init(void)
@@ -416,10 +502,14 @@ void ui_init(void)
     ui_tooltip_init();
     ui_overlay_init();
     ui_capture_init();
+    ui_menu_init();
+    ui_color_init();
 }
 
 void ui_close(void)
 {
+    ui_color_close();
+    ui_menu_close();
     ui_capture_close();
     ui_overlay_close();
     ui_tooltip_close();

@@ -124,6 +124,38 @@ struct ui_slider_style
     struct rgba disabled_fg, disabled_bg, disabled_fill;
 };
 
+struct ui_menu_style
+{
+    unit row_h, sep_h, icon_px, gap, min_w;
+    struct dim pad, row_pad;
+    float radius, row_radius;
+    struct font_spec font, shortcut_font;
+    struct rgba bg, border, sep;
+    struct rgba fg, fg_hover, fg_disabled, fg_danger, fg_shortcut, fg_icon, check;
+    struct rgba row_hover;
+};
+
+struct ui_dropdown_style
+{
+    unit height, icon_px, gap, min_w;
+    struct dim pad;
+    float radius;
+    struct font_spec font;
+    struct rgba placeholder;
+    struct { struct rgba fg, bg, border, chevron; } idle, hover, open, disabled;
+};
+
+struct ui_color_style
+{
+    unit swatch_sz, gap, checker_sz;
+    unit pop_sv_w, pop_sv_h, pop_bar_h, pop_preset_sz;
+    struct dim pop_pad;
+    float radius, pop_radius, preset_radius;
+    struct rgba border, border_hover, border_focus, disabled_bg;
+    struct rgba pop_bg, pop_border, checker_a, checker_b;
+    struct rgba slot_empty_bg, slot_empty_border, reticle_outer, reticle_inner;
+};
+
 
 // -----------------------------------------------------------------------------
 // style singleton
@@ -237,6 +269,9 @@ extern struct ui_style
     struct ui_progress_style progress;
     struct ui_splitter_style splitter;
     struct ui_slider_style slider;
+    struct ui_menu_style menu;
+    struct ui_dropdown_style dropdown;
+    struct ui_color_style color;
 
     struct
     {

@@ -38,3 +38,6 @@
 #include "ui/ui_progress.h"
 #include "ui/ui_splitter.h"
 #include "ui/ui_slider.h"
+#include "ui/ui_menu.h"
+#include "ui/ui_dropdown.h"
+#include "ui/ui_color.h"

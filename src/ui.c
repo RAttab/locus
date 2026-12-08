@@ -33,3 +33,6 @@
 #include "ui/ui_progress.c"
 #include "ui/ui_splitter.c"
 #include "ui/ui_slider.c"
+#include "ui/ui_menu.c"
+#include "ui/ui_dropdown.c"
+#include "ui/ui_color.c"

@@ -37,12 +37,15 @@ static void ui_test_end(void)
 #include "ui/button_test.c"
 #include "ui/checkbox_test.c"
 #include "ui/clipboard_test.c"
+#include "ui/color_test.c"
+#include "ui/dropdown_test.c"
 #include "ui/focus_test.c"
 #include "ui/input_test.c"
 #include "ui/label_test.c"
 #include "ui/layout_test.c"
 #include "ui/link_test.c"
 #include "ui/list_test.c"
+#include "ui/menu_test.c"
 #include "ui/overlay_test.c"
 #include "ui/panel_test.c"
 #include "ui/progress_test.c"
@@ -68,12 +71,15 @@ int main(int argc, char **argv)
         test_suite(button),
         test_suite(checkbox),
         test_suite(clipboard),
+        test_suite(color),
+        test_suite(dropdown),
         test_suite(focus),
         test_suite(input),
         test_suite(label),
         test_suite(layout),
         test_suite(link),
         test_suite(list),
+        test_suite(menu),
         test_suite(overlay),
         test_suite(panel),
         test_suite(progress),

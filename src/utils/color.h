@@ -32,6 +32,11 @@ static inline bool rgba_is_nil(struct rgba c)
     return !c.r && !c.g && !c.b && !c.a;
 }
 
+static inline bool rgba_eq(struct rgba a, struct rgba b)
+{
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
 static inline uint32_t rgba_pack(struct rgba c)
 {
     return ((uint32_t) c.a << 24)
