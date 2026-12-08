@@ -2,8 +2,8 @@
 
 Hardware and OS abstraction layer: encapsulated GLFW windowed DPI shell,
 OS clipboard, event-blocking frame loop, OpenGL 4.5 batched layered renderer,
-hybrid raster/SDF FreeType font atlas, runtime 2D textures, and one-shot worker
-threads.
+hybrid raster/SDF FreeType font atlas, embedded HiDPI UI icon atlas, runtime 2D
+textures, and one-shot worker threads.
 
 ## Files
 

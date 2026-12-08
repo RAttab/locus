@@ -294,25 +294,26 @@ void render_tex(render_layer layer, uint32_t tex, struct rect dst, struct render
 }
 
 // Emits a DPI-scaled UI icon centered with preserved square aspect ratio inside
-// dst. Cleanly no-ops on icon_nil or when no GL context is active.
+// dst. Cleanly no-ops on icon_nil, invalid style, or when no GL context is active.
 void render_icon(
         render_layer layer, enum icon_id id, struct rect dst, struct render_icon_opts opts)
 {
-    if (!icon_valid(id) || !icon_style_valid(opts.style) || !engine_has_gl() || !icons.tex)
-        return;
+    if (!icon_valid(id) || !icon_style_valid(opts.style) || !icons.tex) return;
     if (dst.w <= 0 || dst.h <= 0) return;
 
     struct render_xform xf = {0};
     if (!render_xform_init(opts.area, &xf)) return;
 
     unit side = locus_min(dst.w, dst.h);
-    struct rect fit = make_rect(
-            dst.x + (dst.w - side) / 2,
-            dst.y + (dst.h - side) / 2,
-            side, side);
+    unit fit_x = 0, fit_y = 0;
+    if (ckd_add(&fit_x, dst.x, (dst.w - side) / 2) ||
+        ckd_add(&fit_y, dst.y, (dst.h - side) / 2))
+    {
+        return;
+    }
 
-    struct engine_scale scale = { (float) xf.sx, (float) xf.sy };
-    struct icon_sprite sp = icons_sprite(id, opts.style, icons_bucket_idx(side, scale));
+    struct rect fit = make_rect(fit_x, fit_y, side, side);
+    struct icon_sprite sp = icons_sprite(id, opts.style, icons_bucket_idx_d(side, xf.sx, xf.sy));
 
     render_tex(layer, sp.tex, fit, (struct render_tex_opts) {
         .tint = opts.tint,

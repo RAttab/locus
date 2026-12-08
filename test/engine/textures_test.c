@@ -41,24 +41,8 @@ static void textures_check_params(
         img.px[i] = make_rgba(128, 64, 32, 255);
 
     uint32_t tex = render_tex_alloc(&img, opts);
-    expect_ne(tex, 0U);
-    expect(glIsTexture(tex) == GL_TRUE);
-
-    GLint fmt = 0, levels = 0, wrap_s = 0, wrap_t = 0, min_f = 0, mag_f = 0;
-    glGetTextureLevelParameteriv(tex, 0, GL_TEXTURE_INTERNAL_FORMAT, &fmt);
-    glGetTextureParameteriv(tex, GL_TEXTURE_IMMUTABLE_LEVELS, &levels);
-    glGetTextureParameteriv(tex, GL_TEXTURE_WRAP_S, &wrap_s);
-    glGetTextureParameteriv(tex, GL_TEXTURE_WRAP_T, &wrap_t);
-    glGetTextureParameteriv(tex, GL_TEXTURE_MIN_FILTER, &min_f);
-    glGetTextureParameteriv(tex, GL_TEXTURE_MAG_FILTER, &mag_f);
-
-    expect_eq(fmt, exp_fmt);
-    expect_eq(levels, exp_levels);
-    expect_eq(wrap_s, exp_wrap_x);
-    expect_eq(wrap_t, exp_wrap_y);
-    expect_eq(min_f, exp_min);
-    expect_eq(mag_f, exp_mag);
-    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_check_tex_params(
+            loc, tex, exp_fmt, exp_levels, exp_wrap_x, exp_wrap_y, exp_min, exp_mag);
 
     render_tex_free(tex);
     expect(glIsTexture(tex) == GL_FALSE);

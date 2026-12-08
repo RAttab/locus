@@ -109,7 +109,8 @@ white-box build exception in `Makefile` for `test/engine`, which includes
 2. **`engine_init()`** (`engine/window.c`): Opens a resizable, decorated GLFW
    OpenGL 4.5 Core window (`1280x800` clamped to monitor workarea, 4x MSAA,
    `GLFW_SCALE_FRAMEBUFFER`), loads GLAD, compiles embedded GLSL 450 shaders,
-   initializes FreeType and `render` buffers, and calls `ux_init()`.
+   initializes FreeType, the embedded UI icon atlas (`icons_init()`), and
+   `render` buffers, and calls `ux_init()`.
 3. **`engine_loop()`**: Renders an initial frame, then blocks in
    `glfwWaitEvents()` (or `glfwWaitEventsTimeout()` until the earliest
    `engine_wake_at()` deadline) with zero idle CPU/GPU wakeups until input,
@@ -227,6 +228,6 @@ Task-specific playbooks live under `.agents/skills/`:
 | Skill | Scope |
 | :--- | :--- |
 | [`new-test`](../.agents/skills/new-test/SKILL.md) | Adding module/component unit tests, fuzzers, AFL targets, and mutation checks. |
-| [`add-resource`](../.agents/skills/add-resource/SKILL.md) | Adding `#embed` fonts, shaders, or textures and validating with `make shaders` / `make check`. |
+| [`add-resource`](../.agents/skills/add-resource/SKILL.md) | Adding `#embed` fonts, UI icons, or shaders and validating with `make icons` / `make shaders` / `make check`. |
 | [`new-view`](../.agents/skills/new-view/SKILL.md) | Creating `ux` views, slot vs. fixed-chrome layout, focus registration, and `ux_elem_fn`. |
 | [`ui-capture`](../.agents/skills/ui-capture/SKILL.md) | Headless EGL screenshots, S-expression automation scripts, and visual inspection. |

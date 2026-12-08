@@ -29,9 +29,10 @@ the build pipeline).
 ### UI Icons (`res/icons/`)
 - **Sources & licensing**: Primary UI icons are sourced from **Tabler Icons**
   (`v3.56.0`, MIT License, Copyright (c) 2020–2026 Paweł Kuna) via pinned
-  SHA-256 tarball cached locally in gitignored `res/icons/upstream/tabler/`,
-  paired with committed custom SVGs/rasters in `res/icons/custom/` (e.g.
-  multicolor `locus_emblem.svg`).
+  SHA-256 tarball cached locally in gitignored `res/icons/upstream/tabler/`
+  (stamped by `res/icons/upstream/<source>.<sha256>.stamp`), paired with
+  committed custom SVGs/rasters in `res/icons/custom/` (e.g. multicolor
+  `locus_emblem.svg`).
 - **Manifest & regeneration**: [`res/icons/manifest.toml`](icons/manifest.toml)
   declares pinned upstream sources, defaults (`buckets = [16, 24, 32, 48, 64]`,
   `padding = 2`, `stroke_width = 1.5`), and the curated icon roster. Run

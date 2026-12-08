@@ -35,7 +35,7 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 ### Windowed Mode (default)
 
 1. `engine_populate()` — Ensures `~/.locus` exists on disk.
-2. `engine_init()` — Initializes GLFW, OpenGL 4.5, embedded shaders/textures/fonts, renderer, and `ux_init()`.
+2. `engine_init()` — Initializes GLFW, OpenGL 4.5, embedded shaders/fonts/icons, renderer, and `ux_init()`.
 3. `engine_loop()` — Runs the event + render-on-demand loop until window close.
 4. `engine_close()` — Tears down UX, UI, GL, and GLFW.
 

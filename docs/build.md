@@ -110,8 +110,8 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
-| `make icons-fetch` | Download and SHA-256-verify pinned upstream icon pack(s) into gitignored `res/icons/upstream/`. |
-| `make icons` | Fetch upstream icons if needed, rasterize `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerate `src/engine/icons_db.{h,c}`, and write `build/icons/preview.png`. |
+| `make icons-fetch` | Download and SHA-256-verify pinned upstream icon pack(s) into gitignored `res/icons/upstream/` (tracked per source via `res/icons/upstream/<source>.<sha256>.stamp`). |
+| `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom ui engine ux`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |

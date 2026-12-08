@@ -152,13 +152,19 @@ $(PREFIX)/obj/engine.o: $(SHADERS)
 # icons
 # -----------------------------------------------------------------------------
 
+ifneq ($(filter icons icons-fetch,$(MAKECMDGOALS)),)
+ICON_STAMPS := $(shell python3 scripts/update-icons.py stamps)
+endif
+
+res/icons/upstream/%.stamp:
+	@echo -e "\e[32m[icons]\e[0m fetch $(basename $*)"
+	@python3 scripts/update-icons.py fetch --source $(basename $*)
+
 .PHONY: icons-fetch
-icons-fetch:
-	@echo -e "\e[32m[icons]\e[0m fetch"
-	@python3 scripts/update-icons.py fetch
+icons-fetch: $(ICON_STAMPS)
 
 .PHONY: icons
-icons:
+icons: $(ICON_STAMPS)
 	@echo -e "\e[32m[icons]\e[0m build"
 	@python3 scripts/update-icons.py build
 

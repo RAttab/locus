@@ -10,7 +10,6 @@
 
 static struct
 {
-    bool init;
     uint32_t tex;
 } icons = {0};
 
@@ -24,10 +23,8 @@ static_assert(db_icons_atlas_w > 0 && db_icons_atlas_h > 0);
 
 static void icons_init(void)
 {
-    if (icons.init) return;
-    icons.init = true;
-
     if (!engine_has_gl()) return;
+    assert(!icons.tex);
 
     locus_cleanup(image_free) struct image img = image_decode(
             db_icons_atlas, sizeof(db_icons_atlas));
@@ -55,19 +52,32 @@ static void icons_close(void)
 // lookup
 // -----------------------------------------------------------------------------
 
-static size_t icons_bucket_idx(unit logical_px, struct engine_scale scale)
+// Absorbs float32 scale / projection ULP overshoot so exact logical-to-physical
+// bucket hits (e.g. 16 * 1.5f = 24) do not promote to the next size tier.
+constexpr double icon_bucket_eps = 1e-6;
+
+static size_t icons_bucket_idx_d(unit logical_px, double sx, double sy)
 {
     if (logical_px <= 0) return 0;
 
-    float sx = f32_pos_or(scale.x, 1.0f);
-    float sy = f32_pos_or(scale.y, 1.0f);
-    double need = (double) logical_px * (double) locus_max(sx, sy);
+    double s_max = locus_max(
+            f64_is_pos(sx) ? sx : 1.0,
+            f64_is_pos(sy) ? sy : 1.0);
+    double need = (double) logical_px * s_max;
 
     for (size_t i = 0; i < icon_bucket_len; ++i) {
-        if ((double) icon_buckets[i] >= need - 1e-6)
+        if ((double) icon_buckets[i] >= need - icon_bucket_eps)
             return i;
     }
     return icon_bucket_len - 1;
+}
+
+static size_t icons_bucket_idx(unit logical_px, struct engine_scale scale)
+{
+    return icons_bucket_idx_d(
+            logical_px,
+            (double) f32_pos_or(scale.x, 1.0f),
+            (double) f32_pos_or(scale.y, 1.0f));
 }
 
 static struct icon_sprite icons_sprite(enum icon_id id, enum icon_style style, size_t b_idx)
@@ -108,8 +118,7 @@ bool icon_has_style(enum icon_id id, enum icon_style style)
 
 struct str icon_name(enum icon_id id)
 {
-    if (!icon_valid(id)) return str_nil();
-    return make_str(db_icons[id].name, db_icons[id].name_len);
+    return icon_valid(id) ? db_icons[id].name : str_nil();
 }
 
 enum icon_id icon_find(struct str name)
@@ -117,7 +126,7 @@ enum icon_id icon_find(struct str name)
     if (str_empty(name)) return icon_nil;
 
     for (enum icon_id id = 1; id < icon_len; ++id) {
-        if (str_eq(make_str(db_icons[id].name, db_icons[id].name_len), name))
+        if (str_eq(icon_name(id), name))
             return id;
     }
     return icon_nil;
