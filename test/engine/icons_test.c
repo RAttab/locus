@@ -251,18 +251,22 @@ static void t_icons_mock_lookup(void)
     expect(!uv_is_nil(sp_fill.uv));
     expect(sp_out.uv.u0 != sp_fill.uv.u0 || sp_out.uv.v0 != sp_fill.uv.v0);
 
-    // Outline-only icon aliases outline UVs for filled style.
-    expect(!icon_has_style(icon_undo, icon_style_filled));
+    // Single-style icon (multicolor emblem) aliases outline UVs for filled style.
+    expect(!icon_has_style(icon_locus_emblem, icon_style_filled));
+    struct icon_sprite emb_out = icon_lookup(icon_locus_emblem, icon_style_outline, 32);
+    struct icon_sprite emb_fill = icon_lookup(icon_locus_emblem, icon_style_filled, 32);
+    expect_eq(emb_out.px, 32U);
+    expect(emb_out.color);
+    expect_eq(emb_out.uv.u0, emb_fill.uv.u0);
+    expect_eq(emb_out.uv.v0, emb_fill.uv.v0);
+    expect_eq(emb_out.uv.u1, emb_fill.uv.u1);
+    expect_eq(emb_out.uv.v1, emb_fill.uv.v1);
+
+    // Stroke-only mono icons get a distinct synthesized bold filled variant.
+    expect(icon_has_style(icon_undo, icon_style_filled));
     struct icon_sprite undo_out = icon_lookup(icon_undo, icon_style_outline, 24);
     struct icon_sprite undo_fill = icon_lookup(icon_undo, icon_style_filled, 24);
-    expect_eq(undo_out.uv.u0, undo_fill.uv.u0);
-    expect_eq(undo_out.uv.v0, undo_fill.uv.v0);
-    expect_eq(undo_out.uv.u1, undo_fill.uv.u1);
-    expect_eq(undo_out.uv.v1, undo_fill.uv.v1);
-
-    struct icon_sprite emb = icon_lookup(icon_locus_emblem, icon_style_outline, 32);
-    expect_eq(emb.px, 32U);
-    expect(emb.color);
+    expect(undo_out.uv.u0 != undo_fill.uv.u0 || undo_out.uv.v0 != undo_fill.uv.v0);
 
     // Safe no-op without GL context.
     render_layer l = render_layer_push(1);
@@ -394,7 +398,7 @@ static void t_icons_gl_opts_and_proj(void)
         .blend = render_blend_add,
     });
 
-    // Flipped + rotated outline-only icon requested with icon_style_filled falls back cleanly.
+    // Flipped + rotated synthesized-filled icon renders cleanly.
     render_icon(l, icon_undo, make_rect(56, 8, 32, 32), (struct render_icon_opts) {
         .style = icon_style_filled,
         .flip_x = true,

@@ -65,6 +65,7 @@ class AtlasSpec:
     buckets: tuple[int, ...]
     padding: int
     stroke_width: float
+    filled_stroke_width: float
     output: Path
     header: Path
     source: Path
@@ -99,10 +100,14 @@ def _parse_atlas(raw: dict) -> AtlasSpec:
         die(f"atlas.padding must be >= 1 to preserve transparent gutters (got {padding})")
 
     stroke_width = _validate_stroke_width(float(raw.get("stroke_width", 1.5)), "atlas.stroke_width")
+    filled_stroke_width = _validate_stroke_width(
+        float(raw.get("filled_stroke_width", 2.0)), "atlas.filled_stroke_width"
+    )
     return AtlasSpec(
         buckets=buckets,
         padding=padding,
         stroke_width=stroke_width,
+        filled_stroke_width=filled_stroke_width,
         output=ROOT / raw.get("output", "res/icons/atlas.webp"),
         header=ROOT / raw.get("header", "src/engine/icons_db.h"),
         source=ROOT / raw.get("source", "src/engine/icons_db.c"),
@@ -379,7 +384,7 @@ def rasterize_one(
     icon: IconSpec,
     src_path: Path,
     px: int,
-    default_stroke: float,
+    stroke_width: float,
     rsvg_bin: str,
     magick_bin: str,
 ) -> bytes:
@@ -400,8 +405,7 @@ def rasterize_one(
     if src_path.suffix.lower() == ".svg":
         svg_bytes = src_path.read_bytes()
         if not icon.color:
-            sw = icon.stroke_width if icon.stroke_width is not None else default_stroke
-            svg_bytes = normalize_svg(svg_bytes, sw)
+            svg_bytes = normalize_svg(svg_bytes, stroke_width)
         png_bytes = _run_tool(
             [rsvg_bin, "-w", str(px), "-h", str(px), "--keep-aspect-ratio", "-f", "png"],
             f"rasterize '{icon.name}' @ {px}px",
@@ -670,29 +674,46 @@ def _rasterize_tiles(
     resolved: list[tuple[Path, Path | None]],
     rsvg_bin: str,
     magick_bin: str,
-) -> tuple[list[tuple[int, int, int, int]], dict[tuple[int, int, int], bytes]]:
-    tasks: list[tuple[int, int, int, IconSpec, Path, int]] = []
+) -> tuple[list[bool], list[tuple[int, int, int, int]], dict[tuple[int, int, int], bytes]]:
+    tasks: list[tuple[int, int, int, IconSpec, Path, int, float]] = []
     tiles: list[tuple[int, int, int, int]] = []
+    has_filled: list[bool] = []
     for idx, (outline_path, filled_path) in enumerate(resolved):
+        icon = icons[idx]
+        synth_filled = (
+            filled_path is None
+            and icon.filled is not False
+            and not icon.color
+            and outline_path.suffix.lower() == ".svg"
+        )
+        icon_has_filled = filled_path is not None or synth_filled
+        has_filled.append(icon_has_filled)
+
+        outline_sw = icon.stroke_width if icon.stroke_width is not None else atlas.stroke_width
         for b_idx, px in enumerate(atlas.buckets):
-            tasks.append((idx, STYLE_OUTLINE, b_idx, icons[idx], outline_path, px))
+            tasks.append((idx, STYLE_OUTLINE, b_idx, icon, outline_path, px, outline_sw))
             tiles.append((idx, STYLE_OUTLINE, b_idx, px))
             if filled_path is not None:
-                tasks.append((idx, STYLE_FILLED, b_idx, icons[idx], filled_path, px))
+                tasks.append((idx, STYLE_FILLED, b_idx, icon, filled_path, px, outline_sw))
+                tiles.append((idx, STYLE_FILLED, b_idx, px))
+            elif synth_filled:
+                tasks.append(
+                    (idx, STYLE_FILLED, b_idx, icon, outline_path, px, atlas.filled_stroke_width)
+                )
                 tiles.append((idx, STYLE_FILLED, b_idx, px))
 
     rasters: dict[tuple[int, int, int], bytes] = {}
     with concurrent.futures.ThreadPoolExecutor() as pool:
         futs = {
             pool.submit(
-                rasterize_one, icon, src_path, px, atlas.stroke_width, rsvg_bin, magick_bin
+                rasterize_one, icon, src_path, px, sw, rsvg_bin, magick_bin
             ): (idx, style_idx, b_idx)
-            for idx, style_idx, b_idx, icon, src_path, px in tasks
+            for idx, style_idx, b_idx, icon, src_path, px, sw in tasks
         }
         for fut in concurrent.futures.as_completed(futs):
             rasters[futs[fut]] = fut.result()
 
-    return tiles, rasters
+    return has_filled, tiles, rasters
 
 
 def cmd_stamps(sources: dict[str, SourceSpec]) -> None:
@@ -716,9 +737,8 @@ def cmd_build(atlas: AtlasSpec, sources: dict[str, SourceSpec], icons: list[Icon
 
     _ensure_sources(icons, sources)
     resolved = [resolve_icon_paths(icon, sources) for icon in icons]
-    has_filled = [pair[1] is not None for pair in resolved]
 
-    tiles, rasters = _rasterize_tiles(atlas, icons, resolved, rsvg_bin, magick_bin)
+    has_filled, tiles, rasters = _rasterize_tiles(atlas, icons, resolved, rsvg_bin, magick_bin)
     atlas_w, atlas_h, coords = pack_atlas(tiles, atlas.padding)
     canvas = bytearray(atlas_w * atlas_h * 4)
     for (idx, style_idx, b_idx), (x, y) in coords.items():

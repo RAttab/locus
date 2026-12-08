@@ -35,10 +35,12 @@ the build pipeline).
   `locus_emblem.svg`).
 - **Manifest & regeneration**: [`res/icons/manifest.toml`](icons/manifest.toml)
   declares pinned upstream sources, defaults (`buckets = [16, 24, 32, 48, 64]`,
-  `padding = 2`, `stroke_width = 1.5`), and the curated icon roster. Run
-  `make icons` (`scripts/update-icons.py`) to fetch missing upstream packs,
-  rasterize all `outline` + paired `filled` variants across all 5 physical
-  buckets, pack `res/icons/atlas.webp` (lossless WebP), regenerate
+  `padding = 2`, `stroke_width = 1.5`, `filled_stroke_width = 2.0`), and the
+  curated icon roster. Run `make icons` (`scripts/update-icons.py`) to fetch
+  missing upstream packs, rasterize all `outline` + paired `filled` variants
+  (using native Tabler `filled/` SVGs when present and synthesizing bold
+  `filled_stroke_width` variants for stroke-only mono SVGs) across all 5
+  physical buckets, pack `res/icons/atlas.webp` (lossless WebP), regenerate
   [`src/engine/icons_db.h`](../src/engine/icons_db.h) and
   [`src/engine/icons_db.c`](../src/engine/icons_db.c), and write a visual
   contact sheet to `build/icons/preview.png`.

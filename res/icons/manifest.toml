@@ -6,6 +6,7 @@
 buckets = [16, 24, 32, 48, 64]
 padding = 2
 stroke_width = 1.5
+filled_stroke_width = 2.0
 output = "res/icons/atlas.webp"
 header = "src/engine/icons_db.h"
 source = "src/engine/icons_db.c"
@@ -22,7 +23,8 @@ homepage = "https://tabler.io/icons"
 
 # Curated UI & TTRPG map-editor icons (snake_case -> enum icon_<name>).
 # Any `tabler:outline/<name>` entry automatically pairs with `tabler:filled/<name>`
-# when Tabler ships a filled variant (selectable via `icon_style_filled`).
+# when Tabler ships a filled variant, or synthesizes a bold stroke variant at
+# `atlas.filled_stroke_width` otherwise (selectable via `icon_style_filled`).
 # Optional table keys: `src`, `filled` (path or false), `color = true`, `stroke_width`.
 [icons]
 # Brand / custom multicolor
