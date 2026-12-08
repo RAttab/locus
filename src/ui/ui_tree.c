@@ -125,6 +125,14 @@ static void ui_tree_op_render(struct ui_widget *w)
     ui_tree_render((struct ui_tree *) w);
 }
 
+static void ui_tree_op_deactivate(struct ui_widget *w)
+{
+    struct ui_tree *tree = (struct ui_tree *) w;
+    tree->scroll.drag = (typeof(tree->scroll.drag)) {0};
+    ui_capture_release(&tree->scroll.w);
+    ui_focus_forget(&tree->scroll.w);
+}
+
 static void ui_tree_op_free(struct ui_widget *w)
 {
     ui_tree_free((struct ui_tree *) w);
@@ -133,6 +141,7 @@ static void ui_tree_op_free(struct ui_widget *w)
 static const struct ui_widget_ops ui_tree_ops = {
     .measure = ui_tree_op_measure,
     .render = ui_tree_op_render,
+    .deactivate = ui_tree_op_deactivate,
     .free = ui_tree_op_free,
 };
 

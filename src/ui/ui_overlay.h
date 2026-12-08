@@ -24,6 +24,7 @@ struct ui_overlay_ops
     void (*render)(void *ctx);
     void (*dismiss)(void *ctx);
     struct rect (*bounds)(void *ctx);
+    bool (*hit)(void *ctx, struct pos p);
 };
 
 void ui_overlay_init(void);

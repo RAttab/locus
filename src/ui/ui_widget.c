@@ -44,6 +44,13 @@ void ui_capture_release(void *elem)
     ui_capture = (typeof(ui_capture)) {0};
 }
 
+void ui_capture_release_panel(const struct ui_panel *panel)
+{
+    if (!panel || !ui_capture.widget) return;
+    if (ui_capture.widget == &panel->w || ui_capture.widget->panel == panel)
+        ui_capture_release(ui_capture.widget);
+}
+
 bool ui_capture_is(const void *elem)
 {
     return elem && ui_capture.widget == elem;
@@ -242,6 +249,7 @@ void ui_widget_visible(void *elem, bool visible)
     w->visible = visible;
     ui_widget_dirty(w);
     if (!visible) {
+        if (w->ops && w->ops->deactivate) w->ops->deactivate(w);
         ui_focus_forget(w);
         ui_capture_release(w);
     }
@@ -263,6 +271,7 @@ void ui_widget_disabled(void *elem, bool disabled)
 
     w->disabled = disabled;
     if (disabled) {
+        if (w->ops && w->ops->deactivate) w->ops->deactivate(w);
         ui_focus_forget(w);
         ui_capture_release(w);
     }

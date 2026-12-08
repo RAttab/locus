@@ -461,6 +461,116 @@ static void t_widget_render_all_focusable(void)
     ui_test_end();
 }
 
+static void t_widget_deactivate_and_str_resolve(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(320, 320), "deact");
+    require_not_null(p);
+
+    static const struct ui_dropdown_item dd_items[] = {
+        { 1, "One", icon_nil, false },
+        { 2, "Two", icon_nil, false },
+    };
+
+    struct ui_button btn = ui_button(.text = "Btn");
+    struct ui_list list = ui_list();
+    strbuf_set_cstr(ui_list_add(&list, 1), "row");
+    struct ui_slider sl = ui_slider(.value = 10.0, .min = 0.0, .max = 50.0);
+    struct ui_color col = ui_color(.value = make_rgba(0x40, 0x80, 0xC0, 0xFF), .show_hex = true);
+    struct ui_dropdown dd = ui_dropdown(.items = dd_items, .len = array_len(dd_items));
+
+    ui_block blk = ui_block_nil;
+    ui_layout_build(p) {
+        ui_col(.handle = &blk) {
+            ui_item(&btn);
+            ui_item(&list, .w = ui_grow(1), .h = ui_px(60));
+            ui_item(&sl, .w = ui_grow(1));
+            ui_item(&col);
+            ui_item(&dd);
+        }
+    }
+    ui_panel_render(p, make_rect(0, 0, 320, 320));
+    render_clear();
+
+    // 1. ui_panel_hide releases capture on child button.
+    btn.w.pressed = true;
+    ui_capture_set(&btn.w, ev_button_left);
+    ui_panel_hide(p);
+    expect(!ui_capture_any());
+    expect(!btn.w.pressed);
+    ui_panel_show(p);
+
+    // 2. ui_block_visible(..., false) deactivates list.scroll drag & capture.
+    list.scroll.drag.axis = ui_scroll_vert;
+    ui_capture_set(&list.scroll.w, ev_button_left);
+    ui_focus_acquire(p, &list.scroll.w);
+    ui_block_visible(&p->layout, blk, false);
+    expect_eq(list.scroll.drag.axis, ui_scroll_none);
+    expect(!ui_capture_any());
+    expect_null(ui_focus_element());
+    ui_block_visible(&p->layout, blk, true);
+
+    // 3. ui_block_visible(..., false) cancels slider inline edit & capture/focus.
+    struct pos sl_mid = make_pos(sl.w.x + sl.w.w / 2, sl.w.y + sl.w.h / 2);
+    ev_inject_mouse(sl_mid, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    (void) ui_slider_event(&sl);
+    expect(sl.editing);
+    expect_eq(ui_focus_element(), &sl.edit.w);
+    ui_capture_set(&sl.edit.w, ev_button_left);
+    ui_block_visible(&p->layout, blk, false);
+    expect(!sl.editing);
+    expect(!ui_capture_any());
+    expect_null(ui_focus_element());
+    ui_block_visible(&p->layout, blk, true);
+
+    // 4. ui_block_visible(..., false) closes color popover & releases hex capture/focus.
+    struct pos sw_mid = make_pos(col.w.x + ui_st.color.swatch_sz / 2, col.w.y + col.w.h / 2);
+    ev_inject_mouse(sw_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_color_event(&col);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_color_event(&col);
+    expect(ui_color_is_open(&col));
+    ui_capture_set(&col.hex.w, ev_button_left);
+    ui_focus_acquire(p, &col.hex.w);
+    ui_block_visible(&p->layout, blk, false);
+    expect(!ui_color_is_open(&col));
+    expect(!ui_capture_any());
+    expect_null(ui_focus_element());
+    ui_block_visible(&p->layout, blk, true);
+
+    // 5. ui_widget_disable closes open dropdown menu.
+    struct pos dd_mid = make_pos(dd.w.x + dd.w.w / 2, dd.w.y + dd.w.h / 2);
+    ev_inject_mouse(dd_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_dropdown_event(&dd);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_dropdown_event(&dd);
+    expect(ui_menu_is_open(&dd));
+    ui_widget_disable(&dd);
+    expect(!ui_menu_is_open(&dd));
+    ev_inject_reset();
+
+    // 6. ui_str_resolve preserves owned ui_str buffers when fallback .text is also given.
+    struct ui_label lbl = ui_label(.str = ui_str_buf_new(16), .text = "fallback");
+    struct ui_button b_own = ui_button(.str = ui_str_buf_new(16), .text = "fallback");
+    struct ui_checkbox cb_own = ui_checkbox(.str = ui_str_buf_new(16), .text = "fallback");
+    struct ui_link lnk_own = ui_link(.str = ui_str_buf_new(16), .text = "fallback");
+    struct ui_section sec_own = ui_section_w(.str = ui_str_buf_new(16), .text = "fallback");
+    expect(lbl.str.owned && b_own.str.owned && cb_own.str.owned &&
+           lnk_own.str.owned && sec_own.str.owned);
+    ui_section_free(&sec_own);
+    ui_link_free(&lnk_own);
+    ui_checkbox_free(&cb_own);
+    ui_button_free(&b_own);
+    ui_label_free(&lbl);
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -478,4 +588,5 @@ static const struct test_case widget_tests[] = {
     test_case(widget_set_and_set_nil),
     test_case(widget_render_focus_direct),
     test_case(widget_render_all_focusable),
+    test_case(widget_deactivate_and_str_resolve),
 };

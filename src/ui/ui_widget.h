@@ -17,6 +17,7 @@ struct ui_widget_ops
 {
     struct dim (*measure)(const struct ui_widget *, struct dim avail);
     void (*render)(struct ui_widget *);
+    void (*deactivate)(struct ui_widget *);
     void (*free)(struct ui_widget *);
 };
 
@@ -103,6 +104,7 @@ void ui_capture_close(void);
 
 void ui_capture_set(void *elem, enum ev_button_code btn);
 void ui_capture_release(void *elem);
+void ui_capture_release_panel(const struct ui_panel *panel);
 bool ui_capture_is(const void *elem);
 bool ui_capture_any(void);
 void *ui_capture_widget(void);

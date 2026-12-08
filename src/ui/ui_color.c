@@ -232,6 +232,16 @@ static void ui_color_op_render(struct ui_widget *w)
     ui_color_render((struct ui_color *) w);
 }
 
+static void ui_color_pop_close(bool commit);
+
+static void ui_color_op_deactivate(struct ui_widget *w)
+{
+    struct ui_color *c = (struct ui_color *) w;
+    if (ui_color_is_open(c)) ui_color_pop_close(false);
+    ui_capture_release(&c->hex.w);
+    ui_focus_forget(&c->hex.w);
+}
+
 static void ui_color_op_free(struct ui_widget *w)
 {
     ui_color_free((struct ui_color *) w);
@@ -240,6 +250,7 @@ static void ui_color_op_free(struct ui_widget *w)
 static const struct ui_widget_ops ui_color_ops = {
     .measure = ui_color_op_measure,
     .render = ui_color_op_render,
+    .deactivate = ui_color_op_deactivate,
     .free = ui_color_op_free,
 };
 
@@ -504,8 +515,12 @@ static void ui_color_pop_event_bars(struct ui_color *c, const struct ui_color_po
         }
     }
 
-    if (ui_color_pop.drag != ui_color_drag_none)
-        ui_color_pop_apply_drag(c, lo);
+    if (ui_color_pop.drag != ui_color_drag_none) {
+        if (!ui_capture_is(&ui_color_pop.w))
+            ui_color_pop.drag = ui_color_drag_none;
+        else
+            ui_color_pop_apply_drag(c, lo);
+    }
 }
 
 static void ui_color_pop_event_inputs(struct ui_color *c, const struct ui_color_pop_rects *lo)

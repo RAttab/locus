@@ -219,6 +219,63 @@ static void t_slider_keyboard_nudge(void)
     ui_test_end();
 }
 
+static void t_slider_nonfinite_and_extreme_bounds(void)
+{
+    ui_test_begin();
+
+    // Non-finite min/max/value/step fall back cleanly to finite defaults.
+    struct ui_slider s_nan = ui_slider(
+            .value = NAN, .min = NAN, .max = 10.0, .step = NAN);
+    expect(!s_nan.has_range);
+    expect_near(ui_slider_value(&s_nan), 0.0, 1e-9);
+    expect(isfinite(s_nan.step) && s_nan.step > 0.0);
+    ui_slider_free(&s_nan);
+
+    struct ui_slider s_inf = ui_slider(
+            .value = INFINITY, .min = 5.0, .max = INFINITY, .step = -2.0);
+    expect(!s_inf.has_range);
+    expect_near(ui_slider_value(&s_inf), 0.0, 1e-9);
+    expect(isfinite(s_inf.step) && s_inf.step > 0.0);
+    ui_slider_free(&s_inf);
+
+    struct ui_slider s_bnd_nan = ui_slider(
+            .value = NAN, .min = 10.0, .max = 20.0, .step = INFINITY);
+    expect(s_bnd_nan.has_range);
+    expect_near(ui_slider_value(&s_bnd_nan), 10.0, 1e-9);
+    expect(isfinite(s_bnd_nan.step) && s_bnd_nan.step > 0.0);
+    ui_slider_free(&s_bnd_nan);
+
+    // Wide finite range [-1e308, 1e308] avoids (max - min) overflow on init, drag, and render.
+    struct ui_slider wide = ui_slider(.value = 0.0, .min = -1e308, .max = 1e308);
+    expect(wide.has_range);
+    expect(isfinite(wide.step) && wide.step > 0.0);
+    wide.w.r = make_rect(10, 10, 200, wide.w.size.h);
+
+    ui_slider_set(&wide, NAN);
+    expect_near(ui_slider_value(&wide), 0.0, 1e-9);
+    ui_slider_set(&wide, INFINITY);
+    expect_near(ui_slider_value(&wide), 0.0, 1e-9);
+
+    ui_slider_render(&wide);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    struct pos start = make_pos(wide.w.x + 100, wide.w.y + wide.w.h / 2);
+    ev_inject_mouse(start, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_slider_event(&wide);
+    ev_inject_mouse(make_pos(start.x + 50, start.y), true);
+    expect(ui_slider_event(&wide));
+    expect(isfinite(ui_slider_value(&wide)) && ui_slider_value(&wide) > 0.0);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_slider_event(&wide);
+    ev_inject_reset();
+
+    ui_slider_free(&wide);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -229,4 +286,5 @@ static const struct test_case slider_tests[] = {
     test_case(slider_drag_scrub_modifiers),
     test_case(slider_inline_edit),
     test_case(slider_keyboard_nudge),
+    test_case(slider_nonfinite_and_extreme_bounds),
 };

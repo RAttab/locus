@@ -469,6 +469,7 @@ void ev_consume_all_buttons(void)
 
 static void ev_scroll_fn(GLFWwindow *, double xoff, double yoff)
 {
+    if (!f64_all_finite(xoff, yoff)) return;
     if (xoff == 0.0 && yoff == 0.0) return;
 
     struct ev_scroll *ev = ev_push(ev_type_scroll);
@@ -491,6 +492,7 @@ void ev_consume_scroll(const struct ev_scroll *ev)
 
 void ev_inject_scroll(double dx, double dy)
 {
+    if (!f64_all_finite(dx, dy)) return;
     struct ev_scroll *ev = ev_push(ev_type_scroll);
     if (!ev) return;
 

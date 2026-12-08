@@ -114,11 +114,55 @@ struct ui_builder *ui_builder_start(
     return b;
 }
 
+static void ui_node_forget_subtree(struct ui_layout_tree *, ui_block);
+
+static void ui_layout_detach_subtree(struct ui_layout_tree *tree, ui_block ix)
+{
+    if (ix == ui_block_nil || ix >= tree->nodes.len) return;
+    struct ui_node *n = &tree->nodes.v[ix];
+
+    ui_block c = n->first_child;
+    while (c != ui_block_nil) {
+        ui_block next = tree->nodes.v[c].next_sibling;
+        ui_layout_detach_subtree(tree, c);
+        c = next;
+    }
+
+    if (n->kind == ui_node_item && n->widget) {
+        struct ui_widget *w = n->widget;
+        if (ui_widget_valid(w)) {
+            w->tree = nullptr;
+            w->node_ix = ui_widget_no_node;
+        }
+        n->widget = nullptr;
+    }
+    if (n->scroll) {
+        struct ui_scroll *sc = n->scroll;
+        if (ui_widget_valid(&sc->w)) {
+            sc->w.tree = nullptr;
+            sc->w.node_ix = ui_widget_no_node;
+        }
+        n->scroll = nullptr;
+    }
+    n->out_rect = nullptr;
+    n->first_child = ui_block_nil;
+    n->last_child = ui_block_nil;
+    n->next_sibling = ui_block_nil;
+    n->parent = ui_block_nil;
+}
+
 struct ui_builder *ui_builder_restart(
         struct ui_builder *b, struct ui_layout_tree *tree, ui_block blk)
 {
     assert(b && tree && blk < tree->nodes.len);
     struct ui_node *n = &tree->nodes.v[blk];
+    ui_block c = n->first_child;
+    while (c != ui_block_nil) {
+        ui_block next = tree->nodes.v[c].next_sibling;
+        ui_node_forget_subtree(tree, c);
+        ui_layout_detach_subtree(tree, c);
+        c = next;
+    }
     n->first_child = ui_block_nil;
     n->last_child = ui_block_nil;
     tree->dirty = true;
@@ -264,10 +308,15 @@ static void ui_node_forget_subtree(struct ui_layout_tree *tree, ui_block ix)
 {
     struct ui_node *n = &tree->nodes.v[ix];
     if (n->kind == ui_node_item && n->widget) {
+        if (n->widget->ops && n->widget->ops->deactivate)
+            n->widget->ops->deactivate(n->widget);
         ui_focus_forget(n->widget);
         ui_capture_release(n->widget);
     }
-    if (n->scroll) ui_capture_release(&n->scroll->w);
+    if (n->scroll) {
+        n->scroll->drag = (typeof(n->scroll->drag)) {0};
+        ui_capture_release(&n->scroll->w);
+    }
 
     for (ui_block c = n->first_child; c != ui_block_nil; c = tree->nodes.v[c].next_sibling)
         ui_node_forget_subtree(tree, c);
@@ -299,10 +348,45 @@ struct rect ui_block_rect(const struct ui_layout_tree *tree, ui_block blk)
     return tree->nodes.v[blk].rect;
 }
 
+struct rect ui_block_clip_rect(
+        const struct ui_layout_tree *tree, ui_block blk, struct rect r)
+{
+    if (!tree || blk >= tree->nodes.len || r.w <= 0 || r.h <= 0) return rect_nil();
+
+    for (ui_block it = blk; it != ui_block_nil; it = tree->nodes.v[it].parent) {
+        if (!ui_node_self_visible(tree, it)) return rect_nil();
+        const struct ui_node *n = &tree->nodes.v[it];
+        if (!n->scroll) continue;
+
+        struct rect vp = ui_scroll_viewport(n->scroll);
+        unit x0 = locus_max(r.x, vp.x);
+        unit y0 = locus_max(r.y, vp.y);
+        unit x1 = locus_min(r.x + r.w, vp.x + vp.w);
+        unit y1 = locus_min(r.y + r.h, vp.y + vp.h);
+        if (x1 <= x0 || y1 <= y0) return rect_nil();
+        r = make_rect(x0, y0, x1 - x0, y1 - y0);
+    }
+    return r;
+}
+
 
 // -----------------------------------------------------------------------------
 // sizing primitives
 // -----------------------------------------------------------------------------
+
+static unit ui_layout_round_unit(double v)
+{
+    if (!isfinite(v) || v <= 0.0) return 0;
+    if (v >= (double) INT32_MAX) return INT32_MAX;
+    return (unit) lround(v);
+}
+
+static unit ui_layout_add_sat(unit a, unit b)
+{
+    unit sum = 0;
+    if (ckd_add(&sum, a, b) || sum > INT32_MAX) return INT32_MAX;
+    return sum;
+}
 
 static unit ui_len_clamp_val(struct ui_len len, unit val)
 {
@@ -326,10 +410,10 @@ static unit ui_len_resolve_measure(struct ui_len len, unit intrinsic, unit avail
 {
     switch (len.kind)
     {
-    case ui_len_px: { return ui_len_clamp_val(len, (unit) lroundf(len.val)); }
+    case ui_len_px: { return ui_len_clamp_val(len, ui_layout_round_unit((double) len.val)); }
     case ui_len_pct: {
         unit raw = avail > 0
-            ? (unit) lround((double) avail * (double) len.val)
+            ? ui_layout_round_unit((double) avail * (double) len.val)
             : intrinsic;
         return ui_len_clamp_val(len, raw);
     }
@@ -356,21 +440,21 @@ static void ui_layout_distribute(
         switch (l.kind)
         {
         case ui_len_px: {
-            out_sizes[i] = ui_len_clamp_val(l, (unit) lroundf(l.val));
-            fixed_sum += out_sizes[i];
+            out_sizes[i] = ui_len_clamp_val(l, ui_layout_round_unit((double) l.val));
+            fixed_sum = ui_layout_add_sat(fixed_sum, out_sizes[i]);
             locked[i] = 1;
             break;
         }
         case ui_len_pct: {
-            unit raw = (unit) lround((double) avail * (double) l.val);
+            unit raw = ui_layout_round_unit((double) avail * (double) l.val);
             out_sizes[i] = ui_len_clamp_val(l, raw);
-            fixed_sum += out_sizes[i];
+            fixed_sum = ui_layout_add_sat(fixed_sum, out_sizes[i]);
             locked[i] = 1;
             break;
         }
         case ui_len_fit: {
             out_sizes[i] = ui_len_clamp_val(l, intrinsic[i]);
-            fixed_sum += out_sizes[i];
+            fixed_sum = ui_layout_add_sat(fixed_sum, out_sizes[i]);
             locked[i] = 1;
             break;
         }
@@ -394,13 +478,13 @@ static void ui_layout_distribute(
         for (size_t i = 0; i < count; ++i) {
             if (!locked[i]) weight_sum += (double) f32_pos_or(lens[i].val, 1.0f);
         }
-        if (weight_sum <= 0.0) return;
+        if (!isfinite(weight_sum) || weight_sum <= 0.0) return;
 
         bool clamped = false;
         for (size_t i = 0; i < count; ++i) {
             if (locked[i]) continue;
             double w = (double) f32_pos_or(lens[i].val, 1.0f);
-            unit share = (unit) floor(((double) rem * w) / weight_sum);
+            unit share = ui_layout_round_unit(floor(((double) rem * w) / weight_sum));
             if (lens[i].min > 0 && share < lens[i].min) {
                 out_sizes[i] = lens[i].min;
                 rem = locus_max(rem - out_sizes[i], (unit) 0);
@@ -424,13 +508,13 @@ static void ui_layout_distribute(
         weight_sum += (double) f32_pos_or(lens[i].val, 1.0f);
         last_open = i;
     }
-    if (last_open == SIZE_MAX || weight_sum <= 0.0) return;
+    if (last_open == SIZE_MAX || !isfinite(weight_sum) || weight_sum <= 0.0) return;
 
     unit assigned = 0;
     for (size_t i = 0; i < count; ++i) {
         if (locked[i]) continue;
         double w = (double) f32_pos_or(lens[i].val, 1.0f);
-        out_sizes[i] = (unit) floor(((double) rem * w) / weight_sum);
+        out_sizes[i] = ui_layout_round_unit(floor(((double) rem * w) / weight_sum));
         assigned += out_sizes[i];
     }
 
@@ -578,7 +662,7 @@ static struct dim ui_layout_measure_grid(
     unit total_w = 0;
     for (uint8_t c = 0; c < ncols; ++c) {
         if (n->cols[c].kind == ui_len_px)
-            col_w[c] = ui_len_clamp_val(n->cols[c], (unit) lroundf(n->cols[c].val));
+            col_w[c] = ui_len_clamp_val(n->cols[c], ui_layout_round_unit((double) n->cols[c].val));
         else col_w[c] = ui_len_clamp_val(n->cols[c], col_w[c]);
         total_w += col_w[c];
     }
@@ -599,8 +683,8 @@ static struct dim ui_layout_measure(
 
     struct ui_len lw = ui_node_axis_len(n, true);
     struct ui_len lh = ui_node_axis_len(n, false);
-    unit est_w = (lw.kind == ui_len_px) ? (unit) lroundf(lw.val) : avail.w;
-    unit est_h = (lh.kind == ui_len_px) ? (unit) lroundf(lh.val) : avail.h;
+    unit est_w = (lw.kind == ui_len_px) ? ui_layout_round_unit((double) lw.val) : avail.w;
+    unit est_h = (lh.kind == ui_len_px) ? ui_layout_round_unit((double) lh.val) : avail.h;
     struct dim inner_avail = make_dim(
             locus_max(est_w - n->pad.w * 2, (unit) 0),
             locus_max(est_h - n->pad.h * 2, (unit) 0));
@@ -690,8 +774,8 @@ static unit ui_layout_child_cross(
 
     switch (clen.kind)
     {
-    case ui_len_px:   { return ui_len_clamp_val(clen, (unit) lroundf(clen.val)); }
-    case ui_len_pct:  { return ui_len_clamp_val(clen, (unit) lround((double) avail_cross * (double) clen.val)); }
+    case ui_len_px:   { return ui_len_clamp_val(clen, ui_layout_round_unit((double) clen.val)); }
+    case ui_len_pct:  { return ui_len_clamp_val(clen, ui_layout_round_unit((double) avail_cross * (double) clen.val)); }
     case ui_len_grow: { return ui_len_clamp_val(clen, avail_cross); }
     case ui_len_fit: {
         if (eff_align == ui_align_stretch || (is_container && eff_align == ui_align_start))
@@ -803,17 +887,17 @@ static struct rect ui_grid_cell_item_rect(
     struct ui_len lh = ui_node_axis_len(cn, false);
 
     unit w = cell.w;
-    if (lw.kind == ui_len_px) w = ui_len_clamp_val(lw, (unit) lroundf(lw.val));
+    if (lw.kind == ui_len_px) w = ui_len_clamp_val(lw, ui_layout_round_unit((double) lw.val));
     else if (lw.kind == ui_len_pct)
-        w = ui_len_clamp_val(lw, (unit) lround((double) cell.w * (double) lw.val));
+        w = ui_len_clamp_val(lw, ui_layout_round_unit((double) cell.w * (double) lw.val));
     else if (lw.kind == ui_len_fit && col_len.kind != ui_len_grow &&
              align != ui_align_stretch && cn->kind == ui_node_item)
         w = locus_min(cn->measured.w, cell.w);
 
     unit h = cell.h;
-    if (lh.kind == ui_len_px) h = ui_len_clamp_val(lh, (unit) lroundf(lh.val));
+    if (lh.kind == ui_len_px) h = ui_len_clamp_val(lh, ui_layout_round_unit((double) lh.val));
     else if (lh.kind == ui_len_pct)
-        h = ui_len_clamp_val(lh, (unit) lround((double) cell.h * (double) lh.val));
+        h = ui_len_clamp_val(lh, ui_layout_round_unit((double) cell.h * (double) lh.val));
     else if (lh.kind == ui_len_fit && align != ui_align_stretch)
         h = locus_min(cn->measured.h, cell.h);
 
@@ -968,16 +1052,28 @@ void ui_layout_render(struct ui_layout_tree *tree, struct rect area)
     ui_layout_render_node(tree, tree->root);
 }
 
-struct ui_widget *ui_layout_find_id(const struct ui_layout_tree *tree, struct str id)
+static struct ui_widget *ui_layout_find_id_node(
+        const struct ui_layout_tree *tree, ui_block ix, struct str id)
 {
-    if (!tree || !id.len) return nullptr;
+    if (ix == ui_block_nil || ix >= tree->nodes.len) return nullptr;
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (n->kind == ui_node_item && n->widget && n->widget->id &&
+        str_eq(make_str_cstr(n->widget->id), id)) {
+        return n->widget;
+    }
 
-    for (size_t i = 0; i < tree->nodes.len; ++i) {
-        const struct ui_node *n = &tree->nodes.v[i];
-        if (n->kind != ui_node_item || !n->widget || !n->widget->id) continue;
-        if (str_eq(make_str_cstr(n->widget->id), id)) return n->widget;
+    for (ui_block c = n->first_child; c != ui_block_nil; c = tree->nodes.v[c].next_sibling) {
+        struct ui_widget *hit = ui_layout_find_id_node(tree, c, id);
+        if (hit) return hit;
     }
     return nullptr;
+}
+
+struct ui_widget *ui_layout_find_id(const struct ui_layout_tree *tree, struct str id)
+{
+    if (!tree || !id.len || tree->root == ui_block_nil || !tree->nodes.len)
+        return nullptr;
+    return ui_layout_find_id_node(tree, tree->root, id);
 }
 
 static struct ui_widget *ui_layout_hover_node(
@@ -1010,24 +1106,31 @@ void ui_layout_hover_tooltip(const struct ui_layout_tree *tree)
     else if (ev_mouse_in(tree->area)) ui_tooltip_unset();
 }
 
+static void ui_layout_free_node_widgets(struct ui_layout_tree *tree, ui_block ix)
+{
+    if (ix == ui_block_nil || ix >= tree->nodes.len) return;
+    struct ui_node *n = &tree->nodes.v[ix];
+
+    for (ui_block c = n->first_child; c != ui_block_nil; c = tree->nodes.v[c].next_sibling)
+        ui_layout_free_node_widgets(tree, c);
+
+    if (n->kind == ui_node_item && n->widget) {
+        struct ui_widget *w = n->widget;
+        n->widget = nullptr;
+        if (ui_widget_valid(w) && w->ops && w->ops->free)
+            w->ops->free(w);
+    }
+    else if (n->scroll) {
+        struct ui_scroll *sc = n->scroll;
+        n->scroll = nullptr;
+        if (ui_widget_valid(&sc->w)) ui_scroll_free(sc);
+    }
+}
+
 void ui_layout_free_widgets(struct ui_layout_tree *tree)
 {
-    if (!tree) return;
-
-    for (size_t i = 0; i < tree->nodes.len; ++i) {
-        struct ui_node *n = &tree->nodes.v[i];
-        if (n->kind == ui_node_item && n->widget) {
-            struct ui_widget *w = n->widget;
-            n->widget = nullptr;
-            if (ui_widget_valid(w) && w->ops && w->ops->free)
-                w->ops->free(w);
-        }
-        else if (n->scroll) {
-            struct ui_scroll *sc = n->scroll;
-            n->scroll = nullptr;
-            if (ui_widget_valid(&sc->w)) ui_scroll_free(sc);
-        }
-    }
+    if (!tree || tree->root == ui_block_nil || !tree->nodes.len) return;
+    ui_layout_free_node_widgets(tree, tree->root);
 }
 
 struct ui_focus_scan

@@ -210,6 +210,47 @@ static void t_menu_depth_cap_hover_and_clamping(void)
     ui_test_end();
 }
 
+static void t_menu_submenu_right_middle_click(void)
+{
+    ui_test_begin();
+
+    int owner = 1;
+    menu_build_sample(&owner, make_pos(40, 40), true, false);
+    expect(ui_menu_is_open(&owner));
+
+    // Hover Arrange (row 3 after 1 sep) to open submenu pane 1.
+    struct rect r0 = ui_menu_rect(0);
+    ev_inject_mouse(menu_row_center(r0, 3, 1), true);
+    ui_overlay_event();
+
+    struct rect r1 = ui_menu_rect(1);
+    expect_gt(r1.w, 0);
+    expect_gt(r1.h, 0);
+
+    // Right and middle clicks inside submenu pane 1 are swallowed without dismissing menu.
+    struct pos sub_pt = menu_row_center(r1, 0, 0);
+    ev_inject_mouse(sub_pt, true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+    expect(!rect_is_nil(ui_menu_rect(1)));
+    expect_null(ev_next_button(nullptr));
+
+    ev_inject_button(ev_button_middle, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+    expect(!rect_is_nil(ui_menu_rect(1)));
+    expect_null(ev_next_button(nullptr));
+
+    // Clicking outside both panes dismisses the menu.
+    ev_inject_mouse(make_pos(5, 5), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -219,4 +260,5 @@ static const struct test_case menu_tests[] = {
     test_case(menu_open_click_poll_and_dismiss),
     test_case(menu_keyboard_navigation_and_submenus),
     test_case(menu_depth_cap_hover_and_clamping),
+    test_case(menu_submenu_right_middle_click),
 };

@@ -127,6 +127,13 @@ static void ui_overlay_handle_escape(void *top_ctx)
     }
 }
 
+static bool ui_overlay_entry_hit(const struct ui_overlay_entry *e, struct pos p)
+{
+    if (!e->ops) return false;
+    if (e->ops->hit) return e->ops->hit(e->ctx, p);
+    return e->ops->bounds && rect_contains(e->ops->bounds(e->ctx), p);
+}
+
 static void ui_overlay_handle_outside_click(void)
 {
     if (!ui_overlay.len) return;
@@ -141,10 +148,7 @@ static void ui_overlay_handle_outside_click(void)
             struct ui_overlay_entry *top = &ui_overlay.entries[ui_overlay.len - 1];
             if (top->kind == ui_overlay_modal) break;
 
-            struct rect r = (top->ops && top->ops->bounds)
-                ? top->ops->bounds(top->ctx)
-                : rect_nil();
-            if (rect_contains(r, cursor)) break;
+            if (ui_overlay_entry_hit(top, cursor)) break;
 
             struct ui_overlay_entry popped = ui_overlay.entries[--ui_overlay.len];
             if (popped.ops && popped.ops->dismiss) popped.ops->dismiss(popped.ctx);
@@ -160,10 +164,8 @@ static void ui_overlay_swallow_popup_interior(void)
     if (!ui_overlay.len) return;
 
     struct ui_overlay_entry *top = &ui_overlay.entries[ui_overlay.len - 1];
-    if (top->kind != ui_overlay_popup || !top->ops || !top->ops->bounds) return;
-
-    struct rect r = top->ops->bounds(top->ctx);
-    if (!rect_contains(r, ev_mouse_pos())) return;
+    if (top->kind != ui_overlay_popup) return;
+    if (!ui_overlay_entry_hit(top, ev_mouse_pos())) return;
 
     ev_consume_all_buttons();
     ev_consume_all_scroll();

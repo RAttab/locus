@@ -56,6 +56,13 @@ struct ui_str ui_str_v(uint16_t cols)
     return s;
 }
 
+struct ui_str ui_str_resolve(struct ui_str str, const char *text)
+{
+    if (!str.owned && ui_str_empty(&str) && !str.cols && text)
+        return ui_str_c(text);
+    return str;
+}
+
 void ui_str_free(struct ui_str *s)
 {
     if (!s) return;

@@ -45,9 +45,7 @@ struct ui_link ui_link_new(struct ui_link_opts opts)
     const struct ui_link_style *s = opts.style ? opts.style : &ui_st.link;
     assert(s);
 
-    struct ui_str str = opts.str;
-    if (ui_str_empty(&str) && !str.cols && opts.text)
-        str = ui_str_c(opts.text);
+    struct ui_str str = ui_str_resolve(opts.str, opts.text);
 
     struct ui_link link = {
         .s = s,

@@ -433,9 +433,9 @@ struct rect ux_elem_rect(enum ux_view view, struct str elem)
     if (state->panel) {
         struct ui_widget *w = ui_layout_find_id(&state->panel->layout, elem);
         if (w) {
-            bool vis = w->visible && (w->node_ix == ui_widget_no_node ||
-                    ui_block_is_visible(&state->panel->layout, w->node_ix));
-            return (vis && w->w > 0 && w->h > 0) ? w->r : rect_nil();
+            if (!w->visible || w->w <= 0 || w->h <= 0) return rect_nil();
+            if (w->node_ix == ui_widget_no_node) return w->r;
+            return ui_block_clip_rect(&state->panel->layout, w->node_ix, w->r);
         }
     }
 

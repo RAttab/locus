@@ -292,6 +292,11 @@ static ssize_t ui_menu_pane_at(struct pos pos)
     return -1;
 }
 
+static bool ui_menu_overlay_hit(void *, struct pos p)
+{
+    return ui_menu_pane_at(p) >= 0;
+}
+
 static void ui_menu_activate_item(size_t depth, uint32_t ix)
 {
     if (ix == ui_menu_nil) return;
@@ -552,6 +557,7 @@ static const struct ui_overlay_ops ui_menu_overlay_ops = {
     .render = ui_menu_overlay_render,
     .dismiss = ui_menu_overlay_dismiss,
     .bounds = ui_menu_overlay_bounds,
+    .hit = ui_menu_overlay_hit,
 };
 
 

@@ -160,6 +160,34 @@ static void t_scroll_zero_dim(void)
     ui_test_end();
 }
 
+static void t_scroll_nonfinite_delta_ignored(void)
+{
+    ui_test_begin();
+
+    struct ui_scroll s = ui_scroll_new(ui_scroll_both);
+    s.step = 20;
+    ui_scroll_set_area(&s, make_rect(0, 0, 200, 100), make_dim(600, 500));
+
+    ev_inject_mouse(make_pos(40, 40), true);
+    ev_inject_scroll(NAN, 1.0);
+    ev_inject_scroll(0.0, INFINITY);
+    ev_inject_scroll(-INFINITY, -NAN);
+    expect_null(ev_next_scroll(nullptr));
+    expect(!ui_scroll_event(&s));
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
+    expect_near(s.x.rem, 0.0, 1e-12);
+    expect_near(s.y.rem, 0.0, 1e-12);
+
+    ev_inject_scroll(1.0, -2.0);
+    expect(ui_scroll_event(&s));
+    expect_eq(s.x.off, 20);
+    expect_eq(s.y.off, 40);
+
+    ui_scroll_free(&s);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -171,4 +199,5 @@ static const struct test_case scroll_tests[] = {
     test_case(scroll_event_wheel),
     test_case(scroll_event_drag_thumb),
     test_case(scroll_zero_dim),
+    test_case(scroll_nonfinite_delta_ignored),
 };

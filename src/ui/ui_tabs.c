@@ -216,18 +216,21 @@ static void ui_tabs_update(struct ui_tabs *ui)
         if (ui->select.update) {
             size_t ix = 0;
             while (ix < ui->list.len && ui->list.v[ix].user != ui->select.user) ++ix;
-            assert(ui->select.user && ix < ui->list.len);
-
-            size_t target = ix;
-            unit fit = 0;
-            ui->first = locus_min(ui->first, ix);
-            for (; ix > ui->first; --ix) {
-                struct ui_tab *tab = &ui->list.v[ix];
-                if (fit + tab->w > nav_w) break;
-                fit += tab->w;
+            if (!ui->select.user || ix >= ui->list.len) {
+                ui->select.update = false;
             }
-            ui->first = (fit + ui->list.v[ix].w > nav_w && ix < target) ? ix + 1 : ix;
-            ui->select.update = false;
+            else {
+                size_t target = ix;
+                unit fit = 0;
+                ui->first = locus_min(ui->first, ix);
+                for (; ix > ui->first; --ix) {
+                    struct ui_tab *tab = &ui->list.v[ix];
+                    if (fit + tab->w > nav_w) break;
+                    fit += tab->w;
+                }
+                ui->first = (fit + ui->list.v[ix].w > nav_w && ix < target) ? ix + 1 : ix;
+                ui->select.update = false;
+            }
         }
 
         unit vis_sum = 0;

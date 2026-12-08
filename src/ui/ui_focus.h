@@ -29,5 +29,7 @@ void ui_focus_forget(void *elem);
 
 void ui_focus_panel_register(struct ui_panel *panel);
 void ui_focus_panel_unregister(struct ui_panel *panel);
+bool ui_focus_panel_exists(const struct ui_panel *panel);
+bool ui_focus_elem_exists(const struct ui_panel *panel, const struct ui_widget *elem);
 void ui_focus_panel_acquire(struct ui_panel *panel);
 void ui_focus_panel_release(struct ui_panel *panel);

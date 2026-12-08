@@ -206,6 +206,39 @@ void ui_focus_panel_unregister(struct ui_panel *panel)
     }
 }
 
+static bool ui_focus_layout_has(
+        const struct ui_layout_tree *tree, ui_block ix, const struct ui_widget *elem)
+{
+    if (ix == ui_block_nil || ix >= tree->nodes.len) return false;
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (n->kind == ui_node_item && n->widget == elem) return true;
+    if (n->scroll && &n->scroll->w == elem) return true;
+
+    for (ui_block c = n->first_child; c != ui_block_nil; c = tree->nodes.v[c].next_sibling)
+        if (ui_focus_layout_has(tree, c, elem)) return true;
+
+    return false;
+}
+
+bool ui_focus_panel_exists(const struct ui_panel *panel)
+{
+    if (!panel) return false;
+    for (const struct ui_panel *p = ui_focus.panels; p; p = p->link.next)
+        if (p == panel) return true;
+    return false;
+}
+
+bool ui_focus_elem_exists(const struct ui_panel *panel, const struct ui_widget *elem)
+{
+    if (!panel || !elem) return false;
+    if (!ui_focus_panel_exists(panel)) return false;
+
+    for (const struct ui_widget *w = panel->widgets.head; w; w = w->focus.next)
+        if (w == elem) return true;
+
+    return ui_focus_layout_has(&panel->layout, panel->layout.root, elem);
+}
+
 void ui_focus_acquire(struct ui_panel *panel, void *elem)
 {
     struct ui_widget *w = elem;

@@ -961,6 +961,34 @@ static void t_ux_fuzz(void)
     engine_close();
 }
 
+static void t_ux_scroll_clip_elem_rect(void)
+{
+    engine_test_init(make_rect(0, 0, 1280, 260));
+    ev_inject_reset();
+    ux_init();
+    engine_step();
+
+    // In a short 260px window, top widget 'name' is visible while bottom 'menu_btn'
+    // is clipped out of the scroll viewport.
+    struct rect r_name = ux_elem_rect(ux_view_showcase, str_lit("name"));
+    expect_gt(r_name.w, 0);
+    expect_gt(r_name.h, 0);
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("menu_btn"))));
+
+    // Scrolling down clips 'name' out at the top and reveals 'menu_btn' inside viewport.
+    static constexpr char scroll_down[] =
+            "(mouse (pos showcase.name))\n"
+            "(scroll (0 -20))\n"
+            "(frame)\n";
+    expect(ux_script_run_mem("scroll_clip", scroll_down, sizeof(scroll_down) - 1, 0));
+    expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("name"))));
+    struct rect r_menu = ux_elem_rect(ux_view_showcase, str_lit("menu_btn"));
+    expect_gt(r_menu.w, 0);
+    expect_gt(r_menu.h, 0);
+
+    ux_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -973,5 +1001,6 @@ static const struct test_case ux_tests[] = {
     test_case(ux_showcase_visibility_and_elem),
     test_case(ux_showcase_interaction),
     test_case(ux_light_visibility_and_elem),
+    test_case(ux_scroll_clip_elem_rect),
     test_fuzz_case(ux_fuzz),
 };

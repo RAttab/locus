@@ -83,9 +83,7 @@ struct ui_button ui_button_new(struct ui_button_opts opts)
         : ui_button_style_for(opts.variant);
     assert(s);
 
-    struct ui_str str = opts.str;
-    if (ui_str_empty(&str) && !str.cols && opts.text)
-        str = ui_str_c(opts.text);
+    struct ui_str str = ui_str_resolve(opts.str, opts.text);
 
     struct ui_button btn = {
         .s = s,

@@ -34,6 +34,7 @@ struct ui_str
 [[nodiscard]] struct ui_str ui_str_s(struct str);
 [[nodiscard]] struct ui_str ui_str_buf_new(size_t cap);
 [[nodiscard]] struct ui_str ui_str_v(uint16_t cols); // Fixed-width tabular mono readout
+[[nodiscard]] struct ui_str ui_str_resolve(struct ui_str str, const char *text);
 void ui_str_free(struct ui_str *);
 
 [[nodiscard]] inline struct str ui_str_str(const struct ui_str *s)

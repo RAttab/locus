@@ -211,6 +211,91 @@ static void t_layout_block_visible_focus_and_id(void)
     ui_test_end();
 }
 
+static void t_layout_rebuild_detach_and_non_finite(void)
+{
+    ui_test_begin();
+
+    // Rebuild detaches old subtree widgets/scroll/out_rect so find_id and free_widgets
+    // only see live nodes reachable from root.
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+
+    struct ui_button *old_btn = mem_alloc_t(old_btn);
+    *old_btn = ui_button(.text = "Old", .id = "old");
+    struct ui_button *new_btn = mem_alloc_t(new_btn);
+    *new_btn = ui_button(.text = "New", .id = "new");
+    struct ui_scroll old_sc = ui_scroll_new(ui_scroll_vert);
+    struct rect old_slot = rect_nil();
+    ui_block blk = ui_block_nil;
+
+    ui_layout_build_tree(&tree) {
+        ui_col(.handle = &blk) {
+            ui_col(.scroll = &old_sc) {
+                ui_item(old_btn);
+                ui_rect_slot(&old_slot, .w = ui_px(20), .h = ui_px(10));
+            }
+        }
+    }
+    expect_eq(old_btn->w.tree, &tree);
+    expect_ne(old_btn->w.node_ix, ui_widget_no_node);
+    expect_eq(old_sc.w.tree, &tree);
+
+    ui_layout_rebuild(&tree, blk) {
+        ui_item(new_btn);
+    }
+
+    expect_null(old_btn->w.tree);
+    expect_eq(old_btn->w.node_ix, ui_widget_no_node);
+    expect_null(old_sc.w.tree);
+    expect_eq(old_sc.w.node_ix, ui_widget_no_node);
+
+    // Free old_btn and old_sc immediately after rebuild; live tree queries and teardown
+    // must not dereference detached nodes.
+    ui_button_free(old_btn);
+    mem_free(old_btn);
+    ui_scroll_free(&old_sc);
+
+    expect_null(ui_layout_find_id(&tree, str_lit("old")));
+    expect_eq(ui_layout_find_id(&tree, str_lit("new")), &new_btn->w);
+
+    ui_layout_solve(&tree, make_rect(0, 0, 200, 100));
+    expect_gt(new_btn->w.r.w, 0);
+
+    ui_layout_free_widgets(&tree);
+    mem_free(new_btn);
+    ui_layout_tree_free(&tree);
+
+    // Non-finite and huge floats in ui_px/ui_pct/ui_grow do not overflow or crash.
+    struct ui_layout_tree bad = {0};
+    ui_layout_tree_init(&bad, nullptr);
+    struct ui_widget w_nan = make_ui_widget(make_dim(10, 10));
+    struct ui_widget w_inf = make_ui_widget(make_dim(10, 10));
+    struct ui_widget w_huge = make_ui_widget(make_dim(10, 10));
+    struct ui_widget w_grow = make_ui_widget(make_dim(10, 10));
+
+    ui_layout_build_tree(&bad) {
+        ui_row(.gap = 4) {
+            ui_item(&w_nan, .w = (struct ui_len) { .kind = ui_len_px, .val = NAN },
+                    .h = ui_pct(NAN));
+            ui_item(&w_inf, .w = ui_pct(INFINITY),
+                    .h = (struct ui_len) { .kind = ui_len_px, .val = -INFINITY });
+            ui_item(&w_huge, .w = (struct ui_len) { .kind = ui_len_px, .val = 1e20f });
+            ui_item(&w_grow, .w = ui_grow(NAN));
+        }
+    }
+
+    ui_layout_solve(&bad, make_rect(0, 0, 300, 100));
+    expect_eq(w_nan.r.w, 0);
+    expect_eq(w_nan.r.h, 0);
+    expect_eq(w_inf.r.w, 0);
+    expect_eq(w_inf.r.h, 0);
+    expect_eq(w_huge.r.w, INT32_MAX);
+    expect_eq(w_grow.r.w, 0);
+
+    ui_layout_tree_free(&bad);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -221,4 +306,5 @@ static const struct test_case layout_tests[] = {
     test_case(layout_grid_alignment_and_span),
     test_case(layout_dirty_cache_and_rebuild),
     test_case(layout_block_visible_focus_and_id),
+    test_case(layout_rebuild_detach_and_non_finite),
 };

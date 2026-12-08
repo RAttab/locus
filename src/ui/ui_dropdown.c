@@ -89,6 +89,12 @@ static void ui_dropdown_op_render(struct ui_widget *w)
     ui_dropdown_render((struct ui_dropdown *) w);
 }
 
+static void ui_dropdown_op_deactivate(struct ui_widget *w)
+{
+    struct ui_dropdown *dd = (struct ui_dropdown *) w;
+    if (ui_menu_is_open(dd)) ui_menu_close_popup();
+}
+
 static void ui_dropdown_op_free(struct ui_widget *w)
 {
     ui_dropdown_free((struct ui_dropdown *) w);
@@ -97,6 +103,7 @@ static void ui_dropdown_op_free(struct ui_widget *w)
 static const struct ui_widget_ops ui_dropdown_ops = {
     .measure = ui_dropdown_op_measure,
     .render = ui_dropdown_op_render,
+    .deactivate = ui_dropdown_op_deactivate,
     .free = ui_dropdown_op_free,
 };
 

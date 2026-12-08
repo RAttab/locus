@@ -437,7 +437,8 @@ static void ux_showcase_show(void *state)
 static void ux_showcase_hide(void *state)
 {
     struct ux_showcase *sc = state;
-    if (ui_menu_is_open(sc)) ui_menu_close_popup();
+    if (ui_menu_is_open(sc) || ui_menu_is_open(&sc->ui.falloff))
+        ui_menu_close_popup();
     ui_modal_close(&sc->ui.confirm);
     ui_modal_close(&sc->ui.alert);
     ui_file_dialog_close(&sc->ui.file_open);
@@ -683,18 +684,23 @@ static void ux_showcase_event(void *state)
 // elem
 // -----------------------------------------------------------------------------
 
+static struct rect ux_showcase_widget_rect(const struct ui_widget *w)
+{
+    return (w && w->visible && w->w > 0 && w->h > 0) ? w->r : rect_nil();
+}
+
 static struct rect ux_showcase_color_swatch_rect(const struct ux_showcase *sc)
 {
     const struct ui_color *c = &sc->ui.color;
     if (!c->w.visible || c->w.w <= 0 || c->w.h <= 0 || !c->s) return rect_nil();
-    if (c->w.node_ix != ui_widget_no_node &&
-        !ui_block_is_visible(&sc->ui.panel->layout, c->w.node_ix)) {
-        return rect_nil();
-    }
 
     unit sz = locus_min(c->s->swatch_sz, locus_min(c->w.w, c->w.h));
     if (sz <= 0) return rect_nil();
-    return make_rect(c->w.x, c->w.y + (c->w.h - sz) / 2, sz, sz);
+
+    struct rect r = make_rect(c->w.x, c->w.y + (c->w.h - sz) / 2, sz, sz);
+    if (c->w.node_ix != ui_widget_no_node)
+        return ui_block_clip_rect(&sc->ui.panel->layout, c->w.node_ix, r);
+    return r;
 }
 
 static const struct ui_file_dialog *ux_showcase_active_fd(const struct ux_showcase *sc)
@@ -712,8 +718,9 @@ static struct rect ux_showcase_elem_modal(const struct ux_showcase *sc, struct s
         : (ui_modal_is_open(&sc->ui.alert) ? &sc->ui.alert : nullptr);
     if (m) {
         if (str_eq(elem, str_lit("modal"))) return ui_modal_rect(m);
-        if (str_eq(elem, str_lit("modal_ok"))) return m->ok.w.r;
-        if (str_eq(elem, str_lit("modal_cancel"))) return m->show_cancel ? m->cancel.w.r : rect_nil();
+        if (str_eq(elem, str_lit("modal_ok"))) return ux_showcase_widget_rect(&m->ok.w);
+        if (str_eq(elem, str_lit("modal_cancel")))
+            return m->show_cancel ? ux_showcase_widget_rect(&m->cancel.w) : rect_nil();
     }
 
     const struct ui_file_dialog *fd = ux_showcase_active_fd(sc);
@@ -736,10 +743,14 @@ static struct rect ux_showcase_elem(void *state, struct str elem)
     if (str_eq(elem, str_lit("color_swatch")))
         return ux_showcase_color_swatch_rect(sc);
     if (str_eq(elem, str_lit("color_popover")))
-        return ui_color_popover_rect();
-    if (str_eq(elem, str_lit("menu")))
-        return ui_menu_rect(0);
-    if (str_eq(elem, str_lit("submenu")))
-        return ui_menu_rect(1);
+        return ui_color_is_open(&sc->ui.color) ? ui_color_popover_rect() : rect_nil();
+    if (str_eq(elem, str_lit("menu"))) {
+        bool own_menu = ui_menu_is_open(sc) || ui_menu_is_open(&sc->ui.falloff);
+        return own_menu ? ui_menu_rect(0) : rect_nil();
+    }
+    if (str_eq(elem, str_lit("submenu"))) {
+        bool own_menu = ui_menu_is_open(sc) || ui_menu_is_open(&sc->ui.falloff);
+        return own_menu ? ui_menu_rect(1) : rect_nil();
+    }
     return ux_showcase_elem_modal(sc, elem);
 }

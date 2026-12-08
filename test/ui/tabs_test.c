@@ -348,6 +348,37 @@ static void t_tabs_pool_reuse_and_realloc(void)
     ui_test_end();
 }
 
+static void t_tabs_select_invalid_under_overflow(void)
+{
+    ui_test_begin();
+
+    struct ui_tabs tabs = ui_tabs();
+    strbuf_set_cstr(ui_tabs_add(&tabs, 1), "tab_alpha");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 2), "tab_beta");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 3), "tab_gamma");
+    strbuf_set_cstr(ui_tabs_add(&tabs, 4), "tab_delta");
+
+    tabs.w.r = make_rect(0, 0, 180, tabs.s->height);
+    ui_tabs_render(&tabs);
+    render_clear();
+
+    ui_tabs_select(&tabs, 2);
+    ui_tabs_select(&tabs, 0);
+    ui_tabs_render(&tabs);
+    render_clear();
+    expect_eq(ui_tabs_selected(&tabs), 0U);
+    expect(!tabs.select.update);
+
+    ui_tabs_select(&tabs, 9999);
+    ui_tabs_render(&tabs);
+    render_clear();
+    expect_eq(ui_tabs_selected(&tabs), 9999U);
+    expect(!tabs.select.update);
+
+    ui_tabs_free(&tabs);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -363,4 +394,5 @@ static const struct test_case tabs_tests[] = {
     test_case(tabs_resize_reflow),
     test_case(tabs_proportional_widths),
     test_case(tabs_pool_reuse_and_realloc),
+    test_case(tabs_select_invalid_under_overflow),
 };

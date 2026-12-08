@@ -328,6 +328,45 @@ static void t_file_dialog_splitter_and_hidden_files(void)
     ui_test_end();
 }
 
+static void t_file_dialog_reopen_closes_suboverlays(void)
+{
+    ui_test_begin();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_fd_reopen_XXXXXX");
+    require(tmp.ok);
+    file_dialog_setup_tree(test_loc_here(), tmp.path);
+
+    static const struct ui_file_filter filters[] = {
+        { "Locus Maps", ".locus" },
+        { "All Files", "" },
+    };
+    struct ui_file_dialog fd = ui_file_dialog(
+            .mode = ui_file_save,
+            .dir = tmp.path,
+            .filename = "alpha.locus",
+            .filters = filters,
+            .filters_len = array_len(filters));
+    ui_file_dialog_open(&fd, tmp.path, "alpha.locus");
+    ui_overlay_render();
+    render_clear();
+
+    // Open filter dropdown menu, then reopen file dialog -> filter menu is closed.
+    file_dialog_click(ui_file_dialog_elem(&fd, str_lit("filter")));
+    expect(ui_menu_is_open(&fd.filter));
+    ui_file_dialog_open(&fd, tmp.path, "alpha.locus");
+    expect(!ui_menu_is_open(&fd.filter));
+
+    // Trigger overwrite modal, then reopen file dialog -> overwrite modal is closed.
+    file_dialog_click(ui_file_dialog_elem(&fd, str_lit("ok")));
+    expect(ui_modal_is_open(&fd.overwrite));
+    ui_file_dialog_open(&fd, tmp.path, "beta.locus");
+    expect(!ui_modal_is_open(&fd.overwrite));
+    expect(!fd.awaiting_overwrite);
+
+    ui_file_dialog_free(&fd);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -338,4 +377,5 @@ static const struct test_case file_dialog_tests[] = {
     test_case(file_dialog_save_overwrite_confirm),
     test_case(file_dialog_folder_hidden_and_nav),
     test_case(file_dialog_splitter_and_hidden_files),
+    test_case(file_dialog_reopen_closes_suboverlays),
 };

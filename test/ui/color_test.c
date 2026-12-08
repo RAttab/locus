@@ -303,6 +303,36 @@ static void t_color_presets_recent_and_clamp(void)
     ui_test_end();
 }
 
+static void t_color_popover_drag_capture_loss(void)
+{
+    ui_test_begin();
+
+    struct ui_color c = ui_color(.value = make_rgba(0xFF, 0x00, 0x00, 0xFF));
+    c.w.r = make_rect(40, 40, c.w.size.w, c.w.size.h);
+    color_click_swatch(&c);
+    expect(ui_color_is_open(&c));
+
+    struct rect pop = ui_color_popover_rect();
+    struct pos sv_pt = make_pos(pop.x + c.s->pop_pad.w + 4, pop.y + c.s->pop_pad.h + 4);
+    ev_inject_mouse(sv_pt, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    (void) ui_color_event(&c);
+    struct rgba before = ui_color_value(&c);
+
+    // Steal capture externally; moving mouse must clear drag instead of mutating color.
+    struct ui_widget thief = make_ui_widget(make_dim(10, 10));
+    ui_capture_set(&thief, ev_button_left);
+    ev_inject_mouse(make_pos(sv_pt.x + 80, sv_pt.y + 80), true);
+    ui_overlay_event();
+    expect(rgba_eq(ui_color_value(&c), before));
+    expect(!ui_color_event(&c));
+
+    ui_capture_release(&thief);
+    ui_color_free(&c);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -312,4 +342,5 @@ static const struct test_case color_tests[] = {
     test_case(color_inline_hex_and_render),
     test_case(color_popover_sv_hue_alpha_drag),
     test_case(color_presets_recent_and_clamp),
+    test_case(color_popover_drag_capture_loss),
 };

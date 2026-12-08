@@ -20,9 +20,14 @@ static double ui_slider_clamp(const struct ui_slider *sl, double val)
 
 static double ui_slider_snap(const struct ui_slider *sl, double val)
 {
-    if (sl->step <= 0.0 || !isfinite(sl->step)) return val;
+    if (sl->step <= 0.0 || !isfinite(sl->step) || !isfinite(val)) return val;
     double base = sl->has_range ? sl->min : 0.0;
-    return base + round((val - base) / sl->step) * sl->step;
+    double half_diff = val * 0.5 - base * 0.5;
+    double half_step = sl->step * 0.5;
+    double steps = (half_step > 0.0 && isfinite(half_diff))
+        ? round(half_diff / half_step)
+        : round((val - base) / sl->step);
+    return base + steps * sl->step;
 }
 
 static size_t ui_slider_fmt(const struct ui_slider *sl, char *dst, size_t cap)
@@ -58,6 +63,17 @@ static void ui_slider_op_render(struct ui_widget *w)
     ui_slider_render((struct ui_slider *) w);
 }
 
+static void ui_slider_cancel_edit(struct ui_slider *, bool restore_focus);
+
+static void ui_slider_op_deactivate(struct ui_widget *w)
+{
+    struct ui_slider *sl = (struct ui_slider *) w;
+    sl->drag = (typeof(sl->drag)) {0};
+    if (sl->editing) ui_slider_cancel_edit(sl, false);
+    ui_capture_release(&sl->edit.w);
+    ui_focus_forget(&sl->edit.w);
+}
+
 static void ui_slider_op_free(struct ui_widget *w)
 {
     ui_slider_free((struct ui_slider *) w);
@@ -66,6 +82,7 @@ static void ui_slider_op_free(struct ui_widget *w)
 static const struct ui_widget_ops ui_slider_ops = {
     .measure = ui_slider_op_measure,
     .render = ui_slider_op_render,
+    .deactivate = ui_slider_op_deactivate,
     .free = ui_slider_op_free,
 };
 
@@ -145,17 +162,20 @@ static bool ui_slider_event_drag(struct ui_slider *sl)
     if (!sl->drag.moved) return false;
 
     double scale = (sl->drag.mods & ev_mods_shift) ? 0.1 : 1.0;
-    double delta = 0.0;
+    double next = sl->drag.start_val;
     if (sl->has_range) {
         unit span = locus_max(sl->w.w, (unit) 1);
-        delta = ((double) dx / (double) span) * (sl->max - sl->min) * scale;
+        double half_span = sl->max * 0.5 - sl->min * 0.5;
+        double half_delta = ((double) dx / (double) span) * half_span * scale;
+        next += half_delta;
+        if (isfinite(next)) next += half_delta;
     }
     else {
-        delta = ((double) dx / 2.0) * sl->step * scale;
+        next += ((double) dx / 2.0) * sl->step * scale;
     }
 
-    double next = sl->drag.start_val + delta;
     if (sl->drag.mods & ev_mods_ctrl) next = ui_slider_snap(sl, next);
+    if (sl->has_range && isinf(next)) next = (next > 0.0) ? sl->max : sl->min;
     next = ui_slider_clamp(sl, next);
     if (next == sl->value) return false;
 
@@ -196,12 +216,13 @@ struct ui_slider ui_slider_new(struct ui_slider_opts opts)
     const struct ui_slider_style *s = opts.style ? opts.style : &ui_st.slider;
     assert(s);
 
-    bool bounded = (opts.max > opts.min);
+    bool bounded = isfinite(opts.min) && isfinite(opts.max) && opts.max > opts.min;
     double min = bounded ? opts.min : 0.0;
     double max = bounded ? opts.max : 0.0;
+    double half_span = bounded ? (max * 0.5 - min * 0.5) : 0.0;
     double step = (opts.step > 0.0 && isfinite(opts.step))
         ? opts.step
-        : (bounded ? (max - min) / 100.0 : 1.0);
+        : (bounded ? (half_span / 50.0) : 1.0);
 
     struct ui_slider sl = {
         .w = make_ui_widget(ui_slider_default_dim(s)),
@@ -302,7 +323,12 @@ static void ui_slider_render_fill(
 {
     if (!sl->has_range || sl->max <= sl->min) return;
 
-    double t = locus_bound((sl->value - sl->min) / (sl->max - sl->min), 0.0, 1.0);
+    double half_span = sl->max * 0.5 - sl->min * 0.5;
+    double t = (half_span > 0.0 && isfinite(half_span))
+        ? (sl->value * 0.5 - sl->min * 0.5) / half_span
+        : 0.0;
+    if (!isfinite(t)) t = 0.0;
+    t = locus_bound(t, 0.0, 1.0);
     unit fill_w = (unit) lround((double) sl->w.w * t);
     if (fill_w <= 0) return;
 

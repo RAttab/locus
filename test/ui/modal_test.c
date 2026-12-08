@@ -304,6 +304,63 @@ static void t_modal_nested_and_custom_body(void)
     ui_test_end();
 }
 
+static void t_modal_restore_freed_background(void)
+{
+    ui_test_begin();
+
+    // Case 1: background panel is freed while modal is open -> no UAF on close.
+    struct ui_panel *bg1 = ui_panel_alloc_title(make_dim(200, 120), "bg1");
+    require_not_null(bg1);
+    struct ui_button *bg1_btn = mem_alloc_t(bg1_btn);
+    *bg1_btn = ui_button(.text = "Gone", .id = "gone");
+    ui_layout_build(bg1) { ui_item(bg1_btn); }
+    ui_panel_render(bg1, make_rect(0, 0, 200, 120));
+    render_clear();
+    ui_focus_acquire(bg1, &bg1_btn->w);
+
+    struct ui_modal m1 = ui_modal_alert("Notice", "Background gone");
+    ui_modal_open(&m1);
+    expect_eq(ui_focus_panel(), ui_modal_panel(&m1));
+
+    ui_panel_free(bg1);
+    mem_free(bg1_btn);
+
+    ui_modal_close(&m1);
+    expect(!ui_modal_is_open(&m1));
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+    ui_modal_free(&m1);
+
+    // Case 2: background panel stays live, but its focused widget is freed/rebuilt away.
+    struct ui_panel *bg2 = ui_panel_alloc_title(make_dim(200, 120), "bg2");
+    require_not_null(bg2);
+    ui_block blk = ui_block_nil;
+    struct ui_button *bg2_btn = mem_alloc_t(bg2_btn);
+    *bg2_btn = ui_button(.text = "Temp", .id = "temp");
+    struct ui_button keep = ui_button(.text = "Keep", .id = "keep");
+    ui_layout_build(bg2) {
+        ui_col(.handle = &blk) { ui_item(bg2_btn); }
+    }
+    ui_panel_render(bg2, make_rect(0, 0, 200, 120));
+    render_clear();
+    ui_focus_acquire(bg2, &bg2_btn->w);
+
+    struct ui_modal m2 = ui_modal_alert("Notice", "Widget rebuilt");
+    ui_modal_open(&m2);
+
+    ui_layout_rebuild(&bg2->layout, blk) { ui_item(&keep); }
+    ui_button_free(bg2_btn);
+    mem_free(bg2_btn);
+
+    ui_modal_close(&m2);
+    expect_eq(ui_focus_panel(), bg2);
+    expect_null(ui_focus_element());
+
+    ui_modal_free(&m2);
+    ui_panel_free(bg2);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -314,4 +371,5 @@ static const struct test_case modal_tests[] = {
     test_case(modal_buttons_close_escape_and_return),
     test_case(modal_blocks_background_and_traps_focus),
     test_case(modal_nested_and_custom_body),
+    test_case(modal_restore_freed_background),
 };

@@ -286,8 +286,10 @@ static void ui_file_dialog_modal_event(void *user)
              ev_key_press(ev_key_escape, ev_mods_nil))) {
             ui_file_dialog_set_mkdir(fd, false);
         }
-        else if (ui_input_event(&fd->mkdir_in) || ui_button_event(&fd->mkdir_ok)) {
-            ui_file_dialog_try_mkdir(fd);
+        else {
+            bool enter = ui_input_event(&fd->mkdir_in);
+            bool click = ui_button_event(&fd->mkdir_ok);
+            if (enter || click) ui_file_dialog_try_mkdir(fd);
         }
     }
 
@@ -428,6 +430,13 @@ void ui_file_dialog_open(
         struct ui_file_dialog *fd, const char *dir, const char *filename)
 {
     assert(fd);
+
+    if (fd->awaiting_overwrite || ui_modal_is_open(&fd->overwrite)) {
+        ui_modal_close(&fd->overwrite);
+        fd->awaiting_overwrite = false;
+    }
+    if (ui_menu_is_open(&fd->filter))
+        ui_menu_close_popup();
 
     fd->split.target = &fd->places_w;
     ui_modal_set_event(&fd->modal, ui_file_dialog_modal_event, fd);

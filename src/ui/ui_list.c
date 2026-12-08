@@ -114,6 +114,14 @@ static void ui_list_op_render(struct ui_widget *w)
     ui_list_render((struct ui_list *) w);
 }
 
+static void ui_list_op_deactivate(struct ui_widget *w)
+{
+    struct ui_list *list = (struct ui_list *) w;
+    list->scroll.drag = (typeof(list->scroll.drag)) {0};
+    ui_capture_release(&list->scroll.w);
+    ui_focus_forget(&list->scroll.w);
+}
+
 static void ui_list_op_free(struct ui_widget *w)
 {
     ui_list_free((struct ui_list *) w);
@@ -122,6 +130,7 @@ static void ui_list_op_free(struct ui_widget *w)
 static const struct ui_widget_ops ui_list_ops = {
     .measure = ui_list_op_measure,
     .render = ui_list_op_render,
+    .deactivate = ui_list_op_deactivate,
     .free = ui_list_op_free,
 };
 

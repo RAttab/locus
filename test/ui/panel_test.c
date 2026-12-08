@@ -300,6 +300,50 @@ static void t_panel_resize_reflow(void)
     ui_test_end();
 }
 
+static void t_panel_hide_capture_and_close_stolen(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), "win");
+    require_not_null(win);
+
+    struct ui_button btn = ui_button(.text = "Hold");
+    ui_layout_build(win) { ui_item(&btn); }
+    ui_panel_render(win, make_rect(0, 0, 200, 120));
+    render_clear();
+
+    // Hiding panel releases capture held by a child widget inside the panel.
+    btn.w.pressed = true;
+    ui_capture_set(&btn.w, ev_button_left);
+    expect(ui_capture_is(&btn.w));
+    ui_panel_hide(win);
+    expect(!ui_capture_any());
+    expect(!btn.w.pressed);
+
+    // Stealing capture clears close.pressed without closing the panel.
+    ui_panel_show(win);
+    ui_panel_render(win, make_rect(0, 0, 200, 120));
+    render_clear();
+
+    struct rect cr = ui_panel_close_rect(win);
+    struct pos close_mid = make_pos(cr.x + cr.w / 2, cr.y + cr.h / 2);
+    ev_inject_mouse(close_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect(win->close.pressed);
+
+    struct ui_widget thief = make_ui_widget(make_dim(10, 10));
+    ui_capture_set(&thief, ev_button_left);
+    ui_panel_render(win, make_rect(0, 0, 200, 120));
+    render_clear();
+    expect(!win->close.pressed);
+    expect(win->w.visible);
+
+    ui_capture_release(&thief);
+    ui_panel_free(win);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -314,4 +358,5 @@ static const struct test_case panel_tests[] = {
     test_case(panel_event_tab_cycle),
     test_case(panel_event_consume_test),
     test_case(panel_resize_reflow),
+    test_case(panel_hide_capture_and_close_stolen),
 };

@@ -130,7 +130,7 @@ void ui_panel_hide(struct ui_panel *panel)
     assert(panel);
     panel->w.visible = false;
     panel->close.pressed = false;
-    ui_capture_release(&panel->w);
+    ui_capture_release_panel(panel);
     ui_focus_panel_release(panel);
 }
 
@@ -176,6 +176,8 @@ static enum ui_panel_ev ui_panel_handle_buttons(struct ui_panel *panel)
 {
     enum ui_panel_ev ret = ui_panel_ev_nil;
     struct rect title_r = ui_panel_title_rect(panel);
+    if (panel->close.pressed && !ui_capture_is(&panel->w))
+        panel->close.pressed = false;
 
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left) continue;
@@ -322,10 +324,14 @@ static void ui_panel_render_titlebar(
 
     if (!panel->closable || rect_is_nil(panel->close.r)) return;
 
+    if (panel->close.pressed && !ui_capture_is(&panel->w))
+        panel->close.pressed = false;
+
     bool hover = ui_panel_close_hover(panel);
-    if (panel->close.pressed || hover) {
+    bool down = panel->close.pressed && ui_capture_is(&panel->w) && hover;
+    if (down || hover) {
         render_rect(layer_bg, panel->close.r, (struct render_rect_opts) {
-            .fill = panel->close.pressed ? ui_st.rgba.bg.ctrl_pressed : ui_st.rgba.bg.ctrl_hover,
+            .fill = down ? ui_st.rgba.bg.ctrl_pressed : ui_st.rgba.bg.ctrl_hover,
             .radius = ui_st.radius.ctrl,
         });
     }

@@ -48,9 +48,7 @@ struct ui_checkbox ui_checkbox_new(struct ui_checkbox_opts opts)
     const struct ui_checkbox_style *s = opts.style ? opts.style : &ui_st.checkbox;
     assert(s);
 
-    struct ui_str str = opts.str;
-    if (ui_str_empty(&str) && !str.cols && opts.text)
-        str = ui_str_c(opts.text);
+    struct ui_str str = ui_str_resolve(opts.str, opts.text);
 
     struct ui_checkbox cb = {
         .s = s,

@@ -52,9 +52,7 @@ struct ui_section ui_section_new(struct ui_section_opts opts)
     const struct ui_section_style *s = opts.style ? opts.style : &ui_st.section;
     assert(s);
 
-    struct ui_str str = opts.str;
-    if (ui_str_empty(&str) && !str.cols && opts.text)
-        str = ui_str_c(opts.text);
+    struct ui_str str = ui_str_resolve(opts.str, opts.text);
 
     struct ui_section sec = {
         .s = s,

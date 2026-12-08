@@ -51,17 +51,22 @@ static void ui_modal_restore_focus(struct ui_modal *m)
     m->prev_panel = nullptr;
     m->prev_elem = nullptr;
 
-    if (prev_panel && ui_widget_valid(&prev_panel->w) && prev_panel->w.visible) {
+    if (prev_panel) {
+        if (!ui_focus_panel_exists(prev_panel)) return;
+        if (!ui_widget_valid(&prev_panel->w) || !prev_panel->w.visible) return;
+
         ui_focus_panel_acquire(prev_panel);
-        if (prev_elem && ui_widget_valid(prev_elem) &&
-            prev_elem->panel == prev_panel && ui_widget_active(prev_elem)) {
+        if (prev_elem && ui_focus_elem_exists(prev_panel, prev_elem) &&
+            ui_widget_valid(prev_elem) && prev_elem->panel == prev_panel &&
+            ui_widget_active(prev_elem)) {
             ui_focus_acquire(prev_panel, prev_elem);
         }
         return;
     }
 
-    if (prev_elem && ui_widget_valid(prev_elem) &&
-        !prev_elem->panel && ui_widget_active(prev_elem)) {
+    if (prev_elem && ui_focus_elem_exists(nullptr, prev_elem) &&
+        ui_widget_valid(prev_elem) && !prev_elem->panel &&
+        ui_widget_active(prev_elem)) {
         ui_focus_acquire(nullptr, prev_elem);
     }
 }

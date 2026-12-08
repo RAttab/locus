@@ -559,6 +559,130 @@ static void t_script_light_headless(void)
     expect(script_rects_differ(&img3, &img4, r_scale));
 }
 
+static bool script_save_shot(const char *path)
+{
+    locus_cleanup(strbuf_free) struct strbuf cmd = {0};
+    strbuf_fmt(&cmd, "(shot \"%s\")\n", path);
+    return ux_script_run_mem("shot", strbuf_cstr(&cmd), cmd.len, 0);
+}
+
+static void t_script_showcase_headless(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_ux_showcase_XXXXXX");
+    require(dir.ok);
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    })));
+
+    char shot_insp[PATH_MAX] = {0};
+    char shot_lists[PATH_MAX] = {0};
+    char shot_dd[PATH_MAX] = {0};
+    char shot_color[PATH_MAX] = {0};
+    char shot_menu[PATH_MAX] = {0};
+    char shot_dialogs[PATH_MAX] = {0};
+    char shot_modal[PATH_MAX] = {0};
+    ux_join_path(shot_insp, sizeof(shot_insp), dir.path, "01_inspector.png");
+    ux_join_path(shot_lists, sizeof(shot_lists), dir.path, "02_lists.png");
+    ux_join_path(shot_dd, sizeof(shot_dd), dir.path, "03_dropdown.png");
+    ux_join_path(shot_color, sizeof(shot_color), dir.path, "04_color.png");
+    ux_join_path(shot_menu, sizeof(shot_menu), dir.path, "05_menu.png");
+    ux_join_path(shot_dialogs, sizeof(shot_dialogs), dir.path, "06_dialogs.png");
+    ux_join_path(shot_modal, sizeof(shot_modal), dir.path, "07_modal.png");
+
+    static constexpr char init_src[] = "(ux.reset)\n(ux.show showcase left)\n(frame)\n";
+    expect(ux_script_run_mem("sc_init", init_src, sizeof(init_src) - 1, 0));
+    expect(script_save_shot(shot_insp));
+
+    struct rect r_panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    struct rect r_toolbar = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    expect_gt(r_panel.w, 0);
+    expect_gt(r_toolbar.w, 0);
+
+    // 1. Tab switch to Lists changes pixels inside showcase panel.
+    static constexpr char to_lists[] = "(click left (pos showcase.tab_lists))\n";
+    expect(ux_script_run_mem("sc_lists", to_lists, sizeof(to_lists) - 1, 0));
+    expect(script_save_shot(shot_lists));
+
+    // 2. Back to Inspector and open falloff dropdown menu.
+    static constexpr char open_dd[] =
+            "(click left (pos showcase.tab_inspector))\n"
+            "(click left (pos showcase.falloff))\n";
+    expect(ux_script_run_mem("sc_dd", open_dd, sizeof(open_dd) - 1, 0));
+    struct rect r_dd = ux_elem_rect(ux_view_showcase, str_lit("menu"));
+    expect_gt(r_dd.w, 0);
+    expect_gt(r_dd.h, 0);
+    expect(script_save_shot(shot_dd));
+
+    // 3. Dismiss dropdown, open color popover.
+    static constexpr char open_cp[] =
+            "(press escape)\n"
+            "(click left (pos showcase.color_swatch))\n";
+    expect(ux_script_run_mem("sc_cp", open_cp, sizeof(open_cp) - 1, 0));
+    struct rect r_cp = ux_elem_rect(ux_view_showcase, str_lit("color_popover"));
+    expect_gt(r_cp.w, 0);
+    expect_gt(r_cp.h, 0);
+    expect(script_save_shot(shot_color));
+
+    // 4. Dismiss color popover, open context menu via menu_btn.
+    static constexpr char open_menu[] =
+            "(press escape)\n"
+            "(click left (pos showcase.menu_btn))\n";
+    expect(ux_script_run_mem("sc_menu", open_menu, sizeof(open_menu) - 1, 0));
+    struct rect r_menu = ux_elem_rect(ux_view_showcase, str_lit("menu"));
+    expect_gt(r_menu.w, 0);
+    expect_gt(r_menu.h, 0);
+    expect(script_save_shot(shot_menu));
+
+    // 5. Dismiss menu, switch to Dialogs tab, open Confirm modal.
+    static constexpr char to_dialogs[] =
+            "(press escape)\n"
+            "(click left (pos showcase.tab_dialogs))\n";
+    expect(ux_script_run_mem("sc_dialogs", to_dialogs, sizeof(to_dialogs) - 1, 0));
+    expect(script_save_shot(shot_dialogs));
+
+    static constexpr char open_modal[] = "(click left (pos showcase.open_confirm))\n";
+    expect(ux_script_run_mem("sc_modal", open_modal, sizeof(open_modal) - 1, 0));
+    struct rect r_modal = ux_elem_rect(ux_view_showcase, str_lit("modal"));
+    expect_gt(r_modal.w, 0);
+    expect_gt(r_modal.h, 0);
+    expect(script_save_shot(shot_modal));
+
+    engine_close();
+
+    locus_cleanup(image_free) struct image img_insp = image_load(shot_insp);
+    locus_cleanup(image_free) struct image img_lists = image_load(shot_lists);
+    locus_cleanup(image_free) struct image img_dd = image_load(shot_dd);
+    locus_cleanup(image_free) struct image img_color = image_load(shot_color);
+    locus_cleanup(image_free) struct image img_menu = image_load(shot_menu);
+    locus_cleanup(image_free) struct image img_dialogs = image_load(shot_dialogs);
+    locus_cleanup(image_free) struct image img_modal = image_load(shot_modal);
+
+    require(!image_is_nil(img_insp));
+    require(!image_is_nil(img_lists));
+    require(!image_is_nil(img_dd));
+    require(!image_is_nil(img_color));
+    require(!image_is_nil(img_menu));
+    require(!image_is_nil(img_dialogs));
+    require(!image_is_nil(img_modal));
+
+    expect(script_rects_differ(&img_insp, &img_lists, r_panel));
+    expect(script_rects_differ(&img_insp, &img_dd, r_dd));
+    expect(script_rects_differ(&img_insp, &img_color, r_cp));
+    expect(script_rects_differ(&img_insp, &img_menu, r_menu));
+    expect(script_rects_differ(&img_dialogs, &img_modal, r_modal));
+
+    // Confirm modal backdrop dims background regions outside r_modal (e.g. top-left toolbar).
+    struct rgba before_px = *image_at(&img_dialogs, 12, 12);
+    struct rgba dimmed_px = *image_at(&img_modal, 12, 12);
+    expect(before_px.r > 0 || before_px.g > 0 || before_px.b > 0);
+    expect_lt(dimmed_px.r, before_px.r);
+    expect_lt(dimmed_px.g, before_px.g);
+    expect_lt(dimmed_px.b, before_px.b);
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -636,5 +760,6 @@ static const struct test_case script_tests[] = {
     test_case(script_errors),
     test_case(script_headless_shots),
     test_case(script_light_headless),
+    test_case(script_showcase_headless),
     test_fuzz_case(script_fuzz),
 };

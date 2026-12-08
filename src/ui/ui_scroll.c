@@ -199,6 +199,10 @@ static bool ui_scroll_wheel_event(struct ui_scroll *scroll)
     bool changed = false;
     ev_foreach_scroll(ev) {
         if (!ui_widget_hover(scroll)) continue;
+        if (!f64_all_finite(ev->dx, ev->dy)) {
+            ev_consume_scroll(ev);
+            continue;
+        }
 
         unit dx = 0;
         unit dy = 0;

@@ -221,6 +221,7 @@ ui_block ui_builder_section_push(void *elem, ui_block *content, bool open, struc
 void ui_block_visible(struct ui_layout_tree *, ui_block, bool visible);
 bool ui_block_is_visible(const struct ui_layout_tree *, ui_block);
 struct rect ui_block_rect(const struct ui_layout_tree *, ui_block);
+struct rect ui_block_clip_rect(const struct ui_layout_tree *, ui_block, struct rect);
 
 void ui_layout_solve(struct ui_layout_tree *, struct rect area);
 void ui_layout_render(struct ui_layout_tree *, struct rect area);
