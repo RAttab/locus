@@ -169,6 +169,7 @@ void ui_dropdown_clear(struct ui_dropdown *dd)
         strbuf_clear(&dd->dyn.v[i].text);
     arr_clear(&dd->dyn);
     dd->selected = 0;
+    dd->w.size = ui_dropdown_intrinsic(dd);
     ui_widget_dirty(dd);
 }
 
@@ -186,6 +187,7 @@ void ui_dropdown_add(struct ui_dropdown *dd, struct ui_dropdown_item item)
     }
 
     ui_dropdown_push_dyn(dd, item);
+    dd->w.size = ui_dropdown_intrinsic(dd);
     ui_widget_dirty(dd);
 }
 

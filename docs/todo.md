@@ -18,29 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## UI — Modernize UI Toolkit & Visual Review Gate
-
-Visual language settled in [`docs/visual.md`](visual.md) (dark drafting-table,
-compact precision-tool Option A: `r=3px`, `ctrl_h=26px`, `pad=8px`, zero LLM UI
-smells). Keep steady-state frames allocation-free (value-embedded widgets,
-panel-owned pooled layout nodes, borrowed static strings/tooltips, `const` style
-pointers, recycled scratch buffers). Defer `ux.c` safe-area slot rework and
-movable panels (only modals float; panel resizing uses `ui_splitter`).
-
-- **`[neon]` Minimal `ux` migration, `ux_showcase`, & visual review `ux_script` suite**:
-  - Update [`ux_toolbar.c`](../src/ux/ux_toolbar.c) and
-    [`ux_light.c`](../src/ux/ux_light.c) cleanly onto the new APIs (icon buttons,
-    shared toggle buttons, tooltips; no `ux.c` safe-area rework).
-  - Expand [`ux_showcase.c`](../src/ux/ux_showcase.c) to exercise every widget,
-    collapsible section, splitter, context menu, color picker (with curated
-    lighting presets), modal, and file dialog.
-  - Add isolated unit tests (`test/ui/*_test.c`) and a curated headless
-    `ux_script` capture suite covering all widgets, popups/modals, states (idle,
-    hover, focus, active, disabled, scrolled, tooltip), and `1x`/`2x` HiDPI
-    scales audited against [`docs/visual.md`](visual.md).
-
----
-
 ## Editor — Locus Editor Roadmap (Post-Foundation)
 
 *Parked until foundation stages above are complete:*
