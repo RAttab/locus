@@ -209,8 +209,6 @@ void render_light_free(struct render_light *rl)
 
 struct render_light *render_light_alloc(struct render_light_opts opts)
 {
-    assert(engine_has_gl());
-
     struct render_light *rl = mem_alloc_t(rl);
     rl->opts = light_sanitize_opts(opts);
     rl->env = light_sanitize_env((struct render_light_env) {0});
@@ -591,6 +589,13 @@ void render_light_composite(
     assert(albedo);
     assert(!render_target_is_active(albedo));
     if (dst.w <= 0 || dst.h <= 0) return;
+
+    if (!engine_has_gl()) {
+        render_rect(layer, dst, (struct render_rect_opts) {
+            .fill = make_rgba(40, 44, 50, 255),
+        });
+        return;
+    }
 
     struct render_xform xf = {0};
     if (!render_xform_init(render_proj_nil(), &xf)) return;

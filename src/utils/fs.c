@@ -52,6 +52,41 @@ size_t path_concat(char *dst, size_t len, const char *base, const char *sub)
     return bytes;
 }
 
+size_t path_parent(char *dst, size_t cap, const char *path)
+{
+    if (!dst || !cap) return 0;
+
+    struct str s = make_str_cstr(path);
+    while (s.len > 1 && s.str[s.len - 1] == '/')
+        s.len--;
+
+    if (!s.len) {
+        s = str_lit(".");
+    }
+    else if (s.len > 1 || s.str[0] != '/') {
+        size_t slash = str_rfind_char(s, '/');
+        if (slash == s.len) {
+            s = str_lit(".");
+        }
+        else {
+            while (slash > 0 && s.str[slash - 1] == '/')
+                slash--;
+            s = slash ? str_head(s, slash) : str_lit("/");
+        }
+    }
+
+    size_t n = locus_min(s.len, cap - 1);
+    if (n) memmove(dst, s.str, n);
+    dst[n] = '\0';
+    return n;
+}
+
+bool dir_create(const char *path)
+{
+    if (!path || !path[0]) return false;
+    return mkdir(path, 0755) == 0;
+}
+
 
 // -----------------------------------------------------------------------------
 // dir_it
@@ -125,6 +160,28 @@ const char *dir_it_path(struct dir_it *it)
 // -----------------------------------------------------------------------------
 // file
 // -----------------------------------------------------------------------------
+
+bool file_stat(const char *path, struct file_info *out)
+{
+    assert(out);
+    *out = (struct file_info) {0};
+    if (!path || !path[0]) return false;
+
+    struct stat st = {0};
+    if (stat(path, &st) == -1) return false;
+
+    struct stat lst = {0};
+    bool is_symlink = (lstat(path, &lst) == 0) && S_ISLNK(lst.st_mode);
+
+    *out = (struct file_info) {
+        .exists = true,
+        .is_dir = S_ISDIR(st.st_mode),
+        .is_symlink = is_symlink,
+        .size = st.st_size > 0 ? (uint64_t) st.st_size : 0,
+        .mtime = (int64_t) st.st_mtime,
+    };
+    return true;
+}
 
 size_t file_len(int fd)
 {

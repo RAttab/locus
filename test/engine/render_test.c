@@ -2676,6 +2676,54 @@ static void t_render_fuzz(void)
     engine_test_end();
 }
 
+static void t_render_target_non_gl_stub(void)
+{
+    engine_test_begin();
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(200, 100),
+        .area = make_rect(10, 20, 100, 50),
+        .scale = { 2.0f, 2.0f },
+        .fmt = render_target_fmt_srgb8,
+        .samples = 4,
+    });
+    require_not_null(rt);
+    expect_eq(render_target_viewport(rt).w, 200);
+    expect_eq(render_target_viewport(rt).h, 100);
+    expect(rect_eq(render_target_area(rt), make_rect(10, 20, 100, 50)));
+    expect_ne(render_target_tex(rt), 0U);
+
+    render_target_begin(rt, rgba_black());
+    expect_eq(engine_viewport().w, 200);
+    expect_eq(engine_viewport().h, 100);
+    expect(rect_eq(engine_area(), make_rect(10, 20, 100, 50)));
+    render_layer rl = render_layer_push(1);
+    render_rect(rl, make_rect(10, 20, 20, 20),
+            (struct render_rect_opts) { .fill = rgba_white() });
+    render_layer_pop();
+    render_target_end();
+
+    expect_eq(engine_viewport().w, 1280);
+    expect_eq(engine_viewport().h, 800);
+
+    render_target_resize(rt, make_dim(320, 160), rect_nil());
+    expect_eq(render_target_viewport(rt).w, 320);
+    expect_eq(render_target_viewport(rt).h, 160);
+    expect(rect_eq(render_target_area(rt), make_rect(0, 0, 320, 160)));
+
+    locus_cleanup(image_free) struct image read = render_target_read(rt);
+    expect(image_is_nil(read));
+
+    render_layer l = render_layer_push(1);
+    render_target_draw(l, rt, make_rect(0, 0, 160, 80), (struct render_tex_opts) {0});
+    expect_eq(render_active_pass()->buf[l].cmds.len, 1U);
+    render_layer_pop();
+
+    render_target_free(rt);
+    render_target_free(nullptr);
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -2706,5 +2754,6 @@ static const struct test_case render_tests[] = {
     test_case(render_prim_ellipses_and_geom_meshes),
     test_case(render_ellipse_gl),
     test_case(render_poly_and_path_gl),
+    test_case(render_target_non_gl_stub),
     test_fuzz_case(render_fuzz),
 };

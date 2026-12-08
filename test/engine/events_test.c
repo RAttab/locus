@@ -51,6 +51,13 @@ static void t_events_mods_helpers(void)
     expect(ev_mods_has(ev_mods_ctrl | ev_mods_shift, ev_mods_ctrl | ev_mods_shift));
     expect(!ev_mods_has(ev_mods_ctrl, ev_mods_ctrl | ev_mods_shift));
     expect(ev_mods_has(ev_mods_alt, ev_mods_nil));
+
+    expect(ev_mods_eq(ev_mods_nil, ev_mods_nil));
+    expect(ev_mods_eq(ev_mods_caps_lock, ev_mods_nil));
+    expect(ev_mods_eq(ev_mods_nil, ev_mods_caps_lock));
+    expect(ev_mods_eq(ev_mods_ctrl | ev_mods_caps_lock, ev_mods_ctrl));
+    expect(!ev_mods_eq(ev_mods_ctrl | ev_mods_shift, ev_mods_ctrl));
+    expect(!ev_mods_eq(ev_mods_alt, ev_mods_ctrl));
 }
 
 static void t_events_key_queue_and_consume(void)
@@ -393,6 +400,162 @@ static void t_events_loop_redraw_and_wake(void)
     engine_test_end();
 }
 
+static void events_inject_click(
+        enum ev_button_code btn, struct pos pos, enum ev_mods mods,
+        uint8_t *down_clicks, uint8_t *up_clicks)
+{
+    ev_inject_mouse(pos, true);
+    ev_inject_button(btn, ev_state_down, mods);
+    ev_inject_button(btn, ev_state_up, mods);
+
+    const struct ev_button *d = ev_next_button(nullptr);
+    require_not_null(d);
+    const struct ev_button *u = ev_next_button(d);
+    require_not_null(u);
+    if (down_clicks) *down_clicks = d->clicks;
+    if (up_clicks) *up_clicks = u->clicks;
+    ev_consume_all_buttons();
+}
+
+static void t_events_button_clicks_tracking(void)
+{
+    engine_test_begin();
+
+    uint8_t dc = 0, uc = 0;
+
+    // 1. Single, double, triple click within window and distance.
+    events_inject_click(ev_button_left, make_pos(100, 100), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+    expect_eq(uc, 1);
+
+    // Distance (4, 0) -> Euclidean 4 <= 4: increments to 2 across frame boundary.
+    events_clear();
+    events_inject_click(ev_button_left, make_pos(104, 100), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 2);
+    expect_eq(uc, 2);
+
+    // Distance (0, -4) -> Euclidean 4 <= 4: increments to 3.
+    events_inject_click(ev_button_left, make_pos(104, 96), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 3);
+    expect_eq(uc, 3);
+
+    // 2. Distance > 4 DIP resets to 1 (both (4, 1) and (5, 0)).
+    events_inject_click(ev_button_left, make_pos(108, 97), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+    expect_eq(uc, 1);
+
+    events_inject_click(ev_button_left, make_pos(113, 97), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+    expect_eq(uc, 1);
+
+    // 3. Timeout > 400ms resets to 1, while <= 399ms increments.
+    events.click.ts -= 350 * sys_msec;
+    events_inject_click(ev_button_left, make_pos(113, 97), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 2);
+
+    events.click.ts -= 401 * sys_msec;
+    events_inject_click(ev_button_left, make_pos(113, 97), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+
+    // 4. Button mismatch resets sequence.
+    events_inject_click(ev_button_right, make_pos(113, 97), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+    events_inject_click(ev_button_left, make_pos(113, 97), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+
+    // 5. ev_inject_reset() resets click sequence.
+    ev_inject_reset();
+    events_inject_click(ev_button_left, make_pos(113, 97), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+
+    // 6. Explicit click count injection on down/up.
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 3);
+    ev_inject_button_clicks(ev_button_left, ev_state_up, ev_mods_nil, 3);
+    const struct ev_button *b1 = ev_next_button(nullptr);
+    require_not_null(b1);
+    expect_eq(b1->clicks, 3);
+    const struct ev_button *b2 = ev_next_button(b1);
+    require_not_null(b2);
+    expect_eq(b2->clicks, 3);
+    ev_consume_all_buttons();
+
+    engine_test_end();
+}
+
+static void t_events_match_and_consume_helpers(void)
+{
+    engine_test_begin();
+
+    const struct rect box = make_rect(10, 20, 40, 30);
+    const struct rect other = make_rect(100, 100, 20, 20);
+    ev_inject_mouse(make_pos(25, 35), true);
+
+    // Button press/release/click/dblclick + rect checks.
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+
+    expect(!ev_button_press(other, ev_button_left, nullptr));
+    expect(!ev_button_press(rect_nil(), ev_button_left, nullptr));
+    expect(!ev_button_press(box, ev_button_right, nullptr));
+
+    uint8_t clicks = 0;
+    expect(ev_button_press(box, ev_button_left, &clicks));
+    expect_eq(clicks, 1);
+
+    expect(ev_dblclick(box, ev_button_left));
+    expect(!ev_dblclick(box, ev_button_left));
+
+    expect(!ev_click(other, ev_button_left));
+    expect(ev_click(box, ev_button_left));
+    expect_null(ev_next_button(nullptr));
+
+    // ev_button_release matches regardless of rect; ev_dblclick rejects clicks == 1.
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(25, 35), true);
+    ev_inject_button(ev_button_middle, ev_state_down, ev_mods_nil);
+    ev_inject_button(ev_button_middle, ev_state_up, ev_mods_nil);
+    expect(!ev_dblclick(box, ev_button_middle));
+    expect(ev_button_press(box, ev_button_middle, &clicks));
+    expect_eq(clicks, 1);
+    expect(ev_button_release(ev_button_middle));
+    expect_null(ev_next_button(nullptr));
+
+    // Key press/repeat with caps_lock ignored and uppercase normalization.
+    ev_inject_key('A', ev_state_down, ev_mods_ctrl | ev_mods_caps_lock);
+    ev_inject_key('b', ev_state_repeat, ev_mods_shift);
+    ev_inject_key('c', ev_state_up, ev_mods_nil);
+
+    expect(!ev_key_press('a', ev_mods_nil));
+    expect(!ev_key_press('b', ev_mods_shift));
+    expect(ev_key_press('A', ev_mods_ctrl));
+    expect(ev_key_repeat('b', ev_mods_shift | ev_mods_caps_lock));
+    expect(!ev_key_repeat('c', ev_mods_nil));
+    ev_consume_all_keys();
+    expect_null(ev_next_key(nullptr));
+
+    // Foreach macros + consume_all_scroll.
+    ev_inject_text('x');
+    ev_inject_text('y');
+    size_t text_cnt = 0;
+    ev_foreach_text(ev) {
+        text_cnt++;
+        ev_consume_text(ev);
+    }
+    expect_eq(text_cnt, 2U);
+    expect_null(ev_next_text(nullptr));
+
+    ev_inject_scroll(1.0, 2.0);
+    ev_inject_scroll(-1.0, 0.5);
+    size_t scroll_cnt = 0;
+    ev_foreach_scroll(ev) scroll_cnt++;
+    expect_eq(scroll_cnt, 2U);
+    ev_consume_all_scroll();
+    expect_null(ev_next_scroll(nullptr));
+
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -408,4 +571,6 @@ static const struct test_case events_tests[] = {
     test_case(events_mouse_dpi_projection),
     test_case(events_queue_overflow),
     test_case(events_loop_redraw_and_wake),
+    test_case(events_button_clicks_tracking),
+    test_case(events_match_and_consume_helpers),
 };

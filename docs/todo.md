@@ -27,16 +27,6 @@ panel-owned pooled layout nodes, borrowed static strings/tooltips, `const` style
 pointers, recycled scratch buffers). Defer `ux.c` safe-area slot rework and
 movable panels (only modals float; panel resizing uses `ui_splitter`).
 
-- **`[neon]` Engine & utils prerequisites (`events`, non-GL fallback, `fs`)**:
-  - Add click-count / double-click detection (`ev_button.clicks`), caps-lock-safe
-    `ev_mods_eq()`, match-and-consume helpers (`ev_click`, `ev_dblclick`,
-    `ev_button_press`/`release`, `ev_key_press`/`repeat`, `ev_consume_all_*`),
-    and `ev_foreach_*` macros in [`src/engine/events.h`](../src/engine/events.h).
-  - Bake non-GL mock fallback into `render_target` / `render_light` so `src/ux/`
-    never branches on `engine_has_gl()` directly (remove guard in
-    [`ux_light_render_canvas()`](../src/ux/ux_light.c)).
-  - Add `file_stat()`, `dir_create()`, and `path_parent()` to
-    [`src/utils/fs.h`](../src/utils/fs.h) for `ui_file_dialog`.
 - **`[neon]` Core `ui` foundations (style, widget ergonomics, retained DSL layout, overlays)**:
   - Refresh [`ui_style.{h,c}`](../src/ui/ui_style.h) with semantic dark
     drafting-table tokens (`docs/visual.md`), shared `const` widget style

@@ -13,7 +13,9 @@
 bool path_is_dir(const char *path);
 bool path_is_file(const char *path);
 size_t path_concat(char *dst, size_t len, const char *base, const char *sub);
+size_t path_parent(char *dst, size_t cap, const char *path);
 const char *path_home(void);
+bool dir_create(const char *path);
 
 
 // -----------------------------------------------------------------------------
@@ -34,6 +36,14 @@ const char *dir_it_path(struct dir_it *);
 // file
 // -----------------------------------------------------------------------------
 
+struct file_info
+{
+    bool exists, is_dir, is_symlink;
+    uint64_t size;
+    int64_t mtime;
+};
+
+bool file_stat(const char *path, struct file_info *out);
 size_t file_len(int fd);
 size_t file_len_p(const char *path);
 

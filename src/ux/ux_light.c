@@ -463,15 +463,9 @@ static void ux_light_render_canvas(render_layer layer, struct ux_light *lx)
 {
     if (lx->canvas.w <= 0 || lx->canvas.h <= 0) return;
 
-    if (engine_has_gl()) {
-        ux_light_sync_gl(lx);
-        render_light_composite(layer, lx->sc.rl, lx->sc.albedo, lx->canvas,
-                (struct render_light_composite_opts) {0});
-    }
-    else {
-        render_rect(layer, lx->canvas,
-                (struct render_rect_opts) { .fill = make_rgba(40, 44, 50, 255) });
-    }
+    ux_light_sync_gl(lx);
+    render_light_composite(layer, lx->sc.rl, lx->sc.albedo, lx->canvas,
+            (struct render_light_composite_opts) {0});
 
     render_clip_push(lx->canvas);
     if (lx->on[ux_light_btn_vis]) ux_light_render_vis(layer + 1, lx);
