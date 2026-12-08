@@ -67,4 +67,5 @@ enum ui_panel_ev : uint8_t { ui_panel_ev_nil = 0, ui_panel_ev_skip, ui_panel_ev_
 enum ui_panel_ev ui_panel_event(struct ui_panel *);
 void ui_panel_event_consume(struct ui_panel *);
 
+void ui_panel_solve(struct ui_panel *, struct rect area);
 void ui_panel_render(struct ui_panel *, struct rect area);

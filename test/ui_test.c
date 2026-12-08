@@ -39,6 +39,7 @@ static void ui_test_end(void)
 #include "ui/clipboard_test.c"
 #include "ui/color_test.c"
 #include "ui/dropdown_test.c"
+#include "ui/file_dialog_test.c"
 #include "ui/focus_test.c"
 #include "ui/input_test.c"
 #include "ui/label_test.c"
@@ -46,6 +47,7 @@ static void ui_test_end(void)
 #include "ui/link_test.c"
 #include "ui/list_test.c"
 #include "ui/menu_test.c"
+#include "ui/modal_test.c"
 #include "ui/overlay_test.c"
 #include "ui/panel_test.c"
 #include "ui/progress_test.c"
@@ -73,6 +75,7 @@ int main(int argc, char **argv)
         test_suite(clipboard),
         test_suite(color),
         test_suite(dropdown),
+        test_suite(file_dialog),
         test_suite(focus),
         test_suite(input),
         test_suite(label),
@@ -80,6 +83,7 @@ int main(int argc, char **argv)
         test_suite(link),
         test_suite(list),
         test_suite(menu),
+        test_suite(modal),
         test_suite(overlay),
         test_suite(panel),
         test_suite(progress),

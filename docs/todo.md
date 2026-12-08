@@ -27,25 +27,6 @@ panel-owned pooled layout nodes, borrowed static strings/tooltips, `const` style
 pointers, recycled scratch buffers). Defer `ux.c` safe-area slot rework and
 movable panels (only modals float; panel resizing uses `ui_splitter`).
 
-- **`[neon]` Implement new editor & desktop widgets**:
-  - `ui_checkbox`, `ui_sep` (auto-oriented hairline), `ui_section` (collapsible
-    inspector block), `ui_progress` (determinate & motivated indeterminate via
-    `engine_wake_at()`), and `ui_splitter` (draggable pane resizer with min/max
-    clamp and double-click reset).
-  - `ui_slider`: unified Blender-style numeric bar / scrubber (bounded fill bar
-    + unbounded drag scrubber, `Shift` fine / `Ctrl` snap, click/double-click
-    inline numeric edit).
-  - `ui_menu` + shared pooled `ui_context_menu` (icons, structured `ui_shortcut`
-    match/format hints, checkable/radio items, disabled/danger states,
-    separators, keyboard nav, nested submenus) and `ui_dropdown` backed by
-    `ui_menu`.
-  - `ui_color`: swatch (+ optional hex input) opening an overlay popover with
-    GPU `render_mesh()` 2D SV square, Hue/Alpha bars, RGB/HSV/Hex inputs,
-    caller-curated swatch presets, and recent colors.
-  - `ui_modal` (dimmed backdrop, focus trap, confirm/alert helpers) and
-    `ui_file_dialog` (Open File, Save File, Pick Folder; editable
-    path/breadcrumb bar, Quick Places sidebar, extension filter dropdown,
-    hidden-files toggle, New Folder, and Save overwrite confirmation).
 - **`[neon]` Minimal `ux` migration, `ux_showcase`, & visual review `ux_script` suite**:
   - Update [`ux_toolbar.c`](../src/ux/ux_toolbar.c) and
     [`ux_light.c`](../src/ux/ux_light.c) cleanly onto the new APIs (icon buttons,

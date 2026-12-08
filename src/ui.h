@@ -41,3 +41,5 @@
 #include "ui/ui_menu.h"
 #include "ui/ui_dropdown.h"
 #include "ui/ui_color.h"
+#include "ui/ui_modal.h"
+#include "ui/ui_file_dialog.h"

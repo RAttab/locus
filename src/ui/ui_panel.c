@@ -341,6 +341,17 @@ static void ui_panel_render_titlebar(
     });
 }
 
+void ui_panel_solve(struct ui_panel *panel, struct rect area)
+{
+    assert(panel);
+    if (!panel->w.visible) {
+        panel->content = rect_nil();
+        return;
+    }
+    ui_panel_compute_rects(panel, area);
+    ui_layout_solve(&panel->layout, panel->content);
+}
+
 void ui_panel_render(struct ui_panel *panel, struct rect area)
 {
     assert(panel);

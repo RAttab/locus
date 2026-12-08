@@ -156,6 +156,24 @@ struct ui_color_style
     struct rgba slot_empty_bg, slot_empty_border, reticle_outer, reticle_inner;
 };
 
+struct ui_modal_style
+{
+    struct ui_panel_style panel;
+    struct dim default_size;
+    struct dim confirm_size;
+    unit min_w, min_h;
+    unit max_margin;
+    unit body_gap, btn_gap;
+};
+
+struct ui_file_dialog_style
+{
+    struct dim default_size;
+    unit places_w, places_min, places_max;
+    unit row_h;
+    unit gap, bar_gap;
+};
+
 
 // -----------------------------------------------------------------------------
 // style singleton
@@ -277,6 +295,9 @@ extern struct ui_style
     {
         struct ui_panel_style docked, framed, menu;
     } panel;
+
+    struct ui_modal_style modal;
+    struct ui_file_dialog_style file_dialog;
 
 } ui_st;
 

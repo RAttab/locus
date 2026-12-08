@@ -476,6 +476,35 @@ static void ui_style_init_widgets(struct ui_style *s)
         .reticle_outer = s->rgba.bg.canvas,
         .reticle_inner = s->rgba.fg.strong,
     };
+
+    s->file_dialog = (struct ui_file_dialog_style) {
+        .default_size = make_dim(680, 440),
+        .places_w = 140,
+        .places_min = 90,
+        .places_max = 260,
+        .row_h = s->metric.row_h,
+        .gap = s->gap.md,
+        .bar_gap = s->gap.sm,
+    };
+}
+
+static void ui_style_init_modal(struct ui_style *s)
+{
+    s->modal = (struct ui_modal_style) {
+        .panel = s->panel.framed,
+        .default_size = make_dim(420, 180),
+        .confirm_size = make_dim(380, 140),
+        .min_w = 180,
+        .min_h = 90,
+        .max_margin = 32,
+        .body_gap = s->gap.lg,
+        .btn_gap = s->gap.sm,
+    };
+    s->modal.panel.radius = s->radius.popup;
+    s->modal.panel.bg = s->rgba.bg.panel;
+    s->modal.panel.border = s->rgba.border.strong;
+    s->modal.panel.head.font = s->font.bold;
+    s->modal.panel.focused.font = s->font.bold;
 }
 
 void ui_style_init(void)
@@ -492,6 +521,7 @@ void ui_style_init(void)
     ui_tooltip_style_default(s);
     ui_scroll_style_default(s);
     ui_panel_style_default(s);
+    ui_style_init_modal(s);
 }
 
 void ui_init(void)

@@ -81,6 +81,12 @@ size_t path_parent(char *dst, size_t cap, const char *path)
     return n;
 }
 
+bool path_cwd(char *dst, size_t cap)
+{
+    if (!dst || !cap) return false;
+    return getcwd(dst, cap) != nullptr;
+}
+
 bool dir_create(const char *path)
 {
     if (!path || !path[0]) return false;
@@ -96,28 +102,54 @@ struct dir_it
 {
     DIR *dir;
     struct dirent *entry;
+    bool show_hidden;
 
     char *it, *end;
     char file[PATH_MAX];
 };
 
-struct dir_it *dir_it_open(const char *path)
+static struct dir_it *dir_it_open_impl(
+        const char *path, bool show_hidden, bool required)
 {
-    struct dir_it *it = mem_alloc_t(it);
+    if (!path || !path[0]) {
+        if (required) fail("can't open empty dir path");
+        return nullptr;
+    }
 
-    it->dir = opendir(path);
-    if (!it->dir) failf_errno("can't open dir: %s", path);
+    DIR *dir = opendir(path);
+    if (!dir) {
+        if (required) failf_errno("can't open dir: %s", path);
+        return nullptr;
+    }
 
     size_t len = strnlen(path, PATH_MAX);
-    if (len + 1 >= sizeof(it->file))
-        failf("overly long dir path: %zu >= %zu", len + 1, sizeof(it->file));
+    bool add_slash = (len == 0 || path[len - 1] != '/');
+    if (len + (size_t) add_slash >= PATH_MAX) {
+        closedir(dir);
+        if (required) failf("overly long dir path: %zu >= %d", len + 1, PATH_MAX);
+        return nullptr;
+    }
+
+    struct dir_it *it = mem_alloc_t(it);
+    it->dir = dir;
+    it->show_hidden = show_hidden;
     memcpy(it->file, path, len);
 
     it->it = it->file + len;
     it->end = it->file + sizeof(it->file);
-    *(it->it) = '/'; it->it++;
+    if (add_slash) *(it->it++) = '/';
 
     return it;
+}
+
+struct dir_it *dir_it_open(const char *path)
+{
+    return dir_it_open_impl(path, false, true);
+}
+
+struct dir_it *dir_it_open_opt(const char *path, bool show_hidden)
+{
+    return dir_it_open_impl(path, show_hidden, false);
 }
 
 void dir_it_close(struct dir_it *it)
@@ -127,12 +159,19 @@ void dir_it_close(struct dir_it *it)
     mem_free(it);
 }
 
+static bool dir_it_skip(const struct dir_it *it, const char *name)
+{
+    if (name[0] != '.') return false;
+    if (!it->show_hidden) return true;
+    return name[1] == '\0' || (name[1] == '.' && name[2] == '\0');
+}
+
 bool dir_it_next(struct dir_it *it)
 {
     it->entry = nullptr;
     do {
         it->entry = readdir(it->dir);
-    } while (it->entry && it->entry->d_name[0] == '.');
+    } while (it->entry && dir_it_skip(it, it->entry->d_name));
     if (!it->entry) return false;
 
     size_t len = strlen(it->entry->d_name); // the dirent struct enforces a 256 limit

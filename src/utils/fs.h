@@ -15,6 +15,7 @@ bool path_is_file(const char *path);
 size_t path_concat(char *dst, size_t len, const char *base, const char *sub);
 size_t path_parent(char *dst, size_t cap, const char *path);
 const char *path_home(void);
+bool path_cwd(char *dst, size_t cap);
 bool dir_create(const char *path);
 
 
@@ -26,6 +27,7 @@ struct dir_it;
 
 void dir_it_close(struct dir_it *);
 locus_alloc(dir_it_close) struct dir_it *dir_it_open(const char *path);
+locus_alloc(dir_it_close) struct dir_it *dir_it_open_opt(const char *path, bool show_hidden);
 
 bool dir_it_next(struct dir_it *);
 const char *dir_it_name(struct dir_it *);

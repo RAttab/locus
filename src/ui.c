@@ -36,3 +36,6 @@
 #include "ui/ui_menu.c"
 #include "ui/ui_dropdown.c"
 #include "ui/ui_color.c"
+#include "ui/ui_modal.c"
+#include "ui/ui_file_dialog_fs.c"
+#include "ui/ui_file_dialog.c"
