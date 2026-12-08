@@ -10,6 +10,8 @@
 // References:
 // - Eberly (2002/2008), "Triangulation by Ear Clipping", Geometric Tools
 //   (rightmost-first hole bridging & visibility lemma).
+// - Jeannerod, Louvet, Muller (2013), "Further analysis of Kahan's algorithm
+//   for the accurate computation of 2x2 determinants", Math. Comp. 82(284).
 //
 // See algos/polygons.html (2. Triangulation with Holes (Eberly Bridging + Ear-Clipping + Morton Z)).
 
@@ -107,12 +109,26 @@ static inline double tri_orient_tol(struct pt a, struct pt b, struct pt c)
     return locus_max(tri_orient_eps(a, b, c), 1e-13 * s1);
 }
 
+// Kahan's FMA 2x2 determinant (u.x * v.y - u.y * v.x): <= 2 ULP relative error
+// and exact sign independent of compiler FMA contraction (Jeannerod et al. 2013).
+static inline double tri_cross_exact(struct pt u, struct pt v)
+{
+    double w = u.y * v.x;
+    return fma(u.x, v.y, -w) + fma(-u.y, v.x, w);
+}
+
+static inline double tri_orient(struct pt a, struct pt b, struct pt c)
+{
+    return tri_cross_exact(pt_sub(b, a), pt_sub(c, a));
+}
+
 // Vertex-anchored turn cross product (a - prev) x (next - a): mathematically equal
-// to pt_orient(prev, a, next), avoiding catastrophic cancellation when one edge
-// is ~1e-9 and the other is O(1).
+// to tri_orient(prev, a, next), avoiding catastrophic cancellation when one edge
+// is ~1e-9 and the other is O(1), while Kahan's FMA determinant also preserves
+// exact sign on O(1) antiparallel hairline spikes (~1e-9 chord).
 static inline double tri_turn_orient(struct pt prev, struct pt a, struct pt next)
 {
-    return pt_cross(pt_sub(a, prev), pt_sub(next, a));
+    return tri_cross_exact(pt_sub(a, prev), pt_sub(next, a));
 }
 
 // Returns true iff ray a -> b lies inside the interior sector at vertex a
@@ -125,8 +141,8 @@ static bool tri_locally_inside(const struct tri_node *pool, uint32_t a_idx, uint
     struct pt next = tri_node_pt(pool, pool[a_idx].next);
 
     if (tri_turn_orient(prev, a, next) >= 0.0)
-        return pt_orient(a, b, prev) >= 0.0 && pt_orient(a, next, b) >= 0.0;
-    return pt_orient(a, b, prev) >= 0.0 || pt_orient(a, next, b) >= 0.0;
+        return tri_orient(a, b, prev) >= 0.0 && tri_orient(a, next, b) >= 0.0;
+    return tri_orient(a, b, prev) >= 0.0 || tri_orient(a, next, b) >= 0.0;
 }
 
 
@@ -347,7 +363,7 @@ static inline bool tri_pt_hits_bridge(
     if (pt_eq(p, k) || pt_eq(p, m_pt)) return false;
     if ((m_pt.x > k.x) ? (p.x <= k.x) : (p.x < k.x)) return false;
     return pt_dot(pt_sub(p, k), d_km) > 0.0 &&
-           fabs(pt_orient(k, m_pt, p)) <= tri_orient_tol(k, m_pt, p);
+           fabs(tri_orient(k, m_pt, p)) <= tri_orient_tol(k, m_pt, p);
 }
 
 // Phase 3: tightens visibility along (K, M) against any crossing outer edge or

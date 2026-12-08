@@ -942,6 +942,82 @@ static void t_tri_precision_and_bridging_regression(void)
         expect(poly_triangulate(&p, &mesh));
         tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
     }
+
+    // 16. Antiparallel 1-grid-unit hairline spike from snap-rounded boolean union
+    //     (id:000000): O(1) edges (30,30)->(52.86,7.14)->(30,30) with ~1e-9 chord
+    //     cancel to 0.0 in naive u.x*v.y - u.y*v.x at -O1 without FMA. Kahan's
+    //     FMA determinant in tri_turn_orient() preserves the exact +8.67e-19 turn.
+    {
+        static const struct pt outer[] = {
+            { -90.0, -90.0 },
+            { 30.000000009313226, -39.999999981373549 },
+            { 30.000000009313226, 29.999999920837581 },
+            { 52.85714291036129, 7.1428571082651615 },
+            { 25.55555553175509, 34.444444486871362 },
+            { 25.55555553175509, 34.444444398395717 },
+            { 29.999999920837581, 30.000000009313226 },
+            { 20.000000023283064, 30.000000009313226 },
+            { 20.000000023283064, 20.000000023283064 },
+            { 9.9999999487772584, 20.000000023283064 },
+            { 19.99999993480742, 30.000000009313226 },
+            { 10.000000037252903, 30.000000009313226 },
+            { 10.000000037252903, 49.999999892897904 },
+            { 24.999999972060323, 35.000000046566129 },
+            { -21.250000018626451, 81.250000037252903 },
+            { 10.000000037252903, 88.461538525298238 },
+            { 10.000000037252903, 90.000000013969839 },
+            { 16.666666665114462, 90.000000013969839 },
+            { 59.99999996740371, 100.0 },
+            { -33.750000023283064, 93.750000041909516 },
+            { -39.999999981373549, 100.0 },
+            { -41.886792471632361, 93.207547194324434 },
+            { -90.0, 90.000000013969839 },
+            { -46.779660978354514, 75.59322034008801 },
+            { -46.84931502211839, 75.342465764842927 },
+            { -46.363636464811862, 75.454545472748578 },
+            { -3.7252902984619141e-08, 59.99999996740371 },
+            { 9.9999998603016138, 50.000000069849193 },
+            { -49.740259717218578, 64.935064986348152 },
+            { -90.0, -80.000000013969839 },
+            { -49.99999996740371, -39.999999981373549 },
+            { -39.999999981373549, -39.999999981373549 },
+        };
+        static const struct pt hole[] = {
+            { 9.9999999487772584, 9.9999999487772584 },
+            { 9.9999999487772584, 10.000000037252903 },
+            { 10.000000037252903, 10.000000037252903 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+        poly_add_ring(&p, hole, array_len(hole), poly_ring_hole);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-4, true);
+    }
+
+    // 17. Strictly simple all-integer polygon whose only two initial ears
+    //     (30,9) and (4,6) expose two exact zero-turn 180-deg spikes (0,0) and
+    //     (40,0), stalling all ear/crossing/diagonal passes even in exact
+    //     arithmetic; safety-net recovery must drop a zero-turn spike rather
+    //     than reflex corner (20,20) (which would invent +400 phantom area).
+    {
+        static const struct pt outer[] = {
+            { 30.0, 9.0 },
+            { 40.0, 0.0 },
+            { 18.0, 22.0 },
+            { 10.0, 10.0 },
+            { 4.0, 6.0 },
+            { 0.0, 0.0 },
+            { 20.0, 20.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, outer, array_len(outer), poly_ring_outer);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&p, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-9, true);
+    }
 }
 
 

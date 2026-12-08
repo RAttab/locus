@@ -123,14 +123,14 @@ static bool tri_ray_in_open_wedge(
     if (pt_eq(q, r_cw) || pt_eq(q, r_ccw)) return false;
     double tol_cw = strict ? 0.0 : tri_orient_eps(v, r_cw, q);
     double tol_ccw = strict ? 0.0 : tri_orient_eps(v, q, r_ccw);
-    return pt_orient(v, r_cw, q) > tol_cw && pt_orient(v, q, r_ccw) > tol_ccw;
+    return tri_orient(v, r_cw, q) > tol_cw && tri_orient(v, q, r_ccw) > tol_ccw;
 }
 
 static bool tri_ray_along_dir(
         struct pt v, struct pt r, struct pt q, bool strict)
 {
     double tol = strict ? 0.0 : tri_orient_eps(v, r, q);
-    if (fabs(pt_orient(v, r, q)) > tol) return false;
+    if (fabs(tri_orient(v, r, q)) > tol) return false;
     return pt_dot(pt_sub(r, v), pt_sub(q, v)) > 0.0;
 }
 
@@ -166,9 +166,9 @@ static bool tri_invades_ear(
     if (pt_eq(p, b)) return tri_pinch_invades_corner(pool, p_idx, b, c, a, strict);
     if (pt_eq(p, c)) return tri_pinch_invades_corner(pool, p_idx, c, a, b, strict);
 
-    double o_ab = pt_orient(a, b, p);
-    double o_bc = pt_orient(b, c, p);
-    double o_ca = pt_orient(c, a, p);
+    double o_ab = tri_orient(a, b, p);
+    double o_bc = tri_orient(b, c, p);
+    double o_ca = tri_orient(c, a, p);
 
     // Any vertex strictly inside (a, b, c) invalidates the ear even if locally
     // convex (e.g. a narrow sliver turning back inside a triangle corner).
@@ -260,7 +260,7 @@ static void tri_emit_cw(
         struct mesh *out, const struct tri_node *pool,
         uint32_t a, uint32_t b, uint32_t c)
 {
-    double o = pt_orient(
+    double o = tri_turn_orient(
             tri_node_pt(pool, a), tri_node_pt(pool, b), tri_node_pt(pool, c));
     if (o < 0.0) { uint32_t t = b; b = c; c = t; }
     arr_push(&out->elems, pool[a].orig_idx);
@@ -493,6 +493,52 @@ static bool tri_collapse_pinch_pair(
     return true;
 }
 
+// Final safety net for a stalled ring: drops the vertex with minimum
+// |tri_turn_orient(prev, v, next)| (preferring exact zero-turn 180-deg spikes,
+// then exact smooth collinear vertices, else minimum area perturbation) so n
+// strictly decreases without discarding a high-area reflex corner.
+static void tri_drop_min_turn_vert(
+        struct tri_node *pool, uint32_t *ear, uint32_t *n, bool z_indexed)
+{
+    uint32_t best = *ear;
+    double best_abs = INFINITY;
+
+    uint32_t cur = *ear;
+    for (uint32_t i = 0; i < *n; ++i) {
+        struct pt a = tri_node_pt(pool, pool[cur].prev);
+        struct pt b = tri_node_pt(pool, cur);
+        struct pt c = tri_node_pt(pool, pool[cur].next);
+        double abs_o = fabs(tri_turn_orient(a, b, c));
+        if (abs_o == 0.0) {
+            if (pt_dot(pt_sub(a, b), pt_sub(c, b)) > 0.0) {
+                best = cur;
+                break;
+            }
+            if (best_abs > 0.0) {
+                best_abs = 0.0;
+                best = cur;
+            }
+        }
+        else if (abs_o < best_abs) {
+            best_abs = abs_o;
+            best = cur;
+        }
+        cur = pool[cur].next;
+    }
+
+    uint32_t prev = pool[best].prev;
+    uint32_t nxt = pool[best].next;
+    tri_unlink_node(pool, best, z_indexed);
+    (*n)--;
+    if (*n > 1 && pt_eq(tri_node_pt(pool, prev), tri_node_pt(pool, nxt))) {
+        uint32_t nxt2 = pool[nxt].next;
+        tri_unlink_node(pool, nxt, z_indexed);
+        (*n)--;
+        nxt = nxt2;
+    }
+    *ear = nxt;
+}
+
 static void tri_earcut_loop(
         tri_node_arr *pool, uint32_t ear, uint32_t n,
         tri_job_arr *stack, size_t *steps, size_t max_steps, struct mesh *out)
@@ -529,11 +575,9 @@ static void tri_earcut_loop(
         }
         if (tri_split_diagonal(pool, ear, n, stack)) return;
 
-        // Final safety net: drop stuck vertex so n strictly decreases.
-        uint32_t nxt = pool->v[ear].next;
-        tri_unlink_node(pool->v, ear, z_indexed);
-        n--;
-        ear = nxt;
+        // Final safety net: drop minimum-turn vertex (zero-area collinear/spike
+        // vertices first) so n strictly decreases with minimal area distortion.
+        tri_drop_min_turn_vert(pool->v, &ear, &n, z_indexed);
         stop = ear;
     }
 
