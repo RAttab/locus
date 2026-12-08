@@ -36,7 +36,9 @@ section when empty). Tasks are tagged by execution tier (see
     - **Modal dialog boxes** (dimmed backdrop, focus trap, confirm/cancel/alert
       flows for New Map, Export, and unsaved-changes prompts).
     - **Checkboxes & toggle buttons** (snap-to-grid, occluder flags, layer
-      visibility/lock, active tool states).
+      visibility/lock, active tool states; replace the temporary one-off button
+      style overrides in [`ux_light_update_ui()`](../src/ux/ux_light.c) with the
+      shared toggle widget / `ui_st` active style).
     - **Sliders & numeric scrubbers** (opacity, stroke width, rotation, light
       radius/height/intensity).
     - **Dropdown / combo selectors & popup/context menus** (blend modes, font
@@ -47,6 +49,20 @@ section when empty). Tasks are tagged by execution tier (see
   - Define visual refresh parameters in [`ui_style.c`](../src/ui/ui_style.c)
     using `render_rect()` SDF primitives (rounded corners, inset borders,
     spacing, focus/hover polish).
+  - Design proper slot/safe-area layout in [`ux.c`](../src/ux/ux.c) so
+    `ux_slot_back` views receive (or can query) the current-frame area
+    unoccluded by `toolbar`, `status`, `left`, and `right` panels—replacing the
+    ad-hoc sibling-panel probing in
+    [`ux_light_compute_layout()`](../src/ux/ux_light.c).
+  - Bake mock/non-GL fallback handling into the `ui`/`engine` rendering
+    framework so `src/ux/` views never branch on `engine_has_gl()` directly
+    (removing the guard in [`ux_light_render_canvas()`](../src/ux/ux_light.c)).
+  - Look into improvements to the event interface
+    ([`events.h`](../src/engine/events.h)) for cleaner, less boilerplate-heavy
+    use in `ui` and `ux`.
+  - Design contextual menus (right-click popups / context-sensitive action
+    menus) and interactive panel resizing (draggable docked panel edges /
+    splitter handles in [`ui_panel`](../src/ui/ui_panel.h)).
 - **`[neon]` Implement UI modernization, new widgets, & visual review `ux_script` suite**:
   - Implement the approved SVG/icon library, button/label image support,
     universal tooltips, new widgets (progress bar, modals, checkboxes, sliders,

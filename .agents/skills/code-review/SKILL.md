@@ -35,6 +35,8 @@ Pre-gate review runs as **three parallel `pro` tracks** over `master..<stage>` s
 - `ui_panel_render()` leaves 3 layers pushed for `ux_render()` to pop; all other widgets balance their own `render_layer_push/pop` and `render_clip_push/pop`.
 - Focusable widgets register in `ui_focus` in logical Tab order and hide cleanly when inactive/switched tabs.
 - `ux_*_elem()` returns `rect_nil()` when hidden and accurate `w.r` when visible; `ux_view_str` / `ux_view_parse` stay symmetric.
+- `struct ux_<name>` groups all `ui_*` widgets (including `panel`) inside an anonymous `struct { ... } ui;` member, separate from view/domain state.
+- Flag one-off per-widget `s.*` color/style overrides inside `src/ux/`; repeated visual states belong in shared `ui_st` presets (`src/ui/ui_style.c`) or dedicated `ui_*` widgets.
 - 1px borders align on pixel centers (use `render_rect` fills/strokes rather than integer-boundary `render_line` hairlines) and look crisp at both 1× and 2× HiDPI.
 
 ### 4. Testing, Fuzzing & Valgrind Hygiene

@@ -144,9 +144,13 @@ current [`ui`](ui.md) and [`utils`](utils.md) APIs (see
   `#include` it in [`ux.c`](ux.c), add `ux_view_<name>` to `enum ux_view` and
   `ux_view_str()`, declare `void ux_<name>_init(struct ux_view_state *);` in
   [`ux/ux.h`](ux/ux.h), and call it from `ux_init()`.
-- **State struct**: `struct ux_<name>` owns `struct ui_panel *panel` (omitted
-  for `ux_slot_back` canvas views), child `ui_*` widgets, and view-local state
-  (active selection ID, toggle flags, camera/scroll caches).
+- **State struct & anonymous `ui` block**: `struct ux_<name>` groups all
+  `ui_*` widgets (including `struct ui_panel *panel` when present, omitted for
+  `ux_slot_back` canvas views) inside an anonymous `struct { ... } ui;` member,
+  separating retained widgets from view-local state (active selection ID, toggle
+  flags, camera/scroll caches) so UI elements never collide with state field
+  names and UI vs. non-UI state is immediately clear at call sites (`ex->ui.name`
+  vs. `ex->selected`).
 - **Section cadence**: Use 80-column dashed banners
   ([`style.md`](../docs/style.md)) in order:
   1. `static` forward declarations for `.fn` callbacks (`_free`, `_show`, `_hide`, `_event`, `_render`)
@@ -163,19 +167,19 @@ current [`ui`](ui.md) and [`utils`](utils.md) APIs (see
   `struct ui_panel *panel = ui_panel_alloc_title(...);` (or
   `ui_panel_alloc_menu(...)`) in a local **before** evaluating `*ux = (struct
   ux_<name>) { ... }` so child `ui_input_new(panel, len)` calls receive the
-  valid pointer (`ux->panel` is still `nullptr` while the compound literal
+  valid pointer (`ux->ui.panel` is still `nullptr` while the compound literal
   evaluates).
-- **Post-literal setup**: Set fill widths (`ui_widget_set_dim(&ux->btn, make_dim(ui_layout_inf, ux->btn.w.size.h));`),
-  alignments (`ux->btn.s.align = ui_align_center;`), static `ui_tabs` entries,
+- **Post-literal setup**: Set fill widths (`ui_widget_set_dim(&ux->ui.btn, make_dim(ui_layout_inf, ux->ui.btn.w.size.h));`),
+  alignments (`ux->ui.btn.s.align = ui_align_center;`), static `ui_tabs` entries,
   and initial `ui_panel_hide(panel)` when starting hidden outside slot
   management.
 - **Tab order**: Register tabbable widgets once during `init` via
   `ui_focus_register(panel, &elem)` or `ui_focus_register_n(panel, elems,
   array_len(elems))`. Because every widget starts with `struct ui_widget w` at
-  offset `0`, pass `&ux->field` directly in `void *elems[]`. Note that
+  offset `0`, pass `&ux->ui.field` directly in `void *elems[]`. Note that
   `ui_input_new(panel, len)` binds `w.panel` for click focus only—inputs still
   need `ui_focus_register*` to join `Tab`/`Shift+Tab` cycling.
-- **Teardown**: `ux_<name>_free(void *state)` calls `ui_panel_free(ux->panel)`,
+- **Teardown**: `ux_<name>_free(void *state)` calls `ui_panel_free(ux->ui.panel)`,
   frees every child widget (`ui_*_free`, `ui_values_free`, `ui_str_free`, and
   view-owned heap buffers), and calls `mem_free(ux)`. `ui_panel_free()` detaches
   child widgets and widget `*_free()` calls `ui_focus_unregister()`, so panel
@@ -195,6 +199,19 @@ current [`ui`](ui.md) and [`utils`](utils.md) APIs (see
     state.
 
 ```c
+struct ux_example
+{
+    struct
+    {
+        struct ui_panel *panel;
+        struct ui_input name;
+        struct ui_button apply;
+        struct ui_list list;
+    } ui;
+
+    uint64_t selected;
+};
+
 void ux_example_init(struct ux_view_state *state)
 {
     struct ui_panel *panel = ui_panel_alloc_title(
@@ -202,14 +219,16 @@ void ux_example_init(struct ux_view_state *state)
 
     struct ux_example *ex = mem_alloc_t(ex);
     *ex = (struct ux_example) {
-        .panel = panel,
-        .name = ui_input_new(panel, 24),
-        .apply = ui_button_new(ui_str_c("apply")),
-        .list = ui_list_new(make_dim(ui_layout_inf, ui_layout_inf), 24),
+        .ui = {
+            .panel = panel,
+            .name = ui_input_new(panel, 24),
+            .apply = ui_button_new(ui_str_c("apply")),
+            .list = ui_list_new(make_dim(ui_layout_inf, ui_layout_inf), 24),
+        },
     };
-    ui_widget_set_dim(&ex->apply, make_dim(ui_layout_inf, ex->apply.w.size.h));
+    ui_widget_set_dim(&ex->ui.apply, make_dim(ui_layout_inf, ex->ui.apply.w.size.h));
 
-    void *focus[] = { &ex->name, &ex->apply, &ex->list };
+    void *focus[] = { &ex->ui.name, &ex->ui.apply, &ex->ui.list };
     ui_focus_register_n(panel, focus, array_len(focus));
 
     *state = (struct ux_view_state) {
@@ -234,12 +253,12 @@ void ux_example_init(struct ux_view_state *state)
 | :--- | :--- | :--- |
 | **Chrome bar** | `ui_panel_alloc_menu(make_dim(ui_layout_inf, ui_st.button.base.height))` | Top/bottom full-width strips; non-focus-stealing. |
 | **Docked panel** | `ui_panel_alloc_title(make_dim(300, ui_layout_inf), ...)` | `ui_panel_alloc_*` adds `2 * panel->s.margin` to finite axes; use `ui_st.pad.box` for inner padding. |
-| **Dynamic width** | `ui_panel_resize(ex->panel, make_dim(w, ui_layout_inf))` | Used by master-detail or drawer panels when detail panes open/close. |
+| **Dynamic width** | `ui_panel_resize(ex->ui.panel, make_dim(w, ui_layout_inf))` | Used by master-detail or drawer panels when detail panes open/close. |
 | **Fill remainder** | `ui_widget_set_dim(&w, make_dim(ui_layout_inf, ...))` or `make_dim(ui_layout_inf, ui_layout_inf)` | Claims remaining row width or layout height inside `ui_layout_add()`. |
 | **Row stacking** | `ui_*_render(..., layout); ... ui_layout_next_row(layout);` | Call `ui_layout_sep_y()` / `ui_layout_sep_row()` only **after** `ui_layout_next_row()` (`row.dim.h == 0`). |
 | **Inline gaps & tabs** | `ui_layout_sep_x()`, `ui_layout_sep_col()`, `ui_layout_sep_cols()`, `ui_layout_tab()`, `ui_layout_mid()` | `ui_layout_tab(layout, col)` requires `ui_layout_left_right`. |
 | **Right-aligned items** | `ui_layout_dir_hori(layout, ui_layout_right_left)` -> render fixed widgets -> restore `ui_layout_left_right` | Render right-pinned buttons **before** a `ui_layout_inf` widget on the same row so the fill widget claims leftover width. |
-| **Panes & scroll** | `ui_layout_split_x(layout, w)`, `ui_layout_split_y(layout, h)`, `ui_layout_inner(layout)` | Wrap scrollable lists/grids with `inner = ui_scroll_render(&ex->scroll, layout); if (ui_layout_is_nil(inner)) return;`. |
+| **Panes & scroll** | `ui_layout_split_x(layout, w)`, `ui_layout_split_y(layout, h)`, `ui_layout_inner(layout)` | Wrap scrollable lists/grids with `inner = ui_scroll_render(&ex->ui.scroll, layout); if (ui_layout_is_nil(inner)) return;`. |
 
 - **3-layer panel contract**: `ui_panel_render()` pushes **3 layers** (`bg`,
   `title`, `border`) and leaves them pushed so child widgets draw above panel
@@ -250,7 +269,7 @@ void ux_example_init(struct ux_view_state *state)
   `render()`. Hidden widgets (`!w.visible`) return immediately without advancing
   `layout` or touching layers.
 - **Collapsible sections**: Group collapsible controls in `void *section[] = {
-  &ex->a, &ex->b };` and toggle with `ui_widget_visible_n(section,
+  &ex->ui.a, &ex->ui.b };` and toggle with `ui_widget_visible_n(section,
   array_len(section), open)`. Pre-registering section widgets via
   `ui_focus_register_n()` causes `ui_focus_cycle()` to skip collapsed widgets
   and restore exact Tab order on expand.
@@ -264,6 +283,12 @@ void ux_example_init(struct ux_view_state *state)
 - **`ui_str` choice**: Use `ui_str_c("literal")` / `ui_str_s(...)` for constant
   text (zero allocation) and `ui_str_v(cols)` for dynamic value fields so column
   widths stay fixed across updates.
+- **Avoid one-off widget style overrides**: Do not hardcode ad-hoc RGB colors or
+  per-widget `s.idle` / `s.hover` mutations inside `ux_*_update()` (or
+  view-local code). Whenever a visual state repeats across controls (e.g.,
+  active/toggled buttons, warning badges, selected states), define a shared
+  preset in [`ui_style.c`](ui/ui_style.c) (`ui_st`) or a dedicated `ui_*`
+  widget rather than overriding styles per view.
 - **Formatting & nil states**: Mutate owned strings with `ui_set(&elem)` (clears
   `w.disabled` and returns `struct strbuf *`) + `strbuf_setf()`, `strbuf_set()`,
   `strbuf_set_cstr()`, `strbuf_utoa()`, `strbuf_utox()`, or `strbuf_scaled()`.
@@ -288,7 +313,7 @@ void ux_example_init(struct ux_view_state *state)
   `ux_slot_back`.
 - **Recommended `event()` order**:
   1. Guard on empty/inactive state.
-  2. Handle panel-scoped shortcuts (`if (ui_focus_panel() == ex->panel)`),
+  2. Handle panel-scoped shortcuts (`if (ui_focus_panel() == ex->ui.panel)`),
      calling `ev_consume_key(ev)` on matches (`ui_input_event()` leaves
      `Escape`, `Tab`, and unmapped `Ctrl+<key>` unconsumed).
   3. Process child widget events (`ui_input_event()`, `ui_button_event()`,
@@ -305,7 +330,7 @@ void ux_example_init(struct ux_view_state *state)
   - `Escape` blurs a focused input/sub-mode (`ui_focus_release(panel, elem)`)
     first, or closes/hides a transient panel (`ux_hide(view)`).
   - `Alt+<key>` is reserved for global shortcuts in `ux_event_shortcuts()`;
-    `Ctrl+<key>` is panel-scoped (`ui_focus_panel() == ux->panel`, alongside
+    `Ctrl+<key>` is panel-scoped (`ui_focus_panel() == ux->ui.panel`, alongside
     `Ctrl+C`/`Ctrl+V` inside `ui_input`).
 - **Canvas hover isolation**: Background views in `ux_slot_back` check
   `ux_cursor_panel()` during `render()` (and rely on `ux_event()`'s

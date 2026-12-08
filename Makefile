@@ -135,7 +135,9 @@ $(PREFIX)/obj/%-main.o: src/%/main.c
 # -----------------------------------------------------------------------------
 
 $(shell mkdir -p $(PREFIX)/shaders/)
-SHADERS := $(foreach shader,$(wildcard res/shaders/*),$(PREFIX)/shaders/$(notdir $(shader)).glsl)
+SHADER_EXTS := vert frag geom comp
+SHADER_SRCS := $(wildcard $(foreach ext,$(SHADER_EXTS),res/shaders/*.$(ext)))
+SHADERS := $(foreach shader,$(SHADER_SRCS),$(PREFIX)/shaders/$(notdir $(shader)).glsl)
 shaders: $(SHADERS)
 
 $(PREFIX)/shaders/%.glsl: res/shaders/%

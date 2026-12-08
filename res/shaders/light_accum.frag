@@ -338,28 +338,28 @@ float box_exit_dist(vec2 p, vec2 v, vec2 bmin, vec2 bmax, vec2 min_adv)
 }
 
 // Tevs, Ihrke & Seidel (I3D 2008) conservative max-height mip pyramid leap
-// (Section 4.3). Descends `m` from current level toward 0 until the mip cell's
+// (Section 4.3). Descends `mip` from current level toward 0 until the mip cell's
 // conservative `h_mip` [world] lies at or below the ray's minimum penumbra-lower
 // elevation across `[s, s_next]`. On clear cell: leaps `s` past the cell exit,
-// promotes `m = min(m + 1, max_mip)`, and returns true. Returns false if `m == 0`
-// is reached (caller must evaluate level-0 texel `p0`).
+// promotes `mip = min(mip + 1, max_mip)`, and returns true. Returns false if
+// `mip == 0` is reached (caller must evaluate level-0 texel `p0`).
 bool leap_mip_cell(
         vec2 pos_tex0, vec2 v_tex0, ivec2 size0, ivec2 p0,
         float z_recv, float net_slope, float eps_z, float delta_s,
         float s_limit, int max_mip,
-        inout float s, inout int m, inout bool on_self)
+        inout float s, inout int mip, inout bool on_self)
 {
     // Minimum texel-space escape prevents floating-point stall right on cell borders.
     vec2 min_adv = 4e-6 * max(abs(pos_tex0), vec2(1.0));
-    while (m > 0) {
-        ivec2 mip_sz = textureSize(u_height_tex, m);
-        ivec2 cell = min(p0 >> m, mip_sz - 1);
-        float h_mip = texelFetch(u_height_tex, cell, m).r; // [world] max height in cell
+    while (mip > 0) {
+        ivec2 mip_sz = textureSize(u_height_tex, mip);
+        ivec2 cell = min(p0 >> mip, mip_sz - 1);
+        float h_mip = texelFetch(u_height_tex, cell, mip).r; // [world] max height in cell
 
         // Level-0 texel span covered by `cell`; edge cells absorb odd-dimension
         // overhang (matching light_mip.frag) up to `size0`.
-        ivec2 lo = cell << m;
-        ivec2 hi = mix((cell + 1) << m, size0, equal(cell, mip_sz - 1));
+        ivec2 lo = cell << mip;
+        ivec2 hi = mix((cell + 1) << mip, size0, equal(cell, mip_sz - 1));
 
         // Distance [world] to exit this mip cell plus tiny 0.05 texel nudge so the
         // next iteration lands cleanly inside the adjacent cell.
@@ -372,10 +372,10 @@ bool leap_mip_cell(
         if (h_mip <= max(z_lo_min, 0.0)) {
             if (h_mip < z_recv - eps_z) on_self = false;
             s = s_next;
-            m = min(m + 1, max_mip);
+            mip = min(mip + 1, max_mip);
             return true;
         }
-        m--;
+        mip--;
     }
     return false;
 }
@@ -424,7 +424,7 @@ float march_height_field(
     // Ray velocity in bottom-up mip-0 texel space (note Y flip from Y-down world).
     vec2 texel_world = u_pad_rect.zw / vec2(size0); // [world/texel]
     vec2 v_tex0 = vec2(d_hat.x / texel_world.x, -d_hat.y / texel_world.y);
-    int m = min(3, max_mip);
+    int mip = min(3, max_mip);                      // current height-pyramid mip level (starts at 8x8)
     float occ_max = 0.0;                            // [0..1] max blocker prevents double-darkening
     float net_slope = slope - pen_slope;
     bool on_self = (z_recv > 0.0);                  // receiver clearance while still on own top
@@ -438,7 +438,7 @@ float march_height_field(
         vec2 pos_tex0 = huv * vec2(size0);          // [texel] continuous mip-0 coord
         ivec2 p0 = clamp(ivec2(pos_tex0), ivec2(0), size0 - 1);
         if (leap_mip_cell(pos_tex0, v_tex0, size0, p0, z_recv, net_slope, eps_z,
-                          delta_s, s_limit, max_mip, s, m, on_self))
+                          delta_s, s_limit, max_mip, s, mip, on_self))
         {
             continue;
         }
@@ -454,7 +454,7 @@ float march_height_field(
         }
 
         s += delta_s;
-        m = min(m + 1, max_mip);
+        mip = min(mip + 1, max_mip);
     }
 
     return 1.0 - occ_max;
