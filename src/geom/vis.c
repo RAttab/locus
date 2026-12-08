@@ -103,7 +103,8 @@ static int vis_tree_cmp_vals(
 
     struct vis_seg_w sa = ctx->segs[ia];
     struct vis_seg_w sb = ctx->segs[ib];
-    if (pt_eq(sa.a, sb.a)) return vis_cmp_turn(ctx->u, sa, sb, ia, ib, false);
+    if (!ctx->at_umin && pt_eq(sa.a, sb.a))
+        return vis_cmp_turn(ctx->u, sa, sb, ia, ib, false);
 
     if (ctx->at_umin) {
         struct pt pa = sa.end_at_umin ? sa.b : sa.a;

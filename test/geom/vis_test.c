@@ -1097,6 +1097,72 @@ static void t_vis_reg_hot_cluster_converge(void)
     vis_check_reg_case(test_loc_here(), pt_nil(), segs_umin, array_len(segs_umin), opts_umin);
 }
 
+static void t_vis_reg_umin_dedup_flags(void)
+{
+    // AFL++ round 5 (id:000000): len=0 combined circle + bounds enclosure under
+    // rotated spotlight cone (a_min = 3*pi/4) where a circle chord endpoint
+    // sits <= 0.5 ULP past u_min; vis_dedup_segs() must not merge the [a, 2*pi]
+    // and [0, b] pieces sharing (a, b) into one full-circle spanning segment.
+    struct pt orig0 = make_pt(-55.692401960781723, -120.28523837234464);
+    struct vis_opts opts0 = {
+        .bounds = make_bbox(
+                -112.71200980421824, -157.00818290882728,
+                -25.692401960781723, -90.285238372344494),
+        .max_radius = 77.803921568627445,
+        .dir = 3.9269908169872414,
+        .spread = 1.5707963267948966,
+        .tol = 0.25,
+    };
+    vis_check_reg_case(test_loc_here(), orig0, nullptr, 0, opts0);
+
+    // AFL++ round 5 (id:000001): max_radius-only enclosure with crossing walls
+    // under rotated cone (a_min = 3*pi/4) triggering post-u_min dedup with a
+    // <= 0.5-ULP end_at_umin circle chord.
+    struct pt orig1 = make_pt(-187.4621108174324, -191.86274509797104);
+    struct vis_opts opts1 = {
+        .max_radius = 12.945602238649922,
+        .dir = 3.9269908169872414,
+        .spread = 1.5707963267948966,
+        .tol = 0.25,
+    };
+    struct vis_seg segs1[] = {
+        { make_pt(-147.4621108174324, -311.86274509797101), make_pt(-307.4621108174324, -81.862745097971043) },
+        { make_pt(-87.462110817432404, -161.86274509797104), make_pt(-287.4621108174324, -221.86274509797104) },
+    };
+    vis_check_reg_case(test_loc_here(), orig1, segs1, array_len(segs1), opts1);
+}
+
+static void t_vis_reg_umin_cluster_snap(void)
+{
+    // AFL++ round 5 (id:000045, minimized to 1 wall): wall crosses bounds edge
+    // ~1 ULP past rotated u_min (3*pi/4); post-u_min hot-point clustering snaps
+    // the intersection onto p_cut and collapses the [0, intersection] stub, so
+    // outgoing segments must inherit a_is_zero rather than leaking a sub-ULP gap.
+    struct pt orig45 = make_pt(164.79134547822696, -187.52956464833468);
+    struct vis_opts opts45 = {
+        .bounds = make_bbox(
+                107.77174690466074, -217.52956504810751,
+                259.80479705445987, -157.52956464833468),
+        .max_radius = 188.12508905012567,
+        .dir = 3.9269908169872414,
+        .spread = 1.5707963267948966,
+        .tol = 0.25,
+    };
+    struct vis_seg segs45[] = {
+        { make_pt(194.79134547822696, -167.52956464833468), make_pt(74.791345478226958, -147.52956464833468) },
+    };
+    vis_check_reg_case(test_loc_here(), orig45, segs45, array_len(segs45), opts45);
+
+    // Same corner cluster with an extra crossing near u_min that flips cluster
+    // representative selection onto the p_cut sitting <= 0.5 ULP before u_min:
+    // outgoing edges must inherit a_is_zero without re-splitting in a 32-pass loop.
+    struct vis_seg segs45_rev[] = {
+        { make_pt(194.79134547822696, -167.52956464833468), make_pt(74.791345478226958, -147.52956464833468) },
+        { make_pt(184.79134547822696, -157.52956464833468), make_pt(104.79134547822696, -157.52956464833468) },
+    };
+    vis_check_reg_case(test_loc_here(), orig45, segs45_rev, array_len(segs45_rev), opts45);
+}
+
 static void t_vis_regressions_afl(void)
 {
     t_vis_reg_half_cones();
@@ -1112,6 +1178,8 @@ static void t_vis_regressions_afl(void)
     t_vis_reg_hairline_strict_ear();
     t_vis_reg_large_origin_sub_ulp_cone();
     t_vis_reg_hot_cluster_converge();
+    t_vis_reg_umin_dedup_flags();
+    t_vis_reg_umin_cluster_snap();
 }
 
 static void t_vis_errors_and_split_budget(void)

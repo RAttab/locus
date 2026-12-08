@@ -273,8 +273,10 @@ static void vis_emit_orient_split_umin(
     if (vis_on_umin(s.a, u_min)) s.a_is_zero = true;
     if (vis_on_umin(s.b, u_min)) s.b_is_2pi = true;
     if (s.a_is_zero && s.b_is_2pi) return;
-    if (s.a_is_zero && vis_cross128(u_min, s.b) <= 0) return;
-    if (s.b_is_2pi && vis_cross128(u_min, s.a) >= 0) return;
+    if (s.a_is_zero && vis_dot128(u_min, s.b) > 0 && vis_cross128(u_min, s.b) <= 0)
+        return;
+    if (s.b_is_2pi && vis_dot128(u_min, s.a) > 0 && vis_cross128(u_min, s.a) >= 0)
+        return;
 
     if (s.a_is_zero || s.b_is_2pi ||
         vis_half(s.a, u_min) != 1 || vis_half(s.b, u_min) != 0) {
@@ -320,6 +322,13 @@ static inline void vis_seg_canon_pts(struct vis_seg_w s, struct pt *lo, struct p
     else { *lo = s.b; *hi = s.a; }
 }
 
+static inline uint8_t vis_seg_flags(struct vis_seg_w s)
+{
+    return (uint8_t) ((s.a_is_zero ? 1 : 0) |
+                      (s.b_is_2pi ? 2 : 0) |
+                      (s.end_at_umin ? 4 : 0));
+}
+
 static int vis_cmp_seg_lex(const void *pa, const void *pb)
 {
     struct pt a0, a1, b0, b1;
@@ -327,6 +336,17 @@ static int vis_cmp_seg_lex(const void *pa, const void *pb)
     vis_seg_canon_pts(*(const struct vis_seg_w *) pb, &b0, &b1);
     int c = geom_cmp_pt(a0, b0);
     return c ? c : geom_cmp_pt(a1, b1);
+}
+
+static int vis_cmp_seg_orient(const void *pa, const void *pb)
+{
+    const struct vis_seg_w *a = pa;
+    const struct vis_seg_w *b = pb;
+    int c = geom_cmp_pt(a->a, b->a);
+    if (c != 0) return c;
+    c = geom_cmp_pt(a->b, b->b);
+    if (c != 0) return c;
+    return vis_cmp_u32(vis_seg_flags(*a), vis_seg_flags(*b));
 }
 
 static void vis_dedup_segs(vis_seg_w_arr *segs, bool keep_orient)
@@ -339,19 +359,21 @@ static void vis_dedup_segs(vis_seg_w_arr *segs, bool keep_orient)
                 segs->v[i].a_is_zero = locus_xchg(&segs->v[i].b_is_2pi, segs->v[i].a_is_zero);
             }
         }
+        arr_sort(segs, vis_cmp_seg_lex);
     }
-    arr_sort(segs, vis_cmp_seg_lex);
+    else {
+        arr_sort(segs, vis_cmp_seg_orient);
+    }
 
     size_t write = 0;
     for (size_t i = 0; i < segs->len; ) {
         struct vis_seg_w cur = segs->v[i];
+        uint8_t flags = vis_seg_flags(cur);
         size_t j = i + 1;
         while (j < segs->len &&
                pt_eq(cur.a, segs->v[j].a) &&
-               pt_eq(cur.b, segs->v[j].b)) {
-            cur.a_is_zero |= segs->v[j].a_is_zero;
-            cur.b_is_2pi |= segs->v[j].b_is_2pi;
-            cur.end_at_umin |= segs->v[j].end_at_umin;
+               pt_eq(cur.b, segs->v[j].b) &&
+               (!keep_orient || flags == vis_seg_flags(segs->v[j]))) {
             j++;
         }
         segs->v[write++] = cur;
