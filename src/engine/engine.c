@@ -207,6 +207,7 @@ static void engine_subsystems_init(void)
     events_init();
     shaders_init();
     fonts_init();
+    icons_init();
     render_init();
     ux_init();
     engine.init = true;
@@ -220,6 +221,7 @@ void engine_close(void)
     render_target_free(engine.headless.target);
     engine.headless.target = nullptr;
     render_close();
+    icons_close();
     fonts_close();
     shaders_close();
     events_close();
@@ -296,6 +298,7 @@ void engine_test_close(void)
 {
     atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
     render_close();
+    icons_close();
     fonts_close();
     engine_reset_fields();
 }

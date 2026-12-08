@@ -3,7 +3,7 @@
 Locus is a native Linux x86-64 TTRPG map-making desktop tool written in modern
 GNU C (`-std=gnu23` / C23+, GCC only) and OpenGL 4.5. It compiles as unity
 translation units into a **single portable executable** (`build/locus`) with all
-fonts and shaders baked into `.rodata` via C23 `#embed`.
+fonts, icons, and shaders baked into `.rodata` via C23 `#embed`.
 
 > **Heritage / Git Reference**: Locus was extracted from **Legion**, preserved
 > in local git history at commit `12e8300` (`259a73d~1`). When an architectural
@@ -32,7 +32,7 @@ Read only what your task requires:
 - **Testing rules**: [`test/testing.md`](test/testing.md) — Isolated suites,
   parameterized `check_*` helpers, fuzz/AFL harness, mandatory failure
   assertions, and Valgrind.
-- **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, GLSL 450 shaders,
+- **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, UI icon atlas, GLSL 450 shaders,
   and texture allocation constraints.
 - **Algorithm visual guides**: [`algos/index.html`](algos/index.html) —
   Self-contained offline SVG + MathML references for geometry, rendering, and
@@ -56,7 +56,7 @@ Read only what your task requires:
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state, immediate-layout proportional widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
-- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, one-shot `worker` threads.
+- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads.
 - [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
 
 ## Common Commands
@@ -78,6 +78,8 @@ make afl-<mod> CASE=<case>  # Launch afl-fuzz campaign for a fuzz case
 make analyze                # Run gcc -fanalyzer -fsyntax-only across src/ and test/
 make check                  # Full pre-review gate: all, san, valgrind, and analyze
 make shaders                # Validate GLSL 450 shaders with glslang
+make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
+make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine/icons_db.{h,c}
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.sh     # Verify all relative Markdown links in docs & skills
 ```

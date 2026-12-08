@@ -60,6 +60,38 @@ static void engine_check_px(
     test_scope_pop();
 }
 
+static void engine_check_tex_params(
+        struct test_loc loc,
+        uint32_t tex,
+        GLint exp_fmt,
+        GLint exp_levels,
+        GLint exp_wrap_x,
+        GLint exp_wrap_y,
+        GLint exp_min,
+        GLint exp_mag)
+{
+    test_scope_push(loc, "tex=%u fmt=0x%x levels=%d", tex, (unsigned) exp_fmt, exp_levels);
+    expect_ne(tex, 0U);
+    expect(glIsTexture(tex) == GL_TRUE);
+
+    GLint fmt = 0, levels = 0, wrap_s = 0, wrap_t = 0, min_f = 0, mag_f = 0;
+    glGetTextureLevelParameteriv(tex, 0, GL_TEXTURE_INTERNAL_FORMAT, &fmt);
+    glGetTextureParameteriv(tex, GL_TEXTURE_IMMUTABLE_LEVELS, &levels);
+    glGetTextureParameteriv(tex, GL_TEXTURE_WRAP_S, &wrap_s);
+    glGetTextureParameteriv(tex, GL_TEXTURE_WRAP_T, &wrap_t);
+    glGetTextureParameteriv(tex, GL_TEXTURE_MIN_FILTER, &min_f);
+    glGetTextureParameteriv(tex, GL_TEXTURE_MAG_FILTER, &mag_f);
+
+    expect_eq(fmt, exp_fmt);
+    expect_eq(levels, exp_levels);
+    expect_eq(wrap_s, exp_wrap_x);
+    expect_eq(wrap_t, exp_wrap_y);
+    expect_eq(min_f, exp_min);
+    expect_eq(mag_f, exp_mag);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // suites
@@ -68,6 +100,7 @@ static void engine_check_px(
 #include "engine/events_test.c"
 #include "engine/fonts_test.c"
 #include "engine/headless_test.c"
+#include "engine/icons_test.c"
 #include "engine/light_test.c"
 #include "engine/render_test.c"
 #include "engine/textures_test.c"
@@ -85,6 +118,7 @@ int main(int argc, char **argv)
         test_suite(events),
         test_suite(fonts),
         test_suite(headless),
+        test_suite(icons),
         test_suite(light),
         test_suite(render),
         test_suite(textures),

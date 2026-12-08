@@ -15,8 +15,9 @@ resources baked in.
 - **Print-ready grid & DPI coordinate space**: Map geometry is anchored to a
   physical grid and target print DPI rather than arbitrary screen pixels,
   making print layouts and VTT exports first-class.
-- **Single-file portability**: Fonts and shaders compile straight into `.rodata`
-  via C23 `#embed`; the binary runs without external installation directories.
+- **Single-file portability**: Fonts, UI icons, and shaders compile straight
+  into `.rodata` via C23 `#embed`; the binary runs without external installation
+  directories.
 - **Crash-safe persistence**: S-expression configs (`utils/config.h`) commit via
   temporary files and atomic hardlink swaps (`utils/fs.h`).
 
@@ -54,7 +55,8 @@ renderer with clip/projection stacks, analytic SDF primitives (`render_rect`,
 `render_line`, `render_circle`, `render_ellipse`), path and polygon meshes
 (`render_path`, `render_poly`), linear/sRGB premultiplied compositing, nested
 `render_target` FBOs, GPU 2D lighting/shadows (`render_light`), hybrid
-raster/SDF FreeType atlas, one-shot `worker` threads), `ui` (proportional
+raster/SDF FreeType atlas, embedded HiDPI `outline`/`filled` UI icon atlas
+(`icons` / `render_icon`), one-shot `worker` threads), `ui` (proportional
 layout and widgets), `ux` (slot manager, toolbar skeleton, showcase panel,
 interactive 2D lighting sandbox (`ux_light`), and S-expression
 automation/capture scripts), and `editor/coord`. Next steps build out `editor`

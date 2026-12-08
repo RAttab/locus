@@ -6,7 +6,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKIP_DIRS = {".git", "build"}
+SKIP_DIRS = {".git", "build", "upstream"}
 UNINDEXED_OK = {"AGENTS.md", "README.md"}
 
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")

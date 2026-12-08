@@ -1,9 +1,9 @@
 # Build & Packaging
 
 Locus builds with GNU Make and GCC into a **single portable executable**
-(`build/locus`). Every runtime asset—fonts and shaders—is validated at build
-time and embedded directly into the binary's `.rodata` section via C23
-`#embed`.
+(`build/locus`). Every runtime asset—fonts, icons, and shaders—is validated or
+baked at build/update time and embedded directly into the binary's `.rodata`
+section via C23 `#embed`.
 
 ## Dependencies
 
@@ -18,6 +18,7 @@ time and embedded directly into the binary's `.rodata` section via C23
 | `glslang` | Validating GLSL `#version 450 core` shaders in `res/shaders/`. |
 | `valgrind` | Memory-error and leak checking for `valgrind*` targets (optional for plain builds). |
 | `afl-gcc-fast`, `afl-fuzz` | Optional AFL++ compiler wrapper and fuzzer for coverage-guided `afl-*` targets. |
+| `python3`, `rsvg-convert`, `magick` | Optional icon regeneration tools used only by `make icons` / `make icons-fetch` (not required for offline `make locus` builds). |
 
 ### Linked Libraries & Runtime Requirements
 
@@ -49,6 +50,7 @@ No external `res/` folder is read at runtime. All assets are embedded into
 flowchart LR
     SH["res/shaders/*"] -- "glslang (--glsl-version 450)" --> BSH["build/shaders/*.glsl (stamp)"]
     F["res/font/*.otf"] -- "#embed" --> ENG["engine.c -> engine.o"]
+    I["res/icons/atlas.webp"] -- "#embed" --> ENG
     SH -- "#embed" --> ENG
     BSH -. "dep" .-> ENG
     LIB["src/*.c -> build/obj/*.o -> build/liblocus.a"] --> BIN["build/locus"]
@@ -58,7 +60,8 @@ flowchart LR
 ### How `#embed` Works
 
 Each asset is embedded as a `static constexpr` array in `engine/` (`db_font_*`
-in [`src/engine/fonts.c`](../src/engine/fonts.c) and `db_shader_*` in
+in [`src/engine/fonts.c`](../src/engine/fonts.c), `db_icons_atlas` in
+[`src/engine/icons_db.c`](../src/engine/icons_db.c), and `db_shader_*` in
 [`src/engine/shaders.c`](../src/engine/shaders.c)) with `sizeof(...)` providing
 the exact compile-time byte length. GCC's `-MMD -MP` writes every `#embed` path
 into `$(PREFIX)/obj/engine.d` so editing any asset triggers an incremental
@@ -66,9 +69,12 @@ rebuild.
 
 ### Adding a New Baked Resource
 
-1. Drop the source asset in the matching [`res/`](../res/res.md) subdirectory.
+1. Drop the source asset in the matching [`res/`](../res/res.md) subdirectory
+   (or add an entry to [`res/icons/manifest.toml`](../res/icons/manifest.toml)
+   and run `make icons`).
 2. Add a `static constexpr` `#embed "res/..."` array and register the enum
-   entry in the corresponding `engine/{fonts,shaders}.c` loader.
+   entry in the corresponding `engine/{fonts,shaders}.c` loader (generated
+   automatically into `engine/icons_db.{h,c}` for UI icons).
 3. For shaders, `$(SHADERS)` automatically validates all `res/shaders/*` files
    with `glslang` before `engine.o` compiles.
 
@@ -104,6 +110,8 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
+| `make icons-fetch` | Download and SHA-256-verify pinned upstream icon pack(s) into gitignored `res/icons/upstream/` (tracked per source via `res/icons/upstream/<source>.<sha256>.stamp`). |
+| `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom ui engine ux`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |

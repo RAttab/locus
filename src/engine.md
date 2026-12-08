@@ -2,8 +2,8 @@
 
 Hardware and OS abstraction layer: encapsulated GLFW windowed DPI shell,
 OS clipboard, event-blocking frame loop, OpenGL 4.5 batched layered renderer,
-hybrid raster/SDF FreeType font atlas, runtime 2D textures, and one-shot worker
-threads.
+hybrid raster/SDF FreeType font atlas, embedded HiDPI UI icon atlas, runtime 2D
+textures, and one-shot worker threads.
 
 ## Files
 
@@ -19,8 +19,10 @@ threads.
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_composite`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas, and UTF-8 measurement/cursor/hit-test API. |
+| [`engine/icons_db.h`](engine/icons_db.h) / [`.c`](engine/icons_db.c) | Generated (`make icons`) `enum icon_id`, `enum icon_style` (`outline`/`filled`), physical bucket table (`{16, 24, 32, 48, 64}` px), tile coordinates, and `#embed "res/icons/atlas.webp"`. |
+| [`engine/icons.h`](engine/icons.h) / [`.c`](engine/icons.c) | Embedded UI icon atlas lifecycle (`icons_init()`/`icons_close()`), HiDPI bucket selection (`icon_bucket_for()`), sprite/style lookup (`icon_lookup()`, `icon_has_style()`, `icon_is_color()`), and name lookup (`icon_name()`, `icon_find()`). |
 | [`engine/render.h`](engine/render.h) / [`.c`](engine/render.c) | Pass/layer/clip/projection stacks (`render_pass_cap = 4`), blend modes (`render_blend`), and OpenGL 4.5 DSA SSBO quad + VBO/EBO mesh upload/flush. |
-| [`engine/render_prim.c`](engine/render_prim.c) | Analytic SDF quad primitives (`render_rect`, `render_line`, `render_circle`, `render_ellipse`) and textured quads (`render_tex`). |
+| [`engine/render_prim.c`](engine/render_prim.c) | Analytic SDF quad primitives (`render_rect`, `render_line`, `render_circle`, `render_ellipse`), textured quads (`render_tex`), and DPI-scaled UI icons (`render_icon`). |
 | [`engine/render_mesh.c`](engine/render_mesh.c) | Unified [`geom`](geom.md) triangle mesh staging (`render_mesh`) and immediate `render_poly` / `render_path` helpers. |
 | [`engine/render_text.c`](engine/render_text.c) | Raster pixel-snapped and rotated/haloed SDF text quad emission (`render_text`). |
 | [`engine/render_target.c`](engine/render_target.c) | Nested offscreen MSAA/resolve FBOs (`render_target_fmt` + optional stencil), linear/sRGB readback (`render_target_read`), and compositing (`render_target_draw`). |
@@ -93,7 +95,26 @@ threads.
   yield `U+FFFD`), and kerning against real FreeType faces in windowed,
   headless EGL, and non-GL mock test runs.
 
-### 4. Layered Batch Renderer & Offscreen Targets (`render.h`, `render*.c`, `shaders.c`, `textures.c`)
+### 4. Embedded UI Icon Atlas (`icons.h`, `icons.c`, `icons_db.{h,c}`)
+- Embeds (`#embed`) a pre-packed lossless WebP atlas (`res/icons/atlas.webp`,
+  generated offline from [`res/icons/manifest.toml`](../res/icons/manifest.toml)
+  via `make icons`) storing monochrome tintable (`#ffffff`) and multicolor icons
+  across physical buckets `{ 16, 24, 32, 48, 64 }` px in both
+  `icon_style_outline` and paired `icon_style_filled` styles (outline-only icons
+  alias their outline tiles cleanly with zero duplicate atlas pixels).
+- `icons_init()` eagerly decodes and uploads the atlas into a single
+  `GL_SRGB8_ALPHA8` texture (`no_mipmaps = true`, `GL_LINEAR`,
+  `GL_CLAMP_TO_EDGE`, `2px` gutter padding) when `engine_has_gl()` is true;
+  `icons_close()` releases it. Non-GL tests skip GPU upload while keeping
+  `icon_lookup()`, `icon_bucket_for()`, `icon_has_style()`, `icon_name()`, and
+  `icon_find()` operational.
+- `render_icon()` selects the smallest physical bucket `>= ceil(side * scale)`
+  (honoring active `render_proj` / `engine_scale()`), fits aspect-preserving
+  centered inside `dst`, delegates to `render_tex()` for single-atlas batching
+  and linear premultiplied tinting, and no-ops on `icon_nil`, invalid styles, or
+  `!engine_has_gl()`.
+
+### 5. Layered Batch Renderer & Offscreen Targets (`render.h`, `render*.c`, `shaders.c`, `textures.c`)
 - Split across `render.c` (pass/stack state & GL flush), `render_prim.c`
   (SDF primitives & textured quads), `render_mesh.c` (indexed meshes,
   `render_poly`, `render_path`), `render_text.c` (text), and `render_target.c`
@@ -160,13 +181,13 @@ threads.
 - `render_draw()` logs errors if the layer, clip, or projection stack is
   unbalanced at frame end.
 
-### 5. GPU 2D Lighting, Shadows, AO, & HDR Compositing (`light.h`, `light*.c`)
+### 6. GPU 2D Lighting, Shadows, AO, & HDR Compositing (`light.h`, `light*.c`)
 - `render_light_alloc()` / `render_light_resize()` / `render_light_set_quality()` / `render_light_free()` manage reusable GPU targets (`GL_RG16F` overscan-padded height buffer with full `2x2 max()` mip pyramid, cached `GL_R8` contact AO, `GL_RGBA16F` HDR lightmap, lazily-allocated `static_lightmap`, and `std430` SSBOs at `binding = 1..3`) with `world_area`-relative double-precision subtraction for 32-bit world coordinates.
 - **Object height buffer (Pass 1 / 1b)**: `render_light_obj_tex()`, `render_light_obj_poly()`, and `render_light_obj_layer()` stamp per-object `(height, opacity)` with `GL_MAX` blending and `alpha_cut` discard; `light_mip.frag` builds the conservative `max()` mip chain up to `1x1` `h_max`.
 - **Contact AO & HDR accumulation (Pass 2 / 3)**: `light_ao.frag` caches 8-direction jittered height + wall-base contact AO into `GL_R8`. `light_accum` seeds ambient (`ambient_out`/`ambient_in` via optional `R8` `roof_mask`), adds directional sun with `(1 - roof_mask)` early-out, and instances local point/spotlight bounding quads with dual-zone/single-zone 2D radial falloff, 64-bit `uvec2` projected-emitter soft penumbras (or `hard_wall_shadows`), finite-height soft tip `s_z`, RGB stained-glass `tint` & `opacity`, per-wall `bleed`, and jittered mip-accelerated 3D raymarching.
 - **Pass-level caching & compositing (Pass 4)**: Domain dirty bits (`walls`, `mips`, `ao`, `static_pass`, `final_pass`) skip unchanged passes across `render_light_solve()`, and `render_light_dyn_*()` isolates moving lights from cached static lighting. `render_light_composite()` stages `render_cmd_light_composite` into `render.c` to multiply linear albedo by `exposure * E_HDR` with max-channel identity-knee (`k = 0.80` default, `1.0` raw clamp) rational soft-shoulder tone mapping.
 
-### 6. One-Shot Worker Threads (`threads.h`, `threads.c`)
+### 7. One-Shot Worker Threads (`threads.h`, `threads.c`)
 - `worker_cpu_count()` queries `_SC_NPROCESSORS_ONLN` (minimum `1`).
 - `worker_spawn(fn, ctx)` starts a single `pthread` running `fn(w, ctx)`, sets
   `worker_done(w)` on return, and calls `engine_redraw()` to wake
@@ -179,6 +200,6 @@ threads.
 
 - [`test/engine_test.c`](../test/engine_test.c) includes `src/engine.c` directly
   for white-box testing of static renderer/event/loop state across
-  [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `light`, `render`,
+  [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `icons`, `light`, `render`,
   `textures`, `fonts`, `threads`), executed via `make test-engine`,
   `make san-engine`, and `make valgrind-engine`.

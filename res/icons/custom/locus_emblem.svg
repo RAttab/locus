@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg>
