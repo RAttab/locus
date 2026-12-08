@@ -227,6 +227,7 @@ void ui_layout_solve(struct ui_layout_tree *, struct rect area);
 void ui_layout_render(struct ui_layout_tree *, struct rect area);
 
 struct ui_widget *ui_layout_find_id(const struct ui_layout_tree *, struct str id);
+struct rect ui_layout_elem_rect(const struct ui_layout_tree *, struct str id);
 void ui_layout_hover_tooltip(const struct ui_layout_tree *);
 void ui_layout_free_widgets(struct ui_layout_tree *);
 bool ui_layout_focus_cycle(

@@ -321,7 +321,7 @@ bool ui_slider_event(struct ui_slider *sl)
 static void ui_slider_render_fill(
         const struct ui_slider *sl, render_layer layer_fill, render_layer layer_edge)
 {
-    if (!sl->has_range || sl->max <= sl->min) return;
+    if (!sl->has_range) return;
 
     double half_span = sl->max * 0.5 - sl->min * 0.5;
     double t = (half_span > 0.0 && isfinite(half_span))

@@ -99,18 +99,9 @@ bool ui_overlay_has_modal(void)
 
 bool ui_overlay_blocks_panel(const struct ui_panel *panel)
 {
-    for (size_t i = ui_overlay.len; i > 0; --i) {
-        const struct ui_overlay_entry *e = &ui_overlay.entries[i - 1];
-        if (panel && e->panel == panel) return false;
-        return true;
-    }
-    return false;
-}
-
-static void ui_overlay_consume_all_text(void)
-{
-    ev_foreach_text(ev)
-        ev_consume_text(ev);
+    if (!ui_overlay.len) return false;
+    const struct ui_overlay_entry *top = &ui_overlay.entries[ui_overlay.len - 1];
+    return !panel || top->panel != panel;
 }
 
 static void ui_overlay_handle_escape(void *top_ctx)
@@ -187,7 +178,7 @@ void ui_overlay_event(void)
 
     if (was_modal || ui_overlay_has_modal()) {
         ev_consume_all_keys();
-        ui_overlay_consume_all_text();
+        ev_consume_all_text();
         ev_consume_all_buttons();
         ev_consume_all_scroll();
     }

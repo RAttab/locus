@@ -175,39 +175,34 @@ static bool ux_view_visible(enum ux_view view)
     return !state->panel || state->panel->w.visible;
 }
 
-static struct rect ux_split_bar_rect(
+static struct rect ux_split_edge_rect(
         const struct ux_view_state *state,
         struct rect *rem,
-        unit default_h,
-        bool bottom)
+        enum ui_dir dir,
+        unit default_sz,
+        bool far_edge)
 {
-    unit want = (state->panel && state->panel->w.size.h > 0)
-        ? state->panel->w.size.h
-        : default_h;
-    unit h = locus_bound(want, (unit) 0, rem->h);
-    struct rect out = bottom
-        ? make_rect(rem->x, rem->y + rem->h - h, rem->w, h)
-        : make_rect(rem->x, rem->y, rem->w, h);
-    if (!bottom) rem->y += h;
-    rem->h = locus_max(rem->h - h, (unit) 0);
-    return out;
-}
+    bool horiz = (dir == ui_dir_row);
+    unit panel_sz = state->panel
+        ? (horiz ? state->panel->w.size.w : state->panel->w.size.h)
+        : 0;
+    unit want = panel_sz > 0 ? panel_sz : default_sz;
+    unit avail = horiz ? rem->w : rem->h;
+    unit sz = locus_bound(want, (unit) 0, avail);
 
-static struct rect ux_split_dock_rect(
-        const struct ux_view_state *state,
-        struct rect *rem,
-        unit default_w,
-        bool right)
-{
-    unit want = (state->panel && state->panel->w.size.w > 0)
-        ? state->panel->w.size.w
-        : default_w;
-    unit w = locus_bound(want, (unit) 0, rem->w);
-    struct rect out = right
-        ? make_rect(rem->x + rem->w - w, rem->y, w, rem->h)
-        : make_rect(rem->x, rem->y, w, rem->h);
-    if (!right) rem->x += w;
-    rem->w = locus_max(rem->w - w, (unit) 0);
+    struct rect out = *rem;
+    if (horiz) {
+        out.w = sz;
+        if (far_edge) out.x += rem->w - sz;
+        else rem->x += sz;
+        rem->w = locus_max(rem->w - sz, (unit) 0);
+    }
+    else {
+        out.h = sz;
+        if (far_edge) out.y += rem->h - sz;
+        else rem->y += sz;
+        rem->h = locus_max(rem->h - sz, (unit) 0);
+    }
     return out;
 }
 
@@ -221,16 +216,16 @@ void ux_render(void)
     enum ux_view back_v = ux.slots[u64_ctz(ux_slot_back)];
 
     struct rect tb_r = ux_view_visible(ux_view_toolbar)
-        ? ux_split_bar_rect(ux.views + ux_view_toolbar, &rem, ui_st.metric.toolbar_h, false)
+        ? ux_split_edge_rect(ux.views + ux_view_toolbar, &rem, ui_dir_col, ui_st.metric.toolbar_h, false)
         : rect_nil();
     struct rect st_r = ux_view_visible(ux_view_status)
-        ? ux_split_bar_rect(ux.views + ux_view_status, &rem, ui_st.metric.status_h, true)
+        ? ux_split_edge_rect(ux.views + ux_view_status, &rem, ui_dir_col, ui_st.metric.status_h, true)
         : rect_nil();
     struct rect left_r = ux_view_visible(left_v)
-        ? ux_split_dock_rect(ux.views + left_v, &rem, 280, false)
+        ? ux_split_edge_rect(ux.views + left_v, &rem, ui_dir_row, 280, false)
         : rect_nil();
     struct rect right_r = ux_view_visible(right_v)
-        ? ux_split_dock_rect(ux.views + right_v, &rem, 280, true)
+        ? ux_split_edge_rect(ux.views + right_v, &rem, ui_dir_row, 280, true)
         : rect_nil();
 
     void render_view(enum ux_view view, struct rect panel_rect)
@@ -431,12 +426,8 @@ struct rect ux_elem_rect(enum ux_view view, struct str elem)
         return state->panel ? state->panel->w.r : rect_nil();
 
     if (state->panel) {
-        struct ui_widget *w = ui_layout_find_id(&state->panel->layout, elem);
-        if (w) {
-            if (!w->visible || w->w <= 0 || w->h <= 0) return rect_nil();
-            if (w->node_ix == ui_widget_no_node) return w->r;
-            return ui_block_clip_rect(&state->panel->layout, w->node_ix, w->r);
-        }
+        struct rect r = ui_layout_elem_rect(&state->panel->layout, elem);
+        if (!rect_is_nil(r)) return r;
     }
 
     return state->fn.elem ? state->fn.elem(state->state, elem) : rect_nil();

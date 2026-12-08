@@ -26,20 +26,21 @@ static struct rect ui_tabs_close_rect(const struct ui_tabs *ui, const struct ui_
     return make_rect(x, y, sz, sz);
 }
 
+static unit ui_tabs_tab_width(const struct ui_tabs *ui, const struct ui_tab *tab)
+{
+    struct str title = strbuf_str(&tab->str);
+    unit text_w = locus_max(
+            font_measure(ui->s->font, title).w,
+            font_measure(ui->s->bold, title).w);
+    return text_w + ui_tabs_close_slot_w(ui) + (ui->s->pad.w * 2);
+}
+
 static struct dim ui_tabs_op_measure(const struct ui_widget *w, struct dim)
 {
     const struct ui_tabs *ui = (const struct ui_tabs *) w;
-    unit close_slot_w = ui_tabs_close_slot_w(ui);
     unit sum = 0;
-
-    for (size_t i = 0; i < ui->list.len; ++i) {
-        struct str title = strbuf_str(&ui->list.v[i].str);
-        unit text_w = locus_max(
-                font_measure(ui->s->font, title).w,
-                font_measure(ui->s->bold, title).w);
-        sum += text_w + close_slot_w + (ui->s->pad.w * 2);
-    }
-
+    for (size_t i = 0; i < ui->list.len; ++i)
+        sum += ui_tabs_tab_width(ui, &ui->list.v[i]);
     return make_dim(sum, ui->s->height);
 }
 
@@ -167,6 +168,42 @@ struct strbuf *ui_tabs_add(struct ui_tabs *ui, uint64_t user)
     return ui_tabs_add_s(ui, user, rgba_nil());
 }
 
+static void ui_tabs_fit_first(struct ui_tabs *ui, unit total_w, unit sum)
+{
+    if (sum <= total_w) {
+        ui->first = 0;
+        return;
+    }
+
+    unit nav_w = locus_max(total_w - (ui->left.w + ui->right.w), (unit) 0);
+    if (ui->select.update && ui->select.user) {
+        size_t ix = 0;
+        while (ix < ui->list.len && ui->list.v[ix].user != ui->select.user) ++ix;
+        if (ix < ui->list.len) {
+            size_t target = ix;
+            unit fit = 0;
+            ui->first = locus_min(ui->first, ix);
+            for (; ix > ui->first; --ix) {
+                unit w = ui->list.v[ix].w;
+                if (fit + w > nav_w) break;
+                fit += w;
+            }
+            ui->first = (fit + ui->list.v[ix].w > nav_w && ix < target) ? ix + 1 : ix;
+        }
+    }
+
+    unit vis_sum = 0;
+    for (size_t i = ui->first; i < ui->list.len; ++i) {
+        if (vis_sum + ui->list.v[i].w > nav_w) break;
+        vis_sum += ui->list.v[i].w;
+    }
+    for (; ui->first; --ui->first) {
+        struct ui_tab *prev = &ui->list.v[ui->first - 1];
+        if (vis_sum + prev->w > nav_w) break;
+        vis_sum += prev->w;
+    }
+}
+
 static void ui_tabs_update(struct ui_tabs *ui)
 {
     if (ui->w.x != ui->last.x || ui->w.w != ui->last.w) {
@@ -196,56 +233,15 @@ static void ui_tabs_update(struct ui_tabs *ui)
     ui->first = locus_min(ui->first, ui->list.len - 1);
 
     unit sum = 0;
-    unit close_slot_w = ui_tabs_close_slot_w(ui);
     for (size_t i = 0; i < ui->list.len; ++i) {
-        struct ui_tab *tab = &ui->list.v[i];
-        struct str title = strbuf_str(&tab->str);
-        unit text_w = locus_max(
-                font_measure(ui->s->font, title).w,
-                font_measure(ui->s->bold, title).w);
-        tab->w = text_w + close_slot_w + (ui->s->pad.w * 2);
-        sum += tab->w;
+        ui->list.v[i].w = ui_tabs_tab_width(ui, &ui->list.v[i]);
+        sum += ui->list.v[i].w;
     }
+
+    ui_tabs_fit_first(ui, total_w, sum);
+    ui->select.update = false;
 
     unit inner_w = total_w;
-    if (sum <= total_w) {
-        ui->first = 0;
-    }
-    else {
-        unit nav_w = locus_max(total_w - (ui->left.w + ui->right.w), (unit) 0);
-        if (ui->select.update) {
-            size_t ix = 0;
-            while (ix < ui->list.len && ui->list.v[ix].user != ui->select.user) ++ix;
-            if (!ui->select.user || ix >= ui->list.len) {
-                ui->select.update = false;
-            }
-            else {
-                size_t target = ix;
-                unit fit = 0;
-                ui->first = locus_min(ui->first, ix);
-                for (; ix > ui->first; --ix) {
-                    struct ui_tab *tab = &ui->list.v[ix];
-                    if (fit + tab->w > nav_w) break;
-                    fit += tab->w;
-                }
-                ui->first = (fit + ui->list.v[ix].w > nav_w && ix < target) ? ix + 1 : ix;
-                ui->select.update = false;
-            }
-        }
-
-        unit vis_sum = 0;
-        for (size_t i = ui->first; i < ui->list.len; ++i) {
-            if (vis_sum + ui->list.v[i].w > nav_w) break;
-            vis_sum += ui->list.v[i].w;
-        }
-        for (; ui->first; --ui->first) {
-            struct ui_tab *prev = &ui->list.v[ui->first - 1];
-            if (vis_sum + prev->w > nav_w) break;
-            vis_sum += prev->w;
-        }
-    }
-
-    ui->select.update = false;
     ui->left.show = ui->first > 0;
     if (ui->left.show) {
         x += ui->left.w;
@@ -255,18 +251,13 @@ static void ui_tabs_update(struct ui_tabs *ui)
     unit tail_sum = 0;
     for (size_t i = ui->first; i < ui->list.len; ++i)
         tail_sum += ui->list.v[i].w;
-    bool need_right = tail_sum > inner_w;
-    if (need_right)
+    if (tail_sum > inner_w)
         inner_w = locus_max(inner_w - ui->right.w, (unit) 0);
 
     ui->right.show = false;
     for (size_t i = 0; i < ui->list.len; ++i) {
         struct ui_tab *tab = &ui->list.v[i];
-
-        tab->hidden =
-            i < ui->first ||
-            ui->right.show ||
-            (ui->right.show = tab->w > inner_w);
+        tab->hidden = i < ui->first || ui->right.show || (ui->right.show = tab->w > inner_w);
         if (tab->hidden) continue;
 
         tab->x = x;
@@ -406,16 +397,56 @@ static void ui_tabs_render_nav(
     }
 
     unit icon_sz = locus_min(ui_st.metric.icon_sm, locus_max(rect.h - 2, (unit) 0));
-    if (icon_sz <= 0) return;
+    ui_widget_render_icon(
+            l + 2, icon, icon_style_outline, rect,
+            rect.x + (rect.w - icon_sz) / 2, icon_sz,
+            hover ? ui->s->fg_active : ui->s->fg);
+}
 
-    struct rect ir = make_rect(
-            rect.x + (rect.w - icon_sz) / 2,
-            rect.y + (rect.h - icon_sz) / 2,
-            icon_sz, icon_sz);
-    render_icon(l + 2, icon, ir, (struct render_icon_opts) {
-        .style = icon_style_outline,
-        .tint = hover ? ui->s->fg_active : ui->s->fg,
-    });
+static void ui_tabs_render_tab(
+        const struct ui_tabs *ui,
+        render_layer l,
+        const struct ui_tab *tab,
+        bool hover,
+        bool down)
+{
+    struct rect rect = make_rect(tab->x, ui->w.y, tab->w, ui->w.h);
+    bool selected = (tab->user == ui->select.user);
+    bool tab_hover = hover && ev_mouse_in(rect);
+
+    if (tab_hover) {
+        struct rgba bg = down ? ui->s->pressed : ui->s->hover;
+        render_rect(l, rect, (struct render_rect_opts) { .fill = bg });
+    }
+
+    struct font_spec font = selected ? ui->s->bold : ui->s->font;
+    struct rgba fg = selected
+        ? ui->s->fg_active
+        : (!rgba_is_nil(tab->fg) ? tab->fg : (tab_hover ? ui->s->fg_active : ui->s->fg));
+
+    render_clip_push(rect);
+    if (tab->str.len) {
+        unit line_h = font_metrics(font).line_h;
+        unit ty = rect.y + (rect.h - line_h) / 2;
+        render_text(l + 2, font, make_pos(rect.x + ui->s->pad.w, ty),
+                strbuf_str(&tab->str), (struct render_text_opts) { .fg = fg });
+    }
+
+    if (ui->close.show) {
+        struct rect close_r = ui_tabs_close_rect(ui, tab);
+        bool close_hover = tab_hover && ev_mouse_in(close_r);
+        ui_widget_render_icon(
+                l + 2, icon_close, icon_style_outline, rect,
+                close_r.x, close_r.w,
+                close_hover ? ui->s->fg_active : ui->s->fg);
+    }
+    render_clip_pop();
+
+    if (selected && rect.h >= 2) {
+        render_rect(l + 1,
+                make_rect(rect.x, rect.y + rect.h - 2, rect.w, 2),
+                (struct render_rect_opts) { .fill = ui->s->accent });
+    }
 }
 
 void ui_tabs_render(struct ui_tabs *ui)
@@ -448,44 +479,7 @@ void ui_tabs_render(struct ui_tabs *ui)
     for (size_t i = ui->first; i < ui->list.len; ++i) {
         const struct ui_tab *tab = &ui->list.v[i];
         if (tab->hidden) break;
-
-        struct rect rect = make_rect(tab->x, ui->w.y, tab->w, ui->w.h);
-        bool selected = (tab->user == ui->select.user);
-        bool tab_hover = hover && ev_mouse_in(rect);
-
-        if (tab_hover) {
-            struct rgba bg = down ? ui->s->pressed : ui->s->hover;
-            render_rect(l + layer_bg, rect, (struct render_rect_opts) { .fill = bg });
-        }
-
-        struct font_spec font = selected ? ui->s->bold : ui->s->font;
-        struct rgba fg = selected
-            ? ui->s->fg_active
-            : (!rgba_is_nil(tab->fg) ? tab->fg : (tab_hover ? ui->s->fg_active : ui->s->fg));
-
-        render_clip_push(rect);
-        if (tab->str.len) {
-            unit line_h = font_metrics(font).line_h;
-            unit ty = rect.y + (rect.h - line_h) / 2;
-            render_text(l + layer_fg, font, make_pos(rect.x + ui->s->pad.w, ty),
-                    strbuf_str(&tab->str), (struct render_text_opts) { .fg = fg });
-        }
-
-        if (ui->close.show) {
-            struct rect close_r = ui_tabs_close_rect(ui, tab);
-            bool close_hover = tab_hover && ev_mouse_in(close_r);
-            render_icon(l + layer_fg, icon_close, close_r, (struct render_icon_opts) {
-                .style = icon_style_outline,
-                .tint = close_hover ? ui->s->fg_active : ui->s->fg,
-            });
-        }
-        render_clip_pop();
-
-        if (selected && rect.h >= 2) {
-            render_rect(l + layer_border,
-                    make_rect(rect.x, rect.y + rect.h - 2, rect.w, 2),
-                    (struct render_rect_opts) { .fill = ui->s->accent });
-        }
+        ui_tabs_render_tab(ui, l, tab, hover, down);
     }
 
     if (ui->right.show) {

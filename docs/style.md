@@ -51,17 +51,17 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
 | Functions | `<type>_<verb>` or `<mod>_<noun>_<verb>` | `htable_put()`, `ui_panel_render()`, `render_rect()` |
 | Value constructors | `make_<type>(...)` | `make_pos()`, `make_rect()`, `make_rgba()`, `make_coord()` |
 | Zero / empty sentinels | `<type>_nil()` / `<type>_is_nil()` | `rect_nil()`, `rgba_is_nil()`, `coord_is_nil()` |
-| Lifecycle pairs | `make_<type>`, `<type>_new`, `<type>_init`, `<type>_alloc`, `<type>_open`/`_close`, `<mod>_init`/`_close`, `_clone`/`_copy`/`_clear`/`_reset`/`_free` | `ui_button_new()`, `bits_init()` / `bits_free()`, `vec64_alloc()`, `mfile_open()` / `mfile_close()` |
+| Lifecycle pairs | `make_<type>`, `<type>_new`, `<type>_init`, `<type>_alloc`, `<type>_open`/`_close`, `<mod>_init`/`_close`, `_clone`/`_copy`/`_clear`/`_reset`/`_free` | `ui_button()`, `bits_init()` / `bits_free()`, `vec64_alloc()`, `mfile_open()` / `mfile_close()` |
 | Enums | Fixed underlying type; `0` is `<stem>_nil`, count is `<stem>_len` | `enum ux_view : uint8_t { ux_view_nil = 0, ..., ux_view_len };` |
 | Scoped projection | `render_proj_push()`/`pop()` sets stack default; `*_opts.area` overrides per call | `render_proj_push(proj)`, `render_line(..., .area = proj)` |
-| Styled constructors | `_s` suffix takes explicit style override | `ui_button_new()` vs. `ui_button_new_s()` |
+| Styled constructors | `*_opts.style` or `_s` suffix takes explicit style override | `ui_button(.style = ...)`, `ui_scroll_new_s()` |
 
 ### Lifecycle
 
 | Category | Constructor / Init | Teardown | State Ops | Contract & Attributes | Examples |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Pure value (POD)** | `make_<type>(...)` | *(none)* | `<type>_nil()`, `<type>_is_nil(v)` | Value return; zero heap/OS resources. | `make_pos()`, `make_rgba()`, `make_rng()`, `make_str()`, `make_ui_layout()` |
-| **Value-returned resource struct** | `<type>_new(...)`, `<type>_new_s(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Value return; caller owns struct; `_free` is `{0}`-safe and zeroes pointers. | `ui_button_new()`, `ui_tree_new()`, `ui_values_new()` |
+| **Pure value (POD)** | `make_<type>(...)` | *(none)* | `<type>_nil()`, `<type>_is_nil(v)` | Value return; zero heap/OS resources. | `make_pos()`, `make_rgba()`, `make_rng()`, `make_str()`, `make_ui_widget()` |
+| **Value-returned resource struct** | `<type>_new(...)`, `<type>(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Value return; caller owns struct; `_free` is `{0}`-safe and zeroes pointers. | `ui_button()`, `ui_tree()`, `ui_values_new()` |
 | **In-place struct** | `<type>_init(struct <type> *, ...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)`, `<type>_reset(...)` | Initializes via pointer; `_free` is `{0}`-safe and zeroes fields. | `bits_init()` / `bits_free()`, `strbuf_init()` / `strbuf_free()`, `htable_free()` |
 | **Heap object / FAM** | `<type>_alloc(...)`, `<type>_from(...)`, `<type>_clone(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Returns `struct <type> *` (`[[nodiscard, gnu::malloc]]`); `_free(nullptr)` is no-op. | `vec64_alloc()`, `hset_alloc()`, `hset_from()`, `ui_panel_alloc_menu()`, `render_target_alloc()` |
 | **OS / I/O handle** | `<type>_open(...)`, `<type>_create*(...)`, `<type>_load(...)` | `<type>_close(...)` | `<type>_reset(...)` | Owns fd / `DIR *` / `mmap`; `_close` is null/`{0}`-safe. | `mfile_open()` / `mfile_close()`, `dir_it_open()` / `dir_it_close()`, `config_read()` / `config_close()` |

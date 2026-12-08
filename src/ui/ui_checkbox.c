@@ -10,7 +10,7 @@
 
 static struct dim ui_checkbox_intrinsic(const struct ui_checkbox *cb)
 {
-    bool has_text = (cb->str.cols > 0) || !ui_str_empty(&cb->str);
+    bool has_text = ui_str_has_content(&cb->str);
     struct dim td = has_text ? ui_str_dim(&cb->str, cb->s->font) : dim_nil();
     unit w = cb->s->box_sz + (has_text ? cb->s->gap + td.w : 0);
     unit h = locus_max(cb->s->height, locus_max(cb->s->box_sz, td.h));
@@ -134,29 +134,19 @@ void ui_checkbox_render(struct ui_checkbox *cb)
 
     if (cb->checked) {
         unit inset = cb->s->box_sz > 4 ? 1 : 0;
-        struct rect icon_r = make_rect(
-                box.x + inset, box.y + inset,
-                box.w - inset * 2, box.h - inset * 2);
-        render_icon(layer_fg, icon_check, icon_r, (struct render_icon_opts) {
-            .style = icon_style_outline,
-            .tint = check,
-        });
+        render_icon(layer_fg, icon_check, ui_rect_inset(box, make_dim(inset, inset)),
+                (struct render_icon_opts) {
+                    .style = icon_style_outline,
+                    .tint = check,
+                });
     }
 
     struct str s = ui_str_str(&cb->str);
     if (s.len) {
         unit tx = box.x + box.w + cb->s->gap;
         unit avail_w = locus_max((cb->w.x + cb->w.w) - tx, (unit) 0);
-        if (avail_w > 0) {
-            unit line_h = font_metrics(cb->s->font).line_h;
-            unit ty = cb->w.y + (cb->w.h - line_h) / 2;
-            unit text_w = font_measure(cb->s->font, s).w;
-            bool clipped = text_w > avail_w;
-            if (clipped) render_clip_push(make_rect(tx, cb->w.y, avail_w, cb->w.h));
-            render_text(layer_fg, cb->s->font, make_pos(tx, ty), s,
-                    (struct render_text_opts) { .fg = fg });
-            if (clipped) render_clip_pop();
-        }
+        ui_widget_render_text_clipped(
+                layer_fg, cb->s->font, make_rect(tx, cb->w.y, avail_w, cb->w.h), s, fg);
     }
 
     ui_widget_render_focus(layer_fg, cb, cb->s->radius);

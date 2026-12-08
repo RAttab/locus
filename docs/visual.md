@@ -135,8 +135,8 @@ analytic SDF primitives (`render_rect` with `stroke_width = 1.0f`).
   `border.focus` (`#38BDF8`) stroke matching the widget's corner radius. Never
   use diffuse glow rings.
 - **Icons** ([`res/icons/manifest.toml`](../res/icons/manifest.toml)):
-  - Default size: `14px` inside compact controls, menus, and rows; `16px` inside
-    toolbar buttons; `20px` for large dialog/empty-state icons.
+  - Default size: `14px` inside compact controls, menus, and rows (`icon_sm`); `16px`
+    inside toolbar buttons (`icon_md`).
   - Use `icon_style_outline` for idle controls and `icon_style_filled` for
     active/selected tool toggles where emphasis helps scan speed.
   - Monochrome icons inherit widget ink (`fg.base`, `fg.muted`, `fg.strong`, or

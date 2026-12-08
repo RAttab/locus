@@ -89,6 +89,7 @@ struct ev_text { uint32_t codepoint; };
 const struct ev_text *ev_next_text(const struct ev_text *);
 void ev_consume_text(const struct ev_text *);
 void ev_inject_text(uint32_t codepoint);
+void ev_consume_all_text(void);
 
 #define ev_foreach_text(ev) \
     for (auto ev = ev_next_text(nullptr); ev; ev = ev_next_text(ev))

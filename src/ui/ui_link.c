@@ -10,7 +10,7 @@
 
 static struct dim ui_link_intrinsic(const struct ui_link *link)
 {
-    bool has_text = (link->str.cols > 0) || !ui_str_empty(&link->str);
+    bool has_text = ui_str_has_content(&link->str);
     return has_text ? ui_str_dim(&link->str, link->s->font) : dim_nil();
 }
 
@@ -72,34 +72,7 @@ void ui_link_free(struct ui_link *link)
 bool ui_link_event(struct ui_link *link)
 {
     assert(link);
-    if (!ui_widget_active(link)) return false;
-
-    bool ret = false;
-    ev_foreach_button(ev) {
-        if (ev->button != ev_button_left) continue;
-
-        if (ev->state == ev_state_down) {
-            if (!ui_widget_hover(link)) continue;
-            link->w.pressed = true;
-            ui_capture_set(&link->w, ev_button_left);
-            ev_consume_button(ev);
-        }
-        else if (ev->state == ev_state_up && ui_capture_is(&link->w)) {
-            bool hit = ev_mouse_in(link->w.r);
-            ui_capture_release(&link->w);
-            ev_consume_button(ev);
-            if (hit) ret = true;
-        }
-    }
-
-    if (ui_focus_element() == link) {
-        if (ev_key_press(ev_key_return, ev_mods_nil) ||
-            ev_key_press(ev_key_space, ev_mods_nil)) {
-            ret = true;
-        }
-    }
-
-    return ret;
+    return ui_widget_activate_event(&link->w);
 }
 
 void ui_link_render(struct ui_link *link)
@@ -125,12 +98,7 @@ void ui_link_render(struct ui_link *link)
         render_rect(layer_bg, link->w.r, (struct render_rect_opts) { .fill = bg });
 
     struct str s = ui_str_str(&link->str);
-    if (s.len) {
-        unit line_h = font_metrics(link->s->font).line_h;
-        unit ty = link->w.y + (link->w.h - line_h) / 2;
-        render_text(layer_fg, link->s->font, make_pos(link->w.x, ty), s,
-                (struct render_text_opts) { .fg = fg });
-    }
+    ui_widget_render_text_clipped(layer_fg, link->s->font, link->w.r, s, fg);
     ui_widget_render_focus(layer_fg, link, ui_st.radius.row);
 
     render_layer_pop();

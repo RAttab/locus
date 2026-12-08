@@ -79,15 +79,6 @@ static void ui_input_set_sanitized(struct ui_input *input, struct str s)
     }
 }
 
-static struct rect ui_input_inner(const struct ui_input *input)
-{
-    unit x = input->w.x + input->s->pad.w;
-    unit y = input->w.y + input->s->pad.h;
-    unit w = locus_max(input->w.w - (2 * input->s->pad.w), (unit) 0);
-    unit h = locus_max(input->w.h - (2 * input->s->pad.h), (unit) 0);
-    return make_rect(x, y, w, h);
-}
-
 
 // -----------------------------------------------------------------------------
 // input
@@ -188,7 +179,7 @@ bool ui_input_get_f64(struct ui_input *input, double *ret)
 static void ui_input_place_caret(struct ui_input *input)
 {
     struct pos cursor = ev_mouse_pos();
-    struct rect inner = ui_input_inner(input);
+    struct rect inner = ui_rect_inset(input->w.r, input->s->pad);
     unit rel_x = (cursor.x - inner.x) + input->scroll_x;
     input->carret = font_hit_test(
             input->s->font, strbuf_str(&input->buf), make_pos(rel_x, 0));
@@ -247,7 +238,7 @@ static void ui_input_event_backspace(struct ui_input *input)
     ui_input_scroll_update(input);
 }
 
-static bool ui_input_handle_buttons(struct ui_input *input)
+static void ui_input_handle_buttons(struct ui_input *input)
 {
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left) continue;
@@ -268,6 +259,63 @@ static bool ui_input_handle_buttons(struct ui_input *input)
             ev_consume_button(ev);
         }
     }
+}
+
+static void ui_input_ctrl_key(struct ui_input *input, const struct ev_key *ev)
+{
+    if (ev_mods_allows(ev->mods, ev_mods_shift | ev_mods_caps_lock)) {
+        ev_consume_key(ev);
+        return;
+    }
+    if (!ev_mods_has(ev->mods, ev_mods_ctrl) ||
+        !ev_mods_allows(ev->mods, ev_mods_ctrl | ev_mods_caps_lock)) {
+        return;
+    }
+
+    switch (ev->c)
+    {
+    case 'c': { ev_consume_key(ev); ui_input_event_copy(input); break; }
+    case 'v': { ev_consume_key(ev); ui_input_event_paste(input); break; }
+    case 'x': {
+        ev_consume_key(ev);
+        ui_input_event_copy(input);
+        ui_input_clear(input);
+        break;
+    }
+    default: { break; }
+    }
+}
+
+static bool ui_input_handle_key(struct ui_input *input, const struct ev_key *ev)
+{
+    if (ev->c >= ' ' && ev->c <= '~') {
+        ui_input_ctrl_key(input, ev);
+        return false;
+    }
+
+    switch (ev->c)
+    {
+    case ev_key_return:    { ev_consume_key(ev); return true; }
+    case ev_key_left:      { ev_consume_key(ev); ui_input_event_move(input, -1); break; }
+    case ev_key_right:     { ev_consume_key(ev); ui_input_event_move(input, 1); break; }
+    case ev_key_delete:    { ev_consume_key(ev); ui_input_event_delete(input); break; }
+    case ev_key_backspace: { ev_consume_key(ev); ui_input_event_backspace(input); break; }
+    case ev_key_up:
+    case ev_key_home: {
+        ev_consume_key(ev);
+        input->carret = 0;
+        ui_input_scroll_update(input);
+        break;
+    }
+    case ev_key_down:
+    case ev_key_end: {
+        ev_consume_key(ev);
+        input->carret = input->buf.len;
+        ui_input_scroll_update(input);
+        break;
+    }
+    default: { break; }
+    }
     return false;
 }
 
@@ -276,58 +324,7 @@ static bool ui_input_handle_keys(struct ui_input *input)
     bool ret = false;
     ev_foreach_key(ev) {
         if (ev->state == ev_state_up) continue;
-
-        switch (ev->c)
-        {
-        case ev_key_return: { ev_consume_key(ev); ret = true; break; }
-
-        case ev_key_left:  { ev_consume_key(ev); ui_input_event_move(input, -1); break; }
-        case ev_key_right: { ev_consume_key(ev); ui_input_event_move(input, 1); break; }
-
-        case ' '...'~': {
-            if (ev_mods_allows(ev->mods, ev_mods_shift | ev_mods_caps_lock)) {
-                ev_consume_key(ev);
-            }
-            else if (ev_mods_has(ev->mods, ev_mods_ctrl)
-                    && ev_mods_allows(ev->mods, ev_mods_ctrl | ev_mods_caps_lock))
-            {
-                switch (ev->c)
-                {
-                case 'c': { ev_consume_key(ev); ui_input_event_copy(input); break; }
-                case 'v': { ev_consume_key(ev); ui_input_event_paste(input); break; }
-                case 'x': {
-                    ev_consume_key(ev);
-                    ui_input_event_copy(input);
-                    ui_input_clear(input);
-                    break;
-                }
-                default: { break; }
-                }
-            }
-            break;
-        }
-
-        case ev_key_delete:    { ev_consume_key(ev); ui_input_event_delete(input); break; }
-        case ev_key_backspace: { ev_consume_key(ev); ui_input_event_backspace(input); break; }
-
-        case ev_key_up:
-        case ev_key_home: {
-            ev_consume_key(ev);
-            input->carret = 0;
-            ui_input_scroll_update(input);
-            break;
-        }
-
-        case ev_key_down:
-        case ev_key_end: {
-            ev_consume_key(ev);
-            input->carret = input->buf.len;
-            ui_input_scroll_update(input);
-            break;
-        }
-
-        default: { break; }
-        }
+        if (ui_input_handle_key(input, ev)) ret = true;
     }
     return ret;
 }
@@ -337,7 +334,7 @@ bool ui_input_event(struct ui_input *input)
     assert(input);
     if (!ui_widget_active(input)) return false;
 
-    (void) ui_input_handle_buttons(input);
+    ui_input_handle_buttons(input);
     if (ui_focus_element() != input) return false;
 
     bool ret = ui_input_handle_keys(input);
@@ -410,7 +407,7 @@ void ui_input_render(struct ui_input *input)
         .radius = input->s->radius,
     });
 
-    struct rect inner = ui_input_inner(input);
+    struct rect inner = ui_rect_inset(input->w.r, input->s->pad);
     if (inner.w <= 0 || inner.h <= 0) {
         render_layer_pop();
         return;
@@ -432,12 +429,8 @@ void ui_input_render(struct ui_input *input)
         struct rgba ph_fg = input->w.disabled
             ? input->s->disabled_fg
             : input->s->placeholder;
-        render_clip_push(inner);
-        render_text(
-                layer_fg, input->s->font,
-                make_pos(inner.x, text_y), ui_str_str(&input->placeholder),
-                (struct render_text_opts) { .fg = ph_fg });
-        render_clip_pop();
+        ui_widget_render_text_clipped(
+                layer_fg, input->s->font, inner, ui_str_str(&input->placeholder), ph_fg);
     }
 
     if (focused)

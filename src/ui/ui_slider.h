@@ -17,7 +17,6 @@ struct ui_slider_opts
     double step;
     uint8_t precision;
     const char *unit;
-    bool has_range;
     const struct ui_slider_style *style;
     const char *id;
     const char *tooltip;

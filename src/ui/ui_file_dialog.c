@@ -536,9 +536,5 @@ struct rect ui_file_dialog_elem(const struct ui_file_dialog *fd, struct str id)
     if (str_eq(id, str_lit("close")))
         return ui_panel_close_rect(fd->modal.panel);
 
-    struct ui_widget *w = ui_layout_find_id(&fd->modal.panel->layout, id);
-    if (!w) return rect_nil();
-    bool vis = w->visible && (w->node_ix == ui_widget_no_node ||
-            ui_block_is_visible(&fd->modal.panel->layout, w->node_ix));
-    return (vis && w->w > 0 && w->h > 0) ? w->r : rect_nil();
+    return ui_layout_elem_rect(&fd->modal.panel->layout, id);
 }

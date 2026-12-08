@@ -120,11 +120,9 @@ static void ui_file_dialog_sync_places(struct ui_file_dialog *fd)
     const char *home = path_home();
     ui_file_dialog_add_place(fd, "Home", home, icon_roof);
 
-    char locus_dir[PATH_MAX] = {0};
     if (home && home[0]) {
-        int n = snprintf(locus_dir, sizeof(locus_dir), "%s/.locus", home);
-        if (n > 0 && (size_t) n < sizeof(locus_dir))
-            ui_file_dialog_add_place(fd, "Locus", locus_dir, icon_locus_emblem);
+        ui_file_join_path(&fd->pending_path, home, ".locus");
+        ui_file_dialog_add_place(fd, "Locus", strbuf_cstr(&fd->pending_path), icon_locus_emblem);
     }
 
     ui_file_dialog_add_place(fd, "Current", strbuf_cstr(&fd->init_dir), icon_folder_open);
@@ -162,8 +160,6 @@ static void ui_file_dialog_scan(struct ui_file_dialog *fd)
 
     while (dir_it_next(it)) {
         const char *name = dir_it_name(it);
-        if (!fd->show_hidden && name[0] == '.') continue;
-
         struct file_info info = {0};
         if (!file_stat(dir_it_path(it), &info) || !info.exists) continue;
         if (!info.is_dir && fd->mode == ui_file_folder) continue;
@@ -176,8 +172,7 @@ static void ui_file_dialog_scan(struct ui_file_dialog *fd)
     }
     dir_it_close(it);
 
-    if (fd->entries.len > 1)
-        qsort(fd->entries.v, fd->entries.len, sizeof(*fd->entries.v), ui_file_entry_cmp);
+    arr_sort(&fd->entries, ui_file_entry_cmp);
 }
 
 static void ui_file_dialog_refresh(struct ui_file_dialog *fd, const char *select_name)

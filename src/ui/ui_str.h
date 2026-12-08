@@ -47,6 +47,11 @@ void ui_str_free(struct ui_str *);
     return !s || !ui_str_str(s).len;
 }
 
+[[nodiscard]] inline bool ui_str_has_content(const struct ui_str *s)
+{
+    return s && (s->cols > 0 || !ui_str_empty(s));
+}
+
 [[nodiscard]] inline size_t ui_str_cols(const struct ui_str *s)
 {
     return s->cols ? s->cols : ui_str_str(s).len;

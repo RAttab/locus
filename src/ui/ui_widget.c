@@ -115,9 +115,8 @@ bool ui_shortcut_match(struct ui_shortcut sc)
 
 static size_t ui_shortcut_append(char *dst, size_t cap, size_t pos, const char *s)
 {
-    size_t slen = strlen(s);
     size_t avail = (cap - 1) - pos;
-    size_t n = locus_min(slen, avail);
+    size_t n = strnlen(s, avail);
     if (n) memcpy(dst + pos, s, n);
     return pos + n;
 }
@@ -240,6 +239,23 @@ bool ui_widget_activate_event(void *elem)
     return ret;
 }
 
+struct rect ui_widget_visible_rect(const struct ui_widget *w)
+{
+    if (!w || !w->visible || w->w <= 0 || w->h <= 0) return rect_nil();
+    if (w->tree && w->node_ix != ui_widget_no_node)
+        return ui_block_clip_rect(w->tree, w->node_ix, w->r);
+    return w->r;
+}
+
+void ui_widget_sync_child(struct ui_widget *child, const struct ui_widget *parent)
+{
+    assert(child && parent);
+    child->panel = parent->panel;
+    child->tree = parent->tree;
+    child->visible = parent->visible;
+    child->disabled = parent->disabled;
+}
+
 void ui_widget_visible(void *elem, bool visible)
 {
     struct ui_widget *w = elem;
@@ -294,4 +310,39 @@ void ui_widget_render_focus(render_layer layer, const void *elem, float radius)
         .stroke_width = 1.0f,
         .radius = radius,
     });
+}
+
+void ui_widget_render_icon(
+        render_layer layer,
+        enum icon_id icon,
+        enum icon_style style,
+        struct rect row,
+        unit x,
+        unit icon_px,
+        struct rgba tint)
+{
+    if (!icon_valid(icon) || icon_px <= 0) return;
+    unit iy = row.y + (row.h - icon_px) / 2;
+    render_icon(layer, icon, make_rect(x, iy, icon_px, icon_px),
+            (struct render_icon_opts) {
+                .style = style,
+                .tint = icon_is_color(icon) ? rgba_nil() : tint,
+            });
+}
+
+void ui_widget_render_text_clipped(
+        render_layer layer,
+        struct font_spec font,
+        struct rect box,
+        struct str s,
+        struct rgba fg)
+{
+    if (!s.len || box.w <= 0 || box.h <= 0) return;
+    unit line_h = font_metrics(font).line_h;
+    unit ty = box.y + (box.h - line_h) / 2;
+    bool clipped = font_measure(font, s).w > box.w;
+    if (clipped) render_clip_push(box);
+    render_text(layer, font, make_pos(box.x, ty), s,
+            (struct render_text_opts) { .fg = fg });
+    if (clipped) render_clip_pop();
 }

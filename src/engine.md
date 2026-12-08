@@ -64,8 +64,9 @@ textures, and one-shot worker threads.
 - Iterate events with `for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`
   (or `ev_foreach_key` / `ev_foreach_text` / `ev_foreach_button` /
   `ev_foreach_scroll`), or use high-level match/consume helpers:
-  - **Keys**: `ev_key_press()`, `ev_key_repeat()`, `ev_consume_all_keys()`, and
-    modifier predicates `ev_mods_allows()`, `ev_mods_has()`, `ev_mods_eq()`.
+  - **Keys & text**: `ev_key_press()`, `ev_key_repeat()`, `ev_consume_all_keys()`,
+    `ev_consume_all_text()`, and modifier predicates `ev_mods_allows()`,
+    `ev_mods_has()`, `ev_mods_eq()`.
   - **Buttons & multi-click**: `ev_button.clicks` tracks OS/double-click counts
     (via `ev_inject_button_clicks()` in tests); `ev_button_press()`,
     `ev_button_release()`, `ev_click()`, `ev_dblclick()`, and

@@ -183,7 +183,7 @@ static enum ui_panel_ev ui_panel_handle_buttons(struct ui_panel *panel)
         if (ev->button != ev_button_left) continue;
 
         if (ev->state == ev_state_down) {
-            if (panel->closable && ui_panel_close_hover(panel)) {
+            if (ui_panel_close_hover(panel)) {
                 panel->close.pressed = true;
                 ui_capture_set(&panel->w, ev_button_left);
                 ui_focus_panel_acquire(panel);
@@ -246,8 +246,7 @@ void ui_panel_event_consume(struct ui_panel *panel)
 
     if (ui_focus_panel() == panel) {
         ev_consume_all_keys();
-        ev_foreach_text(ev)
-            ev_consume_text(ev);
+        ev_consume_all_text();
     }
 
     if (ev_mouse_in(panel->w.r)) {
@@ -264,6 +263,7 @@ void ui_panel_event_consume(struct ui_panel *panel)
 static void ui_panel_compute_rects(struct ui_panel *panel, struct rect area)
 {
     panel->w.r = area;
+    panel->close.r = rect_nil();
     unit top = area.y;
 
     if (panel->kind != ui_panel_menu) {
@@ -271,22 +271,16 @@ static void ui_panel_compute_rects(struct ui_panel *panel, struct rect area)
         top = title_r.y + title_r.h;
 
         if (panel->closable && title_r.h > 0 && title_r.w > 0) {
-            unit btn_sz = locus_max(title_r.h - 6, (unit) 16);
-            btn_sz = locus_min(btn_sz, title_r.w);
+            unit btn_sz = locus_min(locus_max(title_r.h - 6, (unit) 16), title_r.w);
             panel->close.r = make_rect(
                     title_r.x + title_r.w - btn_sz - 4,
                     title_r.y + (title_r.h - btn_sz) / 2,
                     btn_sz, btn_sz);
         }
-        else panel->close.r = rect_nil();
     }
-    else panel->close.r = rect_nil();
 
-    unit cx = area.x + panel->s->pad.w;
-    unit cy = top + panel->s->pad.h;
-    unit cw = locus_max(area.w - panel->s->pad.w * 2, (unit) 0);
-    unit ch = locus_max((area.y + area.h) - top - panel->s->pad.h * 2, (unit) 0);
-    panel->content = make_rect(cx, cy, cw, ch);
+    struct rect body = make_rect(area.x, top, area.w, locus_max((area.y + area.h) - top, (unit) 0));
+    panel->content = ui_rect_inset(body, panel->s->pad);
 }
 
 static void ui_panel_render_titlebar(
@@ -328,7 +322,7 @@ static void ui_panel_render_titlebar(
         panel->close.pressed = false;
 
     bool hover = ui_panel_close_hover(panel);
-    bool down = panel->close.pressed && ui_capture_is(&panel->w) && hover;
+    bool down = panel->close.pressed && hover;
     if (down || hover) {
         render_rect(layer_bg, panel->close.r, (struct render_rect_opts) {
             .fill = down ? ui_st.rgba.bg.ctrl_pressed : ui_st.rgba.bg.ctrl_hover,
@@ -337,14 +331,10 @@ static void ui_panel_render_titlebar(
     }
 
     unit icon_sz = locus_min(ui_st.metric.icon_sm, locus_min(panel->close.r.w, panel->close.r.h));
-    struct rect icon_r = make_rect(
+    ui_widget_render_icon(
+            layer_fg, icon_close, icon_style_outline, panel->close.r,
             panel->close.r.x + (panel->close.r.w - icon_sz) / 2,
-            panel->close.r.y + (panel->close.r.h - icon_sz) / 2,
-            icon_sz, icon_sz);
-    render_icon(layer_fg, icon_close, icon_r, (struct render_icon_opts) {
-        .style = icon_style_outline,
-        .tint = hover ? ui_st.rgba.fg.strong : bar_fg,
-    });
+            icon_sz, hover ? ui_st.rgba.fg.strong : bar_fg);
 }
 
 void ui_panel_solve(struct ui_panel *panel, struct rect area)

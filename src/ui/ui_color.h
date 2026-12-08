@@ -50,6 +50,7 @@ void ui_color_free(struct ui_color *);
 struct rgba ui_color_value(const struct ui_color *);
 void ui_color_set(struct ui_color *, struct rgba value);
 
+struct rect ui_color_swatch_rect(const struct ui_color *);
 bool ui_color_is_open(const struct ui_color *);
 struct rect ui_color_popover_rect(void);
 

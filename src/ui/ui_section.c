@@ -10,7 +10,7 @@
 
 static struct dim ui_section_intrinsic(const struct ui_section *sec)
 {
-    bool has_text = (sec->str.cols > 0) || !ui_str_empty(&sec->str);
+    bool has_text = ui_str_has_content(&sec->str);
     struct dim td = has_text ? ui_str_dim(&sec->str, sec->s->font) : dim_nil();
     unit icon_sz = sec->s->icon_px;
     unit content_w = icon_sz + (has_text ? sec->s->gap + td.w : 0);
@@ -140,28 +140,17 @@ void ui_section_render(struct ui_section *sec)
 
     unit icon_sz = sec->s->icon_px;
     unit x = sec->w.x + sec->s->pad.w;
-    unit iy = sec->w.y + (sec->w.h - icon_sz) / 2;
     enum icon_id icon = sec->open ? icon_chevron_down : icon_chevron_right;
 
-    render_icon(layer_fg, icon, make_rect(x, iy, icon_sz, icon_sz),
-            (struct render_icon_opts) {
-                .style = icon_style_outline,
-                .tint = icon_fg,
-            });
+    ui_widget_render_icon(
+            layer_fg, icon, icon_style_outline, sec->w.r, x, icon_sz, icon_fg);
     x += icon_sz + sec->s->gap;
 
     struct str s = ui_str_str(&sec->str);
     if (s.len) {
         unit avail_w = locus_max((sec->w.x + sec->w.w - sec->s->pad.w) - x, (unit) 0);
-        if (avail_w > 0) {
-            unit line_h = font_metrics(sec->s->font).line_h;
-            unit ty = sec->w.y + (sec->w.h - line_h) / 2;
-            bool clipped = font_measure(sec->s->font, s).w > avail_w;
-            if (clipped) render_clip_push(make_rect(x, sec->w.y, avail_w, sec->w.h));
-            render_text(layer_fg, sec->s->font, make_pos(x, ty), s,
-                    (struct render_text_opts) { .fg = fg });
-            if (clipped) render_clip_pop();
-        }
+        ui_widget_render_text_clipped(
+                layer_fg, sec->s->font, make_rect(x, sec->w.y, avail_w, sec->w.h), s, fg);
     }
 
     ui_widget_render_focus(layer_fg, sec, sec->s->radius);

@@ -72,6 +72,15 @@ static inline void ui_widget_init(struct ui_widget *w, struct dim d)
     *w = make_ui_widget(d);
 }
 
+static inline struct rect ui_rect_inset(struct rect r, struct dim pad)
+{
+    return make_rect(
+            r.x + pad.w,
+            r.y + pad.h,
+            locus_max(r.w - pad.w * 2, (unit) 0),
+            locus_max(r.h - pad.h * 2, (unit) 0));
+}
+
 void ui_widget_free(void *elem);
 void ui_widget_dirty(void *elem);
 void ui_widget_set_dim(void *elem, struct dim d);
@@ -81,6 +90,8 @@ void ui_widget_set_id(void *elem, const char *id);
 bool ui_widget_active(const void *elem);
 bool ui_widget_hover(const void *elem);
 bool ui_widget_activate_event(void *elem);
+struct rect ui_widget_visible_rect(const struct ui_widget *);
+void ui_widget_sync_child(struct ui_widget *child, const struct ui_widget *parent);
 
 void ui_widget_visible(void *elem, bool visible);
 void ui_widget_visible_n(void *const *elems, size_t len, bool visible);
@@ -93,6 +104,20 @@ static inline void ui_widget_enable(void *elem) { ui_widget_disabled(elem, false
 static inline void ui_widget_disable(void *elem) { ui_widget_disabled(elem, true); }
 
 void ui_widget_render_focus(render_layer layer, const void *elem, float radius);
+void ui_widget_render_icon(
+        render_layer layer,
+        enum icon_id icon,
+        enum icon_style style,
+        struct rect row,
+        unit x,
+        unit icon_px,
+        struct rgba tint);
+void ui_widget_render_text_clipped(
+        render_layer layer,
+        struct font_spec font,
+        struct rect box,
+        struct str s,
+        struct rgba fg);
 
 
 // -----------------------------------------------------------------------------

@@ -87,12 +87,8 @@ static uint32_t ui_menu_append_item(uint32_t pane_ix, enum ui_menu_item_kind kin
     strbuf_clear(&it->text);
     it->shortcut[0] = '\0';
     it->icon = icon_nil;
-    it->disabled = false;
-    it->checked = false;
-    it->radio = false;
-    it->danger = false;
-    it->sub_pane = ui_menu_nil;
-    it->next = ui_menu_nil;
+    it->disabled = it->checked = it->radio = it->danger = false;
+    it->sub_pane = it->next = ui_menu_nil;
 
     struct ui_menu_pane *p = &ui_menu.panes.v[pane_ix];
     if (p->tail == ui_menu_nil) p->head = ix;
@@ -198,15 +194,6 @@ static bool ui_menu_item_selectable(const struct ui_menu_item *it)
     return it->kind != ui_menu_item_sep && !it->disabled;
 }
 
-static uint32_t ui_menu_first_selectable(uint32_t pane_ix)
-{
-    const struct ui_menu_pane *p = &ui_menu.panes.v[pane_ix];
-    for (uint32_t ix = p->head; ix != ui_menu_nil; ix = ui_menu.items.v[ix].next) {
-        if (ui_menu_item_selectable(&ui_menu.items.v[ix])) return ix;
-    }
-    return ui_menu_nil;
-}
-
 static uint32_t ui_menu_step_selectable(uint32_t pane_ix, uint32_t cur, int dir)
 {
     const struct ui_menu_pane *p = &ui_menu.panes.v[pane_ix];
@@ -250,7 +237,9 @@ static bool ui_menu_open_sub(size_t parent_depth, uint32_t item_ix, bool select_
             parent->rect.x, item_y - ui_menu.s->pad.h, parent->rect.w, ui_menu.s->row_h);
 
     sub->rect = ui_rect_clamp_popup(anchor, sub_dim, engine_area(), false);
-    sub->hover_ix = select_first ? ui_menu_first_selectable(it->sub_pane) : ui_menu_nil;
+    sub->hover_ix = select_first
+        ? ui_menu_step_selectable(it->sub_pane, ui_menu_nil, 1)
+        : ui_menu_nil;
 
     ui_menu.open_panes[parent_depth + 1] = it->sub_pane;
     ui_menu.open_depth = parent_depth + 2;
@@ -413,28 +402,26 @@ static void ui_menu_render_leading(
         render_layer layer,
         const struct ui_menu_style *s,
         const struct ui_menu_item *it,
-        struct rect slot,
+        struct rect row,
+        unit x,
         struct rgba fg)
 {
     if (it->radio) {
-        struct pos c = make_pos(slot.x + slot.w / 2, slot.y + slot.h / 2);
+        struct pos c = make_pos(x + s->icon_px / 2, row.y + row.h / 2);
         struct rgba ring = it->disabled ? s->fg_disabled : s->fg_icon;
+        struct rgba dot = it->disabled ? s->fg_disabled : s->check;
         render_circle(layer, c, 4.5, (struct render_circle_opts) {
-            .stroke = it->checked ? (it->disabled ? s->fg_disabled : s->check) : ring,
+            .stroke = it->checked ? dot : ring,
             .stroke_width = 1.0f,
         });
-        if (it->checked) {
-            render_circle(layer, c, 2.5, (struct render_circle_opts) {
-                .center = it->disabled ? s->fg_disabled : s->check,
-                .edge = it->disabled ? s->fg_disabled : s->check,
-            });
-        }
+        if (it->checked)
+            render_circle(layer, c, 2.5, (struct render_circle_opts) { .center = dot, .edge = dot });
         return;
     }
 
     if (it->checked) {
         struct rgba tint = it->disabled ? s->fg_disabled : s->check;
-        render_icon(layer, icon_check, slot, (struct render_icon_opts) { .tint = tint });
+        ui_widget_render_icon(layer, icon_check, icon_style_outline, row, x, s->icon_px, tint);
         return;
     }
 
@@ -442,7 +429,7 @@ static void ui_menu_render_leading(
         struct rgba tint = it->disabled
             ? s->fg_disabled
             : (it->danger ? s->fg_danger : fg);
-        render_icon(layer, it->icon, slot, (struct render_icon_opts) { .tint = tint });
+        ui_widget_render_icon(layer, it->icon, icon_style_outline, row, x, s->icon_px, tint);
     }
 }
 
@@ -464,10 +451,8 @@ static void ui_menu_render_row(
     }
 
     if (hovered) {
-        render_rect(layer_bg, row_r, (struct render_rect_opts) {
-            .fill = s->row_hover,
-            .radius = s->row_radius,
-        });
+        render_rect(layer_bg, row_r,
+                (struct render_rect_opts) { .fill = s->row_hover, .radius = s->row_radius });
     }
 
     struct rgba fg = it->disabled
@@ -476,19 +461,16 @@ static void ui_menu_render_row(
 
     unit x = row_r.x + s->row_pad.w;
     if (p->has_leading) {
-        struct rect icon_r = make_rect(
-                x, row_r.y + (row_r.h - s->icon_px) / 2, s->icon_px, s->icon_px);
-        ui_menu_render_leading(layer_fg, s, it, icon_r, it->danger ? fg : s->fg_icon);
+        ui_menu_render_leading(layer_fg, s, it, row_r, x, it->danger ? fg : s->fg_icon);
         x += s->icon_px + s->gap;
     }
 
     unit right_edge = row_r.x + row_r.w - s->row_pad.w;
     if (it->kind == ui_menu_item_sub) {
-        struct rect chev_r = make_rect(
-                right_edge - s->icon_px, row_r.y + (row_r.h - s->icon_px) / 2,
-                s->icon_px, s->icon_px);
         struct rgba tint = it->disabled ? s->fg_disabled : (hovered ? s->fg_hover : s->fg_icon);
-        render_icon(layer_fg, icon_chevron_right, chev_r, (struct render_icon_opts) { .tint = tint });
+        ui_widget_render_icon(
+                layer_fg, icon_chevron_right, icon_style_outline,
+                row_r, right_edge - s->icon_px, s->icon_px, tint);
     }
     else if (it->shortcut[0] != '\0') {
         struct str sc = make_str_cstr(it->shortcut);
@@ -503,14 +485,9 @@ static void ui_menu_render_row(
 
     if (it->text.len) {
         unit avail_w = right_edge - x - (p->trail_w > 0 ? (s->gap * 2 + p->trail_w) : 0);
-        if (avail_w > 0) {
-            unit line_h = font_metrics(s->font).line_h;
-            unit ty = row_r.y + (row_r.h - line_h) / 2;
-            render_clip_push(make_rect(x, row_r.y, avail_w, row_r.h));
-            render_text(layer_fg, s->font, make_pos(x, ty), strbuf_str(&it->text),
-                    (struct render_text_opts) { .fg = fg });
-            render_clip_pop();
-        }
+        ui_widget_render_text_clipped(
+                layer_fg, s->font, make_rect(x, row_r.y, avail_w, row_r.h),
+                strbuf_str(&it->text), fg);
     }
 }
 
@@ -582,7 +559,7 @@ void ui_menu_close(void)
     ui_menu = (typeof(ui_menu)) {0};
 }
 
-static void ui_menu_begin_common(
+void ui_menu_begin_anchored(
         const void *owner, struct rect anchor, unit min_w, bool below)
 {
     assert(owner);
@@ -611,13 +588,7 @@ static void ui_menu_begin_common(
 
 void ui_context_menu_begin(const void *owner, struct pos pos)
 {
-    ui_menu_begin_common(owner, make_rect(pos.x, pos.y, 0, 0), 0, true);
-}
-
-void ui_menu_begin_anchored(
-        const void *owner, struct rect anchor, unit min_w, bool below)
-{
-    ui_menu_begin_common(owner, anchor, min_w, below);
+    ui_menu_begin_anchored(owner, make_rect(pos.x, pos.y, 0, 0), 0, true);
 }
 
 void ui_menu_add(uint64_t id, struct ui_menu_item_opts opts)

@@ -1,6 +1,6 @@
 ---
 name: new-view
-description: Scaffolds and registers a concrete UX view in src/ux/ following Locus's slot, panel 3-layer, focus, and element-lookup contracts. Use when adding a new application view or panel and writing ux_test coverage.
+description: Scaffolds and registers a concrete UX view in src/ux/ following Locus's slot, retained ui_layout DSL, focus, and element-lookup contracts. Use when adding a new application view or panel and writing ux_test coverage.
 ---
 
 # New View
@@ -12,8 +12,8 @@ Implement concrete application views under `src/ux/ux_<name>.c`, register them i
 - **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `panel`, `fn.{free,show,hide,event,render,elem}`).
 - **Fixed chrome vs. slots (`enum ux_slot`)**:
   - `ux_slot_nil` (`0`): Fixed chrome (`ux_view_toolbar`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
-  - Dockable bitmask: `ux_slot_back` (`1U << 0`), `ux_slot_left` (`1U << 3`), `ux_slot_right` (`1U << 1`). `ux_show()` occupies the first empty slot bit or evicts the lowest-set bit slot.
-- **Scriptable element lookup (`.fn.elem`)**: `typedef struct rect (*ux_elem_fn)(void *, struct str elem);`. Enables `ux_elem_rect()`, `ux_elem_pos()`, and headless script `(pos <view>.<elem>)` targeting. Note: `ux_elem_rect()` already handles `""` and `"panel"` via `state->panel->w.r` before calling `fn.elem`.
+  - Dockable bitmask: `ux_slot_back` (`1U << 0`), `ux_slot_right` (`1U << 1`), `ux_slot_left` (`1U << 3`). `ux_show()` occupies the first empty slot bit or evicts the lowest-set bit slot.
+- **Automatic & custom element lookup**: `ux_elem_rect()` and `ux_elem_pos()` resolve `""` and `"panel"` via `state->panel->w.r`, automatically search `ui_layout_elem_rect(&state->panel->layout, elem)` for visible widgets with `.id`, and fall back to optional `.fn.elem(void *, struct str elem)` only for sub-rects (tabs, color swatches, canvas, active overlays).
 
 ## Step-by-Step
 
@@ -28,15 +28,15 @@ Implement concrete application views under `src/ux/ux_<name>.c`, register them i
 
 Keep all `#include`s out of `src/ux/ux_<name>.c` (managed in `src/ux.h` / `src/ux.c`) and keep internal helpers/callbacks `static`.
 
-1. **Group UI widgets in an anonymous `ui` struct**: Place `struct ui_panel *panel` (when present) and all child `ui_*` widgets inside `struct { ... } ui;` on `struct ux_<name>`, keeping domain/view state outside it so widget names never collide with state fields and UI vs. non-UI members stay obvious (`ex->ui.name` vs. `ex->name`).
-2. **Allocate `panel` before the compound literal**: `ui_input_new(panel, cap)` requires a non-null `panel` at evaluation time. Use `ui_panel_alloc_title(dim, ui_str_c("..."))` for docked panels, `ui_panel_alloc_menu(dim)` for non-focus-stealing chrome, or omit `panel` for `ux_slot_back` canvas views.
-3. **Register tab focus**: Every widget has `struct ui_widget w` at offset `0`. Register tabbable controls in `init` with `ui_focus_register_n(panel, focus, array_len(focus))` (inputs still need this in addition to `ui_input_new(panel, ...)`).
-4. **Respect the panel event & 3-layer render contracts**:
+1. **Group UI widgets in an anonymous `ui` struct**: Place `struct ui_panel *panel` (when present) and all retained `ui_*` widgets inside `struct { ... } ui;` on `struct ux_<name>`, keeping domain/view state outside it so widget names never collide with state fields (`ex->ui.name` vs. `ex->selected`).
+2. **Allocate `panel` & construct widgets via `*_opts` macros**: Use `ui_panel_alloc_title(dim, "Title")` for docked panels, `ui_panel_alloc_menu(dim)` for non-focus-stealing chrome, or omit `panel` for `ux_slot_back` canvas views. Construct widgets via `ui_button(...)`, `ui_input(...)`, etc., tagging `.id` for automatic `ux_elem_rect()` lookup and `.tooltip` for automatic hover tooltips.
+3. **Assemble layout & focus via `ui_layout_build(panel)`**: Compose `ui_col`, `ui_row`, `ui_grid`, `ui_section`, `ui_item`, `ui_rect_slot`, and `ui_spacer` once in `init`. `ui_layout_build(panel)` wires `w->panel` / `w->tree`, drives automatic `Tab`/`Shift+Tab` cycling via `ui_layout_focus_cycle()`, and lets `ui_panel_free(panel)` tear down all tree-owned widgets and `ui_scroll` containers automatically.
+4. **Respect the panel event & balanced render contracts**:
    - `ux_event()` calls `ui_panel_event(state->panel)` before `fn.event()` and `ui_panel_event_consume(state->panel)` afterward—never call `ui_panel_event()` inside `fn.event()`.
-   - `ux_render()` calls `ui_panel_render(state->panel, &layout)` which pushes **3 layers** (`bg`, `title`, `border`) and pops them after `fn.render(state, &inner)`. Never pop those 3 layers inside `fn.render()`, and balance any extra `render_layer_push(n)` / `render_layer_pop()` pairs you open.
-   - Keep `fn.render()` purely declarative; sync model state into widgets inside a `static void ux_<name>_update(...)` helper called from `fn.show` and state-mutating `fn.event` paths.
-   - Avoid one-off per-widget `s.*` color/style overrides inside views; if a visual state (e.g. active/toggled) repeats across controls, promote it into a shared `ui_st` preset in `src/ui/ui_style.c` or a dedicated `ui_*` widget instead.
-5. **Implement `.fn.elem`** for named interactive controls, returning `rect_nil()` when hidden:
+   - `ux_render()` calls `ui_panel_render(state->panel, panel_rect)` (which solves & renders the layout tree and **balances its own layer pushes/pops**), then calls optional `fn.render(state->state, inner)` with `inner = ui_panel_content_rect(state->panel)` (or full area when `panel == nullptr`). Tree-only panel views omit `fn.render`.
+   - Sync model state into retained widgets inside a `static void ux_<name>_update(...)` helper called from `init`, `fn.show`, and state-mutating `fn.event` paths.
+   - Avoid one-off per-widget style/RGBA overrides in `src/ux/`; repeated visual states belong in `ui_st` (`src/ui/ui_style.c`) or dedicated `ui_*` widgets.
+5. **Teardown & `.fn.elem`**: Free standalone overlays (`ui_modal_free()`, `ui_file_dialog_free()`) if any, then call `ui_panel_free(ex->ui.panel)` and `mem_free(ex)`. Only implement `.fn.elem` when exposing custom non-widget sub-rects:
 
 ```c
 struct ux_example
@@ -51,31 +51,26 @@ struct ux_example
     uint64_t selected;
 };
 
-static struct rect ux_example_elem(void *state, struct str elem)
-{
-    struct ux_example *ex = state;
-    if (str_eq(elem, str_lit("name")))  return ex->ui.name.w.visible ? ex->ui.name.w.r : rect_nil();
-    if (str_eq(elem, str_lit("apply"))) return ex->ui.apply.w.visible ? ex->ui.apply.w.r : rect_nil();
-    return rect_nil();
-}
-
 void ux_example_init(struct ux_view_state *state)
 {
     struct ui_panel *panel = ui_panel_alloc_title(
-            make_dim(300, ui_layout_inf), ui_str_c("example"));
+            make_dim(300, ui_layout_inf), "Example");
 
     struct ux_example *ex = mem_alloc_t(ex);
     *ex = (struct ux_example) {
         .ui = {
             .panel = panel,
-            .name = ui_input_new(panel, 24),
-            .apply = ui_button_new(ui_str_c("apply")),
+            .name = ui_input(.placeholder = "Name", .max_len = 24, .id = "name"),
+            .apply = ui_button(.text = "Apply", .variant = ui_btn_primary, .id = "apply"),
         },
     };
-    ui_widget_set_dim(&ex->ui.apply, make_dim(ui_layout_inf, ex->ui.apply.w.size.h));
 
-    void *focus[] = { &ex->ui.name, &ex->ui.apply };
-    ui_focus_register_n(panel, focus, array_len(focus));
+    ui_layout_build(panel) {
+        ui_col(.gap = ui_st.gap.md) {
+            ui_item(&ex->ui.name, .w = ui_grow(1));
+            ui_item(&ex->ui.apply, .w = ui_grow(1));
+        }
+    }
 
     *state = (struct ux_view_state) {
         .state = ex,
@@ -87,8 +82,6 @@ void ux_example_init(struct ux_view_state *state)
             .show = ux_example_show,
             .hide = ux_example_hide,
             .event = ux_example_event,
-            .render = ux_example_render,
-            .elem = ux_example_elem,
         },
     };
 }

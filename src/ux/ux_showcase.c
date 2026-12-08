@@ -45,14 +45,10 @@ static const struct ui_dropdown_item ux_showcase_falloffs[] = {
 };
 
 static const struct rgba ux_showcase_presets[] = {
-    { 0xFF, 0xC6, 0x76, 0xFF }, // Warm torchlight
-    { 0xFF, 0x7A, 0x38, 0xFF }, // Hearth ember
-    { 0xFF, 0xA8, 0x4C, 0xFF }, // Candle amber
-    { 0xFF, 0xF0, 0xD0, 0xFF }, // Daylight sun
-    { 0x80, 0xA8, 0xFF, 0xFF }, // Moonlight blue
-    { 0x40, 0xD8, 0xF8, 0xFF }, // Arcane cyan
-    { 0x60, 0xE8, 0x88, 0xFF }, // Eldritch green
-    { 0xE8, 0x44, 0x54, 0xFF }, // Crimson glow
+    { 0xFF, 0xC6, 0x76, 0xFF }, { 0xFF, 0x7A, 0x38, 0xFF }, // Torch, ember
+    { 0xFF, 0xA8, 0x4C, 0xFF }, { 0xFF, 0xF0, 0xD0, 0xFF }, // Amber, daylight
+    { 0x80, 0xA8, 0xFF, 0xFF }, { 0x40, 0xD8, 0xF8, 0xFF }, // Moonlight, arcane
+    { 0x60, 0xE8, 0x88, 0xFF }, { 0xE8, 0x44, 0x54, 0xFF }, // Eldritch, crimson
 };
 
 static const struct ui_file_filter ux_showcase_filters[] = {
@@ -112,28 +108,17 @@ static void ux_showcase_update(struct ux_showcase *);
 static void ux_showcase_populate_list(struct ui_list *list)
 {
     static const struct { const char *name; enum icon_id icon; } items[] = {
-        { "Stone Floor",    icon_rect },
-        { "Brick Wall",     icon_wall },
-        { "Cobblestone",    icon_rect },
-        { "Marble Tile",    icon_rect },
-        { "Wood Plank",     icon_rect },
-        { "Dirt Path",      icon_polygon },
-        { "Grass Meadow",   icon_tree },
-        { "Deep Water",     icon_fill },
-        { "Shallow Stream", icon_fill },
-        { "Lava Flow",      icon_torch },
-        { "Sand Dune",      icon_polygon },
-        { "Snow Drift",     icon_polygon },
-        { "Mossy Ruin",     icon_wall },
-        { "Slate Roof",     icon_roof },
-        { "Iron Gate",      icon_door },
-        { "Oak Door",       icon_door },
-        { "Torch Sconce",   icon_torch },
-        { "Campfire",       icon_torch },
-        { "Stone Pillar",   icon_circle },
-        { "Spiral Stairs",  icon_polygon },
-        { "Trapdoor",       icon_door },
-        { "Secret Passage", icon_door },
+        { "Stone Floor", icon_rect },      { "Brick Wall", icon_wall },
+        { "Cobblestone", icon_rect },      { "Marble Tile", icon_rect },
+        { "Wood Plank", icon_rect },       { "Dirt Path", icon_polygon },
+        { "Grass Meadow", icon_tree },     { "Deep Water", icon_fill },
+        { "Shallow Stream", icon_fill },   { "Lava Flow", icon_torch },
+        { "Sand Dune", icon_polygon },     { "Snow Drift", icon_polygon },
+        { "Mossy Ruin", icon_wall },       { "Slate Roof", icon_roof },
+        { "Iron Gate", icon_door },        { "Oak Door", icon_door },
+        { "Torch Sconce", icon_torch },    { "Campfire", icon_torch },
+        { "Stone Pillar", icon_circle },   { "Spiral Stairs", icon_polygon },
+        { "Trapdoor", icon_door },         { "Secret Passage", icon_door },
     };
 
     for (size_t i = 0; i < array_len(items); ++i) {
@@ -145,34 +130,58 @@ static void ux_showcase_populate_list(struct ui_list *list)
     ui_list_select(list, 3);
 }
 
+struct ux_showcase_tree_group
+{
+    const char *name;
+    enum icon_id right;
+    struct { const char *name; enum icon_id right; } children[5];
+    size_t len;
+};
+
+static uint64_t ux_showcase_add_tree_group(
+        struct ui_tree *tree,
+        ui_tree_node root,
+        const struct ux_showcase_tree_group *grp,
+        uint64_t *next_id,
+        uint64_t *select_id,
+        bool select_second)
+{
+    ui_tree_node gnode = ui_tree_index(tree);
+    strbuf_set_cstr(
+            ui_tree_add_opts(tree, root, (*next_id)++,
+                (struct ui_tree_add_opts) { .icon = icon_folder, .icon_right = grp->right }),
+            grp->name);
+
+    uint64_t last_id = 0;
+    for (size_t c = 0; c < grp->len; ++c) {
+        uint64_t id = (*next_id)++;
+        strbuf_set_cstr(
+                ui_tree_add_opts(tree, gnode, id,
+                    (struct ui_tree_add_opts) { .icon_right = grp->children[c].right }),
+                grp->children[c].name);
+        last_id = id;
+        if (select_second && c == 1) *select_id = id;
+    }
+    return last_id;
+}
+
 static void ux_showcase_populate_tree(struct ui_tree *tree)
 {
-    static const struct
-    {
-        const char *name;
-        enum icon_id right;
-        struct { const char *name; enum icon_id right; } children[5];
-        size_t len;
-    } groups[] = {
-        { "Terrain", icon_eye, {
-            { "Grass", icon_eye }, { "Water", icon_eye }, { "Cliff", icon_eye },
-            { "Road", icon_eye }, { "Bridge", icon_eye_off },
-        }, 5 },
-        { "Walls", icon_eye, {
-            { "Outer Keep", icon_lock }, { "Inner Hall", icon_eye },
-            { "Gatehouse", icon_eye }, { "Battlement", icon_eye },
-        }, 4 },
-        { "Props", icon_eye, {
-            { "Altar", icon_eye }, { "Chest", icon_eye }, { "Table", icon_eye },
-            { "Bookshelf", icon_eye }, { "Barrel", icon_eye_off },
-        }, 5 },
-        { "Lighting", icon_eye, {
-            { "Torch 1", icon_eye }, { "Torch 2", icon_eye }, { "Brazier", icon_eye },
-            { "Lantern", icon_eye }, { "Moonbeam", icon_eye_off },
-        }, 5 },
-        { "Grid", icon_lock, {
-            { "Major Lines", icon_lock }, { "Minor Lines", icon_eye },
-        }, 2 },
+    static const struct ux_showcase_tree_group groups[] = {
+        { "Terrain", icon_eye,
+          { { "Grass", icon_eye }, { "Water", icon_eye }, { "Cliff", icon_eye },
+            { "Road", icon_eye }, { "Bridge", icon_eye_off } }, 5 },
+        { "Walls", icon_eye,
+          { { "Outer Keep", icon_lock }, { "Inner Hall", icon_eye },
+            { "Gatehouse", icon_eye }, { "Battlement", icon_eye } }, 4 },
+        { "Props", icon_eye,
+          { { "Altar", icon_eye }, { "Chest", icon_eye }, { "Table", icon_eye },
+            { "Bookshelf", icon_eye }, { "Barrel", icon_eye_off } }, 5 },
+        { "Lighting", icon_eye,
+          { { "Torch 1", icon_eye }, { "Torch 2", icon_eye }, { "Brazier", icon_eye },
+            { "Lantern", icon_eye }, { "Moonbeam", icon_eye_off } }, 5 },
+        { "Grid", icon_lock,
+          { { "Major Lines", icon_lock }, { "Minor Lines", icon_eye } }, 2 },
     };
 
     uint64_t next_id = 1;
@@ -184,23 +193,9 @@ static void ux_showcase_populate_tree(struct ui_tree *tree)
 
     uint64_t select_id = 0;
     uint64_t expand_ids[array_len(groups)] = {0};
-
     for (size_t g = 0; g < array_len(groups); ++g) {
-        ui_tree_node grp = ui_tree_index(tree);
-        strbuf_set_cstr(
-                ui_tree_add_opts(tree, root, next_id++,
-                    (struct ui_tree_add_opts) { .icon = icon_folder, .icon_right = groups[g].right }),
-                groups[g].name);
-
-        for (size_t c = 0; c < groups[g].len; ++c) {
-            uint64_t id = next_id++;
-            strbuf_set_cstr(
-                    ui_tree_add_opts(tree, grp, id,
-                        (struct ui_tree_add_opts) { .icon_right = groups[g].children[c].right }),
-                    groups[g].children[c].name);
-            expand_ids[g] = id;
-            if (g == 0 && c == 1) select_id = id;
-        }
+        expand_ids[g] = ux_showcase_add_tree_group(
+                tree, root, &groups[g], &next_id, &select_id, g == 0);
     }
 
     for (size_t g = 0; g < array_len(expand_ids); ++g)
@@ -208,85 +203,81 @@ static void ux_showcase_populate_tree(struct ui_tree *tree)
     if (select_id) ui_tree_select(tree, select_id);
 }
 
+static void ux_showcase_init_inspector_ui(struct ux_showcase *sc)
+{
+    sc->ui.sec_light = ui_section_w(.text = "Light Source", .open = true, .id = "sec_light");
+    sc->ui.lbl_name = ui_label(.text = "Name", .variant = ui_label_muted);
+    sc->ui.name = ui_input(.value = "Tavern Hearth", .placeholder = "Light name", .id = "name");
+    sc->ui.lbl_falloff = ui_label(.text = "Falloff", .variant = ui_label_muted);
+    sc->ui.falloff = ui_dropdown(
+            .items = ux_showcase_falloffs, .len = array_len(ux_showcase_falloffs),
+            .selected = 1, .id = "falloff");
+    sc->ui.lbl_radius = ui_label(.text = "Radius", .variant = ui_label_muted);
+    sc->ui.radius = ui_slider(
+            .value = 15.0, .min = 1.0, .max = 50.0, .step = 0.5,
+            .precision = 1, .unit = "ft", .id = "radius");
+    sc->ui.lbl_offset = ui_label(.text = "Offset", .variant = ui_label_muted);
+    sc->ui.offset = ui_slider(.value = 0.0, .step = 0.5, .precision = 1, .unit = "px", .id = "offset");
+    sc->ui.lbl_color = ui_label(.text = "Tint", .variant = ui_label_muted);
+    sc->ui.color = ui_color(
+            .value = ux_showcase_presets[0], .alpha = true, .show_hex = true,
+            .presets = ux_showcase_presets, .presets_len = array_len(ux_showcase_presets), .id = "color");
+    sc->ui.shadows = ui_checkbox(.text = "Cast shadows", .checked = true, .id = "shadows");
+    sc->ui.hard_edges = ui_checkbox(.text = "Hard edges", .id = "hard_edges");
+    sc->ui.apply = ui_button(
+            .text = "Apply", .variant = ui_btn_primary, .id = "apply",
+            .tooltip = "Apply light parameters and increment counter");
+    sc->ui.reset = ui_button(.text = "Reset", .id = "reset", .tooltip = "Restore default light parameters");
+    sc->ui.bake = ui_button(.text = "Bake", .id = "bake");
+    sc->ui.sep = ui_sep();
+    sc->ui.sec_export = ui_section_w(.text = "Export", .open = true, .id = "sec_export");
+    sc->ui.lbl_progress = ui_label(.text = "Progress", .variant = ui_label_muted);
+    sc->ui.progress = ui_progress(.value = 0.64f, .id = "progress");
+    sc->ui.busy = ui_button(.text = "Busy", .toggle = true, .id = "busy", .tooltip = "Toggle indeterminate progress");
+    sc->ui.lbl_clicks = ui_label(.text = "Clicks:", .variant = ui_label_muted);
+    sc->ui.count = ui_label(.str = ui_str_v(ux_showcase_count_width), .variant = ui_label_mono, .id = "count");
+    sc->ui.reset_link = ui_link(.text = "Reset", .id = "reset_link", .tooltip = "Reset counter to zero");
+    sc->ui.menu_btn = ui_button(.text = "Menu", .icon = icon_menu, .id = "menu_btn", .tooltip = "Open showcase context menu");
+}
+
+static void ux_showcase_init_lists_dialogs_ui(struct ux_showcase *sc)
+{
+    sc->ui.list_hdr = ui_label(.text = "Palette", .variant = ui_label_header);
+    sc->ui.list = ui_list(.id = "list");
+    sc->ui.split = ui_splitter(
+            .dir = ui_dir_col, .target = &sc->palette_h,
+            .min = ux_showcase_palette_min, .max = ux_showcase_palette_max,
+            .reset_val = ux_showcase_palette_init, .id = "split", .tooltip = "Drag to resize Palette pane");
+    sc->ui.tree_hdr = ui_label(.text = "Layers", .variant = ui_label_header);
+    sc->ui.tree = ui_tree(.id = "tree");
+    sc->ui.open_menu = ui_button(.text = "Context Menu", .icon = icon_menu, .id = "open_menu");
+    sc->ui.open_confirm = ui_button(.text = "Confirm Dialog", .id = "open_confirm");
+    sc->ui.open_alert = ui_button(.text = "Alert Dialog", .id = "open_alert");
+    sc->ui.open_file = ui_button(.text = "Open File...", .icon = icon_file_open, .id = "open_file");
+    sc->ui.save_file = ui_button(.text = "Save File...", .icon = icon_file_save, .id = "save_file");
+    sc->ui.pick_folder = ui_button(.text = "Pick Folder...", .icon = icon_folder, .id = "pick_folder");
+    sc->ui.dialog_status = ui_label(.str = ui_str_buf_new(64), .variant = ui_label_small, .id = "dialog_status");
+    sc->ui.confirm = ui_modal_confirm("Delete Layer", "Remove the selected layer and its contents?", "Delete");
+    sc->ui.alert = ui_modal_alert("Export Complete", "Saved battlemap at 150 DPI.");
+    sc->ui.file_open = ui_file_dialog(
+            .mode = ui_file_open, .filters = ux_showcase_filters, .filters_len = array_len(ux_showcase_filters));
+    sc->ui.file_save = ui_file_dialog(
+            .mode = ui_file_save, .filename = "tavern.locus",
+            .filters = ux_showcase_filters, .filters_len = array_len(ux_showcase_filters));
+    sc->ui.file_folder = ui_file_dialog(.mode = ui_file_folder);
+}
+
 static void ux_showcase_init_widgets(struct ux_showcase *sc, struct ui_panel *panel)
 {
     *sc = (struct ux_showcase) {
-        .ui = {
-            .panel = panel,
-            .tabs = ui_tabs(.id = "tabs"),
-            .scroll_inspector = ui_scroll_new(ui_scroll_vert),
-            .sec_light = ui_section_w(.text = "Light Source", .open = true, .id = "sec_light"),
-            .lbl_name = ui_label(.text = "Name", .variant = ui_label_muted),
-            .name = ui_input(.value = "Tavern Hearth", .placeholder = "Light name", .id = "name"),
-            .lbl_falloff = ui_label(.text = "Falloff", .variant = ui_label_muted),
-            .falloff = ui_dropdown(
-                    .items = ux_showcase_falloffs, .len = array_len(ux_showcase_falloffs),
-                    .selected = 1, .id = "falloff"),
-            .lbl_radius = ui_label(.text = "Radius", .variant = ui_label_muted),
-            .radius = ui_slider(
-                    .value = 15.0, .min = 1.0, .max = 50.0, .step = 0.5,
-                    .precision = 1, .unit = "ft", .id = "radius"),
-            .lbl_offset = ui_label(.text = "Offset", .variant = ui_label_muted),
-            .offset = ui_slider(.value = 0.0, .step = 0.5, .precision = 1, .unit = "px", .id = "offset"),
-            .lbl_color = ui_label(.text = "Tint", .variant = ui_label_muted),
-            .color = ui_color(
-                    .value = ux_showcase_presets[0], .alpha = true, .show_hex = true,
-                    .presets = ux_showcase_presets, .presets_len = array_len(ux_showcase_presets),
-                    .id = "color"),
-            .shadows = ui_checkbox(.text = "Cast shadows", .checked = true, .id = "shadows"),
-            .hard_edges = ui_checkbox(.text = "Hard edges", .id = "hard_edges"),
-            .apply = ui_button(
-                    .text = "Apply", .variant = ui_btn_primary, .id = "apply",
-                    .tooltip = "Apply light parameters and increment counter"),
-            .reset = ui_button(.text = "Reset", .id = "reset", .tooltip = "Restore default light parameters"),
-            .bake = ui_button(.text = "Bake", .id = "bake"),
-            .sep = ui_sep(),
-            .sec_export = ui_section_w(.text = "Export", .open = true, .id = "sec_export"),
-            .lbl_progress = ui_label(.text = "Progress", .variant = ui_label_muted),
-            .progress = ui_progress(.value = 0.64f, .id = "progress"),
-            .busy = ui_button(
-                    .text = "Busy", .toggle = true, .id = "busy",
-                    .tooltip = "Toggle indeterminate progress"),
-            .lbl_clicks = ui_label(.text = "Clicks:", .variant = ui_label_muted),
-            .count = ui_label(.str = ui_str_v(ux_showcase_count_width), .variant = ui_label_mono, .id = "count"),
-            .reset_link = ui_link(.text = "Reset", .id = "reset_link", .tooltip = "Reset counter to zero"),
-            .menu_btn = ui_button(
-                    .text = "Menu", .icon = icon_menu, .id = "menu_btn",
-                    .tooltip = "Open showcase context menu"),
-            .list_hdr = ui_label(.text = "Palette", .variant = ui_label_header),
-            .list = ui_list(.id = "list"),
-            .split = ui_splitter(
-                    .dir = ui_dir_col, .target = &sc->palette_h,
-                    .min = ux_showcase_palette_min, .max = ux_showcase_palette_max,
-                    .reset_val = ux_showcase_palette_init, .id = "split",
-                    .tooltip = "Drag to resize Palette pane"),
-            .tree_hdr = ui_label(.text = "Layers", .variant = ui_label_header),
-            .tree = ui_tree(.id = "tree"),
-            .open_menu = ui_button(.text = "Context Menu", .icon = icon_menu, .id = "open_menu"),
-            .open_confirm = ui_button(.text = "Confirm Dialog", .id = "open_confirm"),
-            .open_alert = ui_button(.text = "Alert Dialog", .id = "open_alert"),
-            .open_file = ui_button(.text = "Open File...", .icon = icon_file_open, .id = "open_file"),
-            .save_file = ui_button(.text = "Save File...", .icon = icon_file_save, .id = "save_file"),
-            .pick_folder = ui_button(.text = "Pick Folder...", .icon = icon_folder, .id = "pick_folder"),
-            .dialog_status = ui_label(.str = ui_str_buf_new(64), .variant = ui_label_small, .id = "dialog_status"),
-            .confirm = ui_modal_confirm("Delete Layer", "Remove the selected layer and its contents?", "Delete"),
-            .alert = ui_modal_alert("Export Complete", "Saved battlemap at 150 DPI."),
-            .file_open = ui_file_dialog(
-                    .mode = ui_file_open,
-                    .filters = ux_showcase_filters, .filters_len = array_len(ux_showcase_filters)),
-            .file_save = ui_file_dialog(
-                    .mode = ui_file_save, .filename = "tavern.locus",
-                    .filters = ux_showcase_filters, .filters_len = array_len(ux_showcase_filters)),
-            .file_folder = ui_file_dialog(.mode = ui_file_folder),
-        },
-        .body_inspector = ui_block_nil,
-        .body_lists = ui_block_nil,
-        .body_dialogs = ui_block_nil,
-        .pane_palette = ui_block_nil,
-        .palette_h = ux_showcase_palette_init,
-        .clicks = 42,
-        .snap_grid = true,
+        .ui = { .panel = panel, .tabs = ui_tabs(.id = "tabs"), .scroll_inspector = ui_scroll_new(ui_scroll_vert) },
+        .body_inspector = ui_block_nil, .body_lists = ui_block_nil,
+        .body_dialogs = ui_block_nil,   .pane_palette = ui_block_nil,
+        .palette_h = ux_showcase_palette_init, .clicks = 42, .snap_grid = true,
     };
+
+    ux_showcase_init_inspector_ui(sc);
+    ux_showcase_init_lists_dialogs_ui(sc);
 
     ui_widget_disable(&sc->ui.bake);
     strbuf_set_cstr(ui_tabs_add(&sc->ui.tabs, ux_showcase_tab_inspector), "Inspector");
@@ -304,18 +295,12 @@ static void ux_showcase_build_inspector(struct ux_showcase *sc)
     ui_col(.gap = ui_st.gap.md, .h = ui_grow(1),
            .scroll = &sc->ui.scroll_inspector, .handle = &sc->body_inspector) {
         ui_section(&sc->ui.sec_light, .gap = ui_st.gap.md) {
-            ui_grid(2, .gap = ui_st.gap.md, .cols = { ui_fit(), ui_grow(1) },
-                    .align = ui_align_center) {
-                ui_item(&sc->ui.lbl_name);
-                ui_item(&sc->ui.name);
-                ui_item(&sc->ui.lbl_falloff);
-                ui_item(&sc->ui.falloff);
-                ui_item(&sc->ui.lbl_radius);
-                ui_item(&sc->ui.radius);
-                ui_item(&sc->ui.lbl_offset);
-                ui_item(&sc->ui.offset);
-                ui_item(&sc->ui.lbl_color);
-                ui_item(&sc->ui.color);
+            ui_grid(2, .gap = ui_st.gap.md, .cols = { ui_fit(), ui_grow(1) }, .align = ui_align_center) {
+                ui_item(&sc->ui.lbl_name);    ui_item(&sc->ui.name);
+                ui_item(&sc->ui.lbl_falloff); ui_item(&sc->ui.falloff);
+                ui_item(&sc->ui.lbl_radius);  ui_item(&sc->ui.radius);
+                ui_item(&sc->ui.lbl_offset);  ui_item(&sc->ui.offset);
+                ui_item(&sc->ui.lbl_color);   ui_item(&sc->ui.color);
             }
             ui_row(.gap = ui_st.gap.lg, .align = ui_align_center) {
                 ui_item(&sc->ui.shadows);
@@ -362,13 +347,13 @@ static void ux_showcase_build_lists(struct ux_showcase *sc)
 
 static void ux_showcase_build_dialogs(struct ux_showcase *sc)
 {
+    struct ui_button *btns[] = {
+        &sc->ui.open_menu, &sc->ui.open_confirm, &sc->ui.open_alert,
+        &sc->ui.open_file, &sc->ui.save_file,    &sc->ui.pick_folder,
+    };
     ui_col(.gap = ui_st.gap.md, .h = ui_grow(1), .hidden = true, .handle = &sc->body_dialogs) {
-        ui_item(&sc->ui.open_menu, .w = ui_grow(1));
-        ui_item(&sc->ui.open_confirm, .w = ui_grow(1));
-        ui_item(&sc->ui.open_alert, .w = ui_grow(1));
-        ui_item(&sc->ui.open_file, .w = ui_grow(1));
-        ui_item(&sc->ui.save_file, .w = ui_grow(1));
-        ui_item(&sc->ui.pick_folder, .w = ui_grow(1));
+        for (size_t i = 0; i < array_len(btns); ++i)
+            ui_item(btns[i], .w = ui_grow(1));
         ui_item(&sc->ui.dialog_status, .w = ui_grow(1));
         ui_spacer();
     }
@@ -377,8 +362,7 @@ static void ux_showcase_build_dialogs(struct ux_showcase *sc)
 void ux_showcase_init(struct ux_view_state *state)
 {
     struct ui_panel *panel = ui_panel_alloc_title(
-            make_dim(ux_showcase_width, ui_layout_inf),
-            "Showcase");
+            make_dim(ux_showcase_width, ui_layout_inf), "Showcase");
 
     struct ux_showcase *sc = mem_alloc_t(sc);
     ux_showcase_init_widgets(sc, panel);
@@ -395,16 +379,10 @@ void ux_showcase_init(struct ux_view_state *state)
     ux_showcase_update(sc);
 
     *state = (struct ux_view_state) {
-        .state = sc,
-        .view = ux_view_showcase,
-        .slots = ux_slot_left,
-        .panel = panel,
+        .state = sc, .view = ux_view_showcase, .slots = ux_slot_left, .panel = panel,
         .fn = {
-            .free = ux_showcase_free,
-            .show = ux_showcase_show,
-            .hide = ux_showcase_hide,
-            .event = ux_showcase_event,
-            .elem = ux_showcase_elem,
+            .free = ux_showcase_free, .show = ux_showcase_show,
+            .hide = ux_showcase_hide, .event = ux_showcase_event, .elem = ux_showcase_elem,
         },
     };
 }
@@ -462,10 +440,7 @@ static void ux_showcase_update_visibility(struct ux_showcase *sc)
 
 static void ux_showcase_update(struct ux_showcase *sc)
 {
-    strbuf_utoa(
-            strbuf_clear(ui_set(&sc->ui.count)),
-            sc->clicks,
-            ux_showcase_count_width);
+    strbuf_utoa(strbuf_clear(ui_set(&sc->ui.count)), sc->clicks, ux_showcase_count_width);
     ux_showcase_update_visibility(sc);
 }
 
@@ -473,12 +448,10 @@ static void ux_showcase_set_status(struct ux_showcase *sc, const char *fmt, ...)
 {
     va_list args = {0};
     va_start(args, fmt);
-    char buf[128] = {0};
-    vsnprintf(buf, sizeof(buf), fmt, args);
+    const char *msg = strbuf_vsetf(ui_set(&sc->ui.dialog_status), fmt, args);
     va_end(args);
 
-    strbuf_set_cstr(ui_set(&sc->ui.dialog_status), buf);
-    ux_log(st_info, "showcase %s", buf);
+    ux_log(st_info, "showcase %s", msg);
 }
 
 static void ux_showcase_reset_inspector(struct ux_showcase *sc)
@@ -504,11 +477,9 @@ static void ux_showcase_open_menu(struct ux_showcase *sc, const struct rect *anc
     else ui_context_menu_begin(sc, pos);
 
     ui_menu_item(ux_showcase_menu_dup,
-            .text = "Duplicate", .icon = icon_copy,
-            .shortcut = make_ui_shortcut('d', ev_mods_ctrl));
+            .text = "Duplicate", .icon = icon_copy, .shortcut = make_ui_shortcut('d', ev_mods_ctrl));
     ui_menu_item(ux_showcase_menu_snap,
-            .text = "Snap to Grid", .icon = icon_snap,
-            .shortcut = make_ui_shortcut('g', ev_mods_nil),
+            .text = "Snap to Grid", .icon = icon_snap, .shortcut = make_ui_shortcut('g', ev_mods_nil),
             .checked = sc->snap_grid);
     ui_menu_sep();
 
@@ -518,12 +489,10 @@ static void ux_showcase_open_menu(struct ux_showcase *sc, const struct rect *anc
         ui_menu_sub_end();
     }
 
-    ui_menu_item(ux_showcase_menu_group,
-            .text = "Group", .icon = icon_folder, .disabled = true);
+    ui_menu_item(ux_showcase_menu_group, .text = "Group", .icon = icon_folder, .disabled = true);
     ui_menu_sep();
     ui_menu_item(ux_showcase_menu_delete,
-            .text = "Delete", .icon = icon_trash,
-            .shortcut = make_ui_shortcut(ev_key_delete, ev_mods_nil),
+            .text = "Delete", .icon = icon_trash, .shortcut = make_ui_shortcut(ev_key_delete, ev_mods_nil),
             .danger = true);
 
     ui_context_menu_open();
@@ -605,13 +574,11 @@ static void ux_showcase_event_inspector(struct ux_showcase *sc)
         ux_showcase_update(sc);
         ux_log(st_info, "showcase apply (%lu)", sc->clicks);
     }
-    if (ui_button_event(&sc->ui.reset))
-        ux_showcase_reset_inspector(sc);
+    if (ui_button_event(&sc->ui.reset)) ux_showcase_reset_inspector(sc);
     (void) ui_button_event(&sc->ui.bake);
 
     if (ui_button_event(&sc->ui.busy)) {
-        bool indet = ui_button_checked(&sc->ui.busy);
-        if (indet) ui_progress_set_indeterminate(&sc->ui.progress, true);
+        if (ui_button_checked(&sc->ui.busy)) ui_progress_set_indeterminate(&sc->ui.progress, true);
         else ui_progress_set(&sc->ui.progress, 0.64f);
     }
 
@@ -641,18 +608,12 @@ static void ux_showcase_event_lists(struct ux_showcase *sc)
 
 static void ux_showcase_event_dialogs(struct ux_showcase *sc)
 {
-    if (ui_button_event(&sc->ui.open_menu))
-        ux_showcase_open_menu(sc, &sc->ui.open_menu.w.r, pos_nil());
-    if (ui_button_event(&sc->ui.open_confirm))
-        ui_modal_open(&sc->ui.confirm);
-    if (ui_button_event(&sc->ui.open_alert))
-        ui_modal_open(&sc->ui.alert);
-    if (ui_button_event(&sc->ui.open_file))
-        ui_file_dialog_open(&sc->ui.file_open, nullptr, nullptr);
-    if (ui_button_event(&sc->ui.save_file))
-        ui_file_dialog_open(&sc->ui.file_save, nullptr, "tavern.locus");
-    if (ui_button_event(&sc->ui.pick_folder))
-        ui_file_dialog_open(&sc->ui.file_folder, nullptr, nullptr);
+    if (ui_button_event(&sc->ui.open_menu))    ux_showcase_open_menu(sc, &sc->ui.open_menu.w.r, pos_nil());
+    if (ui_button_event(&sc->ui.open_confirm)) ui_modal_open(&sc->ui.confirm);
+    if (ui_button_event(&sc->ui.open_alert))   ui_modal_open(&sc->ui.alert);
+    if (ui_button_event(&sc->ui.open_file))    ui_file_dialog_open(&sc->ui.file_open, nullptr, nullptr);
+    if (ui_button_event(&sc->ui.save_file))    ui_file_dialog_open(&sc->ui.file_save, nullptr, "tavern.locus");
+    if (ui_button_event(&sc->ui.pick_folder))  ui_file_dialog_open(&sc->ui.file_folder, nullptr, nullptr);
 }
 
 static void ux_showcase_event(void *state)
@@ -684,20 +645,11 @@ static void ux_showcase_event(void *state)
 // elem
 // -----------------------------------------------------------------------------
 
-static struct rect ux_showcase_widget_rect(const struct ui_widget *w)
-{
-    return (w && w->visible && w->w > 0 && w->h > 0) ? w->r : rect_nil();
-}
-
 static struct rect ux_showcase_color_swatch_rect(const struct ux_showcase *sc)
 {
     const struct ui_color *c = &sc->ui.color;
-    if (!c->w.visible || c->w.w <= 0 || c->w.h <= 0 || !c->s) return rect_nil();
-
-    unit sz = locus_min(c->s->swatch_sz, locus_min(c->w.w, c->w.h));
-    if (sz <= 0) return rect_nil();
-
-    struct rect r = make_rect(c->w.x, c->w.y + (c->w.h - sz) / 2, sz, sz);
+    struct rect r = ui_color_swatch_rect(c);
+    if (rect_is_nil(r)) return rect_nil();
     if (c->w.node_ix != ui_widget_no_node)
         return ui_block_clip_rect(&sc->ui.panel->layout, c->w.node_ix, r);
     return r;
@@ -717,40 +669,30 @@ static struct rect ux_showcase_elem_modal(const struct ux_showcase *sc, struct s
         ? &sc->ui.confirm
         : (ui_modal_is_open(&sc->ui.alert) ? &sc->ui.alert : nullptr);
     if (m) {
-        if (str_eq(elem, str_lit("modal"))) return ui_modal_rect(m);
-        if (str_eq(elem, str_lit("modal_ok"))) return ux_showcase_widget_rect(&m->ok.w);
-        if (str_eq(elem, str_lit("modal_cancel")))
-            return m->show_cancel ? ux_showcase_widget_rect(&m->cancel.w) : rect_nil();
+        if (str_eq(elem, str_lit("modal")))        return ui_modal_rect(m);
+        if (str_eq(elem, str_lit("modal_ok")))     return ui_widget_visible_rect(&m->ok.w);
+        if (str_eq(elem, str_lit("modal_cancel"))) return m->show_cancel ? ui_widget_visible_rect(&m->cancel.w) : rect_nil();
     }
 
     const struct ui_file_dialog *fd = ux_showcase_active_fd(sc);
     if (!fd) return rect_nil();
     if (str_eq(elem, str_lit("file_dialog"))) return ui_file_dialog_rect(fd);
-    if (str_starts_with(elem, str_lit("file_dialog.")))
-        return ui_file_dialog_elem(fd, str_tail(elem, elem.len - 12));
+    if (str_starts_with(elem, str_lit("file_dialog."))) return ui_file_dialog_elem(fd, str_tail(elem, elem.len - 12));
     return rect_nil();
 }
 
 static struct rect ux_showcase_elem(void *state, struct str elem)
 {
     struct ux_showcase *sc = state;
-    if (str_eq(elem, str_lit("tab_inspector")))
-        return ui_tabs_tab_rect(&sc->ui.tabs, ux_showcase_tab_inspector);
-    if (str_eq(elem, str_lit("tab_lists")))
-        return ui_tabs_tab_rect(&sc->ui.tabs, ux_showcase_tab_lists);
-    if (str_eq(elem, str_lit("tab_dialogs")))
-        return ui_tabs_tab_rect(&sc->ui.tabs, ux_showcase_tab_dialogs);
-    if (str_eq(elem, str_lit("color_swatch")))
-        return ux_showcase_color_swatch_rect(sc);
+    if (str_eq(elem, str_lit("tab_inspector"))) return ui_tabs_tab_rect(&sc->ui.tabs, ux_showcase_tab_inspector);
+    if (str_eq(elem, str_lit("tab_lists")))     return ui_tabs_tab_rect(&sc->ui.tabs, ux_showcase_tab_lists);
+    if (str_eq(elem, str_lit("tab_dialogs")))   return ui_tabs_tab_rect(&sc->ui.tabs, ux_showcase_tab_dialogs);
+    if (str_eq(elem, str_lit("color_swatch")))  return ux_showcase_color_swatch_rect(sc);
     if (str_eq(elem, str_lit("color_popover")))
         return ui_color_is_open(&sc->ui.color) ? ui_color_popover_rect() : rect_nil();
-    if (str_eq(elem, str_lit("menu"))) {
-        bool own_menu = ui_menu_is_open(sc) || ui_menu_is_open(&sc->ui.falloff);
-        return own_menu ? ui_menu_rect(0) : rect_nil();
-    }
-    if (str_eq(elem, str_lit("submenu"))) {
-        bool own_menu = ui_menu_is_open(sc) || ui_menu_is_open(&sc->ui.falloff);
-        return own_menu ? ui_menu_rect(1) : rect_nil();
+    if (str_eq(elem, str_lit("menu")) || str_eq(elem, str_lit("submenu"))) {
+        bool own = ui_menu_is_open(sc) || ui_menu_is_open(&sc->ui.falloff);
+        return own ? ui_menu_rect(elem.str[0] == 's' ? 1 : 0) : rect_nil();
     }
     return ux_showcase_elem_modal(sc, elem);
 }

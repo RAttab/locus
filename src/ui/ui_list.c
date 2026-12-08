@@ -8,24 +8,12 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static struct rect ui_list_inner(const struct ui_list *list)
-{
-    return make_rect(
-            list->w.x + list->s->pad.w,
-            list->w.y + list->s->pad.h,
-            locus_max(list->w.w - list->s->pad.w * 2, (unit) 0),
-            locus_max(list->w.h - list->s->pad.h * 2, (unit) 0));
-}
-
 static void ui_list_sync_scroll(struct ui_list *list)
 {
-    list->scroll.w.panel = list->w.panel;
-    list->scroll.w.tree = list->w.tree;
-    list->scroll.w.visible = list->w.visible;
-    list->scroll.w.disabled = list->w.disabled;
+    ui_widget_sync_child(&list->scroll.w, &list->w);
     list->scroll.step = list->row_h;
 
-    struct rect inner = ui_list_inner(list);
+    struct rect inner = ui_rect_inset(list->w.r, list->s->pad);
     struct dim content = make_dim(inner.w, (unit) list->entries.len * list->row_h);
     ui_scroll_set_area(&list->scroll, inner, content);
 }
@@ -39,41 +27,40 @@ static size_t ui_list_find_index(const struct ui_list *list, uint64_t user)
     return SIZE_MAX;
 }
 
+static size_t ui_list_step_one(const struct ui_list *list, size_t cur, int dir)
+{
+    size_t n = list->entries.len;
+    size_t next = cur;
+    while (true) {
+        if (dir >= 0) {
+            if (next + 1 >= n) return SIZE_MAX;
+            next++;
+        }
+        else {
+            if (next == 0) return SIZE_MAX;
+            next--;
+        }
+        if (!list->entries.v[next].disabled) return next;
+    }
+}
+
 static size_t ui_list_step_index(
         const struct ui_list *list, size_t start, int dir, size_t steps)
 {
-    if (!list->entries.len) return SIZE_MAX;
+    size_t n = list->entries.len;
+    if (!n) return SIZE_MAX;
 
-    if (start >= list->entries.len) {
-        size_t from = (dir >= 0) ? 0 : list->entries.len - 1;
-        while (from < list->entries.len && list->entries.v[from].disabled) {
-            if (dir >= 0) from++;
-            else if (from == 0) return SIZE_MAX;
-            else from--;
-        }
-        return from < list->entries.len ? from : SIZE_MAX;
+    if (start >= n) {
+        size_t first = (dir >= 0) ? 0 : n - 1;
+        if (!list->entries.v[first].disabled) return first;
+        return ui_list_step_one(list, first, dir);
     }
 
     size_t cur = start;
     for (size_t s = 0; s < steps; ++s) {
-        size_t next = cur;
-        bool moved = false;
-        while (true) {
-            if (dir >= 0) {
-                if (next + 1 >= list->entries.len) break;
-                next++;
-            }
-            else {
-                if (next == 0) break;
-                next--;
-            }
-            if (!list->entries.v[next].disabled) {
-                cur = next;
-                moved = true;
-                break;
-            }
-        }
-        if (!moved) break;
+        size_t next = ui_list_step_one(list, cur, dir);
+        if (next == SIZE_MAX) break;
+        cur = next;
     }
     return cur;
 }
@@ -284,6 +271,15 @@ static uint64_t ui_list_handle_keys(struct ui_list *list)
     ev_foreach_key(ev) {
         if (ev->state == ev_state_up) continue;
 
+        if (ev->c == ev_key_return) {
+            if (ev->state == ev_state_down && cur != SIZE_MAX && !list->entries.v[cur].disabled) {
+                ev_consume_key(ev);
+                list->activated = true;
+                ret = list->entries.v[cur].user;
+            }
+            continue;
+        }
+
         size_t next = SIZE_MAX;
         switch (ev->c)
         {
@@ -293,23 +289,15 @@ static uint64_t ui_list_handle_keys(struct ui_list *list)
         case ev_key_page_down: { next = ui_list_step_index(list, cur, 1, page_rows); break; }
         case ev_key_home:      { next = ui_list_step_index(list, SIZE_MAX, 1, 1); break; }
         case ev_key_end:       { next = ui_list_step_index(list, SIZE_MAX, -1, 1); break; }
-        case ev_key_return: {
-            if (ev->state == ev_state_down && cur != SIZE_MAX && !list->entries.v[cur].disabled) {
-                ev_consume_key(ev);
-                list->activated = true;
-                ret = list->entries.v[cur].user;
-            }
-            continue;
-        }
-        default: { continue; }
+        default:               { continue; }
         }
 
         ev_consume_key(ev);
-        if (next != SIZE_MAX) {
-            cur = next;
-            ret = list->selected = list->entries.v[next].user;
-            ui_scroll_ensure_visible(&list->scroll, (unit) next * list->row_h, list->row_h, true);
-        }
+        if (next == SIZE_MAX) continue;
+
+        cur = next;
+        ret = list->selected = list->entries.v[next].user;
+        ui_scroll_ensure_visible(&list->scroll, (unit) next * list->row_h, list->row_h, true);
     }
 
     return ret;
@@ -380,30 +368,21 @@ static void ui_list_render_row(
 
     if (icon_valid(entry->icon_right) && icon_sz > 0) {
         right_x -= icon_sz;
-        unit iy = row_r.y + (row_r.h - icon_sz) / 2;
-        render_icon(layer_fg, entry->icon_right, make_rect(right_x, iy, icon_sz, icon_sz),
-                (struct render_icon_opts) {
-                    .style = icon_style_outline,
-                    .tint = icon_is_color(entry->icon_right) ? rgba_nil() : fg,
-                });
+        ui_widget_render_icon(
+                layer_fg, entry->icon_right, icon_style_outline, row_r, right_x, icon_sz, fg);
         right_x -= ui_st.gap.sm;
     }
 
     if (icon_valid(entry->icon) && icon_sz > 0) {
-        unit iy = row_r.y + (row_r.h - icon_sz) / 2;
-        render_icon(layer_fg, entry->icon, make_rect(x, iy, icon_sz, icon_sz),
-                (struct render_icon_opts) {
-                    .style = icon_style_outline,
-                    .tint = icon_is_color(entry->icon) ? rgba_nil() : fg,
-                });
+        ui_widget_render_icon(
+                layer_fg, entry->icon, icon_style_outline, row_r, x, icon_sz, fg);
         x += icon_sz + ui_st.gap.sm;
     }
 
     if (entry->str.len && right_x > x) {
-        unit line_h = font_metrics(font).line_h;
-        unit ty = row_r.y + (row_r.h - line_h) / 2;
-        render_text(layer_fg, font, make_pos(x, ty), strbuf_str(&entry->str),
-                (struct render_text_opts) { .fg = fg });
+        ui_widget_render_text_clipped(
+                layer_fg, font, make_rect(x, row_r.y, right_x - x, row_r.h),
+                strbuf_str(&entry->str), fg);
     }
 }
 

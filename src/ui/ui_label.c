@@ -37,7 +37,7 @@ static struct dim ui_label_intrinsic(const struct ui_label *label)
 {
     unit icon_sz = ui_label_icon_px(label);
     bool has_icon = icon_sz > 0;
-    bool has_text = (label->str.cols > 0) || !ui_str_empty(&label->str);
+    bool has_text = ui_str_has_content(&label->str);
     struct dim td = has_text ? ui_str_dim(&label->str, label->s->font) : dim_nil();
 
     if (has_icon && has_text) {
@@ -145,12 +145,8 @@ void ui_label_render(struct ui_label *label)
         if (clipped) render_clip_push(label->w.r);
 
         if (has_icon) {
-            unit iy = label->w.y + (label->w.h - icon_sz) / 2;
-            render_icon(layer_fg, label->icon, make_rect(x, iy, icon_sz, icon_sz),
-                    (struct render_icon_opts) {
-                        .style = label->icon_style,
-                        .tint = icon_is_color(label->icon) ? rgba_nil() : fg,
-                    });
+            ui_widget_render_icon(
+                    layer_fg, label->icon, label->icon_style, label->w.r, x, icon_sz, fg);
             x += icon_sz + gap;
         }
 

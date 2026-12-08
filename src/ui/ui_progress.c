@@ -42,7 +42,7 @@ static struct rect ui_progress_indet_bar(const struct ui_progress *p, struct rec
 
     sys_ts period = p->s->period > 0 ? p->s->period : 1200 * sys_msec;
     double phase = (double) (now % period) / (double) period;
-    double osc = 0.5 - 0.5 * cos(2.0 * M_PI * phase);
+    double osc = 0.5 - 0.5 * cos(2.0 * f64_pi * phase);
 
     unit min_pill = locus_min(track.h * 2, track.w);
     unit pill_w = (unit) lround((double) track.w * (double) p->s->indet_frac);
@@ -130,14 +130,12 @@ void ui_progress_render(struct ui_progress *p)
         .radius = p->s->radius,
     });
 
-    bool indet = p->indeterminate || p->value < 0.0f;
     struct rect bar = rect_nil();
-    if (indet) {
+    if (p->indeterminate) {
         bar = ui_progress_indet_bar(p, track);
     }
     else {
-        float v = locus_bound(p->value, 0.0f, 1.0f);
-        unit fill_w = (unit) lround((double) track.w * (double) v);
+        unit fill_w = (unit) lround((double) track.w * (double) locus_bound(p->value, 0.0f, 1.0f));
         if (fill_w > 0) bar = make_rect(track.x, track.y, fill_w, track.h);
     }
 

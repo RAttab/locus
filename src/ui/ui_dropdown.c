@@ -274,12 +274,11 @@ void ui_dropdown_render(struct ui_dropdown *dd)
 
     unit x = dd->w.x + s->pad.w;
     unit right_edge = dd->w.x + dd->w.w - s->pad.w;
-    struct rect chev_r = make_rect(
-            right_edge - s->icon_px, dd->w.y + (dd->w.h - s->icon_px) / 2,
-            s->icon_px, s->icon_px);
-    if (chev_r.x >= x) {
-        render_icon(layer_fg, icon_chevron_down, chev_r,
-                (struct render_icon_opts) { .tint = st->chevron });
+    unit chev_x = right_edge - s->icon_px;
+    if (chev_x >= x) {
+        ui_widget_render_icon(
+                layer_fg, icon_chevron_down, icon_style_outline,
+                dd->w.r, chev_x, s->icon_px, st->chevron);
     }
 
     size_t sel_ix = ui_dropdown_find(dd, dd->selected);
@@ -294,20 +293,16 @@ void ui_dropdown_render(struct ui_dropdown *dd)
     }
 
     if (icon_valid(icon)) {
-        struct rect icon_r = make_rect(
-                x, dd->w.y + (dd->w.h - s->icon_px) / 2, s->icon_px, s->icon_px);
-        render_icon(layer_fg, icon, icon_r, (struct render_icon_opts) { .tint = text_fg });
+        ui_widget_render_icon(
+                layer_fg, icon, icon_style_outline, dd->w.r, x, s->icon_px, text_fg);
         x += s->icon_px + s->gap;
     }
 
-    unit avail_w = (chev_r.x - s->gap) - x;
-    if (label && label[0] != '\0' && avail_w > 0) {
-        unit line_h = font_metrics(s->font).line_h;
-        unit ty = dd->w.y + (dd->w.h - line_h) / 2;
-        render_clip_push(make_rect(x, dd->w.y, avail_w, dd->w.h));
-        render_text(layer_fg, s->font, make_pos(x, ty), make_str_cstr(label),
-                (struct render_text_opts) { .fg = text_fg });
-        render_clip_pop();
+    unit avail_w = (chev_x - s->gap) - x;
+    if (label && label[0] != '\0') {
+        ui_widget_render_text_clipped(
+                layer_fg, s->font, make_rect(x, dd->w.y, avail_w, dd->w.h),
+                make_str_cstr(label), text_fg);
     }
 
     if (!open) ui_widget_render_focus(layer_fg, dd, s->radius);

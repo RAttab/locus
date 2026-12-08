@@ -287,6 +287,11 @@ void ev_inject_text(uint32_t codepoint)
     ev->codepoint = codepoint;
 }
 
+void ev_consume_all_text(void)
+{
+    ev_foreach_text(ev) ev_consume_text(ev);
+}
+
 
 // -----------------------------------------------------------------------------
 // button
@@ -311,48 +316,32 @@ static uint8_t ev_button_resolve_clicks(
         uint8_t button, enum ev_state state, uint8_t clicks)
 {
     size_t idx = ev_button_index(button);
-    if (clicks > 0) {
-        if (state == ev_state_down) {
-            events.click.active = true;
-            events.click.button = button;
-            events.click.count = clicks;
-            events.click.ts = sys_now();
-            events.click.pos = events.mouse.ev.p;
-            events.click.down_clicks[idx] = clicks;
-        }
-        else if (state == ev_state_up) {
-            events.click.down_clicks[idx] = 0;
-        }
-        return clicks;
+    if (state != ev_state_down) {
+        uint8_t down = events.click.down_clicks[idx];
+        if (state == ev_state_up) events.click.down_clicks[idx] = 0;
+        return clicks > 0 ? clicks : (state == ev_state_up && down ? down : 1);
     }
 
-    if (state == ev_state_down) {
-        sys_ts now = sys_now();
+    sys_ts now = sys_now();
+    uint8_t next = clicks;
+    if (!next) {
         bool same = events.click.active
             && events.click.button == button
             && now >= events.click.ts
             && (now - events.click.ts) <= ev_dblclick_window
             && ev_click_within_dist(events.mouse.ev.p, events.click.pos);
-        uint8_t next = same
+        next = same
             ? (events.click.count < UINT8_MAX ? events.click.count + 1 : UINT8_MAX)
             : 1;
-
-        events.click.active = true;
-        events.click.button = button;
-        events.click.count = next;
-        events.click.ts = now;
-        events.click.pos = events.mouse.ev.p;
-        events.click.down_clicks[idx] = next;
-        return next;
     }
 
-    if (state == ev_state_up) {
-        uint8_t down = events.click.down_clicks[idx];
-        events.click.down_clicks[idx] = 0;
-        return down ? down : 1;
-    }
-
-    return 1;
+    events.click.active = true;
+    events.click.button = button;
+    events.click.count = next;
+    events.click.ts = now;
+    events.click.pos = events.mouse.ev.p;
+    events.click.down_clicks[idx] = next;
+    return next;
 }
 
 static void ev_button_push(

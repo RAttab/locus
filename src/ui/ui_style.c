@@ -74,7 +74,6 @@ static void ui_style_init_tokens(struct ui_style *s)
     s->metric.splitter_vis = 1;
     s->metric.icon_sm = 14;
     s->metric.icon_md = 16;
-    s->metric.icon_lg = 20;
 
     s->radius.ctrl = 3.0f;
     s->radius.panel = 3.0f;
@@ -221,7 +220,7 @@ static void ui_style_init_buttons(struct ui_style *s)
     s->button.toolbar.icon_px = s->metric.icon_md;
 }
 
-static void ui_style_init_widgets(struct ui_style *s)
+static void ui_style_init_controls(struct ui_style *s)
 {
     s->link = (struct ui_link_style) {
         .font = s->font.base,
@@ -248,6 +247,82 @@ static void ui_style_init_widgets(struct ui_style *s)
     s->input.mono = s->input.base;
     s->input.mono.font = s->font.mono;
 
+    s->checkbox = (struct ui_checkbox_style) {
+        .height = s->metric.row_h,
+        .box_sz = s->metric.check_box,
+        .gap = s->gap.md,
+        .radius = s->radius.ctrl,
+        .font = s->font.base,
+        .unchecked = {
+            .fg = s->rgba.fg.base,
+            .bg = s->rgba.bg.well,
+            .border = s->rgba.border.strong,
+            .check = rgba_nil(),
+        },
+        .checked = {
+            .fg = s->rgba.fg.strong,
+            .bg = s->rgba.accent.bg,
+            .border = s->rgba.accent.border,
+            .check = s->rgba.accent.fg,
+        },
+        .disabled = {
+            .fg = s->rgba.fg.disabled,
+            .bg = s->rgba.bg.ctrl_disabled,
+            .border = s->rgba.border.subtle,
+            .check = s->rgba.fg.disabled,
+        },
+        .hover = {
+            .fg = s->rgba.fg.strong,
+            .border = s->rgba.accent.fg,
+        },
+    };
+
+    s->sep = (struct ui_sep_style) {
+        .thickness = 1,
+        .inset = 0,
+        .color = s->rgba.border.subtle,
+    };
+
+    s->progress = (struct ui_progress_style) {
+        .height = s->metric.progress_h,
+        .radius = s->radius.ctrl,
+        .indet_frac = 0.30f,
+        .period = 1200 * sys_msec,
+        .bg = s->rgba.bg.well,
+        .border = s->rgba.border.base,
+        .fill = s->rgba.accent.fg,
+    };
+
+    s->splitter = (struct ui_splitter_style) {
+        .hit_w = s->metric.splitter_hit,
+        .vis_w = s->metric.splitter_vis,
+        .idle = s->rgba.border.base,
+        .hover = s->rgba.border.strong,
+        .drag = s->rgba.accent.fg,
+    };
+
+    s->slider = (struct ui_slider_style) {
+        .height = s->metric.ctrl_h,
+        .pad = s->pad.ctrl,
+        .radius = s->radius.ctrl,
+        .font = s->font.mono,
+        .unit_font = s->font.mono_sm,
+        .fg = s->rgba.fg.base,
+        .unit_fg = s->rgba.fg.muted,
+        .bg = s->rgba.bg.well,
+        .fill = s->rgba.accent.bg,
+        .fill_edge = s->rgba.accent.border,
+        .border = s->rgba.border.base,
+        .border_hover = s->rgba.border.strong,
+        .border_focus = s->rgba.border.focus,
+        .disabled_fg = s->rgba.fg.disabled,
+        .disabled_bg = s->rgba.bg.ctrl_disabled,
+        .disabled_fill = s->rgba.bg.ctrl,
+    };
+}
+
+static void ui_style_init_lists(struct ui_style *s)
+{
     s->list = (struct ui_list_style) {
         .row_h = s->metric.row_h,
         .pad = s->pad.well,
@@ -289,42 +364,6 @@ static void ui_style_init_widgets(struct ui_style *s)
         .accent = s->rgba.accent.fg,
     };
 
-    s->checkbox = (struct ui_checkbox_style) {
-        .height = s->metric.row_h,
-        .box_sz = s->metric.check_box,
-        .gap = s->gap.md,
-        .radius = s->radius.ctrl,
-        .font = s->font.base,
-        .unchecked = {
-            .fg = s->rgba.fg.base,
-            .bg = s->rgba.bg.well,
-            .border = s->rgba.border.strong,
-            .check = rgba_nil(),
-        },
-        .checked = {
-            .fg = s->rgba.fg.strong,
-            .bg = s->rgba.accent.bg,
-            .border = s->rgba.accent.border,
-            .check = s->rgba.accent.fg,
-        },
-        .disabled = {
-            .fg = s->rgba.fg.disabled,
-            .bg = s->rgba.bg.ctrl_disabled,
-            .border = s->rgba.border.subtle,
-            .check = s->rgba.fg.disabled,
-        },
-        .hover = {
-            .fg = s->rgba.fg.strong,
-            .border = s->rgba.accent.fg,
-        },
-    };
-
-    s->sep = (struct ui_sep_style) {
-        .thickness = 1,
-        .inset = 0,
-        .color = s->rgba.border.subtle,
-    };
-
     s->section = (struct ui_section_style) {
         .height = s->metric.row_h,
         .icon_px = s->metric.icon_sm,
@@ -353,44 +392,10 @@ static void ui_style_init_widgets(struct ui_style *s)
             .icon = s->rgba.fg.disabled,
         },
     };
+}
 
-    s->progress = (struct ui_progress_style) {
-        .height = s->metric.progress_h,
-        .radius = s->radius.ctrl,
-        .indet_frac = 0.30f,
-        .period = 1200 * sys_msec,
-        .bg = s->rgba.bg.well,
-        .border = s->rgba.border.base,
-        .fill = s->rgba.accent.fg,
-    };
-
-    s->splitter = (struct ui_splitter_style) {
-        .hit_w = s->metric.splitter_hit,
-        .vis_w = s->metric.splitter_vis,
-        .idle = s->rgba.border.base,
-        .hover = s->rgba.border.strong,
-        .drag = s->rgba.accent.fg,
-    };
-
-    s->slider = (struct ui_slider_style) {
-        .height = s->metric.ctrl_h,
-        .pad = s->pad.ctrl,
-        .radius = s->radius.ctrl,
-        .font = s->font.mono,
-        .unit_font = s->font.mono_sm,
-        .fg = s->rgba.fg.base,
-        .unit_fg = s->rgba.fg.muted,
-        .bg = s->rgba.bg.well,
-        .fill = s->rgba.accent.bg,
-        .fill_edge = s->rgba.accent.border,
-        .border = s->rgba.border.base,
-        .border_hover = s->rgba.border.strong,
-        .border_focus = s->rgba.border.focus,
-        .disabled_fg = s->rgba.fg.disabled,
-        .disabled_bg = s->rgba.bg.ctrl_disabled,
-        .disabled_fill = s->rgba.bg.ctrl,
-    };
-
+static void ui_style_init_overlays(struct ui_style *s)
+{
     s->menu = (struct ui_menu_style) {
         .row_h = s->metric.row_h,
         .sep_h = 9,
@@ -466,7 +471,6 @@ static void ui_style_init_widgets(struct ui_style *s)
         .border = s->rgba.border.strong,
         .border_hover = s->rgba.fg.muted,
         .border_focus = s->rgba.border.focus,
-        .disabled_bg = s->rgba.bg.ctrl_disabled,
         .pop_bg = s->rgba.bg.panel,
         .pop_border = s->rgba.border.strong,
         .checker_a = s->rgba.bg.ctrl,
@@ -486,6 +490,13 @@ static void ui_style_init_widgets(struct ui_style *s)
         .gap = s->gap.md,
         .bar_gap = s->gap.sm,
     };
+}
+
+static void ui_style_init_widgets(struct ui_style *s)
+{
+    ui_style_init_controls(s);
+    ui_style_init_lists(s);
+    ui_style_init_overlays(s);
 }
 
 static void ui_style_init_modal(struct ui_style *s)

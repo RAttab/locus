@@ -253,6 +253,21 @@ static bool ui_scroll_track_jump(
     return true;
 }
 
+static bool ui_scroll_start_drag(
+        struct ui_scroll *scroll, enum ui_scroll_axis axis, struct pos cursor)
+{
+    struct rect thumb = ui_scroll_thumb_rect(scroll, axis);
+    if (!rect_contains(thumb, cursor)) return false;
+
+    scroll->drag = (typeof(scroll->drag)) {
+        .axis = axis,
+        .start_mouse = (axis == ui_scroll_vert) ? cursor.y : cursor.x,
+        .start_off = (axis == ui_scroll_vert) ? scroll->y.off : scroll->x.off,
+    };
+    ui_capture_set(&scroll->w, ev_button_left);
+    return true;
+}
+
 static bool ui_scroll_drag_buttons(struct ui_scroll *scroll)
 {
     bool changed = false;
@@ -263,26 +278,8 @@ static bool ui_scroll_drag_buttons(struct ui_scroll *scroll)
             if (!ui_widget_hover(scroll)) continue;
             struct pos cursor = ev_mouse_pos();
 
-            struct rect ty = ui_scroll_thumb_rect(scroll, ui_scroll_vert);
-            if (rect_contains(ty, cursor)) {
-                scroll->drag = (typeof(scroll->drag)) {
-                    .axis = ui_scroll_vert,
-                    .start_mouse = cursor.y,
-                    .start_off = scroll->y.off,
-                };
-                ui_capture_set(&scroll->w, ev_button_left);
-                ev_consume_button(ev);
-                continue;
-            }
-
-            struct rect tx = ui_scroll_thumb_rect(scroll, ui_scroll_hori);
-            if (rect_contains(tx, cursor)) {
-                scroll->drag = (typeof(scroll->drag)) {
-                    .axis = ui_scroll_hori,
-                    .start_mouse = cursor.x,
-                    .start_off = scroll->x.off,
-                };
-                ui_capture_set(&scroll->w, ev_button_left);
+            if (ui_scroll_start_drag(scroll, ui_scroll_vert, cursor) ||
+                ui_scroll_start_drag(scroll, ui_scroll_hori, cursor)) {
                 ev_consume_button(ev);
                 continue;
             }
@@ -338,6 +335,25 @@ bool ui_scroll_event(struct ui_scroll *scroll)
     return changed;
 }
 
+static void ui_scroll_render_thumb(
+        const struct ui_scroll *scroll,
+        render_layer layer,
+        enum ui_scroll_axis axis,
+        bool hover,
+        struct pos cursor)
+{
+    const struct ui_scroll_state *st =
+        (axis == ui_scroll_vert) ? &scroll->y : &scroll->x;
+    if (!st->show) return;
+
+    struct rect thumb = ui_scroll_thumb_rect(scroll, axis);
+    bool active = (scroll->drag.axis == axis) || (hover && rect_contains(thumb, cursor));
+    render_rect(layer, thumb, (struct render_rect_opts) {
+        .fill = active ? scroll->s->thumb_hover : scroll->s->thumb,
+        .radius = scroll->s->radius,
+    });
+}
+
 void ui_scroll_render(struct ui_scroll *scroll)
 {
     if (!scroll->w.visible) return;
@@ -350,26 +366,8 @@ void ui_scroll_render(struct ui_scroll *scroll)
 
     bool hover = ui_widget_hover(scroll);
     struct pos cursor = ev_mouse_pos();
-
-    if (scroll->y.show) {
-        struct rect ty = ui_scroll_thumb_rect(scroll, ui_scroll_vert);
-        bool active = (scroll->drag.axis == ui_scroll_vert)
-            || (hover && rect_contains(ty, cursor));
-        render_rect(layer_fg, ty, (struct render_rect_opts) {
-            .fill = active ? scroll->s->thumb_hover : scroll->s->thumb,
-            .radius = scroll->s->radius,
-        });
-    }
-
-    if (scroll->x.show) {
-        struct rect tx = ui_scroll_thumb_rect(scroll, ui_scroll_hori);
-        bool active = (scroll->drag.axis == ui_scroll_hori)
-            || (hover && rect_contains(tx, cursor));
-        render_rect(layer_fg, tx, (struct render_rect_opts) {
-            .fill = active ? scroll->s->thumb_hover : scroll->s->thumb,
-            .radius = scroll->s->radius,
-        });
-    }
+    ui_scroll_render_thumb(scroll, layer_fg, ui_scroll_vert, hover, cursor);
+    ui_scroll_render_thumb(scroll, layer_fg, ui_scroll_hori, hover, cursor);
 
     render_layer_pop();
 }

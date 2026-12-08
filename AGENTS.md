@@ -57,7 +57,7 @@ Read only what your task requires:
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
-- [`src/ui.md`](src/ui.md) — Retained-state, immediate-layout proportional widget toolkit, `ui_layout`, `ui_str`, focus, and `ui_st` styles.
+- [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_str`, focus, and `ui_st` styles.
 - [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads.
 - [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
 
@@ -106,8 +106,7 @@ make clean                  # Wipe and recreate build/
      `arr_free()` frees and resets to `{0}`.
 4. **Render layers & clips**: Every `render_*` call must use a layer `<
    render.layers.top`, bracketed by balanced `render_layer_push(n)` /
-   `render_layer_pop()` calls (note: `ui_panel_render()` leaves 3 layers pushed
-   for `ux_render()` to pop), and `render_clip_push()` / `render_clip_pop()`
+   `render_layer_pop()` calls, and `render_clip_push()` / `render_clip_pop()`
    calls must balance.
 5. **Testing loop**: Tests must be isolated, deterministic (unless fuzzing),
    **silent on pass**, and **verbose on failure** (see [`test/testing.md`](test/testing.md)).

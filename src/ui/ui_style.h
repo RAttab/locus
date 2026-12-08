@@ -151,7 +151,7 @@ struct ui_color_style
     unit pop_sv_w, pop_sv_h, pop_bar_h, pop_preset_sz;
     struct dim pop_pad;
     float radius, pop_radius, preset_radius;
-    struct rgba border, border_hover, border_focus, disabled_bg;
+    struct rgba border, border_hover, border_focus;
     struct rgba pop_bg, pop_border, checker_a, checker_b;
     struct rgba slot_empty_bg, slot_empty_border, reticle_outer, reticle_inner;
 };
@@ -235,7 +235,7 @@ extern struct ui_style
     {
         unit ctrl_h, row_h, bar_h, toolbar_h, status_h;
         unit check_box, progress_h, scroll_w, splitter_hit, splitter_vis;
-        unit icon_sm, icon_md, icon_lg;
+        unit icon_sm, icon_md;
     } metric;
 
     struct
