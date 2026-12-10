@@ -3,211 +3,426 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
+static inline ui_node ui_node_next_visible(
+        const struct ui_layout_tree *tree, ui_node c)
+{
+    while (c != ui_node_nil && !tree->nodes.v[c].visible)
+        c = tree->nodes.v[c].tree.next;
+    return c;
+}
+
+#define ui_node_foreach_child(tree_, n_, c_)                            \
+    for (ui_node c_ = (n_)->tree.first; c_ != ui_node_nil;              \
+         c_ = (tree_)->nodes.v[c_].tree.next)
+
+#define ui_node_foreach_visible_child(tree_, n_, c_)                    \
+    for (ui_node c_ = ui_node_next_visible((tree_), (n_)->tree.first);  \
+         c_ != ui_node_nil;                                             \
+         c_ = ui_node_next_visible((tree_), (tree_)->nodes.v[c_].tree.next))
+
+static void ui_builder_close(void);
+static void ui_layout_solve_close(void);
+
 
 // -----------------------------------------------------------------------------
-// layout
+// tree lifecycle
 // -----------------------------------------------------------------------------
 
-extern inline struct ui_layout ui_layout_nil(void);
-
-void ui_layout_resize(struct ui_layout *layout, struct dim dim)
+void ui_layout_tree_init(struct ui_layout_tree *tree, struct ui_panel *panel)
 {
-    layout->base.dim = make_dim(locus_max(dim.w, 0), locus_max(dim.h, 0));
-    layout->row.dim = make_dim(layout->base.dim.w, 0);
+    assert(tree);
+    *tree = (struct ui_layout_tree) {
+        .root = ui_node_nil,
+        .dirty = true,
+        .panel = panel,
+    };
 }
 
-struct ui_layout make_ui_layout(struct pos pos, struct dim dim)
+void ui_layout_tree_free(struct ui_layout_tree *tree)
 {
-    struct ui_layout layout = { 0 };
-    layout.base.pos = pos;
-    layout.row.pos = pos;
-    layout.dir = ui_layout_left_right;
-    ui_layout_resize(&layout, dim);
-
-    return layout;
+    if (!tree) return;
+    arr_free(&tree->nodes);
+    *tree = (struct ui_layout_tree) { .root = ui_node_nil };
 }
 
-struct dim ui_layout_remaining(struct ui_layout *layout)
+void ui_layout_tree_clear(struct ui_layout_tree *tree)
 {
-    unit h = layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y);
-    return make_dim(locus_max(layout->row.dim.w, 0), locus_max(h, 0));
+    assert(tree);
+    arr_clear(&tree->nodes);
+    tree->root = ui_node_nil;
+    tree->area = rect_nil();
+    tree->dirty = true;
 }
 
-void ui_layout_add(struct ui_layout *layout, struct ui_widget *widget)
+void ui_layout_tree_dirty(struct ui_layout_tree *tree)
 {
-    assert(ui_widget_valid(widget));
-
-    struct dim rem = ui_layout_remaining(layout);
-
-    unit w = widget->size.w == ui_layout_inf ? rem.w : widget->size.w;
-    unit h = widget->size.h == ui_layout_inf ? rem.h : widget->size.h;
-    w = locus_bound(w, 0, rem.w);
-    h = locus_bound(h, 0, rem.h);
-
-    layout->row.dim.w = rem.w - w;
-    layout->row.dim.h = locus_max(layout->row.dim.h, h);
-
-    widget->r = make_rect(layout->row.pos.x, layout->row.pos.y, w, h);
-
-    if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right)
-        layout->row.pos.x += w;
-    else widget->x += layout->row.dim.w;
-
-    if ((layout->dir & ui_layout_vert_mask) == ui_layout_down_up)
-        widget->y = layout->base.pos.y + layout->base.dim.h - h;
+    if (tree) tree->dirty = true;
 }
 
-struct ui_layout ui_layout_inner(struct ui_layout *layout)
+void ui_layout_close(void)
 {
-    return make_ui_layout(layout->row.pos, layout->row.dim);
+    ui_layout_solve_close();
+    ui_builder_close();
 }
 
-struct ui_layout ui_layout_split_x(struct ui_layout *layout, unit width)
+
+// -----------------------------------------------------------------------------
+// nodes & visibility
+// -----------------------------------------------------------------------------
+
+static void ui_node_deactivate(struct ui_layout_tree *tree, ui_node ix)
 {
-    struct dim rem = ui_layout_remaining(layout);
-    width = locus_bound(width, 0, rem.w);
+    struct ui_node *n = &tree->nodes.v[ix];
+    if (n->kind == ui_node_item)
+        ui_widget_deactivate(n->ref.widget);
+    if (n->ref.scroll)
+        ui_widget_deactivate(&n->ref.scroll->w);
 
-    struct ui_layout inner = make_ui_layout(layout->row.pos, make_dim(width, rem.h));
-
-    if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right) {
-        layout->row.pos.x += width;
-        layout->base.pos.x = layout->row.pos.x;
+    ui_node_foreach_child(tree, n, c) {
+        ui_node_deactivate(tree, c);
     }
-    else {
-        inner.row.pos.x += width;
-        inner.base.pos.x = inner.row.pos.x;
+}
+
+void ui_layout_deactivate(struct ui_layout_tree *tree)
+{
+    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
+    ui_tooltip_unset();
+    ui_node_deactivate(tree, tree->root);
+}
+
+void ui_node_visible(struct ui_layout_tree *tree, ui_node ix, bool visible)
+{
+    if (!tree || ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+    if (tree->nodes.v[ix].visible == visible) return;
+
+    tree->nodes.v[ix].visible = visible;
+    tree->dirty = true;
+    if (!visible) ui_node_deactivate(tree, ix);
+}
+
+bool ui_node_is_visible(const struct ui_layout_tree *tree, ui_node ix)
+{
+    if (!tree || ix == ui_node_nil) return false;
+    assert(ix < tree->nodes.len);
+
+    for (ui_node it = ix; it != ui_node_nil; it = tree->nodes.v[it].tree.parent) {
+        if (!tree->nodes.v[it].visible) return false;
     }
-
-    layout->base.dim.w = rem.w - width;
-    layout->row.dim.w = layout->base.dim.w;
-
-    return inner;
+    return true;
 }
 
-struct ui_layout ui_layout_split_y(struct ui_layout *layout, unit height)
+void ui_node_set_w(struct ui_layout_tree *tree, ui_node ix, struct ui_len w)
 {
-    struct dim rem = ui_layout_remaining(layout);
-    height = locus_bound(height, 0, rem.h);
-    unit width = locus_max(layout->base.dim.w, 0);
+    if (!tree || ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+    tree->nodes.v[ix].box.w = w;
+    tree->dirty = true;
+}
 
-    struct ui_layout inner =
-        make_ui_layout(layout->row.pos, make_dim(width, height));
+void ui_node_set_h(struct ui_layout_tree *tree, ui_node ix, struct ui_len h)
+{
+    if (!tree || ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+    tree->nodes.v[ix].box.h = h;
+    tree->dirty = true;
+}
 
-    if ((layout->dir & ui_layout_vert_mask) == ui_layout_up_down) {
-        layout->row.pos.y += height;
-        layout->base.pos.y = layout->row.pos.y;
-        layout->base.dim.h = rem.h - height;
+bool ui_node_parent_kind(
+        const struct ui_layout_tree *tree, ui_node ix, enum ui_node_kind *out)
+{
+    if (!tree || ix == ui_node_nil) return false;
+    assert(ix < tree->nodes.len);
+    ui_node parent = tree->nodes.v[ix].tree.parent;
+    if (parent == ui_node_nil) return false;
+    assert(parent < tree->nodes.len);
+    if (out) *out = tree->nodes.v[parent].kind;
+    return true;
+}
+
+struct rect ui_node_rect(const struct ui_layout_tree *tree, ui_node ix)
+{
+    assert(tree && ix < tree->nodes.len);
+    return tree->nodes.v[ix].out.rect;
+}
+
+struct rect ui_node_clip_rect(
+        const struct ui_layout_tree *tree, ui_node ix, struct rect r)
+{
+    if (!tree || ix == ui_node_nil || r.w <= 0 || r.h <= 0) return rect_nil();
+    assert(ix < tree->nodes.len);
+
+    for (ui_node it = ix; it != ui_node_nil; it = tree->nodes.v[it].tree.parent) {
+        const struct ui_node *n = &tree->nodes.v[it];
+        if (!n->visible) return rect_nil();
+        if (!n->ref.scroll) continue;
+
+        r = rect_intersect(r, ui_scroll_viewport(n->ref.scroll));
+        if (rect_is_nil(r)) return rect_nil();
     }
-    else {
-        inner.base.pos.y = layout->base.pos.y + (layout->base.dim.h - height);
-        inner.row.pos.y = inner.base.pos.y;
-        layout->base.dim.h = locus_max(layout->base.dim.h - height, 0);
-    }
-
-    return inner;
+    return r;
 }
 
-void ui_layout_sep_x(struct ui_layout *layout, unit px)
+
+// -----------------------------------------------------------------------------
+// event, render & walkers
+// -----------------------------------------------------------------------------
+
+static void ui_layout_event_node(const struct ui_layout_tree *tree, ui_node ix)
 {
-    unit rem_w = locus_max(layout->row.dim.w, 0);
-    px = locus_bound(px, 0, rem_w);
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (!n->visible) return;
 
-    if ((layout->dir & ui_layout_hori_mask) == ui_layout_left_right)
-        layout->row.pos.x += px;
-    layout->row.dim.w = rem_w - px;
-}
-
-void ui_layout_sep_col(struct ui_layout *layout)
-{
-    ui_layout_sep_x(layout, font_metrics(ui_st.font.base).space_w);
-}
-
-void ui_layout_sep_cols(struct ui_layout *layout, size_t n)
-{
-    ui_layout_sep_x(layout, (unit) n * font_metrics(ui_st.font.base).space_w);
-}
-
-void ui_layout_tab(struct ui_layout *layout, size_t n)
-{
-    // \todo I don't have a need for it yet.
-    assert(layout->dir == ui_layout_left_right);
-
-    unit tab_w = (unit) n * font_metrics(ui_st.font.base).space_w;
-    unit w = locus_min(tab_w, locus_max(layout->base.dim.w, 0));
-    unit x = layout->base.pos.x + w;
-    if (x <= layout->row.pos.x) return;
-
-    unit dx = locus_min(x - layout->row.pos.x, locus_max(layout->row.dim.w, 0));
-    layout->row.dim.w -= dx;
-    layout->row.pos.x += dx;
-}
-
-void ui_layout_mid(struct ui_layout *layout, unit width)
-{
-    unit rem_w = locus_max(layout->row.dim.w, 0);
-    width = locus_bound(width, 0, locus_max(layout->base.dim.w, 0));
-    unit x = layout->base.pos.x + (layout->base.dim.w / 2 - width / 2);
-    if (x < layout->row.pos.x) {
-        layout->row.dim.w = locus_min(width, rem_w);
+    if (n->kind == ui_node_item) {
+        struct ui_widget *w = n->ref.widget;
+        if (w->ops && w->ops->event) w->ops->event(w);
         return;
     }
 
-    unit right = layout->row.pos.x + rem_w;
-    layout->row.pos.x = x;
-    layout->row.dim.w = locus_max(locus_min(width, right - x), 0);
+    ui_node_foreach_child(tree, n, c) {
+        ui_layout_event_node(tree, c);
+    }
 }
 
-
-void ui_layout_sep_y(struct ui_layout *layout, unit px)
+void ui_layout_event(struct ui_layout_tree *tree)
 {
-    assert(layout->row.dim.h == 0);
-    unit rem_h = locus_max(
-            layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y), 0);
-    px = locus_bound(px, 0, rem_h);
-
-    if ((layout->dir & ui_layout_vert_mask) == ui_layout_up_down)
-        layout->row.pos.y += px;
-    else layout->base.dim.h = locus_max(layout->base.dim.h - px, 0);
+    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
+    ui_layout_event_node(tree, tree->root);
 }
 
-void ui_layout_sep_row(struct ui_layout *layout)
+static void ui_layout_scroll_event_node(const struct ui_layout_tree *tree, ui_node ix)
 {
-    ui_layout_sep_y(layout, font_metrics(ui_st.font.base).line_h);
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (!n->visible) return;
+
+    // Post-order so nested scroll containers claim wheel/drag before ancestors.
+    ui_node_foreach_child(tree, n, c) {
+        ui_layout_scroll_event_node(tree, c);
+    }
+
+    if (n->ref.scroll) (void) ui_scroll_event(n->ref.scroll);
 }
 
-void ui_layout_next_row(struct ui_layout *layout)
+void ui_layout_scroll_event(struct ui_layout_tree *tree)
 {
-    unit rem_h = locus_max(
-            layout->base.dim.h - (layout->row.pos.y - layout->base.pos.y), 0);
-    unit step = locus_bound(layout->row.dim.h, 0, rem_h);
-
-    layout->row.pos.x = layout->base.pos.x;
-
-    if ((layout->dir & ui_layout_vert_mask) == ui_layout_up_down)
-        layout->row.pos.y += step;
-    else layout->base.dim.h = locus_max(layout->base.dim.h - step, 0);
-
-    layout->row.dim.w = locus_max(layout->base.dim.w, 0);
-    layout->row.dim.h = 0;
+    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
+    ui_layout_scroll_event_node(tree, tree->root);
 }
 
-void ui_layout_dir(struct ui_layout *layout, enum ui_layout_dir dir)
+static void ui_layout_render_node(const struct ui_layout_tree *tree, ui_node ix)
 {
-     layout->dir = dir;
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (!n->visible) return;
+
+    if (n->kind == ui_node_item) {
+        struct ui_widget *w = n->ref.widget;
+        if (w->ops && w->ops->render) w->ops->render(w);
+        return;
+    }
+
+    if (n->ref.scroll) render_clip_push(ui_scroll_viewport(n->ref.scroll));
+
+    ui_node_foreach_child(tree, n, c) {
+        ui_layout_render_node(tree, c);
+    }
+
+    if (n->ref.scroll) {
+        render_clip_pop();
+        ui_scroll_render(n->ref.scroll);
+    }
 }
 
-static void ui_layout_dir_mask(
-        struct ui_layout *layout, enum ui_layout_dir dir, enum ui_layout_dir mask)
+void ui_layout_render(struct ui_layout_tree *tree, struct rect area)
 {
-    layout->dir = (layout->dir & ~mask) | (dir & mask);
+    assert(tree);
+    ui_layout_solve(tree, area);
+    if (tree->root == ui_node_nil || !tree->nodes.len) return;
+
+    ui_layout_render_node(tree, tree->root);
 }
 
-void ui_layout_dir_hori(struct ui_layout *layout, enum ui_layout_dir dir)
+static ui_node ui_layout_find_id_walk(
+        const struct ui_layout_tree *tree, ui_node ix, struct str id)
 {
-    ui_layout_dir_mask(layout, dir, ui_layout_hori_mask);
+    if (ix == ui_node_nil) return ui_node_nil;
+    assert(ix < tree->nodes.len);
+
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (n->kind == ui_node_item && n->ref.widget->id &&
+        str_eq(make_str_cstr(n->ref.widget->id), id)) {
+        return ix;
+    }
+
+    ui_node_foreach_child(tree, n, c) {
+        ui_node hit = ui_layout_find_id_walk(tree, c, id);
+        if (hit != ui_node_nil) return hit;
+    }
+    return ui_node_nil;
 }
 
-void ui_layout_dir_vert(struct ui_layout *layout, enum ui_layout_dir dir)
+ui_node ui_layout_find_id_node(const struct ui_layout_tree *tree, struct str id)
 {
-    ui_layout_dir_mask(layout, dir, ui_layout_vert_mask);
+    if (!tree || !id.len || tree->root == ui_node_nil || !tree->nodes.len)
+        return ui_node_nil;
+    return ui_layout_find_id_walk(tree, tree->root, id);
+}
+
+struct ui_widget *ui_layout_find_id(const struct ui_layout_tree *tree, struct str id)
+{
+    ui_node ix = ui_layout_find_id_node(tree, id);
+    return ix != ui_node_nil ? tree->nodes.v[ix].ref.widget : nullptr;
+}
+
+static void ui_layout_list_ids_walk(
+        const struct ui_layout_tree *tree, ui_node ix, ui_id_arr *out)
+{
+    if (ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (!n->visible) return;
+
+    if (n->kind == ui_node_item) {
+        const struct ui_widget *w = n->ref.widget;
+        if (w->id && w->id[0] != '\0') {
+            struct rect r = ui_widget_visible_rect(w);
+            if (r.w > 0 && r.h > 0) arr_push(out, w->id);
+        }
+        return;
+    }
+
+    ui_node_foreach_child(tree, n, c)
+        ui_layout_list_ids_walk(tree, c, out);
+}
+
+void ui_layout_list_ids(const struct ui_layout_tree *tree, ui_id_arr *out)
+{
+    assert(out);
+    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
+    ui_layout_list_ids_walk(tree, tree->root, out);
+}
+
+struct rect ui_layout_elem_rect(const struct ui_layout_tree *tree, struct str id)
+{
+    return ui_widget_visible_rect(ui_layout_find_id(tree, id));
+}
+
+static struct ui_widget *ui_layout_hover_node(
+        const struct ui_layout_tree *tree, ui_node ix)
+{
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (!n->visible) return nullptr;
+
+    if (n->kind == ui_node_item) {
+        struct ui_widget *w = n->ref.widget;
+        if (!ui_str_empty(&w->tooltip) && ui_widget_hover(w))
+            return w;
+        return nullptr;
+    }
+
+    struct ui_widget *best = nullptr;
+    ui_node_foreach_child(tree, n, c) {
+        struct ui_widget *hit = ui_layout_hover_node(tree, c);
+        if (hit) best = hit;
+    }
+    return best;
+}
+
+void ui_layout_hover_tooltip(const struct ui_layout_tree *tree)
+{
+    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
+    if (tree->area.w <= 0 || tree->area.h <= 0) return;
+    
+    struct ui_widget *hit = ui_layout_hover_node(tree, tree->root);
+    if (hit) ui_tooltip_set(ui_widget_visible_rect(hit), ui_str_s(ui_str_str(&hit->tooltip)));
+    else if (ev_mouse_in(tree->area)) ui_tooltip_unset();
+}
+
+static void ui_layout_free_node_widgets(struct ui_layout_tree *tree, ui_node ix)
+{
+    if (ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+    struct ui_node *n = &tree->nodes.v[ix];
+
+    ui_node_foreach_child(tree, n, c) {
+        ui_layout_free_node_widgets(tree, c);
+    }
+
+    if (n->kind == ui_node_item) {
+        struct ui_widget *w = n->ref.widget;
+        n->ref.widget = nullptr;
+        if (ui_widget_valid(w) && w->ops && w->ops->free)
+            w->ops->free(w);
+    }
+    else if (n->ref.scroll) {
+        struct ui_scroll *sc = n->ref.scroll;
+        n->ref.scroll = nullptr;
+        if (ui_widget_valid(&sc->w)) ui_scroll_free(sc);
+    }
+}
+
+void ui_layout_free_widgets(struct ui_layout_tree *tree)
+{
+    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
+    ui_layout_free_node_widgets(tree, tree->root);
+    ui_layout_tree_clear(tree);
+}
+
+struct ui_focus_scan
+{
+    struct ui_widget *cur;
+    struct ui_widget *first;
+    struct ui_widget *last;
+    struct ui_widget *prev_of_cur;
+    struct ui_widget *next_of_cur;
+    bool seen_cur;
+};
+
+static void ui_layout_focus_walk(
+        const struct ui_layout_tree *tree, ui_node ix, struct ui_focus_scan *st)
+{
+    const struct ui_node *n = &tree->nodes.v[ix];
+    if (!n->visible) return;
+
+    if (n->kind == ui_node_item) {
+        struct ui_widget *w = n->ref.widget;
+        if (w->disabled || !w->tabbable) return;
+
+        if (!st->first) st->first = w;
+        if (st->seen_cur && !st->next_of_cur) st->next_of_cur = w;
+        if (w == st->cur) {
+            st->seen_cur = true;
+            st->prev_of_cur = st->last;
+        }
+        st->last = w;
+        return;
+    }
+
+    ui_node_foreach_child(tree, n, c) {
+        ui_layout_focus_walk(tree, c, st);
+    }
+}
+
+bool ui_layout_focus_cycle(
+        const struct ui_layout_tree *tree,
+        struct ui_widget *cur,
+        bool reverse,
+        struct ui_widget **out)
+{
+    assert(out);
+    *out = nullptr;
+    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return false;
+
+    struct ui_focus_scan st = { .cur = cur };
+    ui_layout_focus_walk(tree, tree->root, &st);
+    if (!st.first) return false;
+
+    if (!cur || !st.seen_cur)
+        *out = reverse ? st.last : st.first;
+    else if (!reverse)
+        *out = st.next_of_cur ? st.next_of_cur : st.first;
+    else
+        *out = st.prev_of_cur ? st.prev_of_cur : st.last;
+
+    return true;
 }

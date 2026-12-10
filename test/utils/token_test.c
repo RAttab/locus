@@ -250,7 +250,7 @@ static void t_token_lex_numbers(void)
     token_init(&tok, "nums", buf.ptr, buf.len);
 
     static const struct {
-        uint8_t flags;
+        enum token_flags flags;
         int64_t i;
         uint64_t u;
     } exp_nums[] = {
@@ -333,7 +333,7 @@ static void t_token_lex_strings_and_unescape(void)
     static const struct {
         const char *raw;
         const char *decoded;
-        uint8_t flags;
+        enum token_flags flags;
     } exp[] = {
         { "",                  "",                 token_flag_nil },
         { "hello world",       "hello world",      token_flag_nil },

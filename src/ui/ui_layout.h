@@ -7,70 +7,156 @@
 
 
 // -----------------------------------------------------------------------------
-// dir
+// len & sizing
 // -----------------------------------------------------------------------------
 
-enum ui_layout_dir : uint8_t
-{
-    ui_layout_hori = 0U,
-    ui_layout_hori_mask = 1U << ui_layout_hori,
-    ui_layout_left_right = 0U << ui_layout_hori,
-    ui_layout_right_left = 1U << ui_layout_hori,
+constexpr size_t ui_grid_max_cols = 8;
+constexpr size_t ui_layout_depth_cap = 32;
 
-    ui_layout_vert = 1U,
-    ui_layout_vert_mask = 1U << ui_layout_vert,
-    ui_layout_up_down = 0U << ui_layout_vert,
-    ui_layout_down_up = 1U << ui_layout_vert,
+enum ui_len_kind : uint8_t
+{
+    ui_len_fit = 0, // Intrinsic size from widget->ops->measure() or children
+    ui_len_px,      // Fixed DIP size
+    ui_len_grow,    // Flex weight sharing remaining space
+    ui_len_pct,     // Percentage of parent axis (0.0 .. 1.0)
 };
 
-void ui_layout_dir(struct ui_layout *, enum ui_layout_dir);
-void ui_layout_dir_hori(struct ui_layout *, enum ui_layout_dir);
-void ui_layout_dir_vert(struct ui_layout *, enum ui_layout_dir);
-
-
-// -----------------------------------------------------------------------------
-// layout
-// -----------------------------------------------------------------------------
-
-struct ui_layout
+struct ui_len
 {
+    enum ui_len_kind kind;
+    union { unit px; float val; };
+    unit min, max;
+};
+
+static inline struct ui_len ui_fit(void)
+{
+    return (struct ui_len) { .kind = ui_len_fit };
+}
+
+static inline struct ui_len ui_px(unit px)
+{
+    return (struct ui_len) { .kind = ui_len_px, .px = px };
+}
+
+static inline struct ui_len ui_grow(float w)
+{
+    return (struct ui_len) { .kind = ui_len_grow, .val = w };
+}
+
+static inline struct ui_len ui_pct(float p)
+{
+    return (struct ui_len) { .kind = ui_len_pct, .val = p };
+}
+
+static inline struct ui_len ui_len_clamp(struct ui_len len, unit min, unit max)
+{
+    len.min = min;
+    len.max = max;
+    return len;
+}
+
+
+// -----------------------------------------------------------------------------
+// tree & nodes
+// -----------------------------------------------------------------------------
+
+enum ui_node_kind : uint8_t
+{
+    ui_node_col = 0,
+    ui_node_row,
+    ui_node_grid,
+    ui_node_spacer,
+    ui_node_item,
+    ui_node_custom,
+};
+
+struct ui_node
+{
+    enum ui_node_kind kind;
+    bool visible;
+
     struct
     {
-        struct pos pos;
-        struct dim dim;
-    } base, row;
+        struct ui_len w, h;
+        enum ui_align align;
+        unit gap, gap_y;
+        struct dim pad;
+    } box;
 
-    enum ui_layout_dir dir;
+    struct
+    {
+        uint8_t ncols;
+        uint8_t span;
+        struct ui_len cols[ui_grid_max_cols];
+    } grid;
+
+    struct
+    {
+        ui_node parent;
+        ui_node first;
+        ui_node last;
+        ui_node next;
+    } tree;
+
+    struct
+    {
+        struct ui_widget *widget;
+        struct rect *rect;
+        struct ui_scroll *scroll;
+    } ref;
+
+    struct
+    {
+        struct dim content;
+        struct dim measured;
+        struct rect rect;
+    } out;
 };
 
-constexpr unit ui_layout_inf = -1;
-
-struct ui_layout make_ui_layout(struct pos, struct dim);
-inline struct ui_layout ui_layout_nil(void) { return (struct ui_layout) {0}; }
-static inline bool ui_layout_is_nil(struct ui_layout layout)
+struct ui_layout_tree
 {
-    return pos_is_nil(layout.base.pos) && dim_is_nil(layout.base.dim);
-}
-void ui_layout_resize(struct ui_layout *, struct dim);
+    arr(struct ui_node) nodes;
+    ui_node root;
+    struct rect area;
+    bool dirty;
+    struct ui_panel *panel;
+};
 
-struct dim  ui_layout_remaining(struct ui_layout *);
-void ui_layout_add(struct ui_layout *, struct ui_widget *);
+void ui_layout_tree_init(struct ui_layout_tree *, struct ui_panel *);
+void ui_layout_tree_free(struct ui_layout_tree *);
+void ui_layout_tree_clear(struct ui_layout_tree *);
+void ui_layout_tree_dirty(struct ui_layout_tree *);
+void ui_layout_deactivate(struct ui_layout_tree *);
+void ui_layout_close(void);
 
 
 // -----------------------------------------------------------------------------
-// split & spacing
+// nodes, solver & walkers
 // -----------------------------------------------------------------------------
 
-struct ui_layout ui_layout_inner(struct ui_layout *);
-struct ui_layout ui_layout_split_x(struct ui_layout *, unit w);
-struct ui_layout ui_layout_split_y(struct ui_layout *, unit h);
+void ui_node_visible(struct ui_layout_tree *, ui_node, bool visible);
+bool ui_node_is_visible(const struct ui_layout_tree *, ui_node);
+void ui_node_set_w(struct ui_layout_tree *, ui_node, struct ui_len);
+void ui_node_set_h(struct ui_layout_tree *, ui_node, struct ui_len);
+bool ui_node_parent_kind(const struct ui_layout_tree *, ui_node, enum ui_node_kind *out);
+struct rect ui_node_rect(const struct ui_layout_tree *, ui_node);
+struct rect ui_node_clip_rect(const struct ui_layout_tree *, ui_node, struct rect);
 
-void ui_layout_sep_x(struct ui_layout *, unit px);
-void ui_layout_sep_col(struct ui_layout *);
-void ui_layout_sep_cols(struct ui_layout *, size_t n);
-void ui_layout_tab(struct ui_layout *, size_t n);
-void ui_layout_mid(struct ui_layout *, unit width);
+void ui_layout_solve(struct ui_layout_tree *, struct rect area);
+void ui_layout_event(struct ui_layout_tree *);
+void ui_layout_scroll_event(struct ui_layout_tree *);
+void ui_layout_render(struct ui_layout_tree *, struct rect area);
 
-void ui_layout_sep_y(struct ui_layout *, unit px);
-void ui_layout_sep_row(struct ui_layout *);
-void ui_layout_next_row(struct ui_layout *);
+typedef arr(const char *) ui_id_arr;
+
+ui_node ui_layout_find_id_node(const struct ui_layout_tree *, struct str id);
+struct ui_widget *ui_layout_find_id(const struct ui_layout_tree *, struct str id);
+void ui_layout_list_ids(const struct ui_layout_tree *, ui_id_arr *out);
+struct rect ui_layout_elem_rect(const struct ui_layout_tree *, struct str id);
+void ui_layout_hover_tooltip(const struct ui_layout_tree *);
+void ui_layout_free_widgets(struct ui_layout_tree *);
+bool ui_layout_focus_cycle(
+        const struct ui_layout_tree *,
+        struct ui_widget *cur,
+        bool reverse,
+        struct ui_widget **out);

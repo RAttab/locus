@@ -7,122 +7,59 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void t_scroll_move_and_update(void)
+static void t_scroll_move_and_clamp(void)
 {
     ui_test_begin();
 
-    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), make_dim(8, 16));
-    ui_scroll_move_rows(&s, 5);
-    ui_scroll_move_cols(&s, 5);
-    expect_eq(ui_scroll_first_row(&s), 0);
-    expect_eq(ui_scroll_first_col(&s), 0);
+    struct ui_scroll s = ui_scroll_new(ui_scroll_both);
+    ui_scroll_set_area(&s, make_rect(0, 0, 200, 100), make_dim(600, 400));
+    expect(s.x.show);
+    expect(s.y.show);
+    expect_lt(s.viewport.w, 200);
+    expect_lt(s.viewport.h, 100);
 
-    ui_scroll_update_rows(&s, 20);
-    ui_scroll_update_cols(&s, 30);
+    ui_scroll_by(&s, 50, 80);
+    expect_eq(s.x.off, 50);
+    expect_eq(s.y.off, 80);
 
-    ui_scroll_move_rows(&s, 5);
-    expect_eq(ui_scroll_first_row(&s), 5);
-    ui_scroll_move_rows(&s, -100);
-    expect_eq(ui_scroll_first_row(&s), 0);
-    ui_scroll_move_rows(&s, 100);
-    expect_eq(ui_scroll_first_row(&s), 19);
+    ui_scroll_by(&s, -200, -200);
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
 
-    ui_scroll_move_cols(&s, 12);
-    expect_eq(ui_scroll_first_col(&s), 12);
-    ui_scroll_move_cols(&s, 100);
-    expect_eq(ui_scroll_first_col(&s), 29);
+    ui_scroll_to(&s, 10000, 10000);
+    expect_eq(s.x.off, ui_scroll_max_x(&s));
+    expect_eq(s.y.off, ui_scroll_max_y(&s));
 
-    ui_scroll_update_rows(&s, 5);
-    expect_eq(ui_scroll_first_row(&s), 5);
-    ui_scroll_update_cols(&s, 10);
-    expect_eq(ui_scroll_first_col(&s), 10);
+    ui_scroll_set_content(&s, make_dim(100, 50));
+    expect(!s.x.show);
+    expect(!s.y.show);
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
 
     ui_scroll_free(&s);
     ui_test_end();
 }
 
-static void t_scroll_visible(void)
+static void t_scroll_ensure_visible_and_page(void)
 {
     ui_test_begin();
 
-    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), make_dim(8, 16));
-    ui_scroll_update_rows(&s, 50);
-    ui_scroll_update_cols(&s, 40);
+    struct ui_scroll s = ui_scroll_new(ui_scroll_vert);
+    ui_scroll_set_area(&s, make_rect(0, 0, 120, 100), make_dim(120, 500));
+    expect(s.y.show);
+    expect(!s.x.show);
 
-    // Before first render, visible == 0: must not underflow (visible - 1).
-    ui_scroll_visible(&s, 7, 9);
-    expect_eq(ui_scroll_first_row(&s), 7);
-    expect_eq(ui_scroll_first_col(&s), 9);
+    ui_scroll_ensure_visible(&s, 250, 24, true);
+    expect_eq(s.y.off, 274 - 100);
 
-    struct ui_layout layout = ui_test_layout();
-    (void) ui_scroll_render(&s, &layout);
-    render_clear();
+    ui_scroll_ensure_visible(&s, 40, 24, true);
+    expect_eq(s.y.off, 40);
 
-    // 80 / 16 = 5 rows minus 1 for horizontal bar -> visible = 4.
-    expect_eq(s.rows.visible, 4);
-    expect_eq(ui_scroll_last_row(&s), 7 + 4);
-
-    ui_scroll_visible(&s, 2, 1);
-    expect_eq(ui_scroll_first_row(&s), 2);
-    expect_eq(ui_scroll_first_col(&s), 1);
-
-    ui_scroll_visible(&s, 20, 30);
-    expect_eq(ui_scroll_first_row(&s), (20 + 1) - s.rows.visible);
-    expect_eq(ui_scroll_first_col(&s), (30 + 1) - s.cols.visible);
-
-    ui_scroll_free(&s);
-    ui_test_end();
-}
-
-static void t_scroll_center(void)
-{
-    ui_test_begin();
-
-    struct ui_scroll s = ui_scroll_new(make_dim(80, 400), make_dim(8, 16));
-    ui_scroll_update_rows(&s, 100);
-    ui_scroll_update_cols(&s, 40);
-
-    // Deferred center before first render must apply during ui_scroll_render().
-    ui_scroll_center(&s, 50, 20);
-    struct ui_layout layout = ui_test_layout();
-    (void) ui_scroll_render(&s, &layout);
-    render_clear();
-
-    expect(s.rows.show);
-    expect_eq(ui_scroll_first_row(&s), 50 - ((size_t) (s.w.h / s.cell.h) / 2));
-    expect_eq(ui_scroll_first_col(&s), 20 - ((size_t) (s.w.w / s.cell.w) / 2));
-
-    // Immediate center after render; col < cols.visible resets first_col to 0.
-    ui_scroll_center(&s, 20, 2);
-    expect_eq(ui_scroll_first_row(&s), 20 - (s.rows.visible / 2));
-    expect_eq(ui_scroll_first_col(&s), 0);
-
-    // Center near top clamps first_row to 0 instead of underflowing.
-    ui_scroll_center(&s, 5, 2);
-    expect_eq(ui_scroll_first_row(&s), 0);
-    expect_eq(ui_scroll_first_col(&s), 0);
-
-    ui_scroll_free(&s);
-    ui_test_end();
-}
-
-static void t_scroll_page_up_down(void)
-{
-    ui_test_begin();
-
-    struct ui_scroll s = ui_scroll_new(make_dim(80, 400), make_dim(8, 16));
-    ui_scroll_update_rows(&s, 100);
-    ui_scroll_update_cols(&s, 40);
-
-    struct ui_layout layout = ui_test_layout();
-    (void) ui_scroll_render(&s, &layout);
-    render_clear();
-
-    size_t row0 = ui_scroll_first_row(&s);
+    unit before = s.y.off;
     ui_scroll_page_down(&s);
-    expect_eq(ui_scroll_first_row(&s), row0 + s.rows.visible);
+    expect_eq(s.y.off, before + s.y.view);
     ui_scroll_page_up(&s);
-    expect_eq(ui_scroll_first_row(&s), row0);
+    expect_eq(s.y.off, before);
 
     ui_scroll_free(&s);
     ui_test_end();
@@ -132,118 +69,75 @@ static void t_scroll_event_wheel(void)
 {
     ui_test_begin();
 
-    struct ui_scroll s = ui_scroll_new(make_dim(400, 80), make_dim(8, 16));
-    ui_scroll_update_rows(&s, 40);
-    ui_scroll_update_cols(&s, 100);
+    struct ui_scroll s = ui_scroll_new(ui_scroll_both);
+    s.step = 20;
+    ui_scroll_set_area(&s, make_rect(10, 10, 200, 100), make_dim(600, 500));
 
-    struct ui_layout layout = ui_test_layout();
-    (void) ui_scroll_render(&s, &layout);
-    render_clear();
-
-    // Wheel scroll inside moves cols/rows; fractional ticks accumulate symmetrically.
-    ev_inject_mouse(make_pos(s.w.x + 10, s.w.y + 10), true);
-    ev_inject_scroll(3.0, -4.0);
-    ui_scroll_event(&s);
-    expect_eq(ui_scroll_first_row(&s), 4);
-    expect_eq(ui_scroll_first_col(&s), 3);
+    // Wheel scroll inside accumulates fractional ticks and moves offsets.
+    ev_inject_mouse(make_pos(40, 40), true);
+    ev_inject_scroll(1.0, -2.0);
+    expect(ui_scroll_event(&s));
+    expect_eq(s.y.off, 40);
+    expect_eq(s.x.off, 20);
     expect_null(ev_next_scroll(nullptr));
 
-    ev_inject_scroll(0.5, -0.4);
-    ui_scroll_event(&s);
-    expect_eq(ui_scroll_first_row(&s), 4);
-    expect_eq(ui_scroll_first_col(&s), 3);
-    ev_inject_scroll(0.6, -0.7);
-    ui_scroll_event(&s);
-    expect_eq(ui_scroll_first_row(&s), 5);
-    expect_eq(ui_scroll_first_col(&s), 4);
+    ev_inject_scroll(0.04, -0.04);
+    expect(!ui_scroll_event(&s));
+    expect_eq(s.y.off, 40);
+    expect_eq(s.x.off, 20);
 
+    ev_inject_scroll(0.02, -0.02);
+    expect(ui_scroll_event(&s));
+    expect_eq(s.y.off, 41);
+    expect_eq(s.x.off, 21);
+
+    // Outside scroll does not move or consume.
     ev_inject_mouse(make_pos(700, 700), true);
     ev_inject_scroll(2.0, -2.0);
-    ui_scroll_event(&s);
-    expect_eq(ui_scroll_first_row(&s), 5);
-    expect_not_null(ev_next_scroll(nullptr));
+    expect(!ui_scroll_event(&s));
+    expect_eq(s.y.off, 41);
 
     ui_scroll_free(&s);
     ui_test_end();
 }
 
-static void t_scroll_event_drag_cols(void)
+static void t_scroll_event_drag_thumb(void)
 {
     ui_test_begin();
 
-    // Deliberately wide aspect (w=400, h=80) to catch w.h vs w.w divisor bugs.
-    struct ui_scroll s = ui_scroll_new(make_dim(400, 80), make_dim(8, 16));
-    ui_scroll_update_cols(&s, 100);
+    struct ui_scroll s = ui_scroll_new(ui_scroll_vert);
+    ui_scroll_set_area(&s, make_rect(0, 0, 100, 200), make_dim(100, 800));
+    expect(s.y.show);
 
-    struct ui_layout layout = ui_test_layout();
-    (void) ui_scroll_render(&s, &layout);
-    render_clear();
-    expect(s.cols.show);
-
-    // Horizontal scrollbar sits at bottom row: y = 80 - 16 + (8 - 4) = 68, x = 0..200.
-    unit bar_y = s.w.y + s.w.h - (s.cell.h / 2);
-    ev_inject_mouse(make_pos(s.w.x + 20, bar_y), true);
+    unit thumb_x = s.w.x + s.w.w - s.s->pad - (s.s->width / 2);
+    ev_inject_mouse(make_pos(thumb_x, 10), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    ui_scroll_event(&s);
-    expect_eq(s.drag.type, ui_scroll_cols);
+    (void) ui_scroll_event(&s);
+    expect_eq(s.drag.axis, ui_scroll_vert);
+    expect(ui_capture_is(&s));
     expect_null(ev_next_button(nullptr));
     ev_inject_reset();
 
-    // Drag +80 px horizontally -> bar=80 -> first = (80 * 100) / 400 = 20.
-    ev_inject_mouse(make_pos(s.w.x + 100, bar_y), true);
-    ui_scroll_event(&s);
-    expect_eq(ui_scroll_first_col(&s), 20);
+    // Drag down +75px -> off > 0.
+    ev_inject_mouse(make_pos(thumb_x, 85), true);
+    expect(ui_scroll_event(&s));
+    expect_gt(s.y.off, 0);
 
-    // Negative drag clamp (bar < s.w.x) -> first = 0.
-    ev_inject_mouse(make_pos(s.w.x - 50, bar_y), true);
-    ui_scroll_event(&s);
-    expect_eq(ui_scroll_first_col(&s), 0);
+    // Negative clamp.
+    ev_inject_mouse(make_pos(thumb_x, -40), true);
+    expect(ui_scroll_event(&s));
+    expect_eq(s.y.off, 0);
 
     // Release drag.
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    ui_scroll_event(&s);
-    expect_eq(s.drag.type, ui_scroll_nil);
-    ev_inject_reset();
+    (void) ui_scroll_event(&s);
+    expect_eq(s.drag.axis, ui_scroll_none);
+    expect(!ui_capture_any());
 
-    ui_scroll_free(&s);
-    ui_test_end();
-}
-
-static void t_scroll_event_drag_rows(void)
-{
-    ui_test_begin();
-
-    // Tall aspect (w=80, h=400) to test vertical drag.
-    struct ui_scroll s = ui_scroll_new(make_dim(80, 400), make_dim(8, 16));
-    ui_scroll_update_rows(&s, 100);
-    ui_scroll_update_cols(&s, 40);
-
-    struct ui_layout layout = ui_test_layout();
-    (void) ui_scroll_render(&s, &layout);
+    ui_scroll_render(&s);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
     render_clear();
-    expect(s.rows.show);
-
-    unit bar_x = s.w.x + s.w.w - (s.cell.w / 2);
-    ev_inject_mouse(make_pos(bar_x, s.w.y + 10), true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    ui_scroll_event(&s);
-    expect_eq(s.drag.type, ui_scroll_rows);
-    ev_inject_reset();
-
-    // Drag +100 px vertically -> bar=100 -> first = (100 * 100) / 400 = 25.
-    ev_inject_mouse(make_pos(bar_x, s.w.y + 110), true);
-    ui_scroll_event(&s);
-    expect_eq(ui_scroll_first_row(&s), 25);
-
-    // Negative drag clamp (bar < s.w.y) -> first = 0.
-    ev_inject_mouse(make_pos(bar_x, s.w.y - 50), true);
-    ui_scroll_event(&s);
-    expect_eq(ui_scroll_first_row(&s), 0);
-
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    ui_scroll_event(&s);
-    expect_eq(s.drag.type, ui_scroll_nil);
-    ev_inject_reset();
 
     ui_scroll_free(&s);
     ui_test_end();
@@ -253,34 +147,67 @@ static void t_scroll_zero_dim(void)
 {
     ui_test_begin();
 
-    struct ui_scroll s = ui_scroll_new(make_dim(160, 80), make_dim(8, 16));
-    ui_scroll_update_rows(&s, 0);
-    ui_scroll_update_cols(&s, 0);
-    ui_scroll_visible(&s, 5, 5);
-    expect_eq(ui_scroll_first_row(&s), 0);
-    expect_eq(ui_scroll_first_col(&s), 0);
-    ui_scroll_free(&s);
-
-    // Zero-dimension scroll: render must not underflow visible, drag must not div-by-zero.
-    struct ui_scroll zero = ui_scroll_new(make_dim(0, 0), make_dim(8, 16));
-    ui_scroll_update_rows(&zero, 10);
-    ui_scroll_update_cols(&zero, 10);
-    struct ui_layout layout = ui_test_layout();
-    (void) ui_scroll_render(&zero, &layout);
+    struct ui_scroll zero = ui_scroll_new(ui_scroll_both);
+    ui_scroll_set_area(&zero, make_rect(0, 0, 0, 0), make_dim(200, 200));
+    expect_eq(zero.x.view, 0);
+    expect_eq(zero.y.view, 0);
+    ui_scroll_render(&zero);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
     render_clear();
-    expect_eq(zero.rows.visible, 0);
-    expect_eq(zero.cols.visible, 0);
-
-    zero.drag = (typeof(zero.drag)) { .type = ui_scroll_rows, .start = 0, .bar = 20 };
-    ev_inject_mouse(make_pos(10, 10), true);
-    ui_scroll_event(&zero);
-    expect_eq(ui_scroll_first_row(&zero), 0);
-
-    zero.drag = (typeof(zero.drag)) { .type = ui_scroll_cols, .start = 0, .bar = 20 };
-    ui_scroll_event(&zero);
-    expect_eq(ui_scroll_first_col(&zero), 0);
 
     ui_scroll_free(&zero);
+    ui_test_end();
+}
+
+static void t_scroll_nonfinite_delta_ignored(void)
+{
+    ui_test_begin();
+
+    struct ui_scroll s = ui_scroll_new(ui_scroll_both);
+    s.step = 20;
+    ui_scroll_set_area(&s, make_rect(0, 0, 200, 100), make_dim(600, 500));
+
+    ev_inject_mouse(make_pos(40, 40), true);
+    ev_inject_scroll(NAN, 1.0);
+    ev_inject_scroll(0.0, INFINITY);
+    ev_inject_scroll(-INFINITY, -NAN);
+    expect_null(ev_next_scroll(nullptr));
+    expect(!ui_scroll_event(&s));
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
+    expect_near(s.x.rem, 0.0, 1e-12);
+    expect_near(s.y.rem, 0.0, 1e-12);
+
+    ev_inject_scroll(1.0, -2.0);
+    expect(ui_scroll_event(&s));
+    expect_eq(s.x.off, 20);
+    expect_eq(s.y.off, 40);
+
+    ui_scroll_free(&s);
+    ui_test_end();
+}
+
+
+static void t_scroll_large_bounds_no_overflow(void)
+{
+    ui_test_begin();
+
+    struct ui_scroll s = ui_scroll_new(ui_scroll_both);
+    unit huge = (unit) INT32_MAX * 2;
+    ui_scroll_set_area(&s, make_rect(0, 0, huge, huge), make_dim(huge * 2, huge * 2));
+    ui_scroll_by(&s, INT64_MAX, INT64_MAX);
+    expect_eq(s.x.off, ui_scroll_max_x(&s));
+    expect_eq(s.y.off, ui_scroll_max_y(&s));
+
+    render_clear();
+    ui_scroll_render(&s);
+
+    ui_scroll_by(&s, INT64_MIN, INT64_MIN);
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
+
+    ui_scroll_free(&s);
     ui_test_end();
 }
 
@@ -290,12 +217,11 @@ static void t_scroll_zero_dim(void)
 // -----------------------------------------------------------------------------
 
 static const struct test_case scroll_tests[] = {
-    test_case(scroll_move_and_update),
-    test_case(scroll_visible),
-    test_case(scroll_center),
-    test_case(scroll_page_up_down),
+    test_case(scroll_move_and_clamp),
+    test_case(scroll_ensure_visible_and_page),
     test_case(scroll_event_wheel),
-    test_case(scroll_event_drag_cols),
-    test_case(scroll_event_drag_rows),
+    test_case(scroll_event_drag_thumb),
     test_case(scroll_zero_dim),
+    test_case(scroll_nonfinite_delta_ignored),
+    test_case(scroll_large_bounds_no_overflow),
 };

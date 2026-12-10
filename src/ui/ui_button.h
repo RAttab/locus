@@ -10,35 +10,53 @@
 // button
 // -----------------------------------------------------------------------------
 
-
-struct ui_button_style
+enum ui_btn_variant : uint8_t
 {
-    int16_t height;
-    struct dim margin;
-
-    struct
-    {
-        struct font_spec font;
-        struct rgba fg, bg;
-    } idle, hover, pressed, disabled;
-
-    enum ui_align align;
+    ui_btn_base = 0,
+    ui_btn_primary,
+    ui_btn_ghost,
+    ui_btn_danger,
+    ui_btn_toolbar,
 };
 
-void ui_button_style_default(struct ui_style *);
-
+struct ui_button_opts
+{
+    const char *text;
+    struct ui_str str;
+    enum icon_id icon;
+    enum icon_id icon_active;
+    unit icon_px;
+    enum ui_btn_variant variant;
+    const struct ui_button_style *style;
+    enum ui_align align;
+    bool toggle;
+    bool checked;
+    const char *id;
+    const char *tooltip;
+};
 
 struct ui_button
 {
     struct ui_widget w;
-    struct ui_button_style s;
+    const struct ui_button_style *s;
     struct ui_str str;
+
+    enum icon_id icon;
+    enum icon_id icon_active;
+    unit icon_px;
+    enum ui_align align;
+    bool toggle;
+    bool checked;
 };
 
 static_assert(offsetof(struct ui_button, w) == 0);
 
-struct ui_button ui_button_new(struct ui_str);
-struct ui_button ui_button_new_s(const struct ui_button_style *, struct ui_str);
+[[nodiscard]] struct ui_button ui_button_new(struct ui_button_opts);
+#define ui_button(...) ui_button_new((struct ui_button_opts) { __VA_ARGS__ })
+
 void ui_button_free(struct ui_button *);
+void ui_button_set_checked(struct ui_button *, bool checked);
+bool ui_button_checked(const struct ui_button *);
+
 bool ui_button_event(struct ui_button *);
-void ui_button_render(struct ui_button *, struct ui_layout *);
+void ui_button_render(struct ui_button *);

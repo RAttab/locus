@@ -7,30 +7,30 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void link_check_click_case(
+static void link_check_click_seq(
         struct test_loc loc,
         bool disabled,
-        struct pos click_pos,
-        enum ev_state state,
-        bool exp_fire,
-        bool exp_consumed)
+        struct pos down_pos,
+        struct pos up_pos,
+        bool exp_fire)
 {
-    test_scope_push(loc, "disabled=%d pos=(%ld,%ld) state=%u",
-                    disabled, click_pos.x, click_pos.y, state);
+    test_scope_push(loc, "disabled=%d down=(%ld,%ld) up=(%ld,%ld)",
+                    disabled, down_pos.x, down_pos.y, up_pos.x, up_pos.y);
     ui_test_begin();
 
-    struct ui_layout layout = ui_test_layout();
-    struct ui_link link = ui_link_new(ui_str_c("docs"));
+    struct ui_link link = ui_link(.text = "docs");
+    link.w.r = make_rect(0, 0, link.w.size.w, link.w.size.h);
     ui_widget_disabled(&link, disabled);
-    ui_link_render(&link, &layout);
-    render_clear();
 
-    ev_inject_mouse(click_pos, true);
-    ev_inject_button(ev_button_left, state, ev_mods_nil);
+    ev_inject_mouse(down_pos, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect(!ui_link_event(&link));
+    ev_inject_reset();
 
+    ev_inject_mouse(up_pos, true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_link_event(&link), exp_fire);
-    if (exp_consumed) expect_null(ev_next_button(nullptr));
-    else expect_not_null(ev_next_button(nullptr));
+    expect(!ui_capture_any());
 
     ui_link_free(&link);
     ui_test_end();
@@ -45,21 +45,25 @@ static void link_check_click_case(
 static void t_link_create_and_click(void)
 {
     ui_test_begin();
-    struct ui_link link = ui_link_new(ui_str_c("docs"));
+    struct ui_link link = ui_link(.text = "docs");
     struct dim exp = font_measure(ui_st.link.font, str_lit("docs"));
     expect_eq(link.w.w, exp.w);
     expect_eq(link.w.h, exp.h);
+    expect(link.w.tabbable);
     expect(!link.w.disabled);
+    link.w.r = make_rect(0, 0, link.w.w, link.w.h);
+    ui_link_render(&link);
+    render_clear();
     ui_link_free(&link);
     ui_test_end();
 
     struct pos in = make_pos(4, 4);
     struct pos out = make_pos(400, 400);
 
-    link_check_click_case(test_loc_here(), false, in, ev_state_down, false, false);
-    link_check_click_case(test_loc_here(), false, in, ev_state_up, true, true);
-    link_check_click_case(test_loc_here(), false, out, ev_state_up, false, false);
-    link_check_click_case(test_loc_here(), true, in, ev_state_up, false, false);
+    link_check_click_seq(test_loc_here(), false, in, in, true);
+    link_check_click_seq(test_loc_here(), false, in, out, false);
+    link_check_click_seq(test_loc_here(), false, out, in, false);
+    link_check_click_seq(test_loc_here(), true, in, in, false);
 }
 
 

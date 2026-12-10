@@ -75,6 +75,77 @@ static void engine_focus_fn(GLFWwindow *, int focused)
 // window
 // -----------------------------------------------------------------------------
 
+#ifdef GLFW_PLATFORM_WAYLAND
+static bool window_platform_supports_icon(void)
+{
+    int plat = glfwGetPlatform();
+    return plat != GLFW_PLATFORM_WAYLAND &&
+           plat != GLFW_PLATFORM_COCOA &&
+           plat != GLFW_PLATFORM_NULL;
+}
+#else
+static bool window_platform_supports_icon(void) { return true; }
+#endif
+
+#ifdef GLFW_SCALE_FRAMEBUFFER
+static void window_hint_scale_framebuffer(void)
+{
+    glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_TRUE);
+}
+#else
+static void window_hint_scale_framebuffer(void) {}
+#endif
+
+#ifdef GLFW_X11_CLASS_NAME
+static void window_hint_x11_class(void)
+{
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, "locus");
+}
+#else
+static void window_hint_x11_class(void) {}
+#endif
+
+#ifdef GLFW_X11_INSTANCE_NAME
+static void window_hint_x11_instance(void)
+{
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "locus");
+}
+#else
+static void window_hint_x11_instance(void) {}
+#endif
+
+#ifdef GLFW_WAYLAND_APP_ID
+static void window_hint_wayland_app_id(void)
+{
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "locus");
+}
+#else
+static void window_hint_wayland_app_id(void) {}
+#endif
+
+static void window_set_icon(GLFWwindow *window)
+{
+    static_assert(sizeof(struct rgba) == 4);
+    if (!window_platform_supports_icon()) return;
+
+    struct image imgs[icon_bucket_len] = {0};
+    icons_extract(icon_locus_emblem, icon_style_outline, imgs);
+
+    GLFWimage glfw_imgs[icon_bucket_len] = {0};
+    for (size_t i = 0; i < icon_bucket_len; ++i) {
+        glfw_imgs[i] = (GLFWimage) {
+            .width = (int) imgs[i].w,
+            .height = (int) imgs[i].h,
+            .pixels = (unsigned char *) imgs[i].px,
+        };
+    }
+
+    glfwSetWindowIcon(window, (int) icon_bucket_len, glfw_imgs);
+
+    for (size_t i = 0; i < icon_bucket_len; ++i)
+        image_free(&imgs[i]);
+}
+
 void engine_init(void)
 {
     assert(!engine.init);
@@ -88,12 +159,13 @@ void engine_init(void)
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
-#ifdef GLFW_SCALE_FRAMEBUFFER
-    glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_TRUE);
-#endif
+    window_hint_scale_framebuffer();
     glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_STENCIL_BITS, 8);
     glfwWindowHint(GLFW_SAMPLES, 4);
+    window_hint_x11_class();
+    window_hint_x11_instance();
+    window_hint_wayland_app_id();
 
     int init_w = 1280;
     int init_h = 800;
@@ -109,6 +181,7 @@ void engine_init(void)
 
     engine.window = glfwCreateWindow(init_w, init_h, "Locus", nullptr, nullptr);
     if (!engine.window) glfw_fail("glfwCreateWindow");
+    window_set_icon(engine.window);
     atomic_store_explicit(&engine.wake.ready, true, memory_order_release);
 
     glfwMakeContextCurrent(engine.window);

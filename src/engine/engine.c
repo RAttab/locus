@@ -249,12 +249,20 @@ bool engine_should_quit(void)
 
 void engine_populate(void)
 {
-    char path[PATH_MAX] = {0};
-    snprintf(path, sizeof(path), "%s/.locus", path_home());
+    struct str home = path_home();
+    if (str_empty(home)) fail("unable to determine home directory");
 
-    int ret = mkdir(path, 0740);
-    if (ret && errno != EEXIST)
-        failf_errno("unable to create data dir '%s'", path);
+    locus_cleanup(strbuf_free) struct strbuf path = {0};
+    path_join(&path, home, str_lit(".locus"));
+
+    struct str dir = strbuf_str(&path);
+    if (!path_is_dir(dir) && !dir_create(dir)) {
+        int saved = errno;
+        if (saved != EEXIST || !path_is_dir(dir)) {
+            errno = saved;
+            failf_errno("unable to create data dir '%s'", strbuf_cstr(&path));
+        }
+    }
 }
 
 void engine_step(void)

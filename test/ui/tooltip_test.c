@@ -13,7 +13,6 @@ static void t_tooltip_set_and_unset(void)
 
     expect(!ui_tooltip_active());
     expect_eq(ui_tooltip_str().len, 0);
-    expect_eq(ui_tooltip_rc().row, 0);
 
     struct rect target = make_rect(10, 10, 40, 20);
     ui_tooltip_set(target, ui_str_c("first tooltip"));
@@ -21,8 +20,6 @@ static void t_tooltip_set_and_unset(void)
     struct str got = ui_tooltip_str();
     expect_eq(got.len, 13);
     expect_str_eq(got.str, "first tooltip");
-    expect_eq(ui_tooltip_rc().row, 1);
-    expect_eq(ui_tooltip_rc().col, 13);
 
     // Replacing with an owned ui_str must free the previous string cleanly.
     struct ui_str owned = ui_str_v(16);
@@ -32,13 +29,10 @@ static void t_tooltip_set_and_unset(void)
     got = ui_tooltip_str();
     expect_eq(got.len, 17);
     expect_str_eq(got.str, "line1\nsecond_line");
-    expect_eq(ui_tooltip_rc().row, 2);
-    expect_eq(ui_tooltip_rc().col, 11);
 
     ui_tooltip_unset();
     expect(!ui_tooltip_active());
     expect_eq(ui_tooltip_str().len, 0);
-    expect_eq(ui_tooltip_rc().row, 0);
 
     ui_tooltip_set(target, ui_str_c("before close"));
     expect(ui_tooltip_active());
@@ -87,6 +81,59 @@ static void t_tooltip_render(void)
 }
 
 
+static void t_tooltip_owned_and_lifecycle(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 120), "tip");
+    require_not_null(p);
+
+    struct ui_button btn = ui_button(.text = "Hover");
+    struct ui_str dyn_tip = ui_str_v(32);
+    strbuf_set_cstr(ui_str_buf(&dyn_tip), "dynamic tip");
+    ui_widget_set_tooltip(&btn, dyn_tip);
+
+    ui_layout_build(p) {
+        ui_item(&btn);
+    }
+    ui_panel_render(p, make_rect(0, 0, 220, 120));
+    render_clear();
+
+    // Hover publishes an owned copy; mutating the widget's tooltip buffer does not dangle.
+    struct pos mid = make_pos(btn.w.x + 4, btn.w.y + 4);
+    ev_inject_mouse(mid, true);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "dynamic tip");
+
+    strbuf_set_cstr(ui_str_buf(&btn.w.tooltip), "mutated much longer string to force realloc");
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "dynamic tip");
+
+    // Panel hide clears active tooltip.
+    ui_panel_hide(p);
+    expect(!ui_tooltip_active());
+
+    // Re-show and hover, then overlay push clears tooltip.
+    ui_panel_show(p);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect(ui_tooltip_active());
+
+    struct ui_dialog *dlg = ui_dialog_alloc_alert("Info", "Overlay clears tooltip");
+    ui_dialog_open(dlg);
+    expect(!ui_tooltip_active());
+    ui_dialog_free(dlg);
+
+    // Hover again, then widget free clears tooltip.
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect(ui_tooltip_active());
+    ui_panel_free(p);
+    expect(!ui_tooltip_active());
+
+    ui_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -94,4 +141,5 @@ static void t_tooltip_render(void)
 static const struct test_case tooltip_tests[] = {
     test_case(tooltip_set_and_unset),
     test_case(tooltip_render),
+    test_case(tooltip_owned_and_lifecycle),
 };

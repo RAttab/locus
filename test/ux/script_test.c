@@ -237,12 +237,12 @@ static void t_script_file_and_stdin(void)
     require(dir.ok);
 
     char empty_path[PATH_MAX] = {0};
-    ux_join_path(empty_path, sizeof(empty_path), dir.path, "empty.cfg");
+    test_join_path(empty_path, sizeof(empty_path), dir.path, "empty.cfg");
     test_write_file(test_loc_here(), empty_path, "", 0);
     expect(ux_script_run_file(empty_path, 0));
 
     char script_path[PATH_MAX] = {0};
-    ux_join_path(script_path, sizeof(script_path), dir.path, "move.cfg");
+    test_join_path(script_path, sizeof(script_path), dir.path, "move.cfg");
     static constexpr char file_src[] = "(mouse (77 88)) (frame)";
     test_write_file(test_loc_here(), script_path, file_src, sizeof(file_src) - 1);
     expect(ux_script_run_file(script_path, 0));
@@ -272,14 +272,14 @@ static void t_script_file_and_stdin(void)
     // Missing file, empty path, directory, and > 1 MiB scripts (disk & stdin) fail cleanly.
     test_stderr_clear();
     char missing_path[PATH_MAX] = {0};
-    ux_join_path(missing_path, sizeof(missing_path), dir.path, "missing.cfg");
+    test_join_path(missing_path, sizeof(missing_path), dir.path, "missing.cfg");
     expect(!ux_script_run_file(missing_path, 0));
     expect(!ux_script_run_file(dir.path, 0));
     expect(!ux_script_run_file(nullptr, 0));
     expect(!ux_script_run_file("", 0));
 
     char big_path[PATH_MAX] = {0};
-    ux_join_path(big_path, sizeof(big_path), dir.path, "big.cfg");
+    test_join_path(big_path, sizeof(big_path), dir.path, "big.cfg");
     constexpr size_t over_max = (1U << 20) + 1;
     char *big_buf = mem_alloc(over_max);
     require_not_null(big_buf);
@@ -401,10 +401,10 @@ static void t_script_headless_shots(void)
     char shot2[PATH_MAX] = {0};
     char shot3[PATH_MAX] = {0};
     char shot4[PATH_MAX] = {0};
-    ux_join_path(shot1, sizeof(shot1), dir.path, "01_init.png");
-    ux_join_path(shot2, sizeof(shot2), dir.path, "02_hover.png");
-    ux_join_path(shot3, sizeof(shot3), dir.path, "03_hidden.png");
-    ux_join_path(shot4, sizeof(shot4), dir.path, "04_default_dpi.png");
+    test_join_path(shot1, sizeof(shot1), dir.path, "01_init.png");
+    test_join_path(shot2, sizeof(shot2), dir.path, "02_hover.png");
+    test_join_path(shot3, sizeof(shot3), dir.path, "03_hidden.png");
+    test_join_path(shot4, sizeof(shot4), dir.path, "04_default_dpi.png");
 
     // Capture toolbar rect before hiding it.
     engine_step();
@@ -477,10 +477,10 @@ static void t_script_light_headless(void)
     char shot2[PATH_MAX] = {0};
     char shot3[PATH_MAX] = {0};
     char shot4[PATH_MAX] = {0};
-    ux_join_path(shot1, sizeof(shot1), dir.path, "01_default.png");
-    ux_join_path(shot2, sizeof(shot2), dir.path, "02_drag.png");
-    ux_join_path(shot3, sizeof(shot3), dir.path, "03_no_roof.png");
-    ux_join_path(shot4, sizeof(shot4), dir.path, "04_night_vis.png");
+    test_join_path(shot1, sizeof(shot1), dir.path, "01_default.png");
+    test_join_path(shot2, sizeof(shot2), dir.path, "02_drag.png");
+    test_join_path(shot3, sizeof(shot3), dir.path, "03_no_roof.png");
+    test_join_path(shot4, sizeof(shot4), dir.path, "04_night_vis.png");
 
     static constexpr char show_src[] = "(ux.reset)\n(ux.show light)\n(frame)\n";
     expect(ux_script_run_mem("light_show", show_src, sizeof(show_src) - 1, 0));
@@ -557,6 +557,203 @@ static void t_script_light_headless(void)
     expect(script_rects_differ(&img3, &img4, r_sun));
     expect(script_rects_differ(&img3, &img4, r_vis));
     expect(script_rects_differ(&img3, &img4, r_scale));
+}
+
+static bool script_save_shot(const char *path)
+{
+    locus_cleanup(strbuf_free) struct strbuf cmd = {0};
+    strbuf_fmt(&cmd, "(shot \"%s\")\n", path);
+    return ux_script_run_mem("shot", strbuf_cstr(&cmd), cmd.len, 0);
+}
+
+static void t_script_showcase_headless(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_ux_showcase_XXXXXX");
+    require(dir.ok);
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    })));
+
+    char shot_insp[PATH_MAX] = {0};
+    char shot_tip[PATH_MAX] = {0};
+    char shot_ctrl[PATH_MAX] = {0};
+    char shot_lists[PATH_MAX] = {0};
+    char shot_split[PATH_MAX] = {0};
+    char shot_dd[PATH_MAX] = {0};
+    char shot_color[PATH_MAX] = {0};
+    char shot_menu[PATH_MAX] = {0};
+    char shot_dialogs[PATH_MAX] = {0};
+    char shot_modal[PATH_MAX] = {0};
+    char shot_fd[PATH_MAX] = {0};
+    char shot_fd_menu[PATH_MAX] = {0};
+    test_join_path(shot_insp, sizeof(shot_insp), dir.path, "01_inspector.png");
+    test_join_path(shot_tip, sizeof(shot_tip), dir.path, "01b_tooltip.png");
+    test_join_path(shot_ctrl, sizeof(shot_ctrl), dir.path, "01c_controls.png");
+    test_join_path(shot_lists, sizeof(shot_lists), dir.path, "02_lists.png");
+    test_join_path(shot_split, sizeof(shot_split), dir.path, "02b_split.png");
+    test_join_path(shot_dd, sizeof(shot_dd), dir.path, "03_dropdown.png");
+    test_join_path(shot_color, sizeof(shot_color), dir.path, "04_color.png");
+    test_join_path(shot_menu, sizeof(shot_menu), dir.path, "05_menu.png");
+    test_join_path(shot_dialogs, sizeof(shot_dialogs), dir.path, "06_dialogs.png");
+    test_join_path(shot_modal, sizeof(shot_modal), dir.path, "07_modal.png");
+    test_join_path(shot_fd, sizeof(shot_fd), dir.path, "08_file_dialog.png");
+    test_join_path(shot_fd_menu, sizeof(shot_fd_menu), dir.path, "09_file_dialog_menu.png");
+
+    static constexpr char init_src[] = "(ux.reset)\n(ux.show showcase left)\n(frame)\n";
+    expect(ux_script_run_mem("sc_init", init_src, sizeof(init_src) - 1, 0));
+    expect(script_save_shot(shot_insp));
+
+    struct rect r_panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    struct rect r_toolbar = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    struct rect r_shadows = ux_elem_rect(ux_view_showcase, str_lit("shadows"));
+    struct rect r_progress = ux_elem_rect(ux_view_showcase, str_lit("progress"));
+    struct rect r_radius = ux_elem_rect(ux_view_showcase, str_lit("radius"));
+    expect_gt(r_panel.w, 0);
+    expect_gt(r_toolbar.w, 0);
+    expect_gt(r_shadows.w, 0);
+    expect_gt(r_progress.w, 0);
+    expect_gt(r_radius.w, 0);
+
+    // 0a. Hovering Apply renders its tooltip.
+    static constexpr char hover_tip[] = "(mouse (pos showcase.apply))\n(frame)\n";
+    expect(ux_script_run_mem("sc_tip", hover_tip, sizeof(hover_tip) - 1, 0));
+    expect(script_save_shot(shot_tip));
+
+    // 0b. Toggling checkbox, progress busy mode, and scrubbing slider update their rects.
+    static constexpr char tweak_ctrls[] =
+            "(click left (pos showcase.shadows))\n"
+            "(click left (pos showcase.busy))\n"
+            "(drag left (pos showcase.radius) (pos showcase.radius (48 0)) 3)\n"
+            "(mouse (0 0))\n"
+            "(frame)\n";
+    expect(ux_script_run_mem("sc_ctrl", tweak_ctrls, sizeof(tweak_ctrls) - 1, 0));
+    expect(script_save_shot(shot_ctrl));
+
+    // 1. Tab switch to Lists changes pixels inside showcase panel; splitter drag resizes panes.
+    static constexpr char to_lists[] = "(click left (pos showcase.tab_lists))\n";
+    expect(ux_script_run_mem("sc_lists", to_lists, sizeof(to_lists) - 1, 0));
+    expect(script_save_shot(shot_lists));
+
+    static constexpr char drag_split[] =
+            "(drag left (pos showcase.split) (pos showcase.split (0 48)) 3)\n"
+            "(mouse (0 0))\n"
+            "(frame)\n";
+    expect(ux_script_run_mem("sc_split", drag_split, sizeof(drag_split) - 1, 0));
+    expect(script_save_shot(shot_split));
+
+    // 2. Back to Inspector and open falloff dropdown menu.
+    static constexpr char open_dd[] =
+            "(click left (pos showcase.tab_inspector))\n"
+            "(click left (pos showcase.falloff))\n";
+    expect(ux_script_run_mem("sc_dd", open_dd, sizeof(open_dd) - 1, 0));
+    struct rect r_dd = ux_elem_rect(ux_view_showcase, str_lit("menu"));
+    expect_gt(r_dd.w, 0);
+    expect_gt(r_dd.h, 0);
+    expect(script_save_shot(shot_dd));
+
+    // 3. Dismiss dropdown, open color popover.
+    static constexpr char open_cp[] =
+            "(press escape)\n"
+            "(click left (pos showcase.color_swatch))\n";
+    expect(ux_script_run_mem("sc_cp", open_cp, sizeof(open_cp) - 1, 0));
+    struct rect r_cp = ux_elem_rect(ux_view_showcase, str_lit("color_popover"));
+    expect_gt(r_cp.w, 0);
+    expect_gt(r_cp.h, 0);
+    expect(script_save_shot(shot_color));
+
+    // 4. Dismiss color popover, open context menu via menu_btn.
+    static constexpr char open_menu[] =
+            "(press escape)\n"
+            "(click left (pos showcase.menu_btn))\n";
+    expect(ux_script_run_mem("sc_menu", open_menu, sizeof(open_menu) - 1, 0));
+    struct rect r_menu = ux_elem_rect(ux_view_showcase, str_lit("menu"));
+    expect_gt(r_menu.w, 0);
+    expect_gt(r_menu.h, 0);
+    expect(script_save_shot(shot_menu));
+
+    // 5. Dismiss menu, switch to Dialogs tab, open Confirm modal.
+    static constexpr char to_dialogs[] =
+            "(press escape)\n"
+            "(click left (pos showcase.tab_dialogs))\n";
+    expect(ux_script_run_mem("sc_dialogs", to_dialogs, sizeof(to_dialogs) - 1, 0));
+    expect(script_save_shot(shot_dialogs));
+
+    static constexpr char open_modal[] = "(click left (pos showcase.open_confirm))\n";
+    expect(ux_script_run_mem("sc_modal", open_modal, sizeof(open_modal) - 1, 0));
+    struct rect r_modal = ux_elem_rect(ux_view_showcase, str_lit("modal"));
+    expect_gt(r_modal.w, 0);
+    expect_gt(r_modal.h, 0);
+    expect(script_save_shot(shot_modal));
+
+    // 6. Dismiss Confirm modal, open File Dialog and its filter dropdown.
+    static constexpr char open_fd[] =
+            "(press escape)\n"
+            "(click left (pos showcase.open_file))\n";
+    expect(ux_script_run_mem("sc_fd", open_fd, sizeof(open_fd) - 1, 0));
+    struct rect r_fd = ux_elem_rect(ux_view_showcase, str_lit("file_dialog"));
+    expect_gt(r_fd.w, 0);
+    expect_gt(r_fd.h, 0);
+    expect(script_save_shot(shot_fd));
+
+    static constexpr char open_fd_menu[] =
+            "(click left (pos showcase.file_dialog.filter))\n";
+    expect(ux_script_run_mem("sc_fd_menu", open_fd_menu, sizeof(open_fd_menu) - 1, 0));
+    struct rect r_fd_menu = ux_elem_rect(ux_view_showcase, str_lit("menu"));
+    expect_gt(r_fd_menu.w, 0);
+    expect_gt(r_fd_menu.h, 0);
+    expect(script_save_shot(shot_fd_menu));
+
+    engine_close();
+
+    locus_cleanup(image_free) struct image img_insp = image_load(shot_insp);
+    locus_cleanup(image_free) struct image img_tip = image_load(shot_tip);
+    locus_cleanup(image_free) struct image img_ctrl = image_load(shot_ctrl);
+    locus_cleanup(image_free) struct image img_lists = image_load(shot_lists);
+    locus_cleanup(image_free) struct image img_split = image_load(shot_split);
+    locus_cleanup(image_free) struct image img_dd = image_load(shot_dd);
+    locus_cleanup(image_free) struct image img_color = image_load(shot_color);
+    locus_cleanup(image_free) struct image img_menu = image_load(shot_menu);
+    locus_cleanup(image_free) struct image img_dialogs = image_load(shot_dialogs);
+    locus_cleanup(image_free) struct image img_modal = image_load(shot_modal);
+    locus_cleanup(image_free) struct image img_fd = image_load(shot_fd);
+    locus_cleanup(image_free) struct image img_fd_menu = image_load(shot_fd_menu);
+
+    require(!image_is_nil(img_insp));
+    require(!image_is_nil(img_tip));
+    require(!image_is_nil(img_ctrl));
+    require(!image_is_nil(img_lists));
+    require(!image_is_nil(img_split));
+    require(!image_is_nil(img_dd));
+    require(!image_is_nil(img_color));
+    require(!image_is_nil(img_menu));
+    require(!image_is_nil(img_dialogs));
+    require(!image_is_nil(img_modal));
+    require(!image_is_nil(img_fd));
+    require(!image_is_nil(img_fd_menu));
+
+    expect(script_rects_differ(&img_insp, &img_tip, make_rect(0, 0, 1280, 800)));
+    expect(script_rects_differ(&img_insp, &img_ctrl, r_shadows));
+    expect(script_rects_differ(&img_insp, &img_ctrl, r_progress));
+    expect(script_rects_differ(&img_insp, &img_ctrl, r_radius));
+    expect(script_rects_differ(&img_insp, &img_lists, r_panel));
+    expect(script_rects_differ(&img_lists, &img_split, r_panel));
+    expect(script_rects_differ(&img_insp, &img_dd, r_dd));
+    expect(script_rects_differ(&img_insp, &img_color, r_cp));
+    expect(script_rects_differ(&img_insp, &img_menu, r_menu));
+    expect(script_rects_differ(&img_dialogs, &img_modal, r_modal));
+    expect(script_rects_differ(&img_dialogs, &img_fd, r_fd));
+    expect(script_rects_differ(&img_fd, &img_fd_menu, r_fd_menu));
+
+    // Confirm modal backdrop dims background regions outside r_modal (e.g. top-left toolbar).
+    struct rgba before_px = *image_at(&img_dialogs, 12, 12);
+    struct rgba dimmed_px = *image_at(&img_modal, 12, 12);
+    expect(before_px.r > 0 || before_px.g > 0 || before_px.b > 0);
+    expect_lt(dimmed_px.r, before_px.r);
+    expect_lt(dimmed_px.g, before_px.g);
+    expect_lt(dimmed_px.b, before_px.b);
 }
 
 
@@ -636,5 +833,6 @@ static const struct test_case script_tests[] = {
     test_case(script_errors),
     test_case(script_headless_shots),
     test_case(script_light_headless),
+    test_case(script_showcase_headless),
     test_fuzz_case(script_fuzz),
 };

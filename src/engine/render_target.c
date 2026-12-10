@@ -59,8 +59,11 @@ static GLuint render_target_draw_fbo(const struct render_target *t)
 
 static void render_target_init_gl(struct render_target *t)
 {
-    assert(engine_has_gl());
     assert(t->viewport.w > 0 && t->viewport.h > 0);
+    if (!engine_has_gl()) {
+        t->resolve.tex = 1U;
+        return;
+    }
 
     GLenum internal_fmt = render_target_gl_fmt(t->fmt);
     GLsizei w = (GLsizei) t->viewport.w;
@@ -100,15 +103,15 @@ static void render_target_init_gl(struct render_target *t)
 
 static void render_target_destroy_gl(struct render_target *t)
 {
-    if (!engine_has_gl()) return;
+    if (engine_has_gl()) {
+        if (t->msaa.fbo) glDeleteFramebuffers(1, &t->msaa.fbo);
+        if (t->msaa.color_rbo) glDeleteRenderbuffers(1, &t->msaa.color_rbo);
+        if (t->msaa.stencil_rbo) glDeleteRenderbuffers(1, &t->msaa.stencil_rbo);
 
-    if (t->msaa.fbo) glDeleteFramebuffers(1, &t->msaa.fbo);
-    if (t->msaa.color_rbo) glDeleteRenderbuffers(1, &t->msaa.color_rbo);
-    if (t->msaa.stencil_rbo) glDeleteRenderbuffers(1, &t->msaa.stencil_rbo);
-
-    if (t->resolve.fbo) glDeleteFramebuffers(1, &t->resolve.fbo);
-    if (t->resolve.tex) glDeleteTextures(1, &t->resolve.tex);
-    if (t->resolve.stencil_rbo) glDeleteRenderbuffers(1, &t->resolve.stencil_rbo);
+        if (t->resolve.fbo) glDeleteFramebuffers(1, &t->resolve.fbo);
+        if (t->resolve.tex) glDeleteTextures(1, &t->resolve.tex);
+        if (t->resolve.stencil_rbo) glDeleteRenderbuffers(1, &t->resolve.stencil_rbo);
+    }
 
     t->msaa = (typeof(t->msaa)) {0};
     t->resolve = (typeof(t->resolve)) {0};
@@ -125,7 +128,6 @@ void render_target_free(struct render_target *t)
 [[gnu::noipa]]
 struct render_target *render_target_alloc(struct render_target_opts opts)
 {
-    assert(engine_has_gl());
     assert(opts.viewport.w > 0 && opts.viewport.h > 0);
     assert(opts.viewport.w <= INT32_MAX && opts.viewport.h <= INT32_MAX);
     assert(opts.fmt <= render_target_fmt_r8);
@@ -138,7 +140,10 @@ struct render_target *render_target_alloc(struct render_target_opts opts)
     opts.scale.y = f32_pos_or(opts.scale.y, 1.0f);
 
     uint8_t samples = opts.samples;
-    if (samples > 0) {
+    if (!engine_has_gl()) {
+        samples = 0;
+    }
+    else if (samples > 0) {
         GLint max_samples = 0;
         glGetIntegerv(GL_MAX_SAMPLES, &max_samples);
         if (max_samples <= 0) samples = 0;
@@ -200,7 +205,6 @@ uint32_t render_target_tex(const struct render_target *t)
 void render_target_begin(struct render_target *t, struct rgba clear)
 {
     assert(t);
-    assert(engine_has_gl());
     assert(render.pass_idx + 1 < render_pass_cap);
     assert(!render_target_is_active(t));
 
@@ -214,6 +218,7 @@ void render_target_begin(struct render_target *t, struct rgba clear)
         .viewport = t->viewport,
         .scale = t->scale,
     });
+    if (!engine_has_gl()) return;
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_target_draw_fbo(t));
     glViewport(0, 0, (GLsizei) t->viewport.w, (GLsizei) t->viewport.h);
@@ -245,7 +250,7 @@ void render_target_end(void)
 
     render_draw();
 
-    if (t->samples > 0) {
+    if (t->samples > 0 && engine_has_gl()) {
         glDisable(GL_SCISSOR_TEST);
         glBlitNamedFramebuffer(
                 t->msaa.fbo, t->resolve.fbo,
@@ -258,6 +263,8 @@ void render_target_end(void)
     render_pass_reset(pass);
     render.pass_idx--;
     engine_view_pop(prev_view);
+
+    if (!engine_has_gl()) return;
 
     const struct render_pass *parent = render_active_pass();
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_target_draw_fbo(parent->target));
@@ -276,8 +283,8 @@ static inline uint8_t render_unpremul_u8(uint8_t c, uint8_t a)
 struct image render_target_read(const struct render_target *t)
 {
     assert(t);
-    assert(engine_has_gl());
     assert(!render_target_is_active(t));
+    if (!engine_has_gl()) return (struct image) {0};
 
     if (t->viewport.w <= 0 || t->viewport.h <= 0)
         return (struct image) {0};

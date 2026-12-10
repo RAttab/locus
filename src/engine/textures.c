@@ -66,9 +66,9 @@ static inline struct rgba textures_premul_px(struct rgba c, bool linear_color)
 
 uint32_t render_tex_alloc(const struct image *img, struct render_tex_alloc_opts opts)
 {
-    assert(engine_has_gl());
     assert(img && !image_is_nil(*img));
     assert(img->w <= INT32_MAX && img->h <= INT32_MAX);
+    if (!engine_has_gl()) return 1U;
 
     size_t px_len = (size_t) img->w * (size_t) img->h;
     struct rgba *buf = mem_array_alloc_t(*buf, px_len);

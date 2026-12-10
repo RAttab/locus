@@ -1059,6 +1059,80 @@ static void t_light_obj_tex_transforms_alpha_cut_and_opacity(void)
     engine_close();
 }
 
+static void t_light_non_gl_stub(void)
+{
+    engine_test_begin();
+
+    struct render_target *albedo = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(albedo);
+
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = make_dim(128, 128),
+        .world_area = make_rect(0, 0, 64, 64),
+    });
+    require_not_null(rl);
+    expect_ne(render_light_tex(rl), 0U);
+    expect_eq(rl->light_vp.w, 128);
+    expect_eq(rl->light_vp.h, 128);
+
+    render_light_resize(rl, make_dim(256, 128), make_rect(0, 0, 64, 32));
+    expect_eq(rl->light_vp.w, 256);
+    expect_eq(rl->light_vp.h, 128);
+
+    render_light_set_quality(rl, (struct render_light_opts) { .scale = 0.5f });
+    expect_eq(rl->light_vp.w, 128);
+    expect_eq(rl->light_vp.h, 64);
+
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient_out = rgba_white(),
+        .has_sun = true,
+        .sun_color = rgba_white(),
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(10.0, 10.0), .b = make_pt(30.0, 10.0),
+    });
+
+    locus_cleanup(poly_free) struct poly box = {0};
+    poly_add_rect(&box, 20.0, 15.0, 8.0, 8.0, poly_ring_outer);
+    render_light_obj_poly(rl, &box, 2.0f, 1.0f);
+    render_light_obj_layer(rl, albedo, 1.5f, 1.0f);
+
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(20.0, 12.0), .radius = 25.0f, .center = rgba_white(),
+    });
+    render_light_dyn_clear(rl);
+    render_light_dyn_add(rl, (struct render_light_src) {
+        .pos = make_pt(40.0, 20.0), .radius = 15.0f, .center = rgba_white(),
+    });
+
+    render_light_solve(rl);
+    expect(!rl->dirty.walls);
+    expect(!rl->dirty.ao);
+    expect(!rl->dirty.static_pass);
+    expect(!rl->dirty.final_pass);
+    expect(rl->cache.static_valid);
+
+    render_light_dyn_clear(rl);
+    render_light_solve(rl);
+    expect(rl->cache.lightmap_is_static);
+
+    render_layer l = render_layer_push(1);
+    render_light_composite(l, rl, albedo, make_rect(0, 0, 128, 64),
+            (struct render_light_composite_opts) {0});
+    const struct render_layer_buf *buf = &render_active_pass()->buf[l];
+    require(expect_eq(buf->cmds.len, 1U));
+    expect_eq(buf->cmds.v[0].kind, render_cmd_quad_prim);
+    render_layer_pop();
+
+    render_light_free(rl);
+    render_light_free(nullptr);
+    render_target_free(albedo);
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1074,4 +1148,5 @@ static const struct test_case light_tests[] = {
     test_case(light_regression_guards_and_hdr_overflow),
     test_case(light_long_range_march_and_resize_and_quality),
     test_case(light_obj_tex_transforms_alpha_cut_and_opacity),
+    test_case(light_non_gl_stub),
 };

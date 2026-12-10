@@ -202,8 +202,7 @@ bool reader_bool(struct reader *in, bool *out)
     if (str_eq(sym, str_lit("true")))  { *out = true;  return true; }
     if (str_eq(sym, str_lit("false"))) { *out = false; return true; }
 
-    reader_errf(in, "expected bool, got '%.*s'",
-            (int) locus_min(sym.len, (size_t) 64), sym.str);
+    reader_errf(in, "expected bool, got '%.*s'", str_fmt_n(sym, 64));
     return false;
 }
 
@@ -264,8 +263,7 @@ bool reader_expect_str(struct reader *in, struct str key)
     if (likely(str_eq(sym, key))) return true;
 
     reader_errf(in, "unexpected field key '%.*s' (expected '%.*s')",
-            (int) locus_min(sym.len, (size_t) 64), sym.str,
-            (int) locus_min(key.len, (size_t) 64), key.str);
+            str_fmt_n(sym, 64), str_fmt_n(key, 64));
     return false;
 }
 
@@ -295,8 +293,7 @@ bool reader_table(
     if (!reader_sym(in, &sym)) return false;
     if (reader_table_find(sym, table, len, out)) return true;
 
-    reader_errf(in, "symbol '%.*s' not in table",
-            (int) locus_min(sym.len, (size_t) 64), sym.str);
+    reader_errf(in, "symbol '%.*s' not in table", str_fmt_n(sym, 64));
     return false;
 }
 
@@ -630,7 +627,7 @@ void writer_field_str(struct writer *out, const char *key, struct str val)
 static bool writer_init_file(struct writer *out, const char *path)
 {
     *out = (struct writer) {
-        .fd = file_create_tmp(path, writer_chunks),
+        .fd = file_create_tmp(make_str_cstr(path), writer_chunks),
         .path = path,
         .ok = true,
     };
@@ -644,7 +641,7 @@ static bool writer_init_file(struct writer *out, const char *path)
         close(out->fd);
         out->fd = -1;
         out->ok = false;
-        file_tmp_unlink(path);
+        file_tmp_unlink(make_str_cstr(path));
         return false;
     }
 
@@ -669,7 +666,7 @@ struct reader *config_read(struct config *cfg, const char *path)
     memcpy(cfg->path, path, path_len + 1);
 
     struct reader *reader = &cfg->impl.read;
-    if (!mfile_open_opt(cfg->path, true, &reader->file))
+    if (!mfile_open_opt(make_str_cstr(cfg->path), true, &reader->file))
         return nullptr;
 
     token_init(&reader->tok, cfg->path,
@@ -784,8 +781,9 @@ bool config_commit(struct config *cfg)
     close(w->fd);
     w->fd = -1;
 
-    if (!ok || !file_tmp_commit(cfg->path)) {
-        file_tmp_unlink(cfg->path);
+    struct str cfg_path = make_str_cstr(cfg->path);
+    if (!ok || !file_tmp_commit(cfg_path)) {
+        file_tmp_unlink(cfg_path);
         cfg->mode = config_mode_nil;
         return false;
     }
@@ -813,7 +811,7 @@ void config_close(struct config *cfg)
             close(w->fd);
             w->fd = -1;
         }
-        file_tmp_unlink(cfg->path);
+        file_tmp_unlink(make_str_cstr(cfg->path));
         break;
     }
     case config_mode_write_mem:

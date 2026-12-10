@@ -17,42 +17,46 @@ struct ui_tree_node
 {
     bool open, leaf;
     uint8_t depth;
+    enum icon_id icon;
+    enum icon_id icon_right;
     struct strbuf str;
     uint64_t user;
     ui_tree_node parent;
 };
 
-
-struct ui_tree_style
+struct ui_tree_add_opts
 {
-    unit indent;
-    struct {
-        struct font_spec font;
-        struct rgba fg, bg;
-    } idle, hover, selected;
+    enum icon_id icon;
+    enum icon_id icon_right;
 };
 
-void ui_tree_style_default(struct ui_style *);
-
+struct ui_tree_opts
+{
+    const struct ui_tree_style *style;
+    unit row_h;
+    const char *id;
+    const char *tooltip;
+};
 
 struct ui_tree
 {
     struct ui_widget w;
-    struct ui_tree_style s;
+    const struct ui_tree_style *s;
+    unit row_h;
 
     struct ui_scroll scroll;
-    size_t chars;
-
     arr(struct ui_tree_node) nodes;
 
     uint64_t selected;
+    bool activated;
     struct hset *open, *path;
 };
 
 static_assert(offsetof(struct ui_tree, w) == 0);
 
+[[nodiscard]] struct ui_tree ui_tree_new(struct ui_tree_opts);
+#define ui_tree(...) ui_tree_new((struct ui_tree_opts) { __VA_ARGS__ })
 
-struct ui_tree ui_tree_new(struct dim, size_t chars);
 void ui_tree_free(struct ui_tree *);
 
 struct ui_tree_node *ui_tree_at(struct ui_tree *, ui_tree_node);
@@ -60,10 +64,14 @@ ui_tree_node ui_tree_user(struct ui_tree *, uint64_t user);
 
 void ui_tree_deselect(struct ui_tree *);
 ui_tree_node ui_tree_select(struct ui_tree *, uint64_t user);
+uint64_t ui_tree_selected(const struct ui_tree *);
+bool ui_tree_activated(const struct ui_tree *);
 
 void ui_tree_clear(struct ui_tree *);
 ui_tree_node ui_tree_index(struct ui_tree *);
 struct strbuf *ui_tree_add(struct ui_tree *, ui_tree_node parent, uint64_t user);
+struct strbuf *ui_tree_add_opts(
+        struct ui_tree *, ui_tree_node parent, uint64_t user, struct ui_tree_add_opts);
 
 uint64_t ui_tree_event(struct ui_tree *);
-void ui_tree_render(struct ui_tree *, struct ui_layout *);
+void ui_tree_render(struct ui_tree *);

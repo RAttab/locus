@@ -560,20 +560,20 @@ static void t_image_file_io(void)
     char webp_path[PATH_MAX] = {0};
     char jpg_path[PATH_MAX] = {0};
     char noext_path[PATH_MAX] = {0};
-    utils_join_path(png_path, sizeof(png_path), dir.path, "shot.png");
-    utils_join_path(tmp_path, sizeof(tmp_path), dir.path, "shot.png.tmp");
-    utils_join_path(bak_path, sizeof(bak_path), dir.path, "shot.png.bak");
-    utils_join_path(webp_path, sizeof(webp_path), dir.path, "tex.webp");
-    utils_join_path(jpg_path, sizeof(jpg_path), dir.path, "photo.jpg");
-    utils_join_path(noext_path, sizeof(noext_path), dir.path, "default_png");
+    test_join_path(png_path, sizeof(png_path), dir.path, "shot.png");
+    test_join_path(tmp_path, sizeof(tmp_path), dir.path, "shot.png.tmp");
+    test_join_path(bak_path, sizeof(bak_path), dir.path, "shot.png.bak");
+    test_join_path(webp_path, sizeof(webp_path), dir.path, "tex.webp");
+    test_join_path(jpg_path, sizeof(jpg_path), dir.path, "photo.jpg");
+    test_join_path(noext_path, sizeof(noext_path), dir.path, "default_png");
 
     // 1. Save & load PNG (no .tmp / .bak left behind).
     locus_cleanup(image_free) struct image src1 =
             image_test_make_pattern(11, 9, 300, 300, true);
     expect(image_save(&src1, png_path));
-    expect(file_exists(png_path));
-    expect(!file_exists(tmp_path));
-    expect(!file_exists(bak_path));
+    expect(file_exists(make_str_cstr(png_path)));
+    expect(!file_exists(make_str_cstr(tmp_path)));
+    expect(!file_exists(make_str_cstr(bak_path)));
 
     locus_cleanup(image_free) struct image load1 = image_load(png_path);
     image_check_exact(test_loc_here(), &load1, &src1, 300, 300);
@@ -582,8 +582,8 @@ static void t_image_file_io(void)
     locus_cleanup(image_free) struct image src2 =
             image_test_make_pattern(5, 7, 72, 72, true);
     expect(image_save(&src2, png_path));
-    expect(!file_exists(tmp_path));
-    expect(!file_exists(bak_path));
+    expect(!file_exists(make_str_cstr(tmp_path)));
+    expect(!file_exists(make_str_cstr(bak_path)));
 
     locus_cleanup(image_free) struct image load2 = image_load(png_path);
     image_check_exact(test_loc_here(), &load2, &src2, 72, 72);
@@ -611,10 +611,10 @@ static void t_image_file_io(void)
     char empty_path[PATH_MAX] = {0};
     char corrupt_path[PATH_MAX] = {0};
     char bad_dir_path[PATH_MAX] = {0};
-    utils_join_path(missing_path, sizeof(missing_path), dir.path, "missing.png");
-    utils_join_path(empty_path, sizeof(empty_path), dir.path, "empty.png");
-    utils_join_path(corrupt_path, sizeof(corrupt_path), dir.path, "corrupt.png");
-    utils_join_path(bad_dir_path, sizeof(bad_dir_path), dir.path, "no_dir/out.png");
+    test_join_path(missing_path, sizeof(missing_path), dir.path, "missing.png");
+    test_join_path(empty_path, sizeof(empty_path), dir.path, "empty.png");
+    test_join_path(corrupt_path, sizeof(corrupt_path), dir.path, "corrupt.png");
+    test_join_path(bad_dir_path, sizeof(bad_dir_path), dir.path, "no_dir/out.png");
 
     test_write_file(test_loc_here(), empty_path, "", 0);
     test_write_file(test_loc_here(), corrupt_path, "not an image", 12);
@@ -666,13 +666,13 @@ static void t_image_file_io(void)
     // Rename failure onto an existing directory unlinks the temporary .tmp file.
     char target_dir[PATH_MAX] = {0};
     char target_tmp[PATH_MAX] = {0};
-    utils_join_path(target_dir, sizeof(target_dir), dir.path, "existing_dir");
-    utils_join_path(target_tmp, sizeof(target_tmp), dir.path, "existing_dir.tmp");
+    test_join_path(target_dir, sizeof(target_dir), dir.path, "existing_dir");
+    test_join_path(target_tmp, sizeof(target_tmp), dir.path, "existing_dir.tmp");
     require(expect_eq(mkdir(target_dir, 0755), 0));
     test_stderr_clear();
     expect(!image_save(&src1, target_dir));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
-    expect(!file_exists(target_tmp));
+    expect(!file_exists(make_str_cstr(target_tmp)));
 }
 
 static void t_image_decode_errors(void)

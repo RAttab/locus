@@ -21,17 +21,47 @@ static_assert(db_icons_atlas_w > 0 && db_icons_atlas_h > 0);
 // lifecycle
 // -----------------------------------------------------------------------------
 
+static struct image icons_decode_atlas(void)
+{
+    struct image img = image_decode(db_icons_atlas, sizeof(db_icons_atlas));
+    if (image_is_nil(img) || img.w != db_icons_atlas_w || img.h != db_icons_atlas_h) {
+        failf("embedded icon atlas decode failed (%ux%u, expected %ux%u)",
+                img.w, img.h, db_icons_atlas_w, db_icons_atlas_h);
+    }
+    return img;
+}
+
+static void icons_extract(
+        enum icon_id id, enum icon_style style, struct image out[icon_bucket_len])
+{
+    assert(icon_valid(id));
+    assert(icon_style_valid(style));
+
+    locus_cleanup(image_free) struct image atlas = icons_decode_atlas();
+    const struct icon_db_entry *e = &db_icons[id];
+
+    for (size_t i = 0; i < icon_bucket_len; ++i) {
+        uint16_t px = icon_buckets[i];
+        struct icon_db_pos p = e->pos[style][i];
+        assert((uint32_t) p.x + px <= atlas.w && (uint32_t) p.y + px <= atlas.h);
+
+        out[i] = image_new(px, px);
+        if (image_is_nil(out[i])) fail("icon extract alloc failed");
+
+        for (uint32_t y = 0; y < px; ++y) {
+            memcpy(image_at(&out[i], 0, y),
+                    image_at(&atlas, p.x, p.y + y),
+                    (size_t) px * sizeof(struct rgba));
+        }
+    }
+}
+
 static void icons_init(void)
 {
     if (!engine_has_gl()) return;
     assert(!icons.tex);
 
-    locus_cleanup(image_free) struct image img = image_decode(
-            db_icons_atlas, sizeof(db_icons_atlas));
-    if (image_is_nil(img) || img.w != db_icons_atlas_w || img.h != db_icons_atlas_h) {
-        failf("embedded icon atlas decode failed (%ux%u, expected %ux%u)",
-                img.w, img.h, db_icons_atlas_w, db_icons_atlas_h);
-    }
+    locus_cleanup(image_free) struct image img = icons_decode_atlas();
 
     icons.tex = render_tex_alloc(&img, (struct render_tex_alloc_opts) {
         .wrap_x = render_wrap_clamp,

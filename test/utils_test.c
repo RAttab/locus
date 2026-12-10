@@ -29,13 +29,6 @@ static void utils_find_colliding_keys(
     }
 }
 
-static void utils_join_path(
-        char *dst, size_t cap, const char *base, const char *sub)
-{
-    size_t len = path_concat(dst, cap, base, sub);
-    expect_eq(len, strlen(dst) + 1);
-}
-
 
 // -----------------------------------------------------------------------------
 // avl instantiations
@@ -100,6 +93,7 @@ static inline int avl_aug_cmp(
 #include "utils/bits_test.c"
 #include "utils/color_test.c"
 #include "utils/config_test.c"
+#include "utils/fs_test.c"
 #include "utils/hset_test.c"
 #include "utils/htable_test.c"
 #include "utils/image_test.c"
@@ -122,6 +116,7 @@ int main(int argc, char **argv)
         test_suite(bits),
         test_suite(color),
         test_suite(config),
+        test_suite(fs),
         test_suite(hset),
         test_suite(htable),
         test_suite(image),

@@ -43,7 +43,7 @@ enum token_flags : uint8_t
 struct token
 {
     enum token_type type;
-    uint8_t flags;
+    enum token_flags flags;
     uint32_t pos, row, col;
     union
     {

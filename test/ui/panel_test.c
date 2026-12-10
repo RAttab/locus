@@ -11,29 +11,34 @@ static void t_panel_alloc_and_resize(void)
 {
     ui_test_begin();
 
-    struct ui_panel *menu = ui_panel_alloc_menu(make_dim(ui_layout_inf, 24));
+    struct ui_panel *menu = ui_panel_alloc_menu(make_dim(0, 32));
     require_not_null(menu);
-    expect(menu->menu);
-    expect(menu->w.visible);
-    expect_eq(menu->w.w, ui_layout_inf);
-    expect_eq(menu->w.size.w, ui_layout_inf);
-    expect_eq(menu->w.h, 24 + menu->s.margin.h * 2);
-    expect_eq(menu->w.size.h, 24 + menu->s.margin.h * 2);
+    expect_eq(menu->kind, ui_panel_menu);
+    expect(menu->visible);
+    expect_eq(menu->w.w, 0);
+    expect_eq(menu->w.size.w, 0);
+    expect_eq(menu->w.h, 32);
 
-    struct ui_panel *title = ui_panel_alloc_title(make_dim(120, 80), ui_str_c("info"));
+    struct ui_panel *title = ui_panel_alloc_title(make_dim(200, 120), "info");
     require_not_null(title);
-    expect(!title->menu);
-    expect(title->w.visible);
-    expect_eq(title->w.w, 120 + title->s.margin.w * 2);
-    expect_eq(title->w.h, 80 + title->s.margin.h * 2);
+    expect_eq(title->kind, ui_panel_title);
+    expect(title->visible);
+    expect_eq(title->w.w, 200);
+    expect_eq(title->w.h, 120);
 
-    ui_panel_resize(title, make_dim(200, ui_layout_inf));
-    expect_eq(title->w.w, 200 + title->s.margin.w * 2);
-    expect_eq(title->w.h, 80 + title->s.margin.h * 2);
-    expect_eq(title->w.size.w, 200 + title->s.margin.w * 2);
-    expect_eq(title->w.size.h, 80 + title->s.margin.h * 2);
+    struct ui_panel *framed = ui_panel_alloc_framed(make_dim(240, 160), "modal");
+    require_not_null(framed);
+    expect_eq(framed->kind, ui_panel_framed);
+    expect_eq(framed->s, &ui_st.panel.framed);
+
+    ui_panel_resize(title, make_dim(260, 0));
+    expect_eq(title->w.w, 260);
+    expect_eq(title->w.h, 120);
+    expect_eq(title->w.size.w, 260);
+    expect_eq(title->w.size.h, 120);
 
     ui_panel_free(nullptr);
+    ui_panel_free(framed);
     ui_panel_free(title);
     ui_panel_free(menu);
     ui_test_end();
@@ -44,7 +49,7 @@ static void t_panel_show_hide_and_focus(void)
     ui_test_begin();
 
     struct ui_widget elem = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 80), ui_str_c("win"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(120, 80), "win");
     require_not_null(p);
 
     ui_focus_acquire(p, &elem);
@@ -52,17 +57,16 @@ static void t_panel_show_hide_and_focus(void)
     expect_eq(ui_focus_element(), &elem);
 
     ui_panel_hide(p);
-    expect(!p->w.visible);
+    expect(!p->visible);
     expect_null(ui_focus_panel());
     expect_null(ui_focus_element());
     expect_eq(p->focus, &elem);
 
-    // ui_panel_focus() on hidden panel must not acquire focus.
     ui_panel_focus(p);
     expect_null(ui_focus_panel());
 
     ui_panel_show(p);
-    expect(p->w.visible);
+    expect(p->visible);
     expect_eq(ui_focus_panel(), p);
     expect_eq(ui_focus_element(), &elem);
 
@@ -74,35 +78,31 @@ static void t_panel_menu_focus_ignored(void)
 {
     ui_test_begin();
 
-    struct ui_panel *menu = ui_panel_alloc_menu(make_dim(200, 24));
-    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), ui_str_c("win"));
+    struct ui_panel *menu = ui_panel_alloc_menu(make_dim(200, 32));
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), "win");
     require_not_null(menu);
     require_not_null(win);
 
-    struct ui_layout root = ui_test_layout();
-    (void) ui_panel_render(menu, &root);
-    render_layer_pop();
-    ui_layout_next_row(&root);
-    (void) ui_panel_render(win, &root);
+    ui_panel_render(menu, make_rect(0, 0, 200, 32));
+    ui_panel_render(win, make_rect(0, 32, 200, 120));
+    expect_eq(render_layer_push(1), 0);
     render_layer_pop();
     render_clear();
 
     ui_panel_focus(win);
     expect_eq(ui_focus_panel(), win);
 
-    // Click inside menu bar must NOT steal focus from active titled panel.
     ev_inject_mouse(make_pos(menu->w.x + 10, menu->w.y + 5), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(menu), ui_panel_ev_nil);
     expect_eq(ui_focus_panel(), win);
     ev_inject_reset();
 
-    // ui_panel_focus(menu) and ui_panel_show(menu) must never focus a menu panel.
     ui_panel_focus(menu);
     expect_eq(ui_focus_panel(), win);
     ui_panel_hide(menu);
     ui_panel_show(menu);
-    expect(menu->w.visible);
+    expect(menu->visible);
     expect_eq(ui_focus_panel(), win);
 
     ui_panel_free(win);
@@ -114,22 +114,18 @@ static void t_panel_event_click_focus(void)
 {
     ui_test_begin();
 
-    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), ui_str_c("win"));
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), "win");
     require_not_null(win);
 
-    struct ui_layout root = ui_test_layout();
-    (void) ui_panel_render(win, &root);
-    render_layer_pop();
+    ui_panel_render(win, make_rect(0, 0, 200, 120));
     render_clear();
 
-    // Click inside title panel acquires focus.
     ev_inject_mouse(make_pos(win->w.x + 10, win->w.y + win->w.h - 10), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_eq(ui_focus_panel(), win);
     ev_inject_reset();
 
-    // Click title bar consumes down button; click outside win releases focus.
     ev_inject_mouse(make_pos(win->w.x + 10, win->w.y + 4), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
@@ -150,22 +146,23 @@ static void t_panel_event_close(void)
 {
     ui_test_begin();
 
-    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), ui_str_c("win"));
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), "win");
     require_not_null(win);
 
-    struct ui_layout root = ui_test_layout();
-    (void) ui_panel_render(win, &root);
-    render_layer_pop();
+    ui_panel_render(win, make_rect(0, 0, 200, 120));
     render_clear();
 
-    // Click close "X" button on ev_state_up closes and hides titled panel.
-    struct pos close_mid = make_pos(
-            win->close.w.x + win->close.w.w / 2,
-            win->close.w.y + win->close.w.h / 2);
+    struct rect cr = ui_panel_close_rect(win);
+    struct pos close_mid = make_pos(cr.x + cr.w / 2, cr.y + cr.h / 2);
     ev_inject_mouse(close_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect(ui_capture_is(&win->w));
+
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_panel_event(win), ui_panel_ev_close);
-    expect(!win->w.visible);
+    expect(!win->visible);
+    expect(!ui_capture_any());
     expect_eq(ui_panel_event(win), ui_panel_ev_skip);
 
     ui_panel_free(win);
@@ -176,19 +173,21 @@ static void t_panel_event_tab_cycle(void)
 {
     ui_test_begin();
 
-    struct ui_panel *menu = ui_panel_alloc_menu(make_dim(200, 24));
-    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), ui_str_c("form"));
+    struct ui_panel *menu = ui_panel_alloc_menu(make_dim(200, 32));
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), "form");
     require_not_null(menu);
     require_not_null(win);
 
-    struct ui_input in = ui_input_new(win, 8);
-    struct ui_button btn = ui_button_new(ui_str_c("ok"));
-    ui_focus_register(win, &in.w);
-    ui_focus_register(win, &btn.w);
+    struct ui_input in = ui_input();
+    struct ui_button btn = ui_button(.text = "ok");
+    ui_layout_build(win) {
+        ui_item(&in, .w = ui_grow(1));
+        ui_item(&btn);
+    }
 
-    // Menu panel never consumes Tab even with widgets registered.
-    struct ui_button mbtn = ui_button_new(ui_str_c("m"));
-    ui_focus_register(menu, &mbtn.w);
+    // Menu panel never consumes Tab.
+    struct ui_button mbtn = ui_button(.text = "m");
+    ui_layout_build(menu) { ui_item(&mbtn); }
     ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     expect_eq(ui_panel_event(menu), ui_panel_ev_nil);
     expect_not_null(ev_next_key(nullptr));
@@ -213,14 +212,14 @@ static void t_panel_event_tab_cycle(void)
     expect_eq(ui_focus_element(), &btn.w);
     expect_null(ev_next_key(nullptr));
 
-    // Ctrl+Tab is left unconsumed by ui_panel_event().
+    // Ctrl+Tab is left unconsumed.
     ev_inject_key(ev_key_tab, ev_state_down, ev_mods_ctrl);
     expect_eq(ui_panel_event(win), ui_panel_ev_nil);
     expect_eq(ui_focus_element(), &btn.w);
     expect_not_null(ev_next_key(nullptr));
     ev_inject_reset();
 
-    // When all registered widgets are hidden, Tab returns unconsumed.
+    // When all widgets are hidden, Tab returns unconsumed.
     ui_widget_hide(&in.w);
     ui_widget_hide(&btn.w);
     expect_null(ui_focus_element());
@@ -229,9 +228,6 @@ static void t_panel_event_tab_cycle(void)
     expect_not_null(ev_next_key(nullptr));
     ev_inject_reset();
 
-    ui_button_free(&mbtn);
-    ui_button_free(&btn);
-    ui_input_free(&in);
     ui_panel_free(win);
     ui_panel_free(menu);
     ui_test_end();
@@ -241,12 +237,10 @@ static void t_panel_event_consume_test(void)
 {
     ui_test_begin();
 
-    struct ui_panel *win = ui_panel_alloc_title(make_dim(160, 100), ui_str_c("win"));
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(160, 100), "win");
     require_not_null(win);
 
-    struct ui_layout root = ui_test_layout();
-    (void) ui_panel_render(win, &root);
-    render_layer_pop();
+    ui_panel_render(win, make_rect(0, 0, 160, 100));
     render_clear();
 
     ui_panel_focus(win);
@@ -266,73 +260,350 @@ static void t_panel_resize_reflow(void)
 {
     ui_test_begin();
 
-    struct ui_panel *bar = ui_panel_alloc_menu(make_dim(ui_layout_inf, 24));
-    struct ui_panel *side = ui_panel_alloc_title(make_dim(120, ui_layout_inf), ui_str_c("side"));
-    require_not_null(bar);
+    struct ui_panel *side = ui_panel_alloc_title(make_dim(220, 0), "side");
     require_not_null(side);
 
-    struct ui_list list = ui_list_new(make_dim(ui_layout_inf, ui_layout_inf), 16);
+    struct ui_list list = ui_list();
     strbuf_set_cstr(ui_list_add(&list, 1), "item");
+    ui_layout_build(side) {
+        ui_item(&list, .w = ui_grow(1), .h = ui_grow(1));
+    }
 
     const unit dims[][2] = {
-        { 800, 400 },
-        { 480, 200 },
+        { 220, 400 },
+        { 180, 200 },
         { 4, 4 },
-        { 1280, 720 },
+        { 320, 720 },
     };
 
     for (size_t i = 0; i < array_len(dims); ++i) {
         test_scope("pass=%zu dim=%ldx%ld", i, dims[i][0], dims[i][1]);
 
-        struct ui_layout root = make_ui_layout(make_pos(0, 0), make_dim(dims[i][0], dims[i][1]));
-        (void) ui_panel_render(bar, &root);
-        render_layer_pop();
-        ui_layout_next_row(&root);
-
-        struct ui_layout inner = ui_panel_render(side, &root);
-        ui_list_render(&list, &inner);
+        ui_panel_render(side, make_rect(0, 32, dims[i][0], dims[i][1]));
+        expect_eq(render_layer_push(1), 0);
         render_layer_pop();
         render_clear();
 
-        expect_eq(bar->w.size.w, ui_layout_inf);
-        expect_eq(bar->w.w, dims[i][0]);
-        expect_eq(side->w.size.h, ui_layout_inf);
-        expect_eq(list.w.size.w, ui_layout_inf);
-        expect_eq(list.w.size.h, ui_layout_inf);
-
-        if (dims[i][0] >= 120 + side->s.margin.w * 2) {
-            expect_eq(side->w.w, 120 + side->s.margin.w * 2);
-            expect_eq(side->w.h, dims[i][1] - bar->w.h);
-            expect_gt(list.w.w, 0);
-            expect_gt(list.w.h, 0);
+        struct rect content = ui_panel_content_rect(side);
+        if (dims[i][0] > side->s->pad.w * 2 && dims[i][1] > side->s->bar_h + side->s->pad.h * 2) {
+            expect_eq(list.w.w, content.w);
+            expect_eq(list.w.h, content.h);
         }
         else {
-            expect_ge(side->w.w, 0);
-            expect_le(side->w.w, dims[i][0]);
-            expect_ge(inner.base.dim.w, 0);
-            expect_ge(inner.base.dim.h, 0);
+            expect_ge(content.w, 0);
+            expect_ge(content.h, 0);
         }
     }
 
-    // Dynamic ui_panel_resize preserves ui_layout_inf height across resizes.
-    ui_panel_resize(side, make_dim(240, ui_layout_inf));
-    expect_eq(side->w.size.w, 240 + side->s.margin.w * 2);
-    expect_eq(side->w.size.h, ui_layout_inf);
+    ui_panel_free(side);
+    ui_test_end();
+}
 
-    struct ui_layout root = make_ui_layout(make_pos(0, 0), make_dim(1000, 500));
-    (void) ui_panel_render(bar, &root);
-    render_layer_pop();
-    ui_layout_next_row(&root);
-    (void) ui_panel_render(side, &root);
-    render_layer_pop();
+static void t_panel_hide_capture_and_close_stolen(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(200, 120), "win");
+    require_not_null(win);
+
+    struct ui_button btn = ui_button(.text = "Hold");
+    ui_layout_build(win) { ui_item(&btn); }
+    ui_panel_render(win, make_rect(0, 0, 200, 120));
     render_clear();
 
-    expect_eq(side->w.w, 240 + side->s.margin.w * 2);
-    expect_eq(side->w.h, 500 - bar->w.h);
+    // Hiding panel releases capture held by a child widget inside the panel.
+    ui_capture_set(&btn.w, ev_button_left);
+    expect(ui_capture_is(&btn.w));
+    ui_panel_hide(win);
+    expect(!ui_capture_any());
 
-    ui_list_free(&list);
-    ui_panel_free(side);
-    ui_panel_free(bar);
+    // Stealing capture cancels close without closing the panel.
+    ui_panel_show(win);
+    ui_panel_render(win, make_rect(0, 0, 200, 120));
+    render_clear();
+
+    struct rect cr = ui_panel_close_rect(win);
+    struct pos close_mid = make_pos(cr.x + cr.w / 2, cr.y + cr.h / 2);
+    ev_inject_mouse(close_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect(ui_capture_is(&win->w));
+
+    struct ui_widget thief = make_ui_widget(make_dim(10, 10));
+    ui_capture_set(&thief, ev_button_left);
+    ui_panel_render(win, make_rect(0, 0, 200, 120));
+    render_clear();
+    expect(!ui_capture_is(&win->w));
+    expect(win->visible);
+
+    ui_capture_release(&thief);
+    ui_panel_free(win);
+    ui_test_end();
+}
+
+static void t_panel_hide_deactivates_color_popover(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(220, 140), "win");
+    require_not_null(win);
+
+    struct ui_color col = ui_color(
+            .value = make_rgba(0xFF, 0x80, 0x20, 0xFF),
+            .show_hex = true);
+    ui_layout_build(win) {
+        ui_item(&col);
+    }
+    ui_panel_render(win, make_rect(0, 0, 220, 140));
+    render_clear();
+
+    struct rect sw = ui_color_swatch_rect(&col);
+    struct pos sw_mid = make_pos(sw.x + sw.w / 2, sw.y + sw.h / 2);
+    ev_inject_mouse(sw_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_color_event(&col);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_color_event(&col);
+
+    expect(ui_color_is_open(&col));
+    expect(ui_overlay_active());
+
+    ui_panel_hide(win);
+    expect(!ui_color_is_open(&col));
+    expect(!ui_overlay_active());
+    expect(!ui_capture_any());
+
+    ui_panel_free(win);
+    ui_test_end();
+}
+
+static void t_panel_edge_drag_resize(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(220, 0), "dock");
+    require_not_null(win);
+    ui_panel_set_resizable(win, (struct ui_panel_resize_opts) {
+        .edges = ui_panel_edge_right,
+        .min = make_dim(160, 0),
+        .max = make_dim(360, 0),
+    });
+
+    ui_panel_render(win, make_rect(0, 0, 220, 400));
+    render_clear();
+
+    // Drag right edge +60px -> width grows to 280, height stays 0.
+    ev_inject_mouse(make_pos(220, 200), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->resize.active, ui_panel_edge_right);
+    expect(ui_capture_is(&win->w));
+
+    ev_inject_mouse(make_pos(280, 210), true);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->w.size.w, 280);
+    expect_eq(win->w.size.h, 0);
+
+    // Clamp to max (360) and min (160).
+    ev_inject_mouse(make_pos(900, 210), true);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->w.size.w, 360);
+
+    ev_inject_mouse(make_pos(10, 210), true);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->w.size.w, 160);
+
+    // Release stops resizing.
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->resize.active, ui_panel_edge_none);
+    expect(!ui_capture_any());
+
+    // All-edge panel supports corner drag (left + top) and respects close button priority.
+    ui_panel_resize(win, make_dim(220, 180));
+    ui_panel_set_resizable(win, (struct ui_panel_resize_opts) {
+        .edges = ui_panel_edge_all,
+        .min = make_dim(140, 100),
+        .max = make_dim(400, 300),
+    });
+    ui_panel_render(win, make_rect(100, 100, 220, 180));
+    render_clear();
+
+    ev_inject_mouse(make_pos(100, 100), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->resize.active, ui_panel_edge_left | ui_panel_edge_top);
+
+    ev_inject_mouse(make_pos(80, 70), true);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->w.size.w, 240);
+    expect_eq(win->w.size.h, 210);
+
+    // Disabling resize mid-drag cleanly releases capture.
+    ui_panel_set_resizable(win, (struct ui_panel_resize_opts) {0});
+    expect_eq(win->resize.active, ui_panel_edge_none);
+    expect(!ui_capture_any());
+
+    // Close button still wins over top/right edge hit zone.
+    ui_panel_set_resizable(win, (struct ui_panel_resize_opts) { .edges = ui_panel_edge_all });
+    struct rect cr = ui_panel_close_rect(win);
+    ev_inject_mouse(make_pos(cr.x + cr.w / 2, cr.y + cr.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->resize.active, ui_panel_edge_none);
+    expect(ui_capture_is(&win->w));
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_close);
+    expect(!win->visible);
+
+    ui_panel_free(win);
+    ui_test_end();
+}
+
+static void t_panel_auto_section_and_scroll_events(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(220, 140), "auto");
+    require_not_null(win);
+
+    struct ui_scroll outer_sc = ui_scroll_new(ui_scroll_vert);
+    struct ui_scroll inner_sc = ui_scroll_new(ui_scroll_vert);
+    struct ui_section sec = ui_section_w(.text = "Group", .open = true);
+    struct ui_widget tall_inner = make_ui_widget(make_dim(100, 300));
+    struct ui_widget tall_outer = make_ui_widget(make_dim(100, 300));
+
+    ui_layout_build(win) {
+        ui_col(.scroll = &outer_sc, .w = ui_grow(1), .h = ui_grow(1)) {
+            ui_section(&sec) {
+                ui_col(.scroll = &inner_sc, .w = ui_grow(1), .h = ui_px(60)) {
+                    ui_item(&tall_inner);
+                }
+            }
+            ui_item(&tall_outer);
+        }
+    }
+
+    ui_panel_render(win, make_rect(0, 0, 220, 140));
+    render_clear();
+
+    // Wheel over nested inner scroll container scrolls inner first, leaving outer at 0.
+    struct rect ivp = ui_scroll_viewport(&inner_sc);
+    ev_inject_mouse(make_pos(ivp.x + ivp.w / 2, ivp.y + ivp.h / 2), true);
+    ev_inject_scroll(0.0, -2.0);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    ui_panel_event_consume(win);
+    expect_gt(ui_scroll_offset(&inner_sc).y, 0);
+    expect_eq(ui_scroll_offset(&outer_sc).y, 0);
+
+    // Clicking the section header collapses it automatically via ui_panel_event().
+    struct pos smid = make_pos(sec.w.x + sec.w.w / 2, sec.w.y + sec.w.h / 2);
+    ev_inject_mouse(smid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect(!sec.open);
+    expect(!ui_node_is_visible(&win->layout, sec.content));
+
+    // Wheel over outer container (now outside collapsed inner) scrolls outer automatically.
+    ui_panel_render(win, make_rect(0, 0, 220, 140));
+    render_clear();
+    struct rect ovp = ui_scroll_viewport(&outer_sc);
+    ev_inject_mouse(make_pos(ovp.x + ovp.w / 2, ovp.y + ovp.h - 4), true);
+    ev_inject_scroll(0.0, -2.0);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    ui_panel_event_consume(win);
+    expect_gt(ui_scroll_offset(&outer_sc).y, 0);
+
+    ui_panel_free(win);
+    ui_test_end();
+}
+
+static void t_panel_framed_move_and_anchored_resize(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_framed(make_dim(300, 200), "MoveMe");
+    require_not_null(win);
+    expect(win->movable);
+    ui_panel_set_resizable(win, (struct ui_panel_resize_opts) {
+        .edges = ui_panel_edge_all,
+        .min = make_dim(180, 120),
+    });
+
+    ui_panel_render(win, make_rect(400, 300, 300, 200));
+    render_clear();
+
+    // Drag titlebar (+120, -80) moves panel cleanly.
+    struct pos title_pt = make_pos(480, 312);
+    ev_inject_mouse(title_pt, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->drag.mode, ui_panel_drag_move);
+    expect(ui_capture_is(&win->w));
+
+    ev_inject_mouse(make_pos(title_pt.x + 120, title_pt.y - 80), true);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->w.x, 520);
+    expect_eq(win->w.y, 220);
+
+    // Dragging way off top/left clamps titlebar inside viewport.
+    ev_inject_mouse(make_pos(-2000, -2000), true);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->w.y, 0);
+    expect_gt(win->w.x + win->w.w, 0);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->drag.mode, ui_panel_drag_none);
+    expect(!ui_capture_any());
+
+    // Re-position cleanly and drag top-left corner (-40, -30): bottom-right stays anchored.
+    ui_panel_render(win, make_rect(400, 300, 300, 200));
+    render_clear();
+    ev_inject_mouse(make_pos(400, 300), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->drag.mode, ui_panel_drag_resize);
+    expect_eq(win->resize.active, ui_panel_edge_left | ui_panel_edge_top);
+
+    ev_inject_mouse(make_pos(360, 270), true);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->w.x, 360);
+    expect_eq(win->w.y, 270);
+    expect_eq(win->w.w, 340);
+    expect_eq(win->w.h, 230);
+    expect_eq(win->w.x + win->w.w, 700);
+    expect_eq(win->w.y + win->w.h, 500);
+
+    // Dragging top-left past min size clamps without sliding bottom-right anchor.
+    ev_inject_mouse(make_pos(900, 900), true);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect_eq(win->w.w, 180);
+    expect_eq(win->w.h, 120);
+    expect_eq(win->w.x + win->w.w, 700);
+    expect_eq(win->w.y + win->w.h, 500);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_panel_event(win), ui_panel_ev_nil);
+    expect(!ui_capture_any());
+
+    // Docked panel is not movable by default.
+    struct ui_panel *dock = ui_panel_alloc_title(make_dim(220, 200), "Dock");
+    require_not_null(dock);
+    expect(!dock->movable);
+    ui_panel_render(dock, make_rect(0, 0, 220, 200));
+    render_clear();
+    ev_inject_mouse(make_pos(80, 12), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(dock), ui_panel_ev_nil);
+    expect_eq(dock->drag.mode, ui_panel_drag_none);
+    ev_inject_reset();
+
+    ui_panel_free(dock);
+    ui_panel_free(win);
     ui_test_end();
 }
 
@@ -350,4 +621,9 @@ static const struct test_case panel_tests[] = {
     test_case(panel_event_tab_cycle),
     test_case(panel_event_consume_test),
     test_case(panel_resize_reflow),
+    test_case(panel_hide_capture_and_close_stolen),
+    test_case(panel_hide_deactivates_color_popover),
+    test_case(panel_edge_drag_resize),
+    test_case(panel_auto_section_and_scroll_events),
+    test_case(panel_framed_move_and_anchored_resize),
 };

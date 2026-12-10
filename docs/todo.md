@@ -18,59 +18,24 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## UI — Modernize UI Toolkit & Visual Review Gate
+## Fuzz — Fuzzer Invariant Hardening
 
-- **`[design]` UI modernization, new editor widgets, & tooltips**:
-  - Design image/icon support in [`ui_button`](../src/ui/ui_button.h) and
-    [`ui_label`](../src/ui/ui_label.h) backed by the `Assets` icon library
-    (icon-only, text-only, icon+text layout, tinting/disabled states).
-  - Design universal tooltip support across all interactive widgets (revisiting
-    optional tooltip fields on `struct ui_widget` vs. helper registration,
-    accounting for static vs. dynamic text and struct size).
-  - Design missing desktop/editor widgets leveraging the new SDF primitives:
-    - **Progress bars** (determinate & indeterminate, for exports and background
-      `worker` tasks).
-    - **Modal dialog boxes** (dimmed backdrop, focus trap, confirm/cancel/alert
-      flows for New Map, Export, and unsaved-changes prompts).
-    - **Checkboxes & toggle buttons** (snap-to-grid, occluder flags, layer
-      visibility/lock, active tool states; replace the temporary one-off button
-      style overrides in [`ux_light_update_ui()`](../src/ux/ux_light.c) with the
-      shared toggle widget / `ui_st` active style).
-    - **Sliders & numeric scrubbers** (opacity, stroke width, rotation, light
-      radius/height/intensity).
-    - **Dropdown / combo selectors & popup/context menus** (blend modes, font
-      faces, grid presets, right-click actions).
-    - **Color swatches / color picker** (fills, tints, light/halo colors).
-    - **Separators & collapsible inspector sections** (organizing dense tool and
-      property panels).
-  - Define visual refresh parameters in [`ui_style.c`](../src/ui/ui_style.c)
-    using `render_rect()` SDF primitives (rounded corners, inset borders,
-    spacing, focus/hover polish).
-  - Design proper slot/safe-area layout in [`ux.c`](../src/ux/ux.c) so
-    `ux_slot_back` views receive (or can query) the current-frame area
-    unoccluded by `toolbar`, `status`, `left`, and `right` panels—replacing the
-    ad-hoc sibling-panel probing in
-    [`ux_light_compute_layout()`](../src/ux/ux_light.c).
-  - Bake mock/non-GL fallback handling into the `ui`/`engine` rendering
-    framework so `src/ux/` views never branch on `engine_has_gl()` directly
-    (removing the guard in [`ux_light_render_canvas()`](../src/ux/ux_light.c)).
-  - Look into improvements to the event interface
-    ([`events.h`](../src/engine/events.h)) for cleaner, less boilerplate-heavy
-    use in `ui` and `ux`.
-  - Design contextual menus (right-click popups / context-sensitive action
-    menus) and interactive panel resizing (draggable docked panel edges /
-    splitter handles in [`ui_panel`](../src/ui/ui_panel.h)).
-- **`[neon]` Implement UI modernization, new widgets, & visual review `ux_script` suite**:
-  - Implement button/label icon support, universal tooltips, new widgets
-    (progress bar, modals, checkboxes, sliders, dropdowns/menus, color picker,
-    collapsible sections), slot/safe-area layout, non-GL framework fallback,
-    event-interface polish, contextual menus & panel resizing, and
-    rounded-corner / border styling across `src/ui/`, `src/ux/`, and
-    `src/ux/ux_showcase.c`.
-  - Create a curated set of headless `ux_script` capture scripts covering all
-    widgets, modal overlays, states (idle, hover, focus, active, disabled,
-    scrolled, tooltip), and 1×/2× HiDPI scales so they can be run routinely as
-    part of the review gate.
+- **`[neon]` Strengthen fuzzer invariants across all modules (`test`)**:
+  - Audit every `test_fuzz_case` across [`test/utils/`](../test/utils_test.c)
+    (`avl`, `bits`, `color`, `config`, `hset`, `htable`, `image`, `ring`, `str`,
+    `token`), [`test/geom/`](../test/geom_test.c) (`bool`, `curve`, `path`,
+    `tri`, `vis`), [`test/engine/`](../test/engine_test.c) (`render`),
+    [`test/ui/`](../test/ui_test.c) (`focus`, `layout`, `widgets_fuzz`), and
+    [`test/ux/`](../test/ux_test.c) (`ux`, `script`), moving beyond crash-only
+    checks to semantic invariants (following the `test/ui/` widget fuzzer
+    pattern).
+  - Add differential/shadow models, round-trip & metamorphic/idempotency checks
+    (e.g. parse -> format -> re-parse, layout/render twice, boolean/visibility/
+    triangulation algebraic & area/containment checks), balanced stack and
+    post-teardown resource/state leak assertions, zero unexpected `stderr` on
+    valid paths, and multi-event/burst stress ops.
+  - Fix any defects exposed and verify with `make check`, `make fuzz`, and
+    `make fuzz-san`.
 
 ---
 
@@ -82,6 +47,11 @@ section when empty). Tasks are tagged by execution tier (see
   restore window position, size, maximized/windowed state, and monitor across
   sessions using `utils/config` so Locus re-opens where it was last closed
   (with safe clamping when monitors change).
+- **Command & keybinding registry (`ux`)**: Centralized scoped keyboard
+  shortcuts (global, canvas/tool, and panel scopes) backed by `ui_shortcut` so
+  menus, buttons, and tooltips stay in sync with active bindings; auto-suppress
+  unmodified shortcuts during text input, detect conflicts, persist user
+  remappings in `~/.locus/config`, and provide a `?` shortcut reference modal.
 - **Grid + print DPI coordinate system (`editor/coord`)**: Replace Legion's
   `top.area.sector` `struct coord` (`src/editor/coord.{h,c}`, including its
   `1 <<` shift-width and half-open/closed rect bugs) with a print-map coordinate
@@ -109,3 +79,26 @@ section when empty). Tasks are tagged by execution tier (see
   `.locus` `utils/config` S-expression schema in `docs/format.md`, wire command
   history + toolbar New/Open/Save, and implement print-DPI PNG + VTT wall/light
   export.
+- **Shader compiler stats parser & diagnostics (`engine`)**: Intercept
+  `GL_DEBUG_SOURCE_SHADER_COMPILER` `Shader Stats:` notifications in
+  [`src/engine/engine.c`](../src/engine/engine.c), parse register/scratch/wave/loop
+  metrics (e.g. Mesa RadeonSI), emit warnings on regressions (register spills,
+  non-zero scratch, low wave occupancy), and suppress noisy raw info lines in
+  favor of a summarized stats report (e.g. via a debug/CLI flag).
+- **Consistent `engine_has_gl()` handling across render calls (`engine`)**: Audit
+  every `render_*`, `render_target_*`, `render_light_*`, `render_tex_*`,
+  `font_*`, and `icon_*` entry point so non-GL mock mode (`!engine_has_gl()`)
+  follows one uniform contract—staging CPU command/state work consistently
+  (instead of mixing early no-ops, synthetic texture IDs, and arbitrary
+  placeholder draws like `render_light_composite()`), with explicit tests
+  covering each entry point under `engine_test_init()`.
+- **`[design]` Design pass on `utils/fs` (`utils`)**: Comprehensive API and
+  contract review of [`src/utils/fs.h`](../src/utils/fs.h) / [`.c`](../src/utils/fs.c)
+  so it serves as Locus's sole filesystem/path library: unify error-handling
+  semantics (replacing remaining `fail*` aborts like `file_len*`/`file_exists`/
+  `file_truncate`/`file_tmp_swap` with explicit fallible returns or clearly
+  separated `_or_fail` helpers), retire or redesign unused legacy Legion APIs
+  (`mfilew_*`, `mfile_writer_*`), evaluate atomic read/write helpers (sharing
+  the `.tmp` + rename path used by `utils/image.c` and `utils/config.c`),
+  `mkdir -p` / recursive directory walk / canonicalization (`realpath` / `..`
+  collapse), and add a `fs_fuzz` harness covering path manipulation edge cases.

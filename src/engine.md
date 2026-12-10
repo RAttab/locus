@@ -62,7 +62,16 @@ textures, and one-shot worker threads.
 - `events_clear()` resets `events.io` before `glfwWaitEvents*()` /
   `glfwPollEvents()`, and callbacks push up to `256` events per frame.
 - Iterate events with `for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`
-  (same pattern for `ev_next_text`, `ev_next_button`, and `ev_next_scroll`).
+  (or `ev_foreach_key` / `ev_foreach_text` / `ev_foreach_button` /
+  `ev_foreach_scroll`), or use high-level match/consume helpers:
+  - **Keys & text**: `ev_key_press()`, `ev_key_repeat()`, `ev_consume_all_keys()`,
+    `ev_consume_all_text()`, and modifier predicates `ev_mods_allows()`,
+    `ev_mods_has()`, `ev_mods_eq()`.
+  - **Buttons & multi-click**: `ev_button.clicks` tracks OS/double-click counts
+    (via `ev_inject_button_clicks()` in tests); `ev_button_press()`,
+    `ev_button_release()`, `ev_click()`, `ev_dblclick()`, and
+    `ev_consume_all_buttons()`.
+  - **Scroll**: `ev_consume_all_scroll()`.
 - `ev_key` normalizes ASCII uppercase to lowercase in `ev->c`; `ev_text`
   delivers Unicode `uint32_t codepoint` values from GLFW's char callback.
 - Calling `ev_consume_*()` clears `it->type = ev_type_nil` so downstream views
@@ -178,6 +187,11 @@ textures, and one-shot worker threads.
   `render_target_read()` reads back top-down pixels with format-appropriate
   un-premultiplication (`rgba_unpremul_srgb_u8` / `rgba_unpremul_srgb`) and
   `image_flip_y()`.
+- **Non-GL mock fallbacks (`!engine_has_gl()`)**: `render_tex_alloc()`/`free()`,
+  `render_target_alloc()`/`resize()`/`free()`/`begin()`/`end()`/`draw()`/`read()`,
+  and `render_light_*()` gracefully stub out GPU calls while preserving pass,
+  viewport, and host struct state for `engine_test_init()` mock tests
+  (`render_light_composite()` draws a flat placeholder rect).
 - `render_draw()` logs errors if the layer, clip, or projection stack is
   unbalanced at frame end.
 

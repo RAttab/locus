@@ -32,7 +32,7 @@ Pre-gate review runs as **three parallel `pro` tracks** over `master..<stage>` s
   - Layer, clip, projection, and pass stacks balance cleanly; `glScissor` subtracts non-zero `area.{x,y}` origins; nested `render_target_begin/end` preserves outer pass state and restores FBO + viewport.
 
 ### 3. UI / UX & Event Contracts
-- `ui_panel_render()` leaves 3 layers pushed for `ux_render()` to pop; all other widgets balance their own `render_layer_push/pop` and `render_clip_push/pop`.
+- `ui_panel_render()` and all widgets balance their own `render_layer_push/pop` and `render_clip_push/pop`.
 - Focusable widgets register in `ui_focus` in logical Tab order and hide cleanly when inactive/switched tabs.
 - `ux_*_elem()` returns `rect_nil()` when hidden and accurate `w.r` when visible; `ux_view_str` / `ux_view_parse` stay symmetric.
 - `struct ux_<name>` groups all `ui_*` widgets (including `panel`) inside an anonymous `struct { ... } ui;` member, separate from view/domain state.

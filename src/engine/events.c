@@ -45,6 +45,8 @@ static_assert(offsetof(struct event, data) == 0);
 
 // unlikely but if someone rolls their face across the keyboard...?
 constexpr size_t ev_queue_len = 256;
+constexpr sys_ts ev_dblclick_window = 400 * sys_msec;
+constexpr unit ev_dblclick_dist = 4;
 
 static struct
 {
@@ -55,6 +57,16 @@ static struct
         struct pos prev;
         enum ev_state buttons[ev_button_len];
     } mouse;
+
+    struct
+    {
+        bool active;
+        enum ev_button_code button;
+        uint8_t count;
+        sys_ts ts;
+        struct pos pos;
+        uint8_t down_clicks[ev_button_len];
+    } click;
 
     struct
     {
@@ -144,14 +156,15 @@ static enum ev_mods ev_mods_from_glfw(int mods)
 // key
 // -----------------------------------------------------------------------------
 
+static inline uint16_t ev_key_norm(uint16_t key)
+{
+    return key < INT8_MAX ? (uint16_t) str_lower_case((char) key) : key;
+}
+
 static uint16_t ev_key_translate(int key)
 {
-    if (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT) {
-        uint16_t c = (uint16_t) key;
-        if (c < INT8_MAX && str_is_upper_case(c))
-            c = str_lower_case(c);
-        return c;
-    }
+    if (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT)
+        return ev_key_norm((uint16_t) key);
 
     switch (key)
     {
@@ -202,11 +215,38 @@ void ev_inject_key(uint16_t c, enum ev_state state, enum ev_mods mods)
     struct ev_key *ev = ev_push(ev_type_key);
     if (!ev) return;
 
-    ev->c = c;
-    if (ev->c < INT8_MAX && str_is_upper_case(ev->c))
-        ev->c = str_lower_case(ev->c);
+    ev->c = ev_key_norm(c);
     ev->state = state;
     ev->mods = mods;
+}
+
+static bool ev_key_match(uint16_t key, enum ev_mods mods, bool allow_repeat)
+{
+    key = ev_key_norm(key);
+
+    ev_foreach_key(ev) {
+        if (ev->c != key || !ev_mods_eq(ev->mods, mods)) continue;
+        if (ev->state != ev_state_down && (!allow_repeat || ev->state != ev_state_repeat))
+            continue;
+        ev_consume_key(ev);
+        return true;
+    }
+    return false;
+}
+
+bool ev_key_press(uint16_t key, enum ev_mods mods)
+{
+    return ev_key_match(key, mods, false);
+}
+
+bool ev_key_repeat(uint16_t key, enum ev_mods mods)
+{
+    return ev_key_match(key, mods, true);
+}
+
+void ev_consume_all_keys(void)
+{
+    ev_foreach_key(ev) ev_consume_key(ev);
 }
 
 
@@ -245,15 +285,74 @@ void ev_inject_text(uint32_t codepoint)
     ev->codepoint = codepoint;
 }
 
+void ev_consume_all_text(void)
+{
+    ev_foreach_text(ev) ev_consume_text(ev);
+}
+
 
 // -----------------------------------------------------------------------------
 // button
 // -----------------------------------------------------------------------------
 
-static size_t ev_button_index(uint8_t button)
+static size_t ev_button_index(enum ev_button_code button)
 {
     assert(button < ev_button_len);
     return button;
+}
+
+static bool ev_click_within_dist(struct pos a, struct pos b)
+{
+    int64_t dx = 0, dy = 0;
+    if (ckd_sub(&dx, a.x, b.x) || ckd_sub(&dy, a.y, b.y)) return false;
+    if (dx < -ev_dblclick_dist || dx > ev_dblclick_dist) return false;
+    if (dy < -ev_dblclick_dist || dy > ev_dblclick_dist) return false;
+    return dx * dx + dy * dy <= ev_dblclick_dist * ev_dblclick_dist;
+}
+
+static uint8_t ev_button_resolve_clicks(
+        enum ev_button_code button, enum ev_state state, uint8_t clicks)
+{
+    size_t idx = ev_button_index(button);
+    assert(state == ev_state_down || state == ev_state_up);
+    if (state == ev_state_up) {
+        uint8_t down = locus_xchg(&events.click.down_clicks[idx], 0);
+        return clicks ? clicks : (down ? down : 1);
+    }
+
+    sys_ts now = sys_now();
+    uint8_t next = clicks;
+    if (!next) {
+        bool same = events.click.active
+            && events.click.button == button
+            && now >= events.click.ts
+            && (now - events.click.ts) <= ev_dblclick_window
+            && ev_click_within_dist(events.mouse.ev.p, events.click.pos);
+        next = same ? u8_saturate_add(events.click.count, 1) : 1;
+    }
+
+    events.click.active = true;
+    events.click.button = button;
+    events.click.count = next;
+    events.click.ts = now;
+    events.click.pos = events.mouse.ev.p;
+    events.click.down_clicks[idx] = next;
+    return next;
+}
+
+static void ev_button_push(
+        enum ev_button_code button, enum ev_state state, enum ev_mods mods, uint8_t clicks)
+{
+    events.mouse.buttons[ev_button_index(button)] = state;
+    uint8_t resolved = ev_button_resolve_clicks(button, state, clicks);
+
+    struct ev_button *ev = ev_push(ev_type_button);
+    if (!ev) return;
+
+    ev->button = button;
+    ev->state = state;
+    ev->mods = mods;
+    ev->clicks = resolved;
 }
 
 static void ev_button_fn(GLFWwindow *, int button, int action, int mods)
@@ -267,15 +366,7 @@ static void ev_button_fn(GLFWwindow *, int button, int action, int mods)
     default:                       { return; }
     }
 
-    enum ev_state state = ev_state_from_glfw(action);
-    events.mouse.buttons[ev_button_index(code)] = state;
-
-    struct ev_button *ev = ev_push(ev_type_button);
-    if (!ev) return;
-
-    ev->button = code;
-    ev->state = state;
-    ev->mods = ev_mods_from_glfw(mods);
+    ev_button_push(code, ev_state_from_glfw(action), ev_mods_from_glfw(mods), 0);
     engine_redraw();
 }
 
@@ -289,26 +380,71 @@ void ev_consume_button(const struct ev_button *ev)
     ev_consume(ev, ev_type_button);
 }
 
-enum ev_state ev_button_state(uint8_t button)
+enum ev_state ev_button_state(enum ev_button_code button)
 {
     return events.mouse.buttons[ev_button_index(button)];
 }
 
-bool ev_button_down(uint8_t button)
+bool ev_button_down(enum ev_button_code button)
 {
     return ev_button_state(button) == ev_state_down;
 }
 
-void ev_inject_button(uint8_t button, enum ev_state state, enum ev_mods mods)
+void ev_inject_button(enum ev_button_code button, enum ev_state state, enum ev_mods mods)
 {
-    events.mouse.buttons[ev_button_index(button)] = state;
+    ev_button_push(button, state, mods, 0);
+}
 
-    struct ev_button *ev = ev_push(ev_type_button);
-    if (!ev) return;
+void ev_inject_button_clicks(
+        enum ev_button_code button, enum ev_state state, enum ev_mods mods, uint8_t clicks)
+{
+    ev_button_push(button, state, mods, clicks);
+}
 
-    ev->button = button;
-    ev->state = state;
-    ev->mods = mods;
+static bool ev_button_match(
+        bool check_rect,
+        struct rect r,
+        enum ev_button_code btn,
+        enum ev_state state,
+        uint8_t min_clicks,
+        uint8_t *clicks_out)
+{
+    if (check_rect && (r.w <= 0 || r.h <= 0 || !ev_mouse_in(r)))
+        return false;
+
+    ev_foreach_button(ev) {
+        if (ev->button != btn || ev->state != state || ev->clicks < min_clicks)
+            continue;
+        if (clicks_out) *clicks_out = ev->clicks;
+        ev_consume_button(ev);
+        return true;
+    }
+    return false;
+}
+
+bool ev_button_press(struct rect r, enum ev_button_code btn, uint8_t *clicks_out)
+{
+    return ev_button_match(true, r, btn, ev_state_down, 1, clicks_out);
+}
+
+bool ev_button_release(enum ev_button_code btn)
+{
+    return ev_button_match(false, rect_nil(), btn, ev_state_up, 1, nullptr);
+}
+
+bool ev_click(struct rect r, enum ev_button_code btn)
+{
+    return ev_button_match(true, r, btn, ev_state_up, 1, nullptr);
+}
+
+bool ev_dblclick(struct rect r, enum ev_button_code btn)
+{
+    return ev_button_match(true, r, btn, ev_state_down, 2, nullptr);
+}
+
+void ev_consume_all_buttons(void)
+{
+    ev_foreach_button(ev) ev_consume_button(ev);
 }
 
 
@@ -318,6 +454,7 @@ void ev_inject_button(uint8_t button, enum ev_state state, enum ev_mods mods)
 
 static void ev_scroll_fn(GLFWwindow *, double xoff, double yoff)
 {
+    if (!f64_all_finite(xoff, yoff)) return;
     if (xoff == 0.0 && yoff == 0.0) return;
 
     struct ev_scroll *ev = ev_push(ev_type_scroll);
@@ -340,11 +477,17 @@ void ev_consume_scroll(const struct ev_scroll *ev)
 
 void ev_inject_scroll(double dx, double dy)
 {
+    if (!f64_all_finite(dx, dy)) return;
     struct ev_scroll *ev = ev_push(ev_type_scroll);
     if (!ev) return;
 
     ev->dx = dx;
     ev->dy = dy;
+}
+
+void ev_consume_all_scroll(void)
+{
+    ev_foreach_scroll(ev) ev_consume_scroll(ev);
 }
 
 
@@ -445,8 +588,10 @@ static void events_init(void)
 
 static void events_focus(bool focused)
 {
-    if (!focused)
+    if (!focused) {
         memset(events.mouse.buttons, 0, sizeof(events.mouse.buttons));
+        events.click = (typeof(events.click)) {0};
+    }
 }
 
 static void events_close(void)

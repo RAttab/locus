@@ -7,25 +7,24 @@
 // cases
 // -----------------------------------------------------------------------------
 
-static void t_str_constructors_and_cols(void)
+static void t_str_constructors(void)
 {
     ui_test_begin();
 
     struct ui_str c = ui_str_c("locus");
     expect(!c.owned);
-    expect_eq(ui_str_cols(&c), 5);
+    expect_eq(ui_str_str(&c).len, 5);
     expect_str_eq(ui_str_str(&c).str, "locus");
     ui_str_free(&c);
 
     struct ui_str s = ui_str_s(str_lit("map"));
     expect(!s.owned);
-    expect_eq(ui_str_cols(&s), 3);
+    expect_eq(ui_str_str(&s).len, 3);
     ui_str_free(&s);
 
     struct ui_str v = ui_str_v(12);
     expect(v.owned);
     expect_eq(v.cols, 12);
-    expect_eq(ui_str_cols(&v), 12);
     expect_eq(ui_str_str(&v).len, 0);
     ui_str_free(&v);
     expect(!v.owned);
@@ -42,9 +41,6 @@ static void t_str_cow_and_setters(void)
     struct strbuf *buf = ui_str_buf(&s);
     expect(s.owned);
     expect_str_eq(strbuf_cstr(buf), "init");
-
-    ui_str_set_nil(&s);
-    expect_str_eq(strbuf_cstr(&s.buf), "nil");
 
     ui_str_set_coord(&s, coord_nil());
     expect_str_eq(strbuf_cstr(&s.buf), "nil");
@@ -96,7 +92,7 @@ static void t_str_proportional_measure(void)
 // -----------------------------------------------------------------------------
 
 static const struct test_case str_tests[] = {
-    test_case(str_constructors_and_cols),
+    test_case(str_constructors),
     test_case(str_cow_and_setters),
     test_case(str_proportional_measure),
 };

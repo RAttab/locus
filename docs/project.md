@@ -10,8 +10,8 @@ resources baked in.
 - **Purpose-built TTRPG authoring**: Core primitives map directly to tabletop
   needs—rooms, walls, props, labels, and line-of-sight lighting—rather than
   generic vector/photo editing.
-- **Immediate, tactile workflow**: Event-driven GPU-accelerated canvas and custom
-  proportional UI with keyboard-first shortcuts and zero framework bloat.
+- **Immediate, tactile workflow**: Event-driven GPU-accelerated canvas and retained
+  DSL layout & overlay UI with keyboard-first shortcuts and zero framework bloat.
 - **Print-ready grid & DPI coordinate space**: Map geometry is anchored to a
   physical grid and target print DPI rather than arbitrary screen pixels,
   making print layouts and VTT exports first-class.
@@ -56,8 +56,8 @@ renderer with clip/projection stacks, analytic SDF primitives (`render_rect`,
 (`render_path`, `render_poly`), linear/sRGB premultiplied compositing, nested
 `render_target` FBOs, GPU 2D lighting/shadows (`render_light`), hybrid
 raster/SDF FreeType atlas, embedded HiDPI `outline`/`filled` UI icon atlas
-(`icons` / `render_icon`), one-shot `worker` threads), `ui` (proportional
-layout and widgets), `ux` (slot manager, toolbar skeleton, showcase panel,
+(`icons` / `render_icon`), one-shot `worker` threads), `ui` (declarative DSL
+layout, widgets, and overlay toolkit), `ux` (slot manager, toolbar skeleton, showcase panel,
 interactive 2D lighting sandbox (`ux_light`), and S-expression
 automation/capture scripts), and `editor/coord`. Next steps build out `editor`
 map authoring and `ux` views (see [architecture.md](architecture.md) and

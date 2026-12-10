@@ -13,9 +13,9 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 ├── Makefile               # Build, shader checks, test/san/valgrind/fuzz/afl/analyze rules
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
-├── .agents/skills/        # Agent playbooks (new-test, add-resource, new-view, ui-capture)
-├── scripts/               # Maintenance scripts (update-glad.sh, update-icons.py, check-docs.sh)
-├── docs/                  # Project, architecture, build, style, copy, todo, ideas docs
+├── .agents/skills/        # Agent playbooks (stage-loop, debug, code-review, sync-docs, backlog, new-test, afl-fuzz, add-resource, new-view, ui-capture)
+├── scripts/               # Maintenance scripts (afl-seeds.sh, update-glad.sh, update-icons.py, check-docs.sh)
+├── docs/                  # Project, architecture, build, style, visual, copy, todo, ideas docs
 ├── algos/                 # Self-contained offline HTML math/algorithm learning guides
 ├── res/                   # Fonts, UI icon atlas, and GLSL shaders (embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
@@ -30,7 +30,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
 │   ├── ux/                # Screen slots, views, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
-│   ├── ui/                # Proportional layout engine, widgets, focus, clipboard, style
+│   ├── ui/                # Retained layout DSL, widgets, overlays, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
 │   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts, icons, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
@@ -47,7 +47,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
 | **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
-| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state, immediate-layout proportional widget toolkit (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `panel`, `scroll`, `tooltip`), directional row/col `ui_layout`, focus, clipboard, `ui_st` theme. | [src/ui.md](../src/ui.md) |
+| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_light`, `ux_script` S-expression automation, slot/shortcut routing, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
@@ -150,7 +150,8 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      tests) populate a 256-slot per-frame queue (`events.io.queue`) of key,
      UTF-8 `ev_text`, mouse button, and fractional scroll events plus mouse
      delta state (`events_clear()` resets at end of wait/step).
-   - `ux_event()` dispatches in priority order: global `Alt+<key>` shortcuts ->
+   - `ux_event()` dispatches in priority order: `ui_overlay_event()` (returns
+     early if `ui_overlay_has_modal()`) -> global `Alt+<key>` shortcuts ->
      `toolbar` -> `status` -> `left` slot -> `right` slot -> `back` slot.
    - Widgets iterate unconsumed events (`ev_next_key`, `ev_next_text`,
      `ev_next_button`, `ev_next_scroll`) and call `ev_consume_*()` (which
@@ -170,10 +171,10 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      `render_blend_over`: `GL_ONE, GL_ONE_MINUS_SRC_ALPHA`) without depth
      testing, preserving exact intra-layer submission order.
    - `ux_render()` draws `ux_slot_back` first, calls `render_layer_push_max()`
-     to draw `toolbar`, `status`, `left`, and `right` panels, then pushes again
-     for `ui_tooltip_render()` before `render_draw()` uploads quads to an SSBO
-     (`glDrawArrays`) and meshes to VBO/EBO (`glDrawElementsBaseVertex`) via
-     OpenGL 4.5 DSA.
+     to draw `toolbar`, `status`, `left`, and `right` panels, then draws active
+     `ui_overlay_render()` popups/modals and `ui_tooltip_render()` before
+     `render_draw()` uploads quads to an SSBO (`glDrawArrays`) and meshes to
+     VBO/EBO (`glDrawElementsBaseVertex`) via OpenGL 4.5 DSA.
    - `render_target` provides nested offscreen MSAA + resolved `GL_TEXTURE_2D`
      FBOs (`srgb8`, `rgba8`, `rgba16f`, `r8` formats; optional 8-bit stencil)
      for headless captures, HDR lighting, and cached render passes.
@@ -227,7 +228,13 @@ Task-specific playbooks live under `.agents/skills/`:
 
 | Skill | Scope |
 | :--- | :--- |
+| [`stage-loop`](../.agents/skills/stage-loop/SKILL.md) | End-to-end roadmap stage execution, `[design]` approval gate, subagent checkpoints, review gate, and `--no-ff` merge. |
+| [`debug`](../.agents/skills/debug/SKILL.md) | `pro`-model diagnosis and fixes for non-trivial bugs, fuzz/AFL failures, sanitizer crashes, and hangs. |
+| [`code-review`](../.agents/skills/code-review/SKILL.md) | Three-track pre-gate and on-demand code review checklists (Correctness, Integration/Reuse, Simplification). |
+| [`sync-docs`](../.agents/skills/sync-docs/SKILL.md) | Synchronizing markdown docs and workspace skills with code changes and verifying relative links. |
+| [`backlog`](../.agents/skills/backlog/SKILL.md) | Adding, updating, or promoting actionable TODOs in `docs/todo.md` and parked notes in `docs/ideas.md`. |
 | [`new-test`](../.agents/skills/new-test/SKILL.md) | Adding module/component unit tests, fuzzers, AFL targets, and mutation checks. |
+| [`afl-fuzz`](../.agents/skills/afl-fuzz/SKILL.md) | Coverage-guided AFL++ campaigns, multi-round fuzz-fix loops, and crash/hang triage. |
 | [`add-resource`](../.agents/skills/add-resource/SKILL.md) | Adding `#embed` fonts, UI icons, or shaders and validating with `make icons` / `make shaders` / `make check`. |
 | [`new-view`](../.agents/skills/new-view/SKILL.md) | Creating `ux` views, slot vs. fixed-chrome layout, focus registration, and `ux_elem_fn`. |
 | [`ui-capture`](../.agents/skills/ui-capture/SKILL.md) | Headless EGL screenshots, S-expression automation scripts, and visual inspection. |

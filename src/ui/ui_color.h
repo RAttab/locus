@@ -1,0 +1,58 @@
+/* ui_color.h
+   Rémi Attab (remi.attab@gmail.com), 08 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+
+// -----------------------------------------------------------------------------
+// color
+// -----------------------------------------------------------------------------
+
+struct ui_color_opts
+{
+    struct rgba value;
+    bool alpha;
+    bool show_hex;
+    const struct rgba *presets;
+    size_t presets_len;
+    const struct ui_color_style *style;
+    const char *id;
+    const char *tooltip;
+};
+
+struct ui_color
+{
+    struct ui_widget w;
+    const struct ui_color_style *s;
+
+    struct rgba value;
+    struct hsv hsv;
+    bool alpha;
+    bool show_hex;
+    bool changed;
+
+    struct ui_input hex;
+    const struct rgba *presets;
+    size_t presets_len;
+};
+
+static_assert(offsetof(struct ui_color, w) == 0);
+
+void ui_color_init(void);
+void ui_color_close(void);
+
+[[nodiscard]] struct ui_color ui_color_new(struct ui_color_opts);
+#define ui_color(...) ui_color_new((struct ui_color_opts) { __VA_ARGS__ })
+
+void ui_color_free(struct ui_color *);
+struct rgba ui_color_value(const struct ui_color *);
+void ui_color_set(struct ui_color *, struct rgba value);
+
+struct rect ui_color_swatch_rect(const struct ui_color *);
+bool ui_color_is_open(const struct ui_color *);
+struct rect ui_color_popover_rect(void);
+
+bool ui_color_event(struct ui_color *);
+void ui_color_render(struct ui_color *);

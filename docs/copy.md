@@ -39,6 +39,7 @@ agents. Optimize for reading speed and accuracy.
 | [`docs/architecture.md`](architecture.md) | Repository layout, module graph, unity build model, threading, frame loop, and coordinate spaces. |
 | [`docs/build.md`](build.md) | Toolchain, external dependencies, embedded resource pipeline (`#embed`), and Make targets. |
 | [`docs/style.md`](style.md) | C23 and Makefile conventions plus recommended modern C/GCC idioms. |
+| [`docs/visual.md`](visual.md) | UI visual language, dark drafting-table tokens, typography, density, and LLM UI anti-pattern checklist. |
 | [`docs/copy.md`](copy.md) | Documentation writing and maintenance rules (this file). |
 | [`docs/todo.md`](todo.md) | Actionable backlog of build blockers, audited bugs, cleanup items, and roadmap tasks. |
 | [`docs/ideas.md`](ideas.md) | Parked speculative ideas and design notes with trigger conditions and caveats. |

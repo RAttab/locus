@@ -8,44 +8,287 @@
 // widget
 // -----------------------------------------------------------------------------
 
+void ui_widget_deactivate(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!w || !ui_widget_valid(w)) return;
+
+    if (w->ops && w->ops->deactivate) w->ops->deactivate(w);
+    ui_focus_clear(w);
+    ui_capture_release(w);
+}
+
+void ui_widget_free(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!w || !ui_widget_valid(w)) return;
+
+    ui_capture_release(w);
+    ui_focus_clear(w);
+    ui_tooltip_unset();
+    ui_str_free(&w->tooltip);
+}
+
+void ui_widget_dirty(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!w || !ui_widget_valid(w)) return;
+    if (w->tree) w->tree->dirty = true;
+}
+
+void ui_widget_set_tooltip(void *elem, struct ui_str tooltip)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    ui_str_free(&w->tooltip);
+    w->tooltip = tooltip;
+}
+
+void ui_widget_set_id(void *elem, const char *id)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    w->id = id;
+}
+
+bool ui_widget_active(const void *elem)
+{
+    const struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    if (w->disabled) return false;
+    if (w->tree && w->node != ui_node_nil)
+        return ui_node_is_visible(w->tree, w->node);
+    return true;
+}
+
+static bool ui_widget_can_hover(const struct ui_widget *w)
+{
+    if (!ui_widget_active(w)) return false;
+    if (w->panel && !w->panel->visible) return false;
+    if (ui_capture_any() && !ui_capture_is(w)) return false;
+    if (ui_overlay_blocks_panel(w->panel)) return false;
+    return true;
+}
+
+bool ui_widget_hover(const void *elem)
+{
+    const struct ui_widget *w = elem;
+    if (!ui_widget_can_hover(w)) return false;
+    struct rect vr = ui_widget_visible_rect(w);
+    return !rect_is_nil(vr) && ev_mouse_in(vr);
+}
+
+bool ui_widget_activate_rect_event(void *elem, struct rect hit)
+{
+    struct ui_widget *w = elem;
+    if (!ui_widget_active(w)) return false;
+
+    bool ret = false;
+    ev_foreach_button(ev) {
+        if (ev->button != ev_button_left) continue;
+
+        if (ev->state == ev_state_down) {
+            if (!ui_widget_can_hover(w) || rect_is_nil(hit) || !ev_mouse_in(hit))
+                continue;
+            ui_capture_set(w, ev_button_left);
+            ev_consume_button(ev);
+        }
+        else if (ev->state == ev_state_up && ui_capture_is(w)) {
+            bool ok = !rect_is_nil(hit) && ev_mouse_in(hit);
+            ui_capture_release(w);
+            ev_consume_button(ev);
+            if (ok) ret = true;
+        }
+    }
+
+    if (ui_focus_element() == w) {
+        if (ev_key_press(ev_key_return, ev_mods_nil) ||
+            ev_key_press(ev_key_space, ev_mods_nil)) {
+            ret = true;
+        }
+    }
+
+    return ret;
+}
+
+bool ui_widget_activate_event(void *elem)
+{
+    const struct ui_widget *w = elem;
+    return ui_widget_activate_rect_event(elem, ui_widget_visible_rect(w));
+}
+
+struct rect ui_widget_visible_rect(const struct ui_widget *w)
+{
+    if (!w || w->w <= 0 || w->h <= 0) return rect_nil();
+    if (w->tree && w->node != ui_node_nil)
+        return ui_node_clip_rect(w->tree, w->node, w->r);
+    return w->r;
+}
+
+void ui_widget_sync_child(struct ui_widget *child, const struct ui_widget *parent)
+{
+    assert(child && parent);
+    child->panel = parent->panel;
+    child->tree = parent->tree;
+    child->disabled = parent->disabled;
+}
+
 void ui_widget_visible(void *elem, bool visible)
 {
     struct ui_widget *w = elem;
     assert(ui_widget_valid(w));
-    w->visible = visible;
-    if (!visible) ui_focus_forget(w);
+    if (w->tree && w->node != ui_node_nil)
+        ui_node_visible(w->tree, w->node, visible);
 }
 
-void ui_widget_visible_n(void *const *elems, size_t len, bool visible)
+bool ui_widget_is_visible(const void *elem)
 {
-    assert(elems || !len);
-
-    for (size_t i = 0; i < len; ++i)
-        ui_widget_visible(elems[i], visible);
+    const struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    if (w->tree && w->node != ui_node_nil)
+        return ui_node_is_visible(w->tree, w->node);
+    return true;
 }
 
 void ui_widget_disabled(void *elem, bool disabled)
 {
     struct ui_widget *w = elem;
     assert(ui_widget_valid(w));
+    if (w->disabled == disabled) return;
+
     w->disabled = disabled;
-    if (disabled) ui_focus_forget(w);
+    if (disabled) ui_widget_deactivate(w);
 }
 
-void ui_widget_disabled_n(void *const *elems, size_t len, bool disabled)
-{
-    assert(elems || !len);
 
-    for (size_t i = 0; i < len; ++i)
-        ui_widget_disabled(elems[i], disabled);
-}
+// -----------------------------------------------------------------------------
+// shared render helpers
+// -----------------------------------------------------------------------------
 
-void ui_widget_render_focus(render_layer layer, const void *elem)
+void ui_widget_render_focus(render_layer layer, const void *elem, float radius)
 {
     const struct ui_widget *w = elem;
     if (!ui_widget_active(w) || ui_focus_element() != w) return;
     render_rect(layer, w->r, (struct render_rect_opts) {
-        .stroke = ui_st.rgba.focus,
+        .stroke = ui_st.border.focus,
         .stroke_width = 1.0f,
+        .radius = radius,
     });
+}
+
+void ui_widget_render_icon(
+        render_layer layer,
+        enum icon_id icon,
+        enum icon_style style,
+        struct rect row,
+        unit x,
+        unit icon_px,
+        struct rgba tint)
+{
+    if (!icon_valid(icon) || icon_px <= 0) return;
+    unit iy = row.y + (row.h - icon_px) / 2;
+    render_icon(layer, icon, make_rect(x, iy, icon_px, icon_px),
+            (struct render_icon_opts) {
+                .style = style,
+                .tint = icon_is_color(icon) ? rgba_nil() : tint,
+            });
+}
+
+void ui_widget_render_text_clipped(
+        render_layer layer,
+        struct font_spec font,
+        struct rect box,
+        struct str s,
+        struct rgba fg)
+{
+    if (!s.len || box.w <= 0 || box.h <= 0) return;
+    unit line_h = font_metrics(font).line_h;
+    unit ty = box.y + (box.h - line_h) / 2;
+    bool clipped = font_measure(font, s).w > box.w || line_h > box.h;
+    if (clipped) render_clip_push(box);
+    render_text(layer, font, make_pos(box.x, ty), s,
+            (struct render_text_opts) { .fg = fg });
+    if (clipped) render_clip_pop();
+}
+
+void ui_widget_render_icon_text(render_layer layer, struct ui_icon_text_opts opts)
+{
+    if (opts.box.w <= 0 || opts.box.h <= 0) return;
+
+    bool has_icon = icon_valid(opts.icon) && opts.icon_px > 0;
+    bool has_text = opts.text.len > 0;
+    if (!has_icon && !has_text) return;
+
+    struct rect inner = ui_rect_inset(opts.box, opts.pad);
+    if (inner.w <= 0 || inner.h <= 0) return;
+
+    unit text_w = has_text ? font_measure(opts.font, opts.text).w : 0;
+    unit line_h = has_text ? font_metrics(opts.font).line_h : 0;
+    unit gap = (has_icon && has_text) ? opts.gap : 0;
+    unit content_w = (has_icon ? opts.icon_px : 0) + gap + text_w;
+
+    unit x = inner.x;
+    if (opts.align == ui_align_center)
+        x = inner.x + locus_max((inner.w - content_w) / 2, (unit) 0);
+    else if (opts.align == ui_align_end)
+        x = inner.x + locus_max(inner.w - content_w, (unit) 0);
+
+    bool clipped = (content_w > inner.w) ||
+                   (has_icon && opts.icon_px > inner.h) ||
+                   (has_text && line_h > inner.h);
+    if (clipped) render_clip_push(inner);
+
+    if (has_icon) {
+        ui_widget_render_icon(
+                layer, opts.icon, opts.icon_style, inner, x, opts.icon_px, opts.icon_tint);
+        x += opts.icon_px + gap;
+    }
+    if (has_text) {
+        unit ty = inner.y + (inner.h - line_h) / 2;
+        render_text(layer, opts.font, make_pos(x, ty), opts.text,
+                (struct render_text_opts) { .fg = opts.fg });
+    }
+
+    if (clipped) render_clip_pop();
+}
+
+unit ui_widget_row_icon_px(unit h)
+{
+    return locus_bound(h - 2, (unit) 0, ui_icon_sm);
+}
+
+void ui_widget_render_row(
+        render_layer layer_bg, render_layer layer_fg, struct ui_row_render_opts opts)
+{
+    if (!rgba_is_nil(opts.bg)) {
+        render_rect(layer_bg, opts.row, (struct render_rect_opts) {
+            .fill = opts.bg,
+            .radius = opts.radius,
+        });
+    }
+
+    unit icon_px = ui_widget_row_icon_px(opts.row.h);
+    unit right_x = opts.row.x + opts.row.w - opts.pad_x;
+    if (icon_valid(opts.icon_right) && icon_px > 0 && right_x - icon_px > opts.text_x) {
+        right_x -= icon_px;
+        ui_widget_render_icon(
+                layer_fg, opts.icon_right, icon_style_outline,
+                opts.row, right_x, icon_px, opts.icon_right_tint);
+        right_x -= ui_gap_sm;
+    }
+
+    unit tx = opts.text_x;
+    if (icon_valid(opts.icon) && icon_px > 0 && tx + icon_px <= right_x) {
+        ui_widget_render_icon(
+                layer_fg, opts.icon, icon_style_outline,
+                opts.row, tx, icon_px, opts.icon_tint);
+        tx += icon_px + ui_gap_sm;
+    }
+
+    if (opts.text.len && right_x > tx) {
+        ui_widget_render_text_clipped(
+                layer_fg, opts.font,
+                make_rect(tx, opts.row.y, right_x - tx, opts.row.h),
+                opts.text, opts.fg);
+    }
 }

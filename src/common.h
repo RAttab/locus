@@ -104,6 +104,11 @@ inline float f32_finite_or(float x, float fallback)
     return isfinite(x) ? x : fallback;
 }
 
+inline double f64_finite_or(double x, double fallback)
+{
+    return isfinite(x) ? x : fallback;
+}
+
 inline float f32_pos_or(float x, float fallback)
 {
     return f32_is_pos(x) ? x : fallback;

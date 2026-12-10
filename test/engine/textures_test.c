@@ -244,6 +244,11 @@ static void t_textures_draw_and_free(void)
 {
     // Safe no-op without GL context.
     engine_test_init(make_rect(0, 0, 64, 64));
+    locus_cleanup(image_free) struct image mock_img = image_new(2, 2);
+    require(!image_is_nil(mock_img));
+    uint32_t mock_tex = render_tex_alloc(&mock_img, (struct render_tex_alloc_opts) {0});
+    expect_ne(mock_tex, 0U);
+    render_tex_free(mock_tex);
     render_tex_free(0);
     render_tex_free(42);
     engine_test_close();

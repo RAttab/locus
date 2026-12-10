@@ -50,15 +50,15 @@ static void t_focus_widget_magic_and_valid(void)
 
     struct ui_widget w = make_ui_widget(make_dim(10, 10));
     expect(ui_widget_valid(&w));
-    expect(w.visible);
+    expect(ui_widget_is_visible(&w));
     expect(!w.disabled);
 
-    struct ui_input in = ui_input_new(nullptr, 8);
-    struct ui_button btn = ui_button_new(ui_str_c("ok"));
-    struct ui_link link = ui_link_new(ui_str_c("ref"));
-    struct ui_list list = ui_list_new(make_dim(80, 40), 8);
-    struct ui_tabs tabs = ui_tabs_new(8, false);
-    struct ui_tree tree = ui_tree_new(make_dim(80, 40), 8);
+    struct ui_input in = ui_input();
+    struct ui_button btn = ui_button(.text = "ok");
+    struct ui_link link = ui_link(.text = "ref");
+    struct ui_list list = ui_list();
+    struct ui_tabs tabs = ui_tabs();
+    struct ui_tree tree = ui_tree();
 
     expect(ui_widget_valid(&in.w));
     expect(ui_widget_valid(&btn.w));
@@ -98,7 +98,7 @@ static void t_focus_standalone_and_panel_switch(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
     require_not_null(p1);
 
     focus_check_active(test_loc_here(), nullptr, nullptr);
@@ -115,11 +115,12 @@ static void t_focus_standalone_and_panel_switch(void)
     focus_check_active(test_loc_here(), nullptr, &e2);
     expect_eq(p1->focus, &e1);
 
-    // Releasing non-active element must not clear active standalone element.
-    ui_focus_release(nullptr, &e1);
+    // Clearing non-active element must not clear active standalone element.
+    ui_focus_clear(&e1);
     focus_check_active(test_loc_here(), nullptr, &e2);
+    expect_null(p1->focus);
 
-    ui_focus_release(nullptr, &e2);
+    ui_focus_clear(&e2);
     focus_check_active(test_loc_here(), nullptr, nullptr);
 
     ui_panel_free(p1);
@@ -132,8 +133,8 @@ static void t_focus_multi_panel_memory(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
@@ -159,7 +160,7 @@ static void t_focus_multi_panel_memory(void)
     ui_focus_panel_acquire(p1);
     focus_check_active(test_loc_here(), p1, &e1);
 
-    ui_focus_release(p1, &e1);
+    ui_focus_clear(&e1);
     focus_check_active(test_loc_here(), p1, nullptr);
     expect_null(p1->focus);
 
@@ -174,8 +175,8 @@ static void t_focus_hidden_panel(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
@@ -191,7 +192,7 @@ static void t_focus_hidden_panel(void)
     focus_check_active(test_loc_here(), p2, &e2);
 
     ui_panel_show(p1);
-    expect(p1->w.visible);
+    expect(p1->visible);
     focus_check_active(test_loc_here(), p1, &e1);
 
     ui_panel_free(p2);
@@ -203,23 +204,24 @@ static void t_focus_teardown_order_uaf(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(100, 100), "p");
     require_not_null(p);
 
-    struct ui_input in = ui_input_new(p, 16);
-    struct ui_button btn = ui_button_new(ui_str_c("ok"));
-    ui_focus_register(p, &in.w);
-    ui_focus_register(p, &btn.w);
+    struct ui_input in = ui_input();
+    struct ui_button btn = ui_button(.text = "ok");
+    ui_layout_build(p) {
+        ui_item(&in);
+        ui_item(&btn);
+    }
     ui_input_focus(&in);
     focus_check_active(test_loc_here(), p, &in.w);
 
-    // Free panel BEFORE registered children: child *_free() must never UAF p.
+    // Free panel BEFORE stack children: ui_panel_free() frees layout widgets
+    // and zeroes them so subsequent child *_free() calls remain safe no-ops.
     ui_panel_free(p);
     focus_check_active(test_loc_here(), nullptr, nullptr);
-    expect(!in.w.focus.registered);
-    expect(!btn.w.focus.registered);
-    expect_null(in.w.panel);
-    expect_null(btn.w.panel);
+    expect(!ui_widget_valid(&in.w));
+    expect(!ui_widget_valid(&btn.w));
 
     ui_button_free(&btn);
     ui_input_free(&in);
@@ -228,17 +230,19 @@ static void t_focus_teardown_order_uaf(void)
     ui_test_end();
 }
 
-static void t_focus_forget_and_churn(void)
+static void t_focus_clear_and_churn(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
-    struct ui_input in1 = ui_input_new(p1, 16);
-    struct ui_input in2 = ui_input_new(p2, 16);
+    struct ui_input in1 = ui_input();
+    struct ui_input in2 = ui_input();
+    ui_layout_build(p1) { ui_item(&in1); }
+    ui_layout_build(p2) { ui_item(&in2); }
 
     ui_input_focus(&in1);
     ui_input_focus(&in2);
@@ -250,15 +254,15 @@ static void t_focus_forget_and_churn(void)
     expect_null(p1->focus);
     focus_check_active(test_loc_here(), p2, &in2.w);
 
-    // ui_focus_forget(nullptr) is a safe no-op.
-    ui_focus_forget(nullptr);
+    // ui_focus_clear(nullptr) is a safe no-op.
+    ui_focus_clear(nullptr);
     focus_check_active(test_loc_here(), p2, &in2.w);
 
     // Free p2 while active, then allocate fresh panel and ensure no stale focus.
     ui_panel_free(p2);
     focus_check_active(test_loc_here(), nullptr, nullptr);
 
-    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p3"));
+    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), "p3");
     require_not_null(p3);
     expect_null(p3->focus);
     ui_panel_focus(p3);
@@ -276,8 +280,8 @@ static void t_focus_reset_preserves_panels(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
@@ -294,7 +298,7 @@ static void t_focus_reset_preserves_panels(void)
     focus_check_active(test_loc_here(), p1, nullptr);
 
     ui_focus_acquire(p1, &e1);
-    ui_focus_forget(&e1);
+    ui_focus_clear(&e1);
     expect_null(p1->focus);
     focus_check_active(test_loc_here(), p1, nullptr);
 
@@ -310,9 +314,9 @@ static void t_focus_unregister_middle_and_tail(void)
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e3 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
-    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p3"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
+    struct ui_panel *p3 = ui_panel_alloc_title(make_dim(100, 100), "p3");
     require_not_null(p1);
     require_not_null(p2);
     require_not_null(p3);
@@ -333,7 +337,7 @@ static void t_focus_unregister_middle_and_tail(void)
 
     ui_focus_panel_acquire(p1);
     focus_check_active(test_loc_here(), p1, &e1);
-    ui_focus_forget(&e3);
+    ui_focus_clear(&e3);
     expect_null(p3->focus);
 
     // Unregister tail panel p1; head panel p3 must stay intact.
@@ -344,7 +348,7 @@ static void t_focus_unregister_middle_and_tail(void)
 
     ui_focus_acquire(p3, &e3);
     focus_check_active(test_loc_here(), p3, &e3);
-    ui_focus_forget(&e3);
+    ui_focus_clear(&e3);
     expect_null(p3->focus);
     focus_check_active(test_loc_here(), p3, nullptr);
 
@@ -358,27 +362,21 @@ static void t_focus_close_with_registered_panels(void)
 
     struct ui_widget e1 = make_ui_widget(make_dim(10, 10));
     struct ui_widget e2 = make_ui_widget(make_dim(10, 10));
-    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p1"));
-    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), ui_str_c("p2"));
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(100, 100), "p1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(100, 100), "p2");
     require_not_null(p1);
     require_not_null(p2);
 
-    ui_focus_register(p1, &e1);
-    ui_focus_register(p2, &e2);
+    ui_layout_build(p1) { ui_item(&e1); }
+    ui_layout_build(p2) { ui_item(&e2); }
     ui_focus_acquire(p1, &e1);
     ui_focus_acquire(p2, &e2);
 
-    // ui_focus_close() must clear links/focus/widgets on registered panels before free.
+    // ui_focus_close() must clear links/focus on registered panels before free.
     ui_focus_close();
     focus_check_active(test_loc_here(), nullptr, nullptr);
     expect_null(p1->focus);
     expect_null(p2->focus);
-    expect_null(p1->widgets.head);
-    expect_null(p1->widgets.tail);
-    expect(!e1.focus.registered);
-    expect(!e2.focus.registered);
-    expect_null(e1.panel);
-    expect_null(e2.panel);
     expect_null(p1->link.prev);
     expect_null(p1->link.next);
     expect_null(p2->link.prev);
@@ -394,7 +392,7 @@ static void t_focus_cycle_empty_single(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "form");
     require_not_null(p);
 
     // Empty panel returns false.
@@ -403,13 +401,12 @@ static void t_focus_cycle_empty_single(void)
     focus_check_cycle(test_loc_here(), p, true, false, p, nullptr);
 
     // Single widget wraps to itself in both directions.
-    struct ui_input in1 = ui_input_new(p, 8);
-    ui_focus_register(p, &in1.w);
+    struct ui_input in1 = ui_input();
+    ui_layout_build(p) { ui_item(&in1); }
     focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
     focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
 
-    ui_input_free(&in1);
     ui_panel_free(p);
     ui_test_end();
 }
@@ -418,19 +415,19 @@ static void t_focus_cycle_wrap(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "form");
     require_not_null(p);
 
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
+    struct ui_input in1 = ui_input();
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
 
-    // Register mixed input + button widgets in order: [in1, btn1, in2].
-    ui_focus_register(p, &in1.w);
-    ui_focus_register(p, &btn1.w);
-    ui_focus_register(p, &in2.w);
-    expect_eq(p->widgets.head, &in1.w);
-    expect_eq(p->widgets.tail, &in2.w);
+    // Build mixed input + button widgets in order: [in1, btn1, in2].
+    ui_layout_build(p) {
+        ui_item(&in1);
+        ui_item(&btn1);
+        ui_item(&in2);
+    }
 
     ui_panel_focus(p);
     ui_focus_acquire(p, &in1.w);
@@ -446,16 +443,13 @@ static void t_focus_cycle_wrap(void)
     focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
 
     // Panel-focused with no element focused: Tab -> first visible, Shift+Tab -> last visible.
-    ui_focus_release(p, &in1.w);
+    ui_focus_clear(&in1.w);
     focus_check_active(test_loc_here(), p, nullptr);
     focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
 
-    ui_focus_release(p, &in1.w);
+    ui_focus_clear(&in1.w);
     focus_check_cycle(test_loc_here(), p, true, true, p, &in2.w);
 
-    ui_input_free(&in2);
-    ui_button_free(&btn1);
-    ui_input_free(&in1);
     ui_panel_free(p);
     ui_test_end();
 }
@@ -464,25 +458,27 @@ static void t_focus_cycle_hidden_widgets(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "form");
     require_not_null(p);
 
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
+    struct ui_input in1 = ui_input();
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
 
-    ui_focus_register(p, &in1.w);
-    ui_focus_register(p, &btn1.w);
-    ui_focus_register(p, &in2.w);
+    ui_layout_build(p) {
+        ui_item(&in1);
+        ui_item(&btn1);
+        ui_item(&in2);
+    }
     ui_focus_acquire(p, &in2.w);
 
-    // Collapsible !visible skipping: hide middle widget btn1.
+    // Hidden layout node skipping: hide middle widget btn1.
     ui_widget_hide(&btn1.w);
-    expect(!btn1.w.visible);
+    expect(!ui_widget_is_visible(&btn1.w));
     focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &in2.w);
 
-    // Attempting ui_focus_acquire on !visible widget is ignored.
+    // Attempting ui_focus_acquire on hidden widget is ignored.
     ui_focus_acquire(p, &btn1.w);
     focus_check_active(test_loc_here(), p, &in2.w);
     expect_eq(p->focus, &in2.w);
@@ -496,7 +492,7 @@ static void t_focus_cycle_hidden_widgets(void)
     focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
 
-    // Hide all registered widgets -> cycle returns false.
+    // Hide all widgets -> cycle returns false.
     ui_widget_hide(&in1.w);
     focus_check_active(test_loc_here(), p, nullptr);
     focus_check_cycle(test_loc_here(), p, false, false, p, nullptr);
@@ -504,12 +500,9 @@ static void t_focus_cycle_hidden_widgets(void)
 
     // Re-show btn1 and verify it re-enters Tab cycle.
     ui_widget_show(&btn1.w);
-    expect(btn1.w.visible);
+    expect(ui_widget_is_visible(&btn1.w));
     focus_check_cycle(test_loc_here(), p, false, true, p, &btn1.w);
 
-    ui_input_free(&in2);
-    ui_button_free(&btn1);
-    ui_input_free(&in1);
     ui_panel_free(p);
     ui_test_end();
 }
@@ -518,122 +511,33 @@ static void t_focus_cycle_hidden_panel(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("form"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), "form");
     require_not_null(p);
 
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    ui_focus_register(p, &btn1.w);
+    struct ui_button btn1 = ui_button(.text = "mid");
+    ui_layout_build(p) { ui_item(&btn1); }
     ui_focus_acquire(p, &btn1.w);
     focus_check_active(test_loc_here(), p, &btn1.w);
 
-    // Hidden panel refuses cycle; panel_show restores visible p->focus.
+    // Hidden panel deactivates layout focus and refuses cycle.
     ui_panel_hide(p);
+    expect_null(p->focus);
     focus_check_cycle(test_loc_here(), p, false, false, nullptr, nullptr);
+
+    // Focus acquired while hidden is restored on panel_show.
+    ui_focus_acquire(p, &btn1.w);
+    expect_eq(p->focus, &btn1.w);
     ui_panel_show(p);
     focus_check_active(test_loc_here(), p, &btn1.w);
 
-    // If p->focus became hidden while panel was hidden, panel_acquire clears it.
+    // If p->focus became inactive while panel was hidden, panel_acquire clears it.
     ui_panel_hide(p);
-    btn1.w.visible = false;
+    ui_focus_acquire(p, &btn1.w);
+    btn1.w.disabled = true;
     ui_panel_show(p);
     focus_check_active(test_loc_here(), p, nullptr);
     expect_null(p->focus);
 
-    ui_button_free(&btn1);
-    ui_panel_free(p);
-    ui_test_end();
-}
-
-static void t_focus_widget_unregister_positions(void)
-{
-    ui_test_begin();
-
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(160, 160), ui_str_c("list"));
-    require_not_null(p);
-
-    struct ui_widget w1 = make_ui_widget(make_dim(10, 10));
-    struct ui_widget w2 = make_ui_widget(make_dim(10, 10));
-    struct ui_widget w3 = make_ui_widget(make_dim(10, 10));
-    struct ui_widget w4 = make_ui_widget(make_dim(10, 10));
-
-    ui_focus_register(p, &w1);
-    ui_focus_register(p, &w2);
-    ui_focus_register(p, &w3);
-    ui_focus_register(p, &w4);
-    ui_focus_acquire(p, &w2);
-
-    // Unregister middle (w2): [w1, w3, w4], clears active focus.
-    ui_focus_unregister(&w2);
-    expect(!w2.focus.registered);
-    expect_null(w2.panel);
-    expect_null(w2.focus.prev);
-    expect_null(w2.focus.next);
-    expect_eq(w1.focus.next, &w3);
-    expect_eq(w3.focus.prev, &w1);
-    focus_check_active(test_loc_here(), p, nullptr);
-
-    // Unregister head (w1): [w3, w4].
-    ui_focus_unregister(&w1);
-    expect_eq(p->widgets.head, &w3);
-    expect_null(w3.focus.prev);
-
-    // Unregister tail (w4): [w3].
-    ui_focus_unregister(&w4);
-    expect_eq(p->widgets.head, &w3);
-    expect_eq(p->widgets.tail, &w3);
-    expect_null(w3.focus.next);
-
-    // Unregister remaining (w3): [].
-    ui_focus_unregister(&w3);
-    expect_null(p->widgets.head);
-    expect_null(p->widgets.tail);
-    ui_focus_unregister(nullptr);
-
-    ui_panel_free(p);
-    ui_test_end();
-}
-
-static void t_focus_register_unregister_n(void)
-{
-    ui_test_begin();
-
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("sec"));
-    require_not_null(p);
-
-    struct ui_input header = ui_input_new(p, 8);
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
-    struct ui_button footer = ui_button_new(ui_str_c("ok"));
-
-    void *section[] = { &in1, &btn1, &in2 };
-    ui_focus_register(p, &header);
-    ui_focus_register_n(p, section, array_len(section));
-    ui_focus_register(p, &footer);
-
-    expect(in1.w.focus.registered);
-    expect(btn1.w.focus.registered);
-    expect(in2.w.focus.registered);
-    expect_eq(header.w.focus.next, &in1.w);
-    expect_eq(in2.w.focus.next, &footer.w);
-
-    ui_focus_acquire(p, &header);
-
-    // Bulk unregister removes section leaving [header, footer].
-    ui_focus_unregister_n(section, array_len(section));
-    expect(!in1.w.focus.registered);
-    expect(!btn1.w.focus.registered);
-    expect(!in2.w.focus.registered);
-    expect_eq(header.w.focus.next, &footer.w);
-    expect_eq(footer.w.focus.prev, &header.w);
-
-    focus_check_cycle(test_loc_here(), p, false, true, p, &footer.w);
-
-    ui_button_free(&footer);
-    ui_input_free(&in2);
-    ui_button_free(&btn1);
-    ui_input_free(&in1);
-    ui_input_free(&header);
     ui_panel_free(p);
     ui_test_end();
 }
@@ -642,29 +546,35 @@ static void t_focus_cycle_collapsible_section(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("sec"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), "sec");
     require_not_null(p);
 
-    struct ui_input header = ui_input_new(p, 8);
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
-    struct ui_button footer = ui_button_new(ui_str_c("ok"));
+    struct ui_input header = ui_input();
+    struct ui_input in1 = ui_input();
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
+    struct ui_button footer = ui_button(.text = "ok");
 
-    void *section[] = { &in1, &btn1, &in2 };
-    ui_focus_register(p, &header);
-    ui_focus_register_n(p, section, array_len(section));
-    ui_focus_register(p, &footer);
+    ui_node section = ui_node_nil;
+    ui_layout_build(p) {
+        ui_item(&header);
+        ui_col(.handle = &section) {
+            ui_item(&in1);
+            ui_item(&btn1);
+            ui_item(&in2);
+        }
+        ui_item(&footer);
+    }
 
     ui_panel_focus(p);
     ui_focus_acquire(p, &btn1);
     focus_check_active(test_loc_here(), p, &btn1);
 
     // Collapsing entire section skips all its widgets on Tab and clears active focus.
-    ui_widget_visible_n(section, array_len(section), false);
-    expect(!in1.w.visible);
-    expect(!btn1.w.visible);
-    expect(!in2.w.visible);
+    ui_node_visible(&p->layout, section, false);
+    expect(!ui_widget_is_visible(&in1.w));
+    expect(!ui_widget_is_visible(&btn1.w));
+    expect(!ui_widget_is_visible(&in2.w));
     focus_check_active(test_loc_here(), p, nullptr);
     expect_null(p->focus);
 
@@ -673,43 +583,41 @@ static void t_focus_cycle_collapsible_section(void)
     focus_check_cycle(test_loc_here(), p, false, true, p, &header.w);
     focus_check_cycle(test_loc_here(), p, true, true, p, &footer.w);
 
-    // Expanding section restores all widgets in original registration order.
-    ui_widget_visible_n(section, array_len(section), true);
-    expect(in1.w.visible);
-    expect(btn1.w.visible);
-    expect(in2.w.visible);
+    // Expanding section restores all widgets in original layout order.
+    ui_node_visible(&p->layout, section, true);
+    expect(ui_widget_is_visible(&in1.w));
+    expect(ui_widget_is_visible(&btn1.w));
+    expect(ui_widget_is_visible(&in2.w));
 
     focus_check_cycle(test_loc_here(), p, true, true, p, &in2.w);
     focus_check_cycle(test_loc_here(), p, true, true, p, &btn1.w);
     focus_check_cycle(test_loc_here(), p, true, true, p, &in1.w);
     focus_check_cycle(test_loc_here(), p, true, true, p, &header.w);
 
-    ui_button_free(&footer);
-    ui_input_free(&in2);
-    ui_button_free(&btn1);
-    ui_input_free(&in1);
-    ui_input_free(&header);
     ui_panel_free(p);
     ui_test_end();
 }
 
-static void t_focus_disabled_single(void)
+static void t_focus_disabled_widgets(void)
 {
     ui_test_begin();
 
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("dis"));
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), "dis");
     require_not_null(p);
 
-    struct ui_input header = ui_input_new(p, 8);
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
-    struct ui_button footer = ui_button_new(ui_str_c("ok"));
+    struct ui_input header = ui_input();
+    struct ui_input in1 = ui_input();
+    struct ui_button btn1 = ui_button(.text = "mid");
+    struct ui_input in2 = ui_input();
+    struct ui_button footer = ui_button(.text = "ok");
 
-    void *section[] = { &in1, &btn1, &in2 };
-    ui_focus_register(p, &header);
-    ui_focus_register_n(p, section, array_len(section));
-    ui_focus_register(p, &footer);
+    ui_layout_build(p) {
+        ui_item(&header);
+        ui_item(&in1);
+        ui_item(&btn1);
+        ui_item(&in2);
+        ui_item(&footer);
+    }
 
     ui_panel_focus(p);
 
@@ -732,89 +640,32 @@ static void t_focus_disabled_single(void)
     focus_check_active(test_loc_here(), p, nullptr);
     expect_null(p->focus);
 
-    // Re-enabling restores both to Tab cycling in original order.
-    ui_widget_enable(&in1);
-    ui_widget_enable(&btn1);
-    expect(!in1.w.disabled);
-    expect(!btn1.w.disabled);
-    ui_focus_acquire(p, &in1);
-    focus_check_cycle(test_loc_here(), p, false, true, p, &btn1.w);
-
-    // If p->focus became disabled while panel was hidden, panel_acquire clears it.
-    ui_panel_hide(p);
-    btn1.w.disabled = true;
-    ui_panel_show(p);
-    focus_check_active(test_loc_here(), p, nullptr);
-    expect_null(p->focus);
-
-    ui_button_free(&footer);
-    ui_input_free(&in2);
-    ui_button_free(&btn1);
-    ui_input_free(&in1);
-    ui_input_free(&header);
-    ui_panel_free(p);
-    ui_test_end();
-}
-
-static void t_focus_disabled_bulk(void)
-{
-    ui_test_begin();
-
-    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), ui_str_c("dis"));
-    require_not_null(p);
-
-    struct ui_input header = ui_input_new(p, 8);
-    struct ui_input in1 = ui_input_new(p, 8);
-    struct ui_button btn1 = ui_button_new(ui_str_c("mid"));
-    struct ui_input in2 = ui_input_new(p, 8);
-    struct ui_button footer = ui_button_new(ui_str_c("ok"));
-
-    void *section[] = { &in1, &btn1, &in2 };
-    ui_focus_register(p, &header);
-    ui_focus_register_n(p, section, array_len(section));
-    ui_focus_register(p, &footer);
-
-    ui_panel_focus(p);
-
-    // Bulk disable skips entire section; clears active focus and p->focus.
-    ui_focus_acquire(p, &btn1);
-    ui_widget_disabled_n(section, array_len(section), true);
-    expect(in1.w.disabled);
-    expect(btn1.w.disabled);
-    expect(in2.w.disabled);
-    focus_check_active(test_loc_here(), p, nullptr);
-    expect_null(p->focus);
-
-    focus_check_cycle(test_loc_here(), p, false, true, p, &header.w);
-    focus_check_cycle(test_loc_here(), p, false, true, p, &footer.w);
-    focus_check_cycle(test_loc_here(), p, true, true, p, &header.w);
-
-    // Disabling header and footer too leaves no focusable widgets.
+    // Disabling all remaining widgets leaves no focusable widgets.
     ui_widget_disable(&header);
+    ui_widget_disable(&in2);
     ui_widget_disable(&footer);
-    focus_check_active(test_loc_here(), p, nullptr);
     focus_check_cycle(test_loc_here(), p, false, false, p, nullptr);
     focus_check_cycle(test_loc_here(), p, true, false, p, nullptr);
 
-    // Re-enabling everything restores full cycling order.
+    // Re-enabling restores full cycling order.
     ui_widget_enable(&header);
+    ui_widget_enable(&in1);
+    ui_widget_enable(&btn1);
+    ui_widget_enable(&in2);
     ui_widget_enable(&footer);
-    ui_widget_disabled_n(section, array_len(section), false);
-    expect(!in1.w.disabled);
-    expect(!btn1.w.disabled);
-    expect(!in2.w.disabled);
-
     focus_check_cycle(test_loc_here(), p, false, true, p, &header.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &in1.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &btn1.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &in2.w);
     focus_check_cycle(test_loc_here(), p, false, true, p, &footer.w);
 
-    ui_button_free(&footer);
-    ui_input_free(&in2);
-    ui_button_free(&btn1);
-    ui_input_free(&in1);
-    ui_input_free(&header);
+    // If p->focus became disabled while panel was hidden, panel_acquire clears it.
+    ui_panel_hide(p);
+    footer.w.disabled = true;
+    ui_panel_show(p);
+    focus_check_active(test_loc_here(), p, nullptr);
+    expect_null(p->focus);
+
     ui_panel_free(p);
     ui_test_end();
 }
@@ -848,9 +699,6 @@ struct focus_fuzz_widget
         struct ui_button btn;
     } u;
     int owner;
-    bool owner_freed;
-    bool registered;
-    bool visible;
     bool enabled;
 };
 
@@ -883,7 +731,7 @@ static int focus_fuzz_find_widget(
     return -1;
 }
 
-static void focus_fuzz_forget(struct focus_fuzz_state *s, int wi)
+static void focus_fuzz_clear(struct focus_fuzz_state *s, int wi)
 {
     if (wi < 0) return;
 
@@ -896,20 +744,39 @@ static void focus_fuzz_forget(struct focus_fuzz_state *s, int wi)
         s->active_elem = -1;
 }
 
+static void focus_fuzz_rebuild_panel(struct focus_fuzz_state *s, size_t pi)
+{
+    struct focus_fuzz_panel *p = &s->panels[pi];
+    if (!p->ptr) return;
+
+    ui_layout_build(p->ptr) {
+        for (size_t i = 0; i < p->reg_len; ++i)
+            ui_item(focus_fuzz_widget_ptr(&s->widgets[p->reg[i]]));
+    }
+}
+
 static void focus_fuzz_detach_widget(struct focus_fuzz_state *s, size_t wi)
 {
-    struct focus_fuzz_widget *w = &s->widgets[wi];
-    if (!w->registered) return;
+    struct focus_fuzz_widget *mw = &s->widgets[wi];
+    if (mw->owner < 0) return;
 
-    struct focus_fuzz_panel *p = &s->panels[w->owner];
+    size_t pi = (size_t) mw->owner;
+    struct focus_fuzz_panel *p = &s->panels[pi];
     size_t dst = 0;
     for (size_t i = 0; i < p->reg_len; ++i) {
         if (p->reg[i] != wi)
             p->reg[dst++] = p->reg[i];
     }
     p->reg_len = dst;
-    w->registered = false;
-    w->owner = -1;
+
+    struct ui_widget *w = focus_fuzz_widget_ptr(mw);
+    if (w) {
+        w->tree = nullptr;
+        w->panel = nullptr;
+        w->node = ui_node_nil;
+    }
+    mw->owner = -1;
+    focus_fuzz_rebuild_panel(s, pi);
 }
 
 static void focus_fuzz_free_panel(struct focus_fuzz_state *s, size_t pi)
@@ -921,14 +788,8 @@ static void focus_fuzz_free_panel(struct focus_fuzz_state *s, size_t pi)
 
     for (size_t i = 0; i < p->reg_len; ++i) {
         size_t wi = p->reg[i];
-        s->widgets[wi].registered = false;
-        s->widgets[wi].owner = -1;
-    }
-
-    for (size_t wi = 0; wi < focus_fuzz_max_widgets; ++wi) {
-        if (s->widgets[wi].kind == focus_fuzz_kind_none) continue;
-        if (s->widgets[wi].owner == (int) pi)
-            s->widgets[wi].owner_freed = true;
+        focus_fuzz_clear(s, (int) wi);
+        s->widgets[wi] = (struct focus_fuzz_widget) { .owner = -1 };
     }
 
     if (s->active_panel == (int) pi) {
@@ -942,6 +803,10 @@ static void focus_fuzz_free_panel(struct focus_fuzz_state *s, size_t pi)
 static void focus_fuzz_free_widget(struct focus_fuzz_state *s, size_t wi)
 {
     struct focus_fuzz_widget *w = &s->widgets[wi];
+    if (w->kind == focus_fuzz_kind_none) return;
+
+    focus_fuzz_detach_widget(s, wi);
+
     switch (w->kind)
     {
     case focus_fuzz_kind_input: { ui_input_free(&w->u.in); break; }
@@ -949,23 +814,15 @@ static void focus_fuzz_free_widget(struct focus_fuzz_state *s, size_t wi)
     default: { return; }
     }
 
-    focus_fuzz_detach_widget(s, wi);
-    focus_fuzz_forget(s, (int) wi);
+    focus_fuzz_clear(s, (int) wi);
     *w = (struct focus_fuzz_widget) { .owner = -1 };
-}
-
-static void focus_fuzz_set_visible(
-        struct focus_fuzz_state *s, size_t wi, bool visible)
-{
-    s->widgets[wi].visible = visible;
-    if (!visible) focus_fuzz_forget(s, (int) wi);
 }
 
 static void focus_fuzz_set_disabled(
         struct focus_fuzz_state *s, size_t wi, bool disabled)
 {
     s->widgets[wi].enabled = !disabled;
-    if (disabled) focus_fuzz_forget(s, (int) wi);
+    if (disabled) focus_fuzz_clear(s, (int) wi);
 }
 
 static int focus_fuzz_pick_panel(
@@ -1001,9 +858,7 @@ static bool focus_fuzz_model_cycle(
     if (!p->shown || !p->reg_len) return false;
 
     int cur = s->active_elem;
-    if (s->active_panel == (int) pi && cur >= 0
-            && s->widgets[cur].registered && s->widgets[cur].owner == (int) pi)
-    {
+    if (s->active_panel == (int) pi && cur >= 0 && s->widgets[cur].owner == (int) pi) {
         size_t cur_pos = 0;
         for (; cur_pos < p->reg_len; ++cur_pos)
             if (p->reg[cur_pos] == (size_t) cur) break;
@@ -1013,7 +868,7 @@ static bool focus_fuzz_model_cycle(
                 ? (cur_pos + p->reg_len - step) % p->reg_len
                 : (cur_pos + step) % p->reg_len;
             size_t cand = p->reg[idx];
-            if (s->widgets[cand].visible && s->widgets[cand].enabled) {
+            if (s->widgets[cand].enabled) {
                 p->focus = (int) cand;
                 s->active_panel = (int) pi;
                 s->active_elem = (int) cand;
@@ -1021,7 +876,7 @@ static bool focus_fuzz_model_cycle(
             }
         }
 
-        if (s->widgets[cur].visible && s->widgets[cur].enabled)
+        if (s->widgets[cur].enabled)
             return true;
 
         p->focus = -1;
@@ -1032,7 +887,7 @@ static bool focus_fuzz_model_cycle(
     for (size_t step = 0; step < p->reg_len; ++step) {
         size_t idx = reverse ? (p->reg_len - 1 - step) : step;
         size_t cand = p->reg[idx];
-        if (s->widgets[cand].visible && s->widgets[cand].enabled) {
+        if (s->widgets[cand].enabled) {
             p->focus = (int) cand;
             s->active_panel = (int) pi;
             s->active_elem = (int) cand;
@@ -1068,7 +923,6 @@ static void focus_fuzz_check_invariants(
 
         if (wi >= 0 && s->widgets[wi].owner >= 0) {
             int ow = s->widgets[wi].owner;
-            expect(!s->widgets[wi].owner_freed);
             expect_not_null(s->panels[ow].ptr);
             expect(s->panels[ow].shown);
             expect_eq(ui_focus_panel(), s->panels[ow].ptr);
@@ -1081,7 +935,7 @@ static void focus_fuzz_check_invariants(
         if (!p) continue;
 
         expect(ui_widget_valid(&p->w));
-        expect_eq(p->w.visible, mp->shown);
+        expect_eq(p->visible, mp->shown);
 
         void *exp_pfocus = mp->focus >= 0
             ? focus_fuzz_widget_ptr(&s->widgets[mp->focus])
@@ -1094,35 +948,12 @@ static void focus_fuzz_check_invariants(
             if (fwi >= 0) expect_eq(s->widgets[fwi].owner, (int) pi);
         }
 
-        if (!mp->reg_len) {
-            expect_null(p->widgets.head);
-            expect_null(p->widgets.tail);
-        }
-        else {
-            struct ui_widget *head = focus_fuzz_widget_ptr(&s->widgets[mp->reg[0]]);
-            struct ui_widget *tail = focus_fuzz_widget_ptr(&s->widgets[mp->reg[mp->reg_len - 1]]);
-            expect_eq(p->widgets.head, head);
-            expect_eq(p->widgets.tail, tail);
-
-            struct ui_widget *it = p->widgets.head;
-            for (size_t idx = 0; idx < mp->reg_len; ++idx) {
-                struct ui_widget *exp_w = focus_fuzz_widget_ptr(&s->widgets[mp->reg[idx]]);
-                expect_eq(it, exp_w);
-                if (!it) break;
-
-                expect(it->focus.registered);
-                expect_eq(it->panel, p);
-                struct ui_widget *exp_prev = idx > 0
-                    ? focus_fuzz_widget_ptr(&s->widgets[mp->reg[idx - 1]])
-                    : nullptr;
-                struct ui_widget *exp_next = idx + 1 < mp->reg_len
-                    ? focus_fuzz_widget_ptr(&s->widgets[mp->reg[idx + 1]])
-                    : nullptr;
-                expect_eq(it->focus.prev, exp_prev);
-                expect_eq(it->focus.next, exp_next);
-                it = it->focus.next;
-            }
-            expect_null(it);
+        for (size_t idx = 0; idx < mp->reg_len; ++idx) {
+            struct ui_widget *w = focus_fuzz_widget_ptr(&s->widgets[mp->reg[idx]]);
+            expect_not_null(w);
+            if (!w) continue;
+            expect(ui_focus_elem_exists(p, w));
+            expect_eq(w->panel, p);
         }
     }
 
@@ -1136,13 +967,9 @@ static void focus_fuzz_check_invariants(
             continue;
         }
         expect(ui_widget_valid(w));
-        expect_eq(w->visible, mw->visible);
         expect_eq((bool) !w->disabled, mw->enabled);
-        expect_eq(w->focus.registered, mw->registered);
-        if (!mw->owner_freed) {
-            struct ui_panel *exp_owner = mw->owner >= 0 ? s->panels[mw->owner].ptr : nullptr;
-            expect_eq(w->panel, exp_owner);
-        }
+        struct ui_panel *exp_owner = mw->owner >= 0 ? s->panels[mw->owner].ptr : nullptr;
+        expect_eq(w->panel, exp_owner);
     }
 
     test_scope_pop();
@@ -1154,7 +981,7 @@ static void focus_fuzz_op_panel_alloc(
     int pi = focus_fuzz_pick_panel(fz, s, false);
     if (pi < 0) return;
 
-    s->panels[pi].ptr = ui_panel_alloc_title(make_dim(140, 140), ui_str_c("p"));
+    s->panels[pi].ptr = ui_panel_alloc_title(make_dim(140, 140), "p");
     expect_not_null(s->panels[pi].ptr);
     s->panels[pi].shown = true;
     s->panels[pi].focus = -1;
@@ -1181,7 +1008,7 @@ static void focus_fuzz_op_panel_state(
         ui_panel_show(p);
         s->panels[pi].shown = true;
         int fw = s->panels[pi].focus;
-        if (fw >= 0 && (!s->widgets[fw].visible || !s->widgets[fw].enabled))
+        if (fw >= 0 && !s->widgets[fw].enabled)
             s->panels[pi].focus = -1;
         s->active_panel = pi;
         s->active_elem = s->panels[pi].focus;
@@ -1190,6 +1017,7 @@ static void focus_fuzz_op_panel_state(
     case 1: {
         ui_panel_hide(p);
         s->panels[pi].shown = false;
+        s->panels[pi].focus = -1;
         if (s->active_panel == pi) {
             s->active_panel = -1;
             s->active_elem = -1;
@@ -1200,7 +1028,7 @@ static void focus_fuzz_op_panel_state(
         ui_panel_focus(p);
         if (s->panels[pi].shown) {
             int fw = s->panels[pi].focus;
-            if (fw >= 0 && (!s->widgets[fw].visible || !s->widgets[fw].enabled))
+            if (fw >= 0 && !s->widgets[fw].enabled)
                 s->panels[pi].focus = -1;
             s->active_panel = pi;
             s->active_elem = s->panels[pi].focus;
@@ -1217,33 +1045,24 @@ static void focus_fuzz_op_widget_alloc(
     if (wi < 0) return;
 
     struct focus_fuzz_widget *mw = &s->widgets[wi];
-    int pi = test_fuzz_chance(fz, 2, 3) ? focus_fuzz_pick_panel(fz, s, true) : -1;
-    struct ui_panel *p = pi >= 0 ? s->panels[pi].ptr : nullptr;
+    int pi = test_fuzz_chance(fz, 3, 4) ? focus_fuzz_pick_panel(fz, s, true) : -1;
 
-    mw->owner_freed = false;
-    mw->visible = true;
+    mw->owner = -1;
     mw->enabled = true;
 
     if (test_fuzz_bool(fz)) {
         mw->kind = focus_fuzz_kind_input;
-        mw->u.in = ui_input_new(p, 8);
-        mw->owner = pi;
-        if (p && test_fuzz_chance(fz, 3, 4)) {
-            ui_focus_register(p, &mw->u.in.w);
-            mw->registered = true;
-            s->panels[pi].reg[s->panels[pi].reg_len++] = (size_t) wi;
-        }
+        mw->u.in = ui_input();
     }
     else {
         mw->kind = focus_fuzz_kind_button;
-        mw->u.btn = ui_button_new(ui_str_c("b"));
-        mw->owner = -1;
-        if (p && test_fuzz_chance(fz, 3, 4)) {
-            ui_focus_register(p, &mw->u.btn.w);
-            mw->owner = pi;
-            mw->registered = true;
-            s->panels[pi].reg[s->panels[pi].reg_len++] = (size_t) wi;
-        }
+        mw->u.btn = ui_button(.text = "b");
+    }
+
+    if (pi >= 0) {
+        mw->owner = pi;
+        s->panels[pi].reg[s->panels[pi].reg_len++] = (size_t) wi;
+        focus_fuzz_rebuild_panel(s, (size_t) pi);
     }
 }
 
@@ -1254,165 +1073,34 @@ static void focus_fuzz_op_widget_free(
     if (wi >= 0) focus_fuzz_free_widget(s, (size_t) wi);
 }
 
-static void focus_fuzz_op_register_n(
-        struct test_fuzz *fz, struct focus_fuzz_state *s)
-{
-    int pi = focus_fuzz_pick_panel(fz, s, true);
-    if (pi < 0) return;
-
-    void *elems[4] = {nullptr};
-    size_t idxs[4] = {0};
-    size_t n = 0;
-    size_t want = test_fuzz_range(fz, 0, 4);
-    for (size_t wi = 0; wi < focus_fuzz_max_widgets && n < want; ++wi) {
-        struct focus_fuzz_widget *mw = &s->widgets[wi];
-        if (mw->kind == focus_fuzz_kind_none) continue;
-        if (mw->registered || mw->owner_freed) continue;
-        if (mw->owner != -1 && mw->owner != pi) continue;
-        idxs[n] = wi;
-        elems[n] = focus_fuzz_widget_ptr(mw);
-        n++;
-    }
-
-    ui_focus_register_n(s->panels[pi].ptr, elems, n);
-    for (size_t i = 0; i < n; ++i) {
-        size_t wi = idxs[i];
-        if (s->active_elem == (int) wi && s->active_panel != pi)
-            focus_fuzz_forget(s, (int) wi);
-        s->widgets[wi].owner = pi;
-        s->widgets[wi].registered = true;
-        s->panels[pi].reg[s->panels[pi].reg_len++] = wi;
-    }
-}
-
-static void focus_fuzz_op_unregister_n(
-        struct test_fuzz *fz, struct focus_fuzz_state *s)
-{
-    void *elems[4] = {nullptr};
-    int idxs[4] = { -1, -1, -1, -1 };
-    size_t n = test_fuzz_range(fz, 0, 4);
-    size_t count = 0;
-    for (size_t i = 0; i < n; ++i) {
-        int wi = test_fuzz_chance(fz, 1, 6)
-            ? -1
-            : focus_fuzz_pick_widget(fz, s, true);
-        bool dup = false;
-        for (size_t j = 0; j < count; ++j)
-            if (wi >= 0 && idxs[j] == wi) dup = true;
-        if (dup) continue;
-        idxs[count] = wi;
-        elems[count] = wi >= 0 ? focus_fuzz_widget_ptr(&s->widgets[wi]) : nullptr;
-        count++;
-    }
-
-    ui_focus_unregister_n(elems, count);
-    for (size_t i = 0; i < count; ++i) {
-        if (idxs[i] < 0) continue;
-        focus_fuzz_detach_widget(s, (size_t) idxs[i]);
-        focus_fuzz_forget(s, idxs[i]);
-    }
-}
-
-static void focus_fuzz_op_register(
-        struct test_fuzz *fz, struct focus_fuzz_state *s)
-{
-    switch (test_fuzz_range(fz, 0, 3))
-    {
-    case 0: {
-        int pi = focus_fuzz_pick_panel(fz, s, true);
-        int wi = focus_fuzz_pick_widget(fz, s, true);
-        if (pi < 0 || wi < 0) return;
-
-        struct focus_fuzz_widget *mw = &s->widgets[wi];
-        if (mw->registered || mw->owner_freed || (mw->owner != -1 && mw->owner != pi))
-            return;
-
-        ui_focus_register(s->panels[pi].ptr, focus_fuzz_widget_ptr(mw));
-        if (s->active_elem == wi && s->active_panel != pi)
-            focus_fuzz_forget(s, wi);
-        mw->owner = pi;
-        mw->registered = true;
-        s->panels[pi].reg[s->panels[pi].reg_len++] = (size_t) wi;
-        break;
-    }
-    case 1: {
-        if (test_fuzz_chance(fz, 1, 8)) {
-            ui_focus_unregister(nullptr);
-            return;
-        }
-        int wi = focus_fuzz_pick_widget(fz, s, true);
-        if (wi >= 0) {
-            ui_focus_unregister(focus_fuzz_widget_ptr(&s->widgets[wi]));
-            focus_fuzz_detach_widget(s, (size_t) wi);
-            focus_fuzz_forget(s, wi);
-        }
-        break;
-    }
-    case 2: { focus_fuzz_op_register_n(fz, s); break; }
-    default: { focus_fuzz_op_unregister_n(fz, s); break; }
-    }
-}
-
 static void focus_fuzz_op_widget_flags(
         struct test_fuzz *fz, struct focus_fuzz_state *s)
 {
-    if (test_fuzz_chance(fz, 1, 3)) {
-        void *elems[4] = {nullptr};
-        size_t idxs[4] = {0};
-        size_t count = 0;
-        size_t want = test_fuzz_range(fz, 0, 4);
-        for (size_t i = 0; i < want; ++i) {
-            int wi = focus_fuzz_pick_widget(fz, s, true);
-            if (wi < 0) break;
-            bool dup = false;
-            for (size_t j = 0; j < count; ++j)
-                if (idxs[j] == (size_t) wi) dup = true;
-            if (dup) continue;
-            idxs[count] = (size_t) wi;
-            elems[count] = focus_fuzz_widget_ptr(&s->widgets[wi]);
-            count++;
-        }
-
-        bool flag = test_fuzz_bool(fz);
-        if (test_fuzz_bool(fz)) {
-            ui_widget_visible_n(elems, count, flag);
-            for (size_t i = 0; i < count; ++i)
-                focus_fuzz_set_visible(s, idxs[i], flag);
-        }
-        else {
-            ui_widget_disabled_n(elems, count, flag);
-            for (size_t i = 0; i < count; ++i)
-                focus_fuzz_set_disabled(s, idxs[i], flag);
-        }
-        return;
-    }
-
     int wi = focus_fuzz_pick_widget(fz, s, true);
     if (wi < 0) return;
 
     struct ui_widget *w = focus_fuzz_widget_ptr(&s->widgets[wi]);
-    switch (test_fuzz_range(fz, 0, 3))
-    {
-    case 0: { ui_widget_show(w); focus_fuzz_set_visible(s, (size_t) wi, true); break; }
-    case 1: { ui_widget_hide(w); focus_fuzz_set_visible(s, (size_t) wi, false); break; }
-    case 2: { ui_widget_enable(w); focus_fuzz_set_disabled(s, (size_t) wi, false); break; }
-    default: { ui_widget_disable(w); focus_fuzz_set_disabled(s, (size_t) wi, true); break; }
+    if (test_fuzz_bool(fz)) {
+        ui_widget_enable(w);
+        focus_fuzz_set_disabled(s, (size_t) wi, false);
+    }
+    else {
+        ui_widget_disable(w);
+        focus_fuzz_set_disabled(s, (size_t) wi, true);
     }
 }
 
 static void focus_fuzz_op_focus(
         struct test_fuzz *fz, struct focus_fuzz_state *s)
 {
-    switch (test_fuzz_range(fz, 0, 2))
-    {
-    case 0: {
+    if (test_fuzz_bool(fz)) {
         int wi = focus_fuzz_pick_widget(fz, s, true);
-        if (wi < 0 || s->widgets[wi].owner_freed) return;
+        if (wi < 0) return;
 
         struct focus_fuzz_widget *mw = &s->widgets[wi];
         struct ui_panel *p = mw->owner >= 0 ? s->panels[mw->owner].ptr : nullptr;
         ui_focus_acquire(p, focus_fuzz_widget_ptr(mw));
-        if (mw->visible && mw->enabled) {
+        if (mw->enabled) {
             if (mw->owner >= 0) {
                 s->panels[mw->owner].focus = wi;
                 if (s->panels[mw->owner].shown) {
@@ -1425,36 +1113,17 @@ static void focus_fuzz_op_focus(
                 s->active_elem = wi;
             }
         }
-        break;
+        return;
     }
-    case 1: {
-        int wi = focus_fuzz_pick_widget(fz, s, true);
-        if (wi < 0 || s->widgets[wi].owner_freed) return;
 
-        struct focus_fuzz_widget *mw = &s->widgets[wi];
-        int pi = mw->owner;
-        if (test_fuzz_chance(fz, 1, 5))
-            pi = focus_fuzz_pick_panel(fz, s, true);
-        struct ui_panel *p = pi >= 0 ? s->panels[pi].ptr : nullptr;
-        ui_focus_release(p, focus_fuzz_widget_ptr(mw));
-        if (pi >= 0 && s->panels[pi].focus == wi)
-            s->panels[pi].focus = -1;
-        if (s->active_elem == wi && s->active_panel == pi)
-            s->active_elem = -1;
-        break;
+    if (test_fuzz_chance(fz, 1, 8)) {
+        ui_focus_clear(nullptr);
+        return;
     }
-    default: {
-        if (test_fuzz_chance(fz, 1, 8)) {
-            ui_focus_forget(nullptr);
-            return;
-        }
-        int wi = focus_fuzz_pick_widget(fz, s, true);
-        if (wi >= 0) {
-            ui_focus_forget(focus_fuzz_widget_ptr(&s->widgets[wi]));
-            focus_fuzz_forget(s, wi);
-        }
-        break;
-    }
+    int wi = focus_fuzz_pick_widget(fz, s, true);
+    if (wi >= 0) {
+        ui_focus_clear(focus_fuzz_widget_ptr(&s->widgets[wi]));
+        focus_fuzz_clear(s, wi);
     }
 }
 
@@ -1510,7 +1179,6 @@ static void t_focus_fuzz(void)
         { 2, "panel_state",  focus_fuzz_op_panel_state },
         { 4, "widget_alloc", focus_fuzz_op_widget_alloc },
         { 2, "widget_free",  focus_fuzz_op_widget_free },
-        { 3, "register",     focus_fuzz_op_register },
         { 3, "widget_flags", focus_fuzz_op_widget_flags },
         { 4, "focus",        focus_fuzz_op_focus },
         { 4, "cycle",        focus_fuzz_op_cycle },
@@ -1548,7 +1216,7 @@ static const struct test_case focus_tests[] = {
     test_case(focus_multi_panel_memory),
     test_case(focus_hidden_panel),
     test_case(focus_teardown_order_uaf),
-    test_case(focus_forget_and_churn),
+    test_case(focus_clear_and_churn),
     test_case(focus_reset_preserves_panels),
     test_case(focus_unregister_middle_and_tail),
     test_case(focus_close_with_registered_panels),
@@ -1556,10 +1224,7 @@ static const struct test_case focus_tests[] = {
     test_case(focus_cycle_wrap),
     test_case(focus_cycle_hidden_widgets),
     test_case(focus_cycle_hidden_panel),
-    test_case(focus_widget_unregister_positions),
-    test_case(focus_register_unregister_n),
     test_case(focus_cycle_collapsible_section),
-    test_case(focus_disabled_single),
-    test_case(focus_disabled_bulk),
+    test_case(focus_disabled_widgets),
     test_fuzz_case(focus_fuzz),
 };

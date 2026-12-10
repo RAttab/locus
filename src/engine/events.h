@@ -37,6 +37,11 @@ static inline bool ev_mods_has(enum ev_mods mods, enum ev_mods mask)
     return (mods & mask) == mask;
 }
 
+static inline bool ev_mods_eq(enum ev_mods mods, enum ev_mods want)
+{
+    return (mods & ~ev_mods_caps_lock) == (want & ~ev_mods_caps_lock);
+}
+
 
 // -----------------------------------------------------------------------------
 // key
@@ -68,6 +73,13 @@ const struct ev_key *ev_next_key(const struct ev_key *);
 void ev_consume_key(const struct ev_key *);
 void ev_inject_key(uint16_t c, enum ev_state, enum ev_mods);
 
+bool ev_key_press(uint16_t key, enum ev_mods mods);
+bool ev_key_repeat(uint16_t key, enum ev_mods mods);
+void ev_consume_all_keys(void);
+
+#define ev_foreach_key(ev) \
+    for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))
+
 
 // -----------------------------------------------------------------------------
 // text
@@ -77,6 +89,10 @@ struct ev_text { uint32_t codepoint; };
 const struct ev_text *ev_next_text(const struct ev_text *);
 void ev_consume_text(const struct ev_text *);
 void ev_inject_text(uint32_t codepoint);
+void ev_consume_all_text(void);
+
+#define ev_foreach_text(ev) \
+    for (auto ev = ev_next_text(nullptr); ev; ev = ev_next_text(ev))
 
 
 // -----------------------------------------------------------------------------
@@ -91,12 +107,29 @@ enum ev_button_code : uint8_t
     ev_button_len,
 };
 
-struct ev_button { enum ev_state state; enum ev_mods mods; uint8_t button; };
+struct ev_button
+{
+    enum ev_state state;
+    enum ev_mods mods;
+    enum ev_button_code button;
+    uint8_t clicks;
+};
 const struct ev_button *ev_next_button(const struct ev_button *);
 void ev_consume_button(const struct ev_button *);
-enum ev_state ev_button_state(uint8_t button);
-bool ev_button_down(uint8_t button);
-void ev_inject_button(uint8_t button, enum ev_state, enum ev_mods);
+enum ev_state ev_button_state(enum ev_button_code button);
+bool ev_button_down(enum ev_button_code button);
+void ev_inject_button(enum ev_button_code button, enum ev_state, enum ev_mods);
+void ev_inject_button_clicks(
+        enum ev_button_code button, enum ev_state, enum ev_mods, uint8_t clicks);
+
+bool ev_button_press(struct rect r, enum ev_button_code btn, uint8_t *clicks_out);
+bool ev_button_release(enum ev_button_code btn);
+bool ev_click(struct rect r, enum ev_button_code btn);
+bool ev_dblclick(struct rect r, enum ev_button_code btn);
+void ev_consume_all_buttons(void);
+
+#define ev_foreach_button(ev) \
+    for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev))
 
 
 // -----------------------------------------------------------------------------
@@ -107,6 +140,11 @@ struct ev_scroll { double dx, dy; };
 const struct ev_scroll *ev_next_scroll(const struct ev_scroll *);
 void ev_consume_scroll(const struct ev_scroll *);
 void ev_inject_scroll(double dx, double dy);
+
+void ev_consume_all_scroll(void);
+
+#define ev_foreach_scroll(ev) \
+    for (auto ev = ev_next_scroll(nullptr); ev; ev = ev_next_scroll(ev))
 
 
 // -----------------------------------------------------------------------------

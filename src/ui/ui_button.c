@@ -5,179 +5,191 @@
 
 
 // -----------------------------------------------------------------------------
-// style
+// helpers
 // -----------------------------------------------------------------------------
 
-void ui_button_style_default(struct ui_style *s)
+static const struct ui_button_style *ui_button_style_for(enum ui_btn_variant v)
 {
-    unit line_h = font_metrics(s->font.base).line_h;
-    s->button.base = (struct ui_button_style) {
-        .idle = {
-            .font = s->font.base,
-            .fg = s->rgba.fg,
-            .bg = rgba_gray(0x22)
-        },
-        .hover = {
-            .font = s->font.base,
-            .fg = s->rgba.fg,
-            .bg = rgba_gray(0x33)
-        },
-        .pressed = {
-            .font = s->font.base,
-            .fg = s->rgba.fg,
-            .bg = rgba_gray(0x11)
-        },
-        .disabled = {
-            .font = s->font.base,
-            .fg = s->rgba.disabled,
-            .bg = rgba_gray(0x22)
-        },
-
-        .height = line_h + (s->pad.box.h * 2),
-        .margin = s->pad.box,
-        .align = ui_align_left,
-    };
-
-    s->button.line = s->button.base;
-    s->button.line.margin.h = 0;
-    s->button.line.height = line_h;
-
-    s->button.list.close = s->button.base;
-    s->button.list.close.idle.bg = s->rgba.bg;
-
-    s->button.list.open = s->button.base;
-    s->button.list.open.idle.font = s->font.bold;
-    s->button.list.open.hover.font = s->font.bold;
-    s->button.list.open.pressed.font = s->font.bold;
-    s->button.list.open.disabled.font = s->font.bold;
+    switch (v)
+    {
+    case ui_btn_base:    { return &ui_st.button.base; }
+    case ui_btn_primary: { return &ui_st.button.primary; }
+    case ui_btn_ghost:   { return &ui_st.button.ghost; }
+    case ui_btn_danger:  { return &ui_st.button.danger; }
+    case ui_btn_toolbar: { return &ui_st.button.toolbar; }
+    default:             { assert(false); }
+    }
 }
+
+static unit ui_button_icon_px(const struct ui_button *btn, enum icon_id icon)
+{
+    if (!icon_valid(icon)) return 0;
+    return btn->icon_px > 0 ? btn->icon_px : btn->s->icon_px;
+}
+
+static struct dim ui_button_intrinsic(const struct ui_button *btn)
+{
+    unit icon_sz = ui_button_icon_px(btn, btn->icon);
+    bool has_icon = icon_sz > 0;
+    bool has_text = ui_str_has_content(&btn->str);
+    const struct font_spec font = btn->s->idle.font;
+    struct dim td = has_text ? ui_str_dim(&btn->str, font) : dim_nil();
+
+    if (has_icon && !has_text) {
+        unit sq = locus_max(btn->s->height, icon_sz + btn->s->pad.h * 2);
+        return make_dim(sq, sq);
+    }
+
+    unit content_w = (has_icon ? icon_sz : 0)
+        + ((has_icon && has_text) ? btn->s->gap : 0)
+        + td.w;
+    unit content_h = locus_max(icon_sz, td.h);
+
+    return make_dim(
+            content_w + btn->s->pad.w * 2,
+            locus_max(content_h + btn->s->pad.h * 2, btn->s->height));
+}
+
+static struct dim ui_button_op_measure(const struct ui_widget *w, struct dim)
+{
+    return ui_button_intrinsic((const struct ui_button *) w);
+}
+
+static void ui_button_op_render(struct ui_widget *w)
+{
+    ui_button_render((struct ui_button *) w);
+}
+
+static void ui_button_op_free(struct ui_widget *w)
+{
+    ui_button_free((struct ui_button *) w);
+}
+
+static const struct ui_widget_ops ui_button_ops = {
+    .measure = ui_button_op_measure,
+    .render = ui_button_op_render,
+    .free = ui_button_op_free,
+};
 
 
 // -----------------------------------------------------------------------------
 // button
 // -----------------------------------------------------------------------------
 
-struct ui_button ui_button_new_s(const struct ui_button_style *s, struct ui_str str)
+struct ui_button ui_button_new(struct ui_button_opts opts)
 {
-    struct dim d = ui_str_dim(&str, s->idle.font);
-    d.w += s->margin.w * 2;
-    d.h = locus_max(d.h + (s->margin.h * 2), (unit) s->height);
+    const struct ui_button_style *s = opts.style
+        ? opts.style
+        : ui_button_style_for(opts.variant);
+    assert(s);
 
-    return (struct ui_button) {
-        .w = make_ui_widget(d),
-        .s = *s,
+    struct ui_str str = ui_str_resolve(opts.str, opts.text);
+
+    struct ui_button btn = {
+        .s = s,
         .str = str,
-    };
-}
-
-struct ui_button ui_button_new(struct ui_str str)
-{
-    return ui_button_new_s(&ui_st.button.base, str);
-}
-
-void ui_button_free(struct ui_button *button)
-{
-    ui_focus_unregister(&button->w);
-    ui_str_free(&button->str);
-    *button = (struct ui_button) {0};
-}
-
-bool ui_button_event(struct ui_button *button)
-{
-    bool ret = false;
-    if (!ui_widget_active(button)) return ret;
-
-    for (auto ev = ev_next_button(nullptr); ev; ev = ev_next_button(ev)) {
-        if (ev->button != ev_button_left) continue;
-        if (!ui_widget_hover(button)) continue;
-
-        if (ev->state == ev_state_up) {
-            ev_consume_button(ev);
-            ret = true;
-        }
-    }
-
-    if (ui_focus_element() == button) {
-        for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
-            if (ev->state != ev_state_down) continue;
-            if (ev->c != ev_key_return && ev->c != ev_key_space) continue;
-
-            ev_consume_key(ev);
-            ret = true;
-        }
-    }
-
-    return ret;
-}
-
-void ui_button_render(struct ui_button *button, struct ui_layout *layout)
-{
-    if (!button->w.visible) return;
-    ui_layout_add(layout, &button->w);
-
-    struct font_spec font = {0};
-    struct rgba fg = {0}, bg = {0};
-
-    bool in = ui_widget_hover(button);
-    bool down = ev_button_down(ev_button_left);
-
-    if (button->w.disabled) {
-        font = button->s.disabled.font;
-        fg = button->s.disabled.fg;
-        bg = button->s.disabled.bg;
-    }
-    else if (in && down) {
-        font = button->s.pressed.font;
-        fg = button->s.pressed.fg;
-        bg = button->s.pressed.bg;
-    }
-    else if (in) {
-        font = button->s.hover.font;
-        fg = button->s.hover.fg;
-        bg = button->s.hover.bg;
-    }
-    else {
-        font = button->s.idle.font;
-        fg = button->s.idle.fg;
-        bg = button->s.idle.bg;
-    }
-
-    struct pos pos = {
-        .x = button->w.x,
-        .y = button->w.y + button->s.margin.h,
+        .icon = opts.icon,
+        .icon_active = opts.icon_active,
+        .icon_px = opts.icon_px,
+        .align = (opts.align != ui_align_start) ? opts.align : s->align,
+        .toggle = opts.toggle,
+        .checked = opts.toggle && opts.checked,
     };
 
-    struct str str = ui_str_str(&button->str);
-    unit text_w = str.len ? font_measure(font, str).w : 0;
+    struct dim d = ui_button_intrinsic(&btn);
+    btn.w = make_ui_widget(d);
+    btn.w.tabbable = true;
+    btn.w.ops = &ui_button_ops;
+    btn.w.id = opts.id;
+    btn.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();
+    return btn;
+}
 
-    switch (button->s.align)
-    {
+void ui_button_free(struct ui_button *btn)
+{
+    if (!btn) return;
+    ui_widget_free(&btn->w);
+    ui_str_free(&btn->str);
+    *btn = (struct ui_button) {0};
+}
 
-    case ui_align_left: {
-        pos.x += button->s.margin.w;
-        break;
-    }
+void ui_button_set_checked(struct ui_button *btn, bool checked)
+{
+    assert(btn);
+    btn->checked = btn->toggle && checked;
+}
 
-    case ui_align_center: {
-        pos.x += (button->w.w / 2) - (text_w / 2);
-        break;
-    }
+bool ui_button_checked(const struct ui_button *btn)
+{
+    assert(btn);
+    return btn->toggle && btn->checked;
+}
 
-    case ui_align_right: {
-        pos.x += button->w.w - button->s.margin.w - text_w;
-        break;
-    }
+bool ui_button_event(struct ui_button *btn)
+{
+    assert(btn);
+    if (!ui_widget_activate_event(&btn->w)) return false;
+    if (btn->toggle) btn->checked = !btn->checked;
+    return true;
+}
 
-    default: { assert(false); }
-    }
+static void ui_button_render_content(
+        const struct ui_button *btn,
+        render_layer layer,
+        const struct ui_button_state *bs,
+        bool active_checked)
+{
+    enum icon_id icon = (active_checked && icon_valid(btn->icon_active))
+        ? btn->icon_active
+        : btn->icon;
+    unit icon_sz = ui_button_icon_px(btn, icon);
+    struct str str = ui_str_str(&btn->str);
+
+    ui_widget_render_icon_text(layer, (struct ui_icon_text_opts) {
+        .box = btn->w.r,
+        .pad = make_dim((str.len && btn->align != ui_align_center) ? btn->s->pad.w : 0, 0),
+        .align = btn->align,
+        .icon = icon,
+        .icon_style = active_checked ? icon_style_filled : icon_style_outline,
+        .icon_px = icon_sz,
+        .gap = btn->s->gap,
+        .font = bs->font,
+        .text = str,
+        .fg = bs->fg,
+        .icon_tint = bs->fg,
+    });
+}
+
+void ui_button_render(struct ui_button *btn)
+{
+    assert(btn);
+    if (btn->w.w <= 0 || btn->w.h <= 0) return;
+
+    bool active_checked = !btn->w.disabled && btn->toggle && btn->checked;
+    const struct ui_button_style *palette = active_checked ? &ui_st.button.active : btn->s;
+
+    bool hover = ui_widget_hover(btn);
+    bool down = ui_capture_is(&btn->w) && hover;
+
+    const struct ui_button_state *bs = nullptr;
+    if (btn->w.disabled) bs = &btn->s->disabled;
+    else if (down)       bs = &palette->pressed;
+    else if (hover)      bs = &palette->hover;
+    else                 bs = &palette->idle;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
 
-    render_rect(layer_bg, button->w.r, (struct render_rect_opts) { .fill = bg });
-    if (str.len)
-        render_text(layer_fg, font, pos, str, (struct render_text_opts) { .fg = fg });
-    ui_widget_render_focus(layer_fg, button);
+    if (!rgba_is_nil(bs->bg) || !rgba_is_nil(bs->border)) {
+        render_rect(layer_bg, btn->w.r, (struct render_rect_opts) {
+            .fill = bs->bg,
+            .stroke = bs->border,
+            .stroke_width = rgba_is_nil(bs->border) ? 0.0f : 1.0f,
+            .radius = btn->s->radius,
+        });
+    }
 
+    ui_button_render_content(btn, layer_fg, bs, active_checked);
+    ui_widget_render_focus(layer_fg, btn, btn->s->radius);
     render_layer_pop();
 }

@@ -355,7 +355,7 @@ static void t_fonts_load_mem(void)
     const struct str probe = str_lit("iiii WWWW a\xC3\xA9\xE2\x82\xAC");
 
     // Load from memory and immediately close the source mapping to verify copy ownership.
-    struct mfile mf = mfile_open(path);
+    struct mfile mf = mfile_open(make_str_cstr(path));
     require_not_null(mf.ptr);
     require(expect_gt(mf.len, 0));
     enum font_face mem_face = font_load_mem((const uint8_t *) mf.ptr, mf.len);
@@ -567,6 +567,47 @@ static void t_fonts_invalid_utf8_safety(void)
     engine_test_end();
 }
 
+static void t_fonts_notdef_shared(void)
+{
+    engine_test_begin();
+
+    const struct font_spec spec = make_font(font_face_ui, 16);
+    struct font_metrics m = font_metrics(spec);
+    size_t base_list = fonts.glyphs.list.len;
+    size_t base_map = fonts.glyphs.map.len;
+
+    render_layer l = render_layer_push(1);
+    const struct rgba white = make_rgba(255, 255, 255, 255);
+
+    const struct font_glyph *first_notdef = fonts_glyph(spec, 0xE000);
+    require_not_null(first_notdef);
+    expect_eq(first_notdef->gid, 0U);
+
+    for (uint32_t cp = 0xE000; cp <= 0xE3E7; ++cp) {
+        char buf[4] = {0};
+        size_t n = str_utf8_encode(cp, buf);
+        struct str s = make_str(buf, n);
+
+        struct dim d = font_measure(spec, s);
+        expect_gt(d.w, 0);
+        expect_eq(d.h, m.line_h);
+        expect_eq(fonts_glyph(spec, cp), first_notdef);
+
+        render_text(l, spec, make_pos(10, 10), s,
+                (struct render_text_opts) { .fg = white });
+    }
+
+    const struct render_pass *pass = render_active_pass();
+    expect_eq(pass->buf[l].quads.len, 1000U);
+    expect(!fonts.atlas.full);
+    expect_eq(fonts.glyphs.list.len, base_list + 1);
+    expect_eq(fonts.glyphs.map.len, base_map + 1);
+
+    render_layer_pop();
+    render_clear();
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -586,4 +627,5 @@ static const struct test_case fonts_tests[] = {
     test_case(fonts_dpi_and_anisotropic_scale),
     test_case(fonts_oversized_glyph_and_recovery),
     test_case(fonts_invalid_utf8_safety),
+    test_case(fonts_notdef_shared),
 };

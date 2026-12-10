@@ -11,31 +11,34 @@ static void t_label_basics(void)
 {
     ui_test_begin();
 
-    struct ui_label lbl = ui_label_new(ui_str_c("hello"));
+    struct ui_label lbl = ui_label(.text = "hello");
     struct dim exp = font_measure(ui_st.label.base.font, str_lit("hello"));
     expect_eq(lbl.w.w, exp.w);
     expect_eq(lbl.w.h, exp.h);
     expect(!lbl.w.disabled);
+    expect(!lbl.w.tabbable);
 
-    struct ui_label fmt = ui_label_new_s(&ui_st.label.bold, ui_str_v(8));
+    struct ui_label fmt = ui_label(.str = ui_str_v(8), .variant = ui_label_bold);
     expect_eq(fmt.w.w, 8 * font_metrics(ui_st.label.bold.font).mono_w);
-    expect(font_spec_eq(fmt.s.font, ui_st.label.bold.font));
+    expect(font_spec_eq(fmt.s->font, ui_st.label.bold.font));
 
     strbuf_setf(ui_set(&fmt), "v=%d", 7);
     expect(!fmt.w.disabled);
     expect_str_eq(strbuf_cstr(&fmt.str.buf), "v=7");
 
-    ui_set_nil(&fmt);
+    ui_widget_disable(&fmt);
     expect(fmt.w.disabled);
-    expect_str_eq(strbuf_cstr(&fmt.str.buf), "nil");
 
     strbuf_setf(ui_set(&fmt), "v=%d", 9);
     expect(!fmt.w.disabled);
     expect_str_eq(strbuf_cstr(&fmt.str.buf), "v=9");
 
-    struct ui_layout layout = ui_test_layout();
-    ui_label_render(&lbl, &layout);
-    ui_label_render(&fmt, &layout);
+    lbl.w.r = make_rect(10, 10, lbl.w.size.w, lbl.w.size.h);
+    fmt.w.r = make_rect(10, 40, fmt.w.size.w, fmt.w.size.h);
+    ui_label_render(&lbl);
+    ui_label_render(&fmt);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
     render_clear();
 
     ui_label_free(&fmt);
@@ -43,31 +46,31 @@ static void t_label_basics(void)
     ui_test_end();
 }
 
-static void t_label_values(void)
+static void t_label_icons_and_variants(void)
 {
     ui_test_begin();
 
-    const struct ui_value items[] = {
-        { .user = 1, .str = "idle", .fg = rgba_white() },
-        { .user = 2, .str = "busy", .fg = rgba_yellow() },
-    };
+    struct ui_label icon_only = ui_label(.icon = icon_warn, .variant = ui_label_warn);
+    expect_eq(icon_only.w.w, ui_icon_sm);
+    expect_eq(icon_only.w.h, ui_icon_sm);
+    expect_eq(icon_only.s, &ui_st.label.warn);
 
-    struct ui_values values = ui_values_new(items, array_len(items));
-    struct ui_label lbl = ui_label_new(ui_str_v(6));
+    struct ui_label both = ui_label(.text = "Error", .icon = icon_error, .variant = ui_label_error);
+    struct dim td = font_measure(ui_st.label.error.font, str_lit("Error"));
+    expect_eq(both.w.w, ui_icon_sm + ui_gap_sm + td.w);
+    expect_eq(both.w.h, locus_max(ui_icon_sm, td.h));
 
-    ui_values_set(&values, &lbl, 2);
-    expect_str_eq(strbuf_cstr(&lbl.str.buf), "busy");
-    expect_eq(lbl.s.fg.r, rgba_yellow().r);
-    expect_eq(lbl.s.fg.g, rgba_yellow().g);
+    icon_only.w.r = make_rect(0, 0, icon_only.w.size.w, icon_only.w.size.h);
+    both.w.r = make_rect(0, 30, both.w.size.w + 20, both.w.size.h);
+    both.align = ui_align_center;
+    ui_label_render(&icon_only);
+    ui_label_render(&both);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
 
-    ui_values_set(&values, &lbl, 999);
-    expect_str_eq(strbuf_cstr(&lbl.str.buf), "nil");
-
-    ui_label_free(&lbl);
-    ui_values_free(&values);
-    expect_eq(values.len, 0);
-    expect_null(values.list);
-
+    ui_label_free(&both);
+    ui_label_free(&icon_only);
     ui_test_end();
 }
 
@@ -78,10 +81,10 @@ static void t_label_proportional(void)
     struct font_spec font = ui_st.label.base.font;
     struct font_metrics m = font_metrics(font);
 
-    struct ui_label narrow = ui_label_new(ui_str_c("iiii"));
-    struct ui_label wide = ui_label_new(ui_str_c("WWWW"));
-    struct ui_label zeroes = ui_label_new(ui_str_c("00WW"));
-    struct ui_label slot = ui_label_new(ui_str_v(4));
+    struct ui_label narrow = ui_label(.text = "iiii");
+    struct ui_label wide = ui_label(.text = "WWWW");
+    struct ui_label zeroes = ui_label(.text = "00WW");
+    struct ui_label slot = ui_label(.str = ui_str_v(4));
 
     expect_eq(narrow.w.w, font_measure(font, str_lit("iiii")).w);
     expect_eq(wide.w.w, font_measure(font, str_lit("WWWW")).w);
@@ -91,10 +94,12 @@ static void t_label_proportional(void)
     expect_eq(narrow.w.h, m.line_h);
     expect_eq(slot.w.h, m.line_h);
 
-    struct ui_layout layout = ui_test_layout();
-    ui_label_render(&narrow, &layout);
-    ui_label_render(&wide, &layout);
-    ui_label_render(&zeroes, &layout);
+    narrow.w.r = make_rect(0, 0, narrow.w.w, narrow.w.h);
+    wide.w.r = make_rect(0, 20, wide.w.w, wide.w.h);
+    zeroes.w.r = make_rect(0, 40, zeroes.w.w, zeroes.w.h);
+    ui_label_render(&narrow);
+    ui_label_render(&wide);
+    ui_label_render(&zeroes);
     expect_eq(render_layer_push(1), 0);
     render_layer_pop();
     render_clear();
@@ -113,6 +118,6 @@ static void t_label_proportional(void)
 
 static const struct test_case label_tests[] = {
     test_case(label_basics),
-    test_case(label_values),
+    test_case(label_icons_and_variants),
     test_case(label_proportional),
 };
