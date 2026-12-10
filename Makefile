@@ -405,12 +405,8 @@ afl-%: $(PREFIX)/afl/test/%
 		echo "error: CASE=<test_case> is required (e.g. make afl-utils CASE=token_fuzz)" >&2; \
 		exit 2; \
 	fi
-	@mkdir -p $(PREFIX)/afl/in/$(CASE) $(PREFIX)/afl/out/$(CASE)
-	@if [ -d "test/corpus/$(CASE)" ] && [ -n "$$(ls -A test/corpus/$(CASE) 2>/dev/null)" ]; then \
-		cp -f test/corpus/$(CASE)/* $(PREFIX)/afl/in/$(CASE)/; \
-	elif [ -z "$$(ls -A $(PREFIX)/afl/in/$(CASE) 2>/dev/null)" ]; then \
-		printf '\0' > $(PREFIX)/afl/in/$(CASE)/seed; \
-	fi
+	@mkdir -p $(PREFIX)/afl/out/$(CASE)
+	@./scripts/afl-seeds.sh $(CASE) $(PREFIX)/afl/in/$(CASE)
 	@echo -e "\e[32m[afl]\e[0m $@ ($(CASE))"
 	@$(AFL_ENV) afl-fuzz -i $(PREFIX)/afl/in/$(CASE) -o $(PREFIX)/afl/out/$(CASE) $(if $(filter -t -t%,$(AFL_ARGS)),,$(if $(AFL_TIMEOUT),-t $(AFL_TIMEOUT))) $(AFL_ARGS) -- $< --afl -x $(CASE)
 

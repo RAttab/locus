@@ -18,6 +18,27 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## Fuzz — Fuzzer Invariant Hardening
+
+- **`[neon]` Strengthen fuzzer invariants across all modules (`test`)**:
+  - Audit every `test_fuzz_case` across [`test/utils/`](../test/utils_test.c)
+    (`avl`, `bits`, `color`, `config`, `hset`, `htable`, `image`, `ring`, `str`,
+    `token`), [`test/geom/`](../test/geom_test.c) (`bool`, `curve`, `path`,
+    `tri`, `vis`), [`test/engine/`](../test/engine_test.c) (`render`),
+    [`test/ui/`](../test/ui_test.c) (`focus`, `layout`, `widgets_fuzz`), and
+    [`test/ux/`](../test/ux_test.c) (`ux`, `script`), moving beyond crash-only
+    checks to semantic invariants (following the `test/ui/` widget fuzzer
+    pattern).
+  - Add differential/shadow models, round-trip & metamorphic/idempotency checks
+    (e.g. parse -> format -> re-parse, layout/render twice, boolean/visibility/
+    triangulation algebraic & area/containment checks), balanced stack and
+    post-teardown resource/state leak assertions, zero unexpected `stderr` on
+    valid paths, and multi-event/burst stress ops.
+  - Fix any defects exposed and verify with `make check`, `make fuzz`, and
+    `make fuzz-san`.
+
+---
+
 ## Editor — Locus Editor Roadmap (Post-Foundation)
 
 *Parked until foundation stages above are complete:*
@@ -58,3 +79,26 @@ section when empty). Tasks are tagged by execution tier (see
   `.locus` `utils/config` S-expression schema in `docs/format.md`, wire command
   history + toolbar New/Open/Save, and implement print-DPI PNG + VTT wall/light
   export.
+- **Shader compiler stats parser & diagnostics (`engine`)**: Intercept
+  `GL_DEBUG_SOURCE_SHADER_COMPILER` `Shader Stats:` notifications in
+  [`src/engine/engine.c`](../src/engine/engine.c), parse register/scratch/wave/loop
+  metrics (e.g. Mesa RadeonSI), emit warnings on regressions (register spills,
+  non-zero scratch, low wave occupancy), and suppress noisy raw info lines in
+  favor of a summarized stats report (e.g. via a debug/CLI flag).
+- **Consistent `engine_has_gl()` handling across render calls (`engine`)**: Audit
+  every `render_*`, `render_target_*`, `render_light_*`, `render_tex_*`,
+  `font_*`, and `icon_*` entry point so non-GL mock mode (`!engine_has_gl()`)
+  follows one uniform contract—staging CPU command/state work consistently
+  (instead of mixing early no-ops, synthetic texture IDs, and arbitrary
+  placeholder draws like `render_light_composite()`), with explicit tests
+  covering each entry point under `engine_test_init()`.
+- **`[design]` Design pass on `utils/fs` (`utils`)**: Comprehensive API and
+  contract review of [`src/utils/fs.h`](../src/utils/fs.h) / [`.c`](../src/utils/fs.c)
+  so it serves as Locus's sole filesystem/path library: unify error-handling
+  semantics (replacing remaining `fail*` aborts like `file_len*`/`file_exists`/
+  `file_truncate`/`file_tmp_swap` with explicit fallible returns or clearly
+  separated `_or_fail` helpers), retire or redesign unused legacy Legion APIs
+  (`mfilew_*`, `mfile_writer_*`), evaluate atomic read/write helpers (sharing
+  the `.tmp` + rename path used by `utils/image.c` and `utils/config.c`),
+  `mkdir -p` / recursive directory walk / canonicalization (`realpath` / `..`
+  collapse), and add a `fs_fuzz` harness covering path manipulation edge cases.

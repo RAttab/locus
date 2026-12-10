@@ -59,3 +59,42 @@ If profiling large outdoor maps (`> 100` sun-visible walls, or massive full-scre
 - **Caveats to account for**:
   - **Shadow-box projection bounds**: For finite-height walls under sun elevation `θ`, the extruded shadow box extends `(h_w / tan(θ))` along `(cos φ, sin φ)` (plus angular penumbra pad `tan(β_sun)`). Infinite walls (`h_w = ∞`) extend to the viewport edge along the sun vector.
   - **CPU culling cost vs. payoff**: Only worth activating above a wall-count threshold (e.g., `> 64` sun-visible walls); below that, a flat culled list avoids tile-binning overhead and keeps cache locality high.
+
+---
+
+## Shader Fuzzing (`engine` / GLSL)
+
+If math-heavy shaders ([`light_accum.frag`](../res/shaders/light_accum.frag), [`light_ao.frag`](../res/shaders/light_ao.frag), [`light_composite.frag`](../res/shaders/light_composite.frag), [`quad_prim.frag`](../res/shaders/quad_prim.frag)) accumulate complex branches, root-finders, or raymarching loops that unit tests and `RGBA8` `render_fuzz` cannot reliably stress:
+
+- **Mechanism**: Add headless shader fuzz harnesses (`light_fuzz`, `prim_shader_fuzz`) rendering into tiny (`16×16` or `32×32`) floating-point FBOs (`GL_RGBA16F` / `GL_RGBA32F`) under `llvmpipe`, reading back `GL_FLOAT` pixels via `glReadPixels`, and asserting shader-level invariants:
+  - **Numeric hygiene**: Every output channel is finite (`isfinite`, catching `NaN`/`±Inf` that `RGBA8` targets silently clamp), HDR radiance is non-negative, premultiplied `quad_prim` output satisfies `0 <= rgb <= a <= 1`, and AO/tone-mapped composite stays in `[0, 1]`.
+  - **Edge-case stress**: Fuzz degenerate geometry and parameters—zero-length or light-coincident walls, `source_radius >= dist`, `radius == core_radius`, extreme sun elevations (`0°` / `90°`), extreme ellipse aspect ratios in Eberly's `sd_ellipse` solver, huge corner radii, and tiny/non-power-of-two viewports—while verifying bounded frame time (catching runaway DDA/mip-march loops).
+  - **Metamorphic properties**: Adding an opaque occluder never brightens a receiver; zero-intensity/zero-radius lights contribute zero delta; axis-symmetric inputs produce symmetric pixels.
+  - **Optional GLSL coverage feedback for AFL++**: Because AFL only instruments CPU object code and is blind to branches inside `llvmpipe`-JIT'd GLSL, a test-only preprocessor pass can instrument GLSL branches with `atomicOr` into a small `std430` SSBO (OpenGL 4.5) and fold the hit bitmap into AFL's shared-memory edge map after draw completion.
+- **Caveats to account for**:
+  - **`llvmpipe` vs. real GPU divergence**: Software `llvmpipe` catches algorithmic `NaN`/divide-by-zero/branch bugs, but differs from hardware drivers on FP16 subnormals, `pow(0, 0)`, and undefined `inversesqrt`/`atan(0, 0)` behavior—worth pairing with periodic hardware-GPU runs (without `LIBGL_ALWAYS_SOFTWARE=1`) and `glslang` / SPIR-V validation.
+  - **Throughput budget**: Even at `16×16`, GL draw + `glReadPixels` sync limits persistent-mode throughput to tens/hundreds of execs/s, so batch multiple fuzzed scenes or tile many independent test quads into a single FBO draw + single readback per fuzz iteration.
+  - **No `RGBA8` masking**: Standard `GL_RGBA8` targets mask `NaN`s and out-of-range values during fixed-point conversion; always attach a float render target when asserting shader numeric invariants.
+
+---
+
+## Full `ui_widget_ops.event` Dispatch with Latched Queries (`ui`)
+
+Right now [`ui_layout_event()`](../src/ui/ui_layout.c) only auto-dispatches structural controls (`ui_section` via `ops->event` and `.scroll` containers post-order via `ui_layout_scroll_event()`). If future editor inspector panels grow to 20–40 interactive controls where manual `ui_<w>_event()` polling becomes error-prone:
+
+- **Mechanism**: Wire `ops->event` on all interactive widgets (`ui_button`, `ui_slider`, `ui_checkbox`, `ui_input`, `ui_dropdown`, `ui_color`, `ui_list`, `ui_tree`, `ui_tabs`, `ui_splitter`) and latch each widget's per-frame trigger (`clicked`, `changed`, `submitted`, `selected`, `activated`) so `ux` views only query pure getters (`ui_button_clicked(&b)`, `ui_slider_changed(&s)`), eliminating forgotten `(void) ui_*_event()` calls and `||` short-circuit bugs.
+- **Caveats to account for**:
+  - **Stale latch hygiene**: Every latched result must be cleared at the start of `ui_layout_event()` AND inside `ops->deactivate()` / `ui_panel_hide()` so hiding a panel or switching tabs on the frame a control fired never replays a stale trigger when re-shown.
+  - **Pre-widget interception**: Views that intercept raw keys/clicks before child widgets consume them (e.g., `Ctrl+L` or `Escape` in [`ui_file_dialog.c`](../src/ui/ui_file_dialog.c)) need a pre-pass or priority shortcut hook before `ui_layout_event()` consumes events.
+
+---
+
+## Image Preview Pane in `ui_file_dialog` (`ui` / `utils/image`)
+
+If browsing folders of TTRPG battlemaps, tokens, and texture stamps in [`ui_file_dialog`](../src/ui/ui_file_dialog.h) becomes slow or error-prone by filename alone:
+
+- **Mechanism**: Add an optional right-hand preview pane inside [`ui_file_dialog.c`](../src/ui/ui_file_dialog.c) (controlled via `bool preview` in `ui_file_dialog_opts`, hidden in `ui_file_folder` mode) backed by a small `ui_image` widget rendering an aspect-fitted thumbnail over a checkerboard backdrop plus mono metadata (`W × H px`, size, DPI). When a PNG/WebP/JPEG (`image_detect_ext()` in [`src/utils/image.h`](../src/utils/image.h)) is selected, debounce ~80–100 ms via `engine_wake_at()`, decode and box-filter downscale to thumbnail size (`<= 512px`) on a background `worker_spawn()` thread ([`src/engine/threads.h`](../src/engine/threads.h)), then poll `worker_done()` on the main thread to upload via `render_tex_alloc()` and draw via `render_tex()` ([`src/engine/render.h`](../src/engine/render.h)).
+- **Caveats to account for**:
+  - **CPU downscaling**: [`src/utils/image.c`](../src/utils/image.c) needs a compact box-filter downscaler so browsing 4K–8K map images never uploads full-resolution textures to the GPU just to paint a ~200 px preview (also reusable by the Asset DB).
+  - **Worker lifecycle & stale completions**: Track a monotonic request generation and join/discard in-flight workers cleanly on selection change, `ui_file_dialog_close()`, and `ui_file_dialog_free()`; cap decoded file size (e.g., 16–32 MiB) and render a muted `"Preview unavailable"` placeholder on decode failure without logging `stderr` noise.
+  - **AFL++ & test determinism**: Keep preview opt-in (or skip background thread spawning in non-GL test mode) so `file_dialog_fuzz` stays deterministic and avoids spawning worker threads inside AFL++ persistent children.

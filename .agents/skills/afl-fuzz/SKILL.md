@@ -1,6 +1,6 @@
 ---
 name: afl-fuzz
-description: Builds and runs coverage-guided AFL++ fuzzing campaigns against Locus's persistent-mode test harnesses, triages crashes and hangs under ASan/UBSan/Valgrind, and captures regression cases. Use when running AFL++ campaigns, inspecting fuzz coverage/stats, or debugging AFL++ forkserver timeouts and crashes.
+description: Builds and runs coverage-guided AFL++ fuzzing campaigns and multi-round fuzz-fix loops against Locus's persistent-mode test harnesses, triages crashes and hangs under ASan/UBSan/Valgrind, and captures regression cases. Use when running AFL++ campaigns or fuzz-fix loops, inspecting fuzz coverage/stats, or debugging AFL++ forkserver timeouts and crashes.
 ---
 
 # AFL++ Fuzzing
@@ -30,7 +30,7 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
 
 ## Running Campaigns
 
-`Makefile` wires `AFL_SKIP_CPUFREQ=1`, `LIBGL_ALWAYS_SOFTWARE=1` (forcing Mesa `llvmpipe` instead of `/dev/dri/renderD*` hardware DRM for headless GL harnesses), `ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0`, `UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1`, per-case `-t <ms>+` timeouts via `AFL_TIMEOUT` (`1000+` for `ux_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` default), seed copy from `test/corpus/<case>/` (falling back to a `\0` seed), and output to `build/afl/out/<case>/default/`.
+`Makefile` wires `AFL_SKIP_CPUFREQ=1`, `LIBGL_ALWAYS_SOFTWARE=1` (forcing Mesa `llvmpipe` instead of `/dev/dri/renderD*` hardware DRM for headless GL harnesses), `ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0`, `UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1`, per-case `-t <ms>+` timeouts via `AFL_TIMEOUT` (`1000+` for `ux_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` default), seed copy from `test/corpus/<case>/` (falling back to deterministic 1/16/64/256-byte seeds), and output to `build/afl/out/<case>/default/`.
 
 - **Single time-boxed run** (`AFL_NO_UI=1` suppresses TUI escape noise; `-V <secs>` sets duration; `-b <cpu>` pins a core; override `-t` with `AFL_TIMEOUT=<ms>+` or `AFL_ARGS="-t ..."`):
   ```sh
@@ -72,6 +72,37 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
    afl-tmin -i <crash_file> -o /tmp/min_crash -- build/afl/test/<mod> -x <case> --input @@
    ```
 5. **Fix & lock in**: Fix the root cause, add a minimal deterministic regression case (or corpus seed in `test/corpus/<case>/`), verify the regression fails on the unfixed code, then re-run `make afl-build` and a verification AFL++ run on the affected case.
+
+## Fuzz-Fix Loop
+
+When asked to run a time-boxed AFL++ fuzz-fix loop (for example, 1–2 hours, optionally followed by `sleep-after-task`), run an iterative **build → parallel fuzz → triage & fix → rebuild → resume** loop sized to the requested wall-clock budget:
+
+1. **Pre-flight**:
+   - Check `cat /proc/sys/kernel/core_pattern` (`core`), core count (`nproc`), and `make fuzz-list`.
+   - Check whether `build/afl/out/<case>/default/crashes/` has stale crash files from prior sessions (archive or clear them once fixed so new crashes in the current run are unambiguous).
+   - Build all instrumented targets once upfront (`make afl-build` or `make TEST="<mods>" afl-build`).
+2. **Select targets & core pinning**:
+   - Prioritize cases exercising recently changed code (e.g., `ui`, `ux`, `engine`, plus touched `utils`/`geom` cases), expanding to additional cases if spare cores are available.
+   - Pin each campaign to a distinct CPU core via `-b <cpu>`, keeping a few cores free for the OS/desktop (e.g., up to `nproc - 4`).
+   - For slow harnesses (`ux_fuzz`, `render_fuzz`, `script_fuzz`) when spare cores exist, optionally pair a primary (`-M default`) with secondary workers (`-S s1`, `-S s2`, ...) under the same output dir.
+3. **Escalating multi-round schedule**:
+   - Reserve the last ~10–15 minutes of the total wall-clock budget for final triage, cleanup, and verification.
+   - **Round 1 (quick triage blitz)**: Run ~10–15 min (`-V 600`–`900`) when code has just changed to surface shallow crashes quickly, or ~25–30 min (`-V 1500`–`1800`) if the suite is already clean.
+   - **Round 2+ (deepening)**: Resume with `AFL_AUTORESUME=1` so corpus and coverage carry over, stepping up to ~30–50 min rounds (`-V 1800`–`3000`) until the remaining budget is consumed.
+   - Launch all campaigns in a round in parallel with `AFL_NO_UI=1`, `WaitMsBeforeAsync: 500`, and `NotificationTimeoutSeconds` set slightly above `-V` (e.g., `-V + 300`), and wait reactively for completion notifications (never poll or `sleep`).
+4. **Between-round triage, fix, and rebuild**:
+   - Wait until **all** running `afl-fuzz` processes in the round have exited before rebuilding any binary.
+   - Collect stats from `build/afl/out/<case>/default/fuzzer_stats` and inspect `crashes/` and `hangs/` on every target (check actual files on disk, not just cumulative `saved_crashes` under `AFL_AUTORESUME=1`).
+   - If crashes or hangs are found:
+     1. Replay under `san-<mod>` (and `valgrind-<mod>` if needed) with `TEST_ARGS="-x <case> --input <file>"`.
+     2. Deduplicate and fix every root cause (keep fixes clean and minimal).
+     3. Add a deterministic regression test (or corpus seed under `test/corpus/<case>/`) for each bug.
+     4. Verify fixes with `make check && make fuzz-san`, then remove fixed crash files from `build/afl/out/<case>/default/crashes/` and rebuild the affected `afl-build` targets before starting the next round.
+   - If a round is 100% clean, skip the rebuild and immediately launch the next `AFL_AUTORESUME=1` round for the remaining budget.
+5. **Final gate & summary**:
+   - Remove stray `core.*` files (`rm -f core.*`).
+   - Run `make check && make fuzz-san` (and `make analyze` if any code was modified).
+   - Report a concise table of per-case stats (`execs_done`, `execs_per_sec`, `corpus_count`, `bitmap_cvg`, `crashes`, `hangs`) plus all bugs fixed and regression tests added.
 
 ## Cleanup & Verification
 

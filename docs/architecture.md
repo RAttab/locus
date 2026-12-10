@@ -13,9 +13,9 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 ├── Makefile               # Build, shader checks, test/san/valgrind/fuzz/afl/analyze rules
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
-├── .agents/skills/        # Agent playbooks (new-test, add-resource, new-view, ui-capture)
-├── scripts/               # Maintenance scripts (update-glad.sh, update-icons.py, check-docs.sh)
-├── docs/                  # Project, architecture, build, style, copy, todo, ideas docs
+├── .agents/skills/        # Agent playbooks (stage-loop, debug, code-review, sync-docs, backlog, new-test, afl-fuzz, add-resource, new-view, ui-capture)
+├── scripts/               # Maintenance scripts (afl-seeds.sh, update-glad.sh, update-icons.py, check-docs.sh)
+├── docs/                  # Project, architecture, build, style, visual, copy, todo, ideas docs
 ├── algos/                 # Self-contained offline HTML math/algorithm learning guides
 ├── res/                   # Fonts, UI icon atlas, and GLSL shaders (embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
@@ -47,7 +47,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
 | **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
-| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
+| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_light`, `ux_script` S-expression automation, slot/shortcut routing, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
@@ -228,7 +228,13 @@ Task-specific playbooks live under `.agents/skills/`:
 
 | Skill | Scope |
 | :--- | :--- |
+| [`stage-loop`](../.agents/skills/stage-loop/SKILL.md) | End-to-end roadmap stage execution, `[design]` approval gate, subagent checkpoints, review gate, and `--no-ff` merge. |
+| [`debug`](../.agents/skills/debug/SKILL.md) | `pro`-model diagnosis and fixes for non-trivial bugs, fuzz/AFL failures, sanitizer crashes, and hangs. |
+| [`code-review`](../.agents/skills/code-review/SKILL.md) | Three-track pre-gate and on-demand code review checklists (Correctness, Integration/Reuse, Simplification). |
+| [`sync-docs`](../.agents/skills/sync-docs/SKILL.md) | Synchronizing markdown docs and workspace skills with code changes and verifying relative links. |
+| [`backlog`](../.agents/skills/backlog/SKILL.md) | Adding, updating, or promoting actionable TODOs in `docs/todo.md` and parked notes in `docs/ideas.md`. |
 | [`new-test`](../.agents/skills/new-test/SKILL.md) | Adding module/component unit tests, fuzzers, AFL targets, and mutation checks. |
+| [`afl-fuzz`](../.agents/skills/afl-fuzz/SKILL.md) | Coverage-guided AFL++ campaigns, multi-round fuzz-fix loops, and crash/hang triage. |
 | [`add-resource`](../.agents/skills/add-resource/SKILL.md) | Adding `#embed` fonts, UI icons, or shaders and validating with `make icons` / `make shaders` / `make check`. |
 | [`new-view`](../.agents/skills/new-view/SKILL.md) | Creating `ux` views, slot vs. fixed-chrome layout, focus registration, and `ux_elem_fn`. |
 | [`ui-capture`](../.agents/skills/ui-capture/SKILL.md) | Headless EGL screenshots, S-expression automation scripts, and visual inspection. |
