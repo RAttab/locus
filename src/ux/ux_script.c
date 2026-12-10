@@ -48,14 +48,12 @@ static bool ux_script_resolve_view(struct reader *in, struct str sym, enum ux_vi
 {
     enum ux_view view = ux_view_parse(sym);
     if (!view) {
-        reader_errf(in, "unknown ux view '%.*s'",
-                (int) locus_min(sym.len, (size_t) 64), sym.str);
+        reader_errf(in, "unknown ux view '%.*s'", str_fmt_n(sym, 64));
         return false;
     }
 
     if (ux.views[view].view != view) {
-        reader_errf(in, "ux view '%.*s' is not registered",
-                (int) locus_min(sym.len, (size_t) 64), sym.str);
+        reader_errf(in, "ux view '%.*s' is not registered", str_fmt_n(sym, 64));
         return false;
     }
 
@@ -76,8 +74,7 @@ static bool ux_script_read_slot(struct reader *in, enum ux_slot *out)
 
     enum ux_slot slot = ux_slot_parse(sym);
     if (!slot) {
-        reader_errf(in, "unknown ux slot '%.*s'",
-                (int) locus_min(sym.len, (size_t) 64), sym.str);
+        reader_errf(in, "unknown ux slot '%.*s'", str_fmt_n(sym, 64));
         return false;
     }
 
@@ -118,8 +115,7 @@ static bool ux_script_read_pos(struct ux_script_ctx *ctx, struct reader *in, str
     struct str view_str = split.ok ? split.head : target;
     struct str elem = split.ok ? split.tail : str_lit("panel");
     if (split.ok && !elem.len) {
-        reader_errf(in, "empty ux element in '%.*s'",
-                (int) locus_min(target.len, (size_t) 64), target.str);
+        reader_errf(in, "empty ux element in '%.*s'", str_fmt_n(target, 64));
         return false;
     }
 
@@ -138,7 +134,7 @@ static bool ux_script_read_pos(struct ux_script_ctx *ctx, struct reader *in, str
     struct pos p = {0};
     if (!ux_elem_pos(view, elem, &p)) {
         reader_errf(in, "unknown or hidden ux element '%s.%.*s'",
-                ux_view_str(view), (int) locus_min(elem.len, (size_t) 64), elem.str);
+                ux_view_str(view), str_fmt_n(elem, 64));
         return false;
     }
 
@@ -149,7 +145,7 @@ static bool ux_script_read_pos(struct ux_script_ctx *ctx, struct reader *in, str
     return true;
 }
 
-static bool ux_script_read_button(struct reader *in, uint8_t *out)
+static bool ux_script_read_button(struct reader *in, enum ev_button_code *out)
 {
     static const struct reader_table tbl[] = {
         { str_lit("left"),   ev_button_left },
@@ -158,7 +154,7 @@ static bool ux_script_read_button(struct reader *in, uint8_t *out)
     };
     uint64_t val = 0;
     if (!reader_table(in, tbl, array_len(tbl), &val)) return false;
-    *out = (uint8_t) val;
+    *out = (enum ev_button_code) val;
     return true;
 }
 
@@ -188,8 +184,7 @@ static bool ux_script_read_key(struct reader *in, uint16_t *out)
 
         unsigned char c = s.len == 1 ? (unsigned char) s.str[0] : 0;
         if (s.len != 1 || c < 32 || c > 126) {
-            reader_errf(in, "invalid key string '%.*s'",
-                    (int) locus_min(s.len, (size_t) 64), s.str);
+            reader_errf(in, "invalid key string '%.*s'", str_fmt_n(s, 64));
             return false;
         }
 
@@ -232,8 +227,7 @@ static bool ux_script_read_key(struct reader *in, uint16_t *out)
         return true;
     }
 
-    reader_errf(in, "unknown key '%.*s'",
-            (int) locus_min(sym.len, (size_t) 64), sym.str);
+    reader_errf(in, "unknown key '%.*s'", str_fmt_n(sym, 64));
     return false;
 }
 
@@ -275,7 +269,7 @@ static bool ux_script_cmd_button(struct ux_script_ctx *ctx, struct reader *in)
     if (!reader_table(in, state_tbl, array_len(state_tbl), &state_val))
         return false;
 
-    uint8_t btn = 0;
+    enum ev_button_code btn = ev_button_left;
     enum ev_mods mods = ev_mods_nil;
     if (!ux_script_read_button(in, &btn) || !ux_script_read_mods(in, &mods) || !reader_close(in))
         return false;
@@ -415,7 +409,7 @@ static bool ux_script_cmd_frame(struct ux_script_ctx *ctx, struct reader *in)
 
 static bool ux_script_cmd_click(struct ux_script_ctx *ctx, struct reader *in)
 {
-    uint8_t btn = 0;
+    enum ev_button_code btn = ev_button_left;
     struct pos pos = {0};
     enum ev_mods mods = ev_mods_nil;
     if (!ux_script_read_button(in, &btn) || !ux_script_read_pos(ctx, in, &pos) ||
@@ -452,7 +446,7 @@ static bool ux_script_cmd_press(struct ux_script_ctx *ctx, struct reader *in)
 
 static bool ux_script_cmd_drag(struct ux_script_ctx *ctx, struct reader *in)
 {
-    uint8_t btn = 0;
+    enum ev_button_code btn = ev_button_left;
     struct pos pos0 = {0}, pos1 = {0};
     if (!ux_script_read_button(in, &btn) || !ux_script_read_pos(ctx, in, &pos0) ||
         !ux_script_read_pos(ctx, in, &pos1))
@@ -500,7 +494,7 @@ static bool ux_script_cmd_shot(struct ux_script_ctx *ctx, struct reader *in)
     if (has_dpi && !reader_i64(in, &dpi)) return false;
     if (!reader_close(in)) return false;
 
-    if (!path.len || memchr(path.str, '\0', path.len)) {
+    if (!path.len || str_has_char(strbuf_str(&path), '\0')) {
         reader_err(in, "invalid screenshot path");
         return false;
     }
@@ -576,8 +570,7 @@ static bool ux_script_exec(struct ux_script_ctx *ctx, struct reader *in, struct 
             return cmds[i].fn(ctx, in);
     }
 
-    reader_errf(in, "unknown script command '%.*s'",
-            (int) locus_min(cmd.len, (size_t) 64), cmd.str);
+    reader_errf(in, "unknown script command '%.*s'", str_fmt_n(cmd, 64));
     return false;
 }
 

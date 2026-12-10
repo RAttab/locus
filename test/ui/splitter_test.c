@@ -77,10 +77,10 @@ static void t_splitter_measure_and_render(void)
     unit w = 200;
     struct ui_splitter vdiv = ui_splitter(.dir = ui_dir_row, .target = &w);
     struct ui_splitter hdiv = ui_splitter(.dir = ui_dir_col, .target = &w);
-    expect_eq(vdiv.w.size.w, ui_st.metric.splitter_hit);
+    expect_eq(vdiv.w.size.w, ui_splitter_hit);
     expect_eq(vdiv.w.size.h, 1);
     expect_eq(hdiv.w.size.w, 1);
-    expect_eq(hdiv.w.size.h, ui_st.metric.splitter_hit);
+    expect_eq(hdiv.w.size.h, ui_splitter_hit);
 
     vdiv.w.r = make_rect(100, 0, 6, 120);
     hdiv.w.r = make_rect(0, 100, 120, 6);

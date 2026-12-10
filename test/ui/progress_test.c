@@ -15,8 +15,8 @@ static void t_progress_determinate_and_clamp(void)
     struct ui_progress p = ui_progress(.value = 0.5f, .id = "prog");
     expect(!p.indeterminate);
     expect_near(p.value, 0.5f, 1e-6);
-    expect_eq(p.w.size.h, ui_st.metric.progress_h);
-    expect_eq(p.w.size.w, ui_layout_inf);
+    expect_eq(p.w.size.h, ui_progress_h);
+    expect_gt(p.w.size.w, 0);
 
     ui_progress_set(&p, 1.5f);
     expect(!p.indeterminate);
@@ -43,7 +43,7 @@ static void t_progress_determinate_and_clamp(void)
     render_clear();
 
     expect_eq(p.w.r.w, 200);
-    expect_eq(p.w.r.h, ui_st.metric.progress_h);
+    expect_eq(p.w.r.h, ui_progress_h);
     expect_eq(engine_test_take_wake(), 0);
 
     ui_layout_free_widgets(&tree);
@@ -59,7 +59,7 @@ static void t_progress_indeterminate_wake(void)
     ui_layout_tree_init(&tree, nullptr);
 
     struct ui_progress p = ui_progress(.indeterminate = true);
-    ui_block blk = ui_block_nil;
+    ui_node blk = ui_node_nil;
     ui_layout_build_tree(&tree) {
         ui_col(.handle = &blk, .align = ui_align_stretch) {
             ui_item(&p);
@@ -84,13 +84,13 @@ static void t_progress_indeterminate_wake(void)
 
     // Hidden parent block does NOT schedule wakeup.
     ui_widget_show(&p.w);
-    ui_block_visible(&tree, blk, false);
+    ui_node_visible(&tree, blk, false);
     ui_progress_render(&p);
     render_clear();
     expect_eq(engine_test_take_wake(), 0);
 
     // Switching back to determinate stops scheduling wakeups.
-    ui_block_visible(&tree, blk, true);
+    ui_node_visible(&tree, blk, true);
     ui_progress_set_indeterminate(&p, false);
     ui_layout_render(&tree, make_rect(0, 0, 180, 40));
     render_clear();

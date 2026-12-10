@@ -21,15 +21,15 @@ struct ui_color_pop_rects
 static struct dim ui_color_pop_measure(const struct ui_color *c)
 {
     const struct ui_color_style *s = c->s;
-    unit gap = ui_st.gap.md;
+    unit gap = ui_gap_md;
     unit w = s->pop_sv_w + s->pop_pad.w * 2;
     unit h = s->pop_pad.h * 2 + s->pop_sv_h + gap + s->pop_bar_h + gap;
     if (c->alpha) h += s->pop_bar_h + gap;
-    h += s->swatch_sz + gap + ui_st.metric.row_h + gap + s->pop_preset_sz;
+    h += s->swatch_sz + gap + ui_row_h + gap + s->pop_preset_sz;
 
     if (c->presets && c->presets_len > 0) {
         size_t rows = u64_ceil_div(c->presets_len, ui_color_recent_cap);
-        h += (unit) rows * s->pop_preset_sz + (unit) (rows - 1) * ui_st.gap.sm + gap;
+        h += (unit) rows * s->pop_preset_sz + (unit) (rows - 1) * ui_gap_sm + gap;
     }
 
     return make_dim(w, h);
@@ -42,7 +42,7 @@ static struct ui_color_pop_rects ui_color_pop_layout(const struct ui_color *c)
     unit x = pr.x + s->pop_pad.w;
     unit y = pr.y + s->pop_pad.h;
     unit w = s->pop_sv_w;
-    unit gap = ui_st.gap.md;
+    unit gap = ui_gap_md;
 
     struct ui_color_pop_rects lo = {0};
     lo.sv = make_rect(x, y, w, s->pop_sv_h);
@@ -61,19 +61,19 @@ static struct ui_color_pop_rects ui_color_pop_layout(const struct ui_color *c)
     y += s->swatch_sz + gap;
 
     size_t n_ch = c->alpha ? 4 : 3;
-    unit s_gap = ui_st.gap.sm;
+    unit s_gap = ui_gap_sm;
     unit sw = (w - (unit) (n_ch - 1) * s_gap) / (unit) n_ch;
     for (size_t i = 0; i < n_ch; ++i) {
         unit sx = x + (unit) i * (sw + s_gap);
         unit rw = (i + 1 == n_ch) ? (x + w - sx) : sw;
-        lo.sliders[i] = make_rect(sx, y, rw, ui_st.metric.row_h);
+        lo.sliders[i] = make_rect(sx, y, rw, ui_row_h);
     }
-    y += ui_st.metric.row_h + gap;
+    y += ui_row_h + gap;
 
     if (c->presets && c->presets_len > 0) {
         lo.presets_pos = make_pos(x, y);
         size_t rows = u64_ceil_div(c->presets_len, ui_color_recent_cap);
-        y += (unit) rows * s->pop_preset_sz + (unit) (rows - 1) * ui_st.gap.sm + gap;
+        y += (unit) rows * s->pop_preset_sz + (unit) (rows - 1) * ui_gap_sm + gap;
     }
 
     lo.recent_pos = make_pos(x, y);
@@ -85,8 +85,8 @@ static struct rect ui_color_swatch_slot(struct pos origin, size_t ix, unit sz)
     size_t col = ix % ui_color_recent_cap;
     size_t row = ix / ui_color_recent_cap;
     return make_rect(
-            origin.x + (unit) col * (sz + ui_st.gap.sm),
-            origin.y + (unit) row * (sz + ui_st.gap.sm),
+            origin.x + (unit) col * (sz + ui_gap_sm),
+            origin.y + (unit) row * (sz + ui_gap_sm),
             sz, sz);
 }
 
@@ -173,12 +173,9 @@ static void ui_color_pop_close(bool commit)
         ui_color_recent_push(owner->value);
 
     ui_capture_release(&ui_color_pop.w);
-    ui_capture_release(&ui_color_pop.hex.w);
-    for (size_t i = 0; i < 4; ++i) {
-        ui_capture_release(&ui_color_pop.sliders[i].w);
-        ui_color_pop.sliders[i].editing = false;
-        ui_color_pop.sliders[i].drag = (typeof(ui_color_pop.sliders[i].drag)) {0};
-    }
+    ui_widget_deactivate(&ui_color_pop.hex.w);
+    for (size_t i = 0; i < 4; ++i)
+        ui_widget_deactivate(&ui_color_pop.sliders[i].w);
     if (ui_focus_panel() == &ui_color_pop.panel)
         ui_focus_panel_release(&ui_color_pop.panel);
 
@@ -228,24 +225,24 @@ static void ui_color_pop_apply_drag(struct ui_color *c, const struct ui_color_po
     }
 }
 
-static bool ui_color_pop_click_swatches(
-        struct ui_color *c, const struct ui_color_pop_rects *lo, struct pos cur)
+static bool ui_color_pop_click_grid(
+        struct ui_color *c, struct pos origin, const struct rgba *colors, size_t len, struct pos cur)
 {
     unit sz = c->s->pop_preset_sz;
-    for (size_t i = 0; i < c->presets_len; ++i) {
-        if (rect_contains(ui_color_swatch_slot(lo->presets_pos, i, sz), cur)) {
-            ui_color_apply(c, c->presets[i], true);
-            return true;
-        }
-    }
-
-    for (size_t i = 0; i < ui_color_pop.recent_len; ++i) {
-        if (rect_contains(ui_color_swatch_slot(lo->recent_pos, i, sz), cur)) {
-            ui_color_apply(c, ui_color_pop.recent[i], true);
+    for (size_t i = 0; i < len; ++i) {
+        if (rect_contains(ui_color_swatch_slot(origin, i, sz), cur)) {
+            ui_color_apply(c, colors[i], true);
             return true;
         }
     }
     return false;
+}
+
+static bool ui_color_pop_click_swatches(
+        struct ui_color *c, const struct ui_color_pop_rects *lo, struct pos cur)
+{
+    return ui_color_pop_click_grid(c, lo->presets_pos, c->presets, c->presets_len, cur) ||
+           ui_color_pop_click_grid(c, lo->recent_pos, ui_color_pop.recent, ui_color_pop.recent_len, cur);
 }
 
 static void ui_color_pop_event_bars(struct ui_color *c, const struct ui_color_pop_rects *lo)
@@ -341,33 +338,28 @@ static void ui_color_render_bar(
         ui_color_render_checker(layer_bg + 1, bar, s->checker_sz, s->checker_a, s->checker_b);
     render_mesh(layer_bg + 2, &ui_color_pop.mesh, (struct render_mesh_opts) { .color = rgba_nil() });
     render_rect(layer_bg + 2, bar, (struct render_rect_opts) {
-        .stroke = ui_st.rgba.border.base,
+        .stroke = ui_st.border.base,
         .stroke_width = 1.0f,
     });
     ui_color_render_handle(layer_bg + 3, bar, t, s);
 }
 
-static void ui_color_render_swatches_row(
+static void ui_color_render_swatch_grid(
         render_layer layer_bg,
         render_layer layer_fg,
         const struct ui_color *c,
-        const struct ui_color_pop_rects *lo)
+        struct pos origin,
+        const struct rgba *colors,
+        size_t len,
+        size_t cap,
+        struct pos cur)
 {
     const struct ui_color_style *s = c->s;
     unit sz = s->pop_preset_sz;
-    struct pos cur = ev_mouse_pos();
 
-    for (size_t i = 0; i < c->presets_len; ++i) {
-        struct rect sr = ui_color_swatch_slot(lo->presets_pos, i, sz);
-        bool sel = rgba_eq(c->presets[i], c->value);
-        bool hov = rect_contains(sr, cur);
-        struct rgba b = sel ? s->border_focus : (hov ? s->border_hover : s->border);
-        ui_color_render_swatch(layer_bg, layer_fg, s, sr, c->presets[i], b, s->preset_radius);
-    }
-
-    for (size_t i = 0; i < ui_color_recent_cap; ++i) {
-        struct rect sr = ui_color_swatch_slot(lo->recent_pos, i, sz);
-        if (i >= ui_color_pop.recent_len) {
+    for (size_t i = 0; i < cap; ++i) {
+        struct rect sr = ui_color_swatch_slot(origin, i, sz);
+        if (i >= len) {
             render_rect(layer_fg, sr, (struct render_rect_opts) {
                 .fill = s->slot_empty_bg,
                 .stroke = s->slot_empty_border,
@@ -376,12 +368,26 @@ static void ui_color_render_swatches_row(
             });
             continue;
         }
-        bool sel = rgba_eq(ui_color_pop.recent[i], c->value);
+        bool sel = rgba_eq(colors[i], c->value);
         bool hov = rect_contains(sr, cur);
         struct rgba b = sel ? s->border_focus : (hov ? s->border_hover : s->border);
-        ui_color_render_swatch(
-                layer_bg, layer_fg, s, sr, ui_color_pop.recent[i], b, s->preset_radius);
+        ui_color_render_swatch(layer_bg, layer_fg, s, sr, colors[i], b, s->preset_radius);
     }
+}
+
+static void ui_color_render_swatches_row(
+        render_layer layer_bg,
+        render_layer layer_fg,
+        const struct ui_color *c,
+        const struct ui_color_pop_rects *lo)
+{
+    struct pos cur = ev_mouse_pos();
+    ui_color_render_swatch_grid(
+            layer_bg, layer_fg, c, lo->presets_pos,
+            c->presets, c->presets_len, c->presets_len, cur);
+    ui_color_render_swatch_grid(
+            layer_bg, layer_fg, c, lo->recent_pos,
+            ui_color_pop.recent, ui_color_pop.recent_len, ui_color_recent_cap, cur);
 }
 
 static void ui_color_pop_render(void *)
@@ -403,7 +409,7 @@ static void ui_color_pop_render(void *)
     ui_color_build_sv_mesh(&ui_color_pop.mesh, lo.sv, c->hsv.h);
     render_mesh(layer_bg + 1, &ui_color_pop.mesh, (struct render_mesh_opts) { .color = rgba_nil() });
     render_rect(layer_bg + 2, lo.sv, (struct render_rect_opts) {
-        .stroke = ui_st.rgba.border.base,
+        .stroke = ui_st.border.base,
         .stroke_width = 1.0f,
     });
 
@@ -486,6 +492,8 @@ void ui_color_init(void)
 
     ui_widget_init(&ui_color_pop.w, dim_nil());
     ui_widget_init(&ui_color_pop.panel.w, dim_nil());
+    ui_color_pop.panel.visible = true;
+    ui_color_pop.w.panel = &ui_color_pop.panel;
 
     ui_color_pop.hex = ui_input(.mono = true, .max_len = 9);
     ui_color_pop.hex.w.panel = &ui_color_pop.panel;

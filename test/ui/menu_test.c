@@ -10,13 +10,13 @@
 
 static void menu_build_sample(const void *owner, struct pos pos, bool checked, bool radio)
 {
-    ui_context_menu_begin(owner, pos);
+    ui_menu_begin(owner, pos);
     ui_menu_item(10, .text = "Cut", .icon = icon_copy,
                  .shortcut = make_ui_shortcut('x', ev_mods_ctrl));
     ui_menu_sep();
     ui_menu_item(11, .text = "Locked", .disabled = true);
     ui_menu_item(12, .text = "Grid", .checked = checked, .radio = radio,
-                 .shortcut_text = "G");
+                 .shortcut = make_ui_shortcut('g', ev_mods_nil));
     if (ui_menu_sub_begin("Arrange", icon_layers)) {
         ui_menu_item(20, .text = "Bring Forward");
         ui_menu_item(21, .text = "Disabled Sub", .disabled = true);
@@ -26,7 +26,7 @@ static void menu_build_sample(const void *owner, struct pos pos, bool checked, b
     ui_menu_sep();
     ui_menu_item(13, .text = "Delete", .icon = icon_trash, .danger = true,
                  .shortcut = make_ui_shortcut(ev_key_delete, ev_mods_nil));
-    ui_context_menu_open();
+    ui_menu_open();
 }
 
 static struct pos menu_row_center(struct rect pane, size_t row_ix, size_t seps_before)
@@ -73,7 +73,7 @@ static void t_menu_open_click_poll_and_dismiss(void)
     ui_overlay_event();
     expect(ui_menu_is_open(&owner_a));
     expect_null(ev_next_button(nullptr));
-    expect_eq(ui_context_menu_poll(&owner_a), 0);
+    expect_eq(ui_menu_poll(&owner_a), 0);
 
     // Clicking danger item (row 4 after 2 seps) activates id 13 and closes menu.
     struct pos del_pos = menu_row_center(r0, 4, 2);
@@ -81,9 +81,9 @@ static void t_menu_open_click_poll_and_dismiss(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
-    expect_eq(ui_context_menu_poll(&owner_b), 0);
-    expect_eq(ui_context_menu_poll(&owner_a), 13);
-    expect_eq(ui_context_menu_poll(&owner_a), 0);
+    expect_eq(ui_menu_poll(&owner_b), 0);
+    expect_eq(ui_menu_poll(&owner_a), 13);
+    expect_eq(ui_menu_poll(&owner_a), 0);
 
     // Outside click dismisses without producing a result.
     menu_build_sample(&owner_a, make_pos(40, 40), true, true);
@@ -92,14 +92,14 @@ static void t_menu_open_click_poll_and_dismiss(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
-    expect_eq(ui_context_menu_poll(&owner_a), 0);
+    expect_eq(ui_menu_poll(&owner_a), 0);
 
     // Escape dismisses without producing a result.
     menu_build_sample(&owner_a, make_pos(40, 40), false, true);
     ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
-    expect_eq(ui_context_menu_poll(&owner_a), 0);
+    expect_eq(ui_menu_poll(&owner_a), 0);
 
     ui_test_end();
 }
@@ -155,7 +155,7 @@ static void t_menu_keyboard_navigation_and_submenus(void)
     ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
-    expect_eq(ui_context_menu_poll(&owner), 22);
+    expect_eq(ui_menu_poll(&owner), 22);
 
     ui_test_end();
 }
@@ -166,7 +166,7 @@ static void t_menu_depth_cap_hover_and_clamping(void)
 
     int owner = 1;
     // Open near right edge of 1920x1080 so submenu flips to the left.
-    ui_context_menu_begin(&owner, make_pos(1880, 40));
+    ui_menu_begin(&owner, make_pos(1880, 40));
     ui_menu_item(1, .text = "Top");
     expect(ui_menu_sub_begin("L1", icon_nil));
     expect(ui_menu_sub_begin("L2", icon_nil));
@@ -176,7 +176,7 @@ static void t_menu_depth_cap_hover_and_clamping(void)
     ui_menu_sub_end();
     ui_menu_sub_end();
     ui_menu_sub_end();
-    ui_context_menu_open();
+    ui_menu_open();
 
     struct rect r0 = ui_menu_rect(0);
     expect_le(r0.x + r0.w, engine_area().w);
@@ -205,7 +205,7 @@ static void t_menu_depth_cap_hover_and_clamping(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
-    expect_eq(ui_context_menu_poll(&owner), 42);
+    expect_eq(ui_menu_poll(&owner), 42);
 
     ui_test_end();
 }
@@ -253,6 +253,278 @@ static void t_menu_submenu_right_middle_click(void)
 
 
 // -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+struct menu_fuzz_state
+{
+    int owner_a;
+    int owner_b;
+    const void *cur_owner;
+    uint64_t next_id;
+};
+
+static void menu_fuzz_check_invariants(
+        struct test_loc loc, const struct menu_fuzz_state *s)
+{
+    bool any_open = ui_menu_is_open(nullptr);
+    test_scope_push(loc, "open=%d owner_a=%d owner_b=%d",
+                    any_open, ui_menu_is_open(&s->owner_a), ui_menu_is_open(&s->owner_b));
+
+    ui_test_check_globals(loc);
+
+    struct rect vp = engine_area();
+    if (!any_open) {
+        expect(!ui_menu_is_open(&s->owner_a));
+        expect(!ui_menu_is_open(&s->owner_b));
+        expect(!ui_overlay_active());
+        for (size_t d = 0; d < ui_menu_depth_cap; ++d)
+            expect(rect_is_nil(ui_menu_rect(d)));
+    }
+    else {
+        expect(ui_overlay_active());
+        expect(ui_menu_is_open(&s->owner_a) != ui_menu_is_open(&s->owner_b));
+
+        bool seen_nil = false;
+        for (size_t d = 0; d < ui_menu_depth_cap; ++d) {
+            struct rect r = ui_menu_rect(d);
+            if (rect_is_nil(r)) {
+                seen_nil = true;
+                expect_gt(d, 0U);
+            }
+            else {
+                expect(!seen_nil);
+                expect_gt(r.w, 0);
+                expect_gt(r.h, 0);
+                expect_ge(r.x, vp.x);
+                expect_ge(r.y, vp.y);
+                expect_le(r.x + r.w, vp.x + vp.w);
+                expect_le(r.y + r.h, vp.y + vp.h);
+            }
+        }
+        expect(rect_is_nil(ui_menu_rect(ui_menu_depth_cap)));
+    }
+
+    test_scope_pop();
+}
+
+static void menu_fuzz_populate(
+        struct test_fuzz *fz, struct menu_fuzz_state *s, size_t depth)
+{
+    static constexpr enum icon_id icons[] = {
+        icon_nil, icon_copy, icon_layers, icon_trash, icon_folder,
+    };
+    static constexpr uint16_t sc_keys[] = {
+        0, 'a', 'c', 'g', 'x', ev_key_delete, ev_key_backspace,
+    };
+
+    size_t count = test_fuzz_range(fz, 0, depth == 0 ? 8 : 5);
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t kind = (uint32_t) test_fuzz_range(fz, 0, 5);
+        if (kind == 0) {
+            ui_menu_sep();
+            continue;
+        }
+        if (kind == 1 && depth <= ui_menu_depth_cap) {
+            char label[20] = {0};
+            test_fuzz_ascii(fz, label, sizeof(label));
+            bool ok = ui_menu_sub_begin(
+                    label[0] ? label : "Sub",
+                    icons[test_fuzz_index(fz, array_len(icons))]);
+            if (depth + 1 >= ui_menu_depth_cap) {
+                expect(!ok);
+            }
+            else if (ok) {
+                menu_fuzz_populate(fz, s, depth + 1);
+                ui_menu_sub_end();
+            }
+            continue;
+        }
+
+        char text[28] = {0};
+        if (test_fuzz_chance(fz, 4, 5))
+            test_fuzz_utf8(fz, text, sizeof(text), false);
+
+        uint16_t key = sc_keys[test_fuzz_index(fz, array_len(sc_keys))];
+        enum ev_mods mods = ev_mods_nil;
+        if (key && test_fuzz_bool(fz)) mods |= ev_mods_ctrl;
+        if (key && test_fuzz_chance(fz, 1, 3)) mods |= ev_mods_shift;
+
+        ui_menu_add(++s->next_id, (struct ui_menu_item_opts) {
+            .text = text,
+            .icon = icons[test_fuzz_index(fz, array_len(icons))],
+            .shortcut = key ? make_ui_shortcut(key, mods) : ui_shortcut_nil(),
+            .disabled = test_fuzz_chance(fz, 1, 5),
+            .checked = test_fuzz_chance(fz, 1, 5),
+            .radio = test_fuzz_chance(fz, 1, 6),
+            .danger = test_fuzz_chance(fz, 1, 6),
+        });
+    }
+}
+
+static void menu_fuzz_op_open(struct test_fuzz *fz, struct menu_fuzz_state *s)
+{
+    const void *owner = test_fuzz_bool(fz) ? &s->owner_a : &s->owner_b;
+    s->cur_owner = owner;
+
+    struct rect vp = engine_area();
+    if (test_fuzz_bool(fz)) {
+        unit x = (unit) test_fuzz_irange(fz, -20, vp.w + 20);
+        unit y = (unit) test_fuzz_irange(fz, -20, vp.h + 20);
+        ui_menu_begin(owner, make_pos(x, y));
+    }
+    else {
+        struct rect anchor = make_rect(
+                (unit) test_fuzz_irange(fz, -10, vp.w + 10),
+                (unit) test_fuzz_irange(fz, -10, vp.h + 10),
+                (unit) test_fuzz_range(fz, 0, 240),
+                (unit) test_fuzz_range(fz, 0, 60));
+        unit min_w = (unit) test_fuzz_range(fz, 0, 300);
+        ui_menu_begin_anchored(owner, anchor, min_w, test_fuzz_bool(fz));
+    }
+
+    menu_fuzz_populate(fz, s, 0);
+    ui_menu_open();
+}
+
+static struct pos menu_fuzz_pick_pos(struct test_fuzz *fz)
+{
+    size_t open_d = 0;
+    while (open_d < ui_menu_depth_cap && !rect_is_nil(ui_menu_rect(open_d)))
+        open_d++;
+
+    if (open_d && test_fuzz_chance(fz, 4, 5)) {
+        size_t d = test_fuzz_index(fz, open_d);
+        struct rect r = ui_menu_rect(d);
+        unit x = r.x + (unit) test_fuzz_irange(fz, -2, r.w + 2);
+        unit y = r.y + (unit) test_fuzz_irange(fz, -2, r.h + 2);
+        return make_pos(x, y);
+    }
+
+    struct rect vp = engine_area();
+    return make_pos(
+            (unit) test_fuzz_irange(fz, 0, vp.w),
+            (unit) test_fuzz_irange(fz, 0, vp.h));
+}
+
+static void menu_fuzz_op_hover(struct test_fuzz *fz, struct menu_fuzz_state *s)
+{
+    (void) s;
+    ev_inject_mouse(menu_fuzz_pick_pos(fz), true);
+    ui_overlay_event();
+    ev_inject_reset();
+}
+
+static void menu_fuzz_op_click(struct test_fuzz *fz, struct menu_fuzz_state *s)
+{
+    static constexpr uint8_t btns[] = {
+        ev_button_left, ev_button_left, ev_button_left,
+        ev_button_right, ev_button_middle,
+    };
+
+    struct pos p = menu_fuzz_pick_pos(fz);
+    uint8_t btn = btns[test_fuzz_index(fz, array_len(btns))];
+
+    ev_inject_mouse(p, true);
+    ev_inject_button(btn, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    ev_inject_button(btn, ev_state_up, ev_mods_nil);
+    ui_overlay_event();
+    ev_inject_reset();
+
+    uint64_t r1 = ui_menu_poll(&s->owner_a);
+    if (r1) expect_eq(ui_menu_poll(&s->owner_a), 0U);
+    uint64_t r2 = ui_menu_poll(&s->owner_b);
+    if (r2) expect_eq(ui_menu_poll(&s->owner_b), 0U);
+}
+
+static void menu_fuzz_op_key(struct test_fuzz *fz, struct menu_fuzz_state *s)
+{
+    static constexpr uint16_t keys[] = {
+        ev_key_up, ev_key_down, ev_key_left, ev_key_right,
+        ev_key_home, ev_key_end, ev_key_return, ev_key_space, ev_key_escape,
+    };
+
+    size_t burst = test_fuzz_chance(fz, 1, 4) ? test_fuzz_range(fz, 2, 3) : 1;
+    for (size_t i = 0; i < burst; ++i) {
+        uint16_t key = keys[test_fuzz_index(fz, array_len(keys))];
+        ev_inject_key(key, ev_state_down, ev_mods_nil);
+    }
+    ui_overlay_event();
+    ev_inject_reset();
+
+    if (ui_menu_poll(&s->owner_a))
+        expect_eq(ui_menu_poll(&s->owner_a), 0U);
+    if (ui_menu_poll(&s->owner_b))
+        expect_eq(ui_menu_poll(&s->owner_b), 0U);
+}
+
+static void menu_fuzz_op_render(struct test_fuzz *fz, struct menu_fuzz_state *s)
+{
+    (void) s;
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    if (test_fuzz_chance(fz, 1, 3)) {
+        struct rect before[ui_menu_depth_cap];
+        for (size_t d = 0; d < ui_menu_depth_cap; ++d)
+            before[d] = ui_menu_rect(d);
+
+        ui_overlay_render();
+        ui_test_check_render_flush(test_loc_here());
+
+        for (size_t d = 0; d < ui_menu_depth_cap; ++d)
+            expect(rect_eq(ui_menu_rect(d), before[d]));
+    }
+}
+
+static void menu_fuzz_op_close(struct test_fuzz *fz, struct menu_fuzz_state *s)
+{
+    (void) fz;
+    ui_menu_close_popup();
+    expect(!ui_menu_is_open(nullptr));
+    (void) ui_menu_poll(&s->owner_a);
+    (void) ui_menu_poll(&s->owner_b);
+}
+
+static void t_menu_fuzz(void)
+{
+    static const test_fuzz_op_t(struct menu_fuzz_state) ops[] = {
+        { 4, "open",   menu_fuzz_op_open },
+        { 6, "hover",  menu_fuzz_op_hover },
+        { 5, "click",  menu_fuzz_op_click },
+        { 6, "key",    menu_fuzz_op_key },
+        { 4, "render", menu_fuzz_op_render },
+        { 2, "close",  menu_fuzz_op_close },
+    };
+
+    ui_test_begin();
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        ev_inject_reset();
+        ui_menu_close_popup();
+        ui_focus_reset();
+
+        struct menu_fuzz_state s = { .owner_a = 1, .owner_b = 2 };
+        menu_fuzz_op_open(&fz, &s);
+        menu_fuzz_check_invariants(test_loc_here(), &s);
+
+        test_fuzz_steps(&fz, &s, ops, 8, 48, menu_fuzz_check_invariants);
+
+        ui_menu_close_popup();
+        (void) ui_menu_poll(&s.owner_a);
+        (void) ui_menu_poll(&s.owner_b);
+        ev_inject_reset();
+        ui_test_check_teardown(test_loc_here());
+    }
+
+    ui_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
@@ -261,4 +533,5 @@ static const struct test_case menu_tests[] = {
     test_case(menu_keyboard_navigation_and_submenus),
     test_case(menu_depth_cap_hover_and_clamping),
     test_case(menu_submenu_right_middle_click),
+    test_fuzz_case(menu_fuzz),
 };

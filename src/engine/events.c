@@ -61,7 +61,7 @@ static struct
     struct
     {
         bool active;
-        uint8_t button;
+        enum ev_button_code button;
         uint8_t count;
         sys_ts ts;
         struct pos pos;
@@ -156,14 +156,15 @@ static enum ev_mods ev_mods_from_glfw(int mods)
 // key
 // -----------------------------------------------------------------------------
 
+static inline uint16_t ev_key_norm(uint16_t key)
+{
+    return key < INT8_MAX ? (uint16_t) str_lower_case((char) key) : key;
+}
+
 static uint16_t ev_key_translate(int key)
 {
-    if (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT) {
-        uint16_t c = (uint16_t) key;
-        if (c < INT8_MAX && str_is_upper_case(c))
-            c = str_lower_case(c);
-        return c;
-    }
+    if (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT)
+        return ev_key_norm((uint16_t) key);
 
     switch (key)
     {
@@ -214,17 +215,14 @@ void ev_inject_key(uint16_t c, enum ev_state state, enum ev_mods mods)
     struct ev_key *ev = ev_push(ev_type_key);
     if (!ev) return;
 
-    ev->c = c;
-    if (ev->c < INT8_MAX && str_is_upper_case(ev->c))
-        ev->c = str_lower_case(ev->c);
+    ev->c = ev_key_norm(c);
     ev->state = state;
     ev->mods = mods;
 }
 
 static bool ev_key_match(uint16_t key, enum ev_mods mods, bool allow_repeat)
 {
-    if (key < INT8_MAX && str_is_upper_case(key))
-        key = str_lower_case(key);
+    key = ev_key_norm(key);
 
     ev_foreach_key(ev) {
         if (ev->c != key || !ev_mods_eq(ev->mods, mods)) continue;
@@ -297,7 +295,7 @@ void ev_consume_all_text(void)
 // button
 // -----------------------------------------------------------------------------
 
-static size_t ev_button_index(uint8_t button)
+static size_t ev_button_index(enum ev_button_code button)
 {
     assert(button < ev_button_len);
     return button;
@@ -313,13 +311,13 @@ static bool ev_click_within_dist(struct pos a, struct pos b)
 }
 
 static uint8_t ev_button_resolve_clicks(
-        uint8_t button, enum ev_state state, uint8_t clicks)
+        enum ev_button_code button, enum ev_state state, uint8_t clicks)
 {
     size_t idx = ev_button_index(button);
-    if (state != ev_state_down) {
-        uint8_t down = events.click.down_clicks[idx];
-        if (state == ev_state_up) events.click.down_clicks[idx] = 0;
-        return clicks > 0 ? clicks : (state == ev_state_up && down ? down : 1);
+    assert(state == ev_state_down || state == ev_state_up);
+    if (state == ev_state_up) {
+        uint8_t down = locus_xchg(&events.click.down_clicks[idx], 0);
+        return clicks ? clicks : (down ? down : 1);
     }
 
     sys_ts now = sys_now();
@@ -330,9 +328,7 @@ static uint8_t ev_button_resolve_clicks(
             && now >= events.click.ts
             && (now - events.click.ts) <= ev_dblclick_window
             && ev_click_within_dist(events.mouse.ev.p, events.click.pos);
-        next = same
-            ? (events.click.count < UINT8_MAX ? events.click.count + 1 : UINT8_MAX)
-            : 1;
+        next = same ? u8_saturate_add(events.click.count, 1) : 1;
     }
 
     events.click.active = true;
@@ -345,7 +341,7 @@ static uint8_t ev_button_resolve_clicks(
 }
 
 static void ev_button_push(
-        uint8_t button, enum ev_state state, enum ev_mods mods, uint8_t clicks)
+        enum ev_button_code button, enum ev_state state, enum ev_mods mods, uint8_t clicks)
 {
     events.mouse.buttons[ev_button_index(button)] = state;
     uint8_t resolved = ev_button_resolve_clicks(button, state, clicks);
@@ -384,23 +380,23 @@ void ev_consume_button(const struct ev_button *ev)
     ev_consume(ev, ev_type_button);
 }
 
-enum ev_state ev_button_state(uint8_t button)
+enum ev_state ev_button_state(enum ev_button_code button)
 {
     return events.mouse.buttons[ev_button_index(button)];
 }
 
-bool ev_button_down(uint8_t button)
+bool ev_button_down(enum ev_button_code button)
 {
     return ev_button_state(button) == ev_state_down;
 }
 
-void ev_inject_button(uint8_t button, enum ev_state state, enum ev_mods mods)
+void ev_inject_button(enum ev_button_code button, enum ev_state state, enum ev_mods mods)
 {
     ev_button_push(button, state, mods, 0);
 }
 
 void ev_inject_button_clicks(
-        uint8_t button, enum ev_state state, enum ev_mods mods, uint8_t clicks)
+        enum ev_button_code button, enum ev_state state, enum ev_mods mods, uint8_t clicks)
 {
     ev_button_push(button, state, mods, clicks);
 }

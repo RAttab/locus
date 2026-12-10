@@ -49,7 +49,6 @@ struct ui_label
     enum icon_style icon_style;
     unit icon_px;
     enum ui_align align;
-    struct rgba fg;
 };
 
 static_assert(offsetof(struct ui_label, w) == 0);
@@ -59,25 +58,3 @@ static_assert(offsetof(struct ui_label, w) == 0);
 
 void ui_label_free(struct ui_label *);
 void ui_label_render(struct ui_label *);
-
-
-// -----------------------------------------------------------------------------
-// values
-// -----------------------------------------------------------------------------
-
-struct ui_value
-{
-    uint64_t user;
-    const char *str;
-    struct rgba fg;
-};
-
-struct ui_values
-{
-    size_t len;
-    struct ui_value *list;
-};
-
-[[nodiscard]] struct ui_values ui_values_new(const struct ui_value *, size_t len);
-void ui_values_free(struct ui_values *);
-void ui_values_set(struct ui_values *, struct ui_label *, uint64_t user);

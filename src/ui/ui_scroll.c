@@ -5,37 +5,31 @@
 
 
 // -----------------------------------------------------------------------------
-// style
-// -----------------------------------------------------------------------------
-
-void ui_scroll_style_default(struct ui_style *s)
-{
-    s->scroll = (struct ui_scroll_style) {
-        .bg = rgba_nil(),
-        .thumb = s->rgba.bg.ctrl,
-        .thumb_hover = s->rgba.bg.ctrl_hover,
-        .width = s->metric.scroll_w,
-        .min_thumb = 24,
-        .pad = 2,
-        .radius = (float) s->metric.scroll_w * 0.5f,
-    };
-}
-
-
-// -----------------------------------------------------------------------------
 // scroll
 // -----------------------------------------------------------------------------
+
+static void ui_scroll_op_deactivate(struct ui_widget *w)
+{
+    struct ui_scroll *scroll = (struct ui_scroll *) w;
+    scroll->drag = (typeof(scroll->drag)) {0};
+}
+
+static const struct ui_widget_ops ui_scroll_ops = {
+    .deactivate = ui_scroll_op_deactivate,
+};
 
 struct ui_scroll ui_scroll_new_s(
         const struct ui_scroll_style *s, enum ui_scroll_axis axes)
 {
     assert(s);
-    return (struct ui_scroll) {
+    struct ui_scroll sc = {
         .w = make_ui_widget(dim_nil()),
         .s = s,
         .axes = axes ? axes : ui_scroll_vert,
-        .step = ui_st.metric.row_h,
+        .step = ui_row_h,
     };
+    sc.w.ops = &ui_scroll_ops;
+    return sc;
 }
 
 struct ui_scroll ui_scroll_new(enum ui_scroll_axis axes)
@@ -93,14 +87,26 @@ void ui_scroll_set_area(
     ui_scroll_clamp(scroll);
 }
 
+static void ui_scroll_add_axis(unit *off, unit delta)
+{
+    unit next = 0;
+    *off = ckd_add(&next, *off, delta) ? (delta > 0 ? INT64_MAX : 0) : next;
+}
+
+static unit ui_scroll_round_bound(double v, unit lo, unit hi)
+{
+    return locus_bound(
+            (unit) llround(locus_bound(v, (double) lo, (double) hi)), lo, hi);
+}
+
 void ui_scroll_by(struct ui_scroll *scroll, unit dx, unit dy)
 {
     assert(ui_widget_valid(&scroll->w));
     unit ox = scroll->x.off;
     unit oy = scroll->y.off;
 
-    if (scroll->axes & ui_scroll_hori) scroll->x.off += dx;
-    if (scroll->axes & ui_scroll_vert) scroll->y.off += dy;
+    if (scroll->axes & ui_scroll_hori) ui_scroll_add_axis(&scroll->x.off, dx);
+    if (scroll->axes & ui_scroll_vert) ui_scroll_add_axis(&scroll->y.off, dy);
     ui_scroll_clamp(scroll);
 
     if (scroll->x.off != ox || scroll->y.off != oy)
@@ -163,10 +169,15 @@ static struct rect ui_scroll_thumb_rect(
 
     unit track = st->view;
     unit min_len = locus_min(scroll->s->min_thumb, track);
-    unit thumb_len = locus_bound((track * st->view) / st->content, min_len, track);
+    double raw_len = ((double) track * (double) st->view) / (double) st->content;
+    unit thumb_len = ui_scroll_round_bound(raw_len, min_len, track);
     unit max_off = st->content - st->view;
     unit travel = track - thumb_len;
-    unit thumb_off = max_off > 0 ? (travel * st->off) / max_off : 0;
+    unit thumb_off = 0;
+    if (max_off > 0 && travel > 0) {
+        double raw_off = ((double) travel * (double) st->off) / (double) max_off;
+        thumb_off = ui_scroll_round_bound(raw_off, (unit) 0, travel);
+    }
 
     if (axis == ui_scroll_vert) {
         unit x = scroll->w.x + scroll->w.w - scroll->s->pad - scroll->s->width;
@@ -314,9 +325,9 @@ static bool ui_scroll_drag_motion(struct ui_scroll *scroll)
 
     unit cur = (axis == ui_scroll_vert) ? ev_mouse_pos().y : ev_mouse_pos().x;
     unit delta = cur - scroll->drag.start_mouse;
-    unit next_off = locus_bound(
-            scroll->drag.start_off + (delta * max_off) / travel,
-            (unit) 0, max_off);
+    double raw_off = (double) scroll->drag.start_off
+        + ((double) delta * (double) max_off) / (double) travel;
+    unit next_off = ui_scroll_round_bound(raw_off, (unit) 0, max_off);
 
     if (next_off == st->off) return false;
     st->off = next_off;
@@ -356,7 +367,7 @@ static void ui_scroll_render_thumb(
 
 void ui_scroll_render(struct ui_scroll *scroll)
 {
-    if (!scroll->w.visible) return;
+    if (!ui_widget_is_visible(scroll)) return;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;

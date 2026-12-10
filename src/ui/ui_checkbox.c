@@ -95,7 +95,7 @@ bool ui_checkbox_event(struct ui_checkbox *cb)
 void ui_checkbox_render(struct ui_checkbox *cb)
 {
     assert(cb);
-    if (!cb->w.visible || cb->w.w <= 0 || cb->w.h <= 0) return;
+    if (cb->w.w <= 0 || cb->w.h <= 0) return;
 
     const bool hover = ui_widget_hover(cb);
     struct rgba fg = cb->s->unchecked.fg;

@@ -337,7 +337,7 @@ static bool light_sanitize_height_op(float height, float opacity, float *out_h, 
 {
     if (!f32_is_pos(height)) return false;
     *out_h = locus_min(height, 65000.0f);
-    *out_op = isfinite(opacity) ? locus_bound(opacity, 0.0f, 1.0f) : 0.0f;
+    *out_op = locus_bound(f32_finite_or(opacity, 0.0f), 0.0f, 1.0f);
     return true;
 }
 

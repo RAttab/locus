@@ -107,7 +107,7 @@ static void t_layout_dirty_cache_and_rebuild(void)
 
     struct ui_widget a = make_ui_widget(make_dim(40, 20));
     struct ui_widget b = make_ui_widget(make_dim(50, 20));
-    ui_block blk = ui_block_nil;
+    ui_node blk = ui_node_nil;
 
     ui_layout_build_tree(&tree) {
         ui_col(.gap = 4, .handle = &blk) {
@@ -154,7 +154,7 @@ static void t_layout_block_visible_focus_and_id(void)
     struct ui_button b2 = ui_button(.text = "Two", .id = "b2");
     struct ui_button b3 = ui_button(.text = "Three", .id = "b3");
     struct rect slot = rect_nil();
-    ui_block sec = ui_block_nil;
+    ui_node sec = ui_node_nil;
 
     ui_layout_build(p) {
         ui_item(&b1);
@@ -171,17 +171,28 @@ static void t_layout_block_visible_focus_and_id(void)
     expect_eq(slot.h, 30);
     unit b3_y_open = b3.w.r.y;
 
-    // ui_layout_find_id resolves attached widgets by .id.
+    // ui_layout_find_id / find_id_node resolve attached widgets by .id.
+    expect_eq(ui_layout_find_id_node(&p->layout, str_lit("b1")), b1.w.node);
+    expect_eq(ui_layout_find_id_node(&p->layout, str_lit("b2")), b2.w.node);
+    expect_eq(ui_layout_find_id_node(&p->layout, str_lit("missing")), ui_node_nil);
     expect_eq(ui_layout_find_id(&p->layout, str_lit("b1")), &b1.w);
     expect_eq(ui_layout_find_id(&p->layout, str_lit("b2")), &b2.w);
     expect_null(ui_layout_find_id(&p->layout, str_lit("missing")));
+
+    // ui_layout_list_ids enumerates visible IDs into ui_id_arr.
+    ui_id_arr ids = {0};
+    ui_layout_list_ids(&p->layout, &ids);
+    expect_eq(ids.len, 3U);
+    expect_str_eq(ids.v[0], "b1");
+    expect_str_eq(ids.v[1], "b2");
+    expect_str_eq(ids.v[2], "b3");
 
     // Focus b2 inside sec, then hide sec -> focus cleared, rects cleared, b3 shifts up.
     ui_focus_acquire(p, &b2.w);
     expect_eq(ui_focus_element(), &b2.w);
 
-    ui_block_visible(&p->layout, sec, false);
-    expect(!ui_block_is_visible(&p->layout, b2.w.node_ix));
+    ui_node_visible(&p->layout, sec, false);
+    expect(!ui_node_is_visible(&p->layout, b2.w.node));
     expect(!ui_widget_active(&b2));
     expect_null(ui_focus_element());
 
@@ -190,6 +201,14 @@ static void t_layout_block_visible_focus_and_id(void)
     expect(rect_is_nil(b2.w.r));
     expect(rect_is_nil(slot));
     expect_lt(b3.w.r.y, b3_y_open);
+
+    // Hidden subtree is skipped by ui_layout_list_ids.
+    arr_clear(&ids);
+    ui_layout_list_ids(&p->layout, &ids);
+    expect_eq(ids.len, 2U);
+    expect_str_eq(ids.v[0], "b1");
+    expect_str_eq(ids.v[1], "b3");
+    arr_free(&ids);
 
     // Focus cycle skips hidden b2: b1 -> b3 -> b1 (forward) and b3 -> b1 (reverse).
     struct ui_widget *next = nullptr;
@@ -203,7 +222,7 @@ static void t_layout_block_visible_focus_and_id(void)
     expect_eq(next, &b3.w);
 
     // Re-show sec and verify b2 re-enters focus cycle.
-    ui_block_visible(&p->layout, sec, true);
+    ui_node_visible(&p->layout, sec, true);
     expect(ui_layout_focus_cycle(&p->layout, &b1.w, false, &next));
     expect_eq(next, &b2.w);
 
@@ -226,7 +245,7 @@ static void t_layout_rebuild_detach_and_non_finite(void)
     *new_btn = ui_button(.text = "New", .id = "new");
     struct ui_scroll old_sc = ui_scroll_new(ui_scroll_vert);
     struct rect old_slot = rect_nil();
-    ui_block blk = ui_block_nil;
+    ui_node blk = ui_node_nil;
 
     ui_layout_build_tree(&tree) {
         ui_col(.handle = &blk) {
@@ -237,7 +256,7 @@ static void t_layout_rebuild_detach_and_non_finite(void)
         }
     }
     expect_eq(old_btn->w.tree, &tree);
-    expect_ne(old_btn->w.node_ix, ui_widget_no_node);
+    expect_ne(old_btn->w.node, ui_node_nil);
     expect_eq(old_sc.w.tree, &tree);
 
     ui_layout_rebuild(&tree, blk) {
@@ -245,9 +264,9 @@ static void t_layout_rebuild_detach_and_non_finite(void)
     }
 
     expect_null(old_btn->w.tree);
-    expect_eq(old_btn->w.node_ix, ui_widget_no_node);
+    expect_eq(old_btn->w.node, ui_node_nil);
     expect_null(old_sc.w.tree);
-    expect_eq(old_sc.w.node_ix, ui_widget_no_node);
+    expect_eq(old_sc.w.node, ui_node_nil);
 
     // Free old_btn and old_sc immediately after rebuild; live tree queries and teardown
     // must not dereference detached nodes.
@@ -265,7 +284,7 @@ static void t_layout_rebuild_detach_and_non_finite(void)
     mem_free(new_btn);
     ui_layout_tree_free(&tree);
 
-    // Non-finite and huge floats in ui_px/ui_pct/ui_grow do not overflow or crash.
+    // Non-finite floats and extreme pixel values in ui_px/ui_pct/ui_grow do not overflow or crash.
     struct ui_layout_tree bad = {0};
     ui_layout_tree_init(&bad, nullptr);
     struct ui_widget w_nan = make_ui_widget(make_dim(10, 10));
@@ -275,11 +294,9 @@ static void t_layout_rebuild_detach_and_non_finite(void)
 
     ui_layout_build_tree(&bad) {
         ui_row(.gap = 4) {
-            ui_item(&w_nan, .w = (struct ui_len) { .kind = ui_len_px, .val = NAN },
-                    .h = ui_pct(NAN));
-            ui_item(&w_inf, .w = ui_pct(INFINITY),
-                    .h = (struct ui_len) { .kind = ui_len_px, .val = -INFINITY });
-            ui_item(&w_huge, .w = (struct ui_len) { .kind = ui_len_px, .val = 1e20f });
+            ui_item(&w_nan, .w = ui_px(-50), .h = ui_pct(NAN));
+            ui_item(&w_inf, .w = ui_pct(INFINITY), .h = ui_pct(-INFINITY));
+            ui_item(&w_huge, .w = ui_px(INT64_MAX));
             ui_item(&w_grow, .w = ui_grow(NAN));
         }
     }
@@ -298,6 +315,700 @@ static void t_layout_rebuild_detach_and_non_finite(void)
 
 
 // -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+static constexpr size_t layout_fuzz_pool_cap = 15;
+static constexpr size_t layout_fuzz_blocks_cap = 16;
+
+struct layout_fuzz_state
+{
+    struct ui_panel *panel;
+    struct ui_label lbl[2];
+    struct ui_button btn[2];
+    struct ui_input in[1];
+    struct ui_checkbox cb[1];
+    struct ui_slider sl[1];
+    struct ui_splitter sp[1];
+    struct ui_section sec[1];
+    struct ui_list list[1];
+    struct ui_tree tree[1];
+    struct ui_tabs tabs[1];
+    struct ui_progress prog[1];
+    struct ui_sep sep[2];
+    struct ui_scroll sc[2];
+    struct rect slots[3];
+    unit split_target;
+
+    struct ui_widget *pool[layout_fuzz_pool_cap];
+    const char *ids[layout_fuzz_pool_cap];
+    ui_node blocks[layout_fuzz_blocks_cap];
+    size_t block_len;
+    struct rect area;
+};
+
+static const char *const layout_fuzz_id_names[layout_fuzz_pool_cap] = {
+    "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7",
+    "w8", "w9", "w10", "w11", "w12", "w13", "w14",
+};
+
+static void layout_fuzz_init_pool(struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    s->split_target = 80;
+    for (size_t i = 0; i < array_len(s->slots); ++i)
+        s->slots[i] = rect_nil();
+
+    s->lbl[0] = ui_label(.text = "Label A", .id = layout_fuzz_id_names[0]);
+    s->lbl[1] = ui_label(.text = "Label B", .variant = ui_label_muted,
+                         .id = layout_fuzz_id_names[1], .tooltip = "Lbl tip");
+    s->btn[0] = ui_button(.text = "OK", .variant = ui_btn_primary,
+                          .id = layout_fuzz_id_names[2], .tooltip = "Btn tip");
+    s->btn[1] = ui_button(.text = "Tog", .toggle = true, .checked = test_fuzz_bool(fz),
+                          .id = layout_fuzz_id_names[3]);
+    s->in[0] = ui_input(.placeholder = "Search", .value = "abc",
+                        .id = layout_fuzz_id_names[4], .tooltip = "Input tip");
+    s->cb[0] = ui_checkbox(.text = "Check", .checked = test_fuzz_bool(fz),
+                           .id = layout_fuzz_id_names[5], .tooltip = "Check tip");
+    s->sl[0] = ui_slider(.value = 25.0, .min = 0.0, .max = 100.0, .step = 1.0,
+                         .id = layout_fuzz_id_names[6], .tooltip = "Slider tip");
+    s->sp[0] = ui_splitter(.dir = ui_dir_row, .target = &s->split_target,
+                           .min = 20, .max = 200, .reset_val = 80,
+                           .id = layout_fuzz_id_names[7]);
+    s->sec[0] = ui_section_w(.text = "Section", .open = test_fuzz_bool(fz),
+                             .id = layout_fuzz_id_names[8], .tooltip = "Sec tip");
+
+    s->list[0] = ui_list(.id = layout_fuzz_id_names[9], .tooltip = "List tip");
+    strbuf_set_cstr(ui_list_add(&s->list[0], 1), "row0");
+    strbuf_set_cstr(ui_list_add(&s->list[0], 2), "row1");
+    strbuf_set_cstr(ui_list_add(&s->list[0], 3), "row2");
+
+    s->tree[0] = ui_tree(.id = layout_fuzz_id_names[10]);
+    ui_tree_node root = ui_tree_index(&s->tree[0]);
+    strbuf_set_cstr(ui_tree_add(&s->tree[0], ui_tree_node_nil, 1), "root");
+    strbuf_set_cstr(ui_tree_add(&s->tree[0], root, 2), "leaf");
+
+    s->tabs[0] = ui_tabs(.closable = true, .id = layout_fuzz_id_names[11]);
+    strbuf_set_cstr(ui_tabs_add(&s->tabs[0], 1), "tab1");
+    strbuf_set_cstr(ui_tabs_add(&s->tabs[0], 2), "tab2");
+
+    s->prog[0] = ui_progress(.value = 0.5f, .id = layout_fuzz_id_names[12]);
+    s->sep[0] = ui_sep(.orient = ui_sep_auto);
+    s->sep[1] = ui_sep(.orient = ui_sep_vert, .thickness = 2, .inset = 2);
+    ui_widget_set_id(&s->sep[0], layout_fuzz_id_names[13]);
+    ui_widget_set_id(&s->sep[1], layout_fuzz_id_names[14]);
+
+    enum ui_scroll_axis ax0 = test_fuzz_bool(fz) ? ui_scroll_vert : ui_scroll_both;
+    s->sc[0] = ui_scroll_new(ax0);
+    s->sc[1] = ui_scroll_new(ui_scroll_hori);
+
+    s->pool[0] = &s->lbl[0].w;
+    s->pool[1] = &s->lbl[1].w;
+    s->pool[2] = &s->btn[0].w;
+    s->pool[3] = &s->btn[1].w;
+    s->pool[4] = &s->in[0].w;
+    s->pool[5] = &s->cb[0].w;
+    s->pool[6] = &s->sl[0].w;
+    s->pool[7] = &s->sp[0].w;
+    s->pool[8] = &s->sec[0].w;
+    s->pool[9] = &s->list[0].w;
+    s->pool[10] = &s->tree[0].w;
+    s->pool[11] = &s->tabs[0].w;
+    s->pool[12] = &s->prog[0].w;
+    s->pool[13] = &s->sep[0].w;
+    s->pool[14] = &s->sep[1].w;
+    for (size_t i = 0; i < layout_fuzz_pool_cap; ++i)
+        s->ids[i] = layout_fuzz_id_names[i];
+}
+
+static void layout_fuzz_free_pool(struct layout_fuzz_state *s)
+{
+    ui_label_free(&s->lbl[0]);
+    ui_label_free(&s->lbl[1]);
+    ui_button_free(&s->btn[0]);
+    ui_button_free(&s->btn[1]);
+    ui_input_free(&s->in[0]);
+    ui_checkbox_free(&s->cb[0]);
+    ui_slider_free(&s->sl[0]);
+    ui_splitter_free(&s->sp[0]);
+    ui_section_free(&s->sec[0]);
+    ui_list_free(&s->list[0]);
+    ui_tree_free(&s->tree[0]);
+    ui_tabs_free(&s->tabs[0]);
+    ui_progress_free(&s->prog[0]);
+    ui_sep_free(&s->sep[0]);
+    ui_sep_free(&s->sep[1]);
+    ui_scroll_free(&s->sc[0]);
+    ui_scroll_free(&s->sc[1]);
+    memset(s->pool, 0, sizeof(s->pool));
+}
+
+static struct ui_len layout_fuzz_rand_len(struct test_fuzz *fz, bool allow_grow)
+{
+    static constexpr float edge_vals[] = {
+        0.0f, -12.0f, 1.0f, 0.25f, 0.5f, 2.0f, 40.0f, 1e20f, NAN, INFINITY, -INFINITY,
+    };
+
+    struct ui_len len = ui_fit();
+    uint64_t kind = test_fuzz_range(fz, 0, allow_grow ? 3 : 2);
+    switch (kind)
+    {
+    case 0: { len = ui_fit(); break; }
+    case 1: {
+        static constexpr unit edge_px[] = { 0, -12, 1, 40, INT32_MAX, INT64_MAX, INT64_MIN };
+        unit v = test_fuzz_chance(fz, 1, 3)
+            ? edge_px[test_fuzz_index(fz, array_len(edge_px))]
+            : (unit) test_fuzz_irange(fz, 1, 160);
+        len = ui_px(v);
+        break;
+    }
+    case 2: {
+        float p = test_fuzz_chance(fz, 1, 3)
+            ? edge_vals[test_fuzz_index(fz, array_len(edge_vals))]
+            : (float) test_fuzz_f64(fz, 0.05, 1.0);
+        len = ui_pct(p);
+        break;
+    }
+    default: {
+        float g = test_fuzz_chance(fz, 1, 3)
+            ? edge_vals[test_fuzz_index(fz, array_len(edge_vals))]
+            : (float) test_fuzz_f64(fz, 0.5, 4.0);
+        len = ui_grow(g);
+        break;
+    }
+    }
+
+    if (test_fuzz_chance(fz, 1, 3)) {
+        static constexpr unit bounds[] = { 0, -5, 10, 40, 120, 5000 };
+        unit mn = bounds[test_fuzz_index(fz, array_len(bounds))];
+        unit mx = bounds[test_fuzz_index(fz, array_len(bounds))];
+        len = ui_len_clamp(len, mn, mx);
+    }
+    return len;
+}
+
+static enum ui_align layout_fuzz_rand_align(struct test_fuzz *fz)
+{
+    static constexpr enum ui_align aligns[] = {
+        ui_align_start, ui_align_center, ui_align_end, ui_align_stretch,
+    };
+    return aligns[test_fuzz_index(fz, array_len(aligns))];
+}
+
+static struct ui_box_opts layout_fuzz_rand_box_opts(
+        struct test_fuzz *fz, struct layout_fuzz_state *s, bool allow_scroll)
+{
+    struct ui_box_opts opts = {
+        .w = layout_fuzz_rand_len(fz, true),
+        .h = layout_fuzz_rand_len(fz, true),
+        .gap = (unit) test_fuzz_irange(fz, 0, 16),
+        .gap_y = (unit) test_fuzz_irange(fz, 0, 16),
+        .pad = make_dim(
+                (unit) test_fuzz_irange(fz, 0, 12),
+                (unit) test_fuzz_irange(fz, 0, 12)),
+        .align = layout_fuzz_rand_align(fz),
+        .hidden = test_fuzz_chance(fz, 1, 8),
+    };
+
+    for (size_t c = 0; c < ui_grid_max_cols; ++c)
+        opts.cols[c] = layout_fuzz_rand_len(fz, true);
+
+    if (allow_scroll && test_fuzz_chance(fz, 1, 3)) {
+        for (size_t i = 0; i < array_len(s->sc); ++i) {
+            if (!s->sc[i].w.tree) {
+                opts.scroll = &s->sc[i];
+                break;
+            }
+        }
+    }
+
+    return opts;
+}
+
+static void layout_fuzz_collect_blocks_walk(
+        const struct ui_layout_tree *tree, ui_node ix, struct layout_fuzz_state *s)
+{
+    if (ix == ui_node_nil || ix >= tree->nodes.len) return;
+    const struct ui_node *n = &tree->nodes.v[ix];
+    bool is_box = (n->kind == ui_node_col || n->kind == ui_node_row || n->kind == ui_node_grid);
+    if (!is_box) return;
+
+    if (s->block_len < layout_fuzz_blocks_cap)
+        s->blocks[s->block_len++] = ix;
+
+    for (ui_node c = n->tree.first; c != ui_node_nil; c = tree->nodes.v[c].tree.next)
+        layout_fuzz_collect_blocks_walk(tree, c, s);
+}
+
+static void layout_fuzz_refresh_blocks(struct layout_fuzz_state *s)
+{
+    s->block_len = 0;
+    if (!s->panel || s->panel->layout.root == ui_node_nil) return;
+    layout_fuzz_collect_blocks_walk(&s->panel->layout, s->panel->layout.root, s);
+}
+
+static struct ui_widget *layout_fuzz_take_free_widget(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    size_t avail[layout_fuzz_pool_cap] = {0};
+    size_t count = 0;
+    for (size_t i = 0; i < layout_fuzz_pool_cap; ++i) {
+        if (ui_widget_valid(s->pool[i]) && !s->pool[i]->tree)
+            avail[count++] = i;
+    }
+    if (!count) return nullptr;
+    return s->pool[avail[test_fuzz_index(fz, count)]];
+}
+
+static void layout_fuzz_emit_leaf(
+        struct test_fuzz *fz, struct layout_fuzz_state *s, bool in_grid)
+{
+    uint64_t pick = test_fuzz_range(fz, 0, 5);
+    if (pick == 0) {
+        ui_spacer();
+        return;
+    }
+
+    struct ui_item_opts opts = {
+        .w = layout_fuzz_rand_len(fz, true),
+        .h = layout_fuzz_rand_len(fz, true),
+        .align = layout_fuzz_rand_align(fz),
+        .col_span = in_grid ? (uint8_t) test_fuzz_range(fz, 0, 9) : 0,
+    };
+
+    if (pick == 1) {
+        size_t slot_ix = test_fuzz_index(fz, array_len(s->slots));
+        ui_builder_rect_slot(&s->slots[slot_ix], opts);
+        return;
+    }
+
+    struct ui_widget *w = layout_fuzz_take_free_widget(fz, s);
+    if (!w) {
+        ui_spacer();
+        return;
+    }
+
+    if (w == &s->sec[0].w) {
+        struct ui_box_opts sec_opts = layout_fuzz_rand_box_opts(fz, s, false);
+        ui_section(&s->sec[0], .gap = sec_opts.gap, .pad = sec_opts.pad,
+                   .align = sec_opts.align, .w = sec_opts.w, .h = sec_opts.h)
+        {
+            struct ui_widget *inner = layout_fuzz_take_free_widget(fz, s);
+            if (inner) {
+                ui_builder_item(inner, (struct ui_item_opts) {
+                    .w = layout_fuzz_rand_len(fz, true),
+                    .h = layout_fuzz_rand_len(fz, true),
+                    .align = layout_fuzz_rand_align(fz),
+                });
+            }
+            else {
+                ui_spacer();
+            }
+        }
+        return;
+    }
+
+    ui_builder_item(w, opts);
+}
+
+static void layout_fuzz_emit_subtree(
+        struct test_fuzz *fz, struct layout_fuzz_state *s, size_t depth, bool in_grid)
+{
+    size_t items = (size_t) test_fuzz_range(fz, 0, 4);
+    for (size_t i = 0; i < items; ++i) {
+        if (depth < 3 && test_fuzz_chance(fz, 1, 3)) {
+            struct ui_box_opts box = layout_fuzz_rand_box_opts(fz, s, true);
+            uint64_t kind = test_fuzz_range(fz, 0, 2);
+            if (kind == 0) {
+                ui_col(.w = box.w, .h = box.h, .gap = box.gap, .pad = box.pad,
+                       .align = box.align, .hidden = box.hidden, .scroll = box.scroll)
+                {
+                    layout_fuzz_emit_subtree(fz, s, depth + 1, false);
+                }
+            }
+            else if (kind == 1) {
+                ui_row(.w = box.w, .h = box.h, .gap = box.gap, .pad = box.pad,
+                       .align = box.align, .hidden = box.hidden, .scroll = box.scroll)
+                {
+                    layout_fuzz_emit_subtree(fz, s, depth + 1, false);
+                }
+            }
+            else {
+                uint8_t ncols = (uint8_t) test_fuzz_range(fz, 1, ui_grid_max_cols);
+                ui_grid(ncols, .w = box.w, .h = box.h, .gap = box.gap,
+                        .gap_y = box.gap_y, .pad = box.pad, .align = box.align,
+                        .hidden = box.hidden, .scroll = box.scroll,
+                        .cols = { box.cols[0], box.cols[1], box.cols[2], box.cols[3],
+                                  box.cols[4], box.cols[5], box.cols[6], box.cols[7] })
+                {
+                    layout_fuzz_emit_subtree(fz, s, depth + 1, true);
+                }
+            }
+        }
+        else {
+            layout_fuzz_emit_leaf(fz, s, in_grid);
+        }
+    }
+}
+
+static struct rect layout_fuzz_pick_area(struct test_fuzz *fz)
+{
+    static const struct rect edge_areas[] = {
+        { 0, 0, 0, 0 },
+        { 0, 0, 1, 1 },
+        { 0, 0, 10, 10 },
+        { 0, 0, 300, 600 },
+        { 0, 0, 1920, 1080 },
+        { -120, -80, 300, 200 },
+        { 40, 25, 420, 310 },
+    };
+
+    if (test_fuzz_chance(fz, 2, 3))
+        return edge_areas[test_fuzz_index(fz, array_len(edge_areas))];
+
+    return make_rect(
+            (unit) test_fuzz_irange(fz, -200, 200),
+            (unit) test_fuzz_irange(fz, -200, 200),
+            (unit) test_fuzz_range(fz, 0, 1920),
+            (unit) test_fuzz_range(fz, 0, 1080));
+}
+
+static void layout_fuzz_build_fresh(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    if (s->panel) {
+        ui_panel_free(s->panel);
+        s->panel = nullptr;
+    }
+    layout_fuzz_free_pool(s);
+    layout_fuzz_init_pool(fz, s);
+
+    s->area = layout_fuzz_pick_area(fz);
+    struct dim pd = make_dim(
+            locus_max(s->area.w, (unit) 1),
+            locus_max(s->area.h, (unit) 1));
+    s->panel = test_fuzz_bool(fz)
+        ? ui_panel_alloc_title(pd, "lay_fuzz")
+        : ui_panel_alloc_framed(pd, "lay_fuzz");
+    require_not_null(s->panel);
+
+    ui_layout_build(s->panel) {
+        layout_fuzz_emit_subtree(fz, s, 1, false);
+    }
+    layout_fuzz_refresh_blocks(s);
+    ui_layout_solve(&s->panel->layout, s->area);
+}
+
+static void layout_fuzz_op_rebuild_full(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    layout_fuzz_build_fresh(fz, s);
+}
+
+static void layout_fuzz_op_rebuild_sub(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    if (!s->block_len) return;
+    ui_node blk = s->blocks[test_fuzz_index(fz, s->block_len)];
+    bool in_grid = (s->panel->layout.nodes.v[blk].kind == ui_node_grid);
+
+    for (size_t i = 0; i < array_len(s->slots); ++i)
+        s->slots[i] = rect_nil();
+
+    ui_layout_rebuild(&s->panel->layout, blk) {
+        layout_fuzz_emit_subtree(fz, s, 1, in_grid);
+    }
+    layout_fuzz_refresh_blocks(s);
+}
+
+static void layout_fuzz_op_visibility_flags(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    switch (test_fuzz_range(fz, 0, 4))
+    {
+    case 0: {
+        if (!s->block_len) return;
+        ui_node blk = s->blocks[test_fuzz_index(fz, s->block_len)];
+        ui_node_visible(&s->panel->layout, blk, test_fuzz_bool(fz));
+        break;
+    }
+    case 1: {
+        struct ui_widget *w = s->pool[test_fuzz_index(fz, layout_fuzz_pool_cap)];
+        if (ui_widget_valid(w)) ui_widget_visible(w, test_fuzz_bool(fz));
+        break;
+    }
+    case 2: {
+        struct ui_widget *w = s->pool[test_fuzz_index(fz, layout_fuzz_pool_cap)];
+        if (ui_widget_valid(w)) ui_widget_disabled(w, test_fuzz_bool(fz));
+        break;
+    }
+    case 3: {
+        if (ui_widget_valid(&s->sec[0].w))
+            ui_section_set_open(&s->sec[0], test_fuzz_bool(fz));
+        break;
+    }
+    default: {
+        struct ui_widget *w = s->pool[test_fuzz_index(fz, layout_fuzz_pool_cap)];
+        if (ui_widget_valid(w) && w->tree && w->node != ui_node_nil) {
+            ui_node_set_w(w->tree, w->node,
+                    test_fuzz_bool(fz) ? ui_grow(1) : ui_px((unit) test_fuzz_range(fz, 0, 120)));
+            ui_node_set_h(w->tree, w->node,
+                    test_fuzz_bool(fz) ? ui_fit() : ui_px((unit) test_fuzz_range(fz, 0, 60)));
+        }
+        break;
+    }
+    }
+}
+
+static void layout_fuzz_op_solve_render(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    s->area = layout_fuzz_pick_area(fz);
+    ui_layout_solve(&s->panel->layout, s->area);
+    if (test_fuzz_bool(fz))
+        ui_layout_solve(&s->panel->layout, s->area);
+
+    render_clear();
+    ui_layout_render(&s->panel->layout, s->area);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_draw();
+    render_clear();
+}
+
+static void layout_fuzz_op_focus_and_queries(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    struct ui_layout_tree *tree = &s->panel->layout;
+    struct ui_widget *cur = ui_focus_element();
+    if (test_fuzz_chance(fz, 1, 3)) cur = nullptr;
+    else if (test_fuzz_chance(fz, 1, 3))
+        cur = s->pool[test_fuzz_index(fz, layout_fuzz_pool_cap)];
+
+    struct ui_widget *next = nullptr;
+    bool reverse = test_fuzz_bool(fz);
+    if (ui_layout_focus_cycle(tree, cur, reverse, &next)) {
+        expect_not_null(next);
+        if (next) {
+            expect(ui_widget_valid(next));
+            expect(ui_widget_active(next));
+            expect(next->tabbable);
+            if (test_fuzz_bool(fz))
+                ui_focus_acquire(s->panel, next);
+        }
+    }
+
+    size_t id_ix = test_fuzz_index(fz, layout_fuzz_pool_cap);
+    struct str id = test_fuzz_chance(fz, 1, 5)
+        ? str_lit("missing")
+        : make_str_cstr(s->ids[id_ix]);
+    struct ui_widget *found = ui_layout_find_id(tree, id);
+    struct rect r = ui_layout_elem_rect(tree, id);
+    if (found) {
+        expect(ui_widget_valid(found));
+        if (!tree->dirty && ui_widget_active(found)) {
+            expect_ge(r.w, 0);
+            expect_ge(r.h, 0);
+        }
+    }
+    else {
+        expect(rect_is_nil(r));
+    }
+
+    if (s->block_len) {
+        ui_node blk = s->blocks[test_fuzz_index(fz, s->block_len)];
+        (void) ui_node_rect(tree, blk);
+        (void) ui_node_clip_rect(tree, blk, s->area);
+    }
+
+    struct ui_widget *hw = s->pool[test_fuzz_index(fz, layout_fuzz_pool_cap)];
+    struct pos mp = (ui_widget_valid(hw) && hw->tree == tree && hw->w > 0 && hw->h > 0)
+        ? make_pos(hw->x + hw->w / 2, hw->y + hw->h / 2)
+        : make_pos(s->area.x + 4, s->area.y + 4);
+    ev_inject_mouse(mp, true);
+    ui_layout_hover_tooltip(tree);
+    ev_inject_reset();
+}
+
+static void layout_fuzz_check_invariants(
+        struct test_loc loc, struct layout_fuzz_state *s)
+{
+    test_scope_push(loc, "area=(%ld,%ld,%ld,%ld) dirty=%d",
+                    s->area.x, s->area.y, s->area.w, s->area.h,
+                    s->panel->layout.dirty);
+
+    struct ui_layout_tree *tree = &s->panel->layout;
+    if (!tree->dirty) {
+        for (size_t i = 0; i < layout_fuzz_pool_cap; ++i) {
+            const struct ui_widget *w = s->pool[i];
+            if (!ui_widget_valid(w) || w->tree != tree || w->node == ui_node_nil)
+                continue;
+            if (!ui_node_is_visible(tree, w->node)) continue;
+            expect_ge(w->r.w, 0);
+            expect_ge(w->r.h, 0);
+        }
+    }
+
+    struct ui_panel *fp = ui_focus_panel();
+    if (fp) {
+        expect_eq(fp, s->panel);
+        expect(ui_focus_panel_exists(fp));
+    }
+
+    struct ui_widget *fe = ui_focus_element();
+    if (fe) {
+        expect(ui_widget_valid(fe));
+        expect(ui_widget_is_visible(fe));
+        expect(!fe->disabled);
+        if (fe->tree == tree && fe->node != ui_node_nil)
+            expect(ui_node_is_visible(tree, fe->node));
+    }
+
+    test_scope_pop();
+}
+
+static void t_layout_fuzz(void)
+{
+    static const test_fuzz_op_t(struct layout_fuzz_state) ops[] = {
+        { 2, "rebuild_full",      layout_fuzz_op_rebuild_full },
+        { 3, "rebuild_sub",       layout_fuzz_op_rebuild_sub },
+        { 3, "visibility_flags",  layout_fuzz_op_visibility_flags },
+        { 4, "solve_render",      layout_fuzz_op_solve_render },
+        { 3, "focus_and_queries", layout_fuzz_op_focus_and_queries },
+    };
+
+    ui_test_begin();
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        ev_inject_reset();
+        ui_focus_reset();
+        ui_tooltip_unset();
+
+        struct layout_fuzz_state s = {0};
+        layout_fuzz_build_fresh(&fz, &s);
+        layout_fuzz_check_invariants(test_loc_here(), &s);
+
+        test_fuzz_steps(&fz, &s, ops, 8, 40, layout_fuzz_check_invariants);
+
+        ui_panel_free(s.panel);
+        s.panel = nullptr;
+        layout_fuzz_free_pool(&s);
+        ui_tooltip_unset();
+        ui_focus_reset();
+        ev_inject_reset();
+        render_clear();
+    }
+
+    ui_test_end();
+}
+
+
+static void layout_early_return_helper(
+        struct ui_layout_tree *tree, struct ui_widget *a, struct ui_widget *b)
+{
+    ui_layout_build_tree(tree) {
+        ui_col(.gap = 4) {
+            ui_item(a);
+            ui_row(.gap = 4) {
+                ui_item(b);
+                return;
+            }
+        }
+    }
+}
+
+static void t_layout_builder_early_exit(void)
+{
+    ui_test_begin();
+
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+
+    struct ui_widget a = make_ui_widget(make_dim(40, 20));
+    struct ui_widget b = make_ui_widget(make_dim(50, 20));
+    struct ui_widget c = make_ui_widget(make_dim(60, 20));
+
+    // Early return inside nested ui_col / ui_row unwinds all scopes cleanly.
+    layout_early_return_helper(&tree, &a, &b);
+    ui_layout_solve(&tree, make_rect(0, 0, 200, 100));
+    expect_eq(a.r.w, 40);
+    expect_eq(b.r.w, 50);
+
+    // Early break inside ui_col and ui_layout_build_tree leaves builder clean.
+    ui_layout_build_tree(&tree) {
+        ui_col(.gap = 4) {
+            ui_item(&a);
+            break;
+        }
+        ui_item(&c);
+        break;
+    }
+    ui_layout_solve(&tree, make_rect(0, 0, 200, 100));
+    expect_eq(a.r.w, 40);
+    expect_eq(c.r.w, 200);
+    expect_eq(c.r.h, 20);
+
+    // Subsequent build succeeds (proving ui_builder_cur was reset to nullptr).
+    ui_layout_build_tree(&tree) {
+        ui_item(&b);
+    }
+    ui_layout_solve(&tree, make_rect(0, 0, 200, 100));
+    expect_eq(b.r.w, 200);
+    expect_eq(b.r.h, 20);
+
+    ui_layout_tree_free(&tree);
+    ui_test_end();
+}
+
+
+static void t_layout_grow_mixed_min_max_clamp(void)
+{
+    ui_test_begin();
+
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+
+    struct ui_widget a = make_ui_widget(make_dim(10, 20));
+    struct ui_widget b = make_ui_widget(make_dim(10, 20));
+    struct ui_widget c = make_ui_widget(make_dim(10, 20));
+
+    // Equal weights: max=30 freezes child a; remaining 270 splits evenly (135, 135)
+    // without falsely pinning child b to its min=120.
+    ui_layout_build_tree(&tree) {
+        ui_row() {
+            ui_item(&a, .w = ui_len_clamp(ui_grow(1), 0, 30));
+            ui_item(&b, .w = ui_len_clamp(ui_grow(1), 120, 0));
+            ui_item(&c, .w = ui_grow(1));
+        }
+    }
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 40));
+    expect_eq(a.r.w, 30);
+    expect_eq(b.r.w, 135);
+    expect_eq(c.r.w, 135);
+    expect_eq(a.r.w + b.r.w + c.r.w, 300);
+
+    // Opposite direction: min=200 freezes child b; remaining 100 splits (50, 50)
+    // without falsely pinning child a to max=80.
+    ui_layout_build_tree(&tree) {
+        ui_row() {
+            ui_item(&a, .w = ui_len_clamp(ui_grow(1), 0, 80));
+            ui_item(&b, .w = ui_len_clamp(ui_grow(1), 200, 0));
+            ui_item(&c, .w = ui_grow(1));
+        }
+    }
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 40));
+    expect_eq(a.r.w, 50);
+    expect_eq(b.r.w, 200);
+    expect_eq(c.r.w, 50);
+    expect_eq(a.r.w + b.r.w + c.r.w, 300);
+
+    ui_layout_tree_free(&tree);
+    ui_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
@@ -307,4 +1018,7 @@ static const struct test_case layout_tests[] = {
     test_case(layout_dirty_cache_and_rebuild),
     test_case(layout_block_visible_focus_and_id),
     test_case(layout_rebuild_detach_and_non_finite),
+    test_case(layout_builder_early_exit),
+    test_case(layout_grow_mixed_min_max_clamp),
+    test_fuzz_case(layout_fuzz),
 };

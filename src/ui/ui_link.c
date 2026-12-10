@@ -78,7 +78,6 @@ bool ui_link_event(struct ui_link *link)
 void ui_link_render(struct ui_link *link)
 {
     assert(link);
-    if (!link->w.visible) return;
     if (link->w.w <= 0 || link->w.h <= 0) return;
 
     bool hover = ui_widget_hover(link);
@@ -99,7 +98,7 @@ void ui_link_render(struct ui_link *link)
 
     struct str s = ui_str_str(&link->str);
     ui_widget_render_text_clipped(layer_fg, link->s->font, link->w.r, s, fg);
-    ui_widget_render_focus(layer_fg, link, ui_st.radius.row);
+    ui_widget_render_focus(layer_fg, link, ui_radius_row);
 
     render_layer_pop();
 }

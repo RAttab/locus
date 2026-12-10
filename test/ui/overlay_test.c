@@ -15,6 +15,9 @@ struct overlay_test_ctx
     int renders;
     int dismisses;
     bool consume_click;
+    int id;
+    int *order;
+    size_t *order_len;
 };
 
 static void overlay_test_event(void *raw)
@@ -30,7 +33,7 @@ static void overlay_test_render(void *raw)
     struct overlay_test_ctx *ctx = raw;
     ctx->renders++;
     render_layer l = render_layer_push(1);
-    render_rect(l, ctx->rect, (struct render_rect_opts) { .fill = ui_st.rgba.bg.panel });
+    render_rect(l, ctx->rect, (struct render_rect_opts) { .fill = ui_st.bg.panel });
     render_layer_pop();
 }
 
@@ -38,6 +41,8 @@ static void overlay_test_dismiss(void *raw)
 {
     struct overlay_test_ctx *ctx = raw;
     ctx->dismisses++;
+    if (ctx->order && ctx->order_len)
+        ctx->order[(*ctx->order_len)++] = ctx->id;
 }
 
 static struct rect overlay_test_bounds(void *raw)
@@ -199,6 +204,43 @@ static void t_overlay_clamp_popup(void)
     ui_test_end();
 }
 
+static void t_overlay_clear_dismisses_top_down(void)
+{
+    ui_test_begin();
+
+    int order[4] = {0};
+    size_t order_len = 0;
+
+    struct overlay_test_ctx p1 = { .id = 1, .order = order, .order_len = &order_len };
+    struct overlay_test_ctx m1 = { .id = 2, .order = order, .order_len = &order_len };
+    struct overlay_test_ctx p2 = { .id = 3, .order = order, .order_len = &order_len };
+
+    expect(ui_overlay_push(ui_overlay_popup, &overlay_test_ops, &p1, nullptr));
+    expect(ui_overlay_push(ui_overlay_modal, &overlay_test_ops, &m1, nullptr));
+    expect(ui_overlay_push(ui_overlay_popup, &overlay_test_ops, &p2, nullptr));
+    expect(ui_overlay_active());
+    expect(ui_overlay_has_modal());
+
+    ui_overlay_clear();
+    expect(!ui_overlay_active());
+    expect(!ui_overlay_has_modal());
+    expect(!ui_overlay_has(&p1));
+    expect(!ui_overlay_has(&m1));
+    expect(!ui_overlay_has(&p2));
+    expect_eq(p1.dismisses, 1);
+    expect_eq(m1.dismisses, 1);
+    expect_eq(p2.dismisses, 1);
+    expect_eq(order_len, 3U);
+    expect_eq(order[0], 3);
+    expect_eq(order[1], 2);
+    expect_eq(order[2], 1);
+
+    ui_overlay_clear();
+    expect_eq(order_len, 3U);
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -208,4 +250,5 @@ static const struct test_case overlay_tests[] = {
     test_case(overlay_popup_stack_and_dismiss),
     test_case(overlay_modal_blocks_input_and_renders),
     test_case(overlay_clamp_popup),
+    test_case(overlay_clear_dismisses_top_down),
 };

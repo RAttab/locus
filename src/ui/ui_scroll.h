@@ -10,15 +10,6 @@
 // scroll
 // -----------------------------------------------------------------------------
 
-struct ui_scroll_style
-{
-    struct rgba bg, thumb, thumb_hover;
-    unit width, min_thumb, pad;
-    float radius;
-};
-
-void ui_scroll_style_default(struct ui_style *);
-
 enum ui_scroll_axis : uint8_t
 {
     ui_scroll_none = 0,

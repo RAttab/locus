@@ -38,7 +38,6 @@ struct ui_slider
 
     struct
     {
-        bool active;
         bool moved;
         enum ev_mods mods;
         unit start_x;

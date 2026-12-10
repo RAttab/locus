@@ -1458,6 +1458,64 @@ static void t_str_fuzz(void)
 }
 
 
+static void t_str_helpers_ext(void)
+{
+    // str_fmt / str_fmt_n
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    struct str nil = str_nil();
+    struct str slice = str_head(str_lit("abcdef"), 4);
+    strbuf_setf(&sb, "[%.*s|%.*s|%.*s]", str_fmt(nil), str_fmt(slice), str_fmt_n(slice, 2));
+    expect_str_eq(strbuf_cstr(&sb), "[|abcd|ab]");
+
+    // str_has_char (including embedded NUL)
+    static constexpr char nul_s[] = { 'a', '\0', 'b' };
+    struct str with_nul = make_str(nul_s, sizeof(nul_s));
+    expect(str_has_char(with_nul, '\0'));
+    expect(str_has_char(with_nul, 'b'));
+    expect(!str_has_char(with_nul, 'z'));
+    expect(!str_has_char(nil, '\0'));
+
+    // str_trim_left_char / str_trim_right_char / str_strip_prefix / str_strip_suffix
+    str_expect_str_eq(test_loc_here(), str_trim_left_char(str_lit("///abc/"), '/'), "abc/", 4);
+    str_expect_str_eq(test_loc_here(), str_trim_right_char(str_lit("/abc///"), '/'), "/abc", 4);
+    str_expect_str_eq(test_loc_here(), str_trim_right_char(str_lit("///"), '/'), "", 0);
+    str_expect_str_eq(test_loc_here(), str_strip_prefix(str_lit("#FF00AA"), str_lit("#")), "FF00AA", 6);
+    str_expect_str_eq(test_loc_here(), str_strip_prefix(str_lit("FF00AA"), str_lit("#")), "FF00AA", 6);
+    str_expect_str_eq(test_loc_here(), str_strip_suffix(str_lit("map.locus"), str_lit(".locus")), "map", 3);
+    str_expect_str_eq(test_loc_here(), str_strip_suffix(str_lit("map.txt"), str_lit(".locus")), "map.txt", 7);
+
+    // strbuf_unalias
+    locus_cleanup(strbuf_free) struct strbuf dst = strbuf_from(str_lit("hello world"));
+    locus_cleanup(strbuf_free) struct strbuf copy = {0};
+    struct str ext_s = str_lit("outside");
+    struct str u1 = strbuf_unalias(&dst, ext_s, &copy);
+    expect_eq(u1.str, ext_s.str);
+    expect(strbuf_empty(&copy));
+
+    struct str alias = str_tail(strbuf_str(&dst), 5);
+    struct str u2 = strbuf_unalias(&dst, alias, &copy);
+    expect_ne(u2.str, alias.str);
+    strbuf_set_cstr(&dst, "overwritten completely with longer text");
+    str_expect_str_eq(test_loc_here(), u2, "world", 5);
+
+    // str_utf8_len / strbuf_push_utf8 / strbuf_insert_utf8
+    expect_eq(str_utf8_len('A'), 1U);
+    expect_eq(str_utf8_len(0x00E9), 2U);
+    expect_eq(str_utf8_len(0x20AC), 3U);
+    expect_eq(str_utf8_len(0x1F600), 4U);
+    expect_eq(str_utf8_len(0xD800), 0U);
+    expect_eq(str_utf8_len(0x110000), 0U);
+
+    strbuf_clear(&sb);
+    expect_eq(strbuf_push_utf8(&sb, 'A'), 1U);
+    expect_eq(strbuf_push_utf8(&sb, 0x20AC), 3U);
+    expect_eq(strbuf_push_utf8(&sb, 0xD800), 0U);
+    expect_eq(strbuf_insert_utf8(&sb, 1, 0x00E9), 2U);
+    expect_eq(strbuf_insert_utf8(&sb, 0, 0x110000), 0U);
+    expect_str_eq(strbuf_cstr(&sb), "A\xC3\xA9\xE2\x82\xAC");
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -1500,5 +1558,6 @@ static const struct test_case str_tests[] = {
     test_case(str_rowcol),
     test_case(str_utf8_codec),
     test_case(str_utf8_step),
+    test_case(str_helpers_ext),
     test_fuzz_case(str_fuzz),
 };

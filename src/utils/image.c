@@ -165,28 +165,22 @@ enum image_format image_detect_mem(const void *data, size_t len)
 
 enum image_format image_detect_ext(const char *path)
 {
-    if (!path) return image_format_nil;
-
-    struct str s = make_str_cstr_n(path, PATH_MAX);
-    struct str_split slash = str_rcut_char(s, '/');
-    if (slash.ok) s = slash.tail;
-
-    struct str_split dot = str_rcut_char(s, '.');
-    if (!dot.ok || !dot.tail.len) return image_format_nil;
+    struct str ext = path_ext(make_str_cstr(path));
+    if (str_empty(ext)) return image_format_nil;
 
     static const struct
     {
         struct str ext;
         enum image_format fmt;
     } table[] = {
-        { str_lit("png"),  image_format_png },
-        { str_lit("webp"), image_format_webp },
-        { str_lit("jpg"),  image_format_jpeg },
-        { str_lit("jpeg"), image_format_jpeg },
+        { str_lit(".png"),  image_format_png },
+        { str_lit(".webp"), image_format_webp },
+        { str_lit(".jpg"),  image_format_jpeg },
+        { str_lit(".jpeg"), image_format_jpeg },
     };
 
     for (size_t i = 0; i < array_len(table); ++i) {
-        if (str_eq_ci(dot.tail, table[i].ext))
+        if (str_eq_ci(ext, table[i].ext))
             return table[i].fmt;
     }
 
@@ -673,7 +667,7 @@ struct image image_decode(const void *data, size_t len)
 
 struct image image_load(const char *path)
 {
-    locus_cleanup(mfile_close) struct mfile file = mfile_open(path);
+    locus_cleanup(mfile_close) struct mfile file = mfile_open(make_str_cstr(path));
     if (mfile_is_nil(file)) return (struct image) {0};
     return image_decode(file.ptr, file.len);
 }
@@ -717,14 +711,7 @@ bool image_save_opts(
         return false;
     }
 
-    struct str path_s = make_str_cstr_n(path, PATH_MAX);
-    char tmp_path[PATH_MAX] = {0};
-    if (path_s.len + 4 >= sizeof(tmp_path)) {
-        errf("image path too long (%zu >= %zu)", path_s.len + 4, sizeof(tmp_path));
-        return false;
-    }
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
-
+    struct str path_s = make_str_cstr(path);
     if (opts.format == image_format_nil) {
         opts.format = image_detect_ext(path);
         if (opts.format == image_format_nil) opts.format = image_format_png;
@@ -733,27 +720,21 @@ bool image_save_opts(
     locus_cleanup(image_buf_free) struct image_buf buf = image_encode(img, opts);
     if (!buf.data || !buf.len) return false;
 
-    int fd = open(tmp_path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
-    if (fd < 0) {
-        errf_errno("unable to create '%s'", tmp_path);
-        return false;
-    }
+    int fd = file_create_tmp(path_s, 0);
+    if (fd < 0) return false;
 
-    if (!image_write_all(fd, buf.data, buf.len, tmp_path)) goto fail_close;
+    if (!image_write_all(fd, buf.data, buf.len, path)) goto fail_close;
     if (close(fd) < 0) {
-        errf_errno("unable to close '%s'", tmp_path);
+        errf_errno("unable to close tmp file for '%s'", path);
         goto fail_unlink;
     }
-    if (rename(tmp_path, path) < 0) {
-        errf_errno("unable to rename '%s' to '%s'", tmp_path, path);
-        goto fail_unlink;
-    }
+    if (!file_tmp_rename(path_s)) goto fail_unlink;
 
     return true;
 
   fail_close:
     (void) close(fd);
   fail_unlink:
-    (void) unlink(tmp_path);
+    file_tmp_unlink(path_s);
     return false;
 }

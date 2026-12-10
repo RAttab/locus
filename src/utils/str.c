@@ -14,6 +14,8 @@ extern inline struct str make_str_cstr_n(const char *cstr, size_t max);
 extern inline struct str str_nil(void);
 extern inline bool str_is_nil(struct str s);
 extern inline bool str_empty(struct str s);
+extern inline bool str_has_char(struct str s, char c);
+extern inline size_t str_utf8_len(uint32_t cp);
 
 extern inline size_t strbuf_len(const struct strbuf *buf);
 extern inline size_t strbuf_cap(const struct strbuf *buf);
@@ -100,6 +102,30 @@ struct str str_trim_right(struct str s)
 struct str str_trim(struct str s)
 {
     return str_trim_right(str_trim_left(s));
+}
+
+struct str str_trim_left_char(struct str s, char c)
+{
+    size_t i = 0;
+    while (i < s.len && s.str[i] == c) i++;
+    return str_drop_head(s, i);
+}
+
+struct str str_trim_right_char(struct str s, char c)
+{
+    size_t len = s.len;
+    while (len > 0 && s.str[len - 1] == c) len--;
+    return str_head(s, len);
+}
+
+struct str str_strip_prefix(struct str s, struct str prefix)
+{
+    return str_starts_with(s, prefix) ? str_drop_head(s, prefix.len) : s;
+}
+
+struct str str_strip_suffix(struct str s, struct str suffix)
+{
+    return str_ends_with(s, suffix) ? str_drop_tail(s, suffix.len) : s;
 }
 
 int str_cmp(struct str lhs, struct str rhs)
@@ -269,14 +295,23 @@ bool str_next_token(struct str *it, char delim, struct str *tok)
 // strbuf
 // -----------------------------------------------------------------------------
 
-static bool strbuf_aliases(const struct strbuf *buf, const char *ptr)
+bool strbuf_aliases(const struct strbuf *buf, const char *ptr)
 {
-    if (!buf->str || !ptr) return false;
+    if (!buf || !buf->str || !ptr) return false;
 
     uintptr_t base = (uintptr_t) buf->str;
     uintptr_t end = base + buf->cap;
     uintptr_t p = (uintptr_t) ptr;
     return p >= base && p < end;
+}
+
+struct str strbuf_unalias(
+        const struct strbuf *buf, struct str s, struct strbuf *copy)
+{
+    assert(copy);
+    if (!s.len || !strbuf_aliases(buf, s.str)) return s;
+    strbuf_set(copy, s);
+    return strbuf_str(copy);
 }
 
 void strbuf_init(struct strbuf *buf, size_t cap)
@@ -902,6 +937,22 @@ size_t str_utf8_next(struct str s, size_t pos)
     while (pos < s.len && ((unsigned char) s.str[pos] & 0xC0) == 0x80)
         pos++;
     return pos;
+}
+
+size_t strbuf_push_utf8(struct strbuf *buf, uint32_t cp)
+{
+    char utf8[4];
+    size_t len = str_utf8_encode(cp, utf8);
+    if (len) strbuf_append(buf, make_str(utf8, len));
+    return len;
+}
+
+size_t strbuf_insert_utf8(struct strbuf *buf, size_t pos, uint32_t cp)
+{
+    char utf8[4];
+    size_t len = str_utf8_encode(cp, utf8);
+    if (len) strbuf_insert(buf, pos, make_str(utf8, len));
+    return len;
 }
 
 

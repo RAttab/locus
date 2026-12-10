@@ -36,6 +36,7 @@ bool ui_overlay_push(
         void *ctx,
         struct ui_panel *panel);
 void ui_overlay_pop(void *ctx);
+void ui_overlay_clear(void);
 
 bool ui_overlay_active(void);
 bool ui_overlay_has(const void *ctx);

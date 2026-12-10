@@ -29,8 +29,8 @@ and GNU extensions where they reduce boilerplate or catch bugs.
     all header and source `#include`s in topological order at the `src/<mod>.h`
     and `src/<mod>.c` level.
   - **`<mod>/types.h` for cycle breaking**: Modules provide `src/<mod>/types.h`
-    (still present in `geom/types.h`, `engine/types.h`, `ui/types.h`, and
-    `ux/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
+    (`geom/types.h`, `engine/types.h`, `ui/types.h`, and `ux/types.h`) for
+    foundational types, enums, and forward declarations. `src/<mod>.h` includes
     `<mod>/types.h` first, and other modules may `#include "<mod>/types.h"`
     directly to avoid cyclic umbrella-header dependencies.
 - **Internal linkage**: Because submodules share a translation unit, keep
@@ -134,7 +134,11 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     (`void ux_log_msg(enum status_type type, const char *msg, size_t)`).
   - Use `auto` for iterator loops (`for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`).
   - Specify fixed enum widths (`enum status_type : uint8_t`) and verify binary
-    layouts with `static_assert(sizeof(...) == ...)`.
+    layouts with `static_assert(sizeof(...) == ...)`. Type struct fields,
+    parameters, and locals with the `enum` itself—including bitmask flag enums
+    (e.g. `enum ev_mods`, `enum ui_panel_edge`, `enum token_flags`)—rather than
+    the raw underlying integer type (`uint8_t`), so valid values are
+    self-documenting (avoid `switch` on bitmask enums).
   - Rely on built-in C23 `bool`/`true`/`false`, `static_assert`, `alignas`,
     `<stdbit.h>`, and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`).
 - **Nested anonymous `struct`s for coupled state**: Group related fields into

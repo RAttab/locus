@@ -14,11 +14,8 @@ static bool ui_sep_is_vert(const struct ui_sep *sep)
     if (sep->orient == ui_sep_hori) return false;
 
     const struct ui_widget *w = &sep->w;
-    if (!w->tree || w->node_ix == ui_widget_no_node) return false;
-
-    ui_block parent = w->tree->nodes.v[w->node_ix].parent;
-    if (parent >= w->tree->nodes.len) return false;
-    return w->tree->nodes.v[parent].kind == ui_node_row;
+    enum ui_node_kind kind = ui_node_col;
+    return ui_node_parent_kind(w->tree, w->node, &kind) && kind == ui_node_row;
 }
 
 static struct dim ui_sep_op_measure(const struct ui_widget *w, struct dim)
@@ -82,7 +79,7 @@ void ui_sep_free(struct ui_sep *sep)
 void ui_sep_render(struct ui_sep *sep)
 {
     assert(sep);
-    if (!sep->w.visible || sep->w.w <= 0 || sep->w.h <= 0) return;
+    if (sep->w.w <= 0 || sep->w.h <= 0) return;
 
     struct rect line = rect_nil();
     if (ui_sep_is_vert(sep)) {

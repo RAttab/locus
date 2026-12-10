@@ -71,7 +71,7 @@ static void t_slider_modes_and_render(void)
             .precision = 1, .unit = "ft", .id = "radius");
     expect(b.has_range);
     expect(b.w.tabbable);
-    expect_eq(b.w.size.h, ui_st.metric.ctrl_h);
+    expect_eq(b.w.size.h, ui_ctrl_h);
     expect_near(ui_slider_value(&b), 50.0, 1e-9);
     ui_slider_set(&b, -10.0);
     expect_near(ui_slider_value(&b), 1.0, 1e-9);
@@ -131,7 +131,7 @@ static void t_slider_inline_edit(void)
     ui_panel_render(p, make_rect(0, 0, 220, 120));
     render_clear();
 
-    // Click without drag enters inline edit mode.
+    // Click without drag enters inline edit mode with full text selected.
     struct pos mid = make_pos(sl.w.x + sl.w.w / 2, sl.w.y + sl.w.h / 2);
     ev_inject_mouse(mid, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -140,14 +140,15 @@ static void t_slider_inline_edit(void)
     expect(!ui_slider_event(&sl));
     expect(sl.editing);
     expect_eq(ui_focus_element(), &sl.edit.w);
+    expect_eq(sl.edit.anchor, 0);
+    expect_eq(sl.edit.carret, sl.edit.buf.len);
 
     ui_slider_render(&sl);
     expect_eq(render_layer_push(1), 0);
     render_layer_pop();
     render_clear();
 
-    // Replace text with out-of-range value and press Return -> clamps & commits.
-    ui_input_clear(&sl.edit);
+    // Typing immediately replaces the pre-selected text; Return clamps & commits.
     slider_type_str(&sl, "75.5");
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     expect(ui_slider_event(&sl));
@@ -155,17 +156,44 @@ static void t_slider_inline_edit(void)
     expect_near(ui_slider_value(&sl), 50.0, 1e-9);
     expect_eq(ui_focus_element(), &sl.w);
 
+    // Drag-selecting a substring inside edit mode replaces just that slice.
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect(!ui_slider_event(&sl));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect(!ui_slider_event(&sl));
+    expect(sl.editing);
+    expect_str_eq(strbuf_cstr(&sl.edit.buf), "50.0");
+
+    struct rect inner = ui_rect_inset(sl.edit.w.r, sl.edit.s->pad);
+    unit x0 = inner.x + font_cursor(sl.edit.s->font, strbuf_str(&sl.edit.buf), 0).x;
+    unit x2 = inner.x + font_cursor(sl.edit.s->font, strbuf_str(&sl.edit.buf), 2).x;
+    ev_inject_mouse(make_pos(x0, mid.y), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect(!ui_slider_event(&sl));
+    ev_inject_mouse(make_pos(x2, mid.y), true);
+    expect(!ui_slider_event(&sl));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect(!ui_slider_event(&sl));
+    expect_eq(sl.edit.anchor, 0);
+    expect_eq(sl.edit.carret, 2);
+
+    slider_type_str(&sl, "25");
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    expect(ui_slider_event(&sl));
+    expect(!sl.editing);
+    expect_near(ui_slider_value(&sl), 25.0, 1e-9);
+
     // Double-click enters edit mode; Escape cancels without mutating value.
     ev_inject_mouse(mid, true);
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
     expect(!ui_slider_event(&sl));
     expect(sl.editing);
-    ui_input_clear(&sl.edit);
     slider_type_str(&sl, "12.0");
     ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
     expect(!ui_slider_event(&sl));
     expect(!sl.editing);
-    expect_near(ui_slider_value(&sl), 50.0, 1e-9);
+    expect_near(ui_slider_value(&sl), 25.0, 1e-9);
     expect_eq(ui_focus_element(), &sl.w);
 
     // Focus loss cancels edit without mutating value.
@@ -173,12 +201,11 @@ static void t_slider_inline_edit(void)
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
     (void) ui_slider_event(&sl);
     expect(sl.editing);
-    ui_input_clear(&sl.edit);
     slider_type_str(&sl, "5.0");
     ui_focus_acquire(p, &other.w);
     expect(!ui_slider_event(&sl));
     expect(!sl.editing);
-    expect_near(ui_slider_value(&sl), 50.0, 1e-9);
+    expect_near(ui_slider_value(&sl), 25.0, 1e-9);
 
     ui_panel_free(p);
     ui_test_end();
@@ -276,6 +303,342 @@ static void t_slider_nonfinite_and_extreme_bounds(void)
     ui_test_end();
 }
 
+static void t_slider_edit_exit_releases_capture(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 120), "cap");
+    require_not_null(p);
+
+    struct ui_slider sl = ui_slider(.value = 10.0, .min = 0.0, .max = 50.0, .step = 1.0);
+    struct ui_button other = ui_button(.text = "Other");
+    ui_layout_build(p) {
+        ui_col(.gap = 4) {
+            ui_item(&sl, .w = ui_grow(1));
+            ui_item(&other);
+        }
+    }
+    ui_panel_render(p, make_rect(0, 0, 220, 120));
+    render_clear();
+
+    struct pos mid = make_pos(sl.w.x + sl.w.w / 2, sl.w.y + sl.w.h / 2);
+
+    // 1. Escape while dragging selection inside inline edit releases capture.
+    ev_inject_mouse(mid, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    (void) ui_slider_event(&sl);
+    expect(sl.editing);
+
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 1);
+    (void) ui_slider_event(&sl);
+    expect(ui_capture_is(&sl.edit.w));
+
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    (void) ui_slider_event(&sl);
+    expect(!sl.editing);
+    expect(!ui_capture_any());
+    ev_inject_reset();
+
+    // 2. Blur while dragging selection inside inline edit releases capture on event and render.
+    ev_inject_mouse(mid, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    (void) ui_slider_event(&sl);
+    expect(sl.editing);
+
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 1);
+    (void) ui_slider_event(&sl);
+    expect(ui_capture_is(&sl.edit.w));
+
+    ui_focus_acquire(p, &other.w);
+    ui_slider_render(&sl);
+    render_clear();
+    expect(!sl.editing);
+    expect(!ui_capture_any());
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+struct slider_fuzz_state
+{
+    struct ui_slider sl;
+    struct ui_widget other;
+    bool tracked_edit;
+    double pre_edit_val;
+};
+
+static double slider_fuzz_double(struct test_fuzz *fz)
+{
+    static constexpr double edges[] = {
+        0.0, -0.0, 1.0, -1.0, 0.001, 100.0, -100.0,
+        1e12, -1e12, 1e308, -1e308, 1e-308, -1e-308,
+        NAN, INFINITY, -INFINITY,
+    };
+
+    if (test_fuzz_bool(fz))
+        return edges[test_fuzz_index(fz, array_len(edges))];
+    return test_fuzz_f64(fz, -1000.0, 1000.0);
+}
+
+static void slider_fuzz_sync_edit_track(struct slider_fuzz_state *s)
+{
+    if (s->sl.editing && !s->tracked_edit) {
+        s->tracked_edit = true;
+        s->pre_edit_val = s->sl.value;
+    }
+    else if (!s->sl.editing) {
+        s->tracked_edit = false;
+    }
+}
+
+static void slider_fuzz_check_invariants(
+        struct test_loc loc, const struct slider_fuzz_state *s)
+{
+    const struct ui_slider *sl = &s->sl;
+    test_scope_push(loc, "val=%.6g range=%d [%.6g,%.6g] step=%.6g edit=%d",
+                    sl->value, sl->has_range, sl->min, sl->max, sl->step, sl->editing);
+
+    ui_test_check_globals(loc);
+
+    expect(isfinite(sl->value));
+    expect(isfinite(sl->step));
+    expect_gt(sl->step, 0.0);
+    if (sl->has_range) {
+        expect(isfinite(sl->min));
+        expect(isfinite(sl->max));
+        expect_le(sl->min, sl->max);
+        expect_ge(sl->value, sl->min);
+        expect_le(sl->value, sl->max);
+    }
+
+    if (ui_capture_is(&sl->w))
+        expect(ui_widget_active(&sl->w));
+    if (ui_capture_is(&sl->edit.w))
+        expect(sl->editing);
+
+    test_scope_pop();
+}
+
+static void slider_fuzz_recreate(struct test_fuzz *fz, struct slider_fuzz_state *s)
+{
+    ui_slider_free(&s->sl);
+    s->tracked_edit = false;
+
+    double min = 0.0;
+    double max = 0.0;
+    if (test_fuzz_chance(fz, 3, 4)) {
+        min = slider_fuzz_double(fz);
+        max = slider_fuzz_double(fz);
+    }
+
+    static const char *const units[] = { nullptr, "", "px", "ft", "%" };
+    s->sl = ui_slider(
+            .value = slider_fuzz_double(fz),
+            .min = min,
+            .max = max,
+            .step = slider_fuzz_double(fz),
+            .precision = (uint8_t) test_fuzz_range(fz, 0, 8),
+            .unit = units[test_fuzz_index(fz, array_len(units))]);
+    s->sl.w.r = make_rect(
+            10, 10,
+            (unit) test_fuzz_range(fz, 0, 320),
+            s->sl.w.size.h);
+}
+
+static void slider_fuzz_op_drag(struct test_fuzz *fz, struct slider_fuzz_state *s)
+{
+    struct ui_slider *sl = &s->sl;
+    struct pos start = make_pos(
+            sl->w.x + (unit) test_fuzz_irange(fz, -6, locus_max(sl->w.w + 6, (unit) 12)),
+            sl->w.y + (unit) test_fuzz_irange(fz, -2, locus_max(sl->w.h + 2, (unit) 6)));
+
+    enum ev_mods mods = ev_mods_nil;
+    if (test_fuzz_chance(fz, 1, 3)) mods |= ev_mods_shift;
+    if (test_fuzz_chance(fz, 1, 3)) mods |= ev_mods_ctrl;
+
+    bool was_active = ui_widget_active(&sl->w);
+    double prev_val = ui_slider_value(sl);
+    uint8_t clicks = test_fuzz_chance(fz, 1, 4) ? 2 : 1;
+    ev_inject_mouse(start, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, mods, clicks);
+    bool changed = ui_slider_event(sl);
+    if (!was_active) {
+        expect(!changed);
+        expect_eq(ui_slider_value(sl), prev_val);
+        expect_not_null(ev_next_button(nullptr));
+        ev_inject_reset();
+        return;
+    }
+
+    size_t moves = test_fuzz_range(fz, 0, 3);
+    unit x = start.x;
+    for (size_t i = 0; i < moves; ++i) {
+        x += (unit) test_fuzz_irange(fz, -400, 400);
+        ev_inject_mouse(make_pos(x, start.y), true);
+        (void) ui_slider_event(sl);
+    }
+
+    if (test_fuzz_chance(fz, 4, 5)) {
+        ev_inject_button(ev_button_left, ev_state_up, mods);
+        (void) ui_slider_event(sl);
+    }
+    ev_inject_reset();
+    slider_fuzz_sync_edit_track(s);
+}
+
+static void slider_fuzz_op_key_text(struct test_fuzz *fz, struct slider_fuzz_state *s)
+{
+    static constexpr uint16_t keys[] = {
+        ev_key_left, ev_key_right, ev_key_up, ev_key_down,
+        ev_key_home, ev_key_end, ev_key_backspace, ev_key_delete,
+        ev_key_return, ev_key_escape,
+    };
+
+    if (!s->sl.editing && test_fuzz_chance(fz, 2, 3))
+        ui_focus_acquire(nullptr, &s->sl.w);
+
+    bool was_active = ui_widget_active(&s->sl.w);
+    bool was_editing = s->sl.editing;
+    double prev_val = ui_slider_value(&s->sl);
+    bool is_escape = false;
+
+    if (test_fuzz_bool(fz)) {
+        static const char *const snippets[] = {
+            "0", "-42.5", "1e309", "nan", "inf", "abc", "999999999", ".25", "-0.0",
+        };
+        const char *txt = snippets[test_fuzz_index(fz, array_len(snippets))];
+        for (const char *p = txt; *p; ++p)
+            ev_inject_text((uint32_t) (unsigned char) *p);
+    }
+    else {
+        enum ev_mods mods = test_fuzz_chance(fz, 1, 3) ? ev_mods_shift : ev_mods_nil;
+        if (test_fuzz_chance(fz, 1, 4)) mods |= ev_mods_ctrl;
+        uint16_t key = keys[test_fuzz_index(fz, array_len(keys))];
+        is_escape = (key == ev_key_escape);
+        ev_inject_key(key, ev_state_down, mods);
+    }
+
+    bool changed = ui_slider_event(&s->sl);
+    if (!was_active) {
+        expect(!changed);
+        expect_eq(ui_slider_value(&s->sl), prev_val);
+    }
+    else if (was_editing && is_escape && !s->sl.editing && s->tracked_edit) {
+        expect(!changed);
+        expect_eq(ui_slider_value(&s->sl), s->pre_edit_val);
+    }
+    ev_inject_reset();
+    slider_fuzz_sync_edit_track(s);
+}
+
+static void slider_fuzz_op_set_recreate(struct test_fuzz *fz, struct slider_fuzz_state *s)
+{
+    if (test_fuzz_chance(fz, 2, 3)) {
+        double v = slider_fuzz_double(fz);
+        double before = ui_slider_value(&s->sl);
+        ui_slider_set(&s->sl, v);
+        if (isfinite(v)) {
+            double exp = s->sl.has_range ? locus_bound(v, s->sl.min, s->sl.max) : v;
+            expect_eq(ui_slider_value(&s->sl), exp);
+        }
+        else {
+            expect_eq(ui_slider_value(&s->sl), before);
+        }
+        if (s->sl.editing) s->pre_edit_val = ui_slider_value(&s->sl);
+    }
+    else {
+        slider_fuzz_recreate(fz, s);
+    }
+}
+
+static void slider_fuzz_op_flags_focus(struct test_fuzz *fz, struct slider_fuzz_state *s)
+{
+    switch (test_fuzz_range(fz, 0, 6))
+    {
+    case 0: { ui_widget_hide(&s->sl.w); break; }
+    case 1: { ui_widget_show(&s->sl.w); break; }
+    case 2: { ui_widget_disable(&s->sl.w); break; }
+    case 3: { ui_widget_enable(&s->sl.w); break; }
+    case 4: {
+        bool was_edit = s->sl.editing;
+        ui_focus_acquire(nullptr, &s->other);
+        if (was_edit && s->tracked_edit) {
+            expect(!ui_slider_event(&s->sl));
+            expect(!s->sl.editing);
+            expect_eq(ui_slider_value(&s->sl), s->pre_edit_val);
+            s->tracked_edit = false;
+        }
+        break;
+    }
+    case 5: { ui_focus_reset(); break; }
+    default: {
+        static constexpr unit ws[] = { 0, 2, 16, 80, 200, 480 };
+        s->sl.w.r = make_rect(10, 10, ws[test_fuzz_index(fz, array_len(ws))], s->sl.w.size.h);
+        break;
+    }
+    }
+    slider_fuzz_sync_edit_track(s);
+}
+
+static void slider_fuzz_op_render(struct test_fuzz *fz, struct slider_fuzz_state *s)
+{
+    ui_slider_render(&s->sl);
+    ui_test_check_render_flush(test_loc_here());
+    slider_fuzz_sync_edit_track(s);
+
+    if (test_fuzz_chance(fz, 1, 3)) {
+        double v0 = ui_slider_value(&s->sl);
+        bool e0 = s->sl.editing;
+        ui_slider_render(&s->sl);
+        ui_test_check_render_flush(test_loc_here());
+        expect_eq(ui_slider_value(&s->sl), v0);
+        expect_eq(s->sl.editing, e0);
+        ui_test_check_measure(test_loc_here(), &s->sl.w);
+    }
+}
+
+static void t_slider_fuzz(void)
+{
+    static const test_fuzz_op_t(struct slider_fuzz_state) ops[] = {
+        { 5, "drag",         slider_fuzz_op_drag },
+        { 5, "key_text",     slider_fuzz_op_key_text },
+        { 4, "set_recreate", slider_fuzz_op_set_recreate },
+        { 3, "flags_focus",  slider_fuzz_op_flags_focus },
+        { 4, "render",       slider_fuzz_op_render },
+    };
+
+    ui_test_begin();
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        ev_inject_reset();
+        ui_focus_reset();
+
+        struct slider_fuzz_state s = {
+            .other = make_ui_widget(make_dim(40, 20)),
+        };
+        s.other.tabbable = true;
+        slider_fuzz_recreate(&fz, &s);
+        slider_fuzz_op_render(&fz, &s);
+        slider_fuzz_check_invariants(test_loc_here(), &s);
+
+        test_fuzz_steps(&fz, &s, ops, 8, 48, slider_fuzz_check_invariants);
+
+        ui_slider_free(&s.sl);
+        ui_widget_free(&s.other);
+        ev_inject_reset();
+        ui_test_check_teardown(test_loc_here());
+    }
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -287,4 +650,6 @@ static const struct test_case slider_tests[] = {
     test_case(slider_inline_edit),
     test_case(slider_keyboard_nudge),
     test_case(slider_nonfinite_and_extreme_bounds),
+    test_case(slider_edit_exit_releases_capture),
+    test_fuzz_case(slider_fuzz),
 };

@@ -32,7 +32,6 @@ static void button_check_click_seq(
     ev_inject_button(button, ev_state_up, ev_mods_nil);
     expect_eq(ui_button_event(&btn), exp_fire);
     expect(!ui_capture_any());
-    expect(!btn.w.pressed);
 
     ui_button_free(&btn);
     ui_test_end();
@@ -58,8 +57,8 @@ static void t_button_create_and_variants(void)
     expect(!base.w.disabled);
 
     struct ui_button icon_sq = ui_button(.icon = icon_plus);
-    expect_eq(icon_sq.w.w, ui_st.metric.ctrl_h);
-    expect_eq(icon_sq.w.h, ui_st.metric.ctrl_h);
+    expect_eq(icon_sq.w.w, ui_ctrl_h);
+    expect_eq(icon_sq.w.h, ui_ctrl_h);
 
     struct ui_button tb_sq = ui_button(.icon = icon_light, .variant = ui_btn_toolbar);
     expect_eq(tb_sq.w.w, ui_st.button.toolbar.height);
@@ -122,7 +121,6 @@ static void t_button_toggle(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect(!ui_button_event(&btn));
     expect(ui_capture_is(&btn));
-    expect(btn.w.pressed);
 
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect(ui_button_event(&btn));

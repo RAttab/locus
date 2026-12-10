@@ -14,9 +14,7 @@ static constexpr sys_ts ui_progress_wake_step = 16 * sys_msec;
 static struct dim ui_progress_op_measure(const struct ui_widget *w, struct dim)
 {
     const struct ui_progress *p = (const struct ui_progress *) w;
-    unit mw = w->size.w != ui_layout_inf ? w->size.w : ui_progress_default_w;
-    unit mh = w->size.h != ui_layout_inf ? w->size.h : p->s->height;
-    return make_dim(locus_max(mw, (unit) 1), locus_max(mh, (unit) 1));
+    return make_dim(ui_progress_default_w, locus_max(p->s->height, (unit) 1));
 }
 
 static void ui_progress_op_render(struct ui_widget *w)
@@ -63,7 +61,7 @@ struct ui_progress ui_progress_new(struct ui_progress_opts opts)
     assert(s);
 
     struct ui_progress p = {
-        .w = make_ui_widget(make_dim(ui_layout_inf, s->height)),
+        .w = make_ui_widget(make_dim(ui_progress_default_w, s->height)),
         .s = s,
     };
     p.w.ops = &ui_progress_ops;
@@ -110,11 +108,7 @@ void ui_progress_set_indeterminate(struct ui_progress *p, bool indeterminate)
 void ui_progress_render(struct ui_progress *p)
 {
     assert(p);
-    if (!p->w.visible || p->w.w <= 0 || p->w.h <= 0) return;
-    if (p->w.tree && p->w.node_ix != ui_widget_no_node &&
-        !ui_block_is_visible(p->w.tree, p->w.node_ix)) {
-        return;
-    }
+    if (!ui_widget_is_visible(p) || p->w.w <= 0 || p->w.h <= 0) return;
 
     unit th = locus_min(p->s->height, p->w.h);
     unit ty = p->w.y + (p->w.h - th) / 2;

@@ -11,12 +11,13 @@ screen slots, overlays, global shortcuts, and status logging.
 | File | Role |
 | :--- | :--- |
 | [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`). |
-| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_toolbar.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
+| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_toolbar.c`, `ux/ux_showcase_ui.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
 | [`ux/types.h`](ux/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
 | [`ux/ux.h`](ux/ux.h) | Slot/view enums & parsers, `struct ux_view_state` interface, `ux_init`/`ux_close`, visibility, element lookup, logging, and script runner APIs. |
-| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers (including `ui_overlay` hooks), `ux_show`/`hide`/`toggle`, automatic `.id` `ux_elem_rect`/`pos` lookup, `ux_log*`. |
+| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers (including `ui_overlay` hooks), `ux_show`/`hide`/`toggle`, automatic `.id` `ux_elem_rect`/`pos`/`list` lookup, `ux_log*`. |
 | [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save`, `showcase`, `light` buttons via `ui_layout_build`). |
-| [`ux/ux_showcase.c`](ux/ux_showcase.c) | 3-tab widget showcase panel (`Inspector`, `Lists`, `Dialogs`) docked in `ux_slot_left` by default in `ux_init()`, exercising every `ui` widget and overlay (`ui_section`, `ui_grid`, `ui_input`, `ui_dropdown`, `ui_slider`, `ui_color`, `ui_checkbox`, `ui_button`, `ui_sep`, `ui_progress`, `ui_link`, `ui_list`, `ui_splitter`, `ui_tree`, `ui_menu`, `ui_modal`, `ui_file_dialog`). |
+| [`ux/ux_showcase_ui.c`](ux/ux_showcase_ui.c) | Showcase state struct, fixture tables/populators, widget initialization, and declarative `ui_layout_build` layout for the 3 showcase tabs. |
+| [`ux/ux_showcase.c`](ux/ux_showcase.c) | 3-tab widget showcase panel (`Inspector`, `Lists`, `Dialogs`) docked in `ux_slot_left` by default in `ux_init()`, handling tab/control events, context menus, modals, and element lookup (`ux_showcase_elem*`). |
 | [`ux/ux_light_scene.c`](ux/ux_light_scene.c) | Lighting sandbox scene definition (`ux_light_walls`, procedural tree canopy texture, ground/prop/roof-mask target painting, and `render_light` scene sync). |
 | [`ux/ux_light.c`](ux/ux_light.c) | Interactive 2D lighting sandbox (`ux_light_init`; `ux_slot_back` courtyard + cutaway tavern scene with `ui_layout_tree` toggle bar `sun`/`ao`/`objs`/`hard`/`roof`/`scale`/`vis` and draggable dynamic torch). |
 | [`ux/ux_script.c`](ux/ux_script.c) | S-expression UI automation & visibility script runner (`ux_script_run_mem()`, `ux_script_run_file()`). |
@@ -27,8 +28,8 @@ screen slots, overlays, global shortcuts, and status logging.
 objects and an active slot table `ux.slots[ux_slot_len]`:
 
 - **Fixed chrome views** (always active, not slot-managed):
-  - `ux_view_toolbar`: Full-width top bar (`ui_st.metric.toolbar_h`).
-  - `ux_view_status`: Full-width bottom status bar (`ui_st.metric.status_h`).
+  - `ux_view_toolbar`: Full-width top bar (`ui_toolbar_h`).
+  - `ux_view_status`: Full-width bottom status bar (`ui_status_h`).
 - **Dockable slots (`enum ux_slot` bitmask)**:
   - `ux_slot_back` (`1 << 0`): Full-window background canvas (e.g., `ux_view_light`, `ux_view_editor`).
   - `ux_slot_left` (`1 << 3`): Left side panel docked between toolbar and status bar.
@@ -38,13 +39,14 @@ Each view populates a `struct ux_view_state`:
 - `state`: Opaque view-owned state pointer.
 - `slots`: Bitmask of `enum ux_slot` positions the view is allowed to occupy (`ux_slot_nil` for fixed chrome).
 - `panel`: Optional `struct ui_panel *` managed automatically on show/hide/event/render.
-- `fn`: Optional callbacks `{ free, show, hide, event, render, elem }`.
+- `fn`: Optional callbacks `{ free, show, hide, event, render, elem, elem_list }`.
 
 `ux_slot_parse()` and `ux_view_parse()` invert `ux_slot_str()` / `ux_view_str()`.
 `ux_elem_rect()` and `ux_elem_pos()` resolve `"panel"` / empty to
 `state->panel->w.r`, automatically search `ui_layout_find_id(&state->panel->layout,
 elem)` for visible widgets with `.id`, and fall back to `fn.elem()` for custom
-sub-rects (tabs, canvas, active overlays). Fixed-chrome views (`slots ==
+sub-rects (tabs, canvas, active overlays). `ux_elem_list()` enumerates all
+currently visible element IDs via `ui_layout_list_ids()` plus `fn.elem_list()`. Fixed-chrome views (`slots ==
 ux_slot_nil`) toggle `state->panel` directly in `ux_show()`/`hide()`/`toggle()`
 and are restored by `ux_reset()`.
 
@@ -152,11 +154,11 @@ See [`ux_toolbar.c`](ux/ux_toolbar.c) for the minimal skeleton and
   `ui_layout_build(panel) { ... }` (`ui_col`, `ui_row`, `ui_grid`,
   `ui_section`, `ui_item`, `ui_spacer`).
 - **Tab order & visibility**: Tab order follows the depth-first `ui_layout_tree`
-  automatically (`ui_layout_focus_cycle()`); `ui_block_visible(&panel->layout,
+  automatically (`ui_layout_focus_cycle()`); `ui_node_visible(&panel->layout,
   block, visible)` and `ui_section()` hide/show subtrees, update layout dirty
-  state, and forget focus/capture on hidden nodes.
+  state, and clear focus/capture on hidden nodes.
 - **Teardown**: `ux_<name>_free(void *state)` frees any standalone overlays
-  (`ui_modal_free()`, `ui_file_dialog_free()`), calls `ui_panel_free(panel)`
+  (`ui_dialog_free()`, `ui_file_dialog_free()`), calls `ui_panel_free(panel)`
   (which frees all widgets and `ui_scroll`s in `panel->layout` via
   `ui_layout_free_widgets()`), and calls `mem_free(state)`. For `ux_slot_back`
   views owning a `ui_layout_tree` without a panel, call `ui_layout_free_widgets()`
@@ -168,7 +170,7 @@ See [`ux_toolbar.c`](ux/ux_toolbar.c) for the minimal skeleton and
     a specific `slot` bit. `ux_hide(view)` runs `fn.hide` -> `ui_panel_hide` ->
     clears the slot.
   - `.fn.hide()` closes transient view-owned popups/modals (`ui_menu_close_popup()`,
-    `ui_modal_close()`, `ui_file_dialog_close()`) and clears `ui_tooltip_unset()`.
+    `ui_dialog_close()`, `ui_file_dialog_close()`) and clears `ui_tooltip_unset()`.
 
 ### 3. Update, Styles, & Events
 

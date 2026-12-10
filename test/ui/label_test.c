@@ -26,9 +26,8 @@ static void t_label_basics(void)
     expect(!fmt.w.disabled);
     expect_str_eq(strbuf_cstr(&fmt.str.buf), "v=7");
 
-    ui_set_nil(&fmt);
+    ui_widget_disable(&fmt);
     expect(fmt.w.disabled);
-    expect_str_eq(strbuf_cstr(&fmt.str.buf), "nil");
 
     strbuf_setf(ui_set(&fmt), "v=%d", 9);
     expect(!fmt.w.disabled);
@@ -52,14 +51,14 @@ static void t_label_icons_and_variants(void)
     ui_test_begin();
 
     struct ui_label icon_only = ui_label(.icon = icon_warn, .variant = ui_label_warn);
-    expect_eq(icon_only.w.w, ui_st.metric.icon_sm);
-    expect_eq(icon_only.w.h, ui_st.metric.icon_sm);
+    expect_eq(icon_only.w.w, ui_icon_sm);
+    expect_eq(icon_only.w.h, ui_icon_sm);
     expect_eq(icon_only.s, &ui_st.label.warn);
 
     struct ui_label both = ui_label(.text = "Error", .icon = icon_error, .variant = ui_label_error);
     struct dim td = font_measure(ui_st.label.error.font, str_lit("Error"));
-    expect_eq(both.w.w, ui_st.metric.icon_sm + ui_st.gap.sm + td.w);
-    expect_eq(both.w.h, locus_max(ui_st.metric.icon_sm, td.h));
+    expect_eq(both.w.w, ui_icon_sm + ui_gap_sm + td.w);
+    expect_eq(both.w.h, locus_max(ui_icon_sm, td.h));
 
     icon_only.w.r = make_rect(0, 0, icon_only.w.size.w, icon_only.w.size.h);
     both.w.r = make_rect(0, 30, both.w.size.w + 20, both.w.size.h);
@@ -72,37 +71,6 @@ static void t_label_icons_and_variants(void)
 
     ui_label_free(&both);
     ui_label_free(&icon_only);
-    ui_test_end();
-}
-
-static void t_label_values(void)
-{
-    ui_test_begin();
-
-    const struct ui_value items[] = {
-        { .user = 1, .str = "idle", .fg = ui_st.rgba.fg.base },
-        { .user = 2, .str = "busy", .fg = ui_st.rgba.status.warn },
-    };
-
-    struct ui_values values = ui_values_new(items, array_len(items));
-    struct ui_label lbl = ui_label(.str = ui_str_v(6));
-
-    ui_values_set(&values, &lbl, 2);
-    expect_str_eq(strbuf_cstr(&lbl.str.buf), "busy");
-    expect_eq(lbl.fg.r, ui_st.rgba.status.warn.r);
-    expect_eq(lbl.fg.g, ui_st.rgba.status.warn.g);
-    expect_eq(lbl.s, &ui_st.label.base);
-
-    ui_values_set(&values, &lbl, 999);
-    expect_str_eq(strbuf_cstr(&lbl.str.buf), "nil");
-    expect(rgba_is_nil(lbl.fg));
-    expect(lbl.w.disabled);
-
-    ui_label_free(&lbl);
-    ui_values_free(&values);
-    expect_eq(values.len, 0);
-    expect_null(values.list);
-
     ui_test_end();
 }
 
@@ -151,6 +119,5 @@ static void t_label_proportional(void)
 static const struct test_case label_tests[] = {
     test_case(label_basics),
     test_case(label_icons_and_variants),
-    test_case(label_values),
     test_case(label_proportional),
 };

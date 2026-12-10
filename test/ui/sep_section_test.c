@@ -94,8 +94,8 @@ static void t_sep_section_toggle_and_layout(void)
     render_clear();
 
     expect(ui_section_open(&sec));
-    expect_ne(sec.content, ui_block_nil);
-    expect(ui_block_is_visible(&p->layout, sec.content));
+    expect_ne(sec.content, ui_node_nil);
+    expect(ui_node_is_visible(&p->layout, sec.content));
     expect(ui_widget_active(&inside));
     expect_gt(inside.w.r.w, 0);
     expect_gt(sec.w.r.w, 100);
@@ -111,7 +111,7 @@ static void t_sep_section_toggle_and_layout(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect(ui_section_event(&sec));
     expect(!ui_section_open(&sec));
-    expect(!ui_block_is_visible(&p->layout, sec.content));
+    expect(!ui_node_is_visible(&p->layout, sec.content));
     expect(!ui_widget_active(&inside));
     expect(p->layout.dirty);
 
@@ -130,7 +130,7 @@ static void t_sep_section_toggle_and_layout(void)
     ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
     expect(ui_section_event(&sec));
     expect(ui_section_open(&sec));
-    expect(ui_block_is_visible(&p->layout, sec.content));
+    expect(ui_node_is_visible(&p->layout, sec.content));
     expect(p->layout.dirty);
 
     ui_panel_render(p, make_rect(0, 0, 220, 200));

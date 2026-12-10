@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
-  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
-  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Locus logo: framed drafting-table reticle + V-notched downward arrowhead -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
   <!-- Symmetric left, right, and bottom reticle ticks -->
-  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
   <!-- Focal center point -->
-  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
-  <!-- Bold slightly V-shaped downward arrowhead down center top -->
-  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
 </svg>

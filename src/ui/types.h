@@ -14,6 +14,9 @@ struct ui_overlay;
 struct ui_scroll;
 struct ui_section;
 
+typedef uint32_t ui_node;
+constexpr ui_node ui_node_nil = UINT32_MAX;
+
 
 // -----------------------------------------------------------------------------
 // types
@@ -35,27 +38,6 @@ enum ui_dir : uint8_t
     ui_dir_row,
 };
 
-struct ui_shortcut
-{
-    uint16_t key;
-    enum ev_mods mods;
-};
-
-static inline struct ui_shortcut make_ui_shortcut(uint16_t key, enum ev_mods mods)
-{
-    return (struct ui_shortcut) { .key = key, .mods = mods };
-}
-
-static inline struct ui_shortcut ui_shortcut_nil(void)
-{
-    return (struct ui_shortcut) {0};
-}
-
-static inline bool ui_shortcut_is_nil(struct ui_shortcut sc)
-{
-    return sc.key == 0;
-}
-
 
 // -----------------------------------------------------------------------------
 // macros
@@ -69,12 +51,3 @@ static inline bool ui_shortcut_is_nil(struct ui_shortcut sc)
         ui_str_buf(&uelem->str);                \
     })
 #define ui_set(elem) ui_set_impl((elem), locus_unique(ui_elem))
-
-#define ui_set_nil_impl(elem, uelem)            \
-    do {                                        \
-        typeof(elem) uelem = (elem);            \
-        ui_widget_disable(uelem);               \
-        ui_widget_dirty(uelem);                 \
-        ui_str_set_nil(&uelem->str);            \
-    } while (false)
-#define ui_set_nil(elem) ui_set_nil_impl((elem), locus_unique(ui_elem))

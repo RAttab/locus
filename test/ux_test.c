@@ -33,13 +33,6 @@ static void ux_test_end(void)
     engine_test_close();
 }
 
-static void ux_join_path(
-        char *dst, size_t cap, const char *dir, const char *name)
-{
-    size_t len = path_concat(dst, cap, dir, name);
-    expect_eq(len, strlen(dst) + 1);
-}
-
 
 // -----------------------------------------------------------------------------
 // suites

@@ -111,16 +111,16 @@ struct ev_button
 {
     enum ev_state state;
     enum ev_mods mods;
-    uint8_t button;
+    enum ev_button_code button;
     uint8_t clicks;
 };
 const struct ev_button *ev_next_button(const struct ev_button *);
 void ev_consume_button(const struct ev_button *);
-enum ev_state ev_button_state(uint8_t button);
-bool ev_button_down(uint8_t button);
-void ev_inject_button(uint8_t button, enum ev_state, enum ev_mods);
+enum ev_state ev_button_state(enum ev_button_code button);
+bool ev_button_down(enum ev_button_code button);
+void ev_inject_button(enum ev_button_code button, enum ev_state, enum ev_mods);
 void ev_inject_button_clicks(
-        uint8_t button, enum ev_state, enum ev_mods, uint8_t clicks);
+        enum ev_button_code button, enum ev_state, enum ev_mods, uint8_t clicks);
 
 bool ev_button_press(struct rect r, enum ev_button_code btn, uint8_t *clicks_out);
 bool ev_button_release(enum ev_button_code btn);

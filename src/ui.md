@@ -9,23 +9,28 @@ built directly on `engine`'s batched renderer and input queue.
 | File(s) | Role |
 | :--- | :--- |
 | [`ui.h`](ui.h), [`ui.c`](ui.c) | Umbrella header and unity TU `#include`-ing all `ui/*.c` files in topological order. |
-| [`ui/types.h`](ui/types.h) | Forward declarations (`ui_style`, `ui_panel`, `ui_layout_tree`, `ui_widget`, `ui_overlay`, `ui_scroll`, `ui_section`), `enum ui_align`, `enum ui_dir`, `struct ui_shortcut`, and `ui_set()` / `ui_set_nil()` macros. |
+| [`ui/ui.c`](ui/ui.c) | Module lifecycle (`ui_init()`, `ui_close()`). |
+| [`ui/types.h`](ui/types.h) | Forward declarations (`ui_style`, `ui_panel`, `ui_layout_tree`, `ui_widget`, `ui_overlay`, `ui_scroll`, `ui_section`), `ui_node` / `ui_node_nil`, `enum ui_align`, `enum ui_dir`, and `ui_set()` macro. |
 | [`ui/ui_str.h`](ui/ui_str.h) / [`.c`](ui/ui_str.c) | Tagged UI string (`bool owned`, `uint16_t cols`, borrowed `struct str view` vs. owned `struct strbuf buf`), `ui_str_buf_new()`, and `ui_str_dim()` sizing. |
-| [`ui/ui_widget.h`](ui/ui_widget.h) / [`.c`](ui/ui_widget.c) | `struct ui_widget` (`ui_widget_magic` at offset 0, `visible`, `disabled`, `tabbable`, `pressed`, `ops`, `id`, `tooltip`, `size`, resolved `r`, `panel`, `tree`, `node_ix`, intrusive `focus` links), widget helpers, `ui_capture_*` pointer capture, and `ui_shortcut_match()` / `ui_shortcut_fmt()`. |
+| [`ui/ui_shortcut.h`](ui/ui_shortcut.h) / [`.c`](ui/ui_shortcut.c) | `struct ui_shortcut` (`make_ui_shortcut`, `ui_shortcut_nil`, `ui_shortcut_is_nil`), `ui_shortcut_match()`, and `struct ui_shortcut_str` / `ui_shortcut_fmt()` / `ui_shortcut_str()`. |
+| [`ui/ui_capture.h`](ui/ui_capture.h) / [`.c`](ui/ui_capture.c) | Pointer capture singleton (`ui_capture_init`/`close`/`clear`, `set`, `release`, `release_panel`, `is`, `any`, `widget`, `button`). |
+| [`ui/ui_widget.h`](ui/ui_widget.h) / [`.c`](ui/ui_widget.c) | `struct ui_widget` (`ui_widget_magic` at offset 0, `disabled`, `tabbable`, `ops`, `id`, `tooltip`, `size`, resolved `r`, `panel`, `tree`, `node`) and shared widget lifecycle/hit/render helpers (`ui_widget_visible()`/`is_visible()` delegate to `ui_node`). |
 | [`ui/ui_overlay.h`](ui/ui_overlay.h) / [`.c`](ui/ui_overlay.c) | Layered popup/modal stack (`ui_overlay_popup` vs. `ui_overlay_modal` with dimmed backdrop, outside-click dismissal, `Escape` handling, and panel blocking), `ui_overlay_event()` / `render()`, and `ui_rect_clamp_popup()`. |
 | [`ui/ui_clipboard.h`](ui/ui_clipboard.h) / [`.c`](ui/ui_clipboard.c) | Growable `struct strbuf` clipboard bridged to OS clipboard via `engine_clipboard_{get,set}` when GL is active. |
 | [`ui/ui_scroll.h`](ui/ui_scroll.h) / [`.c`](ui/ui_scroll.c) | 2D pixel-offset scroll container (`ui_scroll_vert`, `ui_scroll_hori`, `ui_scroll_both`) with wheel accumulation, slim auto-hiding scrollbars, and drag scrubbing. |
-| [`ui/ui_layout.h`](ui/ui_layout.h) / [`.c`](ui/ui_layout.c), [`ui/ui_layout_solve.c`](ui/ui_layout_solve.c) | Retained 2-pass measure/arrange `ui_layout_tree` and declarative DSL (`ui_layout_build`, `ui_col`, `ui_row`, `ui_grid`, `ui_section`, `ui_item`, `ui_rect_slot`, `ui_spacer`), flex/clamp sizing (`ui_fit`, `ui_px`, `ui_grow`, `ui_pct`), `ui_block_visible()`, `ui_layout_find_id()`, `ui_layout_elem_rect()`, `ui_layout_hover_tooltip()`, `ui_layout_free_widgets()`, and `ui_layout_focus_cycle()`. |
+| [`ui/ui_layout.h`](ui/ui_layout.h) / [`.c`](ui/ui_layout.c), [`ui/ui_layout_solve.c`](ui/ui_layout_solve.c) | Retained 2-pass measure/arrange `ui_layout_tree`, flex/clamp sizing (`ui_fit`, `ui_px`, `ui_grow`, `ui_pct`), `ui_node_*` helpers (`visible`, `set_w`, `set_h`, `parent_kind`, `rect`), and tree walkers (`ui_layout_find_id_node()`, `ui_layout_find_id()`, `ui_layout_list_ids()`, `ui_layout_elem_rect()`, `ui_layout_hover_tooltip()`, `ui_layout_event()`, `ui_layout_scroll_event()`, `ui_layout_render()`, `ui_layout_free_widgets()`, `ui_layout_focus_cycle()`). |
+| [`ui/ui_builder.h`](ui/ui_builder.h) / [`.c`](ui/ui_builder.c) | Declarative layout builder DSL (`ui_layout_build`, `ui_layout_build_tree`, `ui_layout_rebuild`, `ui_col`, `ui_row`, `ui_grid`, `ui_section`, `ui_item`, `ui_rect_slot`, `ui_spacer`) with `locus_cleanup` unwinding and subtree detach/alloc helpers. |
 | [`ui/ui_tooltip.h`](ui/ui_tooltip.h) / [`.c`](ui/ui_tooltip.c) | Hover tooltip singleton (`ui_tooltip_init` / `close`, `set` / `unset` / `render`) sized via `font_measure()` and clamped inside `engine_area()`. |
-| [`ui/ui_panel.h`](ui/ui_panel.h) / [`.c`](ui/ui_panel.c) | Chromeless bars (`ui_panel_alloc_menu`), docked panels (`ui_panel_alloc_title`), and framed windows (`ui_panel_alloc_framed`) owning a `ui_layout_tree`, automatic `Tab`/`Shift+Tab` focus cycling in `ui_panel_event()`, and `ui_panel_free()`. |
-| [`ui/ui_focus.h`](ui/ui_focus.h) / [`.c`](ui/ui_focus.c) | Per-panel focus tracker (`ui_focus_init`/`close`/`reset`, `register`/`unregister`, `cycle`, `acquire`/`release`/`forget`, active `panel` tracking). |
-| [`ui/ui_style.h`](ui/ui_style.h) / [`.c`](ui/ui_style.c) | Global dark drafting-table theme singleton `ui_st` ([`docs/visual.md`](../docs/visual.md)): semantic `rgba` palette, IBM Plex Sans/Mono `font` roles, `metric`/`radius`/`gap`/`pad` tokens, and per-widget style presets initialized by `ui_style_init()`. |
-| [`ui/ui_label.h`](ui/ui_label.h) / [`.c`](ui/ui_label.c) | Text + optional icon label (`base`, `bold`, `small`, `header`, `muted`, `mono`, `mono_sm`, `caption`, `ok`, `warn`, `error`) + `ui_values` enum-to-colored-string lookup. |
+| [`ui/ui_panel.h`](ui/ui_panel.h) / [`.c`](ui/ui_panel.c) | Chromeless bars (`ui_panel_alloc_menu`), docked panels (`ui_panel_alloc_title`), and movable framed windows (`ui_panel_alloc_framed`) owning a `ui_layout_tree`, titlebar drag-move (`movable`), optional 4-edge anchored resizing (`ui_panel_set_resizable()` with `enum ui_panel_edge` bitmask and min/max clamping), automatic `Tab`/`Shift+Tab` focus cycling in `ui_panel_event()`, and `ui_panel_free()`. |
+| [`ui/ui_focus.h`](ui/ui_focus.h) / [`.c`](ui/ui_focus.c) | Per-panel focus tracker (`ui_focus_init`/`close`/`reset`, `cycle`, `acquire`/`clear`, active `panel` tracking). |
+| [`ui/ui_style.h`](ui/ui_style.h) / [`.c`](ui/ui_style.c) | Global dark drafting-table theme singleton `ui_st` ([`docs/visual.md`](../docs/visual.md)): flat semantic color groups (`bg`, `border`, `fg`, `accent`, `select`, `primary`, `status`, `danger`), IBM Plex Sans/Mono `font` roles, `constexpr` DIP metrics/radii/gaps/pads (`ui_gap_sm`, `ui_icon_sm`, `ui_ctrl_h`, `ui_radius_ctrl`, `ui_pad_panel`, etc.), and all widget/chrome style structs & presets initialized by `ui_style_init()`. |
+| [`ui/ui_label.h`](ui/ui_label.h) / [`.c`](ui/ui_label.c) | Text + optional icon label (`base`, `bold`, `small`, `header`, `muted`, `mono`, `mono_sm`, `caption`, `ok`, `warn`, `error`). |
 | [`ui/ui_link.h`](ui/ui_link.h) / [`.c`](ui/ui_link.c) | Inline text hyperlink widget (`ui_link(...)`) with idle/hover/pressed/disabled states. |
 | [`ui/ui_button.h`](ui/ui_button.h) / [`.c`](ui/ui_button.c) | Clickable and toggleable button (`ui_btn_base`, `primary`, `ghost`, `danger`, `toolbar`) with icon/active-icon support and `Return`/`Space` activation when focused. |
-| [`ui/ui_input.h`](ui/ui_input.h) / [`.c`](ui/ui_input.c) | Single-line editable text box (`ui_input(...)`, `ui_input_set_panel`, mono mode, UTF-8 `ev_text`, pixel `scroll_x`, caret, `Ctrl+C`/`V`/`X`, numeric parsers). |
+| [`ui/ui_input.h`](ui/ui_input.h) / [`.c`](ui/ui_input.c) | Single-line editable text box (`ui_input(...)`, `ui_input_set`/`set_end`, mono mode, UTF-8 `ev_text`, pixel `scroll_x`, caret & selection, `Ctrl+A`/`C`/`V`/`X`, numeric parsers). |
 | [`ui/ui_tabs.h`](ui/ui_tabs.h) / [`.c`](ui/ui_tabs.c) | Horizontally scrollable tab bar with active accent underline and optional per-tab close button (`ui_tabs_tab_rect()`). |
 | [`ui/ui_list.h`](ui/ui_list.h) / [`.c`](ui/ui_list.c) | Vertically scrollable selectable row list keyed by non-zero `uint64_t` IDs with left/right icons, disabled rows, and double-click `ui_list_activated()`. |
+| [`ui/ui_table.h`](ui/ui_table.h) / [`.c`](ui/ui_table.c) | Vertically scrollable multi-column table (`ui_table(...)`, up to `ui_table_col_cap = 8` columns) with `ui_len` column sizing, left/right alignment, mono numeric columns, clickable sortable headers (`ui_table_sort_col`/`dir`/`changed`, `ui_table_header_rect`), keyboard nav, and double-click `ui_table_activated()`. |
 | [`ui/ui_tree.h`](ui/ui_tree.h) / [`.c`](ui/ui_tree.c) | Collapsible hierarchy widget (`ui_tree_add_opts` left/right icons, `hset` open state, double-click `ui_tree_activated()`). |
 | [`ui/ui_checkbox.h`](ui/ui_checkbox.h) / [`.c`](ui/ui_checkbox.c) | Toggleable `14x14` check box + label (`ui_checkbox(...)`, `icon_check`, keyboard focus/activation). |
 | [`ui/ui_sep.h`](ui/ui_sep.h) / [`.c`](ui/ui_sep.c) | `1px` hairline divider (`ui_sep_auto`, `ui_sep_hori`, `ui_sep_vert`) with optional inset. |
@@ -33,11 +38,12 @@ built directly on `engine`'s batched renderer and input queue.
 | [`ui/ui_progress.h`](ui/ui_progress.h) / [`.c`](ui/ui_progress.c) | Determinate `[0, 1]` and oscillating `indeterminate` progress bar (`engine_wake_at()` driven animation). |
 | [`ui/ui_splitter.h`](ui/ui_splitter.h) / [`.c`](ui/ui_splitter.c) | Draggable horizontal (`ui_dir_row`) or vertical (`ui_dir_col`) pane divider updating a `unit *target` with clamping, cursor feedback, and double-click reset. |
 | [`ui/ui_slider.h`](ui/ui_slider.h) / [`.c`](ui/ui_slider.c) | Bounded fill-bar or unbounded drag numeric scrubber (`Shift` 0.1x precision, `Ctrl` step snap, Left/Right stepping, click/double-click inline `ui_input` editing). |
-| [`ui/ui_menu.h`](ui/ui_menu.h) / [`.c`](ui/ui_menu.c) | Overlay context and anchored menus (`ui_context_menu_begin`, `ui_menu_begin_anchored`, nested `ui_menu_sub_begin`/`end` up to `ui_menu_depth_cap = 4`) with icons, `ui_shortcut` hints, check/radio/disabled/danger items, and keyboard navigation. |
+| [`ui/ui_menu.h`](ui/ui_menu.h) / [`.c`](ui/ui_menu.c) | Overlay context and anchored menus (`ui_menu_begin`, `ui_menu_begin_anchored`, `ui_menu_open`, `ui_menu_poll`, nested `ui_menu_sub_begin`/`end` up to `ui_menu_depth_cap = 4`) with icons, `ui_shortcut` hints, check/radio/disabled/danger items, and keyboard navigation. |
 | [`ui/ui_dropdown.h`](ui/ui_dropdown.h) / [`.c`](ui/ui_dropdown.c) | Combo-box trigger (`ui_dropdown(...)`) opening an anchored `ui_menu` popup with static or dynamic items, icons, and keyboard selection. |
 | [`ui/ui_color.h`](ui/ui_color.h) / [`.c`](ui/ui_color.c), [`ui/ui_color_pop.c`](ui/ui_color_pop.c) | Color swatch (`ui_color_swatch_rect()`) + optional inline hex `ui_input` opening an overlay HSV SV-square/hue/alpha picker with RGBA sliders, custom presets, and recent swatch history. |
-| [`ui/ui_modal.h`](ui/ui_modal.h) / [`.c`](ui/ui_modal.c) | Centered framed dialog (`ui_modal_confirm`, `ui_modal_alert`, or `custom_body`) pushed onto `ui_overlay_modal` with backdrop scrim, focus save/trap/restore, and `Return`/`Escape` handling. |
-| [`ui/ui_file_dialog.h`](ui/ui_file_dialog.h) / [`.c`](ui/ui_file_dialog.c), [`ui/ui_file_dialog_fs.c`](ui/ui_file_dialog_fs.c) | Modal file/folder chooser (`ui_file_open`, `ui_file_save`, `ui_file_folder`) with Places sidebar, splitter, extension filters, hidden toggle, inline folder creation, overwrite confirmation, and `ui_file_dialog_elem()`. |
+| [`ui/ui_modal.h`](ui/ui_modal.h) / [`.c`](ui/ui_modal.c) | Reusable modal shell (`struct ui_modal`, `struct ui_modal_ops { event, dismiss }`, `ui_modal_elem()`) opening centered on `ui_overlay_modal` with backdrop scrim, movable titlebar, optional `resizable` 4-edge resize, `closable` / `Escape` handling, focus save/trap/restore, and post-event layout scrolling. |
+| [`ui/ui_dialog.h`](ui/ui_dialog.h) / [`.c`](ui/ui_dialog.c) | Heap-allocated message + button-bar modal dialog built on `ui_modal` (`ui_dialog_alloc`, `ui_dialog_alloc_confirm`, `ui_dialog_alloc_danger`, `ui_dialog_alloc_alert`, up to `ui_dialog_btn_cap = 3` buttons, `Return` submit, and `ui_dialog_btn_rect()`). |
+| [`ui/ui_file_dialog.h`](ui/ui_file_dialog.h) / [`.c`](ui/ui_file_dialog.c) | Heap-allocated modal file/folder chooser built on `ui_modal` (`ui_file_dialog_alloc`, `ui_file_open`, `ui_file_save`, `ui_file_folder`) with Places sidebar, splitter, sortable `ui_table` (`Name` / `Size` / `Modified`, directories-first), extension filters, hidden toggle, inline folder creation, `ui_dialog` overwrite confirmation, and `ui_file_dialog_elem()` (including `files.col.<n>`). |
 
 ## Core Mental Model
 
@@ -46,15 +52,18 @@ built directly on `engine`'s batched renderer and input queue.
    `ui_style_init()`, assemble them inside `ui_layout_build(panel) { ... }`, and
    let `ui_panel_free(panel)` (or `ui_layout_free_widgets()`) tear down all
    tree-owned widgets and `ui_scroll` containers automatically. Standalone
-   widgets outside a layout tree (`ui_modal`, `ui_file_dialog`) are freed
+   widgets outside a layout tree (`ui_modal`, `ui_dialog`, `ui_file_dialog`) are freed
    explicitly.
 2. **Two-pass frame contract**:
    - **Overlay & event pass**: `ui_overlay_event()` runs the topmost overlay
      first (dismissing popups on outside click/`Escape` and blocking lower
-     panels during modals). Panel views run `ui_panel_event()` -> widget
-     `ui_<w>_event()` -> `ui_panel_event_consume()`. Interactive controls check
-     `ui_widget_active()`, `ui_widget_hover()`, and `ui_capture_*` against
-     previous-frame `w.r` rects.
+     panels during modals). Panel views run `ui_panel_event()` (which also
+     auto-dispatches structural `ops->event` items like `ui_section`) ->
+     widget `ui_<w>_event()` -> `ui_panel_event_consume()` (which auto-runs
+     post-order `ui_scroll_event()` on layout `.scroll` containers so inner
+     `ui_list`/`ui_tree` widgets get wheel events first). Interactive controls
+     check `ui_widget_active()`, `ui_widget_hover()`, and `ui_capture_*`
+     against previous-frame `w.r` rects.
    - **Layout solve & render pass**: `ui_panel_render()` / `ui_layout_render()`
      re-solves (`ui_layout_solve()`) only when `tree->dirty` or `area` changed,
      populates every visible widget's `w.r`, and traverses the node tree to
@@ -62,9 +71,8 @@ built directly on `engine`'s batched renderer and input queue.
      and modals above panels, followed by `ui_tooltip_render()`.
 3. **Focus, capture, & shortcuts**:
    - `ui_panel_event()` delegates `Tab`/`Shift+Tab` to `ui_layout_focus_cycle()`
-     when a panel has a `ui_layout_tree` (skipping hidden blocks, disabled
-     widgets, and non-`tabbable` labels/separators/progress bars), falling back
-     to the intrusive focus list otherwise.
+     (skipping hidden nodes, disabled widgets, and non-`tabbable`
+     labels/separators/progress bars).
    - Active drags hold `ui_capture_set()` so pointer motion tracks outside
      widget bounds until button release.
    - `ui_shortcut_match()` / `ui_shortcut_fmt()` match and format `Ctrl+` /
@@ -78,6 +86,107 @@ built directly on `engine`'s batched renderer and input queue.
    - `ui_set(&elem)` promotes to owned `struct strbuf` on first write and
      marks `ui_widget_dirty()`; `ui_str_free()` releases owned buffers.
 
+## Layout Guide (`ui_layout`)
+
+Layouts are **retained** trees built once (typically in `ux_<view>_init()`) and
+re-solved lazily whenever `tree->dirty` or the target `area` changes.
+
+### 1. Building a Tree
+
+```c
+ui_layout_build(panel) {                        // or ui_layout_build_tree(&tree)
+    ui_col(.gap = ui_gap_md, .h = ui_grow(1)) {
+        ui_row(.gap = ui_gap_sm, .align = ui_align_center) {
+            ui_item(&v->title);
+            ui_spacer();
+            ui_item(&v->close_btn);
+        }
+
+        ui_grid(2, .gap = ui_gap_md, .cols = { ui_fit(), ui_grow(1) },
+                .align = ui_align_center) {
+            ui_item(&v->lbl_radius);   ui_item(&v->sl_radius, .w = ui_grow(1));
+            ui_item(&v->lbl_opacity);  ui_item(&v->sl_opacity, .w = ui_grow(1));
+            ui_item(&v->full_row, .col_span = 2, .w = ui_grow(1));
+        }
+
+        ui_section(&v->sec_adv, .gap = ui_gap_sm) {
+            ui_item(&v->cb_shadows);
+        }
+    }
+}
+```
+
+### 2. Containers & Leaves
+
+- **Containers**:
+  - `ui_col(...)` — vertical stack; children flow top-to-bottom.
+  - `ui_row(...)` — horizontal stack; children flow left-to-right.
+  - `ui_grid(ncols, ...)` — auto-wrapping grid (`1..8` columns, `ui_grid_max_cols`).
+    Specify per-column track lengths with `.cols = { ui_fit(), ui_grow(1) }`,
+    horizontal/vertical spacing with `.gap` / `.gap_y` (defaults to `.gap`),
+    and multi-column items with `.col_span = k` (clamped to `1..ncols`; if an
+    item doesn't fit in the remaining columns of the current row, the partial
+    row ends and the item starts at column 0 of the next row).
+  - `ui_section(&sec, ...)` — emits the clickable `ui_section` header plus a
+    child `ui_col` bound to `sec.content` (dispatched automatically by
+    `ui_panel_event()` via `ops->event`).
+- **Box options (`struct ui_box_opts`)**:
+  - `.w`, `.h` — container size (`struct ui_len`, default `ui_fit()`).
+  - `.gap`, `.gap_y` — spacing between visible children in `[px]`.
+  - `.pad` — inner padding `make_dim(pad_x, pad_y)` in `[px]`.
+  - `.align` — cross-axis alignment for children: `ui_align_start` (default),
+    `ui_align_center`, `ui_align_end`, `ui_align_stretch`.
+  - `.hidden = true` — starts hidden (collapsed to `0` size; skipped during
+    layout, rendering, hit-testing, and `Tab` focus cycling).
+  - `.handle = &node` — captures the `ui_node` handle for later
+    `ui_node_visible()`, `ui_node_rect()`, or `ui_layout_rebuild()`.
+  - `.scroll = &sc` — attaches a `struct ui_scroll` viewport + scrollbar to the
+    container (clips children, renders scrollbars, and dispatches
+    `ui_scroll_event()` automatically in post-order during
+    `ui_panel_event_consume()` / `ui_modal` event passes).
+- **Leaves**:
+  - `ui_item(&widget, ...)` — binds any `ui_*` widget (`.w`, `.h`, `.align`,
+    `.col_span`). Sets `w.tree`, `w.panel`, and `w.node`.
+  - `ui_rect_slot(&rect, ...)` — reserves space and writes the solved `struct rect`
+    into `*rect` each solve (useful for custom canvases/previews).
+  - `ui_spacer()` — flexible empty gap (`ui_grow(1)` on both axes).
+
+### 3. Length Units (`struct ui_len`)
+
+- `ui_fit()` *(default)* — use intrinsic `measure()` size.
+- `ui_px(n)` — fixed pixel size.
+- `ui_grow(weight)` — share remaining main-axis space proportionally after
+  fixed/fit tracks are placed (pixel remainder absorbed cleanly).
+- `ui_pct(frac)` — fraction `[0..1]` of the parent's available inner axis.
+- `ui_len_clamp(len, min, max)` — apply min/max pixel bounds (`0` = unbounded)
+  to any track; clamped grow tracks lock iteratively before redistributing.
+
+### 4. Dynamic Updates & Subtree Rebuilds
+
+- **Show/hide nodes** (tabs, conditional rows, sections): save `.handle = &node`
+  and call `ui_node_visible(tree, node, visible)`. Hiding automatically
+  deactivates popovers/edits and releases focus/capture inside the subtree.
+- **Resize a pane** (e.g. from `ui_splitter`): call
+  `ui_node_set_w(tree, node, ui_px(w))` or `ui_node_set_h(tree, node, ui_px(h))`
+  (both mark `tree->dirty` automatically).
+- **Replace dynamic children**: call `ui_layout_rebuild(tree, node) { ... }` to
+  detach `node`'s old children and populate new ones in place. Note:
+  `ui_layout_rebuild` detaches old widget links without freeing widgets—free
+  dropped widgets explicitly if they are heap-allocated.
+
+### 5. Builder Rules & Ownership
+
+- **Single active build**: `ui_layout_build*` uses a module-private builder
+  pointer so large layouts can be split into helper functions without threading
+  a handle, and enforces `assert(!ui_builder_cur)` (do not nest one
+  `ui_layout_build` inside another).
+- **Early exit safe**: `ui_layout_build*`, `ui_col`, `ui_row`, `ui_grid`, and
+  `ui_section` all unwind via `locus_cleanup`, so `break`, `continue`, or
+  `return` inside a build block cleanly pops open containers, restores
+  `ui_builder_cur`, and marks the tree dirty.
+- **Widget teardown**: `ui_panel_free(panel)` runs `ui_layout_free_widgets()`
+  on all widgets and `ui_scroll` containers currently attached to the tree.
+
 ## Gotchas & Invariants
 
 - **Do not hardcode colors in `src/ux/`**: Reference `ui_st` semantic tokens
@@ -89,8 +198,8 @@ built directly on `engine`'s batched renderer and input queue.
   and pops them on return after calling `ui_layout_render(&panel->layout,
   panel->content)` for tree-based panels; custom `fn.render()` views draw
   relative to `inner = ui_panel_content_rect(panel)` after `ui_panel_render()`.
-- **Non-zero user IDs**: `ui_list`, `ui_tree`, `ui_tabs`, `ui_dropdown`, and
-  `ui_menu` reserve `0` as "nothing selected / no event".
+- **Non-zero user IDs**: `ui_list`, `ui_table`, `ui_tree`, `ui_tabs`,
+  `ui_dropdown`, and `ui_menu` reserve `0` as "nothing selected / no event".
 - **Init order**: Initialize `engine` (or `engine_test_init()`) before
   `ui_init()` (`ui_style_init()`, `ui_overlay_init()`, `ui_capture_init()`,
   `ui_focus_init()`, `ui_clipboard_init()`, `ui_tooltip_init()`,

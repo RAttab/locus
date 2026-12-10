@@ -10,17 +10,6 @@
 // panel
 // -----------------------------------------------------------------------------
 
-struct ui_panel_style
-{
-    struct dim pad;
-    unit bar_h;
-    float radius;
-    struct rgba bg, border;
-    struct { struct font_spec font; struct rgba fg, bg, border; } head, focused;
-};
-
-void ui_panel_style_default(struct ui_style *);
-
 enum ui_panel_kind : uint8_t
 {
     ui_panel_menu = 0,
@@ -28,19 +17,57 @@ enum ui_panel_kind : uint8_t
     ui_panel_framed,
 };
 
+enum ui_panel_edge : uint8_t
+{
+    ui_panel_edge_none   = 0,
+    ui_panel_edge_left   = 1U << 0,
+    ui_panel_edge_right  = 1U << 1,
+    ui_panel_edge_top    = 1U << 2,
+    ui_panel_edge_bottom = 1U << 3,
+    ui_panel_edge_all    = ui_panel_edge_left | ui_panel_edge_right |
+                           ui_panel_edge_top  | ui_panel_edge_bottom,
+};
+
+enum ui_panel_drag : uint8_t
+{
+    ui_panel_drag_none = 0,
+    ui_panel_drag_close,
+    ui_panel_drag_move,
+    ui_panel_drag_resize,
+};
+
+struct ui_panel_resize_opts
+{
+    enum ui_panel_edge edges;
+    struct dim min; // minimum size (0 = default min)
+    struct dim max; // maximum size (0 = unbounded)
+};
+
 struct ui_panel
 {
     struct ui_widget w;
     const struct ui_panel_style *s;
     enum ui_panel_kind kind;
+    bool visible;
     bool closable;
+    bool movable;
 
     struct ui_str title;
-    struct { struct rect r; bool pressed; } close;
+    struct rect close;
+    struct
+    {
+        enum ui_panel_drag mode;
+        struct pos start_mouse;
+        struct rect start_rect;
+    } drag;
+    struct
+    {
+        enum ui_panel_edge edges, active;
+        struct dim min, max;
+    } resize;
     struct ui_layout_tree layout;
 
     struct ui_widget *focus;
-    struct { struct ui_widget *head, *tail; } widgets;
     struct { struct ui_panel *prev, *next; } link;
 
     struct rect content;
@@ -54,6 +81,7 @@ locus_alloc(ui_panel_free) struct ui_panel *ui_panel_alloc_title(struct dim, con
 locus_alloc(ui_panel_free) struct ui_panel *ui_panel_alloc_framed(struct dim, const char *title);
 
 void ui_panel_resize(struct ui_panel *, struct dim);
+void ui_panel_set_resizable(struct ui_panel *, struct ui_panel_resize_opts);
 void ui_panel_set_title(struct ui_panel *, struct ui_str);
 void ui_panel_focus(struct ui_panel *);
 void ui_panel_show(struct ui_panel *);

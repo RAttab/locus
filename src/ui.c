@@ -9,13 +9,17 @@
 
 #include <math.h>
 #include <stdarg.h>
+#include <time.h>
 
 #include "ui/ui_str.c"
+#include "ui/ui_shortcut.c"
+#include "ui/ui_capture.c"
 #include "ui/ui_widget.c"
 #include "ui/ui_overlay.c"
 #include "ui/ui_clipboard.c"
 #include "ui/ui_scroll.c"
 #include "ui/ui_layout.c"
+#include "ui/ui_builder.c"
 #include "ui/ui_layout_solve.c"
 #include "ui/ui_tooltip.c"
 #include "ui/ui_panel.c"
@@ -27,6 +31,7 @@
 #include "ui/ui_input.c"
 #include "ui/ui_tabs.c"
 #include "ui/ui_list.c"
+#include "ui/ui_table.c"
 #include "ui/ui_tree.c"
 #include "ui/ui_checkbox.c"
 #include "ui/ui_sep.c"
@@ -39,5 +44,6 @@
 #include "ui/ui_color.c"
 #include "ui/ui_color_pop.c"
 #include "ui/ui_modal.c"
-#include "ui/ui_file_dialog_fs.c"
+#include "ui/ui_dialog.c"
 #include "ui/ui_file_dialog.c"
+#include "ui/ui.c"

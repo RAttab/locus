@@ -98,7 +98,6 @@ bool ui_splitter_event(struct ui_splitter *sp)
         if (ev->state == ev_state_down) {
             if (!ui_widget_hover(sp)) continue;
             struct pos m = ev_mouse_pos();
-            sp->w.pressed = true;
             sp->drag.start_mouse = (sp->dir == ui_dir_row) ? m.x : m.y;
             sp->drag.start_val = sp->target ? *sp->target : 0;
             ui_capture_set(&sp->w, ev_button_left);
@@ -130,7 +129,7 @@ bool ui_splitter_event(struct ui_splitter *sp)
 void ui_splitter_render(struct ui_splitter *sp)
 {
     assert(sp);
-    if (!sp->w.visible || sp->w.w <= 0 || sp->w.h <= 0) return;
+    if (sp->w.w <= 0 || sp->w.h <= 0) return;
 
     bool dragging = ui_capture_is(&sp->w);
     bool hover = ui_widget_hover(sp);

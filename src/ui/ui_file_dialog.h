@@ -10,6 +10,8 @@
 // file_dialog
 // -----------------------------------------------------------------------------
 
+constexpr size_t ui_file_places_cap = 4;
+
 enum ui_file_mode : uint8_t
 {
     ui_file_open = 0,
@@ -33,36 +35,30 @@ struct ui_file_dialog_opts
     size_t filters_len;
     bool show_hidden;
     struct dim size;
-};
-
-struct ui_file_entry
-{
-    struct strbuf name;
-    bool is_dir;
-    uint64_t size;
+    const struct ui_file_dialog_style *style;
 };
 
 struct ui_file_dialog
 {
+    struct ui_modal modal;
     const struct ui_file_dialog_style *s;
     enum ui_file_mode mode;
     bool show_hidden;
-    bool mkdir_open;
     bool awaiting_overwrite;
-    enum ui_modal_res result;
+    enum ui_dialog_res result;
 
-    struct ui_modal modal;
-    struct ui_modal overwrite;
+    struct ui_dialog *overwrite;
 
     struct ui_button up, new_dir, ok, cancel;
     struct ui_button mkdir_ok, mkdir_cancel;
     struct ui_input path, filename, mkdir_in;
     struct ui_checkbox hidden;
     struct ui_splitter split;
-    struct ui_list places, files;
+    struct ui_list places;
+    struct ui_table files;
     struct ui_dropdown filter;
 
-    ui_block mkdir_blk;
+    ui_node mkdir_node;
     unit places_w;
 
     struct strbuf init_dir;
@@ -71,27 +67,28 @@ struct ui_file_dialog
     struct strbuf pending_path;
     struct strbuf overwrite_msg;
 
-    arr(struct ui_file_entry) entries;
+    dir_entry_arr entries;
     arr(struct strbuf) filter_exts;
-    size_t active_filter;
 
-    struct strbuf places_paths[4];
+    struct strbuf places_paths[ui_file_places_cap];
     size_t places_len;
-
-    struct ui_file_dialog *built_self;
 };
 
-[[nodiscard]] struct ui_file_dialog ui_file_dialog_new(struct ui_file_dialog_opts);
-#define ui_file_dialog(...) ui_file_dialog_new((struct ui_file_dialog_opts) { __VA_ARGS__ })
+static_assert(offsetof(struct ui_file_dialog, modal) == 0);
 
 void ui_file_dialog_free(struct ui_file_dialog *);
+
+locus_alloc(ui_file_dialog_free) struct ui_file_dialog *ui_file_dialog_alloc_opts(
+        struct ui_file_dialog_opts);
+#define ui_file_dialog_alloc(...) \
+    ui_file_dialog_alloc_opts((struct ui_file_dialog_opts) { __VA_ARGS__ })
 
 void ui_file_dialog_open(
         struct ui_file_dialog *, const char *dir, const char *filename);
 void ui_file_dialog_close(struct ui_file_dialog *);
 bool ui_file_dialog_is_open(const struct ui_file_dialog *);
 
-enum ui_modal_res ui_file_dialog_event(struct ui_file_dialog *);
+enum ui_dialog_res ui_file_dialog_event(struct ui_file_dialog *);
 
 struct str ui_file_dialog_path(const struct ui_file_dialog *);
 struct rect ui_file_dialog_rect(const struct ui_file_dialog *);

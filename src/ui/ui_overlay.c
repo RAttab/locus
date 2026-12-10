@@ -20,7 +20,16 @@ static struct
 {
     struct ui_overlay_entry entries[ui_overlay_cap];
     size_t len;
+    uint8_t swallow_up; // Button bitmask whose matching mouse-up should be swallowed
 } ui_overlay = {0};
+
+static void ui_overlay_pop_top(bool notify)
+{
+    assert(ui_overlay.len > 0);
+    struct ui_overlay_entry top = ui_overlay.entries[--ui_overlay.len];
+    if (notify && top.ops && top.ops->dismiss)
+        top.ops->dismiss(top.ctx);
+}
 
 void ui_overlay_init(void)
 {
@@ -50,6 +59,8 @@ bool ui_overlay_push(
         .panel = panel,
     };
 
+    ui_tooltip_unset();
+
     struct ui_widget *cap = ui_capture_widget();
     if (cap && ui_overlay_blocks_panel(cap->panel))
         ui_capture_release(cap);
@@ -70,11 +81,15 @@ void ui_overlay_pop(void *ctx)
     }
     if (idx == ui_overlay.len) return;
 
-    while (ui_overlay.len > idx) {
-        struct ui_overlay_entry top = ui_overlay.entries[--ui_overlay.len];
-        if (top.ctx != ctx && top.ops && top.ops->dismiss)
-            top.ops->dismiss(top.ctx);
-    }
+    while (ui_overlay.len > idx)
+        ui_overlay_pop_top(ui_overlay.entries[ui_overlay.len - 1].ctx != ctx);
+}
+
+void ui_overlay_clear(void)
+{
+    while (ui_overlay.len)
+        ui_overlay_pop_top(true);
+    ui_overlay.swallow_up = 0;
 }
 
 bool ui_overlay_active(void)
@@ -110,10 +125,12 @@ static void ui_overlay_handle_escape(void *top_ctx)
     if (ui_overlay.entries[ui_overlay.len - 1].ctx != top_ctx) return;
 
     ev_foreach_key(ev) {
-        if (ev->state != ev_state_down || ev->c != ev_key_escape) continue;
+        if (ev->state != ev_state_down || ev->c != ev_key_escape ||
+            !ev_mods_eq(ev->mods, ev_mods_nil)) {
+            continue;
+        }
         ev_consume_key(ev);
-        struct ui_overlay_entry e = ui_overlay.entries[--ui_overlay.len];
-        if (e.ops && e.ops->dismiss) e.ops->dismiss(e.ctx);
+        ui_overlay_pop_top(true);
         break;
     }
 }
@@ -123,6 +140,19 @@ static bool ui_overlay_entry_hit(const struct ui_overlay_entry *e, struct pos p)
     if (!e->ops) return false;
     if (e->ops->hit) return e->ops->hit(e->ctx, p);
     return e->ops->bounds && rect_contains(e->ops->bounds(e->ctx), p);
+}
+
+static void ui_overlay_swallow_dismissed_up(void)
+{
+    if (!ui_overlay.swallow_up) return;
+
+    ev_foreach_button(ev) {
+        if (ev->state != ev_state_up || ev->button >= 8) continue;
+        uint8_t bit = (uint8_t) (1U << ev->button);
+        if (!(ui_overlay.swallow_up & bit)) continue;
+        ui_overlay.swallow_up &= (uint8_t) ~bit;
+        ev_consume_button(ev);
+    }
 }
 
 static void ui_overlay_handle_outside_click(void)
@@ -138,15 +168,17 @@ static void ui_overlay_handle_outside_click(void)
         while (ui_overlay.len) {
             struct ui_overlay_entry *top = &ui_overlay.entries[ui_overlay.len - 1];
             if (top->kind == ui_overlay_modal) break;
-
             if (ui_overlay_entry_hit(top, cursor)) break;
 
-            struct ui_overlay_entry popped = ui_overlay.entries[--ui_overlay.len];
-            if (popped.ops && popped.ops->dismiss) popped.ops->dismiss(popped.ctx);
+            ui_overlay_pop_top(true);
             dismissed = true;
         }
 
-        if (dismissed) ev_consume_button(ev);
+        if (dismissed) {
+            ev_consume_button(ev);
+            if (ev->button < 8)
+                ui_overlay.swallow_up |= (uint8_t) (1U << ev->button);
+        }
     }
 }
 
@@ -164,8 +196,10 @@ static void ui_overlay_swallow_popup_interior(void)
 
 void ui_overlay_event(void)
 {
+    ui_overlay_swallow_dismissed_up();
     if (!ui_overlay.len) return;
 
+    size_t start_len = ui_overlay.len;
     struct ui_overlay_entry top = ui_overlay.entries[ui_overlay.len - 1];
     bool was_modal = (top.kind == ui_overlay_modal);
 
@@ -174,6 +208,7 @@ void ui_overlay_event(void)
 
     ui_overlay_handle_escape(top.ctx);
     ui_overlay_handle_outside_click();
+    ui_overlay_swallow_dismissed_up();
     ui_overlay_swallow_popup_interior();
 
     if (was_modal || ui_overlay_has_modal()) {
@@ -181,6 +216,21 @@ void ui_overlay_event(void)
         ev_consume_all_text();
         ev_consume_all_buttons();
         ev_consume_all_scroll();
+    }
+
+    // When a child overlay pops and uncovers a parent modal, run the newly
+    // uncovered modal once with empty inputs so it polls child results on the
+    // same frame.
+    if (ui_overlay.len < start_len) {
+        for (size_t i = 0; i < ui_overlay_cap && ui_overlay.len; ++i) {
+            struct ui_overlay_entry cur = ui_overlay.entries[ui_overlay.len - 1];
+            if (cur.ctx == top.ctx || cur.kind != ui_overlay_modal) break;
+            size_t before = ui_overlay.len;
+            top = cur;
+            if (cur.ops && cur.ops->event)
+                cur.ops->event(cur.ctx);
+            if (ui_overlay.len >= before) break;
+        }
     }
 }
 
@@ -192,7 +242,7 @@ void ui_overlay_render(void)
 
         if (e->kind == ui_overlay_modal) {
             render_rect(layer, engine_area(), (struct render_rect_opts) {
-                .fill = ui_st.rgba.bg.backdrop,
+                .fill = ui_st.bg.backdrop,
             });
         }
         if (e->ops && e->ops->render) e->ops->render(e->ctx);
@@ -201,33 +251,23 @@ void ui_overlay_render(void)
     }
 }
 
+static unit ui_clamp_axis_flip(
+        unit a_pos, unit a_len, unit size, unit area_pos, unit area_len, bool after)
+{
+    unit p = after ? (a_pos + a_len) : a_pos;
+    unit flipped = after ? (a_pos - size) : (a_pos + a_len - size);
+    if (p + size > area_pos + area_len && flipped >= area_pos)
+        p = flipped;
+    unit max_p = area_pos + locus_max(area_len - size, (unit) 0);
+    return locus_bound(p, area_pos, max_p);
+}
+
 struct rect ui_rect_clamp_popup(
         struct rect anchor, struct dim size, struct rect area, bool below)
 {
     unit w = locus_max(size.w, (unit) 0);
     unit h = locus_max(size.h, (unit) 0);
-    unit x = anchor.x;
-    unit y = anchor.y;
-
-    if (below) {
-        y = anchor.y + anchor.h;
-        if (y + h > area.y + area.h && anchor.y - h >= area.y)
-            y = anchor.y - h;
-        if (x + w > area.x + area.w && anchor.x + anchor.w - w >= area.x)
-            x = anchor.x + anchor.w - w;
-    }
-    else {
-        x = anchor.x + anchor.w;
-        if (x + w > area.x + area.w && anchor.x - w >= area.x)
-            x = anchor.x - w;
-        if (y + h > area.y + area.h && anchor.y + anchor.h - h >= area.y)
-            y = anchor.y + anchor.h - h;
-    }
-
-    unit max_x = area.x + locus_max(area.w - w, (unit) 0);
-    unit max_y = area.y + locus_max(area.h - h, (unit) 0);
-    x = locus_bound(x, area.x, max_x);
-    y = locus_bound(y, area.y, max_y);
-
+    unit x = ui_clamp_axis_flip(anchor.x, anchor.w, w, area.x, area.w, !below);
+    unit y = ui_clamp_axis_flip(anchor.y, anchor.h, h, area.y, area.h, below);
     return make_rect(x, y, w, h);
 }

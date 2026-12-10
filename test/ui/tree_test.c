@@ -106,7 +106,7 @@ static void t_tree_event_toggle_select_and_keys(void)
     unit vp_y = tree.w.y + tree.s->pad.h;
 
     // Click on disclosure chevron opens root without selecting.
-    ev_inject_mouse(make_pos(vp_x + ui_st.gap.md + 4, vp_y + 4), true);
+    ev_inject_mouse(make_pos(vp_x + ui_gap_md + 4, vp_y + 4), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_tree_event(&tree), 0);
     expect(ui_tree_at(&tree, root)->open);
@@ -117,7 +117,7 @@ static void t_tree_event_toggle_select_and_keys(void)
     render_clear();
 
     // Click on child label (row 1, past indent + toggle) selects child 20.
-    unit child_x = vp_x + ui_st.gap.md + tree.s->indent + ui_st.metric.icon_sm + 10;
+    unit child_x = vp_x + ui_gap_md + tree.s->indent + ui_icon_sm + 10;
     ev_inject_mouse(make_pos(child_x, vp_y + row_h + 4), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_tree_event(&tree), 20);
@@ -215,6 +215,332 @@ static void t_tree_realloc_and_pool_free(void)
 
 
 // -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+constexpr size_t tree_fuzz_cap = 32;
+
+struct tree_fuzz_entry
+{
+    uint64_t id;
+    ui_tree_node parent;
+};
+
+struct tree_fuzz_state
+{
+    struct ui_tree tree;
+    uint64_t next_id;
+    struct tree_fuzz_entry shadow[tree_fuzz_cap];
+    size_t shadow_len;
+};
+
+static void tree_fuzz_check_invariants(
+        struct test_loc loc, const struct tree_fuzz_state *s)
+{
+    struct ui_tree *tree = (struct ui_tree *) &s->tree;
+    test_scope_push(loc, "nodes=%zu sel=%lu scroll_y=%ld/%ld",
+                    tree->nodes.len, tree->selected,
+                    tree->scroll.y.off, tree->scroll.y.content);
+
+    ui_test_check_globals(loc);
+
+    expect_ge(tree->scroll.y.off, 0);
+    if (tree->scroll.y.content <= tree->scroll.y.view)
+        expect_eq(tree->scroll.y.off, 0);
+    else
+        expect_le(tree->scroll.y.off, tree->scroll.y.content - tree->scroll.y.view);
+
+    expect_eq(tree->nodes.len, s->shadow_len);
+    size_t len = locus_min(tree->nodes.len, s->shadow_len);
+    for (size_t i = 0; i < len; ++i) {
+        const struct ui_tree_node *n = &tree->nodes.v[i];
+        expect_ne(n->user, 0U);
+        expect_eq(n->user, s->shadow[i].id);
+        expect_eq(n->parent, s->shadow[i].parent);
+        expect_eq(ui_tree_user(tree, n->user), (ui_tree_node) i);
+        if (n->parent == ui_tree_node_nil) {
+            expect_eq(n->depth, 0U);
+        }
+        else {
+            expect_lt(n->parent, i);
+            expect_eq(n->depth, (uint8_t) (tree->nodes.v[n->parent].depth + 1));
+            expect(!tree->nodes.v[n->parent].leaf);
+        }
+        expect_eq(n->open, hset_test(tree->open, n->user));
+    }
+
+    if (ui_capture_is(&tree->scroll.w))
+        expect(ui_widget_active(&tree->w));
+
+    test_scope_pop();
+}
+
+static void tree_fuzz_populate_dfs(
+        struct test_fuzz *fz,
+        struct tree_fuzz_state *s,
+        ui_tree_node parent,
+        uint8_t depth,
+        size_t *budget,
+        bool stable_ids)
+{
+    if (!*budget || depth >= 10 || s->shadow_len >= tree_fuzz_cap) return;
+
+    static constexpr enum icon_id icons[] = {
+        icon_nil, icon_folder, icon_file_new, icon_layers, icon_eye,
+    };
+
+    size_t children = test_fuzz_range(fz, 1, 3);
+    for (size_t i = 0; i < children && *budget && s->shadow_len < tree_fuzz_cap; ++i) {
+        (*budget)--;
+        ui_tree_node idx = ui_tree_index(&s->tree);
+        uint64_t id = stable_ids ? (uint64_t) (idx + 1) : ++s->next_id;
+        struct ui_tree_add_opts opts = {
+            .icon = icons[test_fuzz_index(fz, array_len(icons))],
+            .icon_right = icons[test_fuzz_index(fz, array_len(icons))],
+        };
+        struct strbuf *sb = ui_tree_add_opts(&s->tree, parent, id, opts);
+
+        char name[24] = {0};
+        if (test_fuzz_chance(fz, 3, 4))
+            test_fuzz_utf8(fz, name, sizeof(name), false);
+        strbuf_set_cstr(sb, name);
+
+        s->shadow[s->shadow_len++] = (struct tree_fuzz_entry) {
+            .id = id,
+            .parent = parent,
+        };
+
+        if (*budget && depth < 9 && test_fuzz_chance(fz, 1, 2))
+            tree_fuzz_populate_dfs(fz, s, idx, (uint8_t) (depth + 1), budget, stable_ids);
+    }
+}
+
+static void tree_fuzz_rebuild(struct test_fuzz *fz, struct tree_fuzz_state *s)
+{
+    ui_tree_clear(&s->tree);
+    s->shadow_len = 0;
+    size_t budget = test_fuzz_range(fz, 0, 28);
+    // Reuse small stable IDs half the time to exercise tree->open persistence across clears.
+    bool stable_ids = test_fuzz_bool(fz);
+    if (budget)
+        tree_fuzz_populate_dfs(fz, s, ui_tree_node_nil, 0, &budget, stable_ids);
+}
+
+static void tree_fuzz_op_rebuild(struct test_fuzz *fz, struct tree_fuzz_state *s)
+{
+    tree_fuzz_rebuild(fz, s);
+}
+
+static void tree_fuzz_op_render(struct test_fuzz *fz, struct tree_fuzz_state *s)
+{
+    ui_tree_render(&s->tree);
+    ui_test_check_render_flush(test_loc_here());
+
+    if (test_fuzz_chance(fz, 1, 3)) {
+        unit off0 = s->tree.scroll.y.off;
+        unit view0 = s->tree.scroll.y.view;
+        unit content0 = s->tree.scroll.y.content;
+
+        ui_tree_render(&s->tree);
+        ui_test_check_render_flush(test_loc_here());
+
+        expect_eq(s->tree.scroll.y.off, off0);
+        expect_eq(s->tree.scroll.y.view, view0);
+        expect_eq(s->tree.scroll.y.content, content0);
+        ui_test_check_measure(test_loc_here(), &s->tree.w);
+    }
+}
+
+static void tree_fuzz_op_click(struct test_fuzz *fz, struct tree_fuzz_state *s)
+{
+    struct ui_tree *tree = &s->tree;
+    struct rect vp = ui_scroll_viewport(&tree->scroll);
+    struct pos p = make_pos(
+            tree->w.x + (unit) test_fuzz_irange(fz, -10, locus_max(tree->w.w + 10, (unit) 16)),
+            tree->w.y + (unit) test_fuzz_irange(fz, -10, locus_max(tree->w.h + 10, (unit) 16)));
+
+    if (tree->nodes.len && vp.w > 0 && vp.h > 0 && test_fuzz_chance(fz, 3, 4)) {
+        size_t row = test_fuzz_range(fz, 0, locus_min(tree->nodes.len - 1, (size_t) 16));
+        unit y = vp.y + (unit) row * tree->row_h - tree->scroll.y.off + tree->row_h / 2;
+        uint8_t depth = tree->nodes.v[locus_min(row, tree->nodes.len - 1)].depth;
+        unit chevron_x = vp.x + ui_gap_md + (unit) depth * tree->s->indent + ui_icon_sm / 2;
+        unit label_x = chevron_x + ui_icon_sm + 12;
+        p = make_pos(test_fuzz_bool(fz) ? chevron_x : label_x, y);
+    }
+
+    bool was_active = ui_widget_active(&tree->w);
+    uint64_t prev_sel = ui_tree_selected(tree);
+    uint8_t clicks = test_fuzz_chance(fz, 1, 4) ? 2 : 1;
+    uint8_t btn = test_fuzz_chance(fz, 5, 6) ? ev_button_left : ev_button_right;
+
+    ev_inject_mouse(p, true);
+    ev_inject_button_clicks(btn, ev_state_down, ev_mods_nil, clicks);
+    uint64_t ev = ui_tree_event(tree);
+    if (!was_active) {
+        expect_eq(ev, 0U);
+        expect_eq(ui_tree_selected(tree), prev_sel);
+        expect_not_null(ev_next_button(nullptr));
+        ev_inject_reset();
+        return;
+    }
+    if (ev) expect_eq(ui_tree_selected(tree), ev);
+    ev_inject_button(btn, ev_state_up, ev_mods_nil);
+    (void) ui_tree_event(tree);
+    ev_inject_reset();
+}
+
+static void tree_fuzz_op_key(struct test_fuzz *fz, struct tree_fuzz_state *s)
+{
+    static constexpr uint16_t keys[] = {
+        ev_key_up, ev_key_down, ev_key_left, ev_key_right,
+        ev_key_home, ev_key_end, ev_key_page_up, ev_key_page_down,
+        ev_key_return, ev_key_space,
+    };
+
+    if (test_fuzz_chance(fz, 3, 4))
+        ui_focus_acquire(nullptr, &s->tree.w);
+
+    bool was_active = ui_widget_active(&s->tree.w);
+    uint64_t prev_sel = ui_tree_selected(&s->tree);
+    size_t burst = (was_active && test_fuzz_chance(fz, 1, 4)) ? test_fuzz_range(fz, 2, 3) : 1;
+    for (size_t i = 0; i < burst; ++i) {
+        uint16_t key = keys[test_fuzz_index(fz, array_len(keys))];
+        ev_inject_key(key, ev_state_down, ev_mods_nil);
+    }
+    uint64_t ev = ui_tree_event(&s->tree);
+    if (!was_active) {
+        expect_eq(ev, 0U);
+        expect_eq(ui_tree_selected(&s->tree), prev_sel);
+        expect_not_null(ev_next_key(nullptr));
+    }
+    ev_inject_reset();
+
+    if (ev) expect_eq(ui_tree_selected(&s->tree), ev);
+}
+
+static void tree_fuzz_op_scroll_and_drag(struct test_fuzz *fz, struct tree_fuzz_state *s)
+{
+    struct ui_tree *tree = &s->tree;
+    if (test_fuzz_bool(fz)) {
+        struct pos p = make_pos(tree->w.x + tree->w.w / 2, tree->w.y + tree->w.h / 2);
+        ev_inject_mouse(p, true);
+        ev_inject_scroll(0.0, (double) test_fuzz_irange(fz, -5, 5));
+        (void) ui_tree_event(tree);
+        ev_inject_reset();
+    }
+    else {
+        unit x = tree->w.x + locus_max(tree->w.w - 4, (unit) 0);
+        unit y0 = tree->w.y + (unit) test_fuzz_irange(fz, 0, locus_max(tree->w.h, (unit) 1));
+        unit y1 = tree->w.y + (unit) test_fuzz_irange(fz, -20, tree->w.h + 20);
+        ev_inject_mouse(make_pos(x, y0), true);
+        ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+        (void) ui_tree_event(tree);
+        ev_inject_mouse(make_pos(x, y1), true);
+        (void) ui_tree_event(tree);
+        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+        (void) ui_tree_event(tree);
+        ev_inject_reset();
+    }
+}
+
+static void tree_fuzz_op_select(struct test_fuzz *fz, struct tree_fuzz_state *s)
+{
+    switch (test_fuzz_range(fz, 0, 2))
+    {
+    case 0: {
+        if (s->tree.nodes.len) {
+            size_t idx = test_fuzz_index(fz, s->tree.nodes.len);
+            uint64_t id = s->tree.nodes.v[idx].user;
+            ui_tree_node res = ui_tree_select(&s->tree, id);
+            expect_eq(res, (ui_tree_node) idx);
+            expect_eq(ui_tree_selected(&s->tree), id);
+            // Every ancestor of selected node must be opened.
+            ui_tree_node p = s->tree.nodes.v[res].parent;
+            while (p != ui_tree_node_nil) {
+                expect(s->tree.nodes.v[p].open);
+                p = s->tree.nodes.v[p].parent;
+            }
+        }
+        break;
+    }
+    case 1: {
+        expect_eq(ui_tree_select(&s->tree, 999999), ui_tree_node_nil);
+        expect_eq(ui_tree_selected(&s->tree), 0U);
+        break;
+    }
+    default: {
+        ui_tree_deselect(&s->tree);
+        expect_eq(ui_tree_selected(&s->tree), 0U);
+        break;
+    }
+    }
+}
+
+static void tree_fuzz_op_resize_flags(struct test_fuzz *fz, struct tree_fuzz_state *s)
+{
+    switch (test_fuzz_range(fz, 0, 5))
+    {
+    case 0: {
+        static constexpr unit dims[] = { 0, 4, 24, 80, 160, 260, 420 };
+        unit w = dims[test_fuzz_index(fz, array_len(dims))];
+        unit h = dims[test_fuzz_index(fz, array_len(dims))];
+        s->tree.w.r = make_rect(10, 10, w, h);
+        break;
+    }
+    case 1: { ui_widget_hide(&s->tree.w); break; }
+    case 2: { ui_widget_show(&s->tree.w); break; }
+    case 3: { ui_widget_disable(&s->tree.w); break; }
+    case 4: { ui_widget_enable(&s->tree.w); break; }
+    default: { ui_focus_reset(); break; }
+    }
+}
+
+static void t_tree_fuzz(void)
+{
+    static const test_fuzz_op_t(struct tree_fuzz_state) ops[] = {
+        { 3, "rebuild",      tree_fuzz_op_rebuild },
+        { 5, "render",       tree_fuzz_op_render },
+        { 5, "click",        tree_fuzz_op_click },
+        { 5, "key",          tree_fuzz_op_key },
+        { 3, "scroll_drag",  tree_fuzz_op_scroll_and_drag },
+        { 3, "select",       tree_fuzz_op_select },
+        { 2, "resize_flags", tree_fuzz_op_resize_flags },
+    };
+
+    ui_test_begin();
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        ev_inject_reset();
+        ui_focus_reset();
+
+        unit row_h = test_fuzz_chance(&fz, 1, 4)
+            ? (unit) test_fuzz_range(&fz, 12, 36) : 0;
+        struct tree_fuzz_state s = {
+            .tree = ui_tree(.row_h = row_h),
+        };
+        s.tree.w.r = make_rect(
+                10, 10,
+                (unit) test_fuzz_range(&fz, 20, 320),
+                (unit) test_fuzz_range(&fz, 20, 220));
+
+        tree_fuzz_rebuild(&fz, &s);
+        tree_fuzz_op_render(&fz, &s);
+        tree_fuzz_check_invariants(test_loc_here(), &s);
+
+        test_fuzz_steps(&fz, &s, ops, 8, 48, tree_fuzz_check_invariants);
+
+        ui_tree_free(&s.tree);
+        ev_inject_reset();
+        ui_test_check_teardown(test_loc_here());
+    }
+
+    ui_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
@@ -224,4 +550,5 @@ static const struct test_case tree_tests[] = {
     test_case(tree_clear_open_state),
     test_case(tree_event_toggle_select_and_keys),
     test_case(tree_realloc_and_pool_free),
+    test_fuzz_case(tree_fuzz),
 };

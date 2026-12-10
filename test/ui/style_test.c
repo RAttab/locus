@@ -11,16 +11,16 @@ static void t_style_defaults(void)
 {
     ui_test_begin();
 
-    expect(!rgba_is_nil(ui_st.rgba.fg.base));
-    expect(!rgba_is_nil(ui_st.rgba.fg.strong));
-    expect(!rgba_is_nil(ui_st.rgba.fg.muted));
-    expect(!rgba_is_nil(ui_st.rgba.fg.disabled));
-    expect(!rgba_is_nil(ui_st.rgba.bg.panel));
-    expect(!rgba_is_nil(ui_st.rgba.bg.well));
-    expect(!rgba_is_nil(ui_st.rgba.border.focus));
-    expect_eq(ui_st.rgba.border.focus.a, 0xFF);
-    expect_gt(ui_st.pad.ctrl.w, 0);
-    expect_gt(ui_st.carret.blink, 0);
+    expect(!rgba_is_nil(ui_st.fg.base));
+    expect(!rgba_is_nil(ui_st.fg.strong));
+    expect(!rgba_is_nil(ui_st.fg.muted));
+    expect(!rgba_is_nil(ui_st.fg.disabled));
+    expect(!rgba_is_nil(ui_st.bg.panel));
+    expect(!rgba_is_nil(ui_st.bg.well));
+    expect(!rgba_is_nil(ui_st.border.focus));
+    expect_eq(ui_st.border.focus.a, 0xFF);
+    expect_gt(ui_pad_ctrl.w, 0);
+    expect_gt(ui_carret_blink, 0);
 
     expect_eq(ui_st.font.base.face, font_face_ui);
     expect_eq(ui_st.font.base.px, 13);
@@ -28,18 +28,18 @@ static void t_style_defaults(void)
     expect_eq(ui_st.font.header.face, font_face_ui_bold);
     expect_eq(ui_st.font.mono.face, font_face_mono);
 
-    expect_eq(ui_st.metric.ctrl_h, 26);
-    expect_eq(ui_st.metric.row_h, 24);
-    expect_eq(ui_st.metric.toolbar_h, 32);
-    expect_eq(ui_st.metric.status_h, 24);
-    expect_eq(ui_st.metric.scroll_w, 6);
+    expect_eq(ui_ctrl_h, 26);
+    expect_eq(ui_row_h, 24);
+    expect_eq(ui_toolbar_h, 32);
+    expect_eq(ui_status_h, 24);
+    expect_eq(ui_scroll_w, 6);
 
     expect(font_spec_eq(ui_st.label.base.font, ui_st.font.base));
     expect(font_spec_eq(ui_st.label.bold.font, ui_st.font.bold));
     expect(!rgba_is_nil(ui_st.label.error.fg));
 
-    expect_eq(ui_st.button.base.height, ui_st.metric.ctrl_h);
-    expect_eq(ui_st.button.toolbar.height, ui_st.metric.row_h);
+    expect_eq(ui_st.button.base.height, ui_ctrl_h);
+    expect_eq(ui_st.button.toolbar.height, ui_row_h);
     expect(!rgba_is_nil(ui_st.button.primary.idle.bg));
     expect(rgba_is_nil(ui_st.button.ghost.idle.bg));
     expect(!rgba_is_nil(ui_st.button.danger.idle.fg));
@@ -47,7 +47,7 @@ static void t_style_defaults(void)
 
     expect(font_spec_eq(ui_st.input.base.font, ui_st.font.base));
     expect(font_spec_eq(ui_st.input.mono.font, ui_st.font.mono));
-    expect_eq(ui_st.input.base.height, ui_st.metric.ctrl_h);
+    expect_eq(ui_st.input.base.height, ui_ctrl_h);
 
     expect(font_spec_eq(ui_st.link.font, ui_st.font.base));
     expect(!rgba_is_nil(ui_st.link.idle.fg));
@@ -56,48 +56,56 @@ static void t_style_defaults(void)
     expect(!rgba_is_nil(ui_st.tooltip.bg));
 
     expect_eq(ui_st.scroll.width, 6);
-    expect_eq(ui_st.list.row_h, ui_st.metric.row_h);
-    expect_eq(ui_st.tree.row_h, ui_st.metric.row_h);
+    expect_eq(ui_st.list.row_h, ui_row_h);
+    expect_eq(ui_st.tree.row_h, ui_row_h);
     expect_eq(ui_st.tree.indent, 16);
 
     expect(font_spec_eq(ui_st.tabs.font, ui_st.font.small));
     expect(font_spec_eq(ui_st.tabs.bold, ui_st.font.header));
-    expect_eq(ui_st.tabs.height, ui_st.metric.bar_h);
+    expect_eq(ui_st.tabs.height, ui_bar_h);
 
     expect(font_spec_eq(ui_st.panel.docked.head.font, ui_st.font.header));
     expect_eq(ui_st.panel.docked.radius, 0.0f);
-    expect_eq(ui_st.panel.framed.radius, ui_st.radius.panel);
+    expect_eq(ui_st.panel.framed.radius, ui_radius_panel);
     expect_gt(ui_st.panel.docked.pad.w, 0);
 
-    expect_eq(ui_st.checkbox.height, ui_st.metric.row_h);
-    expect_eq(ui_st.checkbox.box_sz, ui_st.metric.check_box);
+    expect_eq(ui_st.checkbox.height, ui_row_h);
+    expect_eq(ui_st.checkbox.box_sz, ui_check_box);
     expect(!rgba_is_nil(ui_st.checkbox.checked.check));
 
     expect_eq(ui_st.sep.thickness, 1);
     expect(!rgba_is_nil(ui_st.sep.color));
 
-    expect_eq(ui_st.section.height, ui_st.metric.row_h);
+    expect_eq(ui_st.section.height, ui_row_h);
     expect(font_spec_eq(ui_st.section.font, ui_st.font.header));
 
-    expect_eq(ui_st.progress.height, ui_st.metric.progress_h);
+    expect_eq(ui_st.progress.height, ui_progress_h);
     expect(!rgba_is_nil(ui_st.progress.fill));
 
-    expect_eq(ui_st.splitter.hit_w, ui_st.metric.splitter_hit);
-    expect_eq(ui_st.splitter.vis_w, ui_st.metric.splitter_vis);
+    expect_eq(ui_st.splitter.hit_w, ui_splitter_hit);
+    expect_eq(ui_st.splitter.vis_w, ui_splitter_vis);
 
-    expect_eq(ui_st.slider.height, ui_st.metric.ctrl_h);
+    expect_eq(ui_st.slider.height, ui_ctrl_h);
     expect(font_spec_eq(ui_st.slider.font, ui_st.font.mono));
     expect(font_spec_eq(ui_st.slider.unit_font, ui_st.font.mono_sm));
 
-    expect_eq(ui_st.menu.row_h, ui_st.metric.row_h);
+    expect_eq(ui_st.menu.row_h, ui_row_h);
     expect(font_spec_eq(ui_st.menu.font, ui_st.font.small));
     expect(font_spec_eq(ui_st.menu.shortcut_font, ui_st.font.mono_sm));
 
-    expect_eq(ui_st.dropdown.height, ui_st.metric.ctrl_h);
+    expect_eq(ui_st.dropdown.height, ui_ctrl_h);
     expect(font_spec_eq(ui_st.dropdown.font, ui_st.font.base));
 
-    expect_eq(ui_st.color.swatch_sz, ui_st.metric.ctrl_h);
+    expect_eq(ui_st.color.swatch_sz, ui_ctrl_h);
     expect(!rgba_is_nil(ui_st.color.pop_bg));
+
+    expect_eq(ui_st.modal.panel.radius, ui_radius_popup);
+    expect_gt(ui_st.modal.default_size.w, 0);
+    expect_gt(ui_st.modal.min_w, 0);
+    expect_gt(ui_st.dialog.confirm_size.w, 0);
+    expect_gt(ui_st.dialog.body_gap, 0);
+    expect_gt(ui_st.file_dialog.default_size.w, 0);
+    expect_gt(ui_st.file_dialog.places_w, 0);
 
     ui_test_end();
 }

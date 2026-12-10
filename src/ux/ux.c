@@ -114,21 +114,13 @@ struct ui_panel *ux_cursor_panel(void)
 // callbacks
 // -----------------------------------------------------------------------------
 
-/* if poop then shit */
-/* if pee then poo + pee!!! */
+/* === [ NEVER REMOVE ME ] === */
+/*                             */
+/*   if poop then shit         */
+/*   if pee then poo + pee!!!  */
+/*                             */
+/* === [ NEVER REMOVE ME ] === */
 
-static void ux_event_shortcuts(void)
-{
-    for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev)) {
-        if (ev->state != ev_state_down) continue;
-        if (ev->mods != ev_mods_alt) continue;
-
-        switch (ev->c)
-        {
-        default: { break; }
-        }
-    }
-}
 
 void ux_event(void)
 {
@@ -159,7 +151,6 @@ void ux_event(void)
     ui_overlay_event();
     if (ui_overlay_has_modal()) return;
 
-    ux_event_shortcuts();
     event_view(ux_view_toolbar);
     event_view(ux_view_status);
     event_slot(ux_slot_left);
@@ -172,14 +163,18 @@ static bool ux_view_visible(enum ux_view view)
     if (!view) return false;
     const struct ux_view_state *state = ux.views + view;
     if (state->view != view) return false;
-    return !state->panel || state->panel->w.visible;
+    return !state->panel || state->panel->visible;
 }
+
+static constexpr unit ux_back_min_w = 200;
+static constexpr unit ux_panel_default_w = 280;
 
 static struct rect ux_split_edge_rect(
         const struct ux_view_state *state,
         struct rect *rem,
         enum ui_dir dir,
         unit default_sz,
+        unit reserve,
         bool far_edge)
 {
     bool horiz = (dir == ui_dir_row);
@@ -188,7 +183,8 @@ static struct rect ux_split_edge_rect(
         : 0;
     unit want = panel_sz > 0 ? panel_sz : default_sz;
     unit avail = horiz ? rem->w : rem->h;
-    unit sz = locus_bound(want, (unit) 0, avail);
+    unit cap = locus_max(avail - reserve, (unit) 0);
+    unit sz = locus_bound(want, (unit) 0, cap);
 
     struct rect out = *rem;
     if (horiz) {
@@ -206,6 +202,34 @@ static struct rect ux_split_edge_rect(
     return out;
 }
 
+static struct rect ux_layout_slot_rect(
+        enum ux_view view,
+        struct rect *rem,
+        enum ui_dir dir,
+        unit default_sz,
+        unit reserve,
+        bool far_edge)
+{
+    if (!ux_view_visible(view)) return rect_nil();
+    return ux_split_edge_rect(ux.views + view, rem, dir, default_sz, reserve, far_edge);
+}
+
+static void ux_render_view(
+        enum ux_view view, struct rect panel_rect, struct ui_panel **cursor_panel)
+{
+    if (!ux_view_visible(view)) return;
+    struct ux_view_state *state = ux.views + view;
+
+    struct rect inner = panel_rect;
+    if (state->panel) {
+        ui_panel_render(state->panel, panel_rect);
+        inner = ui_panel_content_rect(state->panel);
+        if (rect_contains(state->panel->w.r, ev_mouse_pos()))
+            *cursor_panel = state->panel;
+    }
+    if (state->fn.render) state->fn.render(state->state, inner);
+}
+
 void ux_render(void)
 {
     struct rect rem = engine_area();
@@ -215,43 +239,28 @@ void ux_render(void)
     enum ux_view right_v = ux.slots[u64_ctz(ux_slot_right)];
     enum ux_view back_v = ux.slots[u64_ctz(ux_slot_back)];
 
-    struct rect tb_r = ux_view_visible(ux_view_toolbar)
-        ? ux_split_edge_rect(ux.views + ux_view_toolbar, &rem, ui_dir_col, ui_st.metric.toolbar_h, false)
-        : rect_nil();
-    struct rect st_r = ux_view_visible(ux_view_status)
-        ? ux_split_edge_rect(ux.views + ux_view_status, &rem, ui_dir_col, ui_st.metric.status_h, true)
-        : rect_nil();
-    struct rect left_r = ux_view_visible(left_v)
-        ? ux_split_edge_rect(ux.views + left_v, &rem, ui_dir_row, 280, false)
-        : rect_nil();
-    struct rect right_r = ux_view_visible(right_v)
-        ? ux_split_edge_rect(ux.views + right_v, &rem, ui_dir_row, 280, true)
-        : rect_nil();
+    struct rect tb_r = ux_layout_slot_rect(
+            ux_view_toolbar, &rem, ui_dir_col, ui_toolbar_h, 0, false);
+    struct rect st_r = ux_layout_slot_rect(
+            ux_view_status, &rem, ui_dir_col, ui_status_h, 0, true);
 
-    void render_view(enum ux_view view, struct rect panel_rect)
-    {
-        if (!ux_view_visible(view)) return;
-        struct ux_view_state *state = ux.views + view;
+    unit back_reserve = ux_view_visible(back_v)
+        ? locus_min(ux_back_min_w, rem.w / 2)
+        : 0;
+    struct rect left_r = ux_layout_slot_rect(
+            left_v, &rem, ui_dir_row, ux_panel_default_w, back_reserve, false);
+    struct rect right_r = ux_layout_slot_rect(
+            right_v, &rem, ui_dir_row, ux_panel_default_w, back_reserve, true);
 
-        struct rect inner = panel_rect;
-        if (state->panel) {
-            ui_panel_render(state->panel, panel_rect);
-            inner = ui_panel_content_rect(state->panel);
-            if (rect_contains(state->panel->w.r, ev_mouse_pos()))
-                cursor_panel = state->panel;
-        }
-        if (state->fn.render) state->fn.render(state->state, inner);
-    }
-
-    render_view(back_v, rem);
+    ux_render_view(back_v, rem, &cursor_panel);
 
     {
         render_layer_push_max();
 
-        render_view(ux_view_toolbar, tb_r);
-        render_view(ux_view_status, st_r);
-        render_view(left_v, left_r);
-        render_view(right_v, right_r);
+        ux_render_view(ux_view_toolbar, tb_r, &cursor_panel);
+        ux_render_view(ux_view_status, st_r, &cursor_panel);
+        ux_render_view(left_v, left_r, &cursor_panel);
+        ux_render_view(right_v, right_r, &cursor_panel);
 
         render_layer_pop();
     }
@@ -281,6 +290,9 @@ void ux_reset(void)
         if (*slot) ux_hide(*slot);
     }
 
+    ui_overlay_clear();
+    ui_capture_clear();
+    ui_tooltip_unset();
     ui_focus_reset();
     ux.cursor_panel = nullptr;
 
@@ -302,7 +314,7 @@ void ux_show(enum ux_view view)
 
     if (!state->slots) {
         if (state->panel) {
-            if (state->panel->w.visible) return;
+            if (state->panel->visible) return;
             ui_panel_show(state->panel);
         }
         if (state->fn.show) state->fn.show(state->state);
@@ -363,7 +375,7 @@ void ux_hide(enum ux_view view)
     assert(state->view == view);
 
     if (!state->slots) {
-        if (state->panel && !state->panel->w.visible) return;
+        if (state->panel && !state->panel->visible) return;
         if (state->fn.hide) state->fn.hide(state->state);
         if (state->panel) ui_panel_hide(state->panel);
         return;
@@ -388,22 +400,33 @@ void ux_toggle(enum ux_view view)
     assert(state->view == view);
 
     if (!state->slots) {
-        if (state->panel && state->panel->w.visible) ux_hide(view);
+        if (state->panel && state->panel->visible) ux_hide(view);
         else ux_show(view);
         return;
     }
 
     for (enum ux_slot slots = state->slots; slots; slots &= slots - 1) {
-        enum ux_view *slot = ux.slots + u64_ctz(slots);
-        if (*slot != view) continue;
-
-        if (state->fn.hide) state->fn.hide(state->state);
-        if (state->panel) ui_panel_hide(state->panel);
-        *slot = ux_view_nil;
-        return;
+        if (ux.slots[u64_ctz(slots)] == view) {
+            ux_hide(view);
+            return;
+        }
     }
 
     ux_show(view);
+}
+
+static bool ux_view_is_active(const struct ux_view_state *state, enum ux_view view)
+{
+    if (state->view != view) return false;
+    if (state->panel && !state->panel->visible) return false;
+
+    if (state->slots) {
+        for (enum ux_slot slots = state->slots; slots; slots &= slots - 1) {
+            if (ux.slots[u64_ctz(slots)] == view) return true;
+        }
+        return false;
+    }
+    return true;
 }
 
 struct rect ux_elem_rect(enum ux_view view, struct str elem)
@@ -411,16 +434,7 @@ struct rect ux_elem_rect(enum ux_view view, struct str elem)
     if (!view || view >= ux_view_len) return rect_nil();
 
     struct ux_view_state *state = ux.views + view;
-    if (state->view != view) return rect_nil();
-    if (state->panel && !state->panel->w.visible) return rect_nil();
-
-    if (state->slots) {
-        bool active = false;
-        for (enum ux_slot slots = state->slots; slots; slots &= slots - 1) {
-            if (ux.slots[u64_ctz(slots)] == view) { active = true; break; }
-        }
-        if (!active) return rect_nil();
-    }
+    if (!ux_view_is_active(state, view)) return rect_nil();
 
     if (str_empty(elem) || str_eq(elem, str_lit("panel")))
         return state->panel ? state->panel->w.r : rect_nil();
@@ -441,6 +455,18 @@ bool ux_elem_pos(enum ux_view view, struct str elem, struct pos *out)
 
     *out = make_pos(r.x + r.w / 2, r.y + r.h / 2);
     return true;
+}
+
+void ux_elem_list(enum ux_view view, ui_id_arr *out)
+{
+    assert(out);
+    if (!view || view >= ux_view_len) return;
+
+    struct ux_view_state *state = ux.views + view;
+    if (!ux_view_is_active(state, view)) return;
+
+    if (state->panel) ui_layout_list_ids(&state->panel->layout, out);
+    if (state->fn.elem_list) state->fn.elem_list(state->state, out);
 }
 
 

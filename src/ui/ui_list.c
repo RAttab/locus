@@ -68,15 +68,15 @@ static size_t ui_list_step_index(
 static struct dim ui_list_intrinsic(const struct ui_list *list)
 {
     unit max_w = 0;
-    unit icon_sz = ui_st.metric.icon_sm;
-    unit pad_x = ui_st.gap.md;
+    unit icon_sz = ui_icon_sm;
+    unit pad_x = ui_gap_md;
 
     for (size_t i = 0; i < list->entries.len; ++i) {
         const struct ui_list_entry *e = &list->entries.v[i];
         unit w = pad_x * 2;
-        if (icon_valid(e->icon)) w += icon_sz + ui_st.gap.sm;
+        if (icon_valid(e->icon)) w += icon_sz + ui_gap_sm;
         if (e->str.len) w += font_measure(list->s->idle.font, strbuf_str(&e->str)).w;
-        if (icon_valid(e->icon_right)) w += icon_sz + ui_st.gap.sm;
+        if (icon_valid(e->icon_right)) w += icon_sz + ui_gap_sm;
         max_w = locus_max(max_w, w);
     }
 
@@ -88,12 +88,7 @@ static struct dim ui_list_intrinsic(const struct ui_list *list)
 
 static struct dim ui_list_op_measure(const struct ui_widget *w, struct dim)
 {
-    const struct ui_list *list = (const struct ui_list *) w;
-    if (w->size.w > 0 && w->size.h > 0) return w->size;
-    struct dim intr = ui_list_intrinsic(list);
-    return make_dim(
-            w->size.w > 0 ? w->size.w : intr.w,
-            w->size.h > 0 ? w->size.h : intr.h);
+    return ui_list_intrinsic((const struct ui_list *) w);
 }
 
 static void ui_list_op_render(struct ui_widget *w)
@@ -104,9 +99,7 @@ static void ui_list_op_render(struct ui_widget *w)
 static void ui_list_op_deactivate(struct ui_widget *w)
 {
     struct ui_list *list = (struct ui_list *) w;
-    list->scroll.drag = (typeof(list->scroll.drag)) {0};
-    ui_capture_release(&list->scroll.w);
-    ui_focus_forget(&list->scroll.w);
+    ui_widget_deactivate(&list->scroll.w);
 }
 
 static void ui_list_op_free(struct ui_widget *w)
@@ -336,7 +329,7 @@ static void ui_list_render_row(
     struct rgba bg = list->s->idle.bg;
 
     if (entry->disabled) {
-        fg = ui_st.rgba.fg.disabled;
+        fg = ui_st.fg.disabled;
     }
     else if (selected && hover) {
         font = list->s->selected_hover.font;
@@ -354,42 +347,25 @@ static void ui_list_render_row(
         bg = list->s->hover.bg;
     }
 
-    if (!rgba_is_nil(bg)) {
-        render_rect(layer_bg, row_r, (struct render_rect_opts) {
-            .fill = bg,
-            .radius = list->s->row_radius,
-        });
-    }
-
-    unit pad_x = ui_st.gap.md;
-    unit icon_sz = locus_min(ui_st.metric.icon_sm, locus_max(row_r.h - 2, (unit) 0));
-    unit x = row_r.x + pad_x;
-    unit right_x = row_r.x + row_r.w - pad_x;
-
-    if (icon_valid(entry->icon_right) && icon_sz > 0) {
-        right_x -= icon_sz;
-        ui_widget_render_icon(
-                layer_fg, entry->icon_right, icon_style_outline, row_r, right_x, icon_sz, fg);
-        right_x -= ui_st.gap.sm;
-    }
-
-    if (icon_valid(entry->icon) && icon_sz > 0) {
-        ui_widget_render_icon(
-                layer_fg, entry->icon, icon_style_outline, row_r, x, icon_sz, fg);
-        x += icon_sz + ui_st.gap.sm;
-    }
-
-    if (entry->str.len && right_x > x) {
-        ui_widget_render_text_clipped(
-                layer_fg, font, make_rect(x, row_r.y, right_x - x, row_r.h),
-                strbuf_str(&entry->str), fg);
-    }
+    ui_widget_render_row(layer_bg, layer_fg, (struct ui_row_render_opts) {
+        .row = row_r,
+        .radius = list->s->row_radius,
+        .font = font,
+        .fg = fg,
+        .bg = bg,
+        .pad_x = ui_gap_md,
+        .text_x = row_r.x + ui_gap_md,
+        .icon = entry->icon,
+        .icon_right = entry->icon_right,
+        .icon_tint = fg,
+        .icon_right_tint = fg,
+        .text = strbuf_str(&entry->str),
+    });
 }
 
 void ui_list_render(struct ui_list *list)
 {
     assert(list);
-    if (!list->w.visible) return;
     if (list->w.w <= 0 || list->w.h <= 0) return;
 
     ui_list_sync_scroll(list);
@@ -400,7 +376,7 @@ void ui_list_render(struct ui_list *list)
     bool focused = (ui_focus_element() == list) && ui_widget_active(list);
     render_rect(layer_bg, list->w.r, (struct render_rect_opts) {
         .fill = list->s->bg,
-        .stroke = focused ? ui_st.rgba.border.focus : list->s->border,
+        .stroke = focused ? ui_st.border.focus : list->s->border,
         .stroke_width = 1.0f,
         .radius = list->s->radius,
     });

@@ -10,6 +10,13 @@
 
 static constexpr unit ui_slider_drag_threshold = 3;
 static constexpr size_t ui_slider_default_cols = 12;
+static constexpr double ui_slider_default_steps = 100.0;
+static constexpr double ui_slider_drag_px_per_step = 2.0;
+
+static double ui_slider_half_span(double min, double max)
+{
+    return max * 0.5 - min * 0.5;
+}
 
 static double ui_slider_clamp(const struct ui_slider *sl, double val)
 {
@@ -20,7 +27,7 @@ static double ui_slider_clamp(const struct ui_slider *sl, double val)
 
 static double ui_slider_snap(const struct ui_slider *sl, double val)
 {
-    if (sl->step <= 0.0 || !isfinite(sl->step) || !isfinite(val)) return val;
+    if (!f64_is_pos(sl->step) || !isfinite(val)) return val;
     double base = sl->has_range ? sl->min : 0.0;
     double half_diff = val * 0.5 - base * 0.5;
     double half_step = sl->step * 0.5;
@@ -51,11 +58,7 @@ static struct dim ui_slider_default_dim(const struct ui_slider_style *s)
 
 static struct dim ui_slider_op_measure(const struct ui_widget *w, struct dim)
 {
-    const struct ui_slider *sl = (const struct ui_slider *) w;
-    struct dim def = ui_slider_default_dim(sl->s);
-    return make_dim(
-            w->size.w != ui_layout_inf ? w->size.w : def.w,
-            w->size.h != ui_layout_inf ? w->size.h : def.h);
+    return ui_slider_default_dim(((const struct ui_slider *) w)->s);
 }
 
 static void ui_slider_op_render(struct ui_widget *w)
@@ -71,7 +74,7 @@ static void ui_slider_op_deactivate(struct ui_widget *w)
     sl->drag = (typeof(sl->drag)) {0};
     if (sl->editing) ui_slider_cancel_edit(sl, false);
     ui_capture_release(&sl->edit.w);
-    ui_focus_forget(&sl->edit.w);
+    ui_focus_clear(&sl->edit.w);
 }
 
 static void ui_slider_op_free(struct ui_widget *w)
@@ -101,17 +104,18 @@ static void ui_slider_enter_edit(struct ui_slider *sl)
     sl->edit.w.panel = sl->w.panel;
     sl->edit.w.r = sl->w.r;
     ui_input_set(&sl->edit, buf);
-    sl->edit.carret = sl->edit.buf.len;
+    ui_input_select_all(&sl->edit);
     ui_focus_acquire(sl->w.panel, &sl->edit.w);
 }
 
 static void ui_slider_cancel_edit(struct ui_slider *sl, bool restore_focus)
 {
     sl->editing = false;
+    ui_capture_release(&sl->edit.w);
     if (restore_focus && ui_widget_active(sl))
         ui_focus_acquire(sl->w.panel, &sl->w);
     else if (ui_focus_element() == &sl->edit.w)
-        ui_focus_forget(&sl->edit.w);
+        ui_focus_clear(&sl->edit.w);
 }
 
 static bool ui_slider_event_edit(struct ui_slider *sl)
@@ -131,7 +135,7 @@ static bool ui_slider_event_edit(struct ui_slider *sl)
 
     bool commit = ui_input_event(&sl->edit);
     if (ui_focus_element() != &sl->edit.w) {
-        sl->editing = false;
+        ui_slider_cancel_edit(sl, false);
         return false;
     }
     if (!commit) return false;
@@ -154,7 +158,7 @@ static bool ui_slider_event_edit(struct ui_slider *sl)
 
 static bool ui_slider_event_drag(struct ui_slider *sl)
 {
-    if (!sl->drag.active || !ui_capture_is(&sl->w)) return false;
+    if (!ui_capture_is(&sl->w)) return false;
 
     unit dx = ev_mouse_pos().x - sl->drag.start_x;
     if (!sl->drag.moved && (dx >= ui_slider_drag_threshold || dx <= -ui_slider_drag_threshold))
@@ -165,13 +169,13 @@ static bool ui_slider_event_drag(struct ui_slider *sl)
     double next = sl->drag.start_val;
     if (sl->has_range) {
         unit span = locus_max(sl->w.w, (unit) 1);
-        double half_span = sl->max * 0.5 - sl->min * 0.5;
+        double half_span = ui_slider_half_span(sl->min, sl->max);
         double half_delta = ((double) dx / (double) span) * half_span * scale;
         next += half_delta;
         if (isfinite(next)) next += half_delta;
     }
     else {
-        next += ((double) dx / 2.0) * sl->step * scale;
+        next += ((double) dx / ui_slider_drag_px_per_step) * sl->step * scale;
     }
 
     if (sl->drag.mods & ev_mods_ctrl) next = ui_slider_snap(sl, next);
@@ -216,13 +220,13 @@ struct ui_slider ui_slider_new(struct ui_slider_opts opts)
     const struct ui_slider_style *s = opts.style ? opts.style : &ui_st.slider;
     assert(s);
 
-    bool bounded = isfinite(opts.min) && isfinite(opts.max) && opts.max > opts.min;
+    bool bounded = f64_all_finite(opts.min, opts.max) && opts.max > opts.min;
     double min = bounded ? opts.min : 0.0;
     double max = bounded ? opts.max : 0.0;
-    double half_span = bounded ? (max * 0.5 - min * 0.5) : 0.0;
-    double step = (opts.step > 0.0 && isfinite(opts.step))
+    double half_span = bounded ? ui_slider_half_span(min, max) : 0.0;
+    double step = f64_is_pos(opts.step)
         ? opts.step
-        : (bounded ? (half_span / 50.0) : 1.0);
+        : (bounded ? (half_span / (ui_slider_default_steps * 0.5)) : 1.0);
 
     struct ui_slider sl = {
         .w = make_ui_widget(ui_slider_default_dim(s)),
@@ -266,6 +270,40 @@ void ui_slider_set(struct ui_slider *sl, double value)
     sl->value = ui_slider_clamp(sl, value);
 }
 
+static bool ui_slider_handle_buttons(struct ui_slider *sl)
+{
+    ev_foreach_button(ev) {
+        if (ev->button != ev_button_left) continue;
+
+        if (ev->state == ev_state_down) {
+            if (!ui_widget_hover(sl)) continue;
+            ev_consume_button(ev);
+            if (ev->clicks >= 2) {
+                ui_slider_enter_edit(sl);
+                return true;
+            }
+            sl->drag.moved = false;
+            sl->drag.mods = ev->mods;
+            sl->drag.start_x = ev_mouse_pos().x;
+            sl->drag.start_val = sl->value;
+            ui_capture_set(&sl->w, ev_button_left);
+        }
+        else if (ev->state == ev_state_up && ui_capture_is(&sl->w)) {
+            struct rect vr = ui_widget_visible_rect(&sl->w);
+            bool hit = !rect_is_nil(vr) && ev_mouse_in(vr);
+            bool moved = sl->drag.moved;
+            sl->drag = (typeof(sl->drag)) {0};
+            ui_capture_release(&sl->w);
+            ev_consume_button(ev);
+            if (!moved && hit) {
+                ui_slider_enter_edit(sl);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool ui_slider_event(struct ui_slider *sl)
 {
     assert(sl);
@@ -276,37 +314,7 @@ bool ui_slider_event(struct ui_slider *sl)
     }
 
     if (sl->editing) return ui_slider_event_edit(sl);
-
-    ev_foreach_button(ev) {
-        if (ev->button != ev_button_left) continue;
-
-        if (ev->state == ev_state_down) {
-            if (!ui_widget_hover(sl)) continue;
-            ev_consume_button(ev);
-            if (ev->clicks >= 2) {
-                ui_slider_enter_edit(sl);
-                return false;
-            }
-            sl->w.pressed = true;
-            sl->drag.active = true;
-            sl->drag.moved = false;
-            sl->drag.mods = ev->mods;
-            sl->drag.start_x = ev_mouse_pos().x;
-            sl->drag.start_val = sl->value;
-            ui_capture_set(&sl->w, ev_button_left);
-        }
-        else if (ev->state == ev_state_up && ui_capture_is(&sl->w)) {
-            bool hit = ev_mouse_in(sl->w.r);
-            bool moved = sl->drag.moved;
-            sl->drag = (typeof(sl->drag)) {0};
-            ui_capture_release(&sl->w);
-            ev_consume_button(ev);
-            if (!moved && hit) {
-                ui_slider_enter_edit(sl);
-                return false;
-            }
-        }
-    }
+    if (ui_slider_handle_buttons(sl)) return false;
 
     bool changed = ui_slider_event_drag(sl);
     if (ui_slider_event_keys(sl)) changed = true;
@@ -323,8 +331,8 @@ static void ui_slider_render_fill(
 {
     if (!sl->has_range) return;
 
-    double half_span = sl->max * 0.5 - sl->min * 0.5;
-    double t = (half_span > 0.0 && isfinite(half_span))
+    double half_span = ui_slider_half_span(sl->min, sl->max);
+    double t = f64_is_pos(half_span)
         ? (sl->value * 0.5 - sl->min * 0.5) / half_span
         : 0.0;
     if (!isfinite(t)) t = 0.0;
@@ -379,7 +387,7 @@ static void ui_slider_render_text(const struct ui_slider *sl, render_layer layer
         unit unit_h = font_metrics(sl->s->unit_font).line_h;
         unit unit_x = inner.x + inner.w - unit_w;
         unit unit_y = sl->w.y + (sl->w.h - unit_h) / 2;
-        if (unit_x >= inner.x + val_w + 4) {
+        if (unit_x >= inner.x + val_w + ui_gap_sm) {
             render_text(layer_fg, sl->s->unit_font, make_pos(unit_x, unit_y), unit_str,
                     (struct render_text_opts) { .fg = unit_fg });
         }
@@ -390,11 +398,11 @@ static void ui_slider_render_text(const struct ui_slider *sl, render_layer layer
 void ui_slider_render(struct ui_slider *sl)
 {
     assert(sl);
-    if (!sl->w.visible || sl->w.w <= 0 || sl->w.h <= 0) return;
+    if (sl->w.w <= 0 || sl->w.h <= 0) return;
 
     if (sl->editing) {
         if (!ui_widget_active(sl) || ui_focus_element() != &sl->edit.w) {
-            sl->editing = false;
+            ui_slider_cancel_edit(sl, false);
         }
         else {
             sl->edit.w.r = sl->w.r;

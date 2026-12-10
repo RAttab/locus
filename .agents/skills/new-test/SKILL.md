@@ -14,7 +14,7 @@ Write isolated, deterministic, silent-on-pass unit and fuzz tests compiled into 
 | `test/<mod>_test.c` | Top-level unity runner: centralizes `#include`s, shared module helpers, `#include "<mod>/<comp>_test.c"` (alphabetical), and `main()` calling `test_main(argc, argv, suites, array_len(suites))`. |
 | `test/<mod>/<comp>_test.c` | Component suite: **no `#include`s** (except X-macro headers like `utils/vecx_test.h`) and **no `main()`**. |
 | `test/engine_test.c` | White-box exception: `#include "engine.c"` directly to inspect static renderer/event state. |
-| `Makefile` | Lists active module binaries in `TEST ?= utils ui engine ux`. |
+| `Makefile` | Lists active module binaries in `TEST ?= utils geom ui engine ux`. |
 
 ## Step-by-Step
 
@@ -71,9 +71,9 @@ locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
         test_tmp_dir_open("/tmp/locus_<mod>_XXXXXX");
 require(dir.ok);
 
-char path[PATH_MAX] = {0};
-path_concat(path, sizeof(path), dir.path, "sample.cfg");
-test_write_file(test_loc_here(), path, "abc", 3);
+locus_cleanup(strbuf_free) struct strbuf path = {0};
+path_join(&path, make_str_cstr(dir.path), str_lit("sample.cfg"));
+test_write_file(test_loc_here(), strbuf_cstr(&path), "abc", 3);
 ```
 
 ### 3. Add Fuzz Cases (`test/fuzz.h`)

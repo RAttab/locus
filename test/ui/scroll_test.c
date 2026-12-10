@@ -189,6 +189,29 @@ static void t_scroll_nonfinite_delta_ignored(void)
 }
 
 
+static void t_scroll_large_bounds_no_overflow(void)
+{
+    ui_test_begin();
+
+    struct ui_scroll s = ui_scroll_new(ui_scroll_both);
+    unit huge = (unit) INT32_MAX * 2;
+    ui_scroll_set_area(&s, make_rect(0, 0, huge, huge), make_dim(huge * 2, huge * 2));
+    ui_scroll_by(&s, INT64_MAX, INT64_MAX);
+    expect_eq(s.x.off, ui_scroll_max_x(&s));
+    expect_eq(s.y.off, ui_scroll_max_y(&s));
+
+    render_clear();
+    ui_scroll_render(&s);
+
+    ui_scroll_by(&s, INT64_MIN, INT64_MIN);
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
+
+    ui_scroll_free(&s);
+    ui_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -200,4 +223,5 @@ static const struct test_case scroll_tests[] = {
     test_case(scroll_event_drag_thumb),
     test_case(scroll_zero_dim),
     test_case(scroll_nonfinite_delta_ignored),
+    test_case(scroll_large_bounds_no_overflow),
 };

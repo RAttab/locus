@@ -29,8 +29,10 @@ struct ui_input
     size_t max_len;
 
     unit scroll_x;
+    unit drag_x;
     struct strbuf buf;
     size_t carret;
+    size_t anchor;
 };
 
 static_assert(offsetof(struct ui_input, w) == 0);
@@ -39,11 +41,12 @@ static_assert(offsetof(struct ui_input, w) == 0);
 #define ui_input(...) ui_input_new((struct ui_input_opts) { __VA_ARGS__ })
 
 void ui_input_free(struct ui_input *);
-void ui_input_set_panel(struct ui_input *, struct ui_panel *);
 void ui_input_focus(struct ui_input *);
 
 void ui_input_clear(struct ui_input *);
 void ui_input_set(struct ui_input *, const char *str);
+void ui_input_set_end(struct ui_input *, const char *str);
+void ui_input_select_all(struct ui_input *);
 
 size_t ui_input_get_str(struct ui_input *, const char **str);
 bool ui_input_get_u64(struct ui_input *, uint64_t *ret);

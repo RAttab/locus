@@ -100,6 +100,16 @@ static inline bool rect_intersects(struct rect a, struct rect b)
     return true;
 }
 
+static inline struct rect rect_intersect(struct rect a, struct rect b)
+{
+    unit x0 = locus_max(a.x, b.x);
+    unit y0 = locus_max(a.y, b.y);
+    unit x1 = locus_min(a.x + a.w, b.x + b.w);
+    unit y1 = locus_min(a.y + a.h, b.y + b.h);
+    if (x1 <= x0 || y1 <= y0) return rect_nil();
+    return make_rect(x0, y0, x1 - x0, y1 - y0);
+}
+
 static inline struct pos rect_clamp(struct rect r, struct pos p)
 {
     return make_pos(

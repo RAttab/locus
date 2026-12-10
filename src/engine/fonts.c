@@ -408,6 +408,14 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
     fonts_set_px(spec.face, cache_px);
 
     FT_UInt gid = FT_Get_Char_Index(face, cp);
+    if (gid == 0) {
+        uint64_t notdef_key = font_glyph_key(spec.face, spec.mode, cache_px, 0);
+        if (notdef_key != key) {
+            struct htable_ret notdef = htable_get(&fonts.glyphs.map, notdef_key);
+            if (notdef.ok) return arr_at(&fonts.glyphs.list, notdef.value);
+            key = notdef_key;
+        }
+    }
     ft_err(FT_Load_Glyph(face, gid, FT_LOAD_DEFAULT));
     FT_GlyphSlot slot = face->glyph;
 

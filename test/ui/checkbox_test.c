@@ -37,7 +37,6 @@ static void checkbox_check_click(
     expect_eq(ui_checkbox_event(&cb), exp_fire);
     expect_eq(ui_checkbox_checked(&cb), exp_checked);
     expect(!ui_capture_any());
-    expect(!cb.w.pressed);
 
     ui_checkbox_free(&cb);
     ui_test_end();
@@ -95,13 +94,13 @@ static void t_checkbox_create_and_render(void)
     expect(def.w.tabbable);
     expect_str_eq(def.w.id, "snap");
     expect_str_eq(ui_str_str(&def.w.tooltip).str, "Toggle snap");
-    expect_eq(def.w.size.h, ui_st.metric.row_h);
-    expect_gt(def.w.size.w, ui_st.metric.check_box);
+    expect_eq(def.w.size.h, ui_row_h);
+    expect_gt(def.w.size.w, ui_check_box);
 
     struct ui_checkbox box_only = ui_checkbox(.checked = true);
     expect(ui_checkbox_checked(&box_only));
-    expect_eq(box_only.w.size.w, ui_st.metric.check_box);
-    expect_eq(box_only.w.size.h, ui_st.metric.row_h);
+    expect_eq(box_only.w.size.w, ui_check_box);
+    expect_eq(box_only.w.size.h, ui_row_h);
 
     ui_checkbox_set_checked(&def, true);
     expect(ui_checkbox_checked(&def));

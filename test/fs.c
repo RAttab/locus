@@ -72,6 +72,16 @@ void test_tmp_dir_close(struct test_tmp_dir *dir)
     dir->ok = false;
 }
 
+void test_join_path(char *dst, size_t cap, const char *dir, const char *name)
+{
+    size_t dlen = strlen(dir);
+    while (dlen > 1 && dir[dlen - 1] == '/') --dlen;
+    const char *sep = (dlen > 0 && dir[dlen - 1] == '/') ? "" : "/";
+    int n = snprintf(dst, cap, "%.*s%s%s", (int) dlen, dir, sep, name);
+    require(expect_gt(n, 0));
+    require(expect_lt((size_t) n, cap));
+}
+
 void test_write_file(
         struct test_loc loc,
         const char *path,

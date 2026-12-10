@@ -248,7 +248,7 @@ static void t_input_clipboard(void)
     // Copy & paste via Ctrl+C / Ctrl+V.
     ev_inject_key('c', ev_state_down, ev_mods_ctrl);
     (void) ui_input_event(&in);
-    expect_str_eq(ui_clipboard_str(), "aC!y");
+    expect_str_eq(ui_clipboard_get().str, "aC!y");
 
     ui_input_focus(&dst);
     ev_inject_key('v', ev_state_down, ev_mods_ctrl);
@@ -260,13 +260,13 @@ static void t_input_clipboard(void)
     ev_inject_key('c', ev_state_down, ev_mods_ctrl | ev_mods_caps_lock);
     (void) ui_input_event(&dst);
     expect_null(ev_next_key(nullptr));
-    expect_str_eq(ui_clipboard_str(), "aC!y");
+    expect_str_eq(ui_clipboard_get().str, "aC!y");
 
     ev_inject_key('x', ev_state_down, ev_mods_ctrl | ev_mods_caps_lock);
     (void) ui_input_event(&dst);
     expect_null(ev_next_key(nullptr));
     expect_eq(dst.buf.len, 0);
-    expect_str_eq(ui_clipboard_str(), "aC!y");
+    expect_str_eq(ui_clipboard_get().str, "aC!y");
 
     ev_inject_key('v', ev_state_down, ev_mods_ctrl | ev_mods_caps_lock);
     (void) ui_input_event(&dst);
@@ -403,7 +403,7 @@ static void t_input_tab_cycle(void)
     input_check_tab(test_loc_here(), p, ev_mods_ctrl, &b.w, false);
 
     // Panel focused without element focused -> Shift+Tab selects last field.
-    ui_focus_release(p, &b.w);
+    ui_focus_clear(&b.w);
     expect_eq(ui_focus_panel(), p);
     expect_null(ui_focus_element());
     input_check_tab(test_loc_here(), p, ev_mods_shift, &c.w, true);
@@ -589,7 +589,7 @@ static void t_input_utf8_and_key_isolation(void)
     // Ctrl+X copies to clipboard and clears input.
     ev_inject_key('x', ev_state_down, ev_mods_ctrl);
     (void) ui_input_event(&in);
-    expect_str_eq(ui_clipboard_str(), "a\xF0\x9F\x98\x80");
+    expect_str_eq(ui_clipboard_get().str, "a\xF0\x9F\x98\x80");
     expect_eq(in.buf.len, 0);
     expect_eq(in.carret, 0);
 
@@ -633,7 +633,7 @@ static void t_input_caret_wake(void)
 
     // Releasing focus stops scheduling wakeups.
     in.s = orig;
-    ui_focus_release(nullptr, &in.w);
+    ui_focus_clear(&in.w);
     ui_input_render(&in);
     render_clear();
     expect_eq(engine_test_take_wake(), 0);
@@ -747,20 +747,136 @@ static void t_input_proportional_scroll(void)
 }
 
 
+static void t_input_selection(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input(.mono = true, .value = "hello 42.5 world");
+    in.w.r = make_rect(0, 0, 260, in.s->height);
+    ui_input_focus(&in);
+
+    // Ctrl+A selects all; typing replaces entire selection.
+    ev_inject_key('a', ev_state_down, ev_mods_ctrl);
+    (void) ui_input_event(&in);
+    expect_eq(in.anchor, 0);
+    expect_eq(in.carret, in.buf.len);
+
+    // Render with active selection leaves layer stack balanced.
+    ui_input_render(&in);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    // Unmodified Left collapses selection to start; Shift+Right extends it.
+    ev_inject_key(ev_key_left, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(&in);
+    expect_eq(in.anchor, 0);
+    expect_eq(in.carret, 0);
+
+    for (size_t i = 0; i < 5; ++i) {
+        ev_inject_key(ev_key_right, ev_state_down, ev_mods_shift);
+        (void) ui_input_event(&in);
+    }
+    expect_eq(in.anchor, 0);
+    expect_eq(in.carret, 5);
+
+    // Ctrl+C copies only the selected slice; Ctrl+X cuts only the selection.
+    ev_inject_key('c', ev_state_down, ev_mods_ctrl);
+    (void) ui_input_event(&in);
+    expect_str_eq(ui_clipboard_get().str, "hello");
+
+    ev_inject_key('x', ev_state_down, ev_mods_ctrl);
+    (void) ui_input_event(&in);
+    expect_str_eq(strbuf_cstr(&in.buf), " 42.5 world");
+    expect_eq(in.anchor, 0);
+    expect_eq(in.carret, 0);
+
+    // Mouse drag selection across "42.5" and paste replaces only that range.
+    struct rect inner = ui_rect_inset(in.w.r, in.s->pad);
+    unit y = inner.y + inner.h / 2;
+    unit x1 = inner.x + font_cursor(in.s->font, strbuf_str(&in.buf), 1).x;
+    unit x5 = inner.x + font_cursor(in.s->font, strbuf_str(&in.buf), 5).x;
+
+    ev_inject_mouse(make_pos(x1, y), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(&in);
+    expect_eq(in.anchor, 1);
+    expect_eq(in.carret, 1);
+
+    ev_inject_mouse(make_pos(x5, y), true);
+    (void) ui_input_event(&in);
+    expect_eq(in.anchor, 1);
+    expect_eq(in.carret, 5);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_input_event(&in);
+    expect_eq(in.anchor, 1);
+    expect_eq(in.carret, 5);
+
+    ev_inject_key('v', ev_state_down, ev_mods_ctrl);
+    (void) ui_input_event(&in);
+    expect_str_eq(strbuf_cstr(&in.buf), " hello world");
+    expect_eq(in.anchor, 6);
+    expect_eq(in.carret, 6);
+
+    // Double-click selects word; triple-click selects all; Backspace clears selection.
+    unit x_word = inner.x + font_cursor(in.s->font, strbuf_str(&in.buf), 8).x;
+    ev_inject_mouse(make_pos(x_word, y), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    (void) ui_input_event(&in);
+    expect_eq(in.anchor, 7);
+    expect_eq(in.carret, 12);
+
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 3);
+    (void) ui_input_event(&in);
+    expect_eq(in.anchor, 0);
+    expect_eq(in.carret, in.buf.len);
+
+    ev_inject_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(&in);
+    expect_eq(in.buf.len, 0);
+    expect_eq(in.anchor, 0);
+    expect_eq(in.carret, 0);
+
+    // Replacing a selection succeeds even when buffer is at max_len.
+    struct ui_input lim = ui_input(.max_len = 4, .value = "abcd");
+    ui_input_focus(&lim);
+    ui_input_select_all(&lim);
+    ev_inject_text('Z');
+    (void) ui_input_event(&lim);
+    expect_str_eq(strbuf_cstr(&lim.buf), "Z");
+    expect_eq(lim.anchor, 1);
+    expect_eq(lim.carret, 1);
+
+    ui_input_free(&lim);
+    ui_input_free(&in);
+    ui_test_end();
+}
+
+
 static void input_fuzz_check_invariants(
         struct test_loc loc, const struct ui_input *in)
 {
-    test_scope_push(loc, "len=%zu carret=%zu scroll_x=%ld",
-                    in->buf.len, in->carret, in->scroll_x);
+    test_scope_push(loc, "len=%zu carret=%zu anchor=%zu scroll_x=%ld",
+                    in->buf.len, in->carret, in->anchor, in->scroll_x);
+
+    ui_test_check_globals(loc);
 
     expect_le(in->carret, in->buf.len);
+    expect_le(in->anchor, in->buf.len);
     expect_ge(in->scroll_x, 0);
+    if (in->max_len)
+        expect_le(in->buf.len, in->max_len);
 
     if (in->buf.str)
         expect_eq(in->buf.str[in->buf.len], '\0');
 
     if (in->carret < in->buf.len && in->buf.str) {
         uint8_t lead = (uint8_t) in->buf.str[in->carret];
+        expect_ne(lead & 0xC0U, 0x80U);
+    }
+    if (in->anchor < in->buf.len && in->buf.str) {
+        uint8_t lead = (uint8_t) in->buf.str[in->anchor];
         expect_ne(lead & 0xC0U, 0x80U);
     }
 
@@ -896,7 +1012,6 @@ static struct ui_input input_fuzz_new(struct test_fuzz *fz)
     struct ui_input in = ui_input(.mono = mono, .max_len = max_len);
     in.w.r = make_rect(0, 0, test_fuzz_range(fz, 20, 200), in.s->height);
     ui_input_clear(&in);
-    ui_input_focus(&in);
     return in;
 }
 
@@ -935,15 +1050,34 @@ static void input_fuzz_op_clipboard(struct test_fuzz *fz, struct ui_input *in)
         ui_clipboard_copy(clip, clen);
     }
 
-    static constexpr uint16_t clip_keys[] = { 'c', 'v', 'x' };
+    static constexpr uint16_t clip_keys[] = { 'a', 'c', 'v', 'x' };
     uint16_t key = clip_keys[test_fuzz_index(fz, array_len(clip_keys))];
     enum ev_mods mods = ev_mods_ctrl;
     if (test_fuzz_bool(fz)) mods |= ev_mods_caps_lock;
     if (test_fuzz_chance(fz, 1, 6)) mods |= ev_mods_shift;
 
+    size_t lo = locus_min(in->anchor, in->carret);
+    size_t hi = locus_max(in->anchor, in->carret);
+    bool expect_copy = (key == 'c' || key == 'x') && !(mods & ev_mods_shift)
+        && hi > lo && ui_widget_active(&in->w) && ui_focus_element() == &in->w
+        && !ui_capture_is(&in->w);
+    char exp_slice[64] = {0};
+    size_t exp_len = 0;
+    if (expect_copy && hi - lo < sizeof(exp_slice)) {
+        exp_len = hi - lo;
+        memcpy(exp_slice, in->buf.str + lo, exp_len);
+    }
+
     ev_inject_key(key, ev_state_down, mods);
     (void) ui_input_event(in);
     ev_inject_reset();
+
+    if (expect_copy && exp_len) {
+        struct str pasted = ui_clipboard_get();
+        expect_eq(pasted.len, exp_len);
+        if (pasted.len == exp_len)
+            expect_mem_eq(pasted.str, exp_slice, exp_len);
+    }
 }
 
 static void input_fuzz_op_click(struct test_fuzz *fz, struct ui_input *in)
@@ -966,7 +1100,11 @@ static void input_fuzz_op_click(struct test_fuzz *fz, struct ui_input *in)
     uint8_t btn = test_fuzz_chance(fz, 5, 6)
         ? ev_button_left
         : ev_button_right;
-    ev_inject_button(btn, st_btn, ev_mods_nil);
+    enum ev_mods mods = test_fuzz_chance(fz, 1, 5) ? ev_mods_shift : ev_mods_nil;
+    uint8_t clicks = 1;
+    if (st_btn == ev_state_down && test_fuzz_chance(fz, 1, 5))
+        clicks = (uint8_t) test_fuzz_irange(fz, 2, 3);
+    ev_inject_button_clicks(btn, st_btn, mods, clicks);
     (void) ui_input_event(in);
     ev_inject_reset();
 }
@@ -1015,9 +1153,9 @@ static void input_fuzz_op_render(struct test_fuzz *fz, struct ui_input *in)
         ? make_rect(10, 20, 2, 2)
         : make_rect(0, 0, in->w.size.w, in->w.size.h);
     ui_input_render(in);
-    expect_eq(render_layer_push(1), 0);
-    render_layer_pop();
-    render_clear();
+    ui_test_check_render_flush(test_loc_here());
+    if (test_fuzz_chance(fz, 1, 3))
+        ui_test_check_measure(test_loc_here(), &in->w);
 }
 
 static void t_input_fuzz(void)
@@ -1042,6 +1180,7 @@ static void t_input_fuzz(void)
         ui_focus_reset();
 
         struct ui_input in = input_fuzz_new(&fz);
+        ui_input_focus(&in);
         input_fuzz_check_invariants(test_loc_here(), &in);
 
         test_fuzz_steps(&fz, &in, ops, 8, 48, input_fuzz_check_invariants);
@@ -1049,7 +1188,7 @@ static void t_input_fuzz(void)
         ui_input_free(&in);
         ev_inject_reset();
         ui_clipboard_clear();
-        ui_focus_reset();
+        ui_test_check_teardown(test_loc_here());
     }
 
     ui_test_end();
@@ -1077,5 +1216,6 @@ static const struct test_case input_tests[] = {
     test_case(input_caret_wake),
     test_case(input_proportional_hit),
     test_case(input_proportional_scroll),
+    test_case(input_selection),
     test_fuzz_case(input_fuzz),
 };

@@ -21,13 +21,13 @@ static void t_widget_valid(void)
     ui_test_end();
 }
 
-static void t_widget_init_and_set_dim(void)
+static void t_widget_init(void)
 {
     ui_test_begin();
 
     struct ui_widget w = make_ui_widget(make_dim(24, 16));
     expect(ui_widget_valid(&w));
-    expect(w.visible);
+    expect(ui_widget_is_visible(&w));
     expect(!w.disabled);
     expect(ui_widget_active(&w));
     expect_eq(w.x, 0);
@@ -37,12 +37,6 @@ static void t_widget_init_and_set_dim(void)
     expect_eq(w.size.w, 24);
     expect_eq(w.size.h, 16);
     expect_null(w.panel);
-
-    ui_widget_set_dim(&w, make_dim(ui_layout_inf, 32));
-    expect_eq(w.size.w, ui_layout_inf);
-    expect_eq(w.size.h, 32);
-    expect_eq(w.w, ui_layout_inf);
-    expect_eq(w.h, 32);
 
     ui_widget_init(&w, make_dim(12, 8));
     expect(ui_widget_valid(&w));
@@ -58,15 +52,19 @@ static void t_widget_active_states(void)
 {
     ui_test_begin();
 
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+
     struct ui_widget w = make_ui_widget(make_dim(10, 10));
+    ui_layout_build_tree(&tree) { ui_item(&w); }
     expect(ui_widget_active(&w));
 
     ui_widget_hide(&w);
-    expect(!w.visible);
+    expect(!ui_widget_is_visible(&w));
     expect(!ui_widget_active(&w));
 
     ui_widget_show(&w);
-    expect(w.visible);
+    expect(ui_widget_is_visible(&w));
     expect(ui_widget_active(&w));
 
     ui_widget_disable(&w);
@@ -82,6 +80,7 @@ static void t_widget_active_states(void)
     expect(!w.disabled);
     expect(ui_widget_active(&w));
 
+    ui_layout_tree_free(&tree);
     ui_test_end();
 }
 
@@ -89,8 +88,15 @@ static void t_widget_hover_and_capture(void)
 {
     ui_test_begin();
 
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+
     struct ui_widget w = make_ui_widget(make_dim(40, 20));
     struct ui_widget other = make_ui_widget(make_dim(40, 20));
+    ui_layout_build_tree(&tree) {
+        ui_item(&w);
+        ui_item(&other);
+    }
     w.r = make_rect(10, 10, 40, 20);
     other.r = make_rect(100, 10, 40, 20);
 
@@ -136,6 +142,7 @@ static void t_widget_hover_and_capture(void)
     expect(!ui_capture_any());
 
     ui_capture_release(&w);
+    ui_layout_tree_free(&tree);
     ui_test_end();
 }
 
@@ -147,28 +154,28 @@ static void t_widget_shortcut(void)
     expect(ui_shortcut_is_nil(nil));
     expect(!ui_shortcut_match(nil));
 
-    char buf[32] = {0};
-    expect_eq(ui_shortcut_fmt(nil, buf, sizeof(buf)), 0);
-    expect_str_eq(buf, "");
+    struct ui_shortcut_str s = ui_shortcut_fmt(nil);
+    expect_eq(s.len, 0);
+    expect_str_eq(s.data, "");
 
     struct ui_shortcut sc_dup = make_ui_shortcut('d', ev_mods_ctrl | ev_mods_shift);
     expect(!ui_shortcut_is_nil(sc_dup));
-    expect_eq(ui_shortcut_fmt(sc_dup, buf, sizeof(buf)), 12);
-    expect_str_eq(buf, "Ctrl+Shift+D");
+    s = ui_shortcut_fmt(sc_dup);
+    expect(str_eq(ui_shortcut_str(&s), str_lit("Ctrl+Shift+D")));
 
-    expect_eq(ui_shortcut_fmt(make_ui_shortcut(ev_key_delete, ev_mods_nil), buf, sizeof(buf)), 3);
-    expect_str_eq(buf, "Del");
+    s = ui_shortcut_fmt(make_ui_shortcut(ev_key_delete, ev_mods_nil));
+    expect(str_eq(ui_shortcut_str(&s), str_lit("Del")));
 
-    expect_eq(ui_shortcut_fmt(make_ui_shortcut(ev_key_space, ev_mods_nil), buf, sizeof(buf)), 5);
-    expect_str_eq(buf, "Space");
+    s = ui_shortcut_fmt(make_ui_shortcut(ev_key_space, ev_mods_nil));
+    expect(str_eq(ui_shortcut_str(&s), str_lit("Space")));
 
-    expect_eq(ui_shortcut_fmt(make_ui_shortcut(ev_key_escape, ev_mods_alt), buf, sizeof(buf)), 7);
-    expect_str_eq(buf, "Alt+Esc");
+    s = ui_shortcut_fmt(make_ui_shortcut(ev_key_escape, ev_mods_alt));
+    expect(str_eq(ui_shortcut_str(&s), str_lit("Alt+Esc")));
 
-    // Truncation clamps cleanly and NUL-terminates.
-    char tiny[6] = {0};
-    expect_eq(ui_shortcut_fmt(sc_dup, tiny, sizeof(tiny)), 5);
-    expect_str_eq(tiny, "Ctrl+");
+    // Longest possible combination fits without truncation.
+    s = ui_shortcut_fmt(make_ui_shortcut(
+            ev_key_backspace, ev_mods_ctrl | ev_mods_alt | ev_mods_shift));
+    expect(str_eq(ui_shortcut_str(&s), str_lit("Ctrl+Alt+Shift+Backspace")));
 
     // Matching consumes matching key press and ignores non-matching.
     ev_inject_key('d', ev_state_down, ev_mods_ctrl);
@@ -228,9 +235,15 @@ static void t_widget_visible(void)
     struct ui_widget a = make_ui_widget(make_dim(10, 10));
     struct ui_widget b = make_ui_widget(make_dim(10, 10));
     struct ui_widget c = make_ui_widget(make_dim(10, 10));
-    void *elems[] = { &a, &b, &c };
+    ui_node group = ui_node_nil;
 
-    ui_focus_register_n(p, elems, array_len(elems));
+    ui_layout_build(p) {
+        ui_col(.handle = &group) {
+            ui_item(&a);
+            ui_item(&b);
+            ui_item(&c);
+        }
+    }
     ui_panel_focus(p);
 
     ui_focus_acquire(p, &b);
@@ -238,23 +251,21 @@ static void t_widget_visible(void)
     expect_eq(p->focus, &b);
 
     ui_widget_visible(&b, false);
-    expect(!b.visible);
+    expect(!ui_widget_is_visible(&b));
     expect_null(ui_focus_element());
     expect_null(p->focus);
 
     ui_widget_visible(&b, true);
-    expect(b.visible);
-
-    ui_widget_visible_n(nullptr, 0, false);
+    expect(ui_widget_is_visible(&b));
 
     ui_focus_acquire(p, &a);
-    ui_widget_visible_n(elems, array_len(elems), false);
-    expect(!a.visible && !b.visible && !c.visible);
+    ui_node_visible(&p->layout, group, false);
+    expect(!ui_widget_is_visible(&a) && !ui_widget_is_visible(&b) && !ui_widget_is_visible(&c));
     expect_null(ui_focus_element());
     expect_null(p->focus);
 
-    ui_widget_visible_n(elems, array_len(elems), true);
-    expect(a.visible && b.visible && c.visible);
+    ui_node_visible(&p->layout, group, true);
+    expect(ui_widget_is_visible(&a) && ui_widget_is_visible(&b) && ui_widget_is_visible(&c));
 
     ui_panel_free(p);
     ui_test_end();
@@ -269,10 +280,10 @@ static void t_widget_disabled(void)
 
     struct ui_widget a = make_ui_widget(make_dim(10, 10));
     struct ui_widget b = make_ui_widget(make_dim(10, 10));
-    struct ui_widget c = make_ui_widget(make_dim(10, 10));
-    void *elems[] = { &a, &b, &c };
-
-    ui_focus_register_n(p, elems, array_len(elems));
+    ui_layout_build(p) {
+        ui_item(&a);
+        ui_item(&b);
+    }
     ui_panel_focus(p);
 
     ui_focus_acquire(p, &b);
@@ -286,22 +297,11 @@ static void t_widget_disabled(void)
     ui_widget_disabled(&b, false);
     expect(!b.disabled);
 
-    ui_widget_disabled_n(nullptr, 0, true);
-
-    ui_focus_acquire(p, &c);
-    ui_widget_disabled_n(elems, array_len(elems), true);
-    expect(a.disabled && b.disabled && c.disabled);
-    expect_null(ui_focus_element());
-    expect_null(p->focus);
-
-    ui_widget_disabled_n(elems, array_len(elems), false);
-    expect(!a.disabled && !b.disabled && !c.disabled);
-
     ui_panel_free(p);
     ui_test_end();
 }
 
-static void t_widget_set_and_set_nil(void)
+static void t_widget_set(void)
 {
     ui_test_begin();
 
@@ -309,22 +309,14 @@ static void t_widget_set_and_set_nil(void)
     require_not_null(p);
 
     struct ui_label lbl = ui_label(.str = ui_str_v(8));
-    ui_focus_register(p, &lbl);
-    ui_focus_acquire(p, &lbl);
-    expect_eq(ui_focus_element(), &lbl.w);
-    expect(!lbl.w.disabled);
-
-    ui_set_nil(&lbl);
+    ui_layout_build(p) { ui_item(&lbl); }
+    ui_widget_disable(&lbl);
     expect(lbl.w.disabled);
-    expect_str_eq(strbuf_cstr(&lbl.str.buf), "nil");
-    expect_null(ui_focus_element());
-    expect_null(p->focus);
 
     strbuf_set_cstr(ui_set(&lbl), "ready");
     expect(!lbl.w.disabled);
     expect_str_eq(strbuf_cstr(&lbl.str.buf), "ready");
 
-    ui_label_free(&lbl);
     ui_panel_free(p);
     ui_test_end();
 }
@@ -341,37 +333,37 @@ static void t_widget_render_focus_direct(void)
 {
     ui_test_begin();
 
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+
     struct ui_widget w = make_ui_widget(make_dim(32, 16));
+    ui_layout_build_tree(&tree) { ui_item(&w); }
     w.r = make_rect(10, 10, 32, 16);
 
-    ui_widget_render_focus(0, &w, ui_st.radius.ctrl);
+    ui_widget_render_focus(0, &w, ui_radius_ctrl);
     widget_check_balanced_layers(test_loc_here());
 
     ui_focus_acquire(nullptr, &w);
     expect_eq(ui_focus_element(), &w);
     render_layer layer = render_layer_push(1);
-    ui_widget_render_focus(layer, &w, ui_st.radius.ctrl);
+    ui_widget_render_focus(layer, &w, ui_radius_ctrl);
     render_layer_pop();
     widget_check_balanced_layers(test_loc_here());
 
-    w.visible = false;
-    expect(!ui_widget_active(&w));
-    ui_widget_render_focus(0, &w, ui_st.radius.ctrl);
-    widget_check_balanced_layers(test_loc_here());
-    w.visible = true;
-
     w.disabled = true;
     expect(!ui_widget_active(&w));
-    ui_widget_render_focus(0, &w, ui_st.radius.ctrl);
+    ui_widget_render_focus(0, &w, ui_radius_ctrl);
     widget_check_balanced_layers(test_loc_here());
     w.disabled = false;
 
     ui_widget_hide(&w);
     expect_null(ui_focus_element());
-    ui_widget_render_focus(0, &w, ui_st.radius.ctrl);
+    expect(!ui_widget_active(&w));
+    ui_widget_render_focus(0, &w, ui_radius_ctrl);
     widget_check_balanced_layers(test_loc_here());
 
     render_clear();
+    ui_layout_tree_free(&tree);
     ui_test_end();
 }
 
@@ -389,7 +381,7 @@ static void widget_apply_state(
 {
     ui_widget_show(elem);
     ui_widget_enable(elem);
-    ui_focus_release(p, elem);
+    ui_focus_clear(elem);
 
     switch (state)
     {
@@ -480,7 +472,7 @@ static void t_widget_deactivate_and_str_resolve(void)
     struct ui_color col = ui_color(.value = make_rgba(0x40, 0x80, 0xC0, 0xFF), .show_hex = true);
     struct ui_dropdown dd = ui_dropdown(.items = dd_items, .len = array_len(dd_items));
 
-    ui_block blk = ui_block_nil;
+    ui_node blk = ui_node_nil;
     ui_layout_build(p) {
         ui_col(.handle = &blk) {
             ui_item(&btn);
@@ -494,24 +486,22 @@ static void t_widget_deactivate_and_str_resolve(void)
     render_clear();
 
     // 1. ui_panel_hide releases capture on child button.
-    btn.w.pressed = true;
     ui_capture_set(&btn.w, ev_button_left);
     ui_panel_hide(p);
     expect(!ui_capture_any());
-    expect(!btn.w.pressed);
     ui_panel_show(p);
 
-    // 2. ui_block_visible(..., false) deactivates list.scroll drag & capture.
+    // 2. ui_node_visible(..., false) deactivates list.scroll drag & capture.
     list.scroll.drag.axis = ui_scroll_vert;
     ui_capture_set(&list.scroll.w, ev_button_left);
     ui_focus_acquire(p, &list.scroll.w);
-    ui_block_visible(&p->layout, blk, false);
+    ui_node_visible(&p->layout, blk, false);
     expect_eq(list.scroll.drag.axis, ui_scroll_none);
     expect(!ui_capture_any());
     expect_null(ui_focus_element());
-    ui_block_visible(&p->layout, blk, true);
+    ui_node_visible(&p->layout, blk, true);
 
-    // 3. ui_block_visible(..., false) cancels slider inline edit & capture/focus.
+    // 3. ui_node_visible(..., false) cancels slider inline edit & capture/focus.
     struct pos sl_mid = make_pos(sl.w.x + sl.w.w / 2, sl.w.y + sl.w.h / 2);
     ev_inject_mouse(sl_mid, true);
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
@@ -519,13 +509,13 @@ static void t_widget_deactivate_and_str_resolve(void)
     expect(sl.editing);
     expect_eq(ui_focus_element(), &sl.edit.w);
     ui_capture_set(&sl.edit.w, ev_button_left);
-    ui_block_visible(&p->layout, blk, false);
+    ui_node_visible(&p->layout, blk, false);
     expect(!sl.editing);
     expect(!ui_capture_any());
     expect_null(ui_focus_element());
-    ui_block_visible(&p->layout, blk, true);
+    ui_node_visible(&p->layout, blk, true);
 
-    // 4. ui_block_visible(..., false) closes color popover & releases hex capture/focus.
+    // 4. ui_node_visible(..., false) closes color popover & releases hex capture/focus.
     struct pos sw_mid = make_pos(col.w.x + ui_st.color.swatch_sz / 2, col.w.y + col.w.h / 2);
     ev_inject_mouse(sw_mid, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -535,11 +525,11 @@ static void t_widget_deactivate_and_str_resolve(void)
     expect(ui_color_is_open(&col));
     ui_capture_set(&col.hex.w, ev_button_left);
     ui_focus_acquire(p, &col.hex.w);
-    ui_block_visible(&p->layout, blk, false);
+    ui_node_visible(&p->layout, blk, false);
     expect(!ui_color_is_open(&col));
     expect(!ui_capture_any());
     expect_null(ui_focus_element());
-    ui_block_visible(&p->layout, blk, true);
+    ui_node_visible(&p->layout, blk, true);
 
     // 5. ui_widget_disable closes open dropdown menu.
     struct pos dd_mid = make_pos(dd.w.x + dd.w.w / 2, dd.w.y + dd.w.h / 2);
@@ -572,21 +562,82 @@ static void t_widget_deactivate_and_str_resolve(void)
 }
 
 
+static void t_widget_scroll_clipped_hit_reject(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 100), "clip");
+    require_not_null(p);
+
+    struct ui_scroll sc = ui_scroll_new(ui_scroll_vert);
+    struct ui_button b0 = ui_button(.text = "Top");
+    struct ui_button b1 = ui_button(.text = "Mid");
+    struct ui_button b2 = ui_button(.text = "Low");
+    struct ui_button b3 = ui_button(.text = "Bot");
+    ui_layout_build(p) {
+        ui_col(.gap = 4, .h = ui_grow(1), .scroll = &sc) {
+            ui_item(&b0, .w = ui_grow(1));
+            ui_item(&b1, .w = ui_grow(1));
+            ui_item(&b2, .w = ui_grow(1));
+            ui_item(&b3, .w = ui_grow(1));
+        }
+    }
+
+    ui_panel_render(p, make_rect(0, 0, 180, 100));
+    render_clear();
+
+    // Scroll down so b0 is completely above the scroll viewport.
+    ui_scroll_to(&sc, 0, 48);
+    ui_panel_render(p, make_rect(0, 0, 180, 100));
+    render_clear();
+
+    struct rect vis0 = ui_widget_visible_rect(&b0.w);
+    expect_eq(vis0.h, 0);
+
+    // Clicking inside b0's raw (unclipped) rect must NOT hover or activate b0.
+    struct pos raw_mid = make_pos(b0.w.x + b0.w.w / 2, b0.w.y + b0.w.h / 2);
+    ev_inject_mouse(raw_mid, true);
+    expect(!ui_widget_hover(&b0));
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect(!ui_button_event(&b0));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect(!ui_button_event(&b0));
+    expect(!ui_capture_any());
+    ev_inject_reset();
+
+    // Clicking inside a visible button's visible rect activates it normally.
+    struct rect vis2 = ui_widget_visible_rect(&b2.w);
+    require(expect_gt(vis2.w, 0));
+    require(expect_gt(vis2.h, 0));
+    struct pos vis_mid = make_pos(vis2.x + vis2.w / 2, vis2.y + vis2.h / 2);
+    ev_inject_mouse(vis_mid, true);
+    expect(ui_widget_hover(&b2));
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect(!ui_button_event(&b2));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect(ui_button_event(&b2));
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
 static const struct test_case widget_tests[] = {
     test_case(widget_valid),
-    test_case(widget_init_and_set_dim),
+    test_case(widget_init),
     test_case(widget_active_states),
     test_case(widget_hover_and_capture),
     test_case(widget_shortcut),
     test_case(widget_universal_tooltip),
     test_case(widget_visible),
     test_case(widget_disabled),
-    test_case(widget_set_and_set_nil),
+    test_case(widget_set),
     test_case(widget_render_focus_direct),
     test_case(widget_render_all_focusable),
     test_case(widget_deactivate_and_str_resolve),
+    test_case(widget_scroll_clipped_hit_reject),
 };

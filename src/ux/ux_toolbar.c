@@ -24,7 +24,7 @@ struct ux_toolbar
 void ux_toolbar_init(struct ux_view_state *state)
 {
     struct ui_panel *panel = ui_panel_alloc_menu(
-            make_dim(ui_layout_inf, ui_st.metric.toolbar_h));
+            make_dim(0, ui_toolbar_h));
 
     struct ux_toolbar *tb = mem_alloc_t(tb);
     *tb = (struct ux_toolbar) {
@@ -49,7 +49,7 @@ void ux_toolbar_init(struct ux_view_state *state)
     };
 
     ui_layout_build(panel) {
-        ui_row(.gap = ui_st.gap.sm, .align = ui_align_center) {
+        ui_row(.gap = ui_gap_sm, .align = ui_align_center) {
             ui_item(&tb->ui.new);
             ui_item(&tb->ui.open);
             ui_item(&tb->ui.save);

@@ -36,6 +36,13 @@ static_assert(sizeof(struct str) == 16);
 
 #define str_lit(lit) ((struct str) { .str = ("" lit), .len = sizeof("" lit) - 1 })
 
+// Safe printf("%.*s") argument pair (clamped precision, nullptr-safe).
+// Evaluates `s` twice; pass a local `struct str` variable.
+#define str_fmt_n(s, max) \
+    (int) locus_min((s).len, locus_min((size_t) (max), (size_t) INT_MAX)), \
+    ((s).str ? (s).str : "")
+#define str_fmt(s) str_fmt_n((s), 256)
+
 [[nodiscard]] inline struct str str_nil(void) { return (struct str) {0}; }
 [[nodiscard]] inline bool str_is_nil(struct str s) { return !s.str && !s.len; }
 [[nodiscard]] inline bool str_empty(struct str s) { return !s.len; }
@@ -51,6 +58,10 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] struct str str_trim_left(struct str s);
 [[nodiscard]] struct str str_trim_right(struct str s);
 [[nodiscard]] struct str str_trim(struct str s);
+[[nodiscard]] struct str str_trim_left_char(struct str s, char c);
+[[nodiscard]] struct str str_trim_right_char(struct str s, char c);
+[[nodiscard]] struct str str_strip_prefix(struct str s, struct str prefix);
+[[nodiscard]] struct str str_strip_suffix(struct str s, struct str suffix);
 
 // comparison, search, & hashing
 [[nodiscard]] int str_cmp(struct str lhs, struct str rhs);
@@ -61,6 +72,10 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] bool str_starts_with(struct str s, struct str prefix);
 [[nodiscard]] bool str_ends_with(struct str s, struct str suffix);
 [[nodiscard]] bool str_contains(struct str s, struct str needle);
+[[nodiscard]] inline bool str_has_char(struct str s, char c)
+{
+    return s.len && memchr(s.str, (unsigned char) c, s.len) != nullptr;
+}
 
 [[nodiscard]] size_t str_find(struct str s, struct str needle);
 [[nodiscard]] size_t str_find_char(struct str s, char c);
@@ -125,6 +140,10 @@ struct strbuf *strbuf_clear(struct strbuf *);
 {
     return make_str(strbuf_cstr(buf), buf->len);
 }
+
+[[nodiscard]] bool strbuf_aliases(const struct strbuf *buf, const char *ptr);
+[[nodiscard]] struct str strbuf_unalias(
+        const struct strbuf *buf, struct str s, struct strbuf *copy);
 
 [[nodiscard]] char *strbuf_grow_tail(struct strbuf *, size_t extra);
 void strbuf_commit(struct strbuf *, size_t written);
@@ -252,10 +271,21 @@ char str_keycode_shift(unsigned char c);
 
 constexpr uint32_t str_utf8_replacement = 0xFFFD;
 
+[[nodiscard]] inline size_t str_utf8_len(uint32_t cp)
+{
+    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+    if (cp <= 0x7F) return 1;
+    if (cp <= 0x7FF) return 2;
+    if (cp <= 0xFFFF) return 3;
+    return 4;
+}
+
 uint32_t str_utf8_decode(const char **it, const char *end);
 size_t str_utf8_encode(uint32_t cp, char out[4]);
 size_t str_utf8_prev(struct str s, size_t pos);
 size_t str_utf8_next(struct str s, size_t pos);
+size_t strbuf_push_utf8(struct strbuf *, uint32_t cp);
+size_t strbuf_insert_utf8(struct strbuf *, size_t pos, uint32_t cp);
 
 
 // -----------------------------------------------------------------------------

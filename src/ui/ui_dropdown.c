@@ -77,11 +77,7 @@ static struct dim ui_dropdown_intrinsic(const struct ui_dropdown *dd)
 
 static struct dim ui_dropdown_op_measure(const struct ui_widget *w, struct dim)
 {
-    const struct ui_dropdown *dd = (const struct ui_dropdown *) w;
-    struct dim intr = ui_dropdown_intrinsic(dd);
-    return make_dim(
-            w->size.w != ui_layout_inf ? w->size.w : intr.w,
-            w->size.h != ui_layout_inf ? w->size.h : intr.h);
+    return ui_dropdown_intrinsic((const struct ui_dropdown *) w);
 }
 
 static void ui_dropdown_op_render(struct ui_widget *w)
@@ -123,7 +119,7 @@ static void ui_dropdown_open_menu(struct ui_dropdown *dd)
             .checked = (it.id == dd->selected),
         });
     }
-    ui_context_menu_open();
+    ui_menu_open();
 }
 
 
@@ -176,7 +172,6 @@ void ui_dropdown_clear(struct ui_dropdown *dd)
         strbuf_clear(&dd->dyn.v[i].text);
     arr_clear(&dd->dyn);
     dd->selected = 0;
-    dd->w.size = ui_dropdown_intrinsic(dd);
     ui_widget_dirty(dd);
 }
 
@@ -194,7 +189,6 @@ void ui_dropdown_add(struct ui_dropdown *dd, struct ui_dropdown_item item)
     }
 
     ui_dropdown_push_dyn(dd, item);
-    dd->w.size = ui_dropdown_intrinsic(dd);
     ui_widget_dirty(dd);
 }
 
@@ -219,7 +213,7 @@ bool ui_dropdown_event(struct ui_dropdown *dd)
 {
     assert(dd);
 
-    uint64_t picked = ui_context_menu_poll(dd);
+    uint64_t picked = ui_menu_poll(dd);
     if (picked) {
         bool changed = (dd->selected != picked);
         dd->selected = picked;
@@ -251,7 +245,7 @@ bool ui_dropdown_event(struct ui_dropdown *dd)
 void ui_dropdown_render(struct ui_dropdown *dd)
 {
     assert(dd);
-    if (!dd->w.visible || dd->w.w <= 0 || dd->w.h <= 0) return;
+    if (dd->w.w <= 0 || dd->w.h <= 0) return;
 
     const struct ui_dropdown_style *s = dd->s;
     bool open = ui_menu_is_open(dd);
@@ -259,7 +253,7 @@ void ui_dropdown_render(struct ui_dropdown *dd)
 
     auto st = &s->idle;
     if (dd->w.disabled) st = &s->disabled;
-    else if (open || dd->w.pressed) st = &s->open;
+    else if (open || ui_capture_is(&dd->w)) st = &s->open;
     else if (hover) st = &s->hover;
 
     const render_layer layer_bg = render_layer_push(2);

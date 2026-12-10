@@ -21,15 +21,15 @@ static const struct ui_button_style *ui_button_style_for(enum ui_btn_variant v)
     }
 }
 
-static unit ui_button_icon_px(const struct ui_button *btn)
+static unit ui_button_icon_px(const struct ui_button *btn, enum icon_id icon)
 {
-    if (!icon_valid(btn->icon)) return 0;
+    if (!icon_valid(icon)) return 0;
     return btn->icon_px > 0 ? btn->icon_px : btn->s->icon_px;
 }
 
 static struct dim ui_button_intrinsic(const struct ui_button *btn)
 {
-    unit icon_sz = ui_button_icon_px(btn);
+    unit icon_sz = ui_button_icon_px(btn, btn->icon);
     bool has_icon = icon_sz > 0;
     bool has_text = ui_str_has_content(&btn->str);
     const struct font_spec font = btn->s->idle.font;
@@ -142,50 +142,27 @@ static void ui_button_render_content(
     enum icon_id icon = (active_checked && icon_valid(btn->icon_active))
         ? btn->icon_active
         : btn->icon;
-    enum icon_style istyle = active_checked ? icon_style_filled : icon_style_outline;
-    unit icon_sz = icon_valid(icon) ? (btn->icon_px > 0 ? btn->icon_px : btn->s->icon_px) : 0;
+    unit icon_sz = ui_button_icon_px(btn, icon);
     struct str str = ui_str_str(&btn->str);
-    bool has_icon = icon_sz > 0;
-    bool has_text = str.len > 0;
-    if (!has_icon && !has_text) return;
 
-    unit text_w = has_text ? font_measure(bs->font, str).w : 0;
-    unit gap = (has_icon && has_text) ? btn->s->gap : 0;
-    unit content_w = icon_sz + gap + text_w;
-
-    unit x = btn->w.x;
-    switch (btn->align)
-    {
-    case ui_align_center:  { x += (btn->w.w - content_w) / 2; break; }
-    case ui_align_end:     { x += btn->w.w - btn->s->pad.w - content_w; break; }
-    case ui_align_start:
-    case ui_align_stretch:
-    default:               { x += btn->s->pad.w; break; }
-    }
-    x = locus_max(x, btn->w.x);
-
-    bool clipped = content_w > btn->w.w || icon_sz > btn->w.h;
-    if (clipped) render_clip_push(btn->w.r);
-
-    if (has_icon) {
-        ui_widget_render_icon(layer, icon, istyle, btn->w.r, x, icon_sz, bs->fg);
-        x += icon_sz + gap;
-    }
-
-    if (has_text) {
-        unit line_h = font_metrics(bs->font).line_h;
-        unit ty = btn->w.y + (btn->w.h - line_h) / 2;
-        render_text(layer, bs->font, make_pos(x, ty), str,
-                (struct render_text_opts) { .fg = bs->fg });
-    }
-
-    if (clipped) render_clip_pop();
+    ui_widget_render_icon_text(layer, (struct ui_icon_text_opts) {
+        .box = btn->w.r,
+        .pad = make_dim((str.len && btn->align != ui_align_center) ? btn->s->pad.w : 0, 0),
+        .align = btn->align,
+        .icon = icon,
+        .icon_style = active_checked ? icon_style_filled : icon_style_outline,
+        .icon_px = icon_sz,
+        .gap = btn->s->gap,
+        .font = bs->font,
+        .text = str,
+        .fg = bs->fg,
+        .icon_tint = bs->fg,
+    });
 }
 
 void ui_button_render(struct ui_button *btn)
 {
     assert(btn);
-    if (!btn->w.visible) return;
     if (btn->w.w <= 0 || btn->w.h <= 0) return;
 
     bool active_checked = !btn->w.disabled && btn->toggle && btn->checked;

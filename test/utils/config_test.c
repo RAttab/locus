@@ -15,8 +15,8 @@ static void t_config_write_read_roundtrip(void)
 
     char path[PATH_MAX] = {0};
     char tmp_path[PATH_MAX] = {0};
-    utils_join_path(path, sizeof(path), dir.path, "roundtrip.cfg");
-    utils_join_path(tmp_path, sizeof(tmp_path), dir.path, "roundtrip.cfg.tmp");
+    test_join_path(path, sizeof(path), dir.path, "roundtrip.cfg");
+    test_join_path(tmp_path, sizeof(tmp_path), dir.path, "roundtrip.cfg.tmp");
 
     const struct str sym_val = str_lit("dungeon:stone_wall");
     const struct str long_sym = str_lit("abcdefghijklmnopqrstuvwxyz1234567890_unlimited");
@@ -25,7 +25,7 @@ static void t_config_write_read_roundtrip(void)
         locus_cleanup(config_close) struct config wcfg = {0};
         struct writer *out = config_write(&wcfg, path);
         require_not_null(out);
-        expect(file_exists(tmp_path));
+        expect(file_exists(make_str_cstr(tmp_path)));
         expect(writer_ok(out));
 
         writer_open_form(out, "header");
@@ -60,8 +60,8 @@ static void t_config_write_read_roundtrip(void)
         expect_eq(wcfg.mode, config_mode_nil);
     }
 
-    expect(file_exists(path));
-    expect(!file_exists(tmp_path));
+    expect(file_exists(make_str_cstr(path)));
+    expect(!file_exists(make_str_cstr(tmp_path)));
 
     locus_cleanup(config_close) struct config rcfg = {0};
     struct reader *in = config_read(&rcfg, path);
@@ -236,8 +236,8 @@ static void t_config_writer_growth(void)
 
     char path[PATH_MAX] = {0};
     char bak_path[PATH_MAX] = {0};
-    utils_join_path(path, sizeof(path), dir.path, "large.cfg");
-    utils_join_path(bak_path, sizeof(bak_path), dir.path, "large.cfg.bak");
+    test_join_path(path, sizeof(path), dir.path, "large.cfg");
+    test_join_path(bak_path, sizeof(bak_path), dir.path, "large.cfg.bak");
 
     // Write > 3 pages (> 12 KB) to force geometric mremap growths on disk and in mem.
     constexpr size_t row_count = 512;
@@ -258,8 +258,8 @@ static void t_config_writer_growth(void)
         expect(config_commit(&w));
     }
 
-    expect_gt(file_len_p(path), 3 * sys_page_len);
-    expect(!file_exists(bak_path));
+    expect_gt(file_len_p(make_str_cstr(path)), 3 * sys_page_len);
+    expect(!file_exists(make_str_cstr(bak_path)));
 
     locus_cleanup(config_close) struct config r = {0};
     struct reader *in = config_read(&r, path);
@@ -305,9 +305,9 @@ static void t_config_backup_swap_and_abort(void)
     char path[PATH_MAX] = {0};
     char tmp_path[PATH_MAX] = {0};
     char bak_path[PATH_MAX] = {0};
-    utils_join_path(path, sizeof(path), dir.path, "swap.cfg");
-    utils_join_path(tmp_path, sizeof(tmp_path), dir.path, "swap.cfg.tmp");
-    utils_join_path(bak_path, sizeof(bak_path), dir.path, "swap.cfg.bak");
+    test_join_path(path, sizeof(path), dir.path, "swap.cfg");
+    test_join_path(tmp_path, sizeof(tmp_path), dir.path, "swap.cfg.tmp");
+    test_join_path(bak_path, sizeof(bak_path), dir.path, "swap.cfg.bak");
 
     {
         locus_cleanup(config_close) struct config w1 = {0};
@@ -317,7 +317,7 @@ static void t_config_backup_swap_and_abort(void)
         writer_field_i64(out1, "generation", 1);
         writer_close(out1);
         expect(config_commit(&w1));
-        expect(!file_exists(bak_path));
+        expect(!file_exists(make_str_cstr(bak_path)));
     }
 
     // Overwrite file and verify .bak holds previous content.
@@ -327,7 +327,7 @@ static void t_config_backup_swap_and_abort(void)
         require_not_null(out2);
         writer_field_i64(out2, "generation", 2);
         expect(config_commit(&w2));
-        expect(file_exists(bak_path));
+        expect(file_exists(make_str_cstr(bak_path)));
     }
 
     // Uncommitted write closed via locus_cleanup(config_close) unlinks .tmp and leaves v2 intact!
@@ -335,10 +335,10 @@ static void t_config_backup_swap_and_abort(void)
         locus_cleanup(config_close) struct config w3 = {0};
         struct writer *out3 = config_write(&w3, path);
         require_not_null(out3);
-        expect(file_exists(tmp_path));
+        expect(file_exists(make_str_cstr(tmp_path)));
         writer_field_i64(out3, "generation", 999);
     }
-    expect(!file_exists(tmp_path));
+    expect(!file_exists(make_str_cstr(tmp_path)));
 
     {
         locus_cleanup(config_close) struct config r2 = {0};
@@ -366,7 +366,7 @@ static void t_config_backup_swap_and_abort(void)
 
     // Empty-writer commit on disk & memory, plus writer_close_nl on nested/empty forms.
     char empty_w[PATH_MAX] = {0};
-    utils_join_path(empty_w, sizeof(empty_w), dir.path, "empty_write.cfg");
+    test_join_path(empty_w, sizeof(empty_w), dir.path, "empty_write.cfg");
     {
         locus_cleanup(config_close) struct config ew = {0};
         struct writer *out = config_write(&ew, empty_w);
@@ -374,7 +374,7 @@ static void t_config_backup_swap_and_abort(void)
         expect(config_commit(&ew));
         expect_eq(ew.mode, config_mode_nil);
     }
-    expect_eq(file_len_p(empty_w), 1U);
+    expect_eq(file_len_p(make_str_cstr(empty_w)), 1U);
     {
         locus_cleanup(config_close) struct config er = {0};
         struct reader *in = config_read(&er, empty_w);
@@ -409,8 +409,8 @@ static void t_config_backup_swap_and_abort(void)
     // config_commit failure teardown: unlinks .tmp and resets mode == config_mode_nil.
     char fail_p[PATH_MAX] = {0};
     char fail_tmp[PATH_MAX] = {0};
-    utils_join_path(fail_p, sizeof(fail_p), dir.path, "commit_fail.cfg");
-    utils_join_path(fail_tmp, sizeof(fail_tmp), dir.path, "commit_fail.cfg.tmp");
+    test_join_path(fail_p, sizeof(fail_p), dir.path, "commit_fail.cfg");
+    test_join_path(fail_tmp, sizeof(fail_tmp), dir.path, "commit_fail.cfg.tmp");
     {
         locus_cleanup(config_close) struct config fc = {0};
         struct writer *out = config_write(&fc, fail_p);
@@ -419,8 +419,8 @@ static void t_config_backup_swap_and_abort(void)
         out->ok = false;
         expect(!config_commit(&fc));
         expect_eq(fc.mode, config_mode_nil);
-        expect(!file_exists(fail_tmp));
-        expect(!file_exists(fail_p));
+        expect(!file_exists(make_str_cstr(fail_tmp)));
+        expect(!file_exists(make_str_cstr(fail_p)));
     }
     {
         test_stderr_clear();
@@ -431,8 +431,8 @@ static void t_config_backup_swap_and_abort(void)
         expect_eq(unlink(fail_tmp), 0);
         expect(!config_commit(&fc));
         expect_eq(fc.mode, config_mode_nil);
-        expect(!file_exists(fail_tmp));
-        expect(!file_exists(fail_p));
+        expect(!file_exists(make_str_cstr(fail_tmp)));
+        expect(!file_exists(make_str_cstr(fail_p)));
     }
 }
 
@@ -449,7 +449,7 @@ static void t_config_empty_file_and_comments(void)
 
     // 0-byte file on disk is a valid empty config stream.
     char empty[PATH_MAX] = {0};
-    utils_join_path(empty, sizeof(empty), dir.path, "empty.cfg");
+    test_join_path(empty, sizeof(empty), dir.path, "empty.cfg");
     test_write_file(test_loc_here(), empty, "", 0);
 
     {
@@ -464,7 +464,7 @@ static void t_config_empty_file_and_comments(void)
     }
 
     char path[PATH_MAX] = {0};
-    utils_join_path(path, sizeof(path), dir.path, "comments.cfg");
+    test_join_path(path, sizeof(path), dir.path, "comments.cfg");
     static constexpr char content[] =
             "; header comment\n"
             "(cfg\n"
@@ -834,7 +834,7 @@ static void t_config_read_errors(void)
 
     // Nonexistent file.
     char missing[PATH_MAX] = {0};
-    utils_join_path(missing, sizeof(missing), dir.path, "missing.cfg");
+    test_join_path(missing, sizeof(missing), dir.path, "missing.cfg");
     config_check_read_fail(
             test_loc_here(), "missing", missing, "unable to open", true);
 
@@ -872,7 +872,7 @@ static void t_config_write_errors(void)
 
     // Nonexistent parent directory.
     char bad_dir[PATH_MAX] = {0};
-    utils_join_path(bad_dir, sizeof(bad_dir), dir.path, "no_such_dir/out.cfg");
+    test_join_path(bad_dir, sizeof(bad_dir), dir.path, "no_such_dir/out.cfg");
     config_check_write_fail(test_loc_here(), "missing_parent", bad_dir, nullptr, true);
 
     // PATH_MAX-5 passes config_write length check; PATH_MAX-4 and >= PATH_MAX fail it.
@@ -1161,7 +1161,7 @@ static void t_config_str_and_f64(void)
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
-    utils_join_path(path, sizeof(path), dir.path, "str_f64.cfg");
+    test_join_path(path, sizeof(path), dir.path, "str_f64.cfg");
 
     static const char *const strs[] = {
         "",
@@ -1703,7 +1703,7 @@ static void config_fuzz_iter_disk(
     char hdr_tag[config_fuzz_sym_max + 1] = {0};
     size_t hdr_tag_len = config_fuzz_gen_sym(fz, hdr_tag, sizeof(hdr_tag));
 
-    if (!file_exists(path)) {
+    if (!file_exists(make_str_cstr(path))) {
         locus_cleanup(config_close) struct config seed_cfg = {0};
         struct writer *seed_out = config_write(&seed_cfg, path);
         require_not_null(seed_out);
@@ -1725,9 +1725,9 @@ static void config_fuzz_iter_disk(
         expect(config_commit(&wcfg));
     }
 
-    expect(file_exists(path));
-    expect(file_exists(bak_path));
-    if (large) expect_gt(file_len_p(path), sys_page_len);
+    expect(file_exists(make_str_cstr(path)));
+    expect(file_exists(make_str_cstr(bak_path)));
+    if (large) expect_gt(file_len_p(make_str_cstr(path)), sys_page_len);
 
     locus_cleanup(config_close) struct config rcfg = {0};
     struct reader *rin = config_read(&rcfg, path);
@@ -1775,8 +1775,8 @@ static void t_config_fuzz(void)
         if (!dir.ok) {
             dir = test_tmp_dir_open("/tmp/locus_config_fuzz_XXXXXX");
             require(dir.ok);
-            utils_join_path(path, sizeof(path), dir.path, "fuzz.cfg");
-            utils_join_path(bak_path, sizeof(bak_path), dir.path, "fuzz.cfg.bak");
+            test_join_path(path, sizeof(path), dir.path, "fuzz.cfg");
+            test_join_path(bak_path, sizeof(bak_path), dir.path, "fuzz.cfg.bak");
         }
         if (!nodes) {
             nodes = mem_array_alloc_t(*nodes, config_fuzz_max_nodes);

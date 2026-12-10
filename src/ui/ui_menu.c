@@ -22,7 +22,7 @@ struct ui_menu_item
     enum ui_menu_item_kind kind;
     uint64_t id;
     struct strbuf text;
-    char shortcut[32];
+    struct ui_shortcut shortcut;
     enum icon_id icon;
     bool disabled, checked, radio, danger;
     uint32_t sub_pane;
@@ -85,7 +85,7 @@ static uint32_t ui_menu_append_item(uint32_t pane_ix, enum ui_menu_item_kind kin
     it->kind = kind;
     it->id = 0;
     strbuf_clear(&it->text);
-    it->shortcut[0] = '\0';
+    it->shortcut = ui_shortcut_nil();
     it->icon = icon_nil;
     it->disabled = it->checked = it->radio = it->danger = false;
     it->sub_pane = it->next = ui_menu_nil;
@@ -98,19 +98,8 @@ static uint32_t ui_menu_append_item(uint32_t pane_ix, enum ui_menu_item_kind kin
     return ix;
 }
 
-static void ui_menu_format_shortcut(
-        struct ui_menu_item *it, struct ui_shortcut sc, const char *fallback)
-{
-    if (!ui_shortcut_is_nil(sc)) {
-        if (ui_shortcut_fmt(sc, it->shortcut, sizeof(it->shortcut)) > 0)
-            return;
-    }
-    if (fallback && fallback[0] != '\0') {
-        size_t len = strnlen(fallback, sizeof(it->shortcut) - 1);
-        memcpy(it->shortcut, fallback, len);
-        it->shortcut[len] = '\0';
-    }
-}
+#define ui_menu_foreach_item(p, ix) \
+    for (uint32_t ix = (p)->head; ix != ui_menu_nil; ix = ui_menu.items.v[ix].next)
 
 static unit ui_menu_item_h(const struct ui_menu_style *s, const struct ui_menu_item *it)
 {
@@ -127,7 +116,7 @@ static struct dim ui_menu_measure_pane(uint32_t pane_ix, unit min_w)
     unit max_trail_w = 0;
     unit total_h = s->pad.h * 2;
 
-    for (uint32_t ix = p->head; ix != ui_menu_nil; ix = ui_menu.items.v[ix].next) {
+    ui_menu_foreach_item(p, ix) {
         const struct ui_menu_item *it = &ui_menu.items.v[ix];
         total_h += ui_menu_item_h(s, it);
         if (it->kind == ui_menu_item_sep) continue;
@@ -139,9 +128,13 @@ static struct dim ui_menu_measure_pane(uint32_t pane_ix, unit min_w)
 
         if (it->kind == ui_menu_item_sub)
             max_trail_w = locus_max(max_trail_w, s->icon_px);
-        else if (it->shortcut[0] != '\0')
-            max_trail_w = locus_max(max_trail_w,
-                    font_measure(s->shortcut_font, make_str_cstr(it->shortcut)).w);
+        else if (!ui_shortcut_is_nil(it->shortcut)) {
+            struct ui_shortcut_str sc = ui_shortcut_fmt(it->shortcut);
+            if (sc.len) {
+                max_trail_w = locus_max(max_trail_w,
+                        font_measure(s->shortcut_font, ui_shortcut_str(&sc)).w);
+            }
+        }
     }
 
     p->has_leading = has_lead;
@@ -161,7 +154,7 @@ static unit ui_menu_item_y(uint32_t pane_ix, uint32_t target_ix)
     const struct ui_menu_pane *p = &ui_menu.panes.v[pane_ix];
     unit y = p->rect.y + s->pad.h;
 
-    for (uint32_t ix = p->head; ix != ui_menu_nil; ix = ui_menu.items.v[ix].next) {
+    ui_menu_foreach_item(p, ix) {
         if (ix == target_ix) return y;
         y += ui_menu_item_h(s, &ui_menu.items.v[ix]);
     }
@@ -179,7 +172,7 @@ static uint32_t ui_menu_hit_item(uint32_t pane_ix, struct pos pos)
     unit x1 = p->rect.x + p->rect.w - s->pad.w;
     if (pos.x < x0 || pos.x >= x1) return ui_menu_nil;
 
-    for (uint32_t ix = p->head; ix != ui_menu_nil; ix = ui_menu.items.v[ix].next) {
+    ui_menu_foreach_item(p, ix) {
         const struct ui_menu_item *it = &ui_menu.items.v[ix];
         unit h = ui_menu_item_h(s, it);
         if (pos.y >= y && pos.y < y + h)
@@ -202,7 +195,7 @@ static uint32_t ui_menu_step_selectable(uint32_t pane_ix, uint32_t cur, int dir)
     uint32_t prev_before = ui_menu_nil;
     bool seen = false;
 
-    for (uint32_t ix = p->head; ix != ui_menu_nil; ix = ui_menu.items.v[ix].next) {
+    ui_menu_foreach_item(p, ix) {
         if (!ui_menu_item_selectable(&ui_menu.items.v[ix])) continue;
         if (first == ui_menu_nil) first = ix;
         last = ix;
@@ -266,11 +259,6 @@ static void ui_menu_overlay_dismiss(void *)
     ui_menu.result_owner = nullptr;
 }
 
-static struct rect ui_menu_overlay_bounds(void *)
-{
-    return ui_menu_rect(0);
-}
-
 static ssize_t ui_menu_pane_at(struct pos pos)
 {
     for (size_t d = ui_menu.open_depth; d > 0; --d) {
@@ -302,32 +290,36 @@ static void ui_menu_activate_item(size_t depth, uint32_t ix)
     ui_menu_close_popup();
 }
 
+static void ui_menu_update_hover(struct pos cursor, ssize_t hit_d)
+{
+    if (hit_d < 0) {
+        uint32_t leaf = ui_menu.open_panes[ui_menu.open_depth - 1];
+        ui_menu.panes.v[leaf].hover_ix = ui_menu_nil;
+        return;
+    }
+
+    size_t d = (size_t) hit_d;
+    uint32_t pane_ix = ui_menu.open_panes[d];
+    uint32_t ix = ui_menu_hit_item(pane_ix, cursor);
+    ui_menu.panes.v[pane_ix].hover_ix = ix;
+
+    if (ix != ui_menu_nil && ui_menu.items.v[ix].kind == ui_menu_item_sub) {
+        uint32_t sub_ix = ui_menu.items.v[ix].sub_pane;
+        if (d + 1 >= ui_menu.open_depth || ui_menu.open_panes[d + 1] != sub_ix)
+            (void) ui_menu_open_sub(d, ix, false);
+    }
+    else if (ix != ui_menu_nil) {
+        ui_menu.open_depth = d + 1;
+    }
+}
+
 static void ui_menu_event_mouse(void)
 {
     struct pos cursor = ev_mouse_pos();
     ssize_t hit_d = ui_menu_pane_at(cursor);
 
-    if (ev_mouse() != nullptr) {
-        if (hit_d < 0) {
-            uint32_t leaf = ui_menu.open_panes[ui_menu.open_depth - 1];
-            ui_menu.panes.v[leaf].hover_ix = ui_menu_nil;
-        }
-        else {
-            size_t d = (size_t) hit_d;
-            uint32_t pane_ix = ui_menu.open_panes[d];
-            uint32_t ix = ui_menu_hit_item(pane_ix, cursor);
-            ui_menu.panes.v[pane_ix].hover_ix = ix;
-
-            if (ix != ui_menu_nil && ui_menu.items.v[ix].kind == ui_menu_item_sub) {
-                uint32_t sub_ix = ui_menu.items.v[ix].sub_pane;
-                if (d + 1 >= ui_menu.open_depth || ui_menu.open_panes[d + 1] != sub_ix)
-                    (void) ui_menu_open_sub(d, ix, false);
-            }
-            else if (ix != ui_menu_nil) {
-                ui_menu.open_depth = d + 1;
-            }
-        }
-    }
+    if (ev_mouse() != nullptr)
+        ui_menu_update_hover(cursor, hit_d);
 
     if (hit_d >= 0) ev_consume_all_scroll();
 
@@ -451,8 +443,10 @@ static void ui_menu_render_row(
     }
 
     if (hovered) {
-        render_rect(layer_bg, row_r,
-                (struct render_rect_opts) { .fill = s->row_hover, .radius = s->row_radius });
+        render_rect(layer_bg, row_r, (struct render_rect_opts) {
+                    .fill = s->row_hover,
+                    .radius = s->row_radius
+                });
     }
 
     struct rgba fg = it->disabled
@@ -472,15 +466,16 @@ static void ui_menu_render_row(
                 layer_fg, icon_chevron_right, icon_style_outline,
                 row_r, right_edge - s->icon_px, s->icon_px, tint);
     }
-    else if (it->shortcut[0] != '\0') {
-        struct str sc = make_str_cstr(it->shortcut);
-        unit sc_w = font_measure(s->shortcut_font, sc).w;
-        unit sc_h = font_metrics(s->shortcut_font).line_h;
-        unit sx = right_edge - sc_w;
-        unit sy = row_r.y + (row_r.h - sc_h) / 2;
-        struct rgba sc_fg = it->disabled ? s->fg_disabled : s->fg_shortcut;
-        render_text(layer_fg, s->shortcut_font, make_pos(sx, sy), sc,
-                (struct render_text_opts) { .fg = sc_fg });
+    else if (!ui_shortcut_is_nil(it->shortcut)) {
+        struct ui_shortcut_str sc = ui_shortcut_fmt(it->shortcut);
+        if (sc.len) {
+            struct str text = ui_shortcut_str(&sc);
+            unit sc_w = font_measure(s->shortcut_font, text).w;
+            struct rgba sc_fg = it->disabled ? s->fg_disabled : s->fg_shortcut;
+            ui_widget_render_text_clipped(
+                    layer_fg, s->shortcut_font,
+                    make_rect(right_edge - sc_w, row_r.y, sc_w, row_r.h), text, sc_fg);
+        }
     }
 
     if (it->text.len) {
@@ -508,7 +503,7 @@ static void ui_menu_render_pane(uint32_t pane_ix)
     unit y = p->rect.y + s->pad.h;
     unit w = locus_max(p->rect.w - (s->pad.w * 2), (unit) 0);
 
-    for (uint32_t ix = p->head; ix != ui_menu_nil; ix = ui_menu.items.v[ix].next) {
+    ui_menu_foreach_item(p, ix) {
         const struct ui_menu_item *it = &ui_menu.items.v[ix];
         unit h = ui_menu_item_h(s, it);
         if (w > 0) {
@@ -533,7 +528,6 @@ static const struct ui_overlay_ops ui_menu_overlay_ops = {
     .event = ui_menu_overlay_event,
     .render = ui_menu_overlay_render,
     .dismiss = ui_menu_overlay_dismiss,
-    .bounds = ui_menu_overlay_bounds,
     .hit = ui_menu_overlay_hit,
 };
 
@@ -586,7 +580,7 @@ void ui_menu_begin_anchored(
     ui_menu.build.depth = 1;
 }
 
-void ui_context_menu_begin(const void *owner, struct pos pos)
+void ui_menu_begin(const void *owner, struct pos pos)
 {
     ui_menu_begin_anchored(owner, make_rect(pos.x, pos.y, 0, 0), 0, true);
 }
@@ -601,7 +595,7 @@ void ui_menu_add(uint64_t id, struct ui_menu_item_opts opts)
     struct ui_menu_item *it = &ui_menu.items.v[ix];
     it->id = id;
     if (opts.text) strbuf_set_cstr(&it->text, opts.text);
-    ui_menu_format_shortcut(it, opts.shortcut, opts.shortcut_text);
+    it->shortcut = opts.shortcut;
     it->icon = opts.icon;
     it->disabled = opts.disabled;
     it->checked = opts.checked;
@@ -640,7 +634,7 @@ void ui_menu_sub_end(void)
     ui_menu.build.depth--;
 }
 
-void ui_context_menu_open(void)
+void ui_menu_open(void)
 {
     assert(ui_menu.building && ui_menu.build.depth == 1);
     ui_menu.building = false;
@@ -651,14 +645,13 @@ void ui_context_menu_open(void)
     }
 
     struct dim d = ui_menu_measure_pane(0, ui_menu.min_w);
-    ui_menu.panes.v[0].rect = ui_rect_clamp_popup(
-            ui_menu.anchor, d, engine_area(), ui_menu.below);
+    ui_menu.panes.v[0].rect = ui_rect_clamp_popup(ui_menu.anchor, d, engine_area(), ui_menu.below);
     ui_menu.panes.v[0].hover_ix = ui_menu_nil;
 
     ui_menu.open_panes[0] = 0;
     ui_menu.open_depth = 1;
-    ui_menu.open = ui_overlay_push(
-            ui_overlay_popup, &ui_menu_overlay_ops, &ui_menu, nullptr);
+    ui_menu.open = ui_overlay_push(ui_overlay_popup, &ui_menu_overlay_ops, &ui_menu, nullptr);
+
     if (!ui_menu.open) ui_menu_reset_open();
 }
 
@@ -675,7 +668,7 @@ bool ui_menu_is_open(const void *owner)
     return owner ? (ui_menu.owner == owner) : true;
 }
 
-uint64_t ui_context_menu_poll(const void *owner)
+uint64_t ui_menu_poll(const void *owner)
 {
     assert(owner);
     if (!ui_menu.result_id || ui_menu.result_owner != owner) return 0;

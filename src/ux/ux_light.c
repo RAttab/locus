@@ -10,6 +10,7 @@ static void ux_light_hide(void *);
 static void ux_light_event(void *);
 static void ux_light_render(void *, struct rect area);
 static struct rect ux_light_elem(void *, struct str elem);
+static void ux_light_elem_list(void *, ui_id_arr *out);
 
 
 // -----------------------------------------------------------------------------
@@ -18,7 +19,6 @@ static struct rect ux_light_elem(void *, struct str elem);
 
 constexpr uint16_t ux_light_scale_cols = 10;
 constexpr uint16_t ux_light_status_cols = 20;
-constexpr unit ux_light_bar_pad = 4;
 
 enum ux_light_toggle : uint8_t
 {
@@ -31,10 +31,12 @@ enum ux_light_toggle : uint8_t
     ux_light_btn_vis,
     ux_light_btn_len,
 };
+static_assert(ux_light_btn_len <= 8);
 
 enum ux_light_dirty_kind : uint8_t
 {
-    ux_light_dirty_env = 0,
+    ux_light_dirty_nil = 0,
+    ux_light_dirty_env,
     ux_light_dirty_quality,
     ux_light_dirty_vis,
 };
@@ -58,7 +60,7 @@ static const struct ux_light_btn_spec ux_light_btn_specs[ux_light_btn_len] = {
 
 struct ux_light
 {
-    bool on[ux_light_btn_len];
+    uint8_t on_mask;
     bool dragging;
     bool laid_out;
 
@@ -77,13 +79,25 @@ struct ux_light
     struct path vis_path;
 
     struct ui_layout_tree layout;
-    ui_block bar_block;
+    ui_node bar_block;
     struct
     {
         struct ui_button btns[ux_light_btn_len];
         struct ui_label status;
     } ui;
 };
+
+static inline bool ux_light_on(const struct ux_light *lx, enum ux_light_toggle b)
+{
+    return (lx->on_mask & (uint8_t) (1U << b)) != 0;
+}
+
+static inline void ux_light_set_on(struct ux_light *lx, enum ux_light_toggle b, bool v)
+{
+    uint8_t bit = (uint8_t) (1U << b);
+    if (v) lx->on_mask |= bit;
+    else lx->on_mask &= (uint8_t) ~bit;
+}
 
 static void ux_light_update_ui(struct ux_light *);
 
@@ -98,7 +112,7 @@ void ux_light_init(struct ux_view_state *state)
     *lx = (struct ux_light) {
         .dirty = { .scene = true, .env = true, .quality = true, .dyn = true, .vis = true },
         .torch = make_pt(16.5, 14.0),
-        .bar_block = ui_block_nil,
+        .bar_block = ui_node_nil,
         .ui = {
             .status = ui_label(
                     .str = ui_str_v(ux_light_status_cols),
@@ -109,7 +123,7 @@ void ux_light_init(struct ux_view_state *state)
 
     for (size_t i = 0; i < ux_light_btn_len; ++i) {
         const struct ux_light_btn_spec *sp = &ux_light_btn_specs[i];
-        lx->on[i] = sp->init_on;
+        ux_light_set_on(lx, (enum ux_light_toggle) i, sp->init_on);
         lx->ui.btns[i] = ui_button(
                 .text = sp->on_txt ? nullptr : sp->label,
                 .str = sp->on_txt ? ui_str_v(ux_light_scale_cols) : ui_str_nil(),
@@ -121,7 +135,7 @@ void ux_light_init(struct ux_view_state *state)
 
     ui_layout_tree_init(&lx->layout, nullptr);
     ui_layout_build_tree(&lx->layout) {
-        ui_row(.gap = ui_st.gap.sm, .pad = make_dim(ux_light_bar_pad, ux_light_bar_pad),
+        ui_row(.gap = ui_gap_sm, .pad = ui_pad_menu,
                .align = ui_align_center, .handle = &lx->bar_block) {
             for (size_t i = 0; i < ux_light_btn_len; ++i)
                 ui_item(&lx->ui.btns[i]);
@@ -145,6 +159,7 @@ void ux_light_init(struct ux_view_state *state)
             .event = ux_light_event,
             .render = ux_light_render,
             .elem = ux_light_elem,
+            .elem_list = ux_light_elem_list,
         },
     };
 }
@@ -173,9 +188,10 @@ static void ux_light_update_ui(struct ux_light *lx)
     for (size_t i = 0; i < ux_light_btn_len; ++i) {
         const struct ux_light_btn_spec *sp = &ux_light_btn_specs[i];
         struct ui_button *b = &lx->ui.btns[i];
-        ui_button_set_checked(b, lx->on[i]);
+        bool on = ux_light_on(lx, (enum ux_light_toggle) i);
+        ui_button_set_checked(b, on);
         if (sp->on_txt && sp->off_txt)
-            strbuf_set_cstr(ui_set(b), lx->on[i] ? sp->on_txt : sp->off_txt);
+            strbuf_set_cstr(ui_set(b), on ? sp->on_txt : sp->off_txt);
     }
 
     strbuf_setf(ui_set(&lx->ui.status), "Torch: (%.1f, %.1f)", lx->torch.x, lx->torch.y);
@@ -226,11 +242,11 @@ static struct render_light_opts ux_light_quality_opts(
     return (struct render_light_opts) {
         .viewport = vp,
         .world_area = world,
-        .scale = lx->on[ux_light_btn_scale] ? 0.5f : 1.0f,
+        .scale = ux_light_on(lx, ux_light_btn_scale) ? 0.5f : 1.0f,
         .overscan = 4.0f,
-        .disable_obj_shadows = !lx->on[ux_light_btn_objs],
-        .disable_contact_ao = !lx->on[ux_light_btn_ao],
-        .hard_wall_shadows = lx->on[ux_light_btn_hard],
+        .disable_obj_shadows = !ux_light_on(lx, ux_light_btn_objs),
+        .disable_contact_ao = !ux_light_on(lx, ux_light_btn_ao),
+        .hard_wall_shadows = ux_light_on(lx, ux_light_btn_hard),
     };
 }
 
@@ -261,12 +277,12 @@ static void ux_light_ensure_targets(
 
 static void ux_light_sync_env(struct ux_light *lx)
 {
-    bool sun = lx->on[ux_light_btn_sun];
+    bool sun = ux_light_on(lx, ux_light_btn_sun);
     render_light_set_env(lx->sc.rl, (struct render_light_env) {
         .ambient_out = sun ? make_rgba(105, 130, 170, 255) : make_rgba(64, 86, 134, 255),
         .ambient_in = make_rgba(44, 34, 30, 255),
         .ambient_intensity = 0.55f,
-        .roof_mask = lx->on[ux_light_btn_roof] ? lx->sc.roof_mask : nullptr,
+        .roof_mask = ux_light_on(lx, ux_light_btn_roof) ? lx->sc.roof_mask : nullptr,
         .has_sun = sun,
         .sun_color = make_rgba(255, 236, 196, 255),
         .sun_intensity = 1.15f,
@@ -350,6 +366,10 @@ static void ux_light_set_torch(struct ux_light *lx, struct pt wp)
 static void ux_light_handle_drag(struct ux_light *lx)
 {
     if (lx->canvas.w <= 0 || lx->canvas.h <= 0) return;
+    if (ui_capture_any() || ui_overlay_blocks_panel(nullptr)) {
+        lx->dragging = false;
+        return;
+    }
 
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left) continue;
@@ -374,8 +394,8 @@ static void ux_light_handle_drag(struct ux_light *lx)
 static bool ux_light_bar_item_fits(const struct ux_light *lx, const void *elem)
 {
     const struct ui_widget *w = elem;
-    struct rect bar = ui_block_rect(&lx->layout, lx->bar_block);
-    return w->visible && w->w > 0 && w->h > 0
+    struct rect bar = ui_node_rect(&lx->layout, lx->bar_block);
+    return w->w > 0 && w->h > 0
         && w->x >= bar.x && w->y >= bar.y
         && w->x + w->w <= bar.x + bar.w
         && w->y + w->h <= bar.y + bar.h;
@@ -388,15 +408,19 @@ static void ux_light_event(void *state)
 
     bool changed = false;
     for (size_t i = 0; i < ux_light_btn_len; ++i) {
-        if (!ux_light_bar_item_fits(lx, &lx->ui.btns[i])) continue;
+        if (!ux_light_bar_item_fits(lx, &lx->ui.btns[i])) {
+            ui_capture_release(&lx->ui.btns[i].w);
+            continue;
+        }
         if (!ui_button_event(&lx->ui.btns[i])) continue;
-        lx->on[i] = ui_button_checked(&lx->ui.btns[i]);
+        ux_light_set_on(lx, (enum ux_light_toggle) i, ui_button_checked(&lx->ui.btns[i]));
         changed = true;
         switch (ux_light_btn_specs[i].dirty)
         {
         case ux_light_dirty_env:     { lx->dirty.env = true; break; }
         case ux_light_dirty_quality: { lx->dirty.quality = true; break; }
         case ux_light_dirty_vis:     { lx->dirty.vis = true; break; }
+        default:                     { assert(false); }
         }
     }
     if (changed) ux_light_update_ui(lx);
@@ -463,7 +487,7 @@ static void ux_light_render_canvas(render_layer layer, struct ux_light *lx)
             (struct render_light_composite_opts) {0});
 
     render_clip_push(lx->canvas);
-    if (lx->on[ux_light_btn_vis]) ux_light_render_vis(layer + 1, lx);
+    if (ux_light_on(lx, ux_light_btn_vis)) ux_light_render_vis(layer + 1, lx);
 
     struct pt sc = ux_light_world_scale(lx);
     struct pos tp = make_pos(
@@ -477,7 +501,7 @@ static void ux_light_render_canvas(render_layer layer, struct ux_light *lx)
     render_clip_pop();
 
     render_rect(layer + 1, lx->canvas, (struct render_rect_opts) {
-        .stroke = ui_st.rgba.border.strong,
+        .stroke = ui_st.border.strong,
         .stroke_width = 1.0f,
     });
 }
@@ -487,20 +511,16 @@ static void ux_light_render(void *state, struct rect area)
     struct ux_light *lx = state;
 
     ui_layout_solve(&lx->layout, area);
-    struct rect bar_rect = ui_block_rect(&lx->layout, lx->bar_block);
-    struct rect box = make_rect(
-            lx->canvas_slot.x + ux_light_bar_pad,
-            lx->canvas_slot.y + ux_light_bar_pad,
-            locus_max(lx->canvas_slot.w - ux_light_bar_pad * 2, (unit) 0),
-            locus_max(lx->canvas_slot.h - ux_light_bar_pad * 2, (unit) 0));
+    struct rect bar_rect = ui_node_rect(&lx->layout, lx->bar_block);
+    struct rect box = ui_rect_inset(lx->canvas_slot, ui_pad_menu);
     lx->canvas = ux_light_fit_canvas(rect_dim(box), rect_pos(box));
 
     render_layer l = render_layer_push(3);
-    render_rect(l, area, (struct render_rect_opts) { .fill = ui_st.rgba.bg.canvas });
+    render_rect(l, area, (struct render_rect_opts) { .fill = ui_st.bg.canvas });
     if (bar_rect.w > 0 && bar_rect.h > 0) {
-        render_rect(l, bar_rect, (struct render_rect_opts) { .fill = ui_st.rgba.bg.header });
+        render_rect(l, bar_rect, (struct render_rect_opts) { .fill = ui_st.bg.header });
         render_rect(l + 1, make_rect(bar_rect.x, bar_rect.y + bar_rect.h - 1, bar_rect.w, 1),
-                (struct render_rect_opts) { .fill = ui_st.rgba.border.subtle });
+                (struct render_rect_opts) { .fill = ui_st.border.subtle });
     }
     ux_light_render_canvas(l + 1, lx);
     render_layer_pop();
@@ -530,4 +550,19 @@ static struct rect ux_light_elem(void *state, struct str elem)
     if (str_eq(elem, str_lit("canvas")))
         return (lx->canvas.w > 0 && lx->canvas.h > 0) ? lx->canvas : rect_nil();
     return rect_nil();
+}
+
+static void ux_light_elem_list(void *state, ui_id_arr *out)
+{
+    struct ux_light *lx = state;
+    if (!lx->laid_out) return;
+
+    for (size_t i = 0; i < ux_light_btn_len; ++i) {
+        if (ux_light_bar_item_fits(lx, &lx->ui.btns[i]))
+            arr_push(out, lx->ui.btns[i].w.id);
+    }
+    if (ux_light_bar_item_fits(lx, &lx->ui.status))
+        arr_push(out, lx->ui.status.w.id);
+    if (lx->canvas.w > 0 && lx->canvas.h > 0)
+        arr_push(out, "canvas");
 }

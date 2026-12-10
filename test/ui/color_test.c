@@ -122,8 +122,8 @@ static void t_color_popover_sv_hue_alpha_drag(void)
     const struct ui_color_style *s = c.s;
     unit x0 = pop.x + s->pop_pad.w;
     unit sv_y = pop.y + s->pop_pad.h;
-    unit hue_y = sv_y + s->pop_sv_h + ui_st.gap.md;
-    unit alpha_y = hue_y + s->pop_bar_h + ui_st.gap.md;
+    unit hue_y = sv_y + s->pop_sv_h + ui_gap_md;
+    unit alpha_y = hue_y + s->pop_bar_h + ui_gap_md;
 
     // 1. Hue drag to ~0.333 (green) in the hue strip.
     ev_inject_mouse(make_pos(x0 + s->pop_sv_w / 3, hue_y + s->pop_bar_h / 2), true);
@@ -189,9 +189,9 @@ static void t_color_popover_sv_hue_alpha_drag(void)
     expect(ui_color_is_open(&c));
 
     struct rect pop2 = ui_color_popover_rect();
-    unit row_y = pop2.y + s->pop_pad.h + s->pop_sv_h + ui_st.gap.md
-        + s->pop_bar_h + ui_st.gap.md + s->pop_bar_h + ui_st.gap.md;
-    unit hex_x = pop2.x + s->pop_pad.w + s->swatch_sz + ui_st.gap.md + 20;
+    unit row_y = pop2.y + s->pop_pad.h + s->pop_sv_h + ui_gap_md
+        + s->pop_bar_h + ui_gap_md + s->pop_bar_h + ui_gap_md;
+    unit hex_x = pop2.x + s->pop_pad.w + s->swatch_sz + ui_gap_md + 20;
     ev_inject_mouse(make_pos(hex_x, row_y + s->swatch_sz / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -214,7 +214,7 @@ static void t_color_popover_sv_hue_alpha_drag(void)
     expect(rgba_eq(ui_color_value(&c), make_rgba(0x20, 0x40, 0x60, 0x80)));
 
     // Nudge R slider via inline click-edit on first slider in popover.
-    unit sl_y = row_y + s->swatch_sz + ui_st.gap.md + ui_st.metric.row_h / 2;
+    unit sl_y = row_y + s->swatch_sz + ui_gap_md + ui_row_h / 2;
     unit sl_x = pop2.x + s->pop_pad.w + 15;
     ev_inject_mouse(make_pos(sl_x, sl_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -262,10 +262,10 @@ static void t_color_presets_recent_and_clamp(void)
     // Compute preset slot 1 position (cyan #38BDF8FF) and click it.
     const struct ui_color_style *s = c1.s;
     unit x0 = pop.x + s->pop_pad.w;
-    unit presets_y = pop.y + s->pop_pad.h + s->pop_sv_h + ui_st.gap.md
-        + s->pop_bar_h + ui_st.gap.md + s->pop_bar_h + ui_st.gap.md
-        + s->swatch_sz + ui_st.gap.md + ui_st.metric.row_h + ui_st.gap.md;
-    unit slot1_x = x0 + s->pop_preset_sz + ui_st.gap.sm + s->pop_preset_sz / 2;
+    unit presets_y = pop.y + s->pop_pad.h + s->pop_sv_h + ui_gap_md
+        + s->pop_bar_h + ui_gap_md + s->pop_bar_h + ui_gap_md
+        + s->swatch_sz + ui_gap_md + ui_row_h + ui_gap_md;
+    unit slot1_x = x0 + s->pop_preset_sz + ui_gap_sm + s->pop_preset_sz / 2;
     unit slot1_y = presets_y + s->pop_preset_sz / 2;
 
     ev_inject_mouse(make_pos(slot1_x, slot1_y), true);
@@ -333,6 +333,335 @@ static void t_color_popover_drag_capture_loss(void)
     ui_test_end();
 }
 
+static void t_color_popover_close_releases_slider_capture(void)
+{
+    ui_test_begin();
+
+    struct ui_color c = ui_color(.value = make_rgba(0x40, 0x80, 0xC0, 0xFF), .alpha = true);
+    c.w.r = make_rect(40, 40, c.w.size.w, c.w.size.h);
+    color_click_swatch(&c);
+    expect(ui_color_is_open(&c));
+
+    // Enter inline edit on the first popover channel slider and start a selection drag.
+    struct rect pop = ui_color_popover_rect();
+    const struct ui_color_style *s = c.s;
+    unit row_y = pop.y + s->pop_pad.h + s->pop_sv_h + ui_gap_md
+        + s->pop_bar_h + ui_gap_md + s->pop_bar_h + ui_gap_md;
+    unit sl_y = row_y + s->swatch_sz + ui_gap_md + ui_row_h / 2;
+    unit sl_x = pop.x + s->pop_pad.w + 15;
+
+    ev_inject_mouse(make_pos(sl_x, sl_y), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 1);
+    ui_overlay_event();
+    ev_inject_button_clicks(ev_button_left, ev_state_up, ev_mods_nil, 1);
+    ui_overlay_event();
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 1);
+    ui_overlay_event();
+    expect(ui_capture_any());
+
+    // Dismissing popover (via outside click) must release nested slider inline-edit capture and focus.
+    ev_inject_mouse(make_pos(pop.x - 10, pop.y - 10), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 1);
+    ui_overlay_event();
+    expect(!ui_color_is_open(nullptr));
+    expect(!ui_capture_any());
+    expect_eq(ui_focus_element(), &c.w);
+
+    ui_color_free(&c);
+    ui_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// fuzz
+// -----------------------------------------------------------------------------
+
+struct color_fuzz_state
+{
+    struct ui_color c[2];
+    struct ui_widget thief;
+};
+
+static void color_fuzz_check_invariants(
+        struct test_loc loc, const struct color_fuzz_state *s)
+{
+    bool open0 = ui_color_is_open(&s->c[0]);
+    bool open1 = ui_color_is_open(&s->c[1]);
+    bool any = ui_color_is_open(nullptr);
+
+    test_scope_push(loc, "open0=%d open1=%d any=%d", open0, open1, any);
+
+    ui_test_check_globals(loc);
+
+    expect(!(open0 && open1));
+    expect_eq(any, (bool) (open0 || open1));
+
+    struct rect pop = ui_color_popover_rect();
+    struct rect vp = engine_area();
+    if (!any) {
+        expect(rect_is_nil(pop));
+        expect(!ui_overlay_active());
+    }
+    else {
+        expect(ui_overlay_active());
+        expect_gt(pop.w, 0);
+        expect_gt(pop.h, 0);
+        expect_ge(pop.x, vp.x);
+        expect_ge(pop.y, vp.y);
+        expect_le(pop.x + pop.w, vp.x + vp.w);
+        expect_le(pop.y + pop.h, vp.y + vp.h);
+    }
+
+    for (size_t i = 0; i < 2; ++i) {
+        const struct ui_color *c = &s->c[i];
+        if (!c->alpha) expect_eq(c->value.a, 255U);
+        expect(isfinite(c->hsv.h));
+        expect(isfinite(c->hsv.s));
+        expect(isfinite(c->hsv.v));
+
+        if (c->hsv.v > 0.0f && c->hsv.s > 0.0f) {
+            struct rgba rt = hsv_to_rgb(c->hsv);
+            expect_le(abs((int) rt.r - (int) c->value.r), 2);
+            expect_le(abs((int) rt.g - (int) c->value.g), 2);
+            expect_le(abs((int) rt.b - (int) c->value.b), 2);
+        }
+    }
+
+    test_scope_pop();
+}
+
+static struct ui_color color_fuzz_make(struct test_fuzz *fz, struct rect vp)
+{
+    bool alpha = test_fuzz_bool(fz);
+    bool show_hex = test_fuzz_bool(fz);
+    bool use_presets = test_fuzz_bool(fz);
+    struct rgba val = make_rgba(
+            (uint8_t) test_fuzz_range(fz, 0, 255),
+            (uint8_t) test_fuzz_range(fz, 0, 255),
+            (uint8_t) test_fuzz_range(fz, 0, 255),
+            (uint8_t) test_fuzz_range(fz, 0, 255));
+
+    struct ui_color c = ui_color(
+            .value = val,
+            .alpha = alpha,
+            .show_hex = show_hex,
+            .presets = use_presets ? color_test_presets : nullptr,
+            .presets_len = use_presets ? array_len(color_test_presets) : 0);
+
+    unit x = (unit) test_fuzz_irange(fz, 0, locus_max(vp.w - 20, (unit) 1));
+    unit y = (unit) test_fuzz_irange(fz, 0, locus_max(vp.h - 20, (unit) 1));
+    c.w.r = make_rect(x, y, c.w.size.w, c.w.size.h);
+    return c;
+}
+
+static void color_fuzz_pump_events(struct color_fuzz_state *s)
+{
+    ui_overlay_event();
+    (void) ui_color_event(&s->c[0]);
+    (void) ui_color_event(&s->c[1]);
+}
+
+static struct pos color_fuzz_target_pos(struct test_fuzz *fz, struct color_fuzz_state *s)
+{
+    struct rect pop = ui_color_popover_rect();
+    if (!rect_is_nil(pop) && test_fuzz_chance(fz, 3, 4)) {
+        const struct ui_color_style *st = &ui_st.color;
+        unit x0 = pop.x + st->pop_pad.w;
+        unit sv_y = pop.y + st->pop_pad.h;
+        unit hue_y = sv_y + st->pop_sv_h + ui_gap_md;
+        unit alpha_y = hue_y + st->pop_bar_h + ui_gap_md;
+
+        switch (test_fuzz_range(fz, 0, 5))
+        {
+        case 0: {
+            return make_pos(
+                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop_sv_w + 4),
+                    sv_y + (unit) test_fuzz_irange(fz, -4, st->pop_sv_h + 4));
+        }
+        case 1: {
+            return make_pos(
+                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop_sv_w + 4),
+                    hue_y + st->pop_bar_h / 2);
+        }
+        case 2: {
+            return make_pos(
+                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop_sv_w + 4),
+                    alpha_y + st->pop_bar_h / 2);
+        }
+        case 3: {
+            // Hex input, sliders, presets, or recent rows anywhere inside popover.
+            return make_pos(
+                    pop.x + (unit) test_fuzz_irange(fz, 0, pop.w),
+                    pop.y + (unit) test_fuzz_irange(fz, 0, pop.h));
+        }
+        default: {
+            // Outside click to dismiss popover.
+            return make_pos(
+                    pop.x > 10 ? pop.x - 10 : pop.x + pop.w + 10,
+                    pop.y > 10 ? pop.y - 10 : pop.y + pop.h + 10);
+        }
+        }
+    }
+
+    struct ui_color *c = &s->c[test_fuzz_bool(fz) ? 1 : 0];
+    if (test_fuzz_bool(fz))
+        return ui_test_rect_mid(ui_color_swatch_rect(c));
+    return make_pos(
+            c->w.x + (unit) test_fuzz_irange(fz, 0, locus_max(c->w.w, (unit) 1)),
+            c->w.y + c->w.h / 2);
+}
+
+static void color_fuzz_op_click_drag(struct test_fuzz *fz, struct color_fuzz_state *s)
+{
+    struct pos start = color_fuzz_target_pos(fz, s);
+    uint8_t clicks = test_fuzz_chance(fz, 1, 5) ? 2 : 1;
+
+    ev_inject_mouse(start, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, clicks);
+    color_fuzz_pump_events(s);
+
+    if (test_fuzz_bool(fz)) {
+        struct pos mid = make_pos(
+                start.x + (unit) test_fuzz_irange(fz, -120, 120),
+                start.y + (unit) test_fuzz_irange(fz, -120, 120));
+        ev_inject_mouse(mid, true);
+        color_fuzz_pump_events(s);
+    }
+
+    if (test_fuzz_chance(fz, 4, 5)) {
+        ev_inject_button_clicks(ev_button_left, ev_state_up, ev_mods_nil, 1);
+        color_fuzz_pump_events(s);
+    }
+    ev_inject_reset();
+}
+
+static void color_fuzz_op_key_text(struct test_fuzz *fz, struct color_fuzz_state *s)
+{
+    static const char *const hexes[] = {
+        "#000000", "#FFFFFF", "#11223344", "E89F3C", "zzzzzz", "#123", "", "255", "-5",
+    };
+    static constexpr uint16_t keys[] = {
+        ev_key_return, ev_key_escape, ev_key_space, ev_key_tab,
+        ev_key_left, ev_key_right, ev_key_backspace, ev_key_delete,
+    };
+
+    if (test_fuzz_bool(fz)) {
+        const char *txt = hexes[test_fuzz_index(fz, array_len(hexes))];
+        for (const char *p = txt; *p; ++p)
+            ev_inject_text((uint32_t) (unsigned char) *p);
+    }
+    else {
+        uint16_t key = keys[test_fuzz_index(fz, array_len(keys))];
+        ev_inject_key(key, ev_state_down, ev_mods_nil);
+    }
+
+    color_fuzz_pump_events(s);
+    ev_inject_reset();
+}
+
+static void color_fuzz_op_mutate(struct test_fuzz *fz, struct color_fuzz_state *s)
+{
+    struct ui_color *c = &s->c[test_fuzz_bool(fz) ? 1 : 0];
+    switch (test_fuzz_range(fz, 0, 6))
+    {
+    case 0: {
+        struct rgba v = make_rgba(
+                (uint8_t) test_fuzz_range(fz, 0, 255),
+                (uint8_t) test_fuzz_range(fz, 0, 255),
+                (uint8_t) test_fuzz_range(fz, 0, 255),
+                (uint8_t) test_fuzz_range(fz, 0, 255));
+        ui_color_set(c, v);
+        break;
+    }
+    case 1: { ui_widget_hide(&c->w); break; }
+    case 2: { ui_widget_show(&c->w); break; }
+    case 3: { ui_widget_disable(&c->w); break; }
+    case 4: { ui_widget_enable(&c->w); break; }
+    case 5: {
+        ui_focus_acquire(nullptr, &c->w);
+        color_fuzz_pump_events(s);
+        break;
+    }
+    default: {
+        // External capture steal / release during drag.
+        ui_capture_set(&s->thief, ev_button_left);
+        ui_capture_release(&s->thief);
+        break;
+    }
+    }
+}
+
+static void color_fuzz_op_render(struct test_fuzz *fz, struct color_fuzz_state *s)
+{
+    ui_color_render(&s->c[0]);
+    ui_color_render(&s->c[1]);
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    for (size_t i = 0; i < 2; ++i) {
+        const struct ui_color *c = &s->c[i];
+        if (c->show_hex && ui_focus_element() != &c->hex.w) {
+            char exp_hex[16] = {0};
+            if (c->alpha)
+                snprintf(exp_hex, sizeof(exp_hex), "#%02X%02X%02X%02X",
+                         c->value.r, c->value.g, c->value.b, c->value.a);
+            else
+                snprintf(exp_hex, sizeof(exp_hex), "#%02X%02X%02X",
+                         c->value.r, c->value.g, c->value.b);
+            expect_str_eq(strbuf_cstr(&c->hex.buf), exp_hex);
+        }
+    }
+
+    if (test_fuzz_chance(fz, 1, 3)) {
+        struct rect pop0 = ui_color_popover_rect();
+        ui_color_render(&s->c[0]);
+        ui_color_render(&s->c[1]);
+        ui_overlay_render();
+        ui_test_check_render_flush(test_loc_here());
+        expect(rect_eq(ui_color_popover_rect(), pop0));
+        ui_test_check_measure(test_loc_here(), &s->c[0].w);
+        ui_test_check_measure(test_loc_here(), &s->c[1].w);
+    }
+}
+
+static void t_color_fuzz(void)
+{
+    static const test_fuzz_op_t(struct color_fuzz_state) ops[] = {
+        { 6, "click_drag", color_fuzz_op_click_drag },
+        { 5, "key_text",   color_fuzz_op_key_text },
+        { 3, "mutate",     color_fuzz_op_mutate },
+        { 4, "render",     color_fuzz_op_render },
+    };
+
+    ui_test_begin();
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(128);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        ev_inject_reset();
+        ui_focus_reset();
+
+        struct rect vp = engine_area();
+        struct color_fuzz_state s = {
+            .c = { color_fuzz_make(&fz, vp), color_fuzz_make(&fz, vp) },
+            .thief = make_ui_widget(make_dim(10, 10)),
+        };
+
+        color_fuzz_op_render(&fz, &s);
+        color_fuzz_check_invariants(test_loc_here(), &s);
+
+        test_fuzz_steps(&fz, &s, ops, 8, 48, color_fuzz_check_invariants);
+
+        ui_capture_release(&s.thief);
+        ui_color_free(&s.c[1]);
+        ui_color_free(&s.c[0]);
+        ev_inject_reset();
+        ui_test_check_teardown(test_loc_here());
+    }
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -343,4 +672,6 @@ static const struct test_case color_tests[] = {
     test_case(color_popover_sv_hue_alpha_drag),
     test_case(color_presets_recent_and_clamp),
     test_case(color_popover_drag_capture_loss),
+    test_case(color_popover_close_releases_slider_capture),
+    test_fuzz_case(color_fuzz),
 };

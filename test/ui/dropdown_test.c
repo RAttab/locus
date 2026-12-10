@@ -32,7 +32,7 @@ static void t_dropdown_static_and_dynamic(void)
             .id = "falloff");
     expect(dd.w.tabbable);
     expect_null(dd.dyn.v);
-    expect_eq(dd.w.size.h, ui_st.metric.ctrl_h);
+    expect_eq(dd.w.size.h, ui_ctrl_h);
     expect_eq(ui_dropdown_selected(&dd), 1);
 
     expect(ui_dropdown_select(&dd, 2));

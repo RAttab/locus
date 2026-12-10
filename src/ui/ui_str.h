@@ -52,13 +52,7 @@ void ui_str_free(struct ui_str *);
     return s && (s->cols > 0 || !ui_str_empty(s));
 }
 
-[[nodiscard]] inline size_t ui_str_cols(const struct ui_str *s)
-{
-    return s->cols ? s->cols : ui_str_str(s).len;
-}
-
 [[nodiscard]] struct dim ui_str_dim(const struct ui_str *, struct font_spec);
 
 struct strbuf *ui_str_buf(struct ui_str *);
-void ui_str_set_nil(struct ui_str *);
 void ui_str_set_coord(struct ui_str *, struct coord val);

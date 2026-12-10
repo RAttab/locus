@@ -29,13 +29,6 @@ static void utils_find_colliding_keys(
     }
 }
 
-static void utils_join_path(
-        char *dst, size_t cap, const char *base, const char *sub)
-{
-    size_t len = path_concat(dst, cap, base, sub);
-    expect_eq(len, strlen(dst) + 1);
-}
-
 
 // -----------------------------------------------------------------------------
 // avl instantiations

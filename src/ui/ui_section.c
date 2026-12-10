@@ -26,6 +26,11 @@ static struct dim ui_section_op_measure(const struct ui_widget *w, struct dim)
     return ui_section_intrinsic((const struct ui_section *) w);
 }
 
+static void ui_section_op_event(struct ui_widget *w)
+{
+    (void) ui_section_event((struct ui_section *) w);
+}
+
 static void ui_section_op_render(struct ui_widget *w)
 {
     ui_section_render((struct ui_section *) w);
@@ -38,6 +43,7 @@ static void ui_section_op_free(struct ui_widget *w)
 
 static const struct ui_widget_ops ui_section_ops = {
     .measure = ui_section_op_measure,
+    .event = ui_section_op_event,
     .render = ui_section_op_render,
     .free = ui_section_op_free,
 };
@@ -58,7 +64,7 @@ struct ui_section ui_section_new(struct ui_section_opts opts)
         .s = s,
         .str = str,
         .open = opts.open,
-        .content = ui_block_nil,
+        .content = ui_node_nil,
     };
 
     sec.w = make_ui_widget(ui_section_intrinsic(&sec));
@@ -89,8 +95,8 @@ void ui_section_set_open(struct ui_section *sec, bool open)
     if (sec->open == open) return;
 
     sec->open = open;
-    if (sec->w.tree && sec->content != ui_block_nil)
-        ui_block_visible(sec->w.tree, sec->content, open);
+    if (sec->w.tree && sec->content != ui_node_nil)
+        ui_node_visible(sec->w.tree, sec->content, open);
 }
 
 bool ui_section_event(struct ui_section *sec)
@@ -104,7 +110,7 @@ bool ui_section_event(struct ui_section *sec)
 void ui_section_render(struct ui_section *sec)
 {
     assert(sec);
-    if (!sec->w.visible || sec->w.w <= 0 || sec->w.h <= 0) return;
+    if (sec->w.w <= 0 || sec->w.h <= 0) return;
 
     bool hover = ui_widget_hover(sec);
     bool down = ui_capture_is(&sec->w) && hover;
@@ -138,20 +144,19 @@ void ui_section_render(struct ui_section *sec)
         });
     }
 
-    unit icon_sz = sec->s->icon_px;
-    unit x = sec->w.x + sec->s->pad.w;
-    enum icon_id icon = sec->open ? icon_chevron_down : icon_chevron_right;
-
-    ui_widget_render_icon(
-            layer_fg, icon, icon_style_outline, sec->w.r, x, icon_sz, icon_fg);
-    x += icon_sz + sec->s->gap;
-
-    struct str s = ui_str_str(&sec->str);
-    if (s.len) {
-        unit avail_w = locus_max((sec->w.x + sec->w.w - sec->s->pad.w) - x, (unit) 0);
-        ui_widget_render_text_clipped(
-                layer_fg, sec->s->font, make_rect(x, sec->w.y, avail_w, sec->w.h), s, fg);
-    }
+    ui_widget_render_icon_text(layer_fg, (struct ui_icon_text_opts) {
+        .box = sec->w.r,
+        .pad = make_dim(sec->s->pad.w, 0),
+        .align = ui_align_start,
+        .icon = sec->open ? icon_chevron_down : icon_chevron_right,
+        .icon_style = icon_style_outline,
+        .icon_px = sec->s->icon_px,
+        .gap = sec->s->gap,
+        .font = sec->s->font,
+        .text = ui_str_str(&sec->str),
+        .fg = fg,
+        .icon_tint = icon_fg,
+    });
 
     ui_widget_render_focus(layer_fg, sec, sec->s->radius);
     render_layer_pop();

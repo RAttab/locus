@@ -9,7 +9,7 @@ Implement concrete application views under `src/ux/ux_<name>.c`, register them i
 
 ## Architecture & Key Types (`src/ux/ux.h`, `src/ux/ux.c`)
 
-- **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `panel`, `fn.{free,show,hide,event,render,elem}`).
+- **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `panel`, `fn.{free,show,hide,event,render,elem,elem_list}`).
 - **Fixed chrome vs. slots (`enum ux_slot`)**:
   - `ux_slot_nil` (`0`): Fixed chrome (`ux_view_toolbar`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
   - Dockable bitmask: `ux_slot_back` (`1U << 0`), `ux_slot_right` (`1U << 1`), `ux_slot_left` (`1U << 3`). `ux_show()` occupies the first empty slot bit or evicts the lowest-set bit slot.
@@ -36,7 +36,7 @@ Keep all `#include`s out of `src/ux/ux_<name>.c` (managed in `src/ux.h` / `src/u
    - `ux_render()` calls `ui_panel_render(state->panel, panel_rect)` (which solves & renders the layout tree and **balances its own layer pushes/pops**), then calls optional `fn.render(state->state, inner)` with `inner = ui_panel_content_rect(state->panel)` (or full area when `panel == nullptr`). Tree-only panel views omit `fn.render`.
    - Sync model state into retained widgets inside a `static void ux_<name>_update(...)` helper called from `init`, `fn.show`, and state-mutating `fn.event` paths.
    - Avoid one-off per-widget style/RGBA overrides in `src/ux/`; repeated visual states belong in `ui_st` (`src/ui/ui_style.c`) or dedicated `ui_*` widgets.
-5. **Teardown & `.fn.elem`**: Free standalone overlays (`ui_modal_free()`, `ui_file_dialog_free()`) if any, then call `ui_panel_free(ex->ui.panel)` and `mem_free(ex)`. Only implement `.fn.elem` when exposing custom non-widget sub-rects:
+5. **Teardown & `.fn.elem`**: Free standalone overlays (`ui_modal_free()`, `ui_dialog_free()`, `ui_file_dialog_free()`) if any, then call `ui_panel_free(ex->ui.panel)` and `mem_free(ex)`. Only implement `.fn.elem` when exposing custom non-widget sub-rects:
 
 ```c
 struct ux_example
@@ -54,7 +54,7 @@ struct ux_example
 void ux_example_init(struct ux_view_state *state)
 {
     struct ui_panel *panel = ui_panel_alloc_title(
-            make_dim(300, ui_layout_inf), "Example");
+            make_dim(300, 0), "Example");
 
     struct ux_example *ex = mem_alloc_t(ex);
     *ex = (struct ux_example) {
@@ -66,7 +66,7 @@ void ux_example_init(struct ux_view_state *state)
     };
 
     ui_layout_build(panel) {
-        ui_col(.gap = ui_st.gap.md) {
+        ui_col(.gap = ui_gap_md) {
             ui_item(&ex->ui.name, .w = ui_grow(1));
             ui_item(&ex->ui.apply, .w = ui_grow(1));
         }

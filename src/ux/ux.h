@@ -49,6 +49,7 @@ typedef void (*ux_state_fn) (void *);
 typedef void (*ux_event_fn) (void *);
 typedef void (*ux_render_fn) (void *, struct rect area);
 typedef struct rect (*ux_elem_fn) (void *, struct str elem);
+typedef void (*ux_elem_list_fn) (void *, ui_id_arr *out);
 
 struct ux_view_state
 {
@@ -63,6 +64,7 @@ struct ux_view_state
         ux_event_fn event;
         ux_render_fn render;
         ux_elem_fn elem;
+        ux_elem_list_fn elem_list;
     } fn;
 };
 
@@ -89,6 +91,7 @@ void ux_toggle(enum ux_view);
 
 struct rect ux_elem_rect(enum ux_view, struct str elem);
 bool ux_elem_pos(enum ux_view, struct str elem, struct pos *out);
+void ux_elem_list(enum ux_view, ui_id_arr *out);
 
 
 // -----------------------------------------------------------------------------
