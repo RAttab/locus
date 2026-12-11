@@ -20,11 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Shortcuts — Command & Keybinding Registry
 
-- **`[neon]` `~/.locus/config` persistence (`ux/ux_cmd_cfg.c`)**: Implement
-  delta-only `(keybindings (bind ...) (unbind ...))` load/save with
-  `ux_cmd_flag_fixed` rejection, unknown-command retention, `token_goto_close()`
-  span-preserving partial rewrite, `path_is_file()` guard, and persistence /
-  malformed-config tests + fuzzing.
 - **`[neon]` Read-only `?` shortcut reference modal & view wiring (`ux/ux_shortcuts.c`)**:
   Implement `ux_view_shortcuts` (`ui_modal` + filter `ui_input` +
   `All`/`Active`/`Conflicts` `ui_tabs` + `ui_table` + conflict summary), wire

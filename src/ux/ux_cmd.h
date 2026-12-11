@@ -130,3 +130,23 @@ void ux_menu_cmd_opts(ux_cmd_t, struct ui_menu_item_opts overrides);
 #define ux_menu_item(id, ...) \
     ux_menu_cmd_opts((id), (struct ui_menu_item_opts) { __VA_ARGS__ })
 ux_cmd_t ux_menu_poll(const void *owner, ux_scope_t scope);
+
+
+// -----------------------------------------------------------------------------
+// config persistence (~/.locus/config)
+// -----------------------------------------------------------------------------
+
+// Resolves ~/.locus/config into out; returns false if HOME is unset/empty.
+[[nodiscard]] bool ux_cmd_config_path(struct strbuf *out);
+
+// Loads (keybindings ...) overrides from path (nullptr -> ~/.locus/config).
+// Missing file returns true silently; malformed entries log <wrn> and are
+// skipped; returns false on I/O or S-expression syntax/type errors.
+[[nodiscard]] bool ux_cmd_config_load(const char *path);
+[[nodiscard]] bool ux_cmd_config_load_mem(const char *name, const char *src, size_t len);
+
+// Atomically saves delta-only (keybindings ...) overrides plus retained pending
+// unknowns to path (nullptr -> ~/.locus/config), preserving unrelated forms and
+// comments verbatim.
+[[nodiscard]] bool ux_cmd_config_save(const char *path);
+[[nodiscard]] bool ux_cmd_config_save_mem(struct strbuf *out);

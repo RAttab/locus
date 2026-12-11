@@ -160,6 +160,7 @@ static void ux_test_check_state(struct test_loc loc)
 // suites
 // -----------------------------------------------------------------------------
 
+#include "ux/cmd_cfg_test.c"
 #include "ux/cmd_test.c"
 #include "ux/script_test.c"
 #include "ux/ux_test.c"
@@ -173,6 +174,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(cmd),
+        test_suite(cmd_cfg),
         test_suite(script),
         test_suite(ux),
     };

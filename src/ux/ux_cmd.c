@@ -47,6 +47,9 @@ static struct
     ux_cmd_t triggered;
 } ux_cmd = {0};
 
+static void ux_cmd_cfg_clear_pending(void);
+static void ux_cmd_cfg_apply_pending(struct ux_cmd_entry *e);
+
 
 // -----------------------------------------------------------------------------
 // builtins
@@ -411,6 +414,7 @@ ux_cmd_t ux_cmd_add(struct ux_cmd_spec spec)
 
     struct htable_ret put = htable_put(&ux_cmd.cmd_by_name, ux_cmd_name_key(name), id);
     if (!put.ok) ux_cmd.cmd_hash_collision = true;
+    ux_cmd_cfg_apply_pending(e);
     ux_cmd.gen++;
     return id;
 }
@@ -508,6 +512,7 @@ void ux_cmd_close(void)
     }
     arr_free(&ux_cmd.cmds);
     htable_free(&ux_cmd.cmd_by_name);
+    ux_cmd_cfg_clear_pending();
 
     ux_cmd = (typeof(ux_cmd)) {0};
 }

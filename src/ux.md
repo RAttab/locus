@@ -11,11 +11,12 @@ screen slots, overlays, global shortcuts, and status logging.
 | File | Role |
 | :--- | :--- |
 | [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`, `ux/ux_cmd.h`). |
-| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_cmd.c`, `ux/ux_toolbar.c`, `ux/ux_showcase_ui.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
+| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_cmd.c`, `ux/ux_cmd_cfg.c`, `ux/ux_toolbar.c`, `ux/ux_showcase_ui.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
 | [`ux/types.h`](ux/types.h) | `enum status_type : uint8_t` and command/scope IDs & kinds (`ux_scope_id`, `ux_cmd_id`, `ux_scope_kind`, `ux_cmd_kind`, `ux_cmd_flags`, `ux_cmd_conflict_kind`). |
 | [`ux/ux.h`](ux/ux.h) | Slot/view enums & parsers, `struct ux_view_state` interface, `ux_init`/`ux_close`, visibility, element lookup, logging, and script runner APIs. |
 | [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers (including `ui_overlay` & `ux_cmd_dispatch` hooks), `ux_show`/`hide`/`toggle` (syncing canvas scopes), automatic `.id` `ux_elem_rect`/`pos`/`list` lookup, `ux_log*`. |
 | [`ux/ux_cmd.h`](ux/ux_cmd.h) / [`.c`](ux/ux_cmd.c) | Central command & scope registry, hierarchical scope stack (`global < canvas < mode < submode < panel`), `ux_cmd_dispatch()`/`ux_cmd_poll*()`, runtime remapping/conflict detection, and `ux_menu_*()`/`ui_widget`/`ui_tooltip` integration. |
+| [`ux/ux_cmd_cfg.c`](ux/ux_cmd_cfg.c) | Delta-only `~/.locus/config` `(keybindings ...)` persistence (`ux_cmd_config_path`/`load`/`save`), fixed/hint rejection, unknown-command retention across late `ux_cmd_add()`, and `token_goto_close()` span-preserving atomic rewrite. |
 | [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save`, `showcase`, `light` buttons via `ui_layout_build`). |
 | [`ux/ux_showcase_ui.c`](ux/ux_showcase_ui.c) | Showcase state struct, fixture tables/populators, widget initialization, and declarative `ui_layout_build` layout for the 3 showcase tabs. |
 | [`ux/ux_showcase.c`](ux/ux_showcase.c) | 3-tab widget showcase panel (`Inspector`, `Lists`, `Dialogs`) docked in `ux_slot_left` by default in `ux_init()`, handling tab/control events, context menus, modals, and element lookup (`ux_showcase_elem*`). |

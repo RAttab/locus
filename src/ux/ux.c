@@ -79,6 +79,9 @@ void ux_init(void)
 
     ux_reset();
     ux_show_slot(ux_view_showcase, ux_slot_left);
+
+    if (!engine_is_headless() && engine_has_gl())
+        (void) ux_cmd_config_load(nullptr);
 }
 
 void ux_close(void)
