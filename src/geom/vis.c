@@ -378,17 +378,18 @@ static bool vis_ring_can_dedup(
 }
 
 static bool vis_ring_dedup_close(
-        pt_arr *pts, vis_f128 eps2, bool keep_apex, struct pt origin)
+        pt_arr *pts, vis_f128 eps2, bool *keep_apex, struct pt origin)
 {
     if (pts->len < 2) return false;
     bool changed = false;
-    size_t end = keep_apex ? (pts->len - 1) : pts->len;
+    bool apex_mode = *keep_apex;
+    size_t end = apex_mode ? (pts->len - 1) : pts->len;
     struct pt apex = pts->v[pts->len - 1];
 
     size_t w = 0;
     for (size_t i = 0; i < end; ++i) {
         if (w > 0 && vis_pts_close(pts->v[w - 1], pts->v[i], eps2)) {
-            bool has_next = !keep_apex || (i + 1 < end);
+            bool has_next = !apex_mode || (i + 1 < end);
             struct pt next = (i + 1 < end) ? pts->v[i + 1] : pts->v[0];
             if (vis_ring_can_dedup(origin, pts->v[w - 1], pts->v[i], next, has_next)) {
                 changed = true;
@@ -398,32 +399,39 @@ static bool vis_ring_dedup_close(
         pts->v[w++] = pts->v[i];
     }
 
-    if (!keep_apex) {
-        while (w >= 2 && vis_pts_close(pts->v[w - 1], pts->v[0], eps2)) {
-            bool same = pt_eq(pts->v[w - 1], pts->v[0]);
-            if (!same && !(w >= 3 && vis_ring_preserves_star(
-                    origin, pts->v[w - 2], pts->v[w - 1], pts->v[0]))) {
-                break;
-            }
+    if (apex_mode) {
+        // Never collapse distinct cone-boundary ray hits onto apex by eps2: doing so
+        // swings the adjacent wall edge onto origin and drops the covered cone wedge.
+        while (w > 0 && pt_eq(pts->v[w - 1], apex)) {
             w--;
             changed = true;
         }
         pts->len = w;
+        while (pts->len > 0 && pt_eq(pts->v[0], apex)) {
+            arr_erase(pts, 0);
+            changed = true;
+        }
+        // When both cone-boundary hits quantize onto the exact same non-origin
+        // world vertex P, unwrap the zero-area P -> apex -> P pinch.
+        if (pts->len >= 2 && pt_eq(pts->v[0], pts->v[pts->len - 1])) {
+            *keep_apex = false;
+            pts->len--;
+            return true;
+        }
+        arr_push(pts, apex);
         return changed;
     }
 
-    // Never collapse distinct cone-boundary ray hits onto apex by eps2: doing so
-    // swings the adjacent wall edge onto origin and drops the covered cone wedge.
-    while (w > 0 && pt_eq(pts->v[w - 1], apex)) {
+    while (w >= 2 && vis_pts_close(pts->v[w - 1], pts->v[0], eps2)) {
+        bool same = pt_eq(pts->v[w - 1], pts->v[0]);
+        if (!same && !(w >= 3 && vis_ring_preserves_star(
+                origin, pts->v[w - 2], pts->v[w - 1], pts->v[0]))) {
+            break;
+        }
         w--;
         changed = true;
     }
     pts->len = w;
-    while (pts->len > 0 && pt_eq(pts->v[0], apex)) {
-        arr_erase(pts, 0);
-        changed = true;
-    }
-    arr_push(pts, apex);
     return changed;
 }
 
@@ -461,7 +469,7 @@ static bool vis_ring_strip_collinear(pt_arr *pts, bool keep_apex, struct pt orig
 }
 
 static void vis_simplify_ring(
-        pt_arr *pts, double merge_eps, bool keep_apex, struct pt origin)
+        pt_arr *pts, double merge_eps, bool *keep_apex, struct pt origin)
 {
     if (pts->len < 3) return;
 
@@ -479,7 +487,7 @@ static void vis_simplify_ring(
     while (pts->len >= 3) {
         bool changed = vis_ring_dedup_close(pts, eps2, keep_apex, origin);
         if (pts->len < 3) break;
-        changed |= vis_ring_strip_collinear(pts, keep_apex, origin);
+        changed |= vis_ring_strip_collinear(pts, *keep_apex, origin);
         if (!changed) break;
     }
 }
@@ -496,7 +504,8 @@ static bool vis_finalize_poly(
         pt_arr *pts,
         struct poly *out)
 {
-    vis_simplify_ring(pts, vis_ring_merge_eps, use_cone, pt_nil());
+    bool apex_open = use_cone;
+    vis_simplify_ring(pts, vis_ring_merge_eps, &apex_open, pt_nil());
     if (pts->len < 3) {
         poly_clear(out);
         return vis_tiny_cone(use_cone, opts);
@@ -521,7 +530,7 @@ static bool vis_finalize_poly(
     // the spotlight cone apex at origin so 180-degree cones never drift off origin.
     // If world-space quantization collapses the polygon to zero representable
     // area, return true with an empty output polygon (same contract as tiny cones).
-    vis_simplify_ring(pts, 0.0, use_cone, origin);
+    vis_simplify_ring(pts, 0.0, &apex_open, origin);
     if (pts->len < 3) {
         poly_clear(out);
         return true;

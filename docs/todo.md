@@ -18,27 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Fuzz — Fuzzer Invariant Hardening
-
-- **`[neon]` Strengthen fuzzer invariants across all modules (`test`)**:
-  - Audit every `test_fuzz_case` across [`test/utils/`](../test/utils_test.c)
-    (`avl`, `bits`, `color`, `config`, `hset`, `htable`, `image`, `ring`, `str`,
-    `token`), [`test/geom/`](../test/geom_test.c) (`bool`, `curve`, `path`,
-    `tri`, `vis`), [`test/engine/`](../test/engine_test.c) (`render`),
-    [`test/ui/`](../test/ui_test.c) (`focus`, `layout`, `widgets_fuzz`), and
-    [`test/ux/`](../test/ux_test.c) (`ux`, `script`), moving beyond crash-only
-    checks to semantic invariants (following the `test/ui/` widget fuzzer
-    pattern).
-  - Add differential/shadow models, round-trip & metamorphic/idempotency checks
-    (e.g. parse -> format -> re-parse, layout/render twice, boolean/visibility/
-    triangulation algebraic & area/containment checks), balanced stack and
-    post-teardown resource/state leak assertions, zero unexpected `stderr` on
-    valid paths, and multi-event/burst stress ops.
-  - Fix any defects exposed and verify with `make check`, `make fuzz`, and
-    `make fuzz-san`.
-
----
-
 ## Shortcuts — Command & Keybinding Registry
 
 - **`[design]` Centralized scoped command & keybinding registry (`ux`)**:

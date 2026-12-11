@@ -828,6 +828,64 @@ static void t_path_extrude_precision_regression(void)
         expect_gt(mesh.verts.len, 0U);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
     }
+
+    // AFL++ round 2 (path_fuzz id:000002): mixed-scale corners (|P.x| << |P.y|
+    // and sub-ULP width) can swallow one component of P + delta while preserving
+    // the other, flipping inner/outer miter points across the segment centerline.
+    {
+        static const struct pt pts[] = {
+            { 486.69397868080739, 94.177692527821819 },
+            { 1e-6, -1e5 },
+            { 1e5, 1e-6 },
+            { 17.906724609432899, 106.445565845734 },
+        };
+        static constexpr enum path_join joins[] = {
+            path_join_miter, path_join_bevel, path_join_round,
+        };
+        static constexpr enum path_cap caps[] = {
+            path_cap_butt, path_cap_square, path_cap_round,
+        };
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        for (size_t closed_i = 0; closed_i < 2; ++closed_i) {
+            locus_cleanup(path_free) struct path p = { .closed = (closed_i != 0) };
+            path_add_pts(&p, pts, array_len(pts));
+            for (size_t j = 0; j < array_len(joins); ++j) {
+                for (size_t a = 0; a < array_len(aligns); ++a) {
+                    path_extrude(&p, &mesh, (struct path_extrude_opts) {
+                        .width = 1.1359801987964602e-12,
+                        .miter_limit = 9.4761061088594492,
+                        .tol = -1.0,
+                        .join = joins[j],
+                        .cap = caps[a],
+                        .align = aligns[a],
+                    });
+                    expect_gt(mesh.verts.len, 0U);
+                    path_check_mesh_valid(test_loc_here(), &mesh, true);
+                    path_check_nonneg_orient(test_loc_here(), &mesh);
+                }
+            }
+        }
+
+        // Power-of-2 coordinate boundary with sub-ULP width and huge tol.
+        locus_cleanup(path_free) struct path p2 = {0};
+        path_push(&p2, make_pt(0.0, 65536.0));
+        path_push(&p2, make_pt(100.0, 65536.0 + 1e-3));
+        path_push(&p2, make_pt(0.0, 65536.0 - 1e-3));
+        for (size_t j = 0; j < array_len(joins); ++j) {
+            for (size_t a = 0; a < array_len(aligns); ++a) {
+                path_extrude(&p2, &mesh, (struct path_extrude_opts) {
+                    .width = 2e-11,
+                    .tol = 5.0,
+                    .join = joins[j],
+                    .align = aligns[a],
+                });
+                expect_gt(mesh.verts.len, 0U);
+                path_check_mesh_valid(test_loc_here(), &mesh, true);
+                path_check_nonneg_orient(test_loc_here(), &mesh);
+            }
+        }
+    }
 }
 
 

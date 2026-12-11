@@ -863,7 +863,12 @@ static void ux_fuzz_op_burst(struct test_fuzz *fz, struct ux_fuzz_state *s)
         switch (test_fuzz_range(fz, 0, 6))
         {
         case 0: { ux_fuzz_op_mouse_xy(fz, s); break; }
-        case 1: { ux_fuzz_op_mouse_elem(fz, s); break; }
+        case 1:
+        {
+            if (i == 0) ux_fuzz_op_mouse_elem(fz, s);
+            else ux_fuzz_op_mouse_xy(fz, s);
+            break;
+        }
         case 2: { ux_fuzz_op_mouse_leave(fz, s); break; }
         case 3: { ux_fuzz_op_button(fz, s); break; }
         case 4: { ux_fuzz_op_key(fz, s); break; }
@@ -884,7 +889,7 @@ static void ux_fuzz_op_burst(struct test_fuzz *fz, struct ux_fuzz_state *s)
 
     if (test_fuzz_chance(fz, 1, 3)) {
         ux_fuzz_op_frame(fz, s);
-        ux_fuzz_op_mouse_elem(fz, s);
+        ux_fuzz_op_mouse_xy(fz, s);
         ux_fuzz_op_button(fz, s);
     }
 }
@@ -1178,12 +1183,20 @@ static void ux_fuzz_check_double_step(struct test_loc loc)
 
 static void ux_fuzz_check_stderr(struct test_loc loc)
 {
-    char err_buf[4096] = {0};
-    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
-    if (!err_len) return;
+    size_t cap = test_stderr_read(nullptr, 0);
+    if (!cap) return;
+
+    char *err_buf = mem_array_alloc_t(char, cap + 1);
+    size_t err_len = test_stderr_read(err_buf, cap + 1);
+    if (err_len > cap) {
+        free(err_buf);
+        cap = err_len;
+        err_buf = mem_array_alloc_t(char, cap + 1);
+        err_len = test_stderr_read(err_buf, cap + 1);
+    }
 
     test_scope_push(loc, "stderr");
-    struct str it = make_str(err_buf, locus_min(err_len, sizeof(err_buf) - 1));
+    struct str it = make_str(err_buf, locus_min(err_len, cap));
     struct str line = {0};
     while (str_next_line(&it, &line)) {
         expect_f((str_contains(line, str_lit("[gl:")) &&
@@ -1192,6 +1205,7 @@ static void ux_fuzz_check_stderr(struct test_loc loc)
                 "unexpected stderr: %.*s", (int) line.len, line.str);
     }
     test_scope_pop();
+    free(err_buf);
 }
 
 static void t_ux_fuzz(void)

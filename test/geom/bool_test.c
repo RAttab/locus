@@ -100,6 +100,50 @@ static void bool_check_self_ops(
     test_scope_pop();
 }
 
+static double bool_poly_perimeter(const struct poly *p)
+{
+    if (!p) return 0.0;
+    double sum = 0.0;
+    for (size_t i = 0; i < p->rings.len; ++i) {
+        struct poly_ring r = p->rings.v[i];
+        if (r.len < 2) continue;
+        for (uint32_t j = 0; j < r.len; ++j) {
+            struct pt a = p->verts.v[r.off + j];
+            struct pt b = p->verts.v[r.off + ((j + 1 == r.len) ? 0 : (j + 1))];
+            sum += pt_dist(a, b);
+        }
+    }
+    return sum;
+}
+
+static double bool_fuzz_area_eps(double base, double scale, double area)
+{
+    double cscale = fmax(1.0, fabs(base) + 200.0 * scale);
+    double span = 400.0 * scale;
+    return fmax(1e-13, fmax(area * 1e-5, 32.0 * DBL_EPSILON * cscale * span));
+}
+
+// Bounds area drift when re-quantizing two separately cleaned polygons ca, cb
+// onto their combined 2^30 integer grid: each edge shifts by O(q_step) across
+// quantization and hot-pixel snap rounding.
+static double bool_fuzz_grid_area_eps(
+        const struct poly *ca, const struct poly *cb, double base, double scale)
+{
+    double area_max = fmax(poly_area(ca), poly_area(cb));
+    double eps = bool_fuzz_area_eps(base, scale, area_max);
+    if (!ca->rings.len || !cb->rings.len) return eps;
+
+    struct bbox u = bbox_union(poly_bounds(ca), poly_bounds(cb));
+    double half_span = 0.5 * fmax(bbox_w(u), bbox_h(u));
+    double cscale = fmax(1.0, fmax(
+            fmax(fabs(u.x0), fabs(u.x1)),
+            fmax(fabs(u.y0), fabs(u.y1))));
+    double q_step = fmax(half_span / (double) (1LL << 28), 16.0 * DBL_EPSILON * cscale);
+    double perim = bool_poly_perimeter(ca) + bool_poly_perimeter(cb);
+    double q_verts = (double) (ca->verts.len + cb->verts.len);
+    return fmax(eps, 2.0 * perim * q_step + 4.0 * q_verts * q_step * q_step);
+}
+
 static void bool_check_algebra_symm(
         const struct poly *a,
         const struct poly *b,
@@ -108,7 +152,8 @@ static void bool_check_algebra_symm(
         double au,
         double an,
         double ax,
-        double area_eps)
+        double input_eps,
+        double op_eps)
 {
     locus_cleanup(poly_free) struct poly u_ba = {0};
     locus_cleanup(poly_free) struct poly n_ba = {0};
@@ -119,25 +164,26 @@ static void bool_check_algebra_symm(
     expect(poly_bool(b, a, poly_bool_diff, &d_ba));
     expect(poly_bool(b, a, poly_bool_xor, &x_ba));
 
-    expect_near(poly_area(&u_ba), au, area_eps);
-    expect_near(poly_area(&n_ba), an, area_eps);
-    expect_near(poly_area(&x_ba), ax, area_eps);
-    expect_near(poly_area(&d_ba) + an, poly_area(b), area_eps);
+    expect_near(poly_area(&u_ba), au, op_eps);
+    expect_near(poly_area(&n_ba), an, op_eps);
+    expect_near(poly_area(&x_ba), ax, op_eps);
+    expect_near(poly_area(&d_ba) + an, poly_area(b), input_eps);
 
     // (A\B) U (B\A) == A^B and (A\B) U (A&B) == A.
     locus_cleanup(poly_free) struct poly u_diffs = {0};
     locus_cleanup(poly_free) struct poly u_da_n = {0};
     expect(poly_bool(d, &d_ba, poly_bool_union, &u_diffs));
     expect(poly_bool(d, n, poly_bool_union, &u_da_n));
-    expect_near(poly_area(&u_diffs), ax, area_eps);
-    expect_near(poly_area(&u_da_n), poly_area(a), area_eps);
+    expect_near(poly_area(&u_diffs), ax, op_eps);
+    expect_near(poly_area(&u_da_n), poly_area(a), input_eps);
 }
 
-static void bool_check_algebra(
+static void bool_check_algebra_tol(
         struct test_loc loc,
         const struct poly *a,
         const struct poly *b,
-        double area_eps)
+        double input_eps,
+        double op_eps)
 {
     test_scope_push(loc, "areaA=%g areaB=%g", poly_area(a), poly_area(b));
 
@@ -151,31 +197,40 @@ static void bool_check_algebra(
     expect(poly_bool(a, b, poly_bool_diff, &d));
     expect(poly_bool(a, b, poly_bool_xor, &x));
 
-    bool_check_valid_poly(test_loc_here(), &u, true, area_eps);
-    bool_check_valid_poly(test_loc_here(), &n, true, area_eps);
-    bool_check_valid_poly(test_loc_here(), &d, true, area_eps);
-    bool_check_valid_poly(test_loc_here(), &x, true, area_eps);
+    bool_check_valid_poly(test_loc_here(), &u, true, op_eps);
+    bool_check_valid_poly(test_loc_here(), &n, true, op_eps);
+    bool_check_valid_poly(test_loc_here(), &d, true, op_eps);
+    bool_check_valid_poly(test_loc_here(), &x, true, op_eps);
 
     double au = poly_area(&u);
     double an = poly_area(&n);
     double ax = poly_area(&x);
-    expect_near(au + an, poly_area(a) + poly_area(b), area_eps);
-    expect_near(poly_area(&d) + an, poly_area(a), area_eps);
-    expect_near(ax, au - an, area_eps);
+    expect_near(au + an, poly_area(a) + poly_area(b), input_eps);
+    expect_near(poly_area(&d) + an, poly_area(a), input_eps);
+    expect_near(ax, au - an, op_eps);
 
-    bool_check_algebra_symm(a, b, &n, &d, au, an, ax, area_eps);
+    bool_check_algebra_symm(a, b, &n, &d, au, an, ax, input_eps, op_eps);
 
     locus_cleanup(poly_free) struct poly u2 = {0};
     expect(poly_clean(&u, &u2));
     expect_eq(u2.rings.len, u.rings.len);
-    expect_near(poly_area(&u2), au, area_eps);
+    expect_near(poly_area(&u2), au, op_eps);
 
     struct bbox bab = bbox_union(poly_bounds(a), poly_bounds(b));
     bool_check_bounds_contained(test_loc_here(), &n, a, bab);
     bool_check_bounds_contained(test_loc_here(), &n, b, bab);
-    bool_check_self_ops(test_loc_here(), a, area_eps);
+    bool_check_self_ops(test_loc_here(), a, op_eps);
 
     test_scope_pop();
+}
+
+static void bool_check_algebra(
+        struct test_loc loc,
+        const struct poly *a,
+        const struct poly *b,
+        double area_eps)
+{
+    bool_check_algebra_tol(loc, a, b, area_eps, area_eps);
 }
 
 
@@ -881,6 +936,53 @@ static void t_bool_snap_round_regression(void)
         expect(poly_clean(&b, &cb));
         bool_check_algebra(test_loc_here(), &a, &cb, 1e-3);
     }
+
+    // AFL++ round 2 (bool_fuzz id:000044..000046): separately cleaned disjoint
+    // polygons (ca near +65, cb near -67) shift cb's 1.75-step sliver onto the
+    // combined 2^30 grid; same-grid ops stay within 5.68e-10 while input-area
+    // checks must include the combined-grid quantization error O(perim * q_step).
+    {
+        static const struct pt b0[] = {
+            { -94.215756602615031, -109.90196078431373 },
+            { -66.666666666666686, -66.666666450577537 },
+            { -67.301432291666686, -66.666666666666686 },
+            { -66.666666666666686, -66.666666666666686 },
+            { -66.666666666666686, -66.666666666689423 },
+        };
+        static const struct pt a45[] = {
+            { 65.091363549232483, 65.098039150238037 },
+            { 65.098039269447327, 65.098039269447327 },
+            { 65.091363668441772, 65.098039269447327 },
+        };
+        static const struct pt a44_0[] = {
+            { 65.098012208938599, 36.819470882415771 },
+            { 65.098039269447327, 63.331394553184509 },
+            { 65.098037004470825, 63.331387042999268 },
+        };
+        static const struct pt a44_1[] = {
+            { 65.098038673400879, 65.098037242889404 },
+            { 65.098039269447327, 65.098039269447327 },
+            { 65.098038673400879, 65.098039269447327 },
+        };
+
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly cb = {0};
+        poly_add_ring(&b, b0, array_len(b0), poly_ring_hole);
+        expect(poly_clean(&b, &cb));
+
+        locus_cleanup(poly_free) struct poly ca45 = {0};
+        poly_add_ring(&ca45, a45, array_len(a45), poly_ring_outer);
+        bool_check_algebra_tol(test_loc_here(), &ca45, &cb,
+                bool_fuzz_grid_area_eps(&ca45, &cb, 0.0, 1.0),
+                bool_fuzz_area_eps(0.0, 1.0, fmax(poly_area(&ca45), poly_area(&cb))));
+
+        locus_cleanup(poly_free) struct poly ca44 = {0};
+        poly_add_ring(&ca44, a44_0, array_len(a44_0), poly_ring_outer);
+        poly_add_ring(&ca44, a44_1, array_len(a44_1), poly_ring_outer);
+        bool_check_algebra_tol(test_loc_here(), &ca44, &cb,
+                bool_fuzz_grid_area_eps(&ca44, &cb, 0.0, 1.0),
+                bool_fuzz_area_eps(0.0, 1.0, fmax(poly_area(&ca44), poly_area(&cb))));
+    }
 }
 
 
@@ -1032,13 +1134,6 @@ static void bool_fuzz_check_alias_and_null(
     expect_near(poly_area(&clean_self), poly_area(&clean_ref), area_eps);
 }
 
-static double bool_fuzz_area_eps(double base, double scale, double area)
-{
-    double cscale = fmax(1.0, fabs(base) + 200.0 * scale);
-    double span = 400.0 * scale;
-    return fmax(1e-13, fmax(area * 1e-5, 32.0 * DBL_EPSILON * cscale * span));
-}
-
 static void bool_fuzz_one(
         struct test_fuzz *fz, struct poly *a, struct poly *b, struct poly *out)
 {
@@ -1085,10 +1180,11 @@ static void bool_fuzz_one(
         if (ca.verts.len <= 96 && cb.verts.len <= 96) {
             locus_cleanup(poly_free) struct poly op_out = {0};
             expect(poly_bool(&ca, &cb, op, &op_out));
-            double alg_eps = bool_fuzz_area_eps(base, scale,
+            double op_eps = bool_fuzz_area_eps(base, scale,
                     fmax(poly_area(&ca), poly_area(&cb)));
+            double input_eps = bool_fuzz_grid_area_eps(&ca, &cb, base, scale);
             bool_fuzz_check_contains(test_loc_here(), fz, &ca, &cb, op, &op_out);
-            bool_check_algebra(test_loc_here(), &ca, &cb, alg_eps);
+            bool_check_algebra_tol(test_loc_here(), &ca, &cb, input_eps, op_eps);
         }
     }
 }

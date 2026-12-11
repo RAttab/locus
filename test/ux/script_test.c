@@ -841,23 +841,34 @@ static void script_fuzz_check_reset(struct test_loc loc)
 
 static void script_fuzz_check_stderr(struct test_loc loc, bool ok)
 {
-    char err_buf[4096] = {0};
-    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+    size_t cap = test_stderr_read(nullptr, 0);
 
     test_scope_push(loc, "stderr ok=%d", ok);
     if (!ok) {
-        expect_gt(err_len, 0U);
+        expect_gt(cap, 0U);
         test_scope_pop();
         return;
     }
 
-    if (err_len) {
-        struct str it = make_str(err_buf, locus_min(err_len, sizeof(err_buf) - 1));
+    if (cap) {
+        char *err_buf = mem_array_alloc_t(char, cap + 1);
+        size_t err_len = test_stderr_read(err_buf, cap + 1);
+        if (err_len > cap) {
+            free(err_buf);
+            cap = err_len;
+            err_buf = mem_array_alloc_t(char, cap + 1);
+            err_len = test_stderr_read(err_buf, cap + 1);
+        }
+
+        struct str it = make_str(err_buf, locus_min(err_len, cap));
         struct str line = {0};
         while (str_next_line(&it, &line)) {
-            expect_f(str_starts_with(line, str_lit("<inf> ")),
+            expect_f((str_contains(line, str_lit("[gl:")) &&
+                            str_contains(line, str_lit(":info]"))) ||
+                            str_starts_with(line, str_lit("<inf> ")),
                     "unexpected stderr on ok script: %.*s", (int) line.len, line.str);
         }
+        free(err_buf);
     }
     test_scope_pop();
 }

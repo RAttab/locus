@@ -23,14 +23,19 @@ static size_t test_fd_size(int fd)
 
 size_t test_stderr_read(char *dst, size_t cap)
 {
+    flockfile(stderr);
     fflush(stderr);
     if (test_ctx.err.fd < 0) {
+        funlockfile(stderr);
         if (dst && cap > 0) dst[0] = '\0';
         return 0;
     }
 
     size_t total = test_fd_size(test_ctx.err.fd);
-    if (!dst || cap == 0) return total;
+    if (!dst || cap == 0) {
+        funlockfile(stderr);
+        return total;
+    }
 
     size_t want = total < cap - 1 ? total : cap - 1;
     size_t off = 0;
@@ -44,14 +49,17 @@ size_t test_stderr_read(char *dst, size_t cap)
         off += (size_t) n;
     }
     dst[off] = '\0';
+    funlockfile(stderr);
     return total;
 }
 
 void test_stderr_clear(void)
 {
+    flockfile(stderr);
     fflush(stderr);
     if (test_ctx.err.fd >= 0)
         (void) test_fd_rewind(test_ctx.err.fd);
+    funlockfile(stderr);
 }
 
 
