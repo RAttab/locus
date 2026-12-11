@@ -79,6 +79,17 @@ void ux_init(void)
     ux_light_init(ux.views + ux_view_light);
     ux_shortcuts_init(ux.views + ux_view_shortcuts);
 
+    for (ui_scope_t s = 1; s < ux_scope_builtin_len; ++s) {
+        enum ux_view view = ux_builtin_scope_views[s];
+        if (!view) continue;
+        struct ux_view_state *state = ux.views + view;
+        if (state->view != view) continue;
+        assert(state->scope == ui_scope_nil);
+        state->scope = s;
+        if (state->panel && ui_scope_info(s)->kind == ui_scope_kind_panel)
+            ui_panel_set_scope(state->panel, s);
+    }
+
     ux_reset();
     ux_show_slot(ux_view_showcase, ux_slot_left);
 
@@ -109,16 +120,6 @@ enum ux_view ux_slot(enum ux_slot slot)
     size_t ix = u64_ctz(slot);
     assert(u64_pop(slot) == 1 && ix < ux_slot_len);
     return ux.slots[ix];
-}
-
-enum ux_view ux_view_for_panel(const struct ui_panel *panel)
-{
-    if (!panel) return ux_view_nil;
-    for (enum ux_view view = 1; view < ux_view_len; ++view) {
-        if (ux.views[view].view == view && ux.views[view].panel == panel)
-            return view;
-    }
-    return ux_view_nil;
 }
 
 struct ui_panel *ux_cursor_panel(void)
@@ -168,7 +169,7 @@ void ux_event(void)
     ui_overlay_event();
     if (ui_overlay_has_modal()) return;
 
-    (void) ux_cmd_dispatch();
+    (void) ui_cmd_dispatch();
 
     event_view(ux_view_toolbar);
     event_view(ux_view_status);
@@ -176,7 +177,9 @@ void ux_event(void)
     event_slot(ux_slot_right);
     event_slot(ux_slot_back);
 
-    if (ux_cmd_poll(ux_cmd_help_shortcuts)) ux_shortcuts_open();
+    if (ui_cmd_poll(ux_cmd_view_showcase)) ux_toggle(ux_view_showcase);
+    if (ui_cmd_poll(ux_cmd_view_light)) ux_toggle(ux_view_light);
+    if (ui_cmd_poll(ux_cmd_help_shortcuts)) ux_show(ux_view_shortcuts);
 }
 
 static bool ux_view_visible(enum ux_view view)
@@ -307,12 +310,12 @@ void ux_render(void)
 static void ux_sync_canvas_scope(enum ux_view view, bool active)
 {
     if (!view || view >= ux_view_len) return;
-    ux_scope_t scope = ux_scope_for_view(view);
-    const struct ux_scope_spec *sp = ux_scope_info(scope);
-    if (!sp || sp->kind != ux_scope_kind_canvas) return;
+    ui_scope_t scope = ux.views[view].scope;
+    const struct ui_scope_info *sp = ui_scope_info(scope);
+    if (!sp || sp->kind != ui_scope_kind_canvas) return;
 
-    if (active) ux_scope_set_canvas(scope);
-    else if (ux_scope_is_active(scope)) ux_scope_set_canvas(ux_scope_nil);
+    if (active) ui_scope_set_canvas(scope);
+    else if (ui_scope_is_active(scope)) ui_scope_set_canvas(ui_scope_nil);
 }
 
 static void ux_hide_state(enum ux_view view, struct ux_view_state *state)
@@ -333,7 +336,7 @@ void ux_reset(void)
     ui_capture_clear();
     ui_tooltip_unset();
     ui_focus_reset();
-    ux_cmd_reset_scopes();
+    ui_cmd_reset_scopes();
     ux.cursor_panel = nullptr;
 
     for (enum ux_view view = 1; view < ux_view_len; ++view) {

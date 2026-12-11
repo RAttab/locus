@@ -49,7 +49,7 @@ void ux_toolbar_init(struct ux_view_state *state)
                     .cmd = ux_cmd_view_light),
             .shortcuts = ui_button(
                     .icon = icon_info, .variant = ui_btn_toolbar,
-                    .id = "shortcuts", .tooltip = "Keyboard shortcuts",
+                    .id = "shortcuts", .tooltip = "Shortcuts & controls",
                     .cmd = ux_cmd_help_shortcuts),
         },
     };
@@ -93,5 +93,5 @@ static void ux_toolbar_event(void *state)
     (void) ui_button_event(&tb->ui.save);
     if (ui_button_event(&tb->ui.showcase)) ux_toggle(ux_view_showcase);
     if (ui_button_event(&tb->ui.light)) ux_toggle(ux_view_light);
-    if (ui_button_event(&tb->ui.shortcuts)) ux_shortcuts_open();
+    if (ui_button_event(&tb->ui.shortcuts)) ux_show(ux_view_shortcuts);
 }

@@ -178,6 +178,11 @@ cmds:
 	@echo -e "\e[32m[cmds]\e[0m build"
 	@python3 scripts/update-cmds.py
 
+.PHONY: cmds-check
+cmds-check:
+	@echo -e "\e[32m[cmds]\e[0m check"
+	@python3 scripts/update-cmds.py --check
+
 
 # -----------------------------------------------------------------------------
 # locus
@@ -440,4 +445,4 @@ analyze:
 	done
 
 .PHONY: check
-check: all san valgrind analyze
+check: cmds-check all san valgrind analyze

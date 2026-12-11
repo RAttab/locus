@@ -8,14 +8,7 @@
 // widget
 // -----------------------------------------------------------------------------
 
-static ui_widget_cmd_fn ui_widget_cmd_cb = nullptr;
-
-void ui_widget_set_cmd_fn(ui_widget_cmd_fn fn)
-{
-    ui_widget_cmd_cb = fn;
-}
-
-void ui_widget_set_cmd(void *elem, uint64_t cmd)
+void ui_widget_set_cmd(void *elem, ui_cmd_t cmd)
 {
     struct ui_widget *w = elem;
     assert(ui_widget_valid(w));
@@ -115,15 +108,17 @@ bool ui_widget_activate_rect_event(void *elem, struct rect hit)
         }
     }
 
-    if (ui_focus_element() == w) {
-        if (ev_key_press(ev_key_return, ev_mods_nil) ||
-            ev_key_press(ev_key_space, ev_mods_nil)) {
-            ret = true;
+    if (!w->panel || (w->panel->visible && !ui_overlay_blocks_panel(w->panel))) {
+        if (ui_focus_element() == w) {
+            if (ev_key_press(ev_key_return, ev_mods_nil) ||
+                ev_key_press(ev_key_space, ev_mods_nil)) {
+                ret = true;
+            }
         }
-    }
 
-    if (w->cmd && ui_widget_cmd_cb && ui_widget_cmd_cb(w->cmd))
-        ret = true;
+        if (w->cmd && ui_cmd_poll(w->cmd))
+            ret = true;
+    }
 
     return ret;
 }

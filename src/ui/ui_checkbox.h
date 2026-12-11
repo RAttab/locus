@@ -18,7 +18,7 @@ struct ui_checkbox_opts
     const struct ui_checkbox_style *style;
     const char *id;
     const char *tooltip;
-    uint64_t cmd;
+    ui_cmd_t cmd;
 };
 
 struct ui_checkbox

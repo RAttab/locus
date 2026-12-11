@@ -440,6 +440,39 @@ void file_tmp_swap(struct str path)
         failf("unable to swap tmp file '%.*s'", str_fmt(path));
 }
 
+bool file_write_atomic(struct str path, const void *data, size_t len, bool backup)
+{
+    assert(data || !len);
+
+    int fd = file_create_tmp(path, 0);
+    if (fd < 0) return false;
+
+    bool ok = true;
+    const uint8_t *bytes = data;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, bytes + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            errf_errno("unable to write tmp file for '%.*s'", str_fmt(path));
+            ok = false;
+            break;
+        }
+        off += (size_t) n;
+    }
+
+    if (close(fd) == -1 && ok) {
+        errf_errno("unable to close tmp file for '%.*s'", str_fmt(path));
+        ok = false;
+    }
+
+    if (!ok || !(backup ? file_tmp_commit(path) : file_tmp_rename(path))) {
+        file_tmp_unlink(path);
+        return false;
+    }
+    return true;
+}
+
 const char *file_fmt_size(struct strbuf *dst, uint64_t bytes)
 {
     assert(dst);

@@ -603,6 +603,18 @@ void ui_menu_add(uint64_t id, struct ui_menu_item_opts opts)
     it->danger = opts.danger;
 }
 
+void ui_menu_cmd_opts(ui_cmd_t id, struct ui_menu_item_opts opts)
+{
+    const struct ui_cmd_info *info = ui_cmd_info(id);
+    assert(info);
+
+    if (!opts.text && info->label.len) opts.text = strbuf_cstr(&info->label);
+    if (!opts.icon) opts.icon = info->icon;
+    if (ui_shortcut_is_nil(opts.shortcut)) opts.shortcut = info->shortcut;
+
+    ui_menu_add((uint64_t) id, opts);
+}
+
 void ui_menu_sep(void)
 {
     assert(ui_menu.building && ui_menu.build.depth > 0);

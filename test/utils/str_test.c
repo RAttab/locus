@@ -290,6 +290,24 @@ static void t_str_char_predicates(void)
     expect(str_is_lower_case('z'));
     expect(!str_is_lower_case('A'));
 
+    expect(str_is_digit('0'));
+    expect(str_is_digit('9'));
+    expect(!str_is_digit('/'));
+    expect(!str_is_digit(':'));
+    expect(!str_is_digit('a'));
+
+    expect(str_is_alpha('A'));
+    expect(str_is_alpha('z'));
+    expect(!str_is_alpha('0'));
+    expect(!str_is_alpha('_'));
+
+    expect(str_is_alnum('A'));
+    expect(str_is_alnum('z'));
+    expect(str_is_alnum('5'));
+    expect(!str_is_alnum('!'));
+    expect(!str_is_alnum('/'));
+    expect(!str_is_alnum((char) 0x80));
+
     expect(str_is_space(' '));
     expect(str_is_space('\t'));
     expect(str_is_space('\n'));

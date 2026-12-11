@@ -52,6 +52,8 @@ int file_create_tmp(struct str path, size_t len);
 [[nodiscard]] bool file_tmp_rename(struct str path);
 void file_tmp_swap(struct str path);
 void file_tmp_unlink(struct str path);
+[[nodiscard]] bool file_write_atomic(
+        struct str path, const void *data, size_t len, bool backup);
 
 const char *file_fmt_size(struct strbuf *dst, uint64_t bytes);
 

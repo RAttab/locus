@@ -28,9 +28,9 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Curves, paths, polygons, triangulation, booleans, and visibility
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
-│   ├── ux/                # Screen slots, views, commands (cmds.toml -> ux_cmd_db.{h,c}), scopes (ux_scope.c), shortcuts modal, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
+│   ├── ux/                # Screen slots, views, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
-│   ├── ui/                # Retained layout DSL, widgets, overlays, focus, clipboard, style
+│   ├── ui/                # Retained layout DSL, widgets, overlays, scopes/commands, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
 │   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts, icons, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
@@ -47,8 +47,8 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
 | **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
-| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
-| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/command/keybinding routing & persistence, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
+| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
+| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/config` persistence, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
@@ -152,7 +152,7 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      delta state (`events_clear()` resets at end of wait/step).
    - `ux_event()` dispatches in priority order: `ui_overlay_event()` (returns
      early if `ui_overlay_has_modal()`) -> scoped command dispatch
-     (`ux_cmd_dispatch()`) -> `toolbar` -> `status` -> `left` slot -> `right`
+     (`ui_cmd_dispatch()`) -> `toolbar` -> `status` -> `left` slot -> `right`
      slot -> `back` slot.
    - Widgets iterate unconsumed events (`ev_next_key`, `ev_next_text`,
      `ev_next_button`, `ev_next_scroll`) and call `ev_consume_*()` (which

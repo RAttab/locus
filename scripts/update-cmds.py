@@ -25,80 +25,48 @@ UX_HEADER = ROOT / "src/ux/ux.h"
 IDENT_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 SNAKE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
+STR_MAX = 1024
+MAX_MODE_DEPTH = 5
+
 SCOPE_KINDS = frozenset({"global", "canvas", "mode", "panel"})
 CMD_KINDS = frozenset({"action", "toggle", "hint"})
 SCOPE_FIELDS = frozenset({"label", "kind", "parent", "view"})
 CMD_FIELDS = frozenset(
     {"label", "category", "kind", "fixed", "repeat", "icon", "shortcut", "hint"}
 )
-RESERVED_SCOPE_SLUGS = frozenset({"nil", "len", "builtin_len", "stack_cap"})
+RESERVED_SCOPE_SLUGS = frozenset({"nil", "len", "builtin_len", "stack_cap", "str_max"})
 RESERVED_CMD_SLUGS = frozenset({"nil", "len", "builtin_len", "action", "toggle", "hint"})
 
 MOD_ALT = 1 << 0
 MOD_CTRL = 1 << 1
 MOD_SHIFT = 1 << 2
 
-EV_KEY_SPACE = ord(" ")
-EV_KEY_ESCAPE = 256
-EV_KEY_RETURN = 257
-EV_KEY_TAB = 258
-EV_KEY_BACKSPACE = 259
-EV_KEY_INSERT = 260
-EV_KEY_DELETE = 261
-EV_KEY_RIGHT = 262
-EV_KEY_LEFT = 263
-EV_KEY_DOWN = 264
-EV_KEY_UP = 265
-EV_KEY_PAGE_UP = 266
-EV_KEY_PAGE_DOWN = 267
-EV_KEY_HOME = 268
-EV_KEY_END = 269
-EV_KEY_F1 = 270
-
-SPECIAL_KEYS: dict[str, int] = {
-    "space": EV_KEY_SPACE,
-    "esc": EV_KEY_ESCAPE,
-    "escape": EV_KEY_ESCAPE,
-    "enter": EV_KEY_RETURN,
-    "return": EV_KEY_RETURN,
-    "tab": EV_KEY_TAB,
-    "bksp": EV_KEY_BACKSPACE,
-    "backspace": EV_KEY_BACKSPACE,
-    "ins": EV_KEY_INSERT,
-    "insert": EV_KEY_INSERT,
-    "del": EV_KEY_DELETE,
-    "delete": EV_KEY_DELETE,
-    "right": EV_KEY_RIGHT,
-    "left": EV_KEY_LEFT,
-    "down": EV_KEY_DOWN,
-    "up": EV_KEY_UP,
-    "pgup": EV_KEY_PAGE_UP,
-    "pageup": EV_KEY_PAGE_UP,
-    "page_up": EV_KEY_PAGE_UP,
-    "pgdn": EV_KEY_PAGE_DOWN,
-    "pagedown": EV_KEY_PAGE_DOWN,
-    "page_down": EV_KEY_PAGE_DOWN,
-    "home": EV_KEY_HOME,
-    "end": EV_KEY_END,
-}
-
-SPECIAL_KEY_ENUM: dict[int, str] = {
-    EV_KEY_SPACE: "ev_key_space",
-    EV_KEY_ESCAPE: "ev_key_escape",
-    EV_KEY_RETURN: "ev_key_return",
-    EV_KEY_TAB: "ev_key_tab",
-    EV_KEY_BACKSPACE: "ev_key_backspace",
-    EV_KEY_INSERT: "ev_key_insert",
-    EV_KEY_DELETE: "ev_key_delete",
-    EV_KEY_RIGHT: "ev_key_right",
-    EV_KEY_LEFT: "ev_key_left",
-    EV_KEY_DOWN: "ev_key_down",
-    EV_KEY_UP: "ev_key_up",
-    EV_KEY_PAGE_UP: "ev_key_page_up",
-    EV_KEY_PAGE_DOWN: "ev_key_page_down",
-    EV_KEY_HOME: "ev_key_home",
-    EV_KEY_END: "ev_key_end",
-    **{EV_KEY_F1 + i: f"ev_key_f{i + 1}" for i in range(12)},
+SPECIAL_KEYS: dict[str, str] = {
+    "space": "ev_key_space",
+    "esc": "ev_key_escape",
+    "escape": "ev_key_escape",
+    "enter": "ev_key_return",
+    "return": "ev_key_return",
+    "tab": "ev_key_tab",
+    "bksp": "ev_key_backspace",
+    "backspace": "ev_key_backspace",
+    "ins": "ev_key_insert",
+    "insert": "ev_key_insert",
+    "del": "ev_key_delete",
+    "delete": "ev_key_delete",
+    "right": "ev_key_right",
+    "left": "ev_key_left",
+    "down": "ev_key_down",
+    "up": "ev_key_up",
+    "pgup": "ev_key_page_up",
+    "pageup": "ev_key_page_up",
+    "page_up": "ev_key_page_up",
+    "pgdn": "ev_key_page_down",
+    "pagedown": "ev_key_page_down",
+    "page_down": "ev_key_page_down",
+    "home": "ev_key_home",
+    "end": "ev_key_end",
+    **{f"f{i}": f"ev_key_f{i}" for i in range(1, 13)},
 }
 
 # Mirrors str_keycode_shift() in src/utils/str.c.
@@ -141,12 +109,12 @@ class ScopeSpec:
 
 @dataclass(frozen=True)
 class Shortcut:
-    key: int
+    key: str
     mods: int
 
     @property
     def is_nil(self) -> bool:
-        return self.key == 0 and self.mods == 0
+        return not self.key and self.mods == 0
 
 
 @dataclass(frozen=True)
@@ -200,13 +168,21 @@ def load_valid_views() -> set[str]:
     return views
 
 
+def _check_str_bounds(val: str, ctx: str) -> str:
+    if "\0" in val:
+        die(f"{ctx} must not contain NUL bytes")
+    if len(val.encode("utf-8")) >= STR_MAX:
+        die(f"{ctx} exceeds max length ({STR_MAX - 1} bytes)")
+    return val
+
+
 def _require_str(raw: dict, key: str, ctx: str, *, allow_empty: bool = False) -> str:
     val = raw.get(key)
     if not isinstance(val, str):
         die(f"{ctx}.{key} must be a string")
     if not allow_empty and not val:
         die(f"{ctx}.{key} must not be empty")
-    return val
+    return _check_str_bounds(val, f"{ctx}.{key}")
 
 
 def _optional_str(raw: dict, key: str, default: str, ctx: str) -> str:
@@ -215,7 +191,7 @@ def _optional_str(raw: dict, key: str, default: str, ctx: str) -> str:
     val = raw[key]
     if not isinstance(val, str):
         die(f"{ctx}.{key} must be a string")
-    return val
+    return _check_str_bounds(val, f"{ctx}.{key}")
 
 
 def _optional_bool(raw: dict, key: str, default: bool, ctx: str) -> bool:
@@ -228,6 +204,7 @@ def _optional_bool(raw: dict, key: str, default: bool, ctx: str) -> bool:
 
 
 def _check_ident(name: str, what: str, reserved: frozenset[str], bad_prefixes: tuple[str, ...]) -> str:
+    _check_str_bounds(name, f"{what} '{name}'")
     if not IDENT_RE.match(name):
         die(
             f"invalid {what} name '{name}': must match [a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*"
@@ -238,41 +215,37 @@ def _check_ident(name: str, what: str, reserved: frozenset[str], bad_prefixes: t
     return slug
 
 
-def shortcut_norm(key: int, mods: int) -> Shortcut:
-    if key == 0:
-        return Shortcut(0, 0)
+def shortcut_norm(key: str, mods: int) -> Shortcut:
+    if not key:
+        return Shortcut("", 0)
     mods &= MOD_CTRL | MOD_ALT | MOD_SHIFT
-    if ord("A") <= key <= ord("Z"):
-        key += 32
+    if len(key) > 1:
+        return Shortcut(key, mods)
+
+    if "A" <= key <= "Z":
+        key = key.lower()
 
     if mods == MOD_SHIFT:
-        ch = chr(key)
-        is_alnum = ("a" <= ch <= "z") or ("0" <= ch <= "9")
-        if 33 <= key <= 126 and not is_alnum:
-            shifted = US_SHIFT_MAP.get(ch, ch)
-            if shifted != ch:
-                return Shortcut(ord(shifted), 0)
-            if ch in SHIFTED_PUNCT:
+        is_alnum = ("a" <= key <= "z") or ("0" <= key <= "9")
+        if 33 <= ord(key) <= 126 and not is_alnum:
+            shifted = US_SHIFT_MAP.get(key, key)
+            if shifted != key:
+                return Shortcut(shifted, 0)
+            if key in SHIFTED_PUNCT:
                 return Shortcut(key, 0)
 
     return Shortcut(key, mods)
 
 
-def _parse_key_token(rem: str, raw: str, ctx: str) -> int:
+def _parse_key_token(rem: str, raw: str, ctx: str) -> str:
     if len(rem) == 1:
         code = ord(rem)
         if code < 33 or code > 126:
             die(f"{ctx}: invalid key '{rem}' in shortcut '{raw}'")
-        return code
-    if rem[0] in ("f", "F") and len(rem) in (2, 3):
-        if len(rem) == 2 and "1" <= rem[1] <= "9":
-            return EV_KEY_F1 + (ord(rem[1]) - ord("1"))
-        if len(rem) == 3 and rem[1] == "1" and "0" <= rem[2] <= "2":
-            return EV_KEY_F1 + 9 + (ord(rem[2]) - ord("0"))
-        die(f"{ctx}: invalid key '{rem}' in shortcut '{raw}'")
+        return rem
 
-    key = SPECIAL_KEYS.get(rem.lower(), 0)
-    if key == 0:
+    key = SPECIAL_KEYS.get(rem.lower(), "")
+    if not key:
         die(f"{ctx}: unknown key '{rem}' in shortcut '{raw}'")
     return key
 
@@ -304,25 +277,6 @@ def shortcut_parse(raw: str, ctx: str) -> Shortcut:
     return shortcut_norm(_parse_key_token(rem, raw, ctx), mods)
 
 
-def _validate_scope_cycles(scopes: dict[str, ScopeSpec]) -> None:
-    verified: set[str] = set()
-    for name in scopes:
-        chain: list[str] = []
-        visiting: set[str] = set()
-        cur: str | None = name
-        while cur is not None:
-            if cur in verified:
-                break
-            if cur in visiting:
-                idx = chain.index(cur)
-                cycle = " -> ".join([*chain[idx:], cur])
-                die(f"scope parent cycle detected: {cycle}")
-            visiting.add(cur)
-            chain.append(cur)
-            cur = scopes[cur].parent
-        verified.update(chain)
-
-
 def _topo_sort_scopes(scopes: list[ScopeSpec]) -> list[ScopeSpec]:
     order = {s.name: idx for idx, s in enumerate(scopes)}
     children: dict[str, list[ScopeSpec]] = {s.name: [] for s in scopes}
@@ -337,6 +291,11 @@ def _topo_sort_scopes(scopes: list[ScopeSpec]) -> list[ScopeSpec]:
         sorted_scopes.append(spec)
         for child in children[spec.name]:
             heapq.heappush(ready, (order[child.name], child))
+
+    if len(sorted_scopes) != len(scopes):
+        seen = {s.name for s in sorted_scopes}
+        missing = [s.name for s in scopes if s.name not in seen]
+        die(f"scope parent cycle detected involving: {', '.join(missing)}")
     return sorted_scopes
 
 
@@ -381,6 +340,10 @@ def _parse_scope(
         parent = _optional_str(raw, "parent", "global", f"scopes.{name}")
         if not parent or parent == "nil":
             die(f"scopes.{name}.parent must name an existing scope")
+        if kind == "mode" and view != "nil":
+            die(f"scopes.{name}: kind='mode' cannot own a view (got '{view}')")
+        if kind in ("canvas", "panel") and parent != "global":
+            die(f"scopes.{name}: kind='{kind}' must have parent 'global' (got '{parent}')")
 
     if view != "nil":
         if view in used_views:
@@ -388,6 +351,22 @@ def _parse_scope(
         used_views[view] = name
 
     return ScopeSpec(name=name, slug=slug, label=label, kind=kind, parent=parent, view=view)
+
+
+def _validate_scope_hierarchy(sorted_scopes: list[ScopeSpec], by_name: dict[str, ScopeSpec]) -> None:
+    for spec in sorted_scopes:
+        if spec.kind != "mode":
+            continue
+        depth = 0
+        cur: ScopeSpec | None = spec
+        while cur is not None and cur.kind == "mode":
+            depth += 1
+            if depth > MAX_MODE_DEPTH:
+                die(f"scopes.{spec.name}: mode chain depth exceeds max {MAX_MODE_DEPTH}")
+            assert cur.parent is not None
+            cur = by_name[cur.parent]
+        if cur is not None and cur.kind == "panel":
+            die(f"scopes.{spec.name}: mode cannot have panel scope '{cur.name}' as ancestor")
 
 
 def parse_scopes(raw_scopes: object, valid_views: set[str]) -> list[ScopeSpec]:
@@ -412,8 +391,9 @@ def parse_scopes(raw_scopes: object, valid_views: set[str]) -> list[ScopeSpec]:
         if spec.parent is not None and spec.parent not in by_name:
             die(f"scopes.{spec.name}.parent references unknown scope '{spec.parent}'")
 
-    _validate_scope_cycles(by_name)
-    return _topo_sort_scopes(scopes)
+    sorted_scopes = _topo_sort_scopes(scopes)
+    _validate_scope_hierarchy(sorted_scopes, by_name)
+    return sorted_scopes
 
 
 def _parse_cmd_shortcut(
@@ -428,11 +408,11 @@ def _parse_cmd_shortcut(
             die(f"{ctx}: kind='hint' must not specify a 'shortcut'")
         if fixed or repeat:
             die(f"{ctx}: kind='hint' cannot set 'fixed' or 'repeat'")
-        return Shortcut(0, 0), hint, ""
+        return Shortcut("", 0), hint, ""
 
     if hint:
         die(f"{ctx}: only kind='hint' may specify a 'hint'")
-    sc = shortcut_parse(sc_raw, ctx) if sc_raw else Shortcut(0, 0)
+    sc = shortcut_parse(sc_raw, ctx) if sc_raw else Shortcut("", 0)
     return sc, "", sc_raw
 
 
@@ -443,7 +423,7 @@ def _parse_cmd(
     valid_icons: set[str] | None,
     name_to_scope: dict[str, str],
     slug_to_name: dict[str, str],
-    seen_shortcuts: dict[tuple[str, int, int], str],
+    seen_shortcuts: dict[tuple[str, str, int], str],
 ) -> CmdSpec:
     ctx = f"cmds.{scope_spec.name}.{name}"
     if not isinstance(raw, dict) or any(isinstance(v, dict) for v in raw.values()):
@@ -506,7 +486,7 @@ def parse_cmds(
     cmds: list[CmdSpec] = []
     name_to_scope: dict[str, str] = {}
     slug_to_name: dict[str, str] = {}
-    seen_shortcuts: dict[tuple[str, int, int], str] = {}
+    seen_shortcuts: dict[tuple[str, str, int], str] = {}
 
     for scope_name, scope_cmds in raw_cmds.items():
         if scope_name not in scopes_by_name:
@@ -573,15 +553,18 @@ def c_str(val: str) -> str:
     return "".join(out)
 
 
-def c_key(key: int) -> str:
-    if key in SPECIAL_KEY_ENUM:
-        return SPECIAL_KEY_ENUM[key]
-    ch = chr(key)
-    if ch == "\\":
+def c_str_lit(val: str) -> str:
+    return f"str_lit({c_str(val)})"
+
+
+def c_key(key: str) -> str:
+    if len(key) > 1:
+        return key
+    if key == "\\":
         return "'\\\\'"
-    if ch == "'":
+    if key == "'":
         return "'\\''"
-    return f"'{ch}'"
+    return f"'{key}'"
 
 
 def c_mods(mods: int) -> str:
@@ -598,10 +581,10 @@ def c_mods(mods: int) -> str:
 def c_flags(cmd: CmdSpec) -> str:
     flags: list[str] = []
     if cmd.repeat:
-        flags.append("ux_cmd_flag_repeat")
+        flags.append("ui_cmd_flag_repeat")
     if cmd.fixed:
-        flags.append("ux_cmd_flag_fixed")
-    return " | ".join(flags) if flags else "ux_cmd_flag_nil"
+        flags.append("ui_cmd_flag_fixed")
+    return " | ".join(flags) if flags else "ui_cmd_flag_nil"
 
 
 def render_header(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
@@ -627,8 +610,9 @@ def render_header(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
         *[f"    ux_scope_{s.slug}," for s in scopes[1:]],
         "    ux_scope_builtin_len,",
         "};",
-        "typedef uint16_t ux_scope_t;",
         "static_assert(sizeof(enum ux_scope_id) == 2);",
+        "static_assert(ux_scope_nil == ui_scope_nil);",
+        f"static_assert(ux_scope_{scopes[0].slug} == ui_scope_global);",
         "",
         "enum ux_cmd_id : uint32_t",
         "{",
@@ -636,8 +620,8 @@ def render_header(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
         *[f"    ux_cmd_{c.slug}," for c in cmds],
         "    ux_cmd_builtin_len,",
         "};",
-        "typedef uint32_t ux_cmd_t;",
         "static_assert(sizeof(enum ux_cmd_id) == 4);",
+        "static_assert(ux_cmd_nil == ui_cmd_nil);",
         "",
     ]
     return "\n".join(lines)
@@ -659,29 +643,31 @@ def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
         "// builtins",
         "// -----------------------------------------------------------------------------",
         "",
-        "static const struct ux_scope_spec ux_builtin_scopes[ux_scope_builtin_len] = {",
+        "static const struct ui_scope_spec ux_builtin_scopes[ux_scope_builtin_len] = {",
     ]
 
     for s in scopes:
         parent_expr = f"ux_scope_{scope_slugs[s.parent]}" if s.parent is not None else "ux_scope_nil"
         lines += [
             f"    [ux_scope_{s.slug}] = {{",
-            f"        .name   = {c_str(s.name)},",
-            f"        .label  = {c_str(s.label)},",
-            f"        .kind   = ux_scope_kind_{s.kind},",
+            f"        .name   = {c_str_lit(s.name)},",
+            f"        .label  = {c_str_lit(s.label)},",
+            f"        .kind   = ui_scope_kind_{s.kind},",
             f"        .parent = {parent_expr},",
-            f"        .view   = ux_view_{s.view},",
             "    },",
         ]
 
     lines += [
         "};",
         "",
-        "static const struct ux_cmd_spec ux_builtin_cmds[ux_cmd_builtin_len] = {",
+        "static const enum ux_view ux_builtin_scope_views[ux_scope_builtin_len] = {",
+        *[f"    [ux_scope_{s.slug}] = ux_view_{s.view}," for s in scopes],
+        "};",
+        "",
+        "static const struct ui_cmd_spec ux_builtin_cmds[ux_cmd_builtin_len] = {",
     ]
 
     for c in cmds:
-        hint_expr = c_str(c.hint) if c.hint else "nullptr"
         sc_expr = (
             "{ 0 }"
             if c.shortcut.is_nil
@@ -689,13 +675,13 @@ def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
         )
         lines += [
             f"    [ux_cmd_{c.slug}] = {{",
-            f"        .name     = {c_str(c.name)},",
-            f"        .label    = {c_str(c.label)},",
-            f"        .category = {c_str(c.category)},",
-            f"        .hint     = {hint_expr},",
+            f"        .name     = {c_str_lit(c.name)},",
+            f"        .label    = {c_str_lit(c.label)},",
+            f"        .category = {c_str_lit(c.category)},",
+            *([f"        .hint     = {c_str_lit(c.hint)},"] if c.hint else []),
             f"        .icon     = icon_{c.icon},",
             f"        .scope    = ux_scope_{scope_slugs[c.scope]},",
-            f"        .kind     = ux_cmd_{c.kind},",
+            f"        .kind     = ui_cmd_{c.kind},",
             f"        .flags    = {c_flags(c)},",
             f"        .shortcut = {sc_expr},",
             "    },",

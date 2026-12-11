@@ -1404,7 +1404,8 @@ static void focus_fuzz_op_panel_state(
     case 0: {
         ui_panel_show(p);
         mp->shown = true;
-        if (mp->kind != ui_panel_menu) focus_fuzz_activate_panel(s, pi);
+        if (mp->kind != ui_panel_menu && !ui_overlay_blocks_panel(p))
+            focus_fuzz_activate_panel(s, pi);
         break;
     }
     case 1: {
@@ -1419,7 +1420,7 @@ static void focus_fuzz_op_panel_state(
     }
     case 2: {
         ui_panel_focus(p);
-        if (mp->kind != ui_panel_menu && mp->shown)
+        if (mp->kind != ui_panel_menu && mp->shown && !ui_overlay_blocks_panel(p))
             focus_fuzz_activate_panel(s, pi);
         break;
     }

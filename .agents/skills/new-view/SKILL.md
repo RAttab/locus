@@ -9,10 +9,15 @@ Implement concrete application views under `src/ux/ux_<name>.c`, register them i
 
 ## Architecture & Key Types (`src/ux/ux.h`, `src/ux/ux.c`)
 
-- **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `no_auto_show`, `panel`, `fn.{free,show,hide,event,render,elem,elem_list}`).
+- **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `scope`, `no_auto_show`, `panel`, `fn.{free,show,hide,event,render,elem,elem_list}`).
 - **Fixed chrome vs. slots vs. modal views (`enum ux_slot`)**:
   - `ux_slot_nil` (`0`), `no_auto_show = false`: Fixed chrome (`ux_view_toolbar`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
-  - `ux_slot_nil` (`0`), `no_auto_show = true`: On-demand modal views (`ux_view_shortcuts`); skipped by `ux_reset()` auto-show, leave `.panel = nullptr` so `ux_show()` does not call `ui_panel_show()` and steal pre-modal focus/scopes before `fn.show()` (`ui_modal_open()`), and delegate `.fn.elem` / `.fn.elem_list` through `ui_modal_panel()` guarded by `ui_modal_is_open()`.
+  - `ux_slot_nil` (`0`), `no_auto_show = true`: On-demand modal views
+    (`ux_view_shortcuts`); skipped by `ux_reset()` auto-show, leave
+    `.panel = nullptr` so `ux_show()` does not call `ui_panel_show()` and steal
+    pre-modal focus/scopes before `fn.show()` (`ui_modal_open()`), and delegate
+    `.fn.elem` / `.fn.elem_list` through `ui_modal_panel()` guarded by
+    `ui_modal_is_open()`.
   - Dockable bitmask: `ux_slot_back` (`1U << 0`), `ux_slot_right` (`1U << 1`), `ux_slot_left` (`1U << 3`). `ux_show()` occupies the first empty slot bit or evicts the lowest-set bit slot.
 - **Automatic & custom element lookup**: `ux_elem_rect()` and `ux_elem_pos()` resolve `""` and `"panel"` via `state->panel->w.r`, automatically search `ui_layout_elem_rect(&state->panel->layout, elem)` for visible widgets with `.id`, and fall back to optional `.fn.elem(void *, struct str elem)` only for sub-rects (tabs, color swatches, canvas, active overlays).
 

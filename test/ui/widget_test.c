@@ -391,37 +391,34 @@ static void t_widget_shortcut_norm_and_parse(void)
     ui_test_end();
 }
 
-static uint64_t widget_test_pending_cmd = 0;
-static size_t widget_test_cmd_calls = 0;
-
-static bool widget_test_cmd_poll(uint64_t cmd)
-{
-    widget_test_cmd_calls++;
-    if (cmd && cmd == widget_test_pending_cmd) {
-        widget_test_pending_cmd = 0;
-        return true;
-    }
-    return false;
-}
-
 static void t_widget_cmd_activation(void)
 {
     ui_test_begin();
 
-    widget_test_pending_cmd = 0;
-    widget_test_cmd_calls = 0;
-    ui_widget_set_cmd_fn(widget_test_cmd_poll);
+    ui_cmd_t btn_cmd = ui_cmd(
+            .name = str_lit("test.btn"),
+            .shortcut = make_ui_shortcut('l', ev_mods_nil));
+    ui_cmd_t cb_cmd = ui_cmd(
+            .name = str_lit("test.cb"), .kind = ui_cmd_toggle,
+            .shortcut = make_ui_shortcut('g', ev_mods_nil));
+    ui_cmd_t plain_cmd = ui_cmd(
+            .name = str_lit("test.plain"),
+            .shortcut = make_ui_shortcut('p', ev_mods_nil));
+    ui_cmd_t other_cmd = ui_cmd(
+            .name = str_lit("test.other"),
+            .shortcut = make_ui_shortcut('o', ev_mods_nil));
+    (void) other_cmd;
 
     struct ui_panel *p = ui_panel_alloc_title(make_dim(200, 140), "cmd");
     require_not_null(p);
 
-    struct ui_button btn = ui_button(.text = "Light", .toggle = true, .cmd = 42);
-    struct ui_checkbox cb = ui_checkbox(.text = "Snap", .cmd = 99);
+    struct ui_button btn = ui_button(.text = "Light", .toggle = true, .cmd = btn_cmd);
+    struct ui_checkbox cb = ui_checkbox(.text = "Snap", .cmd = cb_cmd);
     struct ui_button plain = ui_button(.text = "Plain");
-    ui_widget_set_cmd(&plain, 77);
-    expect_eq(plain.w.cmd, 77U);
-    expect_eq(btn.w.cmd, 42U);
-    expect_eq(cb.w.cmd, 99U);
+    ui_widget_set_cmd(&plain, plain_cmd);
+    expect_eq(plain.w.cmd, plain_cmd);
+    expect_eq(btn.w.cmd, btn_cmd);
+    expect_eq(cb.w.cmd, cb_cmd);
 
     ui_layout_build(p) {
         ui_item(&btn);
@@ -429,50 +426,66 @@ static void t_widget_cmd_activation(void)
         ui_item(&plain);
     }
 
-    // Active widgets activate when cmd_fn returns true.
-    widget_test_pending_cmd = 42;
+    // Active widgets activate and consume when their cmd is triggered.
+    ev_inject_key('l', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
     expect(ui_button_event(&btn));
     expect(ui_button_checked(&btn));
-    expect_eq(widget_test_pending_cmd, 0U);
+    expect_eq(ui_cmd_triggered(), ui_cmd_nil);
+    ev_consume_all_keys();
 
-    widget_test_pending_cmd = 99;
+    ev_inject_key('g', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
     expect(ui_checkbox_event(&cb));
     expect(ui_checkbox_checked(&cb));
+    expect_eq(ui_cmd_triggered(), ui_cmd_nil);
+    ev_consume_all_keys();
 
-    widget_test_pending_cmd = 77;
+    ev_inject_key('p', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
     expect(ui_button_event(&plain));
+    expect_eq(ui_cmd_triggered(), ui_cmd_nil);
+    ev_consume_all_keys();
 
-    // Non-matching cmd stays false.
-    widget_test_pending_cmd = 123;
+    // Non-matching cmd stays false and leaves triggered cmd unconsumed.
+    ev_inject_key('o', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
     expect(!ui_button_event(&btn));
     expect(!ui_checkbox_event(&cb));
+    expect_eq(ui_cmd_triggered(), other_cmd);
+    expect(ui_cmd_poll(other_cmd));
+    ev_consume_all_keys();
 
-    // Disabled widget ignores cmd_fn completely.
-    size_t calls_before = widget_test_cmd_calls;
+    // Disabled widget ignores cmd without consuming it.
     ui_widget_disable(&btn);
-    widget_test_pending_cmd = 42;
+    ev_inject_key('l', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
     expect(!ui_button_event(&btn));
-    expect_eq(widget_test_cmd_calls, calls_before);
-    expect_eq(widget_test_pending_cmd, 42U);
+    expect_eq(ui_cmd_triggered(), btn_cmd);
+    expect(ui_cmd_poll(btn_cmd));
+    ev_consume_all_keys();
     ui_widget_enable(&btn);
 
-    // Hidden widget ignores cmd_fn completely.
+    // Hidden widget ignores cmd without consuming it.
     ui_widget_hide(&cb);
-    widget_test_pending_cmd = 99;
+    ev_inject_key('g', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
     expect(!ui_checkbox_event(&cb));
-    expect_eq(widget_test_cmd_calls, calls_before);
-    expect_eq(widget_test_pending_cmd, 99U);
+    expect_eq(ui_cmd_triggered(), cb_cmd);
+    expect(ui_cmd_poll(cb_cmd));
+    ev_consume_all_keys();
 
-    // ui_close() / ui_init() resets cmd_fn.
+    // ui_close() / ui_init() resets cmd registry.
     ui_panel_free(p);
     ui_test_end();
 
     ui_test_begin();
-    struct ui_button after = ui_button(.text = "After", .cmd = 42);
-    widget_test_pending_cmd = 42;
-    calls_before = widget_test_cmd_calls;
+    expect_eq(ui_cmd_count(), 0U);
+    struct ui_button after = ui_button(.text = "After", .cmd = btn_cmd);
+    ev_inject_key('l', ev_state_down, ev_mods_nil);
+    expect(!ui_cmd_dispatch());
     expect(!ui_button_event(&after));
-    expect_eq(widget_test_cmd_calls, calls_before);
+    ev_consume_all_keys();
     ui_button_free(&after);
     ui_test_end();
 }

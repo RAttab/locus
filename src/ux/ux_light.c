@@ -46,7 +46,7 @@ struct ux_light_btn_spec
     const char *id, *label, *on_txt, *off_txt, *hint;
     bool init_on;
     enum ux_light_dirty_kind dirty;
-    ux_cmd_t cmd;
+    ui_cmd_t cmd;
 };
 
 static const struct ux_light_btn_spec ux_light_btn_specs[ux_light_btn_len] = {

@@ -939,14 +939,17 @@ static void ux_fuzz_check_focus_and_overlays(
         expect(ui_overlay_active());
 
     const struct ui_panel *fp = ui_focus_panel();
+    if (ui_overlay_has_modal()) expect_not_null(fp);
     if (fp) {
         expect_ne(fp->kind, ui_panel_menu);
         if (!ui_overlay_active())
             expect(!ui_overlay_blocks_panel(fp));
         if (ui_overlay_has_modal()) {
-            if (!rect_is_nil(modal_r)) expect(rect_eq(fp->w.r, modal_r));
-            else if (!rect_is_nil(fd_r)) expect(rect_eq(fp->w.r, fd_r));
-            else if (!rect_is_nil(sc_modal_r)) expect(rect_eq(fp->w.r, sc_modal_r));
+            if (rect_is_nil(menu_r) && rect_is_nil(cp_r))
+                expect(!ui_overlay_blocks_panel(fp));
+            expect((!rect_is_nil(modal_r) && rect_eq(fp->w.r, modal_r)) ||
+                   (!rect_is_nil(fd_r) && rect_eq(fp->w.r, fd_r)) ||
+                   (!rect_is_nil(sc_modal_r) && rect_eq(fp->w.r, sc_modal_r)));
         }
     }
 

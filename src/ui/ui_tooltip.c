@@ -12,7 +12,6 @@ static struct ui_tooltip
 {
     struct strbuf buf;
     struct rect rect;
-    ui_tooltip_shortcut_fn shortcut_fn;
 } ui_tooltip = {0};
 
 void ui_tooltip_init(void)
@@ -26,21 +25,16 @@ void ui_tooltip_close(void)
     ui_tooltip = (struct ui_tooltip) {0};
 }
 
-void ui_tooltip_set_shortcut_fn(ui_tooltip_shortcut_fn fn)
-{
-    ui_tooltip.shortcut_fn = fn;
-}
-
 void ui_tooltip_set(struct rect rect, struct ui_str str)
 {
-    ui_tooltip_set_cmd(rect, str, 0);
+    ui_tooltip_set_cmd(rect, str, ui_cmd_nil);
 }
 
-void ui_tooltip_set_cmd(struct rect rect, struct ui_str str, uint64_t cmd)
+void ui_tooltip_set_cmd(struct rect rect, struct ui_str str, ui_cmd_t cmd)
 {
     struct ui_shortcut_str sc_str = {0};
-    if (cmd && ui_tooltip.shortcut_fn) {
-        struct ui_shortcut sc = ui_tooltip.shortcut_fn(cmd);
+    if (cmd) {
+        struct ui_shortcut sc = ui_cmd_shortcut(cmd);
         if (!ui_shortcut_is_nil(sc)) sc_str = ui_shortcut_fmt(sc);
     }
 

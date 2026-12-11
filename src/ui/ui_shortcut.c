@@ -5,6 +5,50 @@
 
 
 // -----------------------------------------------------------------------------
+// key tables
+// -----------------------------------------------------------------------------
+
+static const struct
+{
+    uint16_t key;
+    const char *disp;
+    struct str cfg;
+} ui_shortcut_specials[] = {
+    { ev_key_space,     "Space",     str_lit("space") },
+    { ev_key_escape,    "Esc",       str_lit("escape") },
+    { ev_key_return,    "Enter",     str_lit("return") },
+    { ev_key_tab,       "Tab",       str_lit("tab") },
+    { ev_key_backspace, "Backspace", str_lit("backspace") },
+    { ev_key_insert,    "Ins",       str_lit("insert") },
+    { ev_key_delete,    "Del",       str_lit("delete") },
+    { ev_key_right,     "Right",     str_lit("right") },
+    { ev_key_left,      "Left",      str_lit("left") },
+    { ev_key_down,      "Down",      str_lit("down") },
+    { ev_key_up,        "Up",        str_lit("up") },
+    { ev_key_page_up,   "PgUp",      str_lit("page_up") },
+    { ev_key_page_down, "PgDn",      str_lit("page_down") },
+    { ev_key_home,      "Home",      str_lit("home") },
+    { ev_key_end,       "End",       str_lit("end") },
+};
+
+static const struct
+{
+    struct str name;
+    uint16_t key;
+} ui_shortcut_aliases[] = {
+    { str_lit("esc"),      ev_key_escape },
+    { str_lit("enter"),    ev_key_return },
+    { str_lit("bksp"),     ev_key_backspace },
+    { str_lit("ins"),      ev_key_insert },
+    { str_lit("del"),      ev_key_delete },
+    { str_lit("pgup"),     ev_key_page_up },
+    { str_lit("pageup"),   ev_key_page_up },
+    { str_lit("pgdn"),     ev_key_page_down },
+    { str_lit("pagedown"), ev_key_page_down },
+};
+
+
+// -----------------------------------------------------------------------------
 // shortcut
 // -----------------------------------------------------------------------------
 
@@ -23,24 +67,9 @@ static bool ui_shortcut_is_shifted_punct(uint16_t key)
 
 static const char *ui_shortcut_key_name(uint16_t key, char buf[4])
 {
-    switch (key)
-    {
-    case ev_key_space:     { return "Space"; }
-    case ev_key_escape:    { return "Esc"; }
-    case ev_key_return:    { return "Enter"; }
-    case ev_key_tab:       { return "Tab"; }
-    case ev_key_backspace: { return "Backspace"; }
-    case ev_key_insert:    { return "Ins"; }
-    case ev_key_delete:    { return "Del"; }
-    case ev_key_right:     { return "Right"; }
-    case ev_key_left:      { return "Left"; }
-    case ev_key_down:      { return "Down"; }
-    case ev_key_up:        { return "Up"; }
-    case ev_key_page_up:   { return "PgUp"; }
-    case ev_key_page_down: { return "PgDn"; }
-    case ev_key_home:      { return "Home"; }
-    case ev_key_end:       { return "End"; }
-    default:               { break; }
+    for (size_t i = 0; i < array_len(ui_shortcut_specials); ++i) {
+        if (ui_shortcut_specials[i].key == key)
+            return ui_shortcut_specials[i].disp;
     }
 
     if (key >= ev_key_f1 && key <= ev_key_f12) {
@@ -66,26 +95,9 @@ bool ui_shortcut_key_valid(uint16_t key)
 
 struct str ui_shortcut_key_str(uint16_t key)
 {
-    static const struct { uint16_t key; struct str name; } specials[] = {
-        { ev_key_space,     str_lit("space") },
-        { ev_key_escape,    str_lit("escape") },
-        { ev_key_return,    str_lit("return") },
-        { ev_key_tab,       str_lit("tab") },
-        { ev_key_backspace, str_lit("backspace") },
-        { ev_key_insert,    str_lit("insert") },
-        { ev_key_delete,    str_lit("delete") },
-        { ev_key_right,     str_lit("right") },
-        { ev_key_left,      str_lit("left") },
-        { ev_key_down,      str_lit("down") },
-        { ev_key_up,        str_lit("up") },
-        { ev_key_page_up,   str_lit("page_up") },
-        { ev_key_page_down, str_lit("page_down") },
-        { ev_key_home,      str_lit("home") },
-        { ev_key_end,       str_lit("end") },
-    };
-
-    for (size_t i = 0; i < array_len(specials); ++i) {
-        if (specials[i].key == key) return specials[i].name;
+    for (size_t i = 0; i < array_len(ui_shortcut_specials); ++i) {
+        if (ui_shortcut_specials[i].key == key)
+            return ui_shortcut_specials[i].cfg;
     }
 
     if (key >= ev_key_f1 && key <= ev_key_f12) {
@@ -119,8 +131,7 @@ struct ui_shortcut ui_shortcut_norm(struct ui_shortcut sc)
         key = (uint16_t) str_lower_case((char) key);
 
     if (mods == ev_mods_shift) {
-        bool is_alnum = (key >= 'a' && key <= 'z') || (key >= '0' && key <= '9');
-        if (key >= 33 && key <= 126 && !is_alnum) {
+        if (key >= 33 && key <= 126 && !str_is_alnum((char) key)) {
             char shifted = str_keycode_shift((unsigned char) key);
             if (shifted != (char) key)
                 return make_ui_shortcut((uint16_t) (unsigned char) shifted, ev_mods_nil);
@@ -226,7 +237,7 @@ bool ui_shortcut_parse_key(struct str tok, uint16_t *key_out)
     }
 
     if ((tok.str[0] == 'f' || tok.str[0] == 'F') && (tok.len == 2 || tok.len == 3)) {
-        if (tok.len == 2 && tok.str[1] >= '1' && tok.str[1] <= '9') {
+        if (tok.len == 2 && str_is_digit(tok.str[1]) && tok.str[1] != '0') {
             *key_out = (uint16_t) (ev_key_f1 + (tok.str[1] - '1'));
             return true;
         }
@@ -236,36 +247,16 @@ bool ui_shortcut_parse_key(struct str tok, uint16_t *key_out)
         }
     }
 
-    static const struct { struct str name; uint16_t key; } names[] = {
-        { str_lit("space"),     ev_key_space },
-        { str_lit("esc"),       ev_key_escape },
-        { str_lit("escape"),    ev_key_escape },
-        { str_lit("enter"),     ev_key_return },
-        { str_lit("return"),    ev_key_return },
-        { str_lit("tab"),       ev_key_tab },
-        { str_lit("bksp"),      ev_key_backspace },
-        { str_lit("backspace"), ev_key_backspace },
-        { str_lit("ins"),       ev_key_insert },
-        { str_lit("insert"),    ev_key_insert },
-        { str_lit("del"),       ev_key_delete },
-        { str_lit("delete"),    ev_key_delete },
-        { str_lit("right"),     ev_key_right },
-        { str_lit("left"),      ev_key_left },
-        { str_lit("down"),      ev_key_down },
-        { str_lit("up"),        ev_key_up },
-        { str_lit("pgup"),      ev_key_page_up },
-        { str_lit("pageup"),    ev_key_page_up },
-        { str_lit("page_up"),   ev_key_page_up },
-        { str_lit("pgdn"),      ev_key_page_down },
-        { str_lit("pagedown"),  ev_key_page_down },
-        { str_lit("page_down"), ev_key_page_down },
-        { str_lit("home"),      ev_key_home },
-        { str_lit("end"),       ev_key_end },
-    };
+    for (size_t i = 0; i < array_len(ui_shortcut_specials); ++i) {
+        if (str_eq_ci(tok, ui_shortcut_specials[i].cfg)) {
+            *key_out = ui_shortcut_specials[i].key;
+            return true;
+        }
+    }
 
-    for (size_t i = 0; i < array_len(names); ++i) {
-        if (str_eq_ci(tok, names[i].name)) {
-            *key_out = names[i].key;
+    for (size_t i = 0; i < array_len(ui_shortcut_aliases); ++i) {
+        if (str_eq_ci(tok, ui_shortcut_aliases[i].name)) {
+            *key_out = ui_shortcut_aliases[i].key;
             return true;
         }
     }
@@ -282,15 +273,11 @@ bool ui_shortcut_parse(struct str s, struct ui_shortcut *out)
     enum ev_mods mods = ev_mods_nil;
     struct str rem = s;
     while (rem.len > 1) {
-        size_t plus = str_find_char(rem, '+');
-        if (plus >= rem.len) break;
-        if (plus == 0) return false;
-
-        if (!ui_shortcut_parse_mod(str_head(rem, plus), &mods))
-            return false;
-
-        rem = str_drop_head(rem, plus + 1);
-        if (!rem.len) return false;
+        struct str_split cut = str_cut_char(rem, '+');
+        if (!cut.ok) break;
+        if (!cut.head.len || !cut.tail.len) return false;
+        if (!ui_shortcut_parse_mod(cut.head, &mods)) return false;
+        rem = cut.tail;
     }
 
     uint16_t key = 0;

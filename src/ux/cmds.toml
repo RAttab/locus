@@ -28,7 +28,7 @@ showcase = { label = "Showcase", kind = "panel",  view = "showcase" }
 "file.save"      = { label = "Save",               category = "File", icon = "file_save", fixed = true, shortcut = "Ctrl+S" }
 "view.showcase"  = { label = "Toggle Showcase",    category = "View", icon = "showcase",  kind = "toggle", shortcut = "Alt+1" }
 "view.light"     = { label = "Toggle Lighting",    category = "View", icon = "light",     kind = "toggle", shortcut = "L" }
-"help.shortcuts" = { label = "Keyboard Shortcuts", category = "Help", icon = "info",      fixed = true, shortcut = "?" }
+"help.shortcuts" = { label = "Shortcuts & Controls", category = "Help", icon = "info", fixed = true, shortcut = "?" }
 
 [cmds.light]
 "light.sun"        = { label = "Toggle Sunlight",           kind = "toggle", icon = "sun",        shortcut = "1" }

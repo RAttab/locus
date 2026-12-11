@@ -20,8 +20,9 @@ enum ux_scope_id : uint16_t
     ux_scope_showcase,
     ux_scope_builtin_len,
 };
-typedef uint16_t ux_scope_t;
 static_assert(sizeof(enum ux_scope_id) == 2);
+static_assert(ux_scope_nil == ui_scope_nil);
+static_assert(ux_scope_global == ui_scope_global);
 
 enum ux_cmd_id : uint32_t
 {
@@ -48,5 +49,5 @@ enum ux_cmd_id : uint32_t
     ux_cmd_showcase_delete,
     ux_cmd_builtin_len,
 };
-typedef uint32_t ux_cmd_t;
 static_assert(sizeof(enum ux_cmd_id) == 4);
+static_assert(ux_cmd_nil == ui_cmd_nil);

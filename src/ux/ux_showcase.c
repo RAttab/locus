@@ -63,8 +63,12 @@ static void ux_showcase_show(void *state)
 {
     struct ux_showcase *sc = state;
     ux_showcase_update(sc);
-    if (ui_tabs_selected(&sc->ui.tabs) == ux_showcase_tab_inspector && sc->ui.sec_light.open)
+    if (!ui_overlay_blocks_panel(sc->ui.panel) &&
+        ui_tabs_selected(&sc->ui.tabs) == ux_showcase_tab_inspector &&
+        sc->ui.sec_light.open)
+    {
         ui_input_focus(&sc->ui.name);
+    }
 }
 
 static void ux_showcase_set_palette_h(struct ux_showcase *sc, unit h)
@@ -141,26 +145,27 @@ static void ux_showcase_open_menu(struct ux_showcase *sc, const struct rect *anc
     if (anchor) ui_menu_begin_anchored(sc, *anchor, 0, true);
     else ui_menu_begin(sc, pos);
 
-    ux_menu_cmd(ux_cmd_showcase_dup);
-    ux_menu_item(ux_cmd_showcase_snap, .checked = sc->snap_grid);
+    ui_menu_cmd(ux_cmd_showcase_dup);
+    ui_menu_cmd(ux_cmd_showcase_snap, .checked = sc->snap_grid);
     ui_menu_sep();
 
     if (ui_menu_sub_begin("Arrange", icon_layers)) {
-        ux_menu_cmd(ux_cmd_showcase_fwd);
-        ux_menu_cmd(ux_cmd_showcase_back);
+        ui_menu_cmd(ux_cmd_showcase_fwd);
+        ui_menu_cmd(ux_cmd_showcase_back);
         ui_menu_sub_end();
     }
 
-    ux_menu_item(ux_cmd_showcase_group, .disabled = true);
+    ui_menu_cmd(ux_cmd_showcase_group, .disabled = true);
     ui_menu_sep();
-    ux_menu_item(ux_cmd_showcase_delete, .danger = true);
+    ui_menu_cmd(ux_cmd_showcase_delete, .danger = true);
 
     ui_menu_open();
 }
 
 static void ux_showcase_poll_menu(struct ux_showcase *sc)
 {
-    ux_cmd_t picked = ux_menu_poll(sc, ux_scope_showcase);
+    ui_cmd_t picked = (ui_cmd_t) ui_menu_poll(sc);
+    if (!picked) picked = ui_cmd_poll_scope(ux_scope_showcase);
     if (!picked) return;
 
     switch (picked)

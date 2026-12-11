@@ -113,6 +113,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make icons-fetch` | Download and SHA-256-verify pinned upstream icon pack(s) into gitignored `res/icons/upstream/` (tracked per source via `res/icons/upstream/<source>.<sha256>.stamp`). |
 | `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
 | `make cmds` | Validates [`src/ux/cmds.toml`](../src/ux/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/ux/ux_cmd_db.{h,c}`. |
+| `make cmds-check` | Verifies [`src/ux/ux_cmd_db.{h,c}`](../src/ux/ux_cmd_db.h) match `src/ux/cmds.toml` without writing. |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom ui engine ux`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
@@ -129,7 +130,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make afl-setup` | Run `sudo sysctl -w kernel.core_pattern=core` once per reboot for `afl-fuzz`. |
 | `make afl-<name> CASE=<case>` | Launch `afl-fuzz` persistent mode on `<case>` in `build/afl/test/<name>` (seeds from `test/corpus/<CASE>/` if present, `LIBGL_ALWAYS_SOFTWARE=1` via `AFL_ENV`, and `-t $(AFL_TIMEOUT)`). |
 | `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, and `test/*_test.c` TUs. |
-| `make check` | Aggregate pre-review gate running `all`, `san`, `valgrind`, and `analyze`. |
+| `make check` | Aggregate pre-review gate running `cmds-check`, `all`, `san`, `valgrind`, and `analyze`. |
 | `make clean` | Delete `$(PREFIX)/` and recreate build directories. |
 
 ### Configuration Variables

@@ -15,6 +15,8 @@
 #include "ui/types.h"
 #include "ui/ui_str.h"
 #include "ui/ui_shortcut.h"
+#include "ui/ui_scope.h"
+#include "ui/ui_cmd.h"
 #include "ui/ui_widget.h"
 #include "ui/ui_capture.h"
 #include "ui/ui_overlay.h"

@@ -472,6 +472,68 @@ static void t_fs_cwd_large_buf_and_tmp_rename(void)
     mfile_close(&mf);
 }
 
+static void t_fs_file_write_atomic(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+        test_tmp_dir_open("/tmp/locus_fs_atomic_XXXXXX");
+    require(dir.ok);
+
+    struct str root = make_str_cstr(dir.path);
+    locus_cleanup(strbuf_free) struct strbuf p_nobak = {0};
+    locus_cleanup(strbuf_free) struct strbuf p_bak = {0};
+    locus_cleanup(strbuf_free) struct strbuf bak_file = {0};
+    locus_cleanup(strbuf_free) struct strbuf tmp_file = {0};
+    locus_cleanup(strbuf_free) struct strbuf missing_dir = {0};
+    path_join(&p_nobak, root, str_lit("nobak.txt"));
+    path_join(&p_bak, root, str_lit("bak.txt"));
+    path_join(&bak_file, root, str_lit("bak.txt.bak"));
+    path_join(&tmp_file, root, str_lit("bak.txt.tmp"));
+    path_join(&missing_dir, root, str_lit("no_such_dir/out.txt"));
+
+    // New file without backup leaves no .tmp or .bak.
+    expect(file_write_atomic(strbuf_str(&p_nobak), "v1", 2, false));
+    locus_cleanup(mfile_close) struct mfile mf = mfile_open(strbuf_str(&p_nobak));
+    require(!mfile_is_nil(mf));
+    expect(str_eq(mfile_str(mf), str_lit("v1")));
+    mfile_close(&mf);
+
+    // Overwrite without backup does not create .bak.
+    expect(file_write_atomic(strbuf_str(&p_nobak), "v2_longer", 9, false));
+    mf = mfile_open(strbuf_str(&p_nobak));
+    require(!mfile_is_nil(mf));
+    expect(str_eq(mfile_str(mf), str_lit("v2_longer")));
+    mfile_close(&mf);
+
+    // New file + overwrite with backup creates .bak holding previous contents.
+    expect(file_write_atomic(strbuf_str(&p_bak), "old_data", 8, true));
+    expect(!file_exists(strbuf_str(&bak_file)));
+    expect(file_write_atomic(strbuf_str(&p_bak), "new", 3, true));
+    expect(file_exists(strbuf_str(&bak_file)));
+    expect(!file_exists(strbuf_str(&tmp_file)));
+
+    mf = mfile_open(strbuf_str(&p_bak));
+    require(!mfile_is_nil(mf));
+    expect(str_eq(mfile_str(mf), str_lit("new")));
+    mfile_close(&mf);
+
+    mf = mfile_open(strbuf_str(&bak_file));
+    require(!mfile_is_nil(mf));
+    expect(str_eq(mfile_str(mf), str_lit("old_data")));
+    mfile_close(&mf);
+
+    // Empty payload produces a 0-byte file.
+    expect(file_write_atomic(strbuf_str(&p_nobak), nullptr, 0, false));
+    expect(mfile_open_opt(strbuf_str(&p_nobak), true, &mf));
+    expect(mfile_is_nil(mf));
+
+    // Missing parent directory fails cleanly.
+    test_stderr_clear();
+    expect(!file_write_atomic(strbuf_str(&missing_dir), "x", 1, true));
+    char err[256] = {0};
+    expect_gt(test_stderr_read(err, sizeof(err)), 0U);
+    expect(!file_exists(strbuf_str(&missing_dir)));
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -487,4 +549,5 @@ static const struct test_case fs_tests[] = {
     test_case(fs_dir_create_and_resolve),
     test_case(fs_dir_it_and_list),
     test_case(fs_cwd_large_buf_and_tmp_rename),
+    test_case(fs_file_write_atomic),
 };

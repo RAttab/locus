@@ -57,6 +57,7 @@ struct ux_view_state
     void *state;
     enum ux_view view, parent;
     enum ux_slot slots;
+    ui_scope_t scope;
     bool no_auto_show;
     struct ui_panel *panel;
 
@@ -80,7 +81,6 @@ void ux_close(void);
 
 void *ux_state(enum ux_view);
 enum ux_view ux_slot(enum ux_slot);
-enum ux_view ux_view_for_panel(const struct ui_panel *);
 struct ui_panel *ux_cursor_panel(void);
 
 void ux_event(void);

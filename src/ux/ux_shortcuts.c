@@ -53,10 +53,10 @@ struct ux_shortcuts
         struct ui_button close;
     } ui;
 
-    ux_scope_t active_scopes[ux_scope_stack_cap];
+    ui_scope_t active_scopes[ui_scope_stack_cap];
     size_t active_len;
 
-    ux_cmd_conflict_arr conflicts;
+    ui_cmd_conflict_arr conflicts;
     struct strbuf last_filter;
     uint32_t last_gen;
 };
@@ -68,17 +68,17 @@ static struct ux_shortcuts *ux_shortcuts = nullptr;
 // formatting & filtering
 // -----------------------------------------------------------------------------
 
-static void ux_shortcuts_scope_label(ux_scope_t scope, struct strbuf *out)
+static void ux_shortcuts_scope_label(ui_scope_t scope, struct strbuf *out)
 {
     strbuf_clear(out);
-    const struct ux_scope_spec *chain[ux_scope_stack_cap] = {0};
+    const struct ui_scope_info *chain[ui_scope_stack_cap] = {0};
     size_t len = 0;
 
-    for (ux_scope_t cur = scope; cur && len < array_len(chain); ) {
-        const struct ux_scope_spec *sp = ux_scope_info(cur);
+    for (ui_scope_t cur = scope; cur && len < array_len(chain); ) {
+        const struct ui_scope_info *sp = ui_scope_info(cur);
         if (!sp) break;
         if (cur != scope &&
-            (sp->kind == ux_scope_kind_global || sp->kind == ux_scope_kind_canvas)) {
+            (sp->kind == ui_scope_kind_global || sp->kind == ui_scope_kind_canvas)) {
             break;
         }
         chain[len++] = sp;
@@ -87,15 +87,15 @@ static void ux_shortcuts_scope_label(ux_scope_t scope, struct strbuf *out)
 
     for (size_t i = len; i > 0; --i) {
         if (i < len) strbuf_append(out, str_lit(" / "));
-        strbuf_append_cstr(out, chain[i - 1]->label);
+        strbuf_append(out, strbuf_str(&chain[i - 1]->label));
     }
 }
 
-static void ux_shortcuts_fmt_key(const struct ux_cmd_info *info, struct strbuf *out)
+static void ux_shortcuts_fmt_key(const struct ui_cmd_info *info, struct strbuf *out)
 {
     strbuf_clear(out);
-    if (info->kind == ux_cmd_hint) {
-        if (info->hint) strbuf_set_cstr(out, info->hint);
+    if (info->kind == ui_cmd_hint) {
+        if (info->hint.len) strbuf_set(out, strbuf_str(&info->hint));
         return;
     }
     if (ui_shortcut_is_nil(info->shortcut)) {
@@ -108,7 +108,7 @@ static void ux_shortcuts_fmt_key(const struct ux_cmd_info *info, struct strbuf *
     if (info->custom) strbuf_append(out, str_lit(" *"));
 }
 
-static bool ux_shortcuts_scope_is_active(const struct ux_shortcuts *s, ux_scope_t scope)
+static bool ux_shortcuts_scope_is_active(const struct ux_shortcuts *s, ui_scope_t scope)
 {
     for (size_t i = 0; i < s->active_len; ++i)
         if (s->active_scopes[i] == scope) return true;
@@ -116,16 +116,16 @@ static bool ux_shortcuts_scope_is_active(const struct ux_shortcuts *s, ux_scope_
 }
 
 static void ux_shortcuts_conflict_flags(
-        const struct ux_shortcuts *s, ux_cmd_t id, bool *any_out, bool *same_out)
+        const struct ux_shortcuts *s, ui_cmd_t id, bool *any_out, bool *same_out)
 {
     *any_out = false;
     *same_out = false;
 
     for (size_t i = 0; i < s->conflicts.len; ++i) {
-        const struct ux_cmd_conflict *c = &s->conflicts.v[i];
+        const struct ui_cmd_conflict *c = &s->conflicts.v[i];
         if (c->a != id && c->b != id) continue;
         *any_out = true;
-        if (c->kind == ux_cmd_conflict_same) {
+        if (c->kind == ui_cmd_conflict_same) {
             *same_out = true;
             return;
         }
@@ -133,15 +133,15 @@ static void ux_shortcuts_conflict_flags(
 }
 
 static bool ux_shortcuts_matches_filter(
-        const struct ux_cmd_info *info,
+        const struct ui_cmd_info *info,
         struct str scope_lbl,
         struct str key_lbl,
         struct str query)
 {
     if (!query.len) return true;
-    if (str_contains_ci(make_str_cstr(info->label), query)) return true;
-    if (str_contains_ci(make_str_cstr(info->name), query)) return true;
-    if (str_contains_ci(make_str_cstr(info->category), query)) return true;
+    if (str_contains_ci(strbuf_str(&info->label), query)) return true;
+    if (str_contains_ci(strbuf_str(&info->name), query)) return true;
+    if (str_contains_ci(strbuf_str(&info->category), query)) return true;
     if (str_contains_ci(scope_lbl, query)) return true;
     return str_contains_ci(key_lbl, query);
 }
@@ -153,16 +153,16 @@ static bool ux_shortcuts_matches_filter(
 
 static size_t ux_shortcuts_count_conflicts(struct ux_shortcuts *s)
 {
-    (void) ux_cmd_list_conflicts(&s->conflicts, true);
+    (void) ui_cmd_list_conflicts(&s->conflicts, true);
     size_t same = 0;
     for (size_t i = 0; i < s->conflicts.len; ++i)
-        if (s->conflicts.v[i].kind == ux_cmd_conflict_same) same++;
+        if (s->conflicts.v[i].kind == ui_cmd_conflict_same) same++;
     return same;
 }
 
 static void ux_shortcuts_try_add_row(
         struct ux_shortcuts *s,
-        const struct ux_cmd_info *info,
+        const struct ui_cmd_info *info,
         enum ux_shortcuts_tab tab,
         struct str query,
         struct strbuf *scope_buf,
@@ -185,9 +185,9 @@ static void ux_shortcuts_try_add_row(
     size_t row = ui_table_add_opts(&s->ui.table, (uint64_t) info->id, (struct ui_table_row_opts) {
         .icon = same_conflict ? icon_warn : icon_nil,
     });
-    strbuf_set_cstr(ui_table_cell(&s->ui.table, row, 0), info->label);
+    strbuf_set(ui_table_cell(&s->ui.table, row, 0), strbuf_str(&info->label));
     strbuf_set(ui_table_cell(&s->ui.table, row, 1), strbuf_str(scope_buf));
-    strbuf_set_cstr(ui_table_cell(&s->ui.table, row, 2), info->category);
+    strbuf_set(ui_table_cell(&s->ui.table, row, 2), strbuf_str(&info->category));
     strbuf_set(ui_table_cell(&s->ui.table, row, 3), strbuf_str(key_buf));
 }
 
@@ -217,15 +217,15 @@ static void ux_shortcuts_rebuild(struct ux_shortcuts *s)
     locus_cleanup(strbuf_free) struct strbuf scope_buf = {0};
     locus_cleanup(strbuf_free) struct strbuf key_buf = {0};
 
-    size_t n = ux_cmd_count();
+    size_t n = ui_cmd_count();
     for (size_t i = 0; i < n; ++i) {
-        const struct ux_cmd_info *info = ux_cmd_info(ux_cmd_at(i));
+        const struct ui_cmd_info *info = ui_cmd_info(ui_cmd_at(i));
         if (info) ux_shortcuts_try_add_row(s, info, tab, query, &scope_buf, &key_buf);
     }
 
     ux_shortcuts_update_summary(s, same_conflicts);
     strbuf_set(&s->last_filter, query);
-    s->last_gen = ux_cmd_gen();
+    s->last_gen = ui_cmd_gen();
 }
 
 
@@ -249,7 +249,7 @@ static void ux_shortcuts_modal_event(struct ui_modal *m)
 
     if (!str_eq(strbuf_str(&s->ui.filter.buf), strbuf_str(&s->last_filter)))
         dirty = true;
-    if (s->last_gen != ux_cmd_gen())
+    if (s->last_gen != ui_cmd_gen())
         dirty = true;
 
     if (dirty) {
@@ -288,7 +288,7 @@ static void ux_shortcuts_modal_init(void)
     struct ux_shortcuts *s = mem_alloc_t(s);
     *s = (struct ux_shortcuts) {
         .modal = ui_modal(
-                .title = "Keyboard Shortcuts",
+                .title = "Shortcuts & Controls",
                 .id = "shortcuts",
                 .size = make_dim(ux_shortcuts_modal_w, ux_shortcuts_modal_h),
                 .min_size = make_dim(ux_shortcuts_min_w, ux_shortcuts_min_h),
@@ -296,7 +296,7 @@ static void ux_shortcuts_modal_init(void)
                 .resizable = true,
                 .ops = &ux_shortcuts_modal_ops),
         .ui = {
-            .filter = ui_input(.placeholder = "Filter shortcuts...", .id = "filter"),
+            .filter = ui_input(.placeholder = "Filter shortcuts & controls...", .id = "filter"),
             .tabs = ui_tabs(.id = "tabs"),
             .table = ui_table(
                     .cols = ux_shortcuts_cols,
@@ -331,13 +331,16 @@ static void ux_shortcuts_modal_free(void)
     mem_free(s);
 }
 
-void ux_shortcuts_open(void)
+static void ux_shortcuts_open(void)
 {
     struct ux_shortcuts *s = ux_shortcuts;
     if (!s || ui_modal_is_open(&s->modal)) return;
 
+    ui_menu_close_popup();
+    ui_color_close_popup();
+
     // Capture active scopes before ui_modal_open() steals ui_focus_panel().
-    s->active_len = ux_scope_active_stack(s->active_scopes, array_len(s->active_scopes));
+    s->active_len = ui_scope_active_stack(s->active_scopes, array_len(s->active_scopes));
     ui_input_clear(&s->ui.filter);
     ui_tabs_select(&s->ui.tabs, ux_shortcuts_tab_all);
     ui_table_deselect(&s->ui.table);
@@ -349,7 +352,7 @@ void ux_shortcuts_open(void)
     ui_input_focus(&s->ui.filter);
 }
 
-void ux_shortcuts_close_modal(void)
+static void ux_shortcuts_close_modal(void)
 {
     struct ux_shortcuts *s = ux_shortcuts;
     if (!s) return;

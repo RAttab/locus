@@ -510,6 +510,11 @@ void ui_color_init(void)
     }
 }
 
+void ui_color_close_popup(void)
+{
+    ui_color_pop_close(true);
+}
+
 void ui_color_close(void)
 {
     if (ui_color_pop.open)

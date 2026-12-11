@@ -19,21 +19,21 @@ static bool cmd_cfg_read_file_str(const char *path, struct strbuf *out)
 }
 
 static void cmd_cfg_check_roundtrip_key(
-        struct test_loc loc, ux_cmd_t cmd, uint16_t key, enum ev_mods mods)
+        struct test_loc loc, ui_cmd_t cmd, uint16_t key, enum ev_mods mods)
 {
     struct ui_shortcut sc = ui_shortcut_norm(make_ui_shortcut(key, mods));
     test_scope_push(loc, "key=%u mods=%u", sc.key, sc.mods);
 
-    ux_cmd_reset_all_bindings();
-    expect(ux_cmd_bind(cmd, sc));
+    ui_cmd_reset_all_bindings();
+    expect(ui_cmd_bind(cmd, sc));
 
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(ux_cmd_config_save_mem(&saved));
     expect_gt(saved.len, 0U);
 
-    ux_cmd_reset_all_bindings();
+    ui_cmd_reset_all_bindings();
     expect(ux_cmd_config_load_mem("rt", saved.str, saved.len));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(cmd), sc));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(cmd), sc));
 
     locus_cleanup(strbuf_free) struct strbuf saved2 = {0};
     expect(ux_cmd_config_save_mem(&saved2));
@@ -90,16 +90,16 @@ static void t_cmd_cfg_roundtrip_keys(void)
         "  (bind showcase.snap page_up)\n"
         "  (bind showcase.fwd page_down)\n"
         "  (unbind \"view.showcase\"))\n";
-    ux_cmd_reset_all_bindings();
+    ui_cmd_reset_all_bindings();
     expect(ux_cmd_config_load_mem("mixed", mixed_cfg, sizeof(mixed_cfg) - 1));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('?', ev_mods_nil)));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_showcase_dup),
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('?', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_showcase_dup),
             make_ui_shortcut('d', ev_mods_ctrl | ev_mods_shift)));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_showcase_snap),
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_showcase_snap),
             make_ui_shortcut(ev_key_page_up, ev_mods_nil)));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_showcase_fwd),
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_showcase_fwd),
             make_ui_shortcut(ev_key_page_down, ev_mods_nil)));
-    expect(ui_shortcut_is_nil(ux_cmd_shortcut(ux_cmd_view_showcase)));
+    expect(ui_shortcut_is_nil(ui_cmd_shortcut(ux_cmd_view_showcase)));
 
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(ux_cmd_config_save_mem(&saved));
@@ -112,7 +112,7 @@ static void t_cmd_cfg_roundtrip_keys(void)
     expect_null(strstr(strbuf_cstr(&saved), "light.sun"));
 
     // Resetting all bindings back to defaults yields empty delta-only output.
-    ux_cmd_reset_all_bindings();
+    ui_cmd_reset_all_bindings();
     expect(ux_cmd_config_save_mem(&saved));
     expect_eq(saved.len, 0U);
 
@@ -143,11 +143,11 @@ static void t_cmd_cfg_fixed_hint_and_conflicts(void)
     expect_not_null(strstr(err, "<wrn> cannot unbind fixed or hint command 'light.move_torch'"));
     expect_not_null(strstr(err, "<wrn> shortcut conflict"));
 
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_file_save), make_ui_shortcut('s', ev_mods_ctrl)));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_file_new), make_ui_shortcut('n', ev_mods_ctrl)));
-    expect(ui_shortcut_is_nil(ux_cmd_shortcut(ux_cmd_light_move_torch)));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('?', ev_mods_nil)));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_showcase_snap),
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_file_save), make_ui_shortcut('s', ev_mods_ctrl)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_file_new), make_ui_shortcut('n', ev_mods_ctrl)));
+    expect(ui_shortcut_is_nil(ui_cmd_shortcut(ux_cmd_light_move_torch)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('?', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_showcase_snap),
             make_ui_shortcut('d', ev_mods_ctrl)));
 
     ux_test_end();
@@ -173,32 +173,43 @@ static void t_cmd_cfg_pending_unknowns(void)
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"view.light\" k)"));
 
     // Late registration applies and consumes pending entries.
-    ux_cmd_t tool = ux_cmd(
-            .name = "future.tool",
+    ui_cmd_t tool = ux_cmd(
+            .name = str_lit("future.tool"),
             .shortcut = make_ui_shortcut('q', ev_mods_nil));
-    ux_cmd_t toggle = ux_cmd(
-            .name = "future.toggle",
-            .kind = ux_cmd_toggle,
+    ui_cmd_t toggle = ux_cmd(
+            .name = str_lit("future.toggle"),
+            .kind = ui_cmd_toggle,
             .shortcut = make_ui_shortcut('w', ev_mods_nil));
 
-    expect(ui_shortcut_eq(ux_cmd_shortcut(tool), make_ui_shortcut('t', ev_mods_ctrl)));
-    expect(ux_cmd_info(tool)->custom);
-    expect(ui_shortcut_is_nil(ux_cmd_shortcut(toggle)));
-    expect(ux_cmd_info(toggle)->custom);
+    expect(ui_shortcut_eq(ui_cmd_shortcut(tool), make_ui_shortcut('t', ev_mods_ctrl)));
+    expect(ui_cmd_info(tool)->custom);
+    expect(ui_shortcut_is_nil(ui_cmd_shortcut(toggle)));
+    expect(ui_cmd_info(toggle)->custom);
 
     // Late fixed command rejects pending override with a warning and removes it.
     test_stderr_clear();
-    ux_cmd_t fixed = ux_cmd(
-            .name = "future.fixed",
-            .flags = ux_cmd_flag_fixed,
+    ui_cmd_t fixed = ux_cmd(
+            .name = str_lit("future.fixed"),
+            .flags = ui_cmd_flag_fixed,
             .shortcut = make_ui_shortcut('z', ev_mods_nil));
     char err[512] = {0};
     expect_gt(test_stderr_read(err, sizeof(err)), 0U);
     expect_not_null(strstr(err, "<wrn> cannot bind fixed or hint command 'future.fixed'"));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(fixed), make_ui_shortcut('z', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(fixed), make_ui_shortcut('z', ev_mods_nil)));
 
     expect(ux_cmd_config_save_mem(&saved));
     expect_null(strstr(strbuf_cstr(&saved), "future.fixed"));
+
+    // Late registration that creates a same-scope conflict logs <wrn>.
+    static constexpr char late_conflict[] = "(keybindings (bind \"future.conflict\" ctrl \"s\"))\n";
+    expect(ux_cmd_config_load_mem("late_conflict", late_conflict, sizeof(late_conflict) - 1));
+    test_stderr_clear();
+    ui_cmd_t conflict_cmd = ux_cmd(
+            .name = str_lit("future.conflict"),
+            .shortcut = make_ui_shortcut('q', ev_mods_nil));
+    expect_gt(test_stderr_read(err, sizeof(err)), 0U);
+    expect_not_null(strstr(err, "<wrn> shortcut conflict (Ctrl+S): 'future.conflict' and 'file.save'"));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(conflict_cmd), make_ui_shortcut('s', ev_mods_ctrl)));
 
     // ux_cmd_close() clears any unconsumed pending entries.
     static constexpr char orphan[] = "(keybindings (bind \"never.registered\" \"p\"))\n";
@@ -233,6 +244,10 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     char err[512] = {0};
     expect_eq(test_stderr_read(err, sizeof(err)), 0U);
 
+    // Saving when overrides are empty to a non-existent path succeeds without creating an empty file.
+    expect(ux_cmd_config_save(strbuf_cstr(&missing)));
+    expect(!file_exists(strbuf_str(&missing)));
+
     // Directory and FIFO (non-regular) paths return false with diagnostic stderr.
     test_stderr_clear();
     expect(!ux_cmd_config_load(dir.path));
@@ -261,10 +276,10 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), initial, sizeof(initial) - 1);
 
     expect(ux_cmd_config_load(strbuf_cstr(&cfg_path)));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('z', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('z', ev_mods_nil)));
 
-    expect(ux_cmd_bind(ux_cmd_view_light, make_ui_shortcut('l', ev_mods_ctrl | ev_mods_shift)));
-    expect(ux_cmd_unbind(ux_cmd_view_showcase));
+    expect(ui_cmd_bind(ux_cmd_view_light, make_ui_shortcut('l', ev_mods_ctrl | ev_mods_shift)));
+    expect(ui_cmd_unbind(ux_cmd_view_showcase));
 
     expect(ux_cmd_config_save(strbuf_cstr(&cfg_path)));
     locus_cleanup(strbuf_free) struct strbuf disk1 = {0};
@@ -285,7 +300,7 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     expect_mem_eq(disk2.str, disk1.str, disk1.len);
 
     // Resetting all bindings drops (keybindings ...) while preserving comments and other forms.
-    ux_cmd_reset_all_bindings();
+    ui_cmd_reset_all_bindings();
     expect(ux_cmd_config_save(strbuf_cstr(&cfg_path)));
     locus_cleanup(strbuf_free) struct strbuf disk3 = {0};
     require(cmd_cfg_read_file_str(strbuf_cstr(&cfg_path), &disk3));
@@ -299,16 +314,16 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
 
     // Re-saving on a file without (keybindings ...) appends it cleanly on demand,
     // and saving to a missing nested subdir creates the parent directory.
-    expect(ux_cmd_bind(ux_cmd_view_light, make_ui_shortcut('k', ev_mods_nil)));
+    expect(ui_cmd_bind(ux_cmd_view_light, make_ui_shortcut('k', ev_mods_nil)));
     expect(ux_cmd_config_save(strbuf_cstr(&cfg_path)));
     expect(ux_cmd_config_save(strbuf_cstr(&missing)));
 
-    ux_cmd_reset_all_bindings();
+    ui_cmd_reset_all_bindings();
     expect(ux_cmd_config_load(strbuf_cstr(&missing)));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('k', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('k', ev_mods_nil)));
 
     // Consecutive same-line (keybindings ...) blocks collapse cleanly when overrides are cleared.
-    ux_cmd_reset_all_bindings();
+    ui_cmd_reset_all_bindings();
     static constexpr char sameline_mid[] =
         "(version 1)\n"
         "(keybindings (bind \"view.light\" \"z\"))   (keybindings (bind \"view.showcase\" \"x\"))\n"
@@ -333,7 +348,7 @@ static void t_cmd_cfg_malformed(void)
     ux_test_begin();
 
     // Syntax / type errors return false and leave existing bindings unchanged.
-    expect(ux_cmd_bind(ux_cmd_view_light, make_ui_shortcut('k', ev_mods_nil)));
+    expect(ui_cmd_bind(ux_cmd_view_light, make_ui_shortcut('k', ev_mods_nil)));
 
     static const char *const bad_syntax[] = {
         "(keybindings (bind \"view.light\" \"m\")",
@@ -351,7 +366,7 @@ static void t_cmd_cfg_malformed(void)
             expect(!ux_cmd_config_load_mem("bad_syntax", bad_syntax[i], strlen(bad_syntax[i])));
             char err[512] = {0};
             expect_gt(test_stderr_read(err, sizeof(err)), 0U);
-            expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light),
+            expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light),
                     make_ui_shortcut('k', ev_mods_nil)));
         }
     }
@@ -388,7 +403,7 @@ static void t_cmd_cfg_malformed(void)
     expect_not_null(strstr(wrn, "empty (unbind)"));
     expect_not_null(strstr(wrn, "unexpected arguments in (unbind"));
     expect_not_null(strstr(wrn, "unknown keybindings entry"));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('m', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('m', ev_mods_nil)));
 
     // Over-long (>= 1024 B) and embedded-NUL command names in bind/unbind log <wrn>, skip,
     // do not pollute pending overrides, and leave valid sibling entries intact.
@@ -408,7 +423,7 @@ static void t_cmd_cfg_malformed(void)
     expect_gt(test_stderr_read(wrn, sizeof(wrn)), 0U);
     expect_not_null(strstr(wrn, "invalid command name in (bind)"));
     expect_not_null(strstr(wrn, "invalid command name in (unbind)"));
-    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('j', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('j', ev_mods_nil)));
 
     locus_cleanup(strbuf_free) struct strbuf saved_clean = {0};
     expect(ux_cmd_config_save_mem(&saved_clean));
