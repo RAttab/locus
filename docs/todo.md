@@ -18,24 +18,17 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Fuzz — Fuzzer Invariant Hardening
+## Shortcuts — Command & Keybinding Registry
 
-- **`[neon]` Strengthen fuzzer invariants across all modules (`test`)**:
-  - Audit every `test_fuzz_case` across [`test/utils/`](../test/utils_test.c)
-    (`avl`, `bits`, `color`, `config`, `hset`, `htable`, `image`, `ring`, `str`,
-    `token`), [`test/geom/`](../test/geom_test.c) (`bool`, `curve`, `path`,
-    `tri`, `vis`), [`test/engine/`](../test/engine_test.c) (`render`),
-    [`test/ui/`](../test/ui_test.c) (`focus`, `layout`, `widgets_fuzz`), and
-    [`test/ux/`](../test/ux_test.c) (`ux`, `script`), moving beyond crash-only
-    checks to semantic invariants (following the `test/ui/` widget fuzzer
-    pattern).
-  - Add differential/shadow models, round-trip & metamorphic/idempotency checks
-    (e.g. parse -> format -> re-parse, layout/render twice, boolean/visibility/
-    triangulation algebraic & area/containment checks), balanced stack and
-    post-teardown resource/state leak assertions, zero unexpected `stderr` on
-    valid paths, and multi-event/burst stress ops.
-  - Fix any defects exposed and verify with `make check`, `make fuzz`, and
-    `make fuzz-san`.
+- **`[design]` Centralized scoped command & keybinding registry (`ux`)**:
+  - Design a scoped shortcut/command registry (global, canvas/tool, and panel
+    scopes) backed by [`ui_shortcut`](../src/ui/ui_shortcut.h) so menus,
+    buttons, and tooltips stay in sync with active bindings.
+  - Specify text-input suppression rules for unmodified keys, conflict
+    detection, `~/.locus/config` user remapping persistence, and a `?` shortcut
+    reference modal.
+  - Settle concrete header spec and follow up with `[neon]` implementation
+    checkpoints.
 
 ---
 
@@ -47,11 +40,6 @@ section when empty). Tasks are tagged by execution tier (see
   restore window position, size, maximized/windowed state, and monitor across
   sessions using `utils/config` so Locus re-opens where it was last closed
   (with safe clamping when monitors change).
-- **Command & keybinding registry (`ux`)**: Centralized scoped keyboard
-  shortcuts (global, canvas/tool, and panel scopes) backed by `ui_shortcut` so
-  menus, buttons, and tooltips stay in sync with active bindings; auto-suppress
-  unmodified shortcuts during text input, detect conflicts, persist user
-  remappings in `~/.locus/config`, and provide a `?` shortcut reference modal.
 - **Grid + print DPI coordinate system (`editor/coord`)**: Replace Legion's
   `top.area.sector` `struct coord` (`src/editor/coord.{h,c}`, including its
   `1 <<` shift-width and half-open/closed rect bugs) with a print-map coordinate
@@ -63,8 +51,14 @@ section when empty). Tasks are tagged by execution tier (see
   cursor-anchored zoom, grid overlay, and world <-> screen projection.
 - **Layer management**: Ordered layer stack + inspector panel (visibility,
   lock, opacity, reordering, groups).
-- **Assets database**: Built-in + `~/.locus` asset scanner/index, dynamic
-  texture loading, and searchable browser panel.
+- **Assets database & `.dungeondraft_pack` support**:
+  - **`[design]` Research `.dungeondraft_pack` format specification**: Web-search
+    the `.dungeondraft_pack` binary/archive format specs and inspect the
+    `~/data/ttrpg/assets/2mt` asset library as a real-world example (pack
+    layout, metadata/tags, colorable/terrain/path/wall/object conventions) to
+    inform Locus's asset importer and catalog schema.
+  - Built-in + `~/.locus` asset scanner/index, dynamic texture loading, and
+    searchable browser panel.
 - **Curves & patterned strokes (`engine/render`)**: Bézier/spline flattening
   into anti-aliased extruded triangle ribbons with arc-length repeating textures
   and curved area boundaries on top of `geom` and `render_poly()`/`render_path()`.

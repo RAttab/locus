@@ -153,6 +153,182 @@ static void t_sep_section_toggle_and_layout(void)
     ui_test_end();
 }
 
+static void t_sep_section_detach_clears_content(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 240), "sec_detach");
+    require_not_null(p);
+
+    struct ui_section sec = ui_section_w(.text = "Group", .open = true);
+    struct ui_button b1 = ui_button(.text = "B1");
+    struct ui_button b2 = ui_button(.text = "B2");
+    struct ui_button b3 = ui_button(.text = "B3");
+    struct ui_button b4 = ui_button(.text = "B4");
+    struct ui_button keep = ui_button(.text = "Keep");
+
+    // Place sec with enough children so sec.content > 2, and focus b1.
+    ui_layout_build(p) {
+        ui_section(&sec, .gap = 4) {
+            ui_item(&b1);
+            ui_item(&b2);
+            ui_item(&b3);
+            ui_item(&b4);
+        }
+    }
+    ui_node old_content = sec.content;
+    expect_gt(old_content, 1U);
+    ui_focus_acquire(p, &b1.w);
+    expect_eq(ui_focus_element(), &b1.w);
+
+    // 1. Full rebuild dropping sec must deactivate focus and clear tree/panel/node/content.
+    ui_layout_build(p) {
+        ui_item(&keep);
+    }
+    expect_null(ui_focus_element());
+    expect_null(sec.w.tree);
+    expect_null(sec.w.panel);
+    expect_eq(sec.w.node, ui_node_nil);
+    expect_eq(sec.content, ui_node_nil);
+    expect_null(b1.w.tree);
+    expect_null(b1.w.panel);
+    expect_eq(b1.w.node, ui_node_nil);
+
+    // Toggling detached section must not index into the smaller rebuilt tree.
+    ui_section_set_open(&sec, false);
+    expect(!ui_section_open(&sec));
+    ui_section_set_open(&sec, true);
+    expect(ui_section_open(&sec));
+
+    // 2. Rebuilding sec as plain ui_item must keep sec.content nil so toggling
+    //    cannot alias or hide an unrelated node at the old node index.
+    ui_layout_build(p) {
+        ui_item(&sec);
+        ui_item(&b1);
+        ui_item(&b2);
+        ui_item(&b3);
+        ui_item(&b4);
+        ui_item(&keep);
+    }
+    expect_eq(sec.content, ui_node_nil);
+    ui_section_set_open(&sec, false);
+    expect(ui_widget_is_visible(&b1.w));
+    expect(ui_widget_is_visible(&b2.w));
+    expect(ui_widget_is_visible(&keep.w));
+
+    // 3. Rebuilding a parent container detaches sec, whereas rebuilding sec.content
+    //    preserves sec.content so collapsing still hides the rebuilt children.
+    ui_node box = ui_node_nil;
+    sec.open = true;
+    ui_layout_build(p) {
+        ui_col(.handle = &box) {
+            ui_section(&sec, .gap = 4) {
+                ui_item(&b1);
+            }
+        }
+    }
+    expect_ne(sec.content, ui_node_nil);
+    ui_layout_rebuild(&p->layout, box) {
+        ui_item(&keep);
+    }
+    expect_null(sec.w.tree);
+    expect_null(sec.w.panel);
+    expect_eq(sec.w.node, ui_node_nil);
+    expect_eq(sec.content, ui_node_nil);
+    ui_section_set_open(&sec, false);
+    expect(ui_widget_is_visible(&keep.w));
+
+    sec.open = true;
+    ui_layout_build(p) {
+        ui_section(&sec, .gap = 4) {
+            ui_item(&b1);
+        }
+    }
+    ui_node content_node = sec.content;
+    ui_layout_rebuild(&p->layout, content_node) {
+        ui_item(&b2);
+    }
+    expect_eq(sec.content, content_node);
+    expect(ui_widget_is_visible(&b2.w));
+    ui_section_set_open(&sec, false);
+    expect(!ui_widget_is_visible(&b2.w));
+
+    ui_button_free(&b1);
+    ui_button_free(&b3);
+    ui_button_free(&b4);
+    ui_button_free(&keep);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void t_sep_section_tree_free_detaches_widgets(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 240), "tree_free");
+    require_not_null(p);
+
+    struct ui_section sec = ui_section_w(.text = "Sec", .open = true);
+    struct ui_button btn = ui_button(.text = "Btn");
+    struct ui_list list = ui_list();
+    struct strbuf *entry = ui_list_add(&list, 1);
+    require_not_null(entry);
+    strbuf_append(entry, str_lit("Row 1"));
+    struct ui_slider sl = ui_slider(.value = 10.0, .min = 0.0, .max = 100.0);
+
+    ui_layout_build(p) {
+        ui_section(&sec, .gap = 4) {
+            ui_item(&btn);
+        }
+        ui_item(&list);
+        ui_item(&sl);
+    }
+
+    ui_panel_render(p, make_rect(0, 0, 220, 240));
+    render_clear();
+
+    expect_ne(sec.content, ui_node_nil);
+    expect_eq(list.scroll.w.tree, &p->layout);
+    expect_eq(list.scroll.w.panel, p);
+
+    ev_inject_mouse(ui_test_rect_mid(sl.w.r), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    (void) ui_slider_event(&sl);
+    ev_inject_reset();
+    expect(sl.editing);
+    expect_eq(sl.edit.w.panel, p);
+    expect_eq(ui_focus_element(), &sl.edit.w);
+
+    ui_layout_tree_free(&p->layout);
+
+    expect_null(ui_focus_element());
+    expect_null(sec.w.tree);
+    expect_null(sec.w.panel);
+    expect_eq(sec.w.node, ui_node_nil);
+    expect_eq(sec.content, ui_node_nil);
+    expect_null(btn.w.tree);
+    expect_null(btn.w.panel);
+    expect_eq(btn.w.node, ui_node_nil);
+    expect_null(list.w.tree);
+    expect_null(list.w.panel);
+    expect_eq(list.w.node, ui_node_nil);
+    expect_null(list.scroll.w.tree);
+    expect_null(list.scroll.w.panel);
+    expect_null(sl.w.tree);
+    expect_null(sl.w.panel);
+    expect_eq(sl.w.node, ui_node_nil);
+    expect_null(sl.edit.w.tree);
+    expect_null(sl.edit.w.panel);
+    expect(!sl.editing);
+
+    ui_section_free(&sec);
+    ui_button_free(&btn);
+    ui_list_free(&list);
+    ui_slider_free(&sl);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -161,4 +337,6 @@ static void t_sep_section_toggle_and_layout(void)
 static const struct test_case sep_section_tests[] = {
     test_case(sep_section_sep_auto_orient),
     test_case(sep_section_toggle_and_layout),
+    test_case(sep_section_detach_clears_content),
+    test_case(sep_section_tree_free_detaches_widgets),
 };

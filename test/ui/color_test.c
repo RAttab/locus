@@ -378,6 +378,7 @@ static void t_color_popover_close_releases_slider_capture(void)
 
 struct color_fuzz_state
 {
+    struct ui_panel *panel;
     struct ui_color c[2];
     struct ui_widget thief;
 };
@@ -414,6 +415,13 @@ static void color_fuzz_check_invariants(
 
     for (size_t i = 0; i < 2; ++i) {
         const struct ui_color *c = &s->c[i];
+        struct rect sw = ui_color_swatch_rect(c);
+        if (!rect_is_nil(sw)) {
+            expect_ge(sw.x, c->w.x);
+            expect_ge(sw.y, c->w.y);
+            expect_le(sw.x + sw.w, c->w.x + c->w.w);
+            expect_le(sw.y + sw.h, c->w.y + c->w.h);
+        }
         if (!c->alpha) expect_eq(c->value.a, 255U);
         expect(isfinite(c->hsv.h));
         expect(isfinite(c->hsv.s));
@@ -456,9 +464,13 @@ static struct ui_color color_fuzz_make(struct test_fuzz *fz, struct rect vp)
 
 static void color_fuzz_pump_events(struct color_fuzz_state *s)
 {
+    struct rgba before0 = ui_color_value(&s->c[0]);
+    struct rgba before1 = ui_color_value(&s->c[1]);
     ui_overlay_event();
-    (void) ui_color_event(&s->c[0]);
-    (void) ui_color_event(&s->c[1]);
+    bool ret0 = ui_color_event(&s->c[0]);
+    bool ret1 = ui_color_event(&s->c[1]);
+    if (!rgba_eq(ui_color_value(&s->c[0]), before0)) expect(ret0);
+    if (!rgba_eq(ui_color_value(&s->c[1]), before1)) expect(ret1);
 }
 
 static struct pos color_fuzz_target_pos(struct test_fuzz *fz, struct color_fuzz_state *s)
@@ -543,6 +555,7 @@ static void color_fuzz_op_key_text(struct test_fuzz *fz, struct color_fuzz_state
     static constexpr uint16_t keys[] = {
         ev_key_return, ev_key_escape, ev_key_space, ev_key_tab,
         ev_key_left, ev_key_right, ev_key_backspace, ev_key_delete,
+        'a', 'c', 'v', 'x',
     };
 
     if (test_fuzz_bool(fz)) {
@@ -552,7 +565,9 @@ static void color_fuzz_op_key_text(struct test_fuzz *fz, struct color_fuzz_state
     }
     else {
         uint16_t key = keys[test_fuzz_index(fz, array_len(keys))];
-        ev_inject_key(key, ev_state_down, ev_mods_nil);
+        enum ev_mods mods = (key == 'a' || key == 'c' || key == 'v' || key == 'x')
+            ? ev_mods_ctrl : ev_mods_nil;
+        ev_inject_key(key, ev_state_down, mods);
     }
 
     color_fuzz_pump_events(s);
@@ -578,7 +593,7 @@ static void color_fuzz_op_mutate(struct test_fuzz *fz, struct color_fuzz_state *
     case 3: { ui_widget_disable(&c->w); break; }
     case 4: { ui_widget_enable(&c->w); break; }
     case 5: {
-        ui_focus_acquire(nullptr, &c->w);
+        ui_focus_acquire(s->panel, &c->w);
         color_fuzz_pump_events(s);
         break;
     }
@@ -639,13 +654,25 @@ static void t_color_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         ev_inject_reset();
+        ui_clipboard_clear();
         ui_focus_reset();
+        ui_tooltip_unset();
 
         struct rect vp = engine_area();
         struct color_fuzz_state s = {
+            .panel = ui_panel_alloc_menu(make_dim(300, 120)),
             .c = { color_fuzz_make(&fz, vp), color_fuzz_make(&fz, vp) },
             .thief = make_ui_widget(make_dim(10, 10)),
         };
+        require_not_null(s.panel);
+        struct rect r0 = s.c[0].w.r;
+        struct rect r1 = s.c[1].w.r;
+        ui_layout_build(s.panel) {
+            ui_item(&s.c[0]);
+            ui_item(&s.c[1]);
+        }
+        s.c[0].w.r = r0;
+        s.c[1].w.r = r1;
 
         color_fuzz_op_render(&fz, &s);
         color_fuzz_check_invariants(test_loc_here(), &s);
@@ -653,8 +680,10 @@ static void t_color_fuzz(void)
         test_fuzz_steps(&fz, &s, ops, 8, 48, color_fuzz_check_invariants);
 
         ui_capture_release(&s.thief);
-        ui_color_free(&s.c[1]);
-        ui_color_free(&s.c[0]);
+        ui_panel_free(s.panel);
+        ui_widget_free(&s.thief);
+        ui_tooltip_unset();
+        ui_clipboard_clear();
         ev_inject_reset();
         ui_test_check_teardown(test_loc_here());
     }

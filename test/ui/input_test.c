@@ -854,9 +854,17 @@ static void t_input_selection(void)
 }
 
 
-static void input_fuzz_check_invariants(
-        struct test_loc loc, const struct ui_input *in)
+struct input_fuzz_state
 {
+    struct ui_panel *panel;
+    struct ui_input in;
+    struct ui_widget thief;
+};
+
+static void input_fuzz_check_invariants(
+        struct test_loc loc, const struct input_fuzz_state *s)
+{
+    const struct ui_input *in = &s->in;
     test_scope_push(loc, "len=%zu carret=%zu anchor=%zu scroll_x=%ld",
                     in->buf.len, in->carret, in->anchor, in->scroll_x);
 
@@ -1015,17 +1023,18 @@ static struct ui_input input_fuzz_new(struct test_fuzz *fz)
     return in;
 }
 
-static void input_fuzz_op_text(struct test_fuzz *fz, struct ui_input *in)
+static void input_fuzz_op_text(struct test_fuzz *fz, struct input_fuzz_state *s)
 {
     size_t burst = test_fuzz_range(fz, 1, 4);
     for (size_t i = 0; i < burst; ++i)
         ev_inject_text(input_fuzz_cp(fz));
-    (void) ui_input_event(in);
+    (void) ui_input_event(&s->in);
     ev_inject_reset();
 }
 
-static void input_fuzz_op_key(struct test_fuzz *fz, struct ui_input *in)
+static void input_fuzz_op_key(struct test_fuzz *fz, struct input_fuzz_state *s)
 {
+    struct ui_input *in = &s->in;
     enum ev_mods mods = ev_mods_nil;
     uint16_t key = input_fuzz_key(fz, &mods);
     enum ev_state state = ev_state_down;
@@ -1042,8 +1051,9 @@ static void input_fuzz_op_key(struct test_fuzz *fz, struct ui_input *in)
     ev_inject_reset();
 }
 
-static void input_fuzz_op_clipboard(struct test_fuzz *fz, struct ui_input *in)
+static void input_fuzz_op_clipboard(struct test_fuzz *fz, struct input_fuzz_state *s)
 {
+    struct ui_input *in = &s->in;
     char clip[64] = {0};
     if (test_fuzz_bool(fz)) {
         size_t clen = input_fuzz_bytes_buf(fz, clip, sizeof(clip), true);
@@ -1080,8 +1090,9 @@ static void input_fuzz_op_clipboard(struct test_fuzz *fz, struct ui_input *in)
     }
 }
 
-static void input_fuzz_op_click(struct test_fuzz *fz, struct ui_input *in)
+static void input_fuzz_op_click(struct test_fuzz *fz, struct input_fuzz_state *s)
 {
+    struct ui_input *in = &s->in;
     struct pos p = {0};
     if (test_fuzz_chance(fz, 3, 4)) {
         unit span = locus_max(in->w.w + 8, (unit) 16);
@@ -1091,6 +1102,24 @@ static void input_fuzz_op_click(struct test_fuzz *fz, struct ui_input *in)
     }
     else {
         p = make_pos(in->w.x + in->w.w + 50, in->w.y + in->w.h + 50);
+    }
+
+    if (test_fuzz_chance(fz, 1, 3)) {
+        // Drag selection (down -> move -> optional capture-loss -> up).
+        ev_inject_mouse(p, true);
+        ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+        (void) ui_input_event(in);
+        unit dx = (unit) test_fuzz_irange(fz, -120, 120);
+        ev_inject_mouse(make_pos(p.x + dx, p.y), true);
+        (void) ui_input_event(in);
+        if (test_fuzz_chance(fz, 1, 5)) {
+            ui_capture_set(&s->thief, ev_button_left);
+            ui_capture_release(&s->thief);
+        }
+        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+        (void) ui_input_event(in);
+        ev_inject_reset();
+        return;
     }
 
     ev_inject_mouse(p, true);
@@ -1109,8 +1138,9 @@ static void input_fuzz_op_click(struct test_fuzz *fz, struct ui_input *in)
     ev_inject_reset();
 }
 
-static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct ui_input *in)
+static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct input_fuzz_state *s)
 {
+    struct ui_input *in = &s->in;
     char buf[64] = {0};
     if (test_fuzz_chance(fz, 1, 5)) {
         ui_input_clear(in);
@@ -1123,44 +1153,66 @@ static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct ui_input *i
         ui_input_set(in, buf);
     }
 
-    const char *s = nullptr;
-    size_t slen = ui_input_get_str(in, &s);
-    expect_not_null(s);
-    if (s) expect_eq(strlen(s), slen);
+    const char *str = nullptr;
+    size_t slen = ui_input_get_str(in, &str);
+    expect_not_null(str);
+    if (str) expect_eq(strnlen(str, slen + 1), slen);
 
-    uint64_t uval = 0;
-    (void) ui_input_get_u64(in, &uval);
-    (void) ui_input_get_hex(in, &uval);
-    double fval = 0.0;
-    (void) ui_input_get_f64(in, &fval);
+    struct str trimmed = str_trim(strbuf_str(&in->buf));
+    uint64_t uval = 0, exp_u = 0;
+    bool uok = ui_input_get_u64(in, &uval);
+    expect_eq(uok, str_parse_u64(trimmed, &exp_u));
+    if (uok) expect_eq(uval, exp_u);
+
+    uint64_t hval = 0, exp_h = 0;
+    bool hok = ui_input_get_hex(in, &hval);
+    expect_eq(hok, str_parse_hex(trimmed, &exp_h));
+    if (hok) expect_eq(hval, exp_h);
+
+    double fval = 0.0, exp_f = 0.0;
+    bool fok = ui_input_get_f64(in, &fval);
+    expect_eq(fok, str_parse_f64(trimmed, &exp_f));
+    if (fok && isfinite(exp_f)) expect_eq(fval, exp_f);
 }
 
-static void input_fuzz_op_flags(struct test_fuzz *fz, struct ui_input *in)
+static void input_fuzz_op_flags(struct test_fuzz *fz, struct input_fuzz_state *s)
 {
     switch (test_fuzz_range(fz, 0, 4))
     {
-    case 0: { ui_widget_hide(&in->w); break; }
-    case 1: { ui_widget_show(&in->w); break; }
-    case 2: { ui_widget_disable(&in->w); break; }
-    case 3: { ui_widget_enable(&in->w); break; }
-    default: { ui_input_focus(in); break; }
+    case 0: { ui_widget_hide(&s->in.w); break; }
+    case 1: { ui_widget_show(&s->in.w); break; }
+    case 2: { ui_widget_disable(&s->in.w); break; }
+    case 3: { ui_widget_enable(&s->in.w); break; }
+    default: { ui_input_focus(&s->in); break; }
     }
 }
 
-static void input_fuzz_op_render(struct test_fuzz *fz, struct ui_input *in)
+static void input_fuzz_op_render(struct test_fuzz *fz, struct input_fuzz_state *s)
 {
-    in->w.r = test_fuzz_chance(fz, 1, 5)
-        ? make_rect(10, 20, 2, 2)
-        : make_rect(0, 0, in->w.size.w, in->w.size.h);
+    struct ui_input *in = &s->in;
+    switch (test_fuzz_range(fz, 0, 3))
+    {
+    case 0: { in->w.r = make_rect(0, 0, 0, 0); break; }
+    case 1: { in->w.r = make_rect(10, 20, 2, 2); break; }
+    case 2: { in->w.r = make_rect(0, 0, 10000, in->w.size.h); break; }
+    default: { in->w.r = make_rect(0, 0, in->w.size.w, in->w.size.h); break; }
+    }
+
     ui_input_render(in);
     ui_test_check_render_flush(test_loc_here());
+
+    unit sx0 = in->scroll_x;
+    ui_input_render(in);
+    ui_test_check_render_flush(test_loc_here());
+    expect_eq(in->scroll_x, sx0);
+
     if (test_fuzz_chance(fz, 1, 3))
         ui_test_check_measure(test_loc_here(), &in->w);
 }
 
 static void t_input_fuzz(void)
 {
-    static const test_fuzz_op_t(struct ui_input) ops[] = {
+    static const test_fuzz_op_t(struct input_fuzz_state) ops[] = {
         { 5, "text",          input_fuzz_op_text },
         { 5, "key",           input_fuzz_op_key },
         { 3, "clipboard",     input_fuzz_op_clipboard },
@@ -1178,15 +1230,29 @@ static void t_input_fuzz(void)
         ev_inject_reset();
         ui_clipboard_clear();
         ui_focus_reset();
+        ui_tooltip_unset();
 
-        struct ui_input in = input_fuzz_new(&fz);
-        ui_input_focus(&in);
-        input_fuzz_check_invariants(test_loc_here(), &in);
+        struct input_fuzz_state s = {
+            .panel = ui_panel_alloc_menu(make_dim(120, 40)),
+            .in = input_fuzz_new(&fz),
+            .thief = make_ui_widget(make_dim(10, 10)),
+        };
+        require_not_null(s.panel);
+        struct rect r0 = s.in.w.r;
+        ui_layout_build(s.panel) {
+            ui_item(&s.in, .w = ui_grow(1));
+        }
+        s.in.w.r = r0;
+        ui_input_focus(&s.in);
+        input_fuzz_check_invariants(test_loc_here(), &s);
 
-        test_fuzz_steps(&fz, &in, ops, 8, 48, input_fuzz_check_invariants);
+        test_fuzz_steps(&fz, &s, ops, 8, 48, input_fuzz_check_invariants);
 
-        ui_input_free(&in);
+        ui_capture_release(&s.thief);
+        ui_panel_free(s.panel);
+        ui_widget_free(&s.thief);
         ev_inject_reset();
+        ui_tooltip_unset();
         ui_clipboard_clear();
         ui_test_check_teardown(test_loc_here());
     }

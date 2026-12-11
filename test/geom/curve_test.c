@@ -28,24 +28,13 @@ static struct pt curve_eval_cubic(
             u2 * u * p0.y + 3.0 * u2 * t * c1.y + 3.0 * u * t2 * c2.y + t2 * t * p3.y);
 }
 
-static double curve_dist_point_seg(struct pt p, struct pt a, struct pt b)
-{
-    struct pt ab = pt_sub(b, a);
-    double len2 = pt_len2(ab);
-    if (len2 <= 0.0) return pt_dist(p, a);
-
-    double t = pt_dot(pt_sub(p, a), ab) / len2;
-    t = locus_bound(t, 0.0, 1.0);
-    return pt_dist(p, pt_lerp(a, b, t));
-}
-
 static double curve_dist_point_polyline(
         struct pt p, struct pt start, const struct pt *pts, size_t len)
 {
     if (!len) return pt_dist(p, start);
-    double best = curve_dist_point_seg(p, start, pts[0]);
+    double best = geom_test_pt_seg_dist(p, start, pts[0]);
     for (size_t i = 1; i < len; ++i) {
-        double d = curve_dist_point_seg(p, pts[i - 1], pts[i]);
+        double d = geom_test_pt_seg_dist(p, pts[i - 1], pts[i]);
         if (d < best) best = d;
     }
     return best;
@@ -81,50 +70,140 @@ static void curve_check_all_finite(
     test_scope_pop();
 }
 
+static double curve_coord_scale_pts(const struct pt *pts, size_t len)
+{
+    double s = 1.0;
+    for (size_t i = 0; i < len; ++i)
+        s = locus_max(s, locus_max(fabs(pts[i].x), fabs(pts[i].y)));
+    return s;
+}
+
+static struct bbox curve_ctrl_bbox(const struct pt *pts, size_t len)
+{
+    struct bbox bb = bbox_from_pts(pts, len);
+    double eps = 1e-11 * curve_coord_scale_pts(pts, len);
+    return make_bbox(bb.x0 - eps, bb.y0 - eps, bb.x1 + eps, bb.y1 + eps);
+}
+
+static void curve_check_bulge_out(
+        struct test_loc loc,
+        struct pt p0, struct pt p1, double bulge, double tol,
+        const pt_arr *out, bool expect_arc, bool strict_arc)
+{
+    test_scope_push(loc, "bulge=%g tol=%g len=%zu", bulge, tol, out->len);
+    if (!expect_f(out->len >= 1U, "expected at least 1 vertex")) goto out;
+    curve_check_all_finite(test_loc_here(), out->v, out->len);
+    curve_check_last(test_loc_here(), out, p1);
+    expect_le(out->len, 1024U);
+
+    if (!expect_arc) {
+        if (strict_arc) expect_eq(out->len, 1U);
+        goto out;
+    }
+
+    if (strict_arc) expect(!pt_eq(out->v[0], p0));
+
+    double dx = p1.x - p0.x;
+    double dy = p1.y - p0.y;
+    double len = hypot(dx, dy);
+    double abs_b = fabs(bulge);
+    double dc = (len * 0.25) * (1.0 / bulge - bulge);
+    double r = (len * 0.25) * (1.0 / abs_b + abs_b);
+    if (len <= 0.0 || !isfinite(len) || !isfinite(r) || r <= 0.0) goto out;
+
+    struct pt n_left = make_pt(dy / len, -dx / len);
+    struct pt center = pt_sub(pt_mid(p0, p1), pt_scale(n_left, dc));
+    if (!pt_finite(center)) goto out;
+
+    double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
+    double c_scale = locus_max(r, locus_max(fabs(center.x), fabs(center.y)));
+    double r_eps = locus_max(1e-7, c_scale * 1e-9);
+    for (size_t i = 0; i < out->len; ++i)
+        expect_near_f(pt_dist(out->v[i], center), r, r_eps, "vertex %zu", i);
+
+    if (out->len == 1U) {
+        double theta = 4.0 * atan(bulge);
+        double sag = r * (1.0 - cos(0.5 * fabs(theta)));
+        expect_le_f(sag, eff_tol + r_eps, "single chord sag=%g", sag);
+    }
+    else if (out->len < 1024U) {
+        struct pt prev = p0;
+        for (size_t i = 0; i < out->len; ++i) {
+            double chord = pt_dist(prev, out->v[i]);
+            double d = sqrt(locus_max(0.0, r * r - 0.25 * chord * chord));
+            double sag = (0.25 * chord * chord) / (r + d);
+            expect_le_f(sag, eff_tol + r_eps, "chord %zu sagitta=%g", i, sag);
+            prev = out->v[i];
+        }
+    }
+
+  out:
+    test_scope_pop();
+}
+
 static void curve_check_bulge_case(
         struct test_loc loc,
         struct pt p0, struct pt p1, double bulge, double tol,
         bool expect_arc)
 {
-    test_scope_push(loc, "bulge=%g tol=%g", bulge, tol);
     locus_cleanup(arr_cleanup) pt_arr out = {0};
     curve_bulge_to(&out, p0, p1, bulge, tol);
+    curve_check_bulge_out(loc, p0, p1, bulge, tol, &out, expect_arc, true);
+}
 
-    if (!expect_f(out.len >= 1U, "expected at least 1 vertex")) goto out;
-    curve_check_all_finite(test_loc_here(), out.v, out.len);
-    curve_check_last(test_loc_here(), &out, p1);
+static bool curve_quad_clamped(
+        struct pt p0, struct pt p1, struct pt p2, double eff_tol, size_t depth)
+{
+    double ddx = p0.x - 2.0 * p1.x + p2.x;
+    double ddy = p0.y - 2.0 * p1.y + p2.y;
+    if (ddx * ddx + ddy * ddy <= 16.0 * eff_tol * eff_tol) return false;
+    if (depth >= curve_max_depth) return true;
+    struct pt q0 = pt_mid(p0, p1), q1 = pt_mid(p1, p2), m = pt_mid(q0, q1);
+    return curve_quad_clamped(p0, q0, m, eff_tol, depth + 1) ||
+           curve_quad_clamped(m, q1, p2, eff_tol, depth + 1);
+}
 
-    if (!expect_arc) {
-        expect_eq(out.len, 1U);
-        goto out;
-    }
+static bool curve_cubic_clamped(
+        struct pt p0, struct pt c1, struct pt c2, struct pt p3,
+        double eff_tol, size_t depth)
+{
+    double e1x = 3.0 * c1.x - 2.0 * p0.x - p3.x;
+    double e1y = 3.0 * c1.y - 2.0 * p0.y - p3.y;
+    double e2x = 3.0 * c2.x - p0.x - 2.0 * p3.x;
+    double e2y = 3.0 * c2.y - p0.y - 2.0 * p3.y;
+    double err2 = locus_max(e1x * e1x + e1y * e1y, e2x * e2x + e2y * e2y);
+    if (err2 <= 256.0 * eff_tol * eff_tol) return false;
+    if (depth >= curve_max_depth) return true;
+    struct pt q0 = pt_mid(p0, c1), q1 = pt_mid(c1, c2), q2 = pt_mid(c2, p3);
+    struct pt r0 = pt_mid(q0, q1), r1 = pt_mid(q1, q2), m = pt_mid(r0, r1);
+    return curve_cubic_clamped(p0, q0, r0, m, eff_tol, depth + 1) ||
+           curve_cubic_clamped(m, r1, q2, p3, eff_tol, depth + 1);
+}
 
-    expect(!pt_eq(out.v[0], p0));
-    expect_le(out.len, 1024U);
+static void curve_check_quad_out(
+        struct test_loc loc,
+        struct pt p0, struct pt p1, struct pt p2, double tol,
+        const pt_arr *out)
+{
+    test_scope_push(loc, "tol=%g len=%zu", tol, out->len);
+    if (!expect_ge(out->len, 1U)) goto out;
+    expect_le(out->len, (1U << curve_max_depth));
+    curve_check_all_finite(test_loc_here(), out->v, out->len);
+    curve_check_last(test_loc_here(), out, p2);
 
-    double dx = p1.x - p0.x;
-    double dy = p1.y - p0.y;
-    double len = hypot(dx, dy);
-    struct pt n_left = make_pt(dy / len, -dx / len);
-    struct pt mid = make_pt(0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y));
-    double dc = (len * 0.25) * (1.0 / bulge - bulge);
-    double r = (len * 0.25) * (1.0 / fabs(bulge) + fabs(bulge));
-    struct pt center = pt_sub(mid, pt_scale(n_left, dc));
+    struct pt ctrl[3] = { p0, p1, p2 };
+    struct bbox hull = curve_ctrl_bbox(ctrl, 3);
+    for (size_t i = 0; i < out->len; ++i)
+        expect_f(bbox_contains(hull, out->v[i]), "vert %zu outside ctrl bbox", i);
+
     double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
-
-    // Every vertex must sit on the exact arc circle (C, R).
-    double r_eps = locus_max(1e-7, r * 1e-9);
-    for (size_t i = 0; i < out.len; ++i)
-        expect_near_f(pt_dist(out.v[i], center), r, r_eps, "vertex %zu", i);
-
-    // Every chord sagitta must stay <= eff_tol when N was not clamped at 1024.
-    if (out.len < 1024U) {
-        struct pt prev = p0;
-        for (size_t i = 0; i < out.len; ++i) {
-            double chord = pt_dist(prev, out.v[i]);
-            double sag = r - sqrt(locus_max(0.0, r * r - 0.25 * chord * chord));
-            expect_le_f(sag, eff_tol + 1e-9, "chord %zu sagitta=%g", i, sag);
-            prev = out.v[i];
+    double scale = curve_coord_scale_pts(ctrl, 3);
+    double eps = locus_max(1e-9, scale * 1e-11);
+    if (!curve_quad_clamped(p0, p1, p2, eff_tol, 0)) {
+        for (size_t i = 1; i <= 40; ++i) {
+            struct pt q = curve_eval_quad(p0, p1, p2, (double) i / 40.0);
+            double d = curve_dist_point_polyline(q, p0, out->v, out->len);
+            expect_le_f(d, eff_tol + eps, "sample %zu dist=%g", i, d);
         }
     }
 
@@ -136,21 +215,37 @@ static void curve_check_quad_case(
         struct test_loc loc,
         struct pt p0, struct pt p1, struct pt p2, double tol)
 {
-    test_scope_push(loc, "tol=%g", tol);
     locus_cleanup(arr_cleanup) pt_arr out = {0};
     curve_quad_to(&out, p0, p1, p2, tol);
+    curve_check_quad_out(loc, p0, p1, p2, tol, &out);
+}
 
-    if (!expect_ge(out.len, 1U)) goto out;
-    expect_le(out.len, (1U << curve_max_depth));
-    curve_check_all_finite(test_loc_here(), out.v, out.len);
-    curve_check_last(test_loc_here(), &out, p2);
+static void curve_check_cubic_out(
+        struct test_loc loc,
+        struct pt p0, struct pt c1, struct pt c2, struct pt p3, double tol,
+        const pt_arr *out)
+{
+    test_scope_push(loc, "tol=%g len=%zu", tol, out->len);
+    if (!expect_ge(out->len, 1U)) goto out;
+    expect_le(out->len, (1U << curve_max_depth));
+    curve_check_all_finite(test_loc_here(), out->v, out->len);
+    curve_check_last(test_loc_here(), out, p3);
+
+    struct pt ctrl[4] = { p0, c1, c2, p3 };
+    struct bbox hull = curve_ctrl_bbox(ctrl, 4);
+    for (size_t i = 0; i < out->len; ++i)
+        expect_f(bbox_contains(hull, out->v[i]), "vert %zu outside ctrl bbox", i);
 
     double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
-    if (out.len < (1U << curve_max_depth)) {
-        for (size_t i = 1; i <= 200; ++i) {
-            struct pt q = curve_eval_quad(p0, p1, p2, (double) i / 200.0);
-            double d = curve_dist_point_polyline(q, p0, out.v, out.len);
-            expect_le_f(d, eff_tol + 1e-9, "sample %zu dist=%g", i, d);
+    double scale = curve_coord_scale_pts(ctrl, 4);
+    double eps = locus_max(1e-9, scale * 1e-11);
+    if (!curve_cubic_clamped(p0, c1, c2, p3, eff_tol, 0)) {
+        // Wang bound max(||3*c1-2*p0-p3||, ||3*c2-p0-2*p3||) <= 16*tol bounds
+        // max curve-to-chord distance by 1/4 * 16 * tol = 4 * tol.
+        for (size_t i = 1; i <= 40; ++i) {
+            struct pt q = curve_eval_cubic(p0, c1, c2, p3, (double) i / 40.0);
+            double d = curve_dist_point_polyline(q, p0, out->v, out->len);
+            expect_le_f(d, 4.0 * eff_tol + eps, "sample %zu dist=%g", i, d);
         }
     }
 
@@ -162,24 +257,46 @@ static void curve_check_cubic_case(
         struct test_loc loc,
         struct pt p0, struct pt c1, struct pt c2, struct pt p3, double tol)
 {
-    test_scope_push(loc, "tol=%g", tol);
     locus_cleanup(arr_cleanup) pt_arr out = {0};
     curve_cubic_to(&out, p0, c1, c2, p3, tol);
+    curve_check_cubic_out(loc, p0, c1, c2, p3, tol, &out);
+}
 
-    if (!expect_ge(out.len, 1U)) goto out;
-    expect_le(out.len, (1U << curve_max_depth));
-    curve_check_all_finite(test_loc_here(), out.v, out.len);
-    curve_check_last(test_loc_here(), &out, p3);
+static void curve_check_ellipse_out(
+        struct test_loc loc,
+        struct pt center, double rx, double ry, double angle, double tol,
+        const pt_arr *out, size_t exp_n_exact)
+{
+    test_scope_push(loc, "rx=%g ry=%g angle=%g tol=%g", rx, ry, angle, tol);
+    if (!expect_ge(out->len, curve_ellipse_min)) goto out;
+    expect_le(out->len, curve_ellipse_max);
+    if (exp_n_exact) expect_eq(out->len, exp_n_exact);
+    curve_check_all_finite(test_loc_here(), out->v, out->len);
 
+    // Must be CW in Y-down (positive signed area).
+    expect_gt(curve_ring_signed_area(out->v, out->len), 0.0);
+
+    // Every vertex must lie on the rotated ellipse perimeter.
+    double ca = cos(angle);
+    double sa = sin(angle);
+    double c_scale = locus_max(1.0, locus_max(fabs(center.x), fabs(center.y)));
+    double r_min = locus_min(rx, ry);
+    double eq_eps = locus_max(1e-11, (c_scale * 1e-13) / locus_max(1e-12, r_min));
+    for (size_t i = 0; i < out->len; ++i) {
+        double dx = out->v[i].x - center.x;
+        double dy = out->v[i].y - center.y;
+        double lx = dx * ca + dy * sa;
+        double ly = -dx * sa + dy * ca;
+        double norm_r2 = (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry);
+        expect_near_f(norm_r2, 1.0, eq_eps, "vertex %zu", i);
+    }
+
+    // Sagitta error check when not clamped to curve_ellipse_max.
     double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
-    if (out.len < (1U << curve_max_depth)) {
-        // Wang bound max(||3*c1-2*p0-p3||, ||3*c2-p0-2*p3||) <= 16*tol bounds
-        // max curve-to-chord distance by 1/4 * 16 * tol = 4 * tol.
-        for (size_t i = 1; i <= 200; ++i) {
-            struct pt q = curve_eval_cubic(p0, c1, c2, p3, (double) i / 200.0);
-            double d = curve_dist_point_polyline(q, p0, out.v, out.len);
-            expect_le_f(d, 4.0 * eff_tol + 1e-9, "sample %zu dist=%g", i, d);
-        }
+    if (out->len < curve_ellipse_max) {
+        double r_max = locus_max(rx, ry);
+        double sag = r_max * (1.0 - cos(M_PI / (double) out->len));
+        expect_le(sag, eff_tol + 1e-11 * locus_max(1.0, r_max));
     }
 
   out:
@@ -191,40 +308,9 @@ static void curve_check_ellipse_case(
         struct pt center, double rx, double ry, double angle, double tol,
         size_t exp_n_exact)
 {
-    test_scope_push(loc, "rx=%g ry=%g angle=%g tol=%g", rx, ry, angle, tol);
     locus_cleanup(arr_cleanup) pt_arr out = {0};
     curve_ellipse(&out, center, rx, ry, angle, tol);
-
-    if (!expect_ge(out.len, curve_ellipse_min)) goto out;
-    expect_le(out.len, curve_ellipse_max);
-    if (exp_n_exact) expect_eq(out.len, exp_n_exact);
-    curve_check_all_finite(test_loc_here(), out.v, out.len);
-
-    // Must be CW in Y-down (positive signed area).
-    expect_gt(curve_ring_signed_area(out.v, out.len), 0.0);
-
-    // Every vertex must lie on the rotated ellipse perimeter.
-    double ca = cos(angle);
-    double sa = sin(angle);
-    for (size_t i = 0; i < out.len; ++i) {
-        double dx = out.v[i].x - center.x;
-        double dy = out.v[i].y - center.y;
-        double lx = dx * ca + dy * sa;
-        double ly = -dx * sa + dy * ca;
-        double norm_r2 = (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry);
-        expect_near_f(norm_r2, 1.0, 1e-11, "vertex %zu", i);
-    }
-
-    // Sagitta error check when not clamped to curve_ellipse_max.
-    double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
-    if (out.len < curve_ellipse_max) {
-        double r_max = locus_max(rx, ry);
-        double sag = r_max * (1.0 - cos(M_PI / (double) out.len));
-        expect_le(sag, eff_tol + 1e-12);
-    }
-
-  out:
-    test_scope_pop();
+    curve_check_ellipse_out(loc, center, rx, ry, angle, tol, &out, exp_n_exact);
 }
 
 
@@ -707,9 +793,9 @@ static struct pt curve_fuzz_pt(struct test_fuzz *fz, bool allow_bad)
 {
     if (allow_bad && test_fuzz_chance(fz, 1, 32)) {
         static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
-        return make_pt(
-                bad[test_fuzz_index(fz, array_len(bad))],
-                test_fuzz_f64(fz, -1000.0, 1000.0));
+        double v = bad[test_fuzz_index(fz, array_len(bad))];
+        double o = test_fuzz_f64(fz, -1000.0, 1000.0);
+        return test_fuzz_bool(fz) ? make_pt(v, o) : make_pt(o, v);
     }
     if (test_fuzz_chance(fz, 1, 16)) {
         static constexpr double scale[] = { 0.0, 1e-6, -1e-6, 1e6, -1e6 };
@@ -724,12 +810,55 @@ static struct pt curve_fuzz_pt(struct test_fuzz *fz, bool allow_bad)
 
 static double curve_fuzz_tol(struct test_fuzz *fz)
 {
-    uint64_t kind = test_fuzz_range(fz, 0, 7);
+    static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
+    uint64_t kind = test_fuzz_range(fz, 0, 8);
     if (kind == 0) return 0.0;
     if (kind == 1) return -1.0;
     if (kind == 2) return 1e-4;
-    if (kind == 3) return NAN;
+    if (kind == 3) return bad[test_fuzz_index(fz, array_len(bad))];
     return test_fuzz_f64(fz, 0.05, 10.0);
+}
+
+static double curve_fuzz_t(struct test_fuzz *fz)
+{
+    static constexpr double edge[] = { -0.5, 0.0, 1.0, 1.5, NAN, INFINITY, -INFINITY };
+    if (test_fuzz_chance(fz, 1, 5))
+        return edge[test_fuzz_index(fz, array_len(edge))];
+    return test_fuzz_f64(fz, 0.01, 0.99);
+}
+
+static void curve_fuzz_check_bulge_split(
+        struct pt p0, struct pt p1, double bulge, double tol, double t,
+        const pt_arr *whole, pt_arr *halves)
+{
+    struct pt sentinel = make_pt(42.0, 43.0);
+    struct pt mid = sentinel;
+    double ba = 7.0, bb = 8.0;
+    curve_bulge_split(p0, p1, bulge, t, nullptr, nullptr, nullptr);
+    curve_bulge_split(p0, p1, bulge, t, &mid, &ba, &bb);
+    if (!isfinite(t)) {
+        expect(pt_eq(mid, sentinel) && ba == 7.0 && bb == 8.0);
+        return;
+    }
+
+    expect(pt_finite(mid) && isfinite(ba) && isfinite(bb));
+    if (t <= 0.0) expect(pt_eq(mid, p0) && ba == 0.0);
+    if (t >= 1.0) expect(pt_eq(mid, p1) && bb == 0.0);
+
+    arr_clear(halves);
+    curve_bulge_to(halves, p0, mid, ba, tol);
+    curve_bulge_to(halves, mid, p1, bb, tol);
+    curve_check_all_finite(test_loc_here(), halves->v, halves->len);
+    if (halves->len) curve_check_last(test_loc_here(), halves, p1);
+    if (whole->len < 1024U) {
+        double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
+        double len = pt_dist(p0, p1);
+        double r = (fabs(bulge) >= 1e-6 && len > 0.0)
+            ? (len * 0.25) * (1.0 / fabs(bulge) + fabs(bulge))
+            : 0.0;
+        double max_dist = locus_max(eff_tol, r * 1e-9);
+        curve_check_split_equiv(test_loc_here(), p0, whole, halves, max_dist);
+    }
 }
 
 static void curve_fuzz_bulge(struct test_fuzz *fz, pt_arr *out)
@@ -739,32 +868,66 @@ static void curve_fuzz_bulge(struct test_fuzz *fz, pt_arr *out)
     double bulge = test_fuzz_chance(fz, 1, 16)
         ? (test_fuzz_bool(fz) ? 1e9 : -1e9)
         : test_fuzz_f64(fz, -5.0, 5.0);
+    if (test_fuzz_chance(fz, 1, 32)) bulge = NAN;
     double tol = curve_fuzz_tol(fz);
-    double t = test_fuzz_f64(fz, -0.25, 1.25);
+    double t = curve_fuzz_t(fz);
+    struct pt sentinel = make_pt(42.0, 43.0);
+
+    curve_bulge_to(nullptr, p0, p1, bulge, tol);
+    arr_clear(out);
+    arr_push(out, sentinel);
+    curve_bulge_to(out, p0, p1, bulge, tol);
+
+    if (!pt_finite(p0) || !pt_finite(p1) || !isfinite(bulge) || !isfinite(tol)) {
+        expect(out->len == 1U && pt_eq(out->v[0], sentinel));
+        return;
+    }
 
     arr_clear(out);
     curve_bulge_to(out, p0, p1, bulge, tol);
-    curve_check_all_finite(test_loc_here(), out->v, out->len);
+    bool is_arc = fabs(bulge) >= 1e-6 && pt_dist(p0, p1) > 0.0;
+    curve_check_bulge_out(test_loc_here(), p0, p1, bulge, tol, out, is_arc, false);
 
-    if (pt_finite(p0) && pt_finite(p1) && isfinite(bulge) && isfinite(tol)) {
-        expect_ge(out->len, 1U);
-        expect_le(out->len, 1024U);
-        if (out->len) curve_check_last(test_loc_here(), out, p1);
+    locus_cleanup(arr_cleanup) pt_arr halves = {0};
+    curve_fuzz_check_bulge_split(p0, p1, bulge, tol, t, out, &halves);
+}
 
-        struct pt mid = {0};
-        double ba = 0.0;
-        double bb = 0.0;
-        curve_bulge_split(p0, p1, bulge, t, &mid, &ba, &bb);
-        expect(pt_finite(mid));
-        expect(isfinite(ba));
-        expect(isfinite(bb));
-
-        arr_clear(out);
-        curve_bulge_to(out, p0, mid, ba, tol);
-        curve_bulge_to(out, mid, p1, bb, tol);
-        curve_check_all_finite(test_loc_here(), out->v, out->len);
-        if (out->len) curve_check_last(test_loc_here(), out, p1);
+static void curve_fuzz_check_quad_split(
+        struct pt p0, struct pt p1, struct pt p2, double tol, double t,
+        const pt_arr *whole, pt_arr *halves)
+{
+    struct pt sentinel = make_pt(42.0, 43.0);
+    struct pt a1 = sentinel, mid = sentinel, b1 = sentinel;
+    curve_quad_split(p0, p1, p2, t, nullptr, nullptr, nullptr);
+    curve_quad_split(p0, p1, p2, t, &a1, &mid, &b1);
+    if (!isfinite(t)) {
+        expect(pt_eq(a1, sentinel) && pt_eq(mid, sentinel) && pt_eq(b1, sentinel));
+        return;
     }
+
+    expect(pt_finite(a1) && pt_finite(mid) && pt_finite(b1));
+    struct pt ctrl[3] = { p0, p1, p2 };
+    double scale = curve_coord_scale_pts(ctrl, 3);
+    double tc = locus_bound(t, 0.0, 1.0);
+    struct pt eval_mid = curve_eval_quad(p0, p1, p2, tc);
+    expect_near(mid.x, eval_mid.x, locus_max(1e-11, scale * 1e-12));
+    expect_near(mid.y, eval_mid.y, locus_max(1e-11, scale * 1e-12));
+
+    arr_clear(halves);
+    curve_quad_to(halves, p0, a1, mid, tol);
+    curve_check_last(test_loc_here(), halves, mid);
+    curve_quad_to(halves, mid, b1, p2, tol);
+    curve_check_last(test_loc_here(), halves, p2);
+    double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
+    if (!curve_quad_clamped(p0, p1, p2, eff_tol, 0)) {
+        curve_check_split_equiv(
+                test_loc_here(), p0, whole, halves, locus_max(eff_tol, scale * 1e-11));
+    }
+
+    struct pt recon = curve_quad_from_midpoint(p0, p1, p2);
+    struct pt eval_half = curve_eval_quad(p0, recon, p2, 0.5);
+    expect_near(eval_half.x, p1.x, locus_max(1e-11, scale * 1e-12));
+    expect_near(eval_half.y, p1.y, locus_max(1e-11, scale * 1e-12));
 }
 
 static void curve_fuzz_quad(struct test_fuzz *fz, pt_arr *out)
@@ -773,20 +936,59 @@ static void curve_fuzz_quad(struct test_fuzz *fz, pt_arr *out)
     struct pt p1 = curve_fuzz_pt(fz, true);
     struct pt p2 = curve_fuzz_pt(fz, true);
     double tol = curve_fuzz_tol(fz);
-    double t = test_fuzz_f64(fz, -0.25, 1.25);
+    double t = curve_fuzz_t(fz);
+    struct pt sentinel = make_pt(42.0, 43.0);
+
+    curve_quad_to(nullptr, p0, p1, p2, tol);
+    arr_clear(out);
+    arr_push(out, sentinel);
+    curve_quad_to(out, p0, p1, p2, tol);
+
+    if (!pt_finite(p0) || !pt_finite(p1) || !pt_finite(p2) || !isfinite(tol)) {
+        expect(out->len == 1U && pt_eq(out->v[0], sentinel));
+        return;
+    }
 
     arr_clear(out);
     curve_quad_to(out, p0, p1, p2, tol);
-    curve_check_all_finite(test_loc_here(), out->v, out->len);
+    curve_check_quad_out(test_loc_here(), p0, p1, p2, tol, out);
 
-    if (pt_finite(p0) && pt_finite(p1) && pt_finite(p2) && isfinite(tol)) {
-        expect_ge(out->len, 1U);
-        expect_le(out->len, (1U << curve_max_depth));
-        if (out->len) curve_check_last(test_loc_here(), out, p2);
+    locus_cleanup(arr_cleanup) pt_arr halves = {0};
+    curve_fuzz_check_quad_split(p0, p1, p2, tol, t, out, &halves);
+}
 
-        struct pt a1, mid, b1;
-        curve_quad_split(p0, p1, p2, t, &a1, &mid, &b1);
-        expect(pt_finite(a1) && pt_finite(mid) && pt_finite(b1));
+static void curve_fuzz_check_cubic_split(
+        struct pt p0, struct pt c1, struct pt c2, struct pt p3, double tol, double t,
+        const pt_arr *whole, pt_arr *halves)
+{
+    struct pt sentinel = make_pt(42.0, 43.0);
+    struct pt a1 = sentinel, a2 = sentinel, mid = sentinel, b1 = sentinel, b2 = sentinel;
+    curve_cubic_split(p0, c1, c2, p3, t, nullptr, nullptr, nullptr, nullptr, nullptr);
+    curve_cubic_split(p0, c1, c2, p3, t, &a1, &a2, &mid, &b1, &b2);
+    if (!isfinite(t)) {
+        expect(pt_eq(mid, sentinel) && pt_eq(a1, sentinel) && pt_eq(b2, sentinel));
+        return;
+    }
+
+    expect(pt_finite(a1) && pt_finite(a2) && pt_finite(mid) &&
+           pt_finite(b1) && pt_finite(b2));
+    struct pt ctrl[4] = { p0, c1, c2, p3 };
+    double scale = curve_coord_scale_pts(ctrl, 4);
+    double tc = locus_bound(t, 0.0, 1.0);
+    struct pt eval_mid = curve_eval_cubic(p0, c1, c2, p3, tc);
+    expect_near(mid.x, eval_mid.x, locus_max(1e-11, scale * 1e-12));
+    expect_near(mid.y, eval_mid.y, locus_max(1e-11, scale * 1e-12));
+
+    arr_clear(halves);
+    curve_cubic_to(halves, p0, a1, a2, mid, tol);
+    curve_check_last(test_loc_here(), halves, mid);
+    curve_cubic_to(halves, mid, b1, b2, p3, tol);
+    curve_check_last(test_loc_here(), halves, p3);
+    double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
+    if (!curve_cubic_clamped(p0, c1, c2, p3, eff_tol, 0)) {
+        curve_check_split_equiv(
+                test_loc_here(), p0, whole, halves,
+                locus_max(4.0 * eff_tol, scale * 1e-11));
     }
 }
 
@@ -797,24 +999,26 @@ static void curve_fuzz_cubic(struct test_fuzz *fz, pt_arr *out)
     struct pt c2 = curve_fuzz_pt(fz, true);
     struct pt p3 = curve_fuzz_pt(fz, true);
     double tol = curve_fuzz_tol(fz);
-    double t = test_fuzz_f64(fz, -0.25, 1.25);
+    double t = curve_fuzz_t(fz);
+    struct pt sentinel = make_pt(42.0, 43.0);
+
+    curve_cubic_to(nullptr, p0, c1, c2, p3, tol);
+    arr_clear(out);
+    arr_push(out, sentinel);
+    curve_cubic_to(out, p0, c1, c2, p3, tol);
+
+    if (!pt_finite(p0) || !pt_finite(c1) || !pt_finite(c2) ||
+        !pt_finite(p3) || !isfinite(tol)) {
+        expect(out->len == 1U && pt_eq(out->v[0], sentinel));
+        return;
+    }
 
     arr_clear(out);
     curve_cubic_to(out, p0, c1, c2, p3, tol);
-    curve_check_all_finite(test_loc_here(), out->v, out->len);
+    curve_check_cubic_out(test_loc_here(), p0, c1, c2, p3, tol, out);
 
-    if (pt_finite(p0) && pt_finite(c1) && pt_finite(c2) &&
-        pt_finite(p3) && isfinite(tol))
-    {
-        expect_ge(out->len, 1U);
-        expect_le(out->len, (1U << curve_max_depth));
-        if (out->len) curve_check_last(test_loc_here(), out, p3);
-
-        struct pt a1, a2, mid, b1, b2;
-        curve_cubic_split(p0, c1, c2, p3, t, &a1, &a2, &mid, &b1, &b2);
-        expect(pt_finite(a1) && pt_finite(a2) && pt_finite(mid) &&
-               pt_finite(b1) && pt_finite(b2));
-    }
+    locus_cleanup(arr_cleanup) pt_arr halves = {0};
+    curve_fuzz_check_cubic_split(p0, c1, c2, p3, tol, t, out, &halves);
 }
 
 static void curve_fuzz_catmull(struct test_fuzz *fz, pt_arr *out)
@@ -829,39 +1033,76 @@ static void curve_fuzz_catmull(struct test_fuzz *fz, pt_arr *out)
 
     bool closed = test_fuzz_bool(fz);
     double tol = curve_fuzz_tol(fz);
+    struct pt sentinel = make_pt(42.0, 43.0);
+
+    curve_catmull_rom(nullptr, pts, len, closed, tol);
+    arr_clear(out);
+    arr_push(out, sentinel);
+    curve_catmull_rom(out, pts, len, closed, tol);
+
+    if (!len || !all_finite || !isfinite(tol)) {
+        expect(out->len == 1U && pt_eq(out->v[0], sentinel));
+        return;
+    }
 
     arr_clear(out);
     curve_catmull_rom(out, pts, len, closed, tol);
     curve_check_all_finite(test_loc_here(), out->v, out->len);
+    require(expect_ge(out->len, 1U));
+    expect(pt_eq(out->v[0], pts[0]));
 
-    if (len > 0 && all_finite && isfinite(tol))
-        expect_ge(out->len, 1U);
-    else
-        expect_eq(out->len, 0U);
+    for (size_t i = 0; i < len; ++i)
+        expect_f(curve_contains_pt(out, pts[i], 1e-12), "missing knot %zu", i);
+
+    const struct pt *last = arr_last(out);
+    require_not_null(last);
+    if (!closed) {
+        expect_le(pt_dist(*last, pts[len - 1]), 1e-24);
+    }
+    else if (len >= 2 && pt_dist(pts[len - 1], pts[0]) > 1e-24) {
+        expect(!pt_eq(*last, pts[0]));
+    }
+
+    // Tail deduplication when appending onto a buffer already ending at pts[0].
+    locus_cleanup(arr_cleanup) pt_arr app = {0};
+    arr_push(&app, pts[0]);
+    curve_catmull_rom(&app, pts, len, closed, tol);
+    expect_eq(app.len, out->len);
+    if (app.len == out->len && out->len >= 2)
+        expect(pt_eq(app.v[1], out->v[1]));
 }
 
 static void curve_fuzz_ellipse(struct test_fuzz *fz, pt_arr *out)
 {
+    static constexpr double bad[] = { 0.0, -5.0, NAN, INFINITY, -INFINITY };
     struct pt center = curve_fuzz_pt(fz, true);
-    double rx = test_fuzz_f64(fz, -50.0, 2000.0);
-    double ry = test_fuzz_f64(fz, -50.0, 2000.0);
-    double angle = test_fuzz_f64(fz, -10.0, 10.0);
+    double rx = test_fuzz_chance(fz, 1, 8)
+        ? bad[test_fuzz_index(fz, array_len(bad))]
+        : test_fuzz_f64(fz, 1.0, 2000.0);
+    double ry = test_fuzz_chance(fz, 1, 8)
+        ? bad[test_fuzz_index(fz, array_len(bad))]
+        : test_fuzz_f64(fz, 1.0, 2000.0);
+    double angle = test_fuzz_chance(fz, 1, 16)
+        ? bad[test_fuzz_index(fz, array_len(bad))]
+        : test_fuzz_f64(fz, -10.0, 10.0);
     double tol = curve_fuzz_tol(fz);
+    struct pt sentinel = make_pt(42.0, 43.0);
+
+    curve_ellipse(nullptr, center, rx, ry, angle, tol);
+    arr_clear(out);
+    arr_push(out, sentinel);
+    curve_ellipse(out, center, rx, ry, angle, tol);
+
+    if (!pt_finite(center) || !f64_is_pos(rx) || !f64_is_pos(ry) ||
+        !isfinite(angle) || !isfinite(tol))
+    {
+        expect(out->len == 1U && pt_eq(out->v[0], sentinel));
+        return;
+    }
 
     arr_clear(out);
     curve_ellipse(out, center, rx, ry, angle, tol);
-    curve_check_all_finite(test_loc_here(), out->v, out->len);
-
-    if (pt_finite(center) && f64_is_pos(rx) && f64_is_pos(ry) &&
-        isfinite(angle) && isfinite(tol))
-    {
-        expect_ge(out->len, curve_ellipse_min);
-        expect_le(out->len, curve_ellipse_max);
-        expect_gt(curve_ring_signed_area(out->v, out->len), 0.0);
-    }
-    else {
-        expect_eq(out->len, 0U);
-    }
+    curve_check_ellipse_out(test_loc_here(), center, rx, ry, angle, tol, out, 0);
 }
 
 static void t_curve_fuzz(void)
@@ -870,6 +1111,7 @@ static void t_curve_fuzz(void)
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
 
     while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
         switch (test_fuzz_range(&fz, 0, 4))
         {
         case 0: { curve_fuzz_bulge(&fz, &out); break; }
@@ -878,6 +1120,8 @@ static void t_curve_fuzz(void)
         case 3: { curve_fuzz_catmull(&fz, &out); break; }
         default: { curve_fuzz_ellipse(&fz, &out); break; }
         }
+        char err[128] = {0};
+        expect_eq(test_stderr_read(err, sizeof(err)), 0U);
     }
 }
 

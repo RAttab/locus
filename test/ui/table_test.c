@@ -230,16 +230,27 @@ struct table_fuzz_entry
 
 struct table_fuzz_state
 {
+    struct ui_panel *panel;
     struct ui_table table;
+    struct ui_widget thief;
     uint64_t next_id;
     struct table_fuzz_entry shadow[table_fuzz_cap];
     size_t shadow_len;
+    bool synced;
 };
 
 static bool table_fuzz_is_disabled(const struct table_fuzz_state *s, uint64_t id)
 {
     for (size_t i = 0; i < s->shadow_len; ++i) {
         if (s->shadow[i].id == id) return s->shadow[i].disabled;
+    }
+    return false;
+}
+
+static bool table_fuzz_exists(const struct table_fuzz_state *s, uint64_t id)
+{
+    for (size_t i = 0; i < s->shadow_len; ++i) {
+        if (s->shadow[i].id == id) return true;
     }
     return false;
 }
@@ -258,6 +269,14 @@ static void table_fuzz_check_invariants(
         expect_eq(t->scroll.y.off, 0);
     else
         expect_le(t->scroll.y.off, t->scroll.y.content - t->scroll.y.view);
+
+    if (s->synced)
+        expect_eq(t->scroll.y.content, (unit) t->rows.len * t->row_h);
+
+    if (t->selected) {
+        expect(table_fuzz_exists(s, t->selected));
+        expect(!table_fuzz_is_disabled(s, t->selected));
+    }
 
     if (t->sort_dir == ui_table_sort_none)
         expect_eq(t->sort_col, SIZE_MAX);
@@ -314,12 +333,20 @@ static void table_fuzz_op_add(struct test_fuzz *fz, struct table_fuzz_state *s)
     size_t n = test_fuzz_range(fz, 1, 4);
     for (size_t i = 0; i < n; ++i)
         table_fuzz_add_one(fz, s);
+    s->synced = false;
 }
 
 static void table_fuzz_op_render(struct test_fuzz *fz, struct table_fuzz_state *s)
 {
     ui_table_render(&s->table);
     ui_test_check_render_flush(test_loc_here());
+    if (s->table.w.w > 0 && s->table.w.h > 0) {
+        s->synced = true;
+        expect_eq(s->table.scroll.y.content, (unit) s->table.rows.len * s->table.row_h);
+    }
+    else {
+        s->synced = false;
+    }
 
     if (test_fuzz_chance(fz, 1, 3)) {
         unit off0 = s->table.scroll.y.off;
@@ -410,7 +437,7 @@ static void table_fuzz_op_key(struct test_fuzz *fz, struct table_fuzz_state *s)
     };
 
     if (test_fuzz_chance(fz, 3, 4))
-        ui_focus_acquire(nullptr, &s->table.w);
+        ui_focus_acquire(s->panel, &s->table.w);
 
     bool was_active = ui_widget_active(&s->table.w);
     uint64_t prev_sel = ui_table_selected(&s->table);
@@ -433,33 +460,65 @@ static void table_fuzz_op_key(struct test_fuzz *fz, struct table_fuzz_state *s)
 
 static void table_fuzz_op_scroll_and_mutate(struct test_fuzz *fz, struct table_fuzz_state *s)
 {
-    switch (test_fuzz_range(fz, 0, 7))
+    static constexpr double deltas[] = {
+        -5.0, -1.0, 0.0, 1.0, 5.0, -1e9, 1e9, NAN, INFINITY, -INFINITY,
+    };
+
+    switch (test_fuzz_range(fz, 0, 8))
     {
     case 0: {
         ev_inject_mouse(ui_test_rect_mid(s->table.w.r), true);
-        ev_inject_scroll(0.0, (double) test_fuzz_irange(fz, -5, 5));
+        ev_inject_scroll(0.0, deltas[test_fuzz_index(fz, array_len(deltas))]);
         (void) ui_table_event(&s->table);
         ev_inject_reset();
         break;
     }
     case 1: {
+        struct ui_table *t = &s->table;
+        unit x = t->w.x + locus_max(t->w.w - 4, (unit) 0);
+        unit y0 = t->w.y + t->header_h +
+            (unit) test_fuzz_irange(fz, 0, locus_max(t->w.h - t->header_h, (unit) 1));
+        unit y1 = t->w.y + (unit) test_fuzz_irange(fz, -20, t->w.h + 20);
+        ev_inject_mouse(make_pos(x, y0), true);
+        ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+        (void) ui_table_event(t);
+        if (test_fuzz_chance(fz, 1, 5)) {
+            ui_capture_set(&s->thief, ev_button_left);
+            ui_capture_release(&s->thief);
+        }
+        ev_inject_mouse(make_pos(x, y1), true);
+        (void) ui_table_event(t);
+        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+        (void) ui_table_event(t);
+        ev_inject_reset();
+        break;
+    }
+    case 2: {
         if (s->table.rows.len) {
             size_t idx = test_fuzz_index(fz, s->table.rows.len);
-            uint64_t id = s->table.rows.v[idx].user;
-            expect(ui_table_select(&s->table, id));
-            expect_eq(ui_table_selected(&s->table), id);
+            if (!s->table.rows.v[idx].disabled) {
+                uint64_t id = s->table.rows.v[idx].user;
+                expect(ui_table_select(&s->table, id));
+                expect_eq(ui_table_selected(&s->table), id);
+            }
         }
         break;
     }
-    case 2: { ui_table_deselect(&s->table); break; }
-    case 3: { ui_table_clear(&s->table); s->shadow_len = 0; break; }
+    case 3: { ui_table_deselect(&s->table); break; }
     case 4: {
+        ui_table_clear(&s->table);
+        ui_table_deselect(&s->table);
+        s->shadow_len = 0;
+        s->synced = false;
+        break;
+    }
+    case 5: {
         size_t col = test_fuzz_range(fz, 0, s->table.cols_len);
         enum ui_table_sort_dir dir = (enum ui_table_sort_dir) test_fuzz_range(fz, 0, 2);
         ui_table_set_sort(&s->table, col, dir);
         break;
     }
-    case 5: {
+    case 6: {
         static constexpr unit dims[] = { 0, 4, 24, 80, 200, 420 };
         s->table.w.r = make_rect(
                 10, 10,
@@ -467,7 +526,7 @@ static void table_fuzz_op_scroll_and_mutate(struct test_fuzz *fz, struct table_f
                 dims[test_fuzz_index(fz, array_len(dims))]);
         break;
     }
-    case 6: {
+    case 7: {
         if (test_fuzz_bool(fz)) ui_widget_disable(&s->table.w);
         else ui_widget_enable(&s->table.w);
         break;
@@ -500,12 +559,18 @@ static void t_table_fuzz(void)
 
         size_t cols_len = test_fuzz_range(&fz, 1, array_len(table_test_cols));
         struct table_fuzz_state s = {
+            .panel = ui_panel_alloc_menu(make_dim(120, 120)),
             .table = ui_table(
                     .cols = table_test_cols,
                     .cols_len = cols_len,
                     .sort_col = 0,
                     .sort_dir = (enum ui_table_sort_dir) test_fuzz_range(&fz, 0, 2)),
+            .thief = make_ui_widget(make_dim(10, 10)),
         };
+        require_not_null(s.panel);
+        ui_layout_build(s.panel) {
+            ui_item(&s.table, .w = ui_grow(1), .h = ui_grow(1));
+        }
         s.table.w.r = make_rect(
                 10, 10,
                 (unit) test_fuzz_range(&fz, 20, 400),
@@ -519,7 +584,9 @@ static void t_table_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 8, 48, table_fuzz_check_invariants);
 
-        ui_table_free(&s.table);
+        ui_capture_release(&s.thief);
+        ui_panel_free(s.panel);
+        ui_widget_free(&s.thief);
         ev_inject_reset();
         ui_test_check_teardown(test_loc_here());
     }

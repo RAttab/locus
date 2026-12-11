@@ -761,7 +761,7 @@ static void t_script_showcase_headless(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
-static void script_fuzz_one(const uint8_t *data, size_t len)
+static void script_fuzz_one(const uint8_t *data, size_t len, uint32_t default_dpi)
 {
     ux_reset();
     ev_inject_reset();
@@ -771,8 +771,17 @@ static void script_fuzz_one(const uint8_t *data, size_t len)
     require_not_null(buf);
     if (len && data) memcpy(buf, data, len);
 
-    (void) ux_script_run_mem("fuzz.cfg", buf, len, 0);
+    bool ok = ux_script_run_mem("fuzz.cfg", buf, len, default_dpi);
     mem_free(buf);
+
+    ux_test_check_stderr(test_loc_here(), ok);
+
+    engine_step();
+    ux_test_check_state(test_loc_here());
+
+    ux_reset();
+    ev_inject_reset();
+    ux_test_check_reset(test_loc_here());
 }
 
 static void t_script_fuzz(void)
@@ -789,22 +798,39 @@ static void t_script_fuzz(void)
         "(text \"abc\\n\")",
         "(scroll (0.5 -1.5))",
         "(ux.hide toolbar) (ux.show toolbar)",
+        "(ux.toggle showcase) (ux.toggle light) (frame)",
+        "(ux.show showcase left) (ux.show light back) (ux.reset) (frame)",
+        "(ux.show showcase left) (click left (pos showcase.apply)) (press tab) (frame)",
+        "(ux.show showcase left) (click left (pos showcase.tab_lists)) (mouse (pos showcase.list)) (scroll (0 -2))",
+        "(ux.show showcase left) (click left (pos showcase.falloff)) (press escape)",
+        "(ux.show showcase left) (click left (pos showcase.tab_dialogs)) (click left (pos showcase.open_confirm)) (press escape)",
+        "(ux.show light back) (click left (pos light.sun)) (drag left (pos light.canvas (-20 -10)) (pos light.canvas (20 10)) 2)",
+        "; comment line\n(click left (pos \"toolbar.showcase\")) ; inline comment\n(mouse (pos \"showcase.name\" (2 -1)))",
+        "(shot \"out.png\" 150)",
         "(click left (pos toolbar.save))",
         "(press space shift)",
         "(drag left (0 0) (20 20) 2)",
         "(frame 2)",
     };
 
+    static constexpr uint32_t dpi_opts[] = { 0, 96, 150, 300 };
+
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
     while (test_fuzz_next(&fz)) {
+        // Periodically reset font atlas state across persistent AFL iterations.
+        if (fz.iter > 0 && (fz.iter % 64) == 0) {
+            ux_test_end();
+            ux_test_begin();
+        }
+
         const uint8_t *in = nullptr;
         size_t len = 0;
         if (test_fuzz_input(&fz, &in, &len)) {
-            script_fuzz_one(in, len);
+            script_fuzz_one(in, len, 0);
             continue;
         }
 
-        uint8_t buf[256] = {0};
+        uint8_t buf[512] = {0};
         if (test_fuzz_bool(&fz)) {
             const char *seed = corpus[test_fuzz_index(&fz, array_len(corpus))];
             len = strlen(seed);
@@ -816,7 +842,8 @@ static void t_script_fuzz(void)
             test_fuzz_bytes(&fz, buf, len);
         }
 
-        script_fuzz_one(buf, len);
+        uint32_t default_dpi = dpi_opts[test_fuzz_index(&fz, array_len(dpi_opts))];
+        script_fuzz_one(buf, len, default_dpi);
     }
 
     ux_test_end();

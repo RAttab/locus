@@ -8,6 +8,34 @@
 // helpers
 // -----------------------------------------------------------------------------
 
+static void tri_check_centroid(
+        const struct poly *poly,
+        size_t tri_idx,
+        struct pt a,
+        struct pt b,
+        struct pt c,
+        double o)
+{
+    double max_x = locus_max(fabs(a.x), locus_max(fabs(b.x), fabs(c.x)));
+    double max_y = locus_max(fabs(a.y), locus_max(fabs(b.y), fabs(c.y)));
+    double coord_scale = locus_max(1.0, locus_max(max_x, max_y));
+    double max_edge = locus_max(pt_dist(a, b), locus_max(pt_dist(b, c), pt_dist(c, a)));
+    // Anchor centroid at `a` to preserve precision when |coord| is large, and
+    // skip sub-precision slivers whose height <= ~8 ULPs where no representable
+    // double centroid exists strictly inside all three edges.
+    if (max_edge <= 0.0 || (o / max_edge) <= 8.0 * DBL_EPSILON * coord_scale) return;
+
+    struct pt cen = make_pt(
+            a.x + ((b.x - a.x) + (c.x - a.x)) / 3.0,
+            a.y + ((b.y - a.y) + (c.y - a.y)) / 3.0);
+    if (pt_orient(a, b, cen) > 0.0 &&
+        pt_orient(b, c, cen) > 0.0 &&
+        pt_orient(c, a, cen) > 0.0) {
+        expect_f(poly_contains(poly, cen),
+                "tri %zu centroid (%g,%g) outside poly", tri_idx, cen.x, cen.y);
+    }
+}
+
 static void tri_check_valid_mesh(
         struct test_loc loc,
         const struct poly *poly,
@@ -22,9 +50,11 @@ static void tri_check_valid_mesh(
     expect_gt(mesh->elems.len, 0U);
     expect_eq(mesh->elems.len % 3, 0U);
 
+    struct bbox pb = poly_bounds(poly);
     for (size_t i = 0; i < mesh->verts.len; ++i) {
         struct mesh_vert v = mesh->verts.v[i];
         expect_f(pt_finite(mesh_vert_pt(v)), "non-finite vert %zu", i);
+        expect_f(bbox_contains(pb, mesh_vert_pt(v)), "vert %zu outside poly_bounds", i);
         expect_f(f64_all_finite((double) v.u, (double) v.v, (double) v.edge),
                 "non-finite uv/edge vert %zu", i);
         expect_near(v.edge, 0.0, 0.0);
@@ -51,32 +81,10 @@ static void tri_check_valid_mesh(
         double o = pt_orient(a, b, c);
         expect_ge_f(o, -1e-9, "inverted tri %zu orient=%g", i / 3, o);
         area_sum += 0.5 * fabs(o);
-
-        if (check_centroids && o > 1e-10) {
-            double max_x = locus_max(fabs(a.x), locus_max(fabs(b.x), fabs(c.x)));
-            double max_y = locus_max(fabs(a.y), locus_max(fabs(b.y), fabs(c.y)));
-            double coord_scale = locus_max(1.0, locus_max(max_x, max_y));
-            double max_edge = locus_max(pt_dist(a, b), locus_max(pt_dist(b, c), pt_dist(c, a)));
-            // Anchor centroid at `a` to preserve precision when |coord| is large, and
-            // skip sub-precision slivers whose height <= ~8 ULPs where no representable
-            // double centroid exists strictly inside all three edges.
-            if (max_edge > 0.0 && (o / max_edge) > 8.0 * DBL_EPSILON * coord_scale) {
-                struct pt cen = make_pt(
-                        a.x + ((b.x - a.x) + (c.x - a.x)) / 3.0,
-                        a.y + ((b.y - a.y) + (c.y - a.y)) / 3.0);
-                if (pt_orient(a, b, cen) > 0.0 &&
-                    pt_orient(b, c, cen) > 0.0 &&
-                    pt_orient(c, a, cen) > 0.0) {
-                    expect_f(poly_contains(poly, cen),
-                            "tri %zu centroid (%g,%g) outside poly", i / 3, cen.x, cen.y);
-                }
-            }
-        }
+        if (check_centroids && o > 1e-10) tri_check_centroid(poly, i / 3, a, b, c, o);
     }
 
-    if (check_area)
-        expect_near(area_sum, poly_area(poly), area_eps);
-
+    if (check_area) expect_near(area_sum, poly_area(poly), area_eps);
     test_scope_pop();
 }
 
@@ -1018,6 +1026,65 @@ static void t_tri_precision_and_bridging_regression(void)
         expect(poly_triangulate(&p, &mesh));
         tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-9, true);
     }
+
+    // 18. Hole rightmost vertex K touching the interior of a diagonal outer
+    //     edge (P -> Q) at rational coordinates whose normalized ray intersection
+    //     rounds 1-2 ULPs left of K.x: tri_find_hole_edge_touch() must splice K
+    //     into (P -> Q) instead of returning tri_nil and silently dropping the hole.
+    {
+        static const struct pt c0_outer[] = {
+            { 100.0, 0.0 }, { 10.0, 70.0 }, { 0.0, 0.0 },
+        };
+        static const struct pt c0_hole[] = {
+            { 20.0, 20.0 }, { 20.0, 40.0 }, { 430.0 / 7.0, 30.0 },
+        };
+        static const struct pt c1_outer[] = {
+            { 80.0, 0.0 }, { 10.0, 90.0 }, { 0.0, 0.0 },
+        };
+        static const struct pt c1_hole[] = {
+            { 15.0, 20.0 }, { 15.0, 45.0 }, { 163.0 / 3.0, 33.0 },
+        };
+        const struct {
+            const struct pt *outer;
+            const struct pt *hole;
+        } cases[] = {
+            { c0_outer, c0_hole },
+            { c1_outer, c1_hole },
+        };
+        for (size_t i = 0; i < array_len(cases); ++i) {
+            locus_cleanup(poly_free) struct poly p = {0};
+            poly_add_ring(&p, cases[i].outer, 3, poly_ring_outer);
+            poly_add_ring(&p, cases[i].hole, 3, poly_ring_hole);
+
+            locus_cleanup(mesh_free) struct mesh mesh = {0};
+            expect(poly_triangulate(&p, &mesh));
+            tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-6, true);
+        }
+    }
+
+    // 19. AFL++ round 1 (tri_fuzz id:000000): hairline polygon near 2^31 whose
+    //     half_span / 2^30 is smaller than world double ULP; poly_clean() must
+    //     use a power-of-2 ULP-safe bool_grid so unquantization stays 0-ULP exact
+    //     and does not fold edges or invert centroid containment.
+    {
+        static const struct pt pts[] = {
+            { 2147483897.0196061, 2147483897.019608 },
+            { 2147483896.9525871, 2147483308.8944631 },
+            { 2147483897.0195827, 2147483459.6416781 },
+            { 2147483897.0196061, 2147483897.019608 },
+            { 2147483897.0193462, 2147483308.7846918 },
+            { 2147483897.019608, 2147483897.019608 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        locus_cleanup(poly_free) struct poly clean = {0};
+        poly_add_ring(&p, pts, array_len(pts), poly_ring_outer);
+        expect(poly_clean(&p, &clean));
+        expect_gt(clean.rings.len, 0U);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&clean, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &clean, &mesh, true, 1e-2, true);
+    }
 }
 
 
@@ -1025,83 +1092,293 @@ static void t_tri_precision_and_bridging_regression(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
-static struct pt tri_fuzz_pt(struct test_fuzz *fz, double base)
+static bool tri_fuzz_near_edge(
+        const struct poly *poly, const struct mesh *mesh, struct pt q, double eps)
+{
+    for (size_t i = 0; i + 2 < mesh->elems.len; i += 3) {
+        struct pt a = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i]]);
+        struct pt b = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 1]]);
+        struct pt c = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 2]]);
+        if (geom_test_pt_seg_dist(q, a, b) <= eps ||
+            geom_test_pt_seg_dist(q, b, c) <= eps ||
+            geom_test_pt_seg_dist(q, c, a) <= eps)
+            return true;
+    }
+    for (size_t r = 0; r < poly->rings.len; ++r) {
+        struct poly_ring ring = poly->rings.v[r];
+        for (uint32_t j = 0; j < ring.len; ++j) {
+            struct pt a = poly->verts.v[ring.off + j];
+            struct pt b = poly->verts.v[ring.off + ((j + 1 == ring.len) ? 0 : (j + 1))];
+            if (geom_test_pt_seg_dist(q, a, b) <= eps) return true;
+        }
+    }
+    return false;
+}
+
+static size_t tri_fuzz_tri_hits(const struct mesh *mesh, struct pt q)
+{
+    size_t hits = 0;
+    for (size_t i = 0; i + 2 < mesh->elems.len; i += 3) {
+        struct pt a = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i]]);
+        struct pt b = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 1]]);
+        struct pt c = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 2]]);
+        if (pt_orient(a, b, c) >= 0.0) {
+            if (pt_orient(a, b, q) >= 0.0 &&
+                pt_orient(b, c, q) >= 0.0 &&
+                pt_orient(c, a, q) >= 0.0)
+                hits++;
+        }
+        else if (pt_orient(a, c, q) >= 0.0 &&
+                 pt_orient(c, b, q) >= 0.0 &&
+                 pt_orient(b, a, q) >= 0.0) {
+            hits++;
+        }
+    }
+    return hits;
+}
+
+static void tri_fuzz_check_coverage_and_uv(
+        struct test_loc loc, struct test_fuzz *fz,
+        const struct poly *poly, struct mesh *mesh)
+{
+    test_scope_push(loc, "verts=%zu elems=%zu", mesh->verts.len, mesh->elems.len);
+    struct bbox bb = poly_bounds(poly);
+    double cscale = fmax(1.0, fmax(fmax(fabs(bb.x0), fabs(bb.x1)),
+            fmax(fabs(bb.y0), fabs(bb.y1))));
+    double span = fmax(bbox_w(bb), bbox_h(bb));
+    double eps = fmax(1e-7 * fmax(1.0, span), 1e-10 * cscale);
+
+    for (size_t s = 0; s < 16; ++s) {
+        double fx = (s < 8)
+            ? (((double) (s % 4) + 0.5) / 4.0)
+            : test_fuzz_f64(fz, 0.02, 0.98);
+        double fy = (s < 8)
+            ? (((double) (s / 4) + 0.5) / 2.0)
+            : test_fuzz_f64(fz, 0.02, 0.98);
+        struct pt q = make_pt(
+                bb.x0 + fx * bbox_w(bb),
+                bb.y0 + fy * bbox_h(bb));
+        if (tri_fuzz_near_edge(poly, mesh, q, eps)) continue;
+
+        size_t exp_hits = poly_contains(poly, q) ? 1U : 0U;
+        size_t got_hits = tri_fuzz_tri_hits(mesh, q);
+        expect_eq_f(got_hits, exp_hits, "q=(%g,%g) poly_contains=%zu",
+                q.x, q.y, exp_hits);
+    }
+
+    mesh_uv(mesh, (struct mesh_tile) {0});
+    for (size_t i = 0; i < mesh->verts.len; ++i) {
+        struct mesh_vert v = mesh->verts.v[i];
+        expect(isfinite(v.u) && isfinite(v.v));
+        expect_ge(v.u, -1e-6f);
+        expect_le(v.u, 1.0f + 1e-6f);
+        expect_ge(v.v, -1e-6f);
+        expect_le(v.v, 1.0f + 1e-6f);
+    }
+
+    mesh_uv(mesh, (struct mesh_tile) {
+        .x = bb.x0, .y = bb.y0, .w = fmax(1e-4, span * 0.25),
+        .h = fmax(1e-4, span * 0.25), .angle = 0.45f,
+    });
+    for (size_t i = 0; i < mesh->verts.len; ++i)
+        expect(isfinite(mesh->verts.v[i].u) && isfinite(mesh->verts.v[i].v));
+
+    test_scope_pop();
+}
+
+static void tri_fuzz_add_scaled_ring(
+        struct poly *p, const struct pt *pts, size_t len,
+        double base_x, double base_y, double scale,
+        bool reverse, enum poly_ring_role role)
+{
+    uint32_t idx = poly_begin_ring(p, role);
+    for (size_t i = 0; i < len; ++i) {
+        size_t src = reverse ? (len - 1 - i) : i;
+        poly_push(p, make_pt(base_x + pts[src].x * scale, base_y + pts[src].y * scale));
+    }
+    p->rings.v[idx].len = (uint32_t) len;
+}
+
+static void tri_fuzz_build_l_shape(
+        struct test_fuzz *fz, struct poly *p, double base, double scale, bool use_auto)
+{
+    enum poly_ring_role r_outer = use_auto ? poly_ring_auto : poly_ring_outer;
+    enum poly_ring_role r_hole = use_auto ? poly_ring_auto : poly_ring_hole;
+
+    static const struct pt l_outer[] = {
+        { 0.0, 0.0 }, { 400.0, 0.0 }, { 400.0, 120.0 },
+        { 200.0, 120.0 }, { 200.0, 320.0 }, { 0.0, 320.0 },
+    };
+    tri_fuzz_add_scaled_ring(
+            p, l_outer, array_len(l_outer), base, base, scale,
+            use_auto && test_fuzz_bool(fz), r_outer);
+
+    static const struct pt hole[] = {
+        { 30.0, 30.0 }, { 30.0, 280.0 }, { 160.0, 280.0 }, { 160.0, 30.0 },
+    };
+    tri_fuzz_add_scaled_ring(
+            p, hole, array_len(hole), base, base, scale,
+            use_auto && test_fuzz_bool(fz), r_hole);
+
+    if (test_fuzz_bool(fz)) {
+        static const struct pt island[] = {
+            { 60.0, 80.0 }, { 130.0, 80.0 }, { 130.0, 220.0 }, { 60.0, 220.0 },
+        };
+        tri_fuzz_add_scaled_ring(
+                p, island, array_len(island), base, base, scale,
+                use_auto && test_fuzz_bool(fz), r_outer);
+    }
+}
+
+static void tri_fuzz_build_rect_holes(
+        struct test_fuzz *fz, struct poly *p, double base, double scale, bool use_auto)
+{
+    enum poly_ring_role r_outer = use_auto ? poly_ring_auto : poly_ring_outer;
+    enum poly_ring_role r_hole = use_auto ? poly_ring_auto : poly_ring_hole;
+
+    static const struct pt rect[] = {
+        { 0.0, 0.0 }, { 400.0, 0.0 }, { 400.0, 300.0 }, { 0.0, 300.0 },
+    };
+    tri_fuzz_add_scaled_ring(
+            p, rect, array_len(rect), base, base, scale,
+            use_auto && test_fuzz_bool(fz), r_outer);
+
+    size_t nholes = test_fuzz_len(fz, 1, 4);
+    for (size_t h = 0; h < nholes; ++h) {
+        double cx = base + (55.0 + (double) h * 90.0) * scale;
+        double cy = base + test_fuzz_f64(fz, 60.0, 240.0) * scale;
+        double rx = test_fuzz_f64(fz, 16.0, 26.0) * scale;
+        double ry = test_fuzz_f64(fz, 16.0, 26.0) * scale;
+        if (test_fuzz_chance(fz, 1, 3)) {
+            double tol = (test_fuzz_chance(fz, 1, 3) ? 0.05 : 0.5) * scale;
+            poly_add_ellipse(p, make_pt(cx, cy), rx, ry, 0.2, tol, r_hole);
+        }
+        else {
+            poly_add_rect(p, cx - rx, cy - ry, 2.0 * rx, 2.0 * ry, r_hole);
+        }
+        if (h == 0 && test_fuzz_bool(fz)) {
+            poly_add_rect(p, cx - 0.5 * rx, cy - 0.5 * ry, rx, ry, r_outer);
+            if (test_fuzz_bool(fz)) {
+                poly_add_rect(p, cx - 0.2 * rx, cy - 0.2 * ry,
+                        0.4 * rx, 0.4 * ry, r_hole);
+            }
+        }
+    }
+}
+
+static void tri_fuzz_build_structured(
+        struct test_fuzz *fz, struct poly *p, double *out_eps)
+{
+    uint64_t s_kind = test_fuzz_range(fz, 0, 5);
+    double scale = (s_kind == 0) ? 1e-5 : 1.0;
+    double base = (s_kind == 1)
+        ? (test_fuzz_bool(fz) ? 1e9 : (double) (1ULL << 31))
+        : (s_kind == 0 ? 0.0 : test_fuzz_f64(fz, -200.0, 200.0));
+    bool use_auto = test_fuzz_bool(fz);
+
+    if (test_fuzz_bool(fz)) tri_fuzz_build_l_shape(fz, p, base, scale, use_auto);
+    else tri_fuzz_build_rect_holes(fz, p, base, scale, use_auto);
+
+    double cscale = fmax(1.0, fabs(base) + 400.0 * scale);
+    double span = 400.0 * scale;
+    *out_eps = fmax(1e-16, fmax(poly_area(p) * 1e-8, 32.0 * DBL_EPSILON * cscale * span));
+}
+
+static struct pt tri_fuzz_pt(struct test_fuzz *fz, double base, double scale)
 {
     if (test_fuzz_chance(fz, 1, 64)) {
         static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
-        return make_pt(
-                bad[test_fuzz_index(fz, array_len(bad))],
-                test_fuzz_f64(fz, -100.0, 100.0));
+        double v = bad[test_fuzz_index(fz, array_len(bad))];
+        double o = test_fuzz_f64(fz, -100.0, 100.0);
+        return test_fuzz_bool(fz) ? make_pt(v, o) : make_pt(o, v);
     }
     if (test_fuzz_chance(fz, 1, 16)) {
         return make_pt(
-                base + test_fuzz_f64(fz, -1e-4, 1e-4),
-                base + test_fuzz_f64(fz, -1e-4, 1e-4));
+                base + test_fuzz_f64(fz, -1e-4, 1e-4) * scale,
+                base + test_fuzz_f64(fz, -1e-4, 1e-4) * scale);
     }
     return make_pt(
-            base + test_fuzz_f64(fz, -500.0, 500.0),
-            base + test_fuzz_f64(fz, -500.0, 500.0));
+            base + test_fuzz_f64(fz, -500.0, 500.0) * scale,
+            base + test_fuzz_f64(fz, -500.0, 500.0) * scale);
 }
 
-static void tri_fuzz_one(struct test_fuzz *fz, struct poly *p, struct mesh *mesh)
+static void tri_fuzz_seed_mesh(struct mesh *mesh)
 {
-    poly_clear(p);
+    mesh_clear(mesh);
+    arr_push(&mesh->verts, (struct mesh_vert) { .x = 1.0, .y = 1.0 });
+    arr_push(&mesh->elems, 0U);
+    mesh->edge_aa = true;
+}
 
+static void tri_fuzz_random(struct test_fuzz *fz, struct poly *p, struct mesh *mesh)
+{
     static constexpr enum poly_ring_role roles[] = {
         poly_ring_auto, poly_ring_outer, poly_ring_hole,
     };
 
-    double base = test_fuzz_chance(fz, 1, 8) ? (double) (1ULL << 31) : 0.0;
+    uint64_t s_kind = test_fuzz_range(fz, 0, 5);
+    double scale = (s_kind == 0) ? 1e-5 : 1.0;
+    double base = (s_kind == 1) ? (double) (1ULL << 31) : 0.0;
     bool injected_nonfinite = false;
-
-    if (test_fuzz_chance(fz, 1, 3)) {
-        // Structured room with strictly disjoint holes to verify bridging + Morton + area.
-        poly_add_rect(p, base, base, 400.0, 300.0, poly_ring_outer);
-        size_t nholes = test_fuzz_len(fz, 1, 4);
-        for (size_t h = 0; h < nholes; ++h) {
-            double cx = base + 55.0 + (double) h * 90.0;
-            double cy = base + test_fuzz_f64(fz, 55.0, 245.0);
-            double rx = test_fuzz_f64(fz, 10.0, 26.0);
-            double ry = test_fuzz_f64(fz, 10.0, 26.0);
-            if (test_fuzz_chance(fz, 1, 4)) {
-                double tol = test_fuzz_chance(fz, 1, 4) ? 0.05 : 0.5;
-                poly_add_ellipse(
-                        p, make_pt(cx, cy), rx, ry, 0.2, tol, poly_ring_hole);
-            }
-            else {
-                poly_add_rect(p, cx - rx, cy - ry, 2.0 * rx, 2.0 * ry, poly_ring_hole);
-            }
-        }
-        if (poly_triangulate(p, mesh))
-            tri_check_valid_mesh(test_loc_here(), p, mesh, true, 1e-3, true);
-        return;
-    }
 
     size_t rings = test_fuzz_len(fz, 0, 5);
     for (size_t r = 0; r < rings; ++r) {
         enum poly_ring_role role = roles[test_fuzz_index(fz, array_len(roles))];
         uint32_t idx = poly_begin_ring(p, role);
-        size_t n = test_fuzz_len(fz, 0, 32);
+        size_t n = test_fuzz_len(fz, 0, 24);
         for (size_t i = 0; i < n; ++i) {
-            struct pt pt = tri_fuzz_pt(fz, base);
-            if (p->rings.v[idx].len > 0 && pt_finite(pt) && test_fuzz_chance(fz, 1, 8)) {
+            struct pt pt = tri_fuzz_pt(fz, base, scale);
+            if (p->rings.v[idx].len > 0 && pt_finite(pt) && test_fuzz_chance(fz, 1, 8))
                 pt = p->verts.v[p->rings.v[idx].off + p->rings.v[idx].len - 1];
-            }
             if (!pt_finite(pt)) injected_nonfinite = true;
             arr_push(&p->verts, pt);
             p->rings.v[idx].len++;
         }
     }
 
+    tri_fuzz_seed_mesh(mesh);
     bool ok = poly_triangulate(p, mesh);
     if (injected_nonfinite) expect(!ok);
     if (ok) {
         tri_check_valid_mesh(test_loc_here(), p, mesh, false, 0.0, false);
     }
     else {
-        expect_eq(mesh->verts.len, 0U);
-        expect_eq(mesh->elems.len, 0U);
+        expect(mesh->verts.len == 0U && mesh->elems.len == 0U && !mesh->edge_aa);
     }
+
+    if (!injected_nonfinite && test_fuzz_bool(fz)) {
+        locus_cleanup(poly_free) struct poly clean = {0};
+        if (poly_clean(p, &clean) && clean.rings.len > 0 && poly_area(&clean) > 0.0) {
+            locus_cleanup(mesh_free) struct mesh cmesh = {0};
+            if (expect(poly_triangulate(&clean, &cmesh))) {
+                struct bbox cbb = poly_bounds(&clean);
+                double cscale = fmax(1.0, fabs(base) + 500.0 * scale);
+                double span = fmax(bbox_w(cbb), bbox_h(cbb));
+                double eps = fmax(1e-16, fmax(poly_area(&clean) * 1e-6,
+                        32.0 * DBL_EPSILON * cscale * span));
+                tri_check_valid_mesh(test_loc_here(), &clean, &cmesh, true, eps, true);
+                tri_fuzz_check_coverage_and_uv(test_loc_here(), fz, &clean, &cmesh);
+            }
+        }
+    }
+}
+
+static void tri_fuzz_one(struct test_fuzz *fz, struct poly *p, struct mesh *mesh)
+{
+    poly_clear(p);
+    if (test_fuzz_chance(fz, 1, 3)) {
+        double area_eps = 1e-3;
+        tri_fuzz_build_structured(fz, p, &area_eps);
+        tri_fuzz_seed_mesh(mesh);
+        expect(poly_triangulate(p, mesh));
+        if (mesh->elems.len > 0U) {
+            tri_check_valid_mesh(test_loc_here(), p, mesh, true, area_eps, true);
+            tri_fuzz_check_coverage_and_uv(test_loc_here(), fz, p, mesh);
+        }
+        return;
+    }
+
+    tri_fuzz_random(fz, p, mesh);
 }
 
 static void t_tri_fuzz(void)
@@ -1113,6 +1390,8 @@ static void t_tri_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         tri_fuzz_one(&fz, &p, &mesh);
+        char err[128] = {0};
+        expect_eq(test_stderr_read(err, sizeof(err)), 0U);
     }
 }
 

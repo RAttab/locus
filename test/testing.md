@@ -263,3 +263,43 @@ int main(int argc, char **argv)
   so `--seed <S> --iters <k + 1>` replays iteration `k` identically. Clear
   captured `stderr` via `test_stderr_clear()` at the top of negative-path
   iterations so failure output contains only the failing iteration's logs.
+
+### Semantic Invariants (Beyond Crash-Only)
+
+Fuzz cases must assert concrete behavioral invariants—not just crash/sanitizer
+freedom:
+
+- **Differential & shadow models**: Pair stateful containers (`avl`, `bits`,
+  `hset`, `htable`, `ring`, `strbuf`), UI state machines (`focus`, `menu`,
+  `list`, `table`, `tabs`, `tree`), and lexers/codecs (`token`, `color`) with a
+  simple reference model. Verify full parity periodically mid-run (not only at
+  end of iteration) so transient corruption is not masked by later ops.
+- **Round-trip, algebraic, & metamorphic checks**:
+  - *Parsers & codecs*: Synthesize valid inputs -> format/encode -> parse/decode
+    -> verify structural/pixel equality, plus format -> parse -> re-format
+    idempotency.
+  - *Geometry*: Enforce algebraic identities (commutativity, inclusion-exclusion,
+    self-ops), point-containment or independent ray-sweep oracles (not just area
+    sums), flatness/sagitta accuracy, non-negative triangle winding, and
+    `poly_clean` idempotency across `1e-5`, normal, and `1e9`/`2^31` scales.
+  - *UI & renderer*: Assert solve/render idempotency, hidden subtrees clearing
+    rects to `rect_nil()`, sibling monotonicity/non-overlap, `ui_scroll` bounds,
+    `render_cmd` coalescing, clip containment, and zero-area clip suppression.
+- **Strict `stderr` & error-latching**: Never swallow `stderr` mid-iteration.
+  Assert `test_stderr_read(...) == 0` on valid paths (or only expected `<inf> `
+  lines in headless GL/UX paths), and verify failed paths emit diagnostic
+  `stderr`, latch error state, and leave outputs cleanly zeroed (even when
+  pre-populated).
+- **Balanced stacks, lifecycle, & aliasing**: Assert balanced render stacks
+  (`render_layer_push(1) == 0`), `glGetError() == GL_NO_ERROR` in GL harnesses,
+  post-`*_free()` zeroing & double-free safety, self-aliasing (`out == in`),
+  and clean post-teardown global state (`ui_test_check_globals()`,
+  `ui_test_check_render_flush()`, `ui_test_check_measure()`, and
+  `ui_test_check_teardown()`—no lingering capture, focus, overlay, tooltip, or
+  clipboard).
+- **Realistic stress & persistent-loop hygiene**: Attach UI widgets to a layout
+  tree (`ui_panel` + `ui_layout_build`) when fuzzing `ui_widget_visible()` so
+  hide/show actually exercises deactivation; include multi-event same-frame
+  bursts and `NaN`/`±INF`/zero-dim/huge-dim edges; bound cumulative caches
+  (`fonts.atlas`) and clean temporary subdirectories between iterations so
+  `__AFL_LOOP(10000)` never exhausts fixed arenas or leaks disk state.

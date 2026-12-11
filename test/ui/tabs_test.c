@@ -425,11 +425,21 @@ struct tabs_fuzz_entry
 
 struct tabs_fuzz_state
 {
+    struct ui_panel *panel;
     struct ui_tabs tabs;
     uint64_t next_id;
     struct tabs_fuzz_entry shadow[tabs_fuzz_cap];
     size_t shadow_len;
+    bool allow_invalid_sel;
 };
+
+static bool tabs_fuzz_exists(const struct tabs_fuzz_state *s, uint64_t id)
+{
+    for (size_t i = 0; i < s->shadow_len; ++i) {
+        if (s->shadow[i].id == id) return true;
+    }
+    return false;
+}
 
 static void tabs_fuzz_check_invariants(
         struct test_loc loc, const struct tabs_fuzz_state *s)
@@ -439,6 +449,11 @@ static void tabs_fuzz_check_invariants(
                     tabs->list.len, tabs->first, tabs->w.w, tabs->select.user);
 
     ui_test_check_globals(loc);
+
+    if (!tabs->close.show)
+        expect_eq(tabs->close.user, 0U);
+    if (tabs->select.user && !s->allow_invalid_sel)
+        expect(tabs_fuzz_exists(s, tabs->select.user));
 
     expect_eq(tabs->list.len, s->shadow_len);
     size_t n = locus_min(tabs->list.len, s->shadow_len);
@@ -465,6 +480,7 @@ static void tabs_fuzz_check_invariants(
                 expect_le(tabs->right.x + tabs->right.w, tabs->w.x + tabs->w.w);
             }
             size_t vis = 0;
+            unit prev_end = tabs->left.show ? (tabs->left.x + tabs->left.w) : tabs->w.x;
             for (size_t i = 0; i < tabs->list.len; ++i) {
                 const struct ui_tab *t = &tabs->list.v[i];
                 expect_ne(t->user, 0U);
@@ -472,10 +488,12 @@ static void tabs_fuzz_check_invariants(
                 if (!t->hidden) {
                     vis++;
                     expect_ge(t->w, 0);
-                    expect_ge(t->x, tabs->w.x);
+                    expect_ge(t->x, prev_end);
                     expect_le(t->x + t->w, tabs->w.x + tabs->w.w);
+                    prev_end = t->x + t->w;
                 }
             }
+            if (tabs->right.show) expect_le(prev_end, tabs->right.x);
             if (tabs->w.w > tabs->left.w + tabs->right.w)
                 expect_gt(vis, 0U);
         }
@@ -640,12 +658,16 @@ static void tabs_fuzz_op_click(struct test_fuzz *fz, struct tabs_fuzz_state *s)
         ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
         enum ui_tabs_ev ev = ui_tabs_event(tabs);
         ev_inject_reset();
+        if (!tabs->close.show) expect_ne(ev, ui_tabs_ev_close);
         uint64_t closed_id = ui_tabs_closed(tabs);
         if (closed_id) {
+            expect(tabs->close.show);
+            if (prev_sel == closed_id) s->allow_invalid_sel = false;
             tabs_fuzz_shadow_remove(s, closed_id, prev_sel);
             expect_eq(ui_tabs_closed(tabs), 0U);
         }
         else if (ev == ui_tabs_ev_select) {
+            s->allow_invalid_sel = false;
             expect_ne(ui_tabs_selected(tabs), 0U);
         }
         return;
@@ -665,14 +687,21 @@ static void tabs_fuzz_op_click(struct test_fuzz *fz, struct tabs_fuzz_state *s)
     enum ui_tabs_ev ev2 = ui_tabs_event(tabs);
     ev_inject_reset();
 
+    if (!tabs->close.show) {
+        expect_ne(ev1, ui_tabs_ev_close);
+        expect_ne(ev2, ui_tabs_ev_close);
+    }
     if (ev1 == ui_tabs_ev_close || ev2 == ui_tabs_ev_close) {
         uint64_t closed_id = ui_tabs_closed(tabs);
         expect_ne(closed_id, 0U);
         expect_eq(ui_tabs_closed(tabs), 0U);
+        if (prev_sel == closed_id) s->allow_invalid_sel = false;
         tabs_fuzz_shadow_remove(s, closed_id, prev_sel);
     }
-    if (ev1 == ui_tabs_ev_select || ev2 == ui_tabs_ev_select)
+    if (ev1 == ui_tabs_ev_select || ev2 == ui_tabs_ev_select) {
+        s->allow_invalid_sel = false;
         expect_ne(ui_tabs_selected(tabs), 0U);
+    }
 }
 
 static void tabs_fuzz_op_key(struct test_fuzz *fz, struct tabs_fuzz_state *s)
@@ -682,13 +711,14 @@ static void tabs_fuzz_op_key(struct test_fuzz *fz, struct tabs_fuzz_state *s)
     };
 
     if (test_fuzz_chance(fz, 2, 3))
-        ui_focus_acquire(nullptr, &s->tabs.w);
+        ui_focus_acquire(s->panel, &s->tabs.w);
 
     bool was_active = ui_widget_active(&s->tabs.w);
     uint64_t prev_sel = ui_tabs_selected(&s->tabs);
     uint16_t key = keys[test_fuzz_index(fz, array_len(keys))];
     enum ev_state st = test_fuzz_chance(fz, 4, 5) ? ev_state_down : ev_state_repeat;
-    ev_inject_key(key, st, ev_mods_nil);
+    enum ev_mods mods = test_fuzz_chance(fz, 1, 5) ? ev_mods_shift : ev_mods_nil;
+    ev_inject_key(key, st, mods);
     enum ui_tabs_ev ev = ui_tabs_event(&s->tabs);
     if (!was_active) {
         expect_eq(ev, ui_tabs_ev_nil);
@@ -697,8 +727,10 @@ static void tabs_fuzz_op_key(struct test_fuzz *fz, struct tabs_fuzz_state *s)
     }
     ev_inject_reset();
 
-    if (ev == ui_tabs_ev_select)
+    if (ev == ui_tabs_ev_select) {
+        s->allow_invalid_sel = false;
         expect_ne(ui_tabs_selected(&s->tabs), 0U);
+    }
 }
 
 static void tabs_fuzz_op_select(struct test_fuzz *fz, struct tabs_fuzz_state *s)
@@ -709,12 +741,13 @@ static void tabs_fuzz_op_select(struct test_fuzz *fz, struct tabs_fuzz_state *s)
         if (s->tabs.list.len) {
             size_t idx = test_fuzz_index(fz, s->tabs.list.len);
             ui_tabs_select(&s->tabs, s->tabs.list.v[idx].user);
+            s->allow_invalid_sel = false;
         }
         break;
     }
-    case 1: { ui_tabs_deselect(&s->tabs); break; }
-    case 2: { ui_tabs_select(&s->tabs, 0); break; }
-    default: { ui_tabs_select(&s->tabs, 999999); break; }
+    case 1: { ui_tabs_deselect(&s->tabs); s->allow_invalid_sel = false; break; }
+    case 2: { ui_tabs_select(&s->tabs, 0); s->allow_invalid_sel = false; break; }
+    default: { ui_tabs_select(&s->tabs, 999999); s->allow_invalid_sel = true; break; }
     }
 }
 
@@ -734,7 +767,13 @@ static void tabs_fuzz_op_flags(struct test_fuzz *fz, struct tabs_fuzz_state *s)
 {
     switch (test_fuzz_range(fz, 0, 5))
     {
-    case 0: { ui_tabs_clear(&s->tabs); s->shadow_len = 0; break; }
+    case 0: {
+        ui_tabs_clear(&s->tabs);
+        ui_tabs_deselect(&s->tabs);
+        s->shadow_len = 0;
+        s->allow_invalid_sel = false;
+        break;
+    }
     case 1: { ui_widget_hide(&s->tabs.w); break; }
     case 2: { ui_widget_show(&s->tabs.w); break; }
     case 3: { ui_widget_disable(&s->tabs.w); break; }
@@ -764,8 +803,13 @@ static void t_tabs_fuzz(void)
         ui_focus_reset();
 
         struct tabs_fuzz_state s = {
+            .panel = ui_panel_alloc_menu(make_dim(120, 60)),
             .tabs = ui_tabs(.closable = test_fuzz_bool(&fz)),
         };
+        require_not_null(s.panel);
+        ui_layout_build(s.panel) {
+            ui_item(&s.tabs, .w = ui_grow(1));
+        }
         tabs_fuzz_op_resize(&fz, &s);
         size_t init_n = test_fuzz_range(&fz, 0, 6);
         for (size_t i = 0; i < init_n; ++i)
@@ -775,7 +819,7 @@ static void t_tabs_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 8, 48, tabs_fuzz_check_invariants);
 
-        ui_tabs_free(&s.tabs);
+        ui_panel_free(s.panel);
         ev_inject_reset();
         ui_test_check_teardown(test_loc_here());
     }

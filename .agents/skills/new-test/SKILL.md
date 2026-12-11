@@ -120,6 +120,10 @@ while (test_fuzz_next(&fz)) {
 
 - Available `test/fuzz.h` generators: `test_fuzz_u64`, `test_fuzz_u32`, `test_fuzz_bool`, `test_fuzz_chance`, `test_fuzz_range`, `test_fuzz_irange`, `test_fuzz_index`, `test_fuzz_f64`, `test_fuzz_edge_u64`, `test_fuzz_edge_i64`, `test_fuzz_len`, `test_fuzz_pick`, `test_fuzz_pick_stride`, `test_fuzz_bytes`, `test_fuzz_ascii`, `test_fuzz_cstr`, `test_fuzz_utf8_cp`, `test_fuzz_utf8`, `test_fuzz_shuffle`, `test_fuzz_mutate`, `test_fuzz_eof`.
 - Keep one-time read-only/in-memory fixtures outside `while (test_fuzz_next(&fz))` (before `__AFL_INIT()`), and open `test_tmp_dir_open()` lazily inside the loop when `!dir.ok` so AFL++ persistent children clean up their own directories.
+- **Harden invariants beyond crash-only** (see `Semantic Invariants` in [`test/testing.md`](../../../test/testing.md)):
+  - Pair containers/state machines with shadow models checked mid-run; pair parsers/codecs with format->parse->re-format round-trips; pair geometry with algebraic identities and point/ray oracles across `1e-5..1e9` scales.
+  - Assert zero unexpected `stderr` on valid paths (and diagnostic `stderr` + zeroed/latched outputs on failed paths), balanced render stacks / `glGetError() == GL_NO_ERROR`, post-`free()` zeroing, self-aliasing, and clean teardown (`ui_test_check_{globals,render_flush,measure,teardown}` in `test/ui/`).
+  - Attach UI widgets to a `ui_panel` layout when fuzzing `ui_widget_visible()`, include same-frame event bursts and `NaN`/`±INF`/extreme-size edges, and bound persistent-loop state (`fonts.atlas` resets/bounded codepoints, per-iter temp subdir cleanup) for `__AFL_LOOP(10000)`.
 
 ### 4. Register the Suite
 

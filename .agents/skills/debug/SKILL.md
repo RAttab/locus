@@ -32,7 +32,7 @@ speculative patches on algorithmic or invariant failures.
   gdb -batch -q -ex 'set debuginfod enabled off' -ex run \
       -ex 'thread apply all bt' ./build/san/test/<mod> < /dev/null
   ```
-  Never split multi-line GDB blocks (`if`/`while`/`define` ... `end`) across
+  Never split multi-line GDB blocks (`commands`/`if`/`while`/`define` ... `end`) across
   separate `-ex` flags (GDB opens a `>` continuation prompt and blocks on
   stdin); put multi-line commands in a `-x <script>` file, always redirect
   `< /dev/null`, and set `NotificationTimeoutSeconds` on `run_command` so a

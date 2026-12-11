@@ -26,7 +26,6 @@
 // Tolerances in normalized [-1, +1]^2 space. Keep tri_dup_eps (~2 ULPs) strictly
 // below tri_area_eps so valid hairline corridors do not collapse during cleanup.
 constexpr double tri_dup_eps = 0x1p-51;   // ~2 ULPs near-duplicate vertex collapse
-constexpr double tri_shared_eps = 1e-12;  // cross-ring pinch-point pinning tolerance
 constexpr double tri_area_eps = 1e-15;    // min ring area relative to ring_span^2
 constexpr double tri_sin2_eps = 1e-24;    // collinearity: sin^2(theta) <= (1e-12)^2
 

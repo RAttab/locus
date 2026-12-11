@@ -8,7 +8,8 @@
 // state
 // -----------------------------------------------------------------------------
 
-constexpr render_layer render_layer_cap = 32;
+// Sized to accommodate base panels, ui_overlay_cap stacked overlays, and tooltips.
+constexpr render_layer render_layer_cap = 128;
 constexpr size_t render_clip_cap = 16;
 constexpr size_t render_proj_cap = 16;
 constexpr size_t render_pass_cap = 4;

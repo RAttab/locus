@@ -114,6 +114,12 @@ static void ui_tree_op_deactivate(struct ui_widget *w)
     ui_widget_deactivate(&tree->scroll.w);
 }
 
+static void ui_tree_op_detach(struct ui_widget *w)
+{
+    struct ui_tree *tree = (struct ui_tree *) w;
+    ui_layout_detach_widget(&tree->scroll.w);
+}
+
 static void ui_tree_op_free(struct ui_widget *w)
 {
     ui_tree_free((struct ui_tree *) w);
@@ -123,6 +129,7 @@ static const struct ui_widget_ops ui_tree_ops = {
     .measure = ui_tree_op_measure,
     .render = ui_tree_op_render,
     .deactivate = ui_tree_op_deactivate,
+    .detach = ui_tree_op_detach,
     .free = ui_tree_op_free,
 };
 

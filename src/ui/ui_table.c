@@ -162,6 +162,12 @@ static void ui_table_op_deactivate(struct ui_widget *w)
     ui_widget_deactivate(&table->scroll.w);
 }
 
+static void ui_table_op_detach(struct ui_widget *w)
+{
+    struct ui_table *table = (struct ui_table *) w;
+    ui_layout_detach_widget(&table->scroll.w);
+}
+
 static void ui_table_op_free(struct ui_widget *w)
 {
     ui_table_free((struct ui_table *) w);
@@ -171,6 +177,7 @@ static const struct ui_widget_ops ui_table_ops = {
     .measure = ui_table_op_measure,
     .render = ui_table_op_render,
     .deactivate = ui_table_op_deactivate,
+    .detach = ui_table_op_detach,
     .free = ui_table_op_free,
 };
 

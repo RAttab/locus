@@ -256,13 +256,43 @@ static void t_menu_submenu_right_middle_click(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
+static constexpr size_t menu_fuzz_item_cap = 256;
+
+struct menu_fuzz_item
+{
+    uint64_t id;
+    bool disabled;
+};
+
 struct menu_fuzz_state
 {
     int owner_a;
     int owner_b;
     const void *cur_owner;
     uint64_t next_id;
+    struct menu_fuzz_item items[menu_fuzz_item_cap];
+    size_t item_len;
 };
+
+static void menu_fuzz_check_polled(
+        struct test_loc loc, const struct menu_fuzz_state *s, uint64_t id)
+{
+    if (!id) return;
+    test_scope_push(loc, "polled_id=%lu item_len=%zu", id, s->item_len);
+    expect(!ui_menu_is_open(nullptr));
+    bool found = false;
+    bool disabled = true;
+    for (size_t i = 0; i < s->item_len; ++i) {
+        if (s->items[i].id == id) {
+            found = true;
+            disabled = s->items[i].disabled;
+            break;
+        }
+    }
+    expect(found);
+    expect(!disabled);
+    test_scope_pop();
+}
 
 static void menu_fuzz_check_invariants(
         struct test_loc loc, const struct menu_fuzz_state *s)
@@ -350,15 +380,23 @@ static void menu_fuzz_populate(
         if (key && test_fuzz_bool(fz)) mods |= ev_mods_ctrl;
         if (key && test_fuzz_chance(fz, 1, 3)) mods |= ev_mods_shift;
 
-        ui_menu_add(++s->next_id, (struct ui_menu_item_opts) {
+        uint64_t id = ++s->next_id;
+        bool disabled = test_fuzz_chance(fz, 1, 5);
+        ui_menu_add(id, (struct ui_menu_item_opts) {
             .text = text,
             .icon = icons[test_fuzz_index(fz, array_len(icons))],
             .shortcut = key ? make_ui_shortcut(key, mods) : ui_shortcut_nil(),
-            .disabled = test_fuzz_chance(fz, 1, 5),
+            .disabled = disabled,
             .checked = test_fuzz_chance(fz, 1, 5),
             .radio = test_fuzz_chance(fz, 1, 6),
             .danger = test_fuzz_chance(fz, 1, 6),
         });
+        if (s->item_len < menu_fuzz_item_cap) {
+            s->items[s->item_len++] = (struct menu_fuzz_item) {
+                .id = id,
+                .disabled = disabled,
+            };
+        }
     }
 }
 
@@ -366,6 +404,7 @@ static void menu_fuzz_op_open(struct test_fuzz *fz, struct menu_fuzz_state *s)
 {
     const void *owner = test_fuzz_bool(fz) ? &s->owner_a : &s->owner_b;
     s->cur_owner = owner;
+    s->item_len = 0;
 
     struct rect vp = engine_area();
     if (test_fuzz_bool(fz)) {
@@ -433,9 +472,15 @@ static void menu_fuzz_op_click(struct test_fuzz *fz, struct menu_fuzz_state *s)
     ev_inject_reset();
 
     uint64_t r1 = ui_menu_poll(&s->owner_a);
-    if (r1) expect_eq(ui_menu_poll(&s->owner_a), 0U);
+    if (r1) {
+        menu_fuzz_check_polled(test_loc_here(), s, r1);
+        expect_eq(ui_menu_poll(&s->owner_a), 0U);
+    }
     uint64_t r2 = ui_menu_poll(&s->owner_b);
-    if (r2) expect_eq(ui_menu_poll(&s->owner_b), 0U);
+    if (r2) {
+        menu_fuzz_check_polled(test_loc_here(), s, r2);
+        expect_eq(ui_menu_poll(&s->owner_b), 0U);
+    }
 }
 
 static void menu_fuzz_op_key(struct test_fuzz *fz, struct menu_fuzz_state *s)
@@ -448,15 +493,26 @@ static void menu_fuzz_op_key(struct test_fuzz *fz, struct menu_fuzz_state *s)
     size_t burst = test_fuzz_chance(fz, 1, 4) ? test_fuzz_range(fz, 2, 3) : 1;
     for (size_t i = 0; i < burst; ++i) {
         uint16_t key = keys[test_fuzz_index(fz, array_len(keys))];
-        ev_inject_key(key, ev_state_down, ev_mods_nil);
+        enum ev_state st = test_fuzz_chance(fz, 1, 5) ? ev_state_repeat : ev_state_down;
+        enum ev_mods mods = ev_mods_nil;
+        if (test_fuzz_chance(fz, 1, 5)) mods |= ev_mods_shift;
+        if (test_fuzz_chance(fz, 1, 6)) mods |= ev_mods_ctrl;
+        if (test_fuzz_chance(fz, 1, 8)) mods |= ev_mods_alt;
+        ev_inject_key(key, st, mods);
     }
     ui_overlay_event();
     ev_inject_reset();
 
-    if (ui_menu_poll(&s->owner_a))
+    uint64_t r1 = ui_menu_poll(&s->owner_a);
+    if (r1) {
+        menu_fuzz_check_polled(test_loc_here(), s, r1);
         expect_eq(ui_menu_poll(&s->owner_a), 0U);
-    if (ui_menu_poll(&s->owner_b))
+    }
+    uint64_t r2 = ui_menu_poll(&s->owner_b);
+    if (r2) {
+        menu_fuzz_check_polled(test_loc_here(), s, r2);
         expect_eq(ui_menu_poll(&s->owner_b), 0U);
+    }
 }
 
 static void menu_fuzz_op_render(struct test_fuzz *fz, struct menu_fuzz_state *s)

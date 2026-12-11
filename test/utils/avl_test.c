@@ -597,6 +597,7 @@ struct avl_fuzz_state
     struct avl_aug tree;
     struct avl_fuzz_entry entries[avl_fuzz_cap];
     size_t n_live;
+    size_t peak_live;
     uint32_t next_seq;
 };
 
@@ -618,6 +619,14 @@ static void avl_fuzz_check_invariants(struct test_loc loc, struct avl_fuzz_state
 {
     test_scope_push(loc, "len=%u live=%zu", s->tree.len, s->n_live);
     expect_eq(s->tree.len, (uint32_t) s->n_live);
+    expect_le(s->tree.pool.len, s->peak_live);
+
+    expect_null(avl_aug_node(&s->tree, 0));
+    expect_null(avl_aug_cnode(&s->tree, 0));
+    expect_null(avl_aug_val(&s->tree, 0));
+    expect_null(avl_aug_cval(&s->tree, 0));
+    expect_eq(avl_aug_next(&s->tree, 0), 0u);
+    expect_eq(avl_aug_prev(&s->tree, 0), 0u);
 
     if (!s->n_live) {
         expect_eq(s->tree.root, 0u);
@@ -630,10 +639,11 @@ static void avl_fuzz_check_invariants(struct test_loc loc, struct avl_fuzz_state
     int64_t model_sum = 0;
     for (size_t i = 0; i < s->n_live; ++i) {
         const struct avl_aug_val *v = avl_aug_cval(&s->tree, s->entries[i].handle);
-        require_not_null(v);
-        expect_eq_f(v->key, s->entries[i].key, "handle=%u key", s->entries[i].handle);
-        expect_eq_f(v->weight, s->entries[i].weight, "handle=%u weight", s->entries[i].handle);
-        expect_eq_f(v->seq, s->entries[i].seq, "handle=%u seq", s->entries[i].handle);
+        if (expect_not_null(v)) {
+            expect_eq_f(v->key, s->entries[i].key, "handle=%u key", s->entries[i].handle);
+            expect_eq_f(v->weight, s->entries[i].weight, "handle=%u weight", s->entries[i].handle);
+            expect_eq_f(v->seq, s->entries[i].seq, "handle=%u seq", s->entries[i].handle);
+        }
         model_sum += s->entries[i].weight;
     }
 
@@ -683,6 +693,8 @@ static void avl_fuzz_op_insert(struct test_fuzz *fz, struct avl_fuzz_state *s)
     int64_t key = avl_fuzz_draw_key(fz);
     int64_t weight = test_fuzz_irange(fz, -1000000, 1000000);
     uint32_t seq = ++s->next_seq;
+    uint32_t free_before = s->tree.free_head;
+    size_t pool_before = s->tree.pool.len;
 
     uint32_t u = avl_aug_insert(&s->tree, (struct avl_aug_val) {
         .key = key,
@@ -690,6 +702,10 @@ static void avl_fuzz_op_insert(struct test_fuzz *fz, struct avl_fuzz_state *s)
         .seq = seq,
     }, 0);
     require(u != 0u);
+    if (free_before) {
+        expect_eq(u, free_before);
+        expect_eq(s->tree.pool.len, pool_before);
+    }
 
     s->entries[s->n_live++] = (struct avl_fuzz_entry) {
         .handle = u,
@@ -697,6 +713,7 @@ static void avl_fuzz_op_insert(struct test_fuzz *fz, struct avl_fuzz_state *s)
         .weight = weight,
         .seq = seq,
     };
+    if (s->n_live > s->peak_live) s->peak_live = s->n_live;
 }
 
 static void avl_fuzz_op_erase(struct test_fuzz *fz, struct avl_fuzz_state *s)
@@ -758,25 +775,267 @@ static void avl_fuzz_op_update_up(struct test_fuzz *fz, struct avl_fuzz_state *s
 
 static void avl_fuzz_op_clear(struct test_fuzz *, struct avl_fuzz_state *s)
 {
+    size_t prev_cap = s->tree.pool.cap;
     avl_aug_clear(&s->tree);
+    expect_eq(s->tree.root, 0u);
+    expect_eq(s->tree.free_head, 0u);
+    expect_eq(s->tree.len, 0u);
+    expect_eq(s->tree.pool.len, 0ULL);
+    expect_eq(s->tree.pool.cap, prev_cap);
     s->n_live = 0;
+    s->peak_live = 0;
+}
+
+struct avl_u64_fuzz_entry
+{
+    uint32_t handle;
+    uint64_t key;
+};
+
+struct avl_u64_fuzz_state
+{
+    struct avl_u64 tree;
+    struct avl_u64_ctx ctx;
+    struct avl_u64_fuzz_entry entries[avl_fuzz_cap];
+    size_t n_live;
+    size_t peak_live;
+};
+
+static uint64_t avl_u64_fuzz_draw_key(struct test_fuzz *fz)
+{
+    if (test_fuzz_chance(fz, 1, 4)) return test_fuzz_edge_u64(fz);
+    if (test_fuzz_chance(fz, 1, 2)) return test_fuzz_range(fz, 0, 15);
+    return test_fuzz_u64(fz);
+}
+
+static void avl_u64_fuzz_sort_shadow(
+        const struct avl_u64_fuzz_state *s, uint64_t *out)
+{
+    for (size_t i = 0; i < s->n_live; ++i)
+        out[i] = s->entries[i].key;
+    for (size_t i = 1; i < s->n_live; ++i) {
+        uint64_t x = out[i];
+        size_t j = i;
+        while (j > 0 && avl_u64_cmp(&out[j - 1], &x, &s->ctx) > 0) {
+            out[j] = out[j - 1];
+            --j;
+        }
+        out[j] = x;
+    }
+}
+
+static void avl_u64_fuzz_check_lb(
+        struct test_loc loc, const struct avl_u64_fuzz_state *s, uint64_t q)
+{
+    test_scope_push(loc, "desc=%d q=%lu", (int) s->ctx.desc, q);
+    uint64_t shadow[avl_fuzz_cap] = {0};
+    avl_u64_fuzz_sort_shadow(s, shadow);
+
+    size_t exp_idx = s->n_live;
+    for (size_t i = 0; i < s->n_live; ++i) {
+        if (avl_u64_cmp(&shadow[i], &q, &s->ctx) >= 0) {
+            exp_idx = i;
+            break;
+        }
+    }
+
+    uint32_t got = avl_u64_lower_bound(&s->tree, &q, &s->ctx);
+    if (exp_idx == s->n_live) {
+        expect_eq(got, 0u);
+        test_scope_pop();
+        return;
+    }
+
+    if (expect_ne(got, 0u)) {
+        const uint64_t *v = avl_u64_cval(&s->tree, got);
+        if (expect_not_null(v)) expect_eq(*v, shadow[exp_idx]);
+
+        uint32_t prev = avl_u64_prev(&s->tree, got);
+        if (prev) {
+            const uint64_t *pv = avl_u64_cval(&s->tree, prev);
+            if (expect_not_null(pv)) expect_lt(avl_u64_cmp(pv, &q, &s->ctx), 0);
+        }
+        else {
+            expect_eq(exp_idx, 0ULL);
+        }
+    }
+    test_scope_pop();
+}
+
+static void avl_u64_fuzz_check_invariants(
+        struct test_loc loc, struct avl_u64_fuzz_state *s)
+{
+    test_scope_push(loc, "desc=%d len=%u", (int) s->ctx.desc, s->tree.len);
+    expect_eq(s->tree.len, (uint32_t) s->n_live);
+    expect_le(s->tree.pool.len, s->peak_live);
+
+    expect_null(avl_u64_node(&s->tree, 0));
+    expect_null(avl_u64_cnode(&s->tree, 0));
+    expect_null(avl_u64_val(&s->tree, 0));
+    expect_null(avl_u64_cval(&s->tree, 0));
+    expect_eq(avl_u64_next(&s->tree, 0), 0u);
+    expect_eq(avl_u64_prev(&s->tree, 0), 0u);
+
+    avl_u64_check_invariants(loc, &s->tree, &s->ctx);
+
+    for (size_t i = 0; i < s->n_live; ++i)
+        avl_u64_check_val(loc, &s->tree, s->entries[i].handle, s->entries[i].key);
+
+    uint64_t shadow[avl_fuzz_cap] = {0};
+    avl_u64_fuzz_sort_shadow(s, shadow);
+    size_t idx = 0;
+    for (uint32_t u = avl_u64_first(&s->tree); u; u = avl_u64_next(&s->tree, u)) {
+        const uint64_t *v = avl_u64_cval(&s->tree, u);
+        if (expect_not_null(v) && idx < s->n_live) expect_eq(*v, shadow[idx]);
+        idx++;
+    }
+    expect_eq(idx, s->n_live);
+    test_scope_pop();
+}
+
+static void avl_u64_fuzz_push_one(struct avl_u64_fuzz_state *s, uint64_t key)
+{
+    if (s->n_live >= avl_fuzz_cap) return;
+
+    uint32_t free_before = s->tree.free_head;
+    size_t pool_before = s->tree.pool.len;
+    uint32_t u = avl_u64_insert(&s->tree, key, &s->ctx);
+    require(u != 0u);
+    if (free_before) {
+        expect_eq(u, free_before);
+        expect_eq(s->tree.pool.len, pool_before);
+    }
+
+    s->entries[s->n_live++] = (struct avl_u64_fuzz_entry) {
+        .handle = u,
+        .key = key,
+    };
+    if (s->n_live > s->peak_live) s->peak_live = s->n_live;
+}
+
+static void avl_u64_fuzz_op_insert(
+        struct test_fuzz *fz, struct avl_u64_fuzz_state *s)
+{
+    avl_u64_fuzz_push_one(s, avl_u64_fuzz_draw_key(fz));
+}
+
+static void avl_u64_fuzz_op_dup_burst(
+        struct test_fuzz *fz, struct avl_u64_fuzz_state *s)
+{
+    uint64_t key = (s->n_live && test_fuzz_bool(fz))
+            ? s->entries[test_fuzz_index(fz, s->n_live)].key
+            : avl_u64_fuzz_draw_key(fz);
+    size_t burst = (size_t) test_fuzz_range(fz, 3, 8);
+    for (size_t i = 0; i < burst; ++i)
+        avl_u64_fuzz_push_one(s, key);
+    avl_u64_fuzz_check_lb(test_loc_here(), s, key);
+}
+
+static void avl_u64_fuzz_op_erase(
+        struct test_fuzz *fz, struct avl_u64_fuzz_state *s)
+{
+    if (!s->n_live) {
+        avl_u64_erase(&s->tree, 0);
+        return;
+    }
+
+    size_t idx = test_fuzz_index(fz, s->n_live);
+    avl_u64_erase(&s->tree, s->entries[idx].handle);
+    s->entries[idx] = s->entries[--s->n_live];
+}
+
+static void avl_u64_fuzz_op_lower_bound(
+        struct test_fuzz *fz, struct avl_u64_fuzz_state *s)
+{
+    uint64_t q = 0;
+    if (s->n_live && test_fuzz_bool(fz)) {
+        uint64_t base = s->entries[test_fuzz_index(fz, s->n_live)].key;
+        int64_t delta = test_fuzz_irange(fz, -1, 1);
+        if (delta < 0 && base > 0) q = base - 1;
+        else if (delta > 0 && base < UINT64_MAX) q = base + 1;
+        else q = base;
+    }
+    else {
+        q = avl_u64_fuzz_draw_key(fz);
+    }
+    avl_u64_fuzz_check_lb(test_loc_here(), s, q);
+}
+
+static void avl_u64_fuzz_op_clear(
+        struct test_fuzz *, struct avl_u64_fuzz_state *s)
+{
+    size_t prev_cap = s->tree.pool.cap;
+    avl_u64_clear(&s->tree);
+    expect_eq(s->tree.root, 0u);
+    expect_eq(s->tree.free_head, 0u);
+    expect_eq(s->tree.len, 0u);
+    expect_eq(s->tree.pool.len, 0ULL);
+    expect_eq(s->tree.pool.cap, prev_cap);
+    s->n_live = 0;
+    s->peak_live = 0;
+}
+
+static void avl_fuzz_check_freed_aug(struct test_loc loc, struct avl_aug *t)
+{
+    test_scope_push(loc, "aug_free");
+    for (int pass = 0; pass < 2; ++pass) {
+        avl_aug_free(t);
+        expect_eq(t->root, 0u);
+        expect_eq(t->free_head, 0u);
+        expect_eq(t->len, 0u);
+        expect_null(t->pool.v);
+        expect_eq(t->pool.len, 0ULL);
+        expect_eq(t->pool.cap, 0ULL);
+    }
+    test_scope_pop();
+}
+
+static void avl_fuzz_check_freed_u64(struct test_loc loc, struct avl_u64 *t)
+{
+    test_scope_push(loc, "u64_free");
+    for (int pass = 0; pass < 2; ++pass) {
+        avl_u64_free(t);
+        expect_eq(t->root, 0u);
+        expect_eq(t->free_head, 0u);
+        expect_eq(t->len, 0u);
+        expect_null(t->pool.v);
+        expect_eq(t->pool.len, 0ULL);
+        expect_eq(t->pool.cap, 0ULL);
+    }
+    test_scope_pop();
 }
 
 static void t_avl_fuzz(void)
 {
-    static const test_fuzz_op_t(struct avl_fuzz_state) ops[] = {
+    static const test_fuzz_op_t(struct avl_fuzz_state) aug_ops[] = {
         { 45, "insert", avl_fuzz_op_insert },
         { 30, "erase", avl_fuzz_op_erase },
         { 12, "lower_bound", avl_fuzz_op_lower_bound },
         { 10, "update_up", avl_fuzz_op_update_up },
         { 3, "clear", avl_fuzz_op_clear },
     };
+    static const test_fuzz_op_t(struct avl_u64_fuzz_state) u64_ops[] = {
+        { 35, "insert", avl_u64_fuzz_op_insert },
+        { 15, "dup_burst", avl_u64_fuzz_op_dup_burst },
+        { 25, "erase", avl_u64_fuzz_op_erase },
+        { 20, "lower_bound", avl_u64_fuzz_op_lower_bound },
+        { 5, "clear", avl_u64_fuzz_op_clear },
+    };
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
     while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+
         struct avl_fuzz_state s = {0};
-        test_fuzz_steps(&fz, &s, ops, 16, 192, avl_fuzz_check_invariants);
-        avl_aug_free(&s.tree);
+        test_fuzz_steps(&fz, &s, aug_ops, 16, 128, avl_fuzz_check_invariants);
+        avl_fuzz_check_freed_aug(test_loc_here(), &s.tree);
+
+        struct avl_u64_fuzz_state u = { .ctx = { .desc = test_fuzz_bool(&fz) } };
+        test_fuzz_steps(&fz, &u, u64_ops, 16, 96, avl_u64_fuzz_check_invariants);
+        avl_fuzz_check_freed_u64(test_loc_here(), &u.tree);
+
+        char err[128] = {0};
+        expect_eq(test_stderr_read(err, sizeof(err)), 0ULL);
     }
 }
 

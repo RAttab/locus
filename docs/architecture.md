@@ -160,7 +160,7 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
 
 2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_draw()`, or wrapped in `render_target_begin()`/`end()` in headless mode)**:
    - Drawing is staged on CPU per pass (`render_pass_cap = 4`) into
-     `pass->buf[layer]` (`32` max layers), storing `gpu_quad` instances,
+     `pass->buf[layer]` (`128` max layers), storing `gpu_quad` instances,
      `gpu_mesh_vert`/`uint32_t` mesh geometry, and coalesced `render_cmd` ranges
      (`render_cmd_quad_prim`, `render_cmd_quad_tex`, `render_cmd_quad_font`,
      `render_cmd_mesh`, `render_cmd_light_composite`) for hardware `glScissor` clips (`render_clip_push`/`pop`,

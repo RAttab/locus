@@ -30,6 +30,10 @@ struct widgets_fuzz_state
     struct rect panel_area;
 
     struct ui_scroll scroll;
+    struct ui_label lbl;
+    struct ui_link link;
+    struct ui_sep sep;
+    struct ui_input input;
     struct ui_button btn_norm;
     struct ui_button btn_toggle;
     struct ui_checkbox cb;
@@ -43,9 +47,11 @@ struct widgets_fuzz_state
     struct ui_splitter splitter;
     struct ui_list list;
     struct ui_tree tree;
+    struct ui_table table;
     struct ui_tabs tabs;
 
     struct ui_dialog *modal_confirm;
+    struct ui_dialog *modal_danger;
     struct ui_dialog *modal_alert;
 
     int menu_owner;
@@ -56,11 +62,17 @@ static void widgets_fuzz_build_layout(struct widgets_fuzz_state *s)
 {
     ui_layout_build(s->panel) {
         ui_col(.gap = ui_gap_sm, .scroll = &s->scroll, .w = ui_grow(1), .h = ui_grow(1)) {
-            ui_row(.gap = ui_gap_sm, .w = ui_grow(1)) {
+            ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
                 ui_item(&s->btn_norm);
                 ui_item(&s->btn_toggle);
                 ui_item(&s->cb);
+                ui_item(&s->link);
             }
+            ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
+                ui_item(&s->lbl);
+                ui_item(&s->input, .w = ui_grow(1));
+            }
+            ui_item(&s->sep);
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1)) {
                 ui_item(&s->sl_bounded, .w = ui_grow(1));
                 ui_item(&s->sl_unbounded, .w = ui_grow(1));
@@ -76,6 +88,7 @@ static void widgets_fuzz_build_layout(struct widgets_fuzz_state *s)
                     ui_item(&s->splitter, .h = ui_grow(1));
                     ui_item(&s->tree, .w = ui_grow(1), .h = ui_grow(1));
                 }
+                ui_item(&s->table, .w = ui_grow(1), .h = ui_px(110));
                 ui_item(&s->tabs, .w = ui_grow(1));
             }
         }
@@ -107,6 +120,23 @@ static void widgets_fuzz_populate_tree(struct widgets_fuzz_state *s)
     (void) ui_tree_select(&s->tree, 202);
 }
 
+static void widgets_fuzz_populate_table(struct widgets_fuzz_state *s)
+{
+    ui_table_clear(&s->table);
+    static const char *const names[5] = { "Wall", "Door", "Torch", "Pillar", "Stair" };
+    static const char *const vals[5] = { "12", "4", "90", "18", "3" };
+    for (size_t i = 0; i < 5; ++i) {
+        struct ui_table_row_opts opts = {
+            .icon = (i == 0) ? icon_folder : icon_nil,
+            .disabled = (i == 2),
+        };
+        size_t row = ui_table_add_opts(&s->table, (uint64_t) (401 + i), opts);
+        strbuf_set_cstr(ui_table_cell(&s->table, row, 0), names[i]);
+        strbuf_set_cstr(ui_table_cell(&s->table, row, 1), vals[i]);
+    }
+    (void) ui_table_select(&s->table, 401);
+}
+
 static void widgets_fuzz_populate_tabs(struct widgets_fuzz_state *s)
 {
     ui_tabs_clear(&s->tabs);
@@ -124,8 +154,21 @@ static void widgets_fuzz_init(struct test_fuzz *fz, struct widgets_fuzz_state *s
         ? ui_panel_alloc_framed(rect_dim(s->panel_area), "Widgets")
         : ui_panel_alloc_title(rect_dim(s->panel_area), "Widgets");
     require_not_null(s->panel);
+    if (s->panel->kind == ui_panel_framed) {
+        ui_panel_set_resizable(s->panel, (struct ui_panel_resize_opts) {
+            .edges = ui_panel_edge_all,
+            .min = make_dim(240, 220),
+            .max = make_dim(1200, 960),
+        });
+    }
 
     s->scroll = ui_scroll_new(ui_scroll_vert);
+    s->lbl = ui_label(.text = "Name", .id = "lbl", .tooltip = "Label");
+    s->link = ui_link(.text = "Reset", .id = "link", .tooltip = "Link");
+    s->sep = ui_sep(.orient = ui_sep_hori);
+    ui_widget_set_id(&s->sep, "sep");
+    s->input = ui_input(.placeholder = "Type...", .value = "Map 1",
+                        .id = "input", .tooltip = "Input");
     s->btn_norm = ui_button(.text = "Apply", .variant = ui_btn_primary,
                             .id = "btn_norm", .tooltip = "Apply");
     s->btn_toggle = ui_button(.text = "Snap", .toggle = true,
@@ -156,13 +199,24 @@ static void widgets_fuzz_init(struct test_fuzz *fz, struct widgets_fuzz_state *s
                               .id = "split", .tooltip = "Split");
     s->list = ui_list(.id = "list", .tooltip = "List");
     s->tree = ui_tree(.id = "tree", .tooltip = "Tree");
+
+    const struct ui_table_col tcols[] = {
+        { .title = "Layer", .w = ui_grow(1), .sortable = true },
+        { .title = "Count", .w = ui_px(64), .align = ui_table_right,
+          .sortable = true, .mono = true },
+    };
+    s->table = ui_table(.cols = tcols, .cols_len = array_len(tcols),
+                        .sort_col = 0, .sort_dir = ui_table_sort_asc,
+                        .id = "table", .tooltip = "Table");
     s->tabs = ui_tabs(.closable = true, .id = "tabs", .tooltip = "Tabs");
 
     widgets_fuzz_populate_list(s);
     widgets_fuzz_populate_tree(s);
+    widgets_fuzz_populate_table(s);
     widgets_fuzz_populate_tabs(s);
 
     s->modal_confirm = ui_dialog_alloc_confirm("Confirm", "Apply changes?", "Apply");
+    s->modal_danger = ui_dialog_alloc_danger("Delete", "Remove selected?", "Delete");
     s->modal_alert = ui_dialog_alloc_alert("Alert", "Nested alert!");
 
     widgets_fuzz_build_layout(s);
@@ -177,6 +231,8 @@ static void widgets_fuzz_frame(struct widgets_fuzz_state *s)
     ui_overlay_event();
 
     if (ui_panel_event(s->panel) == ui_panel_ev_nil) {
+        (void) ui_link_event(&s->link);
+        (void) ui_input_event(&s->input);
         (void) ui_button_event(&s->btn_norm);
         (void) ui_button_event(&s->btn_toggle);
         (void) ui_checkbox_event(&s->cb);
@@ -188,11 +244,15 @@ static void widgets_fuzz_frame(struct widgets_fuzz_state *s)
             ui_node_set_w(s->list.w.tree, s->list.w.node, ui_px(s->split_w));
         (void) ui_list_event(&s->list);
         (void) ui_tree_event(&s->tree);
+        (void) ui_table_event(&s->table);
         (void) ui_tabs_event(&s->tabs);
         ui_panel_event_consume(s->panel);
+        if (s->panel->visible) s->panel_area = s->panel->w.r;
     }
+    ui_layout_hover_tooltip(&s->panel->layout);
 
     (void) ui_dialog_event(s->modal_confirm);
+    (void) ui_dialog_event(s->modal_danger);
     (void) ui_dialog_event(s->modal_alert);
     (void) ui_menu_poll(&s->menu_owner);
 
@@ -200,13 +260,7 @@ static void widgets_fuzz_frame(struct widgets_fuzz_state *s)
     ui_panel_render(s->panel, s->panel_area);
     ui_overlay_render();
     ui_tooltip_render();
-
-    expect_eq(render_layer_push(1), 0);
-    render_layer_pop();
-    render_draw();
-    char err_buf[128] = {0};
-    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0);
-    render_clear();
+    ui_test_check_render_flush(test_loc_here());
     ev_inject_reset();
 }
 
@@ -214,6 +268,10 @@ static struct ui_widget *widgets_fuzz_pick_widget(
         struct test_fuzz *fz, struct widgets_fuzz_state *s)
 {
     struct ui_widget *all[] = {
+        &s->lbl.w,
+        &s->link.w,
+        &s->sep.w,
+        &s->input.w,
         &s->btn_norm.w,
         &s->btn_toggle.w,
         &s->cb.w,
@@ -226,6 +284,7 @@ static struct ui_widget *widgets_fuzz_pick_widget(
         &s->splitter.w,
         &s->list.w,
         &s->tree.w,
+        &s->table.w,
         &s->tabs.w,
     };
     return all[test_fuzz_index(fz, array_len(all))];
@@ -257,6 +316,11 @@ static struct pos widgets_fuzz_pick_pos(
             struct rect sw = ui_color_swatch_rect(&s->color);
             if (!rect_is_nil(sw)) return widgets_fuzz_rect_pt(fz, sw);
         }
+        if (w == &s->table.w && test_fuzz_bool(fz)) {
+            size_t col = test_fuzz_index(fz, s->table.cols_len);
+            struct rect hr = ui_table_header_rect(&s->table, col);
+            if (!rect_is_nil(hr)) return widgets_fuzz_rect_pt(fz, hr);
+        }
         return widgets_fuzz_rect_pt(fz, w->r);
     }
     case 1: {
@@ -277,6 +341,13 @@ static struct pos widgets_fuzz_pick_pos(
                 : ui_dialog_rect(s->modal_alert);
             if (!rect_is_nil(r)) return widgets_fuzz_rect_pt(fz, r);
         }
+        if (ui_dialog_is_open(s->modal_danger)) {
+            enum ui_dialog_res res = test_fuzz_bool(fz) ? ui_dialog_ok : ui_dialog_cancel;
+            struct rect r = test_fuzz_bool(fz)
+                ? ui_dialog_btn_rect(s->modal_danger, res)
+                : ui_dialog_rect(s->modal_danger);
+            if (!rect_is_nil(r)) return widgets_fuzz_rect_pt(fz, r);
+        }
         if (ui_dialog_is_open(s->modal_confirm)) {
             enum ui_dialog_res res = test_fuzz_bool(fz) ? ui_dialog_ok : ui_dialog_cancel;
             struct rect r = test_fuzz_bool(fz)
@@ -288,8 +359,22 @@ static struct pos widgets_fuzz_pick_pos(
     }
     case 2: {
         struct rect cr = ui_panel_close_rect(s->panel);
-        if (!rect_is_nil(cr) && test_fuzz_chance(fz, 1, 4))
+        if (!rect_is_nil(cr) && test_fuzz_chance(fz, 1, 5))
             return widgets_fuzz_rect_pt(fz, cr);
+        if (test_fuzz_chance(fz, 1, 3)) {
+            // Titlebar point for move drag.
+            return make_pos(
+                    s->panel_area.x + locus_min((unit) 40, s->panel_area.w / 2),
+                    s->panel_area.y + locus_min((unit) 10, s->panel_area.h / 2));
+        }
+        if (test_fuzz_chance(fz, 1, 3)) {
+            // Panel bottom-right / right / bottom edge for resize drag.
+            return make_pos(
+                    s->panel_area.x + s->panel_area.w - 1,
+                    s->panel_area.y + (test_fuzz_bool(fz)
+                            ? s->panel_area.h - 1
+                            : s->panel_area.h / 2));
+        }
         return widgets_fuzz_rect_pt(fz, s->panel_area);
     }
     default: {
@@ -497,14 +582,85 @@ static void widgets_fuzz_op_context_menu(
 static void widgets_fuzz_op_modals(
         struct test_fuzz *fz, struct widgets_fuzz_state *s)
 {
-    switch (test_fuzz_range(fz, 0, 3))
+    switch (test_fuzz_range(fz, 0, 6))
     {
     case 0: { ui_dialog_open(s->modal_confirm); break; }
-    case 1: { ui_dialog_open(s->modal_alert); break; }
-    case 2: { ui_dialog_close(s->modal_alert); break; }
-    default: { ui_dialog_close(s->modal_confirm); break; }
+    case 1: { ui_dialog_open(s->modal_danger); break; }
+    case 2: { ui_dialog_open(s->modal_alert); break; }
+    case 3: { ui_dialog_close(s->modal_alert); break; }
+    case 4: { ui_dialog_close(s->modal_danger); break; }
+    case 5: { ui_dialog_close(s->modal_confirm); break; }
+    default: {
+        // Simultaneous modal + context menu + color popover stacking.
+        ui_dialog_open(s->modal_confirm);
+        ui_menu_begin(&s->menu_owner, make_pos(220, 220));
+        widgets_fuzz_menu_fill(fz, s, 0);
+        ui_menu_open();
+        struct rect sw = ui_color_swatch_rect(&s->color);
+        if (!rect_is_nil(sw)) {
+            ev_inject_mouse(ui_test_rect_mid(sw), true);
+            ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+            (void) ui_color_event(&s->color);
+            ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+            (void) ui_color_event(&s->color);
+            ev_inject_reset();
+        }
+        break;
+    }
     }
 
+    widgets_fuzz_frame(s);
+}
+
+static void widgets_fuzz_op_panel_resize_render(
+        struct test_fuzz *fz, struct widgets_fuzz_state *s)
+{
+    if (test_fuzz_bool(fz)) {
+        unit w = (unit) test_fuzz_range(fz, 120, 960);
+        unit h = (unit) test_fuzz_range(fz, 120, 780);
+        ui_panel_resize(s->panel, make_dim(w, h));
+        s->panel_area.w = s->panel->w.w;
+        s->panel_area.h = s->panel->w.h;
+    }
+    if (test_fuzz_chance(fz, 1, 4)) {
+        enum ui_panel_edge edges = test_fuzz_bool(fz)
+            ? ui_panel_edge_all : ui_panel_edge_none;
+        ui_panel_set_resizable(s->panel, (struct ui_panel_resize_opts) {
+            .edges = edges,
+            .min = make_dim(220, 200),
+            .max = make_dim(1200, 960),
+        });
+    }
+
+    widgets_fuzz_frame(s);
+
+    // Double-render idempotency and widget measure checks.
+    struct rect content0 = s->panel->content;
+    struct rect in0 = s->input.w.r;
+    struct rect tbl0 = s->table.w.r;
+    render_clear();
+    ui_panel_render(s->panel, s->panel_area);
+    ui_overlay_render();
+    ui_tooltip_render();
+    ui_test_check_render_flush(test_loc_here());
+    expect(rect_eq(s->panel->content, content0));
+    expect(rect_eq(s->input.w.r, in0));
+    expect(rect_eq(s->table.w.r, tbl0));
+
+    ui_test_check_measure(test_loc_here(), widgets_fuzz_pick_widget(fz, s));
+}
+
+static void widgets_fuzz_op_burst(
+        struct test_fuzz *fz, struct widgets_fuzz_state *s)
+{
+    struct pos p = widgets_fuzz_pick_pos(fz, s);
+    ev_inject_mouse(p, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_inject_scroll(0.0, (double) test_fuzz_irange(fz, -3, 3));
+    ev_inject_key(ev_key_tab, ev_state_down,
+                  test_fuzz_bool(fz) ? ev_mods_shift : ev_mods_nil);
+    ev_inject_text((uint32_t) test_fuzz_range(fz, 'a', 'z'));
     widgets_fuzz_frame(s);
 }
 
@@ -557,7 +713,7 @@ static void widgets_fuzz_op_mutate_slider(
 static void widgets_fuzz_op_mutate_widgets(
         struct test_fuzz *fz, struct widgets_fuzz_state *s)
 {
-    switch (test_fuzz_range(fz, 0, 5))
+    switch (test_fuzz_range(fz, 0, 7))
     {
     case 0: {
         ui_dropdown_clear(&s->dropdown);
@@ -588,6 +744,12 @@ static void widgets_fuzz_op_mutate_widgets(
         break;
     }
     case 3: {
+        if (test_fuzz_bool(fz)) widgets_fuzz_populate_table(s);
+        else ui_table_set_sort(&s->table, test_fuzz_index(fz, s->table.cols_len),
+                (enum ui_table_sort_dir) test_fuzz_range(fz, 0, 2));
+        break;
+    }
+    case 4: {
         if (test_fuzz_bool(fz)) widgets_fuzz_populate_tabs(s);
         else {
             uint64_t id = s->next_id++;
@@ -596,7 +758,7 @@ static void widgets_fuzz_op_mutate_widgets(
         }
         break;
     }
-    case 4: {
+    case 5: {
         static constexpr float pvals[] = { -1.0f, 0.0f, 0.5f, 1.5f, NAN, INFINITY };
         ui_progress_set(&s->progress, pvals[test_fuzz_index(fz, array_len(pvals))]);
         ui_color_set(&s->color, make_rgba(
@@ -604,6 +766,11 @@ static void widgets_fuzz_op_mutate_widgets(
                 (uint8_t) test_fuzz_range(fz, 0, 255),
                 (uint8_t) test_fuzz_range(fz, 0, 255),
                 (uint8_t) test_fuzz_range(fz, 0, 255)));
+        break;
+    }
+    case 6: {
+        if (test_fuzz_bool(fz)) ui_input_set(&s->input, "Updated 123");
+        else ui_input_clear(&s->input);
         break;
     }
     default: {
@@ -630,34 +797,33 @@ static void widgets_fuzz_op_mutate_widgets(
 static void widgets_fuzz_check_invariants(
         struct test_loc loc, struct widgets_fuzz_state *s)
 {
-    test_scope_push(loc, "panel_vis=%d modal_c=%d modal_a=%d menu=%d",
+    test_scope_push(loc, "panel_vis=%d modal=(%d,%d,%d) menu=%d",
                     s->panel->visible,
                     ui_dialog_is_open(s->modal_confirm),
+                    ui_dialog_is_open(s->modal_danger),
                     ui_dialog_is_open(s->modal_alert),
                     ui_menu_is_open(nullptr));
 
-    bool any_modal = ui_dialog_is_open(s->modal_confirm) || ui_dialog_is_open(s->modal_alert);
+    ui_test_check_globals(loc);
+
+    bool any_modal = ui_dialog_is_open(s->modal_confirm) ||
+                     ui_dialog_is_open(s->modal_danger) ||
+                     ui_dialog_is_open(s->modal_alert);
     expect_eq(ui_overlay_has_modal(), any_modal);
 
-    void *cap = ui_capture_widget();
-    if (cap) {
-        const struct ui_widget *cw = cap;
-        expect(ui_widget_valid(cw));
-        expect(ui_widget_is_visible(cw));
-        expect(!cw->disabled);
-    }
-
-    void *foc = ui_focus_element();
-    if (foc) {
-        const struct ui_widget *fw = foc;
-        expect(ui_widget_valid(fw));
-        expect(ui_widget_is_visible(fw));
-        expect(!fw->disabled);
-    }
     if (ui_overlay_has_modal() && !ui_menu_is_open(nullptr) &&
         !ui_color_is_open(nullptr) && ui_focus_panel()) {
         expect(!ui_overlay_blocks_panel(ui_focus_panel()));
     }
+
+    ui_test_check_scroll(&s->scroll);
+    ui_test_check_scroll(&s->list.scroll);
+    ui_test_check_scroll(&s->tree.scroll);
+    ui_test_check_scroll(&s->table.scroll);
+
+    expect_le(s->input.carret, s->input.buf.len);
+    expect_le(s->input.anchor, s->input.buf.len);
+    expect_ge(s->input.scroll_x, 0);
 
     double vb = ui_slider_value(&s->sl_bounded);
     expect(isfinite(vb));
@@ -681,6 +847,8 @@ static void t_widgets_fuzz(void)
         { 4, "keys_text",      widgets_fuzz_op_keys_and_text },
         { 3, "context_menu",   widgets_fuzz_op_context_menu },
         { 2, "modals",         widgets_fuzz_op_modals },
+        { 2, "panel_resize",   widgets_fuzz_op_panel_resize_render },
+        { 2, "burst",          widgets_fuzz_op_burst },
         { 2, "mutate_slider",  widgets_fuzz_op_mutate_slider },
         { 3, "mutate_widgets", widgets_fuzz_op_mutate_widgets },
     };
@@ -702,6 +870,7 @@ static void t_widgets_fuzz(void)
         test_fuzz_steps(&fz, &s, ops, 10, 48, widgets_fuzz_check_invariants);
 
         ui_dialog_free(s.modal_alert);
+        ui_dialog_free(s.modal_danger);
         ui_dialog_free(s.modal_confirm);
         ui_menu_close_popup();
         ui_panel_free(s.panel);

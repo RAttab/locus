@@ -662,7 +662,12 @@ static void path_check_nonneg_orient(struct test_loc loc, const struct mesh *mes
     test_scope_pop();
 }
 
-static void t_path_extrude_ubend(void)
+static void path_check_joins_aligns(
+        struct test_loc loc,
+        const struct path *p,
+        struct path_extrude_opts base_opts,
+        bool vary_cap,
+        bool check_area)
 {
     static constexpr enum path_join joins[] = {
         path_join_miter, path_join_bevel, path_join_round,
@@ -670,7 +675,32 @@ static void t_path_extrude_ubend(void)
     static constexpr enum path_align aligns[] = {
         path_align_center, path_align_left, path_align_right,
     };
+    static constexpr enum path_cap caps[] = {
+        path_cap_butt, path_cap_square, path_cap_round,
+    };
 
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    for (size_t j = 0; j < array_len(joins); ++j) {
+        for (size_t a = 0; a < array_len(aligns); ++a) {
+            struct path_extrude_opts opts = base_opts;
+            opts.join = joins[j];
+            opts.align = aligns[a];
+            if (vary_cap) opts.cap = caps[a];
+
+            path_extrude(p, &mesh, opts);
+            expect_gt(mesh.verts.len, 0U);
+            path_check_mesh_valid(loc, &mesh, true);
+            path_check_nonneg_orient(loc, &mesh);
+            if (check_area) {
+                expect_gt(mesh.elems.len, 0U);
+                expect_gt(path_signed_area(&mesh), 0.0);
+            }
+        }
+    }
+}
+
+static void t_path_extrude_ubend(void)
+{
     // Open short U-bend where d_fwd(join1) + d_back(join2) = 20 > seg1.len = 12.
     {
         locus_cleanup(path_free) struct path p = {0};
@@ -679,21 +709,10 @@ static void t_path_extrude_ubend(void)
         path_push(&p, make_pt(12.0, 10.0));
         path_push(&p, make_pt(12.0, 0.0));
 
-        locus_cleanup(mesh_free) struct mesh mesh = {0};
-        for (size_t j = 0; j < array_len(joins); ++j) {
-            for (size_t a = 0; a < array_len(aligns); ++a) {
-                path_extrude(&p, &mesh, (struct path_extrude_opts) {
-                    .width = 20.0,
-                    .tol = 0.25,
-                    .join = joins[j],
-                    .align = aligns[a],
-                });
-                path_check_mesh_valid(test_loc_here(), &mesh, true);
-                path_check_nonneg_orient(test_loc_here(), &mesh);
-                expect_gt(mesh.elems.len, 0U);
-                expect_gt(path_signed_area(&mesh), 0.0);
-            }
-        }
+        path_check_joins_aligns(test_loc_here(), &p, (struct path_extrude_opts) {
+            .width = 20.0,
+            .tol = 0.25,
+        }, false, true);
     }
 
     // Tight closed U-bend / C-shape (exercises wrap-around rail tracking on segs[0]).
@@ -711,21 +730,10 @@ static void t_path_extrude_ubend(void)
         locus_cleanup(path_free) struct path p = { .closed = true };
         path_add_pts(&p, c_pts, array_len(c_pts));
 
-        locus_cleanup(mesh_free) struct mesh mesh = {0};
-        for (size_t j = 0; j < array_len(joins); ++j) {
-            for (size_t a = 0; a < array_len(aligns); ++a) {
-                path_extrude(&p, &mesh, (struct path_extrude_opts) {
-                    .width = 20.0,
-                    .tol = 0.25,
-                    .join = joins[j],
-                    .align = aligns[a],
-                });
-                path_check_mesh_valid(test_loc_here(), &mesh, true);
-                path_check_nonneg_orient(test_loc_here(), &mesh);
-                expect_gt(mesh.elems.len, 0U);
-                expect_gt(path_signed_area(&mesh), 0.0);
-            }
-        }
+        path_check_joins_aligns(test_loc_here(), &p, (struct path_extrude_opts) {
+            .width = 20.0,
+            .tol = 0.25,
+        }, false, true);
     }
 }
 
@@ -828,6 +836,38 @@ static void t_path_extrude_precision_regression(void)
         expect_gt(mesh.verts.len, 0U);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
     }
+
+    // AFL++ round 2 (path_fuzz id:000002): mixed-scale corners (|P.x| << |P.y|
+    // and sub-ULP width) can swallow one component of P + delta while preserving
+    // the other, flipping inner/outer miter points across the segment centerline.
+    {
+        static const struct pt pts[] = {
+            { 486.69397868080739, 94.177692527821819 },
+            { 1e-6, -1e5 },
+            { 1e5, 1e-6 },
+            { 17.906724609432899, 106.445565845734 },
+        };
+
+        for (size_t closed_i = 0; closed_i < 2; ++closed_i) {
+            locus_cleanup(path_free) struct path p = { .closed = (closed_i != 0) };
+            path_add_pts(&p, pts, array_len(pts));
+            path_check_joins_aligns(test_loc_here(), &p, (struct path_extrude_opts) {
+                .width = 1.1359801987964602e-12,
+                .miter_limit = 9.4761061088594492,
+                .tol = -1.0,
+            }, true, false);
+        }
+
+        // Power-of-2 coordinate boundary with sub-ULP width and huge tol.
+        locus_cleanup(path_free) struct path p2 = {0};
+        path_push(&p2, make_pt(0.0, 65536.0));
+        path_push(&p2, make_pt(100.0, 65536.0 + 1e-3));
+        path_push(&p2, make_pt(0.0, 65536.0 - 1e-3));
+        path_check_joins_aligns(test_loc_here(), &p2, (struct path_extrude_opts) {
+            .width = 2e-11,
+            .tol = 5.0,
+        }, false, false);
+    }
 }
 
 
@@ -835,13 +875,18 @@ static void t_path_extrude_precision_regression(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
+static double path_fuzz_bad_f64(struct test_fuzz *fz)
+{
+    static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
+    return bad[test_fuzz_index(fz, array_len(bad))];
+}
+
 static struct pt path_fuzz_pt(struct test_fuzz *fz)
 {
     if (test_fuzz_chance(fz, 1, 32)) {
-        static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
-        return make_pt(
-                bad[test_fuzz_index(fz, array_len(bad))],
-                test_fuzz_f64(fz, -100.0, 100.0));
+        double v = path_fuzz_bad_f64(fz);
+        double o = test_fuzz_f64(fz, -100.0, 100.0);
+        return test_fuzz_bool(fz) ? make_pt(v, o) : make_pt(o, v);
     }
     if (test_fuzz_chance(fz, 1, 16)) {
         static constexpr double scale[] = { 0.0, 1e-6, -1e-6, 1e5, -1e5 };
@@ -854,30 +899,163 @@ static struct pt path_fuzz_pt(struct test_fuzz *fz)
             test_fuzz_f64(fz, -500.0, 500.0));
 }
 
-static void path_fuzz_one(struct test_fuzz *fz, struct path *p, struct mesh *mesh)
+static double path_fuzz_opt_f64(struct test_fuzz *fz, double min, double max)
+{
+    if (test_fuzz_chance(fz, 1, 16)) return path_fuzz_bad_f64(fz);
+    if (test_fuzz_chance(fz, 1, 8)) return test_fuzz_bool(fz) ? 0.0 : -1.0;
+    return test_fuzz_f64(fz, min, max);
+}
+
+static void path_fuzz_build(struct test_fuzz *fz, struct path *p)
 {
     path_clear(p);
     p->closed = test_fuzz_bool(fz);
 
-    size_t n = test_fuzz_len(fz, 0, 48);
-    for (size_t i = 0; i < n; ++i) {
-        if (p->pts.len > 0 && test_fuzz_chance(fz, 1, 8)) {
-            struct pt dup = p->pts.v[p->pts.len - 1];
-            arr_push(&p->pts, dup);
-        }
-        else if (test_fuzz_chance(fz, 1, 32))
-            arr_push(&p->pts, path_fuzz_pt(fz));
-        else
-            path_push(p, path_fuzz_pt(fz));
+    if (test_fuzz_chance(fz, 1, 5)) {
+        struct pt cr[6] = {0};
+        size_t cr_n = test_fuzz_len(fz, 1, array_len(cr));
+        for (size_t i = 0; i < cr_n; ++i)
+            cr[i] = make_pt(test_fuzz_f64(fz, -300.0, 300.0), test_fuzz_f64(fz, -300.0, 300.0));
+        bool cr_closed = test_fuzz_bool(fz);
+        path_catmull_rom(p, cr, cr_n, cr_closed, 1.0);
+        return;
     }
 
-    double len = path_length(p);
-    expect(isfinite(len) && len >= 0.0);
-    (void) path_bounds(p);
+    size_t n = test_fuzz_len(fz, 0, 24);
+    for (size_t i = 0; i < n; ++i) {
+        if (p->pts.len > 0 && test_fuzz_chance(fz, 1, 8)) {
+            arr_push(&p->pts, p->pts.v[p->pts.len - 1]);
+            continue;
+        }
+        uint64_t kind = test_fuzz_range(fz, 0, 7);
+        if (kind == 0) {
+            struct pt batch[4] = {
+                path_fuzz_pt(fz), path_fuzz_pt(fz), path_fuzz_pt(fz), path_fuzz_pt(fz),
+            };
+            path_add_pts(p, batch, test_fuzz_len(fz, 1, 4));
+        }
+        else if (kind == 1) {
+            path_bulge_to(p, path_fuzz_pt(fz), test_fuzz_f64(fz, -2.0, 2.0), 1.0);
+        }
+        else if (kind == 2) {
+            path_quad_to(p, path_fuzz_pt(fz), path_fuzz_pt(fz), 1.0);
+        }
+        else if (kind == 3) {
+            path_cubic_to(p, path_fuzz_pt(fz), path_fuzz_pt(fz), path_fuzz_pt(fz), 1.0);
+        }
+        else if (test_fuzz_chance(fz, 1, 16)) {
+            arr_push(&p->pts, path_fuzz_pt(fz));
+        }
+        else {
+            path_push(p, path_fuzz_pt(fz));
+        }
+    }
+}
 
-    locus_cleanup(path_free) struct path copy = path_clone(p);
-    expect_eq(copy.pts.len, p->pts.len);
+static size_t path_fuzz_distinct_count(const struct path *p, double width)
+{
+    double dup_eps = 1e-12 * locus_max(1.0, width);
+    locus_cleanup(arr_cleanup) pt_arr clean = {0};
+    for (size_t i = 0; i < p->pts.len; ++i) {
+        if (!clean.len) { arr_push(&clean, p->pts.v[i]); continue; }
+        struct pt prev = clean.v[clean.len - 1];
+        if (!pt_eq(prev, p->pts.v[i]) && pt_dist(prev, p->pts.v[i]) > dup_eps)
+            arr_push(&clean, p->pts.v[i]);
+    }
+    if (p->closed) {
+        while (clean.len > 1) {
+            struct pt last = clean.v[clean.len - 1];
+            if (!pt_eq(last, clean.v[0]) && pt_dist(last, clean.v[0]) > dup_eps)
+                break;
+            clean.len--;
+        }
+    }
+    return clean.len;
+}
 
+static void path_fuzz_check_bounds_and_uv(
+        struct test_loc loc, struct mesh *mesh,
+        struct path_extrude_opts opts, struct bbox pb)
+{
+    test_scope_push(loc, "verts=%zu", mesh->verts.len);
+    if (mesh->verts.len > 0) {
+        double eff_miter = (!isfinite(opts.miter_limit) || opts.miter_limit <= 0.0)
+            ? 4.0 : opts.miter_limit;
+        double eff_tol = (!isfinite(opts.tol) || opts.tol <= 0.0)
+            ? locus_min(geom_default_tol, opts.width * 0.05) : opts.tol;
+        if (!isfinite(eff_tol) || eff_tol <= 0.0) eff_tol = geom_default_tol;
+
+        double cscale = locus_max(1.0, locus_max(
+                locus_max(fabs(pb.x0), fabs(pb.x1)),
+                locus_max(fabs(pb.y0), fabs(pb.y1))));
+        double pad = opts.width * locus_max(1.2, eff_miter) + eff_tol + 1e-9 * cscale;
+        struct bbox mb = path_extrude_bounds(mesh);
+        expect_ge(mb.x0, pb.x0 - pad);
+        expect_le(mb.x1, pb.x1 + pad);
+        expect_ge(mb.y0, pb.y0 - pad);
+        expect_le(mb.y1, pb.y1 + pad);
+    }
+
+    mesh_uv(mesh, (struct mesh_tile) {0});
+    for (size_t i = 0; i < mesh->verts.len; ++i) {
+        struct mesh_vert v = mesh->verts.v[i];
+        expect(isfinite(v.u) && isfinite(v.v));
+        expect_ge(v.u, -1e-6f);
+        expect_le(v.u, 1.0f + 1e-6f);
+        expect_ge(v.v, -1e-6f);
+        expect_le(v.v, 1.0f + 1e-6f);
+    }
+
+    mesh_uv(mesh, (struct mesh_tile) {
+        .x = 12.0, .y = -8.0, .w = 25.0, .h = 15.0, .angle = 0.7f,
+    });
+    for (size_t i = 0; i < mesh->verts.len; ++i)
+        expect(isfinite(mesh->verts.v[i].u) && isfinite(mesh->verts.v[i].v));
+
+    test_scope_pop();
+}
+
+static void path_fuzz_poly_rings(struct test_fuzz *fz, struct mesh *mesh,
+        struct path_extrude_opts opts)
+{
+    locus_cleanup(poly_free) struct poly poly = {0};
+    static constexpr enum poly_ring_role roles[] = {
+        poly_ring_auto, poly_ring_outer, poly_ring_hole,
+    };
+    size_t rings = test_fuzz_len(fz, 1, 3);
+    for (size_t r = 0; r < rings; ++r) {
+        enum poly_ring_role role = roles[test_fuzz_index(fz, array_len(roles))];
+        double x = test_fuzz_f64(fz, -200.0, 200.0);
+        double y = test_fuzz_f64(fz, -200.0, 200.0);
+        if (test_fuzz_bool(fz)) {
+            poly_add_rect(&poly, x, y, test_fuzz_f64(fz, 5.0, 100.0),
+                    test_fuzz_f64(fz, 5.0, 100.0), role);
+        }
+        else {
+            poly_add_ellipse(&poly, make_pt(x, y), test_fuzz_f64(fz, 5.0, 60.0),
+                    test_fuzz_f64(fz, 5.0, 60.0), 0.3, 1.0, role);
+        }
+    }
+
+    arr_push(&mesh->verts, (struct mesh_vert) { .x = 1.0, .y = 1.0 });
+    arr_push(&mesh->elems, 0U);
+    mesh->edge_aa = true;
+
+    poly_extrude_rings(&poly, mesh, opts);
+    path_check_mesh_valid(test_loc_here(), mesh, true);
+    if (!f64_is_pos(opts.width)) {
+        expect(mesh->verts.len == 0U && mesh->elems.len == 0U && !mesh->edge_aa);
+    }
+    else if (mesh->elems.len > 0U) {
+        double area = path_signed_area(mesh);
+        expect_ge(area, -1e-9);
+        if (opts.align == path_align_center && opts.width >= 0.01)
+            expect_gt(area, 0.0);
+    }
+}
+
+static struct path_extrude_opts path_fuzz_opts(struct test_fuzz *fz)
+{
     static constexpr enum path_join joins[] = {
         path_join_miter, path_join_bevel, path_join_round,
     };
@@ -891,20 +1069,81 @@ static void path_fuzz_one(struct test_fuzz *fz, struct path *p, struct mesh *mes
     double width = test_fuzz_chance(fz, 1, 16)
         ? test_fuzz_f64(fz, -5.0, 5.0)
         : test_fuzz_f64(fz, 0.1, 100.0);
-    if (test_fuzz_chance(fz, 1, 32)) width = NAN;
+    if (test_fuzz_chance(fz, 1, 32)) width = path_fuzz_bad_f64(fz);
 
-    struct path_extrude_opts opts = {
+    return (struct path_extrude_opts) {
         .width = width,
-        .miter_limit = test_fuzz_chance(fz, 1, 8) ? -1.0 : test_fuzz_f64(fz, 0.5, 16.0),
-        .tol = test_fuzz_chance(fz, 1, 8) ? 0.0 : test_fuzz_f64(fz, 1e-4, 5.0),
-        .tile_len = test_fuzz_chance(fz, 1, 8) ? 0.0 : test_fuzz_f64(fz, 1.0, 200.0),
+        .miter_limit = path_fuzz_opt_f64(fz, 0.5, 16.0),
+        .tol = path_fuzz_opt_f64(fz, 1e-4, 5.0),
+        .tile_len = path_fuzz_opt_f64(fz, 1.0, 200.0),
         .join = joins[test_fuzz_index(fz, array_len(joins))],
         .cap = caps[test_fuzz_index(fz, array_len(caps))],
         .align = aligns[test_fuzz_index(fz, array_len(aligns))],
     };
+}
+
+static void path_fuzz_one(struct test_fuzz *fz, struct path *p, struct mesh *mesh)
+{
+    path_fuzz_build(fz, p);
+
+    bool all_finite = true;
+    bool any_finite = false;
+    for (size_t i = 0; i < p->pts.len; ++i) {
+        if (pt_finite(p->pts.v[i])) any_finite = true;
+        else all_finite = false;
+    }
+
+    double len = path_length(p);
+    expect(isfinite(len) && len >= 0.0);
+    struct bbox pb = path_bounds(p);
+    if (any_finite) {
+        expect(bbox_finite(pb));
+        for (size_t i = 0; i < p->pts.len; ++i)
+            if (pt_finite(p->pts.v[i])) expect(bbox_contains(pb, p->pts.v[i]));
+    }
+    else {
+        expect(bbox_is_nil(pb));
+    }
+
+    locus_cleanup(path_free) struct path copy = path_clone(p);
+    expect_eq(copy.pts.len, p->pts.len);
+    expect_eq(copy.closed, p->closed);
+    expect_near(path_length(&copy), len, 0.0);
+
+    struct path_extrude_opts opts = path_fuzz_opts(fz);
+
+    // Pre-populate mesh so invalid / empty cases must clear it cleanly.
+    arr_push(&mesh->verts, (struct mesh_vert) { .x = 1.0, .y = 1.0 });
+    arr_push(&mesh->elems, 0U);
+    mesh->edge_aa = true;
 
     path_extrude(p, mesh, opts);
-    path_check_mesh_valid(test_loc_here(), mesh, false);
+
+    bool expect_empty = !f64_is_pos(opts.width) || !all_finite || !p->pts.len;
+    size_t distinct_n = (!expect_empty) ? path_fuzz_distinct_count(p, opts.width) : 0;
+    if (!expect_empty && (distinct_n == 0 ||
+            (distinct_n == 1 && (p->closed || opts.cap == path_cap_butt)))) {
+        expect_empty = true;
+    }
+
+    if (expect_empty) {
+        expect(mesh->verts.len == 0U && mesh->elems.len == 0U && !mesh->edge_aa);
+    }
+    else {
+        expect_gt(mesh->verts.len, 0U);
+        expect_gt(mesh->elems.len, 0U);
+        path_check_mesh_valid(test_loc_here(), mesh, true);
+        if (mesh->elems.len > 0U) {
+            double area = path_signed_area(mesh);
+            expect_ge(area, -1e-9);
+            if (opts.align == path_align_center && opts.width >= 0.01)
+                expect_gt(area, 0.0);
+            path_fuzz_check_bounds_and_uv(test_loc_here(), mesh, opts, pb);
+        }
+    }
+
+    if (test_fuzz_chance(fz, 1, 4))
+        path_fuzz_poly_rings(fz, mesh, opts);
 }
 
 static void t_path_fuzz(void)
@@ -916,6 +1155,8 @@ static void t_path_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         path_fuzz_one(&fz, &p, &mesh);
+        char err[128] = {0};
+        expect_eq(test_stderr_read(err, sizeof(err)), 0U);
     }
 }
 

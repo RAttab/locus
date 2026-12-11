@@ -136,9 +136,36 @@ static void bool_ring_strip_collinear(bool_rpt_arr *scratch, bool *changed)
     scratch->len = out_n;
 }
 
+static inline struct pt bool_grid_delta(
+        struct pt v, struct pt o, struct bool_grid grid)
+{
+    struct pt d = pt_sub(v, o);
+    if (pt_finite(d))
+        return make_pt(bool_grid_scale(d.x, grid), bool_grid_scale(d.y, grid));
+    return make_pt(
+            bool_grid_scale(v.x, grid) - bool_grid_scale(o.x, grid),
+            bool_grid_scale(v.y, grid) - bool_grid_scale(o.y, grid));
+}
+
+static double bool_unquantized_area2(
+        const struct pt *pts, size_t len, struct bool_grid grid)
+{
+    if (len < 3 || !pt_finite(pts[0]) || !pt_finite(pts[1])) return 0.0;
+    struct pt o = pts[0];
+    struct pt prev = bool_grid_delta(pts[1], o, grid);
+    double sum = 0.0;
+    for (size_t i = 1; i + 1 < len; ++i) {
+        if (!pt_finite(pts[i + 1])) return 0.0;
+        struct pt cur = bool_grid_delta(pts[i + 1], o, grid);
+        sum += pt_cross(prev, cur);
+        prev = cur;
+    }
+    return sum;
+}
+
 static void bool_emit_simple_ring(
         const struct bool_ring_pt *pts, size_t len,
-        struct geom_norm norm,
+        struct bool_grid grid,
         bool_rpt_arr *scratch,
         struct poly *out)
 {
@@ -166,13 +193,15 @@ static void bool_emit_simple_ring(
     size_t idx = out->rings.len - 1;
     arr_reserve(&out->verts, prev_verts + scratch->len);
     for (size_t i = 0; i < scratch->len; ++i)
-        arr_push(&out->verts, bool_unquantize_pt(scratch->v[i].pt, norm));
+        arr_push(&out->verts, bool_unquantize_pt(scratch->v[i].pt, grid));
     out->rings.v[idx].len = (uint32_t) scratch->len;
 
     // Guard against sub-ULP grid slivers whose exact integer area2 is non-zero
     // but collapses to 0 or flips sign after double unquantization.
-    double sa = poly_ring_signed_area(out, (uint32_t) idx);
-    if (!isfinite(sa) || (area2 > 0 && sa <= 0.0) || (area2 < 0 && sa >= 0.0)) {
+    // Evaluate in grid-scaled coordinates so spans >= 1.34e154 do not overflow.
+    double sa2 = bool_unquantized_area2(
+            out->verts.v + prev_verts, scratch->len, grid);
+    if (!isfinite(sa2) || (area2 > 0 && sa2 <= 0.0) || (area2 < 0 && sa2 >= 0.0)) {
         out->rings.len--;
         out->verts.len = prev_verts;
     }
@@ -229,7 +258,7 @@ static void bool_walk_contour(
         bool_loop_arr *stk,
         bool_rpt_arr *ring_buf,
         bool_rpt_arr *strip_buf,
-        struct geom_norm norm,
+        struct bool_grid grid,
         struct poly *out)
 {
     arr_clear(stk);
@@ -246,7 +275,7 @@ static void bool_walk_contour(
         if (prev_pos != bool_nil) {
             bool_extract_loop_cycle(stk, prev_pos, seen_pos, ring_buf);
             stk->len = prev_pos + 1;
-            bool_emit_simple_ring(ring_buf->v, ring_buf->len, norm, strip_buf, out);
+            bool_emit_simple_ring(ring_buf->v, ring_buf->len, grid, strip_buf, out);
         }
         else {
             seen_pos->v[uid] = (uint32_t) stk->len;
@@ -262,7 +291,7 @@ static void bool_walk_contour(
 
     if (stk->len >= 3) {
         bool_extract_loop_cycle(stk, 0, nullptr, ring_buf);
-        bool_emit_simple_ring(ring_buf->v, ring_buf->len, norm, strip_buf, out);
+        bool_emit_simple_ring(ring_buf->v, ring_buf->len, grid, strip_buf, out);
     }
     for (size_t k = 0; k < stk->len; ++k)
         seen_pos->v[stk->v[k].vid] = bool_nil;
@@ -274,7 +303,7 @@ static void bool_walk_contour(
 // See algos/booleans.html (3. Phase 3 — Chaining Kept Segments into Clean struct poly Rings).
 static void bool_chain_contours(
         bool_dir_arr *edges,
-        struct geom_norm norm,
+        struct bool_grid grid,
         struct poly *out)
 {
     if (!edges->len) return;
@@ -296,6 +325,6 @@ static void bool_chain_contours(
         if (edges->v[start_e].used) continue;
         bool_walk_contour(
                 edges, start_e, &is_pinch, &seen_pos, &stk,
-                &ring_buf, &strip_buf, norm, out);
+                &ring_buf, &strip_buf, grid, out);
     }
 }

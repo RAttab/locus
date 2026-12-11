@@ -5,6 +5,8 @@
 
 #include "test.h"
 
+#include <unistd.h>
+
 #include "utils.h"
 #include "engine.h"
 #include "editor.h"
@@ -86,8 +88,11 @@ static void ui_test_check_globals(struct test_loc loc)
     }
 
     const struct ui_widget *foc = ui_focus_element();
-    if (foc)
+    if (foc) {
         expect(ui_widget_active(foc));
+        if (foc->panel)
+            expect_eq(ui_focus_panel(), foc->panel);
+    }
 
     const struct ui_panel *fp = ui_focus_panel();
     if (fp) {
@@ -104,8 +109,12 @@ static void ui_test_check_teardown(struct test_loc loc)
     test_scope_push(loc, "ui_teardown");
     expect(!ui_capture_any());
     expect(!ui_overlay_active());
+    expect(!ui_tooltip_active());
     expect_null(ui_focus_element());
     expect_null(ui_focus_panel());
+    expect_eq(ui_clipboard_get().len, 0U);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
     ui_test_check_stderr_empty(loc);
     test_scope_pop();
 }
@@ -121,6 +130,14 @@ static void ui_test_check_measure(struct test_loc loc, const struct ui_widget *w
     expect_ge(d1.w, 0);
     expect_ge(d1.h, 0);
     test_scope_pop();
+}
+
+static void ui_test_check_scroll(const struct ui_scroll *sc)
+{
+    expect_ge(sc->x.off, 0);
+    expect_ge(sc->y.off, 0);
+    expect_le(sc->x.off, ui_scroll_max_x(sc));
+    expect_le(sc->y.off, ui_scroll_max_y(sc));
 }
 
 

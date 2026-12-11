@@ -396,8 +396,9 @@ static void path_extrude_round_join(
     if (left_outer && delta < 0.0) delta += 2.0 * M_PI;
     else if (!left_outer && delta > 0.0) delta -= 2.0 * M_PI;
 
+    size_t min_steps = (fabs(delta) > 0.5 * M_PI) ? 2U : 1U;
     size_t steps = geom_arc_steps(
-            r_arc, fabs(delta), ctx->tol, 1U, path_arc_max_steps);
+            r_arc, fabs(delta), ctx->tol, min_steps, path_arc_max_steps);
     if (!path_has_budget(ctx, steps + 4)) return;
 
     float out_v, out_edge, in_v, in_edge;
@@ -419,6 +420,56 @@ static void path_extrude_round_join(
             u_join, out_v, out_edge, p_idx, o1_idx, o2_idx);
 }
 
+// Verifies that pt stays on the intended half-plane of seg (right_side: +cross)
+// after P + delta, guarding against mixed-scale ULP rounding (|P.y| >> |P.x| >= |delta|)
+// flipping pt across the centerline.
+static bool path_pt_on_side(
+        const struct path_seg *seg, struct pt pt, struct pt p, bool right_side)
+{
+    struct pt actual = pt_sub(pt, p);
+    double c_dir = pt_cross(seg->dir, actual);
+    double o_seg = pt_orient(seg->p0, seg->p1, pt);
+    return right_side ? (c_dir >= 0.0 && o_seg >= 0.0) : (c_dir <= 0.0 && o_seg <= 0.0);
+}
+
+static bool path_tri_nonneg(
+        bool left_outer, struct pt a, struct pt b, struct pt c)
+{
+    double o = pt_orient(a, b, c);
+    return left_outer ? (o >= 0.0) : (o <= 0.0);
+}
+
+static void path_join_reset_inner(
+        struct path_seg *prev, struct path_seg *next,
+        struct pt p, bool left_outer, struct pt *out_m_in)
+{
+    if (left_outer) {
+        prev->end_r = p;
+        next->start_r = p;
+        prev->end_used_r = 0.0;
+        next->start_used_r = 0.0;
+    }
+    else {
+        prev->end_l = p;
+        next->start_l = p;
+        prev->end_used_l = 0.0;
+        next->start_used_l = 0.0;
+    }
+    *out_m_in = p;
+}
+
+static bool path_join_valid_outer_miter(
+        const struct path_seg *prev, const struct path_seg *next,
+        struct pt p, struct pt m_out, bool left_outer)
+{
+    if (!pt_finite(m_out)) return false;
+    struct pt actual = pt_sub(m_out, p);
+    if (pt_dot(actual, prev->dir) < 0.0 || pt_dot(actual, next->dir) > 0.0)
+        return false;
+    return path_pt_on_side(prev, m_out, p, !left_outer) &&
+           path_pt_on_side(next, m_out, p, !left_outer);
+}
+
 // Computes the inner miter corner and clamps it to P if its projection back
 // along prev (d_back) or forward along next (d_fwd) would exceed the remaining
 // unconsumed rail length, preventing inner-rail foldover/bowties on tight U-bends.
@@ -427,35 +478,41 @@ static bool path_join_clamp_inner(
         struct pt p, struct pt m, double denom,
         double off_in, bool left_outer, struct pt *out_m_in)
 {
-    struct pt *prev_in = left_outer ? &prev->end_r : &prev->end_l;
-    struct pt *next_in = left_outer ? &next->start_r : &next->start_l;
-    *prev_in = p;
-    *next_in = p;
-    *out_m_in = p;
+    path_join_reset_inner(prev, next, p, left_outer, out_m_in);
 
     if (denom <= path_denom_eps || off_in == 0.0) return true;
 
-    // Compute projection deltas before adding P so |P| >> |delta| cannot cancel.
+    // Compute projection deltas before adding P so |P| >> |delta| cannot cancel,
+    // then verify the rounded cand stays inside [0, avail] and on the inner side.
     struct pt delta = pt_scale(m, off_in / denom);
     struct pt cand = pt_add(p, delta);
+    if (!pt_finite(cand) || pt_eq(cand, p)) return true;
+
     double d_back = -pt_dot(delta, prev->dir);
     double d_fwd = pt_dot(delta, next->dir);
+    struct pt actual = pt_sub(cand, p);
+    double act_back = -pt_dot(actual, prev->dir);
+    double act_fwd = pt_dot(actual, next->dir);
     double avail_prev = prev->len - (left_outer ? prev->start_used_r : prev->start_used_l);
     double avail_next = next->len - (left_outer ? next->end_used_r : next->end_used_l);
-    if (!pt_finite(cand) || !(d_back >= 0.0 && d_fwd >= 0.0 &&
-            d_back <= avail_prev && d_fwd <= avail_next))
+    if (!(d_back >= 0.0 && d_fwd >= 0.0 && d_back <= avail_prev && d_fwd <= avail_next) ||
+        !(act_back >= 0.0 && act_fwd >= 0.0 && act_back <= avail_prev && act_fwd <= avail_next) ||
+        !path_pt_on_side(prev, cand, p, left_outer) ||
+        !path_pt_on_side(next, cand, p, left_outer))
         return true;
 
     if (left_outer) {
-        prev->end_used_r = d_back;
-        next->start_used_r = d_fwd;
+        prev->end_r = cand;
+        next->start_r = cand;
+        prev->end_used_r = act_back;
+        next->start_used_r = act_fwd;
     }
     else {
-        prev->end_used_l = d_back;
-        next->start_used_l = d_fwd;
+        prev->end_l = cand;
+        next->start_l = cand;
+        prev->end_used_l = act_back;
+        next->start_used_l = act_fwd;
     }
-    *prev_in = cand;
-    *next_in = cand;
     *out_m_in = cand;
     return false;
 }
@@ -476,6 +533,62 @@ static void path_join_emit_bevel(
     path_emit_tri_oriented(ctx, left_outer, mi, o1, o2);
 }
 
+static bool path_join_try_miter(
+        const struct path_extrude_ctx *ctx,
+        struct path_seg *prev, struct path_seg *next,
+        struct pt p, struct pt m, double denom,
+        double off_out, bool left_outer)
+{
+    if (denom <= path_denom_eps || (1.0 / denom) > ctx->miter_limit)
+        return false;
+
+    struct pt m_out = pt_madd(p, m, off_out / denom);
+    if (!path_join_valid_outer_miter(prev, next, p, m_out, left_outer))
+        return false;
+
+    if (left_outer) {
+        prev->end_l = m_out;
+        next->start_l = m_out;
+    }
+    else {
+        prev->end_r = m_out;
+        next->start_r = m_out;
+    }
+    return true;
+}
+
+static void path_join_emit_outer(
+        struct path_extrude_ctx *ctx,
+        struct path_seg *prev, struct path_seg *next,
+        struct pt p, struct pt m_in, bool inner_clamped,
+        double off_out, double off_in, bool left_outer,
+        enum path_join eff_join, float u_join)
+{
+    struct pt n1 = prev->norm, n2 = next->norm;
+    struct pt out1 = pt_madd(p, n1, off_out);
+    struct pt out2 = pt_madd(p, n2, off_out);
+
+    if (eff_join == path_join_bevel) {
+        if (!inner_clamped && !path_tri_nonneg(left_outer, m_in, out1, out2))
+            path_join_reset_inner(prev, next, p, left_outer, &m_in);
+        if (path_tri_nonneg(left_outer, m_in, out1, out2))
+            path_join_emit_bevel(ctx, m_in, out1, out2, left_outer, u_join);
+        return;
+    }
+
+    if (eff_join == path_join_round) {
+        if (!inner_clamped &&
+            (!path_tri_nonneg(left_outer, m_in, out1, p) ||
+             !path_tri_nonneg(left_outer, m_in, p, out2))) {
+            path_join_reset_inner(prev, next, p, left_outer, &m_in);
+            inner_clamped = true;
+        }
+        path_extrude_round_join(
+                ctx, p, n1, n2, m_in, inner_clamped, out1, out2,
+                off_out, off_in, left_outer, u_join);
+    }
+}
+
 // Resolves segment-to-segment corner join at P: adjusts adjacent quads' inner
 // corners, emits miter/bevel/round outer geometry, and prevents inner foldover.
 // See algos/paths.html (2. Corner Joins (Miter, Bevel & Round) + Miter Limit).
@@ -483,25 +596,23 @@ static void path_extrude_join(
         struct path_extrude_ctx *ctx,
         struct path_seg *prev, struct path_seg *next, struct pt p, float u_join)
 {
-    struct pt t1 = prev->dir, t2 = next->dir;
-    struct pt n1 = prev->norm, n2 = next->norm;
-    double cross_t = pt_cross(t1, t2);
-    double dot_t = pt_dot(t1, t2);
+    double cross_t = pt_cross(prev->dir, next->dir);
+    double dot_t = pt_dot(prev->dir, next->dir);
 
     // Nearly straight forward continuation: abutting quad edges are already flush.
     if (fabs(cross_t) <= path_collinear_eps && dot_t > 0.0) return;
 
     if (dot_t <= -1.0 + path_collinear_eps) {
         if (ctx->join == path_join_round)
-            path_extrude_reversal_round(ctx, p, t1, n1, u_join);
+            path_extrude_reversal_round(ctx, p, prev->dir, prev->norm, u_join);
         return;
     }
 
     // Bisector m = normalize(n1 + n2); miter distance from P is off / dot(m, n1),
     // where 1 / denom = 1 / cos(bend/2) is the miter-to-half-width ratio.
     // In Y-down, cross_t > 0 turns right so the left side (+off_l) is outer.
-    struct pt m = pt_norm(pt_add(n1, n2));
-    double denom = pt_dot(m, n1);
+    struct pt m = pt_norm(pt_add(prev->norm, next->norm));
+    double denom = pt_dot(m, prev->norm);
     bool left_outer = (cross_t > 0.0);
     double off_out = left_outer ? ctx->off_l : ctx->off_r;
     double off_in = left_outer ? ctx->off_r : ctx->off_l;
@@ -509,30 +620,18 @@ static void path_extrude_join(
     struct pt m_in;
     bool inner_clamped = path_join_clamp_inner(
             prev, next, p, m, denom, off_in, left_outer, &m_in);
+    if (off_out == 0.0) return;
 
     enum path_join eff_join = ctx->join;
     if (eff_join == path_join_miter) {
-        if (denom > path_denom_eps && (1.0 / denom) <= ctx->miter_limit) {
-            struct pt m_out = (off_out != 0.0) ? pt_madd(p, m, off_out / denom) : p;
-            if (pt_finite(m_out)) {
-                *(left_outer ? &prev->end_l : &prev->end_r) = m_out;
-                *(left_outer ? &next->start_l : &next->start_r) = m_out;
-                return;
-            }
-        }
+        if (path_join_try_miter(ctx, prev, next, p, m, denom, off_out, left_outer))
+            return;
         eff_join = path_join_bevel;
     }
-    if (off_out == 0.0) return;
 
-    struct pt out1 = pt_madd(p, n1, off_out);
-    struct pt out2 = pt_madd(p, n2, off_out);
-    if (eff_join == path_join_bevel)
-        path_join_emit_bevel(ctx, m_in, out1, out2, left_outer, u_join);
-    else if (eff_join == path_join_round) {
-        path_extrude_round_join(
-                ctx, p, n1, n2, m_in, inner_clamped, out1, out2,
-                off_out, off_in, left_outer, u_join);
-    }
+    path_join_emit_outer(
+            ctx, prev, next, p, m_in, inner_clamped,
+            off_out, off_in, left_outer, eff_join, u_join);
 }
 
 // Builds initial unjoined per-segment quads with left normal n_left = (dy, -dx)/len
@@ -661,11 +760,8 @@ static void path_extrude_finish(
 }
 
 // Ribbon extrusion pipeline shared by open paths and closed poly rings:
-//   1. Collapse duplicate/sub-eps points (and wrap duplicates if closed).
-//   2. Build unjoined segment quads + arc-length UVs.
-//   3. Apply open-path end caps (butt, square, round) or wrap-seam join if closed.
-//   4. Resolve corner joins (updating quad corners + emitting bevel/round wedges).
-//   5. Emit each segment quad as 2 triangles (v=0/edge=-1 left, v=1/edge=+1 right).
+// deduplicate points, build unjoined segment quads with arc-length UVs, apply
+// open-path end caps, resolve corner joins, and emit segment quad triangles.
 // Rolls back out atomically on vertex-budget or non-finite overflow.
 static void path_extrude_ring_append(
         const struct pt *pts, size_t len, bool closed,

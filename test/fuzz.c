@@ -20,7 +20,7 @@ static void test_fuzz_case_reset(void)
 static void test_fuzz_shutdown(void)
 {
     test_watchdog_shutdown();
-    free(test_ctx.fuzz.input.data);
+    mem_free(test_ctx.fuzz.input.data);
     test_ctx.fuzz = (struct test_fuzz_state) {
         .root_seed = test_fuzz_default_seed,
         .timeout_ms = test_default_timeout_ms,
@@ -199,6 +199,7 @@ bool test_fuzz_next(struct test_fuzz *fz)
     if (fz->mode == test_fuzz_mode_afl) {
         if (!test_afl_next(&fz->input.data, &fz->input.len))
             return test_fuzz_finish(fz);
+        test_stderr_clear();
         fz->input.pos = 0;
         fz->phase = test_fuzz_phase_running;
         return true;
@@ -836,7 +837,7 @@ static bool test_read_input_file(
             uint8_t *next = mem_realloc(buf, cap, new_cap);
             if (!next) {
                 fprintf(stderr, "error: out of memory reading '%s'\n", path);
-                free(buf);
+                mem_free(buf);
                 close(fd);
                 return false;
             }
@@ -849,7 +850,7 @@ static bool test_read_input_file(
             if (errno == EINTR) continue;
             fprintf(stderr, "error: unable to read input '%s': %s\n",
                     path, strerror(errno));
-            free(buf);
+            mem_free(buf);
             close(fd);
             return false;
         }

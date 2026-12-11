@@ -18,6 +18,7 @@ struct ui_widget_ops
     void (*event)(struct ui_widget *);
     void (*render)(struct ui_widget *);
     void (*deactivate)(struct ui_widget *);
+    void (*detach)(struct ui_widget *);
     void (*free)(struct ui_widget *);
 };
 
