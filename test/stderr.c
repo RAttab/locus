@@ -81,16 +81,14 @@ static struct test_stderr_cap test_stderr_init(bool afl)
     }
     setvbuf(test_ctx.err.out, nullptr, _IONBF, 0);
 
-    if (afl) {
+    cap.cap_fd = memfd_create("locus_test_stderr", MFD_CLOEXEC);
+    if (cap.cap_fd < 0 && afl) {
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) {
             (void) dup2(devnull, STDERR_FILENO);
             close(devnull);
         }
-        return cap;
     }
-
-    cap.cap_fd = memfd_create("locus_test_stderr", MFD_CLOEXEC);
     return cap;
 }
 

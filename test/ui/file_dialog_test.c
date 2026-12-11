@@ -587,7 +587,97 @@ struct file_dialog_fuzz_state
 {
     struct ui_file_dialog *fd;
     const char *root;
+    struct ui_panel *bg_panel;
+    struct ui_button bg_btn;
 };
+
+static bool file_dialog_fuzz_is_fixture(struct str name)
+{
+    static const char *const keep[] = {
+        "AlphaDir", "zeta_dir", ".hidden_dir",
+        "alpha.locus", "Beta.LOCUS", "notes.txt", ".secret.locus", "nested.locus",
+    };
+    for (size_t i = 0; i < array_len(keep); ++i) {
+        if (str_eq(name, make_str_cstr(keep[i]))) return true;
+    }
+    return false;
+}
+
+static void file_dialog_fuzz_rm_rf(const char *path)
+{
+    struct file_info info = {0};
+    if (!file_stat(make_str_cstr(path), &info)) return;
+    if (!info.is_dir) {
+        (void) unlink(path);
+        return;
+    }
+
+    struct dir_it *it = dir_it_open_opt(make_str_cstr(path), true);
+    if (it) {
+        locus_cleanup(strbuf_free) struct strbuf sub = {0};
+        while (dir_it_next(it)) {
+            strbuf_set(&sub, dir_it_path(it));
+            file_dialog_fuzz_rm_rf(strbuf_cstr(&sub));
+        }
+        dir_it_close(it);
+    }
+    (void) rmdir(path);
+}
+
+static void file_dialog_fuzz_clean_extra(const char *dir)
+{
+    struct dir_it *it = dir_it_open_opt(make_str_cstr(dir), true);
+    if (!it) return;
+
+    locus_cleanup(strbuf_free) struct strbuf sub = {0};
+    while (dir_it_next(it)) {
+        struct str name = dir_it_name(it);
+        strbuf_set(&sub, dir_it_path(it));
+        if (!file_dialog_fuzz_is_fixture(name)) {
+            file_dialog_fuzz_rm_rf(strbuf_cstr(&sub));
+        }
+        else if (path_is_dir(strbuf_str(&sub))) {
+            file_dialog_fuzz_clean_extra(strbuf_cstr(&sub));
+        }
+    }
+    dir_it_close(it);
+}
+
+static bool file_dialog_fuzz_rects_overlap(struct rect a, struct rect b)
+{
+    if (a.w <= 0 || a.h <= 0 || b.w <= 0 || b.h <= 0) return false;
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+static void file_dialog_fuzz_check_elems(const struct ui_file_dialog *fd)
+{
+    static const char *const elem_names[] = {
+        "up", "new_dir", "hidden", "places", "files", "cancel", "ok",
+        "filename", "filter", "files.col.0", "files.col.1", "files.col.2",
+    };
+    static const char *const non_overlap[] = {
+        "up", "new_dir", "hidden", "places", "files", "cancel", "ok",
+    };
+
+    struct rect dlg_r = ui_file_dialog_rect(fd);
+    for (size_t i = 0; i < array_len(elem_names); ++i) {
+        struct rect er = ui_file_dialog_elem(fd, make_str_cstr(elem_names[i]));
+        if (rect_is_nil(er)) continue;
+        expect_ge(er.x, dlg_r.x);
+        expect_ge(er.y, dlg_r.y);
+        expect_le(er.x + er.w, dlg_r.x + dlg_r.w);
+        expect_le(er.y + er.h, dlg_r.y + dlg_r.h);
+    }
+
+    struct rect rects[array_len(non_overlap)] = {0};
+    for (size_t i = 0; i < array_len(non_overlap); ++i)
+        rects[i] = ui_file_dialog_elem(fd, make_str_cstr(non_overlap[i]));
+
+    for (size_t i = 0; i < array_len(non_overlap); ++i) {
+        for (size_t j = i + 1; j < array_len(non_overlap); ++j)
+            expect(!file_dialog_fuzz_rects_overlap(rects[i], rects[j]));
+    }
+}
 
 static int file_dialog_fuzz_cmp_entries(
         const struct ui_file_dialog *fd, const struct dir_entry *a, const struct dir_entry *b)
@@ -661,12 +751,18 @@ static void file_dialog_fuzz_check_invariants(
         expect(!fd->awaiting_overwrite);
         expect(!ui_menu_is_open(&fd->filter));
         if (fd->overwrite) expect(!ui_dialog_is_open(fd->overwrite));
+        if (s->bg_panel) {
+            expect_eq(ui_focus_panel(), s->bg_panel);
+            expect_eq(ui_focus_element(), &s->bg_btn.w);
+        }
     }
     else {
         expect(ui_overlay_active());
         struct rect r = ui_file_dialog_rect(fd);
         expect_gt(r.w, 0);
         expect_gt(r.h, 0);
+        if (fd->modal.panel && !fd->modal.panel->layout.dirty)
+            file_dialog_fuzz_check_elems(fd);
     }
 
     test_scope_pop();
@@ -883,6 +979,11 @@ static void file_dialog_fuzz_op_render(
         ui_overlay_render();
         ui_test_check_render_flush(test_loc_here());
         expect(rect_eq(ui_file_dialog_rect(s->fd), r0));
+        ui_test_check_measure(test_loc_here(), &s->fd->files.w);
+        ui_test_check_measure(test_loc_here(), &s->fd->places.w);
+        ui_test_check_measure(test_loc_here(), &s->fd->up.w);
+        ui_test_check_measure(test_loc_here(), &s->fd->ok.w);
+        ui_test_check_measure(test_loc_here(), &s->fd->path.w);
     }
 }
 
@@ -910,34 +1011,50 @@ static void t_file_dialog_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         ev_inject_reset();
+        ui_clipboard_clear();
         ui_focus_reset();
+        ui_tooltip_unset();
 
         if (!tmp.ok) {
             tmp = test_tmp_dir_open("/tmp/locus_fd_fuzz_XXXXXX");
             require(tmp.ok);
             file_dialog_setup_tree(test_loc_here(), tmp.path);
         }
+        else {
+            file_dialog_fuzz_clean_extra(tmp.path);
+        }
+
+        struct file_dialog_fuzz_state s = {
+            .root = tmp.path,
+            .bg_panel = ui_panel_alloc_title(make_dim(200, 120), "bg"),
+            .bg_btn = ui_button(.text = "Bg"),
+        };
+        require_not_null(s.bg_panel);
+        ui_layout_build(s.bg_panel) { ui_item(&s.bg_btn); }
+        ui_focus_acquire(s.bg_panel, &s.bg_btn.w);
 
         enum ui_file_mode mode = (enum ui_file_mode) test_fuzz_range(&fz, 0, 2);
         bool use_filters = test_fuzz_bool(&fz);
-        struct ui_file_dialog *fd = ui_file_dialog_alloc(
+        s.fd = ui_file_dialog_alloc(
                 .mode = mode,
                 .dir = tmp.path,
                 .filename = test_fuzz_bool(&fz) ? "alpha.locus" : nullptr,
                 .filters = use_filters ? filters : nullptr,
                 .filters_len = use_filters ? array_len(filters) : 0,
                 .show_hidden = test_fuzz_bool(&fz));
-        require_not_null(fd);
+        require_not_null(s.fd);
 
-        ui_file_dialog_open(fd, tmp.path, test_fuzz_bool(&fz) ? "alpha.locus" : nullptr);
+        ui_file_dialog_open(s.fd, tmp.path, test_fuzz_bool(&fz) ? "alpha.locus" : nullptr);
 
-        struct file_dialog_fuzz_state s = { .fd = fd, .root = tmp.path };
         file_dialog_fuzz_op_render(&fz, &s);
         file_dialog_fuzz_check_invariants(test_loc_here(), &s);
 
         test_fuzz_steps(&fz, &s, ops, 8, 36, file_dialog_fuzz_check_invariants);
 
-        ui_file_dialog_free(fd);
+        ui_file_dialog_free(s.fd);
+        ui_panel_free(s.bg_panel);
+        ui_tooltip_unset();
+        ui_clipboard_clear();
         ev_inject_reset();
         ui_test_check_teardown(test_loc_here());
     }

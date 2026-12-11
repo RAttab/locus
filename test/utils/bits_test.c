@@ -634,115 +634,362 @@ struct bits_fuzz_state
     struct bits sets[2];
     bool models[2][bits_fuzz_max_len];
     size_t lens[2];
+    size_t step;
+    hash_val hash_seed;
 };
 
-static void bits_fuzz_step(struct test_fuzz *fz, struct bits_fuzz_state *s)
+static void bits_fuzz_check_tail_zero(struct test_loc loc, const struct bits *b)
 {
-    static constexpr uint32_t op_weights[] = { 10, 20, 15, 10, 10, 10, 5, 6, 7, 7 };
+    test_scope_push(loc, "len=%zu", b->len);
+    size_t rem = b->len % 64;
+    if (rem) {
+        uint64_t last = bits_array_c(b)[b->len / 64];
+        expect_eq(last >> rem, 0ULL);
+    }
+    test_scope_pop();
+}
 
-    bool use_b = test_fuzz_bool(fz);
-    struct bits *dst = &s->sets[use_b ? 1 : 0];
-    const struct bits *src = &s->sets[use_b ? 0 : 1];
-    bool *dst_m = s->models[use_b ? 1 : 0];
-    const bool *src_m = s->models[use_b ? 0 : 1];
-    size_t *dst_len = &s->lens[use_b ? 1 : 0];
-    size_t src_len = s->lens[use_b ? 0 : 1];
+static void bits_fuzz_check_hash_and_dump(
+        struct test_loc loc, const struct bits *a, hash_val seed)
+{
+    test_scope_push(loc, "len=%zu", a->len);
 
-    size_t op = test_fuzz_pick(fz, op_weights, array_len(op_weights));
-    switch (op)
-    {
-    case 0: // grow
-    {
-        size_t new_len = bits_fuzz_pick_len(fz);
-        bits_grow(dst, new_len);
-        if (new_len > *dst_len) *dst_len = new_len;
-        break;
-    }
-    case 1: // set
-    {
-        if (*dst_len > 0) {
-            size_t idx = test_fuzz_index(fz, *dst_len);
-            bits_set(dst, idx);
-            dst_m[idx] = true;
-        }
-        break;
-    }
-    case 2: // put
-    {
-        size_t idx = test_fuzz_index(fz, bits_fuzz_max_len);
-        bits_put(dst, idx);
-        if (idx >= *dst_len) *dst_len = idx + 1;
-        dst_m[idx] = true;
-        break;
-    }
-    case 3: // unset
-    {
-        if (*dst_len > 0) {
-            size_t idx = test_fuzz_index(fz, *dst_len);
-            bits_unset(dst, idx);
-            dst_m[idx] = false;
-        }
-        break;
-    }
-    case 4: // del
-    {
-        size_t idx = test_fuzz_index(fz, bits_fuzz_max_len);
-        bits_del(dst, idx);
-        if (idx < *dst_len) dst_m[idx] = false;
-        break;
-    }
-    case 5: // flip
-    {
-        bits_flip(dst);
-        for (size_t i = 0; i < *dst_len; ++i)
-            dst_m[i] = !dst_m[i];
-        break;
-    }
-    case 6: // clear
-    {
-        bits_clear(dst);
-        if (*dst_len > 0) memset(dst_m, 0, *dst_len);
-        break;
-    }
-    case 7: // copy
-    {
-        if (test_fuzz_chance(fz, 1, 8)) {
-            bits_copy(dst, dst);
-        }
-        else {
-            bits_copy(dst, src);
-            *dst_len = src_len;
-            memcpy(dst_m, src_m, sizeof(s->models[0]));
-        }
-        break;
-    }
-    case 8: // intersect
-    {
-        bits_intersect(dst, src);
-        for (size_t i = 0; i < *dst_len; ++i)
-            dst_m[i] = dst_m[i] && (i < src_len && src_m[i]);
-        break;
-    }
-    default: // minus
-    {
-        bits_minus(dst, src);
-        for (size_t i = 0; i < *dst_len && i < src_len; ++i)
-            if (src_m[i]) dst_m[i] = false;
-        break;
-    }
+    hash_val h1 = bits_hash(a, seed);
+    expect_eq(bits_hash(a, seed), h1);
+
+    struct bits tmp;
+    bits_init(&tmp);
+    bits_copy(&tmp, a);
+    expect_eq(bits_hash(&tmp, seed), h1);
+
+    bits_flip(&tmp);
+    bits_fuzz_check_tail_zero(loc, &tmp);
+    expect_eq(bits_count(&tmp), a->len - bits_count(a));
+    bits_flip(&tmp);
+    bits_fuzz_check_tail_zero(loc, &tmp);
+    expect(bits_eq(&tmp, a));
+    expect_eq(bits_hash(&tmp, seed), h1);
+
+    expect(bits_contains(a, a));
+    bits_intersect(&tmp, &tmp);
+    expect_eq(tmp.len, a->len);
+    expect(bits_eq(&tmp, a));
+    bits_minus(&tmp, &tmp);
+    expect_eq(tmp.len, a->len);
+    expect_eq(bits_count(&tmp), 0ULL);
+    bits_free(&tmp);
+
+    char full[1280] = {0};
+    size_t full_len = bits_dump(a, full, sizeof(full));
+    expect_lt(full_len, sizeof(full));
+    expect_eq(strlen(full), full_len);
+    expect_ge(full_len, 3ULL);
+    expect(full[0] == '{' && full[1] == ' ' && full[full_len - 1] == '}');
+    expect_eq(bits_dump(a, nullptr, 0), full_len);
+
+    char c1[1] = { 'x' };
+    expect_eq(bits_dump(a, c1, sizeof(c1)), full_len);
+    expect_eq(c1[0], '\0');
+
+    char c4[4] = {0};
+    expect_eq(bits_dump(a, c4, sizeof(c4)), full_len);
+    size_t copied = locus_min(full_len, sizeof(c4) - 1);
+    expect_eq(strnlen(c4, sizeof(c4)), copied);
+    expect_mem_eq(c4, full, copied);
+
+    test_scope_pop();
+}
+
+static void bits_fuzz_check_bitops(struct test_loc loc, uint64_t x)
+{
+    test_scope_push(loc, "bitops x=0x%lx", x);
+
+    size_t pop_ref = 0;
+    for (size_t b = 0; b < 64; ++b)
+        pop_ref += (x >> b) & 1ULL;
+    expect_eq(u64_pop(x), pop_ref);
+    expect_eq(u64_pop(x) + u64_pop(~x), 64ULL);
+
+    uint32_t x32 = (uint32_t) x;
+    size_t c32 = u32_clz(x32);
+    if (!x32) expect_eq(c32, 32ULL);
+    else {
+        expect_lt(c32, 32ULL);
+        expect_eq((x32 << c32) >> 31, 1U);
     }
 
-    bits_check_model(test_loc_here(), dst, dst_m, *dst_len);
-    bits_fuzz_check_pair(test_loc_here(),
+    size_t c64 = u64_clz(x);
+    if (!x) expect_eq(c64, 64ULL);
+    else {
+        expect_lt(c64, 64ULL);
+        expect_eq((x << c64) >> 63, 1ULL);
+    }
+
+    size_t lg = u64_log2(x);
+    if (x <= 1) expect_eq(lg, 0ULL);
+    else {
+        expect_eq(lg, 63ULL - c64);
+        expect_eq(x >> lg, 1ULL);
+    }
+
+    size_t tz = u64_ctz(x);
+    if (!x) expect_eq(tz, 64ULL);
+    else {
+        expect_lt(tz, 64ULL);
+        expect_eq((x >> tz) & 1ULL, 1ULL);
+        if (tz) expect_eq(x & ((1ULL << tz) - 1), 0ULL);
+    }
+
+    expect_eq((((uint64_t) u64_top(x)) << 32) | u64_bot(x), x);
+    test_scope_pop();
+}
+
+static void bits_fuzz_check_math(
+        struct test_loc loc, uint64_t x, uint64_t y, int64_t clamp_v)
+{
+    test_scope_push(loc, "math x=0x%lx y=0x%lx", x, y);
+
+    uint64_t ud = y ? y : 1ULL;
+    uint64_t uq = u64_ceil_div(x, ud);
+    if (!x) {
+        expect_eq(uq, 0ULL);
+    }
+    else {
+        expect_ge(uq, 1ULL);
+        if (uq - 1 <= UINT64_MAX / ud) expect_lt((uq - 1) * ud, x);
+        uint64_t prod = 0;
+        if (!ckd_mul(&prod, uq, ud)) {
+            expect_ge(prod, x);
+            expect_lt(prod - x, ud);
+        }
+    }
+
+    int64_t ix = (int64_t) x;
+    int64_t id = (int64_t) y;
+    if (!id || (ix == INT64_MIN && id == -1)) id = 1;
+    uint64_t ax = (ix >= 0) ? (uint64_t) ix : (0ULL - (uint64_t) ix);
+    uint64_t ad = (id >= 0) ? (uint64_t) id : (0ULL - (uint64_t) id);
+    int64_t exp_cd = 0;
+    if (ix != 0) {
+        exp_cd = ((ix > 0) == (id > 0))
+            ? (int64_t) u64_ceil_div(ax, ad)
+            : (int64_t) (0ULL - (ax / ad));
+    }
+    expect_eq(i64_ceil_div(ix, id), exp_cd);
+
+    int64_t lo = (int64_t) x <= (int64_t) y ? (int64_t) x : (int64_t) y;
+    int64_t hi = (int64_t) x <= (int64_t) y ? (int64_t) y : (int64_t) x;
+    int64_t cl = i64_clamp(clamp_v, lo, hi);
+    expect_ge(cl, lo);
+    expect_le(cl, hi);
+    if (clamp_v < lo) expect_eq(cl, lo);
+    else if (clamp_v > hi) expect_eq(cl, hi);
+    else expect_eq(cl, clamp_v);
+
+    size_t sz = (x <= SIZE_MAX - 64) ? x : (SIZE_MAX - 64);
+    size_t al = align_cache(sz);
+    expect_eq(al % 64, 0ULL);
+    expect_ge(al, sz);
+    expect_lt(al - sz, 64ULL);
+
+    uint64_t sum = 0;
+    bool ov = ckd_add(&sum, x, y);
+    expect_eq(u8_saturate_add(x, y), (ov || sum > UINT8_MAX) ? UINT8_MAX : (uint8_t) sum);
+    expect_eq(u16_saturate_add(x, y), (ov || sum > UINT16_MAX) ? UINT16_MAX : (uint16_t) sum);
+    expect_eq(u32_saturate_add(x, y), (ov || sum > UINT32_MAX) ? UINT32_MAX : (uint32_t) sum);
+
+    test_scope_pop();
+}
+
+static void bits_fuzz_check_scalars(struct test_fuzz *fz)
+{
+    uint64_t x = test_fuzz_bool(fz) ? test_fuzz_edge_u64(fz) : test_fuzz_u64(fz);
+    uint64_t y = test_fuzz_bool(fz) ? test_fuzz_edge_u64(fz) : test_fuzz_u64(fz);
+    int64_t v = test_fuzz_edge_i64(fz);
+    bits_fuzz_check_bitops(test_loc_here(), x);
+    bits_fuzz_check_math(test_loc_here(), x, y, v);
+
+    uint64_t sx = test_fuzz_range(fz, 0, 1024);
+    uint64_t sy = test_fuzz_range(fz, 1, 1024);
+    bits_fuzz_check_bitops(test_loc_here(), sx);
+    bits_fuzz_check_math(test_loc_here(), sx, sy, test_fuzz_irange(fz, -2048, 2048));
+    expect_eq(align_cache(0), 0ULL);
+}
+
+static void bits_fuzz_check_invariants(
+        struct test_loc loc, struct bits_fuzz_state *s)
+{
+    bits_check_model(loc, &s->sets[0], s->models[0], s->lens[0]);
+    bits_check_model(loc, &s->sets[1], s->models[1], s->lens[1]);
+    bits_fuzz_check_tail_zero(loc, &s->sets[0]);
+    bits_fuzz_check_tail_zero(loc, &s->sets[1]);
+    bits_fuzz_check_pair(loc,
                          &s->sets[0], s->models[0], s->lens[0],
                          &s->sets[1], s->models[1], s->lens[1]);
+
+    if ((s->step % 8) == 0) {
+        bits_fuzz_check_hash_and_dump(loc, &s->sets[0], s->hash_seed);
+        bits_fuzz_check_hash_and_dump(loc, &s->sets[1], s->hash_seed);
+    }
+    s->step++;
+}
+
+static size_t bits_fuzz_pick_target(struct test_fuzz *fz)
+{
+    return test_fuzz_bool(fz) ? 1 : 0;
+}
+
+static void bits_fuzz_op_grow(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t idx = bits_fuzz_pick_target(fz);
+    struct bits *dst = &s->sets[idx];
+    size_t new_len = bits_fuzz_pick_len(fz);
+    size_t prev_len = dst->len;
+    uint64_t prev_bits = dst->bits;
+
+    bits_grow(dst, new_len);
+    if (new_len <= prev_len) {
+        expect_eq(dst->len, prev_len);
+        expect_eq(dst->bits, prev_bits);
+    }
+    else {
+        s->lens[idx] = new_len;
+    }
+}
+
+static void bits_fuzz_op_set(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    if (!s->lens[t]) return;
+    size_t idx = test_fuzz_index(fz, s->lens[t]);
+    bits_set(&s->sets[t], idx);
+    s->models[t][idx] = true;
+}
+
+static void bits_fuzz_op_put(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    size_t idx = test_fuzz_index(fz, bits_fuzz_max_len);
+    bits_put(&s->sets[t], idx);
+    if (idx >= s->lens[t]) s->lens[t] = idx + 1;
+    s->models[t][idx] = true;
+}
+
+static void bits_fuzz_op_unset(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    if (!s->lens[t]) return;
+    size_t idx = test_fuzz_index(fz, s->lens[t]);
+    bits_unset(&s->sets[t], idx);
+    s->models[t][idx] = false;
+}
+
+static void bits_fuzz_op_del(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    size_t idx = test_fuzz_index(fz, bits_fuzz_max_len);
+    bits_del(&s->sets[t], idx);
+    if (idx < s->lens[t]) s->models[t][idx] = false;
+}
+
+static void bits_fuzz_op_flip(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    bits_flip(&s->sets[t]);
+    for (size_t i = 0; i < s->lens[t]; ++i)
+        s->models[t][i] = !s->models[t][i];
+}
+
+static void bits_fuzz_op_clear(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    bits_clear(&s->sets[t]);
+    if (s->lens[t] > 0) memset(s->models[t], 0, s->lens[t]);
+}
+
+static void bits_fuzz_op_copy(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    size_t o = 1 - t;
+    if (test_fuzz_chance(fz, 1, 8)) {
+        bits_copy(&s->sets[t], &s->sets[t]);
+        return;
+    }
+    bits_copy(&s->sets[t], &s->sets[o]);
+    s->lens[t] = s->lens[o];
+    memcpy(s->models[t], s->models[o], sizeof(s->models[0]));
+}
+
+static void bits_fuzz_op_intersect(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    size_t o = 1 - t;
+    if (test_fuzz_chance(fz, 1, 8)) {
+        bits_intersect(&s->sets[t], &s->sets[t]);
+        return;
+    }
+    bits_intersect(&s->sets[t], &s->sets[o]);
+    for (size_t i = 0; i < s->lens[t]; ++i)
+        s->models[t][i] = s->models[t][i] && (i < s->lens[o] && s->models[o][i]);
+}
+
+static void bits_fuzz_op_minus(struct test_fuzz *fz, struct bits_fuzz_state *s)
+{
+    size_t t = bits_fuzz_pick_target(fz);
+    size_t o = 1 - t;
+    if (test_fuzz_chance(fz, 1, 8)) {
+        bits_minus(&s->sets[t], &s->sets[t]);
+        if (s->lens[t] > 0) memset(s->models[t], 0, s->lens[t]);
+        return;
+    }
+    bits_minus(&s->sets[t], &s->sets[o]);
+    for (size_t i = 0; i < s->lens[t] && i < s->lens[o]; ++i)
+        if (s->models[o][i]) s->models[t][i] = false;
+}
+
+static void bits_fuzz_check_freed_and_reuse(
+        struct test_loc loc, struct bits *b)
+{
+    test_scope_push(loc, "free_reuse");
+    for (int pass = 0; pass < 2; ++pass) {
+        bits_free(b);
+        expect_eq(b->len, 0ULL);
+        expect_eq(b->bits, 0ULL);
+        expect(bits_inline(b));
+        expect_eq(bits_count(b), 0ULL);
+    }
+    bits_put(b, 70);
+    expect_eq(b->len, 71ULL);
+    expect(!bits_inline(b));
+    expect(bits_test(b, 70));
+    bits_free(b);
+    expect_eq(b->len, 0ULL);
+    expect_eq(b->bits, 0ULL);
+    expect(bits_inline(b));
+    test_scope_pop();
 }
 
 static void t_bits_fuzz(void)
 {
+    static const test_fuzz_op_t(struct bits_fuzz_state) ops[] = {
+        { 10, "grow", bits_fuzz_op_grow },
+        { 20, "set", bits_fuzz_op_set },
+        { 15, "put", bits_fuzz_op_put },
+        { 10, "unset", bits_fuzz_op_unset },
+        { 10, "del", bits_fuzz_op_del },
+        { 10, "flip", bits_fuzz_op_flip },
+        { 5, "clear", bits_fuzz_op_clear },
+        { 6, "copy", bits_fuzz_op_copy },
+        { 7, "intersect", bits_fuzz_op_intersect },
+        { 7, "minus", bits_fuzz_op_minus },
+    };
+
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
     while (test_fuzz_next(&fz)) {
-        struct bits_fuzz_state s = {0};
+        test_stderr_clear();
+        bits_fuzz_check_scalars(&fz);
+
+        struct bits_fuzz_state s = { .hash_seed = test_fuzz_u64(&fz) };
         bits_init(&s.sets[0]);
         bits_init(&s.sets[1]);
 
@@ -751,21 +998,15 @@ static void t_bits_fuzz(void)
         bits_grow(&s.sets[0], s.lens[0]);
         bits_grow(&s.sets[1], s.lens[1]);
 
-        size_t n_ops = (size_t) test_fuzz_range(&fz, 16, 64);
-        for (size_t step = 0; step < n_ops && !test_failed() && !test_fuzz_eof(&fz); ++step) {
-            test_scope("step=%zu", step) {
-                bits_fuzz_step(&fz, &s);
-            }
-        }
+        test_fuzz_steps(&fz, &s, ops, 16, 64, bits_fuzz_check_invariants);
 
-        bits_check_model(test_loc_here(), &s.sets[0], s.models[0], s.lens[0]);
-        bits_check_model(test_loc_here(), &s.sets[1], s.models[1], s.lens[1]);
-        bits_fuzz_check_pair(test_loc_here(),
-                             &s.sets[0], s.models[0], s.lens[0],
-                             &s.sets[1], s.models[1], s.lens[1]);
+        bits_fuzz_check_hash_and_dump(test_loc_here(), &s.sets[0], s.hash_seed);
+        bits_fuzz_check_hash_and_dump(test_loc_here(), &s.sets[1], s.hash_seed);
+        bits_fuzz_check_freed_and_reuse(test_loc_here(), &s.sets[1]);
+        bits_fuzz_check_freed_and_reuse(test_loc_here(), &s.sets[0]);
 
-        bits_free(&s.sets[1]);
-        bits_free(&s.sets[0]);
+        char err[128] = {0};
+        expect_eq(test_stderr_read(err, sizeof(err)), 0ULL);
     }
 }
 

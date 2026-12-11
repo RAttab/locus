@@ -384,10 +384,19 @@ static struct rgba color_fuzz_rgba(struct test_fuzz *fz)
             (uint8_t) (raw >> 24));
 }
 
-static void color_fuzz_step(struct test_fuzz *fz)
+static uint8_t color_fuzz_ref_srgb_u8(double v)
 {
-    // 1. rgba_pack
-    struct rgba c = color_fuzz_rgba(fz);
+    if (!(v > 0.0)) return 0;
+    if (v >= 1.0) return 255;
+
+    double s = (v <= 0.0031308)
+        ? v * 12.92
+        : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+    return (uint8_t) locus_bound(lround(s * 255.0), 0L, 255L);
+}
+
+static void color_fuzz_rgba_ops(struct test_fuzz *fz, struct rgba c)
+{
     uint32_t packed = rgba_pack(c);
     expect_eq(packed & 0xFFu, c.r);
     expect_eq((packed >> 8) & 0xFFu, c.g);
@@ -395,7 +404,20 @@ static void color_fuzz_step(struct test_fuzz *fz)
     expect_eq((packed >> 24) & 0xFFu, c.a);
     expect_eq(rgba_is_nil(c), (bool) (packed == 0u));
 
-    // 2. srgb_u8_to_linear & linear_to_srgb_u8
+    struct rgba c2 = color_fuzz_rgba(fz);
+    expect(rgba_eq(c, c));
+    expect_eq(rgba_eq(c, c2), (bool) (rgba_pack(c) == rgba_pack(c2)));
+    expect_eq(rgba_eq(c, c2), rgba_eq(c2, c));
+
+    struct rgba flipped = make_rgba(c.r ^ 1u, c.g, c.b, c.a);
+    expect(!rgba_eq(c, flipped));
+
+    color_check_rgba_eq(test_loc_here(), rgba_gray(c.r), make_rgba(c.r, c.r, c.r, 0xFF));
+    color_check_rgba_eq(test_loc_here(), rgba_gray_a(c.r, c.a), make_rgba(c.r, c.r, c.r, c.a));
+}
+
+static void color_fuzz_srgb(struct test_fuzz *fz)
+{
     uint8_t u0 = (uint8_t) test_fuzz_range(fz, 0, 255);
     uint8_t u1 = (uint8_t) test_fuzz_range(fz, 0, 255);
     float l0 = srgb_u8_to_linear(u0);
@@ -412,8 +434,36 @@ static void color_fuzz_step(struct test_fuzz *fz)
     uint8_t rs = linear_to_srgb_u8(rf);
     if (!(rf > 0.0f)) expect_eq(rs, 0U);
     else if (rf >= 1.0f) expect_eq(rs, 255U);
+    else expect_le(abs((int) rs - (int) color_fuzz_ref_srgb_u8((double) rf)), 1);
 
-    // 3. rgba_to_linear_premul & round-trip via rgba_unpremul_srgb
+    float f0 = (float) test_fuzz_f64(fz, -0.25, 1.25);
+    float f1 = (float) test_fuzz_f64(fz, -0.25, 1.25);
+    if (f0 > f1) { float tmp = f0; f0 = f1; f1 = tmp; }
+    expect_le(linear_to_srgb_u8(f0), linear_to_srgb_u8(f1));
+}
+
+static void color_fuzz_check_unpremul_chan(
+        struct test_loc loc, uint8_t got, float ch, float a)
+{
+    test_scope_push(loc, "ch=%g a=%g", (double) ch, (double) a);
+    if (!(ch > 0.0f)) {
+        expect_eq(got, 0U);
+    }
+    else if (isfinite(ch) && isfinite(a)) {
+        if ((ch / a) >= 1.0f) expect_eq(got, 255U);
+        else expect_le(abs((int) got - (int) color_fuzz_ref_srgb_u8((double) ch / (double) a)), 1);
+    }
+    else if (!isfinite(ch) && isfinite(a)) {
+        expect_eq(got, 255U);
+    }
+    else {
+        expect_eq(got, 0U);
+    }
+    test_scope_pop();
+}
+
+static void color_fuzz_premul_f32(struct test_fuzz *fz, struct rgba c)
+{
     float premul[4] = { 0 };
     rgba_to_linear_premul(c, premul);
     for (size_t i = 0; i < 4; ++i)
@@ -432,7 +482,6 @@ static void color_fuzz_step(struct test_fuzz *fz)
         expect_le(abs((int) back.b - (int) c.b), 1);
     }
 
-    // 4. rgba_unpremul_srgb with arbitrary float bit patterns
     float raw_premul[4] = {
         color_fuzz_f32(fz),
         color_fuzz_f32(fz),
@@ -442,22 +491,21 @@ static void color_fuzz_step(struct test_fuzz *fz)
     struct rgba up_raw = rgba_unpremul_srgb(raw_premul);
     if (!(raw_premul[3] > 0.0f)) {
         color_check_rgba_eq(test_loc_here(), up_raw, rgba_nil());
-    }
-    else {
-        if (raw_premul[3] >= 1.0f) expect_eq(up_raw.a, 255U);
-        if (!(raw_premul[0] > 0.0f)) expect_eq(up_raw.r, 0U);
-        if (!(raw_premul[1] > 0.0f)) expect_eq(up_raw.g, 0U);
-        if (!(raw_premul[2] > 0.0f)) expect_eq(up_raw.b, 0U);
+        return;
     }
 
-    // 5. rgba_unpremul_srgb_u8 invariants & round-trip with rgba_to_linear_premul
+    if (raw_premul[3] >= 1.0f) expect_eq(up_raw.a, 255U);
+    else expect_eq(up_raw.a, (uint8_t) locus_bound(lroundf(raw_premul[3] * 255.0f), 0L, 255L));
+    color_fuzz_check_unpremul_chan(test_loc_here(), up_raw.r, raw_premul[0], raw_premul[3]);
+    color_fuzz_check_unpremul_chan(test_loc_here(), up_raw.g, raw_premul[1], raw_premul[3]);
+    color_fuzz_check_unpremul_chan(test_loc_here(), up_raw.b, raw_premul[2], raw_premul[3]);
+}
+
+static void color_fuzz_premul_u8(struct test_fuzz *fz, struct rgba c)
+{
     struct rgba up_u8 = rgba_unpremul_srgb_u8(c);
-    if (c.a == 0) {
-        color_check_rgba_eq(test_loc_here(), up_u8, rgba_nil());
-    }
-    else if (c.a == 255) {
-        color_check_rgba_eq(test_loc_here(), up_u8, c);
-    }
+    if (c.a == 0) color_check_rgba_eq(test_loc_here(), up_u8, rgba_nil());
+    else if (c.a == 255) color_check_rgba_eq(test_loc_here(), up_u8, c);
     else {
         expect_eq(up_u8.a, c.a);
         expect_ge(up_u8.r, c.r);
@@ -480,6 +528,71 @@ static void color_fuzz_step(struct test_fuzz *fz)
     expect_le(abs((int) dec.r - (int) src.r), tol);
     expect_le(abs((int) dec.g - (int) src.g), tol);
     expect_le(abs((int) dec.b - (int) src.b), tol);
+
+    uint8_t low_a = (uint8_t) test_fuzz_range(fz, 1, 31);
+    struct rgba low_in = make_rgba(c.r, c.g, c.b, low_a);
+    struct rgba low_got = rgba_unpremul_srgb_u8(low_in);
+    double da = (double) low_a / 255.0;
+    expect_eq(low_got.a, low_a);
+    expect_le(abs((int) low_got.r - (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.r) / da)), 1);
+    expect_le(abs((int) low_got.g - (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.g) / da)), 1);
+    expect_le(abs((int) low_got.b - (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.b) / da)), 1);
+}
+
+static void color_fuzz_hsv(struct test_fuzz *fz, struct rgba c)
+{
+    struct hsv hsv = hsv_from_rgb(c);
+    expect_ge(hsv.h, 0.0f);
+    expect_lt(hsv.h, 1.0f);
+    expect_ge(hsv.s, 0.0f);
+    expect_le(hsv.s, 1.0f);
+    expect_ge(hsv.v, 0.0f);
+    expect_le(hsv.v, 1.0f);
+
+    struct rgba alt_a = make_rgba(c.r, c.g, c.b, (uint8_t) test_fuzz_range(fz, 0, 255));
+    struct hsv hsv_alt = hsv_from_rgb(alt_a);
+    expect_eq(hsv_alt.h, hsv.h);
+    expect_eq(hsv_alt.s, hsv.s);
+    expect_eq(hsv_alt.v, hsv.v);
+
+    struct rgba back = hsv_to_rgb(hsv);
+    expect_eq(back.a, 255U);
+    expect_eq(back.r, c.r);
+    expect_eq(back.g, c.g);
+    expect_eq(back.b, c.b);
+
+    float dh = (float) test_fuzz_range(fz, 0, 15) / 16.0f;
+    float ds = (float) test_fuzz_f64(fz, 0.0, 1.0);
+    float dv = (float) test_fuzz_f64(fz, 0.0, 1.0);
+    int k = (int) test_fuzz_irange(fz, -4, 4);
+    color_check_rgba_eq(
+            test_loc_here(),
+            hsv_to_rgb((struct hsv) { .h = dh + (float) k, .s = ds, .v = dv }),
+            hsv_to_rgb((struct hsv) { .h = dh, .s = ds, .v = dv }));
+
+    struct rgba gray = hsv_to_rgb((struct hsv) { .h = (float) test_fuzz_f64(fz, -2.0, 2.0), .s = 0.0f, .v = dv });
+    uint8_t gv = (uint8_t) locus_bound(lround((double) dv * 255.0), 0L, 255L);
+    color_check_rgba_eq(test_loc_here(), gray, make_rgba(gv, gv, gv, 255));
+
+    struct rgba blk = hsv_to_rgb((struct hsv) { .h = (float) test_fuzz_f64(fz, -2.0, 2.0), .s = ds, .v = 0.0f });
+    color_check_rgba_eq(test_loc_here(), blk, rgba_black());
+
+    struct rgba clamped = hsv_to_rgb((struct hsv) {
+        .h = (float) test_fuzz_f64(fz, -4.0, 4.0),
+        .s = (float) test_fuzz_f64(fz, -2.0, 4.0),
+        .v = (float) test_fuzz_f64(fz, -2.0, 4.0),
+    });
+    expect_eq(clamped.a, 255U);
+}
+
+static void color_fuzz_step(struct test_fuzz *fz)
+{
+    struct rgba c = color_fuzz_rgba(fz);
+    color_fuzz_rgba_ops(fz, c);
+    color_fuzz_srgb(fz);
+    color_fuzz_premul_f32(fz, c);
+    color_fuzz_premul_u8(fz, c);
+    color_fuzz_hsv(fz, c);
 }
 
 static void t_color_fuzz(void)
@@ -488,6 +601,8 @@ static void t_color_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         color_fuzz_step(&fz);
+        char err[128] = {0};
+        expect_eq(test_stderr_read(err, sizeof(err)), 0ULL);
     }
 }
 

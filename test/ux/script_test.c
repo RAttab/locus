@@ -761,7 +761,108 @@ static void t_script_showcase_headless(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
-static void script_fuzz_one(const uint8_t *data, size_t len)
+static void script_fuzz_check_ux(struct test_loc loc)
+{
+    test_scope_push(loc, "post_script_ux");
+
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    enum ux_view left = ux_slot(ux_slot_left);
+    enum ux_view back = ux_slot(ux_slot_back);
+    expect(left == ux_view_nil || left == ux_view_showcase);
+    expect(back == ux_view_nil || back == ux_view_light);
+
+    static constexpr enum ux_view views[] = {
+        ux_view_toolbar, ux_view_showcase, ux_view_light,
+    };
+    ui_id_arr ids = {0};
+    for (size_t vi = 0; vi < array_len(views); ++vi) {
+        arr_clear(&ids);
+        ux_elem_list(views[vi], &ids);
+        for (size_t i = 0; i < ids.len; ++i) {
+            struct str id = make_str_cstr(ids.v[i]);
+            struct rect r = ux_elem_rect(views[vi], id);
+            expect_gt(r.w, 0);
+            expect_gt(r.h, 0);
+            struct pos p = {0};
+            expect(ux_elem_pos(views[vi], id, &p));
+            expect_eq(p.x, r.x + r.w / 2);
+            expect_eq(p.y, r.y + r.h / 2);
+        }
+    }
+    arr_free(&ids);
+
+    expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("panel"))));
+
+    if (ui_overlay_has_modal()) expect(ui_overlay_active());
+
+    const struct ui_panel *fp = ui_focus_panel();
+    if (fp) {
+        expect(ui_widget_valid(&fp->w));
+        expect(fp->visible);
+    }
+
+    const struct ui_widget *fe = ui_focus_element();
+    if (fe) {
+        expect(ui_widget_valid(fe));
+        expect(ui_widget_active(fe));
+        if (fe->panel) expect(fe->panel->visible);
+    }
+
+    const struct ui_widget *cap = ui_capture_widget();
+    expect_eq(ui_capture_any(), (bool) (cap != nullptr));
+    if (cap) {
+        expect(ui_widget_valid(cap));
+        expect(ui_widget_active(cap));
+        if (cap->panel) {
+            expect(cap->panel->visible);
+            expect(!ui_overlay_blocks_panel(cap->panel));
+        }
+    }
+
+    test_scope_pop();
+}
+
+static void script_fuzz_check_reset(struct test_loc loc)
+{
+    test_scope_push(loc, "post_reset");
+    expect(!ui_overlay_active());
+    expect(!ui_overlay_has_modal());
+    expect(!ui_capture_any());
+    expect(!ui_tooltip_active());
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect(!ev_button_down(ev_button_left));
+    expect(!ev_button_down(ev_button_right));
+    expect(!ev_button_down(ev_button_middle));
+    test_scope_pop();
+}
+
+static void script_fuzz_check_stderr(struct test_loc loc, bool ok)
+{
+    char err_buf[4096] = {0};
+    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+
+    test_scope_push(loc, "stderr ok=%d", ok);
+    if (!ok) {
+        expect_gt(err_len, 0U);
+        test_scope_pop();
+        return;
+    }
+
+    if (err_len) {
+        struct str it = make_str(err_buf, locus_min(err_len, sizeof(err_buf) - 1));
+        struct str line = {0};
+        while (str_next_line(&it, &line)) {
+            expect_f(str_starts_with(line, str_lit("<inf> ")),
+                    "unexpected stderr on ok script: %.*s", (int) line.len, line.str);
+        }
+    }
+    test_scope_pop();
+}
+
+static void script_fuzz_one(const uint8_t *data, size_t len, uint32_t default_dpi)
 {
     ux_reset();
     ev_inject_reset();
@@ -771,8 +872,17 @@ static void script_fuzz_one(const uint8_t *data, size_t len)
     require_not_null(buf);
     if (len && data) memcpy(buf, data, len);
 
-    (void) ux_script_run_mem("fuzz.cfg", buf, len, 0);
+    bool ok = ux_script_run_mem("fuzz.cfg", buf, len, default_dpi);
     mem_free(buf);
+
+    script_fuzz_check_stderr(test_loc_here(), ok);
+
+    engine_step();
+    script_fuzz_check_ux(test_loc_here());
+
+    ux_reset();
+    ev_inject_reset();
+    script_fuzz_check_reset(test_loc_here());
 }
 
 static void t_script_fuzz(void)
@@ -789,22 +899,39 @@ static void t_script_fuzz(void)
         "(text \"abc\\n\")",
         "(scroll (0.5 -1.5))",
         "(ux.hide toolbar) (ux.show toolbar)",
+        "(ux.toggle showcase) (ux.toggle light) (frame)",
+        "(ux.show showcase left) (ux.show light back) (ux.reset) (frame)",
+        "(ux.show showcase left) (click left (pos showcase.apply)) (press tab) (frame)",
+        "(ux.show showcase left) (click left (pos showcase.tab_lists)) (mouse (pos showcase.list)) (scroll (0 -2))",
+        "(ux.show showcase left) (click left (pos showcase.falloff)) (press escape)",
+        "(ux.show showcase left) (click left (pos showcase.tab_dialogs)) (click left (pos showcase.open_confirm)) (press escape)",
+        "(ux.show light back) (click left (pos light.sun)) (drag left (pos light.canvas (-20 -10)) (pos light.canvas (20 10)) 2)",
+        "; comment line\n(click left (pos \"toolbar.showcase\")) ; inline comment\n(mouse (pos \"showcase.name\" (2 -1)))",
+        "(shot \"out.png\" 150)",
         "(click left (pos toolbar.save))",
         "(press space shift)",
         "(drag left (0 0) (20 20) 2)",
         "(frame 2)",
     };
 
+    static constexpr uint32_t dpi_opts[] = { 0, 96, 150, 300 };
+
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
     while (test_fuzz_next(&fz)) {
+        // Periodically reset font atlas state across persistent AFL iterations.
+        if (fz.iter > 0 && (fz.iter % 64) == 0) {
+            ux_test_end();
+            ux_test_begin();
+        }
+
         const uint8_t *in = nullptr;
         size_t len = 0;
         if (test_fuzz_input(&fz, &in, &len)) {
-            script_fuzz_one(in, len);
+            script_fuzz_one(in, len, 0);
             continue;
         }
 
-        uint8_t buf[256] = {0};
+        uint8_t buf[512] = {0};
         if (test_fuzz_bool(&fz)) {
             const char *seed = corpus[test_fuzz_index(&fz, array_len(corpus))];
             len = strlen(seed);
@@ -816,7 +943,8 @@ static void t_script_fuzz(void)
             test_fuzz_bytes(&fz, buf, len);
         }
 
-        script_fuzz_one(buf, len);
+        uint32_t default_dpi = dpi_opts[test_fuzz_index(&fz, array_len(dpi_opts))];
+        script_fuzz_one(buf, len, default_dpi);
     }
 
     ux_test_end();

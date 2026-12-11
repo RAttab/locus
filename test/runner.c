@@ -303,11 +303,11 @@ static bool test_run_case(
     test_ctx.scope.len = 0;
     test_fuzz_case_reset();
 
-    if (!use_afl) test_stderr_begin(cap);
+    test_stderr_begin(cap);
     test_watchdog_begin_case(tc->name);
     tc->fn();
     test_watchdog_end_case();
-    if (!use_afl) test_stderr_end(cap, test_ctx.asserts.case_failures > 0);
+    test_stderr_end(cap, !use_afl && test_ctx.asserts.case_failures > 0);
 
     test_ctx.scope.len = 0;
     test_ctx.runner.case_name = nullptr;

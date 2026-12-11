@@ -132,6 +132,8 @@ static inline bool geom_segs_bbox_overlap(
 static bool geom_segs_strict_cross(
         struct pt a, struct pt b, struct pt c, struct pt d)
 {
+    if (pt_eq(a, c) || pt_eq(a, d) || pt_eq(b, c) || pt_eq(b, d)) return false;
+
     // Open-bbox rejection prevents 1-ULP orientation sign flips from turning
     // disjoint near-collinear segments into false crossings.
     if (!geom_segs_bbox_overlap(a, b, c, d, true)) return false;

@@ -366,6 +366,7 @@ static void t_slider_edit_exit_releases_capture(void)
 
 struct slider_fuzz_state
 {
+    struct ui_panel *panel;
     struct ui_slider sl;
     struct ui_widget other;
     bool tracked_edit;
@@ -421,11 +422,20 @@ static void slider_fuzz_check_invariants(
     if (ui_capture_is(&sl->edit.w))
         expect(sl->editing);
 
+    expect_le(sl->edit.carret, sl->edit.buf.len);
+    expect_le(sl->edit.anchor, sl->edit.buf.len);
+    expect_ge(sl->edit.scroll_x, 0);
+    if (sl->edit.max_len)
+        expect_le(sl->edit.buf.len, sl->edit.max_len);
+    if (sl->edit.buf.str)
+        expect_eq(sl->edit.buf.str[sl->edit.buf.len], '\0');
+
     test_scope_pop();
 }
 
 static void slider_fuzz_recreate(struct test_fuzz *fz, struct slider_fuzz_state *s)
 {
+    if (s->panel) ui_layout_tree_clear(&s->panel->layout);
     ui_slider_free(&s->sl);
     s->tracked_edit = false;
 
@@ -444,6 +454,11 @@ static void slider_fuzz_recreate(struct test_fuzz *fz, struct slider_fuzz_state 
             .step = slider_fuzz_double(fz),
             .precision = (uint8_t) test_fuzz_range(fz, 0, 8),
             .unit = units[test_fuzz_index(fz, array_len(units))]);
+    if (s->panel) {
+        ui_layout_build(s->panel) {
+            ui_item(&s->sl);
+        }
+    }
     s->sl.w.r = make_rect(
             10, 10,
             (unit) test_fuzz_range(fz, 0, 320),
@@ -496,16 +511,23 @@ static void slider_fuzz_op_key_text(struct test_fuzz *fz, struct slider_fuzz_sta
     static constexpr uint16_t keys[] = {
         ev_key_left, ev_key_right, ev_key_up, ev_key_down,
         ev_key_home, ev_key_end, ev_key_backspace, ev_key_delete,
-        ev_key_return, ev_key_escape,
+        ev_key_return, ev_key_escape, 'a', 'c', 'v', 'x',
     };
 
     if (!s->sl.editing && test_fuzz_chance(fz, 2, 3))
-        ui_focus_acquire(nullptr, &s->sl.w);
+        ui_focus_acquire(s->panel, &s->sl.w);
 
     bool was_active = ui_widget_active(&s->sl.w);
     bool was_editing = s->sl.editing;
+    bool had_edit_focus = was_editing && (ui_focus_element() == &s->sl.edit.w);
     double prev_val = ui_slider_value(&s->sl);
     bool is_escape = false;
+    bool is_commit = false;
+
+    if (test_fuzz_chance(fz, 1, 5)) {
+        ev_inject_mouse(ui_test_rect_mid(s->sl.w.r), true);
+        ev_inject_scroll(0.0, test_fuzz_bool(fz) ? 1.0 : -1.0);
+    }
 
     if (test_fuzz_bool(fz)) {
         static const char *const snippets[] = {
@@ -516,10 +538,17 @@ static void slider_fuzz_op_key_text(struct test_fuzz *fz, struct slider_fuzz_sta
             ev_inject_text((uint32_t) (unsigned char) *p);
     }
     else {
-        enum ev_mods mods = test_fuzz_chance(fz, 1, 3) ? ev_mods_shift : ev_mods_nil;
-        if (test_fuzz_chance(fz, 1, 4)) mods |= ev_mods_ctrl;
         uint16_t key = keys[test_fuzz_index(fz, array_len(keys))];
-        is_escape = (key == ev_key_escape);
+        enum ev_mods mods = ev_mods_nil;
+        if (key == 'a' || key == 'c' || key == 'v' || key == 'x') {
+            mods = ev_mods_ctrl;
+        }
+        else {
+            if (test_fuzz_chance(fz, 1, 3)) mods |= ev_mods_shift;
+            if (test_fuzz_chance(fz, 1, 4)) mods |= ev_mods_ctrl;
+        }
+        is_escape = (key == ev_key_escape) && ev_mods_eq(mods, ev_mods_nil);
+        is_commit = (key == ev_key_return) && (mods == ev_mods_nil || mods == ev_mods_caps_lock);
         ev_inject_key(key, ev_state_down, mods);
     }
 
@@ -531,6 +560,9 @@ static void slider_fuzz_op_key_text(struct test_fuzz *fz, struct slider_fuzz_sta
     else if (was_editing && is_escape && !s->sl.editing && s->tracked_edit) {
         expect(!changed);
         expect_eq(ui_slider_value(&s->sl), s->pre_edit_val);
+    }
+    else if (was_editing && had_edit_focus && is_commit) {
+        expect(!s->sl.editing);
     }
     ev_inject_reset();
     slider_fuzz_sync_edit_track(s);
@@ -618,11 +650,15 @@ static void t_slider_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         ev_inject_reset();
+        ui_clipboard_clear();
         ui_focus_reset();
+        ui_tooltip_unset();
 
         struct slider_fuzz_state s = {
+            .panel = ui_panel_alloc_menu(make_dim(120, 40)),
             .other = make_ui_widget(make_dim(40, 20)),
         };
+        require_not_null(s.panel);
         s.other.tabbable = true;
         slider_fuzz_recreate(&fz, &s);
         slider_fuzz_op_render(&fz, &s);
@@ -630,8 +666,10 @@ static void t_slider_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 8, 48, slider_fuzz_check_invariants);
 
-        ui_slider_free(&s.sl);
+        ui_panel_free(s.panel);
         ui_widget_free(&s.other);
+        ui_tooltip_unset();
+        ui_clipboard_clear();
         ev_inject_reset();
         ui_test_check_teardown(test_loc_here());
     }

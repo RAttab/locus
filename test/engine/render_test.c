@@ -2142,6 +2142,78 @@ static int render_fuzz_pick_layer(
     return (int) test_fuzz_range(fz, 0, s->layer_top - 1);
 }
 
+static void render_fuzz_check_layer(
+        struct test_loc loc, render_layer l, const struct render_layer_buf *buf)
+{
+    test_scope_push(loc, "layer=%u", l);
+
+    for (size_t i = 0; i < buf->quads.len; ++i) {
+        const struct gpu_quad *q = &buf->quads.v[i];
+        for (size_t k = 0; k < 4; ++k) {
+            expect_f(isfinite(q->rect[k]), "quad=%zu rect[%zu]=%g", i, k, q->rect[k]);
+            expect_f(isfinite(q->aux0[k]), "quad=%zu aux0[%zu]=%g", i, k, q->aux0[k]);
+            expect_f(isfinite(q->aux1[k]), "quad=%zu aux1[%zu]=%g", i, k, q->aux1[k]);
+        }
+    }
+
+    for (size_t i = 0; i < buf->verts.len; ++i) {
+        const struct gpu_mesh_vert *v = &buf->verts.v[i];
+        expect(isfinite(v->pos[0]));
+        expect(isfinite(v->pos[1]));
+        expect(isfinite(v->uv[0]));
+        expect(isfinite(v->uv[1]));
+        expect(isfinite(v->edge));
+    }
+
+    expect_eq(buf->elems.len % 3, 0U);
+    for (size_t i = 0; i < buf->elems.len; ++i)
+        expect_lt(buf->elems.v[i], buf->verts.len);
+
+    uint32_t next_quad_off = 0;
+    uint32_t next_elem_off = 0;
+    for (size_t i = 0; i < buf->cmds.len; ++i) {
+        const struct render_cmd *cmd = &buf->cmds.v[i];
+        expect_gt(cmd->count, 0U);
+        expect_lt(cmd->blend, render_blend_len);
+        if (cmd->has_clip) {
+            expect_gt(cmd->clip.w, 0);
+            expect_gt(cmd->clip.h, 0);
+        }
+
+        if (cmd->kind == render_cmd_mesh) {
+            expect_eq(cmd->offset, next_elem_off);
+            expect_eq(cmd->count % 3, 0U);
+            expect_le((uint64_t) cmd->offset + cmd->count, (uint64_t) buf->elems.len);
+            next_elem_off += cmd->count;
+        }
+        else {
+            expect(cmd->kind == render_cmd_quad_prim
+                    || cmd->kind == render_cmd_quad_tex
+                    || cmd->kind == render_cmd_quad_font
+                    || cmd->kind == render_cmd_light_composite);
+            expect_eq(cmd->offset, next_quad_off);
+            expect_le((uint64_t) cmd->offset + cmd->count, (uint64_t) buf->quads.len);
+            next_quad_off += cmd->count;
+        }
+
+        if (i > 0) {
+            const struct render_cmd *prev = &buf->cmds.v[i - 1];
+            bool same = prev->kind == cmd->kind
+                && prev->blend == cmd->blend
+                && prev->flags == cmd->flags
+                && prev->texture == cmd->texture
+                && prev->texture2 == cmd->texture2
+                && prev->has_clip == cmd->has_clip
+                && (!cmd->has_clip || rect_eq(prev->clip, cmd->clip));
+            expect_f(!same, "uncoalesced cmds %zu & %zu (kind=%u)", i - 1, i, cmd->kind);
+        }
+    }
+
+    expect_eq(next_quad_off, (uint32_t) buf->quads.len);
+    expect_eq(next_elem_off, (uint32_t) buf->elems.len);
+    test_scope_pop();
+}
+
 static void render_fuzz_check_invariants(
         struct test_loc loc, const struct render_fuzz_state *s)
 {
@@ -2155,51 +2227,44 @@ static void render_fuzz_check_invariants(
     expect_eq(pass->clip.len, s->clip_depth);
     expect_eq(pass->proj.len, s->proj_depth);
 
-    if (pass->clip.len > 0) {
-        struct rect top_clip = pass->clip.stack[pass->clip.len - 1];
-        expect_ge(top_clip.w, 0);
-        expect_ge(top_clip.h, 0);
-    }
+    for (size_t i = 0; i < pass->clip.len; ++i) {
+        const struct rect *c = &pass->clip.stack[i];
+        expect_ge(c->w, 0);
+        expect_ge(c->h, 0);
+        if (i == 0) continue;
 
-    for (render_layer l = 0; l < render_layer_cap; ++l) {
-        const struct render_layer_buf *buf = &pass->buf[l];
-        for (size_t i = 0; i < buf->quads.len; ++i) {
-            const struct gpu_quad *q = &buf->quads.v[i];
-            for (size_t k = 0; k < 4; ++k) {
-                expect_f(isfinite(q->rect[k]), "layer=%u quad=%zu rect[%zu]=%g", l, i, k, q->rect[k]);
-                expect_f(isfinite(q->aux0[k]), "layer=%u quad=%zu aux0[%zu]=%g", l, i, k, q->aux0[k]);
-                expect_f(isfinite(q->aux1[k]), "layer=%u quad=%zu aux1[%zu]=%g", l, i, k, q->aux1[k]);
-            }
+        const struct rect *p = &pass->clip.stack[i - 1];
+        if (c->w > 0) {
+            expect_ge(c->x, p->x);
+            expect_le((uint64_t) c->x - (uint64_t) p->x + (uint64_t) c->w, (uint64_t) p->w);
         }
-
-        for (size_t i = 0; i < buf->verts.len; ++i) {
-            const struct gpu_mesh_vert *v = &buf->verts.v[i];
-            expect(isfinite(v->pos[0]));
-            expect(isfinite(v->pos[1]));
-            expect(isfinite(v->uv[0]));
-            expect(isfinite(v->uv[1]));
-            expect(isfinite(v->edge));
-        }
-
-        for (size_t i = 0; i < buf->elems.len; ++i)
-            expect_lt(buf->elems.v[i], buf->verts.len);
-
-        for (size_t i = 0; i < buf->cmds.len; ++i) {
-            const struct render_cmd *cmd = &buf->cmds.v[i];
-            expect_gt(cmd->count, 0U);
-            expect_lt(cmd->blend, render_blend_len);
-            if (cmd->kind == render_cmd_mesh) {
-                expect_le((uint64_t) cmd->offset + cmd->count, (uint64_t) buf->elems.len);
-            }
-            else {
-                expect(cmd->kind == render_cmd_quad_prim
-                        || cmd->kind == render_cmd_quad_tex
-                        || cmd->kind == render_cmd_quad_font);
-                expect_le((uint64_t) cmd->offset + cmd->count, (uint64_t) buf->quads.len);
-            }
+        if (c->h > 0) {
+            expect_ge(c->y, p->y);
+            expect_le((uint64_t) c->y - (uint64_t) p->y + (uint64_t) c->h, (uint64_t) p->h);
         }
     }
 
+    for (render_layer l = 0; l < render_layer_cap; ++l)
+        render_fuzz_check_layer(loc, l, &pass->buf[l]);
+
+    test_scope_pop();
+}
+
+static void render_fuzz_check_clean_clear(struct test_loc loc)
+{
+    test_scope_push(loc, "post_clear");
+    expect_eq(render.pass_idx, 0U);
+    for (size_t p = 0; p < render_pass_cap; ++p)
+        expect_null(render.passes[p].target);
+
+    const struct render_pass *pass = render_active_pass();
+    expect_eq(pass->layers.top, 0U);
+    expect_eq(pass->layers.max, 0U);
+    expect_eq(pass->layers.len, 0U);
+    expect_eq(pass->clip.len, 0U);
+    expect_eq(pass->proj.len, 0U);
+    for (render_layer l = 0; l < render_layer_cap; ++l)
+        render_check_layer_empty(loc, l);
     test_scope_pop();
 }
 
@@ -2222,23 +2287,23 @@ static void render_fuzz_balance_and_flush(
 
     render_fuzz_check_invariants(loc, s);
 
-    test_stderr_clear();
     render_draw();
     char err[512] = {0};
-    expect_eq(test_stderr_read(err, sizeof(err)), 0U);
+    size_t err_len = test_stderr_read(err, sizeof(err));
+    expect_eq_f(err_len, 0U, "unexpected stderr: %s", err);
+
+    // Idempotent double-render must leave buffers, stacks, and stderr clean.
+    render_fuzz_check_invariants(loc, s);
+    render_draw();
+    err_len = test_stderr_read(err, sizeof(err));
+    expect_eq_f(err_len, 0U, "unexpected stderr on 2nd draw: %s", err);
+    render_fuzz_check_invariants(loc, s);
 
     if (!clear) return;
 
     render_clear();
     s->layer_max = 0;
-    const struct render_pass *pass = render_active_pass();
-    expect_eq(pass->layers.top, 0U);
-    expect_eq(pass->layers.max, 0U);
-    expect_eq(pass->layers.len, 0U);
-    expect_eq(pass->clip.len, 0U);
-    expect_eq(pass->proj.len, 0U);
-    for (render_layer l = 0; l < render_layer_cap; ++l)
-        render_check_layer_empty(loc, l);
+    render_fuzz_check_clean_clear(loc);
 }
 
 static void render_fuzz_op_layer_push(
@@ -2590,6 +2655,249 @@ static void render_fuzz_op_path(
             });
 }
 
+static void render_fuzz_op_icon(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    static constexpr enum icon_style styles[] = {
+        icon_style_outline, icon_style_filled, icon_style_len,
+    };
+    enum icon_id id = test_fuzz_chance(fz, 1, 5)
+        ? (test_fuzz_bool(fz) ? icon_nil : icon_len)
+        : (enum icon_id) test_fuzz_range(fz, 1, icon_len - 1);
+    enum icon_style style = styles[test_fuzz_index(fz, array_len(styles))];
+
+    (void) icon_lookup(id, style, test_fuzz_irange(fz, -4, 96));
+    render_icon((render_layer) l, id, render_fuzz_rect(fz), (struct render_icon_opts) {
+        .style = style,
+        .tint = render_fuzz_rgba(fz),
+        .angle = render_fuzz_f32(fz),
+        .flip_x = test_fuzz_bool(fz),
+        .flip_y = test_fuzz_bool(fz),
+        .blend = render_fuzz_blend(fz),
+        .area = render_fuzz_proj(fz, true),
+    });
+}
+
+static void render_fuzz_op_tex_alloc(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    uint32_t w = (uint32_t) test_fuzz_range(fz, 1, 16);
+    uint32_t h = (uint32_t) test_fuzz_range(fz, 1, 16);
+    locus_cleanup(image_free) struct image img = image_new(w, h);
+    require(!image_is_nil(img));
+
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x)
+            *image_at(&img, x, y) = render_fuzz_rgba(fz);
+    }
+
+    static constexpr enum render_wrap wraps[] = {
+        render_wrap_clamp, render_wrap_repeat, render_wrap_mirror,
+    };
+    static constexpr enum render_filter filters[] = {
+        render_filter_linear, render_filter_nearest,
+    };
+    uint32_t tex = render_tex_alloc(&img, (struct render_tex_alloc_opts) {
+        .wrap_x = wraps[test_fuzz_index(fz, array_len(wraps))],
+        .wrap_y = wraps[test_fuzz_index(fz, array_len(wraps))],
+        .filter = filters[test_fuzz_index(fz, array_len(filters))],
+        .linear_color = test_fuzz_bool(fz),
+        .no_mipmaps = test_fuzz_bool(fz),
+    });
+    expect_ne(tex, 0U);
+
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l >= 0) {
+        render_tex((render_layer) l, tex, render_fuzz_rect(fz), (struct render_tex_opts) {
+            .tint = render_fuzz_rgba(fz),
+            .blend = render_fuzz_blend(fz),
+            .area = render_fuzz_proj(fz, true),
+        });
+    }
+
+    render_tex_free(tex);
+    render_tex_free(0);
+}
+
+static void render_fuzz_op_target(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    static constexpr enum render_target_fmt fmts[] = {
+        render_target_fmt_srgb8, render_target_fmt_rgba8,
+        render_target_fmt_rgba16f, render_target_fmt_r8,
+    };
+
+    struct dim vp = make_dim(test_fuzz_irange(fz, 1, 256), test_fuzz_irange(fz, 1, 256));
+    struct rect area = test_fuzz_bool(fz)
+        ? rect_nil()
+        : make_rect(test_fuzz_irange(fz, -50, 50), test_fuzz_irange(fz, -50, 50),
+                    test_fuzz_irange(fz, 1, 256), test_fuzz_irange(fz, 1, 256));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = vp,
+        .area = area,
+        .scale = { test_fuzz_bool(fz) ? 2.0f : 1.0f, test_fuzz_bool(fz) ? 2.0f : 1.0f },
+        .fmt = fmts[test_fuzz_index(fz, array_len(fmts))],
+        .samples = test_fuzz_bool(fz) ? 4 : 0,
+        .stencil = test_fuzz_bool(fz),
+    });
+    require_not_null(rt);
+    expect_eq(render_target_viewport(rt).w, vp.w);
+    expect_eq(render_target_viewport(rt).h, vp.h);
+    expect_ne(render_target_tex(rt), 0U);
+
+    if (render.pass_idx + 1 < render_pass_cap) {
+        render_target_begin(rt, render_fuzz_rgba(fz));
+        expect_eq(engine_viewport().w, vp.w);
+        expect_eq(engine_viewport().h, vp.h);
+        render_layer tl = render_layer_push(1);
+        render_rect(tl, make_rect(0, 0, 16, 16), (struct render_rect_opts) {
+            .fill = render_fuzz_rgba(fz),
+        });
+        render_layer_pop();
+        render_target_end();
+    }
+
+    struct dim vp2 = make_dim(test_fuzz_irange(fz, 1, 256), test_fuzz_irange(fz, 1, 256));
+    render_target_resize(rt, vp2, rect_nil());
+    expect_eq(render_target_viewport(rt).w, vp2.w);
+    expect_eq(render_target_viewport(rt).h, vp2.h);
+    expect(rect_eq(render_target_area(rt), make_rect(0, 0, vp2.w, vp2.h)));
+
+    locus_cleanup(image_free) struct image read = render_target_read(rt);
+    expect(image_is_nil(read));
+
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l >= 0) {
+        render_target_draw((render_layer) l, rt, render_fuzz_rect(fz), (struct render_tex_opts) {
+            .tint = render_fuzz_rgba(fz),
+            .blend = render_fuzz_blend(fz),
+            .area = render_fuzz_proj(fz, true),
+        });
+    }
+
+    render_target_free(rt);
+    render_target_free(nullptr);
+}
+
+static void render_fuzz_op_zero_clip(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0 || s->clip_depth >= render_clip_cap) return;
+
+    const struct render_layer_buf *buf = &render_active_pass()->buf[l];
+    size_t q0 = buf->quads.len, v0 = buf->verts.len, e0 = buf->elems.len, c0 = buf->cmds.len;
+
+    struct rect empty = make_rect(10, 10, 0, 20);
+    switch (test_fuzz_range(fz, 0, 2))
+    {
+    case 0: { empty = make_rect(10, 10, 0, 20); break; }
+    case 1: { empty = make_rect(10, 10, 20, -4); break; }
+    default: { empty = make_rect(-50000, -50000, 10, 10); break; }
+    }
+    if (empty.x < 0 && s->clip_depth == 0) empty = make_rect(10, 10, 0, 0);
+
+    render_clip_push(empty);
+
+    const struct rgba white = rgba_white();
+    render_rect((render_layer) l, make_rect(0, 0, 100, 100),
+            (struct render_rect_opts) { .fill = white });
+    render_line((render_layer) l, (struct line) { make_pos(0, 0), make_pos(40, 40) },
+            (struct render_line_opts) { .a_fg = white, .width = 2.0f });
+    render_circle((render_layer) l, make_pos(20, 20), 12.0,
+            (struct render_circle_opts) { .center = white });
+    render_ellipse((render_layer) l, make_pt(20.0, 20.0), 12.0, 8.0,
+            (struct render_ellipse_opts) { .fill = white });
+    render_tex((render_layer) l, 1, make_rect(0, 0, 32, 32),
+            (struct render_tex_opts) { .tint = white });
+    render_text((render_layer) l, make_font(font_face_ui, 14), make_pos(0, 0), str_lit("xy"),
+            (struct render_text_opts) { .fg = white });
+    render_icon((render_layer) l, icon_sun, make_rect(0, 0, 24, 24),
+            (struct render_icon_opts) {0});
+
+    struct mesh_vert mv[] = {
+        { .x = 0.0, .y = 0.0, .color = white },
+        { .x = 10.0, .y = 0.0, .color = white },
+        { .x = 0.0, .y = 10.0, .color = white },
+    };
+    uint32_t me[] = { 0, 1, 2 };
+    const struct mesh m = {
+        .verts = { .v = mv, .len = array_len(mv), .cap = array_len(mv) },
+        .elems = { .v = me, .len = array_len(me), .cap = array_len(me) },
+    };
+    render_mesh((render_layer) l, &m, (struct render_mesh_opts) { .color = white });
+
+    render_clip_pop();
+
+    expect_eq(buf->quads.len, q0);
+    expect_eq(buf->verts.len, v0);
+    expect_eq(buf->elems.len, e0);
+    expect_eq(buf->cmds.len, c0);
+}
+
+static void render_fuzz_op_viewport(
+        struct test_fuzz *fz, struct render_fuzz_state *)
+{
+    static const struct
+    {
+        struct dim win, vp;
+        struct engine_scale scale;
+    } presets[] = {
+        { { 1280, 800 }, { 1280, 800 }, { 1.0f, 1.0f } },
+        { { 1280, 800 }, { 2560, 1600 }, { 2.0f, 2.0f } },
+        { { 1280, 800 }, { 1920, 1200 }, { 1.5f, 1.5f } },
+        { { 640, 400 },  { 1920, 800 }, { 3.0f, 2.0f } },
+        { { 64, 64 },    { 64, 64 },    { 1.0f, 1.0f } },
+        { { 1, 1 },      { 1, 1 },      { 1.0f, 1.0f } },
+        { { 0, 0 },      { 0, 0 },      { 1.0f, 1.0f } },
+        { { 1280, 800 }, { 0, 800 },    { 1.0f, 1.0f } },
+        { { 0, 800 },    { 640, 400 },  { 1.0f, 1.0f } },
+    };
+
+    auto vp = &presets[test_fuzz_index(fz, array_len(presets))];
+    test_set_window(vp->win, vp->vp, vp->scale);
+}
+
+static void render_fuzz_op_burst(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    size_t count = (size_t) test_fuzz_range(fz, 40, 72);
+    const struct rgba white = rgba_white();
+    struct mesh_vert mv[] = {
+        { .x = 0.0, .y = 0.0, .color = white },
+        { .x = 12.0, .y = 0.0, .color = white },
+        { .x = 0.0, .y = 12.0, .color = white },
+    };
+    uint32_t me[] = { 0, 1, 2 };
+    const struct mesh m = {
+        .verts = { .v = mv, .len = array_len(mv), .cap = array_len(mv) },
+        .elems = { .v = me, .len = array_len(me), .cap = array_len(me) },
+    };
+
+    for (size_t i = 0; i < count; ++i) {
+        if ((i & 1U) == 0 && s->clip_depth < render_clip_cap) {
+            render_clip_push(make_rect((unit) i, 0, 400, 400));
+            render_rect((render_layer) l, make_rect((unit) i, 0, 20, 20),
+                    (struct render_rect_opts) { .fill = white });
+            render_clip_pop();
+        }
+        else if ((i % 3U) == 0) {
+            render_mesh((render_layer) l, &m, (struct render_mesh_opts) { .color = white });
+        }
+        else {
+            render_circle((render_layer) l, make_pos((unit) i * 4, 20), 8.0,
+                    (struct render_circle_opts) { .center = white });
+        }
+    }
+}
+
 static void render_fuzz_op_scissor(
         struct test_fuzz *fz, struct render_fuzz_state *)
 {
@@ -2612,6 +2920,27 @@ static void render_fuzz_op_flush(
     render_fuzz_balance_and_flush(test_loc_here(), s, true);
 }
 
+static void render_fuzz_check_teardown(struct test_loc loc)
+{
+    test_scope_push(loc, "post_teardown");
+    expect(!engine_initialized());
+    expect(!engine_has_gl());
+    expect(!engine_is_headless());
+    expect_eq(render.pass_idx, 0U);
+    expect_null(render.scratch.verts.v);
+    expect_null(render.scratch.elems.v);
+    for (size_t p = 0; p < render_pass_cap; ++p) {
+        for (render_layer l = 0; l < render_layer_cap; ++l) {
+            const struct render_layer_buf *buf = &render.passes[p].buf[l];
+            expect_null(buf->quads.v);
+            expect_null(buf->verts.v);
+            expect_null(buf->elems.v);
+            expect_null(buf->cmds.v);
+        }
+    }
+    test_scope_pop();
+}
+
 static void t_render_fuzz(void)
 {
     static const test_fuzz_op_t(struct render_fuzz_state) ops[] = {
@@ -2629,8 +2958,14 @@ static void t_render_fuzz(void)
         { 3, "poly",           render_fuzz_op_poly },
         { 3, "path",           render_fuzz_op_path },
         { 3, "tex",            render_fuzz_op_tex },
+        { 2, "icon",           render_fuzz_op_icon },
+        { 2, "tex_alloc",      render_fuzz_op_tex_alloc },
+        { 2, "target",         render_fuzz_op_target },
         { 3, "text",           render_fuzz_op_text },
         { 3, "mesh",           render_fuzz_op_mesh },
+        { 2, "zero_clip",      render_fuzz_op_zero_clip },
+        { 2, "viewport",       render_fuzz_op_viewport },
+        { 1, "burst",          render_fuzz_op_burst },
         { 2, "scissor",        render_fuzz_op_scissor },
         { 1, "flush",          render_fuzz_op_flush },
     };
@@ -2654,7 +2989,7 @@ static void t_render_fuzz(void)
         test_stderr_clear();
         render_clear();
 
-        if (fonts.atlas.shelf.y > font_atlas_h / 2) {
+        if (fonts.atlas.shelf.y > font_atlas_h / 4) {
             htable_clear(&fonts.glyphs.map);
             arr_clear(&fonts.glyphs.list);
             fonts.atlas.shelf = (typeof(fonts.atlas.shelf)) {
@@ -2674,6 +3009,7 @@ static void t_render_fuzz(void)
     }
 
     engine_test_end();
+    render_fuzz_check_teardown(test_loc_here());
 }
 
 static void t_render_target_non_gl_stub(void)

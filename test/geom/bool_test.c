@@ -54,6 +54,85 @@ static void bool_check_valid_poly(
     test_scope_pop();
 }
 
+static void bool_check_bounds_contained(
+        struct test_loc loc,
+        const struct poly *inner,
+        const struct poly *outer,
+        struct bbox union_bb)
+{
+    if (!inner->rings.len || !outer->rings.len) return;
+    test_scope_push(loc, "rings=%zu", inner->rings.len);
+
+    struct bbox bi = poly_bounds(inner);
+    struct bbox bo = poly_bounds(outer);
+    double half_span = 0.5 * fmax(bbox_w(union_bb), bbox_h(union_bb));
+    double cscale = fmax(1.0, fmax(fmax(fabs(union_bb.x0), fabs(union_bb.x1)),
+            fmax(fabs(union_bb.y0), fabs(union_bb.y1))));
+    double q_eps = fmax(half_span / (double) (1LL << 29), 16.0 * DBL_EPSILON * cscale);
+
+    expect_ge(bi.x0, bo.x0 - q_eps);
+    expect_le(bi.x1, bo.x1 + q_eps);
+    expect_ge(bi.y0, bo.y0 - q_eps);
+    expect_le(bi.y1, bo.y1 + q_eps);
+    test_scope_pop();
+}
+
+static void bool_check_self_ops(
+        struct test_loc loc, const struct poly *a, double area_eps)
+{
+    test_scope_push(loc, "areaA=%g", poly_area(a));
+    double aa = poly_area(a);
+
+    locus_cleanup(poly_free) struct poly u = {0};
+    locus_cleanup(poly_free) struct poly n = {0};
+    locus_cleanup(poly_free) struct poly d = {0};
+    locus_cleanup(poly_free) struct poly x = {0};
+
+    expect(poly_bool(a, a, poly_bool_union, &u));
+    expect(poly_bool(a, a, poly_bool_intersect, &n));
+    expect(poly_bool(a, a, poly_bool_diff, &d));
+    expect(poly_bool(a, a, poly_bool_xor, &x));
+
+    expect_near(poly_area(&u), aa, area_eps);
+    expect_near(poly_area(&n), aa, area_eps);
+    expect_eq(d.rings.len, 0U);
+    expect_eq(x.rings.len, 0U);
+    test_scope_pop();
+}
+
+static void bool_check_algebra_symm(
+        const struct poly *a,
+        const struct poly *b,
+        const struct poly *n,
+        const struct poly *d,
+        double au,
+        double an,
+        double ax,
+        double area_eps)
+{
+    locus_cleanup(poly_free) struct poly u_ba = {0};
+    locus_cleanup(poly_free) struct poly n_ba = {0};
+    locus_cleanup(poly_free) struct poly d_ba = {0};
+    locus_cleanup(poly_free) struct poly x_ba = {0};
+    expect(poly_bool(b, a, poly_bool_union, &u_ba));
+    expect(poly_bool(b, a, poly_bool_intersect, &n_ba));
+    expect(poly_bool(b, a, poly_bool_diff, &d_ba));
+    expect(poly_bool(b, a, poly_bool_xor, &x_ba));
+
+    expect_near(poly_area(&u_ba), au, area_eps);
+    expect_near(poly_area(&n_ba), an, area_eps);
+    expect_near(poly_area(&x_ba), ax, area_eps);
+    expect_near(poly_area(&d_ba) + an, poly_area(b), area_eps);
+
+    // (A\B) U (B\A) == A^B and (A\B) U (A&B) == A.
+    locus_cleanup(poly_free) struct poly u_diffs = {0};
+    locus_cleanup(poly_free) struct poly u_da_n = {0};
+    expect(poly_bool(d, &d_ba, poly_bool_union, &u_diffs));
+    expect(poly_bool(d, n, poly_bool_union, &u_da_n));
+    expect_near(poly_area(&u_diffs), ax, area_eps);
+    expect_near(poly_area(&u_da_n), poly_area(a), area_eps);
+}
+
 static void bool_check_algebra(
         struct test_loc loc,
         const struct poly *a,
@@ -77,16 +156,24 @@ static void bool_check_algebra(
     bool_check_valid_poly(test_loc_here(), &d, true, area_eps);
     bool_check_valid_poly(test_loc_here(), &x, true, area_eps);
 
-    double aa = poly_area(a);
-    double ab = poly_area(b);
     double au = poly_area(&u);
     double an = poly_area(&n);
-    double ad = poly_area(&d);
     double ax = poly_area(&x);
-
-    expect_near(au + an, aa + ab, area_eps);
-    expect_near(ad + an, aa, area_eps);
+    expect_near(au + an, poly_area(a) + poly_area(b), area_eps);
+    expect_near(poly_area(&d) + an, poly_area(a), area_eps);
     expect_near(ax, au - an, area_eps);
+
+    bool_check_algebra_symm(a, b, &n, &d, au, an, ax, area_eps);
+
+    locus_cleanup(poly_free) struct poly u2 = {0};
+    expect(poly_clean(&u, &u2));
+    expect_eq(u2.rings.len, u.rings.len);
+    expect_near(poly_area(&u2), au, area_eps);
+
+    struct bbox bab = bbox_union(poly_bounds(a), poly_bounds(b));
+    bool_check_bounds_contained(test_loc_here(), &n, a, bab);
+    bool_check_bounds_contained(test_loc_here(), &n, b, bab);
+    bool_check_self_ops(test_loc_here(), a, area_eps);
 
     test_scope_pop();
 }
@@ -691,7 +778,77 @@ static void t_bool_snap_round_regression(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
-static void bool_fuzz_build_poly(struct test_fuzz *fz, struct poly *p, bool *has_nonfinite)
+static double bool_fuzz_pt_seg_dist(struct pt p, struct pt a, struct pt b)
+{
+    struct pt ab = pt_sub(b, a);
+    double len2 = pt_len2(ab);
+    if (len2 <= 0.0) return pt_dist(p, a);
+    double t = locus_bound(pt_dot(pt_sub(p, a), ab) / len2, 0.0, 1.0);
+    return pt_dist(p, pt_lerp(a, b, t));
+}
+
+static bool bool_fuzz_near_poly_edge(const struct poly *p, struct pt q, double eps)
+{
+    for (size_t i = 0; i < p->rings.len; ++i) {
+        struct poly_ring r = p->rings.v[i];
+        for (uint32_t j = 0; j < r.len; ++j) {
+            struct pt a = p->verts.v[r.off + j];
+            struct pt b = p->verts.v[r.off + ((j + 1 == r.len) ? 0 : (j + 1))];
+            if (bool_fuzz_pt_seg_dist(q, a, b) <= eps) return true;
+        }
+    }
+    return false;
+}
+
+static bool bool_fuzz_eval_op(bool in_a, bool in_b, enum poly_bool_op op)
+{
+    switch (op)
+    {
+    case poly_bool_union: { return in_a || in_b; }
+    case poly_bool_intersect: { return in_a && in_b; }
+    case poly_bool_diff: { return in_a && !in_b; }
+    case poly_bool_xor: { return in_a != in_b; }
+    default: { return false; }
+    }
+}
+
+static void bool_fuzz_check_contains(
+        struct test_loc loc, struct test_fuzz *fz,
+        const struct poly *ca, const struct poly *cb,
+        enum poly_bool_op op, const struct poly *out)
+{
+    struct bbox ba = poly_bounds(ca);
+    struct bbox bb = poly_bounds(cb);
+    struct bbox u = (ca->rings.len && cb->rings.len) ? bbox_union(ba, bb)
+        : (ca->rings.len ? ba : bb);
+    if (bbox_empty(u)) return;
+
+    test_scope_push(loc, "op=%u", (unsigned) op);
+    double span = fmax(bbox_w(u), bbox_h(u));
+    double cscale = fmax(1.0, fmax(fmax(fabs(u.x0), fabs(u.x1)),
+            fmax(fabs(u.y0), fabs(u.y1))));
+    double eps = fmax(1e-6 * fmax(1.0, span),
+            fmax(span / (double) (1LL << 28), 16.0 * DBL_EPSILON * cscale));
+
+    for (size_t s = 0; s < 20; ++s) {
+        double fx = (s < 9) ? (((double) (s % 3) + 0.5) / 3.0) : test_fuzz_f64(fz, 0.02, 0.98);
+        double fy = (s < 9) ? (((double) (s / 3) + 0.5) / 3.0) : test_fuzz_f64(fz, 0.02, 0.98);
+        struct pt q = make_pt(u.x0 + fx * bbox_w(u), u.y0 + fy * bbox_h(u));
+        if (bool_fuzz_near_poly_edge(ca, q, eps) ||
+            bool_fuzz_near_poly_edge(cb, q, eps) ||
+            bool_fuzz_near_poly_edge(out, q, eps))
+            continue;
+
+        bool exp_in = bool_fuzz_eval_op(poly_contains(ca, q), poly_contains(cb, q), op);
+        bool got_in = poly_contains(out, q);
+        expect_eq_f(got_in, exp_in, "q=(%g,%g) op=%u", q.x, q.y, (unsigned) op);
+    }
+    test_scope_pop();
+}
+
+static void bool_fuzz_build_poly(
+        struct test_fuzz *fz, struct poly *p,
+        double base, double scale, bool *has_nonfinite)
 {
     poly_clear(p);
 
@@ -705,11 +862,11 @@ static void bool_fuzz_build_poly(struct test_fuzz *fz, struct poly *p, bool *has
     for (size_t r = 0; r < rings; ++r) {
         enum poly_ring_role role = roles[test_fuzz_index(fz, array_len(roles))];
         if (grid_mode && test_fuzz_chance(fz, 2, 3)) {
-            int64_t x = test_fuzz_irange(fz, -5, 5) * 10;
-            int64_t y = test_fuzz_irange(fz, -5, 5) * 10;
-            int64_t w = test_fuzz_irange(fz, 1, 6) * 10;
-            int64_t h = test_fuzz_irange(fz, 1, 6) * 10;
-            poly_add_rect(p, (double) x, (double) y, (double) w, (double) h, role);
+            double x = base + (double) (test_fuzz_irange(fz, -5, 5) * 10) * scale;
+            double y = base + (double) (test_fuzz_irange(fz, -5, 5) * 10) * scale;
+            double w = (double) (test_fuzz_irange(fz, 1, 6) * 10) * scale;
+            double h = (double) (test_fuzz_irange(fz, 1, 6) * 10) * scale;
+            poly_add_rect(p, x, y, w, h, role);
             continue;
         }
 
@@ -719,20 +876,20 @@ static void bool_fuzz_build_poly(struct test_fuzz *fz, struct poly *p, bool *has
             struct pt pt = pt_nil();
             if (test_fuzz_chance(fz, 1, 64)) {
                 static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
-                pt = make_pt(
-                        bad[test_fuzz_index(fz, array_len(bad))],
-                        test_fuzz_f64(fz, -100.0, 100.0));
+                double v = bad[test_fuzz_index(fz, array_len(bad))];
+                double o = test_fuzz_f64(fz, -100.0, 100.0);
+                pt = test_fuzz_bool(fz) ? make_pt(v, o) : make_pt(o, v);
                 *has_nonfinite = true;
             }
             else if (grid_mode) {
                 pt = make_pt(
-                        (double) (test_fuzz_irange(fz, -10, 10) * 10),
-                        (double) (test_fuzz_irange(fz, -10, 10) * 10));
+                        base + (double) (test_fuzz_irange(fz, -10, 10) * 10) * scale,
+                        base + (double) (test_fuzz_irange(fz, -10, 10) * 10) * scale);
             }
             else {
                 pt = make_pt(
-                        test_fuzz_f64(fz, -200.0, 200.0),
-                        test_fuzz_f64(fz, -200.0, 200.0));
+                        base + test_fuzz_f64(fz, -200.0, 200.0) * scale,
+                        base + test_fuzz_f64(fz, -200.0, 200.0) * scale);
             }
             arr_push(&p->verts, pt);
             p->rings.v[idx].len++;
@@ -740,17 +897,58 @@ static void bool_fuzz_build_poly(struct test_fuzz *fz, struct poly *p, bool *has
     }
 }
 
+static void bool_fuzz_check_alias_and_null(
+        const struct poly *a, const struct poly *b, enum poly_bool_op op,
+        const struct poly *ref, double area_eps)
+{
+    expect(!poly_bool(a, b, op, nullptr));
+    expect(!poly_clean(a, nullptr));
+
+    locus_cleanup(poly_free) struct poly alias_a = poly_clone(a);
+    locus_cleanup(poly_free) struct poly alias_b = poly_clone(b);
+    expect(poly_bool(&alias_a, b, op, &alias_a));
+    expect_eq(alias_a.rings.len, ref->rings.len);
+    expect_near(poly_area(&alias_a), poly_area(ref), area_eps);
+
+    expect(poly_bool(a, &alias_b, op, &alias_b));
+    expect_eq(alias_b.rings.len, ref->rings.len);
+    expect_near(poly_area(&alias_b), poly_area(ref), area_eps);
+
+    locus_cleanup(poly_free) struct poly clean_self = poly_clone(a);
+    locus_cleanup(poly_free) struct poly clean_ref = {0};
+    expect(poly_clean(&clean_self, &clean_self));
+    expect(poly_clean(a, &clean_ref));
+    expect_eq(clean_self.rings.len, clean_ref.rings.len);
+    expect_near(poly_area(&clean_self), poly_area(&clean_ref), area_eps);
+}
+
+static double bool_fuzz_area_eps(double base, double scale, double area)
+{
+    double cscale = fmax(1.0, fabs(base) + 200.0 * scale);
+    double span = 400.0 * scale;
+    return fmax(1e-13, fmax(area * 1e-5, 32.0 * DBL_EPSILON * cscale * span));
+}
+
 static void bool_fuzz_one(
         struct test_fuzz *fz, struct poly *a, struct poly *b, struct poly *out)
 {
+    uint64_t s_kind = test_fuzz_range(fz, 0, 5);
+    double scale = (s_kind == 0) ? 1e-5 : 1.0;
+    double base = (s_kind == 1)
+        ? test_fuzz_f64(fz, 1e7, 1e9) * (test_fuzz_bool(fz) ? 1.0 : -1.0)
+        : 0.0;
+
     bool bad_in = false;
-    bool_fuzz_build_poly(fz, a, &bad_in);
-    bool_fuzz_build_poly(fz, b, &bad_in);
+    bool_fuzz_build_poly(fz, a, base, scale, &bad_in);
+    bool_fuzz_build_poly(fz, b, base, scale, &bad_in);
 
     static constexpr enum poly_bool_op ops[] = {
         poly_bool_union, poly_bool_intersect, poly_bool_diff, poly_bool_xor,
     };
     enum poly_bool_op op = ops[test_fuzz_index(fz, array_len(ops))];
+
+    poly_clear(out);
+    poly_add_rect(out, 0.0, 0.0, 10.0, 10.0, poly_ring_outer);
 
     bool ok = poly_bool(a, b, op, out);
     if (bad_in) {
@@ -759,26 +957,28 @@ static void bool_fuzz_one(
         return;
     }
 
-    if (ok) {
-        bool check_tri = (out->rings.len > 0 && out->verts.len <= 256);
-        bool_check_valid_poly(test_loc_here(), out, check_tri, 1e-2);
-    }
-    else {
-        expect_eq(out->rings.len, 0U);
-    }
+    expect(ok);
+    if (!ok) { expect_eq(out->rings.len, 0U); return; }
+
+    double eps = bool_fuzz_area_eps(base, scale, poly_area(out));
+    bool check_tri = (out->rings.len > 0 && out->verts.len <= 256);
+    bool_check_valid_poly(test_loc_here(), out, check_tri, eps);
+
+    if (test_fuzz_chance(fz, 1, 4))
+        bool_fuzz_check_alias_and_null(a, b, op, out, eps);
 
     if (test_fuzz_chance(fz, 1, 4)) {
-        bool ok_clean = poly_clean(a, out);
-        if (ok_clean && out->rings.len > 0 && out->verts.len <= 256)
-            bool_check_valid_poly(test_loc_here(), out, true, 1e-2);
-    }
-
-    if (test_fuzz_chance(fz, 1, 8)) {
         locus_cleanup(poly_free) struct poly ca = {0};
         locus_cleanup(poly_free) struct poly cb = {0};
-        if (poly_clean(a, &ca) && poly_clean(b, &cb) &&
-            ca.verts.len <= 128 && cb.verts.len <= 128) {
-            bool_check_algebra(test_loc_here(), &ca, &cb, 1e-2);
+        expect(poly_clean(a, &ca));
+        expect(poly_clean(b, &cb));
+        if (ca.verts.len <= 96 && cb.verts.len <= 96) {
+            locus_cleanup(poly_free) struct poly op_out = {0};
+            expect(poly_bool(&ca, &cb, op, &op_out));
+            double alg_eps = bool_fuzz_area_eps(base, scale,
+                    fmax(poly_area(&ca), poly_area(&cb)));
+            bool_fuzz_check_contains(test_loc_here(), fz, &ca, &cb, op, &op_out);
+            bool_check_algebra(test_loc_here(), &ca, &cb, alg_eps);
         }
     }
 }
@@ -793,6 +993,8 @@ static void t_bool_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         bool_fuzz_one(&fz, &a, &b, &out);
+        char err[128] = {0};
+        expect_eq(test_stderr_read(err, sizeof(err)), 0U);
     }
 }
 

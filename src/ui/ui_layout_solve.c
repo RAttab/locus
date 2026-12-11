@@ -473,6 +473,8 @@ static void ui_layout_arrange_linear(
     ui_node_foreach_visible_child(tree, n, c) { vis++; }
 
     if (!vis) {
+        ui_node_foreach_child(tree, n, c)
+            ui_layout_clear_rects(tree, c);
         if (n->ref.scroll) ui_scroll_set_area(n->ref.scroll, rect, dim_nil());
         return;
     }

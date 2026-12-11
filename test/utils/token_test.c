@@ -893,8 +893,218 @@ static void t_token_errors_and_sink(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
+static void token_fuzz_ref_advance(
+        const char *src, size_t *pos, uint32_t *row, uint32_t *col, size_t target)
+{
+    while (*pos < target) {
+        char c = src[*pos];
+        if (c == '\n') { (*row)++; *col = 0; }
+        else { *col += (c == '\t' ? 8U : 1U); }
+        (*pos)++;
+    }
+}
+
+static bool token_fuzz_ref_goto_close(
+        const char *src, size_t len, size_t *pos)
+{
+    size_t depth = 1;
+    while (depth && *pos < len) {
+        while (*pos < len && str_is_space(src[*pos])) (*pos)++;
+        if (*pos >= len) break;
+
+        if (src[*pos] == ';') {
+            while (*pos < len && src[*pos] != '\n') (*pos)++;
+            continue;
+        }
+        if (src[*pos] == '"') {
+            (*pos)++;
+            while (*pos < len && src[*pos] != '"' && src[*pos] != '\n') {
+                if (src[*pos] == '\\') {
+                    (*pos)++;
+                    if (*pos >= len || src[*pos] == '\n') break;
+                }
+                (*pos)++;
+            }
+            if (*pos < len && src[*pos] == '"') (*pos)++;
+            continue;
+        }
+        if (src[*pos] == '(') depth++;
+        else if (src[*pos] == ')') depth--;
+        (*pos)++;
+    }
+    return depth == 0;
+}
+
+static void token_fuzz_check_peek_eq(
+        const struct token *peek, const struct token *next)
+{
+    expect_eq(peek->type, next->type);
+    expect_eq(peek->flags, next->flags);
+    expect_eq(peek->pos, next->pos);
+    expect_eq(peek->row, next->row);
+    expect_eq(peek->col, next->col);
+
+    switch (next->type)
+    {
+    case token_symbol:
+    case token_string:
+    case token_comment:
+    {
+        expect_eq(peek->value.s.str, next->value.s.str);
+        expect(str_eq(peek->value.s, next->value.s));
+        break;
+    }
+    case token_number:
+    {
+        if (next->flags & token_flag_neg) expect_eq(peek->value.i, next->value.i);
+        else expect_eq(peek->value.u, next->value.u);
+        break;
+    }
+    case token_float:
+    {
+        expect_eq(memcmp(&peek->value.f, &next->value.f, sizeof(double)), 0);
+        break;
+    }
+    default: { break; }
+    }
+}
+
+static void token_fuzz_check_number(const struct token *t, struct str raw)
+{
+    if (t->flags & token_flag_neg) {
+        expect_eq(t->flags, token_flag_neg);
+        expect_gt(raw.len, 0U);
+        expect_eq(raw.str[0], '-');
+        int64_t ref_i = 0;
+        expect(str_parse_i64(raw, &ref_i));
+        expect_eq(t->value.i, ref_i);
+        return;
+    }
+
+    bool is_hex = raw.len >= 2 && raw.str[0] == '0' && raw.str[1] == 'x';
+    expect_eq((bool) ((t->flags & token_flag_hex) != 0), is_hex);
+    expect_eq(t->flags & ~token_flag_hex, 0U);
+
+    uint64_t ref_u = 0;
+    expect(str_parse_u64(raw, &ref_u));
+    expect_eq(t->value.u, ref_u);
+}
+
+static void token_fuzz_check_token(
+        struct tokenizer *tok,
+        const struct token *next,
+        const char *base,
+        size_t len,
+        bool comments,
+        struct strbuf *sb)
+{
+    expect_gt(strlen(token_type_str(next->type)), 0U);
+
+    switch (next->type)
+    {
+    case token_symbol:
+    {
+        expect(token_is_symbol(next->value.s));
+        expect_ge((uintptr_t) next->value.s.str, (uintptr_t) base);
+        expect_le((uintptr_t) next->value.s.str + next->value.s.len, (uintptr_t) base + len);
+        break;
+    }
+    case token_number:
+    {
+        struct str raw = make_str(base + next->pos, (size_t) (tok->it - (base + next->pos)));
+        token_fuzz_check_number(next, raw);
+        break;
+    }
+    case token_float:
+    {
+        expect_eq(next->flags, token_flag_nil);
+        expect(isfinite(next->value.f));
+        struct str raw = make_str(base + next->pos, (size_t) (tok->it - (base + next->pos)));
+        double ref_f = 0.0;
+        expect(str_parse_f64(raw, &ref_f));
+        expect_eq(memcmp(&ref_f, &next->value.f, sizeof(double)), 0);
+        break;
+    }
+    case token_string:
+    {
+        expect_ge((uintptr_t) next->value.s.str, (uintptr_t) base + 1);
+        expect_le((uintptr_t) next->value.s.str + next->value.s.len + 1, (uintptr_t) base + len);
+        expect_eq(*(next->value.s.str - 1), '"');
+        expect_eq(next->value.s.str[next->value.s.len], '"');
+        token_str(next, sb);
+        expect_le(sb->len, next->value.s.len);
+        expect_eq(strbuf_cstr(sb)[sb->len], '\0');
+        bool has_bs = str_has_char(next->value.s, '\\');
+        expect_eq((bool) ((next->flags & token_flag_escaped) != 0), has_bs);
+        if (!has_bs) expect(str_eq(strbuf_str(sb), next->value.s));
+        break;
+    }
+    case token_comment:
+    {
+        expect(comments);
+        expect_ge(next->value.s.len, 1U);
+        expect_eq(next->value.s.str[0], ';');
+        break;
+    }
+    case token_close:
+    {
+        const char *bit = tok->it;
+        size_t brow = tok->row, bcol = tok->col;
+        expect(token_goto_close(tok, next));
+        expect_eq(tok->it, bit);
+        expect_eq(tok->row, brow);
+        expect_eq(tok->col, bcol);
+        break;
+    }
+    default: { break; }
+    }
+}
+
+static void token_fuzz_check_sinks(const char *src, size_t len, bool comments)
+{
+    test_stderr_clear();
+    struct token_err_capture cap = {0};
+    struct tokenizer ctok = {0};
+    token_init_err(&ctok, "cap.cfg", src, len, token_capture_err_fn, &cap);
+    token_comments(&ctok, comments);
+
+    struct token t = {0};
+    for (size_t i = 0; i <= len + 1; ++i) {
+        if (token_next(&ctok, &t)->type == token_nil && token_eof(&ctok)) break;
+    }
+    bool cok = token_ok(&ctok);
+    expect_eq((bool) (cap.count > 0U), (bool) (!cok));
+    char err_buf[128] = {0};
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+
+    struct tokenizer ntok = {0};
+    token_init_err(&ntok, "null.cfg", src, len, nullptr, nullptr);
+    token_comments(&ntok, comments);
+    for (size_t i = 0; i <= len + 1; ++i) {
+        if (token_next(&ntok, &t)->type == token_nil && token_eof(&ntok)) break;
+    }
+    expect_eq(token_ok(&ntok), cok);
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+
+    struct tokenizer itok = {0};
+    token_init_err(&itok, "inc.cfg", src, len, nullptr, nullptr);
+    size_t rpos = 0;
+    uint32_t rrow = 0, rcol = 0;
+    for (size_t i = 0; i < len; ++i) {
+        char next_c = token_inc(&itok);
+        char exp_c = (i + 1 < len) ? src[i + 1] : 0;
+        expect_eq(next_c, exp_c);
+        token_fuzz_ref_advance(src, &rpos, &rrow, &rcol, i + 1);
+        expect_eq(itok.row, (size_t) rrow);
+        expect_eq(itok.col, (size_t) rcol);
+    }
+    expect_eq(token_inc(&itok), 0);
+    expect(token_eof(&itok));
+}
+
 static void token_fuzz_one(const uint8_t *data, size_t len, bool comments)
 {
+    test_stderr_clear();
     locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
             token_exact_buf_make((const char *) data, len);
     require_not_null(buf.ptr);
@@ -904,80 +1114,252 @@ static void token_fuzz_one(const uint8_t *data, size_t len, bool comments)
     token_comments(&tok, comments);
 
     locus_cleanup(strbuf_free) struct strbuf sb = {0};
-    uint32_t prev_row = 0;
-    uint32_t prev_col = 0;
-    size_t steps = 0;
+    uint32_t ref_row = 0, ref_col = 0;
+    size_t ref_pos = 0, steps = 0;
 
     while (steps <= len + 1) {
-        struct token peek = {0};
-        struct token next = {0};
+        const char *bit = tok.it;
+        size_t brow = tok.row, bcol = tok.col;
+        struct token peek = {0}, next = {0};
         expect_eq(token_peek(&tok, &peek), &peek);
+        expect_eq(tok.it, bit);
+        expect_eq(tok.row, brow);
+        expect_eq(tok.col, bcol);
+
         expect_eq(token_next(&tok, &next), &next);
         steps++;
-
-        expect_eq(peek.type, next.type);
-        expect_eq(peek.flags, next.flags);
-        expect_eq(peek.pos, next.pos);
-        expect_eq(peek.row, next.row);
-        expect_eq(peek.col, next.col);
+        token_fuzz_check_peek_eq(&peek, &next);
 
         expect_le((size_t) next.pos, len);
-        expect(next.row > prev_row || (next.row == prev_row && next.col >= prev_col));
-        prev_row = next.row;
-        prev_col = next.col;
+        token_fuzz_ref_advance(buf.ptr, &ref_pos, &ref_row, &ref_col, next.pos);
+        expect_eq(next.row, ref_row);
+        expect_eq(next.col, ref_col);
 
-        switch (next.type)
-        {
-        case token_symbol:
-        {
-            expect(token_is_symbol(next.value.s));
-            expect_ge((uintptr_t) next.value.s.str, (uintptr_t) buf.ptr);
-            expect_le((uintptr_t) next.value.s.str + next.value.s.len,
-                    (uintptr_t) buf.ptr + len);
-            break;
-        }
-        case token_float:
-        {
-            expect(isfinite(next.value.f));
-            break;
-        }
-        case token_string:
-        {
-            expect_ge((uintptr_t) next.value.s.str, (uintptr_t) buf.ptr + 1);
-            expect_le((uintptr_t) next.value.s.str + next.value.s.len + 1,
-                    (uintptr_t) buf.ptr + len);
-            expect_eq(*(next.value.s.str - 1), '"');
-            expect_eq(next.value.s.str[next.value.s.len], '"');
-            token_str(&next, &sb);
-            break;
-        }
-        case token_comment:
-        {
-            expect(comments);
-            expect_ge(next.value.s.len, 1U);
-            expect_eq(next.value.s.str[0], ';');
-            break;
-        }
-        case token_open:
-        {
-            if (((next.pos + steps) & 3) == 0) {
-                bool closed = token_goto_close(&tok, &next);
-                if (!closed) expect(token_eof(&tok));
-                expect(tok.row > prev_row ||
-                       (tok.row == prev_row && tok.col >= prev_col));
-                prev_row = (uint32_t) tok.row;
-                prev_col = (uint32_t) tok.col;
-            }
-            break;
-        }
-        default: { break; }
+        token_fuzz_check_token(&tok, &next, buf.ptr, len, comments, &sb);
+        if (next.type == token_open && ((next.pos + steps) & 3) == 0) {
+            size_t ref_end = (size_t) (tok.it - buf.ptr);
+            bool ref_closed = token_fuzz_ref_goto_close(buf.ptr, len, &ref_end);
+            bool closed = token_goto_close(&tok, &next);
+            expect_eq(closed, ref_closed);
+            expect_eq((size_t) (tok.it - buf.ptr), ref_end);
+            if (!closed) expect(token_eof(&tok));
+            token_fuzz_ref_advance(buf.ptr, &ref_pos, &ref_row, &ref_col, ref_end);
+            expect_eq(tok.row, (size_t) ref_row);
+            expect_eq(tok.col, (size_t) ref_col);
         }
 
         if (next.type == token_nil && token_eof(&tok)) break;
     }
 
+    token_fuzz_ref_advance(buf.ptr, &ref_pos, &ref_row, &ref_col, len);
+    expect_eq(tok.row, (size_t) ref_row);
+    expect_eq(tok.col, (size_t) ref_col);
     expect_le(steps, len + 1);
     expect(token_eof(&tok));
+
+    char err_buf[256] = {0};
+    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+    bool ok = token_ok(&tok);
+    expect_eq(ok, (bool) (err_len == 0U));
+    if (!ok) {
+        test_stderr_clear();
+        struct token tmp = {0};
+        expect_null(token_expect(&tok, &tmp, token_nil));
+        expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    }
+
+    if (len <= 128) token_fuzz_check_sinks(buf.ptr, len, comments);
+}
+
+constexpr size_t token_fuzz_stream_cap = 24;
+
+struct token_fuzz_item
+{
+    enum token_type type;
+    enum token_flags flags;
+    int64_t i;
+    uint64_t u;
+    double f;
+    char text[48];
+    size_t text_len;
+};
+
+static void token_fuzz_gen_sym(struct test_fuzz *fz, struct token_fuzz_item *it)
+{
+    static constexpr char head[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_@+-*/=<>:";
+    static constexpr char tail[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@+-*/=<>.:";
+    size_t len = test_fuzz_range(fz, 1, 20);
+    it->text[0] = head[test_fuzz_index(fz, sizeof(head) - 1)];
+    if (it->text[0] == '-' || it->text[0] == '.') it->text[0] = 's';
+    for (size_t i = 1; i < len; ++i)
+        it->text[i] = tail[test_fuzz_index(fz, sizeof(tail) - 1)];
+    it->text[len] = '\0';
+    it->text_len = len;
+}
+
+static void token_fuzz_emit_item(
+        struct test_fuzz *fz, struct strbuf *out, const struct token_fuzz_item *it)
+{
+    switch (it->type)
+    {
+    case token_open:    { strbuf_push(out, '('); break; }
+    case token_close:   { strbuf_push(out, ')'); break; }
+    case token_symbol:  { strbuf_append(out, make_str(it->text, it->text_len)); break; }
+    case token_number:
+    {
+        if (it->flags & token_flag_neg) strbuf_fmt(out, "%ld", it->i);
+        else if (it->flags & token_flag_hex) strbuf_fmt(out, "0x%lx", it->u);
+        else strbuf_fmt(out, "%lu", it->u);
+        break;
+    }
+    case token_float:
+    {
+        char buf[64] = {0};
+        int n = snprintf(buf, sizeof(buf), "%.17g", it->f);
+        if (!memchr(buf, '.', (size_t) n) && !memchr(buf, 'e', (size_t) n))
+            strbuf_fmt(out, "%s.0", buf);
+        else
+            strbuf_append(out, make_str(buf, (size_t) n));
+        break;
+    }
+    case token_string:
+    {
+        strbuf_push(out, '"');
+        for (size_t i = 0; i < it->text_len; ++i) {
+            switch (it->text[i])
+            {
+            case '"':  { strbuf_append_cstr(out, "\\\""); break; }
+            case '\\': { strbuf_append_cstr(out, "\\\\"); break; }
+            case '\n': { strbuf_append_cstr(out, "\\n"); break; }
+            case '\t': { strbuf_append_cstr(out, "\\t"); break; }
+            case '\r': { strbuf_append_cstr(out, "\\r"); break; }
+            default:   { strbuf_push(out, it->text[i]); break; }
+            }
+        }
+        strbuf_push(out, '"');
+        break;
+    }
+    case token_comment:
+    {
+        strbuf_append(out, make_str(it->text, it->text_len));
+        strbuf_push(out, '\n');
+        return;
+    }
+    default: { break; }
+    }
+
+    static constexpr char ws[] = " \t\n";
+    strbuf_push(out, ws[test_fuzz_index(fz, sizeof(ws) - 1)]);
+}
+
+static size_t token_fuzz_build_stream(
+        struct test_fuzz *fz, struct token_fuzz_item *items, struct strbuf *out)
+{
+    size_t n = (size_t) test_fuzz_range(fz, 1, token_fuzz_stream_cap - 4);
+    size_t count = 0, depth = 0;
+
+    for (size_t i = 0; i < n && count < token_fuzz_stream_cap - 4; ++i) {
+        struct token_fuzz_item *it = &items[count++];
+        *it = (struct token_fuzz_item) {0};
+        uint64_t kind = test_fuzz_range(fz, 0, 6);
+        if (kind == 0 && depth < 3) { it->type = token_open; depth++; }
+        else if (kind == 1 && depth > 0) { it->type = token_close; depth--; }
+        else if (kind == 2) { it->type = token_symbol; token_fuzz_gen_sym(fz, it); }
+        else if (kind == 3) {
+            it->type = token_number;
+            if (test_fuzz_bool(fz)) {
+                it->flags = token_flag_neg;
+                int64_t v = test_fuzz_edge_i64(fz);
+                it->i = v < 0 ? v : -(v == 0 ? 1 : v);
+            }
+            else {
+                it->flags = test_fuzz_bool(fz) ? token_flag_hex : token_flag_nil;
+                it->u = test_fuzz_edge_u64(fz);
+            }
+        }
+        else if (kind == 4) {
+            it->type = token_float;
+            it->f = test_fuzz_f64(fz, -1e6, 1e6);
+        }
+        else if (kind == 5) {
+            it->type = token_string;
+            static constexpr char esc[] = "\"\\\n\t\rabcXYZ ";
+            it->text_len = test_fuzz_cstr(fz, it->text, sizeof(it->text), esc);
+            for (size_t k = 0; k < it->text_len; ++k) {
+                char c = it->text[k];
+                if (c == '"' || c == '\\' || c == '\n' || c == '\t' || c == '\r') {
+                    it->flags = token_flag_escaped;
+                    break;
+                }
+            }
+        }
+        else {
+            it->type = token_comment;
+            memcpy(it->text, "; cmt", 6);
+            it->text_len = 5;
+        }
+        token_fuzz_emit_item(fz, out, it);
+    }
+
+    while (depth-- > 0 && count < token_fuzz_stream_cap) {
+        items[count] = (struct token_fuzz_item) { .type = token_close };
+        token_fuzz_emit_item(fz, out, &items[count]);
+        count++;
+    }
+    return count;
+}
+
+static void token_fuzz_verify_stream(
+        const struct token_fuzz_item *items,
+        size_t count,
+        const struct strbuf *src,
+        bool comments)
+{
+    test_stderr_clear();
+    struct tokenizer tok = {0};
+    token_init(&tok, "stream.cfg", strbuf_cstr(src), src->len);
+    token_comments(&tok, comments);
+
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    struct token t = {0};
+
+    for (size_t i = 0; i < count; ++i) {
+        const struct token_fuzz_item *exp = &items[i];
+        if (!comments && exp->type == token_comment) continue;
+
+        require_not_null(token_expect(&tok, &t, exp->type));
+        expect_eq(t.flags, exp->flags);
+        if (exp->type == token_symbol || exp->type == token_comment) {
+            expect(str_eq(t.value.s, make_str(exp->text, exp->text_len)));
+        }
+        else if (exp->type == token_number) {
+            if (exp->flags & token_flag_neg) expect_eq(t.value.i, exp->i);
+            else expect_eq(t.value.u, exp->u);
+        }
+        else if (exp->type == token_float) {
+            double tol = fabs(exp->f) * 1e-12 + 1e-300;
+            expect_near(t.value.f, exp->f, tol);
+        }
+        else if (exp->type == token_string) {
+            token_str(&t, &sb);
+            expect(str_eq(strbuf_str(&sb), make_str(exp->text, exp->text_len)));
+        }
+    }
+
+    require_not_null(token_expect(&tok, &t, token_nil));
+    expect(token_eof(&tok));
+    expect(token_ok(&tok));
+    char err_buf[256] = {0};
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+}
+
+static void token_fuzz_roundtrip(struct test_fuzz *fz)
+{
+    struct token_fuzz_item items[token_fuzz_stream_cap] = {0};
+    locus_cleanup(strbuf_free) struct strbuf out = {0};
+    size_t count = token_fuzz_build_stream(fz, items, &out);
+    token_fuzz_verify_stream(items, count, &out, true);
+    token_fuzz_verify_stream(items, count, &out, false);
 }
 
 static void t_token_fuzz(void)
@@ -992,6 +1374,8 @@ static void t_token_fuzz(void)
             token_fuzz_one(in, len, (len > 0 && (in[0] & 1)));
             continue;
         }
+
+        token_fuzz_roundtrip(&fz);
 
         uint8_t buf[512] = {0};
         bool comments = test_fuzz_bool(&fz);

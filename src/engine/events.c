@@ -43,8 +43,6 @@ struct event
 static_assert(offsetof(struct event, data) == 0);
 
 
-// unlikely but if someone rolls their face across the keyboard...?
-constexpr size_t ev_queue_len = 256;
 constexpr sys_ts ev_dblclick_window = 400 * sys_msec;
 constexpr unit ev_dblclick_dist = 4;
 

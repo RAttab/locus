@@ -13,6 +13,7 @@ struct ux_script_ctx
     bool rendered;
     bool frame_dirty;
     bool events_dirty;
+    size_t queued_events;
     uint32_t default_dpi;
 };
 
@@ -22,11 +23,19 @@ static void ux_script_step(struct ux_script_ctx *ctx)
     ctx->rendered = true;
     ctx->frame_dirty = false;
     ctx->events_dirty = false;
+    ctx->queued_events = 0;
 }
 
 static void ux_script_ensure_frame0(struct ux_script_ctx *ctx)
 {
     if (!ctx->rendered) ux_script_step(ctx);
+}
+
+static void ux_script_queue_event(struct ux_script_ctx *ctx)
+{
+    ux_script_ensure_frame0(ctx);
+    if (ctx->queued_events >= ev_queue_len) ux_script_step(ctx);
+    ctx->queued_events++;
 }
 
 static void ux_script_flush(struct ux_script_ctx *ctx)
@@ -274,7 +283,7 @@ static bool ux_script_cmd_button(struct ux_script_ctx *ctx, struct reader *in)
     if (!ux_script_read_button(in, &btn) || !ux_script_read_mods(in, &mods) || !reader_close(in))
         return false;
 
-    ux_script_ensure_frame0(ctx);
+    ux_script_queue_event(ctx);
     ev_inject_button(btn, (enum ev_state) state_val, mods);
     ctx->frame_dirty = true;
     ctx->events_dirty = true;
@@ -297,7 +306,7 @@ static bool ux_script_cmd_key(struct ux_script_ctx *ctx, struct reader *in)
     if (!ux_script_read_key(in, &key) || !ux_script_read_mods(in, &mods) || !reader_close(in))
         return false;
 
-    ux_script_ensure_frame0(ctx);
+    ux_script_queue_event(ctx);
     ev_inject_key(key, (enum ev_state) state_val, mods);
     ctx->frame_dirty = true;
     ctx->events_dirty = true;
@@ -316,6 +325,7 @@ static bool ux_script_cmd_text(struct ux_script_ctx *ctx, struct reader *in)
     const char *end = text.str + text.len;
     while (it < end) {
         uint32_t cp = str_utf8_decode(&it, end);
+        ux_script_queue_event(ctx);
         ev_inject_text(cp);
     }
 
@@ -330,7 +340,7 @@ static bool ux_script_cmd_scroll(struct ux_script_ctx *ctx, struct reader *in)
     if (!ux_script_read_pair_f64(in, &dx, &dy) || !reader_close(in))
         return false;
 
-    ux_script_ensure_frame0(ctx);
+    ux_script_queue_event(ctx);
     ev_inject_scroll(dx, dy);
     ctx->frame_dirty = true;
     ctx->events_dirty = true;

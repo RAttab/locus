@@ -199,6 +199,7 @@ bool test_fuzz_next(struct test_fuzz *fz)
     if (fz->mode == test_fuzz_mode_afl) {
         if (!test_afl_next(&fz->input.data, &fz->input.len))
             return test_fuzz_finish(fz);
+        test_stderr_clear();
         fz->input.pos = 0;
         fz->phase = test_fuzz_phase_running;
         return true;

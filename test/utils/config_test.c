@@ -1313,12 +1313,15 @@ static void t_config_str_and_f64(void)
 constexpr uint16_t config_fuzz_nil = UINT16_MAX;
 constexpr size_t config_fuzz_max_nodes = 320;
 constexpr size_t config_fuzz_sym_max = 36;
+constexpr size_t config_fuzz_str_max = 64;
 
 enum config_fuzz_kind : uint8_t
 {
     config_fuzz_i64 = 0,
     config_fuzz_u64,
+    config_fuzz_f64,
     config_fuzz_sym,
+    config_fuzz_str,
     config_fuzz_bool,
     config_fuzz_group,
 };
@@ -1330,9 +1333,12 @@ struct config_fuzz_node
     size_t key_len;
     int64_t i64;
     uint64_t u64;
+    double f64;
     bool b;
     char sym[config_fuzz_sym_max + 1];
     size_t sym_len;
+    char str[config_fuzz_str_max + 1];
+    size_t str_len;
     uint16_t first_child;
     uint16_t next_sibling;
 };
@@ -1360,6 +1366,118 @@ static void config_fuzz_nodes_free(struct config_fuzz_node **nodes)
     }
 }
 
+static void config_fuzz_check_latched(struct reader *in)
+{
+    char err_buf[256] = {0};
+    test_stderr_clear();
+
+    const char *stopped_it = in->tok.it;
+    int64_t iv = 0;
+    uint64_t uv = 0;
+    double fv = 0.0;
+    bool bv = false;
+    struct str sv = {0};
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+
+    expect_eq(reader_peek(in), token_nil);
+    expect(!reader_peek_close(in));
+    expect(!reader_peek_eof(in));
+    expect(!reader_more(in));
+    expect(!reader_next_form(in, &sv));
+    expect(!reader_try_open(in));
+    expect(!reader_try_close(in));
+    expect(!reader_open(in));
+    if (in->depth > 0) expect(!reader_close(in));
+    expect(!reader_skip(in));
+    expect(!reader_skip_rest(in));
+    expect(!reader_i64(in, &iv));
+    expect(!reader_u64(in, &uv));
+    expect(!reader_f64(in, &fv));
+    expect(!reader_bool(in, &bv));
+    expect(!reader_sym(in, &sv));
+    expect(!reader_str(in, &sb));
+    expect(!reader_str_view(in, &sv, &sb));
+    expect(!reader_sym_or_str(in, &sv, &sb));
+    expect(!reader_expect(in, "k"));
+    expect(!reader_expect_str(in, str_lit("k")));
+    expect(!reader_table(in, nullptr, 0, &uv));
+    expect_eq(in->tok.it, stopped_it);
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+}
+
+static void config_fuzz_walk_atom(
+        struct reader *in, enum token_type tt, size_t step)
+{
+    switch (tt)
+    {
+    case token_symbol:
+    {
+        if ((step & 7) == 1) {
+            static const struct reader_table tbl[] = {
+                { str_lit("cfg"),  1 },
+                { str_lit("item"), 2 },
+                { str_lit("val"),  3 },
+            };
+            uint64_t v = 0;
+            (void) reader_table(in, tbl, array_len(tbl), &v);
+        }
+        else if ((step & 7) == 2) {
+            bool b = false;
+            (void) reader_bool(in, &b);
+        }
+        else if ((step & 7) == 4) {
+            struct str sv = {0};
+            locus_cleanup(strbuf_free) struct strbuf sb = {0};
+            if (reader_sym_or_str(in, &sv, &sb)) expect(token_is_symbol(sv));
+        }
+        else {
+            struct str sym = {0};
+            if (reader_sym(in, &sym)) expect(token_is_symbol(sym));
+        }
+        break;
+    }
+    case token_number:
+    {
+        if ((step % 3) == 0) {
+            double f = 0.0;
+            if (reader_f64(in, &f)) expect(isfinite(f));
+        }
+        else if (step & 1) {
+            int64_t iv = 0;
+            (void) reader_i64(in, &iv);
+        }
+        else {
+            uint64_t uv = 0;
+            (void) reader_u64(in, &uv);
+        }
+        break;
+    }
+    case token_float:
+    {
+        double f = 0.0;
+        if (reader_f64(in, &f)) expect(isfinite(f));
+        break;
+    }
+    case token_string:
+    {
+        locus_cleanup(strbuf_free) struct strbuf s = {0};
+        if ((step & 3) == 0) {
+            struct str sv = {0};
+            (void) reader_str_view(in, &sv, &s);
+        }
+        else if ((step & 3) == 1) {
+            struct str sv = {0};
+            (void) reader_sym_or_str(in, &sv, &s);
+        }
+        else if (reader_str(in, &s)) {
+            expect_eq(strbuf_cstr(&s)[s.len], '\0');
+        }
+        break;
+    }
+    default: { (void) reader_skip(in); break; }
+    }
+}
+
 static void config_fuzz_walk_reader(
         struct reader *in, size_t max_steps, size_t *steps)
 {
@@ -1369,81 +1487,25 @@ static void config_fuzz_walk_reader(
         enum token_type tt = reader_peek(in);
         if (!reader_ok(in)) return;
 
-        switch (tt)
-        {
-        case token_open:
-        {
+        if (tt == token_open) {
             if (!reader_open(in)) return;
             if (in->depth >= 6 || (*steps & 7) == 3) {
                 (void) reader_skip_rest(in);
                 (void) reader_close(in);
-                break;
+                continue;
             }
             config_fuzz_walk_reader(in, max_steps, steps);
             (void) reader_try_close(in);
-            break;
+            continue;
         }
-        case token_symbol:
-        {
-            if ((*steps & 7) == 1) {
-                static const struct reader_table tbl[] = {
-                    { str_lit("cfg"),  1 },
-                    { str_lit("item"), 2 },
-                    { str_lit("val"),  3 },
-                };
-                uint64_t v = 0;
-                (void) reader_table(in, tbl, array_len(tbl), &v);
-            }
-            else if ((*steps & 7) == 2) {
-                bool b = false;
-                (void) reader_bool(in, &b);
-            }
-            else {
-                struct str sym = {0};
-                if (reader_sym(in, &sym))
-                    expect(token_is_symbol(sym));
-            }
-            break;
-        }
-        case token_number:
-        {
-            if ((*steps % 3) == 0) {
-                double f = 0.0;
-                (void) reader_f64(in, &f);
-            }
-            else if (*steps & 1) {
-                int64_t iv = 0;
-                (void) reader_i64(in, &iv);
-            }
-            else {
-                uint64_t uv = 0;
-                (void) reader_u64(in, &uv);
-            }
-            break;
-        }
-        case token_float:
-        {
-            double f = 0.0;
-            (void) reader_f64(in, &f);
-            break;
-        }
-        case token_string:
-        {
-            locus_cleanup(strbuf_free) struct strbuf s = {0};
-            (void) reader_str(in, &s);
-            break;
-        }
-        default:
-        {
-            (void) reader_skip(in);
-            break;
-        }
-        }
+
+        config_fuzz_walk_atom(in, tt, *steps);
     }
 }
 
 static void config_fuzz_parse_mem(const uint8_t *data, size_t len)
 {
+    test_stderr_clear();
     char *raw = mem_alloc(len ? len : 1);
     require_not_null(raw);
     if (len && data) memcpy(raw, data, len);
@@ -1459,6 +1521,19 @@ static void config_fuzz_parse_mem(const uint8_t *data, size_t len)
 
     size_t steps = 0;
     config_fuzz_walk_reader(in, len + 8, &steps);
+
+    char err_buf[512] = {0};
+    size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
+    if (reader_ok(in)) {
+        expect_eq(err_len, 0U);
+    }
+    else {
+        expect_gt(err_len, 0U);
+        config_fuzz_check_latched(in);
+    }
+
+    config_close(&cfg);
+    expect_eq(cfg.mode, config_mode_nil);
 }
 
 static size_t config_fuzz_gen_sym(struct test_fuzz *fz, char *out, size_t cap)
@@ -1474,6 +1549,44 @@ static size_t config_fuzz_gen_sym(struct test_fuzz *fz, char *out, size_t cap)
         out[i] = tail_alpha[test_fuzz_index(fz, sizeof(tail_alpha) - 1)];
     out[len] = '\0';
     return len;
+}
+
+static size_t config_fuzz_gen_str(struct test_fuzz *fz, char *out, size_t cap)
+{
+    static constexpr char esc_chars[] = "\"\\\n\t\r";
+    size_t target = test_fuzz_len(fz, 0, cap - 1);
+    size_t pos = 0;
+
+    while (pos < target) {
+        uint64_t kind = test_fuzz_range(fz, 0, 5);
+        if (kind == 0) {
+            out[pos++] = esc_chars[test_fuzz_index(fz, sizeof(esc_chars) - 1)];
+        }
+        else if (kind == 1) {
+            uint32_t cp = test_fuzz_utf8_cp(fz);
+            char enc[4] = {0};
+            size_t n = str_utf8_encode(cp, enc);
+            if (!n || pos + n > target) break;
+            memcpy(out + pos, enc, n);
+            pos += n;
+        }
+        else {
+            out[pos++] = (char) test_fuzz_range(fz, 0x20, 0x7e);
+        }
+    }
+
+    out[pos] = '\0';
+    return pos;
+}
+
+static double config_fuzz_gen_f64(struct test_fuzz *fz)
+{
+    static constexpr double edges[] = {
+        0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 42.0, 1e-10, 1e20, DBL_MIN, DBL_MAX, -DBL_MAX,
+    };
+    size_t idx = (size_t) test_fuzz_range(fz, 0, array_len(edges));
+    if (idx < array_len(edges)) return edges[idx];
+    return test_fuzz_f64(fz, -1e6, 1e6);
 }
 
 static uint16_t config_fuzz_alloc_node(
@@ -1517,17 +1630,22 @@ static void config_fuzz_fill_group(
             config_fuzz_fill_group(fz, nodes, len, limit, idx, depth + 1, large);
         }
         else {
-            if (large && !test_fuzz_chance(fz, 1, 4))
-                node->kind = (enum config_fuzz_kind) test_fuzz_range(fz, 0, 1);
-            else
-                node->kind = (enum config_fuzz_kind) test_fuzz_range(fz, 0, 3);
+            node->kind = (large && !test_fuzz_chance(fz, 1, 4))
+                ? (enum config_fuzz_kind) test_fuzz_range(fz, 0, 2)
+                : (enum config_fuzz_kind) test_fuzz_range(fz, 0, 5);
             switch (node->kind)
             {
             case config_fuzz_i64:  { node->i64 = test_fuzz_edge_i64(fz); break; }
             case config_fuzz_u64:  { node->u64 = test_fuzz_edge_u64(fz); break; }
+            case config_fuzz_f64:  { node->f64 = config_fuzz_gen_f64(fz); break; }
             case config_fuzz_sym:
             {
                 node->sym_len = config_fuzz_gen_sym(fz, node->sym, sizeof(node->sym));
+                break;
+            }
+            case config_fuzz_str:
+            {
+                node->str_len = config_fuzz_gen_str(fz, node->str, sizeof(node->str));
                 break;
             }
             case config_fuzz_bool: { node->b = test_fuzz_bool(fz); break; }
@@ -1570,7 +1688,9 @@ static void config_fuzz_write_node(
     {
     case config_fuzz_i64:  { writer_i64(out, node->i64); break; }
     case config_fuzz_u64:  { writer_u64(out, node->u64); break; }
+    case config_fuzz_f64:  { writer_f64(out, node->f64); break; }
     case config_fuzz_sym:  { writer_sym(out, make_str(node->sym, node->sym_len)); break; }
+    case config_fuzz_str:  { writer_str(out, make_str(node->str, node->str_len)); break; }
     case config_fuzz_bool: { writer_bool(out, node->b); break; }
     case config_fuzz_group:
     {
@@ -1583,15 +1703,36 @@ static void config_fuzz_write_node(
     writer_close(out);
 }
 
+static void config_fuzz_verify_str(
+        struct reader *in, const struct config_fuzz_node *node, uint16_t idx)
+{
+    struct str exp = make_str(node->str, node->str_len);
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+
+    if ((idx % 3) == 0) {
+        strbuf_set_cstr(&sb, "stale");
+        expect(reader_str(in, &sb));
+        expect_eq(strbuf_cstr(&sb)[sb.len], '\0');
+        expect(str_eq(strbuf_str(&sb), exp));
+    }
+    else if ((idx % 3) == 1) {
+        struct str sv = {0};
+        expect(reader_str_view(in, &sv, &sb));
+        expect(str_eq(sv, exp));
+    }
+    else {
+        struct str sv = {0};
+        expect(reader_sym_or_str(in, &sv, &sb));
+        expect(str_eq(sv, exp));
+    }
+}
+
 static void config_fuzz_verify_node(
         struct reader *in, const struct config_fuzz_node *nodes, uint16_t idx)
 {
     const struct config_fuzz_node *node = &nodes[idx];
     expect(reader_open(in));
-
-    struct str got_key = {0};
-    expect(reader_sym(in, &got_key));
-    expect(str_eq(got_key, make_str(node->key, node->key_len)));
+    expect(reader_expect_str(in, make_str(node->key, node->key_len)));
 
     switch (node->kind)
     {
@@ -1609,13 +1750,26 @@ static void config_fuzz_verify_node(
         expect_eq(got, node->u64);
         break;
     }
-    case config_fuzz_sym:
+    case config_fuzz_f64:
     {
-        struct str got = {0};
-        expect(reader_sym(in, &got));
-        expect(str_eq(got, make_str(node->sym, node->sym_len)));
+        double got = 0.0;
+        expect(reader_f64(in, &got));
+        expect(isfinite(got));
+        double tol = fabs(node->f64) * 1e-12 + 1e-300;
+        expect_near(got, node->f64 == 0.0 ? 0.0 : node->f64, tol);
         break;
     }
+    case config_fuzz_sym:
+    {
+        struct str exp = make_str(node->sym, node->sym_len);
+        struct str got = {0};
+        locus_cleanup(strbuf_free) struct strbuf sb = {0};
+        if (idx & 1) expect(reader_sym_or_str(in, &got, &sb));
+        else expect(reader_sym(in, &got));
+        expect(str_eq(got, exp));
+        break;
+    }
+    case config_fuzz_str:  { config_fuzz_verify_str(in, node, idx); break; }
     case config_fuzz_bool:
     {
         bool got = !node->b;
@@ -1630,11 +1784,29 @@ static void config_fuzz_verify_node(
             config_fuzz_verify_node(in, nodes, c);
         }
         expect(!reader_more(in));
+        expect(reader_peek_close(in));
         break;
     }
     }
 
     expect(reader_close(in));
+}
+
+static void config_fuzz_format_str(struct strbuf *sb, const char *s, size_t len)
+{
+    strbuf_push(sb, '"');
+    for (size_t i = 0; i < len; ++i) {
+        switch (s[i])
+        {
+        case '"':  { strbuf_append_cstr(sb, "\\\""); break; }
+        case '\\': { strbuf_append_cstr(sb, "\\\\"); break; }
+        case '\n': { strbuf_append_cstr(sb, "\\n"); break; }
+        case '\t': { strbuf_append_cstr(sb, "\\t"); break; }
+        case '\r': { strbuf_append_cstr(sb, "\\r"); break; }
+        default:   { strbuf_push(sb, s[i]); break; }
+        }
+    }
+    strbuf_push(sb, '"');
 }
 
 static void config_fuzz_format_node(
@@ -1648,17 +1820,25 @@ static void config_fuzz_format_node(
     {
     case config_fuzz_i64:  { strbuf_fmt(sb, " %ld", node->i64); break; }
     case config_fuzz_u64:  { strbuf_fmt(sb, " 0x%lX", node->u64); break; }
+    case config_fuzz_f64:
+    {
+        double v = node->f64 == 0.0 ? 0.0 : node->f64;
+        strbuf_fmt(sb, " %.17g", v);
+        break;
+    }
     case config_fuzz_sym:
     {
         strbuf_push(sb, ' ');
         strbuf_append(sb, make_str(node->sym, node->sym_len));
         break;
     }
-    case config_fuzz_bool:
+    case config_fuzz_str:
     {
-        strbuf_append_cstr(sb, node->b ? " true" : " false");
+        strbuf_push(sb, ' ');
+        config_fuzz_format_str(sb, node->str, node->str_len);
         break;
     }
+    case config_fuzz_bool: { strbuf_append_cstr(sb, node->b ? " true" : " false"); break; }
     case config_fuzz_group:
     {
         for (uint16_t c = node->first_child; c != config_fuzz_nil; c = nodes[c].next_sibling) {
@@ -1672,11 +1852,251 @@ static void config_fuzz_format_node(
     strbuf_push(sb, ')');
 }
 
+static bool config_fuzz_copy_form(struct reader *in, struct writer *out)
+{
+    while (reader_more(in)) {
+        enum token_type tt = reader_peek(in);
+        if (!reader_ok(in)) return false;
+
+        switch (tt)
+        {
+        case token_open:
+        {
+            if (!reader_open(in)) return false;
+            writer_open_nl(out);
+            if (!config_fuzz_copy_form(in, out)) return false;
+            if (!reader_close(in)) return false;
+            writer_close(out);
+            break;
+        }
+        case token_symbol:
+        {
+            struct str s = {0};
+            if (!reader_sym(in, &s)) return false;
+            writer_sym(out, s);
+            break;
+        }
+        case token_number:
+        {
+            struct token pt = {0};
+            token_peek(&in->tok, &pt);
+            if (pt.flags & token_flag_neg) {
+                int64_t v = 0;
+                if (!reader_i64(in, &v)) return false;
+                writer_i64(out, v);
+            }
+            else {
+                uint64_t v = 0;
+                if (!reader_u64(in, &v)) return false;
+                writer_u64(out, v);
+            }
+            break;
+        }
+        case token_float:
+        {
+            double v = 0.0;
+            if (!reader_f64(in, &v)) return false;
+            writer_f64(out, v);
+            break;
+        }
+        case token_string:
+        {
+            locus_cleanup(strbuf_free) struct strbuf s = {0};
+            if (!reader_str(in, &s)) return false;
+            writer_str(out, strbuf_str(&s));
+            break;
+        }
+        default: { return false; }
+        }
+    }
+    return reader_ok(in);
+}
+
+static void config_fuzz_check_idempotency(
+        const struct config_fuzz_node *nodes, const struct strbuf *src_txt)
+{
+    test_stderr_clear();
+
+    locus_cleanup(strbuf_free) struct strbuf mem1 = {0};
+    {
+        locus_cleanup(config_close) struct config rcfg = {0};
+        struct reader *in = config_read_mem(
+                &rcfg, "fmt1", strbuf_cstr(src_txt), src_txt->len);
+        require_not_null(in);
+
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *out = config_write_mem(&wcfg, &mem1);
+        require_not_null(out);
+
+        expect(config_fuzz_copy_form(in, out));
+        expect(reader_peek_eof(in));
+        expect(reader_ok(in));
+        expect(config_commit(&wcfg));
+        expect_eq(wcfg.mode, config_mode_nil);
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf mem2 = {0};
+    {
+        locus_cleanup(config_close) struct config rcfg = {0};
+        struct reader *in = config_read_mem(&rcfg, "fmt2", strbuf_cstr(&mem1), mem1.len);
+        require_not_null(in);
+
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *out = config_write_mem(&wcfg, &mem2);
+        require_not_null(out);
+
+        expect(config_fuzz_copy_form(in, out));
+        expect(reader_peek_eof(in));
+        expect(reader_ok(in));
+        expect(config_commit(&wcfg));
+        expect_eq(wcfg.mode, config_mode_nil);
+    }
+
+    expect(str_eq(strbuf_str(&mem1), strbuf_str(&mem2)));
+
+    locus_cleanup(config_close) struct config rcfg = {0};
+    struct reader *in = config_read_mem(&rcfg, "fmt3", strbuf_cstr(&mem2), mem2.len);
+    require_not_null(in);
+    config_fuzz_verify_node(in, nodes, 0);
+    expect(reader_peek_eof(in));
+    expect(reader_ok(in));
+
+    char err_buf[256] = {0};
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+}
+
+static void config_fuzz_check_header_fields(
+        struct writer *out,
+        int64_t hdr_ver,
+        uint64_t hdr_u64,
+        uint64_t hdr_hex,
+        double hdr_f64,
+        bool hdr_bool,
+        struct str hdr_sym,
+        struct str hdr_str)
+{
+    writer_open_form(out, "header");
+    writer_field_i64(out, "version", hdr_ver);
+    writer_field_u64(out, "count", hdr_u64);
+    writer_field_hex(out, "flags", hdr_hex);
+    writer_field_f64(out, "scale", hdr_f64);
+    writer_field_bool(out, "enabled", hdr_bool);
+    writer_field_sym(out, "tag", hdr_sym);
+    writer_field_str(out, "note", hdr_str);
+    writer_open_form(out, "opt");
+    writer_field_sym(out, "mode", str_lit("fast"));
+    writer_close_nl(out);
+}
+
+static void config_fuzz_verify_header_fields(
+        struct reader *in,
+        int64_t hdr_ver,
+        uint64_t hdr_u64,
+        uint64_t hdr_hex,
+        double hdr_f64,
+        bool hdr_bool,
+        struct str hdr_sym,
+        struct str hdr_str)
+{
+    static const struct reader_table tbl[] = {
+        { str_lit("slow"), 1 },
+        { str_lit("fast"), 2 },
+    };
+
+    expect(reader_open(in) && reader_expect(in, "header"));
+
+    int64_t got_ver = 0;
+    uint64_t got_u64 = 0, got_hex = 0, got_tbl = 0;
+    double got_f64 = 0.0;
+    bool got_bool = !hdr_bool;
+    struct str got_sym = {0}, key = {0};
+    locus_cleanup(strbuf_free) struct strbuf got_str = {0};
+
+    expect(reader_next_form(in, &key) && str_eq(key, str_lit("version")) &&
+           reader_i64(in, &got_ver) && reader_close(in));
+    expect_eq(got_ver, hdr_ver);
+
+    expect(reader_next_form(in, &key) && str_eq(key, str_lit("count")) &&
+           reader_u64(in, &got_u64) && reader_close(in));
+    expect_eq(got_u64, hdr_u64);
+
+    expect(reader_next_form(in, &key) && str_eq(key, str_lit("flags")) &&
+           reader_u64(in, &got_hex) && reader_close(in));
+    expect_eq(got_hex, hdr_hex);
+
+    expect(reader_next_form(in, &key) && str_eq(key, str_lit("scale")) &&
+           reader_f64(in, &got_f64) && reader_close(in));
+    expect(isfinite(got_f64));
+    expect_near(got_f64, hdr_f64 == 0.0 ? 0.0 : hdr_f64, fabs(hdr_f64) * 1e-12 + 1e-300);
+
+    expect(reader_next_form(in, &key) && str_eq(key, str_lit("enabled")) &&
+           reader_bool(in, &got_bool) && reader_close(in));
+    expect_eq(got_bool, hdr_bool);
+
+    expect(reader_next_form(in, &key) && str_eq(key, str_lit("tag")) &&
+           reader_sym(in, &got_sym) && reader_close(in));
+    expect(str_eq(got_sym, hdr_sym));
+
+    expect(reader_next_form(in, &key) && str_eq(key, str_lit("note")) &&
+           reader_str(in, &got_str) && reader_close(in));
+    expect(str_eq(strbuf_str(&got_str), hdr_str));
+
+    expect(reader_try_open(in) && reader_expect(in, "opt"));
+    expect(reader_open(in) && reader_expect(in, "mode"));
+    expect(reader_table(in, tbl, array_len(tbl), &got_tbl));
+    expect_eq(got_tbl, 2U);
+    expect(reader_table_find(str_lit("fast"), tbl, array_len(tbl), &got_tbl));
+    expect_eq(got_tbl, 2U);
+    expect(!reader_table_find(hdr_sym, tbl, array_len(tbl), &got_tbl) ||
+           str_eq(hdr_sym, str_lit("slow")) || str_eq(hdr_sym, str_lit("fast")));
+    expect(reader_close(in) && reader_close(in));
+}
+
 static void config_fuzz_iter_mem(
         struct test_fuzz *fz, const struct config_fuzz_node *nodes)
 {
+    test_stderr_clear();
+
+    locus_cleanup(strbuf_free) struct strbuf mem_buf = {0};
+    {
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *out = config_write_mem(&wcfg, &mem_buf);
+        require_not_null(out);
+        config_fuzz_write_node(out, nodes, 0);
+        expect(writer_ok(out));
+        expect(config_commit(&wcfg));
+        expect_eq(wcfg.mode, config_mode_nil);
+    }
+
+    {
+        locus_cleanup(config_close) struct config rcfg = {0};
+        struct reader *in = config_read_mem(&rcfg, "wmem", strbuf_cstr(&mem_buf), mem_buf.len);
+        require_not_null(in);
+        config_fuzz_verify_node(in, nodes, 0);
+        expect(reader_peek_eof(in));
+        expect(reader_ok(in));
+        config_close(&rcfg);
+        expect_eq(rcfg.mode, config_mode_nil);
+    }
+
+    char err_buf[256] = {0};
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+
+    // Aborted config_write_mem (config_close without config_commit) clears output.
+    {
+        locus_cleanup(config_close) struct config abort_cfg = {0};
+        struct writer *aw = config_write_mem(&abort_cfg, &mem_buf);
+        require_not_null(aw);
+        writer_open_form(aw, "aborted");
+        writer_field_i64(aw, "x", 1);
+        config_close(&abort_cfg);
+        expect_eq(abort_cfg.mode, config_mode_nil);
+        expect_eq(mem_buf.len, 0U);
+    }
+
     locus_cleanup(strbuf_free) struct strbuf txt = {0};
     config_fuzz_format_node(&txt, nodes, 0);
+    config_fuzz_check_idempotency(nodes, &txt);
     config_fuzz_parse_mem((const uint8_t *) strbuf_cstr(&txt), txt.len);
 
     uint8_t mut[2048] = {0};
@@ -1699,9 +2119,17 @@ static void config_fuzz_iter_disk(
         bool large)
 {
     int64_t hdr_ver = test_fuzz_edge_i64(fz);
-    uint64_t hdr_flags = test_fuzz_edge_u64(fz);
+    uint64_t hdr_u64 = test_fuzz_edge_u64(fz);
+    uint64_t hdr_hex = test_fuzz_edge_u64(fz);
+    double hdr_f64 = config_fuzz_gen_f64(fz);
+    bool hdr_bool = test_fuzz_bool(fz);
+
     char hdr_tag[config_fuzz_sym_max + 1] = {0};
     size_t hdr_tag_len = config_fuzz_gen_sym(fz, hdr_tag, sizeof(hdr_tag));
+    char hdr_note[config_fuzz_str_max + 1] = {0};
+    size_t hdr_note_len = config_fuzz_gen_str(fz, hdr_note, sizeof(hdr_note));
+    struct str hdr_sym = make_str(hdr_tag, hdr_tag_len);
+    struct str hdr_str = make_str(hdr_note, hdr_note_len);
 
     if (!file_exists(make_str_cstr(path))) {
         locus_cleanup(config_close) struct config seed_cfg = {0};
@@ -1709,20 +2137,32 @@ static void config_fuzz_iter_disk(
         require_not_null(seed_out);
         writer_field_i64(seed_out, "seed", 1);
         expect(config_commit(&seed_cfg));
+        expect_eq(seed_cfg.mode, config_mode_nil);
     }
 
+    // Aborted disk write without commit removes .tmp and preserves existing file.
+    {
+        locus_cleanup(config_close) struct config abort_cfg = {0};
+        struct writer *aw = config_write(&abort_cfg, path);
+        require_not_null(aw);
+        writer_field_i64(aw, "aborted", 1);
+        config_close(&abort_cfg);
+        expect_eq(abort_cfg.mode, config_mode_nil);
+    }
+
+    test_stderr_clear();
     {
         locus_cleanup(config_close) struct config wcfg = {0};
         struct writer *out = config_write(&wcfg, path);
         require_not_null(out);
 
-        writer_open_form(out, "header");
-        writer_field_i64(out, "version", hdr_ver);
-        writer_field_hex(out, "flags", hdr_flags);
-        writer_field_sym(out, "tag", make_str(hdr_tag, hdr_tag_len));
+        config_fuzz_check_header_fields(
+                out, hdr_ver, hdr_u64, hdr_hex, hdr_f64, hdr_bool, hdr_sym, hdr_str);
         config_fuzz_write_node(out, nodes, 0);
-        writer_close(out);
+        writer_close_nl(out);
+        expect(writer_ok(out));
         expect(config_commit(&wcfg));
+        expect_eq(wcfg.mode, config_mode_nil);
     }
 
     expect(file_exists(make_str_cstr(path)));
@@ -1733,25 +2173,17 @@ static void config_fuzz_iter_disk(
     struct reader *rin = config_read(&rcfg, path);
     require_not_null(rin);
 
-    int64_t got_ver = 0;
-    uint64_t got_flags = 0;
-    struct str got_tag = {0};
-
-    expect(reader_open(rin) && reader_expect(rin, "header"));
-    expect(reader_open(rin) && reader_expect(rin, "version") &&
-           reader_i64(rin, &got_ver) && reader_close(rin));
-    expect_eq(got_ver, hdr_ver);
-    expect(reader_open(rin) && reader_expect(rin, "flags") &&
-           reader_u64(rin, &got_flags) && reader_close(rin));
-    expect_eq(got_flags, hdr_flags);
-    expect(reader_open(rin) && reader_expect(rin, "tag") &&
-           reader_sym(rin, &got_tag) && reader_close(rin));
-    expect(str_eq(got_tag, make_str(hdr_tag, hdr_tag_len)));
-
+    config_fuzz_verify_header_fields(
+            rin, hdr_ver, hdr_u64, hdr_hex, hdr_f64, hdr_bool, hdr_sym, hdr_str);
     config_fuzz_verify_node(rin, nodes, 0);
     expect(reader_close(rin));
     expect(reader_peek_eof(rin));
     expect(reader_ok(rin));
+    config_close(&rcfg);
+    expect_eq(rcfg.mode, config_mode_nil);
+
+    char err_buf[256] = {0};
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 }
 
 static void t_config_fuzz(void)

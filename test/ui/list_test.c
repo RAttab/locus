@@ -215,16 +215,27 @@ struct list_fuzz_entry
 
 struct list_fuzz_state
 {
+    struct ui_panel *panel;
     struct ui_list list;
+    struct ui_widget thief;
     uint64_t next_id;
     struct list_fuzz_entry shadow[list_fuzz_cap];
     size_t shadow_len;
+    bool synced;
 };
 
 static bool list_fuzz_is_disabled(const struct list_fuzz_state *s, uint64_t id)
 {
     for (size_t i = 0; i < s->shadow_len; ++i) {
         if (s->shadow[i].id == id) return s->shadow[i].disabled;
+    }
+    return false;
+}
+
+static bool list_fuzz_exists(const struct list_fuzz_state *s, uint64_t id)
+{
+    for (size_t i = 0; i < s->shadow_len; ++i) {
+        if (s->shadow[i].id == id) return true;
     }
     return false;
 }
@@ -244,6 +255,14 @@ static void list_fuzz_check_invariants(
         expect_eq(list->scroll.y.off, 0);
     else
         expect_le(list->scroll.y.off, list->scroll.y.content - list->scroll.y.view);
+
+    if (s->synced)
+        expect_eq(list->scroll.y.content, (unit) list->entries.len * list->row_h);
+
+    if (list->selected) {
+        expect(list_fuzz_exists(s, list->selected));
+        expect(!list_fuzz_is_disabled(s, list->selected));
+    }
 
     expect_eq(list->entries.len, s->shadow_len);
     size_t n = locus_min(list->entries.len, s->shadow_len);
@@ -294,12 +313,20 @@ static void list_fuzz_op_add(struct test_fuzz *fz, struct list_fuzz_state *s)
     size_t n = test_fuzz_range(fz, 1, 4);
     for (size_t i = 0; i < n; ++i)
         list_fuzz_add_one(fz, s);
+    s->synced = false;
 }
 
 static void list_fuzz_op_render(struct test_fuzz *fz, struct list_fuzz_state *s)
 {
     ui_list_render(&s->list);
     ui_test_check_render_flush(test_loc_here());
+    if (s->list.w.w > 0 && s->list.w.h > 0) {
+        s->synced = true;
+        expect_eq(s->list.scroll.y.content, (unit) s->list.entries.len * s->list.row_h);
+    }
+    else {
+        s->synced = false;
+    }
 
     if (test_fuzz_chance(fz, 1, 3)) {
         unit off0 = s->list.scroll.y.off;
@@ -358,11 +385,14 @@ static void list_fuzz_op_click(struct test_fuzz *fz, struct list_fuzz_state *s)
 
 static void list_fuzz_op_scroll_and_drag(struct test_fuzz *fz, struct list_fuzz_state *s)
 {
+    static constexpr double deltas[] = {
+        -5.0, -1.0, 0.0, 1.0, 5.0, -1e9, 1e9, NAN, INFINITY, -INFINITY,
+    };
     struct ui_list *list = &s->list;
     if (test_fuzz_bool(fz)) {
         struct pos p = make_pos(list->w.x + list->w.w / 2, list->w.y + list->w.h / 2);
         ev_inject_mouse(p, true);
-        ev_inject_scroll(0.0, (double) test_fuzz_irange(fz, -5, 5));
+        ev_inject_scroll(0.0, deltas[test_fuzz_index(fz, array_len(deltas))]);
         (void) ui_list_event(list);
         ev_inject_reset();
     }
@@ -374,6 +404,10 @@ static void list_fuzz_op_scroll_and_drag(struct test_fuzz *fz, struct list_fuzz_
         ev_inject_mouse(make_pos(x, y0), true);
         ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
         (void) ui_list_event(list);
+        if (test_fuzz_chance(fz, 1, 5)) {
+            ui_capture_set(&s->thief, ev_button_left);
+            ui_capture_release(&s->thief);
+        }
         ev_inject_mouse(make_pos(x, y1), true);
         (void) ui_list_event(list);
         ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
@@ -390,7 +424,7 @@ static void list_fuzz_op_key(struct test_fuzz *fz, struct list_fuzz_state *s)
     };
 
     if (test_fuzz_chance(fz, 3, 4))
-        ui_focus_acquire(nullptr, &s->list.w);
+        ui_focus_acquire(s->panel, &s->list.w);
 
     bool was_active = ui_widget_active(&s->list.w);
     uint64_t prev_sel = ui_list_selected(&s->list);
@@ -420,9 +454,11 @@ static void list_fuzz_op_select(struct test_fuzz *fz, struct list_fuzz_state *s)
     case 0: {
         if (s->list.entries.len) {
             size_t idx = test_fuzz_index(fz, s->list.entries.len);
-            uint64_t id = s->list.entries.v[idx].user;
-            expect(ui_list_select(&s->list, id));
-            expect_eq(ui_list_selected(&s->list), id);
+            if (!s->list.entries.v[idx].disabled) {
+                uint64_t id = s->list.entries.v[idx].user;
+                expect(ui_list_select(&s->list, id));
+                expect_eq(ui_list_selected(&s->list), id);
+            }
         }
         break;
     }
@@ -438,7 +474,9 @@ static void list_fuzz_op_select(struct test_fuzz *fz, struct list_fuzz_state *s)
     }
     default: {
         ui_list_clear(&s->list);
+        ui_list_deselect(&s->list);
         s->shadow_len = 0;
+        s->synced = false;
         expect_eq(s->list.entries.len, 0U);
         break;
     }
@@ -487,8 +525,14 @@ static void t_list_fuzz(void)
         unit row_h = test_fuzz_chance(&fz, 1, 4)
             ? (unit) test_fuzz_range(&fz, 12, 36) : 0;
         struct list_fuzz_state s = {
+            .panel = ui_panel_alloc_menu(make_dim(120, 120)),
             .list = ui_list(.row_h = row_h),
+            .thief = make_ui_widget(make_dim(10, 10)),
         };
+        require_not_null(s.panel);
+        ui_layout_build(s.panel) {
+            ui_item(&s.list, .w = ui_grow(1), .h = ui_grow(1));
+        }
         s.list.w.r = make_rect(
                 10, 10,
                 (unit) test_fuzz_range(&fz, 20, 300),
@@ -502,7 +546,9 @@ static void t_list_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 8, 48, list_fuzz_check_invariants);
 
-        ui_list_free(&s.list);
+        ui_capture_release(&s.thief);
+        ui_panel_free(s.panel);
+        ui_widget_free(&s.thief);
         ev_inject_reset();
         ui_test_check_teardown(test_loc_here());
     }

@@ -318,8 +318,17 @@ static void t_layout_rebuild_detach_and_non_finite(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
-static constexpr size_t layout_fuzz_pool_cap = 15;
+static constexpr size_t layout_fuzz_pool_cap = 19;
 static constexpr size_t layout_fuzz_blocks_cap = 16;
+static constexpr size_t layout_fuzz_slots_cap = 32;
+
+typedef arr(struct rect) layout_fuzz_rect_arr;
+
+static const struct ui_dropdown_item layout_fuzz_dd_items[] = {
+    { .id = 1, .text = "Alpha" },
+    { .id = 2, .text = "Beta", .disabled = true },
+    { .id = 3, .text = "Gamma" },
+};
 
 struct layout_fuzz_state
 {
@@ -336,8 +345,12 @@ struct layout_fuzz_state
     struct ui_tabs tabs[1];
     struct ui_progress prog[1];
     struct ui_sep sep[2];
+    struct ui_color color[1];
+    struct ui_dropdown dd[1];
+    struct ui_link link[1];
+    struct ui_table table[1];
     struct ui_scroll sc[2];
-    struct rect slots[3];
+    struct rect slots[layout_fuzz_slots_cap];
     unit split_target;
 
     struct ui_widget *pool[layout_fuzz_pool_cap];
@@ -348,8 +361,8 @@ struct layout_fuzz_state
 };
 
 static const char *const layout_fuzz_id_names[layout_fuzz_pool_cap] = {
-    "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7",
-    "w8", "w9", "w10", "w11", "w12", "w13", "w14",
+    "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9",
+    "w10", "w11", "w12", "w13", "w14", "w15", "w16", "w17", "w18",
 };
 
 static void layout_fuzz_init_pool(struct test_fuzz *fz, struct layout_fuzz_state *s)
@@ -397,6 +410,28 @@ static void layout_fuzz_init_pool(struct test_fuzz *fz, struct layout_fuzz_state
     ui_widget_set_id(&s->sep[0], layout_fuzz_id_names[13]);
     ui_widget_set_id(&s->sep[1], layout_fuzz_id_names[14]);
 
+    s->color[0] = ui_color(.value = make_rgba(0xE8, 0x9F, 0x3C, 0xFF),
+                           .alpha = true, .show_hex = test_fuzz_bool(fz),
+                           .id = layout_fuzz_id_names[15]);
+    s->dd[0] = ui_dropdown(.items = layout_fuzz_dd_items,
+                           .len = array_len(layout_fuzz_dd_items),
+                           .selected = 1, .id = layout_fuzz_id_names[16]);
+    s->link[0] = ui_link(.text = "Docs", .id = layout_fuzz_id_names[17],
+                         .tooltip = "Link tip");
+    const struct ui_table_col table_cols[] = {
+        { .title = "Name", .w = ui_grow(1), .sortable = true },
+        { .title = "Val", .w = ui_px(60), .align = ui_table_right, .mono = true },
+    };
+    s->table[0] = ui_table(.cols = table_cols,
+                           .cols_len = array_len(table_cols),
+                           .id = layout_fuzz_id_names[18]);
+    size_t r0 = ui_table_add(&s->table[0], 1);
+    strbuf_set_cstr(ui_table_cell(&s->table[0], r0, 0), "Item A");
+    strbuf_set_cstr(ui_table_cell(&s->table[0], r0, 1), "12");
+    size_t r1 = ui_table_add(&s->table[0], 2);
+    strbuf_set_cstr(ui_table_cell(&s->table[0], r1, 0), "Item B");
+    strbuf_set_cstr(ui_table_cell(&s->table[0], r1, 1), "45");
+
     enum ui_scroll_axis ax0 = test_fuzz_bool(fz) ? ui_scroll_vert : ui_scroll_both;
     s->sc[0] = ui_scroll_new(ax0);
     s->sc[1] = ui_scroll_new(ui_scroll_hori);
@@ -416,6 +451,10 @@ static void layout_fuzz_init_pool(struct test_fuzz *fz, struct layout_fuzz_state
     s->pool[12] = &s->prog[0].w;
     s->pool[13] = &s->sep[0].w;
     s->pool[14] = &s->sep[1].w;
+    s->pool[15] = &s->color[0].w;
+    s->pool[16] = &s->dd[0].w;
+    s->pool[17] = &s->link[0].w;
+    s->pool[18] = &s->table[0].w;
     for (size_t i = 0; i < layout_fuzz_pool_cap; ++i)
         s->ids[i] = layout_fuzz_id_names[i];
 }
@@ -437,6 +476,10 @@ static void layout_fuzz_free_pool(struct layout_fuzz_state *s)
     ui_progress_free(&s->prog[0]);
     ui_sep_free(&s->sep[0]);
     ui_sep_free(&s->sep[1]);
+    ui_color_free(&s->color[0]);
+    ui_dropdown_free(&s->dd[0]);
+    ui_link_free(&s->link[0]);
+    ui_table_free(&s->table[0]);
     ui_scroll_free(&s->sc[0]);
     ui_scroll_free(&s->sc[1]);
     memset(s->pool, 0, sizeof(s->pool));
@@ -559,6 +602,28 @@ static struct ui_widget *layout_fuzz_take_free_widget(
     return s->pool[avail[test_fuzz_index(fz, count)]];
 }
 
+static struct rect *layout_fuzz_take_free_slot(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    const struct ui_layout_tree *tree = &s->panel->layout;
+    size_t avail[layout_fuzz_slots_cap] = {0};
+    size_t count = 0;
+
+    for (size_t k = 0; k < layout_fuzz_slots_cap; ++k) {
+        bool used = false;
+        for (size_t i = 0; i < tree->nodes.len; ++i) {
+            if (tree->nodes.v[i].kind == ui_node_custom &&
+                tree->nodes.v[i].ref.rect == &s->slots[k]) {
+                used = true;
+                break;
+            }
+        }
+        if (!used) avail[count++] = k;
+    }
+    if (!count) return nullptr;
+    return &s->slots[avail[test_fuzz_index(fz, count)]];
+}
+
 static void layout_fuzz_emit_leaf(
         struct test_fuzz *fz, struct layout_fuzz_state *s, bool in_grid)
 {
@@ -576,8 +641,9 @@ static void layout_fuzz_emit_leaf(
     };
 
     if (pick == 1) {
-        size_t slot_ix = test_fuzz_index(fz, array_len(s->slots));
-        ui_builder_rect_slot(&s->slots[slot_ix], opts);
+        struct rect *slot = layout_fuzz_take_free_slot(fz, s);
+        if (slot) ui_builder_rect_slot(slot, opts);
+        else ui_spacer();
         return;
     }
 
@@ -658,6 +724,7 @@ static struct rect layout_fuzz_pick_area(struct test_fuzz *fz)
         { 0, 0, 10, 10 },
         { 0, 0, 300, 600 },
         { 0, 0, 1920, 1080 },
+        { 0, 0, 10000, 10000 },
         { -120, -80, 300, 200 },
         { 40, 25, 420, 310 },
     };
@@ -670,6 +737,152 @@ static struct rect layout_fuzz_pick_area(struct test_fuzz *fz)
             (unit) test_fuzz_irange(fz, -200, 200),
             (unit) test_fuzz_range(fz, 0, 1920),
             (unit) test_fuzz_range(fz, 0, 1080));
+}
+
+static void layout_fuzz_check_scroll(const struct ui_scroll *sc)
+{
+    expect_ge(sc->x.off, 0);
+    expect_ge(sc->y.off, 0);
+    expect_le(sc->x.off, ui_scroll_max_x(sc));
+    expect_le(sc->y.off, ui_scroll_max_y(sc));
+}
+
+static void layout_fuzz_check_siblings(
+        const struct ui_layout_tree *tree, const struct ui_node *n)
+{
+    if (n->kind != ui_node_col && n->kind != ui_node_row) return;
+    if (n->box.gap < 0) return;
+
+    bool is_row = (n->kind == ui_node_row);
+    bool has_prev = false;
+    unit prev_end = 0;
+
+    for (ui_node c = n->tree.first; c != ui_node_nil; c = tree->nodes.v[c].tree.next) {
+        const struct ui_node *cn = &tree->nodes.v[c];
+        if (!cn->visible) continue;
+
+        unit pos = is_row ? cn->out.rect.x : cn->out.rect.y;
+        unit sz = is_row ? cn->out.rect.w : cn->out.rect.h;
+        if (has_prev) {
+            unit next_cursor = 0;
+            if (!ckd_add(&next_cursor, prev_end, n->box.gap))
+                expect_ge(pos, prev_end);
+        }
+        has_prev = !ckd_add(&prev_end, pos, sz);
+    }
+}
+
+static void layout_fuzz_check_tree_walk(
+        const struct layout_fuzz_state *s,
+        const struct ui_layout_tree *tree,
+        ui_node ix,
+        bool ancestor_vis,
+        bool slot_vis[layout_fuzz_slots_cap])
+{
+    if (ix == ui_node_nil || ix >= tree->nodes.len) return;
+    const struct ui_node *n = &tree->nodes.v[ix];
+    bool vis = ancestor_vis && n->visible;
+
+    if (!vis) {
+        expect(rect_is_nil(n->out.rect));
+        if (n->kind == ui_node_item && n->ref.widget)
+            expect(rect_is_nil(n->ref.widget->r));
+    }
+    else {
+        expect_ge(n->out.rect.w, 0);
+        expect_ge(n->out.rect.h, 0);
+        expect_ge(n->out.measured.w, 0);
+        expect_ge(n->out.measured.h, 0);
+
+        if (n->kind == ui_node_item && n->ref.widget)
+            expect(rect_eq(n->ref.widget->r, n->out.rect));
+        if (n->kind == ui_node_custom && n->ref.rect) {
+            expect(rect_eq(*n->ref.rect, n->out.rect));
+            for (size_t k = 0; k < layout_fuzz_slots_cap; ++k) {
+                if (n->ref.rect == &s->slots[k]) slot_vis[k] = true;
+            }
+        }
+        if (n->ref.scroll) layout_fuzz_check_scroll(n->ref.scroll);
+        layout_fuzz_check_siblings(tree, n);
+    }
+
+    for (ui_node c = n->tree.first; c != ui_node_nil; c = tree->nodes.v[c].tree.next)
+        layout_fuzz_check_tree_walk(s, tree, c, vis, slot_vis);
+}
+
+static void layout_fuzz_check_ids_parity(const struct layout_fuzz_state *s)
+{
+    const struct ui_layout_tree *tree = &s->panel->layout;
+    ui_id_arr ids = {0};
+    ui_layout_list_ids(tree, &ids);
+
+    for (size_t i = 0; i < ids.len; ++i) {
+        struct str id = make_str_cstr(ids.v[i]);
+        const struct ui_widget *w = ui_layout_find_id(tree, id);
+        expect_not_null(w);
+        if (!w) continue;
+
+        struct rect er = ui_layout_elem_rect(tree, id);
+        expect_gt(er.w, 0);
+        expect_gt(er.h, 0);
+        expect(rect_eq(er, ui_widget_visible_rect(w)));
+    }
+
+    for (size_t i = 0; i < layout_fuzz_pool_cap; ++i) {
+        const struct ui_widget *w = s->pool[i];
+        if (!ui_widget_valid(w) || w->tree != tree || w->node == ui_node_nil) continue;
+
+        struct str id = make_str_cstr(s->ids[i]);
+        expect_eq(ui_layout_find_id(tree, id), w);
+        struct rect vr = ui_widget_visible_rect(w);
+        expect(rect_eq(ui_layout_elem_rect(tree, id), vr));
+
+        bool listed = false;
+        for (size_t j = 0; j < ids.len; ++j) {
+            if (strcmp(ids.v[j], s->ids[i]) == 0) {
+                listed = true;
+                break;
+            }
+        }
+        expect_eq(listed, (bool) (vr.w > 0 && vr.h > 0));
+    }
+    arr_free(&ids);
+}
+
+static void layout_fuzz_snap_rects(
+        const struct layout_fuzz_state *s,
+        layout_fuzz_rect_arr *node_rects,
+        struct rect pool_rects[layout_fuzz_pool_cap],
+        struct rect slot_rects[layout_fuzz_slots_cap])
+{
+    const struct ui_layout_tree *tree = &s->panel->layout;
+    arr_resize(node_rects, tree->nodes.len);
+    for (size_t i = 0; i < tree->nodes.len; ++i)
+        node_rects->v[i] = tree->nodes.v[i].out.rect;
+    for (size_t i = 0; i < layout_fuzz_pool_cap; ++i) {
+        pool_rects[i] = ui_widget_valid(s->pool[i]) ? s->pool[i]->r : rect_nil();
+    }
+    for (size_t i = 0; i < layout_fuzz_slots_cap; ++i)
+        slot_rects[i] = s->slots[i];
+}
+
+static void layout_fuzz_expect_rects_eq(
+        const struct layout_fuzz_state *s,
+        const layout_fuzz_rect_arr *node_rects,
+        const struct rect pool_rects[layout_fuzz_pool_cap],
+        const struct rect slot_rects[layout_fuzz_slots_cap])
+{
+    const struct ui_layout_tree *tree = &s->panel->layout;
+    expect_eq(tree->nodes.len, node_rects->len);
+    size_t n = locus_min(tree->nodes.len, node_rects->len);
+    for (size_t i = 0; i < n; ++i)
+        expect(rect_eq(tree->nodes.v[i].out.rect, node_rects->v[i]));
+    for (size_t i = 0; i < layout_fuzz_pool_cap; ++i) {
+        if (ui_widget_valid(s->pool[i]))
+            expect(rect_eq(s->pool[i]->r, pool_rects[i]));
+    }
+    for (size_t i = 0; i < layout_fuzz_slots_cap; ++i)
+        expect(rect_eq(s->slots[i], slot_rects[i]));
 }
 
 static void layout_fuzz_build_fresh(
@@ -763,16 +976,98 @@ static void layout_fuzz_op_solve_render(
         struct test_fuzz *fz, struct layout_fuzz_state *s)
 {
     s->area = layout_fuzz_pick_area(fz);
-    ui_layout_solve(&s->panel->layout, s->area);
-    if (test_fuzz_bool(fz))
-        ui_layout_solve(&s->panel->layout, s->area);
+    bool via_panel = test_fuzz_bool(fz);
 
-    render_clear();
-    ui_layout_render(&s->panel->layout, s->area);
-    expect_eq(render_layer_push(1), 0);
-    render_layer_pop();
-    render_draw();
-    render_clear();
+    layout_fuzz_rect_arr node_rects = {0};
+    struct rect pool_rects[layout_fuzz_pool_cap] = {0};
+    struct rect slot_rects[layout_fuzz_slots_cap] = {0};
+
+    if (via_panel) {
+        ui_panel_resize(s->panel, make_dim(
+                locus_max(s->area.w, (unit) 1), locus_max(s->area.h, (unit) 1)));
+        render_clear();
+        ui_panel_render(s->panel, s->area);
+        ui_overlay_render();
+        ui_tooltip_render();
+        ui_test_check_render_flush(test_loc_here());
+        expect(!s->panel->layout.dirty);
+
+        layout_fuzz_snap_rects(s, &node_rects, pool_rects, slot_rects);
+        ui_panel_render(s->panel, s->area);
+        ui_overlay_render();
+        ui_tooltip_render();
+        ui_test_check_render_flush(test_loc_here());
+        layout_fuzz_expect_rects_eq(s, &node_rects, pool_rects, slot_rects);
+    }
+    else {
+        ui_layout_solve(&s->panel->layout, s->area);
+        expect(!s->panel->layout.dirty);
+        layout_fuzz_snap_rects(s, &node_rects, pool_rects, slot_rects);
+
+        ui_layout_tree_dirty(&s->panel->layout);
+        ui_layout_solve(&s->panel->layout, s->area);
+        expect(!s->panel->layout.dirty);
+        layout_fuzz_expect_rects_eq(s, &node_rects, pool_rects, slot_rects);
+
+        render_clear();
+        ui_layout_render(&s->panel->layout, s->area);
+        ui_overlay_render();
+        ui_test_check_render_flush(test_loc_here());
+        layout_fuzz_expect_rects_eq(s, &node_rects, pool_rects, slot_rects);
+
+        ui_layout_render(&s->panel->layout, s->area);
+        ui_overlay_render();
+        ui_test_check_render_flush(test_loc_here());
+        layout_fuzz_expect_rects_eq(s, &node_rects, pool_rects, slot_rects);
+    }
+
+    if (test_fuzz_chance(fz, 1, 3)) {
+        struct ui_widget *mw = s->pool[test_fuzz_index(fz, layout_fuzz_pool_cap)];
+        if (ui_widget_valid(mw))
+            ui_test_check_measure(test_loc_here(), mw);
+    }
+    arr_free(&node_rects);
+}
+
+static void layout_fuzz_op_event(
+        struct test_fuzz *fz, struct layout_fuzz_state *s)
+{
+    struct ui_layout_tree *tree = &s->panel->layout;
+    struct ui_widget *hw = s->pool[test_fuzz_index(fz, layout_fuzz_pool_cap)];
+    struct pos mp = (ui_widget_valid(hw) && hw->tree == tree && hw->w > 0 && hw->h > 0)
+        ? make_pos(hw->x + hw->w / 2, hw->y + hw->h / 2)
+        : make_pos(s->area.x + 4, s->area.y + 4);
+
+    ev_inject_mouse(mp, true);
+    if (test_fuzz_chance(fz, 1, 3)) {
+        ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    }
+    if (test_fuzz_chance(fz, 1, 2))
+        ev_inject_scroll(0.0, (double) test_fuzz_irange(fz, -4, 4));
+    if (test_fuzz_chance(fz, 1, 3))
+        ev_inject_key(ev_key_tab, ev_state_down, test_fuzz_bool(fz) ? ev_mods_shift : ev_mods_nil);
+
+    ui_overlay_event();
+    if (test_fuzz_bool(fz)) {
+        enum ui_panel_ev pev = ui_panel_event(s->panel);
+        if (pev == ui_panel_ev_nil) {
+            if (s->color[0].w.tree == tree) (void) ui_color_event(&s->color[0]);
+            if (s->dd[0].w.tree == tree) (void) ui_dropdown_event(&s->dd[0]);
+            if (s->table[0].w.tree == tree) (void) ui_table_event(&s->table[0]);
+            ui_panel_event_consume(s->panel);
+        }
+        else if (pev == ui_panel_ev_close) {
+            expect(!s->panel->visible);
+            ui_panel_show(s->panel);
+        }
+    }
+    else {
+        ui_layout_event(tree);
+        ui_layout_scroll_event(tree);
+        ui_layout_hover_tooltip(tree);
+    }
+    ev_inject_reset();
 }
 
 static void layout_fuzz_op_focus_and_queries(
@@ -836,32 +1131,22 @@ static void layout_fuzz_check_invariants(
                     s->area.x, s->area.y, s->area.w, s->area.h,
                     s->panel->layout.dirty);
 
+    ui_test_check_globals(loc);
+
     struct ui_layout_tree *tree = &s->panel->layout;
     if (!tree->dirty) {
-        for (size_t i = 0; i < layout_fuzz_pool_cap; ++i) {
-            const struct ui_widget *w = s->pool[i];
-            if (!ui_widget_valid(w) || w->tree != tree || w->node == ui_node_nil)
-                continue;
-            if (!ui_node_is_visible(tree, w->node)) continue;
-            expect_ge(w->r.w, 0);
-            expect_ge(w->r.h, 0);
+        bool slot_vis[layout_fuzz_slots_cap] = {0};
+        if (tree->root != ui_node_nil && tree->nodes.len)
+            layout_fuzz_check_tree_walk(s, tree, tree->root, true, slot_vis);
+        for (size_t k = 0; k < layout_fuzz_slots_cap; ++k) {
+            if (!slot_vis[k]) expect(rect_is_nil(s->slots[k]));
         }
+        layout_fuzz_check_ids_parity(s);
     }
 
     struct ui_panel *fp = ui_focus_panel();
-    if (fp) {
-        expect_eq(fp, s->panel);
+    if (fp && fp == s->panel)
         expect(ui_focus_panel_exists(fp));
-    }
-
-    struct ui_widget *fe = ui_focus_element();
-    if (fe) {
-        expect(ui_widget_valid(fe));
-        expect(ui_widget_is_visible(fe));
-        expect(!fe->disabled);
-        if (fe->tree == tree && fe->node != ui_node_nil)
-            expect(ui_node_is_visible(tree, fe->node));
-    }
 
     test_scope_pop();
 }
@@ -873,6 +1158,7 @@ static void t_layout_fuzz(void)
         { 3, "rebuild_sub",       layout_fuzz_op_rebuild_sub },
         { 3, "visibility_flags",  layout_fuzz_op_visibility_flags },
         { 4, "solve_render",      layout_fuzz_op_solve_render },
+        { 3, "event",             layout_fuzz_op_event },
         { 3, "focus_and_queries", layout_fuzz_op_focus_and_queries },
     };
 
@@ -882,8 +1168,10 @@ static void t_layout_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         ev_inject_reset();
+        ui_menu_close_popup();
         ui_focus_reset();
         ui_tooltip_unset();
+        ui_clipboard_clear();
 
         struct layout_fuzz_state s = {0};
         layout_fuzz_build_fresh(&fz, &s);
@@ -891,13 +1179,16 @@ static void t_layout_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 8, 40, layout_fuzz_check_invariants);
 
+        ui_menu_close_popup();
         ui_panel_free(s.panel);
         s.panel = nullptr;
         layout_fuzz_free_pool(&s);
         ui_tooltip_unset();
+        ui_clipboard_clear();
         ui_focus_reset();
         ev_inject_reset();
         render_clear();
+        ui_test_check_teardown(test_loc_here());
     }
 
     ui_test_end();
