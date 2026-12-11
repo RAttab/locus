@@ -82,6 +82,7 @@ make check                  # Full pre-review gate: all, san, valgrind, and anal
 make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
 make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine/icons_db.{h,c}
+make cmds                   # Regenerate src/ux/ux_cmd_db.{h,c} from src/ux/cmds.toml
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.sh     # Verify all relative Markdown links in docs & skills
 ```

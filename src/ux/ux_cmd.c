@@ -52,48 +52,6 @@ static void ux_cmd_cfg_apply_pending(struct ux_cmd_entry *e);
 
 
 // -----------------------------------------------------------------------------
-// builtins
-// -----------------------------------------------------------------------------
-
-#define ux_sc(_k, _m) { .key = (_k), .mods = (_m) }
-#define ux_nil_sc     { 0 }
-
-static const struct ux_scope_spec ux_builtin_scopes[ux_scope_builtin_len] = {
-    [ux_scope_global]   = { "global",   "Global",   ux_scope_kind_global, ux_scope_nil,    ux_view_nil },
-    [ux_scope_light]    = { "light",    "Lighting", ux_scope_kind_canvas, ux_scope_global, ux_view_light },
-    [ux_scope_showcase] = { "showcase", "Showcase", ux_scope_kind_panel,  ux_scope_global, ux_view_showcase },
-};
-
-static const struct ux_cmd_spec ux_builtin_cmds[ux_cmd_builtin_len] = {
-    [ux_cmd_file_new]        = { "file.new",        "New",                     "File",     nullptr,     icon_file_new,    ux_scope_global,   ux_cmd_action, ux_cmd_flag_fixed, ux_sc('n', ev_mods_ctrl) },
-    [ux_cmd_file_open]       = { "file.open",       "Open",                    "File",     nullptr,     icon_file_open,   ux_scope_global,   ux_cmd_action, ux_cmd_flag_fixed, ux_sc('o', ev_mods_ctrl) },
-    [ux_cmd_file_save]       = { "file.save",       "Save",                    "File",     nullptr,     icon_file_save,   ux_scope_global,   ux_cmd_action, ux_cmd_flag_fixed, ux_sc('s', ev_mods_ctrl) },
-    [ux_cmd_view_showcase]   = { "view.showcase",   "Toggle Showcase",         "View",     nullptr,     icon_showcase,    ux_scope_global,   ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('1', ev_mods_alt) },
-    [ux_cmd_view_light]      = { "view.light",      "Toggle Lighting",         "View",     nullptr,     icon_light,       ux_scope_global,   ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('l', ev_mods_nil) },
-    [ux_cmd_help_shortcuts]  = { "help.shortcuts",  "Keyboard Shortcuts",      "Help",     nullptr,     icon_info,        ux_scope_global,   ux_cmd_action, ux_cmd_flag_fixed, ux_sc('?', ev_mods_nil) },
-
-    [ux_cmd_light_sun]       = { "light.sun",       "Toggle Sunlight",         "Lighting", nullptr,     icon_sun,         ux_scope_light,    ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('1', ev_mods_nil) },
-    [ux_cmd_light_ao]        = { "light.ao",        "Toggle Ambient Occlusion","Lighting", nullptr,     icon_shadow,      ux_scope_light,    ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('2', ev_mods_nil) },
-    [ux_cmd_light_objs]      = { "light.objs",      "Toggle Object Shadows",   "Lighting", nullptr,     icon_layers,      ux_scope_light,    ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('3', ev_mods_nil) },
-    [ux_cmd_light_hard]      = { "light.hard",      "Toggle Hard Shadows",     "Lighting", nullptr,     icon_shadow,      ux_scope_light,    ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('4', ev_mods_nil) },
-    [ux_cmd_light_roof]      = { "light.roof",      "Toggle Roof Mask",        "Lighting", nullptr,     icon_roof,        ux_scope_light,    ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('5', ev_mods_nil) },
-    [ux_cmd_light_scale]     = { "light.scale",     "Toggle Lightmap Scale",   "Lighting", nullptr,     icon_settings,    ux_scope_light,    ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('6', ev_mods_nil) },
-    [ux_cmd_light_vis]       = { "light.vis",       "Toggle Visibility Polygon","Lighting",nullptr,     icon_visibility,  ux_scope_light,    ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('7', ev_mods_nil) },
-    [ux_cmd_light_move_torch]= { "light.move_torch","Move Torch",              "Lighting", "Left Drag", icon_torch,       ux_scope_light,    ux_cmd_hint,   ux_cmd_flag_nil,   ux_nil_sc },
-
-    [ux_cmd_showcase_dup]    = { "showcase.dup",    "Duplicate",               "Showcase", nullptr,     icon_copy,        ux_scope_showcase, ux_cmd_action, ux_cmd_flag_nil,   ux_sc('d', ev_mods_ctrl) },
-    [ux_cmd_showcase_snap]   = { "showcase.snap",   "Snap to Grid",            "Showcase", nullptr,     icon_snap,        ux_scope_showcase, ux_cmd_toggle, ux_cmd_flag_nil,   ux_sc('g', ev_mods_nil) },
-    [ux_cmd_showcase_fwd]    = { "showcase.fwd",    "Bring Forward",           "Showcase", nullptr,     icon_chevron_up,  ux_scope_showcase, ux_cmd_action, ux_cmd_flag_nil,   ux_nil_sc },
-    [ux_cmd_showcase_back]   = { "showcase.back",   "Send Backward",           "Showcase", nullptr,     icon_chevron_down,ux_scope_showcase, ux_cmd_action, ux_cmd_flag_nil,   ux_nil_sc },
-    [ux_cmd_showcase_group]  = { "showcase.group",  "Group",                   "Showcase", nullptr,     icon_folder,      ux_scope_showcase, ux_cmd_action, ux_cmd_flag_nil,   ux_nil_sc },
-    [ux_cmd_showcase_delete] = { "showcase.delete", "Delete",                  "Showcase", nullptr,     icon_trash,       ux_scope_showcase, ux_cmd_action, ux_cmd_flag_nil,   ux_sc(ev_key_delete, ev_mods_nil) },
-};
-
-#undef ux_sc
-#undef ux_nil_sc
-
-
-// -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 

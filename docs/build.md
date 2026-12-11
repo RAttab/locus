@@ -18,7 +18,7 @@ section via C23 `#embed`.
 | `glslang` | Validating GLSL `#version 450 core` shaders in `res/shaders/`. |
 | `valgrind` | Memory-error and leak checking for `valgrind*` targets (optional for plain builds). |
 | `afl-gcc-fast`, `afl-fuzz` | Optional AFL++ compiler wrapper and fuzzer for coverage-guided `afl-*` targets. |
-| `python3`, `rsvg-convert`, `magick` | Optional icon regeneration tools used only by `make icons` / `make icons-fetch` (not required for offline `make locus` builds). |
+| `python3`, `rsvg-convert`, `magick` | Regeneration tools for `make icons` / `make icons-fetch`, plus `python3` for `make cmds` (not required for offline `make locus` builds). |
 
 ### Linked Libraries & Runtime Requirements
 
@@ -112,6 +112,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
 | `make icons-fetch` | Download and SHA-256-verify pinned upstream icon pack(s) into gitignored `res/icons/upstream/` (tracked per source via `res/icons/upstream/<source>.<sha256>.stamp`). |
 | `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
+| `make cmds` | Validates [`src/ux/cmds.toml`](../src/ux/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/ux/ux_cmd_db.{h,c}`. |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom ui engine ux`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |

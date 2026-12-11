@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "ux/ux.c"
+#include "ux/ux_cmd_db.c"
 #include "ux/ux_cmd.c"
 #include "ux/ux_cmd_cfg.c"
 #include "ux/ux_shortcuts.c"

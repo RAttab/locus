@@ -14,7 +14,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
 ├── .agents/skills/        # Agent playbooks (stage-loop, debug, code-review, sync-docs, backlog, new-test, afl-fuzz, add-resource, new-view, ui-capture)
-├── scripts/               # Maintenance scripts (afl-seeds.sh, update-glad.sh, update-icons.py, check-docs.sh)
+├── scripts/               # Maintenance scripts (afl-seeds.sh, update-glad.sh, update-icons.py, update-cmds.py, check-docs.sh)
 ├── docs/                  # Project, architecture, build, style, visual, copy, todo, ideas docs
 ├── algos/                 # Self-contained offline HTML math/algorithm learning guides
 ├── res/                   # Fonts, UI icon atlas, and GLSL shaders (embedded via C23 #embed)
@@ -28,7 +28,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Curves, paths, polygons, triangulation, booleans, and visibility
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
-│   ├── ux/                # Screen slots, views, commands, shortcuts modal, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
+│   ├── ux/                # Screen slots, views, commands (cmds.toml -> ux_cmd_db.{h,c}), shortcuts modal, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
 │   ├── ui/                # Retained layout DSL, widgets, overlays, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
