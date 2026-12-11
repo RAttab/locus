@@ -78,6 +78,7 @@ void ux_close(void);
 
 void *ux_state(enum ux_view);
 enum ux_view ux_slot(enum ux_slot);
+enum ux_view ux_view_for_panel(const struct ui_panel *);
 struct ui_panel *ux_cursor_panel(void);
 
 void ux_event(void);

@@ -20,13 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Shortcuts — Command & Keybinding Registry
 
-- **`[neon]` Central command table, scope stack & `ux_event()` dispatch (`ux/ux_cmd.c`)**:
-  Implement built-in scope/command tables (`src/ux/types.h`,
-  `src/ux/ux_cmd.{h,c}`), active scope stack (`global < canvas < mode < submode
-  < panel`), `ux_scope_set_mode()` parent-chain/sibling transitions,
-  `ux_scope_relation()` (`same`/`shadow`/`none`), `ux_cmd_dispatch()` +
-  `ux_cmd_poll*()` + `ux_menu_*()`, `ux_event()` integration, and
-  `test/ux/cmd_test.c` (including nested `Area -> Square/Hole` mode tests).
 - **`[neon]` `~/.locus/config` persistence (`ux/ux_cmd_cfg.c`)**: Implement
   delta-only `(keybindings (bind ...) (unbind ...))` load/save with
   `ux_cmd_flag_fixed` rejection, unknown-command retention, `token_goto_close()`

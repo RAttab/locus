@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "ux/ux.c"
+#include "ux/ux_cmd.c"
 #include "ux/ux_toolbar.c"
 #include "ux/ux_showcase_ui.c"
 #include "ux/ux_showcase.c"

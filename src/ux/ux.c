@@ -71,6 +71,7 @@ void ux_init(void)
     ux.init = true;
 
     ui_init();
+    ux_cmd_init();
 
     ux_toolbar_init(ux.views + ux_view_toolbar);
     ux_showcase_init(ux.views + ux_view_showcase);
@@ -87,6 +88,7 @@ void ux_close(void)
         if (state->fn.free) state->fn.free(state->state);
     }
 
+    ux_cmd_close();
     ui_close();
     ux = (typeof(ux)) {0};
 }
@@ -102,6 +104,16 @@ enum ux_view ux_slot(enum ux_slot slot)
     size_t ix = u64_ctz(slot);
     assert(u64_pop(slot) == 1 && ix < ux_slot_len);
     return ux.slots[ix];
+}
+
+enum ux_view ux_view_for_panel(const struct ui_panel *panel)
+{
+    if (!panel) return ux_view_nil;
+    for (enum ux_view view = 1; view < ux_view_len; ++view) {
+        if (ux.views[view].view == view && ux.views[view].panel == panel)
+            return view;
+    }
+    return ux_view_nil;
 }
 
 struct ui_panel *ux_cursor_panel(void)
@@ -150,6 +162,8 @@ void ux_event(void)
     ui_tooltip_unset();
     ui_overlay_event();
     if (ui_overlay_has_modal()) return;
+
+    (void) ux_cmd_dispatch();
 
     event_view(ux_view_toolbar);
     event_view(ux_view_status);
@@ -283,6 +297,17 @@ void ux_render(void)
 // visibility
 // -----------------------------------------------------------------------------
 
+static void ux_sync_canvas_scope(enum ux_view view, bool active)
+{
+    if (!view || view >= ux_view_len) return;
+    ux_scope_t scope = ux_scope_for_view(view);
+    const struct ux_scope_spec *sp = ux_scope_info(scope);
+    if (!sp || sp->kind != ux_scope_kind_canvas) return;
+
+    if (active) ux_scope_set_canvas(scope);
+    else if (ux_scope_is_active(scope)) ux_scope_set_canvas(ux_scope_nil);
+}
+
 void ux_reset(void)
 {
     for (size_t i = 0; i < ux_slot_len; ++i) {
@@ -294,6 +319,7 @@ void ux_reset(void)
     ui_capture_clear();
     ui_tooltip_unset();
     ui_focus_reset();
+    ux_cmd_reset_scopes();
     ux.cursor_panel = nullptr;
 
     for (enum ux_view view = 1; view < ux_view_len; ++view) {
@@ -330,15 +356,22 @@ void ux_show(enum ux_view view)
 
     for (enum ux_slot slots = state->slots; slots; slots &= slots - 1) {
         enum ux_view *slot = ux.slots + u64_ctz(slots);
-        if (!*slot) { *slot = view; return; }
+        if (!*slot) {
+            *slot = view;
+            ux_sync_canvas_scope(view, true);
+            return;
+        }
     }
 
     enum ux_view *slot = ux.slots + u64_ctz(state->slots);
-    struct ux_view_state *old = ux.views + *slot;
+    enum ux_view old_view = *slot;
+    struct ux_view_state *old = ux.views + old_view;
 
     if (old->fn.hide) old->fn.hide(old->state);
     if (old->panel) ui_panel_hide(old->panel);
+    ux_sync_canvas_scope(old_view, false);
     *slot = view;
+    ux_sync_canvas_scope(view, true);
 }
 
 void ux_show_slot(enum ux_view view, enum ux_slot slot)
@@ -365,6 +398,7 @@ void ux_show_slot(enum ux_view view, enum ux_slot slot)
     if (state->panel) ui_panel_show(state->panel);
     if (state->fn.show) state->fn.show(state->state);
     *entry = view;
+    ux_sync_canvas_scope(view, true);
 }
 
 void ux_hide(enum ux_view view)
@@ -378,6 +412,7 @@ void ux_hide(enum ux_view view)
         if (state->panel && !state->panel->visible) return;
         if (state->fn.hide) state->fn.hide(state->state);
         if (state->panel) ui_panel_hide(state->panel);
+        ux_sync_canvas_scope(view, false);
         return;
     }
 
@@ -387,6 +422,7 @@ void ux_hide(enum ux_view view)
 
         if (state->fn.hide) state->fn.hide(state->state);
         if (state->panel) ui_panel_hide(state->panel);
+        ux_sync_canvas_scope(view, false);
         *slot = ux_view_nil;
         return;
     }
