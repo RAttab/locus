@@ -61,6 +61,7 @@ struct ui_checkbox ui_checkbox_new(struct ui_checkbox_opts opts)
     cb.w.ops = &ui_checkbox_ops;
     cb.w.id = opts.id;
     cb.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();
+    cb.w.cmd = opts.cmd;
     return cb;
 }
 

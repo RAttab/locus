@@ -13,6 +13,8 @@
 
 #include "ui/ui_str.c"
 #include "ui/ui_shortcut.c"
+#include "ui/ui_scope.c"
+#include "ui/ui_cmd.c"
 #include "ui/ui_capture.c"
 #include "ui/ui_widget.c"
 #include "ui/ui_overlay.c"

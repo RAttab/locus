@@ -322,7 +322,7 @@ static struct ui_widget *ui_layout_hover_node(
 
     if (n->kind == ui_node_item) {
         struct ui_widget *w = n->ref.widget;
-        if (!ui_str_empty(&w->tooltip) && ui_widget_hover(w))
+        if ((!ui_str_empty(&w->tooltip) || w->cmd) && ui_widget_hover(w))
             return w;
         return nullptr;
     }
@@ -339,10 +339,12 @@ void ui_layout_hover_tooltip(const struct ui_layout_tree *tree)
 {
     if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
     if (tree->area.w <= 0 || tree->area.h <= 0) return;
-    
+
     struct ui_widget *hit = ui_layout_hover_node(tree, tree->root);
-    if (hit) ui_tooltip_set(ui_widget_visible_rect(hit), ui_str_s(ui_str_str(&hit->tooltip)));
-    else if (ev_mouse_in(tree->area)) ui_tooltip_unset();
+    if (hit)
+        ui_tooltip_set_cmd(ui_widget_visible_rect(hit), ui_str_s(ui_str_str(&hit->tooltip)), hit->cmd);
+    else if (ev_mouse_in(tree->area))
+        ui_tooltip_unset();
 }
 
 static void ui_layout_free_node_widgets(struct ui_layout_tree *tree, ui_node ix)

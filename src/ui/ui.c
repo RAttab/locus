@@ -11,6 +11,8 @@
 void ui_init(void)
 {
     ui_style_init();
+    ui_scope_init();
+    ui_cmd_init();
     ui_focus_init();
     ui_clipboard_init();
     ui_tooltip_init();
@@ -29,5 +31,7 @@ void ui_close(void)
     ui_tooltip_close();
     ui_clipboard_close();
     ui_focus_close();
+    ui_cmd_close();
+    ui_scope_close();
     ui_layout_close();
 }

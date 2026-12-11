@@ -187,6 +187,306 @@ static void t_widget_shortcut(void)
     expect(ui_shortcut_match(sc_dup));
     expect_null(ev_next_key(nullptr));
 
+    // F1..F12 format & match.
+    for (uint16_t i = 0; i < 12; ++i) {
+        char exp[8] = {0};
+        snprintf(exp, sizeof(exp), "F%u", (unsigned) (i + 1));
+        struct ui_shortcut fk = make_ui_shortcut((uint16_t) (ev_key_f1 + i), ev_mods_nil);
+        s = ui_shortcut_fmt(fk);
+        expect_str_eq(s.data, exp);
+        ev_inject_key((uint16_t) (ev_key_f1 + i), ev_state_down, ev_mods_nil);
+        expect(ui_shortcut_match(fk));
+        expect_null(ev_next_key(nullptr));
+    }
+
+    ui_test_end();
+}
+
+static void widget_check_sc_norm(
+        struct test_loc loc,
+        struct ui_shortcut in,
+        uint16_t exp_key,
+        enum ev_mods exp_mods)
+{
+    test_scope_push(loc, "in=(%u,0x%x) exp=(%u,0x%x)", in.key, in.mods, exp_key, exp_mods);
+    struct ui_shortcut n = ui_shortcut_norm(in);
+    expect_eq(n.key, exp_key);
+    expect_eq(n.mods, exp_mods);
+
+    // Idempotence.
+    struct ui_shortcut n2 = ui_shortcut_norm(n);
+    expect_eq(n2.key, n.key);
+    expect_eq(n2.mods, n.mods);
+    expect(ui_shortcut_eq(in, n));
+    expect_eq(ui_shortcut_hash(in), ui_shortcut_hash(n));
+    test_scope_pop();
+}
+
+static void widget_check_sc_parse_ok(
+        struct test_loc loc,
+        const char *str,
+        uint16_t exp_key,
+        enum ev_mods exp_mods,
+        const char *exp_fmt)
+{
+    test_scope_push(loc, "str='%s'", str);
+    struct ui_shortcut got = ui_shortcut_nil();
+    bool ok = ui_shortcut_parse(make_str_cstr(str), &got);
+    expect(ok);
+    if (ok) {
+        expect_eq(got.key, exp_key);
+        expect_eq(got.mods, exp_mods);
+        struct ui_shortcut_str fmt = ui_shortcut_fmt(got);
+        expect_str_eq(fmt.data, exp_fmt);
+
+        // Round-trip formatted output.
+        struct ui_shortcut rt = ui_shortcut_nil();
+        expect(ui_shortcut_parse(ui_shortcut_str(&fmt), &rt));
+        expect(ui_shortcut_eq(got, rt));
+    }
+    test_scope_pop();
+}
+
+static void widget_check_sc_parse_fail(struct test_loc loc, const char *str)
+{
+    test_scope_push(loc, "bad='%s'", str);
+    struct ui_shortcut out = make_ui_shortcut('x', ev_mods_ctrl);
+    bool ok = ui_shortcut_parse(make_str_cstr(str), &out);
+    expect(!ok);
+    expect(ui_shortcut_is_nil(out));
+    expect_eq(out.mods, ev_mods_nil);
+    test_scope_pop();
+}
+
+static void t_widget_shortcut_norm_and_parse(void)
+{
+    ui_test_begin();
+
+    widget_check_sc_norm(test_loc_here(), ui_shortcut_nil(), 0, ev_mods_nil);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('S', ev_mods_ctrl | ev_mods_caps_lock),
+            's', ev_mods_ctrl);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('A', ev_mods_shift | (enum ev_mods) 0x80U),
+            'a', ev_mods_shift);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('/', ev_mods_shift), '?', ev_mods_nil);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('?', ev_mods_shift), '?', ev_mods_nil);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('?', ev_mods_nil), '?', ev_mods_nil);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('=', ev_mods_shift), '+', ev_mods_nil);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('+', ev_mods_shift), '+', ev_mods_nil);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('1', ev_mods_shift), '1', ev_mods_shift);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('!', ev_mods_shift), '!', ev_mods_nil);
+    widget_check_sc_norm(
+            test_loc_here(), make_ui_shortcut('/', ev_mods_ctrl | ev_mods_shift),
+            '/', ev_mods_ctrl | ev_mods_shift);
+
+    expect(!ui_shortcut_eq(
+            make_ui_shortcut('s', ev_mods_ctrl),
+            make_ui_shortcut('s', ev_mods_alt)));
+    expect(!ui_shortcut_eq(
+            make_ui_shortcut('a', ev_mods_nil),
+            make_ui_shortcut('b', ev_mods_nil)));
+
+    // matches_ev (non-consuming) and match_repeat.
+    struct ui_shortcut sc_q = make_ui_shortcut('?', ev_mods_nil);
+    ev_inject_key('/', ev_state_down, ev_mods_shift | ev_mods_caps_lock);
+    const struct ev_key *ev = ev_next_key(nullptr);
+    require_not_null(ev);
+    expect(ui_shortcut_matches_ev(sc_q, ev, false));
+    expect_not_null(ev_next_key(nullptr));
+    expect(ui_shortcut_match(sc_q));
+    expect_null(ev_next_key(nullptr));
+
+    struct ui_shortcut sc_rep = make_ui_shortcut(ev_key_up, ev_mods_nil);
+    ev_inject_key(ev_key_up, ev_state_repeat, ev_mods_nil);
+    ev = ev_next_key(nullptr);
+    require_not_null(ev);
+    expect(!ui_shortcut_matches_ev(sc_rep, ev, false));
+    expect(ui_shortcut_matches_ev(sc_rep, ev, true));
+    expect(!ui_shortcut_match(sc_rep));
+    expect(ui_shortcut_match_repeat(sc_rep));
+    expect_null(ev_next_key(nullptr));
+
+    ev_inject_key(ev_key_up, ev_state_up, ev_mods_nil);
+    ev = ev_next_key(nullptr);
+    require_not_null(ev);
+    expect(!ui_shortcut_matches_ev(sc_rep, ev, true));
+    ev_inject_reset();
+
+    // Parse valid & round-trip.
+    widget_check_sc_parse_ok(test_loc_here(), "Ctrl+S", 's', ev_mods_ctrl, "Ctrl+S");
+    widget_check_sc_parse_ok(test_loc_here(), "ctrl+shift+d", 'd', ev_mods_ctrl | ev_mods_shift, "Ctrl+Shift+D");
+    widget_check_sc_parse_ok(test_loc_here(), "Shift+Ctrl+D", 'd', ev_mods_ctrl | ev_mods_shift, "Ctrl+Shift+D");
+    widget_check_sc_parse_ok(test_loc_here(), "Alt+1", '1', ev_mods_alt, "Alt+1");
+    widget_check_sc_parse_ok(test_loc_here(), "?", '?', ev_mods_nil, "?");
+    widget_check_sc_parse_ok(test_loc_here(), "Shift+/", '?', ev_mods_nil, "?");
+    widget_check_sc_parse_ok(test_loc_here(), "+", '+', ev_mods_nil, "+");
+    widget_check_sc_parse_ok(test_loc_here(), "Ctrl++", '+', ev_mods_ctrl, "Ctrl++");
+    widget_check_sc_parse_ok(test_loc_here(), "Ctrl+Shift++", '+', ev_mods_ctrl | ev_mods_shift, "Ctrl+Shift++");
+    widget_check_sc_parse_ok(test_loc_here(), "Del", ev_key_delete, ev_mods_nil, "Del");
+    widget_check_sc_parse_ok(test_loc_here(), "delete", ev_key_delete, ev_mods_nil, "Del");
+    widget_check_sc_parse_ok(test_loc_here(), "Esc", ev_key_escape, ev_mods_nil, "Esc");
+    widget_check_sc_parse_ok(test_loc_here(), "Escape", ev_key_escape, ev_mods_nil, "Esc");
+    widget_check_sc_parse_ok(test_loc_here(), "Enter", ev_key_return, ev_mods_nil, "Enter");
+    widget_check_sc_parse_ok(test_loc_here(), "Return", ev_key_return, ev_mods_nil, "Enter");
+    widget_check_sc_parse_ok(test_loc_here(), "Space", ev_key_space, ev_mods_nil, "Space");
+    widget_check_sc_parse_ok(test_loc_here(), "Tab", ev_key_tab, ev_mods_nil, "Tab");
+    widget_check_sc_parse_ok(test_loc_here(), "Bksp", ev_key_backspace, ev_mods_nil, "Backspace");
+    widget_check_sc_parse_ok(test_loc_here(), "Backspace", ev_key_backspace, ev_mods_nil, "Backspace");
+    widget_check_sc_parse_ok(test_loc_here(), "Ins", ev_key_insert, ev_mods_nil, "Ins");
+    widget_check_sc_parse_ok(test_loc_here(), "Insert", ev_key_insert, ev_mods_nil, "Ins");
+    widget_check_sc_parse_ok(test_loc_here(), "Up", ev_key_up, ev_mods_nil, "Up");
+    widget_check_sc_parse_ok(test_loc_here(), "Down", ev_key_down, ev_mods_nil, "Down");
+    widget_check_sc_parse_ok(test_loc_here(), "Left", ev_key_left, ev_mods_nil, "Left");
+    widget_check_sc_parse_ok(test_loc_here(), "Right", ev_key_right, ev_mods_nil, "Right");
+    widget_check_sc_parse_ok(test_loc_here(), "Home", ev_key_home, ev_mods_nil, "Home");
+    widget_check_sc_parse_ok(test_loc_here(), "End", ev_key_end, ev_mods_nil, "End");
+    widget_check_sc_parse_ok(test_loc_here(), "PgUp", ev_key_page_up, ev_mods_nil, "PgUp");
+    widget_check_sc_parse_ok(test_loc_here(), "page_up", ev_key_page_up, ev_mods_nil, "PgUp");
+    widget_check_sc_parse_ok(test_loc_here(), "PgDn", ev_key_page_down, ev_mods_nil, "PgDn");
+    widget_check_sc_parse_ok(test_loc_here(), "page_down", ev_key_page_down, ev_mods_nil, "PgDn");
+    widget_check_sc_parse_ok(test_loc_here(), "f1", ev_key_f1, ev_mods_nil, "F1");
+    widget_check_sc_parse_ok(test_loc_here(), "Ctrl+F12", ev_key_f12, ev_mods_ctrl, "Ctrl+F12");
+
+    expect(ui_shortcut_key_valid(ev_key_space));
+    expect(ui_shortcut_key_valid('a'));
+    expect(ui_shortcut_key_valid('~'));
+    expect(ui_shortcut_key_valid(ev_key_escape));
+    expect(ui_shortcut_key_valid(ev_key_f12));
+    expect(!ui_shortcut_key_valid(0));
+    expect(!ui_shortcut_key_valid(1));
+    expect(!ui_shortcut_key_valid(31));
+    expect(!ui_shortcut_key_valid(127));
+    expect(!ui_shortcut_key_valid(255));
+    expect(!ui_shortcut_key_valid(ev_key_f12 + 1));
+
+    expect(str_eq(ui_shortcut_key_str(ev_key_page_up), str_lit("page_up")));
+    expect(str_eq(ui_shortcut_key_str(ev_key_page_down), str_lit("page_down")));
+    expect(str_eq(ui_shortcut_key_str(ev_key_f1), str_lit("f1")));
+    expect(str_eq(ui_shortcut_key_str('z'), str_lit("z")));
+    expect(str_is_nil(ui_shortcut_key_str(127)));
+
+    // Parse invalid strings.
+    widget_check_sc_parse_fail(test_loc_here(), "");
+    widget_check_sc_parse_fail(test_loc_here(), " ");
+    widget_check_sc_parse_fail(test_loc_here(), "Super+S");
+    widget_check_sc_parse_fail(test_loc_here(), "Meta+S");
+    widget_check_sc_parse_fail(test_loc_here(), "Ctrl+");
+    widget_check_sc_parse_fail(test_loc_here(), "+S");
+    widget_check_sc_parse_fail(test_loc_here(), "++");
+    widget_check_sc_parse_fail(test_loc_here(), "Ctrl+++");
+    widget_check_sc_parse_fail(test_loc_here(), "Ctrl+Ctrl+S");
+    widget_check_sc_parse_fail(test_loc_here(), "F0");
+    widget_check_sc_parse_fail(test_loc_here(), "F01");
+    widget_check_sc_parse_fail(test_loc_here(), "F13");
+    widget_check_sc_parse_fail(test_loc_here(), "Ctrl+Bogus");
+
+    ui_test_end();
+}
+
+static void t_widget_cmd_activation(void)
+{
+    ui_test_begin();
+
+    ui_cmd_t btn_cmd = ui_cmd(
+            .name = str_lit("test.btn"),
+            .shortcut = make_ui_shortcut('l', ev_mods_nil));
+    ui_cmd_t cb_cmd = ui_cmd(
+            .name = str_lit("test.cb"), .kind = ui_cmd_toggle,
+            .shortcut = make_ui_shortcut('g', ev_mods_nil));
+    ui_cmd_t plain_cmd = ui_cmd(
+            .name = str_lit("test.plain"),
+            .shortcut = make_ui_shortcut('p', ev_mods_nil));
+    ui_cmd_t other_cmd = ui_cmd(
+            .name = str_lit("test.other"),
+            .shortcut = make_ui_shortcut('o', ev_mods_nil));
+    (void) other_cmd;
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(200, 140), "cmd");
+    require_not_null(p);
+
+    struct ui_button btn = ui_button(.text = "Light", .toggle = true, .cmd = btn_cmd);
+    struct ui_checkbox cb = ui_checkbox(.text = "Snap", .cmd = cb_cmd);
+    struct ui_button plain = ui_button(.text = "Plain");
+    ui_widget_set_cmd(&plain, plain_cmd);
+    expect_eq(plain.w.cmd, plain_cmd);
+    expect_eq(btn.w.cmd, btn_cmd);
+    expect_eq(cb.w.cmd, cb_cmd);
+
+    ui_layout_build(p) {
+        ui_item(&btn);
+        ui_item(&cb);
+        ui_item(&plain);
+    }
+
+    // Active widgets activate and consume when their cmd is triggered.
+    ev_inject_key('l', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
+    expect(ui_button_event(&btn));
+    expect(ui_button_checked(&btn));
+    expect_eq(ui_cmd_triggered(), ui_cmd_nil);
+    ev_consume_all_keys();
+
+    ev_inject_key('g', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
+    expect(ui_checkbox_event(&cb));
+    expect(ui_checkbox_checked(&cb));
+    expect_eq(ui_cmd_triggered(), ui_cmd_nil);
+    ev_consume_all_keys();
+
+    ev_inject_key('p', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
+    expect(ui_button_event(&plain));
+    expect_eq(ui_cmd_triggered(), ui_cmd_nil);
+    ev_consume_all_keys();
+
+    // Non-matching cmd stays false and leaves triggered cmd unconsumed.
+    ev_inject_key('o', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
+    expect(!ui_button_event(&btn));
+    expect(!ui_checkbox_event(&cb));
+    expect_eq(ui_cmd_triggered(), other_cmd);
+    expect(ui_cmd_poll(other_cmd));
+    ev_consume_all_keys();
+
+    // Disabled widget ignores cmd without consuming it.
+    ui_widget_disable(&btn);
+    ev_inject_key('l', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
+    expect(!ui_button_event(&btn));
+    expect_eq(ui_cmd_triggered(), btn_cmd);
+    expect(ui_cmd_poll(btn_cmd));
+    ev_consume_all_keys();
+    ui_widget_enable(&btn);
+
+    // Hidden widget ignores cmd without consuming it.
+    ui_widget_hide(&cb);
+    ev_inject_key('g', ev_state_down, ev_mods_nil);
+    expect(ui_cmd_dispatch());
+    expect(!ui_checkbox_event(&cb));
+    expect_eq(ui_cmd_triggered(), cb_cmd);
+    expect(ui_cmd_poll(cb_cmd));
+    ev_consume_all_keys();
+
+    // ui_close() / ui_init() resets cmd registry.
+    ui_panel_free(p);
+    ui_test_end();
+
+    ui_test_begin();
+    expect_eq(ui_cmd_count(), 0U);
+    struct ui_button after = ui_button(.text = "After", .cmd = btn_cmd);
+    ev_inject_key('l', ev_state_down, ev_mods_nil);
+    expect(!ui_cmd_dispatch());
+    expect(!ui_button_event(&after));
+    ev_consume_all_keys();
+    ui_button_free(&after);
     ui_test_end();
 }
 
@@ -632,6 +932,8 @@ static const struct test_case widget_tests[] = {
     test_case(widget_active_states),
     test_case(widget_hover_and_capture),
     test_case(widget_shortcut),
+    test_case(widget_shortcut_norm_and_parse),
+    test_case(widget_cmd_activation),
     test_case(widget_universal_tooltip),
     test_case(widget_visible),
     test_case(widget_disabled),

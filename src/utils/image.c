@@ -42,21 +42,6 @@ static uint32_t image_ppm_to_dpi(uint32_t ppm)
     return val > 0 ? (uint32_t) val : 0;
 }
 
-static bool image_write_all(int fd, const uint8_t *data, size_t len, const char *path)
-{
-    size_t written = 0;
-    while (written < len) {
-        ssize_t n = write(fd, data + written, len - written);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            errf_errno("unable to write '%s'", path);
-            return false;
-        }
-        written += (size_t) n;
-    }
-    return true;
-}
-
 
 // -----------------------------------------------------------------------------
 // lifecycle & pixel ops
@@ -720,21 +705,5 @@ bool image_save_opts(
     locus_cleanup(image_buf_free) struct image_buf buf = image_encode(img, opts);
     if (!buf.data || !buf.len) return false;
 
-    int fd = file_create_tmp(path_s, 0);
-    if (fd < 0) return false;
-
-    if (!image_write_all(fd, buf.data, buf.len, path)) goto fail_close;
-    if (close(fd) < 0) {
-        errf_errno("unable to close tmp file for '%s'", path);
-        goto fail_unlink;
-    }
-    if (!file_tmp_rename(path_s)) goto fail_unlink;
-
-    return true;
-
-  fail_close:
-    (void) close(fd);
-  fail_unlink:
-    file_tmp_unlink(path_s);
-    return false;
+    return file_write_atomic(path_s, buf.data, buf.len, false);
 }

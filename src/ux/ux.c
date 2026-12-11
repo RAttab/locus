@@ -36,10 +36,11 @@ const char *ux_view_str(enum ux_view view)
     case ux_view_toolbar:  { return "toolbar"; }
     case ux_view_status:   { return "status"; }
     case ux_view_editor:   { return "editor"; }
-    case ux_view_showcase: { return "showcase"; }
-    case ux_view_light:    { return "light"; }
+    case ux_view_showcase:  { return "showcase"; }
+    case ux_view_light:     { return "light"; }
+    case ux_view_shortcuts: { return "shortcuts"; }
 
-    default:              { return "?"; }
+    default:                { return "?"; }
     }
 }
 
@@ -71,13 +72,29 @@ void ux_init(void)
     ux.init = true;
 
     ui_init();
+    ux_cmd_init();
 
     ux_toolbar_init(ux.views + ux_view_toolbar);
     ux_showcase_init(ux.views + ux_view_showcase);
     ux_light_init(ux.views + ux_view_light);
+    ux_shortcuts_init(ux.views + ux_view_shortcuts);
+
+    for (ui_scope_t s = 1; s < ux_scope_builtin_len; ++s) {
+        enum ux_view view = ux_builtin_scope_views[s];
+        if (!view) continue;
+        struct ux_view_state *state = ux.views + view;
+        if (state->view != view) continue;
+        assert(state->scope == ui_scope_nil);
+        state->scope = s;
+        if (state->panel && ui_scope_info(s)->kind == ui_scope_kind_panel)
+            ui_panel_set_scope(state->panel, s);
+    }
 
     ux_reset();
     ux_show_slot(ux_view_showcase, ux_slot_left);
+
+    if (!engine_is_headless() && engine_has_gl())
+        (void) ux_cmd_config_load(nullptr);
 }
 
 void ux_close(void)
@@ -87,6 +104,7 @@ void ux_close(void)
         if (state->fn.free) state->fn.free(state->state);
     }
 
+    ux_cmd_close();
     ui_close();
     ux = (typeof(ux)) {0};
 }
@@ -151,11 +169,17 @@ void ux_event(void)
     ui_overlay_event();
     if (ui_overlay_has_modal()) return;
 
+    (void) ui_cmd_dispatch();
+
     event_view(ux_view_toolbar);
     event_view(ux_view_status);
     event_slot(ux_slot_left);
     event_slot(ux_slot_right);
     event_slot(ux_slot_back);
+
+    if (ui_cmd_poll(ux_cmd_view_showcase)) ux_toggle(ux_view_showcase);
+    if (ui_cmd_poll(ux_cmd_view_light)) ux_toggle(ux_view_light);
+    if (ui_cmd_poll(ux_cmd_help_shortcuts)) ux_show(ux_view_shortcuts);
 }
 
 static bool ux_view_visible(enum ux_view view)
@@ -283,6 +307,24 @@ void ux_render(void)
 // visibility
 // -----------------------------------------------------------------------------
 
+static void ux_sync_canvas_scope(enum ux_view view, bool active)
+{
+    if (!view || view >= ux_view_len) return;
+    ui_scope_t scope = ux.views[view].scope;
+    const struct ui_scope_info *sp = ui_scope_info(scope);
+    if (!sp || sp->kind != ui_scope_kind_canvas) return;
+
+    if (active) ui_scope_set_canvas(scope);
+    else if (ui_scope_is_active(scope)) ui_scope_set_canvas(ui_scope_nil);
+}
+
+static void ux_hide_state(enum ux_view view, struct ux_view_state *state)
+{
+    if (state->fn.hide) state->fn.hide(state->state);
+    if (state->panel) ui_panel_hide(state->panel);
+    ux_sync_canvas_scope(view, false);
+}
+
 void ux_reset(void)
 {
     for (size_t i = 0; i < ux_slot_len; ++i) {
@@ -294,11 +336,12 @@ void ux_reset(void)
     ui_capture_clear();
     ui_tooltip_unset();
     ui_focus_reset();
+    ui_cmd_reset_scopes();
     ux.cursor_panel = nullptr;
 
     for (enum ux_view view = 1; view < ux_view_len; ++view) {
         struct ux_view_state *state = ux.views + view;
-        if (state->view == view && !state->slots)
+        if (state->view == view && !state->slots && !state->no_auto_show)
             ux_show(view);
     }
 
@@ -318,6 +361,7 @@ void ux_show(enum ux_view view)
             ui_panel_show(state->panel);
         }
         if (state->fn.show) state->fn.show(state->state);
+        ux_sync_canvas_scope(view, true);
         return;
     }
 
@@ -330,15 +374,18 @@ void ux_show(enum ux_view view)
 
     for (enum ux_slot slots = state->slots; slots; slots &= slots - 1) {
         enum ux_view *slot = ux.slots + u64_ctz(slots);
-        if (!*slot) { *slot = view; return; }
+        if (!*slot) {
+            *slot = view;
+            ux_sync_canvas_scope(view, true);
+            return;
+        }
     }
 
     enum ux_view *slot = ux.slots + u64_ctz(state->slots);
-    struct ux_view_state *old = ux.views + *slot;
-
-    if (old->fn.hide) old->fn.hide(old->state);
-    if (old->panel) ui_panel_hide(old->panel);
+    enum ux_view old_view = *slot;
+    ux_hide_state(old_view, ux.views + old_view);
     *slot = view;
+    ux_sync_canvas_scope(view, true);
 }
 
 void ux_show_slot(enum ux_view view, enum ux_slot slot)
@@ -365,6 +412,7 @@ void ux_show_slot(enum ux_view view, enum ux_slot slot)
     if (state->panel) ui_panel_show(state->panel);
     if (state->fn.show) state->fn.show(state->state);
     *entry = view;
+    ux_sync_canvas_scope(view, true);
 }
 
 void ux_hide(enum ux_view view)
@@ -376,8 +424,7 @@ void ux_hide(enum ux_view view)
 
     if (!state->slots) {
         if (state->panel && !state->panel->visible) return;
-        if (state->fn.hide) state->fn.hide(state->state);
-        if (state->panel) ui_panel_hide(state->panel);
+        ux_hide_state(view, state);
         return;
     }
 
@@ -385,8 +432,7 @@ void ux_hide(enum ux_view view)
         enum ux_view *slot = ux.slots + u64_ctz(slots);
         if (*slot != view) continue;
 
-        if (state->fn.hide) state->fn.hide(state->state);
-        if (state->panel) ui_panel_hide(state->panel);
+        ux_hide_state(view, state);
         *slot = ux_view_nil;
         return;
     }
@@ -400,7 +446,10 @@ void ux_toggle(enum ux_view view)
     assert(state->view == view);
 
     if (!state->slots) {
-        if (state->panel && state->panel->visible) ux_hide(view);
+        bool open = (view == ux_view_shortcuts)
+            ? ux_shortcuts_is_open()
+            : (state->panel && state->panel->visible);
+        if (open) ux_hide(view);
         else ux_show(view);
         return;
     }
@@ -436,8 +485,10 @@ struct rect ux_elem_rect(enum ux_view view, struct str elem)
     struct ux_view_state *state = ux.views + view;
     if (!ux_view_is_active(state, view)) return rect_nil();
 
-    if (str_empty(elem) || str_eq(elem, str_lit("panel")))
-        return state->panel ? state->panel->w.r : rect_nil();
+    if (str_empty(elem) || str_eq(elem, str_lit("panel"))) {
+        if (state->panel) return state->panel->w.r;
+        return state->fn.elem ? state->fn.elem(state->state, elem) : rect_nil();
+    }
 
     if (state->panel) {
         struct rect r = ui_layout_elem_rect(&state->panel->layout, elem);

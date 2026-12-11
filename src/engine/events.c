@@ -161,8 +161,12 @@ static inline uint16_t ev_key_norm(uint16_t key)
 
 static uint16_t ev_key_translate(int key)
 {
+    static_assert(GLFW_KEY_F12 - GLFW_KEY_F1 == ev_key_f12 - ev_key_f1);
+
     if (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT)
         return ev_key_norm((uint16_t) key);
+    if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F12)
+        return (uint16_t) (ev_key_f1 + (key - GLFW_KEY_F1));
 
     switch (key)
     {

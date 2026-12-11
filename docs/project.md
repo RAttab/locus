@@ -57,8 +57,10 @@ renderer with clip/projection stacks, analytic SDF primitives (`render_rect`,
 `render_target` FBOs, GPU 2D lighting/shadows (`render_light`), hybrid
 raster/SDF FreeType atlas, embedded HiDPI `outline`/`filled` UI icon atlas
 (`icons` / `render_icon`), one-shot `worker` threads), `ui` (declarative DSL
-layout, widgets, and overlay toolkit), `ux` (slot manager, toolbar skeleton, showcase panel,
+layout, widgets, overlay toolkit, and scoped command/keybinding engine), `ux`
+(slot manager, built-in `cmds.toml` manifest with `~/.locus/config`
+persistence, `?` shortcut reference modal, toolbar skeleton, showcase panel,
 interactive 2D lighting sandbox (`ux_light`), and S-expression
-automation/capture scripts), and `editor/coord`. Next steps build out `editor`
-map authoring and `ux` views (see [architecture.md](architecture.md) and
-[todo.md](todo.md)).
+automation/capture scripts), and `editor/coord`.
+Next steps build out `editor` map authoring and `ux` views (see
+[architecture.md](architecture.md) and [todo.md](todo.md)).

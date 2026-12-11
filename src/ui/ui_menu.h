@@ -28,6 +28,9 @@ void ui_menu_begin_anchored(const void *owner, struct rect anchor, unit min_w, b
 
 void ui_menu_add(uint64_t id, struct ui_menu_item_opts opts);
 #define ui_menu_item(id, ...) ui_menu_add((id), (struct ui_menu_item_opts) { __VA_ARGS__ })
+void ui_menu_cmd_opts(ui_cmd_t, struct ui_menu_item_opts overrides);
+#define ui_menu_cmd(id, ...) \
+    ui_menu_cmd_opts((id), (struct ui_menu_item_opts) { __VA_ARGS__ })
 void ui_menu_sep(void);
 bool ui_menu_sub_begin(const char *text, enum icon_id icon);
 void ui_menu_sub_end(void);

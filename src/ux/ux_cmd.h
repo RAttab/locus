@@ -1,0 +1,44 @@
+/* ux_cmd.h
+   Rémi Attab (remi.attab@gmail.com), 11 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+
+// -----------------------------------------------------------------------------
+// command registry
+// -----------------------------------------------------------------------------
+
+void ux_cmd_init(void);
+void ux_cmd_close(void);
+
+ui_cmd_t ux_cmd_add(struct ui_cmd_spec); // Registers & applies pending config overrides
+#define ux_cmd(...) ux_cmd_add((struct ui_cmd_spec) { __VA_ARGS__ })
+
+
+// -----------------------------------------------------------------------------
+// config persistence (~/.locus/config)
+// -----------------------------------------------------------------------------
+
+// Resolves ~/.locus/config into out; returns false if HOME is unset/empty.
+[[nodiscard]] bool ux_cmd_config_path(struct strbuf *out);
+
+// Loads (keybindings ...) overrides from path (nullptr -> ~/.locus/config).
+// Missing file returns true silently; malformed entries log <wrn> and are
+// skipped; returns false on I/O or S-expression syntax/type errors.
+[[nodiscard]] bool ux_cmd_config_load(const char *path);
+[[nodiscard]] bool ux_cmd_config_load_mem(const char *name, const char *src, size_t len);
+
+// Atomically saves delta-only (keybindings ...) overrides plus retained pending
+// unknowns to path (nullptr -> ~/.locus/config), preserving unrelated forms and
+// comments verbatim.
+[[nodiscard]] bool ux_cmd_config_save(const char *path);
+[[nodiscard]] bool ux_cmd_config_save_mem(struct strbuf *out);
+
+
+// -----------------------------------------------------------------------------
+// shortcut reference modal (?)
+// -----------------------------------------------------------------------------
+
+bool ux_shortcuts_is_open(void);

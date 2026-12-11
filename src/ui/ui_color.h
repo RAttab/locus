@@ -53,6 +53,7 @@ void ui_color_set(struct ui_color *, struct rgba value);
 struct rect ui_color_swatch_rect(const struct ui_color *);
 bool ui_color_is_open(const struct ui_color *);
 struct rect ui_color_popover_rect(void);
+void ui_color_close_popup(void);
 
 bool ui_color_event(struct ui_color *);
 void ui_color_render(struct ui_color *);

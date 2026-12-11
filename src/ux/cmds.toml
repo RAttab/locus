@@ -1,0 +1,49 @@
+# Locus built-in scopes and commands manifest.
+# Run `make cmds` to regenerate src/ux/ux_cmd_db.h and src/ux/ux_cmd_db.c.
+#
+# [scopes.<name>]:
+#   label  (required) Display name in UI/shortcuts modal
+#   kind   ("mode")   "global" | "canvas" | "mode" | "panel"
+#   parent ("global") Parent scope name (omitted for "global")
+#   view   ("nil")    Owning ux_view suffix (e.g. "light", "showcase")
+#
+# [cmds.<scope>."<name>"]:
+#   label    (required)    Display label in menus and shortcuts modal
+#   category (scope.label) Grouping label override (e.g. "File", "View", "Help")
+#   kind     ("action")    "action" | "toggle" | "hint"
+#   fixed    (false)       Non-configurable system shortcut
+#   repeat   (false)       Allow key-repeat dispatch
+#   icon     ("nil")       Icon name from res/icons/manifest.toml
+#   shortcut ("")          Default binding (e.g. "Ctrl+S", "Alt+1", "Delete", "?")
+#   hint     ("")          Passive input hint (required when kind = "hint")
+
+[scopes]
+global   = { label = "Global",   kind = "global" }
+light    = { label = "Lighting", kind = "canvas", view = "light" }
+showcase = { label = "Showcase", kind = "panel",  view = "showcase" }
+
+[cmds.global]
+"file.new"       = { label = "New",                category = "File", icon = "file_new",  fixed = true, shortcut = "Ctrl+N" }
+"file.open"      = { label = "Open",               category = "File", icon = "file_open", fixed = true, shortcut = "Ctrl+O" }
+"file.save"      = { label = "Save",               category = "File", icon = "file_save", fixed = true, shortcut = "Ctrl+S" }
+"view.showcase"  = { label = "Toggle Showcase",    category = "View", icon = "showcase",  kind = "toggle", shortcut = "Alt+1" }
+"view.light"     = { label = "Toggle Lighting",    category = "View", icon = "light",     kind = "toggle", shortcut = "L" }
+"help.shortcuts" = { label = "Shortcuts & Controls", category = "Help", icon = "info", fixed = true, shortcut = "?" }
+
+[cmds.light]
+"light.sun"        = { label = "Toggle Sunlight",           kind = "toggle", icon = "sun",        shortcut = "1" }
+"light.ao"         = { label = "Toggle Ambient Occlusion",  kind = "toggle", icon = "shadow",     shortcut = "2" }
+"light.objs"       = { label = "Toggle Object Shadows",     kind = "toggle", icon = "layers",     shortcut = "3" }
+"light.hard"       = { label = "Toggle Hard Shadows",       kind = "toggle", icon = "shadow",     shortcut = "4" }
+"light.roof"       = { label = "Toggle Roof Mask",          kind = "toggle", icon = "roof",       shortcut = "5" }
+"light.scale"      = { label = "Toggle Lightmap Scale",     kind = "toggle", icon = "settings",   shortcut = "6" }
+"light.vis"        = { label = "Toggle Visibility Polygon", kind = "toggle", icon = "visibility", shortcut = "7" }
+"light.move_torch" = { label = "Move Torch",                kind = "hint",   icon = "torch",      hint = "Left Drag" }
+
+[cmds.showcase]
+"showcase.dup"    = { label = "Duplicate",     icon = "copy",         shortcut = "Ctrl+D" }
+"showcase.snap"   = { label = "Snap to Grid",  kind = "toggle", icon = "snap", shortcut = "G" }
+"showcase.fwd"    = { label = "Bring Forward", icon = "chevron_up" }
+"showcase.back"   = { label = "Send Backward", icon = "chevron_down" }
+"showcase.group"  = { label = "Group",         icon = "folder" }
+"showcase.delete" = { label = "Delete",        icon = "trash",        shortcut = "Delete" }

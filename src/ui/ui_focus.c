@@ -51,6 +51,86 @@ void *ui_focus_element(void)
     return ui_focus.element;
 }
 
+bool ui_focus_is_text_input(void)
+{
+    return ui_focus.element &&
+           ui_focus.element->text_input &&
+           ui_widget_active(ui_focus.element);
+}
+
+static bool ui_focus_text_wants_key(uint16_t key, enum ev_mods mods)
+{
+    if (key >= ' ' && key <= '~') {
+        if (ev_mods_allows(mods, ev_mods_shift)) return true;
+        if (mods == ev_mods_ctrl)
+            return key == 'a' || key == 'c' || key == 'v' || key == 'x';
+        return false;
+    }
+
+    if (key == ev_key_escape) return mods == ev_mods_nil;
+
+    if (ev_mods_allows(mods, ev_mods_shift | ev_mods_ctrl)) {
+        switch (key)
+        {
+        case ev_key_backspace:
+        case ev_key_delete:
+        case ev_key_return:
+        case ev_key_left:
+        case ev_key_right:
+        case ev_key_up:
+        case ev_key_down:
+        case ev_key_home:
+        case ev_key_end: { return true; }
+        default:         { return false; }
+        }
+    }
+
+    return false;
+}
+
+static bool ui_focus_nav_key(uint16_t key)
+{
+    switch (key)
+    {
+    case ev_key_up:
+    case ev_key_down:
+    case ev_key_left:
+    case ev_key_right:
+    case ev_key_home:
+    case ev_key_end:
+    case ev_key_page_up:
+    case ev_key_page_down: { return true; }
+    default:               { return false; }
+    }
+}
+
+bool ui_focus_wants_key(const struct ev_key *ev)
+{
+    if (!ev || ev->state == ev_state_up) return false;
+
+    enum ev_mods mods = ev->mods & ui_shortcut_mod_mask;
+    uint16_t key = ev->c < INT8_MAX ? (uint16_t) str_lower_case((char) ev->c) : ev->c;
+
+    if (key == ev_key_tab && ev_mods_allows(mods, ev_mods_shift) && ui_focus.panel)
+        return true;
+
+    const struct ui_widget *elem = ui_focus.element;
+    if (!elem || !ui_widget_active(elem)) return false;
+
+    if (elem->text_input)
+        return ui_focus_text_wants_key(key, mods);
+
+    if (elem->tabbable && mods == ev_mods_nil &&
+        (key == ev_key_space || key == ev_key_return)) {
+        return true;
+    }
+
+    if (elem->nav_keys && ev_mods_allows(mods, ev_mods_shift) && ui_focus_nav_key(key))
+        return true;
+
+    return false;
+}
+
 bool ui_focus_cycle(struct ui_panel *panel, bool reverse)
 {
     assert(panel && ui_widget_valid(&panel->w));

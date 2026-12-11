@@ -10,5 +10,7 @@
 #include "ui.h"
 
 #include "ux/types.h"
+#include "ux/ux_cmd_db.h"
 
 #include "ux/ux.h"
+#include "ux/ux_cmd.h"

@@ -37,24 +37,6 @@ static void script_check_fail(
     script_check_fail_n(loc, label, src, strlen(src), exp_err);
 }
 
-static bool script_rects_differ(const struct image *a, const struct image *b, struct rect r)
-{
-    uint32_t x0 = (uint32_t) locus_max(r.x, (unit) 0);
-    uint32_t y0 = (uint32_t) locus_max(r.y, (unit) 0);
-    uint32_t x1 = (uint32_t) locus_min(r.x + r.w, (unit) a->w);
-    uint32_t y1 = (uint32_t) locus_min(r.y + r.h, (unit) a->h);
-
-    for (uint32_t y = y0; y < y1; ++y) {
-        for (uint32_t x = x0; x < x1; ++x) {
-            struct rgba pa = *image_at((struct image *) a, x, y);
-            struct rgba pb = *image_at((struct image *) b, x, y);
-            if (pa.r != pb.r || pa.g != pb.g || pa.b != pb.b || pa.a != pb.a)
-                return true;
-        }
-    }
-    return false;
-}
-
 
 // -----------------------------------------------------------------------------
 // mock mode tests
@@ -224,6 +206,57 @@ static void t_script_primitives_and_pos(void)
     expect(ux_script_run_mem("extreme_drag", src_extreme_drag, sizeof(src_extreme_drag) - 1, 0));
     expect_eq(ev_mouse_pos().x, INT64_MAX);
     expect_eq(ev_mouse_pos().y, 0);
+
+    ux_test_end();
+}
+
+static void t_script_shortcuts_and_fn_keys(void)
+{
+    ux_test_begin();
+
+    // f1..f12 parse in key and press forms.
+    static constexpr char fn_keys[] =
+            "(key down f1) (key down f2) (key down f3) (key down f4)\n"
+            "(key down f5) (key down f6) (key down f7) (key down f8)\n"
+            "(key down f9) (key down f10) (key down f11) (key down f12)\n";
+    expect(ux_script_run_mem("fn_keys", fn_keys, sizeof(fn_keys) - 1, 0));
+
+    const struct ev_key *ev = nullptr;
+    for (uint16_t k = ev_key_f1; k <= ev_key_f12; ++k) {
+        ev = ev_next_key(ev);
+        require_not_null(ev);
+        expect_eq(ev->c, k);
+        expect_eq(ev->state, ev_state_down);
+    }
+    expect_null(ev_next_key(ev));
+
+    static constexpr char press_fn[] =
+            "(press f1) (press f2) (press f3) (press f4)\n"
+            "(press f5) (press f6) (press f7) (press f8)\n"
+            "(press f9) (press f10) (press f11) (press f12)\n";
+    expect(ux_script_run_mem("press_fn", press_fn, sizeof(press_fn) - 1, 0));
+
+    // Press 'l' toggles light after blurring showcase.name; press '?' opens shortcuts modal
+    // and exposes shortcuts.* elements for (pos shortcuts.*).
+    static constexpr char ux_sc[] =
+            "(press escape)\n"
+            "(press l)\n"
+            "(press \"?\")\n"
+            "(click left (pos shortcuts.tab_active))\n"
+            "(click left (pos shortcuts.tab_conflicts))\n"
+            "(click left (pos shortcuts.tab_all))\n"
+            "(mouse (pos shortcuts.filter))\n"
+            "(mouse (pos shortcuts.table))\n"
+            "(mouse (pos shortcuts.summary))\n"
+            "(mouse (pos shortcuts.modal))\n"
+            "(mouse (pos shortcuts.tabs))\n";
+    expect(ux_script_run_mem("ux_sc", ux_sc, sizeof(ux_sc) - 1, 0));
+    expect_eq(ux_slot(ux_slot_back), ux_view_light);
+    expect(ux_shortcuts_is_open());
+
+    static constexpr char close_sc[] = "(click left (pos shortcuts.close))\n";
+    expect(ux_script_run_mem("close_sc", close_sc, sizeof(close_sc) - 1, 0));
+    expect(!ux_shortcuts_is_open());
 
     ux_test_end();
 }
@@ -450,11 +483,11 @@ static void t_script_headless_shots(void)
     expect_eq(img4.dpi_y, 144U);
 
     // Hover changes pixels inside the 'open' button, while background stays identical.
-    expect(script_rects_differ(&img1, &img2, r_open));
-    expect(!script_rects_differ(&img1, &img2, make_rect(0, 100, 320, 100)));
+    expect(ux_test_rects_differ(&img1, &img2, r_open));
+    expect(!ux_test_rects_differ(&img1, &img2, make_rect(0, 100, 320, 100)));
 
     // Hiding the toolbar changes pixels in the toolbar panel and leaves it black.
-    expect(script_rects_differ(&img1, &img3, r_panel));
+    expect(ux_test_rects_differ(&img1, &img3, r_panel));
     struct rgba bg = *image_at(&img3, (uint32_t) (r_open.x + 2), (uint32_t) (r_open.y + 2));
     expect_eq(bg.r, 0U);
     expect_eq(bg.g, 0U);
@@ -530,8 +563,8 @@ static void t_script_light_headless(void)
     expect_eq(img1.h, 800U);
 
     // Dragging the torch updates both the rendered lit canvas and torch status text.
-    expect(script_rects_differ(&img1, &img2, r_canvas));
-    expect(script_rects_differ(&img1, &img2, r_status));
+    expect(ux_test_rects_differ(&img1, &img2, r_canvas));
+    expect(ux_test_rects_differ(&img1, &img2, r_status));
 
     // Toggling roof off lets outdoor ambient/sun into the tavern interior and updates the roof button.
     uint32_t tx = (uint32_t) (r_canvas.x + (r_canvas.w * 78) / 100);
@@ -545,7 +578,7 @@ static void t_script_light_headless(void)
     struct rgba glass_on = *image_at(&img2, gx, gy);
     struct rgba glass_off = *image_at(&img3, gx, gy);
     expect_gt((int) glass_off.g, (int) glass_on.g + 20);
-    expect(script_rects_differ(&img2, &img3, r_roof));
+    expect(ux_test_rects_differ(&img2, &img3, r_roof));
 
     // Toggling sun off darkens outdoor lawn, vis on draws overlay, and scale button updates.
     struct rgba lawn_sun = *image_at(
@@ -553,10 +586,10 @@ static void t_script_light_headless(void)
     struct rgba lawn_night = *image_at(
             &img4, (uint32_t) (r_canvas.x + 24), (uint32_t) (r_canvas.y + 24));
     expect_gt((int) lawn_sun.g, (int) lawn_night.g + 40);
-    expect(script_rects_differ(&img3, &img4, r_canvas));
-    expect(script_rects_differ(&img3, &img4, r_sun));
-    expect(script_rects_differ(&img3, &img4, r_vis));
-    expect(script_rects_differ(&img3, &img4, r_scale));
+    expect(ux_test_rects_differ(&img3, &img4, r_canvas));
+    expect(ux_test_rects_differ(&img3, &img4, r_sun));
+    expect(ux_test_rects_differ(&img3, &img4, r_vis));
+    expect(ux_test_rects_differ(&img3, &img4, r_scale));
 }
 
 static bool script_save_shot(const char *path)
@@ -734,18 +767,18 @@ static void t_script_showcase_headless(void)
     require(!image_is_nil(img_fd));
     require(!image_is_nil(img_fd_menu));
 
-    expect(script_rects_differ(&img_insp, &img_tip, make_rect(0, 0, 1280, 800)));
-    expect(script_rects_differ(&img_insp, &img_ctrl, r_shadows));
-    expect(script_rects_differ(&img_insp, &img_ctrl, r_progress));
-    expect(script_rects_differ(&img_insp, &img_ctrl, r_radius));
-    expect(script_rects_differ(&img_insp, &img_lists, r_panel));
-    expect(script_rects_differ(&img_lists, &img_split, r_panel));
-    expect(script_rects_differ(&img_insp, &img_dd, r_dd));
-    expect(script_rects_differ(&img_insp, &img_color, r_cp));
-    expect(script_rects_differ(&img_insp, &img_menu, r_menu));
-    expect(script_rects_differ(&img_dialogs, &img_modal, r_modal));
-    expect(script_rects_differ(&img_dialogs, &img_fd, r_fd));
-    expect(script_rects_differ(&img_fd, &img_fd_menu, r_fd_menu));
+    expect(ux_test_rects_differ(&img_insp, &img_tip, make_rect(0, 0, 1280, 800)));
+    expect(ux_test_rects_differ(&img_insp, &img_ctrl, r_shadows));
+    expect(ux_test_rects_differ(&img_insp, &img_ctrl, r_progress));
+    expect(ux_test_rects_differ(&img_insp, &img_ctrl, r_radius));
+    expect(ux_test_rects_differ(&img_insp, &img_lists, r_panel));
+    expect(ux_test_rects_differ(&img_lists, &img_split, r_panel));
+    expect(ux_test_rects_differ(&img_insp, &img_dd, r_dd));
+    expect(ux_test_rects_differ(&img_insp, &img_color, r_cp));
+    expect(ux_test_rects_differ(&img_insp, &img_menu, r_menu));
+    expect(ux_test_rects_differ(&img_dialogs, &img_modal, r_modal));
+    expect(ux_test_rects_differ(&img_dialogs, &img_fd, r_fd));
+    expect(ux_test_rects_differ(&img_fd, &img_fd_menu, r_fd_menu));
 
     // Confirm modal backdrop dims background regions outside r_modal (e.g. top-left toolbar).
     struct rgba before_px = *image_at(&img_dialogs, 12, 12);
@@ -856,6 +889,7 @@ static void t_script_fuzz(void)
 
 static const struct test_case script_tests[] = {
     test_case(script_primitives_and_pos),
+    test_case(script_shortcuts_and_fn_keys),
     test_case(script_file_and_stdin),
     test_case(script_errors),
     test_case(script_headless_shots),

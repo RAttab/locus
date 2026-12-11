@@ -56,8 +56,8 @@ Read only what your task requires:
 - [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
-- [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), and status logging.
-- [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_str`, focus, and `ui_st` styles.
+- [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), `cmds.toml` command manifest, `~/.locus/config` persistence, `?` shortcut modal, and status logging.
+- [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.
 - [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads.
 - [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
 
@@ -82,6 +82,7 @@ make check                  # Full pre-review gate: all, san, valgrind, and anal
 make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
 make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine/icons_db.{h,c}
+make cmds                   # Regenerate src/ux/ux_cmd_db.{h,c} from src/ux/cmds.toml
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.sh     # Verify all relative Markdown links in docs & skills
 ```

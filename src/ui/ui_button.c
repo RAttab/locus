@@ -102,6 +102,7 @@ struct ui_button ui_button_new(struct ui_button_opts opts)
     btn.w.ops = &ui_button_ops;
     btn.w.id = opts.id;
     btn.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();
+    btn.w.cmd = opts.cmd;
     return btn;
 }
 

@@ -33,6 +33,7 @@ struct ui_button_opts
     bool checked;
     const char *id;
     const char *tooltip;
+    ui_cmd_t cmd;
 };
 
 struct ui_button

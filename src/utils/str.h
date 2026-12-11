@@ -72,6 +72,7 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] bool str_starts_with(struct str s, struct str prefix);
 [[nodiscard]] bool str_ends_with(struct str s, struct str suffix);
 [[nodiscard]] bool str_contains(struct str s, struct str needle);
+[[nodiscard]] bool str_contains_ci(struct str s, struct str needle);
 [[nodiscard]] inline bool str_has_char(struct str s, char c)
 {
     return s.len && memchr(s.str, (unsigned char) c, s.len) != nullptr;
@@ -243,6 +244,9 @@ inline bool str_is_vowel(char c)
 
 inline bool str_is_upper_case(char c) { return c >= 'A' && c <= 'Z'; }
 inline bool str_is_lower_case(char c) { return c >= 'a' && c <= 'z'; }
+inline bool str_is_digit(char c) { return c >= '0' && c <= '9'; }
+inline bool str_is_alpha(char c) { return str_is_upper_case(c) || str_is_lower_case(c); }
+inline bool str_is_alnum(char c) { return str_is_alpha(c) || str_is_digit(c); }
 
 inline char str_upper_case(char c) { return str_is_lower_case(c) ? c - 'a' + 'A' : c; }
 inline char str_lower_case(char c) { return str_is_upper_case(c) ? c - 'A' + 'a' : c; }

@@ -556,6 +556,30 @@ static void t_events_match_and_consume_helpers(void)
     engine_test_end();
 }
 
+static void t_events_function_keys(void)
+{
+    engine_test_begin();
+
+    for (int i = 0; i < 12; ++i) {
+        test_scope("f%d", i + 1);
+        uint16_t exp = (uint16_t) (ev_key_f1 + i);
+        expect_eq(ev_key_translate(GLFW_KEY_F1 + i), exp);
+
+        ev_inject_key(exp, ev_state_down, ev_mods_ctrl);
+        expect(ev_key_press(exp, ev_mods_ctrl));
+        expect_null(ev_next_key(nullptr));
+
+        ev_inject_key(exp, ev_state_repeat, ev_mods_shift);
+        expect(!ev_key_press(exp, ev_mods_shift));
+        expect(ev_key_repeat(exp, ev_mods_shift));
+        expect_null(ev_next_key(nullptr));
+    }
+
+    expect_eq(ev_key_translate(GLFW_KEY_F13), ev_key_nil);
+
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -573,4 +597,5 @@ static const struct test_case events_tests[] = {
     test_case(events_loop_redraw_and_wake),
     test_case(events_button_clicks_tracking),
     test_case(events_match_and_consume_helpers),
+    test_case(events_function_keys),
 };

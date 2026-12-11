@@ -325,13 +325,32 @@ static void t_input_unconsumed_and_guards(void)
     require_not_null(p);
 
     struct ui_input a = ui_input();
+    expect(a.w.text_input);
     ui_layout_build(p) { ui_item(&a, .w = ui_grow(1)); }
 
-    // Escape, Ctrl+S, Alt+A remain unconsumed by ui_input_event().
+    // Unmodified Escape blurs a bare focused ui_input and consumes the key.
     ui_input_focus(&a);
-    input_check_unconsumed_key(test_loc_here(), &a, ev_key_escape, ev_mods_nil);
+    expect_eq(ui_focus_element(), &a.w);
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    expect(!ui_input_event(&a));
+    expect_null(ui_focus_element());
+    expect_null(ev_next_key(nullptr));
+
+    // Modified Escape, Ctrl+S, Alt+A remain unconsumed by ui_input_event().
+    ui_input_focus(&a);
+    input_check_unconsumed_key(test_loc_here(), &a, ev_key_escape, ev_mods_shift);
+    expect_eq(ui_focus_element(), &a.w);
+    input_check_unconsumed_key(test_loc_here(), &a, ev_key_escape, ev_mods_ctrl);
     input_check_unconsumed_key(test_loc_here(), &a, 's', ev_mods_ctrl);
     input_check_unconsumed_key(test_loc_here(), &a, 'a', ev_mods_alt);
+
+    // Escape is left unconsumed by ui_input_event() when an overlay is active.
+    struct ui_dialog *dlg = ui_dialog_alloc_alert("Info", "Overlay active");
+    require_not_null(dlg);
+    ui_dialog_open(dlg);
+    ui_input_focus(&a);
+    input_check_unconsumed_key(test_loc_here(), &a, ev_key_escape, ev_mods_nil);
+    ui_dialog_free(dlg);
 
     // Hidden input ignores key events.
     ui_widget_hide(&a.w);

@@ -148,6 +148,7 @@ static void ui_test_check_scroll(const struct ui_scroll *sc)
 #include "ui/button_test.c"
 #include "ui/checkbox_test.c"
 #include "ui/clipboard_test.c"
+#include "ui/cmd_test.c"
 #include "ui/color_test.c"
 #include "ui/dialog_test.c"
 #include "ui/dropdown_test.c"
@@ -187,6 +188,7 @@ int main(int argc, char **argv)
         test_suite(button),
         test_suite(checkbox),
         test_suite(clipboard),
+        test_suite(cmd),
         test_suite(color),
         test_suite(dialog),
         test_suite(dropdown),

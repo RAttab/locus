@@ -17,7 +17,7 @@ struct ux_toolbar
     struct
     {
         struct ui_panel *panel;
-        struct ui_button new, open, save, showcase, light;
+        struct ui_button new, open, save, showcase, light, shortcuts;
     } ui;
 };
 
@@ -32,19 +32,25 @@ void ux_toolbar_init(struct ux_view_state *state)
             .panel = panel,
             .new = ui_button(
                     .text = "New", .icon = icon_file_new, .variant = ui_btn_toolbar,
-                    .id = "new", .tooltip = "New map"),
+                    .id = "new", .tooltip = "New map", .cmd = ux_cmd_file_new),
             .open = ui_button(
                     .text = "Open", .icon = icon_file_open, .variant = ui_btn_toolbar,
-                    .id = "open", .tooltip = "Open map"),
+                    .id = "open", .tooltip = "Open map", .cmd = ux_cmd_file_open),
             .save = ui_button(
                     .text = "Save", .icon = icon_file_save, .variant = ui_btn_toolbar,
-                    .id = "save", .tooltip = "Save map"),
+                    .id = "save", .tooltip = "Save map", .cmd = ux_cmd_file_save),
             .showcase = ui_button(
                     .text = "Showcase", .icon = icon_showcase, .variant = ui_btn_toolbar,
-                    .id = "showcase", .tooltip = "Toggle widget showcase"),
+                    .id = "showcase", .tooltip = "Toggle widget showcase",
+                    .cmd = ux_cmd_view_showcase),
             .light = ui_button(
                     .text = "Light", .icon = icon_light, .variant = ui_btn_toolbar,
-                    .id = "light", .tooltip = "Toggle lighting preview"),
+                    .id = "light", .tooltip = "Toggle lighting preview",
+                    .cmd = ux_cmd_view_light),
+            .shortcuts = ui_button(
+                    .icon = icon_info, .variant = ui_btn_toolbar,
+                    .id = "shortcuts", .tooltip = "Shortcuts & controls",
+                    .cmd = ux_cmd_help_shortcuts),
         },
     };
 
@@ -56,6 +62,7 @@ void ux_toolbar_init(struct ux_view_state *state)
             ui_spacer();
             ui_item(&tb->ui.showcase);
             ui_item(&tb->ui.light);
+            ui_item(&tb->ui.shortcuts);
         }
     }
 
@@ -86,4 +93,5 @@ static void ux_toolbar_event(void *state)
     (void) ui_button_event(&tb->ui.save);
     if (ui_button_event(&tb->ui.showcase)) ux_toggle(ux_view_showcase);
     if (ui_button_event(&tb->ui.light)) ux_toggle(ux_view_light);
+    if (ui_button_event(&tb->ui.shortcuts)) ux_show(ux_view_shortcuts);
 }

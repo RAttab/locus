@@ -153,6 +153,7 @@ struct ui_tree ui_tree_new(struct ui_tree_opts opts)
 
     tree.w = make_ui_widget(dim_nil());
     tree.w.tabbable = true;
+    tree.w.nav_keys = true;
     tree.w.ops = &ui_tree_ops;
     tree.w.id = opts.id;
     tree.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();

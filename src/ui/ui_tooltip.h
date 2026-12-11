@@ -14,6 +14,7 @@ void ui_tooltip_init(void);
 void ui_tooltip_close(void);
 
 void ui_tooltip_set(struct rect, struct ui_str);
+void ui_tooltip_set_cmd(struct rect, struct ui_str, ui_cmd_t cmd);
 void ui_tooltip_unset(void);
 bool ui_tooltip_active(void);
 struct str ui_tooltip_str(void);

@@ -18,20 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Shortcuts — Command & Keybinding Registry
-
-- **`[design]` Centralized scoped command & keybinding registry (`ux`)**:
-  - Design a scoped shortcut/command registry (global, canvas/tool, and panel
-    scopes) backed by [`ui_shortcut`](../src/ui/ui_shortcut.h) so menus,
-    buttons, and tooltips stay in sync with active bindings.
-  - Specify text-input suppression rules for unmodified keys, conflict
-    detection, `~/.locus/config` user remapping persistence, and a `?` shortcut
-    reference modal.
-  - Settle concrete header spec and follow up with `[neon]` implementation
-    checkpoints.
-
----
-
 ## Editor — Locus Editor Roadmap (Post-Foundation)
 
 *Parked until foundation stages above are complete:*

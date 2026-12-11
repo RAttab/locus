@@ -103,6 +103,7 @@ struct ui_input ui_input_new(struct ui_input_opts opts)
         .max_len = opts.max_len,
     };
     input.w.tabbable = true;
+    input.w.text_input = true;
     input.w.ops = &ui_input_ops;
     input.w.id = opts.id;
     input.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();
@@ -432,6 +433,13 @@ static bool ui_input_handle_key(struct ui_input *input, const struct ev_key *ev)
     bool shift = ev_mods_has(ev->mods, ev_mods_shift);
     switch (ev->c)
     {
+    case ev_key_escape: {
+        if (ev_mods_eq(ev->mods, ev_mods_nil) && !ui_overlay_active()) {
+            ev_consume_key(ev);
+            ui_focus_clear(input);
+        }
+        break;
+    }
     case ev_key_return:    { ev_consume_key(ev); return true; }
     case ev_key_left:      { ev_consume_key(ev); ui_input_event_move(input, -1, shift); break; }
     case ev_key_right:     { ev_consume_key(ev); ui_input_event_move(input, 1, shift); break; }

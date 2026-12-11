@@ -133,6 +133,84 @@ static void t_tooltip_owned_and_lifecycle(void)
     ui_test_end();
 }
 
+static void t_tooltip_cmd_shortcut(void)
+{
+    ui_test_begin();
+
+    struct rect target = make_rect(10, 10, 40, 20);
+
+    // Unknown or nil cmd shows base text and unsets empty tooltip.
+    ui_tooltip_set_cmd(target, ui_str_c("Save"), 999);
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "Save");
+
+    ui_tooltip_set_cmd(target, ui_str_c(""), 999);
+    expect(!ui_tooltip_active());
+    expect_eq(ui_tooltip_str().len, 0U);
+
+    // Registered command appends " (<shortcut>)" or shows "<shortcut>".
+    ui_cmd_t save_cmd = ui_cmd(
+            .name = str_lit("test.save"), .shortcut = make_ui_shortcut('s', ev_mods_ctrl));
+    ui_cmd_t help_cmd = ui_cmd(
+            .name = str_lit("test.help"), .shortcut = make_ui_shortcut('?', ev_mods_nil));
+
+    ui_tooltip_set_cmd(target, ui_str_c("Save"), save_cmd);
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "Save (Ctrl+S)");
+
+    ui_tooltip_set_cmd(target, ui_str_c(""), help_cmd);
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "?");
+
+    // Hovering layout widgets with .cmd resolves shortcut automatically.
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(260, 140), "cmd_tip");
+    require_not_null(p);
+
+    struct ui_button b_tip = ui_button(.text = "Save", .tooltip = "Save project", .cmd = save_cmd);
+    struct ui_button b_only = ui_button(.text = "Help", .cmd = help_cmd);
+    struct ui_button b_nil = ui_button(.text = "None", .cmd = 999);
+    ui_layout_build(p) {
+        ui_row(.gap = 4) {
+            ui_item(&b_tip);
+            ui_item(&b_only);
+            ui_item(&b_nil);
+        }
+    }
+    ui_panel_render(p, make_rect(0, 0, 260, 140));
+    render_clear();
+
+    ev_inject_mouse(ui_test_rect_mid(b_tip.w.r), true);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "Save project (Ctrl+S)");
+    ui_tooltip_render();
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    ev_inject_mouse(ui_test_rect_mid(b_only.w.r), true);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "?");
+
+    ev_inject_mouse(ui_test_rect_mid(b_nil.w.r), true);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    expect(!ui_tooltip_active());
+
+    ui_panel_free(p);
+
+    // Remapping and unbinding updates tooltip formatting dynamically.
+    expect(ui_cmd_bind(save_cmd, make_ui_shortcut(ev_key_f5, ev_mods_nil)));
+    ui_tooltip_set_cmd(target, ui_str_c("Save"), save_cmd);
+    expect_str_eq(ui_tooltip_str().str, "Save (F5)");
+
+    expect(ui_cmd_unbind(save_cmd));
+    ui_tooltip_set_cmd(target, ui_str_c("Save"), save_cmd);
+    expect_str_eq(ui_tooltip_str().str, "Save");
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -142,4 +220,5 @@ static const struct test_case tooltip_tests[] = {
     test_case(tooltip_set_and_unset),
     test_case(tooltip_render),
     test_case(tooltip_owned_and_lifecycle),
+    test_case(tooltip_cmd_shortcut),
 };

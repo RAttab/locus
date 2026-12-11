@@ -72,8 +72,9 @@ textures, and one-shot worker threads.
     `ev_button_release()`, `ev_click()`, `ev_dblclick()`, and
     `ev_consume_all_buttons()`.
   - **Scroll**: `ev_consume_all_scroll()`.
-- `ev_key` normalizes ASCII uppercase to lowercase in `ev->c`; `ev_text`
-  delivers Unicode `uint32_t codepoint` values from GLFW's char callback.
+- `ev_key` normalizes ASCII uppercase to lowercase in `ev->c` and translates
+  `F1`–`F12` (`ev_key_f1`..`ev_key_f12`); `ev_text` delivers Unicode
+  `uint32_t codepoint` values from GLFW's char callback.
 - Calling `ev_consume_*()` clears `it->type = ev_type_nil` so downstream views
   skip consumed input.
 - `ev_mouse_convert()` projects GLFW window coordinates into `engine_area()`

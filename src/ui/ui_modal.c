@@ -55,6 +55,7 @@ static void ui_modal_focus_restore(struct ui_modal *m)
     if (!prev_panel) return;
     if (!ui_focus_panel_exists(prev_panel)) return;
     if (!ui_widget_valid(&prev_panel->w) || !prev_panel->visible) return;
+    if (ui_overlay_has_modal() && ui_overlay_blocks_panel(prev_panel)) return;
 
     ui_focus_panel_acquire(prev_panel);
     if (prev_elem && ui_focus_elem_exists(prev_panel, prev_elem) &&
@@ -186,7 +187,8 @@ bool ui_modal_open(struct ui_modal *m)
     ui_panel_solve(m->panel, ui_modal_center_rect(m));
 
     m->open = ui_overlay_push(ui_overlay_modal, &ui_modal_overlay_ops, m, m->panel);
-    if (!m->open) {
+    if (m->open) ui_panel_focus(m->panel);
+    else {
         ui_panel_hide(m->panel);
         ui_modal_focus_restore(m);
     }

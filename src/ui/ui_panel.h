@@ -48,6 +48,7 @@ struct ui_panel
     struct ui_widget w;
     const struct ui_panel_style *s;
     enum ui_panel_kind kind;
+    ui_scope_t scope;
     bool visible;
     bool closable;
     bool movable;
@@ -83,6 +84,7 @@ locus_alloc(ui_panel_free) struct ui_panel *ui_panel_alloc_framed(struct dim, co
 void ui_panel_resize(struct ui_panel *, struct dim);
 void ui_panel_set_resizable(struct ui_panel *, struct ui_panel_resize_opts);
 void ui_panel_set_title(struct ui_panel *, struct ui_str);
+void ui_panel_set_scope(struct ui_panel *, ui_scope_t);
 void ui_panel_focus(struct ui_panel *);
 void ui_panel_show(struct ui_panel *);
 void ui_panel_hide(struct ui_panel *);

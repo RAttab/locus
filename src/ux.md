@@ -10,12 +10,17 @@ screen slots, overlays, global shortcuts, and status logging.
 
 | File | Role |
 | :--- | :--- |
-| [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux.h`). |
-| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_toolbar.c`, `ux/ux_showcase_ui.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
+| [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux_cmd_db.h`, `ux/ux.h`, `ux/ux_cmd.h`). |
+| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux_cmd_db.c`, `ux/ux.c`, `ux/ux_cmd_cfg.c`, `ux/ux_shortcuts.c`, `ux/ux_toolbar.c`, `ux/ux_showcase_ui.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
 | [`ux/types.h`](ux/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
-| [`ux/ux.h`](ux/ux.h) | Slot/view enums & parsers, `struct ux_view_state` interface, `ux_init`/`ux_close`, visibility, element lookup, logging, and script runner APIs. |
-| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers (including `ui_overlay` hooks), `ux_show`/`hide`/`toggle`, automatic `.id` `ux_elem_rect`/`pos`/`list` lookup, `ux_log*`. |
-| [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save`, `showcase`, `light` buttons via `ui_layout_build`). |
+| [`ux/cmds.toml`](ux/cmds.toml) | Declarative TOML manifest (`[scopes]` + per-scope `[cmds.<scope>]`) of built-in scopes and commands (regenerated via `make cmds` / [`scripts/update-cmds.py`](../scripts/update-cmds.py)). |
+| [`ux/ux_cmd_db.h`](ux/ux_cmd_db.h) / [`.c`](ux/ux_cmd_db.c) | Generated `ux_scope_id`/`ux_cmd_id` enums and `ux_builtin_scopes`/`ux_builtin_scope_views`/`ux_builtin_cmds` tables (do not edit manually). |
+| [`ux/ux.h`](ux/ux.h) | Slot/view enums & parsers, `struct ux_view_state` interface (including `.scope`), `ux_init`/`ux_close`, visibility, element lookup, logging, and script runner APIs. |
+| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers (including `ui_overlay` & `ui_cmd_dispatch` hooks), `ux_init()` view/panel scope binding (`ux_builtin_scope_views`), `ux_show`/`hide`/`toggle` (syncing canvas scopes via `ui_scope_set_canvas()`), automatic `.id` `ux_elem_rect`/`pos`/`list` lookup, `ux_log*`. |
+| [`ux/ux_cmd.h`](ux/ux_cmd.h) | Built-in scope/command seeding (`ux_cmd_init`/`close`), late-registration wrapper (`ux_cmd_add` / `ux_cmd`), `~/.locus/config` persistence API, and `?` shortcut modal controls. |
+| [`ux/ux_cmd_cfg.c`](ux/ux_cmd_cfg.c) | Built-in seeding into `ui_scope`/`ui_cmd` and delta-only `~/.locus/config` `(keybindings ...)` persistence (`ux_cmd_config_path`/`load`/`save`), fixed/hint rejection, unknown-command retention & conflict warnings across late `ux_cmd_add()`, `ui_cmd_epoch()` staleness check, and span-preserving `file_write_atomic()` rewrite. |
+| [`ux/ux_shortcuts.c`](ux/ux_shortcuts.c) | Read-only `?` shortcut reference modal (`ux_shortcuts_init`, `ux_shortcuts_is_open`) shown/hidden via `ux_show`/`ux_hide(ux_view_shortcuts)` with `.panel = nullptr` so `ux_show()` preserves pre-modal focus/scopes, dismissing transient popups before opening, live filter `ui_input`, `All`/`Active`/`Conflicts` `ui_tabs`, 4-column `ui_table`, and conflict summary. |
+| [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save`, `showcase`, `light`, `shortcuts` buttons wired to `ux_cmd_*` via `ui_layout_build`). |
 | [`ux/ux_showcase_ui.c`](ux/ux_showcase_ui.c) | Showcase state struct, fixture tables/populators, widget initialization, and declarative `ui_layout_build` layout for the 3 showcase tabs. |
 | [`ux/ux_showcase.c`](ux/ux_showcase.c) | 3-tab widget showcase panel (`Inspector`, `Lists`, `Dialogs`) docked in `ux_slot_left` by default in `ux_init()`, handling tab/control events, context menus, modals, and element lookup (`ux_showcase_elem*`). |
 | [`ux/ux_light_scene.c`](ux/ux_light_scene.c) | Lighting sandbox scene definition (`ux_light_walls`, procedural tree canopy texture, ground/prop/roof-mask target painting, and `render_light` scene sync). |
@@ -30,6 +35,13 @@ objects and an active slot table `ux.slots[ux_slot_len]`:
 - **Fixed chrome views** (always active, not slot-managed):
   - `ux_view_toolbar`: Full-width top bar (`ui_toolbar_h`).
   - `ux_view_status`: Full-width bottom status bar (`ui_status_h`).
+- **On-demand modal view** (`slots == ux_slot_nil`, `no_auto_show = true`, `panel = nullptr`):
+  - `ux_view_shortcuts`: Read-only `?` shortcut reference modal (toggled via
+    `ux_show(ux_view_shortcuts)` / `ux_hide(ux_view_shortcuts)`, skipped by
+    `ux_reset()` auto-show and dismissed on reset, delegating element lookup
+    via `ui_modal_panel()` when open so `ux_show(ux_view_shortcuts)` preserves
+    pre-modal active scopes and focus, exposing
+    `shortcuts.{modal,filter,tabs,tab_all,tab_active,tab_conflicts,table,summary,close}`).
 - **Dockable slots (`enum ux_slot` bitmask)**:
   - `ux_slot_back` (`1 << 0`): Full-window background canvas (e.g., `ux_view_light`, `ux_view_editor`).
   - `ux_slot_left` (`1 << 3`): Left side panel docked between toolbar and status bar.
@@ -37,7 +49,9 @@ objects and an active slot table `ux.slots[ux_slot_len]`:
 
 Each view populates a `struct ux_view_state`:
 - `state`: Opaque view-owned state pointer.
-- `slots`: Bitmask of `enum ux_slot` positions the view is allowed to occupy (`ux_slot_nil` for fixed chrome).
+- `slots`: Bitmask of `enum ux_slot` positions the view is allowed to occupy (`ux_slot_nil` for fixed chrome or modal views).
+- `scope`: Optional `ui_scope_t` populated automatically in `ux_init()` from `ux_builtin_scope_views[]` (canvas scopes sync via `ui_scope_set_canvas()`; panel scopes bind to `panel->scope` via `ui_panel_set_scope()`).
+- `no_auto_show`: Set `true` for `ux_slot_nil` modal views (`ux_view_shortcuts`) so `ux_reset()` never opens them automatically (and leave `panel = nullptr` so `ux_show()` does not steal pre-modal focus before `fn.show()`).
 - `panel`: Optional `struct ui_panel *` managed automatically on show/hide/event/render.
 - `fn`: Optional callbacks `{ free, show, hide, event, render, elem, elem_list }`.
 
@@ -46,9 +60,9 @@ Each view populates a `struct ux_view_state`:
 `state->panel->w.r`, automatically search `ui_layout_find_id(&state->panel->layout,
 elem)` for visible widgets with `.id`, and fall back to `fn.elem()` for custom
 sub-rects (tabs, canvas, active overlays). `ux_elem_list()` enumerates all
-currently visible element IDs via `ui_layout_list_ids()` plus `fn.elem_list()`. Fixed-chrome views (`slots ==
-ux_slot_nil`) toggle `state->panel` directly in `ux_show()`/`hide()`/`toggle()`
-and are restored by `ux_reset()`.
+currently visible element IDs via `ui_layout_list_ids()` plus `fn.elem_list()`.
+Fixed-chrome views (`slots == ux_slot_nil`) toggle `state->panel` directly in
+`ux_show()`/`hide()`/`toggle()` and are restored by `ux_reset()`.
 
 ## Automation Scripts & Visual Review (`ux/ux_script.c`, `test/ux/captures/`)
 
@@ -77,8 +91,8 @@ first error. Curated headless visual review scripts live in
 | `<pos>` | `(<x> <y>)` or `(pos <view>[.<elem>] [(<dx> <dy>)])` | Logical DIP coordinates, or center of a visible widget (`<view>` alone defaults to `panel`; quotes allowed for `<view>.<elem>`; optional integer offset `(<dx> <dy>)`). |
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button code (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed into `enum ev_mods`. |
-| `<key>` | Printable char symbol/string (`a`, `"-"`, `" "`) or special name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`. |
-| `<view>` | `toolbar` \| `status` \| `editor` \| `showcase` \| `light` | Must be registered in `ux.views[]`. |
+| `<key>` | Printable char symbol/string (`a`, `"-"`, `" "`) or special name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
+| `<view>` | `toolbar` \| `status` \| `editor` \| `showcase` \| `light` \| `shortcuts` | Must be registered in `ux.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be in `ux.views[view].slots`. |
 
 ### Command Reference
@@ -109,7 +123,7 @@ panels consume clicks/keys before the canvas sees them:
 
 | Phase | Order |
 | :--- | :--- |
-| **`ux_event()`** | `ui_tooltip_unset()` -> `ui_overlay_event()` (returns early if `ui_overlay_has_modal()`) -> `ux_event_shortcuts()` (`Alt+<key>`) -> `toolbar` -> `status` -> `slot_left` -> `slot_right` -> `slot_back` |
+| **`ux_event()`** | `ui_tooltip_unset()` -> `ui_overlay_event()` (returns early if `ui_overlay_has_modal()`) -> `ui_cmd_dispatch()` -> `toolbar` -> `status` -> `slot_left` -> `slot_right` -> `slot_back` -> global `view.showcase` / `view.light` / `help.shortcuts` fallback polls |
 | **`ux_render()`** | `slot_back` (base layers) -> `render_layer_push_max()` -> `toolbar`, `status`, `slot_left`, `slot_right` -> `ui_overlay_render()` (popups/modals) -> `render_layer_push_max()` -> `ui_tooltip_render()` |
 
 If a view has an attached `panel`, `ux_event()` runs `ui_panel_event()` before

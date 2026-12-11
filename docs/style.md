@@ -260,7 +260,7 @@ canonical commenting and structure reference for every new or edited shader:
 
 ## Makefile Style
 
-- Separate logical sections (`config`, `top`, `shaders`, `locus`, `test`,
+- Separate logical sections (`config`, `top`, `shaders`, `icons`, `cmds`, `locus`, `test`,
   `valgrind`, `san`, `fuzz`, `afl`, `analyze & check`) with 80-column `# ---...`
   headers.
 - Append flag variables (`WARN_CFLAGS`, `BASE_CFLAGS`, `CFLAGS`, `SAN_CFLAGS`,

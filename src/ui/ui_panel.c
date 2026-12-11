@@ -88,10 +88,20 @@ void ui_panel_set_title(struct ui_panel *panel, struct ui_str title)
     panel->title = title;
 }
 
+void ui_panel_set_scope(struct ui_panel *panel, ui_scope_t scope)
+{
+    assert(panel);
+    if (scope != ui_scope_nil) {
+        const struct ui_scope_info *sp = ui_scope_info(scope);
+        assert(sp && sp->kind == ui_scope_kind_panel);
+    }
+    panel->scope = scope;
+}
+
 void ui_panel_focus(struct ui_panel *panel)
 {
     assert(panel);
-    if (panel->kind != ui_panel_menu && panel->visible)
+    if (panel->kind != ui_panel_menu && panel->visible && !ui_overlay_blocks_panel(panel))
         ui_focus_panel_acquire(panel);
 }
 
@@ -100,7 +110,8 @@ void ui_panel_show(struct ui_panel *panel)
     assert(panel);
     panel->visible = true;
     ui_layout_tree_dirty(&panel->layout);
-    if (panel->kind != ui_panel_menu) ui_focus_panel_acquire(panel);
+    if (panel->kind != ui_panel_menu && !ui_overlay_blocks_panel(panel))
+        ui_focus_panel_acquire(panel);
 }
 
 void ui_panel_hide(struct ui_panel *panel)
