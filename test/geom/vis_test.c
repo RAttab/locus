@@ -25,7 +25,7 @@ static bool vis_test_ray_seg(
 
     _Float128 t1 = (ax * v2y - ay * v2x) / denom;
     _Float128 t2 = (ax * (_Float128) dir.y - ay * (_Float128) dir.x) / denom;
-    if (t1 <= 0 || t2 < -1e-12 || t2 > 1 + 1e-12) return false;
+    if (t1 <= 0 || t2 < -1e-24 || t2 > 1 + 1e-24) return false;
     *out_t = (double) t1;
     return true;
 }
@@ -211,14 +211,16 @@ static size_t vis_test_ray_poly(
     double best_poly = INFINITY;
     uint32_t hit_edge = UINT32_MAX;
     size_t poly_hits = 0;
+    double best_graze = INFINITY;
+    uint32_t graze_edge = UINT32_MAX;
+    size_t graze_hits = 0;
     double t_eps = fmax(1e-9, 1000.0 * coord_eps);
 
     for (uint32_t k = 0; k < len; ++k) {
         double t = 0.0;
         struct pt p0 = pts[k];
         struct pt p1 = pts[(k + 1 == len) ? 0 : (k + 1)];
-        if (pt_dist(origin, p0) <= 1e-9 || pt_dist(origin, p1) <= 1e-9)
-            continue;
+        if (pt_eq(p0, origin) || pt_eq(p1, origin)) continue;
         if (!vis_test_ray_seg(origin, dir, p0, p1, &t)) continue;
 
         struct pt d01 = pt_sub(p1, p0);
@@ -226,10 +228,19 @@ static size_t vis_test_ray_poly(
             pt_dot(pt_sub(origin, p0), d01) > 0.0 &&
             pt_dot(pt_sub(p1, origin), d01) > 0.0;
         if (k != target_idx && t <= t_eps && origin_between &&
-            fabs(pt_orient(p0, p1, origin)) <= coord_eps * pt_dist(p0, p1))
+            fabs(pt_orient(p0, p1, origin)) <= coord_eps * pt_dist(p0, p1)) {
+            if (t < best_graze) { best_graze = t; graze_edge = k; }
+            graze_hits++;
             continue;
+        }
         if (t < best_poly) { best_poly = t; hit_edge = k; }
         poly_hits++;
+    }
+
+    if (poly_hits == 0 && target_idx == UINT32_MAX && graze_hits > 0) {
+        *out_best_t = best_graze;
+        *out_hit_edge = graze_edge;
+        return graze_hits;
     }
 
     *out_best_t = best_poly;
@@ -362,6 +373,10 @@ static void vis_test_check_sweep_rays(
                 expect(!poly_contains(out, q_out));
             continue;
         }
+
+        double best_brute = vis_test_brute_ray(origin, dir, all_segs, all_len);
+        if (isfinite(best_brute) && pt_eq(pt_madd(origin, dir, best_brute), origin))
+            continue;
 
         vis_test_check_ray_match(
                 origin, dir, all_segs, all_len, out, pts, r_len,
@@ -1355,6 +1370,38 @@ static void t_vis_reg_umin_cluster_snap(void)
     vis_check_reg_case(test_loc_here(), orig45, segs45_rev, array_len(segs45_rev), opts45);
 }
 
+static void t_vis_reg_apex_close_hit(void)
+{
+    // AFL++ round 1 (vis_fuzz id:000001): diagonal wall ~2.1e-14 from origin
+    // produces a valid u_max cone-boundary hit within eps2 of origin while
+    // max_coord = 50; vis_ring_dedup_close() must compare against apex with
+    // pt_eq() rather than eps2 so the covered cone sector is not deleted.
+    struct pt orig = make_pt(-199.80920282356882, -140.46820849178604);
+    struct vis_opts opts = {
+        .bounds = make_bbox(
+                -234.0310141796063, -140.4852035633844,
+                -150.98504151842178, -110.40619940944592),
+        .dir = 0.22175948143820357,
+        .spread = 2.3162847222639682,
+        .tol = 0.5,
+    };
+    struct vis_seg segs[] = {
+        { make_pt(-169.80920282356882, -110.46820849178604), make_pt(-191.68420282356885, -132.34320849178604) },
+        { make_pt(-191.68420282356885, -132.34320849178604), make_pt(-207.30920282356885, -147.96820849178604) },
+        { make_pt(-207.30920282356885, -147.96820849178604), make_pt(-216.68420282356885, -157.34320849178604) },
+        { make_pt(-216.68420282356885, -157.34320849178604), make_pt(-219.80920282356885, -160.46820849178604) },
+        { make_pt(-219.80920282356885, -160.46820849178604), make_pt(-216.68420282356885, -157.34320849178604) },
+        { make_pt(-216.68420282356885, -157.34320849178604), make_pt(-207.30920282356885, -147.96820849178604) },
+        { make_pt(-207.30920282356885, -147.96820849178604), make_pt(-191.68420282356885, -132.34320849178604) },
+        { make_pt(-191.68420282356885, -132.34320849178604), make_pt(-169.80920282356882, -110.46820849178604) },
+        { make_pt(-189.80920282356882, -110.46820849178604), make_pt(-159.80920282356882, -110.46820849178604) },
+        { make_pt(-159.80920282356882, -110.46820849178604), make_pt(-159.80920282356882, -80.468208491786044) },
+        { make_pt(-159.80920282356882, -80.468208491786044), make_pt(-189.80920282356882, -80.468208491786044) },
+        { make_pt(-189.80920282356882, -80.468208491786044), make_pt(-189.80920282356882, -110.46820849178604) },
+    };
+    vis_check_reg_case(test_loc_here(), orig, segs, array_len(segs), opts);
+}
+
 static void t_vis_regressions_afl(void)
 {
     t_vis_reg_half_cones();
@@ -1372,6 +1419,7 @@ static void t_vis_regressions_afl(void)
     t_vis_reg_hot_cluster_converge();
     t_vis_reg_umin_dedup_flags();
     t_vis_reg_umin_cluster_snap();
+    t_vis_reg_apex_close_hit();
 }
 
 static void t_vis_errors_and_split_budget(void)

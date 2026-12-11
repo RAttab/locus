@@ -670,6 +670,52 @@ static void t_focus_disabled_widgets(void)
     ui_test_end();
 }
 
+static void t_focus_rebuild_detach_and_cycle(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(180, 180), "rebuild");
+    require_not_null(p);
+
+    struct ui_button b1 = ui_button(.text = "b1");
+    struct ui_button b2 = ui_button(.text = "b2");
+    struct ui_button b3 = ui_button(.text = "b3");
+
+    ui_node box = ui_node_nil;
+    ui_layout_build(p) {
+        ui_col(.gap = 4, .handle = &box) {
+            ui_item(&b1);
+        }
+        ui_item(&b2);
+    }
+
+    ui_panel_focus(p);
+    ui_focus_acquire(p, &b1.w);
+    focus_check_active(test_loc_here(), p, &b1.w);
+
+    // Emptying first box detaches b1 and clears its focus/panel links.
+    ui_layout_rebuild(&p->layout, box) {}
+    expect_null(b1.w.tree);
+    expect_null(b1.w.panel);
+    expect_eq(b1.w.node, ui_node_nil);
+    focus_check_active(test_loc_here(), p, nullptr);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &b2.w);
+
+    // Repopulating the empty first box puts b3 ahead of tail b2 in layout cycle order.
+    ui_layout_rebuild(&p->layout, box) {
+        ui_item(&b3);
+    }
+    ui_focus_reset();
+    ui_panel_focus(p);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &b3.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &b2.w);
+    focus_check_cycle(test_loc_here(), p, false, true, p, &b3.w);
+
+    ui_button_free(&b1);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
 
 constexpr size_t focus_fuzz_max_panels = 4;
 constexpr size_t focus_fuzz_max_widgets = 14;
@@ -1540,11 +1586,9 @@ static void focus_fuzz_op_layout_rebuild(
     }
 
     size_t dst = 0;
-    size_t insert_at = p->reg_len;
     for (size_t i = 0; i < p->reg_len; ++i) {
         size_t wi = p->reg[i];
         if (focus_fuzz_box_in_subtree(p, s->widgets[wi].box_ix, 0)) {
-            if (insert_at == p->reg_len) insert_at = dst;
             focus_fuzz_clear(s, (int) wi);
             if (s->modal_saved_elem == (int) wi) s->modal_saved_elem = -1;
             focus_fuzz_free_widget_slot(&s->widgets[wi]);
@@ -1568,11 +1612,10 @@ static void focus_fuzz_op_layout_rebuild(
     }
 
     if (added_len) {
-        if (insert_at > p->reg_len) insert_at = p->reg_len;
-        memmove(&p->reg[insert_at + added_len], &p->reg[insert_at],
-                (p->reg_len - insert_at) * sizeof(p->reg[0]));
+        // boxes[0].node is always the first child of root, before tail widgets.
+        memmove(&p->reg[added_len], &p->reg[0], p->reg_len * sizeof(p->reg[0]));
         for (size_t i = 0; i < added_len; ++i)
-            p->reg[insert_at + i] = added[i];
+            p->reg[i] = added[i];
         p->reg_len += added_len;
     }
 
@@ -1867,5 +1910,6 @@ static const struct test_case focus_tests[] = {
     test_case(focus_cycle_hidden_panel),
     test_case(focus_cycle_collapsible_section),
     test_case(focus_disabled_widgets),
+    test_case(focus_rebuild_detach_and_cycle),
     test_fuzz_case(focus_fuzz),
 };

@@ -120,7 +120,7 @@ static void t_render_layer_stack(void)
     expect_eq(pass->layers.top, 1);
     render_layer_pop();
 
-    // Reach layer 31 via render_layer_push_max() after max == 31, and via push(render_layer_cap).
+    // Reach top layer via render_layer_push_max() after max == cap - 1, and via push(render_layer_cap).
     render_layer p31 = render_layer_push(render_layer_cap - 1);
     expect_eq(p31, 0);
     expect_eq(pass->layers.top, render_layer_cap - 1);
@@ -1354,7 +1354,7 @@ static void t_render_prim_options_gl(void)
     const struct rgba blue = make_rgba(0, 0, 255, 255);
     const struct rgba white = make_rgba(255, 255, 255, 255);
 
-    // 1. Rotated rect, NaN angle guard, stroke-only rect, and layer 31 reachability.
+    // 1. Rotated rect, NaN angle guard, stroke-only rect, and top layer reachability.
     render_target_begin(rt, blue);
     render_layer l = render_layer_push(render_layer_cap);
     // Horizontal 40x8 rect centered at (32, 32) rotated 90 deg -> vertical 8x40.
@@ -1365,7 +1365,7 @@ static void t_render_prim_options_gl(void)
     render_rect(l, make_rect(72, 12, 40, 40), (struct render_rect_opts) {
         .fill = rgba_nil(), .stroke = green, .stroke_width = 3.0f,
     });
-    // Layer 31 overwrites layer 0; NaN angle falls back to unrotated.
+    // Top layer overwrites layer 0; NaN angle falls back to unrotated.
     render_rect(l, make_rect(12, 76, 20, 20), (struct render_rect_opts) { .fill = red });
     render_rect(l + render_layer_cap - 1, make_rect(12, 76, 20, 20), (struct render_rect_opts) {
         .fill = green, .angle = NAN,

@@ -1026,6 +1026,65 @@ static void t_tri_precision_and_bridging_regression(void)
         expect(poly_triangulate(&p, &mesh));
         tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-9, true);
     }
+
+    // 18. Hole rightmost vertex K touching the interior of a diagonal outer
+    //     edge (P -> Q) at rational coordinates whose normalized ray intersection
+    //     rounds 1-2 ULPs left of K.x: tri_find_hole_edge_touch() must splice K
+    //     into (P -> Q) instead of returning tri_nil and silently dropping the hole.
+    {
+        static const struct pt c0_outer[] = {
+            { 100.0, 0.0 }, { 10.0, 70.0 }, { 0.0, 0.0 },
+        };
+        static const struct pt c0_hole[] = {
+            { 20.0, 20.0 }, { 20.0, 40.0 }, { 430.0 / 7.0, 30.0 },
+        };
+        static const struct pt c1_outer[] = {
+            { 80.0, 0.0 }, { 10.0, 90.0 }, { 0.0, 0.0 },
+        };
+        static const struct pt c1_hole[] = {
+            { 15.0, 20.0 }, { 15.0, 45.0 }, { 163.0 / 3.0, 33.0 },
+        };
+        const struct {
+            const struct pt *outer;
+            const struct pt *hole;
+        } cases[] = {
+            { c0_outer, c0_hole },
+            { c1_outer, c1_hole },
+        };
+        for (size_t i = 0; i < array_len(cases); ++i) {
+            locus_cleanup(poly_free) struct poly p = {0};
+            poly_add_ring(&p, cases[i].outer, 3, poly_ring_outer);
+            poly_add_ring(&p, cases[i].hole, 3, poly_ring_hole);
+
+            locus_cleanup(mesh_free) struct mesh mesh = {0};
+            expect(poly_triangulate(&p, &mesh));
+            tri_check_valid_mesh(test_loc_here(), &p, &mesh, true, 1e-6, true);
+        }
+    }
+
+    // 19. AFL++ round 1 (tri_fuzz id:000000): hairline polygon near 2^31 whose
+    //     half_span / 2^30 is smaller than world double ULP; poly_clean() must
+    //     use a power-of-2 ULP-safe bool_grid so unquantization stays 0-ULP exact
+    //     and does not fold edges or invert centroid containment.
+    {
+        static const struct pt pts[] = {
+            { 2147483897.0196061, 2147483897.019608 },
+            { 2147483896.9525871, 2147483308.8944631 },
+            { 2147483897.0195827, 2147483459.6416781 },
+            { 2147483897.0196061, 2147483897.019608 },
+            { 2147483897.0193462, 2147483308.7846918 },
+            { 2147483897.019608, 2147483897.019608 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        locus_cleanup(poly_free) struct poly clean = {0};
+        poly_add_ring(&p, pts, array_len(pts), poly_ring_outer);
+        expect(poly_clean(&p, &clean));
+        expect_gt(clean.rings.len, 0U);
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        expect(poly_triangulate(&clean, &mesh));
+        tri_check_valid_mesh(test_loc_here(), &clean, &mesh, true, 1e-2, true);
+    }
 }
 
 

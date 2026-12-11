@@ -138,7 +138,7 @@ static void bool_ring_strip_collinear(bool_rpt_arr *scratch, bool *changed)
 
 static void bool_emit_simple_ring(
         const struct bool_ring_pt *pts, size_t len,
-        struct geom_norm norm,
+        struct bool_grid grid,
         bool_rpt_arr *scratch,
         struct poly *out)
 {
@@ -166,7 +166,7 @@ static void bool_emit_simple_ring(
     size_t idx = out->rings.len - 1;
     arr_reserve(&out->verts, prev_verts + scratch->len);
     for (size_t i = 0; i < scratch->len; ++i)
-        arr_push(&out->verts, bool_unquantize_pt(scratch->v[i].pt, norm));
+        arr_push(&out->verts, bool_unquantize_pt(scratch->v[i].pt, grid));
     out->rings.v[idx].len = (uint32_t) scratch->len;
 
     // Guard against sub-ULP grid slivers whose exact integer area2 is non-zero
@@ -229,7 +229,7 @@ static void bool_walk_contour(
         bool_loop_arr *stk,
         bool_rpt_arr *ring_buf,
         bool_rpt_arr *strip_buf,
-        struct geom_norm norm,
+        struct bool_grid grid,
         struct poly *out)
 {
     arr_clear(stk);
@@ -246,7 +246,7 @@ static void bool_walk_contour(
         if (prev_pos != bool_nil) {
             bool_extract_loop_cycle(stk, prev_pos, seen_pos, ring_buf);
             stk->len = prev_pos + 1;
-            bool_emit_simple_ring(ring_buf->v, ring_buf->len, norm, strip_buf, out);
+            bool_emit_simple_ring(ring_buf->v, ring_buf->len, grid, strip_buf, out);
         }
         else {
             seen_pos->v[uid] = (uint32_t) stk->len;
@@ -262,7 +262,7 @@ static void bool_walk_contour(
 
     if (stk->len >= 3) {
         bool_extract_loop_cycle(stk, 0, nullptr, ring_buf);
-        bool_emit_simple_ring(ring_buf->v, ring_buf->len, norm, strip_buf, out);
+        bool_emit_simple_ring(ring_buf->v, ring_buf->len, grid, strip_buf, out);
     }
     for (size_t k = 0; k < stk->len; ++k)
         seen_pos->v[stk->v[k].vid] = bool_nil;
@@ -274,7 +274,7 @@ static void bool_walk_contour(
 // See algos/booleans.html (3. Phase 3 — Chaining Kept Segments into Clean struct poly Rings).
 static void bool_chain_contours(
         bool_dir_arr *edges,
-        struct geom_norm norm,
+        struct bool_grid grid,
         struct poly *out)
 {
     if (!edges->len) return;
@@ -296,6 +296,6 @@ static void bool_chain_contours(
         if (edges->v[start_e].used) continue;
         bool_walk_contour(
                 edges, start_e, &is_pinch, &seen_pos, &stk,
-                &ring_buf, &strip_buf, norm, out);
+                &ring_buf, &strip_buf, grid, out);
     }
 }

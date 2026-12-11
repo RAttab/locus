@@ -36,6 +36,12 @@ static void ui_section_op_render(struct ui_widget *w)
     ui_section_render((struct ui_section *) w);
 }
 
+static void ui_section_op_detach(struct ui_widget *w)
+{
+    struct ui_section *sec = (struct ui_section *) w;
+    sec->content = ui_node_nil;
+}
+
 static void ui_section_op_free(struct ui_widget *w)
 {
     ui_section_free((struct ui_section *) w);
@@ -45,6 +51,7 @@ static const struct ui_widget_ops ui_section_ops = {
     .measure = ui_section_op_measure,
     .event = ui_section_op_event,
     .render = ui_section_op_render,
+    .detach = ui_section_op_detach,
     .free = ui_section_op_free,
 };
 

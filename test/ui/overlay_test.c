@@ -241,6 +241,67 @@ static void t_overlay_clear_dismisses_top_down(void)
     ui_test_end();
 }
 
+static void t_overlay_deep_stack_render(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *bg = ui_panel_alloc_framed(make_dim(400, 300), "bg");
+    require_not_null(bg);
+    struct ui_slider sl = ui_slider(.value = 0.5, .min = 0.0, .max = 1.0);
+    struct ui_color col = ui_color(.value = make_rgba(0xE8, 0x9F, 0x3C, 0xFF), .alpha = true);
+    ui_layout_build(bg) {
+        ui_item(&sl, .w = ui_grow(1));
+        ui_item(&col);
+    }
+
+    // First render populates col.r so its swatch opens a color popover.
+    render_clear();
+    ui_panel_render(bg, make_rect(20, 20, 400, 300));
+    ui_test_check_render_flush(test_loc_here());
+
+    struct rect sw = ui_color_swatch_rect(&col);
+    require(!rect_is_nil(sw));
+    ev_inject_mouse(ui_test_rect_mid(sw), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_color_event(&col);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_color_event(&col);
+    ev_inject_reset();
+    expect(ui_color_is_open(&col));
+
+    // Stack up to ui_overlay_cap overlays (color popover + menu + 6 modals) and render.
+    int menu_owner = 0;
+    ui_menu_begin(&menu_owner, make_pos(80, 80));
+    ui_menu_item(1, .text = "Item");
+    ui_menu_open();
+    expect(ui_menu_is_open(&menu_owner));
+
+    struct ui_dialog *dlgs[ui_overlay_cap - 2] = {0};
+    for (size_t i = 0; i < array_len(dlgs); ++i) {
+        dlgs[i] = ui_dialog_alloc_confirm("Confirm", "Proceed?", "OK");
+        require_not_null(dlgs[i]);
+        ui_dialog_open(dlgs[i]);
+        expect(ui_dialog_is_open(dlgs[i]));
+    }
+
+    ui_tooltip_set(make_rect(10, 10, 40, 20), ui_str_c("Tip"));
+
+    render_clear();
+    ui_panel_render(bg, make_rect(20, 20, 400, 300));
+    ui_overlay_render();
+    ui_tooltip_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    for (size_t i = array_len(dlgs); i > 0; --i)
+        ui_dialog_free(dlgs[i - 1]);
+    ui_menu_close_popup();
+    ui_overlay_clear();
+    ui_tooltip_unset();
+    ui_panel_free(bg);
+    ui_test_check_teardown(test_loc_here());
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -251,4 +312,5 @@ static const struct test_case overlay_tests[] = {
     test_case(overlay_modal_blocks_input_and_renders),
     test_case(overlay_clamp_popup),
     test_case(overlay_clear_dismisses_top_down),
+    test_case(overlay_deep_stack_render),
 };

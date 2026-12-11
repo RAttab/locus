@@ -129,7 +129,7 @@ textures, and one-shot worker threads.
   `render_poly`, `render_path`), `render_text.c` (text), and `render_target.c`
   (offscreen FBOs).
 - Maintains up to `render_pass_cap` (`4`) nested `render_pass` slots, each with
-  `32` layers (`pass->buf[layer]`) storing `gpu_quad` instances (64 bytes, SSBO
+  `128` layers (`pass->buf[layer]`) storing `gpu_quad` instances (64 bytes, SSBO
   `binding = 0`), `gpu_mesh_vert`/`uint32_t` mesh geometry (VBO/EBO), and
   coalesced `render_cmd` ranges (`render_cmd_quad_prim`, `render_cmd_quad_tex`,
   `render_cmd_quad_font`, `render_cmd_mesh`, `render_cmd_light_composite`). Consecutive commands coalesce only

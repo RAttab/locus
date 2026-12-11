@@ -771,6 +771,116 @@ static void t_bool_snap_round_regression(void)
         expect(poly_clean(&b, &cb));
         bool_check_algebra(test_loc_here(), &ca, &cb, 1e-2);
     }
+
+    // AFL++ round 1 (bool_fuzz id:000007 / id:000014): large ~1e9 multi-ring
+    // boolean operations and hairline triangles must preserve exact binary64
+    // grid alignment across repeated poly_clean(&u, &u2) calls.
+    {
+        static const struct pt b0[] = {
+            { 972803166.15712941, 972803176.15712941 },
+            { 972803216.15712941, 972803176.15712941 },
+            { 972803216.15712941, 972803236.15712941 },
+            { 972803166.15712941, 972803236.15712941 },
+        };
+        static const struct pt b1[] = {
+            { 972803256.15712941, 972803266.15712941 },
+            { 972803116.15712941, 972803136.15712941 },
+            { 972803256.15712941, 972803256.15712941 },
+            { 972803256.15712941, 972803306.15712941 },
+            { 972803106.15712941, 972803256.15712941 },
+            { 972803166.15712941, 972803306.15712941 },
+            { 972803196.15712941, 972803196.15712941 },
+            { 972803276.15712941, 972803276.15712941 },
+            { 972803226.15712941, 972803226.15712941 },
+        };
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly cb = {0};
+        poly_add_ring(&b, b0, array_len(b0), poly_ring_outer);
+        poly_add_ring(&b, b1, array_len(b1), poly_ring_outer);
+        expect(poly_clean(&b, &cb));
+        bool_check_algebra(test_loc_here(), &a, &cb, 1e-3);
+    }
+
+    // AFL++ round 1 (bool_fuzz id:000014) at ~1e9 with both outer and hole
+    // re-cleaned under poly_clean() idempotency and triangulation area check.
+    {
+        static const struct pt u0[] = {
+            { 997087822.02268887, 997087822.02268887 },
+            { 997087817.85602236, 997087830.35602236 },
+            { 997087822.02268887, 997087832.02268887 },
+        };
+        static const struct pt u1[] = {
+            { 997087702.02268887, 997087702.02268887 },
+            { 997087822.02268887, 997087822.02268887 },
+            { 997087832.02268887, 997087832.02268887 },
+            { 997087852.02268887, 997087852.02268887 },
+            { 997087852.02268887, 997087892.02268887 },
+            { 997087712.02268887, 997087852.02268887 },
+            { 997087771.14033604, 997087812.61092424 },
+        };
+        static const struct pt u2[] = {
+            { 997087832.02268887, 997087772.02268887 },
+            { 997087882.02268887, 997087772.02268887 },
+            { 997087882.02268887, 997087832.02268887 },
+            { 997087832.02268887, 997087832.02268887 },
+        };
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly ca = {0};
+        poly_add_ring(&a, u0, array_len(u0), poly_ring_hole);
+        poly_add_ring(&a, u1, array_len(u1), poly_ring_outer);
+        poly_add_ring(&a, u2, array_len(u2), poly_ring_outer);
+        expect(poly_clean(&a, &ca));
+        bool_check_algebra(test_loc_here(), &ca, &b, 1e-3);
+    }
+
+    // AFL++ round 1 (bool_fuzz id:000000): raw quad cleaning down to a tiny
+    // upper hairline triangle must keep exact dyadic grid alignment so a second
+    // poly_bool/poly_clean pass over its shrunk bbox does not shift area.
+    {
+        static const struct pt q[] = {
+            { 24.124348958333343, 13.089192708333343 },
+            { 13.333333333333343, 13.333333333334792 },
+            { 13.333333333333343, -124.16666666666667 },
+            { 13.330090843567945, 13.333333333333343 },
+        };
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly ca = {0};
+        poly_add_ring(&a, q, array_len(q), poly_ring_hole);
+        expect(poly_clean(&a, &ca));
+        bool_check_algebra(test_loc_here(), &ca, &b, 3.9e-9);
+    }
+
+    // AFL++ round 1 (bool_fuzz id:000019): two ~1e9 rings touching near a
+    // shifted corner must keep identical ring topology across poly_clean(&u, &u2).
+    {
+        static const struct pt r0[] = {
+            { 997148242.07522666, 997148182.07522666 },
+            { 997148292.07522666, 997148182.07522666 },
+            { 997148292.07522666, 997148242.07522666 },
+            { 997148242.07522666, 997148242.07522666 },
+        };
+        static const struct pt r1[] = {
+            { 997148212.07522666, 997148272.07522666 },
+            { 997148112.07522666, 997148112.07522666 },
+            { 997148262.07522666, 997148262.07522666 },
+            { 997148122.07522666, 997148302.07522666 },
+            { 997148172.07522666, 997148312.07522666 },
+            { 997148262.07522666, 997148262.07522666 },
+            { 997148262.07522666, 997148262.07522666 },
+            { 997148262.07522666, 997148252.07522666 },
+            { 997148282.07522666, 997148232.07522666 },
+        };
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly cb = {0};
+        poly_add_ring(&b, r0, array_len(r0), poly_ring_outer);
+        poly_add_ring(&b, r1, array_len(r1), poly_ring_outer);
+        expect(poly_clean(&b, &cb));
+        bool_check_algebra(test_loc_here(), &a, &cb, 1e-3);
+    }
 }
 
 

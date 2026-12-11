@@ -53,14 +53,14 @@ static void bool_expand_poly_bounds(
     }
 }
 
-static bool bool_poly_norm(
-        const struct poly *a, const struct poly *b, struct geom_norm *norm)
+static bool bool_poly_grid(
+        const struct poly *a, const struct poly *b, struct bool_grid *grid)
 {
     bool any = false;
     struct bbox bb = bbox_nil();
     bool_expand_poly_bounds(a, &bb, &any);
     bool_expand_poly_bounds(b, &bb, &any);
-    return geom_norm_from_bbox(bb, any, norm);
+    return bool_grid_from_bbox(bb, any, grid);
 }
 
 static bool poly_bool_exec(
@@ -81,15 +81,15 @@ static bool poly_bool_exec(
         return true;
     }
 
-    struct geom_norm norm = {0};
-    if (!bool_poly_norm(a, b, &norm)) {
+    struct bool_grid grid = {0};
+    if (!bool_poly_grid(a, b, &grid)) {
         poly_clear(out);
         return true;
     }
 
     locus_cleanup(arr_cleanup) bool_seg_arr segs = {0};
-    bool_emit_poly_segs(a, 0, norm, &segs);
-    bool_emit_poly_segs(b, 1, norm, &segs);
+    bool_emit_poly_segs(a, 0, grid, &segs);
+    bool_emit_poly_segs(b, 1, grid, &segs);
     if (!segs.len) {
         poly_clear(out);
         return true;
@@ -109,7 +109,7 @@ static bool poly_bool_exec(
     bool_classify_sweep(&segs, op, &dir_edges);
 
     locus_cleanup(poly_free) struct poly tmp = {0};
-    bool_chain_contours(&dir_edges, norm, &tmp);
+    bool_chain_contours(&dir_edges, grid, &tmp);
 
     poly_free(out);
     *out = tmp;

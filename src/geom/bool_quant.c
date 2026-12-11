@@ -126,22 +126,79 @@ struct bool_ring_tmp
 };
 typedef arr(struct bool_ring_tmp) bool_ring_tmp_arr;
 
-static inline struct bool_pt bool_quantize_pt(struct pt p, struct geom_norm norm)
+struct bool_grid
 {
-    struct pt n = geom_norm_pt(norm, p);
-    double sx = n.x * (double) bool_grid_max;
-    double sy = n.y * (double) bool_grid_max;
+    struct pt center;
+    double step;
+    double inv_step;
+};
+
+static inline double bool_grid_scale(double v, struct bool_grid g)
+{
+    return (g.inv_step > 0.0) ? (v * g.inv_step) : (v / g.step);
+}
+
+static bool bool_grid_from_bbox(
+        struct bbox bb, bool any, struct bool_grid *out)
+{
+    if (!any || !out || !bbox_finite(bb)) return false;
+
+    struct pt mid = bbox_center(bb);
+    struct pt half = bbox_half(bb);
+    double half_span = fmax(half.x, half.y);
+    if (!f64_is_pos(half_span) || !pt_finite(mid) || !pt_finite(half))
+        return false;
+
+    double max_abs = fmax(
+            fmax(fabs(bb.x0), fabs(bb.x1)),
+            fmax(fabs(bb.y0), fabs(bb.y1)));
+
+    int span_exp = ilogb(half_span);
+    int step_exp = span_exp - 29;
+    if (half_span > ldexp((double) (bool_grid_max - 4), step_exp))
+        step_exp++;
+
+    // Keep grid step a power of two >= 4*ULP at max_abs so unquantizing
+    // center + q * step is exact in binary64 (0-ULP rounding) and distinct
+    // grid vertices never collapse or flip orientation in world coordinates.
+    if (max_abs > 0.0) {
+        int max_exp = ilogb(max_abs);
+        int ulp_exp = max_exp - 50;
+        if (half_span < ldexp(16.0, ulp_exp))
+            ulp_exp = max_exp - 51;
+        if (step_exp < ulp_exp) step_exp = ulp_exp;
+    }
+
+    double step = ldexp(1.0, step_exp);
+    if (!f64_is_pos(step)) return false;
+    double inv_step = (step_exp >= -1020) ? ldexp(1.0, -step_exp) : 0.0;
+    if (inv_step > 0.0 && !isfinite(inv_step)) return false;
+
+    struct bool_grid g = { .step = step, .inv_step = inv_step };
+    double cx = nearbyint(bool_grid_scale(mid.x, g)) * step;
+    double cy = nearbyint(bool_grid_scale(mid.y, g)) * step;
+    if (!f64_all_finite(cx, cy)) return false;
+
+    g.center = make_pt(cx, cy);
+    *out = g;
+    return true;
+}
+
+static inline struct bool_pt bool_quantize_pt(struct pt p, struct bool_grid grid)
+{
+    double sx = bool_grid_scale(p.x - grid.center.x, grid);
+    double sy = bool_grid_scale(p.y - grid.center.y, grid);
     return (struct bool_pt) {
         .x = i64_clamp(llround(sx), -bool_grid_max, bool_grid_max),
         .y = i64_clamp(llround(sy), -bool_grid_max, bool_grid_max),
     };
 }
 
-static inline struct pt bool_unquantize_pt(struct bool_pt p, struct geom_norm norm)
+static inline struct pt bool_unquantize_pt(struct bool_pt p, struct bool_grid grid)
 {
     return make_pt(
-            norm.center.x + ((double) p.x / (double) bool_grid_max) * norm.half_span,
-            norm.center.y + ((double) p.y / (double) bool_grid_max) * norm.half_span);
+            grid.center.x + (double) p.x * grid.step,
+            grid.center.y + (double) p.y * grid.step);
 }
 
 static struct pt bool_qring_interior_pt(const struct bool_pt *pts, uint32_t len)
@@ -173,7 +230,7 @@ static bool bool_qring_ray_contains(
 static void bool_quantize_ring(
         const struct poly *poly,
         struct poly_ring r,
-        struct geom_norm norm,
+        struct bool_grid grid,
         bool_pt_arr *qpts,
         bool_ring_tmp_arr *meta)
 {
@@ -181,7 +238,7 @@ static void bool_quantize_ring(
 
     size_t off = qpts->len;
     for (uint32_t j = 0; j < r.len; ++j) {
-        struct bool_pt qp = bool_quantize_pt(poly->verts.v[r.off + j], norm);
+        struct bool_pt qp = bool_quantize_pt(poly->verts.v[r.off + j], grid);
         if (qpts->len > off && bool_pt_eq(qpts->v[qpts->len - 1], qp)) continue;
         arr_push(qpts, qp);
     }
@@ -245,7 +302,7 @@ static void bool_resolve_qring_holes(
 static void bool_emit_poly_segs(
         const struct poly *poly,
         int poly_idx,
-        struct geom_norm norm,
+        struct bool_grid grid,
         bool_seg_arr *segs)
 {
     if (!poly || !poly->rings.len) return;
@@ -255,7 +312,7 @@ static void bool_emit_poly_segs(
     arr_reserve(&meta, poly->rings.len);
 
     for (size_t i = 0; i < poly->rings.len; ++i)
-        bool_quantize_ring(poly, poly->rings.v[i], norm, &qpts, &meta);
+        bool_quantize_ring(poly, poly->rings.v[i], grid, &qpts, &meta);
 
     bool_resolve_qring_holes(qpts.v, meta.v, meta.len);
 

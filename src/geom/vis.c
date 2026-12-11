@@ -412,12 +412,14 @@ static bool vis_ring_dedup_close(
         return changed;
     }
 
-    while (w > 0 && vis_pts_close(pts->v[w - 1], apex, eps2)) {
+    // Never collapse distinct cone-boundary ray hits onto apex by eps2: doing so
+    // swings the adjacent wall edge onto origin and drops the covered cone wedge.
+    while (w > 0 && pt_eq(pts->v[w - 1], apex)) {
         w--;
         changed = true;
     }
     pts->len = w;
-    if (pts->len > 0 && vis_pts_close(pts->v[0], apex, eps2)) {
+    while (pts->len > 0 && pt_eq(pts->v[0], apex)) {
         arr_erase(pts, 0);
         changed = true;
     }

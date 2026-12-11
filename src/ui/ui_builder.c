@@ -50,6 +50,15 @@ static void ui_layout_append_child(
     }
 }
 
+static void ui_layout_detach_widget(struct ui_widget *w)
+{
+    if (!ui_widget_valid(w)) return;
+    if (w->ops && w->ops->detach) w->ops->detach(w);
+    w->tree = nullptr;
+    w->panel = nullptr;
+    w->node = ui_node_nil;
+}
+
 static void ui_layout_detach_subtree(struct ui_layout_tree *tree, ui_node ix)
 {
     if (ix == ui_node_nil) return;
@@ -64,19 +73,11 @@ static void ui_layout_detach_subtree(struct ui_layout_tree *tree, ui_node ix)
     }
 
     if (n->kind == ui_node_item && n->ref.widget) {
-        struct ui_widget *w = n->ref.widget;
-        if (ui_widget_valid(w)) {
-            w->tree = nullptr;
-            w->node = ui_node_nil;
-        }
+        ui_layout_detach_widget(n->ref.widget);
         n->ref.widget = nullptr;
     }
     if (n->ref.scroll) {
-        struct ui_scroll *sc = n->ref.scroll;
-        if (ui_widget_valid(&sc->w)) {
-            sc->w.tree = nullptr;
-            sc->w.node = ui_node_nil;
-        }
+        ui_layout_detach_widget(&n->ref.scroll->w);
         n->ref.scroll = nullptr;
     }
     n->ref.rect = nullptr;

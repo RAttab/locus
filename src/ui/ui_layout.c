@@ -21,6 +21,8 @@ static inline ui_node ui_node_next_visible(
          c_ = ui_node_next_visible((tree_), (tree_)->nodes.v[c_].tree.next))
 
 static void ui_builder_close(void);
+static void ui_node_deactivate(struct ui_layout_tree *tree, ui_node ix);
+static void ui_layout_detach_subtree(struct ui_layout_tree *tree, ui_node ix);
 static void ui_layout_solve_close(void);
 
 
@@ -48,6 +50,10 @@ void ui_layout_tree_free(struct ui_layout_tree *tree)
 void ui_layout_tree_clear(struct ui_layout_tree *tree)
 {
     assert(tree);
+    if (tree->root != ui_node_nil && tree->nodes.len) {
+        ui_node_deactivate(tree, tree->root);
+        ui_layout_detach_subtree(tree, tree->root);
+    }
     arr_clear(&tree->nodes);
     tree->root = ui_node_nil;
     tree->area = rect_nil();
