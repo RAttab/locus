@@ -18,6 +18,46 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## Fs — Filesystem & Path Design Pass
+
+- **`[design]` Design pass on `utils/fs` (`utils`)**:
+  - Audit [`src/utils/fs.h`](../src/utils/fs.h) / [`.c`](../src/utils/fs.c) and
+    all call sites so `utils/fs` serves as Locus's sole fallible
+    filesystem/path library: remove remaining `fail*` aborts (`file_exists`,
+    `dir_it_open`, etc.), retire unused Legion APIs (`mfilew_*`,
+    `mfile_writer_*`, `file_len*`, `file_truncate`, `file_tmp_swap`), design
+    `dir_create_all()` (`mkdir -p`), cycle-safe recursive `dir_walk()`,
+    `path_realpath()` / `path_stem()` / `path_rel()`, bounded
+    `file_read_all()` / `file_read_range()`, `file_remove()`, concurrency-safe
+    `file_write_atomic()` temp naming, and `fs_fuzz` path edge-case coverage.
+
+---
+
+## Assets — Assets Database & `.dungeondraft_pack` Support
+
+- **`[design]` Assets DB, `.dungeondraft_pack` reader, & browser spec (`utils`, `assets`, `ui`, `ux`)**:
+  - Settle header specs and phase breakdown for:
+    - Trailing-comma-tolerant `utils/json.{h,c}` (for `pack.json`,
+      `default.dungeondraft_tags`, `.dungeondraft_wall`, `.dungeondraft_tileset`)
+      and CPU box/area downscaler in [`src/utils/image.h`](../src/utils/image.h).
+    - New `src/assets/` module (`src/assets.{h,c}`, `test/assets_test.c`)
+      depending on `engine` + `utils`: in-place Godot PCK v1/v2 reader +
+      loose-folder scanner (`~/.locus/assets` + user roots), Locus-native kinds
+      (`object`, `floor`, `path`, `wall`, `portal`, `light`) with indexed
+      companion links (`wall`/`wall_end`, `caves` `floor`/`wall`, `materials`
+      `tile`/`border`) and `colorable`/`custom_color_overrides` metadata,
+      location-independent URIs (`dd:<pack_id>/<rel>`, `fs:<root>/<rel>`),
+      versioned binary `~/.locus/cache/assets.idx` + lazy sharded WebP
+      thumbnail cache (`~/.locus/cache/thumbs/`) + bounded LRU GPU cache,
+      `~/.locus/assets.cfg` S-expression persistence (roots, disabled packs,
+      favorites, custom tags), and ranked multi-token search (`#tag`, `@pack`,
+      `-exclude`).
+    - Reusable virtualized `ui_tile_grid` widget in `src/ui/` and docked
+      `ux_assets` right panel (`ux_slot_right`) with filters, debounced hover
+      full-size preview popover, context menu, and Libraries & Packs modal.
+
+---
+
 ## Backlog
 
 - **User config & window state persistence (`~/.locus/config`)**: Save and
@@ -27,14 +67,6 @@ section when empty). Tasks are tagged by execution tier (see
 - **Spatial index (`qtree`)**: Repair or rewrite uncompiled
   `src/utils/qtree.{h,c}` around the new coordinate system with isolated unit
   tests.
-- **Assets database & `.dungeondraft_pack` support**:
-  - **`[design]` Research `.dungeondraft_pack` format specification**: Web-search
-    the `.dungeondraft_pack` binary/archive format specs and inspect the
-    `~/data/ttrpg/assets/2mt` asset library as a real-world example (pack
-    layout, metadata/tags, colorable/terrain/path/wall/object conventions) to
-    inform Locus's asset importer and catalog schema.
-  - Built-in + `~/.locus` asset scanner/index, dynamic texture loading, and
-    searchable browser panel.
 - **Consistent `engine_has_gl()` handling across render calls (`engine`)**: Audit
   every `render_*`, `render_target_*`, `render_light_*`, `render_tex_*`,
   `font_*`, and `icon_*` entry point so non-GL mock mode (`!engine_has_gl()`)
@@ -42,13 +74,15 @@ section when empty). Tasks are tagged by execution tier (see
   (instead of mixing early no-ops, synthetic texture IDs, and arbitrary
   placeholder draws like `render_light_composite()`), with explicit tests
   covering each entry point under `engine_test_init()`.
-- **`[design]` Design pass on `utils/fs` (`utils`)**: Comprehensive API and
-  contract review of [`src/utils/fs.h`](../src/utils/fs.h) / [`.c`](../src/utils/fs.c)
-  so it serves as Locus's sole filesystem/path library: unify error-handling
-  semantics (replacing remaining `fail*` aborts like `file_len*`/`file_exists`/
-  `file_truncate`/`file_tmp_swap` with explicit fallible returns or clearly
-  separated `_or_fail` helpers), retire or redesign unused legacy Legion APIs
-  (`mfilew_*`, `mfile_writer_*`), evaluate atomic read/write helpers (sharing
-  the `.tmp` + rename path used by `utils/image.c` and `utils/config.c`),
-  `mkdir -p` / recursive directory walk / canonicalization (`realpath` / `..`
-  collapse), and add a `fs_fuzz` harness covering path manipulation edge cases.
+- **Dungeondraft red-channel custom-color recoloring (`engine` / `editor`)**:
+  Add optional red-channel hue-replacement tinting (honoring `colorable` flags
+  and pack `custom_color_overrides` thresholds indexed by `assets`) when editor
+  object and floor tinting lands.
+- **Textured light overlays / cookies (`engine/light` / `assets`)**: Explore
+  supporting `light`-kind texture assets (radial glow masks, firefly clouds,
+  spotlights from `.dungeondraft_pack` `textures/lights/`) as light cookies or
+  additive overlays in `engine/light`.
+- **Procedural roofs & smart 9-slice tilesets (`assets` / `editor`)**: Explore
+  indexing and rendering Dungeondraft `textures/roofs/` (`edge`/`hip`/`ridge`/
+  `tiles`) and `textures/tilesets/smart*` auto-tile sheets once core editor
+  areas and walls are in place.
