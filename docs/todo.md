@@ -18,25 +18,15 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Editor — Locus Editor Roadmap (Post-Foundation)
-
-*Parked until foundation stages above are complete:*
+## Backlog
 
 - **User config & window state persistence (`~/.locus/config`)**: Save and
   restore window position, size, maximized/windowed state, and monitor across
   sessions using `utils/config` so Locus re-opens where it was last closed
   (with safe clamping when monitors change).
-- **Grid + print DPI coordinate system (`editor/coord`)**: Replace Legion's
-  `top.area.sector` `struct coord` (`src/editor/coord.{h,c}`, including its
-  `1 <<` shift-width and half-open/closed rect bugs) with a print-map coordinate
-  model based on grid squares and target DPI.
 - **Spatial index (`qtree`)**: Repair or rewrite uncompiled
   `src/utils/qtree.{h,c}` around the new coordinate system with isolated unit
   tests.
-- **Canvas & viewport (`editor` + `ux_view_editor`)**: Panning,
-  cursor-anchored zoom, grid overlay, and world <-> screen projection.
-- **Layer management**: Ordered layer stack + inspector panel (visibility,
-  lock, opacity, reordering, groups).
 - **Assets database & `.dungeondraft_pack` support**:
   - **`[design]` Research `.dungeondraft_pack` format specification**: Web-search
     the `.dungeondraft_pack` binary/archive format specs and inspect the
@@ -45,26 +35,6 @@ section when empty). Tasks are tagged by execution tier (see
     inform Locus's asset importer and catalog schema.
   - Built-in + `~/.locus` asset scanner/index, dynamic texture loading, and
     searchable browser panel.
-- **Curves & patterned strokes (`engine/render`)**: Bézier/spline flattening
-  into anti-aliased extruded triangle ribbons with arc-length repeating textures
-  and curved area boundaries on top of `geom` and `render_poly()`/`render_path()`.
-- **Core map primitives & tools**:
-  - **Areas** (polygon/rect/freeform rooms & terrain, holes, textured fills)
-  - **Lines** (walls, paths, variable-width textured strokes, occluder flags)
-  - **Objects** (transformed stamp instances)
-  - **Texts** (scalable map labels & annotations)
-  - **Lighting & Shadows** (light placement/editing tools, occluder flags, and
-    light/object height properties built on the `Lighting` renderer stage)
-- **Save format (`docs/format.md`), undo/redo, & export**: Specify human-readable
-  `.locus` `utils/config` S-expression schema in `docs/format.md`, wire command
-  history + toolbar New/Open/Save, and implement print-DPI PNG + VTT wall/light
-  export.
-- **Shader compiler stats parser & diagnostics (`engine`)**: Intercept
-  `GL_DEBUG_SOURCE_SHADER_COMPILER` `Shader Stats:` notifications in
-  [`src/engine/engine.c`](../src/engine/engine.c), parse register/scratch/wave/loop
-  metrics (e.g. Mesa RadeonSI), emit warnings on regressions (register spills,
-  non-zero scratch, low wave occupancy), and suppress noisy raw info lines in
-  favor of a summarized stats report (e.g. via a debug/CLI flag).
 - **Consistent `engine_has_gl()` handling across render calls (`engine`)**: Audit
   every `render_*`, `render_target_*`, `render_light_*`, `render_tex_*`,
   `font_*`, and `icon_*` entry point so non-GL mock mode (`!engine_has_gl()`)

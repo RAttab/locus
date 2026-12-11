@@ -98,3 +98,15 @@ If browsing folders of TTRPG battlemaps, tokens, and texture stamps in [`ui_file
   - **CPU downscaling**: [`src/utils/image.c`](../src/utils/image.c) needs a compact box-filter downscaler so browsing 4K–8K map images never uploads full-resolution textures to the GPU just to paint a ~200 px preview (also reusable by the Asset DB).
   - **Worker lifecycle & stale completions**: Track a monotonic request generation and join/discard in-flight workers cleanly on selection change, `ui_file_dialog_close()`, and `ui_file_dialog_free()`; cap decoded file size (e.g., 16–32 MiB) and render a muted `"Preview unavailable"` placeholder on decode failure without logging `stderr` noise.
   - **AFL++ & test determinism**: Keep preview opt-in (or skip background thread spawning in non-GL test mode) so `file_dialog_fuzz` stays deterministic and avoids spawning worker threads inside AFL++ persistent children.
+
+---
+
+## Shader Compiler Stats Parser & Diagnostics (`engine`)
+
+If GLSL shader complexity grows enough that register spills, scratch usage, or wave-occupancy regressions become a recurring performance concern (or noisy `Shader Stats:` driver notifications become distracting on hardware GPUs):
+
+- **Mechanism**: Intercept `GL_DEBUG_SOURCE_SHADER_COMPILER` + `GL_DEBUG_SEVERITY_NOTIFICATION` `"Shader Stats:"` messages inside `gl_error()` ([`src/engine/engine.c`](../src/engine/engine.c)), parse key/value metrics (SGPRs, VGPRs, Code Size, LDS, Scratch, Max Waves, Spilled SGPRs/VGPRs, InlineUniforms, DivergentLoop, and trailing `(stage, W32/W64)` tags from Mesa RadeonSI), suppress the raw info spam, emit `errf()` warnings on regressions (non-zero spills or scratch, or low wave occupancy), and optionally print a summarized table behind a CLI flag in [`src/locus/main.c`](../src/locus/main.c).
+- **Caveats to account for**:
+  - **Async driver compiler threads & attribution**: Mesa RadeonSI compiles shader ISA asynchronously on background `util_queue` threads without `GL_DEBUG_OUTPUT_SYNCHRONOUS`, so `gl_error()` can fire concurrently from worker threads and out of `shaders_compile_program()` order in [`src/engine/shaders.c`](../src/engine/shaders.c) (e.g., `light_accum.frag` finishing after `light_composite`). Any shared stats storage needs mutex synchronization, and accurate program-name attribution requires explicit per-program sync (e.g., querying `GL_PROGRAM_BINARY_LENGTH` with `GL_DEBUG_OUTPUT_SYNCHRONOUS` when reporting).
+  - **Driver-specific formats & internal shaders**: Only drivers like Mesa RadeonSI emit `Shader Stats:` notifications (software `llvmpipe` emits none, and other vendors use different formats), and Mesa also emits stats for internal blit/clear/resolve compute shaders outside Locus's `shaders_db[]`.
+  - **Simpler alternative**: If the only annoyance is raw `stderr` noise, filtering `GL_DEBUG_SEVERITY_NOTIFICATION` via `glDebugMessageControl()` avoids maintaining a vendor-specific parser altogether.
