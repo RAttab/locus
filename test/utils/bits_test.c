@@ -682,7 +682,7 @@ static void bits_fuzz_check_hash_and_dump(
     char full[1280] = {0};
     size_t full_len = bits_dump(a, full, sizeof(full));
     expect_lt(full_len, sizeof(full));
-    expect_eq(strlen(full), full_len);
+    expect_eq(strnlen(full, sizeof(full)), full_len);
     expect_ge(full_len, 3ULL);
     expect(full[0] == '{' && full[1] == ' ' && full[full_len - 1] == '}');
     expect_eq(bits_dump(a, nullptr, 0), full_len);

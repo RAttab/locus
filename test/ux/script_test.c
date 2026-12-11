@@ -761,118 +761,6 @@ static void t_script_showcase_headless(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
-static void script_fuzz_check_ux(struct test_loc loc)
-{
-    test_scope_push(loc, "post_script_ux");
-
-    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
-    enum ux_view left = ux_slot(ux_slot_left);
-    enum ux_view back = ux_slot(ux_slot_back);
-    expect(left == ux_view_nil || left == ux_view_showcase);
-    expect(back == ux_view_nil || back == ux_view_light);
-
-    static constexpr enum ux_view views[] = {
-        ux_view_toolbar, ux_view_showcase, ux_view_light,
-    };
-    ui_id_arr ids = {0};
-    for (size_t vi = 0; vi < array_len(views); ++vi) {
-        arr_clear(&ids);
-        ux_elem_list(views[vi], &ids);
-        for (size_t i = 0; i < ids.len; ++i) {
-            struct str id = make_str_cstr(ids.v[i]);
-            struct rect r = ux_elem_rect(views[vi], id);
-            expect_gt(r.w, 0);
-            expect_gt(r.h, 0);
-            struct pos p = {0};
-            expect(ux_elem_pos(views[vi], id, &p));
-            expect_eq(p.x, r.x + r.w / 2);
-            expect_eq(p.y, r.y + r.h / 2);
-        }
-    }
-    arr_free(&ids);
-
-    expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("panel"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("panel"))));
-
-    if (ui_overlay_has_modal()) expect(ui_overlay_active());
-
-    const struct ui_panel *fp = ui_focus_panel();
-    if (fp) {
-        expect(ui_widget_valid(&fp->w));
-        expect(fp->visible);
-    }
-
-    const struct ui_widget *fe = ui_focus_element();
-    if (fe) {
-        expect(ui_widget_valid(fe));
-        expect(ui_widget_active(fe));
-        if (fe->panel) expect(fe->panel->visible);
-    }
-
-    const struct ui_widget *cap = ui_capture_widget();
-    expect_eq(ui_capture_any(), (bool) (cap != nullptr));
-    if (cap) {
-        expect(ui_widget_valid(cap));
-        expect(ui_widget_active(cap));
-        if (cap->panel) {
-            expect(cap->panel->visible);
-            expect(!ui_overlay_blocks_panel(cap->panel));
-        }
-    }
-
-    test_scope_pop();
-}
-
-static void script_fuzz_check_reset(struct test_loc loc)
-{
-    test_scope_push(loc, "post_reset");
-    expect(!ui_overlay_active());
-    expect(!ui_overlay_has_modal());
-    expect(!ui_capture_any());
-    expect(!ui_tooltip_active());
-    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
-    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
-    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
-    expect(!ev_button_down(ev_button_left));
-    expect(!ev_button_down(ev_button_right));
-    expect(!ev_button_down(ev_button_middle));
-    test_scope_pop();
-}
-
-static void script_fuzz_check_stderr(struct test_loc loc, bool ok)
-{
-    size_t cap = test_stderr_read(nullptr, 0);
-
-    test_scope_push(loc, "stderr ok=%d", ok);
-    if (!ok) {
-        expect_gt(cap, 0U);
-        test_scope_pop();
-        return;
-    }
-
-    if (cap) {
-        char *err_buf = mem_array_alloc_t(char, cap + 1);
-        size_t err_len = test_stderr_read(err_buf, cap + 1);
-        if (err_len > cap) {
-            free(err_buf);
-            cap = err_len;
-            err_buf = mem_array_alloc_t(char, cap + 1);
-            err_len = test_stderr_read(err_buf, cap + 1);
-        }
-
-        struct str it = make_str(err_buf, locus_min(err_len, cap));
-        struct str line = {0};
-        while (str_next_line(&it, &line)) {
-            expect_f((str_contains(line, str_lit("[gl:")) &&
-                            str_contains(line, str_lit(":info]"))) ||
-                            str_starts_with(line, str_lit("<inf> ")),
-                    "unexpected stderr on ok script: %.*s", (int) line.len, line.str);
-        }
-        free(err_buf);
-    }
-    test_scope_pop();
-}
-
 static void script_fuzz_one(const uint8_t *data, size_t len, uint32_t default_dpi)
 {
     ux_reset();
@@ -886,14 +774,14 @@ static void script_fuzz_one(const uint8_t *data, size_t len, uint32_t default_dp
     bool ok = ux_script_run_mem("fuzz.cfg", buf, len, default_dpi);
     mem_free(buf);
 
-    script_fuzz_check_stderr(test_loc_here(), ok);
+    ux_test_check_stderr(test_loc_here(), ok);
 
     engine_step();
-    script_fuzz_check_ux(test_loc_here());
+    ux_test_check_state(test_loc_here());
 
     ux_reset();
     ev_inject_reset();
-    script_fuzz_check_reset(test_loc_here());
+    ux_test_check_reset(test_loc_here());
 }
 
 static void t_script_fuzz(void)

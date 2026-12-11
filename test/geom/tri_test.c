@@ -1092,15 +1092,6 @@ static void t_tri_precision_and_bridging_regression(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
-static double tri_fuzz_pt_seg_dist(struct pt p, struct pt a, struct pt b)
-{
-    struct pt ab = pt_sub(b, a);
-    double len2 = pt_len2(ab);
-    if (len2 <= 0.0) return pt_dist(p, a);
-    double t = locus_bound(pt_dot(pt_sub(p, a), ab) / len2, 0.0, 1.0);
-    return pt_dist(p, pt_lerp(a, b, t));
-}
-
 static bool tri_fuzz_near_edge(
         const struct poly *poly, const struct mesh *mesh, struct pt q, double eps)
 {
@@ -1108,9 +1099,9 @@ static bool tri_fuzz_near_edge(
         struct pt a = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i]]);
         struct pt b = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 1]]);
         struct pt c = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 2]]);
-        if (tri_fuzz_pt_seg_dist(q, a, b) <= eps ||
-            tri_fuzz_pt_seg_dist(q, b, c) <= eps ||
-            tri_fuzz_pt_seg_dist(q, c, a) <= eps)
+        if (geom_test_pt_seg_dist(q, a, b) <= eps ||
+            geom_test_pt_seg_dist(q, b, c) <= eps ||
+            geom_test_pt_seg_dist(q, c, a) <= eps)
             return true;
     }
     for (size_t r = 0; r < poly->rings.len; ++r) {
@@ -1118,7 +1109,7 @@ static bool tri_fuzz_near_edge(
         for (uint32_t j = 0; j < ring.len; ++j) {
             struct pt a = poly->verts.v[ring.off + j];
             struct pt b = poly->verts.v[ring.off + ((j + 1 == ring.len) ? 0 : (j + 1))];
-            if (tri_fuzz_pt_seg_dist(q, a, b) <= eps) return true;
+            if (geom_test_pt_seg_dist(q, a, b) <= eps) return true;
         }
     }
     return false;

@@ -1156,7 +1156,7 @@ static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct input_fuzz_
     const char *str = nullptr;
     size_t slen = ui_input_get_str(in, &str);
     expect_not_null(str);
-    if (str) expect_eq(strlen(str), slen);
+    if (str) expect_eq(strnlen(str, slen + 1), slen);
 
     struct str trimmed = str_trim(strbuf_str(&in->buf));
     uint64_t uval = 0, exp_u = 0;

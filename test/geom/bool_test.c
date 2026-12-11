@@ -985,19 +985,85 @@ static void t_bool_snap_round_regression(void)
     }
 }
 
+static void bool_check_wide_poly_valid(struct test_loc loc, const struct poly *p)
+{
+    test_scope_push(loc, "rings=%zu verts=%zu", p->rings.len, p->verts.len);
+    expect_gt(p->rings.len, 0U);
+    for (size_t i = 0; i < p->rings.len; ++i) {
+        struct poly_ring r = p->rings.v[i];
+        expect_le(r.off, p->verts.len);
+        expect_le(r.len, p->verts.len - r.off);
+        expect_ge(r.len, 3U);
+    }
+    for (size_t i = 0; i < p->verts.len; ++i)
+        expect_f(pt_finite(p->verts.v[i]), "non-finite vert %zu", i);
+
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    expect(poly_triangulate(p, &mesh));
+    expect_gt(mesh.elems.len, 0U);
+    expect_eq(mesh.elems.len % 3, 0U);
+    test_scope_pop();
+}
+
+static void t_bool_wide_coords_regression(void)
+{
+    // 1. ~1e155 span where raw pt_cross overflows double (> DBL_MAX).
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly out = {0};
+        poly_add_rect(&a, 0.0, 0.0, 1e155, 1e155, poly_ring_outer);
+        poly_add_rect(&b, 0.5e155, 0.5e155, 1.5e155, 1.5e155, poly_ring_outer);
+
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        expect_eq(out.rings.len, 1U);
+        expect_eq(out.rings.v[0].role, poly_ring_outer);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+        expect(poly_contains(&out, make_pt(0.25e155, 0.25e155)));
+        expect(poly_contains(&out, make_pt(1.25e155, 1.25e155)));
+        expect(!poly_contains(&out, make_pt(0.25e155, 1.25e155)));
+
+        expect(poly_bool(&a, &b, poly_bool_intersect, &out));
+        expect_eq(out.rings.len, 1U);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+        expect(poly_contains(&out, make_pt(0.75e155, 0.75e155)));
+        expect(!poly_contains(&out, make_pt(0.25e155, 0.25e155)));
+
+        expect(poly_bool(&a, &b, poly_bool_diff, &out));
+        expect_eq(out.rings.len, 1U);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+        expect(poly_contains(&out, make_pt(0.25e155, 0.25e155)));
+        expect(!poly_contains(&out, make_pt(0.75e155, 0.75e155)));
+    }
+
+    // 2. Near-DBL_MAX coordinates verifying center snapping and unquantization stay finite.
+    {
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly out = {0};
+        poly_add_rect(&a, DBL_MAX * 0.90, DBL_MAX * 0.90,
+                DBL_MAX * 0.06, DBL_MAX * 0.06, poly_ring_outer);
+        poly_add_rect(&b, DBL_MAX * 0.92, DBL_MAX * 0.92,
+                DBL_MAX * 0.06, DBL_MAX * 0.06, poly_ring_outer);
+
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        expect_eq(out.rings.len, 1U);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+
+        expect(poly_bool(&a, &b, poly_bool_intersect, &out));
+        expect_eq(out.rings.len, 1U);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+
+        expect(poly_bool(&a, &b, poly_bool_diff, &out));
+        expect_eq(out.rings.len, 1U);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
 // -----------------------------------------------------------------------------
-
-static double bool_fuzz_pt_seg_dist(struct pt p, struct pt a, struct pt b)
-{
-    struct pt ab = pt_sub(b, a);
-    double len2 = pt_len2(ab);
-    if (len2 <= 0.0) return pt_dist(p, a);
-    double t = locus_bound(pt_dot(pt_sub(p, a), ab) / len2, 0.0, 1.0);
-    return pt_dist(p, pt_lerp(a, b, t));
-}
 
 static bool bool_fuzz_near_poly_edge(const struct poly *p, struct pt q, double eps)
 {
@@ -1006,7 +1072,7 @@ static bool bool_fuzz_near_poly_edge(const struct poly *p, struct pt q, double e
         for (uint32_t j = 0; j < r.len; ++j) {
             struct pt a = p->verts.v[r.off + j];
             struct pt b = p->verts.v[r.off + ((j + 1 == r.len) ? 0 : (j + 1))];
-            if (bool_fuzz_pt_seg_dist(q, a, b) <= eps) return true;
+            if (geom_test_pt_seg_dist(q, a, b) <= eps) return true;
         }
     }
     return false;
@@ -1216,5 +1282,6 @@ static const struct test_case bool_tests[] = {
     test_case(bool_aliasing_scales_degenerates),
     test_case(bool_pinch_tri_regression),
     test_case(bool_snap_round_regression),
+    test_case(bool_wide_coords_regression),
     test_fuzz_case(bool_fuzz),
 };

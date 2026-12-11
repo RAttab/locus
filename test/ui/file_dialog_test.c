@@ -643,12 +643,6 @@ static void file_dialog_fuzz_clean_extra(const char *dir)
     dir_it_close(it);
 }
 
-static bool file_dialog_fuzz_rects_overlap(struct rect a, struct rect b)
-{
-    if (a.w <= 0 || a.h <= 0 || b.w <= 0 || b.h <= 0) return false;
-    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-}
-
 static void file_dialog_fuzz_check_elems(const struct ui_file_dialog *fd)
 {
     static const char *const elem_names[] = {
@@ -675,7 +669,7 @@ static void file_dialog_fuzz_check_elems(const struct ui_file_dialog *fd)
 
     for (size_t i = 0; i < array_len(non_overlap); ++i) {
         for (size_t j = i + 1; j < array_len(non_overlap); ++j)
-            expect(!file_dialog_fuzz_rects_overlap(rects[i], rects[j]));
+            expect(!rect_intersects(rects[i], rects[j]));
     }
 }
 

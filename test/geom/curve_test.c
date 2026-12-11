@@ -28,24 +28,13 @@ static struct pt curve_eval_cubic(
             u2 * u * p0.y + 3.0 * u2 * t * c1.y + 3.0 * u * t2 * c2.y + t2 * t * p3.y);
 }
 
-static double curve_dist_point_seg(struct pt p, struct pt a, struct pt b)
-{
-    struct pt ab = pt_sub(b, a);
-    double len2 = pt_len2(ab);
-    if (len2 <= 0.0) return pt_dist(p, a);
-
-    double t = pt_dot(pt_sub(p, a), ab) / len2;
-    t = locus_bound(t, 0.0, 1.0);
-    return pt_dist(p, pt_lerp(a, b, t));
-}
-
 static double curve_dist_point_polyline(
         struct pt p, struct pt start, const struct pt *pts, size_t len)
 {
     if (!len) return pt_dist(p, start);
-    double best = curve_dist_point_seg(p, start, pts[0]);
+    double best = geom_test_pt_seg_dist(p, start, pts[0]);
     for (size_t i = 1; i < len; ++i) {
-        double d = curve_dist_point_seg(p, pts[i - 1], pts[i]);
+        double d = geom_test_pt_seg_dist(p, pts[i - 1], pts[i]);
         if (d < best) best = d;
     }
     return best;

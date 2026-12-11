@@ -130,15 +130,6 @@ static double vis_test_origin_ulp_rad(struct pt origin)
     return hypot(ux, uy);
 }
 
-static double vis_test_pt_seg_dist(struct pt p, struct pt a, struct pt b)
-{
-    struct pt ab = pt_sub(b, a);
-    double len2 = pt_len2(ab);
-    if (len2 <= 0.0) return pt_dist(p, a);
-    double t = locus_bound(pt_dot(pt_sub(p, a), ab) / len2, 0.0, 1.0);
-    return pt_dist(p, pt_lerp(a, b, t));
-}
-
 static bool vis_test_world_collapsed_ray(
         struct pt origin,
         double ang,
@@ -172,62 +163,50 @@ static double vis_test_ring_area(const struct pt *pts, size_t n, struct pt origi
     return 0.5 * sum;
 }
 
-static bool vis_test_probe_ep_rays(
-        struct pt origin,
-        struct pt ep,
-        const struct vis_seg *all,
-        size_t all_len,
-        struct vis_opts opts,
-        bool use_cone,
-        bool check_bounds,
-        struct pt chord_a,
-        struct pt chord_b,
-        bool line_mode,
-        double ulp_tol)
+struct vis_probe_ctx
 {
-    struct pt d = pt_sub(ep, origin);
+    struct pt origin;
+    const struct vis_seg *all;
+    size_t all_len;
+    struct vis_opts opts;
+    bool use_cone;
+    bool check_bounds;
+    struct pt chord_a;
+    struct pt chord_b;
+    bool line_mode;
+    double ulp_tol;
+};
+
+static bool vis_test_probe_ep_rays(const struct vis_probe_ctx *ctx, struct pt ep)
+{
+    struct pt d = pt_sub(ep, ctx->origin);
     if (pt_len2(d) <= 1e-18) return true;
 
     double base_a = atan2(d.y, d.x);
     static constexpr double offs[] = { -1e-6, 0.0, 1e-6 };
     for (size_t oi = 0; oi < array_len(offs); ++oi) {
         double a = base_a + offs[oi];
-        if (use_cone && !vis_test_angle_in_cone(a, opts.dir, opts.spread))
+        if (ctx->use_cone && !vis_test_angle_in_cone(a, ctx->opts.dir, ctx->opts.spread))
             continue;
         struct pt hit = {0};
         if (!vis_test_world_collapsed_ray(
-                    origin, a, all, all_len, opts, check_bounds, &hit)) {
+                    ctx->origin, a, ctx->all, ctx->all_len, ctx->opts, ctx->check_bounds, &hit)) {
             return false;
         }
-        double dist = line_mode
-            ? vis_test_pt_seg_dist(hit, chord_a, chord_b)
-            : pt_dist(chord_a, hit);
-        if (dist > ulp_tol) return false;
+        double dist = ctx->line_mode
+            ? geom_test_pt_seg_dist(hit, ctx->chord_a, ctx->chord_b)
+            : pt_dist(ctx->chord_a, hit);
+        if (dist > ctx->ulp_tol) return false;
     }
     return true;
 }
 
 static bool vis_test_probe_endpoints(
-        struct pt origin,
-        const struct vis_seg *segs,
-        size_t len,
-        const struct vis_seg *all,
-        size_t all_len,
-        struct vis_opts opts,
-        bool use_cone,
-        bool check_bounds,
-        struct pt chord_a,
-        struct pt chord_b,
-        bool line_mode,
-        double ulp_tol)
+        const struct vis_probe_ctx *ctx, const struct vis_seg *segs, size_t len)
 {
     for (size_t s = 0; s < len; ++s) {
-        if (!vis_test_probe_ep_rays(
-                    origin, segs[s].a, all, all_len, opts, use_cone,
-                    check_bounds, chord_a, chord_b, line_mode, ulp_tol) ||
-            !vis_test_probe_ep_rays(
-                    origin, segs[s].b, all, all_len, opts, use_cone,
-                    check_bounds, chord_a, chord_b, line_mode, ulp_tol)) {
+        if (!vis_test_probe_ep_rays(ctx, segs[s].a) ||
+            !vis_test_probe_ep_rays(ctx, segs[s].b)) {
             return false;
         }
     }
@@ -235,32 +214,25 @@ static bool vis_test_probe_endpoints(
 }
 
 static bool vis_test_sliver_world_collapsed(
-        struct pt origin,
+        struct vis_probe_ctx *ctx,
         const struct pt *hits,
         size_t n_rays,
-        double ulp_tol,
         const struct vis_seg *segs,
-        size_t len,
-        const struct vis_seg *all,
-        size_t all_len,
-        struct vis_opts opts,
-        bool check_bounds)
+        size_t len)
 {
-    struct pt chord_a = hits[0];
-    struct pt chord_b = hits[n_rays - 1];
+    ctx->chord_a = hits[0];
+    ctx->chord_b = hits[n_rays - 1];
+    ctx->line_mode = true;
     for (size_t i = 0; i < n_rays; ++i) {
-        if (vis_test_pt_seg_dist(hits[i], chord_a, chord_b) > ulp_tol)
+        if (geom_test_pt_seg_dist(hits[i], ctx->chord_a, ctx->chord_b) > ctx->ulp_tol)
             return false;
     }
-    if (!vis_test_probe_endpoints(
-                origin, segs, len, all, all_len, opts, true, check_bounds,
-                chord_a, chord_b, true, ulp_tol)) {
+    if (!vis_test_probe_endpoints(ctx, segs, len))
         return false;
-    }
 
-    struct pt wedge[3] = { chord_a, chord_b, origin };
-    return vis_test_ring_area(hits, n_rays + 1, origin) <= 0.0 &&
-           vis_test_ring_area(wedge, array_len(wedge), origin) <= 0.0;
+    struct pt wedge[3] = { ctx->chord_a, ctx->chord_b, ctx->origin };
+    return vis_test_ring_area(hits, n_rays + 1, ctx->origin) <= 0.0 &&
+           vis_test_ring_area(wedge, array_len(wedge), ctx->origin) <= 0.0;
 }
 
 static bool vis_test_world_collapsed(
@@ -301,16 +273,23 @@ static bool vis_test_world_collapsed(
     }
     hits[n_rays] = origin;
 
+    struct vis_probe_ctx ctx = {
+        .origin = origin,
+        .all = all.v,
+        .all_len = all.len,
+        .opts = opts,
+        .use_cone = use_cone,
+        .check_bounds = check_bounds,
+        .chord_a = ref,
+        .chord_b = ref,
+        .ulp_tol = ulp_tol,
+    };
     if (!pt_collapsed) {
         return use_cone && opts.spread < 0.5 * M_PI &&
-               vis_test_sliver_world_collapsed(
-                       origin, hits, n_rays, ulp_tol, segs, len,
-                       all.v, all.len, opts, check_bounds);
+               vis_test_sliver_world_collapsed(&ctx, hits, n_rays, segs, len);
     }
 
-    return vis_test_probe_endpoints(
-            origin, segs, len, all.v, all.len, opts, use_cone, check_bounds,
-            ref, ref, false, ulp_tol);
+    return vis_test_probe_endpoints(&ctx, segs, len);
 }
 
 static bool vis_test_ray_seg_graze(
@@ -349,6 +328,16 @@ static bool vis_test_ray_seg_graze(
     return true;
 }
 
+static void vis_test_record_hit(
+        double t, uint32_t edge, double *best_t, uint32_t *best_edge, size_t *hits)
+{
+    if (t < *best_t) {
+        *best_t = t;
+        *best_edge = edge;
+    }
+    (*hits)++;
+}
+
 static size_t vis_test_ray_poly(
         struct pt origin,
         struct pt dir,
@@ -376,8 +365,7 @@ static size_t vis_test_ray_poly(
         if (!vis_test_ray_seg(origin, dir, p0, p1, &t)) {
             if (k != target_idx &&
                 vis_test_ray_seg_graze(origin, dir, p0, p1, ulp_rad, &t)) {
-                if (t < best_graze) { best_graze = t; graze_edge = k; }
-                graze_hits++;
+                vis_test_record_hit(t, k, &best_graze, &graze_edge, &graze_hits);
             }
             continue;
         }
@@ -388,12 +376,10 @@ static size_t vis_test_ray_poly(
             pt_dot(pt_sub(p1, origin), d01) > 0.0;
         if (k != target_idx && t <= t_eps && origin_between &&
             fabs(pt_orient(p0, p1, origin)) <= coord_eps * pt_dist(p0, p1)) {
-            if (t < best_graze) { best_graze = t; graze_edge = k; }
-            graze_hits++;
+            vis_test_record_hit(t, k, &best_graze, &graze_edge, &graze_hits);
             continue;
         }
-        if (t < best_poly) { best_poly = t; hit_edge = k; }
-        poly_hits++;
+        vis_test_record_hit(t, k, &best_poly, &hit_edge, &poly_hits);
     }
 
     if (poly_hits == 0 && target_idx == UINT32_MAX && graze_hits > 0) {
@@ -413,7 +399,7 @@ static bool vis_test_near_ring_edge(
     for (uint32_t i = 0; i < len; ++i) {
         struct pt a = pts[i];
         struct pt b = pts[(i + 1 == len) ? 0 : (i + 1)];
-        if (vis_test_pt_seg_dist(q, a, b) <= eps) return true;
+        if (geom_test_pt_seg_dist(q, a, b) <= eps) return true;
     }
     return false;
 }
@@ -492,8 +478,10 @@ static bool vis_test_ray_in_cw_sector(struct pt dir, struct pt a, struct pt b)
     _Float128 c2 = (_Float128) dir.x * (_Float128) b.y - (_Float128) dir.y * (_Float128) b.x;
     if (ca > 0) return c1 >= 0 && c2 >= 0;
     if (ca == 0) {
-        _Float128 ab_dot = (_Float128) a.x * (_Float128) b.x + (_Float128) a.y * (_Float128) b.y;
-        _Float128 ad_dot = (_Float128) a.x * (_Float128) dir.x + (_Float128) a.y * (_Float128) dir.y;
+        _Float128 ab_dot = (_Float128) a.x * (_Float128) b.x +
+                (_Float128) a.y * (_Float128) b.y;
+        _Float128 ad_dot = (_Float128) a.x * (_Float128) dir.x +
+                (_Float128) a.y * (_Float128) dir.y;
         return (ab_dot >= 0) ? (c1 == 0 && ad_dot > 0) : (c1 >= 0);
     }
     return !(c2 < 0 && c1 < 0);
@@ -550,7 +538,7 @@ static bool vis_test_ray_in_collapsed_edge(
 
         struct pt b_rel = eq0 ? pt_sub(p1, origin) : pt_sub(p0, origin);
         if (pt_is_nil(b_rel)) continue;
-        if (vis_test_pt_seg_dist(h_rel, pt_nil(), b_rel) > rad) continue;
+        if (geom_test_pt_seg_dist(h_rel, pt_nil(), b_rel) > rad) continue;
 
         if (use_cone && k == r_len - 1) {
             if (vis_test_collapsed_cone_edge(
@@ -1473,19 +1461,8 @@ static void t_vis_reg_hairline_strict_ear(void)
     };
     locus_cleanup(poly_free) struct poly poly7 = {0};
     poly_add_ring(&poly7, ring7, array_len(ring7), poly_ring_outer);
-    locus_cleanup(mesh_free) struct mesh mesh7 = {0};
-    expect(poly_triangulate(&poly7, &mesh7));
     double area7 = poly_area(&poly7);
-    double tri_area7 = 0.0;
-    for (size_t i = 0; i + 2 < mesh7.elems.len; i += 3) {
-        struct pt a = mesh_vert_pt(mesh7.verts.v[mesh7.elems.v[i]]);
-        struct pt b = mesh_vert_pt(mesh7.verts.v[mesh7.elems.v[i + 1]]);
-        struct pt c = mesh_vert_pt(mesh7.verts.v[mesh7.elems.v[i + 2]]);
-        double o = pt_orient(a, b, c);
-        expect_ge(o, -1e-9);
-        tri_area7 += 0.5 * fabs(o);
-    }
-    expect_near(tri_area7, area7, fmax(1e-6, area7 * 1e-7));
+    vis_check_tri_and_clean(&poly7, area7, 350.0, 16.0 * DBL_EPSILON * 350.0);
 }
 
 static void t_vis_reg_large_origin_sub_ulp_cone(void)
@@ -1655,18 +1632,30 @@ static void t_vis_reg_apex_close_hit(void)
         .tol = 0.5,
     };
     struct vis_seg segs[] = {
-        { make_pt(-169.80920282356882, -110.46820849178604), make_pt(-191.68420282356885, -132.34320849178604) },
-        { make_pt(-191.68420282356885, -132.34320849178604), make_pt(-207.30920282356885, -147.96820849178604) },
-        { make_pt(-207.30920282356885, -147.96820849178604), make_pt(-216.68420282356885, -157.34320849178604) },
-        { make_pt(-216.68420282356885, -157.34320849178604), make_pt(-219.80920282356885, -160.46820849178604) },
-        { make_pt(-219.80920282356885, -160.46820849178604), make_pt(-216.68420282356885, -157.34320849178604) },
-        { make_pt(-216.68420282356885, -157.34320849178604), make_pt(-207.30920282356885, -147.96820849178604) },
-        { make_pt(-207.30920282356885, -147.96820849178604), make_pt(-191.68420282356885, -132.34320849178604) },
-        { make_pt(-191.68420282356885, -132.34320849178604), make_pt(-169.80920282356882, -110.46820849178604) },
-        { make_pt(-189.80920282356882, -110.46820849178604), make_pt(-159.80920282356882, -110.46820849178604) },
-        { make_pt(-159.80920282356882, -110.46820849178604), make_pt(-159.80920282356882, -80.468208491786044) },
-        { make_pt(-159.80920282356882, -80.468208491786044), make_pt(-189.80920282356882, -80.468208491786044) },
-        { make_pt(-189.80920282356882, -80.468208491786044), make_pt(-189.80920282356882, -110.46820849178604) },
+        { make_pt(-169.80920282356882, -110.46820849178604),
+          make_pt(-191.68420282356885, -132.34320849178604) },
+        { make_pt(-191.68420282356885, -132.34320849178604),
+          make_pt(-207.30920282356885, -147.96820849178604) },
+        { make_pt(-207.30920282356885, -147.96820849178604),
+          make_pt(-216.68420282356885, -157.34320849178604) },
+        { make_pt(-216.68420282356885, -157.34320849178604),
+          make_pt(-219.80920282356885, -160.46820849178604) },
+        { make_pt(-219.80920282356885, -160.46820849178604),
+          make_pt(-216.68420282356885, -157.34320849178604) },
+        { make_pt(-216.68420282356885, -157.34320849178604),
+          make_pt(-207.30920282356885, -147.96820849178604) },
+        { make_pt(-207.30920282356885, -147.96820849178604),
+          make_pt(-191.68420282356885, -132.34320849178604) },
+        { make_pt(-191.68420282356885, -132.34320849178604),
+          make_pt(-169.80920282356882, -110.46820849178604) },
+        { make_pt(-189.80920282356882, -110.46820849178604),
+          make_pt(-159.80920282356882, -110.46820849178604) },
+        { make_pt(-159.80920282356882, -110.46820849178604),
+          make_pt(-159.80920282356882, -80.468208491786044) },
+        { make_pt(-159.80920282356882, -80.468208491786044),
+          make_pt(-189.80920282356882, -80.468208491786044) },
+        { make_pt(-189.80920282356882, -80.468208491786044),
+          make_pt(-189.80920282356882, -110.46820849178604) },
     };
     vis_check_reg_case(test_loc_here(), orig, segs, array_len(segs), opts);
 }
@@ -1679,11 +1668,16 @@ static void t_vis_reg_world_ulp_grazing(void)
     struct pt orig27 = make_pt(1e9, -1e9);
     struct vis_opts opts27 = { .max_radius = 72.658088235294116, .tol = 0.5 };
     struct vis_seg segs27[] = {
-        { make_pt(1000000150.0, -999999850.0), make_pt(999999977.03857672, -1000000028.0883789) },
-        { make_pt(999999977.03857672, -1000000028.0883789), make_pt(999999977.05882359, -1000000022.9411764) },
-        { make_pt(999999977.05882359, -1000000022.9411764), make_pt(1000000150.0, -999999850.00000024) },
-        { make_pt(1000000033.3087449, -999999850.0), make_pt(1000000014.5588236, -1000000022.9411764) },
-        { make_pt(1000000014.5588236, -1000000022.9411764), make_pt(999999977.05882359, -1000000022.9411764) },
+        { make_pt(1000000150.0, -999999850.0),
+          make_pt(999999977.03857672, -1000000028.0883789) },
+        { make_pt(999999977.03857672, -1000000028.0883789),
+          make_pt(999999977.05882359, -1000000022.9411764) },
+        { make_pt(999999977.05882359, -1000000022.9411764),
+          make_pt(1000000150.0, -999999850.00000024) },
+        { make_pt(1000000033.3087449, -999999850.0),
+          make_pt(1000000014.5588236, -1000000022.9411764) },
+        { make_pt(1000000014.5588236, -1000000022.9411764),
+          make_pt(999999977.05882359, -1000000022.9411764) },
     };
     vis_check_reg_case(test_loc_here(), orig27, segs27, array_len(segs27), opts27);
 
@@ -1698,15 +1692,21 @@ static void t_vis_reg_world_ulp_grazing(void)
         .tol = 0.5,
     };
     struct vis_seg segs29[] = {
-        { make_pt(999999977.05882359, 999999977.05882359), make_pt(1000000150.0, 1000000149.9999998) },
-        { make_pt(999999977.05882359, 999999971.87500215), make_pt(1000000007.0588236, 999999971.87500215) },
-        { make_pt(1000000007.0588236, 999999971.87500215), make_pt(1000000007.0588236, 1000000001.8750021) },
-        { make_pt(1000000007.0588236, 1000000001.8750021), make_pt(999999977.05882359, 1000000001.8750021) },
-        { make_pt(999999977.05882359, 1000000001.8750021), make_pt(999999977.05882359, 999999971.87500215) },
+        { make_pt(999999977.05882359, 999999977.05882359),
+          make_pt(1000000150.0, 1000000149.9999998) },
+        { make_pt(999999977.05882359, 999999971.87500215),
+          make_pt(1000000007.0588236, 999999971.87500215) },
+        { make_pt(1000000007.0588236, 999999971.87500215),
+          make_pt(1000000007.0588236, 1000000001.8750021) },
+        { make_pt(1000000007.0588236, 1000000001.8750021),
+          make_pt(999999977.05882359, 1000000001.8750021) },
+        { make_pt(999999977.05882359, 1000000001.8750021),
+          make_pt(999999977.05882359, 999999971.87500215) },
     };
     locus_cleanup(poly_free) struct poly out29 = {0};
     expect(vis_poly(orig29, segs29, array_len(segs29), opts29, &out29));
-    vis_check_poly_valid(test_loc_here(), orig29, segs29, array_len(segs29), opts29, &out29, true);
+    vis_check_poly_valid(
+            test_loc_here(), orig29, segs29, array_len(segs29), opts29, &out29, true);
     expect_eq(out29.verts.len, 4U);
     for (size_t i = 0; i < out29.verts.len; ++i) {
         expect(!pt_eq(out29.verts.v[i], orig29));
@@ -1727,11 +1727,16 @@ static void t_vis_reg_world_ulp_collapse(void)
         .tol = 0.25,
     };
     struct vis_seg segs21[] = {
-        { make_pt(-1000000019.7825712, -1000000020.4417509), make_pt(-999999983.05161417, -1000000020.5882353) },
-        { make_pt(-999999983.05161417, -1000000020.5882353), make_pt(-999999857.05882359, -999999857.05882299) },
-        { make_pt(-1000000020.5882353, -1000000019.4585772), make_pt(-1000000113.9705882, -999999933.78850365) },
-        { make_pt(-1000000113.9705882, -999999933.78850365), make_pt(-1000000020.5882353, -1000000020.5925487) },
-        { make_pt(-999999857.05882359, -999999857.05882299), make_pt(-1000000020.5882353, -1000000020.5882353) },
+        { make_pt(-1000000019.7825712, -1000000020.4417509),
+          make_pt(-999999983.05161417, -1000000020.5882353) },
+        { make_pt(-999999983.05161417, -1000000020.5882353),
+          make_pt(-999999857.05882359, -999999857.05882299) },
+        { make_pt(-1000000020.5882353, -1000000019.4585772),
+          make_pt(-1000000113.9705882, -999999933.78850365) },
+        { make_pt(-1000000113.9705882, -999999933.78850365),
+          make_pt(-1000000020.5882353, -1000000020.5925487) },
+        { make_pt(-999999857.05882359, -999999857.05882299),
+          make_pt(-1000000020.5882353, -1000000020.5882353) },
     };
     vis_check_reg_case(test_loc_here(), orig21, segs21, array_len(segs21), opts21);
 
@@ -1748,8 +1753,10 @@ static void t_vis_reg_world_ulp_collapse(void)
         .tol = 0.25,
     };
     struct vis_seg segs62[] = {
-        { make_pt(-999999851.80147099, -999999851.80147064), make_pt(-1000000041.7647059, -1000000041.7647059) },
-        { make_pt(-1000000010.6292161, -1000000011.1764705), make_pt(-999999855.44097793, -1000000011.1764706) },
+        { make_pt(-999999851.80147099, -999999851.80147064),
+          make_pt(-1000000041.7647059, -1000000041.7647059) },
+        { make_pt(-1000000010.6292161, -1000000011.1764705),
+          make_pt(-999999855.44097793, -1000000011.1764706) },
     };
     locus_cleanup(poly_free) struct poly out62 = {0};
     expect(vis_poly(orig62, segs62, array_len(segs62), opts62, &out62));

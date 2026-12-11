@@ -106,6 +106,10 @@ static inline bool bbox_is_nil(struct bbox r)
 static inline bool bbox_finite(struct bbox r) { return f64_all_finite(r.x0, r.y0, r.x1, r.y1); }
 static inline double bbox_w(struct bbox r) { return r.x1 - r.x0; }
 static inline double bbox_h(struct bbox r) { return r.y1 - r.y0; }
+static inline double bbox_max_abs(struct bbox bb)
+{
+    return fmax(fmax(fabs(bb.x0), fabs(bb.x1)), fmax(fabs(bb.y0), fabs(bb.y1)));
+}
 static inline struct pt bbox_center(struct bbox r)
 {
     return pt_mid(make_pt(r.x0, r.y0), make_pt(r.x1, r.y1));

@@ -138,45 +138,44 @@ static inline double bool_grid_scale(double v, struct bool_grid g)
     return (g.inv_step > 0.0) ? (v * g.inv_step) : (v / g.step);
 }
 
+static inline double bool_snap_center(double v, struct bool_grid g)
+{
+    double scaled = bool_grid_scale(v, g);
+    double snapped = nearbyint(scaled) * g.step;
+    return isfinite(snapped) ? snapped : (trunc(scaled) * g.step);
+}
+
 static bool bool_grid_from_bbox(
         struct bbox bb, bool any, struct bool_grid *out)
 {
-    if (!any || !out || !bbox_finite(bb)) return false;
+    struct geom_norm norm = {0};
+    if (!out || !geom_norm_from_bbox(bb, any, &norm)) return false;
 
-    struct pt mid = bbox_center(bb);
-    struct pt half = bbox_half(bb);
-    double half_span = fmax(half.x, half.y);
-    if (!f64_is_pos(half_span) || !pt_finite(mid) || !pt_finite(half))
-        return false;
-
-    double max_abs = fmax(
-            fmax(fabs(bb.x0), fabs(bb.x1)),
-            fmax(fabs(bb.y0), fabs(bb.y1)));
-
-    int span_exp = ilogb(half_span);
+    // 2^30 max coord: span_exp - 29 puts half_span in [2^29, 2^30) steps;
+    // step up if within 4 steps of bool_grid_max to keep +/-0.5 center/vertex
+    // rounding headroom inside [-2^30, +2^30].
+    int span_exp = ilogb(norm.half_span);
     int step_exp = span_exp - 29;
-    if (half_span > ldexp((double) (bool_grid_max - 4), step_exp))
+    if (norm.half_span > ldexp((double) (bool_grid_max - 4), step_exp))
         step_exp++;
 
-    // Keep grid step a power of two >= 4*ULP at max_abs so unquantizing
-    // center + q * step is exact in binary64 (0-ULP rounding) and distinct
-    // grid vertices never collapse or flip orientation in world coordinates.
-    if (max_abs > 0.0) {
-        int max_exp = ilogb(max_abs);
-        int ulp_exp = max_exp - 50;
-        if (half_span < ldexp(16.0, ulp_exp))
-            ulp_exp = max_exp - 51;
-        if (step_exp < ulp_exp) step_exp = ulp_exp;
-    }
+    // Keep step >= 4*ULP at max_abs (max_exp - 50 in 52-bit-frac binary64) so
+    // center + q * step unquantizes at 0-ULP; relax to 2*ULP (max_exp - 51)
+    // when half_span < 16 * 4*ULP so small off-center boxes keep resolution.
+    double max_abs = bbox_max_abs(bb);
+    int max_exp = ilogb(max_abs);
+    int ulp_exp = max_exp - 50;
+    if (norm.half_span < ldexp(16.0, ulp_exp))
+        ulp_exp = max_exp - 51;
+    if (step_exp < ulp_exp) step_exp = ulp_exp;
 
     double step = ldexp(1.0, step_exp);
     if (!f64_is_pos(step)) return false;
     double inv_step = (step_exp >= -1020) ? ldexp(1.0, -step_exp) : 0.0;
-    if (inv_step > 0.0 && !isfinite(inv_step)) return false;
 
     struct bool_grid g = { .step = step, .inv_step = inv_step };
-    double cx = nearbyint(bool_grid_scale(mid.x, g)) * step;
-    double cy = nearbyint(bool_grid_scale(mid.y, g)) * step;
+    double cx = bool_snap_center(norm.center.x, g);
+    double cy = bool_snap_center(norm.center.y, g);
     if (!f64_all_finite(cx, cy)) return false;
 
     g.center = make_pt(cx, cy);

@@ -534,9 +534,12 @@ static void color_fuzz_premul_u8(struct test_fuzz *fz, struct rgba c)
     struct rgba low_got = rgba_unpremul_srgb_u8(low_in);
     double da = (double) low_a / 255.0;
     expect_eq(low_got.a, low_a);
-    expect_le(abs((int) low_got.r - (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.r) / da)), 1);
-    expect_le(abs((int) low_got.g - (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.g) / da)), 1);
-    expect_le(abs((int) low_got.b - (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.b) / da)), 1);
+    expect_le(abs((int) low_got.r -
+            (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.r) / da)), 1);
+    expect_le(abs((int) low_got.g -
+            (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.g) / da)), 1);
+    expect_le(abs((int) low_got.b -
+            (int) color_fuzz_ref_srgb_u8((double) srgb_u8_to_linear(low_in.b) / da)), 1);
 }
 
 static void color_fuzz_hsv(struct test_fuzz *fz, struct rgba c)
@@ -570,11 +573,15 @@ static void color_fuzz_hsv(struct test_fuzz *fz, struct rgba c)
             hsv_to_rgb((struct hsv) { .h = dh + (float) k, .s = ds, .v = dv }),
             hsv_to_rgb((struct hsv) { .h = dh, .s = ds, .v = dv }));
 
-    struct rgba gray = hsv_to_rgb((struct hsv) { .h = (float) test_fuzz_f64(fz, -2.0, 2.0), .s = 0.0f, .v = dv });
+    struct rgba gray = hsv_to_rgb((struct hsv) {
+        .h = (float) test_fuzz_f64(fz, -2.0, 2.0), .s = 0.0f, .v = dv,
+    });
     uint8_t gv = (uint8_t) locus_bound(lround((double) dv * 255.0), 0L, 255L);
     color_check_rgba_eq(test_loc_here(), gray, make_rgba(gv, gv, gv, 255));
 
-    struct rgba blk = hsv_to_rgb((struct hsv) { .h = (float) test_fuzz_f64(fz, -2.0, 2.0), .s = ds, .v = 0.0f });
+    struct rgba blk = hsv_to_rgb((struct hsv) {
+        .h = (float) test_fuzz_f64(fz, -2.0, 2.0), .s = ds, .v = 0.0f,
+    });
     color_check_rgba_eq(test_loc_here(), blk, rgba_black());
 
     struct rgba clamped = hsv_to_rgb((struct hsv) {

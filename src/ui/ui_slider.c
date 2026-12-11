@@ -77,6 +77,12 @@ static void ui_slider_op_deactivate(struct ui_widget *w)
     ui_focus_clear(&sl->edit.w);
 }
 
+static void ui_slider_op_detach(struct ui_widget *w)
+{
+    struct ui_slider *sl = (struct ui_slider *) w;
+    ui_layout_detach_widget(&sl->edit.w);
+}
+
 static void ui_slider_op_free(struct ui_widget *w)
 {
     ui_slider_free((struct ui_slider *) w);
@@ -86,6 +92,7 @@ static const struct ui_widget_ops ui_slider_ops = {
     .measure = ui_slider_op_measure,
     .render = ui_slider_op_render,
     .deactivate = ui_slider_op_deactivate,
+    .detach = ui_slider_op_detach,
     .free = ui_slider_op_free,
 };
 

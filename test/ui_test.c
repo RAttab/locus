@@ -132,6 +132,14 @@ static void ui_test_check_measure(struct test_loc loc, const struct ui_widget *w
     test_scope_pop();
 }
 
+static void ui_test_check_scroll(const struct ui_scroll *sc)
+{
+    expect_ge(sc->x.off, 0);
+    expect_ge(sc->y.off, 0);
+    expect_le(sc->x.off, ui_scroll_max_x(sc));
+    expect_le(sc->y.off, ui_scroll_max_y(sc));
+}
+
 
 // -----------------------------------------------------------------------------
 // suites

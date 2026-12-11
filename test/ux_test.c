@@ -33,6 +33,128 @@ static void ux_test_end(void)
     engine_test_close();
 }
 
+static void ux_test_check_stderr(struct test_loc loc, bool ok)
+{
+    size_t cap = test_stderr_read(nullptr, 0);
+
+    test_scope_push(loc, "stderr ok=%d", ok);
+    if (!ok) {
+        expect_gt(cap, 0U);
+        test_scope_pop();
+        return;
+    }
+
+    if (cap) {
+        char *err_buf = mem_array_alloc_t(char, cap + 1);
+        size_t err_len = test_stderr_read(err_buf, cap + 1);
+        if (err_len > cap) {
+            mem_free(err_buf);
+            cap = err_len;
+            err_buf = mem_array_alloc_t(char, cap + 1);
+            err_len = test_stderr_read(err_buf, cap + 1);
+        }
+
+        struct str it = make_str(err_buf, locus_min(err_len, cap));
+        struct str line = {0};
+        while (str_next_line(&it, &line)) {
+            expect_f((str_contains(line, str_lit("[gl:")) &&
+                            str_contains(line, str_lit(":info]"))) ||
+                            str_starts_with(line, str_lit("<inf> ")),
+                    "unexpected stderr: %.*s", (int) line.len, line.str);
+        }
+        mem_free(err_buf);
+    }
+    test_scope_pop();
+}
+
+static void ux_test_check_reset(struct test_loc loc)
+{
+    test_scope_push(loc, "post_reset");
+    expect(!ui_overlay_active());
+    expect(!ui_overlay_has_modal());
+    expect(!ui_tooltip_active());
+    expect(!ui_capture_any());
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect_null(ux_cursor_panel());
+    expect(!ev_button_down(ev_button_left));
+    expect(!ev_button_down(ev_button_right));
+    expect(!ev_button_down(ev_button_middle));
+    test_scope_pop();
+}
+
+static void ux_test_check_view_elems(enum ux_view view, ui_id_arr *ids)
+{
+    arr_clear(ids);
+    ux_elem_list(view, ids);
+    for (size_t i = 0; i < ids->len; ++i) {
+        struct str id = make_str_cstr(ids->v[i]);
+        struct rect r = ux_elem_rect(view, id);
+        expect_gt(r.w, 0);
+        expect_gt(r.h, 0);
+        struct pos p = {0};
+        expect(ux_elem_pos(view, id, &p));
+        expect_eq(p.x, r.x + r.w / 2);
+        expect_eq(p.y, r.y + r.h / 2);
+    }
+    expect(rect_is_nil(ux_elem_rect(view, str_lit("__bogus_fuzz_id__"))));
+}
+
+static void ux_test_check_state(struct test_loc loc)
+{
+    test_scope_push(loc, "ux_state");
+
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    enum ux_view left = ux_slot(ux_slot_left);
+    enum ux_view back = ux_slot(ux_slot_back);
+    expect(left == ux_view_nil || left == ux_view_showcase);
+    expect(back == ux_view_nil || back == ux_view_light);
+
+    static constexpr enum ux_view views[] = {
+        ux_view_toolbar, ux_view_showcase, ux_view_light,
+    };
+    locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
+    for (size_t vi = 0; vi < array_len(views); ++vi)
+        ux_test_check_view_elems(views[vi], &ids);
+
+    struct pos p = {0};
+    expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("panel"))));
+    expect(!ux_elem_pos(ux_view_nil, str_lit("panel"), &p));
+    expect(!ux_elem_pos(ux_view_len, str_lit("panel"), &p));
+
+    if (ui_overlay_has_modal()) expect(ui_overlay_active());
+
+    const struct ui_panel *fp = ui_focus_panel();
+    if (fp) {
+        expect(ui_widget_valid(&fp->w));
+        expect(fp->visible);
+    }
+
+    const struct ui_widget *fe = ui_focus_element();
+    if (fe) {
+        expect(ui_widget_valid(fe));
+        expect(ui_widget_active(fe));
+        if (fe->panel) expect(fe->panel->visible);
+        if (fp && fe->panel) expect_eq(fe->panel, fp);
+    }
+
+    const struct ui_widget *cap = ui_capture_widget();
+    expect_eq(ui_capture_any(), (bool) (cap != nullptr));
+    if (cap) {
+        expect(ui_widget_valid(cap));
+        expect(ui_widget_active(cap));
+        if (cap->panel) {
+            expect(cap->panel->visible);
+            expect(!ui_overlay_blocks_panel(cap->panel));
+        }
+    }
+
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // suites

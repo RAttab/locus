@@ -202,7 +202,8 @@ static void widgets_fuzz_init(struct test_fuzz *fz, struct widgets_fuzz_state *s
 
     const struct ui_table_col tcols[] = {
         { .title = "Layer", .w = ui_grow(1), .sortable = true },
-        { .title = "Count", .w = ui_px(64), .align = ui_table_right, .sortable = true, .mono = true },
+        { .title = "Count", .w = ui_px(64), .align = ui_table_right,
+          .sortable = true, .mono = true },
     };
     s->table = ui_table(.cols = tcols, .cols_len = array_len(tcols),
                         .sort_col = 0, .sort_dir = ui_table_sort_asc,
@@ -370,7 +371,9 @@ static struct pos widgets_fuzz_pick_pos(
             // Panel bottom-right / right / bottom edge for resize drag.
             return make_pos(
                     s->panel_area.x + s->panel_area.w - 1,
-                    s->panel_area.y + (test_fuzz_bool(fz) ? s->panel_area.h - 1 : s->panel_area.h / 2));
+                    s->panel_area.y + (test_fuzz_bool(fz)
+                            ? s->panel_area.h - 1
+                            : s->panel_area.h / 2));
         }
         return widgets_fuzz_rect_pt(fz, s->panel_area);
     }
@@ -791,14 +794,6 @@ static void widgets_fuzz_op_mutate_widgets(
     widgets_fuzz_frame(s);
 }
 
-static void widgets_fuzz_check_scroll(const struct ui_scroll *sc)
-{
-    expect_ge(sc->x.off, 0);
-    expect_ge(sc->y.off, 0);
-    expect_le(sc->x.off, ui_scroll_max_x(sc));
-    expect_le(sc->y.off, ui_scroll_max_y(sc));
-}
-
 static void widgets_fuzz_check_invariants(
         struct test_loc loc, struct widgets_fuzz_state *s)
 {
@@ -821,10 +816,10 @@ static void widgets_fuzz_check_invariants(
         expect(!ui_overlay_blocks_panel(ui_focus_panel()));
     }
 
-    widgets_fuzz_check_scroll(&s->scroll);
-    widgets_fuzz_check_scroll(&s->list.scroll);
-    widgets_fuzz_check_scroll(&s->tree.scroll);
-    widgets_fuzz_check_scroll(&s->table.scroll);
+    ui_test_check_scroll(&s->scroll);
+    ui_test_check_scroll(&s->list.scroll);
+    ui_test_check_scroll(&s->tree.scroll);
+    ui_test_check_scroll(&s->table.scroll);
 
     expect_le(s->input.carret, s->input.buf.len);
     expect_le(s->input.anchor, s->input.buf.len);

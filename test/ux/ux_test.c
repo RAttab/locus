@@ -730,13 +730,18 @@ static void ux_fuzz_op_press(struct test_fuzz *fz, struct ux_fuzz_state *s)
 
 static void ux_fuzz_op_text(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
-    static const char *const unicode_samples[] = {
-        "\xc3\xa9", "\xc3\xa8", "\xc3\xa0", "\xc3\xa7", "\xc3\xbc", "\xc3\xb6",
-        "\xc3\xa4", "\xc3\x9f", "\xc3\xb1", "\xc3\xb8", "\xc3\xa5", "\xc3\xa6",
-        "\xc5\x93", "\xe2\x82\xac", "\xc2\xa3", "\xc2\xa5", "\xc2\xb0", "\xc2\xb1",
-        "\xc3\x97", "\xc3\xb7", "\xe2\x80\x94", "\xe2\x80\x93", "\xe2\x80\xa6", "\xe2\x80\xa2",
-        "\xe2\x86\x92", "\xe2\x86\x90", "\xe2\x86\x91", "\xe2\x86\x93", "\xe2\x98\x85", "\xe2\x9c\x93",
-        "\xf0\x9f\x94\xa5", "\xf0\x9f\x90\x89",
+    static const struct str unicode_samples[] = {
+        str_lit("\xc3\xa9"), str_lit("\xc3\xa8"), str_lit("\xc3\xa0"),
+        str_lit("\xc3\xa7"), str_lit("\xc3\xbc"), str_lit("\xc3\xb6"),
+        str_lit("\xc3\xa4"), str_lit("\xc3\x9f"), str_lit("\xc3\xb1"),
+        str_lit("\xc3\xb8"), str_lit("\xc3\xa5"), str_lit("\xc3\xa6"),
+        str_lit("\xc5\x93"), str_lit("\xe2\x82\xac"), str_lit("\xc2\xa3"),
+        str_lit("\xc2\xa5"), str_lit("\xc2\xb0"), str_lit("\xc2\xb1"),
+        str_lit("\xc3\x97"), str_lit("\xc3\xb7"), str_lit("\xe2\x80\x94"),
+        str_lit("\xe2\x80\x93"), str_lit("\xe2\x80\xa6"), str_lit("\xe2\x80\xa2"),
+        str_lit("\xe2\x86\x92"), str_lit("\xe2\x86\x90"), str_lit("\xe2\x86\x91"),
+        str_lit("\xe2\x86\x93"), str_lit("\xe2\x98\x85"), str_lit("\xe2\x9c\x93"),
+        str_lit("\xf0\x9f\x94\xa5"), str_lit("\xf0\x9f\x90\x89"),
     };
 
     char buf[64] = {0};
@@ -752,11 +757,10 @@ static void ux_fuzz_op_text(struct test_fuzz *fz, struct ux_fuzz_state *s)
                 buf[len++] = (char) 0xff; // invalid UTF-8 -> U+FFFD
                 continue;
             }
-            const char *u = unicode_samples[test_fuzz_index(fz, array_len(unicode_samples))];
-            size_t ulen = strlen(u);
-            if (len + ulen >= sizeof(buf)) break;
-            memcpy(buf + len, u, ulen);
-            len += ulen;
+            struct str u = unicode_samples[test_fuzz_index(fz, array_len(unicode_samples))];
+            if (len + u.len >= sizeof(buf)) break;
+            memcpy(buf + len, u.str, u.len);
+            len += u.len;
         }
         buf[len] = '\0';
     }
@@ -908,47 +912,12 @@ static void ux_fuzz_check_box_in_panel(
     test_scope_pop();
 }
 
-static void ux_fuzz_check_views(struct test_loc loc, struct ux_fuzz_state *s)
-{
-    test_scope_push(loc, "views");
-    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
-
-    static constexpr enum ux_view views[] = {
-        ux_view_toolbar, ux_view_showcase, ux_view_light,
-    };
-    for (size_t vi = 0; vi < array_len(views); ++vi) {
-        arr_clear(&s->ids);
-        ux_elem_list(views[vi], &s->ids);
-        for (size_t i = 0; i < s->ids.len; ++i) {
-            struct str id = make_str_cstr(s->ids.v[i]);
-            struct rect r = ux_elem_rect(views[vi], id);
-            expect_gt(r.w, 0);
-            expect_gt(r.h, 0);
-
-            struct pos p = {0};
-            expect(ux_elem_pos(views[vi], id, &p));
-            expect_eq(p.x, r.x + r.w / 2);
-            expect_eq(p.y, r.y + r.h / 2);
-        }
-        expect(rect_is_nil(ux_elem_rect(views[vi], str_lit("__bogus_fuzz_id__"))));
-    }
-
-    struct pos p = {0};
-    expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("panel"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("panel"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("panel"))));
-    expect(!ux_elem_pos(ux_view_nil, str_lit("panel"), &p));
-    expect(!ux_elem_pos(ux_view_len, str_lit("panel"), &p));
-    test_scope_pop();
-}
-
 static void ux_fuzz_check_focus_and_overlays(
         struct test_loc loc, struct rect panel, struct rect sc_panel)
 {
     test_scope_push(loc, "focus_overlays");
 
     expect_eq(ui_overlay_blocks_panel(nullptr), ui_overlay_active());
-    if (ui_overlay_has_modal()) expect(ui_overlay_active());
 
     struct rect modal_r = ux_elem_rect(ux_view_showcase, str_lit("modal"));
     struct rect fd_r = ux_elem_rect(ux_view_showcase, str_lit("file_dialog"));
@@ -964,33 +933,12 @@ static void ux_fuzz_check_focus_and_overlays(
 
     const struct ui_panel *fp = ui_focus_panel();
     if (fp) {
-        expect(ui_widget_valid(&fp->w));
-        expect(fp->visible);
         expect_ne(fp->kind, ui_panel_menu);
         if (!ui_overlay_active())
             expect(!ui_overlay_blocks_panel(fp));
         if (ui_overlay_has_modal()) {
             if (!rect_is_nil(modal_r)) expect(rect_eq(fp->w.r, modal_r));
             else if (!rect_is_nil(fd_r)) expect(rect_eq(fp->w.r, fd_r));
-        }
-    }
-
-    const struct ui_widget *fe = ui_focus_element();
-    if (fe) {
-        expect(ui_widget_valid(fe));
-        expect(ui_widget_active(fe));
-        if (fe->panel) expect(fe->panel->visible);
-        if (fp && fe->panel) expect_eq(fe->panel, fp);
-    }
-
-    const struct ui_widget *cap = ui_capture_widget();
-    expect_eq(ui_capture_any(), (bool) (cap != nullptr));
-    if (cap) {
-        expect(ui_widget_valid(cap));
-        expect(ui_widget_active(cap));
-        if (cap->panel) {
-            expect(cap->panel->visible);
-            expect(!ui_overlay_blocks_panel(cap->panel));
         }
     }
 
@@ -1112,7 +1060,7 @@ static void ux_fuzz_check_invariants(struct test_loc loc, struct ux_fuzz_state *
     expect(ux_script_run_mem("ux_fuzz", strbuf_cstr(&s->cmd), s->cmd.len, 0));
     engine_step();
 
-    ux_fuzz_check_views(loc, s);
+    ux_test_check_state(loc);
 
     static const char *const btns[] = { "new", "open", "save", "showcase", "light" };
     struct rect panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
@@ -1143,23 +1091,6 @@ static void ux_fuzz_check_invariants(struct test_loc loc, struct ux_fuzz_state *
     ux_fuzz_step_begin(s);
 }
 
-static void ux_fuzz_check_reset_state(struct test_loc loc)
-{
-    test_scope_push(loc, "post_reset");
-    expect(!ui_overlay_active());
-    expect(!ui_overlay_has_modal());
-    expect(!ui_tooltip_active());
-    expect(!ui_capture_any());
-    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
-    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
-    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
-    expect_null(ux_cursor_panel());
-    expect(!ev_button_down(ev_button_left));
-    expect(!ev_button_down(ev_button_right));
-    expect(!ev_button_down(ev_button_middle));
-    test_scope_pop();
-}
-
 static void ux_fuzz_check_double_step(struct test_loc loc)
 {
     test_scope_push(loc, "double_step");
@@ -1179,33 +1110,6 @@ static void ux_fuzz_check_double_step(struct test_loc loc)
     expect(rect_eq(ux_elem_rect(ux_view_showcase, str_lit("panel")), sc0));
     expect(rect_eq(ux_elem_rect(ux_view_light, str_lit("canvas")), lx0));
     test_scope_pop();
-}
-
-static void ux_fuzz_check_stderr(struct test_loc loc)
-{
-    size_t cap = test_stderr_read(nullptr, 0);
-    if (!cap) return;
-
-    char *err_buf = mem_array_alloc_t(char, cap + 1);
-    size_t err_len = test_stderr_read(err_buf, cap + 1);
-    if (err_len > cap) {
-        free(err_buf);
-        cap = err_len;
-        err_buf = mem_array_alloc_t(char, cap + 1);
-        err_len = test_stderr_read(err_buf, cap + 1);
-    }
-
-    test_scope_push(loc, "stderr");
-    struct str it = make_str(err_buf, locus_min(err_len, cap));
-    struct str line = {0};
-    while (str_next_line(&it, &line)) {
-        expect_f((str_contains(line, str_lit("[gl:")) &&
-                        str_contains(line, str_lit(":info]"))) ||
-                        str_starts_with(line, str_lit("<inf> ")),
-                "unexpected stderr: %.*s", (int) line.len, line.str);
-    }
-    test_scope_pop();
-    free(err_buf);
 }
 
 static void t_ux_fuzz(void)
@@ -1246,7 +1150,7 @@ static void t_ux_fuzz(void)
         test_stderr_clear();
         ux_reset();
         ev_inject_reset();
-        ux_fuzz_check_reset_state(test_loc_here());
+        ux_test_check_reset(test_loc_here());
         engine_step();
 
         struct ux_fuzz_state s = { .toolbar_visible = true };
@@ -1258,7 +1162,7 @@ static void t_ux_fuzz(void)
 
         ux_fuzz_check_double_step(test_loc_here());
         expect_eq(glad_glGetError(), ux_gl_no_error);
-        ux_fuzz_check_stderr(test_loc_here());
+        ux_test_check_stderr(test_loc_here(), true);
 
         if ((fz.iter % 4) == 0 || fz.iter + 1 == fz.iters) {
             locus_cleanup(image_free) struct image img = engine_capture();

@@ -476,7 +476,8 @@ static void table_fuzz_op_scroll_and_mutate(struct test_fuzz *fz, struct table_f
     case 1: {
         struct ui_table *t = &s->table;
         unit x = t->w.x + locus_max(t->w.w - 4, (unit) 0);
-        unit y0 = t->w.y + t->header_h + (unit) test_fuzz_irange(fz, 0, locus_max(t->w.h - t->header_h, (unit) 1));
+        unit y0 = t->w.y + t->header_h +
+            (unit) test_fuzz_irange(fz, 0, locus_max(t->w.h - t->header_h, (unit) 1));
         unit y1 = t->w.y + (unit) test_fuzz_irange(fz, -20, t->w.h + 20);
         ev_inject_mouse(make_pos(x, y0), true);
         ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);

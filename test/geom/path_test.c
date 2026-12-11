@@ -662,7 +662,12 @@ static void path_check_nonneg_orient(struct test_loc loc, const struct mesh *mes
     test_scope_pop();
 }
 
-static void t_path_extrude_ubend(void)
+static void path_check_joins_aligns(
+        struct test_loc loc,
+        const struct path *p,
+        struct path_extrude_opts base_opts,
+        bool vary_cap,
+        bool check_area)
 {
     static constexpr enum path_join joins[] = {
         path_join_miter, path_join_bevel, path_join_round,
@@ -670,7 +675,32 @@ static void t_path_extrude_ubend(void)
     static constexpr enum path_align aligns[] = {
         path_align_center, path_align_left, path_align_right,
     };
+    static constexpr enum path_cap caps[] = {
+        path_cap_butt, path_cap_square, path_cap_round,
+    };
 
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    for (size_t j = 0; j < array_len(joins); ++j) {
+        for (size_t a = 0; a < array_len(aligns); ++a) {
+            struct path_extrude_opts opts = base_opts;
+            opts.join = joins[j];
+            opts.align = aligns[a];
+            if (vary_cap) opts.cap = caps[a];
+
+            path_extrude(p, &mesh, opts);
+            expect_gt(mesh.verts.len, 0U);
+            path_check_mesh_valid(loc, &mesh, true);
+            path_check_nonneg_orient(loc, &mesh);
+            if (check_area) {
+                expect_gt(mesh.elems.len, 0U);
+                expect_gt(path_signed_area(&mesh), 0.0);
+            }
+        }
+    }
+}
+
+static void t_path_extrude_ubend(void)
+{
     // Open short U-bend where d_fwd(join1) + d_back(join2) = 20 > seg1.len = 12.
     {
         locus_cleanup(path_free) struct path p = {0};
@@ -679,21 +709,10 @@ static void t_path_extrude_ubend(void)
         path_push(&p, make_pt(12.0, 10.0));
         path_push(&p, make_pt(12.0, 0.0));
 
-        locus_cleanup(mesh_free) struct mesh mesh = {0};
-        for (size_t j = 0; j < array_len(joins); ++j) {
-            for (size_t a = 0; a < array_len(aligns); ++a) {
-                path_extrude(&p, &mesh, (struct path_extrude_opts) {
-                    .width = 20.0,
-                    .tol = 0.25,
-                    .join = joins[j],
-                    .align = aligns[a],
-                });
-                path_check_mesh_valid(test_loc_here(), &mesh, true);
-                path_check_nonneg_orient(test_loc_here(), &mesh);
-                expect_gt(mesh.elems.len, 0U);
-                expect_gt(path_signed_area(&mesh), 0.0);
-            }
-        }
+        path_check_joins_aligns(test_loc_here(), &p, (struct path_extrude_opts) {
+            .width = 20.0,
+            .tol = 0.25,
+        }, false, true);
     }
 
     // Tight closed U-bend / C-shape (exercises wrap-around rail tracking on segs[0]).
@@ -711,21 +730,10 @@ static void t_path_extrude_ubend(void)
         locus_cleanup(path_free) struct path p = { .closed = true };
         path_add_pts(&p, c_pts, array_len(c_pts));
 
-        locus_cleanup(mesh_free) struct mesh mesh = {0};
-        for (size_t j = 0; j < array_len(joins); ++j) {
-            for (size_t a = 0; a < array_len(aligns); ++a) {
-                path_extrude(&p, &mesh, (struct path_extrude_opts) {
-                    .width = 20.0,
-                    .tol = 0.25,
-                    .join = joins[j],
-                    .align = aligns[a],
-                });
-                path_check_mesh_valid(test_loc_here(), &mesh, true);
-                path_check_nonneg_orient(test_loc_here(), &mesh);
-                expect_gt(mesh.elems.len, 0U);
-                expect_gt(path_signed_area(&mesh), 0.0);
-            }
-        }
+        path_check_joins_aligns(test_loc_here(), &p, (struct path_extrude_opts) {
+            .width = 20.0,
+            .tol = 0.25,
+        }, false, true);
     }
 }
 
@@ -839,32 +847,15 @@ static void t_path_extrude_precision_regression(void)
             { 1e5, 1e-6 },
             { 17.906724609432899, 106.445565845734 },
         };
-        static constexpr enum path_join joins[] = {
-            path_join_miter, path_join_bevel, path_join_round,
-        };
-        static constexpr enum path_cap caps[] = {
-            path_cap_butt, path_cap_square, path_cap_round,
-        };
 
-        locus_cleanup(mesh_free) struct mesh mesh = {0};
         for (size_t closed_i = 0; closed_i < 2; ++closed_i) {
             locus_cleanup(path_free) struct path p = { .closed = (closed_i != 0) };
             path_add_pts(&p, pts, array_len(pts));
-            for (size_t j = 0; j < array_len(joins); ++j) {
-                for (size_t a = 0; a < array_len(aligns); ++a) {
-                    path_extrude(&p, &mesh, (struct path_extrude_opts) {
-                        .width = 1.1359801987964602e-12,
-                        .miter_limit = 9.4761061088594492,
-                        .tol = -1.0,
-                        .join = joins[j],
-                        .cap = caps[a],
-                        .align = aligns[a],
-                    });
-                    expect_gt(mesh.verts.len, 0U);
-                    path_check_mesh_valid(test_loc_here(), &mesh, true);
-                    path_check_nonneg_orient(test_loc_here(), &mesh);
-                }
-            }
+            path_check_joins_aligns(test_loc_here(), &p, (struct path_extrude_opts) {
+                .width = 1.1359801987964602e-12,
+                .miter_limit = 9.4761061088594492,
+                .tol = -1.0,
+            }, true, false);
         }
 
         // Power-of-2 coordinate boundary with sub-ULP width and huge tol.
@@ -872,19 +863,10 @@ static void t_path_extrude_precision_regression(void)
         path_push(&p2, make_pt(0.0, 65536.0));
         path_push(&p2, make_pt(100.0, 65536.0 + 1e-3));
         path_push(&p2, make_pt(0.0, 65536.0 - 1e-3));
-        for (size_t j = 0; j < array_len(joins); ++j) {
-            for (size_t a = 0; a < array_len(aligns); ++a) {
-                path_extrude(&p2, &mesh, (struct path_extrude_opts) {
-                    .width = 2e-11,
-                    .tol = 5.0,
-                    .join = joins[j],
-                    .align = aligns[a],
-                });
-                expect_gt(mesh.verts.len, 0U);
-                path_check_mesh_valid(test_loc_here(), &mesh, true);
-                path_check_nonneg_orient(test_loc_here(), &mesh);
-            }
-        }
+        path_check_joins_aligns(test_loc_here(), &p2, (struct path_extrude_opts) {
+            .width = 2e-11,
+            .tol = 5.0,
+        }, false, false);
     }
 }
 

@@ -199,7 +199,7 @@
         <tr>
           <td><strong>Phase 0</strong></td>
           <td><code>bool_quant.c</code></td>
-          <td>Normalize into <code>[-1, +1]&#x00B2;</code>, quantize to <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>, orient rings via exact <code>__int128</code> area, emit canonical <code>p0 &lt; p1</code> segments with winding deltas <code>(da, db)</code>, and merge coincident walls.</td>
+          <td>Quantize onto a dyadic <code>bool_grid</code> in <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>, orient rings via exact <code>__int128</code> area, emit canonical <code>p0 &lt; p1</code> segments with winding deltas <code>(da, db)</code>, and merge coincident walls.</td>
         </tr>
         <tr>
           <td><strong>Phase 1</strong></td>
@@ -219,7 +219,7 @@
         <tr>
           <td><strong>Driver</strong></td>
           <td><code>bool.c</code></td>
-          <td>Input validation, combined bbox normalization, split-budget sizing, and public <code>poly_bool()</code> / <code>poly_clean()</code> entry points.</td>
+          <td>Input validation, combined bbox <code>bool_grid</code> setup, split-budget sizing, and public <code>poly_bool()</code> / <code>poly_clean()</code> entry points.</td>
         </tr>
       </tbody>
     </table>
@@ -229,12 +229,12 @@
     <h2>0. Phase 0 — Grid Quantization, Winding Deltas &amp; Deduplication</h2>
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
-      <p>Floating-point intersection points drift by 1 ULP, causing split edges to miss neighbors or trigger infinite split cascades. By normalizing both input polygons into <code>[-1, +1]&#x00B2;</code> and scaling onto an integer grid <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>, every endpoint equality test becomes exact, every orientation and sweep-line comparison runs in exact 128-bit integer arithmetic, and coincident walls from adjacent grid-snapped rooms automatically merge into a single segment whose winding deltas simply add together.</p>
+      <p>Floating-point intersection points drift by 1 ULP, causing split edges to miss neighbors or trigger infinite split cascades. By snapping both input polygons onto a power-of-two <code>bool_grid</code> spanning <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code> (centered on a grid-aligned midpoint with step &ge; 2&ndash;4&thinsp;ULP), every endpoint equality test becomes exact, every orientation and sweep-line comparison runs in exact 128-bit integer arithmetic, unquantizing back to <code>double</code> incurs zero ULP rounding drift, and coincident walls from adjacent grid-snapped rooms automatically merge into a single segment whose winding deltas simply add together.</p>
     </div>
     <div class="syms">
       <div class="syms-title">Variables — Phase 0 (<code>bool_quant.c</code>)</div>
       <table>
-        <tr><td>norm</td><td>Aspect-preserving similarity frame <code>{ center, half_span }</code> mapping the combined bbox of <code>A &#x222A; B</code> into <code>[-1, +1]&#x00B2;</code>.</td></tr>
+        <tr><td>grid</td><td>Dyadic quantization frame <code>bool_grid { center, step, inv_step }</code> with power-of-two <code>step</code> (&ge; 2&ndash;4&thinsp;ULP at <code>max_abs</code>) and grid-snapped <code>center</code> mapping the combined bbox of <code>A &#x222A; B</code> into <code>[-2<sup>30</sup>, +2<sup>30</sup>]&#x00B2;</code>.</td></tr>
         <tr><td>bool_grid_max</td><td><code>2<sup>30</sup></code> (<code>1,073,741,824</code>): quantized integer coordinate range <code>[-2<sup>30</sup>, +2<sup>30</sup>]</code>.</td></tr>
         <tr><td>p<sub>0</sub>, p<sub>1</sub></td><td>Canonical integer endpoints of a segment, ordered lexicographically so <code>p<sub>0</sub> &lt; p<sub>1</sub></code> (strictly left-to-right whenever <code>dx &gt; 0</code>).</td></tr>
         <tr><td>da, db</td><td>Signed winding contribution of a non-vertical segment for polygon A / B: <code>+1</code> when the oriented ring edge runs left &#x2192; right (top wall, entering interior downward in Y-down), <code>&#x2212;1</code> when right &#x2192; left (bottom wall, leaving interior), and <code>0</code> for vertical edges (<code>dx = 0</code>).</td></tr>

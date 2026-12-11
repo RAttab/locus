@@ -10,7 +10,7 @@
 // mods & state
 // -----------------------------------------------------------------------------
 
-static constexpr size_t ev_queue_len = 256;
+constexpr size_t ev_queue_len = 256;
 
 enum ev_state : uint8_t
 {

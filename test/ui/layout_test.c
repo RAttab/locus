@@ -739,14 +739,6 @@ static struct rect layout_fuzz_pick_area(struct test_fuzz *fz)
             (unit) test_fuzz_range(fz, 0, 1080));
 }
 
-static void layout_fuzz_check_scroll(const struct ui_scroll *sc)
-{
-    expect_ge(sc->x.off, 0);
-    expect_ge(sc->y.off, 0);
-    expect_le(sc->x.off, ui_scroll_max_x(sc));
-    expect_le(sc->y.off, ui_scroll_max_y(sc));
-}
-
 static void layout_fuzz_check_siblings(
         const struct ui_layout_tree *tree, const struct ui_node *n)
 {
@@ -777,7 +769,7 @@ static void layout_fuzz_check_tree_walk(
         const struct ui_layout_tree *tree,
         ui_node ix,
         bool ancestor_vis,
-        bool slot_vis[layout_fuzz_slots_cap])
+        struct bits *slot_vis)
 {
     if (ix == ui_node_nil || ix >= tree->nodes.len) return;
     const struct ui_node *n = &tree->nodes.v[ix];
@@ -799,10 +791,10 @@ static void layout_fuzz_check_tree_walk(
         if (n->kind == ui_node_custom && n->ref.rect) {
             expect(rect_eq(*n->ref.rect, n->out.rect));
             for (size_t k = 0; k < layout_fuzz_slots_cap; ++k) {
-                if (n->ref.rect == &s->slots[k]) slot_vis[k] = true;
+                if (n->ref.rect == &s->slots[k]) bits_set(slot_vis, k);
             }
         }
-        if (n->ref.scroll) layout_fuzz_check_scroll(n->ref.scroll);
+        if (n->ref.scroll) ui_test_check_scroll(n->ref.scroll);
         layout_fuzz_check_siblings(tree, n);
     }
 
@@ -1135,11 +1127,12 @@ static void layout_fuzz_check_invariants(
 
     struct ui_layout_tree *tree = &s->panel->layout;
     if (!tree->dirty) {
-        bool slot_vis[layout_fuzz_slots_cap] = {0};
+        locus_cleanup(bits_free) struct bits slot_vis = {0};
+        bits_grow(&slot_vis, layout_fuzz_slots_cap);
         if (tree->root != ui_node_nil && tree->nodes.len)
-            layout_fuzz_check_tree_walk(s, tree, tree->root, true, slot_vis);
+            layout_fuzz_check_tree_walk(s, tree, tree->root, true, &slot_vis);
         for (size_t k = 0; k < layout_fuzz_slots_cap; ++k) {
-            if (!slot_vis[k]) expect(rect_is_nil(s->slots[k]));
+            if (!bits_test(&slot_vis, k)) expect(rect_is_nil(s->slots[k]));
         }
         layout_fuzz_check_ids_parity(s);
     }

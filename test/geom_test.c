@@ -12,6 +12,20 @@
 
 
 // -----------------------------------------------------------------------------
+// shared helpers
+// -----------------------------------------------------------------------------
+
+static double geom_test_pt_seg_dist(struct pt p, struct pt a, struct pt b)
+{
+    struct pt ab = pt_sub(b, a);
+    double len2 = pt_len2(ab);
+    if (len2 <= 0.0) return pt_dist(p, a);
+    double t = locus_bound(pt_dot(pt_sub(p, a), ab) / len2, 0.0, 1.0);
+    return pt_dist(p, pt_lerp(a, b, t));
+}
+
+
+// -----------------------------------------------------------------------------
 // suites
 // -----------------------------------------------------------------------------
 

@@ -50,6 +50,15 @@ static void ui_layout_append_child(
     }
 }
 
+static inline void ui_layout_attach_widget(
+        struct ui_widget *w, struct ui_layout_tree *tree, ui_node node)
+{
+    assert(ui_widget_valid(w));
+    w->tree = tree;
+    w->panel = tree->panel;
+    w->node = node;
+}
+
 static void ui_layout_detach_widget(struct ui_widget *w)
 {
     if (!ui_widget_valid(w)) return;
@@ -163,12 +172,7 @@ ui_node ui_builder_push(
     memcpy(n->grid.cols, opts.cols, sizeof(n->grid.cols));
     n->ref.scroll = opts.scroll;
 
-    if (opts.scroll) {
-        assert(ui_widget_valid(&opts.scroll->w));
-        opts.scroll->w.tree = b->tree;
-        opts.scroll->w.panel = b->tree->panel;
-        opts.scroll->w.node = ix;
-    }
+    if (opts.scroll) ui_layout_attach_widget(&opts.scroll->w, b->tree, ix);
 
     ui_layout_append_child(b->tree, b->stack[b->depth - 1], ix);
     b->stack[b->depth++] = ix;
@@ -231,10 +235,7 @@ ui_node ui_builder_item(void *elem, struct ui_item_opts opts)
     ui_node ix = ui_builder_leaf(ui_node_item, opts);
     struct ui_layout_tree *tree = ui_builder_cur->tree;
     tree->nodes.v[ix].ref.widget = w;
-
-    w->tree = tree;
-    w->panel = tree->panel;
-    w->node = ix;
+    ui_layout_attach_widget(w, tree, ix);
     return ix;
 }
 

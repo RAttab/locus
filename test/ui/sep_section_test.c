@@ -261,6 +261,74 @@ static void t_sep_section_detach_clears_content(void)
     ui_test_end();
 }
 
+static void t_sep_section_tree_free_detaches_widgets(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 240), "tree_free");
+    require_not_null(p);
+
+    struct ui_section sec = ui_section_w(.text = "Sec", .open = true);
+    struct ui_button btn = ui_button(.text = "Btn");
+    struct ui_list list = ui_list();
+    struct strbuf *entry = ui_list_add(&list, 1);
+    require_not_null(entry);
+    strbuf_append(entry, str_lit("Row 1"));
+    struct ui_slider sl = ui_slider(.value = 10.0, .min = 0.0, .max = 100.0);
+
+    ui_layout_build(p) {
+        ui_section(&sec, .gap = 4) {
+            ui_item(&btn);
+        }
+        ui_item(&list);
+        ui_item(&sl);
+    }
+
+    ui_panel_render(p, make_rect(0, 0, 220, 240));
+    render_clear();
+
+    expect_ne(sec.content, ui_node_nil);
+    expect_eq(list.scroll.w.tree, &p->layout);
+    expect_eq(list.scroll.w.panel, p);
+
+    ev_inject_mouse(ui_test_rect_mid(sl.w.r), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    (void) ui_slider_event(&sl);
+    ev_inject_reset();
+    expect(sl.editing);
+    expect_eq(sl.edit.w.panel, p);
+    expect_eq(ui_focus_element(), &sl.edit.w);
+
+    ui_layout_tree_free(&p->layout);
+
+    expect_null(ui_focus_element());
+    expect_null(sec.w.tree);
+    expect_null(sec.w.panel);
+    expect_eq(sec.w.node, ui_node_nil);
+    expect_eq(sec.content, ui_node_nil);
+    expect_null(btn.w.tree);
+    expect_null(btn.w.panel);
+    expect_eq(btn.w.node, ui_node_nil);
+    expect_null(list.w.tree);
+    expect_null(list.w.panel);
+    expect_eq(list.w.node, ui_node_nil);
+    expect_null(list.scroll.w.tree);
+    expect_null(list.scroll.w.panel);
+    expect_null(sl.w.tree);
+    expect_null(sl.w.panel);
+    expect_eq(sl.w.node, ui_node_nil);
+    expect_null(sl.edit.w.tree);
+    expect_null(sl.edit.w.panel);
+    expect(!sl.editing);
+
+    ui_section_free(&sec);
+    ui_button_free(&btn);
+    ui_list_free(&list);
+    ui_slider_free(&sl);
+    ui_panel_free(p);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -270,4 +338,5 @@ static const struct test_case sep_section_tests[] = {
     test_case(sep_section_sep_auto_orient),
     test_case(sep_section_toggle_and_layout),
     test_case(sep_section_detach_clears_content),
+    test_case(sep_section_tree_free_detaches_widgets),
 };

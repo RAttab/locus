@@ -43,6 +43,7 @@ void ui_layout_tree_init(struct ui_layout_tree *tree, struct ui_panel *panel)
 void ui_layout_tree_free(struct ui_layout_tree *tree)
 {
     if (!tree) return;
+    ui_layout_tree_clear(tree);
     arr_free(&tree->nodes);
     *tree = (struct ui_layout_tree) { .root = ui_node_nil };
 }
@@ -371,6 +372,7 @@ void ui_layout_free_widgets(struct ui_layout_tree *tree)
 {
     if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
     ui_layout_free_node_widgets(tree, tree->root);
+    tree->root = ui_node_nil;
     ui_layout_tree_clear(tree);
 }
 

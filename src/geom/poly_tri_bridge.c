@@ -22,6 +22,8 @@
 
 constexpr uint32_t tri_nil = UINT32_MAX;
 constexpr double tri_shared_eps = 1e-12; // cross-ring pinch-point pinning tolerance
+// Normalized perpendicular distance (~1.4e-14, ~64 binary64 ULPs) for hole-on-edge touch.
+constexpr double tri_edge_touch_eps = 0x1p-46;
 
 struct tri_pt
 {
@@ -269,6 +271,22 @@ static uint32_t tri_pick_local_copy(
     return (best != tri_nil) ? best : m;
 }
 
+static double tri_ray_edge_x(struct pt p, struct pt q, struct pt k)
+{
+    if (!((p.y <= k.y && q.y >= k.y) || (q.y <= k.y && p.y >= k.y)))
+        return INFINITY;
+    if (p.y == q.y) {
+        if (locus_max(p.x, q.x) >= k.x - tri_shared_eps)
+            return locus_max(k.x, locus_min(p.x, q.x));
+        return INFINITY;
+    }
+    if (p.y == k.y) return p.x;
+    if (q.y == k.y) return q.x;
+    if (fabs(k.y - p.y) <= fabs(k.y - q.y))
+        return p.x + (k.y - p.y) * (q.x - p.x) / (q.y - p.y);
+    return q.x + (k.y - q.y) * (p.x - q.x) / (p.y - q.y);
+}
+
 // Phase 1: cast +X ray from hole vertex K to find closest intersecting edge (P, Q)
 // on the combined ring, preserving exact endpoint ties (p.y == k.y / q.y == k.y).
 // Falls back to the closest sub-ULP graze in [k.x - tri_shared_eps, k.x) if
@@ -284,41 +302,31 @@ static uint32_t tri_bridge_ray_hit(
     uint32_t p_idx = outer_head;
 
     do {
-        uint32_t q_idx = pool[p_idx].next;
-        struct pt p = tri_node_pt(pool, p_idx);
+        uint32_t cur = p_idx;
+        uint32_t q_idx = pool[cur].next;
+        struct pt p = tri_node_pt(pool, cur);
         struct pt q = tri_node_pt(pool, q_idx);
+        p_idx = q_idx;
 
-        if ((p.y <= k.y && q.y >= k.y) || (q.y <= k.y && p.y >= k.y)) {
-            double ix = INFINITY;
-            if (p.y == q.y) {
-                if (locus_max(p.x, q.x) >= k.x - tri_shared_eps)
-                    ix = locus_max(k.x, locus_min(p.x, q.x));
-            }
-            else if (p.y == k.y) ix = p.x;
-            else if (q.y == k.y) ix = q.x;
-            else if (fabs(k.y - p.y) <= fabs(k.y - q.y))
-                ix = p.x + (k.y - p.y) * (q.x - p.x) / (q.y - p.y);
-            else
-                ix = q.x + (k.y - q.y) * (p.x - q.x) / (p.y - q.y);
+        double ix = tri_ray_edge_x(p, q, k);
+        if (!isfinite(ix)) continue;
 
-            uint32_t cand = (ix == p.x && p.y == k.y) ? p_idx
-                : (ix == q.x && q.y == k.y) ? q_idx
-                : (p.x >= q.x ? p_idx : q_idx);
+        uint32_t cand = (ix == p.x && p.y == k.y) ? cur
+            : (ix == q.x && q.y == k.y) ? q_idx
+            : (p.x >= q.x ? cur : q_idx);
 
-            if (isfinite(ix) && ix >= k.x && ix <= min_ix) {
-                if (ix < min_ix || tri_locally_inside(pool, cand, hole_k)) {
-                    min_ix = ix;
-                    m = cand;
-                }
-            }
-            else if (isfinite(ix) && ix >= k.x - tri_shared_eps && ix < k.x && ix >= near_ix) {
-                if (ix > near_ix || tri_locally_inside(pool, cand, hole_k)) {
-                    near_ix = ix;
-                    near_m = cand;
-                }
+        if (ix >= k.x && ix <= min_ix) {
+            if (ix < min_ix || tri_locally_inside(pool, cand, hole_k)) {
+                min_ix = ix;
+                m = cand;
             }
         }
-        p_idx = q_idx;
+        else if (ix >= k.x - tri_shared_eps && ix < k.x && ix >= near_ix) {
+            if (ix > near_ix || tri_locally_inside(pool, cand, hole_k)) {
+                near_ix = ix;
+                near_m = cand;
+            }
+        }
     } while (p_idx != outer_head);
 
     if (m == tri_nil && near_m != tri_nil) {
@@ -384,6 +392,55 @@ static inline bool tri_pt_hits_bridge(
            fabs(tri_orient(k, m_pt, p)) <= tri_orient_tol(k, m_pt, p);
 }
 
+static void tri_tighten_try_vert(
+        const struct tri_node *pool, uint32_t hole_k,
+        struct pt k, struct pt m_pt, uint32_t v_idx, struct pt v,
+        uint32_t *best, double *best_d2)
+{
+    if (pt_eq(v, k) || pt_eq(v, m_pt)) return;
+    double d2 = pt_dist2(k, v);
+    if (d2 >= *best_d2) return;
+    if (!tri_locally_inside(pool, v_idx, hole_k)) return;
+    *best_d2 = d2;
+    *best = v_idx;
+}
+
+static uint32_t tri_tighten_vis_step(
+        const struct tri_node *pool, uint32_t hole_k, uint32_t outer_head,
+        struct pt k, struct pt m_pt)
+{
+    uint32_t better = tri_nil;
+    double better_d2 = pt_dist2(k, m_pt);
+    bool strict_right = m_pt.x > k.x;
+    struct pt d_km = pt_sub(m_pt, k);
+
+    uint32_t e = outer_head;
+    do {
+        uint32_t e_next = pool[e].next;
+        struct pt a = tri_node_pt(pool, e);
+        struct pt b = tri_node_pt(pool, e_next);
+
+        // Enforce Eberly's half-plane invariant (strictly x > k.x whenever
+        // the bridge leaves x = k.x): hole K and unmerged holes share x <= k.x.
+        // Ignore strict-cross sign flips when either endpoint already hits (k, m_pt).
+        bool hits_a = tri_pt_hits_bridge(k, m_pt, d_km, a);
+        bool hits_b = tri_pt_hits_bridge(k, m_pt, d_km, b);
+        bool crosses = !hits_a && !hits_b &&
+            geom_segs_strict_cross(k, m_pt, a, b);
+        bool a_ok = strict_right ? (a.x > k.x) : (a.x >= k.x);
+        bool b_ok = strict_right ? (b.x > k.x) : (b.x >= k.x);
+
+        if (hits_a || (crosses && a_ok))
+            tri_tighten_try_vert(pool, hole_k, k, m_pt, e, a, &better, &better_d2);
+        if (crosses && b_ok)
+            tri_tighten_try_vert(pool, hole_k, k, m_pt, e_next, b, &better, &better_d2);
+
+        e = e_next;
+    } while (e != outer_head);
+
+    return better;
+}
+
 // Phase 3: tightens visibility along (K, M) against any crossing outer edge or
 // near-collinear vertex lying on the candidate bridge so quantized walls do not
 // produce overlapping collinear bridge edges.
@@ -398,42 +455,7 @@ static uint32_t tri_bridge_tighten_vis(
 
     struct pt m_pt = tri_node_pt(pool, m);
     for (uint32_t iter = 0; iter < max_nodes; ++iter) {
-        uint32_t better = tri_nil;
-        double better_d2 = pt_dist2(k, m_pt);
-        bool strict_right = m_pt.x > k.x;
-
-        uint32_t e = outer_head;
-        struct pt d_km = pt_sub(m_pt, k);
-        do {
-            uint32_t e_next = pool[e].next;
-            struct pt a = tri_node_pt(pool, e);
-            struct pt b = tri_node_pt(pool, e_next);
-            bool end_a = pt_eq(a, k) || pt_eq(a, m_pt);
-            bool end_b = pt_eq(b, k) || pt_eq(b, m_pt);
-
-            // Enforce Eberly's half-plane invariant (strictly x > k.x whenever
-            // the bridge leaves x = k.x): hole K and unmerged holes share x <= k.x.
-            // Ignore strict-cross sign flips when either endpoint already hits (k, m_pt).
-            bool hits_a = tri_pt_hits_bridge(k, m_pt, d_km, a);
-            bool hits_b = tri_pt_hits_bridge(k, m_pt, d_km, b);
-            bool crosses = !hits_a && !hits_b &&
-                geom_segs_strict_cross(k, m_pt, a, b);
-            bool a_ok = strict_right ? (a.x > k.x) : (a.x >= k.x);
-            bool b_ok = strict_right ? (b.x > k.x) : (b.x >= k.x);
-
-            if ((hits_a || (crosses && a_ok)) && !end_a &&
-                tri_locally_inside(pool, e, hole_k)) {
-                double d2 = pt_dist2(k, a);
-                if (d2 < better_d2) { better_d2 = d2; better = e; }
-            }
-            if (crosses && b_ok && !end_b &&
-                tri_locally_inside(pool, e_next, hole_k)) {
-                double d2 = pt_dist2(k, b);
-                if (d2 < better_d2) { better_d2 = d2; better = e_next; }
-            }
-            e = e_next;
-        } while (e != outer_head);
-
+        uint32_t better = tri_tighten_vis_step(pool, hole_k, outer_head, k, m_pt);
         if (better == tri_nil) break;
         m = better;
         m_pt = tri_node_pt(pool, m);
@@ -562,11 +584,12 @@ static uint32_t tri_find_hole_edge_touch(
         p_idx = q_idx;
 
         if (pt_eq(p, k) || pt_eq(q, k)) continue;
-        if (k.x < locus_min(p.x, q.x) - tri_shared_eps ||
-            k.x > locus_max(p.x, q.x) + tri_shared_eps ||
-            k.y < locus_min(p.y, q.y) - tri_shared_eps ||
-            k.y > locus_max(p.y, q.y) + tri_shared_eps)
-            continue;
+        struct bbox edge_bb = make_bbox(
+                locus_min(p.x, q.x) - tri_shared_eps,
+                locus_min(p.y, q.y) - tri_shared_eps,
+                locus_max(p.x, q.x) + tri_shared_eps,
+                locus_max(p.y, q.y) + tri_shared_eps);
+        if (!bbox_contains(edge_bb, k)) continue;
 
         struct pt d_pq = pt_sub(q, p);
         double len = pt_len(d_pq);
@@ -576,7 +599,7 @@ static uint32_t tri_find_hole_edge_touch(
             continue;
 
         double perp = fabs(tri_orient(p, q, k)) / len;
-        if (perp > 0x1p-46 || perp >= best_perp) continue;
+        if (perp > tri_edge_touch_eps || perp >= best_perp) continue;
 
         double on = tri_orient(p, q, k_next);
         double op = tri_orient(p, q, k_prev);

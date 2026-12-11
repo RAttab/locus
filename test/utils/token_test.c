@@ -998,7 +998,7 @@ static void token_fuzz_check_token(
         bool comments,
         struct strbuf *sb)
 {
-    expect_gt(strlen(token_type_str(next->type)), 0U);
+    expect(token_type_str(next->type)[0] != '\0');
 
     switch (next->type)
     {
@@ -1186,8 +1186,10 @@ struct token_fuzz_item
 
 static void token_fuzz_gen_sym(struct test_fuzz *fz, struct token_fuzz_item *it)
 {
-    static constexpr char head[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_@+-*/=<>:";
-    static constexpr char tail[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@+-*/=<>.:";
+    static constexpr char head[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_@+-*/=<>:";
+    static constexpr char tail[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@+-*/=<>.:";
     size_t len = test_fuzz_range(fz, 1, 20);
     it->text[0] = head[test_fuzz_index(fz, sizeof(head) - 1)];
     if (it->text[0] == '-' || it->text[0] == '.') it->text[0] = 's';
