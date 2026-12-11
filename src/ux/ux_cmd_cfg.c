@@ -10,7 +10,7 @@
 
 struct ux_cmd_pending
 {
-    char *name;
+    struct strbuf name;
     bool bound;
     struct ui_shortcut sc;
 };
@@ -20,14 +20,16 @@ static arr(struct ux_cmd_pending) ux_cmd_pending_list = {0};
 static size_t ux_cmd_cfg_find_pending(struct str name)
 {
     for (size_t i = 0; i < ux_cmd_pending_list.len; ++i) {
-        struct str entry = make_str_cstr_n(ux_cmd_pending_list.v[i].name, ux_cmd_str_max);
-        if (str_eq(name, entry)) return i;
+        if (str_eq(name, strbuf_str(&ux_cmd_pending_list.v[i].name)))
+            return i;
     }
     return ux_cmd_pending_list.len;
 }
 
 static void ux_cmd_cfg_set_pending(struct str name, bool bound, struct ui_shortcut sc)
 {
+    assert(name.len && name.len < ux_cmd_str_max && !str_has_char(name, '\0'));
+
     sc = bound ? ui_shortcut_norm(sc) : ui_shortcut_nil();
     size_t ix = ux_cmd_cfg_find_pending(name);
     if (ix < ux_cmd_pending_list.len) {
@@ -36,149 +38,45 @@ static void ux_cmd_cfg_set_pending(struct str name, bool bound, struct ui_shortc
         return;
     }
 
-    struct strbuf copy = strbuf_from(name);
     struct ux_cmd_pending *slot = arr_add(&ux_cmd_pending_list);
-    slot->name = ux_cmd_dup_str(strbuf_cstr(&copy));
+    slot->name = strbuf_from(name);
     slot->bound = bound;
     slot->sc = sc;
-    strbuf_free(&copy);
 }
 
 static void ux_cmd_cfg_clear_pending(void)
 {
     for (size_t i = 0; i < ux_cmd_pending_list.len; ++i)
-        mem_free(ux_cmd_pending_list.v[i].name);
+        strbuf_free(&ux_cmd_pending_list.v[i].name);
     arr_free(&ux_cmd_pending_list);
 }
 
-static void ux_cmd_cfg_apply_pending(struct ux_cmd_entry *e)
+static void ux_cmd_cfg_apply_pending(struct ux_cmd_info *info)
 {
-    if (!e || !ux_cmd_pending_list.len) return;
+    if (!info || !ux_cmd_pending_list.len) return;
 
-    struct str name = make_str_cstr_n(e->info.name, ux_cmd_str_max);
+    struct str name = make_str_cstr_n(info->name, ux_cmd_str_max);
     size_t ix = ux_cmd_cfg_find_pending(name);
     if (ix >= ux_cmd_pending_list.len) return;
 
     bool bound = ux_cmd_pending_list.v[ix].bound;
     struct ui_shortcut sc = ux_cmd_pending_list.v[ix].sc;
-    mem_free(ux_cmd_pending_list.v[ix].name);
+    strbuf_free(&ux_cmd_pending_list.v[ix].name);
     arr_erase(&ux_cmd_pending_list, ix);
 
-    if (!ux_cmd_is_mutable(e)) {
+    if (!ux_cmd_is_mutable(info)) {
         ux_log(st_warn, "cannot %s fixed or hint command '%s'",
-                bound ? "bind" : "unbind", e->info.name);
+                bound ? "bind" : "unbind", info->name);
         return;
     }
 
-    (void) ux_cmd_set_shortcut(e, bound ? ui_shortcut_norm(sc) : ui_shortcut_nil());
+    (void) ux_cmd_set_shortcut(info, bound ? ui_shortcut_norm(sc) : ui_shortcut_nil());
 }
 
 
 // -----------------------------------------------------------------------------
-// key codec
+// entry codec
 // -----------------------------------------------------------------------------
-
-static struct str ux_cmd_cfg_key_str(uint16_t key, char buf[8])
-{
-    static const struct { uint16_t key; struct str name; } specials[] = {
-        { ev_key_space,     str_lit("space") },
-        { ev_key_escape,    str_lit("escape") },
-        { ev_key_return,    str_lit("return") },
-        { ev_key_tab,       str_lit("tab") },
-        { ev_key_backspace, str_lit("backspace") },
-        { ev_key_insert,    str_lit("insert") },
-        { ev_key_delete,    str_lit("delete") },
-        { ev_key_right,     str_lit("right") },
-        { ev_key_left,      str_lit("left") },
-        { ev_key_down,      str_lit("down") },
-        { ev_key_up,        str_lit("up") },
-        { ev_key_page_up,   str_lit("page_up") },
-        { ev_key_page_down, str_lit("page_down") },
-        { ev_key_home,      str_lit("home") },
-        { ev_key_end,       str_lit("end") },
-    };
-
-    for (size_t i = 0; i < array_len(specials); ++i) {
-        if (specials[i].key == key) return specials[i].name;
-    }
-
-    if (key >= ev_key_f1 && key <= ev_key_f12) {
-        int n = snprintf(buf, 8, "f%u", (unsigned) (key - ev_key_f1 + 1));
-        return n > 0 ? make_str(buf, (size_t) n) : str_nil();
-    }
-
-    if (key >= 33 && key <= 126) {
-        buf[0] = (char) key;
-        buf[1] = '\0';
-        return make_str(buf, 1);
-    }
-
-    return str_nil();
-}
-
-static bool ux_cmd_cfg_parse_key(struct str tok, uint16_t *out)
-{
-    if (tok.len == 1) {
-        unsigned char c = (unsigned char) tok.str[0];
-        if (c < 32 || c > 126) return false;
-        *out = c;
-        return true;
-    }
-
-    if ((tok.str[0] == 'f' || tok.str[0] == 'F') && (tok.len == 2 || tok.len == 3)) {
-        if (tok.len == 2 && tok.str[1] >= '1' && tok.str[1] <= '9') {
-            *out = (uint16_t) (ev_key_f1 + (tok.str[1] - '1'));
-            return true;
-        }
-        if (tok.len == 3 && tok.str[1] == '1' && tok.str[2] >= '0' && tok.str[2] <= '2') {
-            *out = (uint16_t) (ev_key_f10 + (tok.str[2] - '0'));
-            return true;
-        }
-    }
-
-    static const struct { struct str name; uint16_t key; } names[] = {
-        { str_lit("space"),     ev_key_space },
-        { str_lit("esc"),       ev_key_escape },
-        { str_lit("escape"),    ev_key_escape },
-        { str_lit("enter"),     ev_key_return },
-        { str_lit("return"),    ev_key_return },
-        { str_lit("tab"),       ev_key_tab },
-        { str_lit("bksp"),      ev_key_backspace },
-        { str_lit("backspace"), ev_key_backspace },
-        { str_lit("ins"),       ev_key_insert },
-        { str_lit("insert"),    ev_key_insert },
-        { str_lit("del"),       ev_key_delete },
-        { str_lit("delete"),    ev_key_delete },
-        { str_lit("right"),     ev_key_right },
-        { str_lit("left"),      ev_key_left },
-        { str_lit("down"),      ev_key_down },
-        { str_lit("up"),        ev_key_up },
-        { str_lit("pgup"),      ev_key_page_up },
-        { str_lit("pageup"),    ev_key_page_up },
-        { str_lit("page_up"),   ev_key_page_up },
-        { str_lit("pgdn"),      ev_key_page_down },
-        { str_lit("pagedown"),  ev_key_page_down },
-        { str_lit("page_down"), ev_key_page_down },
-        { str_lit("home"),      ev_key_home },
-        { str_lit("end"),       ev_key_end },
-    };
-
-    for (size_t i = 0; i < array_len(names); ++i) {
-        if (str_eq_ci(tok, names[i].name)) {
-            *out = names[i].key;
-            return true;
-        }
-    }
-    return false;
-}
-
-static enum ev_mods ux_cmd_cfg_mod_bit(struct str tok)
-{
-    if (str_eq_ci(tok, str_lit("ctrl")))  return ev_mods_ctrl;
-    if (str_eq_ci(tok, str_lit("alt")))   return ev_mods_alt;
-    if (str_eq_ci(tok, str_lit("shift"))) return ev_mods_shift;
-    return ev_mods_nil;
-}
 
 static void ux_cmd_cfg_write_entry(
         struct writer *w, struct str name, bool bound, struct ui_shortcut sc)
@@ -197,8 +95,7 @@ static void ux_cmd_cfg_write_entry(
     if (sc.mods & ev_mods_alt)   writer_sym_cstr(w, "alt");
     if (sc.mods & ev_mods_shift) writer_sym_cstr(w, "shift");
 
-    char key_buf[8] = {0};
-    struct str key_str = ux_cmd_cfg_key_str(sc.key, key_buf);
+    struct str key_str = ui_shortcut_key_str(sc.key);
     assert(key_str.len);
     if (token_is_symbol(key_str)) writer_sym(w, key_str);
     else writer_str(w, key_str);
@@ -252,7 +149,7 @@ static bool ux_cmd_cfg_parse_chord(
             return reader_skip_rest(in) && reader_close(in);
         }
 
-        enum ev_mods bit = ux_cmd_cfg_mod_bit(tok);
+        enum ev_mods bit = ui_shortcut_mod_bit(tok);
         if (bit != ev_mods_nil) {
             if (mods & bit) {
                 ux_log(st_warn, "duplicate modifier '%.*s' for '%.*s'",
@@ -263,7 +160,10 @@ static bool ux_cmd_cfg_parse_chord(
             continue;
         }
 
-        if (!ux_cmd_cfg_parse_key(tok, &key)) {
+        if (str_eq(tok, str_lit(" "))) {
+            key = ev_key_space;
+        }
+        else if (!ui_shortcut_parse_key(tok, &key)) {
             ux_log(st_warn, "invalid key '%.*s' for '%.*s'",
                     str_fmt_n(tok, 32), str_fmt_n(name, 64));
             return reader_skip_rest(in) && reader_close(in);
@@ -286,22 +186,37 @@ static bool ux_cmd_cfg_parse_chord(
     return true;
 }
 
-static bool ux_cmd_cfg_read_bind(struct reader *in, ux_cmd_cfg_entry_arr *out)
+static bool ux_cmd_cfg_read_name(
+        struct reader *in, const char *op, struct strbuf *name_out, bool *valid_out)
 {
+    *valid_out = false;
+    strbuf_clear(name_out);
+
     if (!reader_more(in)) {
-        ux_log(st_warn, "empty (bind) entry in keybindings");
+        ux_log(st_warn, "empty (%s) entry in keybindings", op);
         return reader_close(in);
     }
 
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str name_view = {0};
-    if (!reader_sym_or_str(in, &name_view, &scratch)) return false;
+    struct str name = {0};
+    if (!reader_sym_or_str(in, &name, &scratch)) return false;
 
-    locus_cleanup(strbuf_free) struct strbuf name = strbuf_from(name_view);
-    if (!name.len) {
-        ux_log(st_warn, "empty command name in (bind)");
+    if (!name.len || name.len >= ux_cmd_str_max || str_has_char(name, '\0')) {
+        ux_log(st_warn, "invalid command name in (%s)", op);
         return reader_skip_rest(in) && reader_close(in);
     }
+
+    strbuf_set(name_out, name);
+    *valid_out = true;
+    return true;
+}
+
+static bool ux_cmd_cfg_read_bind(struct reader *in, ux_cmd_cfg_entry_arr *out)
+{
+    locus_cleanup(strbuf_free) struct strbuf name = {0};
+    bool has_name = false;
+    if (!ux_cmd_cfg_read_name(in, "bind", &name, &has_name)) return false;
+    if (!has_name) return true;
 
     struct ui_shortcut sc = {0};
     bool valid = false;
@@ -320,29 +235,22 @@ static bool ux_cmd_cfg_read_bind(struct reader *in, ux_cmd_cfg_entry_arr *out)
 
 static bool ux_cmd_cfg_read_unbind(struct reader *in, ux_cmd_cfg_entry_arr *out)
 {
-    if (!reader_more(in)) {
-        ux_log(st_warn, "empty (unbind) entry in keybindings");
-        return reader_close(in);
-    }
-
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str name_view = {0};
-    if (!reader_sym_or_str(in, &name_view, &scratch)) return false;
-
-    if (!name_view.len) {
-        ux_log(st_warn, "empty command name in (unbind)");
-        return reader_skip_rest(in) && reader_close(in);
-    }
+    locus_cleanup(strbuf_free) struct strbuf name = {0};
+    bool has_name = false;
+    if (!ux_cmd_cfg_read_name(in, "unbind", &name, &has_name)) return false;
+    if (!has_name) return true;
 
     if (reader_more(in)) {
-        ux_log(st_warn, "unexpected arguments in (unbind '%.*s')", str_fmt_n(name_view, 64));
+        struct str name_str = strbuf_str(&name);
+        ux_log(st_warn, "unexpected arguments in (unbind '%.*s')", str_fmt_n(name_str, 64));
         return reader_skip_rest(in) && reader_close(in);
     }
 
     if (!reader_close(in)) return false;
 
     struct ux_cmd_cfg_entry *slot = arr_add(out);
-    slot->name = strbuf_from(name_view);
+    slot->name = name;
+    name = (struct strbuf) {0};
     slot->bound = false;
     return true;
 }
@@ -365,29 +273,31 @@ static bool ux_cmd_cfg_read_keybindings(struct reader *in, ux_cmd_cfg_entry_arr 
     return reader_ok(in) && reader_close(in);
 }
 
+static void ux_cmd_cfg_apply_one(const struct ux_cmd_cfg_entry *e)
+{
+    struct str name = strbuf_str(&e->name);
+    ux_cmd_t id = ux_cmd_find(name);
+    if (!id) {
+        ux_cmd_cfg_set_pending(name, e->bound, e->sc);
+        return;
+    }
+
+    const struct ux_cmd_info *info = ux_cmd_info(id);
+    assert(info);
+    if (!ux_cmd_is_mutable(info)) {
+        ux_log(st_warn, "cannot %s fixed or hint command '%s'",
+                e->bound ? "bind" : "unbind", info->name);
+        return;
+    }
+
+    if (e->bound) (void) ux_cmd_bind(id, e->sc);
+    else (void) ux_cmd_unbind(id);
+}
+
 static void ux_cmd_cfg_apply_entries(const ux_cmd_cfg_entry_arr *entries)
 {
-    for (size_t i = 0; i < entries->len; ++i) {
-        const struct ux_cmd_cfg_entry *e = &entries->v[i];
-        struct str name = strbuf_str(&e->name);
-
-        ux_cmd_t id = ux_cmd_find(name);
-        if (!id) {
-            ux_cmd_cfg_set_pending(name, e->bound, e->sc);
-            continue;
-        }
-
-        const struct ux_cmd_info *info = ux_cmd_info(id);
-        assert(info);
-        if ((info->flags & ux_cmd_flag_fixed) || info->kind == ux_cmd_hint) {
-            ux_log(st_warn, "cannot %s fixed or hint command '%s'",
-                    e->bound ? "bind" : "unbind", info->name);
-            continue;
-        }
-
-        if (e->bound) (void) ux_cmd_bind(id, e->sc);
-        else (void) ux_cmd_unbind(id);
-    }
+    for (size_t i = 0; i < entries->len; ++i)
+        ux_cmd_cfg_apply_one(&entries->v[i]);
 
     locus_cleanup(arr_cleanup) ux_cmd_conflict_arr conflicts = {0};
     ux_cmd_list_conflicts(&conflicts, false);
@@ -424,6 +334,19 @@ static bool ux_cmd_cfg_load_reader(struct reader *in)
     return true;
 }
 
+static bool ux_cmd_cfg_resolve_path(const char **path_io, struct strbuf *resolved)
+{
+    if (!*path_io) {
+        if (!ux_cmd_config_path(resolved)) return false;
+        *path_io = strbuf_cstr(resolved);
+    }
+    if (!(*path_io)[0]) {
+        err("invalid config path");
+        return false;
+    }
+    return true;
+}
+
 bool ux_cmd_config_path(struct strbuf *out)
 {
     assert(out);
@@ -454,22 +377,18 @@ bool ux_cmd_config_load(const char *path)
     assert(ux_cmd.init);
 
     locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!path) {
-        if (!ux_cmd_config_path(&resolved)) return false;
-        path = strbuf_cstr(&resolved);
-    }
-    if (!path[0]) {
-        err("invalid config path");
-        return false;
-    }
+    if (!ux_cmd_cfg_resolve_path(&path, &resolved)) return false;
 
     struct str path_str = make_str_cstr(path);
-    if (!path_is_file(path_str)) {
-        if (path_is_dir(path_str)) {
-            errf("config path is a directory: '%s'", path);
-            return false;
-        }
-        return true;
+    struct file_info finfo = {0};
+    if (!file_stat(path_str, &finfo)) {
+        if (errno == ENOENT) return true;
+        errf_errno("unable to stat config file '%s'", path);
+        return false;
+    }
+    if (!finfo.is_file) {
+        errf("config path is not a regular file: '%s'", path);
+        return false;
     }
 
     locus_cleanup(config_close) struct config cfg = {0};
@@ -492,15 +411,14 @@ struct ux_cmd_cfg_span
 
 typedef arr(struct ux_cmd_cfg_span) ux_cmd_cfg_span_arr;
 
-static bool ux_cmd_cfg_has_overrides(void)
+static struct writer *ux_cmd_cfg_ensure_writer(
+        struct config *cfg, struct writer **w_io, struct strbuf *out)
 {
-    if (ux_cmd_pending_list.len > 0) return true;
-    for (size_t i = 1; i < ux_cmd.cmds.len; ++i) {
-        const struct ux_cmd_info *info = &ux_cmd.cmds.v[i].info;
-        if (info->custom && ux_cmd_is_mutable(&ux_cmd.cmds.v[i]))
-            return true;
+    if (!*w_io) {
+        *w_io = config_write_mem(cfg, out);
+        if (*w_io) writer_open_form(*w_io, "keybindings");
     }
-    return false;
+    return *w_io;
 }
 
 bool ux_cmd_config_save_mem(struct strbuf *out)
@@ -508,16 +426,13 @@ bool ux_cmd_config_save_mem(struct strbuf *out)
     assert(ux_cmd.init && out);
     strbuf_clear(out);
 
-    if (!ux_cmd_cfg_has_overrides()) return true;
-
     locus_cleanup(config_close) struct config cfg = {0};
-    struct writer *w = config_write_mem(&cfg, out);
-    if (!w) return false;
+    struct writer *w = nullptr;
 
-    writer_open_form(w, "keybindings");
     for (size_t i = 1; i < ux_cmd.cmds.len; ++i) {
-        const struct ux_cmd_info *info = &ux_cmd.cmds.v[i].info;
-        if (!info->custom || !ux_cmd_is_mutable(&ux_cmd.cmds.v[i])) continue;
+        const struct ux_cmd_info *info = &ux_cmd.cmds.v[i];
+        if (!info->custom || !ux_cmd_is_mutable(info)) continue;
+        if (!ux_cmd_cfg_ensure_writer(&cfg, &w, out)) return false;
 
         bool bound = !ui_shortcut_is_nil(info->shortcut);
         ux_cmd_cfg_write_entry(
@@ -525,11 +440,13 @@ bool ux_cmd_config_save_mem(struct strbuf *out)
     }
 
     for (size_t i = 0; i < ux_cmd_pending_list.len; ++i) {
+        if (!ux_cmd_cfg_ensure_writer(&cfg, &w, out)) return false;
+
         const struct ux_cmd_pending *p = &ux_cmd_pending_list.v[i];
-        ux_cmd_cfg_write_entry(
-                w, make_str_cstr_n(p->name, ux_cmd_str_max), p->bound, p->sc);
+        ux_cmd_cfg_write_entry(w, strbuf_str(&p->name), p->bound, p->sc);
     }
 
+    if (!w) return true;
     writer_close(w);
     return config_commit(&cfg);
 }
@@ -542,7 +459,6 @@ static bool ux_cmd_cfg_close_top_form(struct tokenizer *tok, bool *is_kb_out)
     token_next(tok, &head);
     if (!token_ok(tok)) return false;
 
-    if (head.type == token_close) return true;
     if (head.type == token_nil) {
         token_err(tok, "unexpected eof");
         return false;
@@ -595,13 +511,14 @@ static bool ux_cmd_cfg_scan_spans(
 }
 
 static void ux_cmd_cfg_adjust_removed_span(
-        const char *src, size_t len, size_t cursor,
+        const char *src, size_t len, size_t cursor, const struct strbuf *out,
         size_t *start_io, size_t *end_io, size_t limit)
 {
     size_t ls = *start_io;
     while (ls > cursor && (src[ls - 1] == ' ' || src[ls - 1] == '\t'))
         ls--;
-    bool bol = (ls == 0 || src[ls - 1] == '\n');
+    bool bol = (ls == 0 || src[ls - 1] == '\n' ||
+            (ls == cursor && (!out->len || out->str[out->len - 1] == '\n')));
 
     size_t le = *end_io;
     while (le < limit && (src[le] == ' ' || src[le] == '\t'))
@@ -658,7 +575,7 @@ static void ux_cmd_cfg_splice(
         }
 
         size_t limit = (i + 1 < n_spans) ? spans[i + 1].start : len;
-        ux_cmd_cfg_adjust_removed_span(src, len, cursor, &s, &e, limit);
+        ux_cmd_cfg_adjust_removed_span(src, len, cursor, out, &s, &e, limit);
         if (s > cursor) strbuf_append(out, make_str(src + cursor, s - cursor));
         cursor = e;
     }
@@ -719,14 +636,7 @@ bool ux_cmd_config_save(const char *path)
     assert(ux_cmd.init);
 
     locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!path) {
-        if (!ux_cmd_config_path(&resolved)) return false;
-        path = strbuf_cstr(&resolved);
-    }
-    if (!path[0]) {
-        err("invalid config path");
-        return false;
-    }
+    if (!ux_cmd_cfg_resolve_path(&path, &resolved)) return false;
 
     struct str path_str = make_str_cstr(path);
     if (!ux_cmd_cfg_ensure_parent(path_str)) return false;
@@ -740,8 +650,11 @@ bool ux_cmd_config_save(const char *path)
 
     locus_cleanup(strbuf_free) struct strbuf final_buf = {0};
     struct file_info finfo = {0};
-    if (!file_stat(path_str, &finfo))
-        return ux_cmd_cfg_commit_buf(path, path_str, &kb_buf);
+    if (!file_stat(path_str, &finfo)) {
+        if (errno == ENOENT) return ux_cmd_cfg_commit_buf(path, path_str, &kb_buf);
+        errf_errno("unable to stat config file '%s'", path);
+        return false;
+    }
 
     if (!finfo.is_file) {
         errf("config path is not a regular file: '%s'", path);

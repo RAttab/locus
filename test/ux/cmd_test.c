@@ -54,6 +54,7 @@ static void t_cmd_builtin_registry(void)
     expect_ge(ux_cmd_gen(), 1U);
     expect_eq(ux_cmd_count(), (size_t) (ux_cmd_builtin_len - 1));
     expect_eq(ux_cmd_at(ux_cmd_count()), ux_cmd_nil);
+    expect_eq(ux_cmd_at(SIZE_MAX), ux_cmd_nil);
 
     for (size_t i = 0; i < ux_cmd_count(); ++i) {
         ux_cmd_t id = ux_cmd_at(i);
@@ -136,6 +137,9 @@ static void t_cmd_scope_stack_and_modes(void)
     ux_scope_t line = ux_scope(
             .name = "line", .label = "Line",
             .kind = ux_scope_kind_mode, .parent = editor);
+    ux_scope_t snap_mode = ux_scope(
+            .name = "snap_mode", .label = "Snap Mode",
+            .kind = ux_scope_kind_mode, .parent = ux_scope_global);
 
     // Clear initial focus on showcase panel so panel scope is inactive first.
     ui_focus_reset();
@@ -189,6 +193,29 @@ static void t_cmd_scope_stack_and_modes(void)
 
     ux_scope_clear_modes();
     cmd_check_stack(test_loc_here(), (const ux_scope_t[]) { ux_scope_global, editor }, 2);
+
+    // Switching canvas or clearing canvas prunes canvas-owned modes while keeping global modes.
+    ux_scope_push(snap_mode);
+    ux_scope_push(area);
+    ux_scope_push(square);
+    cmd_check_stack(test_loc_here(),
+            (const ux_scope_t[]) { ux_scope_global, editor, snap_mode, area, square }, 5);
+
+    ux_scope_set_canvas(ux_scope_light);
+    cmd_check_stack(test_loc_here(),
+            (const ux_scope_t[]) { ux_scope_global, ux_scope_light, snap_mode }, 3);
+    expect(!ux_scope_is_active(area));
+    expect(!ux_scope_is_active(square));
+
+    ux_scope_set_canvas(ux_scope_nil);
+    cmd_check_stack(test_loc_here(), (const ux_scope_t[]) { ux_scope_global, snap_mode }, 2);
+
+    ux_scope_set_canvas(editor);
+    ux_scope_set_mode(hole);
+    cmd_check_stack(test_loc_here(),
+            (const ux_scope_t[]) { ux_scope_global, editor, area, square, hole }, 5);
+    ux_scope_set_canvas(ux_scope_nil);
+    cmd_check_stack(test_loc_here(), (const ux_scope_t[]) { ux_scope_global }, 1);
 
     // View canvas sync & focused panel scope at top of stack.
     ux_show(ux_view_light);
@@ -528,11 +555,16 @@ static void t_cmd_remapping_and_conflicts(void)
 
     uint32_t gen0 = ux_cmd_gen();
 
-    // Fixed & hint commands reject bind/unbind without bumping gen.
+    // Fixed, hint, and unserializable keycodes reject bind/unbind without bumping gen.
     expect(!ux_cmd_bind(ux_cmd_file_save, make_ui_shortcut('k', ev_mods_ctrl)));
     expect(!ux_cmd_unbind(ux_cmd_file_save));
     expect(!ux_cmd_bind(ux_cmd_light_move_torch, make_ui_shortcut('m', ev_mods_nil)));
     expect(!ux_cmd_unbind(ux_cmd_light_move_torch));
+    static const uint16_t bad_keys[] = { 1, 31, 127, 255, ev_key_f12 + 1 };
+    for (size_t i = 0; i < array_len(bad_keys); ++i) {
+        expect(!ux_cmd_bind(ux_cmd_view_light, make_ui_shortcut(bad_keys[i], ev_mods_nil)));
+        expect(!ux_cmd_bind(ux_cmd_view_light, make_ui_shortcut(bad_keys[i], ev_mods_ctrl)));
+    }
     expect_eq(ux_cmd_gen(), gen0);
 
     // Remap view.light to Ctrl+Shift+K (normalized uppercase K -> 'k').

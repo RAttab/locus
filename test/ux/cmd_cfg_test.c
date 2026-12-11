@@ -87,8 +87,8 @@ static void t_cmd_cfg_roundtrip_keys(void)
         "(keybindings\n"
         "  (bind \"view.light\" shift \"/\")\n"
         "  (bind showcase.dup ctrl shift d)\n"
-        "  (bind showcase.snap pageup)\n"
-        "  (bind showcase.fwd \"del\")\n"
+        "  (bind showcase.snap page_up)\n"
+        "  (bind showcase.fwd page_down)\n"
         "  (unbind \"view.showcase\"))\n";
     ux_cmd_reset_all_bindings();
     expect(ux_cmd_config_load_mem("mixed", mixed_cfg, sizeof(mixed_cfg) - 1));
@@ -98,13 +98,15 @@ static void t_cmd_cfg_roundtrip_keys(void)
     expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_showcase_snap),
             make_ui_shortcut(ev_key_page_up, ev_mods_nil)));
     expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_showcase_fwd),
-            make_ui_shortcut(ev_key_delete, ev_mods_nil)));
+            make_ui_shortcut(ev_key_page_down, ev_mods_nil)));
     expect(ui_shortcut_is_nil(ux_cmd_shortcut(ux_cmd_view_showcase)));
 
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(ux_cmd_config_save_mem(&saved));
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"view.light\" \"?\")"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.dup\" ctrl shift d)"));
+    expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.snap\" page_up)"));
+    expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.fwd\" page_down)"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(unbind \"view.showcase\")"));
     expect_null(strstr(strbuf_cstr(&saved), "file.save"));
     expect_null(strstr(strbuf_cstr(&saved), "light.sun"));
@@ -231,9 +233,16 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     char err[512] = {0};
     expect_eq(test_stderr_read(err, sizeof(err)), 0U);
 
-    // Directory path returns false with diagnostic stderr.
+    // Directory and FIFO (non-regular) paths return false with diagnostic stderr.
     test_stderr_clear();
     expect(!ux_cmd_config_load(dir.path));
+    expect_gt(test_stderr_read(err, sizeof(err)), 0U);
+
+    locus_cleanup(strbuf_free) struct strbuf fifo_path = {0};
+    path_join(&fifo_path, make_str_cstr(dir.path), str_lit("cfg.fifo"));
+    require(expect_eq(mkfifo(strbuf_cstr(&fifo_path), 0640), 0));
+    test_stderr_clear();
+    expect(!ux_cmd_config_load(strbuf_cstr(&fifo_path)));
     expect_gt(test_stderr_read(err, sizeof(err)), 0U);
 
     // Pre-populated file with comments, unrelated forms, and an existing (keybindings ...).
@@ -297,6 +306,24 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     ux_cmd_reset_all_bindings();
     expect(ux_cmd_config_load(strbuf_cstr(&missing)));
     expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('k', ev_mods_nil)));
+
+    // Consecutive same-line (keybindings ...) blocks collapse cleanly when overrides are cleared.
+    ux_cmd_reset_all_bindings();
+    static constexpr char sameline_mid[] =
+        "(version 1)\n"
+        "(keybindings (bind \"view.light\" \"z\"))   (keybindings (bind \"view.showcase\" \"x\"))\n"
+        "; Trailing\n";
+    test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), sameline_mid, sizeof(sameline_mid) - 1);
+    expect(ux_cmd_config_save(strbuf_cstr(&cfg_path)));
+    require(cmd_cfg_read_file_str(strbuf_cstr(&cfg_path), &disk3));
+    expect_str_eq(strbuf_cstr(&disk3), "(version 1)\n; Trailing\n");
+
+    static constexpr char sameline_top[] =
+        "(keybindings (bind \"view.light\" \"z\")) (keybindings (bind \"view.showcase\" \"x\"))\n";
+    test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), sameline_top, sizeof(sameline_top) - 1);
+    expect(ux_cmd_config_save(strbuf_cstr(&cfg_path)));
+    require(cmd_cfg_read_file_str(strbuf_cstr(&cfg_path), &disk3));
+    expect_eq(disk3.len, 0U);
 
     ux_test_end();
 }
@@ -363,6 +390,32 @@ static void t_cmd_cfg_malformed(void)
     expect_not_null(strstr(wrn, "unknown keybindings entry"));
     expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('m', ev_mods_nil)));
 
+    // Over-long (>= 1024 B) and embedded-NUL command names in bind/unbind log <wrn>, skip,
+    // do not pollute pending overrides, and leave valid sibling entries intact.
+    locus_cleanup(strbuf_free) struct strbuf long_and_nul = {0};
+    strbuf_append(&long_and_nul, str_lit("(keybindings\n  (bind \""));
+    strbuf_append_n(&long_and_nul, 'a', 1100);
+    strbuf_append(&long_and_nul, str_lit("\" \"k\")\n  (unbind \""));
+    strbuf_append_n(&long_and_nul, 'b', 1100);
+    strbuf_append(&long_and_nul, str_lit("\")\n  (bind \""));
+    strbuf_append(&long_and_nul, make_str("bad\0cmd", 7));
+    strbuf_append(&long_and_nul, str_lit("\" \"k\")\n  (unbind \""));
+    strbuf_append(&long_and_nul, make_str("bad\0ub", 6));
+    strbuf_append(&long_and_nul, str_lit("\")\n  (bind \"view.light\" \"j\"))\n"));
+
+    test_stderr_clear();
+    expect(ux_cmd_config_load_mem("long_and_nul", long_and_nul.str, long_and_nul.len));
+    expect_gt(test_stderr_read(wrn, sizeof(wrn)), 0U);
+    expect_not_null(strstr(wrn, "invalid command name in (bind)"));
+    expect_not_null(strstr(wrn, "invalid command name in (unbind)"));
+    expect(ui_shortcut_eq(ux_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('j', ev_mods_nil)));
+
+    locus_cleanup(strbuf_free) struct strbuf saved_clean = {0};
+    expect(ux_cmd_config_save_mem(&saved_clean));
+    expect_null(strstr(strbuf_cstr(&saved_clean), "aaaa"));
+    expect_null(strstr(strbuf_cstr(&saved_clean), "bbbb"));
+    expect_null(strstr(strbuf_cstr(&saved_clean), "bad"));
+
     ux_test_end();
 }
 
@@ -379,7 +432,8 @@ static void cmd_cfg_fuzz_write_synth(struct test_fuzz *fz, struct strbuf *out)
     };
     static const char *const mods[] = { "ctrl", "alt", "shift", "super" };
     static const char *const specials[] = {
-        "space", "escape", "return", "tab", "delete", "f1", "f12", "page_up", "bogus",
+        "space", "escape", "return", "tab", "delete", "f1", "f12",
+        "page_up", "page_down", "bogus",
     };
 
     locus_cleanup(config_close) struct config cfg = {0};
@@ -395,17 +449,28 @@ static void cmd_cfg_fuzz_write_synth(struct test_fuzz *fz, struct strbuf *out)
     writer_open_form(w, "keybindings");
     size_t count = test_fuzz_len(fz, 0, 8);
     for (size_t i = 0; i < count; ++i) {
-        const char *name = cmds[test_fuzz_index(fz, array_len(cmds))];
+        locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
+        if (test_fuzz_chance(fz, 1, 10)) {
+            strbuf_append_n(&name_buf, 'x', (size_t) test_fuzz_irange(fz, 1024, 1100));
+        }
+        else if (test_fuzz_chance(fz, 1, 10)) {
+            strbuf_append(&name_buf, make_str("nul\0cmd", 7));
+        }
+        else {
+            strbuf_set_cstr(&name_buf, cmds[test_fuzz_index(fz, array_len(cmds))]);
+        }
+        struct str name = strbuf_str(&name_buf);
+
         writer_open_nl(w);
         if (test_fuzz_chance(fz, 1, 4)) {
             writer_sym_cstr(w, "unbind");
-            writer_str(w, make_str_cstr(name));
+            writer_str(w, name);
             writer_close(w);
             continue;
         }
 
         writer_sym_cstr(w, "bind");
-        writer_str(w, make_str_cstr(name));
+        writer_str(w, name);
         uint64_t mask = test_fuzz_range(fz, 0, 15);
         for (size_t m = 0; m < array_len(mods); ++m) {
             if (mask & (1ULL << m)) writer_sym_cstr(w, mods[m]);
@@ -446,8 +511,10 @@ static void cmd_cfg_fuzz_check_one(const char *src, size_t len, const char *disk
     if (saved1.len) expect_mem_eq(saved2.str, saved1.str, saved1.len);
 
     if (disk_path) {
-        test_write_file(test_loc_here(), disk_path,
-                "; fuzz header\n(version 1)\n", 26);
+        static constexpr char disk_seed[] =
+            "; fuzz header\n(version 1)\n"
+            "(keybindings (bind \"view.light\" \"z\")) (keybindings (bind \"view.showcase\" \"x\"))\n";
+        test_write_file(test_loc_here(), disk_path, disk_seed, sizeof(disk_seed) - 1);
         expect(ux_cmd_config_save(disk_path));
         locus_cleanup(strbuf_free) struct strbuf d1 = {0};
         require(cmd_cfg_read_file_str(disk_path, &d1));

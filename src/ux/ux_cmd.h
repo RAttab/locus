@@ -28,7 +28,8 @@ ux_scope_t ux_scope_find(struct str name);
 const struct ux_scope_spec *ux_scope_info(ux_scope_t);
 ux_scope_t ux_scope_for_view(enum ux_view);
 
-void ux_scope_set_canvas(ux_scope_t);
+void ux_scope_set_canvas(ux_scope_t); // Prunes active modes owned by a different canvas
+// Canvas-owned modes require their ancestor canvas scope to be active.
 void ux_scope_set_mode(ux_scope_t); // Replaces sibling modes, preserves/auto-pushes ancestors
 void ux_scope_push(ux_scope_t);
 void ux_scope_pop(ux_scope_t);      // Pops scope and any child scopes above it
@@ -156,8 +157,6 @@ ux_cmd_t ux_menu_poll(const void *owner, ux_scope_t scope);
 // shortcut reference modal (?)
 // -----------------------------------------------------------------------------
 
-void ux_shortcuts_init(void);
-void ux_shortcuts_close(void);
 void ux_shortcuts_open(void);
 void ux_shortcuts_close_modal(void);
 bool ux_shortcuts_is_open(void);

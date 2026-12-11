@@ -540,7 +540,7 @@ static void ux_fuzz_write_xy(struct test_fuzz *fz, struct writer *w)
 static bool ux_fuzz_write_elem_pos(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
     static constexpr enum ux_view views[] = {
-        ux_view_toolbar, ux_view_showcase, ux_view_light,
+        ux_view_toolbar, ux_view_showcase, ux_view_light, ux_view_shortcuts,
     };
 
     arr(struct { enum ux_view view; const char *id; }) targets = {0};
@@ -608,6 +608,7 @@ static void ux_fuzz_write_key(struct test_fuzz *fz, struct writer *w)
     static const char *const specials[] = {
         "space", "escape", "return", "tab", "backspace", "insert", "delete",
         "right", "left", "down", "up", "page_up", "page_down", "home", "end",
+        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
     };
 
     if (test_fuzz_bool(fz)) {
@@ -624,7 +625,7 @@ static void ux_fuzz_write_key(struct test_fuzz *fz, struct writer *w)
 static const char *ux_fuzz_pick_view(
         struct test_fuzz *fz, bool *is_toolbar)
 {
-    static const char *const views[] = { "toolbar", "showcase", "light" };
+    static const char *const views[] = { "toolbar", "showcase", "light", "shortcuts" };
     size_t idx = test_fuzz_index(fz, array_len(views));
     *is_toolbar = (idx == 0);
     return views[idx];

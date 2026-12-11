@@ -152,6 +152,15 @@ static void t_str_find_contains(void)
     expect(!str_contains(str_lit("hello"), str_lit("xyz")));
     expect(!str_contains(str_nil(), str_lit("a")));
 
+    expect(str_contains_ci(str_lit("Hello World"), str_lit("LO wO")));
+    expect(str_contains_ci(str_lit("Hello World"), str_lit("hello")));
+    expect(str_contains_ci(str_lit("Hello World"), str_lit("WORLD")));
+    expect(str_contains_ci(str_lit("hello"), str_nil()));
+    expect(str_contains_ci(str_nil(), str_nil()));
+    expect(!str_contains_ci(str_lit("hello"), str_lit("xyz")));
+    expect(!str_contains_ci(str_lit("hi"), str_lit("HELLO")));
+    expect(!str_contains_ci(str_nil(), str_lit("a")));
+
     expect_eq(str_find_char(str_lit("abcbc"), 'b'), 1U);
     expect_eq(str_find_char(str_lit("abcbc"), 'z'), 5U);
     expect_eq(str_find_char(str_nil(), 'a'), 0U);

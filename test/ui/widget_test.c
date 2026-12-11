@@ -349,9 +349,29 @@ static void t_widget_shortcut_norm_and_parse(void)
     widget_check_sc_parse_ok(test_loc_here(), "Home", ev_key_home, ev_mods_nil, "Home");
     widget_check_sc_parse_ok(test_loc_here(), "End", ev_key_end, ev_mods_nil, "End");
     widget_check_sc_parse_ok(test_loc_here(), "PgUp", ev_key_page_up, ev_mods_nil, "PgUp");
+    widget_check_sc_parse_ok(test_loc_here(), "page_up", ev_key_page_up, ev_mods_nil, "PgUp");
     widget_check_sc_parse_ok(test_loc_here(), "PgDn", ev_key_page_down, ev_mods_nil, "PgDn");
+    widget_check_sc_parse_ok(test_loc_here(), "page_down", ev_key_page_down, ev_mods_nil, "PgDn");
     widget_check_sc_parse_ok(test_loc_here(), "f1", ev_key_f1, ev_mods_nil, "F1");
     widget_check_sc_parse_ok(test_loc_here(), "Ctrl+F12", ev_key_f12, ev_mods_ctrl, "Ctrl+F12");
+
+    expect(ui_shortcut_key_valid(ev_key_space));
+    expect(ui_shortcut_key_valid('a'));
+    expect(ui_shortcut_key_valid('~'));
+    expect(ui_shortcut_key_valid(ev_key_escape));
+    expect(ui_shortcut_key_valid(ev_key_f12));
+    expect(!ui_shortcut_key_valid(0));
+    expect(!ui_shortcut_key_valid(1));
+    expect(!ui_shortcut_key_valid(31));
+    expect(!ui_shortcut_key_valid(127));
+    expect(!ui_shortcut_key_valid(255));
+    expect(!ui_shortcut_key_valid(ev_key_f12 + 1));
+
+    expect(str_eq(ui_shortcut_key_str(ev_key_page_up), str_lit("page_up")));
+    expect(str_eq(ui_shortcut_key_str(ev_key_page_down), str_lit("page_down")));
+    expect(str_eq(ui_shortcut_key_str(ev_key_f1), str_lit("f1")));
+    expect(str_eq(ui_shortcut_key_str('z'), str_lit("z")));
+    expect(str_is_nil(ui_shortcut_key_str(127)));
 
     // Parse invalid strings.
     widget_check_sc_parse_fail(test_loc_here(), "");

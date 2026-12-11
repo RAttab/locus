@@ -108,7 +108,7 @@ bool ui_focus_wants_key(const struct ev_key *ev)
 {
     if (!ev || ev->state == ev_state_up) return false;
 
-    enum ev_mods mods = ev->mods & (ev_mods_ctrl | ev_mods_alt | ev_mods_shift);
+    enum ev_mods mods = ev->mods & ui_shortcut_mod_mask;
     uint16_t key = ev->c < INT8_MAX ? (uint16_t) str_lower_case((char) ev->c) : ev->c;
 
     if (key == ev_key_tab && ev_mods_allows(mods, ev_mods_shift) && ui_focus.panel)

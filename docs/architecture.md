@@ -28,7 +28,7 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Curves, paths, polygons, triangulation, booleans, and visibility
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
-│   ├── ux/                # Screen slots, views, commands (cmds.toml -> ux_cmd_db.{h,c}), shortcuts modal, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
+│   ├── ux/                # Screen slots, views, commands (cmds.toml -> ux_cmd_db.{h,c}), scopes (ux_scope.c), shortcuts modal, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
 │   ├── ui/                # Retained layout DSL, widgets, overlays, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU

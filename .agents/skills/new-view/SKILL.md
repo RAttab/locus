@@ -9,9 +9,10 @@ Implement concrete application views under `src/ux/ux_<name>.c`, register them i
 
 ## Architecture & Key Types (`src/ux/ux.h`, `src/ux/ux.c`)
 
-- **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `panel`, `fn.{free,show,hide,event,render,elem,elem_list}`).
-- **Fixed chrome vs. slots (`enum ux_slot`)**:
-  - `ux_slot_nil` (`0`): Fixed chrome (`ux_view_toolbar`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
+- **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `no_auto_show`, `panel`, `fn.{free,show,hide,event,render,elem,elem_list}`).
+- **Fixed chrome vs. slots vs. modal views (`enum ux_slot`)**:
+  - `ux_slot_nil` (`0`), `no_auto_show = false`: Fixed chrome (`ux_view_toolbar`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
+  - `ux_slot_nil` (`0`), `no_auto_show = true`: On-demand modal views (`ux_view_shortcuts`); skipped by `ux_reset()` auto-show, leave `.panel = nullptr` so `ux_show()` does not call `ui_panel_show()` and steal pre-modal focus/scopes before `fn.show()` (`ui_modal_open()`), and delegate `.fn.elem` / `.fn.elem_list` through `ui_modal_panel()` guarded by `ui_modal_is_open()`.
   - Dockable bitmask: `ux_slot_back` (`1U << 0`), `ux_slot_right` (`1U << 1`), `ux_slot_left` (`1U << 3`). `ux_show()` occupies the first empty slot bit or evicts the lowest-set bit slot.
 - **Automatic & custom element lookup**: `ux_elem_rect()` and `ux_elem_pos()` resolve `""` and `"panel"` via `state->panel->w.r`, automatically search `ui_layout_elem_rect(&state->panel->layout, elem)` for visible widgets with `.id`, and fall back to optional `.fn.elem(void *, struct str elem)` only for sub-rects (tabs, color swatches, canvas, active overlays).
 
@@ -29,7 +30,7 @@ Implement concrete application views under `src/ux/ux_<name>.c`, register them i
 Keep all `#include`s out of `src/ux/ux_<name>.c` (managed in `src/ux.h` / `src/ux.c`) and keep internal helpers/callbacks `static`.
 
 1. **Group UI widgets in an anonymous `ui` struct**: Place `struct ui_panel *panel` (when present) and all retained `ui_*` widgets inside `struct { ... } ui;` on `struct ux_<name>`, keeping domain/view state outside it so widget names never collide with state fields (`ex->ui.name` vs. `ex->selected`).
-2. **Allocate `panel` & construct widgets via `*_opts` macros**: Use `ui_panel_alloc_title(dim, "Title")` for docked panels, `ui_panel_alloc_menu(dim)` for non-focus-stealing chrome, or omit `panel` for `ux_slot_back` canvas views. Construct widgets via `ui_button(...)`, `ui_input(...)`, etc., tagging `.id` for automatic `ux_elem_rect()` lookup and `.tooltip` for automatic hover tooltips.
+2. **Allocate `panel` & construct widgets via `*_opts` macros**: Use `ui_panel_alloc_title(dim, "Title")` for docked panels, `ui_panel_alloc_menu(dim)` for non-focus-stealing chrome, `ui_modal(...)` (leaving `ux_view_state.panel = nullptr`) for on-demand modal views, or omit `panel` for `ux_slot_back` canvas views. Construct widgets via `ui_button(...)`, `ui_input(...)`, etc., tagging `.id` for automatic `ux_elem_rect()` lookup and `.tooltip` for automatic hover tooltips.
 3. **Assemble layout & focus via `ui_layout_build(panel)`**: Compose `ui_col`, `ui_row`, `ui_grid`, `ui_section`, `ui_item`, `ui_rect_slot`, and `ui_spacer` once in `init`. `ui_layout_build(panel)` wires `w->panel` / `w->tree`, drives automatic `Tab`/`Shift+Tab` cycling via `ui_layout_focus_cycle()`, and lets `ui_panel_free(panel)` tear down all tree-owned widgets and `ui_scroll` containers automatically.
 4. **Respect the panel event & balanced render contracts**:
    - `ux_event()` calls `ui_panel_event(state->panel)` before `fn.event()` and `ui_panel_event_consume(state->panel)` afterward—never call `ui_panel_event()` inside `fn.event()`.

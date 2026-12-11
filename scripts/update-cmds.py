@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import heapq
 import re
 import sys
 import tomllib
@@ -32,9 +33,6 @@ CMD_FIELDS = frozenset(
 )
 RESERVED_SCOPE_SLUGS = frozenset({"nil", "len", "builtin_len", "stack_cap"})
 RESERVED_CMD_SLUGS = frozenset({"nil", "len", "builtin_len", "action", "toggle", "hint"})
-DEFAULT_VIEWS = frozenset(
-    {"nil", "toolbar", "status", "editor", "showcase", "light", "shortcuts"}
-)
 
 MOD_ALT = 1 << 0
 MOD_CTRL = 1 << 1
@@ -76,8 +74,10 @@ SPECIAL_KEYS: dict[str, int] = {
     "up": EV_KEY_UP,
     "pgup": EV_KEY_PAGE_UP,
     "pageup": EV_KEY_PAGE_UP,
+    "page_up": EV_KEY_PAGE_UP,
     "pgdn": EV_KEY_PAGE_DOWN,
     "pagedown": EV_KEY_PAGE_DOWN,
+    "page_down": EV_KEY_PAGE_DOWN,
     "home": EV_KEY_HOME,
     "end": EV_KEY_END,
 }
@@ -99,25 +99,6 @@ SPECIAL_KEY_ENUM: dict[int, str] = {
     EV_KEY_HOME: "ev_key_home",
     EV_KEY_END: "ev_key_end",
     **{EV_KEY_F1 + i: f"ev_key_f{i + 1}" for i in range(12)},
-}
-
-SPECIAL_KEY_FMT: dict[int, str] = {
-    EV_KEY_SPACE: "Space",
-    EV_KEY_ESCAPE: "Esc",
-    EV_KEY_RETURN: "Enter",
-    EV_KEY_TAB: "Tab",
-    EV_KEY_BACKSPACE: "Backspace",
-    EV_KEY_INSERT: "Ins",
-    EV_KEY_DELETE: "Del",
-    EV_KEY_RIGHT: "Right",
-    EV_KEY_LEFT: "Left",
-    EV_KEY_DOWN: "Down",
-    EV_KEY_UP: "Up",
-    EV_KEY_PAGE_UP: "PgUp",
-    EV_KEY_PAGE_DOWN: "PgDn",
-    EV_KEY_HOME: "Home",
-    EV_KEY_END: "End",
-    **{EV_KEY_F1 + i: f"F{i + 1}" for i in range(12)},
 }
 
 # Mirrors str_keycode_shift() in src/utils/str.c.
@@ -145,7 +126,7 @@ US_SHIFT_MAP: dict[str, str] = {
     "'": '"',
 }
 
-SHIFTED_PUNCT = frozenset('~!@#$%^&*()_+{}<>?|"') | frozenset({":"})
+SHIFTED_PUNCT = frozenset(US_SHIFT_MAP.values())
 
 
 @dataclass(frozen=True)
@@ -204,16 +185,19 @@ def load_valid_icons() -> set[str] | None:
 
 def load_valid_views() -> set[str]:
     if not UX_HEADER.is_file():
-        return set(DEFAULT_VIEWS)
+        die(f"ux header not found: {UX_HEADER}")
     text = UX_HEADER.read_text(encoding="utf-8")
     m = re.search(r"enum\s+ux_view\s*:\s*\w+\s*\{([^}]*)\}", text)
     if not m:
-        return set(DEFAULT_VIEWS)
-    views: set[str] = set()
-    for sym in re.findall(r"\bux_view_([a-z][a-z0-9_]*)\b", m.group(1)):
-        if sym != "len":
-            views.add(sym)
-    return views or set(DEFAULT_VIEWS)
+        die(f"failed to parse enum ux_view from {UX_HEADER}")
+    views = {
+        sym
+        for sym in re.findall(r"\bux_view_([a-z][a-z0-9_]*)\b", m.group(1))
+        if sym != "len"
+    }
+    if not views:
+        die(f"no ux_view entries found in {UX_HEADER}")
+    return views
 
 
 def _require_str(raw: dict, key: str, ctx: str, *, allow_empty: bool = False) -> str:
@@ -274,10 +258,30 @@ def shortcut_norm(key: int, mods: int) -> Shortcut:
     return Shortcut(key, mods)
 
 
+def _parse_key_token(rem: str, raw: str, ctx: str) -> int:
+    if len(rem) == 1:
+        code = ord(rem)
+        if code < 33 or code > 126:
+            die(f"{ctx}: invalid key '{rem}' in shortcut '{raw}'")
+        return code
+    if rem[0] in ("f", "F") and len(rem) in (2, 3):
+        if len(rem) == 2 and "1" <= rem[1] <= "9":
+            return EV_KEY_F1 + (ord(rem[1]) - ord("1"))
+        if len(rem) == 3 and rem[1] == "1" and "0" <= rem[2] <= "2":
+            return EV_KEY_F1 + 9 + (ord(rem[2]) - ord("0"))
+        die(f"{ctx}: invalid key '{rem}' in shortcut '{raw}'")
+
+    key = SPECIAL_KEYS.get(rem.lower(), 0)
+    if key == 0:
+        die(f"{ctx}: unknown key '{rem}' in shortcut '{raw}'")
+    return key
+
+
 def shortcut_parse(raw: str, ctx: str) -> Shortcut:
     if not raw:
         die(f"{ctx}: empty shortcut")
 
+    mod_bits = {"ctrl": MOD_CTRL, "alt": MOD_ALT, "shift": MOD_SHIFT}
     mods = 0
     rem = raw
     while len(rem) > 1:
@@ -287,14 +291,9 @@ def shortcut_parse(raw: str, ctx: str) -> Shortcut:
         if plus == 0:
             die(f"{ctx}: invalid shortcut '{raw}'")
         tok = rem[:plus].lower()
-        if tok == "ctrl":
-            bit = MOD_CTRL
-        elif tok == "alt":
-            bit = MOD_ALT
-        elif tok == "shift":
-            bit = MOD_SHIFT
-        else:
+        if tok not in mod_bits:
             die(f"{ctx}: unsupported modifier '{rem[:plus]}' in shortcut '{raw}'")
+        bit = mod_bits[tok]
         if mods & bit:
             die(f"{ctx}: duplicate modifier '{rem[:plus]}' in shortcut '{raw}'")
         mods |= bit
@@ -302,44 +301,7 @@ def shortcut_parse(raw: str, ctx: str) -> Shortcut:
         if not rem:
             die(f"{ctx}: trailing '+' in shortcut '{raw}'")
 
-    key = 0
-    if len(rem) == 1:
-        code = ord(rem)
-        if code < 33 or code > 126:
-            die(f"{ctx}: invalid key '{rem}' in shortcut '{raw}'")
-        key = code
-    elif rem[0] in ("f", "F") and len(rem) in (2, 3):
-        if len(rem) == 2 and "1" <= rem[1] <= "9":
-            key = EV_KEY_F1 + (ord(rem[1]) - ord("1"))
-        elif len(rem) == 3 and rem[1] == "1" and "0" <= rem[2] <= "2":
-            key = EV_KEY_F1 + 9 + (ord(rem[2]) - ord("0"))
-        else:
-            die(f"{ctx}: invalid key '{rem}' in shortcut '{raw}'")
-    else:
-        key = SPECIAL_KEYS.get(rem.lower(), 0)
-        if key == 0:
-            die(f"{ctx}: unknown key '{rem}' in shortcut '{raw}'")
-
-    return shortcut_norm(key, mods)
-
-
-def shortcut_fmt(sc: Shortcut) -> str:
-    if sc.is_nil:
-        return ""
-    if sc.key in SPECIAL_KEY_FMT:
-        key_name = SPECIAL_KEY_FMT[sc.key]
-    else:
-        key_name = chr(sc.key).upper() if "a" <= chr(sc.key) <= "z" else chr(sc.key)
-
-    parts: list[str] = []
-    if sc.mods & MOD_CTRL:
-        parts.append("Ctrl")
-    if sc.mods & MOD_ALT:
-        parts.append("Alt")
-    if sc.mods & MOD_SHIFT:
-        parts.append("Shift")
-    parts.append(key_name)
-    return "+".join(parts)
+    return shortcut_norm(_parse_key_token(rem, raw, ctx), mods)
 
 
 def _validate_scope_cycles(scopes: dict[str, ScopeSpec]) -> None:
@@ -361,6 +323,73 @@ def _validate_scope_cycles(scopes: dict[str, ScopeSpec]) -> None:
         verified.update(chain)
 
 
+def _topo_sort_scopes(scopes: list[ScopeSpec]) -> list[ScopeSpec]:
+    order = {s.name: idx for idx, s in enumerate(scopes)}
+    children: dict[str, list[ScopeSpec]] = {s.name: [] for s in scopes}
+    for s in scopes[1:]:
+        assert s.parent is not None
+        children[s.parent].append(s)
+
+    sorted_scopes: list[ScopeSpec] = []
+    ready: list[tuple[int, ScopeSpec]] = [(0, scopes[0])]
+    while ready:
+        _, spec = heapq.heappop(ready)
+        sorted_scopes.append(spec)
+        for child in children[spec.name]:
+            heapq.heappush(ready, (order[child.name], child))
+    return sorted_scopes
+
+
+def _parse_scope(
+    name: str,
+    raw: object,
+    valid_views: set[str],
+    slug_to_name: dict[str, str],
+    used_views: dict[str, str],
+) -> ScopeSpec:
+    slug = _check_ident(name, "scope", RESERVED_SCOPE_SLUGS, ("kind_",))
+    if slug in slug_to_name:
+        die(f"scope '{name}' collides with '{slug_to_name[slug]}' on C identifier ux_scope_{slug}")
+    slug_to_name[slug] = name
+
+    if not isinstance(raw, dict):
+        die(f"scopes.{name} must be a table (quote dotted keys if needed)")
+    unknown = set(raw.keys()) - SCOPE_FIELDS
+    if unknown:
+        die(f"scopes.{name} has unknown field(s): {', '.join(sorted(unknown))}")
+
+    label = _require_str(raw, "label", f"scopes.{name}")
+    kind = _optional_str(raw, "kind", "mode", f"scopes.{name}")
+    if kind not in SCOPE_KINDS:
+        die(f"scopes.{name}.kind must be one of {sorted(SCOPE_KINDS)} (got '{kind}')")
+
+    view = _optional_str(raw, "view", "nil", f"scopes.{name}")
+    if view not in valid_views:
+        die(f"scopes.{name}.view '{view}' is not a valid ux_view (expected one of {sorted(valid_views)})")
+
+    if name == "global":
+        if kind != "global":
+            die("scopes.global.kind must be 'global'")
+        if "parent" in raw and raw["parent"] not in ("", "nil"):
+            die("scopes.global must not specify a parent")
+        if view != "nil":
+            die("scopes.global.view must be 'nil'")
+        parent: str | None = None
+    else:
+        if kind == "global":
+            die(f"scopes.{name}.kind cannot be 'global' (only 'global' scope uses kind 'global')")
+        parent = _optional_str(raw, "parent", "global", f"scopes.{name}")
+        if not parent or parent == "nil":
+            die(f"scopes.{name}.parent must name an existing scope")
+
+    if view != "nil":
+        if view in used_views:
+            die(f"view '{view}' is already owned by scope '{used_views[view]}' (duplicate on '{name}')")
+        used_views[view] = name
+
+    return ScopeSpec(name=name, slug=slug, label=label, kind=kind, parent=parent, view=view)
+
+
 def parse_scopes(raw_scopes: object, valid_views: set[str]) -> list[ScopeSpec]:
     if not isinstance(raw_scopes, dict) or not raw_scopes:
         die("manifest must define a non-empty [scopes] table")
@@ -375,47 +404,7 @@ def parse_scopes(raw_scopes: object, valid_views: set[str]) -> list[ScopeSpec]:
     used_views: dict[str, str] = {}
 
     for name, raw in raw_scopes.items():
-        slug = _check_ident(name, "scope", RESERVED_SCOPE_SLUGS, ("kind_",))
-        if slug in slug_to_name:
-            die(f"scope '{name}' collides with '{slug_to_name[slug]}' on C identifier ux_scope_{slug}")
-        slug_to_name[slug] = name
-
-        if not isinstance(raw, dict):
-            die(f"scopes.{name} must be a table (quote dotted keys if needed)")
-        unknown = set(raw.keys()) - SCOPE_FIELDS
-        if unknown:
-            die(f"scopes.{name} has unknown field(s): {', '.join(sorted(unknown))}")
-
-        label = _require_str(raw, "label", f"scopes.{name}")
-        kind = _optional_str(raw, "kind", "mode", f"scopes.{name}")
-        if kind not in SCOPE_KINDS:
-            die(f"scopes.{name}.kind must be one of {sorted(SCOPE_KINDS)} (got '{kind}')")
-
-        view = _optional_str(raw, "view", "nil", f"scopes.{name}")
-        if view not in valid_views:
-            die(f"scopes.{name}.view '{view}' is not a valid ux_view (expected one of {sorted(valid_views)})")
-
-        if name == "global":
-            if kind != "global":
-                die("scopes.global.kind must be 'global'")
-            if "parent" in raw and raw["parent"] not in ("", "nil"):
-                die("scopes.global must not specify a parent")
-            if view != "nil":
-                die("scopes.global.view must be 'nil'")
-            parent: str | None = None
-        else:
-            if kind == "global":
-                die(f"scopes.{name}.kind cannot be 'global' (only 'global' scope uses kind 'global')")
-            parent = _optional_str(raw, "parent", "global", f"scopes.{name}")
-            if not parent or parent == "nil":
-                die(f"scopes.{name}.parent must name an existing scope")
-
-        if view != "nil":
-            if view in used_views:
-                die(f"view '{view}' is already owned by scope '{used_views[view]}' (duplicate on '{name}')")
-            used_views[view] = name
-
-        spec = ScopeSpec(name=name, slug=slug, label=label, kind=kind, parent=parent, view=view)
+        spec = _parse_scope(name, raw, valid_views, slug_to_name, used_views)
         scopes.append(spec)
         by_name[name] = spec
 
@@ -424,7 +413,88 @@ def parse_scopes(raw_scopes: object, valid_views: set[str]) -> list[ScopeSpec]:
             die(f"scopes.{spec.name}.parent references unknown scope '{spec.parent}'")
 
     _validate_scope_cycles(by_name)
-    return scopes
+    return _topo_sort_scopes(scopes)
+
+
+def _parse_cmd_shortcut(
+    raw: dict, kind: str, fixed: bool, repeat: bool, ctx: str
+) -> tuple[Shortcut, str, str]:
+    sc_raw = _optional_str(raw, "shortcut", "", ctx)
+    hint = _optional_str(raw, "hint", "", ctx)
+    if kind == "hint":
+        if not hint:
+            die(f"{ctx}: kind='hint' requires a non-empty 'hint'")
+        if sc_raw:
+            die(f"{ctx}: kind='hint' must not specify a 'shortcut'")
+        if fixed or repeat:
+            die(f"{ctx}: kind='hint' cannot set 'fixed' or 'repeat'")
+        return Shortcut(0, 0), hint, ""
+
+    if hint:
+        die(f"{ctx}: only kind='hint' may specify a 'hint'")
+    sc = shortcut_parse(sc_raw, ctx) if sc_raw else Shortcut(0, 0)
+    return sc, "", sc_raw
+
+
+def _parse_cmd(
+    scope_spec: ScopeSpec,
+    name: str,
+    raw: object,
+    valid_icons: set[str] | None,
+    name_to_scope: dict[str, str],
+    slug_to_name: dict[str, str],
+    seen_shortcuts: dict[tuple[str, int, int], str],
+) -> CmdSpec:
+    ctx = f"cmds.{scope_spec.name}.{name}"
+    if not isinstance(raw, dict) or any(isinstance(v, dict) for v in raw.values()):
+        die(f"{ctx}: must be a flat command table (quote dotted command names)")
+    if "scope" in raw:
+        die(f"{ctx}: redundant 'scope' field (already grouped under [cmds.{scope_spec.name}])")
+    unknown = set(raw.keys()) - CMD_FIELDS
+    if unknown:
+        die(f"{ctx} has unknown field(s): {', '.join(sorted(unknown))}")
+
+    if name in name_to_scope:
+        die(f"duplicate command '{name}' in scopes '{name_to_scope[name]}' and '{scope_spec.name}'")
+    name_to_scope[name] = scope_spec.name
+
+    slug = _check_ident(name, "command", RESERVED_CMD_SLUGS, ("flag_", "conflict_"))
+    if slug in slug_to_name:
+        die(f"command '{name}' collides with '{slug_to_name[slug]}' on C identifier ux_cmd_{slug}")
+    slug_to_name[slug] = name
+
+    label = _require_str(raw, "label", ctx)
+    category = _optional_str(raw, "category", scope_spec.label, ctx)
+    if not category:
+        die(f"{ctx}.category must not be empty")
+
+    kind = _optional_str(raw, "kind", "action", ctx)
+    if kind not in CMD_KINDS:
+        die(f"{ctx}.kind must be one of {sorted(CMD_KINDS)} (got '{kind}')")
+
+    fixed = _optional_bool(raw, "fixed", False, ctx)
+    repeat = _optional_bool(raw, "repeat", False, ctx)
+
+    icon = _optional_str(raw, "icon", "nil", ctx)
+    if not SNAKE_RE.match(icon) or icon == "len":
+        die(f"{ctx}.icon '{icon}' must be a valid snake_case icon name")
+    if icon != "nil" and valid_icons is not None and icon not in valid_icons:
+        die(f"{ctx}.icon '{icon}' is not defined in res/icons/manifest.toml")
+
+    sc, hint, sc_raw = _parse_cmd_shortcut(raw, kind, fixed, repeat, ctx)
+    if not sc.is_nil:
+        sc_key = (scope_spec.name, sc.key, sc.mods)
+        if sc_key in seen_shortcuts:
+            die(
+                f"duplicate shortcut '{sc_raw}' in scope '{scope_spec.name}' "
+                f"for commands '{seen_shortcuts[sc_key]}' and '{name}'"
+            )
+        seen_shortcuts[sc_key] = name
+
+    return CmdSpec(
+        name=name, slug=slug, label=label, category=category, scope=scope_spec.name,
+        kind=kind, fixed=fixed, repeat=repeat, icon=icon, shortcut=sc, hint=hint,
+    )
 
 
 def parse_cmds(
@@ -449,92 +519,15 @@ def parse_cmds(
 
         scope_spec = scopes_by_name[scope_name]
         for name, raw in scope_cmds.items():
-            ctx = f"cmds.{scope_name}.{name}"
-            if not isinstance(raw, dict) or any(isinstance(v, dict) for v in raw.values()):
-                die(f"{ctx}: must be a flat command table (quote dotted command names)")
-            if "scope" in raw:
-                die(f"{ctx}: redundant 'scope' field (already grouped under [cmds.{scope_name}])")
-            unknown = set(raw.keys()) - CMD_FIELDS
-            if unknown:
-                die(f"{ctx} has unknown field(s): {', '.join(sorted(unknown))}")
-
-            if name in name_to_scope:
-                die(
-                    f"duplicate command '{name}' in scopes "
-                    f"'{name_to_scope[name]}' and '{scope_name}'"
-                )
-            name_to_scope[name] = scope_name
-
-            slug = _check_ident(name, "command", RESERVED_CMD_SLUGS, ("flag_", "conflict_"))
-            if slug in slug_to_name:
-                die(
-                    f"command '{name}' collides with '{slug_to_name[slug]}' "
-                    f"on C identifier ux_cmd_{slug}"
-                )
-            slug_to_name[slug] = name
-
-            label = _require_str(raw, "label", ctx)
-            category = _optional_str(raw, "category", scope_spec.label, ctx)
-            if not category:
-                die(f"{ctx}.category must not be empty")
-
-            kind = _optional_str(raw, "kind", "action", ctx)
-            if kind not in CMD_KINDS:
-                die(f"{ctx}.kind must be one of {sorted(CMD_KINDS)} (got '{kind}')")
-
-            fixed = _optional_bool(raw, "fixed", False, ctx)
-            repeat = _optional_bool(raw, "repeat", False, ctx)
-
-            icon = _optional_str(raw, "icon", "nil", ctx)
-            if not SNAKE_RE.match(icon) or icon == "len":
-                die(f"{ctx}.icon '{icon}' must be a valid snake_case icon name")
-            if icon != "nil" and valid_icons is not None and icon not in valid_icons:
-                die(f"{ctx}.icon '{icon}' is not defined in res/icons/manifest.toml")
-
-            sc_raw = _optional_str(raw, "shortcut", "", ctx)
-            hint = _optional_str(raw, "hint", "", ctx)
-
-            if kind == "hint":
-                if not hint:
-                    die(f"{ctx}: kind='hint' requires a non-empty 'hint'")
-                if sc_raw:
-                    die(f"{ctx}: kind='hint' must not specify a 'shortcut'")
-                if fixed or repeat:
-                    die(f"{ctx}: kind='hint' cannot set 'fixed' or 'repeat'")
-                sc = Shortcut(0, 0)
-            else:
-                if hint:
-                    die(f"{ctx}: only kind='hint' may specify a 'hint'")
-                sc = shortcut_parse(sc_raw, ctx) if sc_raw else Shortcut(0, 0)
-
-            if not sc.is_nil:
-                sc_key = (scope_name, sc.key, sc.mods)
-                if sc_key in seen_shortcuts:
-                    die(
-                        f"duplicate shortcut '{shortcut_fmt(sc)}' in scope '{scope_name}' "
-                        f"for commands '{seen_shortcuts[sc_key]}' and '{name}'"
-                    )
-                seen_shortcuts[sc_key] = name
-
             cmds.append(
-                CmdSpec(
-                    name=name,
-                    slug=slug,
-                    label=label,
-                    category=category,
-                    scope=scope_name,
-                    kind=kind,
-                    fixed=fixed,
-                    repeat=repeat,
-                    icon=icon,
-                    shortcut=sc,
-                    hint=hint,
+                _parse_cmd(
+                    scope_spec, name, raw, valid_icons,
+                    name_to_scope, slug_to_name, seen_shortcuts,
                 )
             )
 
     if not cmds:
         die("manifest defines no commands")
-
     return cmds
 
 

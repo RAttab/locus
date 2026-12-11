@@ -33,9 +33,7 @@ void ui_tooltip_set_shortcut_fn(ui_tooltip_shortcut_fn fn)
 
 void ui_tooltip_set(struct rect rect, struct ui_str str)
 {
-    strbuf_set(&ui_tooltip.buf, ui_str_str(&str));
-    ui_str_free(&str);
-    ui_tooltip.rect = ui_tooltip.buf.len ? rect : rect_nil();
+    ui_tooltip_set_cmd(rect, str, 0);
 }
 
 void ui_tooltip_set_cmd(struct rect rect, struct ui_str str, uint64_t cmd)

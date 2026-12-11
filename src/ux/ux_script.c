@@ -203,50 +203,7 @@ static bool ux_script_read_key(struct reader *in, uint16_t *out)
 
     struct str sym = {0};
     if (!reader_sym(in, &sym)) return false;
-
-    if (sym.len == 1) {
-        unsigned char c = (unsigned char) sym.str[0];
-        if (c >= 33 && c <= 126) {
-            *out = c;
-            return true;
-        }
-    }
-
-    static const struct reader_table tbl[] = {
-        { str_lit("space"),     ev_key_space },
-        { str_lit("escape"),    ev_key_escape },
-        { str_lit("return"),    ev_key_return },
-        { str_lit("tab"),       ev_key_tab },
-        { str_lit("backspace"), ev_key_backspace },
-        { str_lit("insert"),    ev_key_insert },
-        { str_lit("delete"),    ev_key_delete },
-        { str_lit("right"),     ev_key_right },
-        { str_lit("left"),      ev_key_left },
-        { str_lit("down"),      ev_key_down },
-        { str_lit("up"),        ev_key_up },
-        { str_lit("page_up"),   ev_key_page_up },
-        { str_lit("page_down"), ev_key_page_down },
-        { str_lit("home"),      ev_key_home },
-        { str_lit("end"),       ev_key_end },
-        { str_lit("f1"),        ev_key_f1 },
-        { str_lit("f2"),        ev_key_f2 },
-        { str_lit("f3"),        ev_key_f3 },
-        { str_lit("f4"),        ev_key_f4 },
-        { str_lit("f5"),        ev_key_f5 },
-        { str_lit("f6"),        ev_key_f6 },
-        { str_lit("f7"),        ev_key_f7 },
-        { str_lit("f8"),        ev_key_f8 },
-        { str_lit("f9"),        ev_key_f9 },
-        { str_lit("f10"),       ev_key_f10 },
-        { str_lit("f11"),       ev_key_f11 },
-        { str_lit("f12"),       ev_key_f12 },
-    };
-
-    uint64_t val = 0;
-    if (reader_table_find(sym, tbl, array_len(tbl), &val)) {
-        *out = (uint16_t) val;
-        return true;
-    }
+    if (ui_shortcut_parse_key(sym, out)) return true;
 
     reader_errf(in, "unknown key '%.*s'", str_fmt_n(sym, 64));
     return false;

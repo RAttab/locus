@@ -77,7 +77,7 @@ void ux_init(void)
     ux_toolbar_init(ux.views + ux_view_toolbar);
     ux_showcase_init(ux.views + ux_view_showcase);
     ux_light_init(ux.views + ux_view_light);
-    ux_shortcuts_view_init(ux.views + ux_view_shortcuts);
+    ux_shortcuts_init(ux.views + ux_view_shortcuts);
 
     ux_reset();
     ux_show_slot(ux_view_showcase, ux_slot_left);
@@ -315,6 +315,13 @@ static void ux_sync_canvas_scope(enum ux_view view, bool active)
     else if (ux_scope_is_active(scope)) ux_scope_set_canvas(ux_scope_nil);
 }
 
+static void ux_hide_state(enum ux_view view, struct ux_view_state *state)
+{
+    if (state->fn.hide) state->fn.hide(state->state);
+    if (state->panel) ui_panel_hide(state->panel);
+    ux_sync_canvas_scope(view, false);
+}
+
 void ux_reset(void)
 {
     for (size_t i = 0; i < ux_slot_len; ++i) {
@@ -351,6 +358,7 @@ void ux_show(enum ux_view view)
             ui_panel_show(state->panel);
         }
         if (state->fn.show) state->fn.show(state->state);
+        ux_sync_canvas_scope(view, true);
         return;
     }
 
@@ -372,11 +380,7 @@ void ux_show(enum ux_view view)
 
     enum ux_view *slot = ux.slots + u64_ctz(state->slots);
     enum ux_view old_view = *slot;
-    struct ux_view_state *old = ux.views + old_view;
-
-    if (old->fn.hide) old->fn.hide(old->state);
-    if (old->panel) ui_panel_hide(old->panel);
-    ux_sync_canvas_scope(old_view, false);
+    ux_hide_state(old_view, ux.views + old_view);
     *slot = view;
     ux_sync_canvas_scope(view, true);
 }
@@ -417,9 +421,7 @@ void ux_hide(enum ux_view view)
 
     if (!state->slots) {
         if (state->panel && !state->panel->visible) return;
-        if (state->fn.hide) state->fn.hide(state->state);
-        if (state->panel) ui_panel_hide(state->panel);
-        ux_sync_canvas_scope(view, false);
+        ux_hide_state(view, state);
         return;
     }
 
@@ -427,9 +429,7 @@ void ux_hide(enum ux_view view)
         enum ux_view *slot = ux.slots + u64_ctz(slots);
         if (*slot != view) continue;
 
-        if (state->fn.hide) state->fn.hide(state->state);
-        if (state->panel) ui_panel_hide(state->panel);
-        ux_sync_canvas_scope(view, false);
+        ux_hide_state(view, state);
         *slot = ux_view_nil;
         return;
     }
@@ -443,7 +443,10 @@ void ux_toggle(enum ux_view view)
     assert(state->view == view);
 
     if (!state->slots) {
-        if (state->panel && state->panel->visible) ux_hide(view);
+        bool open = (view == ux_view_shortcuts)
+            ? ux_shortcuts_is_open()
+            : (state->panel && state->panel->visible);
+        if (open) ux_hide(view);
         else ux_show(view);
         return;
     }
@@ -479,8 +482,10 @@ struct rect ux_elem_rect(enum ux_view view, struct str elem)
     struct ux_view_state *state = ux.views + view;
     if (!ux_view_is_active(state, view)) return rect_nil();
 
-    if (str_empty(elem) || str_eq(elem, str_lit("panel")))
-        return state->panel ? state->panel->w.r : rect_nil();
+    if (str_empty(elem) || str_eq(elem, str_lit("panel"))) {
+        if (state->panel) return state->panel->w.r;
+        return state->fn.elem ? state->fn.elem(state->state, elem) : rect_nil();
+    }
 
     if (state->panel) {
         struct rect r = ui_layout_elem_rect(&state->panel->layout, elem);

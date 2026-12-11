@@ -12,6 +12,7 @@
 #include "ux.h"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 
@@ -99,6 +100,45 @@ static void ux_test_check_view_elems(enum ux_view view, ui_id_arr *ids)
         expect_eq(p.y, r.y + r.h / 2);
     }
     expect(rect_is_nil(ux_elem_rect(view, str_lit("__bogus_fuzz_id__"))));
+}
+
+static void ux_test_click_elem(struct test_loc loc, enum ux_view view, const char *elem)
+{
+    test_scope_push(loc, "click=%s.%s", ux_view_str(view), elem);
+    struct pos p = {0};
+    require(ux_elem_pos(view, make_str_cstr(elem), &p));
+    ev_inject_mouse(p, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    test_scope_pop();
+}
+
+static void ux_test_press_key(uint16_t key, enum ev_mods mods)
+{
+    ev_inject_key(key, ev_state_down, mods);
+    engine_step();
+    ev_inject_key(key, ev_state_up, mods);
+    engine_step();
+}
+
+static bool ux_test_rects_differ(const struct image *a, const struct image *b, struct rect r)
+{
+    uint32_t x0 = (uint32_t) locus_max(r.x, (unit) 0);
+    uint32_t y0 = (uint32_t) locus_max(r.y, (unit) 0);
+    uint32_t x1 = (uint32_t) locus_min(r.x + r.w, (unit) a->w);
+    uint32_t y1 = (uint32_t) locus_min(r.y + r.h, (unit) a->h);
+
+    for (uint32_t y = y0; y < y1; ++y) {
+        for (uint32_t x = x0; x < x1; ++x) {
+            struct rgba pa = *image_at((struct image *) a, x, y);
+            struct rgba pb = *image_at((struct image *) b, x, y);
+            if (pa.r != pb.r || pa.g != pb.g || pa.b != pb.b || pa.a != pb.a)
+                return true;
+        }
+    }
+    return false;
 }
 
 static void ux_test_check_state(struct test_loc loc)

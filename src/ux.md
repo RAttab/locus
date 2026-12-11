@@ -11,15 +11,16 @@ screen slots, overlays, global shortcuts, and status logging.
 | File | Role |
 | :--- | :--- |
 | [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux_cmd_db.h`, `ux/ux.h`, `ux/ux_cmd.h`). |
-| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_cmd_db.c`, `ux/ux_cmd.c`, `ux/ux_cmd_cfg.c`, `ux/ux_shortcuts.c`, `ux/ux_toolbar.c`, `ux/ux_showcase_ui.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
+| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux.c`, `ux/ux_cmd_db.c`, `ux/ux_cmd.c`, `ux/ux_scope.c`, `ux/ux_cmd_cfg.c`, `ux/ux_shortcuts.c`, `ux/ux_toolbar.c`, `ux/ux_showcase_ui.c`, `ux/ux_showcase.c`, `ux/ux_light_scene.c`, `ux/ux_light.c`, and `ux/ux_script.c`. |
 | [`ux/types.h`](ux/types.h) | `enum status_type : uint8_t` and command/scope kinds & flags (`ux_scope_kind`, `ux_cmd_kind`, `ux_cmd_flags`, `ux_cmd_conflict_kind`). |
 | [`ux/cmds.toml`](ux/cmds.toml) | Declarative TOML manifest (`[scopes]` + per-scope `[cmds.<scope>]`) of built-in scopes and commands (regenerated via `make cmds` / [`scripts/update-cmds.py`](../scripts/update-cmds.py)). |
 | [`ux/ux_cmd_db.h`](ux/ux_cmd_db.h) / [`.c`](ux/ux_cmd_db.c) | Generated `ux_scope_id`/`ux_cmd_id` enums and `ux_builtin_scopes`/`ux_builtin_cmds` tables (do not edit manually). |
 | [`ux/ux.h`](ux/ux.h) | Slot/view enums & parsers, `struct ux_view_state` interface, `ux_init`/`ux_close`, visibility, element lookup, logging, and script runner APIs. |
 | [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers (including `ui_overlay` & `ux_cmd_dispatch` hooks), `ux_show`/`hide`/`toggle` (syncing canvas scopes), automatic `.id` `ux_elem_rect`/`pos`/`list` lookup, `ux_log*`. |
-| [`ux/ux_cmd.h`](ux/ux_cmd.h) / [`.c`](ux/ux_cmd.c) | Central command & scope registry, hierarchical scope stack (`global < canvas < mode < submode < panel`), `ux_cmd_dispatch()`/`ux_cmd_poll*()`, runtime remapping/conflict detection, and `ux_menu_*()`/`ui_widget`/`ui_tooltip` integration. |
+| [`ux/ux_cmd.h`](ux/ux_cmd.h) / [`.c`](ux/ux_cmd.c) | Central command registry, `ux_cmd_dispatch()`/`ux_cmd_poll*()`, runtime remapping/conflict detection, and `ux_menu_*()`/`ui_widget`/`ui_tooltip` integration. |
+| [`ux/ux_scope.c`](ux/ux_scope.c) | Hierarchical scope registry and active stack (`global < canvas < mode < submode < panel`), canvas-owned mode pruning, and conflict relation checks (`ux_scope_relation()`). |
 | [`ux/ux_cmd_cfg.c`](ux/ux_cmd_cfg.c) | Delta-only `~/.locus/config` `(keybindings ...)` persistence (`ux_cmd_config_path`/`load`/`save`), fixed/hint rejection, unknown-command retention across late `ux_cmd_add()`, and `token_goto_close()` span-preserving atomic rewrite. |
-| [`ux/ux_shortcuts.c`](ux/ux_shortcuts.c) | Read-only `?` shortcut reference modal (`ux_view_shortcuts`, `ux_shortcuts_open`/`close_modal`/`is_open`) with live filter `ui_input`, `All`/`Active`/`Conflicts` `ui_tabs`, 4-column `ui_table`, and conflict summary. |
+| [`ux/ux_shortcuts.c`](ux/ux_shortcuts.c) | Read-only `?` shortcut reference modal (`ux_shortcuts_init`, `ux_shortcuts_open`/`close_modal`/`is_open`) with `.panel = nullptr` so `ux_show()` preserves pre-modal focus/scopes, live filter `ui_input`, `All`/`Active`/`Conflicts` `ui_tabs`, 4-column `ui_table`, and conflict summary. |
 | [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save`, `showcase`, `light`, `shortcuts` buttons wired to `ux_cmd_*` via `ui_layout_build`). |
 | [`ux/ux_showcase_ui.c`](ux/ux_showcase_ui.c) | Showcase state struct, fixture tables/populators, widget initialization, and declarative `ui_layout_build` layout for the 3 showcase tabs. |
 | [`ux/ux_showcase.c`](ux/ux_showcase.c) | 3-tab widget showcase panel (`Inspector`, `Lists`, `Dialogs`) docked in `ux_slot_left` by default in `ux_init()`, handling tab/control events, context menus, modals, and element lookup (`ux_showcase_elem*`). |
@@ -35,8 +36,8 @@ objects and an active slot table `ux.slots[ux_slot_len]`:
 - **Fixed chrome views** (always active, not slot-managed):
   - `ux_view_toolbar`: Full-width top bar (`ui_toolbar_h`).
   - `ux_view_status`: Full-width bottom status bar (`ui_status_h`).
-- **On-demand modal view** (`slots == ux_slot_nil`, `no_auto_show = true`):
-  - `ux_view_shortcuts`: Read-only `?` shortcut reference modal (`ux_shortcuts_open()` / `ux_shortcuts_close_modal()`, skipped by `ux_reset()` auto-show and dismissed on reset, exposing `shortcuts.{modal,filter,tabs,tab_all,tab_active,tab_conflicts,table,summary,close}` when open).
+- **On-demand modal view** (`slots == ux_slot_nil`, `no_auto_show = true`, `panel = nullptr`):
+  - `ux_view_shortcuts`: Read-only `?` shortcut reference modal (`ux_shortcuts_open()` / `ux_shortcuts_close_modal()`, skipped by `ux_reset()` auto-show and dismissed on reset, delegating element lookup via `ui_modal_panel()` when open so `ux_show(ux_view_shortcuts)` preserves pre-modal active scopes and focus, exposing `shortcuts.{modal,filter,tabs,tab_all,tab_active,tab_conflicts,table,summary,close}`).
 - **Dockable slots (`enum ux_slot` bitmask)**:
   - `ux_slot_back` (`1 << 0`): Full-window background canvas (e.g., `ux_view_light`, `ux_view_editor`).
   - `ux_slot_left` (`1 << 3`): Left side panel docked between toolbar and status bar.
@@ -45,7 +46,7 @@ objects and an active slot table `ux.slots[ux_slot_len]`:
 Each view populates a `struct ux_view_state`:
 - `state`: Opaque view-owned state pointer.
 - `slots`: Bitmask of `enum ux_slot` positions the view is allowed to occupy (`ux_slot_nil` for fixed chrome or modal views).
-- `no_auto_show`: Set `true` for `ux_slot_nil` modal views (`ux_view_shortcuts`) so `ux_reset()` never opens them automatically.
+- `no_auto_show`: Set `true` for `ux_slot_nil` modal views (`ux_view_shortcuts`) so `ux_reset()` never opens them automatically (and leave `panel = nullptr` so `ux_show()` does not steal pre-modal focus before `fn.show()`).
 - `panel`: Optional `struct ui_panel *` managed automatically on show/hide/event/render.
 - `fn`: Optional callbacks `{ free, show, hide, event, render, elem, elem_list }`.
 

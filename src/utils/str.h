@@ -72,6 +72,7 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] bool str_starts_with(struct str s, struct str prefix);
 [[nodiscard]] bool str_ends_with(struct str s, struct str suffix);
 [[nodiscard]] bool str_contains(struct str s, struct str needle);
+[[nodiscard]] bool str_contains_ci(struct str s, struct str needle);
 [[nodiscard]] inline bool str_has_char(struct str s, char c)
 {
     return s.len && memchr(s.str, (unsigned char) c, s.len) != nullptr;

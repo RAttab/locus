@@ -180,6 +180,18 @@ bool str_contains(struct str s, struct str needle)
     return !needle.len || str_find(s, needle) < s.len;
 }
 
+bool str_contains_ci(struct str s, struct str needle)
+{
+    if (!needle.len) return true;
+    if (s.len < needle.len) return false;
+
+    for (size_t i = 0; i + needle.len <= s.len; ++i) {
+        if (str_eq_ci(make_str(s.str + i, needle.len), needle))
+            return true;
+    }
+    return false;
+}
+
 size_t str_find(struct str s, struct str needle)
 {
     if (!needle.len) return 0;

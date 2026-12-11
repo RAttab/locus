@@ -8,27 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void shortcuts_click_elem(struct test_loc loc, enum ux_view view, const char *elem)
-{
-    test_scope_push(loc, "click=%s.%s", ux_view_str(view), elem);
-    struct pos p = {0};
-    require(ux_elem_pos(view, make_str_cstr(elem), &p));
-    ev_inject_mouse(p, true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
-    test_scope_pop();
-}
-
-static void shortcuts_press_key(uint16_t key, enum ev_mods mods)
-{
-    ev_inject_key(key, ev_state_down, mods);
-    engine_step();
-    ev_inject_key(key, ev_state_up, mods);
-    engine_step();
-}
-
 static void shortcuts_type_str(const char *s)
 {
     for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
@@ -72,7 +51,7 @@ static void t_shortcuts_views_and_focus_suppression(void)
 
     // Typing 'g' while sc->ui.name is focused inserts 'g' instead of toggling snap.
     test_stderr_clear();
-    shortcuts_press_key('g', ev_mods_nil);
+    ux_test_press_key('g', ev_mods_nil);
     shortcuts_type_str("g");
     char log_buf[512] = {0};
     expect_eq(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
@@ -82,34 +61,34 @@ static void t_shortcuts_views_and_focus_suppression(void)
 
     // Ctrl+D triggers Showcase Duplicate even while sc->ui.name is focused.
     test_stderr_clear();
-    shortcuts_press_key('d', ev_mods_ctrl);
+    ux_test_press_key('d', ev_mods_ctrl);
     expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
     expect_not_null(strstr(log_buf, "showcase Menu: Duplicate"));
 
     // Escape blurs sc->ui.name while keeping Showcase as the focused panel.
-    shortcuts_press_key(ev_key_escape, ev_mods_nil);
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
     expect(!ui_focus_is_text_input());
     expect_null(ui_focus_element());
     expect_not_null(ui_focus_panel());
 
     // Now 'g' toggles Snap to Grid (initially true -> Off -> On), and Delete triggers Delete.
     test_stderr_clear();
-    shortcuts_press_key('g', ev_mods_nil);
+    ux_test_press_key('g', ev_mods_nil);
     expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
     expect_not_null(strstr(log_buf, "showcase Menu: Snap Off"));
 
     test_stderr_clear();
-    shortcuts_press_key('g', ev_mods_nil);
+    ux_test_press_key('g', ev_mods_nil);
     expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
     expect_not_null(strstr(log_buf, "showcase Menu: Snap On"));
 
     test_stderr_clear();
-    shortcuts_press_key(ev_key_delete, ev_mods_nil);
+    ux_test_press_key(ev_key_delete, ev_mods_nil);
     expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
     expect_not_null(strstr(log_buf, "showcase Menu: Delete"));
 
     // 'l' toggles ux_view_light on and off.
-    shortcuts_press_key('l', ev_mods_nil);
+    ux_test_press_key('l', ev_mods_nil);
     expect_eq(ux_slot(ux_slot_back), ux_view_light);
 
     // Keys '1'..'7' dispatch and are consumed by ux_light toggle buttons.
@@ -123,14 +102,14 @@ static void t_shortcuts_views_and_focus_suppression(void)
     }
 
     // Alt+1 toggles ux_view_showcase off and back on.
-    shortcuts_press_key('1', ev_mods_alt);
+    ux_test_press_key('1', ev_mods_alt);
     expect_eq(ux_slot(ux_slot_left), ux_view_nil);
-    shortcuts_press_key('1', ev_mods_alt);
+    ux_test_press_key('1', ev_mods_alt);
     expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
 
     // Blur sc->ui.name and toggle light back off with 'l'.
-    shortcuts_press_key(ev_key_escape, ev_mods_nil);
-    shortcuts_press_key('l', ev_mods_nil);
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    ux_test_press_key('l', ev_mods_nil);
     expect_eq(ux_slot(ux_slot_back), ux_view_nil);
 
     // Hovering toolbar.light publishes tooltip with active shortcut suffix.
@@ -192,7 +171,7 @@ static void t_shortcuts_light_buttons_headless(void)
     require(!image_is_nil(img1));
 
     for (size_t i = 0; i < array_len(ids); ++i) {
-        expect_f(script_rects_differ(&img0, &img1, rects[i]),
+        expect_f(ux_test_rects_differ(&img0, &img1, rects[i]),
                 "button %s did not visually toggle", ids[i]);
     }
 }
@@ -217,14 +196,14 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
         expect(rect_is_nil(ux_elem_rect(ux_view_shortcuts, make_str_cstr(elem_ids[i]))));
 
     // Tab from sc->ui.name onto falloff (non-text widget) so Showcase has both panel and element focus.
-    shortcuts_press_key(ev_key_tab, ev_mods_nil);
+    ux_test_press_key(ev_key_tab, ev_mods_nil);
     struct ui_panel *prev_panel = ui_focus_panel();
     struct ui_widget *prev_elem = ui_focus_element();
     require_not_null(prev_panel);
     require_not_null(prev_elem);
 
     // 1. Shift+'/' opens the modal, auto-focuses filter, and exposes all 9 elements.
-    shortcuts_press_key('/', ev_mods_shift);
+    ux_test_press_key('/', ev_mods_shift);
     expect(ux_shortcuts_is_open());
     expect(ui_overlay_has_modal());
 
@@ -260,7 +239,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_str_eq(strbuf_cstr(&r_fwd->cells[3]), "\xe2\x80\x94");
 
     // 2. Active tab preserves pre-modal active scopes (Global + Showcase = 12, excludes Lighting).
-    shortcuts_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
+    ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
     expect_eq(table->rows.len, 12U);
     expect_str_eq(ui_str_str(&summary->str).str, "12 shortcuts");
     expect_null(shortcuts_find_row(table, ux_cmd_light_sun));
@@ -268,33 +247,61 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_not_null(shortcuts_find_row(table, ux_cmd_view_light));
 
     // 3. Live filtering matches label, name, category, scope label, and shortcut/hint.
-    shortcuts_click_elem(test_loc_here(), ux_view_shortcuts, "tab_all");
-    shortcuts_click_elem(test_loc_here(), ux_view_shortcuts, "filter");
+    ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_all");
+    ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "filter");
     shortcuts_type_str("left drag");
     expect_eq(table->rows.len, 1U);
     expect_not_null(shortcuts_find_row(table, ux_cmd_light_move_torch));
     expect_str_eq(ui_str_str(&summary->str).str, "1 shortcut");
 
     // Escape dismisses modal even while filter ui_input is focused, restoring previous focus.
-    shortcuts_press_key(ev_key_escape, ev_mods_nil);
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
     expect(!ux_shortcuts_is_open());
     expect(!ui_overlay_has_modal());
     expect_eq(ui_focus_panel(), prev_panel);
     expect_eq(ui_focus_element(), prev_elem);
 
     // 4. Direct '?' key opens modal; Close button dismisses it.
-    shortcuts_press_key('?', ev_mods_nil);
+    ux_test_press_key('?', ev_mods_nil);
     expect(ux_shortcuts_is_open());
-    shortcuts_click_elem(test_loc_here(), ux_view_shortcuts, "close");
+    ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "close");
     expect(!ux_shortcuts_is_open());
     expect_eq(ui_focus_panel(), prev_panel);
+    expect_eq(ui_focus_element(), prev_elem);
 
-    // 5. Toolbar '?' button opens modal with Light + Showcase active; ux_reset() closes it.
-    shortcuts_click_elem(test_loc_here(), ux_view_toolbar, "light");
-    shortcuts_click_elem(test_loc_here(), ux_view_toolbar, "shortcuts");
+    // 5. ux_show(ux_view_shortcuts) and (ux.show shortcuts) preserve pre-modal active
+    //    scopes and restore focus cleanly on dismiss.
+    ux_show(ux_view_shortcuts);
+    expect(ux_shortcuts_is_open());
+    ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
+    expect_eq(table->rows.len, 12U);
+    expect_not_null(shortcuts_find_row(table, ux_cmd_showcase_dup));
+    expect_null(shortcuts_find_row(table, ux_cmd_light_sun));
+    ux_hide(ux_view_shortcuts);
+    expect(!ux_shortcuts_is_open());
+    expect_eq(ui_focus_panel(), prev_panel);
+    expect_eq(ui_focus_element(), prev_elem);
+
+    static constexpr char script_show_sc[] =
+            "(ux.show shortcuts)\n"
+            "(click left (pos shortcuts.tab_active))\n";
+    expect(ux_script_run_mem("show_sc", script_show_sc, sizeof(script_show_sc) - 1, 0));
+    expect(ux_shortcuts_is_open());
+    expect_eq(table->rows.len, 12U);
+    expect_not_null(shortcuts_find_row(table, ux_cmd_showcase_dup));
+    expect_null(shortcuts_find_row(table, ux_cmd_light_sun));
+    static constexpr char script_hide_sc[] = "(ux.hide shortcuts)\n(frame)\n";
+    expect(ux_script_run_mem("hide_sc", script_hide_sc, sizeof(script_hide_sc) - 1, 0));
+    expect(!ux_shortcuts_is_open());
+    expect_eq(ui_focus_panel(), prev_panel);
+    expect_eq(ui_focus_element(), prev_elem);
+
+    // 6. Toolbar '?' button opens modal with Light + Showcase active; ux_reset() closes it.
+    ux_test_click_elem(test_loc_here(), ux_view_toolbar, "light");
+    ux_test_click_elem(test_loc_here(), ux_view_toolbar, "shortcuts");
     expect(ux_shortcuts_is_open());
 
-    shortcuts_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
+    ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
     expect_eq(table->rows.len, 20U);
 
     ux_reset();
@@ -329,7 +336,7 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
     // Inject a same-scope conflict in Global ('s'+Ctrl) and verify Conflicts tab + warning.
     expect(ux_cmd_bind(ux_cmd_view_showcase, make_ui_shortcut('s', ev_mods_ctrl)));
 
-    shortcuts_click_elem(test_loc_here(), ux_view_toolbar, "shortcuts");
+    ux_test_click_elem(test_loc_here(), ux_view_toolbar, "shortcuts");
     struct ui_panel *mp = shortcuts_modal_panel();
     require_not_null(mp);
     struct ui_table *table = (struct ui_table *) ui_layout_find_id(&mp->layout, str_lit("table"));
@@ -358,7 +365,7 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
     expect_eq(r_sc->icon, icon_warn);
 
     // Conflicts tab shows only the conflicting commands.
-    shortcuts_click_elem(test_loc_here(), ux_view_shortcuts, "tab_conflicts");
+    ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_conflicts");
     expect_eq(table->rows.len, 2U);
     expect_not_null(shortcuts_find_row(table, ux_cmd_file_save));
     expect_not_null(shortcuts_find_row(table, ux_cmd_view_showcase));
