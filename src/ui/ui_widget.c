@@ -8,6 +8,20 @@
 // widget
 // -----------------------------------------------------------------------------
 
+static ui_widget_cmd_fn ui_widget_cmd_cb = nullptr;
+
+void ui_widget_set_cmd_fn(ui_widget_cmd_fn fn)
+{
+    ui_widget_cmd_cb = fn;
+}
+
+void ui_widget_set_cmd(void *elem, uint64_t cmd)
+{
+    struct ui_widget *w = elem;
+    assert(ui_widget_valid(w));
+    w->cmd = cmd;
+}
+
 void ui_widget_deactivate(void *elem)
 {
     struct ui_widget *w = elem;
@@ -107,6 +121,9 @@ bool ui_widget_activate_rect_event(void *elem, struct rect hit)
             ret = true;
         }
     }
+
+    if (w->cmd && ui_widget_cmd_cb && ui_widget_cmd_cb(w->cmd))
+        ret = true;
 
     return ret;
 }

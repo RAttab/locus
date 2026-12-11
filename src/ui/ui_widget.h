@@ -27,10 +27,13 @@ struct ui_widget
     uint32_t magic;
     bool disabled;
     bool tabbable;
+    bool text_input;
+    bool nav_keys;
 
     const struct ui_widget_ops *ops;
     const char *id;
     struct ui_str tooltip;
+    uint64_t cmd;
 
     struct dim size; // Fallback/preferred dim (panel size or ops->measure == nullptr)
     union
@@ -88,6 +91,10 @@ void ui_widget_deactivate(void *elem);
 void ui_widget_dirty(void *elem);
 void ui_widget_set_tooltip(void *elem, struct ui_str tooltip);
 void ui_widget_set_id(void *elem, const char *id);
+
+typedef bool (*ui_widget_cmd_fn)(uint64_t cmd);
+void ui_widget_set_cmd_fn(ui_widget_cmd_fn fn);
+void ui_widget_set_cmd(void *elem, uint64_t cmd);
 
 bool ui_widget_active(const void *elem);
 bool ui_widget_hover(const void *elem);

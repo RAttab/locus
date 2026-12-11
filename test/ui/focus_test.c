@@ -1893,6 +1893,139 @@ static void t_focus_fuzz(void)
     ui_test_end();
 }
 
+static void focus_check_wants_key(
+        struct test_loc loc,
+        uint16_t key,
+        enum ev_state state,
+        enum ev_mods mods,
+        bool exp)
+{
+    test_scope_push(loc, "key=%u state=%u mods=0x%x exp=%d", key, state, mods, exp);
+    struct ev_key ev = { .state = state, .mods = mods, .c = key };
+    expect_eq(ui_focus_wants_key(&ev), exp);
+    test_scope_pop();
+}
+
+static void t_focus_wants_key_and_flags(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 220), "fk");
+    require_not_null(p);
+
+    struct ui_input in = ui_input();
+    struct ui_button btn = ui_button(.text = "OK");
+    struct ui_checkbox cb = ui_checkbox(.text = "Check");
+    struct ui_label lbl = ui_label(.text = "Info");
+    struct ui_list list = ui_list();
+    static const struct ui_table_col cols[] = { { .title = "A" } };
+    struct ui_table table = ui_table(.cols = cols, .cols_len = 1);
+    struct ui_tree tree = ui_tree();
+    struct ui_tabs tabs = ui_tabs();
+    struct ui_slider sl = ui_slider(.min = 0.0, .max = 10.0);
+
+    expect(in.w.text_input && !in.w.nav_keys);
+    expect(!btn.w.text_input && !btn.w.nav_keys && btn.w.tabbable);
+    expect(!cb.w.text_input && !cb.w.nav_keys && cb.w.tabbable);
+    expect(!lbl.w.text_input && !lbl.w.nav_keys && !lbl.w.tabbable);
+    expect(list.w.nav_keys && !list.w.text_input);
+    expect(table.w.nav_keys && !table.w.text_input);
+    expect(tree.w.nav_keys && !tree.w.text_input);
+    expect(tabs.w.nav_keys && !tabs.w.text_input);
+    expect(sl.w.nav_keys && !sl.w.text_input);
+
+    ui_layout_build(p) {
+        ui_item(&in);
+        ui_item(&btn);
+        ui_item(&cb);
+        ui_item(&lbl);
+        ui_item(&list);
+        ui_item(&table);
+        ui_item(&tree);
+        ui_item(&tabs);
+        ui_item(&sl);
+    }
+
+    // Null / unfocused checks.
+    expect(!ui_focus_is_text_input());
+    expect(!ui_focus_wants_key(nullptr));
+    focus_check_wants_key(test_loc_here(), ev_key_tab, ev_state_down, ev_mods_nil, false);
+    focus_check_wants_key(test_loc_here(), 'a', ev_state_down, ev_mods_nil, false);
+
+    // Panel focused without element: Tab/Shift+Tab wanted, Ctrl+Tab not wanted.
+    ui_panel_focus(p);
+    expect(!ui_focus_is_text_input());
+    focus_check_wants_key(test_loc_here(), ev_key_tab, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_tab, ev_state_down, ev_mods_shift, true);
+    focus_check_wants_key(test_loc_here(), ev_key_tab, ev_state_down, ev_mods_ctrl, false);
+    focus_check_wants_key(test_loc_here(), ev_key_space, ev_state_down, ev_mods_nil, false);
+
+    // Text input focused.
+    ui_focus_acquire(p, &in.w);
+    expect(ui_focus_is_text_input());
+    focus_check_wants_key(test_loc_here(), 'a', ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), 'a', ev_state_down, ev_mods_shift, true);
+    focus_check_wants_key(test_loc_here(), 'a', ev_state_down, ev_mods_caps_lock, true);
+    focus_check_wants_key(test_loc_here(), '/', ev_state_down, ev_mods_shift, true);
+    focus_check_wants_key(test_loc_here(), '?', ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_space, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), 'a', ev_state_up, ev_mods_nil, false);
+
+    focus_check_wants_key(test_loc_here(), ev_key_backspace, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_delete, ev_state_down, ev_mods_ctrl, true);
+    focus_check_wants_key(test_loc_here(), ev_key_return, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_left, ev_state_repeat, ev_mods_shift, true);
+    focus_check_wants_key(test_loc_here(), ev_key_home, ev_state_down, ev_mods_ctrl, true);
+    focus_check_wants_key(test_loc_here(), ev_key_end, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_backspace, ev_state_down, ev_mods_alt, false);
+
+    focus_check_wants_key(test_loc_here(), 'a', ev_state_down, ev_mods_ctrl, true);
+    focus_check_wants_key(test_loc_here(), 'c', ev_state_down, ev_mods_ctrl | ev_mods_caps_lock, true);
+    focus_check_wants_key(test_loc_here(), 'v', ev_state_down, ev_mods_ctrl, true);
+    focus_check_wants_key(test_loc_here(), 'x', ev_state_down, ev_mods_ctrl, true);
+    focus_check_wants_key(test_loc_here(), 'c', ev_state_down, ev_mods_ctrl | ev_mods_shift, false);
+    focus_check_wants_key(test_loc_here(), 'c', ev_state_down, ev_mods_ctrl | ev_mods_alt, false);
+
+    focus_check_wants_key(test_loc_here(), ev_key_escape, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_escape, ev_state_down, ev_mods_shift, false);
+
+    focus_check_wants_key(test_loc_here(), ev_key_f1, ev_state_down, ev_mods_nil, false);
+    focus_check_wants_key(test_loc_here(), ev_key_f12, ev_state_down, ev_mods_nil, false);
+    focus_check_wants_key(test_loc_here(), '1', ev_state_down, ev_mods_alt, false);
+    focus_check_wants_key(test_loc_here(), 's', ev_state_down, ev_mods_ctrl, false);
+    focus_check_wants_key(test_loc_here(), 'd', ev_state_down, ev_mods_ctrl | ev_mods_shift, false);
+
+    // Non-text tabbable widget (button).
+    ui_focus_acquire(p, &btn.w);
+    expect(!ui_focus_is_text_input());
+    focus_check_wants_key(test_loc_here(), ev_key_space, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_return, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_space, ev_state_down, ev_mods_shift, false);
+    focus_check_wants_key(test_loc_here(), ev_key_up, ev_state_down, ev_mods_nil, false);
+    focus_check_wants_key(test_loc_here(), 'l', ev_state_down, ev_mods_nil, false);
+
+    // Nav widget (list).
+    ui_focus_acquire(p, &list.w);
+    focus_check_wants_key(test_loc_here(), ev_key_up, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_down, ev_state_repeat, ev_mods_shift, true);
+    focus_check_wants_key(test_loc_here(), ev_key_page_up, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_page_down, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_home, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_end, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_up, ev_state_down, ev_mods_ctrl, false);
+    focus_check_wants_key(test_loc_here(), ev_key_return, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), 'g', ev_state_down, ev_mods_nil, false);
+
+    // Standalone text input: Tab is NOT wanted because ui_focus_panel() == nullptr.
+    ui_focus_acquire(nullptr, &in.w);
+    expect(ui_focus_is_text_input());
+    focus_check_wants_key(test_loc_here(), ev_key_tab, ev_state_down, ev_mods_nil, false);
+    focus_check_wants_key(test_loc_here(), 'a', ev_state_down, ev_mods_nil, true);
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1915,5 +2048,6 @@ static const struct test_case focus_tests[] = {
     test_case(focus_cycle_collapsible_section),
     test_case(focus_disabled_widgets),
     test_case(focus_rebuild_detach_and_cycle),
+    test_case(focus_wants_key_and_flags),
     test_fuzz_case(focus_fuzz),
 };

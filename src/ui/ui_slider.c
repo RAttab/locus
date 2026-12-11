@@ -247,6 +247,7 @@ struct ui_slider ui_slider_new(struct ui_slider_opts opts)
         .edit = ui_input(.mono = true, .max_len = 64),
     };
     sl.w.tabbable = true;
+    sl.w.nav_keys = true;
     sl.w.ops = &ui_slider_ops;
     sl.w.id = opts.id;
     sl.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();

@@ -39,8 +39,17 @@ struct ui_shortcut_str
     size_t len;
 };
 
+struct ui_shortcut ui_shortcut_norm(struct ui_shortcut sc);
+bool ui_shortcut_eq(struct ui_shortcut lhs, struct ui_shortcut rhs);
+hash_val ui_shortcut_hash(struct ui_shortcut sc);
+
 bool ui_shortcut_match(struct ui_shortcut sc);
+bool ui_shortcut_match_repeat(struct ui_shortcut sc);
+bool ui_shortcut_matches_ev(
+        struct ui_shortcut sc, const struct ev_key *ev, bool allow_repeat);
+
 struct ui_shortcut_str ui_shortcut_fmt(struct ui_shortcut sc);
+[[nodiscard]] bool ui_shortcut_parse(struct str s, struct ui_shortcut *out);
 
 static inline struct str ui_shortcut_str(const struct ui_shortcut_str *s)
 {

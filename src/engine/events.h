@@ -68,6 +68,18 @@ enum ev_key_code : uint16_t
     ev_key_page_down,
     ev_key_home,
     ev_key_end,
+    ev_key_f1,
+    ev_key_f2,
+    ev_key_f3,
+    ev_key_f4,
+    ev_key_f5,
+    ev_key_f6,
+    ev_key_f7,
+    ev_key_f8,
+    ev_key_f9,
+    ev_key_f10,
+    ev_key_f11,
+    ev_key_f12,
 };
 
 struct ev_key { enum ev_state state; enum ev_mods mods; uint16_t c; };

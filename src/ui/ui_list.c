@@ -141,6 +141,7 @@ struct ui_list ui_list_new(struct ui_list_opts opts)
 
     list.w = make_ui_widget(dim_nil());
     list.w.tabbable = true;
+    list.w.nav_keys = true;
     list.w.ops = &ui_list_ops;
     list.w.id = opts.id;
     list.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();

@@ -77,6 +77,7 @@ struct ui_tabs ui_tabs_new(struct ui_tabs_opts opts)
         .close = { .show = opts.closable },
     };
     ui.w.tabbable = true;
+    ui.w.nav_keys = true;
     ui.w.ops = &ui_tabs_ops;
     ui.w.id = opts.id;
     ui.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();

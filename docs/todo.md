@@ -20,15 +20,23 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Shortcuts — Command & Keybinding Registry
 
-- **`[design]` Centralized scoped command & keybinding registry (`ux`)**:
-  - Design a scoped shortcut/command registry (global, canvas/tool, and panel
-    scopes) backed by [`ui_shortcut`](../src/ui/ui_shortcut.h) so menus,
-    buttons, and tooltips stay in sync with active bindings.
-  - Specify text-input suppression rules for unmodified keys, conflict
-    detection, `~/.locus/config` user remapping persistence, and a `?` shortcut
-    reference modal.
-  - Settle concrete header spec and follow up with `[neon]` implementation
-    checkpoints.
+- **`[neon]` Central command table, scope stack & `ux_event()` dispatch (`ux/ux_cmd.c`)**:
+  Implement built-in scope/command tables (`src/ux/types.h`,
+  `src/ux/ux_cmd.{h,c}`), active scope stack (`global < canvas < mode < submode
+  < panel`), `ux_scope_set_mode()` parent-chain/sibling transitions,
+  `ux_scope_relation()` (`same`/`shadow`/`none`), `ux_cmd_dispatch()` +
+  `ux_cmd_poll*()` + `ux_menu_*()`, `ux_event()` integration, and
+  `test/ux/cmd_test.c` (including nested `Area -> Square/Hole` mode tests).
+- **`[neon]` `~/.locus/config` persistence (`ux/ux_cmd_cfg.c`)**: Implement
+  delta-only `(keybindings (bind ...) (unbind ...))` load/save with
+  `ux_cmd_flag_fixed` rejection, unknown-command retention, `token_goto_close()`
+  span-preserving partial rewrite, `path_is_file()` guard, and persistence /
+  malformed-config tests + fuzzing.
+- **`[neon]` Read-only `?` shortcut reference modal & view wiring (`ux/ux_shortcuts.c`)**:
+  Implement `ux_view_shortcuts` (`ui_modal` + filter `ui_input` +
+  `All`/`Active`/`Conflicts` `ui_tabs` + `ui_table` + conflict summary), wire
+  `ux_toolbar`, `ux_light`, `ux_showcase`, `ux_script` (`f1..f12` +
+  `shortcuts.*` elems), verify via headless UI captures, and sync docs.
 
 ---
 

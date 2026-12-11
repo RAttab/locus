@@ -16,6 +16,8 @@ void ui_focus_reset(void);
 
 struct ui_panel *ui_focus_panel(void);
 void *ui_focus_element(void);
+bool ui_focus_is_text_input(void);
+bool ui_focus_wants_key(const struct ev_key *ev);
 
 bool ui_focus_cycle(struct ui_panel *panel, bool reverse);
 

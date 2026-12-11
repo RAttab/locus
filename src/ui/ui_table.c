@@ -216,6 +216,7 @@ struct ui_table ui_table_new(struct ui_table_opts opts)
 
     table.w = make_ui_widget(dim_nil());
     table.w.tabbable = true;
+    table.w.nav_keys = true;
     table.w.ops = &ui_table_ops;
     table.w.id = opts.id;
     table.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();

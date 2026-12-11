@@ -12,6 +12,7 @@ static struct ui_tooltip
 {
     struct strbuf buf;
     struct rect rect;
+    ui_tooltip_shortcut_fn shortcut_fn;
 } ui_tooltip = {0};
 
 void ui_tooltip_init(void)
@@ -25,11 +26,37 @@ void ui_tooltip_close(void)
     ui_tooltip = (struct ui_tooltip) {0};
 }
 
+void ui_tooltip_set_shortcut_fn(ui_tooltip_shortcut_fn fn)
+{
+    ui_tooltip.shortcut_fn = fn;
+}
+
 void ui_tooltip_set(struct rect rect, struct ui_str str)
 {
     strbuf_set(&ui_tooltip.buf, ui_str_str(&str));
     ui_str_free(&str);
-    ui_tooltip.rect = rect;
+    ui_tooltip.rect = ui_tooltip.buf.len ? rect : rect_nil();
+}
+
+void ui_tooltip_set_cmd(struct rect rect, struct ui_str str, uint64_t cmd)
+{
+    struct ui_shortcut_str sc_str = {0};
+    if (cmd && ui_tooltip.shortcut_fn) {
+        struct ui_shortcut sc = ui_tooltip.shortcut_fn(cmd);
+        if (!ui_shortcut_is_nil(sc)) sc_str = ui_shortcut_fmt(sc);
+    }
+
+    struct str base = ui_str_str(&str);
+    strbuf_clear(&ui_tooltip.buf);
+    if (base.len) strbuf_set(&ui_tooltip.buf, base);
+    if (sc_str.len) {
+        struct str sc_s = ui_shortcut_str(&sc_str);
+        if (base.len) strbuf_fmt(&ui_tooltip.buf, " (%.*s)", str_fmt(sc_s));
+        else strbuf_set(&ui_tooltip.buf, sc_s);
+    }
+
+    ui_tooltip.rect = ui_tooltip.buf.len ? rect : rect_nil();
+    ui_str_free(&str);
 }
 
 void ui_tooltip_unset(void)
