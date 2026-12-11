@@ -11,7 +11,7 @@ Each stage heading in `docs/todo.md` starts with a short descriptive name (e.g.,
 
 ## Model & Subagent Routing (Token-Budget Policy)
 
-Delegate sub-tasks into clean-context subagents (`invoke_subagent` or `run_workflow`) explicitly pinned to the tier matching their tag in `docs/todo.md` so multi-turn compile/test/mutation loops do not bloat the main conversation context:
+Delegate sub-tasks into clean-context subagents (`invoke_subagent` or `run_workflow`) explicitly pinned to the tier matching their tag in `docs/todo.md` so multi-turn compile/test/mutation loops do not bloat the main conversation context. When waiting on delegated subagents, arm a `schedule` watchdog timer (e.g., 10 min with `TimerCondition`) so any wedged subagent (`waiting_for_dependents`) is detected and unstuck automatically:
 
 | Tag | Subagent `Model` | Scope |
 | :--- | :--- | :--- |

@@ -115,6 +115,16 @@ make clean                  # Wipe and recreate build/
 6. **Keep docs current**: Follow [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
    whenever you add/split files, change APIs/GL/build config, fix listed bugs,
    or add skills.
+7. **Non-interactive tools & subagent watchdogs**:
+   - Never pass multi-line GDB blocks (`commands`/`if`/`while`/`define` ... `end`)
+     across separate `-ex` flags (GDB blocks waiting on stdin); use `-x <script>`,
+     redirect `< /dev/null`, and set `NotificationTimeoutSeconds` on debug/test
+     `run_command` calls.
+   - When waiting on long-running subagents (`invoke_subagent`), arm a
+     `schedule` watchdog timer (e.g., `DurationSeconds: 600` with
+     `TimerCondition` set to the subagent ID or `"any"`). On trigger, inspect
+     `manage_subagents` (`list`) and transcripts to unstick any subagent wedged
+     in `waiting_for_dependents`.
 
 ## Workflow Skills
 
