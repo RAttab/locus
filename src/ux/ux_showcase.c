@@ -141,45 +141,40 @@ static void ux_showcase_open_menu(struct ux_showcase *sc, const struct rect *anc
     if (anchor) ui_menu_begin_anchored(sc, *anchor, 0, true);
     else ui_menu_begin(sc, pos);
 
-    ui_menu_item(ux_showcase_menu_dup,
-            .text = "Duplicate", .icon = icon_copy, .shortcut = make_ui_shortcut('d', ev_mods_ctrl));
-    ui_menu_item(ux_showcase_menu_snap,
-            .text = "Snap to Grid", .icon = icon_snap, .shortcut = make_ui_shortcut('g', ev_mods_nil),
-            .checked = sc->snap_grid);
+    ux_menu_cmd(ux_cmd_showcase_dup);
+    ux_menu_item(ux_cmd_showcase_snap, .checked = sc->snap_grid);
     ui_menu_sep();
 
     if (ui_menu_sub_begin("Arrange", icon_layers)) {
-        ui_menu_item(ux_showcase_menu_fwd, .text = "Bring Forward", .icon = icon_chevron_up);
-        ui_menu_item(ux_showcase_menu_back, .text = "Send Backward", .icon = icon_chevron_down);
+        ux_menu_cmd(ux_cmd_showcase_fwd);
+        ux_menu_cmd(ux_cmd_showcase_back);
         ui_menu_sub_end();
     }
 
-    ui_menu_item(ux_showcase_menu_group, .text = "Group", .icon = icon_folder, .disabled = true);
+    ux_menu_item(ux_cmd_showcase_group, .disabled = true);
     ui_menu_sep();
-    ui_menu_item(ux_showcase_menu_delete,
-            .text = "Delete", .icon = icon_trash, .shortcut = make_ui_shortcut(ev_key_delete, ev_mods_nil),
-            .danger = true);
+    ux_menu_item(ux_cmd_showcase_delete, .danger = true);
 
     ui_menu_open();
 }
 
 static void ux_showcase_poll_menu(struct ux_showcase *sc)
 {
-    uint64_t picked = ui_menu_poll(sc);
+    ux_cmd_t picked = ux_menu_poll(sc, ux_scope_showcase);
     if (!picked) return;
 
     switch (picked)
     {
-    case ux_showcase_menu_dup:    { ux_showcase_set_status(sc, "Menu: Duplicate"); break; }
-    case ux_showcase_menu_snap: {
+    case ux_cmd_showcase_dup:    { ux_showcase_set_status(sc, "Menu: Duplicate"); break; }
+    case ux_cmd_showcase_snap: {
         sc->snap_grid = !sc->snap_grid;
         ux_showcase_set_status(sc, "Menu: Snap %s", sc->snap_grid ? "On" : "Off");
         break;
     }
-    case ux_showcase_menu_fwd:    { ux_showcase_set_status(sc, "Menu: Bring Forward"); break; }
-    case ux_showcase_menu_back:   { ux_showcase_set_status(sc, "Menu: Send Backward"); break; }
-    case ux_showcase_menu_delete: { ux_showcase_set_status(sc, "Menu: Delete"); break; }
-    default:                      { break; }
+    case ux_cmd_showcase_fwd:    { ux_showcase_set_status(sc, "Menu: Bring Forward"); break; }
+    case ux_cmd_showcase_back:   { ux_showcase_set_status(sc, "Menu: Send Backward"); break; }
+    case ux_cmd_showcase_delete: { ux_showcase_set_status(sc, "Menu: Delete"); break; }
+    default:                     { break; }
     }
 }
 

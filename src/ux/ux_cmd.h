@@ -150,3 +150,14 @@ ux_cmd_t ux_menu_poll(const void *owner, ux_scope_t scope);
 // comments verbatim.
 [[nodiscard]] bool ux_cmd_config_save(const char *path);
 [[nodiscard]] bool ux_cmd_config_save_mem(struct strbuf *out);
+
+
+// -----------------------------------------------------------------------------
+// shortcut reference modal (?)
+// -----------------------------------------------------------------------------
+
+void ux_shortcuts_init(void);
+void ux_shortcuts_close(void);
+void ux_shortcuts_open(void);
+void ux_shortcuts_close_modal(void);
+bool ux_shortcuts_is_open(void);

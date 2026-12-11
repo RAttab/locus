@@ -24,17 +24,6 @@ enum ux_showcase_tab : uint64_t
     ux_showcase_tab_dialogs   = 3,
 };
 
-enum ux_showcase_menu_id : uint64_t
-{
-    ux_showcase_menu_nil = 0,
-    ux_showcase_menu_dup,
-    ux_showcase_menu_snap,
-    ux_showcase_menu_fwd,
-    ux_showcase_menu_back,
-    ux_showcase_menu_group,
-    ux_showcase_menu_delete,
-};
-
 static const struct ui_dropdown_item ux_showcase_falloffs[] = {
     { 1, "Inverse Square", icon_nil, false },
     { 2, "Linear",         icon_nil, false },

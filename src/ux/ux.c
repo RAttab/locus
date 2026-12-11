@@ -36,10 +36,11 @@ const char *ux_view_str(enum ux_view view)
     case ux_view_toolbar:  { return "toolbar"; }
     case ux_view_status:   { return "status"; }
     case ux_view_editor:   { return "editor"; }
-    case ux_view_showcase: { return "showcase"; }
-    case ux_view_light:    { return "light"; }
+    case ux_view_showcase:  { return "showcase"; }
+    case ux_view_light:     { return "light"; }
+    case ux_view_shortcuts: { return "shortcuts"; }
 
-    default:              { return "?"; }
+    default:                { return "?"; }
     }
 }
 
@@ -76,6 +77,7 @@ void ux_init(void)
     ux_toolbar_init(ux.views + ux_view_toolbar);
     ux_showcase_init(ux.views + ux_view_showcase);
     ux_light_init(ux.views + ux_view_light);
+    ux_shortcuts_view_init(ux.views + ux_view_shortcuts);
 
     ux_reset();
     ux_show_slot(ux_view_showcase, ux_slot_left);
@@ -173,6 +175,8 @@ void ux_event(void)
     event_slot(ux_slot_left);
     event_slot(ux_slot_right);
     event_slot(ux_slot_back);
+
+    if (ux_cmd_poll(ux_cmd_help_shortcuts)) ux_shortcuts_open();
 }
 
 static bool ux_view_visible(enum ux_view view)
@@ -327,7 +331,7 @@ void ux_reset(void)
 
     for (enum ux_view view = 1; view < ux_view_len; ++view) {
         struct ux_view_state *state = ux.views + view;
-        if (state->view == view && !state->slots)
+        if (state->view == view && !state->slots && !state->no_auto_show)
             ux_show(view);
     }
 

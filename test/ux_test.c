@@ -112,7 +112,7 @@ static void ux_test_check_state(struct test_loc loc)
     expect(back == ux_view_nil || back == ux_view_light);
 
     static constexpr enum ux_view views[] = {
-        ux_view_toolbar, ux_view_showcase, ux_view_light,
+        ux_view_toolbar, ux_view_showcase, ux_view_light, ux_view_shortcuts,
     };
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
     for (size_t vi = 0; vi < array_len(views); ++vi)
@@ -163,6 +163,7 @@ static void ux_test_check_state(struct test_loc loc)
 #include "ux/cmd_cfg_test.c"
 #include "ux/cmd_test.c"
 #include "ux/script_test.c"
+#include "ux/shortcuts_test.c"
 #include "ux/ux_test.c"
 
 
@@ -176,6 +177,7 @@ int main(int argc, char **argv)
         test_suite(cmd),
         test_suite(cmd_cfg),
         test_suite(script),
+        test_suite(shortcuts),
         test_suite(ux),
     };
 

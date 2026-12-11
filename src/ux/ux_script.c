@@ -228,6 +228,18 @@ static bool ux_script_read_key(struct reader *in, uint16_t *out)
         { str_lit("page_down"), ev_key_page_down },
         { str_lit("home"),      ev_key_home },
         { str_lit("end"),       ev_key_end },
+        { str_lit("f1"),        ev_key_f1 },
+        { str_lit("f2"),        ev_key_f2 },
+        { str_lit("f3"),        ev_key_f3 },
+        { str_lit("f4"),        ev_key_f4 },
+        { str_lit("f5"),        ev_key_f5 },
+        { str_lit("f6"),        ev_key_f6 },
+        { str_lit("f7"),        ev_key_f7 },
+        { str_lit("f8"),        ev_key_f8 },
+        { str_lit("f9"),        ev_key_f9 },
+        { str_lit("f10"),       ev_key_f10 },
+        { str_lit("f11"),       ev_key_f11 },
+        { str_lit("f12"),       ev_key_f12 },
     };
 
     uint64_t val = 0;

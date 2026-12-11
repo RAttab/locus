@@ -228,6 +228,57 @@ static void t_script_primitives_and_pos(void)
     ux_test_end();
 }
 
+static void t_script_shortcuts_and_fn_keys(void)
+{
+    ux_test_begin();
+
+    // f1..f12 parse in key and press forms.
+    static constexpr char fn_keys[] =
+            "(key down f1) (key down f2) (key down f3) (key down f4)\n"
+            "(key down f5) (key down f6) (key down f7) (key down f8)\n"
+            "(key down f9) (key down f10) (key down f11) (key down f12)\n";
+    expect(ux_script_run_mem("fn_keys", fn_keys, sizeof(fn_keys) - 1, 0));
+
+    const struct ev_key *ev = nullptr;
+    for (uint16_t k = ev_key_f1; k <= ev_key_f12; ++k) {
+        ev = ev_next_key(ev);
+        require_not_null(ev);
+        expect_eq(ev->c, k);
+        expect_eq(ev->state, ev_state_down);
+    }
+    expect_null(ev_next_key(ev));
+
+    static constexpr char press_fn[] =
+            "(press f1) (press f2) (press f3) (press f4)\n"
+            "(press f5) (press f6) (press f7) (press f8)\n"
+            "(press f9) (press f10) (press f11) (press f12)\n";
+    expect(ux_script_run_mem("press_fn", press_fn, sizeof(press_fn) - 1, 0));
+
+    // Press 'l' toggles light after blurring showcase.name; press '?' opens shortcuts modal
+    // and exposes shortcuts.* elements for (pos shortcuts.*).
+    static constexpr char ux_sc[] =
+            "(press escape)\n"
+            "(press l)\n"
+            "(press \"?\")\n"
+            "(click left (pos shortcuts.tab_active))\n"
+            "(click left (pos shortcuts.tab_conflicts))\n"
+            "(click left (pos shortcuts.tab_all))\n"
+            "(mouse (pos shortcuts.filter))\n"
+            "(mouse (pos shortcuts.table))\n"
+            "(mouse (pos shortcuts.summary))\n"
+            "(mouse (pos shortcuts.modal))\n"
+            "(mouse (pos shortcuts.tabs))\n";
+    expect(ux_script_run_mem("ux_sc", ux_sc, sizeof(ux_sc) - 1, 0));
+    expect_eq(ux_slot(ux_slot_back), ux_view_light);
+    expect(ux_shortcuts_is_open());
+
+    static constexpr char close_sc[] = "(click left (pos shortcuts.close))\n";
+    expect(ux_script_run_mem("close_sc", close_sc, sizeof(close_sc) - 1, 0));
+    expect(!ux_shortcuts_is_open());
+
+    ux_test_end();
+}
+
 static void t_script_file_and_stdin(void)
 {
     ux_test_begin();
@@ -856,6 +907,7 @@ static void t_script_fuzz(void)
 
 static const struct test_case script_tests[] = {
     test_case(script_primitives_and_pos),
+    test_case(script_shortcuts_and_fn_keys),
     test_case(script_file_and_stdin),
     test_case(script_errors),
     test_case(script_headless_shots),

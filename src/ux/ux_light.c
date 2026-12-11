@@ -46,16 +46,17 @@ struct ux_light_btn_spec
     const char *id, *label, *on_txt, *off_txt, *hint;
     bool init_on;
     enum ux_light_dirty_kind dirty;
+    ux_cmd_t cmd;
 };
 
 static const struct ux_light_btn_spec ux_light_btn_specs[ux_light_btn_len] = {
-    [ux_light_btn_sun]   = { "sun",   "Sun",   nullptr,      nullptr,      "Toggle directional sunlight",       true,  ux_light_dirty_env },
-    [ux_light_btn_ao]    = { "ao",    "AO",    nullptr,      nullptr,      "Toggle contact ambient occlusion",  true,  ux_light_dirty_quality },
-    [ux_light_btn_objs]  = { "objs",  "Objs",  nullptr,      nullptr,      "Toggle heightfield object shadows", true,  ux_light_dirty_quality },
-    [ux_light_btn_hard]  = { "hard",  "Hard",  nullptr,      nullptr,      "Toggle single-ray hard shadows",    false, ux_light_dirty_quality },
-    [ux_light_btn_roof]  = { "roof",  "Roof",  nullptr,      nullptr,      "Toggle tavern indoor roof mask",    true,  ux_light_dirty_env },
-    [ux_light_btn_scale] = { "scale", "Scale", "Scale 0.5x", "Scale 1.0x", "Toggle lightmap scale (1.0x/0.5x)", false, ux_light_dirty_quality },
-    [ux_light_btn_vis]   = { "vis",   "Vis",   nullptr,      nullptr,      "Toggle CPU vis_poly() overlay",     false, ux_light_dirty_vis },
+    [ux_light_btn_sun]   = { "sun",   "Sun",   nullptr,      nullptr,      "Toggle directional sunlight",       true,  ux_light_dirty_env,     ux_cmd_light_sun },
+    [ux_light_btn_ao]    = { "ao",    "AO",    nullptr,      nullptr,      "Toggle contact ambient occlusion",  true,  ux_light_dirty_quality, ux_cmd_light_ao },
+    [ux_light_btn_objs]  = { "objs",  "Objs",  nullptr,      nullptr,      "Toggle heightfield object shadows", true,  ux_light_dirty_quality, ux_cmd_light_objs },
+    [ux_light_btn_hard]  = { "hard",  "Hard",  nullptr,      nullptr,      "Toggle single-ray hard shadows",    false, ux_light_dirty_quality, ux_cmd_light_hard },
+    [ux_light_btn_roof]  = { "roof",  "Roof",  nullptr,      nullptr,      "Toggle tavern indoor roof mask",    true,  ux_light_dirty_env,     ux_cmd_light_roof },
+    [ux_light_btn_scale] = { "scale", "Scale", "Scale 0.5x", "Scale 1.0x", "Toggle lightmap scale (1.0x/0.5x)", false, ux_light_dirty_quality, ux_cmd_light_scale },
+    [ux_light_btn_vis]   = { "vis",   "Vis",   nullptr,      nullptr,      "Toggle CPU vis_poly() overlay",     false, ux_light_dirty_vis,     ux_cmd_light_vis },
 };
 
 struct ux_light
@@ -130,7 +131,8 @@ void ux_light_init(struct ux_view_state *state)
                 .toggle = true,
                 .checked = sp->init_on,
                 .id = sp->id,
-                .tooltip = sp->hint);
+                .tooltip = sp->hint,
+                .cmd = sp->cmd);
     }
 
     ui_layout_tree_init(&lx->layout, nullptr);
