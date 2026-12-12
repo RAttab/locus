@@ -1,0 +1,91 @@
+/* ui_tile_grid.h
+   Rémi Attab (remi.attab@gmail.com), 12 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+
+// -----------------------------------------------------------------------------
+// tile_grid
+// -----------------------------------------------------------------------------
+
+constexpr size_t ui_tile_badge_cap = 3;
+
+struct ui_tile_badge
+{
+    enum icon_id icon;
+    enum icon_style style;
+    struct rgba tint; // rgba_nil() -> ui_st.fg.strong
+};
+
+struct ui_tile
+{
+    uint64_t id;            // Non-zero item identifier (0 = invalid)
+    struct str label;       // Displayed below thumbnail when show_labels is true
+    uint32_t tex;           // GLuint texture (0 = pending/placeholder)
+    struct uv uv;           // uv_nil() -> uv_top_down()
+    uint32_t src_w, src_h;  // Optional source dims for aspect-ratio fit inside cell
+    bool checker;           // Draw transparency checkerboard behind preview texture
+    enum icon_id placeholder;
+    struct ui_tile_badge badges[ui_tile_badge_cap];
+};
+
+struct ui_tile_grid_ops
+{
+    bool (*tile_at)(void *ctx, size_t index, struct ui_tile *out);
+    size_t (*index_of)(void *ctx, uint64_t id); // Optional (SIZE_MAX if absent)
+};
+
+struct ui_tile_grid_opts
+{
+    const struct ui_tile_grid_ops *ops;
+    void *ctx;
+    unit tile_size; // 0 -> style->tile_sz
+    bool show_labels;
+    const struct ui_tile_grid_style *style;
+    const char *id;
+};
+
+struct ui_tile_grid
+{
+    struct ui_widget w;
+    const struct ui_tile_grid_style *s;
+    const struct ui_tile_grid_ops *ops;
+    void *ctx;
+
+    struct ui_scroll scroll;
+    size_t count;
+    size_t cols;
+    unit tile_size;
+    bool show_labels;
+
+    uint64_t selected;
+    uint64_t hovered;
+    struct rect hovered_rect;
+    uint64_t context_id;
+    uint64_t context_press_id;
+    float load_progress; // < 0: hidden; 0..1: thin top-edge background loading bar
+    bool activated;
+};
+
+static_assert(offsetof(struct ui_tile_grid, w) == 0);
+
+[[nodiscard]] struct ui_tile_grid ui_tile_grid_new(struct ui_tile_grid_opts);
+#define ui_tile_grid(...) ui_tile_grid_new((struct ui_tile_grid_opts) { __VA_ARGS__ })
+void ui_tile_grid_free(struct ui_tile_grid *);
+
+void ui_tile_grid_set_count(struct ui_tile_grid *, size_t count);
+void ui_tile_grid_set_tile_size(struct ui_tile_grid *, unit tile_size);
+void ui_tile_grid_set_progress(struct ui_tile_grid *, float frac);
+
+void ui_tile_grid_deselect(struct ui_tile_grid *);
+bool ui_tile_grid_select(struct ui_tile_grid *, uint64_t id);
+uint64_t ui_tile_grid_selected(const struct ui_tile_grid *);
+bool ui_tile_grid_activated(const struct ui_tile_grid *);
+uint64_t ui_tile_grid_context_id(const struct ui_tile_grid *);
+uint64_t ui_tile_grid_hovered(const struct ui_tile_grid *, struct rect *rect_out);
+struct rect ui_tile_grid_tile_rect(const struct ui_tile_grid *, size_t index);
+
+uint64_t ui_tile_grid_event(struct ui_tile_grid *);
+void ui_tile_grid_render(struct ui_tile_grid *);

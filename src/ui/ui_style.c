@@ -352,6 +352,32 @@ static void ui_style_init_lists(struct ui_style *s)
         .selected_hover = row_sel_hover,
     };
 
+    s->tile_grid = (struct ui_tile_grid_style) {
+        .tile_sz = 88,
+        .gap = ui_gap_sm,
+        .label_h = 18,
+        .checker_sz = 8,
+        .badge_sz = ui_icon_sm,
+        .progress_h = 2,
+        .pad = ui_pad_well,
+        .radius = ui_radius_ctrl,
+        .border_w = 1.0f,
+        .font = s->font.caption,
+        .bg = s->bg.well,
+        .border = s->border.base,
+        .tile_bg = s->bg.panel,
+        .tile_hover = s->bg.ctrl_hover,
+        .tile_sel = s->select.bg,
+        .tile_border = s->border.base,
+        .tile_sel_border = s->accent.border,
+        .checker_a = s->bg.ctrl,
+        .checker_b = s->bg.well,
+        .label_fg = s->fg.base,
+        .placeholder_fg = s->fg.muted,
+        .badge_bg = make_rgba(s->bg.canvas.r, s->bg.canvas.g, s->bg.canvas.b, 0xCC),
+        .progress_fg = s->accent.fg,
+    };
+
     s->tabs = (struct ui_tabs_style) {
         .height = ui_bar_h,
         .pad = make_dim(ui_gap_lg, ui_gap_sm),

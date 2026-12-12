@@ -20,12 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
-- **`[neon]` Icons & reusable virtualized `ui_tile_grid` widget (`res`, `ui`)**:
-  - Add `assets`, `star`, `palette`, `link`, `refresh`, `tag` to
-    `res/icons/manifest.toml` (`make icons`), add `ui_tile_grid_style` to
-    `src/ui/ui_style.{h,c}`, implement `src/ui/ui_tile_grid.{h,c}` (virtualized
-    grid, checker backdrop, badges, top-edge loading progress bar, keyboard nav),
-    and test in `test/ui/tile_grid_test.c` & `test/ui/focus_test.c`.
 - **`[neon]` Docked `ux_assets` panel, capped hover preview, context menu, & Libraries modal (`ux`)**:
   - Add `assets` scope & commands to `src/ux/cmds.toml` (`make cmds`), register
     `ux_view_assets` in `ux.{h,c}` & `ux_toolbar.c`, implement

@@ -131,6 +131,18 @@ struct ui_tree_style
     struct ui_row_style idle, hover, selected, selected_hover;
 };
 
+struct ui_tile_grid_style
+{
+    unit tile_sz, gap, label_h, checker_sz, badge_sz, progress_h;
+    struct dim pad;
+    float radius, border_w;
+    struct font_spec font;
+    struct rgba bg, border;
+    struct rgba tile_bg, tile_hover, tile_sel, tile_border, tile_sel_border;
+    struct rgba checker_a, checker_b;
+    struct rgba label_fg, placeholder_fg, badge_bg, progress_fg;
+};
+
 struct ui_tabs_style
 {
     unit height;
@@ -293,6 +305,7 @@ extern struct ui_style
     struct ui_list_style list;
     struct ui_table_style table;
     struct ui_tree_style tree;
+    struct ui_tile_grid_style tile_grid;
     struct ui_tabs_style tabs;
     struct ui_checkbox_style checkbox;
     struct ui_sep_style sep;

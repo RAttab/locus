@@ -59,6 +59,7 @@ static void t_focus_widget_magic_and_valid(void)
     struct ui_list list = ui_list();
     struct ui_tabs tabs = ui_tabs();
     struct ui_tree tree = ui_tree();
+    struct ui_tile_grid grid = ui_tile_grid();
 
     expect(ui_widget_valid(&in.w));
     expect(ui_widget_valid(&btn.w));
@@ -66,6 +67,7 @@ static void t_focus_widget_magic_and_valid(void)
     expect(ui_widget_valid(&list.w));
     expect(ui_widget_valid(&tabs.w));
     expect(ui_widget_valid(&tree.w));
+    expect(ui_widget_valid(&grid.w));
 
     ui_input_free(&in);
     ui_button_free(&btn);
@@ -73,6 +75,7 @@ static void t_focus_widget_magic_and_valid(void)
     ui_list_free(&list);
     ui_tabs_free(&tabs);
     ui_tree_free(&tree);
+    ui_tile_grid_free(&grid);
 
     expect(!ui_widget_valid(&in.w));
     expect(!ui_widget_valid(&btn.w));
@@ -80,6 +83,7 @@ static void t_focus_widget_magic_and_valid(void)
     expect(!ui_widget_valid(&list.w));
     expect(!ui_widget_valid(&tabs.w));
     expect(!ui_widget_valid(&tree.w));
+    expect(!ui_widget_valid(&grid.w));
 
     // Double free on zeroed widgets must remain safe.
     ui_input_free(&in);
@@ -88,6 +92,7 @@ static void t_focus_widget_magic_and_valid(void)
     ui_list_free(&list);
     ui_tabs_free(&tabs);
     ui_tree_free(&tree);
+    ui_tile_grid_free(&grid);
 
     ui_test_end();
 }
@@ -1924,6 +1929,7 @@ static void t_focus_wants_key_and_flags(void)
     struct ui_tree tree = ui_tree();
     struct ui_tabs tabs = ui_tabs();
     struct ui_slider sl = ui_slider(.min = 0.0, .max = 10.0);
+    struct ui_tile_grid grid = ui_tile_grid();
 
     expect(in.w.text_input && !in.w.nav_keys);
     expect(!btn.w.text_input && !btn.w.nav_keys && btn.w.tabbable);
@@ -1934,6 +1940,7 @@ static void t_focus_wants_key_and_flags(void)
     expect(tree.w.nav_keys && !tree.w.text_input);
     expect(tabs.w.nav_keys && !tabs.w.text_input);
     expect(sl.w.nav_keys && !sl.w.text_input);
+    expect(grid.w.nav_keys && !grid.w.text_input && grid.w.tabbable);
 
     ui_layout_build(p) {
         ui_item(&in);
@@ -1945,6 +1952,7 @@ static void t_focus_wants_key_and_flags(void)
         ui_item(&tree);
         ui_item(&tabs);
         ui_item(&sl);
+        ui_item(&grid);
     }
 
     // Null / unfocused checks.
@@ -2015,6 +2023,20 @@ static void t_focus_wants_key_and_flags(void)
     focus_check_wants_key(test_loc_here(), ev_key_end, ev_state_down, ev_mods_nil, true);
     focus_check_wants_key(test_loc_here(), ev_key_up, ev_state_down, ev_mods_ctrl, false);
     focus_check_wants_key(test_loc_here(), ev_key_return, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), 'g', ev_state_down, ev_mods_nil, false);
+
+    // Nav widget (tile_grid).
+    ui_focus_acquire(p, &grid.w);
+    focus_check_wants_key(test_loc_here(), ev_key_left, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_right, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_up, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_down, ev_state_repeat, ev_mods_shift, true);
+    focus_check_wants_key(test_loc_here(), ev_key_page_up, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_page_down, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_home, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_end, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_return, ev_state_down, ev_mods_nil, true);
+    focus_check_wants_key(test_loc_here(), ev_key_space, ev_state_down, ev_mods_nil, true);
     focus_check_wants_key(test_loc_here(), 'g', ev_state_down, ev_mods_nil, false);
 
     // Standalone text input: Tab is NOT wanted because ui_focus_panel() == nullptr.

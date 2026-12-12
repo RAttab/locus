@@ -35,6 +35,7 @@
 #include "ui/ui_list.c"
 #include "ui/ui_table.c"
 #include "ui/ui_tree.c"
+#include "ui/ui_tile_grid.c"
 #include "ui/ui_checkbox.c"
 #include "ui/ui_sep.c"
 #include "ui/ui_section.c"

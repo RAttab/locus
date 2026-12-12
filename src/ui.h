@@ -38,6 +38,7 @@
 #include "ui/ui_list.h"
 #include "ui/ui_table.h"
 #include "ui/ui_tree.h"
+#include "ui/ui_tile_grid.h"
 #include "ui/ui_checkbox.h"
 #include "ui/ui_sep.h"
 #include "ui/ui_section.h"

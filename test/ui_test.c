@@ -172,6 +172,7 @@ static void ui_test_check_scroll(const struct ui_scroll *sc)
 #include "ui/style_test.c"
 #include "ui/table_test.c"
 #include "ui/tabs_test.c"
+#include "ui/tile_grid_test.c"
 #include "ui/tooltip_test.c"
 #include "ui/tree_test.c"
 #include "ui/widget_test.c"
@@ -212,6 +213,7 @@ int main(int argc, char **argv)
         test_suite(style),
         test_suite(table),
         test_suite(tabs),
+        test_suite(tile_grid),
         test_suite(tooltip),
         test_suite(tree),
         test_suite(widget),
