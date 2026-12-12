@@ -497,7 +497,7 @@ static bool ux_script_cmd_shot(struct ux_script_ctx *ctx, struct reader *in)
     }
 
     uint32_t use_dpi = has_dpi ? (uint32_t) dpi : ctx->default_dpi;
-    if (!image_save_opts(&img, strbuf_cstr(&path), (struct image_opts) { .dpi = use_dpi })) {
+    if (!image_save_opts(&img, strbuf_str(&path), (struct image_opts) { .dpi = use_dpi })) {
         reader_errf(in, "failed to save screenshot '%s'", strbuf_cstr(&path));
         return false;
     }
@@ -576,25 +576,6 @@ bool ux_script_run_mem(const char *name, const char *src, size_t len, uint32_t d
     return ux_script_run_reader(in, default_dpi);
 }
 
-static bool ux_script_read_fd(int fd, const char *label, size_t max_bytes, struct strbuf *out)
-{
-    char tmp[4096];
-    for (;;) {
-        ssize_t n = read(fd, tmp, sizeof(tmp));
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            errf_errno("unable to read script '%s'", label);
-            return false;
-        }
-        if (n == 0) return true;
-        if ((size_t) n > max_bytes - out->len) {
-            errf("script '%s' exceeds %zu bytes", label, max_bytes);
-            return false;
-        }
-        strbuf_append(out, make_str(tmp, (size_t) n));
-    }
-}
-
 bool ux_script_run_file(const char *path, uint32_t default_dpi)
 {
     assert(engine_initialized() && ux.init);
@@ -604,21 +585,19 @@ bool ux_script_run_file(const char *path, uint32_t default_dpi)
     }
 
     constexpr size_t script_max_bytes = 1U << 20;
-    if (str_eq(make_str_cstr(path), str_lit("-"))) {
-        locus_cleanup(strbuf_free) struct strbuf buf = {0};
-        if (!ux_script_read_fd(STDIN_FILENO, "<stdin>", script_max_bytes, &buf))
-            return false;
-        return ux_script_run_mem("<stdin>", strbuf_cstr(&buf), buf.len, default_dpi);
-    }
+    struct str path_str = make_str_cstr(path);
+    bool is_stdin = str_eq(path_str, str_lit("-"));
+    const char *label = is_stdin ? "<stdin>" : path;
 
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read(&cfg, path);
-    if (!in) return false;
-
-    if (in->file.len > script_max_bytes) {
-        errf("script '%s' exceeds %zu bytes", path, script_max_bytes);
+    locus_cleanup(strbuf_free) struct strbuf buf = {0};
+    bool ok = is_stdin
+        ? file_read_fd(STDIN_FILENO, script_max_bytes, &buf)
+        : file_read_all(path_str, script_max_bytes, &buf);
+    if (!ok) {
+        if (errno == EFBIG) errf("script '%s' exceeds %zu bytes", label, script_max_bytes);
+        else errf_errno("unable to read script '%s'", label);
         return false;
     }
 
-    return ux_script_run_reader(in, default_dpi);
+    return ux_script_run_mem(label, strbuf_cstr(&buf), buf.len, default_dpi);
 }

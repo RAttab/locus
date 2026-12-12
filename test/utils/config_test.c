@@ -4,6 +4,25 @@
 */
 
 // -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static void config_check_no_tmp(struct test_loc loc, const char *dir_path)
+{
+    test_scope_push(loc, "dir=%s", dir_path);
+    locus_cleanup(dir_entry_arr_free) dir_entry_arr entries = {0};
+    require(dir_list(make_str_cstr(dir_path),
+            (struct dir_list_opts) { .show_hidden = true }, &entries));
+    for (size_t i = 0; i < entries.len; ++i) {
+        struct str name = strbuf_str(&entries.v[i].name);
+        expect(!str_starts_with(name, str_lit(".tmp.")));
+        expect(!str_starts_with(name, str_lit(".bak.")));
+    }
+    test_scope_pop();
+}
+
+
+// -----------------------------------------------------------------------------
 // round-trip, write_mem, & growth tests
 // -----------------------------------------------------------------------------
 
@@ -14,9 +33,7 @@ static void t_config_write_read_roundtrip(void)
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
-    char tmp_path[PATH_MAX] = {0};
     test_join_path(path, sizeof(path), dir.path, "roundtrip.cfg");
-    test_join_path(tmp_path, sizeof(tmp_path), dir.path, "roundtrip.cfg.tmp");
 
     const struct str sym_val = str_lit("dungeon:stone_wall");
     const struct str long_sym = str_lit("abcdefghijklmnopqrstuvwxyz1234567890_unlimited");
@@ -25,7 +42,8 @@ static void t_config_write_read_roundtrip(void)
         locus_cleanup(config_close) struct config wcfg = {0};
         struct writer *out = config_write(&wcfg, path);
         require_not_null(out);
-        expect(file_exists(make_str_cstr(tmp_path)));
+        expect(!file_exists(make_str_cstr(path)));
+        config_check_no_tmp(test_loc_here(), dir.path);
         expect(writer_ok(out));
 
         writer_open_form(out, "header");
@@ -61,7 +79,7 @@ static void t_config_write_read_roundtrip(void)
     }
 
     expect(file_exists(make_str_cstr(path)));
-    expect(!file_exists(make_str_cstr(tmp_path)));
+    config_check_no_tmp(test_loc_here(), dir.path);
 
     locus_cleanup(config_close) struct config rcfg = {0};
     struct reader *in = config_read(&rcfg, path);
@@ -239,7 +257,7 @@ static void t_config_writer_growth(void)
     test_join_path(path, sizeof(path), dir.path, "large.cfg");
     test_join_path(bak_path, sizeof(bak_path), dir.path, "large.cfg.bak");
 
-    // Write > 3 pages (> 12 KB) to force geometric mremap growths on disk and in mem.
+    // Write > 3 pages (> 12 KB) to force geometric strbuf growths on disk and in mem.
     constexpr size_t row_count = 512;
     {
         locus_cleanup(config_close) struct config w = {0};
@@ -258,7 +276,9 @@ static void t_config_writer_growth(void)
         expect(config_commit(&w));
     }
 
-    expect_gt(file_len_p(make_str_cstr(path)), 3 * sys_page_len);
+    struct file_info fi = {0};
+    expect(file_stat(make_str_cstr(path), &fi));
+    expect_gt(fi.size, 3 * sys_page_len);
     expect(!file_exists(make_str_cstr(bak_path)));
 
     locus_cleanup(config_close) struct config r = {0};
@@ -303,10 +323,8 @@ static void t_config_backup_swap_and_abort(void)
     require(dir.ok);
 
     char path[PATH_MAX] = {0};
-    char tmp_path[PATH_MAX] = {0};
     char bak_path[PATH_MAX] = {0};
     test_join_path(path, sizeof(path), dir.path, "swap.cfg");
-    test_join_path(tmp_path, sizeof(tmp_path), dir.path, "swap.cfg.tmp");
     test_join_path(bak_path, sizeof(bak_path), dir.path, "swap.cfg.bak");
 
     {
@@ -330,15 +348,14 @@ static void t_config_backup_swap_and_abort(void)
         expect(file_exists(make_str_cstr(bak_path)));
     }
 
-    // Uncommitted write closed via locus_cleanup(config_close) unlinks .tmp and leaves v2 intact!
+    // Uncommitted write closed via locus_cleanup(config_close) leaves disk & .bak untouched!
     {
         locus_cleanup(config_close) struct config w3 = {0};
         struct writer *out3 = config_write(&w3, path);
         require_not_null(out3);
-        expect(file_exists(make_str_cstr(tmp_path)));
         writer_field_i64(out3, "generation", 999);
     }
-    expect(!file_exists(make_str_cstr(tmp_path)));
+    config_check_no_tmp(test_loc_here(), dir.path);
 
     {
         locus_cleanup(config_close) struct config r2 = {0};
@@ -374,7 +391,9 @@ static void t_config_backup_swap_and_abort(void)
         expect(config_commit(&ew));
         expect_eq(ew.mode, config_mode_nil);
     }
-    expect_eq(file_len_p(make_str_cstr(empty_w)), 1U);
+    struct file_info ew_fi = {0};
+    expect(file_stat(make_str_cstr(empty_w), &ew_fi));
+    expect_eq(ew_fi.size, 1U);
     {
         locus_cleanup(config_close) struct config er = {0};
         struct reader *in = config_read(&er, empty_w);
@@ -406,11 +425,12 @@ static void t_config_backup_swap_and_abort(void)
     }
     expect_str_eq(strbuf_cstr(&mem_out), "(outer\n  (empty\n  )\n)\n");
 
-    // config_commit failure teardown: unlinks .tmp and resets mode == config_mode_nil.
+    // config_commit failure teardown: leaves target untouched and resets mode == config_mode_nil.
     char fail_p[PATH_MAX] = {0};
-    char fail_tmp[PATH_MAX] = {0};
+    char fail_dir[PATH_MAX] = {0};
     test_join_path(fail_p, sizeof(fail_p), dir.path, "commit_fail.cfg");
-    test_join_path(fail_tmp, sizeof(fail_tmp), dir.path, "commit_fail.cfg.tmp");
+    test_join_path(fail_dir, sizeof(fail_dir), dir.path, "commit_fail_dir");
+    require(dir_create(make_str_cstr(fail_dir)));
     {
         locus_cleanup(config_close) struct config fc = {0};
         struct writer *out = config_write(&fc, fail_p);
@@ -419,20 +439,19 @@ static void t_config_backup_swap_and_abort(void)
         out->ok = false;
         expect(!config_commit(&fc));
         expect_eq(fc.mode, config_mode_nil);
-        expect(!file_exists(make_str_cstr(fail_tmp)));
         expect(!file_exists(make_str_cstr(fail_p)));
     }
     {
         test_stderr_clear();
         locus_cleanup(config_close) struct config fc = {0};
-        struct writer *out = config_write(&fc, fail_p);
+        struct writer *out = config_write(&fc, fail_dir);
         require_not_null(out);
         writer_field_i64(out, "k", 2);
-        expect_eq(unlink(fail_tmp), 0);
         expect(!config_commit(&fc));
         expect_eq(fc.mode, config_mode_nil);
-        expect(!file_exists(make_str_cstr(fail_tmp)));
-        expect(!file_exists(make_str_cstr(fail_p)));
+        char err_buf[256] = {0};
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect(path_is_dir(make_str_cstr(fail_dir)));
     }
 }
 
@@ -840,7 +859,7 @@ static void t_config_read_errors(void)
 
     // Directory instead of regular file.
     config_check_read_fail(
-            test_loc_here(), "dir", dir.path, "not a regular file", true);
+            test_loc_here(), "dir", dir.path, "Is a directory", true);
 
     // Empty/null path.
     config_check_read_fail(
@@ -875,7 +894,7 @@ static void t_config_write_errors(void)
     test_join_path(bad_dir, sizeof(bad_dir), dir.path, "no_such_dir/out.cfg");
     config_check_write_fail(test_loc_here(), "missing_parent", bad_dir, nullptr, true);
 
-    // PATH_MAX-5 passes config_write length check; PATH_MAX-4 and >= PATH_MAX fail it.
+    // PATH_MAX-5 and PATH_MAX-4 pass config_write length check; >= PATH_MAX fails it.
     char long_path[PATH_MAX + 32];
     memset(long_path, 'x', PATH_MAX - 5);
     long_path[PATH_MAX - 5] = '\0';
@@ -885,7 +904,7 @@ static void t_config_write_errors(void)
     long_path[PATH_MAX - 5] = 'x';
     long_path[PATH_MAX - 4] = '\0';
     config_check_write_fail(
-            test_loc_here(), "path_max_m4", long_path, "config path too long", true);
+            test_loc_here(), "path_max_m4", long_path, "config path too long", false);
 
     memset(long_path, 'x', sizeof(long_path) - 1);
     long_path[sizeof(long_path) - 1] = '\0';
@@ -2140,7 +2159,7 @@ static void config_fuzz_iter_disk(
         expect_eq(seed_cfg.mode, config_mode_nil);
     }
 
-    // Aborted disk write without commit removes .tmp and preserves existing file.
+    // Aborted disk write without commit writes no .tmp.* and preserves existing file.
     {
         locus_cleanup(config_close) struct config abort_cfg = {0};
         struct writer *aw = config_write(&abort_cfg, path);
@@ -2167,7 +2186,11 @@ static void config_fuzz_iter_disk(
 
     expect(file_exists(make_str_cstr(path)));
     expect(file_exists(make_str_cstr(bak_path)));
-    if (large) expect_gt(file_len_p(make_str_cstr(path)), sys_page_len);
+    if (large) {
+        struct file_info fi = {0};
+        expect(file_stat(make_str_cstr(path), &fi));
+        expect_gt(fi.size, sys_page_len);
+    }
 
     locus_cleanup(config_close) struct config rcfg = {0};
     struct reader *rin = config_read(&rcfg, path);

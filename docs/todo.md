@@ -18,21 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Fs — Filesystem & Path Design Pass
-
-- **`[design]` Design pass on `utils/fs` (`utils`)**:
-  - Audit [`src/utils/fs.h`](../src/utils/fs.h) / [`.c`](../src/utils/fs.c) and
-    all call sites so `utils/fs` serves as Locus's sole fallible
-    filesystem/path library: remove remaining `fail*` aborts (`file_exists`,
-    `dir_it_open`, etc.), retire unused Legion APIs (`mfilew_*`,
-    `mfile_writer_*`, `file_len*`, `file_truncate`, `file_tmp_swap`), design
-    `dir_create_all()` (`mkdir -p`), cycle-safe recursive `dir_walk()`,
-    `path_realpath()` / `path_stem()` / `path_rel()`, bounded
-    `file_read_all()` / `file_read_range()`, `file_remove()`, concurrency-safe
-    `file_write_atomic()` temp naming, and `fs_fuzz` path edge-case coverage.
-
----
-
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
 - **`[design]` Assets DB, `.dungeondraft_pack` reader, & browser spec (`utils`, `assets`, `ui`, `ux`)**:

@@ -248,8 +248,8 @@ static void t_shortcuts_light_buttons_headless(void)
 
     engine_close();
 
-    locus_cleanup(image_free) struct image img0 = image_load(before_path);
-    locus_cleanup(image_free) struct image img1 = image_load(after_path);
+    locus_cleanup(image_free) struct image img0 = image_load(make_str_cstr(before_path));
+    locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(after_path));
     require(!image_is_nil(img0));
     require(!image_is_nil(img1));
 

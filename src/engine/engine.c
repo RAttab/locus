@@ -255,14 +255,8 @@ void engine_populate(void)
     locus_cleanup(strbuf_free) struct strbuf path = {0};
     path_join(&path, home, str_lit(".locus"));
 
-    struct str dir = strbuf_str(&path);
-    if (!path_is_dir(dir) && !dir_create(dir)) {
-        int saved = errno;
-        if (saved != EEXIST || !path_is_dir(dir)) {
-            errno = saved;
-            failf_errno("unable to create data dir '%s'", strbuf_cstr(&path));
-        }
-    }
+    if (!dir_create_all(strbuf_str(&path)))
+        failf_errno("unable to create data dir '%s'", strbuf_cstr(&path));
 }
 
 void engine_step(void)

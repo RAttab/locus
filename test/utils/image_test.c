@@ -127,6 +127,20 @@ static uint32_t image_test_crc32(const uint8_t *buf, size_t len)
     return crc ^ 0xFFFFFFFFU;
 }
 
+static void image_check_no_tmp(struct test_loc loc, const char *dir_path)
+{
+    test_scope_push(loc, "dir=%s", dir_path);
+    locus_cleanup(dir_entry_arr_free) dir_entry_arr entries = {0};
+    require(dir_list(make_str_cstr(dir_path),
+            (struct dir_list_opts) { .show_hidden = true }, &entries));
+    for (size_t i = 0; i < entries.len; ++i) {
+        struct str name = strbuf_str(&entries.v[i].name);
+        expect(!str_starts_with(name, str_lit(".tmp.")));
+        expect(!str_starts_with(name, str_lit(".bak.")));
+    }
+    test_scope_pop();
+}
+
 static void image_test_write_be32(uint8_t *dst, uint32_t v)
 {
     dst[0] = (uint8_t) (v >> 24);
@@ -294,7 +308,7 @@ static void t_image_detect(void)
 
     for (size_t i = 0; i < array_len(ext_cases); ++i) {
         test_scope("path=%s", ext_cases[i].path ? ext_cases[i].path : "(null)") {
-            expect_eq(image_detect_ext(ext_cases[i].path), ext_cases[i].exp);
+            expect_eq(image_detect_ext(make_str_cstr(ext_cases[i].path)), ext_cases[i].exp);
         }
     }
 }
@@ -561,37 +575,35 @@ static void t_image_file_io(void)
     require(dir.ok);
 
     char png_path[PATH_MAX] = {0};
-    char tmp_path[PATH_MAX] = {0};
     char bak_path[PATH_MAX] = {0};
     char webp_path[PATH_MAX] = {0};
     char jpg_path[PATH_MAX] = {0};
     char noext_path[PATH_MAX] = {0};
     test_join_path(png_path, sizeof(png_path), dir.path, "shot.png");
-    test_join_path(tmp_path, sizeof(tmp_path), dir.path, "shot.png.tmp");
     test_join_path(bak_path, sizeof(bak_path), dir.path, "shot.png.bak");
     test_join_path(webp_path, sizeof(webp_path), dir.path, "tex.webp");
     test_join_path(jpg_path, sizeof(jpg_path), dir.path, "photo.jpg");
     test_join_path(noext_path, sizeof(noext_path), dir.path, "default_png");
 
-    // 1. Save & load PNG (no .tmp / .bak left behind).
+    // 1. Save & load PNG (no .tmp.* / .bak* left behind).
     locus_cleanup(image_free) struct image src1 =
             image_test_make_pattern(11, 9, 300, 300, true);
-    expect(image_save(&src1, png_path));
+    expect(image_save(&src1, make_str_cstr(png_path)));
     expect(file_exists(make_str_cstr(png_path)));
-    expect(!file_exists(make_str_cstr(tmp_path)));
+    image_check_no_tmp(test_loc_here(), dir.path);
     expect(!file_exists(make_str_cstr(bak_path)));
 
-    locus_cleanup(image_free) struct image load1 = image_load(png_path);
+    locus_cleanup(image_free) struct image load1 = image_load(make_str_cstr(png_path));
     image_check_exact(test_loc_here(), &load1, &src1, 300, 300);
 
-    // 2. Overwrite existing PNG with new dimensions (still no .tmp / .bak).
+    // 2. Overwrite existing PNG with new dimensions (still no .tmp.* / .bak*).
     locus_cleanup(image_free) struct image src2 =
             image_test_make_pattern(5, 7, 72, 72, true);
-    expect(image_save(&src2, png_path));
-    expect(!file_exists(make_str_cstr(tmp_path)));
+    expect(image_save(&src2, make_str_cstr(png_path)));
+    image_check_no_tmp(test_loc_here(), dir.path);
     expect(!file_exists(make_str_cstr(bak_path)));
 
-    locus_cleanup(image_free) struct image load2 = image_load(png_path);
+    locus_cleanup(image_free) struct image load2 = image_load(make_str_cstr(png_path));
     image_check_exact(test_loc_here(), &load2, &src2, 72, 72);
 
     // 3. Infer WebP & JPEG from extension, and default unknown ext to PNG.
@@ -600,16 +612,18 @@ static void t_image_file_io(void)
     for (uint32_t i = 0; i < solid.w * solid.h; ++i)
         solid.px[i] = make_rgba(40, 120, 220, 255);
 
-    expect(image_save_opts(&solid, webp_path, (struct image_opts) { .lossless = true }));
-    locus_cleanup(image_free) struct image load_webp = image_load(webp_path);
+    expect(image_save_opts(&solid, make_str_cstr(webp_path),
+            (struct image_opts) { .lossless = true }));
+    locus_cleanup(image_free) struct image load_webp = image_load(make_str_cstr(webp_path));
     image_check_exact(test_loc_here(), &load_webp, &solid, 0, 0);
 
-    expect(image_save_opts(&solid, jpg_path, (struct image_opts) { .quality = 95, .dpi = 150 }));
-    locus_cleanup(image_free) struct image load_jpg = image_load(jpg_path);
+    expect(image_save_opts(&solid, make_str_cstr(jpg_path),
+            (struct image_opts) { .quality = 95, .dpi = 150 }));
+    locus_cleanup(image_free) struct image load_jpg = image_load(make_str_cstr(jpg_path));
     image_check_near(test_loc_here(), &load_jpg, &solid, 150, 150, 8, true);
 
-    expect(image_save(&src2, noext_path));
-    locus_cleanup(image_free) struct image load_noext = image_load(noext_path);
+    expect(image_save(&src2, make_str_cstr(noext_path)));
+    locus_cleanup(image_free) struct image load_noext = image_load(make_str_cstr(noext_path));
     image_check_exact(test_loc_here(), &load_noext, &src2, 72, 72);
 
     // 4. File error paths.
@@ -626,59 +640,57 @@ static void t_image_file_io(void)
     test_write_file(test_loc_here(), corrupt_path, "not an image", 12);
 
     test_stderr_clear();
-    struct image bad_load = image_load(missing_path);
+    struct image bad_load = image_load(make_str_cstr(missing_path));
     expect(image_is_nil(bad_load));
     char err_buf[256] = {0};
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
     test_stderr_clear();
-    bad_load = image_load(empty_path);
+    bad_load = image_load(make_str_cstr(empty_path));
     expect(image_is_nil(bad_load));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
     test_stderr_clear();
-    bad_load = image_load(corrupt_path);
+    bad_load = image_load(make_str_cstr(corrupt_path));
     expect(image_is_nil(bad_load));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
     test_stderr_clear();
-    bad_load = image_load(dir.path);
+    bad_load = image_load(make_str_cstr(dir.path));
     expect(image_is_nil(bad_load));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
     test_stderr_clear();
-    expect(!image_save(&src1, bad_dir_path));
+    expect(!image_save(&src1, make_str_cstr(bad_dir_path)));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
     struct image nil = {0};
     test_stderr_clear();
-    expect(!image_save(&nil, png_path));
+    expect(!image_save(&nil, make_str_cstr(png_path)));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
     char overlong[PATH_MAX] = {0};
     memset(overlong, 'a', PATH_MAX - 4);
     test_stderr_clear();
-    expect(!image_save(&src1, overlong));
+    expect(!image_save(&src1, make_str_cstr(overlong)));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
     test_stderr_clear();
-    expect(!image_save_opts(&src1, nullptr, (struct image_opts) {0}));
+    expect(!image_save_opts(&src1, str_nil(), (struct image_opts) {0}));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
     test_stderr_clear();
-    expect(!image_save_opts(&src1, "", (struct image_opts) {0}));
+    expect(!image_save_opts(&src1, str_lit(""), (struct image_opts) {0}));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 
-    // Rename failure onto an existing directory unlinks the temporary .tmp file.
+    // Rename failure onto an existing directory unlinks the temporary .tmp.* file.
     char target_dir[PATH_MAX] = {0};
-    char target_tmp[PATH_MAX] = {0};
     test_join_path(target_dir, sizeof(target_dir), dir.path, "existing_dir");
-    test_join_path(target_tmp, sizeof(target_tmp), dir.path, "existing_dir.tmp");
-    require(expect_eq(mkdir(target_dir, 0755), 0));
+    require(dir_create(make_str_cstr(target_dir)));
     test_stderr_clear();
-    expect(!image_save(&src1, target_dir));
+    expect(!image_save(&src1, make_str_cstr(target_dir)));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
-    expect(!file_exists(make_str_cstr(target_tmp)));
+    image_check_no_tmp(test_loc_here(), dir.path);
 }
 
 static void t_image_decode_errors(void)
@@ -930,7 +942,7 @@ static void image_fuzz_check_ext(struct test_fuzz *fz)
     char path[64] = {0};
     snprintf(path, sizeof(path), "/tmp/dir.png/%s%s",
              stem[0] ? stem : "img", exts[idx].ext);
-    expect_eq(image_detect_ext(path), exts[idx].fmt);
+    expect_eq(image_detect_ext(make_str_cstr(path)), exts[idx].fmt);
 }
 
 static void image_fuzz_check_roundtrip(struct test_fuzz *fz)

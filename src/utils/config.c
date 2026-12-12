@@ -323,8 +323,6 @@ void reader_errf(struct reader *in, const char *fmt, ...)
 
 extern inline bool writer_ok(const struct writer *);
 
-constexpr size_t writer_chunks = sys_page_len;
-
 static bool writer_ensure(struct writer *out, size_t len)
 {
     if (!out->ok) return false;
@@ -332,7 +330,6 @@ static bool writer_ensure(struct writer *out, size_t len)
     size_t avail = (size_t) (out->end - out->it);
     if (likely(len <= avail)) return true;
 
-    const size_t cap_old = (size_t) (out->end - out->base);
     const size_t len_old = (size_t) (out->it - out->base);
     size_t len_new = 0;
     if (ckd_add(&len_new, len_old, len)) {
@@ -341,45 +338,12 @@ static bool writer_ensure(struct writer *out, size_t len)
         return false;
     }
 
-    if (out->mem) {
-        out->mem->len = len_old;
-        (void) strbuf_grow_tail(out->mem, len);
-        out->base = out->mem->str;
-        out->it = out->base + len_old;
-        out->end = out->base + out->mem->cap - 1;
-        return true;
-    }
-
-    size_t cap = cap_old ? cap_old : writer_chunks;
-    while (cap < len_new) {
-        if (ckd_mul(&cap, cap, 2)) {
-            cap = (len_new + writer_chunks - 1) & ~(writer_chunks - 1);
-            if (cap < len_new) {
-                err("config writer size overflow");
-                out->ok = false;
-                return false;
-            }
-            break;
-        }
-    }
-
-    if (out->fd >= 0 && ftruncate(out->fd, (off_t) cap) == -1) {
-        errf_errno("unable to grow config file '%s' to '%zu'", out->path, cap);
-        out->ok = false;
-        return false;
-    }
-
-    void *base = mremap(out->base, cap_old, cap, MREMAP_MAYMOVE);
-    if (base == MAP_FAILED) {
-        errf_errno("unable to remap '%s' from '%zu' to '%zu'",
-                out->path ? out->path : "<mem>", cap_old, cap);
-        out->ok = false;
-        return false;
-    }
-
-    out->base = base;
+    assert(out->mem);
+    out->mem->len = len_old;
+    (void) strbuf_grow_tail(out->mem, len);
+    out->base = out->mem->str;
     out->it = out->base + len_old;
-    out->end = out->base + cap;
+    out->end = out->base + out->mem->cap - 1;
     return true;
 }
 
@@ -624,50 +588,52 @@ void writer_field_str(struct writer *out, const char *key, struct str val)
 // config
 // -----------------------------------------------------------------------------
 
-static bool writer_init_file(struct writer *out, const char *path)
+static struct writer *writer_init_mem(
+        struct config *cfg, enum config_mode mode, struct strbuf *out)
 {
-    *out = (struct writer) {
-        .fd = file_create_tmp(make_str_cstr(path), writer_chunks),
-        .path = path,
+    strbuf_clear(out);
+    strbuf_reserve(out, 256);
+
+    struct writer *w = &cfg->impl.write;
+    *w = (struct writer) {
+        .mem = out,
+        .base = out->str,
+        .it = out->str,
+        .end = out->str + out->cap - 1,
         .ok = true,
     };
-    if (out->fd < 0) return false;
-
-    const size_t cap = writer_chunks;
-    out->base = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, out->fd, 0);
-    if (out->base == MAP_FAILED) {
-        errf_errno("unable to mmap config tmp file '%s'", path);
-        out->base = nullptr;
-        close(out->fd);
-        out->fd = -1;
-        out->ok = false;
-        file_tmp_unlink(make_str_cstr(path));
-        return false;
-    }
-
-    out->it = out->base;
-    out->end = out->base + cap;
-    return true;
+    cfg->mode = mode;
+    return w;
 }
 
-struct reader *config_read(struct config *cfg, const char *path)
+static bool config_init_path(struct config *cfg, const char *path, size_t *len_out)
 {
     *cfg = (struct config) {0};
     if (!path || !path[0]) {
         err("invalid config path");
-        return nullptr;
+        return false;
     }
 
     size_t path_len = strnlen(path, sizeof(cfg->path));
     if (path_len >= sizeof(cfg->path)) {
         errf("config path too long: '%s'", path);
-        return nullptr;
+        return false;
     }
+
     memcpy(cfg->path, path, path_len + 1);
+    if (len_out) *len_out = path_len;
+    return true;
+}
+
+struct reader *config_read(struct config *cfg, const char *path)
+{
+    if (!config_init_path(cfg, path, nullptr)) return nullptr;
 
     struct reader *reader = &cfg->impl.read;
-    if (!mfile_open_opt(make_str_cstr(cfg->path), true, &reader->file))
+    if (!mfile_open_opt(make_str_cstr(cfg->path), true, &reader->file)) {
+        errf_errno("unable to open config '%s'", cfg->path);
         return nullptr;
+    }
 
     token_init(&reader->tok, cfg->path,
             reader->file.ptr ? reader->file.ptr : "", reader->file.len);
@@ -687,72 +653,45 @@ struct reader *config_read_mem(
 
 struct writer *config_write(struct config *cfg, const char *path)
 {
-    *cfg = (struct config) { .impl.write.fd = -1 };
-    if (!path || !path[0]) {
-        err("invalid config path");
+    size_t path_len = 0;
+    if (!config_init_path(cfg, path, &path_len)) return nullptr;
+
+    struct str dir = {0}, base = {0};
+    if (!fs_split_target(make_str(cfg->path, path_len), &dir, &base)) {
+        errf_errno("invalid config path '%s'", path);
+        return nullptr;
+    }
+    if (base.len > NAME_MAX) {
+        errno = ENAMETOOLONG;
+        errf_errno("invalid config name '%s'", path);
         return nullptr;
     }
 
-    size_t path_len = strnlen(path, sizeof(cfg->path));
-    if (path_len + 5 > sizeof(cfg->path)) {
-        errf("config path too long: '%s'", path);
+    struct file_info dir_info = {0};
+    if (!file_stat(dir, &dir_info)) {
+        errf_errno("unable to stat config dir for '%s'", path);
+        return nullptr;
+    }
+    if (!dir_info.is_dir) {
+        errno = ENOTDIR;
+        errf_errno("unable to open config dir for '%s'", path);
         return nullptr;
     }
 
-    memcpy(cfg->path, path, path_len + 1);
-    if (!writer_init_file(&cfg->impl.write, cfg->path)) return nullptr;
-
-    cfg->mode = config_mode_write;
-    return &cfg->impl.write;
+    return writer_init_mem(cfg, config_mode_write, &cfg->write_buf);
 }
 
 struct writer *config_write_mem(struct config *cfg, struct strbuf *out)
 {
     assert(out);
-    *cfg = (struct config) { .mode = config_mode_write_mem };
-
-    strbuf_clear(out);
-    strbuf_reserve(out, 256);
-
-    struct writer *w = &cfg->impl.write;
-    *w = (struct writer) {
-        .fd = -1,
-        .mem = out,
-        .base = out->str,
-        .it = out->str,
-        .end = out->str + out->cap - 1,
-        .ok = true,
-    };
-    return w;
+    *cfg = (struct config) {0};
+    return writer_init_mem(cfg, config_mode_write_mem, out);
 }
 
 bool config_commit(struct config *cfg)
 {
-    if (cfg->mode == config_mode_write_mem) {
-        struct writer *w = &cfg->impl.write;
-        if (!w->ok) {
-            config_close(cfg);
-            return false;
-        }
-
-        writer_out(w, '\n');
-        if (!w->ok) {
-            config_close(cfg);
-            return false;
-        }
-
-        w->mem->len = (size_t) (w->it - w->base);
-        w->mem->str[w->mem->len] = '\0';
-        cfg->mode = config_mode_nil;
-        return true;
-    }
-
-    assert(cfg->mode == config_mode_write);
+    assert(cfg->mode == config_mode_write || cfg->mode == config_mode_write_mem);
     struct writer *w = &cfg->impl.write;
-    if (!w->ok) {
-        config_close(cfg);
-        return false;
-    }
 
     writer_out(w, '\n');
     if (!w->ok) {
@@ -760,36 +699,20 @@ bool config_commit(struct config *cfg)
         return false;
     }
 
-    size_t len = (size_t) (w->it - w->base);
-    size_t cap = (size_t) (w->end - w->base);
-    bool ok = true;
+    w->mem->len = (size_t) (w->it - w->base);
+    w->mem->str[w->mem->len] = '\0';
 
-    if (ftruncate(w->fd, (off_t) len) == -1) {
-        errf_errno("unable to truncate '%s' to '%zu'", cfg->path, len);
-        ok = false;
-    }
-    if (ok && msync(w->base, len, MS_SYNC) == -1) {
-        errf_errno("unable to msync '%s'", cfg->path);
-        ok = false;
-    }
-    if (munmap(w->base, cap) == -1) {
-        errf_errno("unable to unmap writer for '%s'", cfg->path);
-        ok = false;
+    bool ok = true;
+    if (cfg->mode == config_mode_write) {
+        ok = file_write_atomic(
+                make_str_cstr(cfg->path), w->mem->str, w->mem->len, true);
+        if (!ok) errf_errno("unable to commit config '%s'", cfg->path);
+        strbuf_free(&cfg->write_buf);
     }
 
     w->base = w->it = w->end = nullptr;
-    close(w->fd);
-    w->fd = -1;
-
-    struct str cfg_path = make_str_cstr(cfg->path);
-    if (!ok || !file_tmp_commit(cfg_path)) {
-        file_tmp_unlink(cfg_path);
-        cfg->mode = config_mode_nil;
-        return false;
-    }
-
     cfg->mode = config_mode_nil;
-    return true;
+    return ok;
 }
 
 void config_close(struct config *cfg)
@@ -803,15 +726,9 @@ void config_close(struct config *cfg)
     case config_mode_write:
     {
         struct writer *w = &cfg->impl.write;
-        if (w->base) {
-            munmap(w->base, (size_t) (w->end - w->base));
-            w->base = w->it = w->end = nullptr;
-        }
-        if (w->fd >= 0) {
-            close(w->fd);
-            w->fd = -1;
-        }
-        file_tmp_unlink(make_str_cstr(cfg->path));
+        strbuf_free(&cfg->write_buf);
+        w->mem = nullptr;
+        w->base = w->it = w->end = nullptr;
         break;
     }
     case config_mode_write_mem:

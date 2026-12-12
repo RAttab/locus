@@ -6,6 +6,4 @@
 #include "editor.h"
 #include "engine.h"
 
-#include <unistd.h>
-
 

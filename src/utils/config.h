@@ -65,8 +65,6 @@ void reader_errf(struct reader *, const char *fmt, ...);
 
 struct writer
 {
-    int fd;
-    const char *path;
     struct strbuf *mem;
 
     char *base, *it, *end;
@@ -117,6 +115,7 @@ struct config
 {
     enum config_mode mode;
     char path[PATH_MAX];
+    struct strbuf write_buf;
 
     union
     {

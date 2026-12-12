@@ -648,11 +648,7 @@ static void ux_cmd_cfg_splice(
 static bool ux_cmd_cfg_ensure_parent(struct str path_str)
 {
     struct str parent = path_parent(path_str);
-    if (str_empty(parent) || str_eq(parent, str_lit(".")) ||
-        str_eq(parent, str_lit("/")) || path_is_dir(parent))
-        return true;
-
-    if (!dir_create(parent)) {
+    if (!dir_create_all(parent)) {
         errf_errno("unable to create config directory '%.*s'", str_fmt(parent));
         return false;
     }
@@ -676,11 +672,18 @@ bool ux_cmd_config_save(const char *path)
     if (!exists) {
         if (!kb_buf.len) return true;
         if (!ux_cmd_cfg_ensure_parent(path_str)) return false;
-        return file_write_atomic(path_str, kb_buf.str, kb_buf.len, true);
+        if (!file_write_atomic(path_str, kb_buf.str, kb_buf.len, true)) {
+            errf_errno("unable to write config '%s'", path);
+            return false;
+        }
+        return true;
     }
 
     struct mfile mf = {0};
-    if (!mfile_open_opt(path_str, true, &mf)) return false;
+    if (!mfile_open_opt(path_str, true, &mf)) {
+        errf_errno("unable to open config '%s'", path);
+        return false;
+    }
 
     locus_cleanup(arr_cleanup) ux_cmd_cfg_span_arr spans = {0};
     locus_cleanup(strbuf_free) struct strbuf final_buf = {0};
@@ -692,5 +695,9 @@ bool ux_cmd_config_save(const char *path)
     mfile_close(&mf);
     if (!scan_ok) return false;
 
-    return file_write_atomic(path_str, final_buf.str, final_buf.len, true);
+    if (!file_write_atomic(path_str, final_buf.str, final_buf.len, true)) {
+        errf_errno("unable to write config '%s'", path);
+        return false;
+    }
+    return true;
 }
