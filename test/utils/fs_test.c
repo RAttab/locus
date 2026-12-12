@@ -385,6 +385,8 @@ static void t_fs_dir_it_and_list(void)
 
     struct dir_it *it = dir_it_open_opt(root, false);
     require_not_null(it);
+    expect(dir_it_ok(it));
+    expect(!dir_it_ok(nullptr));
     expect(str_empty(dir_it_name(it)));
     size_t visible = 0;
     while (dir_it_next(it)) {
@@ -393,8 +395,19 @@ static void t_fs_dir_it_and_list(void)
         expect(str_ends_with(dir_it_path(it), nm));
         visible++;
     }
+    expect(dir_it_ok(it));
     expect_eq(visible, 5U);
     expect(str_empty(dir_it_name(it)));
+    dir_it_close(it);
+
+    // Trailing slashes on root are normalized without producing "//" before the entry name.
+    locus_cleanup(strbuf_free) struct strbuf slashed = strbuf_from(root);
+    strbuf_append(&slashed, str_lit("///"));
+    it = dir_it_open(strbuf_str(&slashed));
+    require_not_null(it);
+    expect(dir_it_next(it));
+    expect(!str_contains(str_drop_head(dir_it_path(it), root.len), str_lit("//")));
+    expect(dir_it_ok(it));
     dir_it_close(it);
 
     locus_cleanup(dir_entry_arr_free) dir_entry_arr entries = {0};
@@ -493,6 +506,124 @@ static void t_fs_file_write_atomic(void)
     expect(!file_exists(strbuf_str(&missing_dir)));
 }
 
+struct fs_walk_collect
+{
+    size_t count;
+    bool saw_deep;
+    bool saw_skip_child;
+    bool saw_hidden;
+    bool saw_link_child;
+    bool saw_broken;
+    uint32_t max_depth_seen;
+    size_t stop_after;
+};
+
+static enum dir_walk_ctrl fs_walk_cb(const struct dir_walk_entry *e, void *ctx)
+{
+    struct fs_walk_collect *c = ctx;
+    c->count++;
+    if (e->depth > c->max_depth_seen) c->max_depth_seen = e->depth;
+    if (c->stop_after && c->count >= c->stop_after) return dir_walk_stop;
+
+    if (str_eq(e->rel_path, str_lit("a/deep/two.txt")) && str_eq(e->name, str_lit("two.txt")))
+        c->saw_deep = (e->depth == 2);
+    if (str_eq(e->name, str_lit("ignored.txt"))) c->saw_skip_child = true;
+    if (str_eq(e->name, str_lit(".hidden.txt"))) c->saw_hidden = true;
+    if (str_eq(e->rel_path, str_lit("link_a/one.txt"))) c->saw_link_child = true;
+    if (str_eq(e->name, str_lit("link_broken"))) c->saw_broken = true;
+
+    if (str_eq(e->name, str_lit("skip"))) return dir_walk_skip_dir;
+    return dir_walk_continue;
+}
+
+static void t_fs_dir_create_all_and_walk(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+        test_tmp_dir_open("/tmp/locus_fs_walk_XXXXXX");
+    require(dir.ok);
+
+    struct str root = make_str_cstr(dir.path);
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+
+    expect(dir_create_all(str_lit("/")));
+    expect(dir_create_all(str_lit(".")));
+    errno = 0;
+    expect(!dir_create_all(str_nil()));
+    expect_eq(errno, EINVAL);
+
+    path_join(&p, root, str_lit("walk/a/deep///"));
+    expect(dir_create_all(strbuf_str(&p)));
+    expect(dir_create_all(strbuf_str(&p)));
+
+    path_join(&p, root, str_lit("walk/skip"));
+    expect(dir_create_all(strbuf_str(&p)));
+
+    path_join(&p, root, str_lit("walk/top.txt"));
+    test_write_file(test_loc_here(), strbuf_cstr(&p), "1", 1);
+    errno = 0;
+    expect(!dir_create_all(strbuf_str(&p)));
+    expect_eq(errno, EEXIST);
+
+    path_join(&p, root, str_lit("walk/top.txt/child"));
+    errno = 0;
+    expect(!dir_create_all(strbuf_str(&p)));
+    expect_eq(errno, ENOTDIR);
+
+    path_join(&p, root, str_lit("walk/.hidden.txt"));
+    test_write_file(test_loc_here(), strbuf_cstr(&p), "h", 1);
+    path_join(&p, root, str_lit("walk/a/one.txt"));
+    test_write_file(test_loc_here(), strbuf_cstr(&p), "1", 1);
+    path_join(&p, root, str_lit("walk/a/deep/two.txt"));
+    test_write_file(test_loc_here(), strbuf_cstr(&p), "2", 1);
+    path_join(&p, root, str_lit("walk/skip/ignored.txt"));
+    test_write_file(test_loc_here(), strbuf_cstr(&p), "x", 1);
+
+    locus_cleanup(strbuf_free) struct strbuf walk_root = {0};
+    locus_cleanup(strbuf_free) struct strbuf link_target = {0};
+    locus_cleanup(strbuf_free) struct strbuf link_path = {0};
+    path_join(&walk_root, root, str_lit("walk"));
+
+    path_join(&link_target, strbuf_str(&walk_root), str_lit("a"));
+    path_join(&link_path, strbuf_str(&walk_root), str_lit("link_a"));
+    require(symlink(strbuf_cstr(&link_target), strbuf_cstr(&link_path)) == 0);
+
+    path_join(&link_path, strbuf_str(&walk_root), str_lit("link_loop"));
+    require(symlink(strbuf_cstr(&walk_root), strbuf_cstr(&link_path)) == 0);
+
+    path_join(&link_target, strbuf_str(&walk_root), str_lit("missing"));
+    path_join(&link_path, strbuf_str(&walk_root), str_lit("link_broken"));
+    require(symlink(strbuf_cstr(&link_target), strbuf_cstr(&link_path)) == 0);
+    errno = 0;
+    expect(!dir_create_all(strbuf_str(&link_path)));
+    expect_eq(errno, EEXIST);
+
+    struct fs_walk_collect c = {0};
+    expect(dir_walk(strbuf_str(&walk_root), (struct dir_walk_opts) {0}, fs_walk_cb, &c));
+    expect(c.saw_deep && !c.saw_skip_child && !c.saw_hidden && !c.saw_link_child && !c.saw_broken);
+
+    struct fs_walk_collect d1 = {0};
+    expect(dir_walk(strbuf_str(&walk_root), (struct dir_walk_opts) { .max_depth = 1 },
+            fs_walk_cb, &d1));
+    expect_eq(d1.max_depth_seen, 0U);
+
+    struct fs_walk_collect sym = {0};
+    expect(dir_walk(strbuf_str(&walk_root),
+            (struct dir_walk_opts) { .show_hidden = true, .follow_symlinks = true },
+            fs_walk_cb, &sym));
+    expect(sym.saw_hidden && sym.saw_link_child && !sym.saw_broken);
+
+    struct fs_walk_collect stop = { .stop_after = 1 };
+    expect(dir_walk(strbuf_str(&walk_root), (struct dir_walk_opts) {0}, fs_walk_cb, &stop));
+    expect_eq(stop.count, 1U);
+
+    test_stderr_clear();
+    errno = 0;
+    expect(!dir_walk(strbuf_str(&link_target), (struct dir_walk_opts) {0}, fs_walk_cb, &c));
+    expect_eq(errno, ENOENT);
+    char err[256] = {0};
+    expect_eq(test_stderr_read(err, sizeof(err)), 0U);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -509,4 +640,5 @@ static const struct test_case fs_tests[] = {
     test_case(fs_dir_it_and_list),
     test_case(fs_cwd_large_buf),
     test_case(fs_file_write_atomic),
+    test_case(fs_dir_create_all_and_walk),
 };

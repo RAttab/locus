@@ -20,14 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Fs — Filesystem & Path Design Pass
 
-- **`[neon]` `fs_dir.c` (`dir_create_all`, `dir_walk`, fallible `dir_it`) & call-site cleanup (`utils`, `engine`, `ux`, `locus`)**:
-  - Implement `dir_create_all()`, cycle-safe `dir_walk()` (`openat` + `fstat` +
-    `fdopendir`, `(st_dev, st_ino)` ancestor stack, `dir_walk_depth_max`,
-    `dir_walk_ctrl`), fallible `dir_it_open()` + `dir_it_ok()`, and `fstatat`
-    `dir_list()`.
-  - Migrate `engine_populate()`, `ux_cmd_cfg_ensure_parent()`, and
-    `ux_script_read_fd()` / `ux_script_run_file()`, and remove unused
-    `<sys/stat.h>` / `<unistd.h>` includes in `engine.c`, `ux.c`, and `locus.c`.
 - **`[neon]` `fs_test.c` expansion, `fs_fuzz` harness, & doc sync (`test`, `docs`)**:
   - Cover all new `fs` APIs, `errno` edge cases, symlink cycles, depth limits,
     concurrent `file_write_atomic`, and zero-stderr invariants in

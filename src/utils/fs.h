@@ -79,7 +79,10 @@ const char *file_fmt_size(struct strbuf *dst, uint64_t bytes);
 // dir
 // -----------------------------------------------------------------------------
 
+constexpr uint32_t dir_walk_depth_max = 64;
+
 [[nodiscard]] bool dir_create(struct str path);
+[[nodiscard]] bool dir_create_all(struct str path);
 
 struct dir_it;
 
@@ -89,6 +92,7 @@ locus_alloc(dir_it_close) struct dir_it *dir_it_open_opt(
         struct str path, bool show_hidden);
 
 [[nodiscard]] bool dir_it_next(struct dir_it *);
+[[nodiscard]] bool dir_it_ok(const struct dir_it *);
 [[nodiscard]] struct str dir_it_name(const struct dir_it *);
 [[nodiscard]] struct str dir_it_path(const struct dir_it *);
 
@@ -111,6 +115,32 @@ void dir_entry_arr_clear(dir_entry_arr *);
 void dir_entry_arr_free(dir_entry_arr *);
 [[nodiscard]] bool dir_list(
         struct str path, struct dir_list_opts opts, dir_entry_arr *out);
+
+enum dir_walk_ctrl : uint8_t
+{
+    dir_walk_continue = 0,
+    dir_walk_skip_dir,
+    dir_walk_stop,
+};
+
+struct dir_walk_entry
+{
+    struct str path, rel_path, name;
+    uint32_t depth;
+    struct file_info info;
+};
+
+struct dir_walk_opts
+{
+    bool show_hidden;
+    bool follow_symlinks;
+    uint32_t max_depth;
+};
+
+typedef enum dir_walk_ctrl (*dir_walk_fn)(const struct dir_walk_entry *entry, void *ctx);
+
+[[nodiscard]] bool dir_walk(
+        struct str root, struct dir_walk_opts opts, dir_walk_fn fn, void *ctx);
 
 
 // -----------------------------------------------------------------------------

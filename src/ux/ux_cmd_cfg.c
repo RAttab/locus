@@ -648,11 +648,7 @@ static void ux_cmd_cfg_splice(
 static bool ux_cmd_cfg_ensure_parent(struct str path_str)
 {
     struct str parent = path_parent(path_str);
-    if (str_empty(parent) || str_eq(parent, str_lit(".")) ||
-        str_eq(parent, str_lit("/")) || path_is_dir(parent))
-        return true;
-
-    if (!dir_create(parent)) {
+    if (!dir_create_all(parent)) {
         errf_errno("unable to create config directory '%.*s'", str_fmt(parent));
         return false;
     }
