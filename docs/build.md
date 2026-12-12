@@ -33,7 +33,7 @@ Resolved via `pkg-config` (`DEPS` in [`Makefile`](../Makefile)):
 | **libpng** | `libpng` | PNG image decoding/encoding with `pHYs` print DPI metadata. |
 | **libwebp** | `libwebp` | WebP lossy and lossless image decoding/encoding. |
 | **libjpeg-turbo** | `libturbojpeg` | JPEG image decoding/encoding with JFIF print DPI metadata. |
-| **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`mremap`, `memfd_create`, `getrandom`). |
+| **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`mmap`, `memfd_create`, `getrandom`). |
 
 **Runtime environment**:
 - Linux x86-64 with an OpenGL 4.5+ capable GPU/driver (or software Mesa via

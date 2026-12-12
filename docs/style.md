@@ -157,8 +157,6 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     vals[] }` in a single allocation via flexible array members (`mem_struct_alloc_t`).
     `nullptr` is a valid empty container; mutating operations return the
     (potentially reallocated) pointer: `list = vec64_append(list, id);`.
-  - Large streaming/arena buffers (`config`
-    writer) use page-sized `mmap()` + `mremap(..., MREMAP_MAYMOVE)`.
 - **Bounded string operations**: Avoid unbounded C string functions (`strlen`,
   `strcpy`, `strcat`, `sprintf`). Always use bounded counterparts (`strnlen`,
   `memcpy` with checked lengths, `snprintf`, `strncmp`) to prevent overreads and

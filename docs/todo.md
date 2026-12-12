@@ -18,19 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Fs — Filesystem & Path Design Pass
-
-- **`[neon]` `fs_test.c` expansion, `fs_fuzz` harness, & doc sync (`test`, `docs`)**:
-  - Cover all new `fs` APIs, `errno` edge cases, symlink cycles, depth limits,
-    concurrent `file_write_atomic`, and zero-stderr invariants in
-    [`test/utils/fs_test.c`](../test/utils/fs_test.c).
-  - Add `fs_fuzz` covering path normalization, `path_stem`/`path_ext`,
-    `path_rel` round-trips, self-aliasing, NUL-injection safety across OS calls,
-    and periodic disk checks; mutation-verify, run `make check` + `make fuzz-utils`,
-    and sync docs.
-
----
-
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
 - **`[design]` Assets DB, `.dungeondraft_pack` reader, & browser spec (`utils`, `assets`, `ui`, `ux`)**:
