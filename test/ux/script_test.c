@@ -465,10 +465,10 @@ static void t_script_headless_shots(void)
 
     engine_close();
 
-    locus_cleanup(image_free) struct image img1 = image_load(shot1);
-    locus_cleanup(image_free) struct image img2 = image_load(shot2);
-    locus_cleanup(image_free) struct image img3 = image_load(shot3);
-    locus_cleanup(image_free) struct image img4 = image_load(shot4);
+    locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(shot1));
+    locus_cleanup(image_free) struct image img2 = image_load(make_str_cstr(shot2));
+    locus_cleanup(image_free) struct image img3 = image_load(make_str_cstr(shot3));
+    locus_cleanup(image_free) struct image img4 = image_load(make_str_cstr(shot4));
 
     require(!image_is_nil(img1));
     require(!image_is_nil(img2));
@@ -549,10 +549,10 @@ static void t_script_light_headless(void)
     expect(ux_script_run_mem("light_headless", strbuf_cstr(&script), script.len, 0));
     engine_close();
 
-    locus_cleanup(image_free) struct image img1 = image_load(shot1);
-    locus_cleanup(image_free) struct image img2 = image_load(shot2);
-    locus_cleanup(image_free) struct image img3 = image_load(shot3);
-    locus_cleanup(image_free) struct image img4 = image_load(shot4);
+    locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(shot1));
+    locus_cleanup(image_free) struct image img2 = image_load(make_str_cstr(shot2));
+    locus_cleanup(image_free) struct image img3 = image_load(make_str_cstr(shot3));
+    locus_cleanup(image_free) struct image img4 = image_load(make_str_cstr(shot4));
 
     require(!image_is_nil(img1));
     require(!image_is_nil(img2));
@@ -741,18 +741,18 @@ static void t_script_showcase_headless(void)
 
     engine_close();
 
-    locus_cleanup(image_free) struct image img_insp = image_load(shot_insp);
-    locus_cleanup(image_free) struct image img_tip = image_load(shot_tip);
-    locus_cleanup(image_free) struct image img_ctrl = image_load(shot_ctrl);
-    locus_cleanup(image_free) struct image img_lists = image_load(shot_lists);
-    locus_cleanup(image_free) struct image img_split = image_load(shot_split);
-    locus_cleanup(image_free) struct image img_dd = image_load(shot_dd);
-    locus_cleanup(image_free) struct image img_color = image_load(shot_color);
-    locus_cleanup(image_free) struct image img_menu = image_load(shot_menu);
-    locus_cleanup(image_free) struct image img_dialogs = image_load(shot_dialogs);
-    locus_cleanup(image_free) struct image img_modal = image_load(shot_modal);
-    locus_cleanup(image_free) struct image img_fd = image_load(shot_fd);
-    locus_cleanup(image_free) struct image img_fd_menu = image_load(shot_fd_menu);
+    locus_cleanup(image_free) struct image img_insp = image_load(make_str_cstr(shot_insp));
+    locus_cleanup(image_free) struct image img_tip = image_load(make_str_cstr(shot_tip));
+    locus_cleanup(image_free) struct image img_ctrl = image_load(make_str_cstr(shot_ctrl));
+    locus_cleanup(image_free) struct image img_lists = image_load(make_str_cstr(shot_lists));
+    locus_cleanup(image_free) struct image img_split = image_load(make_str_cstr(shot_split));
+    locus_cleanup(image_free) struct image img_dd = image_load(make_str_cstr(shot_dd));
+    locus_cleanup(image_free) struct image img_color = image_load(make_str_cstr(shot_color));
+    locus_cleanup(image_free) struct image img_menu = image_load(make_str_cstr(shot_menu));
+    locus_cleanup(image_free) struct image img_dialogs = image_load(make_str_cstr(shot_dialogs));
+    locus_cleanup(image_free) struct image img_modal = image_load(make_str_cstr(shot_modal));
+    locus_cleanup(image_free) struct image img_fd = image_load(make_str_cstr(shot_fd));
+    locus_cleanup(image_free) struct image img_fd_menu = image_load(make_str_cstr(shot_fd_menu));
 
     require(!image_is_nil(img_insp));
     require(!image_is_nil(img_tip));

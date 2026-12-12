@@ -72,13 +72,13 @@ void image_flip_y(struct image *);
 // -----------------------------------------------------------------------------
 
 enum image_format image_detect_mem(const void *data, size_t len);
-enum image_format image_detect_ext(const char *path);
+enum image_format image_detect_ext(struct str path);
 
 [[nodiscard]] struct image image_decode(const void *data, size_t len);
-[[nodiscard]] struct image image_load(const char *path);
+[[nodiscard]] struct image image_load(struct str path);
 
 [[nodiscard]] struct image_buf image_encode(
         const struct image *, struct image_opts);
-[[nodiscard]] bool image_save(const struct image *, const char *path);
+[[nodiscard]] bool image_save(const struct image *, struct str path);
 [[nodiscard]] bool image_save_opts(
-        const struct image *, const char *path, struct image_opts);
+        const struct image *, struct str path, struct image_opts);

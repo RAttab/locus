@@ -262,7 +262,7 @@ static void t_fs_file_stat(void)
     }
 }
 
-static void t_fs_mfile_and_tmp(void)
+static void t_fs_mfile(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
         test_tmp_dir_open("/tmp/locus_fs_mfile_XXXXXX");
@@ -271,10 +271,8 @@ static void t_fs_mfile_and_tmp(void)
     struct str root = make_str_cstr(dir.path);
     locus_cleanup(strbuf_free) struct strbuf fpath = {0};
     locus_cleanup(strbuf_free) struct strbuf empty_p = {0};
-    locus_cleanup(strbuf_free) struct strbuf bak_p = {0};
     path_join(&fpath, root, str_lit("doc.txt"));
     path_join(&empty_p, root, str_lit("empty.txt"));
-    path_join(&bak_p, root, str_lit("doc.txt.bak"));
 
     test_write_file(test_loc_here(), strbuf_cstr(&fpath), "hello locus", 11);
     test_write_file(test_loc_here(), strbuf_cstr(&empty_p), "", 0);
@@ -287,40 +285,27 @@ static void t_fs_mfile_and_tmp(void)
     mfile_close(nullptr);
     expect(mfile_is_nil(mf));
 
-    // Empty file rejected by default, accepted when allow_empty = true.
+    // Empty file rejected by default, accepted when allow_empty = true; errors preserve errno silently.
+    test_stderr_clear();
     expect(mfile_open_opt(strbuf_str(&empty_p), true, &mf));
     expect(mfile_is_nil(mf));
 
+    errno = 0;
     expect(!mfile_open_opt(strbuf_str(&empty_p), false, &mf));
+    expect_eq(errno, ENODATA);
+    errno = 0;
     expect(!mfile_open_opt(root, true, &mf));
+    expect_eq(errno, EISDIR);
+    errno = 0;
     expect(!mfile_open_opt(str_nil(), true, &mf));
+    expect_eq(errno, EINVAL);
     static constexpr char nul_path[] = "/tmp/\0bad";
+    errno = 0;
     expect(!mfile_open_opt(make_str(nul_path, sizeof(nul_path) - 1), true, &mf));
-    test_stderr_clear();
+    expect_eq(errno, EINVAL);
 
-    // file_create_tmp + file_tmp_commit creates .bak and atomically swaps.
-    int fd = file_create_tmp(strbuf_str(&fpath), 4);
-    require(fd >= 0);
-    require(expect_eq(write(fd, "v2!!", 4), 4));
-    close(fd);
-    require(file_tmp_commit(strbuf_str(&fpath)));
-    expect(file_exists(strbuf_str(&bak_p)));
-
-    mf = mfile_open(strbuf_str(&fpath));
-    require(!mfile_is_nil(mf));
-    expect(str_eq(mfile_str(mf), str_lit("v2!!")));
-    mfile_close(&mf);
-
-    // file_tmp_unlink removes stray .tmp; invalid commit paths fail cleanly.
-    fd = file_create_tmp(strbuf_str(&fpath), 2);
-    require(fd >= 0);
-    close(fd);
-    file_tmp_unlink(strbuf_str(&fpath));
-    expect(!file_tmp_commit(strbuf_str(&fpath)));
-    expect(!file_tmp_commit(str_lit("/tmp/bad/")));
-    expect(!file_tmp_commit(str_lit(".")));
-    expect(!file_tmp_commit(str_lit("..")));
-    test_stderr_clear();
+    char err[256] = {0};
+    expect_eq(test_stderr_read(err, sizeof(err)), 0U);
 }
 
 static void t_fs_dir_create_and_resolve(void)
@@ -433,7 +418,7 @@ static void t_fs_dir_it_and_list(void)
 }
 
 
-static void t_fs_cwd_large_buf_and_tmp_rename(void)
+static void t_fs_cwd_large_buf(void)
 {
     // path_cwd succeeds even when destination buffer capacity already exceeds 65536.
     locus_cleanup(strbuf_free) struct strbuf normal = {0};
@@ -442,34 +427,6 @@ static void t_fs_cwd_large_buf_and_tmp_rename(void)
     strbuf_reserve(&big, 70000);
     expect(path_cwd(&big));
     expect(str_eq(strbuf_str(&normal), strbuf_str(&big)));
-
-    // file_tmp_rename atomically replaces target without leaving .tmp or .bak.
-    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_fs_ren_XXXXXX");
-    require(dir.ok);
-
-    char dst[PATH_MAX] = {0};
-    char tmp[PATH_MAX] = {0};
-    char bak[PATH_MAX] = {0};
-    test_join_path(dst, sizeof(dst), dir.path, "out.bin");
-    test_join_path(tmp, sizeof(tmp), dir.path, "out.bin.tmp");
-    test_join_path(bak, sizeof(bak), dir.path, "out.bin.bak");
-
-    static constexpr char payload[] = "hello rename";
-    int fd = file_create_tmp(make_str_cstr(dst), sizeof(payload) - 1);
-    require(expect_ge(fd, 0));
-    expect_eq(write(fd, payload, sizeof(payload) - 1), (ssize_t) (sizeof(payload) - 1));
-    expect_eq(close(fd), 0);
-    expect(file_tmp_rename(make_str_cstr(dst)));
-
-    expect(path_is_file(make_str_cstr(dst)));
-    expect(!path_is_file(make_str_cstr(tmp)));
-    expect(!path_is_file(make_str_cstr(bak)));
-
-    struct mfile mf = mfile_open(make_str_cstr(dst));
-    require(!mfile_is_nil(mf));
-    expect(str_eq(mfile_str(mf), str_lit("hello rename")));
-    mfile_close(&mf);
 }
 
 static void t_fs_file_write_atomic(void)
@@ -526,11 +483,13 @@ static void t_fs_file_write_atomic(void)
     expect(mfile_open_opt(strbuf_str(&p_nobak), true, &mf));
     expect(mfile_is_nil(mf));
 
-    // Missing parent directory fails cleanly.
+    // Missing parent directory fails cleanly with ENOENT and zero stderr.
     test_stderr_clear();
+    errno = 0;
     expect(!file_write_atomic(strbuf_str(&missing_dir), "x", 1, true));
+    expect_eq(errno, ENOENT);
     char err[256] = {0};
-    expect_gt(test_stderr_read(err, sizeof(err)), 0U);
+    expect_eq(test_stderr_read(err, sizeof(err)), 0U);
     expect(!file_exists(strbuf_str(&missing_dir)));
 }
 
@@ -545,9 +504,9 @@ static const struct test_case fs_tests[] = {
     test_case(fs_path_ext_and_name),
     test_case(fs_file_fmt_size),
     test_case(fs_file_stat),
-    test_case(fs_mfile_and_tmp),
+    test_case(fs_mfile),
     test_case(fs_dir_create_and_resolve),
     test_case(fs_dir_it_and_list),
-    test_case(fs_cwd_large_buf_and_tmp_rename),
+    test_case(fs_cwd_large_buf),
     test_case(fs_file_write_atomic),
 };

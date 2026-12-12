@@ -221,7 +221,7 @@ static int run_headless(const struct args *args)
         engine_step();
         locus_cleanup(image_free) struct image img = engine_capture();
         ok = !image_is_nil(img) && image_save_opts(
-                &img, args->shot, (struct image_opts) { .dpi = args->dpi });
+                &img, make_str_cstr(args->shot), (struct image_opts) { .dpi = args->dpi });
     }
 
     engine_close();

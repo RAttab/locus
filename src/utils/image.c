@@ -148,9 +148,9 @@ enum image_format image_detect_mem(const void *data, size_t len)
     return image_format_nil;
 }
 
-enum image_format image_detect_ext(const char *path)
+enum image_format image_detect_ext(struct str path)
 {
-    struct str ext = path_ext(make_str_cstr(path));
+    struct str ext = path_ext(path);
     if (str_empty(ext)) return image_format_nil;
 
     static const struct
@@ -650,10 +650,18 @@ struct image image_decode(const void *data, size_t len)
     }
 }
 
-struct image image_load(const char *path)
+struct image image_load(struct str path)
 {
-    locus_cleanup(mfile_close) struct mfile file = mfile_open(make_str_cstr(path));
-    if (mfile_is_nil(file)) return (struct image) {0};
+    if (!path_is_valid(path)) {
+        err("invalid image load path");
+        return (struct image) {0};
+    }
+
+    locus_cleanup(mfile_close) struct mfile file = mfile_open(path);
+    if (mfile_is_nil(file)) {
+        errf_errno("unable to open image '%.*s'", str_fmt(path));
+        return (struct image) {0};
+    }
     return image_decode(file.ptr, file.len);
 }
 
@@ -683,20 +691,19 @@ struct image_buf image_encode(const struct image *img, struct image_opts opts)
     }
 }
 
-bool image_save(const struct image *img, const char *path)
+bool image_save(const struct image *img, struct str path)
 {
     return image_save_opts(img, path, (struct image_opts) {0});
 }
 
 bool image_save_opts(
-        const struct image *img, const char *path, struct image_opts opts)
+        const struct image *img, struct str path, struct image_opts opts)
 {
-    if (!path || !path[0]) {
+    if (!path_is_valid(path)) {
         err("invalid image save path");
         return false;
     }
 
-    struct str path_s = make_str_cstr(path);
     if (opts.format == image_format_nil) {
         opts.format = image_detect_ext(path);
         if (opts.format == image_format_nil) opts.format = image_format_png;
@@ -705,5 +712,9 @@ bool image_save_opts(
     locus_cleanup(image_buf_free) struct image_buf buf = image_encode(img, opts);
     if (!buf.data || !buf.len) return false;
 
-    return file_write_atomic(path_s, buf.data, buf.len, false);
+    if (!file_write_atomic(path, buf.data, buf.len, false)) {
+        errf_errno("unable to save image '%.*s'", str_fmt(path));
+        return false;
+    }
+    return true;
 }

@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -18,7 +19,9 @@
 #include <turbojpeg.h>
 
 #include "utils/arr.c"
-#include "utils/fs.c"
+#include "utils/fs_path.c"
+#include "utils/fs_file.c"
+#include "utils/fs_dir.c"
 #include "utils/rng.c"
 #include "utils/str.c"
 #include "utils/bits.c"

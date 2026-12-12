@@ -497,7 +497,7 @@ static bool ux_script_cmd_shot(struct ux_script_ctx *ctx, struct reader *in)
     }
 
     uint32_t use_dpi = has_dpi ? (uint32_t) dpi : ctx->default_dpi;
-    if (!image_save_opts(&img, strbuf_cstr(&path), (struct image_opts) { .dpi = use_dpi })) {
+    if (!image_save_opts(&img, strbuf_str(&path), (struct image_opts) { .dpi = use_dpi })) {
         reader_errf(in, "failed to save screenshot '%s'", strbuf_cstr(&path));
         return false;
     }

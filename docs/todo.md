@@ -20,16 +20,22 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Fs — Filesystem & Path Design Pass
 
-- **`[design]` Design pass on `utils/fs` (`utils`)**:
-  - Audit [`src/utils/fs.h`](../src/utils/fs.h) / [`.c`](../src/utils/fs.c) and
-    all call sites so `utils/fs` serves as Locus's sole fallible
-    filesystem/path library: remove remaining `fail*` aborts (`file_exists`,
-    `dir_it_open`, etc.), retire unused Legion APIs (`mfilew_*`,
-    `mfile_writer_*`, `file_len*`, `file_truncate`, `file_tmp_swap`), design
-    `dir_create_all()` (`mkdir -p`), cycle-safe recursive `dir_walk()`,
-    `path_realpath()` / `path_stem()` / `path_rel()`, bounded
-    `file_read_all()` / `file_read_range()`, `file_remove()`, concurrency-safe
-    `file_write_atomic()` temp naming, and `fs_fuzz` path edge-case coverage.
+- **`[neon]` `fs_dir.c` (`dir_create_all`, `dir_walk`, fallible `dir_it`) & call-site cleanup (`utils`, `engine`, `ux`, `locus`)**:
+  - Implement `dir_create_all()`, cycle-safe `dir_walk()` (`openat` + `fstat` +
+    `fdopendir`, `(st_dev, st_ino)` ancestor stack, `dir_walk_depth_max`,
+    `dir_walk_ctrl`), fallible `dir_it_open()` + `dir_it_ok()`, and `fstatat`
+    `dir_list()`.
+  - Migrate `engine_populate()`, `ux_cmd_cfg_ensure_parent()`, and
+    `ux_script_read_fd()` / `ux_script_run_file()`, and remove unused
+    `<sys/stat.h>` / `<unistd.h>` includes in `engine.c`, `ux.c`, and `locus.c`.
+- **`[neon]` `fs_test.c` expansion, `fs_fuzz` harness, & doc sync (`test`, `docs`)**:
+  - Cover all new `fs` APIs, `errno` edge cases, symlink cycles, depth limits,
+    concurrent `file_write_atomic`, and zero-stderr invariants in
+    [`test/utils/fs_test.c`](../test/utils/fs_test.c).
+  - Add `fs_fuzz` covering path normalization, `path_stem`/`path_ext`,
+    `path_rel` round-trips, self-aliasing, NUL-injection safety across OS calls,
+    and periodic disk checks; mutation-verify, run `make check` + `make fuzz-utils`,
+    and sync docs.
 
 ---
 
