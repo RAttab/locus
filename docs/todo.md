@@ -20,26 +20,52 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
-- **`[design]` Assets DB, `.dungeondraft_pack` reader, & browser spec (`utils`, `assets`, `ui`, `ux`)**:
-  - Settle header specs and phase breakdown for:
-    - Trailing-comma-tolerant `utils/json.{h,c}` (for `pack.json`,
-      `default.dungeondraft_tags`, `.dungeondraft_wall`, `.dungeondraft_tileset`)
-      and CPU box/area downscaler in [`src/utils/image.h`](../src/utils/image.h).
-    - New `src/assets/` module (`src/assets.{h,c}`, `test/assets_test.c`)
-      depending on `engine` + `utils`: in-place Godot PCK v1/v2 reader +
-      loose-folder scanner (`~/.locus/assets` + user roots), Locus-native kinds
-      (`object`, `floor`, `path`, `wall`, `portal`, `light`) with indexed
-      companion links (`wall`/`wall_end`, `caves` `floor`/`wall`, `materials`
-      `tile`/`border`) and `colorable`/`custom_color_overrides` metadata,
-      location-independent URIs (`dd:<pack_id>/<rel>`, `fs:<root>/<rel>`),
-      versioned binary `~/.locus/cache/assets.idx` + lazy sharded WebP
-      thumbnail cache (`~/.locus/cache/thumbs/`) + bounded LRU GPU cache,
-      `~/.locus/assets.cfg` S-expression persistence (roots, disabled packs,
-      favorites, custom tags), and ranked multi-token search (`#tag`, `@pack`,
-      `-exclude`).
-    - Reusable virtualized `ui_tile_grid` widget in `src/ui/` and docked
-      `ux_assets` right panel (`ux_slot_right`) with filters, debounced hover
-      full-size preview popover, context menu, and Libraries & Packs modal.
+- **`[neon]` CPU linear-premul image downscaler & header probe (`utils`)**:
+  - Extend `src/utils/image.h` and implement `src/utils/image_scale.c`
+    (`image_probe`, `image_fit_size`, `image_downscale`,
+    `image_downscale_exact`), wire `src/utils.c`, and test alpha halos, sRGB
+    gamma, non-upscale invariants, and header probing in
+    `test/utils/image_test.c`.
+- **`[neon]` `assets` module scaffold, PCK v1/v2 reader, & `assets_pck_fuzz` (`assets`)**:
+  - Update `Makefile` (`OBJECTS_LOCUS`, `TEST`), create `src/assets.{h,c}`,
+    `src/assets/types.h`, `src/assets/pck.{h,c}`, and `test/assets_test.c` +
+    `test/assets/pck_test.c` + `assets_pck_fuzz` corpus.
+- **`[neon]` Persistence (`assets.cfg`), `mmap` binary index (`assets.idx`), & `assets_idx_fuzz` (`assets`)**:
+  - Implement `src/assets/cfg.{h,c}` (`utils/config` S-expressions, `struct str`
+    API) and `src/assets/index.{h,c}` (`mmap`-backed `mfile` zero-copy POD
+    tables + in-memory `by_id`/`pack_by_id`/`tag_postings` runtime indexes),
+    plus `test/assets/{cfg,index}_test.c` & `assets_idx_fuzz` corpus.
+- **`[neon]` Scanner, metadata extractor, companion linker, & search query (`assets`)**:
+  - Implement `src/assets/scan.c` (`.dungeondraft_pack` + `dir_walk` loose
+    folders, `pack.json`, `default.dungeondraft_tags`, wall/tileset metadata,
+    kind mapping, `smart*`/`roofs` skip, `colorable`/`custom_color_overrides`,
+    `wall_end`/`caves`/`materials` companion links, incremental `(mtime, size)`
+    revalidation, async scan worker) and `src/assets/query.c` (`#tag`, `@pack`,
+    `-exclude`, ranked scoring, filters), with `test/assets/{scan,query}_test.c`.
+- **`[neon]` Priority decode worker, sharded WebP disk cache, & GPU LRU (`assets`)**:
+  - Implement `src/assets/cache.c` and `src/assets/assets.c` (`128px` max
+    sharded `.webp` thumbs, `512px`-capped hover previews, condvar priority
+    decode queue with `viewport_gen` cancellation, bounded per-frame
+    `render_tex_alloc` uploads & LRU eviction, viewport decode progress), with
+    `test/assets/cache_test.c` (mock + headless EGL).
+- **`[neon]` Icons & reusable virtualized `ui_tile_grid` widget (`res`, `ui`)**:
+  - Add `assets`, `star`, `palette`, `link`, `refresh`, `tag` to
+    `res/icons/manifest.toml` (`make icons`), add `ui_tile_grid_style` to
+    `src/ui/ui_style.{h,c}`, implement `src/ui/ui_tile_grid.{h,c}` (virtualized
+    grid, checker backdrop, badges, top-edge loading progress bar, keyboard nav),
+    and test in `test/ui/tile_grid_test.c` & `test/ui/focus_test.c`.
+- **`[neon]` Docked `ux_assets` panel, capped hover preview, context menu, & Libraries modal (`ux`)**:
+  - Add `assets` scope & commands to `src/ux/cmds.toml` (`make cmds`), register
+    `ux_view_assets` in `ux.{h,c}` & `ux_toolbar.c`, implement
+    `src/ux/ux_assets.{h,c}` (search/filters, scan & thumb progress bars,
+    debounced `320px`-capped hover preview popover, right-click menu, tag modal)
+    and `src/ux/ux_assets_libs.c` (Libraries & Packs modal with
+    `ui_file_dialog`), plus `test/ux/assets_test.c` and `ui-capture`
+    (`test/ux/captures/assets.cfg` at `1x`/`2x`).
+- **`[hydrogen]` Documentation sync & full verification gate (`docs`)**:
+  - Run `sync-docs` (`src/assets.md`, `docs/architecture.md`, `src/utils.md`,
+    `src/ui.md`, `src/ux.md`, `res/res.md`, `test/testing.md`, `AGENTS.md`,
+    `docs/todo.md`), `./scripts/check-docs.sh`, `make check`, and `make fuzz`.
 
 ---
 

@@ -98,6 +98,7 @@ static inline int avl_aug_cmp(
 #include "utils/hset_test.c"
 #include "utils/htable_test.c"
 #include "utils/image_test.c"
+#include "utils/json_test.c"
 #include "utils/ring_test.c"
 #include "utils/rng_test.c"
 #include "utils/str_test.c"
@@ -121,6 +122,7 @@ int main(int argc, char **argv)
         test_suite(hset),
         test_suite(htable),
         test_suite(image),
+        test_suite(json),
         test_suite(ring),
         test_suite(rng),
         test_suite(str),

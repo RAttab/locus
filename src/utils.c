@@ -31,3 +31,4 @@
 #include "utils/htable.c"
 #include "utils/config.c"
 #include "utils/token.c"
+#include "utils/json.c"
