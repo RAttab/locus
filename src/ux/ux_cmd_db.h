@@ -18,6 +18,7 @@ enum ux_scope_id : uint16_t
     ux_scope_global = 1,
     ux_scope_light,
     ux_scope_showcase,
+    ux_scope_assets,
     ux_scope_builtin_len,
 };
 static_assert(sizeof(enum ux_scope_id) == 2);
@@ -31,8 +32,14 @@ enum ux_cmd_id : uint32_t
     ux_cmd_file_open,
     ux_cmd_file_save,
     ux_cmd_view_showcase,
+    ux_cmd_view_assets,
     ux_cmd_view_light,
     ux_cmd_help_shortcuts,
+    ux_cmd_assets_search,
+    ux_cmd_assets_libraries,
+    ux_cmd_assets_rescan,
+    ux_cmd_assets_favorite,
+    ux_cmd_assets_copy_uri,
     ux_cmd_light_sun,
     ux_cmd_light_ao,
     ux_cmd_light_objs,

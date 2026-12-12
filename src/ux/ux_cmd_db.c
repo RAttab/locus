@@ -29,12 +29,19 @@ static const struct ui_scope_spec ux_builtin_scopes[ux_scope_builtin_len] = {
         .kind   = ui_scope_kind_panel,
         .parent = ux_scope_global,
     },
+    [ux_scope_assets] = {
+        .name   = str_lit("assets"),
+        .label  = str_lit("Assets"),
+        .kind   = ui_scope_kind_panel,
+        .parent = ux_scope_global,
+    },
 };
 
 static const enum ux_view ux_builtin_scope_views[ux_scope_builtin_len] = {
     [ux_scope_global] = ux_view_nil,
     [ux_scope_light] = ux_view_light,
     [ux_scope_showcase] = ux_view_showcase,
+    [ux_scope_assets] = ux_view_assets,
 };
 
 static const struct ui_cmd_spec ux_builtin_cmds[ux_cmd_builtin_len] = {
@@ -78,6 +85,16 @@ static const struct ui_cmd_spec ux_builtin_cmds[ux_cmd_builtin_len] = {
         .flags    = ui_cmd_flag_nil,
         .shortcut = { .key = '1', .mods = ev_mods_alt },
     },
+    [ux_cmd_view_assets] = {
+        .name     = str_lit("view.assets"),
+        .label    = str_lit("Toggle Assets"),
+        .category = str_lit("View"),
+        .icon     = icon_assets,
+        .scope    = ux_scope_global,
+        .kind     = ui_cmd_toggle,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { .key = '2', .mods = ev_mods_alt },
+    },
     [ux_cmd_view_light] = {
         .name     = str_lit("view.light"),
         .label    = str_lit("Toggle Lighting"),
@@ -97,6 +114,56 @@ static const struct ui_cmd_spec ux_builtin_cmds[ux_cmd_builtin_len] = {
         .kind     = ui_cmd_action,
         .flags    = ui_cmd_flag_fixed,
         .shortcut = { .key = '?', .mods = ev_mods_nil },
+    },
+    [ux_cmd_assets_search] = {
+        .name     = str_lit("assets.search"),
+        .label    = str_lit("Focus Search"),
+        .category = str_lit("Assets"),
+        .icon     = icon_search,
+        .scope    = ux_scope_assets,
+        .kind     = ui_cmd_action,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { .key = 'f', .mods = ev_mods_ctrl },
+    },
+    [ux_cmd_assets_libraries] = {
+        .name     = str_lit("assets.libraries"),
+        .label    = str_lit("Libraries & Packs"),
+        .category = str_lit("Assets"),
+        .icon     = icon_settings,
+        .scope    = ux_scope_assets,
+        .kind     = ui_cmd_action,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { 0 },
+    },
+    [ux_cmd_assets_rescan] = {
+        .name     = str_lit("assets.rescan"),
+        .label    = str_lit("Rescan Libraries"),
+        .category = str_lit("Assets"),
+        .icon     = icon_refresh,
+        .scope    = ux_scope_assets,
+        .kind     = ui_cmd_action,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { .key = ev_key_f5, .mods = ev_mods_nil },
+    },
+    [ux_cmd_assets_favorite] = {
+        .name     = str_lit("assets.favorite"),
+        .label    = str_lit("Toggle Favorite"),
+        .category = str_lit("Assets"),
+        .icon     = icon_star,
+        .scope    = ux_scope_assets,
+        .kind     = ui_cmd_toggle,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { .key = 'f', .mods = ev_mods_nil },
+    },
+    [ux_cmd_assets_copy_uri] = {
+        .name     = str_lit("assets.copy_uri"),
+        .label    = str_lit("Copy Asset URI"),
+        .category = str_lit("Assets"),
+        .icon     = icon_copy,
+        .scope    = ux_scope_assets,
+        .kind     = ui_cmd_action,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { 0 },
     },
     [ux_cmd_light_sun] = {
         .name     = str_lit("light.sun"),

@@ -37,6 +37,7 @@ const char *ux_view_str(enum ux_view view)
     case ux_view_status:   { return "status"; }
     case ux_view_editor:   { return "editor"; }
     case ux_view_showcase:  { return "showcase"; }
+    case ux_view_assets:    { return "assets"; }
     case ux_view_light:     { return "light"; }
     case ux_view_shortcuts: { return "shortcuts"; }
 
@@ -76,6 +77,7 @@ void ux_init(void)
 
     ux_toolbar_init(ux.views + ux_view_toolbar);
     ux_showcase_init(ux.views + ux_view_showcase);
+    ux_assets_init(ux.views + ux_view_assets);
     ux_light_init(ux.views + ux_view_light);
     ux_shortcuts_init(ux.views + ux_view_shortcuts);
 
@@ -178,6 +180,7 @@ void ux_event(void)
     event_slot(ux_slot_back);
 
     if (ui_cmd_poll(ux_cmd_view_showcase)) ux_toggle(ux_view_showcase);
+    if (ui_cmd_poll(ux_cmd_view_assets)) ux_toggle(ux_view_assets);
     if (ui_cmd_poll(ux_cmd_view_light)) ux_toggle(ux_view_light);
     if (ui_cmd_poll(ux_cmd_help_shortcuts)) ux_show(ux_view_shortcuts);
 }

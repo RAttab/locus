@@ -306,9 +306,9 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
         expect_gt_f(r.h, 0, "elem=%s", elem_ids[i]);
     }
 
-    // All tab lists all 20 built-in commands with correct formatting.
+    // All tab lists all built-in commands with correct formatting.
     expect_eq(table->rows.len, (size_t) (ux_cmd_builtin_len - 1));
-    expect_str_eq(ui_str_str(&summary->str).str, "20 shortcuts");
+    expect_str_eq(ui_str_str(&summary->str).str, "26 shortcuts");
     expect_eq(summary->s, &ui_st.label.muted);
 
     const struct ui_table_row *r_torch = shortcuts_find_row(table, ux_cmd_light_move_torch);
@@ -321,10 +321,10 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_str_eq(strbuf_cstr(&r_fwd->cells[1]), "Showcase");
     expect_str_eq(strbuf_cstr(&r_fwd->cells[3]), "\xe2\x80\x94");
 
-    // 2. Active tab preserves pre-modal active scopes (Global + Showcase = 12, excludes Lighting).
+    // 2. Active tab preserves pre-modal active scopes (Global + Showcase = 13, excludes Lighting/Assets).
     ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 12U);
-    expect_str_eq(ui_str_str(&summary->str).str, "12 shortcuts");
+    expect_eq(table->rows.len, 13U);
+    expect_str_eq(ui_str_str(&summary->str).str, "13 shortcuts");
     expect_null(shortcuts_find_row(table, ux_cmd_light_sun));
     expect_not_null(shortcuts_find_row(table, ux_cmd_showcase_dup));
     expect_not_null(shortcuts_find_row(table, ux_cmd_view_light));
@@ -357,7 +357,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     ux_show(ux_view_shortcuts);
     expect(ux_shortcuts_is_open());
     ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 12U);
+    expect_eq(table->rows.len, 13U);
     expect_not_null(shortcuts_find_row(table, ux_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, ux_cmd_light_sun));
     ux_hide(ux_view_shortcuts);
@@ -370,7 +370,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
             "(click left (pos shortcuts.tab_active))\n";
     expect(ux_script_run_mem("show_sc", script_show_sc, sizeof(script_show_sc) - 1, 0));
     expect(ux_shortcuts_is_open());
-    expect_eq(table->rows.len, 12U);
+    expect_eq(table->rows.len, 13U);
     expect_not_null(shortcuts_find_row(table, ux_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, ux_cmd_light_sun));
     static constexpr char script_hide_sc[] = "(ux.hide shortcuts)\n(frame)\n";
@@ -385,7 +385,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect(ux_shortcuts_is_open());
 
     ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 20U);
+    expect_eq(table->rows.len, 21U);
 
     ux_reset();
     expect(!ux_shortcuts_is_open());
@@ -401,7 +401,7 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
     engine_step();
     ui_focus_reset();
 
-    // Hierarchical mode scope ("Area / Square") and custom binding ("F5 *").
+    // Hierarchical mode scope ("Area / Square") and custom binding ("F6 *").
     ui_scope_t editor = ui_scope(
             .name = str_lit("editor"), .label = str_lit("Editor"),
             .kind = ui_scope_kind_canvas);
@@ -415,7 +415,7 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
             .name = str_lit("area.square.draw"), .label = str_lit("Draw Square"), .category = str_lit("Area"),
             .scope = square, .shortcut = make_ui_shortcut('r', ev_mods_nil));
 
-    expect(ui_cmd_bind(ux_cmd_view_light, make_ui_shortcut(ev_key_f5, ev_mods_nil)));
+    expect(ui_cmd_bind(ux_cmd_view_light, make_ui_shortcut(ev_key_f6, ev_mods_nil)));
     // Inject a same-scope conflict in Global ('s'+Ctrl) and verify Conflicts tab + warning.
     expect(ui_cmd_bind(ux_cmd_view_showcase, make_ui_shortcut('s', ev_mods_ctrl)));
 
@@ -437,7 +437,7 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
 
     const struct ui_table_row *r_light = shortcuts_find_row(table, ux_cmd_view_light);
     require_not_null(r_light);
-    expect_str_eq(strbuf_cstr(&r_light->cells[3]), "F5 *");
+    expect_str_eq(strbuf_cstr(&r_light->cells[3]), "F6 *");
 
     const struct ui_table_row *r_save = shortcuts_find_row(table, ux_cmd_file_save);
     require_not_null(r_save);

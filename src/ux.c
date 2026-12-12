@@ -4,6 +4,7 @@
 */
 
 #include "ux.h"
+#include "assets.h"
 
 #include <stdarg.h>
 #include <unistd.h>
@@ -15,6 +16,10 @@
 #include "ux/ux_toolbar.c"
 #include "ux/ux_showcase_ui.c"
 #include "ux/ux_showcase.c"
+#include "ux/ux_assets_ui.c"
+#include "ux/ux_assets_preview.c"
+#include "ux/ux_assets_libs.c"
+#include "ux/ux_assets.c"
 #include "ux/ux_light_scene.c"
 #include "ux/ux_light.c"
 #include "ux/ux_script.c"

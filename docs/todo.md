@@ -20,14 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
-- **`[neon]` Docked `ux_assets` panel, capped hover preview, context menu, & Libraries modal (`ux`)**:
-  - Add `assets` scope & commands to `src/ux/cmds.toml` (`make cmds`), register
-    `ux_view_assets` in `ux.{h,c}` & `ux_toolbar.c`, implement
-    `src/ux/ux_assets.{h,c}` (search/filters, scan & thumb progress bars,
-    debounced `320px`-capped hover preview popover, right-click menu, tag modal)
-    and `src/ux/ux_assets_libs.c` (Libraries & Packs modal with
-    `ui_file_dialog`), plus `test/ux/assets_test.c` and `ui-capture`
-    (`test/ux/captures/assets.cfg` at `1x`/`2x`).
 - **`[hydrogen]` Documentation sync & full verification gate (`docs`)**:
   - Run `sync-docs` (`src/assets.md`, `docs/architecture.md`, `src/utils.md`,
     `src/ui.md`, `src/ux.md`, `res/res.md`, `test/testing.md`, `AGENTS.md`,
