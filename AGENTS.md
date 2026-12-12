@@ -56,6 +56,7 @@ Read only what your task requires:
 - [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
+- [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search, sharded WebP disk cache, and GPU LRU.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), `cmds.toml` command manifest, `~/.locus/config` persistence, `?` shortcut modal, and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.
 - [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads.
@@ -66,7 +67,7 @@ Read only what your task requires:
 ```sh
 make locus                  # Build standalone build/locus binary
 make run                    # Build and launch build/locus
-make test                   # Build and run TEST suites (default: utils geom ui engine ux)
+make test                   # Build and run TEST suites (default: utils geom assets ui engine ux)
 make test-<mod>             # Build and run test/<mod>_test.c (e.g. make test-utils)
 make san                    # Build and run TEST suites under ASan + UBSan
 make san-<mod>              # Build and run a single sanitizer suite (e.g. make san-ui)

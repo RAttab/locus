@@ -18,15 +18,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Assets — Assets Database & `.dungeondraft_pack` Support
-
-- **`[hydrogen]` Documentation sync & full verification gate (`docs`)**:
-  - Run `sync-docs` (`src/assets.md`, `docs/architecture.md`, `src/utils.md`,
-    `src/ui.md`, `src/ux.md`, `res/res.md`, `test/testing.md`, `AGENTS.md`,
-    `docs/todo.md`), `./scripts/check-docs.sh`, `make check`, and `make fuzz`.
-
----
-
 ## Backlog
 
 - **User config & window state persistence (`~/.locus/config`)**: Save and

@@ -1,9 +1,9 @@
 # Architecture
 
-Locus is structured as six library modules (`utils`, `geom`, `engine`, `ui`,
-`ux`, `editor`) plus a thin executable entrypoint (`locus`), compiled as unity
-translation units into `liblocus.a` with baked binary resources (`#embed` into
-`.rodata`) in a single portable executable.
+Locus is structured as seven library modules (`utils`, `geom`, `assets`, `engine`,
+`ui`, `ux`, `editor`) plus a thin executable entrypoint (`locus`), compiled as
+unity translation units into `liblocus.a` with baked binary resources (`#embed`
+into `.rodata`) in a single portable executable.
 
 ## Repository Layout
 
@@ -28,7 +28,9 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Curves, paths, polygons, triangulation, booleans, and visibility
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
-│   ├── ux/                # Screen slots, views, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, toolbar, showcase, ux_light_scene.c, ux_light.c, scripts, log
+│   ├── ux/                # Screen slots, views, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, toolbar, showcase, assets, ux_light_scene.c, ux_light.c, scripts, log
+│   ├── assets.h / .c      # Assets database umbrella header & unity TU
+│   ├── assets/            # PCK reader, Dungeondraft/loose scanner, mmap assets.idx, ranked search, WebP cache & GPU LRU
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
 │   ├── ui/                # Retained layout DSL, widgets, overlays, scopes/commands, focus, clipboard, style
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
@@ -45,10 +47,11 @@ translation units into `liblocus.a` with baked binary resources (`#embed` into
 | Module | Umbrella / TU | Summary | Docs |
 | :--- | :--- | :--- | :--- |
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
-| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `qtree` *(draft)*, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
+| **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `qtree` *(draft)*, `config`/`token`, `json`, `fs`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
+| **`assets`** | `src/assets.h`, `src/assets.c` | Asset catalog & browser backend: Godot PCK v1/v2 reader (`pck`), loose & `.dungeondraft_pack` scanner + companion linker (`scan*`), `mmap`-backed binary `assets.idx` (`index`), `~/.locus/assets.cfg` persistence (`cfg`), ranked multi-token search (`query`), and priority decode workers + sharded WebP disk cache + bounded GPU LRU (`cache`). | [src/assets.md](../src/assets.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads. | [src/engine.md](../src/engine.md) |
-| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `tree`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
-| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/config` persistence, status logging) built out of `ui` widgets and `editor` state. | [src/ux.md](../src/ux.md) |
+| **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
+| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_assets`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/config` persistence, status logging) built out of `ui` widgets, `assets`, and `editor` state. | [src/ux.md](../src/ux.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain: currently implements hierarchical 32-bit world coordinates, bounding rects, and log-stepped zoom scaling (`coord.{h,c}`); will host layers, areas, lines, objects, texts, and lighting. | [src/editor.md](../src/editor.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
@@ -59,8 +62,11 @@ flowchart TD
     locus --> engine
     locus --> editor
     ux["ux (views, toolbar, scripts)"] --> ui
+    ux --> assets
     ui["ui (widgets & layout)"] --> engine
     ui --> editor
+    assets["assets (catalog, PCK, search, cache)"] --> engine
+    assets --> utils
     engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
     engine --> editor
     engine --> geom
@@ -85,7 +91,7 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Centralized includes**: Individual `src/<mod>/*.h` and `src/<mod>/*.c` files
   do not manage their own `#include`s; dependencies are ordered once in
   `src/<mod>.h` and `src/<mod>.c`.
-- **Cycle breaking via `types.h`**: `geom/types.h`, `engine/types.h`,
+- **Cycle breaking via `types.h`**: `geom/types.h`, `assets/types.h`, `engine/types.h`,
   `ui/types.h`, and `ux/types.h` isolate base types/enums so sibling sub-headers—or other modules
   needing only types—can include `<mod>/types.h` without pulling the full
   `src/<mod>.h` umbrella and creating header cycles.
@@ -95,8 +101,8 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Watch-out**: Declarations, `static` names, and macros carry across files
   within the same unity TU; `#undef` local helper macros at EOF.
 
-`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `editor.o`, `ui.o`,
-`ux.o`, and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
+`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `editor.o`, `assets.o`,
+`ui.o`, `ux.o`, and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
 Both `build/locus` and `build/test/*` link against `liblocus.a` (with a
 white-box build exception in `Makefile` for `test/engine`, which includes
 `src/engine.c` directly).

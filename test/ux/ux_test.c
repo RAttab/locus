@@ -825,17 +825,20 @@ static void ux_fuzz_op_light_click(struct test_fuzz *fz, struct ux_fuzz_state *s
         "light.roof", "light.scale", "light.vis", "light.canvas",
     };
 
-    bool hide_sc = test_fuzz_bool(fz);
-    if (hide_sc) {
+    bool hide_sides = test_fuzz_bool(fz);
+    if (hide_sides) {
         writer_open_form(s->w, "ux.hide");
         writer_sym_cstr(s->w, "showcase");
+        writer_close(s->w);
+        writer_open_form(s->w, "ux.hide");
+        writer_sym_cstr(s->w, "assets");
         writer_close(s->w);
     }
     writer_open_form(s->w, "ux.show");
     writer_sym_cstr(s->w, "light");
     writer_close(s->w);
 
-    const char *target = hide_sc
+    const char *target = hide_sides
         ? full_fit[test_fuzz_index(fz, array_len(full_fit))]
         : always_fit[test_fuzz_index(fz, array_len(always_fit))];
 

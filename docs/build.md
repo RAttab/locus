@@ -84,7 +84,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 (`-ggdb -march=native -std=gnu23 -fstrict-flex-arrays=3 -MMD -MP` plus strict
 `WARN_CFLAGS` with `-Werror` and `-Wtrampolines`):
 
-1. **Release build (`$(PREFIX)/`)**: `src/{common,utils,geom,editor,ui,ux,engine}.c`
+1. **Release build (`$(PREFIX)/`)**: `src/{common,utils,geom,editor,assets,ui,ux,engine}.c`
    -> `$(PREFIX)/obj/*.o` -> `$(PREFIX)/liblocus.a` using `CFLAGS` (`BASE_CFLAGS`
    + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`). Links
    `$(PREFIX)/locus` (`locus-main.o`, `locus.o`, `liblocus.a`) and
@@ -114,7 +114,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
 | `make cmds` | Validates [`src/ux/cmds.toml`](../src/ux/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/ux/ux_cmd_db.{h,c}`. |
 | `make cmds-check` | Verifies [`src/ux/ux_cmd_db.{h,c}`](../src/ux/ux_cmd_db.h) match `src/ux/cmds.toml` without writing. |
-| `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom ui engine ux`). |
+| `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom assets ui engine ux`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
 | `make san-<name>` | Build and run a single sanitizer test binary `build/san/test/<name>`. |
@@ -138,7 +138,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
-| `TEST` | `utils geom ui engine ux` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
+| `TEST` | `utils geom assets ui engine ux` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
 | `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-s ring -k basics" test-utils`). |
 | `FUZZ_ITERS` | `2000` | Iteration count passed via `FUZZ_ARGS` (`--iters $(FUZZ_ITERS)`). |
 | `FUZZ_ARGS` | `--fuzz --seed random --iters $(FUZZ_ITERS)` | Flags passed to test binaries by `fuzz` and `fuzz-san` targets. |
