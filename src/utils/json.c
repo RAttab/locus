@@ -80,6 +80,14 @@ static void json_skip_ws(struct json_parser *p)
 // dom_nodes
 // -----------------------------------------------------------------------------
 
+static inline struct str json_pool_str(
+        const struct json_doc *doc, uint32_t off, uint32_t len)
+{
+    const char *base = doc->pool.str ? doc->pool.str : "";
+    assert(off <= doc->pool.len && len <= doc->pool.len - off);
+    return make_str(base + off, len);
+}
+
 static json_node_t json_node_new(struct json_parser *p, enum json_type type)
 {
     if (unlikely(p->doc->nodes.len >= UINT32_MAX - 1)) {
@@ -231,16 +239,14 @@ static bool json_parse_str_raw(
 
 static bool json_eval_f64(struct str raw, double *out)
 {
-    char stack[256] = {0};
-    char *buf = raw.len < sizeof(stack) ? stack : mem_alloc(raw.len + 1);
-    memcpy(buf, raw.str, raw.len);
-    buf[raw.len] = '\0';
+    if (raw.len < 128) return str_parse_f64(raw, out);
+
+    locus_cleanup(strbuf_free) struct strbuf tmp = strbuf_from(raw);
+    if (!tmp.str) return false;
 
     char *end = nullptr;
-    double val = strtod(buf, &end);
-    bool ok = (end == buf + raw.len) && isfinite(val);
-    if (buf != stack) mem_free(buf);
-    if (!ok) return false;
+    double val = strtod(tmp.str, &end);
+    if (end != tmp.str + raw.len || !isfinite(val)) return false;
 
     *out = val;
     return true;
@@ -336,37 +342,43 @@ static bool json_parse_key(struct json_parser *p)
     return true;
 }
 
+static bool json_parse_container(
+        struct json_parser *p, enum json_type type, enum json_state *state)
+{
+    if (p->depth >= json_depth_max)
+        return json_fail(p, p->row, p->col, "max nesting depth exceeded");
+    json_step(p);
+    json_node_t id = json_node_new(p, type);
+    if (id == json_node_nil) return false;
+    p->stack[p->depth++] = id;
+    *state = (type == json_arr) ? json_state_arr_first : json_state_obj_first;
+    return true;
+}
+
+static bool json_parse_str_node(struct json_parser *p)
+{
+    uint32_t off = 0, len = 0;
+    if (!json_parse_str_raw(p, &off, &len)) return false;
+    json_node_t id = json_node_new(p, json_str);
+    if (id == json_node_nil) return false;
+    p->doc->nodes.v[id].v.str_off = off;
+    p->doc->nodes.v[id].len = len;
+    return true;
+}
+
 static bool json_step_val(struct json_parser *p, enum json_state *state)
 {
     json_skip_ws(p);
     if (json_eof(p)) return json_fail(p, p->row, p->col, "unexpected end of input");
 
     char c = *p->it;
-    if (c == '[' || c == '{') {
-        if (p->depth >= json_depth_max)
-            return json_fail(p, p->row, p->col, "max nesting depth exceeded");
-        json_step(p);
-        enum json_type type = (c == '[') ? json_arr : json_obj;
-        json_node_t id = json_node_new(p, type);
-        if (id == json_node_nil) return false;
-        p->stack[p->depth++] = id;
-        *state = (type == json_arr) ? json_state_arr_first : json_state_obj_first;
-        return true;
-    }
+    if (c == '[' || c == '{')
+        return json_parse_container(p, c == '[' ? json_arr : json_obj, state);
 
     bool ok = false;
     switch (c)
     {
-    case '"': {
-        uint32_t off = 0, len = 0;
-        if (!json_parse_str_raw(p, &off, &len)) return false;
-        json_node_t id = json_node_new(p, json_str);
-        if (id == json_node_nil) return false;
-        p->doc->nodes.v[id].v.str_off = off;
-        p->doc->nodes.v[id].len = len;
-        ok = true;
-        break;
-    }
+    case '"': { ok = json_parse_str_node(p); break; }
     case 'n': { ok = json_parse_lit(p, str_lit("null"), json_null, false); break; }
     case 't': { ok = json_parse_lit(p, str_lit("true"), json_bool, true); break; }
     case 'f': { ok = json_parse_lit(p, str_lit("false"), json_bool, false); break; }
@@ -540,9 +552,7 @@ static void json_write_scalar(
         break;
     }
     case json_str: {
-        const char *base = doc->pool.str ? doc->pool.str : "";
-        assert(v->v.str_off <= doc->pool.len && v->len <= doc->pool.len - v->v.str_off);
-        json_write_str(make_str(base + v->v.str_off, v->len), out);
+        json_write_str(json_pool_str(doc, v->v.str_off, v->len), out);
         break;
     }
     default: { assert(false); }
@@ -563,7 +573,9 @@ static void json_write_enter(
     if (v->first == json_node_nil) { strbuf_push(out, is_arr ? ']' : '}'); return; }
 
     assert(*depth < json_depth_max);
-    stack[(*depth)++] = (struct json_write_frame) { .container = id, .next = v->first, .first = true };
+    stack[(*depth)++] = (struct json_write_frame) {
+        .container = id, .next = v->first, .first = true,
+    };
 }
 
 void json_write(const struct json_doc *doc, json_node_t root, struct strbuf *out)
@@ -579,7 +591,11 @@ void json_write(const struct json_doc *doc, json_node_t root, struct strbuf *out
     while (depth > 0) {
         struct json_write_frame *f = &stack[depth - 1];
         enum json_type ctype = doc->nodes.v[f->container].type;
-        if (f->next == json_node_nil) { strbuf_push(out, ctype == json_arr ? ']' : '}'); depth--; continue; }
+        if (f->next == json_node_nil) {
+            strbuf_push(out, ctype == json_arr ? ']' : '}');
+            depth--;
+            continue;
+        }
 
         json_node_t child = f->next;
         f->next = doc->nodes.v[child].next;
@@ -596,9 +612,20 @@ void json_write(const struct json_doc *doc, json_node_t root, struct strbuf *out
 // query
 // -----------------------------------------------------------------------------
 
-enum json_type json_type(const struct json_doc *doc, json_node_t node) { return (!doc || node >= doc->nodes.len) ? json_nil : doc->nodes.v[node].type; }
-size_t json_len(const struct json_doc *doc, json_node_t node) { return (!doc || node >= doc->nodes.len) ? 0 : doc->nodes.v[node].len; }
-json_node_t json_next(const struct json_doc *doc, json_node_t sibling) { return (!doc || sibling >= doc->nodes.len) ? json_node_nil : doc->nodes.v[sibling].next; }
+enum json_type json_type(const struct json_doc *doc, json_node_t node)
+{
+    return (!doc || node >= doc->nodes.len) ? json_nil : doc->nodes.v[node].type;
+}
+
+size_t json_len(const struct json_doc *doc, json_node_t node)
+{
+    return (!doc || node >= doc->nodes.len) ? 0 : doc->nodes.v[node].len;
+}
+
+json_node_t json_next(const struct json_doc *doc, json_node_t sibling)
+{
+    return (!doc || sibling >= doc->nodes.len) ? json_node_nil : doc->nodes.v[sibling].next;
+}
 
 json_node_t json_first(const struct json_doc *doc, json_node_t parent)
 {
@@ -611,8 +638,7 @@ struct str json_key(const struct json_doc *doc, json_node_t member)
     if (!doc || member >= doc->nodes.len) return str_nil();
     const struct json_val *v = &doc->nodes.v[member];
     if (!v->key_len) return str_nil();
-    assert(v->key_off <= doc->pool.len && v->key_len <= doc->pool.len - v->key_off);
-    return make_str(doc->pool.str + v->key_off, v->key_len);
+    return json_pool_str(doc, v->key_off, v->key_len);
 }
 
 json_node_t json_arr_at(const struct json_doc *doc, json_node_t arr, size_t idx)
@@ -637,8 +663,15 @@ static json_node_t json_obj_find(
     return json_node_nil;
 }
 
-json_node_t json_obj_get(const struct json_doc *doc, json_node_t obj, struct str key) { return json_obj_find(doc, obj, key, false); }
-json_node_t json_obj_get_ci(const struct json_doc *doc, json_node_t obj, struct str key) { return json_obj_find(doc, obj, key, true); }
+json_node_t json_obj_get(const struct json_doc *doc, json_node_t obj, struct str key)
+{
+    return json_obj_find(doc, obj, key, false);
+}
+
+json_node_t json_obj_get_ci(const struct json_doc *doc, json_node_t obj, struct str key)
+{
+    return json_obj_find(doc, obj, key, true);
+}
 
 bool json_as_bool(const struct json_doc *doc, json_node_t node, bool *out)
 {
@@ -678,13 +711,26 @@ bool json_as_str(const struct json_doc *doc, json_node_t node, struct str *out)
     assert(out);
     if (json_type(doc, node) != json_str) return false;
     const struct json_val *v = &doc->nodes.v[node];
-    const char *base = doc->pool.str ? doc->pool.str : "";
-    assert(v->v.str_off <= doc->pool.len && v->len <= doc->pool.len - v->v.str_off);
-    *out = make_str(base + v->v.str_off, v->len);
+    *out = json_pool_str(doc, v->v.str_off, v->len);
     return true;
 }
 
-bool json_get_bool(const struct json_doc *doc, json_node_t obj, struct str key, bool *out) { return json_as_bool(doc, json_obj_get(doc, obj, key), out); }
-bool json_get_i64(const struct json_doc *doc, json_node_t obj, struct str key, int64_t *out) { return json_as_i64(doc, json_obj_get(doc, obj, key), out); }
-bool json_get_f64(const struct json_doc *doc, json_node_t obj, struct str key, double *out) { return json_as_f64(doc, json_obj_get(doc, obj, key), out); }
-bool json_get_str(const struct json_doc *doc, json_node_t obj, struct str key, struct str *out) { return json_as_str(doc, json_obj_get(doc, obj, key), out); }
+bool json_get_bool(const struct json_doc *doc, json_node_t obj, struct str key, bool *out)
+{
+    return json_as_bool(doc, json_obj_get(doc, obj, key), out);
+}
+
+bool json_get_i64(const struct json_doc *doc, json_node_t obj, struct str key, int64_t *out)
+{
+    return json_as_i64(doc, json_obj_get(doc, obj, key), out);
+}
+
+bool json_get_f64(const struct json_doc *doc, json_node_t obj, struct str key, double *out)
+{
+    return json_as_f64(doc, json_obj_get(doc, obj, key), out);
+}
+
+bool json_get_str(const struct json_doc *doc, json_node_t obj, struct str key, struct str *out)
+{
+    return json_as_str(doc, json_obj_get(doc, obj, key), out);
+}

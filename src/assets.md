@@ -72,7 +72,7 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   mirrors from aligned `owned` memory).
 - Builds in-memory acceleration structures on open: `by_id` (`asset_id ->
   entry_ix + 1`), `pack_by_id`, lowercase `tag_by_name`, inverted CSR
-  `tag_ranges`/`tag_postings`, per-kind counts, and overlaid `pack_disabled`
+  `tag_ranges`/`tag_postings`, and overlaid `struct bits pack_disabled`
   flags (never mutating mapped bytes).
 
 ### 4. Config Persistence & Ranked Search (`cfg.{h,c}`, `query.c`)
@@ -81,8 +81,7 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   `user_tags` (`htable`) via [`utils/config`](utils.md).
 - `assets_query()` / `assets_catalog_query()` evaluate kind, pack, colorable,
   and favorites filters plus whitespace-separated `-exclude`, `#tag`, `@pack`,
-  and plain tokens, intersecting CSR `tag_postings` when positive `#tag` filters
-  are active.
+  and plain tokens, scanning CSR `tag_postings` when `opts.tag` is active.
 - Plain tokens score across exact/prefix/substring name matches
   (`10000`/`5000`/`2500`), catalog + user tags (`1200`/`800`), pack metadata
   (`400`), and `rel_path` (`200`), sorting by `assets_sort_{relevance,name,pack}`

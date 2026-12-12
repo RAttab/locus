@@ -178,23 +178,6 @@ static void ui_color_sync_hex_widget(struct ui_color *c)
     }
 }
 
-static void ui_color_render_checker(
-        render_layer layer, struct rect r, unit cell, struct rgba a, struct rgba b)
-{
-    if (r.w <= 0 || r.h <= 0 || cell <= 0) return;
-
-    render_clip_push(r);
-    render_rect(layer, r, (struct render_rect_opts) { .fill = b });
-    for (unit y = 0; y < r.h; y += cell) {
-        unit row = (y / cell) & 1;
-        for (unit x = row * cell; x < r.w; x += cell * 2) {
-            render_rect(layer, make_rect(r.x + x, r.y + y, cell, cell),
-                    (struct render_rect_opts) { .fill = a });
-        }
-    }
-    render_clip_pop();
-}
-
 static void ui_color_render_swatch(
         render_layer layer_bg,
         render_layer layer_fg,
@@ -207,7 +190,7 @@ static void ui_color_render_swatch(
     if (r.w <= 0 || r.h <= 0) return;
     if (color.a < 255 && r.w > 2 && r.h > 2) {
         struct rect inner = ui_rect_inset(r, make_dim(1, 1));
-        ui_color_render_checker(layer_bg, inner, s->checker_sz, s->checker_a, s->checker_b);
+        ui_widget_render_checker(layer_bg, inner, s->checker_sz, s->checker_a, s->checker_b);
     }
     render_rect(layer_fg, r, (struct render_rect_opts) {
         .fill = color,

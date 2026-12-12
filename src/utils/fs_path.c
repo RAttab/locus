@@ -225,7 +225,7 @@ bool path_has_ext(struct str path, struct str ext)
     struct str base = path_base(path);
     return base.len > ext.len + 1 &&
            base.str[base.len - ext.len - 1] == '.' &&
-           str_eq_ci(str_tail(base, ext.len), ext);
+           str_ends_with_ci(base, ext);
 }
 
 bool path_rel(struct strbuf *dst, struct str base, struct str path)

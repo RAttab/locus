@@ -1186,6 +1186,7 @@ static void t_ux_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         ux_reset();
+        ux_assets_set_db(nullptr);
         ev_inject_reset();
         ux_test_check_reset(test_loc_here());
         engine_step();

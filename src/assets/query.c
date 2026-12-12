@@ -31,6 +31,8 @@ struct query_hit
     uint32_t score;
 };
 
+typedef arr(struct query_hit) query_hit_arr;
+
 struct query_sort_ctx
 {
     const struct assets_catalog *cat;
@@ -135,7 +137,7 @@ static uint32_t query_score_plain(
     struct str name = assets_catalog_str(cat, e->name);
     uint32_t primary = 0;
     if (str_eq_ci(name, needle)) primary = 10000U;
-    else if (assets_str_starts_with_ci(name, needle)) primary = 5000U;
+    else if (str_starts_with_ci(name, needle)) primary = 5000U;
     else if (str_contains_ci(name, needle)) primary = 2500U;
 
     uint32_t tag_score = query_score_tags(cat, e, utags, needle);
@@ -173,8 +175,7 @@ static bool query_eval_entry(
         uint32_t entry_ix, uint32_t *score_out)
 {
     const struct assets_entry_rec *e = &cat->entries[entry_ix];
-    if (cat->pack_disabled.len > e->pack_ix && cat->pack_disabled.v[e->pack_ix])
-        return false;
+    if (assets_catalog_pack_disabled(cat, e->pack_ix)) return false;
     if (opts->kind != asset_kind_nil && e->kind != opts->kind) return false;
     if (filter_pack_ix != UINT32_MAX && e->pack_ix != filter_pack_ix) return false;
     if (opts->colorable_only && !(e->flags & asset_flag_colorable)) return false;
@@ -247,15 +248,13 @@ static uint32_t query_count_active(const struct assets_catalog *cat)
     for (uint32_t i = 0; i < cat->packs_len; ++i) {
         uint32_t c = cat->packs[i].entry_count;
         pack_sum += c;
-        if (cat->pack_disabled.len <= i || !cat->pack_disabled.v[i])
-            total += c;
+        if (!assets_catalog_pack_disabled(cat, i)) total += c;
     }
     if (pack_sum == cat->entries_len) return total;
 
     total = 0;
     for (uint32_t i = 0; i < cat->entries_len; ++i) {
-        uint32_t pix = cat->entries[i].pack_ix;
-        if (cat->pack_disabled.len <= pix || !cat->pack_disabled.v[pix])
+        if (!assets_catalog_pack_disabled(cat, cat->entries[i].pack_ix))
             total++;
     }
     return total;
@@ -305,6 +304,24 @@ void assets_query_res_free(struct assets_query_res *res)
     *res = (struct assets_query_res) {0};
 }
 
+static void query_collect_hits(
+        const struct assets_catalog *cat, const struct assets_cfg *cfg,
+        const struct assets_query_opts *opts, uint32_t filter_pack_ix,
+        const struct query_tok *toks, size_t tok_len, query_hit_arr *hits)
+{
+    bool has_tag = !str_empty(opts->tag);
+    locus_cleanup(arr_cleanup) query_u32_arr cand = {0};
+    if (has_tag) query_collect_tag_candidates(cat, cfg, opts->tag, &cand);
+
+    size_t n = has_tag ? cand.len : cat->entries_len;
+    for (size_t i = 0; i < n; ++i) {
+        uint32_t ix = has_tag ? cand.v[i] : (uint32_t) i;
+        uint32_t score = 0;
+        if (query_eval_entry(cat, cfg, opts, filter_pack_ix, toks, tok_len, ix, &score))
+            arr_push(hits, (struct query_hit) { .ix = ix, .score = score });
+    }
+}
+
 void assets_catalog_query(
         const struct assets_catalog *cat,
         const struct assets_cfg *cfg,
@@ -323,33 +340,15 @@ void assets_catalog_query(
     uint32_t filter_pack_ix = UINT32_MAX;
     if (!str_empty(opts.pack_id)) {
         filter_pack_ix = assets_catalog_find_pack(cat, opts.pack_id);
-        if (filter_pack_ix == UINT32_MAX) return;
-        if (cat->pack_disabled.len > filter_pack_ix && cat->pack_disabled.v[filter_pack_ix])
+        if (filter_pack_ix == UINT32_MAX || assets_catalog_pack_disabled(cat, filter_pack_ix))
             return;
     }
 
     locus_cleanup(arr_cleanup) query_tok_arr toks = {0};
     query_parse_tokens(opts.text, &toks);
 
-    locus_cleanup(arr_cleanup) arr(struct query_hit) hits = {0};
-    if (!str_empty(opts.tag)) {
-        locus_cleanup(arr_cleanup) query_u32_arr cand = {0};
-        query_collect_tag_candidates(cat, cfg, opts.tag, &cand);
-        for (size_t i = 0; i < cand.len; ++i) {
-            uint32_t score = 0;
-            if (query_eval_entry(
-                    cat, cfg, &opts, filter_pack_ix, toks.v, toks.len, cand.v[i], &score))
-                arr_push(&hits, (struct query_hit) { .ix = cand.v[i], .score = score });
-        }
-    }
-    else {
-        for (uint32_t i = 0; i < cat->entries_len; ++i) {
-            uint32_t score = 0;
-            if (query_eval_entry(
-                    cat, cfg, &opts, filter_pack_ix, toks.v, toks.len, i, &score))
-                arr_push(&hits, (struct query_hit) { .ix = i, .score = score });
-        }
-    }
+    locus_cleanup(arr_cleanup) query_hit_arr hits = {0};
+    query_collect_hits(cat, cfg, &opts, filter_pack_ix, toks.v, toks.len, &hits);
 
     struct query_sort_ctx sctx = { .cat = cat, .sort = opts.sort };
     arr_sort_r(&hits, query_hit_cmp, &sctx);

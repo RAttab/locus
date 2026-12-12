@@ -508,6 +508,120 @@ static void t_scan_loose_and_incremental(void)
     expect_eq(bc.entries.len, 0U);
 }
 
+static void t_scan_tag_sets_pool_growth(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_scan_sets_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(image_buf_free) struct image_buf png4x4 = scan_test_encode_img(4, 4, image_format_png);
+    require(png4x4.data);
+
+    // >32B in "sets" tag keys forces scan_tag_set_map.pool reallocations
+    static const char pjson[] = "{ \"id\": \"pool_pack\", \"name\": \"Pool Pack\" }";
+    static const char tags_json[] =
+        "{\n"
+        "  \"sets\": {\n"
+        "    \"AlphaSet\": [\n"
+        "      \"set_key_alpha_00\", \"set_key_alpha_01\", \"set_key_alpha_02\", \"set_key_alpha_03\",\n"
+        "      \"set_key_alpha_04\", \"set_key_alpha_05\", \"set_key_alpha_06\", \"set_key_alpha_07\"\n"
+        "    ],\n"
+        "    \"BetaSet\": [\n"
+        "      \"set_key_beta_08\", \"set_key_beta_09\", \"set_key_beta_10\", \"set_key_beta_11\",\n"
+        "      \"set_key_beta_12\", \"set_key_beta_13\", \"set_key_beta_14\", \"set_key_beta_15\"\n"
+        "    ]\n"
+        "  },\n"
+        "  \"tags\": {\n"
+        "    \"set_key_alpha_00\": [ \"textures/objects/relic.png\" ],\n"
+        "    \"set_key_alpha_07\": [ \"textures/objects/relic.png\" ],\n"
+        "    \"set_key_beta_15\":  [ \"textures/objects/relic.png\" ]\n"
+        "  }\n"
+        "}\n";
+
+    const struct scan_pck_item items[] = {
+        { "res://pack.json", pjson, sizeof(pjson) - 1U },
+        { "res://data/default.dungeondraft_tags", tags_json, sizeof(tags_json) - 1U },
+        { "res://textures/objects/relic.png", png4x4.data, png4x4.len },
+    };
+
+    char pck_path[PATH_MAX] = {0};
+    test_join_path(pck_path, sizeof(pck_path), dir.path, "pool.dungeondraft_pack");
+    scan_test_write_pck(test_loc_here(), pck_path, items, array_len(items));
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, make_str_cstr(dir.path));
+
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
+    require(assets_scan_build(&cfg, nullptr, nullptr, &b));
+    locus_cleanup(strbuf_free) struct strbuf blob = {0};
+    require(assets_idx_encode(&b, &blob));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
+    require(assets_idx_open_mem(blob.str, blob.len, &cat));
+
+    const struct assets_entry_rec *relic = assets_catalog_find(
+            &cat, assets_uri_id(str_lit("dd:pool_pack/textures/objects/relic.png")));
+    require_not_null(relic);
+    expect_eq(relic->tag_len, 5U);
+    expect(scan_test_has_tag(&cat, relic, str_lit("set_key_alpha_00")));
+    expect(scan_test_has_tag(&cat, relic, str_lit("set_key_alpha_07")));
+    expect(scan_test_has_tag(&cat, relic, str_lit("set_key_beta_15")));
+    expect(scan_test_has_tag(&cat, relic, str_lit("alphaset")));
+    expect(scan_test_has_tag(&cat, relic, str_lit("betaset")));
+}
+
+static void t_scan_pack_json_slashes(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_scan_slash_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(image_buf_free) struct image_buf png4x4 = scan_test_encode_img(4, 4, image_format_png);
+    require(png4x4.data);
+
+    static const char foo_json[] = "{ \"id\": \"foo_id\", \"name\": \"Foo Slash\" }";
+    static const char foo_tags[] = "{ \"tags\": { \"Crystal\": [ \"textures/objects/gem.png\" ] } }";
+    const struct scan_pck_item foo_items[] = {
+        { "res://packs\\foo\\pack.json", foo_json, sizeof(foo_json) - 1U },
+        { "res://packs\\foo\\data\\default.dungeondraft_tags", foo_tags, sizeof(foo_tags) - 1U },
+        { "res://packs\\foo\\textures\\objects\\gem.png", png4x4.data, png4x4.len },
+    };
+
+    static const char bar_json[] = "{ \"id\": \"bar_id\", \"name\": \"Bar Double\" }";
+    const struct scan_pck_item bar_items[] = {
+        { "res://packs//bar/pack.json", bar_json, sizeof(bar_json) - 1U },
+        { "res://packs//bar/textures//objects/coin.png", png4x4.data, png4x4.len },
+    };
+
+    char path_foo[PATH_MAX] = {0}, path_bar[PATH_MAX] = {0};
+    test_join_path(path_foo, sizeof(path_foo), dir.path, "foo.dungeondraft_pack");
+    test_join_path(path_bar, sizeof(path_bar), dir.path, "bar.dungeondraft_pack");
+    scan_test_write_pck(test_loc_here(), path_foo, foo_items, array_len(foo_items));
+    scan_test_write_pck(test_loc_here(), path_bar, bar_items, array_len(bar_items));
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, make_str_cstr(dir.path));
+
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
+    require(assets_scan_build(&cfg, nullptr, nullptr, &b));
+    locus_cleanup(strbuf_free) struct strbuf blob = {0};
+    require(assets_idx_encode(&b, &blob));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
+    require(assets_idx_open_mem(blob.str, blob.len, &cat));
+
+    uint32_t pix_foo = assets_catalog_find_pack(&cat, str_lit("foo_id"));
+    uint32_t pix_bar = assets_catalog_find_pack(&cat, str_lit("bar_id"));
+    require(pix_foo != UINT32_MAX && pix_bar != UINT32_MAX);
+    expect(str_eq(assets_catalog_str(&cat, cat.packs[pix_foo].name), str_lit("Foo Slash")));
+    expect(str_eq(assets_catalog_str(&cat, cat.packs[pix_bar].name), str_lit("Bar Double")));
+
+    const struct assets_entry_rec *gem = assets_catalog_find(
+            &cat, assets_uri_id(str_lit("dd:foo_id/textures/objects/gem.png")));
+    require_not_null(gem);
+    expect(scan_test_has_tag(&cat, gem, str_lit("crystal")));
+    expect_not_null(assets_catalog_find(
+            &cat, assets_uri_id(str_lit("dd:bar_id/textures/objects/coin.png"))));
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -516,4 +630,6 @@ static void t_scan_loose_and_incremental(void)
 static const struct test_case scan_tests[] = {
     test_case(scan_packs_and_links),
     test_case(scan_loose_and_incremental),
+    test_case(scan_tag_sets_pool_growth),
+    test_case(scan_pack_json_slashes),
 };

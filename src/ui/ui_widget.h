@@ -110,6 +110,9 @@ static inline void ui_widget_enable(void *elem) { ui_widget_disabled(elem, false
 static inline void ui_widget_disable(void *elem) { ui_widget_disabled(elem, true); }
 
 void ui_widget_render_focus(render_layer layer, const void *elem, float radius);
+void ui_widget_render_checker(
+        render_layer layer, struct rect r, unit cell, struct rgba a, struct rgba b);
+struct rect ui_rect_fit_center(struct rect box, uint32_t src_w, uint32_t src_h);
 void ui_widget_render_icon(
         render_layer layer,
         enum icon_id icon,

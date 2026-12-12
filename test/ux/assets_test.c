@@ -432,7 +432,18 @@ static void t_assets_hover_preview_debounce_and_clamp(void)
     expect_le(pop.x + pop.w, panel.x);
     expect_le(pop.y + pop.h, 800);
 
-    // Right-click opens context menu and suppresses hover preview popover.
+    // Opening shortcuts modal/overlay must immediately clear preview_popover rect.
+    ux_test_press_key('?', ev_mods_nil);
+    expect(ui_overlay_active());
+    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("preview_popover"))));
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_overlay_active());
+
+    // Re-hover for 210ms so popover returns, then right-click opens context menu and suppresses it.
+    assets_test_sleep_ms(210U);
+    engine_step();
+    expect_gt(ux_elem_rect(ux_view_assets, str_lit("preview_popover")).w, 0);
+
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
     engine_step();
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
@@ -505,6 +516,7 @@ static void t_assets_context_menu_tags_jump_and_copy(void)
     engine_step();
 
     expect_gt(ux_elem_rect(ux_view_assets, str_lit("tags_modal")).w, 0);
+    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("preview_popover"))));
     assets_test_type_str("boss_room, fortified");
     ux_test_click_elem(test_loc_here(), ux_view_assets, "tags_ok");
     expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("tags_modal"))));

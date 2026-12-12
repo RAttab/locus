@@ -164,8 +164,7 @@ static void ux_assets_update_progress(struct ux_assets *ax)
     struct assets_progress p = assets_db_progress(ax->db);
     bool scanning = (p.state == assets_scan_running);
 
-    if (scanning != ui_node_is_visible(&ax->ui.panel->layout, ax->scan_row))
-        ui_node_visible(&ax->ui.panel->layout, ax->scan_row, scanning);
+    ui_node_visible(&ax->ui.panel->layout, ax->scan_row, scanning);
 
     if (scanning) {
         if (p.sources_total > 0) {
@@ -273,6 +272,7 @@ static void ux_assets_open_tags_modal(struct ux_assets *ax, asset_id target)
     }
     ui_input_set(&ax->tags.input, strbuf_cstr(&joined));
 
+    ux_assets_preview_reset(ax);
     if (ui_modal_open(&ax->tags.modal))
         ui_input_focus(&ax->tags.input);
 }
@@ -282,11 +282,10 @@ static void ux_assets_save_tags(struct ux_assets *ax)
     struct str parsed[ux_assets_tag_cap] = {0};
     size_t count = 0;
     struct str it = strbuf_str(&ax->tags.input.buf);
+    struct str raw = {0};
 
-    while (it.len && count < array_len(parsed)) {
-        struct str_split sp = str_cut_char(it, ',');
-        struct str tok = str_trim(sp.ok ? sp.head : it);
-        it = sp.ok ? sp.tail : str_nil();
+    while (count < array_len(parsed) && str_next_token(&it, ',', &raw)) {
+        struct str tok = str_trim(raw);
         if (!tok.len) continue;
 
         bool dup = false;
@@ -427,6 +426,7 @@ void ux_assets_init(struct ux_view_state *state)
 static void ux_assets_free(void *state)
 {
     struct ux_assets *ax = state;
+    ux_assets_preview_reset(ax);
     ux_assets_libs_free(ax);
     ui_modal_free(&ax->tags.modal);
     assets_query_res_free(&ax->res);
@@ -588,16 +588,19 @@ static struct rect ux_assets_elem(void *state, struct str elem)
 
 static void ux_assets_elem_list(void *state, ui_id_arr *out)
 {
-    static const char *const extras[] = {
-        "preview_popover", "menu", "tags_modal", "tags_asset",
-        "tags_input", "tags_cancel", "tags_ok",
-    };
+    struct ux_assets *ax = state;
+    static const char *const extras[] = { "preview_popover", "menu" };
 
     for (size_t i = 0; i < array_len(extras); ++i) {
-        struct rect r = ux_assets_elem(state, make_str_cstr(extras[i]));
+        struct rect r = ux_assets_elem(ax, make_str_cstr(extras[i]));
         if (r.w > 0 && r.h > 0) arr_push(out, extras[i]);
     }
-    ux_assets_libs_elem_list((const struct ux_assets *) state, out);
+    if (ui_modal_is_open(&ax->tags.modal)) {
+        struct rect r = ui_modal_rect(&ax->tags.modal);
+        if (r.w > 0 && r.h > 0) arr_push(out, "tags_modal");
+        ui_layout_list_ids(ui_modal_layout(&ax->tags.modal), out);
+    }
+    ux_assets_libs_elem_list(ax, out);
 }
 
 struct assets_db *ux_assets_db(void)
@@ -624,6 +627,8 @@ void ux_assets_set_db(struct assets_db *owned)
     ui_input_clear(&ax->ui.search);
     ax->query_opts = (struct assets_query_opts) {0};
     ui_tile_grid_deselect(&ax->ui.grid);
+    ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
+    ax->last_scroll_y = 0;
 
     ux_assets_sync_tile_size(ax);
     ux_assets_refresh(ax);

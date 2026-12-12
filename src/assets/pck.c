@@ -312,7 +312,6 @@ bool assets_pck_extract_fd(
         return true;
     }
 
-    strbuf_reserve(out, sz + 1);
     char *dst = strbuf_grow_tail(out, sz);
     if (!file_read_range_fd(fd, entry->off, dst, sz)) {
         strbuf_clear(out);

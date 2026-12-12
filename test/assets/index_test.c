@@ -168,10 +168,6 @@ static void index_check_catalog(struct test_loc loc, const struct assets_catalog
     require(cat->sources_len == 2U && cat->packs_len == 2U && cat->entries_len == 3U
          && cat->tags_len == 3U && cat->asset_tags_len == 5U && cat->links_len == 2U);
 
-    expect_eq(cat->kind_counts[asset_kind_wall], 2U);
-    expect_eq(cat->kind_counts[asset_kind_object], 1U);
-    expect_eq(cat->kind_counts[asset_kind_floor], 0U);
-
     struct str u0 = str_lit("dd:pack_dungeon/textures/walls/stone_wall.png");
     const struct assets_entry_rec *found0 = assets_catalog_find(cat, assets_uri_id(u0));
     require_not_null(found0);
@@ -287,15 +283,13 @@ static void t_index_roundtrip_and_mmap(void)
     assets_cfg_init(&cfg, str_nil());
     assets_cfg_set_pack_disabled(&cfg, str_lit("pack_dungeon"), true);
     assets_catalog_apply_cfg(&map_cat, &cfg);
-    expect_eq(map_cat.pack_disabled.len, 2U);
-    require(map_cat.pack_disabled.len == 2U);
-    expect_eq(map_cat.pack_disabled.v[0], 1U);
-    expect_eq(map_cat.pack_disabled.v[1], 0U);
+    expect(assets_catalog_pack_disabled(&map_cat, 0U));
+    expect(!assets_catalog_pack_disabled(&map_cat, 1U));
 
     assets_cfg_set_pack_disabled(&cfg, str_lit("pack_dungeon"), false);
     assets_catalog_apply_cfg(&map_cat, &cfg);
-    expect_eq(map_cat.pack_disabled.v[0], 0U);
-    expect_eq(map_cat.pack_disabled.v[1], 0U);
+    expect(!assets_catalog_pack_disabled(&map_cat, 0U));
+    expect(!assets_catalog_pack_disabled(&map_cat, 1U));
 }
 
 static void t_index_validation_errors(void)
@@ -438,6 +432,22 @@ static void t_index_validation_errors(void)
     index_rehash_blob(&mut);
     index_check_invalid_blob(test_loc_here(), "source_entries_oob", mut.str, mut.len);
 
+    static const struct { const char *label; float val; size_t field; } bad_floats[] = {
+        { "pack_nan_redness",   NAN,       0 },
+        { "pack_inf_tolerance", INFINITY,  1 },
+        { "pack_ninf_sat",      -INFINITY, 2 },
+    };
+    for (size_t i = 0; i < array_len(bad_floats); ++i) {
+        strbuf_set(&mut, strbuf_str(&base));
+        memcpy(&hdr, mut.str, sizeof(hdr));
+        struct assets_pack_rec *packs = (struct assets_pack_rec *) (mut.str + hdr.packs_off);
+        if (bad_floats[i].field == 0) packs[0].color_min_redness = bad_floats[i].val;
+        else if (bad_floats[i].field == 1) packs[0].color_red_tolerance = bad_floats[i].val;
+        else packs[0].color_min_saturation = bad_floats[i].val;
+        index_rehash_blob(&mut);
+        index_check_invalid_blob(test_loc_here(), bad_floats[i].label, mut.str, mut.len);
+    }
+
     // Missing file on disk fails cleanly
     locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
     expect(!assets_idx_open(str_lit("/tmp/missing_locus_idx_12345.idx"), &cat));
@@ -468,11 +478,6 @@ static void index_fuzz_check_bytes(
         test_scope_pop();
         return;
     }
-
-    uint64_t kind_sum = 0;
-    for (size_t k = 0; k < asset_kind_len; ++k)
-        kind_sum += cat.kind_counts[k];
-    expect_eq(kind_sum, cat.entries_len);
 
     for (uint32_t i = 0; i < cat.entries_len; ++i) {
         const struct assets_entry_rec *e = &cat.entries[i];

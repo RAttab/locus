@@ -96,14 +96,9 @@ static bool cache_thumb_path(struct str cache_dir, asset_id id, struct strbuf *o
     strbuf_clear(out);
     if (str_empty(cache_dir) || id == asset_id_nil) return false;
 
-    char shard[8] = {0};
-    char file[32] = {0};
-    snprintf(shard, sizeof(shard), "%02x", (unsigned) ((id >> 56) & 0xFFU));
-    snprintf(file, sizeof(file), "%016llx.webp", (unsigned long long) id);
-
     path_join(out, cache_dir, str_lit("thumbs"));
-    path_join(out, strbuf_str(out), make_str_cstr(shard));
-    path_join(out, strbuf_str(out), make_str_cstr(file));
+    strbuf_fmt(out, "/%02x/%016llx.webp",
+            (unsigned) ((id >> 56) & 0xFFU), (unsigned long long) id);
     return true;
 }
 
@@ -141,6 +136,20 @@ static void cache_save_thumb_webp(struct str cache_path, const struct image *thu
     image_buf_free(&webp);
 }
 
+static struct image cache_decode_scaled(
+        struct str disk_path, uint64_t pck_off, uint64_t pck_size,
+        bool from_pack, uint32_t max_px)
+{
+    locus_cleanup(strbuf_free) struct strbuf raw = {0};
+    if (!cache_read_source(disk_path, pck_off, pck_size, from_pack, &raw))
+        return (struct image) {0};
+
+    locus_cleanup(image_free) struct image src = image_decode(raw.str, raw.len);
+    if (image_is_nil(src)) return (struct image) {0};
+
+    return image_downscale(&src, max_px, max_px);
+}
+
 static struct image cache_decode_thumb(
         struct str cache_dir, asset_id id, struct str disk_path,
         uint64_t pck_off, uint64_t pck_size, bool from_pack)
@@ -151,14 +160,8 @@ static struct image cache_decode_thumb(
         if (!image_is_nil(cached)) return cached;
     }
 
-    locus_cleanup(strbuf_free) struct strbuf raw = {0};
-    if (!cache_read_source(disk_path, pck_off, pck_size, from_pack, &raw))
-        return (struct image) {0};
-
-    locus_cleanup(image_free) struct image src = image_decode(raw.str, raw.len);
-    if (image_is_nil(src)) return (struct image) {0};
-
-    struct image thumb = image_downscale(&src, assets_thumb_px, assets_thumb_px);
+    struct image thumb = cache_decode_scaled(
+            disk_path, pck_off, pck_size, from_pack, assets_thumb_px);
     if (!image_is_nil(thumb) && !strbuf_empty(&cpath))
         cache_save_thumb_webp(strbuf_str(&cpath), &thumb);
     return thumb;
@@ -167,14 +170,8 @@ static struct image cache_decode_thumb(
 static struct image cache_decode_preview(
         struct str disk_path, uint64_t pck_off, uint64_t pck_size, bool from_pack)
 {
-    locus_cleanup(strbuf_free) struct strbuf raw = {0};
-    if (!cache_read_source(disk_path, pck_off, pck_size, from_pack, &raw))
-        return (struct image) {0};
-
-    locus_cleanup(image_free) struct image src = image_decode(raw.str, raw.len);
-    if (image_is_nil(src)) return (struct image) {0};
-
-    return image_downscale(&src, assets_preview_max_px, assets_preview_max_px);
+    return cache_decode_scaled(
+            disk_path, pck_off, pck_size, from_pack, assets_preview_max_px);
 }
 
 
@@ -203,6 +200,13 @@ static void cache_lru_push_front(struct cache_lru *lru, struct cache_lru_node *n
     lru->head = n;
 }
 
+static void cache_lru_touch(struct cache_lru *lru, struct cache_lru_node *n)
+{
+    if (n == lru->head) return;
+    cache_lru_unlink(lru, n);
+    cache_lru_push_front(lru, n);
+}
+
 static void cache_lru_free(struct cache_lru *lru)
 {
     struct cache_lru_node *it = lru->head;
@@ -223,10 +227,7 @@ static bool cache_lru_get(struct cache_lru *lru, asset_id id, struct assets_tex 
     if (!r.ok) return false;
 
     struct cache_lru_node *n = (struct cache_lru_node *) (uintptr_t) r.value;
-    if (n != lru->head) {
-        cache_lru_unlink(lru, n);
-        cache_lru_push_front(lru, n);
-    }
+    cache_lru_touch(lru, n);
 
     *out = (struct assets_tex) {
         .tex = n->tex,
@@ -251,10 +252,7 @@ static void cache_lru_put(
         n->tex = tex;
         n->w = w;
         n->h = h;
-        if (n != lru->head) {
-            cache_lru_unlink(lru, n);
-            cache_lru_push_front(lru, n);
-        }
+        cache_lru_touch(lru, n);
         return;
     }
 
@@ -331,6 +329,13 @@ static void cache_clear_inflight_thumb(
     struct htable_ret r = htable_get(&c->inflight_thumb, id);
     if (r.ok && r.value == (uint64_t) vgen + 1U)
         (void) htable_del(&c->inflight_thumb, id);
+}
+
+static void cache_clear_inflight(
+        struct assets_cache *c, asset_id id, bool is_preview, uint32_t vgen)
+{
+    if (is_preview) (void) hset_del(c->inflight_preview, id);
+    else cache_clear_inflight_thumb(c, id, vgen);
 }
 
 static void cache_req_q_purge_stale(
@@ -421,8 +426,7 @@ static void cache_worker_finish(
         atomic_fetch_add_explicit(&c->thumbs_done, 1U, memory_order_relaxed);
 
     if (image_is_nil(img)) {
-        if (job->is_preview) (void) hset_del(c->inflight_preview, job->id);
-        else cache_clear_inflight_thumb(c, job->id, job->viewport_gen);
+        cache_clear_inflight(c, job->id, job->is_preview, job->viewport_gen);
         pthread_mutex_unlock(&c->mu);
         engine_redraw();
         return;
@@ -536,8 +540,7 @@ static void assets_cache_poll(struct assets_cache *c)
             continue;
         }
 
-        if (item.is_preview) (void) hset_del(c->inflight_preview, item.id);
-        else cache_clear_inflight_thumb(c, item.id, item.viewport_gen);
+        cache_clear_inflight(c, item.id, item.is_preview, item.viewport_gen);
 
         batch[count++] = item;
     }

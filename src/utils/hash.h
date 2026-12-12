@@ -51,13 +51,16 @@ static inline hash_val hash_u64(uint64_t value)
 // -----------------------------------------------------------------------------
 // FNV-1a hash implementation: http://isthe.com/chongo/tech/comp/fnv/
 
-static inline hash_val hash_init(void) { return 0xCBF29CE484222325ULL; }
+constexpr hash_val hash_fnv64_offset = 0xCBF29CE484222325ULL;
+constexpr hash_val hash_fnv64_prime = 0x100000001B3ULL;
+
+static inline hash_val hash_init(void) { return hash_fnv64_offset; }
 
 static inline hash_val hash_bytes(hash_val hash, const void *raw, size_t len)
 {
     const uint8_t *bytes = raw;
     for (size_t i = 0; i < len; ++i)
-        hash = (hash ^ bytes[i]) * 0x100000001B3;
+        hash = (hash ^ bytes[i]) * hash_fnv64_prime;
     return hash;
 }
 

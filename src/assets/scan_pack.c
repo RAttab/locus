@@ -62,8 +62,6 @@ static bool scan_has_seg_ci(struct str rel, struct str seg)
 
 static bool scan_path_is_colorable(struct str rel)
 {
-    if (assets_str_starts_with_ci(rel, str_lit("textures/patterns/colorable/")))
-        return true;
     if (scan_has_seg_ci(rel, str_lit("colorable"))) return true;
     return str_contains_ci(path_base(rel), str_lit("colorable"));
 }
@@ -76,43 +74,43 @@ static bool scan_classify_dd(
      || scan_has_seg_ci(rel, str_lit("thumbnails")))
         return false;
 
-    if (!assets_str_starts_with_ci(rel, str_lit("textures/"))) return false;
-    if (assets_str_starts_with_ci(rel, str_lit("textures/roofs/"))) return false;
-    if (assets_str_starts_with_ci(rel, str_lit("textures/tilesets/smart"))) return false;
+    if (!str_starts_with_ci(rel, str_lit("textures/"))) return false;
+    if (str_starts_with_ci(rel, str_lit("textures/roofs/"))) return false;
+    if (str_starts_with_ci(rel, str_lit("textures/tilesets/smart"))) return false;
 
     struct str stem = path_stem(rel);
     enum asset_kind kind = asset_kind_object;
     enum asset_flags flags = scan_path_is_colorable(rel)
         ? asset_flag_colorable : asset_flag_nil;
 
-    if (assets_str_starts_with_ci(rel, str_lit("textures/objects/"))) {
+    if (str_starts_with_ci(rel, str_lit("textures/objects/"))) {
         kind = asset_kind_object;
     }
-    else if (assets_str_starts_with_ci(rel, str_lit("textures/paths/"))) {
+    else if (str_starts_with_ci(rel, str_lit("textures/paths/"))) {
         kind = asset_kind_path;
     }
-    else if (assets_str_starts_with_ci(rel, str_lit("textures/walls/"))) {
+    else if (str_starts_with_ci(rel, str_lit("textures/walls/"))) {
         kind = asset_kind_wall;
-        if (assets_str_ends_with_ci(stem, str_lit("_wall_end"))
-         || assets_str_ends_with_ci(stem, str_lit("_end")))
+        if (str_ends_with_ci(stem, str_lit("_wall_end"))
+         || str_ends_with_ci(stem, str_lit("_end")))
             flags |= asset_flag_wall_end;
     }
-    else if (assets_str_starts_with_ci(rel, str_lit("textures/portals/"))) {
+    else if (str_starts_with_ci(rel, str_lit("textures/portals/"))) {
         kind = asset_kind_portal;
     }
-    else if (assets_str_starts_with_ci(rel, str_lit("textures/lights/"))) {
+    else if (str_starts_with_ci(rel, str_lit("textures/lights/"))) {
         kind = asset_kind_light;
     }
-    else if (assets_str_starts_with_ci(rel, str_lit("textures/terrain/"))
-          || assets_str_starts_with_ci(rel, str_lit("textures/patterns/"))
-          || assets_str_starts_with_ci(rel, str_lit("textures/tilesets/simple/"))) {
+    else if (str_starts_with_ci(rel, str_lit("textures/terrain/"))
+          || str_starts_with_ci(rel, str_lit("textures/patterns/"))
+          || str_starts_with_ci(rel, str_lit("textures/tilesets/simple/"))) {
         kind = asset_kind_floor;
     }
-    else if (assets_str_starts_with_ci(rel, str_lit("textures/caves/"))) {
+    else if (str_starts_with_ci(rel, str_lit("textures/caves/"))) {
         kind = str_contains_ci(stem, str_lit("wall")) ? asset_kind_wall : asset_kind_floor;
     }
-    else if (assets_str_starts_with_ci(rel, str_lit("textures/materials/"))) {
-        kind = assets_str_ends_with_ci(stem, str_lit("_border"))
+    else if (str_starts_with_ci(rel, str_lit("textures/materials/"))) {
+        kind = str_ends_with_ci(stem, str_lit("_border"))
             ? asset_kind_path : asset_kind_floor;
     }
 
@@ -154,7 +152,7 @@ struct scan_pack_meta
 {
     struct strbuf pool;
     arr(struct scan_path_meta) items;
-    struct htable map; // assets_str_key(rel_lower) -> item_ix + 1
+    struct htable map; // assets_uri_id(rel_lower) -> item_ix + 1
 };
 
 static void scan_pack_meta_free(struct scan_pack_meta *m)
@@ -166,11 +164,9 @@ static void scan_pack_meta_free(struct scan_pack_meta *m)
     htable_free(&m->map);
 }
 
-static void scan_norm_dd_rel(
-        struct str raw, struct str pack_prefix, struct strbuf *out)
+static void scan_norm_slashes(struct str raw, struct strbuf *out)
 {
     strbuf_clear(out);
-    raw = str_strip_prefix(raw, str_lit("res://"));
     strbuf_reserve(out, raw.len + 1U);
 
     bool prev_slash = true;
@@ -180,73 +176,74 @@ static void scan_norm_dd_rel(
         prev_slash = (c == '/');
         strbuf_push(out, c);
     }
+}
+
+static void scan_norm_dd_rel(
+        struct str raw, struct str pack_prefix, struct strbuf *out)
+{
+    scan_norm_slashes(str_strip_prefix(raw, str_lit("res://")), out);
 
     struct str s = strbuf_str(out);
-    if (pack_prefix.len && assets_str_starts_with_ci(s, pack_prefix)) {
+    if (pack_prefix.len && str_starts_with_ci(s, pack_prefix)) {
         strbuf_erase(out, 0, pack_prefix.len);
         return;
     }
 
-    if (!assets_str_starts_with_ci(s, str_lit("packs/"))) return;
+    if (!str_starts_with_ci(s, str_lit("packs/"))) return;
     struct str_split cut = str_cut_char(str_drop_head(s, 6U), '/');
     if (!cut.ok) return;
 
     struct str rest = cut.tail;
-    if (assets_str_starts_with_ci(rest, str_lit("textures/"))
-     || assets_str_starts_with_ci(rest, str_lit("data/"))
+    if (str_starts_with_ci(rest, str_lit("textures/"))
+     || str_starts_with_ci(rest, str_lit("data/"))
      || str_eq_ci(rest, str_lit("pack.json"))
      || str_eq_ci(rest, str_lit("preview.png"))
-     || assets_str_starts_with_ci(rest, str_lit("thumbnails/"))) {
+     || str_starts_with_ci(rest, str_lit("thumbnails/"))) {
         size_t drop = (size_t) (rest.str - s.str);
         strbuf_erase(out, 0, drop);
     }
+}
+
+static size_t scan_meta_lookup(const struct scan_pack_meta *m, struct str rel_lower)
+{
+    if (!rel_lower.len || !m->items.len) return SIZE_MAX;
+    struct htable_ret r = htable_get(&m->map, assets_uri_id(rel_lower));
+    if (!r.ok) return SIZE_MAX;
+
+    size_t ix = (size_t) (r.value - 1U);
+    const struct scan_path_meta *it = &m->items.v[ix];
+    if (str_eq(make_str(m->pool.str + it->key_off, it->key_len), rel_lower))
+        return ix;
+
+    for (size_t i = 0; i < m->items.len; ++i) {
+        it = &m->items.v[i];
+        if (str_eq(make_str(m->pool.str + it->key_off, it->key_len), rel_lower))
+            return i;
+    }
+    return SIZE_MAX;
 }
 
 static struct scan_path_meta *scan_meta_upsert(
         struct scan_pack_meta *m, struct str rel_lower)
 {
     if (!rel_lower.len) return nullptr;
-    uint64_t key = assets_str_key(rel_lower);
-    struct htable_ret r = htable_get(&m->map, key);
-    if (r.ok) {
-        uint32_t ix = (uint32_t) (r.value - 1U);
-        struct scan_path_meta *it = &m->items.v[ix];
-        if (str_eq(make_str(m->pool.str + it->key_off, it->key_len), rel_lower))
-            return it;
-        for (size_t i = 0; i < m->items.len; ++i) {
-            it = &m->items.v[i];
-            if (str_eq(make_str(m->pool.str + it->key_off, it->key_len), rel_lower))
-                return it;
-        }
-    }
+    size_t ix = scan_meta_lookup(m, rel_lower);
+    if (ix != SIZE_MAX) return &m->items.v[ix];
 
     uint32_t off = (uint32_t) m->pool.len;
     strbuf_append(&m->pool, rel_lower);
     struct scan_path_meta *it = arr_add(&m->items);
     it->key_off = off;
     it->key_len = (uint32_t) rel_lower.len;
-    (void) htable_put(&m->map, key, (uint64_t) m->items.len);
+    (void) htable_put(&m->map, assets_uri_id(rel_lower), (uint64_t) m->items.len);
     return it;
 }
 
 static const struct scan_path_meta *scan_meta_find(
         const struct scan_pack_meta *m, struct str rel_lower)
 {
-    if (!rel_lower.len || !m->items.len) return nullptr;
-    struct htable_ret r = htable_get(&m->map, assets_str_key(rel_lower));
-    if (!r.ok) return nullptr;
-
-    uint32_t ix = (uint32_t) (r.value - 1U);
-    const struct scan_path_meta *it = &m->items.v[ix];
-    if (str_eq(make_str(m->pool.str + it->key_off, it->key_len), rel_lower))
-        return it;
-
-    for (size_t i = 0; i < m->items.len; ++i) {
-        it = &m->items.v[i];
-        if (str_eq(make_str(m->pool.str + it->key_off, it->key_len), rel_lower))
-            return it;
-    }
-    return nullptr;
+    size_t ix = scan_meta_lookup(m, rel_lower);
+    return ix != SIZE_MAX ? &m->items.v[ix] : nullptr;
 }
 
 static void scan_meta_add_tag(
@@ -297,17 +294,24 @@ static const struct assets_pck_entry *scan_find_pack_json(
         const struct assets_pck *pck, struct strbuf *prefix_out)
 {
     strbuf_clear(prefix_out);
-    const struct assets_pck_entry *exact = assets_pck_find(pck, str_lit("pack.json"));
-    if (exact) return exact;
+    const struct assets_pck_entry *fallback = nullptr;
+    locus_cleanup(strbuf_free) struct strbuf norm = {0};
+    locus_cleanup(strbuf_free) struct strbuf fallback_prefix = {0};
 
     for (size_t i = 0; i < pck->entries.len; ++i) {
-        struct str p = assets_pck_entry_path(pck, &pck->entries.v[i]);
-        if (str_eq_ci(p, str_lit("pack.json"))) return &pck->entries.v[i];
-        if (!assets_str_ends_with_ci(p, str_lit("/pack.json"))) continue;
-        strbuf_set(prefix_out, str_drop_tail(p, 9U));
-        return &pck->entries.v[i];
+        const struct assets_pck_entry *pe = &pck->entries.v[i];
+        scan_norm_slashes(assets_pck_entry_path(pck, pe), &norm);
+        struct str p = strbuf_str(&norm);
+
+        if (str_eq_ci(p, str_lit("pack.json"))) return pe;
+        if (!fallback && str_ends_with_ci(p, str_lit("/pack.json"))) {
+            fallback = pe;
+            strbuf_set(&fallback_prefix, str_drop_tail(p, 9U));
+        }
     }
-    return nullptr;
+
+    if (fallback) strbuf_set(prefix_out, strbuf_str(&fallback_prefix));
+    return fallback;
 }
 
 static void scan_parse_pack_json(
@@ -329,7 +333,7 @@ static void scan_parse_pack_json(
             if (json_get_str(&doc, root, str_lit("version"), &s)) strbuf_set(&hdr->version, str_trim(s));
 
             json_node_t ov = json_obj_get(&doc, root, str_lit("custom_color_overrides"));
-            if (ov != json_node_nil && json_type(&doc, ov) == json_obj) {
+            if (json_type(&doc, ov) == json_obj) {
                 (void) json_get_bool(&doc, ov, str_lit("enabled"), &hdr->color.enabled);
                 double val = 0.0;
                 if (json_get_f64(&doc, ov, str_lit("min_redness"), &val) && isfinite(val))
@@ -348,11 +352,18 @@ static void scan_parse_pack_json(
 
 struct scan_tag_set_map
 {
-    arr(struct str) tag_lower;
+    arr(struct assets_str_ref) tag_lower;
     arr(arr(struct str)) sets;
     struct strbuf pool;
     struct htable by_tag;
 };
+
+static inline struct str scan_tag_set_str(
+        const struct scan_tag_set_map *m, size_t ix)
+{
+    struct assets_str_ref ref = m->tag_lower.v[ix];
+    return make_str(m->pool.str + ref.off, ref.len);
+}
 
 static void scan_tag_set_map_free(struct scan_tag_set_map *m)
 {
@@ -366,12 +377,12 @@ static void scan_tag_set_map_free(struct scan_tag_set_map *m)
 
 static size_t scan_tag_set_find(const struct scan_tag_set_map *m, struct str lower)
 {
-    struct htable_ret r = htable_get(&m->by_tag, assets_str_key(lower));
+    struct htable_ret r = htable_get(&m->by_tag, assets_uri_id(lower));
     if (!r.ok) return SIZE_MAX;
     size_t ix = (size_t) (r.value - 1U);
-    if (str_eq(m->tag_lower.v[ix], lower)) return ix;
+    if (str_eq(scan_tag_set_str(m, ix), lower)) return ix;
     for (size_t i = 0; i < m->tag_lower.len; ++i) {
-        if (str_eq(m->tag_lower.v[i], lower)) return i;
+        if (str_eq(scan_tag_set_str(m, i), lower)) return i;
     }
     return SIZE_MAX;
 }
@@ -397,12 +408,14 @@ static void scan_parse_tag_sets(
             strbuf_to_lower(&lower);
             size_t ix = scan_tag_set_find(map, strbuf_str(&lower));
             if (ix == SIZE_MAX) {
-                size_t off = map->pool.len;
+                uint32_t off = (uint32_t) map->pool.len;
                 strbuf_append(&map->pool, strbuf_str(&lower));
                 ix = map->tag_lower.len;
-                arr_push(&map->tag_lower, make_str(map->pool.str + off, lower.len));
+                arr_push(&map->tag_lower, (struct assets_str_ref) {
+                    .off = off, .len = (uint32_t) lower.len,
+                });
                 arr_add(&map->sets);
-                (void) htable_put(&map->by_tag, assets_str_key(strbuf_str(&lower)), ix + 1U);
+                (void) htable_put(&map->by_tag, assets_uri_id(strbuf_str(&lower)), ix + 1U);
             }
             arr_push(&map->sets.v[ix], set_name);
         }
@@ -475,9 +488,9 @@ static void scan_parse_dd_colorables(
         scan_norm_dd_rel(assets_pck_entry_path(pck, pe), prefix, &norm);
         struct str np = strbuf_str(&norm);
 
-        bool is_wall = assets_str_starts_with_ci(np, str_lit("data/walls/"))
+        bool is_wall = str_starts_with_ci(np, str_lit("data/walls/"))
                     && path_has_ext(np, str_lit("dungeondraft_wall"));
-        bool is_tile = assets_str_starts_with_ci(np, str_lit("data/tilesets/"))
+        bool is_tile = str_starts_with_ci(np, str_lit("data/tilesets/"))
                     && path_has_ext(np, str_lit("dungeondraft_tileset"));
         if (!is_wall && !is_tile) continue;
 

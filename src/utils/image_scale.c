@@ -82,14 +82,7 @@ static bool image_probe_jpeg(const uint8_t *b, size_t len, struct image_info *ou
     if (w <= 0 || h <= 0 || !image_calc_bytes((uint32_t) w, (uint32_t) h, nullptr))
         goto out;
 
-    int units = tj3Get(tj, TJPARAM_DENSITYUNITS);
-    int dx = tj3Get(tj, TJPARAM_XDENSITY);
-    int dy = tj3Get(tj, TJPARAM_YDENSITY);
-    if (units == 1 || units == 2) {
-        double mul = (units == 2) ? 2.54 : 1.0;
-        if (dx > 0) out->dpi_x = (uint32_t) lround((double) dx * mul);
-        if (dy > 0) out->dpi_y = (uint32_t) lround((double) dy * mul);
-    }
+    image_jpeg_read_dpi(tj, &out->dpi_x, &out->dpi_y);
 
     out->format = image_format_jpeg;
     out->w = (uint32_t) w;
@@ -173,8 +166,8 @@ static struct image_span image_box_span(
 
 static inline float image_box_weight(uint32_t idx, struct image_span span)
 {
-    double left = (double) idx > span.p0 ? (double) idx : span.p0;
-    double right = (double) (idx + 1) < span.p1 ? (double) (idx + 1) : span.p1;
+    double left = locus_max((double) idx, span.p0);
+    double right = locus_min((double) (idx + 1), span.p1);
     return right > left ? (float) (right - left) : 0.0f;
 }
 
@@ -192,11 +185,10 @@ static void image_downscale_horiz_row(
             float w = image_box_weight(sx, span);
             if (w <= 0.0f) continue;
 
-            float a = (float) src_row[sx].a / 255.0f;
-            acc[0] += srgb_u8_to_linear(src_row[sx].r) * a * w;
-            acc[1] += srgb_u8_to_linear(src_row[sx].g) * a * w;
-            acc[2] += srgb_u8_to_linear(src_row[sx].b) * a * w;
-            acc[3] += a * w;
+            float lin[4] = {0};
+            rgba_to_linear_premul(src_row[sx], lin);
+            for (size_t c = 0; c < 4; ++c)
+                acc[c] += lin[c] * w;
             w_sum += w;
         }
 

@@ -38,7 +38,7 @@ static_assert(sizeof(struct assets_idx_hdr) % 8 == 0);
 struct assets_link
 {
     asset_id target;
-    uint8_t kind; // enum asset_link_kind
+    enum asset_link_kind kind;
     uint8_t _pad[7];
 };
 static_assert(sizeof(struct assets_link) == 16);
@@ -85,8 +85,8 @@ struct assets_entry_rec
     uint32_t w, h;
     uint32_t tag_off, tag_len;
     uint32_t link_off, link_len;
-    uint8_t kind;  // enum asset_kind
-    uint8_t flags; // enum asset_flags
+    enum asset_kind kind;
+    enum asset_flags flags;
     uint8_t _pad[2];
 };
 static_assert(sizeof(struct assets_entry_rec) == 88);
@@ -118,8 +118,7 @@ struct assets_catalog
     struct htable tag_by_name;            // lowercase tag str_hash -> tag_ix + 1
     arr(struct assets_range) tag_ranges;  // tag_ix -> range in tag_postings
     arr(uint32_t) tag_postings;           // Inverted CSR index: entry indices per tag
-    uint32_t kind_counts[asset_kind_len]; // Cached per-kind counts
-    arr(uint8_t) pack_disabled;           // Overlaid from assets.cfg (no mmap writes)
+    struct bits pack_disabled;            // Overlaid from assets.cfg (no mmap writes)
 };
 
 // Mutable builder used during scanning before emitting a binary assets.idx image
@@ -151,6 +150,21 @@ void assets_catalog_apply_cfg(struct assets_catalog *, const struct assets_cfg *
     assert(cat && cat->pool);
     assert(ref.off <= cat->pool_len && ref.len <= cat->pool_len - ref.off);
     return make_str(cat->pool + ref.off, ref.len);
+}
+
+[[nodiscard]] static inline struct str assets_builder_str(
+        const struct assets_catalog_builder *b, struct assets_str_ref ref)
+{
+    if (!ref.len) return str_nil();
+    assert(b && b->pool.str);
+    assert(ref.off <= b->pool.len && ref.len <= b->pool.len - ref.off);
+    return make_str(b->pool.str + ref.off, ref.len);
+}
+
+[[nodiscard]] static inline bool assets_catalog_pack_disabled(
+        const struct assets_catalog *cat, uint32_t pix)
+{
+    return cat && bits_has(&cat->pack_disabled, pix);
 }
 
 [[nodiscard]] const struct assets_entry_rec *assets_catalog_find(

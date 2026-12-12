@@ -62,6 +62,7 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] struct str str_trim_right_char(struct str s, char c);
 [[nodiscard]] struct str str_strip_prefix(struct str s, struct str prefix);
 [[nodiscard]] struct str str_strip_suffix(struct str s, struct str suffix);
+[[nodiscard]] struct str str_strip_suffix_ci(struct str s, struct str suffix);
 
 // comparison, search, & hashing
 [[nodiscard]] int str_cmp(struct str lhs, struct str rhs);
@@ -70,7 +71,9 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] bool str_eq_ci(struct str lhs, struct str rhs);
 
 [[nodiscard]] bool str_starts_with(struct str s, struct str prefix);
+[[nodiscard]] bool str_starts_with_ci(struct str s, struct str prefix);
 [[nodiscard]] bool str_ends_with(struct str s, struct str suffix);
+[[nodiscard]] bool str_ends_with_ci(struct str s, struct str suffix);
 [[nodiscard]] bool str_contains(struct str s, struct str needle);
 [[nodiscard]] bool str_contains_ci(struct str s, struct str needle);
 [[nodiscard]] inline bool str_has_char(struct str s, char c)
@@ -92,6 +95,8 @@ static_assert(sizeof(struct str) == 16);
 {
     return str_hash_seed(hash_init(), s);
 }
+
+[[nodiscard]] hash_val str_hash_ci(struct str s);
 
 #define str_hash_lit(lit) str_hash(str_lit(lit))
 

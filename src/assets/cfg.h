@@ -19,19 +19,21 @@ struct assets_root_cfg
     bool implicit;      // True for ~/.locus/assets
 };
 
+typedef arr(struct strbuf) assets_strbuf_arr;
+
 struct assets_user_tag_cfg
 {
     asset_id id;
     struct strbuf uri;
-    arr(struct strbuf) tags;
+    assets_strbuf_arr tags;
 };
 
 struct assets_cfg
 {
     unit tile_size;
     arr(struct assets_root_cfg) roots;
-    arr(struct strbuf) disabled_packs;
-    arr(struct strbuf) favorite_uris;
+    assets_strbuf_arr disabled_packs;
+    assets_strbuf_arr favorite_uris;
     struct hset *favorites;
     arr(struct assets_user_tag_cfg) user_tags;
     struct htable user_tag_map; // asset_id -> index + 1 in user_tags

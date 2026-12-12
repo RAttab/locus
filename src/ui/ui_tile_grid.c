@@ -26,11 +26,29 @@ static size_t ui_tile_grid_calc_cols(unit avail_w, unit cell_w, unit gap)
     return (size_t) locus_max((avail_w + gap) / step, (unit) 1);
 }
 
+static inline size_t ui_tile_grid_cols(const struct ui_tile_grid *grid)
+{
+    return locus_max(grid->cols, (size_t) 1);
+}
+
+static void ui_tile_grid_clear_hover(struct ui_tile_grid *grid)
+{
+    grid->hovered = 0;
+    grid->hovered_rect = rect_nil();
+}
+
+static uint64_t ui_tile_grid_id_at(const struct ui_tile_grid *grid, size_t idx)
+{
+    if (idx >= grid->count || !grid->ops || !grid->ops->tile_at) return 0;
+    struct ui_tile tile = {0};
+    return grid->ops->tile_at(grid->ctx, idx, &tile) ? tile.id : 0;
+}
+
 static unit ui_tile_grid_content_h(
         const struct ui_tile_grid *grid, size_t cols, unit cell_h)
 {
     if (!grid->count) return 0;
-    size_t rows = (grid->count + cols - 1) / cols;
+    size_t rows = u64_ceil_div(grid->count, cols);
     return (unit) rows * cell_h + (unit) (rows - 1) * grid->s->gap;
 }
 
@@ -85,7 +103,7 @@ static size_t ui_tile_grid_find_index(const struct ui_tile_grid *grid, uint64_t 
 static void ui_tile_grid_ensure_visible(struct ui_tile_grid *grid, size_t idx)
 {
     if (grid->scroll.y.view <= 0 || idx >= grid->count) return;
-    size_t row = idx / locus_max(grid->cols, (size_t) 1);
+    size_t row = idx / ui_tile_grid_cols(grid);
     unit cell_h = ui_tile_grid_cell_h(grid);
     ui_scroll_ensure_visible(&grid->scroll, (unit) row * (cell_h + grid->s->gap), cell_h, true);
 }
@@ -108,20 +126,18 @@ static uint64_t ui_tile_grid_hit(
     unit ry = (cursor.y - vp.y) + grid->scroll.y.off;
     if (rx < 0 || ry < 0) return 0;
 
-    size_t cols = locus_max(grid->cols, (size_t) 1);
+    size_t cols = ui_tile_grid_cols(grid);
     size_t col = (size_t) (rx / pitch_x);
     size_t row = (size_t) (ry / pitch_y);
     if (col >= cols || (rx % pitch_x) >= cell_w || (ry % pitch_y) >= cell_h) return 0;
 
     size_t idx = row * cols + col;
-    if (idx >= grid->count) return 0;
-
-    struct ui_tile tile = {0};
-    if (!grid->ops->tile_at(grid->ctx, idx, &tile) || !tile.id) return 0;
+    uint64_t id = ui_tile_grid_id_at(grid, idx);
+    if (!id) return 0;
 
     if (rect_out)
         *rect_out = rect_intersect(ui_tile_grid_cell_rect(grid, vp, row, col), vp);
-    return tile.id;
+    return id;
 }
 
 
@@ -145,8 +161,7 @@ static void ui_tile_grid_op_render(struct ui_widget *w)
 static void ui_tile_grid_op_deactivate(struct ui_widget *w)
 {
     struct ui_tile_grid *grid = (struct ui_tile_grid *) w;
-    grid->hovered = 0;
-    grid->hovered_rect = rect_nil();
+    ui_tile_grid_clear_hover(grid);
     grid->context_press_id = 0;
     ui_widget_deactivate(&grid->scroll.w);
 }
@@ -155,7 +170,11 @@ static void ui_tile_grid_op_detach(struct ui_widget *w)
 {
     ui_layout_detach_widget(&((struct ui_tile_grid *) w)->scroll.w);
 }
-static void ui_tile_grid_op_free(struct ui_widget *w) { ui_tile_grid_free((struct ui_tile_grid *) w); }
+
+static void ui_tile_grid_op_free(struct ui_widget *w)
+{
+    ui_tile_grid_free((struct ui_tile_grid *) w);
+}
 
 static const struct ui_widget_ops ui_tile_grid_ops = {
     .measure = ui_tile_grid_op_measure,
@@ -206,10 +225,7 @@ void ui_tile_grid_set_count(struct ui_tile_grid *grid, size_t count)
 {
     assert(grid);
     grid->count = count;
-    if (!count) {
-        grid->hovered = 0;
-        grid->hovered_rect = rect_nil();
-    }
+    if (!count) ui_tile_grid_clear_hover(grid);
     if (grid->w.w > 0 && grid->w.h > 0) ui_tile_grid_sync_scroll(grid);
     ui_widget_dirty(grid);
 }
@@ -245,8 +261,17 @@ bool ui_tile_grid_select(struct ui_tile_grid *grid, uint64_t id)
     return true;
 }
 
-uint64_t ui_tile_grid_selected(const struct ui_tile_grid *grid) { assert(grid); return grid->selected; }
-bool ui_tile_grid_activated(const struct ui_tile_grid *grid) { assert(grid); return grid->activated; }
+uint64_t ui_tile_grid_selected(const struct ui_tile_grid *grid)
+{
+    assert(grid);
+    return grid->selected;
+}
+
+bool ui_tile_grid_activated(const struct ui_tile_grid *grid)
+{
+    assert(grid);
+    return grid->activated;
+}
 uint64_t ui_tile_grid_context_id(const struct ui_tile_grid *grid)
 {
     assert(grid);
@@ -268,7 +293,7 @@ struct rect ui_tile_grid_tile_rect(const struct ui_tile_grid *grid, size_t index
     struct rect vp = ui_scroll_viewport(&grid->scroll);
     if (vp.w <= 0 || vp.h <= 0) return rect_nil();
 
-    size_t cols = locus_max(grid->cols, (size_t) 1);
+    size_t cols = ui_tile_grid_cols(grid);
     struct rect r = ui_tile_grid_cell_rect(grid, vp, index / cols, index % cols);
     return rect_intersect(r, vp);
 }
@@ -381,13 +406,25 @@ static size_t ui_tile_grid_step_key(
     case ev_key_left:      { return cur > 0 ? cur - 1 : 0; }
     case ev_key_right:     { return cur + 1 < count ? cur + 1 : count - 1; }
     case ev_key_up:        { return cur >= cols ? cur - cols : cur; }
-    case ev_key_down:      { return (cur / cols < last_row) ? locus_min(cur + cols, count - 1) : cur; }
+    case ev_key_down: {
+        return (cur / cols < last_row) ? locus_min(cur + cols, count - 1) : cur;
+    }
     case ev_key_home:      { return 0; }
     case ev_key_end:       { return count - 1; }
     case ev_key_page_up:   { return cur >= step ? cur - step : (cur % cols); }
-    case ev_key_page_down: { return (cur / cols < last_row) ? locus_min(cur + step, count - 1) : cur; }
+    case ev_key_page_down: {
+        return (cur / cols < last_row) ? locus_min(cur + step, count - 1) : cur;
+    }
     default:               { return SIZE_MAX; }
     }
+}
+
+static uint64_t ui_tile_grid_activate_at(struct ui_tile_grid *grid, size_t idx)
+{
+    uint64_t id = ui_tile_grid_id_at(grid, idx);
+    if (!id) return 0;
+    grid->activated = true;
+    return id;
 }
 
 static uint64_t ui_tile_grid_handle_keys(struct ui_tile_grid *grid)
@@ -399,20 +436,20 @@ static uint64_t ui_tile_grid_handle_keys(struct ui_tile_grid *grid)
     struct rect vp = ui_scroll_viewport(&grid->scroll);
     unit pitch_y = ui_tile_grid_cell_h(grid) + grid->s->gap;
     size_t page_rows = (size_t) locus_max(vp.h / pitch_y, (unit) 1);
-    size_t cols = locus_max(grid->cols, (size_t) 1);
+    size_t cols = ui_tile_grid_cols(grid);
     size_t cur = ui_tile_grid_find_index(grid, grid->selected);
 
     ev_foreach_key(ev) {
         if (ev->state == ev_state_up) continue;
 
-        if (ev->c == ev_key_return || ev->c == ev_key_space) {
-            if (ev->state == ev_state_down && !(ev->mods & ui_shortcut_mod_mask) && cur < grid->count) {
+        bool is_activate = (ev->c == ev_key_return || ev->c == ev_key_space);
+        if (is_activate) {
+            if (ev->state == ev_state_down &&
+                !(ev->mods & ui_shortcut_mod_mask) &&
+                cur < grid->count) {
                 ev_consume_key(ev);
-                struct ui_tile tile = {0};
-                if (grid->ops->tile_at(grid->ctx, cur, &tile) && tile.id) {
-                    grid->activated = true;
-                    ret = tile.id;
-                }
+                uint64_t id = ui_tile_grid_activate_at(grid, cur);
+                if (id) ret = id;
             }
             continue;
         }
@@ -423,11 +460,11 @@ static uint64_t ui_tile_grid_handle_keys(struct ui_tile_grid *grid)
         if (next == SIZE_MAX) continue;
 
         ev_consume_key(ev);
-        struct ui_tile tile = {0};
-        if (!grid->ops->tile_at(grid->ctx, next, &tile) || !tile.id) continue;
+        uint64_t id = ui_tile_grid_id_at(grid, next);
+        if (!id) continue;
 
         cur = next;
-        ret = grid->selected = tile.id;
+        ret = grid->selected = id;
         ui_tile_grid_ensure_visible(grid, next);
     }
 
@@ -441,8 +478,7 @@ uint64_t ui_tile_grid_event(struct ui_tile_grid *grid)
     grid->context_id = 0;
 
     if (!ui_widget_active(grid)) {
-        grid->hovered = 0;
-        grid->hovered_rect = rect_nil();
+        ui_tile_grid_clear_hover(grid);
         grid->context_press_id = 0;
         ui_capture_release(grid);
         return 0;
@@ -454,10 +490,8 @@ uint64_t ui_tile_grid_event(struct ui_tile_grid *grid)
     struct rect vp = ui_scroll_viewport(&grid->scroll);
     if (ui_widget_hover(grid) && ev_mouse_in(vp))
         grid->hovered = ui_tile_grid_hit(grid, ev_mouse_pos(), &grid->hovered_rect);
-    else {
-        grid->hovered = 0;
-        grid->hovered_rect = rect_nil();
-    }
+    else
+        ui_tile_grid_clear_hover(grid);
 
     uint64_t btn_ret = ui_tile_grid_handle_buttons(grid);
     uint64_t key_ret = ui_tile_grid_handle_keys(grid);
@@ -468,42 +502,6 @@ uint64_t ui_tile_grid_event(struct ui_tile_grid *grid)
 // -----------------------------------------------------------------------------
 // render
 // -----------------------------------------------------------------------------
-
-static void ui_tile_grid_render_checker(
-        render_layer layer, struct rect preview, const struct ui_tile_grid_style *s)
-{
-    if (preview.w <= 0 || preview.h <= 0) return;
-
-    unit cell = locus_max(s->checker_sz, (locus_max(preview.w, preview.h) + 7) / 8);
-
-    render_clip_push(preview);
-    render_rect(layer, preview, (struct render_rect_opts) { .fill = s->checker_b });
-    for (unit cy = 0; cy < preview.h; cy += cell) {
-        unit row = (cy / cell) & 1;
-        for (unit cx = row * cell; cx < preview.w; cx += cell * 2) {
-            render_rect(layer, make_rect(preview.x + cx, preview.y + cy, cell, cell),
-                    (struct render_rect_opts) { .fill = s->checker_a });
-        }
-    }
-    render_clip_pop();
-}
-
-static struct rect ui_tile_grid_fit_tex(
-        struct rect preview, uint32_t src_w, uint32_t src_h)
-{
-    if (!src_w || !src_h) return preview;
-
-    double sx = (double) preview.w / (double) src_w;
-    double sy = (double) preview.h / (double) src_h;
-    double scale = locus_min(1.0, locus_min(sx, sy));
-
-    unit dw = locus_bound((unit) llround((double) src_w * scale), (unit) 1, preview.w);
-    unit dh = locus_bound((unit) llround((double) src_h * scale), (unit) 1, preview.h);
-    return make_rect(
-            preview.x + (preview.w - dw) / 2,
-            preview.y + (preview.h - dh) / 2,
-            dw, dh);
-}
 
 static void ui_tile_grid_render_badges(
         render_layer layer_bg,
@@ -545,10 +543,14 @@ static void ui_tile_grid_render_preview(
 {
     if (preview.w <= 0 || preview.h <= 0) return;
 
-    if (tile->checker) ui_tile_grid_render_checker(layer_base + 1, preview, s);
+    if (tile->checker) {
+        unit cell = locus_max(
+                s->checker_sz, (unit) u64_ceil_div((uint64_t) locus_max(preview.w, preview.h), 8));
+        ui_widget_render_checker(layer_base + 1, preview, cell, s->checker_a, s->checker_b);
+    }
 
     if (tile->tex) {
-        struct rect dst = ui_tile_grid_fit_tex(preview, tile->src_w, tile->src_h);
+        struct rect dst = ui_rect_fit_center(preview, tile->src_w, tile->src_h);
         struct uv uv = uv_is_nil(tile->uv) ? uv_top_down() : tile->uv;
         render_tex(layer_base + 2, tile->tex, dst, (struct render_tex_opts) {
             .tint = rgba_white(),
@@ -615,8 +617,8 @@ static void ui_tile_grid_render_rows(
     bool grid_hover = ui_widget_hover(grid) && ev_mouse_in(vp);
     unit cell_h = ui_tile_grid_cell_h(grid);
     unit pitch_y = cell_h + grid->s->gap;
-    size_t cols = locus_max(grid->cols, (size_t) 1);
-    size_t total_rows = (grid->count + cols - 1) / cols;
+    size_t cols = ui_tile_grid_cols(grid);
+    size_t total_rows = u64_ceil_div(grid->count, cols);
     size_t first_row = (size_t) (grid->scroll.y.off / pitch_y);
 
     render_clip_push(vp);
@@ -661,7 +663,8 @@ void ui_tile_grid_render(struct ui_tile_grid *grid)
                 (unit) llround((double) vp.w * (double) grid->load_progress),
                 (unit) 0, vp.w);
         if (bar_w > 0) {
-            render_rect(layer_base + 4, make_rect(vp.x, vp.y, bar_w, locus_min(s->progress_h, vp.h)),
+            struct rect bar_r = make_rect(vp.x, vp.y, bar_w, locus_min(s->progress_h, vp.h));
+            render_rect(layer_base + 4, bar_r,
                     (struct render_rect_opts) { .fill = s->progress_fg });
         }
     }

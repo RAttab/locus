@@ -8,6 +8,25 @@
 // internal helpers
 // -----------------------------------------------------------------------------
 
+static void assets_strbuf_arr_free(assets_strbuf_arr *a)
+{
+    for (size_t i = 0; i < a->len; ++i)
+        strbuf_free(&a->v[i]);
+    arr_free(a);
+}
+
+static struct assets_root_cfg assets_root_cfg_clone(
+        const struct assets_root_cfg *r, bool implicit)
+{
+    return (struct assets_root_cfg) {
+        .id = strbuf_clone(&r->id),
+        .path = strbuf_clone(&r->path),
+        .default_kind = r->default_kind,
+        .enabled = r->enabled,
+        .implicit = implicit,
+    };
+}
+
 static void assets_root_cfg_free(struct assets_root_cfg *r)
 {
     if (!r) return;
@@ -20,9 +39,7 @@ static void assets_user_tag_cfg_free(struct assets_user_tag_cfg *u)
 {
     if (!u) return;
     strbuf_free(&u->uri);
-    for (size_t i = 0; i < u->tags.len; ++i)
-        strbuf_free(&u->tags.v[i]);
-    arr_free(&u->tags);
+    assets_strbuf_arr_free(&u->tags);
     *u = (struct assets_user_tag_cfg) {0};
 }
 
@@ -39,14 +56,7 @@ static void assets_cfg_upsert_root(
 {
     size_t ix = assets_cfg_find_root(cfg, strbuf_str(&root->id));
     if (ix == SIZE_MAX) {
-        struct assets_root_cfg copy = {
-            .id = strbuf_clone(&root->id),
-            .path = strbuf_clone(&root->path),
-            .default_kind = root->default_kind,
-            .enabled = root->enabled,
-            .implicit = root->implicit,
-        };
-        arr_push(&cfg->roots, copy);
+        arr_push(&cfg->roots, assets_root_cfg_clone(root, root->implicit));
         return;
     }
 
@@ -76,13 +86,7 @@ static void assets_cfg_preserve_implicit(
     if (dst->roots.len)
         memmove(dst->roots.v + 1, dst->roots.v, dst->roots.len * sizeof(*dst->roots.v));
     dst->roots.len++;
-    dst->roots.v[0] = (struct assets_root_cfg) {
-        .id = strbuf_clone(&imp->id),
-        .path = strbuf_clone(&imp->path),
-        .default_kind = imp->default_kind,
-        .enabled = imp->enabled,
-        .implicit = true,
-    };
+    dst->roots.v[0] = assets_root_cfg_clone(imp, true);
 }
 
 
@@ -176,15 +180,6 @@ static bool assets_cfg_read_favorites(struct reader *in, struct assets_cfg *cfg)
     return reader_ok(in) && reader_close(in);
 }
 
-typedef typeof(((struct assets_user_tag_cfg *) nullptr)->tags) assets_tag_arr;
-
-static void assets_cfg_free_tag_arr(assets_tag_arr *tags)
-{
-    for (size_t i = 0; i < tags->len; ++i)
-        strbuf_free(&tags->v[i]);
-    arr_free(tags);
-}
-
 static bool assets_cfg_read_asset_tags(struct reader *in, struct assets_cfg *cfg)
 {
     if (!reader_more(in)) {
@@ -199,7 +194,7 @@ static bool assets_cfg_read_asset_tags(struct reader *in, struct assets_cfg *cfg
         return false;
     }
 
-    locus_cleanup(assets_cfg_free_tag_arr) assets_tag_arr bufs = {0};
+    locus_cleanup(assets_strbuf_arr_free) assets_strbuf_arr bufs = {0};
     locus_cleanup(strbuf_free) struct strbuf tag = {0};
     while (reader_more(in)) {
         if (!reader_str(in, &tag)) return false;
@@ -383,13 +378,8 @@ void assets_cfg_free(struct assets_cfg *cfg)
         assets_root_cfg_free(&cfg->roots.v[i]);
     arr_free(&cfg->roots);
 
-    for (size_t i = 0; i < cfg->disabled_packs.len; ++i)
-        strbuf_free(&cfg->disabled_packs.v[i]);
-    arr_free(&cfg->disabled_packs);
-
-    for (size_t i = 0; i < cfg->favorite_uris.len; ++i)
-        strbuf_free(&cfg->favorite_uris.v[i]);
-    arr_free(&cfg->favorite_uris);
+    assets_strbuf_arr_free(&cfg->disabled_packs);
+    assets_strbuf_arr_free(&cfg->favorite_uris);
 
     hset_free(cfg->favorites);
 
@@ -467,15 +457,21 @@ bool assets_cfg_save_mem(const struct assets_cfg *cfg, struct strbuf *out)
     return config_commit(&c);
 }
 
+static size_t assets_cfg_find_disabled_pack(
+        const struct assets_cfg *cfg, struct str pack_id)
+{
+    if (str_empty(pack_id)) return SIZE_MAX;
+    for (size_t i = 0; i < cfg->disabled_packs.len; ++i) {
+        if (str_eq(strbuf_str(&cfg->disabled_packs.v[i]), pack_id))
+            return i;
+    }
+    return SIZE_MAX;
+}
+
 bool assets_cfg_is_pack_disabled(const struct assets_cfg *cfg, struct str pack_id)
 {
     assert(cfg);
-    if (str_empty(pack_id)) return false;
-    for (size_t i = 0; i < cfg->disabled_packs.len; ++i) {
-        if (str_eq(strbuf_str(&cfg->disabled_packs.v[i]), pack_id))
-            return true;
-    }
-    return false;
+    return assets_cfg_find_disabled_pack(cfg, pack_id) != SIZE_MAX;
 }
 
 void assets_cfg_set_pack_disabled(
@@ -484,14 +480,7 @@ void assets_cfg_set_pack_disabled(
     assert(cfg);
     if (str_empty(pack_id)) return;
 
-    size_t ix = SIZE_MAX;
-    for (size_t i = 0; i < cfg->disabled_packs.len; ++i) {
-        if (str_eq(strbuf_str(&cfg->disabled_packs.v[i]), pack_id)) {
-            ix = i;
-            break;
-        }
-    }
-
+    size_t ix = assets_cfg_find_disabled_pack(cfg, pack_id);
     if (disabled && ix == SIZE_MAX) {
         arr_push(&cfg->disabled_packs, strbuf_from(pack_id));
     }
@@ -527,7 +516,7 @@ void assets_cfg_set_user_tags(
 {
     assert(cfg && id != asset_id_nil);
 
-    locus_cleanup(assets_cfg_free_tag_arr) assets_tag_arr clean = {0};
+    locus_cleanup(assets_strbuf_arr_free) assets_strbuf_arr clean = {0};
     for (size_t i = 0; i < len; ++i) {
         struct str t = str_trim(tags[i]);
         if (str_empty(t)) continue;
@@ -553,7 +542,7 @@ void assets_cfg_set_user_tags(
     if (r.ok) {
         struct assets_user_tag_cfg *u = &cfg->user_tags.v[r.value - 1U];
         if (!str_empty(uri)) strbuf_set(&u->uri, uri);
-        assets_cfg_free_tag_arr(&u->tags);
+        assets_strbuf_arr_free(&u->tags);
         u->tags = clean;
         clean = (typeof(clean)) {0};
         return;

@@ -58,6 +58,17 @@ static const struct ui_modal_ops ux_assets_tags_modal_ops = {
     .event = ux_assets_tags_modal_event,
 };
 
+struct ux_assets_preview_meta
+{
+    enum asset_kind kind;
+    uint32_t w, h;
+    struct strbuf line_name;
+    struct strbuf line_dim;
+    struct strbuf line_pack;
+    struct strbuf line_tags;
+    struct strbuf line_links;
+};
+
 struct ux_assets
 {
     struct assets_db *db;
@@ -100,6 +111,9 @@ struct ux_assets
         sys_ts hover_since;
         bool active;
         struct rect card_rect;
+        struct dim art_dim;
+        struct assets_tex tex;
+        struct ux_assets_preview_meta meta;
     } preview;
 
     struct

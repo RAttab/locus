@@ -335,7 +335,7 @@ static void ui_color_render_bar(
         bool checker)
 {
     if (checker)
-        ui_color_render_checker(layer_bg + 1, bar, s->checker_sz, s->checker_a, s->checker_b);
+        ui_widget_render_checker(layer_bg + 1, bar, s->checker_sz, s->checker_a, s->checker_b);
     render_mesh(layer_bg + 2, &ui_color_pop.mesh, (struct render_mesh_opts) { .color = rgba_nil() });
     render_rect(layer_bg + 2, bar, (struct render_rect_opts) {
         .stroke = ui_st.border.base,

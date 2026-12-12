@@ -188,6 +188,38 @@ void ui_widget_render_focus(render_layer layer, const void *elem, float radius)
     });
 }
 
+void ui_widget_render_checker(
+        render_layer layer, struct rect r, unit cell, struct rgba a, struct rgba b)
+{
+    if (r.w <= 0 || r.h <= 0 || cell <= 0) return;
+
+    render_clip_push(r);
+    render_rect(layer, r, (struct render_rect_opts) { .fill = b });
+    for (unit y = 0; y < r.h; y += cell) {
+        unit row = (y / cell) & 1;
+        for (unit x = row * cell; x < r.w; x += cell * 2) {
+            render_rect(layer, make_rect(r.x + x, r.y + y, cell, cell),
+                    (struct render_rect_opts) { .fill = a });
+        }
+    }
+    render_clip_pop();
+}
+
+struct rect ui_rect_fit_center(struct rect box, uint32_t src_w, uint32_t src_h)
+{
+    if (box.w <= 0 || box.h <= 0) return rect_nil();
+    if (!src_w || !src_h) return box;
+
+    uint32_t dw = 0, dh = 0;
+    image_fit_size(src_w, src_h, (uint32_t) box.w, (uint32_t) box.h, &dw, &dh);
+    if (!dw || !dh) return box;
+
+    return make_rect(
+            box.x + (box.w - (unit) dw) / 2,
+            box.y + (box.h - (unit) dh) / 2,
+            (unit) dw, (unit) dh);
+}
+
 void ui_widget_render_icon(
         render_layer layer,
         enum icon_id icon,

@@ -111,16 +111,24 @@ static void assets_clone_scan_cfg(
 {
     *dst = (struct assets_cfg) { .tile_size = src->tile_size };
     arr_reserve(&dst->roots, src->roots.len);
-    for (size_t i = 0; i < src->roots.len; ++i) {
-        const struct assets_root_cfg *r = &src->roots.v[i];
-        arr_push(&dst->roots, (struct assets_root_cfg) {
-            .id = strbuf_clone(&r->id),
-            .path = strbuf_clone(&r->path),
-            .default_kind = r->default_kind,
-            .enabled = r->enabled,
-            .implicit = r->implicit,
-        });
-    }
+    for (size_t i = 0; i < src->roots.len; ++i)
+        arr_push(&dst->roots, assets_root_cfg_clone(&src->roots.v[i], src->roots.v[i].implicit));
+}
+
+static void assets_db_cancel_scan(struct assets_db *db)
+{
+    if (!db->scan) return;
+    assets_scan_job_free(db->scan);
+    db->scan = nullptr;
+}
+
+static void assets_db_commit_catalog(
+        struct assets_db *db, struct assets_catalog next)
+{
+    assets_catalog_free(&db->catalog);
+    db->catalog = next;
+    assets_catalog_apply_cfg(&db->catalog, &db->cfg);
+    db->gen++;
 }
 
 static void assets_record_scan_stats(
@@ -175,8 +183,7 @@ struct assets_db *assets_db_alloc(struct assets_db_opts opts)
 void assets_db_free(struct assets_db *db)
 {
     if (!db) return;
-    assets_scan_job_free(db->scan);
-    db->scan = nullptr;
+    assets_db_cancel_scan(db);
     assets_cache_free(&db->cache);
     assets_catalog_free(&db->catalog);
     assets_cfg_free(&db->cfg);
@@ -204,11 +211,8 @@ bool assets_db_poll(struct assets_db *db)
 
     bool swapped = false;
     if (job->ok) {
-        assets_catalog_free(&db->catalog);
-        db->catalog = job->result;
+        assets_db_commit_catalog(db, job->result);
         job->result = (struct assets_catalog) {0};
-        assets_catalog_apply_cfg(&db->catalog, &db->cfg);
-        db->gen++;
         swapped = true;
     }
 
@@ -225,10 +229,7 @@ uint32_t assets_db_gen(const struct assets_db *db)
 void assets_db_scan_async(struct assets_db *db)
 {
     assert(db);
-    if (db->scan) {
-        assets_scan_job_free(db->scan);
-        db->scan = nullptr;
-    }
+    assets_db_cancel_scan(db);
 
     struct assets_scan_job *job = mem_alloc_t(job);
     assets_clone_scan_cfg(&job->cfg, &db->cfg);
@@ -249,10 +250,7 @@ void assets_db_scan_async(struct assets_db *db)
 bool assets_db_scan_sync(struct assets_db *db)
 {
     assert(db);
-    if (db->scan) {
-        assets_scan_job_free(db->scan);
-        db->scan = nullptr;
-    }
+    assets_db_cancel_scan(db);
 
     struct assets_scan_ctx ctx = {0};
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
@@ -270,10 +268,7 @@ bool assets_db_scan_sync(struct assets_db *db)
         return false;
     }
 
-    assets_catalog_free(&db->catalog);
-    db->catalog = next;
-    assets_catalog_apply_cfg(&db->catalog, &db->cfg);
-    db->gen++;
+    assets_db_commit_catalog(db, next);
     return true;
 }
 
@@ -414,7 +409,7 @@ bool assets_db_pack_at(
         .disk_path = assets_catalog_str(&db->catalog, p->disk_path),
         .entry_count = p->entry_count,
         .is_pack_file = p->is_pack_file != 0,
-        .disabled = db->catalog.pack_disabled.len > ix && db->catalog.pack_disabled.v[ix] != 0,
+        .disabled = assets_catalog_pack_disabled(&db->catalog, (uint32_t) ix),
     };
     return true;
 }

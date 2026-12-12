@@ -36,7 +36,7 @@ into `.rodata`) in a single portable executable.
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
 │   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts, icons, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
-│   └── utils/             # Containers, mmap I/O, S-expr config, image, RNG, str
+│   └── utils/             # Containers, mmap I/O, S-expr config, JSON, image, RNG, str
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
     ├── corpus/            # Checked-in AFL++ seed corpora per fuzz case
     └── testing.md         # Testing and fuzzing guidelines
@@ -75,7 +75,7 @@ flowchart TD
     ui --> utils
     engine --> utils
     engine --> res["res/ (#embed into .rodata)"]
-    utils["utils (arr, containers, config, image, fs, str, rng)"] --> common["common (macros & mem_*)"]
+    utils["utils (arr, containers, config, json, image, fs, str, rng)"] --> common["common (macros & mem_*)"]
 ```
 
 > **Note on cyclic coupling**: `engine` owns the frame loop (`engine_loop()`

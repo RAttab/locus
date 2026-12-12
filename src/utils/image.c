@@ -500,6 +500,18 @@ static struct image_buf image_encode_webp(
 // jpeg
 // -----------------------------------------------------------------------------
 
+static void image_jpeg_read_dpi(tjhandle tj, uint32_t *dpi_x, uint32_t *dpi_y)
+{
+    int units = tj3Get(tj, TJPARAM_DENSITYUNITS);
+    int dx = tj3Get(tj, TJPARAM_XDENSITY);
+    int dy = tj3Get(tj, TJPARAM_YDENSITY);
+    if (units != 1 && units != 2) return;
+
+    double mul = (units == 2) ? 2.54 : 1.0;
+    if (dx > 0) *dpi_x = (uint32_t) lround((double) dx * mul);
+    if (dy > 0) *dpi_y = (uint32_t) lround((double) dy * mul);
+}
+
 static struct image image_decode_jpeg(const void *data, size_t len)
 {
     tjhandle tj = tj3Init(TJINIT_DECOMPRESS);
@@ -532,14 +544,7 @@ static struct image image_decode_jpeg(const void *data, size_t len)
         goto out;
     }
 
-    int units = tj3Get(tj, TJPARAM_DENSITYUNITS);
-    int dx = tj3Get(tj, TJPARAM_XDENSITY);
-    int dy = tj3Get(tj, TJPARAM_YDENSITY);
-    if (units == 1 || units == 2) {
-        double mul = (units == 2) ? 2.54 : 1.0;
-        if (dx > 0) img.dpi_x = (uint32_t) lround((double) dx * mul);
-        if (dy > 0) img.dpi_y = (uint32_t) lround((double) dy * mul);
-    }
+    image_jpeg_read_dpi(tj, &img.dpi_x, &img.dpi_y);
 
 out:
     tj3Destroy(tj);

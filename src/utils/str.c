@@ -131,6 +131,11 @@ struct str str_strip_suffix(struct str s, struct str suffix)
     return str_ends_with(s, suffix) ? str_drop_tail(s, suffix.len) : s;
 }
 
+struct str str_strip_suffix_ci(struct str s, struct str suffix)
+{
+    return str_ends_with_ci(s, suffix) ? str_drop_tail(s, suffix.len) : s;
+}
+
 int str_cmp(struct str lhs, struct str rhs)
 {
     size_t min_len = locus_min(lhs.len, rhs.len);
@@ -171,11 +176,29 @@ bool str_starts_with(struct str s, struct str prefix)
     return memcmp(s.str, prefix.str, prefix.len) == 0;
 }
 
+bool str_starts_with_ci(struct str s, struct str prefix)
+{
+    return s.len >= prefix.len && str_eq_ci(str_head(s, prefix.len), prefix);
+}
+
 bool str_ends_with(struct str s, struct str suffix)
 {
     if (s.len < suffix.len) return false;
     if (!suffix.len) return true;
     return memcmp(s.str + (s.len - suffix.len), suffix.str, suffix.len) == 0;
+}
+
+bool str_ends_with_ci(struct str s, struct str suffix)
+{
+    return s.len >= suffix.len && str_eq_ci(str_tail(s, suffix.len), suffix);
+}
+
+hash_val str_hash_ci(struct str s)
+{
+    hash_val h = hash_fnv64_offset;
+    for (size_t i = 0; i < s.len; ++i)
+        h = (h ^ (uint8_t) str_lower_case(s.str[i])) * hash_fnv64_prime;
+    return h;
 }
 
 bool str_contains(struct str s, struct str needle)

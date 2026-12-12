@@ -176,17 +176,11 @@ static void ux_assets_libs_update_progress(struct ux_assets *ax)
     size_t n_roots = assets_db_cfg(ax->db)->roots.len;
     size_t n_packs = assets_db_pack_count(ax->db);
     ui_progress_set(&ax->libs.prog, n_packs ? 1.0f : 0.0f);
-    if (p.packs_error > 0) {
-        strbuf_setf(dst, "%zu root%s \xc2\xb7 %zu pack%s \xc2\xb7 %u err",
-                n_roots, n_roots == 1 ? "" : "s",
-                n_packs, n_packs == 1 ? "" : "s",
-                p.packs_error);
-    }
-    else {
-        strbuf_setf(dst, "%zu root%s \xc2\xb7 %zu pack%s",
-                n_roots, n_roots == 1 ? "" : "s",
-                n_packs, n_packs == 1 ? "" : "s");
-    }
+    strbuf_setf(dst, "%zu root%s \xc2\xb7 %zu pack%s",
+            n_roots, n_roots == 1 ? "" : "s",
+            n_packs, n_packs == 1 ? "" : "s");
+    if (p.packs_error > 0)
+        strbuf_fmt(dst, " \xc2\xb7 %u err", p.packs_error);
 }
 
 static void ux_assets_libs_refresh(struct ux_assets *ax)
@@ -292,7 +286,7 @@ static void ux_assets_libs_modal_event(struct ui_modal *m)
 // init / free / open / close / elem
 // -----------------------------------------------------------------------------
 
-static void ux_assets_libs_init(struct ux_assets *ax)
+static void ux_assets_libs_init_widgets(struct ux_assets *ax)
 {
     ax->libs.modal = ui_modal(
             .title = "Libraries & Packs",
@@ -333,7 +327,10 @@ static void ux_assets_libs_init(struct ux_assets *ax)
             .str = ui_str_buf_new(64), .variant = ui_label_muted, .id = "libs_status");
     ax->libs.rescan = ui_button(.text = "Rescan", .icon = icon_refresh, .id = "libs_rescan");
     ax->libs.close = ui_button(.text = "Close", .variant = ui_btn_primary, .id = "libs_close");
+}
 
+static void ux_assets_libs_build_layout(struct ux_assets *ax)
+{
     ui_layout_build(ui_modal_panel(&ax->libs.modal)) {
         ui_col(.gap = ui_gap_md, .w = ui_grow(1), .h = ui_grow(1)) {
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
@@ -359,6 +356,12 @@ static void ux_assets_libs_init(struct ux_assets *ax)
             }
         }
     }
+}
+
+static void ux_assets_libs_init(struct ux_assets *ax)
+{
+    ux_assets_libs_init_widgets(ax);
+    ux_assets_libs_build_layout(ax);
 }
 
 static void ux_assets_libs_free(struct ux_assets *ax)
@@ -406,18 +409,20 @@ static struct rect ux_assets_libs_elem(const struct ux_assets *ax, struct str el
     return ui_modal_elem(&ax->libs.modal, elem);
 }
 
-static void ux_assets_libs_elem_list(const struct ux_assets *ax, ui_id_arr *out)
+static void ux_assets_libs_elem_list(struct ux_assets *ax, ui_id_arr *out)
 {
-    static const char *const ids[] = {
-        "libs_modal", "libs_kind", "libs_add", "libs_remove", "libs_roots",
-        "libs_pack_enabled", "libs_packs", "libs_prog", "libs_status",
-        "libs_rescan", "libs_close",
+    if (ui_modal_is_open(&ax->libs.modal)) {
+        struct rect r = ui_modal_rect(&ax->libs.modal);
+        if (r.w > 0 && r.h > 0) arr_push(out, "libs_modal");
+        ui_layout_list_ids(ui_modal_layout(&ax->libs.modal), out);
+    }
+
+    static const char *const fd_ids[] = {
         "file_dialog", "file_dialog.ok", "file_dialog.cancel",
         "file_dialog.up", "file_dialog.hidden",
     };
-
-    for (size_t i = 0; i < array_len(ids); ++i) {
-        struct rect r = ux_assets_libs_elem(ax, make_str_cstr(ids[i]));
-        if (r.w > 0 && r.h > 0) arr_push(out, ids[i]);
+    for (size_t i = 0; i < array_len(fd_ids); ++i) {
+        struct rect r = ux_assets_libs_elem(ax, make_str_cstr(fd_ids[i]));
+        if (r.w > 0 && r.h > 0) arr_push(out, fd_ids[i]);
     }
 }
