@@ -6,8 +6,13 @@
 #include "assets.h"
 
 #include <errno.h>
+#include <stdatomic.h>
 
 #include "assets/types.c"
 #include "assets/pck.c"
 #include "assets/cfg.c"
 #include "assets/index.c"
+#include "assets/scan_link.c"
+#include "assets/scan_pack.c"
+#include "assets/scan.c"
+#include "assets/query.c"

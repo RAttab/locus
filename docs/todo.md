@@ -20,13 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
-- **`[neon]` Scanner, metadata extractor, companion linker, & search query (`assets`)**:
-  - Implement `src/assets/scan.c` (`.dungeondraft_pack` + `dir_walk` loose
-    folders, `pack.json`, `default.dungeondraft_tags`, wall/tileset metadata,
-    kind mapping, `smart*`/`roofs` skip, `colorable`/`custom_color_overrides`,
-    `wall_end`/`caves`/`materials` companion links, incremental `(mtime, size)`
-    revalidation, async scan worker) and `src/assets/query.c` (`#tag`, `@pack`,
-    `-exclude`, ranked scoring, filters), with `test/assets/{scan,query}_test.c`.
 - **`[neon]` Priority decode worker, sharded WebP disk cache, & GPU LRU (`assets`)**:
   - Implement `src/assets/cache.c` and `src/assets/assets.c` (`128px` max
     sharded `.webp` thumbs, `512px`-capped hover previews, condvar priority

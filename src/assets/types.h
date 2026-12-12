@@ -107,6 +107,20 @@ struct assets_progress
 
 [[nodiscard]] asset_id assets_uri_id(struct str uri);
 
+[[nodiscard]] static inline bool assets_str_starts_with_ci(
+        struct str s, struct str prefix)
+{
+    if (s.len < prefix.len) return false;
+    return str_eq_ci(str_head(s, prefix.len), prefix);
+}
+
+[[nodiscard]] static inline bool assets_str_ends_with_ci(
+        struct str s, struct str suffix)
+{
+    if (s.len < suffix.len) return false;
+    return str_eq_ci(str_tail(s, suffix.len), suffix);
+}
+
 const char *asset_kind_str(enum asset_kind);
 const char *asset_kind_label(enum asset_kind);
 enum asset_kind asset_kind_parse(struct str);

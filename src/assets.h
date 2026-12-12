@@ -13,3 +13,5 @@
 #include "assets/pck.h"
 #include "assets/cfg.h"
 #include "assets/index.h"
+#include "assets/scan.h"
+#include "assets/assets.h"

@@ -9,6 +9,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <time.h>
 
 
 // -----------------------------------------------------------------------------
@@ -18,6 +20,8 @@
 #include "assets/cfg_test.c"
 #include "assets/index_test.c"
 #include "assets/pck_test.c"
+#include "assets/query_test.c"
+#include "assets/scan_test.c"
 
 int main(int argc, char **argv)
 {
@@ -25,6 +29,8 @@ int main(int argc, char **argv)
         test_suite(cfg),
         test_suite(index),
         test_suite(pck),
+        test_suite(query),
+        test_suite(scan),
     };
 
     return test_main(argc, argv, suites, array_len(suites));
