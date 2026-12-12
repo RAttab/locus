@@ -105,6 +105,8 @@ struct assets_progress
     uint32_t thumbs_total; // Total thumbnails queued for active viewport (0 when idle)
 };
 
+[[nodiscard]] asset_id assets_uri_id(struct str uri);
+
 const char *asset_kind_str(enum asset_kind);
 const char *asset_kind_label(enum asset_kind);
 enum asset_kind asset_kind_parse(struct str);

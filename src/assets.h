@@ -11,3 +11,5 @@
 
 #include "assets/types.h"
 #include "assets/pck.h"
+#include "assets/cfg.h"
+#include "assets/index.h"

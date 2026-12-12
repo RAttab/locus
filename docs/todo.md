@@ -20,11 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
-- **`[neon]` Persistence (`assets.cfg`), `mmap` binary index (`assets.idx`), & `assets_idx_fuzz` (`assets`)**:
-  - Implement `src/assets/cfg.{h,c}` (`utils/config` S-expressions, `struct str`
-    API) and `src/assets/index.{h,c}` (`mmap`-backed `mfile` zero-copy POD
-    tables + in-memory `by_id`/`pack_by_id`/`tag_postings` runtime indexes),
-    plus `test/assets/{cfg,index}_test.c` & `assets_idx_fuzz` corpus.
 - **`[neon]` Scanner, metadata extractor, companion linker, & search query (`assets`)**:
   - Implement `src/assets/scan.c` (`.dungeondraft_pack` + `dir_walk` loose
     folders, `pack.json`, `default.dungeondraft_tags`, wall/tileset metadata,

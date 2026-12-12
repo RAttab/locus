@@ -9,3 +9,5 @@
 
 #include "assets/types.c"
 #include "assets/pck.c"
+#include "assets/cfg.c"
+#include "assets/index.c"
