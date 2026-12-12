@@ -606,20 +606,28 @@ static struct writer *writer_init_mem(
     return w;
 }
 
-struct reader *config_read(struct config *cfg, const char *path)
+static bool config_init_path(struct config *cfg, const char *path, size_t *len_out)
 {
     *cfg = (struct config) {0};
     if (!path || !path[0]) {
         err("invalid config path");
-        return nullptr;
+        return false;
     }
 
     size_t path_len = strnlen(path, sizeof(cfg->path));
     if (path_len >= sizeof(cfg->path)) {
         errf("config path too long: '%s'", path);
-        return nullptr;
+        return false;
     }
+
     memcpy(cfg->path, path, path_len + 1);
+    if (len_out) *len_out = path_len;
+    return true;
+}
+
+struct reader *config_read(struct config *cfg, const char *path)
+{
+    if (!config_init_path(cfg, path, nullptr)) return nullptr;
 
     struct reader *reader = &cfg->impl.read;
     if (!mfile_open_opt(make_str_cstr(cfg->path), true, &reader->file)) {
@@ -645,25 +653,11 @@ struct reader *config_read_mem(
 
 struct writer *config_write(struct config *cfg, const char *path)
 {
-    *cfg = (struct config) {0};
-    if (!path || !path[0]) {
-        err("invalid config path");
-        return nullptr;
-    }
+    size_t path_len = 0;
+    if (!config_init_path(cfg, path, &path_len)) return nullptr;
 
-    size_t path_len = strnlen(path, sizeof(cfg->path));
-    if (path_len >= sizeof(cfg->path)) {
-        errf("config path too long: '%s'", path);
-        return nullptr;
-    }
-
-    struct str path_s = make_str(path, path_len);
-    struct str_split parts = str_rcut_char(path_s, '/');
-    struct str dir = parts.ok ? (parts.head.len ? parts.head : str_lit("/")) : str_lit(".");
-    struct str base = parts.ok ? parts.tail : path_s;
-
-    if (!path_is_valid_name(base)) {
-        errno = EINVAL;
+    struct str dir = {0}, base = {0};
+    if (!fs_split_target(make_str(cfg->path, path_len), &dir, &base)) {
         errf_errno("invalid config path '%s'", path);
         return nullptr;
     }
@@ -684,7 +678,6 @@ struct writer *config_write(struct config *cfg, const char *path)
         return nullptr;
     }
 
-    memcpy(cfg->path, path, path_len + 1);
     return writer_init_mem(cfg, config_mode_write, &cfg->write_buf);
 }
 
@@ -699,10 +692,6 @@ bool config_commit(struct config *cfg)
 {
     assert(cfg->mode == config_mode_write || cfg->mode == config_mode_write_mem);
     struct writer *w = &cfg->impl.write;
-    if (!w->ok) {
-        config_close(cfg);
-        return false;
-    }
 
     writer_out(w, '\n');
     if (!w->ok) {

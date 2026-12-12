@@ -33,6 +33,26 @@ static uint32_t image_dpi_to_ppm(uint32_t dpi)
     return val > 0 ? (uint32_t) val : 0;
 }
 
+static uint8_t image_clamp_quality(uint8_t quality)
+{
+    return quality ? locus_bound(quality, (uint8_t) 1, (uint8_t) 100) : 90;
+}
+
+static struct image_buf image_buf_copy_free(
+        void *src, size_t len, void (*free_fn)(void *), const char *codec)
+{
+    uint8_t *copy = mem_alloc(len);
+    if (copy) memcpy(copy, src, len);
+    else errf("%s output alloc failed", codec);
+    free_fn(src);
+    return copy ? (struct image_buf) { .data = copy, .len = len } : (struct image_buf) {0};
+}
+
+static void image_tj_free(void *p)
+{
+    tj3Free(p);
+}
+
 static uint32_t image_ppm_to_dpi(uint32_t ppm)
 {
     if (!ppm) return 0;
@@ -75,18 +95,12 @@ struct image image_clone(const struct image *src)
 {
     if (!src || image_is_nil(*src)) return (struct image) {0};
 
-    size_t bytes = 0;
-    if (!image_calc_bytes(src->w, src->h, &bytes)) {
-        errf("invalid image dimensions for clone: %ux%u", src->w, src->h);
-        return (struct image) {0};
-    }
-
     struct image dst = image_new(src->w, src->h);
     if (image_is_nil(dst)) return (struct image) {0};
 
     dst.dpi_x = src->dpi_x;
     dst.dpi_y = src->dpi_y;
-    memcpy(dst.px, src->px, bytes);
+    memcpy(dst.px, src->px, (size_t) src->w * src->h * sizeof(struct rgba));
     return dst;
 }
 
@@ -208,9 +222,7 @@ static void image_png_err(png_structp png, png_const_charp msg)
     png_longjmp(png, 1);
 }
 
-static void image_png_warn(png_structp, png_const_charp)
-{
-}
+static void image_png_warn(png_structp, png_const_charp) {}
 
 // libpng's I/O callbacks do not take a user_data parameter directly; instead,
 // png_set_read_fn() stashes ctx inside png and the callback fetches it back
@@ -224,6 +236,45 @@ static void image_png_read(png_structp png, png_bytep dst, size_t len)
 
     memcpy(dst, ctx->src + ctx->pos, len);
     ctx->pos += len;
+}
+
+static png_bytep *image_png_alloc_rows(const struct image *img)
+{
+    png_bytep *rows = mem_array_alloc_t(png_bytep, img->h);
+    if (!rows) return nullptr;
+
+    for (uint32_t y = 0; y < img->h; ++y)
+        rows[y] = (png_bytep) (img->px + ((size_t) y * img->w));
+    return rows;
+}
+
+static bool image_png_setup_rgba(
+        png_structp png, png_infop info, int bit_depth, int color_type, png_uint_32 w)
+{
+    if (bit_depth == 16) png_set_strip_16(png);
+    if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
+    if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8)
+        png_set_expand_gray_1_2_4_to_8(png);
+
+    bool has_trns = png_get_valid(png, info, PNG_INFO_tRNS) != 0;
+    if (has_trns) png_set_tRNS_to_alpha(png);
+
+    if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
+        png_set_gray_to_rgb(png);
+
+    if (!((color_type & PNG_COLOR_MASK_ALPHA) || has_trns))
+        png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
+
+    (void) png_set_interlace_handling(png);
+    png_read_update_info(png, info);
+
+    if (png_get_channels(png, info) != 4 ||
+        png_get_bit_depth(png, info) != 8 ||
+        png_get_rowbytes(png, info) != (size_t) w * sizeof(struct rgba)) {
+        err("png failed to normalize to 8-bit rgba");
+        return false;
+    }
+    return true;
 }
 
 // Kept out-of-line so setjmp() lives in its own frame while all owned pointers
@@ -245,37 +296,14 @@ static bool image_png_dec_run(struct image_png_dec *ctx)
 
     png_uint_32 w = 0, h = 0;
     int bit_depth = 0, color_type = 0;
-    png_get_IHDR(ctx->png, ctx->info, &w, &h, &bit_depth, &color_type,
-                 nullptr, nullptr, nullptr);
+    png_get_IHDR(ctx->png, ctx->info, &w, &h, &bit_depth, &color_type, nullptr, nullptr, nullptr);
 
     if (!image_calc_bytes(w, h, nullptr)) {
         errf("png dimensions exceed limits: %ux%u", w, h);
         return false;
     }
-
-    if (bit_depth == 16) png_set_strip_16(ctx->png);
-    if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(ctx->png);
-    if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8)
-        png_set_expand_gray_1_2_4_to_8(ctx->png);
-
-    bool has_trns = png_get_valid(ctx->png, ctx->info, PNG_INFO_tRNS) != 0;
-    if (has_trns) png_set_tRNS_to_alpha(ctx->png);
-
-    if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
-        png_set_gray_to_rgb(ctx->png);
-
-    bool has_alpha = (color_type & PNG_COLOR_MASK_ALPHA) || has_trns;
-    if (!has_alpha) png_set_filler(ctx->png, 0xFF, PNG_FILLER_AFTER);
-
-    (void) png_set_interlace_handling(ctx->png);
-    png_read_update_info(ctx->png, ctx->info);
-
-    if (png_get_channels(ctx->png, ctx->info) != 4 ||
-        png_get_bit_depth(ctx->png, ctx->info) != 8 ||
-        png_get_rowbytes(ctx->png, ctx->info) != (size_t) w * sizeof(struct rgba)) {
-        err("png failed to normalize to 8-bit rgba");
+    if (!image_png_setup_rgba(ctx->png, ctx->info, bit_depth, color_type, w))
         return false;
-    }
 
     ctx->img = image_new(w, h);
     if (image_is_nil(ctx->img)) return false;
@@ -288,10 +316,8 @@ static bool image_png_dec_run(struct image_png_dec *ctx)
         ctx->img.dpi_y = image_ppm_to_dpi(ppm_y);
     }
 
-    ctx->rows = mem_array_alloc_t(png_bytep, h);
+    ctx->rows = image_png_alloc_rows(&ctx->img);
     if (!ctx->rows) return false;
-    for (uint32_t y = 0; y < h; ++y)
-        ctx->rows[y] = (png_bytep) (ctx->img.px + ((size_t) y * w));
 
     png_read_image(ctx->png, ctx->rows);
     png_read_end(ctx->png, nullptr);
@@ -320,11 +346,7 @@ static struct image image_decode_png(const void *data, size_t len)
     mem_free(ctx.rows);
     png_destroy_read_struct(&ctx.png, &ctx.info, nullptr);
 
-    if (!ok) {
-        image_free(&ctx.img);
-        return (struct image) {0};
-    }
-
+    if (!ok) { image_free(&ctx.img); return (struct image) {0}; }
     return ctx.img;
 }
 
@@ -358,9 +380,7 @@ static void image_png_write(png_structp png, png_bytep src, size_t len)
     ctx->out.len = need;
 }
 
-static void image_png_flush(png_structp)
-{
-}
+static void image_png_flush(png_structp) {}
 
 // Out-of-line setjmp() boundary; see image_png_dec_run().
 [[gnu::noinline]]
@@ -369,32 +389,18 @@ static bool image_png_enc_run(struct image_png_enc *ctx)
     if (setjmp(png_jmpbuf(ctx->png))) return false;
 
     png_set_write_fn(ctx->png, ctx, image_png_write, image_png_flush);
-    png_set_IHDR(
-            ctx->png,
-            ctx->info,
-            ctx->img->w,
-            ctx->img->h,
-            8,
-            PNG_COLOR_TYPE_RGBA,
-            PNG_INTERLACE_NONE,
-            PNG_COMPRESSION_TYPE_DEFAULT,
-            PNG_FILTER_TYPE_DEFAULT);
+    png_set_IHDR(ctx->png, ctx->info, ctx->img->w, ctx->img->h, 8, PNG_COLOR_TYPE_RGBA,
+                 PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 
     if (ctx->dpi_x > 0 && ctx->dpi_y > 0) {
-        png_set_pHYs(
-                ctx->png,
-                ctx->info,
-                image_dpi_to_ppm(ctx->dpi_x),
-                image_dpi_to_ppm(ctx->dpi_y),
-                PNG_RESOLUTION_METER);
+        png_set_pHYs(ctx->png, ctx->info, image_dpi_to_ppm(ctx->dpi_x),
+                     image_dpi_to_ppm(ctx->dpi_y), PNG_RESOLUTION_METER);
     }
 
     png_write_info(ctx->png, ctx->info);
 
-    ctx->rows = mem_array_alloc_t(png_bytep, ctx->img->h);
+    ctx->rows = image_png_alloc_rows(ctx->img);
     if (!ctx->rows) return false;
-    for (uint32_t y = 0; y < ctx->img->h; ++y)
-        ctx->rows[y] = (png_bytep) (ctx->img->px + ((size_t) y * ctx->img->w));
 
     png_write_image(ctx->png, ctx->rows);
     png_write_end(ctx->png, nullptr);
@@ -428,11 +434,7 @@ static struct image_buf image_encode_png(
     mem_free(ctx.rows);
     png_destroy_write_struct(&ctx.png, &ctx.info);
 
-    if (!ok) {
-        image_buf_free(&ctx.out);
-        return (struct image_buf) {0};
-    }
-
+    if (!ok) { image_buf_free(&ctx.out); return (struct image_buf) {0}; }
     return ctx.out;
 }
 
@@ -480,7 +482,7 @@ static struct image_buf image_encode_webp(
     if (opts.lossless)
         webp_len = WebPEncodeLosslessRGBA((const uint8_t *) img->px, w, h, stride, &webp_out);
     else {
-        uint8_t q = opts.quality ? locus_bound(opts.quality, (uint8_t) 1, (uint8_t) 100) : 90;
+        uint8_t q = image_clamp_quality(opts.quality);
         webp_len = WebPEncodeRGBA((const uint8_t *) img->px, w, h, stride, (float) q, &webp_out);
     }
 
@@ -490,16 +492,7 @@ static struct image_buf image_encode_webp(
         return (struct image_buf) {0};
     }
 
-    uint8_t *copy = mem_alloc(webp_len);
-    if (!copy) {
-        WebPFree(webp_out);
-        err("webp output alloc failed");
-        return (struct image_buf) {0};
-    }
-
-    memcpy(copy, webp_out, webp_len);
-    WebPFree(webp_out);
-    return (struct image_buf) { .data = copy, .len = webp_len };
+    return image_buf_copy_free(webp_out, webp_len, WebPFree, "webp");
 }
 
 
@@ -515,52 +508,40 @@ static struct image image_decode_jpeg(const void *data, size_t len)
         return (struct image) {0};
     }
 
-    if (tj3Set(tj, TJPARAM_STOPONWARNING, 1) < 0) {
-        errf("jpeg config error: %s", tj3GetErrorStr(tj));
-        tj3Destroy(tj);
-        return (struct image) {0};
-    }
-
-    if (tj3DecompressHeader(tj, data, len) < 0) {
+    struct image img = {0};
+    if (tj3Set(tj, TJPARAM_STOPONWARNING, 1) < 0 ||
+        tj3DecompressHeader(tj, data, len) < 0) {
         errf("jpeg header error: %s", tj3GetErrorStr(tj));
-        tj3Destroy(tj);
-        return (struct image) {0};
+        goto out;
     }
 
     int w = tj3Get(tj, TJPARAM_JPEGWIDTH);
     int h = tj3Get(tj, TJPARAM_JPEGHEIGHT);
     if (w <= 0 || h <= 0 || !image_calc_bytes((uint32_t) w, (uint32_t) h, nullptr)) {
         errf("jpeg dimensions exceed limits: %dx%d", w, h);
-        tj3Destroy(tj);
-        return (struct image) {0};
+        goto out;
     }
 
-    struct image img = image_new((uint32_t) w, (uint32_t) h);
-    if (image_is_nil(img)) {
-        tj3Destroy(tj);
-        return (struct image) {0};
-    }
+    img = image_new((uint32_t) w, (uint32_t) h);
+    if (image_is_nil(img)) goto out;
 
     int pitch = (int) ((size_t) w * sizeof(struct rgba));
     if (tj3Decompress8(tj, data, len, (unsigned char *) img.px, pitch, TJPF_RGBA) < 0) {
         errf("jpeg decode error: %s", tj3GetErrorStr(tj));
         image_free(&img);
-        tj3Destroy(tj);
-        return (struct image) {0};
+        goto out;
     }
 
     int units = tj3Get(tj, TJPARAM_DENSITYUNITS);
     int dx = tj3Get(tj, TJPARAM_XDENSITY);
     int dy = tj3Get(tj, TJPARAM_YDENSITY);
-    if (units == 1) {
-        if (dx > 0) img.dpi_x = (uint32_t) dx;
-        if (dy > 0) img.dpi_y = (uint32_t) dy;
-    }
-    else if (units == 2) {
-        if (dx > 0) img.dpi_x = (uint32_t) lround((double) dx * 2.54);
-        if (dy > 0) img.dpi_y = (uint32_t) lround((double) dy * 2.54);
+    if (units == 1 || units == 2) {
+        double mul = (units == 2) ? 2.54 : 1.0;
+        if (dx > 0) img.dpi_x = (uint32_t) lround((double) dx * mul);
+        if (dy > 0) img.dpi_y = (uint32_t) lround((double) dy * mul);
     }
 
+out:
     tj3Destroy(tj);
     return img;
 }
@@ -575,13 +556,13 @@ static struct image_buf image_encode_jpeg(
         return (struct image_buf) {0};
     }
 
-    uint8_t q = opts.quality ? locus_bound(opts.quality, (uint8_t) 1, (uint8_t) 100) : 90;
+    struct image_buf out = {0};
+    uint8_t q = image_clamp_quality(opts.quality);
     int subsamp = q >= 90 ? TJSAMP_444 : TJSAMP_420;
-
-    if (tj3Set(tj, TJPARAM_QUALITY, (int) q) < 0 || tj3Set(tj, TJPARAM_SUBSAMP, subsamp) < 0) {
+    if (tj3Set(tj, TJPARAM_QUALITY, (int) q) < 0 ||
+        tj3Set(tj, TJPARAM_SUBSAMP, subsamp) < 0) {
         errf("jpeg config error: %s", tj3GetErrorStr(tj));
-        tj3Destroy(tj);
-        return (struct image_buf) {0};
+        goto out;
     }
 
     if (dpi_x > 0 && dpi_y > 0) {
@@ -591,38 +572,26 @@ static struct image_buf image_encode_jpeg(
             tj3Set(tj, TJPARAM_XDENSITY, xd) < 0 ||
             tj3Set(tj, TJPARAM_YDENSITY, yd) < 0) {
             errf("jpeg density error: %s", tj3GetErrorStr(tj));
-            tj3Destroy(tj);
-            return (struct image_buf) {0};
+            goto out;
         }
     }
 
     unsigned char *jpeg_out = nullptr;
     size_t jpeg_len = 0;
-    int w = (int) img->w;
-    int h = (int) img->h;
     int pitch = (int) ((size_t) img->w * sizeof(struct rgba));
-
-    if (tj3Compress8(tj, (const unsigned char *) img->px, w, pitch, h,
-                     TJPF_RGBA, &jpeg_out, &jpeg_len) < 0 || !jpeg_out || !jpeg_len) {
+    if (tj3Compress8(tj, (const unsigned char *) img->px, (int) img->w, pitch,
+                     (int) img->h, TJPF_RGBA, &jpeg_out, &jpeg_len) < 0 ||
+        !jpeg_out || !jpeg_len) {
         errf("jpeg encode error: %s", tj3GetErrorStr(tj));
         if (jpeg_out) tj3Free(jpeg_out);
-        tj3Destroy(tj);
-        return (struct image_buf) {0};
+        goto out;
     }
 
-    uint8_t *copy = mem_alloc(jpeg_len);
-    if (!copy) {
-        err("jpeg output alloc failed");
-        tj3Free(jpeg_out);
-        tj3Destroy(tj);
-        return (struct image_buf) {0};
-    }
+    out = image_buf_copy_free(jpeg_out, jpeg_len, image_tj_free, "jpeg");
 
-    memcpy(copy, jpeg_out, jpeg_len);
-    tj3Free(jpeg_out);
+out:
     tj3Destroy(tj);
-
-    return (struct image_buf) { .data = copy, .len = jpeg_len };
+    return out;
 }
 
 
@@ -642,11 +611,7 @@ struct image image_decode(const void *data, size_t len)
     case image_format_png:  { return image_decode_png(data, len); }
     case image_format_webp: { return image_decode_webp(data, len); }
     case image_format_jpeg: { return image_decode_jpeg(data, len); }
-    default:
-    {
-        err("unrecognized image format");
-        return (struct image) {0};
-    }
+    default: { err("unrecognized image format"); return (struct image) {0}; }
     }
 }
 
@@ -683,11 +648,7 @@ struct image_buf image_encode(const struct image *img, struct image_opts opts)
     case image_format_png:  { return image_encode_png(img, dpi_x, dpi_y); }
     case image_format_webp: { return image_encode_webp(img, opts); }
     case image_format_jpeg: { return image_encode_jpeg(img, opts, dpi_x, dpi_y); }
-    default:
-    {
-        errf("unsupported image format: %u", fmt);
-        return (struct image_buf) {0};
-    }
+    default: { errf("unsupported image format: %u", fmt); return (struct image_buf) {0}; }
     }
 }
 

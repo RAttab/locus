@@ -49,7 +49,7 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
 - **Multi-threaded drivers (EGL / OpenGL / Mesa)**: Call `test_fuzz_open()` (`__AFL_INIT()`) **before** `engine_init_headless()` or spawning worker threads. Forking the AFL++ forkserver after Mesa/EGL creates driver threads deadlocks forked children and triggers immediate `1000 ms` dry-run timeouts (see `t_ux_fuzz` in `test/ux/ux_test.c`).
 - **Persistent-loop bounded state**: Persistent mode runs `__AFL_LOOP(10000)` per child. Reset or bound cumulative caches inside the loop (e.g., reset the FreeType glyph atlas shelf when half full in `t_render_fuzz`) so fixed arenas never exhaust mid-campaign.
 - **Filesystem temp dirs**: Open `test_tmp_dir_open()` lazily inside `while (test_fuzz_next(&fz))` when `!dir.ok` so each persistent child owns and cleans up its own directory.
-- **Seeds**: Add structured seed files under `test/corpus/<case>/` for parsers or binary decoders so AFL++ starts with valid syntax coverage (checked-in corpora exist for `image_fuzz`, `config_fuzz`, `token_fuzz`, and `script_fuzz`).
+- **Seeds**: Add structured seed files under `test/corpus/<case>/` for parsers or binary decoders so AFL++ starts with valid syntax coverage (checked-in corpora exist for `fs_fuzz`, `image_fuzz`, `config_fuzz`, `token_fuzz`, and `script_fuzz`).
 
 ## Collecting Stats & Triaging Crashes
 

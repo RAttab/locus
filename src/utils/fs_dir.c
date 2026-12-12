@@ -22,18 +22,9 @@ static bool dir_create_one(const char *prefix, bool is_leaf)
 
 bool dir_create(struct str path)
 {
-    struct strbuf cpath = {0};
+    locus_cleanup(strbuf_free) struct strbuf cpath = {0};
     if (!fs_cstr(&cpath, path)) return false;
-
-    if (mkdir(strbuf_cstr(&cpath), 0755) == 0) {
-        strbuf_free(&cpath);
-        return true;
-    }
-
-    int saved = errno;
-    strbuf_free(&cpath);
-    errno = saved;
-    return false;
+    return mkdir(strbuf_cstr(&cpath), 0755) == 0;
 }
 
 bool dir_create_all(struct str path)
@@ -41,22 +32,16 @@ bool dir_create_all(struct str path)
     if (!path_is_valid(path)) { errno = EINVAL; return false; }
 
     struct str trimmed = fs_strip_trailing_slashes(path);
-    struct strbuf buf = strbuf_from(trimmed);
+    bool is_root_or_dot = str_eq(trimmed, str_lit("/")) || str_eq(trimmed, str_lit("."));
+    locus_cleanup(strbuf_free) struct strbuf buf = strbuf_from(trimmed);
 
     struct stat st = {0};
     if (stat(strbuf_cstr(&buf), &st) == 0) {
-        strbuf_free(&buf);
         if (S_ISDIR(st.st_mode)) return true;
-        errno = (str_eq(trimmed, str_lit("/")) || str_eq(trimmed, str_lit(".")))
-            ? ENOTDIR : EEXIST;
+        errno = is_root_or_dot ? ENOTDIR : EEXIST;
         return false;
     }
-    if (errno != ENOENT || str_eq(trimmed, str_lit("/")) || str_eq(trimmed, str_lit("."))) {
-        int saved = errno;
-        strbuf_free(&buf);
-        errno = saved;
-        return false;
-    }
+    if (errno != ENOENT || is_root_or_dot) return false;
 
     size_t i = 0;
     while (i < buf.len && buf.str[i] == '/') i++;
@@ -66,18 +51,12 @@ bool dir_create_all(struct str path)
         char saved_ch = buf.str[i];
         buf.str[i] = '\0';
 
-        if (!dir_create_one(buf.str, is_leaf)) {
-            int saved = errno;
-            strbuf_free(&buf);
-            errno = saved;
-            return false;
-        }
+        if (!dir_create_one(buf.str, is_leaf)) return false;
 
         buf.str[i] = saved_ch;
         while (i < buf.len && buf.str[i] == '/') i++;
     }
 
-    strbuf_free(&buf);
     return true;
 }
 
@@ -104,28 +83,6 @@ static bool fs_skip_entry(bool show_hidden, const char *name)
     return name[1] == '\0' || (name[1] == '.' && name[2] == '\0');
 }
 
-static bool fs_fstatat_info(int dir_fd, const char *name, struct file_info *out)
-{
-    assert(out);
-    *out = (struct file_info) {0};
-
-    struct stat st = {0};
-    if (fstatat(dir_fd, name, &st, AT_SYMLINK_NOFOLLOW) == -1) return false;
-
-    bool is_symlink = S_ISLNK(st.st_mode);
-    if (is_symlink && fstatat(dir_fd, name, &st, 0) == -1) return false;
-
-    *out = (struct file_info) {
-        .exists = true,
-        .is_dir = S_ISDIR(st.st_mode),
-        .is_file = S_ISREG(st.st_mode),
-        .is_symlink = is_symlink,
-        .size = st.st_size > 0 ? (uint64_t) st.st_size : 0,
-        .mtime = (int64_t) st.st_mtime,
-    };
-    return true;
-}
-
 static void fs_init_dir_prefix(struct strbuf *buf)
 {
     struct str norm = fs_strip_trailing_slashes(strbuf_str(buf));
@@ -136,22 +93,16 @@ static void fs_init_dir_prefix(struct strbuf *buf)
 
 struct dir_it *dir_it_open_opt(struct str path, bool show_hidden)
 {
-    struct strbuf cpath = {0};
+    locus_cleanup(strbuf_free) struct strbuf cpath = {0};
     if (!fs_cstr(&cpath, path)) return nullptr;
 
     DIR *dir = opendir(strbuf_cstr(&cpath));
-    if (!dir) {
-        int saved = errno;
-        strbuf_free(&cpath);
-        errno = saved;
-        return nullptr;
-    }
+    if (!dir) return nullptr;
 
     struct dir_it *it = mem_alloc_t(it);
     if (!it) {
         int saved = errno;
         closedir(dir);
-        strbuf_free(&cpath);
         errno = saved;
         return nullptr;
     }
@@ -160,6 +111,7 @@ struct dir_it *dir_it_open_opt(struct str path, bool show_hidden)
     it->dir = dir;
     it->show_hidden = show_hidden;
     it->path = cpath;
+    cpath = (struct strbuf) {0};
     it->base_len = it->path.len;
     return it;
 }
@@ -313,25 +265,44 @@ static bool dir_walk_has_ancestor(const struct dir_walk_state *st, dev_t dev, in
     return false;
 }
 
+static DIR *fs_open_dir_at(
+        int parent_fd, const char *name, int extra_flags, struct stat *st_out)
+{
+    int fd = openat(parent_fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | extra_flags);
+    if (fd < 0) return nullptr;
+
+    struct stat st = {0};
+    if (fstat(fd, &st) == -1) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return nullptr;
+    }
+
+    DIR *dir = fdopendir(fd);
+    if (!dir) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return nullptr;
+    }
+
+    if (st_out) *st_out = st;
+    return dir;
+}
+
 static bool dir_walk_step(struct dir_walk_state *st, DIR *dir, uint32_t depth);
 
 static bool dir_walk_descend(
         struct dir_walk_state *st, int parent_fd, const char *name, uint32_t depth)
 {
-    int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC |
-                (st->opts.follow_symlinks ? 0 : O_NOFOLLOW);
-    int cfd = openat(parent_fd, name, flags);
-    if (cfd < 0) return true;
-
+    int flags = st->opts.follow_symlinks ? 0 : O_NOFOLLOW;
     struct stat cst = {0};
-    if (fstat(cfd, &cst) == -1 || dir_walk_has_ancestor(st, cst.st_dev, cst.st_ino)) {
-        close(cfd);
-        return true;
-    }
+    DIR *cdir = fs_open_dir_at(parent_fd, name, flags, &cst);
+    if (!cdir) return true;
 
-    DIR *cdir = fdopendir(cfd);
-    if (!cdir) {
-        close(cfd);
+    if (dir_walk_has_ancestor(st, cst.st_dev, cst.st_ino)) {
+        closedir(cdir);
         return true;
     }
 
@@ -386,26 +357,12 @@ bool dir_walk(struct str root, struct dir_walk_opts opts, dir_walk_fn fn, void *
 {
     assert(fn);
 
-    struct strbuf cpath = {0};
+    locus_cleanup(strbuf_free) struct strbuf cpath = {0};
     if (!fs_cstr(&cpath, root)) return false;
 
-    int root_fd = open(strbuf_cstr(&cpath), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (root_fd < 0) {
-        int saved = errno;
-        strbuf_free(&cpath);
-        errno = saved;
-        return false;
-    }
-
     struct stat root_st = {0};
-    DIR *root_dir = (fstat(root_fd, &root_st) == 0) ? fdopendir(root_fd) : nullptr;
-    if (!root_dir) {
-        int saved = errno;
-        close(root_fd);
-        strbuf_free(&cpath);
-        errno = saved;
-        return false;
-    }
+    DIR *root_dir = fs_open_dir_at(AT_FDCWD, strbuf_cstr(&cpath), 0, &root_st);
+    if (!root_dir) return false;
 
     fs_init_dir_prefix(&cpath);
     struct dir_walk_state st = {
@@ -417,6 +374,7 @@ bool dir_walk(struct str root, struct dir_walk_opts opts, dir_walk_fn fn, void *
         .rel_off = cpath.len,
         .path = cpath,
     };
+    cpath = (struct strbuf) {0};
     arr_push(&st.ancestors, ((struct dir_walk_id) { root_st.st_dev, root_st.st_ino }));
 
     bool ok = dir_walk_step(&st, root_dir, 0);

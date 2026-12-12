@@ -24,6 +24,30 @@ static struct str fs_strip_trailing_slashes(struct str s)
     return trimmed.len ? trimmed : (s.len ? str_lit("/") : s);
 }
 
+static bool fs_stat_raw(struct str path, struct stat *st)
+{
+    locus_cleanup(strbuf_free) struct strbuf cpath = {0};
+    if (!fs_cstr(&cpath, path)) return false;
+    return stat(strbuf_cstr(&cpath), st) == 0;
+}
+
+static bool fs_split_target(struct str path, struct str *dir, struct str *base)
+{
+    if (!path_is_valid(path)) {
+        errno = EINVAL;
+        return false;
+    }
+
+    struct str_split parts = str_rcut_char(path, '/');
+    *dir = parts.ok ? (parts.head.len ? parts.head : str_lit("/")) : str_lit(".");
+    *base = parts.ok ? parts.tail : path;
+    if (!path_is_valid_name(*base)) {
+        errno = EINVAL;
+        return false;
+    }
+    return true;
+}
+
 
 // -----------------------------------------------------------------------------
 // path
@@ -37,38 +61,20 @@ struct str path_home(void)
 bool path_cwd(struct strbuf *dst)
 {
     assert(dst);
-    constexpr size_t max_cap = 65536;
-
-    if (dst->cap > max_cap) {
-        strbuf_clear(dst);
-        if (getcwd(dst->str, dst->cap)) {
-            dst->len = strnlen(dst->str, dst->cap);
-            return true;
-        }
-        return false;
-    }
-
-    for (size_t cap = locus_max(dst->cap, (size_t) 256); cap <= max_cap; cap *= 2) {
-        strbuf_clear(dst);
-        strbuf_reserve(dst, cap);
-        if (getcwd(dst->str, dst->cap)) {
-            dst->len = strnlen(dst->str, dst->cap);
-            return true;
-        }
-        if (errno != ERANGE) break;
-    }
-
-    int saved = errno;
     strbuf_clear(dst);
-    errno = saved;
-    return false;
+
+    char buf[PATH_MAX] = {0};
+    if (!getcwd(buf, sizeof(buf))) return false;
+
+    strbuf_set(dst, make_str_cstr_n(buf, sizeof(buf)));
+    return true;
 }
 
 bool path_is_valid_name(struct str name)
 {
-    if (!name.len || !name.str) return false;
+    if (!path_is_valid(name)) return false;
     if (str_eq(name, str_lit(".")) || str_eq(name, str_lit(".."))) return false;
-    return !str_has_char(name, '/') && !str_has_char(name, '\0');
+    return !str_has_char(name, '/');
 }
 
 bool path_expand_home(struct strbuf *dst, struct str path)
@@ -90,6 +96,7 @@ bool path_expand_home(struct strbuf *dst, struct str path)
             errno = ENOENT;
             return false;
         }
+
         if (path.len == 1) strbuf_set(dst, home);
         else {
             struct str rest = str_trim_left_char(str_drop_head(path, 2), '/');
@@ -127,19 +134,12 @@ void path_normalize(struct strbuf *dst, struct str path)
     if (str_empty(path)) return;
 
     strbuf_reserve(dst, path.len + 1);
-    bool abs = path.str[0] == '/';
+    bool abs = path_is_abs(path);
     if (abs) strbuf_push(dst, '/');
 
-    size_t i = 0;
+    struct str it = path, seg = {0};
     size_t depth = 0;
-    while (i < path.len) {
-        while (i < path.len && path.str[i] == '/') i++;
-        if (i >= path.len) break;
-
-        size_t start = i;
-        while (i < path.len && path.str[i] != '/') i++;
-        struct str seg = make_str(path.str + start, i - start);
-
+    while (str_next_token(&it, '/', &seg)) {
         if (str_eq(seg, str_lit("."))) continue;
         if (str_eq(seg, str_lit(".."))) {
             fs_norm_pop(dst, abs, &depth);
@@ -285,18 +285,11 @@ bool path_rel(struct strbuf *dst, struct str base, struct str path)
 bool path_realpath(struct strbuf *dst, struct str path)
 {
     assert(dst);
-    locus_cleanup(strbuf_free) struct strbuf copy = {0};
-    path = strbuf_unalias(dst, path, &copy);
 
     locus_cleanup(strbuf_free) struct strbuf cpath = {0};
-    if (!fs_cstr(&cpath, path)) {
-        int saved = errno;
-        strbuf_clear(dst);
-        errno = saved;
-        return false;
-    }
-
-    char *resolved = realpath(strbuf_cstr(&cpath), nullptr);
+    char *resolved = fs_cstr(&cpath, path)
+        ? realpath(strbuf_cstr(&cpath), nullptr)
+        : nullptr;
     if (!resolved) {
         int saved = errno;
         strbuf_clear(dst);
@@ -311,34 +304,25 @@ bool path_realpath(struct strbuf *dst, struct str path)
 
 bool path_is_dir(struct str path)
 {
-    locus_cleanup(strbuf_free) struct strbuf cpath = {0};
-    if (!fs_cstr(&cpath, path)) return false;
-
     struct stat st = {0};
-    return stat(strbuf_cstr(&cpath), &st) == 0 && S_ISDIR(st.st_mode);
+    return fs_stat_raw(path, &st) && S_ISDIR(st.st_mode);
 }
 
 bool path_is_file(struct str path)
 {
-    locus_cleanup(strbuf_free) struct strbuf cpath = {0};
-    if (!fs_cstr(&cpath, path)) return false;
-
     struct stat st = {0};
-    return stat(strbuf_cstr(&cpath), &st) == 0 && S_ISREG(st.st_mode);
+    return fs_stat_raw(path, &st) && S_ISREG(st.st_mode);
 }
 
 static void fs_resolve_abs(struct strbuf *dst, struct str dir)
 {
-    if (dir.len && dir.str[0] == '/') { path_normalize(dst, dir); return; }
+    if (path_is_abs(dir)) { path_normalize(dst, dir); return; }
 
     locus_cleanup(strbuf_free) struct strbuf cwd = {0};
     if (!path_cwd(&cwd)) { path_normalize(dst, dir); return; }
 
-    if (str_eq(dir, str_lit("."))) path_normalize(dst, strbuf_str(&cwd));
-    else {
-        path_join(dst, strbuf_str(&cwd), dir);
-        path_normalize(dst, strbuf_str(dst));
-    }
+    path_join(dst, strbuf_str(&cwd), dir);
+    path_normalize(dst, strbuf_str(dst));
 }
 
 bool path_resolve_dir(struct strbuf *dst, struct str dir, struct str fallback)
@@ -349,8 +333,8 @@ bool path_resolve_dir(struct strbuf *dst, struct str dir, struct str fallback)
     dir = strbuf_unalias(dst, dir, &dir_copy);
     fallback = strbuf_unalias(dst, fallback, &fb_copy);
 
-    if (!str_empty(dir) && path_is_dir(dir)) { fs_resolve_abs(dst, dir); return true; }
-    if (!str_empty(fallback) && path_is_dir(fallback)) { fs_resolve_abs(dst, fallback); return true; }
+    if (path_is_dir(dir)) { fs_resolve_abs(dst, dir); return true; }
+    if (path_is_dir(fallback)) { fs_resolve_abs(dst, fallback); return true; }
 
     locus_cleanup(strbuf_free) struct strbuf cwd = {0};
     if (path_cwd(&cwd) && path_is_dir(strbuf_str(&cwd))) {
@@ -358,6 +342,6 @@ bool path_resolve_dir(struct strbuf *dst, struct str dir, struct str fallback)
         return true;
     }
 
-    path_normalize(dst, str_lit("/"));
+    strbuf_set(dst, str_lit("/"));
     return path_is_dir(strbuf_str(dst));
 }
