@@ -20,12 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
-- **`[neon]` Priority decode worker, sharded WebP disk cache, & GPU LRU (`assets`)**:
-  - Implement `src/assets/cache.c` and `src/assets/assets.c` (`128px` max
-    sharded `.webp` thumbs, `512px`-capped hover previews, condvar priority
-    decode queue with `viewport_gen` cancellation, bounded per-frame
-    `render_tex_alloc` uploads & LRU eviction, viewport decode progress), with
-    `test/assets/cache_test.c` (mock + headless EGL).
 - **`[neon]` Icons & reusable virtualized `ui_tile_grid` widget (`res`, `ui`)**:
   - Add `assets`, `star`, `palette`, `link`, `refresh`, `tag` to
     `res/icons/manifest.toml` (`make icons`), add `ui_tile_grid_style` to

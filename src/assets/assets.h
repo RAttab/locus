@@ -7,8 +7,18 @@
 
 
 // -----------------------------------------------------------------------------
-// query types
+// options, info, & query types
 // -----------------------------------------------------------------------------
+
+struct assets_db_opts
+{
+    struct str cfg_path;     // nullptr -> ~/.locus/assets.cfg (unless no_default_root)
+    struct str cache_dir;    // nullptr -> ~/.locus/cache (unless no_default_root)
+    struct str default_root; // nullptr -> ~/.locus/assets
+    bool no_default_root;    // true for isolated headless/test DBs
+    size_t gpu_thumb_cap;    // 0 -> assets_gpu_thumb_cap
+    size_t gpu_preview_cap;  // 0 -> assets_gpu_preview_cap
+};
 
 struct assets_query_opts
 {
@@ -21,6 +31,34 @@ struct assets_query_opts
     enum assets_sort sort;
 };
 
+struct assets_info
+{
+    asset_id id;
+    struct str uri;
+    struct str name;
+    struct str rel_path;
+    struct str pack_id;
+    struct str pack_name;
+    struct str pack_author;
+    uint32_t w, h;
+    enum asset_kind kind;
+    enum asset_flags flags;
+    bool favorite;
+    struct assets_color_override color_override;
+};
+
+struct assets_pack_info
+{
+    struct str pack_id;
+    struct str name;
+    struct str author;
+    struct str version;
+    struct str disk_path;
+    uint32_t entry_count;
+    bool is_pack_file;
+    bool disabled;
+};
+
 struct assets_query_res
 {
     arr(uint32_t) indices;
@@ -31,7 +69,24 @@ struct assets_query_res
 
 
 // -----------------------------------------------------------------------------
-// query API
+// db lifecycle, polling, & scanning
+// -----------------------------------------------------------------------------
+
+void assets_db_free(struct assets_db *);
+locus_alloc(assets_db_free) struct assets_db *assets_db_alloc(struct assets_db_opts);
+
+// Frame pump (uploads bounded GL textures & swaps finished scan snapshot)
+bool assets_db_poll(struct assets_db *);
+uint32_t assets_db_gen(const struct assets_db *);
+
+// Scanning & progress
+void assets_db_scan_async(struct assets_db *);
+bool assets_db_scan_sync(struct assets_db *);
+struct assets_progress assets_db_progress(const struct assets_db *);
+
+
+// -----------------------------------------------------------------------------
+// query & metadata
 // -----------------------------------------------------------------------------
 
 void assets_query_res_free(struct assets_query_res *);
@@ -42,6 +97,42 @@ void assets_catalog_query(
         struct assets_query_opts,
         struct assets_query_res *out);
 
+// Borrowed struct str slices remain valid until next assets_db_poll/scan/free.
+void assets_query(const struct assets_db *, struct assets_query_opts, struct assets_query_res *out);
 size_t assets_db_result_count(const struct assets_query_res *);
 asset_id assets_db_result_id(const struct assets_query_res *, size_t pos);
-size_t assets_db_result_pos(const struct assets_query_res *, asset_id);
+size_t assets_db_result_pos(const struct assets_query_res *, asset_id); // SIZE_MAX if absent
+
+bool assets_db_info(const struct assets_db *, asset_id, struct assets_info *out);
+size_t assets_db_asset_tags(
+        const struct assets_db *, asset_id, struct str *out, size_t cap, bool *user_flags_out);
+size_t assets_db_links(
+        const struct assets_db *, asset_id, struct assets_link *out, size_t cap);
+size_t assets_db_pack_count(const struct assets_db *);
+bool assets_db_pack_at(const struct assets_db *, size_t ix, struct assets_pack_info *out);
+size_t assets_db_tag_count(const struct assets_db *);
+struct str assets_db_tag_at(const struct assets_db *, size_t ix);
+
+
+// -----------------------------------------------------------------------------
+// config & user mutations
+// -----------------------------------------------------------------------------
+
+const struct assets_cfg *assets_db_cfg(const struct assets_db *);
+bool assets_db_add_root(struct assets_db *, struct str path, enum asset_kind default_kind);
+bool assets_db_remove_root(struct assets_db *, struct str id);
+bool assets_db_set_root_kind(struct assets_db *, struct str id, enum asset_kind kind);
+bool assets_db_set_pack_disabled(struct assets_db *, struct str pack_id, bool disabled);
+bool assets_db_toggle_favorite(struct assets_db *, asset_id);
+bool assets_db_set_user_tags(
+        struct assets_db *, asset_id, const struct str *tags, size_t len);
+void assets_db_set_tile_size(struct assets_db *, unit tile_size);
+
+
+// -----------------------------------------------------------------------------
+// GPU texture caches (main thread only)
+// -----------------------------------------------------------------------------
+
+struct assets_tex assets_db_thumb_get(struct assets_db *, asset_id, uint32_t viewport_gen);
+struct assets_tex assets_db_preview_get(struct assets_db *, asset_id);
+bool assets_db_decode_thumb_sync(struct assets_db *, asset_id, struct image *out);

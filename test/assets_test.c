@@ -7,6 +7,7 @@
 
 #include "assets.h"
 
+#include <GL/gl.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -17,6 +18,7 @@
 // suites
 // -----------------------------------------------------------------------------
 
+#include "assets/cache_test.c"
 #include "assets/cfg_test.c"
 #include "assets/index_test.c"
 #include "assets/pck_test.c"
@@ -26,6 +28,7 @@
 int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
+        test_suite(cache),
         test_suite(cfg),
         test_suite(index),
         test_suite(pck),

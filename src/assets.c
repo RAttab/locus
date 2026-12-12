@@ -6,6 +6,7 @@
 #include "assets.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdatomic.h>
 
 #include "assets/types.c"
@@ -16,3 +17,5 @@
 #include "assets/scan_pack.c"
 #include "assets/scan.c"
 #include "assets/query.c"
+#include "assets/cache.c"
+#include "assets/assets.c"
