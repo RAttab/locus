@@ -20,10 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
-- **`[neon]` `assets` module scaffold, PCK v1/v2 reader, & `assets_pck_fuzz` (`assets`)**:
-  - Update `Makefile` (`OBJECTS_LOCUS`, `TEST`), create `src/assets.{h,c}`,
-    `src/assets/types.h`, `src/assets/pck.{h,c}`, and `test/assets_test.c` +
-    `test/assets/pck_test.c` + `assets_pck_fuzz` corpus.
 - **`[neon]` Persistence (`assets.cfg`), `mmap` binary index (`assets.idx`), & `assets_idx_fuzz` (`assets`)**:
   - Implement `src/assets/cfg.{h,c}` (`utils/config` S-expressions, `struct str`
     API) and `src/assets/index.{h,c}` (`mmap`-backed `mfile` zero-copy POD
