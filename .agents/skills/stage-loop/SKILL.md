@@ -30,8 +30,10 @@ git checkout -b <stage> master
 ### 2. Design Gate (`[design]` tasks)
 Before implementing `[design]` items:
 1. Run architectural analysis on `Model: "pro"` to evaluate credible alternatives with concise complexity/benefit tradeoffs, concrete C23 header declarations, and sample call-site code demonstrating API ergonomics. For algorithmic or multi-phase stages, specify upfront: (a) phase `.c` file breakdown (`<= ~700` lines/file), (b) existing `geom`/`utils` primitives to reuse, and (c) explicit non-goals or deferred optimizations.
-2. Present the design (or place extensive specs into a markdown artifact for section-by-section walkthrough) and **pause for human approval** before migrating call sites.
-3. Once approved, replace the `[design]` entry in `docs/todo.md` with sequenced `[neon]` / `[hydrogen]` checkpoints.
+2. Present the design (or place extensive specs into a markdown artifact for section-by-section walkthrough) and **pause for human approval** before migrating call sites:
+   - **Any design change re-opens the gate**: If the user modifies, questions, or simplifies any part of a design, update the spec artifact, summarize the delta, and **stop** — never start implementing or spawn implementation subagents in the same turn a spec change is introduced.
+   - **Require an explicit go-ahead**: Only transition from `[design]` to implementation after a user reply whose sole intent is approval (e.g. `"approved"`, `"go ahead"`, `"start implementing"`), with no unresolved questions or new design changes attached.
+3. Once explicitly approved, replace the `[design]` entry in `docs/todo.md` with sequenced `[neon]` / `[hydrogen]` checkpoints.
 
 ### 3. Atomic Sub-Task Checkpoints
 Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):

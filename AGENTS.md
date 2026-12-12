@@ -132,7 +132,9 @@ make clean                  # Wipe and recreate build/
 - **Stage execution & human review**: Load [`stage-loop`](.agents/skills/stage-loop/SKILL.md)
   when working through [`docs/todo.md`](docs/todo.md) (branching, `[design]`
   gate, subagent model routing, atomic checkpoints, uncommitted review gate, and
-  `--no-ff` merge).
+  `--no-ff` merge). Any user question, modification, or simplification re-opens
+  the `[design]` gate: update the spec, summarize the delta, and stop until a
+  reply whose sole intent is explicit approval.
 - **Debugging**: Load [`debug`](.agents/skills/debug/SKILL.md) (routes
   non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
   `Model: "pro"`).
