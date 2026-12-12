@@ -42,6 +42,13 @@ struct image_opts
     bool lossless;            // WebP lossless mode (PNG is always lossless)
 };
 
+struct image_info
+{
+    enum image_format format;
+    uint32_t w, h;
+    uint32_t dpi_x, dpi_y;
+};
+
 
 // -----------------------------------------------------------------------------
 // lifecycle & pixel ops
@@ -82,3 +89,19 @@ enum image_format image_detect_ext(struct str path);
 [[nodiscard]] bool image_save(const struct image *, struct str path);
 [[nodiscard]] bool image_save_opts(
         const struct image *, struct str path, struct image_opts);
+[[nodiscard]] bool image_probe(const void *data, size_t len, struct image_info *out);
+
+
+// -----------------------------------------------------------------------------
+// downscale
+// -----------------------------------------------------------------------------
+
+void image_fit_size(
+        uint32_t src_w, uint32_t src_h,
+        uint32_t max_w, uint32_t max_h,
+        uint32_t *out_w, uint32_t *out_h);
+
+[[nodiscard]] struct image image_downscale(
+        const struct image *src, uint32_t max_w, uint32_t max_h);
+[[nodiscard]] struct image image_downscale_exact(
+        const struct image *src, uint32_t dst_w, uint32_t dst_h);

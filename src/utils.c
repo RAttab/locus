@@ -28,6 +28,7 @@
 #include "utils/hset.c"
 #include "utils/color.c"
 #include "utils/image.c"
+#include "utils/image_scale.c"
 #include "utils/htable.c"
 #include "utils/config.c"
 #include "utils/token.c"

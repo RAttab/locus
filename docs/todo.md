@@ -20,12 +20,6 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Assets — Assets Database & `.dungeondraft_pack` Support
 
-- **`[neon]` CPU linear-premul image downscaler & header probe (`utils`)**:
-  - Extend `src/utils/image.h` and implement `src/utils/image_scale.c`
-    (`image_probe`, `image_fit_size`, `image_downscale`,
-    `image_downscale_exact`), wire `src/utils.c`, and test alpha halos, sRGB
-    gamma, non-upscale invariants, and header probing in
-    `test/utils/image_test.c`.
 - **`[neon]` `assets` module scaffold, PCK v1/v2 reader, & `assets_pck_fuzz` (`assets`)**:
   - Update `Makefile` (`OBJECTS_LOCUS`, `TEST`), create `src/assets.{h,c}`,
     `src/assets/types.h`, `src/assets/pck.{h,c}`, and `test/assets_test.c` +
