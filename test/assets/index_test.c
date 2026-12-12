@@ -576,6 +576,19 @@ static void t_assets_idx_fuzz(void)
         size_t len = 0;
         if (test_fuzz_input(&fz, &in, &len)) {
             index_fuzz_check_bytes(test_loc_here(), in, len);
+            if (len >= sizeof(struct assets_idx_hdr) && len <= 65536U) {
+                locus_cleanup(strbuf_free) struct strbuf mut =
+                        strbuf_from(make_str((const char *) in, len));
+                struct assets_idx_hdr hdr = {0};
+                memcpy(&hdr, mut.str, sizeof(hdr));
+                hdr.magic = assets_idx_magic;
+                hdr.version = assets_idx_version;
+                hdr.file_size = (uint64_t) mut.len;
+                memcpy(mut.str, &hdr, sizeof(hdr));
+                index_rehash_blob(&mut);
+                index_fuzz_check_bytes(
+                        test_loc_here(), (const uint8_t *) mut.str, mut.len);
+            }
             continue;
         }
 

@@ -205,6 +205,20 @@ static void t_pck_v1_valid(void)
 
     expect_null(assets_pck_find(&pck, str_lit("res://")));
     expect_null(assets_pck_find(&pck, str_lit("missing.png")));
+
+    // Repeated res:// prefix normalizes idempotently (AFL++ regression).
+    const struct pck_test_spec dbl[] = {
+        { .path = "res://res://packs/a/x.png", .data = json_body, .size = 2 },
+    };
+    locus_cleanup(strbuf_free) struct strbuf raw_dbl = {0};
+    pck_test_build(&raw_dbl, 1U, 0U, 0U, dbl, array_len(dbl));
+    locus_cleanup(assets_pck_free) struct assets_pck pck_dbl = {0};
+    require(assets_pck_read_mem(raw_dbl.str, raw_dbl.len, &pck_dbl));
+    require(pck_dbl.entries.len == 1U);
+    struct str norm = assets_pck_entry_path(&pck_dbl, &pck_dbl.entries.v[0]);
+    expect(str_eq(norm, str_lit("packs/a/x.png")));
+    expect_not_null(assets_pck_find(&pck_dbl, norm));
+    expect_not_null(assets_pck_find(&pck_dbl, str_lit("res://res://packs/a/x.png")));
 }
 
 static void t_pck_v2_valid(void)

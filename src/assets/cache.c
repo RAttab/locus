@@ -71,6 +71,7 @@ struct assets_cache
     size_t workers_started;
     pthread_mutex_t mu;
     pthread_cond_t cv;
+    bool sync_init;
     bool stop;
 
     uint32_t main_viewport_gen; // Main-thread shadow of viewport_gen
@@ -483,9 +484,14 @@ static void assets_cache_init(
     if (err) fail_posix(err, "unable to init assets cache mutex");
     err = pthread_cond_init(&c->cv, nullptr);
     if (err) fail_posix(err, "unable to init assets cache condvar");
+    c->sync_init = true;
+}
 
+static void cache_ensure_workers_locked(struct assets_cache *c)
+{
+    if (c->workers_started) return;
     for (size_t i = 0; i < cache_workers_count; ++i) {
-        err = pthread_create(&c->workers[i], nullptr, &cache_worker_main, c);
+        int err = pthread_create(&c->workers[i], nullptr, &cache_worker_main, c);
         if (err) fail_posix(err, "unable to spawn assets decode worker");
         c->workers_started++;
     }
@@ -515,7 +521,7 @@ static void assets_cache_free(struct assets_cache *c)
     cache_lru_free(&c->thumbs);
     cache_lru_free(&c->previews);
 
-    if (c->workers_started) {
+    if (c->sync_init) {
         pthread_cond_destroy(&c->cv);
         pthread_mutex_destroy(&c->mu);
     }
@@ -618,6 +624,7 @@ static void assets_cache_enqueue(
         .is_preview = is_preview,
         .viewport_gen = viewport_gen,
     };
+    cache_ensure_workers_locked(c);
     cache_req_q_push(is_preview ? &c->preview_q : &c->thumb_q, req);
     pthread_cond_signal(&c->cv);
     pthread_mutex_unlock(&c->mu);

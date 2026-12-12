@@ -15,15 +15,29 @@ static void json_check_tree_eq(
 {
     test_scope_push(loc, "na=%u nb=%u", na, nb);
 
-    struct pair { json_node_t a, b; };
-    struct pair stack[json_depth_max * 2] = { { na, nb } };
+    struct frame { json_node_t a, b; bool is_obj; };
+    struct frame stack[json_depth_max + 2] = { { na, nb, false } };
     size_t sp = 1;
     size_t cap = array_len(stack);
 
     while (sp > 0 && !test_failed()) {
-        struct pair p = stack[--sp];
-        enum json_type ta = json_type(a, p.a);
-        enum json_type tb = json_type(b, p.b);
+        struct frame f = stack[--sp];
+        if (f.a == json_node_nil && f.b == json_node_nil) continue;
+        expect_ne(f.a, json_node_nil);
+        expect_ne(f.b, json_node_nil);
+        if (f.a == json_node_nil || f.b == json_node_nil) continue;
+
+        if (f.is_obj)
+            expect(str_eq(json_key(a, f.a), json_key(b, f.b)));
+
+        // Advance sibling iterator in-place so stack depth stays O(nesting depth).
+        json_node_t sa = json_next(a, f.a);
+        json_node_t sb = json_next(b, f.b);
+        if (sa != json_node_nil || sb != json_node_nil)
+            stack[sp++] = (struct frame) { sa, sb, f.is_obj };
+
+        enum json_type ta = json_type(a, f.a);
+        enum json_type tb = json_type(b, f.b);
         expect_eq(ta, tb);
         if (ta != tb) continue;
 
@@ -33,47 +47,41 @@ static void json_check_tree_eq(
         case json_null: { break; }
         case json_bool: {
             bool va = false, vb = false;
-            expect(json_as_bool(a, p.a, &va));
-            expect(json_as_bool(b, p.b, &vb));
+            expect(json_as_bool(a, f.a, &va));
+            expect(json_as_bool(b, f.b, &vb));
             expect_eq(va, vb);
             break;
         }
         case json_int: {
             int64_t va = 0, vb = 0;
-            expect(json_as_i64(a, p.a, &va));
-            expect(json_as_i64(b, p.b, &vb));
+            expect(json_as_i64(a, f.a, &va));
+            expect(json_as_i64(b, f.b, &vb));
             expect_eq(va, vb);
             break;
         }
         case json_float: {
             double va = 0.0, vb = 0.0;
-            expect(json_as_f64(a, p.a, &va));
-            expect(json_as_f64(b, p.b, &vb));
+            expect(json_as_f64(a, f.a, &va));
+            expect(json_as_f64(b, f.b, &vb));
             expect_eq(va, vb);
             break;
         }
         case json_str: {
-            struct str sa = {0}, sb = {0};
-            expect(json_as_str(a, p.a, &sa));
-            expect(json_as_str(b, p.b, &sb));
-            expect(str_eq(sa, sb));
+            struct str sa_v = {0}, sb_v = {0};
+            expect(json_as_str(a, f.a, &sa_v));
+            expect(json_as_str(b, f.b, &sb_v));
+            expect(str_eq(sa_v, sb_v));
             break;
         }
         case json_arr:
         case json_obj: {
-            expect_eq(json_len(a, p.a), json_len(b, p.b));
-            json_node_t ca = json_first(a, p.a);
-            json_node_t cb = json_first(b, p.b);
-            while (ca != json_node_nil && cb != json_node_nil) {
-                if (ta == json_obj)
-                    expect(str_eq(json_key(a, ca), json_key(b, cb)));
-                if (sp < cap) stack[sp++] = (struct pair) { ca, cb };
+            expect_eq(json_len(a, f.a), json_len(b, f.b));
+            json_node_t ca = json_first(a, f.a);
+            json_node_t cb = json_first(b, f.b);
+            if (ca != json_node_nil || cb != json_node_nil) {
+                if (sp < cap) stack[sp++] = (struct frame) { ca, cb, ta == json_obj };
                 else expect_fail("tree comparison stack overflow");
-                ca = json_next(a, ca);
-                cb = json_next(b, cb);
             }
-            expect_eq(ca, json_node_nil);
-            expect_eq(cb, json_node_nil);
             break;
         }
         default: { expect_fail("unexpected json_type %u", ta); break; }

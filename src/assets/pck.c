@@ -166,7 +166,8 @@ static bool pck_normalize_path(const char *raw, uint32_t raw_len, struct str *ou
     struct str s = make_str(raw, len);
     if (str_has_char(s, '\0')) return false;
 
-    s = str_strip_prefix(s, str_lit("res://"));
+    while (str_starts_with(s, str_lit("res://")))
+        s = str_strip_prefix(s, str_lit("res://"));
     if (!s.len || pck_has_dotdot_segment(s)) return false;
 
     *out = s;
@@ -283,7 +284,8 @@ const struct assets_pck_entry *assets_pck_find(
         const struct assets_pck *pck, struct str path)
 {
     assert(pck);
-    path = str_strip_prefix(path, str_lit("res://"));
+    while (str_starts_with(path, str_lit("res://")))
+        path = str_strip_prefix(path, str_lit("res://"));
     if (!path.len) return nullptr;
 
     for (size_t i = 0; i < pck->entries.len; ++i) {
