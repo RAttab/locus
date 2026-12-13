@@ -171,6 +171,10 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     `({ ... })`, bind arguments once to `typeof(...)` locals to prevent double
     evaluation, and enforce type equality with `_Generic` where needed.
   - Wrap statement-only macros in `do { ... } while (false)`.
+  - Never pass a macro parameter name as the tag to `locus_unique(...)`—argument
+    substitution runs before `##` token pasting, breaking expressions like
+    `&p->mu`. Use a distinct literal tag (e.g., `locus_unique(mu_guard)` with
+    parameter `lock`).
   - Implement value-typed generic containers with parameterized include headers
     (`utils/vecx.h`, `utils/ringx.h`, `utils/avlx.h`) that `#undef` all
     parameters at EOF.

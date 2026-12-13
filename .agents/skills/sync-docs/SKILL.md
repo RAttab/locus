@@ -13,7 +13,7 @@ Check every row that matches `git diff --stat master` (or your current commit):
 
 | What Changed | Files to Inspect & Update |
 | :--- | :--- |
-| Added, deleted, renamed, or split `src/<mod>/*.{h,c}` | `src/<mod>.md`, [`docs/architecture.md`](../../../docs/architecture.md) (file tree & module notes) |
+| Added, deleted, renamed, or split `src/<mod>/*.{h,c}` | `src/<mod>.md`, [`docs/architecture.md`](../../../docs/architecture.md) (file tree & module notes), and any referencing `algos/*.html` |
 | Dependencies, Make targets, GL version, shaders, or embedded assets | `Makefile`, [`docs/build.md`](../../../docs/build.md), [`AGENTS.md`](../../../AGENTS.md), [`README.md`](../../../README.md), [`res/res.md`](../../../res/res.md), `.agents/skills/add-resource/SKILL.md` |
 | Public API idioms, naming suffixes, lifecycle rules, or C23 style | [`docs/style.md`](../../../docs/style.md), `src/<mod>.md`, [`AGENTS.md`](../../../AGENTS.md) |
 | CLI flags, headless mode, UX views, slots, or script commands | [`src/locus.md`](../../../src/locus.md), [`src/ux.md`](../../../src/ux.md), `.agents/skills/ui-capture/SKILL.md`, `.agents/skills/new-view/SKILL.md` |
@@ -26,7 +26,7 @@ Check every row that matches `git diff --stat master` (or your current commit):
 
 1. **Grep for removed or renamed terms** across all docs and skills (replace `<old_term>` with any deleted files, renamed functions, bumped versions, or retired formats):
    ```sh
-   grep -rnE "<old_symbol_1>|<old_symbol_2>" AGENTS.md README.md docs/ src/*.md res/res.md test/testing.md .agents/skills/
+   grep -rnE "<old_symbol_1>|<old_symbol_2>" AGENTS.md README.md docs/ src/*.md res/res.md test/testing.md algos/ .agents/skills/
    ```
 2. **Verify every relative Markdown link resolves**:
    ```sh

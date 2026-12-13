@@ -19,6 +19,7 @@ Pre-gate review runs as **three parallel `pro` tracks** over `master..<stage>` s
   - `arr(T)` / `strbuf` / `bits` / `mem_alloc*` ownership is paired with cleanup/free on every path (including early error returns).
   - `htable`/`hset` lookups keyed by 64-bit `wyhash` (`str_hash_key()` / `str_hash_key_ci()`) intentionally assume collision-free keys at Locus's scale (see `src/utils/hash.h`); do **not** flag omitted string-equality collision fallbacks.
 - **Control flow bugs**: Watch for accidental short-circuiting of side-effectful calls (`if (a_event() || b_event())`), missing `break`s, or stale state across reset/re-init cycles.
+- **Silent invariant masking**: Flag defensive guards (`if (!cap) return;`, silent no-ops that discard completed work) hiding broken or impossible internal states instead of `assert(...)` (per `docs/style.md`).
 
 ### 2. OpenGL 4.5, Shaders & Color-Space Invariants
 - **Color space & premultiplied alpha**:
@@ -39,6 +40,7 @@ Pre-gate review runs as **three parallel `pro` tracks** over `master..<stage>` s
 - `struct ux_<name>` groups all `ui_*` widgets (including `panel`) inside an anonymous `struct { ... } ui;` member, separate from view/domain state.
 - Flag one-off per-widget `s.*` color/style overrides inside `src/ux/`; repeated visual states belong in shared `ui_st` presets (`src/ui/ui_style.c`) or dedicated `ui_*` widgets.
 - 1px borders align on pixel centers (use `render_rect` fills/strokes rather than integer-boundary `render_line` hairlines) and look crisp at both 1× and 2× HiDPI.
+- Scrollable grid/list widgets reserve `ui_scroll_track_w()` up front and call `ui_scroll_set_area()` once per layout pass—never twice with changing widths (which drops columns on scrollbar appearance and destructively clamps `scroll.off`).
 
 ### 4. Testing, Fuzzing & Valgrind Hygiene
 - Every new/changed behavior has deterministic tests and headless GL pixel assertions (not just CPU struct checks) covering boundary inputs, negative/error paths, and non-default options/formats.
@@ -65,7 +67,7 @@ Explicitly inventory every new container, scratch buffer, flag/mask array, tree/
 - **Containers & algorithms**: hand-rolled trees, hash maps/sets, rings, growable string buffers, sorting/dedup loops, or raw `malloc`/`realloc` → replace with `avlx.h`, `htable`, `hset`, `ring*`, `str`/`strbuf`, `arr_sort`/`arr_unique`, `mem_*`.
 - **Strings (`char *` / `const char *`)**: audit every new `char *` / `const char *` field, parameter, and return value for replacement with `struct str` (non-owning slice) or `struct strbuf` (owned/mutable buffer); flag raw C-strings whenever callers re-measure with `strlen`/`make_str_cstr*` or duplicate into heap buffers outside C/OS FFI boundaries or literal-only opts.
 - **Common helpers & bitops**: hand-rolled clamps/min/max/swap, repeated `isfinite(...)` chains, manual padding arrays (`uint8_t _pad[...]`), raw bit-mask alignment checks/round-ups (`& 7U`), or bit-twiddling/ceil-div/saturating math → replace with `locus_min`/`locus_max`/`locus_bound`/`locus_xchg`/`locus_pad`, `f32_is_pos`/`f64_all_finite`, `is_aligned`/`is_aligned_ptr`/`align_up`, `u64_pop`/`clz`/`ctz`/`ceil_div`/`*_saturate_add`, or `<stdckdint.h>`.
-- **I/O, parsing, color & RNG**: raw syscalls, `fopen`, manual `mmap`, ad-hoc parsers/formatters, or duplicate sRGB/premul math → replace with `fs`/`mfile_*`, `config`/`token`, `image_*`, `color` (`rgba_*`, `srgb_*`), `rng_*`, `errf`/`failf`.
+- **I/O, parsing, color & RNG**: raw syscalls, `fopen`, manual `mmap`, fd-read loops for read-only binary formats, manual little/big-endian byte-shift readers, ad-hoc parsers/formatters, or duplicate sRGB/premul math → replace with `fs`/`mfile_*`/`mread_*` (`<endian.h>` helpers), `config`/`token` (persisted files under `~/.locus/*.cfg` via `config_splice_form`), `image_*`, `color` (`rgba_*`, `srgb_*`), `rng_*`, `errf`/`failf`.
 - **Cross-module & intra-module reuse**: flag `>= 2` copies of ray-casts, comparators, normalization frames, projections, or cleanup loops across sibling `.c` files (extract to `<mod>/types.h` or `<mod>/util.c`), reuse `geom` (`pt2_*`, `rect2_*`, `mesh*`, `curve_*`, `path_*`, `poly_*`), `engine` (`engine_area`/`viewport`/`scale`, `render_proj`), and `ui` (`ui_layout*`, `ui_focus*`, `ui_str*`), and flag general-purpose data structures embedded in a domain module that belong in `src/utils/`.
 
 ### 2. Style Compliance
