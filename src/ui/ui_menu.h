@@ -18,6 +18,7 @@ struct ui_menu_item_opts
     enum icon_id icon;
     struct ui_shortcut shortcut;
     bool disabled, checked, radio, danger;
+    struct str str;
 };
 
 void ui_menu_init(void);
@@ -25,6 +26,7 @@ void ui_menu_close(void);
 
 void ui_menu_begin(const void *owner, struct pos pos);
 void ui_menu_begin_anchored(const void *owner, struct rect anchor, unit min_w, bool below);
+void ui_menu_set_searchable(bool searchable);
 
 void ui_menu_add(uint64_t id, struct ui_menu_item_opts opts);
 #define ui_menu_item(id, ...) ui_menu_add((id), (struct ui_menu_item_opts) { __VA_ARGS__ })
@@ -33,6 +35,7 @@ void ui_menu_cmd_opts(ui_cmd_t, struct ui_menu_item_opts overrides);
     ui_menu_cmd_opts((id), (struct ui_menu_item_opts) { __VA_ARGS__ })
 void ui_menu_sep(void);
 bool ui_menu_sub_begin(const char *text, enum icon_id icon);
+bool ui_menu_sub_begin_str(struct str text, enum icon_id icon);
 void ui_menu_sub_end(void);
 
 void ui_menu_open(void);

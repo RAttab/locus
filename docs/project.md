@@ -47,20 +47,24 @@ resources baked in.
 The foundational layers are complete and covered by isolated unit, sanitizer,
 Valgrind, analyzer, and fuzz/AFL test suites (`test/*_test.c`): `utils` (`arr`,
 `vec*`, `ring*`, `htable`, `hset`, `bits`, `config`/`token`, `image`,
-`str`, `color`, `fs`, `rng`), `geom` (adaptive curve flattening, path stroke
+`str`, `color`, `fs`, `json`, `rng`), `geom` (adaptive curve flattening, path stroke
 extrusion, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito
-boolean operations, and 2D visibility polygons (`vis_poly()`)), `engine`
+boolean operations, and 2D visibility polygons (`vis_poly()`)), `assets` (Godot
+PCK v1/v2 reader, `.dungeondraft_pack` & loose folder scanner, `mmap`-backed
+binary `assets.idx`, `~/.locus/assets.cfg` persistence, ranked multi-token
+search, priority WebP disk cache, and bounded GPU texture LRU), `engine`
 (windowed HiDPI GLFW + headless EGL context, OpenGL 4.5 DSA SSBO quad/mesh
 renderer with clip/projection stacks, analytic SDF primitives (`render_rect`,
 `render_line`, `render_circle`, `render_ellipse`), path and polygon meshes
 (`render_path`, `render_poly`), linear/sRGB premultiplied compositing, nested
 `render_target` FBOs, GPU 2D lighting/shadows (`render_light`), hybrid
 raster/SDF FreeType atlas, embedded HiDPI `outline`/`filled` UI icon atlas
-(`icons` / `render_icon`), one-shot `worker` threads), `ui` (declarative DSL
-layout, widgets, overlay toolkit, and scoped command/keybinding engine), `ux`
-(slot manager, built-in `cmds.toml` manifest with `~/.locus/config`
-persistence, `?` shortcut reference modal, toolbar skeleton, showcase panel,
-interactive 2D lighting sandbox (`ux_light`), and S-expression
-automation/capture scripts), and `editor/coord`.
+(`icons` / `render_icon`), one-shot `worker` threads and priority `worker_pool`s), `ui` (declarative DSL
+layout, widgets including virtualized `ui_tile_grid`, overlay toolkit, and
+scoped command/keybinding engine), `ux` (slot manager, built-in `cmds.toml`
+manifest with `~/.locus/locus.cfg` persistence, `?` shortcut reference modal,
+toolbar skeleton, showcase panel, docked asset browser with hover preview and
+Libraries & Packs modal (`ux_assets`), interactive 2D lighting sandbox
+(`ux_light`), and S-expression automation/capture scripts), and `editor/coord`.
 Next steps build out `editor` map authoring and `ux` views (see
 [architecture.md](architecture.md) and [todo.md](todo.md)).

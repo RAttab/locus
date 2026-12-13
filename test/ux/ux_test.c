@@ -25,6 +25,7 @@ static void t_ux_slot_and_view_parse(void)
     expect_eq(ux_view_parse(str_lit("status")), ux_view_status);
     expect_eq(ux_view_parse(str_lit("editor")), ux_view_editor);
     expect_eq(ux_view_parse(str_lit("showcase")), ux_view_showcase);
+    expect_eq(ux_view_parse(str_lit("assets")), ux_view_assets);
     expect_eq(ux_view_parse(str_lit("light")), ux_view_light);
     expect_eq(ux_view_parse(str_lit("shortcuts")), ux_view_shortcuts);
     expect_eq(ux_view_parse(str_lit("nil")), ux_view_nil);
@@ -88,6 +89,7 @@ static void t_ux_elem_lookup(void)
     struct rect r_open = ux_elem_rect(ux_view_toolbar, str_lit("open"));
     struct rect r_save = ux_elem_rect(ux_view_toolbar, str_lit("save"));
     struct rect r_showcase = ux_elem_rect(ux_view_toolbar, str_lit("showcase"));
+    struct rect r_assets = ux_elem_rect(ux_view_toolbar, str_lit("assets"));
     struct rect r_light = ux_elem_rect(ux_view_toolbar, str_lit("light"));
     struct rect r_shortcuts = ux_elem_rect(ux_view_toolbar, str_lit("shortcuts"));
 
@@ -99,17 +101,20 @@ static void t_ux_elem_lookup(void)
     expect_gt(r_open.w, 0);
     expect_gt(r_save.w, 0);
     expect_gt(r_showcase.w, 0);
+    expect_gt(r_assets.w, 0);
     expect_gt(r_light.w, 0);
     expect_gt(r_shortcuts.w, 0);
     expect_lt(r_new.x, r_open.x);
     expect_lt(r_open.x, r_save.x);
     expect_lt(r_save.x, r_showcase.x);
-    expect_lt(r_showcase.x, r_light.x);
+    expect_lt(r_showcase.x, r_assets.x);
+    expect_lt(r_assets.x, r_light.x);
     expect_lt(r_light.x, r_shortcuts.x);
     expect(rect_contains(panel, rect_pos(r_new)));
     expect(rect_contains(panel, rect_pos(r_open)));
     expect(rect_contains(panel, rect_pos(r_save)));
     expect(rect_contains(panel, rect_pos(r_showcase)));
+    expect(rect_contains(panel, rect_pos(r_assets)));
     expect(rect_contains(panel, rect_pos(r_light)));
     expect(rect_contains(panel, rect_pos(r_shortcuts)));
 
@@ -121,7 +126,7 @@ static void t_ux_elem_lookup(void)
     // ux_elem_list enumerates all visible elements and skips hidden/invalid views.
     ui_id_arr tb_ids = {0};
     ux_elem_list(ux_view_toolbar, &tb_ids);
-    expect_eq(tb_ids.len, 6U);
+    expect_eq(tb_ids.len, 7U);
     for (size_t i = 0; i < tb_ids.len; ++i)
         expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, make_str_cstr(tb_ids.v[i]))));
     arr_clear(&tb_ids);
@@ -820,17 +825,20 @@ static void ux_fuzz_op_light_click(struct test_fuzz *fz, struct ux_fuzz_state *s
         "light.roof", "light.scale", "light.vis", "light.canvas",
     };
 
-    bool hide_sc = test_fuzz_bool(fz);
-    if (hide_sc) {
+    bool hide_sides = test_fuzz_bool(fz);
+    if (hide_sides) {
         writer_open_form(s->w, "ux.hide");
         writer_sym_cstr(s->w, "showcase");
+        writer_close(s->w);
+        writer_open_form(s->w, "ux.hide");
+        writer_sym_cstr(s->w, "assets");
         writer_close(s->w);
     }
     writer_open_form(s->w, "ux.show");
     writer_sym_cstr(s->w, "light");
     writer_close(s->w);
 
-    const char *target = hide_sc
+    const char *target = hide_sides
         ? full_fit[test_fuzz_index(fz, array_len(full_fit))]
         : always_fit[test_fuzz_index(fz, array_len(always_fit))];
 
@@ -928,14 +936,19 @@ static void ux_fuzz_check_focus_and_overlays(
     struct rect modal_r = ux_elem_rect(ux_view_showcase, str_lit("modal"));
     struct rect fd_r = ux_elem_rect(ux_view_showcase, str_lit("file_dialog"));
     struct rect sc_modal_r = ux_elem_rect(ux_view_shortcuts, str_lit("modal"));
+    struct rect ax_tags_r = ux_elem_rect(ux_view_assets, str_lit("tags_modal"));
+    struct rect ax_libs_r = ux_elem_rect(ux_view_assets, str_lit("libs_modal"));
+    struct rect ax_fd_r = ux_elem_rect(ux_view_assets, str_lit("file_dialog"));
     struct rect menu_r = ux_elem_rect(ux_view_showcase, str_lit("menu"));
+    struct rect ax_menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
     struct rect cp_r = ux_elem_rect(ux_view_showcase, str_lit("color_popover"));
 
-    if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r)) {
+    if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r) ||
+        !rect_is_nil(ax_tags_r) || !rect_is_nil(ax_libs_r) || !rect_is_nil(ax_fd_r)) {
         expect(ui_overlay_has_modal());
         expect(ui_overlay_active());
     }
-    if (!rect_is_nil(menu_r) || !rect_is_nil(cp_r))
+    if (!rect_is_nil(menu_r) || !rect_is_nil(ax_menu_r) || !rect_is_nil(cp_r))
         expect(ui_overlay_active());
 
     const struct ui_panel *fp = ui_focus_panel();
@@ -945,24 +958,30 @@ static void ux_fuzz_check_focus_and_overlays(
         if (!ui_overlay_active())
             expect(!ui_overlay_blocks_panel(fp));
         if (ui_overlay_has_modal()) {
-            if (rect_is_nil(menu_r) && rect_is_nil(cp_r))
+            if (rect_is_nil(menu_r) && rect_is_nil(ax_menu_r) && rect_is_nil(cp_r))
                 expect(!ui_overlay_blocks_panel(fp));
             expect((!rect_is_nil(modal_r) && rect_eq(fp->w.r, modal_r)) ||
                    (!rect_is_nil(fd_r) && rect_eq(fp->w.r, fd_r)) ||
-                   (!rect_is_nil(sc_modal_r) && rect_eq(fp->w.r, sc_modal_r)));
+                   (!rect_is_nil(sc_modal_r) && rect_eq(fp->w.r, sc_modal_r)) ||
+                   (!rect_is_nil(ax_tags_r) && rect_eq(fp->w.r, ax_tags_r)) ||
+                   (!rect_is_nil(ax_libs_r) && rect_eq(fp->w.r, ax_libs_r)) ||
+                   (!rect_is_nil(ax_fd_r) && rect_eq(fp->w.r, ax_fd_r)));
         }
     }
 
+    struct rect ax_panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
     const struct ui_panel *cp = ux_cursor_panel();
     if (cp) {
         expect(ui_widget_valid(&cp->w));
         expect(cp->visible);
         expect(rect_contains(cp->w.r, ev_mouse_pos()));
-        expect(rect_eq(cp->w.r, panel) || rect_eq(cp->w.r, sc_panel));
+        expect(rect_eq(cp->w.r, panel) || rect_eq(cp->w.r, sc_panel) ||
+               rect_eq(cp->w.r, ax_panel));
     }
     else {
         if (!rect_is_nil(panel)) expect(!rect_contains(panel, ev_mouse_pos()));
         if (!rect_is_nil(sc_panel)) expect(!rect_contains(sc_panel, ev_mouse_pos()));
+        if (!rect_is_nil(ax_panel)) expect(!rect_contains(ax_panel, ev_mouse_pos()));
     }
 
     test_scope_pop();
@@ -1046,6 +1065,11 @@ static void ux_fuzz_check_light_layout(
         area.w = 640 - area.x;
         expect_ge(area.w, 200);
     }
+    if (ux_slot(ux_slot_right) == ux_view_assets) {
+        struct rect ax_panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
+        area.w = locus_max(ax_panel.x - area.x, (unit) 0);
+        expect_ge(area.w, 200);
+    }
 
     struct rect canvas = ux_elem_rect(ux_view_light, str_lit("canvas"));
     ux_fuzz_check_box_in_panel(loc, area, canvas);
@@ -1073,7 +1097,9 @@ static void ux_fuzz_check_invariants(struct test_loc loc, struct ux_fuzz_state *
 
     ux_test_check_state(loc);
 
-    static const char *const btns[] = { "new", "open", "save", "showcase", "light", "shortcuts" };
+    static const char *const btns[] = {
+        "new", "open", "save", "showcase", "assets", "light", "shortcuts",
+    };
     struct rect panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
 
     if (!s->toolbar_visible) {
@@ -1160,6 +1186,7 @@ static void t_ux_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         ux_reset();
+        ux_assets_set_db(nullptr);
         ev_inject_reset();
         ux_test_check_reset(test_loc_here());
         engine_step();

@@ -58,6 +58,7 @@ void engine_clipboard_set(const struct strbuf *text);
 void engine_loop(void);
 void engine_redraw(void);
 void engine_wake_at(sys_ts deadline);
+[[nodiscard]] bool engine_wake_pending(sys_ts since, sys_ts delay, sys_ts now);
 void engine_quit(void);
 
 
@@ -83,9 +84,57 @@ void engine_step(void);
 
 
 // -----------------------------------------------------------------------------
+// window_cfg
+// -----------------------------------------------------------------------------
+
+struct engine_window_cfg
+{
+    struct strbuf monitor; // Monitor name (empty -> primary)
+    struct rect rect;      // Unmaximized geometry: (x, y) relative to monitor workarea, (w, h) DIPs
+    bool has_pos;
+    bool has_size;
+    bool maximized;
+};
+
+struct engine_monitor_info
+{
+    struct str name;
+    struct rect workarea;
+    bool primary;
+};
+
+struct engine_window_placement
+{
+    struct rect rect; // Resolved global virtual desktop unmaximized rect
+    bool set_pos;
+    bool maximized;
+};
+
+void engine_window_cfg_free(struct engine_window_cfg *);
+[[nodiscard]] bool engine_config_path(struct strbuf *out); // ~/.locus/locus.cfg
+[[nodiscard]] bool engine_window_cfg_load(struct engine_window_cfg *, struct str path);
+[[nodiscard]] bool engine_window_cfg_load_mem(
+        struct engine_window_cfg *, struct str name, struct str src);
+[[nodiscard]] bool engine_window_cfg_save(const struct engine_window_cfg *, struct str path);
+[[nodiscard]] bool engine_window_cfg_save_mem(const struct engine_window_cfg *, struct strbuf *out);
+
+struct engine_window_placement engine_window_resolve_placement(
+        const struct engine_window_cfg *,
+        const struct engine_monitor_info *monitors, size_t len,
+        bool supports_pos);
+void engine_window_capture_cfg(
+        struct rect restore_rect, bool has_restore_pos,
+        struct rect current_rect, bool has_current_pos,
+        bool maximized,
+        const struct engine_monitor_info *monitors, size_t len,
+        struct engine_window_cfg *out);
+
+
+// -----------------------------------------------------------------------------
 // test
 // -----------------------------------------------------------------------------
 
 void engine_test_init(struct rect area);
+void engine_test_resize(struct rect area);
 void engine_test_close(void);
 sys_ts engine_test_take_wake(void);

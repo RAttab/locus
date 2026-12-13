@@ -251,6 +251,440 @@ static void t_menu_submenu_right_middle_click(void)
     ui_test_end();
 }
 
+static void menu_build_tall(const void *owner, struct pos pos, size_t count, size_t checked_ix)
+{
+    ui_menu_begin(owner, pos);
+    for (size_t i = 0; i < count; ++i) {
+        char buf[32] = {0};
+        snprintf(buf, sizeof(buf), "Item %02zu", i + 1);
+        ui_menu_item((uint64_t) (i + 1), .text = buf, .checked = (i == checked_ix));
+    }
+    ui_menu_open();
+}
+
+static void t_menu_scrollable_wheel_drag_and_keys(void)
+{
+    ui_test_begin();
+
+    int owner = 1;
+    // Measure a short menu with the same label width to verify scrollbar width reservation.
+    menu_build_tall(&owner, make_pos(40, 40), 3, SIZE_MAX);
+    struct rect r_short = ui_menu_rect(0);
+    ui_menu_close_popup();
+
+    // 80-item menu clamps height <= 360 and widens by scrollbar track width.
+    menu_build_tall(&owner, make_pos(40, 40), 80, SIZE_MAX);
+    struct rect r0 = ui_menu_rect(0);
+    expect_le(r0.h, 360);
+    expect_lt(r0.h, 80 * ui_st.menu.row_h);
+    expect_eq(r0.w, r_short.w + ui_scroll_w + ui_st.scroll.pad * 2);
+
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    // Wheel down scrolls rows so clicking row 0 activates an item > 1.
+    ev_inject_mouse(make_pos(r0.x + 30, r0.y + 30), true);
+    ev_inject_scroll(0.0, -5.0);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+
+    unit row0_y = r0.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2;
+    ev_inject_mouse(make_pos(r0.x + 30, row0_y), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    uint64_t wheeled_id = ui_menu_poll(&owner);
+    expect_gt(wheeled_id, 5U);
+
+    // Thumb drag scrolls to bottom without activating/dismissing; clicking row 0 picks near end.
+    menu_build_tall(&owner, make_pos(40, 40), 80, SIZE_MAX);
+    r0 = ui_menu_rect(0);
+    unit sb_x = r0.x + r0.w - ui_st.menu.pad.w - ui_st.scroll.pad - ui_scroll_w / 2;
+    ev_inject_mouse(make_pos(sb_x, r0.y + ui_st.menu.pad.h + 4), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+    expect(ui_capture_any());
+    const struct ui_scroll *sc = (const struct ui_scroll *) ui_capture_widget();
+    require_not_null(sc);
+    expect(sc->y.show);
+
+    ev_inject_mouse(make_pos(sb_x + 40, r0.y + r0.h - ui_st.menu.pad.h - 4), true);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+    expect(!ui_capture_any());
+
+    ev_inject_mouse(make_pos(r0.x + 30, row0_y), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    expect_gt(ui_menu_poll(&owner), 60U);
+
+    // Keyboard navigation: Down, PageDown, End, Home.
+    menu_build_tall(&owner, make_pos(40, 40), 80, SIZE_MAX);
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_page_down, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_gt(ui_menu_poll(&owner), 10U);
+
+    menu_build_tall(&owner, make_pos(40, 40), 80, SIZE_MAX);
+    ev_inject_key(ev_key_end, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_menu_poll(&owner), 80U);
+
+    menu_build_tall(&owner, make_pos(40, 40), 80, SIZE_MAX);
+    ev_inject_key(ev_key_end, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_home, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_menu_poll(&owner), 1U);
+
+    // Checked item (60) auto-scrolls into view on open (bottom row of viewport).
+    menu_build_tall(&owner, make_pos(40, 40), 80, 59);
+    r0 = ui_menu_rect(0);
+    unit bot_row_y = r0.y + r0.h - ui_st.menu.pad.h - ui_st.menu.row_h / 2;
+    ev_inject_mouse(make_pos(r0.x + 30, bot_row_y), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_menu_poll(&owner), 60U);
+
+    ui_test_end();
+}
+
+static void t_menu_small_viewport_and_scrolled_submenu(void)
+{
+    engine_test_init(make_rect(0, 0, 320, 200));
+    ev_inject_reset();
+    ui_init();
+
+    int owner = 1;
+    ui_menu_begin(&owner, make_pos(10, 10));
+    for (size_t i = 0; i < 30; ++i) {
+        if (i == 20 && ui_menu_sub_begin("Sub21", icon_nil)) {
+            ui_menu_item(999, .text = "Leaf");
+            ui_menu_sub_end();
+        }
+        else {
+            char buf[24] = {0};
+            snprintf(buf, sizeof(buf), "Row %02zu", i + 1);
+            ui_menu_item((uint64_t) (i + 1), .text = buf);
+        }
+    }
+    ui_menu_open();
+
+    struct rect r0 = ui_menu_rect(0);
+    expect_gt(r0.h, 0);
+    expect_le(r0.y + r0.h, 200);
+
+    // Navigate to item 21 (Sub21) and open submenu; submenu stays clamped in 320x200.
+    for (size_t i = 0; i < 21; ++i)
+        ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_right, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+
+    struct rect r1 = ui_menu_rect(1);
+    expect_gt(r1.w, 0);
+    expect_ge(r1.y, 0);
+    expect_le(r1.y + r1.h, 200);
+
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    ui_close();
+    ev_inject_reset();
+    engine_test_close();
+}
+
+static void t_menu_submenu_drag_capture_release(void)
+{
+    ui_test_begin();
+
+    int owner = 1;
+    ui_menu_begin(&owner, make_pos(40, 40));
+    if (ui_menu_sub_begin("LongSub", icon_nil)) {
+        for (size_t i = 0; i < 40; ++i) {
+            char buf[24] = {0};
+            snprintf(buf, sizeof(buf), "Sub %02zu", i + 1);
+            ui_menu_item((uint64_t) (i + 1), .text = buf);
+        }
+        ui_menu_sub_end();
+    }
+    ui_menu_open();
+
+    // Open scrollable submenu pane 1 via keyboard.
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_right, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    struct rect r1 = ui_menu_rect(1);
+    require(expect_gt(r1.w, 0));
+
+    // Start dragging submenu pane 1's scrollbar thumb.
+    unit sb_x = r1.x + r1.w - ui_st.menu.pad.w - ui_st.scroll.pad - ui_scroll_w / 2;
+    ev_inject_mouse(make_pos(sb_x, r1.y + ui_st.menu.pad.h + 4), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    require(expect(ui_capture_any()));
+
+    // Pressing Left closes submenu pane 1 and must release its scrollbar capture.
+    ev_inject_key(ev_key_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+    expect(rect_is_nil(ui_menu_rect(1)));
+    expect(!ui_capture_any());
+
+    ui_menu_close_popup();
+    ui_test_end();
+}
+
+static void t_menu_overlapping_submenu_zorder(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(180, 120),
+        .no_msaa = true,
+    })));
+
+    int owner = 1;
+    ui_menu_begin(&owner, make_pos(4, 4));
+    if (ui_menu_sub_begin("Parent Submenu", icon_nil)) {
+        ui_menu_item(1, .text = "A");
+        ui_menu_item(2, .text = "B");
+        ui_menu_sub_end();
+    }
+    ui_menu_item(10, .text = "Parent Wide Item");
+    ui_menu_open();
+
+    // Hover Row 0 of parent -> parent draws row_hover on layer +1, submenu has no hovered row.
+    struct rect r0 = ui_menu_rect(0);
+    ev_inject_mouse(menu_row_center(r0, 0, 0), true);
+    ui_overlay_event();
+
+    struct rect r1 = ui_menu_rect(1);
+    struct rect ov = rect_intersect(r0, r1);
+    require(expect_gt(ov.w, 20));
+    require(expect_gt(ov.h, 20));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(180, 120),
+    });
+    require_not_null(rt);
+    render_target_begin(rt, rgba_black());
+    ui_overlay_render();
+    render_target_end();
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    render_target_free(rt);
+    require(!image_is_nil(img));
+
+    // Sample inside the overlap on parent's hovered Row 0, right of submenu's "A" label.
+    unit sx = ov.x + ov.w - ui_st.menu.pad.w - 4;
+    unit sy = r0.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2;
+    require(expect(sx >= ov.x && sx < ov.x + ov.w && sy >= ov.y && sy < ov.y + ov.h));
+    struct rgba px = img.px[(size_t) sy * img.w + (size_t) sx];
+    struct rgba bg = ui_st.menu.bg;
+    struct rgba hov = ui_st.menu.row_hover;
+    expect(!rgba_eq(bg, hov));
+    expect_le(abs((int) px.r - (int) bg.r), 2);
+    expect_le(abs((int) px.g - (int) bg.g), 2);
+    expect_le(abs((int) px.b - (int) bg.b), 2);
+
+    ui_menu_close_popup();
+    engine_close();
+}
+
+static void menu_type_str(const char *s)
+{
+    for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
+        ev_inject_text((uint32_t) *p);
+    ui_overlay_event();
+}
+
+static void menu_open_searchable_sample(const void *owner)
+{
+    ui_menu_begin(owner, make_pos(40, 40));
+    ui_menu_set_searchable(true);
+    ui_menu_item(1, .text = "Core Pack");
+    ui_menu_item(2, .text = "Tavern Props");
+    ui_menu_sep();
+    ui_menu_item(3, .text = "Disabled Core", .disabled = true);
+    ui_menu_item(4, .text = "Zeta Pack");
+    ui_menu_item(5, .text = "Alpha Core");
+    ui_menu_open();
+}
+
+static void t_menu_searchable_filter_and_keys(void)
+{
+    ui_test_begin();
+
+    int owner = 1;
+    menu_open_searchable_sample(&owner);
+    expect(ui_menu_is_open(&owner));
+    expect(ui_focus_is_text_input());
+
+    struct rect r0 = ui_menu_rect(0);
+    expect_ge(r0.w, 160);
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    // Case-insensitive substring "core" matches Core Pack (1) and Alpha Core (5), skipping disabled (3).
+    menu_type_str("CoRe");
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    expect_eq(ui_menu_poll(&owner), 5U);
+
+    // Space in query types into search box (does not activate menu); Return picks match.
+    menu_open_searchable_sample(&owner);
+    menu_type_str("tavern");
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    ev_inject_text(' ');
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+    menu_type_str("props");
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    expect_eq(ui_menu_poll(&owner), 2U);
+
+    // Zero matches -> renders "No matches", Return stays open, Backspace restores all items.
+    menu_open_searchable_sample(&owner);
+    menu_type_str("zzzz");
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+
+    for (int i = 0; i < 4; ++i)
+        ev_inject_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    r0 = ui_menu_rect(0);
+    unit list_top = r0.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    expect_eq(ui_menu_poll(&owner), 1U);
+
+    // Clicking filtered item selects it; Escape closes without result.
+    menu_open_searchable_sample(&owner);
+    menu_type_str("zeta");
+    r0 = ui_menu_rect(0);
+    list_top = r0.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    expect_eq(ui_menu_poll(&owner), 4U);
+
+    menu_open_searchable_sample(&owner);
+    menu_type_str("pack");
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    expect_eq(ui_menu_poll(&owner), 0U);
+    expect_null(ui_focus_element());
+    expect_null(ui_focus_panel());
+
+    ui_test_end();
+}
+
+static void t_menu_searchable_drag_focus_and_submenu(void)
+{
+    ui_test_begin();
+
+    int owner = 1;
+
+    // 1. Panel-less focused widget is restored when searchable menu closes.
+    struct ui_input standalone = ui_input(.placeholder = "Standalone");
+    standalone.w.r = make_rect(10, 10, 120, 28);
+    ui_focus_acquire(nullptr, &standalone);
+    expect_eq(ui_focus_element(), &standalone);
+    expect_null(ui_focus_panel());
+
+    // Tall searchable menu so scrollbar is active; drag scrollbar outside pane & release.
+    ui_menu_begin(&owner, make_pos(40, 40));
+    ui_menu_set_searchable(true);
+    for (size_t i = 0; i < 40; ++i) {
+        char buf[32] = {0};
+        snprintf(buf, sizeof(buf), "Entry %02zu", i + 1);
+        ui_menu_item((uint64_t) (i + 1), .text = buf);
+    }
+    ui_menu_open();
+    expect(ui_menu_is_open(&owner));
+    expect(ui_focus_is_text_input());
+
+    struct rect r0 = ui_menu_rect(0);
+    unit list_top = r0.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
+    unit sb_x = r0.x + r0.w - ui_st.menu.pad.w - ui_st.scroll.pad - ui_scroll_w / 2;
+
+    ev_inject_mouse(make_pos(sb_x, list_top + 6), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(ui_capture_any());
+
+    // Drag outside pane and release LMB -> search input MUST re-acquire focus!
+    ev_inject_mouse(make_pos(r0.x + r0.w + 80, r0.y + r0.h - 10), true);
+    ui_overlay_event();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ui_overlay_event();
+    expect(ui_menu_is_open(&owner));
+    expect(!ui_capture_any());
+    expect(ui_focus_is_text_input());
+
+    // Typing still filters after drag-release outside pane.
+    menu_type_str("Entry 39");
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    expect_eq(ui_menu_poll(&owner), 39U);
+
+    // Panel-less standalone widget regained focus cleanly!
+    expect_eq(ui_focus_element(), &standalone);
+    expect_null(ui_focus_panel());
+
+    // 2. Freeing panel-less widget while menu is open does not UAF or leave stale focus.
+    ui_menu_begin(&owner, make_pos(40, 40));
+    ui_menu_set_searchable(true);
+    ui_menu_item(1, .text = "One");
+    ui_menu_open();
+    ui_input_free(&standalone);
+    ui_menu_close_popup();
+    expect_null(ui_focus_element());
+    expect_null(ui_focus_panel());
+
+    // 3. Searchable menu with open submenu routes Up/Down/Return to deepest open pane.
+    ui_menu_begin(&owner, make_pos(40, 40));
+    ui_menu_set_searchable(true);
+    ui_menu_item(1, .text = "Top Action");
+    require(ui_menu_sub_begin("More", icon_nil));
+    ui_menu_item(101, .text = "Sub First");
+    ui_menu_item(102, .text = "Sub Second");
+    ui_menu_sub_end();
+    ui_menu_open();
+
+    r0 = ui_menu_rect(0);
+    list_top = r0.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row_h + ui_st.menu.row_h / 2), true);
+    ui_overlay_event();
+    expect_gt(ui_menu_rect(1).w, 0);
+
+    // Down selects Sub First -> Down selects Sub Second -> Return activates 102.
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_menu_is_open(nullptr));
+    expect_eq(ui_menu_poll(&owner), 102U);
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -589,5 +1023,11 @@ static const struct test_case menu_tests[] = {
     test_case(menu_keyboard_navigation_and_submenus),
     test_case(menu_depth_cap_hover_and_clamping),
     test_case(menu_submenu_right_middle_click),
+    test_case(menu_scrollable_wheel_drag_and_keys),
+    test_case(menu_small_viewport_and_scrolled_submenu),
+    test_case(menu_submenu_drag_capture_release),
+    test_case(menu_overlapping_submenu_zorder),
+    test_case(menu_searchable_filter_and_keys),
+    test_case(menu_searchable_drag_focus_and_submenu),
     test_fuzz_case(menu_fuzz),
 };

@@ -49,6 +49,7 @@ void ui_panel_free(struct ui_panel *panel)
 {
     if (!panel) return;
     panel->visible = false;
+    ui_tooltip_unset();
     ui_layout_free_widgets(&panel->layout);
     ui_capture_release_panel(panel);
     ui_capture_release(&panel->w);
@@ -132,10 +133,24 @@ struct ui_layout_tree *ui_panel_layout(struct ui_panel *panel)
     return &panel->layout;
 }
 
-struct rect ui_panel_content_rect(const struct ui_panel *panel)
+static struct rect ui_panel_title_rect_for(const struct ui_panel *panel, struct rect area)
+{
+    if (panel->kind == ui_panel_menu) return rect_nil();
+    unit bar_h = locus_min(panel->s->bar_h, area.h);
+    return make_rect(area.x, area.y, area.w, locus_max(bar_h, (unit) 0));
+}
+
+struct rect ui_panel_content_rect(const struct ui_panel *panel, struct rect area)
 {
     assert(panel);
-    return panel->content;
+    unit top = area.y;
+    if (panel->kind != ui_panel_menu) {
+        struct rect title_r = ui_panel_title_rect_for(panel, area);
+        top = title_r.y + title_r.h;
+    }
+    struct rect body = make_rect(
+            area.x, top, area.w, locus_max((area.y + area.h) - top, (unit) 0));
+    return ui_rect_inset(body, panel->s->pad);
 }
 
 struct rect ui_panel_close_rect(const struct ui_panel *panel)
@@ -151,9 +166,7 @@ struct rect ui_panel_close_rect(const struct ui_panel *panel)
 
 static struct rect ui_panel_title_rect(const struct ui_panel *panel)
 {
-    if (panel->kind == ui_panel_menu) return rect_nil();
-    unit bar_h = locus_min(panel->s->bar_h, panel->w.h);
-    return make_rect(panel->w.x, panel->w.y, panel->w.w, locus_max(bar_h, (unit) 0));
+    return ui_panel_title_rect_for(panel, panel->w.r);
 }
 
 static bool ui_panel_close_hover(const struct ui_panel *panel)
@@ -436,23 +449,22 @@ static void ui_panel_compute_rects(struct ui_panel *panel, struct rect area)
 {
     panel->w.r = area;
     panel->close = rect_nil();
-    unit top = area.y;
 
     if (panel->kind != ui_panel_menu) {
-        struct rect title_r = ui_panel_title_rect(panel);
-        top = title_r.y + title_r.h;
-
+        struct rect title_r = ui_panel_title_rect_for(panel, area);
         if (panel->closable && title_r.h > 0 && title_r.w > 0) {
-            unit btn_sz = locus_min(locus_max(title_r.h - 6, (unit) 16), title_r.w);
-            panel->close = make_rect(
-                    title_r.x + title_r.w - btn_sz - 4,
-                    title_r.y + (title_r.h - btn_sz) / 2,
-                    btn_sz, btn_sz);
+            unit max_sz = locus_min(title_r.h, locus_max(title_r.w - 4, (unit) 0));
+            unit btn_sz = locus_min(locus_max(title_r.h - 6, (unit) 16), max_sz);
+            if (btn_sz > 0) {
+                panel->close = make_rect(
+                        title_r.x + title_r.w - btn_sz - 4,
+                        title_r.y + (title_r.h - btn_sz) / 2,
+                        btn_sz, btn_sz);
+            }
         }
     }
 
-    struct rect body = make_rect(area.x, top, area.w, locus_max((area.y + area.h) - top, (unit) 0));
-    panel->content = ui_rect_inset(body, panel->s->pad);
+    panel->content = ui_panel_content_rect(panel, area);
 }
 
 static void ui_panel_render_titlebar(

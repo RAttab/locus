@@ -21,10 +21,14 @@ extern uint32_t u64_bot(uint64_t);
 extern int64_t i64_ceil_div(int64_t, int64_t);
 extern uint64_t u64_ceil_div(uint64_t, uint64_t);
 extern int64_t i64_clamp(int64_t, int64_t, int64_t);
+extern bool is_aligned(size_t, size_t);
+extern bool is_aligned_ptr(const void *, size_t);
+extern bool align_up(size_t, size_t, size_t *);
 extern size_t align_cache(size_t);
 extern uint8_t u8_saturate_add(uint64_t, uint64_t);
 extern uint16_t u16_saturate_add(uint64_t, uint64_t);
 extern uint32_t u32_saturate_add(uint64_t, uint64_t);
+extern uint64_t u64_saturate_add(uint64_t, uint64_t);
 
 extern bool bits_inline(const struct bits *);
 extern uint64_t *bits_array(struct bits *);

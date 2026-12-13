@@ -46,6 +46,27 @@ bool file_stat(struct str path, struct file_info *out)
     return fs_fstatat_info(AT_FDCWD, strbuf_cstr(&cpath), out);
 }
 
+bool file_stat_regular(struct str path, bool *exists_out)
+{
+    assert(exists_out);
+    *exists_out = false;
+
+    struct file_info finfo = {0};
+    if (!file_stat(path, &finfo)) {
+        if (errno == ENOENT) return true;
+        errf_errno("unable to stat '%.*s'", str_fmt(path));
+        return false;
+    }
+    if (!finfo.is_file) {
+        errno = finfo.is_dir ? EISDIR : EINVAL;
+        errf("path is not a regular file: '%.*s'", str_fmt(path));
+        return false;
+    }
+
+    *exists_out = true;
+    return true;
+}
+
 bool file_exists(struct str path)
 {
     struct stat st = {0};
@@ -370,53 +391,4 @@ const char *file_fmt_size(struct strbuf *dst, uint64_t bytes)
     if (bytes < 1024ULL * 1024ULL * 1024ULL)
         return strbuf_fmt(dst, "%.1f MB", (double) bytes / (1024.0 * 1024.0));
     return strbuf_fmt(dst, "%.1f GB", (double) bytes / (1024.0 * 1024.0 * 1024.0));
-}
-
-
-// -----------------------------------------------------------------------------
-// mfile
-// -----------------------------------------------------------------------------
-
-bool mfile_open_opt(struct str path, bool allow_empty, struct mfile *out)
-{
-    assert(out);
-    *out = (struct mfile) {0};
-
-    struct stat st = {0};
-    int fd = fs_open_reg(path, &st, nullptr);
-    if (fd < 0) return false;
-
-    if (st.st_size <= 0) {
-        close(fd);
-        if (allow_empty && st.st_size == 0) return true;
-        errno = ENODATA;
-        return false;
-    }
-
-    size_t len = (size_t) st.st_size;
-    const char *ptr = mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
-    int saved = errno;
-    close(fd);
-    if (ptr == MAP_FAILED) {
-        errno = saved;
-        return false;
-    }
-
-    *out = (struct mfile) { .ptr = ptr, .len = len };
-    return true;
-}
-
-struct mfile mfile_open(struct str path)
-{
-    struct mfile file = {0};
-    if (!mfile_open_opt(path, false, &file)) return (struct mfile) {0};
-    return file;
-}
-
-void mfile_close(struct mfile *file)
-{
-    if (!file || !file->ptr) return;
-    munmap((void *) file->ptr, file->len);
-    file->ptr = nullptr;
-    file->len = 0;
 }

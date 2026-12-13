@@ -1,4 +1,4 @@
-/* ux_showcase_ui.c
+/* ui.c
    Rémi Attab (remi.attab@gmail.com), 10 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -25,9 +25,9 @@ enum ux_showcase_tab : uint64_t
 };
 
 static const struct ui_dropdown_item ux_showcase_falloffs[] = {
-    { 1, "Inverse Square", icon_nil, false },
-    { 2, "Linear",         icon_nil, false },
-    { 3, "Quadratic",      icon_nil, false },
+    { .id = 1, .text = "Inverse Square" },
+    { .id = 2, .text = "Linear" },
+    { .id = 3, .text = "Quadratic" },
 };
 
 static const struct rgba ux_showcase_presets[] = {

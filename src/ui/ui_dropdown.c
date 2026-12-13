@@ -8,6 +8,11 @@
 // helpers
 // -----------------------------------------------------------------------------
 
+static struct str ui_dropdown_item_str(const struct ui_dropdown_item *it)
+{
+    return it->text ? make_str_cstr(it->text) : it->str;
+}
+
 static size_t ui_dropdown_count(const struct ui_dropdown *dd)
 {
     return dd->items ? dd->len : dd->dyn.len;
@@ -24,7 +29,7 @@ static struct ui_dropdown_item ui_dropdown_at(const struct ui_dropdown *dd, size
     const struct ui_dropdown_dyn *d = &dd->dyn.v[ix];
     return (struct ui_dropdown_item) {
         .id = d->id,
-        .text = d->text.len ? d->text.str : nullptr,
+        .str = strbuf_str(&d->text),
         .icon = d->icon,
         .disabled = d->disabled,
     };
@@ -47,7 +52,8 @@ static void ui_dropdown_push_dyn(struct ui_dropdown *dd, struct ui_dropdown_item
     slot->icon = item.icon;
     slot->disabled = item.disabled;
     strbuf_clear(&slot->text);
-    if (item.text) strbuf_set_cstr(&slot->text, item.text);
+    struct str s = ui_dropdown_item_str(&item);
+    if (s.len) strbuf_set(&slot->text, s);
 }
 
 static struct dim ui_dropdown_intrinsic(const struct ui_dropdown *dd)
@@ -60,8 +66,9 @@ static struct dim ui_dropdown_intrinsic(const struct ui_dropdown *dd)
     for (size_t i = 0; i < n; ++i) {
         struct ui_dropdown_item it = ui_dropdown_at(dd, i);
         if (icon_valid(it.icon)) any_icon = true;
-        if (it.text && it.text[0] != '\0')
-            max_w = locus_max(max_w, font_measure(s->font, make_str_cstr(it.text)).w);
+        struct str text = ui_dropdown_item_str(&it);
+        if (text.len)
+            max_w = locus_max(max_w, font_measure(s->font, text).w);
     }
 
     if (dd->placeholder && dd->placeholder[0] != '\0')
@@ -109,11 +116,13 @@ static void ui_dropdown_open_menu(struct ui_dropdown *dd)
     if (!n) return;
 
     ui_menu_begin_anchored(dd, dd->w.r, dd->w.w, true);
+    ui_menu_set_searchable(dd->searchable);
     for (size_t i = 0; i < n; ++i) {
         struct ui_dropdown_item it = ui_dropdown_at(dd, i);
         assert(it.id != 0);
         ui_menu_add(it.id, (struct ui_menu_item_opts) {
             .text = it.text,
+            .str = it.str,
             .icon = it.icon,
             .disabled = it.disabled,
             .checked = (it.id == dd->selected),
@@ -139,6 +148,7 @@ struct ui_dropdown ui_dropdown_new(struct ui_dropdown_opts opts)
         .len = opts.len,
         .selected = opts.selected,
         .placeholder = opts.placeholder,
+        .searchable = opts.searchable,
     };
 
     dd.w = make_ui_widget(ui_dropdown_intrinsic(&dd));
@@ -276,12 +286,12 @@ void ui_dropdown_render(struct ui_dropdown *dd)
     }
 
     size_t sel_ix = ui_dropdown_find(dd, dd->selected);
-    const char *label = dd->placeholder;
+    struct str label = make_str_cstr(dd->placeholder);
     enum icon_id icon = icon_nil;
     struct rgba text_fg = dd->w.disabled ? st->fg : s->placeholder;
     if (sel_ix != SIZE_MAX) {
         struct ui_dropdown_item it = ui_dropdown_at(dd, sel_ix);
-        label = it.text;
+        label = ui_dropdown_item_str(&it);
         icon = it.icon;
         text_fg = st->fg;
     }
@@ -293,10 +303,10 @@ void ui_dropdown_render(struct ui_dropdown *dd)
     }
 
     unit avail_w = (chev_x - s->gap) - x;
-    if (label && label[0] != '\0') {
+    if (label.len) {
         ui_widget_render_text_clipped(
                 layer_fg, s->font, make_rect(x, dd->w.y, avail_w, dd->w.h),
-                make_str_cstr(label), text_fg);
+                label, text_fg);
     }
 
     if (!open) ui_widget_render_focus(layer_fg, dd, s->radius);

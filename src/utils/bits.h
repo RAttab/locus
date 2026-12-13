@@ -50,6 +50,25 @@ inline int64_t i64_clamp(int64_t x, int64_t min, int64_t max)
     return locus_min(locus_max(x, min), max);
 }
 
+inline bool is_aligned(size_t val, size_t align)
+{
+    assert(stdc_has_single_bit(align));
+    return (val & (align - 1U)) == 0;
+}
+
+inline bool is_aligned_ptr(const void *ptr, size_t align)
+{
+    return is_aligned((uintptr_t) ptr, align);
+}
+
+inline bool align_up(size_t val, size_t align, size_t *out)
+{
+    assert(stdc_has_single_bit(align));
+    size_t rem = val & (align - 1U);
+    size_t pad = rem ? (align - rem) : 0U;
+    return !ckd_add(out, val, pad);
+}
+
 inline size_t align_cache(size_t sz)
 {
     return sz ? ((((sz - 1) >> 6) + 1) << 6) : 0;
@@ -71,6 +90,12 @@ inline uint32_t u32_saturate_add(uint64_t val, uint64_t add)
 {
     uint32_t out = 0;
     return ckd_add(&out, val, add) ? UINT32_MAX : out;
+}
+
+inline uint64_t u64_saturate_add(uint64_t val, uint64_t add)
+{
+    uint64_t out = 0;
+    return ckd_add(&out, val, add) ? UINT64_MAX : out;
 }
 
 

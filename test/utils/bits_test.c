@@ -163,6 +163,44 @@ static void t_bits_i64_clamp(void)
     expect_eq(i64_clamp(5, -5, 5), 5);
 }
 
+static void t_bits_align(void)
+{
+    expect(is_aligned(0, 1));
+    expect(is_aligned(7, 1));
+    expect(is_aligned(0, 8));
+    expect(!is_aligned(1, 8));
+    expect(!is_aligned(7, 8));
+    expect(is_aligned(8, 8));
+    expect(is_aligned(64, 64));
+    expect(!is_aligned(63, 64));
+
+    alignas(16) uint8_t buf[32] = {0};
+    expect(is_aligned_ptr(buf, 1));
+    expect(is_aligned_ptr(buf, 8));
+    expect(is_aligned_ptr(buf, 16));
+    expect(!is_aligned_ptr(buf + 1, 8));
+    expect(!is_aligned_ptr(buf + 4, 8));
+    expect(is_aligned_ptr(buf + 8, 8));
+    expect(!is_aligned_ptr(buf + 8, 16));
+    expect(is_aligned_ptr(buf + 16, 16));
+
+    size_t out = 0;
+    expect(align_up(0, 8, &out));
+    expect_eq(out, 0ULL);
+    expect(align_up(1, 8, &out));
+    expect_eq(out, 8ULL);
+    expect(align_up(8, 8, &out));
+    expect_eq(out, 8ULL);
+    expect(align_up(9, 8, &out));
+    expect_eq(out, 16ULL);
+    expect(align_up(13, 1, &out));
+    expect_eq(out, 13ULL);
+    expect(align_up(SIZE_MAX - 7U, 8, &out));
+    expect_eq(out, SIZE_MAX - 7U);
+    expect(!align_up(SIZE_MAX - 6U, 8, &out));
+    expect(!align_up(SIZE_MAX, 8, &out));
+}
+
 static void t_bits_align_cache(void)
 {
     expect_eq(align_cache(0), 0ULL);
@@ -193,6 +231,13 @@ static void t_bits_saturate_add(void)
     expect_eq(u32_saturate_add(UINT32_MAX - 10ULL, 11), UINT32_MAX);
     expect_eq(u32_saturate_add(UINT64_MAX, 0), UINT32_MAX);
     expect_eq(u32_saturate_add(UINT64_MAX, UINT64_MAX), UINT32_MAX);
+
+    expect_eq(u64_saturate_add(0, 0), 0ULL);
+    expect_eq(u64_saturate_add(42, 58), 100ULL);
+    expect_eq(u64_saturate_add(UINT64_MAX - 10ULL, 10), UINT64_MAX);
+    expect_eq(u64_saturate_add(UINT64_MAX - 10ULL, 11), UINT64_MAX);
+    expect_eq(u64_saturate_add(UINT64_MAX, 0), UINT64_MAX);
+    expect_eq(u64_saturate_add(UINT64_MAX, UINT64_MAX), UINT64_MAX);
 }
 
 
@@ -797,6 +842,7 @@ static void bits_fuzz_check_math(
     expect_eq(u8_saturate_add(x, y), (ov || sum > UINT8_MAX) ? UINT8_MAX : (uint8_t) sum);
     expect_eq(u16_saturate_add(x, y), (ov || sum > UINT16_MAX) ? UINT16_MAX : (uint16_t) sum);
     expect_eq(u32_saturate_add(x, y), (ov || sum > UINT32_MAX) ? UINT32_MAX : (uint32_t) sum);
+    expect_eq(u64_saturate_add(x, y), ov ? UINT64_MAX : sum);
 
     test_scope_pop();
 }
@@ -1024,6 +1070,7 @@ static const struct test_case bits_tests[] = {
     test_case(bits_u64_top_bot),
     test_case(bits_ceil_div),
     test_case(bits_i64_clamp),
+    test_case(bits_align),
     test_case(bits_align_cache),
     test_case(bits_saturate_add),
     test_case(bits_init_free),

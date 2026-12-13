@@ -29,8 +29,8 @@ and GNU extensions where they reduce boilerplate or catch bugs.
     all header and source `#include`s in topological order at the `src/<mod>.h`
     and `src/<mod>.c` level.
   - **`<mod>/types.h` for cycle breaking**: Modules provide `src/<mod>/types.h`
-    (`geom/types.h`, `engine/types.h`, `ui/types.h`, and `ux/types.h`) for
-    foundational types, enums, and forward declarations. `src/<mod>.h` includes
+    (`geom/types.h`, `engine/types.h`, `assets/types.h`, `ui/types.h`, and
+    `ux/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
     `<mod>/types.h` first, and other modules may `#include "<mod>/types.h"`
     directly to avoid cyclic umbrella-header dependencies.
 - **Internal linkage**: Because submodules share a translation unit, keep
@@ -149,6 +149,11 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   ```
   Use this across module singletons and widget/data structs to keep field names
   short, clarify invariants, and allow single-expression resets (`shelf = {0}`).
+- **Size variables, not types (`sizeof(var)` / `sizeof(*ptr)`)**: Prefer
+  `sizeof(var)` or `sizeof(*ptr)` over `sizeof(type)` whenever a variable or
+  pointer is in scope so type changes cannot silently desync buffer sizes,
+  `memcpy` lengths, or offsets (reserve `sizeof(type)` for `static_assert` and
+  contexts without a matching variable).
 - **Zeroed memory & intrusive containers**:
   - Allocate exclusively through `mem_alloc*`, `mem_array_alloc*`, and
     `mem_struct_alloc*` (`src/common.h`), which zero-initialize both fresh and
@@ -169,6 +174,12 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   - Implement value-typed generic containers with parameterized include headers
     (`utils/vecx.h`, `utils/ringx.h`, `utils/avlx.h`) that `#undef` all
     parameters at EOF.
+- **Scoped mutex blocks (`mutex_guard`)**: Always delineate mutex critical
+  sections in their own explicit `{ ... }` block using a `locus_cleanup`
+  unlock guard (e.g., `mutex_guard(&p->mu);` in `src/engine/threads.c`) rather
+  than manual `pthread_mutex_lock` / `pthread_mutex_unlock` pairs. This keeps
+  locked regions visually obvious and guarantees unlock on `break`, `continue`,
+  or early `return`.
 - **Conditional compilation (`#ifdef`)**: Do not scatter `#ifdef` blocks inside
   function bodies. Isolate platform/toolchain-specific code into dedicated
   helper functions defined under a single top-level `#ifdef` / `#else` /

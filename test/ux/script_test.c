@@ -797,6 +797,7 @@ static void t_script_showcase_headless(void)
 static void script_fuzz_one(const uint8_t *data, size_t len, uint32_t default_dpi)
 {
     ux_reset();
+    ux_assets_set_db(nullptr);
     ev_inject_reset();
     test_stderr_clear();
 
@@ -813,14 +814,13 @@ static void script_fuzz_one(const uint8_t *data, size_t len, uint32_t default_dp
     ux_test_check_state(test_loc_here());
 
     ux_reset();
+    ux_assets_set_db(nullptr);
     ev_inject_reset();
     ux_test_check_reset(test_loc_here());
 }
 
 static void t_script_fuzz(void)
 {
-    ux_test_begin();
-
     static const char *const corpus[] = {
         "(mouse (10 20))",
         "(mouse (pos toolbar.open (1 -1)))",
@@ -849,6 +849,7 @@ static void t_script_fuzz(void)
     static constexpr uint32_t dpi_opts[] = { 0, 96, 150, 300 };
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    ux_test_begin();
     while (test_fuzz_next(&fz)) {
         // Periodically reset font atlas state across persistent AFL iterations.
         if (fz.iter > 0 && (fz.iter % 64) == 0) {
@@ -859,6 +860,9 @@ static void t_script_fuzz(void)
         const uint8_t *in = nullptr;
         size_t len = 0;
         if (test_fuzz_input(&fz, &in, &len)) {
+            // Bound input size so multi-KB (text "...") strings cannot force dozens of
+            // redundant software-rendered frames inside AFL++'s per-exec timeout.
+            if (len > 2048U) len = 2048U;
             script_fuzz_one(in, len, 0);
             continue;
         }

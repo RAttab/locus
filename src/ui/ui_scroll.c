@@ -64,7 +64,7 @@ void ui_scroll_set_area(
     scroll->x.content = locus_max(content.w, (unit) 0);
     scroll->y.content = locus_max(content.h, (unit) 0);
 
-    unit track = scroll->s->width + scroll->s->pad * 2;
+    unit track = ui_scroll_track_w(scroll);
     bool allow_y = (scroll->axes & ui_scroll_vert) != 0;
     bool allow_x = (scroll->axes & ui_scroll_hori) != 0;
 
@@ -191,7 +191,7 @@ static struct rect ui_scroll_thumb_rect(
 static struct rect ui_scroll_track_rect(
         const struct ui_scroll *scroll, enum ui_scroll_axis axis)
 {
-    unit band = scroll->s->width + scroll->s->pad * 2;
+    unit band = ui_scroll_track_w(scroll);
     if (axis == ui_scroll_vert) {
         if (!scroll->y.show) return rect_nil();
         return make_rect(

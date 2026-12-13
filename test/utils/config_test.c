@@ -2249,6 +2249,184 @@ static void t_config_fuzz(void)
 }
 
 
+static void t_config_splice_form(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_config_splice_XXXXXX");
+    require(dir.ok);
+
+    // 1. In-memory insert, replace, preserve comments & siblings, collapse duplicates, remove.
+    locus_cleanup(strbuf_free) struct strbuf out = {0};
+    static constexpr char seed[] =
+            "; top comment\n"
+            "(version 1)\n"
+            "(window\n"
+            "  (x 10)\n"
+            "  (y 20))\n"
+            "\n"
+            "(keybindings\n"
+            "  (bind \"view.light\" \"z\"))\n"
+            "\n"
+            "; tail comment\n";
+
+    expect(config_splice_form_mem(
+            str_lit("mem"), make_str(seed, sizeof(seed) - 1), str_lit("window"),
+            str_lit("(window\n  (x 120)\n  (y 80)\n  (w 1600)\n  (h 960))"), &out));
+    expect_str_eq(strbuf_cstr(&out),
+            "; top comment\n"
+            "(version 1)\n"
+            "(window\n"
+            "  (x 120)\n"
+            "  (y 80)\n"
+            "  (w 1600)\n"
+            "  (h 960))\n"
+            "\n"
+            "(keybindings\n"
+            "  (bind \"view.light\" \"z\"))\n"
+            "\n"
+            "; tail comment\n");
+
+    // Append when absent.
+    locus_cleanup(strbuf_free) struct strbuf appended = {0};
+    expect(config_splice_form_mem(
+            str_lit("mem"), strbuf_str(&out), str_lit("theme"), str_lit("(theme dark)\n"), &appended));
+    expect_not_null(strstr(strbuf_cstr(&appended), "; tail comment\n(theme dark)\n"));
+
+    // Remove cleanly when replacement is empty.
+    locus_cleanup(strbuf_free) struct strbuf removed = {0};
+    expect(config_splice_form_mem(
+            str_lit("mem"), make_str(seed, sizeof(seed) - 1), str_lit("keybindings"), str_nil(), &removed));
+    expect_str_eq(strbuf_cstr(&removed),
+            "; top comment\n"
+            "(version 1)\n"
+            "(window\n"
+            "  (x 10)\n"
+            "  (y 20))\n"
+            "\n"
+            "; tail comment\n");
+
+    // Collapse multiple matching forms on replace and remove.
+    static constexpr char dup_src[] =
+            "(version 1)\n"
+            "(window (x 1)) (window (x 2))\n"
+            "; after\n";
+    expect(config_splice_form_mem(
+            str_lit("dup"), make_str(dup_src, sizeof(dup_src) - 1), str_lit("window"),
+            str_lit("(window (x 9))"), &out));
+    expect_str_eq(strbuf_cstr(&out),
+            "(version 1)\n"
+            "(window (x 9))\n"
+            "; after\n");
+    expect(config_splice_form_mem(
+            str_lit("dup"), make_str(dup_src, sizeof(dup_src) - 1), str_lit("window"), str_nil(), &out));
+    expect_str_eq(strbuf_cstr(&out), "(version 1)\n; after\n");
+
+    // 2. Disk: empty replacement on missing file is a no-op; non-empty creates parent dirs.
+    locus_cleanup(strbuf_free) struct strbuf nested = {0};
+    path_join(&nested, make_str_cstr(dir.path), str_lit("sub/dir/config"));
+
+    expect(config_splice_form(strbuf_str(&nested), str_lit("window"), str_nil()));
+    expect(!file_exists(strbuf_str(&nested)));
+
+    expect(config_splice_form(strbuf_str(&nested), str_lit("window"), str_lit("(window (w 800))")));
+    expect(file_exists(strbuf_str(&nested)));
+
+    locus_cleanup(strbuf_free) struct strbuf disk = {0};
+    require(file_read_all(strbuf_str(&nested), 4096, &disk));
+    expect_str_eq(strbuf_cstr(&disk), "(window (w 800))\n");
+
+    // Replace + append sibling on disk without touching original form.
+    expect(config_splice_form(strbuf_str(&nested), str_lit("keybindings"),
+            str_lit("(keybindings (bind \"a\" b))")));
+    require(file_read_all(strbuf_str(&nested), 4096, &disk));
+    expect_str_eq(strbuf_cstr(&disk), "(window (w 800))\n(keybindings (bind \"a\" b))\n");
+
+    // No-op splice (identical content) must NOT rewrite file or create/rotate .bak.
+    locus_cleanup(strbuf_free) struct strbuf bak_path = strbuf_clone(&nested);
+    strbuf_append(&bak_path, str_lit(".bak"));
+    (void) file_remove(strbuf_str(&bak_path));
+    struct stat st_before = {0};
+    require(stat(strbuf_cstr(&nested), &st_before) == 0);
+    expect(config_splice_form(strbuf_str(&nested), str_lit("window"), str_lit("(window (w 800))")));
+    struct stat st_after = {0};
+    require(stat(strbuf_cstr(&nested), &st_after) == 0);
+    expect_eq(st_after.st_ino, st_before.st_ino);
+    expect(!file_exists(strbuf_str(&bak_path)));
+
+    // First form before blank line leaves no stray leading newline; consecutive inline forms
+    // leave no stray trailing space before newline or EOF.
+    expect(config_splice_form_mem(
+            str_lit("lead"), str_lit("(a 1)\n\n(b 2)\n"), str_lit("a"), str_nil(), &out));
+    expect_str_eq(strbuf_cstr(&out), "(b 2)\n");
+
+    expect(config_splice_form_mem(
+            str_lit("lead2"), str_lit("(a 1)\n(a 2)\n\n(b 2)\n"), str_lit("a"), str_nil(), &out));
+    expect_str_eq(strbuf_cstr(&out), "(b 2)\n");
+
+    expect(config_splice_form_mem(
+            str_lit("inline_nl"), str_lit("(keep 1) (rm 1) (rm 2)\n"), str_lit("rm"), str_nil(), &out));
+    expect_str_eq(strbuf_cstr(&out), "(keep 1)\n");
+
+    expect(config_splice_form_mem(
+            str_lit("inline_eof"), str_lit("(keep 1) (rm 1) (rm 2)"), str_lit("rm"), str_nil(), &out));
+    expect_str_eq(strbuf_cstr(&out), "(keep 1)");
+
+    expect(config_splice_form_mem(
+            str_lit("inline_indent"), str_lit("  (rm 1) (rm 2)\n(keep 2)\n"), str_lit("rm"), str_nil(), &out));
+    expect_str_eq(strbuf_cstr(&out), "(keep 2)\n");
+
+    // file_stat_regular checks missing, regular, and directory paths cleanly.
+    bool exists = true;
+    locus_cleanup(strbuf_free) struct strbuf absent = {0};
+    path_join(&absent, make_str_cstr(dir.path), str_lit("absent.cfg"));
+    expect(file_stat_regular(strbuf_str(&absent), &exists));
+    expect(!exists);
+    expect(file_stat_regular(strbuf_str(&nested), &exists));
+    expect(exists);
+    test_stderr_clear();
+    expect(!file_stat_regular(make_str_cstr(dir.path), &exists));
+    expect(!exists);
+    char reg_err[256] = {0};
+    expect_gt(test_stderr_read(reg_err, sizeof(reg_err)), 0U);
+
+    // strbuf_arr_find & strbuf_arr_push_unique (case-sensitive & case-insensitive).
+    locus_cleanup(strbuf_arr_free) strbuf_arr arr = {0};
+    expect_eq(strbuf_arr_find(nullptr, str_lit("x"), false), SIZE_MAX);
+    expect(strbuf_arr_push_unique(&arr, str_lit("Alpha"), false));
+    expect(!strbuf_arr_push_unique(&arr, str_lit("Alpha"), false));
+    expect(strbuf_arr_push_unique(&arr, str_lit("alpha"), false));
+    expect_eq(arr.len, 2U);
+    expect(!strbuf_arr_push_unique(&arr, str_lit("ALPHA"), true));
+    expect_eq(arr.len, 2U);
+    expect_eq(strbuf_arr_find(&arr, str_lit("alpha"), false), 1U);
+    expect_eq(strbuf_arr_find(&arr, str_lit("ALPHA"), true), 0U);
+    expect_eq(strbuf_arr_find(&arr, str_lit("missing"), true), SIZE_MAX);
+
+    // 3. Reject malformed S-exp without corrupting file on disk, and reject invalid/non-regular paths.
+    static constexpr char broken[] = "(version 1)\n(window (x 10)\n";
+    test_write_file(test_loc_here(), strbuf_cstr(&nested), broken, sizeof(broken) - 1);
+
+    test_stderr_clear();
+    expect(!config_splice_form(strbuf_str(&nested), str_lit("window"), str_lit("(window (x 20))")));
+    char err_buf[512] = {0};
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    require(file_read_all(strbuf_str(&nested), 4096, &disk));
+    expect_str_eq(strbuf_cstr(&disk), broken);
+
+    test_stderr_clear();
+    expect(!config_splice_form_mem(str_lit("bad"), str_lit("(ok 1))"), str_lit("ok"), str_lit("(ok 2)"), &out));
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+
+    test_stderr_clear();
+    expect(!config_splice_form(make_str_cstr(dir.path), str_lit("window"), str_lit("(window)")));
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+
+    test_stderr_clear();
+    expect(!config_splice_form(str_nil(), str_lit("window"), str_lit("(window)")));
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -2267,5 +2445,6 @@ static const struct test_case config_tests[] = {
     test_case(config_parse_errors_and_latching),
     test_case(config_read_mem_ops),
     test_case(config_str_and_f64),
+    test_case(config_splice_form),
     test_fuzz_case(config_fuzz),
 };

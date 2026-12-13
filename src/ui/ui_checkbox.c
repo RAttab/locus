@@ -100,47 +100,17 @@ void ui_checkbox_render(struct ui_checkbox *cb)
 
     const bool hover = ui_widget_hover(cb);
     struct rgba fg = cb->s->unchecked.fg;
-    struct rgba bg = cb->s->unchecked.bg;
-    struct rgba border = cb->s->unchecked.border;
-    struct rgba check = cb->s->checked.check;
-
-    if (cb->w.disabled) {
-        fg = cb->s->disabled.fg;
-        bg = cb->s->disabled.bg;
-        border = cb->s->disabled.border;
-        check = cb->s->disabled.check;
-    }
-    else if (cb->checked) {
-        fg = hover ? cb->s->hover.fg : cb->s->checked.fg;
-        bg = cb->s->checked.bg;
-        border = hover ? cb->s->hover.border : cb->s->checked.border;
-    }
-    else if (hover) {
-        fg = cb->s->hover.fg;
-        border = cb->s->hover.border;
-    }
+    if (cb->w.disabled) fg = cb->s->disabled.fg;
+    else if (cb->checked) fg = hover ? cb->s->hover.fg : cb->s->checked.fg;
+    else if (hover) fg = cb->s->hover.fg;
 
     const render_layer layer_bg = render_layer_push(2);
     const render_layer layer_fg = layer_bg + 1;
 
     unit by = cb->w.y + (cb->w.h - cb->s->box_sz) / 2;
     struct rect box = make_rect(cb->w.x, by, cb->s->box_sz, cb->s->box_sz);
-
-    render_rect(layer_bg, box, (struct render_rect_opts) {
-        .fill = bg,
-        .stroke = border,
-        .stroke_width = 1.0f,
-        .radius = cb->s->radius,
-    });
-
-    if (cb->checked) {
-        unit inset = cb->s->box_sz > 4 ? 1 : 0;
-        render_icon(layer_fg, icon_check, ui_rect_inset(box, make_dim(inset, inset)),
-                (struct render_icon_opts) {
-                    .style = icon_style_outline,
-                    .tint = check,
-                });
-    }
+    ui_widget_render_checkbox(
+            layer_bg, layer_fg, cb->s, box, cb->checked, hover, cb->w.disabled);
 
     struct str s = ui_str_str(&cb->str);
     if (s.len) {

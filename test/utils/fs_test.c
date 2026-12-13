@@ -860,6 +860,47 @@ static void t_fs_mfile(void)
     locus_cleanup(mfile_close) struct mfile mf = mfile_open(strbuf_str(&fpath));
     require(!mfile_is_nil(mf));
     expect(str_eq(mfile_str(mf), str_lit("hello locus")));
+
+    // mread cursor over mfile and unaligned endian binary slices.
+    struct mread rf = mread_file(mf);
+    expect_eq(mread_rem(&rf), 11U);
+    struct str head = {0};
+    expect(mread_str(&rf, 5, &head));
+    expect(str_eq(head, str_lit("hello")));
+    expect(mread_skip(&rf, 1));
+    char tail[5] = {0};
+    expect(mread_bytes(&rf, tail, sizeof(tail)));
+    expect_mem_eq(tail, "locus", 5);
+    expect_eq(mread_rem(&rf), 0U);
+    expect(!mread_skip(&rf, 1));
+    expect_null(mread_ptr(&rf, 1));
+
+    static constexpr uint8_t bin[] = {
+        0x7F,                                           // 1-byte offset to force unaligned reads
+        0x78, 0x56, 0x34, 0x12,                         // u32 LE = 0x12345678
+        0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01, // u64 LE = 0x0123456789ABCDEF
+        0xDE, 0xAD, 0xBE, 0xEF,                         // u32 BE = 0xDEADBEEF
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, // u64 BE = 0xFEDCBA9876543210
+    };
+    struct mread rb = mread_mem(bin, sizeof(bin));
+    uint32_t u32 = 0;
+    uint64_t u64 = 0;
+    expect(mread_skip(&rb, 1));
+    expect(mread_u32_le(&rb, &u32)); expect_eq(u32, 0x12345678U);
+    expect(mread_u64_le(&rb, &u64)); expect_eq(u64, 0x0123456789ABCDEFULL);
+    expect(mread_u32_be(&rb, &u32)); expect_eq(u32, 0xDEADBEEFU);
+    expect(mread_u64_be(&rb, &u64)); expect_eq(u64, 0xFEDCBA9876543210ULL);
+    expect_eq(mread_rem(&rb), 0U);
+    expect(!mread_u32_le(&rb, &u32));
+    expect(!mread_u64_be(&rb, &u64));
+
+    // Bounds overflow rejects cleanly without advancing cursor.
+    struct mread short_r = mread_mem(bin, 3);
+    expect(!mread_u32_le(&short_r, &u32));
+    expect_eq(short_r.pos, 0U);
+    expect(!mread_skip(&short_r, SIZE_MAX));
+    expect_eq(short_r.pos, 0U);
+
     mfile_close(&mf);
     mfile_close(&mf);
     mfile_close(nullptr);
@@ -958,6 +999,12 @@ static void t_fs_dir_create_and_resolve(void)
     expect(str_eq(strbuf_str(&resolved), root));
     expect(path_resolve_dir(&resolved, strbuf_str(&nested), strbuf_str(&nested)));
     expect(str_eq(strbuf_str(&resolved), strbuf_str(&cwd)));
+
+    expect(!dir_remove(str_nil()));
+    expect(!dir_remove(strbuf_str(&nested)));
+    expect(dir_remove(strbuf_str(&sub)));
+    expect(!path_is_dir(strbuf_str(&sub)));
+    expect(!dir_remove(strbuf_str(&sub)));
 }
 
 static void fs_seed_list_dir(struct str root)

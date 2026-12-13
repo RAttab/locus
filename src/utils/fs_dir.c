@@ -27,6 +27,13 @@ bool dir_create(struct str path)
     return mkdir(strbuf_cstr(&cpath), 0755) == 0;
 }
 
+bool dir_remove(struct str path)
+{
+    locus_cleanup(strbuf_free) struct strbuf cpath = {0};
+    if (!fs_cstr(&cpath, path)) return false;
+    return rmdir(strbuf_cstr(&cpath)) == 0;
+}
+
 bool dir_create_all(struct str path)
 {
     if (!path_is_valid(path)) { errno = EINVAL; return false; }
@@ -177,9 +184,7 @@ static int dir_entry_cmp(const void *a_raw, const void *b_raw)
     if (a->info.is_dir != b->info.is_dir)
         return a->info.is_dir ? -1 : 1;
 
-    int ci = str_cmp_ci(strbuf_str(&a->name), strbuf_str(&b->name));
-    if (ci != 0) return ci;
-    return str_cmp(strbuf_str(&a->name), strbuf_str(&b->name));
+    return str_cmp_ci_tie(strbuf_str(&a->name), strbuf_str(&b->name));
 }
 
 void dir_entry_arr_clear(dir_entry_arr *entries)

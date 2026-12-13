@@ -1,0 +1,137 @@
+# Module: `assets`
+
+Indexed TTRPG asset catalog and browser backend (`assets_db`): Godot PCK v1/v2
+reader, loose folder and `.dungeondraft_pack` scanner, `mmap`-backed binary
+index (`assets.idx`), `~/.locus/assets.cfg` persistence, ranked multi-token
+search, priority worker decoding, sharded WebP disk cache, and bounded GPU
+texture LRU caches (depends on `common`, `utils`, and `engine`).
+
+> [`assets.h`](assets.h) is the umbrella header exposing `assets/*.h`.
+> [`assets.c`](assets.c) compiles all `assets/*.c` files as one unity
+> translation unit.
+
+## Files
+
+| File(s) | Role |
+| :--- | :--- |
+| [`assets.h`](assets.h), [`assets.c`](assets.c) | Umbrella header and unity TU `#include`-ing all `assets/*.c` files in topological order. |
+| [`assets/types.h`](assets/types.h) / [`.c`](assets/types.c) | `asset_id` (`uint64_t`, `0` = nil), `assets_uri_id()` (wyhash with `0 -> 1`), size/LRU/fuzzy constants (`assets_thumb_px = 128`, `assets_preview_max_px = 1024`, `assets_gpu_thumb_cap = 512`, `assets_gpu_preview_cap = 8`, `assets_fuzzy_min = 0.50f`, `assets_fuzzy_default = 0.75f`), `enum asset_kind` / `asset_flags` / `asset_link_kind` / `assets_scan_state` / `assets_sort`, and `struct str` enum helpers (`asset_kind_str()`, `asset_kind_label()`, `asset_kind_parse()`, `asset_link_kind_str()`). |
+| [`assets/pck.h`](assets/pck.h) / [`.c`](assets/pck.c) | `mmap`-backed zero-copy Godot 3 PCK v1 & Godot 4 PCK v2 reader (`assets_pck_open()`, `assets_pck_read_mem()`, `assets_pck_close()`, `assets_pck_find()`, `assets_pck_entry_str()`). |
+| [`assets/cfg.h`](assets/cfg.h) / [`.c`](assets/cfg.c), [`assets/cfg_ui.c`](assets/cfg_ui.c) | S-expression `~/.locus/assets.cfg` persistence (`assets_cfg_init/free/load/save`, `assets_ui_cfg_copy/free`, roots, disabled packs, favorites `hset`, favorite packs, favorite tags, user tags `htable`, and optional `(ui ...)` panel/filter state). |
+| [`assets/index.h`](assets/index.h) / [`.c`](assets/index.c) | 8-byte-aligned POD binary `assets.idx` format (`assets_idx_hdr`, `LAIX` v1, wyhash `payload_hash`), atomic writer (`assets_idx_save()`), `mmap` / memory loader (`assets_idx_open()` / `open_mem()`), and runtime hash/CSR indexes (`assets_catalog`). |
+| [`assets/scan.h`](assets/scan.h), [`scan_pack.c`](assets/scan_pack.c), [`scan_link.c`](assets/scan_link.c), [`scan.c`](assets/scan.c) | Incremental library scanner (`assets_scan_build()`): walks roots via `dir_walk()`, parses `pack.json` / `.dungeondraft_tags` / `.dungeondraft_wall` / `.dungeondraft_tileset`, classifies Dungeondraft & loose assets, probes dimensions, and computes companion links (`assets_scan_link_range()`). |
+| [`assets/query.c`](assets/query.c) | Token parser (`-neg`, `#tag`, `@pack`, plain), multi-pack bitmask union (`opts.pack_id` / `opts.packs`), CSR tag union collection (`opts.tag` / `opts.tags`), multi-field relevance scoring, sorting, `id_to_pos` lookup (`assets_catalog_query()`), and relevant facet queries (`assets_catalog_matching_{packs,tags}()`). |
+| [`assets/cache.c`](assets/cache.c) | Sharded `128px` WebP disk cache (`cache_webp_quality = 85`, stats, clear, CPU decode), 2-thread `engine/threads` `worker_pool` (`worker_prio_high` previews ahead of `worker_prio_normal` thumbs), `1024px`-capped hover previews, and bounded main-thread GPU LRU caches (`render_tex_alloc()`). |
+| [`assets/assets.h`](assets/assets.h) / [`.c`](assets/assets.c), [`assets/assets_ops.c`](assets/assets_ops.c) | Public `struct assets_db` facade: lifecycle (`assets_db_alloc()`/`free()`), async/sync scanning, `assets_db_poll()` frame pump, thumbnail/preview texture lookup (`assets.c`), plus query/metadata accessors (`assets_db_info()`, `assets_db_has_tag()`, `assets_db_user_tags()`, `assets_db_asset_tags()`, `assets_db_links()`) and root/config mutations including `assets_db_find_root_by_path()` (`assets_ops.c`). |
+
+## Core Subsystems
+
+### 1. Godot PCK v1/v2 Reader (`pck.{h,c}`)
+- Maps `.dungeondraft_pack` read-only via `mfile_open_opt()` (`assets_pck_open()`)
+  or reads caller-owned memory (`assets_pck_read_mem()`) through `struct mread`,
+  parsing little-endian `GDPC` v1 (Godot 3) and v2 (Godot 4, `file_base` offset
+  addition) headers with zero string or payload copies.
+- Rejects fatal header/framing errors (bad magic/version, encrypted pack header,
+  truncation, `path_len == 0` or `> assets_pck_path_max` (`4096`)); skips
+  individual bad entries (`pck->skipped`) when framing is intact but path
+  normalization fails (embedded NUL, `..` traversal, empty after stripping
+  `res://`), per-entry `pck_flag_encrypted` is set, or payload offset/size is
+  out-of-bounds. Each valid `assets_pck_entry.{path, data}` slices directly into
+  the mapped file.
+
+### 2. Scanning, Dungeondraft Classification & Links (`scan*.{h,c}`)
+- **Incremental reuse**: Matches `(path, size, mtime)` in `prev->sources`
+  (`struct assets_source_stamp`) to copy unchanged `.dungeondraft_pack` packs
+  verbatim and reuse cached dimensions for unchanged loose files.
+- **Pack metadata**: Reads `pack.json` (`id`, `name`, `author`, `version`,
+  `custom_color_overrides`), `data/default.dungeondraft_tags` (`tags` + `sets`
+  expansion), and `data/{walls,tilesets}/*.dungeondraft_{wall,tileset}`
+  (`"type": "custom_color"` -> `asset_flag_colorable`) via
+  [`utils/json`](utils.md) (`scan_meta_max_bytes = 16 MiB`).
+- **Classification & dimension probe**:
+  - Dungeondraft paths (`textures/objects/`, `paths/`, `walls/` with
+    `_wall_end`/`_end` -> `asset_flag_wall_end`, `portals/`, `lights/`,
+    `terrain/`/`patterns/`/`tilesets/simple/` -> `floor`, `caves/` ->
+    `wall`/`floor`, `materials/` `*_border` -> `path`/`floor`) skip
+    `preview.png`, `thumbnails/`, `textures/roofs/`, and
+    `textures/tilesets/smart*`.
+  - Loose images outside `textures/` inherit `root.default_kind` and derive
+    tags from parent directory segments.
+  - Reads only the first `64 KiB` (`scan_probe_bytes`) per entry and calls
+    `image_probe()` to populate `w, h` without full pixel decode.
+- **Companion links (`scan_link.c`)**: `assets_scan_link_range()` links
+  `wall <-> wall_end` (`asset_link_wall_end`), `cave floor <-> cave wall`
+  (`asset_link_cave`), and `*_tile floor <-> *_border path`
+  (`asset_link_material`) bidirectionally within each pack or loose root.
+
+### 3. `mmap`-Backed Binary Index (`index.{h,c}`)
+- Serializes 8-byte-aligned POD sections (`sources`, `packs`, `entries`, `tags`,
+  `asset_tags`, `links`, `pool`) prefixed by an `80`-byte `assets_idx_hdr`
+  (`magic = 0x4C414958`, `version = 1`, wyhash `payload_hash`), written
+  atomically via `file_write_atomic()`.
+- `assets_idx_open()` maps `assets.idx` read-only via `mfile_open_opt()` with
+  full section bounds, alignment, and `payload_hash` validation (`assets_idx_open_mem()`
+  mirrors from aligned `owned` memory).
+- Builds in-memory acceleration structures on open: `by_id` (`asset_id ->
+  entry_ix + 1`), `pack_by_id`, lowercase `tag_by_name`, inverted CSR
+  `tag_index.{ranges,postings}`, and overlaid `struct bits pack_disabled`
+  flags (never mutating mapped bytes).
+
+### 4. Config Persistence & Ranked Search (`cfg.{h,c}`, `cfg_ui.c`, `query.c`)
+- `~/.locus/assets.cfg` persists `tile_size`, `roots` (preserving the implicit
+  `~/.locus/assets` root), `disabled_packs`, `favorites` URIs (`hset`),
+  `favorite_packs`, `favorite_tags`, `user_tags` (`htable`), and optional
+  `(ui ...)` browser filter/section state (`assets_db_set_ui_cfg()`, omitted
+  when default) via [`utils/config`](utils.md).
+- `assets_query()` / `assets_catalog_query()` evaluate kind, multi-pack union
+  (OR) filters (`opts.pack_id` and/or `opts.packs` / `opts.packs_len`),
+  colorable, and favorites filters, multi-tag union (OR) filters (`opts.tag`
+  and/or `opts.tags` / `opts.tags_len`), plus whitespace-separated `-exclude`,
+  `#tag`, `@pack`, and plain tokens, seeding candidates from CSR `tag_index.postings`
+  when any tag filter is active.
+- `assets_db_matching_packs()` and `assets_db_matching_tags()` run the same
+  filter pipeline to return the deduplicated `pack_id`s or catalog + custom user
+  tags present on matching assets for cross-facet relevance filtering.
+- Plain tokens use OR across words with coverage-dominant relevance ranking
+  (`matched * 20000 + sum`), scoring exact/prefix/substring name matches
+  (`10000`/`5000`/`2500`), catalog + user tags (`1200`/`800`), pack metadata
+  (`400`), `rel_path` (`200`), and bounded word-level Damerau–Levenshtein (OSA)
+  fuzzy fallback (`str_osa_dist_ci()` gated by `opts.fuzzy_threshold`, default
+  `0.75`, `1.0` = exact/substring only; never applied to `-exclude`, `#tag`, or
+  `@pack`), sorting by `assets_sort_{relevance,name,pack}` with deterministic
+  name/URI tie-breaking and O(1) `id_to_pos` selection lookup.
+
+### 5. Priority Decode Workers, Sharded Disk Cache & GPU LRU (`cache.c`, `assets.c`)
+- A lazily-started 2-thread [`engine/threads`](engine.md) `worker_pool`
+  (`cache_workers_count = 2`) drains preview jobs (`worker_prio_high`) strictly
+  ahead of thumbnail jobs (`worker_prio_normal`) and drops stale queued
+  thumbnails via `worker_pool_filter()` whenever `viewport_gen` advances (all
+  inflight/failed tracking stays single-threaded on the main thread).
+- Thumbnails (`128px`, `assets_thumb_px`) read/write sharded WebP files at
+  `<cache_dir>/thumbs/<top-byte-hex>/<id-hex>.webp` (quality `85`,
+  `file_write_atomic()`); hover previews downscale on demand up to `1024px`
+  (`assets_preview_max_px`) without disk caching. `assets_db_thumb_cache_stats()`
+  reports disk usage (`bytes`, `files`) under `<cache_dir>/thumbs`, and
+  `assets_db_thumb_cache_clear()` stops decode workers, flushes queued/GPU
+  thumbnails, and removes all cached WebP shards while preserving `assets.idx`.
+  `assets_db_progress()` also exposes a monotonic `thumbs_gen` counter bumped on
+  disk thumbnail writes and cache clears so UI panels can refresh cache stats
+  reliably even when small batches complete within one poll.
+- `assets_db_poll()` uploads up to `cache_poll_batch_max` (`8`) ready images per
+  frame via `render_tex_alloc()` into bounded main-thread GPU LRU caches
+  (`thumbs` cap `512`, `previews` cap `8`), posts `engine_redraw()` while
+  more decoded items remain queued, and swaps finished async `worker_spawn()`
+  scan catalogs atomically onto the main thread.
+
+### 6. Headless & Test Isolation
+- `struct assets_db_opts` accepts explicit `cfg_path`, `cache_dir`,
+  `default_root`, and `no_default_root = true` so tests and headless runs never
+  touch `~/.locus/`. When `!engine_has_gl()`, `render_tex_alloc()`/`free()` stub
+  out GL texture calls while preserving GPU LRU eviction and state tracking.
+
+## Tests
+
+- [`test/assets_test.c`](../test/assets_test.c) aggregates `test/assets/`
+  (`cache`, `cfg`, `index`, `pck`, `query`, `scan`, plus `assets_pck_fuzz` and
+  `assets_idx_fuzz` with checked-in corpora under `test/corpus/`), executed via
+  `make test-assets`, `make san-assets`, and `make valgrind-assets`.

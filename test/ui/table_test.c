@@ -539,6 +539,100 @@ static void table_fuzz_op_scroll_and_mutate(struct test_fuzz *fz, struct table_f
     }
 }
 
+static void t_table_checkbox_and_tooltip(void)
+{
+    ui_test_begin();
+
+    static const struct ui_table_col cb_cols[] = {
+        { .title = "", .w = { .kind = ui_len_px, .px = 30 }, .sortable = true, .checkbox = true,
+          .tooltip = "Enable or disable item" },
+        { .title = "Name", .w = { .kind = ui_len_grow, .val = 1.0f }, .align = ui_table_left, .sortable = true },
+    };
+
+    struct ui_panel *panel = ui_panel_alloc_menu(make_dim(280, 180));
+    require_not_null(panel);
+
+    struct ui_table table = ui_table(
+            .cols = cb_cols,
+            .cols_len = array_len(cb_cols),
+            .sort_col = 1,
+            .sort_dir = ui_table_sort_asc);
+    ui_layout_build(panel) {
+        ui_item(&table, .w = ui_grow(1), .h = ui_grow(1));
+    }
+    table.w.r = make_rect(10, 10, 260, 140);
+
+    size_t r0 = ui_table_add_opts(&table, 10, (struct ui_table_row_opts) { .checked = true });
+    strbuf_set_cstr(ui_table_cell(&table, r0, 1), "Alpha");
+    size_t r1 = ui_table_add_opts(&table, 20, (struct ui_table_row_opts) { .checked = false });
+    strbuf_set_cstr(ui_table_cell(&table, r1, 1), "Beta");
+    size_t r2 = ui_table_add_opts(&table, 30, (struct ui_table_row_opts) { .checked = true, .disabled = true });
+    strbuf_set_cstr(ui_table_cell(&table, r2, 1), "Locked");
+
+    ui_table_render(&table);
+    expect(ui_table_checked(&table, 0));
+    expect(!ui_table_checked(&table, 1));
+    expect(ui_table_checked(&table, 2));
+
+    // Clicking the checkbox column toggles row 0 without triggering double-click activate.
+    struct rect cb0 = ui_table_cell_rect(&table, 0, 0);
+    require(expect_gt(cb0.w, 0));
+    ev_inject_mouse(ui_test_rect_mid(cb0), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    uint64_t ev = ui_table_event(&table);
+    expect_eq(ev, 10ULL);
+    expect(ui_table_toggled(&table));
+    expect(!ui_table_activated(&table));
+    expect(!ui_table_checked(&table, 0));
+    expect(str_eq(ui_tooltip_str(), str_lit("Enable or disable item")));
+    ev_inject_reset();
+
+    // Hovering checkbox column header sets the column tooltip and sorting works.
+    ui_tooltip_unset();
+    struct rect h0 = ui_table_header_rect(&table, 0);
+    require(expect_gt(h0.w, 0));
+    ev_inject_mouse(ui_test_rect_mid(h0), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_table_event(&table), 0ULL);
+    expect(ui_table_sort_changed(&table));
+    expect_eq(ui_table_sort_col(&table), 0U);
+    expect_eq(ui_table_sort_dir(&table), ui_table_sort_asc);
+    expect(str_eq(ui_tooltip_str(), str_lit("Enable or disable item")));
+    ev_inject_reset();
+    ui_table_render(&table);
+
+    // Clicking non-checkbox column selects row 1 without toggling.
+    struct rect name1 = ui_table_cell_rect(&table, 1, 1);
+    require(expect_gt(name1.w, 0));
+    ev_inject_mouse(ui_test_rect_mid(name1), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev = ui_table_event(&table);
+    expect_eq(ev, 20ULL);
+    expect(!ui_table_toggled(&table));
+    expect(!ui_table_checked(&table, 1));
+    ev_inject_reset();
+
+    // Space toggles the selected row's checkbox; disabled row ignores clicks.
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    ev = ui_table_event(&table);
+    expect_eq(ev, 20ULL);
+    expect(ui_table_toggled(&table));
+    expect(ui_table_checked(&table, 1));
+    ev_inject_reset();
+
+    struct rect cb2 = ui_table_cell_rect(&table, 2, 0);
+    ev_inject_mouse(ui_test_rect_mid(cb2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev = ui_table_event(&table);
+    expect_eq(ev, 0ULL);
+    expect(!ui_table_toggled(&table));
+    expect(ui_table_checked(&table, 2));
+    ev_inject_reset();
+
+    ui_panel_free(panel);
+    ui_test_end();
+}
+
 static void t_table_fuzz(void)
 {
     static const test_fuzz_op_t(struct table_fuzz_state) ops[] = {
@@ -603,5 +697,6 @@ static const struct test_case table_tests[] = {
     test_case(table_add_clear_and_pool),
     test_case(table_header_sort_and_toggle),
     test_case(table_click_activate_and_keys),
+    test_case(table_checkbox_and_tooltip),
     test_fuzz_case(table_fuzz),
 };

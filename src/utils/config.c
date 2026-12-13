@@ -97,6 +97,22 @@ bool reader_next_form(struct reader *in, struct str *key)
     return reader_more(in) && reader_open(in) && reader_sym(in, key);
 }
 
+static bool config_skip_form(struct tokenizer *tok, size_t depth)
+{
+    while (depth > 0) {
+        struct token t = {0};
+        token_next(tok, &t);
+        if (!token_ok(tok)) return false;
+        if (t.type == token_nil) {
+            token_err(tok, "unexpected eof");
+            return false;
+        }
+        if (t.type == token_open) depth++;
+        else if (t.type == token_close) depth--;
+    }
+    return true;
+}
+
 bool reader_skip(struct reader *in)
 {
     if (!reader_ok(in)) return false;
@@ -114,21 +130,7 @@ bool reader_skip(struct reader *in)
         return false;
     }
     if (t.type != token_open) return true;
-
-    size_t depth = 1;
-    while (depth > 0) {
-        token_next(&in->tok, &t);
-        if (!reader_ok(in)) return false;
-
-        if (t.type == token_nil) {
-            reader_err(in, "unexpected eof");
-            return false;
-        }
-        if (t.type == token_open) depth++;
-        else if (t.type == token_close) depth--;
-    }
-
-    return true;
+    return config_skip_form(&in->tok, 1);
 }
 
 bool reader_skip_rest(struct reader *in)
@@ -635,8 +637,8 @@ struct reader *config_read(struct config *cfg, const char *path)
         return nullptr;
     }
 
-    token_init(&reader->tok, cfg->path,
-            reader->file.ptr ? reader->file.ptr : "", reader->file.len);
+    struct str src = mfile_str(reader->file);
+    token_init(&reader->tok, cfg->path, src.str ? src.str : "", src.len);
     cfg->mode = config_mode_read;
     return reader;
 }

@@ -228,7 +228,7 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     locus_cleanup(strbuf_free) struct strbuf home_cfg = {0};
     if (getenv("HOME") && getenv("HOME")[0]) {
         expect(ux_cmd_config_path(&home_cfg));
-        expect(str_ends_with(strbuf_str(&home_cfg), str_lit("/.locus/config")));
+        expect(str_ends_with(strbuf_str(&home_cfg), str_lit("/.locus/locus.cfg")));
     }
 
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =

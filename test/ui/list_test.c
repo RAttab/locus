@@ -90,28 +90,33 @@ static void t_list_event_click_and_activate(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_list_event(&list), 202);
     expect_eq(ui_list_selected(&list), 202);
+    expect(ui_list_clicked(&list));
     expect(!ui_list_activated(&list));
     expect_null(ev_next_button(nullptr));
 
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_list_event(&list), 0);
+    expect(!ui_list_clicked(&list));
     expect_null(ev_next_button(nullptr));
 
     // Double-click activates row1.
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
     expect_eq(ui_list_event(&list), 202);
+    expect(ui_list_clicked(&list));
     expect(ui_list_activated(&list));
 
     // Disabled row ignores selection.
     ev_inject_mouse(row2, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_list_event(&list), 0);
+    expect(!ui_list_clicked(&list));
     expect_eq(ui_list_selected(&list), 202);
 
     // Clicking empty row below entries consumes click and keeps selection.
     ev_inject_mouse(make_pos(list.w.x + 20, y0 + 4 * list.row_h + 4), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_list_event(&list), 0);
+    expect(!ui_list_clicked(&list));
     expect_eq(ui_list_selected(&list), 202);
     expect_null(ev_next_button(nullptr));
 
@@ -156,6 +161,116 @@ static void t_list_keyboard_nav(void)
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     expect_eq(ui_list_event(&list), ui_list_selected(&list));
     expect(ui_list_activated(&list));
+    expect(!ui_list_clicked(&list));
+
+    // Space also activates without setting clicked, while Down moves without activating.
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), ui_list_selected(&list));
+    expect(ui_list_activated(&list));
+    expect(!ui_list_clicked(&list));
+
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    expect_gt(ui_list_event(&list), 0U);
+    expect(!ui_list_activated(&list));
+    expect(!ui_list_clicked(&list));
+
+    ui_list_free(&list);
+    ui_test_end();
+}
+
+static void t_list_set_icon_preserves_scroll(void)
+{
+    ui_test_begin();
+
+    struct ui_list list = ui_list();
+    list.w.r = make_rect(0, 0, 160, 60);
+    for (uint64_t i = 1; i <= 20; ++i)
+        strbuf_setf(ui_list_add(&list, i), "row_%lu", i);
+
+    ui_list_render(&list);
+    render_clear();
+
+    ui_scroll_to(&list.scroll, 0, 120);
+    unit off_before = list.scroll.y.off;
+    require(expect_gt(off_before, 0));
+
+    ui_list_set_icon(&list, 10, icon_check);
+    expect_eq(list.entries.v[9].icon, icon_check);
+    expect_eq(list.scroll.y.off, off_before);
+
+    ui_list_set_icon(&list, 10, icon_nil);
+    expect_eq(list.entries.v[9].icon, icon_nil);
+    expect_eq(list.scroll.y.off, off_before);
+
+    ui_list_set_icon_right(&list, 10, icon_star, true);
+    expect_eq(list.entries.v[9].icon_right, icon_star);
+    expect(list.entries.v[9].icon_right_accent);
+    expect_eq(list.scroll.y.off, off_before);
+
+    // Clicking the right-icon slot reports icon_right_id without triggering normal click.
+    list.hover_icon_right = icon_star;
+    struct rect vp = ui_scroll_viewport(&list.scroll);
+    unit y0 = vp.y + list.row_h / 2;
+    ev_inject_mouse(make_pos(vp.x + vp.w - ui_gap_md - 4, y0), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    expect(!ui_list_clicked(&list));
+    expect_gt(ui_list_icon_right_id(&list), 0U);
+    ev_inject_reset();
+
+    // Right-clicking a row reports context_id without changing selection.
+    ev_inject_mouse(make_pos(vp.x + 20, y0), true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    expect_gt(ui_list_context_id(&list), 0U);
+    ev_inject_reset();
+
+    // Unknown user id is a safe no-op.
+    ui_list_set_icon(&list, 9999, icon_check);
+    ui_list_set_icon_right(&list, 9999, icon_star, true);
+    expect_eq(list.scroll.y.off, off_before);
+
+    ui_list_render(&list);
+    ui_test_check_render_flush(test_loc_here());
+    expect_eq(list.scroll.y.off, off_before);
+
+    ui_list_free(&list);
+    ui_test_end();
+}
+
+static void t_list_narrow_hides_right_icon_hit(void)
+{
+    ui_test_begin();
+
+    // Narrow list where right icon does not fit (vp.w <= ui_gap_md * 2 + icon_px):
+    // clicking anywhere on the row must select the row and NOT fire icon_right_id.
+    struct ui_list list = ui_list(.hover_icon_right = icon_star);
+    list.w.r = make_rect(0, 0, 24, 80);
+    strbuf_set_cstr(ui_list_add_opts(&list, 11,
+            (struct ui_list_add_opts) { .icon_right = icon_star }), "a");
+    ui_list_render(&list);
+    render_clear();
+
+    struct rect vp = ui_scroll_viewport(&list.scroll);
+    require(expect_gt(vp.w, 0));
+    unit y0 = vp.y + list.row_h / 2;
+    ev_inject_mouse(make_pos(vp.x + vp.w - 1, y0), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 11U);
+    expect(ui_list_clicked(&list));
+    expect_eq(ui_list_icon_right_id(&list), 0U);
+    ev_inject_reset();
+
+    // Widen list so right icon fits -> clicking right edge fires icon_right_id cleanly.
+    list.w.r = make_rect(0, 0, 160, 80);
+    ui_list_sync_scroll(&list);
+    vp = ui_scroll_viewport(&list.scroll);
+    ev_inject_mouse(make_pos(vp.x + vp.w - ui_gap_md - 4, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    expect(!ui_list_clicked(&list));
+    expect_eq(ui_list_icon_right_id(&list), 11U);
+    ev_inject_reset();
 
     ui_list_free(&list);
     ui_test_end();
@@ -566,6 +681,8 @@ static const struct test_case list_tests[] = {
     test_case(list_select_and_deselect),
     test_case(list_event_click_and_activate),
     test_case(list_keyboard_nav),
+    test_case(list_set_icon_preserves_scroll),
+    test_case(list_narrow_hides_right_icon_hit),
     test_case(list_realloc_pool_and_free),
     test_fuzz_case(list_fuzz),
 };

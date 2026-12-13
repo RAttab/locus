@@ -62,17 +62,23 @@ static_assert(sizeof(struct str) == 16);
 [[nodiscard]] struct str str_trim_right_char(struct str s, char c);
 [[nodiscard]] struct str str_strip_prefix(struct str s, struct str prefix);
 [[nodiscard]] struct str str_strip_suffix(struct str s, struct str suffix);
+[[nodiscard]] struct str str_strip_suffix_ci(struct str s, struct str suffix);
 
 // comparison, search, & hashing
 [[nodiscard]] int str_cmp(struct str lhs, struct str rhs);
 [[nodiscard]] bool str_eq(struct str lhs, struct str rhs);
 [[nodiscard]] int str_cmp_ci(struct str lhs, struct str rhs);
+[[nodiscard]] int str_cmp_ci_tie(struct str lhs, struct str rhs);
 [[nodiscard]] bool str_eq_ci(struct str lhs, struct str rhs);
 
 [[nodiscard]] bool str_starts_with(struct str s, struct str prefix);
+[[nodiscard]] bool str_starts_with_ci(struct str s, struct str prefix);
 [[nodiscard]] bool str_ends_with(struct str s, struct str suffix);
+[[nodiscard]] bool str_ends_with_ci(struct str s, struct str suffix);
 [[nodiscard]] bool str_contains(struct str s, struct str needle);
 [[nodiscard]] bool str_contains_ci(struct str s, struct str needle);
+[[nodiscard]] uint64_t str_alnum_mask_ci(struct str s);
+[[nodiscard]] size_t str_osa_dist_ci(struct str a, struct str b, size_t max_dist);
 [[nodiscard]] inline bool str_has_char(struct str s, char c)
 {
     return s.len && memchr(s.str, (unsigned char) c, s.len) != nullptr;
@@ -93,6 +99,20 @@ static_assert(sizeof(struct str) == 16);
     return str_hash_seed(hash_init(), s);
 }
 
+[[nodiscard]] hash_val str_hash_ci(struct str s);
+
+[[nodiscard]] static inline uint64_t str_hash_key(struct str s)
+{
+    hash_val h = str_hash(s);
+    return h ? (uint64_t) h : 1ULL;
+}
+
+[[nodiscard]] static inline uint64_t str_hash_key_ci(struct str s)
+{
+    hash_val h = str_hash_ci(s);
+    return h ? (uint64_t) h : 1ULL;
+}
+
 #define str_hash_lit(lit) str_hash(str_lit(lit))
 
 // non-allocating splitting & iteration
@@ -108,6 +128,10 @@ struct str_split
 [[nodiscard]] struct str_split str_cut_str(struct str s, struct str delim);
 bool str_next_line(struct str *it, struct str *line);
 bool str_next_token(struct str *it, char delim, struct str *tok);
+
+typedef arr(struct str) str_arr;
+[[nodiscard]] size_t str_arr_find(const str_arr *, struct str needle, bool ci);
+bool str_arr_push_unique(str_arr *, struct str s, bool ci);
 
 
 // -----------------------------------------------------------------------------
@@ -175,6 +199,14 @@ void strbuf_replace(struct strbuf *, size_t pos, size_t len, struct str repl);
 
 void strbuf_to_upper(struct strbuf *);
 void strbuf_to_lower(struct strbuf *);
+
+typedef arr(struct strbuf) strbuf_arr;
+void strbuf_arr_clear(strbuf_arr *);
+void strbuf_arr_erase(strbuf_arr *, size_t ix);
+void strbuf_arr_free(strbuf_arr *);
+void strbuf_arr_copy(strbuf_arr *dst, const strbuf_arr *src);
+[[nodiscard]] size_t strbuf_arr_find(const strbuf_arr *, struct str needle, bool ci);
+bool strbuf_arr_push_unique(strbuf_arr *, struct str s, bool ci);
 
 
 // -----------------------------------------------------------------------------

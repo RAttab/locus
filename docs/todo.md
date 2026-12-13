@@ -18,37 +18,13 @@ section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Assets — Assets Database & `.dungeondraft_pack` Support
-
-- **`[design]` Assets DB, `.dungeondraft_pack` reader, & browser spec (`utils`, `assets`, `ui`, `ux`)**:
-  - Settle header specs and phase breakdown for:
-    - Trailing-comma-tolerant `utils/json.{h,c}` (for `pack.json`,
-      `default.dungeondraft_tags`, `.dungeondraft_wall`, `.dungeondraft_tileset`)
-      and CPU box/area downscaler in [`src/utils/image.h`](../src/utils/image.h).
-    - New `src/assets/` module (`src/assets.{h,c}`, `test/assets_test.c`)
-      depending on `engine` + `utils`: in-place Godot PCK v1/v2 reader +
-      loose-folder scanner (`~/.locus/assets` + user roots), Locus-native kinds
-      (`object`, `floor`, `path`, `wall`, `portal`, `light`) with indexed
-      companion links (`wall`/`wall_end`, `caves` `floor`/`wall`, `materials`
-      `tile`/`border`) and `colorable`/`custom_color_overrides` metadata,
-      location-independent URIs (`dd:<pack_id>/<rel>`, `fs:<root>/<rel>`),
-      versioned binary `~/.locus/cache/assets.idx` + lazy sharded WebP
-      thumbnail cache (`~/.locus/cache/thumbs/`) + bounded LRU GPU cache,
-      `~/.locus/assets.cfg` S-expression persistence (roots, disabled packs,
-      favorites, custom tags), and ranked multi-token search (`#tag`, `@pack`,
-      `-exclude`).
-    - Reusable virtualized `ui_tile_grid` widget in `src/ui/` and docked
-      `ux_assets` right panel (`ux_slot_right`) with filters, debounced hover
-      full-size preview popover, context menu, and Libraries & Packs modal.
-
----
-
 ## Backlog
 
-- **User config & window state persistence (`~/.locus/config`)**: Save and
-  restore window position, size, maximized/windowed state, and monitor across
-  sessions using `utils/config` so Locus re-opens where it was last closed
-  (with safe clamping when monitors change).
+- **Code formatting guidelines (`docs/style.md`)**: Audit and expand the
+  formatting rules in [`docs/style.md`](style.md) (wrapping, spacing, alignment,
+  bracing, declarations, comments, and GLSL formatting) and run a consistency
+  pass across `src/`, `test/`, and `res/shaders/` (evaluating automated check
+  tooling if helpful).
 - **Spatial index (`qtree`)**: Repair or rewrite uncompiled
   `src/utils/qtree.{h,c}` around the new coordinate system with isolated unit
   tests.

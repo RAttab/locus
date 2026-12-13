@@ -3,7 +3,7 @@
 Hardware and OS abstraction layer: encapsulated GLFW windowed DPI shell,
 OS clipboard, event-blocking frame loop, OpenGL 4.5 batched layered renderer,
 hybrid raster/SDF FreeType font atlas, embedded HiDPI UI icon atlas, runtime 2D
-textures, and one-shot worker threads.
+textures, and worker threads & priority pools.
 
 ## Files
 
@@ -12,10 +12,11 @@ textures, and one-shot worker threads.
 | [`engine.h`](engine.h), [`engine.c`](engine.c) | Umbrella header and unity TU `#include`-ing `engine/*.c` and `glad/gl.c`. |
 | [`engine/glad/gl.h`](engine/glad/gl.h), [`engine/glad/gl.c`](engine/glad/gl.c) | Generated GLAD 2.0.8 loader for OpenGL 4.5 Core profile (refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
 | [`engine/types.h`](engine/types.h) | `unit` (`int64_t`), `struct pos`, `struct dim`, `struct rect`, `struct uv`, and `struct render_proj` geometry helpers. |
-| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | Shared `engine` singleton state, `gl_error()` debug hook, DPI-aware `engine_area()`/`viewport`/`scale`, shared subsystem init/close, `engine_step()`, `~/.locus` setup, and `engine_test_*` mock hooks. |
-| [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, resize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
+| [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | Shared `engine` singleton state, `gl_error()` debug hook, DPI-aware `engine_area()`/`viewport`/`scale`, shared subsystem init/close, `engine_step()`, `engine_wake_pending()`, `~/.locus` setup, and `engine_test_*` mock hooks. |
+| [`engine/window_cfg.c`](engine/window_cfg.c) | Window geometry & monitor state persistence (`engine_config_path()`, `engine_window_cfg_*`, `engine_window_resolve_placement()`, `engine_window_capture_cfg()`) storing `(window ...)` in `~/.locus/locus.cfg` via `config_splice_form()`. |
+| [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, `~/.locus/locus.cfg` window geometry restore/save, resize/pos/maximize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
 | [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
-| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API. |
+| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll`), pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`). |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_composite`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas, and UTF-8 measurement/cursor/hit-test API. |
@@ -27,21 +28,29 @@ textures, and one-shot worker threads.
 | [`engine/render_text.c`](engine/render_text.c) | Raster pixel-snapped and rotated/haloed SDF text quad emission (`render_text`). |
 | [`engine/render_target.c`](engine/render_target.c) | Nested offscreen MSAA/resolve FBOs (`render_target_fmt` + optional stencil), linear/sRGB readback (`render_target_read`), and compositing (`render_target_draw`). |
 | [`engine/light.h`](engine/light.h), [`light_gl.c`](engine/light_gl.c), [`light_cull.c`](engine/light_cull.c), [`light.c`](engine/light.c) | Reusable `render_light` GPU 2D lighting/shadow pipeline: padded `GL_RG16F` height buffer + `2x2 max()` mip pyramid, cached `GL_R8` contact AO, `std430` culled wall/light SSBOs, `GL_RGBA16F` HDR accumulation, and soft-shoulder `render_light_composite()`. |
-| [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | On-demand one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) with automatic `engine_redraw()` wakeup on completion. |
+| [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | All Locus threading primitives: one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) and persistent priority-queued `worker_pool` (`worker_pool_alloc`/`push`/`filter`/`poll`/`pending`/`stop`/`free`) with automatic `engine_redraw()` wakeups. |
 
 ## Subsystems
 
-### 1. Lifecycle, Window (GLFW), & Headless (EGL) (`engine.c`, `window.c`, `headless.c`)
-- Opens a resizable, decorated OpenGL 4.5 Core window (`1280x800` clamped to
-  monitor workarea) with `GLFW_SCALE_FRAMEBUFFER`, `GLFW_SRGB_CAPABLE`, 8-bit
+### 1. Lifecycle, Window (GLFW), & Headless (EGL) (`engine.c`, `window_cfg.c`, `window.c`, `headless.c`)
+- Opens a resizable, decorated OpenGL 4.5 Core window (initially hidden via
+  `GLFW_VISIBLE = GLFW_FALSE` while restoring saved `(window ...)` geometry,
+  monitor, and maximized state from `~/.locus/locus.cfg` via `engine_window_cfg_*`
+  and `engine_window_resolve_placement()`, falling back to `1280x800` clamped
+  to monitor workarea; saves unmaximized restore geometry, active monitor, and
+  maximized state back to `~/.locus/locus.cfg` on windowed close without touching
+  sibling forms) with `GLFW_SCALE_FRAMEBUFFER`, `GLFW_SRGB_CAPABLE`, 8-bit
   stencil, 4x MSAA, `GL_DEBUG_OUTPUT` hooked to `gl_error()`, native cursors
   (`engine_set_cursor`), and OS clipboard (`engine_clipboard_set` /
-  `engine_clipboard_get`).
+  `engine_clipboard_get`). Headless (`engine_init_headless`) and test
+  (`engine_test_init`) paths never read or write `~/.locus/locus.cfg`.
 - Computes `engine_area()` in logical DIPs: uses `win_dim` directly when
   framebuffer differs from window size (Wayland fractional/2x scaling) or
   divides framebuffer by `engine_scale()` when `win_dim == viewport` (X11/1x).
 - `engine_loop()` renders an initial frame then blocks in `glfwWaitEvents()`
-  (or `glfwWaitEventsTimeout()` until the earliest `engine_wake_at(deadline)`)
+  (or `glfwWaitEventsTimeout()` until the earliest `engine_wake_at(deadline)`,
+  with `engine_wake_pending(since, delay, now)` scheduling the deadline when a
+  debounce delay has not yet elapsed)
   so idle CPU/GPU usage is zero; `engine_redraw()` sets an atomic flag and
   calls `glfwPostEmptyEvent()` for cross-thread wakeups.
 - **Headless EGL context (`engine_init_headless`)**: Initializes an OpenGL 4.5
@@ -53,10 +62,10 @@ textures, and one-shot worker threads.
   `ux_event()` -> offscreen `render_target` `ux_render()` -> `events_clear()`),
   and `engine_capture()` (reads back the headless root target as a top-down
   `struct image`).
-- Mock unit tests initialize state via `engine_test_init()` and
-  `engine_test_close()` without creating a window or GL context
-  (`!engine_has_gl()`), and consume scheduled deadlines via
-  `engine_test_take_wake()`.
+- Mock unit tests initialize state via `engine_test_init()`, resize via
+  `engine_test_resize()`, and tear down via `engine_test_close()` without
+  creating a window or GL context (`!engine_has_gl()`), and consume scheduled
+  deadlines via `engine_test_take_wake()`.
 
 ### 2. Consumptive Input Queue (`events.c`)
 - `events_clear()` resets `events.io` before `glfwWaitEvents*()` /
@@ -76,14 +85,16 @@ textures, and one-shot worker threads.
   `F1`–`F12` (`ev_key_f1`..`ev_key_f12`); `ev_text` delivers Unicode
   `uint32_t codepoint` values from GLFW's char callback.
 - Calling `ev_consume_*()` clears `it->type = ev_type_nil` so downstream views
-  skip consumed input.
+  skip consumed input, while `ev_had_activity()` remains latched until
+  `events_clear()` so post-consumption checks (such as tooltip idle detection)
+  observe key/text/button/scroll activity without reacting to mouse motion alone.
 - `ev_mouse_convert()` projects GLFW window coordinates into `engine_area()`
   (clamped to `[0, area.w] x [0, area.h]`, returning `pos_nil()` on zero-sized
   windows). `ev_mouse()` returns `nullptr` unless the cursor is inside the
   window with non-zero delta; `ev_mouse_pos()` always returns cursor position.
-- Synthetic input can be injected via `ev_inject_reset()`, `ev_inject_mouse()`,
-  `ev_inject_key()`, `ev_inject_text()`, `ev_inject_button()`, and
-  `ev_inject_scroll()`.
+- Synthetic input can be injected via `ev_inject_reset()`, `ev_inject_clear()`,
+  `ev_inject_mouse()`, `ev_inject_key()`, `ev_inject_text()`,
+  `ev_inject_button()`, and `ev_inject_scroll()`.
 
 ### 3. Hybrid Raster & SDF Font Atlas (`fonts.h`, `fonts.c`)
 - Embeds (`#embed`) IBM Plex Sans Regular, Bold, and Italic `.otf` faces into
@@ -202,19 +213,27 @@ textures, and one-shot worker threads.
 - **Contact AO & HDR accumulation (Pass 2 / 3)**: `light_ao.frag` caches 8-direction jittered height + wall-base contact AO into `GL_R8`. `light_accum` seeds ambient (`ambient_out`/`ambient_in` via optional `R8` `roof_mask`), adds directional sun with `(1 - roof_mask)` early-out, and instances local point/spotlight bounding quads with dual-zone/single-zone 2D radial falloff, 64-bit `uvec2` projected-emitter soft penumbras (or `hard_wall_shadows`), finite-height soft tip `s_z`, RGB stained-glass `tint` & `opacity`, per-wall `bleed`, and jittered mip-accelerated 3D raymarching.
 - **Pass-level caching & compositing (Pass 4)**: Domain dirty bits (`walls`, `mips`, `ao`, `static_pass`, `final_pass`) skip unchanged passes across `render_light_solve()`, and `render_light_dyn_*()` isolates moving lights from cached static lighting. `render_light_composite()` stages `render_cmd_light_composite` into `render.c` to multiply linear albedo by `exposure * E_HDR` with max-channel identity-knee (`k = 0.80` default, `1.0` raw clamp) rational soft-shoulder tone mapping.
 
-### 7. One-Shot Worker Threads (`threads.h`, `threads.c`)
+### 7. Worker Threads & Pools (`threads.h`, `threads.c`)
 - `worker_cpu_count()` queries `_SC_NPROCESSORS_ONLN` (minimum `1`).
-- `worker_spawn(fn, ctx)` starts a single `pthread` running `fn(w, ctx)`, sets
-  `worker_done(w)` on return, and calls `engine_redraw()` to wake
-  `engine_loop()`.
-- Workers poll `worker_cancelled(w)` for cooperative cancellation; `worker_join(w)`
-  waits for normal completion and frees `w`, while `worker_free(w)` signals
-  `worker_cancel(w)` before joining and freeing (`nullptr`-safe).
+- **One-shot workers**: `worker_spawn(fn, ctx)` starts a single `pthread` running
+  `fn(w, ctx)`, sets `worker_done(w)` on return, and calls `engine_redraw()` to
+  wake `engine_loop()`. Workers poll `worker_cancelled(w)` for cooperative
+  cancellation; `worker_join(w)` waits for normal completion and frees `w`, while
+  `worker_free(w)` signals `worker_cancel(w)` before joining and freeing
+  (`nullptr`-safe).
+- **Persistent priority worker pools**: `worker_pool_alloc(opts)` manages a
+  reusable pool of worker `pthread`s (optionally `.lazy`-started on first push)
+  with priority lanes (`worker_prio_high` drained strictly ahead of
+  `worker_prio_normal`), in-place queue pruning (`worker_pool_filter()`),
+  lock-free-to-caller result delivery (`worker_pool_poll()` /
+  `worker_pool_pending()` with automatic `engine_redraw()` on every non-null
+  result), and clean `worker_pool_stop()` (join + drain, resumable on next push)
+  / `worker_pool_free()`.
 
 ## Tests
 
 - [`test/engine_test.c`](../test/engine_test.c) includes `src/engine.c` directly
   for white-box testing of static renderer/event/loop state across
   [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `icons`, `light`, `render`,
-  `textures`, `fonts`, `threads`), executed via `make test-engine`,
+  `textures`, `fonts`, `threads`, `window_cfg`), executed via `make test-engine`,
   `make san-engine`, and `make valgrind-engine`.

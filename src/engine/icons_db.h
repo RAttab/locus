@@ -87,6 +87,12 @@ enum icon_id : uint16_t
     icon_shadow,
     icon_roof,
     icon_visibility,
+    icon_assets,
+    icon_star,
+    icon_palette,
+    icon_link,
+    icon_refresh,
+    icon_tag,
     icon_len,
 };
 

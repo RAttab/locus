@@ -806,6 +806,274 @@ static void t_image_decode_errors(void)
 
 
 // -----------------------------------------------------------------------------
+// probe & downscale
+// -----------------------------------------------------------------------------
+
+static void image_check_probe_ok(
+        struct test_loc loc, const void *data, size_t len,
+        enum image_format exp_fmt, uint32_t exp_w, uint32_t exp_h,
+        uint32_t exp_dpi_x, uint32_t exp_dpi_y)
+{
+    test_scope_push(loc, "fmt=%u %ux%u", exp_fmt, exp_w, exp_h);
+    test_stderr_clear();
+    struct image_info info = { .format = image_format_jpeg, .w = 999, .h = 888 };
+    expect(image_probe(data, len, &info));
+    expect_eq(info.format, exp_fmt);
+    expect_eq(info.w, exp_w);
+    expect_eq(info.h, exp_h);
+    expect_eq(info.dpi_x, exp_dpi_x);
+    expect_eq(info.dpi_y, exp_dpi_y);
+    char err_buf[128] = {0};
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    test_scope_pop();
+}
+
+static void image_check_probe_fail(
+        struct test_loc loc, const void *data, size_t len)
+{
+    test_scope_push(loc, "len=%zu", len);
+    test_stderr_clear();
+    struct image_info info = {
+        .format = image_format_png,
+        .w = 123,
+        .h = 456,
+        .dpi_x = 300,
+        .dpi_y = 300,
+    };
+    expect(!image_probe(data, len, &info));
+    expect_eq(info.format, image_format_nil);
+    expect_eq(info.w, 0U);
+    expect_eq(info.h, 0U);
+    expect_eq(info.dpi_x, 0U);
+    expect_eq(info.dpi_y, 0U);
+    char err_buf[128] = {0};
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    test_scope_pop();
+}
+
+static void t_image_probe(void)
+{
+    locus_cleanup(image_free) struct image src =
+            image_test_make_pattern(23, 17, 150, 200, true);
+    locus_cleanup(image_buf_free) struct image_buf png =
+            image_encode(&src, (struct image_opts) { .format = image_format_png });
+    locus_cleanup(image_buf_free) struct image_buf webp_ll =
+            image_encode(&src, (struct image_opts) { .format = image_format_webp, .lossless = true });
+    locus_cleanup(image_buf_free) struct image_buf webp_lossy =
+            image_encode(&src, (struct image_opts) { .format = image_format_webp, .quality = 90 });
+    locus_cleanup(image_buf_free) struct image_buf jpg =
+            image_encode(&src, (struct image_opts) { .format = image_format_jpeg, .quality = 90, .dpi = 300 });
+    require_not_null(png.data);
+    require_not_null(webp_ll.data);
+    require_not_null(webp_lossy.data);
+    require_not_null(jpg.data);
+
+    // Valid PNG (with pHYs DPI), WebP (lossless & lossy), and JPEG (with JFIF DPI).
+    image_check_probe_ok(test_loc_here(), png.data, png.len, image_format_png, 23, 17, 150, 200);
+    image_check_probe_ok(test_loc_here(), png.data, 33, image_format_png, 23, 17, 0, 0);
+    image_check_probe_ok(test_loc_here(), webp_ll.data, webp_ll.len, image_format_webp, 23, 17, 0, 0);
+    image_check_probe_ok(test_loc_here(), webp_lossy.data, webp_lossy.len, image_format_webp, 23, 17, 0, 0);
+    image_check_probe_ok(test_loc_here(), jpg.data, jpg.len, image_format_jpeg, 23, 17, 300, 300);
+
+    // Null, empty, and random garbage inputs.
+    expect(!image_probe(png.data, png.len, nullptr));
+    image_check_probe_fail(test_loc_here(), nullptr, 0);
+    image_check_probe_fail(test_loc_here(), png.data, 0);
+    static constexpr uint8_t junk[] = { 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0 };
+    image_check_probe_fail(test_loc_here(), junk, sizeof(junk));
+
+    // Truncated headers across formats.
+    static constexpr size_t png_cuts[] = { 4, 8, 12, 16, 24, 32 };
+    for (size_t i = 0; i < array_len(png_cuts); ++i)
+        image_check_probe_fail(test_loc_here(), png.data, png_cuts[i]);
+
+    static constexpr size_t other_cuts[] = { 4, 8, 12, 16 };
+    for (size_t i = 0; i < array_len(other_cuts); ++i) {
+        image_check_probe_fail(test_loc_here(), webp_ll.data, other_cuts[i]);
+        image_check_probe_fail(test_loc_here(), webp_lossy.data, other_cuts[i]);
+        image_check_probe_fail(test_loc_here(), jpg.data, other_cuts[i]);
+    }
+
+    // Corrupt JPEG header after magic bytes.
+    static constexpr uint8_t bad_jpg[] = { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00 };
+    image_check_probe_fail(test_loc_here(), bad_jpg, sizeof(bad_jpg));
+
+    // Forged oversized/zero PNG IHDR dimensions & bad IHDR chunk tag.
+    static const struct { uint32_t w, h; } bad_dims[] = {
+        { 0, 4 },
+        { 4, 0 },
+        { image_dim_max + 1, 1 },
+        { 1, image_dim_max + 1 },
+        { image_dim_max, image_dim_max },
+        { 16385, 16385 }, // Exceeds 1 GiB image_bytes_max
+    };
+    uint8_t mut[64] = {0};
+    size_t mut_len = locus_min(png.len, sizeof(mut));
+    for (size_t i = 0; i < array_len(bad_dims); ++i) {
+        memcpy(mut, png.data, mut_len);
+        image_test_write_be32(mut + 16, bad_dims[i].w);
+        image_test_write_be32(mut + 20, bad_dims[i].h);
+        image_check_probe_fail(test_loc_here(), mut, mut_len);
+    }
+
+    memcpy(mut, png.data, mut_len);
+    memcpy(mut + 12, "XXXX", 4);
+    image_check_probe_fail(test_loc_here(), mut, mut_len);
+}
+
+static void image_check_fit_case(
+        struct test_loc loc,
+        uint32_t src_w, uint32_t src_h,
+        uint32_t max_w, uint32_t max_h,
+        uint32_t exp_w, uint32_t exp_h)
+{
+    test_scope_push(loc, "%ux%u -> max %ux%u", src_w, src_h, max_w, max_h);
+    uint32_t out_w = 9999, out_h = 9999;
+    image_fit_size(src_w, src_h, max_w, max_h, &out_w, &out_h);
+    expect_eq(out_w, exp_w);
+    expect_eq(out_h, exp_h);
+    test_scope_pop();
+}
+
+static void t_image_fit_size(void)
+{
+    image_check_fit_case(test_loc_here(), 256, 128, 128, 128, 128, 64);
+    image_check_fit_case(test_loc_here(), 128, 256, 128, 128, 64, 128);
+    image_check_fit_case(test_loc_here(), 200, 100, 50, 100, 50, 25);
+    image_check_fit_case(test_loc_here(), 100, 200, 100, 50, 25, 50);
+    image_check_fit_case(test_loc_here(), 1000, 4, 128, 128, 128, 1);
+    image_check_fit_case(test_loc_here(), 4, 1000, 128, 128, 1, 128);
+    image_check_fit_case(test_loc_here(), 10000, 4, 128, 128, 128, 1);
+    image_check_fit_case(test_loc_here(), 32, 24, 128, 128, 32, 24);
+    image_check_fit_case(test_loc_here(), 128, 128, 128, 128, 128, 128);
+    image_check_fit_case(test_loc_here(), 0, 10, 128, 128, 0, 0);
+    image_check_fit_case(test_loc_here(), 10, 0, 128, 128, 0, 0);
+    image_check_fit_case(test_loc_here(), 10, 10, 0, 128, 0, 0);
+    image_check_fit_case(test_loc_here(), 10, 10, 128, 0, 0, 0);
+    image_fit_size(256, 128, 128, 128, nullptr, nullptr);
+}
+
+static void t_image_downscale(void)
+{
+    // 1. Alpha halo check: opaque white + transparent black -> white RGB, ~128 alpha.
+    locus_cleanup(image_free) struct image halo_src = image_new(4, 4);
+    require(!image_is_nil(halo_src));
+    for (uint32_t y = 0; y < 4; ++y) {
+        for (uint32_t x = 0; x < 4; ++x) {
+            *image_at(&halo_src, x, y) = ((x + y) & 1)
+                ? make_rgba(255, 255, 255, 255)
+                : make_rgba(0, 0, 0, 0);
+        }
+    }
+    locus_cleanup(image_free) struct image halo_dst = image_downscale_exact(&halo_src, 2, 2);
+    require(!image_is_nil(halo_dst));
+    for (uint32_t y = 0; y < 2; ++y) {
+        for (uint32_t x = 0; x < 2; ++x) {
+            struct rgba px = *image_at(&halo_dst, x, y);
+            expect_ge(px.r, 254U);
+            expect_ge(px.g, 254U);
+            expect_ge(px.b, 254U);
+            expect_ge(px.a, 127U);
+            expect_le(px.a, 129U);
+        }
+    }
+
+    // 1b. Transparent colored pixels (alpha=0) must not bleed color into opaque neighbors.
+    locus_cleanup(image_free) struct image bleed_src = image_new(2, 2);
+    require(!image_is_nil(bleed_src));
+    *image_at(&bleed_src, 0, 0) = make_rgba(255, 0, 0, 255);
+    *image_at(&bleed_src, 1, 0) = make_rgba(0, 255, 0, 0);
+    *image_at(&bleed_src, 0, 1) = make_rgba(0, 255, 0, 0);
+    *image_at(&bleed_src, 1, 1) = make_rgba(255, 0, 0, 255);
+    locus_cleanup(image_free) struct image bleed_dst = image_downscale_exact(&bleed_src, 1, 1);
+    require(!image_is_nil(bleed_dst));
+    image_check_rgba_eq(test_loc_here(), *image_at(&bleed_dst, 0, 0), make_rgba(255, 0, 0, 128));
+
+    // 2. Linear gamma check: opaque black + opaque white -> ~188 sRGB, not 128.
+    locus_cleanup(image_free) struct image gamma_src = image_new(4, 4);
+    require(!image_is_nil(gamma_src));
+    for (uint32_t y = 0; y < 4; ++y) {
+        for (uint32_t x = 0; x < 4; ++x) {
+            *image_at(&gamma_src, x, y) = ((x + y) & 1)
+                ? make_rgba(255, 255, 255, 255)
+                : make_rgba(0, 0, 0, 255);
+        }
+    }
+    locus_cleanup(image_free) struct image gamma_dst = image_downscale_exact(&gamma_src, 2, 2);
+    require(!image_is_nil(gamma_dst));
+    for (uint32_t y = 0; y < 2; ++y) {
+        for (uint32_t x = 0; x < 2; ++x) {
+            struct rgba px = *image_at(&gamma_dst, x, y);
+            expect_ge(px.r, 186U);
+            expect_le(px.r, 190U);
+            expect_ge(px.g, 186U);
+            expect_le(px.g, 190U);
+            expect_ge(px.b, 186U);
+            expect_le(px.b, 190U);
+            expect_eq(px.a, 255U);
+        }
+    }
+
+    // 3. Non-integer scale ratios preserve solid colors & DPI cleanly.
+    locus_cleanup(image_free) struct image solid_15x9 = image_new(15, 9);
+    require(!image_is_nil(solid_15x9));
+    solid_15x9.dpi_x = 144;
+    solid_15x9.dpi_y = 288;
+    struct rgba tint = make_rgba(120, 180, 75, 200);
+    for (size_t i = 0; i < (size_t) solid_15x9.w * solid_15x9.h; ++i)
+        solid_15x9.px[i] = tint;
+
+    locus_cleanup(image_free) struct image dst_4x3 = image_downscale_exact(&solid_15x9, 4, 3);
+    require(!image_is_nil(dst_4x3));
+    expect_eq(dst_4x3.w, 4U);
+    expect_eq(dst_4x3.h, 3U);
+    expect_eq(dst_4x3.dpi_x, 144U);
+    expect_eq(dst_4x3.dpi_y, 288U);
+    for (size_t i = 0; i < (size_t) dst_4x3.w * dst_4x3.h; ++i)
+        image_check_rgba_eq(test_loc_here(), dst_4x3.px[i], tint);
+
+    locus_cleanup(image_free) struct image pat_100x50 =
+            image_test_make_pattern(100, 50, 300, 300, true);
+    locus_cleanup(image_free) struct image dst_33x17 = image_downscale(&pat_100x50, 33, 33);
+    require(!image_is_nil(dst_33x17));
+    expect_eq(dst_33x17.w, 33U);
+    expect_eq(dst_33x17.h, 17U);
+    expect_eq(dst_33x17.dpi_x, 300U);
+    expect_eq(dst_33x17.dpi_y, 300U);
+
+    // 4. All-transparent pixels with non-zero RGB normalize to rgba_nil().
+    locus_cleanup(image_free) struct image trans_src = image_new(4, 4);
+    require(!image_is_nil(trans_src));
+    for (size_t i = 0; i < 16; ++i)
+        trans_src.px[i] = make_rgba(200, 100, 50, 0);
+    locus_cleanup(image_free) struct image trans_dst = image_downscale_exact(&trans_src, 2, 2);
+    require(!image_is_nil(trans_dst));
+    for (size_t i = 0; i < 4; ++i)
+        image_check_rgba_eq(test_loc_here(), trans_dst.px[i], rgba_nil());
+
+    // 5. Non-upscale clone preserves exact pixels and DPI, and upscale requests fail.
+    locus_cleanup(image_free) struct image small =
+            image_test_make_pattern(32, 24, 300, 150, true);
+    locus_cleanup(image_free) struct image cloned = image_downscale(&small, 128, 128);
+    image_check_exact(test_loc_here(), &cloned, &small, 300, 150);
+
+    locus_cleanup(image_free) struct image same =
+            image_downscale_exact(&small, small.w, small.h);
+    image_check_exact(test_loc_here(), &same, &small, 300, 150);
+
+    expect(image_is_nil(image_downscale_exact(&small, small.w + 1, small.h)));
+    expect(image_is_nil(image_downscale_exact(&small, small.w, small.h + 1)));
+    expect(image_is_nil(image_downscale_exact(&small, 64, 64)));
+    expect(image_is_nil(image_downscale_exact(&small, 0, 10)));
+    expect(image_is_nil(image_downscale_exact(&small, 10, 0)));
+    expect(image_is_nil(image_downscale_exact(nullptr, 4, 4)));
+    expect(image_is_nil(image_downscale(&small, 0, 128)));
+    expect(image_is_nil(image_downscale(&small, 128, 0)));
+    expect(image_is_nil(image_downscale(nullptr, 128, 128)));
+}
+
+
+// -----------------------------------------------------------------------------
 // fuzz
 // -----------------------------------------------------------------------------
 
@@ -879,6 +1147,16 @@ static void image_fuzz_one(const uint8_t *data, size_t len)
 {
     test_stderr_clear();
     enum image_format detected = image_detect_mem(data, len);
+    struct image_info info = {0};
+    bool probed = image_probe(data, len, &info);
+    if (!probed) {
+        expect_eq(info.format, image_format_nil);
+        expect_eq(info.w, 0U);
+        expect_eq(info.h, 0U);
+        expect_eq(info.dpi_x, 0U);
+        expect_eq(info.dpi_y, 0U);
+    }
+
     locus_cleanup(image_free) struct image img = image_decode(data, len);
     char err_buf[256] = {0};
     size_t err_len = test_stderr_read(err_buf, sizeof(err_buf));
@@ -887,6 +1165,10 @@ static void image_fuzz_one(const uint8_t *data, size_t len)
         expect(image_is_nil(img));
 
     if (!image_is_nil(img)) {
+        expect(probed);
+        expect_eq(info.format, detected);
+        expect_eq(info.w, img.w);
+        expect_eq(info.h, img.h);
         expect_eq(err_len, 0U);
         expect_gt(img.w, 0U);
         expect_le(img.w, image_dim_max);
@@ -1090,5 +1372,8 @@ static const struct test_case image_tests[] = {
     test_case(image_jpeg_roundtrip),
     test_case(image_file_io),
     test_case(image_decode_errors),
+    test_case(image_probe),
+    test_case(image_fit_size),
+    test_case(image_downscale),
     test_fuzz_case(image_fuzz),
 };

@@ -16,6 +16,7 @@ struct ui_list_entry
     uint64_t user;
     enum icon_id icon;
     enum icon_id icon_right;
+    bool icon_right_accent;
     bool disabled;
 };
 
@@ -23,6 +24,7 @@ struct ui_list_add_opts
 {
     enum icon_id icon;
     enum icon_id icon_right;
+    bool icon_right_accent;
     bool disabled;
 };
 
@@ -30,6 +32,7 @@ struct ui_list_opts
 {
     const struct ui_list_style *style;
     unit row_h;
+    enum icon_id hover_icon_right;
     const char *id;
     const char *tooltip;
 };
@@ -39,12 +42,16 @@ struct ui_list
     struct ui_widget w;
     const struct ui_list_style *s;
     unit row_h;
+    enum icon_id hover_icon_right;
 
     struct ui_scroll scroll;
     arr(struct ui_list_entry) entries;
 
     uint64_t selected;
+    uint64_t icon_right_id;
+    uint64_t context_id;
     bool activated;
+    bool clicked;
 };
 
 static_assert(offsetof(struct ui_list, w) == 0);
@@ -58,8 +65,14 @@ void ui_list_deselect(struct ui_list *);
 bool ui_list_select(struct ui_list *, uint64_t user);
 uint64_t ui_list_selected(const struct ui_list *);
 bool ui_list_activated(const struct ui_list *);
+bool ui_list_clicked(const struct ui_list *);
+uint64_t ui_list_icon_right_id(const struct ui_list *);
+uint64_t ui_list_context_id(const struct ui_list *);
+void ui_list_set_icon(struct ui_list *, uint64_t user, enum icon_id icon);
+void ui_list_set_icon_right(struct ui_list *, uint64_t user, enum icon_id icon, bool accent);
 
 void ui_list_clear(struct ui_list *);
+void ui_list_sync_scroll(struct ui_list *);
 struct strbuf *ui_list_add(struct ui_list *, uint64_t user);
 struct strbuf *ui_list_add_opts(struct ui_list *, uint64_t user, struct ui_list_add_opts);
 

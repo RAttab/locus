@@ -21,14 +21,22 @@
 global   = { label = "Global",   kind = "global" }
 light    = { label = "Lighting", kind = "canvas", view = "light" }
 showcase = { label = "Showcase", kind = "panel",  view = "showcase" }
+assets   = { label = "Assets",   kind = "panel",  view = "assets" }
 
 [cmds.global]
 "file.new"       = { label = "New",                category = "File", icon = "file_new",  fixed = true, shortcut = "Ctrl+N" }
 "file.open"      = { label = "Open",               category = "File", icon = "file_open", fixed = true, shortcut = "Ctrl+O" }
 "file.save"      = { label = "Save",               category = "File", icon = "file_save", fixed = true, shortcut = "Ctrl+S" }
 "view.showcase"  = { label = "Toggle Showcase",    category = "View", icon = "showcase",  kind = "toggle", shortcut = "Alt+1" }
+"view.assets"    = { label = "Toggle Assets",      category = "View", icon = "assets",    kind = "toggle", shortcut = "Alt+2" }
 "view.light"     = { label = "Toggle Lighting",    category = "View", icon = "light",     kind = "toggle", shortcut = "L" }
 "help.shortcuts" = { label = "Shortcuts & Controls", category = "Help", icon = "info", fixed = true, shortcut = "?" }
+
+[cmds.assets]
+"assets.search"    = { label = "Focus Search",      icon = "search",   shortcut = "Ctrl+F" }
+"assets.libraries" = { label = "Libraries & Packs", icon = "settings" }
+"assets.rescan"    = { label = "Rescan Libraries",  icon = "refresh",  shortcut = "F5" }
+"assets.favorite"  = { label = "Toggle Favorite",   kind = "toggle", icon = "star", shortcut = "F" }
 
 [cmds.light]
 "light.sun"        = { label = "Toggle Sunlight",           kind = "toggle", icon = "sun",        shortcut = "1" }

@@ -14,3 +14,4 @@
 
 #include "ux/ux.h"
 #include "ux/ux_cmd.h"
+#include "ux/assets/assets.h"

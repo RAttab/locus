@@ -21,7 +21,7 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
    ```sh
    make fuzz-list
    ```
-3. **Build instrumented binaries** (`build/afl/test/{utils,ui,engine,ux}`):
+3. **Build instrumented binaries** (`build/afl/test/{utils,geom,assets,ui,engine,ux}`):
    ```sh
    make afl-build                 # all TEST modules
    make TEST=<mod> afl-build      # single module (e.g. engine)
@@ -49,7 +49,7 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
 - **Multi-threaded drivers (EGL / OpenGL / Mesa)**: Call `test_fuzz_open()` (`__AFL_INIT()`) **before** `engine_init_headless()` or spawning worker threads. Forking the AFL++ forkserver after Mesa/EGL creates driver threads deadlocks forked children and triggers immediate `1000 ms` dry-run timeouts (see `t_ux_fuzz` in `test/ux/ux_test.c`).
 - **Persistent-loop bounded state**: Persistent mode runs `__AFL_LOOP(10000)` per child. Reset or bound cumulative caches inside the loop (e.g., reset the FreeType glyph atlas shelf when half full in `t_render_fuzz`) so fixed arenas never exhaust mid-campaign.
 - **Filesystem temp dirs**: Open `test_tmp_dir_open()` lazily inside `while (test_fuzz_next(&fz))` when `!dir.ok` so each persistent child owns and cleans up its own directory.
-- **Seeds**: Add structured seed files under `test/corpus/<case>/` for parsers or binary decoders so AFL++ starts with valid syntax coverage (checked-in corpora exist for `fs_fuzz`, `image_fuzz`, `config_fuzz`, `token_fuzz`, and `script_fuzz`).
+- **Seeds**: Add structured seed files under `test/corpus/<case>/` for parsers or binary decoders so AFL++ starts with valid syntax coverage (checked-in corpora exist for `fs_fuzz`, `image_fuzz`, `json_fuzz`, `config_fuzz`, `token_fuzz`, `assets_pck_fuzz`, `assets_idx_fuzz`, and `script_fuzz`).
 
 ## Collecting Stats & Triaging Crashes
 
@@ -97,11 +97,11 @@ When asked to run a time-boxed AFL++ fuzz-fix loop (for example, 1–2 hours, op
      1. Replay under `san-<mod>` (and `valgrind-<mod>` if needed) with `TEST_ARGS="-x <case> --input <file>"`.
      2. Deduplicate and fix every root cause (keep fixes clean and minimal).
      3. Add a deterministic regression test (or corpus seed under `test/corpus/<case>/`) for each bug.
-     4. Verify fixes with `make check && make fuzz-san`, then remove fixed crash files from `build/afl/out/<case>/default/crashes/` and rebuild the affected `afl-build` targets before starting the next round.
+     4. Verify fixes on the affected module(s) (`make TEST="<mods>" test san valgrind fuzz-san`), then remove fixed crash files from `build/afl/out/<case>/default/crashes/` and rebuild the affected `afl-build` targets before starting the next round.
    - If a round is 100% clean, skip the rebuild and immediately launch the next `AFL_AUTORESUME=1` round for the remaining budget.
 5. **Final gate & summary**:
    - Remove stray `core.*` files (`rm -f core.*`).
-   - Run `make check && make fuzz-san` (and `make analyze` if any code was modified).
+   - If any code was modified during the campaign, run `make check && make fuzz-san` (scoped to `TEST="<mods>"` if fixes were localized to a single module, or full `make check` if cross-cutting).
    - Report a concise table of per-case stats (`execs_done`, `execs_per_sec`, `corpus_count`, `bitmap_cvg`, `crashes`, `hangs`) plus all bugs fixed and regression tests added.
 
 ## Cleanup & Verification

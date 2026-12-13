@@ -56,17 +56,20 @@ Read only what your task requires:
 - [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
-- [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), `cmds.toml` command manifest, `~/.locus/config` persistence, `?` shortcut modal, and status logging.
+- [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search, sharded WebP disk cache, and GPU LRU.
+- [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, `?` shortcut modal, and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.
-- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads.
-- [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `fs`, `str`, `image`, `color`, `rng`, `err`.
+- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads & priority `worker_pool`.
+- [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `json`, `fs`, `mfile`/`mread`, `str`, `image`, `color`, `rng`, `err`.
 
 ## Common Commands
+
+Pass `-j16` to `make` by default (e.g. `make -j16 check`, `make -j16 test-assets`) for faster parallel builds and checks.
 
 ```sh
 make locus                  # Build standalone build/locus binary
 make run                    # Build and launch build/locus
-make test                   # Build and run TEST suites (default: utils geom ui engine ux)
+make test                   # Build and run TEST suites (default: utils geom assets ui engine ux)
 make test-<mod>             # Build and run test/<mod>_test.c (e.g. make test-utils)
 make san                    # Build and run TEST suites under ASan + UBSan
 make san-<mod>              # Build and run a single sanitizer suite (e.g. make san-ui)
@@ -78,7 +81,8 @@ make fuzz-list              # List fuzz cases across TEST modules
 make afl-build              # Build AFL++ instrumented test binaries (afl-gcc-fast)
 make afl-<mod> CASE=<case>  # Launch afl-fuzz campaign for a fuzz case
 make analyze                # Run gcc -fanalyzer -fsyntax-only across src/ and test/
-make check                  # Full pre-review gate: all, san, valgrind, and analyze
+make check                  # Full pre-review gate: cmds-check, all, san, valgrind, and analyze
+make TEST="<mods>" check    # Scoped check for small/localized changes (skips untouched suites)
 make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
 make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine/icons_db.{h,c}
@@ -112,7 +116,11 @@ make clean                  # Wipe and recreate build/
 5. **Testing loop**: Tests must be isolated, deterministic (unless fuzzing),
    **silent on pass**, and **verbose on failure** (see [`test/testing.md`](test/testing.md)).
    When adding or changing tests, temporarily mutate the code under test to
-   verify the tests fail as expected before finalizing a commit.
+   verify the tests fail as expected before finalizing a commit. For small or
+   localized edits, scope verification to the affected module(s) (e.g.
+   `make test-<mod> san-<mod> valgrind-<mod>`, plus `cmds-check` / `shaders`
+   when relevant, or `make TEST="<mods>" check`); reserve full `make check` for
+   pre-review/pre-merge gates and cross-cutting changes.
 6. **Keep docs current**: Follow [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
    whenever you add/split files, change APIs/GL/build config, fix listed bugs,
    or add skills.

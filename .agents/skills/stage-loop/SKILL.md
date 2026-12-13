@@ -40,7 +40,7 @@ Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
 1. Implement the scoped change cleanly.
 2. Write/update silent, deterministic tests (load `new-test` when adding suites or fuzz cases; load `ui-capture` for visual UI/render changes).
 3. **Mutation verify**: temporarily inject a defect into the code under test, confirm the tests fail with clear diagnostics, and revert (`git checkout -- <file>`).
-4. Clean stray core dumps (`rm -f core.*`), run a quick structural check on modified files (`<= ~60L` functions, nesting `<= 3`, no duplicated loops/predicates across sibling `.c` files—especially after `debug`/AFL hardening fixes), and run `make check` (`all`, `san`, `valgrind`, `analyze`) plus `make shaders` if shaders changed.
+4. Clean stray core dumps (`rm -f core.*`), run a quick structural check on modified files (`<= ~60L` functions, nesting `<= 3`, no duplicated loops/predicates across sibling `.c` files—especially after `debug`/AFL hardening fixes), and run verification: for localized checkpoints, scope to affected module(s) (`make test-<mod> san-<mod> valgrind-<mod>` plus `cmds-check` / `shaders` if relevant, or `make TEST="<mods>" check`); run full `make check` for cross-cutting checkpoints or before entering Step 4.
 5. Remove completed items from `docs/todo.md` (delete the stage section once empty) and update affected docs/skills via `sync-docs`.
 6. Create an **atomic commit** on `<stage>` prefixed with `<Stage>: ...`.
 
@@ -67,7 +67,7 @@ git reset master
 After human approval:
 1. Clean any stray `core.*`, stage the working tree (`git add -A`), and inspect `git diff --cached <stage>-draft` so new files are tracked and manual editor tweaks made during review are never clobbered:
    - **If diff is empty**: restore the atomic commits cleanly via `git reset --hard <stage>-draft`.
-   - **If user (or post-gate edits) changed files**: fold that diff into the corresponding atomic commit(s) on `<stage>-draft` (or append a clean `<Stage>: ...` commit if distinct), point `<stage>` to the updated tip, and re-run `make check`.
+   - **If user (or post-gate edits) changed files**: fold that diff into the corresponding atomic commit(s) on `<stage>-draft` (or append a clean `<Stage>: ...` commit if distinct), point `<stage>` to the updated tip, and re-run verification (`make TEST="<mods>" check` for localized edits, or full `make check` for cross-cutting edits).
 2. Merge into `master` preserving an explicit stage merge commit, then delete temporary branches:
    ```sh
    git checkout master

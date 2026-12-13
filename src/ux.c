@@ -4,6 +4,7 @@
 */
 
 #include "ux.h"
+#include "assets.h"
 
 #include <stdarg.h>
 #include <unistd.h>
@@ -13,8 +14,14 @@
 #include "ux/ux_cmd_cfg.c"
 #include "ux/ux_shortcuts.c"
 #include "ux/ux_toolbar.c"
-#include "ux/ux_showcase_ui.c"
-#include "ux/ux_showcase.c"
-#include "ux/ux_light_scene.c"
-#include "ux/ux_light.c"
+#include "ux/showcase/ui.c"
+#include "ux/showcase/showcase.c"
+#include "ux/assets/ui.c"
+#include "ux/assets/filters.c"
+#include "ux/assets/preview.c"
+#include "ux/assets/libs.c"
+#include "ux/assets/actions.c"
+#include "ux/assets/assets.c"
+#include "ux/light/scene.c"
+#include "ux/light/light.c"
 #include "ux/ux_script.c"

@@ -17,7 +17,7 @@ struct ux_toolbar
     struct
     {
         struct ui_panel *panel;
-        struct ui_button new, open, save, showcase, light, shortcuts;
+        struct ui_button new, open, save, showcase, assets, light, shortcuts;
     } ui;
 };
 
@@ -43,6 +43,10 @@ void ux_toolbar_init(struct ux_view_state *state)
                     .text = "Showcase", .icon = icon_showcase, .variant = ui_btn_toolbar,
                     .id = "showcase", .tooltip = "Toggle widget showcase",
                     .cmd = ux_cmd_view_showcase),
+            .assets = ui_button(
+                    .text = "Assets", .icon = icon_assets, .variant = ui_btn_toolbar,
+                    .id = "assets", .tooltip = "Toggle asset browser",
+                    .cmd = ux_cmd_view_assets),
             .light = ui_button(
                     .text = "Light", .icon = icon_light, .variant = ui_btn_toolbar,
                     .id = "light", .tooltip = "Toggle lighting preview",
@@ -61,6 +65,7 @@ void ux_toolbar_init(struct ux_view_state *state)
             ui_item(&tb->ui.save);
             ui_spacer();
             ui_item(&tb->ui.showcase);
+            ui_item(&tb->ui.assets);
             ui_item(&tb->ui.light);
             ui_item(&tb->ui.shortcuts);
         }
@@ -92,6 +97,7 @@ static void ux_toolbar_event(void *state)
     (void) ui_button_event(&tb->ui.open);
     (void) ui_button_event(&tb->ui.save);
     if (ui_button_event(&tb->ui.showcase)) ux_toggle(ux_view_showcase);
+    if (ui_button_event(&tb->ui.assets)) ux_toggle(ux_view_assets);
     if (ui_button_event(&tb->ui.light)) ux_toggle(ux_view_light);
     if (ui_button_event(&tb->ui.shortcuts)) ux_show(ux_view_shortcuts);
 }

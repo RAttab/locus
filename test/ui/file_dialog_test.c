@@ -502,6 +502,18 @@ static void t_file_dialog_validation_and_mkdir_escape(void)
 
     ui_file_dialog_close(fd);
     expect(!ui_file_dialog_is_open(fd));
+
+    // ui_file_dialog_close() must clear stale unpolled result and result_path.
+    ui_file_dialog_open(fd, tmp.path, "fresh_stale.locus");
+    ui_overlay_render();
+    render_clear();
+    ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
+    expect(!ui_file_dialog_is_open(fd));
+    expect_gt(ui_file_dialog_path(fd).len, 0U);
+    ui_file_dialog_close(fd);
+    expect_eq(ui_file_dialog_event(fd), ui_dialog_none);
+    expect_eq(ui_file_dialog_path(fd).len, 0U);
+
     ui_file_dialog_free(fd);
     ui_file_dialog_free(nullptr);
     ui_test_end();

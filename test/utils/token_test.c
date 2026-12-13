@@ -527,8 +527,8 @@ static void t_token_exact_eof_edges(void)
     long_float[0] = '1';
     long_float[1] = '.';
     memset(long_float + 2, '0', sizeof(long_float) - 2);
-    token_check_exact_eof_error_case(
-            test_loc_here(), long_float, sizeof(long_float), "invalid float literal");
+    token_check_exact_eof_valid_case(
+            test_loc_here(), long_float, sizeof(long_float), token_float, 0, 0, nullptr);
 
     token_check_exact_eof_error_case(test_loc_here(), "\"", 1, "unterminated string");
     token_check_exact_eof_error_case(test_loc_here(), "\"abc", 4, "unterminated string");

@@ -56,6 +56,7 @@ struct file_info
 };
 
 [[nodiscard]] bool file_stat(struct str path, struct file_info *out);
+[[nodiscard]] bool file_stat_regular(struct str path, bool *exists_out);
 [[nodiscard]] bool file_exists(struct str path);
 [[nodiscard]] bool file_remove(struct str path);
 
@@ -83,6 +84,7 @@ constexpr uint32_t dir_walk_depth_max = 64;
 
 [[nodiscard]] bool dir_create(struct str path);
 [[nodiscard]] bool dir_create_all(struct str path);
+[[nodiscard]] bool dir_remove(struct str path);
 
 struct dir_it;
 
@@ -141,29 +143,3 @@ typedef enum dir_walk_ctrl (*dir_walk_fn)(const struct dir_walk_entry *entry, vo
 
 [[nodiscard]] bool dir_walk(
         struct str root, struct dir_walk_opts opts, dir_walk_fn fn, void *ctx);
-
-
-// -----------------------------------------------------------------------------
-// mfile
-// -----------------------------------------------------------------------------
-
-struct mfile
-{
-    const char *ptr;
-    size_t len;
-};
-
-[[nodiscard]] static inline bool mfile_is_nil(struct mfile file)
-{
-    return !file.ptr || !file.len;
-}
-
-[[nodiscard]] static inline struct str mfile_str(struct mfile file)
-{
-    return make_str(file.ptr, file.len);
-}
-
-[[nodiscard]] bool mfile_open_opt(
-        struct str path, bool allow_empty, struct mfile *out);
-[[nodiscard]] struct mfile mfile_open(struct str path);
-void mfile_close(struct mfile *);

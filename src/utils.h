@@ -20,6 +20,7 @@
 #include "utils/color.h"
 #include "utils/str.h"
 #include "utils/fs.h"
+#include "utils/mfile.h"
 #include "utils/image.h"
 #include "utils/bits.h"
 #include "utils/htable.h"
@@ -28,3 +29,4 @@
 #include "utils/ring.h"
 #include "utils/token.h"
 #include "utils/config.h"
+#include "utils/json.h"

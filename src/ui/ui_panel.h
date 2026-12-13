@@ -90,7 +90,7 @@ void ui_panel_show(struct ui_panel *);
 void ui_panel_hide(struct ui_panel *);
 
 struct ui_layout_tree *ui_panel_layout(struct ui_panel *);
-struct rect ui_panel_content_rect(const struct ui_panel *);
+struct rect ui_panel_content_rect(const struct ui_panel *, struct rect area);
 struct rect ui_panel_close_rect(const struct ui_panel *);
 
 enum ui_panel_ev : uint8_t { ui_panel_ev_nil = 0, ui_panel_ev_skip, ui_panel_ev_close };

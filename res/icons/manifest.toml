@@ -114,3 +114,11 @@ sun_off = "tabler:outline/sun-off"
 shadow = "tabler:outline/shadow"
 roof = "tabler:outline/home"
 visibility = "tabler:outline/radar"
+
+# Assets & metadata
+assets = "tabler:outline/package"
+star = "tabler:outline/star"
+palette = "tabler:outline/palette"
+link = "tabler:outline/link"
+refresh = "tabler:outline/refresh"
+tag = "tabler:outline/tag"

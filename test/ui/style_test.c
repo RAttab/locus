@@ -59,6 +59,10 @@ static void t_style_defaults(void)
     expect_eq(ui_st.list.row_h, ui_row_h);
     expect_eq(ui_st.tree.row_h, ui_row_h);
     expect_eq(ui_st.tree.indent, 16);
+    expect_gt(ui_st.tile_grid.tile_sz, 0);
+    expect_gt(ui_st.tile_grid.checker_sz, 0);
+    expect(!rgba_is_nil(ui_st.tile_grid.tile_bg));
+    expect(!rgba_is_nil(ui_st.tile_grid.progress_fg));
 
     expect(font_spec_eq(ui_st.tabs.font, ui_st.font.small));
     expect(font_spec_eq(ui_st.tabs.bold, ui_st.font.header));

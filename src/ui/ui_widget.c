@@ -31,7 +31,7 @@ void ui_widget_free(void *elem)
     if (!w || !ui_widget_valid(w)) return;
 
     ui_capture_release(w);
-    ui_focus_clear(w);
+    ui_focus_forget(w);
     ui_tooltip_unset();
     ui_str_free(&w->tooltip);
 }
@@ -188,6 +188,38 @@ void ui_widget_render_focus(render_layer layer, const void *elem, float radius)
     });
 }
 
+void ui_widget_render_checker(
+        render_layer layer, struct rect r, unit cell, struct rgba a, struct rgba b)
+{
+    if (r.w <= 0 || r.h <= 0 || cell <= 0) return;
+
+    render_clip_push(r);
+    render_rect(layer, r, (struct render_rect_opts) { .fill = b });
+    for (unit y = 0; y < r.h; y += cell) {
+        unit row = (y / cell) & 1;
+        for (unit x = row * cell; x < r.w; x += cell * 2) {
+            render_rect(layer, make_rect(r.x + x, r.y + y, cell, cell),
+                    (struct render_rect_opts) { .fill = a });
+        }
+    }
+    render_clip_pop();
+}
+
+struct rect ui_rect_fit_center(struct rect box, uint32_t src_w, uint32_t src_h)
+{
+    if (box.w <= 0 || box.h <= 0) return rect_nil();
+    if (!src_w || !src_h) return box;
+
+    uint32_t dw = 0, dh = 0;
+    image_fit_size(src_w, src_h, (uint32_t) box.w, (uint32_t) box.h, &dw, &dh);
+    if (!dw || !dh) return box;
+
+    return make_rect(
+            box.x + (box.w - (unit) dw) / 2,
+            box.y + (box.h - (unit) dh) / 2,
+            (unit) dw, (unit) dh);
+}
+
 void ui_widget_render_icon(
         render_layer layer,
         enum icon_id icon,
@@ -281,12 +313,13 @@ void ui_widget_render_row(
 
     unit icon_px = ui_widget_row_icon_px(opts.row.h);
     unit right_x = opts.row.x + opts.row.w - opts.pad_x;
-    if (icon_valid(opts.icon_right) && icon_px > 0 && right_x - icon_px > opts.text_x) {
-        right_x -= icon_px;
+    unit icon_rx = 0;
+    if (icon_valid(opts.icon_right) &&
+        ui_widget_row_right_icon_x(opts.row, opts.pad_x, opts.text_x, icon_px, &icon_rx)) {
         ui_widget_render_icon(
-                layer_fg, opts.icon_right, icon_style_outline,
-                opts.row, right_x, icon_px, opts.icon_right_tint);
-        right_x -= ui_gap_sm;
+                layer_fg, opts.icon_right, opts.icon_right_style,
+                opts.row, icon_rx, icon_px, opts.icon_right_tint);
+        right_x = icon_rx - ui_gap_sm;
     }
 
     unit tx = opts.text_x;
@@ -302,5 +335,89 @@ void ui_widget_render_row(
                 layer_fg, opts.font,
                 make_rect(tx, opts.row.y, right_x - tx, opts.row.h),
                 opts.text, opts.fg);
+    }
+}
+
+void ui_widget_render_preview(
+        render_layer layer_bg, render_layer layer_fg, struct ui_preview_render_opts opts)
+{
+    if (opts.box.w <= 0 || opts.box.h <= 0) return;
+
+    if (opts.checker) {
+        unit base = opts.checker_sz > 0 ? opts.checker_sz : ui_st.tile_grid.checker_sz;
+        struct rgba a = rgba_is_nil(opts.checker_a) ? ui_st.tile_grid.checker_a : opts.checker_a;
+        struct rgba b = rgba_is_nil(opts.checker_b) ? ui_st.tile_grid.checker_b : opts.checker_b;
+        unit cell = locus_max(
+                base, (unit) u64_ceil_div((uint64_t) locus_max(opts.box.w, opts.box.h), 8));
+        ui_widget_render_checker(layer_bg, opts.box, cell, a, b);
+    }
+
+    if (opts.tex) {
+        struct rect dst = ui_rect_fit_center(opts.box, opts.src_w, opts.src_h);
+        struct uv uv = uv_is_nil(opts.uv) ? uv_top_down() : opts.uv;
+        render_tex(layer_fg, opts.tex, dst, (struct render_tex_opts) {
+            .tint = rgba_white(),
+            .uv = uv,
+        });
+        return;
+    }
+
+    if (icon_valid(opts.placeholder)) {
+        unit min_side = locus_min(opts.box.w, opts.box.h);
+        unit icon_px = opts.placeholder_px > 0
+            ? opts.placeholder_px
+            : locus_bound(min_side / 2, (unit) 12, (unit) 32);
+        icon_px = locus_min(icon_px, min_side);
+        if (icon_px <= 0) return;
+
+        struct rect ir = make_rect(
+                opts.box.x + (opts.box.w - icon_px) / 2,
+                opts.box.y + (opts.box.h - icon_px) / 2,
+                icon_px, icon_px);
+        render_icon(layer_fg, opts.placeholder, ir, (struct render_icon_opts) {
+            .tint = icon_is_color(opts.placeholder) ? rgba_nil() : opts.placeholder_fg,
+        });
+    }
+}
+
+void ui_widget_render_checkbox(
+        render_layer layer_bg, render_layer layer_fg,
+        const struct ui_checkbox_style *cs, struct rect box,
+        bool checked, bool hover, bool disabled)
+{
+    assert(cs);
+    if (box.w <= 0 || box.h <= 0) return;
+
+    struct rgba bg = cs->unchecked.bg;
+    struct rgba border = cs->unchecked.border;
+    struct rgba check = cs->checked.check;
+
+    if (disabled) {
+        bg = cs->disabled.bg;
+        border = cs->disabled.border;
+        check = cs->disabled.check;
+    }
+    else if (checked) {
+        bg = cs->checked.bg;
+        border = hover ? cs->hover.border : cs->checked.border;
+    }
+    else if (hover) {
+        border = cs->hover.border;
+    }
+
+    render_rect(layer_bg, box, (struct render_rect_opts) {
+        .fill = bg,
+        .stroke = border,
+        .stroke_width = 1.0f,
+        .radius = cs->radius,
+    });
+
+    if (checked) {
+        unit inset = locus_min(box.w, box.h) > 4 ? 1 : 0;
+        render_icon(layer_fg, icon_check, ui_rect_inset(box, make_dim(inset, inset)),
+                (struct render_icon_opts) {
+                    .style = icon_style_outline,
+                    .tint = check,
+                });
     }
 }

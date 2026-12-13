@@ -106,6 +106,12 @@ void ui_section_set_open(struct ui_section *sec, bool open)
         ui_node_visible(sec->w.tree, sec->content, open);
 }
 
+void ui_section_set_active(struct ui_section *sec, bool active)
+{
+    assert(sec);
+    sec->active = active;
+}
+
 bool ui_section_event(struct ui_section *sec)
 {
     assert(sec);
@@ -122,23 +128,23 @@ void ui_section_render(struct ui_section *sec)
     bool hover = ui_widget_hover(sec);
     bool down = ui_capture_is(&sec->w) && hover;
 
-    struct rgba fg = sec->s->idle.fg;
-    struct rgba bg = sec->s->idle.bg;
-    struct rgba icon_fg = sec->s->idle.icon;
+    struct rgba fg = sec->active ? sec->s->active.fg : sec->s->idle.fg;
+    struct rgba bg = sec->active ? sec->s->active.bg : sec->s->idle.bg;
+    struct rgba icon_fg = sec->active ? sec->s->active.icon : sec->s->idle.icon;
     if (sec->w.disabled) {
         fg = sec->s->disabled.fg;
         bg = sec->s->disabled.bg;
         icon_fg = sec->s->disabled.icon;
     }
     else if (down) {
-        fg = sec->s->pressed.fg;
+        fg = sec->active ? sec->s->active.fg : sec->s->pressed.fg;
         bg = sec->s->pressed.bg;
-        icon_fg = sec->s->pressed.icon;
+        icon_fg = sec->active ? sec->s->active.icon : sec->s->pressed.icon;
     }
     else if (hover) {
-        fg = sec->s->hover.fg;
+        fg = sec->active ? sec->s->active.fg : sec->s->hover.fg;
         bg = sec->s->hover.bg;
-        icon_fg = sec->s->hover.icon;
+        icon_fg = sec->active ? sec->s->active.icon : sec->s->hover.icon;
     }
 
     const render_layer layer_bg = render_layer_push(2);

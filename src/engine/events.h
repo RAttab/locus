@@ -173,8 +173,10 @@ void ev_inject_mouse(struct pos, bool in);
 
 
 // -----------------------------------------------------------------------------
-// reset
+// reset & activity
 // -----------------------------------------------------------------------------
 
+bool ev_had_activity(void);
+void ev_inject_clear(void);
 void ev_inject_reset(void);
 
