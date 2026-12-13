@@ -19,6 +19,16 @@ static unit ui_tile_grid_cell_h(const struct ui_tile_grid *grid)
     return ui_tile_grid_cell_w(grid) + (grid->show_labels ? grid->s->label_h : 0);
 }
 
+static unit ui_tile_grid_pitch_x(const struct ui_tile_grid *grid)
+{
+    return ui_tile_grid_cell_w(grid) + grid->s->gap;
+}
+
+static unit ui_tile_grid_pitch_y(const struct ui_tile_grid *grid)
+{
+    return ui_tile_grid_cell_h(grid) + grid->s->gap;
+}
+
 static size_t ui_tile_grid_calc_cols(unit avail_w, unit cell_w, unit gap)
 {
     if (avail_w <= 0) return 1;
@@ -35,6 +45,12 @@ static void ui_tile_grid_clear_hover(struct ui_tile_grid *grid)
 {
     grid->hovered = 0;
     grid->hovered_rect = rect_nil();
+}
+
+static void ui_tile_grid_clear_input(struct ui_tile_grid *grid)
+{
+    ui_tile_grid_clear_hover(grid);
+    grid->context_press_id = 0;
 }
 
 static uint64_t ui_tile_grid_id_at(const struct ui_tile_grid *grid, size_t idx)
@@ -55,13 +71,10 @@ static unit ui_tile_grid_content_h(
 static struct rect ui_tile_grid_cell_rect(
         const struct ui_tile_grid *grid, struct rect vp, size_t row, size_t col)
 {
-    unit cell_w = ui_tile_grid_cell_w(grid);
-    unit cell_h = ui_tile_grid_cell_h(grid);
-    unit gap = grid->s->gap;
     return make_rect(
-            vp.x + (unit) col * (cell_w + gap),
-            vp.y + (unit) row * (cell_h + gap) - grid->scroll.y.off,
-            cell_w, cell_h);
+            vp.x + (unit) col * ui_tile_grid_pitch_x(grid),
+            vp.y + (unit) row * ui_tile_grid_pitch_y(grid) - grid->scroll.y.off,
+            ui_tile_grid_cell_w(grid), ui_tile_grid_cell_h(grid));
 }
 
 static void ui_tile_grid_sync_scroll(struct ui_tile_grid *grid)
@@ -70,20 +83,13 @@ static void ui_tile_grid_sync_scroll(struct ui_tile_grid *grid)
     unit cell_w = ui_tile_grid_cell_w(grid);
     unit cell_h = ui_tile_grid_cell_h(grid);
     unit gap = grid->s->gap;
-    grid->scroll.step = locus_max((cell_h + gap) / 2, ui_row_h);
+    grid->scroll.step = locus_max(ui_tile_grid_pitch_y(grid) / 2, ui_row_h);
 
     struct rect inner = ui_rect_inset(grid->w.r, grid->s->pad);
-    size_t cols = ui_tile_grid_calc_cols(inner.w, cell_w, gap);
+    unit avail_w = locus_max(inner.w - ui_scroll_track_w(&grid->scroll), (unit) 0);
+    size_t cols = ui_tile_grid_calc_cols(avail_w, cell_w, gap);
     ui_scroll_set_area(&grid->scroll, inner,
-            make_dim(inner.w, ui_tile_grid_content_h(grid, cols, cell_h)));
-
-    struct rect vp = ui_scroll_viewport(&grid->scroll);
-    size_t vp_cols = ui_tile_grid_calc_cols(vp.w, cell_w, gap);
-    if (vp_cols != cols) {
-        cols = vp_cols;
-        ui_scroll_set_area(&grid->scroll, inner,
-                make_dim(inner.w, ui_tile_grid_content_h(grid, cols, cell_h)));
-    }
+            make_dim(avail_w, ui_tile_grid_content_h(grid, cols, cell_h)));
     grid->cols = cols;
 }
 
@@ -104,8 +110,9 @@ static void ui_tile_grid_ensure_visible(struct ui_tile_grid *grid, size_t idx)
 {
     if (grid->scroll.y.view <= 0 || idx >= grid->count) return;
     size_t row = idx / ui_tile_grid_cols(grid);
-    unit cell_h = ui_tile_grid_cell_h(grid);
-    ui_scroll_ensure_visible(&grid->scroll, (unit) row * (cell_h + grid->s->gap), cell_h, true);
+    ui_scroll_ensure_visible(
+            &grid->scroll, (unit) row * ui_tile_grid_pitch_y(grid),
+            ui_tile_grid_cell_h(grid), true);
 }
 
 static uint64_t ui_tile_grid_hit(
@@ -120,8 +127,8 @@ static uint64_t ui_tile_grid_hit(
 
     unit cell_w = ui_tile_grid_cell_w(grid);
     unit cell_h = ui_tile_grid_cell_h(grid);
-    unit pitch_x = cell_w + grid->s->gap;
-    unit pitch_y = cell_h + grid->s->gap;
+    unit pitch_x = ui_tile_grid_pitch_x(grid);
+    unit pitch_y = ui_tile_grid_pitch_y(grid);
     unit rx = cursor.x - vp.x;
     unit ry = (cursor.y - vp.y) + grid->scroll.y.off;
     if (rx < 0 || ry < 0) return 0;
@@ -149,7 +156,7 @@ static struct dim ui_tile_grid_op_measure(const struct ui_widget *w, struct dim)
 {
     const struct ui_tile_grid *grid = (const struct ui_tile_grid *) w;
     return make_dim(
-            ui_tile_grid_cell_w(grid) + grid->s->pad.w * 2,
+            ui_tile_grid_cell_w(grid) + grid->s->pad.w * 2 + ui_scroll_track_w(&grid->scroll),
             ui_tile_grid_cell_h(grid) + grid->s->pad.h * 2);
 }
 
@@ -161,8 +168,7 @@ static void ui_tile_grid_op_render(struct ui_widget *w)
 static void ui_tile_grid_op_deactivate(struct ui_widget *w)
 {
     struct ui_tile_grid *grid = (struct ui_tile_grid *) w;
-    ui_tile_grid_clear_hover(grid);
-    grid->context_press_id = 0;
+    ui_tile_grid_clear_input(grid);
     ui_widget_deactivate(&grid->scroll.w);
 }
 
@@ -225,7 +231,7 @@ void ui_tile_grid_set_count(struct ui_tile_grid *grid, size_t count)
 {
     assert(grid);
     grid->count = count;
-    if (!count) ui_tile_grid_clear_hover(grid);
+    ui_tile_grid_clear_hover(grid);
     if (grid->w.w > 0 && grid->w.h > 0) ui_tile_grid_sync_scroll(grid);
     ui_widget_dirty(grid);
 }
@@ -419,14 +425,6 @@ static size_t ui_tile_grid_step_key(
     }
 }
 
-static uint64_t ui_tile_grid_activate_at(struct ui_tile_grid *grid, size_t idx)
-{
-    uint64_t id = ui_tile_grid_id_at(grid, idx);
-    if (!id) return 0;
-    grid->activated = true;
-    return id;
-}
-
 static uint64_t ui_tile_grid_handle_keys(struct ui_tile_grid *grid)
 {
     if (ui_focus_element() != grid || !grid->count || !grid->ops || !grid->ops->tile_at)
@@ -434,7 +432,7 @@ static uint64_t ui_tile_grid_handle_keys(struct ui_tile_grid *grid)
 
     uint64_t ret = 0;
     struct rect vp = ui_scroll_viewport(&grid->scroll);
-    unit pitch_y = ui_tile_grid_cell_h(grid) + grid->s->gap;
+    unit pitch_y = ui_tile_grid_pitch_y(grid);
     size_t page_rows = (size_t) locus_max(vp.h / pitch_y, (unit) 1);
     size_t cols = ui_tile_grid_cols(grid);
     size_t cur = ui_tile_grid_find_index(grid, grid->selected);
@@ -448,8 +446,8 @@ static uint64_t ui_tile_grid_handle_keys(struct ui_tile_grid *grid)
                 !(ev->mods & ui_shortcut_mod_mask) &&
                 cur < grid->count) {
                 ev_consume_key(ev);
-                uint64_t id = ui_tile_grid_activate_at(grid, cur);
-                if (id) ret = id;
+                uint64_t id = ui_tile_grid_id_at(grid, cur);
+                if (id) { grid->activated = true; ret = id; }
             }
             continue;
         }
@@ -478,8 +476,7 @@ uint64_t ui_tile_grid_event(struct ui_tile_grid *grid)
     grid->context_id = 0;
 
     if (!ui_widget_active(grid)) {
-        ui_tile_grid_clear_hover(grid);
-        grid->context_press_id = 0;
+        ui_tile_grid_clear_input(grid);
         ui_capture_release(grid);
         return 0;
     }
@@ -543,32 +540,19 @@ static void ui_tile_grid_render_preview(
 {
     if (preview.w <= 0 || preview.h <= 0) return;
 
-    if (tile->checker) {
-        unit cell = locus_max(
-                s->checker_sz, (unit) u64_ceil_div((uint64_t) locus_max(preview.w, preview.h), 8));
-        ui_widget_render_checker(layer_base + 1, preview, cell, s->checker_a, s->checker_b);
-    }
-
-    if (tile->tex) {
-        struct rect dst = ui_rect_fit_center(preview, tile->src_w, tile->src_h);
-        struct uv uv = uv_is_nil(tile->uv) ? uv_top_down() : tile->uv;
-        render_tex(layer_base + 2, tile->tex, dst, (struct render_tex_opts) {
-            .tint = rgba_white(),
-            .uv = uv,
-        });
-    }
-    else if (icon_valid(tile->placeholder)) {
-        unit icon_px = locus_bound(
-                locus_min(preview.w, preview.h) / 2, (unit) 12, (unit) 32);
-        struct rect ir = make_rect(
-                preview.x + (preview.w - icon_px) / 2,
-                preview.y + (preview.h - icon_px) / 2,
-                icon_px, icon_px);
-        render_icon(layer_base + 2, tile->placeholder, ir, (struct render_icon_opts) {
-            .tint = icon_is_color(tile->placeholder) ? rgba_nil() : s->placeholder_fg,
-        });
-    }
-
+    ui_widget_render_preview(layer_base + 1, layer_base + 2, (struct ui_preview_render_opts) {
+        .box = preview,
+        .tex = tile->tex,
+        .uv = tile->uv,
+        .src_w = tile->src_w,
+        .src_h = tile->src_h,
+        .checker = tile->checker,
+        .checker_sz = s->checker_sz,
+        .checker_a = s->checker_a,
+        .checker_b = s->checker_b,
+        .placeholder = tile->placeholder,
+        .placeholder_fg = s->placeholder_fg,
+    });
     ui_tile_grid_render_badges(layer_base + 3, layer_base + 4, preview, tile, s);
 }
 
@@ -616,7 +600,7 @@ static void ui_tile_grid_render_rows(
 
     bool grid_hover = ui_widget_hover(grid) && ev_mouse_in(vp);
     unit cell_h = ui_tile_grid_cell_h(grid);
-    unit pitch_y = cell_h + grid->s->gap;
+    unit pitch_y = ui_tile_grid_pitch_y(grid);
     size_t cols = ui_tile_grid_cols(grid);
     size_t total_rows = u64_ceil_div(grid->count, cols);
     size_t first_row = (size_t) (grid->scroll.y.off / pitch_y);

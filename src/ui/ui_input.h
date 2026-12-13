@@ -46,6 +46,8 @@ void ui_input_focus(struct ui_input *);
 void ui_input_clear(struct ui_input *);
 void ui_input_set(struct ui_input *, const char *str);
 void ui_input_set_end(struct ui_input *, const char *str);
+void ui_input_set_str(struct ui_input *, struct str);
+void ui_input_set_end_str(struct ui_input *, struct str);
 void ui_input_select_all(struct ui_input *);
 
 size_t ui_input_get_str(struct ui_input *, const char **str);

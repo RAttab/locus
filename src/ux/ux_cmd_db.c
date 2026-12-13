@@ -155,16 +155,6 @@ static const struct ui_cmd_spec ux_builtin_cmds[ux_cmd_builtin_len] = {
         .flags    = ui_cmd_flag_nil,
         .shortcut = { .key = 'f', .mods = ev_mods_nil },
     },
-    [ux_cmd_assets_copy_uri] = {
-        .name     = str_lit("assets.copy_uri"),
-        .label    = str_lit("Copy Asset URI"),
-        .category = str_lit("Assets"),
-        .icon     = icon_copy,
-        .scope    = ux_scope_assets,
-        .kind     = ui_cmd_action,
-        .flags    = ui_cmd_flag_nil,
-        .shortcut = { 0 },
-    },
     [ux_cmd_light_sun] = {
         .name     = str_lit("light.sun"),
         .label    = str_lit("Toggle Sunlight"),

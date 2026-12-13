@@ -13,6 +13,12 @@
      Implementation:
        Repo: https://github.com/imneme/pcg-c
        License: MIT-style license
+
+   wyhash (final4.2): Fast, high-quality 64-bit non-cryptographic hash function
+     Author: Wang Yi <godspeed_china@yeah.net>
+     Year: 2023
+     Repo: https://github.com/wangyi-fudan/wyhash
+     License: The Unlicense (public domain, https://unlicense.org/)
 */
 
 #pragma once
@@ -47,23 +53,16 @@ static inline hash_val hash_u64(uint64_t value)
 
 
 // -----------------------------------------------------------------------------
-// hash fnv
+// hash wyhash (final4.2)
 // -----------------------------------------------------------------------------
-// FNV-1a hash implementation: http://isthe.com/chongo/tech/comp/fnv/
+// Implemented in utils/hash.c (adapted from wyhash final4.2 by Wang Yi, 2023).
+// At Locus's scale (tens to hundreds of thousands of assets, paths, and tags),
+// 64-bit wyhash collisions are negligible (~10^-9 at 10^5 keys). Callers using
+// str_hash_key() / str_hash_key_ci() as htable/hset keys intentionally rely on
+// hash uniqueness without storing duplicate string keys or collision fallbacks.
 
-constexpr hash_val hash_fnv64_offset = 0xCBF29CE484222325ULL;
-constexpr hash_val hash_fnv64_prime = 0x100000001B3ULL;
-
-static inline hash_val hash_init(void) { return hash_fnv64_offset; }
-
-static inline hash_val hash_bytes(hash_val hash, const void *raw, size_t len)
-{
-    const uint8_t *bytes = raw;
-    for (size_t i = 0; i < len; ++i)
-        hash = (hash ^ bytes[i]) * hash_fnv64_prime;
-    return hash;
-}
-
+static inline hash_val hash_init(void) { return 0; }
+hash_val hash_bytes(hash_val seed, const void *raw, size_t len);
 
 static inline hash_val hash_str(const char *str, size_t len)
 {

@@ -49,6 +49,7 @@ static void t_tooltip_set_and_unset(void)
 static void t_tooltip_render(void)
 {
     ui_test_begin();
+    ui_tooltip_set_delay(0);
 
     struct rect target = make_rect(10, 10, 40, 20);
     ui_tooltip_set(target, ui_str_c("line1\nsecond_line"));
@@ -57,6 +58,7 @@ static void t_tooltip_render(void)
     ev_inject_mouse(make_pos(200, 200), true);
     ui_tooltip_render();
     expect(ui_tooltip_active());
+    expect(!ui_tooltip_visible());
     expect_eq(render_layer_push(1), 0);
     render_layer_pop();
 
@@ -68,14 +70,188 @@ static void t_tooltip_render(void)
     expect_str_eq(ui_tooltip_str().str, "edge tooltip");
     ev_inject_mouse(make_pos(area.w - 10, 15), true);
     ui_tooltip_render();
+    expect(ui_tooltip_visible());
     expect_eq(render_layer_push(1), 0);
     render_layer_pop();
     render_clear();
 
     ui_tooltip_unset();
+    expect(!ui_tooltip_visible());
     ui_tooltip_render();
+    expect(!ui_tooltip_visible());
     expect_eq(render_layer_push(1), 0);
     render_layer_pop();
+
+    ui_test_end();
+}
+
+static void t_tooltip_idle_delay(void)
+{
+    ui_test_begin();
+
+    struct rect target = make_rect(10, 10, 80, 30);
+    struct pos p0 = make_pos(20, 20);
+    ui_tooltip_set_delay(40 * sys_msec);
+
+    // Armed immediately, but not visible until mouse stays idle past delay.
+    ev_inject_mouse(p0, true);
+    ui_tooltip_set(target, ui_str_c("Delayed tip"));
+    expect(ui_tooltip_active());
+    (void) engine_test_take_wake();
+    sys_ts before = sys_now();
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+    expect_ge(engine_test_take_wake(), before + 35 * sys_msec);
+
+    // Per-frame unset + re-arm of the same target & text preserves idle timer.
+    sys_sleep_until(sys_now() + 50 * sys_msec);
+    ui_tooltip_unset();
+    expect(!ui_tooltip_visible());
+    ui_tooltip_set(target, ui_str_c("Delayed tip"));
+    ui_tooltip_render();
+    expect(ui_tooltip_visible());
+    render_clear();
+
+    // Tiny micro-jitter (<= 4 DIPs) does not reset the idle timer or flicker the tooltip.
+    ev_inject_mouse(make_pos(p0.x + 2, p0.y - 2), true);
+    ui_tooltip_render();
+    expect(ui_tooltip_visible());
+    render_clear();
+
+    // Moving cursor beyond the jitter deadzone (> 4 DIPs) resets the idle timer.
+    ev_inject_mouse(make_pos(p0.x + 8, p0.y), true);
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+
+    sys_sleep_until(sys_now() + 50 * sys_msec);
+    ui_tooltip_render();
+    expect(ui_tooltip_visible());
+    render_clear();
+
+    // Changing target rect resets idle timer.
+    struct rect target2 = make_rect(10, 10, 90, 30);
+    ui_tooltip_set(target2, ui_str_c("Delayed tip"));
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+
+    sys_sleep_until(sys_now() + 50 * sys_msec);
+    ui_tooltip_render();
+    expect(ui_tooltip_visible());
+    render_clear();
+
+    // Changing tooltip text resets idle timer.
+    ui_tooltip_set(target2, ui_str_c("Different tip"));
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+
+    sys_sleep_until(sys_now() + 50 * sys_msec);
+    ui_tooltip_render();
+    expect(ui_tooltip_visible());
+    render_clear();
+
+    // Active mouse button press suppresses tooltip until released + idle.
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+    ev_consume_all_buttons();
+    ev_inject_clear();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev_consume_all_buttons();
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+    ev_inject_clear();
+    sys_sleep_until(sys_now() + 50 * sys_msec);
+    ui_tooltip_render();
+    expect(ui_tooltip_visible());
+    render_clear();
+
+    // Unset hides tooltip.
+    ui_tooltip_unset();
+    expect(!ui_tooltip_visible());
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+
+    // ui_tooltip_init() restores default 1s delay.
+    ui_tooltip_init();
+    ui_tooltip_set(target, ui_str_c("Default delay"));
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+    sys_sleep_until(sys_now() + 50 * sys_msec);
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+
+    ui_test_end();
+}
+
+static void t_tooltip_consumed_input_and_edge_cases(void)
+{
+    ui_test_begin();
+
+    // 1. Panel-consumed input resets tooltip idle timer via ev_had_activity().
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 120), "tip_act");
+    require_not_null(p);
+    struct ui_button btn = ui_button(.text = "Act", .tooltip = "Panel tip");
+    ui_layout_build(p) { ui_item(&btn); }
+    ui_panel_render(p, make_rect(0, 0, 220, 120));
+    render_clear();
+
+    ui_tooltip_set_delay(40 * sys_msec);
+    struct pos mid = ui_test_rect_mid(btn.w.r);
+    ev_inject_mouse(mid, true);
+    expect(!ev_had_activity());
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    ui_panel_event_consume(p);
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+    ev_inject_clear();
+
+    sys_sleep_until(sys_now() + 50 * sys_msec);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    ui_panel_event_consume(p);
+    ui_tooltip_render();
+    expect(ui_tooltip_visible());
+    render_clear();
+    ev_inject_clear();
+
+    // Scroll inside panel is consumed by ui_panel_event_consume, yet must reset tooltip idle.
+    ev_inject_scroll(0.0, -1.0);
+    expect(ev_had_activity());
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    ui_panel_event_consume(p);
+    expect_null(ev_next_scroll(nullptr));
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+    ev_inject_clear();
+    expect(!ev_had_activity());
+
+    // Wait past delay again -> visible; then hide panel in same frame before render -> hidden.
+    sys_sleep_until(sys_now() + 50 * sys_msec);
+    expect_eq(ui_panel_event(p), ui_panel_ev_nil);
+    ui_panel_hide(p);
+    expect(!ui_tooltip_active());
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+
+    ui_panel_free(p);
+
+    // 2. Huge delay (UINT64_MAX) does not wrap; first frame skips cursor slop check cleanly.
+    ui_tooltip_init();
+    ui_tooltip_set_delay(UINT64_MAX);
+    struct rect far_r = make_rect(1000, 500, 100, 40);
+    ev_inject_mouse(make_pos(1050, 520), true);
+    ui_tooltip_set(far_r, ui_str_c("Max delay"));
+    (void) engine_test_take_wake();
+    ui_tooltip_render();
+    expect(!ui_tooltip_visible());
+    expect_eq(engine_test_take_wake(), UINT64_MAX);
+
+    // First frame after reset with delay=0 shows immediately even far from (0, 0).
+    ui_tooltip_init();
+    ui_tooltip_set_delay(0);
+    ui_tooltip_set(far_r, ui_str_c("Immediate"));
+    ui_tooltip_render();
+    expect(ui_tooltip_visible());
+    render_clear();
 
     ui_test_end();
 }
@@ -219,6 +395,8 @@ static void t_tooltip_cmd_shortcut(void)
 static const struct test_case tooltip_tests[] = {
     test_case(tooltip_set_and_unset),
     test_case(tooltip_render),
+    test_case(tooltip_idle_delay),
+    test_case(tooltip_consumed_input_and_edge_cases),
     test_case(tooltip_owned_and_lifecycle),
     test_case(tooltip_cmd_shortcut),
 };

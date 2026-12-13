@@ -8,73 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-struct cache_pck_entry
-{
-    const char *path;
-    const void *data;
-    size_t size;
-};
-
-static void cache_push_u32(struct strbuf *b, uint32_t v)
-{
-    uint8_t raw[4] = {
-        (uint8_t) (v & 0xFFU),
-        (uint8_t) ((v >> 8) & 0xFFU),
-        (uint8_t) ((v >> 16) & 0xFFU),
-        (uint8_t) ((v >> 24) & 0xFFU),
-    };
-    strbuf_append(b, make_str((const char *) raw, sizeof(raw)));
-}
-
-static void cache_push_u64(struct strbuf *b, uint64_t v)
-{
-    cache_push_u32(b, (uint32_t) (v & 0xFFFFFFFFU));
-    cache_push_u32(b, (uint32_t) (v >> 32));
-}
-
-static void cache_write_pck(
-        struct test_loc loc, const char *path,
-        const struct cache_pck_entry *items, size_t n)
-{
-    locus_cleanup(strbuf_free) struct strbuf raw = {0};
-    cache_push_u32(&raw, 0x43504447U);
-    cache_push_u32(&raw, 1U);
-    cache_push_u32(&raw, 3U);
-    cache_push_u32(&raw, 5U);
-    cache_push_u32(&raw, 0U);
-    for (size_t i = 0; i < 16; ++i) cache_push_u32(&raw, 0U);
-    cache_push_u32(&raw, (uint32_t) n);
-
-    size_t table_len = 0U;
-    for (size_t i = 0; i < n; ++i) {
-        size_t slen = strlen(items[i].path);
-        size_t rem = slen % 4U;
-        size_t plen = slen + (rem ? (4U - rem) : 0U);
-        table_len += 4U + plen + 32U;
-    }
-
-    uint64_t cursor = 88U + (uint64_t) table_len;
-    for (size_t i = 0; i < n; ++i) {
-        size_t slen = strlen(items[i].path);
-        size_t rem = slen % 4U;
-        size_t plen = slen + (rem ? (4U - rem) : 0U);
-        cache_push_u32(&raw, (uint32_t) plen);
-        strbuf_append(&raw, make_str(items[i].path, slen));
-        if (plen > slen) strbuf_append_n(&raw, '\0', plen - slen);
-        cache_push_u64(&raw, cursor);
-        cache_push_u64(&raw, (uint64_t) items[i].size);
-        strbuf_append_n(&raw, '\0', 16U);
-        cursor += (uint64_t) items[i].size;
-    }
-
-    for (size_t i = 0; i < n; ++i) {
-        if (items[i].size && items[i].data)
-            strbuf_append(&raw, make_str(items[i].data, items[i].size));
-    }
-
-    test_write_file(loc, path, raw.str, raw.len);
-}
-
 static struct image_buf cache_encode_solid(
         uint32_t w, uint32_t h, struct rgba c, enum image_format fmt)
 {
@@ -94,11 +27,7 @@ static void cache_write_img_file(
 
 static void cache_sleep_ms(unsigned ms)
 {
-    struct timespec ts = {
-        .tv_sec = ms / 1000U,
-        .tv_nsec = (long) (ms % 1000U) * 1000000L,
-    };
-    nanosleep(&ts, nullptr);
+    sys_sleep_until(sys_now() + (uint64_t) ms * sys_msec);
 }
 
 static void cache_db_cleanup(struct assets_db **db)
@@ -150,7 +79,7 @@ static void t_cache_db_lifecycle_and_persist(void)
         "  \"custom_color_overrides\": { \"enabled\": true, \"min_redness\": 0.25 } }";
     static const char ptags[] =
         "{ \"tags\": { \"Masonry\": [ \"textures/walls/stone_wall.png\" ] } }";
-    const struct cache_pck_entry pitems[] = {
+    const struct pck_test_item pitems[] = {
         { "res://pack.json", pjson, sizeof(pjson) - 1U },
         { "res://data/default.dungeondraft_tags", ptags, sizeof(ptags) - 1U },
         { "res://textures/walls/stone_wall.png", png16.data, png16.len },
@@ -159,7 +88,7 @@ static void t_cache_db_lifecycle_and_persist(void)
 
     locus_cleanup(strbuf_free) struct strbuf pck_path = {0};
     path_join(&pck_path, strbuf_str(&root_dir), str_lit("core.dungeondraft_pack"));
-    cache_write_pck(test_loc_here(), strbuf_cstr(&pck_path), pitems, array_len(pitems));
+    pck_test_write_v1(test_loc_here(), strbuf_cstr(&pck_path), pitems, array_len(pitems));
     cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "props/table.png", &png16);
 
     struct assets_db_opts opts = {
@@ -282,13 +211,13 @@ static void t_cache_thumb_sync_and_webp_cache(void)
     cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "small.png", &small);
 
     static const char pjson[] = "{ \"id\": \"thumb_pck\" }";
-    const struct cache_pck_entry pitems[] = {
+    const struct pck_test_item pitems[] = {
         { "res://pack.json", pjson, sizeof(pjson) - 1U },
         { "res://textures/objects/packed.png", pck_img.data, pck_img.len },
     };
     locus_cleanup(strbuf_free) struct strbuf pck_path = {0};
     path_join(&pck_path, strbuf_str(&root_dir), str_lit("thumb.dungeondraft_pack"));
-    cache_write_pck(test_loc_here(), strbuf_cstr(&pck_path), pitems, array_len(pitems));
+    pck_test_write_v1(test_loc_here(), strbuf_cstr(&pck_path), pitems, array_len(pitems));
 
     locus_cleanup(cache_db_cleanup) struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .cache_dir = strbuf_str(&cache_dir),
@@ -365,7 +294,7 @@ static void t_cache_async_scan_preview_and_lru(void)
     locus_cleanup(image_buf_free) struct image_buf img64 =
             cache_encode_solid(64, 64, make_rgba(120, 160, 200, 255), image_format_png);
     locus_cleanup(image_buf_free) struct image_buf huge =
-            cache_encode_solid(1024, 512, make_rgba(200, 100, 50, 255), image_format_png);
+            cache_encode_solid(2048, 1024, make_rgba(200, 100, 50, 255), image_format_png);
     require(img64.data && huge.data);
 
     const char *names[4] = { "a0.png", "a1.png", "a2.png", "huge.png" };
@@ -403,15 +332,15 @@ static void t_cache_async_scan_preview_and_lru(void)
         ids[i] = assets_uri_id(strbuf_str(&u));
     }
 
-    // Oversized 1024x512 preview downscales to 512x256 and never writes thumb cache.
+    // Oversized 2048x1024 preview downscales to 1024x512 and never writes thumb cache.
     struct assets_tex prev = assets_db_preview_get(db, ids[3]);
     expect(prev.pending);
     expect_eq(prev.tex, 0U);
     prev = cache_wait_tex(db, ids[3], true, 0U);
     expect(!prev.pending);
     expect_eq(prev.tex, 1U);
-    expect_eq(prev.w, 512U);
-    expect_eq(prev.h, 256U);
+    expect_eq(prev.w, 1024U);
+    expect_eq(prev.h, 512U);
 
     char prev_webp_rel[64] = {0};
     snprintf(prev_webp_rel, sizeof(prev_webp_rel), "thumbs/%02x/%016llx.webp",
@@ -521,6 +450,257 @@ static void t_cache_headless_gl_eviction(void)
     engine_close();
 }
 
+static void t_cache_failed_decode_no_spin_and_rescan_reset(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_fail_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    locus_cleanup(strbuf_free) struct strbuf bad_path = {0};
+    path_join(&bad_path, strbuf_str(&root_dir), str_lit("broken.png"));
+    test_write_file(test_loc_here(), strbuf_cstr(&bad_path), "NOT_A_VALID_PNG", 15U);
+
+    engine_test_init(make_rect(0, 0, 128, 128));
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .no_default_root = true,
+    });
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));
+    require(assets_db_scan_sync(db));
+
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    locus_cleanup(strbuf_free) struct strbuf uri = {0};
+    strbuf_setf(&uri, "fs:%.*s/broken.png", str_fmt(rid));
+    asset_id bad_id = assets_uri_id(strbuf_str(&uri));
+
+    // First request enqueues decode; worker fails and marks thumb failed.
+    struct assets_tex t = assets_db_thumb_get(db, bad_id, 1U);
+    expect(t.pending);
+    expect_eq(t.tex, 0U);
+    t = cache_wait_tex(db, bad_id, false, 1U);
+    expect(!t.pending);
+    expect_eq(t.tex, 0U);
+
+    // Subsequent calls (even on a new viewport_gen) must not re-enqueue or spin.
+    t = assets_db_thumb_get(db, bad_id, 1U);
+    expect(!t.pending);
+    expect_eq(t.tex, 0U);
+    t = assets_db_thumb_get(db, bad_id, 2U);
+    expect(!t.pending);
+    expect_eq(t.tex, 0U);
+    expect_eq(assets_db_progress(db).thumbs_total, 0U);
+
+    // Preview decode likewise settles to failed and does not re-enqueue.
+    struct assets_tex p = assets_db_preview_get(db, bad_id);
+    expect(p.pending);
+    p = cache_wait_tex(db, bad_id, true, 0U);
+    expect(!p.pending);
+    expect_eq(p.tex, 0U);
+    p = assets_db_preview_get(db, bad_id);
+    expect(!p.pending);
+    expect_eq(p.tex, 0U);
+
+    // Repair the file and rescan: failed state resets so thumb & preview succeed.
+    locus_cleanup(image_buf_free) struct image_buf good =
+            cache_encode_solid(32, 32, make_rgba(60, 180, 90, 255), image_format_png);
+    require(good.data);
+    test_write_file(test_loc_here(), strbuf_cstr(&bad_path), good.data, good.len);
+    require(assets_db_scan_sync(db));
+
+    t = assets_db_thumb_get(db, bad_id, 3U);
+    expect(t.pending);
+    t = cache_wait_tex(db, bad_id, false, 3U);
+    expect(!t.pending);
+    expect_eq(t.tex, 1U);
+    expect_eq(t.w, 32U);
+    expect_eq(t.h, 32U);
+
+    p = assets_db_preview_get(db, bad_id);
+    expect(p.pending);
+    p = cache_wait_tex(db, bad_id, true, 0U);
+    expect(!p.pending);
+    expect_eq(p.tex, 1U);
+    expect_eq(p.w, 32U);
+    expect_eq(p.h, 32U);
+
+    assets_db_free(db);
+    engine_test_close();
+}
+
+static void t_cache_stats_clear_and_pack_root_kind(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_clr_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("assets"));
+    path_join(&cache_dir, make_str_cstr(dir.path), str_lit("cache"));
+    path_join(&cfg_path, make_str_cstr(dir.path), str_lit("assets.cfg"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf png =
+            cache_encode_solid(32, 32, make_rgba(90, 140, 220, 255), image_format_png);
+    require(png.data);
+
+    locus_cleanup(strbuf_free) struct strbuf img1 = {0};
+    locus_cleanup(strbuf_free) struct strbuf img2 = {0};
+    path_join(&img1, strbuf_str(&root_dir), str_lit("one.png"));
+    path_join(&img2, strbuf_str(&root_dir), str_lit("two.png"));
+    test_write_file(test_loc_here(), strbuf_cstr(&img1), png.data, png.len);
+    test_write_file(test_loc_here(), strbuf_cstr(&img2), png.data, png.len);
+
+    engine_test_init(make_rect(0, 0, 128, 128));
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_path),
+        .cache_dir = strbuf_str(&cache_dir),
+        .no_default_root = true,
+    });
+    require_not_null(db);
+
+    // Pack root kind (asset_kind_nil) is preserved by add/set_root_kind.
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_nil));
+    require(expect_eq(assets_db_cfg(db)->roots.len, 1U));
+    expect_eq(assets_db_cfg(db)->roots.v[0].default_kind, asset_kind_nil);
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    require(assets_db_set_root_kind(db, rid, asset_kind_floor));
+    expect_eq(assets_db_cfg(db)->roots.v[0].default_kind, asset_kind_floor);
+    require(assets_db_set_root_kind(db, rid, asset_kind_nil));
+    expect_eq(assets_db_cfg(db)->roots.v[0].default_kind, asset_kind_nil);
+
+    require(assets_db_scan_sync(db));
+
+    locus_cleanup(strbuf_free) struct strbuf idx_path = {0};
+    path_join(&idx_path, strbuf_str(&cache_dir), str_lit("assets.idx"));
+    require(file_exists(strbuf_str(&idx_path)));
+
+    struct assets_cache_stats st = assets_db_thumb_cache_stats(db);
+    expect_eq(st.files, 0U);
+    expect_eq(st.bytes, 0ULL);
+
+    // Decode two thumbnails via async worker -> populates both disk cache and GPU LRU.
+    locus_cleanup(strbuf_free) struct strbuf u1 = {0};
+    locus_cleanup(strbuf_free) struct strbuf u2 = {0};
+    strbuf_setf(&u1, "fs:%.*s/one.png", str_fmt(rid));
+    strbuf_setf(&u2, "fs:%.*s/two.png", str_fmt(rid));
+    asset_id id1 = assets_uri_id(strbuf_str(&u1));
+    asset_id id2 = assets_uri_id(strbuf_str(&u2));
+
+    struct assets_tex t1 = cache_wait_tex(db, id1, false, 1U);
+    struct assets_tex t2 = cache_wait_tex(db, id2, false, 1U);
+    expect_eq(t1.tex, 1U);
+    expect_eq(t2.tex, 1U);
+
+    st = assets_db_thumb_cache_stats(db);
+    expect_eq(st.files, 2U);
+    expect_gt(st.bytes, 0ULL);
+
+    // Clearing cache removes all disk thumbnails and GPU LRU entries while keeping assets.idx.
+    expect(assets_db_thumb_cache_clear(db));
+    expect(file_exists(strbuf_str(&idx_path)));
+
+    st = assets_db_thumb_cache_stats(db);
+    expect_eq(st.files, 0U);
+    expect_eq(st.bytes, 0ULL);
+
+    // Next thumb fetch misses GPU LRU (pending == true) and regenerates disk cache cleanly.
+    t1 = assets_db_thumb_get(db, id1, 2U);
+    expect(t1.pending);
+    expect_eq(t1.tex, 0U);
+    t1 = cache_wait_tex(db, id1, false, 2U);
+    expect_eq(t1.tex, 1U);
+
+    st = assets_db_thumb_cache_stats(db);
+    expect_eq(st.files, 1U);
+    expect_gt(st.bytes, 0ULL);
+
+    assets_db_free(db);
+    engine_test_close();
+}
+
+static void t_cache_viewport_gen_progress_stress(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_vgen_XXXXXX");
+    require(dir.ok);
+
+    engine_test_init(make_rect(0, 0, 640, 480));
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("root"));
+    path_join(&cache_dir, make_str_cstr(dir.path), str_lit("cache"));
+    path_join(&cfg_path, make_str_cstr(dir.path), str_lit("assets.cfg"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    constexpr size_t n_imgs = 12;
+    locus_cleanup(image_buf_free) struct image_buf png =
+        cache_encode_solid(128, 128, make_rgba(80, 140, 200, 255), image_format_png);
+    require(png.data && png.len);
+
+    asset_id ids[n_imgs] = {0};
+    for (size_t i = 0; i < n_imgs; ++i) {
+        char fname[32] = {0};
+        snprintf(fname, sizeof(fname), "tile_%02zu.png", i);
+        locus_cleanup(strbuf_free) struct strbuf p = {0};
+        path_join(&p, strbuf_str(&root_dir), make_str_cstr(fname));
+        test_write_file(test_loc_here(), strbuf_cstr(&p), png.data, png.len);
+    }
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_path),
+        .cache_dir = strbuf_str(&cache_dir),
+        .default_root = strbuf_str(&root_dir),
+        .no_default_root = false,
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+
+    locus_cleanup(assets_query_res_free) struct assets_query_res qr = {0};
+    assets_query(db, (struct assets_query_opts) {0}, &qr);
+    require(expect_eq(assets_db_result_count(&qr), n_imgs));
+    for (size_t i = 0; i < n_imgs; ++i)
+        ids[i] = assets_db_result_id(&qr, i);
+
+    // Rapidly advance viewport_gen across overlapping decode batches so stale
+    // worker completions race with generation switches.
+    for (uint32_t vgen = 1U; vgen <= 6U; ++vgen) {
+        for (size_t i = 0; i < n_imgs; ++i)
+            (void) assets_db_thumb_get(db, ids[i], vgen);
+        struct assets_progress pr = assets_db_progress(db);
+        expect_le(pr.thumbs_done, pr.thumbs_total);
+        (void) assets_db_poll(db);
+    }
+
+    // Drain final generation (vgen = 6) and confirm progress stays bounded and resets to 0/0.
+    for (int iter = 0; iter < 1000; ++iter) {
+        (void) assets_db_poll(db);
+        struct assets_progress pr = assets_db_progress(db);
+        expect_le(pr.thumbs_done, pr.thumbs_total);
+        bool all_ready = true;
+        for (size_t i = 0; i < n_imgs; ++i) {
+            struct assets_tex t = assets_db_thumb_get(db, ids[i], 6U);
+            if (!t.tex) all_ready = false;
+        }
+        if (all_ready && pr.thumbs_total == 0U && pr.thumbs_done == 0U) break;
+        struct timespec ts = { .tv_nsec = 2000000L };
+        nanosleep(&ts, nullptr);
+    }
+
+    struct assets_progress fin = assets_db_progress(db);
+    expect_eq(fin.thumbs_done, 0U);
+    expect_eq(fin.thumbs_total, 0U);
+
+    assets_db_free(db);
+    engine_test_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -531,4 +711,7 @@ static const struct test_case cache_tests[] = {
     test_case(cache_thumb_sync_and_webp_cache),
     test_case(cache_async_scan_preview_and_lru),
     test_case(cache_headless_gl_eviction),
+    test_case(cache_failed_decode_no_spin_and_rescan_reset),
+    test_case(cache_stats_clear_and_pack_root_kind),
+    test_case(cache_viewport_gen_progress_stress),
 };

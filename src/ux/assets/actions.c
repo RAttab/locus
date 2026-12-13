@@ -1,0 +1,224 @@
+/* actions.c
+   Rémi Attab (remi.attab@gmail.com), 12 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// asset actions, context menu, & tags modal
+// -----------------------------------------------------------------------------
+
+constexpr unit ux_assets_tags_w = 360;
+constexpr unit ux_assets_tags_h = 154;
+constexpr unit ux_assets_tags_min_w = 280;
+constexpr unit ux_assets_tags_min_h = 136;
+
+static void ux_assets_run_query(struct ux_assets *);
+
+static void ux_assets_toggle_favorite(struct ux_assets *ax, asset_id id)
+{
+    if (!id) return;
+    (void) assets_db_toggle_favorite(ax->db, id);
+    ax->last_gen = assets_db_gen(ax->db);
+    ax->query_dirty = true;
+}
+
+static bool ux_assets_owns_menu(const struct ux_assets *ax)
+{
+    return ui_menu_is_open(ax) || ui_menu_is_open(&ax->ui.libs.kind_dd);
+}
+
+static void ux_assets_close_popups(struct ux_assets *ax)
+{
+    if (ux_assets_owns_menu(ax)) ui_menu_close_popup();
+    ui_modal_close(&ax->ui.tags.modal);
+    ux_assets_libs_close(ax);
+    ux_assets_preview_reset(ax);
+}
+
+static void ux_assets_drop_blocking_tags(struct ux_assets *ax, asset_id target)
+{
+    if (!ax->tags_f.active.len) return;
+    for (size_t i = 0; i < ax->tags_f.active.len; ++i) {
+        if (assets_db_has_tag(ax->db, target, strbuf_str(&ax->tags_f.active.v[i])))
+            return;
+    }
+    ux_assets_filter_clear_active(ax, &ax->tags_f, &ax->ui.tags_f, false);
+}
+
+static void ux_assets_jump_to(struct ux_assets *ax, asset_id target)
+{
+    if (!target) return;
+    if (ui_tile_grid_select(&ax->ui.grid, target)) return;
+
+    struct assets_info info = {0};
+    if (!assets_db_info(ax->db, target, &info)) return;
+
+    if (!strbuf_empty(&ax->ui.search.buf)) {
+        ui_input_clear(&ax->ui.search);
+        ax->ui_cfg_dirty = true;
+    }
+    if (ax->query_opts.kind != asset_kind_nil && ax->query_opts.kind != info.kind) {
+        ax->query_opts.kind = asset_kind_nil;
+        ax->ui_cfg_dirty = true;
+    }
+    if (ax->packs.active.len
+     && ux_assets_filter_find_active(&ax->packs, info.pack_id) == SIZE_MAX)
+        ux_assets_filter_clear_active(ax, &ax->packs, &ax->ui.packs, false);
+    if (ax->tags_f.active.len)
+        ux_assets_drop_blocking_tags(ax, target);
+    if (ax->query_opts.favorites_only && !info.favorite) {
+        ax->query_opts.favorites_only = false;
+        ax->ui_cfg_dirty = true;
+    }
+    if (ax->query_opts.colorable_only && !(info.flags & asset_flag_colorable)) {
+        ax->query_opts.colorable_only = false;
+        ax->ui_cfg_dirty = true;
+    }
+
+    ux_assets_sync_filter_widgets(ax);
+    ux_assets_run_query(ax);
+    (void) ui_tile_grid_select(&ax->ui.grid, target);
+}
+
+static void ux_assets_open_tags_modal(struct ux_assets *ax, asset_id target)
+{
+    struct assets_info info = {0};
+    if (!target || !assets_db_info(ax->db, target, &info)) return;
+
+    ax->tags.target = target;
+    strbuf_setf(ui_set(&ax->ui.tags.asset_lbl), "Asset: %.*s", str_fmt(info.name));
+
+    locus_cleanup(strbuf_free) struct strbuf joined = {0};
+    size_t n = assets_db_user_tags(ax->db, target, nullptr, 0);
+    if (n) {
+        locus_cleanup(arr_cleanup) str_arr tags = {0};
+        arr_resize(&tags, n);
+        size_t got = assets_db_user_tags(ax->db, target, tags.v, n);
+        for (size_t i = 0; i < locus_min(got, n); ++i) {
+            if (!strbuf_empty(&joined)) strbuf_append(&joined, str_lit(", "));
+            strbuf_append(&joined, tags.v[i]);
+        }
+    }
+    ui_input_set_str(&ax->ui.tags.input, strbuf_str(&joined));
+
+    ux_assets_preview_reset(ax);
+    if (ui_modal_open(&ax->ui.tags.modal))
+        ui_input_focus(&ax->ui.tags.input);
+}
+
+static void ux_assets_save_tags(struct ux_assets *ax)
+{
+    locus_cleanup(arr_cleanup) str_arr parsed = {0};
+    struct str it = strbuf_str(&ax->ui.tags.input.buf);
+    struct str raw = {0};
+    while (str_next_token(&it, ',', &raw))
+        arr_push(&parsed, raw);
+
+    (void) assets_db_set_user_tags(ax->db, ax->tags.target, parsed.v, parsed.len);
+    ax->last_gen = assets_db_gen(ax->db);
+    ax->query_dirty = true;
+    ax->packs_dirty = true;
+    ui_modal_close(&ax->ui.tags.modal);
+}
+
+static void ux_assets_tags_modal_event(struct ui_modal *m)
+{
+    struct ux_assets *ax = ux_state(ux_view_assets);
+    assert(ax && &ax->ui.tags.modal == m);
+
+    (void) ux_assets_poll_db(ax);
+    if (ui_button_event(&ax->ui.tags.cancel)) {
+        ui_modal_close(m);
+        return;
+    }
+
+    bool submit = ui_input_event(&ax->ui.tags.input);
+    if (submit || ui_button_event(&ax->ui.tags.save))
+        ux_assets_save_tags(ax);
+}
+
+static const struct ui_modal_ops ux_assets_tags_modal_ops = {
+    .event = ux_assets_tags_modal_event,
+};
+
+static void ux_assets_tags_init(struct ux_assets *ax)
+{
+    ax->ui.tags.modal = ui_modal(
+            .title = "Edit Custom Tags",
+            .id = "tags_modal",
+            .size = make_dim(ux_assets_tags_w, ux_assets_tags_h),
+            .min_size = make_dim(ux_assets_tags_min_w, ux_assets_tags_min_h),
+            .closable = true,
+            .ops = &ux_assets_tags_modal_ops);
+    ax->ui.tags.asset_lbl = ui_label(
+            .str = ui_str_buf_new(64), .variant = ui_label_small, .id = "tags_asset");
+    ax->ui.tags.input = ui_input(
+            .placeholder = "comma, separated, tags", .id = "tags_input");
+    ax->ui.tags.cancel = ui_button(.text = "Cancel", .id = "tags_cancel");
+    ax->ui.tags.save = ui_button(.text = "Save", .variant = ui_btn_primary, .id = "tags_ok");
+
+    ui_layout_build(ui_modal_panel(&ax->ui.tags.modal)) {
+        ui_col(.gap = ui_gap_md, .w = ui_grow(1), .h = ui_grow(1)) {
+            ui_item(&ax->ui.tags.asset_lbl, .w = ui_grow(1));
+            ui_item(&ax->ui.tags.input, .w = ui_grow(1));
+            ui_spacer();
+            ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
+                ui_spacer();
+                ui_item(&ax->ui.tags.cancel);
+                ui_item(&ax->ui.tags.save);
+            }
+        }
+    }
+}
+
+static void ux_assets_open_menu(struct ux_assets *ax, asset_id id)
+{
+    struct assets_info info = {0};
+    if (!id || !assets_db_info(ax->db, id, &info)) return;
+
+    ax->menu_asset = id;
+    ax->menu_links_len = 0;
+
+    ui_menu_begin(ax, ev_mouse_pos());
+    ui_menu_cmd(ux_cmd_assets_favorite, .checked = info.favorite);
+    ui_menu_item(ux_assets_menu_tags, .text = "Edit Custom Tags...", .icon = icon_tag);
+
+    struct assets_link links[ux_assets_link_cap] = {0};
+    size_t n_links = assets_db_links(ax->db, id, links, array_len(links));
+    size_t show_links = locus_min(n_links, array_len(links));
+    if (show_links > 0) {
+        locus_cleanup(strbuf_free) struct strbuf lbl = {0};
+        ui_menu_sep();
+        for (size_t i = 0; i < show_links; ++i) {
+            struct assets_info tinfo = {0};
+            if (!assets_db_info(ax->db, links[i].target, &tinfo)) continue;
+
+            strbuf_setf(&lbl, "Jump to %.*s", str_fmt(tinfo.name));
+            ax->menu_links[ax->menu_links_len] = links[i].target;
+            ui_menu_item(ux_assets_menu_link_base + ax->menu_links_len,
+                    .str = strbuf_str(&lbl), .icon = icon_link);
+            ax->menu_links_len++;
+        }
+    }
+
+    ui_menu_open();
+}
+
+static void ux_assets_poll_menu(struct ux_assets *ax)
+{
+    uint64_t picked = ui_menu_poll(ax);
+    if (!picked) return;
+
+    asset_id target = ax->menu_asset;
+    if (picked == ux_cmd_assets_favorite) {
+        ux_assets_toggle_favorite(ax, target);
+    }
+    else if (picked == ux_assets_menu_tags) {
+        ux_assets_open_tags_modal(ax, target);
+    }
+    else if (picked >= ux_assets_menu_link_base &&
+             picked < ux_assets_menu_link_base + ax->menu_links_len) {
+        ux_assets_jump_to(ax, ax->menu_links[picked - ux_assets_menu_link_base]);
+    }
+}

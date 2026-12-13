@@ -16,6 +16,7 @@ struct ui_dropdown_item
     const char *text;
     enum icon_id icon;
     bool disabled;
+    struct str str;
 };
 
 struct ui_dropdown_dyn
@@ -32,6 +33,7 @@ struct ui_dropdown_opts
     size_t len;
     uint64_t selected;
     const char *placeholder;
+    bool searchable;
     const struct ui_dropdown_style *style;
     const char *id;
     const char *tooltip;
@@ -48,6 +50,7 @@ struct ui_dropdown
 
     uint64_t selected;
     const char *placeholder;
+    bool searchable;
 };
 
 static_assert(offsetof(struct ui_dropdown, w) == 0);

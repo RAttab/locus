@@ -11,7 +11,6 @@
 struct scan_link_item
 {
     uint32_t ix;
-    struct str name;
     struct str base;
     struct str dir;
 };
@@ -116,7 +115,6 @@ static void scan_link_walls(struct scan_link_ctx *lc)
         struct str name = assets_builder_str(lc->b, e->name);
         struct scan_link_item item = {
             .ix = i,
-            .name = name,
             .base = scan_wall_base(name, is_end),
             .dir = path_parent(rel),
         };
@@ -143,15 +141,12 @@ static struct str scan_cave_base(struct str stem)
     return scan_strip_base_ci(stem, sufs, array_len(sufs));
 }
 
-static bool scan_cave_is_generic_floor(struct str name)
-{
-    return str_eq_ci(name, str_lit("floor")) || str_eq_ci(name, str_lit("ground"));
-}
-
 static void scan_link_caves(struct scan_link_ctx *lc)
 {
-    locus_cleanup(arr_cleanup) arr(struct scan_link_item) floors = {0};
-    locus_cleanup(arr_cleanup) arr(struct scan_link_item) walls = {0};
+    locus_cleanup(arr_cleanup) scan_link_item_arr gen_floors = {0};
+    locus_cleanup(arr_cleanup) scan_link_item_arr gen_walls = {0};
+    locus_cleanup(arr_cleanup) scan_link_item_arr named_floors = {0};
+    locus_cleanup(arr_cleanup) scan_link_item_arr named_walls = {0};
 
     for (uint32_t i = 0; i < lc->count; ++i) {
         const struct assets_entry_rec *e = &lc->b->entries.v[lc->start + i];
@@ -164,35 +159,25 @@ static void scan_link_caves(struct scan_link_ctx *lc)
         struct str name = assets_builder_str(lc->b, e->name);
         struct scan_link_item item = {
             .ix = i,
-            .name = name,
-            .base = scan_cave_base(name),
-            .dir = path_parent(rel),
+            .base = scan_cave_base(name), .dir = path_parent(rel),
         };
-        if (e->kind == asset_kind_floor) arr_push(&floors, item);
-        else arr_push(&walls, item);
+        if (e->kind == asset_kind_floor) {
+            bool generic = str_eq_ci(name, str_lit("floor"))
+                        || str_eq_ci(name, str_lit("ground"));
+            arr_push(generic ? &gen_floors : &named_floors, item);
+        }
+        else {
+            bool generic = str_eq_ci(name, str_lit("wall"));
+            arr_push(generic ? &gen_walls : &named_walls, item);
+        }
     }
-
-    if (!floors.len || !walls.len) return;
 
     // Pair sibling <dir>/floor.* <-> <dir>/wall.* strictly within the same parent dir.
-    locus_cleanup(arr_cleanup) arr(struct scan_link_item) named_floors = {0};
-    locus_cleanup(arr_cleanup) arr(struct scan_link_item) named_walls = {0};
-
-    for (size_t i = 0; i < floors.len; ++i) {
-        if (!scan_cave_is_generic_floor(floors.v[i].name)) {
-            arr_push(&named_floors, floors.v[i]);
-            continue;
+    for (size_t i = 0; i < gen_floors.len; ++i) {
+        for (size_t j = 0; j < gen_walls.len; ++j) {
+            if (str_eq_ci(gen_floors.v[i].dir, gen_walls.v[j].dir))
+                scan_link_pair(lc, gen_floors.v[i].ix, gen_walls.v[j].ix, asset_link_cave);
         }
-        for (size_t j = 0; j < walls.len; ++j) {
-            if (str_eq_ci(walls.v[j].name, str_lit("wall"))
-             && str_eq_ci(floors.v[i].dir, walls.v[j].dir))
-                scan_link_pair(lc, floors.v[i].ix, walls.v[j].ix, asset_link_cave);
-        }
-    }
-
-    for (size_t j = 0; j < walls.len; ++j) {
-        if (!str_eq_ci(walls.v[j].name, str_lit("wall")))
-            arr_push(&named_walls, walls.v[j]);
     }
 
     if (named_floors.len && named_walls.len) {
@@ -211,6 +196,20 @@ static struct str scan_material_floor_base(struct str stem)
 {
     static const struct str sufs[] = { str_lit("_tile"), str_lit("_floor") };
     return scan_strip_base_ci(stem, sufs, array_len(sufs));
+}
+
+static void scan_link_push_item(
+        scan_link_item_arr *dst, uint32_t ix, struct str base, struct str dir)
+{
+    arr_push(dst, (struct scan_link_item) { .ix = ix, .base = base, .dir = dir });
+}
+
+static void scan_link_push_stripped(
+        scan_link_item_arr *dst, uint32_t ix, struct str name, struct str suf, struct str dir)
+{
+    struct str b = str_strip_suffix_ci(name, suf);
+    if (b.len && b.len < name.len)
+        scan_link_push_item(dst, ix, b, dir);
 }
 
 static void scan_link_materials_collect(
@@ -232,35 +231,18 @@ static void scan_link_materials_collect(
         bool in_mat = scan_in_dd_subdir(
                 rel, str_lit("textures/materials/"), str_lit("materials/"));
 
-        if (e->kind == asset_kind_floor && in_mat) {
-            arr_push(mat_floors, (struct scan_link_item) {
-                .ix = i, .name = name,
-                .base = scan_material_floor_base(name), .dir = dir,
-            });
-        }
         if (e->kind == asset_kind_floor) {
-            struct str b = str_strip_suffix_ci(name, str_lit("_tile"));
-            if (b.len && b.len < name.len) {
-                arr_push(tile_floors, (struct scan_link_item) {
-                    .ix = i, .name = name, .base = b, .dir = dir,
-                });
-            }
+            if (in_mat)
+                scan_link_push_item(mat_floors, i, scan_material_floor_base(name), dir);
+            scan_link_push_stripped(tile_floors, i, name, str_lit("_tile"), dir);
+            continue;
         }
-        if (e->kind == asset_kind_path && in_mat) {
-            arr_push(mat_paths, (struct scan_link_item) {
-                .ix = i, .name = name,
-                .base = scan_strip_base_ci(name, border_sufs, array_len(border_sufs)),
-                .dir = dir,
-            });
+
+        if (in_mat) {
+            struct str base = scan_strip_base_ci(name, border_sufs, array_len(border_sufs));
+            scan_link_push_item(mat_paths, i, base, dir);
         }
-        if (e->kind == asset_kind_path) {
-            struct str b = str_strip_suffix_ci(name, str_lit("_border"));
-            if (b.len && b.len < name.len) {
-                arr_push(border_paths, (struct scan_link_item) {
-                    .ix = i, .name = name, .base = b, .dir = dir,
-                });
-            }
-        }
+        scan_link_push_stripped(border_paths, i, name, str_lit("_border"), dir);
     }
 }
 
@@ -296,7 +278,7 @@ static void assets_scan_link_range(
 {
     if (entry_count < 2) return;
 
-    scan_link_arr *adj = mem_array_alloc_t(scan_link_arr, entry_count);
+    scan_link_arr *adj = mem_array_alloc_t(*adj, entry_count);
     struct scan_link_ctx lc = {
         .b = b, .start = entry_start, .count = entry_count, .adj = adj,
     };

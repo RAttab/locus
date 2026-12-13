@@ -39,7 +39,6 @@ enum ux_cmd_id : uint32_t
     ux_cmd_assets_libraries,
     ux_cmd_assets_rescan,
     ux_cmd_assets_favorite,
-    ux_cmd_assets_copy_uri,
     ux_cmd_light_sun,
     ux_cmd_light_ao,
     ux_cmd_light_objs,

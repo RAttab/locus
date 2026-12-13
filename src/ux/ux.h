@@ -66,7 +66,7 @@ struct ux_view_state
     {
         ux_state_fn free, show, hide;
         ux_event_fn event;
-        ux_render_fn render;
+        ux_render_fn layout, render;
         ux_elem_fn elem;
         ux_elem_list_fn elem_list;
     } fn;

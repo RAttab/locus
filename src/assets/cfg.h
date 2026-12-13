@@ -19,21 +19,44 @@ struct assets_root_cfg
     bool implicit;      // True for ~/.locus/assets
 };
 
-typedef arr(struct strbuf) assets_strbuf_arr;
-
 struct assets_user_tag_cfg
 {
     asset_id id;
     struct strbuf uri;
-    assets_strbuf_arr tags;
+    strbuf_arr tags;
+};
+
+struct assets_filter_sec_cfg
+{
+    bool open;
+    unit list_h;
+    bool fav_only;
+    bool selected_only;
+    bool relevant_only;
+    struct strbuf search;
+    strbuf_arr active;
+};
+
+struct assets_ui_cfg
+{
+    enum asset_kind kind;
+    bool favorites_only;
+    bool colorable_only;
+    float fuzzy_threshold; // 0 -> assets_fuzzy_default; [assets_fuzzy_min..1.0]
+    struct strbuf search;
+    struct assets_filter_sec_cfg tags;
+    struct assets_filter_sec_cfg packs;
 };
 
 struct assets_cfg
 {
     unit tile_size;
+    struct assets_ui_cfg ui;
     arr(struct assets_root_cfg) roots;
-    assets_strbuf_arr disabled_packs;
-    assets_strbuf_arr favorite_uris;
+    strbuf_arr disabled_packs;
+    strbuf_arr favorite_uris;
+    strbuf_arr favorite_packs;
+    strbuf_arr favorite_tags;
     struct hset *favorites;
     arr(struct assets_user_tag_cfg) user_tags;
     struct htable user_tag_map; // asset_id -> index + 1 in user_tags
@@ -46,6 +69,8 @@ struct assets_cfg
 
 void assets_cfg_init(struct assets_cfg *, struct str default_root);
 void assets_cfg_free(struct assets_cfg *);
+void assets_ui_cfg_free(struct assets_ui_cfg *);
+void assets_ui_cfg_copy(struct assets_ui_cfg *dst, const struct assets_ui_cfg *src);
 
 [[nodiscard]] bool assets_cfg_load(struct assets_cfg *, struct str path);
 [[nodiscard]] bool assets_cfg_load_mem(
@@ -61,5 +86,9 @@ void assets_cfg_free(struct assets_cfg *);
 bool assets_cfg_is_pack_disabled(const struct assets_cfg *, struct str pack_id);
 void assets_cfg_set_pack_disabled(struct assets_cfg *, struct str pack_id, bool disabled);
 bool assets_cfg_toggle_favorite(struct assets_cfg *, asset_id, struct str uri);
+bool assets_cfg_is_favorite_pack(const struct assets_cfg *, struct str pack_id);
+bool assets_cfg_toggle_favorite_pack(struct assets_cfg *, struct str pack_id);
+bool assets_cfg_is_favorite_tag(const struct assets_cfg *, struct str tag);
+bool assets_cfg_toggle_favorite_tag(struct assets_cfg *, struct str tag);
 void assets_cfg_set_user_tags(
         struct assets_cfg *, asset_id, struct str uri, const struct str *tags, size_t len);

@@ -40,6 +40,71 @@ static void engine_update_metrics(void)
             (struct engine_scale) { .x = scale_x, .y = scale_y });
 }
 
+#ifdef GLFW_PLATFORM_WAYLAND
+static bool window_platform_supports_icon(void)
+{
+    int plat = glfwGetPlatform();
+    return plat != GLFW_PLATFORM_WAYLAND &&
+           plat != GLFW_PLATFORM_COCOA &&
+           plat != GLFW_PLATFORM_NULL;
+}
+
+static bool window_platform_supports_pos(void)
+{
+    int plat = glfwGetPlatform();
+    return plat != GLFW_PLATFORM_WAYLAND && plat != GLFW_PLATFORM_NULL;
+}
+#else
+static bool window_platform_supports_icon(void) { return true; }
+static bool window_platform_supports_pos(void) { return true; }
+#endif
+
+typedef arr(struct engine_monitor_info) engine_monitor_arr;
+
+static void window_collect_monitors(engine_monitor_arr *out)
+{
+    arr_clear(out);
+
+    int count = 0;
+    GLFWmonitor **mons = glfwGetMonitors(&count);
+    if (!mons || count <= 0) return;
+
+    GLFWmonitor *primary = glfwGetPrimaryMonitor();
+    for (int i = 0; i < count; ++i) {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        glfwGetMonitorWorkarea(mons[i], &wx, &wy, &ww, &wh);
+        const char *name = glfwGetMonitorName(mons[i]);
+        arr_push(out, (struct engine_monitor_info) {
+            .name = name ? make_str_cstr(name) : str_nil(),
+            .workarea = make_rect(wx, wy, ww, wh),
+            .primary = mons[i] == primary,
+        });
+    }
+}
+
+static void window_record_restore(void)
+{
+    if (!engine.window) return;
+    if (glfwGetWindowAttrib(engine.window, GLFW_MAXIMIZED) ||
+        glfwGetWindowAttrib(engine.window, GLFW_ICONIFIED))
+        return;
+
+    int w = 0, h = 0;
+    glfwGetWindowSize(engine.window, &w, &h);
+    if (w > 0 && h > 0) {
+        engine.win_state.rect.w = w;
+        engine.win_state.rect.h = h;
+    }
+
+    if (window_platform_supports_pos()) {
+        int x = 0, y = 0;
+        glfwGetWindowPos(engine.window, &x, &y);
+        engine.win_state.rect.x = x;
+        engine.win_state.rect.y = y;
+        engine.win_state.has_pos = true;
+    }
+}
+
 static void engine_fb_size_fn(GLFWwindow *, int, int)
 {
     engine_update_metrics();
@@ -48,8 +113,20 @@ static void engine_fb_size_fn(GLFWwindow *, int, int)
 
 static void engine_win_size_fn(GLFWwindow *, int, int)
 {
+    window_record_restore();
     engine_update_metrics();
     engine_redraw();
+}
+
+static void engine_win_pos_fn(GLFWwindow *, int, int)
+{
+    window_record_restore();
+}
+
+static void engine_win_maximize_fn(GLFWwindow *, int maximized)
+{
+    if (!maximized)
+        window_record_restore();
 }
 
 static void engine_scale_fn(GLFWwindow *, float, float)
@@ -74,18 +151,6 @@ static void engine_focus_fn(GLFWwindow *, int focused)
 // -----------------------------------------------------------------------------
 // window
 // -----------------------------------------------------------------------------
-
-#ifdef GLFW_PLATFORM_WAYLAND
-static bool window_platform_supports_icon(void)
-{
-    int plat = glfwGetPlatform();
-    return plat != GLFW_PLATFORM_WAYLAND &&
-           plat != GLFW_PLATFORM_COCOA &&
-           plat != GLFW_PLATFORM_NULL;
-}
-#else
-static bool window_platform_supports_icon(void) { return true; }
-#endif
 
 #ifdef GLFW_SCALE_FRAMEBUFFER
 static void window_hint_scale_framebuffer(void)
@@ -123,6 +188,34 @@ static void window_hint_wayland_app_id(void)
 static void window_hint_wayland_app_id(void) {}
 #endif
 
+static void window_set_hints(void)
+{
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_STENCIL_BITS, 8);
+    glfwWindowHint(GLFW_SAMPLES, 4);
+    window_hint_scale_framebuffer();
+    window_hint_x11_class();
+    window_hint_x11_instance();
+    window_hint_wayland_app_id();
+}
+
+static void window_register_callbacks(GLFWwindow *win)
+{
+    glfwSetFramebufferSizeCallback(win, &engine_fb_size_fn);
+    glfwSetWindowSizeCallback(win, &engine_win_size_fn);
+    glfwSetWindowPosCallback(win, &engine_win_pos_fn);
+    glfwSetWindowMaximizeCallback(win, &engine_win_maximize_fn);
+    glfwSetWindowContentScaleCallback(win, &engine_scale_fn);
+    glfwSetWindowRefreshCallback(win, &engine_refresh_fn);
+    glfwSetWindowFocusCallback(win, &engine_focus_fn);
+}
+
 static void window_set_icon(GLFWwindow *window)
 {
     static_assert(sizeof(struct rgba) == 4);
@@ -146,6 +239,52 @@ static void window_set_icon(GLFWwindow *window)
         image_free(&imgs[i]);
 }
 
+static struct engine_window_placement window_resolve_init_placement(void)
+{
+    locus_cleanup(engine_window_cfg_free) struct engine_window_cfg wcfg = {0};
+    (void) engine_window_cfg_load(&wcfg, str_nil());
+
+    locus_cleanup(arr_cleanup) engine_monitor_arr monitors = {0};
+    window_collect_monitors(&monitors);
+
+    return engine_window_resolve_placement(
+            &wcfg, monitors.v, monitors.len, window_platform_supports_pos());
+}
+
+static void window_save_state(void)
+{
+    if (!engine.window) return;
+
+    bool supports_pos = window_platform_supports_pos();
+    bool maximized = glfwGetWindowAttrib(engine.window, GLFW_MAXIMIZED) != 0;
+    bool iconified = glfwGetWindowAttrib(engine.window, GLFW_ICONIFIED) != 0;
+    bool has_cur_pos = supports_pos && !iconified;
+
+    struct rect cur_rect = {0};
+    if (!maximized && !iconified) {
+        window_record_restore();
+        cur_rect = engine.win_state.rect;
+    }
+    else if (!iconified) {
+        int cur_w = 0, cur_h = 0, cur_x = 0, cur_y = 0;
+        glfwGetWindowSize(engine.window, &cur_w, &cur_h);
+        if (has_cur_pos) glfwGetWindowPos(engine.window, &cur_x, &cur_y);
+        cur_rect = make_rect(cur_x, cur_y, cur_w, cur_h);
+    }
+
+    locus_cleanup(arr_cleanup) engine_monitor_arr monitors = {0};
+    window_collect_monitors(&monitors);
+
+    locus_cleanup(engine_window_cfg_free) struct engine_window_cfg wcfg = {0};
+    engine_window_capture_cfg(
+            engine.win_state.rect, engine.win_state.has_pos,
+            cur_rect, has_cur_pos,
+            maximized,
+            monitors.v, monitors.len,
+            &wcfg);
+    (void) engine_window_cfg_save(&wcfg, str_nil());
+}
+
 void engine_init(void)
 {
     assert(!engine.init);
@@ -153,34 +292,23 @@ void engine_init(void)
 
     if (!glfwInit()) glfw_fail("glfwInit");
     glfwSetErrorCallback(&glfw_error);
+    window_set_hints();
 
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-    glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
-    window_hint_scale_framebuffer();
-    glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);
-    glfwWindowHint(GLFW_STENCIL_BITS, 8);
-    glfwWindowHint(GLFW_SAMPLES, 4);
-    window_hint_x11_class();
-    window_hint_x11_instance();
-    window_hint_wayland_app_id();
-
-    int init_w = 1280;
-    int init_h = 800;
-    GLFWmonitor *monitor = glfwGetPrimaryMonitor();
-    if (monitor) {
-        int wx = 0, wy = 0, ww = 0, wh = 0;
-        glfwGetMonitorWorkarea(monitor, &wx, &wy, &ww, &wh);
-        if (ww > 0 && wh > 0) {
-            init_w = locus_min(init_w, ww);
-            init_h = locus_min(init_h, wh);
-        }
-    }
-
-    engine.window = glfwCreateWindow(init_w, init_h, "Locus", nullptr, nullptr);
+    struct engine_window_placement pl = window_resolve_init_placement();
+    engine.window = glfwCreateWindow(
+            (int) pl.rect.w, (int) pl.rect.h, "Locus", nullptr, nullptr);
     if (!engine.window) glfw_fail("glfwCreateWindow");
+
+    if (pl.set_pos)
+        glfwSetWindowPos(engine.window, (int) pl.rect.x, (int) pl.rect.y);
+    engine.win_state = (typeof(engine.win_state)) {
+        .rect = pl.rect,
+        .has_pos = pl.set_pos,
+    };
+    if (pl.maximized)
+        glfwMaximizeWindow(engine.window);
+
+    glfwShowWindow(engine.window);
     window_set_icon(engine.window);
     atomic_store_explicit(&engine.wake.ready, true, memory_order_release);
 
@@ -193,21 +321,18 @@ void engine_init(void)
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
 
-    engine.view.area = make_rect(0, 0, locus_max(init_w, 1), locus_max(init_h, 1));
+    engine.view.area = make_rect(0, 0, locus_max(pl.rect.w, (unit) 1), locus_max(pl.rect.h, (unit) 1));
     engine_update_metrics();
     engine.focused = glfwGetWindowAttrib(engine.window, GLFW_FOCUSED) != 0;
 
-    glfwSetFramebufferSizeCallback(engine.window, &engine_fb_size_fn);
-    glfwSetWindowSizeCallback(engine.window, &engine_win_size_fn);
-    glfwSetWindowContentScaleCallback(engine.window, &engine_scale_fn);
-    glfwSetWindowRefreshCallback(engine.window, &engine_refresh_fn);
-    glfwSetWindowFocusCallback(engine.window, &engine_focus_fn);
-
+    window_register_callbacks(engine.window);
     engine_subsystems_init();
 }
 
 static void window_close(void)
 {
+    window_save_state();
+
     for (enum engine_cursor c = 1; c < engine_cursor_len; ++c) {
         if (engine.cursor.handles[c]) {
             glfwDestroyCursor(engine.cursor.handles[c]);
@@ -371,3 +496,5 @@ void engine_quit(void)
         glfwPostEmptyEvent();
     }
 }
+
+#undef glfw_fail

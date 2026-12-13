@@ -1,4 +1,4 @@
-/* ux_assets.h
+/* assets.h
    Rémi Attab (remi.attab@gmail.com), 12 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */

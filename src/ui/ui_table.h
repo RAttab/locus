@@ -28,15 +28,18 @@ enum ui_table_sort_dir : uint8_t
 struct ui_table_col
 {
     const char *title;
+    const char *tooltip;
     struct ui_len w;
     enum ui_table_align align;
     bool sortable;
     bool mono;
+    bool checkbox;
 };
 
 struct ui_table_row_opts
 {
     enum icon_id icon;
+    bool checked;
     bool disabled;
 };
 
@@ -44,6 +47,7 @@ struct ui_table_row
 {
     uint64_t user;
     enum icon_id icon;
+    bool checked;
     bool disabled;
     struct strbuf cells[ui_table_col_cap];
 };
@@ -79,6 +83,7 @@ struct ui_table
 
     uint64_t selected;
     bool activated;
+    bool toggled;
 };
 
 static_assert(offsetof(struct ui_table, w) == 0);
@@ -93,10 +98,14 @@ size_t ui_table_add(struct ui_table *, uint64_t user);
 size_t ui_table_add_opts(struct ui_table *, uint64_t user, struct ui_table_row_opts);
 struct strbuf *ui_table_cell(struct ui_table *, size_t row, size_t col);
 
+void ui_table_set_checked(struct ui_table *, size_t row, bool checked);
+bool ui_table_checked(const struct ui_table *, size_t row);
+
 void ui_table_deselect(struct ui_table *);
 bool ui_table_select(struct ui_table *, uint64_t user);
 uint64_t ui_table_selected(const struct ui_table *);
 bool ui_table_activated(const struct ui_table *);
+bool ui_table_toggled(const struct ui_table *);
 
 void ui_table_set_sort(struct ui_table *, size_t col, enum ui_table_sort_dir dir);
 size_t ui_table_sort_col(const struct ui_table *);
@@ -105,6 +114,7 @@ bool ui_table_sort_changed(const struct ui_table *);
 
 struct rect ui_table_header_rect(const struct ui_table *, size_t col);
 struct rect ui_table_row_rect(const struct ui_table *, size_t row);
+struct rect ui_table_cell_rect(const struct ui_table *, size_t row, size_t col);
 
 uint64_t ui_table_event(struct ui_table *);
 void ui_table_render(struct ui_table *);

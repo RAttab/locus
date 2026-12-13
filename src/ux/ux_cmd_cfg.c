@@ -284,6 +284,16 @@ static bool ux_cmd_cfg_read_name(
     return true;
 }
 
+static void ux_cmd_cfg_push_entry(
+        ux_cmd_cfg_entry_arr *out, struct strbuf *name, bool bound, struct ui_shortcut sc)
+{
+    struct ux_cmd_cfg_entry *slot = arr_add(out);
+    slot->name = *name;
+    *name = (struct strbuf) {0};
+    slot->bound = bound;
+    slot->sc = sc;
+}
+
 static bool ux_cmd_cfg_read_bind(struct reader *in, ux_cmd_cfg_entry_arr *out)
 {
     locus_cleanup(strbuf_free) struct strbuf name = {0};
@@ -296,13 +306,7 @@ static bool ux_cmd_cfg_read_bind(struct reader *in, ux_cmd_cfg_entry_arr *out)
     if (!ux_cmd_cfg_parse_chord(in, strbuf_str(&name), &sc, &valid))
         return false;
 
-    if (valid) {
-        struct ux_cmd_cfg_entry *slot = arr_add(out);
-        slot->name = name;
-        name = (struct strbuf) {0};
-        slot->bound = true;
-        slot->sc = sc;
-    }
+    if (valid) ux_cmd_cfg_push_entry(out, &name, true, sc);
     return true;
 }
 
@@ -321,10 +325,7 @@ static bool ux_cmd_cfg_read_unbind(struct reader *in, ux_cmd_cfg_entry_arr *out)
 
     if (!reader_close(in)) return false;
 
-    struct ux_cmd_cfg_entry *slot = arr_add(out);
-    slot->name = name;
-    name = (struct strbuf) {0};
-    slot->bound = false;
+    ux_cmd_cfg_push_entry(out, &name, false, ui_shortcut_nil());
     return true;
 }
 
@@ -387,41 +388,16 @@ static bool ux_cmd_cfg_resolve_path(const char **path_io, struct strbuf *resolve
         if (!ux_cmd_config_path(resolved)) return false;
         *path_io = strbuf_cstr(resolved);
     }
-    if (!(*path_io)[0]) {
+    if (!path_is_valid(make_str_cstr(*path_io))) {
         err("invalid config path");
         return false;
     }
     return true;
 }
 
-static bool ux_cmd_cfg_stat_regular(
-        const char *path, struct str path_str, bool *exists_out)
-{
-    *exists_out = false;
-    struct file_info finfo = {0};
-    if (!file_stat(path_str, &finfo)) {
-        if (errno == ENOENT) return true;
-        errf_errno("unable to stat config file '%s'", path);
-        return false;
-    }
-    if (!finfo.is_file) {
-        errf("config path is not a regular file: '%s'", path);
-        return false;
-    }
-    *exists_out = true;
-    return true;
-}
-
 bool ux_cmd_config_path(struct strbuf *out)
 {
-    assert(out);
-    strbuf_clear(out);
-
-    struct str home = path_home();
-    if (str_empty(home)) return false;
-
-    path_join(out, home, str_lit(".locus/config"));
-    return true;
+    return engine_config_path(out);
 }
 
 bool ux_cmd_config_load_mem(const char *name, const char *src, size_t len)
@@ -447,7 +423,7 @@ bool ux_cmd_config_load(const char *path)
     if (!ux_cmd_cfg_resolve_path(&path, &resolved)) return false;
 
     bool exists = false;
-    if (!ux_cmd_cfg_stat_regular(path, make_str_cstr(path), &exists)) return false;
+    if (!file_stat_regular(make_str_cstr(path), &exists)) return false;
     if (!exists) return true;
 
     locus_cleanup(config_close) struct config cfg = {0};
@@ -461,14 +437,6 @@ bool ux_cmd_config_load(const char *path)
 // -----------------------------------------------------------------------------
 // save (span-preserving atomic rewrite)
 // -----------------------------------------------------------------------------
-
-struct ux_cmd_cfg_span
-{
-    size_t start;
-    size_t end;
-};
-
-typedef arr(struct ux_cmd_cfg_span) ux_cmd_cfg_span_arr;
 
 static struct writer *ux_cmd_cfg_ensure_writer(
         struct config *cfg, struct writer **w_io, struct strbuf *out)
@@ -511,150 +479,6 @@ bool ux_cmd_config_save_mem(struct strbuf *out)
     return config_commit(&cfg);
 }
 
-static bool ux_cmd_cfg_close_top_form(struct tokenizer *tok, bool *is_kb_out)
-{
-    *is_kb_out = false;
-
-    struct token head = {0};
-    token_next(tok, &head);
-    if (!token_ok(tok)) return false;
-
-    if (head.type == token_nil) {
-        token_err(tok, "unexpected eof");
-        return false;
-    }
-
-    if (head.type == token_open) {
-        if (!token_goto_close(tok, nullptr) || !token_goto_close(tok, nullptr)) {
-            token_err(tok, "unexpected eof");
-            return false;
-        }
-        return true;
-    }
-
-    *is_kb_out = (head.type == token_symbol && str_eq(head.value.s, str_lit("keybindings")));
-    if (!token_goto_close(tok, &head)) {
-        token_err(tok, "unexpected eof");
-        return false;
-    }
-    return true;
-}
-
-static bool ux_cmd_cfg_scan_spans(
-        const char *name, const char *src, size_t len, ux_cmd_cfg_span_arr *spans)
-{
-    if (!len) return true;
-
-    struct tokenizer tok = {0};
-    token_init(&tok, name, src, len);
-
-    for (;;) {
-        struct token t = {0};
-        token_next(&tok, &t);
-        if (!token_ok(&tok)) return false;
-        if (t.type == token_nil) return true;
-        if (t.type == token_close) {
-            token_err(&tok, "unexpected ')'");
-            return false;
-        }
-        if (t.type != token_open) continue;
-
-        bool is_kb = false;
-        if (!ux_cmd_cfg_close_top_form(&tok, &is_kb)) return false;
-        if (is_kb) {
-            arr_push(spans, (struct ux_cmd_cfg_span) {
-                .start = (size_t) t.pos,
-                .end = (size_t) (tok.it - tok.base),
-            });
-        }
-    }
-}
-
-static void ux_cmd_cfg_adjust_removed_span(
-        const char *src, size_t len, size_t cursor, const struct strbuf *out,
-        size_t *start_io, size_t *end_io, size_t limit)
-{
-    size_t ls = *start_io;
-    while (ls > cursor && (src[ls - 1] == ' ' || src[ls - 1] == '\t'))
-        ls--;
-    bool bol = (ls == 0 || src[ls - 1] == '\n' ||
-            (ls == cursor && (!out->len || out->str[out->len - 1] == '\n')));
-
-    size_t le = *end_io;
-    while (le < limit && (src[le] == ' ' || src[le] == '\t'))
-        le++;
-    bool crlf = (le + 1 < limit && src[le] == '\r' && src[le + 1] == '\n');
-    bool lf = (le < limit && src[le] == '\n');
-    bool eol = crlf || lf || (le == len);
-
-    if (bol && eol) {
-        if (crlf) le += 2;
-        else if (lf) le += 1;
-        if (ls >= 2 && src[ls - 1] == '\n' && src[ls - 2] == '\n' &&
-            le < limit && src[le] == '\n')
-            le += 1;
-        *start_io = ls;
-        *end_io = le;
-        return;
-    }
-
-    if (!bol && eol) *start_io = ls;
-    else if (le > *end_io) *end_io = le;
-}
-
-static void ux_cmd_cfg_splice(
-        const char *src,
-        size_t len,
-        const struct ux_cmd_cfg_span *spans,
-        size_t n_spans,
-        struct str kb_no_nl,
-        struct strbuf *out)
-{
-    strbuf_clear(out);
-
-    if (!n_spans) {
-        if (len) strbuf_append(out, make_str(src, len));
-        if (kb_no_nl.len) {
-            if (out->len && out->str[out->len - 1] != '\n')
-                strbuf_push(out, '\n');
-            strbuf_append(out, kb_no_nl);
-            strbuf_push(out, '\n');
-        }
-        return;
-    }
-
-    size_t cursor = 0;
-    for (size_t i = 0; i < n_spans; ++i) {
-        size_t s = spans[i].start;
-        size_t e = spans[i].end;
-        if (i == 0 && kb_no_nl.len) {
-            if (s > cursor) strbuf_append(out, make_str(src + cursor, s - cursor));
-            strbuf_append(out, kb_no_nl);
-            cursor = e;
-            continue;
-        }
-
-        size_t limit = (i + 1 < n_spans) ? spans[i + 1].start : len;
-        ux_cmd_cfg_adjust_removed_span(src, len, cursor, out, &s, &e, limit);
-        if (s > cursor) strbuf_append(out, make_str(src + cursor, s - cursor));
-        cursor = e;
-    }
-
-    if (len > cursor) strbuf_append(out, make_str(src + cursor, len - cursor));
-    if (kb_no_nl.len && out->len && out->str[out->len - 1] != '\n')
-        strbuf_push(out, '\n');
-}
-
-static bool ux_cmd_cfg_ensure_parent(struct str path_str)
-{
-    struct str parent = path_parent(path_str);
-    if (!dir_create_all(parent)) {
-        errf_errno("unable to create config directory '%.*s'", str_fmt(parent));
-        return false;
-    }
-    return true;
-}
-
 bool ux_cmd_config_save(const char *path)
 {
     ux_cmd_cfg_sync_epoch();
@@ -663,41 +487,8 @@ bool ux_cmd_config_save(const char *path)
     locus_cleanup(strbuf_free) struct strbuf resolved = {0};
     if (!ux_cmd_cfg_resolve_path(&path, &resolved)) return false;
 
-    struct str path_str = make_str_cstr(path);
     locus_cleanup(strbuf_free) struct strbuf kb_buf = {0};
     if (!ux_cmd_config_save_mem(&kb_buf)) return false;
 
-    bool exists = false;
-    if (!ux_cmd_cfg_stat_regular(path, path_str, &exists)) return false;
-    if (!exists) {
-        if (!kb_buf.len) return true;
-        if (!ux_cmd_cfg_ensure_parent(path_str)) return false;
-        if (!file_write_atomic(path_str, kb_buf.str, kb_buf.len, true)) {
-            errf_errno("unable to write config '%s'", path);
-            return false;
-        }
-        return true;
-    }
-
-    struct mfile mf = {0};
-    if (!mfile_open_opt(path_str, true, &mf)) {
-        errf_errno("unable to open config '%s'", path);
-        return false;
-    }
-
-    locus_cleanup(arr_cleanup) ux_cmd_cfg_span_arr spans = {0};
-    locus_cleanup(strbuf_free) struct strbuf final_buf = {0};
-    bool scan_ok = ux_cmd_cfg_scan_spans(path, mf.ptr, mf.len, &spans);
-    if (scan_ok) {
-        struct str kb_no_nl = str_strip_suffix(strbuf_str(&kb_buf), str_lit("\n"));
-        ux_cmd_cfg_splice(mf.ptr, mf.len, spans.v, spans.len, kb_no_nl, &final_buf);
-    }
-    mfile_close(&mf);
-    if (!scan_ok) return false;
-
-    if (!file_write_atomic(path_str, final_buf.str, final_buf.len, true)) {
-        errf_errno("unable to write config '%s'", path);
-        return false;
-    }
-    return true;
+    return config_splice_form(make_str_cstr(path), str_lit("keybindings"), strbuf_str(&kb_buf));
 }

@@ -5,93 +5,8 @@
 
 
 // -----------------------------------------------------------------------------
-// synthetic PCK builder
+// helpers
 // -----------------------------------------------------------------------------
-
-struct pck_test_spec
-{
-    const char *path;
-    uint32_t raw_path_len; // 0 -> auto 4-byte NUL-padded
-    const void *data;
-    uint64_t size;
-    uint8_t md5[16];
-    uint32_t entry_flags;
-};
-
-static void pck_test_push_u32(struct strbuf *b, uint32_t v)
-{
-    uint8_t raw[4] = {
-        (uint8_t) (v & 0xFFU),
-        (uint8_t) ((v >> 8) & 0xFFU),
-        (uint8_t) ((v >> 16) & 0xFFU),
-        (uint8_t) ((v >> 24) & 0xFFU),
-    };
-    strbuf_append(b, make_str((const char *) raw, sizeof(raw)));
-}
-
-static void pck_test_push_u64(struct strbuf *b, uint64_t v)
-{
-    pck_test_push_u32(b, (uint32_t) (v & 0xFFFFFFFFU));
-    pck_test_push_u32(b, (uint32_t) (v >> 32));
-}
-
-static uint32_t pck_test_path_disk_len(const struct pck_test_spec *f)
-{
-    if (f->raw_path_len) return f->raw_path_len;
-    size_t slen = strlen(f->path);
-    size_t rem = slen % 4U;
-    return (uint32_t) (slen + (rem ? (4U - rem) : 0U));
-}
-
-static void pck_test_build(
-        struct strbuf *out,
-        uint32_t version,
-        uint32_t flags,
-        uint64_t extra_gap,
-        const struct pck_test_spec *files,
-        size_t n)
-{
-    strbuf_clear(out);
-    pck_test_push_u32(out, 0x43504447U); // "GDPC"
-    pck_test_push_u32(out, version);
-    pck_test_push_u32(out, version == 2U ? 4U : 3U);
-    pck_test_push_u32(out, 2U);
-    pck_test_push_u32(out, 1U);
-
-    size_t head_len = (version == 2U) ? 100U : 88U;
-    size_t table_len = 0;
-    for (size_t i = 0; i < n; ++i)
-        table_len += 4U + pck_test_path_disk_len(&files[i]) + (version == 2U ? 36U : 32U);
-
-    uint64_t file_base = (version == 2U) ? (uint64_t) (head_len + table_len + extra_gap) : 0ULL;
-    if (version == 2U) {
-        pck_test_push_u32(out, flags);
-        pck_test_push_u64(out, file_base);
-    }
-    for (size_t i = 0; i < 16; ++i) pck_test_push_u32(out, 0);
-    pck_test_push_u32(out, (uint32_t) n);
-
-    uint64_t data_cursor = (version == 2U) ? 0ULL : (uint64_t) (head_len + table_len + extra_gap);
-    for (size_t i = 0; i < n; ++i) {
-        uint32_t plen = pck_test_path_disk_len(&files[i]);
-        size_t slen = strlen(files[i].path);
-        pck_test_push_u32(out, plen);
-        strbuf_append(out, make_str(files[i].path, locus_min(slen, (size_t) plen)));
-        if (plen > slen) strbuf_append_n(out, '\0', plen - slen);
-
-        pck_test_push_u64(out, data_cursor);
-        pck_test_push_u64(out, files[i].size);
-        strbuf_append(out, make_str((const char *) files[i].md5, 16));
-        if (version == 2U) pck_test_push_u32(out, files[i].entry_flags);
-        data_cursor += files[i].size;
-    }
-
-    if (extra_gap) strbuf_append_n(out, 0xAA, extra_gap);
-    for (size_t i = 0; i < n; ++i) {
-        if (files[i].size && files[i].data)
-            strbuf_append(out, make_str(files[i].data, (size_t) files[i].size));
-    }
-}
 
 static bool pck_test_has_dotdot(struct str s)
 {
@@ -114,15 +29,15 @@ static bool pck_test_has_dotdot(struct str s)
 static void pck_check_kind_case(
         struct test_loc loc,
         enum asset_kind kind,
-        const char *exp_str,
-        const char *exp_label)
+        struct str exp_str,
+        struct str exp_label)
 {
     test_scope_push(loc, "kind=%u", (unsigned) kind);
-    expect_str_eq(asset_kind_str(kind), exp_str);
-    expect_str_eq(asset_kind_label(kind), exp_label);
+    expect(str_eq(asset_kind_str(kind), exp_str));
+    expect(str_eq(asset_kind_label(kind), exp_label));
     if (kind > asset_kind_nil && kind < asset_kind_len) {
-        expect_eq(asset_kind_parse(make_str_cstr(exp_str)), kind);
-        locus_cleanup(strbuf_free) struct strbuf up = strbuf_from(make_str_cstr(exp_str));
+        expect_eq(asset_kind_parse(exp_str), kind);
+        locus_cleanup(strbuf_free) struct strbuf up = strbuf_from(exp_str);
         strbuf_to_upper(&up);
         expect_eq(asset_kind_parse(strbuf_str(&up)), kind);
     }
@@ -131,25 +46,25 @@ static void pck_check_kind_case(
 
 static void t_pck_types(void)
 {
-    pck_check_kind_case(test_loc_here(), asset_kind_nil, "nil", "All");
-    pck_check_kind_case(test_loc_here(), asset_kind_object, "object", "Object");
-    pck_check_kind_case(test_loc_here(), asset_kind_floor, "floor", "Floor");
-    pck_check_kind_case(test_loc_here(), asset_kind_path, "path", "Path");
-    pck_check_kind_case(test_loc_here(), asset_kind_wall, "wall", "Wall");
-    pck_check_kind_case(test_loc_here(), asset_kind_portal, "portal", "Portal");
-    pck_check_kind_case(test_loc_here(), asset_kind_light, "light", "Light");
-    pck_check_kind_case(test_loc_here(), asset_kind_len, "?", "?");
+    pck_check_kind_case(test_loc_here(), asset_kind_nil, str_lit("nil"), str_lit("All"));
+    pck_check_kind_case(test_loc_here(), asset_kind_object, str_lit("object"), str_lit("Object"));
+    pck_check_kind_case(test_loc_here(), asset_kind_floor, str_lit("floor"), str_lit("Floor"));
+    pck_check_kind_case(test_loc_here(), asset_kind_path, str_lit("path"), str_lit("Path"));
+    pck_check_kind_case(test_loc_here(), asset_kind_wall, str_lit("wall"), str_lit("Wall"));
+    pck_check_kind_case(test_loc_here(), asset_kind_portal, str_lit("portal"), str_lit("Portal"));
+    pck_check_kind_case(test_loc_here(), asset_kind_light, str_lit("light"), str_lit("Light"));
+    pck_check_kind_case(test_loc_here(), asset_kind_len, str_lit("?"), str_lit("?"));
 
     expect_eq(asset_kind_parse(str_lit("Floor")), asset_kind_floor);
     expect_eq(asset_kind_parse(str_lit("nil")), asset_kind_nil);
     expect_eq(asset_kind_parse(str_lit("")), asset_kind_nil);
     expect_eq(asset_kind_parse(str_lit("unknown")), asset_kind_nil);
 
-    expect_str_eq(asset_link_kind_str(asset_link_nil), "nil");
-    expect_str_eq(asset_link_kind_str(asset_link_wall_end), "wall_end");
-    expect_str_eq(asset_link_kind_str(asset_link_cave), "cave");
-    expect_str_eq(asset_link_kind_str(asset_link_material), "material");
-    expect_str_eq(asset_link_kind_str(asset_link_len), "?");
+    expect(str_eq(asset_link_kind_str(asset_link_nil), str_lit("nil")));
+    expect(str_eq(asset_link_kind_str(asset_link_wall_end), str_lit("wall_end")));
+    expect(str_eq(asset_link_kind_str(asset_link_cave), str_lit("cave")));
+    expect(str_eq(asset_link_kind_str(asset_link_material), str_lit("material")));
+    expect(str_eq(asset_link_kind_str(asset_link_len), str_lit("?")));
 }
 
 
@@ -160,7 +75,7 @@ static void t_pck_types(void)
 static void t_pck_v1_valid(void)
 {
     locus_cleanup(strbuf_free) struct strbuf raw = {0};
-    locus_cleanup(assets_pck_free) struct assets_pck pck = {0};
+    locus_cleanup(assets_pck_close) struct assets_pck pck = {0};
 
     // Empty v1 table
     pck_test_build(&raw, 1U, 0U, 0U, nullptr, 0);
@@ -189,19 +104,23 @@ static void t_pck_v1_valid(void)
 
     const struct assets_pck_entry *e0 = assets_pck_find(&pck, str_lit("pack.json"));
     require_not_null(e0);
-    expect(str_eq(assets_pck_entry_path(&pck, e0), str_lit("pack.json")));
+    expect(str_eq(e0->path, str_lit("pack.json")));
     expect_eq(e0->size, sizeof(json_body) - 1);
+    expect(str_eq(assets_pck_entry_str(e0), str_lit("{\"id\":\"test\"}")));
     expect_mem_eq(e0->md5, specs[0].md5, 16);
     expect_eq(assets_pck_find(&pck, str_lit("res://pack.json")), e0);
 
     const struct assets_pck_entry *e1 = assets_pck_find(&pck, str_lit("textures/a..b/wall.png"));
     require_not_null(e1);
     expect_eq(e1->size, sizeof(png_body));
+    expect_mem_eq(e1->data, png_body, sizeof(png_body));
     expect_mem_eq(e1->md5, specs[1].md5, 16);
 
     const struct assets_pck_entry *e2 = assets_pck_find(&pck, str_lit("empty.txt"));
     require_not_null(e2);
     expect_eq(e2->size, 0ULL);
+    expect_null(e2->data);
+    expect(str_empty(assets_pck_entry_str(e2)));
 
     expect_null(assets_pck_find(&pck, str_lit("res://")));
     expect_null(assets_pck_find(&pck, str_lit("missing.png")));
@@ -212,10 +131,10 @@ static void t_pck_v1_valid(void)
     };
     locus_cleanup(strbuf_free) struct strbuf raw_dbl = {0};
     pck_test_build(&raw_dbl, 1U, 0U, 0U, dbl, array_len(dbl));
-    locus_cleanup(assets_pck_free) struct assets_pck pck_dbl = {0};
+    locus_cleanup(assets_pck_close) struct assets_pck pck_dbl = {0};
     require(assets_pck_read_mem(raw_dbl.str, raw_dbl.len, &pck_dbl));
     require(pck_dbl.entries.len == 1U);
-    struct str norm = assets_pck_entry_path(&pck_dbl, &pck_dbl.entries.v[0]);
+    struct str norm = pck_dbl.entries.v[0].path;
     expect(str_eq(norm, str_lit("packs/a/x.png")));
     expect_not_null(assets_pck_find(&pck_dbl, norm));
     expect_not_null(assets_pck_find(&pck_dbl, str_lit("res://res://packs/a/x.png")));
@@ -231,7 +150,7 @@ static void t_pck_v2_valid(void)
     locus_cleanup(strbuf_free) struct strbuf raw = {0};
     pck_test_build(&raw, 2U, 2U, 64U, specs, array_len(specs));
 
-    locus_cleanup(assets_pck_free) struct assets_pck pck = {0};
+    locus_cleanup(assets_pck_close) struct assets_pck pck = {0};
     require(assets_pck_read_mem(raw.str, raw.len, &pck));
     expect_eq(pck.version, 2U);
     expect_eq(pck.godot_major, 4U);
@@ -243,21 +162,22 @@ static void t_pck_v2_valid(void)
     require_not_null(e);
     expect_eq(e->off, pck.file_base);
     expect_eq(e->size, sizeof(body) - 1);
-    expect_mem_eq(raw.str + e->off, body, sizeof(body) - 1);
+    expect(str_eq(assets_pck_entry_str(e), str_lit("hello v2")));
+    expect_eq((const char *) e->data, raw.str + e->off);
 }
 
 
 // -----------------------------------------------------------------------------
-// fd stream & extract
+// mmap open & zero-copy slices
 // -----------------------------------------------------------------------------
 
-static void t_pck_fd_and_extract(void)
+static void t_pck_open_and_slices(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
             test_tmp_dir_open("/tmp/locus_pck_XXXXXX");
     require(dir.ok);
 
-    // Build a v2 pack exceeding the 64 KiB reader buffer to test multi-chunk refill.
+    // Build a large v2 pack (> 64 KiB) on disk and verify zero-copy mmap slices.
     constexpr size_t count = 1600;
     locus_cleanup(strbuf_free) struct strbuf paths_buf = {0};
     arr(struct pck_test_spec) specs = {0};
@@ -268,16 +188,14 @@ static void t_pck_fd_and_extract(void)
     for (size_t i = 0; i < count; ++i) {
         char tmp[64] = {0};
         snprintf(tmp, sizeof(tmp), "res://textures/objects/tile_%04zu.png", i);
-        size_t off = paths_buf.len;
         strbuf_append_cstr(&paths_buf, tmp);
         strbuf_push(&paths_buf, '\0');
-        (void) off;
     }
 
     size_t cursor = 0;
     for (size_t i = 0; i < count; ++i) {
         const char *p = paths_buf.str + cursor;
-        cursor += strlen(p) + 1U;
+        cursor += strnlen(p, paths_buf.len - cursor) + 1U;
         struct pck_test_spec s = { .path = p };
         if (i == 0) {
             s.data = payload0;
@@ -299,12 +217,9 @@ static void t_pck_fd_and_extract(void)
     path_join(&path, make_str_cstr(dir.path), str_lit("big.pck"));
     test_write_file(test_loc_here(), strbuf_cstr(&path), raw.str, raw.len);
 
-    struct file_info info = {0};
-    int fd = file_open_read(strbuf_str(&path), &info);
-    require(fd >= 0);
-
-    locus_cleanup(assets_pck_free) struct assets_pck pck = {0};
-    expect(assets_pck_read_fd(fd, info.size, &pck));
+    locus_cleanup(assets_pck_close) struct assets_pck pck = {0};
+    require(assets_pck_open(strbuf_str(&path), &pck));
+    expect(!mfile_is_nil(pck.map));
     expect_eq(pck.entries.len, count);
 
     const struct assets_pck_entry *e0 = assets_pck_find(&pck, str_lit("textures/objects/tile_0000.png"));
@@ -314,23 +229,28 @@ static void t_pck_fd_and_extract(void)
     require_not_null(e_mid);
     require_not_null(e_last);
 
-    locus_cleanup(strbuf_free) struct strbuf ext = {0};
-    expect(assets_pck_extract_fd(fd, e0, 64U, &ext));
-    expect(str_eq(strbuf_str(&ext), str_lit("{\"name\":\"large_pack\"}")));
+    // Path and payload pointers alias the mapped file directly (zero-copy).
+    const uint8_t *lo = pck.map.ptr;
+    const uint8_t *hi = pck.map.ptr + pck.map.len;
+    expect((uintptr_t) e0->path.str >= (uintptr_t) lo && (uintptr_t) e0->path.str < (uintptr_t) hi);
+    expect((uintptr_t) e0->data >= (uintptr_t) lo && (uintptr_t) e0->data < (uintptr_t) hi);
+    expect(str_eq(assets_pck_entry_str(e0), str_lit("{\"name\":\"large_pack\"}")));
 
-    expect(assets_pck_extract_fd(fd, e_mid, 64U, &ext));
-    expect_eq(ext.len, 0U);
+    expect_null(e_mid->data);
+    expect(str_empty(assets_pck_entry_str(e_mid)));
 
-    expect(assets_pck_extract_fd(fd, e_last, e_last->size, &ext));
-    expect(str_eq(strbuf_str(&ext), str_lit("tail-bytes")));
+    expect(str_eq(assets_pck_entry_str(e_last), str_lit("tail-bytes")));
 
-    // max_bytes limit rejects oversized entry cleanly
-    expect(!assets_pck_extract_fd(fd, e_last, e_last->size - 1U, &ext));
-    expect_eq(ext.len, 0U);
-    expect(!assets_pck_extract_fd(-1, e0, 64U, &ext));
+    // Missing and malformed files fail cleanly and leave pck closed/zeroed.
+    locus_cleanup(strbuf_free) struct strbuf bad_path = {0};
+    path_join(&bad_path, make_str_cstr(dir.path), str_lit("bad.pck"));
+    test_write_file(test_loc_here(), strbuf_cstr(&bad_path), "NOT_A_PCK", 9);
 
-    file_close(fd);
-    expect(!assets_pck_read_fd(-1, 100U, &pck));
+    expect(!assets_pck_open(strbuf_str(&bad_path), &pck));
+    expect(mfile_is_nil(pck.map));
+    expect_eq(pck.entries.len, 0U);
+    expect(!assets_pck_open(str_lit("/nonexistent/locus_no_such.pck"), &pck));
+    expect(mfile_is_nil(pck.map));
 }
 
 
@@ -346,13 +266,27 @@ static void pck_check_invalid(struct test_loc loc, const char *label, const void
     struct assets_pck pck = {0};
     expect(!assets_pck_read_mem(data, len, &pck));
     expect_eq(pck.entries.len, 0U);
-    expect_eq(pck.pool.len, 0U);
+    expect(mfile_is_nil(pck.map));
     expect_null(pck.entries.v);
-    expect_null(pck.pool.str);
 
     char err[64] = {0};
     expect_eq(test_stderr_read(err, sizeof(err)), 0U);
-    assets_pck_free(&pck);
+    assets_pck_close(&pck);
+    test_scope_pop();
+}
+
+static void pck_check_skipped(struct test_loc loc, const char *label, const void *data, size_t len)
+{
+    test_scope_push(loc, "case=%s len=%zu", label, len);
+    test_stderr_clear();
+
+    locus_cleanup(assets_pck_close) struct assets_pck pck = {0};
+    expect(assets_pck_read_mem(data, len, &pck));
+    expect_eq(pck.entries.len, 0U);
+    expect_eq(pck.skipped, 1U);
+
+    char err[64] = {0};
+    expect_eq(test_stderr_read(err, sizeof(err)), 0U);
     test_scope_pop();
 }
 
@@ -404,18 +338,18 @@ static void t_pck_errors(void)
     pck_write_u32_at(&mut, 84, UINT32_MAX);
     pck_check_invalid(test_loc_here(), "huge_file_count", mut.str, mut.len);
 
-    // Entry offset / size OOB
+    // Entry offset / size OOB -> entry skipped, pack remains valid
     strbuf_set(&mut, strbuf_str(&raw));
     size_t plen = pck_test_path_disk_len(&base_spec);
     size_t meta_off = 88U + 4U + plen;
     pck_write_u64_at(&mut, meta_off, mut.len + 1U);
-    pck_check_invalid(test_loc_here(), "off_oob", mut.str, mut.len);
+    pck_check_skipped(test_loc_here(), "off_oob", mut.str, mut.len);
 
     strbuf_set(&mut, strbuf_str(&raw));
     pck_write_u64_at(&mut, meta_off + 8U, UINT64_MAX);
-    pck_check_invalid(test_loc_here(), "size_overflow", mut.str, mut.len);
+    pck_check_skipped(test_loc_here(), "size_overflow", mut.str, mut.len);
 
-    // v2 encrypted pack & encrypted entry & file_base overflow
+    // v2 encrypted pack header is fatal; per-entry encryption & file_base overflow skip entry
     pck_test_build(&raw, 2U, 1U, 0U, &base_spec, 1);
     pck_check_invalid(test_loc_here(), "v2_pack_encrypted", raw.str, raw.len);
     pck_check_invalid(test_loc_here(), "trunc_v2_hdr", raw.str, 99);
@@ -424,18 +358,18 @@ static void t_pck_errors(void)
         .path = "res://a.txt", .data = body, .size = 4, .entry_flags = 1U,
     };
     pck_test_build(&raw, 2U, 0U, 0U, &enc_entry, 1);
-    pck_check_invalid(test_loc_here(), "v2_entry_encrypted", raw.str, raw.len);
+    pck_check_skipped(test_loc_here(), "v2_entry_encrypted", raw.str, raw.len);
 
     pck_test_build(&raw, 2U, 0U, 0U, &base_spec, 1);
     pck_write_u64_at(&raw, 24, UINT64_MAX - 10ULL);
-    pck_check_invalid(test_loc_here(), "v2_file_base_overflow", raw.str, raw.len);
+    pck_check_skipped(test_loc_here(), "v2_file_base_overflow", raw.str, raw.len);
 
-    // Path validation errors: path_len == 0, > max, embedded NUL, empty after res://, .. traversal
+    // Path validation errors skip individual entries; framing path_len errors remain fatal
     const char *bad_paths[] = { "res://", "..", "res://../x", "a/../b", "a/..", "a\\..\\b" };
     for (size_t i = 0; i < array_len(bad_paths); ++i) {
         struct pck_test_spec bad = { .path = bad_paths[i], .data = body, .size = 4 };
         pck_test_build(&raw, 1U, 0U, 0U, &bad, 1);
-        pck_check_invalid(test_loc_here(), bad_paths[i], raw.str, raw.len);
+        pck_check_skipped(test_loc_here(), bad_paths[i], raw.str, raw.len);
     }
 
     struct pck_test_spec nul_mid = {
@@ -443,7 +377,7 @@ static void t_pck_errors(void)
     };
     pck_test_build(&raw, 1U, 0U, 0U, &nul_mid, 1);
     raw.str[88 + 4 + 8] = 'b'; // Embedded NUL at index 7 before 'b'
-    pck_check_invalid(test_loc_here(), "embedded_nul", raw.str, raw.len);
+    pck_check_skipped(test_loc_here(), "embedded_nul", raw.str, raw.len);
 
     pck_test_build(&raw, 1U, 0U, 0U, &base_spec, 1);
     pck_write_u32_at(&raw, 88, 0U);
@@ -452,6 +386,37 @@ static void t_pck_errors(void)
     pck_test_build(&raw, 1U, 0U, 0U, &base_spec, 1);
     pck_write_u32_at(&raw, 88, (uint32_t) assets_pck_path_max + 1U);
     pck_check_invalid(test_loc_here(), "oversized_path_len", raw.str, raw.len);
+}
+
+static void t_pck_skip_bad_entries(void)
+{
+    // Bad entries interspersed with valid ones are skipped without losing neighbors.
+    static const char d0[] = "first";
+    static const char d1[] = "secret";
+    static const char d2[] = "traversal";
+    static const char d3[] = "last";
+    const struct pck_test_spec specs[] = {
+        { .path = "res://good/first.txt",  .data = d0, .size = sizeof(d0) - 1 },
+        { .path = "res://enc/secret.txt",  .data = d1, .size = sizeof(d1) - 1, .entry_flags = 1U },
+        { .path = "res://../escape.png",   .data = d2, .size = sizeof(d2) - 1 },
+        { .path = "res://good/last.txt",   .data = d3, .size = sizeof(d3) - 1 },
+    };
+
+    locus_cleanup(strbuf_free) struct strbuf raw = {0};
+    pck_test_build(&raw, 2U, 0U, 16U, specs, array_len(specs));
+
+    locus_cleanup(assets_pck_close) struct assets_pck pck = {0};
+    require(assets_pck_read_mem(raw.str, raw.len, &pck));
+    expect_eq(pck.entries.len, 2U);
+    expect_eq(pck.skipped, 2U);
+
+    const struct assets_pck_entry *e0 = assets_pck_find(&pck, str_lit("good/first.txt"));
+    const struct assets_pck_entry *e3 = assets_pck_find(&pck, str_lit("good/last.txt"));
+    require_not_null(e0);
+    require_not_null(e3);
+    expect(str_eq(assets_pck_entry_str(e0), str_lit("first")));
+    expect(str_eq(assets_pck_entry_str(e3), str_lit("last")));
+    expect_null(assets_pck_find(&pck, str_lit("enc/secret.txt")));
 }
 
 
@@ -463,7 +428,7 @@ static void pck_fuzz_check_bytes(
         struct test_loc loc, const uint8_t *data, size_t len)
 {
     test_scope_push(loc, "len=%zu", len);
-    locus_cleanup(assets_pck_free) struct assets_pck pck = {0};
+    locus_cleanup(assets_pck_close) struct assets_pck pck = {0};
 
     bool ok = assets_pck_read_mem(data, len, &pck);
     char err[64] = {0};
@@ -471,7 +436,7 @@ static void pck_fuzz_check_bytes(
 
     if (!ok) {
         expect_eq(pck.entries.len, 0U);
-        expect_eq(pck.pool.len, 0U);
+        expect(mfile_is_nil(pck.map));
         test_scope_pop();
         return;
     }
@@ -484,8 +449,9 @@ static void pck_fuzz_check_bytes(
         const struct assets_pck_entry *e = &pck.entries.v[i];
         expect_le(e->off, len);
         expect_le(e->size, len - e->off);
+        expect_eq(e->data, e->size ? (data + e->off) : nullptr);
 
-        struct str path = assets_pck_entry_path(&pck, e);
+        struct str path = e->path;
         expect_gt(path.len, 0U);
         expect_le(path.len, assets_pck_path_max);
         expect(!str_starts_with(path, str_lit("res://")));
@@ -539,7 +505,7 @@ static void t_assets_pck_fuzz(void)
 
         // Valid synthesized PCK must always succeed.
         {
-            locus_cleanup(assets_pck_free) struct assets_pck pck = {0};
+            locus_cleanup(assets_pck_close) struct assets_pck pck = {0};
             expect(assets_pck_read_mem(syn.str, syn.len, &pck));
         }
         pck_fuzz_check_bytes(test_loc_here(), (const uint8_t *) syn.str, syn.len);
@@ -567,7 +533,8 @@ static const struct test_case pck_tests[] = {
     test_case(pck_types),
     test_case(pck_v1_valid),
     test_case(pck_v2_valid),
-    test_case(pck_fd_and_extract),
+    test_case(pck_open_and_slices),
     test_case(pck_errors),
+    test_case(pck_skip_bad_entries),
     test_fuzz_case(assets_pck_fuzz),
 };

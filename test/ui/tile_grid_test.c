@@ -149,12 +149,46 @@ static void t_tile_grid_layout_select_scroll(void)
 
     // Wide enough for 3 tiles of 64 + gaps + pad + scrollbar -> cols == 3.
     unit pad = grid.s->pad.w * 2;
-    unit track = grid.scroll.s->width + grid.scroll.s->pad * 2;
-    unit w3 = 3 * 64 + 2 * grid.s->gap + pad + track;
+    unit track = ui_scroll_track_w(&grid.scroll);
+    unit w3_no_sb = 3 * 64 + 2 * grid.s->gap + pad;
+    unit w3 = w3_no_sb + track;
+
+    // Reserve scrollbar track even when content does not overflow so popping up
+    // the scrollbar never drops a column.
+    ctx.count = 2;
+    ui_tile_grid_set_count(&grid, ctx.count);
+    grid.w.r = make_rect(10, 20, w3_no_sb, 180);
+    ui_tile_grid_render(&grid);
+    ui_test_check_render_flush(test_loc_here());
+    expect(!grid.scroll.y.show);
+    expect_eq(grid.cols, 2U);
+
+    ctx.count = 20;
+    ui_tile_grid_set_count(&grid, ctx.count);
+    ui_tile_grid_render(&grid);
+    ui_test_check_render_flush(test_loc_here());
+    expect(grid.scroll.y.show);
+    expect_eq(grid.cols, 2U);
+
+    // Scrolling to the bottom at the boundary width must stick across event/render
+    // (regression: two-pass sync_scroll previously clamped scroll.y.off to the
+    // wider-column content_h before expanding content_h for the narrower viewport).
+    unit max_y = ui_scroll_max_y(&grid.scroll);
+    expect_gt(max_y, 0);
+    ui_scroll_to(&grid.scroll, 0, max_y);
+    (void) ui_tile_grid_event(&grid);
+    ui_tile_grid_render(&grid);
+    ui_test_check_render_flush(test_loc_here());
+    expect_eq(grid.scroll.y.off, max_y);
+    expect(!rect_is_nil(ui_tile_grid_tile_rect(&grid, ctx.count - 1)));
+
     grid.w.r = make_rect(10, 20, w3, 180);
     ui_tile_grid_render(&grid);
     ui_test_check_render_flush(test_loc_here());
     expect_eq(grid.cols, 3U);
+
+    struct dim measured = grid.w.ops->measure(&grid.w, dim_nil());
+    expect_eq(measured.w, 64 + pad + track);
 
     // Narrow width clamps to 1 column.
     grid.w.r = make_rect(10, 20, 50, 180);
@@ -463,6 +497,120 @@ static void t_tile_grid_render_and_layout(void)
 }
 
 
+static bool tile_grid_rgba_near(struct rgba a, struct rgba b, int tol)
+{
+    return abs((int) a.r - (int) b.r) <= tol
+        && abs((int) a.g - (int) b.g) <= tol
+        && abs((int) a.b - (int) b.b) <= tol;
+}
+
+static size_t tile_grid_count_diff(
+        const struct image *a, const struct image *b, struct rect r, int tol)
+{
+    size_t diff = 0;
+    for (unit y = r.y; y < r.y + r.h; ++y) {
+        if (y < 0 || (uint32_t) y >= a->h) continue;
+        for (unit x = r.x; x < r.x + r.w; ++x) {
+            if (x < 0 || (uint32_t) x >= a->w) continue;
+            struct rgba pa = a->px[(size_t) y * a->w + (size_t) x];
+            struct rgba pb = b->px[(size_t) y * b->w + (size_t) x];
+            if (!tile_grid_rgba_near(pa, pb, tol)) diff++;
+        }
+    }
+    return diff;
+}
+
+static struct image tile_grid_render_to_image(struct ui_tile_grid *grid, struct dim vp)
+{
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = vp,
+    });
+    if (!expect_not_null(rt)) return (struct image) {0};
+    render_target_begin(rt, rgba_black());
+    ui_tile_grid_render(grid);
+    render_target_end();
+    struct image img = render_target_read(rt);
+    render_target_free(rt);
+    return img;
+}
+
+static void t_tile_grid_headless_pixels(void)
+{
+    constexpr struct dim vp = { 260, 180 };
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp,
+        .no_msaa = true,
+    })));
+
+    struct tile_grid_test_ctx ctx = {
+        .count = 2,
+        .use_checker = true,
+        .use_tex = false,
+        .use_badges = true,
+    };
+    struct ui_tile_grid grid = ui_tile_grid(
+            .ops = &tile_grid_test_ops,
+            .ctx = &ctx,
+            .tile_size = 80,
+            .show_labels = true);
+    ui_tile_grid_set_count(&grid, ctx.count);
+    grid.w.r = make_rect(10, 10, 220, 140);
+    ui_tile_grid_select(&grid, tile_grid_test_id(0));
+    ui_tile_grid_set_progress(&grid, 0.5f);
+    ui_focus_acquire(nullptr, &grid.w);
+
+    locus_cleanup(image_free) struct image with_badges = tile_grid_render_to_image(&grid, vp);
+    require(!image_is_nil(with_badges));
+
+    // Render baseline without badges to verify badge pills visibly draw in top-right of tile 0.
+    ctx.use_badges = false;
+    locus_cleanup(image_free) struct image no_badges = tile_grid_render_to_image(&grid, vp);
+    require(!image_is_nil(no_badges));
+
+    struct rect r0 = ui_tile_grid_tile_rect(&grid, 0);
+    struct rect r1 = ui_tile_grid_tile_rect(&grid, 1);
+    require(expect_gt(r0.w, 40));
+    require(expect_gt(r1.w, 40));
+
+    // 1. Focus ring on outer grid border (midpoint of top edge).
+    struct rgba focus_px = with_badges.px[(size_t) grid.w.y * with_badges.w + (size_t) (grid.w.x + grid.w.w / 2)];
+    expect(tile_grid_rgba_near(focus_px, ui_st.border.focus, 4));
+
+    // 2. Progress bar at top of scroll viewport: left half = progress_fg, right half != progress_fg.
+    struct rect gvp = ui_scroll_viewport(&grid.scroll);
+    struct rgba prog_on = with_badges.px[(size_t) gvp.y * with_badges.w + (size_t) (gvp.x + gvp.w / 4)];
+    struct rgba prog_off = with_badges.px[(size_t) gvp.y * with_badges.w + (size_t) (gvp.x + (gvp.w * 3) / 4)];
+    expect(tile_grid_rgba_near(prog_on, grid.s->progress_fg, 4));
+    expect(!tile_grid_rgba_near(prog_off, grid.s->progress_fg, 10));
+
+    // 3. Selected tile 0 border highlight vs unselected tile 1 border (midpoint of bottom edge).
+    struct rgba sel_edge = with_badges.px[(size_t) (r0.y + r0.h - 1) * with_badges.w + (size_t) (r0.x + r0.w / 2)];
+    struct rgba unsel_edge = with_badges.px[(size_t) (r1.y + r1.h - 1) * with_badges.w + (size_t) (r1.x + r1.w / 2)];
+    expect(tile_grid_rgba_near(sel_edge, grid.s->tile_sel_border, 4));
+    expect(tile_grid_rgba_near(unsel_edge, grid.s->tile_border, 4));
+    expect(!tile_grid_rgba_near(sel_edge, unsel_edge, 6));
+
+    // 4. Checkerboard cells in top-left of tile 1 preview (no_badges, clear of center placeholder).
+    unit lbl_h = locus_min(grid.s->label_h, r1.h);
+    struct rect p1 = ui_rect_inset(make_rect(r1.x, r1.y, r1.w, r1.h - lbl_h), make_dim(ui_gap_xs, ui_gap_xs));
+    unit cell = locus_max(
+            grid.s->checker_sz,
+            (unit) u64_ceil_div((uint64_t) locus_max(p1.w, p1.h), 8));
+    struct rgba ca = no_badges.px[(size_t) (p1.y + 2) * no_badges.w + (size_t) (p1.x + 2)];
+    struct rgba cb = no_badges.px[(size_t) (p1.y + 2) * no_badges.w + (size_t) (p1.x + cell + 2)];
+    expect(tile_grid_rgba_near(ca, grid.s->checker_a, 4));
+    expect(tile_grid_rgba_near(cb, grid.s->checker_b, 4));
+
+    // 5. Badge pills in top-right corner of tile 0 preview alter pixels vs no_badges.
+    struct rect p0 = ui_rect_inset(make_rect(r0.x, r0.y, r0.w, r0.h - lbl_h), make_dim(ui_gap_xs, ui_gap_xs));
+    struct rect badge_zone = make_rect(p0.x + p0.w / 2, p0.y, p0.w / 2, p0.h / 2);
+    expect_gt(tile_grid_count_diff(&with_badges, &no_badges, badge_zone, 4), 10U);
+
+    ui_tile_grid_free(&grid);
+    engine_close();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -473,4 +621,5 @@ static const struct test_case tile_grid_tests[] = {
     test_case(tile_grid_mouse_and_context),
     test_case(tile_grid_keyboard_nav),
     test_case(tile_grid_render_and_layout),
+    test_case(tile_grid_headless_pixels),
 };

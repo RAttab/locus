@@ -37,7 +37,6 @@ assets   = { label = "Assets",   kind = "panel",  view = "assets" }
 "assets.libraries" = { label = "Libraries & Packs", icon = "settings" }
 "assets.rescan"    = { label = "Rescan Libraries",  icon = "refresh",  shortcut = "F5" }
 "assets.favorite"  = { label = "Toggle Favorite",   kind = "toggle", icon = "star", shortcut = "F" }
-"assets.copy_uri"  = { label = "Copy Asset URI",    icon = "copy" }
 
 [cmds.light]
 "light.sun"        = { label = "Toggle Sunlight",           kind = "toggle", icon = "sun",        shortcut = "1" }

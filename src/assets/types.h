@@ -14,9 +14,11 @@ typedef uint64_t asset_id;
 constexpr asset_id asset_id_nil = 0;
 
 constexpr uint32_t assets_thumb_px = 128;
-constexpr uint32_t assets_preview_max_px = 512;
+constexpr uint32_t assets_preview_max_px = 1024;
 constexpr size_t assets_gpu_thumb_cap = 512;
 constexpr size_t assets_gpu_preview_cap = 8;
+constexpr float assets_fuzzy_min = 0.50f;
+constexpr float assets_fuzzy_default = 0.75f;
 
 struct assets_db;
 
@@ -103,11 +105,12 @@ struct assets_progress
     uint32_t packs_error;
     uint32_t thumbs_done;  // Background thumbnail decodes completed for active viewport
     uint32_t thumbs_total; // Total thumbnails queued for active viewport (0 when idle)
+    uint32_t thumbs_gen;   // Monotonic counter bumped on disk thumbnail writes and cache clears
 };
 
 [[nodiscard]] asset_id assets_uri_id(struct str uri);
 
-const char *asset_kind_str(enum asset_kind);
-const char *asset_kind_label(enum asset_kind);
+struct str asset_kind_str(enum asset_kind);
+struct str asset_kind_label(enum asset_kind);
 enum asset_kind asset_kind_parse(struct str);
-const char *asset_link_kind_str(enum asset_link_kind);
+struct str asset_link_kind_str(enum asset_link_kind);

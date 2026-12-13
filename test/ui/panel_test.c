@@ -279,12 +279,14 @@ static void t_panel_resize_reflow(void)
     for (size_t i = 0; i < array_len(dims); ++i) {
         test_scope("pass=%zu dim=%ldx%ld", i, dims[i][0], dims[i][1]);
 
-        ui_panel_render(side, make_rect(0, 32, dims[i][0], dims[i][1]));
+        struct rect area = make_rect(0, 32, dims[i][0], dims[i][1]);
+        ui_panel_render(side, area);
         expect_eq(render_layer_push(1), 0);
         render_layer_pop();
         render_clear();
 
-        struct rect content = ui_panel_content_rect(side);
+        struct rect content = ui_panel_content_rect(side, area);
+        expect(rect_eq(side->content, content));
         if (dims[i][0] > side->s->pad.w * 2 && dims[i][1] > side->s->bar_h + side->s->pad.h * 2) {
             expect_eq(list.w.w, content.w);
             expect_eq(list.w.h, content.h);
@@ -607,6 +609,34 @@ static void t_panel_framed_move_and_anchored_resize(void)
     ui_test_end();
 }
 
+static void t_panel_tiny_close_rect_clamped(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *win = ui_panel_alloc_title(make_dim(12, 10), "tiny");
+    require_not_null(win);
+
+    // Sub-16px rect: close button stays strictly inside titlebar bounds.
+    struct rect r1 = make_rect(10, 20, 12, 10);
+    ui_panel_solve(win, r1);
+    struct rect c1 = ui_panel_close_rect(win);
+    expect_gt(c1.w, 0);
+    expect_gt(c1.h, 0);
+    expect_ge(c1.x, r1.x);
+    expect_ge(c1.y, r1.y);
+    expect_le(c1.x + c1.w, r1.x + r1.w);
+    expect_le(c1.y + c1.h, r1.y + r1.h);
+
+    // Degenerate <= 4px width: close button collapses cleanly to rect_nil().
+    ui_panel_solve(win, make_rect(10, 20, 4, 4));
+    expect(rect_is_nil(ui_panel_close_rect(win)));
+    ui_panel_solve(win, make_rect(10, 20, 3, 24));
+    expect(rect_is_nil(ui_panel_close_rect(win)));
+
+    ui_panel_free(win);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -626,4 +656,5 @@ static const struct test_case panel_tests[] = {
     test_case(panel_edge_drag_resize),
     test_case(panel_auto_section_and_scroll_events),
     test_case(panel_framed_move_and_anchored_resize),
+    test_case(panel_tiny_close_rect_clamped),
 };

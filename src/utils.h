@@ -20,6 +20,7 @@
 #include "utils/color.h"
 #include "utils/str.h"
 #include "utils/fs.h"
+#include "utils/mfile.h"
 #include "utils/image.h"
 #include "utils/bits.h"
 #include "utils/htable.h"

@@ -18,20 +18,20 @@ ui_cmd_t ux_cmd_add(struct ui_cmd_spec); // Registers & applies pending config o
 
 
 // -----------------------------------------------------------------------------
-// config persistence (~/.locus/config)
+// config persistence (~/.locus/locus.cfg)
 // -----------------------------------------------------------------------------
 
-// Resolves ~/.locus/config into out; returns false if HOME is unset/empty.
+// Resolves ~/.locus/locus.cfg into out; returns false if HOME is unset/empty.
 [[nodiscard]] bool ux_cmd_config_path(struct strbuf *out);
 
-// Loads (keybindings ...) overrides from path (nullptr -> ~/.locus/config).
+// Loads (keybindings ...) overrides from path (nullptr -> ~/.locus/locus.cfg).
 // Missing file returns true silently; malformed entries log <wrn> and are
 // skipped; returns false on I/O or S-expression syntax/type errors.
 [[nodiscard]] bool ux_cmd_config_load(const char *path);
 [[nodiscard]] bool ux_cmd_config_load_mem(const char *name, const char *src, size_t len);
 
 // Atomically saves delta-only (keybindings ...) overrides plus retained pending
-// unknowns to path (nullptr -> ~/.locus/config), preserving unrelated forms and
+// unknowns to path (nullptr -> ~/.locus/locus.cfg), preserving unrelated forms and
 // comments verbatim.
 [[nodiscard]] bool ux_cmd_config_save(const char *path);
 [[nodiscard]] bool ux_cmd_config_save_mem(struct strbuf *out);

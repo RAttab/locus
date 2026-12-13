@@ -761,8 +761,8 @@ static void t_widget_deactivate_and_str_resolve(void)
     require_not_null(p);
 
     static const struct ui_dropdown_item dd_items[] = {
-        { 1, "One", icon_nil, false },
-        { 2, "Two", icon_nil, false },
+        { .id = 1, .text = "One" },
+        { .id = 2, .text = "Two" },
     };
 
     struct ui_button btn = ui_button(.text = "Btn");

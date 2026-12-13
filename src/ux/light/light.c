@@ -1,4 +1,4 @@
-/* ux_light.c
+/* light.c
    Rémi Attab (remi.attab@gmail.com), 07 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */

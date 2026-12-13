@@ -1215,7 +1215,16 @@ static void focus_fuzz_modal_finish_shadow(struct focus_fuzz_state *s)
     s->modal_saved_panel = -1;
     s->modal_saved_elem = -1;
 
-    if (sp < 0 || !s->panels[sp].ptr || !s->panels[sp].shown) {
+    if (sp < 0) {
+        s->active_panel = -1;
+        if (se >= 0 && s->widgets[se].owner < 0 && focus_fuzz_widget_active(s, (size_t) se))
+            s->active_elem = se;
+        else
+            s->active_elem = -1;
+        return;
+    }
+
+    if (!s->panels[sp].ptr || !s->panels[sp].shown) {
         s->active_panel = -1;
         s->active_elem = -1;
         return;

@@ -358,7 +358,7 @@ static void t_fonts_load_mem(void)
     struct mfile mf = mfile_open(make_str_cstr(path));
     require_not_null(mf.ptr);
     require(expect_gt(mf.len, 0));
-    enum font_face mem_face = font_load_mem((const uint8_t *) mf.ptr, mf.len);
+    enum font_face mem_face = font_load_mem(mf.ptr, mf.len);
     mfile_close(&mf);
 
     require(expect_ne(mem_face, font_face_nil));

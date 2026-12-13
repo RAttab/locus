@@ -8,11 +8,15 @@
 // focus
 // -----------------------------------------------------------------------------
 
+constexpr size_t ui_focus_saved_cap = ui_overlay_cap + 2;
+
 static struct
 {
     struct ui_panel *panels;
     struct ui_panel *panel;
     struct ui_widget *element;
+    struct ui_widget *saved_elems[ui_focus_saved_cap];
+    size_t saved_elems_len;
 } ui_focus = {0};
 
 void ui_focus_init(void)
@@ -37,6 +41,7 @@ void ui_focus_reset(void)
 {
     ui_focus.panel = nullptr;
     ui_focus.element = nullptr;
+    ui_focus.saved_elems_len = 0;
     for (struct ui_panel *p = ui_focus.panels; p; p = p->link.next)
         p->focus = nullptr;
 }
@@ -257,4 +262,71 @@ void ui_focus_panel_release(struct ui_panel *panel)
 
     ui_focus.panel = nullptr;
     ui_focus.element = nullptr;
+}
+
+void ui_focus_forget(void *elem)
+{
+    struct ui_widget *w = elem;
+    if (!w) return;
+
+    ui_focus_clear(w);
+    size_t dst = 0;
+    for (size_t i = 0; i < ui_focus.saved_elems_len; ++i) {
+        if (ui_focus.saved_elems[i] != w)
+            ui_focus.saved_elems[dst++] = ui_focus.saved_elems[i];
+    }
+    ui_focus.saved_elems_len = dst;
+}
+
+static bool ui_focus_take_saved_elem(const struct ui_widget *elem)
+{
+    for (size_t i = ui_focus.saved_elems_len; i > 0; --i) {
+        if (ui_focus.saved_elems[i - 1] != elem) continue;
+        ui_focus.saved_elems[i - 1] = ui_focus.saved_elems[--ui_focus.saved_elems_len];
+        return true;
+    }
+    return false;
+}
+
+void ui_focus_save(struct ui_focus_saved *dst, const struct ui_panel *skip_panel)
+{
+    assert(dst);
+    struct ui_panel *cur_panel = ui_focus.panel;
+    struct ui_widget *cur_elem = ui_focus.element;
+    if (!skip_panel || cur_panel != skip_panel) {
+        *dst = (struct ui_focus_saved) {
+            .panel = cur_panel,
+            .elem = cur_elem,
+        };
+        if (!cur_panel && cur_elem && ui_focus.saved_elems_len < ui_focus_saved_cap)
+            ui_focus.saved_elems[ui_focus.saved_elems_len++] = cur_elem;
+    }
+}
+
+void ui_focus_restore(struct ui_focus_saved *saved)
+{
+    assert(saved);
+    struct ui_panel *prev_panel = saved->panel;
+    struct ui_widget *prev_elem = saved->elem;
+    *saved = (struct ui_focus_saved) {0};
+
+    if (!prev_panel) {
+        if (prev_elem && ui_focus_take_saved_elem(prev_elem) &&
+            ui_widget_valid(prev_elem) && !prev_elem->panel &&
+            ui_widget_active(prev_elem) && !ui_overlay_has_modal()) {
+            ui_focus_acquire(nullptr, prev_elem);
+        }
+        return;
+    }
+
+    if (!ui_focus_panel_exists(prev_panel)) return;
+    if (!ui_widget_valid(&prev_panel->w) || !prev_panel->visible) return;
+    if (ui_overlay_has_modal() && ui_overlay_blocks_panel(prev_panel)) return;
+
+    ui_focus_panel_acquire(prev_panel);
+    if (prev_elem && ui_focus_elem_exists(prev_panel, prev_elem) &&
+        ui_widget_valid(prev_elem) && prev_elem->panel == prev_panel &&
+        ui_widget_active(prev_elem)) {
+        ui_focus_acquire(prev_panel, prev_elem);
+    }
 }

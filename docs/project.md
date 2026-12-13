@@ -59,10 +59,10 @@ renderer with clip/projection stacks, analytic SDF primitives (`render_rect`,
 (`render_path`, `render_poly`), linear/sRGB premultiplied compositing, nested
 `render_target` FBOs, GPU 2D lighting/shadows (`render_light`), hybrid
 raster/SDF FreeType atlas, embedded HiDPI `outline`/`filled` UI icon atlas
-(`icons` / `render_icon`), one-shot `worker` threads), `ui` (declarative DSL
+(`icons` / `render_icon`), one-shot `worker` threads and priority `worker_pool`s), `ui` (declarative DSL
 layout, widgets including virtualized `ui_tile_grid`, overlay toolkit, and
 scoped command/keybinding engine), `ux` (slot manager, built-in `cmds.toml`
-manifest with `~/.locus/config` persistence, `?` shortcut reference modal,
+manifest with `~/.locus/locus.cfg` persistence, `?` shortcut reference modal,
 toolbar skeleton, showcase panel, docked asset browser with hover preview and
 Libraries & Packs modal (`ux_assets`), interactive 2D lighting sandbox
 (`ux_light`), and S-expression automation/capture scripts), and `editor/coord`.

@@ -97,11 +97,11 @@ When asked to run a time-boxed AFL++ fuzz-fix loop (for example, 1–2 hours, op
      1. Replay under `san-<mod>` (and `valgrind-<mod>` if needed) with `TEST_ARGS="-x <case> --input <file>"`.
      2. Deduplicate and fix every root cause (keep fixes clean and minimal).
      3. Add a deterministic regression test (or corpus seed under `test/corpus/<case>/`) for each bug.
-     4. Verify fixes with `make check && make fuzz-san`, then remove fixed crash files from `build/afl/out/<case>/default/crashes/` and rebuild the affected `afl-build` targets before starting the next round.
+     4. Verify fixes on the affected module(s) (`make TEST="<mods>" test san valgrind fuzz-san`), then remove fixed crash files from `build/afl/out/<case>/default/crashes/` and rebuild the affected `afl-build` targets before starting the next round.
    - If a round is 100% clean, skip the rebuild and immediately launch the next `AFL_AUTORESUME=1` round for the remaining budget.
 5. **Final gate & summary**:
    - Remove stray `core.*` files (`rm -f core.*`).
-   - Run `make check && make fuzz-san` (and `make analyze` if any code was modified).
+   - If any code was modified during the campaign, run `make check && make fuzz-san` (scoped to `TEST="<mods>"` if fixes were localized to a single module, or full `make check` if cross-cutting).
    - Report a concise table of per-case stats (`execs_done`, `execs_per_sec`, `corpus_count`, `bitmap_cvg`, `crashes`, `hangs`) plus all bugs fixed and regression tests added.
 
 ## Cleanup & Verification

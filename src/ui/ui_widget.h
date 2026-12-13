@@ -86,6 +86,15 @@ static inline struct rect ui_rect_inset(struct rect r, struct dim pad)
 
 unit ui_widget_row_icon_px(unit h);
 
+static inline bool ui_widget_row_right_icon_x(
+        struct rect row, unit pad_x, unit text_x, unit icon_px, unit *x_out)
+{
+    unit right_x = row.x + row.w - pad_x;
+    if (icon_px <= 0 || right_x - icon_px <= text_x) return false;
+    if (x_out) *x_out = right_x - icon_px;
+    return true;
+}
+
 void ui_widget_free(void *elem);
 void ui_widget_deactivate(void *elem);
 void ui_widget_dirty(void *elem);
@@ -153,9 +162,33 @@ struct ui_row_render_opts
     unit pad_x;
     unit text_x;
     enum icon_id icon, icon_right;
+    enum icon_style icon_right_style;
     struct rgba icon_tint, icon_right_tint;
     struct str text;
 };
 
 void ui_widget_render_row(
         render_layer layer_bg, render_layer layer_fg, struct ui_row_render_opts opts);
+
+struct ui_preview_render_opts
+{
+    struct rect box;
+    uint32_t tex;
+    struct uv uv;
+    uint32_t src_w, src_h;
+    bool checker;
+    unit checker_sz;
+    struct rgba checker_a, checker_b;
+    enum icon_id placeholder;
+    unit placeholder_px;
+    struct rgba placeholder_fg;
+};
+
+void ui_widget_render_preview(
+        render_layer layer_bg, render_layer layer_fg, struct ui_preview_render_opts opts);
+
+struct ui_checkbox_style;
+void ui_widget_render_checkbox(
+        render_layer layer_bg, render_layer layer_fg,
+        const struct ui_checkbox_style *cs, struct rect box,
+        bool checked, bool hover, bool disabled);

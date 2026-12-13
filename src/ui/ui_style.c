@@ -351,7 +351,10 @@ static void ui_style_init_lists(struct ui_style *s)
         .selected = row_sel,
         .selected_hover = row_sel_hover,
     };
+}
 
+static void ui_style_init_tile_grid(struct ui_style *s)
+{
     s->tile_grid = (struct ui_tile_grid_style) {
         .tile_sz = 88,
         .gap = ui_gap_sm,
@@ -377,7 +380,10 @@ static void ui_style_init_lists(struct ui_style *s)
         .badge_bg = make_rgba(s->bg.canvas.r, s->bg.canvas.g, s->bg.canvas.b, 0xCC),
         .progress_fg = s->accent.fg,
     };
+}
 
+static void ui_style_init_nav(struct ui_style *s)
+{
     s->tabs = (struct ui_tabs_style) {
         .height = ui_bar_h,
         .pad = make_dim(ui_gap_lg, ui_gap_sm),
@@ -413,6 +419,11 @@ static void ui_style_init_lists(struct ui_style *s)
             .fg = s->fg.base,
             .bg = s->bg.ctrl_pressed,
             .icon = s->fg.base,
+        },
+        .active = {
+            .fg = s->accent.fg,
+            .bg = s->accent.bg,
+            .icon = s->accent.fg,
         },
         .disabled = {
             .fg = s->fg.disabled,
@@ -518,6 +529,8 @@ static void ui_style_init_widgets(struct ui_style *s)
     ui_style_init_text_controls(s);
     ui_style_init_value_controls(s);
     ui_style_init_lists(s);
+    ui_style_init_tile_grid(s);
+    ui_style_init_nav(s);
     ui_style_init_menus(s);
     ui_style_init_color(s);
 }

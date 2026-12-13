@@ -53,5 +53,6 @@ static void headless_close(void);
 #include "engine/light_gl.c"
 #include "engine/light_cull.c"
 #include "engine/engine.c"
+#include "engine/window_cfg.c"
 #include "engine/window.c"
 #include "engine/headless.c"

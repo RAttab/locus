@@ -28,6 +28,11 @@ static struct
     GLFWwindow *window;
     struct
     {
+        struct rect rect;
+        bool has_pos;
+    } win_state;
+    struct
+    {
         EGLDisplay display;
         EGLContext context;
         EGLSurface surface;
@@ -55,6 +60,7 @@ static void engine_reset_fields(void)
     engine.view = (typeof(engine.view)) {0};
 
     engine.window = nullptr;
+    engine.win_state = (typeof(engine.win_state)) {0};
     engine.headless = (typeof(engine.headless)) {
         .display = EGL_NO_DISPLAY,
         .context = EGL_NO_CONTEXT,
@@ -280,6 +286,15 @@ void engine_step(void)
     events_clear();
 }
 
+bool engine_wake_pending(sys_ts since, sys_ts delay, sys_ts now)
+{
+    if (delay > 0 && (now < since || (now - since) < delay)) {
+        engine_wake_at(u64_saturate_add(since, delay));
+        return true;
+    }
+    return false;
+}
+
 
 // -----------------------------------------------------------------------------
 // test
@@ -294,6 +309,14 @@ void engine_test_init(struct rect area)
     engine.view.viewport = rect_dim(area);
     engine.view.scale = (struct engine_scale) { 1.0f, 1.0f };
     render_clear();
+}
+
+void engine_test_resize(struct rect area)
+{
+    assert(engine.init && !engine.headless.target);
+    engine.view.area = area;
+    engine.view.win = rect_dim(area);
+    engine.view.viewport = rect_dim(area);
 }
 
 void engine_test_close(void)

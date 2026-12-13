@@ -249,8 +249,9 @@ static void ux_render_view(
 
     struct rect inner = panel_rect;
     if (state->panel) {
+        if (state->fn.layout) state->fn.layout(state->state, panel_rect);
         ui_panel_render(state->panel, panel_rect);
-        inner = ui_panel_content_rect(state->panel);
+        inner = ui_panel_content_rect(state->panel, panel_rect);
         if (rect_contains(state->panel->w.r, ev_mouse_pos()))
             *cursor_panel = state->panel;
     }
@@ -323,6 +324,7 @@ static void ux_sync_canvas_scope(enum ux_view view, bool active)
 
 static void ux_hide_state(enum ux_view view, struct ux_view_state *state)
 {
+    ui_tooltip_unset();
     if (state->fn.hide) state->fn.hide(state->state);
     if (state->panel) ui_panel_hide(state->panel);
     ux_sync_canvas_scope(view, false);

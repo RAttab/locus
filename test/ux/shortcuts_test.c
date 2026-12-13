@@ -308,7 +308,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
 
     // All tab lists all built-in commands with correct formatting.
     expect_eq(table->rows.len, (size_t) (ux_cmd_builtin_len - 1));
-    expect_str_eq(ui_str_str(&summary->str).str, "26 shortcuts");
+    expect_str_eq(ui_str_str(&summary->str).str, "25 shortcuts");
     expect_eq(summary->s, &ui_st.label.muted);
 
     const struct ui_table_row *r_torch = shortcuts_find_row(table, ux_cmd_light_move_torch);

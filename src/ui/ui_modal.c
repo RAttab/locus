@@ -34,37 +34,6 @@ static struct rect ui_modal_live_rect(const struct ui_modal *m)
     return ui_panel_clamp_pos(m->panel, r);
 }
 
-static void ui_modal_focus_save(struct ui_modal *m)
-{
-    struct ui_panel *cur_panel = ui_focus_panel();
-    struct ui_widget *cur_elem = ui_focus_element();
-    if (cur_panel != m->panel) {
-        m->prev_focus = (typeof(m->prev_focus)) {
-            .panel = cur_panel,
-            .elem = cur_elem,
-        };
-    }
-}
-
-static void ui_modal_focus_restore(struct ui_modal *m)
-{
-    struct ui_panel *prev_panel = m->prev_focus.panel;
-    struct ui_widget *prev_elem = m->prev_focus.elem;
-    m->prev_focus = (typeof(m->prev_focus)) {0};
-
-    if (!prev_panel) return;
-    if (!ui_focus_panel_exists(prev_panel)) return;
-    if (!ui_widget_valid(&prev_panel->w) || !prev_panel->visible) return;
-    if (ui_overlay_has_modal() && ui_overlay_blocks_panel(prev_panel)) return;
-
-    ui_focus_panel_acquire(prev_panel);
-    if (prev_elem && ui_focus_elem_exists(prev_panel, prev_elem) &&
-        ui_widget_valid(prev_elem) && prev_elem->panel == prev_panel &&
-        ui_widget_active(prev_elem)) {
-        ui_focus_acquire(prev_panel, prev_elem);
-    }
-}
-
 static void ui_modal_finish(struct ui_modal *m, bool notify_dismiss, bool pop_overlay)
 {
     if (!m->open) return;
@@ -76,7 +45,7 @@ static void ui_modal_finish(struct ui_modal *m, bool notify_dismiss, bool pop_ov
         ui_overlay_pop(m);
     if (m->panel)
         ui_panel_hide(m->panel);
-    ui_modal_focus_restore(m);
+    ui_focus_restore(&m->prev_focus);
 }
 
 
@@ -182,7 +151,7 @@ bool ui_modal_open(struct ui_modal *m)
     assert(m && m->panel);
     if (m->open) return true;
 
-    ui_modal_focus_save(m);
+    ui_focus_save(&m->prev_focus, m->panel);
     ui_panel_show(m->panel);
     ui_panel_solve(m->panel, ui_modal_center_rect(m));
 
@@ -190,7 +159,7 @@ bool ui_modal_open(struct ui_modal *m)
     if (m->open) ui_panel_focus(m->panel);
     else {
         ui_panel_hide(m->panel);
-        ui_modal_focus_restore(m);
+        ui_focus_restore(&m->prev_focus);
     }
     return m->open;
 }
@@ -231,10 +200,21 @@ struct rect ui_modal_elem(const struct ui_modal *m, struct str id)
 {
     assert(m);
     if (!m->open || !m->panel) return rect_nil();
-    if (str_empty(id) || str_eq(id, str_lit("panel")))
+    if (str_empty(id) || str_eq(id, str_lit("panel")) ||
+        (m->panel->w.id && str_eq(id, make_str_cstr(m->panel->w.id)))) {
         return m->panel->w.r;
+    }
     if (str_eq(id, str_lit("close")))
         return ui_panel_close_rect(m->panel);
 
     return ui_layout_elem_rect(&m->panel->layout, id);
+}
+
+void ui_modal_list_ids(const struct ui_modal *m, ui_id_arr *out)
+{
+    assert(m && out);
+    if (!m->open || !m->panel) return;
+    if (m->panel->w.id && m->panel->w.r.w > 0 && m->panel->w.r.h > 0)
+        arr_push(out, m->panel->w.id);
+    ui_layout_list_ids(&m->panel->layout, out);
 }

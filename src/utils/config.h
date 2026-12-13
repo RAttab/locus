@@ -132,3 +132,20 @@ struct config
 [[nodiscard]] struct writer *config_write_mem(struct config *, struct strbuf *out);
 [[nodiscard]] bool config_commit(struct config *);
 void config_close(struct config *);
+
+
+// -----------------------------------------------------------------------------
+// splice
+// -----------------------------------------------------------------------------
+
+// Scans top-level S-expression forms named `form_name` in `src` and replaces the
+// first with `replacement` (or appends it if absent; removes all matching forms if
+// `replacement` is empty), preserving all unrelated forms, comments, and whitespace.
+[[nodiscard]] bool config_splice_form_mem(
+        struct str name, struct str src, struct str form_name,
+        struct str replacement, struct strbuf *out);
+
+// Atomically updates `form_name` in `path` (creating parent dirs if needed).
+// If the file does not exist and `replacement` is empty, succeeds as a no-op.
+[[nodiscard]] bool config_splice_form(
+        struct str path, struct str form_name, struct str replacement);

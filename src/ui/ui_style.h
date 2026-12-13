@@ -172,7 +172,7 @@ struct ui_section_style
     struct dim pad;
     float radius;
     struct font_spec font;
-    struct { struct rgba fg, bg, icon; } idle, hover, pressed, disabled;
+    struct { struct rgba fg, bg, icon; } idle, hover, pressed, active, disabled;
 };
 
 struct ui_progress_style

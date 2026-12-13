@@ -15,6 +15,7 @@
 #include <limits.h>
 #include <stdbit.h>
 #include <stdckdint.h>
+#include <endian.h>
 #include <linux/limits.h>
 
 
@@ -83,6 +84,39 @@ constexpr size_t sys_page_len = 4096;
     })
 #define locus_xchg(_ptr, _val) \
     locus_xchg_impl((_ptr), (_val), locus_unique(ptr), locus_unique(val), locus_unique(tmp))
+
+
+// -----------------------------------------------------------------------------
+// endian
+// -----------------------------------------------------------------------------
+
+inline uint32_t read_u32_le(const void *p)
+{
+    uint32_t v = 0;
+    memcpy(&v, p, sizeof(v));
+    return le32toh(v);
+}
+
+inline uint64_t read_u64_le(const void *p)
+{
+    uint64_t v = 0;
+    memcpy(&v, p, sizeof(v));
+    return le64toh(v);
+}
+
+inline uint32_t read_u32_be(const void *p)
+{
+    uint32_t v = 0;
+    memcpy(&v, p, sizeof(v));
+    return be32toh(v);
+}
+
+inline uint64_t read_u64_be(const void *p)
+{
+    uint64_t v = 0;
+    memcpy(&v, p, sizeof(v));
+    return be64toh(v);
+}
 
 
 // -----------------------------------------------------------------------------

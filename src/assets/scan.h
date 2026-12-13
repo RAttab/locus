@@ -16,9 +16,10 @@ struct assets_scan_ctx
     locus_atomic uint32_t sources_total;
     locus_atomic uint32_t assets_done;
     locus_atomic uint32_t packs_error;
-    bool (*cancelled)(void *ctx);
-    void *cancel_ctx;
+    locus_atomic bool cancelled;
 };
+
+void assets_scan_cancel(struct assets_scan_ctx *ctx);
 
 [[nodiscard]] bool assets_scan_build(
         const struct assets_cfg *cfg,

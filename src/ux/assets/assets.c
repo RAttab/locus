@@ -1,0 +1,441 @@
+/* assets.c
+   Rémi Attab (remi.attab@gmail.com), 12 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+static void ux_assets_free(void *);
+static void ux_assets_show(void *);
+static void ux_assets_hide(void *);
+static void ux_assets_event(void *);
+static void ux_assets_layout(void *, struct rect area);
+static void ux_assets_render(void *, struct rect area);
+static struct rect ux_assets_elem(void *, struct str elem);
+static void ux_assets_elem_list(void *, ui_id_arr *out);
+
+
+// -----------------------------------------------------------------------------
+// grid provider & query sync
+// -----------------------------------------------------------------------------
+
+static bool ux_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
+{
+    struct ux_assets *ax = ctx;
+    asset_id id = assets_db_result_id(&ax->res, index);
+    if (!id) return false;
+
+    struct assets_info info = {0};
+    if (!assets_db_info(ax->db, id, &info)) return false;
+
+    struct assets_tex tex = assets_db_thumb_get(ax->db, id, ax->viewport_gen);
+    *out = (struct ui_tile) {
+        .id = id,
+        .label = info.name,
+        .tex = tex.tex,
+        .uv = tex.uv,
+        .src_w = info.w,
+        .src_h = info.h,
+        .checker = true,
+        .placeholder = ux_assets_kind_icon(info.kind),
+    };
+
+    size_t b = 0;
+    if (info.favorite)
+        out->badges[b++] = (struct ui_tile_badge) { icon_star, icon_style_filled, ui_st.primary.bg };
+    if (info.flags & asset_flag_colorable)
+        out->badges[b++] = (struct ui_tile_badge) { icon_palette, icon_style_outline, ui_st.accent.fg };
+    if (assets_db_links(ax->db, id, nullptr, 0) > 0)
+        out->badges[b++] = (struct ui_tile_badge) { icon_link, icon_style_outline, ui_st.fg.strong };
+
+    return true;
+}
+
+static size_t ux_assets_index_of(void *ctx, uint64_t id)
+{
+    const struct ux_assets *ax = ctx;
+    return assets_db_result_pos(&ax->res, (asset_id) id);
+}
+
+static const struct ui_tile_grid_ops ux_assets_grid_ops = {
+    .tile_at = ux_assets_tile_at,
+    .index_of = ux_assets_index_of,
+};
+
+static void ux_assets_run_query(struct ux_assets *ax)
+{
+    locus_cleanup(arr_cleanup) str_arr pack_views = {0};
+    locus_cleanup(arr_cleanup) str_arr tag_views = {0};
+    ux_assets_str_views(&ax->packs.active, &pack_views);
+    ux_assets_str_views(&ax->tags_f.active, &tag_views);
+
+    struct assets_query_opts opts = ux_assets_base_query_opts(ax);
+    opts.packs = pack_views.v;
+    opts.packs_len = pack_views.len;
+    opts.tags = tag_views.v;
+    opts.tags_len = tag_views.len;
+    assets_query(ax->db, opts, &ax->res);
+    strbuf_set(&ax->search_last, opts.text);
+
+    size_t shown = assets_db_result_count(&ax->res);
+    ui_tile_grid_set_count(&ax->ui.grid, shown);
+    if (ax->preview.hover_id && assets_db_result_pos(&ax->res, ax->preview.hover_id) == SIZE_MAX)
+        ux_assets_preview_reset(ax);
+    strbuf_setf(ui_set(&ax->ui.summary), "%zu / %u assets", shown, ax->res.total_active);
+
+    ux_assets_refresh_relevant(ax);
+
+    ax->query_dirty = false;
+    ux_assets_bump_vgen(ax);
+}
+
+static void ux_assets_update_progress(struct ux_assets *ax)
+{
+    struct assets_progress p = assets_db_progress(ax->db);
+    bool scanning = (p.state == assets_scan_running);
+
+    ui_node_visible(&ax->ui.panel->layout, ax->scan_row, scanning);
+
+    if (scanning) {
+        if (p.sources_total > 0) {
+            ui_progress_set_indeterminate(&ax->ui.scan_prog, false);
+            ui_progress_set(&ax->ui.scan_prog, (float) p.sources_done / (float) p.sources_total);
+            strbuf_setf(ui_set(&ax->ui.scan_lbl), "Scanning %u/%u\xe2\x80\xa6",
+                    p.sources_done, p.sources_total);
+        }
+        else {
+            ui_progress_set_indeterminate(&ax->ui.scan_prog, true);
+            strbuf_setf(ui_set(&ax->ui.scan_lbl), "Scanning %u\xe2\x80\xa6", p.assets_done);
+        }
+    }
+
+    float thumb_frac = (p.thumbs_total > 0)
+        ? (float) p.thumbs_done / (float) p.thumbs_total
+        : -1.0f;
+    ui_tile_grid_set_progress(&ax->ui.grid, thumb_frac);
+}
+
+static void ux_assets_sync_tile_size(struct ux_assets *ax)
+{
+    unit cfg_sz = assets_db_cfg(ax->db)->tile_size;
+    unit sz = (cfg_sz >= ux_assets_tile_min && cfg_sz <= ux_assets_tile_max)
+        ? cfg_sz
+        : ux_assets_tile_default;
+    ui_slider_set(&ax->ui.tile_sz, (double) sz);
+    ui_tile_grid_set_tile_size(&ax->ui.grid, sz);
+}
+
+static void ux_assets_restore_ui_cfg(struct ux_assets *ax)
+{
+    const struct assets_ui_cfg *ui = &assets_db_cfg(ax->db)->ui;
+    float fuzzy = (isfinite(ui->fuzzy_threshold)
+                && ui->fuzzy_threshold >= assets_fuzzy_min
+                && ui->fuzzy_threshold <= 1.0f)
+        ? ui->fuzzy_threshold
+        : assets_fuzzy_default;
+    ax->query_opts = (struct assets_query_opts) {
+        .kind = (ui->kind < asset_kind_len) ? ui->kind : asset_kind_nil,
+        .favorites_only = ui->favorites_only,
+        .colorable_only = ui->colorable_only,
+        .fuzzy_threshold = fuzzy,
+    };
+    ui_slider_set(&ax->ui.fuzzy, round((double) fuzzy * 100.0));
+    ui_input_set_end_str(&ax->ui.search, strbuf_str(&ui->search));
+    strbuf_set(&ax->search_last, strbuf_str(&ax->ui.search.buf));
+    ux_assets_filter_restore(ax, &ax->tags_f, &ax->ui.tags_f, &ui->tags);
+    ux_assets_filter_restore(ax, &ax->packs, &ax->ui.packs, &ui->packs);
+    ax->ui_cfg_dirty = false;
+}
+
+static void ux_assets_flush_ui_cfg(struct ux_assets *ax, bool force)
+{
+    if (!ax->ui_cfg_dirty || (!force && ui_capture_any())) return;
+
+    locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg cfg = {
+        .kind = ax->query_opts.kind,
+        .favorites_only = ax->query_opts.favorites_only,
+        .colorable_only = ax->query_opts.colorable_only,
+        .fuzzy_threshold = ax->query_opts.fuzzy_threshold,
+        .search = strbuf_clone(&ax->ui.search.buf),
+    };
+    ux_assets_filter_capture(&ax->tags_f, &ax->ui.tags_f, &cfg.tags);
+    ux_assets_filter_capture(&ax->packs, &ax->ui.packs, &cfg.packs);
+
+    assets_db_set_ui_cfg(ax->db, &cfg);
+    ax->last_gen = assets_db_gen(ax->db);
+    ax->ui_cfg_dirty = false;
+}
+
+static void ux_assets_refresh(struct ux_assets *ax)
+{
+    ax->last_gen = assets_db_gen(ax->db);
+    ux_assets_sync_filter_widgets(ax);
+    ux_assets_sync_packs(ax);
+    ux_assets_sync_tags(ax);
+    ax->packs_dirty = false;
+    ux_assets_run_query(ax);
+    ux_assets_update_progress(ax);
+}
+
+
+// -----------------------------------------------------------------------------
+// init / free / show / hide
+// -----------------------------------------------------------------------------
+
+void ux_assets_init(struct ux_view_state *state)
+{
+    struct ui_panel *panel = ui_panel_alloc_title(
+            make_dim(ux_assets_width, 0), "Assets");
+    ui_panel_set_resizable(panel, (struct ui_panel_resize_opts) {
+        .edges = ui_panel_edge_left,
+        .min = make_dim(ux_assets_min_width, 0),
+        .max = make_dim(ux_assets_max_width, 0),
+    });
+
+    struct ux_assets *ax = mem_alloc_t(ax);
+    ax->viewport_gen = 1U;
+    ax->scan_row = ui_node_nil;
+
+    if (!engine_is_headless() && engine_has_gl()) {
+        ax->db = assets_db_alloc((struct assets_db_opts) {0});
+        assets_db_scan_async(ax->db);
+    }
+    else {
+        ax->db = assets_db_alloc((struct assets_db_opts) { .no_default_root = true });
+    }
+
+    ux_assets_init_widgets(ax, panel);
+    ax->ui.grid.ops = &ux_assets_grid_ops;
+    ax->ui.grid.ctx = ax;
+    ux_assets_libs_init(ax);
+    ux_assets_tags_init(ax);
+    ux_assets_build_layout(ax);
+    ux_assets_restore_ui_cfg(ax);
+    ux_assets_sync_tile_size(ax);
+    ux_assets_refresh(ax);
+
+    *state = (struct ux_view_state) {
+        .state = ax,
+        .view = ux_view_assets,
+        .slots = ux_slot_right,
+        .panel = panel,
+        .fn = {
+            .free = ux_assets_free,
+            .show = ux_assets_show,
+            .hide = ux_assets_hide,
+            .event = ux_assets_event,
+            .layout = ux_assets_layout,
+            .render = ux_assets_render,
+            .elem = ux_assets_elem,
+            .elem_list = ux_assets_elem_list,
+        },
+    };
+}
+
+static void ux_assets_free(void *state)
+{
+    struct ux_assets *ax = state;
+    ux_assets_flush_ui_cfg(ax, true);
+    ux_assets_preview_reset(ax);
+    ux_assets_libs_free(ax);
+    ui_modal_free(&ax->ui.tags.modal);
+    assets_query_res_free(&ax->res);
+    assets_db_free(ax->db);
+    strbuf_free(&ax->search_last);
+    ux_assets_filter_free(&ax->packs);
+    ux_assets_filter_free(&ax->tags_f);
+    ui_panel_free(ax->ui.panel);
+    mem_free(ax);
+}
+
+static void ux_assets_show(void *state)
+{
+    struct ux_assets *ax = state;
+    (void) ux_assets_poll_db(ax);
+    ux_assets_preview_reset(ax);
+    ux_assets_refresh(ax);
+}
+
+static void ux_assets_hide(void *state)
+{
+    struct ux_assets *ax = state;
+    ux_assets_flush_ui_cfg(ax, true);
+    ux_assets_close_popups(ax);
+    ui_panel_resize(ax->ui.panel, make_dim(ux_assets_width, 0));
+    ui_tooltip_unset();
+}
+
+
+// -----------------------------------------------------------------------------
+// event, render, elem, & db accessors
+// -----------------------------------------------------------------------------
+
+static void ux_assets_event_filters(struct ux_assets *ax)
+{
+    (void) ui_input_event(&ax->ui.search);
+    if (!str_eq(strbuf_str(&ax->ui.search.buf), strbuf_str(&ax->search_last))) {
+        ax->query_dirty = true;
+        ax->ui_cfg_dirty = true;
+    }
+
+    if (ui_button_event(&ax->ui.rescan)) ux_assets_rescan(ax);
+    if (ui_button_event(&ax->ui.libs_btn)) ux_assets_libs_open(ax);
+
+    for (size_t i = 0; i < array_len(ax->ui.kinds); ++i) {
+        if (!ui_button_event(&ax->ui.kinds[i])) continue;
+        if (ax->query_opts.kind != ux_assets_kind_btns[i].kind) {
+            ax->query_opts.kind = ux_assets_kind_btns[i].kind;
+            ax->ui_cfg_dirty = true;
+        }
+        ux_assets_sync_filter_widgets(ax);
+        ax->query_dirty = true;
+    }
+
+    if (ui_button_event(&ax->ui.fav_only)) {
+        ax->query_opts.favorites_only = ui_button_checked(&ax->ui.fav_only);
+        ax->query_dirty = true;
+        ax->ui_cfg_dirty = true;
+    }
+    if (ui_button_event(&ax->ui.color_only)) {
+        ax->query_opts.colorable_only = ui_button_checked(&ax->ui.color_only);
+        ax->query_dirty = true;
+        ax->ui_cfg_dirty = true;
+    }
+
+    if (ui_slider_event(&ax->ui.fuzzy)) {
+        float thr = (float) (ui_slider_value(&ax->ui.fuzzy) / 100.0);
+        ax->query_opts.fuzzy_threshold = locus_bound(thr, assets_fuzzy_min, 1.0f);
+        ax->query_dirty = true;
+        ax->ui_cfg_dirty = true;
+    }
+
+    if (ui_slider_event(&ax->ui.tile_sz)) {
+        unit sz = (unit) llround(ui_slider_value(&ax->ui.tile_sz));
+        ui_tile_grid_set_tile_size(&ax->ui.grid, sz);
+        assets_db_set_tile_size(ax->db, sz);
+        ax->last_gen = assets_db_gen(ax->db);
+        ux_assets_bump_vgen(ax);
+    }
+
+    ux_assets_event_filter_sections(ax);
+}
+
+static void ux_assets_poll_cmds(struct ux_assets *ax)
+{
+    ui_cmd_t cmd = ui_cmd_poll_scope(ux_scope_assets);
+    switch (cmd)
+    {
+    case ux_cmd_assets_search: {
+        ui_input_focus(&ax->ui.search);
+        ui_input_select_all(&ax->ui.search);
+        break;
+    }
+    case ux_cmd_assets_libraries: { ux_assets_libs_open(ax); break; }
+    case ux_cmd_assets_rescan:    { ux_assets_rescan(ax); break; }
+    case ux_cmd_assets_favorite:  {
+        ux_assets_toggle_favorite(ax, ui_tile_grid_selected(&ax->ui.grid));
+        break;
+    }
+    default: { break; }
+    }
+}
+
+static void ux_assets_event(void *state)
+{
+    struct ux_assets *ax = state;
+
+    (void) ux_assets_poll_db(ax);
+    ux_assets_poll_menu(ax);
+    ux_assets_event_filters(ax);
+
+    (void) ui_tile_grid_event(&ax->ui.grid);
+    if (ax->ui.grid.scroll.y.off != ax->last_scroll_y) {
+        ax->last_scroll_y = ax->ui.grid.scroll.y.off;
+        ux_assets_bump_vgen(ax);
+    }
+
+    asset_id ctx_id = ui_tile_grid_context_id(&ax->ui.grid);
+    if (ctx_id) ux_assets_open_menu(ax, ctx_id);
+
+    ux_assets_poll_cmds(ax);
+
+    if (ax->packs_dirty) {
+        ux_assets_sync_packs(ax);
+        ux_assets_sync_tags(ax);
+        ax->packs_dirty = false;
+    }
+    if (ax->query_dirty) ux_assets_run_query(ax);
+    ux_assets_flush_ui_cfg(ax, false);
+    ux_assets_update_progress(ax);
+    ux_assets_preview_update(ax);
+}
+
+static void ux_assets_layout(void *state, struct rect area)
+{
+    struct ux_assets *ax = state;
+    ux_assets_apply_filter_splits(ax, ui_panel_content_rect(ax->ui.panel, area).h, false);
+}
+
+static void ux_assets_render(void *state, struct rect)
+{
+    ux_assets_preview_render((struct ux_assets *) state);
+}
+
+static struct rect ux_assets_elem(void *state, struct str elem)
+{
+    const struct ux_assets *ax = state;
+
+    if (str_eq(elem, str_lit("preview_popover")))
+        return ux_assets_preview_rect(ax);
+    if (str_eq(elem, str_lit("menu")))
+        return ux_assets_owns_menu(ax) ? ui_menu_rect(0) : rect_nil();
+
+    struct rect r = ui_modal_elem(&ax->ui.tags.modal, elem);
+    if (!rect_is_nil(r)) return r;
+
+    if (ux_assets_libs_is_open(ax)) {
+        r = ux_assets_libs_elem(ax, elem);
+        if (!rect_is_nil(r)) return r;
+    }
+
+    return rect_nil();
+}
+
+static void ux_assets_elem_list(void *state, ui_id_arr *out)
+{
+    struct ux_assets *ax = state;
+    static const char *const extras[] = { "preview_popover", "menu" };
+
+    for (size_t i = 0; i < array_len(extras); ++i) {
+        struct rect r = ux_assets_elem(ax, make_str_cstr(extras[i]));
+        if (r.w > 0 && r.h > 0) arr_push(out, extras[i]);
+    }
+    ui_modal_list_ids(&ax->ui.tags.modal, out);
+    ux_assets_libs_elem_list(ax, out);
+}
+
+struct assets_db *ux_assets_db(void)
+{
+    struct ux_assets *ax = ux_state(ux_view_assets);
+    return ax ? ax->db : nullptr;
+}
+
+void ux_assets_set_db(struct assets_db *owned)
+{
+    struct ux_assets *ax = ux_state(ux_view_assets);
+    assert(ax);
+
+    ux_assets_close_popups(ax);
+
+    assets_query_res_free(&ax->res);
+    assets_db_free(ax->db);
+    ax->db = owned ? owned : assets_db_alloc((struct assets_db_opts) { .no_default_root = true });
+
+    ui_input_clear(&ax->ui.search);
+    ux_assets_restore_ui_cfg(ax);
+    ui_tile_grid_deselect(&ax->ui.grid);
+    ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
+    ax->last_scroll_y = 0;
+
+    ux_assets_sync_tile_size(ax);
+    ux_assets_refresh(ax);
+}

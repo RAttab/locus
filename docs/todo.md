@@ -20,10 +20,11 @@ section when empty). Tasks are tagged by execution tier (see
 
 ## Backlog
 
-- **User config & window state persistence (`~/.locus/config`)**: Save and
-  restore window position, size, maximized/windowed state, and monitor across
-  sessions using `utils/config` so Locus re-opens where it was last closed
-  (with safe clamping when monitors change).
+- **Code formatting guidelines (`docs/style.md`)**: Audit and expand the
+  formatting rules in [`docs/style.md`](style.md) (wrapping, spacing, alignment,
+  bracing, declarations, comments, and GLSL formatting) and run a consistency
+  pass across `src/`, `test/`, and `res/shaders/` (evaluating automated check
+  tooling if helpful).
 - **Spatial index (`qtree`)**: Repair or rewrite uncompiled
   `src/utils/qtree.{h,c}` around the new coordinate system with isolated unit
   tests.

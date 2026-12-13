@@ -8,22 +8,26 @@
 // internal helpers
 // -----------------------------------------------------------------------------
 
-static void assets_strbuf_arr_free(assets_strbuf_arr *a)
+static bool assets_cfg_read_ui(struct reader *in, struct assets_ui_cfg *ui);
+static void assets_cfg_write_ui(struct writer *w, const struct assets_ui_cfg *ui);
+
+static bool assets_norm_root_path(struct str raw, struct strbuf *out)
 {
-    for (size_t i = 0; i < a->len; ++i)
-        strbuf_free(&a->v[i]);
-    arr_free(a);
+    strbuf_clear(out);
+    locus_cleanup(strbuf_free) struct strbuf exp = {0};
+    bool ok = path_expand_home(&exp, raw);
+    path_normalize(out, ok ? strbuf_str(&exp) : raw);
+    return ok;
 }
 
-static struct assets_root_cfg assets_root_cfg_clone(
-        const struct assets_root_cfg *r, bool implicit)
+static struct assets_root_cfg assets_root_cfg_clone(const struct assets_root_cfg *r)
 {
     return (struct assets_root_cfg) {
         .id = strbuf_clone(&r->id),
         .path = strbuf_clone(&r->path),
         .default_kind = r->default_kind,
         .enabled = r->enabled,
-        .implicit = implicit,
+        .implicit = r->implicit,
     };
 }
 
@@ -39,8 +43,64 @@ static void assets_user_tag_cfg_free(struct assets_user_tag_cfg *u)
 {
     if (!u) return;
     strbuf_free(&u->uri);
-    assets_strbuf_arr_free(&u->tags);
+    strbuf_arr_free(&u->tags);
     *u = (struct assets_user_tag_cfg) {0};
+}
+
+static void assets_cfg_push_unique_tag(strbuf_arr *dst, struct str raw)
+{
+    struct str t = str_trim(raw);
+    if (!str_empty(t)) (void) strbuf_arr_push_unique(dst, t, true);
+}
+
+static bool assets_cfg_toggle_str(strbuf_arr *list, struct str item, bool ci)
+{
+    if (ci) item = str_trim(item);
+    if (str_empty(item)) return false;
+
+    size_t ix = strbuf_arr_find(list, item, ci);
+    if (ix != SIZE_MAX) {
+        strbuf_arr_erase(list, ix);
+        return false;
+    }
+
+    arr_push(list, strbuf_from(item));
+    return true;
+}
+
+static void assets_cfg_apply_user_tags(
+        struct assets_cfg *cfg, asset_id id, struct str uri, strbuf_arr *clean)
+{
+    assert(cfg && id != asset_id_nil);
+    struct htable_ret r = htable_get(&cfg->user_tag_map, id);
+    if (!clean->len) {
+        if (!r.ok) return;
+        size_t ix = (size_t) (r.value - 1U);
+        assets_user_tag_cfg_free(&cfg->user_tags.v[ix]);
+        (void) htable_del(&cfg->user_tag_map, id);
+        arr_erase(&cfg->user_tags, ix);
+        for (size_t i = ix; i < cfg->user_tags.len; ++i)
+            (void) htable_xchg(&cfg->user_tag_map, cfg->user_tags.v[i].id, i + 1U);
+        return;
+    }
+
+    if (r.ok) {
+        struct assets_user_tag_cfg *u = &cfg->user_tags.v[r.value - 1U];
+        if (!str_empty(uri)) strbuf_set(&u->uri, uri);
+        strbuf_arr_free(&u->tags);
+        u->tags = *clean;
+        *clean = (strbuf_arr) {0};
+        return;
+    }
+
+    struct assets_user_tag_cfg entry = {
+        .id = id,
+        .uri = strbuf_from(uri),
+        .tags = *clean,
+    };
+    *clean = (strbuf_arr) {0};
+    arr_push(&cfg->user_tags, entry);
+    (void) htable_put(&cfg->user_tag_map, id, cfg->user_tags.len);
 }
 
 static size_t assets_cfg_find_root(const struct assets_cfg *cfg, struct str id)
@@ -56,7 +116,7 @@ static void assets_cfg_upsert_root(
 {
     size_t ix = assets_cfg_find_root(cfg, strbuf_str(&root->id));
     if (ix == SIZE_MAX) {
-        arr_push(&cfg->roots, assets_root_cfg_clone(root, root->implicit));
+        arr_push(&cfg->roots, assets_root_cfg_clone(root));
         return;
     }
 
@@ -86,13 +146,43 @@ static void assets_cfg_preserve_implicit(
     if (dst->roots.len)
         memmove(dst->roots.v + 1, dst->roots.v, dst->roots.len * sizeof(*dst->roots.v));
     dst->roots.len++;
-    dst->roots.v[0] = assets_root_cfg_clone(imp, true);
+    dst->roots.v[0] = assets_root_cfg_clone(imp);
 }
 
 
 // -----------------------------------------------------------------------------
 // reader
 // -----------------------------------------------------------------------------
+
+static bool assets_cfg_read_str_list(struct reader *in, strbuf_arr *dst, bool ci)
+{
+    locus_cleanup(strbuf_free) struct strbuf item = {0};
+    while (reader_more(in)) {
+        if (!reader_str(in, &item)) return false;
+        struct str s = ci ? str_trim(strbuf_str(&item)) : strbuf_str(&item);
+        if (!str_empty(s)) (void) strbuf_arr_push_unique(dst, s, ci);
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
+static bool assets_cfg_read_kind(
+        struct reader *in, const char *ctx, enum asset_kind *out)
+{
+    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
+    struct str kind_str = {0};
+    if (!reader_sym_or_str(in, &kind_str, &scratch) || !reader_close(in))
+        return false;
+
+    enum asset_kind kind = asset_kind_parse(kind_str);
+    if (kind == asset_kind_nil
+     && !str_eq_ci(kind_str, str_lit("nil"))
+     && !str_eq_ci(kind_str, str_lit("pack"))) {
+        reader_errf(in, "invalid %s kind '%.*s'", ctx, str_fmt_n(kind_str, 64));
+        return false;
+    }
+    *out = kind;
+    return true;
+}
 
 static bool assets_cfg_read_root_field(
         struct reader *in, struct str key, struct assets_root_cfg *root)
@@ -103,20 +193,8 @@ static bool assets_cfg_read_root_field(
         return reader_str(in, &root->path) && reader_close(in);
     if (str_eq(key, str_lit("enabled")))
         return reader_bool(in, &root->enabled) && reader_close(in);
-
-    if (str_eq(key, str_lit("kind"))) {
-        locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-        struct str kind_str = {0};
-        if (!reader_sym_or_str(in, &kind_str, &scratch) || !reader_close(in))
-            return false;
-        enum asset_kind kind = asset_kind_parse(kind_str);
-        if (kind == asset_kind_nil && !str_eq_ci(kind_str, str_lit("nil"))) {
-            reader_errf(in, "invalid root kind '%.*s'", str_fmt_n(kind_str, 64));
-            return false;
-        }
-        root->default_kind = kind;
-        return true;
-    }
+    if (str_eq(key, str_lit("kind")))
+        return assets_cfg_read_kind(in, "root", &root->default_kind);
 
     return reader_skip_rest(in) && reader_close(in);
 }
@@ -153,17 +231,6 @@ static bool assets_cfg_read_roots(struct reader *in, struct assets_cfg *cfg)
     return reader_ok(in) && reader_close(in);
 }
 
-static bool assets_cfg_read_disabled(struct reader *in, struct assets_cfg *cfg)
-{
-    locus_cleanup(strbuf_free) struct strbuf pack = {0};
-    while (reader_more(in)) {
-        if (!reader_str(in, &pack)) return false;
-        if (!strbuf_empty(&pack))
-            assets_cfg_set_pack_disabled(cfg, strbuf_str(&pack), true);
-    }
-    return reader_ok(in) && reader_close(in);
-}
-
 static bool assets_cfg_read_favorites(struct reader *in, struct assets_cfg *cfg)
 {
     locus_cleanup(strbuf_free) struct strbuf uri = {0};
@@ -194,21 +261,16 @@ static bool assets_cfg_read_asset_tags(struct reader *in, struct assets_cfg *cfg
         return false;
     }
 
-    locus_cleanup(assets_strbuf_arr_free) assets_strbuf_arr bufs = {0};
+    locus_cleanup(strbuf_arr_free) strbuf_arr clean = {0};
     locus_cleanup(strbuf_free) struct strbuf tag = {0};
     while (reader_more(in)) {
         if (!reader_str(in, &tag)) return false;
-        if (!strbuf_empty(&tag)) arr_push(&bufs, strbuf_clone(&tag));
+        assets_cfg_push_unique_tag(&clean, strbuf_str(&tag));
     }
     if (!reader_ok(in) || !reader_close(in)) return false;
 
-    locus_cleanup(arr_cleanup) arr(struct str) views = {0};
-    arr_reserve(&views, bufs.len);
-    for (size_t i = 0; i < bufs.len; ++i)
-        arr_push(&views, strbuf_str(&bufs.v[i]));
-
     struct str u = strbuf_str(&uri);
-    assets_cfg_set_user_tags(cfg, assets_uri_id(u), u, views.v, views.len);
+    assets_cfg_apply_user_tags(cfg, assets_uri_id(u), u, &clean);
     return true;
 }
 
@@ -249,9 +311,15 @@ static bool assets_cfg_read_assets_key(
         return true;
     }
     if (str_eq(key, str_lit("roots"))) return assets_cfg_read_roots(in, cfg);
-    if (str_eq(key, str_lit("disabled_packs"))) return assets_cfg_read_disabled(in, cfg);
+    if (str_eq(key, str_lit("disabled_packs")))
+        return assets_cfg_read_str_list(in, &cfg->disabled_packs, false);
     if (str_eq(key, str_lit("favorites"))) return assets_cfg_read_favorites(in, cfg);
+    if (str_eq(key, str_lit("favorite_packs")))
+        return assets_cfg_read_str_list(in, &cfg->favorite_packs, false);
+    if (str_eq(key, str_lit("favorite_tags")))
+        return assets_cfg_read_str_list(in, &cfg->favorite_tags, true);
     if (str_eq(key, str_lit("user_tags"))) return assets_cfg_read_user_tags(in, cfg);
+    if (str_eq(key, str_lit("ui"))) return assets_cfg_read_ui(in, &cfg->ui);
 
     return reader_skip_rest(in) && reader_close(in);
 }
@@ -292,6 +360,17 @@ static bool assets_cfg_load_reader(struct assets_cfg *cfg, struct reader *in)
 // writer
 // -----------------------------------------------------------------------------
 
+static void assets_cfg_write_str_list(
+        struct writer *w, const char *key, const strbuf_arr *list)
+{
+    if (!list->len) return;
+    writer_open_nl(w);
+    writer_sym_cstr(w, key);
+    for (size_t i = 0; i < list->len; ++i)
+        writer_str(w, strbuf_str(&list->v[i]));
+    writer_close(w);
+}
+
 static void assets_cfg_write_body(const struct assets_cfg *cfg, struct writer *w)
 {
     writer_open_form(w, "assets");
@@ -307,28 +386,17 @@ static void assets_cfg_write_body(const struct assets_cfg *cfg, struct writer *w
             writer_sym_cstr(w, "root");
             writer_field_str(w, "id", strbuf_str(&r->id));
             writer_field_str(w, "path", strbuf_str(&r->path));
-            writer_field_sym(w, "kind", make_str_cstr(asset_kind_str(r->default_kind)));
+            writer_field_sym(w, "kind", asset_kind_str(r->default_kind));
             writer_field_bool(w, "enabled", r->enabled);
             writer_close_nl(w);
         }
         writer_close_nl(w);
     }
 
-    if (cfg->disabled_packs.len) {
-        writer_open_nl(w);
-        writer_sym_cstr(w, "disabled_packs");
-        for (size_t i = 0; i < cfg->disabled_packs.len; ++i)
-            writer_str(w, strbuf_str(&cfg->disabled_packs.v[i]));
-        writer_close(w);
-    }
-
-    if (cfg->favorite_uris.len) {
-        writer_open_nl(w);
-        writer_sym_cstr(w, "favorites");
-        for (size_t i = 0; i < cfg->favorite_uris.len; ++i)
-            writer_str(w, strbuf_str(&cfg->favorite_uris.v[i]));
-        writer_close(w);
-    }
+    assets_cfg_write_str_list(w, "disabled_packs", &cfg->disabled_packs);
+    assets_cfg_write_str_list(w, "favorites", &cfg->favorite_uris);
+    assets_cfg_write_str_list(w, "favorite_packs", &cfg->favorite_packs);
+    assets_cfg_write_str_list(w, "favorite_tags", &cfg->favorite_tags);
 
     if (cfg->user_tags.len) {
         writer_open_nl(w);
@@ -345,6 +413,7 @@ static void assets_cfg_write_body(const struct assets_cfg *cfg, struct writer *w
         writer_close_nl(w);
     }
 
+    assets_cfg_write_ui(w, &cfg->ui);
     writer_close_nl(w);
 }
 
@@ -362,7 +431,7 @@ void assets_cfg_init(struct assets_cfg *cfg, struct str default_root)
         struct assets_root_cfg root = {
             .id = strbuf_from(str_lit("default")),
             .path = strbuf_from(default_root),
-            .default_kind = asset_kind_object,
+            .default_kind = asset_kind_nil,
             .enabled = true,
             .implicit = true,
         };
@@ -378,8 +447,10 @@ void assets_cfg_free(struct assets_cfg *cfg)
         assets_root_cfg_free(&cfg->roots.v[i]);
     arr_free(&cfg->roots);
 
-    assets_strbuf_arr_free(&cfg->disabled_packs);
-    assets_strbuf_arr_free(&cfg->favorite_uris);
+    strbuf_arr_free(&cfg->disabled_packs);
+    strbuf_arr_free(&cfg->favorite_uris);
+    strbuf_arr_free(&cfg->favorite_packs);
+    strbuf_arr_free(&cfg->favorite_tags);
 
     hset_free(cfg->favorites);
 
@@ -388,6 +459,7 @@ void assets_cfg_free(struct assets_cfg *cfg)
     arr_free(&cfg->user_tags);
 
     htable_free(&cfg->user_tag_map);
+    assets_ui_cfg_free(&cfg->ui);
     *cfg = (struct assets_cfg) {0};
 }
 
@@ -457,21 +529,10 @@ bool assets_cfg_save_mem(const struct assets_cfg *cfg, struct strbuf *out)
     return config_commit(&c);
 }
 
-static size_t assets_cfg_find_disabled_pack(
-        const struct assets_cfg *cfg, struct str pack_id)
-{
-    if (str_empty(pack_id)) return SIZE_MAX;
-    for (size_t i = 0; i < cfg->disabled_packs.len; ++i) {
-        if (str_eq(strbuf_str(&cfg->disabled_packs.v[i]), pack_id))
-            return i;
-    }
-    return SIZE_MAX;
-}
-
 bool assets_cfg_is_pack_disabled(const struct assets_cfg *cfg, struct str pack_id)
 {
     assert(cfg);
-    return assets_cfg_find_disabled_pack(cfg, pack_id) != SIZE_MAX;
+    return !str_empty(pack_id) && strbuf_arr_find(&cfg->disabled_packs, pack_id, false) != SIZE_MAX;
 }
 
 void assets_cfg_set_pack_disabled(
@@ -480,14 +541,11 @@ void assets_cfg_set_pack_disabled(
     assert(cfg);
     if (str_empty(pack_id)) return;
 
-    size_t ix = assets_cfg_find_disabled_pack(cfg, pack_id);
-    if (disabled && ix == SIZE_MAX) {
+    size_t ix = strbuf_arr_find(&cfg->disabled_packs, pack_id, false);
+    if (disabled && ix == SIZE_MAX)
         arr_push(&cfg->disabled_packs, strbuf_from(pack_id));
-    }
-    else if (!disabled && ix != SIZE_MAX) {
-        strbuf_free(&cfg->disabled_packs.v[ix]);
-        arr_erase(&cfg->disabled_packs, ix);
-    }
+    else if (!disabled && ix != SIZE_MAX)
+        strbuf_arr_erase(&cfg->disabled_packs, ix);
 }
 
 bool assets_cfg_toggle_favorite(struct assets_cfg *cfg, asset_id id, struct str uri)
@@ -498,8 +556,7 @@ bool assets_cfg_toggle_favorite(struct assets_cfg *cfg, asset_id id, struct str 
         (void) hset_del(cfg->favorites, id);
         for (size_t i = 0; i < cfg->favorite_uris.len; ++i) {
             if (assets_uri_id(strbuf_str(&cfg->favorite_uris.v[i])) == id) {
-                strbuf_free(&cfg->favorite_uris.v[i]);
-                arr_erase(&cfg->favorite_uris, i);
+                strbuf_arr_erase(&cfg->favorite_uris, i);
                 break;
             }
         }
@@ -511,49 +568,39 @@ bool assets_cfg_toggle_favorite(struct assets_cfg *cfg, asset_id id, struct str 
     return true;
 }
 
+bool assets_cfg_is_favorite_pack(const struct assets_cfg *cfg, struct str pack_id)
+{
+    assert(cfg);
+    return !str_empty(pack_id) && strbuf_arr_find(&cfg->favorite_packs, pack_id, false) != SIZE_MAX;
+}
+
+bool assets_cfg_toggle_favorite_pack(struct assets_cfg *cfg, struct str pack_id)
+{
+    assert(cfg);
+    return assets_cfg_toggle_str(&cfg->favorite_packs, pack_id, false);
+}
+
+bool assets_cfg_is_favorite_tag(const struct assets_cfg *cfg, struct str tag)
+{
+    assert(cfg);
+    tag = str_trim(tag);
+    return !str_empty(tag) && strbuf_arr_find(&cfg->favorite_tags, tag, true) != SIZE_MAX;
+}
+
+bool assets_cfg_toggle_favorite_tag(struct assets_cfg *cfg, struct str tag)
+{
+    assert(cfg);
+    return assets_cfg_toggle_str(&cfg->favorite_tags, tag, true);
+}
+
 void assets_cfg_set_user_tags(
         struct assets_cfg *cfg, asset_id id, struct str uri, const struct str *tags, size_t len)
 {
     assert(cfg && id != asset_id_nil);
 
-    locus_cleanup(assets_strbuf_arr_free) assets_strbuf_arr clean = {0};
-    for (size_t i = 0; i < len; ++i) {
-        struct str t = str_trim(tags[i]);
-        if (str_empty(t)) continue;
-        bool dup = false;
-        for (size_t j = 0; j < clean.len; ++j) {
-            if (str_eq(strbuf_str(&clean.v[j]), t)) { dup = true; break; }
-        }
-        if (!dup) arr_push(&clean, strbuf_from(t));
-    }
+    locus_cleanup(strbuf_arr_free) strbuf_arr clean = {0};
+    for (size_t i = 0; i < len; ++i)
+        assets_cfg_push_unique_tag(&clean, tags[i]);
 
-    struct htable_ret r = htable_get(&cfg->user_tag_map, id);
-    if (!clean.len) {
-        if (!r.ok) return;
-        size_t ix = (size_t) (r.value - 1U);
-        assets_user_tag_cfg_free(&cfg->user_tags.v[ix]);
-        (void) htable_del(&cfg->user_tag_map, id);
-        arr_erase(&cfg->user_tags, ix);
-        for (size_t i = ix; i < cfg->user_tags.len; ++i)
-            (void) htable_xchg(&cfg->user_tag_map, cfg->user_tags.v[i].id, i + 1U);
-        return;
-    }
-
-    if (r.ok) {
-        struct assets_user_tag_cfg *u = &cfg->user_tags.v[r.value - 1U];
-        if (!str_empty(uri)) strbuf_set(&u->uri, uri);
-        assets_strbuf_arr_free(&u->tags);
-        u->tags = clean;
-        clean = (typeof(clean)) {0};
-        return;
-    }
-
-    struct assets_user_tag_cfg entry = {
-        .id = id,
-        .uri = strbuf_from(uri),
-        .tags = clean,
-    };
-    clean = (typeof(clean)) {0};
-    arr_push(&cfg->user_tags, entry);
-    (void) htable_put(&cfg->user_tag_map, id, cfg->user_tags.len);
+    assets_cfg_apply_user_tags(cfg, id, uri, &clean);
 }

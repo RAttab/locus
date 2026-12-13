@@ -82,3 +82,287 @@ void worker_free(struct worker *w)
     worker_cancel(w);
     worker_join(w);
 }
+
+
+// -----------------------------------------------------------------------------
+// mutex guard
+// -----------------------------------------------------------------------------
+
+static inline pthread_mutex_t *mutex_guard_lock(pthread_mutex_t *mu)
+{
+    int err = pthread_mutex_lock(mu);
+    if (err) fail_posix(err, "unable to lock mutex");
+    return mu;
+}
+
+static inline void mutex_guard_unlock(pthread_mutex_t **mu)
+{
+    if (!mu || !*mu) return;
+    int err = pthread_mutex_unlock(*mu);
+    if (err) err_posix(err, "unable to unlock mutex");
+}
+
+#define mutex_guard(lock) \
+    locus_cleanup(mutex_guard_unlock) pthread_mutex_t *locus_unique(mu) = mutex_guard_lock(lock)
+
+
+// -----------------------------------------------------------------------------
+// worker_pool
+// -----------------------------------------------------------------------------
+
+constexpr size_t worker_pool_default_threads = 2;
+
+struct worker_pool_q
+{
+    arr(void *) items;
+    size_t head;
+};
+
+struct worker_pool
+{
+    worker_pool_fn run;
+    worker_pool_drop_fn drop_job;
+    worker_pool_drop_fn drop_result;
+    void *ctx;
+
+    size_t thread_count;
+    size_t started;
+    pthread_t *threads;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    bool stop;
+
+    struct worker_pool_q jobs[worker_prio_len];
+    struct worker_pool_q done;
+};
+
+static size_t worker_pool_q_len(const struct worker_pool_q *q)
+{
+    return q->items.len - q->head;
+}
+
+static bool worker_pool_q_empty(const struct worker_pool_q *q)
+{
+    return q->head >= q->items.len;
+}
+
+static bool worker_pool_q_pop(struct worker_pool_q *q, void **out)
+{
+    if (q->head >= q->items.len) return false;
+    *out = q->items.v[q->head++];
+    if (q->head == q->items.len) {
+        q->items.len = 0;
+        q->head = 0;
+        return true;
+    }
+    if (q->head >= 32U && q->head * 2U >= q->items.len) {
+        size_t rem = q->items.len - q->head;
+        memmove(q->items.v, q->items.v + q->head, rem * sizeof(*q->items.v));
+        q->items.len = rem;
+        q->head = 0;
+    }
+    return true;
+}
+
+static void worker_pool_q_drain(
+        struct worker_pool_q *q, worker_pool_drop_fn drop, void *ctx)
+{
+    if (drop) {
+        for (size_t i = q->head; i < q->items.len; ++i)
+            drop(q->items.v[i], ctx);
+    }
+    arr_clear(&q->items);
+    q->head = 0;
+}
+
+static bool worker_pool_has_job_locked(const struct worker_pool *p)
+{
+    for (size_t i = 0; i < worker_prio_len; ++i) {
+        if (!worker_pool_q_empty(&p->jobs[i])) return true;
+    }
+    return false;
+}
+
+static bool worker_pool_pop_job_locked(struct worker_pool *p, void **job_out)
+{
+    for (size_t i = worker_prio_len; i-- > 0;) {
+        if (worker_pool_q_pop(&p->jobs[i], job_out)) return true;
+    }
+    return false;
+}
+
+static void *worker_pool_entry(void *arg)
+{
+    struct worker_pool *p = arg;
+
+    for (;;) {
+        void *job = nullptr;
+        {
+            mutex_guard(&p->mu);
+            while (!p->stop && !worker_pool_has_job_locked(p))
+                pthread_cond_wait(&p->cv, &p->mu);
+            if (p->stop) break;
+            if (!worker_pool_pop_job_locked(p, &job)) continue;
+        }
+
+        void *res = p->run(job, p->ctx);
+        if (!res) continue;
+
+        bool stopped = false;
+        {
+            mutex_guard(&p->mu);
+            if (p->stop) stopped = true;
+            else arr_push(&p->done.items, res);
+        }
+        if (stopped) {
+            if (p->drop_result) p->drop_result(res, p->ctx);
+            break;
+        }
+        engine_redraw();
+    }
+
+    return nullptr;
+}
+
+static void worker_pool_start_locked(struct worker_pool *p)
+{
+    if (p->started) return;
+    for (size_t i = 0; i < p->thread_count; ++i) {
+        int err = pthread_create(&p->threads[i], nullptr, &worker_pool_entry, p);
+        if (err) fail_posix(err, "unable to spawn worker pool thread");
+        p->started++;
+    }
+}
+
+struct worker_pool *worker_pool_alloc(struct worker_pool_opts opts)
+{
+    assert(opts.run);
+
+    struct worker_pool *p = mem_alloc_t(p);
+    p->run = opts.run;
+    p->drop_job = opts.drop_job;
+    p->drop_result = opts.drop_result;
+    p->ctx = opts.ctx;
+    p->thread_count = opts.threads ? opts.threads : worker_pool_default_threads;
+    p->threads = mem_array_alloc_t(*p->threads, p->thread_count);
+
+    int err = pthread_mutex_init(&p->mu, nullptr);
+    if (err) fail_posix(err, "unable to init worker pool mutex");
+    err = pthread_cond_init(&p->cv, nullptr);
+    if (err) fail_posix(err, "unable to init worker pool condvar");
+
+    if (!opts.lazy) {
+        mutex_guard(&p->mu);
+        worker_pool_start_locked(p);
+    }
+
+    return p;
+}
+
+void worker_pool_push(struct worker_pool *p, enum worker_prio prio, void *job)
+{
+    assert(p && prio < worker_prio_len);
+
+    {
+        mutex_guard(&p->mu);
+        worker_pool_start_locked(p);
+        arr_push(&p->jobs[prio].items, job);
+        pthread_cond_signal(&p->cv);
+    }
+}
+
+void worker_pool_filter(
+        struct worker_pool *p, enum worker_prio prio,
+        worker_pool_keep_fn keep, void *keep_ctx)
+{
+    assert(p && prio < worker_prio_len && keep);
+
+    locus_cleanup(arr_cleanup) arr(void *) dropped = {0};
+
+    {
+        mutex_guard(&p->mu);
+        struct worker_pool_q *q = &p->jobs[prio];
+        size_t write = 0;
+        for (size_t i = q->head; i < q->items.len; ++i) {
+            void *job = q->items.v[i];
+            if (!keep(job, keep_ctx)) {
+                arr_push(&dropped, job);
+                continue;
+            }
+            if (write != i) q->items.v[write] = job;
+            write++;
+        }
+        q->items.len = write;
+        q->head = 0;
+    }
+
+    if (p->drop_job) {
+        for (size_t i = 0; i < dropped.len; ++i)
+            p->drop_job(dropped.v[i], p->ctx);
+    }
+}
+
+size_t worker_pool_poll(struct worker_pool *p, void **out, size_t cap)
+{
+    assert(p);
+    if (!cap) return 0;
+    assert(out);
+
+    size_t n = 0;
+    {
+        mutex_guard(&p->mu);
+        while (n < cap && worker_pool_q_pop(&p->done, &out[n]))
+            n++;
+    }
+    return n;
+}
+
+size_t worker_pool_pending(struct worker_pool *p)
+{
+    assert(p);
+    size_t n = 0;
+    {
+        mutex_guard(&p->mu);
+        n = worker_pool_q_len(&p->done);
+    }
+    return n;
+}
+
+void worker_pool_stop(struct worker_pool *p)
+{
+    if (!p) return;
+
+    if (p->started) {
+        {
+            mutex_guard(&p->mu);
+            p->stop = true;
+            pthread_cond_broadcast(&p->cv);
+        }
+
+        for (size_t i = 0; i < p->started; ++i) {
+            int err = pthread_join(p->threads[i], nullptr);
+            if (err) err_posix(err, "unable to join worker pool thread");
+        }
+        p->started = 0;
+        p->stop = false;
+    }
+
+    for (size_t i = 0; i < worker_prio_len; ++i)
+        worker_pool_q_drain(&p->jobs[i], p->drop_job, p->ctx);
+    worker_pool_q_drain(&p->done, p->drop_result, p->ctx);
+}
+
+void worker_pool_free(struct worker_pool *p)
+{
+    if (!p) return;
+
+    worker_pool_stop(p);
+    for (size_t i = 0; i < worker_prio_len; ++i)
+        arr_free(&p->jobs[i].items);
+    arr_free(&p->done.items);
+
+    pthread_cond_destroy(&p->cv);
+    pthread_mutex_destroy(&p->mu);
+    mem_free(p->threads);
+    mem_free(p);
+}

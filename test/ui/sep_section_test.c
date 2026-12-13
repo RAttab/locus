@@ -141,6 +141,15 @@ static void t_sep_section_toggle_and_layout(void)
     expect(ui_layout_focus_cycle(&p->layout, &sec.w, false, &next));
     expect_eq(next, &inside.w);
 
+    // Active state toggles cleanly and renders accented header without crashing.
+    expect(!sec.active);
+    ui_section_set_active(&sec, true);
+    expect(sec.active);
+    ui_panel_render(p, make_rect(0, 0, 220, 200));
+    ui_test_check_render_flush(test_loc_here());
+    ui_section_set_active(&sec, false);
+    expect(!sec.active);
+
     // Disabled section ignores click and keys.
     ui_widget_disable(&sec.w);
     ev_inject_mouse(hdr_mid, true);

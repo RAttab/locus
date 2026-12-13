@@ -137,6 +137,49 @@ static void t_str_prefix_suffix(void)
     expect(!str_ends_with(str_lit("foobar"), str_lit("foo")));
 }
 
+static void t_str_osa_dist(void)
+{
+    expect_eq(str_osa_dist_ci(str_nil(), str_nil(), 2), 0U);
+    expect_eq(str_osa_dist_ci(str_lit("abc"), str_nil(), 3), 3U);
+    expect_eq(str_osa_dist_ci(str_lit("abc"), str_nil(), 2), 3U);
+    expect_eq(str_osa_dist_ci(str_lit("Chair"), str_lit("chair"), 0), 0U);
+    expect_eq(str_osa_dist_ci(str_lit("Chair"), str_lit("chari"), 0), 1U);
+
+    // Insert, delete, substitute, and adjacent transposition all cost 1.
+    expect_eq(str_osa_dist_ci(str_lit("chair"), str_lit("chari"), 1), 1U);
+    expect_eq(str_osa_dist_ci(str_lit("brazier"), str_lit("brazeir"), 1), 1U);
+    expect_eq(str_osa_dist_ci(str_lit("barrel"), str_lit("barel"), 1), 1U);
+    expect_eq(str_osa_dist_ci(str_lit("barrel"), str_lit("barrell"), 1), 1U);
+    expect_eq(str_osa_dist_ci(str_lit("torch"), str_lit("torck"), 1), 1U);
+    expect_eq(str_osa_dist_ci(str_lit("taevrn"), str_lit("TAVERN"), 1), 1U);
+
+    // Band cutoff returns max_dist + 1; OSA "ca" -> "abc" costs 3 (no editing a transposed pair).
+    expect_eq(str_osa_dist_ci(str_lit("chair"), str_lit("table"), 2), 3U);
+    expect_eq(str_osa_dist_ci(str_lit("ca"), str_lit("abc"), 2), 3U);
+    expect_eq(str_osa_dist_ci(str_lit("ca"), str_lit("abc"), 3), 3U);
+
+    // Heap path (> 65 chars) with transposition and substitution.
+    char long_a[96];
+    char long_b[96];
+    for (size_t i = 0; i < 80; ++i) {
+        long_a[i] = (char) ('a' + (i % 26));
+        long_b[i] = long_a[i];
+    }
+    long_b[40] = long_a[41];
+    long_b[41] = long_a[40];
+    long_b[75] = 'z';
+    expect_eq(str_osa_dist_ci(make_str(long_a, 80), make_str(long_b, 80), 2), 2U);
+    expect_eq(str_osa_dist_ci(make_str(long_a, 80), make_str(long_b, 80), 1), 2U);
+
+    // str_alnum_mask_ci lower bound: distinct missing alnum chars <= OSA distance.
+    uint64_t m_chair = str_alnum_mask_ci(str_lit("Chair"));
+    uint64_t m_chari = str_alnum_mask_ci(str_lit("chari"));
+    uint64_t m_table = str_alnum_mask_ci(str_lit("table"));
+    expect_eq(m_chair, m_chari);
+    expect_eq(u64_pop(m_chair & ~m_table), 4ULL);
+    expect_eq(u64_pop(str_alnum_mask_ci(str_lit("a0_z9-!"))), 4ULL);
+}
+
 static void t_str_find_contains(void)
 {
     expect_eq(str_find(str_lit("hello world"), str_lit("world")), 6U);
@@ -178,9 +221,40 @@ static void t_str_find_contains(void)
 static void t_str_hash(void)
 {
     expect_eq(str_hash(str_nil()), hash_init());
+    expect_eq(str_hash_ci(str_nil()), hash_init());
     expect_eq(str_hash(str_lit("locus")), str_hash_lit("locus"));
     expect_ne(str_hash_lit("locus"), str_hash_lit("locut"));
     expect_ne(str_hash_seed(12345, str_lit("a")), str_hash(str_lit("a")));
+
+    // Exercise every wyhash length regime (1..3, 4..16, 17..48, >48) and
+    // verify str_hash_ci() is bit-identical to str_hash() on lowercase input
+    // across both stack (<= 256) and heap (> 256) paths.
+    static constexpr size_t lens[] = { 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 32, 48, 49, 96, 256, 257, 320 };
+    char upper[320] = {0};
+    char lower[320] = {0};
+    for (size_t i = 0; i < sizeof(upper); ++i) {
+        char base = (char) ('a' + (i % 26));
+        lower[i] = base;
+        upper[i] = (i & 1U) ? (char) (base - 'a' + 'A') : base;
+    }
+
+    for (size_t i = 0; i < array_len(lens); ++i) {
+        size_t n = lens[i];
+        struct str sl = make_str(lower, n);
+        struct str su = make_str(upper, n);
+        hash_val hl = str_hash(sl);
+        expect_eq_f(str_hash_ci(su), hl, "len=%zu", n);
+        expect_eq_f(str_hash_ci(sl), hl, "len=%zu", n);
+
+        // Single-byte mutation at start and end must change the hash.
+        char flip[320];
+        memcpy(flip, lower, n);
+        flip[n - 1] ^= 1;
+        expect_ne_f(str_hash(make_str(flip, n)), hl, "tail flip len=%zu", n);
+        flip[n - 1] ^= 1;
+        flip[0] ^= 1;
+        expect_ne_f(str_hash(make_str(flip, n)), hl, "head flip len=%zu", n);
+    }
 }
 
 static void t_str_cut(void)
@@ -829,7 +903,7 @@ static void t_str_parse_f64(void)
     char overlong[129];
     memset(overlong, '1', sizeof(overlong));
     overlong[1] = '.';
-    str_check_parse_f64_case(test_loc_here(), make_str(overlong, sizeof(overlong)), false, 0.0);
+    str_check_parse_f64_case(test_loc_here(), make_str(overlong, sizeof(overlong)), true, 1.0 / 0.9);
 
     str_check_parse_f64_case(test_loc_here(), str_lit("0"), true, 0.0);
     str_check_parse_f64_case(test_loc_here(), str_lit("-0.0"), true, 0.0);
@@ -1809,6 +1883,46 @@ static void t_str_helpers_ext(void)
     expect_eq(strbuf_insert_utf8(&sb, 1, 0x00E9), 2U);
     expect_eq(strbuf_insert_utf8(&sb, 0, 0x110000), 0U);
     expect_str_eq(strbuf_cstr(&sb), "A\xC3\xA9\xE2\x82\xAC");
+
+    // strbuf_arr_copy (deep copy, overwrite existing, self-copy, empty copy)
+    locus_cleanup(strbuf_arr_free) strbuf_arr a1 = {0};
+    locus_cleanup(strbuf_arr_free) strbuf_arr a2 = {0};
+    arr_push(&a1, strbuf_from(str_lit("alpha")));
+    arr_push(&a1, strbuf_from(str_lit("beta")));
+    arr_push(&a2, strbuf_from(str_lit("stale")));
+
+    strbuf_arr_copy(&a2, &a1);
+    require(expect_eq(a2.len, 2U));
+    expect_str_eq(strbuf_cstr(&a2.v[0]), "alpha");
+    expect_str_eq(strbuf_cstr(&a2.v[1]), "beta");
+
+    strbuf_set_cstr(&a1.v[0], "mutated");
+    expect_str_eq(strbuf_cstr(&a2.v[0]), "alpha");
+
+    strbuf_arr_copy(&a2, &a2);
+    expect_eq(a2.len, 2U);
+    expect_str_eq(strbuf_cstr(&a2.v[0]), "alpha");
+
+    locus_cleanup(strbuf_arr_free) strbuf_arr empty = {0};
+    strbuf_arr_copy(&a2, &empty);
+    expect_eq(a2.len, 0U);
+
+    // str_arr_find & str_arr_push_unique
+    expect_eq(str_arr_find(nullptr, str_lit("x"), false), SIZE_MAX);
+    locus_cleanup(arr_cleanup) str_arr sa = {0};
+    expect_eq(str_arr_find(&sa, str_lit("Alpha"), false), SIZE_MAX);
+    expect(str_arr_push_unique(&sa, str_lit("Alpha"), false));
+    expect(!str_arr_push_unique(&sa, str_lit("Alpha"), false));
+    expect(str_arr_push_unique(&sa, str_lit("alpha"), false));
+    expect_eq(sa.len, 2U);
+    expect_eq(str_arr_find(&sa, str_lit("Alpha"), false), 0U);
+    expect_eq(str_arr_find(&sa, str_lit("alpha"), false), 1U);
+    expect_eq(str_arr_find(&sa, str_lit("ALPHA"), false), SIZE_MAX);
+    expect_eq(str_arr_find(&sa, str_lit("ALPHA"), true), 0U);
+    expect(!str_arr_push_unique(&sa, str_lit("ALPHA"), true));
+    expect(str_arr_push_unique(&sa, str_lit("Beta"), true));
+    expect_eq(sa.len, 3U);
+    expect_eq(str_arr_find(&sa, str_lit("beta"), true), 2U);
 }
 
 
@@ -1825,6 +1939,7 @@ static const struct test_case str_tests[] = {
     test_case(str_cmp_eq),
     test_case(str_prefix_suffix),
     test_case(str_find_contains),
+    test_case(str_osa_dist),
     test_case(str_hash),
     test_case(str_cut),
     test_case(str_next_line),

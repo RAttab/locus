@@ -8,8 +8,9 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void ui_list_sync_scroll(struct ui_list *list)
+void ui_list_sync_scroll(struct ui_list *list)
 {
+    assert(list);
     ui_widget_sync_child(&list->scroll.w, &list->w);
     list->scroll.step = list->row_h;
 
@@ -135,6 +136,7 @@ struct ui_list ui_list_new(struct ui_list_opts opts)
     struct ui_list list = {
         .s = s,
         .row_h = row_h,
+        .hover_icon_right = opts.hover_icon_right,
         .scroll = ui_scroll_new(ui_scroll_vert),
     };
     list.scroll.step = row_h;
@@ -193,6 +195,41 @@ bool ui_list_activated(const struct ui_list *list)
     return list->activated;
 }
 
+bool ui_list_clicked(const struct ui_list *list)
+{
+    assert(list);
+    return list->clicked;
+}
+
+uint64_t ui_list_icon_right_id(const struct ui_list *list)
+{
+    assert(list);
+    return list->icon_right_id;
+}
+
+uint64_t ui_list_context_id(const struct ui_list *list)
+{
+    assert(list);
+    return list->context_id;
+}
+
+void ui_list_set_icon(struct ui_list *list, uint64_t user, enum icon_id icon)
+{
+    assert(list);
+    size_t idx = ui_list_find_index(list, user);
+    if (idx == SIZE_MAX) return;
+    list->entries.v[idx].icon = icon;
+}
+
+void ui_list_set_icon_right(struct ui_list *list, uint64_t user, enum icon_id icon, bool accent)
+{
+    assert(list);
+    size_t idx = ui_list_find_index(list, user);
+    if (idx == SIZE_MAX) return;
+    list->entries.v[idx].icon_right = icon;
+    list->entries.v[idx].icon_right_accent = accent;
+}
+
 void ui_list_clear(struct ui_list *list)
 {
     assert(list);
@@ -211,6 +248,7 @@ struct strbuf *ui_list_add_opts(
     entry->user = user;
     entry->icon = opts.icon;
     entry->icon_right = opts.icon_right;
+    entry->icon_right_accent = opts.icon_right_accent;
     entry->disabled = opts.disabled;
     strbuf_clear(&entry->str);
     ui_widget_dirty(list);
@@ -231,9 +269,14 @@ static uint64_t ui_list_handle_buttons(struct ui_list *list)
 {
     uint64_t ret = 0;
     struct rect vp = ui_scroll_viewport(&list->scroll);
+    unit icon_px = ui_widget_row_icon_px(list->row_h);
+    unit icon_rx = 0;
+    bool right_fits = ui_widget_row_right_icon_x(
+            vp, ui_gap_md, vp.x + ui_gap_md, icon_px, &icon_rx);
+    unit right_hit_x = locus_max(icon_rx - ui_gap_sm, vp.x);
 
     ev_foreach_button(ev) {
-        if (ev->button != ev_button_left) continue;
+        if (ev->button != ev_button_left && ev->button != ev_button_right) continue;
         if (!ui_widget_hover(list) || !ev_mouse_in(vp)) continue;
 
         if (ev->state == ev_state_up) {
@@ -243,9 +286,8 @@ static uint64_t ui_list_handle_buttons(struct ui_list *list)
         if (ev->state != ev_state_down) continue;
 
         ev_consume_button(ev);
-        ui_focus_acquire(list->w.panel, list);
-
-        unit rel_y = (ev_mouse_pos().y - vp.y) + list->scroll.y.off;
+        struct pos m = ev_mouse_pos();
+        unit rel_y = (m.y - vp.y) + list->scroll.y.off;
         if (rel_y < 0) continue;
         size_t row = (size_t) (rel_y / list->row_h);
         if (row >= list->entries.len) continue;
@@ -253,7 +295,21 @@ static uint64_t ui_list_handle_buttons(struct ui_list *list)
         const struct ui_list_entry *entry = &list->entries.v[row];
         if (entry->disabled) continue;
 
+        if (ev->button == ev_button_right) {
+            list->context_id = entry->user;
+            continue;
+        }
+
+        ui_focus_acquire(list->w.panel, list);
+        bool has_right = right_fits &&
+            (icon_valid(entry->icon_right) || icon_valid(list->hover_icon_right));
+        if (has_right && m.x >= right_hit_x) {
+            list->icon_right_id = entry->user;
+            continue;
+        }
+
         ret = list->selected = entry->user;
+        list->clicked = true;
         if (ev->clicks >= 2) list->activated = true;
     }
 
@@ -272,7 +328,7 @@ static uint64_t ui_list_handle_keys(struct ui_list *list)
     ev_foreach_key(ev) {
         if (ev->state == ev_state_up) continue;
 
-        if (ev->c == ev_key_return) {
+        if (ev->c == ev_key_return || ev->c == ev_key_space) {
             if (ev->state == ev_state_down && cur != SIZE_MAX && !list->entries.v[cur].disabled) {
                 ev_consume_key(ev);
                 list->activated = true;
@@ -308,6 +364,9 @@ uint64_t ui_list_event(struct ui_list *list)
 {
     assert(list);
     list->activated = false;
+    list->clicked = false;
+    list->icon_right_id = 0;
+    list->context_id = 0;
     if (!ui_widget_active(list)) return 0;
 
     ui_list_sync_scroll(list);
@@ -355,6 +414,16 @@ static void ui_list_render_row(
         bg = list->s->hover.bg;
     }
 
+    enum icon_id icon_r = entry->icon_right;
+    enum icon_style icon_r_style = entry->icon_right_accent
+        ? icon_style_filled : icon_style_outline;
+    struct rgba icon_r_tint = entry->icon_right_accent ? ui_st.primary.bg : fg;
+    if (!icon_valid(icon_r) && hover && !entry->disabled && icon_valid(list->hover_icon_right)) {
+        icon_r = list->hover_icon_right;
+        icon_r_style = icon_style_outline;
+        icon_r_tint = ui_st.fg.muted;
+    }
+
     ui_widget_render_row(layer_bg, layer_fg, (struct ui_row_render_opts) {
         .row = row_r,
         .radius = list->s->row_radius,
@@ -364,9 +433,10 @@ static void ui_list_render_row(
         .pad_x = ui_gap_md,
         .text_x = row_r.x + ui_gap_md,
         .icon = entry->icon,
-        .icon_right = entry->icon_right,
+        .icon_right = icon_r,
+        .icon_right_style = icon_r_style,
         .icon_tint = fg,
-        .icon_right_tint = fg,
+        .icon_right_tint = icon_r_tint,
         .text = strbuf_str(&entry->str),
     });
 }

@@ -22,12 +22,17 @@ struct assets_db_opts
 
 struct assets_query_opts
 {
-    struct str text;       // Supports multi-token, #tag, @pack, -exclude
-    enum asset_kind kind;  // asset_kind_nil -> all
-    struct str pack_id;    // str_nil() -> all packs/roots
-    struct str tag;        // str_nil() -> all tags
+    struct str text;         // Supports multi-token, #tag, @pack, -exclude
+    enum asset_kind kind;    // asset_kind_nil -> all
+    struct str pack_id;      // str_nil() -> all packs/roots
+    const struct str *packs; // Optional multi-pack union (OR) filter (unioned with `pack_id` if both set)
+    size_t packs_len;
+    struct str tag;          // str_nil() -> all tags
+    const struct str *tags;  // Optional multi-tag union (OR) filter (unioned with `tag` if both set)
+    size_t tags_len;
     bool colorable_only;
     bool favorites_only;
+    float fuzzy_threshold;   // 0 -> assets_fuzzy_default; [0.5..1.0] min OSA word similarity (1.0 = exact/substr)
     enum assets_sort sort;
 };
 
@@ -96,14 +101,30 @@ void assets_catalog_query(
         const struct assets_cfg *,
         struct assets_query_opts,
         struct assets_query_res *out);
+void assets_catalog_matching_tags(
+        const struct assets_catalog *,
+        const struct assets_cfg *,
+        struct assets_query_opts,
+        strbuf_arr *out);
+void assets_catalog_matching_packs(
+        const struct assets_catalog *,
+        const struct assets_cfg *,
+        struct assets_query_opts,
+        strbuf_arr *out);
 
 // Borrowed struct str slices remain valid until next assets_db_poll/scan/free.
 void assets_query(const struct assets_db *, struct assets_query_opts, struct assets_query_res *out);
+void assets_db_matching_tags(
+        const struct assets_db *, struct assets_query_opts opts, strbuf_arr *out);
+void assets_db_matching_packs(
+        const struct assets_db *, struct assets_query_opts opts, strbuf_arr *out);
 size_t assets_db_result_count(const struct assets_query_res *);
 asset_id assets_db_result_id(const struct assets_query_res *, size_t pos);
 size_t assets_db_result_pos(const struct assets_query_res *, asset_id); // SIZE_MAX if absent
 
 bool assets_db_info(const struct assets_db *, asset_id, struct assets_info *out);
+bool assets_db_has_tag(const struct assets_db *, asset_id, struct str tag);
+size_t assets_db_user_tags(const struct assets_db *, asset_id, struct str *out, size_t cap);
 size_t assets_db_asset_tags(
         const struct assets_db *, asset_id, struct str *out, size_t cap, bool *user_flags_out);
 size_t assets_db_links(
@@ -119,20 +140,34 @@ struct str assets_db_tag_at(const struct assets_db *, size_t ix);
 // -----------------------------------------------------------------------------
 
 const struct assets_cfg *assets_db_cfg(const struct assets_db *);
+struct str assets_db_find_root_by_path(const struct assets_db *, struct str path);
 bool assets_db_add_root(struct assets_db *, struct str path, enum asset_kind default_kind);
 bool assets_db_remove_root(struct assets_db *, struct str id);
 bool assets_db_set_root_kind(struct assets_db *, struct str id, enum asset_kind kind);
 bool assets_db_set_pack_disabled(struct assets_db *, struct str pack_id, bool disabled);
 bool assets_db_toggle_favorite(struct assets_db *, asset_id);
+bool assets_db_is_favorite_pack(const struct assets_db *, struct str pack_id);
+bool assets_db_toggle_favorite_pack(struct assets_db *, struct str pack_id);
+bool assets_db_is_favorite_tag(const struct assets_db *, struct str tag);
+bool assets_db_toggle_favorite_tag(struct assets_db *, struct str tag);
 bool assets_db_set_user_tags(
         struct assets_db *, asset_id, const struct str *tags, size_t len);
 void assets_db_set_tile_size(struct assets_db *, unit tile_size);
+void assets_db_set_ui_cfg(struct assets_db *, const struct assets_ui_cfg *);
 
 
 // -----------------------------------------------------------------------------
 // GPU texture caches (main thread only)
 // -----------------------------------------------------------------------------
 
+struct assets_cache_stats
+{
+    uint64_t bytes; // total bytes on disk under <cache_dir>/thumbs
+    size_t files;   // number of cached thumbnail files on disk
+};
+
 struct assets_tex assets_db_thumb_get(struct assets_db *, asset_id, uint32_t viewport_gen);
 struct assets_tex assets_db_preview_get(struct assets_db *, asset_id);
 bool assets_db_decode_thumb_sync(struct assets_db *, asset_id, struct image *out);
+struct assets_cache_stats assets_db_thumb_cache_stats(const struct assets_db *);
+bool assets_db_thumb_cache_clear(struct assets_db *);

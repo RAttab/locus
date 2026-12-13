@@ -17,6 +17,7 @@ Pre-gate review runs as **three parallel `pro` tracks** over `master..<stage>` s
   - `htable` and `hset` never receive key `0` (`assert(key)`).
   - `vec*`, `ring*`, and `hset` return pointers are always captured on mutating calls.
   - `arr(T)` / `strbuf` / `bits` / `mem_alloc*` ownership is paired with cleanup/free on every path (including early error returns).
+  - `htable`/`hset` lookups keyed by 64-bit `wyhash` (`str_hash_key()` / `str_hash_key_ci()`) intentionally assume collision-free keys at Locus's scale (see `src/utils/hash.h`); do **not** flag omitted string-equality collision fallbacks.
 - **Control flow bugs**: Watch for accidental short-circuiting of side-effectful calls (`if (a_event() || b_event())`), missing `break`s, or stale state across reset/re-init cycles.
 
 ### 2. OpenGL 4.5, Shaders & Color-Space Invariants
@@ -56,19 +57,19 @@ Return a concise, prioritized report with **only real, actionable findings** (ci
 Do **not** rely on memory of what utilities exist. Before reading `git diff master..<stage>`, read:
 - [`src/utils.md`](../../../src/utils.md) and [`src/common.h`](../../../src/common.h).
 - [`docs/style.md`](../../../docs/style.md).
-- `src/<mod>.md` for every touched module and its direct dependencies (`src/geom.md`, `src/engine.md`, `src/ui.md`, `src/ux.md`, `src/editor.md`, `src/locus.md` as applicable).
+- `src/<mod>.md` for every touched module and its direct dependencies (`src/geom.md`, `src/assets.md`, `src/engine.md`, `src/ui.md`, `src/ux.md`, `src/editor.md`, `src/locus.md` as applicable).
 
 ### 1. Diff Inventory & Internal Library Reuse
 Explicitly inventory every new container, scratch buffer, flag/mask array, tree/map/set, parser, math/float/bit helper, string builder, allocator, or file/I/O loop introduced in the diff, and cross-check each against `src/utils.md`, `src/common.h`, and sibling modules. Flag concrete anti-patterns:
 - **Bool / flag arrays**: `arr(uint8_t)`, `arr(bool)`, `bool *`, or manual byte-flag arrays → replace with `struct bits` (`utils/bits.h`).
 - **Containers & algorithms**: hand-rolled trees, hash maps/sets, rings, growable string buffers, sorting/dedup loops, or raw `malloc`/`realloc` → replace with `avlx.h`, `htable`, `hset`, `ring*`, `str`/`strbuf`, `arr_sort`/`arr_unique`, `mem_*`.
 - **Strings (`char *` / `const char *`)**: audit every new `char *` / `const char *` field, parameter, and return value for replacement with `struct str` (non-owning slice) or `struct strbuf` (owned/mutable buffer); flag raw C-strings whenever callers re-measure with `strlen`/`make_str_cstr*` or duplicate into heap buffers outside C/OS FFI boundaries or literal-only opts.
-- **Common helpers & bitops**: hand-rolled clamps/min/max/swap, repeated `isfinite(...)` chains, or bit-twiddling/ceil-div/saturating math → replace with `locus_min`/`locus_max`/`locus_bound`/`locus_xchg`, `f32_is_pos`/`f64_all_finite`, `u64_pop`/`clz`/`ctz`/`ceil_div`/`*_saturate_add`, or `<stdckdint.h>`.
+- **Common helpers & bitops**: hand-rolled clamps/min/max/swap, repeated `isfinite(...)` chains, manual padding arrays (`uint8_t _pad[...]`), raw bit-mask alignment checks/round-ups (`& 7U`), or bit-twiddling/ceil-div/saturating math → replace with `locus_min`/`locus_max`/`locus_bound`/`locus_xchg`/`locus_pad`, `f32_is_pos`/`f64_all_finite`, `is_aligned`/`is_aligned_ptr`/`align_up`, `u64_pop`/`clz`/`ctz`/`ceil_div`/`*_saturate_add`, or `<stdckdint.h>`.
 - **I/O, parsing, color & RNG**: raw syscalls, `fopen`, manual `mmap`, ad-hoc parsers/formatters, or duplicate sRGB/premul math → replace with `fs`/`mfile_*`, `config`/`token`, `image_*`, `color` (`rgba_*`, `srgb_*`), `rng_*`, `errf`/`failf`.
 - **Cross-module & intra-module reuse**: flag `>= 2` copies of ray-casts, comparators, normalization frames, projections, or cleanup loops across sibling `.c` files (extract to `<mod>/types.h` or `<mod>/util.c`), reuse `geom` (`pt2_*`, `rect2_*`, `mesh*`, `curve_*`, `path_*`, `poly_*`), `engine` (`engine_area`/`viewport`/`scale`, `render_proj`), and `ui` (`ui_layout*`, `ui_focus*`, `ui_str*`), and flag general-purpose data structures embedded in a domain module that belong in `src/utils/`.
 
 ### 2. Style Compliance
-- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` and citing source papers/specs where applicable).
+- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, `sizeof(var)`/`sizeof(*ptr)` over `sizeof(type)` when a variable is in scope, nested anonymous structs for coupled state, explicit `{ mutex_guard(...); ... }` blocks for mutex critical sections, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` and citing source papers/specs where applicable).
 - For any new or modified GLSL shader (`res/shaders/*`), explicitly verify it matches the commenting density and structure of [`res/shaders/quad_prim.frag`](../../../res/shaders/quad_prim.frag): file header with spaces/papers, unit tags on every uniform/SSBO/varying/output, 80-column section banners, helper doc comments, and conceptual step comments through multi-step math. Flag under-commented shaders as actionable findings.
 
 ### 3. Documentation & Skill Sync
@@ -89,9 +90,15 @@ Runs in parallel during pre-gate review (and can also be invoked standalone on d
   - Flag numbered step comments (`// 1.`, `// 2.`) or repeated inline idioms that belong in small named `static` helpers.
   - Flag single `.c` files `> ~700` lines that split cleanly by phase (e.g., prep/quant/sweep/chain).
 
-### 2. Redundancy, Indirection & Speculative Complexity
+### 2. File Organization & Symbol Placement
+- Audit every split component (`<stem>.c` + `<stem>_<part>.c`) in the unity TU to verify types, helpers, and public entry points live in the file that logically owns them rather than wherever `#include` order happened to expose them:
+  - Core state structs, shared progress/lifecycle helpers, and public `<stem>_*` API functions belong in `<stem>.c` (or `ux/<view>/ui.c` for multi-file UX views matching `ux/showcase/ui.c`), not parked in a helper/phase sub-file that does not use them.
+  - Companion split files use consistent `<stem>_<part>.c` naming (not unrelated prefixes) and order `#include`s in `src/<mod>.c` to minimize cross-file forward declarations; flag dead or unrelated forward-declaration blocks at the top of sub-files.
+
+### 3. Redundancy, Indirection & Speculative Complexity
 - Flag dead parameters, unreachable/redundant branches, single-use wrapper structs or unnecessary indirection, duplicated micro-loops/predicates within a module, and unexplained magic tolerances.
 - Flag speculative fast-paths or premature caching/optimizations whose complexity outweighs their measured benefit—move these to **Optional Cuts** with an explicit tradeoff.
+- Do **not** flag test-only helpers or general-purpose module utilities that keep unit/fuzz tests cleaner and simpler as dead code or Optional Cuts; code that serves test clarity and completeness is valid and intentionally kept.
 
 ### Track C Output Format
 Return a concise, actionable simplification blueprint citing exact `path:line`:

@@ -28,17 +28,6 @@ static struct rect ui_table_body_rect(const struct ui_table *table)
     return make_rect(x0, top, w, h);
 }
 
-static void ui_table_col_span(
-        const struct ui_table *table, unit *out_x, unit *out_w)
-{
-    struct rect body = ui_table_body_rect(table);
-    unit content_h = (unit) table->rows.len * table->row_h;
-    unit track = table->scroll.s->width + table->scroll.s->pad * 2;
-    unit avail_w = (content_h > body.h) ? locus_max(body.w - track, (unit) 0) : body.w;
-    *out_x = body.x;
-    *out_w = avail_w;
-}
-
 static void ui_table_sync_scroll(struct ui_table *table)
 {
     ui_widget_sync_child(&table->scroll.w, &table->w);
@@ -51,11 +40,15 @@ static void ui_table_sync_scroll(struct ui_table *table)
 
 static void ui_table_layout_cols(
         const struct ui_table *table,
-        unit x0,
-        unit avail_w,
         unit out_x[ui_table_col_cap],
         unit out_w[ui_table_col_cap])
 {
+    struct rect body = ui_table_body_rect(table);
+    unit content_h = (unit) table->rows.len * table->row_h;
+    unit track = ui_scroll_track_w(&table->scroll);
+    unit x0 = body.x;
+    unit avail_w = (content_h > body.h) ? locus_max(body.w - track, (unit) 0) : body.w;
+
     size_t n = table->cols_len;
     if (!n || avail_w <= 0) {
         for (size_t i = 0; i < n; ++i) { out_x[i] = x0; out_w[i] = 0; }
@@ -82,6 +75,27 @@ static void ui_table_layout_cols(
         out_w[i] = locus_bound(out_w[i], (unit) 0, max_w);
         x += out_w[i];
     }
+}
+
+static size_t ui_table_col_at(const struct ui_table *table, unit mx)
+{
+    unit cx[ui_table_col_cap] = {0};
+    unit cw[ui_table_col_cap] = {0};
+    ui_table_layout_cols(table, cx, cw);
+
+    for (size_t i = 0; i < table->cols_len; ++i) {
+        if (cw[i] > 0 && mx >= cx[i] && mx < cx[i] + cw[i])
+            return i;
+    }
+    return SIZE_MAX;
+}
+
+static bool ui_table_has_checkbox(const struct ui_table *table)
+{
+    for (size_t i = 0; i < table->cols_len; ++i) {
+        if (table->cols[i].checkbox) return true;
+    }
+    return false;
 }
 
 static size_t ui_table_find_index(const struct ui_table *table, uint64_t user)
@@ -257,6 +271,7 @@ size_t ui_table_add_opts(
     struct ui_table_row *row = arr_add(&table->rows);
     row->user = user;
     row->icon = opts.icon;
+    row->checked = opts.checked;
     row->disabled = opts.disabled;
     for (size_t c = 0; c < table->cols_len; ++c)
         strbuf_clear(&row->cells[c]);
@@ -275,6 +290,19 @@ struct strbuf *ui_table_cell(struct ui_table *table, size_t row, size_t col)
     assert(row < table->rows.len);
     assert(col < table->cols_len);
     return &table->rows.v[row].cells[col];
+}
+
+void ui_table_set_checked(struct ui_table *table, size_t row, bool checked)
+{
+    assert(table && row < table->rows.len);
+    table->rows.v[row].checked = checked;
+    ui_widget_dirty(table);
+}
+
+bool ui_table_checked(const struct ui_table *table, size_t row)
+{
+    assert(table && row < table->rows.len);
+    return table->rows.v[row].checked;
 }
 
 void ui_table_deselect(struct ui_table *table)
@@ -308,6 +336,12 @@ bool ui_table_activated(const struct ui_table *table)
 {
     assert(table);
     return table->activated;
+}
+
+bool ui_table_toggled(const struct ui_table *table)
+{
+    assert(table);
+    return table->toggled;
 }
 
 void ui_table_set_sort(struct ui_table *table, size_t col, enum ui_table_sort_dir dir)
@@ -350,12 +384,9 @@ struct rect ui_table_header_rect(const struct ui_table *table, size_t col)
     struct rect hdr = ui_table_header_bar_rect(table);
     if (rect_is_nil(hdr)) return rect_nil();
 
-    unit x0 = 0, avail_w = 0;
-    ui_table_col_span(table, &x0, &avail_w);
-
     unit cx[ui_table_col_cap] = {0};
     unit cw[ui_table_col_cap] = {0};
-    ui_table_layout_cols(table, x0, avail_w, cx, cw);
+    ui_table_layout_cols(table, cx, cw);
     if (cw[col] <= 0) return rect_nil();
     return make_rect(cx[col], hdr.y, cw[col], hdr.h);
 }
@@ -373,6 +404,21 @@ struct rect ui_table_row_rect(const struct ui_table *table, size_t row)
     return rect_intersect(r, vp);
 }
 
+struct rect ui_table_cell_rect(const struct ui_table *table, size_t row, size_t col)
+{
+    assert(table);
+    if (col >= table->cols_len) return rect_nil();
+
+    struct rect rr = ui_table_row_rect(table, row);
+    if (rect_is_nil(rr)) return rect_nil();
+
+    unit cx[ui_table_col_cap] = {0};
+    unit cw[ui_table_col_cap] = {0};
+    ui_table_layout_cols(table, cx, cw);
+    if (cw[col] <= 0) return rect_nil();
+    return make_rect(cx[col], rr.y, cw[col], rr.h);
+}
+
 
 // -----------------------------------------------------------------------------
 // event
@@ -380,35 +426,20 @@ struct rect ui_table_row_rect(const struct ui_table *table, size_t row)
 
 static void ui_table_click_header(struct ui_table *table, struct pos cursor)
 {
-    struct rect hdr = ui_table_header_bar_rect(table);
-    if (rect_is_nil(hdr)) return;
+    size_t i = ui_table_col_at(table, cursor.x);
+    if (i >= table->cols_len || !table->cols[i].sortable) return;
 
-    unit x0 = 0, avail_w = 0;
-    ui_table_col_span(table, &x0, &avail_w);
-
-    unit cx[ui_table_col_cap] = {0};
-    unit cw[ui_table_col_cap] = {0};
-    ui_table_layout_cols(table, x0, avail_w, cx, cw);
-
-    for (size_t i = 0; i < table->cols_len; ++i) {
-        if (cw[i] <= 0) continue;
-        if (cursor.x < cx[i] || cursor.x >= cx[i] + cw[i]) continue;
-
-        if (!table->cols[i].sortable) return;
-
-        if (table->sort_col == i) {
-            table->sort_dir = (table->sort_dir == ui_table_sort_asc)
-                ? ui_table_sort_desc
-                : ui_table_sort_asc;
-        }
-        else {
-            table->sort_col = i;
-            table->sort_dir = ui_table_sort_asc;
-        }
-        table->sort_changed = true;
-        ui_widget_dirty(table);
-        return;
+    if (table->sort_col == i) {
+        table->sort_dir = (table->sort_dir == ui_table_sort_asc)
+            ? ui_table_sort_desc
+            : ui_table_sort_asc;
     }
+    else {
+        table->sort_col = i;
+        table->sort_dir = ui_table_sort_asc;
+    }
+    table->sort_changed = true;
+    ui_widget_dirty(table);
 }
 
 static uint64_t ui_table_handle_buttons(struct ui_table *table)
@@ -444,11 +475,19 @@ static uint64_t ui_table_handle_buttons(struct ui_table *table)
         size_t row = (size_t) (rel_y / table->row_h);
         if (row >= table->rows.len) continue;
 
-        const struct ui_table_row *entry = &table->rows.v[row];
+        struct ui_table_row *entry = &table->rows.v[row];
         if (entry->disabled) continue;
 
+        size_t col = ui_table_col_at(table, ev_mouse_pos().x);
         ret = table->selected = entry->user;
-        if (ev->clicks >= 2) table->activated = true;
+        if (col < table->cols_len && table->cols[col].checkbox) {
+            entry->checked = !entry->checked;
+            table->toggled = true;
+            ui_widget_dirty(table);
+        }
+        else if (ev->clicks >= 2) {
+            table->activated = true;
+        }
     }
 
     return ret;
@@ -470,6 +509,17 @@ static uint64_t ui_table_handle_keys(struct ui_table *table)
             if (ev->state == ev_state_down && cur != SIZE_MAX && !table->rows.v[cur].disabled) {
                 ev_consume_key(ev);
                 table->activated = true;
+                ret = table->rows.v[cur].user;
+            }
+            continue;
+        }
+        if (ev->c == ev_key_space) {
+            if (ev->state == ev_state_down && cur != SIZE_MAX
+             && !table->rows.v[cur].disabled && ui_table_has_checkbox(table)) {
+                ev_consume_key(ev);
+                table->rows.v[cur].checked = !table->rows.v[cur].checked;
+                table->toggled = true;
+                ui_widget_dirty(table);
                 ret = table->rows.v[cur].user;
             }
             continue;
@@ -498,10 +548,39 @@ static uint64_t ui_table_handle_keys(struct ui_table *table)
     return ret;
 }
 
+static void ui_table_hover_tooltip(const struct ui_table *table)
+{
+    if (!ui_widget_hover(table)) return;
+
+    struct pos cursor = ev_mouse_pos();
+    size_t col = ui_table_col_at(table, cursor.x);
+    if (col >= table->cols_len || !table->cols[col].tooltip) return;
+
+    struct rect hdr = ui_table_header_bar_rect(table);
+    if (!rect_is_nil(hdr) && rect_contains(hdr, cursor)) {
+        struct rect hr = ui_table_header_rect(table, col);
+        if (!rect_is_nil(hr)) ui_tooltip_set(hr, ui_str_c(table->cols[col].tooltip));
+        return;
+    }
+
+    if (!table->cols[col].checkbox) return;
+    struct rect vp = ui_scroll_viewport(&table->scroll);
+    if (vp.w <= 0 || vp.h <= 0 || !rect_contains(vp, cursor)) return;
+
+    unit rel_y = (cursor.y - vp.y) + table->scroll.y.off;
+    if (rel_y < 0) return;
+    size_t row = (size_t) (rel_y / table->row_h);
+    if (row >= table->rows.len) return;
+
+    struct rect cr = ui_table_cell_rect(table, row, col);
+    if (!rect_is_nil(cr)) ui_tooltip_set(cr, ui_str_c(table->cols[col].tooltip));
+}
+
 uint64_t ui_table_event(struct ui_table *table)
 {
     assert(table);
     table->activated = false;
+    table->toggled = false;
     table->sort_changed = false;
     if (!ui_widget_active(table)) return 0;
 
@@ -510,217 +589,6 @@ uint64_t ui_table_event(struct ui_table *table)
 
     uint64_t btn_ret = ui_table_handle_buttons(table);
     uint64_t key_ret = ui_table_handle_keys(table);
+    ui_table_hover_tooltip(table);
     return key_ret ? key_ret : btn_ret;
-}
-
-
-// -----------------------------------------------------------------------------
-// render
-// -----------------------------------------------------------------------------
-
-static void ui_table_render_text_cell(
-        render_layer layer,
-        struct font_spec font,
-        struct rect box,
-        struct str text,
-        struct rgba fg,
-        enum ui_table_align align)
-{
-    if (!text.len || box.w <= 0 || box.h <= 0) return;
-
-    struct rect draw_box = box;
-    if (align == ui_table_right) {
-        unit tw = font_measure(font, text).w;
-        if (tw < box.w) {
-            draw_box.x = box.x + (box.w - tw);
-            draw_box.w = tw;
-        }
-    }
-    ui_widget_render_text_clipped(layer, font, draw_box, text, fg);
-}
-
-static void ui_table_render_header(
-        const struct ui_table *table,
-        render_layer layer_bg,
-        render_layer layer_fg,
-        struct rect hdr,
-        const unit cx[ui_table_col_cap],
-        const unit cw[ui_table_col_cap])
-{
-    if (rect_is_nil(hdr)) return;
-
-    render_clip_push(hdr);
-    render_rect(layer_bg, hdr, (struct render_rect_opts) {
-        .fill = table->s->header_bg,
-    });
-
-    bool can_hover = ui_widget_hover(table) && ev_mouse_in(hdr);
-    unit mx = ev_mouse_pos().x;
-    unit pad_x = ui_gap_md;
-    unit icon_px = ui_widget_row_icon_px(hdr.h);
-
-    for (size_t i = 0; i < table->cols_len; ++i) {
-        if (cw[i] <= 0) continue;
-        const struct ui_table_col *col = &table->cols[i];
-        struct rect cell = make_rect(cx[i], hdr.y, cw[i], hdr.h);
-        bool active = (table->sort_col == i && table->sort_dir != ui_table_sort_none);
-        bool hover = can_hover && col->sortable && mx >= cx[i] && mx < cx[i] + cw[i];
-
-        if (hover) {
-            render_rect(layer_bg, cell, (struct render_rect_opts) {
-                .fill = table->s->header_hover,
-            });
-        }
-
-        if (i > 0) {
-            render_rect(layer_fg, make_rect(cell.x, cell.y + 4, 1, locus_max(cell.h - 8, (unit) 0)),
-                    (struct render_rect_opts) { .fill = table->s->sep });
-        }
-
-        struct rgba fg = (active || hover) ? table->s->header_active : table->s->header_fg;
-        unit tx = cell.x + pad_x;
-        unit tr = cell.x + cell.w - pad_x;
-
-        if (active && icon_px > 0 && tr - tx > icon_px + ui_gap_xs) {
-            enum icon_id sort_ic = (table->sort_dir == ui_table_sort_asc)
-                ? icon_chevron_up
-                : icon_chevron_down;
-            unit ix = tr - icon_px;
-            ui_widget_render_icon(
-                    layer_fg, sort_ic, icon_style_outline, cell, ix, icon_px, table->s->sort_icon);
-            tr = ix - ui_gap_xs;
-        }
-
-        struct str title = make_str_cstr(col->title);
-        if (title.len && tr > tx) {
-            ui_table_render_text_cell(
-                    layer_fg, table->s->header_font,
-                    make_rect(tx, cell.y, tr - tx, cell.h),
-                    title, fg, col->align);
-        }
-    }
-
-    render_rect(layer_fg, make_rect(hdr.x, hdr.y + hdr.h - 1, hdr.w, 1),
-            (struct render_rect_opts) { .fill = table->s->sep });
-    render_clip_pop();
-}
-
-static void ui_table_render_row(
-        const struct ui_table *table,
-        render_layer layer_bg,
-        render_layer layer_fg,
-        const struct ui_table_row *row,
-        struct rect row_r,
-        bool hover,
-        const unit cx[ui_table_col_cap],
-        const unit cw[ui_table_col_cap])
-{
-    bool selected = row->user == table->selected;
-    struct font_spec font = table->s->idle.font;
-    struct rgba fg = table->s->idle.fg;
-    struct rgba bg = table->s->idle.bg;
-
-    if (row->disabled) {
-        fg = ui_st.fg.disabled;
-    }
-    else if (selected && hover) {
-        font = table->s->selected_hover.font;
-        fg = table->s->selected_hover.fg;
-        bg = table->s->selected_hover.bg;
-    }
-    else if (selected) {
-        font = table->s->selected.font;
-        fg = table->s->selected.fg;
-        bg = table->s->selected.bg;
-    }
-    else if (hover) {
-        font = table->s->hover.font;
-        fg = table->s->hover.fg;
-        bg = table->s->hover.bg;
-    }
-
-    if (bg.a) {
-        render_rect(layer_bg, row_r, (struct render_rect_opts) {
-            .fill = bg,
-            .radius = table->s->row_radius,
-        });
-    }
-
-    unit pad_x = ui_gap_md;
-    unit icon_px = ui_widget_row_icon_px(row_r.h);
-
-    for (size_t i = 0; i < table->cols_len; ++i) {
-        if (cw[i] <= 0) continue;
-        const struct ui_table_col *col = &table->cols[i];
-        unit tx = cx[i] + pad_x;
-        unit tr = cx[i] + cw[i] - pad_x;
-
-        if (i == 0 && icon_valid(row->icon) && icon_px > 0 && tr - tx > icon_px) {
-            ui_widget_render_icon(
-                    layer_fg, row->icon, icon_style_outline, row_r, tx, icon_px, fg);
-            tx += icon_px + ui_gap_sm;
-        }
-
-        if (tr <= tx) continue;
-        struct str text = strbuf_str(&row->cells[i]);
-        if (!text.len) continue;
-
-        struct font_spec cfont = col->mono ? table->s->mono_font : font;
-        struct rgba cfg = (col->mono && !selected && !row->disabled && !hover)
-            ? table->s->fg_muted
-            : fg;
-
-        ui_table_render_text_cell(
-                layer_fg, cfont, make_rect(tx, row_r.y, tr - tx, row_r.h),
-                text, cfg, col->align);
-    }
-}
-
-void ui_table_render(struct ui_table *table)
-{
-    assert(table);
-    if (table->w.w <= 0 || table->w.h <= 0) return;
-
-    ui_table_sync_scroll(table);
-
-    const render_layer layer_bg = render_layer_push(2);
-    const render_layer layer_fg = layer_bg + 1;
-
-    bool focused = (ui_focus_element() == table) && ui_widget_active(table);
-    render_rect(layer_bg, table->w.r, (struct render_rect_opts) {
-        .fill = table->s->bg,
-        .stroke = focused ? ui_st.border.focus : table->s->border,
-        .stroke_width = 1.0f,
-        .radius = table->s->radius,
-    });
-
-    struct rect hdr = ui_table_header_bar_rect(table);
-    struct rect vp = ui_scroll_viewport(&table->scroll);
-    unit x0 = 0, avail_w = 0;
-    ui_table_col_span(table, &x0, &avail_w);
-
-    unit cx[ui_table_col_cap] = {0};
-    unit cw[ui_table_col_cap] = {0};
-    ui_table_layout_cols(table, x0, avail_w, cx, cw);
-
-    ui_table_render_header(table, layer_bg, layer_fg, hdr, cx, cw);
-
-    if (vp.w > 0 && vp.h > 0 && table->rows.len) {
-        bool table_hover = ui_widget_hover(table) && ev_mouse_in(vp);
-        size_t first = (size_t) (table->scroll.y.off / table->row_h);
-        unit y0 = vp.y - (table->scroll.y.off % table->row_h);
-
-        render_clip_push(vp);
-        for (size_t i = first; i < table->rows.len && y0 < vp.y + vp.h; ++i) {
-            struct rect row_r = make_rect(vp.x, y0, vp.w, table->row_h);
-            bool row_hover = table_hover && ev_mouse_in(row_r);
-            ui_table_render_row(
-                    table, layer_bg, layer_fg, &table->rows.v[i], row_r, row_hover, cx, cw);
-            y0 += table->row_h;
-        }
-        render_clip_pop();
-    }
-
-    ui_scroll_render(&table->scroll);
-    render_layer_pop();
 }

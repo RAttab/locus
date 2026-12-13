@@ -22,13 +22,13 @@ struct assets_idx_hdr
     uint32_t version;
     uint64_t file_size;
     uint64_t payload_hash;
-    uint32_t sources_off, sources_len;
-    uint32_t packs_off, packs_len;
-    uint32_t entries_off, entries_len;
-    uint32_t tags_off, tags_len;
-    uint32_t asset_tags_off, asset_tags_len;
-    uint32_t links_off, links_len;
-    uint32_t pool_off, pool_len;
+    struct assets_range sources;
+    struct assets_range packs;
+    struct assets_range entries;
+    struct assets_range tags;
+    struct assets_range asset_tags;
+    struct assets_range links;
+    struct assets_range pool;
 };
 static_assert(sizeof(struct assets_idx_hdr) == 80);
 static_assert(sizeof(struct assets_idx_hdr) % 8 == 0);
@@ -39,7 +39,7 @@ struct assets_link
 {
     asset_id target;
     enum asset_link_kind kind;
-    uint8_t _pad[7];
+    locus_pad(7);
 };
 static_assert(sizeof(struct assets_link) == 16);
 
@@ -57,7 +57,7 @@ struct assets_pack_rec
     uint32_t entry_count;
     uint8_t color_enabled;
     uint8_t is_pack_file;
-    uint8_t _pad[2];
+    locus_pad(2);
 };
 static_assert(sizeof(struct assets_pack_rec) == 64);
 
@@ -69,7 +69,7 @@ struct assets_source_stamp
     uint32_t pack_ix;
     uint32_t entry_start, entry_count;
     uint8_t is_pack_file;
-    uint8_t _pad[3];
+    locus_pad(3);
 };
 static_assert(sizeof(struct assets_source_stamp) == 40);
 
@@ -87,7 +87,7 @@ struct assets_entry_rec
     uint32_t link_off, link_len;
     enum asset_kind kind;
     enum asset_flags flags;
-    uint8_t _pad[2];
+    locus_pad(2);
 };
 static_assert(sizeof(struct assets_entry_rec) == 88);
 
@@ -104,21 +104,24 @@ struct assets_catalog
     struct strbuf owned; // Active when loaded from memory / in-memory scan
 
     // Zero-copy slices pointing directly into map.ptr (or owned.str)
-    const struct assets_source_stamp *sources; uint32_t sources_len;
-    const struct assets_pack_rec *packs;       uint32_t packs_len;
-    const struct assets_entry_rec *entries;    uint32_t entries_len;
-    const struct assets_str_ref *tags;         uint32_t tags_len;
-    const uint32_t *asset_tags;                uint32_t asset_tags_len;
-    const struct assets_link *links;           uint32_t links_len;
-    const char *pool;                          uint32_t pool_len;
+    struct { const struct assets_source_stamp *v; uint32_t len; } sources;
+    struct { const struct assets_pack_rec *v;     uint32_t len; } packs;
+    struct { const struct assets_entry_rec *v;    uint32_t len; } entries;
+    struct { const struct assets_str_ref *v;      uint32_t len; } tags;
+    struct { const uint32_t *v;                   uint32_t len; } asset_tags;
+    struct { const struct assets_link *v;         uint32_t len; } links;
+    struct str pool;
 
     // Runtime acceleration indexes & overlays (in-memory only)
     struct htable by_id;                  // asset_id -> entry_ix + 1
     struct htable pack_by_id;             // pack_id str_hash -> pack_ix + 1
     struct htable tag_by_name;            // lowercase tag str_hash -> tag_ix + 1
-    arr(struct assets_range) tag_ranges;  // tag_ix -> range in tag_postings
-    arr(uint32_t) tag_postings;           // Inverted CSR index: entry indices per tag
+    struct {
+        arr(struct assets_range) ranges;  // tag_ix -> range in postings
+        arr(uint32_t) postings;           // entry indices per tag
+    } tag_index;                          // Inverted CSR index
     struct bits pack_disabled;            // Overlaid from assets.cfg (no mmap writes)
+    bool has_dup_packs;                   // True when multiple packs share a pack_id or hash
 };
 
 // Mutable builder used during scanning before emitting a binary assets.idx image
@@ -143,28 +146,40 @@ void assets_catalog_apply_cfg(struct assets_catalog *, const struct assets_cfg *
 [[nodiscard]] uint32_t assets_builder_intern_tag(
         struct assets_catalog_builder *, struct str tag);
 
+[[nodiscard]] static inline struct str assets_pool_str(
+        struct str pool, struct assets_str_ref ref)
+{
+    if (!ref.len) return str_nil();
+    assert(pool.str);
+    assert(ref.off <= pool.len && ref.len <= pool.len - ref.off);
+    return make_str(pool.str + ref.off, ref.len);
+}
+
 [[nodiscard]] static inline struct str assets_catalog_str(
         const struct assets_catalog *cat, struct assets_str_ref ref)
 {
-    if (!ref.len) return str_nil();
-    assert(cat && cat->pool);
-    assert(ref.off <= cat->pool_len && ref.len <= cat->pool_len - ref.off);
-    return make_str(cat->pool + ref.off, ref.len);
+    assert(cat);
+    return assets_pool_str(cat->pool, ref);
 }
 
 [[nodiscard]] static inline struct str assets_builder_str(
         const struct assets_catalog_builder *b, struct assets_str_ref ref)
 {
-    if (!ref.len) return str_nil();
-    assert(b && b->pool.str);
-    assert(ref.off <= b->pool.len && ref.len <= b->pool.len - ref.off);
-    return make_str(b->pool.str + ref.off, ref.len);
+    assert(b);
+    return assets_pool_str(strbuf_str(&b->pool), ref);
 }
 
 [[nodiscard]] static inline bool assets_catalog_pack_disabled(
         const struct assets_catalog *cat, uint32_t pix)
 {
     return cat && bits_has(&cat->pack_disabled, pix);
+}
+
+[[nodiscard]] static inline struct str assets_catalog_entry_tag(
+        const struct assets_catalog *cat, const struct assets_entry_rec *e, uint32_t ix)
+{
+    assert(cat && e && ix < e->tag_len);
+    return assets_catalog_str(cat, cat->tags.v[cat->asset_tags.v[e->tag_off + ix]]);
 }
 
 [[nodiscard]] const struct assets_entry_rec *assets_catalog_find(

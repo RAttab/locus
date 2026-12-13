@@ -106,6 +106,7 @@ static void engine_check_tex_params(
 #include "engine/textures_test.c"
 #include "engine/threads_test.c"
 #include "engine/types_test.c"
+#include "engine/window_cfg_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -124,6 +125,7 @@ int main(int argc, char **argv)
         test_suite(textures),
         test_suite(threads),
         test_suite(types),
+        test_suite(window_cfg),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

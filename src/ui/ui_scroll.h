@@ -65,6 +65,11 @@ static inline struct rect ui_scroll_viewport(const struct ui_scroll *s)
     return s->viewport;
 }
 
+static inline unit ui_scroll_track_w(const struct ui_scroll *s)
+{
+    return s->s->width + s->s->pad * 2;
+}
+
 static inline struct pos ui_scroll_offset(const struct ui_scroll *s)
 {
     return make_pos(s->x.off, s->y.off);

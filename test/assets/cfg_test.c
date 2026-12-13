@@ -71,6 +71,19 @@ static void t_cfg_roundtrip_mem_and_disk(void)
     expect(assets_cfg_toggle_favorite(&cfg, assets_uri_id(fav1), fav1));
     expect(assets_cfg_toggle_favorite(&cfg, assets_uri_id(fav2), fav2));
 
+    expect(assets_cfg_toggle_favorite_pack(&cfg, str_lit("pack_alpha")));
+    expect(assets_cfg_toggle_favorite_pack(&cfg, str_lit("Pack_Beta")));
+    expect(assets_cfg_is_favorite_pack(&cfg, str_lit("pack_alpha")));
+    expect(assets_cfg_is_favorite_pack(&cfg, str_lit("Pack_Beta")));
+    expect(!assets_cfg_is_favorite_pack(&cfg, str_lit("pack_beta"))); // exact pack_id match
+    expect(!assets_cfg_toggle_favorite_pack(&cfg, str_lit("")));
+
+    expect(assets_cfg_toggle_favorite_tag(&cfg, str_lit("Stone")));
+    expect(assets_cfg_toggle_favorite_tag(&cfg, str_lit("wood")));
+    expect(assets_cfg_is_favorite_tag(&cfg, str_lit("stone")));
+    expect(assets_cfg_is_favorite_tag(&cfg, str_lit("WOOD")));
+    expect(!assets_cfg_is_favorite_tag(&cfg, str_lit("moss")));
+
     const struct str tags1[] = { str_lit("wood"), str_lit("furniture") };
     const struct str tags2[] = { str_lit("stone") };
     assets_cfg_set_user_tags(&cfg, assets_uri_id(fav1), fav1, tags1, array_len(tags1));
@@ -80,6 +93,7 @@ static void t_cfg_roundtrip_mem_and_disk(void)
     // Memory save -> load round-trip
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     require(assets_cfg_save_mem(&cfg, &saved));
+    expect(!str_contains(strbuf_str(&saved), str_lit("(ui")));
 
     locus_cleanup(assets_cfg_free) struct assets_cfg loaded = {0};
     assets_cfg_init(&loaded, str_lit("/tmp/locus_default_assets"));
@@ -104,6 +118,21 @@ static void t_cfg_roundtrip_mem_and_disk(void)
     expect(hset_test(loaded.favorites, assets_uri_id(fav1)));
     expect(hset_test(loaded.favorites, assets_uri_id(fav2)));
 
+    expect_eq(loaded.favorite_packs.len, 2U);
+    expect(assets_cfg_is_favorite_pack(&loaded, str_lit("pack_alpha")));
+    expect(assets_cfg_is_favorite_pack(&loaded, str_lit("Pack_Beta")));
+    expect(!assets_cfg_is_favorite_pack(&loaded, str_lit("pack_beta")));
+    expect(!assets_cfg_toggle_favorite_pack(&loaded, str_lit("pack_alpha")));
+    expect(!assets_cfg_is_favorite_pack(&loaded, str_lit("pack_alpha")));
+    expect_eq(loaded.favorite_packs.len, 1U);
+
+    expect_eq(loaded.favorite_tags.len, 2U);
+    expect(assets_cfg_is_favorite_tag(&loaded, str_lit("stone")));
+    expect(assets_cfg_is_favorite_tag(&loaded, str_lit("wood")));
+    expect(!assets_cfg_toggle_favorite_tag(&loaded, str_lit("STONE")));
+    expect(!assets_cfg_is_favorite_tag(&loaded, str_lit("stone")));
+    expect_eq(loaded.favorite_tags.len, 1U);
+
     cfg_check_user_tags_sync(test_loc_here(), &loaded);
     expect_eq(loaded.user_tags.len, 2U);
     require(loaded.user_tags.len == 2U);
@@ -127,6 +156,8 @@ static void t_cfg_roundtrip_mem_and_disk(void)
     expect_eq(disk.tile_size, 96);
     expect_eq(disk.roots.len, 2U);
     expect(assets_cfg_is_pack_disabled(&disk, str_lit("pack_alpha")));
+    expect(assets_cfg_is_favorite_pack(&disk, str_lit("pack_alpha")));
+    expect(assets_cfg_is_favorite_pack(&disk, str_lit("Pack_Beta")));
     expect(hset_test(disk.favorites, assets_uri_id(fav2)));
     cfg_check_user_tags_sync(test_loc_here(), &disk);
 }
@@ -239,11 +270,192 @@ static void t_cfg_unknown_and_malformed(void)
     cfg_check_invalid_mem(test_loc_here(), "missing_root_path", "(assets (roots (root (id \"a\"))))");
     cfg_check_invalid_mem(test_loc_here(), "bad_disabled", "(assets (disabled_packs 123))");
     cfg_check_invalid_mem(test_loc_here(), "bad_favorites", "(assets (favorites 123))");
+    cfg_check_invalid_mem(test_loc_here(), "bad_favorite_packs", "(assets (favorite_packs 123))");
     cfg_check_invalid_mem(test_loc_here(), "empty_user_tag_uri", "(assets (user_tags (asset \"\" \"t\")))");
     cfg_check_invalid_mem(test_loc_here(), "empty_asset_form", "(assets (user_tags (asset)))");
 
     test_stderr_clear();
     expect(!assets_cfg_load(&cfg, str_lit("/tmp/nonexistent_locus_cfg_12345.cfg")));
+}
+
+static void t_cfg_ui_state_roundtrip_and_validation(void)
+{
+    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, str_lit("/tmp/locus_ui_default"));
+
+    // Untouched default UI omits (ui ...) completely.
+    locus_cleanup(strbuf_free) struct strbuf empty_saved = {0};
+    require(assets_cfg_save_mem(&cfg, &empty_saved));
+    expect(!str_contains(strbuf_str(&empty_saved), str_lit("(ui")));
+
+    // Populate full UI state and round-trip via memory and disk.
+    cfg.ui.kind = asset_kind_object;
+    cfg.ui.favorites_only = true;
+    cfg.ui.colorable_only = true;
+    strbuf_set_cstr(&cfg.ui.search, "oak -burnt");
+    cfg.ui.tags.open = true;
+    cfg.ui.tags.list_h = 220;
+    cfg.ui.tags.fav_only = true;
+    cfg.ui.tags.selected_only = false;
+    cfg.ui.tags.relevant_only = true;
+    strbuf_set_cstr(&cfg.ui.tags.search, "sto");
+    arr_push(&cfg.ui.tags.active, strbuf_from(str_lit("stone")));
+    arr_push(&cfg.ui.tags.active, strbuf_from(str_lit("wood")));
+    cfg.ui.packs.open = false;
+    cfg.ui.packs.list_h = 180;
+    cfg.ui.packs.fav_only = false;
+    cfg.ui.packs.selected_only = true;
+    cfg.ui.packs.relevant_only = false;
+    strbuf_set_cstr(&cfg.ui.packs.search, "core");
+    arr_push(&cfg.ui.packs.active, strbuf_from(str_lit("core_pack")));
+    arr_push(&cfg.ui.packs.active, strbuf_from(str_lit("Core_Pack")));
+
+    // Verify assets_ui_cfg_copy (deep copy + self-copy).
+    locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg copy = {0};
+    assets_ui_cfg_copy(&copy, &cfg.ui);
+    assets_ui_cfg_copy(&copy, &copy);
+    expect_eq(copy.kind, asset_kind_object);
+    expect_str_eq(strbuf_cstr(&copy.search), "oak -burnt");
+    expect_eq(copy.tags.list_h, 220);
+    expect_str_eq(strbuf_cstr(&copy.tags.search), "sto");
+    expect_eq(copy.tags.active.len, 2U);
+    expect_str_eq(strbuf_cstr(&copy.packs.search), "core");
+    expect_eq(copy.packs.active.len, 2U);
+
+    locus_cleanup(strbuf_free) struct strbuf saved = {0};
+    require(assets_cfg_save_mem(&cfg, &saved));
+    expect(str_contains(strbuf_str(&saved), str_lit("(ui")));
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg loaded = {0};
+    assets_cfg_init(&loaded, str_lit("/tmp/locus_ui_default"));
+    require(assets_cfg_load_mem(&loaded, str_lit("ui_mem"), strbuf_str(&saved)));
+    expect_eq(loaded.ui.kind, asset_kind_object);
+    expect(loaded.ui.favorites_only);
+    expect(loaded.ui.colorable_only);
+    expect_str_eq(strbuf_cstr(&loaded.ui.search), "oak -burnt");
+    expect(loaded.ui.tags.open);
+    expect_eq(loaded.ui.tags.list_h, 220);
+    expect(loaded.ui.tags.fav_only);
+    expect(!loaded.ui.tags.selected_only);
+    expect(loaded.ui.tags.relevant_only);
+    expect_str_eq(strbuf_cstr(&loaded.ui.tags.search), "sto");
+    require(expect_eq(loaded.ui.tags.active.len, 2U));
+    expect_str_eq(strbuf_cstr(&loaded.ui.tags.active.v[0]), "stone");
+    expect_str_eq(strbuf_cstr(&loaded.ui.tags.active.v[1]), "wood");
+    expect(!loaded.ui.packs.open);
+    expect_eq(loaded.ui.packs.list_h, 180);
+    expect(!loaded.ui.packs.fav_only);
+    expect(loaded.ui.packs.selected_only);
+    expect(!loaded.ui.packs.relevant_only);
+    expect_str_eq(strbuf_cstr(&loaded.ui.packs.search), "core");
+    require(expect_eq(loaded.ui.packs.active.len, 2U));
+    expect_str_eq(strbuf_cstr(&loaded.ui.packs.active.v[0]), "core_pack");
+    expect_str_eq(strbuf_cstr(&loaded.ui.packs.active.v[1]), "Core_Pack");
+
+    // Forward-compat unknown keys + active dedup (CI for tags, case-sensitive for packs).
+    const char *fwd_ui =
+        "(assets\n"
+        "  (version 1)\n"
+        "  (ui\n"
+        "    (kind nil)\n"
+        "    (favorites_only false)\n"
+        "    (unknown_ui_key 42 \"x\")\n"
+        "    (tags\n"
+        "      (open true)\n"
+        "      (height 190)\n"
+        "      (future_tag_opt true)\n"
+        "      (active \" Stone \" \"\" \"stone\" \"Wood\"))\n"
+        "    (packs\n"
+        "      (open true)\n"
+        "      (future_pack_opt (nested 1))\n"
+        "      (active \"p1\" \"\" \"p1\" \"P1\"))))\n";
+    locus_cleanup(assets_cfg_free) struct assets_cfg fwd = {0};
+    assets_cfg_init(&fwd, str_nil());
+    require(assets_cfg_load_mem(&fwd, str_lit("fwd_ui"), make_str_cstr(fwd_ui)));
+    expect_eq(fwd.ui.kind, asset_kind_nil);
+    expect(!fwd.ui.favorites_only);
+    expect(fwd.ui.tags.open);
+    expect_eq(fwd.ui.tags.list_h, 190);
+    require(expect_eq(fwd.ui.tags.active.len, 2U));
+    expect_str_eq(strbuf_cstr(&fwd.ui.tags.active.v[0]), "Stone");
+    expect_str_eq(strbuf_cstr(&fwd.ui.tags.active.v[1]), "Wood");
+    expect(fwd.ui.packs.open);
+    require(expect_eq(fwd.ui.packs.active.len, 2U));
+    expect_str_eq(strbuf_cstr(&fwd.ui.packs.active.v[0]), "p1");
+    expect_str_eq(strbuf_cstr(&fwd.ui.packs.active.v[1]), "P1");
+
+    // Duplicate (ui ...) form replaces rather than merging into the first.
+    const char *dup_ui =
+        "(assets\n"
+        "  (version 1)\n"
+        "  (ui\n"
+        "    (kind object)\n"
+        "    (favorites_only true)\n"
+        "    (tags (open true) (height 240) (active \"old_tag\"))\n"
+        "    (packs (open true) (active \"old_pack\")))\n"
+        "  (ui\n"
+        "    (kind wall)\n"
+        "    (tags (active \"new_tag\"))))\n";
+    locus_cleanup(assets_cfg_free) struct assets_cfg dup = {0};
+    assets_cfg_init(&dup, str_nil());
+    require(assets_cfg_load_mem(&dup, str_lit("dup_ui"), make_str_cstr(dup_ui)));
+    expect_eq(dup.ui.kind, asset_kind_wall);
+    expect(!dup.ui.favorites_only);
+    expect(!dup.ui.tags.open);
+    expect_eq(dup.ui.tags.list_h, 0);
+    require(expect_eq(dup.ui.tags.active.len, 1U));
+    expect_str_eq(strbuf_cstr(&dup.ui.tags.active.v[0]), "new_tag");
+    expect(!dup.ui.packs.open);
+    expect_eq(dup.ui.packs.active.len, 0U);
+
+    // Malformed (ui ...) cases fail cleanly.
+    cfg_check_invalid_mem(test_loc_here(), "ui_bad_kind", "(assets (ui (kind bogus)))");
+    cfg_check_invalid_mem(test_loc_here(), "ui_neg_tags_h", "(assets (ui (tags (height -10))))");
+    cfg_check_invalid_mem(test_loc_here(), "ui_neg_packs_h", "(assets (ui (packs (height -1))))");
+    cfg_check_invalid_mem(test_loc_here(), "ui_bad_open", "(assets (ui (tags (open 123))))");
+    cfg_check_invalid_mem(test_loc_here(), "ui_bad_active", "(assets (ui (packs (active 123))))");
+
+    // assets_db_has_tag & assets_db_user_tags cover catalog + user tags cleanly.
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_db_tags_XXXXXX");
+    require(dir.ok);
+    locus_cleanup(strbuf_free) struct strbuf root = {0};
+    path_join(&root, make_str_cstr(dir.path), str_lit("root"));
+    require(dir_create_all(strbuf_str(&root)));
+
+    locus_cleanup(strbuf_free) struct strbuf img_path = {0};
+    path_join(&img_path, strbuf_str(&root), str_lit("crate.png"));
+    struct image img = image_new(8, 8);
+    require(image_save(&img, strbuf_str(&img_path)));
+    image_free(&img);
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .default_root = strbuf_str(&root),
+        .no_default_root = true,
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+
+    locus_cleanup(assets_query_res_free) struct assets_query_res qr = {0};
+    assets_query(db, (struct assets_query_opts) {0}, &qr);
+    require(expect_eq(assets_db_result_count(&qr), 1U));
+    asset_id aid = assets_db_result_id(&qr, 0);
+
+    expect(!assets_db_has_tag(db, aid, str_lit("custom")));
+    expect_eq(assets_db_user_tags(db, aid, nullptr, 0), 0U);
+
+    const struct str utags[] = { str_lit("Custom"), str_lit("Hero") };
+    require(assets_db_set_user_tags(db, aid, utags, array_len(utags)));
+    expect(assets_db_has_tag(db, aid, str_lit(" custom ")));
+    expect(assets_db_has_tag(db, aid, str_lit("HERO")));
+    expect(!assets_db_has_tag(db, aid, str_lit("missing")));
+
+    expect_eq(assets_db_user_tags(db, aid, nullptr, 0), 2U);
+    struct str got_ut[4] = {0};
+    expect_eq(assets_db_user_tags(db, aid, got_ut, array_len(got_ut)), 2U);
+    expect(str_eq(got_ut[0], str_lit("Custom")));
+    expect(str_eq(got_ut[1], str_lit("Hero")));
+    assets_db_free(db);
 }
 
 
@@ -255,4 +467,5 @@ static const struct test_case cfg_tests[] = {
     test_case(cfg_roundtrip_mem_and_disk),
     test_case(cfg_mutations_and_default_root),
     test_case(cfg_unknown_and_malformed),
+    test_case(cfg_ui_state_roundtrip_and_validation),
 };

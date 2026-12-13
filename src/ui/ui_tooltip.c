@@ -12,17 +12,30 @@ static struct ui_tooltip
 {
     struct strbuf buf;
     struct rect rect;
-} ui_tooltip = {0};
+
+    struct pos last_cursor;
+    struct rect last_rect;
+    struct strbuf last_text;
+    sys_ts idle_since;
+    sys_ts delay;
+    bool shown;
+} ui_tooltip = { .delay = ui_tooltip_delay_default };
 
 void ui_tooltip_init(void)
 {
-    ui_tooltip = (struct ui_tooltip) {0};
+    ui_tooltip_close();
 }
 
 void ui_tooltip_close(void)
 {
     strbuf_free(&ui_tooltip.buf);
-    ui_tooltip = (struct ui_tooltip) {0};
+    strbuf_free(&ui_tooltip.last_text);
+    ui_tooltip = (struct ui_tooltip) { .delay = ui_tooltip_delay_default };
+}
+
+void ui_tooltip_set_delay(sys_ts delay)
+{
+    ui_tooltip.delay = delay;
 }
 
 void ui_tooltip_set(struct rect rect, struct ui_str str)
@@ -55,6 +68,7 @@ void ui_tooltip_unset(void)
 {
     ui_tooltip.rect = rect_nil();
     strbuf_clear(&ui_tooltip.buf);
+    ui_tooltip.shown = false;
 }
 
 bool ui_tooltip_active(void)
@@ -62,20 +76,75 @@ bool ui_tooltip_active(void)
     return !rect_is_nil(ui_tooltip.rect);
 }
 
+bool ui_tooltip_visible(void)
+{
+    return ui_tooltip.shown;
+}
+
 struct str ui_tooltip_str(void)
 {
     return ui_tooltip_active() ? strbuf_str(&ui_tooltip.buf) : str_nil();
 }
 
+static bool ui_tooltip_user_active(void)
+{
+    return ui_capture_any()
+        || ev_had_activity()
+        || ev_button_down(ev_button_left)
+        || ev_button_down(ev_button_right)
+        || ev_button_down(ev_button_middle);
+}
+
+static void ui_tooltip_reset_idle(void)
+{
+    ui_tooltip.shown = false;
+    ui_tooltip.idle_since = 0;
+    ui_tooltip.last_rect = rect_nil();
+    strbuf_clear(&ui_tooltip.last_text);
+}
+
+constexpr unit ui_tooltip_move_slop = 4;
+
+static bool ui_tooltip_ready(struct pos cursor, struct str text)
+{
+    sys_ts now = sys_now();
+    bool moved = false;
+    if (ui_tooltip.idle_since != 0) {
+        unit dx = cursor.x - ui_tooltip.last_cursor.x;
+        unit dy = cursor.y - ui_tooltip.last_cursor.y;
+        moved = dx < -ui_tooltip_move_slop || dx > ui_tooltip_move_slop ||
+                dy < -ui_tooltip_move_slop || dy > ui_tooltip_move_slop;
+    }
+    bool target_changed = !rect_eq(ui_tooltip.rect, ui_tooltip.last_rect)
+        || !str_eq(text, strbuf_str(&ui_tooltip.last_text));
+    bool active = ui_tooltip_user_active();
+
+    if (ui_tooltip.idle_since == 0 || moved || target_changed || active) {
+        ui_tooltip.last_cursor = cursor;
+        ui_tooltip.last_rect = ui_tooltip.rect;
+        strbuf_set(&ui_tooltip.last_text, text);
+        ui_tooltip.idle_since = now;
+        ui_tooltip.shown = false;
+    }
+
+    if (engine_wake_pending(ui_tooltip.idle_since, ui_tooltip.delay, now))
+        return false;
+
+    ui_tooltip.shown = true;
+    return true;
+}
+
 void ui_tooltip_render(void)
 {
-    if (rect_is_nil(ui_tooltip.rect)) return;
-
     struct pos cursor = ev_mouse_pos();
-    if (!rect_contains(ui_tooltip.rect, cursor)) return;
+    if (rect_is_nil(ui_tooltip.rect) || !rect_contains(ui_tooltip.rect, cursor)
+            || !ui_tooltip.buf.len) {
+        ui_tooltip_reset_idle();
+        return;
+    }
 
     struct str s = strbuf_str(&ui_tooltip.buf);
-    if (!s.len) return;
+    if (!ui_tooltip_ready(cursor, s)) return;
 
     const struct ui_tooltip_style *st = &ui_st.tooltip;
     struct rect area = engine_area();

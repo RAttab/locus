@@ -26,6 +26,7 @@ struct ui_section
     const struct ui_section_style *s;
     struct ui_str str;
     bool open;
+    bool active;
     ui_node content;
 };
 
@@ -37,6 +38,7 @@ static_assert(offsetof(struct ui_section, w) == 0);
 void ui_section_free(struct ui_section *);
 bool ui_section_open(const struct ui_section *);
 void ui_section_set_open(struct ui_section *, bool open);
+void ui_section_set_active(struct ui_section *, bool active);
 
 bool ui_section_event(struct ui_section *);
 void ui_section_render(struct ui_section *);

@@ -1,4 +1,4 @@
-/* ux_assets_preview.c
+/* preview.c
    Rémi Attab (remi.attab@gmail.com), 12 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -9,9 +9,15 @@
 // -----------------------------------------------------------------------------
 
 constexpr sys_ts ux_assets_hover_delay = 200 * sys_msec;
-constexpr unit ux_assets_preview_cap = 320;
+constexpr unit ux_assets_preview_cap = 640;
+constexpr unit ux_assets_preview_max_w_pct = 65;
+constexpr unit ux_assets_preview_max_h_pct = 75;
 constexpr unit ux_assets_preview_min_w = 240;
 constexpr unit ux_assets_preview_min_art = 96;
+constexpr unit ux_assets_preview_floor_art = 64;
+constexpr unit ux_assets_preview_floor_card_w = 120;
+constexpr unit ux_assets_preview_placeholder_px = 32;
+constexpr struct dim ux_assets_preview_art_border = { 1, 1 };
 constexpr size_t ux_assets_preview_tag_show = 6;
 constexpr size_t ux_assets_preview_link_show = 3;
 
@@ -33,8 +39,9 @@ static void ux_assets_preview_format_meta(
     m->w = info->w;
     m->h = info->h;
     strbuf_set(&m->line_name, info->name);
-    strbuf_setf(&m->line_dim, "%s \xc2\xb7 %u \xc3\x97 %u px",
-            asset_kind_label(info->kind), info->w, info->h);
+    struct str kind_lbl = asset_kind_label(info->kind);
+    strbuf_setf(&m->line_dim, "%.*s \xc2\xb7 %u \xc3\x97 %u px",
+            str_fmt(kind_lbl), info->w, info->h);
 
     struct str pack = info->pack_name.len ? info->pack_name : info->pack_id;
     if (info->pack_author.len)
@@ -43,7 +50,7 @@ static void ux_assets_preview_format_meta(
         strbuf_set(&m->line_pack, pack);
 
     strbuf_clear(&m->line_tags);
-    struct str tags[ux_assets_tag_cap] = {0};
+    struct str tags[ux_assets_preview_tag_show] = {0};
     size_t n_tags = assets_db_asset_tags(ax->db, info->id, tags, array_len(tags), nullptr);
     size_t show_tags = locus_min(n_tags, ux_assets_preview_tag_show);
     for (size_t i = 0; i < show_tags; ++i) {
@@ -86,11 +93,35 @@ static struct rect ux_assets_preview_rect(const struct ux_assets *ax)
     return ax->preview.card_rect;
 }
 
-static struct dim ux_assets_preview_art_cap(struct rect area)
+static unit ux_assets_preview_meta_h(const struct ux_assets_preview_meta *meta)
 {
-    unit w = locus_min(ux_assets_preview_cap, (area.w * 45) / 100);
-    unit h = locus_min(ux_assets_preview_cap, (area.h * 45) / 100);
-    return make_dim(locus_max(w, (unit) 64), locus_max(h, (unit) 64));
+    unit h_name = font_metrics(ui_st.font.bold).line_h;
+    unit h_small = font_metrics(ui_st.font.small).line_h;
+    unit h_cap = font_metrics(ui_st.font.caption).line_h;
+
+    unit h = ui_pad_panel.h * 2 + ui_gap_md
+        + h_name + ui_gap_xs + h_small + ui_gap_xs + h_small;
+    if (!strbuf_empty(&meta->line_tags))  h += ui_gap_xs + h_cap;
+    if (!strbuf_empty(&meta->line_links)) h += ui_gap_xs + h_cap;
+    return h;
+}
+
+static unit ux_assets_preview_cap_axis(unit avail, unit padded, unit frac_cap)
+{
+    unit floor_v = locus_min(ux_assets_preview_floor_art, avail);
+    unit want = locus_min(ux_assets_preview_cap, locus_min(frac_cap, padded));
+    return locus_bound(want, floor_v, avail);
+}
+
+static struct dim ux_assets_preview_art_cap(struct rect area, unit meta_h)
+{
+    unit avail_w = locus_max(area.w - ui_pad_panel.w * 2, (unit) 0);
+    unit avail_h = locus_max(area.h - meta_h, (unit) 0);
+    return make_dim(
+            ux_assets_preview_cap_axis(avail_w, area.w - ui_pad_panel.w * 4,
+                    (area.w * ux_assets_preview_max_w_pct) / 100),
+            ux_assets_preview_cap_axis(avail_h, area.h - ui_pad_panel.h * 2 - meta_h,
+                    (area.h * ux_assets_preview_max_h_pct) / 100));
 }
 
 static struct rect ux_assets_preview_calc_card(
@@ -100,25 +131,24 @@ static struct rect ux_assets_preview_calc_card(
         struct dim *art_box_out)
 {
     struct rect area = engine_area();
-    struct dim cap = ux_assets_preview_art_cap(area);
+    unit meta_h = ux_assets_preview_meta_h(meta);
+    struct dim cap = ux_assets_preview_art_cap(area, meta_h);
 
     uint32_t fit_w = 0, fit_h = 0;
-    image_fit_size(info->w, info->h, (uint32_t) cap.w, (uint32_t) cap.h, &fit_w, &fit_h);
+    if (cap.w > 0 && cap.h > 0)
+        image_fit_size(info->w, info->h, (uint32_t) cap.w, (uint32_t) cap.h, &fit_w, &fit_h);
 
     unit box_w = locus_bound((unit) fit_w, locus_min(ux_assets_preview_min_art, cap.w), cap.w);
     unit box_h = locus_bound((unit) fit_h, locus_min(ux_assets_preview_min_art, cap.h), cap.h);
+    unit max_card_w = locus_min(
+            area.w, locus_max(area.w - ui_pad_panel.w * 2, ux_assets_preview_floor_card_w));
     unit card_w = locus_max(box_w, locus_min(ux_assets_preview_min_w, cap.w)) + ui_pad_panel.w * 2;
-    card_w = locus_min(card_w, locus_max(area.w - ui_pad_panel.w * 2, (unit) 120));
-    *art_box_out = make_dim(card_w - ui_pad_panel.w * 2, box_h);
+    card_w = locus_bound(card_w, (unit) 0, locus_max(max_card_w, (unit) 0));
 
-    unit h_name = font_metrics(ui_st.font.bold).line_h;
-    unit h_small = font_metrics(ui_st.font.small).line_h;
-    unit h_cap = font_metrics(ui_st.font.caption).line_h;
-
-    unit card_h = ui_pad_panel.h * 2 + box_h + ui_gap_md
-        + h_name + ui_gap_xs + h_small + ui_gap_xs + h_small;
-    if (!strbuf_empty(&meta->line_tags))  card_h += ui_gap_xs + h_cap;
-    if (!strbuf_empty(&meta->line_links)) card_h += ui_gap_xs + h_cap;
+    unit card_h = locus_bound(meta_h + box_h, (unit) 0, locus_max(area.h, (unit) 0));
+    unit art_w = locus_max(card_w - ui_pad_panel.w * 2, (unit) 0);
+    unit art_h = locus_min(box_h, locus_max(card_h - ui_pad_panel.h * 2, (unit) 0));
+    *art_box_out = make_dim(art_w, art_h);
 
     struct rect panel_r = ax->ui.panel->w.r;
     struct rect tile_r = rect_is_nil(ax->preview.hover_rect) ? panel_r : ax->preview.hover_rect;
@@ -137,7 +167,7 @@ static void ux_assets_preview_update(struct ux_assets *ax)
 
     struct rect tile_r = rect_nil();
     asset_id id = ui_tile_grid_hovered(&ax->ui.grid, &tile_r);
-    if (!id) {
+    if (!id || assets_db_result_pos(&ax->res, id) == SIZE_MAX) {
         ux_assets_preview_reset(ax);
         return;
     }
@@ -149,16 +179,14 @@ static void ux_assets_preview_update(struct ux_assets *ax)
         ax->preview.hover_since = now;
         ax->preview.active = false;
         ax->preview.card_rect = rect_nil();
-        engine_wake_at(now + ux_assets_hover_delay);
+        engine_wake_at(u64_saturate_add(now, ux_assets_hover_delay));
         return;
     }
 
     ax->preview.hover_rect = tile_r;
     if (!ax->preview.active) {
-        if (now < ax->preview.hover_since + ux_assets_hover_delay) {
-            engine_wake_at(ax->preview.hover_since + ux_assets_hover_delay);
+        if (engine_wake_pending(ax->preview.hover_since, ux_assets_hover_delay, now))
             return;
-        }
         ax->preview.active = true;
     }
 
@@ -172,7 +200,12 @@ static void ux_assets_preview_update(struct ux_assets *ax)
     if (!tex.tex) tex = assets_db_thumb_get(ax->db, id, ax->viewport_gen);
     ax->preview.tex = tex;
 
-    ux_assets_preview_format_meta(ax, &info, &ax->preview.meta);
+    uint32_t db_gen = assets_db_gen(ax->db);
+    if (ax->preview.meta_id != id || ax->preview.meta_gen != db_gen) {
+        ux_assets_preview_format_meta(ax, &info, &ax->preview.meta);
+        ax->preview.meta_id = id;
+        ax->preview.meta_gen = db_gen;
+    }
     ax->preview.card_rect = ux_assets_preview_calc_card(
             ax, &info, &ax->preview.meta, &ax->preview.art_dim);
 }
@@ -195,42 +228,24 @@ static void ux_assets_preview_render_art(
         .stroke_width = 1.0f,
         .radius = ui_radius_ctrl,
     });
-    struct rect inner = ui_rect_inset(art_box, make_dim(1, 1));
-    const struct ui_tile_grid_style *s = &ui_st.tile_grid;
-    unit cell = locus_max(
-            s->checker_sz, (unit) u64_ceil_div((uint64_t) locus_max(inner.w, inner.h), 8));
-    ui_widget_render_checker(layer_bg + 1, inner, cell, s->checker_a, s->checker_b);
-
-    if (tex.tex) {
-        uint32_t src_w = meta->w ? meta->w : tex.w;
-        uint32_t src_h = meta->h ? meta->h : tex.h;
-        struct rect dst = ui_rect_fit_center(inner, src_w, src_h);
-        struct uv uv = uv_is_nil(tex.uv) ? uv_top_down() : tex.uv;
-        render_tex(layer_fg, tex.tex, dst, (struct render_tex_opts) {
-            .tint = rgba_white(),
-            .uv = uv,
-        });
-        return;
-    }
-
-    unit icon_px = 32;
-    struct rect ir = make_rect(
-            inner.x + (inner.w - icon_px) / 2,
-            inner.y + (inner.h - icon_px) / 2,
-            icon_px, icon_px);
-    render_icon(layer_fg, ux_assets_kind_icon(meta->kind), ir, (struct render_icon_opts) {
-        .tint = ui_st.fg.muted,
+    ui_widget_render_preview(layer_bg + 1, layer_fg, (struct ui_preview_render_opts) {
+        .box = ui_rect_inset(art_box, ux_assets_preview_art_border),
+        .tex = tex.tex,
+        .uv = tex.uv,
+        .src_w = meta->w ? meta->w : tex.w,
+        .src_h = meta->h ? meta->h : tex.h,
+        .checker = true,
+        .placeholder = ux_assets_kind_icon(meta->kind),
+        .placeholder_px = ux_assets_preview_placeholder_px,
+        .placeholder_fg = ui_st.fg.muted,
     });
 }
 
 static void ux_assets_preview_render(struct ux_assets *ax)
 {
-    if (!ax->preview.active || !ax->preview.hover_id ||
-        !ax->ui.panel->visible || ui_overlay_active()) {
-        return;
-    }
+    struct rect card = ux_assets_preview_rect(ax);
+    if (!ax->preview.hover_id || rect_is_nil(card)) return;
 
-    struct rect card = ax->preview.card_rect;
     struct dim art_dim = ax->preview.art_dim;
     const struct ux_assets_preview_meta *meta = &ax->preview.meta;
 
@@ -246,11 +261,13 @@ static void ux_assets_preview_render(struct ux_assets *ax)
 
     struct rect art_box = make_rect(
             card.x + ui_pad_panel.w, card.y + ui_pad_panel.h, art_dim.w, art_dim.h);
-    ux_assets_preview_render_art(l + 1, l + 3, meta, ax->preview.tex, art_box);
+    if (art_box.w > 0 && art_box.h > 0)
+        ux_assets_preview_render_art(l + 1, l + 3, meta, ax->preview.tex, art_box);
 
     unit tx = card.x + ui_pad_panel.w;
     unit tw = locus_max(card.w - ui_pad_panel.w * 2, (unit) 0);
-    unit ty = art_box.y + art_box.h + ui_gap_md;
+    unit ty = art_box.y + art_box.h + (art_box.h > 0 ? ui_gap_md : 0);
+    unit max_y = card.y + card.h - ui_pad_panel.h;
 
     struct { struct font_spec font; struct str text; struct rgba fg; } rows[5] = {
         { ui_st.font.bold,    strbuf_str(&meta->line_name),  ui_st.fg.strong },
@@ -260,10 +277,11 @@ static void ux_assets_preview_render(struct ux_assets *ax)
         { ui_st.font.caption, strbuf_str(&meta->line_links), ui_st.accent.fg },
     };
     for (size_t i = 0; i < array_len(rows); ++i) {
-        if (!rows[i].text.len) continue;
+        if (!rows[i].text.len || ty >= max_y) continue;
         unit lh = font_metrics(rows[i].font).line_h;
+        unit rh = locus_min(lh, max_y - ty);
         ui_widget_render_text_clipped(l + 2, rows[i].font,
-                make_rect(tx, ty, tw, lh), rows[i].text, rows[i].fg);
+                make_rect(tx, ty, tw, rh), rows[i].text, rows[i].fg);
         ty += lh + ui_gap_xs;
     }
 

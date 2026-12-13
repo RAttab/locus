@@ -36,7 +36,7 @@ struct ui_modal
     const struct ui_modal_ops *ops;
     struct ui_panel *panel;
     bool open;
-    struct { struct ui_panel *panel; struct ui_widget *elem; } prev_focus;
+    struct ui_focus_saved prev_focus;
 };
 
 [[nodiscard]] struct ui_modal ui_modal_new(struct ui_modal_opts);
@@ -51,3 +51,4 @@ struct ui_panel *ui_modal_panel(struct ui_modal *);
 struct ui_layout_tree *ui_modal_layout(struct ui_modal *);
 struct rect ui_modal_rect(const struct ui_modal *);
 struct rect ui_modal_elem(const struct ui_modal *, struct str id);
+void ui_modal_list_ids(const struct ui_modal *, ui_id_arr *out);

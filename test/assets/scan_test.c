@@ -8,74 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-struct scan_pck_item
-{
-    const char *path;
-    const void *data;
-    size_t size;
-};
-
-static void scan_test_push_u32(struct strbuf *b, uint32_t v)
-{
-    uint8_t raw[4] = {
-        (uint8_t) (v & 0xFFU),
-        (uint8_t) ((v >> 8) & 0xFFU),
-        (uint8_t) ((v >> 16) & 0xFFU),
-        (uint8_t) ((v >> 24) & 0xFFU),
-    };
-    strbuf_append(b, make_str((const char *) raw, sizeof(raw)));
-}
-
-static void scan_test_push_u64(struct strbuf *b, uint64_t v)
-{
-    scan_test_push_u32(b, (uint32_t) (v & 0xFFFFFFFFU));
-    scan_test_push_u32(b, (uint32_t) (v >> 32));
-}
-
-static void scan_test_write_pck(
-        struct test_loc loc, const char *path,
-        const struct scan_pck_item *items, size_t n)
-{
-    locus_cleanup(strbuf_free) struct strbuf raw = {0};
-    scan_test_push_u32(&raw, 0x43504447U); // "GDPC"
-    scan_test_push_u32(&raw, 1U);
-    scan_test_push_u32(&raw, 3U);
-    scan_test_push_u32(&raw, 5U);
-    scan_test_push_u32(&raw, 0U);
-    for (size_t i = 0; i < 16; ++i) scan_test_push_u32(&raw, 0U);
-    scan_test_push_u32(&raw, (uint32_t) n);
-
-    size_t head_len = 88U;
-    size_t table_len = 0U;
-    for (size_t i = 0; i < n; ++i) {
-        size_t slen = strlen(items[i].path);
-        size_t rem = slen % 4U;
-        size_t plen = slen + (rem ? (4U - rem) : 0U);
-        table_len += 4U + plen + 32U;
-    }
-
-    uint64_t cursor = (uint64_t) (head_len + table_len);
-    for (size_t i = 0; i < n; ++i) {
-        size_t slen = strlen(items[i].path);
-        size_t rem = slen % 4U;
-        size_t plen = slen + (rem ? (4U - rem) : 0U);
-        scan_test_push_u32(&raw, (uint32_t) plen);
-        strbuf_append(&raw, make_str(items[i].path, slen));
-        if (plen > slen) strbuf_append_n(&raw, '\0', plen - slen);
-        scan_test_push_u64(&raw, cursor);
-        scan_test_push_u64(&raw, (uint64_t) items[i].size);
-        strbuf_append_n(&raw, '\0', 16U);
-        cursor += (uint64_t) items[i].size;
-    }
-
-    for (size_t i = 0; i < n; ++i) {
-        if (items[i].size && items[i].data)
-            strbuf_append(&raw, make_str(items[i].data, items[i].size));
-    }
-
-    test_write_file(loc, path, raw.str, raw.len);
-}
-
 static struct image_buf scan_test_encode_img(
         uint32_t w, uint32_t h, enum image_format fmt)
 {
@@ -89,7 +21,7 @@ static bool scan_test_has_tag(
         const struct assets_catalog *cat, const struct assets_entry_rec *e, struct str tag)
 {
     for (uint32_t i = 0; i < e->tag_len; ++i) {
-        struct str t = assets_catalog_str(cat, cat->tags[cat->asset_tags[e->tag_off + i]]);
+        struct str t = assets_catalog_str(cat, cat->tags.v[cat->asset_tags.v[e->tag_off + i]]);
         if (str_eq_ci(t, tag)) return true;
     }
     return false;
@@ -100,7 +32,7 @@ static bool scan_test_has_link(
         asset_id target, enum asset_link_kind kind)
 {
     for (uint32_t i = 0; i < e->link_len; ++i) {
-        const struct assets_link *l = &cat->links[e->link_off + i];
+        const struct assets_link *l = &cat->links.v[e->link_off + i];
         if (l->target == target && l->kind == kind) return true;
     }
     return false;
@@ -134,7 +66,8 @@ static void scan_check_bilink(
         struct test_loc loc, const struct assets_catalog *cat,
         struct str uri_a, struct str uri_b, enum asset_link_kind kind)
 {
-    test_scope_push(loc, "link=%s", asset_link_kind_str(kind));
+    struct str kind_s = asset_link_kind_str(kind);
+    test_scope_push(loc, "link=%.*s", str_fmt(kind_s));
     asset_id id_a = assets_uri_id(uri_a);
     asset_id id_b = assets_uri_id(uri_b);
     const struct assets_entry_rec *a = assets_catalog_find(cat, id_a);
@@ -198,7 +131,7 @@ static void t_scan_packs_and_links(void)
     static const char wall_json[] =
         "{ \"path\": \"packs/alpha_pack/textures/walls/brick_wall.png\", \"type\": \"custom_color\" }";
 
-    const struct scan_pck_item pack_a_items[] = {
+    const struct pck_test_item pack_a_items[] = {
         { "res://packs/alpha_pack/pack.json", pack_a_json, sizeof(pack_a_json) - 1U },
         { "res://packs/alpha_pack/data/default.dungeondraft_tags", pack_a_tags, sizeof(pack_a_tags) - 1U },
         { "res://packs/alpha_pack/data/tilesets/stone.dungeondraft_tileset", tileset_json, sizeof(tileset_json) - 1U },
@@ -239,7 +172,7 @@ static void t_scan_packs_and_links(void)
     // Pack B omits "id" in pack.json (falls back to stem "beta_stem") & overlaps filenames
     // to verify zero cross-pack false links.
     static const char pack_b_json[] = "{ \"name\": \"Beta Pack\" }";
-    const struct scan_pck_item pack_b_items[] = {
+    const struct pck_test_item pack_b_items[] = {
         { "res://pack.json", pack_b_json, sizeof(pack_b_json) - 1U },
         { "res://textures/walls/stone_wall.png", png4x4.data, png4x4.len },
         { "res://textures/caves/lava/wall.png", png4x4.data, png4x4.len },
@@ -250,8 +183,8 @@ static void t_scan_packs_and_links(void)
     test_join_path(path_a, sizeof(path_a), dir.path, "alpha.dungeondraft_pack");
     test_join_path(path_b, sizeof(path_b), dir.path, "beta_stem.dungeondraft_pack");
     test_join_path(path_bad, sizeof(path_bad), dir.path, "corrupt.dungeondraft_pack");
-    scan_test_write_pck(test_loc_here(), path_a, pack_a_items, array_len(pack_a_items));
-    scan_test_write_pck(test_loc_here(), path_b, pack_b_items, array_len(pack_b_items));
+    pck_test_write_v1(test_loc_here(), path_a, pack_a_items, array_len(pack_a_items));
+    pck_test_write_v1(test_loc_here(), path_b, pack_b_items, array_len(pack_b_items));
     test_write_file(test_loc_here(), path_bad, "NOT_A_PCK", 9U);
 
     locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
@@ -269,17 +202,17 @@ static void t_scan_packs_and_links(void)
     locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
     require(assets_idx_open_mem(blob.str, blob.len, &cat));
 
-    expect_eq(cat.packs_len, 2U);
+    expect_eq(cat.packs.len, 2U);
     uint32_t pix_a = assets_catalog_find_pack(&cat, str_lit("alpha_pack"));
     uint32_t pix_b = assets_catalog_find_pack(&cat, str_lit("beta_stem"));
     require(pix_a != UINT32_MAX && pix_b != UINT32_MAX);
-    expect(str_eq(assets_catalog_str(&cat, cat.packs[pix_a].name), str_lit("Alpha Essentials")));
-    expect(str_eq(assets_catalog_str(&cat, cat.packs[pix_a].author), str_lit("Cartographer")));
-    expect(str_eq(assets_catalog_str(&cat, cat.packs[pix_a].version), str_lit("2.1")));
-    expect_eq(cat.packs[pix_a].color_enabled, 1U);
-    expect_near(cat.packs[pix_a].color_min_redness, 0.3f, 1e-4f);
-    expect_near(cat.packs[pix_a].color_red_tolerance, 0.15f, 1e-4f);
-    expect_near(cat.packs[pix_a].color_min_saturation, 0.25f, 1e-4f);
+    expect(str_eq(assets_catalog_str(&cat, cat.packs.v[pix_a].name), str_lit("Alpha Essentials")));
+    expect(str_eq(assets_catalog_str(&cat, cat.packs.v[pix_a].author), str_lit("Cartographer")));
+    expect(str_eq(assets_catalog_str(&cat, cat.packs.v[pix_a].version), str_lit("2.1")));
+    expect_eq(cat.packs.v[pix_a].color_enabled, 1U);
+    expect_near(cat.packs.v[pix_a].color_min_redness, 0.3f, 1e-4f);
+    expect_near(cat.packs.v[pix_a].color_red_tolerance, 0.15f, 1e-4f);
+    expect_near(cat.packs.v[pix_a].color_min_saturation, 0.25f, 1e-4f);
 
     // Ignored / skipped entries must be absent
     expect_null(assets_catalog_find(&cat, assets_uri_id(str_lit("dd:alpha_pack/preview.png"))));
@@ -381,11 +314,6 @@ static void t_scan_packs_and_links(void)
 // tests: loose folders, incremental rescan, & cancellation
 // -----------------------------------------------------------------------------
 
-static bool scan_test_cancel_always(void *)
-{
-    return true;
-}
-
 static void t_scan_loose_and_incremental(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
@@ -416,13 +344,13 @@ static void t_scan_loose_and_incremental(void)
 
     // Also include a .dungeondraft_pack in root1 for incremental mtime+size cache test
     static const char pjson[] = "{ \"id\": \"cached_pck\", \"name\": \"Cached\" }";
-    const struct scan_pck_item pitems[] = {
+    const struct pck_test_item pitems[] = {
         { "res://pack.json", pjson, sizeof(pjson) - 1U },
         { "res://textures/objects/lamp.png", png6x5.data, png6x5.len },
     };
     char pck_path[PATH_MAX] = {0};
     test_join_path(pck_path, sizeof(pck_path), sub, "cached.dungeondraft_pack");
-    scan_test_write_pck(test_loc_here(), pck_path, pitems, array_len(pitems));
+    pck_test_write_v1(test_loc_here(), pck_path, pitems, array_len(pitems));
 
     // Disabled second root
     char dis_dir[PATH_MAX] = {0};
@@ -490,7 +418,7 @@ static void t_scan_loose_and_incremental(void)
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b2 = {0};
     require(assets_scan_build(&cfg, &cat1, &sctx2, &b2));
     expect_eq(sctx2.packs_error, 0U);
-    expect_eq(b2.entries.len, cat1.entries_len);
+    expect_eq(b2.entries.len, cat1.entries.len);
 
     locus_cleanup(strbuf_free) struct strbuf blob2 = {0};
     require(assets_idx_encode(&b2, &blob2));
@@ -502,7 +430,8 @@ static void t_scan_loose_and_incremental(void)
             asset_kind_object, asset_flag_nil, 6U, 5U);
 
     // Cooperative cancellation returns false and leaves builder empty
-    struct assets_scan_ctx cancel_ctx = { .cancelled = scan_test_cancel_always };
+    struct assets_scan_ctx cancel_ctx = {0};
+    assets_scan_cancel(&cancel_ctx);
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder bc = {0};
     expect(!assets_scan_build(&cfg, nullptr, &cancel_ctx, &bc));
     expect_eq(bc.entries.len, 0U);
@@ -538,7 +467,7 @@ static void t_scan_tag_sets_pool_growth(void)
         "  }\n"
         "}\n";
 
-    const struct scan_pck_item items[] = {
+    const struct pck_test_item items[] = {
         { "res://pack.json", pjson, sizeof(pjson) - 1U },
         { "res://data/default.dungeondraft_tags", tags_json, sizeof(tags_json) - 1U },
         { "res://textures/objects/relic.png", png4x4.data, png4x4.len },
@@ -546,7 +475,7 @@ static void t_scan_tag_sets_pool_growth(void)
 
     char pck_path[PATH_MAX] = {0};
     test_join_path(pck_path, sizeof(pck_path), dir.path, "pool.dungeondraft_pack");
-    scan_test_write_pck(test_loc_here(), pck_path, items, array_len(items));
+    pck_test_write_v1(test_loc_here(), pck_path, items, array_len(items));
 
     locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
     assets_cfg_init(&cfg, make_str_cstr(dir.path));
@@ -580,14 +509,14 @@ static void t_scan_pack_json_slashes(void)
 
     static const char foo_json[] = "{ \"id\": \"foo_id\", \"name\": \"Foo Slash\" }";
     static const char foo_tags[] = "{ \"tags\": { \"Crystal\": [ \"textures/objects/gem.png\" ] } }";
-    const struct scan_pck_item foo_items[] = {
+    const struct pck_test_item foo_items[] = {
         { "res://packs\\foo\\pack.json", foo_json, sizeof(foo_json) - 1U },
         { "res://packs\\foo\\data\\default.dungeondraft_tags", foo_tags, sizeof(foo_tags) - 1U },
         { "res://packs\\foo\\textures\\objects\\gem.png", png4x4.data, png4x4.len },
     };
 
     static const char bar_json[] = "{ \"id\": \"bar_id\", \"name\": \"Bar Double\" }";
-    const struct scan_pck_item bar_items[] = {
+    const struct pck_test_item bar_items[] = {
         { "res://packs//bar/pack.json", bar_json, sizeof(bar_json) - 1U },
         { "res://packs//bar/textures//objects/coin.png", png4x4.data, png4x4.len },
     };
@@ -595,8 +524,8 @@ static void t_scan_pack_json_slashes(void)
     char path_foo[PATH_MAX] = {0}, path_bar[PATH_MAX] = {0};
     test_join_path(path_foo, sizeof(path_foo), dir.path, "foo.dungeondraft_pack");
     test_join_path(path_bar, sizeof(path_bar), dir.path, "bar.dungeondraft_pack");
-    scan_test_write_pck(test_loc_here(), path_foo, foo_items, array_len(foo_items));
-    scan_test_write_pck(test_loc_here(), path_bar, bar_items, array_len(bar_items));
+    pck_test_write_v1(test_loc_here(), path_foo, foo_items, array_len(foo_items));
+    pck_test_write_v1(test_loc_here(), path_bar, bar_items, array_len(bar_items));
 
     locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
     assets_cfg_init(&cfg, make_str_cstr(dir.path));
@@ -611,8 +540,8 @@ static void t_scan_pack_json_slashes(void)
     uint32_t pix_foo = assets_catalog_find_pack(&cat, str_lit("foo_id"));
     uint32_t pix_bar = assets_catalog_find_pack(&cat, str_lit("bar_id"));
     require(pix_foo != UINT32_MAX && pix_bar != UINT32_MAX);
-    expect(str_eq(assets_catalog_str(&cat, cat.packs[pix_foo].name), str_lit("Foo Slash")));
-    expect(str_eq(assets_catalog_str(&cat, cat.packs[pix_bar].name), str_lit("Bar Double")));
+    expect(str_eq(assets_catalog_str(&cat, cat.packs.v[pix_foo].name), str_lit("Foo Slash")));
+    expect(str_eq(assets_catalog_str(&cat, cat.packs.v[pix_bar].name), str_lit("Bar Double")));
 
     const struct assets_entry_rec *gem = assets_catalog_find(
             &cat, assets_uri_id(str_lit("dd:foo_id/textures/objects/gem.png")));
@@ -620,6 +549,100 @@ static void t_scan_pack_json_slashes(void)
     expect(scan_test_has_tag(&cat, gem, str_lit("crystal")));
     expect_not_null(assets_catalog_find(
             &cat, assets_uri_id(str_lit("dd:bar_id/textures/objects/coin.png"))));
+}
+
+
+static void t_scan_long_paths_uri(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_scan_long_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(image_buf_free) struct image_buf png4x4 =
+            scan_test_encode_img(4, 4, image_format_png);
+    require(png4x4.data);
+
+    // Build a >270-byte shared relative prefix (well past str_fmt's 256-byte cap).
+    locus_cleanup(strbuf_free) struct strbuf rel_dir = strbuf_from(str_lit("textures/objects"));
+    for (int i = 0; i < 8; ++i)
+        strbuf_fmt(&rel_dir, "/segment_%02d_padding_directory_name", i);
+    require(expect_gt(rel_dir.len, 270U));
+
+    locus_cleanup(strbuf_free) struct strbuf rel_a = strbuf_clone(&rel_dir);
+    locus_cleanup(strbuf_free) struct strbuf rel_b = strbuf_clone(&rel_dir);
+    strbuf_append(&rel_a, str_lit("/alpha_relic.png"));
+    strbuf_append(&rel_b, str_lit("/beta_relic.png"));
+    require(expect_gt(rel_a.len, 300U));
+    require(expect_gt(rel_b.len, 300U));
+
+    // Loose files with >300-byte relative paths sharing >270-byte prefix.
+    locus_cleanup(strbuf_free) struct strbuf abs_dir = {0};
+    path_join(&abs_dir, make_str_cstr(dir.path), strbuf_str(&rel_dir));
+    require(dir_create_all(strbuf_str(&abs_dir)));
+
+    locus_cleanup(strbuf_free) struct strbuf abs_a = {0};
+    locus_cleanup(strbuf_free) struct strbuf abs_b = {0};
+    path_join(&abs_a, make_str_cstr(dir.path), strbuf_str(&rel_a));
+    path_join(&abs_b, make_str_cstr(dir.path), strbuf_str(&rel_b));
+    require(file_write_atomic(strbuf_str(&abs_a), png4x4.data, png4x4.len, false));
+    require(file_write_atomic(strbuf_str(&abs_b), png4x4.data, png4x4.len, false));
+
+    // Pack entries with >300-byte relative paths sharing >270-byte prefix.
+    static const char pjson[] = "{ \"id\": \"long_pack\", \"name\": \"Long Pack\" }";
+    locus_cleanup(strbuf_free) struct strbuf pck_rel_a = strbuf_from(str_lit("res://"));
+    locus_cleanup(strbuf_free) struct strbuf pck_rel_b = strbuf_from(str_lit("res://"));
+    strbuf_append(&pck_rel_a, strbuf_str(&rel_a));
+    strbuf_append(&pck_rel_b, strbuf_str(&rel_b));
+    const struct pck_test_item items[] = {
+        { "res://pack.json", pjson, sizeof(pjson) - 1U },
+        { strbuf_cstr(&pck_rel_a), png4x4.data, png4x4.len },
+        { strbuf_cstr(&pck_rel_b), png4x4.data, png4x4.len },
+    };
+    char pck_path[PATH_MAX] = {0};
+    test_join_path(pck_path, sizeof(pck_path), dir.path, "long.dungeondraft_pack");
+    pck_test_write_v1(test_loc_here(), pck_path, items, array_len(items));
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, make_str_cstr(dir.path));
+
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
+    require(assets_scan_build(&cfg, nullptr, nullptr, &b));
+    locus_cleanup(strbuf_free) struct strbuf blob = {0};
+    require(assets_idx_encode(&b, &blob));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
+    require(assets_idx_open_mem(blob.str, blob.len, &cat));
+
+    expect_eq(cat.entries.len, 4U);
+
+    locus_cleanup(strbuf_free) struct strbuf fs_a = strbuf_from(str_lit("fs:default/"));
+    locus_cleanup(strbuf_free) struct strbuf fs_b = strbuf_from(str_lit("fs:default/"));
+    locus_cleanup(strbuf_free) struct strbuf dd_a = strbuf_from(str_lit("dd:long_pack/"));
+    locus_cleanup(strbuf_free) struct strbuf dd_b = strbuf_from(str_lit("dd:long_pack/"));
+    strbuf_append(&fs_a, strbuf_str(&rel_a));
+    strbuf_append(&fs_b, strbuf_str(&rel_b));
+    strbuf_append(&dd_a, strbuf_str(&rel_a));
+    strbuf_append(&dd_b, strbuf_str(&rel_b));
+
+    asset_id id_fs_a = assets_uri_id(strbuf_str(&fs_a));
+    asset_id id_fs_b = assets_uri_id(strbuf_str(&fs_b));
+    asset_id id_dd_a = assets_uri_id(strbuf_str(&dd_a));
+    asset_id id_dd_b = assets_uri_id(strbuf_str(&dd_b));
+    expect_ne(id_fs_a, id_fs_b);
+    expect_ne(id_dd_a, id_dd_b);
+
+    const struct assets_entry_rec *e_fs_a = assets_catalog_find(&cat, id_fs_a);
+    const struct assets_entry_rec *e_fs_b = assets_catalog_find(&cat, id_fs_b);
+    const struct assets_entry_rec *e_dd_a = assets_catalog_find(&cat, id_dd_a);
+    const struct assets_entry_rec *e_dd_b = assets_catalog_find(&cat, id_dd_b);
+    require_not_null(e_fs_a);
+    require_not_null(e_fs_b);
+    require_not_null(e_dd_a);
+    require_not_null(e_dd_b);
+
+    expect(str_eq(assets_catalog_str(&cat, e_fs_a->uri), strbuf_str(&fs_a)));
+    expect(str_eq(assets_catalog_str(&cat, e_fs_b->uri), strbuf_str(&fs_b)));
+    expect(str_eq(assets_catalog_str(&cat, e_dd_a->uri), strbuf_str(&dd_a)));
+    expect(str_eq(assets_catalog_str(&cat, e_dd_b->uri), strbuf_str(&dd_b)));
 }
 
 
@@ -632,4 +655,5 @@ static const struct test_case scan_tests[] = {
     test_case(scan_loose_and_incremental),
     test_case(scan_tag_sets_pool_growth),
     test_case(scan_pack_json_slashes),
+    test_case(scan_long_paths_uri),
 };

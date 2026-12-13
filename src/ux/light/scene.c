@@ -1,4 +1,4 @@
-/* ux_light_scene.c
+/* scene.c
    Rémi Attab (remi.attab@gmail.com), 07 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */

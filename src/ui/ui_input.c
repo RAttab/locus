@@ -73,11 +73,11 @@ static void ui_input_insert_sanitized(struct ui_input *input, struct str s)
     }
 }
 
-static void ui_input_set_text(struct ui_input *input, const char *str, bool to_end)
+static void ui_input_set_text(struct ui_input *input, struct str s, bool to_end)
 {
     strbuf_clear(&input->buf);
     input->carret = 0;
-    ui_input_insert_sanitized(input, make_str_cstr(str));
+    ui_input_insert_sanitized(input, s);
     input->carret = to_end ? input->buf.len : 0;
     input->anchor = input->carret;
     ui_input_scroll_update(input);
@@ -137,16 +137,26 @@ void ui_input_clear(struct ui_input *input)
     ui_input_scroll_update(input);
 }
 
-void ui_input_set(struct ui_input *input, const char *str)
+void ui_input_set_str(struct ui_input *input, struct str s)
 {
     assert(input);
-    ui_input_set_text(input, str, false);
+    ui_input_set_text(input, s, false);
+}
+
+void ui_input_set_end_str(struct ui_input *input, struct str s)
+{
+    assert(input);
+    ui_input_set_text(input, s, true);
+}
+
+void ui_input_set(struct ui_input *input, const char *str)
+{
+    ui_input_set_str(input, make_str_cstr(str));
 }
 
 void ui_input_set_end(struct ui_input *input, const char *str)
 {
-    assert(input);
-    ui_input_set_text(input, str, true);
+    ui_input_set_end_str(input, make_str_cstr(str));
 }
 
 void ui_input_select_all(struct ui_input *input)

@@ -1,4 +1,4 @@
-/* ux_showcase.c
+/* showcase.c
    Rémi Attab (remi.attab@gmail.com), 02 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -335,13 +335,7 @@ static struct rect ux_showcase_elem_modal(const struct ux_showcase *sc, struct s
         if (str_eq(elem, str_lit("modal_cancel"))) return ui_dialog_btn_rect(d, ui_dialog_cancel);
     }
 
-    if (!fd) return rect_nil();
-    if (str_eq(elem, str_lit("file_dialog"))) return ui_file_dialog_rect(fd);
-    if (str_starts_with(elem, str_lit("file_dialog."))) {
-        return ui_file_dialog_elem(
-                fd, str_strip_prefix(elem, str_lit("file_dialog.")));
-    }
-    return rect_nil();
+    return ui_file_dialog_elem_prefixed(fd, elem);
 }
 
 static struct rect ux_showcase_elem(void *state, struct str elem)
@@ -376,12 +370,11 @@ static void ux_showcase_elem_list(void *state, ui_id_arr *out)
         "tab_inspector", "tab_lists", "tab_dialogs",
         "color_swatch", "color_popover", "menu", "submenu",
         "modal", "modal_ok", "modal_cancel",
-        "file_dialog", "file_dialog.ok", "file_dialog.cancel",
-        "file_dialog.up", "file_dialog.hidden",
     };
 
     for (size_t i = 0; i < array_len(extras); ++i) {
         struct rect r = ux_showcase_elem(state, make_str_cstr(extras[i]));
         if (r.w > 0 && r.h > 0) arr_push(out, extras[i]);
     }
+    ui_file_dialog_list_ids(ux_showcase_active_fd(state), out);
 }

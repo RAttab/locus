@@ -5,116 +5,6 @@
 
 
 // -----------------------------------------------------------------------------
-// probe
-// -----------------------------------------------------------------------------
-
-static uint32_t image_read_be32(const uint8_t *p)
-{
-    return ((uint32_t) p[0] << 24)
-        | ((uint32_t) p[1] << 16)
-        | ((uint32_t) p[2] << 8)
-        | (uint32_t) p[3];
-}
-
-static bool image_probe_png(const uint8_t *b, size_t len, struct image_info *out)
-{
-    // 8-byte PNG signature + 25-byte IHDR chunk (len + type + 13B data + CRC).
-    if (len < 33) return false;
-    if (image_read_be32(b + 8) != 13 || memcmp(b + 12, "IHDR", 4) != 0)
-        return false;
-
-    uint32_t w = image_read_be32(b + 16);
-    uint32_t h = image_read_be32(b + 20);
-    if (!image_calc_bytes(w, h, nullptr)) return false;
-
-    size_t pos = 33;
-    while (pos + 12 <= len) {
-        uint32_t chunk_len = image_read_be32(b + pos);
-        const uint8_t *type = b + pos + 4;
-        if ((size_t) chunk_len > len - pos - 12) break;
-        if (memcmp(type, "IDAT", 4) == 0 || memcmp(type, "IEND", 4) == 0) break;
-
-        if (memcmp(type, "pHYs", 4) == 0 && chunk_len == 9) {
-            const uint8_t *phys = b + pos + 8;
-            if (phys[8] == PNG_RESOLUTION_METER) {
-                out->dpi_x = image_ppm_to_dpi(image_read_be32(phys));
-                out->dpi_y = image_ppm_to_dpi(image_read_be32(phys + 4));
-            }
-            break;
-        }
-        pos += 12 + (size_t) chunk_len;
-    }
-
-    out->format = image_format_png;
-    out->w = w;
-    out->h = h;
-    return true;
-}
-
-static bool image_probe_webp(const uint8_t *b, size_t len, struct image_info *out)
-{
-    WebPBitstreamFeatures feat = {0};
-    if (WebPGetFeatures(b, len, &feat) != VP8_STATUS_OK) return false;
-    if (feat.width <= 0 || feat.height <= 0) return false;
-
-    uint32_t w = (uint32_t) feat.width;
-    uint32_t h = (uint32_t) feat.height;
-    if (!image_calc_bytes(w, h, nullptr)) return false;
-
-    out->format = image_format_webp;
-    out->w = w;
-    out->h = h;
-    return true;
-}
-
-static bool image_probe_jpeg(const uint8_t *b, size_t len, struct image_info *out)
-{
-    tjhandle tj = tj3Init(TJINIT_DECOMPRESS);
-    if (!tj) return false;
-
-    bool ok = false;
-    if (tj3Set(tj, TJPARAM_STOPONWARNING, 1) < 0 ||
-        tj3DecompressHeader(tj, b, len) < 0)
-        goto out;
-
-    int w = tj3Get(tj, TJPARAM_JPEGWIDTH);
-    int h = tj3Get(tj, TJPARAM_JPEGHEIGHT);
-    if (w <= 0 || h <= 0 || !image_calc_bytes((uint32_t) w, (uint32_t) h, nullptr))
-        goto out;
-
-    image_jpeg_read_dpi(tj, &out->dpi_x, &out->dpi_y);
-
-    out->format = image_format_jpeg;
-    out->w = (uint32_t) w;
-    out->h = (uint32_t) h;
-    ok = true;
-
-out:
-    tj3Destroy(tj);
-    return ok;
-}
-
-bool image_probe(const void *data, size_t len, struct image_info *out)
-{
-    if (!out) return false;
-    *out = (struct image_info) {0};
-    if (!data || !len) return false;
-
-    bool ok = false;
-    switch (image_detect_mem(data, len))
-    {
-    case image_format_png:  { ok = image_probe_png(data, len, out); break; }
-    case image_format_webp: { ok = image_probe_webp(data, len, out); break; }
-    case image_format_jpeg: { ok = image_probe_jpeg(data, len, out); break; }
-    default: { break; }
-    }
-
-    if (!ok) *out = (struct image_info) {0};
-    return ok;
-}
-
-
-// -----------------------------------------------------------------------------
 // downscale
 // -----------------------------------------------------------------------------
 
@@ -207,7 +97,7 @@ static void image_downscale_vert(
     size_t row_floats = (size_t) dst->w * 4;
     for (uint32_t dy = 0; dy < dst->h; ++dy) {
         struct image_span span = image_box_span(dy, src_h, dst->h);
-        memset(row_acc, 0, row_floats * sizeof(float));
+        memset(row_acc, 0, row_floats * sizeof(*row_acc));
         float w_sum = 0.0f;
 
         for (uint32_t sy = span.i0; sy <= span.i1; ++sy) {
@@ -251,8 +141,8 @@ struct image image_downscale_exact(
     dst.dpi_x = src->dpi_x;
     dst.dpi_y = src->dpi_y;
 
-    float *tmp = mem_array_alloc_t(float, (size_t) dst_w * src->h * 4);
-    float *row_acc = mem_array_alloc_t(float, (size_t) dst_w * 4);
+    float *tmp = mem_array_alloc_t(*tmp, (size_t) dst_w * src->h * 4);
+    float *row_acc = mem_array_alloc_t(*row_acc, (size_t) dst_w * 4);
     if (!tmp || !row_acc) {
         mem_free(tmp);
         mem_free(row_acc);

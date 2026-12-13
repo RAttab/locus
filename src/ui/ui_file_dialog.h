@@ -93,3 +93,5 @@ enum ui_dialog_res ui_file_dialog_event(struct ui_file_dialog *);
 struct str ui_file_dialog_path(const struct ui_file_dialog *);
 struct rect ui_file_dialog_rect(const struct ui_file_dialog *);
 struct rect ui_file_dialog_elem(const struct ui_file_dialog *, struct str id);
+struct rect ui_file_dialog_elem_prefixed(const struct ui_file_dialog *, struct str elem);
+void ui_file_dialog_list_ids(const struct ui_file_dialog *, ui_id_arr *out);

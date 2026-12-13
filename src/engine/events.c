@@ -68,6 +68,7 @@ static struct
 
     struct
     {
+        bool had_activity;
         size_t len, count[ev_type_len];
         struct event queue[ev_queue_len];
     } io;
@@ -109,6 +110,7 @@ static void ev_consume(const void *raw, enum event_type type)
 
 static void *ev_push(enum event_type type)
 {
+    events.io.had_activity = true;
     if (events.io.len >= ev_queue_len) {
         errf("event queue overflow (%zu)", ev_queue_len);
         return nullptr;
@@ -614,8 +616,18 @@ static bool events_any(void)
 
 
 // -----------------------------------------------------------------------------
-// reset
+// reset & activity
 // -----------------------------------------------------------------------------
+
+bool ev_had_activity(void)
+{
+    return events.io.had_activity;
+}
+
+void ev_inject_clear(void)
+{
+    events_clear();
+}
 
 void ev_inject_reset(void)
 {
