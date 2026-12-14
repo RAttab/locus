@@ -460,10 +460,9 @@ void writer_f64(struct writer *out, double val)
     assert(isfinite(val));
     if (val == 0.0) val = 0.0;
 
-    char buf[64] = {0};
-    int n = snprintf(buf, sizeof(buf), "%.17g", val);
-    assert(n > 0 && (size_t) n < sizeof(buf));
-    size_t len = (size_t) n;
+    char buf[str_f64_cap] = {0};
+    size_t len = str_fmt_f64(val, buf, sizeof(buf));
+    assert(len > 0 && len < sizeof(buf));
 
     // Ensure a decimal point so values always round-trip as token_float.
     if (!memchr(buf, '.', len)) {

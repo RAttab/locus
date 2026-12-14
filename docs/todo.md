@@ -20,26 +20,27 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Map — Grid World Space, Document Model & History
 
-- **`[design]` Grid/PPI world space, map document & deterministic float I/O (`editor` / `utils`)**:
-  - Spec the replacement of legacy `TT.AA.SSSS` [`src/editor/coord.h`](../src/editor/coord.h)
-    with `double` grid-cell coordinates + mutable `GridPPI`, square &
-    pointy/flat hex grid math, non-destructive 4-edge map resize, ordered
-    Levels, height-class Layers (`[1..9]` slots, shadow heights, print flags),
-    and locale-independent exact IEEE-754 float formatting/parsing helpers.
-- **`[neon]` Grid math, presets & core map document (`editor/grid`, `editor/map`)**:
-  - Implement `src/editor/grid.{h,c}` (square/hex transforms, sub-grid snap,
-    ANSI/ISO/VTT presets) and `src/editor/map.{h,c}` (map, levels, height-class
-    layers, user-configurable default layers, stable entity IDs), replacing
-    `coord.{h,c}` usages across `engine`/`ui` with isolated `test/editor_test.c`
-    coverage.
-- **`[neon]` World-space spatial index (`utils/qtree` or `editor/spatial`)**:
-  - Rewrite uncompiled [`src/utils/qtree.h`](../src/utils/qtree.h) around
-    `double` `struct bbox` world coordinates for fast point hit-testing,
-    marquee queries, and viewport culling with unit and fuzz tests.
-- **`[neon]` In-memory branching undo/redo tree (`editor/history`)**:
-  - Implement `src/editor/history.{h,c}` with coalesced reversible command
-    deltas, branch preservation on post-undo edits, jump-to-node, and named
-    session bookmarks, covered by isolated unit tests.
+- **`[neon]` Dynamic AABB Tree spatial index (`geom/bvh`) & `algos/bvh.html`**:
+  - Add shared `bbox` helpers in `src/geom/types.h`, implement dynamic AABB
+    BVH (`src/geom/bvh.{h,c}`), delete uncompiled `src/utils/qtree.{h,c}`,
+    write `algos/bvh.html` + `algos/index.html` card, and add
+    `test/geom/bvh_test.c` + brute-force oracle `bvh_fuzz`.
+- **`[hydrogen]` Retire legacy `editor/coord` & rename module `editor` → `map`**:
+  - Delete `src/editor.h`, `src/editor.c`, `src/editor/coord.{h,c}`,
+    `src/editor.md`, and `ui_str_set_coord()`, decouple `ui` and `engine` from
+    `editor.h`, scaffold `src/map.{h,c}`, and update `Makefile` (`OBJECTS_LOCUS`)
+    and `locus`/`ux_test` includes.
+- **`[neon]` Grid math, presets & core map document (`map/types`, `map/grid`, `map/doc`, `map/cfg`)**:
+  - Implement tagged `map_id`, square/pointy-hex/flat-hex transforms & snapping,
+    ANSI/ISO/VTT presets, ordered Levels, 10-slot height-class Layers
+    (`[1] Underfloor` .. `[0]`/`10` `GM Notes` non-print) with `(default-layers ...)`
+    persistence in `~/.locus/locus.cfg`, non-destructive 4-edge resize, and
+    `test/map_test.c` (`grid_test.c`, `doc_test.c`, `grid_fuzz`).
+- **`[neon]` Branching history tree (`map/history`) & full doc sync**:
+  - Implement `src/map/history.{h,c}` (vtable ops, nested transactions,
+    coalescing guards, LCA jump, `active_child`, named bookmarks, `saved_node_id`
+    dirty tracking, soft byte-budget pruning) + `map_hist_resize()`, add
+    `history_test.c` + `history_fuzz`, and sync docs/skills.
 
 ---
 

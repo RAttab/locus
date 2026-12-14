@@ -7,7 +7,9 @@
 
 #include <fcntl.h>
 #include <dirent.h>
+#include <locale.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -28,6 +30,7 @@
 #include "utils/str.c"
 #include "utils/strbuf.c"
 #include "utils/str_conv.c"
+#include "utils/str_f64.c"
 #include "utils/bits.c"
 #include "utils/hset.c"
 #include "utils/color.c"
