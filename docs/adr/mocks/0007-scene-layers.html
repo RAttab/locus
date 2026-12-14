@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus UI Mock 02 — Levels, Layers & Scene Outliner</title>
+<style>
+  :root {
+    --bg-canvas: #111317;
+    --bg-well: #121419;
+    --bg-panel: #191C22;
+    --bg-header: #1E222A;
+    --bg-ctrl: #242933;
+    --bg-ctrl-hover: #2D3340;
+    --border-subtle: #242933;
+    --border-base: #2E3440;
+    --border-strong: #444D5E;
+    --fg-base: #E2E6EE;
+    --fg-strong: #FFFFFF;
+    --fg-muted: #8E97A8;
+    --fg-disabled: #5A6270;
+    --accent-fg: #38BDF8;
+    --accent-bg: #1B3446;
+    --accent-border: #2C7CA8;
+    --select-bg: #203344;
+    --primary-bg: #E5A028;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0B0D10;
+    color: var(--fg-base);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-size: 12px;
+    padding: 20px;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  .header {
+    max-width: 1240px;
+    margin: 0 auto 16px auto;
+  }
+  .header h1 { font-size: 16px; color: var(--fg-strong); margin-bottom: 4px; }
+  .header p { color: var(--fg-muted); font-size: 12px; }
+  .grid {
+    max-width: 1240px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .col {
+    background: #13161B;
+    border: 1px solid var(--border-base);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .col.rec { border-color: var(--accent-border); }
+  .col-title {
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    padding: 8px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .badge {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 2px;
+    background: var(--primary-bg);
+    color: #121419;
+    font-weight: 700;
+  }
+  .mock-stage {
+    padding: 12px;
+    background: var(--bg-canvas);
+    min-height: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .phdr {
+    height: 26px;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+    color: var(--fg-strong);
+    font-size: 12px;
+  }
+  .pbody { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .well {
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 3px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .row {
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 2px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--fg-base);
+    font-size: 12px;
+  }
+  .row:hover { background: var(--bg-ctrl-hover); }
+  .row.sel { background: var(--select-bg); color: var(--fg-strong); }
+  .row.child { padding-left: 22px; color: var(--fg-muted); height: 22px; font-size: 11px; }
+  .row.child:hover { color: var(--fg-base); }
+  .row.child.sel { color: var(--fg-strong); }
+  .row .grow { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kbadge {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    padding: 0 4px;
+    border-radius: 2px;
+    background: var(--bg-ctrl);
+    border: 1px solid var(--border-base);
+    color: var(--accent-fg);
+  }
+  .htag {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    color: var(--fg-muted);
+    background: rgba(255,255,255,0.03);
+    padding: 1px 4px;
+    border-radius: 2px;
+  }
+  .ic { color: var(--fg-muted); font-size: 11px; }
+  .ic.on { color: var(--fg-base); }
+  .ic.off { color: var(--fg-disabled); }
+  .sec-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    margin-top: 2px;
+  }
+  .mini-btn {
+    padding: 2px 6px;
+    border-radius: 2px;
+    background: var(--bg-ctrl);
+    border: 1px solid var(--border-base);
+    color: var(--fg-base);
+    font-size: 11px;
+  }
+  .tabs-bar {
+    display: flex;
+    border-bottom: 1px solid var(--border-base);
+    background: var(--bg-header);
+  }
+  .tab-item {
+    flex: 1;
+    text-align: center;
+    padding: 5px 0;
+    font-size: 11px;
+    color: var(--fg-muted);
+    border-bottom: 2px solid transparent;
+  }
+  .tab-item.active { color: var(--fg-strong); border-bottom-color: var(--accent-fg); font-weight: 600; }
+  .input {
+    height: 24px;
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    color: var(--fg-muted);
+    font-size: 11px;
+  }
+  .popover {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    padding: 6px;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.5);
+  }
+  .splitter {
+    height: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .splitter::after {
+    content: "";
+    width: 100%;
+    height: 1px;
+    background: var(--border-strong);
+  }
+  .col-foot {
+    padding: 10px 12px;
+    border-top: 1px solid var(--border-base);
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .col-foot strong { color: var(--fg-base); }
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>Levels, Layers & Scene Outliner — Structural Options</h1>
+  <p>How to access Levels, Layers, and the per-layer object/extrusion tree without fighting the Assets or Tool drawers.</p>
+</div>
+
+<div class="grid">
+  <!-- OPTION A -->
+  <div class="col rec">
+    <div class="col-title"><span>Option A: Unified Scene Drawer + Bottom Quick Popovers</span><span class="badge">REC</span></div>
+    <div class="mock-stage">
+      <div class="panel">
+        <div class="phdr"><span>Scene · Levels &amp; Layers</span><span class="mono" style="color:var(--fg-muted)">Y</span></div>
+        <div class="pbody">
+          <div class="sec-bar"><span>Levels</span><span class="mini-btn">+ Add</span></div>
+          <div class="well">
+            <div class="row"><span class="grow">L2: Upper Gallery</span><span class="htag">Transp</span><span class="ic">⚙</span></div>
+            <div class="row sel"><span class="grow">L1: Ground Floor</span><span class="htag">Cobble</span><span class="ic on">⚙</span></div>
+            <div class="row"><span class="grow">L0: Cellar</span><span class="htag">Dirt</span><span class="ic">⚙</span></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--fg-muted);padding:0 2px;">
+            <span style="width:12px;height:12px;border-radius:2px;background:var(--accent-bg);border:1px solid var(--accent-border);color:var(--accent-fg);display:inline-flex;align-items:center;justify-content:center;font-size:9px;">✓</span>
+            <span>Show &amp; blur level below through transparent bg</span>
+          </div>
+
+          <div class="sec-bar" style="margin-top:4px;"><span>Layers &amp; Tree (L1)</span><span class="mini-btn">+ Layer</span></div>
+          <div class="input">Filter items in level...</div>
+          <div class="well">
+            <div class="row"><span class="ic">▸</span><span class="grow" style="color:var(--accent-fg)">Areas (abstract, 3)</span><span class="ic on">👁</span></div>
+            <div class="row"><span class="ic">▸</span><span class="kbadge">5</span><span class="grow">Roof / Canopy</span><span class="htag">h:4.0</span><span class="ic on">👁</span><span class="ic">🔓</span></div>
+            <div class="row"><span class="ic">▾</span><span class="kbadge">4</span><span class="grow">Walls</span><span class="htag">h:∞</span><span class="ic on">👁</span><span class="ic">🔓</span></div>
+            <div class="row child"><span class="grow">↳ Wall · Tavern Outer (from Area)</span></div>
+            <div class="row child"><span class="grow">↳ Portal · Oak Door</span></div>
+            <div class="row sel"><span class="ic">▾</span><span class="kbadge">3</span><span class="grow">Furniture</span><span class="htag">h:1.0</span><span class="ic on">👁</span><span class="ic">🔓</span></div>
+            <div class="row child sel"><span class="grow">↳ Table Long (h:1.0)</span></div>
+            <div class="row child"><span class="grow">↳ Bookshelf Tall (h:2.5*)</span></div>
+            <div class="row child"><span class="grow">↳ Woven Rug (h:0.0*)</span></div>
+            <div class="row"><span class="ic">▸</span><span class="kbadge">2</span><span class="grow">Ground Decor</span><span class="htag">h:0.0</span><span class="ic on">👁</span><span class="ic">🔓</span></div>
+            <div class="row"><span class="ic">▸</span><span class="kbadge">1</span><span class="grow">Floors</span><span class="htag">h:0.0</span><span class="ic on">👁</span><span class="ic">🔒</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Quick Popover -->
+      <div class="popover">
+        <div style="font-size:10px;color:var(--fg-muted);margin-bottom:4px;">Bottom-bar quick popover (stays open while drawing):</div>
+        <div class="row sel"><span class="kbadge">3</span><span class="grow">Furniture</span><span class="ic on">👁</span><span class="ic">🔓</span></div>
+        <div class="row"><span class="kbadge">2</span><span class="grow">Ground Decor</span><span class="ic on">👁</span><span class="ic">🔓</span></div>
+        <div class="row"><span class="kbadge">1</span><span class="grow">Floors</span><span class="ic on">👁</span><span class="ic">🔒</span></div>
+      </div>
+    </div>
+    <div class="col-foot">
+      <div><strong>Pros:</strong> Levels, Layers, and per-layer Objects live in one mental place; Assets stays 100% full-height; quick layer/level switching + eye/lock never forces leaving your tool.</div>
+      <div><strong>Tradeoff:</strong> Full outliner tree shares the Left Drawer slot with active tool options (1 keypress <span class="mono">Y</span> flips back and forth).</div>
+    </div>
+  </div>
+
+  <!-- OPTION B -->
+  <div class="col">
+    <div class="col-title"><span>Option B: Tabbed/Separate Left Drawers</span></div>
+    <div class="mock-stage">
+      <div class="panel">
+        <div class="tabs-bar">
+          <div class="tab-item">Levels</div>
+          <div class="tab-item">Layers</div>
+          <div class="tab-item active">Outliner</div>
+        </div>
+        <div class="pbody">
+          <div class="input">Search entire map...</div>
+          <div class="well">
+            <div class="row"><span class="ic">▾</span><span class="grow">L1: Ground Floor</span></div>
+            <div class="row child" style="padding-left:14px"><span class="ic">▾</span><span class="grow" style="color:var(--fg-base)">[4] Walls</span></div>
+            <div class="row child" style="padding-left:28px"><span class="grow">Wall · Tavern Outer</span></div>
+            <div class="row child" style="padding-left:28px"><span class="grow">Portal · Oak Door</span></div>
+            <div class="row child" style="padding-left:14px"><span class="ic">▾</span><span class="grow" style="color:var(--fg-base)">[3] Furniture</span></div>
+            <div class="row child sel" style="padding-left:28px"><span class="grow">Table Long</span></div>
+            <div class="row child" style="padding-left:28px"><span class="grow">Bookshelf Tall</span></div>
+            <div class="row"><span class="ic">▸</span><span class="grow">L2: Upper Gallery</span></div>
+            <div class="row"><span class="ic">▸</span><span class="grow">L0: Cellar</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-foot">
+      <div><strong>Pros:</strong> Dedicated space for level background settings vs layer properties vs full multi-level outliner tree.</div>
+      <div><strong>Tradeoff:</strong> Redundant hierarchy — Layers and Outliner show almost the same list in two separate tabs.</div>
+    </div>
+  </div>
+
+  <!-- OPTION C -->
+  <div class="col">
+    <div class="col-title"><span>Option C: Right Panel Split (Assets + Scene)</span></div>
+    <div class="mock-stage">
+      <div class="panel" style="flex:1;">
+        <div class="phdr"><span>Assets · Objects</span><span>⚙</span></div>
+        <div class="pbody" style="padding-bottom:4px;">
+          <div class="input">Search objects...</div>
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
+            <div style="height:44px;background:#242933;border-radius:2px;border:1px solid var(--accent-fg)"></div>
+            <div style="height:44px;background:#242933;border-radius:2px;"></div>
+            <div style="height:44px;background:#242933;border-radius:2px;"></div>
+            <div style="height:44px;background:#242933;border-radius:2px;"></div>
+            <div style="height:44px;background:#242933;border-radius:2px;"></div>
+            <div style="height:44px;background:#242933;border-radius:2px;"></div>
+            <div style="height:44px;background:#242933;border-radius:2px;"></div>
+            <div style="height:44px;background:#242933;border-radius:2px;"></div>
+          </div>
+        </div>
+        <div class="splitter"></div>
+        <div class="phdr"><span>Scene · Layers (L1)</span><span>▾</span></div>
+        <div class="pbody">
+          <div class="well">
+            <div class="row"><span class="ic">▸</span><span class="kbadge">4</span><span class="grow">Walls</span><span class="ic on">👁</span></div>
+            <div class="row sel"><span class="ic">▾</span><span class="kbadge">3</span><span class="grow">Furniture</span><span class="ic on">👁</span></div>
+            <div class="row child sel"><span class="grow">↳ Table Long</span></div>
+            <div class="row child"><span class="grow">↳ Bookshelf Tall</span></div>
+            <div class="row"><span class="ic">▸</span><span class="kbadge">1</span><span class="grow">Floors</span><span class="ic on">👁</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-foot">
+      <div><strong>Pros:</strong> Tool options (left) AND Layers/Outliner (right-bottom) can stay visible simultaneously while drawing.</div>
+      <div><strong>Tradeoff:</strong> Cuts Assets panel vertical space in half whenever Scene is expanded (even with a collapsible splitter).</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

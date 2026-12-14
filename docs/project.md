@@ -1,70 +1,182 @@
 # Project — Locus
 
 Locus is a native Linux desktop TTRPG map-making application written in C23 and
-OpenGL 4.5. It targets fast, low-latency authoring of battlemaps, dungeons, and
-regional maps, packaged as a single self-contained executable with all runtime
-resources baked in.
+OpenGL 4.5. It targets fast, low-latency authoring of print-ready battlemaps and
+dungeons, packaged as a single self-contained executable with embedded fonts,
+icons, and shaders.
+
+See [`docs/ux.md`](ux.md) for the workspace layout, panels, and input grammar,
+and [`docs/todo.md`](todo.md) for the staged implementation roadmap.
 
 ## Goals & Design Pillars
 
 - **Purpose-built TTRPG authoring**: Core primitives map directly to tabletop
-  needs—rooms, walls, props, labels, and line-of-sight lighting—rather than
-  generic vector/photo editing.
-- **Immediate, tactile workflow**: Event-driven GPU-accelerated canvas and retained
-  DSL layout & overlay UI with keyboard-first shortcuts and zero framework bloat.
-- **Print-ready grid & DPI coordinate space**: Map geometry is anchored to a
-  physical grid and target print DPI rather than arbitrary screen pixels,
-  making print layouts and VTT exports first-class.
+  needs—parametric rooms/areas, blended terrain, walls/portals, props, labels,
+  and 2D height-aware lighting—rather than generic vector/photo editing.
+- **Vertical-first, tactile workflow**: Compact left icon rail, full-height
+  overlay drawers, keyboard-centric UI switching, and mouse-centric canvas
+  drawing (see [`docs/ux.md`](ux.md)).
+- **Print-ready grid & PPI world space**: Geometry lives in exact grid-cell
+  units with upfront, mutable `GridPPI`, making engineering-sheet prints and
+  future VTT exports first-class.
 - **Single-file portability**: Fonts, UI icons, and shaders compile straight
-  into `.rodata` via C23 `#embed`; the binary runs without external installation
-  directories.
-- **Crash-safe persistence**: S-expression configs (`utils/config.h`) commit via
-  temporary files and atomic hardlink swaps (`utils/fs.h`).
+  into `.rodata` via C23 `#embed`; maps save into single `.locus` files.
+- **Crash-safe, deterministic persistence**: Versioned S-expression files commit
+  via atomic swaps (`utils/fs.h`) with locale-independent exact IEEE-754 float
+  round-tripping for reliable cross-OS opening.
 
-## Core Tooling
+## Map Domain Model
 
-| Tool / Domain | Scope |
+| Concept | Definition & Contracts |
 | :--- | :--- |
-| **Areas** | Polygonal, rectangular, and freeform regions for rooms, floors, water, and terrain biomes; patterned/textured fills; boolean union/subtract; optional automatic perimeter stroke generation. |
-| **Lines** | Walls, cliffs, corridors, roads, paths, and rivers; configurable stroke width, caps, and repeating textures; per-segment metadata (e.g., light/movement occlusion, doors/windows). |
-| **Objects** | Placed stamps, props, furniture, foliage, and tokens sourced from the assets database; translation, rotation, scale, tint, z-ordering, and optional shadow-casting footprints. |
-| **Texts** | Room numbers, region titles, callouts, and GM notes; font face/size selection, alignment, background/halo contrast, and world-space vs. screen-space sizing. |
-| **Lighting & Shadows** | Point, cone/directional, and ambient light sources with color, intensity, and falloff curves; 2D shadow casting and visibility polygons computed from occluding lines and objects. |
+| **Map (`.locus`)** | Ordered stack of **Levels** sharing grid geometry (`W × H` cells, square or pointy/flat hex) and target `GridPPI`, saved in a single `.locus` file. |
+| **World Space** | `double` **grid-cell units** (`1.0` = 1 square side or 1 hex flat-to-flat width). `[0..W] × [0..H]` defines the grid/print frame; overhanging art is permitted during editing (clipped on export) with non-destructive 4-edge expand/crop. |
+| **Grid & Snapping** | Square (default), Pointy-top Hex, or Flat-top Hex with configurable line style/color/opacity. Sub-grid snap divisions (`1`, `1/2`, `1/4`; hex centers/edges/vertices) with momentary snap-invert while dragging. |
+| **Level** | One visible floor/elevation of a map (e.g., Cellar, Ground, Upper Gallery). Owns its layer stack, abstract Areas, level-global lighting/sun/ambiance, and a floor background (floor texture or transparent). Transparent levels optionally reveal and blur the level beneath. |
+| **Layer (Height Class)** | Ordered Z-stack container within a Level, seeded from user-configurable global defaults and customizable per level. Each layer defines a **shadow height** in grid units (`0.0`, `1.0`, `2.5`, `∞`, etc.) shared by all items on that layer (height-class workflow—no per-object height overrides), a `[1..9]` shortcut slot (`Alt+1..9`), visibility, edit lock, and a **Print/Export** flag (e.g., hiding GM annotations on player prints). |
+| **Area (Abstract)** | Multi-ring closed curve polygon (supporting holes, islands, union/subtract/intersect booleans, and direct curve editing). Not bound to a single layer—its live parametric extrusions and scatters target individual layers. |
+| **Curve Primitive** | Shared open/closed polyline representation for Areas, Walls, and Paths supporting sharp vertices, live corner fillets/rounding, midpoint circular-arc bulges, quadratic/cubic Beziers, and a C¹-tangent Catmull-Rom mode. Self-intersections highlight in `status.error` red (`#EB6B6B`). |
 
-## Supporting Subsystems
+## Core Tools
 
-- **Layer Management**: Ordered layer stack (e.g., terrain, grid, areas, walls,
-  objects, lighting, annotations) supporting visibility toggles, edit locks,
-  opacity/blending, reordering, and layer groups.
-- **Assets Database**: Indexed catalog of built-in and user-imported stamps,
-  tileable area/line textures, and fonts (`~/.locus`), searchable by tag,
-  category, and asset name.
-- **History & Persistence**: Command/snapshot undo-redo stack, compact `.locus`
-  project files, and flat image + VTT wall/light metadata export.
+### Areas (Abstract Parametric Shapes)
+
+Areas are the sole abstract geometric primitive so room/region boundaries can be
+reused across multiple layers without redrawing:
+
+- **Creation & booleans**: `Rect`, `Ellipse`, `Poly`, and `Freehand` shapes;
+  `New`, `Union`, `Subtract`, and `Intersect` operations; direct curve/vertex
+  editing on the perimeter.
+- **Live parametric extrusions**: Each Area owns an ordered list of live
+  operations that update in real time whenever the Area is reshaped:
+  - **Surface → Extrude Floor**: Fills all or Shift+clicked non-hole sub-regions
+    onto a target layer (`floor` assets; scale, rotation, tint).
+  - **Surface → Scatter Objects**: Distributes a multi-asset palette onto a
+    target layer (`object` assets) using a deterministic PRNG seed with density,
+    spread, scale/rotation jitter, and perimeter-overlap controls.
+  - **Perimeter → Extrude Walls / Paths**: Strokes all or Shift+clicked
+    outer/hole rings onto a target layer using the standard Wall or Path
+    settings.
+- **Interior / Roofed flag**: Optional toggle feeding `engine/light`'s
+  `roof_mask` so interior areas automatically block sunlight and switch from
+  outdoor to indoor ambient lighting.
+- **Detach / Bake**: Any live extrusion or scatter can be detached into
+  independent standalone Walls, Paths, or Objects at any time.
+
+### Terrain Brush
+
+Soft-feathered multi-material floor blending complementing crisp vector Areas:
+
+- **Stacked per-layer `R8` alpha masks**: Each painted `floor` asset stores a
+  GPU-backed `R8` mask (`16–32 px/grid-cell`, compressed as lossless WebP inside
+  `.locus`) on its assigned Layer—eliminating fixed 4-slot terrain caps and
+  allowing soft moss, puddles, snow, or scorch marks to be painted *above* stone
+  floors on upper layers.
+- **Controls**: Paint, Erase, and Smooth modes; **Radius**, **Softness /
+  Feather**, **Strength / Flow** (gradual pressure-like build-up), and optional
+  **Organic Noise Edge**.
+
+### Paths, Walls & Portals
+
+Standalone Paths and Walls draw directly with live textured preview (sharing the
+same direct curve handles as Areas):
+
+- **Paths** (`path` assets): Width, texture scale, `left`/`center`/`right`
+  extrusion alignment, and start/end styles (`none`, `fade`, `triangle`).
+- **Walls** (`wall` assets): Thickness, **Top-down** (centered) vs.
+  **Perspective** (left/right extruded, flippable; per-asset default flag
+  persisted in `assets.cfg`), **Infinite vs. Layer height** toggle, and light
+  mode (`Opaque`, `Translucent / Tinted`, `None`). Automatically places linked
+  `wall_end` companion caps (`asset_link_wall_end`) at open/portal endpoints and
+  clamps sharp interior corners via miter-limit beveling.
+- **Portals** (`portal` assets): Snap onto standalone or live Area-extruded
+  walls with **non-destructive wall splitting** (wall geometry and shadow
+  occluders heal automatically when the portal moves, resizes, or is deleted;
+  optional freestanding placement for trapdoors/arches). Supports `Closed`
+  (blocks light), `Open` (passes light), and `Window` (tinted translucent) light
+  states.
+
+### Objects, Groups & Prefabs
+
+- **Objects** (`object` assets): Placed on the active height-class layer with
+  rotation, scale, H/V flip, and tinting (including Dungeondraft red-channel
+  custom-color recoloring for `colorable` assets). Optional **Placement
+  Variation** adds random rotation/scale/flip jitter and multi-asset stamp
+  cycling.
+- **Groups & Prefabs**: `Ctrl+G` groups mixed in-map selections (objects,
+  lights, paths, text) for unified transforms. Any group can be saved as a
+  reusable **stamped-copy Prefab** in `~/.locus/prefabs/` and browsed from the
+  Assets panel (`Prefabs` filter) across all maps.
+
+### Text
+
+- World-space labels, room numbers, and callouts with rotation, alignment,
+  color, optional background box, and `engine/fonts` SDF halo/outline.
+- Discovers system `.ttf`/`.otf` fonts via lazy directory scan
+  (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,
+  `~/.fonts`) alongside embedded IBM Plex faces, backed by a dynamically grown
+  font face table.
+- GM notes live on layers with the **Print/Export** flag disabled for clean
+  player handouts.
+
+### Lighting & Shadows
+
+Driven by `engine/light`'s HDR 2D shadow/AO pipeline, configured per Level:
+
+- **Ambiance**: Outdoor and indoor ambient color/brightness (split via Area
+  `roof_mask`), directional Sun/Moon (enabled, azimuth, elevation, intensity,
+  softness/falloff, tint), soft vs. hard shadow toggle, and contact AO.
+- **Sources** (`light` assets): Not bound to a layer; each light carries its own
+  explicit world height `z`, point or cone geometry (angle, spread), radius,
+  core radius, source softness, intensity, tint, and optional light cookie
+  overlay.
+- **Layer shadow heights**: All layer heights are exposed directly in the
+  Lighting drawer alongside light/sun controls for one-place live shadow tuning.
+
+## Persistence, History & Export
+
+- **`.locus` format**: Single versioned S-expression file (`utils/config.h`)
+  written via `file_write_atomic()`. Coordinates serialize with
+  locale-independent exact IEEE-754 round-trip precision; `R8` brush masks embed
+  as base64 lossless WebP chunks. Standard saves reference assets by stable
+  canonical URI plus cached `(w, h)` (rendering non-destructive placeholders and
+  warnings if a pack is missing). Portable exports may also include an optional
+  deduplicated `(embedded-assets ...)` block carrying the original encoded bytes
+  and flags of every asset used in the map so the file opens intact on any
+  machine without installed asset packs.
+- **History**: In-memory **branching undo tree** with coalesced reversible
+  deltas, clickable timeline, and named session bookmarks, paired with periodic
+  `~/.locus/autosave/` crash recovery.
+- **Session restore**: `~/.locus/locus.cfg` restores the last opened map,
+  camera, active level/layer, active tool/options, drawer states, and status-bar
+  toggles on launch.
+- **Export (`Ctrl+E`)**:
+  - **Print-first image export**: Export single or all levels to PNG/WebP/JPEG
+    at map or override `GridPPI`, toggling grid overlay, lighting, and non-print
+    layers. Built-in **ANSI Engineering (`18×24"`, `24×36"`, `36×48"`)** and
+    **ISO/US (`A4`–`A1`, `Letter`, `Tabloid`)** presets split oversized maps
+    into tiled sheets with live preview, overlap margins, and corner
+    crop/alignment marks.
+  - **Portable `.locus` export**: Collects and deduplicates every asset
+    referenced by the map (including companion `wall_end` caps and light
+    cookies) and writes a self-contained `.locus` file with embedded original
+    asset payloads for archival and cross-machine transfer.
+  - *(UVTT / Foundry VTT metadata export is planned post-v1.)*
 
 ## Current Status
 
-The foundational layers are complete and covered by isolated unit, sanitizer,
-Valgrind, analyzer, and fuzz/AFL test suites (`test/*_test.c`): `utils` (`arr`,
-`vec*`, `ring*`, `htable`, `hset`, `bits`, `config`/`token`, `image`,
-`str`, `color`, `fs`, `json`, `rng`), `geom` (adaptive curve flattening, path stroke
-extrusion, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito
-boolean operations, and 2D visibility polygons (`vis_poly()`)), `assets` (Godot
-PCK v1/v2 reader, `.dungeondraft_pack` & loose folder scanner, `mmap`-backed
-binary `assets.idx`, `~/.locus/assets.cfg` persistence, ranked multi-token
-search, priority WebP disk cache, and bounded GPU texture LRU), `engine`
-(windowed HiDPI GLFW + headless EGL context, OpenGL 4.5 DSA SSBO quad/mesh
-renderer with clip/projection stacks, analytic SDF primitives (`render_rect`,
-`render_line`, `render_circle`, `render_ellipse`), path and polygon meshes
-(`render_path`, `render_poly`), linear/sRGB premultiplied compositing, nested
-`render_target` FBOs, GPU 2D lighting/shadows (`render_light`), hybrid
-raster/SDF FreeType atlas, embedded HiDPI `outline`/`filled` UI icon atlas
-(`icons` / `render_icon`), one-shot `worker` threads and priority `worker_pool`s), `ui` (declarative DSL
-layout, widgets including virtualized `ui_tile_grid`, overlay toolkit, and
-scoped command/keybinding engine), `ux` (slot manager, built-in `cmds.toml`
-manifest with `~/.locus/locus.cfg` persistence, `?` shortcut reference modal,
-toolbar skeleton, showcase panel, docked asset browser with hover preview and
-Libraries & Packs modal (`ux_assets`), interactive 2D lighting sandbox
-(`ux_light`), and S-expression automation/capture scripts), and `editor/coord`.
-Next steps build out `editor` map authoring and `ux` views (see
-[architecture.md](architecture.md) and [todo.md](todo.md)).
+Foundational subsystems are complete and covered by isolated unit, sanitizer,
+Valgrind, analyzer, and fuzz/AFL suites (`test/*_test.c`): `utils` (containers,
+`config`/`token`, `json`, `image`, `str`, `color`, `fs`, `rng`), `geom` (curves,
+path extrusion, multi-ring polygons, earcut triangulation, exact Martinez-Rueda-
+Feito booleans, CPU visibility polygons), `assets` (Godot PCK v1/v2 reader,
+`.dungeondraft_pack` & loose scanner, `mmap` `assets.idx`, ranked search,
+companion links, sharded WebP cache, GPU LRU), `engine` (GLFW + headless EGL,
+OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target` FBOs, GPU 2D HDR
+`render_light` shadows/AO, hybrid raster/SDF FreeType atlas, embedded HiDPI UI
+icons, worker threads/pools), `ui` (retained layout DSL, widgets, overlays,
+scoped command/keybinding engine), `ux` (slot manager, `cmds.toml` manifest, `?`
+shortcut modal, docked `ux_assets` browser, `ux_light` sandbox, `ux_script`
+automation), and legacy `editor/coord`. Next stages implement the map editor
+domain, workspace chrome, tools, persistence, and print export (see
+[`docs/todo.md`](todo.md)).

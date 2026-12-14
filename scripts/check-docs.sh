@@ -63,10 +63,19 @@ def main() -> int:
 
     agents_links = links_by_file.get((ROOT / "AGENTS.md").resolve(), set())
     copy_links = links_by_file.get((ROOT / "docs/copy.md").resolve(), set())
+    adr_index = (ROOT / "docs/adr/index.md").resolve()
+    adr_links = links_by_file.get(adr_index, set())
 
     for path in files:
         rel = path.relative_to(ROOT).as_posix()
         resolved = path.resolve()
+        if rel.startswith("docs/adr/") and resolved != adr_index:
+            if resolved not in adr_links:
+                errors.append(
+                    f"docs/adr/index.md: unindexed ADR -> {rel} "
+                    "(add to docs/adr/index.md)"
+                )
+            continue
         if rel not in UNINDEXED_OK and resolved not in agents_links:
             errors.append(
                 f"AGENTS.md: unindexed doc -> {rel} "

@@ -1,0 +1,1162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus — Icon Mocks</title>
+<style>
+  :root {
+    --canvas: #111317; --well: #121419; --panel: #191C22; --header: #1E222A;
+    --border: #2E3440; --border-strong: #444D5E; --fg: #E2E6EE; --muted: #8E97A8;
+    --accent: #38BDF8; --primary: #E5A028;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px; background: var(--canvas); color: var(--fg);
+    font: 13px/1.45 "IBM Plex Sans", system-ui, sans-serif;
+  }
+  header { max-width: 1180px; margin: 0 auto 22px; display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  header p { margin: 0; color: var(--muted); font-size: 12px; }
+  .grid { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 14px; }
+  .card.current { border-style: dashed; border-color: var(--border-strong); }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+  .card-head h2 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
+  .card-head p { margin: 0; font-size: 12px; color: var(--muted); }
+  .tag { font: 11px/1 "IBM Plex Mono", monospace; padding: 4px 7px; border-radius: 3px; background: var(--well); border: 1px solid var(--border); color: var(--accent); white-space: nowrap; }
+  .card.current .tag { color: var(--muted); }
+  .stage-grid { display: grid; grid-template-columns: 156px 1fr; gap: 12px; }
+  .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border-radius: 3px; border: 1px solid var(--border); padding: 14px; }
+  .dark-panel { background: var(--panel); }
+  .dark-header { background: var(--header); }
+  .light-bar { background: #E8ECF2; color: #2E3440; }
+  .sizes-col { display: flex; flex-direction: column; gap: 8px; }
+  .strip { border-radius: 3px; border: 1px solid var(--border); padding: 10px 12px 6px; }
+  .strip .row { display: flex; align-items: flex-end; gap: 16px; }
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .cell span { font: 10px/1 "IBM Plex Mono", monospace; opacity: 0.7; }
+  .cap { display: block; margin-top: 6px; font: 10px/1 "IBM Plex Mono", monospace; opacity: 0.65; }
+  .titlebar-sim {
+    display: flex; align-items: center; justify-content: space-between;
+    background: #1E222A; border: 1px solid var(--border-strong); border-radius: 3px;
+    padding: 5px 10px; font-size: 12px;
+  }
+  .tb-left { display: flex; align-items: center; gap: 8px; }
+  .tb-btns { display: flex; gap: 6px; }
+  .tb-btns i { width: 9px; height: 9px; border-radius: 50%; background: #444D5E; display: block; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Locus App Icon Mocks</h1>
+    <p>Strict ui_st.rgba palette · zero gradients/glows · tested at 16–112 px on dark &amp; light chrome</p>
+  </header>
+  <main class="grid">
+    
+    <section class="card current">
+      <div class="card-head">
+        <div>
+          <h2>Current Emblem</h2>
+          <p>Floating open reticle + amber dart (no tile backing)</p>
+        </div>
+        <span class="tag">BASELINE</span>
+      </div>
+      <div class="stage-grid">
+        <div class="hero dark-panel">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="112" height="112" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg>
+          <span class="cap">112px · panel #191C22</span>
+        </div>
+        <div class="sizes-col">
+          <div class="strip dark-header">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>64</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Dark header #1E222A</span>
+          </div>
+          <div class="strip light-bar">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Light desktop / titlebar #E8ECF2</span>
+          </div>
+          <div class="titlebar-sim">
+            <div class="tb-left"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Locus logo: symmetric focus reticle + bold V-notched downward arrowhead -->
+  <!-- Open focus ring centered at (32, 37) with top gap for arrowhead -->
+  <path d="M46 25.5 A18 18 0 1 1 18 25.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Symmetric left, right, and bottom reticle ticks -->
+  <path d="M8 37h6M50 37h6M32 55v5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Focal center point -->
+  <circle cx="32" cy="37" r="4.5" fill="#f8fafc"/>
+  <!-- Bold slightly V-shaped downward arrowhead down center top -->
+  <polygon points="17,6 32,13 47,6 32,29" fill="#f59e0b" stroke="#f59e0b" stroke-width="2" stroke-linejoin="round"/>
+</svg><span>Locus — cavern_keep.locus</span></div>
+            <div class="tb-btns"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    
+    <section class="card ">
+      <div class="card-head">
+        <div>
+          <h2>Mock A — Framed Reticle</h2>
+          <p>Refined current emblem inside a graphite drafting tile with exact ui_st palette</p>
+        </div>
+        <span class="tag">MOCK A</span>
+      </div>
+      <div class="stage-grid">
+        <div class="hero dark-panel">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="112" height="112" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>
+          <span class="cap">112px · panel #191C22</span>
+        </div>
+        <div class="sizes-col">
+          <div class="strip dark-header">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>64</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Dark header #1E222A</span>
+          </div>
+          <div class="strip light-bar">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Light desktop / titlebar #E8ECF2</span>
+          </div>
+          <div class="titlebar-sim">
+            <div class="tb-left"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock A: Framed Reticle (Refined Current) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Open focus reticle ring -->
+  <path d="M42.2 26.8 A14 14 0 1 1 21.8 26.8" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Symmetric reticle ticks -->
+  <path d="M12.5 37H17.5M46.5 37H51.5M32 51V55" stroke="#38BDF8" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Focal point -->
+  <circle cx="32" cy="37" r="4" fill="#E2E6EE"/>
+  <!-- V-notched downward arrowhead in theme primary amber -->
+  <polygon points="19.5,10.5 32,17 44.5,10.5 32,29.5" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+</svg><span>Locus — cavern_keep.locus</span></div>
+            <div class="tb-btns"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    
+    <section class="card ">
+      <div class="card-head">
+        <div>
+          <h2>Mock B — Blueprint Grid</h2>
+          <p>Drafting-table 3x3 grid, cyan sector brackets, and amber focal locus diamond</p>
+        </div>
+        <span class="tag">MOCK B</span>
+      </div>
+      <div class="stage-grid">
+        <div class="hero dark-panel">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="112" height="112" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg>
+          <span class="cap">112px · panel #191C22</span>
+        </div>
+        <div class="sizes-col">
+          <div class="strip dark-header">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>64</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Dark header #1E222A</span>
+          </div>
+          <div class="strip light-bar">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Light desktop / titlebar #E8ECF2</span>
+          </div>
+          <div class="titlebar-sim">
+            <div class="tb-left"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock B: Blueprint Grid & Focal Pin (Drafting Table) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Subtle drafting grid -->
+  <path d="M22 5.5V58.5M42 5.5V58.5M5.5 22H58.5M5.5 42H58.5" stroke="#282E3A" stroke-width="2"/>
+  <!-- Active central grid cell -->
+  <rect x="22" y="22" width="20" height="20" fill="#1B3446"/>
+  <!-- Cyan architectural corner brackets -->
+  <path d="M13 22V13H22M42 13H51V22M51 42V51H42M22 51H13V42" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber focal locus diamond -->
+  <polygon points="32,18 46,32 32,46 18,32" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#121419"/>
+  <circle cx="32" cy="32" r="1.8" fill="#FFFFFF"/>
+</svg><span>Locus — cavern_keep.locus</span></div>
+            <div class="tb-btns"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    
+    <section class="card ">
+      <div class="card-head">
+        <div>
+          <h2>Mock C — Iso Cartographer</h2>
+          <p>Non-square isometric map slab with 4-point compass star &amp; amber north needle</p>
+        </div>
+        <span class="tag">MOCK C</span>
+      </div>
+      <div class="stage-grid">
+        <div class="hero dark-panel">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="112" height="112" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg>
+          <span class="cap">112px · panel #191C22</span>
+        </div>
+        <div class="sizes-col">
+          <div class="strip dark-header">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>64</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Dark header #1E222A</span>
+          </div>
+          <div class="strip light-bar">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Light desktop / titlebar #E8ECF2</span>
+          </div>
+          <div class="titlebar-sim">
+            <div class="tb-left"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock C: Isometric Map Plate & Compass Star (Cartographer) -->
+  <!-- Lower extruded base slab -->
+  <polygon points="32,27 59,42 32,57 5,42" fill="#121419" stroke="#2C7CA8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Main isometric map plate -->
+  <polygon points="32,19 59,34 32,49 5,34" fill="#1E222A" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Isometric map grid axes -->
+  <path d="M18.5 26.5L45.5 41.5M45.5 26.5L18.5 41.5" stroke="#2E3440" stroke-width="2"/>
+  <!-- 4-point compass / locus marker -->
+  <polygon points="32,45 37.5,36 32,33 26.5,36" fill="#8E97A8"/>
+  <polygon points="50,34 37,37.5 32,34 37,30.5" fill="#E2E6EE"/>
+  <polygon points="14,34 27,30.5 32,34 27,37.5" fill="#E2E6EE"/>
+  <!-- North amber pointer (2-tone geometric facet) -->
+  <polygon points="32,5 40,29 32,34 24,29" fill="#E5A028"/>
+  <polygon points="32,5 40,29 32,34" fill="#F0B03C"/>
+  <!-- Focal pivot -->
+  <circle cx="32" cy="34" r="3.8" fill="#191C22" stroke="#FFFFFF" stroke-width="2"/>
+</svg><span>Locus — cavern_keep.locus</span></div>
+            <div class="tb-btns"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    
+    <section class="card ">
+      <div class="card-head">
+        <div>
+          <h2>Mock D — Draftsman L</h2>
+          <p>Architectural L-square monogram with cyan ruler edge &amp; amber focal diamond</p>
+        </div>
+        <span class="tag">MOCK D</span>
+      </div>
+      <div class="stage-grid">
+        <div class="hero dark-panel">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="112" height="112" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg>
+          <span class="cap">112px · panel #191C22</span>
+        </div>
+        <div class="sizes-col">
+          <div class="strip dark-header">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>64</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Dark header #1E222A</span>
+          </div>
+          <div class="strip light-bar">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Light desktop / titlebar #E8ECF2</span>
+          </div>
+          <div class="titlebar-sim">
+            <div class="tb-left"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock D: Architectural L-Square & Focal Target (Draftsman) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#191C22" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Bold architectural L-square monogram -->
+  <path d="M13 12H24V40H52V51H13V12Z" fill="#E2E6EE"/>
+  <!-- Cyan precision inner edge aligned flush with L-square -->
+  <path d="M24 12V40H52" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <!-- Precision ruler graduation ticks -->
+  <path d="M13 19H18M13 26H18M13 33H18M29 51V46M36 51V46M43 51V46" stroke="#191C22" stroke-width="2.2" stroke-linecap="butt"/>
+  <!-- Warm amber focal locus target in upper-right quadrant -->
+  <polygon points="41,12 52,23 41,34 30,23" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="41" cy="23" r="3.8" fill="#191C22"/>
+</svg><span>Locus — cavern_keep.locus</span></div>
+            <div class="tb-btns"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    
+    <section class="card ">
+      <div class="card-head">
+        <div>
+          <h2>Mock E — Torch Chamber</h2>
+          <p>Dungeon corner walls, stepped cyan visibility cone, and warm amber light origin</p>
+        </div>
+        <span class="tag">MOCK E</span>
+      </div>
+      <div class="stage-grid">
+        <div class="hero dark-panel">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="112" height="112" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg>
+          <span class="cap">112px · panel #191C22</span>
+        </div>
+        <div class="sizes-col">
+          <div class="strip dark-header">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>64</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Dark header #1E222A</span>
+          </div>
+          <div class="strip light-bar">
+            <div class="row">
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>48</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>32</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>24</span></div>
+              <div class="cell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>16</span></div>
+            </div>
+            <span class="cap">Light desktop / titlebar #E8ECF2</span>
+          </div>
+          <div class="titlebar-sim">
+            <div class="tb-left"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="16" height="16" fill="none">
+  <!-- Mock E: Dungeon Chamber & Light Cone (Locus + Light) -->
+  <rect x="3" y="3" width="58" height="58" rx="10" fill="#121419" stroke="#444D5E" stroke-width="2.5"/>
+  <!-- Stepped 2D light-cone visibility sector (flat palette bands, no gradients) -->
+  <path d="M23 41V12H52V41H23Z" fill="#1B3446"/>
+  <path d="M23 41V20A21 21 0 0 1 44 41H23Z" fill="#203344"/>
+  <!-- Crisp cyan visibility range arc & sightlines -->
+  <path d="M23 13V41H51" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="butt"/>
+  <path d="M23 20A21 21 0 0 1 44 41" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Architectural dungeon walls casting crisp shadow -->
+  <path d="M13 19V51H45" stroke="#E2E6EE" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M39 12H52V25" stroke="#444D5E" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Warm amber torch / locus origin nestled cleanly inside corner -->
+  <polygon points="23,31 33,41 23,51 13,41" fill="#E5A028" stroke="#F0B03C" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="23" cy="41" r="3.6" fill="#FFFFFF"/>
+</svg><span>Locus — cavern_keep.locus</span></div>
+            <div class="tb-btns"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    
+  </main>
+</body>
+</html>

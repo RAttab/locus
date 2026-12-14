@@ -35,12 +35,14 @@ agents. Optimize for reading speed and accuracy.
 | Path | Responsibility |
 | :--- | :--- |
 | [`AGENTS.md`](../AGENTS.md) | Session entrypoint: project snapshot, build/test commands, invariants, and links to all docs. |
-| [`docs/project.md`](project.md) | Product vision, core map-making tools, and target capabilities. |
+| [`docs/project.md`](project.md) | Product vision, map domain model, core tools, persistence, and export scope. |
+| [`docs/ux.md`](ux.md) | Target editor workspace chrome, overlay drawers, panel layouts, and input grammar. |
 | [`docs/architecture.md`](architecture.md) | Repository layout, module graph, unity build model, threading, frame loop, and coordinate spaces. |
 | [`docs/build.md`](build.md) | Toolchain, external dependencies, embedded resource pipeline (`#embed`), and Make targets. |
 | [`docs/style.md`](style.md) | C23 and Makefile conventions plus recommended modern C/GCC idioms. |
 | [`docs/visual.md`](visual.md) | UI visual language, dark drafting-table tokens, typography, density, and LLM UI anti-pattern checklist. |
 | [`docs/copy.md`](copy.md) | Documentation writing and maintenance rules (this file). |
+| [`docs/adr/index.md`](adr/index.md) | Append-only Architecture Decision Records (rationale, rejected options, and offline HTML UI mocks in `docs/adr/mocks/`). |
 | [`docs/todo.md`](todo.md) | Actionable backlog of build blockers, audited bugs, cleanup items, and roadmap tasks. |
 | [`docs/ideas.md`](ideas.md) | Parked speculative ideas and design notes with trigger conditions and caveats. |
 | [`algos/index.html`](../algos/index.html) | Index of self-contained offline visual learning guides (inline SVGs + MathML) for geometry, rendering, and shader algorithms (`algos/*.html`). |

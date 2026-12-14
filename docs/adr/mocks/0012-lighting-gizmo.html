@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus UI Mock 05 — Lighting Panel &amp; On-Canvas Height Gizmo</title>
+<style>
+  :root {
+    --bg-canvas: #111317;
+    --bg-well: #121419;
+    --bg-panel: #191C22;
+    --bg-header: #1E222A;
+    --bg-ctrl: #242933;
+    --border-subtle: #242933;
+    --border-base: #2E3440;
+    --border-strong: #444D5E;
+    --fg-base: #E2E6EE;
+    --fg-strong: #FFFFFF;
+    --fg-muted: #8E97A8;
+    --accent-fg: #38BDF8;
+    --accent-bg: #1B3446;
+    --accent-border: #2C7CA8;
+    --primary-bg: #E5A028;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0B0D10;
+    color: var(--fg-base);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-size: 12px;
+    padding: 20px;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  .wrap { max-width: 1220px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: 16px; color: var(--fg-strong); }
+  .sub { color: var(--fg-muted); margin-top: 3px; }
+  .main-grid { display: grid; grid-template-columns: 280px 1fr; gap: 16px; align-items: start; }
+  .panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .phdr {
+    height: 28px;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    padding: 0 10px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-weight: 600; color: var(--fg-strong);
+  }
+  .pbody { padding: 8px; display: flex; flex-direction: column; gap: 7px; }
+  .tabs { display: flex; gap: 3px; }
+  .tab {
+    flex: 1; text-align: center; padding: 4px 0; border-radius: 3px;
+    background: var(--bg-ctrl); border: 1px solid var(--border-base);
+    color: var(--fg-muted); font-size: 11px; font-weight: 600;
+  }
+  .tab.on { background: var(--accent-bg); border-color: var(--accent-border); color: var(--fg-strong); }
+  .sec {
+    font-size: 11px; font-weight: 600; color: var(--fg-muted);
+    padding-top: 6px; border-top: 1px solid var(--border-subtle);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .sec:first-child { border-top: none; padding-top: 0; }
+  .srow {
+    display: grid; grid-template-columns: 76px 1fr; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--fg-muted);
+  }
+  .sl {
+    height: 21px; background: var(--bg-well); border: 1px solid var(--border-base);
+    border-radius: 3px; position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: flex-end; padding-right: 6px;
+    font-size: 10.5px; color: var(--fg-base);
+  }
+  .sl-f { position: absolute; inset: 0 auto 0 0; background: var(--accent-bg); border-right: 1px solid var(--accent-border); }
+  .sl span { position: relative; z-index: 1; }
+  .chk { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--fg-base); }
+  .box {
+    width: 13px; height: 13px; border-radius: 2px;
+    background: var(--accent-bg); border: 1px solid var(--accent-border);
+    color: var(--accent-fg); display: inline-flex; align-items: center; justify-content: center;
+    font-size: 9px;
+  }
+  .swatch-row { display: flex; gap: 6px; align-items: center; }
+  .swatch { width: 22px; height: 21px; border-radius: 3px; border: 1px solid var(--border-strong); }
+  .well {
+    background: var(--bg-well); border: 1px solid var(--border-base); border-radius: 3px;
+    padding: 4px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .lrow {
+    display: grid; grid-template-columns: 18px 82px 1fr; align-items: center; gap: 5px;
+    font-size: 11px;
+  }
+  .kbadge {
+    font-family: "IBM Plex Mono", monospace; font-size: 9.5px; text-align: center;
+    background: var(--bg-ctrl); border: 1px solid var(--border-base); border-radius: 2px;
+    color: var(--accent-fg); padding: 1px 0;
+  }
+  .right-col { display: flex; flex-direction: column; gap: 14px; }
+  .badge {
+    font-size: 10px; padding: 1px 6px; border-radius: 2px;
+    background: var(--primary-bg); color: #121419; font-weight: 700;
+  }
+  .opts-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; }
+  .note {
+    padding: 9px 12px; border-top: 1px solid var(--border-base);
+    font-size: 11.5px; color: var(--fg-muted); display: flex; flex-direction: column; gap: 4px;
+  }
+  .note strong { color: var(--fg-base); }
+  kbd {
+    font-family: "IBM Plex Mono", monospace; font-size: 10px;
+    background: var(--bg-ctrl); border: 1px solid var(--border-strong);
+    padding: 0 4px; border-radius: 2px; color: var(--fg-strong);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h1>Lighting Panel (with Layer Heights) &amp; On-Canvas Light Height Control</h1>
+    <p class="sub">Unified Lighting drawer on left + comparing on-canvas vertical height-stem gizmo vs floating popover.</p>
+  </div>
+
+  <div class="main-grid">
+    <!-- Left Lighting Drawer Mock -->
+    <div class="panel">
+      <div class="phdr"><span>Lighting · L1 Ground</span><span class="mono" style="color:var(--fg-muted)">L</span></div>
+      <div class="pbody">
+        <div class="tabs">
+          <div class="tab on">Sources</div>
+          <div class="tab">Ambiance</div>
+          <div class="tab">Layer Heights</div>
+        </div>
+
+        <div class="sec"><span>Selected Light · Brazier</span><span style="color:#E5A028">● Point</span></div>
+        <div class="tabs">
+          <div class="tab on">Point</div>
+          <div class="tab">Cone</div>
+        </div>
+        <div class="srow"><span>Height (z)</span><div class="sl"><div class="sl-f" style="width:45%"></div><span class="mono">1.80 g</span></div></div>
+        <div class="srow"><span>Radius</span><div class="sl"><div class="sl-f" style="width:62%"></div><span class="mono">5.50 g</span></div></div>
+        <div class="srow"><span>Core</span><div class="sl"><div class="sl-f" style="width:28%"></div><span class="mono">1.50 g</span></div></div>
+        <div class="srow"><span>Intensity</span><div class="sl"><div class="sl-f" style="width:72%"></div><span class="mono">1.40</span></div></div>
+        <div class="srow"><span>Softness</span><div class="sl"><div class="sl-f" style="width:30%"></div><span class="mono">0.25 g</span></div></div>
+        <div class="srow">
+          <span>Tint</span>
+          <div class="swatch-row">
+            <div class="swatch" style="background:#FFB85C"></div>
+            <div class="sl" style="flex:1; justify-content:flex-start; padding-left:6px;"><span class="mono">#FFB85C</span></div>
+          </div>
+        </div>
+
+        <div class="sec"><span>Layer Shadow Heights (quick view)</span></div>
+        <div class="well">
+          <div class="lrow"><span class="kbadge">5</span><span>Canopy</span><div class="sl" style="height:18px"><div class="sl-f" style="width:80%"></div><span class="mono">3.5 g</span></div></div>
+          <div class="lrow"><span class="kbadge">4</span><span>Walls</span><div class="sl" style="height:18px"><div class="sl-f" style="width:100%"></div><span class="mono">∞</span></div></div>
+          <div class="lrow"><span class="kbadge">3</span><span>Tall Props</span><div class="sl" style="height:18px"><div class="sl-f" style="width:55%"></div><span class="mono">2.4 g</span></div></div>
+          <div class="lrow"><span class="kbadge">2</span><span>Tables</span><div class="sl" style="height:18px"><div class="sl-f" style="width:28%"></div><span class="mono">1.0 g</span></div></div>
+          <div class="lrow"><span class="kbadge">1</span><span>Floors</span><div class="sl" style="height:18px"><div class="sl-f" style="width:0%"></div><span class="mono">0.0 g</span></div></div>
+        </div>
+
+        <div class="sec"><span>Global Toggles</span></div>
+        <div style="display:flex; gap:12px;">
+          <div class="chk"><span class="box">✓</span><span>Shadows</span></div>
+          <div class="chk"><span class="box">✓</span><span>Contact AO</span></div>
+          <div class="chk"><span class="box">✓</span><span>Sun</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: On-Canvas Gizmo Options -->
+    <div class="right-col">
+      <div class="opts-2">
+        <!-- Option A: Direct Elevation Stem Gizmo -->
+        <div class="panel" style="border-color:var(--accent-border)">
+          <div class="phdr"><span>Option A: Direct Elevation Stem + Wheel</span><span class="badge">REC</span></div>
+          <div style="background:var(--bg-canvas); padding:10px;">
+            <svg viewBox="0 0 460 320" width="100%">
+              <defs>
+                <radialGradient id="lg1" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#FFB85C" stop-opacity="0.52"/>
+                  <stop offset="45%" stop-color="#E58B34" stop-opacity="0.22"/>
+                  <stop offset="100%" stop-color="#111317" stop-opacity="0"/>
+                </radialGradient>
+                <pattern id="gr2" width="32" height="32" patternUnits="userSpaceOnUse">
+                  <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E232D"/>
+                </pattern>
+              </defs>
+              <rect width="460" height="320" fill="#13161C"/>
+              <rect width="460" height="320" fill="url(#gr2)"/>
+
+              <!-- Light glow -->
+              <circle cx="165" cy="180" r="145" fill="url(#lg1)"/>
+
+              <!-- Table casting finite-height shadow -->
+              <polygon points="240,150 285,150 322,138 322,194 285,188 240,188" fill="#090B0E" opacity="0.65"/>
+              <rect x="240" y="150" width="45" height="38" rx="3" fill="#5E432C" stroke="#24180F" stroke-width="2"/>
+              <text x="242" y="201" fill="#8E97A8" font-size="9.5">Table (h:1.0)</text>
+
+              <!-- Outer Radius Ring + drag handle -->
+              <circle cx="165" cy="180" r="130" fill="none" stroke="#38BDF8" stroke-width="1.3" stroke-dasharray="5 4" opacity="0.85"/>
+              <circle cx="295" cy="180" r="5" fill="#191C22" stroke="#38BDF8" stroke-width="1.8"/>
+              <text x="299" y="172" fill="#38BDF8" font-size="9.5" font-family="IBM Plex Mono">r: 5.5</text>
+
+              <!-- Core radius subtle ring -->
+              <circle cx="165" cy="180" r="46" fill="none" stroke="#E5A028" stroke-width="1" stroke-dasharray="2 3" opacity="0.7"/>
+
+              <!-- Ground position marker (drag XY) -->
+              <circle cx="165" cy="180" r="6" fill="#191C22" stroke="#E5A028" stroke-width="1.8"/>
+              <line x1="160" y1="180" x2="170" y2="180" stroke="#E5A028" stroke-width="1.2"/>
+              <line x1="165" y1="175" x2="165" y2="185" stroke="#E5A028" stroke-width="1.2"/>
+
+              <!-- Vertical Elevation Stem (drag vertically to tune z!) -->
+              <line x1="165" y1="174" x2="165" y2="122" stroke="#FFFFFF" stroke-width="1.8"/>
+              <!-- Tick marks at 1.0, 2.0 grid height -->
+              <line x1="161" y1="150" x2="169" y2="150" stroke="#8E97A8" stroke-width="1"/>
+              <!-- Elevated Bulb Handle -->
+              <circle cx="165" cy="116" r="7" fill="#FFB85C" stroke="#FFFFFF" stroke-width="2"/>
+              <rect x="178" y="106" width="60" height="20" rx="3" fill="#191C22" stroke="#38BDF8"/>
+              <text x="184" y="119" fill="#FFFFFF" font-size="10.5" font-family="IBM Plex Mono">z: 1.80</text>
+
+              <!-- Callouts -->
+              <text x="14" y="24" fill="#E2E6EE" font-size="10.5" font-weight="600">Drag bulb ⊙ up/down = Height (z)</text>
+              <text x="14" y="39" fill="#8E97A8" font-size="10">Drag ground ⊕ = Move XY · Drag ring = Radius</text>
+
+              <!-- Small Cone Gizmo preview bottom-right -->
+              <g transform="translate(345, 250)">
+                <path d="M 0 0 L 65 -34 A 74 74 0 0 1 65 34 Z" fill="#38BDF8" fill-opacity="0.14" stroke="#38BDF8" stroke-width="1.2" stroke-dasharray="3 2"/>
+                <circle cx="0" cy="0" r="4" fill="#FFB85C" stroke="#FFF"/>
+                <circle cx="65" cy="-34" r="3.5" fill="#191C22" stroke="#38BDF8" stroke-width="1.5"/>
+                <circle cx="65" cy="34" r="3.5" fill="#191C22" stroke="#38BDF8" stroke-width="1.5"/>
+                <text x="-10" y="52" fill="#8E97A8" font-size="9.5">Cone aim/spread handles</text>
+              </g>
+            </svg>
+          </div>
+          <div class="note">
+            <div><strong>Zero shadow obstruction:</strong> No popup box covers the light or cast shadows while you tune height.</div>
+            <div><strong>Mouse-wheel shortcuts:</strong> <kbd>Wheel</kbd> Height (0.25g) · <kbd>Shift+Wheel</kbd> Fine (0.05g) · <kbd>Ctrl+Wheel</kbd> Radius · <kbd>Alt+Wheel</kbd> Cone Angle.</div>
+            <div><strong>Visual clarity:</strong> You can literally see light height relative to the grid &amp; table shadows!</div>
+          </div>
+        </div>
+
+        <!-- Option B: Floating Light Popover -->
+        <div class="panel">
+          <div class="phdr"><span>Option B: Floating Mini-Popover</span></div>
+          <div style="background:var(--bg-canvas); padding:10px;">
+            <svg viewBox="0 0 320 320" width="100%">
+              <rect width="320" height="320" fill="#13161C"/>
+              <circle cx="110" cy="175" r="95" fill="url(#lg1)"/>
+              <circle cx="110" cy="175" r="85" fill="none" stroke="#38BDF8" stroke-dasharray="4 3"/>
+              <circle cx="110" cy="175" r="6" fill="#FFB85C" stroke="#FFF" stroke-width="1.5"/>
+              <!-- Popover covering adjacent area -->
+              <rect x="132" y="96" width="166" height="132" rx="4" fill="#191C22" stroke="#444D5E" stroke-width="1.2"/>
+              <text x="142" y="114" fill="#FFFFFF" font-size="11" font-weight="600">Light Properties</text>
+              <text x="142" y="136" fill="#8E97A8" font-size="10">Height</text>
+              <rect x="184" y="125" width="102" height="15" rx="2" fill="#121419" stroke="#2E3440"/>
+              <rect x="184" y="125" width="48" height="15" rx="2" fill="#1B3446"/>
+              <text x="255" y="136" fill="#E2E6EE" font-size="9.5" font-family="IBM Plex Mono">1.80</text>
+              <text x="142" y="159" fill="#8E97A8" font-size="10">Radius</text>
+              <rect x="184" y="148" width="102" height="15" rx="2" fill="#121419" stroke="#2E3440"/>
+              <rect x="184" y="148" width="66" height="15" rx="2" fill="#1B3446"/>
+              <text x="255" y="159" fill="#E2E6EE" font-size="9.5" font-family="IBM Plex Mono">5.50</text>
+              <text x="142" y="182" fill="#8E97A8" font-size="10">Intens.</text>
+              <rect x="184" y="171" width="102" height="15" rx="2" fill="#121419" stroke="#2E3440"/>
+              <rect x="184" y="171" width="74" height="15" rx="2" fill="#1B3446"/>
+              <text x="142" y="210" fill="#8E97A8" font-size="9.5">⚠ Covers nearby shadows</text>
+            </svg>
+          </div>
+          <div class="note">
+            <div><strong>Pros:</strong> Every light parameter right next to the cursor on click/right-click.</div>
+            <div><strong>Tradeoff:</strong> Redundant with the Left Lighting Drawer, and the floating box partially obscures the cast shadows you're adjusting.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

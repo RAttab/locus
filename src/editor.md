@@ -63,7 +63,8 @@ Authoritative TTRPG map domain model and world-space coordinate math.
 
 Per [`docs/project.md`](../docs/project.md) and
 [`docs/todo.md`](../docs/todo.md), the current Legion-derived `top.area.sector`
-`coord` scheme will be replaced by a **grid + print DPI** coordinate system, and
-this module will house map documents, layer stacks, spatial indexing, undo/redo
-history, and the five core map primitives (areas, lines, objects, texts, and
-lighting/shadows).
+`coord` scheme will be replaced by a `double` **grid-cell + mutable `GridPPI`**
+world space, and this module will house `.locus` map documents, levels,
+height-class layers, spatial indexing, branching undo/redo history, abstract
+parametric areas, terrain masks, paths, walls, portals, objects/prefabs, text,
+and per-level lighting.

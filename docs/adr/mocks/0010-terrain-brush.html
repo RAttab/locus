@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus UI Mock 04 — Terrain Brush Approaches</title>
+<style>
+  :root {
+    --bg-canvas: #111317;
+    --bg-well: #121419;
+    --bg-panel: #191C22;
+    --bg-header: #1E222A;
+    --bg-ctrl: #242933;
+    --border-base: #2E3440;
+    --border-strong: #444D5E;
+    --fg-base: #E2E6EE;
+    --fg-strong: #FFFFFF;
+    --fg-muted: #8E97A8;
+    --accent-fg: #38BDF8;
+    --accent-bg: #1B3446;
+    --accent-border: #2C7CA8;
+    --primary-bg: #E5A028;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0B0D10;
+    color: var(--fg-base);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-size: 12px;
+    padding: 20px;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  .wrap { max-width: 1220px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: 16px; color: var(--fg-strong); }
+  .sub { color: var(--fg-muted); margin-top: 3px; }
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 14px; align-items: stretch; }
+  .card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-base);
+    border-radius: 5px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .card.rec { border-color: var(--accent-border); }
+  .hdr {
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    padding: 8px 10px;
+    font-weight: 600;
+    color: var(--fg-strong);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .badge {
+    font-size: 10px; padding: 1px 5px; border-radius: 2px;
+    background: var(--primary-bg); color: #121419; font-weight: 700;
+  }
+  .stage { background: var(--bg-canvas); padding: 10px; }
+  .inspector {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    padding: 8px;
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .srow {
+    display: grid; grid-template-columns: 68px 1fr; align-items: center; gap: 6px;
+    font-size: 11px; color: var(--fg-muted);
+  }
+  .sl {
+    height: 20px; background: var(--bg-well); border: 1px solid var(--border-base);
+    border-radius: 3px; position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: flex-end; padding-right: 6px;
+    color: var(--fg-base); font-size: 10.5px;
+  }
+  .sl-f { position: absolute; inset: 0 auto 0 0; background: var(--accent-bg); border-right: 1px solid var(--accent-border); }
+  .sl span { position: relative; z-index: 1; }
+  .body {
+    padding: 10px 12px;
+    border-top: 1px solid var(--border-base);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    flex: 1;
+  }
+  .body strong { color: var(--fg-base); }
+  .pills { display: flex; gap: 4px; }
+  .pill {
+    flex: 1; text-align: center; padding: 3px 6px; border-radius: 3px; font-size: 11px;
+    background: var(--bg-ctrl); border: 1px solid var(--border-base); color: var(--fg-muted);
+  }
+  .pill.on { background: var(--accent-bg); border-color: var(--accent-border); color: var(--fg-strong); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h1>Terrain Brush Tool — Visual &amp; Architectural Options</h1>
+    <p class="sub">How soft floor blending ("pressure", softness, falloff) works alongside crisp vector Areas.</p>
+  </div>
+
+  <div class="grid">
+    <!-- OPTION A -->
+    <div class="card rec">
+      <div class="hdr"><span>Option A: Stacked Soft-Mask Terrain Brush</span><span class="badge">REC</span></div>
+      <div class="stage">
+        <svg viewBox="0 0 360 190" width="100%">
+          <defs>
+            <radialGradient id="dirt" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#6B533B" stop-opacity="0.95"/>
+              <stop offset="55%" stop-color="#5B4631" stop-opacity="0.7"/>
+              <stop offset="100%" stop-color="#2D3D2A" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="mud" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#3E3228" stop-opacity="0.92"/>
+              <stop offset="65%" stop-color="#3E3228" stop-opacity="0.4"/>
+              <stop offset="100%" stop-color="#3E3228" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="moss" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#3C6E47" stop-opacity="0.82"/>
+              <stop offset="100%" stop-color="#3C6E47" stop-opacity="0"/>
+            </radialGradient>
+            <pattern id="gr" width="24" height="24" patternUnits="userSpaceOnUse">
+              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+            </pattern>
+          </defs>
+          <!-- Base Grass -->
+          <rect width="360" height="190" fill="#2A3A27" rx="3"/>
+          <!-- Soft feathered Dirt trail -->
+          <ellipse cx="140" cy="95" rx="115" ry="62" fill="url(#dirt)"/>
+          <ellipse cx="220" cy="110" rx="95" ry="50" fill="url(#dirt)"/>
+          <!-- Overlapping Mud puddle (unlimited materials!) -->
+          <ellipse cx="170" cy="115" rx="58" ry="34" fill="url(#mud)"/>
+          <!-- Flagstone Area on top, with Moss painted OVER it on higher layer -->
+          <rect x="235" y="26" width="100" height="72" fill="#3C424D" stroke="#6B7280" stroke-width="3"/>
+          <ellipse cx="250" cy="88" rx="38" ry="26" fill="url(#moss)"/>
+          <rect width="360" height="190" fill="url(#gr)"/>
+
+          <!-- Live dual-ring brush cursor (outer=radius, inner=hardness/core) -->
+          <circle cx="155" cy="82" r="36" fill="none" stroke="#38BDF8" stroke-width="1.3" stroke-dasharray="4 3"/>
+          <circle cx="155" cy="82" r="18" fill="none" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.7"/>
+          <circle cx="155" cy="82" r="2" fill="#38BDF8"/>
+          <text x="10" y="178" fill="#E2E6EE" font-size="10" font-family="IBM Plex Mono">Outer: Radius · Inner: Hardness · Build-up: Strength</text>
+        </svg>
+
+        <div class="inspector">
+          <div class="pills">
+            <div class="pill on">Paint</div>
+            <div class="pill">Erase (Alt)</div>
+            <div class="pill">Smooth</div>
+          </div>
+          <div class="srow"><span>Radius</span><div class="sl"><div class="sl-f" style="width:45%"></div><span class="mono">2.2 grid</span></div></div>
+          <div class="srow"><span>Softness</span><div class="sl"><div class="sl-f" style="width:65%"></div><span class="mono">65%</span></div></div>
+          <div class="srow"><span>Strength</span><div class="sl"><div class="sl-f" style="width:35%"></div><span class="mono">35%</span></div></div>
+          <div class="srow"><span>Noise Edge</span><div class="sl"><div class="sl-f" style="width:40%"></div><span class="mono">40%</span></div></div>
+        </div>
+      </div>
+      <div class="body">
+        <div><strong>How it works:</strong> Each painted floor texture gets a GPU-backed <span class="mono">R8</span> alpha mask on its assigned Layer (e.g. 16–32 px/grid-cell, tiled/sparse, stored as lossless WebP in <span class="mono">.locus</span>).</div>
+        <div><strong>Strength + Softness + Noise Edge:</strong> Low strength builds up softly like airbrush pressure; optional organic noise edge breaks up circular "spray-paint" look!</div>
+        <div><strong>No 4-texture cap &amp; Layer-aware:</strong> Paint dirt under floors, AND paint moss/snow/scorch marks <em>over</em> stone floors on a higher layer.</div>
+        <div><strong>Bonus:</strong> Pair with a <strong>Freehand</strong> shape mode inside <span class="mono">Area</span> when you want organic brush strokes that extrude crisp walls/caves.</div>
+      </div>
+    </div>
+
+    <!-- OPTION B -->
+    <div class="card">
+      <div class="hdr"><span>Option B: Fixed 4-Slot Ground Splatmap</span></div>
+      <div class="stage">
+        <svg viewBox="0 0 360 190" width="100%">
+          <rect width="360" height="190" fill="#2A3A27" rx="3"/>
+          <ellipse cx="170" cy="95" rx="125" ry="60" fill="url(#dirt)"/>
+          <rect x="16" y="14" width="328" height="32" rx="3" fill="#191C22" stroke="#2E3440"/>
+          <rect x="24" y="20" width="20" height="20" rx="2" fill="#2D4A2A" stroke="#38BDF8"/>
+          <rect x="52" y="20" width="20" height="20" rx="2" fill="#6B533B"/>
+          <rect x="80" y="20" width="20" height="20" rx="2" fill="#4B4F57"/>
+          <rect x="108" y="20" width="20" height="20" rx="2" fill="#8C99A6"/>
+          <text x="142" y="34" fill="#8E97A8" font-size="11">4 fixed terrain slots (RGBA)</text>
+          <text x="10" y="178" fill="#8E97A8" font-size="10" font-family="IBM Plex Mono">Dungeondraft-style single ground blend pass</text>
+        </svg>
+      </div>
+      <div class="body">
+        <div><strong>How it works:</strong> Single <span class="mono">RGBA8</span> weight texture per level blending 4 (or 8) chosen ground textures strictly on the bottom ground plane.</div>
+        <div><strong>Pros:</strong> Slightly simpler shader &amp; guaranteed 1-pass ground draw.</div>
+        <div><strong>Tradeoff:</strong> Hard cap on terrain variety per level (Dungeondraft's famous 4-slot pain point!), and you cannot paint soft moss/snow/ash on upper layers over buildings.</div>
+      </div>
+    </div>
+
+    <!-- OPTION C -->
+    <div class="card">
+      <div class="hdr"><span>Option C: Vector Freehand Polygons Only</span></div>
+      <div class="stage">
+        <svg viewBox="0 0 360 190" width="100%">
+          <rect width="360" height="190" fill="#2A3A27" rx="3"/>
+          <path d="M 70 110 C 60 65, 140 45, 210 60 C 275 72, 305 115, 250 142 C 190 165, 90 150, 70 110 Z"
+                fill="#5E4A36" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="4 3"/>
+          <text x="10" y="178" fill="#8E97A8" font-size="10" font-family="IBM Plex Mono">Hard-edged polygon contour (no soft fade)</text>
+        </svg>
+      </div>
+      <div class="body">
+        <div><strong>How it works:</strong> Brush strokes stamp circles and boolean-union them into vector polygons (same backend as Area).</div>
+        <div><strong>Pros:</strong> Resolution-independent, tiny files, can extrude walls.</div>
+        <div><strong>Tradeoff:</strong> No true soft airbrush/pressure blending between terrain textures — looks cut-out rather than painted.</div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

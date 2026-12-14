@@ -14,8 +14,13 @@ fonts, icons, and shaders baked into `.rodata` via C23 `#embed`.
 
 Read only what your task requires:
 
-- **Vision & scope**: [`docs/project.md`](docs/project.md) — Core map tools
-  (areas, lines, objects, texts, lighting/shadows), layers, and asset DB.
+- **Vision & domain**: [`docs/project.md`](docs/project.md) — Map domain model
+  (grid/PPI world space, levels, height-class layers, parametric areas, terrain
+  brush, paths, walls, portals, objects/prefabs, text, lighting), `.locus`
+  persistence, and tiled print export.
+- **Workspace & UX design**: [`docs/ux.md`](docs/ux.md) — Left icon rail,
+  full-height overlay drawers, unified Scene/Lighting/History panels, direct
+  curve & light gizmos, mouse/shortcut grammar, and session restore.
 - **System overview**: [`docs/architecture.md`](docs/architecture.md) — File
   tree, module DAG, unity build layout, worker threads, frame loop, headless EGL
   capture, and coordinate spaces.
@@ -28,6 +33,9 @@ Read only what your task requires:
   palette, typography, spacing/radii, interaction states, and LLM UI anti-patterns.
 - **Documentation rules**: [`docs/copy.md`](docs/copy.md) — Terse, present-tense
   maintenance rules.
+- **Architecture decisions**: [`docs/adr/index.md`](docs/adr/index.md) —
+  Append-only ADRs recording design rationale, rejected alternatives, and
+  offline HTML/SVG UI mocks (`docs/adr/mocks/`).
 - **Working list & backlog**: [`docs/todo.md`](docs/todo.md) — Ordered
   `[design]` / `[neon]` / `[hydrogen]` foundation stages, audited bugs, and
   editor roadmap (parked speculative notes live in [`docs/ideas.md`](docs/ideas.md)).

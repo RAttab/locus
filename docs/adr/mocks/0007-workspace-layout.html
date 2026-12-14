@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus UI Mock 01 — Core Workspace Layout</title>
+<style>
+  :root {
+    --bg-canvas: #111317;
+    --bg-well: #121419;
+    --bg-panel: #191C22;
+    --bg-header: #1E222A;
+    --bg-ctrl: #242933;
+    --bg-ctrl-hover: #2D3340;
+    --border-subtle: #242933;
+    --border-base: #2E3440;
+    --border-strong: #444D5E;
+    --fg-base: #E2E6EE;
+    --fg-strong: #FFFFFF;
+    --fg-muted: #8E97A8;
+    --fg-disabled: #5A6270;
+    --accent-fg: #38BDF8;
+    --accent-bg: #1B3446;
+    --accent-border: #2C7CA8;
+    --select-bg: #203344;
+    --primary-bg: #E5A028;
+    --status-ok: #4ADE80;
+    --status-warn: #E5A028;
+    --status-error: #EB6B6B;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0B0D10;
+    color: var(--fg-base);
+    font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    padding: 20px;
+    line-height: 1.4;
+  }
+  .header {
+    max-width: 1280px;
+    margin: 0 auto 14px auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .header h1 { font-size: 16px; font-weight: 600; color: var(--fg-strong); }
+  .header p { font-size: 12px; color: var(--fg-muted); }
+  .tabs { display: flex; gap: 6px; }
+  .tab {
+    background: var(--bg-ctrl);
+    border: 1px solid var(--border-base);
+    color: var(--fg-base);
+    padding: 6px 12px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab:hover { background: var(--bg-ctrl-hover); border-color: var(--border-strong); }
+  .tab.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: var(--fg-strong);
+  }
+  .badge {
+    display: inline-block;
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 2px;
+    background: var(--primary-bg);
+    color: #121419;
+    margin-left: 6px;
+    font-weight: 700;
+  }
+  .frame-wrap {
+    max-width: 1280px;
+    margin: 0 auto;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    overflow: hidden;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+  }
+  /* Simulated Linux WM titlebar */
+  .wm-bar {
+    height: 26px;
+    background: #14171D;
+    border-bottom: 1px solid var(--border-base);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+  .wm-title { color: var(--fg-base); font-weight: 500; }
+  .wm-dots { display: flex; gap: 6px; }
+  .wm-dot { width: 10px; height: 10px; border-radius: 50%; background: #2E3440; }
+
+  .viewport {
+    position: relative;
+    width: 100%;
+    height: 680px;
+    background: var(--bg-canvas);
+    overflow: hidden;
+    user-select: none;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+
+  /* Common chrome */
+  .rail {
+    position: absolute;
+    left: 0; top: 0; bottom: 24px;
+    background: var(--bg-header);
+    border-right: 1px solid var(--border-base);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 5px 0;
+    gap: 3px;
+    z-index: 20;
+  }
+  .rail-1col { width: 38px; }
+  .rail-2col {
+    width: 68px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    justify-content: center;
+    padding: 6px 4px;
+    gap: 3px;
+  }
+  .rail-sep {
+    width: 24px; height: 1px;
+    background: var(--border-base);
+    margin: 3px 0;
+  }
+  .rail-2col .rail-sep { width: 54px; }
+  .rail-spacer { flex: 1; }
+  .tbtn {
+    width: 28px; height: 28px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-base);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .tbtn:hover { background: var(--bg-ctrl-hover); border-color: var(--border-strong); }
+  .tbtn.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: var(--fg-strong);
+  }
+  .tbtn .k {
+    position: absolute;
+    right: 2px; bottom: 1px;
+    font-size: 8px;
+    font-family: "IBM Plex Mono", monospace;
+    color: var(--fg-muted);
+    line-height: 1;
+  }
+  .tbtn.active .k { color: var(--accent-fg); }
+  .tbtn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Overlay panels */
+  .drawer-left {
+    position: absolute;
+    top: 0; bottom: 24px;
+    width: 248px;
+    background: rgba(25, 28, 34, 0.96);
+    border-right: 1px solid var(--border-strong);
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+  }
+  .drawer-right {
+    position: absolute;
+    right: 0; top: 0; bottom: 24px;
+    width: 292px;
+    background: rgba(25, 28, 34, 0.96);
+    border-left: 1px solid var(--border-strong);
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel-hdr {
+    height: 28px;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .panel-hdr .sub { font-weight: 400; color: var(--fg-muted); font-size: 11px; margin-left: 6px; }
+  .panel-body { padding: 8px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; flex: 1; }
+  .sec-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: space-between;
+  }
+  .sec-title:first-child { border-top: none; padding-top: 0; }
+  .seg-row { display: flex; gap: 3px; }
+  .btn {
+    height: 25px;
+    padding: 0 8px;
+    border-radius: 3px;
+    border: 1px solid var(--border-base);
+    background: var(--bg-ctrl);
+    color: var(--fg-base);
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex: 1;
+  }
+  .btn.active { background: var(--accent-bg); border-color: var(--accent-border); color: var(--fg-strong); }
+  .input {
+    height: 25px;
+    padding: 0 8px;
+    border-radius: 3px;
+    border: 1px solid var(--border-base);
+    background: var(--bg-well);
+    color: var(--fg-muted);
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .slider-row {
+    display: grid;
+    grid-template-columns: 62px 1fr;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+  .slider {
+    height: 22px;
+    border-radius: 3px;
+    border: 1px solid var(--border-base);
+    background: var(--bg-well);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 6px;
+    font-size: 11px;
+    color: var(--fg-base);
+  }
+  .slider-fill {
+    position: absolute; left: 0; top: 0; bottom: 0;
+    background: var(--accent-bg);
+    border-right: 1px solid var(--accent-border);
+  }
+  .slider span { position: relative; z-index: 1; }
+  .pill-row { display: flex; gap: 3px; flex-wrap: wrap; }
+  .pill {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: var(--bg-ctrl);
+    border: 1px solid var(--border-base);
+    color: var(--fg-muted);
+  }
+  .pill.active { background: var(--accent-bg); border-color: var(--accent-border); color: var(--fg-strong); }
+  .tile-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 4px;
+    flex: 1;
+    align-content: start;
+  }
+  .tile {
+    aspect-ratio: 1;
+    border-radius: 2px;
+    border: 1px solid var(--border-subtle);
+    background: #1B1F27;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    color: var(--fg-muted);
+    gap: 3px;
+    position: relative;
+  }
+  .tile.selected { border-color: var(--accent-fg); background: var(--select-bg); color: var(--fg-strong); }
+  .tile-swatch { width: 42px; height: 42px; border-radius: 2px; }
+
+  /* Status bar */
+  .status-bar {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 24px;
+    background: var(--bg-header);
+    border-top: 1px solid var(--border-base);
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--fg-muted);
+    z-index: 25;
+  }
+  .s-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 6px;
+    height: 18px;
+    border-radius: 2px;
+    background: var(--bg-ctrl);
+    border: 1px solid var(--border-base);
+    color: var(--fg-base);
+    font-size: 11px;
+  }
+  .s-chip.accent { background: var(--accent-bg); border-color: var(--accent-border); color: var(--fg-strong); }
+  .s-tog {
+    width: 20px; height: 18px;
+    border-radius: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    color: var(--fg-muted);
+    font-size: 10px;
+  }
+  .s-tog.on { background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent-fg); }
+  .s-hints {
+    flex: 1;
+    text-align: center;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .s-hints kbd {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    padding: 0 4px;
+    border-radius: 2px;
+    color: var(--fg-base);
+    margin-right: 3px;
+  }
+  .s-div { width: 1px; height: 12px; background: var(--border-base); }
+
+  /* Optional top micro bar for Option C */
+  .top-micro {
+    position: absolute;
+    left: 0; right: 0; top: 0;
+    height: 26px;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 8px;
+    font-size: 11px;
+    z-index: 25;
+  }
+
+  /* Canvas HUD pill for Option B */
+  .hud-pill {
+    position: absolute;
+    bottom: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(25, 28, 34, 0.9);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    padding: 3px 10px;
+    font-size: 11px;
+    color: var(--fg-muted);
+    z-index: 10;
+  }
+  .hud-pill kbd {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    padding: 0 4px;
+    border-radius: 2px;
+    color: var(--fg-base);
+    margin-right: 3px;
+  }
+
+  /* Comparison notes */
+  .notes {
+    max-width: 1280px;
+    margin: 14px auto 0 auto;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .note-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-base);
+    border-radius: 4px;
+    padding: 12px;
+  }
+  .note-card.active { border-color: var(--accent-fg); }
+  .note-card h3 { font-size: 13px; color: var(--fg-strong); margin-bottom: 6px; }
+  .note-card ul { padding-left: 16px; font-size: 12px; color: var(--fg-muted); display: flex; flex-direction: column; gap: 4px; }
+  .note-card li strong { color: var(--fg-base); }
+
+  .view { display: none; }
+  .view.active { display: block; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div>
+    <h1>Locus Workspace Chrome — Layout Options</h1>
+    <p>Switch tabs to compare vertical space, rail density, overlay vs docked panels, and where Level / Layer / Hints live.</p>
+  </div>
+  <div class="tabs">
+    <button class="tab active" onclick="show('a')">Option A: Compact Rail + Overlay Drawers <span class="badge">REC</span></button>
+    <button class="tab" onclick="show('b')">Option B: Full Single Rail + Docked Panes</button>
+    <button class="tab" onclick="show('c')">Option C: 2-Col Tool Strip + Top Micro-Bar</button>
+  </div>
+</div>
+
+<!-- Shared SVG Battlemap Canvas Generator -->
+<template id="map-svg">
+  <svg width="100%" height="100%" viewBox="0 0 1280 680" preserveAspectRatio="xMidYMid slice">
+    <defs>
+      <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+        <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#232833" stroke-width="1"/>
+      </pattern>
+      <radialGradient id="torch1" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#FFB85C" stop-opacity="0.45"/>
+        <stop offset="55%" stop-color="#D9772B" stop-opacity="0.16"/>
+        <stop offset="100%" stop-color="#111317" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="torch2" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
+        <stop offset="100%" stop-color="#111317" stop-opacity="0"/>
+      </radialGradient>
+      <pattern id="flagstone" width="40" height="40" patternUnits="userSpaceOnUse">
+        <rect width="40" height="40" fill="#2A2E35"/>
+        <rect x="2" y="2" width="17" height="17" rx="1" fill="#323740"/>
+        <rect x="21" y="2" width="17" height="17" rx="1" fill="#2E333B"/>
+        <rect x="2" y="21" width="23" height="17" rx="1" fill="#30353E"/>
+        <rect x="27" y="21" width="11" height="17" rx="1" fill="#343A44"/>
+      </pattern>
+    </defs>
+    <!-- Map dark surround + grid -->
+    <rect width="1280" height="680" fill="#111317"/>
+    <rect x="240" y="40" width="800" height="560" fill="#181C22" stroke="#2E3440" stroke-width="2"/>
+    <rect x="240" y="40" width="800" height="560" fill="url(#grid)"/>
+
+    <!-- Tavern Main Room Area (Flagstone floor + corridor) -->
+    <path d="M 360 120 L 840 120 L 840 440 L 680 440 L 680 520 L 520 520 L 520 440 L 360 440 Z"
+          fill="url(#flagstone)" stroke="#6B7280" stroke-width="8" stroke-linejoin="miter"/>
+
+    <!-- Active Area selection outline + curve handles -->
+    <path d="M 360 120 L 840 120 L 840 440 L 680 440 L 680 520 L 520 520 L 520 440 L 360 440 Z"
+          fill="none" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="5 3"/>
+    <circle cx="360" cy="120" r="4" fill="#38BDF8" stroke="#111317" stroke-width="1.5"/>
+    <circle cx="840" cy="120" r="4" fill="#38BDF8" stroke="#111317" stroke-width="1.5"/>
+    <circle cx="840" cy="440" r="4" fill="#38BDF8" stroke="#111317" stroke-width="1.5"/>
+    <circle cx="360" cy="440" r="4" fill="#38BDF8" stroke="#111317" stroke-width="1.5"/>
+
+    <!-- Furniture objects -->
+    <rect x="430" y="180" width="100" height="44" rx="4" fill="#5E432C" stroke="#2A1C12" stroke-width="2"/>
+    <circle cx="450" cy="168" r="9" fill="#6F5137" stroke="#2A1C12" stroke-width="1.5"/>
+    <circle cx="510" cy="168" r="9" fill="#6F5137" stroke="#2A1C12" stroke-width="1.5"/>
+    <circle cx="450" cy="236" r="9" fill="#6F5137" stroke="#2A1C12" stroke-width="1.5"/>
+    <circle cx="510" cy="236" r="9" fill="#6F5137" stroke="#2A1C12" stroke-width="1.5"/>
+
+    <circle cx="720" cy="240" r="34" fill="#5E432C" stroke="#2A1C12" stroke-width="2"/>
+    <rect x="576" y="514" width="48" height="12" rx="2" fill="#9C6B3B" stroke="#E5A028" stroke-width="1.5"/>
+
+    <!-- Torch glow -->
+    <circle cx="490" cy="210" r="190" fill="url(#torch1)"/>
+    <circle cx="720" cy="240" r="140" fill="url(#torch2)"/>
+    <circle cx="490" cy="210" r="5" fill="#FBBF24" stroke="#FFF" stroke-width="1.5"/>
+
+    <!-- Subtle grid overlay over floor -->
+    <path d="M 360 120 L 840 120 L 840 440 L 680 440 L 680 520 L 520 520 L 520 440 L 360 440 Z"
+          fill="url(#grid)" opacity="0.45"/>
+
+    <!-- Cursor coordinate tooltip demo -->
+    <g transform="translate(612, 315)">
+      <line x1="-8" y1="0" x2="8" y2="0" stroke="#38BDF8" stroke-width="1"/>
+      <line x1="0" y1="-8" x2="0" y2="8" stroke="#38BDF8" stroke-width="1"/>
+      <rect x="10" y="10" width="48" height="18" rx="2" fill="#191C22" stroke="#444D5E" stroke-width="1"/>
+      <text x="16" y="22" fill="#E2E6EE" font-family="IBM Plex Mono, monospace" font-size="10">10, 07</text>
+    </g>
+  </svg>
+</template>
+
+<!-- ================= OPTION A (RECOMMENDED) ================= -->
+<div id="view-a" class="view active">
+  <div class="frame-wrap">
+    <div class="wm-bar">
+      <span>Locus</span>
+      <span class="wm-title">blacksmith_tavern.locus * — Level 1: Ground Floor</span>
+      <div class="wm-dots"><span class="wm-dot"></span><span class="wm-dot"></span><span class="wm-dot"></span></div>
+    </div>
+    <div class="viewport">
+      <div class="canvas-slot" style="position:absolute; inset:0; bottom:24px;"></div>
+
+      <!-- Compact 1-col Left Rail (14 items, fits 720p comfortably) -->
+      <div class="rail rail-1col">
+        <div class="tbtn" title="Locus Menu (New, Open, Save, Export, Prefs, ?)">
+          <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+        </div>
+        <div class="rail-sep"></div>
+        <!-- 9 Drawing tools -->
+        <div class="tbtn" title="Select & Edit (V)">
+          <svg viewBox="0 0 24 24"><path d="M5 3l14 9-6 1.5L10 20z"/></svg><span class="k">V</span>
+        </div>
+        <div class="tbtn active" title="Area Tool (A)">
+          <svg viewBox="0 0 24 24"><polygon points="4,6 18,4 20,17 6,20"/></svg><span class="k">A</span>
+        </div>
+        <div class="tbtn" title="Terrain Brush (B)">
+          <svg viewBox="0 0 24 24"><path d="M18 4l2 2-9 9-3 1 1-3z"/><path d="M5 19c1-2 2-3 4-3s3 1 3 3-2 2-4 2-3-1-3-2z"/></svg><span class="k">B</span>
+        </div>
+        <div class="tbtn" title="Path Tool (P)">
+          <svg viewBox="0 0 24 24"><path d="M4 18C8 18 8 6 14 6s6 6 6 12"/></svg><span class="k">P</span>
+        </div>
+        <div class="tbtn" title="Wall Tool (W)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="5" x2="12" y2="12"/><line x1="8" y1="12" x2="8" y2="19"/><line x1="16" y1="12" x2="16" y2="19"/></svg><span class="k">W</span>
+        </div>
+        <div class="tbtn" title="Portal / Door Tool (D)">
+          <svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18"/><circle cx="15" cy="12" r="1"/></svg><span class="k">D</span>
+        </div>
+        <div class="tbtn" title="Object Tool (O)">
+          <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/></svg><span class="k">O</span>
+        </div>
+        <div class="tbtn" title="Text Tool (T)">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M12 6v14"/></svg><span class="k">T</span>
+        </div>
+        <div class="tbtn" title="Lighting Tool (L)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg><span class="k">L</span>
+        </div>
+
+        <div class="rail-spacer"></div>
+        <div class="rail-sep"></div>
+        <!-- 4 Structure / Utility drawers pinned to bottom -->
+        <div class="tbtn" title="Map & Grid Settings (M)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/></svg><span class="k">M</span>
+        </div>
+        <div class="tbtn" title="Levels, Layers & Outliner (Y)">
+          <svg viewBox="0 0 24 24"><polygon points="12,3 21,8 12,13 3,8"/><polyline points="3,13 12,18 21,13"/><polyline points="3,17 12,22 21,17"/></svg><span class="k">Y</span>
+        </div>
+        <div class="tbtn" title="Undo / Redo History (H)">
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3,3 3,8 8,8"/></svg><span class="k">H</span>
+        </div>
+        <div class="tbtn active" title="Toggle Assets Drawer (X)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span class="k">X</span>
+        </div>
+      </div>
+
+      <!-- Left Tool Drawer (overlays canvas, zero canvas shift) -->
+      <div class="drawer-left" style="left: 38px;">
+        <div class="panel-hdr">
+          <span>Area <span class="sub">Tavern Hall</span></span>
+          <span style="color:var(--fg-muted); font-size:11px;">×</span>
+        </div>
+        <div class="panel-body">
+          <div class="sec-title"><span>Shape & Boolean</span><span class="mono">S / E / L</span></div>
+          <div class="seg-row">
+            <div class="btn active">Rect</div>
+            <div class="btn">Ellipse</div>
+            <div class="btn">Poly</div>
+          </div>
+          <div class="seg-row">
+            <div class="btn active">Union</div>
+            <div class="btn">Sub</div>
+            <div class="btn">Intersect</div>
+          </div>
+
+          <div class="sec-title"><span>Attached Extrusions (Live)</span><span>+ Add</span></div>
+          <div style="background:var(--bg-well); border:1px solid var(--border-base); border-radius:3px; padding:4px; display:flex; flex-direction:column; gap:3px; font-size:11px;">
+            <div style="background:var(--select-bg); padding:4px 6px; border-radius:2px; color:var(--fg-strong); display:flex; justify-content:space-between;">
+              <span>Floor · Flagstone</span><span class="mono" style="color:var(--fg-muted)">L1 Floor</span>
+            </div>
+            <div style="padding:4px 6px; border-radius:2px; color:var(--fg-base); display:flex; justify-content:space-between;">
+              <span>Wall · Stone Brick</span><span class="mono" style="color:var(--fg-muted)">L4 Wall</span>
+            </div>
+            <div style="padding:4px 6px; border-radius:2px; color:var(--fg-base); display:flex; justify-content:space-between;">
+              <span>Scatter · Pebbles (14)</span><span class="mono" style="color:var(--fg-muted)">L2 Decor</span>
+            </div>
+          </div>
+
+          <div class="sec-title"><span>Selected: Floor Extrusion</span></div>
+          <div class="slider-row"><span>Scale</span><div class="slider"><div class="slider-fill" style="width:50%"></div><span class="mono">1.00×</span></div></div>
+          <div class="slider-row"><span>Rotation</span><div class="slider"><div class="slider-fill" style="width:12%"></div><span class="mono">0°</span></div></div>
+          <div class="slider-row"><span>Layer</span><div class="input" style="height:22px; font-size:11px; color:var(--fg-base)">[1] Floor ▾</div></div>
+          <div style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--fg-base); margin-top:2px;">
+            <span style="width:13px;height:13px;border-radius:2px;background:var(--accent-bg);border:1px solid var(--accent-border);display:inline-flex;align-items:center;justify-content:center;color:var(--accent-fg);font-size:10px;">✓</span>
+            <span>Roofed Interior (blocks sun)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Assets Drawer (overlays canvas, filtered to Floors) -->
+      <div class="drawer-right">
+        <div class="panel-hdr">
+          <span>Assets <span class="sub">Filtered: Floors</span></span>
+          <span style="color:var(--fg-muted); font-size:11px;">⚙ ×</span>
+        </div>
+        <div class="panel-body">
+          <div class="input"><span>stone floor...</span><span class="mono" style="font-size:10px">Ctrl+F</span></div>
+          <div class="pill-row">
+            <span class="pill active">Floors</span>
+            <span class="pill">★ Favs</span>
+            <span class="pill">Colorable</span>
+          </div>
+          <div class="tile-grid">
+            <div class="tile selected"><div class="tile-swatch" style="background:#3A404B"></div>Flagstone</div>
+            <div class="tile"><div class="tile-swatch" style="background:#4B3E31"></div>Oak Plank</div>
+            <div class="tile"><div class="tile-swatch" style="background:#2E3A32"></div>Moss Tile</div>
+            <div class="tile"><div class="tile-swatch" style="background:#3B3835"></div>Cobble</div>
+            <div class="tile"><div class="tile-swatch" style="background:#253342"></div>Slate</div>
+            <div class="tile"><div class="tile-swatch" style="background:#4A372B"></div>Dirt</div>
+            <div class="tile"><div class="tile-swatch" style="background:#3E3A47"></div>Marble</div>
+            <div class="tile"><div class="tile-swatch" style="background:#2D382B"></div>Grass</div>
+            <div class="tile"><div class="tile-swatch" style="background:#3A302A"></div>Brick</div>
+          </div>
+          <div class="sec-title"><span>▸ Tags (32)</span><span>▸ Packs (4)</span></div>
+        </div>
+      </div>
+
+      <!-- Compact Bottom Status Bar (24px) -->
+      <div class="status-bar">
+        <span class="s-chip">L1: Ground ▾</span>
+        <span class="s-chip accent"><span class="mono" style="color:var(--accent-fg)">[1]</span> Floor ▾</span>
+        <div class="s-div"></div>
+        <div class="s-hints">
+          <kbd>Drag</kbd>Draw rect &nbsp;·&nbsp; <kbd>Shift</kbd>Square &nbsp;·&nbsp; <kbd>Alt+Drag</kbd>Subtract &nbsp;·&nbsp; <kbd>Click Edge</kbd>Bend curve &nbsp;·&nbsp; <kbd>?</kbd>All
+        </div>
+        <div class="s-div"></div>
+        <span class="mono" style="color:var(--fg-base)">10, 07</span>
+        <div class="s-div"></div>
+        <span class="s-tog on" title="Snap">⊞</span>
+        <span class="s-tog on" title="Grid">#</span>
+        <span class="s-tog on" title="Lighting">☀</span>
+        <span class="s-tog" title="Ruler">📏</span>
+        <span class="s-tog on" title="Coord on cursor">⌖</span>
+        <span class="s-tog" title="Highlight layer">◎</span>
+        <div class="s-div"></div>
+        <span class="s-chip mono">100% ▾</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= OPTION B (VISION.MD LITERAL) ================= -->
+<div id="view-b" class="view">
+  <div class="frame-wrap">
+    <div class="wm-bar">
+      <span>Locus</span>
+      <span class="wm-title">blacksmith_tavern.locus *</span>
+      <div class="wm-dots"><span class="wm-dot"></span><span class="wm-dot"></span><span class="wm-dot"></span></div>
+    </div>
+    <div class="viewport">
+      <!-- Docked canvas squeezed between left and right -->
+      <div class="canvas-slot" style="position:absolute; left:286px; right:292px; top:0; bottom:24px; border-left:1px solid var(--border-base); border-right:1px solid var(--border-base);"></div>
+
+      <!-- Dense 1-col rail with ALL 18 items directly exposed -->
+      <div class="rail rail-1col" style="gap:2px; padding:3px 0;">
+        <div class="tbtn" style="height:24px" title="Locus Prefs">⚙</div>
+        <div class="rail-sep" style="margin:2px 0"></div>
+        <div class="tbtn" style="height:24px" title="New">📄</div>
+        <div class="tbtn" style="height:24px" title="Open">📂</div>
+        <div class="tbtn" style="height:24px" title="Save">💾</div>
+        <div class="rail-sep" style="margin:2px 0"></div>
+        <div class="tbtn" style="height:24px" title="Undo">↶</div>
+        <div class="tbtn" style="height:24px" title="Redo">↷</div>
+        <div class="rail-sep" style="margin:2px 0"></div>
+        <div class="tbtn" style="height:24px" title="Map">⊞</div>
+        <div class="tbtn" style="height:24px" title="Levels">≡</div>
+        <div class="tbtn" style="height:24px" title="Layers">▤</div>
+        <div class="tbtn" style="height:24px" title="Export">↗</div>
+        <div class="rail-sep" style="margin:2px 0"></div>
+        <div class="tbtn active" style="height:24px" title="Area">⬠</div>
+        <div class="tbtn" style="height:24px" title="Brush">✎</div>
+        <div class="tbtn" style="height:24px" title="Path">∿</div>
+        <div class="tbtn" style="height:24px" title="Wall">▬</div>
+        <div class="tbtn" style="height:24px" title="Portal">▯</div>
+        <div class="tbtn" style="height:24px" title="Object">⬡</div>
+        <div class="tbtn" style="height:24px" title="Text">T</div>
+        <div class="tbtn" style="height:24px" title="Light">☀</div>
+      </div>
+
+      <div class="drawer-left" style="left:38px; background:var(--bg-panel);">
+        <div class="panel-hdr"><span>Area Tool</span><span style="color:var(--fg-muted)">×</span></div>
+        <div class="panel-body">
+          <div class="seg-row"><div class="btn">Add New</div><div class="btn active">Edit Selected</div></div>
+          <div class="sec-title"><span>Shape / Boolean</span></div>
+          <div class="seg-row"><div class="btn active">Rect</div><div class="btn">Ellipse</div><div class="btn">Line</div></div>
+          <div class="seg-row"><div class="btn active">Union</div><div class="btn">Diff</div><div class="btn">Inter</div></div>
+          <div class="sec-title"><span>Surface / Perimeter</span></div>
+          <div class="btn">Extrude Floor</div>
+          <div class="btn">Scatter Objects</div>
+          <div class="btn">Extrude Walls</div>
+          <div class="btn">Extrude Paths</div>
+        </div>
+      </div>
+
+      <div class="drawer-right" style="background:var(--bg-panel);">
+        <div class="panel-hdr"><span>Assets</span><span>×</span></div>
+        <div class="panel-body">
+          <div class="input"><span>Search floors...</span></div>
+          <div class="tile-grid">
+            <div class="tile selected"><div class="tile-swatch" style="background:#3A404B"></div>Flagstone</div>
+            <div class="tile"><div class="tile-swatch" style="background:#4B3E31"></div>Oak Plank</div>
+            <div class="tile"><div class="tile-swatch" style="background:#2E3A32"></div>Moss Tile</div>
+            <div class="tile"><div class="tile-swatch" style="background:#3B3835"></div>Cobble</div>
+            <div class="tile"><div class="tile-swatch" style="background:#253342"></div>Slate</div>
+            <div class="tile"><div class="tile-swatch" style="background:#4A372B"></div>Dirt</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Floating HUD hint pill -->
+      <div class="hud-pill">
+        <kbd>Wheel</kbd>Rotate · <kbd>Shift+Wheel</kbd>Fine
+      </div>
+
+      <div class="status-bar">
+        <span class="s-chip">Level 1 ▾</span>
+        <span class="s-chip">Layer: Floor ▾</span>
+        <div style="flex:1"></div>
+        <span class="mono">10, 07</span>
+        <div class="s-div"></div>
+        <span class="s-tog on">⊞</span>
+        <span class="s-tog on">#</span>
+        <span class="s-tog on">☀</span>
+        <span class="s-tog">📏</span>
+        <span class="s-tog on">⌖</span>
+        <span class="s-tog">◎</span>
+        <div class="s-div"></div>
+        <span class="s-chip mono">100% ▾</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= OPTION C (2-COL STRIP + TOP MICRO BAR) ================= -->
+<div id="view-c" class="view">
+  <div class="frame-wrap">
+    <div class="wm-bar">
+      <span>Locus</span>
+      <span class="wm-title">blacksmith_tavern.locus *</span>
+      <div class="wm-dots"><span class="wm-dot"></span><span class="wm-dot"></span><span class="wm-dot"></span></div>
+    </div>
+    <div class="viewport">
+      <!-- Top 26px micro bar -->
+      <div class="top-micro">
+        <span class="s-chip">Locus ▾</span>
+        <span style="color:var(--fg-strong); font-weight:600">blacksmith_tavern.locus *</span>
+        <div class="s-div"></div>
+        <span class="s-chip">↶ Undo</span>
+        <span class="s-chip">↷ Redo</span>
+        <div style="flex:1"></div>
+        <span class="s-chip">L1: Ground ▾</span>
+        <span class="s-chip accent">[1] Floor ▾</span>
+        <div class="s-div"></div>
+        <span class="s-chip">Export</span>
+      </div>
+
+      <div class="canvas-slot" style="position:absolute; inset:0; top:26px; bottom:24px;"></div>
+
+      <!-- 2-col tool strip -->
+      <div class="rail rail-2col" style="top:26px;">
+        <div class="tbtn" title="Select (V)">↖<span class="k">V</span></div>
+        <div class="tbtn active" title="Area (A)">⬠<span class="k">A</span></div>
+        <div class="tbtn" title="Brush (B)">✎<span class="k">B</span></div>
+        <div class="tbtn" title="Path (P)">∿<span class="k">P</span></div>
+        <div class="tbtn" title="Wall (W)">▬<span class="k">W</span></div>
+        <div class="tbtn" title="Portal (D)">▯<span class="k">D</span></div>
+        <div class="tbtn" title="Object (O)">⬡<span class="k">O</span></div>
+        <div class="tbtn" title="Text (T)">T<span class="k">T</span></div>
+        <div class="tbtn" title="Light (L)">☀<span class="k">L</span></div>
+        <div class="rail-sep"></div>
+        <div class="tbtn" title="Map (M)">⊞<span class="k">M</span></div>
+        <div class="tbtn" title="Levels/Layers (Y)">▤<span class="k">Y</span></div>
+        <div class="tbtn" title="History (H)">↶<span class="k">H</span></div>
+        <div class="tbtn active" title="Assets (X)">◫<span class="k">X</span></div>
+      </div>
+
+      <div class="drawer-left" style="left:68px; top:26px;">
+        <div class="panel-hdr"><span>Area</span><span>×</span></div>
+        <div class="panel-body">
+          <div class="seg-row"><div class="btn active">Rect</div><div class="btn">Ellipse</div><div class="btn">Poly</div></div>
+          <div class="seg-row"><div class="btn active">Union</div><div class="btn">Sub</div><div class="btn">Intersect</div></div>
+          <div class="sec-title"><span>Extrusions</span><span>+ Add</span></div>
+          <div class="btn">Floor · Flagstone</div>
+          <div class="btn">Wall · Stone Brick</div>
+        </div>
+      </div>
+
+      <div class="drawer-right" style="top:26px;">
+        <div class="panel-hdr"><span>Assets · Floors</span><span>×</span></div>
+        <div class="panel-body">
+          <div class="input"><span>Search floors...</span></div>
+          <div class="tile-grid">
+            <div class="tile selected"><div class="tile-swatch" style="background:#3A404B"></div>Flagstone</div>
+            <div class="tile"><div class="tile-swatch" style="background:#4B3E31"></div>Oak Plank</div>
+            <div class="tile"><div class="tile-swatch" style="background:#2E3A32"></div>Moss Tile</div>
+            <div class="tile"><div class="tile-swatch" style="background:#3B3835"></div>Cobble</div>
+            <div class="tile"><div class="tile-swatch" style="background:#253342"></div>Slate</div>
+            <div class="tile"><div class="tile-swatch" style="background:#4A372B"></div>Dirt</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <div class="s-hints" style="text-align:left">
+          <kbd>Drag</kbd>Draw rect · <kbd>Shift</kbd>Square · <kbd>Alt+Drag</kbd>Subtract · <kbd>?</kbd>Shortcuts
+        </div>
+        <span class="mono" style="color:var(--fg-base)">10, 07</span>
+        <div class="s-div"></div>
+        <span class="s-tog on">⊞</span>
+        <span class="s-tog on">#</span>
+        <span class="s-tog on">☀</span>
+        <span class="s-tog">📏</span>
+        <span class="s-tog on">⌖</span>
+        <span class="s-tog">◎</span>
+        <div class="s-div"></div>
+        <span class="s-chip mono">100% ▾</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <div class="note-card active" id="note-a">
+    <h3>Option A — Compact Rail + Overlay Drawers (Recommended)</h3>
+    <ul>
+      <li><strong>Zero vertical waste</strong>: No top bar; full height goes to map & drawers.</li>
+      <li><strong>Clean 14-icon rail</strong>: File/Export/Prefs live in the top Locus menu (plus Ctrl+N/O/S/E), leaving the rail strictly for 9 drawing tools + 4 structure drawers.</li>
+      <li><strong>Overlay drawers</strong>: Toggling Left Tool or Right Assets never pans/reflows the map canvas.</li>
+      <li><strong>All open questions placed</strong>: Level + Layer on bottom-left, live contextual mouse/key hints in bottom-center, cursor grid coords + toggles + zoom on bottom-right.</li>
+    </ul>
+  </div>
+  <div class="note-card" id="note-b">
+    <h3>Option B — Full Single Rail + Docked Panes</h3>
+    <ul>
+      <li><strong>Every action 1 click away</strong>: New/Open/Save/Undo/Redo/Export directly on the left rail (~18 icons).</li>
+      <li><strong>Tradeoff (height)</strong>: 18 icons + separators crowd smaller laptop screens (768–900p).</li>
+      <li><strong>Tradeoff (docked)</strong>: Shrinking the canvas when opening Assets shifts the visual center unless you compensate camera pan.</li>
+    </ul>
+  </div>
+  <div class="note-card" id="note-c">
+    <h3>Option C — 2-Col Tool Strip + Top Micro-Bar</h3>
+    <ul>
+      <li><strong>Familiar Photoshop/Aseprite feel</strong>: Wide 2-col tool strip never overflows vertically, and top bar clearly displays filename, Undo/Redo, and Level/Layer.</li>
+      <li><strong>Tradeoff</strong>: Costs 26px of vertical height and 30px extra horizontal rail width.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+  const tpl = document.getElementById('map-svg');
+  document.querySelectorAll('.canvas-slot').forEach(slot => {
+    slot.appendChild(tpl.content.cloneNode(true));
+  });
+  function show(id) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('view-' + id).classList.add('active');
+    document.querySelectorAll('.tab').forEach((t, i) => {
+      t.classList.toggle('active', ['a','b','c'][i] === id);
+    });
+    document.querySelectorAll('.note-card').forEach(c => c.classList.remove('active'));
+    document.getElementById('note-' + id).classList.add('active');
+  }
+</script>
+</body>
+</html>

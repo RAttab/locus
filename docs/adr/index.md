@@ -1,0 +1,27 @@
+# Architecture Decision Records (ADRs)
+
+Append-only record of major architectural, rendering, and UX decisions in
+Locus—capturing context, rejected alternatives, tradeoffs, and offline UI mocks
+([`mocks/`](mocks/0007-workspace-layout.html)) so [`docs/project.md`](../project.md)
+and [`docs/ux.md`](../ux.md) remain terse present-tense references.
+
+When revisiting a settled decision, write a new ADR and mark the old record
+`Superseded by ADR-NNNN` rather than deleting history.
+
+## Index
+
+| ID | Date | Title | Status | Mocks |
+| :--- | :--- | :--- | :--- | :--- |
+| [ADR-0001](0001-geom-pipeline.md) | 2026-12-03 | Standalone `geom` 2D Geometry & Exact Boolean Pipeline | Accepted | — |
+| [ADR-0002](0002-gpu-2d-lighting.md) | 2026-12-05 | Hybrid Physical + Cartographic GPU 2D Lighting & CPU Visibility | Accepted | — |
+| [ADR-0003](0003-embedded-icon-atlas.md) | 2026-12-08 | Embedded HiDPI UI Icon Atlas Pipeline | Accepted | — |
+| [ADR-0004](0004-ui-visual-language-and-layout.md) | 2026-12-08 | Dark Drafting-Table Visual Language & Retained `ui_layout` DSL | Accepted | [Density](mocks/0004-ui-density.html), [App Icon](mocks/0004-app-icon.html) |
+| [ADR-0005](0005-scoped-commands-and-shortcuts.md) | 2026-12-11 | TOML-Driven Scoped Command Registry & Keybinding Dispatch | Accepted | — |
+| [ADR-0006](0006-assets-database-and-packs.md) | 2026-12-11 | Indexed Asset Database, `.dungeondraft_pack` Support & Browser | Accepted | — |
+| [ADR-0007](0007-editor-workspace-chrome.md) | 2026-12-14 | Vertical-First Workspace Chrome, Overlay Drawers & Unified Scene Panel | Accepted | [Layout](mocks/0007-workspace-layout.html), [Scene](mocks/0007-scene-layers.html) |
+| [ADR-0008](0008-world-grid-and-height-layers.md) | 2026-12-14 | `double` Grid-Cell World Space & Height-Class Layer Model | Accepted | — |
+| [ADR-0009](0009-parametric-areas-and-curves.md) | 2026-12-14 | Live Parametric Areas, Universal Select & Direct Curve Handles | Accepted | [Curves](mocks/0009-area-curve-handles.html) |
+| [ADR-0010](0010-terrain-brush-masks.md) | 2026-12-14 | Stacked Per-Layer `R8` Soft-Mask Terrain Brush | Accepted | [Brush](mocks/0010-terrain-brush.html) |
+| [ADR-0011](0011-walls-portals-props-and-text.md) | 2026-12-14 | Walls, Non-Destructive Portals, Objects/Prefabs & System Fonts | Accepted | — |
+| [ADR-0012](0012-lighting-elevation-gizmo.md) | 2026-12-14 | Unified Lighting Drawer & On-Canvas Elevation Stem Gizmo | Accepted | [Gizmo](mocks/0012-lighting-gizmo.html) |
+| [ADR-0013](0013-history-input-persistence-and-export.md) | 2026-12-14 | Branching History, Input Grammar, `.locus` Persistence & Print Export | Accepted | — |

@@ -1,0 +1,196 @@
+# UX — Workspace & Interaction Design
+
+Target user experience, workspace chrome, panel layout, and input grammar for
+the Locus map editor. Visual styling adheres strictly to
+[`docs/visual.md`](visual.md); domain semantics live in
+[`docs/project.md`](project.md); current `src/ux/` implementation details live
+in [`src/ux.md`](../src/ux.md).
+
+## Ergonomic Principles
+
+- **Maximize vertical space**: Desktop displays have far more horizontal room
+  than vertical (and vertical height contends with window chrome and taskbars).
+  Locus uses **no top toolbar**—filename and unsaved `*` state live in the OS
+  window titlebar.
+- **Zero canvas reflow**: Tool and Assets drawers open as **full-height
+  overlays** over the map canvas so toggling panels never pans or shifts the
+  map.
+- **Keyboard for UX, mouse for canvas**: Bare letter keys switch tools and
+  sub-modes (`ui_scope`/`ui_cmd`), `Alt+1..9` switches height-class layers, and
+  canvas authoring stays mouse-centric without requiring middle-click.
+- **Instant resume**: Reopening Locus restores the exact prior session (map,
+  camera, level, layer, active tool/options, drawers, filters, and toggles).
+
+## Workspace Chrome Layout
+
+```text
+┌────┬──────────────────────┬─────────────────────────────┬──────────────────┐
+│ ≡  │                      │                             │                  │
+│────│  Left Drawer         │                             │  Right Drawer    │
+│ V  │  (Overlay, full-H)   │                             │  (Overlay,       │
+│ A  │                      │         Map Canvas          │   full-H,        │
+│ B  │  Active Tool Options │       (ux_slot_back)        │   resizable)     │
+│ P  │  OR                  │                             │                  │
+│ W  │  Map / Scene / Hist  │                             │  Assets Browser  │
+│ D  │                      │                             │  (auto-filtered  │
+│ O  │                      │                             │   to active      │
+│ T  │                      │                             │   tool kind)     │
+│ L  │                      │                             │                  │
+│    │                      │                             │                  │
+│────│                      │                             │                  │
+│ M  │                      │                             │                  │
+│ Y  │                      │                             │                  │
+│ H  │                      │                             │                  │
+│ X  │                      │                             │                  │
+├────┴──────────────────────┴─────────────────────────────┴──────────────────┤
+│ [L1: Ground ▾] [[3] Tables ▾] │ Live Contextual Hints │ 10,07 │ toggles │% │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 1. Left Icon Rail (`38px` wide, 1-column, icon-only + tooltips)
+
+Every rail button carries a tooltip with its shortcut (`ui_tooltip_set_cmd()`).
+
+| Group | Item | Key | Action |
+| :--- | :--- | :--- | :--- |
+| **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Default Layers, Shortcuts (`?`), Quit. |
+| **Tools** | **Select / Edit** | `V` | Universal pick, marquee multi-select, move, group (`Ctrl+G`), and inspector. Double-click enters node/curve edit. |
+| | **Area** | `A` | Abstract multi-ring shape creation, booleans, curve editing, and live extrusions/scatters. |
+| | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
+| | **Path** | `P` | Direct textured polyline/curve paths (`path` assets). |
+| | **Wall** | `W` | Direct top-down or perspective walls (`wall` assets). |
+| | **Portal** | `D` | Non-destructive wall-splitting doors & windows (`portal` assets). |
+| | **Object** | `O` | Prop/furniture stamps, variation jitter, and Prefabs (`object` / `prefab` assets). |
+| | **Text** | `T` | World-space labels & callouts using system/embedded fonts. |
+| | **Lighting** | `L` | Level ambiance, Sun/Moon, light sources (`light` assets), and Layer shadow heights. |
+| **Drawers** | **Map & Grid** | `M` | Map dimensions, 4-edge expand/crop, `GridPPI`, grid type/style, snap divisions. |
+| *(bottom)* | **Scene** | `Y` | Unified Levels, Layers, and expandable per-layer Outliner tree. |
+| | **History** | `H` | Branching undo/redo tree and named session bookmarks. |
+| | **Assets Toggle** | `X` | Show/hide the Right Assets drawer (auto-opens on asset-backed tools). |
+
+### 2. Overlay Drawers
+
+- **Left Drawer (`~250px` wide, full vertical height above status bar)**: Opens
+  immediately right of the Left Rail. Clicking the active rail button or
+  pressing the drawer collapse shortcut hides it to maximize canvas view.
+- **Right Assets Drawer (`~300–360px` wide, resizable left edge, full height)**:
+  Implemented by `ux_assets`. Auto-filters to the active tool's required asset
+  kind (`floor` for Brush/Level background/Area floor, `wall` for Wall/Area
+  wall, `path` for Path/Area path, `portal` for Portal, `object` for
+  Object/Area scatter, `light` for Lighting, plus `Prefabs`). Hidden
+  automatically when no asset-using mode is active (unless pinned via `X`).
+
+### 3. Compact Bottom Status Bar (`24px` high)
+
+| Zone | Controls |
+| :--- | :--- |
+| **Left** | **Active Level** quick-switcher (`L1: Ground ▾`) and **Active Layer** quick-switcher (`[3] Tables ▾`). Clicking either opens a compact popover with inline visibility (eye) and lock toggles so routine switching never leaves the active drawing tool. |
+| **Center** | **Live Contextual Control Hints**, populated dynamically from active `ui_cmd` `kind = "hint"` entries for the current tool/mode (e.g., `Wheel: Rotate 15° · Shift+Wheel: 1° · Alt+Wheel: Scale · Right-Drag: Pan`). |
+| **Right** | **Cursor Grid Coordinates** (`font.mono_sm`), **6 Compact Toggles** (`Snap`, `Grid`, `Lighting`, `Ruler`, `Coord-on-Cursor`, `Highlight Active Tool/Layer`), and **Zoom Switcher** (`100% ▾`, with Fit / 100% / presets). |
+
+## Key Panel Designs
+
+### Unified Scene Drawer (`Y`)
+
+Combines Levels, Layers, and the Scene Outliner into one view:
+
+- **Levels section (top)**: Ordered list of levels (add, remove, reorder),
+  background selector (`floor` asset picker or Transparent), and **"Show & blur
+  level below"** toggle when transparent.
+- **Layers & Outliner tree (main, `ui_tree`)**: Filterable hierarchy for the
+  active level:
+  - Top-level virtual **`Areas`** group listing abstract Areas that span
+    layers (select, rename, toggle visibility).
+  - Ordered **Layer** rows displaying shortcut badge (`[1]`–`[9]`), shadow
+    height readout (`h:1.0`, `h:∞`), visibility eye, lock toggle, and
+    print/export toggle.
+  - Expanding a layer reveals every object, wall, path, portal, brush mask,
+    text, and Area extrusion assigned to it (drag-to-reorder or reparent across
+    layers).
+
+### Lighting Drawer (`L`) & On-Canvas Light Gizmo
+
+- **Drawer tabs/sections**:
+  1. **Sources**: Point vs. Cone selector, Height `z`, Radius, Core Radius,
+     Intensity, Softness (`source_radius`), Tint, Cone Angle/Spread, and light
+     cookie asset picker.
+  2. **Ambiance**: Outdoor & Indoor ambient (enabled, tint, brightness),
+     Sun/Moon (enabled, azimuth, elevation, intensity, softness/falloff, tint),
+     Shadows (soft/hard), Contact AO.
+  3. **Layer Heights**: Compact list of every layer in the active level with an
+     inline height slider so all shadow-casting height classes can be tuned live
+     alongside lights and sun.
+- **On-canvas gizmo** (selected light in `L` or `V`):
+  - **Ground crosshair (`⊕`)**: Drag to move `(x, y)` with live shadow updates.
+  - **Outer dashed ring**: Drag to resize `Radius` (inner subtle ring previews
+    `Core Radius`; cone lights add two aim/spread handles on the ring).
+  - **Vertical elevation stem & bulb (`⊙` + `z: 1.80` badge)**: Rises vertically
+    from `⊕` in proportion to world height `z`. Drag `⊙` up/down (or scroll
+    `Wheel` / `Shift+Wheel`) to adjust height live without any floating popover
+    obscuring cast shadows.
+
+### History Drawer (`H`)
+
+Displays the in-memory **branching undo tree** (`Ctrl+Z` / `Ctrl+Y` or
+`Ctrl+Shift+Z`). Unbranched edits render as a compact vertical timeline;
+diverging after an undo preserves the old path as a selectable branch. Clicking
+any node jumps immediately to that state; users can pin named **Session
+Bookmarks** for quick A/B layout comparisons.
+
+## Canvas Interaction & Input Grammar
+
+### Select vs. Create & Direct Curve Editing
+
+- **Universal `Select` (`V`)**: Click selects any unlocked item (marquee drag
+  multi-selects; optional active-layer filter via the Highlight toggle);
+  double-click on an Area, Wall, or Path enters direct node/curve editing.
+- **Context-smart `Area` (`A`)**: Shape sub-keys (`S` Rect, `E` Ellipse, `L`
+  Poly, `F` Freehand) and Boolean mode (`New`, `Union`, `Subtract`,
+  `Intersect`, plus `Shift+Drag` Union and `Alt+Drag` Subtract). After drawing,
+  the Area stays selected with live handles immediately draggable; `Esc`
+  deselects so the next drag starts a fresh Area.
+- **Direct Curve Handles** (shared across Areas, Walls, and Paths—zero curve
+  sub-modes):
+  - **Vertex dot**: Drag to move; `Delete`/`Backspace` removes; double-click
+    toggles sharp ↔ smooth tangent.
+  - **Inner corner ring (on hover/select)**: Drag inward to round/fillet corner
+    with live radius.
+  - **Edge midpoint diamond (on hover)**: Drag to bulge into a circular arc;
+    double-click resets straight.
+  - **Off-center edge**: Drag to bend into a Bezier (revealing tangent
+    handles); double-click inserts a new vertex.
+  - **Catmull-Rom toggle**: Keeps all vertices C¹-tangent automatically.
+  - **Self-intersection feedback**: Crossing segments highlight immediately in
+    `status.error` (`#EB6B6B`).
+
+### Navigation, Mouse Wheel & Shortcuts
+
+Middle-click is **never required** for panning (avoiding accidental wheel
+scrolls). All bindings register in [`src/ux/cmds.toml`](../src/ux/cmds.toml),
+surface in the `?` Shortcuts modal, and are user-remappable in
+`~/.locus/locus.cfg`:
+
+| Input | Scope | Action |
+| :--- | :--- | :--- |
+| `Space+Left-Drag` or `Right-Drag` (`> 4px`) | Canvas (all tools) | Pan viewport. (Short right-click `≤ 4px` cancels active draw or opens context menu.) |
+| `Ctrl+Wheel`, `+` / `-`, `Ctrl+0` | Canvas (all tools) | Zoom to cursor / step zoom / fit map to viewport. |
+| `Wheel` (bare) | `Select`, `Area`, `Wall`, `Path`, `Text` | Zoom to cursor. |
+| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Object`, `Portal` | Coarse rotate (`15°`) / Fine rotate (`1°`) / Scale. |
+| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Brush` | Radius / Softness / Strength. |
+| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Light` | Height (`0.25g`) / Fine height (`0.05g`) / Radius. |
+| `Alt+1`..`Alt+9` | Global | Switch active Layer by shortcut slot. |
+| `Alt+Drag` | `Brush` / `Area` | Momentary Erase (`Brush`) / Subtract (`Area`). |
+| `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Global | Undo / Redo along active history branch. |
+| `Ctrl+G` / `Ctrl+Shift+G` | `Select` | Group / Ungroup selection. |
+| `?` | Global | Open Shortcuts & Controls reference modal. |
+
+## Session Restore & Crash Recovery
+
+- **Session state (`~/.locus/locus.cfg`)**: Stored via `config_splice_form()`
+  alongside `(window ...)` and `(keybindings ...)`. Saves last opened `.locus`
+  path, camera `(center, zoom)`, active level & layer IDs, active tool and
+  sub-options, open/collapsed drawer states, and bottom-bar toggles (while
+  `~/.locus/assets.cfg` persists asset browser search/tag/pack filters).
+- **Autosave (`~/.locus/autosave/`)**: Periodic atomic recovery snapshots for
+  dirty maps; never overwrites the user's manual save file, and prompts to
+  recover if Locus exited uncleanly.

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus UI Mock 03 — Area Create/Edit &amp; Direct Curve Manipulation</title>
+<style>
+  :root {
+    --bg-canvas: #111317;
+    --bg-well: #121419;
+    --bg-panel: #191C22;
+    --bg-header: #1E222A;
+    --bg-ctrl: #242933;
+    --border-base: #2E3440;
+    --border-strong: #444D5E;
+    --fg-base: #E2E6EE;
+    --fg-strong: #FFFFFF;
+    --fg-muted: #8E97A8;
+    --accent-fg: #38BDF8;
+    --accent-bg: #1B3446;
+    --accent-border: #2C7CA8;
+    --primary-bg: #E5A028;
+    --status-ok: #4ADE80;
+    --status-error: #EB6B6B;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0B0D10;
+    color: var(--fg-base);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-size: 12px;
+    padding: 20px;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  .wrap { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: 16px; color: var(--fg-strong); }
+  .sub { color: var(--fg-muted); margin-top: 3px; }
+  .row-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+  .card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-base);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .card-hdr {
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    padding: 8px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .badge {
+    font-size: 10px; padding: 1px 6px; border-radius: 2px;
+    background: var(--primary-bg); color: #121419; font-weight: 700;
+  }
+  .stage {
+    background: var(--bg-canvas);
+    padding: 10px;
+    position: relative;
+  }
+  .legend {
+    padding: 10px 12px;
+    border-top: 1px solid var(--border-base);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 14px;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+  .legend strong { color: var(--fg-base); }
+  .dot {
+    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    margin-right: 6px; vertical-align: middle;
+  }
+  .flow-box {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .flow-opt {
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 4px;
+    padding: 10px;
+  }
+  .flow-opt.rec { border-color: var(--accent-border); background: #141B22; }
+  .flow-opt h3 { font-size: 12.5px; color: var(--fg-strong); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .steps { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--fg-muted); }
+  .steps kbd {
+    font-family: "IBM Plex Mono", monospace; font-size: 10px;
+    background: var(--bg-ctrl); border: 1px solid var(--border-strong);
+    padding: 0 4px; border-radius: 2px; color: var(--fg-strong);
+  }
+  .steps strong { color: var(--fg-base); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h1>Direct Curve Manipulation &amp; Select-vs-Create Workflow</h1>
+    <p class="sub">Mouse-centric on-canvas curve handles (zero curve sub-modes) + comparing Select-tool vs per-tool Add/Edit workflows.</p>
+  </div>
+
+  <div class="row-2">
+    <!-- Left: Interactive-style Curve Handle Anatomy SVG -->
+    <div class="card">
+      <div class="card-hdr">
+        <span>On-Canvas Direct Curve Handles (Areas, Walls, Paths)</span>
+        <span class="mono" style="font-size:11px; color:var(--fg-muted)">Hover-revealed affordances</span>
+      </div>
+      <div class="stage">
+        <svg viewBox="0 0 680 410" width="100%" height="auto">
+          <defs>
+            <pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E232D" stroke-width="1"/>
+            </pattern>
+          </defs>
+          <rect width="680" height="410" fill="#111317"/>
+          <rect width="680" height="410" fill="url(#g)"/>
+
+          <!-- Main Area Fill -->
+          <path d="M 110 110
+                   L 295 110
+                   Q 320 110 320 135
+                   C 320 215, 420 190, 420 265
+                   A 140 140 0 0 1 180 320
+                   L 110 260 Z"
+                fill="#1E2833" fill-opacity="0.7" stroke="#38BDF8" stroke-width="2"/>
+
+          <!-- 1. Top-left Sharp Vertex + Corner Fillet Ring -->
+          <circle cx="110" cy="110" r="5" fill="#38BDF8" stroke="#111317" stroke-width="2"/>
+          <circle cx="126" cy="126" r="4" fill="#191C22" stroke="#E5A028" stroke-width="1.6"/>
+          <line x1="114" y1="114" x2="123" y2="123" stroke="#E5A028" stroke-width="1" stroke-dasharray="2 2"/>
+          <rect x="28" y="42" width="166" height="44" rx="3" fill="#191C22" stroke="#444D5E"/>
+          <text x="36" y="59" fill="#FFFFFF" font-size="11" font-weight="600">1. Vertex &amp; Corner Round</text>
+          <text x="36" y="75" fill="#8E97A8" font-size="10">Drag vertex · Drag inner dot = fillet</text>
+          <line x1="110" y1="86" x2="110" y2="104" stroke="#444D5E" stroke-width="1"/>
+
+          <!-- 2. Rounded Corner (already filleted) -->
+          <path d="M 295 110 L 320 110 L 320 135" fill="none" stroke="#E5A028" stroke-width="1" stroke-dasharray="3 2" opacity="0.7"/>
+          <circle cx="305" cy="125" r="4" fill="#E5A028" stroke="#111317" stroke-width="1.5"/>
+          <rect x="336" y="42" width="165" height="44" rx="3" fill="#191C22" stroke="#E5A028"/>
+          <text x="344" y="59" fill="#FFFFFF" font-size="11" font-weight="600">2. Live Corner Fillet</text>
+          <text x="344" y="75" fill="#8E97A8" font-size="10">Radius adjustable anytime (r = 0.8)</text>
+          <line x1="344" y1="86" x2="310" y2="121" stroke="#E5A028" stroke-width="1"/>
+
+          <!-- 3. Cubic Bezier Edge (dragged off-center) -->
+          <line x1="320" y1="135" x2="320" y2="215" stroke="#38BDF8" stroke-width="1.2" opacity="0.8"/>
+          <line x1="420" y1="265" x2="420" y2="190" stroke="#38BDF8" stroke-width="1.2" opacity="0.8"/>
+          <circle cx="320" cy="215" r="4" fill="#111317" stroke="#38BDF8" stroke-width="1.8"/>
+          <circle cx="420" cy="190" r="4" fill="#111317" stroke="#38BDF8" stroke-width="1.8"/>
+          <circle cx="320" cy="135" r="4.5" fill="#38BDF8" stroke="#111317" stroke-width="1.5"/>
+          <circle cx="420" cy="265" r="4.5" fill="#38BDF8" stroke="#111317" stroke-width="1.5"/>
+          <rect x="448" y="138" width="208" height="58" rx="3" fill="#191C22" stroke="#38BDF8"/>
+          <text x="456" y="155" fill="#FFFFFF" font-size="11" font-weight="600">3. Off-Center Drag → Bezier</text>
+          <text x="456" y="171" fill="#8E97A8" font-size="10">Drag anywhere off-center on edge</text>
+          <text x="456" y="185" fill="#8E97A8" font-size="10">Dbl-click edge = insert new vertex</text>
+          <line x1="448" y1="172" x2="424" y2="188" stroke="#38BDF8" stroke-width="1"/>
+
+          <!-- 4. Midpoint Bulge Diamond -->
+          <polygon points="315,326 322,333 315,340 308,333" fill="#4ADE80" stroke="#111317" stroke-width="1.5"/>
+          <circle cx="180" cy="320" r="4.5" fill="#38BDF8" stroke="#111317" stroke-width="1.5"/>
+          <rect x="336" y="346" width="212" height="44" rx="3" fill="#191C22" stroke="#4ADE80"/>
+          <text x="344" y="363" fill="#FFFFFF" font-size="11" font-weight="600">4. Midpoint Diamond → Arc Bulge</text>
+          <text x="344" y="379" fill="#8E97A8" font-size="10">Drag diamond for circular arc; dbl-click = flat</text>
+          <line x1="336" y1="360" x2="320" y2="338" stroke="#4ADE80" stroke-width="1"/>
+
+          <!-- 5. Self-Intersection Warning Demo (separate small inset top-right / bottom-right) -->
+          <g transform="translate(500, 232)">
+            <rect x="0" y="0" width="156" height="96" rx="4" fill="#191C22" stroke="#EB6B6B" stroke-width="1.2"/>
+            <text x="8" y="17" fill="#EB6B6B" font-size="10.5" font-weight="600">Self-Intersection Warning</text>
+            <path d="M 22 36 L 132 76 L 132 36 L 22 76 Z" fill="rgba(235,107,107,0.12)" stroke="#EB6B6B" stroke-width="2"/>
+            <circle cx="77" cy="56" r="5" fill="#EB6B6B" fill-opacity="0.35" stroke="#EB6B6B" stroke-width="1.5"/>
+            <text x="8" y="89" fill="#8E97A8" font-size="9.5">Crossing segments highlight red</text>
+          </g>
+
+          <!-- Bottom-left straight edge + hover insert hint -->
+          <circle cx="110" cy="260" r="4.5" fill="#38BDF8" stroke="#111317" stroke-width="1.5"/>
+          <polygon points="145,285 150,290 145,295 140,290" fill="#191C22" stroke="#8E97A8" stroke-width="1.3"/>
+          <rect x="24" y="346" width="234" height="44" rx="3" fill="#191C22" stroke="#444D5E"/>
+          <text x="32" y="363" fill="#FFFFFF" font-size="11" font-weight="600">5. Catmull-Rom Tangent Mode</text>
+          <text x="32" y="379" fill="#8E97A8" font-size="10">Toggle keeps all vertices smoothly tangent</text>
+        </svg>
+      </div>
+      <div class="legend">
+        <div><span class="dot" style="background:#38BDF8"></span><strong>Vertices:</strong> Drag move · <span class="mono">Del</span> remove · Dbl-click smooth/sharp</div>
+        <div><span class="dot" style="background:#E5A028"></span><strong>Corner ring:</strong> Drag inward to round/fillet corner</div>
+        <div><span class="dot" style="background:#4ADE80"></span><strong>Midpoint ◇:</strong> Drag to bulge circular arc; dbl-click resets</div>
+        <div><span class="dot" style="background:#EB6B6B"></span><strong>Off-center edge:</strong> Drag = Bezier · Dbl-click = insert vertex</div>
+      </div>
+    </div>
+
+    <!-- Right: Select vs Create Workflow Comparison -->
+    <div class="card">
+      <div class="card-hdr"><span>Create vs. Select/Edit Workflows</span></div>
+      <div class="flow-box">
+        <div class="flow-opt rec">
+          <h3><span>Option A: Universal Select (V) + Smart Tool</span><span class="badge">REC</span></h3>
+          <div class="steps">
+            <div>• <strong><kbd>V</kbd> Select</strong> picks/moves/multi-selects <em>anything</em> (objects, areas, walls, paths, lights, text) and opens its inspector. Dbl-click enters node/curve edit.</div>
+            <div>• <strong><kbd>A</kbd> Area</strong> stays selected right after drawing a shape: handles on the selected Area are live to drag/curve immediately, while dragging empty space applies the active boolean (<strong>New / Union / Sub / Intersect</strong>, or <kbd>Alt+Drag</kbd> = Sub, <kbd>Shift+Drag</kbd> = Union). Press <kbd>Esc</kbd> to deselect &amp; start a fresh Area.</div>
+            <div>• <strong>Zero mode-switch fatigue</strong> between adding shapes and tweaking vertices, plus full multi-select across mixed types in <kbd>V</kbd>.</div>
+          </div>
+        </div>
+
+        <div class="flow-opt">
+          <h3><span>Option B: Per-Tool [Add | Edit] Mode Toggle</span></h3>
+          <div class="steps">
+            <div>• Matches <span class="mono">vision.md</span> literally: Area (and Wall/Path) has an explicit <strong>Add</strong> vs <strong>Edit</strong> toggle in the Left Drawer.</div>
+            <div>• Creating a first shape auto-switches to <strong>Edit</strong>.</div>
+            <div>• <strong>Tradeoff:</strong> Extra toggle to remember; hard to select &amp; move a whole room's mixed props + lights + walls together without also having Select.</div>
+          </div>
+        </div>
+
+        <div class="flow-opt">
+          <h3><span>Option C: Always-Modaless Inside Every Tool</span></h3>
+          <div class="steps">
+            <div>• Clicking any existing item of the active tool selects it; clicking empty space creates a new one.</div>
+            <div>• <strong>Tradeoff:</strong> Trying to start a new overlapping floor area or wall inside an existing area accidentally selects the existing one instead of drawing.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
