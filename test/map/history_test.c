@@ -15,7 +15,7 @@ static void history_cleanup_tree(struct hist_tree **t)
 
 struct history_doc
 {
-    int64_t v[4];
+    uint64_t v[4];
     size_t alloc_cmds;
     size_t freed_cmds;
 };
@@ -23,7 +23,7 @@ struct history_doc
 enum history_cmd_kind : uint8_t
 {
     history_cmd_add = 0,
-    history_cmd_mul2,
+    history_cmd_mul3, // Odd multiplier mod 2^64 (exact inverse 0xaaaaaaaaaaaaaaabULL)
     history_cmd_xor,
     history_cmd_swap,
 };
@@ -33,7 +33,7 @@ struct history_cmd
     struct history_doc *owner;
     enum history_cmd_kind kind;
     uint8_t slot;
-    int64_t val;
+    uint64_t val;
     size_t bytes;
     bool fail_apply;
     bool fail_revert;
@@ -48,7 +48,7 @@ static struct history_cmd *history_make_cmd(
     c->owner = owner;
     c->kind = kind;
     c->slot = slot & 3;
-    c->val = val;
+    c->val = (uint64_t) val;
     c->bytes = bytes;
     c->allow_coalesce = true;
     owner->alloc_cmds++;
@@ -64,11 +64,11 @@ static bool history_cmd_apply(void *raw, void *doc_ptr)
     switch (c->kind)
     {
     case history_cmd_add: { d->v[c->slot] += c->val; break; }
-    case history_cmd_mul2: { d->v[c->slot] *= 2; break; }
+    case history_cmd_mul3: { d->v[c->slot] *= 3ULL; break; }
     case history_cmd_xor: { d->v[c->slot] ^= c->val; break; }
     case history_cmd_swap: {
         uint8_t b = (c->slot + 1) & 3;
-        int64_t tmp = d->v[c->slot];
+        uint64_t tmp = d->v[c->slot];
         d->v[c->slot] = d->v[b];
         d->v[b] = tmp;
         break;
@@ -86,11 +86,11 @@ static bool history_cmd_revert(void *raw, void *doc_ptr)
     switch (c->kind)
     {
     case history_cmd_add: { d->v[c->slot] -= c->val; break; }
-    case history_cmd_mul2: { d->v[c->slot] /= 2; break; }
+    case history_cmd_mul3: { d->v[c->slot] *= 0xaaaaaaaaaaaaaaabULL; break; }
     case history_cmd_xor: { d->v[c->slot] ^= c->val; break; }
     case history_cmd_swap: {
         uint8_t b = (c->slot + 1) & 3;
-        int64_t tmp = d->v[c->slot];
+        uint64_t tmp = d->v[c->slot];
         d->v[c->slot] = d->v[b];
         d->v[b] = tmp;
         break;
@@ -334,8 +334,8 @@ static void t_history_transactions(void)
 
     hist_tx_begin(t, str_lit("Inner"));
     (void) hist_push(t, &doc, &history_ops_dyn,
-            history_make_cmd(&doc, history_cmd_mul2, 0, 0, 30),
-            (struct hist_push_opts) { .label = str_lit("Mul2") });
+            history_make_cmd(&doc, history_cmd_mul3, 0, 0, 30),
+            (struct hist_push_opts) { .label = str_lit("Mul3") });
     (void) hist_push(t, &doc, &history_ops_dyn,
             history_make_cmd(&doc, history_cmd_add, 0, 5, 30),
             (struct hist_push_opts) { .label = str_lit("Add5") });
@@ -347,7 +347,7 @@ static void t_history_transactions(void)
     expect_ne(tx_node, hist_root(t));
     expect_eq(hist_count(t), 2UL);
     expect_eq(hist_total_bytes(t), 90UL);
-    expect_eq(doc.v[0], 31); // ((3 + 10) * 2) + 5
+    expect_eq(doc.v[0], 44ULL); // ((3 + 10) * 3) + 5
 
     // Multi-op tx node must NOT coalesce even with matching coalesce_key.
     hist_id after_tx = hist_push(t, &doc, &history_ops_dyn,
@@ -355,11 +355,11 @@ static void t_history_transactions(void)
             (struct hist_push_opts) { .label = str_lit("Single"), .coalesce_key = 55 });
     expect_ne(after_tx, tx_node);
     expect(hist_undo(t, &doc));
-    expect_eq(doc.v[0], 31);
+    expect_eq(doc.v[0], 44ULL);
     expect(hist_undo(t, &doc));
-    expect_eq(doc.v[0], 3);
+    expect_eq(doc.v[0], 3ULL);
     expect(hist_redo(t, &doc));
-    expect_eq(doc.v[0], 31);
+    expect_eq(doc.v[0], 44ULL);
 
     // Abort rolls back nested tx ops in reverse order and frees them.
     hist_tx_begin(t, str_lit("WillAbort"));
@@ -368,19 +368,19 @@ static void t_history_transactions(void)
             (struct hist_push_opts) {0});
     hist_tx_begin(t, str_lit("InnerAbort"));
     (void) hist_push(t, &doc, &history_ops_dyn,
-            history_make_cmd(&doc, history_cmd_mul2, 0, 0, 10),
+            history_make_cmd(&doc, history_cmd_mul3, 0, 0, 10),
             (struct hist_push_opts) {0});
-    expect_eq(doc.v[0], 80); // (31 + 9) * 2
+    expect_eq(doc.v[0], 159ULL); // (44 + 9) * 3
     hist_tx_abort(t, &doc);
     expect(!hist_in_tx(t));
-    expect_eq(doc.v[0], 31);
+    expect_eq(doc.v[0], 44ULL);
     expect_eq(hist_count(t), 3UL);
     expect(hist_validate(t));
 
     // Abort when no tx is active is a safe no-op.
     hist_tx_abort(t, &doc);
     expect(!hist_in_tx(t));
-    expect_eq(doc.v[0], 31);
+    expect_eq(doc.v[0], 44ULL);
 
     // Intra-node multi-cmd rollback in hist_step_up and hist_step_down.
     struct history_cmd *mc0 = history_make_cmd(&doc, history_cmd_add, 1, 10, 10);
@@ -667,7 +667,7 @@ struct history_fuzz_ref_node
     size_t parent;
     size_t active_child;
     arr(size_t) children;
-    int64_t v[4];
+    uint64_t v[4];
     size_t mem_bytes;
     uint64_t coalesce_key;
     uint32_t bookmark_refs;
@@ -696,12 +696,12 @@ struct history_fuzz_state
     struct
     {
         uint32_t depth;
-        int64_t saved_v[4];
+        uint64_t saved_v[4];
         struct
         {
             enum history_cmd_kind kind;
             uint8_t slot;
-            int64_t val;
+            uint64_t val;
             size_t bytes;
             bool is_dyn_add;
         } ops[64];
