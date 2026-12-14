@@ -11,4 +11,5 @@
 
 #include "map/types.h"
 #include "map/grid.h"
+#include "map/history.h"
 #include "map/doc.h"

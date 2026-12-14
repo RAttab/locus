@@ -1,7 +1,7 @@
 # Architecture
 
-Locus is structured as seven library modules (`utils`, `geom`, `assets`, `engine`,
-`ui`, `ux`, `editor`) plus a thin executable entrypoint (`locus`), compiled as
+Locus is structured as seven library modules (`utils`, `geom`, `map`, `assets`,
+`engine`, `ui`, `ux`) plus a thin executable entrypoint (`locus`), compiled as
 unity translation units into `liblocus.a` with baked binary resources (`#embed`
 into `.rodata`) in a single portable executable.
 
@@ -23,10 +23,10 @@ into `.rodata`) in a single portable executable.
 │   ├── common.h / .c      # Compiler macros, mem_* allocators, stdc bit/ckdint
 │   ├── locus.c            # Application TU
 │   ├── locus/             # CLI parsing and windowed/headless startup (main.c)
-│   ├── editor.h / .c      # Map editor umbrella header & unity TU
-│   ├── editor/            # World coordinate space and map domain (coord.{h,c})
+│   ├── map.h / .c         # Map domain umbrella header & unity TU
+│   ├── map/               # World grid/presets, document model, branching history, layer cfg
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
-│   ├── geom/              # Curves, paths, polygons, triangulation, booleans, and visibility
+│   ├── geom/              # Dynamic BVH, curves, paths, polygons, triangulation, booleans, and visibility
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
 │   ├── ux/                # Screen slots, views, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, toolbar, showcase/, assets/, light/, scripts, log
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
@@ -36,7 +36,7 @@ into `.rodata`) in a single portable executable.
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
 │   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts, icons, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
-│   └── utils/             # Containers, mmap I/O, S-expr config, JSON, image, RNG, str (`str.c`, `strbuf.c`, `str_conv.c`)
+│   └── utils/             # Containers, mmap I/O, S-expr config, JSON, image, RNG, str (`str.c`, `strbuf.c`, `str_conv.c`, `str_f64.c`)
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
     ├── corpus/            # Checked-in AFL++ seed corpora per fuzz case
     └── testing.md         # Testing and fuzzing guidelines
@@ -51,8 +51,8 @@ into `.rodata`) in a single portable executable.
 | **`assets`** | `src/assets.h`, `src/assets.c` | Asset catalog & browser backend: Godot PCK v1/v2 reader (`pck`), loose & `.dungeondraft_pack` scanner + companion linker (`scan*`), `mmap`-backed binary `assets.idx` (`index`), `~/.locus/assets.cfg` persistence (`cfg`, `cfg_ui`), ranked multi-token search (`query`), priority decode workers + sharded WebP disk cache + bounded GPU LRU (`cache.c`), and `assets_db` lifecycle/query API (`assets.c`, `assets_ops.c`). | [src/assets.md](../src/assets.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
-| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_assets`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/locus.cfg` persistence, status logging) built out of `ui` widgets, `assets`, and `editor` state. | [src/ux.md](../src/ux.md) |
-| **`editor`** | `src/editor.h`, `src/editor.c` | TTRPG map domain model. | [src/map.md](../src/map.md) |
+| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_assets`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/locus.cfg` persistence, status logging) built out of `ui` widgets, `assets`, and `map` state. | [src/ux.md](../src/ux.md) |
+| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms & presets (`grid`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` document with per-level `bvh` & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`doc`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`cfg`). | [src/map.md](../src/map.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
 
@@ -60,18 +60,17 @@ into `.rodata`) in a single portable executable.
 flowchart TD
     locus["locus (CLI & main)"] --> ux
     locus --> engine
-    locus --> editor
+    locus --> map
     ux["ux (views, toolbar, scripts)"] --> ui
     ux --> assets
+    ux --> map
     ui["ui (widgets & layout)"] --> engine
-    ui --> editor
     assets["assets (catalog, PCK, search, cache)"] --> engine
     assets --> utils
     engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
-    engine --> editor
     engine --> geom
-    editor["editor (world coords & map model)"] --> geom
-    geom["geom (curves, paths, poly, bool, vis)"] --> utils
+    map["map (grid, doc, history, cfg)"] --> geom
+    geom["geom (bvh, curves, paths, poly, bool, vis)"] --> utils
     ui --> utils
     engine --> utils
     engine --> res["res/ (#embed into .rodata)"]
@@ -101,7 +100,7 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Watch-out**: Declarations, `static` names, and macros carry across files
   within the same unity TU; `#undef` local helper macros at EOF.
 
-`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `editor.o`, `assets.o`,
+`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `map.o`, `assets.o`,
 `ui.o`, `ux.o`, and `engine.o` (which embeds `res/` assets into `.rodata` via C23 `#embed`).
 Both `build/locus` and `build/test/*` link against `liblocus.a` (with a
 white-box build exception in `Makefile` for `test/engine`, which includes
@@ -202,19 +201,19 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
 
 | Space | Type | Origin & Units | Purpose |
 | :--- | :--- | :--- | :--- |
-| **World Space** | `struct coord` (`uint32_t x, y`) | Top-left `(0, 0)`, center `(2^31-1, 2^31-1)`. 32 bits split into `8` top + `8` area + `16` sector bits (`TT.AA.SSSS` hex). | Authoritative map geometry. `coord_scale` (`min = 16`) scales screen deltas into world units (`coord_scale_mult`). |
+| **World Space** | `struct pt` / `struct bbox` (`double`) | Y-down grid-cell units (`1.0` = 1 square side or 1 hex flat-to-flat width). `[0..W] × [0..H]` defines the grid/print frame; overhanging art is permitted. | Authoritative map geometry, `geom/bvh` spatial indexing, and `map_resize()` / `map_hist_resize()` non-destructive 4-edge shifts. |
 | **Logical UI / Area Space** | `struct rect engine_area()` (`int64_t unit`) | Top-left `(0, 0)` in device-independent pixels (DIPs): uses `win_dim` when framebuffer differs from window size, or `viewport / engine_scale()` when `win_dim == viewport`. | All `ui_layout`, widget hit-boxes, and `render_*` calls without an explicit projection. |
 | **Viewport Space** | `struct dim engine_viewport()` | Physical framebuffer pixels (`width x height`). | OpenGL `glViewport`, `u_viewport` uniform, and hardware `glScissor` rects. |
-| **Physical / Clip Space** | `float` screen coords -> `vec2 ndc` | Top-left `(0, 0)` physical pixels mapped in shaders to `[-1, +1]` X/Y NDC with flipped Y. | Projected on CPU in `double` precision (`(coord - proj.origin) * scale` via `render_xform_init()`) before storing `float` SSBO/VBO coordinates. |
+| **Physical / Clip Space** | `float` screen coords -> `vec2 ndc` | Top-left `(0, 0)` physical pixels mapped in shaders to `[-1, +1]` X/Y NDC with flipped Y. | Projected on CPU in `double` precision (`(pos - proj.origin) * scale` via `render_xform_init()`) before storing `float` SSBO/VBO coordinates. |
 
 **World-to-screen rendering idiom**: Map views compute the visible world
-`struct coord_rect` from `engine_area()` and camera `(pos, scale)`, convert that
+`struct bbox` from `engine_area()` and camera `(center, zoom)`, convert that
 bounding box to a `struct render_proj`, and push it with `render_proj_push()`
-(or pass `.area` in `render_*_opts`) before submitting raw 32-bit world
+(or pass `.area` in `render_*_opts`) before submitting `double` world-space
 coordinates. Because `render.c` / `render_prim.c` project `(pos - proj.origin) *
-scale` in `double` precision on the CPU, 32-bit world coordinates (`~2^31`,
-exceeding `float`'s 24-bit mantissa) transform into physical screen coordinates
-without precision loss or shader camera matrices.
+scale` in `double` precision on the CPU, zoomed-in or large world coordinates
+transform cleanly into physical screen coordinates without precision loss or
+shader camera matrices.
 
 ## Heritage: Extraction from Legion
 

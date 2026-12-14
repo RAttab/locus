@@ -169,4 +169,10 @@ void map_del_shift_hook(struct map *, map_shift_fn, void *ctx);
         struct map *,
         int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom);
 
+// History-backed resize: snapshots per-level BVH tight boxes before apply so
+// revert restores bit-identical doubles without (x + d) - d ULP drift.
+[[nodiscard]] hist_id map_hist_resize(
+        struct map *, struct hist_tree *,
+        int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom);
+
 [[nodiscard]] bool map_validate(const struct map *);

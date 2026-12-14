@@ -597,6 +597,139 @@ bool map_resize(
     return true;
 }
 
+struct map_resize_box
+{
+    bvh_node node;
+    struct bbox tight;
+};
+typedef arr(struct map_resize_box) map_resize_box_arr;
+
+struct map_resize_lvl
+{
+    map_id level_id;
+    map_resize_box_arr boxes;
+};
+
+struct map_resize_cmd
+{
+    int32_t d_left, d_top, d_right, d_bottom;
+    uint32_t old_w, old_h;
+    arr(struct map_resize_lvl) levels;
+};
+
+static bool map_resize_cmd_apply(void *raw, void *doc)
+{
+    struct map_resize_cmd *c = raw;
+    return map_resize(
+            (struct map *) doc, c->d_left, c->d_top, c->d_right, c->d_bottom);
+}
+
+static bool map_resize_cmd_revert(void *raw, void *doc)
+{
+    struct map_resize_cmd *c = raw;
+    struct map *m = doc;
+    assert(m);
+
+    m->grid.w = c->old_w;
+    m->grid.h = c->old_h;
+
+    if (c->d_left != 0 || c->d_top != 0) {
+        double dx = (double) c->d_left;
+        double dy = (double) c->d_top;
+
+        for (size_t i = 0; i < c->levels.len; ++i) {
+            struct map_level *lvl = map_level(m, c->levels.v[i].level_id);
+            if (!lvl) continue;
+
+            (void) bvh_shift(&lvl->spatial, -dx, -dy);
+            const map_resize_box_arr *boxes = &c->levels.v[i].boxes;
+            for (size_t j = 0; j < boxes->len; ++j) {
+                bvh_node node = boxes->v[j].node;
+                if (bvh_valid(&lvl->spatial, node))
+                    (void) bvh_update(&lvl->spatial, node, boxes->v[j].tight);
+            }
+        }
+
+        for (size_t i = 0; i < m->shift_hooks.len; ++i)
+            m->shift_hooks.v[i].fn(m, -dx, -dy, m->shift_hooks.v[i].ctx);
+    }
+    return true;
+}
+
+static void map_resize_cmd_free(void *raw)
+{
+    struct map_resize_cmd *c = raw;
+    if (!c) return;
+    for (size_t i = 0; i < c->levels.len; ++i)
+        arr_free(&c->levels.v[i].boxes);
+    arr_free(&c->levels);
+    mem_free(c);
+}
+
+static size_t map_resize_cmd_bytes(const void *raw)
+{
+    const struct map_resize_cmd *c = raw;
+    size_t total = sizeof(*c) + c->levels.cap * sizeof(c->levels.v[0]);
+    for (size_t i = 0; i < c->levels.len; ++i)
+        total += c->levels.v[i].boxes.cap * sizeof(c->levels.v[i].boxes.v[0]);
+    return total;
+}
+
+static const struct hist_ops map_resize_hist_ops = {
+    .apply = map_resize_cmd_apply,
+    .revert = map_resize_cmd_revert,
+    .free = map_resize_cmd_free,
+    .size_bytes = map_resize_cmd_bytes,
+};
+
+hist_id map_hist_resize(
+        struct map *m, struct hist_tree *hist,
+        int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom)
+{
+    assert(m && hist);
+
+    int64_t new_w = (int64_t) m->grid.w + (int64_t) d_left + (int64_t) d_right;
+    int64_t new_h = (int64_t) m->grid.h + (int64_t) d_top + (int64_t) d_bottom;
+    if (new_w < 1 || new_w > (int64_t) map_grid_max_dim) return hist_id_nil;
+    if (new_h < 1 || new_h > (int64_t) map_grid_max_dim) return hist_id_nil;
+
+    struct map_resize_cmd *cmd = mem_alloc_t(cmd);
+    cmd->d_left = d_left;
+    cmd->d_top = d_top;
+    cmd->d_right = d_right;
+    cmd->d_bottom = d_bottom;
+    cmd->old_w = m->grid.w;
+    cmd->old_h = m->grid.h;
+
+    if (d_left != 0 || d_top != 0) {
+        arr_reserve(&cmd->levels, m->levels.len);
+        for (size_t i = 0; i < m->levels.len; ++i) {
+            const struct map_level *lvl = &m->levels.v[i];
+            struct map_resize_lvl snap = { .level_id = lvl->id };
+            arr_reserve(&snap.boxes, lvl->spatial.len);
+            for (size_t s = 1; s < lvl->spatial.pool.len; ++s) {
+                const struct bvh_node_data *nd = &lvl->spatial.pool.v[s];
+                if (nd->height != 0) continue;
+                arr_push(&snap.boxes, ((struct map_resize_box) {
+                    .node = (bvh_node) s,
+                    .tight = nd->tight,
+                }));
+            }
+            arr_push(&cmd->levels, snap);
+        }
+    }
+
+    if (!map_resize(m, d_left, d_top, d_right, d_bottom)) {
+        map_resize_cmd_free(cmd);
+        return hist_id_nil;
+    }
+
+    return hist_push(hist, m, &map_resize_hist_ops, cmd, (struct hist_push_opts) {
+        .label = str_lit("Resize Map"),
+        .already_applied = true,
+    });
+}
+
 static bool map_validate_layer(
         const struct map *m, const struct map_layer *layer,
         size_t lvl_ix, size_t layer_ix, uint32_t *slot_mask)

@@ -23,7 +23,7 @@ agents. Optimize for reading speed and accuracy.
   and `###` for sections. No frontmatter unless required by tooling.
 - **Line width**: Wrap prose at ~80 columns where practical; do not wrap tables,
   URLs, or code blocks awkwardly just to fit.
-- **Code spans**: Put types (`struct coord`), functions (`ux_show()`), macros
+- **Code spans**: Put types (`struct map_grid`), functions (`ux_show()`), macros
   (`locus_alloc`), CLI flags, and paths (`src/engine/fonts.c`) in backticks.
 - **Links**: Use relative Markdown links between repository files (e.g.,
   `[engine.md](../src/engine.md)`). Every link must resolve.

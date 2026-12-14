@@ -59,7 +59,7 @@ Return a concise, prioritized report with **only real, actionable findings** (ci
 Do **not** rely on memory of what utilities exist. Before reading `git diff master..<stage>`, read:
 - [`src/utils.md`](../../../src/utils.md) and [`src/common.h`](../../../src/common.h).
 - [`docs/style.md`](../../../docs/style.md).
-- `src/<mod>.md` for every touched module and its direct dependencies (`src/geom.md`, `src/assets.md`, `src/engine.md`, `src/ui.md`, `src/ux.md`, `src/editor.md`, `src/locus.md` as applicable).
+- `src/<mod>.md` for every touched module and its direct dependencies (`src/geom.md`, `src/map.md`, `src/assets.md`, `src/engine.md`, `src/ui.md`, `src/ux.md`, `src/locus.md` as applicable).
 
 ### 1. Diff Inventory & Internal Library Reuse
 Explicitly inventory every new container, scratch buffer, flag/mask array, tree/map/set, parser, math/float/bit helper, string builder, allocator, or file/I/O loop introduced in the diff, and cross-check each against `src/utils.md`, `src/common.h`, and sibling modules. Flag concrete anti-patterns:

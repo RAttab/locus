@@ -33,7 +33,7 @@ and [`docs/todo.md`](todo.md) for the staged implementation roadmap.
 | **World Space** | `double` **grid-cell units** (`1.0` = 1 square side or 1 hex flat-to-flat width). `[0..W] × [0..H]` defines the grid/print frame; overhanging art is permitted during editing (clipped on export) with non-destructive 4-edge expand/crop. |
 | **Grid & Snapping** | Square (default), Pointy-top Hex, or Flat-top Hex with configurable line style/color/opacity. Sub-grid snap divisions (`1`, `1/2`, `1/4`; hex centers/edges/vertices) with momentary snap-invert while dragging. |
 | **Level** | One visible floor/elevation of a map (e.g., Cellar, Ground, Upper Gallery). Owns its layer stack, abstract Areas, level-global lighting/sun/ambiance, and a floor background (floor texture or transparent). Transparent levels optionally reveal and blur the level beneath. |
-| **Layer (Height Class)** | Ordered Z-stack container within a Level, seeded from user-configurable global defaults and customizable per level. Each layer defines a **shadow height** in grid units (`0.0`, `1.0`, `2.5`, `∞`, etc.) shared by all items on that layer (height-class workflow—no per-object height overrides), a `[1..9]` shortcut slot (`Alt+1..9`), visibility, edit lock, and a **Print/Export** flag (e.g., hiding GM annotations on player prints). |
+| **Layer (Height Class)** | Ordered Z-stack container within a Level, seeded from user-configurable global defaults and customizable per level. Each layer defines a **shadow height** in grid units (`0.0`, `1.0`, `2.5`, `∞`, etc.) shared by all items on that layer (height-class workflow—no per-object height overrides), a `[1..9, 0]` shortcut slot (`Alt+1..9, Alt+0`), visibility, edit lock, and a **Print/Export** flag (e.g., hiding GM annotations on player prints). |
 | **Area (Abstract)** | Multi-ring closed curve polygon (supporting holes, islands, union/subtract/intersect booleans, and direct curve editing). Not bound to a single layer—its live parametric extrusions and scatters target individual layers. |
 | **Curve Primitive** | Shared open/closed polyline representation for Areas, Walls, and Paths supporting sharp vertices, live corner fillets/rounding, midpoint circular-arc bulges, quadratic/cubic Beziers, and a C¹-tangent Catmull-Rom mode. Self-intersections highlight in `status.error` red (`#EB6B6B`). |
 
@@ -167,16 +167,19 @@ Driven by `engine/light`'s HDR 2D shadow/AO pipeline, configured per Level:
 
 Foundational subsystems are complete and covered by isolated unit, sanitizer,
 Valgrind, analyzer, and fuzz/AFL suites (`test/*_test.c`): `utils` (containers,
-`config`/`token`, `json`, `image`, `str`, `color`, `fs`, `rng`), `geom` (curves,
-path extrusion, multi-ring polygons, earcut triangulation, exact Martinez-Rueda-
-Feito booleans, CPU visibility polygons), `assets` (Godot PCK v1/v2 reader,
-`.dungeondraft_pack` & loose scanner, `mmap` `assets.idx`, ranked search,
-companion links, sharded WebP cache, GPU LRU), `engine` (GLFW + headless EGL,
-OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target` FBOs, GPU 2D HDR
-`render_light` shadows/AO, hybrid raster/SDF FreeType atlas, embedded HiDPI UI
-icons, worker threads/pools), `ui` (retained layout DSL, widgets, overlays,
-scoped command/keybinding engine), `ux` (slot manager, `cmds.toml` manifest, `?`
-shortcut modal, docked `ux_assets` browser, `ux_light` sandbox, `ux_script`
-automation), and legacy `editor/coord`. Next stages implement the map editor
-domain, workspace chrome, tools, persistence, and print export (see
-[`docs/todo.md`](todo.md)).
+`config`/`token`, `json`, `image`, `str` + deterministic Ryū `str_f64` I/O,
+`color`, `fs`, `rng`), `geom` (dynamic `bvh`, curves, path extrusion, multi-ring
+polygons, earcut triangulation, exact Martinez-Rueda-Feito booleans, CPU
+visibility polygons), `map` (`double` grid-cell world space, square/hex grid
+math & 13 print/VTT presets, multi-level/layer document model with 10-slot
+`~/.locus/locus.cfg` `(default-layers ...)` persistence and non-destructive
+4-edge resize, and branching undo/redo `history` tree), `assets` (Godot PCK
+v1/v2 reader, `.dungeondraft_pack` & loose scanner, `mmap` `assets.idx`, ranked
+search, companion links, sharded WebP cache, GPU LRU), `engine` (GLFW +
+headless EGL, OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target`
+FBOs, GPU 2D HDR `render_light` shadows/AO, hybrid raster/SDF FreeType atlas,
+embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
+widgets, overlays, scoped command/keybinding engine), and `ux` (slot manager,
+`cmds.toml` manifest, `?` shortcut modal, docked `ux_assets` browser, `ux_light`
+sandbox, `ux_script` automation). Next stages implement workspace chrome,
+tools, persistence, and print export (see [`docs/todo.md`](todo.md)).

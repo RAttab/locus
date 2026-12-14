@@ -407,6 +407,105 @@ static void t_doc_resize_and_shift_hooks(void)
     expect(map_validate(m));
 }
 
+static void doc_cleanup_hist(struct hist_tree **h)
+{
+    hist_free(*h);
+}
+
+static void t_doc_hist_resize(void)
+{
+    locus_cleanup(doc_cleanup_map) struct map *m = map_alloc((struct map_opts) {
+        .name = str_lit("Vault"),
+        .grid = map_grid_from_preset(map_preset_vtt_small),
+    });
+    require_not_null(m);
+
+    locus_cleanup(doc_cleanup_hist) struct hist_tree *hist =
+            hist_alloc((struct hist_opts) { .root_label = str_lit("Open") });
+    require_not_null(hist);
+    hist_mark_saved(hist);
+
+    map_id lvl0_id = m->levels.v[0].id;
+    map_id lvl1_id = map_add_level(m, str_lit("Upper"), 1);
+    require(lvl1_id != map_id_nil);
+
+    struct map_level *lvl0 = map_level(m, lvl0_id);
+    struct map_level *lvl1 = map_level(m, lvl1_id);
+
+    // Extreme sub-ULP coordinates: (1e-12 + 1000.0) - 1000.0 would lose all low
+    // bits under naive inverse shift, so snapshot restore must be bit-exact.
+    struct bbox orig0 = make_bbox(1e-12, -1e-12, 1.0 + 1e-12, 2.0 - 1e-12);
+    struct bbox orig1 = make_bbox(3.25, 4.5, 7.75, 9.125);
+    bvh_node n0 = bvh_insert(&lvl0->spatial, orig0, map_new_id(m, map_kind_object));
+    bvh_node n1 = bvh_insert(&lvl1->spatial, orig1, map_new_id(m, map_kind_wall));
+
+    struct doc_shift_probe probe = {0};
+    map_add_shift_hook(m, doc_shift_hook_cb, &probe);
+
+    // Invalid resize fails without mutating map or history.
+    expect_eq(map_hist_resize(m, hist, -20, 0, 0, 0), hist_id_nil);
+    expect_eq(hist_count(hist), 1UL);
+    expect(!hist_is_dirty(hist));
+    expect_eq(probe.calls, 0UL);
+
+    // Right/bottom-only resize does not fire shift hooks on apply, undo, or redo.
+    hist_id h_rb = map_hist_resize(m, hist, 0, 0, 4, -2);
+    expect_ne(h_rb, hist_id_nil);
+    expect_eq(m->grid.w, 24U);
+    expect_eq(m->grid.h, 18U);
+    expect_eq(probe.calls, 0UL);
+    expect(hist_undo(hist, m));
+    expect_eq(m->grid.w, 20U);
+    expect_eq(m->grid.h, 20U);
+    expect_eq(probe.calls, 0UL);
+    expect(hist_redo(hist, m));
+    expect_eq(m->grid.w, 24U);
+    expect_eq(m->grid.h, 18U);
+    expect_eq(probe.calls, 0UL);
+
+    // 4-edge resize with large Left/Top shift.
+    hist_id h_lt = map_hist_resize(m, hist, 1000, 500, 10, 20);
+    expect_ne(h_lt, hist_id_nil);
+    expect_eq(m->grid.w, 1034U);
+    expect_eq(m->grid.h, 538U);
+    expect_eq(probe.calls, 1UL);
+    expect_near(probe.last_dx, 1000.0, 0.0);
+    expect_near(probe.last_dy, 500.0, 0.0);
+
+    // Undo restores grid dims, fires inverse shift hook, and restores bit-exact BVH boxes.
+    expect(hist_undo(hist, m));
+    expect_eq(m->grid.w, 24U);
+    expect_eq(m->grid.h, 18U);
+    expect_eq(probe.calls, 2UL);
+    expect_near(probe.last_dx, -1000.0, 0.0);
+    expect_near(probe.last_dy, -500.0, 0.0);
+
+    struct bbox got0 = bvh_bbox(&lvl0->spatial, n0);
+    struct bbox got1 = bvh_bbox(&lvl1->spatial, n1);
+    expect_mem_eq(&got0, &orig0, sizeof(orig0));
+    expect_mem_eq(&got1, &orig1, sizeof(orig1));
+    expect(map_validate(m));
+
+    // Redo reapplies resize & shift hook cleanly.
+    expect(hist_redo(hist, m));
+    expect_eq(m->grid.w, 1034U);
+    expect_eq(m->grid.h, 538U);
+    expect_eq(probe.calls, 3UL);
+    expect_near(probe.last_dx, 1000.0, 0.0);
+    expect_near(probe.last_dy, 500.0, 0.0);
+    expect(map_validate(m));
+
+    // Jump back to saved root clears dirty state and restores bit-exact coords.
+    expect(hist_jump(hist, m, hist_root(hist)));
+    expect(!hist_is_dirty(hist));
+    expect_eq(m->grid.w, 20U);
+    expect_eq(m->grid.h, 20U);
+    got0 = bvh_bbox(&lvl0->spatial, n0);
+    expect_mem_eq(&got0, &orig0, sizeof(orig0));
+    expect(hist_validate(hist));
+    expect(map_validate(m));
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -417,4 +516,5 @@ static const struct test_case doc_tests[] = {
     test_case(doc_default_layers_cfg),
     test_case(doc_levels_and_layers),
     test_case(doc_resize_and_shift_hooks),
+    test_case(doc_hist_resize),
 };

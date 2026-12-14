@@ -18,16 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Map — Grid World Space, Document Model & History
-
-- **`[neon]` Branching history tree (`map/history`) & full doc sync**:
-  - Implement `src/map/history.{h,c}` (vtable ops, nested transactions,
-    coalescing guards, LCA jump, `active_child`, named bookmarks, `saved_node_id`
-    dirty tracking, soft byte-budget pruning) + `map_hist_resize()`, add
-    `history_test.c` + `history_fuzz`, and sync docs/skills.
-
----
-
 ## Workspace — Chrome, Editor Canvas & Structure Drawers
 
 - **`[design]` Editor chrome, overlay drawers & `cmds.toml` scopes (`ux` / `ui`)**:
@@ -60,27 +50,27 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[design]` Unified curve editing, wall perspective flag & portal splitting (`editor` / `assets` / `ux`)**:
-  - Spec `editor/curve` (vertices, live corner fillets, midpoint arc bulges,
+- **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `ux`)**:
+  - Spec `map/curve` (vertices, live corner fillets, midpoint arc bulges,
     quad/cubic Beziers, Catmull-Rom mode, self-intersection flagging),
     persisted Top-down vs. Perspective wall asset flags in `assets.cfg`, and
     non-destructive portal wall-splitting + light-state (`Closed`/`Open`/`Window`)
     contracts.
-- **`[neon]` Direct curve engine & universal `Select` tool (`editor/curve`, `ux/editor`)**:
-  - Implement `src/editor/curve.{h,c}` (flattening via `geom/curve`, live
+- **`[neon]` Direct curve engine & universal `Select` tool (`map/curve`, `ux/editor`)**:
+  - Implement `src/map/curve.{h,c}` (flattening via `geom/curve`, live
     fillets, self-intersection detection, handle hit-testing), shared on-canvas
     direct curve manipulation, and **`Select` (`V`)** (pick, marquee
     multi-select, drag move, double-click node edit, inspector dispatch).
-- **`[neon]` Standalone `Path` (`P`) tool & renderer (`editor/path`, `ux/editor`)**:
+- **`[neon]` Standalone `Path` (`P`) tool & renderer (`map/path`, `ux/editor`)**:
   - Implement direct textured paths (`path` assets, width, texture scale,
     `left`/`center`/`right` alignment, independent `none`/`fade`/`triangle`
     endings) with live draw preview and Left Drawer inspector.
-- **`[neon]` Standalone `Wall` (`W`) tool & renderer (`editor/wall`, `assets`, `ux/editor`)**:
+- **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `ux/editor`)**:
   - Persist Top-down vs. Perspective default wall flags in `assets.cfg`;
     implement direct walls (`wall` assets, thickness, side flip, Infinite vs.
     Layer height, `Opaque`/`Translucent`/`None` light modes, automatic
     `asset_link_wall_end` endpoint caps, miter-limit beveling on sharp turns).
-- **`[neon]` Non-destructive `Portal` (`D`) tool (`editor/portal`, `ux/editor`)**:
+- **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `ux/editor`)**:
   - Implement `portal`-filtered placement snapping onto standalone and Area
     walls with live non-destructive geometry & shadow-occluder splitting (heals
     on move/resize/delete), optional freestanding placement, flip, and
@@ -90,13 +80,13 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Areas — Abstract Multi-Ring Areas & Live Extrusions
 
-- **`[design]` Parametric Area model & live extrusion pipeline (`editor/area`)**:
+- **`[design]` Parametric Area model & live extrusion pipeline (`map/area`)**:
   - Spec multi-ring curved Area storage, boolean ops (`New`/`Union`/`Subtract`/
     `Intersect` via `geom/bool`), ordered live extrusion stack (`Floor`,
     `Wall`, `Path`, deterministic-seed `Scatter`), `Shift+Click` ring/island
     targeting, `Interior / Roofed` `roof_mask` flag, and `Detach / Bake`.
-- **`[neon]` Area geometry, booleans & live extruders (`editor/area`)**:
-  - Implement `src/editor/area.{h,c}` for `Rect`/`Ellipse`/`Poly`/`Freehand`
+- **`[neon]` Area geometry, booleans & live extruders (`map/area`)**:
+  - Implement `src/map/area.{h,c}` for `Rect`/`Ellipse`/`Poly`/`Freehand`
     creation, live regeneration of triangulated textured floors, perimeter
     walls/paths (preserving anchored portals), seeded object scatter (density,
     spread, jitter, perimeter-overlap), and `Detach / Bake`, with unit & fuzz
@@ -111,14 +101,14 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Brush — Stacked Per-Layer Terrain Brush
 
-- **`[design]` Stacked `R8` terrain masks & GPU compositing (`editor/brush`, `engine`)**:
+- **`[design]` Stacked `R8` terrain masks & GPU compositing (`map/brush`, `engine`)**:
   - Spec per-layer sparse/tiled `R8` alpha masks (`16–32 px/grid-cell`), GPU
     mask texture lifecycle and world-tiled floor shader compositing, dab
     accumulation (Radius, Softness, Strength, Noise Edge, Erase, Smooth),
     coalesced undo tile deltas, and lossless WebP encoding.
-- **`[neon]` Terrain-mask shader & painting engine (`engine`, `editor/brush`)**:
+- **`[neon]` Terrain-mask shader & painting engine (`engine`, `map/brush`)**:
   - Add GLSL 450 masked-floor compositing shader (`make shaders`), GPU mask
-    upload/sub-rect updates, and `src/editor/brush.{h,c}` stroke/erase/smooth
+    upload/sub-rect updates, and `src/map/brush.{h,c}` stroke/erase/smooth
     rasterizer + undo deltas with unit tests.
 - **`[neon]` `Terrain Brush` (`B`) tool (`ux/editor`)**:
   - Implement dual-ring Radius/Hardness cursor, `Wheel`/`Shift+Wheel`/
@@ -129,21 +119,21 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Props — Objects, Groups, Prefabs & Text
 
-- **`[design]` Objects, red-channel tinting, Prefabs & dynamic system fonts (`editor`, `engine`, `assets`)**:
+- **`[design]` Objects, red-channel tinting, Prefabs & dynamic system fonts (`map`, `engine`, `assets`)**:
   - Spec Object transforms/variation, Dungeondraft red-channel custom-color
     recoloring (`asset_flag_colorable` + `custom_color_overrides`), in-map
     Groups (`Ctrl+G`) and `~/.locus/prefabs/` stamped-copy Prefabs, and
     dynamic lazy system font scanning in `engine/fonts`.
-- **`[neon]` Red-channel recoloring & `Object` (`O`) tool (`engine`, `editor/object`, `ux/editor`)**:
+- **`[neon]` Red-channel recoloring & `Object` (`O`) tool (`engine`, `map/object`, `ux/editor`)**:
   - Add optional red-channel hue-replacement shader path in `engine`, implement
-    `src/editor/object.{h,c}` and `Object` tool (`Wheel`/`Shift+Wheel`/
+    `src/map/object.{h,c}` and `Object` tool (`Wheel`/`Shift+Wheel`/
     `Alt+Wheel`, H/V flip, tinting, Placement Variation jitter, multi-asset
     stamp cycling).
-- **`[neon]` Groups & cross-map Prefab library (`editor/prefab`, `assets`, `ux/assets`)**:
+- **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `ux/assets`)**:
   - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
     thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
     via a `Prefabs` filter in `ux_assets`.
-- **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `editor/text`, `ux/editor`)**:
+- **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `ux/editor`)**:
   - Grow `engine/fonts` face storage dynamically with lazy directory scanning
     (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,
     `~/.fonts`), and implement `Text` authoring (world-space size, rotation,
@@ -153,11 +143,11 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
-- **`[design]` Editor-to-`render_light` sync, cookies & elevation gizmo (`editor/light`, `engine/light`, `ux`)**:
+- **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `ux`)**:
   - Spec level ambiance/Sun state, Area `roof_mask` pass, height-class layer
     object/wall occlusion stamping, portal splits, optional `light`-kind cookie
     overlays, and on-canvas light gizmo ergonomics.
-- **`[neon]` Live `render_light` scene sync & light cookies (`editor/light`, `engine/light`)**:
+- **`[neon]` Live `render_light` scene sync & light cookies (`map/light`, `engine/light`)**:
   - Wire per-level static/dynamic `render_light` solving into `ux_view_editor`,
     stamp height-class layers & Area `roof_mask`, support `light`-kind cookie
     overlays, and connect the bottom-bar Lighting toggle.
@@ -171,25 +161,25 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Persist — `.locus` Files, Session Restore & Print Export
 
-- **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`editor/io`, `ux`)**:
+- **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`map/io`, `ux`)**:
   - Spec versioned S-expression `.locus` format (locale-independent exact
     IEEE-754 floats, base64 lossless WebP `R8` masks, canonical asset URIs +
     cached `(w, h)` non-destructive missing-pack placeholders, and optional
     deduplicated `(embedded-assets ...)` payload table for portable maps),
     `~/.locus/locus.cfg` `(session ...)` form, `~/.locus/autosave/` crash
     recovery, and multi-sheet print tiling.
-- **`[neon]` Atomic `.locus` save/load, embedded-asset fallback & missing-asset resilience (`editor/io`)**:
-  - Implement `src/editor/io.{h,c}` using `utils/config` +
+- **`[neon]` Atomic `.locus` save/load, embedded-asset fallback & missing-asset resilience (`map/io`)**:
+  - Implement `src/map/io.{h,c}` using `utils/config` +
     `file_write_atomic()`, loading embedded asset payloads automatically as a
     map-scoped fallback when local packs are absent, non-destructive missing-
     pack placeholders + Scene warnings, and cross-OS float round-trip +
-    `editor_io_fuzz` tests.
+    `map_io_fuzz` tests.
 - **`[neon]` Exact session restore, autosave & script `(load)` (`ux`, `locus`)**:
   - Persist & restore last map, camera, level/layer, active tool/options,
     drawer states, and status toggles in `~/.locus/locus.cfg` via
     `config_splice_form()`, add `~/.locus/autosave/` crash recovery prompt, and
     wire `(load "<path>")` in [`src/ux/ux_script.c`](../src/ux/ux_script.c).
-- **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`editor/export`, `ux`)**:
+- **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`map/export`, `ux`)**:
   - Implement offscreen `render_target` export for single or batch-all levels
     (PNG/WebP/JPEG at map or override `GridPPI`, toggling grid/lighting/non-
     print layers), ANSI Engineering (`18×24"`, `24×36"`, `36×48"`) & ISO/US
@@ -204,7 +194,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Backlog
 
-- **VTT export (`editor/export`)**: Export Universal VTT (`.dd2vtt`) and
+- **VTT export (`map/export`)**: Export Universal VTT (`.dd2vtt`) and
   FoundryVTT packages carrying rendered map images alongside wall occluders,
   portals, light sources, and grid metadata.
 - **Code formatting guidelines (`docs/style.md`)**: Audit and expand the
@@ -219,7 +209,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
   (instead of mixing early no-ops, synthetic texture IDs, and arbitrary
   placeholder draws like `render_light_composite()`), with explicit tests
   covering each entry point under `engine_test_init()`.
-- **Procedural roofs & smart 9-slice tilesets (`assets` / `editor`)**: Explore
+- **Procedural roofs & smart 9-slice tilesets (`assets` / `map`)**: Explore
   indexing and rendering Dungeondraft `textures/roofs/` (`edge`/`hip`/`ridge`/
   `tiles`) and `textures/tilesets/smart*` auto-tile sheets once core editor
   areas and walls are in place.

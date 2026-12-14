@@ -63,7 +63,7 @@ Read only what your task requires:
 
 - [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
-- [`src/map.md`](src/map.md) — Map domain module.
+- [`src/map.md`](src/map.md) — Headless map domain module (`map/types`, square/hex `map/grid`, branching `map/history`, multi-level/layer `map/doc` with per-level `bvh` & 4-edge resize, and `map/cfg` `(default-layers ...)`).
 - [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search, sharded WebP disk cache, and GPU LRU.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, `?` shortcut modal, and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.
@@ -77,7 +77,7 @@ Pass `-j16` to `make` by default (e.g. `make -j16 check`, `make -j16 test-assets
 ```sh
 make locus                  # Build standalone build/locus binary
 make run                    # Build and launch build/locus
-make test                   # Build and run TEST suites (default: utils geom assets ui engine ux)
+make test                   # Build and run TEST suites (default: utils geom map assets ui engine ux)
 make test-<mod>             # Build and run test/<mod>_test.c (e.g. make test-utils)
 make san                    # Build and run TEST suites under ASan + UBSan
 make san-<mod>              # Build and run a single sanitizer suite (e.g. make san-ui)

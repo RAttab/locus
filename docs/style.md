@@ -46,11 +46,11 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
 
 | Construct | Convention | Examples |
 | :--- | :--- | :--- |
-| Types | `struct <mod>_<name>` or terse domain noun | `struct ui_button`, `struct htable`, `struct coord` |
+| Types | `struct <mod>_<name>` or terse domain noun | `struct ui_button`, `struct htable`, `struct map_grid` |
 | Scalar aliases | `typedef <underlying> <name>` | `unit`, `sys_ts`, `hash_val`, `render_layer` |
 | Functions | `<type>_<verb>` or `<mod>_<noun>_<verb>` | `htable_put()`, `ui_panel_render()`, `render_rect()` |
-| Value constructors | `make_<type>(...)` | `make_pos()`, `make_rect()`, `make_rgba()`, `make_coord()` |
-| Zero / empty sentinels | `<type>_nil()` / `<type>_is_nil()` | `rect_nil()`, `rgba_is_nil()`, `coord_is_nil()` |
+| Value constructors | `make_<type>(...)` | `make_pos()`, `make_rect()`, `make_rgba()`, `make_pt()` |
+| Zero / empty sentinels | `<type>_nil()` / `<type>_is_nil()` | `rect_nil()`, `rgba_is_nil()`, `bbox_is_nil()` |
 | Lifecycle pairs | `make_<type>`, `<type>_new`, `<type>_init`, `<type>_alloc`, `<type>_open`/`_close`, `<mod>_init`/`_close`, `_clone`/`_copy`/`_clear`/`_reset`/`_free` | `ui_button()`, `bits_init()` / `bits_free()`, `vec64_alloc()`, `mfile_open()` / `mfile_close()` |
 | Enums | Fixed underlying type; `0` is `<stem>_nil`, count is `<stem>_len` | `enum ux_view : uint8_t { ux_view_nil = 0, ..., ux_view_len };` |
 | Scoped projection | `render_proj_push()`/`pop()` sets stack default; `*_opts.area` overrides per call | `render_proj_push(proj)`, `render_line(..., .area = proj)` |

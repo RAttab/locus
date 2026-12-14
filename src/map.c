@@ -7,5 +7,6 @@
 
 #include "map/types.c"
 #include "map/grid.c"
+#include "map/history.c"
 #include "map/doc.c"
 #include "map/cfg.c"
