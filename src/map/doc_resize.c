@@ -45,8 +45,33 @@ static bool map_resize_dims_ok(
 
 static void map_resize_fire_hooks(struct map *m, double dx, double dy)
 {
-    for (size_t i = 0; i < m->shift_hooks.len; ++i)
-        m->shift_hooks.v[i].fn(m, dx, dy, m->shift_hooks.v[i].ctx);
+    if (!m->shift_hooks.len) return;
+
+    struct map_shift_hook stack_buf[16];
+    locus_cleanup(arr_cleanup) arr(struct map_shift_hook) heap_buf = {0};
+    const struct map_shift_hook *hooks = stack_buf;
+    size_t n = m->shift_hooks.len;
+    if (n <= array_len(stack_buf)) {
+        memcpy(stack_buf, m->shift_hooks.v, n * sizeof(stack_buf[0]));
+    }
+    else {
+        arr_append(&heap_buf, m->shift_hooks.v, n);
+        hooks = heap_buf.v;
+    }
+
+    for (size_t i = 0; i < n; ++i)
+        hooks[i].fn(m, dx, dy, hooks[i].ctx);
+}
+
+static bool map_shift_all_levels(struct map *m, double dx, double dy)
+{
+    for (size_t i = 0; i < m->levels.len; ++i) {
+        if (bvh_shift(&m->levels.v[i].spatial, dx, dy)) continue;
+        for (size_t j = 0; j < i; ++j)
+            (void) bvh_shift(&m->levels.v[j].spatial, -dx, -dy);
+        return false;
+    }
+    return true;
 }
 
 bool map_resize(
@@ -66,12 +91,7 @@ bool map_resize(
 
     double dx = (double) d_left;
     double dy = (double) d_top;
-    for (size_t i = 0; i < m->levels.len; ++i) {
-        if (bvh_shift(&m->levels.v[i].spatial, dx, dy)) continue;
-        for (size_t j = 0; j < i; ++j)
-            (void) bvh_shift(&m->levels.v[j].spatial, -dx, -dy);
-        return false;
-    }
+    if (!map_shift_all_levels(m, dx, dy)) return false;
 
     m->grid.w = new_w;
     m->grid.h = new_h;
@@ -82,6 +102,7 @@ bool map_resize(
 struct map_resize_box
 {
     bvh_node node;
+    uint64_t val;
     struct bbox tight;
 };
 typedef arr(struct map_resize_box) map_resize_box_arr;
@@ -112,23 +133,31 @@ static bool map_resize_cmd_revert(void *raw, void *doc)
     struct map *m = doc;
     assert(m);
 
-    m->grid.w = c->old_w;
-    m->grid.h = c->old_h;
-    if (c->d_left == 0 && c->d_top == 0) return true;
+    if (c->d_left == 0 && c->d_top == 0) {
+        m->grid.w = c->old_w;
+        m->grid.h = c->old_h;
+        return true;
+    }
 
     double dx = (double) c->d_left;
     double dy = (double) c->d_top;
+    if (!map_shift_all_levels(m, -dx, -dy)) return false;
+
+    m->grid.w = c->old_w;
+    m->grid.h = c->old_h;
 
     for (size_t i = 0; i < c->levels.len; ++i) {
         struct map_level *lvl = map_level(m, c->levels.v[i].level_id);
         if (!lvl) continue;
-        if (!bvh_shift(&lvl->spatial, -dx, -dy)) return false;
 
         const map_resize_box_arr *boxes = &c->levels.v[i].boxes;
         for (size_t j = 0; j < boxes->len; ++j) {
             bvh_node node = boxes->v[j].node;
-            if (bvh_valid(&lvl->spatial, node))
+            if (bvh_valid(&lvl->spatial, node) &&
+                bvh_val(&lvl->spatial, node) == boxes->v[j].val)
+            {
                 (void) bvh_update(&lvl->spatial, node, boxes->v[j].tight);
+            }
         }
     }
 
@@ -171,6 +200,7 @@ static struct map_resize_lvl map_resize_snapshot_bvh(const struct map_level *lvl
         if (nd->height != 0) continue;
         arr_push(&snap.boxes, ((struct map_resize_box) {
             .node = (bvh_node) s,
+            .val = nd->val,
             .tight = nd->tight,
         }));
     }
@@ -182,6 +212,7 @@ hist_id map_hist_resize(
         int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom)
 {
     assert(m && hist);
+    if (!d_left && !d_top && !d_right && !d_bottom) return hist_id_nil;
     if (!map_resize_dims_ok(m, d_left, d_top, d_right, d_bottom, nullptr, nullptr))
         return hist_id_nil;
 
@@ -208,73 +239,4 @@ hist_id map_hist_resize(
         .label = str_lit("Resize Map"),
         .already_applied = true,
     });
-}
-
-
-// -----------------------------------------------------------------------------
-// validation
-// -----------------------------------------------------------------------------
-
-static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind)
-{
-    return id != map_id_nil && map_id_kind(id) == kind
-        && map_id_seq(id) != 0 && map_id_seq(id) < m->next_id_seq;
-}
-
-static bool map_validate_layer(
-        const struct map *m, const struct map_layer *layer,
-        size_t lvl_ix, size_t layer_ix, uint32_t *slot_mask)
-{
-    if (!map_valid_id(m, layer->id, map_kind_layer)) return false;
-    if (!map_valid_name(strbuf_str(&layer->name))) return false;
-    if (!map_valid_height(layer->shadow_h)) return false;
-    if (layer->slot > map_layer_slots) return false;
-    if (layer->slot > 0 && !map_claim_slot(slot_mask, layer->slot)) return false;
-
-    struct htable_ret r = htable_get(&m->id_index, layer->id);
-    return r.ok && r.value == map_pack_layer_ix(lvl_ix, layer_ix);
-}
-
-static bool map_validate_level(
-        const struct map *m, const struct map_level *lvl,
-        size_t lvl_ix, size_t *out_ids)
-{
-    if (!map_valid_id(m, lvl->id, map_kind_level)) return false;
-    if (!map_valid_name(strbuf_str(&lvl->name))) return false;
-    if (!f64_is_pos(lvl->bg_scale)) return false;
-    if (lvl->layers.len < 1 || lvl->layers.len > map_max_layers) return false;
-    if (!bvh_validate(&lvl->spatial)) return false;
-
-    struct htable_ret r = htable_get(&m->id_index, lvl->id);
-    if (!r.ok || r.value != map_pack_level_ix(lvl_ix)) return false;
-    (*out_ids)++;
-
-    uint32_t slot_mask = 0;
-    bool found_active = false;
-    for (size_t j = 0; j < lvl->layers.len; ++j) {
-        if (!map_validate_layer(m, &lvl->layers.v[j], lvl_ix, j, &slot_mask))
-            return false;
-        if (lvl->layers.v[j].id == lvl->active_layer)
-            found_active = true;
-        (*out_ids)++;
-    }
-    return found_active;
-}
-
-bool map_validate(const struct map *m)
-{
-    if (!m) return false;
-    if (!map_grid_valid(&m->grid)) return false;
-    if (m->levels.len < 1 || m->levels.len > map_max_levels) return false;
-    if (m->next_id_seq == 0 || m->next_id_seq > map_id_seq_mask) return false;
-
-    size_t expected_ids = 0;
-    bool found_active_lvl = false;
-    for (size_t i = 0; i < m->levels.len; ++i) {
-        if (!map_validate_level(m, &m->levels.v[i], i, &expected_ids))
-            return false;
-        if (m->levels.v[i].id == m->active_level)
-            found_active_lvl = true;
-    }
-    return found_active_lvl && m->id_index.len == expected_ids;
 }

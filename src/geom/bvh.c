@@ -16,8 +16,13 @@
 
 constexpr size_t bvh_stack_cap = 128;
 
-extern uint32_t bvh_len(const struct bvh *);
-extern bool bvh_empty(const struct bvh *);
+
+// -----------------------------------------------------------------------------
+// inline externs
+// -----------------------------------------------------------------------------
+
+extern inline uint32_t bvh_len(const struct bvh *);
+extern inline bool bvh_empty(const struct bvh *);
 
 
 // -----------------------------------------------------------------------------
@@ -31,27 +36,24 @@ static inline double bvh_qperim(struct bbox r)
     return (0.25 * r.x1 - 0.25 * r.x0) + (0.25 * r.y1 - 0.25 * r.y0);
 }
 
-static inline double bvh_clamp_lo(double v) { return isfinite(v) ? v : -DBL_MAX; }
-static inline double bvh_clamp_hi(double v) { return isfinite(v) ? v : DBL_MAX; }
-
 static struct bbox bvh_fatten(struct bbox tight, double pad, struct pt disp)
 {
     if (pad <= 0.0) return tight;
 
-    double x0 = bvh_clamp_lo(tight.x0 - pad);
-    double y0 = bvh_clamp_lo(tight.y0 - pad);
-    double x1 = bvh_clamp_hi(tight.x1 + pad);
-    double y1 = bvh_clamp_hi(tight.y1 + pad);
+    double x0 = f64_finite_or(tight.x0 - pad, -DBL_MAX);
+    double y0 = f64_finite_or(tight.y0 - pad, -DBL_MAX);
+    double x1 = f64_finite_or(tight.x1 + pad, DBL_MAX);
+    double y1 = f64_finite_or(tight.y1 + pad, DBL_MAX);
 
     double px = 2.0 * disp.x;
     double py = 2.0 * disp.y;
     if (isfinite(px)) {
-        if (px < 0.0) x0 = bvh_clamp_lo(x0 + px);
-        else x1 = bvh_clamp_hi(x1 + px);
+        if (px < 0.0) x0 = f64_finite_or(x0 + px, -DBL_MAX);
+        else x1 = f64_finite_or(x1 + px, DBL_MAX);
     }
     if (isfinite(py)) {
-        if (py < 0.0) y0 = bvh_clamp_lo(y0 + py);
-        else y1 = bvh_clamp_hi(y1 + py);
+        if (py < 0.0) y0 = f64_finite_or(y0 + py, -DBL_MAX);
+        else y1 = f64_finite_or(y1 + py, DBL_MAX);
     }
 
     return make_bbox(x0, y0, x1, y1);
@@ -59,7 +61,8 @@ static struct bbox bvh_fatten(struct bbox tight, double pad, struct pt disp)
 
 static inline bool bvh_fat_bloated(struct bbox fat, struct bbox tight, double pad)
 {
-    // Padded zero-area point has quarter-perimeter 2.0 * pad (= 0.25 * 8 * pad).
+    // Quarter-perimeter q = P/8 = (w + h)/4; a padded point (w = h = 2*pad) has
+    // P = 8*pad (q = pad), so 2*pad allows 2x slack for padding + velocity lookahead.
     return bvh_qperim(fat) > 4.0 * bvh_qperim(tight) + 2.0 * pad;
 }
 

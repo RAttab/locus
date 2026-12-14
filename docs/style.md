@@ -194,8 +194,10 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     `[[fallthrough]]`, `[[maybe_unused]]` and `[[gnu::...]]` such as
     `[[gnu::packed]]`, `[[gnu::aligned(n)]]`, `[[gnu::format(printf, ...)]]`,
     `[[gnu::always_inline]]`, `[[gnu::malloc]]`, `[[gnu::malloc(dealloc, idx)]]`,
-    `[[gnu::alloc_size(...)]]`, `[[gnu::cleanup(fn)]]`) and `alignas(n)` are
-    clean on their own and **exempt** from wrapping—use them directly.
+    `[[gnu::alloc_size(...)]]`, `[[gnu::cleanup(fn)]]`, `[[gnu::destructor]]`) and `alignas(n)` are
+    clean on their own and **exempt** from wrapping—use them directly
+    (e.g., `[[gnu::destructor]]` on `str_f64_fini_locale()` in `src/utils/str_f64.c`
+    to tear down lazy module-static allocations cleanly for `make valgrind`).
     Never scatter raw `__attribute__((...))`, `__builtin_*`, or compiler
     `#pragma`s (other than `#pragma once`) across module code; wrap those in a
     `locus_*` macro in `src/common.h` (or a typed `inline` wrapper such as
@@ -293,10 +295,7 @@ Remaining compiler/library idioms slated for future stages:
 Pair `defer` (once stabilized in GCC) with `render_layer_push()` /
 `render_layer_pop()` and multi-step resource cleanup.
 
-### 2. Constructor & Destructor Hooks (`[[gnu::constructor]]` / `[[gnu::destructor]]`)
-- **`[[gnu::destructor]]`**: Automatically tear down lazy module-static
-  allocations at process exit so `make valgrind` stays leak-free without
-  threading teardown calls through unrelated modules.
+### 2. Constructor Hooks (`[[gnu::constructor]]`)
 - **`[[gnu::constructor]]`**: Self-register UX views, editor tools, or asset
   importers into a table at startup instead of maintaining central registration
   lists.

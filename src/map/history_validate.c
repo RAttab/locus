@@ -5,82 +5,8 @@
 
 
 // -----------------------------------------------------------------------------
-// inspection & validation
+// validation
 // -----------------------------------------------------------------------------
-
-hist_id hist_root(const struct hist_tree *t)
-{
-    assert(t);
-    return t->pool.v[t->root_slot].id;
-}
-
-hist_id hist_current(const struct hist_tree *t)
-{
-    assert(t);
-    return t->pool.v[t->current_slot].id;
-}
-
-hist_id hist_saved(const struct hist_tree *t)
-{
-    assert(t);
-    return t->saved_id;
-}
-
-size_t hist_count(const struct hist_tree *t)
-{
-    assert(t);
-    return t->count;
-}
-
-size_t hist_total_bytes(const struct hist_tree *t)
-{
-    assert(t);
-    return t->total_bytes;
-}
-
-bool hist_node_info(
-        const struct hist_tree *t, hist_id id, struct hist_node_info *out)
-{
-    assert(t && out);
-    uint32_t slot = hist_lookup(t, id);
-    if (slot == hist_slot_nil) {
-        *out = (struct hist_node_info) {0};
-        return false;
-    }
-
-    const struct hist_node *n = &t->pool.v[slot];
-    *out = (struct hist_node_info) {
-        .id = n->id,
-        .parent_id = n->parent ? t->pool.v[n->parent].id : hist_id_nil,
-        .active_child_id = n->active_child ? t->pool.v[n->active_child].id : hist_id_nil,
-        .label = strbuf_str(&n->label),
-        .mem_bytes = n->mem_bytes,
-        .depth = n->depth,
-        .child_count = (uint32_t) n->children.len,
-        .bookmark_refs = n->bookmark_refs,
-        .timestamp_ns = n->timestamp_ns,
-        .is_root = (slot == t->root_slot),
-        .is_current = (slot == t->current_slot),
-        .is_saved = (n->id == t->saved_id),
-    };
-    return true;
-}
-
-size_t hist_children(
-        const struct hist_tree *t, hist_id id, hist_id *out, size_t cap)
-{
-    assert(t);
-    uint32_t slot = hist_lookup(t, id);
-    if (slot == hist_slot_nil) return 0;
-
-    const struct hist_node *n = &t->pool.v[slot];
-    if (out && cap > 0) {
-        size_t copy_n = locus_min(n->children.len, cap);
-        for (size_t i = 0; i < copy_n; ++i)
-            out[i] = t->pool.v[n->children.v[i]].id;
-    }
-    return n->children.len;
-}
 
 static bool hist_validate_freelist(
         const struct hist_tree *t, struct bits *seen_free, size_t *out_free)
@@ -154,7 +80,7 @@ static bool hist_validate_reach(const struct hist_tree *t)
     arr_push(&stack, t->root_slot);
 
     while (stack.len > 0) {
-        uint32_t s = stack.v[--stack.len];
+        uint32_t s = arr_pop(&stack);
         const struct hist_node *n = &t->pool.v[s];
         for (size_t i = 0; i < n->children.len; ++i) {
             uint32_t c = n->children.v[i];

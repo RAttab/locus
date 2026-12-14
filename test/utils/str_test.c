@@ -1044,13 +1044,20 @@ static void t_str_fmt_f64(void)
         }
     }
 
-    // strbuf_f64
+    // strbuf_f64 returns pointer to appended float (matching strbuf_fmt / strbuf_scaled_f).
     locus_cleanup(strbuf_free) struct strbuf sb = {0};
-    expect_str_eq(strbuf_f64(&sb, 0.1), "0.1");
+    const char *f0 = strbuf_f64(&sb, 0.1);
+    expect_eq(f0, sb.str);
+    expect_str_eq(f0, "0.1");
     strbuf_push(&sb, ',');
-    expect_str_eq(strbuf_f64(&sb, -0.0), "0.1,-0");
+    const char *f1 = strbuf_f64(&sb, -0.0);
+    expect_eq(f1, sb.str + 4);
+    expect_str_eq(f1, "-0");
     strbuf_push(&sb, ',');
-    expect_str_eq(strbuf_f64(&sb, 1e+20), "0.1,-0,1e+20");
+    const char *f2 = strbuf_f64(&sb, 1e+20);
+    expect_eq(f2, sb.str + 7);
+    expect_str_eq(f2, "1e+20");
+    expect_str_eq(strbuf_cstr(&sb), "0.1,-0,1e+20");
 }
 
 static void t_str_f64_locale(void)
@@ -1344,10 +1351,13 @@ static void t_str_utf8_trunc(void)
     // Leading 2-byte char truncated below its length yields empty string, not broken byte.
     str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("\xC3\xA9"), 1), "", 0);
 
-    // Leading stray continuation bytes fall back to max_bytes.
+    // Leading stray continuation bytes and stray continuations after valid prefix.
     const struct str stray = str_lit("\x80\x80\x80");
     str_expect_str_eq(test_loc_here(), str_utf8_trunc(stray, 0), "", 0);
     str_expect_str_eq(test_loc_here(), str_utf8_trunc(stray, 2), "\x80\x80", 2);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("ab\x80"), 2), "ab", 2);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("a\x80\x80"), 2), "a\x80", 2);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("\xC3\xA9\x80"), 2), "\xC3\xA9", 2);
 }
 
 
@@ -2238,6 +2248,47 @@ static void str_f64_fuzz_check_bits(uint64_t bits)
     expect(token_ok(&tok));
 }
 
+static void str_f64_fuzz_check_raw(const uint8_t *in, size_t len)
+{
+    uint64_t bits = 0;
+    size_t copy = locus_min(len, sizeof(bits));
+    if (copy) memcpy(&bits, in, copy);
+    str_f64_fuzz_check_bits(bits);
+
+    double val = str_f64_from_bits(bits);
+    char full[str_f64_cap] = {0};
+    size_t full_n = str_fmt_f64(val, full, sizeof(full));
+    for (size_t cap = 0; cap <= 32; ++cap) {
+        char buf[33];
+        memset(buf, 0x5A, sizeof(buf));
+        size_t w = str_fmt_f64(val, cap ? buf : nullptr, cap);
+        if (cap == 0) {
+            expect_eq(w, 0U);
+            expect_eq(buf[0], 0x5A);
+        }
+        else {
+            size_t exp_w = locus_min(full_n, cap - 1U);
+            expect_eq(w, exp_w);
+            expect_eq(buf[exp_w], '\0');
+            if (exp_w) expect_mem_eq(buf, full, exp_w);
+        }
+    }
+
+    double parsed = -1.0;
+    struct str raw = make_str((const char *) in, len);
+    if (str_parse_f64(raw, &parsed)) {
+        expect(isfinite(parsed));
+        char rt_buf[str_f64_cap] = {0};
+        size_t rt_n = str_fmt_f64(parsed, rt_buf, sizeof(rt_buf));
+        double rt_val = 0.0;
+        expect(str_parse_f64(make_str(rt_buf, rt_n), &rt_val));
+        expect_eq(str_f64_bits(rt_val), str_f64_bits(parsed));
+    }
+    else {
+        expect(parsed == 0.0 && !signbit(parsed));
+    }
+}
+
 static void t_str_f64_fuzz(void)
 {
     locus_cleanup(str_f64_loc_guard_free) struct str_f64_loc_guard lg = {
@@ -2253,12 +2304,7 @@ static void t_str_f64_fuzz(void)
         const uint8_t *in = nullptr;
         size_t len = 0;
         if (test_fuzz_input(&fz, &in, &len)) {
-            uint64_t bits = 0;
-            size_t copy = locus_min(len, sizeof(bits));
-            if (copy) memcpy(&bits, in, copy);
-            str_f64_fuzz_check_bits(bits);
-            double dummy = 0.0;
-            (void) str_parse_f64(make_str((const char *) in, len), &dummy);
+            str_f64_fuzz_check_raw(in, len);
             continue;
         }
 

@@ -24,7 +24,7 @@ into `.rodata`) in a single portable executable.
 │   ├── locus.c            # Application TU
 │   ├── locus/             # CLI parsing and windowed/headless startup (main.c)
 │   ├── map.h / .c         # Map domain umbrella header & unity TU
-│   ├── map/               # World grid/presets, document model (`doc_cfg.c`, `doc.c`, `doc_resize.c`), branching history (`history.c`, `history_validate.c`)
+│   ├── map/               # World grid/presets, document model (`doc.c`, `doc_cfg.c`, `doc_resize.c`), branching history (`history.c`, `history_prune.c`, `history_validate.c`)
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Dynamic BVH (`bvh.c`, `bvh_query.c`), curves, paths, polygons, triangulation, booleans, and visibility
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
@@ -52,7 +52,7 @@ into `.rodata`) in a single portable executable.
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_assets`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/locus.cfg` persistence, status logging) built out of `ui` widgets, `assets`, and `map` state. | [src/ux.md](../src/ux.md) |
-| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms & presets (`grid`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`, `history_validate`), multi-level `map`/`map_level`/`map_layer` document with per-level `bvh` & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`doc`, `doc_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`doc_cfg`). | [src/map.md](../src/map.md) |
+| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms & presets (`grid`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`, `history_prune`, `history_validate`), multi-level `map`/`map_level`/`map_layer` document with per-level `bvh` & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`doc`, `doc_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`doc_cfg`). | [src/map.md](../src/map.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`, `bvh_query`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
 
@@ -69,7 +69,7 @@ flowchart TD
     assets --> utils
     engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
     engine --> geom
-    map["map (grid, doc, history, cfg)"] --> geom
+    map["map (grid, doc, doc_cfg, history)"] --> geom
     geom["geom (bvh, curves, paths, poly, bool, vis)"] --> utils
     ui --> utils
     engine --> utils

@@ -571,6 +571,19 @@ static void t_arr_single_eval(void)
     arr_free((a_calls++, &pool[0]));
     expect_eq(a_calls, 13);
     expect_null(pool[0].v);
+
+    arr_insert((a_calls++, &pool[0]), (size_t) (arg_calls++, 0), (arg_calls++, 42));
+    expect_eq(a_calls, 14);
+    expect_eq(arg_calls, 8);
+    expect_eq(pool[0].v[0], 42);
+
+    arr_push(&pool[0], 99);
+    arr_move((a_calls++, &pool[0]), (size_t) (arg_calls++, 0), (size_t) (arg_calls++, 1));
+    expect_eq(a_calls, 15);
+    expect_eq(arg_calls, 10);
+    expect_eq(pool[0].v[0], 99);
+    expect_eq(pool[0].v[1], 42);
+    arr_free(&pool[0]);
 }
 
 
@@ -850,6 +863,65 @@ static void t_arr_copy(void)
     expect_not_null(dst.v);
 }
 
+static void t_arr_insert(void)
+{
+    locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+
+    // Insert at 0 into empty array returns element pointer.
+    uint32_t *p0 = arr_insert(&a, 0, 20U);
+    require_not_null(p0);
+    expect_eq(p0, &a.v[0]);
+    expect_eq(*p0, 20U);
+    expect_eq(a.len, 1U);
+
+    // Insert at front, middle, and end.
+    arr_insert(&a, 0, 10U);
+    arr_insert(&a, 2, 40U);
+    arr_insert(&a, 2, 30U);
+    const uint32_t exp1[] = { 10, 20, 30, 40 };
+    require(expect_eq(a.len, array_len(exp1)));
+    for (size_t i = 0; i < array_len(exp1); ++i)
+        expect_eq(a.v[i], exp1[i]);
+
+    // Self-insert across reallocation boundary (cap 8 -> 16).
+    while (a.len < a.cap) arr_push(&a, 50U + (uint32_t) a.len);
+    size_t old_cap = a.cap;
+    uint32_t want = a.v[1];
+    uint32_t *p_self = arr_insert(&a, 0, *arr_at(&a, 1));
+    require_not_null(p_self);
+    expect_gt(a.cap, old_cap);
+    expect_eq(p_self, &a.v[0]);
+    expect_eq(*p_self, want);
+    expect_eq(a.v[1], 10U);
+}
+
+static void t_arr_move(void)
+{
+    locus_cleanup(arr_cleanup) arr(uint32_t) a = {0};
+    arr_push(&a, 10U);
+    arr_move(&a, 0, 0);
+    expect_eq(a.v[0], 10U);
+
+    const uint32_t init[] = { 20, 30, 40, 50 };
+    arr_append(&a, init, array_len(init));
+
+    // Same-index move is a no-op.
+    arr_move(&a, 2, 2);
+    expect_eq(a.v[2], 30U);
+
+    // Move forward: 1 -> 3: {10, 20, 30, 40, 50} -> {10, 30, 40, 20, 50}.
+    arr_move(&a, 1, 3);
+    const uint32_t exp_fwd[] = { 10, 30, 40, 20, 50 };
+    for (size_t i = 0; i < array_len(exp_fwd); ++i)
+        expect_eq(a.v[i], exp_fwd[i]);
+
+    // Move backward: 4 -> 0: {10, 30, 40, 20, 50} -> {50, 10, 30, 40, 20}.
+    arr_move(&a, 4, 0);
+    const uint32_t exp_bwd[] = { 50, 10, 30, 40, 20 };
+    for (size_t i = 0; i < array_len(exp_bwd); ++i)
+        expect_eq(a.v[i], exp_bwd[i]);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -877,4 +949,6 @@ static const struct test_case arr_tests[] = {
     test_case(arr_resize),
     test_case(arr_erase),
     test_case(arr_copy),
+    test_case(arr_insert),
+    test_case(arr_move),
 };

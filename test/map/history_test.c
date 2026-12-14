@@ -679,7 +679,7 @@ struct history_fuzz_ref_node
 struct history_fuzz_ref_bm
 {
     hist_id node_id;
-    char name[16];
+    char name[160];
 };
 
 struct history_fuzz_state
@@ -817,6 +817,19 @@ static void history_fuzz_check_invariants(
                 ? hist_id_nil
                 : s->nodes.v[rn->active_child].id;
         expect_eq(info.active_child_id, exp_ac);
+        expect_eq(info.is_root, (bool) (i == 0));
+        expect_eq(info.is_current, (bool) (i == s->cur_ix));
+        expect_eq(info.is_saved, (bool) (rn->id == s->saved_id));
+
+        hist_id exp_parent = rn->parent == SIZE_MAX ? hist_id_nil : s->nodes.v[rn->parent].id;
+        expect_eq(info.parent_id, exp_parent);
+
+        hist_id kids[16] = {0};
+        size_t n_kids = hist_children(s->hist, rn->id, kids, array_len(kids));
+        expect_eq(n_kids, rn->children.len);
+        size_t check_n = locus_min(n_kids, array_len(kids));
+        for (size_t k = 0; k < check_n; ++k)
+            expect_eq(kids[k], s->nodes.v[rn->children.v[k]].id);
     }
 
     expect_eq(hist_count(s->hist), live);
@@ -1038,10 +1051,16 @@ static void history_fuzz_op_jump(struct test_fuzz *fz, struct history_fuzz_state
     if (ok) history_fuzz_jump_to_ix(s, pick_ix);
 }
 
+static const char *const history_fuzz_bm_names[] = {
+    "a",
+    "é€😀_checkpoint",
+    "long_bookmark_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_é€",
+    "d",
+};
+
 static void history_fuzz_op_bookmark_set(struct test_fuzz *fz, struct history_fuzz_state *s)
 {
-    static const char *const names[] = { "a", "b", "c", "d" };
-    const char *name = names[test_fuzz_index(fz, array_len(names))];
+    const char *name = history_fuzz_bm_names[test_fuzz_index(fz, array_len(history_fuzz_bm_names))];
     size_t pick_ix = test_fuzz_index(fz, s->nodes.len);
     hist_id target_id = s->nodes.v[pick_ix].id;
 
@@ -1067,8 +1086,7 @@ static void history_fuzz_op_bookmark_set(struct test_fuzz *fz, struct history_fu
 
 static void history_fuzz_op_bookmark_del(struct test_fuzz *fz, struct history_fuzz_state *s)
 {
-    static const char *const names[] = { "a", "b", "c", "d" };
-    const char *name = names[test_fuzz_index(fz, array_len(names))];
+    const char *name = history_fuzz_bm_names[test_fuzz_index(fz, array_len(history_fuzz_bm_names))];
     bool ok = hist_bookmark_del(s->hist, make_str_cstr(name));
 
     for (size_t i = 0; i < s->bms.len; ++i) {
@@ -1085,8 +1103,7 @@ static void history_fuzz_op_bookmark_del(struct test_fuzz *fz, struct history_fu
 
 static void history_fuzz_op_bookmark_jump(struct test_fuzz *fz, struct history_fuzz_state *s)
 {
-    static const char *const names[] = { "a", "b", "c", "d" };
-    const char *name = names[test_fuzz_index(fz, array_len(names))];
+    const char *name = history_fuzz_bm_names[test_fuzz_index(fz, array_len(history_fuzz_bm_names))];
     bool ok = hist_bookmark_jump(s->hist, &s->doc, make_str_cstr(name));
 
     for (size_t i = 0; i < s->bms.len; ++i) {
@@ -1116,12 +1133,75 @@ static void history_fuzz_op_save(struct test_fuzz *fz, struct history_fuzz_state
 
 static void history_fuzz_op_budget(struct test_fuzz *fz, struct history_fuzz_state *s)
 {
-    size_t max_b = test_fuzz_chance(fz, 1, 3)
-            ? SIZE_MAX
-            : (size_t) test_fuzz_range(fz, 128, 640);
+    size_t max_b = test_fuzz_chance(fz, 1, 5) ? 1 :
+                   (test_fuzz_chance(fz, 1, 3) ? SIZE_MAX :
+                   (size_t) test_fuzz_range(fz, 128, 640));
     s->max_bytes = max_b;
     hist_set_max_bytes(s->hist, max_b);
     history_fuzz_ref_prune(s);
+}
+
+static void history_fuzz_op_clear(struct test_fuzz *, struct history_fuzz_state *s)
+{
+    hist_clear(s->hist, str_lit("Cleared"));
+    expect_eq(s->doc.freed_cmds, s->doc.alloc_cmds);
+
+    for (size_t i = 0; i < s->nodes.len; ++i)
+        arr_free(&s->nodes.v[i].children);
+    arr_clear(&s->nodes);
+    arr_clear(&s->bms);
+
+    struct history_fuzz_ref_node rn = {
+        .id = hist_root(s->hist),
+        .parent = SIZE_MAX,
+        .active_child = SIZE_MAX,
+        .alive = true,
+    };
+    memcpy(rn.v, s->doc.v, sizeof(rn.v));
+    arr_push(&s->nodes, rn);
+    s->cur_ix = 0;
+    s->saved_id = hist_id_nil;
+    s->coalesce_broken = false;
+    s->tx.depth = 0;
+    s->tx.op_len = 0;
+}
+
+static void history_fuzz_op_fail_jump(struct test_fuzz *fz, struct history_fuzz_state *)
+{
+    struct history_doc doc = {0};
+    locus_cleanup(history_cleanup_tree) struct hist_tree *t =
+            hist_alloc((struct hist_opts) {0});
+    require_not_null(t);
+
+    struct history_cmd *c1 = history_make_cmd(&doc, history_cmd_add, 0, 10, 16);
+    struct history_cmd *c2 = history_make_cmd(&doc, history_cmd_add, 0, 20, 16);
+    struct history_cmd *c3 = history_make_cmd(&doc, history_cmd_add, 0, 40, 16);
+    struct history_cmd *c4 = history_make_cmd(&doc, history_cmd_add, 0, 80, 16);
+    hist_id n1 = hist_push(t, &doc, &history_ops_fixed, c1, (struct hist_push_opts) { .mem_bytes = 16 });
+    hist_id n2 = hist_push(t, &doc, &history_ops_fixed, c2, (struct hist_push_opts) { .mem_bytes = 16 });
+    expect(hist_jump(t, &doc, hist_root(t)));
+    hist_id n3 = hist_push(t, &doc, &history_ops_fixed, c3, (struct hist_push_opts) { .mem_bytes = 16 });
+    hist_id n4 = hist_push(t, &doc, &history_ops_fixed, c4, (struct hist_push_opts) { .mem_bytes = 16 });
+
+    if (test_fuzz_bool(fz)) {
+        // Multi-step upward fail_revert: n4 reverts, n3 fails, stopping at n3.
+        c3->fail_revert = true;
+        expect(!hist_jump(t, &doc, n2));
+        expect_eq(hist_current(t), n3);
+        expect_eq(doc.v[0], 40ULL);
+        c3->fail_revert = false;
+    }
+    else {
+        // Multi-step downward fail_apply: root->n3 or n4->n1 succeeds, n2 fails at n1.
+        (void) n4;
+        c2->fail_apply = true;
+        expect(!hist_jump(t, &doc, n2));
+        expect_eq(hist_current(t), n1);
+        expect_eq(doc.v[0], 10ULL);
+        c2->fail_apply = false;
+    }
+
+    expect(hist_validate(t));
 }
 
 static void t_history_fuzz(void)
@@ -1140,6 +1220,8 @@ static void t_history_fuzz(void)
         { 2, "bookmark_jump", history_fuzz_op_bookmark_jump },
         { 1, "save",          history_fuzz_op_save },
         { 1, "budget",        history_fuzz_op_budget },
+        { 1, "clear",         history_fuzz_op_clear },
+        { 1, "fail_jump",     history_fuzz_op_fail_jump },
     };
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(64);

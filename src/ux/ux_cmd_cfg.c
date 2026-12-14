@@ -384,20 +384,15 @@ static bool ux_cmd_cfg_load_reader(struct reader *in)
 
 static bool ux_cmd_cfg_resolve_path(const char **path_io, struct strbuf *resolved)
 {
-    if (!*path_io) {
-        if (!ux_cmd_config_path(resolved)) return false;
-        *path_io = strbuf_cstr(resolved);
-    }
-    if (!path_is_valid(make_str_cstr(*path_io))) {
-        err("invalid config path");
-        return false;
-    }
+    struct str path = *path_io ? make_str_cstr(*path_io) : str_nil();
+    if (!config_resolve_path(&path, resolved)) return false;
+    if (!*path_io) *path_io = strbuf_cstr(resolved);
     return true;
 }
 
 bool ux_cmd_config_path(struct strbuf *out)
 {
-    return engine_config_path(out);
+    return config_locus_path(out);
 }
 
 bool ux_cmd_config_load_mem(const char *name, const char *src, size_t len)

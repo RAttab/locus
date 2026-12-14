@@ -8,6 +8,28 @@
 // internal helpers
 // -----------------------------------------------------------------------------
 
+static struct map_layer_def map_layer_def_copy(
+        const struct map_layer_def *src, uint8_t slot);
+
+static bool map_valid_name(struct str name)
+{
+    return name.len > 0 && name.len <= map_name_max && !str_has_char(name, '\0');
+}
+
+static bool map_valid_height(double shadow_h)
+{
+    return !isnan(shadow_h) && shadow_h >= 0.0;
+}
+
+static uint8_t map_claim_slot(uint32_t *used_slots, uint8_t slot)
+{
+    if (!slot) return 0;
+    uint32_t bit = 1U << slot;
+    if (*used_slots & bit) return 0;
+    *used_slots |= bit;
+    return slot;
+}
+
 static uint64_t map_pack_level_ix(size_t lvl_ix)
 {
     return (uint64_t) lvl_ix << 32;
@@ -17,44 +39,6 @@ static uint64_t map_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
 {
     return ((uint64_t) lvl_ix << 32) | ((uint64_t) layer_ix + 1ULL);
 }
-
-#define map_arr_insert_impl(_a, _ix, _elem, ua, uix, uelem)             \
-    do {                                                                \
-        typeof(_a) ua = (_a);                                           \
-        size_t uix = (_ix);                                             \
-        typeof(*ua->v) uelem = (_elem);                                 \
-        assert(uix <= ua->len);                                         \
-        (void) arr_grow(ua, 1);                                         \
-        if (uix < ua->len) {                                            \
-            memmove(&ua->v[uix + 1], &ua->v[uix],                       \
-                    (ua->len - uix) * sizeof(uelem));                   \
-        }                                                               \
-        ua->v[uix] = uelem;                                             \
-        ua->len++;                                                      \
-    } while (false)
-#define map_arr_insert(_a, _ix, _elem) \
-    map_arr_insert_impl((_a), (_ix), (_elem), locus_unique(a), locus_unique(ix), locus_unique(elem))
-
-#define map_arr_move_impl(_a, _from, _to, ua, ufrom, uto, utmp)         \
-    do {                                                                \
-        typeof(_a) ua = (_a);                                           \
-        size_t ufrom = (_from);                                         \
-        size_t uto = (_to);                                             \
-        assert(ufrom < ua->len && uto < ua->len);                       \
-        if (ufrom == uto) break;                                        \
-        typeof(*ua->v) utmp = ua->v[ufrom];                             \
-        if (ufrom < uto) {                                              \
-            memmove(&ua->v[ufrom], &ua->v[ufrom + 1],                   \
-                    (uto - ufrom) * sizeof(utmp));                      \
-        }                                                               \
-        else {                                                          \
-            memmove(&ua->v[uto + 1], &ua->v[uto],                       \
-                    (ufrom - uto) * sizeof(utmp));                      \
-        }                                                               \
-        ua->v[uto] = utmp;                                              \
-    } while (false)
-#define map_arr_move(_a, _from, _to) \
-    map_arr_move_impl((_a), (_from), (_to), locus_unique(a), locus_unique(from), locus_unique(to), locus_unique(tmp))
 
 static void map_layer_free(struct map_layer *layer)
 {
@@ -104,8 +88,8 @@ static bool map_lookup_level_ix(const struct map *m, map_id id, size_t *out_ix)
     struct htable_ret r = htable_get(&m->id_index, id);
     if (!r.ok) return false;
 
-    assert((r.value & 0xFFFFFFFFULL) == 0);
-    size_t ix = (size_t) (r.value >> 32);
+    assert(u64_bot(r.value) == 0);
+    size_t ix = (size_t) u64_top(r.value);
     assert(ix < m->levels.len && m->levels.v[ix].id == id);
     *out_ix = ix;
     return true;
@@ -118,10 +102,10 @@ static bool map_lookup_layer_ix(
     struct htable_ret r = htable_get(&m->id_index, id);
     if (!r.ok) return false;
 
-    uint32_t tag = (uint32_t) (r.value & 0xFFFFFFFFULL);
+    uint32_t tag = u64_bot(r.value);
     assert(tag != 0);
 
-    size_t lvl_ix = (size_t) (r.value >> 32);
+    size_t lvl_ix = (size_t) u64_top(r.value);
     size_t layer_ix = (size_t) (tag - 1);
     assert(lvl_ix < m->levels.len);
     assert(layer_ix < m->levels.v[lvl_ix].layers.len);
@@ -261,10 +245,7 @@ bool map_set_active_level(struct map *m, map_id level_id)
 
 struct map_level *map_level(struct map *m, map_id id)
 {
-    assert(m);
-    size_t ix = 0;
-    if (!map_lookup_level_ix(m, id, &ix)) return nullptr;
-    return &m->levels.v[ix];
+    return (struct map_level *) map_level_c(m, id);
 }
 
 const struct map_level *map_level_c(const struct map *m, map_id id)
@@ -303,7 +284,7 @@ map_id map_add_level(struct map *m, struct str name, size_t at_ix)
         arr_push(&lvl.layers, map_layer_from_def(m, &m->default_layers.v[i]));
     lvl.active_layer = lvl.layers.v[0].id;
 
-    map_arr_insert(&m->levels, at_ix, lvl);
+    arr_insert(&m->levels, at_ix, lvl);
 
     map_reindex_levels(m, at_ix, m->levels.len);
     return lvl.id;
@@ -342,7 +323,7 @@ bool map_move_level(struct map *m, map_id id, size_t to_ix)
     if (to_ix >= m->levels.len) to_ix = m->levels.len - 1;
     if (from_ix == to_ix) return true;
 
-    map_arr_move(&m->levels, from_ix, to_ix);
+    arr_move(&m->levels, from_ix, to_ix);
 
     size_t lo = locus_min(from_ix, to_ix);
     size_t hi = locus_max(from_ix, to_ix) + 1;
@@ -369,15 +350,10 @@ void map_level_set_bg(
 struct map_layer *map_layer(
         struct map *m, map_id layer_id, struct map_level **out_lvl)
 {
-    assert(m);
-    if (out_lvl) *out_lvl = nullptr;
-
-    size_t lvl_ix = 0, layer_ix = 0;
-    if (!map_lookup_layer_ix(m, layer_id, &lvl_ix, &layer_ix)) return nullptr;
-
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    if (out_lvl) *out_lvl = lvl;
-    return &lvl->layers.v[layer_ix];
+    const struct map_level *lvl = nullptr;
+    const struct map_layer *layer = map_layer_c(m, layer_id, out_lvl ? &lvl : nullptr);
+    if (out_lvl) *out_lvl = (struct map_level *) lvl;
+    return (struct map_layer *) layer;
 }
 
 const struct map_layer *map_layer_c(
@@ -440,7 +416,7 @@ map_id map_add_layer(
 
     struct map_layer layer = map_layer_from_def(m, def);
     map_clear_sibling_slot(lvl, layer.slot, layer.id);
-    map_arr_insert(&lvl->layers, at_ix, layer);
+    arr_insert(&lvl->layers, at_ix, layer);
 
     map_reindex_layers(m, lvl_ix, at_ix);
     return layer.id;
@@ -477,7 +453,7 @@ bool map_move_layer(struct map *m, map_id layer_id, size_t to_ix)
     if (to_ix >= lvl->layers.len) to_ix = lvl->layers.len - 1;
     if (from_ix == to_ix) return true;
 
-    map_arr_move(&lvl->layers, from_ix, to_ix);
+    arr_move(&lvl->layers, from_ix, to_ix);
 
     map_reindex_layers(m, lvl_ix, locus_min(from_ix, to_ix));
     return true;
@@ -521,4 +497,73 @@ bool map_layer_set_name(struct map *m, map_id layer_id, struct str name)
     name = strbuf_unalias(&layer->name, name, &copy);
     strbuf_set(&layer->name, name);
     return true;
+}
+
+
+// -----------------------------------------------------------------------------
+// validation
+// -----------------------------------------------------------------------------
+
+static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind)
+{
+    return id != map_id_nil && map_id_kind(id) == kind
+        && map_id_seq(id) != 0 && map_id_seq(id) < m->next_id_seq;
+}
+
+static bool map_validate_layer(
+        const struct map *m, const struct map_layer *layer,
+        size_t lvl_ix, size_t layer_ix, uint32_t *slot_mask)
+{
+    if (!map_valid_id(m, layer->id, map_kind_layer)) return false;
+    if (!map_valid_name(strbuf_str(&layer->name))) return false;
+    if (!map_valid_height(layer->shadow_h)) return false;
+    if (layer->slot > map_layer_slots) return false;
+    if (layer->slot > 0 && !map_claim_slot(slot_mask, layer->slot)) return false;
+
+    struct htable_ret r = htable_get(&m->id_index, layer->id);
+    return r.ok && r.value == map_pack_layer_ix(lvl_ix, layer_ix);
+}
+
+static bool map_validate_level(
+        const struct map *m, const struct map_level *lvl,
+        size_t lvl_ix, size_t *out_ids)
+{
+    if (!map_valid_id(m, lvl->id, map_kind_level)) return false;
+    if (!map_valid_name(strbuf_str(&lvl->name))) return false;
+    if (!f64_is_pos(lvl->bg_scale)) return false;
+    if (lvl->layers.len < 1 || lvl->layers.len > map_max_layers) return false;
+    if (!bvh_validate(&lvl->spatial)) return false;
+
+    struct htable_ret r = htable_get(&m->id_index, lvl->id);
+    if (!r.ok || r.value != map_pack_level_ix(lvl_ix)) return false;
+    (*out_ids)++;
+
+    uint32_t slot_mask = 0;
+    bool found_active = false;
+    for (size_t j = 0; j < lvl->layers.len; ++j) {
+        if (!map_validate_layer(m, &lvl->layers.v[j], lvl_ix, j, &slot_mask))
+            return false;
+        if (lvl->layers.v[j].id == lvl->active_layer)
+            found_active = true;
+        (*out_ids)++;
+    }
+    return found_active;
+}
+
+bool map_validate(const struct map *m)
+{
+    if (!m) return false;
+    if (!map_grid_valid(&m->grid)) return false;
+    if (m->levels.len < 1 || m->levels.len > map_max_levels) return false;
+    if (m->next_id_seq == 0 || m->next_id_seq > map_id_seq_mask + 1) return false;
+
+    size_t expected_ids = 0;
+    bool found_active_lvl = false;
+    for (size_t i = 0; i < m->levels.len; ++i) {
+        if (!map_validate_level(m, &m->levels.v[i], i, &expected_ids))
+            return false;
+        if (m->levels.v[i].id == m->active_level)
+            found_active_lvl = true;
+    }
+    return found_active_lvl && m->id_index.len == expected_ids;
 }

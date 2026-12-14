@@ -381,7 +381,7 @@ struct f64_dec { uint64_t digits; int32_t exp; };
 static inline uint32_t f64_pow5_bits(int32_t e) { return (((uint32_t) e * 1217359U) >> 19) + 1U; }
 static inline int32_t f64_log10_pow2(int32_t e) { return (int32_t) (((uint32_t) e * 78913U) >> 18); }
 static inline int32_t f64_log10_pow5(int32_t e) { return (int32_t) (((uint32_t) e * 732923U) >> 20); }
-static inline bool f64_multiple_of_pow2(uint64_t v, uint32_t p) { return (v & ((1ULL << p) - 1ULL)) == 0; }
+static inline bool f64_multiple_of_pow2(uint64_t v, uint32_t p) { return u64_ctz(v) >= p; }
 
 static bool f64_multiple_of_pow5(uint64_t val, uint32_t p)
 {
@@ -645,10 +645,11 @@ size_t str_fmt_f64(double val, char *dst, size_t len)
 const char *strbuf_f64(struct strbuf *buf, double val)
 {
     assert(buf);
-    char tmp[str_f64_cap] = {0};
-    size_t n = str_fmt_f64(val, tmp, sizeof(tmp));
-    strbuf_append(buf, make_str(tmp, n));
-    return strbuf_cstr(buf);
+    size_t old_len = buf->len;
+    char *dst = strbuf_grow_tail(buf, str_f64_cap);
+    size_t n = str_fmt_f64(val, dst, str_f64_cap);
+    strbuf_commit(buf, n);
+    return buf->str + old_len;
 }
 
 
@@ -657,8 +658,9 @@ const char *strbuf_f64(struct strbuf *buf, double val)
 // -----------------------------------------------------------------------------
 
 static pthread_once_t str_f64_locale_once = PTHREAD_ONCE_INIT;
+static pthread_rwlock_t str_f64_locale_lock = PTHREAD_RWLOCK_INITIALIZER;
 static locale_t str_f64_c_locale = (locale_t) 0;
-static locus_atomic bool str_f64_locale_closed = false;
+static bool str_f64_locale_closed = false;
 
 static void str_f64_init_locale(void)
 {
@@ -668,11 +670,13 @@ static void str_f64_init_locale(void)
 
 [[gnu::destructor]] static void str_f64_fini_locale(void)
 {
-    atomic_store_explicit(&str_f64_locale_closed, true, memory_order_release);
+    pthread_rwlock_wrlock(&str_f64_locale_lock);
+    str_f64_locale_closed = true;
     if (str_f64_c_locale != (locale_t) 0) {
         freelocale(str_f64_c_locale);
         str_f64_c_locale = (locale_t) 0;
     }
+    pthread_rwlock_unlock(&str_f64_locale_lock);
 }
 
 bool str_parse_f64(struct str src, double *dst)
@@ -680,11 +684,11 @@ bool str_parse_f64(struct str src, double *dst)
     assert(dst);
     *dst = 0.0;
     if (!src.len) return false;
-    if (str_is_space(src.str[0]) || memchr(src.str, '\0', src.len)) return false;
+    if (str_is_space(src.str[0]) || str_has_char(src, '\0')) return false;
 
-    const char *p = (src.str[0] == '-' || src.str[0] == '+') ? src.str + 1 : src.str;
-    size_t plen = src.len - (size_t) (p - src.str);
-    if (plen >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) return false;
+    struct str rest = (src.str[0] == '-' || src.str[0] == '+')
+        ? str_drop_head(src, 1) : src;
+    if (str_starts_with_ci(rest, str_lit("0x"))) return false;
 
     char buf[128] = {0};
     locus_cleanup(strbuf_free) struct strbuf heap = {0};
@@ -699,21 +703,22 @@ bool str_parse_f64(struct str src, double *dst)
         cstr = strbuf_cstr(&heap);
     }
 
-    locale_t oneshot = (locale_t) 0;
-    locale_t loc = (locale_t) 0;
-    if (atomic_load_explicit(&str_f64_locale_closed, memory_order_acquire)) {
-        oneshot = newlocale(LC_NUMERIC_MASK, "C", (locale_t) 0);
-        assert(oneshot != (locale_t) 0);
-        loc = oneshot;
+    char *end = nullptr;
+    double val = 0.0;
+    pthread_rwlock_rdlock(&str_f64_locale_lock);
+    if (!str_f64_locale_closed) {
+        pthread_once(&str_f64_locale_once, str_f64_init_locale);
+        val = strtod_l(cstr, &end, str_f64_c_locale);
+        pthread_rwlock_unlock(&str_f64_locale_lock);
     }
     else {
-        pthread_once(&str_f64_locale_once, str_f64_init_locale);
-        loc = str_f64_c_locale;
+        pthread_rwlock_unlock(&str_f64_locale_lock);
+        locale_t oneshot = newlocale(LC_NUMERIC_MASK, "C", (locale_t) 0);
+        assert(oneshot != (locale_t) 0);
+        val = strtod_l(cstr, &end, oneshot);
+        freelocale(oneshot);
     }
 
-    char *end = nullptr;
-    double val = strtod_l(cstr, &end, loc);
-    if (oneshot != (locale_t) 0) freelocale(oneshot);
     if (end != cstr + src.len || !isfinite(val)) return false;
 
     *dst = val;

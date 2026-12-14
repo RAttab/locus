@@ -5,27 +5,8 @@
 
 
 // -----------------------------------------------------------------------------
-// shared validation & layer template helpers
+// layer template lifecycle & defaults
 // -----------------------------------------------------------------------------
-
-static bool map_valid_name(struct str name)
-{
-    return name.len > 0 && name.len <= map_name_max && !str_has_char(name, '\0');
-}
-
-static bool map_valid_height(double shadow_h)
-{
-    return !isnan(shadow_h) && shadow_h >= 0.0;
-}
-
-static uint8_t map_claim_slot(uint32_t *used_slots, uint8_t slot)
-{
-    if (!slot) return 0;
-    uint32_t bit = 1U << slot;
-    if (*used_slots & bit) return 0;
-    *used_slots |= bit;
-    return slot;
-}
 
 static struct map_layer_def map_layer_def_copy(
         const struct map_layer_def *src, uint8_t slot)
@@ -40,11 +21,6 @@ static struct map_layer_def map_layer_def_copy(
     };
 }
 
-
-// -----------------------------------------------------------------------------
-// layer template lifecycle & defaults
-// -----------------------------------------------------------------------------
-
 void map_layer_def_free(struct map_layer_def *def)
 {
     if (!def) return;
@@ -52,12 +28,12 @@ void map_layer_def_free(struct map_layer_def *def)
     *def = (struct map_layer_def) {0};
 }
 
-void map_layer_def_arr_free(map_layer_def_arr *arr)
+void map_layer_def_arr_free(map_layer_def_arr *defs)
 {
-    if (!arr) return;
-    for (size_t i = 0; i < arr->len; ++i)
-        map_layer_def_free(&arr->v[i]);
-    arr_free(arr);
+    if (!defs) return;
+    for (size_t i = 0; i < defs->len; ++i)
+        map_layer_def_free(&defs->v[i]);
+    arr_free(defs);
 }
 
 void map_layer_def_arr_copy(
@@ -111,38 +87,13 @@ void map_layer_cfg_default(map_layer_def_arr *out)
 
 
 // -----------------------------------------------------------------------------
-// config path & validation helpers
+// config path & (default-layers ...) codec
 // -----------------------------------------------------------------------------
 
 bool map_config_path(struct strbuf *out)
 {
-    assert(out);
-    strbuf_clear(out);
-
-    struct str home = path_home();
-    if (str_empty(home)) return false;
-
-    path_join(out, home, str_lit(".locus/locus.cfg"));
-    return true;
+    return config_locus_path(out);
 }
-
-static bool map_cfg_resolve_path(struct str *path_io, struct strbuf *resolved)
-{
-    if (str_is_nil(*path_io)) {
-        if (!map_config_path(resolved)) return false;
-        *path_io = strbuf_str(resolved);
-    }
-    if (!path_is_valid(*path_io)) {
-        err("invalid config path");
-        return false;
-    }
-    return true;
-}
-
-
-// -----------------------------------------------------------------------------
-// (default-layers ...) codec
-// -----------------------------------------------------------------------------
 
 static bool map_cfg_read_shadow_h(struct reader *in, double *out_h)
 {
@@ -163,6 +114,7 @@ static bool map_cfg_read_shadow_h(struct reader *in, double *out_h)
         reader_errf(in, "shadow-h out of range: %g", val);
         return false;
     }
+    if (val == 0.0) val = 0.0;
 
     *out_h = val;
     return true;
@@ -307,7 +259,7 @@ bool map_layer_cfg_load(map_layer_def_arr *out, struct str path)
 {
     assert(out);
     locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!map_cfg_resolve_path(&path, &resolved)) {
+    if (!config_resolve_path(&path, &resolved)) {
         map_layer_cfg_default(out);
         return false;
     }
@@ -398,7 +350,7 @@ bool map_layer_cfg_save(const map_layer_def_arr *defs, struct str path)
 {
     assert(defs);
     locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!map_cfg_resolve_path(&path, &resolved)) return false;
+    if (!config_resolve_path(&path, &resolved)) return false;
 
     locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
     if (!map_layer_cfg_save_mem(defs, &form_buf)) return false;

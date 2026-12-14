@@ -30,6 +30,13 @@ static void doc_shift_hook_noop(struct map *, double, double, void *ctx)
     (*n)++;
 }
 
+static void doc_shift_hook_self_del(struct map *m, double, double, void *ctx)
+{
+    size_t *n = ctx;
+    (*n)++;
+    map_del_shift_hook(m, doc_shift_hook_self_del, ctx);
+}
+
 static void doc_cleanup_map(struct map **m)
 {
     map_free(*m);
@@ -261,6 +268,12 @@ static void t_doc_default_layers_cfg(void)
     expect_str_eq(strbuf_cstr(&loaded.v[0].name), "Floor");
     expect_str_eq(strbuf_cstr(&loaded.v[1].name), "Walls");
     expect(isinf(loaded.v[1].shadow_h) && loaded.v[1].shadow_h > 0.0);
+
+    // (shadow-h -0.0) normalizes to +0.0 on load.
+    expect(map_layer_cfg_load_mem(&loaded, str_lit("<neg0>"),
+            str_lit("(default-layers (layer (name \"NegZero\") (shadow-h -0.0)))")));
+    expect_eq(loaded.len, 1UL);
+    expect(loaded.v[0].shadow_h == 0.0 && !signbit(loaded.v[0].shadow_h));
 }
 
 static void t_doc_levels_and_layers(void)
@@ -410,6 +423,14 @@ static void t_doc_levels_and_layers(void)
     expect_eq(m_def->levels.v[0].layers.v[0].slot, 3);
     expect_eq(m_def->levels.v[0].layers.v[1].slot, 0);
     expect(map_validate(m_def));
+
+    // map_validate accepts next_id_seq == map_id_seq_mask + 1 and rejects +2.
+    uint64_t saved_seq = m_def->next_id_seq;
+    m_def->next_id_seq = map_id_seq_mask + 1;
+    expect(map_validate(m_def));
+    m_def->next_id_seq = map_id_seq_mask + 2;
+    expect(!map_validate(m_def));
+    m_def->next_id_seq = saved_seq;
 }
 
 static void t_doc_resize_and_shift_hooks(void)
@@ -476,6 +497,17 @@ static void t_doc_resize_and_shift_hooks(void)
     expect_eq(m->grid.w, 26U);
     expect_eq(m->grid.h, 20U);
     expect_eq(probe.calls, 1UL);
+
+    // Re-entrant map_del_shift_hook inside callback never skips subsequent hooks.
+    size_t self_calls = 0, after_calls = 0;
+    map_add_shift_hook(m, doc_shift_hook_self_del, &self_calls);
+    map_add_shift_hook(m, doc_shift_hook_noop, &after_calls);
+    expect(map_resize(m, 1, 0, 0, 0));
+    expect_eq(self_calls, 1UL);
+    expect_eq(after_calls, 1UL);
+    expect(map_resize(m, -1, 0, 0, 0));
+    expect_eq(self_calls, 1UL);
+    expect_eq(after_calls, 2UL);
     expect(map_validate(m));
 }
 
@@ -514,7 +546,8 @@ static void t_doc_hist_resize(void)
     struct doc_shift_probe probe = {0};
     map_add_shift_hook(m, doc_shift_hook_cb, &probe);
 
-    // Invalid resize fails without mutating map or history.
+    // Invalid or all-zero resize fails/returns nil without mutating map or history.
+    expect_eq(map_hist_resize(m, hist, 0, 0, 0, 0), hist_id_nil);
     expect_eq(map_hist_resize(m, hist, -20, 0, 0, 0), hist_id_nil);
     expect_eq(hist_count(hist), 1UL);
     expect(!hist_is_dirty(hist));
@@ -585,6 +618,339 @@ static void t_doc_hist_resize(void)
     expect_eq(m->grid.w, 20U);
     expect_eq(m->grid.h, 20U);
     expect(map_validate(m));
+
+    // BVH slot-reuse ABA regression & post-resize added level revert.
+    struct bbox aba_orig = make_bbox(1.0, 1.0, 2.0, 2.0);
+    map_id aba_id1 = map_new_id(m, map_kind_object);
+    bvh_node aba_n = bvh_insert(&lvl0->spatial, aba_orig, aba_id1);
+    expect_ne(map_hist_resize(m, hist, 5, 5, 0, 0), hist_id_nil);
+
+    bvh_remove(&lvl0->spatial, aba_n);
+    struct bbox aba_new = make_bbox(20.0, 20.0, 22.0, 22.0);
+    map_id aba_id2 = map_new_id(m, map_kind_wall);
+    bvh_node reused_n = bvh_insert(&lvl0->spatial, aba_new, aba_id2);
+    expect_eq(reused_n, aba_n);
+
+    map_id post_lvl_id = map_add_level(m, str_lit("PostResize"), SIZE_MAX);
+    require(post_lvl_id != map_id_nil);
+    struct map_level *post_lvl = map_level(m, post_lvl_id);
+    bvh_node post_n = bvh_insert(
+            &post_lvl->spatial, make_bbox(10.0, 10.0, 12.0, 12.0),
+            map_new_id(m, map_kind_object));
+
+    expect(hist_undo(hist, m));
+    expect_eq(bvh_val(&lvl0->spatial, reused_n), aba_id2);
+    struct bbox got_aba = bvh_bbox(&lvl0->spatial, reused_n);
+    expect_near(got_aba.x0, 15.0, 0.0);
+    expect_near(got_aba.y0, 15.0, 0.0);
+    struct bbox got_post = bvh_bbox(&post_lvl->spatial, post_n);
+    expect_near(got_post.x0, 5.0, 0.0);
+    expect_near(got_post.y0, 5.0, 0.0);
+    expect(map_validate(m));
+}
+
+
+// -----------------------------------------------------------------------------
+// doc_cfg_fuzz
+// -----------------------------------------------------------------------------
+
+static void doc_cfg_fuzz_check(struct str name, struct str src)
+{
+    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr defs = {0};
+    bool ok = map_layer_cfg_load_mem(&defs, name, src);
+
+    expect_ge(defs.len, 1UL);
+    expect_le(defs.len, map_max_layers);
+    uint32_t seen_slots = 0;
+    for (size_t i = 0; i < defs.len; ++i) {
+        const struct map_layer_def *d = &defs.v[i];
+        expect_gt(d->name.len, 0UL);
+        expect_le(d->name.len, map_name_max);
+        expect(!str_has_char(strbuf_str(&d->name), '\0'));
+        expect(!isnan(d->shadow_h) && d->shadow_h >= 0.0);
+        if (d->shadow_h == 0.0) expect(!signbit(d->shadow_h));
+        expect_le(d->slot, map_layer_slots);
+        if (d->slot > 0) {
+            uint32_t bit = 1U << d->slot;
+            expect_eq(seen_slots & bit, 0U);
+            seen_slots |= bit;
+        }
+    }
+
+    if (!ok) return;
+
+    locus_cleanup(strbuf_free) struct strbuf saved1 = {0};
+    locus_cleanup(strbuf_free) struct strbuf saved2 = {0};
+    locus_cleanup(strbuf_free) struct strbuf spliced = {0};
+    locus_cleanup(strbuf_free) struct strbuf saved3 = {0};
+    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr defs2 = {0};
+    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr defs3 = {0};
+
+    expect(map_layer_cfg_save_mem(&defs, &saved1));
+    expect(map_layer_cfg_load_mem(&defs2, str_lit("<rt>"), strbuf_str(&saved1)));
+    expect(map_layer_cfg_save_mem(&defs2, &saved2));
+    expect(str_eq(strbuf_str(&saved1), strbuf_str(&saved2)));
+
+    static const struct str base_cfg = str_lit("; hdr\n(window (w 800))\n");
+    expect(config_splice_form_mem(
+            str_lit("<sp>"), base_cfg, str_lit("default-layers"),
+            strbuf_str(&saved1), &spliced));
+    expect(str_contains(strbuf_str(&spliced), str_lit("(window (w 800))")));
+    expect(map_layer_cfg_load_mem(&defs3, str_lit("<sp_rt>"), strbuf_str(&spliced)));
+    expect(map_layer_cfg_save_mem(&defs3, &saved3));
+    expect(str_eq(strbuf_str(&saved1), strbuf_str(&saved3)));
+}
+
+static void doc_cfg_fuzz_gen(struct test_fuzz *fz, struct strbuf *out)
+{
+    strbuf_clear(out);
+    if (test_fuzz_chance(fz, 1, 8))
+        strbuf_append(out, str_lit("(window (w 1280))\n"));
+
+    strbuf_append(out, str_lit("(default-layers\n"));
+    size_t n = (size_t) test_fuzz_range(fz, 0, 8);
+    for (size_t i = 0; i < n; ++i) {
+        char name_buf[160] = {0};
+        size_t nlen = test_fuzz_utf8(fz, name_buf, sizeof(name_buf) - 1, false);
+        for (size_t k = 0; k < nlen; ++k) {
+            if (name_buf[k] == '"' || name_buf[k] == '\\' || name_buf[k] == '\0')
+                name_buf[k] = 'x';
+        }
+        if (!nlen) { name_buf[0] = 'L'; nlen = 1; }
+
+        strbuf_fmt(out, "  (layer (name \"%.*s\")", (int) nlen, name_buf);
+        if (test_fuzz_chance(fz, 1, 4)) strbuf_append(out, str_lit(" (shadow-h inf)"));
+        else if (test_fuzz_chance(fz, 1, 5)) strbuf_append(out, str_lit(" (shadow-h -0.0)"));
+        else strbuf_fmt(out, " (shadow-h %.3f)", test_fuzz_f64(fz, 0.0, 8.0));
+
+        uint64_t slot = test_fuzz_range(fz, 0, map_layer_slots);
+        strbuf_fmt(out, " (slot %lu) (visible %s) (locked %s) (printable %s))\n",
+                slot,
+                test_fuzz_bool(fz) ? "true" : "false",
+                test_fuzz_bool(fz) ? "true" : "false",
+                test_fuzz_bool(fz) ? "true" : "false");
+    }
+    strbuf_append(out, str_lit(")\n"));
+
+    if (test_fuzz_chance(fz, 1, 4) && out->len > 0) {
+        uint8_t mut[2048] = {0};
+        size_t copy = locus_min(out->len, sizeof(mut));
+        memcpy(mut, out->str, copy);
+        size_t mlen = test_fuzz_mutate(fz, mut, copy, sizeof(mut));
+        strbuf_set(out, make_str((const char *) mut, mlen));
+    }
+}
+
+static void t_doc_cfg_fuzz(void)
+{
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    locus_cleanup(strbuf_free) struct strbuf gen = {0};
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        const uint8_t *in = nullptr;
+        size_t len = 0;
+        if (test_fuzz_input(&fz, &in, &len)) {
+            doc_cfg_fuzz_check(str_lit("<afl>"), make_str((const char *) in, len));
+            continue;
+        }
+        doc_cfg_fuzz_gen(&fz, &gen);
+        doc_cfg_fuzz_check(str_lit("<fuzz>"), strbuf_str(&gen));
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// doc_fuzz (stateful document + BVH + resize + history)
+// -----------------------------------------------------------------------------
+
+struct doc_fuzz_state
+{
+    struct map *m;
+    struct hist_tree *hist;
+    arr(hist_id) hist_ids;
+    size_t hook_calls;
+};
+
+static void doc_fuzz_check_invariants(
+        struct test_loc loc, struct doc_fuzz_state *s)
+{
+    test_scope_push(loc, "levels=%zu hist=%zu", s->m->levels.len, hist_count(s->hist));
+    expect(map_validate(s->m));
+    expect(hist_validate(s->hist));
+    test_scope_pop();
+}
+
+static map_id doc_fuzz_rand_level(struct test_fuzz *fz, const struct map *m)
+{
+    return m->levels.v[test_fuzz_index(fz, m->levels.len)].id;
+}
+
+static map_id doc_fuzz_rand_layer(
+        struct test_fuzz *fz, const struct map *m, struct map_level **out_lvl)
+{
+    size_t lix = test_fuzz_index(fz, m->levels.len);
+    struct map_level *lvl = (struct map_level *) &m->levels.v[lix];
+    if (out_lvl) *out_lvl = lvl;
+    return lvl->layers.v[test_fuzz_index(fz, lvl->layers.len)].id;
+}
+
+static bvh_node doc_fuzz_rand_bvh_node(struct test_fuzz *fz, const struct bvh *b)
+{
+    if (!b->len || b->pool.len <= 1) return bvh_nil;
+    size_t start = 1 + test_fuzz_index(fz, b->pool.len - 1);
+    for (size_t off = 0; off < b->pool.len - 1; ++off) {
+        size_t ix = 1 + ((start - 1 + off) % (b->pool.len - 1));
+        if (b->pool.v[ix].height == 0) return (bvh_node) ix;
+    }
+    return bvh_nil;
+}
+
+static void doc_fuzz_op_level_crud(struct test_fuzz *fz, struct doc_fuzz_state *s)
+{
+    switch (test_fuzz_range(fz, 0, 4))
+    {
+    case 0: {
+        size_t ix = test_fuzz_range(fz, 0, s->m->levels.len);
+        (void) map_add_level(s->m, str_lit("Lvl"), ix);
+        break;
+    }
+    case 1: {
+        (void) map_del_level(s->m, doc_fuzz_rand_level(fz, s->m));
+        break;
+    }
+    case 2: {
+        size_t to = test_fuzz_range(fz, 0, s->m->levels.len);
+        (void) map_move_level(s->m, doc_fuzz_rand_level(fz, s->m), to);
+        break;
+    }
+    case 3: {
+        (void) map_set_active_level(s->m, doc_fuzz_rand_level(fz, s->m));
+        break;
+    }
+    default: {
+        struct map_level *lvl = map_level(s->m, doc_fuzz_rand_level(fz, s->m));
+        struct str uri = test_fuzz_bool(fz) ? str_lit("res://bg.png") : str_nil();
+        map_level_set_bg(lvl, uri, 256, 256,
+                test_fuzz_f64(fz, -1.0, 4.0), rgba_white(), test_fuzz_bool(fz));
+        break;
+    }
+    }
+}
+
+static void doc_fuzz_op_layer_crud(struct test_fuzz *fz, struct doc_fuzz_state *s)
+{
+    map_id lid = doc_fuzz_rand_layer(fz, s->m, nullptr);
+    switch (test_fuzz_range(fz, 0, 6))
+    {
+    case 0: {
+        map_id lvl_id = doc_fuzz_rand_level(fz, s->m);
+        struct map_layer_def def = doc_make_layer_def(
+                "Lay", test_fuzz_chance(fz, 1, 4) ? INFINITY : test_fuzz_f64(fz, 0.0, 5.0),
+                (uint8_t) test_fuzz_range(fz, 0, map_layer_slots));
+        (void) map_add_layer(s->m, lvl_id, &def, test_fuzz_range(fz, 0, 12));
+        map_layer_def_free(&def);
+        break;
+    }
+    case 1: { (void) map_del_layer(s->m, lid); break; }
+    case 2: { (void) map_move_layer(s->m, lid, test_fuzz_range(fz, 0, 12)); break; }
+    case 3: { (void) map_set_active_layer(s->m, lid); break; }
+    case 4: { (void) map_layer_set_slot(s->m, lid, (uint8_t) test_fuzz_range(fz, 0, map_layer_slots)); break; }
+    case 5: { (void) map_layer_set_height(s->m, lid, test_fuzz_f64(fz, -0.5, 5.0)); break; }
+    default: { (void) map_layer_set_name(s->m, lid, str_lit("Renamed")); break; }
+    }
+}
+
+static void doc_fuzz_op_bvh(struct test_fuzz *fz, struct doc_fuzz_state *s)
+{
+    struct map_level *lvl = map_level(s->m, doc_fuzz_rand_level(fz, s->m));
+    double x = test_fuzz_f64(fz, -100.0, 100.0);
+    double y = test_fuzz_f64(fz, -100.0, 100.0);
+    struct bbox box = make_bbox(x, y, x + test_fuzz_f64(fz, 0.0, 10.0), y + test_fuzz_f64(fz, 0.0, 10.0));
+
+    uint64_t op = test_fuzz_range(fz, 0, 2);
+    if (op == 0 || !lvl->spatial.len) {
+        if (lvl->spatial.len < 64 && s->m->next_id_seq <= map_id_seq_mask)
+            (void) bvh_insert(&lvl->spatial, box, map_new_id(s->m, map_kind_object));
+        return;
+    }
+
+    bvh_node n = doc_fuzz_rand_bvh_node(fz, &lvl->spatial);
+    if (n == bvh_nil) return;
+    if (op == 1) (void) bvh_update(&lvl->spatial, n, box);
+    else bvh_remove(&lvl->spatial, n);
+}
+
+static void doc_fuzz_op_resize(struct test_fuzz *fz, struct doc_fuzz_state *s)
+{
+    int32_t dl = (int32_t) test_fuzz_irange(fz, -16, 16);
+    int32_t dt = (int32_t) test_fuzz_irange(fz, -16, 16);
+    int32_t dr = (int32_t) test_fuzz_irange(fz, -16, 16);
+    int32_t db = (int32_t) test_fuzz_irange(fz, -16, 16);
+
+    if (test_fuzz_bool(fz)) {
+        (void) map_resize(s->m, dl, dt, dr, db);
+        return;
+    }
+
+    hist_id hid = map_hist_resize(s->m, s->hist, dl, dt, dr, db);
+    if (hid != hist_id_nil) arr_push(&s->hist_ids, hid);
+}
+
+static void doc_fuzz_op_hooks(struct test_fuzz *fz, struct doc_fuzz_state *s)
+{
+    if (test_fuzz_bool(fz)) {
+        map_add_shift_hook(s->m, doc_shift_hook_self_del, &s->hook_calls);
+        map_add_shift_hook(s->m, doc_shift_hook_noop, &s->hook_calls);
+    }
+    else {
+        map_del_shift_hook(s->m, doc_shift_hook_noop, &s->hook_calls);
+    }
+}
+
+static void doc_fuzz_op_hist(struct test_fuzz *fz, struct doc_fuzz_state *s)
+{
+    switch (test_fuzz_range(fz, 0, 2))
+    {
+    case 0: { (void) hist_undo(s->hist, s->m); break; }
+    case 1: { (void) hist_redo(s->hist, s->m); break; }
+    default: {
+        if (s->hist_ids.len) {
+            hist_id target = s->hist_ids.v[test_fuzz_index(fz, s->hist_ids.len)];
+            (void) hist_jump(s->hist, s->m, target);
+        }
+        break;
+    }
+    }
+}
+
+static void t_doc_fuzz(void)
+{
+    static const test_fuzz_op_t(struct doc_fuzz_state) ops[] = {
+        { 3, "level_crud", doc_fuzz_op_level_crud },
+        { 4, "layer_crud", doc_fuzz_op_layer_crud },
+        { 4, "bvh",        doc_fuzz_op_bvh },
+        { 3, "resize",     doc_fuzz_op_resize },
+        { 1, "hooks",      doc_fuzz_op_hooks },
+        { 3, "hist",       doc_fuzz_op_hist },
+    };
+
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(64);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        struct doc_fuzz_state s = {
+            .m = map_alloc((struct map_opts) {0}),
+            .hist = hist_alloc((struct hist_opts) {0}),
+        };
+        require_not_null(s.m);
+        require_not_null(s.hist);
+        arr_push(&s.hist_ids, hist_root(s.hist));
+
+        test_fuzz_steps(&fz, &s, ops, 24, 96, doc_fuzz_check_invariants);
+
+        arr_free(&s.hist_ids);
+        hist_free(s.hist);
+        map_free(s.m);
+    }
 }
 
 
@@ -598,4 +964,6 @@ static const struct test_case doc_tests[] = {
     test_case(doc_levels_and_layers),
     test_case(doc_resize_and_shift_hooks),
     test_case(doc_hist_resize),
+    test_fuzz_case(doc_cfg_fuzz),
+    test_fuzz_case(doc_fuzz),
 };

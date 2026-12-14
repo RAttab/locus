@@ -124,6 +124,9 @@ struct config
     } impl;
 };
 
+[[nodiscard]] bool config_locus_path(struct strbuf *out);
+[[nodiscard]] bool config_resolve_path(struct str *path_io, struct strbuf *resolved);
+
 [[nodiscard]] struct reader *config_read(struct config *, const char *path);
 [[nodiscard]] struct reader *config_read_mem(
         struct config *, const char *name, const char *data, size_t len);

@@ -313,10 +313,10 @@
           <mo>&#x2264;</mo>
           <mn>4</mn><mo>&#x22C5;</mo><mi>P</mi><mo>(</mo><msub><mi>B</mi><mtext>new</mtext></msub><mo>)</mo>
           <mo>+</mo>
-          <mn>8</mn><mo>&#x22C5;</mo><msub><mi>p</mi><mtext>fat</mtext></msub>
+          <mn>16</mn><mo>&#x22C5;</mo><msub><mi>p</mi><mtext>fat</mtext></msub>
         </mrow>
       </math>
-      <div class="eq-note">The <code>8 &#x00B7; p<sub>fat</sub></code> offset matches a padded zero-area point (<code>w = h = 2&#x00B7;p<sub>fat</sub></code>), preventing spurious reinserts on degenerate points or segments.</div>
+      <div class="eq-note">Since quarter-perimeter <code>q = P/8 = (w + h)/4</code>, <code>bvh_fat_bloated()</code> tests <code>q(B<sub>fat</sub>) &gt; 4&#x00B7;q(B<sub>new</sub>) + 2&#x00B7;p<sub>fat</sub></code>, giving <code>16&#x00B7;p<sub>fat</sub></code> (<code>2&#x00D7;</code> a padded zero-area point's <code>8&#x00B7;p<sub>fat</sub></code> perimeter) for padding + velocity slack.</div>
     </div>
     <div class="diagram">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 210" width="880" height="210" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">

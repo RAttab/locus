@@ -464,6 +464,55 @@ static void t_grid_snap_square_and_hex(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
+static void grid_fuzz_check_bounds_and_enums(struct test_fuzz *fz)
+{
+    static const enum map_grid_kind kinds[3] = {
+        map_grid_square, map_grid_hex_pointy, map_grid_hex_flat
+    };
+    static const enum map_grid_line lines[4] = {
+        map_grid_line_solid, map_grid_line_dashed,
+        map_grid_line_crosshair, map_grid_line_dots
+    };
+    enum map_grid_kind kind = kinds[test_fuzz_index(fz, 3)];
+    enum map_grid_line line = lines[test_fuzz_index(fz, 4)];
+    expect_eq(map_grid_kind_parse(map_grid_kind_str(kind)), kind);
+    expect_eq(map_grid_line_parse(map_grid_line_str(line)), line);
+
+    struct map_grid g = map_grid_default();
+    g.kind = kind;
+    g.line = line;
+    g.w = (uint32_t) test_fuzz_range(fz, 1, map_grid_max_dim);
+    g.h = (uint32_t) test_fuzz_range(fz, 1, map_grid_max_dim);
+    g.ppi = (uint32_t) test_fuzz_range(fz, map_grid_min_ppi, map_grid_max_ppi);
+
+    uint32_t pw = 0, ph = 0;
+    bool dim_ok = map_grid_pixel_dim(&g, &pw, &ph);
+    bool exp_ok = (uint64_t) g.w * g.ppi <= image_dim_max &&
+                  (uint64_t) g.h * g.ppi <= image_dim_max;
+    expect_eq(dim_ok, exp_ok);
+    if (dim_ok) {
+        expect_eq(pw, g.w * g.ppi);
+        expect_eq(ph, g.h * g.ppi);
+    }
+
+    static const double bad_coords[] = { NAN, INFINITY, -INFINITY };
+    struct pt bad = make_pt(
+            bad_coords[test_fuzz_index(fz, 3)],
+            bad_coords[test_fuzz_index(fz, 3)]);
+    struct map_cell bad_c = map_grid_pt_to_cell(&g, bad);
+    expect_eq(bad_c.col, 0);
+    expect_eq(bad_c.row, 0);
+
+    static const int32_t edge_i32[] = { INT32_MIN, INT32_MIN + 1, -1000000, 1000000, INT32_MAX - 1, INT32_MAX };
+    struct map_cell big_c = make_map_cell(
+            edge_i32[test_fuzz_index(fz, array_len(edge_i32))],
+            edge_i32[test_fuzz_index(fz, array_len(edge_i32))]);
+    struct map_axial big_ax = map_cell_to_axial(g.kind, big_c);
+    struct map_cell back_c = map_axial_to_cell(g.kind, big_ax);
+    expect(pt_finite(map_grid_cell_center(&g, big_c)));
+    expect(pt_finite(map_grid_cell_center(&g, back_c)));
+}
+
 static void grid_fuzz_one(struct test_fuzz *fz)
 {
     static const enum map_grid_kind kinds[3] = {
@@ -497,6 +546,19 @@ static void grid_fuzz_one(struct test_fuzz *fz)
     expect_eq(round_cell.col, cell.col);
     expect_eq(round_cell.row, cell.row);
 
+    if (g.kind != map_grid_square) {
+        const double r = 1.0 / sqrt(3.0);
+        struct pt verts[6] = {0}, edges[6] = {0};
+        map_grid_hex_vertices(&g, cell, verts);
+        map_grid_hex_edges(&g, cell, edges);
+        for (size_t i = 0; i < 6; ++i) {
+            size_t next = (i + 1) % 6;
+            expect_near(pt_dist(center, verts[i]), r, 1e-12);
+            expect_near(pt_dist(center, edges[i]), 0.5, 1e-12);
+            grid_check_pt_near(test_loc_here(), edges[i], pt_mid(verts[i], verts[next]), 1e-12);
+        }
+    }
+
     struct pt snapped = map_grid_snap(&g, world);
     if (g.kind == map_grid_square) {
         double step = 1.0 / (double) g.snap_div;
@@ -509,6 +571,8 @@ static void grid_fuzz_one(struct test_fuzz *fz)
         struct pt oracle = grid_hex_snap_oracle(&g, world);
         expect_near(pt_dist2(world, snapped), pt_dist2(world, oracle), 1e-12);
     }
+
+    grid_fuzz_check_bounds_and_enums(fz);
 }
 
 static void t_grid_fuzz(void)

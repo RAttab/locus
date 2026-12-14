@@ -347,6 +347,73 @@ static void t_bvh_extreme_radius_and_nearest(void)
         expect_eq(got_n, nfin);
         expect_near(got_d2, 100.0, 1e-12);
     }
+
+    // Subnormal r^2 boundary in bvh_query_radius (r = 2.7e-162 -> r^2 < DBL_MIN).
+    {
+        locus_cleanup(bvh_free) struct bvh b = {0};
+        bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = 0.0 });
+        bvh_node origin = bvh_insert(&b, make_bbox(0.0, 0.0, 0.0, 0.0), 1);
+        require(origin != bvh_nil);
+
+        expect_eq(bvh_query_radius(&b, make_pt(1.9e-162, 1.9e-162), 2.7e-162, nullptr, nullptr), 1UL);
+        expect_eq(bvh_query_radius(&b, make_pt(2.0e-162, 2.0e-162), 2.7e-162, nullptr, nullptr), 0UL);
+    }
+
+    // Subnormal d^2 == 0.0 underflow in bvh_query_nearest: 0.2e-200 beats 0.8e-200,
+    // and exact containment (0.0) beats both without early-breaking on 0.8e-200.
+    for (int order = 0; order < 2; ++order) {
+        locus_cleanup(bvh_free) struct bvh b = {0};
+        bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = 0.0 });
+        bvh_node n_far = bvh_nil, n_near = bvh_nil;
+        if (order == 0) {
+            n_far = bvh_insert(&b, make_bbox(0.8e-200, 0.0, 0.8e-200, 0.0), 8);
+            n_near = bvh_insert(&b, make_bbox(0.2e-200, 0.0, 0.2e-200, 0.0), 2);
+        }
+        else {
+            n_near = bvh_insert(&b, make_bbox(0.2e-200, 0.0, 0.2e-200, 0.0), 2);
+            n_far = bvh_insert(&b, make_bbox(0.8e-200, 0.0, 0.8e-200, 0.0), 8);
+        }
+        (void) n_far;
+
+        bvh_node got_n = bvh_nil;
+        uint64_t got_v = 0;
+        double got_d2 = 1.0;
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
+        expect_eq(got_n, n_near);
+        expect_eq(got_v, 2ULL);
+        expect_near(got_d2, 0.0, 0.0);
+
+        bvh_node n_zero = bvh_insert(&b, make_bbox(0.0, 0.0, 0.0, 0.0), 99);
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
+        expect_eq(got_n, n_zero);
+        expect_eq(got_v, 99ULL);
+        expect_near(got_d2, 0.0, 0.0);
+    }
+
+    // Huge opposite-sign dx overflow: p=(-1e308, 0) with leaves at +1e308 vs +1.5e308.
+    for (int order = 0; order < 2; ++order) {
+        locus_cleanup(bvh_free) struct bvh b = {0};
+        bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = 0.0 });
+        bvh_node n1 = bvh_nil, n15 = bvh_nil;
+        if (order == 0) {
+            n15 = bvh_insert(&b, make_bbox(1.5e308, 0.0, 1.5e308, 0.0), 15);
+            n1 = bvh_insert(&b, make_bbox(1.0e308, 0.0, 1.0e308, 0.0), 10);
+        }
+        else {
+            n1 = bvh_insert(&b, make_bbox(1.0e308, 0.0, 1.0e308, 0.0), 10);
+            n15 = bvh_insert(&b, make_bbox(1.5e308, 0.0, 1.5e308, 0.0), 15);
+        }
+        (void) n15;
+
+        bvh_node got_n = bvh_nil;
+        uint64_t got_v = 0;
+        double got_d2 = 0.0;
+        expect(bvh_query_nearest(&b, make_pt(-1.0e308, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
+        expect_eq(got_n, n1);
+        expect_eq(got_v, 10ULL);
+        expect(isinf(got_d2) && got_d2 > 0.0);
+        expect(!bvh_query_nearest(&b, make_pt(-1.0e308, 0.0), DBL_MAX, &got_n, nullptr, &got_v, &got_d2));
+    }
 }
 
 static void t_bvh_clear_and_freelist(void)
@@ -531,6 +598,12 @@ static void bvh_fuzz_op_query_bbox(struct test_fuzz *fz, struct bvh_fuzz_state *
     arr_sort(&exp, bvh_test_cmp_hit);
     bvh_check_hits_eq(test_loc_here(), got.hits.v, got.hits.len, exp.v, exp.len);
     arr_free(&got.hits);
+
+    if (exp.len >= 2) {
+        struct bvh_test_collect stop = { .limit = 1 };
+        expect_eq(bvh_query_bbox(&s->bvh, area, bvh_test_collect_cb, &stop), 1UL);
+        arr_free(&stop.hits);
+    }
 }
 
 static void bvh_fuzz_op_query_radius(struct test_fuzz *fz, struct bvh_fuzz_state *s)
@@ -554,14 +627,21 @@ static void bvh_fuzz_op_query_radius(struct test_fuzz *fz, struct bvh_fuzz_state
     arr_sort(&exp, bvh_test_cmp_hit);
     bvh_check_hits_eq(test_loc_here(), got.hits.v, got.hits.len, exp.v, exp.len);
     arr_free(&got.hits);
+
+    if (exp.len >= 2) {
+        struct bvh_test_collect stop = { .limit = 1 };
+        expect_eq(bvh_query_radius(&s->bvh, c, r, bvh_test_collect_cb, &stop), 1UL);
+        arr_free(&stop.hits);
+    }
 }
 
 static void bvh_fuzz_op_query_nearest(struct test_fuzz *fz, struct bvh_fuzz_state *s)
 {
     struct pt p = make_pt(test_fuzz_f64(fz, -220.0, 220.0), test_fuzz_f64(fz, -220.0, 220.0));
-    double max_d = test_fuzz_chance(fz, 1, 4) ? INFINITY :
-                   (test_fuzz_chance(fz, 1, 3) ? 0.0 : test_fuzz_f64(fz, 0.1, 80.0));
-    double limit2 = isinf(max_d) ? INFINITY : (max_d * max_d);
+    double max_d = test_fuzz_chance(fz, 1, 5) ? INFINITY :
+                   (test_fuzz_chance(fz, 1, 5) ? -1.0 :
+                   (test_fuzz_chance(fz, 1, 3) ? 0.0 : test_fuzz_f64(fz, 0.1, 80.0)));
+    double limit2 = (max_d < 0.0 || isinf(max_d)) ? INFINITY : (max_d * max_d);
 
     bool exp_found = false;
     double exp_d2 = limit2;
@@ -587,6 +667,53 @@ static void bvh_fuzz_op_query_nearest(struct test_fuzz *fz, struct bvh_fuzz_stat
     }
 }
 
+static void bvh_fuzz_op_clear(struct test_fuzz *, struct bvh_fuzz_state *s)
+{
+    bvh_clear(&s->bvh);
+    arr_clear(&s->oracle);
+    expect(bvh_empty(&s->bvh));
+    expect_eq(bvh_height(&s->bvh), -1);
+}
+
+static void bvh_fuzz_op_extreme(struct test_fuzz *fz, struct bvh_fuzz_state *)
+{
+    locus_cleanup(bvh_free) struct bvh b = {0};
+    bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = 0.0 });
+
+    bool subnormal = test_fuzz_bool(fz);
+    double scale = subnormal ? 1e-200 : pow(10.0, (double) test_fuzz_range(fz, 160, 300));
+    struct pt q = make_pt(
+            test_fuzz_f64(fz, -1.0, 1.0) * scale,
+            test_fuzz_f64(fz, -1.0, 1.0) * scale);
+
+    double best_d = INFINITY;
+    bvh_node best_n = bvh_nil;
+    size_t count = (size_t) test_fuzz_range(fz, 2, 8);
+    for (size_t i = 0; i < count; ++i) {
+        double x = test_fuzz_f64(fz, -2.0, 2.0) * scale;
+        double y = test_fuzz_f64(fz, -2.0, 2.0) * scale;
+        struct bbox box = make_bbox(x, y, x, y);
+        bvh_node n = bvh_insert(&b, box, i + 1);
+        require(n != bvh_nil);
+
+        double d = bbox_dist(box, q);
+        if (d < best_d) {
+            best_d = d;
+            best_n = n;
+        }
+    }
+
+    bvh_node got_n = bvh_nil;
+    expect(bvh_query_nearest(&b, q, -1.0, &got_n, nullptr, nullptr, nullptr));
+    expect_eq(got_n, best_n);
+
+    double rad = test_fuzz_f64(fz, 0.1, 2.5) * scale;
+    struct bvh_test_collect got = {0};
+    size_t hits = bvh_query_radius(&b, q, rad, bvh_test_collect_cb, &got);
+    expect_eq(hits, got.hits.len);
+    arr_free(&got.hits);
+}
+
 static void t_bvh_fuzz(void)
 {
     static const test_fuzz_op_t(struct bvh_fuzz_state) ops[] = {
@@ -595,10 +722,12 @@ static void t_bvh_fuzz(void)
         { 3, "update_macro",  bvh_fuzz_op_update_macro },
         { 2, "remove",        bvh_fuzz_op_remove },
         { 1, "shift",         bvh_fuzz_op_shift },
+        { 1, "clear",         bvh_fuzz_op_clear },
         { 2, "query_pt",      bvh_fuzz_op_query_pt },
         { 2, "query_bbox",    bvh_fuzz_op_query_bbox },
         { 2, "query_radius",  bvh_fuzz_op_query_radius },
         { 2, "query_nearest", bvh_fuzz_op_query_nearest },
+        { 1, "extreme",       bvh_fuzz_op_extreme },
     };
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(64);

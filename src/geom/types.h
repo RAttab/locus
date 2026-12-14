@@ -152,11 +152,19 @@ static inline struct bbox bbox_shift(struct bbox r, double dx, double dy)
 {
     return make_bbox(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy);
 }
-static inline double bbox_dist2(struct bbox r, struct pt p)
+static inline struct pt bbox_delta(struct bbox r, struct pt p)
 {
     double dx = p.x < r.x0 ? (r.x0 - p.x) : (p.x > r.x1 ? (p.x - r.x1) : 0.0);
     double dy = p.y < r.y0 ? (r.y0 - p.y) : (p.y > r.y1 ? (p.y - r.y1) : 0.0);
-    return dx * dx + dy * dy;
+    return make_pt(dx, dy);
+}
+static inline double bbox_dist2(struct bbox r, struct pt p)
+{
+    return pt_len2(bbox_delta(r, p));
+}
+static inline double bbox_dist(struct bbox r, struct pt p)
+{
+    return pt_len(bbox_delta(r, p));
 }
 static inline struct bbox bbox_expand(struct bbox r, struct pt p)
 {

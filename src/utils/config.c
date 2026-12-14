@@ -589,6 +589,32 @@ void writer_field_str(struct writer *out, const char *key, struct str val)
 // config
 // -----------------------------------------------------------------------------
 
+bool config_locus_path(struct strbuf *out)
+{
+    assert(out);
+    strbuf_clear(out);
+
+    struct str home = path_home();
+    if (str_empty(home)) return false;
+
+    path_join(out, home, str_lit(".locus/locus.cfg"));
+    return true;
+}
+
+bool config_resolve_path(struct str *path_io, struct strbuf *resolved)
+{
+    assert(path_io && resolved);
+    if (str_is_nil(*path_io)) {
+        if (!config_locus_path(resolved)) return false;
+        *path_io = strbuf_str(resolved);
+    }
+    if (!path_is_valid(*path_io)) {
+        err("invalid config path");
+        return false;
+    }
+    return true;
+}
+
 static struct writer *writer_init_mem(
         struct config *cfg, enum config_mode mode, struct strbuf *out)
 {
