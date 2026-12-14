@@ -20,12 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Map — Grid World Space, Document Model & History
 
-- **`[neon]` Grid math, presets & core map document (`map/types`, `map/grid`, `map/doc`, `map/cfg`)**:
-  - Implement tagged `map_id`, square/pointy-hex/flat-hex transforms & snapping,
-    ANSI/ISO/VTT presets, ordered Levels, 10-slot height-class Layers
-    (`[1] Underfloor` .. `[0]`/`10` `GM Notes` non-print) with `(default-layers ...)`
-    persistence in `~/.locus/locus.cfg`, non-destructive 4-edge resize, and
-    `test/map_test.c` (`grid_test.c`, `doc_test.c`, `grid_fuzz`).
 - **`[neon]` Branching history tree (`map/history`) & full doc sync**:
   - Implement `src/map/history.{h,c}` (vtable ops, nested transactions,
     coalescing guards, LCA jump, `active_child`, named bookmarks, `saved_node_id`

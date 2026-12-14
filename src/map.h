@@ -8,3 +8,7 @@
 #include "common.h"
 #include "utils.h"
 #include "geom.h"
+
+#include "map/types.h"
+#include "map/grid.h"
+#include "map/doc.h"

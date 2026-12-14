@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= utils geom assets ui engine ux
+TEST ?= utils geom map assets ui engine ux
 TEST_ARGS ?=
 
 FUZZ_ITERS ?= 2000

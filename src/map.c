@@ -4,3 +4,8 @@
 */
 
 #include "map.h"
+
+#include "map/types.c"
+#include "map/grid.c"
+#include "map/doc.c"
+#include "map/cfg.c"
