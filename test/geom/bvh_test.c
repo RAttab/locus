@@ -686,31 +686,38 @@ static void bvh_fuzz_op_extreme(struct test_fuzz *fz, struct bvh_fuzz_state *)
             test_fuzz_f64(fz, -1.0, 1.0) * scale,
             test_fuzz_f64(fz, -1.0, 1.0) * scale);
 
+    struct bbox boxes[8] = {0};
     double best_d = INFINITY;
-    bvh_node best_n = bvh_nil;
     size_t count = (size_t) test_fuzz_range(fz, 2, 8);
     for (size_t i = 0; i < count; ++i) {
         double x = test_fuzz_f64(fz, -2.0, 2.0) * scale;
         double y = test_fuzz_f64(fz, -2.0, 2.0) * scale;
-        struct bbox box = make_bbox(x, y, x, y);
-        bvh_node n = bvh_insert(&b, box, i + 1);
+        boxes[i] = make_bbox(x, y, x, y);
+        bvh_node n = bvh_insert(&b, boxes[i], i + 1);
         require(n != bvh_nil);
 
-        double d = bbox_dist(box, q);
-        if (d < best_d) {
-            best_d = d;
-            best_n = n;
-        }
+        double d = bbox_dist(boxes[i], q);
+        if (d < best_d) best_d = d;
     }
 
     bvh_node got_n = bvh_nil;
-    expect(bvh_query_nearest(&b, q, -1.0, &got_n, nullptr, nullptr, nullptr));
-    expect_eq(got_n, best_n);
+    struct bbox got_box = {0};
+    expect(bvh_query_nearest(&b, q, -1.0, &got_n, &got_box, nullptr, nullptr));
+    expect(bvh_valid(&b, got_n));
+    expect_eq(bbox_dist(got_box, q), best_d);
 
     double rad = test_fuzz_f64(fz, 0.1, 2.5) * scale;
     struct bvh_test_collect got = {0};
     size_t hits = bvh_query_radius(&b, q, rad, bvh_test_collect_cb, &got);
     expect_eq(hits, got.hits.len);
+    // Allow 1-ULP boundary tolerance on huge/subnormal scaled radius comparisons.
+    size_t exp_lo = 0, exp_hi = 0;
+    for (size_t i = 0; i < count; ++i) {
+        double d = bbox_dist(boxes[i], q);
+        if (d < rad * (1.0 - 1e-12)) exp_lo++;
+        if (d <= rad * (1.0 + 1e-12)) exp_hi++;
+    }
+    expect(hits >= exp_lo && hits <= exp_hi);
     arr_free(&got.hits);
 }
 
