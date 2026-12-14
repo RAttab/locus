@@ -5,7 +5,10 @@
 
 #include "geom.h"
 
+#include <float.h>
+
 #include "geom/util.c"
+#include "geom/bvh.c"
 #include "geom/mesh.c"
 #include "geom/curve.c"
 #include "geom/path.c"

@@ -119,13 +119,40 @@ static inline struct pt bbox_half(struct bbox r)
     return make_pt(0.5 * r.x1 - 0.5 * r.x0, 0.5 * r.y1 - 0.5 * r.y0);
 }
 static inline bool bbox_empty(struct bbox r) { return !bbox_finite(r) || r.x1 <= r.x0 || r.y1 <= r.y0; }
+static inline bool bbox_valid(struct bbox r)
+{
+    return bbox_finite(r) && r.x1 >= r.x0 && r.y1 >= r.y0;
+}
+static inline double bbox_perim(struct bbox r)
+{
+    return 2.0 * ((r.x1 - r.x0) + (r.y1 - r.y0));
+}
 static inline bool bbox_contains(struct bbox r, struct pt p)
 {
     return p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
 }
+static inline bool bbox_contains_bbox(struct bbox outer, struct bbox inner)
+{
+    return outer.x0 <= inner.x0 && inner.x1 <= outer.x1 &&
+           outer.y0 <= inner.y0 && inner.y1 <= outer.y1;
+}
 static inline bool bbox_intersects(struct bbox a, struct bbox b)
 {
     return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
+}
+static inline struct bbox bbox_pad(struct bbox r, double pad)
+{
+    return make_bbox(r.x0 - pad, r.y0 - pad, r.x1 + pad, r.y1 + pad);
+}
+static inline struct bbox bbox_shift(struct bbox r, double dx, double dy)
+{
+    return make_bbox(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy);
+}
+static inline double bbox_dist2(struct bbox r, struct pt p)
+{
+    double dx = p.x < r.x0 ? (r.x0 - p.x) : (p.x > r.x1 ? (p.x - r.x1) : 0.0);
+    double dy = p.y < r.y0 ? (r.y0 - p.y) : (p.y > r.y1 ? (p.y - r.y1) : 0.0);
+    return dx * dx + dy * dy;
 }
 static inline struct bbox bbox_expand(struct bbox r, struct pt p)
 {

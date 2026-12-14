@@ -266,6 +266,31 @@ static void t_types_bbox_queries_and_build(void)
             test_loc_here(),
             bbox_from_pts(pts, array_len(pts)),
             make_bbox(-3.0, -4.0, 12.0, 22.0), 1e-12);
+
+    // bbox_valid, bbox_perim, bbox_contains_bbox, bbox_pad, bbox_shift, bbox_dist2.
+    expect(bbox_valid(make_bbox(1.0, 2.0, 1.0, 2.0)));
+    expect(bbox_valid(make_bbox(1.0, 2.0, 5.0, 2.0)));
+    expect(!bbox_valid(make_bbox(5.0, 2.0, 1.0, 6.0)));
+    expect(!bbox_valid(make_bbox(1.0, 6.0, 5.0, 2.0)));
+    expect(!bbox_valid(make_bbox(NAN, 0.0, 1.0, 1.0)));
+
+    expect_near(bbox_perim(r), 100.0, 1e-12);
+    expect_near(bbox_perim(make_bbox(3.0, 4.0, 3.0, 4.0)), 0.0, 1e-12);
+
+    expect(bbox_contains_bbox(r, r));
+    expect(bbox_contains_bbox(r, make_bbox(12.0, 22.0, 28.0, 48.0)));
+    expect(!bbox_contains_bbox(r, make_bbox(9.9, 22.0, 28.0, 48.0)));
+    expect(!bbox_contains_bbox(r, make_bbox(12.0, 22.0, 30.1, 48.0)));
+
+    types_check_bbox_near(
+            test_loc_here(), bbox_pad(r, 2.5), make_bbox(7.5, 17.5, 32.5, 52.5), 1e-12);
+    types_check_bbox_near(
+            test_loc_here(), bbox_shift(r, -5.0, 10.0), make_bbox(5.0, 30.0, 25.0, 60.0), 1e-12);
+
+    expect_near(bbox_dist2(r, make_pt(20.0, 35.0)), 0.0, 0.0);
+    expect_near(bbox_dist2(r, make_pt(10.0, 20.0)), 0.0, 0.0);
+    expect_near(bbox_dist2(r, make_pt(7.0, 35.0)), 9.0, 1e-12);
+    expect_near(bbox_dist2(r, make_pt(34.0, 53.0)), 25.0, 1e-12);
 }
 
 

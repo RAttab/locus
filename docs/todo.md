@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Map — Grid World Space, Document Model & History
 
-- **`[neon]` Dynamic AABB Tree spatial index (`geom/bvh`) & `algos/bvh.html`**:
-  - Add shared `bbox` helpers in `src/geom/types.h`, implement dynamic AABB
-    BVH (`src/geom/bvh.{h,c}`), delete uncompiled `src/utils/qtree.{h,c}`,
-    write `algos/bvh.html` + `algos/index.html` card, and add
-    `test/geom/bvh_test.c` + brute-force oracle `bvh_fuzz`.
 - **`[hydrogen]` Retire legacy `editor/coord` & rename module `editor` → `map`**:
   - Delete `src/editor.h`, `src/editor.c`, `src/editor/coord.{h,c}`,
     `src/editor.md`, and `ui_str_set_coord()`, decouple `ui` and `engine` from

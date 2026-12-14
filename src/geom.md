@@ -1,12 +1,13 @@
 # Geom — 2D Geometry & Polygons
 
-`src/geom.{h,c}` provides a standalone 2D geometry unity translation unit depending only on `common` and `utils`. It has zero OpenGL or UI coupling and implements robust geometric primitives, curve flattening, polygon offset extrusion, earcut triangulation, Martinez-Rueda-Feito boolean operations, and CPU 2D visibility polygons.
+`src/geom.{h,c}` provides a standalone 2D geometry unity translation unit depending only on `common` and `utils`. It has zero OpenGL or UI coupling and implements robust geometric primitives, a dynamic AABB spatial index, curve flattening, polygon offset extrusion, earcut triangulation, Martinez-Rueda-Feito boolean operations, and CPU 2D visibility polygons.
 
 ## File & API Summary
 
 | Header / Source | Core Types & Functions | Description |
 | :--- | :--- | :--- |
-| `src/geom/types.h` | `struct pt`, `struct bbox`, `geom_default_tol` | Basic 2D point (`x`, `y`), bounding box (`x0`, `y0`, `x1`, `y1`), vector math (`pt_add`, `pt_sub`, `pt_mid`, `pt_madd`, `pt_polar`, `pt_rot`, `pt_rot_around`, `pt_dot`, `pt_cross`, `pt_orient`), and bbox queries (`bbox_center`, `bbox_half`, `bbox_from_pts_stride`, `bbox_contains`, `bbox_intersects`). |
+| `src/geom/types.h` | `struct pt`, `struct bbox`, `geom_default_tol` | Basic 2D point (`x`, `y`), bounding box (`x0`, `y0`, `x1`, `y1`), vector math (`pt_add`, `pt_sub`, `pt_mid`, `pt_madd`, `pt_polar`, `pt_rot`, `pt_rot_around`, `pt_dot`, `pt_cross`, `pt_orient`), and bbox helpers (`bbox_valid`, `bbox_perim`, `bbox_center`, `bbox_half`, `bbox_from_pts_stride`, `bbox_contains`, `bbox_contains_bbox`, `bbox_intersects`, `bbox_pad`, `bbox_shift`, `bbox_dist2`). |
+| `src/geom/bvh.{h,c}` | `struct bvh`, `bvh_node`, `bvh_init`, `bvh_insert`, `bvh_update`, `bvh_remove`, `bvh_shift`, `bvh_query_*`, `bvh_validate` | Pool-backed dynamic 2D AABB tree with fat vs. tight AABBs, `2x` velocity prediction, SAH half-perimeter branch-and-bound insertion, single-rotation height balancing, and zero-alloc stack queries (`pt`, `bbox`, `radius`, `nearest`). |
 | `src/geom/util.c` | `geom_norm_*`, `geom_ray_cross_x`, `geom_ring_*`, `geom_segs_*`, `geom_pt_in_tri*`, `geom_arc_steps` | Internal shared math/predicate/ring utilities: normalization frames, half-open ray crossings, multi-slab interior-point probing, even-odd ring classification, segment/triangle predicates, and sagitta arc step sizing. |
 | `src/geom/mesh.{h,c}` | `struct mesh`, `struct mesh_vert`, `struct mesh_tile`, `mesh_free`, `mesh_clear`, `mesh_uv` | Unified 32-byte CPU triangle mesh (`verts`, `elems`, `edge_aa`) with `mesh_uv()` planar `[0..1]` bbox and rotated repeating world-space tile UV projection. |
 | `src/geom/curve.{h,c}` | `curve_bulge_to`, `curve_quad_to`, `curve_cubic_to`, `curve_catmull_rom`, `curve_ellipse`, `curve_*_split` | Iterative adaptive curve flattening with sagitta tolerance <= `tol`, Catmull-Rom spline conversion, ellipse tessellation, and exact parameter `t` splitters. |
@@ -24,6 +25,6 @@
 
 ## Testing & Fuzzing
 
-Tested via `test/geom_test.c` (`make test-geom`), covering types, curve flattening, path extrusion, polygon queries, triangulation, boolean operations, and visibility polygons, including PRNG/AFL++ fuzz suites (`curve_fuzz`, `path_fuzz`, `tri_fuzz`, `bool_fuzz`, `vis_fuzz`).
+Tested via `test/geom_test.c` (`make test-geom`), covering types, dynamic BVH, curve flattening, path extrusion, polygon queries, triangulation, boolean operations, and visibility polygons, including PRNG/AFL++ fuzz suites (`bvh_fuzz`, `curve_fuzz`, `path_fuzz`, `tri_fuzz`, `bool_fuzz`, `vis_fuzz`).
 
 See visual references in [`../algos/index.html`](../algos/index.html).

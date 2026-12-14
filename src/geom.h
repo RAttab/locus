@@ -9,6 +9,7 @@
 #include "utils.h"
 
 #include "geom/types.h"
+#include "geom/bvh.h"
 #include "geom/mesh.h"
 #include "geom/curve.h"
 #include "geom/path.h"
