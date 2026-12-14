@@ -63,7 +63,7 @@ Read only what your task requires:
 
 - [`src/geom.md`](src/geom.md) — 2D geometry primitives, curves, offset paths, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
-- [`src/editor.md`](src/editor.md) — Hierarchical 32-bit `coord` world space, `coord_scale` zoom, and map model.
+- [`src/map.md`](src/map.md) — Map domain module.
 - [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search, sharded WebP disk cache, and GPU LRU.
 - [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, `?` shortcut modal, and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.

@@ -4,7 +4,6 @@
 */
 
 #include "engine.h"
-#include "editor.h"
 #include "ux.h"
 
 #include <glad/gl.h>

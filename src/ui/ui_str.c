@@ -80,16 +80,3 @@ struct strbuf *ui_str_buf(struct ui_str *s)
     return &s->buf;
 }
 
-void ui_str_set_coord(struct ui_str *s, struct coord val)
-{
-    struct strbuf *buf = ui_str_buf(s);
-    if (coord_is_nil(val)) {
-        strbuf_set(buf, str_lit("nil"));
-        return;
-    }
-
-    strbuf_clear(buf);
-    char *dst = strbuf_grow_tail(buf, coord_str_len);
-    size_t n = coord_str(val, dst, coord_str_len);
-    strbuf_commit(buf, n);
-}

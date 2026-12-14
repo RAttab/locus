@@ -1,5 +1,5 @@
-/* editor.h
-   Remi Attab (remi.attab@gmail.com), 29 Oct 2023
+/* map.h
+   Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
 
@@ -7,5 +7,4 @@
 
 #include "common.h"
 #include "utils.h"
-
-#include "editor/coord.h"
+#include "geom.h"

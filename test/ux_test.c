@@ -7,7 +7,7 @@
 
 #include "utils.h"
 #include "engine.h"
-#include "editor.h"
+#include "map.h"
 #include "ui.h"
 #include "assets.h"
 #include "ux.h"

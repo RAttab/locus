@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Map — Grid World Space, Document Model & History
 
-- **`[hydrogen]` Retire legacy `editor/coord` & rename module `editor` → `map`**:
-  - Delete `src/editor.h`, `src/editor.c`, `src/editor/coord.{h,c}`,
-    `src/editor.md`, and `ui_str_set_coord()`, decouple `ui` and `engine` from
-    `editor.h`, scaffold `src/map.{h,c}`, and update `Makefile` (`OBJECTS_LOCUS`)
-    and `locus`/`ux_test` includes.
 - **`[neon]` Grid math, presets & core map document (`map/types`, `map/grid`, `map/doc`, `map/cfg`)**:
   - Implement tagged `map_id`, square/pointy-hex/flat-hex transforms & snapping,
     ANSI/ISO/VTT presets, ordered Levels, 10-slot height-class Layers

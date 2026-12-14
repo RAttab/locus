@@ -42,14 +42,8 @@ static void t_str_cow_and_setters(void)
     expect(s.owned);
     expect_str_eq(strbuf_cstr(buf), "init");
 
-    ui_str_set_coord(&s, coord_nil());
-    expect_str_eq(strbuf_cstr(&s.buf), "nil");
-
-    struct coord c = make_coord(12, -34);
-    char exp[coord_str_len + 1] = {0};
-    coord_str(c, exp, coord_str_len);
-    ui_str_set_coord(&s, c);
-    expect_str_eq(strbuf_cstr(&s.buf), exp);
+    strbuf_set(buf, str_lit("modified"));
+    expect_str_eq(strbuf_cstr(&s.buf), "modified");
 
     ui_str_free(&s);
     expect(!s.owned);
