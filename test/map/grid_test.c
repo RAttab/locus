@@ -246,7 +246,15 @@ static void t_grid_pixel_dim(void)
     expect_eq(pw, 0U);
     expect_eq(ph, 0U);
 
-    // Zero dims fail cleanly even with nullptr outs.
+    // Zero dims fail cleanly even with nullptr outs; single nullptr out param works.
+    expect(!map_grid_pixel_dim(&g, &pw, nullptr));
+    expect_eq(pw, 0U);
+    g = map_grid_from_preset(map_preset_a4);
+    expect(map_grid_pixel_dim(&g, &pw, nullptr));
+    expect_eq(pw, 8U * 70U);
+    expect(map_grid_pixel_dim(&g, nullptr, &ph));
+    expect_eq(ph, 11U * 70U);
+
     g.w = 0;
     expect(!map_grid_pixel_dim(&g, nullptr, nullptr));
 }
@@ -384,11 +392,21 @@ static void t_grid_extreme_and_nonfinite(void)
 
         struct map_cell huge = map_grid_pt_to_cell(&g, make_pt(1e308, -1e308));
         expect(pt_finite(map_grid_cell_center(&g, huge)));
+        if (g.kind == map_grid_square) {
+            expect_eq(huge.col, INT32_MAX);
+            expect_eq(huge.row, INT32_MIN);
+        }
         struct strbuf fmt = {0};
         map_grid_fmt_pt(&g, make_pt(1e18, -1e18), &fmt);
         expect(fmt.len > 0);
         strbuf_free(&fmt);
     }
+
+    // Exact INT32_MIN / INT32_MAX clamping in axial/offset shifts and square coords.
+    expect_eq(map_axial_to_cell(map_grid_hex_pointy, make_map_axial(INT32_MAX, 10)).col, INT32_MAX);
+    expect_eq(map_axial_to_cell(map_grid_hex_pointy, make_map_axial(INT32_MIN, -10)).col, INT32_MIN);
+    expect_eq(map_cell_to_axial(map_grid_hex_flat, make_map_cell(10, INT32_MIN)).r, INT32_MIN);
+    expect_eq(map_cell_to_axial(map_grid_hex_flat, make_map_cell(-10, INT32_MAX)).r, INT32_MAX);
 }
 
 static void t_grid_snap_square_and_hex(void)
@@ -405,6 +423,12 @@ static void t_grid_snap_square_and_hex(void)
     gs.snap_div = map_snap_quarter;
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.14, -1.62)), make_pt(2.25, -1.5), 1e-12);
+    grid_check_pt_near(test_loc_here(),
+            map_grid_snap(&gs, make_pt(1e308, -1e308)), make_pt(1e308, -1e308), 0.0);
+
+    gs.snap_div = 0;
+    grid_check_pt_near(test_loc_here(),
+            map_grid_snap(&gs, make_pt(2.3, -1.6)), make_pt(2.0, -2.0), 1e-12);
 
     struct map_grid gp = map_grid_default();
     gp.kind = map_grid_hex_pointy;

@@ -99,6 +99,10 @@ static inline struct bbox make_bbox(double x0, double y0, double x1, double y1)
 
 static inline struct bbox bbox_nil(void) { return make_bbox(0.0, 0.0, 0.0, 0.0); }
 static inline struct bbox bbox_from_pt(struct pt p) { return make_bbox(p.x, p.y, p.x, p.y); }
+static inline bool bbox_eq(struct bbox a, struct bbox b)
+{
+    return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1;
+}
 static inline bool bbox_is_nil(struct bbox r)
 {
     return r.x0 == 0.0 && r.y0 == 0.0 && r.x1 == 0.0 && r.y1 == 0.0;

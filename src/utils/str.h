@@ -327,6 +327,7 @@ uint32_t str_utf8_decode(const char **it, const char *end);
 size_t str_utf8_encode(uint32_t cp, char out[4]);
 size_t str_utf8_prev(struct str s, size_t pos);
 size_t str_utf8_next(struct str s, size_t pos);
+[[nodiscard]] struct str str_utf8_trunc(struct str s, size_t max_bytes);
 size_t strbuf_push_utf8(struct strbuf *, uint32_t cp);
 size_t strbuf_insert_utf8(struct strbuf *, size_t pos, uint32_t cp);
 

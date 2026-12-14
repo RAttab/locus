@@ -12,26 +12,22 @@
 static constexpr double map_hex_r = 0.577350269189625764509148780501957456;
 static constexpr double map_hex_two_inv_sqrt3 = 2.0 * map_hex_r;
 
-#define map_grid_str_init(lit) { .str = ("" lit), .len = sizeof("" lit) - 1 }
-
 static const struct map_preset map_presets[] = {
-    { map_preset_a4,          map_grid_str_init("a4"),          map_grid_str_init("A4 (8x11)"),           8,  11,  70 },
-    { map_preset_a3,          map_grid_str_init("a3"),          map_grid_str_init("A3 (11x16)"),         11,  16,  70 },
-    { map_preset_a2,          map_grid_str_init("a2"),          map_grid_str_init("A2 (16x23)"),         16,  23,  70 },
-    { map_preset_a1,          map_grid_str_init("a1"),          map_grid_str_init("A1 (23x33)"),         23,  33,  70 },
-    { map_preset_letter,      map_grid_str_init("letter"),      map_grid_str_init("Letter (8x10)"),       8,  10,  70 },
-    { map_preset_tabloid,     map_grid_str_init("tabloid"),     map_grid_str_init("Tabloid (11x17)"),    11,  17,  70 },
-    { map_preset_ansi_c,      map_grid_str_init("ansi_c"),      map_grid_str_init("ANSI C (18x24)"),     18,  24,  70 },
-    { map_preset_ansi_d,      map_grid_str_init("ansi_d"),      map_grid_str_init("ANSI D (24x36)"),     24,  36,  70 },
-    { map_preset_ansi_e,      map_grid_str_init("ansi_e"),      map_grid_str_init("ANSI E (36x48)"),     36,  48,  70 },
-    { map_preset_vtt_small,   map_grid_str_init("vtt_small"),   map_grid_str_init("VTT Small (20x20)"),  20,  20,  70 },
-    { map_preset_vtt_medium,  map_grid_str_init("vtt_medium"),  map_grid_str_init("VTT Medium (30x30)"), 30,  30, 100 },
-    { map_preset_vtt_large,   map_grid_str_init("vtt_large"),   map_grid_str_init("VTT Large (40x40)"),  40,  40, 140 },
-    { map_preset_vtt_dungeon, map_grid_str_init("vtt_dungeon"), map_grid_str_init("VTT Dungeon (48x32)"),48,  32, 100 },
+    { map_preset_a4,          str_lit("a4"),          str_lit("A4 (8x11)"),           8,  11,  70 },
+    { map_preset_a3,          str_lit("a3"),          str_lit("A3 (11x16)"),         11,  16,  70 },
+    { map_preset_a2,          str_lit("a2"),          str_lit("A2 (16x23)"),         16,  23,  70 },
+    { map_preset_a1,          str_lit("a1"),          str_lit("A1 (23x33)"),         23,  33,  70 },
+    { map_preset_letter,      str_lit("letter"),      str_lit("Letter (8x10)"),       8,  10,  70 },
+    { map_preset_tabloid,     str_lit("tabloid"),     str_lit("Tabloid (11x17)"),    11,  17,  70 },
+    { map_preset_ansi_c,      str_lit("ansi_c"),      str_lit("ANSI C (18x24)"),     18,  24,  70 },
+    { map_preset_ansi_d,      str_lit("ansi_d"),      str_lit("ANSI D (24x36)"),     24,  36,  70 },
+    { map_preset_ansi_e,      str_lit("ansi_e"),      str_lit("ANSI E (36x48)"),     36,  48,  70 },
+    { map_preset_vtt_small,   str_lit("vtt_small"),   str_lit("VTT Small (20x20)"),  20,  20,  70 },
+    { map_preset_vtt_medium,  str_lit("vtt_medium"),  str_lit("VTT Medium (30x30)"), 30,  30, 100 },
+    { map_preset_vtt_large,   str_lit("vtt_large"),   str_lit("VTT Large (40x40)"),  40,  40, 140 },
+    { map_preset_vtt_dungeon, str_lit("vtt_dungeon"), str_lit("VTT Dungeon (48x32)"),48,  32, 100 },
 };
 static_assert(array_len(map_presets) == map_preset_len - 1);
-
-#undef map_grid_str_init
 
 size_t map_preset_count(void)
 {
@@ -179,23 +175,22 @@ enum map_grid_line map_grid_line_parse(struct str s)
 
 static int32_t map_grid_clamp_i32_i64(int64_t v)
 {
-    if (v >= INT32_MAX) return INT32_MAX;
-    if (v <= INT32_MIN) return INT32_MIN;
-    return (int32_t) v;
+    return (int32_t) locus_bound(v, (int64_t) INT32_MIN, (int64_t) INT32_MAX);
 }
 
 static int32_t map_grid_clamp_i32_f64(double v)
 {
     if (isnan(v)) return 0;
-    if (v >= (double) INT32_MAX) return INT32_MAX;
-    if (v <= (double) INT32_MIN) return INT32_MIN;
-    return (int32_t) v;
+    return (int32_t) locus_bound(v, (double) INT32_MIN, (double) INT32_MAX);
 }
 
+// Cube-coordinate rounding (Amit Patel, Red Blob Games, "Hexagonal Grids"):
+// snaps fractional (q, r, s) to nearest integer axial cell by resetting the
+// component with the largest rounding residual so q + r + s = 0 holds.
 static struct map_axial map_grid_cube_round(double q_f, double r_f)
 {
     double s_f = -q_f - r_f;
-    if (!isfinite(q_f) || !isfinite(r_f) || !isfinite(s_f))
+    if (!f64_all_finite(q_f, r_f, s_f))
         return make_map_axial(map_grid_clamp_i32_f64(q_f), map_grid_clamp_i32_f64(r_f));
 
     double rq = round(q_f);
@@ -216,8 +211,7 @@ struct map_cell map_axial_to_cell(enum map_grid_kind kind, struct map_axial ax)
 {
     switch (kind)
     {
-    case map_grid_square:
-        return make_map_cell(ax.q, ax.r);
+    case map_grid_square: { return make_map_cell(ax.q, ax.r); }
 
     // odd-r: use bitwise (r & 1) rather than (r % 2) so negative odd rows shift right.
     case map_grid_hex_pointy: {
@@ -231,9 +225,7 @@ struct map_cell map_axial_to_cell(enum map_grid_kind kind, struct map_axial ax)
         return make_map_cell(ax.q, map_grid_clamp_i32_i64((int64_t) ax.r + shift));
     }
 
-    default:
-        assert(false);
-        return make_map_cell(0, 0);
+    default: { assert(false); return make_map_cell(0, 0); }
     }
 }
 
@@ -241,8 +233,7 @@ struct map_axial map_cell_to_axial(enum map_grid_kind kind, struct map_cell cell
 {
     switch (kind)
     {
-    case map_grid_square:
-        return make_map_axial(cell.col, cell.row);
+    case map_grid_square: { return make_map_axial(cell.col, cell.row); }
 
     case map_grid_hex_pointy: {
         int64_t shift = ((int64_t) cell.row - (cell.row & 1)) / 2;
@@ -254,9 +245,7 @@ struct map_axial map_cell_to_axial(enum map_grid_kind kind, struct map_cell cell
         return make_map_axial(cell.col, map_grid_clamp_i32_i64((int64_t) cell.row - shift));
     }
 
-    default:
-        assert(false);
-        return make_map_axial(0, 0);
+    default: { assert(false); return make_map_axial(0, 0); }
     }
 }
 
@@ -268,26 +257,16 @@ struct pt map_grid_axial_center(const struct map_grid *g, struct map_axial ax)
 
     switch (g->kind)
     {
-    case map_grid_square:
-        return make_pt(q + 0.5, r + 0.5);
-
-    case map_grid_hex_pointy:
-        return make_pt(0.5 + q + 0.5 * r, map_hex_r + 1.5 * map_hex_r * r);
-
-    case map_grid_hex_flat:
-        return make_pt(map_hex_r + 1.5 * map_hex_r * q, 0.5 + r + 0.5 * q);
-
-    default:
-        assert(false);
-        return pt_nil();
+    case map_grid_square:     { return make_pt(q + 0.5, r + 0.5); }
+    case map_grid_hex_pointy: { return make_pt(0.5 + q + 0.5 * r, map_hex_r + 1.5 * map_hex_r * r); }
+    case map_grid_hex_flat:   { return make_pt(map_hex_r + 1.5 * map_hex_r * q, 0.5 + r + 0.5 * q); }
+    default:                  { assert(false); return pt_nil(); }
     }
 }
 
 struct pt map_grid_cell_center(const struct map_grid *g, struct map_cell cell)
 {
     assert(g);
-    if (g->kind == map_grid_square)
-        return make_pt((double) cell.col + 0.5, (double) cell.row + 0.5);
     return map_grid_axial_center(g, map_cell_to_axial(g->kind, cell));
 }
 
@@ -298,10 +277,11 @@ struct map_axial map_grid_pt_to_axial(const struct map_grid *g, struct pt world)
 
     switch (g->kind)
     {
-    case map_grid_square:
+    case map_grid_square: {
         return make_map_axial(
                 map_grid_clamp_i32_f64(floor(world.x)),
                 map_grid_clamp_i32_f64(floor(world.y)));
+    }
 
     case map_grid_hex_pointy: {
         double px = world.x - 0.5;
@@ -319,21 +299,13 @@ struct map_axial map_grid_pt_to_axial(const struct map_grid *g, struct pt world)
         return map_grid_cube_round(q_f, r_f);
     }
 
-    default:
-        assert(false);
-        return make_map_axial(0, 0);
+    default: { assert(false); return make_map_axial(0, 0); }
     }
 }
 
 struct map_cell map_grid_pt_to_cell(const struct map_grid *g, struct pt world)
 {
     assert(g);
-    if (!pt_finite(world)) return make_map_cell(0, 0);
-    if (g->kind == map_grid_square) {
-        return make_map_cell(
-                map_grid_clamp_i32_f64(floor(world.x)),
-                map_grid_clamp_i32_f64(floor(world.y)));
-    }
     return map_axial_to_cell(g->kind, map_grid_pt_to_axial(g, world));
 }
 
@@ -417,6 +389,9 @@ static struct pt map_grid_snap_square(const struct map_grid *g, struct pt world)
     return make_pt(x, y);
 }
 
+// Testing only the containing hex's 13 points (center + 6 vertices + 6 edge
+// midpoints) is Voronoi-exact: every point inside a regular hexagon is strictly
+// closer to those 13 points than to any center/vertex/edge inside another hex.
 struct pt map_grid_snap(const struct map_grid *g, struct pt world)
 {
     assert(g);

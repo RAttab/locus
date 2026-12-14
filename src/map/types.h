@@ -76,15 +76,3 @@ void map_asset_ref_set(struct map_asset_ref *, struct str uri, uint32_t w, uint3
 void map_asset_ref_copy(struct map_asset_ref *dst, const struct map_asset_ref *src);
 void map_asset_ref_clear(struct map_asset_ref *);
 void map_asset_ref_free(struct map_asset_ref *);
-
-
-// -----------------------------------------------------------------------------
-// forward declarations
-// -----------------------------------------------------------------------------
-
-struct map_grid;
-struct map_layer_def;
-struct map_layer;
-struct map_level;
-struct map;
-struct hist_tree;

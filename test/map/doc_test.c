@@ -181,6 +181,24 @@ static void t_doc_default_layers_cfg(void)
     expect_eq(loaded.v[1].slot, 0);
     expect(!loaded.v[1].printable);
 
+    // Multibyte UTF-8 straddling map_name_max truncates cleanly at codepoint boundary.
+    char utf8_name[map_name_max + 8];
+    memset(utf8_name, 'x', sizeof(utf8_name));
+    utf8_name[map_name_max - 1] = (char) 0xC3;
+    utf8_name[map_name_max] = (char) 0xA9;
+    strbuf_setf(&dup_cfg, "(default-layers (layer (name \"%.*s\") (shadow-h 0.0)))",
+            (int) sizeof(utf8_name), utf8_name);
+    expect(map_layer_cfg_load_mem(&loaded, str_lit("<utf8>"), strbuf_str(&dup_cfg)));
+    expect_eq(loaded.v[0].name.len, map_name_max - 1);
+
+    // map_layer_def_arr_copy handles normal and self-alias copies.
+    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr copied = {0};
+    map_layer_def_arr_copy(&copied, &loaded);
+    expect_eq(copied.len, loaded.len);
+    expect_str_eq(strbuf_cstr(&copied.v[0].name), strbuf_cstr(&loaded.v[0].name));
+    map_layer_def_arr_copy(&copied, &copied);
+    expect_eq(copied.len, loaded.len);
+
     // Malformed / invalid configs fail cleanly and populate defaults as fallback.
     static const char *const bad_cfgs[] = {
         "(default-layers",
@@ -276,12 +294,23 @@ static void t_doc_levels_and_layers(void)
     expect_eq(map_level_index(m, roof_id), 0UL);
     expect_eq(map_level_index(m, cellar_id), 1UL);
     expect_eq(map_level_index(m, lvl0_id), 2UL);
+    expect(map_move_level(m, roof_id, SIZE_MAX));
+    expect_eq(map_level_index(m, roof_id), 2UL);
     expect(map_validate(m));
 
     expect(map_set_active_level(m, roof_id));
     expect(map_active_level_c(m)->id == roof_id);
     map_level_set_bg(map_active_level(m),
             str_lit("res://bg/slate.png"), 512, 512, 1.5, make_rgba(200, 210, 220, 255), true);
+    expect_near(map_active_level_c(m)->bg_scale, 1.5, 0.0);
+    map_level_set_bg(map_active_level(m),
+            str_nil(), 0, 0, -2.0, rgba_white(), false);
+    expect_eq(map_active_level_c(m)->bg.asset_id, 0ULL);
+    expect_eq(map_active_level_c(m)->bg.uri.len, 0UL);
+    expect_near(map_active_level_c(m)->bg_scale, 1.0, 0.0);
+    map_level_set_bg(map_active_level(m),
+            str_lit("res://bg/slate.png"), 512, 512, INFINITY, rgba_white(), false);
+    expect_near(map_active_level_c(m)->bg_scale, 1.0, 0.0);
     expect(map_validate(m));
 
     expect(map_del_level(m, roof_id));
@@ -322,9 +351,14 @@ static void t_doc_levels_and_layers(void)
     expect(map_layer_set_height(m, pillars_id, 0.0));
     expect(map_layer_set_name(m, pillars_id, str_lit("Columns")));
     expect(!map_layer_set_name(m, pillars_id, str_nil()));
+    struct map_layer *pillars_p = map_layer(m, pillars_id, nullptr);
+    expect(map_layer_set_name(m, pillars_id, str_head(strbuf_str(&pillars_p->name), 3)));
+    expect_str_eq(strbuf_cstr(&pillars_p->name), "Col");
 
     expect(map_move_layer(m, pillars_id, 0));
     expect_eq(map_layer_index(lvl, pillars_id), 0UL);
+    expect(map_move_layer(m, pillars_id, SIZE_MAX));
+    expect_eq(map_layer_index(lvl, pillars_id), lvl->layers.len - 1);
     expect(map_set_active_level(m, lvl0_id));
     expect(map_set_active_layer(m, pillars_id));
     expect(map_active_layer(m)->id == pillars_id);
@@ -338,6 +372,44 @@ static void t_doc_levels_and_layers(void)
         expect(map_del_layer(m, lvl->layers.v[lvl->layers.len - 1].id));
     expect(!map_del_layer(m, lvl->layers.v[0].id));
     expect(map_validate(m));
+
+    // map_max_layers and map_max_levels ceilings.
+    while (lvl->layers.len < map_max_layers) {
+        struct map_layer_def d = doc_make_layer_def("Extra", 0.0, 0);
+        expect_ne(map_add_layer(m, lvl0_id, &d, SIZE_MAX), map_id_nil);
+        map_layer_def_free(&d);
+    }
+    {
+        struct map_layer_def d = doc_make_layer_def("Overflow", 0.0, 0);
+        expect_eq(map_add_layer(m, lvl0_id, &d, 0), map_id_nil);
+        map_layer_def_free(&d);
+    }
+    while (m->levels.len < map_max_levels)
+        expect_ne(map_add_level(m, str_lit("Floor"), SIZE_MAX), map_id_nil);
+    expect_eq(map_add_level(m, str_lit("TooMany"), 0), map_id_nil);
+    expect(map_validate(m));
+
+    // map_alloc with {0} grid falls back to default grid and deduplicates custom layer slots.
+    struct map_layer_def custom_stack[2] = {
+        doc_make_layer_def("Base", 0.0, 3),
+        doc_make_layer_def("DupSlot", 1.0, 3),
+    };
+    locus_cleanup(doc_cleanup_map) struct map *m_def = map_alloc((struct map_opts) {
+        .default_layers = custom_stack,
+        .default_layers_len = array_len(custom_stack),
+    });
+    map_layer_def_free(&custom_stack[0]);
+    map_layer_def_free(&custom_stack[1]);
+    require_not_null(m_def);
+    expect_eq(m_def->grid.w, map_grid_default().w);
+    expect_eq(m_def->grid.h, map_grid_default().h);
+    expect_eq(m_def->grid.ppi, map_grid_default().ppi);
+    expect_eq(m_def->default_layers.len, 2UL);
+    expect_eq(m_def->default_layers.v[0].slot, 3);
+    expect_eq(m_def->default_layers.v[1].slot, 0);
+    expect_eq(m_def->levels.v[0].layers.v[0].slot, 3);
+    expect_eq(m_def->levels.v[0].layers.v[1].slot, 0);
+    expect(map_validate(m_def));
 }
 
 static void t_doc_resize_and_shift_hooks(void)
@@ -503,6 +575,15 @@ static void t_doc_hist_resize(void)
     got0 = bvh_bbox(&lvl0->spatial, n0);
     expect_mem_eq(&got0, &orig0, sizeof(orig0));
     expect(hist_validate(hist));
+    expect(map_validate(m));
+
+    // Resize revert cleanly skips deleted BVH nodes and deleted levels.
+    expect_ne(map_hist_resize(m, hist, 5, 5, 0, 0), hist_id_nil);
+    bvh_remove(&lvl0->spatial, n0);
+    expect(map_del_level(m, lvl1_id));
+    expect(hist_undo(hist, m));
+    expect_eq(m->grid.w, 20U);
+    expect_eq(m->grid.h, 20U);
     expect(map_validate(m));
 }
 

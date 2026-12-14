@@ -8,5 +8,7 @@
 #include "map/types.c"
 #include "map/grid.c"
 #include "map/history.c"
+#include "map/history_validate.c"
+#include "map/doc_cfg.c"
 #include "map/doc.c"
-#include "map/cfg.c"
+#include "map/doc_resize.c"

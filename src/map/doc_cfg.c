@@ -1,7 +1,44 @@
-/* cfg.c
+/* doc_cfg.c
    Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
+
+
+// -----------------------------------------------------------------------------
+// shared validation & layer template helpers
+// -----------------------------------------------------------------------------
+
+static bool map_valid_name(struct str name)
+{
+    return name.len > 0 && name.len <= map_name_max && !str_has_char(name, '\0');
+}
+
+static bool map_valid_height(double shadow_h)
+{
+    return !isnan(shadow_h) && shadow_h >= 0.0;
+}
+
+static uint8_t map_claim_slot(uint32_t *used_slots, uint8_t slot)
+{
+    if (!slot) return 0;
+    uint32_t bit = 1U << slot;
+    if (*used_slots & bit) return 0;
+    *used_slots |= bit;
+    return slot;
+}
+
+static struct map_layer_def map_layer_def_copy(
+        const struct map_layer_def *src, uint8_t slot)
+{
+    return (struct map_layer_def) {
+        .name = strbuf_clone(&src->name),
+        .shadow_h = src->shadow_h,
+        .slot = slot,
+        .visible = src->visible,
+        .locked = src->locked,
+        .printable = src->printable,
+    };
+}
 
 
 // -----------------------------------------------------------------------------
@@ -31,16 +68,8 @@ void map_layer_def_arr_copy(
 
     map_layer_def_arr_free(dst);
     arr_reserve(dst, src->len);
-    for (size_t i = 0; i < src->len; ++i) {
-        arr_push(dst, ((struct map_layer_def) {
-            .name = strbuf_clone(&src->v[i].name),
-            .shadow_h = src->v[i].shadow_h,
-            .slot = src->v[i].slot,
-            .visible = src->v[i].visible,
-            .locked = src->v[i].locked,
-            .printable = src->v[i].printable,
-        }));
-    }
+    for (size_t i = 0; i < src->len; ++i)
+        arr_push(dst, map_layer_def_copy(&src->v[i], src->v[i].slot));
 }
 
 void map_layer_cfg_default(map_layer_def_arr *out)
@@ -50,27 +79,27 @@ void map_layer_cfg_default(map_layer_def_arr *out)
 
     static const struct
     {
-        const char *name;
+        struct str name;
         double shadow_h;
         uint8_t slot;
         bool printable;
     } defaults[] = {
-        { "Underfloor", 0.0,      1,  true  },
-        { "Floor",      0.0,      2,  true  },
-        { "Ground",     0.0,      3,  true  },
-        { "Low Props",  0.5,      4,  true  },
-        { "Mid Props",  1.0,      5,  true  },
-        { "Tall Props", 2.5,      6,  true  },
-        { "Walls",      INFINITY, 7,  true  },
-        { "Canopy",     3.5,      8,  true  },
-        { "Labels",     0.0,      9,  true  },
-        { "GM Notes",   0.0,      10, false },
+        { str_lit("Underfloor"), 0.0,      1,  true  },
+        { str_lit("Floor"),      0.0,      2,  true  },
+        { str_lit("Ground"),     0.0,      3,  true  },
+        { str_lit("Low Props"),  0.5,      4,  true  },
+        { str_lit("Mid Props"),  1.0,      5,  true  },
+        { str_lit("Tall Props"), 2.5,      6,  true  },
+        { str_lit("Walls"),      INFINITY, 7,  true  },
+        { str_lit("Canopy"),     3.5,      8,  true  },
+        { str_lit("Labels"),     0.0,      9,  true  },
+        { str_lit("GM Notes"),   0.0,      10, false },
     };
 
     arr_reserve(out, array_len(defaults));
     for (size_t i = 0; i < array_len(defaults); ++i) {
         arr_push(out, ((struct map_layer_def) {
-            .name = strbuf_from(make_str_cstr(defaults[i].name)),
+            .name = strbuf_from(defaults[i].name),
             .shadow_h = defaults[i].shadow_h,
             .slot = defaults[i].slot,
             .visible = true,
@@ -110,15 +139,6 @@ static bool map_cfg_resolve_path(struct str *path_io, struct strbuf *resolved)
     return true;
 }
 
-static size_t map_cfg_cap_name_len(struct str name)
-{
-    if (name.len <= map_name_max) return name.len;
-    size_t len = map_name_max;
-    while (len > 0 && ((uint8_t) name.str[len] & 0xC0) == 0x80)
-        len--;
-    return len ? len : map_name_max;
-}
-
 
 // -----------------------------------------------------------------------------
 // (default-layers ...) codec
@@ -139,7 +159,7 @@ static bool map_cfg_read_shadow_h(struct reader *in, double *out_h)
 
     double val = 0.0;
     if (!reader_f64(in, &val) || !reader_close(in)) return false;
-    if (isnan(val) || val < 0.0) {
+    if (!map_valid_height(val)) {
         reader_errf(in, "shadow-h out of range: %g", val);
         return false;
     }
@@ -163,8 +183,7 @@ static bool map_cfg_read_layer(
                 reader_err(in, "invalid layer name");
                 return false;
             }
-            s.len = map_cfg_cap_name_len(s);
-            strbuf_set(&out->name, s);
+            strbuf_set(&out->name, str_utf8_trunc(s, map_name_max));
         }
         else if (str_eq(key, str_lit("shadow-h"))) {
             if (!map_cfg_read_shadow_h(in, &out->shadow_h)) return false;
@@ -198,11 +217,7 @@ static bool map_cfg_read_layer(
         return false;
     }
 
-    if (out->slot > 0) {
-        uint32_t bit = 1U << out->slot;
-        if (*used_slots & bit) out->slot = 0;
-        else *used_slots |= bit;
-    }
+    out->slot = map_claim_slot(used_slots, out->slot);
     return true;
 }
 
@@ -327,12 +342,11 @@ static bool map_cfg_validate_defs(const map_layer_def_arr *defs)
     uint32_t used_slots = 0;
     for (size_t i = 0; i < defs->len; ++i) {
         const struct map_layer_def *d = &defs->v[i];
-        struct str name = strbuf_str(&d->name);
-        if (!name.len || name.len > map_name_max || str_has_char(name, '\0')) {
+        if (!map_valid_name(strbuf_str(&d->name))) {
             errf("invalid layer name at index %zu", i);
             return false;
         }
-        if (isnan(d->shadow_h) || d->shadow_h < 0.0) {
+        if (!map_valid_height(d->shadow_h)) {
             errf("invalid shadow-h at index %zu: %g", i, d->shadow_h);
             return false;
         }
@@ -340,13 +354,9 @@ static bool map_cfg_validate_defs(const map_layer_def_arr *defs)
             errf("invalid slot at index %zu: %u", i, d->slot);
             return false;
         }
-        if (d->slot > 0) {
-            uint32_t bit = 1U << d->slot;
-            if (used_slots & bit) {
-                errf("duplicate slot %u in default layers", d->slot);
-                return false;
-            }
-            used_slots |= bit;
+        if (d->slot > 0 && !map_claim_slot(&used_slots, d->slot)) {
+            errf("duplicate slot %u in default layers", d->slot);
+            return false;
         }
     }
     return true;

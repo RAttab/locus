@@ -29,8 +29,8 @@ and GNU extensions where they reduce boilerplate or catch bugs.
     all header and source `#include`s in topological order at the `src/<mod>.h`
     and `src/<mod>.c` level.
   - **`<mod>/types.h` for cycle breaking**: Modules provide `src/<mod>/types.h`
-    (`geom/types.h`, `engine/types.h`, `assets/types.h`, `ui/types.h`, and
-    `ux/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
+    (`geom/types.h`, `map/types.h`, `engine/types.h`, `assets/types.h`,
+    `ui/types.h`, and `ux/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
     `<mod>/types.h` first, and other modules may `#include "<mod>/types.h"`
     directly to avoid cyclic umbrella-header dependencies.
 - **Internal linkage**: Because submodules share a translation unit, keep

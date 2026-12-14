@@ -24,11 +24,6 @@ extern bool bvh_empty(const struct bvh *);
 // helpers
 // -----------------------------------------------------------------------------
 
-static inline double bvh_pad_val(const struct bvh *b)
-{
-    return (b->fat_pad > 0.0 && isfinite(b->fat_pad)) ? b->fat_pad : 0.0;
-}
-
 // Quarter-perimeter (0.25 * (w + h)) never overflows to +Inf for any finite bbox
 // while remaining strictly proportional to half-perimeter SAH cost.
 static inline double bvh_qperim(struct bbox r)
@@ -66,25 +61,6 @@ static inline bool bvh_fat_bloated(struct bbox fat, struct bbox tight, double pa
 {
     // Padded zero-area point has quarter-perimeter 2.0 * pad (= 0.25 * 8 * pad).
     return bvh_qperim(fat) > 4.0 * bvh_qperim(tight) + 2.0 * pad;
-}
-
-static inline bool bvh_box_eq(struct bbox a, struct bbox b)
-{
-    return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1;
-}
-
-static inline bool bvh_box_within_r(
-        struct bbox r, struct pt p, double radius, double r2)
-{
-    double dx = p.x < r.x0 ? (r.x0 - p.x) : (p.x > r.x1 ? (p.x - r.x1) : 0.0);
-    double dy = p.y < r.y0 ? (r.y0 - p.y) : (p.y > r.y1 ? (p.y - r.y1) : 0.0);
-    if (dx > radius || dy > radius) return false;
-    if (isfinite(r2)) return dx * dx + dy * dy <= r2;
-    if (isinf(radius)) return true;
-
-    double sx = dx / radius;
-    double sy = dy / radius;
-    return sx * sx + sy * sy <= 1.0;
 }
 
 
@@ -335,7 +311,7 @@ void bvh_init(struct bvh *b)
 void bvh_init_opts(struct bvh *b, struct bvh_opts opts)
 {
     assert(b);
-    double pad = (opts.fat_pad > 0.0 && isfinite(opts.fat_pad)) ? opts.fat_pad : 0.0;
+    double pad = f64_is_pos(opts.fat_pad) ? opts.fat_pad : 0.0;
     *b = (struct bvh) { .fat_pad = pad };
 }
 
@@ -363,12 +339,12 @@ int32_t bvh_height(const struct bvh *b)
 
 bvh_node bvh_insert(struct bvh *b, struct bbox box, uint64_t val)
 {
-    assert(b);
+    assert(b && isfinite(b->fat_pad) && b->fat_pad >= 0.0);
     if (!bbox_valid(box)) return bvh_nil;
 
     bvh_node u = bvh_alloc_node(b);
     struct bvh_node_data *n = &b->pool.v[u];
-    n->box = bvh_fatten(box, bvh_pad_val(b), pt_nil());
+    n->box = bvh_fatten(box, b->fat_pad, pt_nil());
     n->tight = box;
     n->val = val;
     n->height = 0;
@@ -380,10 +356,10 @@ bvh_node bvh_insert(struct bvh *b, struct bbox box, uint64_t val)
 
 bool bvh_update(struct bvh *b, bvh_node node, struct bbox new_box)
 {
-    assert(b && bvh_valid(b, node));
+    assert(b && bvh_valid(b, node) && isfinite(b->fat_pad) && b->fat_pad >= 0.0);
     if (!bbox_valid(new_box)) return false;
 
-    double pad = bvh_pad_val(b);
+    double pad = b->fat_pad;
     struct bvh_node_data *leaf = &b->pool.v[node];
     if (bbox_contains_bbox(leaf->box, new_box) &&
         !bvh_fat_bloated(leaf->box, new_box, pad))
@@ -418,14 +394,12 @@ void bvh_remove(struct bvh *b, bvh_node node)
 bool bvh_shift(struct bvh *b, double dx, double dy)
 {
     assert(b);
-    if (!isfinite(dx) || !isfinite(dy)) return false;
+    if (!f64_all_finite(dx, dy)) return false;
     if (b->len == 0 || (dx == 0.0 && dy == 0.0)) return true;
 
     for (size_t i = 1; i < b->pool.len; ++i) {
         const struct bvh_node_data *n = &b->pool.v[i];
-        if (n->height < 0) continue;
-        if (!bbox_finite(bbox_shift(n->box, dx, dy))) return false;
-        if (n->height == 0 && !bbox_finite(bbox_shift(n->tight, dx, dy)))
+        if (n->height >= 0 && !bbox_finite(bbox_shift(n->box, dx, dy)))
             return false;
     }
 
@@ -459,204 +433,6 @@ uint64_t bvh_val(const struct bvh *b, bvh_node node)
 
 
 // -----------------------------------------------------------------------------
-// queries
-// -----------------------------------------------------------------------------
-
-enum bvh_query_kind : uint8_t
-{
-    bvh_query_kind_pt = 0,
-    bvh_query_kind_bbox,
-    bvh_query_kind_radius,
-};
-
-struct bvh_query_spec
-{
-    enum bvh_query_kind kind;
-    struct pt pt;
-    struct bbox area;
-    double radius;
-    double r2;
-};
-
-static inline bool bvh_query_match(
-        struct bbox box, const struct bvh_query_spec *q)
-{
-    switch (q->kind)
-    {
-    case bvh_query_kind_pt: { return bbox_contains(box, q->pt); }
-    case bvh_query_kind_bbox: { return bbox_intersects(box, q->area); }
-    case bvh_query_kind_radius: { return bvh_box_within_r(box, q->pt, q->radius, q->r2); }
-    default: { assert(false); return false; }
-    }
-}
-
-static size_t bvh_query_dfs(
-        const struct bvh *b, const struct bvh_query_spec *q,
-        bvh_visit_fn cb, void *ctx)
-{
-    bvh_node stack[bvh_stack_cap];
-    size_t sp = 0;
-    stack[sp++] = b->root;
-
-    size_t hits = 0;
-    while (sp > 0) {
-        bvh_node u = stack[--sp];
-        const struct bvh_node_data *n = &b->pool.v[u];
-        if (!bvh_query_match(n->box, q)) continue;
-
-        if (n->height == 0) {
-            if (!bvh_query_match(n->tight, q)) continue;
-            hits++;
-            if (cb && !cb(u, n->tight, n->val, ctx)) break;
-        }
-        else {
-            assert(sp + 2 <= bvh_stack_cap);
-            stack[sp++] = n->right;
-            stack[sp++] = n->left;
-        }
-    }
-
-    return hits;
-}
-
-size_t bvh_query_pt(const struct bvh *b, struct pt p, bvh_visit_fn cb, void *ctx)
-{
-    assert(b);
-    if (b->root == bvh_nil || !pt_finite(p)) return 0;
-    struct bvh_query_spec q = { .kind = bvh_query_kind_pt, .pt = p };
-    return bvh_query_dfs(b, &q, cb, ctx);
-}
-
-size_t bvh_query_bbox(
-        const struct bvh *b, struct bbox area, bvh_visit_fn cb, void *ctx)
-{
-    assert(b);
-    if (b->root == bvh_nil || !bbox_valid(area)) return 0;
-    struct bvh_query_spec q = { .kind = bvh_query_kind_bbox, .area = area };
-    return bvh_query_dfs(b, &q, cb, ctx);
-}
-
-size_t bvh_query_radius(
-        const struct bvh *b, struct pt center, double radius,
-        bvh_visit_fn cb, void *ctx)
-{
-    assert(b);
-    if (b->root == bvh_nil || !pt_finite(center) || isnan(radius) || radius < 0.0)
-        return 0;
-    struct bvh_query_spec q = {
-        .kind = bvh_query_kind_radius,
-        .pt = center,
-        .radius = radius,
-        .r2 = radius * radius,
-    };
-    return bvh_query_dfs(b, &q, cb, ctx);
-}
-
-struct bvh_near_item { bvh_node node; double d2; };
-
-struct bvh_near_state
-{
-    struct pt p;
-    bool found;
-    bool unbounded;
-    double max_d;
-    double limit_d2;
-    double best_d2;
-    bvh_node best_node;
-    struct bbox best_box;
-    uint64_t best_val;
-};
-
-static inline bool bvh_near_cand_ok(
-        const struct bvh_near_state *s, struct bbox box, double d2)
-{
-    if (d2 > s->best_d2) return false;
-    if (!s->found && !s->unbounded)
-        return bvh_box_within_r(box, s->p, s->max_d, s->limit_d2);
-    return true;
-}
-
-static void bvh_near_push_children(
-        const struct bvh *b, const struct bvh_near_state *s,
-        const struct bvh_node_data *n, struct bvh_near_item *stack, size_t *sp)
-{
-    bvh_node l = n->left;
-    bvh_node r = n->right;
-    double dl = bbox_dist2(b->pool.v[l].box, s->p);
-    double dr = bbox_dist2(b->pool.v[r].box, s->p);
-    bool ok_l = bvh_near_cand_ok(s, b->pool.v[l].box, dl);
-    bool ok_r = bvh_near_cand_ok(s, b->pool.v[r].box, dr);
-
-    assert(*sp + 2 <= bvh_stack_cap);
-    if (dl <= dr) {
-        if (ok_r) stack[(*sp)++] = (struct bvh_near_item) { r, dr };
-        if (ok_l) stack[(*sp)++] = (struct bvh_near_item) { l, dl };
-    }
-    else {
-        if (ok_l) stack[(*sp)++] = (struct bvh_near_item) { l, dl };
-        if (ok_r) stack[(*sp)++] = (struct bvh_near_item) { r, dr };
-    }
-}
-
-bool bvh_query_nearest(
-        const struct bvh *b, struct pt p, double max_dist,
-        bvh_node *out_node, struct bbox *out_box, uint64_t *out_val, double *out_dist2)
-{
-    assert(b);
-    if (out_node) *out_node = bvh_nil;
-    if (out_box) *out_box = bbox_nil();
-    if (out_val) *out_val = 0;
-    if (out_dist2) *out_dist2 = 0.0;
-
-    if (b->root == bvh_nil || !pt_finite(p) || isnan(max_dist)) return false;
-
-    bool unbounded = (max_dist < 0.0 || isinf(max_dist));
-    struct bvh_near_state s = {
-        .p = p,
-        .unbounded = unbounded,
-        .max_d = unbounded ? INFINITY : max_dist,
-        .limit_d2 = unbounded ? INFINITY : (max_dist * max_dist),
-        .best_d2 = unbounded ? INFINITY : (max_dist * max_dist),
-    };
-
-    double root_d2 = bbox_dist2(b->pool.v[b->root].box, p);
-    if (!bvh_near_cand_ok(&s, b->pool.v[b->root].box, root_d2)) return false;
-
-    struct bvh_near_item stack[bvh_stack_cap];
-    size_t sp = 0;
-    stack[sp++] = (struct bvh_near_item) { b->root, root_d2 };
-
-    while (sp > 0) {
-        struct bvh_near_item it = stack[--sp];
-        const struct bvh_node_data *n = &b->pool.v[it.node];
-        if (!bvh_near_cand_ok(&s, n->box, it.d2)) continue;
-
-        if (n->height == 0) {
-            double d2 = bbox_dist2(n->tight, p);
-            if (!bvh_near_cand_ok(&s, n->tight, d2)) continue;
-            if (!s.found || d2 < s.best_d2) {
-                s.found = true;
-                s.best_d2 = d2;
-                s.best_node = it.node;
-                s.best_box = n->tight;
-                s.best_val = n->val;
-                if (s.best_d2 == 0.0) break;
-            }
-            continue;
-        }
-        bvh_near_push_children(b, &s, n, stack, &sp);
-    }
-
-    if (!s.found) return false;
-    if (out_node) *out_node = s.best_node;
-    if (out_box) *out_box = s.best_box;
-    if (out_val) *out_val = s.best_val;
-    if (out_dist2) *out_dist2 = s.best_d2;
-    return true;
-}
-
-
-// -----------------------------------------------------------------------------
 // validation
 // -----------------------------------------------------------------------------
 
@@ -673,7 +449,7 @@ static bool bvh_validate_internal(
     if (abs(l->height - r->height) > 1) return false;
     if (n->height != 1 + locus_max(l->height, r->height)) return false;
 
-    return bvh_box_eq(n->box, bbox_union(l->box, r->box));
+    return bbox_eq(n->box, bbox_union(l->box, r->box));
 }
 
 static bool bvh_validate_tree(const struct bvh *b, size_t *out_active)

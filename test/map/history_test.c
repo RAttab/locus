@@ -376,6 +376,49 @@ static void t_history_transactions(void)
     expect_eq(doc.v[0], 31);
     expect_eq(hist_count(t), 3UL);
     expect(hist_validate(t));
+
+    // Abort when no tx is active is a safe no-op.
+    hist_tx_abort(t, &doc);
+    expect(!hist_in_tx(t));
+    expect_eq(doc.v[0], 31);
+
+    // Intra-node multi-cmd rollback in hist_step_up and hist_step_down.
+    struct history_cmd *mc0 = history_make_cmd(&doc, history_cmd_add, 1, 10, 10);
+    struct history_cmd *mc1 = history_make_cmd(&doc, history_cmd_add, 1, 20, 10);
+    struct history_cmd *mc2 = history_make_cmd(&doc, history_cmd_add, 1, 30, 10);
+    hist_tx_begin(t, str_lit("Multi"));
+    (void) hist_push(t, &doc, &history_ops_fixed, mc0, (struct hist_push_opts) { .mem_bytes = 10 });
+    (void) hist_push(t, &doc, &history_ops_fixed, mc1, (struct hist_push_opts) { .mem_bytes = 10 });
+    (void) hist_push(t, &doc, &history_ops_fixed, mc2, (struct hist_push_opts) { .mem_bytes = 10 });
+    hist_id multi_id = hist_tx_end(t, 0);
+    expect_eq(doc.v[1], 60);
+
+    mc1->fail_revert = true;
+    expect(!hist_undo(t, &doc));
+    expect_eq(hist_current(t), multi_id);
+    expect_eq(doc.v[1], 60); // mc2 was re-applied cleanly when mc1 revert failed.
+    mc1->fail_revert = false;
+
+    expect(hist_undo(t, &doc));
+    expect_eq(doc.v[1], 0);
+    mc1->fail_apply = true;
+    expect(!hist_redo(t, &doc));
+    expect_ne(hist_current(t), multi_id);
+    expect_eq(doc.v[1], 0); // mc0 was reverted cleanly when mc1 apply failed.
+    mc1->fail_apply = false;
+
+    // hist_clear while tx.depth > 0 discards pending tx cmds cleanly.
+    hist_tx_begin(t, str_lit("PendingClear"));
+    (void) hist_push(t, &doc, &history_ops_fixed,
+            history_make_cmd(&doc, history_cmd_add, 2, 5, 10),
+            (struct hist_push_opts) { .mem_bytes = 10 });
+    expect(hist_in_tx(t));
+    hist_clear(t, str_lit("Cleared"));
+    expect(!hist_in_tx(t));
+    expect_eq(hist_count(t), 1UL);
+    expect_eq(hist_total_bytes(t), 0UL);
+    expect(hist_validate(t));
+    expect_eq(doc.freed_cmds, doc.alloc_cmds);
 }
 
 static void t_history_branching_and_jump(void)
@@ -468,6 +511,19 @@ static void t_history_branching_and_jump(void)
     expect(!hist_jump(t, &doc, r));
     expect_eq(hist_current(t), h);
     expect_eq(doc.v[3], 1);
+    bad_rev->fail_revert = false;
+
+    // Multi-step downward failure in hist_jump stops at failing step leaving prior step applied.
+    expect(hist_jump(t, &doc, a));
+    struct history_cmd *j1 = history_make_cmd(&doc, history_cmd_add, 3, 7, 10);
+    struct history_cmd *j2 = history_make_cmd(&doc, history_cmd_add, 3, 11, 10);
+    hist_id j1_id = hist_push(t, &doc, &history_ops_fixed, j1, (struct hist_push_opts) { .mem_bytes = 10 });
+    hist_id j2_id = hist_push(t, &doc, &history_ops_fixed, j2, (struct hist_push_opts) { .mem_bytes = 10 });
+    expect(hist_jump(t, &doc, c));
+    j2->fail_apply = true;
+    expect(!hist_jump(t, &doc, j2_id));
+    expect_eq(hist_current(t), j1_id);
+    expect_eq(doc.v[3], 7);
     expect(hist_validate(t));
 }
 

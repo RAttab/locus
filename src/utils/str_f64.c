@@ -375,6 +375,9 @@ struct f64_bounds
 
 struct f64_dec { uint64_t digits; int32_t exp; };
 
+// Fixed-point log approximations (exact across all binary64 exponents |e| <= 1076):
+//   1217359 / 2^19 ~= log2(5),  78913 / 2^18 ~= log10(2),  732923 / 2^20 ~= log10(5).
+// See algos/ryu.html#pow5.
 static inline uint32_t f64_pow5_bits(int32_t e) { return (((uint32_t) e * 1217359U) >> 19) + 1U; }
 static inline int32_t f64_log10_pow2(int32_t e) { return (int32_t) (((uint32_t) e * 78913U) >> 18); }
 static inline int32_t f64_log10_pow5(int32_t e) { return (int32_t) (((uint32_t) e * 732923U) >> 20); }
@@ -415,6 +418,8 @@ static struct f64_bounds f64_bounds_pos_e2(
         .e10 = q,
         .accept_bounds = accept_bounds,
     };
+    // 5^22 > 2^55, so <= 55-bit mantissas can only be divisible by 5^q for q <= 21
+    // (needed for exact decimal-boundary tie detection; see algos/ryu.html#trimming).
     if (q <= 21) {
         uint32_t uq = (uint32_t) q;
         if (mv % 5ULL == 0) b.vr_tz = f64_multiple_of_pow5(mv, uq);
@@ -445,12 +450,15 @@ static struct f64_bounds f64_bounds_neg_e2(
         if (accept_bounds) b.vm_tz = (mm_shift == 1);
         else b.vp -= 1ULL;
     }
+    // mv has at most 55 bits; q < 63 bounds exact 2^(q - 1) trailing-zero checks.
     else if (q < 63) {
         b.vr_tz = f64_multiple_of_pow2(mv, (uint32_t) (q - 1));
     }
     return b;
 }
 
+// Boundary-aware trimming: tracks exact decimal-boundary flags (vr_tz, vm_tz) so
+// halfway ties break round-to-even (algos/ryu.html#trimming).
 static struct f64_dec f64_round_trailing(struct f64_bounds b)
 {
     uint32_t removed = 0, last = 0;
@@ -483,6 +491,8 @@ static struct f64_dec f64_round_trailing(struct f64_bounds b)
     return (struct f64_dec) { .digits = b.vr + (up ? 1ULL : 0ULL), .exp = b.e10 + (int32_t) removed };
 }
 
+// Fast non-boundary trimming: skips two digits (/ 100) before single-digit / 10
+// steps whenever neither endpoint can land on an exact power-of-10 boundary.
 static struct f64_dec f64_round_general(struct f64_bounds b)
 {
     uint32_t removed = 0;
@@ -522,12 +532,6 @@ static uint32_t f64_decimal_len(uint64_t v)
     uint32_t len = 1U;
     while (v >= 10ULL) { v /= 10ULL; len++; }
     return len;
-}
-
-static void f64_unpack_digits(uint64_t v, char *out, uint32_t olen)
-{
-    for (uint32_t i = olen; i-- > 0; v /= 10ULL)
-        out[i] = (char) ('0' + (v % 10ULL));
 }
 
 static size_t f64_write_fixed(
@@ -594,10 +598,11 @@ static size_t f64_format_finite(
 
     uint32_t olen = f64_decimal_len(dec.digits);
     char dig[24] = {0};
-    f64_unpack_digits(dec.digits, dig, olen);
+    (void) str_utoa(dec.digits, dig, olen);
 
     size_t pos = 0;
     if (sign) out[pos++] = '-';
+    // Fixed decimal for scientific exponent kk in [-4, 17); scientific otherwise (algos/ryu.html#formatting).
     int32_t kk = dec.exp + (int32_t) olen - 1;
     if (kk >= -4 && kk < 17) return f64_write_fixed(out, pos, dig, olen, dec.exp, kk);
     return f64_write_sci(out, pos, dig, olen, kk);
@@ -617,9 +622,11 @@ size_t str_fmt_f64(double val, char *dst, size_t len)
     char tmp[str_f64_cap] = {0};
     size_t full_len = 0;
     if (ieee_exp == 0x7FFU) {
-        const char *lit = ieee_mant ? "nan" : (sign ? "-inf" : "inf");
-        full_len = strlen(lit);
-        memcpy(tmp, lit, full_len);
+        struct str lit = ieee_mant
+            ? str_lit("nan")
+            : (sign ? str_lit("-inf") : str_lit("inf"));
+        full_len = lit.len;
+        memcpy(tmp, lit.str, lit.len);
     }
     else if (ieee_exp == 0 && ieee_mant == 0) {
         if (sign) { tmp[0] = '-'; tmp[1] = '0'; full_len = 2; }
@@ -651,6 +658,7 @@ const char *strbuf_f64(struct strbuf *buf, double val)
 
 static pthread_once_t str_f64_locale_once = PTHREAD_ONCE_INIT;
 static locale_t str_f64_c_locale = (locale_t) 0;
+static locus_atomic bool str_f64_locale_closed = false;
 
 static void str_f64_init_locale(void)
 {
@@ -660,6 +668,7 @@ static void str_f64_init_locale(void)
 
 [[gnu::destructor]] static void str_f64_fini_locale(void)
 {
+    atomic_store_explicit(&str_f64_locale_closed, true, memory_order_release);
     if (str_f64_c_locale != (locale_t) 0) {
         freelocale(str_f64_c_locale);
         str_f64_c_locale = (locale_t) 0;
@@ -690,9 +699,21 @@ bool str_parse_f64(struct str src, double *dst)
         cstr = strbuf_cstr(&heap);
     }
 
-    pthread_once(&str_f64_locale_once, str_f64_init_locale);
+    locale_t oneshot = (locale_t) 0;
+    locale_t loc = (locale_t) 0;
+    if (atomic_load_explicit(&str_f64_locale_closed, memory_order_acquire)) {
+        oneshot = newlocale(LC_NUMERIC_MASK, "C", (locale_t) 0);
+        assert(oneshot != (locale_t) 0);
+        loc = oneshot;
+    }
+    else {
+        pthread_once(&str_f64_locale_once, str_f64_init_locale);
+        loc = str_f64_c_locale;
+    }
+
     char *end = nullptr;
-    double val = strtod_l(cstr, &end, str_f64_c_locale);
+    double val = strtod_l(cstr, &end, loc);
+    if (oneshot != (locale_t) 0) freelocale(oneshot);
     if (end != cstr + src.len || !isfinite(val)) return false;
 
     *dst = val;

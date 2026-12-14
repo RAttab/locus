@@ -113,6 +113,8 @@ static void t_bvh_empty_and_lifecycle(void)
     expect_near(b.fat_pad, 0.0, 0.0);
     bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = NAN });
     expect_near(b.fat_pad, 0.0, 0.0);
+    bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = INFINITY });
+    expect_near(b.fat_pad, 0.0, 0.0);
     bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = 1.5 });
     expect_near(b.fat_pad, 1.5, 0.0);
     bvh_free(&b);
@@ -257,11 +259,15 @@ static void t_bvh_queries_and_nearest(void)
     expect_eq(bvh_query_radius(&b, make_pt(3.0, 3.0), 0.0, nullptr, nullptr), 2UL);
     expect_eq(bvh_query_radius(&b, make_pt(0.0, 0.0), INFINITY, nullptr, nullptr), 4UL);
 
-    // Early-stop callback stops after visiting `limit` leaves.
-    locus_cleanup(arr_cleanup) arr(struct bvh_test_hit) dummy = {0};
-    (void) dummy;
+    // Early-stop callback stops after visiting `limit` leaves across pt, bbox, radius.
     struct bvh_test_collect col = { .limit = 1 };
     expect_eq(bvh_query_pt(&b, make_pt(3.0, 3.0), bvh_test_collect_cb, &col), 1UL);
+    expect_eq(col.hits.len, 1UL);
+    arr_clear(&col.hits);
+    expect_eq(bvh_query_bbox(&b, make_bbox(0.0, 0.0, 5.0, 5.0), bvh_test_collect_cb, &col), 1UL);
+    expect_eq(col.hits.len, 1UL);
+    arr_clear(&col.hits);
+    expect_eq(bvh_query_radius(&b, make_pt(3.0, 3.0), 5.0, bvh_test_collect_cb, &col), 1UL);
     expect_eq(col.hits.len, 1UL);
     arr_free(&col.hits);
 
@@ -291,6 +297,56 @@ static void t_bvh_queries_and_nearest(void)
 
     expect(!bvh_query_nearest(&b, make_pt(8.0, 1.0), NAN, &out_n, &out_b, &out_v, &out_d2));
     expect_eq(out_n, bvh_nil);
+}
+
+static void t_bvh_extreme_radius_and_nearest(void)
+{
+    // Subnormal r^2 underflow (r = 1e-200) and overflow (r = 1e200) in radius queries.
+    {
+        locus_cleanup(bvh_free) struct bvh b = {0};
+        bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = 0.0 });
+        bvh_node origin = bvh_insert(&b, make_bbox(0.0, 0.0, 0.0, 0.0), 1);
+        require(origin != bvh_nil);
+
+        expect_eq(bvh_query_radius(&b, make_pt(0.8e-200, 0.8e-200), 1e-200, nullptr, nullptr), 0UL);
+        expect_eq(bvh_query_radius(&b, make_pt(0.6e-200, 0.6e-200), 1e-200, nullptr, nullptr), 1UL);
+        expect_eq(bvh_query_radius(&b, make_pt(0.8e200, 0.8e200), 1e200, nullptr, nullptr), 0UL);
+        expect_eq(bvh_query_radius(&b, make_pt(0.6e200, 0.6e200), 1e200, nullptr, nullptr), 1UL);
+    }
+
+    // Distance^2 overflow (> sqrt(DBL_MAX)): 1e160 must beat 1e200 regardless of tree order.
+    for (int order = 0; order < 2; ++order) {
+        locus_cleanup(bvh_free) struct bvh b = {0};
+        bvh_init_opts(&b, (struct bvh_opts) { .fat_pad = 0.0 });
+        bvh_node n160 = bvh_nil, n200 = bvh_nil;
+        if (order == 0) {
+            n200 = bvh_insert(&b, make_bbox(1e200, 0.0, 1e200, 0.0), 200);
+            n160 = bvh_insert(&b, make_bbox(1e160, 0.0, 1e160, 0.0), 160);
+        }
+        else {
+            n160 = bvh_insert(&b, make_bbox(1e160, 0.0, 1e160, 0.0), 160);
+            n200 = bvh_insert(&b, make_bbox(1e200, 0.0, 1e200, 0.0), 200);
+        }
+        (void) n200;
+
+        bvh_node got_n = bvh_nil;
+        uint64_t got_v = 0;
+        double got_d2 = 0.0;
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
+        expect_eq(got_n, n160);
+        expect_eq(got_v, 160ULL);
+        expect(isinf(got_d2) && got_d2 > 0.0);
+
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), 1e180, &got_n, nullptr, &got_v, &got_d2));
+        expect_eq(got_n, n160);
+        expect(!bvh_query_nearest(&b, make_pt(0.0, 0.0), 1e150, &got_n, nullptr, &got_v, &got_d2));
+
+        // Finite distance leaf always beats overflowed +INFINITY leaves.
+        bvh_node nfin = bvh_insert(&b, make_bbox(10.0, 0.0, 10.0, 0.0), 10);
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
+        expect_eq(got_n, nfin);
+        expect_near(got_d2, 100.0, 1e-12);
+    }
 }
 
 static void t_bvh_clear_and_freelist(void)
@@ -570,6 +626,7 @@ static const struct test_case bvh_tests[] = {
     test_case(bvh_update_fat_and_tight),
     test_case(bvh_shift_cases),
     test_case(bvh_queries_and_nearest),
+    test_case(bvh_extreme_radius_and_nearest),
     test_case(bvh_clear_and_freelist),
     test_fuzz_case(bvh_fuzz),
 };

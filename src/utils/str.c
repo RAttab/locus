@@ -533,6 +533,18 @@ size_t str_utf8_next(struct str s, size_t pos)
     return pos;
 }
 
+struct str str_utf8_trunc(struct str s, size_t max_bytes)
+{
+    if (s.len <= max_bytes) return s;
+    size_t len = max_bytes;
+    if (((uint8_t) s.str[len] & 0xC0) == 0x80) {
+        len = str_utf8_prev(s, len);
+        if (len == 0 && ((uint8_t) s.str[0] & 0xC0) == 0x80)
+            len = max_bytes;
+    }
+    return make_str(s.str, len);
+}
+
 // -----------------------------------------------------------------------------
 // rowcol
 // -----------------------------------------------------------------------------

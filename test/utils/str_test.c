@@ -1319,6 +1319,37 @@ static void t_str_utf8_step(void)
     expect_eq(str_utf8_prev(s, 0), 0U);
 }
 
+static void t_str_utf8_trunc(void)
+{
+    expect(str_is_nil(str_utf8_trunc(str_nil(), 8)));
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("abcdef"), 3), "abc", 3);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("abcdef"), 6), "abcdef", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("abcdef"), 10), "abcdef", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("abcdef"), 0), "", 0);
+
+    // Multi-byte boundaries across "aé€😀" (offsets 0, 1, 3, 6, 10).
+    const struct str s = str_lit("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 0), "", 0);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 1), "a", 1);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 2), "a", 1);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 3), "a\xC3\xA9", 3);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 4), "a\xC3\xA9", 3);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 5), "a\xC3\xA9", 3);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 6), "a\xC3\xA9\xE2\x82\xAC", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 7), "a\xC3\xA9\xE2\x82\xAC", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 8), "a\xC3\xA9\xE2\x82\xAC", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 9), "a\xC3\xA9\xE2\x82\xAC", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 10), s.str, 10);
+
+    // Leading 2-byte char truncated below its length yields empty string, not broken byte.
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("\xC3\xA9"), 1), "", 0);
+
+    // Leading stray continuation bytes fall back to max_bytes.
+    const struct str stray = str_lit("\x80\x80\x80");
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(stray, 0), "", 0);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(stray, 2), "\x80\x80", 2);
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -2279,6 +2310,7 @@ static const struct test_case str_tests[] = {
     test_case(str_rowcol),
     test_case(str_utf8_codec),
     test_case(str_utf8_step),
+    test_case(str_utf8_trunc),
     test_case(str_helpers_ext),
     test_fuzz_case(str_fuzz),
     test_fuzz_case(str_f64_fuzz),

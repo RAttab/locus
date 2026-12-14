@@ -11,6 +11,7 @@
 // -----------------------------------------------------------------------------
 
 typedef uint64_t hist_id;
+struct hist_tree;
 constexpr hist_id hist_id_nil = 0;
 constexpr size_t hist_default_max_bytes = 256ULL * 1024ULL * 1024ULL;
 constexpr size_t hist_label_max = 128;

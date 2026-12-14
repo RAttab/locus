@@ -71,6 +71,7 @@ struct map_level
 };
 typedef arr(struct map_level) map_level_arr;
 
+struct map;
 typedef void (*map_shift_fn)(
         struct map *m, double dx, double dy, void *ctx);
 
