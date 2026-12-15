@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Dynamic AABB Tree (BVH)</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 165px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — Dynamic AABB Tree (<code>geom/bvh</code>)</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#why-bvh">1. BVH vs. Quadtree</a>
+      <a href="#layout">2. Flat Pool &amp; Node Layout</a>
+      <a href="#fat-tight">3. Fat vs. Tight AABBs</a>
+      <a href="#sah">4. SAH Branch &amp; Bound</a>
+      <a href="#balance">5. Height Balancing</a>
+      <a href="#queries">6. Stack Queries &amp; Nearest</a>
+      <a href="#references">References</a>
+    </nav>
+  </header>
+
+  <section id="why-bvh">
+    <h2>1. Why Dynamic BVH Over Quadtree in Unbounded &#x211D;&#x00B2;</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>To quickly answer "which map objects sit under the cursor?" without scanning every object on the map, we organize objects inside nested rectangles. A <strong>quadtree</strong> divides a <em>fixed square of space</em> into 4 equal quadrants: objects crossing a centerline get duplicated or stuck near the root, dragging outside the initial bounds forces a rebuild, and shifting the canvas invalidates every quadrant boundary. A <strong>Dynamic AABB Tree (BVH)</strong> groups <em>the objects themselves</em>—wrapping arbitrary rectangles anywhere on the infinite 2D plane, storing each entity once, and shifting the whole map in place without changing tree structure.</p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Plain-English &amp; Symbol Glossary</div>
+      <table>
+        <tr><td>AABB</td><td><strong>Axis-Aligned Bounding Box</strong> — an unrotated rectangle <code>[x<sub>0</sub>, x<sub>1</sub>] &#x00D7; [y<sub>0</sub>, y<sub>1</sub>]</code> (<code>struct bbox</code>) aligned with the world X/Y axes.</td></tr>
+        <tr><td>BVH</td><td><strong>Bounding Volume Hierarchy</strong> — a binary tree where each leaf holds one object's AABB and each parent's AABB is the union enclosing both children.</td></tr>
+        <tr><td>Quadtree</td><td>A 4-way tree that recursively splits a fixed outer square into NW/NE/SW/SE spatial quadrants.</td></tr>
+        <tr><td>&#x211D;&#x00B2;</td><td>The unbounded 2D plane of real <code>(x, y)</code> world coordinates (no fixed minimum or maximum bounds).</td></tr>
+        <tr><td><code>N</code></td><td>Total number of active leaf objects currently stored in the tree.</td></tr>
+        <tr><td>Tree topology</td><td>Which nodes are parents/children of which—independent of the numeric coordinates stored inside their boxes.</td></tr>
+        <tr><td><code>tight</code> / fat margin</td><td>Each leaf stores its exact object box (<code>tight</code>) plus a slightly padded outer box (<code>box</code>) so small drags update in <code>O(1)</code> without reinserting.</td></tr>
+        <tr><td><code>1.44 log<sub>2</sub>(N)</code></td><td>Worst-case tree depth guaranteed by AVL-style height balancing (<code>|h<sub>L</sub> &#x2212; h<sub>R</sub>| &#x2264; 1</code> at every internal node).</td></tr>
+      </table>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Property</th><th>Fixed-Domain Quadtree</th><th>Dynamic AABB Tree (<code>geom/bvh</code>)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Domain bounds</td><td>Fixed root rect (overflows on off-map drag)</td><td>Unbounded &#x211D;&#x00B2; (root box grows/shrinks with entities)</td></tr>
+        <tr><td>Boundary-straddling items</td><td>Duplicated across up to 4 children or pinned high</td><td>Single leaf handle; zero duplicate hit deduplication</td></tr>
+        <tr><td>Small interactive drags</td><td>Re-buckets across cell splits</td><td><code>O(1)</code> in-place <code>tight</code> update inside fat margin</td></tr>
+        <tr><td>Canvas shift (<code>map_resize</code>)</td><td>Full tree rebuild</td><td><code>bvh_shift(dx, dy)</code> preserves topology bit-for-bit</td></tr>
+        <tr><td>Worst-case depth</td><td>Unbounded on clustered points</td><td>Strictly balanced <code>&#x2264; 1.44 log&#x2082;(N)</code> via rotations</td></tr>
+      </tbody>
+    </table>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 230" width="880" height="230" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <rect width="880" height="230" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+        <!-- Quadtree panel -->
+        <g>
+          <text x="24" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">Quadtree: Space-Partitioned</text>
+          <rect x="24" y="42" width="390" height="168" rx="6" fill="#111622" stroke="#475569" stroke-width="1.5"/>
+          <line x1="219" y1="42" x2="219" y2="210" stroke="#334155" stroke-dasharray="5 4"/>
+          <line x1="24" y1="126" x2="414" y2="126" stroke="#334155" stroke-dasharray="5 4"/>
+          <!-- Object straddling crosshairs -->
+          <rect x="184" y="98" width="72" height="54" rx="4" fill="#f87171" fill-opacity="0.22" stroke="#f87171" stroke-width="1.8"/>
+          <text x="220" y="130" text-anchor="middle" fill="#fca5a5" font-size="11.5" font-weight="700">Stuck at Root</text>
+          <!-- Off-canvas object -->
+          <rect x="355" y="160" width="80" height="36" rx="4" fill="#fbbf24" fill-opacity="0.16" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4 3"/>
+          <text x="395" y="182" text-anchor="middle" fill="#fde68a" font-size="10.5">Out-of-bounds</text>
+        </g>
+
+        <!-- BVH panel -->
+        <g transform="translate(445, 0)">
+          <text x="16" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">Dynamic BVH: Object-Partitioned</text>
+          <rect x="16" y="42" width="395" height="168" rx="6" fill="#111622" stroke="#475569" stroke-width="1.5"/>
+          <!-- Root union -->
+          <rect x="36" y="54" width="356" height="142" rx="6" fill="none" stroke="#60a5fa" stroke-width="1.5" stroke-dasharray="5 4"/>
+          <text x="44" y="70" fill="#93c5fd" font-size="11" font-weight="600">root.box (union)</text>
+          <!-- Left cluster -->
+          <rect x="46" y="78" width="142" height="106" rx="5" fill="#60a5fa" fill-opacity="0.08" stroke="#60a5fa" stroke-width="1.4"/>
+          <rect x="58" y="92" width="52" height="38" rx="3" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.5"/>
+          <rect x="120" y="128" width="56" height="44" rx="3" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.5"/>
+          <!-- Right cluster -->
+          <rect x="234" y="84" width="146" height="96" rx="5" fill="#c084fc" fill-opacity="0.08" stroke="#c084fc" stroke-width="1.4"/>
+          <rect x="246" y="98" width="56" height="36" rx="3" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.5"/>
+          <rect x="312" y="128" width="56" height="40" rx="3" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.5"/>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section id="layout">
+    <h2>2. Flat <code>pool[]</code> &amp; 80B Union Node Layout</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Allocating each tree node individually with <code>malloc</code> scatters nodes across the heap and forces pointer-chasing. Instead, <code>struct bvh</code> stores every node in one contiguous flat array (<code>pool[]</code>) addressed by 32-bit integer handles, recycling deleted slots in <code>O(1)</code> through an intrusive freelist. Because internal nodes only need child handles (<code>left</code>, <code>right</code>) and leaves only need payload fields (<code>tight</code>, <code>val</code>), they share a 40-byte anonymous <code>union</code> after the 40-byte common header—keeping each node to <strong>80 bytes</strong>. Index <code>0</code> (<code>bvh_nil</code>) is reserved lazily on first insert so <code>struct bvh b = {0};</code> allocates zero memory.</p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Plain-English &amp; Struct Layout Glossary (<code>geom/bvh.h</code>)</div>
+      <table>
+        <tr><td>Flat <code>pool[]</code></td><td>A single contiguous growable array (<code>arr(struct bvh_node_data)</code>) holding all tree nodes, eliminating per-node <code>malloc</code> overhead.</td></tr>
+        <tr><td><code>bvh_node</code> handle</td><td>A 32-bit index into <code>pool[]</code> (instead of a raw pointer) so growing <code>pool[]</code> never invalidates existing handles.</td></tr>
+        <tr><td><code>bvh_nil = 0</code></td><td>Null sentinel handle; <code>pool[0]</code> is reserved lazily on first insert with <code>height = -1</code> so <code>struct bvh b = {0};</code> allocates zero memory.</td></tr>
+        <tr><td>Freelist (<code>free_head</code>)</td><td>Singly linked list of deleted <code>pool[]</code> slots recycled in <code>O(1)</code>; free slots have <code>height = -1</code> and store the next free index in <code>parent</code>.</td></tr>
+        <tr><td><code>height</code></td><td>Subtree height discriminator: <code>0</code> = active leaf (<code>tight</code>, <code>val</code> active), <code>&gt; 0</code> = internal node (<code>left</code>, <code>right</code> active), <code>-1</code> = free slot.</td></tr>
+        <tr><td>Header <code>[0..40)</code></td><td><code>box</code> (32B, fat AABB or child union) + <code>parent</code> (4B) + <code>height</code> (4B) — common to all nodes.</td></tr>
+        <tr><td>Union <code>[40..80)</code></td><td>Internal: <code>left</code> (4B) + <code>right</code> (4B); Leaf: <code>tight</code> (32B, exact user AABB) + <code>val</code> (8B, caller payload ID).</td></tr>
+      </table>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 212" width="880" height="212" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <rect width="880" height="212" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <text x="24" y="28" fill="#f1f5f9" font-size="14" font-weight="700">struct bvh_node_data — static_assert(sizeof == 80 bytes)</text>
+
+        <!-- Header vs Union markers -->
+        <rect x="24" y="42" width="412" height="18" rx="4" fill="#60a5fa" fill-opacity="0.12" stroke="#60a5fa" stroke-dasharray="4 3"/>
+        <text x="230" y="55" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="600">Common Header [0..40)</text>
+
+        <rect x="444" y="42" width="412" height="18" rx="4" fill="#c084fc" fill-opacity="0.12" stroke="#c084fc" stroke-dasharray="4 3"/>
+        <text x="650" y="55" text-anchor="middle" fill="#d8b4fe" font-size="11" font-weight="600">Anonymous Union [40..80) — Discriminated by height</text>
+
+        <!-- Common header fields spanning both union rows -->
+        <rect x="24" y="68" width="292" height="92" rx="6" fill="#1c2432" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="170" y="108" text-anchor="middle" fill="#93c5fd" font-size="13" font-weight="700">box (struct bbox)</text>
+        <text x="170" y="128" text-anchor="middle" fill="#94a3b8" font-size="11">32 B — [0..32)</text>
+
+        <rect x="320" y="68" width="56" height="92" rx="6" fill="#1c2432" stroke="#34d399" stroke-width="1.5"/>
+        <text x="348" y="108" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">parent</text>
+        <text x="348" y="128" text-anchor="middle" fill="#94a3b8" font-size="10">4 B</text>
+
+        <rect x="380" y="68" width="56" height="92" rx="6" fill="#1c2432" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="408" y="108" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700">height</text>
+        <text x="408" y="128" text-anchor="middle" fill="#94a3b8" font-size="10">4 B</text>
+
+        <!-- Union row 1: Internal (height > 0) -->
+        <rect x="444" y="68" width="66" height="42" rx="5" fill="#1c2432" stroke="#34d399" stroke-width="1.5"/>
+        <text x="477" y="88" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">left</text>
+        <text x="477" y="103" text-anchor="middle" fill="#94a3b8" font-size="10">4 B</text>
+
+        <rect x="514" y="68" width="66" height="42" rx="5" fill="#1c2432" stroke="#34d399" stroke-width="1.5"/>
+        <text x="547" y="88" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">right</text>
+        <text x="547" y="103" text-anchor="middle" fill="#94a3b8" font-size="10">4 B</text>
+
+        <rect x="584" y="68" width="272" height="42" rx="5" fill="#111622" stroke="#334155" stroke-dasharray="4 3"/>
+        <text x="720" y="93" text-anchor="middle" fill="#64748b" font-size="11">Internal (height &gt; 0) — 32 B unused</text>
+
+        <!-- Union row 2: Leaf (height == 0) -->
+        <rect x="444" y="118" width="310" height="42" rx="5" fill="#111622" stroke="#c084fc" stroke-width="1.5"/>
+        <text x="599" y="138" text-anchor="middle" fill="#d8b4fe" font-size="12" font-weight="700">tight (leaf bbox)</text>
+        <text x="599" y="153" text-anchor="middle" fill="#94a3b8" font-size="10.5">32 B — [40..72)</text>
+
+        <rect x="758" y="118" width="98" height="42" rx="5" fill="#111622" stroke="#c084fc" stroke-width="1.5"/>
+        <text x="807" y="138" text-anchor="middle" fill="#d8b4fe" font-size="12" font-weight="700">val</text>
+        <text x="807" y="153" text-anchor="middle" fill="#94a3b8" font-size="10.5">8 B — [72..80)</text>
+
+        <text x="24" y="188" fill="#94a3b8" font-size="12">&#x2022; Pool handles are 1-based uint32_t indices, so arr_grow() reallocations never invalidate existing bvh_node handles.</text>
+      </svg>
+    </div>
+  </section>
+
+  <section id="fat-tight">
+    <h2>3. Fat vs. Tight AABBs, Velocity Prediction &amp; Exact Leaf Filtering</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Removing and reinserting a leaf on every mouse-move frame during an interactive drag would churn tree ancestors unnecessarily. Instead, every leaf keeps an enlarged <strong>fat box</strong> (<code>box</code>) padded by <code>0.25</code> grid cells around its exact <strong>tight box</strong> (<code>tight</code>): small drags stay inside <code>box</code> and update <code>tight</code> in <strong>O(1)</strong> without touching the tree. When a drag breaks out—or an object shrinks enough that its fat box bloats past <code>4&#x00D7;</code>—it reinserts with a <code>2&#x00D7;</code> displacement lookahead. Crucially, all queries filter leaves against <code>tight</code>, giving <strong>zero fat-margin false positives</strong>.</p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary</div>
+      <table>
+        <tr><td><code>B<sub>new</sub></code></td><td>The entity's updated exact bounding box passed to <code>bvh_update()</code> (stored in <code>leaf.tight</code>).</td></tr>
+        <tr><td><code>B<sub>fat</sub></code></td><td>The leaf's currently stored padded bounding box (<code>leaf.box</code>).</td></tr>
+        <tr><td><code>B<sub>new</sub> &#x2286; B<sub>fat</sub></code></td><td>Containment check: every corner of <code>B<sub>new</sub></code> lies inside (or on the border of) <code>B<sub>fat</sub></code>.</td></tr>
+        <tr><td><code>&#x2227;</code></td><td>Logical AND (both conditions must hold for the <code>O(1)</code> in-place fast path).</td></tr>
+        <tr><td><code>w, h</code></td><td>Width (<code>x<sub>1</sub> &#x2212; x<sub>0</sub></code>) and height (<code>y<sub>1</sub> &#x2212; y<sub>0</sub></code>) of a bounding box <code>B</code>.</td></tr>
+        <tr><td><code>P(B)</code>, <code>q(B)</code></td><td>Full perimeter <code>P(B) = 2(w + h)</code>; code computes quarter-perimeter <code>q(B) = (w + h)/4 = P(B)/8</code> (<code>bvh_qperim()</code>) to avoid <code>&#x00B1;DBL_MAX</code> overflow.</td></tr>
+        <tr><td><code>p<sub>fat</sub></code></td><td>Fat padding margin added to all 4 sides of a box on insert/reinsert (<code>bvh_fat_pad = 0.25</code> grid cells).</td></tr>
+        <tr><td><code>&#x0394;</code></td><td>Displacement vector from the old tight box center to the new tight box center; <code>2&#x00B7;&#x0394;</code> extends the re-inserted fat box ahead of motion.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mtext>O(1) hit iff</mtext><mspace width="0.7em"/>
+          <msub><mi>B</mi><mtext>new</mtext></msub><mo>&#x2286;</mo><msub><mi>B</mi><mtext>fat</mtext></msub>
+          <mspace width="0.7em"/><mo>&#x2227;</mo><mspace width="0.7em"/>
+          <mi>P</mi><mo>(</mo><msub><mi>B</mi><mtext>fat</mtext></msub><mo>)</mo>
+          <mo>&#x2264;</mo>
+          <mn>4</mn><mo>&#x22C5;</mo><mi>P</mi><mo>(</mo><msub><mi>B</mi><mtext>new</mtext></msub><mo>)</mo>
+          <mo>+</mo>
+          <mn>16</mn><mo>&#x22C5;</mo><msub><mi>p</mi><mtext>fat</mtext></msub>
+        </mrow>
+      </math>
+      <div class="eq-note">Dividing both sides by <code>8</code> gives the exact overflow-safe code check in <code>bvh_fat_bloated()</code>: <code>q(B<sub>fat</sub>) &gt; 4&#x00B7;q(B<sub>new</sub>) + 2&#x00B7;p<sub>fat</sub></code>. The additive <code>16&#x00B7;p<sub>fat</sub></code> slack equals <code>2&#x00D7;</code> a padded zero-area point's perimeter (<code>8&#x00B7;p<sub>fat</sub></code>), preventing spurious re-inserts on tiny objects or velocity-predicted boxes.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 210" width="880" height="210" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <defs>
+          <marker id="bvh-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+        </defs>
+        <rect width="880" height="210" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+        <!-- Left: O(1) hit -->
+        <text x="24" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">1. Micro-Move: O(1) In-Place Update</text>
+        <rect x="44" y="48" width="210" height="128" rx="6" fill="#60a5fa" fill-opacity="0.1" stroke="#60a5fa" stroke-width="1.6" stroke-dasharray="5 4"/>
+        <text x="54" y="66" fill="#93c5fd" font-size="11.5" font-weight="600">leaf.box (fat = tight ± 0.25)</text>
+        <rect x="74" y="80" width="120" height="72" rx="4" fill="none" stroke="#64748b" stroke-dasharray="3 3"/>
+        <rect x="92" y="90" width="120" height="72" rx="4" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.8"/>
+        <text x="152" y="130" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">leaf.tight</text>
+        <circle cx="58" cy="126" r="4.5" fill="#f87171"/>
+        <text x="150" y="196" text-anchor="middle" fill="#fca5a5" font-size="11">Query pt in fat margin &#x2192; rejected by tight!</text>
+
+        <line x1="340" y1="24" x2="340" y2="194" stroke="#2a3345" stroke-width="1.2"/>
+
+        <!-- Right: Reinsert with velocity prediction -->
+        <g transform="translate(364, 0)">
+          <text x="12" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">2. Macro Escape: Reinsert + 2&#x00D7; Displacement Lookahead</text>
+          <rect x="20" y="82" width="76" height="58" rx="4" fill="#1c2432" stroke="#64748b" stroke-dasharray="4 3"/>
+          <text x="58" y="115" text-anchor="middle" fill="#94a3b8" font-size="11">old tight</text>
+
+          <line x1="98" y1="111" x2="178" y2="111" stroke="#fbbf24" stroke-width="2" marker-end="url(#bvh-arr)"/>
+          <text x="138" y="102" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700">disp Δ</text>
+
+          <rect x="166" y="64" width="308" height="96" rx="6" fill="#fbbf24" fill-opacity="0.09" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="5 4"/>
+          <rect x="184" y="82" width="76" height="58" rx="4" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.8"/>
+          <text x="222" y="115" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">new tight</text>
+          <text x="366" y="115" text-anchor="middle" fill="#fde68a" font-size="12" font-weight="600">+ 2·Δ predicted margin</text>
+          <text x="320" y="178" text-anchor="middle" fill="#94a3b8" font-size="11">Next drag frames stay inside predicted fat box in O(1)</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section id="sah">
+    <h2>4. SAH Perimeter Cost &amp; Branch-and-Bound Insertion</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>When inserting a new leaf box into the tree, we want to pair it with an existing sibling node so that the resulting parent boxes stay as compact as possible—minimizing the chance future queries have to descend into them. By Goldsmith–Salmon's <strong>Surface Area Heuristic (SAH)</strong>, the probability a random 2D query hits a box is proportional to its <strong>perimeter</strong> (unlike area, perimeter stays strictly positive for thin zero-area walls and segments). Instead of evaluating every node in the tree, <strong>branch-and-bound depth-first search</strong> tracks a lower bound on the cost of descending into each subtree and skips any branch that can no longer beat the best sibling found so far.</p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Plain-English &amp; Symbol Glossary</div>
+      <table>
+        <tr><td>SAH</td><td><strong>Surface Area Heuristic</strong> — cost model estimating query expense from the sum of internal box perimeters (in 2D, perimeter plays the role of 3D surface area).</td></tr>
+        <tr><td>DFS / Branch-and-Bound</td><td><strong>Depth-First Search</strong> using a stack, pruning (skipping) any subtree whose guaranteed minimum cost (<code>C<sub>lb</sub></code>) is already <code>&#x2265; C<sub>best</sub></code>.</td></tr>
+        <tr><td><code>L</code></td><td>The new leaf's fat bounding box being inserted into the tree.</td></tr>
+        <tr><td><code>N</code>, <code>S</code></td><td>Candidate sibling node <code>N</code> currently evaluated; <code>S</code> is the winning sibling with minimum total cost <code>C<sub>best</sub></code>.</td></tr>
+        <tr><td><code>A &#x222A; B</code></td><td>Bounding-box union: the smallest AABB containing both boxes <code>A</code> and <code>B</code>.</td></tr>
+        <tr><td><code>q(B)</code></td><td>Quarter-perimeter <code>(w + h)/4</code> of box <code>B</code> (<code>bvh_qperim()</code>; proportional to full perimeter, scaled by <code>0.25</code> so <code>&#x00B1;DBL_MAX</code> boxes never overflow).</td></tr>
+        <tr><td><code>anc(N)</code>, <code>A</code></td><td>The set of strict ancestor nodes above <code>N</code> up to the root; <code>A</code> ranges over each ancestor in <code>anc(N)</code>.</td></tr>
+        <tr><td><code>inherited(N)</code></td><td>Total perimeter increase already paid by all ancestors of <code>N</code> if <code>L</code> is placed anywhere inside <code>N</code>'s subtree: <code>&#x2211;<sub>A&#x2208;anc(N)</sub> (q(A &#x222A; L) &#x2212; q(A))</code>.</td></tr>
+        <tr><td><code>C(N)</code>, <code>C<sub>lb</sub>(N)</code>, <code>C<sub>best</sub></code></td><td>Exact total cost <code>C(N)</code> of making <code>N</code> the sibling of <code>L</code>; lower bound <code>C<sub>lb</sub>(N)</code> for any descendant below <code>N</code>; smallest <code>C(N)</code> seen so far (<code>C<sub>best</sub></code>).</td></tr>
+        <tr><td><code>H</code></td><td>Maximum height of the tree (guaranteed <code>H &#x2264; 46</code> for 32-bit node counts, so a fixed stack <code>[128]</code> never overflows).</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>C</mi><mo>(</mo><mi>N</mi><mo>)</mo>
+          <mo>=</mo>
+          <mi>q</mi><mo>(</mo><mi>N</mi><mo>&#x222A;</mo><mi>L</mi><mo>)</mo>
+          <mo>+</mo>
+          <munder><mo>&#x2211;</mo><mrow><mi>A</mi><mo>&#x2208;</mo><mtext>anc</mtext><mo>(</mo><mi>N</mi><mo>)</mo></mrow></munder>
+          <mrow><mo>(</mo><mi>q</mi><mo>(</mo><mi>A</mi><mo>&#x222A;</mo><mi>L</mi><mo>)</mo><mo>&#x2212;</mo><mi>q</mi><mo>(</mo><mi>A</mi><mo>)</mo><mo>)</mo></mrow>
+          <mo>,</mo><mspace width="1.4em"/>
+          <msub><mi>C</mi><mtext>lb</mtext></msub><mo>(</mo><mi>N</mi><mo>)</mo>
+          <mo>=</mo>
+          <mi>q</mi><mo>(</mo><mi>L</mi><mo>)</mo>
+          <mo>+</mo>
+          <mtext>inherited</mtext><mo>(</mo><mi>N</mi><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">Because any descendant's merged parent box is at least as large as <code>L</code> (<code>q(X &#x222A; L) &#x2265; q(L)</code>) and ancestors can only grow further, <code>C<sub>lb</sub>(N)</code> is a valid lower bound for every node inside <code>N</code>. Whenever <code>C<sub>lb</sub>(N) &#x2265; C<sub>best</sub></code>, the entire subtree is pruned.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 205" width="880" height="205" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <rect width="880" height="205" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <text x="24" y="28" fill="#f1f5f9" font-size="14" font-weight="700">Branch-and-Bound Best-Sibling DFS (bvh_best_sibling)</text>
+
+        <!-- Tree nodes -->
+        <line x1="250" y1="68" x2="145" y2="118" stroke="#60a5fa" stroke-width="2"/>
+        <line x1="250" y1="68" x2="355" y2="118" stroke="#475569" stroke-width="1.6" stroke-dasharray="4 3"/>
+        <line x1="145" y1="134" x2="90" y2="152" stroke="#34d399" stroke-width="2.2"/>
+        <line x1="145" y1="134" x2="200" y2="152" stroke="#475569" stroke-width="1.6"/>
+
+        <rect x="205" y="46" width="90" height="32" rx="6" fill="#1c2432" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="250" y="66" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">Root A</text>
+
+        <rect x="100" y="102" width="90" height="32" rx="6" fill="#1c2432" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="145" y="122" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">Child B</text>
+
+        <rect x="310" y="102" width="98" height="32" rx="6" fill="#111622" stroke="#f87171" stroke-width="1.5"/>
+        <text x="359" y="122" text-anchor="middle" fill="#fca5a5" font-size="11.5" font-weight="700">Child C (Pruned)</text>
+
+        <rect x="46" y="152" width="88" height="32" rx="6" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.8"/>
+        <text x="90" y="172" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">Best Sib S</text>
+
+        <rect x="158" y="152" width="84" height="32" rx="6" fill="#1c2432" stroke="#475569"/>
+        <text x="200" y="172" text-anchor="middle" fill="#94a3b8" font-size="12">Leaf D</text>
+
+        <!-- Explanation list on right -->
+        <text x="455" y="66" fill="#e2e8f0" font-size="12.5" font-weight="700">Traversal order:</text>
+        <text x="455" y="90" fill="#cbd5e1" font-size="12">1. Push worse child (C) first, better child (B) on top.</text>
+        <text x="455" y="114" fill="#cbd5e1" font-size="12">2. Pop B &#x2192; S tightens C_best before C is popped.</text>
+        <text x="455" y="138" fill="#fca5a5" font-size="12">3. Pop C: C_lb(C) = q(L) + inherited(C) &#x2265; C_best &#x2192; skipped!</text>
+        <text x="455" y="168" fill="#94a3b8" font-size="11.5">Stack depth is bounded by tree height H &#x2264; 46 (array[128]).</text>
+      </svg>
+    </div>
+  </section>
+
+  <section id="balance">
+    <h2>5. Single-Rotation Height Balancing Proof (<code>|h<sub>L</sub> &#x2212; h<sub>R</sub>| &#x2264; 1</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Sorted binary search trees (like AVL trees) sometimes need <em>two</em> rotations (left-right or right-left) to restore balance because left and right children must stay in sorted key order. A BVH has <strong>no left/right ordering</strong>—its two children are interchangeable! Whenever one child subtree <code>C</code> grows two levels taller than its sibling <code>B</code>, promoting <code>C</code> up, keeping <code>C</code>'s taller grandchild (<code>stay</code>) directly under <code>C</code>, and moving <code>C</code>'s shorter grandchild (<code>move</code>) onto <code>i</code> restores balance in a <strong>single rotation</strong>.</p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary</div>
+      <table>
+        <tr><td><code>h(X)</code>, <code>h<sub>L</sub>, h<sub>R</sub></code></td><td>Subtree height of node <code>X</code> (<code>0</code> for a leaf; <code>1 + max(h<sub>L</sub>, h<sub>R</sub>)</code> for an internal node, where <code>h<sub>L</sub></code> and <code>h<sub>R</sub></code> are its left and right child heights).</td></tr>
+        <tr><td><code>i</code></td><td>The unbalanced internal node whose two children differ in height by <code>2</code>.</td></tr>
+        <tr><td><code>B</code>, <code>k</code></td><td>The shorter child of <code>i</code>, with height <code>h<sub>B</sub> = k</code> (where <code>k &#x2265; 0</code>).</td></tr>
+        <tr><td><code>C</code></td><td>The taller child of <code>i</code>, with height <code>h<sub>C</sub> = k + 2</code> (shown on the right; the mirror case when left is taller is symmetric).</td></tr>
+        <tr><td><code>stay</code></td><td>The taller of <code>C</code>'s two children (height <code>h<sub>stay</sub> = k + 1</code>); it <em>stays</em> attached to <code>C</code> after rotation.</td></tr>
+        <tr><td><code>move</code></td><td>The shorter (or equal) child of <code>C</code> (height <code>h<sub>move</sub> &#x2208; {k, k + 1}</code> because <code>C</code> itself was balanced); it <em>moves</em> under <code>i</code> alongside <code>B</code>.</td></tr>
+        <tr><td><code>h<sub>i</sub>'</code></td><td>Updated height of <code>i</code> after rotation: <code>1 + max(k, h<sub>move</sub>) &#x2208; {k + 1, k + 2}</code>, so <code>|h<sub>i</sub>' &#x2212; h<sub>stay</sub>| &#x2264; 1</code>.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>h</mi><mi>B</mi></msub><mo>=</mo><mi>k</mi><mo>,</mo><mspace width="0.8em"/>
+          <msub><mi>h</mi><mi>C</mi></msub><mo>=</mo><mi>k</mi><mo>+</mo><mn>2</mn>
+          <mspace width="1.2em"/><mo>&#x27F9;</mo><mspace width="1.2em"/>
+          <msub><mi>h</mi><mtext>stay</mtext></msub><mo>=</mo><mi>k</mi><mo>+</mo><mn>1</mn><mo>,</mo><mspace width="0.8em"/>
+          <msub><mi>h</mi><mtext>move</mtext></msub><mo>&#x2208;</mo><mrow><mo>{</mo><mi>k</mi><mo>,</mo><mi>k</mi><mo>+</mo><mn>1</mn><mo>}</mo></mrow>
+          <mspace width="1.2em"/><mo>&#x27F9;</mo><mspace width="1.2em"/>
+          <mrow><mo>|</mo><msubsup><mi>h</mi><mi>i</mi><mo>&#x2032;</mo></msubsup><mo>&#x2212;</mo><msub><mi>h</mi><mtext>stay</mtext></msub><mo>|</mo></mrow><mo>&#x2264;</mo><mn>1</mn>
+        </mrow>
+      </math>
+      <div class="eq-note">And if SAH attaches a new height-0 leaf to an internal sibling <code>S</code> of height <code>&#x2265; 2</code> (creating an initial height gap <code>&gt; 2</code>), walking the newly created parent down <code>S</code>'s shorter-child path fixes the gap locally so the balance invariant <code>|h<sub>L</sub> &#x2212; h<sub>R</sub>| &#x2264; 1</code> holds at every ancestor.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 225" width="880" height="225" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <defs>
+          <marker id="rot-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+        </defs>
+        <rect width="880" height="225" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+
+        <!-- Before -->
+        <text x="24" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">Before: |h(C) − h(B)| = 2</text>
+        <line x1="170" y1="68" x2="90" y2="122" stroke="#475569" stroke-width="1.8"/>
+        <line x1="170" y1="68" x2="250" y2="122" stroke="#60a5fa" stroke-width="2"/>
+        <line x1="250" y1="122" x2="195" y2="178" stroke="#fbbf24" stroke-width="1.8"/>
+        <line x1="250" y1="122" x2="305" y2="178" stroke="#34d399" stroke-width="2"/>
+
+        <circle cx="170" cy="68" r="18" fill="#1c2432" stroke="#f87171" stroke-width="1.8"/>
+        <text x="170" y="73" text-anchor="middle" fill="#fca5a5" font-size="13" font-weight="700">i</text>
+
+        <rect x="54" y="108" width="72" height="30" rx="5" fill="#111622" stroke="#475569"/>
+        <text x="90" y="127" text-anchor="middle" fill="#cbd5e1" font-size="11.5">B (h=k)</text>
+
+        <circle cx="250" cy="122" r="18" fill="#1c2432" stroke="#60a5fa" stroke-width="1.8"/>
+        <text x="250" y="127" text-anchor="middle" fill="#93c5fd" font-size="13" font-weight="700">C</text>
+
+        <rect x="150" y="164" width="90" height="30" rx="5" fill="#111622" stroke="#fbbf24"/>
+        <text x="195" y="183" text-anchor="middle" fill="#fde68a" font-size="11">move (&#x2264;k+1)</text>
+
+        <rect x="260" y="164" width="90" height="30" rx="5" fill="#111622" stroke="#34d399"/>
+        <text x="305" y="183" text-anchor="middle" fill="#6ee7b7" font-size="11">stay (k+1)</text>
+
+        <!-- Arrow -->
+        <line x1="378" y1="118" x2="452" y2="118" stroke="#34d399" stroke-width="2.5" marker-end="url(#rot-arr)"/>
+        <text x="415" y="106" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">1 rotation</text>
+
+        <!-- After -->
+        <g transform="translate(475, 0)">
+          <text x="12" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">After: |h_L − h_R| &#x2264; 1 Everywhere</text>
+          <line x1="185" y1="68" x2="105" y2="122" stroke="#60a5fa" stroke-width="2"/>
+          <line x1="185" y1="68" x2="265" y2="122" stroke="#34d399" stroke-width="2"/>
+          <line x1="105" y1="122" x2="50" y2="178" stroke="#475569" stroke-width="1.8"/>
+          <line x1="105" y1="122" x2="160" y2="178" stroke="#fbbf24" stroke-width="1.8"/>
+
+          <circle cx="185" cy="68" r="18" fill="#1c2432" stroke="#34d399" stroke-width="1.8"/>
+          <text x="185" y="73" text-anchor="middle" fill="#6ee7b7" font-size="13" font-weight="700">C</text>
+
+          <circle cx="105" cy="122" r="18" fill="#1c2432" stroke="#60a5fa" stroke-width="1.8"/>
+          <text x="105" y="127" text-anchor="middle" fill="#93c5fd" font-size="13" font-weight="700">i</text>
+
+          <rect x="220" y="108" width="90" height="30" rx="5" fill="#111622" stroke="#34d399"/>
+          <text x="265" y="127" text-anchor="middle" fill="#6ee7b7" font-size="11">stay (k+1)</text>
+
+          <rect x="14" y="164" width="72" height="30" rx="5" fill="#111622" stroke="#475569"/>
+          <text x="50" y="183" text-anchor="middle" fill="#cbd5e1" font-size="11.5">B (h=k)</text>
+
+          <rect x="115" y="164" width="90" height="30" rx="5" fill="#111622" stroke="#fbbf24"/>
+          <text x="160" y="183" text-anchor="middle" fill="#fde68a" font-size="11">move (&#x2264;k+1)</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section id="queries">
+    <h2>6. Zero-Alloc Stack Queries &amp; Closest-Child-First Nearest Search</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Because height balance guarantees tree depth <code>&#x2264; 1.44 log<sub>2</sub>(N) &lt; 47</code> for every possible 32-bit node count, every spatial query (point hit-test, box overlap, radius search, and nearest neighbor) traverses the tree using a small fixed stack array (<code>bvh_node stack[128]</code>) with zero heap allocations. For nearest-neighbor search (<code>bvh_query_nearest</code>), visiting the <strong>closer</strong> child first shrinks the best-known distance right away so distant branches get skipped completely.</p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Plain-English &amp; Symbol Glossary</div>
+      <table>
+        <tr><td>LIFO stack</td><td><strong>Last-In, First-Out</strong> fixed array stack: pushing the farther child first and the closer child second ensures the closer child pops and runs first.</td></tr>
+        <tr><td><code>B</code>, <code>(x<sub>0</sub>, y<sub>0</sub>, x<sub>1</sub>, y<sub>1</sub>)</code></td><td>An AABB spanning <code>x &#x2208; [x<sub>0</sub>, x<sub>1</sub>]</code> and <code>y &#x2208; [y<sub>0</sub>, y<sub>1</sub>]</code> (an internal node's fat <code>box</code> for pruning, or a leaf's <code>tight</code> box for exact hits).</td></tr>
+        <tr><td><code>p = (p<sub>x</sub>, p<sub>y</sub>)</code></td><td>The 2D query point in world space.</td></tr>
+        <tr><td><code>d<sup>2</sup><sub>box</sub>(B, p)</code></td><td>Squared Euclidean distance from point <code>p</code> to the closest point on or inside box <code>B</code> (<code>bbox_dist2()</code>; <code>0</code> when <code>p</code> lies inside <code>B</code>).</td></tr>
+        <tr><td><code>d<sub>l</sub>, d<sub>r</sub></code></td><td>Squared distance from <code>p</code> to the left child's box (<code>d<sub>l</sub></code>) and right child's box (<code>d<sub>r</sub></code>).</td></tr>
+        <tr><td><code>best_d2</code></td><td>Smallest squared distance from <code>p</code> to a leaf's <code>tight</code> box found so far (initialized from optional <code>max_dist</code> or <code>+&#x221E;</code>).</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msubsup><mi>d</mi><mtext>box</mtext><mn>2</mn></msubsup><mo>(</mo><mi>B</mi><mo>,</mo><mi>p</mi><mo>)</mo>
+          <mo>=</mo>
+          <mo>max</mo><msup><mrow><mo>(</mo><msub><mi>x</mi><mn>0</mn></msub><mo>&#x2212;</mo><msub><mi>p</mi><mi>x</mi></msub><mo>,</mo><mspace width="0.3em"/><mn>0</mn><mo>,</mo><mspace width="0.3em"/><msub><mi>p</mi><mi>x</mi></msub><mo>&#x2212;</mo><msub><mi>x</mi><mn>1</mn></msub><mo>)</mo></mrow><mn>2</mn></msup>
+          <mo>+</mo>
+          <mo>max</mo><msup><mrow><mo>(</mo><msub><mi>y</mi><mn>0</mn></msub><mo>&#x2212;</mo><msub><mi>p</mi><mi>y</mi></msub><mo>,</mo><mspace width="0.3em"/><mn>0</mn><mo>,</mo><mspace width="0.3em"/><msub><mi>p</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>y</mi><mn>1</mn></msub><mo>)</mo></mrow><mn>2</mn></msup>
+        </mrow>
+      </math>
+      <div class="eq-note">When <code>p</code> lies strictly inside a leaf's <code>tight</code> box (zero distance), <code>bvh_query_nearest()</code> terminates early. For extreme coordinate scales where squaring overflows (<code>&#x00B1;10<sup>308</sup></code>) or underflows into subnormals (<code>&lt; DBL_MIN</code>), <code>bvh.c</code> transparently falls back to quarter-scaled <code>hypot()</code> (<code>bvh_box_dist_q()</code>) so pruning and ordering remain exact.</div>
+    </div>
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 195" width="880" height="195" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <rect width="880" height="195" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <text x="24" y="28" fill="#f1f5f9" font-size="14" font-weight="700">Closest-Child-First Nearest Search (bvh_query_nearest)</text>
+
+        <circle cx="150" cy="115" r="5" fill="#fbbf24"/>
+        <text x="142" y="136" fill="#fde68a" font-size="12" font-weight="700">p</text>
+
+        <!-- Search radius circle once closer leaf hit (sqrt(4624) = 68, tangent to Hit) -->
+        <circle cx="150" cy="115" r="68" fill="#34d399" fill-opacity="0.06" stroke="#34d399" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+        <!-- Closer child + leaf -->
+        <rect x="200" y="68" width="144" height="94" rx="5" fill="#34d399" fill-opacity="0.1" stroke="#34d399" stroke-width="1.6"/>
+        <text x="272" y="86" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">Left Child (d_l = 2500)</text>
+        <rect x="218" y="98" width="52" height="44" rx="3" fill="#34d399" fill-opacity="0.28" stroke="#34d399" stroke-width="1.8"/>
+        <text x="244" y="124" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="700">Hit</text>
+
+        <!-- Farther child pruned -->
+        <rect x="382" y="54" width="142" height="120" rx="5" fill="#f87171" fill-opacity="0.08" stroke="#f87171" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <text x="453" y="108" text-anchor="middle" fill="#fca5a5" font-size="12" font-weight="700">Right Child</text>
+        <text x="453" y="128" text-anchor="middle" fill="#fca5a5" font-size="11">d_r &gt; best_d2 &#x2192; Pruned!</text>
+
+        <text x="560" y="76" fill="#e2e8f0" font-size="12.5" font-weight="700">LIFO Stack Discipline:</text>
+        <text x="560" y="100" fill="#cbd5e1" font-size="12">&#x2022; d_l &#x2264; d_r &#x21D2; push Right, then push Left.</text>
+        <text x="560" y="124" fill="#cbd5e1" font-size="12">&#x2022; Left pops first, tightens best_d2 = 4624.</text>
+        <text x="560" y="148" fill="#fca5a5" font-size="12">&#x2022; Right pops with d_r = 53824 &gt; best_d2 &#x2192; skipped.</text>
+      </svg>
+    </div>
+  </section>
+
+  <section id="references">
+    <h2>References</h2>
+    <ul>
+      <li><strong>Erin Catto</strong>, <em>"Dynamic Bounding Volume Hierarchies"</em>, <em>Game Developers Conference (GDC)</em>, 2019 (Box2D <code>b2DynamicTree</code>: fat AABBs, velocity prediction, SAH half-perimeter branch-and-bound, and single-rotation height balancing).</li>
+      <li><strong>Jeffrey Goldsmith &amp; John Salmon</strong>, <em>"Automatic Creation of Object Hierarchies for Ray Tracing"</em>, <em>IEEE Computer Graphics and Applications</em>, Vol. 7, No. 5, pp. 14–20, 1987 (Surface Area Heuristic cost model).</li>
+    </ul>
+  </section>
+
+  <footer>
+    <a href="index.html">&#x2190; Back to Locus Algorithms Index</a>
+  </footer>
+</div>
+</body>
+</html>

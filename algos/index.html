@@ -335,6 +335,39 @@
         <span class="tag">Bitmask Filter</span>
       </div>
     </a>
+
+    <a class="card" href="ryu.html">
+      <h2>Ry&#x016B; Binary64 Float Formatting</h2>
+      <p>Locale-independent shortest exact round-trip IEEE-754 <code>double</code> formatting via Ry&#x016B; <code>d2s</code>: <code>(u, v, w)</code> half-ULP bounds, 128-bit <code>pow5</code> multiply-shift tables, tie-to-even digit trimming, <code>writer_f64()</code> <code>.0</code> token guarantee, and strict <code>strtod()</code> parsing.</p>
+      <div class="tags">
+        <span class="tag">utils/str_f64</span>
+        <span class="tag">utils/config</span>
+        <span class="tag">Ry&#x016B; d2s</span>
+        <span class="tag">IEEE-754</span>
+      </div>
+    </a>
+
+    <a class="card" href="bvh.html">
+      <h2>Dynamic AABB Tree (BVH)</h2>
+      <p>Unbounded &#x211D;&#x00B2; spatial index over a flat 80B union node pool: fat vs. tight AABBs with <code>2&#x00D7;</code> velocity prediction, zero fat-margin false positives, SAH perimeter branch-and-bound insertion, single-rotation height balancing, and zero-alloc stack queries.</p>
+      <div class="tags">
+        <span class="tag">geom/bvh</span>
+        <span class="tag">Fat/Tight AABB</span>
+        <span class="tag">SAH</span>
+        <span class="tag">Nearest</span>
+      </div>
+    </a>
+
+    <a class="card" href="hex.html">
+      <h2>Hexagonal Grid Coordinates</h2>
+      <p>Unit flat-to-flat (<code>R = 1/&#x221A;3</code>) pointy-top &amp; flat-top geometry, cube/axial (<code>map_axial</code>) &#x2194; <code>odd-r</code>/<code>odd-q</code> offset (<code>map_cell</code>) conversions with negative-safe bitwise parity, affine world transforms, cube rounding, and the 12-triangle Voronoi proof for <code>O(1)</code> 13-point hex snapping.</p>
+      <div class="tags">
+        <span class="tag">map/grid</span>
+        <span class="tag">Axial &amp; Cube</span>
+        <span class="tag">odd-r / odd-q</span>
+        <span class="tag">Voronoi Snap</span>
+      </div>
+    </a>
   </div>
 </div>
 </body>

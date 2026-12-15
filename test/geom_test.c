@@ -30,6 +30,7 @@ static double geom_test_pt_seg_dist(struct pt p, struct pt a, struct pt b)
 // -----------------------------------------------------------------------------
 
 #include "geom/types_test.c"
+#include "geom/bvh_test.c"
 #include "geom/curve_test.c"
 #include "geom/path_test.c"
 #include "geom/poly_test.c"
@@ -46,6 +47,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(types),
+        test_suite(bvh),
         test_suite(curve),
         test_suite(path),
         test_suite(poly),

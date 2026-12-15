@@ -1,0 +1,15 @@
+/* map.h
+   Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+#include "common.h"
+#include "utils.h"
+#include "geom.h"
+
+#include "map/types.h"
+#include "map/grid.h"
+#include "map/history.h"
+#include "map/map.h"

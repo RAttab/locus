@@ -16,7 +16,7 @@ in [`src/ux.md`](../src/ux.md).
   overlays** over the map canvas so toggling panels never pans or shifts the
   map.
 - **Keyboard for UX, mouse for canvas**: Bare letter keys switch tools and
-  sub-modes (`ui_scope`/`ui_cmd`), `Alt+1..9` switches height-class layers, and
+  sub-modes (`ui_scope`/`ui_cmd`), `Alt+1..9, Alt+0` switches height-class layers, and
   canvas authoring stays mouse-centric without requiring middle-click.
 - **Instant resume**: Reopening Locus restores the exact prior session (map,
   camera, level, layer, active tool/options, drawers, filters, and toggles).
@@ -63,7 +63,7 @@ Every rail button carries a tooltip with its shortcut (`ui_tooltip_set_cmd()`).
 | | **Object** | `O` | Prop/furniture stamps, variation jitter, and Prefabs (`object` / `prefab` assets). |
 | | **Text** | `T` | World-space labels & callouts using system/embedded fonts. |
 | | **Lighting** | `L` | Level ambiance, Sun/Moon, light sources (`light` assets), and Layer shadow heights. |
-| **Drawers** | **Map & Grid** | `M` | Map dimensions, 4-edge expand/crop, `GridPPI`, grid type/style, snap divisions. |
+| **Drawers** | **Map & Grid** | `M` | Map dimensions, 4-edge expand/crop, `GridPPI`, cell scale & unit (`ft`/`m`/`mi`/`km`/`cells`), physical cell size (`1.0"` / `0.5"`), grid type/style, snap divisions. |
 | *(bottom)* | **Scene** | `Y` | Unified Levels, Layers, and expandable per-layer Outliner tree. |
 | | **History** | `H` | Branching undo/redo tree and named session bookmarks. |
 | | **Assets Toggle** | `X` | Show/hide the Right Assets drawer (auto-opens on asset-backed tools). |
@@ -101,7 +101,7 @@ Combines Levels, Layers, and the Scene Outliner into one view:
   active level:
   - Top-level virtual **`Areas`** group listing abstract Areas that span
     layers (select, rename, toggle visibility).
-  - Ordered **Layer** rows displaying shortcut badge (`[1]`–`[9]`), shadow
+  - Ordered **Layer** rows displaying shortcut badge (`[1]`–`[9]`, `[0]`), shadow
     height readout (`h:1.0`, `h:∞`), visibility eye, lock toggle, and
     print/export toggle.
   - Expanding a layer reveals every object, wall, path, portal, brush mask,
@@ -178,7 +178,7 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Object`, `Portal` | Coarse rotate (`15°`) / Fine rotate (`1°`) / Scale. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Brush` | Radius / Softness / Strength. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Light` | Height (`0.25g`) / Fine height (`0.05g`) / Radius. |
-| `Alt+1`..`Alt+9` | Global | Switch active Layer by shortcut slot. |
+| `Alt+1`..`Alt+9`, `Alt+0` | Global | Switch active Layer by shortcut slot. |
 | `Alt+Drag` | `Brush` / `Area` | Momentary Erase (`Brush`) / Subtract (`Area`). |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Global | Undo / Redo along active history branch. |
 | `Ctrl+G` / `Ctrl+Shift+G` | `Select` | Group / Ungroup selection. |

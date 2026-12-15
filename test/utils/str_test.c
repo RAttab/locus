@@ -906,11 +906,158 @@ static void t_str_parse_f64(void)
     str_check_parse_f64_case(test_loc_here(), make_str(overlong, sizeof(overlong)), true, 1.0 / 0.9);
 
     str_check_parse_f64_case(test_loc_here(), str_lit("0"), true, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("+0"), true, 0.0);
     str_check_parse_f64_case(test_loc_here(), str_lit("-0.0"), true, 0.0);
     str_check_parse_f64_case(test_loc_here(), str_lit(".5"), true, 0.5);
     str_check_parse_f64_case(test_loc_here(), str_lit("1.5"), true, 1.5);
+    str_check_parse_f64_case(test_loc_here(), str_lit("+1.5"), true, 1.5);
+    str_check_parse_f64_case(test_loc_here(), str_lit("1e+20"), true, 1e+20);
     str_check_parse_f64_case(test_loc_here(), str_lit("-1.5e-2"), true, -0.015);
     str_check_parse_f64_case(test_loc_here(), str_lit("1e-500"), true, 0.0);
+    str_check_parse_f64_case(test_loc_here(), str_lit("1,5"), false, 0.0);
+
+    double neg_zero = 0.0;
+    expect(str_parse_f64(str_lit("-0"), &neg_zero));
+    expect(neg_zero == 0.0 && signbit(neg_zero) != 0);
+}
+
+static uint64_t str_f64_bits(double v)
+{
+    uint64_t b = 0;
+    memcpy(&b, &v, sizeof(b));
+    return b;
+}
+
+static double str_f64_from_bits(uint64_t b)
+{
+    double v = 0.0;
+    memcpy(&v, &b, sizeof(v));
+    return v;
+}
+
+static void str_check_fmt_f64_case(
+        struct test_loc loc, double val, const char *exp)
+{
+    test_scope_push(loc, "bits=0x%016lx exp=\"%s\"", str_f64_bits(val), exp);
+    char buf[str_f64_cap] = {0};
+    size_t n = str_fmt_f64(val, buf, sizeof(buf));
+    expect_eq(n, strlen(exp));
+    expect_str_eq(buf, exp);
+
+    if (isfinite(val)) {
+        double parsed = 0.0;
+        expect(str_parse_f64(make_str(buf, n), &parsed));
+        expect_eq(str_f64_bits(parsed), str_f64_bits(val));
+    }
+    test_scope_pop();
+}
+
+static void str_check_fmt_f64_roundtrip(struct test_loc loc, uint64_t bits)
+{
+    test_scope_push(loc, "bits=0x%016lx", bits);
+    double val = str_f64_from_bits(bits);
+    char buf[str_f64_cap] = {0};
+    size_t n = str_fmt_f64(val, buf, sizeof(buf));
+    expect_gt(n, 0U);
+    expect_lt(n, sizeof(buf));
+    expect_eq(buf[n], '\0');
+
+    double parsed = 0.0;
+    expect(str_parse_f64(make_str(buf, n), &parsed));
+    expect_eq_f(str_f64_bits(parsed), bits, "buf=\"%s\"", buf);
+    test_scope_pop();
+}
+
+static void t_str_fmt_f64(void)
+{
+    str_check_fmt_f64_case(test_loc_here(), 0.0, "0");
+    str_check_fmt_f64_case(test_loc_here(), -0.0, "-0");
+    str_check_fmt_f64_case(test_loc_here(), (double) NAN, "nan");
+    str_check_fmt_f64_case(test_loc_here(), -(double) NAN, "nan");
+    str_check_fmt_f64_case(test_loc_here(), (double) INFINITY, "inf");
+    str_check_fmt_f64_case(test_loc_here(), -(double) INFINITY, "-inf");
+    str_check_fmt_f64_case(test_loc_here(), 0.1, "0.1");
+    str_check_fmt_f64_case(test_loc_here(), 0.2, "0.2");
+    str_check_fmt_f64_case(test_loc_here(), 0.3, "0.3");
+    str_check_fmt_f64_case(test_loc_here(), 0.1 + 0.2, "0.30000000000000004");
+    str_check_fmt_f64_case(test_loc_here(), 1.5, "1.5");
+    str_check_fmt_f64_case(test_loc_here(), 42.0, "42");
+    str_check_fmt_f64_case(test_loc_here(), 0.0001, "0.0001");
+    str_check_fmt_f64_case(test_loc_here(), 1e-5, "1e-5");
+    str_check_fmt_f64_case(test_loc_here(), 1e-10, "1e-10");
+    str_check_fmt_f64_case(test_loc_here(), 1e+20, "1e+20");
+    str_check_fmt_f64_case(test_loc_here(), -1e+20, "-1e+20");
+    str_check_fmt_f64_case(test_loc_here(), DBL_TRUE_MIN, "5e-324");
+    str_check_fmt_f64_case(test_loc_here(), DBL_MIN, "2.2250738585072014e-308");
+    str_check_fmt_f64_case(test_loc_here(), DBL_MAX, "1.7976931348623157e+308");
+    str_check_fmt_f64_case(test_loc_here(), -DBL_MAX, "-1.7976931348623157e+308");
+
+    // Largest subnormal, power-of-2 boundaries, powers of 10, and tie-to-even cases.
+    static constexpr uint64_t edge_bits[] = {
+        0x000fffffffffffffULL,
+        0x3ff0000000000000ULL, // 1.0
+        0x3fefffffffffffffULL, // 1.0 - 0.5 ULP (asymmetric mm_shift)
+        0x4340000000000000ULL, // 2^53
+        0x4340000000000001ULL, // 2^53 + 2
+        0x0010000000000000ULL, // DBL_MIN
+        0x7fefffffffffffffULL, // DBL_MAX
+        0x48152d02c7e14af6ULL, // q=22 exact 5^23 boundary (m2=(5^23-1)/2, e2=77)
+        0x48452d02c7e14af6ULL, // q=23 exact 5^23 boundary (e2=80)
+        0x44b52d02c7e14af6ULL, // 1e23 tie-to-even boundary
+        0x44b52d02c7e14af7ULL,
+    };
+    for (size_t i = 0; i < array_len(edge_bits); ++i) {
+        str_check_fmt_f64_roundtrip(test_loc_here(), edge_bits[i]);
+        str_check_fmt_f64_roundtrip(test_loc_here(), edge_bits[i] ^ (1ULL << 63));
+    }
+
+    static const double pow_vals[] = {
+        ldexp(1.0, -1074), ldexp(1.0, -1022), ldexp(1.0, -52), ldexp(1.0, 0),
+        ldexp(1.0, 53), ldexp(1.0, 1023),
+        1e-300, 1e-100, 1e-10, 1e-4, 1e-3, 1.0, 1e15, 1e16, 1e17, 1e20, 1e100, 1e308,
+    };
+    for (size_t i = 0; i < array_len(pow_vals); ++i) {
+        uint64_t b = str_f64_bits(pow_vals[i]);
+        str_check_fmt_f64_roundtrip(test_loc_here(), b);
+        if (b > 0) str_check_fmt_f64_roundtrip(test_loc_here(), b - 1ULL);
+        if ((b >> 52) < 0x7FEULL) str_check_fmt_f64_roundtrip(test_loc_here(), b + 1ULL);
+    }
+
+    // Truncation len = 0..32 (including nullptr with len = 0).
+    expect_eq(str_fmt_f64(1.0, nullptr, 0), 0U);
+    static constexpr char trunc_exp[] = "-1.2345678901234567e+100";
+    double trunc_val = -1.2345678901234567e+100;
+    size_t full_len = sizeof(trunc_exp) - 1;
+    for (size_t cap = 0; cap <= 32; ++cap) {
+        char buf[33];
+        memset(buf, 0x5A, sizeof(buf));
+        size_t written = str_fmt_f64(trunc_val, buf, cap);
+        if (cap == 0) {
+            expect_eq(written, 0U);
+            expect_eq(buf[0], 0x5A);
+        }
+        else {
+            size_t exp_w = locus_min(full_len, cap - 1U);
+            expect_eq(written, exp_w);
+            expect_eq(buf[exp_w], '\0');
+            if (exp_w) expect_mem_eq(buf, trunc_exp, exp_w);
+        }
+    }
+
+    // strbuf_f64 returns pointer to appended float (matching strbuf_fmt / strbuf_scaled_f).
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    const char *f0 = strbuf_f64(&sb, 0.1);
+    expect_eq(f0, sb.str);
+    expect_str_eq(f0, "0.1");
+    strbuf_push(&sb, ',');
+    const char *f1 = strbuf_f64(&sb, -0.0);
+    expect_eq(f1, sb.str + 4);
+    expect_str_eq(f1, "-0");
+    strbuf_push(&sb, ',');
+    const char *f2 = strbuf_f64(&sb, 1e+20);
+    expect_eq(f2, sb.str + 7);
+    expect_str_eq(f2, "1e+20");
+    expect_str_eq(strbuf_cstr(&sb), "0.1,-0,1e+20");
 }
 
 
@@ -1135,6 +1282,40 @@ static void t_str_utf8_step(void)
     expect_eq(str_utf8_prev(s, 3), 1U);
     expect_eq(str_utf8_prev(s, 1), 0U);
     expect_eq(str_utf8_prev(s, 0), 0U);
+}
+
+static void t_str_utf8_trunc(void)
+{
+    expect(str_is_nil(str_utf8_trunc(str_nil(), 8)));
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("abcdef"), 3), "abc", 3);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("abcdef"), 6), "abcdef", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("abcdef"), 10), "abcdef", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("abcdef"), 0), "", 0);
+
+    // Multi-byte boundaries across "aé€😀" (offsets 0, 1, 3, 6, 10).
+    const struct str s = str_lit("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 0), "", 0);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 1), "a", 1);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 2), "a", 1);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 3), "a\xC3\xA9", 3);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 4), "a\xC3\xA9", 3);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 5), "a\xC3\xA9", 3);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 6), "a\xC3\xA9\xE2\x82\xAC", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 7), "a\xC3\xA9\xE2\x82\xAC", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 8), "a\xC3\xA9\xE2\x82\xAC", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 9), "a\xC3\xA9\xE2\x82\xAC", 6);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(s, 10), s.str, 10);
+
+    // Leading 2-byte char truncated below its length yields empty string, not broken byte.
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("\xC3\xA9"), 1), "", 0);
+
+    // Leading stray continuation bytes and stray continuations after valid prefix.
+    const struct str stray = str_lit("\x80\x80\x80");
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(stray, 0), "", 0);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(stray, 2), "\x80\x80", 2);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("ab\x80"), 2), "ab", 2);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("a\x80\x80"), 2), "a\x80", 2);
+    str_expect_str_eq(test_loc_here(), str_utf8_trunc(str_lit("\xC3\xA9\x80"), 2), "\xC3\xA9", 2);
 }
 
 
@@ -1930,6 +2111,141 @@ static void t_str_helpers_ext(void)
 // suite
 // -----------------------------------------------------------------------------
 
+static uint64_t str_f64_fuzz_gen_bits(struct test_fuzz *fz)
+{
+    if (test_fuzz_bool(fz)) return test_fuzz_u64(fz);
+
+    static constexpr uint32_t edge_exps[] = {
+        0, 1, 2, 1021, 1022, 1023, 1024, 1074, 1075, 1100, 1153, 1156, 2045, 2046, 2047,
+    };
+    static constexpr uint64_t edge_mants[] = {
+        0ULL, 1ULL, 2ULL, 3ULL,
+        (1ULL << 52) - 2ULL, (1ULL << 52) - 1ULL,
+        (1ULL << 51), (1ULL << 51) + 1ULL,
+        0x52d02c7e14af6ULL,
+    };
+
+    uint64_t sign = test_fuzz_bool(fz) ? (1ULL << 63) : 0ULL;
+    uint32_t exp = test_fuzz_bool(fz)
+        ? edge_exps[test_fuzz_index(fz, array_len(edge_exps))]
+        : (uint32_t) test_fuzz_range(fz, 0, 2047);
+    uint64_t mant = test_fuzz_bool(fz)
+        ? edge_mants[test_fuzz_index(fz, array_len(edge_mants))]
+        : (test_fuzz_u64(fz) & ((1ULL << 52) - 1ULL));
+    return sign | ((uint64_t) exp << 52) | mant;
+}
+
+static void str_f64_fuzz_check_bits(uint64_t bits)
+{
+    double val = str_f64_from_bits(bits);
+    char buf[str_f64_cap] = {0};
+    size_t n = str_fmt_f64(val, buf, sizeof(buf));
+    expect_gt(n, 0U);
+    expect_lt(n, sizeof(buf));
+    expect_eq(buf[n], '\0');
+
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    expect_str_eq(strbuf_f64(&sb, val), buf);
+
+    double parsed = 0.0;
+    if (!isfinite(val)) {
+        if (isnan(val)) expect_str_eq(buf, "nan");
+        else expect_str_eq(buf, signbit(val) ? "-inf" : "inf");
+        expect(!str_parse_f64(make_str(buf, n), &parsed));
+        return;
+    }
+
+    expect(str_parse_f64(make_str(buf, n), &parsed));
+    expect_eq_f(str_f64_bits(parsed), bits, "bits=0x%016lx buf=\"%s\"", bits, buf);
+
+    char gbuf[64] = {0};
+    int gn = snprintf(gbuf, sizeof(gbuf), "%.17g", val);
+    expect_gt(gn, 0);
+    expect_le_f(n, (size_t) gn, "bits=0x%016lx ryu=\"%s\" g17=\"%s\"", bits, buf, gbuf);
+
+    locus_cleanup(strbuf_free) struct strbuf cfg_buf = {0};
+    {
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *w = config_write_mem(&wcfg, &cfg_buf);
+        if (expect_not_null(w)) {
+            writer_f64(w, val);
+            expect(config_commit(&wcfg));
+        }
+    }
+    struct tokenizer tok = {0};
+    token_init(&tok, "f64_fz", strbuf_cstr(&cfg_buf), cfg_buf.len);
+    struct token t = {0};
+    token_next(&tok, &t);
+    expect_eq(t.type, token_float);
+    if (t.type == token_float) {
+        uint64_t exp_b = (val == 0.0) ? 0ULL : bits;
+        expect_eq_f(str_f64_bits(t.value.f), exp_b, "cfg=\"%s\"", strbuf_cstr(&cfg_buf));
+    }
+    token_next(&tok, &t);
+    expect_eq(t.type, token_nil);
+    expect(token_ok(&tok));
+}
+
+static void str_f64_fuzz_check_raw(const uint8_t *in, size_t len)
+{
+    uint64_t bits = 0;
+    size_t copy = locus_min(len, sizeof(bits));
+    if (copy) memcpy(&bits, in, copy);
+    str_f64_fuzz_check_bits(bits);
+
+    double val = str_f64_from_bits(bits);
+    char full[str_f64_cap] = {0};
+    size_t full_n = str_fmt_f64(val, full, sizeof(full));
+    for (size_t cap = 0; cap <= 32; ++cap) {
+        char buf[33];
+        memset(buf, 0x5A, sizeof(buf));
+        size_t w = str_fmt_f64(val, cap ? buf : nullptr, cap);
+        if (cap == 0) {
+            expect_eq(w, 0U);
+            expect_eq(buf[0], 0x5A);
+        }
+        else {
+            size_t exp_w = locus_min(full_n, cap - 1U);
+            expect_eq(w, exp_w);
+            expect_eq(buf[exp_w], '\0');
+            if (exp_w) expect_mem_eq(buf, full, exp_w);
+        }
+    }
+
+    double parsed = -1.0;
+    struct str raw = make_str((const char *) in, len);
+    if (str_parse_f64(raw, &parsed)) {
+        expect(isfinite(parsed));
+        char rt_buf[str_f64_cap] = {0};
+        size_t rt_n = str_fmt_f64(parsed, rt_buf, sizeof(rt_buf));
+        double rt_val = 0.0;
+        expect(str_parse_f64(make_str(rt_buf, rt_n), &rt_val));
+        expect_eq(str_f64_bits(rt_val), str_f64_bits(parsed));
+    }
+    else {
+        expect(parsed == 0.0 && !signbit(parsed));
+    }
+}
+
+static void t_str_f64_fuzz(void)
+{
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+        const uint8_t *in = nullptr;
+        size_t len = 0;
+        if (test_fuzz_input(&fz, &in, &len)) {
+            str_f64_fuzz_check_raw(in, len);
+            continue;
+        }
+
+        uint64_t bits = str_f64_fuzz_gen_bits(&fz);
+        str_f64_fuzz_check_bits(bits);
+
+        char err_buf[256] = {0};
+        expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    }
+}
 
 static const struct test_case str_tests[] = {
     test_case(str_make),
@@ -1963,12 +2279,15 @@ static const struct test_case str_tests[] = {
     test_case(str_parse_u64),
     test_case(str_parse_hex),
     test_case(str_parse_f64),
+    test_case(str_fmt_f64),
     test_case(str_scaled),
     test_case(str_scaled_f),
     test_case(str_keycode_shift_ops),
     test_case(str_rowcol),
     test_case(str_utf8_codec),
     test_case(str_utf8_step),
+    test_case(str_utf8_trunc),
     test_case(str_helpers_ext),
     test_fuzz_case(str_fuzz),
+    test_fuzz_case(str_f64_fuzz),
 };

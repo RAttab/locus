@@ -460,10 +460,9 @@ void writer_f64(struct writer *out, double val)
     assert(isfinite(val));
     if (val == 0.0) val = 0.0;
 
-    char buf[64] = {0};
-    int n = snprintf(buf, sizeof(buf), "%.17g", val);
-    assert(n > 0 && (size_t) n < sizeof(buf));
-    size_t len = (size_t) n;
+    char buf[str_f64_cap] = {0};
+    size_t len = str_fmt_f64(val, buf, sizeof(buf));
+    assert(len > 0 && len < sizeof(buf));
 
     // Ensure a decimal point so values always round-trip as token_float.
     if (!memchr(buf, '.', len)) {
@@ -589,6 +588,32 @@ void writer_field_str(struct writer *out, const char *key, struct str val)
 // -----------------------------------------------------------------------------
 // config
 // -----------------------------------------------------------------------------
+
+bool config_locus_path(struct strbuf *out)
+{
+    assert(out);
+    strbuf_clear(out);
+
+    struct str home = path_home();
+    if (str_empty(home)) return false;
+
+    path_join(out, home, str_lit(".locus/locus.cfg"));
+    return true;
+}
+
+bool config_resolve_path(struct str *path_io, struct strbuf *resolved)
+{
+    assert(path_io && resolved);
+    if (str_is_nil(*path_io)) {
+        if (!config_locus_path(resolved)) return false;
+        *path_io = strbuf_str(resolved);
+    }
+    if (!path_is_valid(*path_io)) {
+        err("invalid config path");
+        return false;
+    }
+    return true;
+}
 
 static struct writer *writer_init_mem(
         struct config *cfg, enum config_mode mode, struct strbuf *out)

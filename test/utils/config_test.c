@@ -1257,9 +1257,10 @@ static void t_config_str_and_f64(void)
     expect(reader_peek_eof(in));
     expect(reader_ok(in));
 
-    // Verify writer_f64 always emits token_float (never token_number).
+    // Verify writer_f64 emits clean shortest decimals and always token_float.
     {
-        static const double f64_toks[] = { 0.0, -0.0, 42.0, 1e20, 1e-10 };
+        static const double f64_toks[] = { 0.0, -0.0, 0.1, 0.3, 42.0, 1e20, 1e-10 };
+        static constexpr char exp_str[] = "0.0 0.0 0.1 0.3 42.0 1.0e+20 1.0e-10\n";
         locus_cleanup(strbuf_free) struct strbuf fbuf = {0};
         {
             locus_cleanup(config_close) struct config fcfg = {0};
@@ -1269,12 +1270,20 @@ static void t_config_str_and_f64(void)
                 writer_f64(fw, f64_toks[i]);
             expect(config_commit(&fcfg));
         }
+        expect_str_eq(strbuf_cstr(&fbuf), exp_str);
+
         struct tokenizer ftok = {0};
         token_init(&ftok, "f64_tok", strbuf_cstr(&fbuf), fbuf.len);
         struct token ft = {0};
         for (size_t i = 0; i < array_len(f64_toks); ++i) {
             test_scope("f64_tok[%zu]", i) {
-                expect_not_null(token_expect(&ftok, &ft, token_float));
+                if (expect_not_null(token_expect(&ftok, &ft, token_float))) {
+                    double exp_v = (f64_toks[i] == 0.0) ? 0.0 : f64_toks[i];
+                    uint64_t got_b = 0, exp_b = 0;
+                    memcpy(&got_b, &ft.value.f, sizeof(got_b));
+                    memcpy(&exp_b, &exp_v, sizeof(exp_b));
+                    expect_eq(got_b, exp_b);
+                }
             }
         }
         expect_not_null(token_expect(&ftok, &ft, token_nil));

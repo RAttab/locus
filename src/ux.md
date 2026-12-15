@@ -3,7 +3,7 @@
 Where all concrete user interfaces in Locus are built and controlled. While
 [`ui`](ui.md) provides reusable, domain-agnostic widgets and layout primitives,
 `ux` implements every actual screen and panel of the application (`ux_*` views),
-wires them to [`assets`](assets.md) and [`editor`](editor.md) state, and
+wires them to [`assets`](assets.md) and [`map`](map.md) state, and
 coordinates view visibility, screen slots, overlays, global shortcuts, and
 status logging. Target editor workspace layout and interaction design live in
 [`docs/ux.md`](../docs/ux.md).

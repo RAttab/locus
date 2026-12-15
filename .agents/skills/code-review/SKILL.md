@@ -5,14 +5,18 @@ description: Three-track pre-gate and on-demand code review checklists for Locus
 
 # Code Review Checklists (Parallel `pro` Pre-Gate Audits)
 
-Pre-gate review runs as **three parallel `pro` tracks** over `master..<stage>` so correctness/bug hunting, whole-codebase reuse/cohesion, and structural simplification do not compete for attention. All three tracks inspect `git log --stat master..<stage>` and `git diff master..<stage>` (skip line-by-line review of generated `src/engine/glad/gl.{h,c}` except verifying the requested OpenGL version header).
+Pre-gate review runs as **parallel `pro` tracks** over `master..<stage>` so correctness/bug hunting, whole-codebase reuse/cohesion, and structural simplification do not compete for attention. All tracks inspect `git log --stat master..<stage>` and `git diff master..<stage>` (skip line-by-line review of generated `src/engine/glad/gl.{h,c}` except verifying the requested OpenGL version header).
+
+- **Shard Track A on large diffs**: When `master..<stage>` exceeds `~1,500` LOC or spans multiple independent subsystems, fan out **Track A** into parallel subsystem/file slices (`~400–800` LOC each) alongside Track B and Track C so deep edge cases are not diluted by diff size.
+- **Anti-oscillation & follow-up passes**: Run Tracks B & C on **Pass 1 only**. Any follow-up audit runs **Track A only** (pass prior fix commit SHAs as read-only constraints: do not revert, rename, or re-split prior choices without a concrete bug or contract violation) and stops once Track A reports zero Critical/Moderate findings.
 
 ## Track A: Correctness, Safety & Contracts
 
 ### 1. C23 Safety, Lifetimes & Numeric Edge Cases
 - **Overflow & signedness**: Check signed `int64_t` / `unit` arithmetic (`x + w`, `a - b`, shifts) for UB; prefer `ckd_add`/`ckd_sub`/`ckd_mul` or `double` intermediate math on wide coordinate bounds (`INT64_MIN`/`INT64_MAX`).
-- **Non-finite floats**: Check all public float/double entry points (`angle`, `scale`, `radius`, `width`, `uv`, `proj`, `falloff`, `spread`) against `NaN`, `±Inf`, zero, and negative values (never emit non-finite floats into GPU buffers or divide by `<= 0`).
+- **Floating-point & extreme numeric regimes**: Check all public float/double entry points (`angle`, `scale`, `radius`, `width`, `uv`, `proj`, `falloff`, `spread`, coordinates, distances) against `NaN`, `±Inf`, zero, negative values, signed `-0.0` normalization, **subnormals** (`< DBL_MIN` / `< FLT_MIN`, e.g., squared distances underflowing to `0.0`), and **near-overflow scales** (`±1e308` / `±1e38` squaring, subtraction, `hypot`, or `fma`). Never emit non-finite floats into GPU buffers or divide by `<= 0`.
 - **Bounds & off-by-one**: Verify capacity asserts (`<= cap` vs `< cap`), `uint32_t`/`GLsizei` count ceilings, buffer/string NUL termination, and zero-length inputs.
+- **Concurrency, lifecycle, rollback & re-entrancy**: Check lazy/global init and teardown ordering and locking; check undo/revert paths for ABA slot/handle aliasing and partial-rollback atomicity; check callback/hook lists for mutation or removal during iteration.
 - **Container contracts**:
   - `htable` and `hset` never receive key `0` (`assert(key)`).
   - `vec*`, `ring*`, and `hset` return pointers are always captured on mutating calls.
@@ -48,9 +52,9 @@ Pre-gate review runs as **three parallel `pro` tracks** over `master..<stage>` s
 - Any `locus.supp` additions are narrowly scoped to verified external driver frames (e.g., `obj:*/libgallium-*.so`), never masking Locus uninitialized reads or leaks.
 
 ### Track A Output Format
-Return a concise, prioritized report with **only real, actionable findings** (cite `path:line` and concrete fix; omit or state clean in one line if empty):
-1. **Critical / Bug** — correctness, crash, UB, leak, visual/color corruption.
-2. **Moderate / Edge Case** — boundary failure, missing coverage, non-trivial contract risk.
+Audit every touched function systematically without capping finding count to appear brief; keep each entry terse and concrete. Cite `path:line`, the exact failing input/sequence or violated invariant, and a concrete fix (every accepted fix adds a regression test that fails before the fix). Returning **`Clean — no actionable findings`** is valid and preferred when nothing real is broken:
+1. **Critical / Bug** — correctness, crash, UB, leak, race, rollback corruption, visual/color corruption.
+2. **Moderate / Edge Case** — boundary/numeric-regime failure, missing coverage, non-trivial contract risk.
 3. **Minor / Test & Hygiene** — test, fuzz, or Valgrind polish.
 
 ## Track B: Codebase Integration, Reuse, Style & Docs
@@ -59,7 +63,7 @@ Return a concise, prioritized report with **only real, actionable findings** (ci
 Do **not** rely on memory of what utilities exist. Before reading `git diff master..<stage>`, read:
 - [`src/utils.md`](../../../src/utils.md) and [`src/common.h`](../../../src/common.h).
 - [`docs/style.md`](../../../docs/style.md).
-- `src/<mod>.md` for every touched module and its direct dependencies (`src/geom.md`, `src/assets.md`, `src/engine.md`, `src/ui.md`, `src/ux.md`, `src/editor.md`, `src/locus.md` as applicable).
+- `src/<mod>.md` for every touched module and its direct dependencies (`src/geom.md`, `src/map.md`, `src/assets.md`, `src/engine.md`, `src/ui.md`, `src/ux.md`, `src/locus.md` as applicable).
 
 ### 1. Diff Inventory & Internal Library Reuse
 Explicitly inventory every new container, scratch buffer, flag/mask array, tree/map/set, parser, math/float/bit helper, string builder, allocator, or file/I/O loop introduced in the diff, and cross-check each against `src/utils.md`, `src/common.h`, and sibling modules. Flag concrete anti-patterns:
@@ -68,7 +72,7 @@ Explicitly inventory every new container, scratch buffer, flag/mask array, tree/
 - **Strings (`char *` / `const char *`)**: audit every new `char *` / `const char *` field, parameter, and return value for replacement with `struct str` (non-owning slice) or `struct strbuf` (owned/mutable buffer); flag raw C-strings whenever callers re-measure with `strlen`/`make_str_cstr*` or duplicate into heap buffers outside C/OS FFI boundaries or literal-only opts.
 - **Common helpers & bitops**: hand-rolled clamps/min/max/swap, repeated `isfinite(...)` chains, manual padding arrays (`uint8_t _pad[...]`), raw bit-mask alignment checks/round-ups (`& 7U`), or bit-twiddling/ceil-div/saturating math → replace with `locus_min`/`locus_max`/`locus_bound`/`locus_xchg`/`locus_pad`, `f32_is_pos`/`f64_all_finite`, `is_aligned`/`is_aligned_ptr`/`align_up`, `u64_pop`/`clz`/`ctz`/`ceil_div`/`*_saturate_add`, or `<stdckdint.h>`.
 - **I/O, parsing, color & RNG**: raw syscalls, `fopen`, manual `mmap`, fd-read loops for read-only binary formats, manual little/big-endian byte-shift readers, ad-hoc parsers/formatters, or duplicate sRGB/premul math → replace with `fs`/`mfile_*`/`mread_*` (`<endian.h>` helpers), `config`/`token` (persisted files under `~/.locus/*.cfg` via `config_splice_form`), `image_*`, `color` (`rgba_*`, `srgb_*`), `rng_*`, `errf`/`failf`.
-- **Cross-module & intra-module reuse**: flag `>= 2` copies of ray-casts, comparators, normalization frames, projections, or cleanup loops across sibling `.c` files (extract to `<mod>/types.h` or `<mod>/util.c`), reuse `geom` (`pt2_*`, `rect2_*`, `mesh*`, `curve_*`, `path_*`, `poly_*`), `engine` (`engine_area`/`viewport`/`scale`, `render_proj`), and `ui` (`ui_layout*`, `ui_focus*`, `ui_str*`), and flag general-purpose data structures embedded in a domain module that belong in `src/utils/`.
+- **Cross-module & intra-module reuse**: flag `>= 2` copies of non-trivial logic (ray-casts, comparators, normalization frames, projections, path resolution, cleanup loops) across sibling `.c` files (extract to `<mod>/types.h` or `<mod>/util.c`), reuse `geom` (`pt2_*`, `rect2_*`, `mesh*`, `curve_*`, `path_*`, `poly_*`), `engine` (`engine_area`/`viewport`/`scale`, `render_proj`), and `ui` (`ui_layout*`, `ui_focus*`, `ui_str*`). Flag promotion to `src/utils/` only for **non-trivial** general-purpose logic (not 2–3 line wrappers) with `>= 2` concrete existing callers—never speculative future reuse.
 
 ### 2. Style Compliance
 - Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, `sizeof(var)`/`sizeof(*ptr)` over `sizeof(type)` when a variable is in scope, nested anonymous structs for coupled state, explicit `{ mutex_guard(...); ... }` blocks for mutex critical sections, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` and citing source papers/specs where applicable).
@@ -78,8 +82,10 @@ Explicitly inventory every new container, scratch buffer, flag/mask array, tree/
 - Run the **Change → Affected Docs Matrix** in [`sync-docs`](../sync-docs/SKILL.md) and confirm `./scripts/check-docs.sh` passes with zero broken links and zero stale symbol/version references.
 
 ### Track B Output Format
-Treat codebase cohesion and idiomatic reuse as first-class findings—do **not** self-censor wrong-primitive or duplication findings just because the code is memory-safe. Cite exact `path:line` and concrete replacement/refactor:
-1. **Missed Reuse / Wrong Primitive** — what was written, which `utils`/`common`/module primitive replaces it, or what should be extracted to `src/utils/` / `<mod>/util.c`.
+Report objective codebase-cohesion violations (wrong `utils`/`common` primitive, non-trivial duplication, `docs/style.md` violations, `sync-docs` drift) even when code is memory-safe, **and** apply a strict payoff-vs-churn filter:
+- Returning **`Clean — no actionable findings`** is valid and preferred when the diff already fits the codebase. Never invent marginal nits or lateral moves (renaming clear `snake_case` symbols to synonyms, shuffling helpers between valid sibling files).
+- Every finding must cite `path:line`, the concrete rule or maintenance cost removed, and the exact replacement; drop any suggestion whose only rationale is vague (*"cleaner"*, *"more modular"*).
+1. **Missed Reuse / Wrong Primitive** — what was written, which `utils`/`common`/module primitive replaces it, or what non-trivial duplicated logic should be extracted.
 2. **Style & Docs** — `docs/style.md` violations and `sync-docs` drift.
 
 ## Track C: Simplification, Decomposition & Structural Clarity
@@ -88,9 +94,9 @@ Runs in parallel during pre-gate review (and can also be invoked standalone on d
 
 ### 1. Structural Footprint & Decomposition
 - Inventory file and function line counts across all touched `.c` files:
-  - Flag functions `> ~60` lines or control-flow nesting `> 3` levels that flatten cleanly via early returns or helper extraction.
-  - Flag numbered step comments (`// 1.`, `// 2.`) or repeated inline idioms that belong in small named `static` helpers.
-  - Flag single `.c` files `> ~700` lines that split cleanly by phase (e.g., prep/quant/sweep/chain).
+  - Flag functions `> ~60` lines or control-flow nesting `> 3` levels **only** when extraction or early returns measurably simplify control flow without adding parameter-passing ceremony (e.g., passing 4+ pointers or inventing a single-use context struct). Exempt flat `switch` dispatch tables, declarative config/UI builders, and linear init/teardown sequences unless they have deep nesting or repeated blocks.
+  - Flag numbered step comments (`// 1.`, `// 2.`) or repeated inline idioms only when they map to cohesive named `static` helpers with narrow signatures.
+  - Flag single `.c` files `> ~700` lines only when they split into distinct cohesive phases with narrow seams (few cross-file forward declarations), not solely for nudging past the line threshold.
 
 ### 2. File Organization & Symbol Placement
 - Audit every split component (`<stem>.c` + `<stem>_<part>.c`) in the unity TU to verify types, helpers, and public entry points live in the file that logically owns them rather than wherever `#include` order happened to expose them:
@@ -103,8 +109,11 @@ Runs in parallel during pre-gate review (and can also be invoked standalone on d
 - Do **not** flag test-only helpers or general-purpose module utilities that keep unit/fuzz tests cleaner and simpler as dead code or Optional Cuts; code that serves test clarity and completeness is valid and intentionally kept.
 
 ### Track C Output Format
+Apply a strict payoff-vs-churn filter before returning:
+- Returning **`Clean — no actionable findings`** is valid and preferred when the code is already flat and cohesive. Never fabricate restructurings, lateral moves, or churn-heavy splits to populate a report.
+- Drop any item whose only justification is vague (*"cleaner"*, *"better separation of concerns"*); every **Behavior-Preserving Simplification** must strictly reduce cognitive load (net-negative LOC or materially shallower control flow/indirection).
 Return a concise, actionable simplification blueprint citing exact `path:line`:
 1. **Behavior-Preserving Simplifications** — concrete helper extractions, phase splits, control-flow flattening, or dead-code/indirection removals ready to fold directly into `<stage>`.
-2. **Optional Cuts** — a compact table (`Change`, `LOC Saved`, `Perf / Correctness Tradeoff`) for higher-leverage cuts requiring a human or coordinator call.
+2. **Optional Cuts** — a compact table (`Change`, `LOC Saved`, `Perf / Correctness Tradeoff`) for higher-leverage cuts requiring a human or coordinator call (default: skip unless clearly worthwhile).
 
 *(Standalone on-demand mode: when asked to simplify an existing module outside pre-gate review, pause for human approval on the blueprint + Optional Cuts table, sequence the approved work into `[hydrogen]`/`[neon]` checkpoints, and verify each against `make all san analyze`, `make valgrind-<mod>`, `fuzz-san`, and any saved AFL++ seed corpus.)*

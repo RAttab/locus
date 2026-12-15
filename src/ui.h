@@ -10,7 +10,6 @@
 #include "utils.h"
 
 #include "engine.h"
-#include "editor.h"
 
 #include "ui/types.h"
 #include "ui/ui_str.h"

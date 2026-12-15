@@ -29,8 +29,8 @@ and GNU extensions where they reduce boilerplate or catch bugs.
     all header and source `#include`s in topological order at the `src/<mod>.h`
     and `src/<mod>.c` level.
   - **`<mod>/types.h` for cycle breaking**: Modules provide `src/<mod>/types.h`
-    (`geom/types.h`, `engine/types.h`, `assets/types.h`, `ui/types.h`, and
-    `ux/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
+    (`geom/types.h`, `map/types.h`, `engine/types.h`, `assets/types.h`,
+    `ui/types.h`, and `ux/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
     `<mod>/types.h` first, and other modules may `#include "<mod>/types.h"`
     directly to avoid cyclic umbrella-header dependencies.
 - **Internal linkage**: Because submodules share a translation unit, keep
@@ -46,11 +46,11 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
 
 | Construct | Convention | Examples |
 | :--- | :--- | :--- |
-| Types | `struct <mod>_<name>` or terse domain noun | `struct ui_button`, `struct htable`, `struct coord` |
+| Types | `struct <mod>_<name>` or terse domain noun | `struct ui_button`, `struct htable`, `struct map_grid` |
 | Scalar aliases | `typedef <underlying> <name>` | `unit`, `sys_ts`, `hash_val`, `render_layer` |
 | Functions | `<type>_<verb>` or `<mod>_<noun>_<verb>` | `htable_put()`, `ui_panel_render()`, `render_rect()` |
-| Value constructors | `make_<type>(...)` | `make_pos()`, `make_rect()`, `make_rgba()`, `make_coord()` |
-| Zero / empty sentinels | `<type>_nil()` / `<type>_is_nil()` | `rect_nil()`, `rgba_is_nil()`, `coord_is_nil()` |
+| Value constructors | `make_<type>(...)` | `make_pos()`, `make_rect()`, `make_rgba()`, `make_pt()` |
+| Zero / empty sentinels | `<type>_nil()` / `<type>_is_nil()` | `rect_nil()`, `rgba_is_nil()`, `bbox_is_nil()` |
 | Lifecycle pairs | `make_<type>`, `<type>_new`, `<type>_init`, `<type>_alloc`, `<type>_open`/`_close`, `<mod>_init`/`_close`, `_clone`/`_copy`/`_clear`/`_reset`/`_free` | `ui_button()`, `bits_init()` / `bits_free()`, `vec64_alloc()`, `mfile_open()` / `mfile_close()` |
 | Enums | Fixed underlying type; `0` is `<stem>_nil`, count is `<stem>_len` | `enum ux_view : uint8_t { ux_view_nil = 0, ..., ux_view_len };` |
 | Scoped projection | `render_proj_push()`/`pop()` sets stack default; `*_opts.area` overrides per call | `render_proj_push(proj)`, `render_line(..., .area = proj)` |
@@ -194,8 +194,10 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     `[[fallthrough]]`, `[[maybe_unused]]` and `[[gnu::...]]` such as
     `[[gnu::packed]]`, `[[gnu::aligned(n)]]`, `[[gnu::format(printf, ...)]]`,
     `[[gnu::always_inline]]`, `[[gnu::malloc]]`, `[[gnu::malloc(dealloc, idx)]]`,
-    `[[gnu::alloc_size(...)]]`, `[[gnu::cleanup(fn)]]`) and `alignas(n)` are
-    clean on their own and **exempt** from wrapping—use them directly.
+    `[[gnu::alloc_size(...)]]`, `[[gnu::cleanup(fn)]]`, `[[gnu::destructor]]`) and `alignas(n)` are
+    clean on their own and **exempt** from wrapping—use them directly
+    (e.g., `[[gnu::destructor]]` on `str_f64_fini_locale()` in `src/utils/str_f64.c`
+    to tear down lazy module-static allocations cleanly for `make valgrind`).
     Never scatter raw `__attribute__((...))`, `__builtin_*`, or compiler
     `#pragma`s (other than `#pragma once`) across module code; wrap those in a
     `locus_*` macro in `src/common.h` (or a typed `inline` wrapper such as
@@ -293,10 +295,7 @@ Remaining compiler/library idioms slated for future stages:
 Pair `defer` (once stabilized in GCC) with `render_layer_push()` /
 `render_layer_pop()` and multi-step resource cleanup.
 
-### 2. Constructor & Destructor Hooks (`[[gnu::constructor]]` / `[[gnu::destructor]]`)
-- **`[[gnu::destructor]]`**: Automatically tear down lazy module-static
-  allocations at process exit so `make valgrind` stays leak-free without
-  threading teardown calls through unrelated modules.
+### 2. Constructor Hooks (`[[gnu::constructor]]`)
 - **`[[gnu::constructor]]`**: Self-register UX views, editor tools, or asset
   importers into a table at startup instead of maintaining central registration
   lists.

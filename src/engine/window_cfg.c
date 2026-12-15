@@ -23,27 +23,7 @@ void engine_window_cfg_free(struct engine_window_cfg *cfg)
 
 bool engine_config_path(struct strbuf *out)
 {
-    assert(out);
-    strbuf_clear(out);
-
-    struct str home = path_home();
-    if (str_empty(home)) return false;
-
-    path_join(out, home, str_lit(".locus/locus.cfg"));
-    return true;
-}
-
-static bool window_cfg_resolve_path(struct str *path_io, struct strbuf *resolved)
-{
-    if (str_is_nil(*path_io)) {
-        if (!engine_config_path(resolved)) return false;
-        *path_io = strbuf_str(resolved);
-    }
-    if (!path_is_valid(*path_io)) {
-        err("invalid config path");
-        return false;
-    }
-    return true;
+    return config_locus_path(out);
 }
 
 
@@ -164,7 +144,7 @@ bool engine_window_cfg_load(struct engine_window_cfg *out, struct str path)
     engine_window_cfg_free(out);
 
     locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!window_cfg_resolve_path(&path, &resolved)) return false;
+    if (!config_resolve_path(&path, &resolved)) return false;
 
     bool exists = false;
     if (!file_stat_regular(path, &exists)) return false;
@@ -208,7 +188,7 @@ bool engine_window_cfg_save(const struct engine_window_cfg *cfg, struct str path
     assert(cfg);
 
     locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!window_cfg_resolve_path(&path, &resolved)) return false;
+    if (!config_resolve_path(&path, &resolved)) return false;
 
     locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
     if (!engine_window_cfg_save_mem(cfg, &form_buf)) return false;

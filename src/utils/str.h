@@ -218,6 +218,13 @@ size_t str_utox(uint64_t val, char *dst, size_t len);
 void strbuf_utoa(struct strbuf *, uint64_t val, size_t width);
 void strbuf_utox(struct strbuf *, uint64_t val, size_t width);
 
+// Shortest exact IEEE-754 binary64 decimal formatter (Ryū d2s; locale-independent).
+// Finite values match shortest round-trip under C-locale strtod; non-finite
+// values format as "nan", "inf", or "-inf"; -0.0 preserves "-0".
+constexpr size_t str_f64_cap = 32;
+size_t str_fmt_f64(double val, char *dst, size_t len);
+const char *strbuf_f64(struct strbuf *, double val);
+
 constexpr size_t str_scaled_len = 4;
 size_t str_scaled(uint64_t val, char *dst, size_t len);
 size_t str_scaled_f(double val, char *dst, size_t len);
@@ -320,6 +327,7 @@ uint32_t str_utf8_decode(const char **it, const char *end);
 size_t str_utf8_encode(uint32_t cp, char out[4]);
 size_t str_utf8_prev(struct str s, size_t pos);
 size_t str_utf8_next(struct str s, size_t pos);
+[[nodiscard]] struct str str_utf8_trunc(struct str s, size_t max_bytes);
 size_t strbuf_push_utf8(struct strbuf *, uint32_t cp);
 size_t strbuf_insert_utf8(struct strbuf *, size_t pos, uint32_t cp);
 

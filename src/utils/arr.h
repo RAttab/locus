@@ -125,6 +125,50 @@ inline void arr_cleanup(void *raw)
 #define arr_push(_a, ...) \
     arr_push_impl((_a), locus_unique(a), locus_unique(val), locus_unique(slot), __VA_ARGS__)
 
+#define arr_insert_impl(_a, _ix, ua, uix, uval, ...)                    \
+    ({                                                                  \
+        typeof(_a) ua = (_a);                                           \
+        size_t uix = (_ix);                                             \
+        typeof(*ua->v) uval = __VA_ARGS__;                              \
+        assert(uix <= ua->len);                                         \
+        (void) arr_grow(ua, 1);                                         \
+        if (uix < ua->len) {                                            \
+            memmove(&ua->v[uix + 1], &ua->v[uix],                       \
+                    (ua->len - uix) * sizeof(uval));                    \
+        }                                                               \
+        ua->v[uix] = uval;                                              \
+        ua->len++;                                                      \
+        &ua->v[uix];                                                    \
+    })
+#define arr_insert(_a, _ix, ...)                                        \
+    arr_insert_impl(                                                    \
+            (_a), (_ix),                                                \
+            locus_unique(a), locus_unique(ix), locus_unique(val),       \
+            __VA_ARGS__)
+
+#define arr_move_impl(_a, _from, _to, ua, ufrom, uto, utmp)             \
+    do {                                                                \
+        typeof(_a) ua = (_a);                                           \
+        size_t ufrom = (_from);                                         \
+        size_t uto = (_to);                                             \
+        assert(ufrom < ua->len && uto < ua->len);                       \
+        if (ufrom == uto) break;                                        \
+        typeof(*ua->v) utmp = ua->v[ufrom];                             \
+        if (ufrom < uto) {                                              \
+            memmove(&ua->v[ufrom], &ua->v[ufrom + 1],                   \
+                    (uto - ufrom) * sizeof(utmp));                      \
+        }                                                               \
+        else {                                                          \
+            memmove(&ua->v[uto + 1], &ua->v[uto],                       \
+                    (ufrom - uto) * sizeof(utmp));                      \
+        }                                                               \
+        ua->v[uto] = utmp;                                              \
+    } while (false)
+#define arr_move(_a, _from, _to)                                        \
+    arr_move_impl(                                                      \
+            (_a), (_from), (_to),                                       \
+            locus_unique(a), locus_unique(from), locus_unique(to), locus_unique(tmp))
+
 #define arr_append_impl(_a, _src, _n, ua, usrc, un, udst)               \
     ({                                                                  \
         typeof(_a) ua = (_a);                                           \

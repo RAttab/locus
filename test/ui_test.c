@@ -9,7 +9,6 @@
 
 #include "utils.h"
 #include "engine.h"
-#include "editor.h"
 #include "ui.h"
 
 

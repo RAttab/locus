@@ -99,6 +99,10 @@ static inline struct bbox make_bbox(double x0, double y0, double x1, double y1)
 
 static inline struct bbox bbox_nil(void) { return make_bbox(0.0, 0.0, 0.0, 0.0); }
 static inline struct bbox bbox_from_pt(struct pt p) { return make_bbox(p.x, p.y, p.x, p.y); }
+static inline bool bbox_eq(struct bbox a, struct bbox b)
+{
+    return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1;
+}
 static inline bool bbox_is_nil(struct bbox r)
 {
     return r.x0 == 0.0 && r.y0 == 0.0 && r.x1 == 0.0 && r.y1 == 0.0;
@@ -119,13 +123,50 @@ static inline struct pt bbox_half(struct bbox r)
     return make_pt(0.5 * r.x1 - 0.5 * r.x0, 0.5 * r.y1 - 0.5 * r.y0);
 }
 static inline bool bbox_empty(struct bbox r) { return !bbox_finite(r) || r.x1 <= r.x0 || r.y1 <= r.y0; }
+static inline bool bbox_valid(struct bbox r)
+{
+    return bbox_finite(r) && r.x1 >= r.x0 && r.y1 >= r.y0;
+}
+static inline double bbox_perim(struct bbox r)
+{
+    return 2.0 * ((r.x1 - r.x0) + (r.y1 - r.y0));
+}
 static inline bool bbox_contains(struct bbox r, struct pt p)
 {
     return p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
 }
+static inline bool bbox_contains_bbox(struct bbox outer, struct bbox inner)
+{
+    return outer.x0 <= inner.x0 && inner.x1 <= outer.x1 &&
+           outer.y0 <= inner.y0 && inner.y1 <= outer.y1;
+}
 static inline bool bbox_intersects(struct bbox a, struct bbox b)
 {
     return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
+}
+static inline struct bbox bbox_pad(struct bbox r, double pad)
+{
+    return make_bbox(r.x0 - pad, r.y0 - pad, r.x1 + pad, r.y1 + pad);
+}
+static inline struct bbox bbox_shift(struct bbox r, double dx, double dy)
+{
+    return make_bbox(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy);
+}
+static inline struct pt bbox_delta(struct bbox r, struct pt p)
+{
+    double dx = (isnan(p.x) || isnan(r.x0) || isnan(r.x1)) ? NAN
+            : (p.x < r.x0 ? (r.x0 - p.x) : (p.x > r.x1 ? (p.x - r.x1) : 0.0));
+    double dy = (isnan(p.y) || isnan(r.y0) || isnan(r.y1)) ? NAN
+            : (p.y < r.y0 ? (r.y0 - p.y) : (p.y > r.y1 ? (p.y - r.y1) : 0.0));
+    return make_pt(dx, dy);
+}
+static inline double bbox_dist2(struct bbox r, struct pt p)
+{
+    return pt_len2(bbox_delta(r, p));
+}
+static inline double bbox_dist(struct bbox r, struct pt p)
+{
+    return pt_len(bbox_delta(r, p));
 }
 static inline struct bbox bbox_expand(struct bbox r, struct pt p)
 {

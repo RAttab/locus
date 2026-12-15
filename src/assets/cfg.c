@@ -142,11 +142,7 @@ static void assets_cfg_preserve_implicit(
         return;
     }
 
-    (void) arr_grow(&dst->roots, 1);
-    if (dst->roots.len)
-        memmove(dst->roots.v + 1, dst->roots.v, dst->roots.len * sizeof(*dst->roots.v));
-    dst->roots.len++;
-    dst->roots.v[0] = assets_root_cfg_clone(imp);
+    arr_insert(&dst->roots, 0, assets_root_cfg_clone(imp));
 }
 
 

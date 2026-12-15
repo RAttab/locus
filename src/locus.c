@@ -3,7 +3,7 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "editor.h"
+#include "map.h"
 #include "engine.h"
 
 

@@ -533,6 +533,31 @@ size_t str_utf8_next(struct str s, size_t pos)
     return pos;
 }
 
+static inline size_t str_utf8_lead_len(uint8_t b)
+{
+    if (b >= 0xC2 && b <= 0xDF) return 2;
+    if (b >= 0xE0 && b <= 0xEF) return 3;
+    if (b >= 0xF0 && b <= 0xF4) return 4;
+    return 0;
+}
+
+struct str str_utf8_trunc(struct str s, size_t max_bytes)
+{
+    if (s.len <= max_bytes) return s;
+    if (((uint8_t) s.str[max_bytes] & 0xC0) == 0x80) {
+        size_t i = max_bytes;
+        for (size_t back = 0; back < 3 && i > 0 && ((uint8_t) s.str[i - 1] & 0xC0) == 0x80; ++back)
+            i--;
+        if (i > 0) {
+            size_t seq_len = str_utf8_lead_len((uint8_t) s.str[i - 1]);
+            if (seq_len > max_bytes - (i - 1))
+                return make_str(s.str, i - 1);
+        }
+    }
+    return make_str(s.str, max_bytes);
+}
+
+
 // -----------------------------------------------------------------------------
 // rowcol
 // -----------------------------------------------------------------------------

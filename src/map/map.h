@@ -1,0 +1,181 @@
+/* map.h
+   Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+
+// -----------------------------------------------------------------------------
+// constants & layer templates
+// -----------------------------------------------------------------------------
+
+constexpr size_t map_max_layers = 64;
+constexpr size_t map_max_levels = 32;
+constexpr uint8_t map_layer_slots = 10; // 1..9 = Alt+1..9, 10 = Alt+0
+
+struct map_layer_def
+{
+    struct strbuf name;
+    double shadow_h; // >= 0.0 or +INFINITY (never NaN / negative)
+    uint8_t slot;    // 0 = none, 1..9 = Alt+1..9, 10 = Alt+0
+    bool visible;
+    bool locked;
+    bool printable;
+};
+typedef arr(struct map_layer_def) map_layer_def_arr;
+
+void map_layer_def_free(struct map_layer_def *);
+void map_layer_def_arr_free(map_layer_def_arr *);
+void map_layer_def_arr_copy(map_layer_def_arr *dst, const map_layer_def_arr *src);
+
+// ~/.locus/locus.cfg path and (default-layers ...) persistence via config_splice_form().
+// In S-expr config, +INFINITY serializes as symbol `inf`.
+[[nodiscard]] bool map_config_path(struct strbuf *out);
+void map_layer_cfg_default(map_layer_def_arr *out);
+[[nodiscard]] bool map_layer_cfg_load(map_layer_def_arr *out, struct str path);
+[[nodiscard]] bool map_layer_cfg_load_mem(
+        map_layer_def_arr *out, struct str name, struct str src);
+[[nodiscard]] bool map_layer_cfg_save(const map_layer_def_arr *, struct str path);
+[[nodiscard]] bool map_layer_cfg_save_mem(const map_layer_def_arr *, struct strbuf *out);
+
+
+// -----------------------------------------------------------------------------
+// document structs
+// -----------------------------------------------------------------------------
+
+struct map_layer
+{
+    map_id id;
+    struct strbuf name;
+    double shadow_h;
+    uint8_t slot;
+    bool visible;
+    bool locked;
+    bool printable;
+};
+typedef arr(struct map_layer) map_layer_arr;
+
+struct map_level
+{
+    map_id id;
+    struct strbuf name;
+
+    struct {
+        struct map_asset_ref asset; // Empty URI -> transparent background
+        struct rgba tint;
+        double scale;
+        bool blur_below;
+    } bg;
+
+    map_layer_arr layers;    // Bottom-to-top Z-order (>= 1 layer)
+    map_id active_layer;
+    struct bvh spatial;      // World-space struct bbox -> entity map_id
+};
+typedef arr(struct map_level) map_level_arr;
+
+struct map;
+typedef void (*map_shift_fn)(struct map *m, double dx, double dy, void *ctx);
+
+struct map_shift_hook
+{
+    map_shift_fn fn;
+    void *ctx;
+};
+
+struct map_opts
+{
+    struct str name;
+    struct map_grid grid; // {0} -> map_grid_default()
+    const struct map_layer_def *default_layers;
+    size_t default_layers_len;
+};
+
+struct map
+{
+    struct strbuf name;
+    struct map_grid grid;
+    map_level_arr levels;          // Bottom-to-top (>= 1 level)
+    map_id active_level;
+    map_layer_def_arr default_layers;
+
+    uint64_t next_id_seq;          // Monotonic >= 1; never decremented
+    struct htable id_index;        // map_id -> packed lookup
+    arr(struct map_shift_hook) shift_hooks;
+};
+
+
+// -----------------------------------------------------------------------------
+// lifecycle & IDs
+// -----------------------------------------------------------------------------
+
+void map_free(struct map *);
+locus_alloc(map_free) struct map *map_alloc(struct map_opts);
+locus_alloc(map_free) struct map *map_alloc_preset(
+        enum map_preset_id, struct str name,
+        const struct map_layer_def *default_layers, size_t default_layers_len);
+
+[[nodiscard]] map_id map_new_id(struct map *, enum map_kind);
+
+
+// -----------------------------------------------------------------------------
+// levels & height-class layers
+// -----------------------------------------------------------------------------
+
+[[nodiscard]] struct map_level *map_active_level(struct map *);
+[[nodiscard]] const struct map_level *map_active_level_c(const struct map *);
+[[nodiscard]] bool map_set_active_level(struct map *, map_id level_id);
+[[nodiscard]] struct map_level *map_level(struct map *, map_id);
+[[nodiscard]] const struct map_level *map_level_c(const struct map *, map_id);
+[[nodiscard]] size_t map_level_index(const struct map *, map_id);
+
+[[nodiscard]] map_id map_add_level(struct map *, struct str name, size_t at_ix);
+[[nodiscard]] bool map_del_level(struct map *, map_id);
+[[nodiscard]] bool map_move_level(struct map *, map_id, size_t to_ix);
+void map_level_set_bg(
+        struct map_level *, struct str uri, uint32_t w, uint32_t h,
+        double scale, struct rgba tint, bool blur_below);
+
+[[nodiscard]] struct map_layer *map_layer(
+        struct map *, map_id layer_id, struct map_level **out_lvl);
+[[nodiscard]] const struct map_layer *map_layer_c(
+        const struct map *, map_id layer_id, const struct map_level **out_lvl);
+[[nodiscard]] struct map_layer *map_active_layer(struct map *);
+[[nodiscard]] bool map_set_active_layer(struct map *, map_id layer_id);
+[[nodiscard]] size_t map_layer_index(const struct map_level *, map_id);
+
+[[nodiscard]] map_id map_add_layer(
+        struct map *, map_id level_id,
+        const struct map_layer_def *def, size_t at_ix);
+[[nodiscard]] bool map_del_layer(struct map *, map_id layer_id);
+[[nodiscard]] bool map_move_layer(
+        struct map *, map_id layer_id, size_t to_ix);
+// Assigning slot 1..10 clears that slot from any sibling layer on the same level.
+[[nodiscard]] bool map_layer_set_slot(
+        struct map *, map_id layer_id, uint8_t slot);
+[[nodiscard]] bool map_layer_set_height(
+        struct map *, map_id layer_id, double shadow_h);
+[[nodiscard]] bool map_layer_set_name(
+        struct map *, map_id layer_id, struct str name);
+
+
+// -----------------------------------------------------------------------------
+// non-destructive 4-edge resize & validation
+// -----------------------------------------------------------------------------
+
+void map_add_shift_hook(struct map *, map_shift_fn, void *ctx);
+void map_del_shift_hook(struct map *, map_shift_fn, void *ctx);
+
+// Adjusts [0..W]x[0..H] across all 4 edges; Left/Top deltas shift every level's
+// BVH and registered shift hooks by (+d_left, +d_top) non-destructively.
+[[nodiscard]] bool map_resize(
+        struct map *,
+        int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom);
+
+// History-backed resize: snapshots per-level BVH tight boxes before apply so
+// revert restores bit-identical doubles without (x + d) - d ULP drift.
+[[nodiscard]] hist_id map_hist_resize(
+        struct map *, struct hist_tree *,
+        int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom);
+
+[[nodiscard]] bool map_validate(const struct map *);

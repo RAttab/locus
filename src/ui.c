@@ -3,7 +3,6 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "editor.h"
 #include "ui.h"
 #include "ux.h"
 
