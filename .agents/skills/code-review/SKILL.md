@@ -8,7 +8,9 @@ description: Three-track pre-gate and on-demand code review checklists for Locus
 Pre-gate review runs as **parallel `pro` tracks** over `master..<stage>` so correctness/bug hunting, whole-codebase reuse/cohesion, and structural simplification do not compete for attention. All tracks inspect `git log --stat master..<stage>` and `git diff master..<stage>` (skip line-by-line review of generated `src/engine/glad/gl.{h,c}` except verifying the requested OpenGL version header).
 
 - **Shard Track A on large diffs**: When `master..<stage>` exceeds `~1,500` LOC or spans multiple independent subsystems, fan out **Track A** into parallel subsystem/file slices (`~400–800` LOC each) alongside Track B and Track C so deep edge cases are not diluted by diff size.
-- **Anti-oscillation & follow-up passes**: Run Tracks B & C on **Pass 1 only**. Any follow-up audit runs **Track A only** (pass prior fix commit SHAs as read-only constraints: do not revert, rename, or re-split prior choices without a concrete bug or contract violation) and stops once Track A reports zero Critical/Moderate findings.
+- **Anti-oscillation & follow-up stop rules**: Pass prior fix commit SHAs as read-only constraints to every follow-up pass—never revert, rename, or re-split prior choices without a concrete bug or written rule violation. Each track stops independently:
+  - **Track A**: stop once a pass reports zero Critical/Moderate findings.
+  - **Tracks B & C**: re-run on follow-up passes only over code newly added or substantially reshaped by prior fixes (not already-settled files), and stop as soon as a pass returns `Clean — no actionable findings` (or only dropped taste/lateral items).
 
 ## Track A: Correctness, Safety & Contracts
 

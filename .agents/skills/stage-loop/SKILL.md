@@ -53,7 +53,7 @@ On non-trivial implementation stages (skip on pure deletion or formatting stages
 2. Triage and fold findings sequentially into `<stage>` via `flash` subagent(s):
    - Apply all valid Track-A fixes, locking each with a regression test and mutation check.
    - Apply objective Track-B/C wins (written rule violations, wrong primitives, real duplication, clear cognitive-load reductions) and **drop** marginal taste or lateral-move suggestions; run `sync-docs` and re-run `make check`.
-3. *(Optional / when requested or after a substantial Pass-1 fix commit)*: Run a **Track-A-only** follow-up audit (freeze Tracks B & C after Pass 1; pass prior fix commit SHAs as read-only structural constraints so later passes cannot undo earlier choices) and stop once Track A reports zero Critical/Moderate findings.
+3. *(Optional / when requested or after a substantial Pass-1 fix commit)*: Run follow-up passes passing prior fix commit SHAs as read-only constraints so later passes cannot undo earlier choices. Re-run **Track A** until it reports zero Critical/Moderate findings; re-run **Tracks B & C** only over files/functions newly added or substantially reshaped by prior fixes, stopping each track as soon as it returns `Clean — no actionable findings` (or only dropped taste/lateral items).
 4. *(Optional / when requested)*: Run AFL++ fuzzing (`afl-fuzz`) on changed/added fuzz suites and fold any fixes before the review gate.
 
 ### 5. Code Review Gate (Uncommitted Working Tree)
