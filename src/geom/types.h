@@ -154,8 +154,10 @@ static inline struct bbox bbox_shift(struct bbox r, double dx, double dy)
 }
 static inline struct pt bbox_delta(struct bbox r, struct pt p)
 {
-    double dx = p.x < r.x0 ? (r.x0 - p.x) : (p.x > r.x1 ? (p.x - r.x1) : 0.0);
-    double dy = p.y < r.y0 ? (r.y0 - p.y) : (p.y > r.y1 ? (p.y - r.y1) : 0.0);
+    double dx = (isnan(p.x) || isnan(r.x0) || isnan(r.x1)) ? NAN
+            : (p.x < r.x0 ? (r.x0 - p.x) : (p.x > r.x1 ? (p.x - r.x1) : 0.0));
+    double dy = (isnan(p.y) || isnan(r.y0) || isnan(r.y1)) ? NAN
+            : (p.y < r.y0 ? (r.y0 - p.y) : (p.y > r.y1 ? (p.y - r.y1) : 0.0));
     return make_pt(dx, dy);
 }
 static inline double bbox_dist2(struct bbox r, struct pt p)

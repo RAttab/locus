@@ -7,9 +7,8 @@
 
 #include <fcntl.h>
 #include <dirent.h>
-#include <locale.h>
+#include <langinfo.h>
 #include <math.h>
-#include <pthread.h>
 #include <stdatomic.h>
 #include <sys/mman.h>
 #include <sys/stat.h>

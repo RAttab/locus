@@ -1,4 +1,4 @@
-/* doc_cfg.c
+/* map_cfg.c
    Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -13,7 +13,7 @@ static struct map_layer_def map_layer_def_copy(
 {
     return (struct map_layer_def) {
         .name = strbuf_clone(&src->name),
-        .shadow_h = src->shadow_h,
+        .shadow_h = map_norm_height(src->shadow_h),
         .slot = slot,
         .visible = src->visible,
         .locked = src->locked,
@@ -114,7 +114,7 @@ static bool map_cfg_read_shadow_h(struct reader *in, double *out_h)
         reader_errf(in, "shadow-h out of range: %g", val);
         return false;
     }
-    if (val == 0.0) val = 0.0;
+    val = map_norm_height(val);
 
     *out_h = val;
     return true;
@@ -298,7 +298,9 @@ static bool map_cfg_validate_defs(const map_layer_def_arr *defs)
             errf("invalid layer name at index %zu", i);
             return false;
         }
-        if (!map_valid_height(d->shadow_h)) {
+        if (!map_valid_height(d->shadow_h) ||
+            (d->shadow_h == 0.0 && signbit(d->shadow_h)))
+        {
             errf("invalid shadow-h at index %zu: %g", i, d->shadow_h);
             return false;
         }

@@ -3,8 +3,8 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-// Shortest exact IEEE-754 binary64 decimal formatter (Ryū d2s) and cached
-// C-locale parser. See algos/ryu.html; Ulf Adams, "Ryū: Fast Float-to-String
+// Shortest exact IEEE-754 binary64 decimal formatter (Ryū d2s) and strict
+// strtod() parser. See algos/ryu.html; Ulf Adams, "Ryū: Fast Float-to-String
 // Conversion", PLDI 2018.
 
 
@@ -654,34 +654,17 @@ const char *strbuf_f64(struct strbuf *buf, double val)
 
 
 // -----------------------------------------------------------------------------
-// locale-independent parser
+// float parser
 // -----------------------------------------------------------------------------
 
-static pthread_once_t str_f64_locale_once = PTHREAD_ONCE_INIT;
-static pthread_rwlock_t str_f64_locale_lock = PTHREAD_RWLOCK_INITIALIZER;
-static locale_t str_f64_c_locale = (locale_t) 0;
-static bool str_f64_locale_closed = false;
-
-static void str_f64_init_locale(void)
-{
-    str_f64_c_locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t) 0);
-    assert(str_f64_c_locale != (locale_t) 0);
-}
-
-[[gnu::destructor]] static void str_f64_fini_locale(void)
-{
-    pthread_rwlock_wrlock(&str_f64_locale_lock);
-    str_f64_locale_closed = true;
-    if (str_f64_c_locale != (locale_t) 0) {
-        freelocale(str_f64_c_locale);
-        str_f64_c_locale = (locale_t) 0;
-    }
-    pthread_rwlock_unlock(&str_f64_locale_lock);
-}
-
+// Assumes default C/POSIX LC_NUMERIC ('.' decimal point). Locus keeps
+// dependencies minimal and never calls setlocale(LC_ALL/LC_NUMERIC, "");
+// if a future dependency ever mutates LC_NUMERIC, switch to strtod_l() with
+// a "C" locale_t.
 bool str_parse_f64(struct str src, double *dst)
 {
     assert(dst);
+    assert(nl_langinfo(RADIXCHAR)[0] == '.' && nl_langinfo(RADIXCHAR)[1] == '\0');
     *dst = 0.0;
     if (!src.len) return false;
     if (str_is_space(src.str[0]) || str_has_char(src, '\0')) return false;
@@ -704,21 +687,7 @@ bool str_parse_f64(struct str src, double *dst)
     }
 
     char *end = nullptr;
-    double val = 0.0;
-    pthread_rwlock_rdlock(&str_f64_locale_lock);
-    if (!str_f64_locale_closed) {
-        pthread_once(&str_f64_locale_once, str_f64_init_locale);
-        val = strtod_l(cstr, &end, str_f64_c_locale);
-        pthread_rwlock_unlock(&str_f64_locale_lock);
-    }
-    else {
-        pthread_rwlock_unlock(&str_f64_locale_lock);
-        locale_t oneshot = newlocale(LC_NUMERIC_MASK, "C", (locale_t) 0);
-        assert(oneshot != (locale_t) 0);
-        val = strtod_l(cstr, &end, oneshot);
-        freelocale(oneshot);
-    }
-
+    double val = strtod(cstr, &end);
     if (end != cstr + src.len || !isfinite(val)) return false;
 
     *dst = val;

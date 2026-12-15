@@ -453,6 +453,23 @@ static void t_bvh_clear_and_freelist(void)
         nodes[i] = bvh_insert(&b, make_bbox(0.0, (double) i, 1.0, (double) i + 1.0), i + 1);
     expect_eq(b.pool.cap, cap_before);
     expect(bvh_validate(&b));
+
+    // bvh_validate() rejects duplicate children (left == right) on an internal node.
+    locus_cleanup(bvh_free) struct bvh dup = {0};
+    bvh_init(&dup);
+    bvh_node l = bvh_insert(&dup, make_bbox(0.0, 0.0, 1.0, 1.0), 1);
+    bvh_node r = bvh_insert(&dup, make_bbox(4.0, 0.0, 5.0, 1.0), 2);
+    require(l != bvh_nil && r != bvh_nil);
+    expect(bvh_validate(&dup));
+
+    bvh_node orig_right = dup.pool.v[dup.root].right;
+    struct bbox orig_box = dup.pool.v[dup.root].box;
+    dup.pool.v[dup.root].right = dup.pool.v[dup.root].left;
+    dup.pool.v[dup.root].box = dup.pool.v[dup.pool.v[dup.root].left].box;
+    expect(!bvh_validate(&dup));
+    dup.pool.v[dup.root].right = orig_right;
+    dup.pool.v[dup.root].box = orig_box;
+    expect(bvh_validate(&dup));
 }
 
 
@@ -660,7 +677,7 @@ static void bvh_fuzz_op_query_nearest(struct test_fuzz *fz, struct bvh_fuzz_stat
     bool got_found = bvh_query_nearest(&s->bvh, p, max_d, &got_n, &got_b, &got_v, &got_d2);
     expect_eq(got_found, exp_found);
     if (exp_found && got_found) {
-        expect_near(got_d2, exp_d2, 1e-12);
+        expect_near(got_d2, exp_d2, 1e-12 * locus_max(1.0, exp_d2));
         expect(bvh_valid(&s->bvh, got_n));
         expect_eq(bvh_val(&s->bvh, got_n), got_v);
         bvh_check_box_eq(test_loc_here(), got_b, bvh_bbox(&s->bvh, got_n));

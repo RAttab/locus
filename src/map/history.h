@@ -51,17 +51,15 @@ struct hist_bookmark
 struct hist_node_info
 {
     hist_id id;
-    hist_id parent_id;
-    hist_id active_child_id;
+    hist_id parent;
     struct str label;
+    uint64_t timestamp_ns;
     size_t mem_bytes;
     uint32_t depth;
-    uint32_t child_count;
-    uint32_t bookmark_refs;
-    uint64_t timestamp_ns;
-    bool is_root;
-    bool is_current;
-    bool is_saved;
+    uint32_t bookmarks;
+
+    struct { hist_id active; uint32_t count; } children;
+    struct { bool root, current, saved; } is;
 };
 
 

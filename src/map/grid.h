@@ -13,8 +13,9 @@
 constexpr uint32_t map_grid_max_dim = 4096;
 constexpr uint32_t map_grid_min_ppi = 16;
 constexpr uint32_t map_grid_max_ppi = 1200;
-constexpr uint32_t map_grid_default_ppi = 70;
-constexpr double map_grid_default_cell_ft = 5.0;
+constexpr uint32_t map_grid_default_ppi = 300;
+constexpr double map_grid_default_cell_in = 1.0;
+constexpr double map_grid_default_cell_scale = 5.0;
 
 enum map_grid_kind : uint8_t
 {
@@ -34,6 +35,17 @@ enum map_grid_line : uint8_t
     map_grid_line_len,
 };
 static_assert(sizeof(enum map_grid_line) == 1);
+
+enum map_unit : uint8_t
+{
+    map_unit_ft = 0,
+    map_unit_m,
+    map_unit_mi,
+    map_unit_km,
+    map_unit_cells,
+    map_unit_len,
+};
+static_assert(sizeof(enum map_unit) == 1);
 
 enum map_snap_div : uint8_t
 {
@@ -56,15 +68,15 @@ static_assert(sizeof(enum map_hex_snap) == 1);
 enum map_preset_id : uint8_t
 {
     map_preset_nil = 0,
-    map_preset_a4,          // 8x11  @ 70 PPI
-    map_preset_a3,          // 11x16 @ 70 PPI
-    map_preset_a2,          // 16x23 @ 70 PPI
-    map_preset_a1,          // 23x33 @ 70 PPI
-    map_preset_letter,      // 8x10  @ 70 PPI
-    map_preset_tabloid,     // 11x17 @ 70 PPI
-    map_preset_ansi_c,      // 18x24 @ 70 PPI
-    map_preset_ansi_d,      // 24x36 @ 70 PPI
-    map_preset_ansi_e,      // 36x48 @ 70 PPI
+    map_preset_a4,          // 8x11  @ 300 PPI
+    map_preset_a3,          // 11x16 @ 300 PPI
+    map_preset_a2,          // 16x23 @ 300 PPI
+    map_preset_a1,          // 23x33 @ 300 PPI
+    map_preset_letter,      // 8x10  @ 300 PPI
+    map_preset_tabloid,     // 11x17 @ 300 PPI
+    map_preset_ansi_c,      // 18x24 @ 300 PPI
+    map_preset_ansi_d,      // 24x36 @ 300 PPI
+    map_preset_ansi_e,      // 36x48 @ 300 PPI
     map_preset_vtt_small,   // 20x20 @ 70 PPI
     map_preset_vtt_medium,  // 30x30 @ 100 PPI
     map_preset_vtt_large,   // 40x40 @ 140 PPI
@@ -97,12 +109,14 @@ struct map_grid
 {
     enum map_grid_kind kind;
     enum map_grid_line line;
+    enum map_unit unit;
     enum map_snap_div snap_div;
     enum map_hex_snap hex_snap;
     bool visible;
     uint32_t w, h;
     uint32_t ppi;
-    double cell_ft;
+    double cell_in;    // Physical print cell size in inches (1.0 standard, 0.5 half-scale)
+    double cell_scale; // In-world distance per cell in `unit` (e.g., 5.0 ft, 1.5 m)
     struct rgba color;
 };
 
@@ -146,7 +160,8 @@ const struct map_preset *map_preset_find(struct str key);
 [[nodiscard]] struct map_grid map_grid_from_preset(enum map_preset_id);
 [[nodiscard]] bool map_grid_valid(const struct map_grid *);
 
-// Computes W*ppi x H*ppi checked against overflow and image_dim_max (32768).
+// Computes round(W * cell_in * ppi) x round(H * cell_in * ppi) checked against
+// [1..image_dim_max] (32768).
 [[nodiscard]] bool map_grid_pixel_dim(
         const struct map_grid *, uint32_t *out_w, uint32_t *out_h);
 
@@ -154,6 +169,8 @@ struct str map_grid_kind_str(enum map_grid_kind);
 enum map_grid_kind map_grid_kind_parse(struct str);
 struct str map_grid_line_str(enum map_grid_line);
 enum map_grid_line map_grid_line_parse(struct str);
+struct str map_unit_str(enum map_unit);
+enum map_unit map_unit_parse(struct str);
 
 // Axial <-> offset conversions (odd-r for pointy hex, odd-q for flat hex,
 // identity for square). Handles negative overhanging coords accurately.

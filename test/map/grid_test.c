@@ -125,15 +125,15 @@ static void t_grid_presets(void)
     expect_null(map_preset_find(str_nil()));
     expect_null(map_preset_find(str_lit("nonexistent")));
 
-    grid_check_preset_case(test_loc_here(), map_preset_a4,          "a4",           8, 11,  70);
-    grid_check_preset_case(test_loc_here(), map_preset_a3,          "a3",          11, 16,  70);
-    grid_check_preset_case(test_loc_here(), map_preset_a2,          "a2",          16, 23,  70);
-    grid_check_preset_case(test_loc_here(), map_preset_a1,          "a1",          23, 33,  70);
-    grid_check_preset_case(test_loc_here(), map_preset_letter,      "letter",       8, 10,  70);
-    grid_check_preset_case(test_loc_here(), map_preset_tabloid,     "tabloid",     11, 17,  70);
-    grid_check_preset_case(test_loc_here(), map_preset_ansi_c,      "ansi_c",      18, 24,  70);
-    grid_check_preset_case(test_loc_here(), map_preset_ansi_d,      "ansi_d",      24, 36,  70);
-    grid_check_preset_case(test_loc_here(), map_preset_ansi_e,      "ansi_e",      36, 48,  70);
+    grid_check_preset_case(test_loc_here(), map_preset_a4,          "a4",           8, 11, 300);
+    grid_check_preset_case(test_loc_here(), map_preset_a3,          "a3",          11, 16, 300);
+    grid_check_preset_case(test_loc_here(), map_preset_a2,          "a2",          16, 23, 300);
+    grid_check_preset_case(test_loc_here(), map_preset_a1,          "a1",          23, 33, 300);
+    grid_check_preset_case(test_loc_here(), map_preset_letter,      "letter",       8, 10, 300);
+    grid_check_preset_case(test_loc_here(), map_preset_tabloid,     "tabloid",     11, 17, 300);
+    grid_check_preset_case(test_loc_here(), map_preset_ansi_c,      "ansi_c",      18, 24, 300);
+    grid_check_preset_case(test_loc_here(), map_preset_ansi_d,      "ansi_d",      24, 36, 300);
+    grid_check_preset_case(test_loc_here(), map_preset_ansi_e,      "ansi_e",      36, 48, 300);
     grid_check_preset_case(test_loc_here(), map_preset_vtt_small,   "vtt_small",   20, 20,  70);
     grid_check_preset_case(test_loc_here(), map_preset_vtt_medium,  "vtt_medium",  30, 30, 100);
     grid_check_preset_case(test_loc_here(), map_preset_vtt_large,   "vtt_large",   40, 40, 140);
@@ -150,11 +150,13 @@ static void t_grid_default_and_valid(void)
     expect(map_grid_valid(&g));
     expect_eq(g.kind, map_grid_square);
     expect_eq(g.line, map_grid_line_solid);
+    expect_eq(g.unit, map_unit_ft);
     expect_eq(g.snap_div, map_snap_full);
     expect_eq(g.hex_snap, map_hex_snap_all);
     expect(g.visible);
     expect_eq(g.ppi, map_grid_default_ppi);
-    expect_near(g.cell_ft, map_grid_default_cell_ft, 0.0);
+    expect_near(g.cell_in, map_grid_default_cell_in, 0.0);
+    expect_near(g.cell_scale, map_grid_default_cell_scale, 0.0);
 
     struct bbox bounds = map_grid_bounds(&g);
     expect_near(bounds.x0, 0.0, 0.0);
@@ -169,6 +171,9 @@ static void t_grid_default_and_valid(void)
     expect(!map_grid_valid(&bad));
 
     bad = g; bad.line = map_grid_line_len;
+    expect(!map_grid_valid(&bad));
+
+    bad = g; bad.unit = map_unit_len;
     expect(!map_grid_valid(&bad));
 
     bad = g; bad.snap_div = 3;
@@ -195,13 +200,25 @@ static void t_grid_default_and_valid(void)
     bad = g; bad.ppi = map_grid_max_ppi + 1;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_ft = 0.0;
+    bad = g; bad.cell_in = 0.0;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_ft = NAN;
+    bad = g; bad.cell_in = -0.5;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_ft = INFINITY;
+    bad = g; bad.cell_in = NAN;
+    expect(!map_grid_valid(&bad));
+
+    bad = g; bad.cell_in = INFINITY;
+    expect(!map_grid_valid(&bad));
+
+    bad = g; bad.cell_scale = 0.0;
+    expect(!map_grid_valid(&bad));
+
+    bad = g; bad.cell_scale = NAN;
+    expect(!map_grid_valid(&bad));
+
+    bad = g; bad.cell_scale = INFINITY;
     expect(!map_grid_valid(&bad));
 
     expect_eq(map_grid_kind_parse(str_lit("HEX_POINTY")), map_grid_hex_pointy);
@@ -214,6 +231,15 @@ static void t_grid_default_and_valid(void)
     expect_eq(map_grid_line_parse(str_lit("dots")), map_grid_line_dots);
     expect_eq(map_grid_line_parse(str_nil()), map_grid_line_solid);
     expect(str_eq(map_grid_line_str(map_grid_line_crosshair), str_lit("crosshair")));
+
+    expect_eq(map_unit_parse(str_lit("M")), map_unit_m);
+    expect_eq(map_unit_parse(str_lit("mi")), map_unit_mi);
+    expect_eq(map_unit_parse(str_lit("KM")), map_unit_km);
+    expect_eq(map_unit_parse(str_lit("cells")), map_unit_cells);
+    expect_eq(map_unit_parse(str_lit("unknown")), map_unit_ft);
+    expect_eq(map_unit_parse(str_nil()), map_unit_ft);
+    expect(str_eq(map_unit_str(map_unit_m), str_lit("m")));
+    expect(str_eq(map_unit_str(map_unit_len), str_lit("?")));
 }
 
 static void t_grid_pixel_dim(void)
@@ -221,8 +247,8 @@ static void t_grid_pixel_dim(void)
     struct map_grid g = map_grid_from_preset(map_preset_ansi_c);
     uint32_t pw = 0, ph = 0;
     expect(map_grid_pixel_dim(&g, &pw, &ph));
-    expect_eq(pw, 18U * 70U);
-    expect_eq(ph, 24U * 70U);
+    expect_eq(pw, 18U * 300U);
+    expect_eq(ph, 24U * 300U);
 
     // Exact image_dim_max (32768) boundary.
     g.w = 32;
@@ -246,14 +272,44 @@ static void t_grid_pixel_dim(void)
     expect_eq(pw, 0U);
     expect_eq(ph, 0U);
 
+    // Half-scale (0.5" cells) and 0.75" cells scale pixel dimensions cleanly.
+    g = map_grid_from_preset(map_preset_ansi_c);
+    g.cell_in = 0.5;
+    expect(map_grid_pixel_dim(&g, &pw, &ph));
+    expect_eq(pw, 18U * 150U);
+    expect_eq(ph, 24U * 150U);
+
+    g.w = 10;
+    g.h = 10;
+    g.ppi = 300;
+    g.cell_in = 0.75;
+    expect(map_grid_pixel_dim(&g, &pw, &ph));
+    expect_eq(pw, 2250U);
+    expect_eq(ph, 2250U);
+
+    // Invalid, subnormal (rounds to < 1 px), or overflowing cell_in fail cleanly.
+    g.cell_in = 0.0;
+    expect(!map_grid_pixel_dim(&g, &pw, &ph));
+    expect_eq(pw, 0U);
+    expect_eq(ph, 0U);
+
+    g.cell_in = -1.0;
+    expect(!map_grid_pixel_dim(&g, &pw, &ph));
+    g.cell_in = NAN;
+    expect(!map_grid_pixel_dim(&g, &pw, &ph));
+    g.cell_in = 1e-320;
+    expect(!map_grid_pixel_dim(&g, &pw, &ph));
+    g.cell_in = 1e308;
+    expect(!map_grid_pixel_dim(&g, &pw, &ph));
+
     // Zero dims fail cleanly even with nullptr outs; single nullptr out param works.
     expect(!map_grid_pixel_dim(&g, &pw, nullptr));
     expect_eq(pw, 0U);
     g = map_grid_from_preset(map_preset_a4);
     expect(map_grid_pixel_dim(&g, &pw, nullptr));
-    expect_eq(pw, 8U * 70U);
+    expect_eq(pw, 8U * 300U);
     expect(map_grid_pixel_dim(&g, nullptr, &ph));
-    expect_eq(ph, 11U * 70U);
+    expect_eq(ph, 11U * 300U);
 
     g.w = 0;
     expect(!map_grid_pixel_dim(&g, nullptr, nullptr));
@@ -365,8 +421,10 @@ static void t_grid_extreme_and_nonfinite(void)
 
         struct pt bad_pts[] = {
             make_pt(NAN, 0.0),
+            make_pt(0.0, NAN),
             make_pt(0.0, INFINITY),
             make_pt(-INFINITY, 1.0),
+            make_pt(1.0, -INFINITY),
         };
         for (size_t i = 0; i < array_len(bad_pts); ++i) {
             struct map_axial ax = map_grid_pt_to_axial(&g, bad_pts[i]);
@@ -377,6 +435,7 @@ static void t_grid_extreme_and_nonfinite(void)
             expect_eq(cell.row, 0);
             struct pt sn = map_grid_snap(&g, bad_pts[i]);
             expect(isnan(bad_pts[i].x) ? isnan(sn.x) : sn.x == bad_pts[i].x);
+            expect(isnan(bad_pts[i].y) ? isnan(sn.y) : sn.y == bad_pts[i].y);
         }
 
         struct map_cell hi = map_grid_pt_to_cell(&g, make_pt(1e18, -1e18));
@@ -429,6 +488,12 @@ static void t_grid_snap_square_and_hex(void)
     gs.snap_div = 0;
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.3, -1.6)), make_pt(2.0, -2.0), 1e-12);
+    struct pt sq_neg0 = map_grid_snap(&gs, make_pt(-0.0, -0.0));
+    expect(sq_neg0.x == 0.0 && !signbit(sq_neg0.x));
+    expect(sq_neg0.y == 0.0 && !signbit(sq_neg0.y));
+    struct pt sq_round_neg0 = map_grid_snap(&gs, make_pt(-0.1, -0.1));
+    expect(sq_round_neg0.x == 0.0 && !signbit(sq_round_neg0.x));
+    expect(sq_round_neg0.y == 0.0 && !signbit(sq_round_neg0.y));
 
     struct map_grid gp = map_grid_default();
     gp.kind = map_grid_hex_pointy;
@@ -457,6 +522,23 @@ static void t_grid_snap_square_and_hex(void)
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gp, make_pt(edges[5].x - 0.03, edges[5].y + 0.02)),
             edges[5], 1e-12);
+
+    // Extreme (1e308, -1e308) and subnormal (0.5, 1e-320) hex snapping.
+    struct map_grid gf = map_grid_default();
+    gf.kind = map_grid_hex_flat;
+    gp.hex_snap = map_hex_snap_all;
+    gf.hex_snap = map_hex_snap_all;
+
+    expect(pt_finite(map_grid_snap(&gp, make_pt(1e308, -1e308))));
+    expect(pt_finite(map_grid_snap(&gf, make_pt(1e308, -1e308))));
+
+    struct pt sub_pt = make_pt(0.5, 1e-320);
+    grid_check_pt_near(test_loc_here(),
+            map_grid_snap(&gp, sub_pt), make_pt(0.5, 0.0), 1e-12);
+    struct pt sub_gf = map_grid_snap(&gf, sub_pt);
+    expect(pt_finite(sub_gf));
+    grid_check_pt_near(test_loc_here(),
+            sub_gf, grid_hex_snap_oracle(&gf, sub_pt), 1e-12);
 }
 
 
@@ -473,26 +555,37 @@ static void grid_fuzz_check_bounds_and_enums(struct test_fuzz *fz)
         map_grid_line_solid, map_grid_line_dashed,
         map_grid_line_crosshair, map_grid_line_dots
     };
+    static const enum map_unit units[5] = {
+        map_unit_ft, map_unit_m, map_unit_mi, map_unit_km, map_unit_cells
+    };
     enum map_grid_kind kind = kinds[test_fuzz_index(fz, 3)];
     enum map_grid_line line = lines[test_fuzz_index(fz, 4)];
+    enum map_unit unit = units[test_fuzz_index(fz, 5)];
     expect_eq(map_grid_kind_parse(map_grid_kind_str(kind)), kind);
     expect_eq(map_grid_line_parse(map_grid_line_str(line)), line);
+    expect_eq(map_unit_parse(map_unit_str(unit)), unit);
 
     struct map_grid g = map_grid_default();
     g.kind = kind;
     g.line = line;
+    g.unit = unit;
+    static const double cell_ins[] = { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0 };
     g.w = (uint32_t) test_fuzz_range(fz, 1, map_grid_max_dim);
     g.h = (uint32_t) test_fuzz_range(fz, 1, map_grid_max_dim);
     g.ppi = (uint32_t) test_fuzz_range(fz, map_grid_min_ppi, map_grid_max_ppi);
+    g.cell_in = cell_ins[test_fuzz_index(fz, array_len(cell_ins))];
 
     uint32_t pw = 0, ph = 0;
     bool dim_ok = map_grid_pixel_dim(&g, &pw, &ph);
-    bool exp_ok = (uint64_t) g.w * g.ppi <= image_dim_max &&
-                  (uint64_t) g.h * g.ppi <= image_dim_max;
+    double exp_dw = round(((double) g.w * (double) g.ppi) * g.cell_in);
+    double exp_dh = round(((double) g.h * (double) g.ppi) * g.cell_in);
+    bool exp_ok = exp_dw >= 1.0 && exp_dh >= 1.0 &&
+                  exp_dw <= (double) image_dim_max &&
+                  exp_dh <= (double) image_dim_max;
     expect_eq(dim_ok, exp_ok);
     if (dim_ok) {
-        expect_eq(pw, g.w * g.ppi);
-        expect_eq(ph, g.h * g.ppi);
+        expect_eq(pw, (uint32_t) exp_dw);
+        expect_eq(ph, (uint32_t) exp_dh);
     }
 
     static const double bad_coords[] = { NAN, INFINITY, -INFINITY };

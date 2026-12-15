@@ -1,4 +1,4 @@
-/* doc_resize.c
+/* map_resize.c
    Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */

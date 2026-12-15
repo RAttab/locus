@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Hexagonal Grid Coordinates (map/grid)</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  pre {
+    background: #0b0f16;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    margin: 12px 0 16px;
+    line-height: 1.48;
+  }
+  pre code {
+    background: transparent;
+    padding: 0;
+    color: #cbd5e1;
+    font-size: 12.6px;
+  }
+  .tok-cm { color: #64748b; font-style: italic; }
+  .tok-pp { color: #c084fc; font-weight: 600; }
+  .tok-kw { color: #c084fc; }
+  .tok-ty { color: #38bdf8; }
+  .tok-fn { color: #60a5fa; }
+  .tok-nu { color: #fbbf24; }
+  .tok-st { color: #34d399; }
+  .tok-at { color: #fb923c; }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 165px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  .warn {
+    background: rgba(251, 191, 36, 0.07);
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    border-left: 3px solid var(--amber);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+    font-size: 13.8px;
+  }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — Hexagonal Grid Coordinates (<code>map/grid</code>)</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#geometry">1. Unit-Flat Geometry</a>
+      <a href="#systems">2. Cube, Axial &amp; Offset</a>
+      <a href="#world-transform">3. World &#x2194; Axial Matrix</a>
+      <a href="#cube-round">4. Cube Rounding</a>
+      <a href="#voronoi-snap">5. 13-Point Voronoi Snap</a>
+      <a href="#code">6. C23 Reference</a>
+      <a href="#references">References</a>
+    </nav>
+  </header>
+
+  <!-- =================================================================== -->
+  <section id="geometry">
+    <h2>1. Regular Hexagon Anatomy &amp; Unit Flat-to-Flat Metric</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>In tabletop RPG maps, a 1-inch square battle mat and a 1-inch hex battle mat share the same physical scale: <strong>1.0 world unit equals the distance between two opposite flat sides</strong> (so switching a map between square and hex keeps miniature bases, rooms, and the <code>[0..W] &#x00D7; [0..H]</code> print frame at identical physical scale). Fixing the flat-to-flat distance to <code>1.0</code> pins every vertex, edge midpoint, and row/column spacing to multiples of a single constant: the circumradius <code>R = 1 / &#x221A;3</code>.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Plain-English &amp; Symbol Glossary</div>
+      <table>
+        <tr><td>Pointy-Top / Flat-Top</td><td>Hex orientation: <code>map_grid_hex_pointy</code> puts sharp corners at top/bottom and flat edges on left/right; <code>map_grid_hex_flat</code> rotates 90&#x00B0; so flat edges sit at top/bottom.</td></tr>
+        <tr><td><code>x, y</code> (Y-down)</td><td>2D world coordinates in grid units: <code>+x</code> points right, <code>+y</code> points down (matching screen and print canvas coordinates).</td></tr>
+        <tr><td><code>W, H</code></td><td>Flat-to-flat span across parallel opposite edges: <code>W = 1.0</code> horizontally for pointy-top; <code>H = 1.0</code> vertically for flat-top.</td></tr>
+        <tr><td><code>a</code> (apothem)</td><td>Distance from center <code>C</code> perpendicular to the midpoint of any edge: <code>a = 0.5</code> world units.</td></tr>
+        <tr><td><code>R</code> (<code>map_hex_r</code>)</td><td>Circumradius—distance from center <code>C</code> to any corner vertex (also equals one hex side length): <code>R = 1 / &#x221A;3 &#x2248; 0.57735</code>.</td></tr>
+        <tr><td><code>2R</code> (<code>map_hex_two_inv_sqrt3</code>)</td><td>Point-to-point span across opposite corner vertices: <code>2R = 2 / &#x221A;3 &#x2248; 1.15470</code>.</td></tr>
+        <tr><td><code>C</code>, <code>v0..v5</code>, <code>e0..e5</code></td><td>Hex center, the 6 corner vertices returned by <code>map_grid_hex_vertices()</code>, and the 6 edge midpoints returned by <code>map_grid_hex_edges()</code>.</td></tr>
+      </table>
+    </div>
+
+    <p>In any regular hexagon, the right triangle connecting the center <code>C</code>, an edge midpoint (at distance <code>a = 0.5</code>), and an adjacent vertex (at distance <code>R</code>) is a <code>30&#x00B0;&#x2013;60&#x00B0;&#x2013;90&#x00B0;</code> triangle with short leg <code>R/2</code> opposite the <code>30&#x00B0;</code> angle at <code>C</code>:</p>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>a</mi><mo>=</mo><mi>R</mi><mo>&#x22C5;</mo><mo>cos</mo><mo>(</mo><mn>30</mn><mo>&#x00B0;</mo><mo>)</mo>
+          <mo>=</mo><mfrac><msqrt><mn>3</mn></msqrt><mn>2</mn></mfrac><mi>R</mi>
+          <mo>=</mo><mfrac><mn>1</mn><mn>2</mn></mfrac>
+          <mspace width="1.4em"/><mo>&#x21D2;</mo><mspace width="1.4em"/>
+          <mi>R</mi><mo>=</mo><mfrac><mn>1</mn><msqrt><mn>3</mn></msqrt></mfrac>
+          <mo>&#x2248;</mo><mn>0.577350269</mn>
+          <mo>,</mo><mspace width="1.0em"/>
+          <mfrac><mn>3</mn><mn>2</mn></mfrac><mi>R</mi><mo>=</mo><mfrac><msqrt><mn>3</mn></msqrt><mn>2</mn></mfrac>
+          <mo>&#x2248;</mo><mn>0.866025404</mn>
+        </mrow>
+      </math>
+      <div class="eq-note">Adjacent hex centers sit <code>1.0</code> unit apart along the flat-to-flat axis and <code>3R/2 = &#x221A;3/2</code> units apart between staggered rows (pointy-top) or staggered columns (flat-top).</div>
+    </div>
+
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 365" width="880" height="365" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <defs>
+          <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+          </marker>
+          <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+          </marker>
+        </defs>
+        <rect width="880" height="365" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <line x1="440" y1="18" x2="440" y2="347" stroke="#2a3345" stroke-width="1.2" stroke-dasharray="4 4"/>
+        <g transform="translate(815, 22)">
+          <line x1="0" y1="0" x2="34" y2="0" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arr-m)"/>
+          <line x1="0" y1="0" x2="0" y2="32" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arr-m)"/>
+          <text x="39" y="4" fill="#94a3b8" font-size="11" font-weight="600">+x</text>
+          <text x="5" y="38" fill="#94a3b8" font-size="11" font-weight="600">+y</text>
+        </g>
+        <text x="24" y="30" fill="#f1f5f9" font-size="14" font-weight="700">Pointy-Top (map_grid_hex_pointy)</text>
+        <line x1="85.5" y1="87.2" x2="85.5" y2="300.8" stroke="#94a3b8" stroke-width="1.3" marker-start="url(#arr-m)" marker-end="url(#arr-m)"/>
+        <line x1="80.5" y1="87.2" x2="222.0" y2="87.2" stroke="#475569" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="80.5" y1="300.8" x2="222.0" y2="300.8" stroke="#475569" stroke-width="1" stroke-dasharray="3 3"/>
+        <text x="77.5" y="198.0" text-anchor="end" fill="#cbd5e1" font-size="12" font-weight="600">2R = 2/√3</text>
+        <polygon points="324.50,247.40 232.00,300.81 139.50,247.40 139.50,140.60 232.00,87.19 324.50,140.60" fill="#2563eb" fill-opacity="0.16" stroke="#60a5fa" stroke-width="2.2"/>
+        <line x1="144.5" y1="194.0" x2="319.5" y2="194.0" stroke="#34d399" stroke-width="1.6" stroke-dasharray="5 3" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
+        <rect x="164.0" y="200.0" width="62" height="19" rx="4" fill="#111622" fill-opacity="0.9"/>
+        <text x="195.0" y="214.0" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">W = 1.0</text>
+        <line x1="232.0" y1="194.0" x2="232.0" y2="93.2" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr-a)"/>
+        <text x="240.0" y="142.7" fill="#fde68a" font-size="12" font-weight="700">R = 1/√3</text>
+        <polygon points="232.0,194.0 324.5,194.0 324.5,140.6" fill="#fbbf24" fill-opacity="0.12" stroke="#fbbf24" stroke-width="1.1" stroke-dasharray="3 2"/>
+        <text x="334.5" y="169.4" fill="#fde68a" font-size="11">R/2</text>
+        <circle cx="324.5" cy="247.4" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="340.5" y="259.4" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v0</text>
+        <circle cx="232.0" cy="300.8" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="232.0" y="320.8" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v1</text>
+        <circle cx="139.5" cy="247.4" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="121.5" y="259.4" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v2</text>
+        <circle cx="139.5" cy="140.6" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="121.5" y="132.6" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v3</text>
+        <circle cx="232.0" cy="87.2" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="232.0" y="73.2" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v4</text>
+        <circle cx="324.5" cy="140.6" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="340.5" y="132.6" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v5</text>
+        <rect x="274.4" y="270.3" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="292.2" y="289.1" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e0</text>
+        <rect x="181.9" y="270.3" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="171.8" y="289.1" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e1</text>
+        <rect x="135.7" y="190.2" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="121.5" y="198.0" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e2</text>
+        <rect x="181.9" y="110.1" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="171.8" y="103.9" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e3</text>
+        <rect x="274.4" y="110.1" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="292.2" y="103.9" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e4</text>
+        <rect x="320.7" y="190.2" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="342.5" y="198.0" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e5</text>
+        <circle cx="232.0" cy="194.0" r="4.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="220.0" y="186.0" text-anchor="end" fill="#fde68a" font-size="12.5" font-weight="700">C</text>
+        <text x="462" y="30" fill="#f1f5f9" font-size="14" font-weight="700">Flat-Top (map_grid_hex_flat)</text>
+        <line x1="549.2" y1="322.5" x2="762.8" y2="322.5" stroke="#94a3b8" stroke-width="1.3" marker-start="url(#arr-m)" marker-end="url(#arr-m)"/>
+        <line x1="549.2" y1="194.0" x2="549.2" y2="327.5" stroke="#475569" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="762.8" y1="194.0" x2="762.8" y2="327.5" stroke="#475569" stroke-width="1" stroke-dasharray="3 3"/>
+        <text x="656.0" y="340.5" text-anchor="middle" fill="#cbd5e1" font-size="12" font-weight="600">2R = 2/√3</text>
+        <polygon points="762.81,186.00 709.40,278.50 602.60,278.50 549.19,186.00 602.60,93.50 709.40,93.50" fill="#2563eb" fill-opacity="0.16" stroke="#60a5fa" stroke-width="2.2"/>
+        <line x1="656.0" y1="98.5" x2="656.0" y2="273.5" stroke="#34d399" stroke-width="1.6" stroke-dasharray="5 3" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
+        <rect x="582.0" y="134.0" width="62" height="19" rx="4" fill="#111622" fill-opacity="0.9"/>
+        <text x="613.0" y="148.0" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">H = 1.0</text>
+        <line x1="656.0" y1="186.0" x2="756.8" y2="186.0" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr-a)"/>
+        <text x="708.3" y="177.0" text-anchor="middle" fill="#fde68a" font-size="12" font-weight="700">R = 1/√3</text>
+        <polygon points="656.0,186.0 656.0,278.5 709.4,278.5" fill="#fbbf24" fill-opacity="0.12" stroke="#fbbf24" stroke-width="1.1" stroke-dasharray="3 2"/>
+        <text x="682.7" y="294.5" text-anchor="middle" fill="#fde68a" font-size="11">R/2</text>
+        <circle cx="762.8" cy="186.0" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="780.8" y="190.0" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v0</text>
+        <circle cx="709.4" cy="278.5" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="719.4" y="296.5" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v1</text>
+        <circle cx="602.6" cy="278.5" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="592.6" y="296.5" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v2</text>
+        <circle cx="549.2" cy="186.0" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="531.2" y="190.0" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v3</text>
+        <circle cx="602.6" cy="93.5" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="592.6" y="81.5" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v4</text>
+        <circle cx="709.4" cy="93.5" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="719.4" y="81.5" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">v5</text>
+        <rect x="732.3" y="228.4" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="752.1" y="242.2" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e0</text>
+        <rect x="652.2" y="274.7" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="656.0" y="296.5" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e1</text>
+        <rect x="572.1" y="228.4" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="559.9" y="242.2" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e2</text>
+        <rect x="572.1" y="135.9" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="559.9" y="133.8" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e3</text>
+        <rect x="652.2" y="89.7" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="656.0" y="81.5" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e4</text>
+        <rect x="732.3" y="135.9" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="752.1" y="133.8" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">e5</text>
+        <circle cx="656.0" cy="186.0" r="4.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="644.0" y="202.0" text-anchor="end" fill="#fde68a" font-size="12.5" font-weight="700">C</text>
+        <g transform="translate(26, 344)" font-size="11.5">
+          <circle cx="6" cy="-4" r="4" fill="#fbbf24"/>
+          <text x="16" y="0" fill="#cbd5e1">C: center</text>
+          <circle cx="96" cy="-4" r="4" fill="#60a5fa"/>
+          <text x="106" y="0" fill="#cbd5e1">v0..v5: map_grid_hex_vertices</text>
+          <rect x="292" y="-8" width="8" height="8" rx="1.5" fill="#34d399"/>
+          <text x="306" y="0" fill="#cbd5e1">e0..e5: map_grid_hex_edges</text>
+        </g>
+      </svg>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th>Index</th><th>Pointy-Top Vertex <code>v<sub>i</sub> &#x2212; C</code></th><th>Pointy-Top Edge <code>e<sub>i</sub> &#x2212; C</code></th><th>Flat-Top Vertex <code>v<sub>i</sub> &#x2212; C</code></th><th>Flat-Top Edge <code>e<sub>i</sub> &#x2212; C</code></th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>0</code></td><td><code>(+0.5, +R/2)</code></td><td><code>(+0.25, +3R/4)</code></td><td><code>(+R, 0)</code></td><td><code>(+3R/4, +0.25)</code></td></tr>
+        <tr><td><code>1</code></td><td><code>(0, +R)</code></td><td><code>(&#x2212;0.25, +3R/4)</code></td><td><code>(+R/2, +0.5)</code></td><td><code>(0, +0.5)</code></td></tr>
+        <tr><td><code>2</code></td><td><code>(&#x2212;0.5, +R/2)</code></td><td><code>(&#x2212;0.5, 0)</code></td><td><code>(&#x2212;R/2, +0.5)</code></td><td><code>(&#x2212;3R/4, +0.25)</code></td></tr>
+        <tr><td><code>3</code></td><td><code>(&#x2212;0.5, &#x2212;R/2)</code></td><td><code>(&#x2212;0.25, &#x2212;3R/4)</code></td><td><code>(&#x2212;R, 0)</code></td><td><code>(&#x2212;3R/4, &#x2212;0.25)</code></td></tr>
+        <tr><td><code>4</code></td><td><code>(0, &#x2212;R)</code></td><td><code>(+0.25, &#x2212;3R/4)</code></td><td><code>(&#x2212;R/2, &#x2212;0.5)</code></td><td><code>(0, &#x2212;0.5)</code></td></tr>
+        <tr><td><code>5</code></td><td><code>(+0.5, &#x2212;R/2)</code></td><td><code>(+0.5, 0)</code></td><td><code>(+R/2, &#x2212;0.5)</code></td><td><code>(+3R/4, &#x2212;0.25)</code></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- =================================================================== -->
+  <section id="systems">
+    <h2>2. Cube, Axial (<code>map_axial</code>) &amp; Offset (<code>map_cell</code>) Coordinates</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Hexagons have <strong>3 pairs of parallel edges</strong>, not 2—so hex math becomes cleanest when we embed the 2D hex plane as the diagonal slice <code>q + r + s = 0</code> through a 3D cubic lattice. Because <code>s</code> is always determined by <code>&#x2212;q &#x2212; r</code>, Locus stores only the 2 integers <code>(q, r)</code> in <code>struct map_axial</code> for algebra and rounding, then converts at the UI/grid boundary into rectangular <code>[col, row]</code> indices (<code>struct map_cell</code>) using <code>odd-r</code> (pointy-top) or <code>odd-q</code> (flat-top) stagger.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Coordinate Systems &amp; Symbols (<code>src/map/grid.h</code>)</div>
+      <table>
+        <tr><td><code>(q, r, s)</code> (Cube)</td><td>3D integer coordinates constrained to the plane <code>q + r + s = 0</code>. Every hex neighbor step changes one coordinate by <code>+1</code> and another by <code>&#x2212;1</code>.</td></tr>
+        <tr><td><code>(q, r)</code> (<code>map_axial</code>)</td><td>2D axial coordinates dropping the redundant third axis <code>s = &#x2212;q &#x2212; r</code>. Used for world transforms and cube rounding.</td></tr>
+        <tr><td><code>[col, row]</code> (<code>map_cell</code>)</td><td>0-based rectangular offset coordinates shown in the status bar and aligned with the rectangular print frame.</td></tr>
+        <tr><td><code>odd-r</code> / <code>odd-q</code></td><td>Stagger conventions: <code>odd-r</code> shifts odd rows right by <code>+0.5</code> (pointy-top); <code>odd-q</code> shifts odd columns down by <code>+0.5</code> (flat-top).</td></tr>
+        <tr><td><code>shift</code></td><td>Integer stagger offset relating axial to offset coordinates: <code>(r &#x2212; (r &amp; 1)) / 2</code> for pointy-top, <code>(q &#x2212; (q &amp; 1)) / 2</code> for flat-top.</td></tr>
+      </table>
+    </div>
+
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 385" width="880" height="385" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <defs>
+          <marker id="sys-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+          </marker>
+          <marker id="sys-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="sys-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#c084fc"/>
+          </marker>
+        </defs>
+        <rect width="880" height="385" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <line x1="440" y1="18" x2="440" y2="338" stroke="#2a3345" stroke-width="1.2" stroke-dasharray="4 4"/>
+        <text x="24" y="30" fill="#f1f5f9" font-size="14" font-weight="700">Pointy-Top (odd-r): Odd Rows Shift +0.5 Right</text>
+        <polygon points="138.00,132.09 101.00,153.45 64.00,132.09 64.00,89.36 101.00,68.00 138.00,89.36" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="101.0" y="106.7" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(0,0)</text>
+        <text x="101.0" y="123.7" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[0,0]</text>
+        <polygon points="212.00,132.09 175.00,153.45 138.00,132.09 138.00,89.36 175.00,68.00 212.00,89.36" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="175.0" y="106.7" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(1,0)</text>
+        <text x="175.0" y="123.7" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[1,0]</text>
+        <polygon points="286.00,132.09 249.00,153.45 212.00,132.09 212.00,89.36 249.00,68.00 286.00,89.36" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="249.0" y="106.7" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(2,0)</text>
+        <text x="249.0" y="123.7" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[2,0]</text>
+        <polygon points="175.00,196.17 138.00,217.53 101.00,196.17 101.00,153.45 138.00,132.09 175.00,153.45" fill="#fbbf24" fill-opacity="0.14" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="138.0" y="170.8" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(0,1)</text>
+        <text x="138.0" y="187.8" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[0,1]</text>
+        <polygon points="249.00,196.17 212.00,217.53 175.00,196.17 175.00,153.45 212.00,132.09 249.00,153.45" fill="#fbbf24" fill-opacity="0.14" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="212.0" y="170.8" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(1,1)</text>
+        <text x="212.0" y="187.8" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[1,1]</text>
+        <polygon points="323.00,196.17 286.00,217.53 249.00,196.17 249.00,153.45 286.00,132.09 323.00,153.45" fill="#fbbf24" fill-opacity="0.14" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="286.0" y="170.8" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(2,1)</text>
+        <text x="286.0" y="187.8" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[2,1]</text>
+        <polygon points="138.00,260.26 101.00,281.62 64.00,260.26 64.00,217.53 101.00,196.17 138.00,217.53" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="101.0" y="234.9" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(-1,2)</text>
+        <text x="101.0" y="251.9" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[0,2]</text>
+        <polygon points="212.00,260.26 175.00,281.62 138.00,260.26 138.00,217.53 175.00,196.17 212.00,217.53" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="175.0" y="234.9" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(0,2)</text>
+        <text x="175.0" y="251.9" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[1,2]</text>
+        <polygon points="286.00,260.26 249.00,281.62 212.00,260.26 212.00,217.53 249.00,196.17 286.00,217.53" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="249.0" y="234.9" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(1,2)</text>
+        <text x="249.0" y="251.9" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[2,2]</text>
+        <text x="22" y="114.7" fill="#94a3b8" font-size="11.5" font-weight="700">r=0</text>
+        <text x="22" y="178.8" fill="#fde68a" font-size="11.5" font-weight="700">r=1</text>
+        <text x="22" y="242.9" fill="#94a3b8" font-size="11.5" font-weight="700">r=2</text>
+        <text x="334" y="178.8" fill="#fde68a" font-size="11.5" font-weight="700">+0.5 →</text>
+        <text x="358.0" y="238.0" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="700">Axial Axes</text>
+        <line x1="342.0" y1="272.0" x2="384.0" y2="272.0" stroke="#60a5fa" stroke-width="2" marker-end="url(#sys-b)"/>
+        <text x="389.0" y="276.0" fill="#93c5fd" font-size="11.5" font-weight="700">+q</text>
+        <line x1="342.0" y1="272.0" x2="363.0" y2="308.0" stroke="#fbbf24" stroke-width="2" marker-end="url(#sys-a)"/>
+        <text x="369.0" y="313.0" fill="#fde68a" font-size="11.5" font-weight="700">+r</text>
+        <line x1="342.0" y1="272.0" x2="321.0" y2="248.0" stroke="#c084fc" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#sys-p)"/>
+        <text x="314.0" y="246.0" text-anchor="end" fill="#d8b4fe" font-size="11" font-weight="700">+s</text>
+        <text x="462" y="30" fill="#f1f5f9" font-size="14" font-weight="700">Flat-Top (odd-q): Odd Cols Shift +0.5 Down</text>
+        <polygon points="590.45,99.00 569.09,136.00 526.36,136.00 505.00,99.00 526.36,62.00 569.09,62.00" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="547.7" y="95.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(0,0)</text>
+        <text x="547.7" y="112.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[0,0]</text>
+        <polygon points="590.45,173.00 569.09,210.00 526.36,210.00 505.00,173.00 526.36,136.00 569.09,136.00" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="547.7" y="169.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(0,1)</text>
+        <text x="547.7" y="186.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[0,1]</text>
+        <polygon points="590.45,247.00 569.09,284.00 526.36,284.00 505.00,247.00 526.36,210.00 569.09,210.00" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="547.7" y="243.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(0,2)</text>
+        <text x="547.7" y="260.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[0,2]</text>
+        <polygon points="654.53,136.00 633.17,173.00 590.45,173.00 569.09,136.00 590.45,99.00 633.17,99.00" fill="#fbbf24" fill-opacity="0.14" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="611.8" y="132.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(1,0)</text>
+        <text x="611.8" y="149.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[1,0]</text>
+        <polygon points="654.53,210.00 633.17,247.00 590.45,247.00 569.09,210.00 590.45,173.00 633.17,173.00" fill="#fbbf24" fill-opacity="0.14" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="611.8" y="206.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(1,1)</text>
+        <text x="611.8" y="223.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[1,1]</text>
+        <polygon points="654.53,284.00 633.17,321.00 590.45,321.00 569.09,284.00 590.45,247.00 633.17,247.00" fill="#fbbf24" fill-opacity="0.14" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="611.8" y="280.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(1,2)</text>
+        <text x="611.8" y="297.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[1,2]</text>
+        <polygon points="718.62,99.00 697.26,136.00 654.53,136.00 633.17,99.00 654.53,62.00 697.26,62.00" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="675.9" y="95.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(2,-1)</text>
+        <text x="675.9" y="112.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[2,0]</text>
+        <polygon points="718.62,173.00 697.26,210.00 654.53,210.00 633.17,173.00 654.53,136.00 697.26,136.00" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="675.9" y="169.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(2,0)</text>
+        <text x="675.9" y="186.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[2,1]</text>
+        <polygon points="718.62,247.00 697.26,284.00 654.53,284.00 633.17,247.00 654.53,210.00 697.26,210.00" fill="#2563eb" fill-opacity="0.15" stroke="#60a5fa" stroke-width="1.6"/>
+        <text x="675.9" y="243.0" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">(2,1)</text>
+        <text x="675.9" y="260.0" text-anchor="middle" fill="#6ee7b7" font-size="10.8">[2,2]</text>
+        <text x="547.7" y="54" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">q=0</text>
+        <text x="611.8" y="54" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700">q=1 (+0.5↓)</text>
+        <text x="675.9" y="54" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">q=2</text>
+        <text x="790.0" y="228.0" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="700">Axial Axes</text>
+        <line x1="778.0" y1="266.0" x2="814.0" y2="287.0" stroke="#60a5fa" stroke-width="2" marker-end="url(#sys-b)"/>
+        <text x="820.0" y="292.0" fill="#93c5fd" font-size="11.5" font-weight="700">+q</text>
+        <line x1="778.0" y1="266.0" x2="778.0" y2="308.0" stroke="#fbbf24" stroke-width="2" marker-end="url(#sys-a)"/>
+        <text x="778.0" y="322.0" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700">+r</text>
+        <line x1="778.0" y1="266.0" x2="748.0" y2="244.0" stroke="#c084fc" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#sys-p)"/>
+        <text x="744.0" y="241.0" text-anchor="end" fill="#d8b4fe" font-size="11" font-weight="700">+s</text>
+        <line x1="20" y1="348" x2="860" y2="348" stroke="#2a3345" stroke-width="1"/>
+        <g transform="translate(24, 370)" font-size="11.5">
+          <text x="0" y="0" fill="#93c5fd" font-weight="700">(q, r)</text>
+          <text x="38" y="0" fill="#cbd5e1">= axial (map_axial), implicit s = −q − r</text>
+          <text x="292" y="0" fill="#6ee7b7" font-weight="700">[col, row]</text>
+          <text x="354" y="0" fill="#cbd5e1">= offset (map_cell)</text>
+          <rect x="492" y="-10" width="12" height="12" rx="2" fill="#fbbf24" fill-opacity="0.22" stroke="#fbbf24"/>
+          <text x="510" y="0" fill="#fde68a">= staggered odd row / odd col (+0.5 shift)</text>
+        </g>
+      </svg>
+    </div>
+
+    <h3>Axial &#x2194; Offset Conversions &amp; Negative-Coordinate Parity</h3>
+    <p>Each time you step down two rows in <code>odd-r</code> (or right two columns in <code>odd-q</code>), the axial grid drifts diagonally by 1 cell while the rectangular offset grid zig-zags back. Subtracting or adding <code>shift = &#x230A;k / 2&#x230B;</code> converts cleanly between the two:</p>
+
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left left">
+          <mtr>
+            <mtd><mtext>Pointy-Top (odd-r):&#xA0;</mtext></mtd>
+            <mtd>
+              <mi>shift</mi><mo>=</mo><mfrac><mrow><mi>r</mi><mo>&#x2212;</mo><mo>(</mo><mi>r</mi><mspace width="0.2em"/><mo>&amp;</mo><mspace width="0.2em"/><mn>1</mn><mo>)</mo></mrow><mn>2</mn></mfrac>
+              <mo>,</mo><mspace width="1.2em"/>
+              <mi>col</mi><mo>=</mo><mi>q</mi><mo>+</mo><mi>shift</mi>
+              <mo>,</mo><mspace width="1.0em"/>
+              <mi>q</mi><mo>=</mo><mi>col</mi><mo>&#x2212;</mo><mi>shift</mi>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd><mtext>Flat-Top (odd-q):&#xA0;</mtext></mtd>
+            <mtd>
+              <mi>shift</mi><mo>=</mo><mfrac><mrow><mi>q</mi><mo>&#x2212;</mo><mo>(</mo><mi>q</mi><mspace width="0.2em"/><mo>&amp;</mo><mspace width="0.2em"/><mn>1</mn><mo>)</mo></mrow><mn>2</mn></mfrac>
+              <mo>,</mo><mspace width="1.2em"/>
+              <mi>row</mi><mo>=</mo><mi>r</mi><mo>+</mo><mi>shift</mi>
+              <mo>,</mo><mspace width="1.0em"/>
+              <mi>r</mi><mo>=</mo><mi>row</mi><mo>&#x2212;</mo><mi>shift</mi>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">All intermediate sums run in <code>int64_t</code> and clamp to <code>[INT32_MIN, INT32_MAX]</code> so extreme overhanging inputs never trigger signed overflow UB.</div>
+    </div>
+
+    <div class="warn">
+      <strong>Why bitwise <code>(r &amp; 1)</code> instead of C <code>(r % 2)</code>?</strong> In C, <code>-1 % 2 == -1</code>, which makes <code>(-1 - (-1)) / 2 == 0</code>—breaking the odd/even stagger across <code>r = 0</code> so row <code>-1</code> aligns with row <code>0</code> instead of shifting right by <code>+0.5</code>! In two's complement, <code>(r &amp; 1)</code> is always <code>0</code> for even and <code>+1</code> for odd (even when negative), making <code>(r - (r &amp; 1)) / 2 == &#x230A;r / 2&#x230B;</code> exact for all negative overhanging coordinates.
+    </div>
+
+    <table>
+      <thead>
+        <tr><th><code>r</code></th><th><code>r &amp; 1</code></th><th><code>(r &#x2212; (r &amp; 1)) / 2</code> (Exact <code>&#x230A;r/2&#x230B;</code>)</th><th><code>(r &#x2212; (r % 2)) / 2</code> (Broken C <code>%</code>)</th><th>Row Stagger</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>&#x2212;3</code></td><td><code>1</code></td><td><code>&#x2212;2</code></td><td><code>&#x2212;1</code> (wrong!)</td><td>Odd (<code>+0.5</code>)</td></tr>
+        <tr><td><code>&#x2212;2</code></td><td><code>0</code></td><td><code>&#x2212;1</code></td><td><code>&#x2212;1</code></td><td>Even (<code>0.0</code>)</td></tr>
+        <tr><td><code>&#x2212;1</code></td><td><code>1</code></td><td><code>&#x2212;1</code></td><td><code>0</code> (wrong!)</td><td>Odd (<code>+0.5</code>)</td></tr>
+        <tr><td><code>0</code></td><td><code>0</code></td><td><code>0</code></td><td><code>0</code></td><td>Even (<code>0.0</code>)</td></tr>
+        <tr><td><code>+1</code></td><td><code>1</code></td><td><code>0</code></td><td><code>0</code></td><td>Odd (<code>+0.5</code>)</td></tr>
+        <tr><td><code>+2</code></td><td><code>0</code></td><td><code>+1</code></td><td><code>+1</code></td><td>Even (<code>0.0</code>)</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- =================================================================== -->
+  <section id="world-transform">
+    <h2>3. World Space &#x2194; Axial Linear Transforms &amp; Origin Alignment</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Because axial axes <code>q</code> and <code>r</code> are straight lines with constant spacing (unlike zig-zagging offset rows), mapping an axial cell <code>(q, r)</code> to its 2D world center is a single <code>2 &#x00D7; 2</code> affine transform <code>o + M &#x00B7; [q, r]<sup>T</sup></code>. The origin offset <code>o</code> places cell <code>(0, 0)</code> cleanly inside the first quadrant so its left and top edges sit tangent to <code>x = 0</code> and <code>y = 0</code>. Inverting that <code>2 &#x00D7; 2</code> matrix maps any cursor point <code>world = (x, y)</code> straight into fractional axial coordinates <code>(q<sub>f</sub>, r<sub>f</sub>)</code> in 2 multiplies and 1 subtraction.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Transform Symbols</div>
+      <table>
+        <tr><td><code>world = (x, y)</code></td><td>Arbitrary 2D world point in grid units (may lie outside <code>[0..W] &#x00D7; [0..H]</code>).</td></tr>
+        <tr><td><code>o = (o<sub>x</sub>, o<sub>y</sub>)</code></td><td>Center of cell <code>(0, 0)</code>: <code>(0.5, R)</code> for pointy-top; <code>(R, 0.5)</code> for flat-top.</td></tr>
+        <tr><td><code>p = (p<sub>x</sub>, p<sub>y</sub>)</code></td><td>Origin-shifted world vector: <code>p = world &#x2212; o</code>.</td></tr>
+        <tr><td><code>b<sub>q</sub>, b<sub>r</sub></code></td><td>Basis vectors stepping <code>+1</code> in <code>q</code> and <code>+1</code> in <code>r</code> (the two columns of matrix <code>M</code>).</td></tr>
+        <tr><td><code>M</code>, <code>M<sup>&#x2212;1</sup></code></td><td><code>2 &#x00D7; 2</code> axial-to-world basis matrix and its exact closed-form inverse (<code>det(M) = 3R/2 = &#x221A;3/2</code>).</td></tr>
+        <tr><td><code>(q<sub>f</sub>, r<sub>f</sub>)</code></td><td>Continuous (floating-point) axial coordinates of <code>world</code> before rounding.</td></tr>
+      </table>
+    </div>
+
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 325" width="880" height="325" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <defs>
+          <marker id="w-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+          </marker>
+          <marker id="w-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="w-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+        </defs>
+        <rect width="880" height="325" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <text x="24" y="28" fill="#f1f5f9" font-size="14" font-weight="700">World Frame [0..W] × [0..H] Alignment &amp; Affine Basis (Pointy-Top)</text>
+        <polygon points="112.00,122.62 77.00,142.83 42.00,122.62 42.00,82.21 77.00,62.00 112.00,82.21" fill="#475569" fill-opacity="0.10" stroke="#475569" stroke-width="1.2" stroke-dasharray="4 3"/>
+        <text x="77.0" y="106.4" text-anchor="middle" fill="#64748b" font-size="10.5">[-1,0]</text>
+        <polygon points="147.00,183.24 112.00,203.45 77.00,183.24 77.00,142.83 112.00,122.62 147.00,142.83" fill="#475569" fill-opacity="0.10" stroke="#475569" stroke-width="1.2" stroke-dasharray="4 3"/>
+        <text x="92.0" y="167.0" text-anchor="middle" fill="#64748b" font-size="10.5">[-1,1]</text>
+        <polygon points="182.00,122.62 147.00,142.83 112.00,122.62 112.00,82.21 147.00,62.00 182.00,82.21" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="252.00,122.62 217.00,142.83 182.00,122.62 182.00,82.21 217.00,62.00 252.00,82.21" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="322.00,122.62 287.00,142.83 252.00,122.62 252.00,82.21 287.00,62.00 322.00,82.21" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="392.00,122.62 357.00,142.83 322.00,122.62 322.00,82.21 357.00,62.00 392.00,82.21" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="217.00,183.24 182.00,203.45 147.00,183.24 147.00,142.83 182.00,122.62 217.00,142.83" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="287.00,183.24 252.00,203.45 217.00,183.24 217.00,142.83 252.00,122.62 287.00,142.83" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="357.00,183.24 322.00,203.45 287.00,183.24 287.00,142.83 322.00,122.62 357.00,142.83" fill="#34d399" fill-opacity="0.18" stroke="#34d399" stroke-width="1.8"/>
+        <polygon points="427.00,183.24 392.00,203.45 357.00,183.24 357.00,142.83 392.00,122.62 427.00,142.83" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="182.00,243.87 147.00,264.07 112.00,243.87 112.00,203.45 147.00,183.24 182.00,203.45" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="252.00,243.87 217.00,264.07 182.00,243.87 182.00,203.45 217.00,183.24 252.00,203.45" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="322.00,243.87 287.00,264.07 252.00,243.87 252.00,203.45 287.00,183.24 322.00,203.45" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <polygon points="392.00,243.87 357.00,264.07 322.00,243.87 322.00,203.45 357.00,183.24 392.00,203.45" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.2"/>
+        <rect x="112.0" y="62.0" width="280.0" height="210.0" fill="none" stroke="#e2e8f0" stroke-width="1.8" stroke-dasharray="6 4"/>
+        <text x="398.0" y="74.0" fill="#e2e8f0" font-size="11" font-weight="600">x = W</text>
+        <text x="392.0" y="290.0" text-anchor="end" fill="#e2e8f0" font-size="11" font-weight="600">Frame [0..W] × [0..H]</text>
+        <circle cx="112.0" cy="62.0" r="4.5" fill="#f8fafc"/>
+        <text x="104.0" y="54.0" text-anchor="end" fill="#f8fafc" font-size="11.5" font-weight="700">(0, 0)</text>
+        <line x1="112.0" y1="62.0" x2="143.0" y2="98.4" stroke="#34d399" stroke-width="2" marker-end="url(#w-g)"/>
+        <rect x="132.0" y="63.0" width="78" height="17" rx="3" fill="#111622" fill-opacity="0.88"/>
+        <text x="171.0" y="76.0" text-anchor="middle" fill="#6ee7b7" font-size="11.2" font-weight="700">o = (0.5, R)</text>
+        <circle cx="147.0" cy="102.4" r="4" fill="#34d399"/>
+        <line x1="147.0" y1="102.4" x2="212.0" y2="102.4" stroke="#60a5fa" stroke-width="2.2" marker-end="url(#w-b)"/>
+        <rect x="146.0" y="80.4" width="72" height="17" rx="3" fill="#111622" fill-opacity="0.88"/>
+        <text x="182.0" y="93.4" text-anchor="middle" fill="#93c5fd" font-size="11.2" font-weight="700">b_q = (1, 0)</text>
+        <line x1="147.0" y1="102.4" x2="179.0" y2="159.0" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#w-a)"/>
+        <rect x="136.0" y="169.0" width="92" height="17" rx="3" fill="#111622" fill-opacity="0.9"/>
+        <text x="182.0" y="182.0" text-anchor="middle" fill="#fde68a" font-size="11.2" font-weight="700">b_r = (½, 3R/2)</text>
+        <line x1="147.0" y1="102.4" x2="277.0" y2="102.4" stroke="#60a5fa" stroke-width="1.3" stroke-dasharray="4 3"/>
+        <line x1="277.0" y1="102.4" x2="309.4" y2="158.6" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4 3"/>
+        <circle cx="309.4" cy="158.6" r="5" fill="#f87171" stroke="#0f131a" stroke-width="1.3"/>
+        <rect x="231.4" y="170.6" width="150" height="34" rx="5" fill="#111622" fill-opacity="0.94" stroke="#f87171" stroke-width="1"/>
+        <text x="306.4" y="184.6" text-anchor="middle" fill="#fca5a5" font-size="11" font-weight="700">world = (2.82, 1.38)</text>
+        <text x="306.4" y="199.6" text-anchor="middle" fill="#cbd5e1" font-size="10.5">(q_f, r_f) = (1.86, 0.93)</text>
+        <rect x="486" y="56" width="368" height="236" rx="8" fill="#111622" stroke="#2a3345" stroke-width="1.3"/>
+        <text x="502" y="82" fill="#f1f5f9" font-size="13" font-weight="700">Origin Alignment &amp; Basis Matrix M</text>
+        <text x="502" y="106" fill="#93c5fd" font-size="11.3" font-weight="700" xml:space="preserve">Pointy-Top (map_grid_hex_pointy):</text>
+        <text x="502" y="123" fill="#cbd5e1" font-size="11.3" xml:space="preserve">  o   = (0.5, R)       left flat at x=0, top tip at y=0</text>
+        <text x="502" y="140" fill="#cbd5e1" font-size="11.3" xml:space="preserve">  b_q = (1.0, 0)       b_r = (0.5, 3R/2)</text>
+        <text x="502" y="157" fill="#6ee7b7" font-size="11.3" xml:space="preserve">  r_f = (2/√3)·py      q_f = px − (1/√3)·py</text>
+        <text x="502" y="182" fill="#fde68a" font-size="11.3" font-weight="700" xml:space="preserve">Flat-Top (map_grid_hex_flat):</text>
+        <text x="502" y="199" fill="#cbd5e1" font-size="11.3" xml:space="preserve">  o   = (R, 0.5)       left tip at x=0, top flat at y=0</text>
+        <text x="502" y="216" fill="#cbd5e1" font-size="11.3" xml:space="preserve">  b_q = (3R/2, 0.5)    b_r = (0, 1.0)</text>
+        <text x="502" y="233" fill="#6ee7b7" font-size="11.3" xml:space="preserve">  q_f = (2/√3)·px      r_f = py − (1/√3)·px</text>
+        <text x="502" y="258" fill="#94a3b8" font-size="11.3" xml:space="preserve">Notice: Flat-Top M is the exact transpose of Pointy-Top M.</text>
+      </svg>
+    </div>
+
+    <h3>Forward (Axial &#x2192; World Center) &amp; Inverse (World Point &#x2192; Fractional Axial)</h3>
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left left">
+          <mtr>
+            <mtd><mtext>Pointy-Top:&#xA0;</mtext></mtd>
+            <mtd>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><msub><mi>p</mi><mi>x</mi></msub></mtd></mtr><mtr><mtd><msub><mi>p</mi><mi>y</mi></msub></mtd></mtr></mtable></mfenced>
+              <mo>=</mo>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mfrac><mn>1</mn><mn>2</mn></mfrac></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mfrac><mrow><mn>3</mn><mi>R</mi></mrow><mn>2</mn></mfrac></mtd></mtr></mtable></mfenced>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><mi>q</mi></mtd></mtr><mtr><mtd><mi>r</mi></mtd></mtr></mtable></mfenced>
+              <mspace width="1.2em"/><mo>&#x21D4;</mo><mspace width="1.2em"/>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><msub><mi>q</mi><mi>f</mi></msub></mtd></mtr><mtr><mtd><msub><mi>r</mi><mi>f</mi></msub></mtd></mtr></mtable></mfenced>
+              <mo>=</mo>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mo>&#x2212;</mo><mi>R</mi></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mn>2</mn><mi>R</mi></mtd></mtr></mtable></mfenced>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><msub><mi>p</mi><mi>x</mi></msub></mtd></mtr><mtr><mtd><msub><mi>p</mi><mi>y</mi></msub></mtd></mtr></mtable></mfenced>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd><mtext>Flat-Top:&#xA0;</mtext></mtd>
+            <mtd>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><msub><mi>p</mi><mi>x</mi></msub></mtd></mtr><mtr><mtd><msub><mi>p</mi><mi>y</mi></msub></mtd></mtr></mtable></mfenced>
+              <mo>=</mo>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><mfrac><mrow><mn>3</mn><mi>R</mi></mrow><mn>2</mn></mfrac></mtd><mtd><mn>0</mn></mtd></mtr><mtr><mtd><mfrac><mn>1</mn><mn>2</mn></mfrac></mtd><mtd><mn>1</mn></mtd></mtr></mtable></mfenced>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><mi>q</mi></mtd></mtr><mtr><mtd><mi>r</mi></mtd></mtr></mtable></mfenced>
+              <mspace width="1.2em"/><mo>&#x21D4;</mo><mspace width="1.2em"/>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><msub><mi>q</mi><mi>f</mi></msub></mtd></mtr><mtr><mtd><msub><mi>r</mi><mi>f</mi></msub></mtd></mtr></mtable></mfenced>
+              <mo>=</mo>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><mn>2</mn><mi>R</mi></mtd><mtd><mn>0</mn></mtd></mtr><mtr><mtd><mo>&#x2212;</mo><mi>R</mi></mtd><mtd><mn>1</mn></mtd></mtr></mtable></mfenced>
+              <mfenced open="[" close="]"><mtable><mtr><mtd><msub><mi>p</mi><mi>x</mi></msub></mtd></mtr><mtr><mtd><msub><mi>p</mi><mi>y</mi></msub></mtd></mtr></mtable></mfenced>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">Because <code>3R/2 = &#x221A;3/2</code>, its reciprocal is <code>2/&#x221A;3 = 2R</code> (<code>map_hex_two_inv_sqrt3</code>), and the off-diagonal entry is <code>&#x2212;(1/2)&#x00B7;(2R) = &#x2212;R</code>. Notice flat-top <code>M</code> and <code>M<sup>&#x2212;1</sup></code> are exact transposes of pointy-top (swapping <code>x &#x2194; y</code> and <code>q &#x2194; r</code>).</div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <section id="cube-round">
+    <h2>4. Exact Fractional-to-Hex Snapping via Cube Rounding</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Simply calling <code>round(q<sub>f</sub>)</code> and <code>round(r<sub>f</sub>)</code> independently carves the plane into skewed parallelograms—not hexagons—so points near slanted hex corners snap to the wrong cell. Instead, lift <code>(q<sub>f</sub>, r<sub>f</sub>)</code> back onto the 3D cube plane with <code>s<sub>f</sub> = &#x2212;q<sub>f</sub> &#x2212; r<sub>f</sub></code> and round all three axes. If the three rounded integers still sum to <code>0</code>, you already hit the nearest hex; if they sum to <code>&#x00B1;1</code>, the rounded point landed off the cube plane, and resetting whichever axis had the <strong>largest rounding residual</strong> projects it straight onto the exact Voronoi-nearest hexagon.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Cube Rounding Glossary</div>
+      <table>
+        <tr><td>Voronoi cell</td><td>The region of points closer to a given center than to any other center. For a regular hex lattice, every cell's Voronoi region is the hexagon itself.</td></tr>
+        <tr><td><code>p<sub>f</sub> = (q<sub>f</sub>, r<sub>f</sub>, s<sub>f</sub>)</code></td><td>Fractional cube coordinates on the plane <code>q<sub>f</sub> + r<sub>f</sub> + s<sub>f</sub> = 0</code>, with <code>s<sub>f</sub> = &#x2212;q<sub>f</sub> &#x2212; r<sub>f</sub></code>.</td></tr>
+        <tr><td><code>(r<sub>q</sub>, r<sub>r</sub>, r<sub>s</sub>)</code></td><td>Component-wise rounded integers: <code>round(q<sub>f</sub>), round(r<sub>f</sub>), round(s<sub>f</sub>)</code>.</td></tr>
+        <tr><td><code>(d<sub>q</sub>, d<sub>r</sub>, d<sub>s</sub>)</code></td><td>Rounding residuals (absolute error per axis): <code>|r<sub>q</sub> &#x2212; q<sub>f</sub>|</code>, <code>|r<sub>r</sub> &#x2212; r<sub>f</sub>|</code>, <code>|r<sub>s</sub> &#x2212; s<sub>f</sub>|</code>.</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <msub><mi>s</mi><mi>f</mi></msub><mo>=</mo><mo>&#x2212;</mo><msub><mi>q</mi><mi>f</mi></msub><mo>&#x2212;</mo><msub><mi>r</mi><mi>f</mi></msub>
+              <mo>,</mo><mspace width="1.2em"/>
+              <msub><mi>r</mi><mi>q</mi></msub><mo>=</mo><mo>round</mo><mo>(</mo><msub><mi>q</mi><mi>f</mi></msub><mo>)</mo>
+              <mo>,</mo><mspace width="0.8em"/>
+              <msub><mi>r</mi><mi>r</mi></msub><mo>=</mo><mo>round</mo><mo>(</mo><msub><mi>r</mi><mi>f</mi></msub><mo>)</mo>
+              <mo>,</mo><mspace width="0.8em"/>
+              <msub><mi>r</mi><mi>s</mi></msub><mo>=</mo><mo>round</mo><mo>(</mo><msub><mi>s</mi><mi>f</mi></msub><mo>)</mo>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <msub><mi>d</mi><mi>q</mi></msub><mo>=</mo><mo>|</mo><msub><mi>r</mi><mi>q</mi></msub><mo>&#x2212;</mo><msub><mi>q</mi><mi>f</mi></msub><mo>|</mo>
+              <mo>,</mo><mspace width="1.0em"/>
+              <msub><mi>d</mi><mi>r</mi></msub><mo>=</mo><mo>|</mo><msub><mi>r</mi><mi>r</mi></msub><mo>&#x2212;</mo><msub><mi>r</mi><mi>f</mi></msub><mo>|</mo>
+              <mo>,</mo><mspace width="1.0em"/>
+              <msub><mi>d</mi><mi>s</mi></msub><mo>=</mo><mo>|</mo><msub><mi>r</mi><mi>s</mi></msub><mo>&#x2212;</mo><msub><mi>s</mi><mi>f</mi></msub><mo>|</mo>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mtext>Reset max residual:&#xA0;</mtext>
+              <mrow>
+                <mtext>if&#xA0;</mtext><msub><mi>d</mi><mi>q</mi></msub><mo>&gt;</mo><msub><mi>d</mi><mi>r</mi></msub><mtext>&#xA0;and&#xA0;</mtext><msub><mi>d</mi><mi>q</mi></msub><mo>&gt;</mo><msub><mi>d</mi><mi>s</mi></msub>
+                <mo>&#x21D2;</mo><msub><mi>r</mi><mi>q</mi></msub><mo>&#x2190;</mo><mo>&#x2212;</mo><msub><mi>r</mi><mi>r</mi></msub><mo>&#x2212;</mo><msub><mi>r</mi><mi>s</mi></msub>
+              </mrow>
+              <mo>;</mo><mspace width="0.8em"/>
+              <mrow>
+                <mtext>else if&#xA0;</mtext><msub><mi>d</mi><mi>r</mi></msub><mo>&gt;</mo><msub><mi>d</mi><mi>s</mi></msub>
+                <mo>&#x21D2;</mo><msub><mi>r</mi><mi>r</mi></msub><mo>&#x2190;</mo><mo>&#x2212;</mo><msub><mi>r</mi><mi>q</mi></msub><mo>&#x2212;</mo><msub><mi>r</mi><mi>s</mi></msub>
+              </mrow>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">When <code>d<sub>s</sub></code> is the largest residual, only <code>r<sub>s</sub></code> would be reset—leaving the returned axial pair <code>(r<sub>q</sub>, r<sub>r</sub>)</code> untouched. Non-finite coordinates (<code>NaN</code>/<code>&#x00B1;Inf</code> or overflow in <code>s<sub>f</sub></code>) short-circuit to <code>int32_t</code>-clamped coordinates without UB.</div>
+    </div>
+
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 330" width="880" height="330" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <defs>
+          <marker id="cr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="cr-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+          </marker>
+        </defs>
+        <rect width="880" height="330" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <text x="24" y="28" fill="#f1f5f9" font-size="14" font-weight="700">Cube Rounding: Resetting the Max-Residual Axis Restores q + r + s = 0</text>
+        <polygon points="196.00,159.44 145.00,188.89 94.00,159.44 94.00,100.56 145.00,71.11 196.00,100.56" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.4"/>
+        <text x="145.0" y="116.0" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">(0,0,0)</text>
+        <circle cx="145.0" cy="130.0" r="3.5" fill="#94a3b8"/>
+        <polygon points="298.00,159.44 247.00,188.89 196.00,159.44 196.00,100.56 247.00,71.11 298.00,100.56" fill="#34d399" fill-opacity="0.20" stroke="#34d399" stroke-width="2.2"/>
+        <text x="247.0" y="116.0" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">(1,0,-1)</text>
+        <circle cx="247.0" cy="130.0" r="3.5" fill="#6ee7b7"/>
+        <polygon points="247.00,247.78 196.00,277.22 145.00,247.78 145.00,188.89 196.00,159.44 247.00,188.89" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.4"/>
+        <text x="196.0" y="240.3" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">(0,1,-1)</text>
+        <circle cx="196.0" cy="218.3" r="3.5" fill="#94a3b8"/>
+        <polygon points="349.00,247.78 298.00,277.22 247.00,247.78 247.00,188.89 298.00,159.44 349.00,188.89" fill="#f87171" fill-opacity="0.08" stroke="#f87171" stroke-width="1.4" stroke-dasharray="4 3"/>
+        <text x="298.0" y="240.3" text-anchor="middle" fill="#fca5a5" font-size="11" font-weight="700">(1,1,-2)</text>
+        <circle cx="298.0" cy="218.3" r="3.5" fill="#fca5a5"/>
+        <polygon points="400.00,159.44 349.00,188.89 298.00,159.44 298.00,100.56 349.00,71.11 400.00,100.56" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.4"/>
+        <text x="349.0" y="116.0" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">(2,0,-2)</text>
+        <circle cx="349.0" cy="130.0" r="3.5" fill="#94a3b8"/>
+        <polygon points="145.00,247.78 94.00,277.22 43.00,247.78 43.00,188.89 94.00,159.44 145.00,188.89" fill="#2563eb" fill-opacity="0.10" stroke="#475569" stroke-width="1.4"/>
+        <text x="94.0" y="240.3" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">(-1,1,0)</text>
+        <circle cx="94.0" cy="218.3" r="3.5" fill="#94a3b8"/>
+        <line x1="237.8" y1="181.2" x2="293.0" y2="214.3" stroke="#f87171" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#cr-r)"/>
+        <line x1="237.8" y1="181.2" x2="245.0" y2="137.0" stroke="#34d399" stroke-width="2.2" marker-end="url(#cr-g)"/>
+        <circle cx="237.8" cy="181.2" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.5"/>
+        <rect x="115.8" y="169.2" width="110" height="22" rx="4" fill="#111622" fill-opacity="0.95" stroke="#fbbf24" stroke-width="1.1"/>
+        <text x="170.8" y="184.2" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700">p_f (0.62, 0.58)</text>
+        <text x="247.0" y="100.0" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">Winner ✓</text>
+        <text x="298.0" y="292.3" text-anchor="middle" fill="#fca5a5" font-size="11" font-weight="600">Naive round(q,r) → (1,1) ✗</text>
+        <rect x="468" y="50" width="388" height="258" rx="8" fill="#111622" stroke="#2a3345" stroke-width="1.3"/>
+        <text x="484" y="74" fill="#f1f5f9" font-size="13" font-weight="700">Worked Example: p_f = (0.62, 0.58, −1.20)</text>
+        <text x="484" y="96" fill="#cbd5e1" font-size="11.5">1. Independent round: (rq, rr, rs) = (1, 1, −1)</text>
+        <text x="484" y="114" fill="#fca5a5" font-size="11.5">    Sum = 1 + 1 + (−1) = +1 ≠ 0  (off cube plane!)</text>
+        <text x="484" y="138" fill="#cbd5e1" font-size="11.5">2. Compare rounding residuals |r_i − x_i|:</text>
+        <text x="490" y="169" fill="#cbd5e1" font-size="11">dq = |1 − 0.62|</text>
+        <rect x="620" y="156" width="110.2" height="17" rx="3" fill="#60a5fa" fill-opacity="0.32" stroke="#60a5fa" stroke-width="1.3"/>
+        <text x="734.2" y="169" fill="#cbd5e1" font-size="11" font-weight="700"> 0.38</text>
+        <text x="490" y="195" fill="#cbd5e1" font-size="11">dr = |1 − 0.58|</text>
+        <rect x="620" y="182" width="121.8" height="17" rx="3" fill="#fbbf24" fill-opacity="0.32" stroke="#fbbf24" stroke-width="1.3"/>
+        <text x="745.8" y="195" fill="#fde68a" font-size="11" font-weight="700"> 0.42 ← MAX!</text>
+        <text x="490" y="221" fill="#cbd5e1" font-size="11">ds = |−1 − (−1.20)|</text>
+        <rect x="620" y="208" width="58.0" height="17" rx="3" fill="#94a3b8" fill-opacity="0.32" stroke="#94a3b8" stroke-width="1.3"/>
+        <text x="682.0" y="221" fill="#cbd5e1" font-size="11" font-weight="700"> 0.20</text>
+        <text x="484" y="248" fill="#6ee7b7" font-size="11.5" font-weight="700">3. Reset largest residual (rr):</text>
+        <text x="492" y="268" fill="#e2e8f0" font-size="12" font-weight="700">rr = −rq − rs = −1 − (−1) = 0</text>
+        <text x="492" y="288" fill="#6ee7b7" font-size="11.5">Result: (1, 0, −1) — exact nearest hex center.</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <section id="voronoi-snap">
+    <h2>5. Voronoi-Exact 13-Point Hex Snapping (<code>map_grid_snap</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>When snapping a cursor point to hex centers, corner vertices, and/or edge midpoints, you might expect to check all 6 neighboring hexagons near a border. In fact, <strong>checking only the containing hexagon's 13 points (1 center + 6 vertices + 6 edge midpoints) is mathematically exact everywhere</strong>—for every combination of enabled <code>map_hex_snap</code> flags—because a regular hexagon's boundary is built from mirror-symmetry planes that act as exact Voronoi walls.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Voronoi Symmetry Glossary</div>
+      <table>
+        <tr><td>Fundamental triangle <code>&#x25B3;(C, E, V)</code></td><td>One of the 12 congruent <code>30&#x00B0;&#x2013;60&#x00B0;&#x2013;90&#x00B0;</code> right triangles tiling a regular hexagon: center <code>C</code>, edge midpoint <code>E</code> (right angle), and adjacent vertex <code>V</code>.</td></tr>
+        <tr><td><code>M = (C + V) / 2</code></td><td>Hypotenuse midpoint and exact <em>circumcenter</em> of right triangle <code>&#x25B3;(C, E, V)</code>, equidistant from all three corners: <code>|M &#x2212; C| = |M &#x2212; E| = |M &#x2212; V| = R / 2</code>.</td></tr>
+        <tr><td><code>map_hex_snap</code> flags</td><td>Bitmask choosing which targets participate: <code>map_hex_snap_center</code> (1 pt), <code>map_hex_snap_vertex</code> (6 pts), <code>map_hex_snap_edge</code> (6 pts), or any bitwise OR up to <code>map_hex_snap_all</code> (13 pts).</td></tr>
+      </table>
+    </div>
+
+    <div class="diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 380" width="880" height="380" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <defs>
+          <marker id="v-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+          </marker>
+        </defs>
+        <rect width="880" height="380" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <text x="24" y="28" fill="#f1f5f9" font-size="14" font-weight="700">Voronoi-Exact 13-Point Hex Snapping (12 Fundamental 30°–60°–90° Triangles)</text>
+        <polygon points="282.00,221.49 224.00,254.97 166.00,221.49 166.00,154.51 224.00,121.03 282.00,154.51" fill="#fbbf24" fill-opacity="0.20" stroke="#fbbf24" stroke-width="1.6"/>
+        <polygon points="282.00,221.49 311.00,271.72 253.00,305.20 224.00,254.97" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.3"/>
+        <polygon points="224.00,254.97 195.00,305.20 137.00,271.72 166.00,221.49" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.3"/>
+        <polygon points="166.00,221.49 108.00,221.49 108.00,154.51 166.00,154.51" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.3"/>
+        <polygon points="166.00,154.51 137.00,104.28 195.00,70.80 224.00,121.03" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.3"/>
+        <polygon points="224.00,121.03 253.00,70.80 311.00,104.28 282.00,154.51" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.3"/>
+        <polygon points="282.00,154.51 340.00,154.51 340.00,221.49 282.00,221.49" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.3"/>
+        <polygon points="282.00,221.49 340.00,221.49 340.00,254.97 311.00,271.72" fill="#60a5fa" fill-opacity="0.22" stroke="#60a5fa" stroke-width="1.3"/>
+        <polygon points="224.00,254.97 253.00,305.20 224.00,321.95 195.00,305.20" fill="#60a5fa" fill-opacity="0.22" stroke="#60a5fa" stroke-width="1.3"/>
+        <polygon points="166.00,221.49 137.00,271.72 108.00,254.97 108.00,221.49" fill="#60a5fa" fill-opacity="0.22" stroke="#60a5fa" stroke-width="1.3"/>
+        <polygon points="166.00,154.51 108.00,154.51 108.00,121.03 137.00,104.28" fill="#60a5fa" fill-opacity="0.22" stroke="#60a5fa" stroke-width="1.3"/>
+        <polygon points="224.00,121.03 195.00,70.80 224.00,54.05 253.00,70.80" fill="#60a5fa" fill-opacity="0.22" stroke="#60a5fa" stroke-width="1.3"/>
+        <polygon points="282.00,154.51 311.00,104.28 340.00,121.03 340.00,154.51" fill="#60a5fa" fill-opacity="0.22" stroke="#60a5fa" stroke-width="1.3"/>
+        <line x1="224.0" y1="188.0" x2="340.0" y2="255.0" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="282.0" y2="288.5" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="224.0" y2="321.9" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="166.0" y2="288.5" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="108.0" y2="255.0" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="108.0" y2="188.0" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="108.0" y2="121.0" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="166.0" y2="87.5" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="224.0" y2="54.1" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="282.0" y2="87.5" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="340.0" y2="121.0" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="224.0" y1="188.0" x2="340.0" y2="188.0" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="1" stroke-dasharray="3 3"/>
+        <polygon points="340.00,254.97 224.00,321.95 108.00,254.97 108.00,121.03 224.00,54.05 340.00,121.03" fill="none" stroke="#e2e8f0" stroke-width="2.2"/>
+        <polygon points="224.0,188.0 340.0,188.0 340.0,121.0" fill="none" stroke="#f8fafc" stroke-width="2.2"/>
+        <circle cx="340.0" cy="255.0" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <circle cx="224.0" cy="321.9" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <circle cx="108.0" cy="255.0" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <circle cx="108.0" cy="121.0" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <circle cx="224.0" cy="54.1" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <circle cx="340.0" cy="121.0" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.3"/>
+        <rect x="278.2" y="284.7" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <rect x="162.2" y="284.7" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <rect x="104.2" y="184.2" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <rect x="162.2" y="83.7" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <rect x="278.2" y="83.7" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <rect x="336.2" y="184.2" width="7.6" height="7.6" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <circle cx="224.0" cy="188.0" r="5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+        <text x="224.0" y="208.0" text-anchor="middle" fill="#fde68a" font-size="12" font-weight="700">C</text>
+        <text x="354.0" y="192.0" fill="#6ee7b7" font-size="11.5" font-weight="700">e5</text>
+        <text x="354.0" y="115.0" fill="#93c5fd" font-size="11.5" font-weight="700">v5</text>
+        <rect x="438" y="48" width="418" height="304" rx="8" fill="#111622" stroke="#2a3345" stroke-width="1.3"/>
+        <text x="454" y="72" fill="#f1f5f9" font-size="13" font-weight="700">Zoom: 1 of 12 Fundamental Right Triangles △(C, E, V)</text>
+        <polygon points="484.00,238.00 598.00,238.00 598.00,172.18" fill="#fbbf24" fill-opacity="0.22" stroke="#fbbf24" stroke-width="1.4"/>
+        <polygon points="598.00,238.00 712.00,238.00 712.00,172.18 598.00,172.18" fill="#34d399" fill-opacity="0.18" stroke="#34d399" stroke-width="1.4"/>
+        <polygon points="598.00,172.18 712.00,172.18 712.00,106.36" fill="#60a5fa" fill-opacity="0.24" stroke="#60a5fa" stroke-width="1.4"/>
+        <polyline points="700.0,238.0 700.0,226.0 712.0,226.0" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+        <polygon points="484.00,238.00 712.00,238.00 712.00,106.36" fill="none" stroke="#f8fafc" stroke-width="2"/>
+        <text x="550.0" y="220.0" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700">Center</text>
+        <text x="655.0" y="209.1" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">Edge E</text>
+        <text x="676.0" y="156.2" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">Vertex V</text>
+        <circle cx="484.0" cy="238.0" r="4.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="470.0" y="243.0" text-anchor="end" fill="#fde68a" font-size="12" font-weight="700">C</text>
+        <rect x="708.0" y="234.0" width="8" height="8" rx="1.5" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="726.0" y="243.0" fill="#6ee7b7" font-size="12" font-weight="700">E</text>
+        <circle cx="712.0" cy="106.4" r="4.5" fill="#60a5fa" stroke="#0f131a" stroke-width="1.2"/>
+        <text x="726.0" y="110.4" fill="#93c5fd" font-size="12" font-weight="700">V</text>
+        <circle cx="598.0" cy="172.2" r="4" fill="#f8fafc"/>
+        <text x="588.0" y="162.2" text-anchor="end" fill="#f8fafc" font-size="11" font-weight="700">M = (C+V)/2</text>
+        <text x="598.0" y="256.0" text-anchor="middle" fill="#94a3b8" font-size="11">a = 0.5  (30° at C, 60° at V)</text>
+        <text x="722.0" y="176.2" fill="#94a3b8" font-size="11">R/2</text>
+        <text x="454" y="284" fill="#cbd5e1" font-size="11.2">• Circumcenter M has |M−C| = |M−E| = |M−V| = R/2.</text>
+        <text x="454" y="304" fill="#cbd5e1" font-size="11.2">• Every point in △(C,E,V) is closer to C, E, and V than to</text>
+        <text x="462" y="321" fill="#cbd5e1" font-size="11.2">any other center, edge, or vertex in the infinite tiling.</text>
+        <text x="454" y="340" fill="#6ee7b7" font-size="11.2" font-weight="700">⇒ O(1) ≤ 13 checks in 1 cell (exact for any flag subset).</text>
+        <g transform="translate(24, 362)" font-size="11.5">
+          <rect x="0" y="-10" width="12" height="12" rx="2" fill="#fbbf24" fill-opacity="0.28" stroke="#fbbf24"/>
+          <text x="18" y="0" fill="#fde68a">Center (1)</text>
+          <rect x="98" y="-10" width="12" height="12" rx="2" fill="#60a5fa" fill-opacity="0.28" stroke="#60a5fa"/>
+          <text x="116" y="0" fill="#93c5fd">Vertices (6)</text>
+          <rect x="206" y="-10" width="12" height="12" rx="2" fill="#34d399" fill-opacity="0.24" stroke="#34d399"/>
+          <text x="224" y="0" fill="#6ee7b7">Edge Midpoints (6)</text>
+        </g>
+      </svg>
+    </div>
+
+    <h3>Why Zero Neighbor Lookups Are Needed</h3>
+    <ol>
+      <li><strong>Mirror walls contain every Voronoi cell</strong>: Reflect any fundamental triangle <code>&#x25B3;(C, E, V)</code> across the hex edge <code>E&#x2013;V</code> to obtain the neighboring hex's triangle <code>&#x25B3;(C', E, V)</code>. Because <code>E&#x2013;V</code> is the perpendicular bisector of <code>C&#x2013;C'</code>, every point inside hex <code>H</code> is strictly closer to <code>C</code> than to any other center <code>C'</code>.</li>
+      <li><strong>Shared boundary points belong to <code>H</code></strong>: Every vertex <code>v<sub>i</sub></code> and edge midpoint <code>e<sub>i</sub></code> on the boundary of <code>H</code> is shared with its incident neighbors, and inside <code>&#x25B3;(C, E, V)</code> the nearest vertex in the entire infinite tiling is <code>V</code> while the nearest edge midpoint is <code>E</code>.</li>
+      <li><strong>Exact for all 7 non-empty bitmask subsets</strong>: Because the winning center (<code>C</code>), winning vertex (<code>V</code>), and winning edge midpoint (<code>E</code>) for any point inside <code>&#x25B3;(C, E, V)</code> all belong to <code>H</code> itself, testing only the enabled subsets of <code>H</code>'s 13 points in <code>O(1)</code> always yields the exact global nearest snap target (cross-checked by <code>grid_fuzz</code> against a 7-cell 1-ring brute-force oracle).</li>
+    </ol>
+  </section>
+
+  <!-- =================================================================== -->
+  <section id="code">
+    <h2>6. C23 Reference Implementation (<code>src/map/grid.c</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Implementation Notes</div>
+      <p>The entire coordinate pipeline is pure, branch-minimal double-precision arithmetic with zero allocations and strict <code>int32_t</code> / non-finite guards. Both <code>map_grid_pt_to_axial()</code> and <code>map_grid_snap()</code> safely handle extreme coordinates, <code>NaN</code>, and <code>&#x00B1;Inf</code>.</p>
+    </div>
+
+<pre><code>static constexpr double map_hex_r = 0.577350269189625764509148780501957456;
+static constexpr double map_hex_two_inv_sqrt3 = 2.0 * map_hex_r;
+
+// Cube-coordinate rounding: snaps fractional (q_f, r_f) to nearest integer hex.
+static struct map_axial map_grid_cube_round(double q_f, double r_f)
+{
+    double s_f = -q_f - r_f;
+    if (!f64_all_finite(q_f, r_f, s_f))
+        return make_map_axial(map_grid_clamp_i32_f64(q_f), map_grid_clamp_i32_f64(r_f));
+
+    double rq = round(q_f), rr = round(r_f), rs = round(s_f);
+    double dq = fabs(rq - q_f), dr = fabs(rr - r_f), ds = fabs(rs - s_f);
+
+    if (dq &gt; dr &amp;&amp; dq &gt; ds) rq = -rr - rs;
+    else if (dr &gt; ds)      rr = -rq - rs;
+
+    return make_map_axial(map_grid_clamp_i32_f64(rq), map_grid_clamp_i32_f64(rr));
+}
+
+// Axial -&gt; offset (bitwise &amp; 1 preserves stagger for negative rows/cols).
+struct map_cell map_axial_to_cell(enum map_grid_kind kind, struct map_axial ax)
+{
+    switch (kind)
+    {
+    case map_grid_square:     { return make_map_cell(ax.q, ax.r); }
+    case map_grid_hex_pointy: {
+        int64_t shift = ((int64_t) ax.r - (ax.r &amp; 1)) / 2;
+        return make_map_cell(map_grid_clamp_i32_i64((int64_t) ax.q + shift), ax.r);
+    }
+    case map_grid_hex_flat:   {
+        int64_t shift = ((int64_t) ax.q - (ax.q &amp; 1)) / 2;
+        return make_map_cell(ax.q, map_grid_clamp_i32_i64((int64_t) ax.r + shift));
+    }
+    default: { assert(false); return make_map_cell(0, 0); }
+    }
+}
+
+// Forward (axial -&gt; world) and inverse (world -&gt; axial) affine transforms.
+struct pt map_grid_axial_center(const struct map_grid *g, struct map_axial ax)
+{
+    double q = (double) ax.q, r = (double) ax.r;
+    if (g-&gt;kind == map_grid_hex_pointy)
+        return make_pt(0.5 + q + 0.5 * r, map_hex_r + 1.5 * map_hex_r * r);
+    return make_pt(map_hex_r + 1.5 * map_hex_r * q, 0.5 + r + 0.5 * q);
+}
+
+struct map_axial map_grid_pt_to_axial(const struct map_grid *g, struct pt world)
+{
+    if (!pt_finite(world)) return make_map_axial(0, 0);
+    if (g-&gt;kind == map_grid_hex_pointy) {
+        double px = world.x - 0.5, py = world.y - map_hex_r;
+        return map_grid_cube_round(px - map_hex_r * py, map_hex_two_inv_sqrt3 * py);
+    }
+    double px = world.x - map_hex_r, py = world.y - 0.5;
+    return map_grid_cube_round(map_hex_two_inv_sqrt3 * px, py - map_hex_r * px);
+}</code></pre>
+  </section>
+
+  <!-- =================================================================== -->
+  <section id="references">
+    <h2>References</h2>
+    <ul>
+      <li><strong>Amit Patel</strong>, <em>"Hexagonal Grids"</em>, <em>Red Blob Games</em> (<a href="https://www.redblobgames.com/grids/hexagons/" style="color: var(--accent);">redblobgames.com/grids/hexagons</a>) — cube/axial coordinates, <code>odd-r</code> / <code>odd-q</code> offset conversions, basis matrices, and cube rounding.</li>
+      <li><strong>Locus Implementation</strong>: <code>src/map/grid.h</code>, <code>src/map/grid.c</code>, and <code>test/map/grid_test.c</code> (deterministic boundary tests + 7-cell 1-ring <code>grid_fuzz</code> Voronoi snap oracle).</li>
+    </ul>
+  </section>
+
+  <footer>
+    <a href="index.html">&#x2190; Back to Locus Algorithms Index</a>
+  </footer>
+</div>
+<script>
+(() => {
+  const KW = new Set([
+    'struct','enum','union','typedef','const','static','inline','constexpr',
+    'return','if','else','for','while','do','switch','case','default','break',
+    'continue','sizeof','alignof','true','false','nullptr'
+  ]);
+  const TY = new Set([
+    'void','bool','char','short','int','long','float','double','size_t',
+    'int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t'
+  ]);
+  const AT = new Set(['static_assert']);
+  const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const rx = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[a-zA-Z_]\w*|\[\[[^\]]+\]\]|"(?:\\.|[^"\\])*"|\b(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?[fFuUlL]*)\b|\b[a-zA-Z_]\w*\b/g;
+
+  for (const el of document.querySelectorAll('pre > code')) {
+    const src = el.textContent;
+    let out = '', last = 0, prevKw = '';
+    for (const m of src.matchAll(rx)) {
+      const tok = m[0], idx = m.index;
+      out += esc(src.slice(last, idx));
+      let cls = '';
+      if (tok.startsWith('/*') || tok.startsWith('//')) cls = 'tok-cm';
+      else if (tok.startsWith('#')) cls = 'tok-pp';
+      else if (tok.startsWith('[[')) cls = 'tok-at';
+      else if (tok.startsWith('"')) cls = 'tok-st';
+      else if (/^\d/.test(tok)) cls = 'tok-nu';
+      else if (KW.has(tok)) cls = 'tok-kw';
+      else if (TY.has(tok) || prevKw === 'struct' || prevKw === 'enum') cls = 'tok-ty';
+      else if (AT.has(tok)) cls = 'tok-at';
+      else if (src[idx + tok.length] === '(') cls = 'tok-fn';
+
+      out += cls ? `<span class="${cls}">${esc(tok)}</span>` : esc(tok);
+      prevKw = (cls === 'tok-kw') ? tok : '';
+      last = idx + tok.length;
+    }
+    el.innerHTML = out + esc(src.slice(last));
+  }
+})();
+</script>
+</body>
+</html>

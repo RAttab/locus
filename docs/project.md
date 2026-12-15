@@ -29,7 +29,7 @@ and [`docs/todo.md`](todo.md) for the staged implementation roadmap.
 
 | Concept | Definition & Contracts |
 | :--- | :--- |
-| **Map (`.locus`)** | Ordered stack of **Levels** sharing grid geometry (`W × H` cells, square or pointy/flat hex) and target `GridPPI`, saved in a single `.locus` file. |
+| **Map (`.locus`)** | Ordered stack of **Levels** sharing grid geometry (`W × H` cells, square or pointy/flat hex), in-world cell scale & unit (`ft`/`m`/`mi`/`km`/`cells`, with a global default preference in `~/.locus/locus.cfg`), physical print cell size (`cell_in`, default `1.0"`, e.g. `0.5"` half-scale), and target `GridPPI`, saved in a single `.locus` file. |
 | **World Space** | `double` **grid-cell units** (`1.0` = 1 square side or 1 hex flat-to-flat width). `[0..W] × [0..H]` defines the grid/print frame; overhanging art is permitted during editing (clipped on export) with non-destructive 4-edge expand/crop. |
 | **Grid & Snapping** | Square (default), Pointy-top Hex, or Flat-top Hex with configurable line style/color/opacity. Sub-grid snap divisions (`1`, `1/2`, `1/4`; hex centers/edges/vertices) with momentary snap-invert while dragging. |
 | **Level** | One visible floor/elevation of a map (e.g., Cellar, Ground, Upper Gallery). Owns its layer stack, abstract Areas, level-global lighting/sun/ambiance, and a floor background (floor texture or transparent). Transparent levels optionally reveal and blur the level beneath. |
@@ -152,8 +152,11 @@ Driven by `engine/light`'s HDR 2D shadow/AO pipeline, configured per Level:
   toggles on launch.
 - **Export (`Ctrl+E`)**:
   - **Print-first image export**: Export single or all levels to PNG/WebP/JPEG
-    at map or override `GridPPI`, toggling grid overlay, lighting, and non-print
-    layers. Built-in **ANSI Engineering (`18×24"`, `24×36"`, `36×48"`)** and
+    at map or override `GridPPI` and physical cell size (`1.0"` standard,
+    `0.5"` half-scale, or custom), toggling grid overlay, lighting, and non-print
+    layers. Supports an optional **target file-size cap** so Locus recommends
+    format, quality, and `GridPPI` adjustments to fit print-service upload
+    limits. Built-in **ANSI Engineering (`18×24"`, `24×36"`, `36×48"`)** and
     **ISO/US (`A4`–`A1`, `Letter`, `Tabloid`)** presets split oversized maps
     into tiled sheets with live preview, overlap margins, and corner
     crop/alignment marks.

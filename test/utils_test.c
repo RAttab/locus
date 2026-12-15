@@ -9,7 +9,6 @@
 
 #include <fcntl.h>
 #include <float.h>
-#include <locale.h>
 #include <math.h>
 #include <pthread.h>
 #include <sys/stat.h>

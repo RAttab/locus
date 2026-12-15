@@ -291,6 +291,40 @@ static void t_types_bbox_queries_and_build(void)
     expect_near(bbox_dist2(r, make_pt(10.0, 20.0)), 0.0, 0.0);
     expect_near(bbox_dist2(r, make_pt(7.0, 35.0)), 9.0, 1e-12);
     expect_near(bbox_dist2(r, make_pt(34.0, 53.0)), 25.0, 1e-12);
+    expect_near(bbox_dist(r, make_pt(34.0, 53.0)), 5.0, 1e-12);
+
+    // NaN propagation per axis in bbox_delta, bbox_dist2, and bbox_dist.
+    struct pt dx_nan = bbox_delta(r, make_pt(NAN, 35.0));
+    expect(isnan(dx_nan.x));
+    expect_near(dx_nan.y, 0.0, 0.0);
+    expect(isnan(bbox_dist2(r, make_pt(NAN, 35.0))));
+    expect(isnan(bbox_dist(r, make_pt(NAN, 35.0))));
+
+    struct pt dy_nan = bbox_delta(r, make_pt(20.0, NAN));
+    expect_near(dy_nan.x, 0.0, 0.0);
+    expect(isnan(dy_nan.y));
+    expect(isnan(bbox_dist2(r, make_pt(20.0, NAN))));
+    expect(isnan(bbox_dist(r, make_pt(20.0, NAN))));
+
+    const struct bbox nan_boxes[] = {
+        make_bbox(NAN, 20.0, 30.0, 50.0),
+        make_bbox(10.0, 20.0, NAN, 50.0),
+        make_bbox(10.0, NAN, 30.0, 50.0),
+        make_bbox(10.0, 20.0, 30.0, NAN),
+    };
+    for (size_t i = 0; i < array_len(nan_boxes); ++i) {
+        struct pt d = bbox_delta(nan_boxes[i], make_pt(20.0, 35.0));
+        if (i < 2) {
+            expect(isnan(d.x));
+            expect_near(d.y, 0.0, 0.0);
+        }
+        else {
+            expect_near(d.x, 0.0, 0.0);
+            expect(isnan(d.y));
+        }
+        expect(isnan(bbox_dist2(nan_boxes[i], make_pt(20.0, 35.0))));
+        expect(isnan(bbox_dist(nan_boxes[i], make_pt(20.0, 35.0))));
+    }
 }
 
 

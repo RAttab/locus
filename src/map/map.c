@@ -1,4 +1,4 @@
-/* doc.c
+/* map.c
    Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -19,6 +19,11 @@ static bool map_valid_name(struct str name)
 static bool map_valid_height(double shadow_h)
 {
     return !isnan(shadow_h) && shadow_h >= 0.0;
+}
+
+static inline double map_norm_height(double shadow_h)
+{
+    return shadow_h == 0.0 ? 0.0 : shadow_h;
 }
 
 static uint8_t map_claim_slot(uint32_t *used_slots, uint8_t slot)
@@ -51,7 +56,7 @@ static void map_level_free(struct map_level *lvl)
 {
     if (!lvl) return;
     strbuf_free(&lvl->name);
-    map_asset_ref_free(&lvl->bg);
+    map_asset_ref_free(&lvl->bg.asset);
     for (size_t i = 0; i < lvl->layers.len; ++i)
         map_layer_free(&lvl->layers.v[i]);
     arr_free(&lvl->layers);
@@ -131,7 +136,7 @@ static struct map_layer map_layer_from_def(
     return (struct map_layer) {
         .id = map_new_id(m, map_kind_layer),
         .name = strbuf_clone(&def->name),
-        .shadow_h = def->shadow_h,
+        .shadow_h = map_norm_height(def->shadow_h),
         .slot = def->slot,
         .visible = def->visible,
         .locked = def->locked,
@@ -273,8 +278,10 @@ map_id map_add_level(struct map *m, struct str name, size_t at_ix)
     struct map_level lvl = {
         .id = map_new_id(m, map_kind_level),
         .name = strbuf_from(name),
-        .bg_tint = rgba_white(),
-        .bg_scale = 1.0,
+        .bg = {
+            .tint = rgba_white(),
+            .scale = 1.0,
+        },
     };
     bvh_init(&lvl.spatial);
 
@@ -336,10 +343,10 @@ void map_level_set_bg(
         double scale, struct rgba tint, bool blur_below)
 {
     assert(lvl);
-    map_asset_ref_set(&lvl->bg, uri, w, h);
-    lvl->bg_scale = f64_is_pos(scale) ? scale : 1.0;
-    lvl->bg_tint = tint;
-    lvl->bg_blur_below = blur_below;
+    map_asset_ref_set(&lvl->bg.asset, uri, w, h);
+    lvl->bg.scale = f64_is_pos(scale) ? scale : 1.0;
+    lvl->bg.tint = tint;
+    lvl->bg.blur_below = blur_below;
 }
 
 
@@ -481,7 +488,7 @@ bool map_layer_set_height(struct map *m, map_id layer_id, double shadow_h)
     struct map_layer *layer = map_layer(m, layer_id, nullptr);
     if (!layer) return false;
 
-    layer->shadow_h = shadow_h;
+    layer->shadow_h = map_norm_height(shadow_h);
     return true;
 }
 
@@ -517,6 +524,7 @@ static bool map_validate_layer(
     if (!map_valid_id(m, layer->id, map_kind_layer)) return false;
     if (!map_valid_name(strbuf_str(&layer->name))) return false;
     if (!map_valid_height(layer->shadow_h)) return false;
+    if (layer->shadow_h == 0.0 && signbit(layer->shadow_h)) return false;
     if (layer->slot > map_layer_slots) return false;
     if (layer->slot > 0 && !map_claim_slot(slot_mask, layer->slot)) return false;
 
@@ -530,7 +538,7 @@ static bool map_validate_level(
 {
     if (!map_valid_id(m, lvl->id, map_kind_level)) return false;
     if (!map_valid_name(strbuf_str(&lvl->name))) return false;
-    if (!f64_is_pos(lvl->bg_scale)) return false;
+    if (!f64_is_pos(lvl->bg.scale)) return false;
     if (lvl->layers.len < 1 || lvl->layers.len > map_max_layers) return false;
     if (!bvh_validate(&lvl->spatial)) return false;
 

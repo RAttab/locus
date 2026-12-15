@@ -14,19 +14,18 @@ typedef uint32_t bvh_node;
 constexpr bvh_node bvh_nil = 0;
 constexpr double bvh_default_fat_pad = 0.25;
 
-// Internal traversal reads only [0..48) bytes (fits in one 64B cache line);
-// leaf tight/val fields [48..88) are touched only on candidate leaf hits.
+// Common header [0..40) + 40B internal/leaf union [40..80).
 struct bvh_node_data
 {
     struct bbox box;     // Fat AABB (leaf) or union of children (internal)
     uint32_t parent;     // Parent handle (0 = root; freelist next when height < 0)
-    uint32_t left;       // Left child handle (0 on leaf)
-    uint32_t right;      // Right child handle (0 on leaf)
     int32_t height;      // 0 = leaf, > 0 = internal, -1 = inactive/free
-    struct bbox tight;   // Exact user bbox (leaf only)
-    uint64_t val;        // User payload, e.g. map_id (leaf only)
+    union {
+        struct { uint32_t left, right; };            // Internal (height > 0)
+        struct { struct bbox tight; uint64_t val; }; // Leaf (height == 0)
+    };
 };
-static_assert(sizeof(struct bvh_node_data) == 88);
+static_assert(sizeof(struct bvh_node_data) == 80);
 
 struct bvh_opts
 {

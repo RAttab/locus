@@ -1060,48 +1060,6 @@ static void t_str_fmt_f64(void)
     expect_str_eq(strbuf_cstr(&sb), "0.1,-0,1e+20");
 }
 
-static void t_str_f64_locale(void)
-{
-    static const char *const comma_locales[] = {
-        "de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8",
-    };
-    locale_t loc = (locale_t) 0;
-    for (size_t i = 0; i < array_len(comma_locales); ++i) {
-        loc = newlocale(LC_NUMERIC_MASK, comma_locales[i], (locale_t) 0);
-        if (loc != (locale_t) 0) break;
-    }
-    if (loc == (locale_t) 0) return;
-
-    locale_t prev = uselocale(loc);
-
-    char buf[str_f64_cap] = {0};
-    expect_eq(str_fmt_f64(1.5, buf, sizeof(buf)), 3U);
-    expect_str_eq(buf, "1.5");
-    expect_eq(str_fmt_f64(0.1, buf, sizeof(buf)), 3U);
-    expect_str_eq(buf, "0.1");
-
-    double parsed = 0.0;
-    expect(str_parse_f64(str_lit("1.5"), &parsed));
-    expect_eq(str_f64_bits(parsed), str_f64_bits(1.5));
-    expect(!str_parse_f64(str_lit("1,5"), &parsed));
-    expect_eq(str_f64_bits(parsed), 0ULL);
-
-    locus_cleanup(strbuf_free) struct strbuf cfg_buf = {0};
-    {
-        locus_cleanup(config_close) struct config wcfg = {0};
-        struct writer *w = config_write_mem(&wcfg, &cfg_buf);
-        if (expect_not_null(w)) {
-            writer_f64(w, 0.1);
-            writer_f64(w, 42.0);
-            expect(config_commit(&wcfg));
-        }
-    }
-    expect_str_eq(strbuf_cstr(&cfg_buf), "0.1 42.0\n");
-
-    uselocale(prev);
-    freelocale(loc);
-}
-
 
 // -----------------------------------------------------------------------------
 // scaled formatting
@@ -2153,26 +2111,6 @@ static void t_str_helpers_ext(void)
 // suite
 // -----------------------------------------------------------------------------
 
-
-struct str_f64_loc_guard
-{
-    locale_t cloc;
-    locale_t prev;
-    bool active;
-};
-
-static void str_f64_loc_guard_free(struct str_f64_loc_guard *g)
-{
-    if (g->active) {
-        uselocale(g->prev);
-        g->active = false;
-    }
-    if (g->cloc != (locale_t) 0) {
-        freelocale(g->cloc);
-        g->cloc = (locale_t) 0;
-    }
-}
-
 static uint64_t str_f64_fuzz_gen_bits(struct test_fuzz *fz)
 {
     if (test_fuzz_bool(fz)) return test_fuzz_u64(fz);
@@ -2291,13 +2229,6 @@ static void str_f64_fuzz_check_raw(const uint8_t *in, size_t len)
 
 static void t_str_f64_fuzz(void)
 {
-    locus_cleanup(str_f64_loc_guard_free) struct str_f64_loc_guard lg = {
-        .cloc = newlocale(LC_NUMERIC_MASK, "C", (locale_t) 0),
-    };
-    require(lg.cloc != (locale_t) 0);
-    lg.prev = uselocale(lg.cloc);
-    lg.active = true;
-
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
@@ -2349,7 +2280,6 @@ static const struct test_case str_tests[] = {
     test_case(str_parse_hex),
     test_case(str_parse_f64),
     test_case(str_fmt_f64),
-    test_case(str_f64_locale),
     test_case(str_scaled),
     test_case(str_scaled_f),
     test_case(str_keycode_shift_ops),

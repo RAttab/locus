@@ -1,4 +1,4 @@
-/* doc_test.c
+/* map_test.c
    Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -8,41 +8,41 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-struct doc_shift_probe
+struct map_test_shift_probe
 {
     size_t calls;
     double last_dx, last_dy;
     struct map *last_map;
 };
 
-static void doc_shift_hook_cb(struct map *m, double dx, double dy, void *ctx)
+static void map_test_shift_hook_cb(struct map *m, double dx, double dy, void *ctx)
 {
-    struct doc_shift_probe *p = ctx;
+    struct map_test_shift_probe *p = ctx;
     p->calls++;
     p->last_dx = dx;
     p->last_dy = dy;
     p->last_map = m;
 }
 
-static void doc_shift_hook_noop(struct map *, double, double, void *ctx)
+static void map_test_shift_hook_noop(struct map *, double, double, void *ctx)
 {
     size_t *n = ctx;
     (*n)++;
 }
 
-static void doc_shift_hook_self_del(struct map *m, double, double, void *ctx)
+static void map_test_shift_hook_self_del(struct map *m, double, double, void *ctx)
 {
     size_t *n = ctx;
     (*n)++;
-    map_del_shift_hook(m, doc_shift_hook_self_del, ctx);
+    map_del_shift_hook(m, map_test_shift_hook_self_del, ctx);
 }
 
-static void doc_cleanup_map(struct map **m)
+static void map_test_cleanup_map(struct map **m)
 {
     map_free(*m);
 }
 
-static struct map_layer_def doc_make_layer_def(
+static struct map_layer_def map_test_make_layer_def(
         const char *name, double shadow_h, uint8_t slot)
 {
     return (struct map_layer_def) {
@@ -55,7 +55,7 @@ static struct map_layer_def doc_make_layer_def(
     };
 }
 
-static void doc_check_default_stack(
+static void map_test_check_default_stack(
         struct test_loc loc, const map_layer_def_arr *defs)
 {
     static const struct
@@ -97,7 +97,7 @@ static void doc_check_default_stack(
 // tests
 // -----------------------------------------------------------------------------
 
-static void t_doc_types_and_ids(void)
+static void t_map_types_and_ids(void)
 {
     for (enum map_kind k = map_kind_nil; k < map_kind_len; ++k) {
         struct str s = map_kind_str(k);
@@ -144,7 +144,7 @@ static void t_doc_types_and_ids(void)
     expect_eq(ref.w, 0U);
 }
 
-static void t_doc_default_layers_cfg(void)
+static void t_map_default_layers_cfg(void)
 {
     locus_cleanup(strbuf_free) struct strbuf home_cfg = {0};
     if (map_config_path(&home_cfg))
@@ -152,7 +152,7 @@ static void t_doc_default_layers_cfg(void)
 
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr defs = {0};
     map_layer_cfg_default(&defs);
-    doc_check_default_stack(test_loc_here(), &defs);
+    map_test_check_default_stack(test_loc_here(), &defs);
 
     // Memory round-trip preserving +INFINITY as `inf`.
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
@@ -161,16 +161,16 @@ static void t_doc_default_layers_cfg(void)
 
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr loaded = {0};
     expect(map_layer_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
-    doc_check_default_stack(test_loc_here(), &loaded);
+    map_test_check_default_stack(test_loc_here(), &loaded);
 
     // Missing (default-layers ...) returns true and populates built-in defaults.
     expect(map_layer_cfg_load_mem(&loaded, str_lit("<siblings>"),
             str_lit("(window (w 1280) (h 800))\n(keybindings (save \"Ctrl+S\"))\n")));
-    doc_check_default_stack(test_loc_here(), &loaded);
+    map_test_check_default_stack(test_loc_here(), &loaded);
 
     // Empty source returns true with defaults.
     expect(map_layer_cfg_load_mem(&loaded, str_lit("<empty>"), str_nil()));
-    doc_check_default_stack(test_loc_here(), &loaded);
+    map_test_check_default_stack(test_loc_here(), &loaded);
 
     // Duplicate slots deduplicate and oversized names cap to map_name_max.
     char long_name[200];
@@ -219,18 +219,20 @@ static void t_doc_default_layers_cfg(void)
         test_scope("bad_cfg=%zu", i) {
             expect(!map_layer_cfg_load_mem(
                     &loaded, str_lit("<bad>"), make_str_cstr(bad_cfgs[i])));
-            doc_check_default_stack(test_loc_here(), &loaded);
+            map_test_check_default_stack(test_loc_here(), &loaded);
         }
     }
 
     // Invalid save_mem rejects duplicate slots and negative heights.
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr bad_defs = {0};
     expect(!map_layer_cfg_save_mem(&bad_defs, &saved));
-    arr_push(&bad_defs, doc_make_layer_def("A", 1.0, 2));
-    arr_push(&bad_defs, doc_make_layer_def("B", 1.0, 2));
+    arr_push(&bad_defs, map_test_make_layer_def("A", 1.0, 2));
+    arr_push(&bad_defs, map_test_make_layer_def("B", 1.0, 2));
     expect(!map_layer_cfg_save_mem(&bad_defs, &saved));
     bad_defs.v[1].slot = 3;
     bad_defs.v[1].shadow_h = -0.5;
+    expect(!map_layer_cfg_save_mem(&bad_defs, &saved));
+    bad_defs.v[1].shadow_h = -0.0;
     expect(!map_layer_cfg_save_mem(&bad_defs, &saved));
 
     // File splice preserves sibling (window ...) and (keybindings ...) forms.
@@ -242,7 +244,7 @@ static void t_doc_default_layers_cfg(void)
 
     // Missing file returns true with defaults.
     expect(map_layer_cfg_load(&loaded, strbuf_str(&cfg_path)));
-    doc_check_default_stack(test_loc_here(), &loaded);
+    map_test_check_default_stack(test_loc_here(), &loaded);
 
     const char *seed =
             "; user config\n"
@@ -252,8 +254,8 @@ static void t_doc_default_layers_cfg(void)
     require(!test_failed());
 
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr custom = {0};
-    arr_push(&custom, doc_make_layer_def("Floor", 0.0, 1));
-    arr_push(&custom, doc_make_layer_def("Walls", INFINITY, 7));
+    arr_push(&custom, map_test_make_layer_def("Floor", 0.0, 1));
+    arr_push(&custom, map_test_make_layer_def("Walls", INFINITY, 7));
     expect(map_layer_cfg_save(&custom, strbuf_str(&cfg_path)));
 
     locus_cleanup(strbuf_free) struct strbuf file_text = {0};
@@ -276,9 +278,9 @@ static void t_doc_default_layers_cfg(void)
     expect(loaded.v[0].shadow_h == 0.0 && !signbit(loaded.v[0].shadow_h));
 }
 
-static void t_doc_levels_and_layers(void)
+static void t_map_levels_and_layers(void)
 {
-    locus_cleanup(doc_cleanup_map) struct map *m =
+    locus_cleanup(map_test_cleanup_map) struct map *m =
             map_alloc_preset(map_preset_ansi_c, str_lit("Keep"), nullptr, 0);
     require_not_null(m);
     expect(map_validate(m));
@@ -315,15 +317,15 @@ static void t_doc_levels_and_layers(void)
     expect(map_active_level_c(m)->id == roof_id);
     map_level_set_bg(map_active_level(m),
             str_lit("res://bg/slate.png"), 512, 512, 1.5, make_rgba(200, 210, 220, 255), true);
-    expect_near(map_active_level_c(m)->bg_scale, 1.5, 0.0);
+    expect_near(map_active_level_c(m)->bg.scale, 1.5, 0.0);
     map_level_set_bg(map_active_level(m),
             str_nil(), 0, 0, -2.0, rgba_white(), false);
-    expect_eq(map_active_level_c(m)->bg.asset_id, 0ULL);
-    expect_eq(map_active_level_c(m)->bg.uri.len, 0UL);
-    expect_near(map_active_level_c(m)->bg_scale, 1.0, 0.0);
+    expect_eq(map_active_level_c(m)->bg.asset.asset_id, 0ULL);
+    expect_eq(map_active_level_c(m)->bg.asset.uri.len, 0UL);
+    expect_near(map_active_level_c(m)->bg.scale, 1.0, 0.0);
     map_level_set_bg(map_active_level(m),
             str_lit("res://bg/slate.png"), 512, 512, INFINITY, rgba_white(), false);
-    expect_near(map_active_level_c(m)->bg_scale, 1.0, 0.0);
+    expect_near(map_active_level_c(m)->bg.scale, 1.0, 0.0);
     expect(map_validate(m));
 
     expect(map_del_level(m, roof_id));
@@ -339,7 +341,7 @@ static void t_doc_levels_and_layers(void)
     expect_eq(lvl->layers.v[6].slot, 7);
     expect_eq(map_layer_index(lvl, walls_id), 6UL);
 
-    struct map_layer_def custom_def = doc_make_layer_def("Pillars", 2.0, 7);
+    struct map_layer_def custom_def = map_test_make_layer_def("Pillars", 2.0, 7);
     map_id pillars_id = map_add_layer(m, lvl0_id, &custom_def, 7);
     map_layer_def_free(&custom_def);
     expect_ne(pillars_id, map_id_nil);
@@ -361,6 +363,9 @@ static void t_doc_levels_and_layers(void)
     expect(!map_layer_set_height(m, pillars_id, NAN));
     expect(!map_layer_set_height(m, pillars_id, -INFINITY));
     expect(map_layer_set_height(m, pillars_id, INFINITY));
+    expect(map_layer_set_height(m, pillars_id, -0.0));
+    expect(map_layer_c(m, pillars_id, nullptr)->shadow_h == 0.0 &&
+           !signbit(map_layer_c(m, pillars_id, nullptr)->shadow_h));
     expect(map_layer_set_height(m, pillars_id, 0.0));
     expect(map_layer_set_name(m, pillars_id, str_lit("Columns")));
     expect(!map_layer_set_name(m, pillars_id, str_nil()));
@@ -386,14 +391,31 @@ static void t_doc_levels_and_layers(void)
     expect(!map_del_layer(m, lvl->layers.v[0].id));
     expect(map_validate(m));
 
+    // -0.0 shadow_h normalizes on map_add_layer() and map_alloc(), and map_validate() rejects -0.0.
+    struct map_layer_def neg0_def = map_test_make_layer_def("NegZeroAdd", -0.0, 0);
+    map_id neg0_id = map_add_layer(m, lvl0_id, &neg0_def, 0);
+    map_layer_def_free(&neg0_def);
+    expect_ne(neg0_id, map_id_nil);
+    const struct map_layer *neg0_layer = map_layer_c(m, neg0_id, nullptr);
+    require_not_null(neg0_layer);
+    expect(neg0_layer->shadow_h == 0.0 && !signbit(neg0_layer->shadow_h));
+    expect(map_validate(m));
+
+    struct map_layer *neg0_mut = map_layer(m, neg0_id, nullptr);
+    neg0_mut->shadow_h = -0.0;
+    expect(!map_validate(m));
+    neg0_mut->shadow_h = 0.0;
+    expect(map_validate(m));
+    expect(map_del_layer(m, neg0_id));
+
     // map_max_layers and map_max_levels ceilings.
     while (lvl->layers.len < map_max_layers) {
-        struct map_layer_def d = doc_make_layer_def("Extra", 0.0, 0);
+        struct map_layer_def d = map_test_make_layer_def("Extra", 0.0, 0);
         expect_ne(map_add_layer(m, lvl0_id, &d, SIZE_MAX), map_id_nil);
         map_layer_def_free(&d);
     }
     {
-        struct map_layer_def d = doc_make_layer_def("Overflow", 0.0, 0);
+        struct map_layer_def d = map_test_make_layer_def("Overflow", 0.0, 0);
         expect_eq(map_add_layer(m, lvl0_id, &d, 0), map_id_nil);
         map_layer_def_free(&d);
     }
@@ -404,10 +426,10 @@ static void t_doc_levels_and_layers(void)
 
     // map_alloc with {0} grid falls back to default grid and deduplicates custom layer slots.
     struct map_layer_def custom_stack[2] = {
-        doc_make_layer_def("Base", 0.0, 3),
-        doc_make_layer_def("DupSlot", 1.0, 3),
+        map_test_make_layer_def("Base", -0.0, 3),
+        map_test_make_layer_def("DupSlot", 1.0, 3),
     };
-    locus_cleanup(doc_cleanup_map) struct map *m_def = map_alloc((struct map_opts) {
+    locus_cleanup(map_test_cleanup_map) struct map *m_def = map_alloc((struct map_opts) {
         .default_layers = custom_stack,
         .default_layers_len = array_len(custom_stack),
     });
@@ -418,6 +440,10 @@ static void t_doc_levels_and_layers(void)
     expect_eq(m_def->grid.h, map_grid_default().h);
     expect_eq(m_def->grid.ppi, map_grid_default().ppi);
     expect_eq(m_def->default_layers.len, 2UL);
+    expect(m_def->default_layers.v[0].shadow_h == 0.0 &&
+           !signbit(m_def->default_layers.v[0].shadow_h));
+    expect(m_def->levels.v[0].layers.v[0].shadow_h == 0.0 &&
+           !signbit(m_def->levels.v[0].layers.v[0].shadow_h));
     expect_eq(m_def->default_layers.v[0].slot, 3);
     expect_eq(m_def->default_layers.v[1].slot, 0);
     expect_eq(m_def->levels.v[0].layers.v[0].slot, 3);
@@ -433,9 +459,9 @@ static void t_doc_levels_and_layers(void)
     m_def->next_id_seq = saved_seq;
 }
 
-static void t_doc_resize_and_shift_hooks(void)
+static void t_map_resize_and_shift_hooks(void)
 {
-    locus_cleanup(doc_cleanup_map) struct map *m = map_alloc((struct map_opts) {
+    locus_cleanup(map_test_cleanup_map) struct map *m = map_alloc((struct map_opts) {
         .name = str_lit("Castle"),
         .grid = map_grid_from_preset(map_preset_vtt_small),
     });
@@ -456,11 +482,11 @@ static void t_doc_resize_and_shift_hooks(void)
             &lvl1->spatial, make_bbox(2.0, 4.0, 6.0, 8.0),
             map_new_id(m, map_kind_wall));
 
-    struct doc_shift_probe probe = {0};
+    struct map_test_shift_probe probe = {0};
     size_t removed_calls = 0;
-    map_add_shift_hook(m, doc_shift_hook_cb, &probe);
-    map_add_shift_hook(m, doc_shift_hook_noop, &removed_calls);
-    map_del_shift_hook(m, doc_shift_hook_noop, &removed_calls);
+    map_add_shift_hook(m, map_test_shift_hook_cb, &probe);
+    map_add_shift_hook(m, map_test_shift_hook_noop, &removed_calls);
+    map_del_shift_hook(m, map_test_shift_hook_noop, &removed_calls);
 
     // Right/bottom-only resize does not shift BVH or fire shift hooks.
     expect(map_resize(m, 0, 0, 5, -4));
@@ -500,8 +526,8 @@ static void t_doc_resize_and_shift_hooks(void)
 
     // Re-entrant map_del_shift_hook inside callback never skips subsequent hooks.
     size_t self_calls = 0, after_calls = 0;
-    map_add_shift_hook(m, doc_shift_hook_self_del, &self_calls);
-    map_add_shift_hook(m, doc_shift_hook_noop, &after_calls);
+    map_add_shift_hook(m, map_test_shift_hook_self_del, &self_calls);
+    map_add_shift_hook(m, map_test_shift_hook_noop, &after_calls);
     expect(map_resize(m, 1, 0, 0, 0));
     expect_eq(self_calls, 1UL);
     expect_eq(after_calls, 1UL);
@@ -511,20 +537,20 @@ static void t_doc_resize_and_shift_hooks(void)
     expect(map_validate(m));
 }
 
-static void doc_cleanup_hist(struct hist_tree **h)
+static void map_test_cleanup_hist(struct hist_tree **h)
 {
     hist_free(*h);
 }
 
-static void t_doc_hist_resize(void)
+static void t_map_hist_resize_undo(void)
 {
-    locus_cleanup(doc_cleanup_map) struct map *m = map_alloc((struct map_opts) {
+    locus_cleanup(map_test_cleanup_map) struct map *m = map_alloc((struct map_opts) {
         .name = str_lit("Vault"),
         .grid = map_grid_from_preset(map_preset_vtt_small),
     });
     require_not_null(m);
 
-    locus_cleanup(doc_cleanup_hist) struct hist_tree *hist =
+    locus_cleanup(map_test_cleanup_hist) struct hist_tree *hist =
             hist_alloc((struct hist_opts) { .root_label = str_lit("Open") });
     require_not_null(hist);
     hist_mark_saved(hist);
@@ -543,8 +569,8 @@ static void t_doc_hist_resize(void)
     bvh_node n0 = bvh_insert(&lvl0->spatial, orig0, map_new_id(m, map_kind_object));
     bvh_node n1 = bvh_insert(&lvl1->spatial, orig1, map_new_id(m, map_kind_wall));
 
-    struct doc_shift_probe probe = {0};
-    map_add_shift_hook(m, doc_shift_hook_cb, &probe);
+    struct map_test_shift_probe probe = {0};
+    map_add_shift_hook(m, map_test_shift_hook_cb, &probe);
 
     // Invalid or all-zero resize fails/returns nil without mutating map or history.
     expect_eq(map_hist_resize(m, hist, 0, 0, 0, 0), hist_id_nil);
@@ -651,10 +677,10 @@ static void t_doc_hist_resize(void)
 
 
 // -----------------------------------------------------------------------------
-// doc_cfg_fuzz
+// map_cfg_fuzz
 // -----------------------------------------------------------------------------
 
-static void doc_cfg_fuzz_check(struct str name, struct str src)
+static void map_cfg_fuzz_check(struct str name, struct str src)
 {
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr defs = {0};
     bool ok = map_layer_cfg_load_mem(&defs, name, src);
@@ -701,7 +727,7 @@ static void doc_cfg_fuzz_check(struct str name, struct str src)
     expect(str_eq(strbuf_str(&saved1), strbuf_str(&saved3)));
 }
 
-static void doc_cfg_fuzz_gen(struct test_fuzz *fz, struct strbuf *out)
+static void map_cfg_fuzz_gen(struct test_fuzz *fz, struct strbuf *out)
 {
     strbuf_clear(out);
     if (test_fuzz_chance(fz, 1, 8))
@@ -741,7 +767,7 @@ static void doc_cfg_fuzz_gen(struct test_fuzz *fz, struct strbuf *out)
     }
 }
 
-static void t_doc_cfg_fuzz(void)
+static void t_map_cfg_fuzz(void)
 {
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
     locus_cleanup(strbuf_free) struct strbuf gen = {0};
@@ -750,20 +776,20 @@ static void t_doc_cfg_fuzz(void)
         const uint8_t *in = nullptr;
         size_t len = 0;
         if (test_fuzz_input(&fz, &in, &len)) {
-            doc_cfg_fuzz_check(str_lit("<afl>"), make_str((const char *) in, len));
+            map_cfg_fuzz_check(str_lit("<afl>"), make_str((const char *) in, len));
             continue;
         }
-        doc_cfg_fuzz_gen(&fz, &gen);
-        doc_cfg_fuzz_check(str_lit("<fuzz>"), strbuf_str(&gen));
+        map_cfg_fuzz_gen(&fz, &gen);
+        map_cfg_fuzz_check(str_lit("<fuzz>"), strbuf_str(&gen));
     }
 }
 
 
 // -----------------------------------------------------------------------------
-// doc_fuzz (stateful document + BVH + resize + history)
+// map_fuzz (stateful document + BVH + resize + history)
 // -----------------------------------------------------------------------------
 
-struct doc_fuzz_state
+struct map_fuzz_state
 {
     struct map *m;
     struct hist_tree *hist;
@@ -771,8 +797,8 @@ struct doc_fuzz_state
     size_t hook_calls;
 };
 
-static void doc_fuzz_check_invariants(
-        struct test_loc loc, struct doc_fuzz_state *s)
+static void map_fuzz_check_invariants(
+        struct test_loc loc, struct map_fuzz_state *s)
 {
     test_scope_push(loc, "levels=%zu hist=%zu", s->m->levels.len, hist_count(s->hist));
     expect(map_validate(s->m));
@@ -780,12 +806,12 @@ static void doc_fuzz_check_invariants(
     test_scope_pop();
 }
 
-static map_id doc_fuzz_rand_level(struct test_fuzz *fz, const struct map *m)
+static map_id map_fuzz_rand_level(struct test_fuzz *fz, const struct map *m)
 {
     return m->levels.v[test_fuzz_index(fz, m->levels.len)].id;
 }
 
-static map_id doc_fuzz_rand_layer(
+static map_id map_fuzz_rand_layer(
         struct test_fuzz *fz, const struct map *m, struct map_level **out_lvl)
 {
     size_t lix = test_fuzz_index(fz, m->levels.len);
@@ -794,7 +820,7 @@ static map_id doc_fuzz_rand_layer(
     return lvl->layers.v[test_fuzz_index(fz, lvl->layers.len)].id;
 }
 
-static bvh_node doc_fuzz_rand_bvh_node(struct test_fuzz *fz, const struct bvh *b)
+static bvh_node map_fuzz_rand_bvh_node(struct test_fuzz *fz, const struct bvh *b)
 {
     if (!b->len || b->pool.len <= 1) return bvh_nil;
     size_t start = 1 + test_fuzz_index(fz, b->pool.len - 1);
@@ -805,7 +831,7 @@ static bvh_node doc_fuzz_rand_bvh_node(struct test_fuzz *fz, const struct bvh *b
     return bvh_nil;
 }
 
-static void doc_fuzz_op_level_crud(struct test_fuzz *fz, struct doc_fuzz_state *s)
+static void map_fuzz_op_level_crud(struct test_fuzz *fz, struct map_fuzz_state *s)
 {
     switch (test_fuzz_range(fz, 0, 4))
     {
@@ -815,20 +841,20 @@ static void doc_fuzz_op_level_crud(struct test_fuzz *fz, struct doc_fuzz_state *
         break;
     }
     case 1: {
-        (void) map_del_level(s->m, doc_fuzz_rand_level(fz, s->m));
+        (void) map_del_level(s->m, map_fuzz_rand_level(fz, s->m));
         break;
     }
     case 2: {
         size_t to = test_fuzz_range(fz, 0, s->m->levels.len);
-        (void) map_move_level(s->m, doc_fuzz_rand_level(fz, s->m), to);
+        (void) map_move_level(s->m, map_fuzz_rand_level(fz, s->m), to);
         break;
     }
     case 3: {
-        (void) map_set_active_level(s->m, doc_fuzz_rand_level(fz, s->m));
+        (void) map_set_active_level(s->m, map_fuzz_rand_level(fz, s->m));
         break;
     }
     default: {
-        struct map_level *lvl = map_level(s->m, doc_fuzz_rand_level(fz, s->m));
+        struct map_level *lvl = map_level(s->m, map_fuzz_rand_level(fz, s->m));
         struct str uri = test_fuzz_bool(fz) ? str_lit("res://bg.png") : str_nil();
         map_level_set_bg(lvl, uri, 256, 256,
                 test_fuzz_f64(fz, -1.0, 4.0), rgba_white(), test_fuzz_bool(fz));
@@ -837,14 +863,14 @@ static void doc_fuzz_op_level_crud(struct test_fuzz *fz, struct doc_fuzz_state *
     }
 }
 
-static void doc_fuzz_op_layer_crud(struct test_fuzz *fz, struct doc_fuzz_state *s)
+static void map_fuzz_op_layer_crud(struct test_fuzz *fz, struct map_fuzz_state *s)
 {
-    map_id lid = doc_fuzz_rand_layer(fz, s->m, nullptr);
+    map_id lid = map_fuzz_rand_layer(fz, s->m, nullptr);
     switch (test_fuzz_range(fz, 0, 6))
     {
     case 0: {
-        map_id lvl_id = doc_fuzz_rand_level(fz, s->m);
-        struct map_layer_def def = doc_make_layer_def(
+        map_id lvl_id = map_fuzz_rand_level(fz, s->m);
+        struct map_layer_def def = map_test_make_layer_def(
                 "Lay", test_fuzz_chance(fz, 1, 4) ? INFINITY : test_fuzz_f64(fz, 0.0, 5.0),
                 (uint8_t) test_fuzz_range(fz, 0, map_layer_slots));
         (void) map_add_layer(s->m, lvl_id, &def, test_fuzz_range(fz, 0, 12));
@@ -860,9 +886,9 @@ static void doc_fuzz_op_layer_crud(struct test_fuzz *fz, struct doc_fuzz_state *
     }
 }
 
-static void doc_fuzz_op_bvh(struct test_fuzz *fz, struct doc_fuzz_state *s)
+static void map_fuzz_op_bvh(struct test_fuzz *fz, struct map_fuzz_state *s)
 {
-    struct map_level *lvl = map_level(s->m, doc_fuzz_rand_level(fz, s->m));
+    struct map_level *lvl = map_level(s->m, map_fuzz_rand_level(fz, s->m));
     double x = test_fuzz_f64(fz, -100.0, 100.0);
     double y = test_fuzz_f64(fz, -100.0, 100.0);
     struct bbox box = make_bbox(x, y, x + test_fuzz_f64(fz, 0.0, 10.0), y + test_fuzz_f64(fz, 0.0, 10.0));
@@ -874,13 +900,13 @@ static void doc_fuzz_op_bvh(struct test_fuzz *fz, struct doc_fuzz_state *s)
         return;
     }
 
-    bvh_node n = doc_fuzz_rand_bvh_node(fz, &lvl->spatial);
+    bvh_node n = map_fuzz_rand_bvh_node(fz, &lvl->spatial);
     if (n == bvh_nil) return;
     if (op == 1) (void) bvh_update(&lvl->spatial, n, box);
     else bvh_remove(&lvl->spatial, n);
 }
 
-static void doc_fuzz_op_resize(struct test_fuzz *fz, struct doc_fuzz_state *s)
+static void map_fuzz_op_resize(struct test_fuzz *fz, struct map_fuzz_state *s)
 {
     int32_t dl = (int32_t) test_fuzz_irange(fz, -16, 16);
     int32_t dt = (int32_t) test_fuzz_irange(fz, -16, 16);
@@ -896,18 +922,18 @@ static void doc_fuzz_op_resize(struct test_fuzz *fz, struct doc_fuzz_state *s)
     if (hid != hist_id_nil) arr_push(&s->hist_ids, hid);
 }
 
-static void doc_fuzz_op_hooks(struct test_fuzz *fz, struct doc_fuzz_state *s)
+static void map_fuzz_op_hooks(struct test_fuzz *fz, struct map_fuzz_state *s)
 {
     if (test_fuzz_bool(fz)) {
-        map_add_shift_hook(s->m, doc_shift_hook_self_del, &s->hook_calls);
-        map_add_shift_hook(s->m, doc_shift_hook_noop, &s->hook_calls);
+        map_add_shift_hook(s->m, map_test_shift_hook_self_del, &s->hook_calls);
+        map_add_shift_hook(s->m, map_test_shift_hook_noop, &s->hook_calls);
     }
     else {
-        map_del_shift_hook(s->m, doc_shift_hook_noop, &s->hook_calls);
+        map_del_shift_hook(s->m, map_test_shift_hook_noop, &s->hook_calls);
     }
 }
 
-static void doc_fuzz_op_hist(struct test_fuzz *fz, struct doc_fuzz_state *s)
+static void map_fuzz_op_hist(struct test_fuzz *fz, struct map_fuzz_state *s)
 {
     switch (test_fuzz_range(fz, 0, 2))
     {
@@ -923,21 +949,21 @@ static void doc_fuzz_op_hist(struct test_fuzz *fz, struct doc_fuzz_state *s)
     }
 }
 
-static void t_doc_fuzz(void)
+static void t_map_fuzz(void)
 {
-    static const test_fuzz_op_t(struct doc_fuzz_state) ops[] = {
-        { 3, "level_crud", doc_fuzz_op_level_crud },
-        { 4, "layer_crud", doc_fuzz_op_layer_crud },
-        { 4, "bvh",        doc_fuzz_op_bvh },
-        { 3, "resize",     doc_fuzz_op_resize },
-        { 1, "hooks",      doc_fuzz_op_hooks },
-        { 3, "hist",       doc_fuzz_op_hist },
+    static const test_fuzz_op_t(struct map_fuzz_state) ops[] = {
+        { 3, "level_crud", map_fuzz_op_level_crud },
+        { 4, "layer_crud", map_fuzz_op_layer_crud },
+        { 4, "bvh",        map_fuzz_op_bvh },
+        { 3, "resize",     map_fuzz_op_resize },
+        { 1, "hooks",      map_fuzz_op_hooks },
+        { 3, "hist",       map_fuzz_op_hist },
     };
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(64);
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
-        struct doc_fuzz_state s = {
+        struct map_fuzz_state s = {
             .m = map_alloc((struct map_opts) {0}),
             .hist = hist_alloc((struct hist_opts) {0}),
         };
@@ -945,7 +971,7 @@ static void t_doc_fuzz(void)
         require_not_null(s.hist);
         arr_push(&s.hist_ids, hist_root(s.hist));
 
-        test_fuzz_steps(&fz, &s, ops, 24, 96, doc_fuzz_check_invariants);
+        test_fuzz_steps(&fz, &s, ops, 24, 96, map_fuzz_check_invariants);
 
         arr_free(&s.hist_ids);
         hist_free(s.hist);
@@ -958,12 +984,12 @@ static void t_doc_fuzz(void)
 // suite
 // -----------------------------------------------------------------------------
 
-static const struct test_case doc_tests[] = {
-    test_case(doc_types_and_ids),
-    test_case(doc_default_layers_cfg),
-    test_case(doc_levels_and_layers),
-    test_case(doc_resize_and_shift_hooks),
-    test_case(doc_hist_resize),
-    test_fuzz_case(doc_cfg_fuzz),
-    test_fuzz_case(doc_fuzz),
+static const struct test_case map_tests[] = {
+    test_case(map_types_and_ids),
+    test_case(map_default_layers_cfg),
+    test_case(map_levels_and_layers),
+    test_case(map_resize_and_shift_hooks),
+    test_case(map_hist_resize_undo),
+    test_fuzz_case(map_cfg_fuzz),
+    test_fuzz_case(map_fuzz),
 };

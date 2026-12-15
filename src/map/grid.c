@@ -8,20 +8,20 @@
 // constants & presets
 // -----------------------------------------------------------------------------
 
-// Flat-to-flat width is 1.0; circumradius R = 1 / sqrt(3).
+// Flat-to-flat width is 1.0; circumradius R = 1 / sqrt(3). See algos/hex.html.
 static constexpr double map_hex_r = 0.577350269189625764509148780501957456;
 static constexpr double map_hex_two_inv_sqrt3 = 2.0 * map_hex_r;
 
 static const struct map_preset map_presets[] = {
-    { map_preset_a4,          str_lit("a4"),          str_lit("A4 (8x11)"),           8,  11,  70 },
-    { map_preset_a3,          str_lit("a3"),          str_lit("A3 (11x16)"),         11,  16,  70 },
-    { map_preset_a2,          str_lit("a2"),          str_lit("A2 (16x23)"),         16,  23,  70 },
-    { map_preset_a1,          str_lit("a1"),          str_lit("A1 (23x33)"),         23,  33,  70 },
-    { map_preset_letter,      str_lit("letter"),      str_lit("Letter (8x10)"),       8,  10,  70 },
-    { map_preset_tabloid,     str_lit("tabloid"),     str_lit("Tabloid (11x17)"),    11,  17,  70 },
-    { map_preset_ansi_c,      str_lit("ansi_c"),      str_lit("ANSI C (18x24)"),     18,  24,  70 },
-    { map_preset_ansi_d,      str_lit("ansi_d"),      str_lit("ANSI D (24x36)"),     24,  36,  70 },
-    { map_preset_ansi_e,      str_lit("ansi_e"),      str_lit("ANSI E (36x48)"),     36,  48,  70 },
+    { map_preset_a4,          str_lit("a4"),          str_lit("A4 (8x11)"),           8,  11, 300 },
+    { map_preset_a3,          str_lit("a3"),          str_lit("A3 (11x16)"),         11,  16, 300 },
+    { map_preset_a2,          str_lit("a2"),          str_lit("A2 (16x23)"),         16,  23, 300 },
+    { map_preset_a1,          str_lit("a1"),          str_lit("A1 (23x33)"),         23,  33, 300 },
+    { map_preset_letter,      str_lit("letter"),      str_lit("Letter (8x10)"),       8,  10, 300 },
+    { map_preset_tabloid,     str_lit("tabloid"),     str_lit("Tabloid (11x17)"),    11,  17, 300 },
+    { map_preset_ansi_c,      str_lit("ansi_c"),      str_lit("ANSI C (18x24)"),     18,  24, 300 },
+    { map_preset_ansi_d,      str_lit("ansi_d"),      str_lit("ANSI D (24x36)"),     24,  36, 300 },
+    { map_preset_ansi_e,      str_lit("ansi_e"),      str_lit("ANSI E (36x48)"),     36,  48, 300 },
     { map_preset_vtt_small,   str_lit("vtt_small"),   str_lit("VTT Small (20x20)"),  20,  20,  70 },
     { map_preset_vtt_medium,  str_lit("vtt_medium"),  str_lit("VTT Medium (30x30)"), 30,  30, 100 },
     { map_preset_vtt_large,   str_lit("vtt_large"),   str_lit("VTT Large (40x40)"),  40,  40, 140 },
@@ -66,13 +66,15 @@ struct map_grid map_grid_default(void)
     return (struct map_grid) {
         .kind = map_grid_square,
         .line = map_grid_line_solid,
+        .unit = map_unit_ft,
         .snap_div = map_snap_full,
         .hex_snap = map_hex_snap_all,
         .visible = true,
         .w = 20,
         .h = 20,
         .ppi = map_grid_default_ppi,
-        .cell_ft = map_grid_default_cell_ft,
+        .cell_in = map_grid_default_cell_in,
+        .cell_scale = map_grid_default_cell_scale,
         .color = make_rgba(0xE6, 0xEA, 0xF2, 0x40),
     };
 }
@@ -94,6 +96,7 @@ bool map_grid_valid(const struct map_grid *g)
     if (!g) return false;
     if (g->kind >= map_grid_kind_len) return false;
     if (g->line >= map_grid_line_len) return false;
+    if (g->unit >= map_unit_len) return false;
     if (g->snap_div != map_snap_full &&
         g->snap_div != map_snap_half &&
         g->snap_div != map_snap_quarter)
@@ -104,7 +107,8 @@ bool map_grid_valid(const struct map_grid *g)
     if (g->w < 1 || g->w > map_grid_max_dim) return false;
     if (g->h < 1 || g->h > map_grid_max_dim) return false;
     if (g->ppi < map_grid_min_ppi || g->ppi > map_grid_max_ppi) return false;
-    if (!f64_is_pos(g->cell_ft)) return false;
+    if (!f64_is_pos(g->cell_in)) return false;
+    if (!f64_is_pos(g->cell_scale)) return false;
     return true;
 }
 
@@ -114,14 +118,19 @@ bool map_grid_pixel_dim(
     assert(g);
     if (out_w) *out_w = 0;
     if (out_h) *out_h = 0;
-    if (!g->w || !g->h || !g->ppi) return false;
+    if (!g->w || !g->h || !g->ppi || !f64_is_pos(g->cell_in)) return false;
 
-    uint32_t pw = 0, ph = 0;
-    if (ckd_mul(&pw, g->w, g->ppi) || ckd_mul(&ph, g->h, g->ppi)) return false;
-    if (pw > image_dim_max || ph > image_dim_max) return false;
+    double dw = round(((double) g->w * (double) g->ppi) * g->cell_in);
+    double dh = round(((double) g->h * (double) g->ppi) * g->cell_in);
+    if (!isfinite(dw) || !isfinite(dh)) return false;
+    if (dw < 1.0 || dh < 1.0 ||
+        dw > (double) image_dim_max || dh > (double) image_dim_max)
+    {
+        return false;
+    }
 
-    if (out_w) *out_w = pw;
-    if (out_h) *out_h = ph;
+    if (out_w) *out_w = (uint32_t) dw;
+    if (out_h) *out_h = (uint32_t) dh;
     return true;
 }
 
@@ -166,6 +175,29 @@ enum map_grid_line map_grid_line_parse(struct str s)
             return l;
     }
     return map_grid_line_solid;
+}
+
+struct str map_unit_str(enum map_unit unit)
+{
+    switch (unit)
+    {
+    case map_unit_ft:    { return str_lit("ft"); }
+    case map_unit_m:     { return str_lit("m"); }
+    case map_unit_mi:    { return str_lit("mi"); }
+    case map_unit_km:    { return str_lit("km"); }
+    case map_unit_cells: { return str_lit("cells"); }
+    default:             { return str_lit("?"); }
+    }
+}
+
+enum map_unit map_unit_parse(struct str s)
+{
+    if (!s.len) return map_unit_ft;
+    for (enum map_unit u = 0; u < map_unit_len; ++u) {
+        if (str_eq_ci(s, map_unit_str(u)))
+            return u;
+    }
+    return map_unit_ft;
 }
 
 

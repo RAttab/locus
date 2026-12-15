@@ -9,7 +9,6 @@
 
 #include "geom/util.c"
 #include "geom/bvh.c"
-#include "geom/bvh_query.c"
 #include "geom/mesh.c"
 #include "geom/curve.c"
 #include "geom/path.c"

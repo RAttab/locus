@@ -40,11 +40,14 @@ the stage section when empty). Tasks are tagged by execution tier (see
     `ui_cmd` hint strip, mono grid coords, 6 toggles, zoom switcher), overlay
     slot geometry, and active-tool `ux_assets` kind auto-filtering.
 - **`[neon]` Map, Scene & History drawers (`ux/editor`, `ux/scene`, `ux/history`)**:
-  - Implement **Map & Grid (`M`)** (4-edge expand/crop, `GridPPI`, grid style,
-    snap), **Unified Scene (`Y`)** (Levels + background picker + filterable
-    Layers/Outliner `ui_tree` + virtual `Areas` group + Default Layers
-    preferences modal), and **History (`H`)** (branching undo tree + bookmarks)
-    with `test/ux_test.c` and `1x`/`2x` headless capture scripts.
+  - Implement **Map & Grid (`M`)** (4-edge expand/crop, `GridPPI`, cell scale
+    & unit `ft`/`m`/`mi`/`km`/`cells` with global default in
+    `~/.locus/locus.cfg`, physical cell size `1.0"` / `0.5"` / custom, grid
+    style, snap), **Unified Scene (`Y`)** (Levels + background picker +
+    filterable Layers/Outliner `ui_tree` + virtual `Areas` group + Default
+    Layers & unit preferences modal), and **History (`H`)** (branching undo
+    tree + bookmarks) with `test/ux_test.c` and `1x`/`2x` headless capture
+    scripts.
 
 ---
 
@@ -181,10 +184,12 @@ the stage section when empty). Tasks are tagged by execution tier (see
     wire `(load "<path>")` in [`src/ux/ux_script.c`](../src/ux/ux_script.c).
 - **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`map/export`, `ux`)**:
   - Implement offscreen `render_target` export for single or batch-all levels
-    (PNG/WebP/JPEG at map or override `GridPPI`, toggling grid/lighting/non-
-    print layers), ANSI Engineering (`18×24"`, `24×36"`, `36×48"`) & ISO/US
-    (`A4`–`A1`, `Letter`, `Tabloid`) presets, live sheet-tile preview, overlap
-    margins, and corner crop/alignment marks.
+    (PNG/WebP/JPEG at map or override `GridPPI` and physical cell size `1.0"` /
+    `0.5"` / custom, toggling grid/lighting/non-print layers), optional
+    **target file-size cap** with format/quality/PPI recommendations to fit
+    print-service upload limits, ANSI Engineering (`18×24"`, `24×36"`, `36×48"`)
+    & ISO/US (`A4`–`A1`, `Letter`, `Tabloid`) presets, live sheet-tile preview,
+    overlap margins, and corner crop/alignment marks.
   - Add **Portable Map (`.locus`)** export mode collecting and deduplicating
     every asset used in the map (including companion `wall_end` caps and light
     cookies) into an embedded self-contained `.locus` file for preservation and

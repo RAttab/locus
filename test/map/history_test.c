@@ -168,9 +168,9 @@ static void t_history_lifecycle_and_push(void)
     struct hist_node_info info = {0};
     expect(hist_node_info(t, root, &info));
     expect_str_eq(info.label.str, "Initial");
-    expect(info.is_root && info.is_current && !info.is_saved);
-    expect_eq(info.parent_id, hist_id_nil);
-    expect_eq(info.active_child_id, hist_id_nil);
+    expect(info.is.root && info.is.current && !info.is.saved);
+    expect_eq(info.parent, hist_id_nil);
+    expect_eq(info.children.active, hist_id_nil);
     expect_eq(info.depth, 0U);
     expect(!hist_node_info(t, hist_id_nil, &info));
     expect(!hist_node_info(t, 999999ULL, &info));
@@ -206,7 +206,7 @@ static void t_history_lifecycle_and_push(void)
     expect(!hist_can_redo(t));
     expect(hist_node_info(t, n1, &info));
     expect_eq(info.label.len, hist_label_max - 1);
-    expect_eq(info.parent_id, root);
+    expect_eq(info.parent, root);
     expect_eq(info.depth, 1U);
 
     // already_applied skips apply() on push, but undo/redo still revert/apply.
@@ -243,10 +243,11 @@ static void t_history_coalesce_and_guards(void)
             hist_alloc((struct hist_opts) { .root_label = str_lit("Start") });
     require_not_null(t);
 
-    // Coalesce merges into current and updates dynamic size_bytes.
+    // Coalescing is blocked on root; subsequent push with matching key merges and updates size_bytes.
     hist_id n1 = hist_push(t, &doc, &history_ops_dyn,
             history_make_cmd(&doc, history_cmd_add, 0, 5, 100),
             (struct hist_push_opts) { .label = str_lit("Move"), .coalesce_key = 42 });
+    expect_ne(n1, hist_root(t));
     hist_id n1_b = hist_push(t, &doc, &history_ops_dyn,
             history_make_cmd(&doc, history_cmd_add, 0, 7, 100),
             (struct hist_push_opts) { .label = str_lit("Move"), .coalesce_key = 42 });
@@ -255,12 +256,28 @@ static void t_history_coalesce_and_guards(void)
     expect_eq(hist_total_bytes(t), 116UL);
     expect_eq(doc.v[0], 12);
 
-    // Mismatched key, mismatched ops, or coalesce() returning false blocks merge.
+    // coalesce() returning false blocks merge even with matching key and ops.
+    struct history_cmd *no_coal = history_make_cmd(&doc, history_cmd_add, 0, 2, 30);
+    no_coal->allow_coalesce = false;
+    hist_id n1_c = hist_push(t, &doc, &history_ops_dyn, no_coal,
+            (struct hist_push_opts) { .label = str_lit("NoCoal"), .coalesce_key = 42 });
+    expect_ne(n1_c, n1);
+
+    // coalesce_key == 0 with dynamic ops never coalesces.
+    hist_id k0_a = hist_push(t, &doc, &history_ops_dyn,
+            history_make_cmd(&doc, history_cmd_add, 0, 1, 20),
+            (struct hist_push_opts) { .label = str_lit("ZeroA"), .coalesce_key = 0 });
+    hist_id k0_b = hist_push(t, &doc, &history_ops_dyn,
+            history_make_cmd(&doc, history_cmd_add, 0, 1, 20),
+            (struct hist_push_opts) { .label = str_lit("ZeroB"), .coalesce_key = 0 });
+    expect_ne(k0_b, k0_a);
+
+    // Mismatched key or mismatched ops blocks merge.
     hist_id n2 = hist_push(t, &doc, &history_ops_dyn,
             history_make_cmd(&doc, history_cmd_add, 0, 3, 50),
             (struct hist_push_opts) { .label = str_lit("OtherKey"), .coalesce_key = 99 });
-    expect_ne(n2, n1);
-    expect_eq(hist_count(t), 3UL);
+    expect_ne(n2, k0_b);
+    expect_eq(hist_count(t), 6UL);
 
     hist_id n3 = hist_push(t, &doc, &history_ops_fixed,
             history_make_cmd(&doc, history_cmd_add, 0, 1, 20),
@@ -382,6 +399,20 @@ static void t_history_transactions(void)
     expect(!hist_in_tx(t));
     expect_eq(doc.v[0], 44ULL);
 
+    // Abort when a pending command fails revert() still reverts earlier commands and frees all.
+    struct history_cmd *ab_ok = history_make_cmd(&doc, history_cmd_add, 2, 11, 10);
+    struct history_cmd *ab_fail = history_make_cmd(&doc, history_cmd_add, 2, 22, 10);
+    ab_fail->fail_revert = true;
+    hist_tx_begin(t, str_lit("FailRevertAbort"));
+    (void) hist_push(t, &doc, &history_ops_fixed, ab_ok, (struct hist_push_opts) { .mem_bytes = 10 });
+    (void) hist_push(t, &doc, &history_ops_fixed, ab_fail, (struct hist_push_opts) { .mem_bytes = 10 });
+    expect_eq(doc.v[2], 33ULL);
+    hist_tx_abort(t, &doc);
+    expect(!hist_in_tx(t));
+    expect_eq(doc.v[2], 22ULL); // ab_ok reverted cleanly while ab_fail's revert failure was tolerated.
+    doc.v[2] = 0;
+    expect(hist_validate(t));
+
     // Intra-node multi-cmd rollback in hist_step_up and hist_step_down.
     struct history_cmd *mc0 = history_make_cmd(&doc, history_cmd_add, 1, 10, 10);
     struct history_cmd *mc1 = history_make_cmd(&doc, history_cmd_add, 1, 20, 10);
@@ -457,9 +488,16 @@ static void t_history_branching_and_jump(void)
             (struct hist_push_opts) { .label = str_lit("F"), .mem_bytes = 10 });
 
     hist_id kids[4] = {0};
+    expect_eq(hist_children(t, a, nullptr, 0), 2UL);
     expect_eq(hist_children(t, a, kids, 4), 2UL);
     expect_eq(kids[0], b);
     expect_eq(kids[1], d);
+
+    hist_id trunc_kids[2] = { 0, 999ULL };
+    expect_eq(hist_children(t, a, trunc_kids, 1), 2UL);
+    expect_eq(trunc_kids[0], b);
+    expect_eq(trunc_kids[1], 999ULL);
+    expect_eq(hist_children(t, hist_id_nil, trunc_kids, 1), 0UL);
 
     // Cross-branch LCA jumps & active_child memory.
     expect(hist_jump(t, &doc, c));
@@ -553,23 +591,24 @@ static void t_history_dirty_and_bookmarks(void)
     // Bookmarks: set, overwrite, refcounts, del, jump, bounds.
     expect(!hist_bookmark_set(t, hist_id_nil, str_lit("bad")));
     expect(!hist_bookmark_set(t, n1, str_nil()));
+    expect(!hist_bookmark_set(t, n1, str_lit("bad\0name")));
     expect(hist_bookmark_set(t, n1, str_lit("alpha")));
     expect(hist_bookmark_set(t, n2, str_lit("beta")));
     expect_eq(hist_bookmark_count(t), 2UL);
 
     struct hist_node_info info = {0};
     expect(hist_node_info(t, n1, &info));
-    expect_eq(info.bookmark_refs, 1U);
+    expect_eq(info.bookmarks, 1U);
     expect(hist_node_info(t, n2, &info));
-    expect_eq(info.bookmark_refs, 1U);
+    expect_eq(info.bookmarks, 1U);
 
     // Overwrite "alpha" to point at n2: n1 refs -> 0, n2 refs -> 2.
     expect(hist_bookmark_set(t, n2, str_lit("alpha")));
     expect_eq(hist_bookmark_count(t), 2UL);
     expect(hist_node_info(t, n1, &info));
-    expect_eq(info.bookmark_refs, 0U);
+    expect_eq(info.bookmarks, 0U);
     expect(hist_node_info(t, n2, &info));
-    expect_eq(info.bookmark_refs, 2U);
+    expect_eq(info.bookmarks, 2U);
 
     struct hist_bookmark bm = {0};
     expect(hist_bookmark_at(t, 0, &bm));
@@ -586,7 +625,7 @@ static void t_history_dirty_and_bookmarks(void)
     expect(!hist_bookmark_del(t, str_lit("alpha")));
     expect_eq(hist_bookmark_count(t), 1UL);
     expect(hist_node_info(t, n2, &info));
-    expect_eq(info.bookmark_refs, 1U);
+    expect_eq(info.bookmarks, 1U);
 
     hist_clear_saved(t);
     expect_eq(hist_saved(t), hist_id_nil);
@@ -654,6 +693,118 @@ static void t_history_pruning(void)
     expect(hist_node_info(t, new_leaf, &info));
     expect_eq(hist_total_bytes(t), 300UL);
     expect(hist_validate(t));
+
+    // Pruning triggered solely by coalesce size growth.
+    {
+        struct history_doc cdoc = {0};
+        locus_cleanup(history_cleanup_tree) struct hist_tree *ct =
+                hist_alloc((struct hist_opts) { .max_bytes = 210 });
+        require_not_null(ct);
+
+        hist_id unprot = hist_push(ct, &cdoc, &history_ops_fixed,
+                history_make_cmd(&cdoc, history_cmd_add, 0, 1, 100),
+                (struct hist_push_opts) { .mem_bytes = 100 });
+        expect(hist_jump(ct, &cdoc, hist_root(ct)));
+        hist_id coal_a = hist_push(ct, &cdoc, &history_ops_dyn,
+                history_make_cmd(&cdoc, history_cmd_add, 1, 2, 100),
+                (struct hist_push_opts) { .coalesce_key = 77 });
+        expect_eq(hist_total_bytes(ct), 200UL);
+        expect(hist_node_info(ct, unprot, &info));
+
+        hist_id coal_b = hist_push(ct, &cdoc, &history_ops_dyn,
+                history_make_cmd(&cdoc, history_cmd_add, 1, 3, 100),
+                (struct hist_push_opts) { .coalesce_key = 77 });
+        expect_eq(coal_b, coal_a);
+        expect(!hist_node_info(ct, unprot, &info));
+        expect(hist_node_info(ct, coal_a, &info));
+        expect_eq(info.mem_bytes, 116UL);
+        expect_eq(hist_total_bytes(ct), 116UL);
+        expect(hist_validate(ct));
+    }
+
+    // hist_set_max_bytes(t, 0) restores hist_default_max_bytes.
+    {
+        struct history_doc zdoc = {0};
+        locus_cleanup(history_cleanup_tree) struct hist_tree *zt =
+                hist_alloc((struct hist_opts) { .max_bytes = 100 });
+        require_not_null(zt);
+
+        hist_set_max_bytes(zt, 0);
+        hist_id u_a = hist_push(zt, &zdoc, &history_ops_fixed,
+                history_make_cmd(&zdoc, history_cmd_add, 0, 1, 10),
+                (struct hist_push_opts) { .mem_bytes = 200 });
+        expect(hist_jump(zt, &zdoc, hist_root(zt)));
+        hist_id u_b = hist_push(zt, &zdoc, &history_ops_fixed,
+                history_make_cmd(&zdoc, history_cmd_add, 0, 2, 10),
+                (struct hist_push_opts) { .mem_bytes = 150 });
+        expect_eq(hist_total_bytes(zt), 350UL);
+        expect(hist_node_info(zt, u_a, &info));
+
+        expect(hist_jump(zt, &zdoc, hist_root(zt)));
+        hist_id big = hist_push(zt, &zdoc, &history_ops_fixed,
+                history_make_cmd(&zdoc, history_cmd_add, 1, 1, 10),
+                (struct hist_push_opts) { .mem_bytes = hist_default_max_bytes });
+        expect(!hist_node_info(zt, u_a, &info));
+        expect(!hist_node_info(zt, u_b, &info));
+        expect(hist_node_info(zt, big, &info));
+        expect_eq(hist_total_bytes(zt), hist_default_max_bytes);
+        expect(hist_validate(zt));
+    }
+
+    // > 64-node tree (heap-backed struct bits in prune + validate) and pruning
+    // when parent->active_child is the pruned leaf with a surviving sibling.
+    {
+        struct history_doc ldoc = {0};
+        locus_cleanup(history_cleanup_tree) struct hist_tree *lt =
+                hist_alloc((struct hist_opts) { .max_bytes = 20000 });
+        require_not_null(lt);
+
+        hist_id parent = hist_push(lt, &ldoc, &history_ops_fixed,
+                history_make_cmd(&ldoc, history_cmd_add, 0, 1, 100),
+                (struct hist_push_opts) { .mem_bytes = 100 });
+        hist_id pruned_active = hist_push(lt, &ldoc, &history_ops_fixed,
+                history_make_cmd(&ldoc, history_cmd_add, 0, 2, 100),
+                (struct hist_push_opts) { .mem_bytes = 100 });
+        expect(hist_undo(lt, &ldoc));
+        hist_id survivor = hist_push(lt, &ldoc, &history_ops_fixed,
+                history_make_cmd(&ldoc, history_cmd_add, 0, 3, 100),
+                (struct hist_push_opts) { .mem_bytes = 100 });
+        expect(hist_bookmark_set(lt, survivor, str_lit("surv")));
+
+        // Make pruned_active the active child of parent, then move current to root.
+        expect(hist_jump(lt, &ldoc, pruned_active));
+        expect(hist_jump(lt, &ldoc, hist_root(lt)));
+
+        // Build an 80-node spine so pool.len > 64 (84 nodes total, 8300B total).
+        hist_id spine_last = hist_root(lt);
+        for (size_t i = 0; i < 80; ++i) {
+            spine_last = hist_push(lt, &ldoc, &history_ops_fixed,
+                    history_make_cmd(&ldoc, history_cmd_add, 1, 1, 100),
+                    (struct hist_push_opts) { .mem_bytes = 100 });
+            expect_ne(spine_last, hist_id_nil);
+        }
+        expect_eq(hist_count(lt), 84UL);
+        expect_eq(hist_total_bytes(lt), 8300UL);
+
+        // Pruning drops pruned_active and retargets parent->active_child to survivor.
+        hist_set_max_bytes(lt, 8200);
+        expect(!hist_node_info(lt, pruned_active, &info));
+        expect(hist_node_info(lt, survivor, &info));
+        expect(hist_node_info(lt, parent, &info));
+        expect_eq(info.children.count, 1U);
+        expect_eq(info.children.active, survivor);
+        expect_eq(hist_total_bytes(lt), 8200UL);
+        expect(hist_validate(lt));
+
+        // Unprotect survivor/parent by unbookmarking and moving protection onto spine_last.
+        expect(hist_bookmark_set(lt, spine_last, str_lit("spine")));
+        expect(hist_bookmark_del(lt, str_lit("surv")));
+        hist_set_max_bytes(lt, 8000);
+        expect(!hist_node_info(lt, survivor, &info));
+        expect(!hist_node_info(lt, parent, &info));
+        expect_eq(hist_total_bytes(lt), 8000UL);
+        expect(hist_validate(lt));
+    }
 }
 
 
@@ -788,11 +939,25 @@ static void history_fuzz_check_invariants(
 
     expect(hist_validate(s->hist));
     expect_eq(hist_in_tx(s->hist), (bool) (s->tx.depth > 0));
+    expect_eq(hist_can_undo(s->hist), (bool) (s->tx.depth == 0 && s->cur_ix != 0));
+    expect_eq(hist_can_redo(s->hist),
+            (bool) (s->tx.depth == 0 && s->nodes.v[s->cur_ix].active_child != SIZE_MAX));
     expect_eq(hist_current(s->hist), s->nodes.v[s->cur_ix].id);
     expect_eq(hist_saved(s->hist), s->saved_id);
     expect_eq(hist_is_dirty(s->hist),
             (bool) (s->nodes.v[s->cur_ix].id != s->saved_id));
     expect_eq(hist_bookmark_count(s->hist), s->bms.len);
+
+    for (size_t i = 0; i < s->bms.len; ++i) {
+        struct hist_bookmark bm = {0};
+        expect(hist_bookmark_at(s->hist, i, &bm));
+        expect_eq(bm.node_id, s->bms.v[i].node_id);
+        expect(str_eq(bm.name, make_str_cstr(s->bms.v[i].name)));
+    }
+    struct hist_bookmark oob = { .node_id = 123, .name = str_lit("x") };
+    expect(!hist_bookmark_at(s->hist, s->bms.len, &oob));
+    expect_eq(oob.node_id, hist_id_nil);
+    expect_eq(oob.name.len, 0UL);
 
     if (s->tx.depth == 0) {
         expect_mem_eq(s->doc.v, s->nodes.v[s->cur_ix].v, sizeof(s->doc.v));
@@ -810,19 +975,19 @@ static void history_fuzz_check_invariants(
         live++;
         bytes += rn->mem_bytes;
         expect_eq(info.mem_bytes, rn->mem_bytes);
-        expect_eq(info.child_count, (uint32_t) rn->children.len);
-        expect_eq(info.bookmark_refs, rn->bookmark_refs);
+        expect_eq(info.children.count, (uint32_t) rn->children.len);
+        expect_eq(info.bookmarks, rn->bookmark_refs);
 
         hist_id exp_ac = rn->active_child == SIZE_MAX
                 ? hist_id_nil
                 : s->nodes.v[rn->active_child].id;
-        expect_eq(info.active_child_id, exp_ac);
-        expect_eq(info.is_root, (bool) (i == 0));
-        expect_eq(info.is_current, (bool) (i == s->cur_ix));
-        expect_eq(info.is_saved, (bool) (rn->id == s->saved_id));
+        expect_eq(info.children.active, exp_ac);
+        expect_eq(info.is.root, (bool) (i == 0));
+        expect_eq(info.is.current, (bool) (i == s->cur_ix));
+        expect_eq(info.is.saved, (bool) (rn->id == s->saved_id));
 
         hist_id exp_parent = rn->parent == SIZE_MAX ? hist_id_nil : s->nodes.v[rn->parent].id;
-        expect_eq(info.parent_id, exp_parent);
+        expect_eq(info.parent, exp_parent);
 
         hist_id kids[16] = {0};
         size_t n_kids = hist_children(s->hist, rn->id, kids, array_len(kids));

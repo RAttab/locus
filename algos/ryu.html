@@ -177,7 +177,7 @@
       <a href="#bounds">1. Half-ULP Interval</a>
       <a href="#pow5">2. 128-bit Pow5 Scaling</a>
       <a href="#trimming">3. Digit Trimming &amp; Ties</a>
-      <a href="#formatting">4. Output &amp; C-Locale Parser</a>
+      <a href="#formatting">4. Output &amp; Strict Parser</a>
       <a href="#references">References</a>
     </nav>
   </header>
@@ -411,12 +411,12 @@
   </section>
 
   <section id="formatting">
-    <h2>4. Output Format, <code>writer_f64()</code> &amp; Cached <code>strtod_l()</code></h2>
+    <h2>4. Output Format, <code>writer_f64()</code> &amp; Strict <code>strtod()</code></h2>
     <ul>
       <li><strong>Special values</strong>: <code>NaN</code> &#x2192; <code>"nan"</code>, <code>+Inf</code> &#x2192; <code>"inf"</code>, <code>-Inf</code> &#x2192; <code>"-inf"</code>, <code>+0.0</code> &#x2192; <code>"0"</code>, <code>-0.0</code> &#x2192; <code>"-0"</code> (preserving signbit round-trip through <code>str_parse_f64</code>).</li>
       <li><strong>Fixed vs. scientific notation</strong>: Let <code>kk = exp + olen &#x2212; 1</code> be the scientific base-10 exponent. Values with <code>&#x2212;4 &#x2264; kk &lt; 17</code> format as fixed decimals (e.g., <code>0.0001</code>, <code>42</code>, <code>12345678901234568</code>); all others format as <code>d[.ddd]e&#x00B1;exp</code> (e.g., <code>1e+20</code>, <code>1e-5</code>). Every finite output is <code>&#x2264; 24</code> bytes (<code>&lt; str_f64_cap = 32</code>) and never longer than <code>snprintf("%.17g")</code>.</li>
       <li><strong><code>writer_f64()</code> token guarantee</strong> (<code>src/utils/config.c</code>): Canonicalizes <code>-0.0 &#x2192; 0.0</code>, calls <code>str_fmt_f64()</code>, and splices <code>.0</code> before <code>e</code>/<code>E</code> (or at end) when no decimal point is present so every serialized float always lexes back as <code>token_float</code> rather than <code>token_number</code>.</li>
-      <li><strong>Locale-independent parsing</strong> (<code>str_parse_f64()</code>): Lazily initializes a process-wide <code>"C"</code> <code>locale_t</code> via <code>pthread_once</code> + <code>newlocale(LC_NUMERIC_MASK, "C", 0)</code>, passes it to <code>strtod_l()</code> (unaffected by caller <code>LC_NUMERIC</code>), and frees it via <code>[[gnu::destructor]] freelocale()</code> for zero Valgrind leaks.</li>
+      <li><strong>Strict parsing</strong> (<code>str_parse_f64()</code>): Rejects leading/trailing whitespace, embedded NULs, hex floats (<code>0x...</code>), and non-finite strings, asserts the process stays in C/POSIX <code>LC_NUMERIC</code> (<code>nl_langinfo(RADIXCHAR) == "."</code>), and delegates to <code>strtod()</code> for exact round-trip conversion.</li>
     </ul>
   </section>
 

@@ -1,4 +1,4 @@
-/* doc.h
+/* map.h
    Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -60,10 +60,13 @@ struct map_level
 {
     map_id id;
     struct strbuf name;
-    struct map_asset_ref bg; // Empty URI -> transparent background
-    struct rgba bg_tint;
-    double bg_scale;
-    bool bg_blur_below;
+
+    struct {
+        struct map_asset_ref asset; // Empty URI -> transparent background
+        struct rgba tint;
+        double scale;
+        bool blur_below;
+    } bg;
 
     map_layer_arr layers;    // Bottom-to-top Z-order (>= 1 layer)
     map_id active_layer;
@@ -72,8 +75,7 @@ struct map_level
 typedef arr(struct map_level) map_level_arr;
 
 struct map;
-typedef void (*map_shift_fn)(
-        struct map *m, double dx, double dy, void *ctx);
+typedef void (*map_shift_fn)(struct map *m, double dx, double dy, void *ctx);
 
 struct map_shift_hook
 {

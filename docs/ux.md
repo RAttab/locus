@@ -63,7 +63,7 @@ Every rail button carries a tooltip with its shortcut (`ui_tooltip_set_cmd()`).
 | | **Object** | `O` | Prop/furniture stamps, variation jitter, and Prefabs (`object` / `prefab` assets). |
 | | **Text** | `T` | World-space labels & callouts using system/embedded fonts. |
 | | **Lighting** | `L` | Level ambiance, Sun/Moon, light sources (`light` assets), and Layer shadow heights. |
-| **Drawers** | **Map & Grid** | `M` | Map dimensions, 4-edge expand/crop, `GridPPI`, grid type/style, snap divisions. |
+| **Drawers** | **Map & Grid** | `M` | Map dimensions, 4-edge expand/crop, `GridPPI`, cell scale & unit (`ft`/`m`/`mi`/`km`/`cells`), physical cell size (`1.0"` / `0.5"`), grid type/style, snap divisions. |
 | *(bottom)* | **Scene** | `Y` | Unified Levels, Layers, and expandable per-layer Outliner tree. |
 | | **History** | `H` | Branching undo/redo tree and named session bookmarks. |
 | | **Assets Toggle** | `X` | Show/hide the Right Assets drawer (auto-opens on asset-backed tools). |
