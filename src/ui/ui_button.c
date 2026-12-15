@@ -17,6 +17,7 @@ static const struct ui_button_style *ui_button_style_for(enum ui_btn_variant v)
     case ui_btn_ghost:   { return &ui_st.button.ghost; }
     case ui_btn_danger:  { return &ui_st.button.danger; }
     case ui_btn_toolbar: { return &ui_st.button.toolbar; }
+    case ui_btn_rail:    { return &ui_st.button.rail; }
     default:             { assert(false); }
     }
 }
@@ -94,6 +95,7 @@ struct ui_button ui_button_new(struct ui_button_opts opts)
         .align = (opts.align != ui_align_start) ? opts.align : s->align,
         .toggle = opts.toggle,
         .checked = opts.toggle && opts.checked,
+        .badge_cmd = opts.badge_cmd,
     };
 
     struct dim d = ui_button_intrinsic(&btn);
@@ -161,6 +163,31 @@ static void ui_button_render_content(
     });
 }
 
+static void ui_button_render_badge(
+        const struct ui_button *btn, render_layer layer, bool active_checked)
+{
+    if (!btn->badge_cmd || btn->w.cmd == ui_cmd_nil) return;
+
+    struct ui_shortcut sc = ui_cmd_shortcut(btn->w.cmd);
+    if (ui_shortcut_is_nil(sc) || sc.mods != ev_mods_nil) return;
+
+    struct str ks = ui_shortcut_key_str(sc.key);
+    if (ks.len != 1) return;
+
+    char ch = str_upper_case(ks.str[0]);
+    struct str badge = make_str(&ch, 1);
+    struct font_spec font = ui_st.font.mono_sm;
+    struct dim bd = font_measure(font, badge);
+    if (bd.w <= 0 || bd.h <= 0 || btn->w.w < bd.w + 4 || btn->w.h < bd.h) return;
+
+    unit bx = btn->w.x + btn->w.w - bd.w - 2;
+    unit by = btn->w.y + btn->w.h - bd.h;
+    struct rgba fg = btn->w.disabled
+        ? ui_st.fg.disabled
+        : (active_checked ? ui_st.accent.fg : ui_st.fg.muted);
+    render_text(layer, font, make_pos(bx, by), badge, (struct render_text_opts) { .fg = fg });
+}
+
 void ui_button_render(struct ui_button *btn)
 {
     assert(btn);
@@ -191,6 +218,7 @@ void ui_button_render(struct ui_button *btn)
     }
 
     ui_button_render_content(btn, layer_fg, bs, active_checked);
+    ui_button_render_badge(btn, layer_fg, active_checked);
     ui_widget_render_focus(layer_fg, btn, btn->s->radius);
     render_layer_pop();
 }

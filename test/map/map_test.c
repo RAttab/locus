@@ -278,6 +278,255 @@ static void t_map_default_layers_cfg(void)
     expect(loaded.v[0].shadow_h == 0.0 && !signbit(loaded.v[0].shadow_h));
 }
 
+static void t_map_defaults_cfg(void)
+{
+    struct map_defaults_cfg def = map_defaults_cfg_default();
+    expect_eq(def.kind, map_grid_square);
+    expect_eq(def.unit, map_unit_ft);
+    expect_near(def.cell_scale, map_grid_default_cell_scale, 0.0);
+    expect_near(def.cell_in, map_grid_default_cell_in, 0.0);
+    expect_eq(def.ppi, map_grid_default_ppi);
+
+    struct map_grid dg = map_grid_from_defaults(&def);
+    expect(map_grid_valid(&dg));
+    expect_eq(dg.kind, def.kind);
+    expect_eq(dg.unit, def.unit);
+    expect_near(dg.cell_scale, def.cell_scale, 0.0);
+    expect_near(dg.cell_in, def.cell_in, 0.0);
+    expect_eq(dg.ppi, def.ppi);
+
+    // Memory round-trip with custom values.
+    struct map_defaults_cfg custom = {
+        .kind = map_grid_hex_pointy,
+        .unit = map_unit_m,
+        .cell_scale = 1.5,
+        .cell_in = 0.5,
+        .ppi = 140,
+    };
+    locus_cleanup(strbuf_free) struct strbuf saved = {0};
+    expect(map_defaults_cfg_save_mem(&custom, &saved));
+
+    struct map_defaults_cfg loaded = {0};
+    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
+    expect_eq(loaded.kind, custom.kind);
+    expect_eq(loaded.unit, custom.unit);
+    expect_near(loaded.cell_scale, 1.5, 1e-9);
+    expect_near(loaded.cell_in, 0.5, 1e-9);
+    expect_eq(loaded.ppi, 140U);
+
+    // Integer tokens and partial fields parse and fill remaining fields from defaults.
+    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<int>"),
+            str_lit("(map-defaults (kind hex_flat) (unit km) (cell-scale 5) (cell-in 1) (ppi 70))")));
+    expect_eq(loaded.kind, map_grid_hex_flat);
+    expect_eq(loaded.unit, map_unit_km);
+    expect_near(loaded.cell_scale, 5.0, 0.0);
+    expect_near(loaded.cell_in, 1.0, 0.0);
+    expect_eq(loaded.ppi, 70U);
+
+    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<partial>"),
+            str_lit("(map-defaults (ppi 200) (unknown-key 123))")));
+    expect_eq(loaded.kind, map_grid_square);
+    expect_eq(loaded.unit, map_unit_ft);
+    expect_near(loaded.cell_scale, 5.0, 0.0);
+    expect_near(loaded.cell_in, 1.0, 0.0);
+    expect_eq(loaded.ppi, 200U);
+
+    // Missing form or empty source returns true with defaults.
+    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<empty>"), str_nil()));
+    expect_eq(loaded.ppi, map_grid_default_ppi);
+    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<siblings>"),
+            str_lit("(window (w 1280) (h 800))\n(default-layers (layer (name \"Floor\")))\n")));
+    expect_eq(loaded.kind, map_grid_square);
+    expect_eq(loaded.ppi, map_grid_default_ppi);
+
+    // Malformed / out-of-range inputs fail cleanly and reset to defaults.
+    static const char *const bad_cfgs[] = {
+        "(map-defaults",
+        "(map-defaults (kind iso))",
+        "(map-defaults (unit cubits))",
+        "(map-defaults (cell-scale 0))",
+        "(map-defaults (cell-scale -2.5))",
+        "(map-defaults (cell-in 0.0))",
+        "(map-defaults (cell-in bogus))",
+        "(map-defaults (ppi 15))",
+        "(map-defaults (ppi 1201))",
+    };
+    for (size_t i = 0; i < array_len(bad_cfgs); ++i) {
+        test_scope("bad_defaults=%zu", i) {
+            test_stderr_clear();
+            loaded = custom;
+            expect(!map_defaults_cfg_load_mem(
+                    &loaded, str_lit("<bad>"), make_str_cstr(bad_cfgs[i])));
+            expect_eq(loaded.kind, map_grid_square);
+            expect_eq(loaded.unit, map_unit_ft);
+            expect_near(loaded.cell_scale, map_grid_default_cell_scale, 0.0);
+            expect_near(loaded.cell_in, map_grid_default_cell_in, 0.0);
+            expect_eq(loaded.ppi, map_grid_default_ppi);
+        }
+    }
+
+    // save_mem rejects invalid fields.
+    test_stderr_clear();
+    struct map_defaults_cfg bad = custom;
+    bad.kind = map_grid_kind_len;
+    expect(!map_defaults_cfg_save_mem(&bad, &saved));
+    bad = custom;
+    bad.unit = map_unit_len;
+    expect(!map_defaults_cfg_save_mem(&bad, &saved));
+    bad = custom;
+    bad.cell_scale = 0.0;
+    expect(!map_defaults_cfg_save_mem(&bad, &saved));
+    bad = custom;
+    bad.cell_in = NAN;
+    expect(!map_defaults_cfg_save_mem(&bad, &saved));
+    bad = custom;
+    bad.ppi = map_grid_min_ppi - 1;
+    expect(!map_defaults_cfg_save_mem(&bad, &saved));
+    bad.ppi = map_grid_max_ppi + 1;
+    expect(!map_defaults_cfg_save_mem(&bad, &saved));
+
+    // Disk splice preserves comments and sibling forms.
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_map_def_XXXXXX");
+    require(dir.ok);
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    path_join(&cfg_path, make_str_cstr(dir.path), str_lit("locus.cfg"));
+
+    expect(map_defaults_cfg_load(&loaded, strbuf_str(&cfg_path)));
+    expect_eq(loaded.ppi, map_grid_default_ppi);
+
+    const char *seed =
+            "; user map defaults\n"
+            "(window (w 1280) (h 800))\n";
+    test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), seed, strlen(seed));
+    require(!test_failed());
+
+    expect(map_defaults_cfg_save(&custom, strbuf_str(&cfg_path)));
+
+    locus_cleanup(strbuf_free) struct strbuf file_text = {0};
+    expect(file_read_all(strbuf_str(&cfg_path), file_read_default_max, &file_text));
+    expect(str_contains(strbuf_str(&file_text), str_lit("; user map defaults")));
+    expect(str_contains(strbuf_str(&file_text), str_lit("(window (w 1280) (h 800))")));
+    expect(str_contains(strbuf_str(&file_text), str_lit("(map-defaults")));
+
+    expect(map_defaults_cfg_load(&loaded, strbuf_str(&cfg_path)));
+    expect_eq(loaded.kind, custom.kind);
+    expect_eq(loaded.unit, custom.unit);
+    expect_near(loaded.cell_scale, 1.5, 1e-9);
+    expect_near(loaded.cell_in, 0.5, 1e-9);
+    expect_eq(loaded.ppi, 140U);
+}
+
+static void t_map_restore_and_setters(void)
+{
+    locus_cleanup(map_test_cleanup_map) struct map *m =
+            map_alloc((struct map_opts) { .name = str_lit("RestoreTest") });
+    require_not_null(m);
+    expect(map_validate(m));
+
+    map_id base_lvl_id = m->levels.v[0].id;
+    map_id upper_id = map_add_level(m, str_lit("Upper"), 1);
+    require(expect_ne(upper_id, map_id_nil));
+
+    // Level rename including self-alias and rejection of empty/missing.
+    expect(map_level_set_name(m, upper_id, str_lit("Upper Hall")));
+    expect_str_eq(strbuf_cstr(&map_level_c(m, upper_id)->name), "Upper Hall");
+    struct map_level *upper_mut = map_level(m, upper_id);
+    expect(map_level_set_name(m, upper_id, str_head(strbuf_str(&upper_mut->name), 5)));
+    expect_str_eq(strbuf_cstr(&upper_mut->name), "Upper");
+    expect(!map_level_set_name(m, upper_id, str_nil()));
+    expect(!map_level_set_name(m, map_id_nil, str_lit("X")));
+    expect(map_validate(m));
+
+    // Layer visibility/lock/printable setters.
+    map_id layer_id = upper_mut->layers.v[2].id;
+    expect(map_layer_set_visible(m, layer_id, false));
+    expect(!map_layer_c(m, layer_id, nullptr)->visible);
+    expect(map_layer_set_locked(m, layer_id, true));
+    expect(map_layer_c(m, layer_id, nullptr)->locked);
+    expect(map_layer_set_printable(m, layer_id, false));
+    expect(!map_layer_c(m, layer_id, nullptr)->printable);
+    expect(!map_layer_set_visible(m, base_lvl_id, false));
+    expect(!map_layer_set_locked(m, map_id_nil, true));
+    expect(!map_layer_set_printable(m, map_id_nil, false));
+    expect(map_validate(m));
+
+    // Detach layer (via copy before del) and restore with same ID and sibling slot steal.
+    struct map_layer saved_layer = *map_layer_c(m, layer_id, nullptr);
+    saved_layer.name = strbuf_clone(&saved_layer.name);
+    uint8_t orig_slot = saved_layer.slot;
+    expect(map_del_layer(m, layer_id));
+    expect_null(map_layer(m, layer_id, nullptr));
+    expect(map_validate(m));
+
+    // Steal orig_slot on a sibling layer, then restore saved_layer -> clears sibling slot.
+    map_id sibling_id = map_level(m, upper_id)->layers.v[0].id;
+    expect(map_layer_set_slot(m, sibling_id, orig_slot));
+    expect(map_restore_layer(m, upper_id, &saved_layer, 2));
+    expect_eq(map_layer_c(m, sibling_id, nullptr)->slot, 0);
+    const struct map_layer *restored_l = map_layer_c(m, layer_id, nullptr);
+    require_not_null(restored_l);
+    expect_eq(restored_l->id, layer_id);
+    expect_eq(restored_l->slot, orig_slot);
+    expect(!restored_l->visible);
+    expect(restored_l->locked);
+    expect(!restored_l->printable);
+    expect_eq(map_layer_index(map_level_c(m, upper_id), layer_id), 2UL);
+    expect(map_validate(m));
+
+    // Duplicate restore / future seq / wrong kind rejected cleanly.
+    expect(!map_restore_layer(m, upper_id, &saved_layer, 0));
+    struct map_layer bad_layer = saved_layer;
+    bad_layer.name = strbuf_from(str_lit("Bad"));
+    bad_layer.id = make_map_id(map_kind_level, m->next_id_seq - 1);
+    expect(!map_restore_layer(m, upper_id, &bad_layer, 0));
+    bad_layer.id = make_map_id(map_kind_layer, m->next_id_seq);
+    expect(!map_restore_layer(m, upper_id, &bad_layer, 0));
+    strbuf_free(&bad_layer.name);
+    map_layer_free(&saved_layer);
+    expect(map_validate(m));
+
+    // Detach and restore level preserving ID, child layer IDs, BVH, and index.
+    map_id ent_id = map_new_id(m, map_kind_object);
+    bvh_node bnode = bvh_insert(&map_level(m, upper_id)->spatial, make_bbox(1, 2, 5, 6), ent_id);
+    expect_ne(bnode, bvh_nil);
+    map_level_set_bg(map_level(m, upper_id), str_lit("dd:bg/floor.png"), 64, 64, 2.0, rgba_white(), true);
+    expect(map_set_active_level(m, upper_id));
+
+    locus_cleanup(map_level_free) struct map_level detached = {0};
+    size_t det_ix = SIZE_MAX;
+    expect(map_detach_level(m, upper_id, &detached, &det_ix));
+    expect_eq(det_ix, 1UL);
+    expect_eq(detached.id, upper_id);
+    expect_null(map_level(m, upper_id));
+    expect_null(map_layer(m, layer_id, nullptr));
+    expect_eq(m->active_level, base_lvl_id);
+    expect(map_validate(m));
+
+    // Cannot detach last remaining level.
+    struct map_level fail_det = {0};
+    expect(!map_detach_level(m, base_lvl_id, &fail_det, nullptr));
+
+    // Invalid restore attempts leave detached intact and map valid.
+    map_id orig_det_id = detached.id;
+    detached.id = make_map_id(map_kind_level, m->next_id_seq); // Future seq
+    expect(!map_restore_level(m, &detached, det_ix));
+    expect_gt(detached.layers.len, 0UL);
+    detached.id = orig_det_id;
+
+    // Valid restore transfers ownership, zeroes `detached`, and passes map_validate().
+    expect(map_restore_level(m, &detached, det_ix));
+    expect_eq(detached.id, map_id_nil);
+    expect_eq(detached.layers.len, 0UL);
+    expect_eq(map_level_index(m, upper_id), det_ix);
+    const struct map_level *restored_lvl = map_level_c(m, upper_id);
+    require_not_null(restored_lvl);
+    expect_eq(restored_lvl->spatial.len, 1U);
+    expect(restored_lvl->bg.blur_below);
+    expect_not_null(map_layer_c(m, layer_id, nullptr));
+    expect(map_validate(m));
+}
+
 static void t_map_levels_and_layers(void)
 {
     locus_cleanup(map_test_cleanup_map) struct map *m =
@@ -987,6 +1236,8 @@ static void t_map_fuzz(void)
 static const struct test_case map_tests[] = {
     test_case(map_types_and_ids),
     test_case(map_default_layers_cfg),
+    test_case(map_defaults_cfg),
+    test_case(map_restore_and_setters),
     test_case(map_levels_and_layers),
     test_case(map_resize_and_shift_hooks),
     test_case(map_hist_resize_undo),

@@ -188,6 +188,13 @@ static void ui_style_init_buttons(struct ui_style *s)
     s->button.toolbar.height = ui_row_h;
     s->button.toolbar.pad = make_dim(ui_gap_md, ui_gap_xs);
     s->button.toolbar.icon_px = ui_icon_md;
+
+    s->button.rail = s->button.ghost;
+    s->button.rail.height = ui_rail_btn_sz;
+    s->button.rail.pad = dim_nil();
+    s->button.rail.icon_px = ui_icon_md;
+    s->button.rail.radius = ui_radius_ctrl;
+    s->button.rail.hover.border = s->border.strong;
 }
 
 static void ui_style_init_text_controls(struct ui_style *s)
@@ -561,7 +568,7 @@ static void ui_style_init_chrome(struct ui_style *s)
         .bar_h = ui_bar_h,
         .radius = 0.0f,
         .bg = s->bg.panel,
-        .border = s->border.base,
+        .border = s->border.strong,
         .head = {
             .font = s->font.header,
             .fg = s->fg.muted,

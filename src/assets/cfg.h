@@ -48,10 +48,17 @@ struct assets_ui_cfg
     struct assets_filter_sec_cfg packs;
 };
 
+struct assets_ui_profile
+{
+    struct strbuf context; // Non-empty key ("area", "brush", ..., "level_bg")
+    struct assets_ui_cfg ui;
+};
+
 struct assets_cfg
 {
     unit tile_size;
-    struct assets_ui_cfg ui;
+    struct assets_ui_cfg ui;                  // Default "" profile -> serialized as (ui ...)
+    arr(struct assets_ui_profile) ui_profiles; // Serialized as (ui-profiles ...)
     arr(struct assets_root_cfg) roots;
     strbuf_arr disabled_packs;
     strbuf_arr favorite_uris;
@@ -92,3 +99,7 @@ bool assets_cfg_is_favorite_tag(const struct assets_cfg *, struct str tag);
 bool assets_cfg_toggle_favorite_tag(struct assets_cfg *, struct str tag);
 void assets_cfg_set_user_tags(
         struct assets_cfg *, asset_id, struct str uri, const struct str *tags, size_t len);
+[[nodiscard]] const struct assets_ui_cfg *assets_cfg_ui_for(
+        const struct assets_cfg *, struct str context); // "" -> &cfg->ui; absent -> nullptr
+void assets_cfg_set_ui_for(
+        struct assets_cfg *, struct str context, const struct assets_ui_cfg *);

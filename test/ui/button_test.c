@@ -221,6 +221,117 @@ static void t_button_proportional(void)
     ui_test_end();
 }
 
+static bool button_render_to_target(
+        struct ui_button *btn, struct render_target *rt, struct image *out)
+{
+    render_target_begin(rt, rgba_black());
+    ui_button_render(btn);
+    render_target_end();
+    *out = render_target_read(rt);
+    return !image_is_nil(*out);
+}
+
+static size_t button_diff_bottom_right(
+        const struct image *a, const struct image *b)
+{
+    size_t diff = 0;
+    for (uint32_t y = a->h / 2; y < a->h; ++y) {
+        for (uint32_t x = a->w / 2; x < a->w; ++x) {
+            size_t ix = (size_t) y * a->w + (size_t) x;
+            if (!rgba_eq(a->px[ix], b->px[ix])) diff++;
+        }
+    }
+    return diff;
+}
+
+static void t_button_rail_and_badge(void)
+{
+    ui_test_begin();
+
+    expect_eq(ui_rail_w, 38);
+    expect_eq(ui_rail_btn_sz, 28);
+    expect_eq(ui_st.button.rail.height, ui_rail_btn_sz);
+    expect_eq(ui_st.button.rail.icon_px, ui_icon_md);
+    expect_eq(rgba_pack(ui_st.panel.docked.border), rgba_pack(ui_st.border.strong));
+
+    ui_cmd_t cmd_key = ui_cmd(
+            .name = str_lit("rail.wall"), .shortcut = make_ui_shortcut('w', ev_mods_nil));
+    struct ui_button rail = ui_button(
+            .icon = icon_wall, .variant = ui_btn_rail, .toggle = true,
+            .badge_cmd = true, .cmd = cmd_key);
+    expect_eq(rail.s, &ui_st.button.rail);
+    expect_eq(rail.w.w, ui_rail_btn_sz);
+    expect_eq(rail.w.h, ui_rail_btn_sz);
+    rail.w.r = make_rect(0, 0, rail.w.size.w, rail.w.size.h);
+
+    ui_button_render(&rail);
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    ui_button_free(&rail);
+    ui_test_end();
+
+    // Headless GL verification: unmodified 1-char shortcut draws bottom-right badge;
+    // modified chords, special keys, unbound, and badge_cmd=false omit it.
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    ui_cmd_t gl_key = ui_cmd(
+            .name = str_lit("rail.wall"), .shortcut = make_ui_shortcut('w', ev_mods_nil));
+    ui_cmd_t gl_mod = ui_cmd(
+            .name = str_lit("rail.save"), .shortcut = make_ui_shortcut('s', ev_mods_ctrl));
+    ui_cmd_t gl_fn = ui_cmd(
+            .name = str_lit("rail.f5"), .shortcut = make_ui_shortcut(ev_key_f5, ev_mods_nil));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(ui_rail_btn_sz, ui_rail_btn_sz),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    struct ui_button b = ui_button(
+            .icon = icon_wall, .variant = ui_btn_rail, .toggle = true,
+            .badge_cmd = false, .cmd = gl_key);
+    b.w.r = make_rect(0, 0, ui_rail_btn_sz, ui_rail_btn_sz);
+
+    locus_cleanup(image_free) struct image img_nobadge = {0};
+    locus_cleanup(image_free) struct image img_badge = {0};
+    locus_cleanup(image_free) struct image img_checked = {0};
+    locus_cleanup(image_free) struct image img_mod = {0};
+    locus_cleanup(image_free) struct image img_fn = {0};
+    locus_cleanup(image_free) struct image img_nil = {0};
+
+    require(button_render_to_target(&b, rt, &img_nobadge));
+
+    b.badge_cmd = true;
+    require(button_render_to_target(&b, rt, &img_badge));
+    expect_gt(button_diff_bottom_right(&img_nobadge, &img_badge), 0U);
+
+    ui_button_set_checked(&b, true);
+    require(button_render_to_target(&b, rt, &img_checked));
+    expect_gt(button_diff_bottom_right(&img_badge, &img_checked), 0U);
+    ui_button_set_checked(&b, false);
+
+    b.w.cmd = gl_mod;
+    require(button_render_to_target(&b, rt, &img_mod));
+    expect_eq(button_diff_bottom_right(&img_nobadge, &img_mod), 0U);
+
+    b.w.cmd = gl_fn;
+    require(button_render_to_target(&b, rt, &img_fn));
+    expect_eq(button_diff_bottom_right(&img_nobadge, &img_fn), 0U);
+
+    b.w.cmd = ui_cmd_nil;
+    require(button_render_to_target(&b, rt, &img_nil));
+    expect_eq(button_diff_bottom_right(&img_nobadge, &img_nil), 0U);
+
+    ui_button_free(&b);
+    render_target_free(rt);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -232,4 +343,5 @@ static const struct test_case button_tests[] = {
     test_case(button_toggle),
     test_case(button_keyboard_activation),
     test_case(button_proportional),
+    test_case(button_rail_and_badge),
 };

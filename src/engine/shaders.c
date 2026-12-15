@@ -20,6 +20,7 @@ enum render_shader : unsigned
     shader_light_ao,
     shader_light_accum,
     shader_light_composite,
+    shader_blur,
     shader_len,
 };
 
@@ -121,6 +122,10 @@ static constexpr uint8_t db_shader_light_composite_frag[] = {
 #embed "res/shaders/light_composite.frag"
 };
 
+static constexpr uint8_t db_shader_blur_frag[] = {
+#embed "res/shaders/blur.frag"
+};
+
 #define shader_src_make(n, arr) \
     { .name = (n), .src = (const GLchar *) (arr), .len = (GLint) sizeof(arr) }
 
@@ -174,6 +179,12 @@ static const struct shader_spec shaders_db[shader_len] = {
         .name = "light_composite",
         .vert = shader_src_make("quad.vert", db_shader_quad_vert),
         .frag = shader_src_make("light_composite.frag", db_shader_light_composite_frag),
+    },
+    [shader_blur] = {
+        .name = "blur",
+        .vert = shader_src_make("light_fs.vert", db_shader_light_fs_vert),
+        .frag = shader_src_make("blur.frag", db_shader_blur_frag),
+        .no_viewport = true,
     },
 };
 

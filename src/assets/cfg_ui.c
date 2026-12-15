@@ -39,6 +39,14 @@ void assets_ui_cfg_free(struct assets_ui_cfg *ui)
     *ui = (struct assets_ui_cfg) {0};
 }
 
+static void assets_ui_profile_free(struct assets_ui_profile *p)
+{
+    if (!p) return;
+    strbuf_free(&p->context);
+    assets_ui_cfg_free(&p->ui);
+    *p = (struct assets_ui_profile) {0};
+}
+
 void assets_ui_cfg_copy(struct assets_ui_cfg *dst, const struct assets_ui_cfg *src)
 {
     assert(dst && src);
@@ -138,6 +146,45 @@ static bool assets_cfg_read_ui(struct reader *in, struct assets_ui_cfg *ui)
     return reader_ok(in) && reader_close(in);
 }
 
+static bool assets_cfg_read_ui_profile(struct reader *in, struct assets_cfg *cfg)
+{
+    if (!reader_more(in)) {
+        reader_err(in, "expected context string in (profile ...)");
+        return false;
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf ctx = {0};
+    if (!reader_str(in, &ctx)) return false;
+    if (strbuf_empty(&ctx) || str_has_char(strbuf_str(&ctx), '\0')) {
+        reader_err(in, "invalid empty context in (profile ...)");
+        return false;
+    }
+
+    locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg ui = {0};
+    if (!assets_cfg_read_ui(in, &ui)) return false;
+
+    assets_cfg_set_ui_for(cfg, strbuf_str(&ctx), &ui);
+    return true;
+}
+
+static bool assets_cfg_read_ui_profiles(struct reader *in, struct assets_cfg *cfg)
+{
+    for (size_t i = 0; i < cfg->ui_profiles.len; ++i)
+        assets_ui_profile_free(&cfg->ui_profiles.v[i]);
+    arr_clear(&cfg->ui_profiles);
+
+    struct str key = {0};
+    while (reader_next_form(in, &key)) {
+        if (str_eq(key, str_lit("profile"))) {
+            if (!assets_cfg_read_ui_profile(in, cfg)) return false;
+        }
+        else if (!reader_skip_rest(in) || !reader_close(in)) {
+            return false;
+        }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
 
 // -----------------------------------------------------------------------------
 // writer
@@ -183,12 +230,9 @@ static void assets_cfg_write_ui_sec(
     writer_close_nl(w);
 }
 
-static void assets_cfg_write_ui(struct writer *w, const struct assets_ui_cfg *ui)
+static void assets_cfg_write_ui_fields(
+        struct writer *w, const struct assets_ui_cfg *ui)
 {
-    if (assets_ui_cfg_is_default(ui)) return;
-
-    writer_open_nl(w);
-    writer_sym_cstr(w, "ui");
     if (ui->kind != asset_kind_nil)
         writer_field_sym(w, "kind", asset_kind_str(ui->kind));
     if (ui->favorites_only) writer_field_bool(w, "favorites_only", true);
@@ -198,5 +242,32 @@ static void assets_cfg_write_ui(struct writer *w, const struct assets_ui_cfg *ui
     if (!strbuf_empty(&ui->search)) writer_field_str(w, "search", strbuf_str(&ui->search));
     assets_cfg_write_ui_sec(w, "tags", &ui->tags);
     assets_cfg_write_ui_sec(w, "packs", &ui->packs);
+}
+
+static void assets_cfg_write_ui(struct writer *w, const struct assets_ui_cfg *ui)
+{
+    if (assets_ui_cfg_is_default(ui)) return;
+
+    writer_open_nl(w);
+    writer_sym_cstr(w, "ui");
+    assets_cfg_write_ui_fields(w, ui);
+    writer_close_nl(w);
+}
+
+static void assets_cfg_write_ui_profiles(
+        struct writer *w, const struct assets_cfg *cfg)
+{
+    if (!cfg->ui_profiles.len) return;
+
+    writer_open_nl(w);
+    writer_sym_cstr(w, "ui-profiles");
+    for (size_t i = 0; i < cfg->ui_profiles.len; ++i) {
+        const struct assets_ui_profile *p = &cfg->ui_profiles.v[i];
+        writer_open_nl(w);
+        writer_sym_cstr(w, "profile");
+        writer_str(w, strbuf_str(&p->context));
+        assets_cfg_write_ui_fields(w, &p->ui);
+        writer_close_nl(w);
+    }
     writer_close_nl(w);
 }

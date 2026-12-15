@@ -863,6 +863,79 @@ static void t_cmd_widget_menu_tooltip_integration(void)
     ui_test_end();
 }
 
+static void t_cmd_active_hints(void)
+{
+    ui_test_begin();
+
+    expect_eq(ui_cmd_active_hints(nullptr, 0), 0U);
+
+    ui_scope_t editor = ui_scope(
+            .name = str_lit("editor"), .label = str_lit("Editor"), .kind = ui_scope_kind_canvas);
+    ui_scope_t brush = ui_scope(
+            .name = str_lit("brush"), .label = str_lit("Brush"),
+            .kind = ui_scope_kind_mode, .parent = editor);
+    ui_scope_t brush_sub = ui_scope(
+            .name = str_lit("brush.sub"), .label = str_lit("Brush Sub"),
+            .kind = ui_scope_kind_mode, .parent = brush);
+    ui_scope_t assets = ui_scope(
+            .name = str_lit("assets"), .label = str_lit("Assets"), .kind = ui_scope_kind_panel);
+
+    ui_cmd_t h_glob = ui_cmd(
+            .name = str_lit("glob.hint"), .kind = ui_cmd_hint, .hint = str_lit("?: Help"));
+    (void) ui_cmd(
+            .name = str_lit("glob.act"), .shortcut = make_ui_shortcut('q', ev_mods_ctrl));
+    ui_cmd_t h_ed1 = ui_cmd(
+            .name = str_lit("ed.hint1"), .scope = editor,
+            .kind = ui_cmd_hint, .hint = str_lit("Pan"));
+    ui_cmd_t h_ed2 = ui_cmd(
+            .name = str_lit("ed.hint2"), .scope = editor,
+            .kind = ui_cmd_hint, .hint = str_lit("Zoom"));
+    ui_cmd_t h_br = ui_cmd(
+            .name = str_lit("br.hint"), .scope = brush,
+            .kind = ui_cmd_hint, .hint = str_lit("Paint"));
+    ui_cmd_t h_sub = ui_cmd(
+            .name = str_lit("sub.hint"), .scope = brush_sub,
+            .kind = ui_cmd_hint, .hint = str_lit("Sub"));
+    (void) ui_cmd(
+            .name = str_lit("panel.hint"), .scope = assets,
+            .kind = ui_cmd_hint, .hint = str_lit("PanelHint"));
+
+    struct ui_panel *panel = ui_panel_alloc_title(make_dim(200, 160), "Assets");
+    require_not_null(panel);
+    ui_panel_set_scope(panel, assets);
+    ui_panel_focus(panel);
+
+    ui_scope_set_canvas(editor);
+    ui_scope_set_mode(brush_sub);
+
+    // Panel scope hints are excluded even when focused; modes -> canvas -> global order.
+    ui_cmd_t got[8] = {0};
+    size_t n = ui_cmd_active_hints(got, array_len(got));
+    require(expect_eq(n, 5U));
+    expect_eq(got[0], h_sub);
+    expect_eq(got[1], h_br);
+    expect_eq(got[2], h_ed1);
+    expect_eq(got[3], h_ed2);
+    expect_eq(got[4], h_glob);
+
+    // Cap truncation returns <= cap in top-down priority order.
+    ui_cmd_t trunc[2] = {0};
+    expect_eq(ui_cmd_active_hints(trunc, array_len(trunc)), 2U);
+    expect_eq(trunc[0], h_sub);
+    expect_eq(trunc[1], h_br);
+
+    // Clearing modes leaves canvas + global hints.
+    ui_scope_clear_modes();
+    n = ui_cmd_active_hints(got, array_len(got));
+    require(expect_eq(n, 3U));
+    expect_eq(got[0], h_ed1);
+    expect_eq(got[1], h_ed2);
+    expect_eq(got[2], h_glob);
+
+    ui_panel_free(panel);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -878,4 +951,5 @@ static const struct test_case cmd_tests[] = {
     test_case(cmd_suppression_overlay_and_focus),
     test_case(cmd_remapping_and_conflicts),
     test_case(cmd_widget_menu_tooltip_integration),
+    test_case(cmd_active_hints),
 };

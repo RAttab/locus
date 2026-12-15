@@ -458,6 +458,138 @@ static void t_cfg_ui_state_roundtrip_and_validation(void)
     assets_db_free(db);
 }
 
+static void t_cfg_ui_profiles_roundtrip_and_db(void)
+{
+    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, str_lit("/tmp/locus_prof_default"));
+
+    // Empty context resolves to default &cfg.ui; missing tool context returns nullptr.
+    expect_eq(assets_cfg_ui_for(&cfg, str_nil()), &cfg.ui);
+    expect_null(assets_cfg_ui_for(&cfg, str_lit("brush")));
+
+    locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg def_ui = {
+        .kind = asset_kind_object,
+        .search = strbuf_from(str_lit("barrel")),
+    };
+    assets_cfg_set_ui_for(&cfg, str_nil(), &def_ui);
+    expect_eq(cfg.ui.kind, asset_kind_object);
+    expect_str_eq(strbuf_cstr(&cfg.ui.search), "barrel");
+
+    locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg area_ui = {
+        .kind = asset_kind_floor,
+        .favorites_only = true,
+        .fuzzy_threshold = 0.8f,
+        .search = strbuf_from(str_lit("cobble")),
+        .tags = { .open = true, .list_h = 160 },
+    };
+    arr_push(&area_ui.tags.active, strbuf_from(str_lit("stone")));
+    assets_cfg_set_ui_for(&cfg, str_lit("area"), &area_ui);
+
+    locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg brush_ui = {
+        .kind = asset_kind_path,
+        .colorable_only = true,
+        .packs = { .open = true, .fav_only = true },
+    };
+    arr_push(&brush_ui.packs.active, strbuf_from(str_lit("core_pack")));
+    assets_cfg_set_ui_for(&cfg, str_lit("brush"), &brush_ui);
+
+    // Overwrite and self-alias update cleanly without duplicating entries.
+    brush_ui.favorites_only = true;
+    assets_cfg_set_ui_for(&cfg, str_lit("brush"), &brush_ui);
+    assets_cfg_set_ui_for(&cfg, str_lit("area"), assets_cfg_ui_for(&cfg, str_lit("area")));
+    expect_eq(cfg.ui_profiles.len, 2U);
+
+    locus_cleanup(strbuf_free) struct strbuf saved = {0};
+    require(assets_cfg_save_mem(&cfg, &saved));
+    expect(str_contains(strbuf_str(&saved), str_lit("(ui-profiles")));
+    expect(str_contains(strbuf_str(&saved), str_lit("(profile \"area\"")));
+    expect(str_contains(strbuf_str(&saved), str_lit("(profile \"brush\"")));
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg loaded = {0};
+    assets_cfg_init(&loaded, str_lit("/tmp/locus_prof_default"));
+    require(assets_cfg_load_mem(&loaded, str_lit("prof_mem"), strbuf_str(&saved)));
+
+    expect_eq(loaded.ui.kind, asset_kind_object);
+    expect_str_eq(strbuf_cstr(&loaded.ui.search), "barrel");
+    expect_eq(loaded.ui_profiles.len, 2U);
+
+    const struct assets_ui_cfg *l_area = assets_cfg_ui_for(&loaded, str_lit("area"));
+    require_not_null(l_area);
+    expect_eq(l_area->kind, asset_kind_floor);
+    expect(l_area->favorites_only);
+    expect_near(l_area->fuzzy_threshold, 0.8, 1e-4);
+    expect_str_eq(strbuf_cstr(&l_area->search), "cobble");
+    expect(l_area->tags.open);
+    expect_eq(l_area->tags.list_h, 160);
+    require(expect_eq(l_area->tags.active.len, 1U));
+    expect_str_eq(strbuf_cstr(&l_area->tags.active.v[0]), "stone");
+
+    const struct assets_ui_cfg *l_brush = assets_cfg_ui_for(&loaded, str_lit("brush"));
+    require_not_null(l_brush);
+    expect_eq(l_brush->kind, asset_kind_path);
+    expect(l_brush->favorites_only);
+    expect(l_brush->colorable_only);
+    expect(l_brush->packs.open);
+    expect(l_brush->packs.fav_only);
+    require(expect_eq(l_brush->packs.active.len, 1U));
+    expect_str_eq(strbuf_cstr(&l_brush->packs.active.v[0]), "core_pack");
+    expect_null(assets_cfg_ui_for(&loaded, str_lit("wall")));
+
+    // Backward-compat: old config without (ui-profiles ...) loads cleanly.
+    const char *legacy =
+        "(assets\n"
+        "  (version 1)\n"
+        "  (tile_size 64)\n"
+        "  (ui (kind wall) (favorites_only true)))\n";
+    locus_cleanup(assets_cfg_free) struct assets_cfg leg_cfg = {0};
+    assets_cfg_init(&leg_cfg, str_nil());
+    require(assets_cfg_load_mem(&leg_cfg, str_lit("legacy"), make_str_cstr(legacy)));
+    expect_eq(leg_cfg.ui.kind, asset_kind_wall);
+    expect(leg_cfg.ui.favorites_only);
+    expect_eq(leg_cfg.ui_profiles.len, 0U);
+    expect_null(assets_cfg_ui_for(&leg_cfg, str_lit("wall")));
+
+    // Malformed (ui-profiles ...) cases fail cleanly.
+    cfg_check_invalid_mem(test_loc_here(), "prof_empty_ctx",
+            "(assets (ui-profiles (profile \"\")))");
+    cfg_check_invalid_mem(test_loc_here(), "prof_no_ctx",
+            "(assets (ui-profiles (profile)))");
+    cfg_check_invalid_mem(test_loc_here(), "prof_bad_kind",
+            "(assets (ui-profiles (profile \"area\" (kind bogus))))");
+
+    // assets_db_set_ui_profile persists to assets.cfg on disk.
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_db_prof_XXXXXX");
+    require(dir.ok);
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&cfg_path, make_str_cstr(dir.path), str_lit("assets.cfg"));
+    path_join(&cache_dir, make_str_cstr(dir.path), str_lit("cache"));
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("root"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_path),
+        .cache_dir = strbuf_str(&cache_dir),
+        .default_root = strbuf_str(&root_dir),
+    });
+    require_not_null(db);
+
+    uint32_t gen0 = assets_db_gen(db);
+    assets_db_set_ui_profile(db, str_lit("level_bg"), &area_ui);
+    expect_gt(assets_db_gen(db), gen0);
+    assets_db_free(db);
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg reloaded = {0};
+    assets_cfg_init(&reloaded, strbuf_str(&root_dir));
+    require(assets_cfg_load(&reloaded, strbuf_str(&cfg_path)));
+    const struct assets_ui_cfg *r_bg = assets_cfg_ui_for(&reloaded, str_lit("level_bg"));
+    require_not_null(r_bg);
+    expect_eq(r_bg->kind, asset_kind_floor);
+    expect_str_eq(strbuf_cstr(&r_bg->search), "cobble");
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -468,4 +600,5 @@ static const struct test_case cfg_tests[] = {
     test_case(cfg_mutations_and_default_root),
     test_case(cfg_unknown_and_malformed),
     test_case(cfg_ui_state_roundtrip_and_validation),
+    test_case(cfg_ui_profiles_roundtrip_and_db),
 };

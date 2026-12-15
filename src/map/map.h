@@ -39,6 +39,24 @@ void map_layer_cfg_default(map_layer_def_arr *out);
 [[nodiscard]] bool map_layer_cfg_save(const map_layer_def_arr *, struct str path);
 [[nodiscard]] bool map_layer_cfg_save_mem(const map_layer_def_arr *, struct strbuf *out);
 
+struct map_defaults_cfg
+{
+    enum map_grid_kind kind; // Default: map_grid_square
+    enum map_unit unit;      // Default: map_unit_ft
+    double cell_scale;       // Default: map_grid_default_cell_scale (5.0)
+    double cell_in;          // Default: map_grid_default_cell_in (1.0)
+    uint32_t ppi;            // Default: map_grid_default_ppi (300)
+};
+
+[[nodiscard]] struct map_defaults_cfg map_defaults_cfg_default(void);
+[[nodiscard]] bool map_defaults_cfg_load(struct map_defaults_cfg *out, struct str path);
+[[nodiscard]] bool map_defaults_cfg_load_mem(
+        struct map_defaults_cfg *out, struct str name, struct str src);
+[[nodiscard]] bool map_defaults_cfg_save(const struct map_defaults_cfg *, struct str path);
+[[nodiscard]] bool map_defaults_cfg_save_mem(
+        const struct map_defaults_cfg *, struct strbuf *out);
+[[nodiscard]] struct map_grid map_grid_from_defaults(const struct map_defaults_cfg *);
+
 
 // -----------------------------------------------------------------------------
 // document structs
@@ -131,7 +149,13 @@ locus_alloc(map_free) struct map *map_alloc_preset(
 
 [[nodiscard]] map_id map_add_level(struct map *, struct str name, size_t at_ix);
 [[nodiscard]] bool map_del_level(struct map *, map_id);
+void map_level_free(struct map_level *);
+[[nodiscard]] bool map_detach_level(
+        struct map *, map_id level_id, struct map_level *out, size_t *out_ix);
+[[nodiscard]] bool map_restore_level(
+        struct map *, struct map_level *owned_lvl, size_t at_ix);
 [[nodiscard]] bool map_move_level(struct map *, map_id, size_t to_ix);
+[[nodiscard]] bool map_level_set_name(struct map *, map_id level_id, struct str name);
 void map_level_set_bg(
         struct map_level *, struct str uri, uint32_t w, uint32_t h,
         double scale, struct rgba tint, bool blur_below);
@@ -148,6 +172,9 @@ void map_level_set_bg(
         struct map *, map_id level_id,
         const struct map_layer_def *def, size_t at_ix);
 [[nodiscard]] bool map_del_layer(struct map *, map_id layer_id);
+void map_layer_free(struct map_layer *);
+[[nodiscard]] bool map_restore_layer(
+        struct map *, map_id level_id, const struct map_layer *src, size_t at_ix);
 [[nodiscard]] bool map_move_layer(
         struct map *, map_id layer_id, size_t to_ix);
 // Assigning slot 1..10 clears that slot from any sibling layer on the same level.
@@ -157,6 +184,12 @@ void map_level_set_bg(
         struct map *, map_id layer_id, double shadow_h);
 [[nodiscard]] bool map_layer_set_name(
         struct map *, map_id layer_id, struct str name);
+[[nodiscard]] bool map_layer_set_visible(
+        struct map *, map_id layer_id, bool visible);
+[[nodiscard]] bool map_layer_set_locked(
+        struct map *, map_id layer_id, bool locked);
+[[nodiscard]] bool map_layer_set_printable(
+        struct map *, map_id layer_id, bool printable);
 
 
 // -----------------------------------------------------------------------------

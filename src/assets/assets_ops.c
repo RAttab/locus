@@ -386,7 +386,13 @@ void assets_db_set_tile_size(struct assets_db *db, unit tile_size)
 
 void assets_db_set_ui_cfg(struct assets_db *db, const struct assets_ui_cfg *ui)
 {
+    assets_db_set_ui_profile(db, str_nil(), ui);
+}
+
+void assets_db_set_ui_profile(
+        struct assets_db *db, struct str context, const struct assets_ui_cfg *ui)
+{
     assert(db && ui);
-    assets_ui_cfg_copy(&db->cfg.ui, ui);
+    assets_cfg_set_ui_for(&db->cfg, context, ui);
     (void) assets_db_touch_cfg(db);
 }

@@ -20,8 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Workspace — Chrome, Editor Canvas & Structure Drawers
 
-- **`[neon]` Engine blur, Map defaults/restore, Assets profiles & UI rail/hint primitives (`engine`, `map`, `assets`, `ui`)**:
-  - Add 7 workspace icons to [`res/icons/manifest.toml`](../res/icons/manifest.toml) (`make icons`), 2-pass separable Gaussian blur (`res/shaders/blur.frag` + `render_target_blur()`), `map_defaults_cfg` (`(map-defaults ...)` in `~/.locus/locus.cfg`) + ID-preserving `map_restore_{level,layer}` & setters, per-tool `assets.cfg` `(ui-profiles ...)` profiles, and `ui_btn_rail` / `.badge_cmd` / `ui_cmd_active_hints()` / `panel.docked.border`.
 - **`[neon]` Editor canvas view, viewport overlays & Assets context sync (`ux/editor`, `ux/assets`)**:
   - Implement `ux_view_editor` (`src/ux/editor/{editor.h,hist.c,canvas.c,render.c,editor.c}`), `ux_tool.c`, `src/ux/cmds.toml` tool/mode scopes & passive `hint` commands, and per-tool `ux_assets_set_context()` profile flush/restore: pan (`Space+Left-Drag` and `Right-Drag > 4px`—no middle-click), zoom-to-cursor (`Ctrl+Wheel` / bare `Wheel` in nav tools), square/hex grid overlay, `[0..W]×[0..H]` frame, per-level floor background with blurred lower-level underlay, drag-to-measure `Ruler` mode, coord-on-cursor readout, highlight-active toggle, and OS titlebar filename + `*`.
 - **`[neon]` Overlay slots, Left icon rail, Status bar & Modals (`ux`, `ux/status`, `ux/editor`)**:

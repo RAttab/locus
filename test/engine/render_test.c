@@ -3055,6 +3055,23 @@ static void t_render_target_non_gl_stub(void)
     expect_eq(render_active_pass()->buf[l].cmds.len, 1U);
     render_layer_pop();
 
+    struct render_target *blur_dst = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(160, 80),
+        .fmt = render_target_fmt_srgb8,
+    });
+    struct render_target *blur_scratch = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(160, 80),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(blur_dst);
+    require_not_null(blur_scratch);
+
+    render_target_blur(blur_dst, rt, blur_scratch, 0.0f);
+    render_target_blur(blur_dst, rt, blur_scratch, 6.0f);
+    render_target_blur(blur_dst, blur_dst, blur_scratch, 4.0f);
+
+    render_target_free(blur_scratch);
+    render_target_free(blur_dst);
     render_target_free(rt);
     render_target_free(nullptr);
     engine_test_end();

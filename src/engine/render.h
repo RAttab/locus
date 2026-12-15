@@ -236,3 +236,13 @@ void render_target_end(void);
 [[nodiscard]] struct image render_target_read(const struct render_target *);
 void render_target_draw(
         render_layer, const struct render_target *, struct rect dst, struct render_tex_opts);
+
+// Two-pass separable Gaussian blur: reads resolved `src`, uses `scratch` for the
+// horizontal pass, and writes into `dst` (`src == dst` allowed; `scratch` must
+// alias neither `src` nor `dst`; `dst` & `scratch` must be non-MSAA with equal
+// viewports; none may be active in an open pass).
+void render_target_blur(
+        struct render_target *dst,
+        const struct render_target *src,
+        struct render_target *scratch,
+        float radius_px);

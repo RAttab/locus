@@ -45,14 +45,16 @@ static uint64_t map_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
     return ((uint64_t) lvl_ix << 32) | ((uint64_t) layer_ix + 1ULL);
 }
 
-static void map_layer_free(struct map_layer *layer)
+static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind);
+
+void map_layer_free(struct map_layer *layer)
 {
     if (!layer) return;
     strbuf_free(&layer->name);
     *layer = (struct map_layer) {0};
 }
 
-static void map_level_free(struct map_level *lvl)
+void map_level_free(struct map_level *lvl)
 {
     if (!lvl) return;
     strbuf_free(&lvl->name);
@@ -297,9 +299,12 @@ map_id map_add_level(struct map *m, struct str name, size_t at_ix)
     return lvl.id;
 }
 
-bool map_del_level(struct map *m, map_id id)
+bool map_detach_level(
+        struct map *m, map_id id, struct map_level *out, size_t *out_ix)
 {
-    assert(m);
+    assert(m && out);
+    *out = (struct map_level) {0};
+    if (out_ix) *out_ix = SIZE_MAX;
     if (m->levels.len <= 1) return false;
 
     size_t ix = 0;
@@ -310,7 +315,8 @@ bool map_del_level(struct map *m, map_id id)
     for (size_t j = 0; j < lvl->layers.len; ++j)
         (void) htable_del(&m->id_index, lvl->layers.v[j].id);
 
-    map_level_free(lvl);
+    if (out_ix) *out_ix = ix;
+    *out = *lvl;
     arr_erase(&m->levels, ix);
     map_reindex_levels(m, ix, m->levels.len);
 
@@ -318,6 +324,58 @@ bool map_del_level(struct map *m, map_id id)
         size_t next_ix = ix < m->levels.len ? ix : m->levels.len - 1;
         m->active_level = m->levels.v[next_ix].id;
     }
+    return true;
+}
+
+bool map_del_level(struct map *m, map_id id)
+{
+    assert(m);
+    struct map_level lvl = {0};
+    if (!map_detach_level(m, id, &lvl, nullptr)) return false;
+    map_level_free(&lvl);
+    return true;
+}
+
+static bool map_restore_level_valid(
+        const struct map *m, const struct map_level *lvl)
+{
+    if (!map_valid_id(m, lvl->id, map_kind_level)) return false;
+    if (htable_get(&m->id_index, lvl->id).ok) return false;
+    if (!map_valid_name(strbuf_str(&lvl->name))) return false;
+    if (!f64_is_pos(lvl->bg.scale)) return false;
+    if (!bvh_validate(&lvl->spatial)) return false;
+    if (lvl->layers.len < 1 || lvl->layers.len > map_max_layers) return false;
+
+    uint32_t slot_mask = 0;
+    bool found_active = false;
+    for (size_t j = 0; j < lvl->layers.len; ++j) {
+        const struct map_layer *l = &lvl->layers.v[j];
+        if (!map_valid_id(m, l->id, map_kind_layer)) return false;
+        if (htable_get(&m->id_index, l->id).ok) return false;
+        for (size_t k = 0; k < j; ++k) {
+            if (lvl->layers.v[k].id == l->id) return false;
+        }
+        if (!map_valid_name(strbuf_str(&l->name))) return false;
+        if (!map_valid_height(l->shadow_h)) return false;
+        if (l->shadow_h == 0.0 && signbit(l->shadow_h)) return false;
+        if (l->slot > map_layer_slots) return false;
+        if (l->slot > 0 && !map_claim_slot(&slot_mask, l->slot)) return false;
+        if (l->id == lvl->active_layer) found_active = true;
+    }
+    return found_active;
+}
+
+bool map_restore_level(
+        struct map *m, struct map_level *owned_lvl, size_t at_ix)
+{
+    assert(m && owned_lvl);
+    if (m->levels.len >= map_max_levels) return false;
+    if (!map_restore_level_valid(m, owned_lvl)) return false;
+
+    if (at_ix > m->levels.len) at_ix = m->levels.len;
+    arr_insert(&m->levels, at_ix, *owned_lvl);
+    *owned_lvl = (struct map_level) {0};
+    map_reindex_levels(m, at_ix, m->levels.len);
     return true;
 }
 
@@ -335,6 +393,20 @@ bool map_move_level(struct map *m, map_id id, size_t to_ix)
     size_t lo = locus_min(from_ix, to_ix);
     size_t hi = locus_max(from_ix, to_ix) + 1;
     map_reindex_levels(m, lo, hi);
+    return true;
+}
+
+bool map_level_set_name(struct map *m, map_id level_id, struct str name)
+{
+    assert(m);
+    if (!map_valid_name(name)) return false;
+
+    struct map_level *lvl = map_level(m, level_id);
+    if (!lvl) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf copy = {0};
+    name = strbuf_unalias(&lvl->name, name, &copy);
+    strbuf_set(&lvl->name, name);
     return true;
 }
 
@@ -450,6 +522,38 @@ bool map_del_layer(struct map *m, map_id layer_id)
     return true;
 }
 
+bool map_restore_layer(
+        struct map *m, map_id level_id, const struct map_layer *src, size_t at_ix)
+{
+    assert(m && src);
+    size_t lvl_ix = 0;
+    if (!map_lookup_level_ix(m, level_id, &lvl_ix)) return false;
+
+    struct map_level *lvl = &m->levels.v[lvl_ix];
+    if (lvl->layers.len >= map_max_layers) return false;
+    if (!map_valid_id(m, src->id, map_kind_layer)) return false;
+    if (htable_get(&m->id_index, src->id).ok) return false;
+    if (!map_valid_name(strbuf_str(&src->name))) return false;
+    if (!map_valid_height(src->shadow_h)) return false;
+    if (src->slot > map_layer_slots) return false;
+
+    if (at_ix > lvl->layers.len) at_ix = lvl->layers.len;
+
+    struct map_layer copy = {
+        .id = src->id,
+        .name = strbuf_clone(&src->name),
+        .shadow_h = map_norm_height(src->shadow_h),
+        .slot = src->slot,
+        .visible = src->visible,
+        .locked = src->locked,
+        .printable = src->printable,
+    };
+    map_clear_sibling_slot(lvl, copy.slot, copy.id);
+    arr_insert(&lvl->layers, at_ix, copy);
+    map_reindex_layers(m, lvl_ix, at_ix);
+    return true;
+}
+
 bool map_move_layer(struct map *m, map_id layer_id, size_t to_ix)
 {
     assert(m);
@@ -503,6 +607,33 @@ bool map_layer_set_name(struct map *m, map_id layer_id, struct str name)
     locus_cleanup(strbuf_free) struct strbuf copy = {0};
     name = strbuf_unalias(&layer->name, name, &copy);
     strbuf_set(&layer->name, name);
+    return true;
+}
+
+bool map_layer_set_visible(struct map *m, map_id layer_id, bool visible)
+{
+    assert(m);
+    struct map_layer *layer = map_layer(m, layer_id, nullptr);
+    if (!layer) return false;
+    layer->visible = visible;
+    return true;
+}
+
+bool map_layer_set_locked(struct map *m, map_id layer_id, bool locked)
+{
+    assert(m);
+    struct map_layer *layer = map_layer(m, layer_id, nullptr);
+    if (!layer) return false;
+    layer->locked = locked;
+    return true;
+}
+
+bool map_layer_set_printable(struct map *m, map_id layer_id, bool printable)
+{
+    assert(m);
+    struct map_layer *layer = map_layer(m, layer_id, nullptr);
+    if (!layer) return false;
+    layer->printable = printable;
     return true;
 }
 

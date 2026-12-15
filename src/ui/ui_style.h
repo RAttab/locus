@@ -15,6 +15,8 @@ constexpr unit ui_row_h        = 24;
 constexpr unit ui_bar_h        = 26;
 constexpr unit ui_toolbar_h    = 32;
 constexpr unit ui_status_h     = 24;
+constexpr unit ui_rail_w       = 38;
+constexpr unit ui_rail_btn_sz  = 28;
 constexpr unit ui_check_box    = 14;
 constexpr unit ui_progress_h   = 6;
 constexpr unit ui_scroll_w     = 6;
@@ -296,7 +298,7 @@ extern struct ui_style
         struct ui_label_style ok, warn, error;
     } label;
     
-    struct { struct ui_button_style base, primary, ghost, danger, active, toolbar; } button;
+    struct { struct ui_button_style base, primary, ghost, danger, active, toolbar, rail; } button;
     struct { struct ui_input_style base, mono; } input;
 
     struct ui_link_style link;

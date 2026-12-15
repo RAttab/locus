@@ -371,3 +371,130 @@ void render_target_draw(
     if (uv_is_nil(opts.uv)) opts.uv = uv_fbo();
     render_tex(layer, render_target_tex(t), dst, opts);
 }
+
+struct render_blur_gl_saved
+{
+    GLint draw_fbo;
+    GLint vp[4];
+    GLint tex0;
+    GLint vao;
+    GLint prog;
+    bool scissor;
+    bool blend;
+    bool srgb;
+};
+
+static struct render_blur_gl_saved render_blur_gl_save(void)
+{
+    struct render_blur_gl_saved st = {0};
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &st.draw_fbo);
+    glGetIntegerv(GL_VIEWPORT, st.vp);
+    glGetIntegeri_v(GL_TEXTURE_BINDING_2D, 0, &st.tex0);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &st.vao);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &st.prog);
+    st.scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
+    st.blend = glIsEnabled(GL_BLEND) == GL_TRUE;
+    st.srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
+    return st;
+}
+
+static void render_blur_gl_restore(struct render_blur_gl_saved *st)
+{
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint) st->draw_fbo);
+    glViewport(st->vp[0], st->vp[1], st->vp[2], st->vp[3]);
+    glBindTextureUnit(0, (GLuint) st->tex0);
+    glBindVertexArray((GLuint) st->vao);
+    glUseProgram((GLuint) st->prog);
+
+    if (st->scissor) glEnable(GL_SCISSOR_TEST);
+    else glDisable(GL_SCISSOR_TEST);
+
+    if (st->blend) glEnable(GL_BLEND);
+    else glDisable(GL_BLEND);
+
+    if (st->srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+    else glDisable(GL_FRAMEBUFFER_SRGB);
+}
+
+struct render_blur_locs
+{
+    GLuint prog;
+    GLint u_inv_dst;
+    GLint u_dir_step;
+    GLint u_radius;
+};
+
+static struct render_blur_locs render_blur_query_locs(GLuint prog)
+{
+    static struct render_blur_locs cache = {0};
+    if (cache.prog != prog) {
+        cache = (struct render_blur_locs) {
+            .prog = prog,
+            .u_inv_dst = glGetUniformLocation(prog, "u_inv_dst"),
+            .u_dir_step = glGetUniformLocation(prog, "u_dir_step"),
+            .u_radius = glGetUniformLocation(prog, "u_radius"),
+        };
+    }
+    return cache;
+}
+
+static void render_blur_pass(
+        const struct render_blur_locs *locs,
+        const struct render_target *out_rt,
+        GLuint in_tex,
+        float step_x,
+        float step_y,
+        float radius_px)
+{
+    GLsizei w = (GLsizei) out_rt->viewport.w;
+    GLsizei h = (GLsizei) out_rt->viewport.h;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, out_rt->resolve.fbo);
+    glViewport(0, 0, w, h);
+    glBindTextureUnit(0, in_tex);
+    glUniform2f(locs->u_inv_dst, 1.0f / (float) w, 1.0f / (float) h);
+    glUniform2f(locs->u_dir_step, step_x, step_y);
+    glUniform1f(locs->u_radius, radius_px);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+void render_target_blur(
+        struct render_target *dst,
+        const struct render_target *src,
+        struct render_target *scratch,
+        float radius_px)
+{
+    assert(dst && src && scratch);
+    assert(scratch != src && scratch != dst);
+    assert(dst->samples == 0 && scratch->samples == 0);
+    assert(!dst->msaa.fbo && !scratch->msaa.fbo);
+    assert(dst->viewport.w > 0 && dst->viewport.h > 0);
+    assert(src->viewport.w > 0 && src->viewport.h > 0);
+    assert(dst->viewport.w == scratch->viewport.w && dst->viewport.h == scratch->viewport.h);
+    assert(radius_px >= 0.0f && isfinite(radius_px));
+    assert(!render_target_is_active(src));
+    assert(!render_target_is_active(dst));
+    assert(!render_target_is_active(scratch));
+    if (!engine_has_gl()) return;
+
+    if (radius_px <= 0.0f && src == dst) return;
+
+    locus_cleanup(render_blur_gl_restore) struct render_blur_gl_saved saved = render_blur_gl_save();
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glEnable(GL_FRAMEBUFFER_SRGB);
+
+    GLuint prog = shader_get(shader_blur)->id;
+    struct render_blur_locs locs = render_blur_query_locs(prog);
+    glUseProgram(prog);
+    glBindVertexArray(render.gl.quad_vao);
+
+    if (radius_px <= 0.0f) {
+        render_blur_pass(&locs, dst, src->resolve.tex, 0.0f, 0.0f, 0.0f);
+        return;
+    }
+
+    float step_x = 1.0f / (float) scratch->viewport.w;
+    float step_y = 1.0f / (float) dst->viewport.h;
+    render_blur_pass(&locs, scratch, src->resolve.tex, step_x, 0.0f, radius_px);
+    render_blur_pass(&locs, dst, scratch->resolve.tex, 0.0f, step_y, radius_px);
+}
