@@ -556,6 +556,38 @@ static void t_drawers_map_regressions(void)
     expect_str_eq(strbuf_cstr(&in_cell_in->buf), "1");
     expect_ne(ui_focus_element(), &in_cell_in->w);
 
+    // 1b. Clicking an already-active preset stays checked; rejected preset stays synced.
+    struct ui_button *btn_c1 = (struct ui_button *) ui_layout_find_id(
+            &mp->layout, str_lit("map_cell_in_1"));
+    struct ui_button *btn_chalf = (struct ui_button *) ui_layout_find_id(
+            &mp->layout, str_lit("map_cell_in_half"));
+    require_not_null(btn_c1);
+    require_not_null(btn_chalf);
+    expect(btn_c1->checked);
+    expect(!btn_chalf->checked);
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_cell_in_1");
+    expect(btn_c1->checked);
+    expect(!btn_chalf->checked);
+
+    struct map_grid g_wide = m->grid;
+    g_wide.ppi = 16;
+    g_wide.cell_in = 0.5;
+    expect(ux_editor_set_grid_props(&g_wide, 0));
+    expect(ux_editor_resize_map(0, 0, (int32_t) (4096U - m->grid.w), 0));
+    engine_step();
+    expect(!btn_c1->checked);
+    expect(btn_chalf->checked);
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_cell_in_1"); // 4096 * 16 * 1.0 = 65536 > 32768
+    expect_near(m->grid.cell_in, 0.5, 1e-9);
+    expect(!btn_c1->checked);
+    expect(btn_chalf->checked);
+    ux_editor_undo();
+    ux_editor_undo();
+    engine_step();
+    expect_near(m->grid.cell_in, 1.0, 1e-9);
+    expect(btn_c1->checked);
+    expect(!btn_chalf->checked);
+
     // 2. Focusing map_cell_scale with "1.23456" does NOT truncate or push spurious undo.
     drawers_replace_input(ux_view_map, "map_cell_scale", "1.23456");
     ux_test_press_key(ev_key_return, ev_mods_nil);

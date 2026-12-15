@@ -107,6 +107,12 @@ static void ux_map_reset_deltas(struct ux_map *mp, const struct map_grid *g)
     (void) ux_map_read_resize(mp, g, nullptr, nullptr, nullptr, nullptr);
 }
 
+static void ux_map_sync_cell_in_btns(struct ux_map *mp, double cell_in)
+{
+    ui_button_set_checked(&mp->ui.cell_in_1, fabs(cell_in - 1.0) < 1e-6);
+    ui_button_set_checked(&mp->ui.cell_in_half, fabs(cell_in - 0.5) < 1e-6);
+}
+
 static void ux_map_sync(struct ux_map *mp, bool force_inputs)
 {
     const struct map *m = ux_editor_map();
@@ -142,8 +148,7 @@ static void ux_map_sync(struct ux_map *mp, bool force_inputs)
         ui_input_setf(&mp->ui.cell_in, "%.9g", g->cell_in);
         strbuf_set(&mp->last_cell_in, ui_input_str(&mp->ui.cell_in));
     }
-    ui_button_set_checked(&mp->ui.cell_in_1, fabs(g->cell_in - 1.0) < 1e-6);
-    ui_button_set_checked(&mp->ui.cell_in_half, fabs(g->cell_in - 0.5) < 1e-6);
+    ux_map_sync_cell_in_btns(mp, g->cell_in);
 
     (void) ui_dropdown_select(&mp->ui.line_style, (uint64_t) g->line + 1U);
     ui_checkbox_set_checked(&mp->ui.grid_visible, g->visible);
@@ -223,7 +228,10 @@ static bool ux_map_apply_cell_in_preset(
 {
     struct map_grid test = *g;
     test.cell_in = val;
-    if (!ux_map_grid_dim_ok(&test)) return false;
+    if (!ux_map_grid_dim_ok(&test)) {
+        ux_map_sync_cell_in_btns(mp, m->grid.cell_in);
+        return false;
+    }
 
     ux_editor_coalesce_break();
     *g = test;
@@ -233,6 +241,7 @@ static bool ux_map_apply_cell_in_preset(
     mp->prev_foc_cell_in = false;
     ui_input_setf(&mp->ui.cell_in, "%.9g", m->grid.cell_in);
     strbuf_set(&mp->last_cell_in, ui_input_str(&mp->ui.cell_in));
+    ux_map_sync_cell_in_btns(mp, m->grid.cell_in);
     return true;
 }
 
