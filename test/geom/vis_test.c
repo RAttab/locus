@@ -173,15 +173,20 @@ struct vis_probe_ctx
     bool check_bounds;
     struct pt chord_a;
     struct pt chord_b;
+    struct pt opp_dir;
     bool line_mode;
+    bool collect_only;
+    bool opp_only;
     double ulp_tol;
 };
 
-static bool vis_test_probe_ep_rays(const struct vis_probe_ctx *ctx, struct pt ep)
+static bool vis_test_probe_ep_rays(
+        const struct vis_probe_ctx *ctx, struct pt ep, struct pt *farthest)
 {
     struct pt d = pt_sub(ep, ctx->origin);
     if (pt_len2(d) <= 1e-18) return true;
 
+    double best_r2 = farthest ? pt_dist2(ctx->origin, *farthest) : 0.0;
     double base_a = atan2(d.y, d.x);
     static constexpr double offs[] = { -1e-6, 0.0, 1e-6 };
     for (size_t oi = 0; oi < array_len(offs); ++oi) {
@@ -193,6 +198,15 @@ static bool vis_test_probe_ep_rays(const struct vis_probe_ctx *ctx, struct pt ep
                     ctx->origin, a, ctx->all, ctx->all_len, ctx->opts, ctx->check_bounds, &hit)) {
             return false;
         }
+        if (farthest &&
+            (!ctx->opp_only || pt_dot(pt_sub(hit, ctx->origin), ctx->opp_dir) <= 0.0)) {
+            double r2 = pt_dist2(ctx->origin, hit);
+            if (r2 > best_r2) {
+                best_r2 = r2;
+                *farthest = hit;
+            }
+        }
+        if (ctx->collect_only) continue;
         double dist = ctx->line_mode
             ? geom_test_pt_seg_dist(hit, ctx->chord_a, ctx->chord_b)
             : pt_dist(ctx->chord_a, hit);
@@ -202,13 +216,42 @@ static bool vis_test_probe_ep_rays(const struct vis_probe_ctx *ctx, struct pt ep
 }
 
 static bool vis_test_probe_endpoints(
-        const struct vis_probe_ctx *ctx, const struct vis_seg *segs, size_t len)
+        const struct vis_probe_ctx *ctx,
+        const struct vis_seg *segs,
+        size_t len,
+        struct pt *farthest)
 {
     for (size_t s = 0; s < len; ++s) {
-        if (!vis_test_probe_ep_rays(ctx, segs[s].a) ||
-            !vis_test_probe_ep_rays(ctx, segs[s].b)) {
+        if (!vis_test_probe_ep_rays(ctx, segs[s].a, farthest) ||
+            !vis_test_probe_ep_rays(ctx, segs[s].b, farthest)) {
             return false;
         }
+    }
+    return true;
+}
+
+static bool vis_test_slit_sides_collapsed(
+        const struct vis_probe_ctx *ctx, struct pt farthest)
+{
+    double r_far = pt_dist(ctx->origin, farthest);
+    if (r_far <= 2.0 * ctx->ulp_tol) return true;
+
+    double ang_far = atan2(farthest.y - ctx->origin.y, farthest.x - ctx->origin.x);
+    double d_ang = fmin(0.25 * M_PI, (2.0 * ctx->ulp_tol) / r_far);
+    static constexpr double signs[2] = { -1.0, 1.0 };
+    for (size_t i = 0; i < array_len(signs); ++i) {
+        double a = ang_far + signs[i] * d_ang;
+        if (ctx->use_cone && !vis_test_angle_in_cone(a, ctx->opts.dir, ctx->opts.spread))
+            continue;
+        struct pt hit = {0};
+        if (!vis_test_world_collapsed_ray(
+                    ctx->origin, a, ctx->all, ctx->all_len, ctx->opts, ctx->check_bounds, &hit)) {
+            return false;
+        }
+        if (geom_test_pt_seg_dist(hit, ctx->chord_a, ctx->chord_b) > ctx->ulp_tol)
+            return false;
+        if (r_far > 8.0 * ctx->ulp_tol && pt_dist(ctx->origin, hit) > 0.6 * r_far)
+            return false;
     }
     return true;
 }
@@ -218,21 +261,74 @@ static bool vis_test_sliver_world_collapsed(
         const struct pt *hits,
         size_t n_rays,
         const struct vis_seg *segs,
-        size_t len)
+        size_t len,
+        struct pt farthest)
 {
-    ctx->chord_a = hits[0];
-    ctx->chord_b = hits[n_rays - 1];
+    ctx->collect_only = true;
+    if (!vis_test_probe_endpoints(ctx, segs, len, &farthest))
+        return false;
+
+    double far_r = pt_dist(ctx->origin, farthest);
+    struct pt opp = ctx->origin;
+    if (far_r > ctx->ulp_tol) {
+        ctx->opp_only = true;
+        ctx->opp_dir = pt_sub(farthest, ctx->origin);
+        double opp_r2 = 0.0;
+        for (size_t i = 0; i < n_rays; ++i) {
+            if (pt_dot(pt_sub(hits[i], ctx->origin), ctx->opp_dir) > 0.0) continue;
+            double r2 = pt_dist2(ctx->origin, hits[i]);
+            if (r2 > opp_r2) { opp_r2 = r2; opp = hits[i]; }
+        }
+        if (!vis_test_probe_endpoints(ctx, segs, len, &opp))
+            return false;
+        ctx->opp_only = false;
+    }
+
+    double opp_r = pt_dist(ctx->origin, opp);
+    bool narrow_chord = ctx->use_cone && ctx->opts.spread < 0.5 * M_PI &&
+            pt_dist(hits[0], hits[n_rays - 1]) > ctx->ulp_tol &&
+            opp_r <= ctx->ulp_tol &&
+            far_r <= fmax(
+                    pt_dist(ctx->origin, hits[0]),
+                    pt_dist(ctx->origin, hits[n_rays - 1])) + ctx->ulp_tol;
+    if (narrow_chord) {
+        ctx->chord_a = hits[0];
+        ctx->chord_b = hits[n_rays - 1];
+    }
+    else {
+        if (far_r <= ctx->ulp_tol) return false;
+        ctx->chord_a = opp;
+        ctx->chord_b = farthest;
+        if (geom_test_pt_seg_dist(ctx->origin, ctx->chord_a, ctx->chord_b) > ctx->ulp_tol)
+            return false;
+    }
+
     ctx->line_mode = true;
+    ctx->collect_only = false;
     for (size_t i = 0; i < n_rays; ++i) {
         if (geom_test_pt_seg_dist(hits[i], ctx->chord_a, ctx->chord_b) > ctx->ulp_tol)
             return false;
     }
-    if (!vis_test_probe_endpoints(ctx, segs, len))
+    if (!vis_test_probe_endpoints(ctx, segs, len, nullptr))
         return false;
 
+    // Allow 1-ULP pt_madd jitter perpendicular to [chord_a, chord_b] on zero-width chords.
+    double chord_len = pt_dist(ctx->chord_a, ctx->chord_b);
+    double area_eps = 0.5 * ctx->ulp_tol * fmax(0.25 * ctx->ulp_tol, chord_len);
     struct pt wedge[3] = { ctx->chord_a, ctx->chord_b, ctx->origin };
-    return vis_test_ring_area(hits, n_rays + 1, ctx->origin) <= 0.0 &&
-           vis_test_ring_area(wedge, array_len(wedge), ctx->origin) <= 0.0;
+    if (vis_test_ring_area(hits, n_rays + 1, ctx->origin) > area_eps ||
+        vis_test_ring_area(wedge, array_len(wedge), ctx->origin) > area_eps) {
+        return false;
+    }
+
+    if (pt_dist(ctx->chord_a, ctx->origin) <= ctx->ulp_tol ||
+        pt_dist(ctx->chord_b, ctx->origin) <= ctx->ulp_tol ||
+        !ctx->use_cone || ctx->opts.spread >= 0.5 * M_PI || opp_r > ctx->ulp_tol) {
+        if (!vis_test_slit_sides_collapsed(ctx, farthest)) return false;
+        if (opp_r > 2.0 * ctx->ulp_tol && !vis_test_slit_sides_collapsed(ctx, opp))
+            return false;
+    }
+    return true;
 }
 
 static bool vis_test_world_collapsed(
@@ -257,6 +353,8 @@ static bool vis_test_world_collapsed(
     struct pt ref = origin;
     bool have_ref = !use_cone;
     bool pt_collapsed = true;
+    struct pt farthest = origin;
+    double farthest_r2 = 0.0;
 
     constexpr size_t n_rays = 32;
     struct pt hits[n_rays + 1];
@@ -270,6 +368,8 @@ static bool vis_test_world_collapsed(
         }
         if (!have_ref) { ref = hits[i]; have_ref = true; }
         if (pt_dist(ref, hits[i]) > ulp_tol) pt_collapsed = false;
+        double r2 = pt_dist2(origin, hits[i]);
+        if (r2 > farthest_r2) { farthest_r2 = r2; farthest = hits[i]; }
     }
     hits[n_rays] = origin;
 
@@ -284,12 +384,10 @@ static bool vis_test_world_collapsed(
         .chord_b = ref,
         .ulp_tol = ulp_tol,
     };
-    if (!pt_collapsed) {
-        return use_cone && opts.spread < 0.5 * M_PI &&
-               vis_test_sliver_world_collapsed(&ctx, hits, n_rays, segs, len);
-    }
+    if (pt_collapsed && vis_test_probe_endpoints(&ctx, segs, len, nullptr))
+        return true;
 
-    return vis_test_probe_endpoints(&ctx, segs, len);
+    return vis_test_sliver_world_collapsed(&ctx, hits, n_rays, segs, len, farthest);
 }
 
 static bool vis_test_ray_seg_graze(
@@ -570,7 +668,8 @@ static void vis_test_check_sweep_rays(
         const struct vis_seg *all_segs, size_t all_len,
         struct vis_opts opts,
         const struct poly *out, const struct pt *pts, uint32_t r_len,
-        bool use_cone, double span, double eps, double coord_eps, double origin_scale)
+        bool use_cone, bool has_apex,
+        double span, double eps, double coord_eps, double origin_scale)
 {
     test_scope_push(loc, "verts=%u", r_len);
     double min_d = vis_test_min_vert_dist(origin, pts, r_len);
@@ -596,7 +695,16 @@ static void vis_test_check_sweep_rays(
             uint32_t hit_edge = UINT32_MAX;
             size_t poly_hits = vis_test_ray_poly(
                     origin, dir, pts, r_len, coord_eps, UINT32_MAX, &best_poly, &hit_edge);
-            expect_eq(poly_hits, 0U);
+            if (has_apex) {
+                expect_eq(poly_hits, 0U);
+            }
+            else if (poly_hits != 0U) {
+                // Reflex cone unwrapped onto a shared vertex P (!has_apex): rays inside
+                // the collapsed excluded wedge can hit the unwrapped wall edge once.
+                vis_test_check_ray_match(
+                        origin, dir, all_segs, all_len, out, pts, r_len,
+                        UINT32_MAX, coord_eps, eps, origin_scale, false);
+            }
             struct pt q_out = pt_madd(origin, dir, 0.5 * fmax(1.0, span));
             if (!vis_test_near_ring_edge(pts, r_len, q_out, eps))
                 expect(!poly_contains(out, q_out));
@@ -769,7 +877,7 @@ static void vis_check_poly_valid(
                 use_cone, eps, coord_eps, origin_scale);
         vis_test_check_sweep_rays(
                 test_loc_here(), origin, all.v, all.len, opts, out, pts, r.len,
-                use_cone, span, eps, coord_eps, origin_scale);
+                use_cone, has_apex, span, eps, coord_eps, origin_scale);
     }
 
     test_scope_pop();
@@ -1764,6 +1872,358 @@ static void t_vis_reg_world_ulp_collapse(void)
     expect(vis_test_world_collapsed(orig62, segs62, array_len(segs62), opts62, true));
 }
 
+static void t_vis_reg_world_quant_star(void)
+{
+    // id:000115: wall corner near x == y quantizes onto the origin-apex diagonal,
+    // turning a star wall edge into an apex-crossing bowtie + radial step flip.
+    struct pt orig115 = make_pt(-1e9, -1e9);
+    struct vis_opts opts115 = {
+        .bounds = make_bbox(
+                -1000000034.0546, -1000000157.6355636,
+                -999999969.9840827, -999999935.45291173),
+        .dir = 2.6414759690354055,
+        .spread = 1.9073843373475441,
+        .tol = 0.5,
+    };
+    struct vis_seg segs115[] = {
+        { make_pt(-1000000042.9384587, -999999859.37259614),
+          make_pt(-1000000071.0661764, -1000000144.8045893) },
+        { make_pt(-1000000020.5882353, -1000000020.5882353),
+          make_pt(-999999857.05882347, -999999857.05882323) },
+        { make_pt(-1000000149.9632679, -999999855.45639157),
+          make_pt(-999999892.12770462, -1000000070.2759501) },
+        { make_pt(-999999859.33694279, -999999855.43823242),
+          make_pt(-1000000046.1559947, -999999941.75709462) },
+        { make_pt(-1000000046.1559947, -999999941.75709462),
+          make_pt(-1000000020.5882353, -999999968.34745514) },
+        { make_pt(-999999864.82868135, -999999992.46323812),
+          make_pt(-1000000042.9412253, -999999863.56619561) },
+        { make_pt(-1000000042.9412253, -999999863.56619561),
+          make_pt(-1000000020.5882353, -1000000020.5882355) },
+        { make_pt(-1000000140.6462544, -1000000020.6086283),
+          make_pt(-999999859.35374558, -999999979.39137173) },
+    };
+    vis_check_reg_case(test_loc_here(), orig115, segs115, array_len(segs115), opts115);
+
+    // id:000106: reflex cone u_min/u_max hits quantize onto shared diagonal point
+    // whose 0.5-ULP rounding flips both adjacent edges CCW relative to -1e9 origin.
+    struct pt orig106 = make_pt(-1e9, -1e9);
+    struct vis_opts opts106 = {
+        .bounds = make_bbox(
+                -1000000034.0546, -1000000157.6355636,
+                -999999965.96919012, -999999840.0031116),
+        .dir = 0.90399743900747431,
+        .spread = 3.1373515947662636,
+        .tol = 0.5,
+    };
+    struct vis_seg segs106[] = {
+        { make_pt(-1000000042.9411767, -999999859.37259614),
+          make_pt(-1000000071.0661764, -1000000144.8045893) },
+        { make_pt(-1000000020.5882353, -1000000020.5882353),
+          make_pt(-999999857.0588237, -999999857.05882323) },
+        { make_pt(-999999857.0588237, -999999857.05882323),
+          make_pt(-1000000022.9411764, -1000000022.9411765) },
+        { make_pt(-1000000022.9411764, -1000000022.9411765),
+          make_pt(-999999977.05882359, -999999977.05882347) },
+        { make_pt(-1000000022.9411503, -999999854.68750012),
+          make_pt(-1000000025.8087776, -1000000022.9411764) },
+        { make_pt(-1000000149.9998573, -999999908.99672449),
+          make_pt(-999999850.00014269, -1000000091.0032755) },
+    };
+    vis_check_reg_case(test_loc_here(), orig106, segs106, array_len(segs106), opts106);
+
+    // id:000111: single u_min boundary vertex rounds onto diagonal x == y,
+    // flipping edge v0 -> v1 backward across the excluded cone wedge.
+    struct pt orig111 = make_pt(-1e9, -1e9);
+    struct vis_opts opts111 = {
+        .bounds = make_bbox(
+                -1000000034.0546, -1000000157.6355636,
+                -999999965.96919012, -999999966.73406863),
+        .dir = 0.054119244158302493,
+        .spread = 2.4076070507311833,
+        .tol = 0.25,
+    };
+    struct vis_seg segs111[] = {
+        { make_pt(-1000000043.0510397, -1000000149.9997135),
+          make_pt(-1000000020.5882353, -1000000020.5882902) },
+        { make_pt(-1000000020.588315, -999999857.05882359),
+          make_pt(-999999857.0588237, -999999857.05882323) },
+        { make_pt(-999999857.0588237, -999999857.05882323),
+          make_pt(-1000000022.9411764, -1000000022.9411765) },
+        { make_pt(-1000000043.0510397, -1000000149.9997135),
+          make_pt(-1000000140.6249995, -1000000020.608628) },
+        { make_pt(-1000000150.0, -1000000149.9999994),
+          make_pt(-999999850.0, -999999850.0000006) },
+    };
+    vis_check_reg_case(test_loc_here(), orig111, segs111, array_len(segs111), opts111);
+
+    // Sub-epsilon forward radial wall jump (|c|/d ~ 7e-17 rad < vis_collinear_sin2_eps)
+    // where world exponent is smaller than relative exponent must not trigger collapse.
+    struct pt orig_rad = make_pt(46.508395506165499, -63.049143818280044);
+    struct vis_opts opts_rad = {
+        .bounds = make_bbox(
+                -21.499630772125784, -219.30448719147594,
+                185.69729173140169, 81.02587130945804),
+        .tol = 0.25,
+    };
+    struct vis_seg segs_rad[] = {
+        { make_pt(128.1759942714632, 11.273338684459645),
+          make_pt(-17.318925074356471, 10.172655616666503) },
+        { make_pt(151.94968327440691, -82.279408123678792),
+          make_pt(99.124644453852568, -172.70944259581151) },
+        { make_pt(82.377083914008068, -190.9494061685611),
+          make_pt(-58.544599868485847, -99.23987473710838) },
+        { make_pt(-58.544599868485847, -99.23987473710838),
+          make_pt(-97.257461183191083, -67.881303377286486) },
+        { make_pt(188.22845708542619, -9.5296793081617466),
+          make_pt(69.476724511975164, 12.349734134600396) },
+        { make_pt(-51.548863530499361, -67.838695586962388),
+          make_pt(-4.6568571295839831, 53.772828377476486) },
+        { make_pt(-4.6568571295839831, 53.772828377476486),
+          make_pt(94.778031515846664, -25.619419782779659) },
+        { make_pt(54.016329288595557, -142.0820628262899),
+          make_pt(145.26383143487675, -84.191083598241846) },
+        { make_pt(-84.74351840324718, 44.164496225436579),
+          make_pt(-62.37246076875681, -26.337244014216054) },
+    };
+    vis_check_reg_case(
+            test_loc_here(), orig_rad, segs_rad, array_len(segs_rad), opts_rad);
+}
+
+static void t_vis_reg_reflex_collapsed_wedge(void)
+{
+    // id:000063: normal-scale reflex cone whose excluded wedge collapses onto a
+    // shared vertex P (!has_apex); excluded-sector sweep rays hit the unwrapped
+    // wall edge once at best_brute while distant points remain outside the ring.
+    struct pt orig63 = make_pt(-114.4531251168786, -190.25154076359127);
+    struct vis_opts opts63 = {
+        .bounds = make_bbox(
+                -147.09773296001714, -247.27554981369872,
+                31.001532267262178, -189.25154076359763),
+        .dir = 6.2831853071795845,
+        .spread = 3.1382919783111856,
+        .tol = 0.25,
+    };
+    struct vis_seg segs63[] = {
+        { make_pt(-83.2687558613639, -241.42801135182657),
+          make_pt(31.355698412533172, -213.19271723467597) },
+        { make_pt(31.355698412533172, -213.19271723467597),
+          make_pt(-137.39430158746686, -213.19271723417953) },
+        { make_pt(-137.39430158746686, -213.19271723417953),
+          make_pt(-137.39430158746686, -213.19271723418015) },
+        { make_pt(-137.39430158746686, -213.19271723418015),
+          make_pt(-91.511948646290335, -167.31036429300238) },
+        { make_pt(-91.511948646290335, -167.31036429300238),
+          make_pt(-137.39430158746686, -213.19271723417953) },
+        { make_pt(-137.39430158746686, -213.19271723417953),
+          make_pt(-91.511948646290335, -167.310364293003) },
+    };
+    vis_check_reg_case(test_loc_here(), orig63, segs63, array_len(segs63), opts63);
+}
+
+static void t_vis_reg_world_slit_collapse(void)
+{
+    // id:000079: narrow diagonal sliver collapse where 1-ULP pt_madd jitter
+    // gives tiny positive ring area (~2e-13) within jitter tolerance.
+    struct pt orig79 = make_pt(-1e9, -1e9);
+    struct vis_opts opts79 = {
+        .bounds = make_bbox(
+                -1000000034.0546, -1000000157.6355636,
+                -999999969.9840827, -999999966.73406863),
+        .dir = 2.9993623568984651,
+        .spread = 0.922453951409967,
+        .tol = 0.5,
+    };
+    struct vis_seg segs79[] = {
+        { make_pt(-1000000042.9411767, -999999859.37259614),
+          make_pt(-1000000071.0661764, -1000000143.8524408) },
+        { make_pt(-1000000020.5882353, -1000000020.5882353),
+          make_pt(-999999857.05882347, -999999857.05882323) },
+        { make_pt(-1000000042.9260944, -1000000149.999885),
+          make_pt(-999999957.07390559, -999999850.00011504) },
+    };
+    locus_cleanup(poly_free) struct poly out79 = {0};
+    expect(vis_poly(orig79, segs79, array_len(segs79), opts79, &out79));
+    expect_eq(out79.rings.len, 0U);
+    expect(vis_test_world_collapsed(orig79, segs79, array_len(segs79), opts79, true));
+
+    // id:000101 & id:000109: narrow and reflex-cone sub-ULP slits extending to
+    // distant bounds collapse to zero world area.
+    struct pt orig101 = make_pt(-1e9, -1e9);
+    struct vis_opts opts101 = {
+        .bounds = make_bbox(
+                -1000000085.0567069, -1000000076.3867378,
+                -999999923.06618476, -999999913.92156863),
+        .dir = 1.2783474012926979,
+        .spread = 1.4738887133752649,
+        .tol = 0.5,
+    };
+    struct vis_seg segs101[] = {
+        { make_pt(-1000000020.5992552, -999999954.52733099),
+          make_pt(-1000000020.5882353, -1000000020.6171316) },
+        { make_pt(-1000000042.9411767, -999999859.37259614),
+          make_pt(-1000000071.0661764, -1000000144.8045893) },
+        { make_pt(-1000000020.5882353, -1000000020.5882353),
+          make_pt(-999999857.0588237, -999999857.05882323) },
+        { make_pt(-999999857.0588237, -999999857.05882323),
+          make_pt(-1000000022.9411764, -1000000022.9411765) },
+        { make_pt(-1000000020.5992552, -999999954.52733099),
+          make_pt(-1000000140.6249995, -1000000020.608628) },
+    };
+    locus_cleanup(poly_free) struct poly out101 = {0};
+    expect(vis_poly(orig101, segs101, array_len(segs101), opts101, &out101));
+    expect_eq(out101.rings.len, 0U);
+    expect(vis_test_world_collapsed(orig101, segs101, array_len(segs101), opts101, true));
+
+    struct pt orig109 = make_pt(-1e9, -1e9);
+    struct vis_opts opts109 = {
+        .bounds = make_bbox(
+                -1000000034.0546, -1000000157.6355636,
+                -999999965.96919012, -999999893.60906863),
+        .dir = 0.054119244158302493,
+        .spread = 1.8959719583670802,
+        .tol = 0.25,
+    };
+    struct vis_seg segs109[] = {
+        { make_pt(-1000000042.9411767, -999999968.82352924),
+          make_pt(-1000000071.0661764, -1000000144.8045893) },
+        { make_pt(-1000000020.5882353, -1000000020.5882353),
+          make_pt(-999999857.0588237, -999999857.05882323) },
+        { make_pt(-999999857.0588237, -999999857.05882323),
+          make_pt(-1000000022.9411764, -1000000022.9411765) },
+        { make_pt(-1000000042.9411767, -999999968.82352924),
+          make_pt(-1000000140.6249995, -1000000020.608628) },
+        { make_pt(-1000000150.0, -1000000149.9999994),
+          make_pt(-999999850.0, -999999850.0000006) },
+    };
+    locus_cleanup(poly_free) struct poly out109 = {0};
+    expect(vis_poly(orig109, segs109, array_len(segs109), opts109, &out109));
+    expect_eq(out109.rings.len, 0U);
+    expect(vis_test_world_collapsed(orig109, segs109, array_len(segs109), opts109, true));
+
+    // Genuine visible corridors (wedge or narrow parallel slit > 2*ulp_tol wide)
+    // must never be flagged as world-collapsed.
+    struct vis_opts open_opts = {
+        .bounds = make_bbox(-1000000050.0, -1000000050.0, -999999950.0, -999999950.0),
+        .dir = 0.0,
+        .spread = 0.005,
+    };
+    expect(!vis_test_world_collapsed(orig109, nullptr, 0, open_opts, true));
+
+    struct vis_seg slit_open[] = {
+        { make_pt(-1000000000.0 - 1e-7, -1000000000.0 - 60.0),
+          make_pt(-1000000000.0 - 1e-7, -1000000000.0 - 1.2e-6) },
+        { make_pt(-1000000000.0 - 1e-7, -1000000000.0 - 1.2e-6),
+          make_pt(-999999950.0, -1000000000.0 - 1.2e-6) },
+        { make_pt(-1000000000.0 - 1e-7, -1000000000.0 + 60.0),
+          make_pt(-1000000000.0 - 1e-7, -1000000000.0 + 1.2e-6) },
+        { make_pt(-1000000000.0 - 1e-7, -1000000000.0 + 1.2e-6),
+          make_pt(-999999950.0, -1000000000.0 + 1.2e-6) },
+    };
+    struct vis_opts slit_open_opts = {
+        .bounds = make_bbox(-1000000050.0, -1000000050.0, -999999950.0, -999999950.0),
+        .dir = 0.0,
+        .spread = 0.5,
+    };
+    expect(!vis_test_world_collapsed(
+            orig109, slit_open, array_len(slit_open), slit_open_opts, true));
+
+    // id:000118 & id:000122: bidirectional collinear slits through origin along x == y
+    // where hits extend in opposite directions on the same line with < 1 ULP width.
+    struct pt orig118 = make_pt(-1e9, -1e9);
+    struct vis_opts opts118 = {
+        .bounds = make_bbox(
+                -1000000034.0546, -1000000157.6355636,
+                -999999965.96919012, -999999942.35906863),
+        .dir = 0.34857908721421271,
+        .spread = 2.6927592626940213,
+        .tol = 0.25,
+    };
+    struct vis_seg segs118[] = {
+        { make_pt(-1000000020.5882353, -999999985.45902193),
+          make_pt(-1000000071.0661764, -999999908.99672449) },
+        { make_pt(-1000000020.5882353, -1000000020.5882353),
+          make_pt(-999999857.0588237, -999999857.05882323) },
+        { make_pt(-999999857.0588237, -999999857.05882323),
+          make_pt(-1000000022.9411764, -1000000022.9411765) },
+        { make_pt(-1000000022.9411764, -1000000022.9411765),
+          make_pt(-1000000022.946061, -1000000046.1424351) },
+        { make_pt(-1000000150.0, -1000000149.9999994),
+          make_pt(-999999850.0, -999999850.0000006) },
+    };
+    locus_cleanup(poly_free) struct poly out118 = {0};
+    expect(vis_poly(orig118, segs118, array_len(segs118), opts118, &out118));
+    expect_eq(out118.rings.len, 0U);
+    expect(vis_test_world_collapsed(orig118, segs118, array_len(segs118), opts118, true));
+
+    struct pt orig122 = make_pt(-1e9, -1e9);
+    struct vis_opts opts122 = {
+        .bounds = make_bbox(
+                -1000000034.0546, -1000000157.6355636,
+                -999999965.96919012, -999999966.73406863),
+        .dir = -1.9625253912882428,
+        .spread = 2.9961716034974888,
+        .tol = 0.25,
+    };
+    struct vis_seg segs122[] = {
+        { make_pt(-1000000042.9411767, -999999859.37259614),
+          make_pt(-1000000071.0661764, -1000000144.8045893) },
+        { make_pt(-1000000020.5882353, -1000000020.5882353),
+          make_pt(-999999857.0588237, -999999857.05882323) },
+        { make_pt(-999999857.0588237, -999999857.05882323),
+          make_pt(-1000000022.9411764, -1000000022.9411765) },
+        { make_pt(-1000000042.9411767, -999999859.37259614),
+          make_pt(-1000000020.5882356, -1000000022.9411764) },
+        { make_pt(-1000000020.5882356, -1000000022.9411764),
+          make_pt(-999999979.41176438, -999999977.05882359) },
+    };
+    locus_cleanup(poly_free) struct poly out122 = {0};
+    expect(vis_poly(orig122, segs122, array_len(segs122), opts122, &out122));
+    expect_eq(out122.rings.len, 0U);
+    expect(vis_test_world_collapsed(orig122, segs122, array_len(segs122), opts122, true));
+
+    // Bidirectional 2.4e-6-wide open horizontal corridor must not be flagged collapsed.
+    struct vis_seg slit_bidir_open[] = {
+        { make_pt(-1000000050.0, -1000000000.0 - 1.2e-6),
+          make_pt(-999999950.0, -1000000000.0 - 1.2e-6) },
+        { make_pt(-1000000050.0, -1000000000.0 + 1.2e-6),
+          make_pt(-999999950.0, -1000000000.0 + 1.2e-6) },
+    };
+    struct vis_opts bidir_open_opts = {
+        .bounds = make_bbox(-1000000050.0, -1000000050.0, -999999950.0, -999999950.0),
+    };
+    expect(!vis_test_world_collapsed(
+            orig122, slit_bidir_open, array_len(slit_bidir_open), bidir_open_opts, false));
+
+    // id:000125: 1-ULP wide radial needle at 1e9 origin with world area ~ 1e-17 * span^2
+    // (< tri_area_eps = 1e-15) collapses cleanly instead of failing poly_triangulate.
+    struct pt orig125 = make_pt(-1e9, -1e9);
+    struct vis_opts opts125 = {
+        .bounds = make_bbox(
+                -1000000030.0079691, -1000000157.6355636,
+                -999999965.96919012, -999999966.73406863),
+        .dir = 0.054433830062067923,
+        .spread = 1.6472088873337278,
+        .tol = 0.25,
+    };
+    struct vis_seg segs125[] = {
+        { make_pt(-1000000042.9411767, -999999859.37259614),
+          make_pt(-1000000071.0661764, -1000000140.6251431) },
+        { make_pt(-1000000020.5882353, -1000000020.5882353),
+          make_pt(-999999857.0588237, -999999857.05882323) },
+        { make_pt(-999999857.0588237, -999999857.05882323),
+          make_pt(-1000000022.9411764, -1000000022.9411765) },
+        { make_pt(-1000000127.5646255, -1000000042.9411776),
+          make_pt(-1000000051.1764706, -1000000125.1589786) },
+        { make_pt(-1000000131.2712735, -1000000042.9411764),
+          make_pt(-999999968.82351041, -999999971.83909464) },
+    };
+    locus_cleanup(poly_free) struct poly out125 = {0};
+    expect(vis_poly(orig125, segs125, array_len(segs125), opts125, &out125));
+    expect_eq(out125.rings.len, 0U);
+    expect(vis_test_world_collapsed(orig125, segs125, array_len(segs125), opts125, true));
+}
+
 static void t_vis_regressions_afl(void)
 {
     t_vis_reg_half_cones();
@@ -1784,6 +2244,9 @@ static void t_vis_regressions_afl(void)
     t_vis_reg_apex_close_hit();
     t_vis_reg_world_ulp_grazing();
     t_vis_reg_world_ulp_collapse();
+    t_vis_reg_world_quant_star();
+    t_vis_reg_reflex_collapsed_wedge();
+    t_vis_reg_world_slit_collapse();
 }
 
 static void t_vis_errors_and_split_budget(void)

@@ -497,6 +497,236 @@ static inline bool vis_tiny_cone(bool use_cone, struct vis_opts opts)
     return use_cone && opts.spread < vis_min_cone_spread;
 }
 
+struct vis_world_pt { struct pt rel, w; };
+typedef arr(struct vis_world_pt) vis_world_pt_arr;
+
+struct vis_world_cand
+{
+    bool found;
+    size_t idx;
+    struct pt w;
+    int new_bad;
+    bool dup;
+    bool non_pos_cross;
+    vis_f128 err2;
+};
+
+static inline vis_f128 vis_world_rel_cross(
+        struct pt origin,
+        struct pt wa,
+        struct pt wb,
+        vis_f128 *out_dot,
+        vis_f128 *out_l2)
+{
+    vis_f128 ax = (vis_f128) wa.x - (vis_f128) origin.x;
+    vis_f128 ay = (vis_f128) wa.y - (vis_f128) origin.y;
+    vis_f128 bx = (vis_f128) wb.x - (vis_f128) origin.x;
+    vis_f128 by = (vis_f128) wb.y - (vis_f128) origin.y;
+    if (out_dot) *out_dot = ax * bx + ay * by;
+    if (out_l2) *out_l2 = (ax * ax + ay * ay) * (bx * bx + by * by);
+    return ax * by - ay * bx;
+}
+
+static inline bool vis_world_pair_ok(
+        struct pt origin, struct pt wa, struct pt wb, bool *out_cross_pos)
+{
+    vis_f128 d = 0, l2 = 0;
+    vis_f128 c = vis_world_rel_cross(origin, wa, wb, &d, &l2);
+    if (out_cross_pos) *out_cross_pos = (c > 0);
+    if (c > 0) return true;
+    // Allow sub-eps angular rounding noise along forward radial wall steps (d > 0).
+    return (d > 0) && (c * c) <= (vis_f128) vis_collinear_sin2_eps * l2;
+}
+
+static inline bool vis_world_edge_ok(
+        const vis_world_pt_arr *wpts,
+        size_t i,
+        size_t j,
+        bool apex_open,
+        struct pt origin)
+{
+    if (apex_open && (i + 1 == wpts->len || j + 1 == wpts->len)) return true;
+    return vis_world_pair_ok(origin, wpts->v[i].w, wpts->v[j].w, nullptr);
+}
+
+static vis_f128 vis_world_ring_area(const vis_world_pt_arr *wpts, struct pt origin)
+{
+    vis_f128 sum = 0;
+    for (size_t i = 0; i < wpts->len; ++i) {
+        size_t j = (i + 1 == wpts->len) ? 0 : (i + 1);
+        sum += vis_world_rel_cross(origin, wpts->v[i].w, wpts->v[j].w, nullptr, nullptr);
+    }
+    return 0.5 * sum;
+}
+
+static void vis_world_dedup_close(
+        vis_world_pt_arr *wpts, bool *apex_open, struct pt origin)
+{
+    if (wpts->len < 2) return;
+    bool apex_mode = *apex_open;
+    size_t end = apex_mode ? (wpts->len - 1) : wpts->len;
+    struct vis_world_pt apex = wpts->v[wpts->len - 1];
+
+    size_t w = 0;
+    for (size_t i = 0; i < end; ++i) {
+        if (w > 0 && pt_eq(wpts->v[w - 1].w, wpts->v[i].w)) continue;
+        wpts->v[w++] = wpts->v[i];
+    }
+
+    if (apex_mode) {
+        while (w > 0 && pt_eq(wpts->v[w - 1].w, origin)) w--;
+        wpts->len = w;
+        while (wpts->len > 0 && pt_eq(wpts->v[0].w, origin))
+            arr_erase(wpts, 0);
+        if (wpts->len >= 2 && pt_eq(wpts->v[0].w, wpts->v[wpts->len - 1].w)) {
+            *apex_open = false;
+            wpts->len--;
+            return;
+        }
+        arr_push(wpts, apex);
+        return;
+    }
+
+    while (w >= 2 && pt_eq(wpts->v[w - 1].w, wpts->v[0].w)) w--;
+    wpts->len = w;
+}
+
+static bool vis_world_cand_better(
+        const struct vis_world_cand *a, const struct vis_world_cand *b)
+{
+    if (!b->found) return true;
+    if (a->new_bad != b->new_bad) return a->new_bad < b->new_bad;
+    if (a->dup != b->dup) return !a->dup;
+    if (a->non_pos_cross != b->non_pos_cross) return !a->non_pos_cross;
+    return a->err2 < b->err2;
+}
+
+static void vis_world_try_shift(
+        const vis_world_pt_arr *wpts,
+        size_t idx,
+        bool apex_open,
+        struct pt origin,
+        struct vis_opts opts,
+        bool clamp_bounds,
+        struct vis_world_cand *best)
+{
+    if (apex_open && idx + 1 == wpts->len) return;
+    size_t n = wpts->len;
+    size_t prev_i = (idx == 0) ? (n - 1) : (idx - 1);
+    size_t next_i = (idx + 1 == n) ? 0 : (idx + 1);
+    int cur_bad = !vis_world_edge_ok(wpts, prev_i, idx, apex_open, origin) +
+            !vis_world_edge_ok(wpts, idx, next_i, apex_open, origin);
+    if (cur_bad == 0) return;
+
+    struct pt w0 = wpts->v[idx].w;
+    struct pt wp = wpts->v[prev_i].w;
+    struct pt wn = wpts->v[next_i].w;
+    bool prev_apex = apex_open && (prev_i + 1 == n);
+    bool next_apex = apex_open && (next_i + 1 == n);
+    double xs[3] = { nextafter(w0.x, -INFINITY), w0.x, nextafter(w0.x, INFINITY) };
+    double ys[3] = { nextafter(w0.y, -INFINITY), w0.y, nextafter(w0.y, INFINITY) };
+    vis_f128 ex = (vis_f128) origin.x + (vis_f128) wpts->v[idx].rel.x;
+    vis_f128 ey = (vis_f128) origin.y + (vis_f128) wpts->v[idx].rel.y;
+
+    for (size_t ix = 0; ix < 3; ++ix) {
+        for (size_t iy = 0; iy < 3; ++iy) {
+            struct pt q = make_pt(xs[ix], ys[iy]);
+            if (!pt_finite(q) || pt_eq(q, origin)) continue;
+            if (clamp_bounds &&
+                (q.x < opts.bounds.x0 || q.x > opts.bounds.x1 ||
+                 q.y < opts.bounds.y0 || q.y > opts.bounds.y1)) {
+                continue;
+            }
+            bool cpos_prev = true, cpos_next = true;
+            int new_bad =
+                (!prev_apex && !vis_world_pair_ok(origin, wp, q, &cpos_prev)) +
+                (!next_apex && !vis_world_pair_ok(origin, q, wn, &cpos_next));
+            if (new_bad >= cur_bad) continue;
+
+            vis_f128 dx = (vis_f128) q.x - ex;
+            vis_f128 dy = (vis_f128) q.y - ey;
+            struct vis_world_cand cand = {
+                .found = true,
+                .idx = idx,
+                .w = q,
+                .new_bad = new_bad,
+                .dup = pt_eq(q, wp) || pt_eq(q, wn),
+                .non_pos_cross = !cpos_prev || !cpos_next,
+                .err2 = dx * dx + dy * dy,
+            };
+            if (vis_world_cand_better(&cand, best)) *best = cand;
+        }
+    }
+}
+
+// Restores the CW star-shaped invariant in world coordinates after 0.5-ULP
+// rounding on origin + rel shifts vertices across origin-collinear rays or
+// creates backward edges. Minimizes 113-bit quantization error over 1-ULP grid
+// neighbors so only the rounding-perturbed endpoint adjusts.
+static bool vis_world_repair(
+        struct pt origin,
+        struct vis_opts opts,
+        bool clamp_bounds,
+        vis_world_pt_arr *wpts,
+        bool *apex_open)
+{
+    size_t max_steps = 4 * wpts->len + 16;
+    for (size_t step = 0; step < max_steps; ++step) {
+        size_t n = wpts->len;
+        struct vis_world_cand best = {0};
+        for (size_t i = 0; i < n; ++i)
+            vis_world_try_shift(wpts, i, *apex_open, origin, opts, clamp_bounds, &best);
+        if (!best.found) break;
+
+        wpts->v[best.idx].w = best.w;
+        size_t prev_i = (best.idx == 0) ? (n - 1) : (best.idx - 1);
+        size_t next_i = (best.idx + 1 == n) ? 0 : (best.idx + 1);
+        bool pinched = *apex_open && n >= 3 &&
+                pt_eq(wpts->v[0].w, wpts->v[n - 2].w);
+        if (pinched || pt_eq(best.w, wpts->v[prev_i].w) || pt_eq(best.w, wpts->v[next_i].w)) {
+            vis_world_dedup_close(wpts, apex_open, origin);
+            if (wpts->len < 3) return false;
+        }
+    }
+
+    for (size_t i = 0; i < wpts->len; ++i) {
+        size_t j = (i + 1 == wpts->len) ? 0 : (i + 1);
+        if (!vis_world_edge_ok(wpts, i, j, *apex_open, origin)) return false;
+    }
+    return true;
+}
+
+static bool vis_ring_world_valid(const pt_arr *pts, bool apex_open, struct pt origin)
+{
+    for (size_t i = 0; i < pts->len; ++i) {
+        size_t j = (i + 1 == pts->len) ? 0 : (i + 1);
+        if (apex_open && (i + 1 == pts->len || j + 1 == pts->len)) continue;
+        if (!vis_world_pair_ok(origin, pts->v[i], pts->v[j], nullptr)) return false;
+    }
+    return true;
+}
+
+static bool vis_world_build_pts(
+        struct pt origin,
+        struct vis_opts opts,
+        bool clamp_bounds,
+        const pt_arr *pts,
+        vis_world_pt_arr *wpts)
+{
+    arr_reserve(wpts, pts->len);
+    for (size_t i = 0; i < pts->len; ++i) {
+        struct pt rel = pts->v[i];
+        struct pt w = pt_add(origin, rel);
+        if (!pt_finite(w)) return false;
+        if (clamp_bounds) {
+            w.x = locus_bound(w.x, opts.bounds.x0, opts.bounds.x1);
+            w.y = locus_bound(w.y, opts.bounds.y0, opts.bounds.y1);
+        }
+        arr_push(wpts, ((struct vis_world_pt) { .rel = rel, .w = w }));
+    }
+    return true;
+}
+
 static bool vis_finalize_poly(
         struct pt origin,
         struct vis_opts opts,
@@ -512,32 +742,40 @@ static bool vis_finalize_poly(
     }
 
     bool clamp_bounds = vis_bbox_strict_contains(opts.bounds, origin);
-    for (size_t i = 0; i < pts->len; ++i) {
-        struct pt p = pt_add(origin, pts->v[i]);
-        if (!pt_finite(p)) {
-            poly_clear(out);
-            return false;
-        }
-        if (clamp_bounds) {
-            p.x = locus_bound(p.x, opts.bounds.x0, opts.bounds.x1);
-            p.y = locus_bound(p.y, opts.bounds.y0, opts.bounds.y1);
-        }
-        pts->v[i] = p;
+    locus_cleanup(arr_cleanup) vis_world_pt_arr wpts = {0};
+    if (!vis_world_build_pts(origin, opts, clamp_bounds, pts, &wpts)) {
+        poly_clear(out);
+        return false;
     }
 
-    // Re-dedup exact world duplicates and boundary-collinear points introduced by
-    // adding large origins (e.g. 1e9) or clamping onto opts.bounds, preserving
-    // the spotlight cone apex at origin so 180-degree cones never drift off origin.
-    // If world-space quantization collapses the polygon to zero representable
-    // area, return true with an empty output polygon (same contract as tiny cones).
-    vis_simplify_ring(pts, 0.0, &apex_open, origin);
-    if (pts->len < 3) {
+    // Re-dedup world duplicates and collapsed cone pinches first; if quantized
+    // world area is already non-positive (e.g. sub-ULP wedge), collapse cleanly
+    // instead of repairing empty geometry into positive area.
+    vis_world_dedup_close(&wpts, &apex_open, origin);
+    if (wpts.len < 3 || !(vis_world_ring_area(&wpts, origin) > 0)) {
         poly_clear(out);
         return true;
     }
 
+    if (!vis_world_repair(origin, opts, clamp_bounds, &wpts, &apex_open)) {
+        poly_clear(out);
+        return true;
+    }
+
+    pts->len = 0;
+    for (size_t i = 0; i < wpts.len; ++i)
+        arr_push(pts, wpts.v[i].w);
+
+    vis_simplify_ring(pts, 0.0, &apex_open, origin);
+    if (pts->len < 3 || !vis_ring_world_valid(pts, apex_open, origin)) {
+        poly_clear(out);
+        return true;
+    }
+
+    struct bbox bb = bbox_from_pts(pts->v, pts->len);
+    double span = locus_max(bbox_w(bb), bbox_h(bb));
     double area = geom_ring_area_stride(pts->v, sizeof(pts->v[0]), pts->len);
-    if (!(area > 0.0)) {
+    if (!(area > 0.0) || !(span > 0.0) || area <= vis_min_norm_area * span * span) {
         poly_clear(out);
         return true;
     }

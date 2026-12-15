@@ -27,6 +27,7 @@ constexpr double vis_origin_collinear_eps = 0x1p-49; // ~8 ULPs at unit scale
 constexpr double vis_collinear_sin2_eps = 1e-24;
 constexpr double vis_ring_merge_eps = vis_origin_collinear_eps;
 constexpr double vis_min_cone_spread = 1e-12;
+constexpr double vis_min_norm_area = 1e-15; // matches tri_area_eps in poly_tri.c
 
 typedef arr(struct vis_seg_w) vis_seg_w_arr;
 
