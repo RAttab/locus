@@ -771,8 +771,179 @@ static void t_editor_headless_render_smoke(void)
     locus_cleanup(image_free) struct image img_free = engine_capture();
     expect(ux_test_rects_differ(&img_snap1, &img_free, canvas));
 
+    // Extreme bg.scale = 1e308 and cell_in = 1e-308 render without NaN or GL errors.
+    struct map_grid extreme_g = m->grid;
+    expect(ux_editor_set_level_bg(
+            lvl1, str_lit("fs:default/textures/terrain/cobble_floor.png"),
+            128, 128, 1e308, rgba_white(), false, 0));
+    engine_step();
+    expect_eq(glad_glGetError(), ux_gl_no_error);
+    expect(ux_editor_set_level_bg(
+            lvl1, str_lit("fs:default/textures/terrain/cobble_floor.png"),
+            128, 128, 1.0, rgba_white(), false, 0));
+
+    extreme_g.cell_in = 1e-308;
+    expect(ux_editor_set_grid_props(&extreme_g, 0));
+    engine_step();
+    expect_eq(glad_glGetError(), ux_gl_no_error);
+    expect(ux_editor_set_level_bg(
+            lvl1, str_lit("fs:default/textures/terrain/cobble_floor.png"),
+            128, 128, 1e308, rgba_white(), false, 0));
+    engine_step();
+    expect_eq(glad_glGetError(), ux_gl_no_error);
+
     ux_test_check_stderr(test_loc_here(), true);
     engine_close();
+}
+
+static void t_editor_focus_space_pan_log_and_fav(void)
+{
+    ux_test_begin();
+    locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
+    assets_test_fixture_build(&f);
+    assets_test_inject_fixture(&f, nullptr);
+    engine_step();
+
+    struct rect canvas = ux_elem_rect(ux_view_editor, str_lit("canvas"));
+    struct pos mid = make_pos(canvas.x + canvas.w / 2, canvas.y + canvas.h / 2);
+
+    // 1. Pressing 'w', 'm', 'x', or clicking rail tool does NOT steal panel focus,
+    //    so Space+Left-drag pans immediately.
+    ux_test_press_key('w', ev_mods_nil);
+    expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    expect_null(ui_focus_panel());
+
+    ev_inject_mouse(mid, true);
+    engine_step();
+    struct pt w0 = ux_editor_cursor_world(nullptr);
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    engine_step();
+    editor_drag_at(ev_button_left, mid, make_pos(mid.x + 48, mid.y), ev_mods_nil);
+    ev_inject_key(ev_key_space, ev_state_up, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(mid, true);
+    engine_step();
+    expect_lt(ux_editor_cursor_world(nullptr).x, w0.x - 0.1);
+
+    ux_test_press_key('m', ev_mods_nil);
+    expect_eq(ux_slot(ux_slot_left), ux_view_map);
+    expect_null(ui_focus_panel());
+    struct pt w1 = ux_editor_cursor_world(nullptr);
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    engine_step();
+    editor_drag_at(ev_button_left, mid, make_pos(mid.x - 48, mid.y), ev_mods_nil);
+    ev_inject_key(ev_key_space, ev_state_up, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(mid, true);
+    engine_step();
+    expect_gt(ux_editor_cursor_world(nullptr).x, w1.x + 0.1);
+
+    ux_test_press_key('x', ev_mods_nil);
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    expect_null(ui_focus_panel());
+    struct pt w2 = ux_editor_cursor_world(nullptr);
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    engine_step();
+    editor_drag_at(ev_button_left, mid, make_pos(mid.x + 48, mid.y), ev_mods_nil);
+    ev_inject_key(ev_key_space, ev_state_up, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(mid, true);
+    engine_step();
+    expect_lt(ux_editor_cursor_world(nullptr).x, w2.x - 0.1);
+
+    // Right-click on unoccluded canvas clears panel/input focus and starts right-drag.
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_name");
+    expect_not_null(ui_focus_panel());
+    expect_not_null(ui_focus_element());
+    ev_inject_mouse(mid, true);
+    engine_step();
+    struct pt w3 = ux_editor_cursor_world(nullptr);
+    editor_drag_at(ev_button_right, mid, make_pos(mid.x + 48, mid.y), ev_mods_nil);
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+    ev_inject_mouse(mid, true);
+    engine_step();
+    expect_lt(ux_editor_cursor_world(nullptr).x, w3.x - 0.1);
+    ux_test_press_key('m', ev_mods_nil);
+    ux_test_press_key('x', ev_mods_nil); // restore assets_pin_auto
+
+    // 2. Releasing Space while Ctrl+N modal is open does NOT leave space-pan stuck.
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    engine_step();
+    ux_test_press_key('n', ev_mods_ctrl);
+    require(expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("new_map")))));
+    ev_inject_key(ev_key_space, ev_state_up, ev_mods_nil);
+    engine_step();
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("new_map"))));
+
+    ev_inject_mouse(mid, true);
+    engine_step();
+    struct pt w_before = ux_editor_cursor_world(nullptr);
+    editor_drag_at(ev_button_left, mid, make_pos(mid.x + 64, mid.y + 32), ev_mods_nil);
+    ev_inject_mouse(mid, true);
+    engine_step();
+    expect_near(ux_editor_cursor_world(nullptr).x, w_before.x, 1e-9);
+    expect_near(ux_editor_cursor_world(nullptr).y, w_before.y, 1e-9);
+
+    // 3. ux_log_msg handles non-NUL slices and nullptr safely.
+    test_stderr_clear();
+    static const char slice_buf[6] = { 'a', 'b', 'c', 'X', 'Y', 'Z' };
+    ux_log_msg(st_info, slice_buf, 3);
+    char log_buf[128] = {0};
+    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
+    expect_not_null(strstr(log_buf, "<inf> abc\n"));
+    expect_null(strstr(log_buf, "XYZ"));
+    expect(ux_status_log_active());
+
+    test_stderr_clear();
+    ux_log_msg(st_warn, nullptr, 0);
+    memset(log_buf, 0, sizeof(log_buf));
+    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
+    expect_not_null(strstr(log_buf, "<wrn> "));
+
+    // 4. Switching tools resets Assets selection & scroll, and 'F' never mutates an off-context asset.
+    ux_editor_set_tool(ux_tool_wall, false);
+    engine_step();
+    expect_str_eq(ux_assets_context().str, "wall");
+
+    ux_test_click_elem(test_loc_here(), ux_view_assets, "panel");
+    struct ui_panel *ap = ui_focus_panel();
+    require_not_null(ap);
+    struct ui_tile_grid *grid = (struct ui_tile_grid *)
+        ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
+    require_not_null(grid);
+    require(expect(ui_tile_grid_select(grid, f.id_wall)));
+    expect_eq(ux_assets_selected(), f.id_wall);
+
+    // Shrink window so grid is scrollable, scroll down, then switch to Area.
+    engine_test_resize(make_rect(0, 0, 1280, 260));
+    engine_step();
+    ui_tile_grid_set_tile_size(grid, 160);
+    engine_step();
+    struct rect gr = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
+    ev_inject_mouse(make_pos(gr.x + gr.w / 2, gr.y + gr.h / 2), true);
+    ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    expect_gt(grid->scroll.y.off, 0);
+
+    ux_test_press_key('a', ev_mods_nil);
+    engine_step();
+    expect_str_eq(ux_assets_context().str, "area");
+    expect_eq(ux_assets_selected(), asset_id_nil);
+    expect_eq(ui_tile_grid_selected(grid), 0U);
+    expect_eq(grid->scroll.y.off, 0);
+
+    ux_test_click_elem(test_loc_here(), ux_view_assets, "panel");
+    ux_test_press_key('f', ev_mods_nil);
+    struct assets_db *db = ux_assets_db();
+    struct assets_info info = {0};
+    require(assets_db_info(db, f.id_wall, &info));
+    expect(!info.favorite);
+    require(assets_db_info(db, f.id_floor, &info));
+    expect(!info.favorite);
+
+    ux_test_end();
 }
 
 
@@ -788,4 +959,5 @@ static const struct test_case editor_tests[] = {
     test_case(editor_ruler_toggles_and_slots),
     test_case(editor_tools_drawers_and_assets_context),
     test_case(editor_headless_render_smoke),
+    test_case(editor_focus_space_pan_log_and_fav),
 };

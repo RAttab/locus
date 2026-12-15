@@ -15,20 +15,6 @@ constexpr unit ux_new_map_min_h = 310;
 constexpr unit ux_new_map_lbl_w = 112;
 constexpr uint64_t ux_new_map_preset_custom = map_preset_len;
 
-static const struct ui_dropdown_item ux_editor_kind_items[map_grid_kind_len] = {
-    [map_grid_square]     = { .id = map_grid_square + 1U,     .text = "Square"       },
-    [map_grid_hex_pointy] = { .id = map_grid_hex_pointy + 1U, .text = "Hex (Pointy)" },
-    [map_grid_hex_flat]   = { .id = map_grid_hex_flat + 1U,   .text = "Hex (Flat)"   },
-};
-
-static const struct ui_dropdown_item ux_editor_unit_items[map_unit_len] = {
-    [map_unit_ft]    = { .id = map_unit_ft + 1U,    .text = "ft"    },
-    [map_unit_m]     = { .id = map_unit_m + 1U,     .text = "m"     },
-    [map_unit_mi]    = { .id = map_unit_mi + 1U,    .text = "mi"    },
-    [map_unit_km]    = { .id = map_unit_km + 1U,    .text = "km"    },
-    [map_unit_cells] = { .id = map_unit_cells + 1U, .text = "cells" },
-};
-
 struct ux_new_map
 {
     struct ux_editor *ed;
@@ -122,9 +108,7 @@ static bool ux_new_map_parse_grid(struct ux_new_map *nm, struct map_grid *out)
 
 static void ux_new_map_validate(struct ux_new_map *nm, struct map_grid *grid_out)
 {
-    const char *name_c = nullptr;
-    size_t name_len = ui_input_get_str(&nm->ui.name, &name_c);
-    struct str name = str_trim(make_str(name_c, name_len));
+    struct str name = ui_input_str(&nm->ui.name);
     if (!name.len || name.len > map_name_max || str_has_char(name, '\0')) {
         ux_new_map_set_err(nm, "Map name required (1..64)");
         return;
@@ -148,13 +132,9 @@ static void ux_new_map_apply_preset(struct ux_new_map *nm, uint64_t id)
     const struct map_preset *p = map_preset_get((enum map_preset_id) id);
     if (!p) return;
 
-    char buf[32] = {0};
-    snprintf(buf, sizeof(buf), "%u", p->w);
-    ui_input_set_end(&nm->ui.w, buf);
-    snprintf(buf, sizeof(buf), "%u", p->h);
-    ui_input_set_end(&nm->ui.h, buf);
-    snprintf(buf, sizeof(buf), "%u", p->ppi);
-    ui_input_set_end(&nm->ui.ppi, buf);
+    ui_input_setf(&nm->ui.w, "%u", p->w);
+    ui_input_setf(&nm->ui.h, "%u", p->h);
+    ui_input_setf(&nm->ui.ppi, "%u", p->ppi);
 }
 
 static void ux_new_map_sync_preset_from_fields(struct ux_new_map *nm)
@@ -177,9 +157,7 @@ static void ux_new_map_commit(struct ux_new_map *nm)
     ux_new_map_validate(nm, &g);
     if (!nm->valid) return;
 
-    const char *name_c = nullptr;
-    size_t name_len = ui_input_get_str(&nm->ui.name, &name_c);
-    struct str name = str_trim(make_str(name_c, name_len));
+    struct str name = ui_input_str(&nm->ui.name);
 
     struct map *m = map_alloc((struct map_opts) {
         .name = name,
@@ -293,13 +271,13 @@ static struct ux_new_map *ux_new_map_alloc(struct ux_editor *ed)
             .lbl_cell_in = ui_label(.text = "Cell Size (in)", .variant = ui_label_small),
             .name       = ui_input(.placeholder = "Map name...", .max_len = map_name_max, .id = "new_map_name"),
             .preset     = ui_dropdown(.id = "new_map_preset"),
-            .kind       = ui_dropdown(.items = ux_editor_kind_items, .len = array_len(ux_editor_kind_items), .id = "new_map_kind"),
+            .kind       = ui_dropdown(.items = ux_grid_kind_items, .len = array_len(ux_grid_kind_items), .id = "new_map_kind"),
             .w          = ui_input(.mono = true, .max_len = 8,  .id = "new_map_w"),
             .h          = ui_input(.mono = true, .max_len = 8,  .id = "new_map_h"),
             .ppi        = ui_input(.mono = true, .max_len = 8,  .id = "new_map_ppi"),
-            .cell_scale = ui_input(.mono = true, .max_len = 16, .id = "new_map_cell_scale"),
-            .unit       = ui_dropdown(.items = ux_editor_unit_items, .len = array_len(ux_editor_unit_items), .id = "new_map_unit"),
-            .cell_in    = ui_input(.mono = true, .max_len = 16, .id = "new_map_cell_in"),
+            .cell_scale = ui_input(.mono = true, .max_len = 24, .id = "new_map_cell_scale"),
+            .unit       = ui_dropdown(.items = ux_grid_unit_items, .len = array_len(ux_grid_unit_items), .id = "new_map_unit"),
+            .cell_in    = ui_input(.mono = true, .max_len = 24, .id = "new_map_cell_in"),
             .sep        = ui_sep(),
             .summary    = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_mono_sm, .id = "new_map_summary"),
             .cancel     = ui_button(.text = "Cancel", .id = "new_map_cancel"),
@@ -348,18 +326,12 @@ static void ux_new_map_open(struct ux_editor *ed)
     ui_color_close_popup();
 
     struct map_grid g = map_grid_from_defaults(&ed->defaults);
-    char buf[32] = {0};
     ui_input_set_end(&nm->ui.name, "Untitled");
-    snprintf(buf, sizeof(buf), "%u", g.w);
-    ui_input_set_end(&nm->ui.w, buf);
-    snprintf(buf, sizeof(buf), "%u", g.h);
-    ui_input_set_end(&nm->ui.h, buf);
-    snprintf(buf, sizeof(buf), "%u", g.ppi);
-    ui_input_set_end(&nm->ui.ppi, buf);
-    snprintf(buf, sizeof(buf), "%.4g", g.cell_scale);
-    ui_input_set_end(&nm->ui.cell_scale, buf);
-    snprintf(buf, sizeof(buf), "%.4g", g.cell_in);
-    ui_input_set_end(&nm->ui.cell_in, buf);
+    ui_input_setf(&nm->ui.w, "%u", g.w);
+    ui_input_setf(&nm->ui.h, "%u", g.h);
+    ui_input_setf(&nm->ui.ppi, "%u", g.ppi);
+    ui_input_setf(&nm->ui.cell_scale, "%.9g", g.cell_scale);
+    ui_input_setf(&nm->ui.cell_in, "%.9g", g.cell_in);
 
     (void) ui_dropdown_select(&nm->ui.kind, g.kind + 1U);
     (void) ui_dropdown_select(&nm->ui.unit, g.unit + 1U);

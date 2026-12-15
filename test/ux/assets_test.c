@@ -222,14 +222,16 @@ static void t_assets_toggle_and_isolation(void)
     expect_eq(ux_slot(ux_slot_right), ux_view_nil);
     expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("panel"))));
 
-    // Rail button toggles Assets on in ux_slot_right.
+    // Rail button toggles Assets on in ux_slot_right without stealing panel focus.
     ux_test_click_elem(test_loc_here(), ux_view_rail, "drawer_assets");
     expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    expect_null(ui_focus_panel());
     struct rect panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
     expect_gt(panel.w, 0);
     expect_gt(panel.h, 0);
     expect_eq(panel.x + panel.w, 1280);
 
+    ux_test_click_elem(test_loc_here(), ux_view_assets, "panel");
     struct ui_panel *ap = ui_focus_panel();
     require_not_null(ap);
     struct ui_tile_grid *grid = (struct ui_tile_grid *)
@@ -270,8 +272,10 @@ static void t_assets_toggle_and_isolation(void)
 
     ux_test_press_key('x', ev_mods_nil);
     expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    expect_null(ui_focus_panel());
 
     // Close X button hides panel and clears ux_slot_right.
+    ux_test_click_elem(test_loc_here(), ux_view_assets, "panel");
     ap = ui_focus_panel();
     require_not_null(ap);
     expect(rect_eq(ap->w.r, ux_elem_rect(ux_view_assets, str_lit("panel"))));

@@ -341,7 +341,7 @@ static void ux_assets_poll_cmds(struct ux_assets *ax)
     case ux_cmd_assets_libraries: { ux_assets_libs_open(ax); break; }
     case ux_cmd_assets_rescan:    { ux_assets_rescan(ax); break; }
     case ux_cmd_assets_favorite:  {
-        ux_assets_toggle_favorite(ax, ui_tile_grid_selected(&ax->ui.grid));
+        ux_assets_toggle_favorite(ax, ux_assets_selected());
         break;
     }
     default: { break; }
@@ -469,6 +469,9 @@ void ux_assets_set_context(struct str context, enum asset_kind default_kind)
     strbuf_set(&ax->context, context);
     ax->default_kind = (default_kind < asset_kind_len) ? default_kind : asset_kind_nil;
     ax->activated_asset = asset_id_nil;
+    ui_tile_grid_deselect(&ax->ui.grid);
+    ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
+    ax->last_scroll_y = 0;
 
     if (ax->db) {
         ux_assets_restore_ui_cfg(ax);

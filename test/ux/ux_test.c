@@ -558,7 +558,9 @@ static void ux_fuzz_write_xy(struct test_fuzz *fz, struct writer *w)
 static bool ux_fuzz_write_elem_pos(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
     static constexpr enum ux_view views[] = {
-        ux_view_rail, ux_view_status, ux_view_showcase, ux_view_light, ux_view_shortcuts,
+        ux_view_rail, ux_view_status, ux_view_editor, ux_view_tool,
+        ux_view_map, ux_view_scene, ux_view_history, ux_view_showcase,
+        ux_view_assets, ux_view_light, ux_view_shortcuts,
     };
 
     arr(struct { enum ux_view view; const char *id; }) targets = {0};
@@ -643,7 +645,10 @@ static void ux_fuzz_write_key(struct test_fuzz *fz, struct writer *w)
 static const char *ux_fuzz_pick_view(
         struct test_fuzz *fz, bool *is_rail, bool *is_status)
 {
-    static const char *const views[] = { "rail", "status", "showcase", "light", "shortcuts" };
+    static const char *const views[] = {
+        "rail", "status", "editor", "tool", "map", "scene", "history",
+        "showcase", "assets", "light", "shortcuts",
+    };
     size_t idx = test_fuzz_index(fz, array_len(views));
     *is_rail = (idx == 0);
     *is_status = (idx == 1);
@@ -967,10 +972,17 @@ static void ux_fuzz_check_focus_and_overlays(
     struct rect ed_menu_r = ux_elem_rect(ux_view_editor, str_lit("menu"));
     struct rect ax_menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
     struct rect cp_r = ux_elem_rect(ux_view_showcase, str_lit("color_popover"));
+    struct rect map_cp_r = ux_elem_rect(ux_view_map, str_lit("color_popover"));
+    struct rect map_menu_r = ux_elem_rect(ux_view_map, str_lit("menu"));
+    struct rect scn_cp_r = ux_elem_rect(ux_view_scene, str_lit("color_popover"));
+    struct rect scn_menu_r = ux_elem_rect(ux_view_scene, str_lit("menu"));
+    struct rect hist_menu_r = ux_elem_rect(ux_view_history, str_lit("menu"));
 
     bool any_popup = !rect_is_nil(menu_r) || !rect_is_nil(rail_menu_r) ||
         !rect_is_nil(st_menu_r) || !rect_is_nil(st_lvl_r) || !rect_is_nil(st_lay_r) ||
-        !rect_is_nil(ed_menu_r) || !rect_is_nil(ax_menu_r) || !rect_is_nil(cp_r);
+        !rect_is_nil(ed_menu_r) || !rect_is_nil(ax_menu_r) || !rect_is_nil(cp_r) ||
+        !rect_is_nil(map_cp_r) || !rect_is_nil(map_menu_r) ||
+        !rect_is_nil(scn_cp_r) || !rect_is_nil(scn_menu_r) || !rect_is_nil(hist_menu_r);
 
     if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r) ||
         !rect_is_nil(nm_modal_r) || !rect_is_nil(pr_modal_r) ||
@@ -1001,6 +1013,9 @@ static void ux_fuzz_check_focus_and_overlays(
 
     struct rect ax_panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
     struct rect tl_panel = ux_elem_rect(ux_view_tool, str_lit("panel"));
+    struct rect map_panel = ux_elem_rect(ux_view_map, str_lit("panel"));
+    struct rect scn_panel = ux_elem_rect(ux_view_scene, str_lit("panel"));
+    struct rect hist_panel = ux_elem_rect(ux_view_history, str_lit("panel"));
     const struct ui_panel *cp = ux_cursor_panel();
     if (cp) {
         expect(ui_widget_valid(&cp->w));
@@ -1008,13 +1023,18 @@ static void ux_fuzz_check_focus_and_overlays(
         expect(rect_contains(cp->w.r, ev_mouse_pos()));
         expect(rect_eq(cp->w.r, rail_panel) || rect_eq(cp->w.r, st_panel) ||
                rect_eq(cp->w.r, sc_panel) || rect_eq(cp->w.r, ax_panel) ||
-               rect_eq(cp->w.r, tl_panel));
+               rect_eq(cp->w.r, tl_panel) || rect_eq(cp->w.r, map_panel) ||
+               rect_eq(cp->w.r, scn_panel) || rect_eq(cp->w.r, hist_panel));
     }
     else {
         if (!rect_is_nil(rail_panel)) expect(!rect_contains(rail_panel, ev_mouse_pos()));
         if (!rect_is_nil(st_panel)) expect(!rect_contains(st_panel, ev_mouse_pos()));
         if (!rect_is_nil(sc_panel)) expect(!rect_contains(sc_panel, ev_mouse_pos()));
         if (!rect_is_nil(ax_panel)) expect(!rect_contains(ax_panel, ev_mouse_pos()));
+        if (!rect_is_nil(tl_panel)) expect(!rect_contains(tl_panel, ev_mouse_pos()));
+        if (!rect_is_nil(map_panel)) expect(!rect_contains(map_panel, ev_mouse_pos()));
+        if (!rect_is_nil(scn_panel)) expect(!rect_contains(scn_panel, ev_mouse_pos()));
+        if (!rect_is_nil(hist_panel)) expect(!rect_contains(hist_panel, ev_mouse_pos()));
     }
 
     test_scope_pop();
@@ -1214,6 +1234,7 @@ static void t_ux_fuzz(void)
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
         ux_reset();
+        ux_editor_reset_map(nullptr);
         ux_assets_set_db(nullptr);
         ev_inject_reset();
         ux_test_check_reset(test_loc_here());

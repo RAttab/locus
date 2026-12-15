@@ -65,7 +65,7 @@ Read only what your task requires:
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/map.md`](src/map.md) — Headless map domain module (`map/types`, square/hex `map/grid`, branching `map/history`, multi-level/layer `map/map` with per-level `bvh` & 4-edge resize, and `map/map_cfg` `(default-layers ...)`).
 - [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search, sharded WebP disk cache, and GPU LRU.
-- [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (toolbar, slots, S-expression automation scripts), `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, `?` shortcut modal, and status logging.
+- [`src/ux.md`](src/ux.md) — Concrete application views/interfaces (left icon rail, status bar, slots, S-expression automation scripts), `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, `?` shortcut modal, and status logging.
 - [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.
 - [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads & priority `worker_pool`.
 - [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `json`, `fs`, `mfile`/`mread`, `str`, `image`, `color`, `rng`, `err`.

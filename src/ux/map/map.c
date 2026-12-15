@@ -27,10 +27,11 @@ static bool ux_map_owns_menu(const struct ux_map *mp)
 
 static bool ux_map_parse_i32(struct ui_input *in, int32_t *out)
 {
-    const char *cs = nullptr;
-    size_t len = ui_input_get_str(in, &cs);
-    struct str s = str_trim(make_str(cs, len));
-    if (s.len > 1 && s.str[0] == '+') s = str_drop_head(s, 1);
+    struct str s = ui_input_str(in);
+    if (s.len > 1 && s.str[0] == '+') {
+        if (s.str[1] < '0' || s.str[1] > '9') return false;
+        s = str_drop_head(s, 1);
+    }
 
     int64_t val = 0;
     if (!str_parse_i64(s, &val) || val < INT32_MIN || val > INT32_MAX) return false;
@@ -38,18 +39,10 @@ static bool ux_map_parse_i32(struct ui_input *in, int32_t *out)
     return true;
 }
 
-static void ux_map_fmt_f64(struct ui_input *in, double val)
+static bool ux_map_grid_dim_ok(const struct map_grid *g)
 {
-    char buf[32] = {0};
-    snprintf(buf, sizeof(buf), "%.4g", val);
-    ui_input_set_end(in, buf);
-}
-
-static void ux_map_fmt_u32(struct ui_input *in, uint32_t val)
-{
-    char buf[32] = {0};
-    snprintf(buf, sizeof(buf), "%u", val);
-    ui_input_set_end(in, buf);
+    uint32_t pw = 0, ph = 0;
+    return map_grid_valid(g) && map_grid_pixel_dim(g, &pw, &ph);
 }
 
 static bool ux_map_read_resize(
@@ -82,8 +75,13 @@ static bool ux_map_read_resize(
     test.h = (uint32_t) nh;
     uint32_t px_w = 0, px_h = 0;
     if (!map_grid_valid(&test) || !map_grid_pixel_dim(&test, &px_w, &px_h)) {
+        double dw = round(((double) test.w * (double) test.ppi) * test.cell_in);
+        double dh = round(((double) test.h * (double) test.ppi) * test.cell_in);
+        const char *msg = (isfinite(dw) && isfinite(dh) && (dw < 1.0 || dh < 1.0))
+            ? "Pixel size < 1"
+            : "Pixel size exceeds 32768";
         mp->ui.resize_preview.s = &ui_st.label.error;
-        strbuf_set_cstr(ui_set(&mp->ui.resize_preview), "Pixel size exceeds 32768");
+        strbuf_set_cstr(ui_set(&mp->ui.resize_preview), msg);
         ui_widget_disable(&mp->ui.resize_apply);
         return false;
     }
@@ -130,20 +128,27 @@ static void ux_map_sync(struct ux_map *mp, bool force_inputs)
     (void) ux_map_read_resize(mp, g, nullptr, nullptr, nullptr, nullptr);
 
     (void) ui_dropdown_select(&mp->ui.grid_kind, (uint64_t) g->kind + 1U);
-    if (force_inputs || ui_focus_element() != &mp->ui.ppi.w)
-        ux_map_fmt_u32(&mp->ui.ppi, g->ppi);
-    if (force_inputs || ui_focus_element() != &mp->ui.cell_scale.w)
-        ux_map_fmt_f64(&mp->ui.cell_scale, g->cell_scale);
+    if (force_inputs || ui_focus_element() != &mp->ui.ppi.w) {
+        ui_input_setf(&mp->ui.ppi, "%u", g->ppi);
+        strbuf_set(&mp->last_ppi, ui_input_str(&mp->ui.ppi));
+    }
+    if (force_inputs || ui_focus_element() != &mp->ui.cell_scale.w) {
+        ui_input_setf(&mp->ui.cell_scale, "%.9g", g->cell_scale);
+        strbuf_set(&mp->last_scale, ui_input_str(&mp->ui.cell_scale));
+    }
     (void) ui_dropdown_select(&mp->ui.unit, (uint64_t) g->unit + 1U);
 
-    if (force_inputs || ui_focus_element() != &mp->ui.cell_in.w)
-        ux_map_fmt_f64(&mp->ui.cell_in, g->cell_in);
+    if (force_inputs || ui_focus_element() != &mp->ui.cell_in.w) {
+        ui_input_setf(&mp->ui.cell_in, "%.9g", g->cell_in);
+        strbuf_set(&mp->last_cell_in, ui_input_str(&mp->ui.cell_in));
+    }
     ui_button_set_checked(&mp->ui.cell_in_1, fabs(g->cell_in - 1.0) < 1e-6);
     ui_button_set_checked(&mp->ui.cell_in_half, fabs(g->cell_in - 0.5) < 1e-6);
 
     (void) ui_dropdown_select(&mp->ui.line_style, (uint64_t) g->line + 1U);
     ui_checkbox_set_checked(&mp->ui.grid_visible, g->visible);
-    ui_color_set(&mp->ui.grid_color, g->color);
+    if (!ui_color_is_open(&mp->ui.grid_color))
+        ui_color_set(&mp->ui.grid_color, g->color);
 
     (void) ui_dropdown_select(&mp->ui.snap_div, (uint64_t) g->snap_div);
     ui_checkbox_set_checked(&mp->ui.hex_center, (g->hex_snap & map_hex_snap_center) != 0);
@@ -167,15 +172,9 @@ static void ux_map_commit_name(struct ux_map *mp)
     const struct map *m = ux_editor_map();
     if (!m) return;
 
-    const char *cs = nullptr;
-    size_t len = ui_input_get_str(&mp->ui.name, &cs);
-    struct str trimmed = str_trim(make_str(cs, len));
-    if (!ux_editor_set_map_name(trimmed))
-        ui_input_set_end_str(&mp->ui.name, strbuf_str(&m->name));
-    else {
-        mp->self_commit = true;
-        ui_input_set_end_str(&mp->ui.name, strbuf_str(&m->name));
-    }
+    struct str trimmed = ui_input_str(&mp->ui.name);
+    if (ux_editor_set_map_name(trimmed)) mp->self_commit = true;
+    ui_input_set_end_str(&mp->ui.name, strbuf_str(&m->name));
 }
 
 static void ux_map_event_map_and_resize(struct ux_map *mp)
@@ -219,53 +218,90 @@ static void ux_map_commit_grid(
         mp->was_capturing = true;
 }
 
+static bool ux_map_apply_cell_in_preset(
+        struct ux_map *mp, const struct map *m, struct map_grid *g, double val)
+{
+    struct map_grid test = *g;
+    test.cell_in = val;
+    if (!ux_map_grid_dim_ok(&test)) return false;
+
+    ux_editor_coalesce_break();
+    *g = test;
+    ux_map_commit_grid(mp, g, 0);
+    if (ui_focus_element() == &mp->ui.cell_in.w)
+        ui_focus_clear(&mp->ui.cell_in);
+    mp->prev_foc_cell_in = false;
+    ui_input_setf(&mp->ui.cell_in, "%.9g", m->grid.cell_in);
+    strbuf_set(&mp->last_cell_in, ui_input_str(&mp->ui.cell_in));
+    return true;
+}
+
 static void ux_map_event_grid_inputs(
-        struct ux_map *mp, const struct map *m, struct map_grid *g)
+        struct ux_map *mp, const struct map *m, struct map_grid *g, bool skip_cell_in)
 {
     bool sub_ppi = ui_input_event(&mp->ui.ppi);
     bool foc_ppi = (ui_focus_element() == &mp->ui.ppi.w);
-    if (foc_ppi || sub_ppi || mp->prev_foc_ppi) {
+    struct str cur_ppi = ui_input_str(&mp->ui.ppi);
+    if (!str_eq(cur_ppi, strbuf_str(&mp->last_ppi)) && (foc_ppi || sub_ppi || mp->prev_foc_ppi)) {
         uint64_t ppi = 0;
         if (ui_input_get_u64(&mp->ui.ppi, &ppi) &&
             ppi >= map_grid_min_ppi && ppi <= map_grid_max_ppi)
         {
-            g->ppi = (uint32_t) ppi;
-            ux_map_commit_grid(mp, g, ux_map_ckey_ppi);
+            struct map_grid test = *g;
+            test.ppi = (uint32_t) ppi;
+            if (ux_map_grid_dim_ok(&test)) {
+                *g = test;
+                ux_map_commit_grid(mp, g, ux_map_ckey_ppi);
+                strbuf_set(&mp->last_ppi, cur_ppi);
+            }
         }
-        if (sub_ppi || (mp->prev_foc_ppi && !foc_ppi)) {
-            ux_editor_coalesce_break();
-            ux_map_fmt_u32(&mp->ui.ppi, m->grid.ppi);
-        }
+    }
+    if (sub_ppi || (mp->prev_foc_ppi && !foc_ppi)) {
+        ux_editor_coalesce_break();
+        ui_input_setf(&mp->ui.ppi, "%u", m->grid.ppi);
+        strbuf_set(&mp->last_ppi, ui_input_str(&mp->ui.ppi));
     }
     mp->prev_foc_ppi = foc_ppi;
 
     bool sub_scale = ui_input_event(&mp->ui.cell_scale);
     bool foc_scale = (ui_focus_element() == &mp->ui.cell_scale.w);
-    if (foc_scale || sub_scale || mp->prev_foc_scale) {
+    struct str cur_scale = ui_input_str(&mp->ui.cell_scale);
+    if (!str_eq(cur_scale, strbuf_str(&mp->last_scale)) && (foc_scale || sub_scale || mp->prev_foc_scale)) {
         double scale = 0.0;
         if (ui_input_get_f64(&mp->ui.cell_scale, &scale) && f64_is_pos(scale)) {
             g->cell_scale = scale;
             ux_map_commit_grid(mp, g, ux_map_ckey_scale);
+            strbuf_set(&mp->last_scale, cur_scale);
         }
-        if (sub_scale || (mp->prev_foc_scale && !foc_scale)) {
-            ux_editor_coalesce_break();
-            ux_map_fmt_f64(&mp->ui.cell_scale, m->grid.cell_scale);
-        }
+    }
+    if (sub_scale || (mp->prev_foc_scale && !foc_scale)) {
+        ux_editor_coalesce_break();
+        ui_input_setf(&mp->ui.cell_scale, "%.9g", m->grid.cell_scale);
+        strbuf_set(&mp->last_scale, ui_input_str(&mp->ui.cell_scale));
     }
     mp->prev_foc_scale = foc_scale;
 
+    if (skip_cell_in) return;
+
     bool sub_in = ui_input_event(&mp->ui.cell_in);
     bool foc_in = (ui_focus_element() == &mp->ui.cell_in.w);
-    if (foc_in || sub_in || mp->prev_foc_cell_in) {
+    struct str cur_in = ui_input_str(&mp->ui.cell_in);
+    if (!str_eq(cur_in, strbuf_str(&mp->last_cell_in)) && (foc_in || sub_in || mp->prev_foc_cell_in)) {
         double cin = 0.0;
         if (ui_input_get_f64(&mp->ui.cell_in, &cin) && f64_is_pos(cin)) {
-            g->cell_in = cin;
-            ux_map_commit_grid(mp, g, ux_map_ckey_cell_in);
+            struct map_grid test = *g;
+            test.cell_in = cin;
+            if (ux_map_grid_dim_ok(&test)) {
+                *g = test;
+                ux_map_commit_grid(mp, g, ux_map_ckey_cell_in);
+                strbuf_set(&mp->last_cell_in, cur_in);
+            }
         }
-        if (sub_in || (mp->prev_foc_cell_in && !foc_in)) {
-            ux_editor_coalesce_break();
-            ux_map_fmt_f64(&mp->ui.cell_in, m->grid.cell_in);
-        }
+    }
+    if (sub_in || (mp->prev_foc_cell_in && !foc_in)) {
+        ux_editor_coalesce_break();
+        ui_input_setf(&mp->ui.cell_in, "%.9g", m->grid.cell_in);
+        strbuf_set(&mp->last_cell_in, ui_input_str(&mp->ui.cell_in));
     }
     mp->prev_foc_cell_in = foc_in;
 }
@@ -275,6 +311,7 @@ static void ux_map_event_grid(struct ux_map *mp)
     const struct map *m = ux_editor_map();
     if (!m) return;
     struct map_grid g = m->grid;
+    bool preset_clicked = false;
 
     if (ui_dropdown_event(&mp->ui.grid_kind)) {
         uint64_t id = ui_dropdown_selected(&mp->ui.grid_kind);
@@ -290,14 +327,10 @@ static void ux_map_event_grid(struct ux_map *mp)
             ux_map_commit_grid(mp, &g, 0);
         }
     }
-    if (ui_button_event(&mp->ui.cell_in_1)) {
-        g.cell_in = 1.0;
-        ux_map_commit_grid(mp, &g, 0);
-    }
-    if (ui_button_event(&mp->ui.cell_in_half)) {
-        g.cell_in = 0.5;
-        ux_map_commit_grid(mp, &g, 0);
-    }
+    if (ui_button_event(&mp->ui.cell_in_1))
+        preset_clicked |= ux_map_apply_cell_in_preset(mp, m, &g, 1.0);
+    if (ui_button_event(&mp->ui.cell_in_half))
+        preset_clicked |= ux_map_apply_cell_in_preset(mp, m, &g, 0.5);
     if (ui_dropdown_event(&mp->ui.line_style)) {
         uint64_t id = ui_dropdown_selected(&mp->ui.line_style);
         if (id > 0 && id <= map_grid_line_len) {
@@ -334,7 +367,7 @@ static void ux_map_event_grid(struct ux_map *mp)
     }
 
     g = m->grid;
-    ux_map_event_grid_inputs(mp, m, &g);
+    ux_map_event_grid_inputs(mp, m, &g, preset_clicked);
 
     if (mp->was_capturing && !ui_capture_any() && !ui_color_is_open(&mp->ui.grid_color)) {
         ux_editor_coalesce_break();
@@ -384,6 +417,9 @@ static void ux_map_free(void *state)
     struct ux_map *mp = state;
     if (ux_map_owns_menu(mp)) ui_menu_close_popup();
     if (ui_color_is_open(&mp->ui.grid_color)) ui_color_close_popup();
+    strbuf_free(&mp->last_ppi);
+    strbuf_free(&mp->last_scale);
+    strbuf_free(&mp->last_cell_in);
     ui_panel_free(mp->ui.panel);
     mem_free(mp);
 }
@@ -433,11 +469,7 @@ static struct rect ux_map_elem(void *state, struct str elem)
     const struct ux_map *mp = state;
     if (str_eq(elem, str_lit("color_swatch"))) {
         const struct ui_color *c = &mp->ui.grid_color;
-        struct rect r = ui_color_swatch_rect(c);
-        if (rect_is_nil(r)) return rect_nil();
-        return (c->w.node != ui_node_nil)
-            ? ui_node_clip_rect(&mp->ui.panel->layout, c->w.node, r)
-            : r;
+        return rect_intersect(ui_color_swatch_rect(c), ui_widget_visible_rect(&c->w));
     }
     if (str_eq(elem, str_lit("color_popover")))
         return ui_color_is_open(&mp->ui.grid_color) ? ui_color_popover_rect() : rect_nil();

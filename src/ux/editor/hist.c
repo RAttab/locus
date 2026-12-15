@@ -54,19 +54,6 @@ static bool ux_editor_grid_eq(const struct map_grid *a, const struct map_grid *b
         && rgba_eq(a->color, b->color);
 }
 
-static struct map_layer ux_editor_clone_layer(const struct map_layer *src)
-{
-    return (struct map_layer) {
-        .id = src->id,
-        .name = strbuf_clone(&src->name),
-        .shadow_h = src->shadow_h,
-        .slot = src->slot,
-        .visible = src->visible,
-        .locked = src->locked,
-        .printable = src->printable,
-    };
-}
-
 static map_id ux_editor_find_slot_owner(const struct map_level *lvl, uint8_t slot, map_id skip_id)
 {
     if (!slot) return map_id_nil;
@@ -322,7 +309,7 @@ static size_t ux_hist_level_size(const void *raw)
 {
     const struct ux_hist_level_op *c = raw;
     return sizeof(*c) + c->name.cap
-        + (c->has_saved ? c->saved.layers.len * sizeof(struct map_layer) : 0);
+        + (c->has_saved ? c->saved.layers.len * sizeof(*c->saved.layers.v) : 0);
 }
 
 static const struct hist_ops ux_hist_level_ops = {
@@ -356,10 +343,7 @@ bool ux_editor_del_level(map_id level_id)
 
     struct ux_hist_level_op *c = mem_alloc_t(c);
     *c = (struct ux_hist_level_op) { .is_del = true, .level_id = level_id };
-    if (!ux_editor_push_hist(ed, &ux_hist_level_ops, c, str_lit("Delete Level"), 0, sizeof(*c)))
-        return false;
-    if (ed->picking_level_bg == level_id) ed->picking_level_bg = map_id_nil;
-    return true;
+    return ux_editor_push_hist(ed, &ux_hist_level_ops, c, str_lit("Delete Level"), 0, sizeof(*c));
 }
 
 struct ux_hist_move { map_id id; size_t from_ix, to_ix; };

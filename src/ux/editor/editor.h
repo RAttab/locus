@@ -55,7 +55,6 @@ uint32_t ux_editor_view_gen(void);
 // -----------------------------------------------------------------------------
 
 enum ux_tool ux_editor_tool(void);
-struct str ux_editor_tool_label(enum ux_tool);
 bool ux_editor_tool_is_asset_backed(enum ux_tool);
 void ux_editor_set_tool(enum ux_tool, bool from_rail_click);
 void ux_editor_toggle_left_drawer(enum ux_view drawer_view);
@@ -64,6 +63,7 @@ void ux_editor_notify_view_hidden(enum ux_view drawer_view);
 enum ux_assets_pin ux_editor_assets_pin(void);
 
 void ux_editor_begin_level_bg_pick(map_id level_id);
+void ux_editor_cancel_level_bg_pick(void);
 map_id ux_editor_picking_level_bg(void);
 
 

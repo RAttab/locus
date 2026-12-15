@@ -32,7 +32,7 @@ static bool ux_hist_layer_apply(void *raw, void *doc)
         c->at_ix = map_layer_index(lvl, c->layer_id);
         c->prev_active = lvl->active_layer;
         map_layer_free(&c->saved);
-        c->saved = ux_editor_clone_layer(l);
+        c->saved = map_layer_clone(l);
         c->has_saved = true;
         return map_del_layer(m, c->layer_id);
     }
@@ -76,7 +76,7 @@ static bool ux_hist_layer_revert(void *raw, void *doc)
     if (!l) return false;
     c->at_ix = map_layer_index(lvl, c->layer_id);
     map_layer_free(&c->saved);
-    c->saved = ux_editor_clone_layer(l);
+    c->saved = map_layer_clone(l);
     c->has_saved = true;
     if (!map_del_layer(m, c->layer_id)) return false;
     if (c->displaced_id) (void) map_layer_set_slot(m, c->displaced_id, c->displaced_slot);

@@ -134,14 +134,8 @@ static void ux_prefs_load_layer_fields(struct ux_prefs *pr)
     ui_checkbox_set_checked(&pr->ui.layer_inf, inf);
     ui_widget_disabled(&pr->ui.layer_h, inf);
 
-    if (inf) {
-        ui_input_set_end(&pr->ui.layer_h, "");
-    }
-    else {
-        char buf[32] = {0};
-        snprintf(buf, sizeof(buf), "%.4g", d->shadow_h);
-        ui_input_set_end(&pr->ui.layer_h, buf);
-    }
+    if (inf) ui_input_set_end(&pr->ui.layer_h, "");
+    else ui_input_setf(&pr->ui.layer_h, "%.9g", d->shadow_h);
 
     (void) ui_dropdown_select(&pr->ui.layer_slot, (uint64_t) d->slot + 1U);
     ui_checkbox_set_checked(&pr->ui.layer_print, d->printable);
@@ -251,15 +245,11 @@ static void ux_prefs_move_layer(struct ux_prefs *pr, int dir)
 {
     size_t n = pr->draft_layers.len;
     if (dir > 0 && pr->sel_ix + 1U < n) {
-        struct map_layer_def tmp = pr->draft_layers.v[pr->sel_ix];
-        pr->draft_layers.v[pr->sel_ix] = pr->draft_layers.v[pr->sel_ix + 1U];
-        pr->draft_layers.v[pr->sel_ix + 1U] = tmp;
+        arr_move(&pr->draft_layers, pr->sel_ix, pr->sel_ix + 1U);
         pr->sel_ix++;
     }
     else if (dir < 0 && pr->sel_ix > 0) {
-        struct map_layer_def tmp = pr->draft_layers.v[pr->sel_ix];
-        pr->draft_layers.v[pr->sel_ix] = pr->draft_layers.v[pr->sel_ix - 1U];
-        pr->draft_layers.v[pr->sel_ix - 1U] = tmp;
+        arr_move(&pr->draft_layers, pr->sel_ix, pr->sel_ix - 1U);
         pr->sel_ix--;
     }
     ux_prefs_rebuild_list(pr);
@@ -274,9 +264,7 @@ static void ux_prefs_event_layer_fields(struct ux_prefs *pr)
     bool list_dirty = false;
 
     (void) ui_input_event(&pr->ui.layer_name);
-    const char *nc = nullptr;
-    size_t nl = ui_input_get_str(&pr->ui.layer_name, &nc);
-    struct str nstr = str_trim(make_str(nc, nl));
+    struct str nstr = ui_input_str(&pr->ui.layer_name);
     if (!str_eq(strbuf_str(&d->name), nstr)) {
         strbuf_set(&d->name, str_utf8_trunc(nstr, map_name_max));
         list_dirty = true;
@@ -472,10 +460,10 @@ static struct ux_prefs *ux_prefs_alloc(struct ux_editor *ed)
             .lbl_scale   = ui_label(.text = "Cell Scale",     .variant = ui_label_small),
             .lbl_cell_in = ui_label(.text = "Cell Size (in)", .variant = ui_label_small),
             .lbl_ppi     = ui_label(.text = "Default PPI",    .variant = ui_label_small),
-            .kind        = ui_dropdown(.items = ux_editor_kind_items, .len = array_len(ux_editor_kind_items), .id = "prefs_kind"),
-            .unit        = ui_dropdown(.items = ux_editor_unit_items, .len = array_len(ux_editor_unit_items), .id = "prefs_unit"),
-            .cell_scale  = ui_input(.mono = true, .max_len = 16, .id = "prefs_cell_scale"),
-            .cell_in     = ui_input(.mono = true, .max_len = 16, .id = "prefs_cell_in"),
+            .kind        = ui_dropdown(.items = ux_grid_kind_items, .len = array_len(ux_grid_kind_items), .id = "prefs_kind"),
+            .unit        = ui_dropdown(.items = ux_grid_unit_items, .len = array_len(ux_grid_unit_items), .id = "prefs_unit"),
+            .cell_scale  = ui_input(.mono = true, .max_len = 24, .id = "prefs_cell_scale"),
+            .cell_in     = ui_input(.mono = true, .max_len = 24, .id = "prefs_cell_in"),
             .ppi         = ui_input(.mono = true, .max_len = 8,  .id = "prefs_ppi"),
             .add         = ui_button(.text = "Add", .icon = icon_plus, .id = "prefs_layer_add", .tooltip = "Add default layer"),
             .del         = ui_button(.text = "Remove", .icon = icon_trash, .id = "prefs_layer_del", .tooltip = "Remove selected layer"),
@@ -487,7 +475,7 @@ static struct ux_prefs *ux_prefs_alloc(struct ux_editor *ed)
             .lbl_lh      = ui_label(.text = "Shadow Height", .variant = ui_label_small),
             .lbl_lslot   = ui_label(.text = "Shortcut Slot", .variant = ui_label_small),
             .layer_name  = ui_input(.max_len = map_name_max, .id = "prefs_layer_name"),
-            .layer_h     = ui_input(.mono = true, .max_len = 16, .id = "prefs_layer_height"),
+            .layer_h     = ui_input(.mono = true, .max_len = 24, .id = "prefs_layer_height"),
             .layer_inf   = ui_checkbox(.text = "\xe2\x88\x9e (Infinite)", .id = "prefs_layer_inf"),
             .layer_slot  = ui_dropdown(.items = ux_prefs_slot_items, .len = array_len(ux_prefs_slot_items), .id = "prefs_layer_slot"),
             .layer_print = ui_checkbox(.text = "Printable", .id = "prefs_layer_printable"),
@@ -537,13 +525,9 @@ static void ux_prefs_open(struct ux_editor *ed)
     const struct map_defaults_cfg *d = &ed->defaults;
     (void) ui_dropdown_select(&pr->ui.kind, (uint64_t) d->kind + 1U);
     (void) ui_dropdown_select(&pr->ui.unit, (uint64_t) d->unit + 1U);
-    char buf[32] = {0};
-    snprintf(buf, sizeof(buf), "%.4g", d->cell_scale);
-    ui_input_set_end(&pr->ui.cell_scale, buf);
-    snprintf(buf, sizeof(buf), "%.4g", d->cell_in);
-    ui_input_set_end(&pr->ui.cell_in, buf);
-    snprintf(buf, sizeof(buf), "%u", d->ppi);
-    ui_input_set_end(&pr->ui.ppi, buf);
+    ui_input_setf(&pr->ui.cell_scale, "%.9g", d->cell_scale);
+    ui_input_setf(&pr->ui.cell_in, "%.9g", d->cell_in);
+    ui_input_setf(&pr->ui.ppi, "%u", d->ppi);
 
     map_layer_def_arr_copy(&pr->draft_layers, &ed->default_layers);
     pr->sel_ix = pr->draft_layers.len ? (pr->draft_layers.len - 1U) : 0;

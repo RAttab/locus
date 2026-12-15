@@ -46,39 +46,19 @@ static struct pt ux_editor_world_to_screen_pt(const struct ux_editor *ed, struct
             cy + (world.y - ed->cam.center.y) * s);
 }
 
+static double ux_editor_clamp_screen_coord(double v)
+{
+    if (isnan(v)) return 0.0;
+    if (isinf(v)) return signbit(v) ? -1e9 : 1e9;
+    return locus_bound(v, -1e9, 1e9);
+}
+
 static struct pos ux_editor_world_to_screen(const struct ux_editor *ed, struct pt world)
 {
     struct pt sp = ux_editor_world_to_screen_pt(ed, world);
-    double x = locus_bound(sp.x, -1e9, 1e9);
-    double y = locus_bound(sp.y, -1e9, 1e9);
+    double x = ux_editor_clamp_screen_coord(sp.x);
+    double y = ux_editor_clamp_screen_coord(sp.y);
     return make_pos((unit) llround(x), (unit) llround(y));
-}
-
-static void ux_editor_sync_scopes(const struct ux_editor *ed)
-{
-    if (!ui_scope_is_active(ux_scope_editor)) return;
-    ui_scope_set_mode(ux_editor_tools[ed->tool].scope);
-    if (ed->ruler) ui_scope_push(ux_scope_editor_ruler);
-}
-
-static void ux_editor_sync_title(struct ux_editor *ed)
-{
-    if (!ed || !ed->map) return;
-
-    const struct map_level *lvl = map_active_level_c(ed->map);
-    struct str map_name = strbuf_str(&ed->map->name);
-    struct str lvl_name = lvl ? strbuf_str(&lvl->name) : str_lit("Level 1");
-    const char *dirty_mark = ux_editor_dirty() ? " *" : "";
-
-    locus_cleanup(strbuf_free) struct strbuf next = {0};
-    strbuf_setf(&next, "%.*s%s \xe2\x80\x94 %.*s \xe2\x80\x94 Locus",
-            str_fmt(map_name), dirty_mark, str_fmt(lvl_name));
-
-    if (!ed->title_init || !str_eq(strbuf_str(&next), strbuf_str(&ed->title_cache))) {
-        strbuf_set(&ed->title_cache, strbuf_str(&next));
-        ed->title_init = true;
-        engine_set_title(strbuf_cstr(&ed->title_cache));
-    }
 }
 
 
@@ -302,12 +282,19 @@ static void ux_editor_poll_cmds(struct ux_editor *ed)
     }
 }
 
+static bool ux_editor_space_pan_allowed(void)
+{
+    return ev_space_down() && !ui_focus_is_text_input() && !ui_overlay_active();
+}
+
 static void ux_editor_update_keys(struct ux_editor *ed)
 {
+    (void) ed;
+    if (ui_focus_is_text_input() || ui_overlay_active()) return;
+    if (ux_point_occluded(ev_mouse_pos())) return;
+
     ev_foreach_key(ev) {
-        if (ev->c != ev_key_space) continue;
-        if (ev->state == ev_state_up) ed->space_down = false;
-        else if (!ui_focus_is_text_input() && !ui_overlay_active()) ed->space_down = true;
+        if (ev->c == ev_key_space) ev_consume_key(ev);
     }
 }
 
@@ -336,8 +323,9 @@ static void ux_editor_handle_buttons(struct ux_editor *ed, struct rect area)
                 ev_consume_button(ev);
             }
             else if (ev->button == ev_button_left) {
+                bool space_pan = ux_editor_space_pan_allowed();
                 ui_focus_reset();
-                if (ed->space_down) {
+                if (space_pan) {
                     ed->pan = (typeof(ed->pan)) {
                         .pending = true, .btn = ev_button_left,
                         .start_px = mp, .start_center = ed->cam.center,
@@ -375,7 +363,8 @@ static void ux_editor_update_drags(struct ux_editor *ed)
     struct pos mp = ev_mouse_pos();
 
     if (ed->pan.pending || ed->pan.active) {
-        if (!ev_button_down(ed->pan.btn)) {
+        bool space_lost = (ed->pan.btn == ev_button_left) && !ux_editor_space_pan_allowed();
+        if (!ev_button_down(ed->pan.btn) || space_lost) {
             ed->pan.pending = false;
             ed->pan.active = false;
         }

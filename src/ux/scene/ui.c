@@ -39,11 +39,11 @@ struct ux_scene
     uint32_t last_map_gen;
     uint32_t last_view_gen;
     bool self_commit;
-    bool prev_foc_lvl_name;
-    bool prev_foc_lyr_name;
-    bool cap_bg_scale;
-    bool cap_bg_tint;
-    bool cap_lyr_h;
+    bool was_capturing;
+    map_id foc_lvl_id;
+    map_id foc_lyr_id;
+    map_id last_lvl_id;
+    map_id last_lyr_id;
     struct strbuf filter_last;
 
     ui_node node_bg_tex;

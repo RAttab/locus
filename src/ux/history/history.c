@@ -25,7 +25,11 @@ static void ux_history_sync_bookmarks(struct ux_history *hi, const struct hist_t
 
     unit prev_off = hi->ui.bookmarks.scroll.y.off;
     ui_list_clear(&hi->ui.bookmarks);
-    if (!count) return;
+    if (!count) {
+        ui_list_deselect(&hi->ui.bookmarks);
+        ui_scroll_to(&hi->ui.bookmarks.scroll, 0, 0);
+        return;
+    }
 
     hist_id cur = hist_current(h);
     uint64_t sel_id = 0;
@@ -69,9 +73,7 @@ static void ux_history_commit_bookmark(struct ux_history *hi)
     struct hist_tree *h = ux_editor_hist();
     if (!h) return;
 
-    const char *cs = nullptr;
-    size_t len = ui_input_get_str(&hi->ui.bm_input, &cs);
-    struct str name = str_trim(make_str(cs, len));
+    struct str name = ui_input_str(&hi->ui.bm_input);
     if (!name.len) {
         ui_input_focus(&hi->ui.bm_input);
         return;
@@ -135,7 +137,6 @@ void ux_history_focus_bookmark(void)
     struct ux_history *hi = ux_state(ux_view_history);
     if (!hi) return;
     hi->bm_target = hist_id_nil;
-    hi->pending_bm_focus = true;
     ui_input_focus(&hi->ui.bm_input);
     ui_input_select_all(&hi->ui.bm_input);
 }
@@ -186,11 +187,6 @@ static void ux_history_show(void *state)
 {
     struct ux_history *hi = state;
     ux_history_sync(hi);
-    if (hi->pending_bm_focus) {
-        hi->pending_bm_focus = false;
-        ui_input_focus(&hi->ui.bm_input);
-        ui_input_select_all(&hi->ui.bm_input);
-    }
 }
 
 static void ux_history_hide(void *state)
@@ -199,7 +195,6 @@ static void ux_history_hide(void *state)
     if (ui_menu_is_open(hi)) ui_menu_close_popup();
     ui_widget_deactivate(&hi->graph.scroll.w);
     hi->bm_target = hist_id_nil;
-    hi->pending_bm_focus = false;
 }
 
 static void ux_history_event(void *state)
@@ -208,13 +203,12 @@ static void ux_history_event(void *state)
     if (hi->last_hist_gen != ux_editor_hist_gen())
         ux_history_sync(hi);
 
-    if (ui_cmd_poll(ux_cmd_history_bookmark)) {
-        hi->bm_target = hist_id_nil;
-        ui_input_focus(&hi->ui.bm_input);
-        ui_input_select_all(&hi->ui.bm_input);
-    }
+    if (ui_cmd_poll(ux_cmd_history_bookmark))
+        ux_history_focus_bookmark();
 
     ux_history_poll_menu(hi);
+    bool bm_stale = (hi->last_hist_gen != ux_editor_hist_gen());
+    if (bm_stale) ux_history_sync(hi);
 
     if (ui_button_event(&hi->ui.undo)) ux_editor_undo();
     if (ui_button_event(&hi->ui.redo)) ux_editor_redo();
@@ -223,17 +217,20 @@ static void ux_history_event(void *state)
     if (sub_bm || ui_button_event(&hi->ui.bm_add))
         ux_history_commit_bookmark(hi);
 
-    (void) ui_section_event(&hi->ui.bm_sec);
+    if (hi->last_hist_gen != ux_editor_hist_gen()) {
+        ux_history_sync(hi);
+        bm_stale = true;
+    }
 
     uint64_t sel_bm = ui_list_event(&hi->ui.bookmarks);
     uint64_t del_bm = ui_list_icon_right_id(&hi->ui.bookmarks);
     const struct hist_tree *h = ux_editor_hist();
-    if (h && del_bm > 0) {
+    if (!bm_stale && h && del_bm > 0) {
         struct hist_bookmark bm = {0};
         if (hist_bookmark_at(h, (size_t) (del_bm - 1U), &bm))
             ux_editor_del_bookmark(bm.name);
     }
-    else if (h && sel_bm > 0) {
+    else if (!bm_stale && h && sel_bm > 0) {
         struct hist_bookmark bm = {0};
         if (hist_bookmark_at(h, (size_t) (sel_bm - 1U), &bm))
             ux_editor_jump_hist(bm.node_id);

@@ -49,7 +49,6 @@ struct ux_hist_graph
 struct ux_history
 {
     uint32_t last_hist_gen;
-    bool pending_bm_focus;
     hist_id bm_target;
     hist_id ctx_node;
 

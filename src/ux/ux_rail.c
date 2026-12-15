@@ -243,8 +243,7 @@ static void ux_rail_apply_compact(struct ux_rail *rail, unit btn_h, unit gap)
 
     struct ui_layout_tree *tree = &rail->ui.panel->layout;
     if (gap != rail->cur_gap && rail->col_node != ui_node_nil) {
-        tree->nodes.v[rail->col_node].box.gap = gap;
-        ui_layout_tree_dirty(tree);
+        ui_node_set_gap(tree, rail->col_node, gap);
         rail->cur_gap = gap;
     }
 
@@ -292,10 +291,8 @@ static void ux_rail_event(void *state)
         ux_rail_open_menu(rail);
 
     for (size_t i = 0; i < ux_tool_len; ++i) {
-        if (ui_button_event(&rail->ui.tools[i])) {
-            ui_focus_reset();
+        if (ui_button_event(&rail->ui.tools[i]))
             ux_editor_set_tool((enum ux_tool) i, true);
-        }
     }
 
     for (size_t i = 0; i < ux_rail_drawer_len; ++i) {

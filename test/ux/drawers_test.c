@@ -59,9 +59,11 @@ static void t_drawers_map_grid_and_resize(void)
     ux_test_press_key('m', ev_mods_nil);
     engine_step();
     expect_eq(ux_slot(ux_slot_left), ux_view_map);
+    expect_null(ui_focus_panel());
 
     struct map *m = ux_editor_map();
     require_not_null(m);
+    ux_test_click_elem(test_loc_here(), ux_view_map, "panel");
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
 
@@ -183,9 +185,11 @@ static void t_drawers_scene_levels_and_layers(void)
     ux_test_press_key('y', ev_mods_nil);
     engine_step();
     expect_eq(ux_slot(ux_slot_left), ux_view_scene);
+    expect_null(ui_focus_panel());
 
     struct map *m = ux_editor_map();
     require_not_null(m);
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "panel");
     struct ui_panel *sp = ui_focus_panel();
     require_not_null(sp);
 
@@ -357,7 +361,9 @@ static void t_drawers_history_branching_and_bookmarks(void)
     ux_test_press_key('h', ev_mods_nil);
     engine_step();
     expect_eq(ux_slot(ux_slot_left), ux_view_history);
+    expect_null(ui_focus_panel());
 
+    ux_test_click_elem(test_loc_here(), ux_view_history, "panel");
     struct ui_panel *hp = ui_focus_panel();
     require_not_null(hp);
     struct ui_input *bm_in = (struct ui_input *) ui_layout_find_id(&hp->layout, str_lit("hist_bm_input"));
@@ -497,6 +503,285 @@ static void t_drawers_headless_render_smoke(void)
 
 
 // -----------------------------------------------------------------------------
+// regression tests (Pass-1b)
+// -----------------------------------------------------------------------------
+
+static void drawers_click_pos(struct pos p)
+{
+    ev_inject_mouse(p, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+}
+
+static void t_drawers_map_regressions(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    ux_test_press_key('m', ev_mods_nil);
+    engine_step();
+    ux_test_click_elem(test_loc_here(), ux_view_map, "panel");
+    struct ui_panel *mp = ui_focus_panel();
+    require_not_null(mp);
+    struct map *m = ux_editor_map();
+    struct hist_tree *h = ux_editor_hist();
+    require_not_null(m);
+    require_not_null(h);
+
+    struct ui_input *in_cell_in = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("map_cell_in"));
+    struct ui_input *in_scale = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("map_cell_scale"));
+    struct ui_input *in_ppi = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("map_ppi"));
+    struct ui_button *btn_apply = (struct ui_button *) ui_layout_find_id(&mp->layout, str_lit("map_resize_apply"));
+    struct ui_label *lbl_prev = (struct ui_label *) ui_layout_find_id(&mp->layout, str_lit("map_resize_preview"));
+    require_not_null(in_cell_in);
+    require_not_null(in_scale);
+    require_not_null(in_ppi);
+    require_not_null(btn_apply);
+    require_not_null(lbl_prev);
+
+    // 1. Clicking 0.5" / 1.0" presets while map_cell_in is focused commits & syncs without revert.
+    drawers_replace_input(ux_view_map, "map_cell_in", "2.5");
+    expect_eq(ui_focus_element(), &in_cell_in->w);
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_cell_in_half");
+    expect_near(m->grid.cell_in, 0.5, 1e-9);
+    expect_str_eq(strbuf_cstr(&in_cell_in->buf), "0.5");
+    expect_ne(ui_focus_element(), &in_cell_in->w);
+
+    drawers_replace_input(ux_view_map, "map_cell_in", "3");
+    expect_eq(ui_focus_element(), &in_cell_in->w);
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_cell_in_1");
+    expect_near(m->grid.cell_in, 1.0, 1e-9);
+    expect_str_eq(strbuf_cstr(&in_cell_in->buf), "1");
+    expect_ne(ui_focus_element(), &in_cell_in->w);
+
+    // 2. Focusing map_cell_scale with "1.23456" does NOT truncate or push spurious undo.
+    drawers_replace_input(ux_view_map, "map_cell_scale", "1.23456");
+    ux_test_press_key(ev_key_return, ev_mods_nil);
+    expect_near(m->grid.cell_scale, 1.23456, 1e-9);
+    expect_str_eq(strbuf_cstr(&in_scale->buf), "1.23456");
+
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    size_t hcnt0 = hist_count(h);
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_cell_scale");
+    expect_eq(ui_focus_element(), &in_scale->w);
+    engine_step();
+    engine_step();
+    engine_step();
+    expect_eq(hist_count(h), hcnt0);
+    expect_near(m->grid.cell_scale, 1.23456, 1e-9);
+    expect_str_eq(strbuf_cstr(&in_scale->buf), "1.23456");
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+
+    // 3. ppi / cell_in > 32768 px rejected cleanly (20 * 300 * 10 = 60000 > 32768).
+    drawers_replace_input(ux_view_map, "map_cell_in", "10");
+    ux_test_press_key(ev_key_return, ev_mods_nil);
+    expect_near(m->grid.cell_in, 1.0, 1e-9);
+    expect_str_eq(strbuf_cstr(&in_cell_in->buf), "1");
+
+    drawers_replace_input(ux_view_map, "map_cell_in", "2");
+    ux_test_press_key(ev_key_return, ev_mods_nil);
+    expect_near(m->grid.cell_in, 2.0, 1e-9);
+    drawers_replace_input(ux_view_map, "map_ppi", "1000"); // 20 * 1000 * 2 = 40000 > 32768
+    ux_test_press_key(ev_key_return, ev_mods_nil);
+    expect_eq(m->grid.ppi, 300U);
+    expect_str_eq(strbuf_cstr(&in_ppi->buf), "300");
+
+    // 4. "+-5" double sign rejected; resize distinguishes > 32768 px vs < 1 px.
+    drawers_replace_input(ux_view_map, "map_d_left", "+-5");
+    expect(btn_apply->w.disabled);
+    expect_eq(lbl_prev->s, &ui_st.label.error);
+    expect_not_null(strstr(ui_str_str(&lbl_prev->str).str, "Invalid delta"));
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_resize_reset");
+
+    drawers_replace_input(ux_view_map, "map_d_right", "200");
+    expect(btn_apply->w.disabled);
+    expect_not_null(strstr(ui_str_str(&lbl_prev->str).str, "32768"));
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_resize_reset");
+
+    drawers_replace_input(ux_view_map, "map_ppi", "16");
+    ux_test_press_key(ev_key_return, ev_mods_nil);
+    drawers_replace_input(ux_view_map, "map_cell_in", "0.01");
+    ux_test_press_key(ev_key_return, ev_mods_nil);
+    drawers_replace_input(ux_view_map, "map_d_left", "-19");
+    expect(btn_apply->w.disabled);
+    expect_not_null(strstr(ui_str_str(&lbl_prev->str).str, "< 1"));
+
+    ux_test_end();
+}
+
+static void t_drawers_scene_regressions(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    ux_test_press_key('y', ev_mods_nil);
+    engine_step();
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "panel");
+    struct ui_panel *sp = ui_focus_panel();
+    require_not_null(sp);
+    struct map *m = ux_editor_map();
+    require_not_null(m);
+
+    struct ui_input *lvl_in = (struct ui_input *) ui_layout_find_id(&sp->layout, str_lit("scene_lvl_name"));
+    struct ui_input *lyr_in = (struct ui_input *) ui_layout_find_id(&sp->layout, str_lit("scene_lyr_name"));
+    struct ui_tree *tree = (struct ui_tree *) ui_layout_find_id(&sp->layout, str_lit("scene_tree"));
+    require_not_null(lvl_in);
+    require_not_null(lyr_in);
+    require_not_null(tree);
+
+    // 1. Level blur-commit renames original level (not newly clicked level) and syncs name input.
+    map_id lvl1 = m->levels.v[0].id;
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_add");
+    map_id lvl2 = m->active_level;
+    require(expect_ne(lvl2, lvl1));
+
+    drawers_replace_input(ux_view_scene, "scene_lvl_name", "UpperKeep");
+    expect_eq(ui_focus_element(), &lvl_in->w);
+    struct rect lvls_r = ux_elem_rect(ux_view_scene, str_lit("scene_levels"));
+    // Row 0 is top level (lvl2), Row 1 is lvl1.
+    drawers_click_pos(make_pos(lvls_r.x + 24, lvls_r.y + ui_pad_well.h + ui_row_h + ui_row_h / 2));
+    expect_eq(m->active_level, lvl1);
+    expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2)->name), "UpperKeep");
+    expect_str_eq(strbuf_cstr(&map_level_c(m, lvl1)->name), "Level 1");
+    expect_str_eq(strbuf_cstr(&lvl_in->buf), "Level 1");
+
+    // 2. + and Trash sync scene_lvl_name cleanly even when scene_lvl_name was focused.
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_name");
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_add");
+    map_id lvl3 = m->active_level;
+    expect_str_eq(strbuf_cstr(&lvl_in->buf), strbuf_cstr(&map_level_c(m, lvl3)->name));
+    expect_ne(ui_focus_element(), &lvl_in->w);
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_del");
+    expect_str_eq(strbuf_cstr(&lvl_in->buf),
+            strbuf_cstr(&map_level_c(m, m->active_level)->name));
+
+    // 3. scene_lvl_bg_pick toggles OFF when clicked again.
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    expect_eq(ux_editor_picking_level_bg(), m->active_level);
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    expect_eq(ux_editor_picking_level_bg(), map_id_nil);
+
+    // 4. Clicking Areas (0) in scene_tree keeps active layer highlight synced.
+    const struct map_level *lvl = map_active_level_c(m);
+    require_not_null(lvl);
+    require(expect_ge(lvl->layers.len, 2U));
+    struct rect tree_r = ux_elem_rect(ux_view_scene, str_lit("scene_tree"));
+    map_id prev_lyr = lvl->active_layer;
+    drawers_click_pos(make_pos(tree_r.x + 24, tree_r.y + ui_pad_well.h + ui_row_h / 2));
+    expect_eq(ui_tree_selected(tree), prev_lyr);
+    expect_eq(lvl->active_layer, prev_lyr);
+
+    // 5. Layer blur-commit renames original layer (not newly clicked layer) and +/Trash syncs.
+    map_id top_lyr = lvl->layers.v[lvl->layers.len - 1U].id;
+    map_id sec_lyr = lvl->layers.v[lvl->layers.len - 2U].id;
+    expect(ux_editor_set_active_layer(top_lyr));
+    engine_step();
+    struct strbuf sec_orig = strbuf_clone(&map_layer_c(m, sec_lyr, nullptr)->name);
+
+    drawers_replace_input(ux_view_scene, "scene_lyr_name", "RenamedTop");
+    expect_eq(ui_focus_element(), &lyr_in->w);
+    // Row 0 is Areas (0), Row 1 is top_lyr, Row 2 is sec_lyr.
+    drawers_click_pos(make_pos(tree_r.x + 24, tree_r.y + ui_pad_well.h + 2 * ui_row_h + ui_row_h / 2));
+    expect_eq(lvl->active_layer, sec_lyr);
+    expect_str_eq(strbuf_cstr(&map_layer_c(m, top_lyr, nullptr)->name), "RenamedTop");
+    expect_str_eq(strbuf_cstr(&map_layer_c(m, sec_lyr, nullptr)->name), strbuf_cstr(&sec_orig));
+    expect_str_eq(strbuf_cstr(&lyr_in->buf), strbuf_cstr(&sec_orig));
+    strbuf_free(&sec_orig);
+
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lyr_add");
+    expect_str_eq(strbuf_cstr(&lyr_in->buf),
+            strbuf_cstr(&map_layer_c(m, lvl->active_layer, nullptr)->name));
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lyr_del");
+    expect_str_eq(strbuf_cstr(&lyr_in->buf),
+            strbuf_cstr(&map_layer_c(m, lvl->active_layer, nullptr)->name));
+
+    ux_test_end();
+}
+
+static void t_drawers_history_deep_and_menu(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    struct map *m = ux_editor_map();
+    struct hist_tree *h = ux_editor_hist();
+    require_not_null(m);
+    require_not_null(h);
+
+    map_id lyr0 = m->levels.v[0].layers.v[0].id;
+    for (int i = 0; i < 2500; ++i)
+        require(ux_editor_set_layer_visible(lyr0, (i & 1) != 0));
+    expect_eq(hist_count(h), 2501U);
+
+    ux_test_press_key('h', ev_mods_nil);
+    engine_step();
+    ux_test_click_elem(test_loc_here(), ux_view_history, "panel");
+    struct ui_panel *hp = ui_focus_panel();
+    require_not_null(hp);
+    struct ui_list *bm_list = (struct ui_list *) ui_layout_find_id(&hp->layout, str_lit("hist_bookmarks"));
+    require_not_null(bm_list);
+
+    // Deep iterative graph walk produces all 2501 rows cleanly without stack overflow.
+    expect(!rect_is_nil(ux_elem_rect(ux_view_history, str_lit("hist_graph"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_history, str_lit("hist_row.0"))));
+    expect(hist_validate(h));
+
+    // Context menu on row 1 (parent of tip): "Jump to State", "Bookmark...", "Remove Bookmarks".
+    hist_id tip_id = hist_current(h);
+    struct pos rp1 = {0};
+    require(ux_elem_pos(ux_view_history, str_lit("hist_row.1"), &rp1));
+    ev_inject_mouse(rp1, true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    struct rect mr = ux_elem_rect(ux_view_history, str_lit("menu"));
+    require(expect_gt(mr.w, 0));
+    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2));
+    hist_id jumped = hist_current(h);
+    expect_ne(jumped, tip_id);
+
+    // Bookmark row 0 (tip_id) via context menu -> "Bookmark..." -> Return.
+    struct pos rp0 = {0};
+    require(ux_elem_pos(ux_view_history, str_lit("hist_row.0"), &rp0));
+    ev_inject_mouse(rp0, true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    mr = ux_elem_rect(ux_view_history, str_lit("menu"));
+    require(expect_gt(mr.w, 0));
+    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2));
+    drawers_type_str("tip_ctx");
+    ux_test_press_key(ev_key_return, ev_mods_nil);
+    expect_eq(hist_bookmark_count(h), 1U);
+    expect(!rect_is_nil(ux_elem_rect(ux_view_history, str_lit("hist_bm_sec"))));
+
+    // Remove bookmark via context menu -> "Remove Bookmarks" and verify empty list reset.
+    require(ux_elem_pos(ux_view_history, str_lit("hist_row.0"), &rp0));
+    ev_inject_mouse(rp0, true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    mr = ux_elem_rect(ux_view_history, str_lit("menu"));
+    require(expect_gt(mr.w, 0));
+    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + 2 * ui_st.menu.row_h + ui_st.menu.row_h / 2));
+    expect_eq(hist_bookmark_count(h), 0U);
+    expect_eq(ui_list_selected(bm_list), 0U);
+    expect_eq(bm_list->scroll.y.off, 0);
+    expect(rect_is_nil(ux_elem_rect(ux_view_history, str_lit("hist_bm_sec"))));
+
+    ux_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
@@ -505,4 +790,7 @@ static const struct test_case drawers_tests[] = {
     test_case(drawers_scene_levels_and_layers),
     test_case(drawers_history_branching_and_bookmarks),
     test_case(drawers_headless_render_smoke),
+    test_case(drawers_map_regressions),
+    test_case(drawers_scene_regressions),
+    test_case(drawers_history_deep_and_menu),
 };

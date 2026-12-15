@@ -97,14 +97,19 @@ static bool ux_editor_render_level_bg(
     uint32_t px_w = lvl->bg.asset.w ? lvl->bg.asset.w : (tex.w ? tex.w : 256U);
     uint32_t px_h = lvl->bg.asset.h ? lvl->bg.asset.h : (tex.h ? tex.h : 256U);
     double ppc_px = (double) ed->map->grid.ppi * ed->map->grid.cell_in;
+    if (!f64_is_pos(ppc_px)) return false;
+
     double tile_w = locus_max(((double) px_w / ppc_px) * lvl->bg.scale, 0.1);
     double tile_h = locus_max(((double) px_h / ppc_px) * lvl->bg.scale, 0.1);
+    if (!f64_all_finite(tile_w, tile_h) || tile_w <= 0.0 || tile_h <= 0.0)
+        return false;
 
     while (((vis_world.x1 - vis_world.x0) / tile_w) *
            ((vis_world.y1 - vis_world.y0) / tile_h) > 4096.0)
     {
         tile_w *= 2.0;
         tile_h *= 2.0;
+        if (!f64_all_finite(tile_w, tile_h)) return false;
     }
 
     int64_t c0 = (int64_t) floor(vis_world.x0 / tile_w);
@@ -115,8 +120,14 @@ static bool ux_editor_render_level_bg(
     render_clip_push(vis_frame);
     for (int64_t r = r0; r <= r1; ++r) {
         for (int64_t c = c0; c <= c1; ++c) {
-            struct pos p0 = ux_editor_world_to_screen(ed, make_pt((double) c * tile_w, (double) r * tile_h));
-            struct pos p1 = ux_editor_world_to_screen(ed, make_pt((double) (c + 1) * tile_w, (double) (r + 1) * tile_h));
+            double x0 = (double) c * tile_w;
+            double y0 = (double) r * tile_h;
+            double x1 = (double) (c + 1) * tile_w;
+            double y1 = (double) (r + 1) * tile_h;
+            if (!f64_all_finite(x0, y0) || !f64_all_finite(x1, y1)) continue;
+
+            struct pos p0 = ux_editor_world_to_screen(ed, make_pt(x0, y0));
+            struct pos p1 = ux_editor_world_to_screen(ed, make_pt(x1, y1));
             struct rect dst = make_rect(p0.x, p0.y, locus_max(p1.x - p0.x, (unit) 1), locus_max(p1.y - p0.y, (unit) 1));
             render_tex(layer, tex.tex, dst, (struct render_tex_opts) {
                 .tint = lvl->bg.tint, .uv = tex.uv,
@@ -125,6 +136,22 @@ static bool ux_editor_render_level_bg(
     }
     render_clip_pop();
     return true;
+}
+
+static void ux_editor_draw_grid_mark(
+        render_layer layer, const struct map_grid *g, struct pos p, unit arm)
+{
+    if (g->line == map_grid_line_dots) {
+        render_rect(layer, make_rect(p.x - 1, p.y - 1, 2, 2),
+                (struct render_rect_opts) { .fill = g->color });
+        return;
+    }
+
+    struct render_line_opts lopts = {
+        .a_fg = g->color, .width = 1.0f, .cap = render_cap_butt,
+    };
+    render_line(layer, (struct line) { make_pos(p.x - arm, p.y), make_pos(p.x + arm, p.y) }, lopts);
+    render_line(layer, (struct line) { make_pos(p.x, p.y - arm), make_pos(p.x, p.y + arm) }, lopts);
 }
 
 static void ux_editor_render_square_grid(
@@ -193,15 +220,7 @@ static void ux_editor_render_square_grid(
         for (int32_t c = sc0; c <= c1; c += step) {
             if (c == 0 || c == (int32_t) g->w) continue;
             struct pos p = ux_editor_world_to_screen(ed, make_pt((double) c, (double) r));
-            if (g->line == map_grid_line_dots) {
-                render_rect(layer, make_rect(p.x - 1, p.y - 1, 2, 2),
-                        (struct render_rect_opts) { .fill = g->color });
-            }
-            else {
-                struct render_line_opts lopts = { .a_fg = g->color, .width = 1.0f, .cap = render_cap_butt };
-                render_line(layer, (struct line) { make_pos(p.x - arm, p.y), make_pos(p.x + arm, p.y) }, lopts);
-                render_line(layer, (struct line) { make_pos(p.x, p.y - arm), make_pos(p.x, p.y + arm) }, lopts);
-            }
+            ux_editor_draw_grid_mark(layer, g, p, arm);
         }
     }
 }
@@ -242,15 +261,7 @@ static void ux_editor_render_hex_grid(
             struct map_cell cell = make_map_cell(col, row);
             if (g->line == map_grid_line_dots || g->line == map_grid_line_crosshair) {
                 struct pos p = ux_editor_world_to_screen(ed, map_grid_cell_center(g, cell));
-                if (g->line == map_grid_line_dots) {
-                    render_rect(layer, make_rect(p.x - 1, p.y - 1, 2, 2),
-                            (struct render_rect_opts) { .fill = g->color });
-                }
-                else {
-                    struct render_line_opts lopts = { .a_fg = g->color, .width = 1.0f, .cap = render_cap_butt };
-                    render_line(layer, (struct line) { make_pos(p.x - arm, p.y), make_pos(p.x + arm, p.y) }, lopts);
-                    render_line(layer, (struct line) { make_pos(p.x, p.y - arm), make_pos(p.x, p.y + arm) }, lopts);
-                }
+                ux_editor_draw_grid_mark(layer, g, p, arm);
                 continue;
             }
 

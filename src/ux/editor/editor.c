@@ -19,8 +19,6 @@ static void ux_editor_elem_list(void *, ui_id_arr *out);
 static void ux_editor_canvas_event(struct ux_editor *);
 static void ux_editor_canvas_render(struct ux_editor *, struct rect area);
 static void ux_editor_blur_free(struct ux_editor *);
-static void ux_editor_sync_title(struct ux_editor *);
-static void ux_editor_sync_scopes(const struct ux_editor *);
 static struct rect ux_editor_canvas_rect(const struct ux_editor *);
 
 struct ux_new_map;
@@ -49,22 +47,21 @@ constexpr double ux_editor_max_zoom     = ux_editor_max_px_per_cell / ux_editor_
 
 struct ux_editor_tool_meta
 {
-    struct str label;
     struct str assets_ctx;
     enum asset_kind assets_kind;
     ui_scope_t scope;
 };
 
 static const struct ux_editor_tool_meta ux_editor_tools[ux_tool_len] = {
-    [ux_tool_select] = { str_lit("Select"), {0},               asset_kind_nil,    ux_scope_editor_select },
-    [ux_tool_area]   = { str_lit("Area"),   str_lit("area"),   asset_kind_floor,  ux_scope_editor_area   },
-    [ux_tool_brush]  = { str_lit("Brush"),  str_lit("brush"),  asset_kind_floor,  ux_scope_editor_brush  },
-    [ux_tool_path]   = { str_lit("Path"),   str_lit("path"),   asset_kind_path,   ux_scope_editor_path   },
-    [ux_tool_wall]   = { str_lit("Wall"),   str_lit("wall"),   asset_kind_wall,   ux_scope_editor_wall   },
-    [ux_tool_portal] = { str_lit("Portal"), str_lit("portal"), asset_kind_portal, ux_scope_editor_portal },
-    [ux_tool_object] = { str_lit("Object"), str_lit("object"), asset_kind_object, ux_scope_editor_object },
-    [ux_tool_text]   = { str_lit("Text"),   {0},               asset_kind_nil,    ux_scope_editor_text   },
-    [ux_tool_light]  = { str_lit("Light"),  str_lit("light"),  asset_kind_light,  ux_scope_editor_light  },
+    [ux_tool_select] = { {0},               asset_kind_nil,    ux_scope_editor_select },
+    [ux_tool_area]   = { str_lit("area"),   asset_kind_floor,  ux_scope_editor_area   },
+    [ux_tool_brush]  = { str_lit("brush"),  asset_kind_floor,  ux_scope_editor_brush  },
+    [ux_tool_path]   = { str_lit("path"),   asset_kind_path,   ux_scope_editor_path   },
+    [ux_tool_wall]   = { str_lit("wall"),   asset_kind_wall,   ux_scope_editor_wall   },
+    [ux_tool_portal] = { str_lit("portal"), asset_kind_portal, ux_scope_editor_portal },
+    [ux_tool_object] = { str_lit("object"), asset_kind_object, ux_scope_editor_object },
+    [ux_tool_text]   = { {0},               asset_kind_nil,    ux_scope_editor_text   },
+    [ux_tool_light]  = { str_lit("light"),  asset_kind_light,  ux_scope_editor_light  },
 };
 
 struct ux_editor
@@ -75,7 +72,6 @@ struct ux_editor
 
     enum ux_tool tool;
     enum ux_assets_pin assets_pin;
-    bool tool_drawer_open;
     bool restore_tool_drawer;
     bool suppress_hide_notify;
     map_id picking_level_bg;
@@ -89,7 +85,6 @@ struct ux_editor
 
     struct rect canvas_rect;
     struct { struct pt center; double zoom; } cam;
-    bool space_down;
 
     struct
     {
@@ -128,6 +123,33 @@ struct ux_editor
 // -----------------------------------------------------------------------------
 // internal helpers
 // -----------------------------------------------------------------------------
+
+static void ux_editor_sync_scopes(const struct ux_editor *ed)
+{
+    if (!ui_scope_is_active(ux_scope_editor)) return;
+    ui_scope_set_mode(ux_editor_tools[ed->tool].scope);
+    if (ed->ruler) ui_scope_push(ux_scope_editor_ruler);
+}
+
+static void ux_editor_sync_title(struct ux_editor *ed)
+{
+    if (!ed || !ed->map) return;
+
+    const struct map_level *lvl = map_active_level_c(ed->map);
+    struct str map_name = strbuf_str(&ed->map->name);
+    struct str lvl_name = lvl ? strbuf_str(&lvl->name) : str_lit("Level 1");
+    const char *dirty_mark = ux_editor_dirty() ? " *" : "";
+
+    locus_cleanup(strbuf_free) struct strbuf next = {0};
+    strbuf_setf(&next, "%.*s%s \xe2\x80\x94 %.*s \xe2\x80\x94 Locus",
+            str_fmt(map_name), dirty_mark, str_fmt(lvl_name));
+
+    if (!ed->title_init || !str_eq(strbuf_str(&next), strbuf_str(&ed->title_cache))) {
+        strbuf_set(&ed->title_cache, strbuf_str(&next));
+        ed->title_init = true;
+        engine_set_title(strbuf_cstr(&ed->title_cache));
+    }
+}
 
 static inline uint32_t ux_editor_next_gen(uint32_t g)
 {
@@ -230,9 +252,7 @@ static void ux_editor_poll_bg_pick(struct ux_editor *ed)
                 lvl->bg.scale, lvl->bg.tint, lvl->bg.blur_below, 0);
     }
 
-    ed->picking_level_bg = map_id_nil;
-    ux_editor_sync_assets(ed);
-    ux_editor_bump_view(ed);
+    ux_editor_cancel_level_bg_pick();
 }
 
 
@@ -290,13 +310,10 @@ static void ux_editor_show(void *state)
 {
     struct ux_editor *ed = state;
     ed->pan = (typeof(ed->pan)) {0};
-    ed->space_down = false;
     ed->ruler_drag.active = false;
     ed->picking_level_bg = map_id_nil;
-    if (ux_slot(ux_slot_left) == ux_view_nil) {
-        ed->tool_drawer_open = false;
+    if (ux_slot(ux_slot_left) == ux_view_nil)
         ed->restore_tool_drawer = false;
-    }
     ux_editor_sync_scopes(ed);
     ux_editor_sync_title(ed);
     ux_editor_bump_view(ed);
@@ -308,7 +325,6 @@ static void ux_editor_hide(void *state)
     ux_new_map_close(ed);
     ux_prefs_close(ed);
     ed->pan = (typeof(ed->pan)) {0};
-    ed->space_down = false;
     ed->ruler_drag.active = false;
     ed->picking_level_bg = map_id_nil;
 }
@@ -365,12 +381,6 @@ enum ux_tool ux_editor_tool(void)        { struct ux_editor *ed = ux_editor(); r
 enum ux_assets_pin ux_editor_assets_pin(void) { struct ux_editor *ed = ux_editor(); return ed ? ed->assets_pin : ux_assets_pin_auto; }
 map_id ux_editor_picking_level_bg(void)  { struct ux_editor *ed = ux_editor(); return ed ? ed->picking_level_bg : map_id_nil; }
 
-struct str ux_editor_tool_label(enum ux_tool tool)
-{
-    assert(tool < ux_tool_len);
-    return ux_editor_tools[tool].label;
-}
-
 bool ux_editor_tool_is_asset_backed(enum ux_tool tool)
 {
     assert(tool < ux_tool_len);
@@ -383,26 +393,18 @@ void ux_editor_set_tool(enum ux_tool tool, bool from_rail_click)
     if (!ed) return;
     assert(tool < ux_tool_len);
 
-    ui_focus_reset();
     if (ed->ruler) ed->ruler = false;
     ed->ruler_drag.active = false;
     ed->picking_level_bg = map_id_nil;
 
     if (from_rail_click) {
         if (tool == ed->tool) {
-            if (ux_slot(ux_slot_left) == ux_view_tool) {
-                ed->suppress_hide_notify = true;
-                ux_hide(ux_view_tool);
-                ed->suppress_hide_notify = false;
-                ed->tool_drawer_open = false;
-            }
-            else {
-                ed->suppress_hide_notify = true;
-                ux_show_slot(ux_view_tool, ux_slot_left);
-                ed->suppress_hide_notify = false;
-                ed->tool_drawer_open = true;
-            }
+            ed->suppress_hide_notify = true;
+            if (ux_slot(ux_slot_left) == ux_view_tool) ux_hide(ux_view_tool);
+            else ux_show_slot(ux_view_tool, ux_slot_left);
+            ed->suppress_hide_notify = false;
             ed->restore_tool_drawer = false;
+            ui_focus_reset();
             ux_editor_sync_scopes(ed);
             ux_editor_bump_view(ed);
             return;
@@ -412,7 +414,6 @@ void ux_editor_set_tool(enum ux_tool tool, bool from_rail_click)
         ed->suppress_hide_notify = true;
         ux_show_slot(ux_view_tool, ux_slot_left);
         ed->suppress_hide_notify = false;
-        ed->tool_drawer_open = true;
         ed->restore_tool_drawer = false;
     }
     else {
@@ -421,6 +422,7 @@ void ux_editor_set_tool(enum ux_tool tool, bool from_rail_click)
 
     ux_editor_sync_scopes(ed);
     ux_editor_sync_assets(ed);
+    ui_focus_reset();
     ux_editor_bump_view(ed);
 }
 
@@ -433,14 +435,10 @@ void ux_editor_toggle_left_drawer(enum ux_view drawer_view)
     ed->suppress_hide_notify = true;
 
     if (cur == drawer_view) {
-        if (ed->restore_tool_drawer && ux_view_exists(ux_view_tool)) {
+        if (ed->restore_tool_drawer && ux_view_exists(ux_view_tool))
             ux_show_slot(ux_view_tool, ux_slot_left);
-            ed->tool_drawer_open = true;
-        }
-        else {
+        else
             ux_hide(drawer_view);
-            ed->tool_drawer_open = false;
-        }
         ed->restore_tool_drawer = false;
     }
     else {
@@ -450,6 +448,7 @@ void ux_editor_toggle_left_drawer(enum ux_view drawer_view)
     }
 
     ed->suppress_hide_notify = false;
+    ui_focus_reset();
     ux_editor_bump_view(ed);
 }
 
@@ -472,6 +471,7 @@ void ux_editor_toggle_assets_drawer(void)
         ed->assets_pin = backed ? ux_assets_pin_auto : ux_assets_pin_open;
         ux_editor_sync_assets(ed);
     }
+    ui_focus_reset();
     ux_editor_bump_view(ed);
 }
 
@@ -491,14 +491,12 @@ void ux_editor_notify_view_hidden(enum ux_view drawer_view)
     }
 
     if (drawer_view == ux_view_tool) {
-        ed->tool_drawer_open = false;
         ux_editor_bump_view(ed);
         return;
     }
 
     if (drawer_view == ux_view_map || drawer_view == ux_view_scene || drawer_view == ux_view_history) {
         ed->restore_tool_drawer = false;
-        ed->tool_drawer_open = false;
         ux_editor_bump_view(ed);
     }
 }
@@ -512,6 +510,16 @@ void ux_editor_begin_level_bg_pick(map_id level_id)
     ux_assets_set_context(str_lit("level_bg"), asset_kind_floor);
     if (ux_slot(ux_slot_right) != ux_view_assets)
         ux_show_slot(ux_view_assets, ux_slot_right);
+    ux_editor_bump_view(ed);
+}
+
+void ux_editor_cancel_level_bg_pick(void)
+{
+    struct ux_editor *ed = ux_editor();
+    if (!ed || !ed->picking_level_bg) return;
+
+    ed->picking_level_bg = map_id_nil;
+    ux_editor_sync_assets(ed);
     ux_editor_bump_view(ed);
 }
 

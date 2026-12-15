@@ -8,67 +8,122 @@
 // deterministic newest-at-top graph builder
 // -----------------------------------------------------------------------------
 
-// Walks `h` in post-order emitting active child first, then non-active branches
-// newest-to-oldest, then `id`. Active spine stays on lane 0; every child sits
-// strictly above its parent (`row < parent_row`) with disjoint vertical rails.
-static int32_t ux_hist_graph_walk(
-        const struct hist_tree *h,
-        struct ux_hist_graph *g,
-        hist_id id,
-        uint32_t my_lane,
-        uint32_t next_lane,
-        bool on_spine)
+// Walks `h` iteratively in post-order emitting active child first, then non-active
+// branches newest-to-oldest, then `id`. Active spine stays on lane 0; every child
+// sits strictly above its parent (`row < parent_row`) with disjoint vertical rails.
+struct ux_hist_walk_frame
 {
-    struct hist_node_info info = {0};
-    if (!hist_node_info(h, id, &info)) return -1;
+    hist_id id;
+    uint32_t my_lane;
+    uint32_t next_lane;
+    int32_t parent_frame;
+    int32_t child_head;
+    bool on_spine;
+    bool expanded;
+};
 
-    locus_cleanup(arr_cleanup) arr(int32_t) child_rows = {0};
+static void ux_hist_graph_walk(
+        const struct hist_tree *h, struct ux_hist_graph *g, hist_id root)
+{
+    locus_cleanup(arr_cleanup) arr(struct ux_hist_walk_frame) stack = {0};
+    locus_cleanup(arr_cleanup) arr(struct ux_hist_walk_frame) tmp = {0};
+    locus_cleanup(arr_cleanup) arr(hist_id) children = {0};
 
-    if (info.children.count > 0) {
-        locus_cleanup(arr_cleanup) arr(hist_id) children = {0};
-        arr_resize(&children, info.children.count);
-        size_t got = hist_children(h, id, children.v, children.len);
+    arr_push(&stack, ((struct ux_hist_walk_frame) {
+        .id = root,
+        .my_lane = 0,
+        .next_lane = 1,
+        .parent_frame = -1,
+        .child_head = -1,
+        .on_spine = true,
+    }));
 
-        if (info.children.active != hist_id_nil) {
-            int32_t r = ux_hist_graph_walk(
-                    h, g, info.children.active, my_lane, next_lane, on_spine);
-            if (r >= 0) arr_push(&child_rows, r);
+    while (stack.len > 0) {
+        size_t frame_ix = stack.len - 1U;
+        struct ux_hist_walk_frame f = stack.v[frame_ix];
+
+        if (!f.expanded) {
+            struct hist_node_info info = {0};
+            if (!hist_node_info(h, f.id, &info)) {
+                stack.len--;
+                continue;
+            }
+
+            stack.v[frame_ix].expanded = true;
+            if (info.children.count > 0) {
+                arr_clear(&tmp);
+                arr_resize(&children, info.children.count);
+                size_t got = hist_children(h, f.id, children.v, children.len);
+                uint32_t next_lane = f.next_lane;
+
+                if (info.children.active != hist_id_nil) {
+                    arr_push(&tmp, ((struct ux_hist_walk_frame) {
+                        .id = info.children.active,
+                        .my_lane = f.my_lane,
+                        .next_lane = next_lane,
+                        .parent_frame = (int32_t) frame_ix,
+                        .child_head = -1,
+                        .on_spine = f.on_spine,
+                    }));
+                }
+
+                for (size_t i = got; i-- > 0; ) {
+                    hist_id cid = children.v[i];
+                    if (cid == info.children.active) continue;
+                    uint32_t br_lane = next_lane++;
+                    arr_push(&tmp, ((struct ux_hist_walk_frame) {
+                        .id = cid,
+                        .my_lane = br_lane,
+                        .next_lane = next_lane,
+                        .parent_frame = (int32_t) frame_ix,
+                        .child_head = -1,
+                        .on_spine = false,
+                    }));
+                }
+
+                for (size_t j = tmp.len; j-- > 0; )
+                    arr_push(&stack, tmp.v[j]);
+            }
+            continue;
         }
 
-        for (size_t i = got; i-- > 0; ) {
-            hist_id cid = children.v[i];
-            if (cid == info.children.active) continue;
-            uint32_t br_lane = next_lane++;
-            int32_t r = ux_hist_graph_walk(h, g, cid, br_lane, next_lane, false);
-            if (r >= 0) arr_push(&child_rows, r);
+        stack.len--;
+        if (g->rows.len >= (size_t) INT32_MAX) continue;
+
+        struct hist_node_info info = {0};
+        if (!hist_node_info(h, f.id, &info)) continue;
+
+        int32_t self_row = (int32_t) g->rows.len;
+        struct ux_hist_row *row = arr_add(&g->rows);
+        *row = (struct ux_hist_row) {
+            .id = info.id,
+            .lane = f.my_lane,
+            .parent_lane = f.my_lane,
+            .parent_row = -1,
+            .on_active_spine = f.on_spine,
+            .is_current = info.is.current,
+            .is_saved = info.is.saved,
+            .has_bookmark = (info.bookmarks > 0),
+            .label = strbuf_from(info.label.len ? info.label : str_lit("Edit")),
+        };
+        snprintf(row->row_id, sizeof(row->row_id), "hist_row.%d", self_row);
+
+        g->max_lane = locus_max(g->max_lane, f.my_lane);
+        if (info.is.current) g->current_row = (size_t) self_row;
+
+        int32_t crow = f.child_head;
+        while (crow >= 0) {
+            int32_t next_crow = g->rows.v[crow].parent_row;
+            g->rows.v[crow].parent_row = self_row;
+            g->rows.v[crow].parent_lane = f.my_lane;
+            crow = next_crow;
+        }
+
+        if (f.parent_frame >= 0) {
+            row->parent_row = stack.v[f.parent_frame].child_head;
+            stack.v[f.parent_frame].child_head = self_row;
         }
     }
-
-    int32_t self_row = (int32_t) g->rows.len;
-    struct ux_hist_row *row = arr_add(&g->rows);
-    *row = (struct ux_hist_row) {
-        .id = info.id,
-        .lane = my_lane,
-        .parent_lane = my_lane,
-        .parent_row = -1,
-        .on_active_spine = on_spine,
-        .is_current = info.is.current,
-        .is_saved = info.is.saved,
-        .has_bookmark = (info.bookmarks > 0),
-        .label = strbuf_from(info.label.len ? info.label : str_lit("Edit")),
-    };
-    snprintf(row->row_id, sizeof(row->row_id), "hist_row.%d", self_row);
-
-    g->max_lane = locus_max(g->max_lane, my_lane);
-    if (info.is.current) g->current_row = (size_t) self_row;
-
-    for (size_t i = 0; i < child_rows.len; ++i) {
-        int32_t crow = child_rows.v[i];
-        g->rows.v[crow].parent_row = self_row;
-        g->rows.v[crow].parent_lane = my_lane;
-    }
-
-    return self_row;
 }
 
 static void ux_hist_graph_clear(struct ux_hist_graph *g)
@@ -96,7 +151,7 @@ static void ux_hist_graph_rebuild(struct ux_history *hi, const struct hist_tree 
     hist_id root = hist_root(h);
     if (root == hist_id_nil) return;
 
-    (void) ux_hist_graph_walk(h, &hi->graph, root, 0, 1, true);
+    ux_hist_graph_walk(h, &hi->graph, root);
     if (hi->graph.scroll.y.view > 0 && hi->graph.current_row < hi->graph.rows.len) {
         ui_scroll_ensure_visible(
                 &hi->graph.scroll,
@@ -123,6 +178,11 @@ static struct rect ux_hist_graph_row_rect(
     return make_rect(vp.x, y, vp.w, ui_row_h);
 }
 
+static inline uint32_t ux_hist_graph_vis_lane(uint32_t lane)
+{
+    return locus_min(lane, (uint32_t) ux_hist_max_vis_lanes);
+}
+
 static unit ux_hist_graph_lane_x(struct rect vp, uint32_t lane)
 {
     return vp.x + ux_hist_lane_pad_x + (unit) lane * ux_hist_lane_dx;
@@ -137,28 +197,22 @@ static void ux_hist_graph_render_edge(
     struct rgba col = row->on_active_spine ? ui_st.accent.fg : ui_st.fg.muted;
     float width = row->on_active_spine ? 2.0f : 1.5f;
 
-    unit x0 = ux_hist_graph_lane_x(vp, row->lane);
+    unit x0 = ux_hist_graph_lane_x(vp, ux_hist_graph_vis_lane(row->lane));
     unit y0 = vp.y - g->scroll.y.off + (unit) ix * ui_row_h + ui_row_h / 2;
-    unit x1 = ux_hist_graph_lane_x(vp, row->parent_lane);
+    unit x1 = ux_hist_graph_lane_x(vp, ux_hist_graph_vis_lane(row->parent_lane));
     unit y1 = vp.y - g->scroll.y.off + (unit) row->parent_row * ui_row_h + ui_row_h / 2;
 
-    if (row->lane == row->parent_lane) {
-        render_line(layer, (struct line) { make_pos(x0, y0), make_pos(x1, y1) },
-                (struct render_line_opts) { .a_fg = col, .b_fg = col, .width = width, .cap = render_cap_round });
-        return;
-    }
-
-    if ((int32_t) ix + 1 == row->parent_row) {
-        render_line(layer, (struct line) { make_pos(x0, y0), make_pos(x1, y1) },
-                (struct render_line_opts) { .a_fg = col, .b_fg = col, .width = width, .cap = render_cap_round });
+    struct render_line_opts lopts = {
+        .a_fg = col, .b_fg = col, .width = width, .cap = render_cap_round,
+    };
+    if (x0 == x1 || (int32_t) ix + 1 == row->parent_row) {
+        render_line(layer, (struct line) { make_pos(x0, y0), make_pos(x1, y1) }, lopts);
         return;
     }
 
     unit y_fork = y1 - ui_row_h;
-    render_line(layer, (struct line) { make_pos(x0, y0), make_pos(x0, y_fork) },
-            (struct render_line_opts) { .a_fg = col, .b_fg = col, .width = width, .cap = render_cap_round });
-    render_line(layer, (struct line) { make_pos(x0, y_fork), make_pos(x1, y1) },
-            (struct render_line_opts) { .a_fg = col, .b_fg = col, .width = width, .cap = render_cap_round });
+    render_line(layer, (struct line) { make_pos(x0, y0), make_pos(x0, y_fork) }, lopts);
+    render_line(layer, (struct line) { make_pos(x0, y_fork), make_pos(x1, y1) }, lopts);
 }
 
 static void ux_hist_graph_render_row(
@@ -166,7 +220,7 @@ static void ux_hist_graph_render_row(
         const struct ux_hist_graph *g, size_t ix, struct rect row_r)
 {
     const struct ux_hist_row *row = &g->rows.v[ix];
-    unit cx = ux_hist_graph_lane_x(vp, row->lane);
+    unit cx = ux_hist_graph_lane_x(vp, ux_hist_graph_vis_lane(row->lane));
     unit cy = row_r.y + row_r.h / 2;
 
     double rad = row->is_current ? 4.5 : 3.5;
@@ -183,7 +237,7 @@ static void ux_hist_graph_render_row(
         .stroke_width = sw,
     });
 
-    uint32_t col_lanes = locus_max(locus_min(g->max_lane, ux_hist_max_vis_lanes), row->lane) + 1U;
+    uint32_t col_lanes = ux_hist_graph_vis_lane(g->max_lane) + 1U;
     unit text_x = ux_hist_graph_lane_x(vp, col_lanes) + ui_gap_xs;
     unit right_end = row_r.x + row_r.w - ui_gap_sm;
 
@@ -249,17 +303,14 @@ static void ux_hist_graph_render(struct ux_history *hi)
             }
         }
 
-        for (size_t i = 0; i < hi->graph.rows.len; ++i) {
-            const struct ux_hist_row *row = &hi->graph.rows.v[i];
-            if (row->on_active_spine || row->parent_row < 0) continue;
-            if (i > last_vis || (size_t) row->parent_row < first_vis) continue;
-            ux_hist_graph_render_edge(layer_edge, vp, &hi->graph, i);
-        }
-        for (size_t i = 0; i < hi->graph.rows.len; ++i) {
-            const struct ux_hist_row *row = &hi->graph.rows.v[i];
-            if (!row->on_active_spine || row->parent_row < 0) continue;
-            if (i > last_vis || (size_t) row->parent_row < first_vis) continue;
-            ux_hist_graph_render_edge(layer_edge, vp, &hi->graph, i);
+        for (int pass = 0; pass < 2; ++pass) {
+            bool want_spine = (pass == 1);
+            for (size_t i = 0; i < hi->graph.rows.len; ++i) {
+                const struct ux_hist_row *row = &hi->graph.rows.v[i];
+                if (row->on_active_spine != want_spine || row->parent_row < 0) continue;
+                if (i > last_vis || (size_t) row->parent_row < first_vis) continue;
+                ux_hist_graph_render_edge(layer_edge, vp, &hi->graph, i);
+            }
         }
 
         for (size_t i = first_vis; i <= last_vis; ++i) {
@@ -330,8 +381,11 @@ static void ux_hist_graph_event(struct ux_history *hi)
 
 static struct rect ux_hist_graph_elem(const struct ux_history *hi, struct str elem)
 {
-    if (str_eq(elem, str_lit("hist_graph")))
-        return hi->ui.graph_rect;
+    if (str_eq(elem, str_lit("hist_graph"))) {
+        return (hi->ui.graph_rect.w > 0 && hi->ui.graph_rect.h > 0)
+            ? hi->ui.graph_rect
+            : rect_nil();
+    }
 
     struct rect vp = ui_scroll_viewport(&hi->graph.scroll);
     if (vp.w <= 0 || vp.h <= 0 || !hi->graph.rows.len) return rect_nil();

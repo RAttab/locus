@@ -63,9 +63,16 @@ static void ux_scene_sync_layers(struct ux_scene *sc, bool force_inputs)
         ux_scene_fmt_layer_row(sb, l);
     }
 
+    bool lyr_changed = (lvl->active_layer != sc->last_lyr_id);
+    if (lyr_changed && ui_focus_element() == &sc->ui.lyr_name.w) {
+        ui_focus_clear(&sc->ui.lyr_name);
+        sc->foc_lyr_id = map_id_nil;
+    }
+
+    if (lyr_changed) ui_scroll_to(&sc->ui.tree.scroll, 0, prev_off);
     if (ui_tree_select(&sc->ui.tree, lvl->active_layer) == ui_tree_node_nil)
         ui_tree_deselect(&sc->ui.tree);
-    ui_scroll_to(&sc->ui.tree.scroll, 0, prev_off);
+    if (!lyr_changed) ui_scroll_to(&sc->ui.tree.scroll, 0, prev_off);
 
     const struct map_layer *active = map_layer_c(m, lvl->active_layer, nullptr);
     size_t lyr_ix = active ? map_layer_index(lvl, active->id) : SIZE_MAX;
@@ -75,9 +82,9 @@ static void ux_scene_sync_layers(struct ux_scene *sc, bool force_inputs)
     ui_widget_disabled(&sc->ui.lyr_up, !active || lyr_ix + 1U >= lvl->layers.len);
     ui_widget_disabled(&sc->ui.lyr_down, !active || lyr_ix == 0);
 
-    if (!active) return;
+    if (!active) { sc->last_lyr_id = map_id_nil; return; }
 
-    if (force_inputs || ui_focus_element() != &sc->ui.lyr_name.w)
+    if (force_inputs || lyr_changed || ui_focus_element() != &sc->ui.lyr_name.w)
         ui_input_set_end_str(&sc->ui.lyr_name, strbuf_str(&active->name));
 
     bool inf = isinf(active->shadow_h);
@@ -90,6 +97,7 @@ static void ux_scene_sync_layers(struct ux_scene *sc, bool force_inputs)
     ui_checkbox_set_checked(&sc->ui.lyr_lock, active->locked);
     ui_checkbox_set_checked(&sc->ui.lyr_print, active->printable);
     strbuf_set(&sc->filter_last, strbuf_str(&sc->ui.filter.buf));
+    sc->last_lyr_id = lvl->active_layer;
 }
 
 static void ux_scene_sync(struct ux_scene *sc, bool force_inputs)
@@ -105,20 +113,31 @@ static void ux_scene_sync(struct ux_scene *sc, bool force_inputs)
 // layers events
 // -----------------------------------------------------------------------------
 
-static void ux_scene_commit_lyr_name(struct ux_scene *sc)
+static void ux_scene_commit_lyr_name(struct ux_scene *sc, map_id layer_id)
+{
+    const struct map *m = ux_editor_map();
+    const struct map_layer *l = (m && layer_id) ? map_layer_c(m, layer_id, nullptr) : nullptr;
+    if (!l) return;
+
+    struct str trimmed = ui_input_str(&sc->ui.lyr_name);
+    if (ux_editor_rename_layer(l->id, trimmed)) sc->self_commit = true;
+
+    const struct map_level *lvl = map_active_level_c(ux_editor_map());
+    l = lvl ? map_layer_c(ux_editor_map(), lvl->active_layer, nullptr) : nullptr;
+    if (l) ui_input_set_end_str(&sc->ui.lyr_name, strbuf_str(&l->name));
+}
+
+static void ux_scene_event_lyr_name(struct ux_scene *sc)
 {
     const struct map *m = ux_editor_map();
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
-    const struct map_layer *l = lvl ? map_layer_c(m, lvl->active_layer, nullptr) : nullptr;
-    if (!l) return;
+    map_id cur_lyr = lvl ? lvl->active_layer : map_id_nil;
 
-    const char *cs = nullptr;
-    size_t len = ui_input_get_str(&sc->ui.lyr_name, &cs);
-    struct str trimmed = str_trim(make_str(cs, len));
-    if (ux_editor_rename_layer(l->id, trimmed)) sc->self_commit = true;
-
-    l = map_layer_c(ux_editor_map(), l->id, nullptr);
-    if (l) ui_input_set_end_str(&sc->ui.lyr_name, strbuf_str(&l->name));
+    bool sub_name = ui_input_event(&sc->ui.lyr_name);
+    bool foc_name = (ui_focus_element() == &sc->ui.lyr_name.w);
+    if (sub_name || (sc->foc_lyr_id && !foc_name))
+        ux_scene_commit_lyr_name(sc, sc->foc_lyr_id ? sc->foc_lyr_id : cur_lyr);
+    sc->foc_lyr_id = foc_name ? cur_lyr : map_id_nil;
 }
 
 static void ux_scene_event_layers_actions(struct ux_scene *sc)
@@ -127,10 +146,11 @@ static void ux_scene_event_layers_actions(struct ux_scene *sc)
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
     if (!lvl) return;
 
-    const struct map_layer *l = map_layer_c(m, lvl->active_layer, nullptr);
-    size_t lyr_ix = l ? map_layer_index(lvl, l->id) : SIZE_MAX;
+    map_id lvl_id = lvl->id;
+    map_id lyr_id = lvl->active_layer;
 
     if (ui_button_event(&sc->ui.lyr_add)) {
+        size_t lyr_ix = map_layer_index(lvl, lyr_id);
         size_t at_ix = (lyr_ix == SIZE_MAX) ? lvl->layers.len : (lyr_ix + 1U);
         struct map_layer_def def = {
             .name = strbuf_from(str_lit("New Layer")),
@@ -138,18 +158,29 @@ static void ux_scene_event_layers_actions(struct ux_scene *sc)
             .visible = true,
             .printable = true,
         };
-        if (ux_editor_add_layer(lvl->id, &def, at_ix)) sc->self_commit = true;
+        if (ux_editor_add_layer(lvl_id, &def, at_ix)) sc->self_commit = true;
         map_layer_def_free(&def);
     }
-    if (ui_button_event(&sc->ui.lyr_up) && l && lyr_ix + 1U < lvl->layers.len) {
-        if (ux_editor_move_layer(l->id, lyr_ix + 1U)) sc->self_commit = true;
+    if (ui_button_event(&sc->ui.lyr_up)) {
+        lvl = map_level_c(ux_editor_map(), lvl_id);
+        size_t lyr_ix = lvl ? map_layer_index(lvl, lyr_id) : SIZE_MAX;
+        if (lvl && lyr_ix != SIZE_MAX && lyr_ix + 1U < lvl->layers.len &&
+            ux_editor_move_layer(lyr_id, lyr_ix + 1U))
+        {
+            sc->self_commit = true;
+        }
     }
-    if (ui_button_event(&sc->ui.lyr_down) && l && lyr_ix > 0) {
-        if (ux_editor_move_layer(l->id, lyr_ix - 1U)) sc->self_commit = true;
+    if (ui_button_event(&sc->ui.lyr_down)) {
+        lvl = map_level_c(ux_editor_map(), lvl_id);
+        size_t lyr_ix = lvl ? map_layer_index(lvl, lyr_id) : SIZE_MAX;
+        if (lvl && lyr_ix != SIZE_MAX && lyr_ix > 0 &&
+            ux_editor_move_layer(lyr_id, lyr_ix - 1U))
+        {
+            sc->self_commit = true;
+        }
     }
-    if (ui_button_event(&sc->ui.lyr_del) && l) {
-        if (ux_editor_del_layer(l->id)) sc->self_commit = true;
-    }
+    if (ui_button_event(&sc->ui.lyr_del) && ux_editor_del_layer(lyr_id))
+        sc->self_commit = true;
     if (ui_button_event(&sc->ui.prefs))
         ux_editor_open_prefs();
 
@@ -158,8 +189,12 @@ static void ux_scene_event_layers_actions(struct ux_scene *sc)
         ux_scene_sync_layers(sc, false);
 
     uint64_t sel_tree = ui_tree_event(&sc->ui.tree);
-    if (sel_tree && sel_tree != ux_scene_areas_id) {
-        if (ux_editor_set_active_layer((map_id) sel_tree)) sc->self_commit = true;
+    if (sel_tree == ux_scene_areas_id) {
+        const struct map_level *cur = map_active_level_c(ux_editor_map());
+        if (cur) (void) ui_tree_select(&sc->ui.tree, cur->active_layer);
+    }
+    else if (sel_tree && ux_editor_set_active_layer((map_id) sel_tree)) {
+        sc->self_commit = true;
     }
 }
 
@@ -169,46 +204,40 @@ static void ux_scene_event_layer_props(struct ux_scene *sc)
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
     const struct map_layer *l = lvl ? map_layer_c(m, lvl->active_layer, nullptr) : nullptr;
     if (!l) return;
-
-    bool sub_name = ui_input_event(&sc->ui.lyr_name);
-    bool foc_name = (ui_focus_element() == &sc->ui.lyr_name.w);
-    if (sub_name || (sc->prev_foc_lyr_name && !foc_name))
-        ux_scene_commit_lyr_name(sc);
-    sc->prev_foc_lyr_name = foc_name;
+    map_id lyr_id = l->id;
 
     if (ui_button_event(&sc->ui.lyr_inf)) {
         bool inf = ui_button_checked(&sc->ui.lyr_inf);
         double h = inf ? INFINITY : ui_slider_value(&sc->ui.lyr_h);
-        if (ux_editor_set_layer_height(l->id, h, 0)) sc->self_commit = true;
+        if (ux_editor_set_layer_height(lyr_id, h, 0)) sc->self_commit = true;
     }
-    if (ui_slider_event(&sc->ui.lyr_h)) {
-        if (ux_editor_set_layer_height(l->id, ui_slider_value(&sc->ui.lyr_h), ux_scene_ckey_lyr_h)) {
-            sc->self_commit = true;
-            if (ui_capture_any()) sc->cap_lyr_h = true;
-            else if (!sc->ui.lyr_h.editing) ux_editor_coalesce_break();
-        }
-    }
-    if (sc->cap_lyr_h && !ui_capture_any()) {
-        ux_editor_coalesce_break();
-        sc->cap_lyr_h = false;
+    if (ui_slider_event(&sc->ui.lyr_h) &&
+        ux_editor_set_layer_height(lyr_id, ui_slider_value(&sc->ui.lyr_h), ux_scene_ckey_lyr_h))
+    {
+        sc->self_commit = true;
+        if (ui_capture_any()) sc->was_capturing = true;
+        else if (!sc->ui.lyr_h.editing) ux_editor_coalesce_break();
     }
 
     if (ui_dropdown_event(&sc->ui.lyr_slot)) {
         uint64_t sid = ui_dropdown_selected(&sc->ui.lyr_slot);
         uint8_t slot = (sid > 0 && sid <= map_layer_slots + 1U) ? (uint8_t) (sid - 1U) : 0;
-        if (ux_editor_set_layer_slot(l->id, slot)) sc->self_commit = true;
+        if (ux_editor_set_layer_slot(lyr_id, slot)) sc->self_commit = true;
     }
-    if (ui_checkbox_event(&sc->ui.lyr_vis)) {
-        if (ux_editor_set_layer_visible(l->id, ui_checkbox_checked(&sc->ui.lyr_vis)))
-            sc->self_commit = true;
+    if (ui_checkbox_event(&sc->ui.lyr_vis) &&
+        ux_editor_set_layer_visible(lyr_id, ui_checkbox_checked(&sc->ui.lyr_vis)))
+    {
+        sc->self_commit = true;
     }
-    if (ui_checkbox_event(&sc->ui.lyr_lock)) {
-        if (ux_editor_set_layer_locked(l->id, ui_checkbox_checked(&sc->ui.lyr_lock)))
-            sc->self_commit = true;
+    if (ui_checkbox_event(&sc->ui.lyr_lock) &&
+        ux_editor_set_layer_locked(lyr_id, ui_checkbox_checked(&sc->ui.lyr_lock)))
+    {
+        sc->self_commit = true;
     }
-    if (ui_checkbox_event(&sc->ui.lyr_print)) {
-        if (ux_editor_set_layer_printable(l->id, ui_checkbox_checked(&sc->ui.lyr_print)))
-            sc->self_commit = true;
+    if (ui_checkbox_event(&sc->ui.lyr_print) &&
+        ux_editor_set_layer_printable(lyr_id, ui_checkbox_checked(&sc->ui.lyr_print)))
+    {
+        sc->self_commit = true;
     }
 }
 
@@ -275,11 +304,12 @@ static void ux_scene_hide(void *state)
     struct ux_scene *sc = state;
     if (ui_menu_is_open(&sc->ui.lyr_slot)) ui_menu_close_popup();
     if (ui_color_is_open(&sc->ui.lvl_bg_tint)) ui_color_close_popup();
-    if (sc->cap_bg_scale || sc->cap_bg_tint || sc->cap_lyr_h) {
+    if (sc->was_capturing) {
         ux_editor_coalesce_break();
-        sc->cap_bg_scale = sc->cap_bg_tint = sc->cap_lyr_h = false;
+        sc->was_capturing = false;
     }
-    sc->prev_foc_lvl_name = sc->prev_foc_lyr_name = false;
+    sc->foc_lvl_id = map_id_nil;
+    sc->foc_lyr_id = map_id_nil;
 }
 
 static void ux_scene_event(void *state)
@@ -296,8 +326,14 @@ static void ux_scene_event(void *state)
     }
 
     ux_scene_event_levels(sc);
+    ux_scene_event_lyr_name(sc);
     ux_scene_event_layers_actions(sc);
     ux_scene_event_layer_props(sc);
+
+    if (sc->was_capturing && !ui_capture_any() && !ui_color_is_open(&sc->ui.lvl_bg_tint)) {
+        ux_editor_coalesce_break();
+        sc->was_capturing = false;
+    }
 
     if (sc->last_map_gen != ux_editor_map_gen() || sc->last_view_gen != ux_editor_view_gen())
         ux_scene_sync(sc, !sc->self_commit);
@@ -315,11 +351,7 @@ static struct rect ux_scene_elem(void *state, struct str elem)
     const struct ux_scene *sc = state;
     if (str_eq(elem, str_lit("color_swatch"))) {
         const struct ui_color *c = &sc->ui.lvl_bg_tint;
-        struct rect r = ui_color_swatch_rect(c);
-        if (rect_is_nil(r)) return rect_nil();
-        return (c->w.node != ui_node_nil)
-            ? ui_node_clip_rect(&sc->ui.panel->layout, c->w.node, r)
-            : r;
+        return rect_intersect(ui_color_swatch_rect(c), ui_widget_visible_rect(&c->w));
     }
     if (str_eq(elem, str_lit("color_popover")))
         return ui_color_is_open(&sc->ui.lvl_bg_tint) ? ui_color_popover_rect() : rect_nil();

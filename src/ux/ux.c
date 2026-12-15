@@ -57,6 +57,20 @@ enum ux_view ux_view_parse(struct str s)
     return ux_view_nil;
 }
 
+static const struct ui_dropdown_item ux_grid_kind_items[map_grid_kind_len] = {
+    [map_grid_square]     = { .id = map_grid_square + 1U,     .text = "Square"       },
+    [map_grid_hex_pointy] = { .id = map_grid_hex_pointy + 1U, .text = "Hex (Pointy)" },
+    [map_grid_hex_flat]   = { .id = map_grid_hex_flat + 1U,   .text = "Hex (Flat)"   },
+};
+
+static const struct ui_dropdown_item ux_grid_unit_items[map_unit_len] = {
+    [map_unit_ft]    = { .id = map_unit_ft + 1U,    .text = "ft"    },
+    [map_unit_m]     = { .id = map_unit_m + 1U,     .text = "m"     },
+    [map_unit_mi]    = { .id = map_unit_mi + 1U,    .text = "mi"    },
+    [map_unit_km]    = { .id = map_unit_km + 1U,    .text = "km"    },
+    [map_unit_cells] = { .id = map_unit_cells + 1U, .text = "cells" },
+};
+
 
 
 // -----------------------------------------------------------------------------
@@ -172,6 +186,30 @@ static void ux_clamp_resizing_drawer(enum ux_slot slot, unit max_w)
         ui_panel_resize(p, make_dim(max_w, 0));
 }
 
+static bool ux_view_visible(enum ux_view view)
+{
+    if (!view) return false;
+    const struct ux_view_state *state = ux.views + view;
+    if (state->view != view) return false;
+    return !state->panel || state->panel->visible;
+}
+
+static struct rect ux_chrome_and_canvas(
+        struct rect win, struct rect *rail_out, struct rect *status_out)
+{
+    bool st_vis = ux_view_visible(ux_view_status);
+    unit st_h = st_vis ? locus_min(ui_status_h, locus_max(win.h, (unit) 0)) : 0;
+    unit above_h = locus_max(win.h - st_h, (unit) 0);
+    *status_out = st_vis ? make_rect(win.x, win.y + above_h, win.w, st_h) : rect_nil();
+
+    bool rail_vis = ux_view_visible(ux_view_rail);
+    unit rail_w = rail_vis ? locus_min(ui_rail_w, locus_max(win.w, (unit) 0)) : 0;
+    *rail_out = rail_vis ? make_rect(win.x, win.y, rail_w, above_h) : rect_nil();
+
+    return make_rect(
+            win.x + rail_w, win.y, locus_max(win.w - rail_w, (unit) 0), above_h);
+}
+
 void ux_event(void)
 {
     void event_view(enum ux_view view)
@@ -208,13 +246,10 @@ void ux_event(void)
     event_slot(ux_slot_left);
     event_slot(ux_slot_right);
 
-    struct rect win = engine_area();
-    unit rail_w = ux.views[ux_view_rail].view && (!ux.views[ux_view_rail].panel || ux.views[ux_view_rail].panel->visible)
-        ? locus_min(ui_rail_w, locus_max(win.w, (unit) 0))
-        : 0;
-    unit canvas_w = locus_max(win.w - rail_w, (unit) 0);
-    ux_clamp_resizing_drawer(ux_slot_left, canvas_w);
-    ux_clamp_resizing_drawer(ux_slot_right, canvas_w);
+    struct rect rail_r = rect_nil(), st_r = rect_nil();
+    struct rect canvas_r = ux_chrome_and_canvas(engine_area(), &rail_r, &st_r);
+    ux_clamp_resizing_drawer(ux_slot_left, canvas_r.w);
+    ux_clamp_resizing_drawer(ux_slot_right, canvas_r.w);
 
     event_slot(ux_slot_back);
 
@@ -225,14 +260,6 @@ void ux_event(void)
     if (ui_cmd_poll(ux_cmd_view_assets)) ux_toggle_assets();
     if (ui_cmd_poll(ux_cmd_view_light)) ux_toggle(ux_view_light);
     if (ui_cmd_poll(ux_cmd_help_shortcuts)) ux_show(ux_view_shortcuts);
-}
-
-static bool ux_view_visible(enum ux_view view)
-{
-    if (!view) return false;
-    const struct ux_view_state *state = ux.views + view;
-    if (state->view != view) return false;
-    return !state->panel || state->panel->visible;
 }
 
 static bool ux_view_hits_point(enum ux_view view, struct pos p)
@@ -253,22 +280,6 @@ bool ux_point_occluded(struct pos p)
 }
 
 static constexpr unit ux_panel_default_w = 250;
-
-static struct rect ux_chrome_and_canvas(
-        struct rect win, struct rect *rail_out, struct rect *status_out)
-{
-    bool st_vis = ux_view_visible(ux_view_status);
-    unit st_h = st_vis ? locus_min(ui_status_h, locus_max(win.h, (unit) 0)) : 0;
-    unit above_h = locus_max(win.h - st_h, (unit) 0);
-    *status_out = st_vis ? make_rect(win.x, win.y + above_h, win.w, st_h) : rect_nil();
-
-    bool rail_vis = ux_view_visible(ux_view_rail);
-    unit rail_w = rail_vis ? locus_min(ui_rail_w, locus_max(win.w, (unit) 0)) : 0;
-    *rail_out = rail_vis ? make_rect(win.x, win.y, rail_w, above_h) : rect_nil();
-
-    return make_rect(
-            win.x + rail_w, win.y, locus_max(win.w - rail_w, (unit) 0), above_h);
-}
 
 static unit ux_drawer_want_w(enum ux_view view)
 {
@@ -424,26 +435,21 @@ void ux_show(enum ux_view view)
         return;
     }
 
-    for (enum ux_slot slots = state->slots; slots; slots &= slots - 1)
-        if (ux.slots[u64_ctz(slots)] == view)
-            return;
-
+    enum ux_view *target = nullptr;
     for (enum ux_slot slots = state->slots; slots; slots &= slots - 1) {
         enum ux_view *slot = ux.slots + u64_ctz(slots);
-        if (!*slot) {
-            *slot = view;
-            ux_sync_canvas_scope(view, true);
-            if (state->panel) ui_panel_show(state->panel);
-            if (state->fn.show) state->fn.show(state->state);
-            return;
-        }
+        if (*slot == view) return;
+        if (!*slot && !target) target = slot;
     }
 
-    enum ux_view *slot = ux.slots + u64_ctz(state->slots);
-    enum ux_view old_view = *slot;
-    *slot = ux_view_nil;
-    ux_hide_state(old_view, ux.views + old_view);
-    *slot = view;
+    if (!target) {
+        target = ux.slots + u64_ctz(state->slots);
+        enum ux_view old_view = *target;
+        *target = ux_view_nil;
+        ux_hide_state(old_view, ux.views + old_view);
+    }
+
+    *target = view;
     ux_sync_canvas_scope(view, true);
     if (state->panel) ui_panel_show(state->panel);
     if (state->fn.show) state->fn.show(state->state);
@@ -598,9 +604,9 @@ void ux_log_msg(enum status_type type, const char *msg, size_t len)
     default: { assert(false); }
     }
 
-    size_t safe_len = msg ? strnlen(msg, len) : 0;
-    ux_status_log(type, make_str(msg, safe_len));
-    fprintf(stderr, "<%s> %s\n", prefix, msg);
+    struct str s = make_str_cstr_n(msg, len);
+    ux_status_log(type, s);
+    fprintf(stderr, "<%s> %.*s\n", prefix, (int) locus_min(s.len, (size_t) INT_MAX), s.str ? s.str : "");
 }
 
 void ux_logv(enum status_type type, const char *fmt, va_list args)

@@ -40,6 +40,9 @@ struct ux_map
     bool prev_foc_ppi;
     bool prev_foc_scale;
     bool prev_foc_cell_in;
+    struct strbuf last_ppi;
+    struct strbuf last_scale;
+    struct strbuf last_cell_in;
 
     ui_node node_snap_sq;
     ui_node node_snap_hex;
@@ -108,13 +111,13 @@ static void ux_map_init_widgets(struct ux_map *mp, struct ui_panel *panel)
             .lbl_color      = ui_label(.text = "Grid Color", .variant = ui_label_small),
             .lbl_snap_sq    = ui_label(.text = "Snap Div", .variant = ui_label_small),
             .lbl_snap_hex   = ui_label(.text = "Hex Snap", .variant = ui_label_small),
-            .grid_kind      = ui_dropdown(.items = ux_editor_kind_items, .len = array_len(ux_editor_kind_items), .id = "map_grid_kind"),
+            .grid_kind      = ui_dropdown(.items = ux_grid_kind_items, .len = array_len(ux_grid_kind_items), .id = "map_grid_kind"),
             .ppi            = ui_input(.mono = true, .max_len = 8, .id = "map_ppi"),
-            .cell_scale     = ui_input(.mono = true, .max_len = 16, .id = "map_cell_scale"),
-            .unit           = ui_dropdown(.items = ux_editor_unit_items, .len = array_len(ux_editor_unit_items), .id = "map_unit"),
+            .cell_scale     = ui_input(.mono = true, .max_len = 24, .id = "map_cell_scale"),
+            .unit           = ui_dropdown(.items = ux_grid_unit_items, .len = array_len(ux_grid_unit_items), .id = "map_unit"),
             .cell_in_1      = ui_button(.text = "1.0\"", .toggle = true, .id = "map_cell_in_1"),
             .cell_in_half   = ui_button(.text = "0.5\"", .toggle = true, .id = "map_cell_in_half"),
-            .cell_in        = ui_input(.mono = true, .max_len = 16, .id = "map_cell_in"),
+            .cell_in        = ui_input(.mono = true, .max_len = 24, .id = "map_cell_in"),
             .line_style     = ui_dropdown(.items = ux_map_line_items, .len = array_len(ux_map_line_items), .id = "map_line_style"),
             .grid_visible   = ui_checkbox(.text = "Show Grid", .id = "map_grid_visible"),
             .grid_color     = ui_color(.alpha = true, .show_hex = true, .id = "map_grid_color"),
