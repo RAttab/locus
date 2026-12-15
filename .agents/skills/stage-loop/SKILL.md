@@ -40,18 +40,21 @@ Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
 1. Implement the scoped change cleanly.
 2. Write/update silent, deterministic tests (load `new-test` when adding suites or fuzz cases; load `ui-capture` for visual UI/render changes).
 3. **Mutation verify**: temporarily inject a defect into the code under test, confirm the tests fail with clear diagnostics, and revert (`git checkout -- <file>`).
-4. Clean stray core dumps (`rm -f core.*`), run a quick structural check on modified files (`<= ~60L` functions, nesting `<= 3`, no duplicated loops/predicates across sibling `.c` files—especially after `debug`/AFL hardening fixes), and run verification: for localized checkpoints, scope to affected module(s) (`make test-<mod> san-<mod> valgrind-<mod>` plus `cmds-check` / `shaders` if relevant, or `make TEST="<mods>" check`); run full `make check` for cross-cutting checkpoints or before entering Step 4.
+4. Clean stray core dumps (`rm -f core.*`), run a quick structural check on modified files (`<= ~60L` functions, nesting `<= 3`, no duplicated loops/predicates across sibling `.c` files—especially after `debug`/AFL hardening fixes), and run verification: for localized checkpoints, scope to affected module(s) (`make test-<mod> san-<mod> valgrind-<mod>` plus `cmds-check` / `shaders` if relevant, or `make TEST="<mods>" check`); run full `make check` for cross-cutting checkpoints or before entering Step 4. On heavy algorithmic `[design]` checkpoints, optionally run a scoped Track-A `pro` check right after the checkpoint lands so deep numeric/invariant edge cases are caught before later checkpoints build on top of it.
 5. Remove completed items from `docs/todo.md` (delete the stage section once empty) and update affected docs/skills via `sync-docs`.
 6. Create an **atomic commit** on `<stage>` prefixed with `<Stage>: ...`.
 
 ### 4. Parallel `pro` Pre-Gate Audits
 On non-trivial implementation stages (skip on pure deletion or formatting stages), once `make check` passes:
-1. Spawn **three** clean-context `research` subagents with `Model: "pro"` **in parallel** over `master..<stage>`, each following its assigned track in [`code-review`](../code-review/SKILL.md):
-   - **Track A (`Correctness Reviewer`)**: C23 safety/UB/numeric edge cases, GL/shader/color invariants, UI/UX contracts, and test/fuzz/Valgrind coverage.
-   - **Track B (`Integration & Reuse Reviewer`)**: mandatory pre-read of `src/utils.md`, `src/common.h`, `docs/style.md`, and touched/dependency `src/<mod>.md` guides; diff inventory for missed utility reuse, cross-module duplication, style, and doc sync.
-   - **Track C (`Simplification Reviewer`)**: file/function footprint (`> ~60L` / `> ~700L`, nesting `> 3`), phase splits, helper extractions, dead indirection, and speculative complexity (behavior-preserving simplifications + Optional Cuts table).
-2. Fold findings sequentially into `<stage>` via `flash` subagent(s) (apply correctness fixes, reuse refactors, and approved simplifications cleanly, add regression tests and mutation checks, run `sync-docs`, and re-run `make check`).
-3. *(Optional / when requested)*: Run AFL++ fuzzing (`afl-fuzz`) on changed/added fuzz suites and fold any fixes before the review gate.
+1. Spawn clean-context `research` subagents with `Model: "pro"` **in parallel** over `master..<stage>`, each following its assigned track in [`code-review`](../code-review/SKILL.md):
+   - **Track A (`Correctness Reviewer`)**: C23 safety/UB, extreme float regimes, concurrency/rollback/re-entrancy, GL/shader/color invariants, UI/UX contracts, and test/fuzz/Valgrind coverage. On large diffs (`> ~1,500` LOC or multiple subsystems), **shard Track A in parallel by subsystem** (`~400–800` LOC per slice) so deep edge cases are not diluted.
+   - **Track B (`Integration & Reuse Reviewer`)**: mandatory pre-read of `src/utils.md`, `src/common.h`, `docs/style.md`, and touched/dependency `src/<mod>.md` guides; diff inventory for missed utility reuse, non-trivial duplication, style, and doc sync.
+   - **Track C (`Simplification Reviewer`)**: file/function footprint, phase splits with narrow seams, helper extractions, dead indirection, and speculative complexity (behavior-preserving simplifications + Optional Cuts table).
+2. Triage and fold findings sequentially into `<stage>` via `flash` subagent(s):
+   - Apply all valid Track-A fixes, locking each with a regression test and mutation check.
+   - Apply objective Track-B/C wins (written rule violations, wrong primitives, real duplication, clear cognitive-load reductions) and **drop** marginal taste or lateral-move suggestions; run `sync-docs` and re-run `make check`.
+3. *(Optional / when requested or after a substantial Pass-1 fix commit)*: Run a **Track-A-only** follow-up audit (freeze Tracks B & C after Pass 1; pass prior fix commit SHAs as read-only structural constraints so later passes cannot undo earlier choices) and stop once Track A reports zero Critical/Moderate findings.
+4. *(Optional / when requested)*: Run AFL++ fuzzing (`afl-fuzz`) on changed/added fuzz suites and fold any fixes before the review gate.
 
 ### 5. Code Review Gate (Uncommitted Working Tree)
 Once everything is green:
