@@ -20,34 +20,16 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Workspace — Chrome, Editor Canvas & Structure Drawers
 
-- **`[design]` Editor chrome, overlay drawers & `cmds.toml` scopes (`ux` / `ui`)**:
-  - Spec the [`docs/ux.md`](ux.md) workspace layout: replace top
-    [`src/ux/ux_toolbar.c`](../src/ux/ux_toolbar.c) with the `38px` 1-col left
-    icon rail + Locus `≡` menu, full-height overlay `ux_slot_left` /
-    `ux_slot_right` drawers (no canvas reflow), `24px` bottom `ux_view_status`
-    bar, OS titlebar filename + `*` indicator, and [`src/ux/cmds.toml`](../src/ux/cmds.toml)
-    tool/mode scopes and passive `hint` commands.
-- **`[neon]` Editor canvas view & viewport overlays (`ux/editor`)**:
-  - Implement `ux_view_editor` in `ux_slot_back`: pan (`Space+Left-Drag` and
-    `Right-Drag > 4px` threshold—no middle-click), zoom-to-cursor
-    (`Ctrl+Wheel` / bare `Wheel` in nav tools), square/hex grid overlay,
-    `[0..W]×[0..H]` frame with soft overhanging art, per-level floor background
-    with optional blurred lower-level underlay, ruler, coord-on-cursor readout,
-    and active-layer/tool highlight mode.
-- **`[neon]` Left icon rail, status bar & auto-filtered Assets drawer (`ux`)**:
-  - Build `ux_rail` (Locus menu + 9 tool icons + 4 bottom drawers),
-    `ux_view_status` (Level & Layer quick popovers with eye/lock toggles, live
-    `ui_cmd` hint strip, mono grid coords, 6 toggles, zoom switcher), overlay
-    slot geometry, and active-tool `ux_assets` kind auto-filtering.
-- **`[neon]` Map, Scene & History drawers (`ux/editor`, `ux/scene`, `ux/history`)**:
-  - Implement **Map & Grid (`M`)** (4-edge expand/crop, `GridPPI`, cell scale
-    & unit `ft`/`m`/`mi`/`km`/`cells` with global default in
-    `~/.locus/locus.cfg`, physical cell size `1.0"` / `0.5"` / custom, grid
-    style, snap), **Unified Scene (`Y`)** (Levels + background picker +
-    filterable Layers/Outliner `ui_tree` + virtual `Areas` group + Default
-    Layers & unit preferences modal), and **History (`H`)** (branching undo
-    tree + bookmarks) with `test/ux_test.c` and `1x`/`2x` headless capture
-    scripts.
+- **`[neon]` Engine blur, Map defaults/restore, Assets profiles & UI rail/hint primitives (`engine`, `map`, `assets`, `ui`)**:
+  - Add 7 workspace icons to [`res/icons/manifest.toml`](../res/icons/manifest.toml) (`make icons`), 2-pass separable Gaussian blur (`res/shaders/blur.frag` + `render_target_blur()`), `map_defaults_cfg` (`(map-defaults ...)` in `~/.locus/locus.cfg`) + ID-preserving `map_restore_{level,layer}` & setters, per-tool `assets.cfg` `(ui-profiles ...)` profiles, and `ui_btn_rail` / `.badge_cmd` / `ui_cmd_active_hints()` / `panel.docked.border`.
+- **`[neon]` Editor canvas view, viewport overlays & Assets context sync (`ux/editor`, `ux/assets`)**:
+  - Implement `ux_view_editor` (`src/ux/editor/{editor.h,hist.c,canvas.c,render.c,editor.c}`), `ux_tool.c`, `src/ux/cmds.toml` tool/mode scopes & passive `hint` commands, and per-tool `ux_assets_set_context()` profile flush/restore: pan (`Space+Left-Drag` and `Right-Drag > 4px`—no middle-click), zoom-to-cursor (`Ctrl+Wheel` / bare `Wheel` in nav tools), square/hex grid overlay, `[0..W]×[0..H]` frame, per-level floor background with blurred lower-level underlay, drag-to-measure `Ruler` mode, coord-on-cursor readout, highlight-active toggle, and OS titlebar filename + `*`.
+- **`[neon]` Overlay slots, Left icon rail, Status bar & Modals (`ux`, `ux/status`, `ux/editor`)**:
+  - Replace top [`src/ux/ux_toolbar.c`](../src/ux/ux_toolbar.c) with `38px` 1-col `ux_rail.c` (Locus `≡` menu + 9 tool icons w/ corner key badges + 4 bottom drawers), `24px` `ux/status/` (transient Level & Layer quick popovers with inline eye/lock toggles, live `ui_cmd` hint strip with timed `ux_log()` override, mono grid coords, 6 toggles, zoom switcher), zero-reflow overlay slot geometry in `ux.c`, live `New Map (Ctrl+N)` & `Preferences & Default Layers` modals, and existing UX test/capture migrations.
+- **`[neon]` Map, Scene & History drawers (`ux/map`, `ux/scene`, `ux/history`)**:
+  - Implement **Map & Grid (`M`)** (4-edge expand/crop, `GridPPI`, cell scale & unit `ft`/`m`/`mi`/`km`/`cells`, physical cell size `1.0"` / `0.5"` / custom, grid style, snap), **Unified Scene (`Y`)** (Levels + `"level_bg"` floor picker + blur-below toggle + filterable Layers/Outliner `ui_tree` + virtual `Areas` group), and **History (`H`)** (top Bookmarks + custom-drawn git-style branching undo graph), all history-backed.
+- **`[neon]` Workspace tests, `1x`/`2x` headless captures & doc sync (`test/ux`, `docs`)**:
+  - Add isolated unit/interaction tests covering rail, status popovers/log timeout, editor pan/zoom/ruler/titlebar, Map/Scene/History branching undo, New Map & Preferences modals, and per-tool `assets` profiles, plus `1x`/`2x` headless capture scripts and full doc sync.
 
 ---
 
