@@ -35,6 +35,10 @@ enum ux_view : uint8_t
     ux_view_toolbar,
     ux_view_status,
     ux_view_editor,
+    ux_view_tool,
+    ux_view_map,
+    ux_view_scene,
+    ux_view_history,
     ux_view_showcase,
     ux_view_assets,
     ux_view_light,
@@ -82,7 +86,9 @@ void ux_close(void);
 
 void *ux_state(enum ux_view);
 enum ux_view ux_slot(enum ux_slot);
+bool ux_view_exists(enum ux_view);
 struct ui_panel *ux_cursor_panel(void);
+bool ux_point_occluded(struct pos p);
 
 void ux_event(void);
 void ux_render(void);
@@ -122,6 +128,8 @@ void ux_log(enum status_type, const char *fmt, ...);
 // -----------------------------------------------------------------------------
 
 void ux_toolbar_init(struct ux_view_state *);
+void ux_editor_init(struct ux_view_state *);
+void ux_tool_init(struct ux_view_state *);
 void ux_showcase_init(struct ux_view_state *);
 void ux_assets_init(struct ux_view_state *);
 void ux_light_init(struct ux_view_state *);

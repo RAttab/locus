@@ -110,6 +110,9 @@ struct ux_assets_preview_meta
 struct ux_assets
 {
     struct assets_db *db;
+    struct strbuf context;
+    enum asset_kind default_kind;
+    asset_id activated_asset;
     struct assets_query_opts query_opts;
     struct assets_query_res res;
     struct strbuf search_last;
@@ -239,6 +242,26 @@ static bool ux_assets_poll_db(struct ux_assets *ax)
     return false;
 }
 
+static const char *ux_assets_title_for_kind(enum asset_kind kind)
+{
+    switch (kind)
+    {
+    case asset_kind_object: { return "Assets \xc2\xb7 Objects"; }
+    case asset_kind_floor:  { return "Assets \xc2\xb7 Floors"; }
+    case asset_kind_path:   { return "Assets \xc2\xb7 Paths"; }
+    case asset_kind_wall:   { return "Assets \xc2\xb7 Walls"; }
+    case asset_kind_portal: { return "Assets \xc2\xb7 Portals"; }
+    case asset_kind_light:  { return "Assets \xc2\xb7 Lights"; }
+    default:                { return "Assets"; }
+    }
+}
+
+static void ux_assets_update_title(struct ux_assets *ax)
+{
+    if (ax->ui.panel)
+        ui_panel_set_title(ax->ui.panel, ui_str_c(ux_assets_title_for_kind(ax->query_opts.kind)));
+}
+
 static void ux_assets_sync_filter_widgets(struct ux_assets *ax)
 {
     for (size_t i = 0; i < array_len(ax->ui.kinds); ++i) {
@@ -247,6 +270,7 @@ static void ux_assets_sync_filter_widgets(struct ux_assets *ax)
     }
     ui_button_set_checked(&ax->ui.fav_only, ax->query_opts.favorites_only);
     ui_button_set_checked(&ax->ui.color_only, ax->query_opts.colorable_only);
+    ux_assets_update_title(ax);
 }
 
 

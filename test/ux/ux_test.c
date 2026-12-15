@@ -131,14 +131,18 @@ static void t_ux_elem_lookup(void)
         expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, make_str_cstr(tb_ids.v[i]))));
     arr_clear(&tb_ids);
     ux_elem_list(ux_view_nil, &tb_ids);
-    ux_elem_list(ux_view_editor, &tb_ids);
+    ux_elem_list(ux_view_map, &tb_ids);
     expect_eq(tb_ids.len, 0U);
+    ux_elem_list(ux_view_editor, &tb_ids);
+    expect_eq(tb_ids.len, 1U);
+    expect_str_eq(tb_ids.v[0], "canvas");
     arr_free(&tb_ids);
 
-    // Invalid views & elements return nil/false.
+    // Invalid/unregistered views & unknown elements return nil/false.
     expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("open"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("open"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_map, str_lit("panel"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("panel"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("bogus"))));
     expect(!ux_elem_pos(ux_view_toolbar, str_lit("bogus"), &p_open));
 
@@ -150,9 +154,14 @@ static void t_ux_showcase_visibility_and_elem(void)
     ux_test_begin();
     engine_step();
 
-    // Showcase opens by default in ux_slot_left.
-    expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
+    // Left/right drawers start closed and editor occupies ux_slot_back.
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
     expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_back), ux_view_editor);
+
+    ux_show_slot(ux_view_showcase, ux_slot_left);
+    engine_step();
+    expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
 
     struct rect panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
     expect_gt(panel.w, 0);
@@ -211,6 +220,7 @@ static void t_ux_showcase_visibility_and_elem(void)
 static void t_ux_showcase_interaction(void)
 {
     ux_test_begin();
+    ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
     // Toolbar button toggles showcase off and back on, focusing name input.
@@ -409,10 +419,11 @@ static void t_ux_showcase_interaction(void)
 static void t_ux_light_visibility_and_elem(void)
 {
     ux_test_begin();
+    ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
-    // Light view starts hidden in ux_slot_back.
-    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    // Editor view starts in ux_slot_back with light hidden.
+    expect_eq(ux_slot(ux_slot_back), ux_view_editor);
     expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("sun"))));
 
@@ -471,7 +482,7 @@ static void t_ux_light_visibility_and_elem(void)
     ux_toggle(ux_view_light);
     expect_eq(ux_slot(ux_slot_back), ux_view_light);
     ux_reset();
-    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_back), ux_view_editor);
     expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
 
     ux_test_end();
@@ -481,11 +492,6 @@ static void t_ux_light_visibility_and_elem(void)
 // -----------------------------------------------------------------------------
 // fuzz
 // -----------------------------------------------------------------------------
-
-// Defined by GLAD in src/engine.c (liblocus.a); declared directly to keep
-// test/ux/ux_test.c free of GL headers.
-extern unsigned int (*glad_glGetError)(void);
-constexpr unsigned int ux_gl_no_error = 0U;
 
 struct ux_fuzz_state
 {
@@ -970,13 +976,14 @@ static void ux_fuzz_check_focus_and_overlays(
     }
 
     struct rect ax_panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
+    struct rect tl_panel = ux_elem_rect(ux_view_tool, str_lit("panel"));
     const struct ui_panel *cp = ux_cursor_panel();
     if (cp) {
         expect(ui_widget_valid(&cp->w));
         expect(cp->visible);
         expect(rect_contains(cp->w.r, ev_mouse_pos()));
         expect(rect_eq(cp->w.r, panel) || rect_eq(cp->w.r, sc_panel) ||
-               rect_eq(cp->w.r, ax_panel));
+               rect_eq(cp->w.r, ax_panel) || rect_eq(cp->w.r, tl_panel));
     }
     else {
         if (!rect_is_nil(panel)) expect(!rect_contains(panel, ev_mouse_pos()));
@@ -990,7 +997,7 @@ static void ux_fuzz_check_focus_and_overlays(
 static void ux_fuzz_check_showcase_layout(
         struct test_loc loc, struct ux_fuzz_state *s, enum ux_view left, struct rect sc_panel)
 {
-    if (left == ux_view_nil) {
+    if (left != ux_view_showcase) {
         expect(rect_is_nil(sc_panel));
         arr_clear(&s->ids);
         ux_elem_list(ux_view_showcase, &s->ids);
@@ -1046,7 +1053,7 @@ static void ux_fuzz_check_light_layout(
         "sun", "ao", "objs", "hard", "roof", "scale", "vis", "status",
     };
     enum ux_view back = ux_slot(ux_slot_back);
-    if (back == ux_view_nil) {
+    if (back != ux_view_light) {
         arr_clear(&s->ids);
         ux_elem_list(ux_view_light, &s->ids);
         expect_eq(s->ids.len, 0U);
@@ -1223,6 +1230,7 @@ static void t_ux_scroll_clip_elem_rect(void)
     engine_test_init(make_rect(0, 0, 1280, 260));
     ev_inject_reset();
     ux_init();
+    ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
     // In a short 260px window, top widget 'name' is visible while bottom 'menu_btn'
@@ -1249,6 +1257,7 @@ static void t_ux_scroll_clip_elem_rect(void)
 static void t_ux_reset_clears_overlays_and_state(void)
 {
     ux_test_begin();
+    ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
     // Switch to Lists, record initial palette list height, and drag splitter down.
@@ -1306,6 +1315,8 @@ static void t_ux_reset_clears_overlays_and_state(void)
 static void t_ux_showcase_file_dialog_overwrite_and_filter(void)
 {
     ux_test_begin();
+    ux_show_slot(ux_view_showcase, ux_slot_left);
+    engine_step();
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
         test_tmp_dir_open("/tmp/locus_ux_fd_XXXXXX");
     require(tmp.ok);
@@ -1369,6 +1380,7 @@ static void t_ux_side_dock_reserves_back_width(void)
 {
     engine_test_init(make_rect(0, 0, 640, 400));
     ux_init();
+    ux_show_slot(ux_view_showcase, ux_slot_left);
     ux_show(ux_view_light);
     engine_step();
 
@@ -1404,6 +1416,7 @@ static void t_ux_side_dock_reserves_back_width(void)
 static void t_ux_outside_right_click_dismisses_menu(void)
 {
     ux_test_begin();
+    ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
     struct rect panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));

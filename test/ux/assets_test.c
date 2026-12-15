@@ -262,13 +262,13 @@ static void t_assets_toggle_and_isolation(void)
     expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_list"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"))));
 
-    // Alt+2 toggles Assets off and back on (after blurring showcase text input).
+    // X toggles Assets off and back on.
     ux_test_press_key(ev_key_escape, ev_mods_nil);
-    ux_test_press_key('2', ev_mods_alt);
+    ux_test_press_key('x', ev_mods_nil);
     expect_eq(ux_slot(ux_slot_right), ux_view_nil);
     expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("panel"))));
 
-    ux_test_press_key('2', ev_mods_alt);
+    ux_test_press_key('x', ev_mods_nil);
     expect_eq(ux_slot(ux_slot_right), ux_view_assets);
 
     // Close X button hides panel and clears ux_slot_right.

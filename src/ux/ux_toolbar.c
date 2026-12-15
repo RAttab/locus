@@ -93,11 +93,12 @@ static void ux_toolbar_event(void *state)
 {
     struct ux_toolbar *tb = state;
 
-    (void) ui_button_event(&tb->ui.new);
+    if (ui_button_event(&tb->ui.new) && ux_slot(ux_slot_back) == ux_view_editor)
+        ux_editor_open_new_map();
     (void) ui_button_event(&tb->ui.open);
     (void) ui_button_event(&tb->ui.save);
     if (ui_button_event(&tb->ui.showcase)) ux_toggle(ux_view_showcase);
-    if (ui_button_event(&tb->ui.assets)) ux_toggle(ux_view_assets);
+    if (ui_button_event(&tb->ui.assets)) ux_toggle_assets();
     if (ui_button_event(&tb->ui.light)) ux_toggle(ux_view_light);
     if (ui_button_event(&tb->ui.shortcuts)) ux_show(ux_view_shortcuts);
 }

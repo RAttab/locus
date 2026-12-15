@@ -54,6 +54,7 @@ static struct
         struct ev_mouse ev;
         struct pos prev;
         enum ev_state buttons[ev_button_len];
+        enum ev_mods mods;
     } mouse;
 
     struct
@@ -152,6 +153,39 @@ static enum ev_mods ev_mods_from_glfw(int mods)
 }
 
 
+static enum ev_mods ev_mods_poll_glfw(GLFWwindow *win)
+{
+    if (!win) return ev_mods_nil;
+    enum ev_mods out = ev_mods_nil;
+    if (glfwGetKey(win, GLFW_KEY_LEFT_ALT) == GLFW_PRESS ||
+        glfwGetKey(win, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS)
+    {
+        out |= ev_mods_alt;
+    }
+    if (glfwGetKey(win, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+        glfwGetKey(win, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS)
+    {
+        out |= ev_mods_ctrl;
+    }
+    if (glfwGetKey(win, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+        glfwGetKey(win, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
+    {
+        out |= ev_mods_shift;
+    }
+    return out;
+}
+
+enum ev_mods ev_mods(void)
+{
+    return events.mouse.mods;
+}
+
+void ev_inject_mods(enum ev_mods mods)
+{
+    events.mouse.mods = mods;
+}
+
+
 // -----------------------------------------------------------------------------
 // key
 // -----------------------------------------------------------------------------
@@ -190,8 +224,9 @@ static uint16_t ev_key_translate(int key)
     }
 }
 
-static void ev_key_fn(GLFWwindow *, int key, int, int action, int mods)
+static void ev_key_fn(GLFWwindow *win, int key, int, int action, int mods)
 {
+    events.mouse.mods = ev_mods_poll_glfw(win);
     uint16_t c = ev_key_translate(key);
     if (!c) return;
 
@@ -216,6 +251,7 @@ void ev_consume_key(const struct ev_key *ev)
 
 void ev_inject_key(uint16_t c, enum ev_state state, enum ev_mods mods)
 {
+    events.mouse.mods = mods;
     struct ev_key *ev = ev_push(ev_type_key);
     if (!ev) return;
 
@@ -347,6 +383,7 @@ static uint8_t ev_button_resolve_clicks(
 static void ev_button_push(
         enum ev_button_code button, enum ev_state state, enum ev_mods mods, uint8_t clicks)
 {
+    events.mouse.mods = mods;
     events.mouse.buttons[ev_button_index(button)] = state;
     uint8_t resolved = ev_button_resolve_clicks(button, state, clicks);
 
@@ -456,16 +493,18 @@ void ev_consume_all_buttons(void)
 // scroll
 // -----------------------------------------------------------------------------
 
-static void ev_scroll_fn(GLFWwindow *, double xoff, double yoff)
+static void ev_scroll_fn(GLFWwindow *win, double xoff, double yoff)
 {
     if (!f64_all_finite(xoff, yoff)) return;
     if (xoff == 0.0 && yoff == 0.0) return;
 
+    events.mouse.mods = ev_mods_poll_glfw(win);
     struct ev_scroll *ev = ev_push(ev_type_scroll);
     if (!ev) return;
 
     ev->dx = xoff;
     ev->dy = yoff;
+    ev->mods = events.mouse.mods;
     engine_redraw();
 }
 
@@ -487,6 +526,7 @@ void ev_inject_scroll(double dx, double dy)
 
     ev->dx = dx;
     ev->dy = dy;
+    ev->mods = events.mouse.mods;
 }
 
 void ev_consume_all_scroll(void)
@@ -594,6 +634,7 @@ static void events_focus(bool focused)
 {
     if (!focused) {
         memset(events.mouse.buttons, 0, sizeof(events.mouse.buttons));
+        events.mouse.mods = ev_mods_nil;
         events.click = (typeof(events.click)) {0};
     }
 }

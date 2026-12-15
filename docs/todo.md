@@ -20,8 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Workspace — Chrome, Editor Canvas & Structure Drawers
 
-- **`[neon]` Editor canvas view, viewport overlays & Assets context sync (`ux/editor`, `ux/assets`)**:
-  - Implement `ux_view_editor` (`src/ux/editor/{editor.h,hist.c,canvas.c,render.c,editor.c}`), `ux_tool.c`, `src/ux/cmds.toml` tool/mode scopes & passive `hint` commands, and per-tool `ux_assets_set_context()` profile flush/restore: pan (`Space+Left-Drag` and `Right-Drag > 4px`—no middle-click), zoom-to-cursor (`Ctrl+Wheel` / bare `Wheel` in nav tools), square/hex grid overlay, `[0..W]×[0..H]` frame, per-level floor background with blurred lower-level underlay, drag-to-measure `Ruler` mode, coord-on-cursor readout, highlight-active toggle, and OS titlebar filename + `*`.
 - **`[neon]` Overlay slots, Left icon rail, Status bar & Modals (`ux`, `ux/status`, `ux/editor`)**:
   - Replace top [`src/ux/ux_toolbar.c`](../src/ux/ux_toolbar.c) with `38px` 1-col `ux_rail.c` (Locus `≡` menu + 9 tool icons w/ corner key badges + 4 bottom drawers), `24px` `ux/status/` (transient Level & Layer quick popovers with inline eye/lock toggles, live `ui_cmd` hint strip with timed `ux_log()` override, mono grid coords, 6 toggles, zoom switcher), zero-reflow overlay slot geometry in `ux.c`, live `New Map (Ctrl+N)` & `Preferences & Default Layers` modals, and existing UX test/capture migrations.
 - **`[neon]` Map, Scene & History drawers (`ux/map`, `ux/scene`, `ux/history`)**:

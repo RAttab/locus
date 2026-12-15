@@ -19,18 +19,125 @@
 
 [scopes]
 global   = { label = "Global",   kind = "global" }
+editor   = { label = "Editor",   kind = "canvas", view = "editor" }
 light    = { label = "Lighting", kind = "canvas", view = "light" }
 showcase = { label = "Showcase", kind = "panel",  view = "showcase" }
 assets   = { label = "Assets",   kind = "panel",  view = "assets" }
+tool     = { label = "Tool",     kind = "panel",  view = "tool" }
+map      = { label = "Map",      kind = "panel",  view = "map" }
+scene    = { label = "Scene",    kind = "panel",  view = "scene" }
+history  = { label = "History",  kind = "panel",  view = "history" }
+
+"editor.select" = { label = "Select", kind = "mode", parent = "editor" }
+"editor.area"   = { label = "Area",   kind = "mode", parent = "editor" }
+"editor.brush"  = { label = "Brush",  kind = "mode", parent = "editor" }
+"editor.path"   = { label = "Path",   kind = "mode", parent = "editor" }
+"editor.wall"   = { label = "Wall",   kind = "mode", parent = "editor" }
+"editor.portal" = { label = "Portal", kind = "mode", parent = "editor" }
+"editor.object" = { label = "Object", kind = "mode", parent = "editor" }
+"editor.text"   = { label = "Text",   kind = "mode", parent = "editor" }
+"editor.light"  = { label = "Light",  kind = "mode", parent = "editor" }
+"editor.ruler"  = { label = "Ruler",  kind = "mode", parent = "editor" }
 
 [cmds.global]
-"file.new"       = { label = "New",                category = "File", icon = "file_new",  fixed = true, shortcut = "Ctrl+N" }
-"file.open"      = { label = "Open",               category = "File", icon = "file_open", fixed = true, shortcut = "Ctrl+O" }
-"file.save"      = { label = "Save",               category = "File", icon = "file_save", fixed = true, shortcut = "Ctrl+S" }
-"view.showcase"  = { label = "Toggle Showcase",    category = "View", icon = "showcase",  kind = "toggle", shortcut = "Alt+1" }
-"view.assets"    = { label = "Toggle Assets",      category = "View", icon = "assets",    kind = "toggle", shortcut = "Alt+2" }
-"view.light"     = { label = "Toggle Lighting",    category = "View", icon = "light",     kind = "toggle", shortcut = "L" }
-"help.shortcuts" = { label = "Shortcuts & Controls", category = "Help", icon = "info", fixed = true, shortcut = "?" }
+"file.new"       = { label = "New Map",              category = "File", icon = "file_new",  fixed = true, shortcut = "Ctrl+N" }
+"file.open"      = { label = "Open",                 category = "File", icon = "file_open", fixed = true, shortcut = "Ctrl+O" }
+"file.save"      = { label = "Save",                 category = "File", icon = "file_save", fixed = true, shortcut = "Ctrl+S" }
+"file.save_as"   = { label = "Save As",              category = "File", icon = "file_save", fixed = true, shortcut = "Ctrl+Shift+S" }
+"file.export"    = { label = "Export",               category = "File", icon = "export",    fixed = true, shortcut = "Ctrl+E" }
+"app.prefs"      = { label = "Preferences",          category = "App",  icon = "settings" }
+"app.quit"       = { label = "Quit",                 category = "App",  icon = "close" }
+"edit.undo"      = { label = "Undo",                 category = "Edit", icon = "undo",      repeat = true, shortcut = "Ctrl+Z" }
+"edit.redo"      = { label = "Redo",                 category = "Edit", icon = "redo",      repeat = true, shortcut = "Ctrl+Shift+Z" }
+"edit.redo_alt"  = { label = "Redo (Alt)",           category = "Edit", icon = "redo",      repeat = true, shortcut = "Ctrl+Y" }
+"view.assets"    = { label = "Toggle Assets",        category = "View", icon = "assets",    kind = "toggle", shortcut = "X" }
+"view.showcase"  = { label = "Toggle Showcase",      category = "View", icon = "showcase",  kind = "toggle" }
+"view.light"     = { label = "Toggle Lighting",      category = "View", icon = "light",     kind = "toggle" }
+"help.shortcuts" = { label = "Shortcuts & Controls", category = "Help", icon = "info",      fixed = true, shortcut = "?" }
+
+[cmds.editor]
+"view.map"          = { label = "Toggle Map Drawer",     category = "View",     icon = "map",       kind = "toggle", shortcut = "M" }
+"view.scene"        = { label = "Toggle Scene Drawer",   category = "View",     icon = "layers",    kind = "toggle", shortcut = "Y" }
+"view.history"      = { label = "Toggle History Drawer", category = "View",     icon = "history",   kind = "toggle", shortcut = "H" }
+"history.bookmark"  = { label = "Add Bookmark",          category = "History",  icon = "bookmark",  shortcut = "Ctrl+B" }
+
+"tool.select"       = { label = "Select Tool",           category = "Tools",    icon = "select",    kind = "toggle", shortcut = "V" }
+"tool.area"         = { label = "Area Tool",             category = "Tools",    icon = "polygon",   kind = "toggle", shortcut = "A" }
+"tool.brush"        = { label = "Brush Tool",            category = "Tools",    icon = "brush",     kind = "toggle", shortcut = "B" }
+"tool.path"         = { label = "Path Tool",             category = "Tools",    icon = "curve",     kind = "toggle", shortcut = "P" }
+"tool.wall"         = { label = "Wall Tool",             category = "Tools",    icon = "wall",      kind = "toggle", shortcut = "W" }
+"tool.portal"       = { label = "Portal Tool",           category = "Tools",    icon = "door",      kind = "toggle", shortcut = "D" }
+"tool.object"       = { label = "Object Tool",           category = "Tools",    icon = "stamp",     kind = "toggle", shortcut = "O" }
+"tool.text"         = { label = "Text Tool",             category = "Tools",    icon = "text",      kind = "toggle", shortcut = "T" }
+"tool.light"        = { label = "Light Tool",            category = "Tools",    icon = "light",     kind = "toggle", shortcut = "L" }
+
+"layer.slot_1"      = { label = "Activate Layer Slot 1", category = "Layers",   icon = "layers",    shortcut = "Alt+1" }
+"layer.slot_2"      = { label = "Activate Layer Slot 2", category = "Layers",   icon = "layers",    shortcut = "Alt+2" }
+"layer.slot_3"      = { label = "Activate Layer Slot 3", category = "Layers",   icon = "layers",    shortcut = "Alt+3" }
+"layer.slot_4"      = { label = "Activate Layer Slot 4", category = "Layers",   icon = "layers",    shortcut = "Alt+4" }
+"layer.slot_5"      = { label = "Activate Layer Slot 5", category = "Layers",   icon = "layers",    shortcut = "Alt+5" }
+"layer.slot_6"      = { label = "Activate Layer Slot 6", category = "Layers",   icon = "layers",    shortcut = "Alt+6" }
+"layer.slot_7"      = { label = "Activate Layer Slot 7", category = "Layers",   icon = "layers",    shortcut = "Alt+7" }
+"layer.slot_8"      = { label = "Activate Layer Slot 8", category = "Layers",   icon = "layers",    shortcut = "Alt+8" }
+"layer.slot_9"      = { label = "Activate Layer Slot 9", category = "Layers",   icon = "layers",    shortcut = "Alt+9" }
+"layer.slot_0"      = { label = "Activate Layer Slot 0", category = "Layers",   icon = "layers",    shortcut = "Alt+0" }
+
+"editor.zoom_in"       = { label = "Zoom In",                category = "Viewport", icon = "zoom_in",   repeat = true, shortcut = "=" }
+"editor.zoom_out"      = { label = "Zoom Out",               category = "Viewport", icon = "zoom_out",  repeat = true, shortcut = "-" }
+"editor.zoom_fit"      = { label = "Zoom to Fit",            category = "Viewport", icon = "zoom_fit",  shortcut = "Ctrl+0" }
+"editor.zoom_100"      = { label = "Zoom 100%",              category = "Viewport", icon = "zoom_fit",  shortcut = "Ctrl+1" }
+"editor.toggle_snap"   = { label = "Toggle Grid Snap",       category = "Viewport", icon = "snap",      kind = "toggle", shortcut = ";" }
+"editor.toggle_grid"   = { label = "Toggle Grid",            category = "Viewport", icon = "grid",      kind = "toggle", shortcut = "G" }
+"editor.toggle_light"  = { label = "Toggle Lighting",        category = "Viewport", icon = "sun",       kind = "toggle" }
+"editor.toggle_ruler"  = { label = "Toggle Ruler",           category = "Viewport", icon = "ruler",     kind = "toggle", shortcut = "U" }
+"editor.toggle_coords" = { label = "Toggle Cursor Coords",   category = "Viewport", icon = "crosshair", kind = "toggle" }
+"editor.toggle_hi"     = { label = "Toggle Highlight Layer", category = "Viewport", icon = "focus",     kind = "toggle" }
+
+"editor.hint_pan"      = { label = "Pan Canvas",             category = "Viewport", icon = "pan",       kind = "hint", hint = "Space+Drag / Right-Drag" }
+"editor.hint_zoom"     = { label = "Zoom to Cursor",         category = "Viewport", icon = "zoom_in",   kind = "hint", hint = "Ctrl+Wheel" }
+
+[cmds."editor.select"]
+"select.hint_pick" = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "Click / Drag: Select · Shift: Toggle" }
+"select.hint_move" = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "Wheel: Zoom · Arrows: Nudge" }
+
+[cmds."editor.area"]
+"area.hint_draw" = { label = "Draw Area",   kind = "hint", icon = "polygon",    hint = "Click/Drag: Draw · Shift: Snap" }
+"area.hint_bool" = { label = "Boolean Ops", kind = "hint", icon = "bool_union", hint = "Alt+Drag: Subtract · Wheel: Zoom" }
+
+[cmds."editor.brush"]
+"brush.hint_paint" = { label = "Paint Terrain",  kind = "hint", icon = "brush", hint = "Drag: Paint · Alt+Drag: Erase" }
+"brush.hint_size"  = { label = "Brush Settings", kind = "hint", icon = "brush", hint = "Wheel: Size · Shift: Soft · Alt: Strength" }
+
+[cmds."editor.path"]
+"path.hint_draw"   = { label = "Draw Path",   kind = "hint", icon = "curve", hint = "Click: Point · Drag: Curve" }
+"path.hint_finish" = { label = "Finish Path", kind = "hint", icon = "check", hint = "Enter/DblClick: Finish · Esc: Cancel" }
+
+[cmds."editor.wall"]
+"wall.hint_draw"   = { label = "Draw Wall",   kind = "hint", icon = "wall",  hint = "Click: Corner · Shift: Snap" }
+"wall.hint_finish" = { label = "Finish Wall", kind = "hint", icon = "check", hint = "Enter/DblClick: Finish · Esc: Cancel" }
+
+[cmds."editor.portal"]
+"portal.hint_place" = { label = "Place Portal", kind = "hint", icon = "door",   hint = "Click Wall: Place · Drag: Width" }
+"portal.hint_flip"  = { label = "Flip Portal",  kind = "hint", icon = "flip_h", hint = "Wheel: Rotate/Variant" }
+
+[cmds."editor.object"]
+"object.hint_place" = { label = "Place Object",  kind = "hint", icon = "stamp",  hint = "Click: Place · Drag: Rotate/Scale" }
+"object.hint_mod"   = { label = "Adjust Object", kind = "hint", icon = "rotate", hint = "Wheel: Rotate · Shift: Scale" }
+
+[cmds."editor.text"]
+"text.hint_place" = { label = "Place Label", kind = "hint", icon = "text",    hint = "Click: New Label · DblClick: Edit" }
+"text.hint_zoom"  = { label = "Navigate",    kind = "hint", icon = "zoom_in", hint = "Wheel: Zoom" }
+
+[cmds."editor.light"]
+"editor_light.hint_place"  = { label = "Place Light",  kind = "hint", icon = "light", hint = "Click: Point · Drag: Spotlight" }
+"editor_light.hint_radius" = { label = "Adjust Light", kind = "hint", icon = "sun",   hint = "Wheel: Radius · Shift: Intensity" }
+
+[cmds."editor.ruler"]
+"ruler.cancel"    = { label = "Exit Ruler",       icon = "ruler", shortcut = "Escape" }
+"ruler.hint_drag" = { label = "Measure Distance", icon = "ruler", kind = "hint", hint = "Drag: Measure · Shift: Snap · Esc: Exit" }
+
+[cmds.scene]
+"scene.search" = { label = "Focus Outliner Search", icon = "search", shortcut = "Ctrl+F" }
 
 [cmds.assets]
 "assets.search"    = { label = "Focus Search",      icon = "search",   shortcut = "Ctrl+F" }

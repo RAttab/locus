@@ -169,7 +169,7 @@ static void t_script_primitives_and_pos(void)
             "(frame)\n";
     expect(ux_script_run_mem("ux_event_order",
             src_ux_event_order, sizeof(src_ux_event_order) - 1, 0));
-    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_back), ux_view_editor);
 
     // Empty text, valid & invalid UTF-8 text, and space/symbol keys.
     static constexpr char src_text_key[] =
@@ -236,11 +236,10 @@ static void t_script_shortcuts_and_fn_keys(void)
             "(press f9) (press f10) (press f11) (press f12)\n";
     expect(ux_script_run_mem("press_fn", press_fn, sizeof(press_fn) - 1, 0));
 
-    // Press 'l' toggles light after blurring showcase.name; press '?' opens shortcuts modal
-    // and exposes shortcuts.* elements for (pos shortcuts.*).
+    // Showing light and pressing '?' opens shortcuts modal and exposes
+    // shortcuts.* elements for (pos shortcuts.*).
     static constexpr char ux_sc[] =
-            "(press escape)\n"
-            "(press l)\n"
+            "(ux.show light back)\n"
             "(press \"?\")\n"
             "(click left (pos shortcuts.tab_active))\n"
             "(click left (pos shortcuts.tab_conflicts))\n"
@@ -359,7 +358,7 @@ static void t_script_errors(void)
     script_check_fail(
             test_loc_here(), "bad_drag_big", "(drag left (0 0) (10 10) 1001)", "out of range");
     script_check_fail(test_loc_here(), "bad_view", "(ux.show nope)", "unknown ux view");
-    script_check_fail(test_loc_here(), "unreg_view", "(ux.show editor)", "not registered");
+    script_check_fail(test_loc_here(), "unreg_view", "(ux.show map)", "not registered");
     script_check_fail(
             test_loc_here(), "bad_slot_for_view", "(ux.show toolbar back)",
             "does not support slot");
@@ -486,12 +485,12 @@ static void t_script_headless_shots(void)
     expect(ux_test_rects_differ(&img1, &img2, r_open));
     expect(!ux_test_rects_differ(&img1, &img2, make_rect(0, 100, 320, 100)));
 
-    // Hiding the toolbar changes pixels in the toolbar panel and leaves it black.
+    // Hiding the toolbar changes pixels in the toolbar panel and exposes editor well.
     expect(ux_test_rects_differ(&img1, &img3, r_panel));
     struct rgba bg = *image_at(&img3, (uint32_t) (r_open.x + 2), (uint32_t) (r_open.y + 2));
-    expect_eq(bg.r, 0U);
-    expect_eq(bg.g, 0U);
-    expect_eq(bg.b, 0U);
+    expect_eq(bg.r, ui_st.bg.well.r);
+    expect_eq(bg.g, ui_st.bg.well.g);
+    expect_eq(bg.b, ui_st.bg.well.b);
     expect_eq(bg.a, 255U);
 }
 

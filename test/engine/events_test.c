@@ -197,18 +197,24 @@ static void t_events_scroll_queue_and_consume(void)
 {
     engine_test_begin();
 
+    expect_eq(ev_mods(), ev_mods_nil);
+    ev_inject_mods(ev_mods_ctrl);
+    expect_eq(ev_mods(), ev_mods_ctrl);
     ev_inject_scroll(0.25, 3.5);
+    ev_inject_mods(ev_mods_nil);
     ev_inject_scroll(-2.75, -1.25);
 
     const struct ev_scroll *s1 = ev_next_scroll(nullptr);
     require_not_null(s1);
     expect_near(s1->dx, 0.25, 1e-9);
     expect_near(s1->dy, 3.5, 1e-9);
+    expect_eq(s1->mods, ev_mods_ctrl);
 
     const struct ev_scroll *s2 = ev_next_scroll(s1);
     require_not_null(s2);
     expect_near(s2->dx, -2.75, 1e-9);
     expect_near(s2->dy, -1.25, 1e-9);
+    expect_eq(s2->mods, ev_mods_nil);
     expect_null(ev_next_scroll(s2));
 
     ev_consume_scroll(s1);
@@ -219,6 +225,11 @@ static void t_events_scroll_queue_and_consume(void)
 
     ev_consume_scroll(rem);
     expect_null(ev_next_scroll(nullptr));
+
+    ev_inject_key('a', ev_state_down, ev_mods_alt | ev_mods_shift);
+    expect_eq(ev_mods(), ev_mods_alt | ev_mods_shift);
+    ev_inject_reset();
+    expect_eq(ev_mods(), ev_mods_nil);
 
     engine_test_end();
 }

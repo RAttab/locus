@@ -42,9 +42,9 @@ static void headless_check_capture_scale(
             }
             expect(has_toolbar_px);
 
-            // Unoccupied right-side background well below the toolbar remains black opaque.
+            // Editor canvas well below the toolbar renders opaque with ui_st.bg.well.
             engine_check_px(
-                    loc, &shot, shot.w - 10, shot.h - 10, make_rgba(0, 0, 0, 255), 0);
+                    loc, &shot, shot.w - 10, shot.h - 10, make_rgba(0x12, 0x14, 0x19, 255), 0);
         }
 
         // Subsequent step clears transient events while preserving mouse position.
