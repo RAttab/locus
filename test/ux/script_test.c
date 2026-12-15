@@ -358,7 +358,7 @@ static void t_script_errors(void)
     script_check_fail(
             test_loc_here(), "bad_drag_big", "(drag left (0 0) (10 10) 1001)", "out of range");
     script_check_fail(test_loc_here(), "bad_view", "(ux.show nope)", "unknown ux view");
-    script_check_fail(test_loc_here(), "unreg_view", "(ux.show map)", "not registered");
+    script_check_fail(test_loc_here(), "nil_view", "(ux.show nil)", "unknown ux view");
     script_check_fail(
             test_loc_here(), "bad_slot_for_view", "(ux.show rail back)",
             "does not support slot");

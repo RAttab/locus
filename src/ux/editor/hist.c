@@ -106,13 +106,20 @@ void ux_editor_jump_hist(hist_id target)
     ux_editor_post_hist(ed);
 }
 
+void ux_editor_add_bookmark_at(hist_id target, struct str name)
+{
+    struct ux_editor *ed = ux_editor();
+    if (!ed || !ed->hist || !target) return;
+    if (!hist_bookmark_set(ed->hist, target, name)) return;
+    ed->hist_gen = ux_editor_next_gen(ed->hist_gen);
+    engine_redraw();
+}
+
 void ux_editor_add_bookmark(struct str name)
 {
     struct ux_editor *ed = ux_editor();
     if (!ed || !ed->hist) return;
-    if (!hist_bookmark_set(ed->hist, hist_current(ed->hist), name)) return;
-    ed->hist_gen = ux_editor_next_gen(ed->hist_gen);
-    engine_redraw();
+    ux_editor_add_bookmark_at(hist_current(ed->hist), name);
 }
 
 void ux_editor_del_bookmark(struct str name)

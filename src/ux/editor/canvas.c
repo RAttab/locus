@@ -282,6 +282,12 @@ static void ux_editor_poll_cmds(struct ux_editor *ed)
     case ux_cmd_view_map:          { ux_editor_toggle_left_drawer(ux_view_map); break; }
     case ux_cmd_view_scene:        { ux_editor_toggle_left_drawer(ux_view_scene); break; }
     case ux_cmd_view_history:      { ux_editor_toggle_left_drawer(ux_view_history); break; }
+    case ux_cmd_history_bookmark: {
+        if (ux_slot(ux_slot_left) != ux_view_history)
+            ux_editor_toggle_left_drawer(ux_view_history);
+        ux_history_focus_bookmark();
+        break;
+    }
     case ux_cmd_editor_zoom_in:    { ux_editor_zoom_step(ux_editor_zoom_step_btn, center_px); break; }
     case ux_cmd_editor_zoom_out:   { ux_editor_zoom_step(1.0 / ux_editor_zoom_step_btn, center_px); break; }
     case ux_cmd_editor_zoom_fit:   { ux_editor_zoom_fit(); break; }

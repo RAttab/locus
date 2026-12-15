@@ -101,6 +101,7 @@ void ux_editor_undo(void);
 void ux_editor_redo(void);
 void ux_editor_jump_hist(hist_id target);
 void ux_editor_add_bookmark(struct str name);
+void ux_editor_add_bookmark_at(hist_id target, struct str name);
 void ux_editor_del_bookmark(struct str name);
 void ux_editor_coalesce_break(void);
 

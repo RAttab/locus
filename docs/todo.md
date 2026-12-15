@@ -20,8 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Workspace — Chrome, Editor Canvas & Structure Drawers
 
-- **`[neon]` Map, Scene & History drawers (`ux/map`, `ux/scene`, `ux/history`)**:
-  - Implement **Map & Grid (`M`)** (4-edge expand/crop, `GridPPI`, cell scale & unit `ft`/`m`/`mi`/`km`/`cells`, physical cell size `1.0"` / `0.5"` / custom, grid style, snap), **Unified Scene (`Y`)** (Levels + `"level_bg"` floor picker + blur-below toggle + filterable Layers/Outliner `ui_tree` + virtual `Areas` group), and **History (`H`)** (top Bookmarks + custom-drawn git-style branching undo graph), all history-backed.
 - **`[neon]` Workspace tests, `1x`/`2x` headless captures & doc sync (`test/ux`, `docs`)**:
   - Add isolated unit/interaction tests covering rail, status popovers/log timeout, editor pan/zoom/ruler/titlebar, Map/Scene/History branching undo, New Map & Preferences modals, and per-tool `assets` profiles, plus `1x`/`2x` headless capture scripts and full doc sync.
 

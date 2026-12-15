@@ -83,6 +83,9 @@ void ux_init(void)
     ux_status_init(ux.views + ux_view_status);
     ux_editor_init(ux.views + ux_view_editor);
     ux_tool_init(ux.views + ux_view_tool);
+    ux_map_init(ux.views + ux_view_map);
+    ux_scene_init(ux.views + ux_view_scene);
+    ux_history_init(ux.views + ux_view_history);
     ux_showcase_init(ux.views + ux_view_showcase);
     ux_assets_init(ux.views + ux_view_assets);
     ux_light_init(ux.views + ux_view_light);
