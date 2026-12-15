@@ -16,8 +16,8 @@ textures, and worker threads & priority pools.
 | [`engine/window_cfg.c`](engine/window_cfg.c) | Window geometry & monitor state persistence (`engine_config_path()`, `engine_window_cfg_*`, `engine_window_resolve_placement()`, `engine_window_capture_cfg()`) storing `(window ...)` in `~/.locus/locus.cfg` via `config_splice_form()`. |
 | [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, `~/.locus/locus.cfg` window geometry restore/save, resize/pos/maximize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
 | [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
-| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll`), pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`). |
-| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_composite`) in `shaders_init()`. |
+| [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll` with `mods`), live `ev_mods()`, pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`, `ev_inject_mods()`). |
+| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_composite`, `blur`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas, and UTF-8 measurement/cursor/hit-test API. |
 | [`engine/icons_db.h`](engine/icons_db.h) / [`.c`](engine/icons_db.c) | Generated (`make icons`) `enum icon_id`, `enum icon_style` (`outline`/`filled`), physical bucket table (`{16, 24, 32, 48, 64}` px), tile coordinates, and `#embed "res/icons/atlas.webp"`. |
@@ -26,7 +26,7 @@ textures, and worker threads & priority pools.
 | [`engine/render_prim.c`](engine/render_prim.c) | Analytic SDF quad primitives (`render_rect`, `render_line`, `render_circle`, `render_ellipse`), textured quads (`render_tex`), and DPI-scaled UI icons (`render_icon`). |
 | [`engine/render_mesh.c`](engine/render_mesh.c) | Unified [`geom`](geom.md) triangle mesh staging (`render_mesh`) and immediate `render_poly` / `render_path` helpers. |
 | [`engine/render_text.c`](engine/render_text.c) | Raster pixel-snapped and rotated/haloed SDF text quad emission (`render_text`). |
-| [`engine/render_target.c`](engine/render_target.c) | Nested offscreen MSAA/resolve FBOs (`render_target_fmt` + optional stencil), linear/sRGB readback (`render_target_read`), and compositing (`render_target_draw`). |
+| [`engine/render_target.c`](engine/render_target.c) | Nested offscreen MSAA/resolve FBOs (`render_target_fmt` + optional stencil), linear/sRGB readback (`render_target_read`), compositing (`render_target_draw`), and separable Gaussian blur (`render_target_blur`). |
 | [`engine/light.h`](engine/light.h), [`light_gl.c`](engine/light_gl.c), [`light_cull.c`](engine/light_cull.c), [`light.c`](engine/light.c) | Reusable `render_light` GPU 2D lighting/shadow pipeline: padded `GL_RG16F` height buffer + `2x2 max()` mip pyramid, cached `GL_R8` contact AO, `std430` culled wall/light SSBOs, `GL_RGBA16F` HDR accumulation, and soft-shoulder `render_light_composite()`. |
 | [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | All Locus threading primitives: one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) and persistent priority-queued `worker_pool` (`worker_pool_alloc`/`push`/`filter`/`poll`/`pending`/`stop`/`free`) with automatic `engine_redraw()` wakeups. |
 
@@ -80,7 +80,10 @@ textures, and worker threads & priority pools.
     (via `ev_inject_button_clicks()` in tests); `ev_button_press()`,
     `ev_button_release()`, `ev_click()`, `ev_dblclick()`, and
     `ev_consume_all_buttons()`.
-  - **Scroll**: `ev_consume_all_scroll()`.
+  - **Scroll**: `ev_consume_all_scroll()`; `ev_scroll.mods` captures the active
+    modifier mask when each scroll event is queued.
+  - **Modifiers**: `ev_mods()` returns the current held modifier state (`ev_inject_mods()`
+    in tests).
 - `ev_key` normalizes ASCII uppercase to lowercase in `ev->c` and translates
   `F1`–`F12` (`ev_key_f1`..`ev_key_f12`); `ev_text` delivers Unicode
   `uint32_t codepoint` values from GLFW's char callback.
@@ -94,7 +97,7 @@ textures, and worker threads & priority pools.
   window with non-zero delta; `ev_mouse_pos()` always returns cursor position.
 - Synthetic input can be injected via `ev_inject_reset()`, `ev_inject_clear()`,
   `ev_inject_mouse()`, `ev_inject_key()`, `ev_inject_text()`,
-  `ev_inject_button()`, and `ev_inject_scroll()`.
+  `ev_inject_button()`, `ev_inject_scroll()`, and `ev_inject_mods()`.
 
 ### 3. Hybrid Raster & SDF Font Atlas (`fonts.h`, `fonts.c`)
 - Embeds (`#embed`) IBM Plex Sans Regular, Bold, and Italic `.otf` faces into
@@ -198,7 +201,10 @@ textures, and worker threads & priority pools.
   and viewport. `render_target_draw()` composites upright via `uv_fbo()`, and
   `render_target_read()` reads back top-down pixels with format-appropriate
   un-premultiplication (`rgba_unpremul_srgb_u8` / `rgba_unpremul_srgb`) and
-  `image_flip_y()`.
+  `image_flip_y()`. `render_target_blur()` runs a two-pass separable Gaussian
+  blur (`shader_blur`) from resolved `src` through an unaliased non-MSAA
+  `scratch` target into non-MSAA `dst` (`src == dst` allowed; equal viewports,
+  none open in an active pass).
 - **Non-GL mock fallbacks (`!engine_has_gl()`)**: `render_tex_alloc()`/`free()`,
   `render_target_alloc()`/`resize()`/`free()`/`begin()`/`end()`/`draw()`/`read()`,
   and `render_light_*()` gracefully stub out GPU calls while preserving pass,

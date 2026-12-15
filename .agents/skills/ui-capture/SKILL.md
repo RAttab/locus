@@ -37,7 +37,7 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed `enum ev_mods`. |
 | `<key>` | Printable ASCII char/string (`a`, `"-"`, `" "`) or name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
-| `<view>` | Registered `ux_view_str()` name (e.g. `toolbar`, `status`, `editor`, `showcase`, `assets`, `light`, `shortcuts`) | Must be registered in `ux.views[]`. |
+| `<view>` | Registered `ux_view_str()` name (e.g. `rail`, `status`, `editor`, `tool`, `map`, `scene`, `history`, `showcase`, `assets`, `light`, `shortcuts`) | Must be registered in `ux.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be supported in `ux.views[view].slots`. |
 
 ### Command Reference
@@ -72,14 +72,15 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
    ./build/locus -H -S 1280x800 --no-msaa -e '
      (ux.reset)
      (shot "/tmp/locus_01_init.png")
-     (mouse (pos toolbar.open))
+     (mouse (pos rail.menu))
      (shot "/tmp/locus_02_hover.png")
-     (click left (pos toolbar.open (2 -1)))
+     (click left (pos rail.menu))
      (shot "/tmp/locus_03_click.webp")
    '
    ```
    - For HiDPI checks, add `-x 2` (`--scale 2`) and inspect physical resolution (`2560x1600`).
    - For multi-step workflows, pipe via `-s -` or pass a `.cfg` file with `-s path/to/script.cfg`, or append `-o /tmp/out.png` for a final capture.
+   - Curated Workspace & widget capture scripts live in `test/ux/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `inspector.cfg`, `lists.cfg`, `overlays.cfg`, `file_dialog.cfg`, `assets.cfg`).
    - If hardware EGL context initialization fails in an isolated environment, add `--software`.
 3. Inspect each captured PNG/WebP/JPEG directly with `read_file` to visually verify layout bounds, text sharpness, clipping, hover/focus highlights, and z-layering.
 

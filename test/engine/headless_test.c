@@ -33,18 +33,20 @@ static void headless_check_capture_scale(
             expect_eq(shot.w, (uint32_t) exp_w);
             expect_eq(shot.h, (uint32_t) exp_h);
 
-            // Top toolbar renders visible non-black UI pixels near the top edge.
-            bool has_toolbar_px = false;
+            // Left icon rail renders visible non-black UI pixels near the top edge.
+            bool has_chrome_px = false;
             uint32_t scan_y = (uint32_t) locus_min((unit) (4 * scale.y), (unit) (shot.h - 1));
-            for (uint32_t x = 0; x < shot.w && !has_toolbar_px; ++x) {
+            for (uint32_t x = 0; x < shot.w && !has_chrome_px; ++x) {
                 struct rgba px = *image_at(&shot, x, scan_y);
-                if (px.r || px.g || px.b) has_toolbar_px = true;
+                if (px.r || px.g || px.b) has_chrome_px = true;
             }
-            expect(has_toolbar_px);
+            expect(has_chrome_px);
 
-            // Editor canvas well below the toolbar renders opaque with ui_st.bg.well.
+            // Editor canvas above the bottom status bar renders opaque with ui_st.bg.well.
+            uint32_t cx = (uint32_t) locus_max((unit) 0, (unit) shot.w - (unit) lround(10.0 * scale.x));
+            uint32_t cy = (uint32_t) locus_max((unit) 0, (unit) shot.h - (unit) lround(32.0 * scale.y));
             engine_check_px(
-                    loc, &shot, shot.w - 10, shot.h - 10, make_rgba(0x12, 0x14, 0x19, 255), 0);
+                    loc, &shot, cx, cy, make_rgba(0x12, 0x14, 0x19, 255), 0);
         }
 
         // Subsequent step clears transient events while preserving mouse position.

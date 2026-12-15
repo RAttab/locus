@@ -18,13 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Workspace — Chrome, Editor Canvas & Structure Drawers
-
-- **`[neon]` Workspace tests, `1x`/`2x` headless captures & doc sync (`test/ux`, `docs`)**:
-  - Add isolated unit/interaction tests covering rail, status popovers/log timeout, editor pan/zoom/ruler/titlebar, Map/Scene/History branching undo, New Map & Preferences modals, and per-tool `assets` profiles, plus `1x`/`2x` headless capture scripts and full doc sync.
-
----
-
 ## Curves — Direct Handles, Paths, Walls & Portals
 
 - **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `ux`)**:

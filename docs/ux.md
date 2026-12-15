@@ -47,9 +47,11 @@ in [`src/ux.md`](../src/ux.md).
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 1. Left Icon Rail (`38px` wide, 1-column, icon-only + tooltips)
+### 1. Left Icon Rail (`38px` wide, 1-column, icon + corner shortcut badge + tooltips)
 
-Every rail button carries a tooltip with its shortcut (`ui_tooltip_set_cmd()`).
+Every rail button carries a tooltip with its shortcut (`ui_tooltip_set_cmd()`)
+and tool/drawer buttons render a small bottom-right monospace corner badge
+derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
@@ -77,16 +79,18 @@ Every rail button carries a tooltip with its shortcut (`ui_tooltip_set_cmd()`).
   Implemented by `ux_assets`. Auto-filters to the active tool's required asset
   kind (`floor` for Brush/Level background/Area floor, `wall` for Wall/Area
   wall, `path` for Path/Area path, `portal` for Portal, `object` for
-  Object/Area scatter, `light` for Lighting, plus `Prefabs`). Hidden
-  automatically when no asset-using mode is active (unless pinned via `X`).
+  Object/Area scatter, `light` for Lighting, plus `Prefabs`) and persists
+  independent filter profiles per tool/context in `~/.locus/assets.cfg`
+  (`(ui-profiles ...)`). Hidden automatically when no asset-using mode is
+  active (unless pinned via `X`).
 
 ### 3. Compact Bottom Status Bar (`24px` high)
 
 | Zone | Controls |
 | :--- | :--- |
 | **Left** | **Active Level** quick-switcher (`L1: Ground ▾`) and **Active Layer** quick-switcher (`[3] Tables ▾`). Clicking either opens a compact popover with inline visibility (eye) and lock toggles so routine switching never leaves the active drawing tool. |
-| **Center** | **Live Contextual Control Hints**, populated dynamically from active `ui_cmd` `kind = "hint"` entries for the current tool/mode (e.g., `Wheel: Rotate 15° · Shift+Wheel: 1° · Alt+Wheel: Scale · Right-Drag: Pan`). |
-| **Right** | **Cursor Grid Coordinates** (`font.mono_sm`), **6 Compact Toggles** (`Snap`, `Grid`, `Lighting`, `Ruler`, `Coord-on-Cursor`, `Highlight Active Tool/Layer`), and **Zoom Switcher** (`100% ▾`, with Fit / 100% / presets). |
+| **Center** | **Live Contextual Control Hints**, populated dynamically from active `ui_cmd` `kind = "hint"` entries for the current tool/mode (e.g., `Wheel: Rotate 15° · Shift+Wheel: 1° · Alt+Wheel: Scale · Right-Drag: Pan`). Timed `ux_log()` status messages (`4 s` info, `6 s` warn/error, click-to-dismiss) temporarily override this strip. |
+| **Right** | **Cursor Grid Coordinates** (`font.mono_sm`), **6 Compact Toggles** (`Snap`, `Grid`, `Lighting`, interactive drag-to-measure `Ruler` `U`, `Coord-on-Cursor`, `Highlight Active Tool/Layer`), and **Zoom Switcher** (`100% ▾`, with Fit / 100% / presets). |
 
 ## Key Panel Designs
 

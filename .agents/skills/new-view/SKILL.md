@@ -5,13 +5,13 @@ description: Scaffolds and registers a concrete UX view in src/ux/ following Loc
 
 # New View
 
-Implement single-file views under `src/ux/ux_<name>.c` and multi-file views in their own subfolder `src/ux/<name>/` (e.g., `src/ux/showcase/`, `src/ux/assets/`, `src/ux/light/`), register them in `ux.views[ux_view_len]`, and test them in `test/ux/ux_test.c`.
+Implement single-file views under `src/ux/ux_<name>.c` and multi-file views in their own subfolder `src/ux/<name>/` (e.g., `src/ux/editor/`, `src/ux/scene/`, `src/ux/history/`, `src/ux/showcase/`, `src/ux/assets/`, `src/ux/light/`), register them in `ux.views[ux_view_len]`, and test them in `test/ux/ux_test.c`.
 
 ## Architecture & Key Types (`src/ux/ux.h`, `src/ux/ux.c`)
 
 - **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `scope`, `no_auto_show`, `panel`, `fn.{free,show,hide,event,layout,render,elem,elem_list}`).
 - **Fixed chrome vs. slots vs. modal views (`enum ux_slot`)**:
-  - `ux_slot_nil` (`0`), `no_auto_show = false`: Fixed chrome (`ux_view_toolbar`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
+  - `ux_slot_nil` (`0`), `no_auto_show = false`: Fixed chrome (`ux_view_rail`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
   - `ux_slot_nil` (`0`), `no_auto_show = true`: On-demand modal views
     (`ux_view_shortcuts`); skipped by `ux_reset()` auto-show, leave
     `.panel = nullptr` so `ux_show()` does not call `ui_panel_show()` and steal
@@ -28,7 +28,7 @@ Implement single-file views under `src/ux/ux_<name>.c` and multi-file views in t
 1. Add `ux_view_<name>` before `ux_view_len` in `enum ux_view` (`src/ux/ux.h`).
 2. Add its string name in `ux_view_str()` (`src/ux/ux.c`); `ux_view_parse()` scans `1..ux_view_len - 1` automatically.
 3. Declare `void ux_<name>_init(struct ux_view_state *);` in `src/ux/ux.h`.
-4. Add `#include "ux/ux_<name>.c"` (or `#include "ux/<name>/..."` for multi-file views) to `src/ux.c` (unity TU) and call `ux_<name>_init(ux.views + ux_view_<name>);` in `ux_init()` (`src/ux/ux.c`).
+4. Add `#include "ux/ux_<name>.c"` (or `#include "ux/<name>/..."` for multi-file views: `ui.c`, cohesive feature `.c` files, and `<name>.c`) to `src/ux.c` (unity TU) and call `ux_<name>_init(ux.views + ux_view_<name>);` in `ux_init()` (`src/ux/ux.c`).
 
 ### 2. Author `src/ux/ux_<name>.c`
 

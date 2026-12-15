@@ -110,9 +110,9 @@ top toolbar (`ux_toolbar.c`).
 
 ## Consequences
 
-- `src/ux/ux_toolbar.c` is replaced by `src/ux/rail/` and `src/ux/status/`.
-- `assets.cfg` gains backward-compatible `(ui-profile "<key>" ...)` forms
-  alongside `(ui ...)`.
+- `src/ux/ux_toolbar.c` is replaced by `src/ux/ux_rail.c` and `src/ux/status/`.
+- `assets.cfg` gains backward-compatible `(ui-profiles (profile "<key>" ...) ...)`
+  forms alongside `(ui ...)`.
 - `engine` gains a reusable `render_target_blur()` helper and embedded
   `res/shaders/blur.frag`.
 - `map` gains `(map-defaults ...)` persistence in `src/map/map_cfg.c`.
