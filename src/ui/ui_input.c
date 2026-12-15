@@ -159,12 +159,29 @@ void ui_input_set_end(struct ui_input *input, const char *str)
     ui_input_set_end_str(input, make_str_cstr(str));
 }
 
+void ui_input_setf(struct ui_input *input, const char *fmt, ...)
+{
+    assert(input && fmt);
+    locus_cleanup(strbuf_free) struct strbuf tmp = {0};
+    va_list args;
+    va_start(args, fmt);
+    (void) strbuf_vsetf(&tmp, fmt, args);
+    va_end(args);
+    ui_input_set_end_str(input, strbuf_str(&tmp));
+}
+
 void ui_input_select_all(struct ui_input *input)
 {
     assert(input);
     input->anchor = 0;
     input->carret = input->buf.len;
     ui_input_scroll_update(input);
+}
+
+struct str ui_input_str(const struct ui_input *input)
+{
+    assert(input);
+    return str_trim(strbuf_str(&input->buf));
 }
 
 size_t ui_input_get_str(struct ui_input *input, const char **str)

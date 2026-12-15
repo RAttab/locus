@@ -619,9 +619,118 @@ static void t_headless_render_target_blur(void)
     render_target_free(half_dst);
     render_target_free(msaa_src);
 
+    // Strided radius > blur_max_taps (16.0f): step_px > 1.0f spreads across outer fringes.
+    render_target_blur(dst, src, scratch, 24.0f);
+    locus_cleanup(image_free) struct image wide = render_target_read(dst);
+    require(!image_is_nil(wide));
+    expect_gt(image_at(&wide, 32, 32)->a, 0);
+    expect_gt(image_at(&wide, 52, 32)->a, 0);
+    expect_gt(image_at(&wide, 32, 52)->a, 0);
+
+    // Huge finite radius on srgb8 never overflows to NaN/0.
+    render_target_blur(dst, src, scratch, 1e25f);
+    locus_cleanup(image_free) struct image huge_srgb = render_target_read(dst);
+    require(!image_is_nil(huge_srgb));
+    expect_gt(image_at(&huge_srgb, 32, 32)->a, 0);
+    expect_gt(image_at(&huge_srgb, 32, 32)->r, 0);
+
+    // HDR rgba16f blur (standard radius, 1e25f, and 1e38f) yields finite non-NaN output.
+    struct render_target *src16 = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_rgba16f,
+    });
+    struct render_target *dst16 = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_rgba16f,
+    });
+    struct render_target *scratch16 = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_rgba16f,
+    });
+    require_not_null(src16);
+    require_not_null(dst16);
+    require_not_null(scratch16);
+
+    render_target_begin(src16, rgba_nil());
+    render_layer l16 = render_layer_push(1);
+    render_rect(l16, make_rect(24, 24, 16, 16), (struct render_rect_opts) { .fill = white });
+    render_layer_pop();
+    render_target_end();
+
+    render_target_blur(dst16, src16, scratch16, 4.0f);
+    locus_cleanup(image_free) struct image hdr_blur = render_target_read(dst16);
+    require(!image_is_nil(hdr_blur));
+    expect_gt(image_at(&hdr_blur, 32, 32)->a, 180);
+    expect_gt(image_at(&hdr_blur, 41, 32)->a, 5);
+    expect_ge(image_at(&hdr_blur, 41, 32)->r, 230);
+
+    static const float huge_radii[] = { 1e25f, 1e38f };
+    float raw16[64 * 64 * 4] = {0};
+    for (size_t ri = 0; ri < array_len(huge_radii); ++ri) {
+        test_scope("huge_radius=%.0e", (double) huge_radii[ri]) {
+            render_target_blur(dst16, src16, scratch16, huge_radii[ri]);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, dst16->resolve.fbo);
+            glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, raw16);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+            for (size_t i = 0; i < array_len(raw16); ++i)
+                require(expect(isfinite(raw16[i])));
+
+            locus_cleanup(image_free) struct image huge_hdr = render_target_read(dst16);
+            require(!image_is_nil(huge_hdr));
+            expect_gt(image_at(&huge_hdr, 32, 32)->a, 0);
+            expect_gt(image_at(&huge_hdr, 32, 32)->r, 0);
+        }
+    }
+
+    render_target_free(scratch16);
+    render_target_free(dst16);
+    render_target_free(src16);
+
     render_target_free(scratch);
     render_target_free(dst);
     render_target_free(src);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+
+    // Sequential engine_close() -> engine_init_headless() clears cached blur uniform locs.
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    struct render_target *src2 = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(32, 32),
+        .fmt = render_target_fmt_srgb8,
+    });
+    struct render_target *dst2 = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(32, 32),
+        .fmt = render_target_fmt_srgb8,
+    });
+    struct render_target *scratch2 = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(32, 32),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(src2);
+    require_not_null(dst2);
+    require_not_null(scratch2);
+
+    render_target_begin(src2, rgba_nil());
+    render_layer l2 = render_layer_push(1);
+    render_rect(l2, make_rect(12, 12, 8, 8), (struct render_rect_opts) { .fill = white });
+    render_layer_pop();
+    render_target_end();
+
+    render_target_blur(dst2, src2, scratch2, 3.0f);
+    locus_cleanup(image_free) struct image reinit_img = render_target_read(dst2);
+    require(!image_is_nil(reinit_img));
+    expect_gt(image_at(&reinit_img, 16, 16)->a, 150);
+    expect_gt(image_at(&reinit_img, 21, 16)->a, 5);
+    expect_gt(image_at(&reinit_img, 16, 21)->a, 5);
+
+    render_target_free(scratch2);
+    render_target_free(dst2);
+    render_target_free(src2);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
     engine_close();
 }

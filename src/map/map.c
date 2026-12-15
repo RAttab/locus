@@ -46,12 +46,28 @@ static uint64_t map_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
 }
 
 static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind);
+static bool map_valid_layer_fields(
+        const struct map *m, const struct map_layer *layer, uint32_t *slot_mask);
 
 void map_layer_free(struct map_layer *layer)
 {
     if (!layer) return;
     strbuf_free(&layer->name);
     *layer = (struct map_layer) {0};
+}
+
+struct map_layer map_layer_clone(const struct map_layer *src)
+{
+    assert(src);
+    return (struct map_layer) {
+        .id = src->id,
+        .name = strbuf_clone(&src->name),
+        .shadow_h = map_norm_height(src->shadow_h),
+        .slot = src->slot,
+        .visible = src->visible,
+        .locked = src->locked,
+        .printable = src->printable,
+    };
 }
 
 void map_level_free(struct map_level *lvl)
@@ -350,16 +366,11 @@ static bool map_restore_level_valid(
     bool found_active = false;
     for (size_t j = 0; j < lvl->layers.len; ++j) {
         const struct map_layer *l = &lvl->layers.v[j];
-        if (!map_valid_id(m, l->id, map_kind_layer)) return false;
+        if (!map_valid_layer_fields(m, l, &slot_mask)) return false;
         if (htable_get(&m->id_index, l->id).ok) return false;
         for (size_t k = 0; k < j; ++k) {
             if (lvl->layers.v[k].id == l->id) return false;
         }
-        if (!map_valid_name(strbuf_str(&l->name))) return false;
-        if (!map_valid_height(l->shadow_h)) return false;
-        if (l->shadow_h == 0.0 && signbit(l->shadow_h)) return false;
-        if (l->slot > map_layer_slots) return false;
-        if (l->slot > 0 && !map_claim_slot(&slot_mask, l->slot)) return false;
         if (l->id == lvl->active_layer) found_active = true;
     }
     return found_active;
@@ -539,15 +550,7 @@ bool map_restore_layer(
 
     if (at_ix > lvl->layers.len) at_ix = lvl->layers.len;
 
-    struct map_layer copy = {
-        .id = src->id,
-        .name = strbuf_clone(&src->name),
-        .shadow_h = map_norm_height(src->shadow_h),
-        .slot = src->slot,
-        .visible = src->visible,
-        .locked = src->locked,
-        .printable = src->printable,
-    };
+    struct map_layer copy = map_layer_clone(src);
     map_clear_sibling_slot(lvl, copy.slot, copy.id);
     arr_insert(&lvl->layers, at_ix, copy);
     map_reindex_layers(m, lvl_ix, at_ix);
@@ -648,9 +651,8 @@ static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind)
         && map_id_seq(id) != 0 && map_id_seq(id) < m->next_id_seq;
 }
 
-static bool map_validate_layer(
-        const struct map *m, const struct map_layer *layer,
-        size_t lvl_ix, size_t layer_ix, uint32_t *slot_mask)
+static bool map_valid_layer_fields(
+        const struct map *m, const struct map_layer *layer, uint32_t *slot_mask)
 {
     if (!map_valid_id(m, layer->id, map_kind_layer)) return false;
     if (!map_valid_name(strbuf_str(&layer->name))) return false;
@@ -658,6 +660,14 @@ static bool map_validate_layer(
     if (layer->shadow_h == 0.0 && signbit(layer->shadow_h)) return false;
     if (layer->slot > map_layer_slots) return false;
     if (layer->slot > 0 && !map_claim_slot(slot_mask, layer->slot)) return false;
+    return true;
+}
+
+static bool map_validate_layer(
+        const struct map *m, const struct map_layer *layer,
+        size_t lvl_ix, size_t layer_ix, uint32_t *slot_mask)
+{
+    if (!map_valid_layer_fields(m, layer, slot_mask)) return false;
 
     struct htable_ret r = htable_get(&m->id_index, layer->id);
     return r.ok && r.value == map_pack_layer_ix(lvl_ix, layer_ix);

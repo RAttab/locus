@@ -173,6 +173,7 @@ void map_level_set_bg(
         const struct map_layer_def *def, size_t at_ix);
 [[nodiscard]] bool map_del_layer(struct map *, map_id layer_id);
 void map_layer_free(struct map_layer *);
+[[nodiscard]] struct map_layer map_layer_clone(const struct map_layer *);
 [[nodiscard]] bool map_restore_layer(
         struct map *, map_id level_id, const struct map_layer *src, size_t at_ix);
 [[nodiscard]] bool map_move_layer(

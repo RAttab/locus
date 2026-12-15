@@ -415,6 +415,27 @@ static void t_map_defaults_cfg(void)
     expect_near(loaded.cell_scale, 1.5, 1e-9);
     expect_near(loaded.cell_in, 0.5, 1e-9);
     expect_eq(loaded.ppi, 140U);
+
+    // Negative disk paths: empty path "" and malformed disk file fail and reset to defaults.
+    test_stderr_clear();
+    loaded = custom;
+    expect(!map_defaults_cfg_load(&loaded, str_lit("")));
+    expect_eq(loaded.kind, map_grid_square);
+    expect_eq(loaded.unit, map_unit_ft);
+    expect_near(loaded.cell_scale, map_grid_default_cell_scale, 0.0);
+    expect_near(loaded.cell_in, map_grid_default_cell_in, 0.0);
+    expect_eq(loaded.ppi, map_grid_default_ppi);
+
+    const char *bad_disk = "(map-defaults (ppi 9999))\n";
+    test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), bad_disk, strlen(bad_disk));
+    require(!test_failed());
+    loaded = custom;
+    expect(!map_defaults_cfg_load(&loaded, strbuf_str(&cfg_path)));
+    expect_eq(loaded.kind, map_grid_square);
+    expect_eq(loaded.unit, map_unit_ft);
+    expect_near(loaded.cell_scale, map_grid_default_cell_scale, 0.0);
+    expect_near(loaded.cell_in, map_grid_default_cell_in, 0.0);
+    expect_eq(loaded.ppi, map_grid_default_ppi);
 }
 
 static void t_map_restore_and_setters(void)
@@ -451,9 +472,31 @@ static void t_map_restore_and_setters(void)
     expect(!map_layer_set_printable(m, map_id_nil, false));
     expect(map_validate(m));
 
-    // Detach layer (via copy before del) and restore with same ID and sibling slot steal.
-    struct map_layer saved_layer = *map_layer_c(m, layer_id, nullptr);
-    saved_layer.name = strbuf_clone(&saved_layer.name);
+    // Clone layer (verifying -0.0 normalization and deep-copied name), then delete and restore.
+    struct map_layer saved_layer = map_layer_clone(map_layer_c(m, layer_id, nullptr));
+    expect_str_eq(strbuf_cstr(&saved_layer.name), strbuf_cstr(&map_layer_c(m, layer_id, nullptr)->name));
+    {
+        struct map_layer src_neg0 = {
+            .id = layer_id,
+            .name = strbuf_from(str_lit("OrigName")),
+            .shadow_h = -0.0,
+            .slot = 4,
+            .visible = false,
+            .locked = true,
+            .printable = false,
+        };
+        struct map_layer cloned = map_layer_clone(&src_neg0);
+        strbuf_set_cstr(&src_neg0.name, "Mutated");
+        expect_eq(cloned.id, layer_id);
+        expect_str_eq(strbuf_cstr(&cloned.name), "OrigName");
+        expect(cloned.shadow_h == 0.0 && !signbit(cloned.shadow_h));
+        expect_eq(cloned.slot, 4);
+        expect(!cloned.visible);
+        expect(cloned.locked);
+        expect(!cloned.printable);
+        strbuf_free(&src_neg0.name);
+        map_layer_free(&cloned);
+    }
     uint8_t orig_slot = saved_layer.slot;
     expect(map_del_layer(m, layer_id));
     expect_null(map_layer(m, layer_id, nullptr));
@@ -513,6 +556,47 @@ static void t_map_restore_and_setters(void)
     expect(!map_restore_level(m, &detached, det_ix));
     expect_gt(detached.layers.len, 0UL);
     detached.id = orig_det_id;
+
+    // layers.len == 0 rejected.
+    map_layer_arr orig_layers = detached.layers;
+    detached.layers = (map_layer_arr) {0};
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.layers = orig_layers;
+
+    // Duplicate internal layer IDs rejected.
+    require(expect_ge(detached.layers.len, 2UL));
+    map_id orig_l1_id = detached.layers.v[1].id;
+    detached.layers.v[1].id = detached.layers.v[0].id;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.layers.v[1].id = orig_l1_id;
+
+    // Duplicate internal layer slots rejected.
+    uint8_t orig_s0 = detached.layers.v[0].slot;
+    uint8_t orig_s1 = detached.layers.v[1].slot;
+    detached.layers.v[0].slot = 3;
+    detached.layers.v[1].slot = 3;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.layers.v[0].slot = orig_s0;
+    detached.layers.v[1].slot = orig_s1;
+
+    // Missing active_layer rejected.
+    map_id orig_active = detached.active_layer;
+    detached.active_layer = map_id_nil;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.active_layer = make_map_id(map_kind_layer, m->next_id_seq - 1);
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.active_layer = orig_active;
+
+    // Non-positive / non-finite bg.scale rejected.
+    double orig_scale = detached.bg.scale;
+    detached.bg.scale = 0.0;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.bg.scale = -1.0;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.bg.scale = NAN;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.bg.scale = orig_scale;
+    expect(map_validate(m));
 
     // Valid restore transfers ownership, zeroes `detached`, and passes map_validate().
     expect(map_restore_level(m, &detached, det_ix));

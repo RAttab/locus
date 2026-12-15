@@ -135,6 +135,14 @@ void ui_node_set_h(struct ui_layout_tree *tree, ui_node ix, struct ui_len h)
     tree->dirty = true;
 }
 
+void ui_node_set_gap(struct ui_layout_tree *tree, ui_node ix, unit gap)
+{
+    if (!tree || ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+    tree->nodes.v[ix].box.gap = gap;
+    tree->dirty = true;
+}
+
 bool ui_node_parent_kind(
         const struct ui_layout_tree *tree, ui_node ix, enum ui_node_kind *out)
 {

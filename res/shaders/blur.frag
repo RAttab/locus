@@ -35,20 +35,23 @@ void main()
         return;
     }
 
-    int taps = int(clamp(ceil(u_radius), 1.0, float(blur_max_taps)));
-    float step_px = u_radius / float(taps);         // [px/tap]
-    float sigma = max(u_radius / 2.5, 0.35);        // [px] Gaussian std dev
-    float inv_2sigma2 = 0.5 / (sigma * sigma);
+    float r = min(u_radius, 1e30);
+    int taps = int(clamp(ceil(r), 1.0, float(blur_max_taps)));
+    float step_px = r / float(taps);              // [px/tap]
+    float sigma = max(r / 2.5, 0.35);             // [px] Gaussian std dev
 
     vec4 acc = center;
     float w_sum = 1.0;
 
     for (int i = 1; i <= taps; ++i) {
         float d = float(i) * step_px;               // [px] offset from center
-        float w = exp(-(d * d) * inv_2sigma2);
+        float z = d / sigma;
+        float w = exp(-0.5 * z * z);
         vec2 off = u_dir_step * d;                  // [uv] symmetric axis offset
 
-        acc += (texture(u_src, uv + off) + texture(u_src, uv - off)) * w;
+        vec2 uv_p = clamp(uv + off, 0.0, 1.0);
+        vec2 uv_n = clamp(uv - off, 0.0, 1.0);
+        acc += (texture(u_src, uv_p) + texture(u_src, uv_n)) * w;
         w_sum += 2.0 * w;
     }
 

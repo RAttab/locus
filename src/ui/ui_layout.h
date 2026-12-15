@@ -138,6 +138,7 @@ void ui_node_visible(struct ui_layout_tree *, ui_node, bool visible);
 bool ui_node_is_visible(const struct ui_layout_tree *, ui_node);
 void ui_node_set_w(struct ui_layout_tree *, ui_node, struct ui_len);
 void ui_node_set_h(struct ui_layout_tree *, ui_node, struct ui_len);
+void ui_node_set_gap(struct ui_layout_tree *, ui_node, unit gap);
 bool ui_node_parent_kind(const struct ui_layout_tree *, ui_node, enum ui_node_kind *out);
 struct rect ui_node_rect(const struct ui_layout_tree *, ui_node);
 struct rect ui_node_clip_rect(const struct ui_layout_tree *, ui_node, struct rect);

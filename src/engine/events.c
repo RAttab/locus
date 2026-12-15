@@ -69,6 +69,11 @@ static struct
 
     struct
     {
+        bool space;
+    } keys;
+
+    struct
+    {
         bool had_activity;
         size_t len, count[ev_type_len];
         struct event queue[ev_queue_len];
@@ -182,7 +187,7 @@ enum ev_mods ev_mods(void)
 
 void ev_inject_mods(enum ev_mods mods)
 {
-    events.mouse.mods = mods;
+    events.mouse.mods = mods & ~ev_mods_caps_lock;
 }
 
 
@@ -226,15 +231,25 @@ static uint16_t ev_key_translate(int key)
 
 static void ev_key_fn(GLFWwindow *win, int key, int, int action, int mods)
 {
+    enum ev_mods prev_mods = events.mouse.mods;
     events.mouse.mods = ev_mods_poll_glfw(win);
+    if (events.mouse.mods != prev_mods)
+        engine_redraw();
+
     uint16_t c = ev_key_translate(key);
     if (!c) return;
+
+    enum ev_state state = ev_state_from_glfw(action);
+    if (c == ev_key_space) {
+        if (state == ev_state_down) events.keys.space = true;
+        else if (state == ev_state_up) events.keys.space = false;
+    }
 
     struct ev_key *ev = ev_push(ev_type_key);
     if (!ev) return;
 
     ev->c = c;
-    ev->state = ev_state_from_glfw(action);
+    ev->state = state;
     ev->mods = ev_mods_from_glfw(mods);
     engine_redraw();
 }
@@ -251,11 +266,17 @@ void ev_consume_key(const struct ev_key *ev)
 
 void ev_inject_key(uint16_t c, enum ev_state state, enum ev_mods mods)
 {
-    events.mouse.mods = mods;
+    uint16_t norm = ev_key_norm(c);
+    events.mouse.mods = mods & ~ev_mods_caps_lock;
+    if (norm == ev_key_space) {
+        if (state == ev_state_down) events.keys.space = true;
+        else if (state == ev_state_up) events.keys.space = false;
+    }
+
     struct ev_key *ev = ev_push(ev_type_key);
     if (!ev) return;
 
-    ev->c = ev_key_norm(c);
+    ev->c = norm;
     ev->state = state;
     ev->mods = mods;
 }
@@ -282,6 +303,11 @@ bool ev_key_press(uint16_t key, enum ev_mods mods)
 bool ev_key_repeat(uint16_t key, enum ev_mods mods)
 {
     return ev_key_match(key, mods, true);
+}
+
+bool ev_space_down(void)
+{
+    return events.keys.space;
 }
 
 void ev_consume_all_keys(void)
@@ -383,7 +409,7 @@ static uint8_t ev_button_resolve_clicks(
 static void ev_button_push(
         enum ev_button_code button, enum ev_state state, enum ev_mods mods, uint8_t clicks)
 {
-    events.mouse.mods = mods;
+    events.mouse.mods = mods & ~ev_mods_caps_lock;
     events.mouse.buttons[ev_button_index(button)] = state;
     uint8_t resolved = ev_button_resolve_clicks(button, state, clicks);
 
@@ -635,6 +661,7 @@ static void events_focus(bool focused)
     if (!focused) {
         memset(events.mouse.buttons, 0, sizeof(events.mouse.buttons));
         events.mouse.mods = ev_mods_nil;
+        events.keys.space = false;
         events.click = (typeof(events.click)) {0};
     }
 }

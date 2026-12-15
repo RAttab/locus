@@ -95,6 +95,28 @@ bool map_config_path(struct strbuf *out)
     return config_locus_path(out);
 }
 
+static bool map_cfg_open_file(
+        struct config *cfg, struct str path, struct reader **in_out, bool *missing_out)
+{
+    assert(cfg && in_out && missing_out);
+    *in_out = nullptr;
+    *missing_out = false;
+
+    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
+    if (!config_resolve_path(&path, &resolved)) return false;
+
+    bool exists = false;
+    if (!file_stat_regular(path, &exists)) return false;
+    if (!exists) {
+        *missing_out = true;
+        return true;
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
+    *in_out = config_read(cfg, strbuf_cstr(&cpath));
+    return *in_out != nullptr;
+}
+
 static bool map_cfg_read_shadow_h(struct reader *in, double *out_h)
 {
     if (reader_peek(in) == token_symbol) {
@@ -258,30 +280,18 @@ bool map_layer_cfg_load_mem(
 bool map_layer_cfg_load(map_layer_def_arr *out, struct str path)
 {
     assert(out);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) {
-        map_layer_cfg_default(out);
-        return false;
-    }
-
-    bool exists = false;
-    if (!file_stat_regular(path, &exists)) {
-        map_layer_cfg_default(out);
-        return false;
-    }
-    if (!exists) {
-        map_layer_cfg_default(out);
-        return true;
-    }
-
-    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
     locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read(&cfg, strbuf_cstr(&cpath));
-    if (!in || !map_cfg_load_reader(in, out)) {
-        map_layer_cfg_default(out);
-        return false;
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (map_cfg_open_file(&cfg, path, &in, &missing)) {
+        if (missing) {
+            map_layer_cfg_default(out);
+            return true;
+        }
+        if (map_cfg_load_reader(in, out)) return true;
     }
-    return true;
+    map_layer_cfg_default(out);
+    return false;
 }
 
 static bool map_cfg_validate_defs(const map_layer_def_arr *defs)
@@ -526,30 +536,18 @@ bool map_defaults_cfg_load_mem(
 bool map_defaults_cfg_load(struct map_defaults_cfg *out, struct str path)
 {
     assert(out);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) {
-        *out = map_defaults_cfg_default();
-        return false;
-    }
-
-    bool exists = false;
-    if (!file_stat_regular(path, &exists)) {
-        *out = map_defaults_cfg_default();
-        return false;
-    }
-    if (!exists) {
-        *out = map_defaults_cfg_default();
-        return true;
-    }
-
-    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
     locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read(&cfg, strbuf_cstr(&cpath));
-    if (!in || !map_defaults_load_reader(in, out)) {
-        *out = map_defaults_cfg_default();
-        return false;
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (map_cfg_open_file(&cfg, path, &in, &missing)) {
+        if (missing) {
+            *out = map_defaults_cfg_default();
+            return true;
+        }
+        if (map_defaults_load_reader(in, out)) return true;
     }
-    return true;
+    *out = map_defaults_cfg_default();
+    return false;
 }
 
 bool map_defaults_cfg_save_mem(

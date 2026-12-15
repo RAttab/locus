@@ -48,8 +48,11 @@ void ui_input_set(struct ui_input *, const char *str);
 void ui_input_set_end(struct ui_input *, const char *str);
 void ui_input_set_str(struct ui_input *, struct str);
 void ui_input_set_end_str(struct ui_input *, struct str);
+[[gnu::format(printf, 2, 3)]]
+void ui_input_setf(struct ui_input *, const char *fmt, ...);
 void ui_input_select_all(struct ui_input *);
 
+[[nodiscard]] struct str ui_input_str(const struct ui_input *);
 size_t ui_input_get_str(struct ui_input *, const char **str);
 bool ui_input_get_u64(struct ui_input *, uint64_t *ret);
 bool ui_input_get_hex(struct ui_input *, uint64_t *ret);

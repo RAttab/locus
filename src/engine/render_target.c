@@ -32,6 +32,22 @@ struct render_target
     } resolve;
 };
 
+static inline bool render_target_is_linear_fmt(enum render_target_fmt fmt)
+{
+    return fmt == render_target_fmt_srgb8 || fmt == render_target_fmt_rgba16f;
+}
+
+static bool render_target_blur_fmt_compat(
+        enum render_target_fmt dst,
+        enum render_target_fmt src,
+        enum render_target_fmt scratch)
+{
+    if (src == dst && dst == scratch) return true;
+    return render_target_is_linear_fmt(src)
+        && render_target_is_linear_fmt(dst)
+        && render_target_is_linear_fmt(scratch);
+}
+
 static GLenum render_target_gl_fmt(enum render_target_fmt fmt)
 {
     switch (fmt)
@@ -225,7 +241,7 @@ void render_target_begin(struct render_target *t, struct rgba clear)
     glDisable(GL_SCISSOR_TEST);
 
     float col[4] = {0};
-    if (t->fmt == render_target_fmt_srgb8 || t->fmt == render_target_fmt_rgba16f) {
+    if (render_target_is_linear_fmt(t->fmt)) {
         rgba_to_linear_premul(clear, col);
     }
     else {
@@ -416,26 +432,17 @@ static void render_blur_gl_restore(struct render_blur_gl_saved *st)
     else glDisable(GL_FRAMEBUFFER_SRGB);
 }
 
-struct render_blur_locs
-{
-    GLuint prog;
-    GLint u_inv_dst;
-    GLint u_dir_step;
-    GLint u_radius;
-};
-
 static struct render_blur_locs render_blur_query_locs(GLuint prog)
 {
-    static struct render_blur_locs cache = {0};
-    if (cache.prog != prog) {
-        cache = (struct render_blur_locs) {
+    if (render.gl.blur.prog != prog) {
+        render.gl.blur = (struct render_blur_locs) {
             .prog = prog,
             .u_inv_dst = glGetUniformLocation(prog, "u_inv_dst"),
             .u_dir_step = glGetUniformLocation(prog, "u_dir_step"),
             .u_radius = glGetUniformLocation(prog, "u_radius"),
         };
     }
-    return cache;
+    return render.gl.blur;
 }
 
 static void render_blur_pass(
@@ -471,6 +478,7 @@ void render_target_blur(
     assert(src->viewport.w > 0 && src->viewport.h > 0);
     assert(dst->viewport.w == scratch->viewport.w && dst->viewport.h == scratch->viewport.h);
     assert(radius_px >= 0.0f && isfinite(radius_px));
+    assert(render_target_blur_fmt_compat(dst->fmt, src->fmt, scratch->fmt));
     assert(!render_target_is_active(src));
     assert(!render_target_is_active(dst));
     assert(!render_target_is_active(scratch));

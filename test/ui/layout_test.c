@@ -1291,6 +1291,58 @@ static void t_layout_grow_mixed_min_max_clamp(void)
     ui_test_end();
 }
 
+static void t_layout_node_set_gap(void)
+{
+    ui_test_begin();
+
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+
+    struct ui_widget a = make_ui_widget(make_dim(50, 20));
+    struct ui_widget b = make_ui_widget(make_dim(50, 20));
+    struct ui_widget c = make_ui_widget(make_dim(30, 15));
+    struct ui_widget d = make_ui_widget(make_dim(30, 15));
+    ui_node row = ui_node_nil;
+    ui_node col = ui_node_nil;
+
+    ui_layout_build_tree(&tree) {
+        ui_col(.gap = 4, .handle = &col) {
+            ui_row(.gap = 4, .handle = &row) {
+                ui_item(&a);
+                ui_item(&b);
+            }
+            ui_item(&c);
+            ui_item(&d);
+        }
+    }
+
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 200));
+    expect(!tree.dirty);
+    expect_eq(b.r.x, 54);
+    expect_eq(c.r.y, 24);
+    expect_eq(d.r.y, 43);
+
+    // Null/nil guards are harmless no-ops.
+    ui_node_set_gap(nullptr, row, 12);
+    ui_node_set_gap(&tree, ui_node_nil, 12);
+
+    ui_node_set_gap(&tree, row, 16);
+    expect(tree.dirty);
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 200));
+    expect(!tree.dirty);
+    expect_eq(b.r.x, 66);
+
+    ui_node_set_gap(&tree, col, 12);
+    expect(tree.dirty);
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 200));
+    expect(!tree.dirty);
+    expect_eq(c.r.y, 32);
+    expect_eq(d.r.y, 59);
+
+    ui_layout_tree_free(&tree);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1304,5 +1356,6 @@ static const struct test_case layout_tests[] = {
     test_case(layout_rebuild_detach_and_non_finite),
     test_case(layout_builder_early_exit),
     test_case(layout_grow_mixed_min_max_clamp),
+    test_case(layout_node_set_gap),
     test_fuzz_case(layout_fuzz),
 };

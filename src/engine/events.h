@@ -92,6 +92,7 @@ void ev_inject_key(uint16_t c, enum ev_state, enum ev_mods);
 
 bool ev_key_press(uint16_t key, enum ev_mods mods);
 bool ev_key_repeat(uint16_t key, enum ev_mods mods);
+bool ev_space_down(void);
 void ev_consume_all_keys(void);
 
 #define ev_foreach_key(ev) \
