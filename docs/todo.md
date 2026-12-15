@@ -20,8 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Workspace — Chrome, Editor Canvas & Structure Drawers
 
-- **`[neon]` Overlay slots, Left icon rail, Status bar & Modals (`ux`, `ux/status`, `ux/editor`)**:
-  - Replace top [`src/ux/ux_toolbar.c`](../src/ux/ux_toolbar.c) with `38px` 1-col `ux_rail.c` (Locus `≡` menu + 9 tool icons w/ corner key badges + 4 bottom drawers), `24px` `ux/status/` (transient Level & Layer quick popovers with inline eye/lock toggles, live `ui_cmd` hint strip with timed `ux_log()` override, mono grid coords, 6 toggles, zoom switcher), zero-reflow overlay slot geometry in `ux.c`, live `New Map (Ctrl+N)` & `Preferences & Default Layers` modals, and existing UX test/capture migrations.
 - **`[neon]` Map, Scene & History drawers (`ux/map`, `ux/scene`, `ux/history`)**:
   - Implement **Map & Grid (`M`)** (4-edge expand/crop, `GridPPI`, cell scale & unit `ft`/`m`/`mi`/`km`/`cells`, physical cell size `1.0"` / `0.5"` / custom, grid style, snap), **Unified Scene (`Y`)** (Levels + `"level_bg"` floor picker + blur-below toggle + filterable Layers/Outliner `ui_tree` + virtual `Areas` group), and **History (`H`)** (top Bookmarks + custom-drawn git-style branching undo graph), all history-backed.
 - **`[neon]` Workspace tests, `1x`/`2x` headless captures & doc sync (`test/ux`, `docs`)**:

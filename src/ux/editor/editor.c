@@ -23,6 +23,21 @@ static void ux_editor_sync_title(struct ux_editor *);
 static void ux_editor_sync_scopes(const struct ux_editor *);
 static struct rect ux_editor_canvas_rect(const struct ux_editor *);
 
+struct ux_new_map;
+struct ux_prefs;
+
+static void ux_new_map_free(struct ux_editor *);
+static void ux_new_map_open(struct ux_editor *);
+static void ux_new_map_close(struct ux_editor *);
+static struct rect ux_new_map_elem(const struct ux_editor *, struct str elem);
+static void ux_new_map_elem_list(const struct ux_editor *, ui_id_arr *out);
+
+static void ux_prefs_free(struct ux_editor *);
+static void ux_prefs_open(struct ux_editor *);
+static void ux_prefs_close(struct ux_editor *);
+static struct rect ux_prefs_elem(const struct ux_editor *, struct str elem);
+static void ux_prefs_elem_list(const struct ux_editor *, ui_id_arr *out);
+
 // 1.0 zoom (100%) == 64 DIP/cell; default 0.75 == 48 DIP/cell; clamped [4..512] DIP/cell.
 constexpr double ux_editor_base_px_per_cell    = 64.0;
 constexpr double ux_editor_default_px_per_cell = 48.0;
@@ -101,6 +116,12 @@ struct ux_editor
 
     struct strbuf title_cache;
     bool title_init;
+
+    struct map_defaults_cfg defaults;
+    map_layer_def_arr default_layers;
+    struct strbuf cfg_path;
+    struct ux_new_map *new_map;
+    struct ux_prefs *prefs;
 };
 
 
@@ -127,25 +148,47 @@ static inline void ux_editor_bump_map(struct ux_editor *ed, bool hist_changed)
     engine_redraw();
 }
 
-static struct map *ux_editor_alloc_default_map(void)
+static bool ux_editor_resolve_cfg_path(const struct ux_editor *ed, struct strbuf *out)
 {
-    struct map_defaults_cfg defs = map_defaults_cfg_default();
-    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr layers = {0};
-    map_layer_cfg_default(&layers);
-
-    if (!engine_is_headless() && engine_has_gl()) {
-        locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
-        if (map_config_path(&cfg_path)) {
-            (void) map_defaults_cfg_load(&defs, strbuf_str(&cfg_path));
-            (void) map_layer_cfg_load(&layers, strbuf_str(&cfg_path));
-        }
+    strbuf_clear(out);
+    if (ed && !strbuf_empty(&ed->cfg_path)) {
+        strbuf_set(out, strbuf_str(&ed->cfg_path));
+        return true;
     }
+    if (!engine_is_headless() && engine_has_gl())
+        return map_config_path(out);
+    return false;
+}
 
+static void ux_editor_load_cfg(struct ux_editor *ed)
+{
+    ed->defaults = map_defaults_cfg_default();
+    map_layer_cfg_default(&ed->default_layers);
+
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    if (ux_editor_resolve_cfg_path(ed, &cfg_path)) {
+        (void) map_defaults_cfg_load(&ed->defaults, strbuf_str(&cfg_path));
+        (void) map_layer_cfg_load(&ed->default_layers, strbuf_str(&cfg_path));
+    }
+}
+
+static bool ux_editor_save_cfg(const struct ux_editor *ed)
+{
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    if (!ux_editor_resolve_cfg_path(ed, &cfg_path)) return true;
+
+    struct str path = strbuf_str(&cfg_path);
+    return map_defaults_cfg_save(&ed->defaults, path)
+        && map_layer_cfg_save(&ed->default_layers, path);
+}
+
+static struct map *ux_editor_alloc_default_map(const struct ux_editor *ed)
+{
     return map_alloc((struct map_opts) {
         .name = str_lit("Untitled"),
-        .grid = map_grid_from_defaults(&defs),
-        .default_layers = layers.v,
-        .default_layers_len = layers.len,
+        .grid = map_grid_from_defaults(&ed->defaults),
+        .default_layers = ed->default_layers.v,
+        .default_layers_len = ed->default_layers.len,
     });
 }
 
@@ -210,6 +253,7 @@ void ux_editor_init(struct ux_view_state *state)
         .grid = true,
         .cam = { .zoom = ux_editor_default_zoom },
     };
+    ux_editor_load_cfg(ed);
 
     *state = (struct ux_view_state) {
         .state = ed,
@@ -231,9 +275,13 @@ void ux_editor_init(struct ux_view_state *state)
 static void ux_editor_free(void *state)
 {
     struct ux_editor *ed = state;
+    ux_new_map_free(ed);
+    ux_prefs_free(ed);
     ux_editor_blur_free(ed);
     hist_free(ed->hist);
     map_free(ed->map);
+    map_layer_def_arr_free(&ed->default_layers);
+    strbuf_free(&ed->cfg_path);
     strbuf_free(&ed->title_cache);
     mem_free(ed);
 }
@@ -257,6 +305,8 @@ static void ux_editor_show(void *state)
 static void ux_editor_hide(void *state)
 {
     struct ux_editor *ed = state;
+    ux_new_map_close(ed);
+    ux_prefs_close(ed);
     ed->pan = (typeof(ed->pan)) {0};
     ed->space_down = false;
     ed->ruler_drag.active = false;
@@ -280,6 +330,11 @@ static void ux_editor_render(void *state, struct rect area)
 static struct rect ux_editor_elem(void *state, struct str elem)
 {
     const struct ux_editor *ed = state;
+    struct rect r = ux_new_map_elem(ed, elem);
+    if (!rect_is_nil(r)) return r;
+    r = ux_prefs_elem(ed, elem);
+    if (!rect_is_nil(r)) return r;
+
     if (str_eq(elem, str_lit("canvas")) || str_eq(elem, str_lit("panel")))
         return ux_editor_canvas_rect(ed);
     return rect_nil();
@@ -290,6 +345,8 @@ static void ux_editor_elem_list(void *state, ui_id_arr *out)
     const struct ux_editor *ed = state;
     struct rect r = ux_editor_canvas_rect(ed);
     if (r.w > 0 && r.h > 0) arr_push(out, "canvas");
+    ux_new_map_elem_list(ed, out);
+    ux_prefs_elem_list(ed, out);
 }
 
 
@@ -458,12 +515,34 @@ void ux_editor_begin_level_bg_pick(map_id level_id)
     ux_editor_bump_view(ed);
 }
 
+bool ux_editor_set_active_level(map_id level_id)
+{
+    struct ux_editor *ed = ux_editor();
+    if (!ed || !ed->map) return false;
+    if (ed->map->active_level == level_id) return true;
+    if (!map_set_active_level(ed->map, level_id)) return false;
+    ed->picking_level_bg = map_id_nil;
+    ux_editor_bump_map(ed, false);
+    return true;
+}
+
+bool ux_editor_set_active_layer(map_id layer_id)
+{
+    struct ux_editor *ed = ux_editor();
+    if (!ed || !ed->map) return false;
+    struct map_level *lvl = map_active_level(ed->map);
+    if (lvl && lvl->active_layer == layer_id) return true;
+    if (!map_set_active_layer(ed->map, layer_id)) return false;
+    ux_editor_bump_map(ed, false);
+    return true;
+}
+
 void ux_editor_reset_map(struct map *owned_map)
 {
     struct ux_editor *ed = ux_editor();
     if (!ed) return;
 
-    struct map *next_map = owned_map ? owned_map : ux_editor_alloc_default_map();
+    struct map *next_map = owned_map ? owned_map : ux_editor_alloc_default_map(ed);
     assert(map_validate(next_map));
 
     hist_free(ed->hist);
@@ -482,10 +561,32 @@ void ux_editor_reset_map(struct map *owned_map)
 
 void ux_editor_open_new_map(void)
 {
-    ux_log(st_info, "New Map dialog arrives in next checkpoint");
+    struct ux_editor *ed = ux_editor();
+    if (ed) ux_new_map_open(ed);
 }
 
 void ux_editor_open_prefs(void)
 {
-    ux_log(st_info, "Preferences dialog arrives in next checkpoint");
+    struct ux_editor *ed = ux_editor();
+    if (ed) ux_prefs_open(ed);
+}
+
+void ux_editor_set_cfg_path(struct str path)
+{
+    struct ux_editor *ed = ux_editor();
+    if (!ed) return;
+    strbuf_set(&ed->cfg_path, path);
+    ux_editor_load_cfg(ed);
+}
+
+const struct map_defaults_cfg *ux_editor_defaults(void)
+{
+    struct ux_editor *ed = ux_editor();
+    return ed ? &ed->defaults : nullptr;
+}
+
+const map_layer_def_arr *ux_editor_default_layers(void)
+{
+    struct ux_editor *ed = ux_editor();
+    return ed ? &ed->default_layers : nullptr;
 }

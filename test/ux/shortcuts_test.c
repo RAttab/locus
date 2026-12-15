@@ -182,24 +182,24 @@ static void t_shortcuts_views_and_focus_suppression(void)
         engine_step();
     }
 
-    // Hovering toolbar.assets shows "(X)"; toolbar.light is unbound by default.
+    // Hovering rail.drawer_assets shows "(X)"; rail.tool_light shows "(L)".
     struct pos assets_btn = {0};
-    require(ux_elem_pos(ux_view_toolbar, str_lit("assets"), &assets_btn));
+    require(ux_elem_pos(ux_view_rail, str_lit("drawer_assets"), &assets_btn));
     ev_inject_mouse(assets_btn, true);
     engine_step();
     expect(ui_tooltip_active());
-    expect_str_eq(ui_tooltip_str().str, "Toggle asset browser (X)");
+    expect_str_eq(ui_tooltip_str().str, "Assets Drawer (X)");
 
     struct pos light_btn = {0};
-    require(ux_elem_pos(ux_view_toolbar, str_lit("light"), &light_btn));
+    require(ux_elem_pos(ux_view_rail, str_lit("tool_light"), &light_btn));
     ev_inject_mouse(light_btn, true);
     engine_step();
     expect(ui_tooltip_active());
-    expect_str_eq(ui_tooltip_str().str, "Toggle lighting preview");
+    expect_str_eq(ui_tooltip_str().str, "Light Tool (L)");
 
-    // Global X / ? continue working when ux_view_toolbar is hidden.
-    ux_hide(ux_view_toolbar);
-    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    // Global X / ? continue working when ux_view_rail is hidden.
+    ux_hide(ux_view_rail);
+    expect(rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
     ux_test_press_key(ev_key_escape, ev_mods_nil);
     ux_test_press_key('x', ev_mods_nil);
     expect_eq(ux_slot(ux_slot_right), ux_view_assets);
@@ -208,7 +208,7 @@ static void t_shortcuts_views_and_focus_suppression(void)
     ux_test_press_key('?', ev_mods_nil);
     expect(ux_shortcuts_is_open());
     ux_hide(ux_view_shortcuts);
-    ux_show(ux_view_toolbar);
+    ux_show(ux_view_rail);
 
     ux_test_end();
 }
@@ -389,10 +389,10 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_eq(ui_focus_panel(), prev_panel);
     expect_eq(ui_focus_element(), prev_elem);
 
-    // 6. Toolbar Light + '?' button opens modal with Global + Light + Showcase active (28);
+    // 6. Toggle Light + '?' opens modal with Global + Light + Showcase active (28);
     //    ux_reset() closes it.
-    ux_test_click_elem(test_loc_here(), ux_view_toolbar, "light");
-    ux_test_click_elem(test_loc_here(), ux_view_toolbar, "shortcuts");
+    ux_toggle(ux_view_light);
+    ux_test_press_key('?', ev_mods_nil);
     expect(ux_shortcuts_is_open());
 
     ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_active");
@@ -430,7 +430,8 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
     // Inject a same-scope conflict in Global ('s'+Ctrl) and verify Conflicts tab + warning.
     expect(ui_cmd_bind(ux_cmd_view_showcase, make_ui_shortcut('s', ev_mods_ctrl)));
 
-    ux_test_click_elem(test_loc_here(), ux_view_toolbar, "shortcuts");
+    ux_show(ux_view_shortcuts);
+    engine_step();
     struct ui_panel *mp = shortcuts_modal_panel();
     require_not_null(mp);
     struct ui_table *table = (struct ui_table *) ui_layout_find_id(&mp->layout, str_lit("table"));

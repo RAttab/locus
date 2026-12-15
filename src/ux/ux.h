@@ -32,7 +32,7 @@ enum ux_view : uint8_t
 {
     ux_view_nil = 0,
 
-    ux_view_toolbar,
+    ux_view_rail,
     ux_view_status,
     ux_view_editor,
     ux_view_tool,
@@ -127,7 +127,8 @@ void ux_log(enum status_type, const char *fmt, ...);
 // views
 // -----------------------------------------------------------------------------
 
-void ux_toolbar_init(struct ux_view_state *);
+void ux_rail_init(struct ux_view_state *);
+void ux_status_init(struct ux_view_state *);
 void ux_editor_init(struct ux_view_state *);
 void ux_tool_init(struct ux_view_state *);
 void ux_showcase_init(struct ux_view_state *);

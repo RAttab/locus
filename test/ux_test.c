@@ -155,7 +155,7 @@ static void ux_test_check_state(struct test_loc loc)
     expect(back == ux_view_nil || back == ux_view_editor || back == ux_view_light);
 
     static constexpr enum ux_view views[] = {
-        ux_view_toolbar, ux_view_tool, ux_view_showcase,
+        ux_view_rail, ux_view_status, ux_view_tool, ux_view_showcase,
         ux_view_assets, ux_view_light, ux_view_shortcuts,
     };
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
@@ -209,6 +209,7 @@ extern unsigned int (*glad_glGetError)(void);
 constexpr unsigned int ux_gl_no_error = 0U;
 
 #include "ux/assets_test.c"
+#include "ux/chrome_test.c"
 #include "ux/cmd_cfg_test.c"
 #include "ux/editor_test.c"
 #include "ux/script_test.c"
@@ -224,6 +225,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(assets),
+        test_suite(chrome),
         test_suite(cmd_cfg),
         test_suite(editor),
         test_suite(script),

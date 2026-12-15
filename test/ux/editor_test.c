@@ -612,8 +612,8 @@ static void t_editor_tools_drawers_and_assets_context(void)
     ux_test_press_key('b', ev_mods_nil);
     expect_eq(ux_slot(ux_slot_right), ux_view_nil);
 
-    // Clicking toolbar.assets re-opens -> returns to auto; switch to Select, then pin open with 'x'.
-    ux_test_click_elem(test_loc_here(), ux_view_toolbar, "assets");
+    // Clicking rail.drawer_assets re-opens -> returns to auto; switch to Select, then pin open with 'x'.
+    ux_test_click_elem(test_loc_here(), ux_view_rail, "drawer_assets");
     expect_eq(ux_slot(ux_slot_right), ux_view_assets);
     expect_eq(ux_editor_assets_pin(), ux_assets_pin_auto);
 

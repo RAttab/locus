@@ -54,7 +54,7 @@ static void t_script_primitives_and_pos(void)
     // Pending primitives accumulate on the frame without stepping until (frame).
     static constexpr char src_pending[] =
             "; comment\n"
-            "(mouse (pos toolbar.open (2 -1)))\n"
+            "(mouse (pos rail.menu (2 -1)))\n"
             "(button down left alt shift)\n"
             "(key down \"-\" ctrl)\n"
             "(key repeat escape)\n"
@@ -63,7 +63,7 @@ static void t_script_primitives_and_pos(void)
     expect(ux_script_run_mem("pending", src_pending, sizeof(src_pending) - 1, 0));
 
     struct pos open_pos = {0};
-    require(ux_elem_pos(ux_view_toolbar, str_lit("open"), &open_pos));
+    require(ux_elem_pos(ux_view_rail, str_lit("menu"), &open_pos));
     expect_eq(ev_mouse_pos().x, open_pos.x + 2);
     expect_eq(ev_mouse_pos().y, open_pos.y - 1);
     expect(ev_button_down(ev_button_left));
@@ -109,15 +109,15 @@ static void t_script_primitives_and_pos(void)
     expect_eq(ev_mouse_pos().y, 25);
 
     // Omitting .elem defaults to panel; quoted target and click / press / drag sugar.
-    static constexpr char src_panel_pos[] = "(mouse (pos toolbar))\n";
+    static constexpr char src_panel_pos[] = "(mouse (pos rail))\n";
     expect(ux_script_run_mem("panel_pos", src_panel_pos, sizeof(src_panel_pos) - 1, 0));
     struct pos panel_pos = {0};
-    require(ux_elem_pos(ux_view_toolbar, str_lit("panel"), &panel_pos));
+    require(ux_elem_pos(ux_view_rail, str_lit("panel"), &panel_pos));
     expect_eq(ev_mouse_pos().x, panel_pos.x);
     expect_eq(ev_mouse_pos().y, panel_pos.y);
 
     static constexpr char src_sugar[] =
-            "(click right (pos \"toolbar.save\") ctrl)\n"
+            "(click right (pos \"rail.tool_wall\") ctrl)\n"
             "(press return alt)\n"
             "(drag left (10 10) (50 30) 3)\n";
     expect(ux_script_run_mem("sugar", src_sugar, sizeof(src_sugar) - 1, 0));
@@ -132,36 +132,36 @@ static void t_script_primitives_and_pos(void)
 
     // (ux.*) visibility, toggle, flush-before-pos, & reset commands inside scripts.
     static constexpr char src_ux[] =
-            "(ux.hide toolbar)\n"
+            "(ux.hide rail)\n"
             "(frame)\n";
     expect(ux_script_run_mem("ux_hide", src_ux, sizeof(src_ux) - 1, 0));
-    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
 
     static constexpr char src_ux_show_pos[] =
-            "(ux.show toolbar)\n"
-            "(mouse (pos toolbar.open))\n";
+            "(ux.show rail)\n"
+            "(mouse (pos rail.menu))\n";
     expect(ux_script_run_mem("ux_show_pos", src_ux_show_pos, sizeof(src_ux_show_pos) - 1, 0));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
     expect_eq(ev_mouse_pos().x, open_pos.x);
     expect_eq(ev_mouse_pos().y, open_pos.y);
 
-    static constexpr char src_ux_toggle[] = "(ux.toggle toolbar)\n(frame)\n";
+    static constexpr char src_ux_toggle[] = "(ux.toggle rail)\n(frame)\n";
     expect(ux_script_run_mem("ux_toggle_off", src_ux_toggle, sizeof(src_ux_toggle) - 1, 0));
-    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
     expect(ux_script_run_mem("ux_toggle_on", src_ux_toggle, sizeof(src_ux_toggle) - 1, 0));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
 
     static constexpr char src_ux_reset[] =
-            "(ux.hide toolbar)\n"
+            "(ux.hide rail)\n"
             "(ux.reset)\n"
             "(frame)\n";
     expect(ux_script_run_mem("ux_reset", src_ux_reset, sizeof(src_ux_reset) - 1, 0));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
 
     // Pending input events must flush before imperative (ux.*) commands so a
-    // prior release on toolbar.light cannot retroactively undo (ux.show light).
+    // prior release on rail.drawer_assets cannot retroactively undo (ux.show light).
     static constexpr char src_ux_event_order[] =
-            "(mouse (pos toolbar.light))\n"
+            "(mouse (pos rail.drawer_assets))\n"
             "(button up left)\n"
             "(ux.show light)\n"
             "(mouse (pos light.sun))\n"
@@ -360,28 +360,28 @@ static void t_script_errors(void)
     script_check_fail(test_loc_here(), "bad_view", "(ux.show nope)", "unknown ux view");
     script_check_fail(test_loc_here(), "unreg_view", "(ux.show map)", "not registered");
     script_check_fail(
-            test_loc_here(), "bad_slot_for_view", "(ux.show toolbar back)",
+            test_loc_here(), "bad_slot_for_view", "(ux.show rail back)",
             "does not support slot");
     script_check_fail(
-            test_loc_here(), "bad_pos_kw", "(mouse (bad toolbar.open))", "expected 'pos'");
+            test_loc_here(), "bad_pos_kw", "(mouse (bad rail.menu))", "expected 'pos'");
     script_check_fail(
-            test_loc_here(), "bad_pos_trailing_dot", "(mouse (pos toolbar.))",
+            test_loc_here(), "bad_pos_trailing_dot", "(mouse (pos rail.))",
             "empty ux element");
     script_check_fail(
-            test_loc_here(), "bad_pos_elem", "(mouse (pos toolbar.nope))",
+            test_loc_here(), "bad_pos_elem", "(mouse (pos rail.nope))",
             "unknown or hidden");
     script_check_fail(
             test_loc_here(), "pos_overflow",
-            "(mouse (pos toolbar.open (9223372036854775807 0)))", "position offset overflow");
+            "(mouse (pos rail.menu (9223372036854775807 0)))", "position offset overflow");
     script_check_fail(
             test_loc_here(), "hidden_pos",
-            "(ux.hide toolbar) (mouse (pos toolbar.open))", "unknown or hidden");
+            "(ux.hide rail) (mouse (pos rail.menu))", "unknown or hidden");
     script_check_fail(test_loc_here(), "trunc_frame", "(frame 1", "unexpected token");
     script_check_fail(test_loc_here(), "trunc_frame_eof", "(frame", "unexpected eof");
     script_check_fail(test_loc_here(), "stray_close", ")", "unexpected ')'");
     script_check_fail(test_loc_here(), "malformed_top", "#bad", "invalid character");
     script_check_fail(
-            test_loc_here(), "trunc_pos", "(mouse (pos toolbar.open", "unexpected token");
+            test_loc_here(), "trunc_pos", "(mouse (pos rail.menu", "unexpected token");
     script_check_fail(
             test_loc_here(), "bad_btn_state", "(button hold left)", "symbol 'hold' not in table");
     script_check_fail(
@@ -438,10 +438,10 @@ static void t_script_headless_shots(void)
     test_join_path(shot3, sizeof(shot3), dir.path, "03_hidden.png");
     test_join_path(shot4, sizeof(shot4), dir.path, "04_default_dpi.png");
 
-    // Capture toolbar rect before hiding it.
+    // Capture rail rect before hiding it.
     engine_step();
-    struct rect r_open = ux_elem_rect(ux_view_toolbar, str_lit("open"));
-    struct rect r_panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    struct rect r_open = ux_elem_rect(ux_view_rail, str_lit("menu"));
+    struct rect r_panel = ux_elem_rect(ux_view_rail, str_lit("panel"));
     expect_gt(r_open.w, 0);
     expect_gt(r_panel.w, 0);
 
@@ -449,9 +449,9 @@ static void t_script_headless_shots(void)
     strbuf_fmt(&script,
             "(ux.reset)\n"
             "(shot \"%s\")\n"
-            "(mouse (pos toolbar.open))\n"
+            "(mouse (pos rail.menu))\n"
             "(shot \"%s\")\n"
-            "(ux.hide toolbar)\n"
+            "(ux.hide rail)\n"
             "(shot \"%s\" 300)\n",
             shot1, shot2, shot3);
 
@@ -481,11 +481,11 @@ static void t_script_headless_shots(void)
     expect_eq(img4.dpi_x, 144U);
     expect_eq(img4.dpi_y, 144U);
 
-    // Hover changes pixels inside the 'open' button, while background stays identical.
+    // Hover changes pixels inside the 'menu' button, while background stays identical.
     expect(ux_test_rects_differ(&img1, &img2, r_open));
-    expect(!ux_test_rects_differ(&img1, &img2, make_rect(0, 100, 320, 100)));
+    expect(!ux_test_rects_differ(&img1, &img2, make_rect(100, 50, 120, 80)));
 
-    // Hiding the toolbar changes pixels in the toolbar panel and exposes editor well.
+    // Hiding the rail changes pixels in the rail panel and exposes editor well.
     expect(ux_test_rects_differ(&img1, &img3, r_panel));
     struct rgba bg = *image_at(&img3, (uint32_t) (r_open.x + 2), (uint32_t) (r_open.y + 2));
     expect_eq(bg.r, ui_st.bg.well.r);
@@ -639,12 +639,12 @@ static void t_script_showcase_headless(void)
     expect(script_save_shot(shot_insp));
 
     struct rect r_panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
-    struct rect r_toolbar = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    struct rect r_rail = ux_elem_rect(ux_view_rail, str_lit("panel"));
     struct rect r_shadows = ux_elem_rect(ux_view_showcase, str_lit("shadows"));
     struct rect r_progress = ux_elem_rect(ux_view_showcase, str_lit("progress"));
     struct rect r_radius = ux_elem_rect(ux_view_showcase, str_lit("radius"));
     expect_gt(r_panel.w, 0);
-    expect_gt(r_toolbar.w, 0);
+    expect_gt(r_rail.w, 0);
     expect_gt(r_shadows.w, 0);
     expect_gt(r_progress.w, 0);
     expect_gt(r_radius.w, 0);
@@ -822,14 +822,14 @@ static void t_script_fuzz(void)
 {
     static const char *const corpus[] = {
         "(mouse (10 20))",
-        "(mouse (pos toolbar.open (1 -1)))",
-        "(mouse (pos toolbar))",
+        "(mouse (pos rail.menu (1 -1)))",
+        "(mouse (pos rail))",
         "(mouse.leave (5 5))",
         "(button down left alt)",
         "(key down escape ctrl)",
         "(text \"abc\\n\")",
         "(scroll (0.5 -1.5))",
-        "(ux.hide toolbar) (ux.show toolbar)",
+        "(ux.hide rail) (ux.show rail)",
         "(ux.toggle showcase) (ux.toggle light) (frame)",
         "(ux.show showcase left) (ux.show light back) (ux.reset) (frame)",
         "(ux.show showcase left) (click left (pos showcase.apply)) (press tab) (frame)",
@@ -837,9 +837,9 @@ static void t_script_fuzz(void)
         "(ux.show showcase left) (click left (pos showcase.falloff)) (press escape)",
         "(ux.show showcase left) (click left (pos showcase.tab_dialogs)) (click left (pos showcase.open_confirm)) (press escape)",
         "(ux.show light back) (click left (pos light.sun)) (drag left (pos light.canvas (-20 -10)) (pos light.canvas (20 10)) 2)",
-        "; comment line\n(click left (pos \"toolbar.showcase\")) ; inline comment\n(mouse (pos \"showcase.name\" (2 -1)))",
+        "; comment line\n(click left (pos \"rail.drawer_assets\")) ; inline comment\n(mouse (pos \"assets.assets_search\" (2 -1)))",
         "(shot \"out.png\" 150)",
-        "(click left (pos toolbar.save))",
+        "(click left (pos rail.tool_wall))",
         "(press space shift)",
         "(drag left (0 0) (20 20) 2)",
         "(frame 2)",

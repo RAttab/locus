@@ -21,7 +21,7 @@ static void t_ux_slot_and_view_parse(void)
     for (size_t i = 0; i < array_len(slots); ++i)
         expect_eq(ux_slot_parse(make_str_cstr(ux_slot_str(slots[i]))), slots[i]);
 
-    expect_eq(ux_view_parse(str_lit("toolbar")), ux_view_toolbar);
+    expect_eq(ux_view_parse(str_lit("rail")), ux_view_rail);
     expect_eq(ux_view_parse(str_lit("status")), ux_view_status);
     expect_eq(ux_view_parse(str_lit("editor")), ux_view_editor);
     expect_eq(ux_view_parse(str_lit("showcase")), ux_view_showcase);
@@ -42,38 +42,39 @@ static void t_ux_fixed_chrome_visibility(void)
     engine_step();
 
     struct pos p = {0};
-    expect(ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
+    expect(ux_elem_pos(ux_view_rail, str_lit("panel"), &p));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
+    expect(ux_elem_pos(ux_view_status, str_lit("panel"), &p));
 
     // Hiding fixed-chrome view must hide panel without touching ux.slots[].
-    ux_hide(ux_view_toolbar);
-    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("panel"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("open"))));
-    expect(!ux_elem_pos(ux_view_toolbar, str_lit("open"), &p));
+    ux_hide(ux_view_rail);
+    expect(rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("menu"))));
+    expect(!ux_elem_pos(ux_view_rail, str_lit("menu"), &p));
 
     // Repeated hide is safe.
-    ux_hide(ux_view_toolbar);
-    expect(!ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
+    ux_hide(ux_view_rail);
+    expect(!ux_elem_pos(ux_view_rail, str_lit("panel"), &p));
 
     // Showing fixed-chrome view restores visibility without OOB slot writes.
-    ux_show(ux_view_toolbar);
-    ux_show(ux_view_toolbar);
+    ux_show(ux_view_rail);
+    ux_show(ux_view_rail);
     engine_step();
-    expect(ux_elem_pos(ux_view_toolbar, str_lit("open"), &p));
+    expect(ux_elem_pos(ux_view_rail, str_lit("menu"), &p));
 
     // Toggle flips fixed-chrome visibility cleanly.
-    ux_toggle(ux_view_toolbar);
-    expect(!ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
-    ux_toggle(ux_view_toolbar);
+    ux_toggle(ux_view_rail);
+    expect(!ux_elem_pos(ux_view_rail, str_lit("panel"), &p));
+    ux_toggle(ux_view_rail);
     engine_step();
-    expect(ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
+    expect(ux_elem_pos(ux_view_rail, str_lit("panel"), &p));
 
     // ux_reset restores fixed-chrome views and clears cursor_panel.
-    ux_hide(ux_view_toolbar);
+    ux_hide(ux_view_rail);
     ux_reset();
     expect_null(ux_cursor_panel());
     engine_step();
-    expect(ux_elem_pos(ux_view_toolbar, str_lit("panel"), &p));
+    expect(ux_elem_pos(ux_view_rail, str_lit("panel"), &p));
 
     ux_test_end();
 }
@@ -83,68 +84,68 @@ static void t_ux_elem_lookup(void)
     ux_test_begin();
     engine_step();
 
-    struct rect panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
-    struct rect panel_empty = ux_elem_rect(ux_view_toolbar, str_lit(""));
-    struct rect r_new = ux_elem_rect(ux_view_toolbar, str_lit("new"));
-    struct rect r_open = ux_elem_rect(ux_view_toolbar, str_lit("open"));
-    struct rect r_save = ux_elem_rect(ux_view_toolbar, str_lit("save"));
-    struct rect r_showcase = ux_elem_rect(ux_view_toolbar, str_lit("showcase"));
-    struct rect r_assets = ux_elem_rect(ux_view_toolbar, str_lit("assets"));
-    struct rect r_light = ux_elem_rect(ux_view_toolbar, str_lit("light"));
-    struct rect r_shortcuts = ux_elem_rect(ux_view_toolbar, str_lit("shortcuts"));
+    struct rect panel = ux_elem_rect(ux_view_rail, str_lit("panel"));
+    struct rect panel_empty = ux_elem_rect(ux_view_rail, str_lit(""));
+    struct rect r_menu = ux_elem_rect(ux_view_rail, str_lit("menu"));
+    struct rect r_sel = ux_elem_rect(ux_view_rail, str_lit("tool_select"));
+    struct rect r_wall = ux_elem_rect(ux_view_rail, str_lit("tool_wall"));
+    struct rect r_map = ux_elem_rect(ux_view_rail, str_lit("drawer_map"));
+    struct rect r_assets = ux_elem_rect(ux_view_rail, str_lit("drawer_assets"));
 
     expect(rect_eq(panel, panel_empty));
-    expect_gt(panel.w, 0);
-    expect_gt(panel.h, 0);
+    expect_eq(panel.w, ui_rail_w);
+    expect_eq(panel.h, 800 - ui_status_h);
 
-    expect_gt(r_new.w, 0);
-    expect_gt(r_open.w, 0);
-    expect_gt(r_save.w, 0);
-    expect_gt(r_showcase.w, 0);
+    expect_gt(r_menu.w, 0);
+    expect_gt(r_sel.w, 0);
+    expect_gt(r_wall.w, 0);
+    expect_gt(r_map.w, 0);
     expect_gt(r_assets.w, 0);
-    expect_gt(r_light.w, 0);
-    expect_gt(r_shortcuts.w, 0);
-    expect_lt(r_new.x, r_open.x);
-    expect_lt(r_open.x, r_save.x);
-    expect_lt(r_save.x, r_showcase.x);
-    expect_lt(r_showcase.x, r_assets.x);
-    expect_lt(r_assets.x, r_light.x);
-    expect_lt(r_light.x, r_shortcuts.x);
-    expect(rect_contains(panel, rect_pos(r_new)));
-    expect(rect_contains(panel, rect_pos(r_open)));
-    expect(rect_contains(panel, rect_pos(r_save)));
-    expect(rect_contains(panel, rect_pos(r_showcase)));
+    expect_lt(r_menu.y, r_sel.y);
+    expect_lt(r_sel.y, r_wall.y);
+    expect_lt(r_wall.y, r_map.y);
+    expect_lt(r_map.y, r_assets.y);
+    expect(rect_contains(panel, rect_pos(r_menu)));
+    expect(rect_contains(panel, rect_pos(r_sel)));
+    expect(rect_contains(panel, rect_pos(r_wall)));
+    expect(rect_contains(panel, rect_pos(r_map)));
     expect(rect_contains(panel, rect_pos(r_assets)));
-    expect(rect_contains(panel, rect_pos(r_light)));
-    expect(rect_contains(panel, rect_pos(r_shortcuts)));
 
-    struct pos p_open = {0};
-    expect(ux_elem_pos(ux_view_toolbar, str_lit("open"), &p_open));
-    expect_eq(p_open.x, r_open.x + r_open.w / 2);
-    expect_eq(p_open.y, r_open.y + r_open.h / 2);
+    struct pos p_menu = {0};
+    expect(ux_elem_pos(ux_view_rail, str_lit("menu"), &p_menu));
+    expect_eq(p_menu.x, r_menu.x + r_menu.w / 2);
+    expect_eq(p_menu.y, r_menu.y + r_menu.h / 2);
 
     // ux_elem_list enumerates all visible elements and skips hidden/invalid views.
-    ui_id_arr tb_ids = {0};
-    ux_elem_list(ux_view_toolbar, &tb_ids);
-    expect_eq(tb_ids.len, 7U);
-    for (size_t i = 0; i < tb_ids.len; ++i)
-        expect(!rect_is_nil(ux_elem_rect(ux_view_toolbar, make_str_cstr(tb_ids.v[i]))));
-    arr_clear(&tb_ids);
-    ux_elem_list(ux_view_nil, &tb_ids);
-    ux_elem_list(ux_view_map, &tb_ids);
-    expect_eq(tb_ids.len, 0U);
-    ux_elem_list(ux_view_editor, &tb_ids);
-    expect_eq(tb_ids.len, 1U);
-    expect_str_eq(tb_ids.v[0], "canvas");
-    arr_free(&tb_ids);
+    ui_id_arr rail_ids = {0};
+    ux_elem_list(ux_view_rail, &rail_ids);
+    expect_eq(rail_ids.len, 14U);
+    for (size_t i = 0; i < rail_ids.len; ++i)
+        expect(!rect_is_nil(ux_elem_rect(ux_view_rail, make_str_cstr(rail_ids.v[i]))));
+    arr_clear(&rail_ids);
+    ux_elem_list(ux_view_nil, &rail_ids);
+    ux_elem_list(ux_view_map, &rail_ids);
+    expect_eq(rail_ids.len, 0U);
+    ux_elem_list(ux_view_editor, &rail_ids);
+    expect_eq(rail_ids.len, 1U);
+    expect_str_eq(rail_ids.v[0], "canvas");
+    arr_free(&rail_ids);
+
+    // Status bar exposes panel + level/layer/coords/6 toggles/zoom + center.
+    struct rect st_panel = ux_elem_rect(ux_view_status, str_lit("panel"));
+    expect_eq(st_panel.y, 800 - ui_status_h);
+    expect_eq(st_panel.h, ui_status_h);
+    expect(!rect_is_nil(ux_elem_rect(ux_view_status, str_lit("status_level"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_status, str_lit("status_layer"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_status, str_lit("status_zoom"))));
 
     // Invalid/unregistered views & unknown elements return nil/false.
-    expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("open"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("open"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("menu"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("menu"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_map, str_lit("panel"))));
     expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("panel"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_toolbar, str_lit("bogus"))));
-    expect(!ux_elem_pos(ux_view_toolbar, str_lit("bogus"), &p_open));
+    expect(rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("bogus"))));
+    expect(!ux_elem_pos(ux_view_rail, str_lit("bogus"), &p_menu));
 
     ux_test_end();
 }
@@ -202,7 +203,7 @@ static void t_ux_showcase_visibility_and_elem(void)
     expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
     expect_eq(ux_slot(ux_slot_right), ux_view_nil);
     struct rect left_panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
-    expect_eq(left_panel.x, 0);
+    expect_eq(left_panel.x, ui_rail_w);
 
     // Toggle hides and restores, and ux_reset clears dockable slots.
     ux_toggle(ux_view_showcase);
@@ -223,13 +224,13 @@ static void t_ux_showcase_interaction(void)
     ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
-    // Toolbar button toggles showcase off and back on, focusing name input.
-    static constexpr char toggle_off[] = "(click left (pos toolbar.showcase))\n";
+    // Toggle showcase off and back on, focusing name input.
+    static constexpr char toggle_off[] = "(ux.toggle showcase)\n";
     expect(ux_script_run_mem("toggle_off", toggle_off, sizeof(toggle_off) - 1, 0));
     expect_eq(ux_slot(ux_slot_left), ux_view_nil);
     expect(rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("panel"))));
 
-    static constexpr char toggle_on[] = "(click left (pos toolbar.showcase))\n";
+    static constexpr char toggle_on[] = "(ux.toggle showcase)\n";
     expect(ux_script_run_mem("toggle_on", toggle_on, sizeof(toggle_on) - 1, 0));
     expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
     expect(!rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("panel"))));
@@ -427,18 +428,20 @@ static void t_ux_light_visibility_and_elem(void)
     expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("sun"))));
 
-    // Toolbar "light" click toggles light view on in ux_slot_back alongside showcase.
-    static constexpr char toggle_on[] = "(click left (pos toolbar.light))\n";
+    // Toggle light view on in ux_slot_back alongside overlay showcase (zero reflow).
+    static constexpr char toggle_on[] = "(ux.toggle light)\n(frame)\n";
     expect(ux_script_run_mem("light_on", toggle_on, sizeof(toggle_on) - 1, 0));
     expect_eq(ux_slot(ux_slot_back), ux_view_light);
 
-    struct rect tb = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    struct rect rail = ux_elem_rect(ux_view_rail, str_lit("panel"));
     struct rect sc = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    struct rect st = ux_elem_rect(ux_view_status, str_lit("panel"));
     struct rect canvas = ux_elem_rect(ux_view_light, str_lit("canvas"));
     expect_gt(canvas.w, 0);
     expect_gt(canvas.h, 0);
-    expect_ge(canvas.x, sc.x + sc.w);
-    expect_ge(canvas.y, tb.y + tb.h);
+    expect_ge(canvas.x, rail.x + rail.w);
+    expect_lt(canvas.x, sc.x + sc.w);
+    expect_le(canvas.y + canvas.h, st.y);
 
     static const char *const elems[] = {
         "sun", "ao", "objs", "hard", "roof", "scale", "vis", "status", "canvas",
@@ -447,13 +450,16 @@ static void t_ux_light_visibility_and_elem(void)
         struct rect r = ux_elem_rect(ux_view_light, make_str_cstr(elems[i]));
         expect_gt(r.w, 0);
         expect_gt(r.h, 0);
-        expect_ge(r.x, sc.x + sc.w);
-        expect_ge(r.y, tb.y + tb.h);
+        expect_ge(r.x, rail.x + rail.w);
+        expect_le(r.y + r.h, st.y);
     }
 
     expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("panel"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("bogus"))));
 
+    // Hide showcase so light bar buttons are unoccluded for direct clicks.
+    ux_hide(ux_view_showcase);
+    engine_step();
     // Mock-mode clicks and drags succeed safely when engine_has_gl() is false.
     static constexpr char mock_interact[] =
             "(click left (pos light.sun))\n"
@@ -461,7 +467,7 @@ static void t_ux_light_visibility_and_elem(void)
             "(drag left (pos light.canvas (-40 -20)) (pos light.canvas (40 20)) 2)\n";
     expect(ux_script_run_mem("mock_interact", mock_interact, sizeof(mock_interact) - 1, 0));
 
-    // Toolbar "light" click toggles light view off and clears all element rects.
+    // Toggle light view off and clear all element rects.
     expect(ux_script_run_mem("light_off", toggle_on, sizeof(toggle_on) - 1, 0));
     expect_eq(ux_slot(ux_slot_back), ux_view_nil);
     expect(rect_is_nil(ux_elem_rect(ux_view_light, str_lit("canvas"))));
@@ -499,7 +505,8 @@ struct ux_fuzz_state
     struct config cfg;
     struct writer *w;
     ui_id_arr ids;
-    bool toolbar_visible;
+    bool rail_visible;
+    bool status_visible;
 };
 
 static void ux_fuzz_step_begin(struct ux_fuzz_state *s)
@@ -551,7 +558,7 @@ static void ux_fuzz_write_xy(struct test_fuzz *fz, struct writer *w)
 static bool ux_fuzz_write_elem_pos(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
     static constexpr enum ux_view views[] = {
-        ux_view_toolbar, ux_view_showcase, ux_view_light, ux_view_shortcuts,
+        ux_view_rail, ux_view_status, ux_view_showcase, ux_view_light, ux_view_shortcuts,
     };
 
     arr(struct { enum ux_view view; const char *id; }) targets = {0};
@@ -634,49 +641,54 @@ static void ux_fuzz_write_key(struct test_fuzz *fz, struct writer *w)
 }
 
 static const char *ux_fuzz_pick_view(
-        struct test_fuzz *fz, bool *is_toolbar)
+        struct test_fuzz *fz, bool *is_rail, bool *is_status)
 {
-    static const char *const views[] = { "toolbar", "showcase", "light", "shortcuts" };
+    static const char *const views[] = { "rail", "status", "showcase", "light", "shortcuts" };
     size_t idx = test_fuzz_index(fz, array_len(views));
-    *is_toolbar = (idx == 0);
+    *is_rail = (idx == 0);
+    *is_status = (idx == 1);
     return views[idx];
 }
 
 static void ux_fuzz_op_ux_show(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
-    bool toolbar = false;
-    const char *view = ux_fuzz_pick_view(fz, &toolbar);
+    bool is_rail = false, is_status = false;
+    const char *view = ux_fuzz_pick_view(fz, &is_rail, &is_status);
     writer_open_form(s->w, "ux.show");
     writer_sym_cstr(s->w, view);
     writer_close(s->w);
-    if (toolbar) s->toolbar_visible = true;
+    if (is_rail) s->rail_visible = true;
+    if (is_status) s->status_visible = true;
 }
 
 static void ux_fuzz_op_ux_hide(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
-    bool toolbar = false;
-    const char *view = ux_fuzz_pick_view(fz, &toolbar);
+    bool is_rail = false, is_status = false;
+    const char *view = ux_fuzz_pick_view(fz, &is_rail, &is_status);
     writer_open_form(s->w, "ux.hide");
     writer_sym_cstr(s->w, view);
     writer_close(s->w);
-    if (toolbar) s->toolbar_visible = false;
+    if (is_rail) s->rail_visible = false;
+    if (is_status) s->status_visible = false;
 }
 
 static void ux_fuzz_op_ux_toggle(struct test_fuzz *fz, struct ux_fuzz_state *s)
 {
-    bool toolbar = false;
-    const char *view = ux_fuzz_pick_view(fz, &toolbar);
+    bool is_rail = false, is_status = false;
+    const char *view = ux_fuzz_pick_view(fz, &is_rail, &is_status);
     writer_open_form(s->w, "ux.toggle");
     writer_sym_cstr(s->w, view);
     writer_close(s->w);
-    if (toolbar) s->toolbar_visible = !s->toolbar_visible;
+    if (is_rail) s->rail_visible = !s->rail_visible;
+    if (is_status) s->status_visible = !s->status_visible;
 }
 
 static void ux_fuzz_op_ux_reset(struct test_fuzz *, struct ux_fuzz_state *s)
 {
     writer_open_form(s->w, "ux.reset");
     writer_close(s->w);
-    s->toolbar_visible = true;
+    s->rail_visible = true;
+    s->status_visible = true;
 }
 
 static void ux_fuzz_op_mouse_xy(struct test_fuzz *fz, struct ux_fuzz_state *s)
@@ -933,7 +945,7 @@ static void ux_fuzz_check_box_in_panel(
 }
 
 static void ux_fuzz_check_focus_and_overlays(
-        struct test_loc loc, struct rect panel, struct rect sc_panel)
+        struct test_loc loc, struct rect rail_panel, struct rect st_panel, struct rect sc_panel)
 {
     test_scope_push(loc, "focus_overlays");
 
@@ -942,20 +954,31 @@ static void ux_fuzz_check_focus_and_overlays(
     struct rect modal_r = ux_elem_rect(ux_view_showcase, str_lit("modal"));
     struct rect fd_r = ux_elem_rect(ux_view_showcase, str_lit("file_dialog"));
     struct rect sc_modal_r = ux_elem_rect(ux_view_shortcuts, str_lit("modal"));
+    struct rect nm_modal_r = ux_elem_rect(ux_view_editor, str_lit("new_map"));
+    struct rect pr_modal_r = ux_elem_rect(ux_view_editor, str_lit("prefs"));
     struct rect ax_tags_r = ux_elem_rect(ux_view_assets, str_lit("tags_modal"));
     struct rect ax_libs_r = ux_elem_rect(ux_view_assets, str_lit("libs_modal"));
     struct rect ax_fd_r = ux_elem_rect(ux_view_assets, str_lit("file_dialog"));
     struct rect menu_r = ux_elem_rect(ux_view_showcase, str_lit("menu"));
+    struct rect rail_menu_r = ux_elem_rect(ux_view_rail, str_lit("locus_menu"));
+    struct rect st_menu_r = ux_elem_rect(ux_view_status, str_lit("menu"));
+    struct rect st_lvl_r = ux_elem_rect(ux_view_status, str_lit("level_popover"));
+    struct rect st_lay_r = ux_elem_rect(ux_view_status, str_lit("layer_popover"));
+    struct rect ed_menu_r = ux_elem_rect(ux_view_editor, str_lit("menu"));
     struct rect ax_menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
     struct rect cp_r = ux_elem_rect(ux_view_showcase, str_lit("color_popover"));
 
+    bool any_popup = !rect_is_nil(menu_r) || !rect_is_nil(rail_menu_r) ||
+        !rect_is_nil(st_menu_r) || !rect_is_nil(st_lvl_r) || !rect_is_nil(st_lay_r) ||
+        !rect_is_nil(ed_menu_r) || !rect_is_nil(ax_menu_r) || !rect_is_nil(cp_r);
+
     if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r) ||
+        !rect_is_nil(nm_modal_r) || !rect_is_nil(pr_modal_r) ||
         !rect_is_nil(ax_tags_r) || !rect_is_nil(ax_libs_r) || !rect_is_nil(ax_fd_r)) {
         expect(ui_overlay_has_modal());
         expect(ui_overlay_active());
     }
-    if (!rect_is_nil(menu_r) || !rect_is_nil(ax_menu_r) || !rect_is_nil(cp_r))
-        expect(ui_overlay_active());
+    if (any_popup) expect(ui_overlay_active());
 
     const struct ui_panel *fp = ui_focus_panel();
     if (ui_overlay_has_modal()) expect_not_null(fp);
@@ -964,11 +987,12 @@ static void ux_fuzz_check_focus_and_overlays(
         if (!ui_overlay_active())
             expect(!ui_overlay_blocks_panel(fp));
         if (ui_overlay_has_modal()) {
-            if (rect_is_nil(menu_r) && rect_is_nil(ax_menu_r) && rect_is_nil(cp_r))
-                expect(!ui_overlay_blocks_panel(fp));
+            if (!any_popup) expect(!ui_overlay_blocks_panel(fp));
             expect((!rect_is_nil(modal_r) && rect_eq(fp->w.r, modal_r)) ||
                    (!rect_is_nil(fd_r) && rect_eq(fp->w.r, fd_r)) ||
                    (!rect_is_nil(sc_modal_r) && rect_eq(fp->w.r, sc_modal_r)) ||
+                   (!rect_is_nil(nm_modal_r) && rect_eq(fp->w.r, nm_modal_r)) ||
+                   (!rect_is_nil(pr_modal_r) && rect_eq(fp->w.r, pr_modal_r)) ||
                    (!rect_is_nil(ax_tags_r) && rect_eq(fp->w.r, ax_tags_r)) ||
                    (!rect_is_nil(ax_libs_r) && rect_eq(fp->w.r, ax_libs_r)) ||
                    (!rect_is_nil(ax_fd_r) && rect_eq(fp->w.r, ax_fd_r)));
@@ -982,11 +1006,13 @@ static void ux_fuzz_check_focus_and_overlays(
         expect(ui_widget_valid(&cp->w));
         expect(cp->visible);
         expect(rect_contains(cp->w.r, ev_mouse_pos()));
-        expect(rect_eq(cp->w.r, panel) || rect_eq(cp->w.r, sc_panel) ||
-               rect_eq(cp->w.r, ax_panel) || rect_eq(cp->w.r, tl_panel));
+        expect(rect_eq(cp->w.r, rail_panel) || rect_eq(cp->w.r, st_panel) ||
+               rect_eq(cp->w.r, sc_panel) || rect_eq(cp->w.r, ax_panel) ||
+               rect_eq(cp->w.r, tl_panel));
     }
     else {
-        if (!rect_is_nil(panel)) expect(!rect_contains(panel, ev_mouse_pos()));
+        if (!rect_is_nil(rail_panel)) expect(!rect_contains(rail_panel, ev_mouse_pos()));
+        if (!rect_is_nil(st_panel)) expect(!rect_contains(st_panel, ev_mouse_pos()));
         if (!rect_is_nil(sc_panel)) expect(!rect_contains(sc_panel, ev_mouse_pos()));
         if (!rect_is_nil(ax_panel)) expect(!rect_contains(ax_panel, ev_mouse_pos()));
     }
@@ -1045,9 +1071,8 @@ static void ux_fuzz_check_showcase_layout(
 static void ux_fuzz_check_light_layout(
         struct test_loc loc,
         struct ux_fuzz_state *s,
-        struct rect panel,
-        enum ux_view left,
-        struct rect sc_panel)
+        struct rect rail_panel,
+        struct rect st_panel)
 {
     static const char *const lx_bar[] = {
         "sun", "ao", "objs", "hard", "roof", "scale", "vis", "status",
@@ -1062,21 +1087,12 @@ static void ux_fuzz_check_light_layout(
 
     expect_eq(back, ux_view_light);
     struct rect area = make_rect(0, 0, 640, 400);
-    if (s->toolbar_visible) {
-        area.y = locus_max(area.y, panel.y + panel.h);
-        area.h = 400 - area.y;
-    }
-    if (left != ux_view_nil) {
-        expect_le(sc_panel.w, 640 - 200);
-        area.x = locus_max(area.x, sc_panel.x + sc_panel.w);
+    if (s->rail_visible) {
+        area.x = rail_panel.x + rail_panel.w;
         area.w = 640 - area.x;
-        expect_ge(area.w, 200);
     }
-    if (ux_slot(ux_slot_right) == ux_view_assets) {
-        struct rect ax_panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
-        area.w = locus_max(ax_panel.x - area.x, (unit) 0);
-        expect_ge(area.w, 200);
-    }
+    if (s->status_visible)
+        area.h = locus_max(st_panel.y - area.y, (unit) 0);
 
     struct rect canvas = ux_elem_rect(ux_view_light, str_lit("canvas"));
     ux_fuzz_check_box_in_panel(loc, area, canvas);
@@ -1105,32 +1121,35 @@ static void ux_fuzz_check_invariants(struct test_loc loc, struct ux_fuzz_state *
     ux_test_check_state(loc);
 
     static const char *const btns[] = {
-        "new", "open", "save", "showcase", "assets", "light", "shortcuts",
+        "menu", "tool_select", "tool_area", "tool_brush", "tool_path",
+        "tool_wall", "tool_portal", "tool_object", "tool_text", "tool_light",
+        "drawer_map", "drawer_scene", "drawer_history", "drawer_assets",
     };
-    struct rect panel = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    struct rect rail_panel = ux_elem_rect(ux_view_rail, str_lit("panel"));
+    struct rect st_panel = ux_elem_rect(ux_view_status, str_lit("panel"));
 
-    if (!s->toolbar_visible) {
-        expect(rect_is_nil(panel));
+    if (!s->rail_visible) {
+        expect(rect_is_nil(rail_panel));
         arr_clear(&s->ids);
-        ux_elem_list(ux_view_toolbar, &s->ids);
+        ux_elem_list(ux_view_rail, &s->ids);
         expect_eq(s->ids.len, 0U);
     }
     else {
-        expect(!rect_is_nil(panel));
-        expect_gt(panel.w, 0);
-        expect_gt(panel.h, 0);
+        expect(!rect_is_nil(rail_panel));
+        expect_eq(rail_panel.w, ui_rail_w);
+        expect_gt(rail_panel.h, 0);
         for (size_t i = 0; i < array_len(btns); ++i) {
             ux_fuzz_check_box_in_panel(
-                    loc, panel,
-                    ux_elem_rect(ux_view_toolbar, make_str_cstr(btns[i])));
+                    loc, rail_panel,
+                    ux_elem_rect(ux_view_rail, make_str_cstr(btns[i])));
         }
     }
 
     enum ux_view left = ux_slot(ux_slot_left);
     struct rect sc_panel = ux_elem_rect(ux_view_showcase, str_lit("panel"));
-    ux_fuzz_check_focus_and_overlays(loc, panel, sc_panel);
+    ux_fuzz_check_focus_and_overlays(loc, rail_panel, st_panel, sc_panel);
     ux_fuzz_check_showcase_layout(loc, s, left, sc_panel);
-    ux_fuzz_check_light_layout(loc, s, panel, left, sc_panel);
+    ux_fuzz_check_light_layout(loc, s, rail_panel, st_panel);
 
     ux_fuzz_step_begin(s);
 }
@@ -1141,7 +1160,8 @@ static void ux_fuzz_check_double_step(struct test_loc loc)
     enum ux_view left0 = ux_slot(ux_slot_left);
     enum ux_view right0 = ux_slot(ux_slot_right);
     enum ux_view back0 = ux_slot(ux_slot_back);
-    struct rect tb0 = ux_elem_rect(ux_view_toolbar, str_lit("panel"));
+    struct rect rail0 = ux_elem_rect(ux_view_rail, str_lit("panel"));
+    struct rect st0 = ux_elem_rect(ux_view_status, str_lit("panel"));
     struct rect sc0 = ux_elem_rect(ux_view_showcase, str_lit("panel"));
     struct rect lx0 = ux_elem_rect(ux_view_light, str_lit("canvas"));
 
@@ -1150,7 +1170,8 @@ static void ux_fuzz_check_double_step(struct test_loc loc)
     expect_eq(ux_slot(ux_slot_left), left0);
     expect_eq(ux_slot(ux_slot_right), right0);
     expect_eq(ux_slot(ux_slot_back), back0);
-    expect(rect_eq(ux_elem_rect(ux_view_toolbar, str_lit("panel")), tb0));
+    expect(rect_eq(ux_elem_rect(ux_view_rail, str_lit("panel")), rail0));
+    expect(rect_eq(ux_elem_rect(ux_view_status, str_lit("panel")), st0));
     expect(rect_eq(ux_elem_rect(ux_view_showcase, str_lit("panel")), sc0));
     expect(rect_eq(ux_elem_rect(ux_view_light, str_lit("canvas")), lx0));
     test_scope_pop();
@@ -1198,7 +1219,7 @@ static void t_ux_fuzz(void)
         ux_test_check_reset(test_loc_here());
         engine_step();
 
-        struct ux_fuzz_state s = { .toolbar_visible = true };
+        struct ux_fuzz_state s = { .rail_visible = true, .status_visible = true };
         ux_fuzz_step_begin(&s);
         test_fuzz_steps(&fz, &s, ops, 8, 32, ux_fuzz_check_invariants);
         config_close(&s.cfg);
@@ -1380,14 +1401,25 @@ static void t_ux_side_dock_reserves_back_width(void)
 {
     engine_test_init(make_rect(0, 0, 640, 400));
     ux_init();
+    engine_step();
+
+    struct rect canvas0 = ux_elem_rect(ux_view_editor, str_lit("canvas"));
+    expect_eq(canvas0.x, ui_rail_w);
+    expect_eq(canvas0.y, 0);
+    expect_eq(canvas0.w, 640 - ui_rail_w);
+    expect_eq(canvas0.h, 400 - ui_status_h);
+
+    // Opening overlay drawers never shifts or shrinks the back canvas (zero reflow).
     ux_show_slot(ux_view_showcase, ux_slot_left);
-    ux_show(ux_view_light);
     engine_step();
 
     struct rect sc = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    expect_eq(sc.x, ui_rail_w);
     expect_gt(sc.w, 0);
+    expect(rect_eq(ux_elem_rect(ux_view_editor, str_lit("canvas")), canvas0));
 
-    // Drag showcase right edge all the way to the viewport edge; back slot keeps >= 200 px.
+    // Drag showcase right edge all the way to the viewport edge; clamps to canvas_r.w
+    // and back canvas stays completely unchanged.
     ev_inject_mouse(make_pos(sc.x + sc.w, sc.y + sc.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -1397,16 +1429,34 @@ static void t_ux_side_dock_reserves_back_width(void)
     engine_step();
 
     struct rect sc_after = ux_elem_rect(ux_view_showcase, str_lit("panel"));
-    expect_le(sc_after.w, 440);
+    expect_le(sc_after.w, 640 - ui_rail_w);
+    expect(rect_eq(ux_elem_rect(ux_view_editor, str_lit("canvas")), canvas0));
 
-    struct rect canvas = ux_elem_rect(ux_view_light, str_lit("canvas"));
-    struct rect sun = ux_elem_rect(ux_view_light, str_lit("sun"));
-    struct rect ao = ux_elem_rect(ux_view_light, str_lit("ao"));
-    expect_gt(canvas.w, 0);
-    expect_gt(canvas.h, 0);
-    expect_ge(canvas.x, sc_after.x + sc_after.w);
-    expect_gt(sun.w, 0);
-    expect_gt(ao.w, 0);
+    // Opening Right drawer simultaneously on a narrow 640px viewport shrinks overlay
+    // widths proportionally without overlapping AND without permanently overwriting
+    // each panel's preferred w.size.w across window resize.
+    ux_show_slot(ux_view_assets, ux_slot_right);
+    engine_step();
+
+    struct rect sc_narrow = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    struct rect ax_narrow = ux_elem_rect(ux_view_assets, str_lit("panel"));
+    expect_gt(sc_narrow.w, 0);
+    expect_gt(ax_narrow.w, 0);
+    expect_eq(sc_narrow.x, ui_rail_w);
+    expect_le(sc_narrow.x + sc_narrow.w, ax_narrow.x);
+    expect_eq(ax_narrow.x + ax_narrow.w, 640);
+    expect(rect_eq(ux_elem_rect(ux_view_editor, str_lit("canvas")), canvas0));
+
+    engine_test_resize(make_rect(0, 0, 1280, 800));
+    engine_step();
+    struct rect sc_wide = ux_elem_rect(ux_view_showcase, str_lit("panel"));
+    struct rect ax_wide = ux_elem_rect(ux_view_assets, str_lit("panel"));
+    expect_eq(sc_wide.w, sc_after.w);
+    expect_gt(ax_wide.w, ax_narrow.w);
+    struct rect canvas_wide = ux_elem_rect(ux_view_editor, str_lit("canvas"));
+    expect_eq(canvas_wide.x, ui_rail_w);
+    expect_eq(canvas_wide.w, 1280 - ui_rail_w);
+    expect_eq(canvas_wide.h, 800 - ui_status_h);
 
     ux_close();
     engine_test_close();

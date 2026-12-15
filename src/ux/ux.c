@@ -33,7 +33,7 @@ const char *ux_view_str(enum ux_view view)
     {
     case ux_view_nil:     { return "nil"; }
 
-    case ux_view_toolbar:   { return "toolbar"; }
+    case ux_view_rail:      { return "rail"; }
     case ux_view_status:    { return "status"; }
     case ux_view_editor:    { return "editor"; }
     case ux_view_tool:      { return "tool"; }
@@ -79,7 +79,8 @@ void ux_init(void)
     ui_init();
     ux_cmd_init();
 
-    ux_toolbar_init(ux.views + ux_view_toolbar);
+    ux_rail_init(ux.views + ux_view_rail);
+    ux_status_init(ux.views + ux_view_status);
     ux_editor_init(ux.views + ux_view_editor);
     ux_tool_init(ux.views + ux_view_tool);
     ux_showcase_init(ux.views + ux_view_showcase);
@@ -158,6 +159,16 @@ static void ux_toggle_assets(void)
     else ux_toggle(ux_view_assets);
 }
 
+static void ux_clamp_resizing_drawer(enum ux_slot slot, unit max_w)
+{
+    enum ux_view view = ux_slot(slot);
+    if (!view || view >= ux_view_len) return;
+    struct ui_panel *p = ux.views[view].panel;
+    if (!p || p->drag.mode != ui_panel_drag_resize) return;
+    if (max_w > 0 && p->w.size.w > max_w)
+        ui_panel_resize(p, make_dim(max_w, 0));
+}
+
 void ux_event(void)
 {
     void event_view(enum ux_view view)
@@ -189,12 +200,24 @@ void ux_event(void)
 
     (void) ui_cmd_dispatch();
 
-    event_view(ux_view_toolbar);
+    event_view(ux_view_rail);
     event_view(ux_view_status);
     event_slot(ux_slot_left);
     event_slot(ux_slot_right);
+
+    struct rect win = engine_area();
+    unit rail_w = ux.views[ux_view_rail].view && (!ux.views[ux_view_rail].panel || ux.views[ux_view_rail].panel->visible)
+        ? locus_min(ui_rail_w, locus_max(win.w, (unit) 0))
+        : 0;
+    unit canvas_w = locus_max(win.w - rail_w, (unit) 0);
+    ux_clamp_resizing_drawer(ux_slot_left, canvas_w);
+    ux_clamp_resizing_drawer(ux_slot_right, canvas_w);
+
     event_slot(ux_slot_back);
 
+    if (ui_cmd_poll(ux_cmd_file_new)) ux_editor_open_new_map();
+    if (ui_cmd_poll(ux_cmd_app_prefs)) ux_editor_open_prefs();
+    if (ui_cmd_poll(ux_cmd_app_quit)) engine_quit();
     if (ui_cmd_poll(ux_cmd_view_showcase)) ux_toggle(ux_view_showcase);
     if (ui_cmd_poll(ux_cmd_view_assets)) ux_toggle_assets();
     if (ui_cmd_poll(ux_cmd_view_light)) ux_toggle(ux_view_light);
@@ -219,59 +242,37 @@ static bool ux_view_hits_point(enum ux_view view, struct pos p)
 bool ux_point_occluded(struct pos p)
 {
     if (ui_overlay_active()) return true;
-    if (ux_view_hits_point(ux_view_toolbar, p)) return true;
+    if (ux_view_hits_point(ux_view_rail, p)) return true;
     if (ux_view_hits_point(ux_view_status, p)) return true;
     if (ux_view_hits_point(ux.slots[u64_ctz(ux_slot_left)], p)) return true;
     if (ux_view_hits_point(ux.slots[u64_ctz(ux_slot_right)], p)) return true;
     return false;
 }
 
-static constexpr unit ux_back_min_w = 200;
-static constexpr unit ux_panel_default_w = 280;
+static constexpr unit ux_panel_default_w = 250;
 
-static struct rect ux_split_edge_rect(
-        const struct ux_view_state *state,
-        struct rect *rem,
-        enum ui_dir dir,
-        unit default_sz,
-        unit reserve,
-        bool far_edge)
+static struct rect ux_chrome_and_canvas(
+        struct rect win, struct rect *rail_out, struct rect *status_out)
 {
-    bool horiz = (dir == ui_dir_row);
-    unit panel_sz = state->panel
-        ? (horiz ? state->panel->w.size.w : state->panel->w.size.h)
-        : 0;
-    unit want = panel_sz > 0 ? panel_sz : default_sz;
-    unit avail = horiz ? rem->w : rem->h;
-    unit cap = locus_max(avail - reserve, (unit) 0);
-    unit sz = locus_bound(want, (unit) 0, cap);
+    bool st_vis = ux_view_visible(ux_view_status);
+    unit st_h = st_vis ? locus_min(ui_status_h, locus_max(win.h, (unit) 0)) : 0;
+    unit above_h = locus_max(win.h - st_h, (unit) 0);
+    *status_out = st_vis ? make_rect(win.x, win.y + above_h, win.w, st_h) : rect_nil();
 
-    struct rect out = *rem;
-    if (horiz) {
-        out.w = sz;
-        if (far_edge) out.x += rem->w - sz;
-        else rem->x += sz;
-        rem->w = locus_max(rem->w - sz, (unit) 0);
-    }
-    else {
-        out.h = sz;
-        if (far_edge) out.y += rem->h - sz;
-        else rem->y += sz;
-        rem->h = locus_max(rem->h - sz, (unit) 0);
-    }
-    return out;
+    bool rail_vis = ux_view_visible(ux_view_rail);
+    unit rail_w = rail_vis ? locus_min(ui_rail_w, locus_max(win.w, (unit) 0)) : 0;
+    *rail_out = rail_vis ? make_rect(win.x, win.y, rail_w, above_h) : rect_nil();
+
+    return make_rect(
+            win.x + rail_w, win.y, locus_max(win.w - rail_w, (unit) 0), above_h);
 }
 
-static struct rect ux_layout_slot_rect(
-        enum ux_view view,
-        struct rect *rem,
-        enum ui_dir dir,
-        unit default_sz,
-        unit reserve,
-        bool far_edge)
+static unit ux_drawer_want_w(enum ux_view view)
 {
-    if (!ux_view_visible(view)) return rect_nil();
-    return ux_split_edge_rect(ux.views + view, rem, dir, default_sz, reserve, far_edge);
+    if (!ux_view_visible(view)) return 0;
+    const struct ui_panel *p = ux.views[view].panel;
+    unit w = (p && p->w.size.w > 0) ? p->w.size.w : ux_panel_default_w;
+    return locus_max(w, (unit) 0);
 }
 
 static void ux_render_view(
@@ -293,32 +294,38 @@ static void ux_render_view(
 
 void ux_render(void)
 {
-    struct rect rem = engine_area();
+    struct rect win = engine_area();
     struct ui_panel *cursor_panel = nullptr;
 
     enum ux_view left_v = ux.slots[u64_ctz(ux_slot_left)];
     enum ux_view right_v = ux.slots[u64_ctz(ux_slot_right)];
     enum ux_view back_v = ux.slots[u64_ctz(ux_slot_back)];
 
-    struct rect tb_r = ux_layout_slot_rect(
-            ux_view_toolbar, &rem, ui_dir_col, ui_toolbar_h, 0, false);
-    struct rect st_r = ux_layout_slot_rect(
-            ux_view_status, &rem, ui_dir_col, ui_status_h, 0, true);
+    struct rect rail_r = rect_nil();
+    struct rect st_r = rect_nil();
+    struct rect canvas_r = ux_chrome_and_canvas(win, &rail_r, &st_r);
 
-    unit back_reserve = ux_view_visible(back_v)
-        ? locus_min(ux_back_min_w, rem.w / 2)
-        : 0;
-    struct rect left_r = ux_layout_slot_rect(
-            left_v, &rem, ui_dir_row, ux_panel_default_w, back_reserve, false);
-    struct rect right_r = ux_layout_slot_rect(
-            right_v, &rem, ui_dir_row, ux_panel_default_w, back_reserve, true);
+    unit left_w = locus_min(ux_drawer_want_w(left_v), canvas_r.w);
+    unit right_w = locus_min(ux_drawer_want_w(right_v), canvas_r.w);
+    if (left_w > 0 && right_w > 0 && left_w + right_w > canvas_r.w) {
+        unit sum = left_w + right_w;
+        left_w = (unit) (((int64_t) left_w * canvas_r.w) / sum);
+        right_w = canvas_r.w - left_w;
+    }
 
-    ux_render_view(back_v, rem, &cursor_panel);
+    struct rect left_r = ux_view_visible(left_v)
+        ? make_rect(canvas_r.x, canvas_r.y, left_w, canvas_r.h)
+        : rect_nil();
+    struct rect right_r = ux_view_visible(right_v)
+        ? make_rect(win.x + win.w - right_w, canvas_r.y, right_w, canvas_r.h)
+        : rect_nil();
+
+    ux_render_view(back_v, canvas_r, &cursor_panel);
 
     {
         render_layer_push_max();
 
-        ux_render_view(ux_view_toolbar, tb_r, &cursor_panel);
+        ux_render_view(ux_view_rail, rail_r, &cursor_panel);
         ux_render_view(ux_view_status, st_r, &cursor_panel);
         ux_render_view(left_v, left_r, &cursor_panel);
         ux_render_view(right_v, right_r, &cursor_panel);
@@ -576,7 +583,7 @@ void ux_elem_list(enum ux_view view, ui_id_arr *out)
 // log
 // -----------------------------------------------------------------------------
 
-void ux_log_msg(enum status_type type, const char *msg, size_t)
+void ux_log_msg(enum status_type type, const char *msg, size_t len)
 {
     if (!ux.init) return;
 
@@ -588,7 +595,8 @@ void ux_log_msg(enum status_type type, const char *msg, size_t)
     default: { assert(false); }
     }
 
-    /* ux_status_set(type, msg, len); */
+    size_t safe_len = msg ? strnlen(msg, len) : 0;
+    ux_status_log(type, make_str(msg, safe_len));
     fprintf(stderr, "<%s> %s\n", prefix, msg);
 }
 

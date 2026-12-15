@@ -256,9 +256,6 @@ static void ux_editor_poll_cmds(struct ux_editor *ed)
 {
     if (ui_cmd_poll(ux_cmd_edit_undo)) { ux_editor_undo(); return; }
     if (ui_cmd_poll(ux_cmd_edit_redo) || ui_cmd_poll(ux_cmd_edit_redo_alt)) { ux_editor_redo(); return; }
-    if (ui_cmd_poll(ux_cmd_file_new)) { ux_editor_open_new_map(); return; }
-    if (ui_cmd_poll(ux_cmd_app_prefs)) { ux_editor_open_prefs(); return; }
-    if (ui_cmd_poll(ux_cmd_app_quit)) { engine_quit(); return; }
 
     if (ui_cmd_poll_scope(ux_scope_editor_ruler) == ux_cmd_ruler_cancel) {
         ux_editor_set_ruler(false);

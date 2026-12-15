@@ -222,8 +222,8 @@ static void t_assets_toggle_and_isolation(void)
     expect_eq(ux_slot(ux_slot_right), ux_view_nil);
     expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("panel"))));
 
-    // Toolbar button toggles Assets on in ux_slot_right.
-    ux_test_click_elem(test_loc_here(), ux_view_toolbar, "assets");
+    // Rail button toggles Assets on in ux_slot_right.
+    ux_test_click_elem(test_loc_here(), ux_view_rail, "drawer_assets");
     expect_eq(ux_slot(ux_slot_right), ux_view_assets);
     struct rect panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
     expect_gt(panel.w, 0);

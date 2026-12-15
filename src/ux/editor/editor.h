@@ -127,6 +127,9 @@ bool ux_editor_move_layer(map_id layer_id, size_t to_ix);
 bool ux_editor_rename_layer(map_id layer_id, struct str name);
 bool ux_editor_set_layer_slot(map_id layer_id, uint8_t slot);
 bool ux_editor_set_layer_height(map_id layer_id, double shadow_h, uint64_t coalesce_key);
+bool ux_editor_set_active_level(map_id level_id);
+bool ux_editor_set_active_layer(map_id layer_id);
+
 bool ux_editor_set_layer_visible(map_id layer_id, bool visible);
 bool ux_editor_set_layer_locked(map_id layer_id, bool locked);
 bool ux_editor_set_layer_printable(map_id layer_id, bool printable);
@@ -139,3 +142,6 @@ bool ux_editor_set_layer_printable(map_id layer_id, bool printable);
 void ux_editor_reset_map(struct map *owned_map);
 void ux_editor_open_new_map(void);
 void ux_editor_open_prefs(void);
+void ux_editor_set_cfg_path(struct str path);
+const struct map_defaults_cfg *ux_editor_defaults(void);
+const map_layer_def_arr *ux_editor_default_layers(void);

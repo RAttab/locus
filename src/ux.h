@@ -16,5 +16,6 @@
 
 #include "ux/ux.h"
 #include "ux/ux_cmd.h"
+#include "ux/status/status.h"
 #include "ux/assets/assets.h"
 #include "ux/editor/editor.h"
