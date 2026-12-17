@@ -20,43 +20,16 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Refactor — UX Boilerplate Reduction & Module Organization
 
-- **`[design]` Audit `src/ux/` boilerplate & future module split (`ui` / `ux`)**:
-  - Review [`src/ux.md`](../src/ux.md) and all views under `src/ux/` (panel
-    scaffolding, modal/popover wiring, input/dropdown/slider sync, anonymous
-    sub-struct widget grouping, layout builders, element lookup, and shared
-    drawer patterns) to identify repetitive boilerplate and propose concrete,
-    high-leverage helpers or `ui` primitives with tradeoff analysis.
-  - Evaluate `src/ux/` folder layout and splitting `ux` into multiple unity
-    modules to keep compile times and module DAG boundaries clean as UX code
-    scales past the rest of the codebase combined (`Curves`, `Areas`, `Brush`,
-    `Props`, `Lighting`, `Persist`). In particular, evaluate separating the four
-    responsibilities currently bundled in `src/ux/editor/` into a clean DAG:
-    1. **Session / workspace state** (headless active `map`, `hist_tree`,
-       undoable commands, persisted presets/default layers, active tool, status
-       flags, `bg_pick` audition state);
-    2. **Shell / chrome orchestration** (generic `ux` slot/view host, `rail`,
-       `status`, `cmds`, `script`, shared widgets, drawer/tool/pick
-       coordination);
-    3. **Standalone drawers & modals** (extract `new_map/` and `prefs/` out of
-       `editor/` as siblings of `map/`, `scene/`, `history/`, `assets/`,
-       `shortcuts/` depending only on session + `ui`);
-    4. **Canvas / tools** (camera, GPU map/blur renderer, and future tool
-       sub-folders compiling independently of drawers/modals).
-  - Audit and decouple host-to-view back-references between `src/ux/ux.c` and
-    `editor` (`ux_editor_open_new_map`, `ux_editor_open_prefs`,
-    `ux_editor_toggle_assets_drawer`, default `ux_view_editor` in `ux_reset`,
-    and slot/drawer lifecycle observation vs. view `close`/slot hooks so
-    splitting `editor` out of `ux` avoids circular dependencies, re-entrant
-    mute flags, and modal/same-burst reconciliation edge cases).
-  - Design a common map/session-to-UI sync mechanism (e.g. typed change
-    notifications / dirty flags or view subscriptions instead of every UX view
-    repeatedly calling bespoke `*_sync()` functions on coarse generation
-    counters in `show`/`event`/`layout`), so views react cleanly to specific
-    domain changes (grid, levels, layers, history, tool/viewport state).
-- **`[neon]` Apply approved UX simplifications & module split (`ui` / `ux`)**:
-  - Implement the approved helpers, folder/module split (`Makefile`, umbrella
-    headers/TUs, tests, and docs), and refactors across `src/ui/` and `src/ux/`,
-    keeping `make check` green.
+- **`[neon]` Break `ui -> ux` & `engine -> ux` cycles (`engine`, `ui`, `locus`, `Makefile`)**:
+  - Add `engine_set_host()` & `ui_set_log_fn()`, remove `#include "ux.h"` from `src/ui.c` & `src/engine.c`, shrink `OBJECTS_NO_ENGINE := common utils`, and update `test/engine/headless_test.c` & `src/locus/main.c`.
+- **`[neon]` Add `ui` event signals, popup ownership & form/layout DSL (`ui`)**:
+  - Implement `ui_input_poll` + `ui_input_sync`, `ui_slider_poll`, `ui_color_poll` (`done` across `ui_color_pop`), `ui_menu_begin*_in` + `ui_panel` auto popup close & `ui_panel_elem`/`list_ids`, slab-backed `.id_prefix` + `ui_text`/`ui_header`/`ui_rule`/`ui_form`/`ui_field`, `ui_list_rebuild`/`ui_tree_rebuild`, and `"modal"` alias in `ui_modal_elem`, with full `test/ui/` coverage.
+- **`[neon]` Extract headless `src/session/` module & pure-headless `test/session_test.c` (`session`, `ux`, `Makefile`)**:
+  - Create `src/session.{h,c,md}` + `src/session/` owning `map`, `hist`, presets/default layers, `assets_db` + `selected_asset` + `pick` draft, `session_tool` + `session_tool_info`, numeric camera/cursor, toggles, `session_tick()`, and `session_topic` emission; enforce non-UI link rule for `test/session`; bridge `src/ux/` onto `session`.
+- **`[neon]` Upgrade `src/ux/` core (`ux_register`, `fn.sync`, first-class modals, `ux_workspace`, `ux_drawer_alloc`)**:
+  - Implement `ux_register`, `ux_show_arg`, `struct ui_modal *modal`, `fn.sync` dirty fanout, `ux_workspace.c`, `ux_drawer_alloc`, and `ux_tool_ui_info`; convert `new_map`/`prefs`/`shortcuts` to native modal views; migrate `rail`, `status`, `ux_grid_form`, `ux_asset_slot`, and capture scripts/standardized IDs.
+- **`[neon]` Split `src/panels/` & `src/editor/`, wire `src/locus`, & split 1:1 test suites (`panels`, `editor`, `locus`, `Makefile`, docs)**:
+  - Extract `src/panels/` (`map`, `scene`, `history`, `assets`, `new_map`, `prefs`, `showcase`, `light` refactored onto `fn.sync`, `ui_form`, `ui_*_poll`, `ui_*_rebuild`, `ux_drawer_alloc`) and `src/editor/` (`canvas`, `render`, `tool_panel`, `editor_tool_ops`, `tools/stub`); wire `src/locus.c`; split tests into `test/ux_test.c`, `test/panels_test.c`, `test/editor_test.c`; sync docs & visual captures and run full `make check`.
 
 ---
 
