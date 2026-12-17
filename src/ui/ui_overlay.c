@@ -119,6 +119,16 @@ bool ui_overlay_blocks_panel(const struct ui_panel *panel)
     return !panel || top->panel != panel;
 }
 
+size_t ui_overlay_count(void)
+{
+    return ui_overlay.len;
+}
+
+const void *ui_overlay_at(size_t idx)
+{
+    return (idx < ui_overlay.len) ? ui_overlay.entries[idx].ctx : nullptr;
+}
+
 static void ui_overlay_handle_escape(void *top_ctx)
 {
     if (!ui_overlay.len) return;

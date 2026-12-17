@@ -381,7 +381,6 @@ static void panels_map_init(struct ux_view_state *state)
 static void panels_map_free(void *state)
 {
     struct panels_map *mp = state;
-    ux_grid_form_free(&mp->grid_form);
     ui_panel_free(mp->ui.panel);
     mem_free(mp);
 }
@@ -396,6 +395,11 @@ static void panels_map_show(void *state)
 static void panels_map_hide(void *state)
 {
     struct panels_map *mp = state;
+    if (ui_focus_element() == &mp->ui.name.w || mp->ui.name.was_focused) {
+        if (session_map())
+            (void) session_set_map_name(ui_input_str(&mp->ui.name));
+        ui_widget_deactivate(&mp->ui.name.w);
+    }
     session_coalesce_break();
     panels_map_set_save_preset_open(mp, false);
     ui_scroll_to(&mp->ui.scroll, 0, 0);

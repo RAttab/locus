@@ -687,6 +687,16 @@ static void t_drawers_map_regressions(void)
     expect(btn_apply->w.disabled);
     expect_not_null(strstr(ui_str_str(&lbl_prev->str).str, "< 1"));
 
+    // 5. Hiding Map drawer while editing map_name commits rename and clears was_focused.
+    struct ui_input *in_map_name = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("map_name"));
+    require_not_null(in_map_name);
+    drawers_replace_input(ux_view_map, "map_name", "HiddenMapName");
+    expect_eq(ui_focus_element(), &in_map_name->w);
+    ux_hide(ux_view_map);
+    expect_str_eq(strbuf_cstr(&m->name), "HiddenMapName");
+    expect(!in_map_name->was_focused);
+    expect_ne(ui_focus_element(), &in_map_name->w);
+
     panels_test_end();
 }
 
@@ -784,6 +794,130 @@ static void t_drawers_scene_regressions(void)
     panels_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_add");
     expect_ne(m->active_level, orig_lvl_id);
     expect_str_eq(strbuf_cstr(&map_layer_c(m, orig_lyr_id, nullptr)->name), "KeepName");
+
+    // 6. Editing scene_lyr_name and clicking a different level row in scene_levels
+    //    renames original level's layer and leaves the newly activated level's layer untouched.
+    map_id cur_lvl_id = m->active_level;
+    map_id cur_lyr_id = map_active_level_c(m)->active_layer;
+    map_id prev_lvl_id = orig_lvl_id;
+    map_id prev_lyr_id = map_level_c(m, prev_lvl_id)->active_layer;
+    struct strbuf prev_lyr_name0 = strbuf_clone(&map_layer_c(m, prev_lyr_id, nullptr)->name);
+    struct ui_list *lvl_list = (struct ui_list *) ui_layout_find_id(&sp->layout, str_lit("scene_levels"));
+    require_not_null(lvl_list);
+    size_t prev_vis_ix = SIZE_MAX;
+    for (size_t i = 0; i < lvl_list->entries.len; ++i) {
+        if (lvl_list->entries.v[i].user == prev_lvl_id) { prev_vis_ix = i; break; }
+    }
+    require(prev_vis_ix != SIZE_MAX);
+
+    drawers_replace_input(ux_view_scene, "scene_lyr_name", "LayerOnCurLvl");
+    expect_eq(ui_focus_element(), &lyr_in->w);
+    lvls_r = ux_elem_rect(ux_view_scene, str_lit("scene_levels"));
+    drawers_click_pos(make_pos(
+            lvls_r.x + 24,
+            lvls_r.y + ui_pad_well.h + (unit) prev_vis_ix * lvl_list->row_h - lvl_list->scroll.y.off + lvl_list->row_h / 2));
+    expect_eq(m->active_level, prev_lvl_id);
+    expect_str_eq(strbuf_cstr(&map_layer_c(m, cur_lyr_id, nullptr)->name), "LayerOnCurLvl");
+    expect_str_eq(strbuf_cstr(&map_layer_c(m, prev_lyr_id, nullptr)->name), strbuf_cstr(&prev_lyr_name0));
+    expect_str_eq(strbuf_cstr(&lyr_in->buf), strbuf_cstr(&prev_lyr_name0));
+    strbuf_free(&prev_lyr_name0);
+    (void) cur_lvl_id;
+
+    // 7. Alt+2 external layer switch while editing scene_lyr_name commits to owning layer
+    //    and deactivates input cleanly without corrupting slot-2 layer.
+    const struct map_level *act_lvl = map_active_level_c(m);
+    require_not_null(act_lvl);
+    map_id slot2_lyr = map_id_nil;
+    for (size_t i = 0; i < act_lvl->layers.len; ++i) {
+        if (act_lvl->layers.v[i].slot == 2U) { slot2_lyr = act_lvl->layers.v[i].id; break; }
+    }
+    if (slot2_lyr == map_id_nil || slot2_lyr == act_lvl->active_layer) {
+        map_id slot1_lyr = act_lvl->layers.v[0].id;
+        expect(session_set_active_layer(slot1_lyr));
+        if (slot2_lyr == map_id_nil) {
+            expect(session_set_layer_slot(act_lvl->layers.v[1].id, 2U));
+            slot2_lyr = act_lvl->layers.v[1].id;
+        }
+        engine_step();
+    }
+    map_id owned_lyr = act_lvl->active_layer;
+    struct strbuf slot2_name0 = strbuf_clone(&map_layer_c(m, slot2_lyr, nullptr)->name);
+    drawers_replace_input(ux_view_scene, "scene_lyr_name", "AltSwitchOwned");
+    expect_eq(ui_focus_element(), &lyr_in->w);
+    panels_test_press_key('2', ev_mods_alt);
+    engine_step();
+    expect_eq(act_lvl->active_layer, slot2_lyr);
+    expect_str_eq(strbuf_cstr(&map_layer_c(m, owned_lyr, nullptr)->name), "AltSwitchOwned");
+    expect_str_eq(strbuf_cstr(&map_layer_c(m, slot2_lyr, nullptr)->name), strbuf_cstr(&slot2_name0));
+    expect_str_eq(strbuf_cstr(&lyr_in->buf), strbuf_cstr(&slot2_name0));
+    expect(!lyr_in->was_focused);
+    strbuf_free(&slot2_name0);
+
+    // 8. Drawer hide while editing scene_lvl_name or scene_lyr_name commits rename and clears was_focused.
+    map_id hide_lvl = m->active_level;
+    drawers_replace_input(ux_view_scene, "scene_lvl_name", "HiddenLvlName");
+    ux_hide(ux_view_scene);
+    expect_str_eq(strbuf_cstr(&map_level_c(m, hide_lvl)->name), "HiddenLvlName");
+    expect(!lvl_in->was_focused);
+
+    ux_show(ux_view_scene);
+    engine_step();
+    map_id hide_lyr = map_active_level_c(m)->active_layer;
+    drawers_replace_input(ux_view_scene, "scene_lyr_name", "HiddenLyrName");
+    ux_hide(ux_view_scene);
+    expect_str_eq(strbuf_cstr(&map_layer_c(m, hide_lyr, nullptr)->name), "HiddenLyrName");
+    expect(!lyr_in->was_focused);
+
+    // 9. Overflowing scene_levels and scene_tree scroll newly activated/added items into view.
+    ux_show(ux_view_scene);
+    engine_step();
+    for (int i = 0; i < 8; ++i)
+        require(session_add_level(str_lit("Extra Lvl"), 0) != map_id_nil);
+    engine_step();
+    expect_gt(ui_scroll_max_y(&lvl_list->scroll), 0);
+
+    ui_scroll_to(&lvl_list->scroll, 0, ui_scroll_max_y(&lvl_list->scroll));
+    expect_gt(lvl_list->scroll.y.off, 0);
+    map_id top_lvl = m->levels.v[m->levels.len - 1U].id;
+    expect(session_set_active_level(top_lvl));
+    engine_step();
+    expect_eq(lvl_list->scroll.y.off, 0);
+
+    // Switch back to bottom-most level -> scrolls down to keep bottom row visible.
+    map_id bot_lvl = m->levels.v[0].id;
+    expect(session_set_active_level(bot_lvl));
+    engine_step();
+    unit bot_lvl_y = (unit) (m->levels.len - 1U) * lvl_list->row_h;
+    expect_gt(lvl_list->scroll.y.off, 0);
+    expect_le(lvl_list->scroll.y.off, bot_lvl_y);
+    expect_ge(lvl_list->scroll.y.off + lvl_list->scroll.y.view, bot_lvl_y + lvl_list->row_h);
+
+    const struct map_level *tl = map_active_level_c(m);
+    for (int i = 0; i < 16; ++i) {
+        struct map_layer_def ldef = {
+            .name = strbuf_from(str_lit("Extra Layer")),
+            .visible = true,
+            .printable = true,
+        };
+        require(session_add_layer(tl->id, &ldef, 0) != map_id_nil);
+        map_layer_def_free(&ldef);
+    }
+    engine_step();
+    expect_gt(ui_scroll_max_y(&tree->scroll), 0);
+
+    map_id top_lyr2 = tl->layers.v[tl->layers.len - 1U].id;
+    expect(session_set_active_layer(top_lyr2));
+    engine_step();
+    ui_scroll_to(&tree->scroll, 0, 0);
+    map_id bot_lyr = tl->layers.v[0].id;
+    expect(session_set_active_layer(bot_lyr));
+    engine_step();
+    ui_tree_node bot_node = ui_tree_user(tree, bot_lyr);
+    require(bot_node != ui_tree_node_nil);
+    unit bot_lyr_y = (unit) bot_node * tree->row_h;
+    expect_gt(tree->scroll.y.off, 0);
+    expect_le(tree->scroll.y.off, bot_lyr_y);
+    expect_ge(tree->scroll.y.off + tree->scroll.y.view, bot_lyr_y + tree->row_h);
 
     panels_test_end();
 }

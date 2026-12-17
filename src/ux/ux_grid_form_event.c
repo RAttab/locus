@@ -189,7 +189,7 @@ static bool ux_grid_form_event_cell_chips(struct ux_grid_form *f)
         chip = true;
     }
     if (chip && ui_focus_element() == &f->ui.cell_in.w)
-        ui_focus_clear(&f->ui.cell_in);
+        ui_widget_deactivate(&f->ui.cell_in.w);
     return chip;
 }
 
@@ -206,7 +206,7 @@ static bool ux_grid_form_event_ppi_chips(struct ux_grid_form *f, bool is_print)
         if (ui_button_event(&f->ui.ppi_300)) { ui_input_set_end(&f->ui.ppi, "300"); chip = true; }
     }
     if (chip && ui_focus_element() == &f->ui.ppi.w)
-        ui_focus_clear(&f->ui.ppi);
+        ui_widget_deactivate(&f->ui.ppi.w);
     return chip;
 }
 

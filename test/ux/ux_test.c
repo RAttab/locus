@@ -366,7 +366,216 @@ static void t_ux_grid_form_id_prefix(void)
     expect(rect_is_nil(ui_panel_elem(p, str_lit("grid_kind"))));
     expect(rect_is_nil(ui_panel_elem(p, str_lit("ppi"))));
 
-    ux_grid_form_free(&f);
+    ui_panel_free(p);
+    ux_test_end();
+}
+
+struct ux_lifecycle_spy
+{
+    struct ui_panel *panel;
+    uint32_t show_cnt;
+    uint32_t hide_cnt;
+    uint32_t sync_cnt;
+};
+
+static void ux_lifecycle_spy_free(void *state)
+{
+    struct ux_lifecycle_spy *s = state;
+    ui_panel_free(s->panel);
+    mem_free(s);
+}
+
+static void ux_lifecycle_spy_show(void *state)
+{
+    struct ux_lifecycle_spy *s = state;
+    s->show_cnt++;
+}
+
+static void ux_lifecycle_spy_hide(void *state)
+{
+    struct ux_lifecycle_spy *s = state;
+    s->hide_cnt++;
+}
+
+static void ux_lifecycle_spy_sync(void *state, uint32_t)
+{
+    struct ux_lifecycle_spy *s = state;
+    s->sync_cnt++;
+}
+
+static void t_ux_no_auto_show_panel_lifecycle(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    struct ux_lifecycle_spy *s = mem_alloc_t(s);
+    s->panel = ui_panel_alloc_title(make_dim(220, 120), "Floating");
+    ux_register(&(struct ux_view_state) {
+        .state = s,
+        .view = ux_view_tool,
+        .no_auto_show = true,
+        .panel = s->panel,
+        .fn = {
+            .free = ux_lifecycle_spy_free,
+            .show = ux_lifecycle_spy_show,
+            .hide = ux_lifecycle_spy_hide,
+        },
+    });
+
+    expect(!s->panel->visible);
+    expect(rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("panel"))));
+
+    ux_reset();
+    engine_step();
+    expect(!s->panel->visible);
+    expect_eq(s->show_cnt, 0U);
+
+    ux_show(ux_view_tool);
+    engine_step();
+    expect(s->panel->visible);
+    expect_eq(s->show_cnt, 1U);
+
+    ux_reset();
+    engine_step();
+    expect(!s->panel->visible);
+    expect_eq(s->hide_cnt, 1U);
+
+    ux_toggle(ux_view_tool);
+    expect(s->panel->visible);
+    expect_eq(s->show_cnt, 2U);
+    ux_toggle(ux_view_tool);
+    expect(!s->panel->visible);
+    expect_eq(s->hide_cnt, 2U);
+
+    ux_test_end();
+}
+
+static void t_ux_show_modal_dismisses_status_popover(void)
+{
+    ux_ws_test_begin();
+    engine_step();
+
+    ux_test_click_elem(test_loc_here(), ux_view_status, "status_level");
+    expect(!rect_is_nil(ux_elem_rect(ux_view_status, str_lit("level_popover"))));
+    expect(ui_overlay_active());
+    expect_eq(ui_overlay_count(), 1U);
+
+    ux_show(ux_view_shortcuts);
+    engine_step();
+    expect(rect_is_nil(ux_elem_rect(ux_view_status, str_lit("level_popover"))));
+    expect(ux_shortcuts_is_open());
+    expect(ui_overlay_has_modal());
+    expect_eq(ui_overlay_count(), 1U);
+
+    ux_test_end();
+}
+
+static void t_ux_multislot_show_slot_transitions(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    struct ux_lifecycle_spy *s = mem_alloc_t(s);
+    s->panel = ux_drawer_alloc("MultiSlot", ui_panel_edge_right, 240, 200, 340);
+    ux_register(&(struct ux_view_state) {
+        .state = s,
+        .view = ux_view_showcase,
+        .slots = ux_slot_left | ux_slot_right,
+        .topics = session_topic_tool,
+        .panel = s->panel,
+        .fn = {
+            .free = ux_lifecycle_spy_free,
+            .show = ux_lifecycle_spy_show,
+            .hide = ux_lifecycle_spy_hide,
+            .sync = ux_lifecycle_spy_sync,
+        },
+    });
+
+    ux_show_slot(ux_view_showcase, ux_slot_left);
+    expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    expect(s->panel->visible);
+    expect_eq(s->show_cnt, 1U);
+    expect_eq(s->sync_cnt, 1U);
+
+    // Same-slot ux_show_slot flushes pending sync without re-showing or hiding.
+    session_set_tool(session_tool_wall);
+    ux_show_slot(ux_view_showcase, ux_slot_left);
+    expect_eq(ux_slot(ux_slot_left), ux_view_showcase);
+    expect_eq(s->sync_cnt, 2U);
+    expect_eq(s->show_cnt, 1U);
+    expect_eq(s->hide_cnt, 0U);
+
+    // Moving across slots hides old slot cleanly before placing into new slot.
+    ux_show_slot(ux_view_showcase, ux_slot_right);
+    expect_eq(ux_slot(ux_slot_left), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_right), ux_view_showcase);
+    expect(s->panel->visible);
+    expect_eq(s->hide_cnt, 1U);
+    expect_eq(s->show_cnt, 2U);
+
+    ux_test_end();
+}
+
+static void t_ux_grid_form_chip_after_focused_input(void)
+{
+    ux_test_begin();
+
+    struct ui_panel *p = ux_drawer_alloc("Grid Form Chip", ui_panel_edge_right, 340, 240, 460);
+    struct ux_grid_form f = {0};
+    ux_grid_form_init(&f, (struct ux_grid_form_opts) {
+        .has_sizing = true,
+        .live_edit = true,
+    });
+    ui_layout_build(p) { ux_grid_form_build(&f, &p->layout, 96); }
+
+    locus_cleanup(map_preset_def_free) struct map_preset_def def =
+        map_preset_cfg_resolve_default(session_presets());
+    ux_grid_form_load_preset(&f, &def);
+    ui_panel_show(p);
+    ui_panel_render(p, make_rect(0, 0, 340, 500));
+    render_clear();
+
+    // Focus cell_in and poll once so was_focused latches, then click 0.5" chip.
+    ui_input_focus(&f.ui.cell_in);
+    expect_eq(ux_grid_form_event(&f), ux_grid_ev_none);
+    expect(f.ui.cell_in.was_focused);
+
+    struct rect chip_r = f.ui.cell_in_half.w.r;
+    struct pos chip_mid = make_pos(chip_r.x + chip_r.w / 2, chip_r.y + chip_r.h / 2);
+    ev_inject_mouse(chip_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ux_grid_form_event(&f);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    uint32_t ev = ux_grid_form_event(&f);
+    expect(ev & ux_grid_ev_cell_in);
+    expect(ev & ux_grid_ev_discrete);
+    expect(!(ev & ux_grid_ev_blur_in));
+    expect(!f.ui.cell_in.was_focused);
+    expect_ne(ui_focus_element(), &f.ui.cell_in.w);
+    ev_inject_reset();
+    expect_eq(ux_grid_form_event(&f), ux_grid_ev_none);
+
+    // Focus ppi and poll once so was_focused latches, then click 300 PPI chip.
+    ui_input_focus(&f.ui.ppi);
+    expect_eq(ux_grid_form_event(&f), ux_grid_ev_none);
+    expect(f.ui.ppi.was_focused);
+
+    struct rect ppi_r = f.ui.ppi_300.w.r;
+    struct pos ppi_mid = make_pos(ppi_r.x + ppi_r.w / 2, ppi_r.y + ppi_r.h / 2);
+    ev_inject_mouse(ppi_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ux_grid_form_event(&f);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev = ux_grid_form_event(&f);
+    expect(ev & ux_grid_ev_ppi);
+    expect(ev & ux_grid_ev_discrete);
+    expect(!(ev & ux_grid_ev_blur_ppi));
+    expect(!f.ui.ppi.was_focused);
+    expect_ne(ui_focus_element(), &f.ui.ppi.w);
+    ev_inject_reset();
+    expect_eq(ux_grid_form_event(&f), ux_grid_ev_none);
+
     ui_panel_free(p);
     ux_test_end();
 }
@@ -780,7 +989,7 @@ static const char *ux_fuzz_pick_view(
 {
     static const char *const views[] = {
         "rail", "status", "editor", "tool", "map", "scene", "history",
-        "showcase", "assets", "light", "shortcuts",
+        "showcase", "assets", "light", "shortcuts", "new_map", "prefs",
     };
     size_t idx = test_fuzz_index(fz, array_len(views));
     *is_rail = (idx == 0);
@@ -1414,6 +1623,10 @@ static const struct test_case ux_tests[] = {
     test_case(ux_register_and_dirty_sync),
     test_case(ux_modal_show_arg_and_focus_restore),
     test_case(ux_grid_form_id_prefix),
+    test_case(ux_no_auto_show_panel_lifecycle),
+    test_case(ux_show_modal_dismisses_status_popover),
+    test_case(ux_multislot_show_slot_transitions),
+    test_case(ux_grid_form_chip_after_focused_input),
     test_case(ux_asset_slot),
     test_case(ux_workspace_slot_transitions),
     test_case(ux_reset_clears_overlays_and_state),

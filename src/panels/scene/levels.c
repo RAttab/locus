@@ -77,7 +77,18 @@ static void panels_scene_sync_levels(struct panels_scene *sc)
     if (!m) return;
 
     auto ui = &sc->ui.lvl;
-    ui_list_rebuild(&ui->list, m->active_level) {
+    const struct map_level *active = map_active_level_c(m);
+    bool lvl_changed = (!active || active->id != sc->last_lvl_id);
+    if (lvl_changed && (ui_focus_element() == &ui->name.w || ui->name.was_focused)) {
+        map_id target = sc->foc_lvl_id ? sc->foc_lvl_id : sc->last_lvl_id;
+        if (target && map_level_c(m, target))
+            (void) session_rename_level(target, ui_input_str(&ui->name));
+        ui_widget_deactivate(&ui->name.w);
+        sc->foc_lvl_id = map_id_nil;
+        active = map_active_level_c(session_map());
+    }
+
+    ui_list_rebuild(&ui->list, m->active_level, !lvl_changed) {
         for (size_t vis = 0; vis < m->levels.len; ++vis) {
             size_t doc_ix = m->levels.len - 1U - vis;
             const struct map_level *lvl = &m->levels.v[doc_ix];
@@ -89,11 +100,6 @@ static void panels_scene_sync_levels(struct panels_scene *sc)
             strbuf_fmt(sb, "L%zu: %.*s", doc_ix + 1U, str_fmt(strbuf_str(&lvl->name)));
         }
     }
-
-    const struct map_level *active = map_active_level_c(m);
-    bool lvl_changed = (!active || active->id != sc->last_lvl_id);
-    if (lvl_changed && ui_focus_element() == &ui->name.w)
-        ui_focus_clear(&ui->name);
 
     size_t lvl_ix = active ? map_level_index(m, active->id) : SIZE_MAX;
 
@@ -120,14 +126,25 @@ static void panels_scene_poll_lvl_name(struct panels_scene *sc)
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
     if (!lvl) return;
 
-    enum ui_input_ev ev = ui_input_poll(&sc->ui.lvl.name);
+    struct ui_input *in = &sc->ui.lvl.name;
+    if (ui_focus_element() == &in->w && !sc->foc_lvl_id)
+        sc->foc_lvl_id = lvl->id;
+
+    enum ui_input_ev ev = ui_input_poll(in);
     if (ev & (ui_input_ev_submitted | ui_input_ev_blurred)) {
-        (void) session_rename_level(lvl->id, ui_input_str(&sc->ui.lvl.name));
+        map_id target = sc->foc_lvl_id ? sc->foc_lvl_id : lvl->id;
+        if (map_level_c(m, target))
+            (void) session_rename_level(target, ui_input_str(in));
+        sc->foc_lvl_id = (ui_focus_element() == &in->w) ? lvl->id : map_id_nil;
         lvl = map_active_level_c(session_map());
-        if (lvl) ui_input_set_end_str(&sc->ui.lvl.name, strbuf_str(&lvl->name));
+        if (lvl) ui_input_set_end_str(in, strbuf_str(&lvl->name));
     }
     else if (ev & ui_input_ev_cancelled) {
-        ui_input_set_end_str(&sc->ui.lvl.name, strbuf_str(&lvl->name));
+        sc->foc_lvl_id = map_id_nil;
+        ui_input_set_end_str(in, strbuf_str(&lvl->name));
+    }
+    else if (ui_focus_element() != &in->w) {
+        sc->foc_lvl_id = map_id_nil;
     }
 }
 

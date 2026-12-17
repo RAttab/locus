@@ -229,8 +229,7 @@ static void ui_color_op_deactivate(struct ui_widget *w)
 {
     struct ui_color *c = (struct ui_color *) w;
     if (ui_color_is_open(c)) ui_color_pop_close(false, false);
-    ui_capture_release(&c->hex.w);
-    ui_focus_clear(&c->hex.w);
+    ui_widget_deactivate(&c->hex.w);
     ui_color_sync_inputs(c);
 }
 

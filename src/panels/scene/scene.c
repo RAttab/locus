@@ -44,8 +44,18 @@ static void panels_scene_sync_layers(struct panels_scene *sc)
 
     auto ui = &sc->ui.lyr;
     struct str filter = str_trim(strbuf_str(&ui->filter.buf));
+    bool lyr_changed = (lvl->active_layer != sc->last_lyr_id);
+    if (lyr_changed && (ui_focus_element() == &ui->name.w || ui->name.was_focused)) {
+        map_id target = sc->foc_lyr_id ? sc->foc_lyr_id : sc->last_lyr_id;
+        if (target && map_layer_c(m, target, nullptr))
+            (void) session_rename_layer(target, ui_input_str(&ui->name));
+        ui_widget_deactivate(&ui->name.w);
+        sc->foc_lyr_id = map_id_nil;
+        lvl = map_active_level_c(session_map());
+        if (!lvl) return;
+    }
 
-    ui_tree_rebuild(&ui->tree, lvl->active_layer) {
+    ui_tree_rebuild(&ui->tree, lvl->active_layer, !lyr_changed) {
         struct strbuf *areas_sb = ui_tree_add_opts(
                 &ui->tree, ui_tree_node_nil, panels_scene_areas_id,
                 (struct ui_tree_add_opts) { .icon = icon_polygon });
@@ -71,10 +81,6 @@ static void panels_scene_sync_layers(struct panels_scene *sc)
             panels_scene_fmt_layer_row(sb, l);
         }
     }
-
-    bool lyr_changed = (lvl->active_layer != sc->last_lyr_id);
-    if (lyr_changed && ui_focus_element() == &ui->name.w)
-        ui_focus_clear(&ui->name);
 
     const struct map_layer *active = map_layer_c(m, lvl->active_layer, nullptr);
     size_t lyr_ix = active ? map_layer_index(lvl, active->id) : SIZE_MAX;
@@ -113,15 +119,26 @@ static void panels_scene_poll_lyr_name(struct panels_scene *sc)
     const struct map_layer *l = lvl ? map_layer_c(m, lvl->active_layer, nullptr) : nullptr;
     if (!l) return;
 
-    enum ui_input_ev ev = ui_input_poll(&sc->ui.lyr.name);
+    struct ui_input *in = &sc->ui.lyr.name;
+    if (ui_focus_element() == &in->w && !sc->foc_lyr_id)
+        sc->foc_lyr_id = l->id;
+
+    enum ui_input_ev ev = ui_input_poll(in);
     if (ev & (ui_input_ev_submitted | ui_input_ev_blurred)) {
-        (void) session_rename_layer(l->id, ui_input_str(&sc->ui.lyr.name));
+        map_id target = sc->foc_lyr_id ? sc->foc_lyr_id : l->id;
+        if (map_layer_c(m, target, nullptr))
+            (void) session_rename_layer(target, ui_input_str(in));
         lvl = map_active_level_c(session_map());
         l = lvl ? map_layer_c(session_map(), lvl->active_layer, nullptr) : nullptr;
-        if (l) ui_input_set_end_str(&sc->ui.lyr.name, strbuf_str(&l->name));
+        sc->foc_lyr_id = (l && ui_focus_element() == &in->w) ? l->id : map_id_nil;
+        if (l) ui_input_set_end_str(in, strbuf_str(&l->name));
     }
     else if (ev & ui_input_ev_cancelled) {
-        ui_input_set_end_str(&sc->ui.lyr.name, strbuf_str(&l->name));
+        sc->foc_lyr_id = map_id_nil;
+        ui_input_set_end_str(in, strbuf_str(&l->name));
+    }
+    else if (ui_focus_element() != &in->w) {
+        sc->foc_lyr_id = map_id_nil;
     }
 }
 
@@ -279,8 +296,26 @@ static void panels_scene_show(void *state)
     panels_scene_sync_layers(sc);
 }
 
-static void panels_scene_hide(void *)
+static void panels_scene_hide(void *state)
 {
+    struct panels_scene *sc = state;
+    const struct map *m = session_map();
+
+    if (ui_focus_element() == &sc->ui.lvl.name.w || sc->ui.lvl.name.was_focused) {
+        map_id target = sc->foc_lvl_id ? sc->foc_lvl_id : sc->last_lvl_id;
+        if (m && target && map_level_c(m, target))
+            (void) session_rename_level(target, ui_input_str(&sc->ui.lvl.name));
+        ui_widget_deactivate(&sc->ui.lvl.name.w);
+        sc->foc_lvl_id = map_id_nil;
+    }
+    if (ui_focus_element() == &sc->ui.lyr.name.w || sc->ui.lyr.name.was_focused) {
+        map_id target = sc->foc_lyr_id ? sc->foc_lyr_id : sc->last_lyr_id;
+        if (m && target && map_layer_c(m, target, nullptr))
+            (void) session_rename_layer(target, ui_input_str(&sc->ui.lyr.name));
+        ui_widget_deactivate(&sc->ui.lyr.name.w);
+        sc->foc_lyr_id = map_id_nil;
+    }
+
     session_coalesce_break();
 }
 

@@ -143,6 +143,8 @@ void ux_register(const struct ux_view_state *spec)
             if (p) ui_panel_set_scope(p, state->scope);
         }
     }
+    if (state->panel && (state->slots || state->no_auto_show))
+        ui_panel_hide(state->panel);
 }
 
 void ux_unregister(enum ux_view view)
@@ -152,8 +154,10 @@ void ux_unregister(enum ux_view view)
     if (state->view != view) return;
 
     ux_hide(view);
-    if (state->fn.free) state->fn.free(state->state);
+    void (*free_fn)(void *) = state->fn.free;
+    void *view_state = state->state;
     *state = (struct ux_view_state) {0};
+    if (free_fn) free_fn(view_state);
 }
 
 void ux_init(struct ux_opts opts)
@@ -189,14 +193,21 @@ void ux_init(struct ux_opts opts)
     ux_reset();
 
     if (opts.user_cfg) (void) ux_cmd_config_load(nullptr);
+    ux.cmd_gen = ui_cmd_gen();
 }
 
 void ux_close(void)
 {
+    ux.init = false;
+    ui_overlay_clear();
+
     for (enum ux_view view = 1; view < ux_view_len; ++view) {
         struct ux_view_state *state = ux.views + view;
-        if (state->view == view && state->fn.free)
-            state->fn.free(state->state);
+        if (state->view != view) continue;
+        void (*free_fn)(void *) = state->fn.free;
+        void *view_state = state->state;
+        *state = (struct ux_view_state) {0};
+        if (free_fn) free_fn(view_state);
     }
 
     ux_workspace_close();
@@ -482,14 +493,27 @@ static void ux_hide_state(enum ux_view view, struct ux_view_state *state)
 
 void ux_reset(void)
 {
-    for (enum ux_view view = 1; view < ux_view_len; ++view) {
-        struct ux_view_state *state = ux.views + view;
-        if (state->view == view && state->modal && ui_modal_is_open(state->modal))
-            ux_hide(view);
+    for (size_t i = ui_overlay_count(); i > 0; --i) {
+        size_t idx = i - 1U;
+        if (idx >= ui_overlay_count()) continue;
+        const void *ctx = ui_overlay_at(idx);
+        for (enum ux_view view = 1; view < ux_view_len; ++view) {
+            struct ux_view_state *state = ux.views + view;
+            if (state->view == view && state->modal == ctx) {
+                ux_hide(view);
+                break;
+            }
+        }
     }
 
     for (size_t i = 0; i < ux_slot_len; ++i) {
         if (ux.slots[i]) ux_hide(ux.slots[i]);
+    }
+
+    for (enum ux_view view = 1; view < ux_view_len; ++view) {
+        struct ux_view_state *state = ux.views + view;
+        if (state->view == view && !state->slots && !state->modal && state->no_auto_show)
+            ux_hide(view);
     }
 
     ui_overlay_clear();
@@ -518,6 +542,7 @@ static void ux_show_modal(struct ux_view_state *state, uint64_t arg)
     if (ui_modal_is_open(state->modal)) return;
     ui_menu_close_popup();
     ui_color_close_popup();
+    ux_status_close_popups();
     ux_flush_sync(state);
     if (!ui_modal_open(state->modal)) return;
     ux_call_show(state, arg);
@@ -531,13 +556,18 @@ static void ux_place_slot(
     if (old_view) {
         *entry = ux_view_nil;
         ux_hide_state(old_view, ux.views + old_view);
+        if (*entry != ux_view_nil || state->view != view) return;
     }
 
     *entry = view;
     ux_sync_canvas_scope(view, true);
     ux_workspace_on_slot_change(slot, old_view, view);
+    if (*entry != view || state->view != view) return;
+
     if (state->panel) ui_panel_show(state->panel);
     ux_flush_sync(state);
+    if (*entry != view || state->view != view) return;
+
     ux_call_show(state, arg);
     ux_fanout_topics(ux_topic_slots);
 }
@@ -554,14 +584,17 @@ void ux_show_arg(enum ux_view view, uint64_t arg)
         if (state->panel) {
             if (state->panel->visible) {
                 ux_flush_sync(state);
+                if (state->view != view || !state->panel->visible) return;
                 if (arg && state->fn.show_arg) state->fn.show_arg(state->state, arg);
                 return;
             }
             ui_panel_show(state->panel);
         }
         ux_flush_sync(state);
+        if (state->view != view || (state->panel && !state->panel->visible)) return;
         ux_call_show(state, arg);
-        ux_sync_canvas_scope(view, true);
+        if (state->view == view && (!state->panel || state->panel->visible))
+            ux_sync_canvas_scope(view, true);
         return;
     }
 
@@ -571,7 +604,8 @@ void ux_show_arg(enum ux_view view, uint64_t arg)
         enum ux_view *entry = ux.slots + u64_ctz(slots);
         if (*entry == view) {
             ux_flush_sync(state);
-            if (arg && state->fn.show_arg) state->fn.show_arg(state->state, arg);
+            if (state->view == view && *entry == view && arg && state->fn.show_arg)
+                state->fn.show_arg(state->state, arg);
             return;
         }
         if (!*entry && !target) {
@@ -606,9 +640,14 @@ void ux_show_slot(enum ux_view view, enum ux_slot slot)
         enum ux_slot s = (enum ux_slot) (1U << u64_ctz(slots));
         enum ux_view *entry = ux.slots + u64_ctz(slots);
         if (*entry != view) continue;
-        if (s == slot) return;
+        if (s == slot) {
+            ux_flush_sync(state);
+            return;
+        }
         *entry = ux_view_nil;
+        ux_hide_state(view, state);
         ux_workspace_on_slot_change(s, view, ux_view_nil);
+        ux_fanout_topics(ux_topic_slots);
     }
 
     ux_place_slot(view, state, slot, ux.slots + u64_ctz(slot), 0);

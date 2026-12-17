@@ -31,7 +31,6 @@ static void panels_assets_preview_meta_free(struct panels_assets_preview_meta *m
 }
 
 static void panels_assets_preview_format_meta(
-        const struct panels_assets *,
         const struct assets_info *info,
         struct panels_assets_preview_meta *m)
 {
@@ -215,7 +214,7 @@ static void panels_assets_preview_update(struct panels_assets *ax)
 
     uint32_t db_gen = assets_db_gen(db);
     if (ax->preview.meta_id != id || ax->preview.meta_gen != db_gen) {
-        panels_assets_preview_format_meta(ax, &info, &ax->preview.meta);
+        panels_assets_preview_format_meta(&info, &ax->preview.meta);
         ax->preview.meta_id = id;
         ax->preview.meta_gen = db_gen;
     }

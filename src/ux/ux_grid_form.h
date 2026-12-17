@@ -67,7 +67,6 @@ struct ux_grid_form
 };
 
 void ux_grid_form_init(struct ux_grid_form *, struct ux_grid_form_opts);
-void ux_grid_form_free(struct ux_grid_form *);
 void ux_grid_form_build(struct ux_grid_form *, struct ui_layout_tree *, unit lbl_w);
 
 void ux_grid_form_set_disabled(struct ux_grid_form *, bool disabled);

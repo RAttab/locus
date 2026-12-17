@@ -38,6 +38,8 @@ struct panels_scene
 {
     map_id last_lvl_id;
     map_id last_lyr_id;
+    map_id foc_lvl_id;
+    map_id foc_lyr_id;
     struct strbuf filter_last;
 
     ui_node node_bg_tex;

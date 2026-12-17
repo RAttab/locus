@@ -270,3 +270,11 @@ bool ux_status_log_active(void)
     const struct ux_status *st = ux_state(ux_view_status);
     return st->log.active;
 }
+
+void ux_status_close_popups(void)
+{
+    if (!ux_view_exists(ux_view_status)) return;
+    struct ux_status *st = ux_state(ux_view_status);
+    ux_status_pop_close(&st->level_pop);
+    ux_status_pop_close(&st->layer_pop);
+}

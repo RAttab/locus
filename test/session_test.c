@@ -153,7 +153,7 @@ static void t_session_lifecycle_and_tools(void)
     expect(!session_ruler());
     expect_eq(log.topics, session_topic_tool | session_topic_viewport);
 
-    // Custom reset_map + hook swap.
+    // Custom reset_map + hook swap + self-aliasing guard.
     struct session_test_log log2 = {0};
     session_set_hooks(session_test_on_change, session_test_on_log, &log2);
     struct map *custom = map_alloc((struct map_opts) { .name = str_lit("Custom") });
@@ -163,6 +163,15 @@ static void t_session_lifecycle_and_tools(void)
     expect_eq(log2.topics,
             session_topic_map_meta | session_topic_levels | session_topic_layers
             | session_topic_entities | session_topic_history | session_topic_viewport);
+
+    session_test_log_reset(&log2);
+    session_reset_map(custom);
+    expect_eq(session_map(), custom);
+    expect_eq(log2.calls, 0U);
+    expect_eq(session_assets_db(), session_assets_db());
+    session_set_assets_db(session_assets_db());
+    expect_not_null(session_assets_db());
+    expect_eq(log2.calls, 0U);
 
     session_test_end(&log);
     strbuf_free(&log2.last_log_msg);
@@ -418,6 +427,87 @@ static void t_session_presets_and_cfg_persistence(void)
     expect_eq(session_unit_system(), map_units_imperial);
     expect_null(map_preset_cfg_find_user_c(session_presets(), str_lit("My Metric Grid")));
 
+    // Invalid session_apply_prefs() inputs must not mutate in-memory state or emit topics.
+    enum map_unit_system saved_units = session_unit_system();
+    size_t saved_layers = session_default_layers()->len;
+    size_t saved_map_layers = session_map()->default_layers.len;
+
+    session_test_log_reset(&log);
+    expect(!session_apply_prefs(nullptr, &next_layers));
+    expect(!session_apply_prefs(&next_presets, nullptr));
+    expect_eq(log.calls, 0U);
+
+    // Empty default_layers
+    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr bad_layers = {0};
+    test_stderr_clear();
+    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    test_stderr_clear();
+    expect_eq(log.calls, 0U);
+    expect_eq(session_unit_system(), saved_units);
+    expect_eq(session_default_layers()->len, saved_layers);
+    expect_eq(session_map()->default_layers.len, saved_map_layers);
+
+    // Duplicate non-zero slot & invalid height
+    map_layer_def_arr_copy(&bad_layers, &next_layers);
+    bad_layers.v[1].slot = bad_layers.v[0].slot;
+    test_stderr_clear();
+    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    test_stderr_clear();
+    expect_eq(log.calls, 0U);
+
+    bad_layers.v[1].slot = 2;
+    bad_layers.v[1].shadow_h = NAN;
+    test_stderr_clear();
+    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    test_stderr_clear();
+    bad_layers.v[1].shadow_h = -1.0;
+    test_stderr_clear();
+    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    test_stderr_clear();
+    bad_layers.v[1].shadow_h = -INFINITY;
+    test_stderr_clear();
+    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    test_stderr_clear();
+    bad_layers.v[1].shadow_h = 1.0;
+    bad_layers.v[1].slot = map_layer_slots + 1U;
+    test_stderr_clear();
+    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    test_stderr_clear();
+    bad_layers.v[1].slot = 2;
+    strbuf_clear(&bad_layers.v[1].name);
+    test_stderr_clear();
+    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    test_stderr_clear();
+    expect_eq(log.calls, 0U);
+    expect_eq(session_unit_system(), saved_units);
+
+    // Invalid presets (duplicate user preset name) paired with valid layers must fail cleanly.
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg bad_presets = {0};
+    map_preset_cfg_copy(&bad_presets, &next_presets);
+    arr_push(&bad_presets.user, map_preset_def_clone(&bad_presets.user.v[0]));
+    test_stderr_clear();
+    expect(!session_apply_prefs(&bad_presets, &next_layers));
+    test_stderr_clear();
+    expect_eq(log.calls, 0U);
+    expect_eq(session_unit_system(), saved_units);
+    expect_eq(session_default_layers()->len, saved_layers);
+
+    // Unwritable cfg_path fails disk save without mutating sess.* or emitting topics.
+    locus_cleanup(strbuf_free) struct strbuf blocker_file = {0};
+    path_join(&blocker_file, make_str_cstr(tmp.path), str_lit("blocker"));
+    test_write_file(test_loc_here(), strbuf_cstr(&blocker_file), "x", 1);
+    locus_cleanup(strbuf_free) struct strbuf bad_cfg = {0};
+    path_join(&bad_cfg, strbuf_str(&blocker_file), str_lit("locus.cfg"));
+    session_set_cfg_path(strbuf_str(&bad_cfg));
+    session_test_log_reset(&log);
+    test_stderr_clear();
+    expect(!session_apply_prefs(&next_presets, &next_layers));
+    test_stderr_clear();
+    expect_eq(log.calls, 0U);
+    expect_eq(session_unit_system(), map_units_imperial);
+    expect_eq(session_default_layers()->len, saved_layers);
+    expect_eq(session_map()->default_layers.len, saved_map_layers);
+
     session_test_end(&log);
 }
 
@@ -512,6 +602,48 @@ static void t_session_camera_toggles_and_cursor(void)
     session_test_log_reset(&log);
     session_set_cursor(make_pt(2.4, 3.7), true);
     expect_eq(log.calls, 0U);
+
+    // Extreme float inputs & degenerate canvas rects on camera APIs.
+    static const double bad_f64[] = { NAN, INFINITY, -INFINITY, 0.0, -0.0, -1.0, 1e308, 1e-320 };
+    for (size_t i = 0; i < array_len(bad_f64); ++i) {
+        double v = bad_f64[i];
+        session_set_cam_center(make_pt(v, v));
+        expect(pt_finite(session_cam_center()));
+        session_center_on(make_pt(v, -v));
+        expect(pt_finite(session_cam_center()));
+        session_set_zoom(v);
+        expect(isfinite(session_zoom()));
+        expect_ge(session_zoom(), session_min_zoom);
+        expect_le(session_zoom(), session_max_zoom);
+        session_zoom_step(v, make_pos(100, 100));
+        expect(isfinite(session_zoom()));
+        expect_ge(session_zoom(), session_min_zoom);
+        expect_le(session_zoom(), session_max_zoom);
+        expect(pt_finite(session_cam_center()));
+        session_set_cursor(make_pt(v, v), true);
+        expect(pt_finite(session_cursor_world(nullptr)));
+    }
+
+    static const struct rect bad_rects[] = {
+        { 0, 0, 0, 0 },
+        { 0, 0, -100, -50 },
+    };
+    for (size_t i = 0; i < array_len(bad_rects); ++i) {
+        session_set_canvas_rect(bad_rects[i]);
+        session_zoom_fit();
+        expect(isfinite(session_zoom()));
+        expect_ge(session_zoom(), session_min_zoom);
+        expect_le(session_zoom(), session_max_zoom);
+        expect(pt_finite(session_cam_center()));
+
+        struct pt w0 = session_screen_to_world(make_pos(0, 0));
+        expect(pt_finite(w0));
+        struct pt s0 = session_world_to_screen_pt(w0);
+        expect(pt_finite(s0));
+        struct pos sp0 = session_world_to_screen(make_pt(1e308, -1e308));
+        expect_gt(sp0.x, 0);
+        expect_lt(sp0.y, 0);
+    }
 
     session_test_end(&log);
 }

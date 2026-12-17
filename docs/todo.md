@@ -107,7 +107,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
 - **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `panels/assets`)**:
   - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
     thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
-    via a `Prefabs` filter in `ux_assets`.
+    via a `Prefabs` filter in `panels/assets` (`ux_view_assets`).
 - **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `editor`)**:
   - Grow `engine/fonts` face storage dynamically with lazy directory scanning
     (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,

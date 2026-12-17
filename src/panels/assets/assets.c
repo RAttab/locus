@@ -417,7 +417,7 @@ static void panels_assets_event_filters(struct panels_assets *ax)
         ax->ui_cfg_dirty = true;
     }
 
-    if (ui_button_event(&ax->ui.rescan)) panels_assets_rescan(ax);
+    if (ui_button_event(&ax->ui.rescan)) panels_assets_rescan();
     if (ui_button_event(&ax->ui.libs_btn)) panels_assets_libs_open(ax);
 
     for (size_t i = 0; i < array_len(ax->ui.kinds); ++i) {
@@ -471,7 +471,7 @@ static void panels_assets_poll_cmds(struct panels_assets *ax)
         break;
     }
     case ux_cmd_assets_libraries: { panels_assets_libs_open(ax); break; }
-    case ux_cmd_assets_rescan:    { panels_assets_rescan(ax); break; }
+    case ux_cmd_assets_rescan:    { panels_assets_rescan(); break; }
     case ux_cmd_assets_favorite:  {
         panels_assets_toggle_favorite(ax, panels_assets_selected(ax));
         break;

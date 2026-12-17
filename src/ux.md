@@ -27,7 +27,7 @@ interaction design live in [`docs/ux.md`](../docs/ux.md).
 | [`ux/ux_shortcuts.c`](ux/ux_shortcuts.c) | First-class `?` shortcut reference modal (`ux_shortcuts_init`, `ux_shortcuts_is_open`) using `.modal = &s->modal` + `.topics = ux_topic_cmds`, preserving pre-modal focus/scopes (`s->modal.prev_focus.panel->scope`), live filter `ui_input`, `All`/`Active`/`Conflicts` `ui_tabs`, 4-column `ui_table`, and conflict summary. |
 | [`ux/ux_asset_slot.h`](ux/ux_asset_slot.h) / [`.c`](ux/ux_asset_slot.c) | Reusable `34px`-tall left-panel asset slot widget (`struct ux_asset_slot`, `ux_asset_slot_new()`, `ux_asset_slot_set()`) rendering a `26×26` thumbnail/placeholder swatch, name, and subtitle across `idle`, `active` (cool blue tool-binding), and `picking` (warm amber live-audition) modes with keyboard/mouse activation. |
 | [`ux/ux_rail.c`](ux/ux_rail.c) | Fixed `38px` left icon rail (`ux_rail_init`, subscribed to `session_topic_tool \| ux_topic_slots` with `fn.sync`, reading `ux_tool_ui_info()`, Locus `≡` button `.id = "menu_btn"` + popup `"menu"`, 9 tool toggles `V..L`, 4 drawer toggles `M, Y, H, X`, and compact-height scaling). |
-| [`ux/status/status.h`](ux/status/status.h), [`ui.c`](ux/status/ui.c), [`popovers.c`](ux/status/popovers.c), [`hints.c`](ux/status/hints.c), [`status.c`](ux/status/status.c) | Fixed `24px` bottom status bar (`ux_status_init`, subscribed to `session_topic_{levels,layers,viewport,cursor,pick} \| ux_topic_cmds \| ux_topic_slots` with `fn.sync`): active level/layer quick-switch popovers with inline eye/lock toggles, centered structured `ui_cmd_active_hints()` strip (switched to warm-amber `ui_st.pick` styling during `editor.pick`, temporarily overridden by `ux_status_log*`), cursor coords, 6 toggles, and zoom menu. |
+| [`ux/status/status.h`](ux/status/status.h), [`ui.c`](ux/status/ui.c), [`popovers.c`](ux/status/popovers.c), [`hints.c`](ux/status/hints.c), [`status.c`](ux/status/status.c) | Fixed `24px` bottom status bar (`ux_status_init`, `ux_status_close_popups()`, subscribed to `session_topic_{levels,layers,viewport,cursor,pick} \| ux_topic_cmds \| ux_topic_slots` with `fn.sync`): active level/layer quick-switch popovers with inline eye/lock toggles, centered structured `ui_cmd_active_hints()` strip (switched to warm-amber `ui_st.pick` styling during `editor.pick`, temporarily overridden by `ux_status_log*`), cursor coords, 6 toggles, and zoom menu. |
 | [`ux/ux_grid_form.h`](ux/ux_grid_form.h), [`ux/ux_grid_form.c`](ux/ux_grid_form.c), [`ux/ux_grid_form_event.c`](ux/ux_grid_form_event.c) | Shared harmonized grid & sizing widget group (`struct ux_grid_form`, built with `ui_form`/`ui_field`/`ui_text` under caller `.id_prefix` and `ui_input_poll()`/`ui_input_syncf()`) reused by [`panels`](panels.md)'s `New Map`, `Preferences -> Map Presets`, and `Map & Grid (M)`. |
 | [`ux/ux_script.c`](ux/ux_script.c) | S-expression UI automation & visibility script runner (`ux_script_run_mem()`, `ux_script_run_file()`). |
 
@@ -169,14 +169,14 @@ See [`ux_rail.c`](ux/ux_rail.c) for single-file chrome views and
   `panels_register()`), core chrome in `src/ux/ux_<name>.c`, and canvas/tools in
   `src/editor/`. Add `ux_view_<name>` to `enum ux_view` (`src/ux/ux.h`) and
   `ux_view_str()` (`src/ux/ux.c`), and register via `ux_register()`.
-- **State struct & anonymous `ui` block**: `struct ux_<name>` groups `ui_*`
-  widgets (including `struct ui_panel *panel` when present, omitted for
-  `ux_slot_back` canvas views) inside an anonymous `struct { ... } ui;` member,
-  separating retained widgets from view-local state (`selected`, toggles, block
-  handles).
+- **State struct & anonymous `ui` block**: `struct panels_<name>` (or
+  `struct ux_<name>` for core chrome) groups `ui_*` widgets (including
+  `struct ui_panel *panel` when present, omitted for `ux_slot_back` canvas
+  views) inside an anonymous `struct { ... } ui;` member, separating retained
+  widgets from view-local state (`selected`, toggles, block handles).
 - **Section cadence**: Use 80-column dashed banners
   ([`style.md`](../docs/style.md)) in order: `static` forward declarations ->
-  `state` -> `init / free` -> `show / hide` -> `update` -> `event` -> `render`
+  `state` -> `init / free` -> `show / hide` -> `sync` -> `event` -> `render`
   / `elem`.
 
 ### 2. Retained DSL Composition & Lifecycle
@@ -191,29 +191,31 @@ See [`ux_rail.c`](ux/ux_rail.c) for single-file chrome views and
   automatically (`ui_layout_focus_cycle()`); `ui_node_visible(&panel->layout,
   block, visible)` and `ui_section()` hide/show subtrees, update layout dirty
   state, and clear focus/capture on hidden nodes.
-- **Teardown**: `ux_<name>_free(void *state)` frees any standalone overlays
-  (`ui_dialog_free()`, `ui_file_dialog_free()`), calls `ui_panel_free(panel)`
-  (which frees all widgets and `ui_scroll`s in `panel->layout` via
-  `ui_layout_free_widgets()`), and calls `mem_free(state)`. For `ux_slot_back`
-  views owning a `ui_layout_tree` without a panel, call `ui_layout_free_widgets()`
-  then `ui_layout_tree_free()`.
+- **Teardown**: `fn.free(void *state)` frees any standalone overlays
+  (`ui_modal_free()`, `ui_dialog_free()`, `ui_file_dialog_free()`), calls
+  `ui_panel_free(panel)` (which frees all widgets and `ui_scroll`s in
+  `panel->layout` via `ui_layout_free_widgets()`), and calls `mem_free(state)`.
+  For `ux_slot_back` views owning a `ui_layout_tree` without a panel, call
+  `ui_layout_free_widgets()` then `ui_layout_tree_free()`.
 - **Show / hide contract**:
   - `ux_show(view)` shows `state->panel`, calls `fn.show()`, and fills the first
     empty bit of `state->slots` (evicting the lowest-set bit slot via
     `old->fn.hide` + `ui_panel_hide`). `ux_show_slot(view, slot)` pins `view` to
     a specific `slot` bit. `ux_hide(view)` runs `fn.hide` -> `ui_panel_hide` ->
     clears the slot.
-  - `.fn.hide()` closes transient view-owned popups/modals (`ui_menu_close_popup()`,
-    `ui_dialog_close()`, `ui_file_dialog_close()`) and clears `ui_tooltip_unset()`.
+  - `ui_panel_hide()` automatically closes panel-owned menus and color popups;
+    `.fn.hide()` closes transient view-owned dialogs/popups
+    (`ui_dialog_close()`, `ui_file_dialog_close()`) and clears `ui_tooltip_unset()`.
 
-### 3. Update, Styles, & Events
+### 3. Sync, Styles, & Events
 
 - **Adhere to `docs/visual.md`**: Never hardcode per-view RGB colors or
   LLM UI smells (monospace eyebrows, pulsing badges, cardception, emojis,
   marketing copy). Reference `ui_st` tokens and widget variants.
-- **Data binding**: Keep `render()` declarative and sync model state into
-  retained widgets inside `ux_<name>_update()` helpers called from `show()` and
-  state-mutating `event()` handlers.
+- **Data binding**: Keep `render()` declarative and flush model/topic state into
+  retained widgets inside `.fn.sync(state, dirty)` driven by `.topics` (flushed
+  lazily on `ux_show_arg()`, `ux_show_slot()`, active `event()`/`render()`, and
+  `ux_sync_view()`).
 - **Panel & overlay isolation**: `ux_event()` skips blocked panels during
   modals/popups, calls `ui_panel_event()` (which handles close X, `Tab` cycling,
   and `ui_layout_hover_tooltip()`), runs `fn.event()`, and swallows remaining

@@ -81,19 +81,21 @@ struct ui_list_rebuild_guard
     struct ui_list *list;
     uint64_t sel_id;
     unit scroll_y;
+    bool keep_scroll;
     bool done;
 };
 
-struct ui_list_rebuild_guard ui_list_rebuild_begin(struct ui_list *, uint64_t sel_id);
+struct ui_list_rebuild_guard ui_list_rebuild_begin(
+        struct ui_list *, uint64_t sel_id, bool keep_scroll);
 void ui_list_rebuild_end(struct ui_list_rebuild_guard *);
 
-#define ui_list_rebuild_impl(list_, sel_id_, ug)                             \
+#define ui_list_rebuild_impl(list_, sel_id_, keep_scroll_, ug)               \
     for (locus_cleanup(ui_list_rebuild_end) struct ui_list_rebuild_guard ug = \
-             ui_list_rebuild_begin((list_), (sel_id_));                      \
+             ui_list_rebuild_begin((list_), (sel_id_), (keep_scroll_));      \
          !ug.done; ug.done = true)
 
-#define ui_list_rebuild(list, sel_id) \
-    ui_list_rebuild_impl((list), (sel_id), locus_unique(ui_list_rb))
+#define ui_list_rebuild(list, sel_id, keep_scroll) \
+    ui_list_rebuild_impl((list), (sel_id), (keep_scroll), locus_unique(ui_list_rb))
 
 uint64_t ui_list_event(struct ui_list *);
 void ui_list_render(struct ui_list *);

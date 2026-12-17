@@ -5,7 +5,6 @@
 
 
 static void ux_rail_free(void *);
-static void ux_rail_sync(void *, uint32_t dirty);
 static void ux_rail_event(void *);
 static void ux_rail_layout(void *, struct rect area);
 

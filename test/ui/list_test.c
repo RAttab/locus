@@ -686,16 +686,29 @@ static void t_list_rebuild_guard(void)
     ui_scroll_to(&list.scroll, 0, 80);
     expect_eq(list.scroll.y.off, 80);
 
-    // Rebuilding with sel_id present restores selection and scroll offset.
-    ui_list_rebuild(&list, 12) {
+    // Rebuilding with keep_scroll=true restores selection and scroll offset.
+    ui_list_rebuild(&list, 12, true) {
         for (uint64_t i = 1; i <= 20; ++i)
             strbuf_setf(ui_list_add(&list, i), "rebuilt-%lu", i);
     }
     expect_eq(ui_list_selected(&list), 12);
     expect_eq(list.scroll.y.off, 80);
 
+    // Rebuilding with keep_scroll=false scrolls newly added/selected bottom item into view.
+    ui_scroll_to(&list.scroll, 0, 0);
+    expect_eq(list.scroll.y.off, 0);
+    ui_list_rebuild(&list, 25, false) {
+        for (uint64_t i = 1; i <= 25; ++i)
+            strbuf_setf(ui_list_add(&list, i), "grown-%lu", i);
+    }
+    expect_eq(ui_list_selected(&list), 25);
+    unit sel_y = 24 * list.row_h;
+    expect_gt(list.scroll.y.off, 0);
+    expect_le(list.scroll.y.off, sel_y);
+    expect_ge(list.scroll.y.off + list.scroll.y.view, sel_y + list.row_h);
+
     // Rebuilding with fewer items clamps scroll offset; absent sel_id deselects.
-    ui_list_rebuild(&list, 999) {
+    ui_list_rebuild(&list, 999, true) {
         for (uint64_t i = 1; i <= 6; ++i) {
             strbuf_setf(ui_list_add(&list, i), "short-%lu", i);
             if (i == 5) break;
@@ -707,7 +720,7 @@ static void t_list_rebuild_guard(void)
 
     // sel_id == 0 deselects even if items exist.
     expect(ui_list_select(&list, 3));
-    ui_list_rebuild(&list, 0) {
+    ui_list_rebuild(&list, 0, true) {
         strbuf_set_cstr(ui_list_add(&list, 3), "kept");
     }
     expect_eq(ui_list_selected(&list), 0);

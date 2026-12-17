@@ -148,6 +148,11 @@ inline float f32_pos_or(float x, float fallback)
     return f32_is_pos(x) ? x : fallback;
 }
 
+inline double f64_pos_or(double x, double fallback)
+{
+    return f64_is_pos(x) ? x : fallback;
+}
+
 inline bool f64_all_finite_n(const double *vals, size_t n)
 {
     for (size_t i = 0; i < n; ++i)

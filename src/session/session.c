@@ -111,14 +111,71 @@ static void session_load_cfg(void)
     }
 }
 
-static bool session_save_cfg(void)
+static bool session_save_cfg_forms(struct str presets_form, struct str layers_form)
 {
     locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
     if (!session_resolve_cfg_path(&cfg_path)) return true;
 
     struct str path = strbuf_str(&cfg_path);
-    return map_preset_cfg_save(&sess.presets, path)
-        && map_layer_cfg_save(&sess.default_layers, path);
+    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
+    if (!config_resolve_path(&path, &resolved)) return false;
+    if (!path_is_valid(path)) {
+        err("invalid config path");
+        return false;
+    }
+
+    bool exists = false;
+    if (!file_stat_regular(path, &exists)) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf mid_buf = {0};
+    locus_cleanup(strbuf_free) struct strbuf final_buf = {0};
+    if (!exists) {
+        if (!config_splice_form_mem(
+                    path, str_nil(), str_lit("map-presets"), presets_form, &mid_buf) ||
+            !config_splice_form_mem(
+                    path, strbuf_str(&mid_buf), str_lit("default-layers"), layers_form, &final_buf))
+        {
+            return false;
+        }
+        if (!final_buf.len) return true;
+
+        struct str parent = path_parent(path);
+        if (!dir_create_all(parent)) {
+            errf_errno("unable to create config directory '%.*s'", str_fmt(parent));
+            return false;
+        }
+    }
+    else {
+        struct mfile mf = {0};
+        if (!mfile_open_opt(path, true, &mf)) {
+            errf_errno("unable to open config '%.*s'", str_fmt(path));
+            return false;
+        }
+
+        struct str cur = mfile_str(mf);
+        bool ok = config_splice_form_mem(path, cur, str_lit("map-presets"), presets_form, &mid_buf) &&
+            config_splice_form_mem(
+                    path, strbuf_str(&mid_buf), str_lit("default-layers"), layers_form, &final_buf);
+        bool unchanged = ok && str_eq(cur, strbuf_str(&final_buf));
+        mfile_close(&mf);
+        if (!ok) return false;
+        if (unchanged) return true;
+    }
+
+    if (!file_write_atomic(path, final_buf.str, final_buf.len, true)) {
+        errf_errno("unable to write config '%.*s'", str_fmt(path));
+        return false;
+    }
+    return true;
+}
+
+static bool session_save_cfg(void)
+{
+    locus_cleanup(strbuf_free) struct strbuf presets_form = {0};
+    locus_cleanup(strbuf_free) struct strbuf layers_form = {0};
+    if (!map_preset_cfg_save_mem(&sess.presets, &presets_form)) return false;
+    if (!map_layer_cfg_save_mem(&sess.default_layers, &layers_form)) return false;
+    return session_save_cfg_forms(strbuf_str(&presets_form), strbuf_str(&layers_form));
 }
 
 static struct map *session_alloc_default_map(void)
@@ -135,6 +192,8 @@ static struct map *session_alloc_default_map(void)
 
 static void session_apply_reset_map(struct map *owned, bool emit_change)
 {
+    if (owned && owned == sess.map) return;
+
     struct map *next_map = owned ? owned : session_alloc_default_map();
     assert(map_validate(next_map));
 
@@ -340,15 +399,27 @@ bool session_apply_prefs(
         const struct map_preset_cfg *presets, const map_layer_def_arr *default_layers)
 {
     assert(sess.init);
-    if (presets) map_preset_cfg_copy(&sess.presets, presets);
-    if (default_layers) {
-        map_layer_def_arr_copy(&sess.default_layers, default_layers);
-        if (sess.map)
-            map_layer_def_arr_copy(&sess.map->default_layers, &sess.default_layers);
-    }
-    bool ok = session_save_cfg();
+    if (!presets || !default_layers) return false;
+
+    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr norm_layers = {0};
+    map_layer_def_arr_copy(&norm_layers, default_layers);
+
+    locus_cleanup(strbuf_free) struct strbuf presets_form = {0};
+    locus_cleanup(strbuf_free) struct strbuf layers_form = {0};
+    if (!map_preset_cfg_save_mem(presets, &presets_form)) return false;
+    if (!map_layer_cfg_save_mem(&norm_layers, &layers_form)) return false;
+    if (!session_save_cfg_forms(strbuf_str(&presets_form), strbuf_str(&layers_form)))
+        return false;
+
+    map_preset_cfg_copy(&sess.presets, presets);
+    map_layer_def_arr_free(&sess.default_layers);
+    sess.default_layers = norm_layers;
+    norm_layers = (map_layer_def_arr) {0};
+    if (sess.map)
+        map_layer_def_arr_copy(&sess.map->default_layers, &sess.default_layers);
+
     session_emit(session_topic_presets);
-    return ok;
+    return true;
 }
 
 
@@ -454,7 +525,8 @@ void session_set_canvas_rect(struct rect area)
 struct pt session_screen_to_world(struct pos p)
 {
     struct rect area = sess.canvas_rect;
-    double s = sess.cam.zoom * session_base_px_per_cell;
+    double zoom = f64_pos_or(sess.cam.zoom, session_default_zoom);
+    double s = zoom * session_base_px_per_cell;
     double cx = (double) area.x + 0.5 * (double) area.w;
     double cy = (double) area.y + 0.5 * (double) area.h;
     return make_pt(
@@ -465,7 +537,8 @@ struct pt session_screen_to_world(struct pos p)
 struct pt session_world_to_screen_pt(struct pt world)
 {
     struct rect area = sess.canvas_rect;
-    double s = sess.cam.zoom * session_base_px_per_cell;
+    double zoom = f64_pos_or(sess.cam.zoom, session_default_zoom);
+    double s = zoom * session_base_px_per_cell;
     double cx = (double) area.x + 0.5 * (double) area.w;
     double cy = (double) area.y + 0.5 * (double) area.h;
     return make_pt(

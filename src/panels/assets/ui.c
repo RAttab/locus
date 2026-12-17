@@ -233,7 +233,7 @@ static void panels_assets_bump_vgen(struct panels_assets *ax)
     if (!ax->viewport_gen) ax->viewport_gen = 1U;
 }
 
-static void panels_assets_rescan(struct panels_assets *)
+static void panels_assets_rescan(void)
 {
     assets_db_scan_async(session_assets_db());
     ux_log(st_info, "assets rescan started");

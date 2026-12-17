@@ -67,7 +67,7 @@ static struct str panels_assets_filter_key_at(
 }
 
 static bool panels_assets_filter_is_fav(
-        const struct panels_assets *, const struct panels_assets_filter_sec *sec, struct str key)
+        const struct panels_assets_filter_sec *sec, struct str key)
 {
     struct assets_db *db = session_assets_db();
     return sec->is_packs
@@ -117,14 +117,13 @@ static bool panels_assets_filter_matches_search(
 }
 
 static void panels_assets_filter_add_row(
-        const struct panels_assets *ax,
         const struct panels_assets_filter_sec *sec,
         struct panels_assets_filter_ui *ui,
         size_t i,
         bool active)
 {
     const struct panels_assets_filter_item *it = &sec->items.v[i];
-    bool fav = panels_assets_filter_is_fav(ax, sec, strbuf_str(&it->key));
+    bool fav = panels_assets_filter_is_fav(sec, strbuf_str(&it->key));
     if (sec->fav_only && !fav) return;
 
     struct strbuf *dst = ui_list_add_opts(
@@ -155,12 +154,11 @@ static bool panels_assets_filter_row_visible(
 }
 
 static void panels_assets_filter_rebuild(
-        const struct panels_assets *ax,
         const struct panels_assets_filter_sec *sec,
         struct panels_assets_filter_ui *ui)
 {
     struct str needle = strbuf_str(&ui->search.buf);
-    ui_list_rebuild(&ui->list, 0) {
+    ui_list_rebuild(&ui->list, 0, true) {
         // When relevant_only is active, pin checked items at the top so an active
         // filter never silently vanishes when the main search or kind changes.
         size_t passes = sec->relevant_only ? 2U : 1U;
@@ -169,14 +167,13 @@ static void panels_assets_filter_rebuild(
                 const struct panels_assets_filter_item *it = &sec->items.v[i];
                 bool active = panels_assets_filter_find_active(sec, strbuf_str(&it->key)) != SIZE_MAX;
                 if (!panels_assets_filter_row_visible(sec, it, needle, active, pass)) continue;
-                panels_assets_filter_add_row(ax, sec, ui, i, active);
+                panels_assets_filter_add_row(sec, ui, i, active);
             }
         }
     }
 }
 
 static void panels_assets_filter_apply_list_filter(
-        const struct panels_assets *ax,
         struct panels_assets_filter_sec *sec,
         struct panels_assets_filter_ui *ui)
 {
@@ -187,7 +184,7 @@ static void panels_assets_filter_apply_list_filter(
         sec->list_filtered = true;
     }
 
-    panels_assets_filter_rebuild(ax, sec, ui);
+    panels_assets_filter_rebuild(sec, ui);
     if (now_filtered) {
         ui_scroll_to(&ui->list.scroll, 0, 0);
     }
@@ -226,10 +223,10 @@ static void panels_assets_filter_clear_active(
         if (reset_selected_only) {
             sec->selected_only = false;
             ui_button_set_checked(&ui->selected, false);
-            panels_assets_filter_apply_list_filter(ax, sec, ui);
+            panels_assets_filter_apply_list_filter(sec, ui);
         }
         else {
-            panels_assets_filter_rebuild(ax, sec, ui);
+            panels_assets_filter_rebuild(sec, ui);
         }
     }
     else {
@@ -270,11 +267,11 @@ static void panels_assets_refresh_relevant(struct panels_assets *ax)
 {
     if (ax->packs.relevant_only) {
         panels_assets_refresh_relevant_sec(ax, &ax->packs);
-        panels_assets_filter_rebuild(ax, &ax->packs, &ax->ui.packs);
+        panels_assets_filter_rebuild(&ax->packs, &ax->ui.packs);
     }
     if (ax->tags_f.relevant_only) {
         panels_assets_refresh_relevant_sec(ax, &ax->tags_f);
-        panels_assets_filter_rebuild(ax, &ax->tags_f, &ax->ui.tags_f);
+        panels_assets_filter_rebuild(&ax->tags_f, &ax->ui.tags_f);
     }
 }
 
@@ -328,7 +325,7 @@ static void panels_assets_sync_packs(struct panels_assets *ax)
     }
 
     panels_assets_filter_prune_active(ax, &ax->packs);
-    panels_assets_filter_rebuild(ax, &ax->packs, &ax->ui.packs);
+    panels_assets_filter_rebuild(&ax->packs, &ax->ui.packs);
     panels_assets_filter_update_header(&ax->packs, &ax->ui.packs);
 }
 
@@ -363,7 +360,7 @@ static void panels_assets_sync_tags(struct panels_assets *ax)
     }
 
     panels_assets_filter_prune_active(ax, &ax->tags_f);
-    panels_assets_filter_rebuild(ax, &ax->tags_f, &ax->ui.tags_f);
+    panels_assets_filter_rebuild(&ax->tags_f, &ax->ui.tags_f);
     panels_assets_filter_update_header(&ax->tags_f, &ax->ui.tags_f);
 }
 
@@ -543,7 +540,7 @@ static void panels_assets_filter_event_toolbar(
         ax->ui_cfg_dirty = true;
     }
     if (filter_changed)
-        panels_assets_filter_apply_list_filter(ax, sec, ui);
+        panels_assets_filter_apply_list_filter(sec, ui);
 
     if (ui_button_event(&ui->clear))
         panels_assets_filter_clear_active(ax, sec, ui, true);
@@ -565,7 +562,7 @@ static void panels_assets_filter_event(
     if (fav_key.len) {
         bool now_fav = panels_assets_filter_toggle_fav(ax, sec, fav_key);
         if (sec->fav_only)
-            panels_assets_filter_rebuild(ax, sec, ui);
+            panels_assets_filter_rebuild(sec, ui);
         else
             ui_list_set_icon_right(&ui->list, fav_hit, now_fav ? icon_star : icon_nil, now_fav);
     }
@@ -583,7 +580,7 @@ static void panels_assets_filter_event(
     else strbuf_arr_erase(&sec->active, found);
 
     if (sec->selected_only)
-        panels_assets_filter_rebuild(ax, sec, ui);
+        panels_assets_filter_rebuild(sec, ui);
     else
         ui_list_set_icon(&ui->list, hit, now_active ? icon_check : icon_nil);
     if (clicked) ui_list_deselect(&ui->list);

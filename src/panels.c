@@ -6,15 +6,6 @@
 #include "panels.h"
 #include "assets.h"
 
-static void panels_map_init(struct ux_view_state *);
-static void panels_scene_init(struct ux_view_state *);
-static void panels_history_init(struct ux_view_state *);
-static void panels_assets_init(struct ux_view_state *);
-static void panels_new_map_init(struct ux_view_state *);
-static void panels_prefs_init(struct ux_view_state *);
-static void panels_showcase_init(struct ux_view_state *);
-static void panels_light_init(struct ux_view_state *);
-
 #include "panels/map/ui.c"
 #include "panels/map/map.c"
 #include "panels/scene/ui.c"
@@ -30,9 +21,10 @@ static void panels_light_init(struct ux_view_state *);
 #include "panels/assets/actions.c"
 #include "panels/assets/assets.c"
 #include "panels/new_map/new_map.c"
-#include "panels/prefs/prefs.c"
+#include "panels/prefs/ui.c"
 #include "panels/prefs/presets.c"
 #include "panels/prefs/layers.c"
+#include "panels/prefs/prefs.c"
 #include "panels/showcase/ui.c"
 #include "panels/showcase/showcase.c"
 #include "panels/light/scene.c"

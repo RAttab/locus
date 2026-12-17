@@ -14,7 +14,7 @@ Write isolated, deterministic, silent-on-pass unit and fuzz tests compiled into 
 | `test/<mod>_test.c` | Top-level unity runner: centralizes `#include`s, shared module helpers, `#include "<mod>/<comp>_test.c"` (alphabetical), and `main()` calling `test_main(argc, argv, suites, array_len(suites))`. |
 | `test/<mod>/<comp>_test.c` | Component suite: **no `#include`s** (except X-macro headers like `utils/vecx_test.h`) and **no `main()`**. |
 | `test/engine_test.c` | White-box exception: `#include "engine.c"` directly to inspect static renderer/event state. |
-| `Makefile` | Lists active module binaries in `TEST ?= utils geom map assets ui engine ux`. |
+| `Makefile` | Lists active module binaries in `TEST ?= utils geom map assets session ui ux panels editor engine`. |
 
 ## Step-by-Step
 

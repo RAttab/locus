@@ -336,7 +336,7 @@ static void panels_assets_libs_refresh(struct panels_assets *ax)
 
 static void panels_assets_libs_on_roots_changed(struct panels_assets *ax)
 {
-    panels_assets_rescan(ax);
+    panels_assets_rescan();
     panels_assets_libs_refresh(ax);
     ax->query_dirty = true;
     ax->packs_dirty = true;
@@ -436,7 +436,7 @@ static void panels_assets_libs_modal_event(struct ui_modal *m)
         ui_modal_close(m);
         return;
     }
-    if (ui_button_event(&ax->ui.libs.rescan)) panels_assets_rescan(ax);
+    if (ui_button_event(&ax->ui.libs.rescan)) panels_assets_rescan();
     if (ui_button_event(&ax->ui.libs.cache_clear)) {
         bool ok = assets_db_thumb_cache_clear(db);
         panels_assets_bump_vgen(ax);

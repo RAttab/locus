@@ -107,6 +107,7 @@ static void ui_slider_enter_edit(struct ui_slider *sl)
     char buf[64];
     ui_slider_fmt(sl, buf, sizeof(buf));
 
+    ui_capture_release(&sl->w);
     sl->editing = true;
     sl->drag = (typeof(sl->drag)) {0};
     sl->edit.w.panel = sl->w.panel;

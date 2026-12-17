@@ -25,6 +25,7 @@ extern bool f64_is_pos(double);
 extern float f32_finite_or(float, float);
 extern double f64_finite_or(double, double);
 extern float f32_pos_or(float, float);
+extern double f64_pos_or(double, double);
 extern bool f64_all_finite_n(const double *, size_t);
 
 

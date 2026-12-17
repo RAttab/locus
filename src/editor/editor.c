@@ -10,19 +10,10 @@
 
 struct editor;
 
-static void editor_view_free(void *);
-static void editor_view_show(void *);
-static void editor_view_hide(void *);
-static void editor_view_sync(void *, uint32_t dirty);
-static void editor_view_event(void *);
-static void editor_view_render(void *, struct rect area);
-static struct rect editor_view_elem(void *, struct str elem);
-static void editor_view_elem_list(void *, ui_id_arr *out);
-
 static void editor_canvas_event(struct editor *);
 static void editor_canvas_render(struct editor *, struct rect area);
 static void editor_blur_free(struct editor *);
-static struct rect editor_canvas_rect(const struct editor *);
+static struct rect editor_canvas_rect(void);
 
 static void editor_tool_panel_init(struct ux_view_state *, struct editor *);
 static void editor_tool_panel_rebuild_slot(struct editor *, enum session_tool);
@@ -179,18 +170,16 @@ static void editor_view_render(void *state, struct rect area)
     editor_canvas_render(ed, area);
 }
 
-static struct rect editor_view_elem(void *state, struct str elem)
+static struct rect editor_view_elem(void *, struct str elem)
 {
-    const struct editor *ed = state;
     if (str_eq(elem, str_lit("canvas")) || str_eq(elem, str_lit("panel")))
-        return editor_canvas_rect(ed);
+        return editor_canvas_rect();
     return rect_nil();
 }
 
-static void editor_view_elem_list(void *state, ui_id_arr *out)
+static void editor_view_elem_list(void *, ui_id_arr *out)
 {
-    const struct editor *ed = state;
-    struct rect r = editor_canvas_rect(ed);
+    struct rect r = editor_canvas_rect();
     if (r.w > 0 && r.h > 0) arr_push(out, "canvas");
 }
 

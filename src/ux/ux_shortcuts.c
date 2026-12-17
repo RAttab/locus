@@ -5,9 +5,7 @@
 
 
 static void ux_shortcuts_modal_event(struct ui_modal *);
-static void ux_shortcuts_modal_free(void);
 static void ux_shortcuts_view_free(void *);
-static void ux_shortcuts_view_show(void *);
 static void ux_shortcuts_view_sync(void *, uint32_t dirty);
 static struct rect ux_shortcuts_elem(void *, struct str elem);
 static void ux_shortcuts_elem_list(void *, ui_id_arr *out);
@@ -60,8 +58,6 @@ struct ux_shortcuts
     struct strbuf last_filter;
     uint32_t last_gen;
 };
-
-static struct ux_shortcuts *ux_shortcuts = nullptr;
 
 
 // -----------------------------------------------------------------------------
@@ -235,7 +231,7 @@ static void ux_shortcuts_rebuild(struct ux_shortcuts *s)
 
 static void ux_shortcuts_modal_event(struct ui_modal *m)
 {
-    struct ux_shortcuts *s = ux_shortcuts;
+    struct ux_shortcuts *s = ux_state(ux_view_shortcuts);
     assert(s && &s->modal == m);
 
     if (ui_button_event(&s->ui.close)) {
@@ -281,10 +277,47 @@ static void ux_shortcuts_build_layout(struct ux_shortcuts *s)
     }
 }
 
-static void ux_shortcuts_modal_init(void)
+static void ux_shortcuts_view_show(void *state)
 {
-    ux_shortcuts_modal_free();
+    struct ux_shortcuts *s = state;
+    if (!s) return;
 
+    s->active_len = ui_scope_active_stack(s->active_scopes, array_len(s->active_scopes));
+    const struct ui_panel *pp = s->modal.prev_focus.panel;
+    if (pp && pp->visible && pp->scope != ui_scope_nil &&
+        s->active_len < array_len(s->active_scopes))
+    {
+        const struct ui_scope_info *sp = ui_scope_info(pp->scope);
+        if (sp && sp->kind == ui_scope_kind_panel &&
+            !ux_shortcuts_scope_is_active(s, pp->scope))
+        {
+            s->active_scopes[s->active_len++] = pp->scope;
+        }
+    }
+
+    ui_input_clear(&s->ui.filter);
+    ui_tabs_select(&s->ui.tabs, ux_shortcuts_tab_all);
+    ui_table_deselect(&s->ui.table);
+    ui_scroll_to(&s->ui.table.scroll, 0, 0);
+
+    ux_shortcuts_rebuild(s);
+    ui_input_focus(&s->ui.filter);
+}
+
+bool ux_shortcuts_is_open(void)
+{
+    if (!ux_view_exists(ux_view_shortcuts)) return false;
+    const struct ux_shortcuts *s = ux_state(ux_view_shortcuts);
+    return ui_modal_is_open(&s->modal);
+}
+
+
+// -----------------------------------------------------------------------------
+// view
+// -----------------------------------------------------------------------------
+
+void ux_shortcuts_init(struct ux_view_state *state)
+{
     struct ux_shortcuts *s = mem_alloc_t(s);
     *s = (struct ux_shortcuts) {
         .modal = ui_modal(
@@ -316,66 +349,12 @@ static void ux_shortcuts_modal_init(void)
     ui_tabs_select(&s->ui.tabs, ux_shortcuts_tab_all);
 
     ux_shortcuts_build_layout(s);
-    ux_shortcuts = s;
-}
 
-static void ux_shortcuts_modal_free(void)
-{
-    struct ux_shortcuts *s = ux_shortcuts;
-    if (!s) return;
-    ux_shortcuts = nullptr;
-
-    ui_modal_free(&s->modal);
-    arr_free(&s->conflicts);
-    strbuf_free(&s->last_filter);
-    mem_free(s);
-}
-
-static void ux_shortcuts_view_show(void *)
-{
-    struct ux_shortcuts *s = ux_shortcuts;
-    if (!s) return;
-
-    s->active_len = ui_scope_active_stack(s->active_scopes, array_len(s->active_scopes));
-    const struct ui_panel *pp = s->modal.prev_focus.panel;
-    if (pp && pp->visible && pp->scope != ui_scope_nil &&
-        s->active_len < array_len(s->active_scopes))
-    {
-        const struct ui_scope_info *sp = ui_scope_info(pp->scope);
-        if (sp && sp->kind == ui_scope_kind_panel &&
-            !ux_shortcuts_scope_is_active(s, pp->scope))
-        {
-            s->active_scopes[s->active_len++] = pp->scope;
-        }
-    }
-
-    ui_input_clear(&s->ui.filter);
-    ui_tabs_select(&s->ui.tabs, ux_shortcuts_tab_all);
-    ui_table_deselect(&s->ui.table);
-    ui_scroll_to(&s->ui.table.scroll, 0, 0);
-
-    ux_shortcuts_rebuild(s);
-    ui_input_focus(&s->ui.filter);
-}
-
-bool ux_shortcuts_is_open(void)
-{
-    return ux_shortcuts && ui_modal_is_open(&ux_shortcuts->modal);
-}
-
-
-// -----------------------------------------------------------------------------
-// view
-// -----------------------------------------------------------------------------
-
-void ux_shortcuts_init(struct ux_view_state *state)
-{
-    ux_shortcuts_modal_init();
     *state = (struct ux_view_state) {
-        .state = ux_shortcuts,
+        .state = s,
         .view = ux_view_shortcuts,
         .topics = ux_topic_cmds,
-        .modal = &ux_shortcuts->modal,
+        .modal = &s->modal,
         .fn = {
             .free = ux_shortcuts_view_free,
             .show = ux_shortcuts_view_show,
@@ -386,14 +365,19 @@ void ux_shortcuts_init(struct ux_view_state *state)
     };
 }
 
-static void ux_shortcuts_view_free(void *)
+static void ux_shortcuts_view_free(void *state)
 {
-    ux_shortcuts_modal_free();
+    struct ux_shortcuts *s = state;
+    ui_modal_free(&s->modal);
+    arr_free(&s->conflicts);
+    strbuf_free(&s->last_filter);
+    mem_free(s);
 }
 
 static void ux_shortcuts_view_sync(void *state, uint32_t dirty)
 {
     struct ux_shortcuts *s = state;
+    if (s->last_gen == ui_cmd_gen()) return;
     if ((dirty & ux_topic_cmds) && ui_modal_is_open(&s->modal)) {
         ui_scroll_to(&s->ui.table.scroll, 0, 0);
         ux_shortcuts_rebuild(s);

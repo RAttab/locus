@@ -350,6 +350,15 @@ static void t_modals_prefs(void)
     expect_eq(nm_sum->s, &ui_st.label.error);
     panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset_cancel");
 
+    // Reopening New Map after Cancel with a previous save_err clears stale error cleanly.
+    panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset_save_as");
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    expect_eq(nm_sum->s, &ui_st.label.error);
+    panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_cancel");
+    panels_test_press_key('n', ev_mods_ctrl);
+    engine_step();
+    expect_ne(nm_sum->s, &ui_st.label.error);
+
     panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_mode_print");
     modals_replace_input(ux_view_new_map, "new_map_margin", "0.5");
     panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_paper");
@@ -362,6 +371,48 @@ static void t_modals_prefs(void)
     expect(ui_input_get_f64(nm_m, &mval));
     expect_gt(mval, 0.1);
     panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_cancel");
+
+    // Overflowing prefs_presets_list and prefs_layers_list scroll added/moved items into view.
+    ux_show_arg(ux_view_prefs, ux_prefs_tab_presets);
+    engine_step();
+    struct ui_panel *pp3 = ui_focus_panel();
+    require_not_null(pp3);
+    struct ui_list *pl3 = (struct ui_list *) ui_layout_find_id(&pp3->layout, str_lit("prefs_presets_list"));
+    struct ui_list *ll3 = (struct ui_list *) ui_layout_find_id(&pp3->layout, str_lit("prefs_layers_list"));
+    require_not_null(pl3);
+    require_not_null(ll3);
+
+    for (int i = 0; i < 10; ++i)
+        panels_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_preset_add");
+    expect_gt(ui_scroll_max_y(&pl3->scroll), 0);
+    ui_scroll_to(&pl3->scroll, 0, ui_scroll_max_y(&pl3->scroll));
+    expect_gt(pl3->scroll.y.off, 0);
+    panels_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_preset_add");
+    size_t sel_p_row = SIZE_MAX;
+    for (size_t i = 0; i < pl3->entries.len; ++i) {
+        if (pl3->entries.v[i].user == ui_list_selected(pl3)) { sel_p_row = i; break; }
+    }
+    require(sel_p_row != SIZE_MAX);
+    unit py = (unit) sel_p_row * pl3->row_h;
+    expect_le(pl3->scroll.y.off, py);
+    expect_ge(pl3->scroll.y.off + pl3->scroll.y.view, py + pl3->row_h);
+
+    panels_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_tab_layers");
+    for (int i = 0; i < 12; ++i)
+        panels_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_add");
+    expect_gt(ui_scroll_max_y(&ll3->scroll), 0);
+    // Top-most layer is currently selected (row 0); scroll to bottom, then move down until off-screen.
+    ui_scroll_to(&ll3->scroll, 0, ui_scroll_max_y(&ll3->scroll));
+    panels_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_down");
+    size_t sel_l_row = SIZE_MAX;
+    for (size_t i = 0; i < ll3->entries.len; ++i) {
+        if (ll3->entries.v[i].user == ui_list_selected(ll3)) { sel_l_row = i; break; }
+    }
+    require(sel_l_row != SIZE_MAX);
+    unit ly = (unit) sel_l_row * ll3->row_h;
+    expect_le(ll3->scroll.y.off, ly);
+    expect_ge(ll3->scroll.y.off + ll3->scroll.y.view, ly + ll3->row_h);
+    panels_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_cancel");
 
     panels_test_end();
 }

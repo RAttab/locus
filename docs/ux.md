@@ -3,8 +3,9 @@
 Target user experience, workspace chrome, panel layout, and input grammar for
 the Locus map editor. Visual styling adheres strictly to
 [`docs/visual.md`](visual.md); domain semantics live in
-[`docs/project.md`](project.md); current `src/ux/` implementation details live
-in [`src/ux.md`](../src/ux.md).
+[`docs/project.md`](project.md); current implementation details live in
+[`src/ux.md`](../src/ux.md), [`src/panels.md`](../src/panels.md), and
+[`src/editor.md`](../src/editor.md).
 
 ## Ergonomic Principles
 
@@ -76,7 +77,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
   immediately right of the Left Rail. Clicking the active rail button or
   pressing the drawer collapse shortcut hides it to maximize canvas view.
 - **Right Assets Drawer (`~300–360px` wide, resizable left edge, full height)**:
-  Implemented by `ux_assets`. Auto-filters to the active tool's required asset
+  Implemented by `panels/assets` (`ux_view_assets`). Auto-filters to the active tool's required asset
   kind (`floor` for Brush/Level background/Area floor, `wall` for Wall/Area
   wall, `path` for Path/Area path, `portal` for Portal, `object` for
   Object/Area scatter, `light` for Lighting, plus `Prefabs`) and persists

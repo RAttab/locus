@@ -39,7 +39,7 @@ static void panels_history_sync_bookmarks(struct panels_history *hi, const struc
         }
     }
 
-    ui_list_rebuild(&hi->ui.bookmarks, sel_id) {
+    ui_list_rebuild(&hi->ui.bookmarks, sel_id, true) {
         for (size_t i = 0; i < count; ++i) {
             struct hist_bookmark bm = {0};
             if (!hist_bookmark_at(h, i, &bm)) continue;

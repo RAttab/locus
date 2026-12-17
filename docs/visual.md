@@ -17,7 +17,7 @@ lighting remain the visual focus.
   no information, cut it.
 - **No per-view style overrides**: Views reference shared presets and tokens in
   `ui_st` ([`src/ui/ui_style.c`](../src/ui/ui_style.c)); never hardcode ad-hoc
-  RGBA literals for UI chrome in `src/ux/` (map-canvas scene overlays such as
+  RGBA literals for UI chrome in `src/{ux,panels,editor}/` (map-canvas scene overlays such as
   visibility polygons, light sources, and torch markers in `panels/light/light.c` are
   scene artwork rather than UI chrome).
 

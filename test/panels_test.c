@@ -56,6 +56,19 @@ static void panels_mock_editor_event(void *state)
         ux_workspace_set_tool((enum session_tool) (cmd - ux_cmd_tool_select), false);
         return;
     }
+    if (cmd >= ux_cmd_layer_slot_1 && cmd <= ux_cmd_layer_slot_0) {
+        uint8_t slot = (uint8_t) (cmd - ux_cmd_layer_slot_1 + 1U);
+        const struct map_level *lvl = map_active_level_c(session_map());
+        if (lvl) {
+            for (size_t i = 0; i < lvl->layers.len; ++i) {
+                if (lvl->layers.v[i].slot == slot) {
+                    (void) session_set_active_layer(lvl->layers.v[i].id);
+                    break;
+                }
+            }
+        }
+        return;
+    }
     switch (cmd)
     {
     case ux_cmd_view_map:         { ux_workspace_toggle_left(ux_view_map); return; }

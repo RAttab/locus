@@ -1,6 +1,6 @@
 ---
 name: new-view
-description: Scaffolds and registers a concrete UX view in src/ux/ following Locus's slot, retained ui_layout DSL, focus, and element-lookup contracts. Use when adding a new application view or panel and writing ux_test coverage.
+description: Scaffolds and registers a concrete UX view in src/panels/ (or core chrome in src/ux/) following Locus's slot, retained ui_layout DSL, focus, and element-lookup contracts. Use when adding a new application view or panel and writing panels_test or ux_test coverage.
 ---
 
 # New View
@@ -26,8 +26,8 @@ Implement standalone drawers/modals in `src/panels/<name>/` (e.g., `src/panels/s
 
 1. Add `ux_view_<name>` before `ux_view_len` in `enum ux_view` (`src/ux/ux.h`).
 2. Add its string name in `ux_view_str()` (`src/ux/ux.c`); `ux_view_parse()` scans `1..ux_view_len - 1` automatically.
-3. Declare `void panels_<name>_init(struct ux_view_state *);` in `src/panels/panels.h` (or `void ux_<name>_init(...)` in `src/ux/ux.h` for core chrome).
-4. `#include` the file(s) (`ui.c`, cohesive feature `.c` files, and `<name>.c`) in `src/panels.c` (or `src/ux.c` for core chrome) and register via `panels_<name>_init` / `ux_register()` in `panels_register()` (or `ux_init()`).
+3. Define `static void panels_<name>_init(struct ux_view_state *);` in `src/panels/<name>/<name>.c` (or declare `void ux_<name>_init(...)` in `src/ux/ux.h` for core chrome).
+4. `#include` the file(s) (`ui.c`, cohesive feature `.c` files, and `<name>.c`) in `src/panels.c` (or `src/ux.c` for core chrome) and add `panels_<name>_init` to `panels_register()` (or call `ux_register()` in `ux_init()`).
 
 ### 2. Author `src/panels/<name>/<name>.c` (or `src/ux/ux_<name>.c`)
 
@@ -44,7 +44,7 @@ Keep all `#include`s out of submodules (managed in `src/panels.{h,c}` or `src/ux
 5. **Teardown & `.fn.elem`**: Free standalone overlays (`ui_modal_free()`, `ui_dialog_free()`, `ui_file_dialog_free()`) if any, then call `ui_panel_free(ex->ui.panel)` and `mem_free(ex)`. Only implement `.fn.elem` when exposing custom non-widget sub-rects:
 
 ```c
-struct ux_example
+struct panels_example
 {
     struct
     {
@@ -56,13 +56,13 @@ struct ux_example
     uint64_t selected;
 };
 
-void ux_example_init(struct ux_view_state *state)
+static void panels_example_init(struct ux_view_state *state)
 {
-    struct ui_panel *panel = ui_panel_alloc_title(
-            make_dim(300, 0), "Example");
+    struct ui_panel *panel = ux_drawer_alloc(
+            "Example", ui_panel_edge_left, 300, 240, 420);
 
-    struct ux_example *ex = mem_alloc_t(ex);
-    *ex = (struct ux_example) {
+    struct panels_example *ex = mem_alloc_t(ex);
+    *ex = (struct panels_example) {
         .ui = {
             .panel = panel,
             .name = ui_input(.placeholder = "Name", .max_len = 24, .id = "name"),
@@ -81,16 +81,19 @@ void ux_example_init(struct ux_view_state *state)
         .state = ex,
         .view = ux_view_example,
         .slots = ux_slot_right,
+        .topics = session_topic_map_meta,
         .panel = panel,
         .fn = {
-            .free = ux_example_free,
-            .show = ux_example_show,
-            .hide = ux_example_hide,
-            .event = ux_example_event,
+            .free = panels_example_free,
+            .show = panels_example_show,
+            .hide = panels_example_hide,
+            .sync = panels_example_sync,
+            .event = panels_example_event,
         },
     };
 }
 ```
+And add `panels_example_init` to `panels_register()` in `src/panels.c`.
 
 ### 3. Add Coverage & Update Docs
 

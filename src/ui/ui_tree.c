@@ -248,15 +248,20 @@ ui_tree_node ui_tree_select(struct ui_tree *tree, uint64_t user)
     struct ui_tree_node *node = &tree->nodes.v[index];
     tree->selected = user;
 
+    bool opened = false;
     while (true) {
-        if (!node->leaf) {
+        if (!node->leaf && !node->open) {
             node->open = true;
             tree->open = hset_put(tree->open, node->user);
+            opened = true;
         }
 
         if (node->parent == ui_tree_node_nil) break;
         node = &tree->nodes.v[node->parent];
     }
+
+    if (opened && tree->w.w > 0 && tree->w.h > 0)
+        ui_tree_sync_scroll(tree);
 
     if (tree->scroll.y.view > 0) {
         size_t row = ui_tree_row_of(tree, index);
@@ -342,7 +347,8 @@ struct strbuf *ui_tree_add(
     return ui_tree_add_opts(tree, parent, user, (struct ui_tree_add_opts) {0});
 }
 
-struct ui_tree_rebuild_guard ui_tree_rebuild_begin(struct ui_tree *tree, uint64_t sel_id)
+struct ui_tree_rebuild_guard ui_tree_rebuild_begin(
+        struct ui_tree *tree, uint64_t sel_id, bool keep_scroll)
 {
     assert(tree);
     unit scroll_y = tree->scroll.y.off;
@@ -351,6 +357,7 @@ struct ui_tree_rebuild_guard ui_tree_rebuild_begin(struct ui_tree *tree, uint64_
         .tree = tree,
         .sel_id = sel_id,
         .scroll_y = scroll_y,
+        .keep_scroll = keep_scroll,
     };
 }
 
@@ -359,10 +366,13 @@ void ui_tree_rebuild_end(struct ui_tree_rebuild_guard *g)
     if (!g || !g->tree) return;
     struct ui_tree *tree = g->tree;
     g->tree = nullptr;
+
+    ui_tree_sync_scroll(tree);
     if (g->sel_id) (void) ui_tree_select(tree, g->sel_id);
     else ui_tree_deselect(tree);
-    ui_tree_sync_scroll(tree);
-    ui_scroll_to(&tree->scroll, tree->scroll.x.off, g->scroll_y);
+
+    if (g->keep_scroll)
+        ui_scroll_to(&tree->scroll, tree->scroll.x.off, g->scroll_y);
 }
 
 

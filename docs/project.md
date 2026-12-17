@@ -182,10 +182,12 @@ search, companion links, sharded WebP cache, GPU LRU), `engine` (GLFW +
 headless EGL, OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target`
 FBOs, GPU 2D HDR `render_light` shadows/AO, hybrid raster/SDF FreeType atlas,
 embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
-widgets, overlays, scoped command/keybinding engine), and `ux` (slot manager,
-`cmds.toml` manifest, `?` shortcut modal, workspace chrome (`ux_rail`,
-`ux_status`), `ux_editor` canvas/modals, `ux_map`/`ux_scene`/`ux_history`
-drawers, `ux_assets` browser with per-tool filter profiles, `ux_light` sandbox,
-`ux_script` automation). Next stages implement curves, areas, terrain brush,
-props/text, level lighting, persistence, and print export (see
-[`docs/todo.md`](todo.md)).
+widgets, overlays, scoped command/keybinding engine), `session` (headless
+workspace state hub, topic notifications, camera/pick/preset management),
+`ux` (slot manager, `cmds.toml` manifest, `?` shortcut modal, workspace chrome
+`ux_rail`/`ux_status`, `ux_workspace` coordination, `ux_script` automation),
+`panels` (`map`/`scene`/`history` drawers, `assets` browser with per-tool filter
+profiles, `new_map`/`prefs` modals, `showcase`, `light` sandbox), and `editor`
+(map canvas, shared left tool-options drawer, modular `editor_tool_ops`).
+Next stages implement curves, areas, terrain brush, props/text, level lighting,
+persistence, and print export (see [`docs/todo.md`](todo.md)).

@@ -42,6 +42,8 @@ bool ui_overlay_active(void);
 bool ui_overlay_has(const void *ctx);
 bool ui_overlay_has_modal(void);
 bool ui_overlay_blocks_panel(const struct ui_panel *panel);
+size_t ui_overlay_count(void);
+const void *ui_overlay_at(size_t idx);
 
 void ui_overlay_event(void);
 void ui_overlay_render(void);

@@ -12,16 +12,16 @@ constexpr unit editor_tool_default_w = 250;
 constexpr unit editor_tool_min_w     = 200;
 constexpr unit editor_tool_max_w     = 420;
 
-static const char *const editor_tool_prefixes[session_tool_len] = {
-    [session_tool_select] = "select.",
-    [session_tool_area]   = "area.",
-    [session_tool_brush]  = "brush.",
-    [session_tool_path]   = "path.",
-    [session_tool_wall]   = "wall.",
-    [session_tool_portal] = "portal.",
-    [session_tool_object] = "object.",
-    [session_tool_text]   = "text.",
-    [session_tool_light]  = "light.",
+static const struct str editor_tool_prefixes[session_tool_len] = {
+    [session_tool_select] = str_lit("select."),
+    [session_tool_area]   = str_lit("area."),
+    [session_tool_brush]  = str_lit("brush."),
+    [session_tool_path]   = str_lit("path."),
+    [session_tool_wall]   = str_lit("wall."),
+    [session_tool_portal] = str_lit("portal."),
+    [session_tool_object] = str_lit("object."),
+    [session_tool_text]   = str_lit("text."),
+    [session_tool_light]  = str_lit("light."),
 };
 
 struct editor_tool_panel
@@ -86,15 +86,14 @@ static struct rect editor_tool_panel_elem(void *state, struct str elem)
     struct editor_tool_panel *tl = state;
     enum session_tool active = session_tool();
 
-    if (!memchr(elem.str, '.', elem.len)) {
+    if (!str_has_char(elem, '.')) {
         char buf[128] = {0};
-        const char *pfx = editor_tool_prefixes[active];
-        size_t pfx_len = strlen(pfx);
-        if (pfx_len + elem.len < sizeof(buf)) {
-            memcpy(buf, pfx, pfx_len);
-            memcpy(buf + pfx_len, elem.str, elem.len);
+        struct str pfx = editor_tool_prefixes[active];
+        if (elem.len <= sizeof(buf) - pfx.len) {
+            memcpy(buf, pfx.str, pfx.len);
+            memcpy(buf + pfx.len, elem.str, elem.len);
             struct rect r = ui_layout_elem_rect(
-                    &tl->panel->layout, make_str_cstr_n(buf, pfx_len + elem.len));
+                    &tl->panel->layout, make_str(buf, pfx.len + elem.len));
             if (!rect_is_nil(r)) return r;
         }
     }
@@ -140,7 +139,7 @@ static void editor_tool_panel_init(struct ux_view_state *state, struct editor *e
         for (size_t i = 0; i < session_tool_len; ++i) {
             ui_col(.w = ui_grow(1), .gap = ui_gap_sm,
                    .hidden = (i != active),
-                   .id_prefix = editor_tool_prefixes[i],
+                   .id_prefix = editor_tool_prefixes[i].str,
                    .handle = &ed->tool_nodes[i])
             {
                 struct editor_tool_slot *slot = &ed->tools[i];

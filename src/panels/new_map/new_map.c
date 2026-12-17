@@ -370,7 +370,6 @@ static void panels_new_map_build_layout(struct panels_new_map *nm)
 static void panels_new_map_free(void *state)
 {
     struct panels_new_map *nm = state;
-    ux_grid_form_free(&nm->form);
     ui_modal_free(&nm->modal);
     mem_free(nm);
 }
@@ -378,6 +377,7 @@ static void panels_new_map_free(void *state)
 static void panels_new_map_show(void *state)
 {
     struct panels_new_map *nm = state;
+    nm->save_err = nullptr;
 
     locus_cleanup(map_preset_def_free) struct map_preset_def def =
         map_preset_cfg_resolve_default(session_presets());

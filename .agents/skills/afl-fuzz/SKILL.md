@@ -21,7 +21,7 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
    ```sh
    make fuzz-list
    ```
-3. **Build instrumented binaries** (`build/afl/test/{utils,geom,map,assets,ui,engine,ux}`):
+3. **Build instrumented binaries** (`build/afl/test/{utils,geom,map,assets,session,ui,ux,panels,editor,engine}`):
    ```sh
    make afl-build                 # all TEST modules
    make TEST=<mod> afl-build      # single module (e.g. engine)

@@ -17,13 +17,13 @@ static void panels_prefs_sync_layer_btns(struct panels_prefs *pr)
     ui_widget_disabled(&pr->ui.down, pr->sel_ix == 0);
 }
 
-static void panels_prefs_rebuild_list(struct panels_prefs *pr)
+static void panels_prefs_rebuild_list(struct panels_prefs *pr, bool keep_scroll)
 {
     if (pr->sel_ix >= pr->draft_layers.len)
         pr->sel_ix = pr->draft_layers.len ? (pr->draft_layers.len - 1U) : 0;
     uint64_t sel_id = pr->draft_layers.len ? (uint64_t) (pr->sel_ix + 1U) : 0;
 
-    ui_list_rebuild(&pr->ui.layers, sel_id) {
+    ui_list_rebuild(&pr->ui.layers, sel_id, keep_scroll) {
         for (size_t vis = 0; vis < pr->draft_layers.len; ++vis) {
             size_t ix = pr->draft_layers.len - 1U - vis;
             const struct map_layer_def *d = &pr->draft_layers.v[ix];
@@ -84,8 +84,7 @@ static void panels_prefs_add_layer(struct panels_prefs *pr)
     };
     arr_insert(&pr->draft_layers, ins, added);
     pr->sel_ix = ins;
-    panels_prefs_rebuild_list(pr);
-    ui_list_sync_scroll(&pr->ui.layers);
+    panels_prefs_rebuild_list(pr, false);
     panels_prefs_load_layer_fields(pr);
 }
 
@@ -95,7 +94,7 @@ static void panels_prefs_del_layer(struct panels_prefs *pr)
     map_layer_def_free(&pr->draft_layers.v[pr->sel_ix]);
     arr_erase(&pr->draft_layers, pr->sel_ix);
     if (pr->sel_ix >= pr->draft_layers.len) pr->sel_ix = pr->draft_layers.len - 1U;
-    panels_prefs_rebuild_list(pr);
+    panels_prefs_rebuild_list(pr, false);
     panels_prefs_load_layer_fields(pr);
 }
 
@@ -110,8 +109,7 @@ static void panels_prefs_move_layer(struct panels_prefs *pr, int dir)
         arr_move(&pr->draft_layers, pr->sel_ix, pr->sel_ix - 1U);
         pr->sel_ix--;
     }
-    panels_prefs_rebuild_list(pr);
-    ui_list_sync_scroll(&pr->ui.layers);
+    panels_prefs_rebuild_list(pr, false);
     panels_prefs_load_layer_fields(pr);
 }
 
@@ -172,7 +170,7 @@ static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
         list_dirty = true;
     }
 
-    if (list_dirty) panels_prefs_rebuild_list(pr);
+    if (list_dirty) panels_prefs_rebuild_list(pr, true);
 }
 
 static void panels_prefs_event_layers(struct panels_prefs *pr)
@@ -184,7 +182,7 @@ static void panels_prefs_event_layers(struct panels_prefs *pr)
     if (ui_button_event(&pr->ui.reset)) {
         map_layer_cfg_default(&pr->draft_layers);
         pr->sel_ix = pr->draft_layers.len ? (pr->draft_layers.len - 1U) : 0;
-        panels_prefs_rebuild_list(pr);
+        panels_prefs_rebuild_list(pr, false);
         panels_prefs_load_layer_fields(pr);
     }
 
@@ -220,7 +218,7 @@ static const char *panels_prefs_validate_layers(struct panels_prefs *pr)
 static void panels_prefs_open_layers(struct panels_prefs *pr)
 {
     pr->sel_ix = pr->draft_layers.len ? (pr->draft_layers.len - 1U) : 0;
-    panels_prefs_rebuild_list(pr);
+    panels_prefs_rebuild_list(pr, false);
     panels_prefs_load_layer_fields(pr);
 }
 

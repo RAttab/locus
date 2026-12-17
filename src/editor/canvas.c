@@ -12,34 +12,34 @@ constexpr unit editor_pan_thresh = 4;
 constexpr double editor_zoom_step_btn   = 1.25;
 constexpr double editor_zoom_step_wheel = 1.15;
 
-static struct rect editor_canvas_rect(const struct editor *)
+static struct rect editor_canvas_rect(void)
 {
     struct rect r = session_canvas_rect();
     if (r.w > 0 && r.h > 0) return r;
     return engine_area();
 }
 
-static void editor_ensure_canvas_rect(const struct editor *ed)
+static void editor_ensure_canvas_rect(void)
 {
     struct rect r = session_canvas_rect();
     if (r.w <= 0 || r.h <= 0)
-        session_set_canvas_rect(editor_canvas_rect(ed));
+        session_set_canvas_rect(editor_canvas_rect());
 }
 
-static inline double editor_px_per_cell(const struct editor *)
+static inline double editor_px_per_cell(void)
 {
     return session_zoom() * session_base_px_per_cell;
 }
 
-static struct pt editor_screen_to_world(const struct editor *ed, struct pos p)
+static struct pt editor_screen_to_world(struct pos p)
 {
-    editor_ensure_canvas_rect(ed);
+    editor_ensure_canvas_rect();
     return session_screen_to_world(p);
 }
 
-static struct pos editor_world_to_screen(const struct editor *ed, struct pt world)
+static struct pos editor_world_to_screen(struct pt world)
 {
-    editor_ensure_canvas_rect(ed);
+    editor_ensure_canvas_rect();
     return session_world_to_screen(world);
 }
 
@@ -85,7 +85,6 @@ static void editor_poll_cmds(struct editor *ed)
     if (cmd >= ux_cmd_tool_select && cmd <= ux_cmd_tool_light) {
         ed->ruler_drag.active = false;
         ux_workspace_set_tool((enum session_tool) (cmd - ux_cmd_tool_select), false);
-        editor_sync_active_tool(ed);
         return;
     }
     if (cmd >= ux_cmd_layer_slot_1 && cmd <= ux_cmd_layer_slot_0) {
@@ -93,7 +92,7 @@ static void editor_poll_cmds(struct editor *ed)
         return;
     }
 
-    struct rect area = editor_canvas_rect(ed);
+    struct rect area = editor_canvas_rect();
     struct pos center_px = make_pos(area.x + area.w / 2, area.y + area.h / 2);
 
     switch (cmd)
@@ -126,7 +125,7 @@ static bool editor_space_pan_allowed(void)
     return ev_space_down() && !ui_focus_is_text_input() && !ui_overlay_active();
 }
 
-static void editor_update_keys(struct editor *)
+static void editor_update_keys(void)
 {
     if (ui_focus_is_text_input() || ui_overlay_active()) return;
     if (ux_point_occluded(ev_mouse_pos())) return;
@@ -136,13 +135,66 @@ static void editor_update_keys(struct editor *)
     }
 }
 
-static struct pt editor_ruler_pt(const struct editor *ed, struct pos mp, enum ev_mods mods)
+static struct pt editor_ruler_pt(struct pos mp, enum ev_mods mods)
 {
-    struct pt wp = editor_screen_to_world(ed, mp);
+    struct pt wp = editor_screen_to_world(mp);
     const struct map *m = session_map();
     if (m && ev_mods_has(mods, ev_mods_shift))
         wp = map_grid_snap(&m->grid, wp);
     return wp;
+}
+
+static void editor_start_pan(struct editor *ed, enum ev_button_code btn, struct pos mp)
+{
+    ed->pan = (typeof(ed->pan)) {
+        .pending = true,
+        .btn = btn,
+        .start_px = mp,
+        .start_center = session_cam_center(),
+    };
+}
+
+static void editor_handle_button_down(
+        struct editor *ed, const struct ev_button *ev, struct pos mp)
+{
+    if (ev->button == ev_button_right) {
+        ui_focus_reset();
+        editor_start_pan(ed, ev_button_right, mp);
+        ev_consume_button(ev);
+        return;
+    }
+    if (ev->button != ev_button_left) return;
+
+    ui_focus_reset();
+    if (editor_space_pan_allowed()) {
+        editor_start_pan(ed, ev_button_left, mp);
+        ev_consume_button(ev);
+    }
+    else if (session_ruler()) {
+        struct pt wp = editor_ruler_pt(mp, ev->mods);
+        ed->ruler_drag = (typeof(ed->ruler_drag)) {
+            .active = true, .has_measure = true, .start = wp, .end = wp,
+        };
+        ev_consume_button(ev);
+    }
+}
+
+static void editor_handle_button_up(
+        struct editor *ed, const struct ev_button *ev, struct pos mp)
+{
+    if ((ed->pan.pending || ed->pan.active) && ev->button == ed->pan.btn) {
+        if (!ed->pan.active && ev->button == ev_button_right)
+            ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+        ed->pan.pending = false;
+        ed->pan.active = false;
+        ev_consume_button(ev);
+        return;
+    }
+    if (ed->ruler_drag.active && ev->button == ev_button_left) {
+        ed->ruler_drag.end = editor_ruler_pt(mp, ev->mods);
+        ed->ruler_drag.active = false;
+        ev_consume_button(ev);
+    }
 }
 
 static void editor_handle_buttons(struct editor *ed, struct rect area)
@@ -151,49 +203,10 @@ static void editor_handle_buttons(struct editor *ed, struct rect area)
     bool can_start = !ui_capture_any() && !ux_point_occluded(mp) && rect_contains(area, mp);
 
     ev_foreach_button(ev) {
-        if (ev->state == ev_state_down) {
-            if (!can_start) continue;
-            if (ev->button == ev_button_right) {
-                ui_focus_reset();
-                ed->pan = (typeof(ed->pan)) {
-                    .pending = true, .btn = ev_button_right,
-                    .start_px = mp, .start_center = session_cam_center(),
-                };
-                ev_consume_button(ev);
-            }
-            else if (ev->button == ev_button_left) {
-                bool space_pan = editor_space_pan_allowed();
-                ui_focus_reset();
-                if (space_pan) {
-                    ed->pan = (typeof(ed->pan)) {
-                        .pending = true, .btn = ev_button_left,
-                        .start_px = mp, .start_center = session_cam_center(),
-                    };
-                    ev_consume_button(ev);
-                }
-                else if (session_ruler()) {
-                    struct pt wp = editor_ruler_pt(ed, mp, ev->mods);
-                    ed->ruler_drag = (typeof(ed->ruler_drag)) {
-                        .active = true, .has_measure = true, .start = wp, .end = wp,
-                    };
-                    ev_consume_button(ev);
-                }
-            }
-        }
-        else if (ev->state == ev_state_up) {
-            if ((ed->pan.pending || ed->pan.active) && ev->button == ed->pan.btn) {
-                if (!ed->pan.active && ev->button == ev_button_right)
-                    ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
-                ed->pan.pending = false;
-                ed->pan.active = false;
-                ev_consume_button(ev);
-            }
-            else if (ed->ruler_drag.active && ev->button == ev_button_left) {
-                ed->ruler_drag.end = editor_ruler_pt(ed, mp, ev->mods);
-                ed->ruler_drag.active = false;
-                ev_consume_button(ev);
-            }
-        }
+        if (ev->state == ev_state_down && can_start)
+            editor_handle_button_down(ed, ev, mp);
+        else if (ev->state == ev_state_up)
+            editor_handle_button_up(ed, ev, mp);
     }
 }
 
@@ -215,7 +228,7 @@ static void editor_update_drags(struct editor *ed)
                 ed->pan.active = true;
             }
             if (ed->pan.active) {
-                double s = editor_px_per_cell(ed);
+                double s = editor_px_per_cell();
                 session_set_cam_center(make_pt(
                         ed->pan.start_center.x - (double) dx / s,
                         ed->pan.start_center.y - (double) dy / s));
@@ -229,13 +242,13 @@ static void editor_update_drags(struct editor *ed)
             ed->ruler_drag.active = false;
         }
         else {
-            ed->ruler_drag.end = editor_ruler_pt(ed, mp, ev_mods());
+            ed->ruler_drag.end = editor_ruler_pt(mp, ev_mods());
             engine_redraw();
         }
     }
 }
 
-static void editor_handle_wheel(struct editor *, struct rect area)
+static void editor_handle_wheel(struct rect area)
 {
     struct pos mp = ev_mouse_pos();
     if (ui_capture_any() || ux_point_occluded(mp) || !rect_contains(area, mp))
@@ -253,25 +266,25 @@ static void editor_handle_wheel(struct editor *, struct rect area)
     }
 }
 
-static void editor_sync_cursor(const struct editor *ed)
+static void editor_sync_cursor(void)
 {
     struct pos mp = ev_mouse_pos();
-    struct rect area = editor_canvas_rect(ed);
+    struct rect area = editor_canvas_rect();
     bool in = rect_contains(area, mp) && !ux_point_occluded(mp);
-    session_set_cursor(editor_screen_to_world(ed, mp), in);
+    session_set_cursor(editor_screen_to_world(mp), in);
 }
 
 static void editor_canvas_event(struct editor *ed)
 {
-    struct rect area = editor_canvas_rect(ed);
-    editor_ensure_canvas_rect(ed);
+    struct rect area = editor_canvas_rect();
+    editor_ensure_canvas_rect();
     editor_poll_cmds(ed);
     editor_sync_active_tool(ed);
-    editor_update_keys(ed);
+    editor_update_keys();
     editor_handle_buttons(ed, area);
     editor_update_drags(ed);
-    editor_handle_wheel(ed, area);
-    editor_sync_cursor(ed);
+    editor_handle_wheel(area);
+    editor_sync_cursor();
 
     if (!ed->pan.active && !ed->ruler_drag.active && !session_ruler()) {
         struct editor_tool_slot *slot = editor_active_slot(ed);

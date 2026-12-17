@@ -72,6 +72,7 @@ struct assets_db *session_assets_db(void)
 void session_set_assets_db(struct assets_db *owned)
 {
     assert(sess.init);
+    if (owned && owned == sess.assets.db) return;
 
     session_pick_clear();
     assets_db_free(sess.assets.db);

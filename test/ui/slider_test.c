@@ -355,6 +355,19 @@ static void t_slider_edit_exit_releases_capture(void)
     expect(!sl.editing);
     expect(!ui_capture_any());
 
+    // 3. Double-clicking while slider holds drag capture releases capture on entering edit.
+    ev_inject_reset();
+    ev_inject_mouse(mid, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 1);
+    (void) ui_slider_event(&sl);
+    expect(ui_capture_is(&sl.w));
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    (void) ui_slider_event(&sl);
+    expect(sl.editing);
+    expect(!ui_capture_is(&sl.w));
+    expect(!ui_capture_any());
+    ev_inject_reset();
+
     ui_panel_free(p);
     ui_test_end();
 }

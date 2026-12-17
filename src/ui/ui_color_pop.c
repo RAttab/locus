@@ -178,8 +178,10 @@ static void ui_color_pop_close(bool commit, bool restore_focus)
 
     ui_capture_release(&ui_color_pop.w);
     ui_widget_deactivate(&ui_color_pop.hex.w);
-    for (size_t i = 0; i < 4; ++i)
+    for (size_t i = 0; i < 4; ++i) {
         ui_widget_deactivate(&ui_color_pop.sliders[i].w);
+        ui_color_pop.sliders[i].pending_done = false;
+    }
     if (ui_focus_panel() == &ui_color_pop.panel)
         ui_focus_panel_release(&ui_color_pop.panel);
 
@@ -498,6 +500,8 @@ static void ui_color_pop_open(struct ui_color *c)
     ui_color_pop.dirty_commit = false;
     ui_color_pop.dirty_done = false;
     ui_color_pop.drag = ui_color_drag_none;
+    for (size_t i = 0; i < 4; ++i)
+        ui_color_pop.sliders[i].pending_done = false;
     ui_color_pop.hex.max_len = c->alpha ? 9 : 7;
     ui_color_pop.open = ui_overlay_push(
             ui_overlay_popup, &ui_color_overlay_ops, &ui_color_pop, &ui_color_pop.panel);

@@ -234,11 +234,6 @@ void ux_grid_form_init(struct ux_grid_form *f, struct ux_grid_form_opts opts)
     });
 }
 
-void ux_grid_form_free(struct ux_grid_form *f)
-{
-    (void) f;
-}
-
 static void ux_grid_form_build_sizing(struct ux_grid_form *f, unit lbl_w)
 {
     ui_form(lbl_w) {
