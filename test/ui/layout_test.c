@@ -1350,6 +1350,7 @@ static void t_layout_box_bg_and_border_render(void)
         .size = vp,
         .no_msaa = true,
     })));
+    ui_init();
 
     struct ui_layout_tree tree = {0};
     ui_layout_tree_init(&tree, nullptr);
@@ -1390,6 +1391,7 @@ static void t_layout_box_bg_and_border_render(void)
 
     ui_label_free(&lbl);
     ui_layout_tree_free(&tree);
+    ui_close();
     engine_close();
 }
 

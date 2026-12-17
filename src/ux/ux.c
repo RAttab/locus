@@ -71,11 +71,17 @@ struct
 } ux = { .init = false };
 
 
+static void ux_ui_log_cb(struct str msg, void *)
+{
+    ux_log_msg(st_info, msg.str, msg.len);
+}
+
 void ux_init(void)
 {
     ux.init = true;
 
     ui_init();
+    ui_set_log_fn(ux_ui_log_cb, nullptr);
     ux_cmd_init();
 
     ux_editor_init(ux.views + ux_view_editor);
@@ -115,6 +121,7 @@ void ux_close(void)
     }
 
     ux_cmd_close();
+    ui_set_log_fn(nullptr, nullptr);
     ui_close();
     ux = (typeof(ux)) {0};
 }

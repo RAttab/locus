@@ -95,7 +95,7 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
 VALGRIND_TEST_ARGS ?= --timeout 30000
 
 OBJECTS_LOCUS := common utils geom map assets ui ux engine
-OBJECTS_NO_ENGINE := $(filter-out engine,$(OBJECTS_LOCUS))
+OBJECTS_NO_ENGINE := common utils geom
 
 
 # -----------------------------------------------------------------------------

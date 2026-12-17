@@ -343,6 +343,60 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     ux_test_end();
 }
 
+static void t_cmd_cfg_window_coexistence(void)
+{
+    ux_test_begin();
+
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_window_coex_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    path_join(&cfg_path, make_str_cstr(dir.path), str_lit("nested/config"));
+    struct str path_s = strbuf_str(&cfg_path);
+    const char *path = strbuf_cstr(&cfg_path);
+
+    // Save (window ...) first, then save (keybindings ...) to the same file.
+    locus_cleanup(engine_window_cfg_free) struct engine_window_cfg wcfg = {
+        .monitor = strbuf_from(str_lit("HDMI-A-1")),
+        .rect = make_rect(40, 60, 1440, 900),
+        .has_pos = true,
+        .has_size = true,
+        .maximized = false,
+    };
+    expect(engine_window_cfg_save(&wcfg, path_s));
+
+    expect(ui_cmd_bind(ux_cmd_view_light, make_ui_shortcut('k', ev_mods_ctrl)));
+    expect(ux_cmd_config_save(path));
+
+    // Update (window ...) again and verify (keybindings ...) still survives.
+    wcfg.rect = make_rect(200, 150, 1500, 920);
+    wcfg.maximized = true;
+    expect(engine_window_cfg_save(&wcfg, path_s));
+
+    // Reload both independently and verify both survived intact.
+    locus_cleanup(engine_window_cfg_free) struct engine_window_cfg wloaded = {0};
+    expect(engine_window_cfg_load(&wloaded, path_s));
+    expect(str_eq(strbuf_str(&wloaded.monitor), str_lit("HDMI-A-1")));
+    expect(rect_eq(wloaded.rect, make_rect(200, 150, 1500, 920)));
+    expect(wloaded.has_pos && wloaded.has_size && wloaded.maximized);
+
+    ui_cmd_reset_all_bindings();
+    expect(ux_cmd_config_load(path));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light),
+            make_ui_shortcut('k', ev_mods_ctrl)));
+
+    // Clearing keybindings removes only (keybindings ...), preserving (window ...).
+    ui_cmd_reset_all_bindings();
+    expect(ux_cmd_config_save(path));
+    expect(engine_window_cfg_load(&wloaded, path_s));
+    expect(str_eq(strbuf_str(&wloaded.monitor), str_lit("HDMI-A-1")));
+    expect(rect_eq(wloaded.rect, make_rect(200, 150, 1500, 920)));
+    expect(wloaded.maximized);
+
+    ux_test_end();
+}
+
 static void t_cmd_cfg_malformed(void)
 {
     ux_test_begin();
@@ -599,6 +653,7 @@ static const struct test_case cmd_cfg_tests[] = {
     test_case(cmd_cfg_fixed_hint_and_conflicts),
     test_case(cmd_cfg_pending_unknowns),
     test_case(cmd_cfg_disk_and_span_preserve),
+    test_case(cmd_cfg_window_coexistence),
     test_case(cmd_cfg_malformed),
     test_fuzz_case(cmd_cfg_fuzz),
 };

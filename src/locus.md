@@ -35,18 +35,19 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 ### Windowed Mode (default)
 
 1. `engine_populate()` — Ensures `~/.locus` exists on disk.
-2. `engine_init()` — Initializes GLFW, OpenGL 4.5, embedded shaders/fonts/icons, renderer, and `ux_init()`.
-3. `engine_loop()` — Runs the event + render-on-demand loop until window close.
-4. `engine_close()` — Tears down UX, UI, GL, and GLFW.
+2. `engine_init()` — Initializes GLFW, OpenGL 4.5, embedded shaders/fonts/icons, and renderer.
+3. `ux_init()` & `engine_set_host()` — Initializes UI/UX views and registers `ux_event()`/`ux_render()` as the engine host callbacks.
+4. `engine_loop()` — Runs the event + render-on-demand loop until window close.
+5. `engine_set_host({0})`, `ux_close()`, `engine_close()` — Detaches host callbacks and tears down UX, UI, GL, and GLFW.
 
 ### Headless Mode
 
 Activated automatically by `--headless`, `--size`, `--scale`, `--no-msaa`, `--script`, `--eval`, `--shot`, `--dpi`, or `--software`:
 
 1. `setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1)` when `--software` is set.
-2. `engine_init_headless()` — Creates an offscreen EGL OpenGL 4.5 context and FBO render target sized to `size * scale` (skips `engine_populate()` so read-only/sandboxed `$HOME` environments work cleanly).
+2. `engine_init_headless()` — Creates an offscreen EGL OpenGL 4.5 context and FBO render target sized to `size * scale` (skips `engine_populate()` so read-only/sandboxed `$HOME` environments work cleanly), followed by `ux_init()` and `engine_set_host()`.
 3. Runs configured actions in order, short-circuiting on failure:
    1. `--script <path|->` via `ux_script_run_file()`.
    2. `--eval <expr>` via `ux_script_run_mem()`.
    3. `--shot <path>` steps one frame (`engine_step()`), captures `engine_capture()`, and writes via `image_save_opts()`.
-4. `engine_close()` — Tears down UX, UI, headless render target, and EGL context.
+4. `engine_set_host({0})`, `ux_close()`, `engine_close()` — Detaches host callbacks and tears down UX, UI, headless render target, and EGL context.

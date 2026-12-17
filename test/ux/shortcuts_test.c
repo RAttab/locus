@@ -219,10 +219,10 @@ static void t_shortcuts_light_buttons_headless(void)
             test_tmp_dir_open("/tmp/locus_shortcuts_lx_XXXXXX");
     require(dir.ok);
 
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(1280, 800),
         .no_msaa = true,
-    })));
+    });
 
     static constexpr char setup_src[] =
             "(ux.reset)\n"
@@ -253,7 +253,7 @@ static void t_shortcuts_light_buttons_headless(void)
             before_path, after_path);
     expect(ux_script_run_mem("toggle_1_7", strbuf_cstr(&script), script.len, 0));
 
-    engine_close();
+    ux_test_headless_end();
 
     locus_cleanup(image_free) struct image img0 = image_load(make_str_cstr(before_path));
     locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(after_path));

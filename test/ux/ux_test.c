@@ -1226,10 +1226,10 @@ static void t_ux_fuzz(void)
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
     locus_cleanup(assets_test_fuzz_fixture_close) struct assets_test_fuzz_fixture ff = {0};
 
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(640, 400),
         .no_msaa = true,
-    })));
+    });
     engine_step();
 
     while (test_fuzz_next(&fz)) {
@@ -1265,7 +1265,7 @@ static void t_ux_fuzz(void)
 
     ux_assets_set_db(nullptr);
     expect_eq(glad_glGetError(), ux_gl_no_error);
-    engine_close();
+    ux_test_headless_end();
     expect(!engine_initialized());
     expect(!engine_has_gl());
     expect(!engine_is_headless());
@@ -1273,9 +1273,7 @@ static void t_ux_fuzz(void)
 
 static void t_ux_scroll_clip_elem_rect(void)
 {
-    engine_test_init(make_rect(0, 0, 1280, 260));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 1280, 260));
     ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
@@ -1424,8 +1422,7 @@ static void t_ux_showcase_file_dialog_overwrite_and_filter(void)
 
 static void t_ux_side_dock_reserves_back_width(void)
 {
-    engine_test_init(make_rect(0, 0, 640, 400));
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 640, 400));
     engine_step();
 
     struct rect canvas0 = ux_elem_rect(ux_view_editor, str_lit("canvas"));
@@ -1483,8 +1480,7 @@ static void t_ux_side_dock_reserves_back_width(void)
     expect_eq(canvas_wide.w, 1280 - ui_rail_w);
     expect_eq(canvas_wide.h, 800 - ui_status_h);
 
-    ux_close();
-    engine_test_close();
+    ux_test_end();
 }
 
 

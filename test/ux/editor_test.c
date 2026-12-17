@@ -665,10 +665,10 @@ static void t_editor_headless_render_smoke(void)
     locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
     assets_test_fixture_build(&f);
 
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(800, 600),
         .no_msaa = true,
-    })));
+    });
     test_stderr_clear();
 
     struct assets_db *db = nullptr;
@@ -829,7 +829,7 @@ static void t_editor_headless_render_smoke(void)
     expect_eq(glad_glGetError(), ux_gl_no_error);
 
     ux_test_check_stderr(test_loc_here(), true);
-    engine_close();
+    ux_test_headless_end();
 }
 
 static void t_editor_focus_space_pan_log_and_fav(void)

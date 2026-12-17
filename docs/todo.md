@@ -20,8 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Refactor — UX Boilerplate Reduction & Module Organization
 
-- **`[neon]` Break `ui -> ux` & `engine -> ux` cycles (`engine`, `ui`, `locus`, `Makefile`)**:
-  - Add `engine_set_host()` & `ui_set_log_fn()`, remove `#include "ux.h"` from `src/ui.c` & `src/engine.c`, shrink `OBJECTS_NO_ENGINE := common utils`, and update `test/engine/headless_test.c` & `src/locus/main.c`.
 - **`[neon]` Add `ui` event signals, popup ownership & form/layout DSL (`ui`)**:
   - Implement `ui_input_poll` + `ui_input_sync`, `ui_slider_poll`, `ui_color_poll` (`done` across `ui_color_pop`), `ui_menu_begin*_in` + `ui_panel` auto popup close & `ui_panel_elem`/`list_ids`, slab-backed `.id_prefix` + `ui_text`/`ui_header`/`ui_rule`/`ui_form`/`ui_field`, `ui_list_rebuild`/`ui_tree_rebuild`, and `"modal"` alias in `ui_modal_elem`, with full `test/ui/` coverage.
 - **`[neon]` Extract headless `src/session/` module & pure-headless `test/session_test.c` (`session`, `ux`, `Makefile`)**:

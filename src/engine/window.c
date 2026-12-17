@@ -431,11 +431,11 @@ static void engine_wake_reset(void)
 static void engine_step_frame(void)
 {
     engine.cursor.next = engine_cursor_arrow;
-    ux_event();
+    if (engine.host.event) engine.host.event(engine.host.ctx);
 
     if (engine.view.viewport.w > 0 && engine.view.viewport.h > 0) {
         render_clear();
-        ux_render();
+        if (engine.host.render) engine.host.render(engine.host.ctx);
         render_draw();
     }
 

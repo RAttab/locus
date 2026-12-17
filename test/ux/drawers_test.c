@@ -507,10 +507,10 @@ static void t_drawers_history_branching_and_bookmarks(void)
 
 static void t_drawers_headless_render_smoke(void)
 {
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(1024, 720),
         .no_msaa = true,
-    })));
+    });
     test_stderr_clear();
 
     struct map *m = ux_editor_map();
@@ -545,7 +545,7 @@ static void t_drawers_headless_render_smoke(void)
     expect(ux_test_rects_differ(&img_scene, &img_hist, map_r));
 
     ux_test_check_stderr(test_loc_here(), true);
-    engine_close();
+    ux_test_headless_end();
 }
 
 

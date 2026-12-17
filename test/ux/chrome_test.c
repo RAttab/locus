@@ -633,10 +633,10 @@ static void chrome_scan_status_center(
 
 static void t_chrome_status_hints_centered_and_icons(void)
 {
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(1280, 800),
         .no_msaa = true,
-    })));
+    });
     ux_reset();
     engine_step();
     engine_step();
@@ -677,7 +677,7 @@ static void t_chrome_status_hints_centered_and_icons(void)
     expect_gt(amber, 40U);
 
     ux_test_check_stderr(test_loc_here(), true);
-    engine_close();
+    ux_test_headless_end();
 }
 
 

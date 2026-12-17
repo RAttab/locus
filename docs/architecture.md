@@ -54,7 +54,7 @@ into `.rodata`) in a single portable executable.
 | **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_rail`, `ux_status`, `ux_editor`, `ux_tool`, `ux_map`, `ux_scene`, `ux_history`, `ux_showcase`, `ux_assets`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/locus.cfg` persistence, status logging) built out of `ui` widgets, `assets`, and `map` state. | [src/ux.md](../src/ux.md) |
 | **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh` & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map`, `map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
-| **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
+| **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `ux_init` + `engine_set_host` -> `engine_loop` -> `ux_close` + `engine_close`, or `engine_init_headless` -> `ux_init` + `engine_set_host` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `ux_close` + `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
 flowchart TD
@@ -67,8 +67,7 @@ flowchart TD
     ui["ui (widgets & layout)"] --> engine
     assets["assets (catalog, PCK, search, cache)"] --> engine
     assets --> utils
-    engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
-    engine --> geom
+    engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] --> geom
     map["map (grid, preset, map, map_cfg, history)"] --> geom
     geom["geom (bvh, curves, paths, poly, bool, vis)"] --> utils
     ui --> utils
@@ -77,10 +76,11 @@ flowchart TD
     utils["utils (arr, containers, config, json, image, fs, str, rng)"] --> common["common (macros & mem_*)"]
 ```
 
-> **Note on cyclic coupling**: `engine` owns the frame loop (`engine_loop()`
-> in windowed mode, `engine_step()` in headless mode) and calls `ux_init()`,
-> `ux_event()`, `ux_render()`, and `ux_close()` directly, while `ux` and `ui`
-> call `engine` for input polling, font metrics, and draw submission.
+> **Host & log inversion**: `engine` stays strictly below `ui` and `ux`,
+> driving frames through `engine_set_host()` (`struct engine_host { event, render, ctx }`)
+> wired by `locus` (`ux_event()` / `ux_render()`). Similarly, `ui` stays strictly
+> below `ux`, emitting clipboard copy notifications through `ui_set_log_fn()`
+> registered in `ux_init()`.
 
 ## Unity Build Model
 
@@ -115,14 +115,17 @@ white-box build exception in `Makefile` for `test/engine`, which includes
    geometry/monitor/maximized state from `~/.locus/locus.cfg` (`1280x800` default
    clamped to monitor workarea), opens a resizable, decorated GLFW OpenGL 4.5
    Core window (4x MSAA, `GLFW_SCALE_FRAMEBUFFER`), loads GLAD, compiles
-   embedded GLSL 450 shaders, initializes FreeType, the embedded UI icon atlas
-   (`icons_init()`), and `render` buffers, and calls `ux_init()`.
-3. **`engine_loop()`**: Renders an initial frame, then blocks in
+   embedded GLSL 450 shaders, and initializes FreeType, the embedded UI icon
+   atlas (`icons_init()`), and `render` buffers.
+3. **`ux_init()` & `engine_set_host()`**: Initializes `ui`/`ux` views and
+   registers `ux_event()` / `ux_render()` as the engine host callbacks.
+4. **`engine_loop()`**: Renders an initial frame, then blocks in
    `glfwWaitEvents()` (or `glfwWaitEventsTimeout()` until the earliest
    `engine_wake_at()` deadline) with zero idle CPU/GPU wakeups until input,
    timer expiry, or `engine_redraw()` (`glfwPostEmptyEvent()`) fires.
-4. **`engine_close()`**: Saves windowed geometry/monitor/maximized state to
-   `~/.locus/locus.cfg` and frees UX/UI/GL/GLFW resources.
+5. **`ux_close()` & `engine_close()`**: Detaches host callbacks, tears down
+   `ux`/`ui`, saves windowed geometry/monitor/maximized state to
+   `~/.locus/locus.cfg`, and frees GL/GLFW resources.
 
 ### Headless EGL Capture Mode
 
@@ -132,12 +135,13 @@ Activated by `-H`/`--headless`, `-S`/`--size`, `-x`/`--scale`, `--no-msaa`,
 1. **`engine_init_headless()`** (`engine/headless.c`): Acquires an offscreen
    OpenGL 4.5 Core context via `EGL_PLATFORM_SURFACELESS_MESA` (falling back to
    `EGL_PLATFORM_DEVICE_EXT`), binds an offscreen `render_target` sized to
-   `size * scale`, and initializes subsystems and `ux_init()` without touching
-   `~/.locus`.
+   `size * scale`, and initializes subsystems without touching `~/.locus`,
+   followed by `ux_init()` and `engine_set_host()`.
 2. **Script & capture execution**: Runs `--script` (`ux_script_run_file()`),
    `--eval` (`ux_script_run_mem()`), and/or `--shot` (`engine_step()` +
    `engine_capture()` + `image_save_opts()`).
-3. **`engine_close()`**: Tears down UX, headless `render_target`, GL, and EGL.
+3. **`ux_close()` & `engine_close()`**: Detaches host callbacks and tears down
+   UX, UI, headless `render_target`, GL, and EGL.
 
 ### Worker Threads & Pools (`engine/threads.{h,c}`)
 

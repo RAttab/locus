@@ -17,6 +17,14 @@ bool engine_is_headless(void);
 bool engine_should_quit(void);
 void engine_populate(void);
 
+struct engine_host
+{
+    void (*event)(void *);
+    void (*render)(void *);
+    void *ctx;
+};
+void engine_set_host(struct engine_host);
+
 struct engine_scale { float x, y; };
 struct rect engine_area(void);
 struct dim engine_viewport(void);
@@ -76,7 +84,7 @@ struct engine_headless_opts
 
 [[nodiscard]] bool engine_init_headless(struct engine_headless_opts opts);
 
-// Runs one deterministic tick (ux_event -> render -> events_clear).
+// Runs one deterministic tick (host.event -> render(host.render) -> events_clear).
 void engine_step(void);
 
 // Reads back the headless root framebuffer as a top-down RGBA image.

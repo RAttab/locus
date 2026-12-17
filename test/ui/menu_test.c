@@ -447,6 +447,7 @@ static void t_menu_overlapping_submenu_zorder(void)
         .size = make_dim(180, 120),
         .no_msaa = true,
     })));
+    ui_init();
 
     int owner = 1;
     ui_menu_begin(&owner, make_pos(4, 4));
@@ -492,6 +493,7 @@ static void t_menu_overlapping_submenu_zorder(void)
     expect_le(abs((int) px.b - (int) bg.b), 2);
 
     ui_menu_close_popup();
+    ui_close();
     engine_close();
 }
 

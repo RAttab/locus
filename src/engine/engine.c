@@ -45,6 +45,8 @@ static struct
         enum engine_cursor next;
         GLFWcursor *handles[engine_cursor_len];
     } cursor;
+
+    struct engine_host host;
 } engine = {0};
 
 static void engine_reset_fields(void)
@@ -68,6 +70,7 @@ static void engine_reset_fields(void)
         .target = nullptr,
     };
     engine.cursor = (typeof(engine.cursor)) {0};
+    engine.host = (struct engine_host) {0};
 }
 
 
@@ -215,7 +218,6 @@ static void engine_subsystems_init(void)
     fonts_init();
     icons_init();
     render_init();
-    ux_init();
     engine.init = true;
 }
 
@@ -223,7 +225,6 @@ void engine_close(void)
 {
     atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
 
-    ux_close();
     render_target_free(engine.headless.target);
     engine.headless.target = nullptr;
     render_close();
@@ -236,6 +237,11 @@ void engine_close(void)
     else headless_close();
 
     engine_reset_fields();
+}
+
+void engine_set_host(struct engine_host host)
+{
+    engine.host = host;
 }
 
 bool engine_initialized(void)
@@ -270,16 +276,16 @@ void engine_step(void)
     assert(engine.init);
 
     engine.cursor.next = engine_cursor_arrow;
-    ux_event();
+    if (engine.host.event) engine.host.event(engine.host.ctx);
 
     if (engine.headless.target) {
         render_target_begin(engine.headless.target, rgba_black());
-        ux_render();
+        if (engine.host.render) engine.host.render(engine.host.ctx);
         render_target_end();
     }
     else if (engine.view.viewport.w > 0 && engine.view.viewport.h > 0) {
         render_clear();
-        ux_render();
+        if (engine.host.render) engine.host.render(engine.host.ctx);
         render_draw();
     }
 

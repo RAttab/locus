@@ -424,10 +424,10 @@ static void t_script_headless_shots(void)
             test_tmp_dir_open("/tmp/locus_ux_shot_XXXXXX");
     require(dir.ok);
 
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(320, 200),
         .no_msaa = true,
-    })));
+    });
 
     char shot1[PATH_MAX] = {0};
     char shot2[PATH_MAX] = {0};
@@ -462,7 +462,7 @@ static void t_script_headless_shots(void)
     strbuf_fmt(&dpi_script, "(shot \"%s\")\n", shot4);
     expect(ux_script_run_mem("dpi.cfg", strbuf_cstr(&dpi_script), dpi_script.len, 144));
 
-    engine_close();
+    ux_test_headless_end();
 
     locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(shot1));
     locus_cleanup(image_free) struct image img2 = image_load(make_str_cstr(shot2));
@@ -500,10 +500,10 @@ static void t_script_light_headless(void)
             test_tmp_dir_open("/tmp/locus_ux_light_XXXXXX");
     require(dir.ok);
 
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(1280, 800),
         .no_msaa = true,
-    })));
+    });
 
     char shot1[PATH_MAX] = {0};
     char shot2[PATH_MAX] = {0};
@@ -546,7 +546,7 @@ static void t_script_light_headless(void)
             shot1, shot2, shot3, shot4);
 
     expect(ux_script_run_mem("light_headless", strbuf_cstr(&script), script.len, 0));
-    engine_close();
+    ux_test_headless_end();
 
     locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(shot1));
     locus_cleanup(image_free) struct image img2 = image_load(make_str_cstr(shot2));
@@ -604,10 +604,10 @@ static void t_script_showcase_headless(void)
             test_tmp_dir_open("/tmp/locus_ux_showcase_XXXXXX");
     require(dir.ok);
 
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(1280, 800),
         .no_msaa = true,
-    })));
+    });
 
     char shot_insp[PATH_MAX] = {0};
     char shot_tip[PATH_MAX] = {0};
@@ -738,7 +738,7 @@ static void t_script_showcase_headless(void)
     expect_gt(r_fd_menu.h, 0);
     expect(script_save_shot(shot_fd_menu));
 
-    engine_close();
+    ux_test_headless_end();
 
     locus_cleanup(image_free) struct image img_insp = image_load(make_str_cstr(shot_insp));
     locus_cleanup(image_free) struct image img_tip = image_load(make_str_cstr(shot_tip));

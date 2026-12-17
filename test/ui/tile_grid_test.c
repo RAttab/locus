@@ -543,6 +543,7 @@ static void t_tile_grid_headless_pixels(void)
         .size = vp,
         .no_msaa = true,
     })));
+    ui_init();
 
     struct tile_grid_test_ctx ctx = {
         .count = 2,
@@ -617,6 +618,7 @@ static void t_tile_grid_headless_pixels(void)
     expect_gt(tile_grid_count_diff(&with_tag, &no_badges, tag_zone, 4), 10U);
 
     ui_tile_grid_free(&grid);
+    ui_close();
     engine_close();
 }
 

@@ -711,10 +711,10 @@ static void t_assets_headless_render_and_preview(void)
     locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
     assets_test_fixture_build(&f);
 
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(1280, 800),
         .no_msaa = true,
-    })));
+    });
 
     assets_test_inject_fixture(&f, nullptr);
     ux_show(ux_view_assets);
@@ -758,7 +758,7 @@ static void t_assets_headless_render_and_preview(void)
     require(!image_is_nil(after));
     expect(ux_test_rects_differ(&before, &after, pop));
 
-    engine_close();
+    ux_test_headless_end();
 }
 
 static void t_assets_preview_oversized_cap(void)
@@ -781,9 +781,7 @@ static void t_assets_preview_oversized_cap(void)
     assets_test_write_img(test_loc_here(), strbuf_str(&root_dir), "huge_map.png", &huge);
 
     // 1. Large 1920x1080 viewport reaches full doubled 640-DIP art cap without overflowing.
-    engine_test_init(make_rect(0, 0, 1920, 1080));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 1920, 1080));
 
     struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .cfg_path = strbuf_str(&cfg_path),
@@ -817,14 +815,10 @@ static void t_assets_preview_oversized_cap(void)
     expect_le(pop.x + pop.w, panel.x);
     expect_le(pop.y + pop.h, 1080);
 
-    ux_close();
-    ev_inject_reset();
-    engine_test_close();
+    ux_test_end();
 
     // 2. Compact 640x360 viewport clamps preview cleanly inside viewport bounds.
-    engine_test_init(make_rect(0, 0, 640, 360));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 640, 360));
 
     struct assets_db *db2 = assets_db_alloc((struct assets_db_opts) {
         .cfg_path = strbuf_str(&cfg_path),
@@ -855,9 +849,7 @@ static void t_assets_preview_oversized_cap(void)
     expect_le(pop.x + pop.w, 640);
     expect_le(pop.y + pop.h, 360);
 
-    ux_close();
-    ev_inject_reset();
-    engine_test_close();
+    ux_test_end();
 }
 
 static void assets_test_click_list_row(struct ui_list *list, size_t visible_row)
@@ -2042,9 +2034,7 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     assets_test_fixture_build(&f);
 
     // 1. 720p viewport: dual-open Tags+Packs rebalances symmetrically without starving Tags.
-    engine_test_init(make_rect(0, 0, 1280, 720));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 1280, 720));
     assets_test_inject_fixture(&f, nullptr);
     ux_show(ux_view_assets);
     engine_step();
@@ -2105,14 +2095,10 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
             (void) assets_db_set_pack_disabled(ux_assets_db(), pi.pack_id, false);
     }
 
-    ux_close();
-    ev_inject_reset();
-    engine_test_close();
+    ux_test_end();
 
     // 2. Small 640x480 viewport (budget < 2*72): dual-open shrinks min_h so grid is NOT crushed!
-    engine_test_init(make_rect(0, 0, 640, 480));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 640, 480));
     assets_test_inject_fixture(&f, nullptr);
     ux_show(ux_view_assets);
     engine_step();
@@ -2122,16 +2108,12 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     grid_r = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
     expect_ge(grid_r.h, 120);
 
-    ux_close();
-    ev_inject_reset();
-    engine_test_close();
+    ux_test_end();
 
     // 3. Tiny <180px width viewport (110x280): hover preview card never overflows viewport.
     locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f_tiny = {0};
     assets_test_fixture_build(&f_tiny);
-    engine_test_init(make_rect(0, 0, 110, 280));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 110, 280));
     ux_hide(ux_view_showcase);
     assets_test_inject_fixture(&f_tiny, nullptr);
     assets_db_set_tile_size(ux_assets_db(), 48);
@@ -2161,9 +2143,7 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     expect_le(pop.x + pop.w, 110);
     expect_le(pop.y + pop.h, 280);
 
-    ux_close();
-    ev_inject_reset();
-    engine_test_close();
+    ux_test_end();
 }
 
 static void t_assets_libs_cache_section(void)
@@ -2171,9 +2151,7 @@ static void t_assets_libs_cache_section(void)
     locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
     assets_test_fixture_build(&f);
 
-    engine_test_init(make_rect(0, 0, 1100, 760));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 1100, 760));
 
     struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .cfg_path = strbuf_str(&f.cfg_path),
@@ -2235,9 +2213,7 @@ static void t_assets_libs_cache_section(void)
     expect_str_eq(strbuf_cstr(ui_str_buf(&cache_info->str)), "0 B \xc2\xb7 0 files");
     expect(cache_clear->w.disabled);
 
-    ux_close();
-    ev_inject_reset();
-    engine_test_close();
+    ux_test_end();
 }
 
 
@@ -2270,9 +2246,7 @@ static void t_assets_layout_rebalance_and_readd(void)
 
     // (a) Restoring oversized open Tags+Packs directly onto a small 640x480 viewport's
     //     very first engine_step() rebalances BEFORE ui_panel_render so grid is NOT crushed!
-    engine_test_init(make_rect(0, 0, 640, 480));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 640, 480));
     assets_test_inject_fixture(&f, nullptr);
     ux_show(ux_view_assets);
     engine_step();
@@ -2280,15 +2254,11 @@ static void t_assets_layout_rebalance_and_readd(void)
     struct rect grid_r = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
     expect_ge(grid_r.h, 120);
 
-    ux_close();
-    ev_inject_reset();
-    engine_test_close();
+    ux_test_end();
 
     // (b) Vertically shrinking an open viewport with dual-open sections rebalances on the
     //     EXACT resize frame so assets_grid stays >= 120px without a crushed frame.
-    engine_test_init(make_rect(0, 0, 1280, 900));
-    ev_inject_reset();
-    ux_init();
+    ux_test_begin_rect(make_rect(0, 0, 1280, 900));
     struct assets_db *db = nullptr;
     assets_test_inject_fixture(&f, &db);
     ux_show(ux_view_assets);
@@ -2352,15 +2322,13 @@ static void t_assets_layout_rebalance_and_readd(void)
     expect(str_eq(strbuf_str(&cfg->roots.v[sel - 1U].id), extra_id));
     expect_eq(cfg->roots.v[sel - 1U].default_kind, asset_kind_light);
 
-    ux_close();
-    ev_inject_reset();
-    engine_test_close();
+    ux_test_end();
 
     // (d) Tiny preview box (<32px) clamps placeholder icon so no pixels overflow outside box.
-    require(expect(engine_init_headless((struct engine_headless_opts) {
+    ux_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(64, 64),
         .no_msaa = true,
-    })));
+    });
     struct render_target *rt = render_target_alloc((struct render_target_opts) {
         .viewport = make_dim(64, 64),
     });
@@ -2396,7 +2364,7 @@ static void t_assets_layout_rebalance_and_readd(void)
     expect_gt(inside_lit, 0U);
     expect_eq(outside_lit, 0U);
 
-    engine_close();
+    ux_test_headless_end();
 }
 
 
@@ -2408,9 +2376,7 @@ static void t_assets_round5_regressions(void)
         locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
         assets_test_fixture_build(&f);
 
-        engine_test_init(make_rect(0, 0, 1100, 760));
-        ev_inject_reset();
-        ux_init();
+        ux_test_begin_rect(make_rect(0, 0, 1100, 760));
 
         struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
             .cfg_path = strbuf_str(&f.cfg_path),
@@ -2465,9 +2431,7 @@ static void t_assets_round5_regressions(void)
         expect(!cache_clear->w.disabled);
         expect(str_find(strbuf_str(ui_str_buf(&cache_info->str)), str_lit("2 files")) != SIZE_MAX);
 
-        ux_close();
-        ev_inject_reset();
-        engine_test_close();
+        ux_test_end();
     }
 
     // (b) Filtering out the hovered tile while shown > 0 immediately dismisses preview_popover.

@@ -8,6 +8,37 @@
 // helpers
 // -----------------------------------------------------------------------------
 
+struct headless_host_ctx
+{
+    int seq;
+    int events;
+    int renders;
+    int event_seq;
+    int render_seq;
+    struct rect rect;
+    struct rgba fill;
+};
+
+static void headless_host_event(void *p)
+{
+    struct headless_host_ctx *ctx = p;
+    ctx->events++;
+    ctx->event_seq = ++ctx->seq;
+}
+
+static void headless_host_render(void *p)
+{
+    struct headless_host_ctx *ctx = p;
+    ctx->renders++;
+    ctx->render_seq = ++ctx->seq;
+
+    if (!rect_is_nil(ctx->rect)) {
+        render_layer l = render_layer_push(1);
+        render_rect(l, ctx->rect, (struct render_rect_opts) { .fill = ctx->fill });
+        render_layer_pop();
+    }
+}
+
 static void headless_check_capture_scale(
         struct test_loc loc, struct dim size, struct engine_scale scale)
 {
@@ -26,27 +57,32 @@ static void headless_check_capture_scale(
         expect_eq(engine_area().w, size.w);
         expect_eq(engine_area().h, size.h);
 
+        struct headless_host_ctx host = {
+            .rect = make_rect(40, 30, 120, 80),
+            .fill = make_rgba(0x28, 0x90, 0xd8, 255),
+        };
+        engine_set_host((struct engine_host) {
+            .event = headless_host_event,
+            .render = headless_host_render,
+            .ctx = &host,
+        });
+
         engine_step();
+        expect_eq(host.events, 1);
+        expect_eq(host.renders, 1);
+        expect_eq(host.event_seq, 1);
+        expect_eq(host.render_seq, 2);
+
         locus_cleanup(image_free) struct image shot = engine_capture();
         expect(!image_is_nil(shot));
         if (!image_is_nil(shot)) {
             expect_eq(shot.w, (uint32_t) exp_w);
             expect_eq(shot.h, (uint32_t) exp_h);
 
-            // Left icon rail renders visible non-black UI pixels near the top edge.
-            bool has_chrome_px = false;
-            uint32_t scan_y = (uint32_t) locus_min((unit) (4 * scale.y), (unit) (shot.h - 1));
-            for (uint32_t x = 0; x < shot.w && !has_chrome_px; ++x) {
-                struct rgba px = *image_at(&shot, x, scan_y);
-                if (px.r || px.g || px.b) has_chrome_px = true;
-            }
-            expect(has_chrome_px);
-
-            // Editor canvas above the bottom status bar renders opaque with ui_st.bg.well.
-            uint32_t cx = (uint32_t) locus_max((unit) 0, (unit) shot.w - (unit) lround(10.0 * scale.x));
-            uint32_t cy = (uint32_t) locus_max((unit) 0, (unit) shot.h - (unit) lround(32.0 * scale.y));
-            engine_check_px(
-                    loc, &shot, cx, cy, make_rgba(0x12, 0x14, 0x19, 255), 0);
+            uint32_t ix = (uint32_t) lround(100.0 * (double) scale.x);
+            uint32_t iy = (uint32_t) lround(70.0 * (double) scale.y);
+            engine_check_px(loc, &shot, ix, iy, host.fill, 0);
+            engine_check_px(loc, &shot, 10, 10, rgba_black(), 0);
         }
 
         // Subsequent step clears transient events while preserving mouse position.
@@ -54,10 +90,13 @@ static void headless_check_capture_scale(
         ev_inject_key('x', ev_state_down, ev_mods_nil);
         expect(events_any());
         engine_step();
+        expect_eq(host.events, 2);
+        expect_eq(host.renders, 2);
         expect(!events_any());
         expect_eq(ev_mouse_pos().x, 42);
         expect_eq(ev_mouse_pos().y, 24);
 
+        engine_set_host((struct engine_host) {0});
         engine_close();
     }
 
@@ -251,6 +290,69 @@ static void t_headless_step_and_capture(void)
             test_loc_here(), make_dim(640, 400), (struct engine_scale) { 1.0f, 1.0f });
     headless_check_capture_scale(
             test_loc_here(), make_dim(640, 400), (struct engine_scale) { 2.0f, 2.0f });
+}
+
+static void t_headless_set_host(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    // Null host steps safely and clears framebuffer to opaque black.
+    engine_step();
+    locus_cleanup(image_free) struct image blank = engine_capture();
+    require(!image_is_nil(blank));
+    engine_check_px(test_loc_here(), &blank, 32, 32, rgba_black(), 0);
+
+    // Registered host receives ctx and drives event -> render in order.
+    struct headless_host_ctx host = {
+        .rect = make_rect(16, 16, 32, 32),
+        .fill = make_rgba(220, 80, 40, 255),
+    };
+    engine_set_host((struct engine_host) {
+        .event = headless_host_event,
+        .render = headless_host_render,
+        .ctx = &host,
+    });
+
+    engine_step();
+    expect_eq(host.events, 1);
+    expect_eq(host.renders, 1);
+    expect_eq(host.event_seq, 1);
+    expect_eq(host.render_seq, 2);
+
+    locus_cleanup(image_free) struct image drawn = engine_capture();
+    require(!image_is_nil(drawn));
+    engine_check_px(test_loc_here(), &drawn, 32, 32, host.fill, 0);
+    engine_check_px(test_loc_here(), &drawn, 4, 4, rgba_black(), 0);
+
+    // Clearing host stops callbacks and subsequent step clears framebuffer.
+    engine_set_host((struct engine_host) {0});
+    engine_step();
+    expect_eq(host.events, 1);
+    expect_eq(host.renders, 1);
+
+    locus_cleanup(image_free) struct image cleared = engine_capture();
+    require(!image_is_nil(cleared));
+    engine_check_px(test_loc_here(), &cleared, 32, 32, rgba_black(), 0);
+
+    // Re-registering host and closing engine clears host across re-initialization.
+    engine_set_host((struct engine_host) {
+        .event = headless_host_event,
+        .render = headless_host_render,
+        .ctx = &host,
+    });
+    engine_close();
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+    engine_step();
+    expect_eq(host.events, 1);
+    expect_eq(host.renders, 1);
+    engine_close();
 }
 
 static void headless_check_state_preservation(struct test_loc loc, uint8_t samples)
@@ -743,6 +845,7 @@ static void t_headless_render_target_blur(void)
 static const struct test_case headless_tests[] = {
     test_case(headless_init_and_metrics),
     test_case(headless_step_and_capture),
+    test_case(headless_set_host),
     test_case(headless_render_target_readback),
     test_case(headless_render_target_resize),
     test_case(headless_render_target_composite),

@@ -21,18 +21,57 @@
 // shared helpers
 // -----------------------------------------------------------------------------
 
-static void ux_test_begin(void)
+static void ux_test_host_event(void *)
 {
-    engine_test_init(make_rect(0, 0, 1280, 800));
+    ux_event();
+}
+
+static void ux_test_host_render(void *)
+{
+    ux_render();
+}
+
+static struct engine_host ux_test_host(void)
+{
+    return (struct engine_host) {
+        .event = ux_test_host_event,
+        .render = ux_test_host_render,
+    };
+}
+
+static void ux_test_begin_rect(struct rect area)
+{
+    engine_test_init(area);
     ev_inject_reset();
     ux_init();
+    engine_set_host(ux_test_host());
+}
+
+static void ux_test_begin(void)
+{
+    ux_test_begin_rect(make_rect(0, 0, 1280, 800));
 }
 
 static void ux_test_end(void)
 {
+    engine_set_host((struct engine_host) {0});
     ux_close();
     ev_inject_reset();
     engine_test_close();
+}
+
+static void ux_test_headless_begin(struct engine_headless_opts opts)
+{
+    require(expect(engine_init_headless(opts)));
+    ux_init();
+    engine_set_host(ux_test_host());
+}
+
+static void ux_test_headless_end(void)
+{
+    engine_set_host((struct engine_host) {0});
+    ux_close();
+    engine_close();
 }
 
 static void ux_test_check_stderr(struct test_loc loc, bool ok)

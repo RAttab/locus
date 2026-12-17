@@ -194,6 +194,24 @@ static struct args parse_args(int argc, char *const argv[])
 // run
 // -----------------------------------------------------------------------------
 
+static void locus_host_event(void *)
+{
+    ux_event();
+}
+
+static void locus_host_render(void *)
+{
+    ux_render();
+}
+
+static struct engine_host locus_host(void)
+{
+    return (struct engine_host) {
+        .event = locus_host_event,
+        .render = locus_host_render,
+    };
+}
+
 static int run_headless(const struct args *args)
 {
     if (args->software) setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
@@ -204,6 +222,9 @@ static int run_headless(const struct args *args)
             .no_msaa = args->no_msaa,
         }))
         return 1;
+
+    ux_init();
+    engine_set_host(locus_host());
 
     constexpr size_t eval_max = 1024 * 1024;
     bool ok = true;
@@ -224,6 +245,8 @@ static int run_headless(const struct args *args)
                 &img, make_str_cstr(args->shot), (struct image_opts) { .dpi = args->dpi });
     }
 
+    engine_set_host((struct engine_host) {0});
+    ux_close();
     engine_close();
     return ok ? 0 : 1;
 }
@@ -232,7 +255,11 @@ static int run_windowed(void)
 {
     engine_populate();
     engine_init();
+    ux_init();
+    engine_set_host(locus_host());
     engine_loop();
+    engine_set_host((struct engine_host) {0});
+    ux_close();
     engine_close();
     return 0;
 }
