@@ -28,6 +28,12 @@ static void ui_input_op_render(struct ui_widget *w)
     ui_input_render((struct ui_input *) w);
 }
 
+static void ui_input_op_deactivate(struct ui_widget *w)
+{
+    struct ui_input *input = (struct ui_input *) w;
+    input->was_focused = false;
+}
+
 static void ui_input_op_free(struct ui_widget *w)
 {
     ui_input_free((struct ui_input *) w);
@@ -36,6 +42,7 @@ static void ui_input_op_free(struct ui_widget *w)
 static const struct ui_widget_ops ui_input_ops = {
     .measure = ui_input_op_measure,
     .render = ui_input_op_render,
+    .deactivate = ui_input_op_deactivate,
     .free = ui_input_op_free,
 };
 
@@ -69,10 +76,11 @@ static void ui_input_scroll_update(struct ui_input *input)
     input->scroll_x = locus_bound(input->scroll_x, (unit) 0, max_scroll);
 }
 
-static void ui_input_insert_sanitized(struct ui_input *input, struct str s)
+static bool ui_input_insert_sanitized(struct ui_input *input, struct str s)
 {
-    if (!s.len) return;
+    if (!s.len) return false;
 
+    size_t start_len = input->buf.len;
     strbuf_reserve(&input->buf, input->buf.len + s.len + 1);
     const char *it = s.str;
     const char *end = s.str + s.len;
@@ -84,6 +92,7 @@ static void ui_input_insert_sanitized(struct ui_input *input, struct str s)
         if (input->max_len && input->buf.len + len > input->max_len) break;
         input->carret += strbuf_insert_utf8(&input->buf, input->carret, cp);
     }
+    return input->buf.len != start_len;
 }
 
 static void ui_input_set_text(struct ui_input *input, struct str s, bool to_end)
@@ -149,6 +158,7 @@ void ui_input_focus(struct ui_input *input)
 {
     assert(input);
     ui_focus_acquire(input->w.panel, input);
+    input->was_focused = (ui_focus_element() == &input->w);
 }
 
 void ui_input_clear(struct ui_input *input)
@@ -191,6 +201,33 @@ void ui_input_setf(struct ui_input *input, const char *fmt, ...)
     (void) strbuf_vsetf(&tmp, fmt, args);
     va_end(args);
     ui_input_set_end_str(input, strbuf_str(&tmp));
+}
+
+bool ui_input_sync(struct ui_input *input, struct str s)
+{
+    assert(input);
+    if (ui_focus_element() == &input->w) return false;
+    if (str_eq(strbuf_str(&input->buf), s)) return false;
+    ui_input_set_str(input, s);
+    return true;
+}
+
+bool ui_input_sync_cstr(struct ui_input *input, const char *str)
+{
+    return ui_input_sync(input, make_str_cstr(str));
+}
+
+bool ui_input_syncf(struct ui_input *input, const char *fmt, ...)
+{
+    assert(input && fmt);
+    if (ui_focus_element() == &input->w) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf tmp = {0};
+    va_list args;
+    va_start(args, fmt);
+    (void) strbuf_vsetf(&tmp, fmt, args);
+    va_end(args);
+    return ui_input_sync(input, strbuf_str(&tmp));
 }
 
 void ui_input_select_all(struct ui_input *input)
@@ -332,20 +369,21 @@ static void ui_input_event_move(struct ui_input *input, int hori, bool extend)
     ui_input_scroll_update(input);
 }
 
-static void ui_input_event_text(struct ui_input *input, uint32_t codepoint)
+static bool ui_input_event_text(struct ui_input *input, uint32_t codepoint)
 {
-    if (str_is_ctrl(codepoint)) return;
+    if (str_is_ctrl(codepoint)) return false;
     size_t len = str_utf8_len(codepoint);
-    if (!len) return;
+    if (!len) return false;
 
     size_t lo = 0, hi = 0;
     (void) ui_input_sel_range(input, &lo, &hi);
-    if (input->max_len && (input->buf.len - (hi - lo)) + len > input->max_len) return;
+    if (input->max_len && (input->buf.len - (hi - lo)) + len > input->max_len) return false;
 
     ui_input_delete_sel(input);
     input->carret += strbuf_insert_utf8(&input->buf, input->carret, codepoint);
     input->anchor = input->carret;
     ui_input_scroll_update(input);
+    return true;
 }
 
 static void ui_input_event_copy(struct ui_input *input)
@@ -357,49 +395,59 @@ static void ui_input_event_copy(struct ui_input *input)
         ui_clipboard_copy(strbuf_cstr(&input->buf), input->buf.len);
 }
 
-static void ui_input_event_cut(struct ui_input *input)
+static bool ui_input_event_cut(struct ui_input *input)
 {
     ui_input_event_copy(input);
-    if (ui_input_delete_sel(input)) ui_input_scroll_update(input);
-    else ui_input_clear(input);
+    if (ui_input_delete_sel(input)) {
+        ui_input_scroll_update(input);
+        return true;
+    }
+    if (!input->buf.len) return false;
+    ui_input_clear(input);
+    return true;
 }
 
-static void ui_input_event_paste(struct ui_input *input)
+static bool ui_input_event_paste(struct ui_input *input)
 {
     struct str s = ui_clipboard_get();
-    if (!s.len) return;
+    if (!s.len) return false;
 
-    ui_input_delete_sel(input);
-    ui_input_insert_sanitized(input, s);
+    bool mutated = ui_input_delete_sel(input);
+    mutated |= ui_input_insert_sanitized(input, s);
+    if (!mutated) return false;
+
     input->anchor = input->carret;
     ui_input_scroll_update(input);
+    return true;
 }
 
-static void ui_input_event_delete(struct ui_input *input)
+static bool ui_input_event_delete(struct ui_input *input)
 {
     if (ui_input_delete_sel(input)) {
         ui_input_scroll_update(input);
-        return;
+        return true;
     }
-    if (input->carret >= input->buf.len) return;
+    if (input->carret >= input->buf.len) return false;
     size_t next = str_utf8_next(strbuf_str(&input->buf), input->carret);
     strbuf_erase(&input->buf, input->carret, next - input->carret);
     input->anchor = input->carret;
     ui_input_scroll_update(input);
+    return true;
 }
 
-static void ui_input_event_backspace(struct ui_input *input)
+static bool ui_input_event_backspace(struct ui_input *input)
 {
     if (ui_input_delete_sel(input)) {
         ui_input_scroll_update(input);
-        return;
+        return true;
     }
-    if (!input->carret) return;
+    if (!input->carret) return false;
     size_t prev = str_utf8_prev(strbuf_str(&input->buf), input->carret);
     strbuf_erase(&input->buf, prev, input->carret - prev);
     input->carret = prev;
     input->anchor = prev;
     ui_input_scroll_update(input);
+    return true;
 }
 
 static void ui_input_drag_update(struct ui_input *input)
@@ -457,33 +505,40 @@ static void ui_input_handle_buttons(struct ui_input *input)
         ui_input_drag_update(input);
 }
 
-static void ui_input_ctrl_key(struct ui_input *input, const struct ev_key *ev)
+static enum ui_input_ev ui_input_ctrl_key(struct ui_input *input, const struct ev_key *ev)
 {
     if (ev_mods_allows(ev->mods, ev_mods_shift | ev_mods_caps_lock)) {
         ev_consume_key(ev);
-        return;
+        return ui_input_ev_none;
     }
     if (!ev_mods_has(ev->mods, ev_mods_ctrl) ||
         !ev_mods_allows(ev->mods, ev_mods_ctrl | ev_mods_caps_lock)) {
-        return;
+        return ui_input_ev_none;
     }
 
     switch (ev->c)
     {
     case 'a': { ev_consume_key(ev); ui_input_select_all(input); break; }
     case 'c': { ev_consume_key(ev); ui_input_event_copy(input); break; }
-    case 'v': { ev_consume_key(ev); ui_input_event_paste(input); break; }
-    case 'x': { ev_consume_key(ev); ui_input_event_cut(input); break; }
+    case 'v': {
+        ev_consume_key(ev);
+        if (ui_input_event_paste(input)) return ui_input_ev_changed;
+        break;
+    }
+    case 'x': {
+        ev_consume_key(ev);
+        if (ui_input_event_cut(input)) return ui_input_ev_changed;
+        break;
+    }
     default:  { break; }
     }
+    return ui_input_ev_none;
 }
 
-static bool ui_input_handle_key(struct ui_input *input, const struct ev_key *ev)
+static enum ui_input_ev ui_input_handle_key(struct ui_input *input, const struct ev_key *ev)
 {
-    if (ev->c >= ' ' && ev->c <= '~') {
-        ui_input_ctrl_key(input, ev);
-        return false;
-    }
+    if (ev->c >= ' ' && ev->c <= '~')
+        return ui_input_ctrl_key(input, ev);
 
     bool shift = ev_mods_has(ev->mods, ev_mods_shift);
     switch (ev->c)
@@ -492,14 +547,23 @@ static bool ui_input_handle_key(struct ui_input *input, const struct ev_key *ev)
         if (ev_mods_eq(ev->mods, ev_mods_nil) && !ui_overlay_active()) {
             ev_consume_key(ev);
             ui_focus_clear(input);
+            return ui_input_ev_cancelled;
         }
         break;
     }
-    case ev_key_return:    { ev_consume_key(ev); return true; }
+    case ev_key_return:    { ev_consume_key(ev); return ui_input_ev_submitted; }
     case ev_key_left:      { ev_consume_key(ev); ui_input_event_move(input, -1, shift); break; }
     case ev_key_right:     { ev_consume_key(ev); ui_input_event_move(input, 1, shift); break; }
-    case ev_key_delete:    { ev_consume_key(ev); ui_input_event_delete(input); break; }
-    case ev_key_backspace: { ev_consume_key(ev); ui_input_event_backspace(input); break; }
+    case ev_key_delete: {
+        ev_consume_key(ev);
+        if (ui_input_event_delete(input)) return ui_input_ev_changed;
+        break;
+    }
+    case ev_key_backspace: {
+        ev_consume_key(ev);
+        if (ui_input_event_backspace(input)) return ui_input_ev_changed;
+        break;
+    }
     case ev_key_up:
     case ev_key_home: {
         ev_consume_key(ev);
@@ -518,35 +582,49 @@ static bool ui_input_handle_key(struct ui_input *input, const struct ev_key *ev)
     }
     default: { break; }
     }
-    return false;
+    return ui_input_ev_none;
 }
 
-static bool ui_input_handle_keys(struct ui_input *input)
+static enum ui_input_ev ui_input_handle_keys(struct ui_input *input)
 {
-    bool ret = false;
+    enum ui_input_ev res = ui_input_ev_none;
     ev_foreach_key(ev) {
         if (ev->state == ev_state_up) continue;
-        if (ui_input_handle_key(input, ev)) ret = true;
+        res |= ui_input_handle_key(input, ev);
+        if (ui_focus_element() != input) break;
     }
-    return ret;
+    return res;
 }
 
-bool ui_input_event(struct ui_input *input)
+enum ui_input_ev ui_input_poll(struct ui_input *input)
 {
     assert(input);
-    if (!ui_widget_active(input)) return false;
-
-    ui_input_handle_buttons(input);
-    if (ui_focus_element() != input) return false;
-
-    bool ret = ui_input_handle_keys(input);
-
-    ev_foreach_text(ev) {
-        ev_consume_text(ev);
-        ui_input_event_text(input, ev->codepoint);
+    if (!ui_widget_active(input)) {
+        input->was_focused = false;
+        return ui_input_ev_none;
     }
 
-    return ret;
+    ui_input_handle_buttons(input);
+
+    enum ui_input_ev res = ui_input_ev_none;
+    if (ui_focus_element() == input) {
+        res |= ui_input_handle_keys(input);
+        if (ui_focus_element() == input) {
+            ev_foreach_text(ev) {
+                ev_consume_text(ev);
+                if (ui_input_event_text(input, ev->codepoint))
+                    res |= ui_input_ev_changed;
+            }
+        }
+    }
+
+    if (input->was_focused && ui_focus_element() != &input->w &&
+        !(res & ui_input_ev_cancelled)) {
+        res |= ui_input_ev_blurred;
+        input->anchor = input->carret;
+    }
+    input->was_focused = (ui_focus_element() == &input->w);
+    return res;
 }
 
 

@@ -81,5 +81,24 @@ struct strbuf *ui_tree_add(struct ui_tree *, ui_tree_node parent, uint64_t user)
 struct strbuf *ui_tree_add_opts(
         struct ui_tree *, ui_tree_node parent, uint64_t user, struct ui_tree_add_opts);
 
+struct ui_tree_rebuild_guard
+{
+    struct ui_tree *tree;
+    uint64_t sel_id;
+    unit scroll_y;
+    bool done;
+};
+
+struct ui_tree_rebuild_guard ui_tree_rebuild_begin(struct ui_tree *, uint64_t sel_id);
+void ui_tree_rebuild_end(struct ui_tree_rebuild_guard *);
+
+#define ui_tree_rebuild_impl(tree_, sel_id_, ug)                             \
+    for (locus_cleanup(ui_tree_rebuild_end) struct ui_tree_rebuild_guard ug = \
+             ui_tree_rebuild_begin((tree_), (sel_id_));                      \
+         !ug.done; ug.done = true)
+
+#define ui_tree_rebuild(tree, sel_id) \
+    ui_tree_rebuild_impl((tree), (sel_id), locus_unique(ui_tree_rb))
+
 uint64_t ui_tree_event(struct ui_tree *);
 void ui_tree_render(struct ui_tree *);

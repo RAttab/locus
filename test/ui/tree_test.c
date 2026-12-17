@@ -704,6 +704,57 @@ static void t_tree_clickable_icon(void)
     ui_test_end();
 }
 
+static void t_tree_rebuild_guard(void)
+{
+    ui_test_begin();
+
+    struct ui_tree tree = ui_tree();
+    tree.w.r = make_rect(0, 0, 200, 100);
+    ui_tree_node root = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 100), "Root");
+    for (uint64_t i = 1; i <= 20; ++i)
+        strbuf_setf(ui_tree_add(&tree, root, i), "child-%lu", i);
+    expect_ne(ui_tree_select(&tree, 1), ui_tree_node_nil);
+    ui_tree_render(&tree);
+    render_clear();
+
+    ui_scroll_to(&tree.scroll, 0, 96);
+    expect_eq(tree.scroll.y.off, 96);
+
+    // Rebuilding re-selects sel_id (without ensure_visible clobbering saved scroll.y.off).
+    ui_tree_rebuild(&tree, 1) {
+        ui_tree_node r2 = ui_tree_index(&tree);
+        strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 100), "Root");
+        for (uint64_t i = 1; i <= 20; ++i)
+            strbuf_setf(ui_tree_add(&tree, r2, i), "child-%lu", i);
+    }
+    expect_eq(ui_tree_selected(&tree), 1);
+    expect_eq(tree.scroll.y.off, 96);
+
+    // Early break + absent sel_id deselects and clamps scroll offset.
+    ui_tree_rebuild(&tree, 999) {
+        ui_tree_node r3 = ui_tree_index(&tree);
+        strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 100), "Root");
+        for (uint64_t i = 1; i <= 10; ++i) {
+            strbuf_setf(ui_tree_add(&tree, r3, i), "short-%lu", i);
+            if (i == 4) break;
+        }
+    }
+    expect_eq(ui_tree_selected(&tree), 0);
+    expect_eq(tree.nodes.len, 5U);
+    expect_le(tree.scroll.y.off, ui_scroll_max_y(&tree.scroll));
+
+    // sel_id == 0 deselects even when matching node exists.
+    expect_ne(ui_tree_select(&tree, 2), ui_tree_node_nil);
+    ui_tree_rebuild(&tree, 0) {
+        strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 2), "two");
+    }
+    expect_eq(ui_tree_selected(&tree), 0);
+
+    ui_tree_free(&tree);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -716,5 +767,6 @@ static const struct test_case tree_tests[] = {
     test_case(tree_event_toggle_select_and_keys),
     test_case(tree_realloc_and_pool_free),
     test_case(tree_clickable_icon),
+    test_case(tree_rebuild_guard),
     test_fuzz_case(tree_fuzz),
 };

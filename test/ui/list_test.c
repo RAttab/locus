@@ -671,6 +671,51 @@ static void t_list_fuzz(void)
     ui_test_end();
 }
 
+static void t_list_rebuild_guard(void)
+{
+    ui_test_begin();
+
+    struct ui_list list = ui_list();
+    list.w.r = make_rect(0, 0, 180, 100);
+    for (uint64_t i = 1; i <= 20; ++i)
+        strbuf_setf(ui_list_add(&list, i), "item-%lu", i);
+    ui_list_render(&list);
+    render_clear();
+
+    expect(ui_list_select(&list, 12));
+    ui_scroll_to(&list.scroll, 0, 80);
+    expect_eq(list.scroll.y.off, 80);
+
+    // Rebuilding with sel_id present restores selection and scroll offset.
+    ui_list_rebuild(&list, 12) {
+        for (uint64_t i = 1; i <= 20; ++i)
+            strbuf_setf(ui_list_add(&list, i), "rebuilt-%lu", i);
+    }
+    expect_eq(ui_list_selected(&list), 12);
+    expect_eq(list.scroll.y.off, 80);
+
+    // Rebuilding with fewer items clamps scroll offset; absent sel_id deselects.
+    ui_list_rebuild(&list, 999) {
+        for (uint64_t i = 1; i <= 6; ++i) {
+            strbuf_setf(ui_list_add(&list, i), "short-%lu", i);
+            if (i == 5) break;
+        }
+    }
+    expect_eq(ui_list_selected(&list), 0);
+    expect_eq(list.entries.len, 5U);
+    expect_le(list.scroll.y.off, ui_scroll_max_y(&list.scroll));
+
+    // sel_id == 0 deselects even if items exist.
+    expect(ui_list_select(&list, 3));
+    ui_list_rebuild(&list, 0) {
+        strbuf_set_cstr(ui_list_add(&list, 3), "kept");
+    }
+    expect_eq(ui_list_selected(&list), 0);
+
+    ui_list_free(&list);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -684,5 +729,6 @@ static const struct test_case list_tests[] = {
     test_case(list_set_icon_preserves_scroll),
     test_case(list_narrow_hides_right_icon_hit),
     test_case(list_realloc_pool_and_free),
+    test_case(list_rebuild_guard),
     test_fuzz_case(list_fuzz),
 };

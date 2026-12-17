@@ -20,8 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Refactor — UX Boilerplate Reduction & Module Organization
 
-- **`[neon]` Add `ui` event signals, popup ownership & form/layout DSL (`ui`)**:
-  - Implement `ui_input_poll` + `ui_input_sync`, `ui_slider_poll`, `ui_color_poll` (`done` across `ui_color_pop`), `ui_menu_begin*_in` + `ui_panel` auto popup close & `ui_panel_elem`/`list_ids`, slab-backed `.id_prefix` + `ui_text`/`ui_header`/`ui_rule`/`ui_form`/`ui_field`, `ui_list_rebuild`/`ui_tree_rebuild`, and `"modal"` alias in `ui_modal_elem`, with full `test/ui/` coverage.
 - **`[neon]` Extract headless `src/session/` module & pure-headless `test/session_test.c` (`session`, `ux`, `Makefile`)**:
   - Create `src/session.{h,c,md}` + `src/session/` owning `map`, `hist`, presets/default layers, `assets_db` + `selected_asset` + `pick` draft, `session_tool` + `session_tool_info`, numeric camera/cursor, toggles, `session_tick()`, and `session_topic` emission; enforce non-UI link rule for `test/session`; bridge `src/ux/` onto `session`.
 - **`[neon]` Upgrade `src/ux/` core (`ux_register`, `fn.sync`, first-class modals, `ux_workspace`, `ux_drawer_alloc`)**:

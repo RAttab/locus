@@ -10,6 +10,7 @@
 
 void ui_init(void)
 {
+    ui_panel_ev_reset();
     ui_style_init();
     ui_scope_init();
     ui_cmd_init();
@@ -34,4 +35,5 @@ void ui_close(void)
     ui_cmd_close();
     ui_scope_close();
     ui_layout_close();
+    ui_panel_ev_reset();
 }

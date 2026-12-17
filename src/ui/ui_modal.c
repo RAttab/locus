@@ -75,8 +75,12 @@ static void ui_modal_overlay_event(void *ctx)
     if (ui_focus_panel() != m->panel)
         ui_focus_panel_acquire(m->panel);
 
-    if (m->ops && m->ops->event)
+    if (m->ops && m->ops->event) {
+        struct ui_panel *p = m->panel;
+        ui_panel_event_push(p);
         m->ops->event(m);
+        ui_panel_event_pop(p);
+    }
 
     if (m->open)
         ui_layout_scroll_event(&m->panel->layout);
@@ -200,21 +204,13 @@ struct rect ui_modal_elem(const struct ui_modal *m, struct str id)
 {
     assert(m);
     if (!m->open || !m->panel) return rect_nil();
-    if (str_empty(id) || str_eq(id, str_lit("panel")) ||
-        (m->panel->w.id && str_eq(id, make_str_cstr(m->panel->w.id)))) {
-        return m->panel->w.r;
-    }
-    if (str_eq(id, str_lit("close")))
-        return ui_panel_close_rect(m->panel);
-
-    return ui_layout_elem_rect(&m->panel->layout, id);
+    if (str_eq(id, str_lit("modal"))) return m->panel->w.r;
+    return ui_panel_elem(m->panel, id);
 }
 
 void ui_modal_list_ids(const struct ui_modal *m, ui_id_arr *out)
 {
     assert(m && out);
     if (!m->open || !m->panel) return;
-    if (m->panel->w.id && m->panel->w.r.w > 0 && m->panel->w.r.h > 0)
-        arr_push(out, m->panel->w.id);
-    ui_layout_list_ids(&m->panel->layout, out);
+    ui_panel_list_ids(m->panel, out);
 }

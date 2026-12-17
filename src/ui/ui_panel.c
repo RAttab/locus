@@ -5,6 +5,46 @@
 
 
 // -----------------------------------------------------------------------------
+// panel event stack
+// -----------------------------------------------------------------------------
+
+constexpr size_t ui_panel_event_cap = 8;
+
+static struct
+{
+    struct ui_panel *stack[ui_panel_event_cap];
+    size_t len;
+} ui_panel_ev_stack = {0};
+
+static void ui_panel_ev_reset(void)
+{
+    ui_panel_ev_stack = (typeof(ui_panel_ev_stack)) {0};
+}
+
+void ui_panel_event_push(struct ui_panel *panel)
+{
+    assert(ui_panel_ev_stack.len < ui_panel_event_cap);
+    ui_panel_ev_stack.stack[ui_panel_ev_stack.len++] = panel;
+}
+
+void ui_panel_event_pop(struct ui_panel *panel)
+{
+    assert(ui_panel_ev_stack.len > 0);
+    assert(ui_panel_ev_stack.stack[ui_panel_ev_stack.len - 1] == panel);
+    ui_panel_ev_stack.stack[--ui_panel_ev_stack.len] = nullptr;
+}
+
+static struct ui_panel *ui_panel_event_current(void)
+{
+    return ui_panel_ev_stack.len
+        ? ui_panel_ev_stack.stack[ui_panel_ev_stack.len - 1]
+        : nullptr;
+}
+
+static void ui_menu_close_for_panel(struct ui_panel *);
+
+
+// -----------------------------------------------------------------------------
 // panel
 // -----------------------------------------------------------------------------
 
@@ -50,6 +90,8 @@ void ui_panel_free(struct ui_panel *panel)
     if (!panel) return;
     panel->visible = false;
     ui_tooltip_unset();
+    ui_menu_close_for_panel(panel);
+    ui_color_close_for_panel(panel);
     ui_layout_free_widgets(&panel->layout);
     ui_capture_release_panel(panel);
     ui_capture_release(&panel->w);
@@ -122,6 +164,8 @@ void ui_panel_hide(struct ui_panel *panel)
     panel->drag.mode = ui_panel_drag_none;
     panel->resize.active = ui_panel_edge_none;
     ui_tooltip_unset();
+    ui_menu_close_for_panel(panel);
+    ui_color_close_for_panel(panel);
     ui_layout_deactivate(&panel->layout);
     ui_capture_release_panel(panel);
     ui_focus_panel_release(panel);
@@ -157,6 +201,38 @@ struct rect ui_panel_close_rect(const struct ui_panel *panel)
 {
     assert(panel);
     return panel->close;
+}
+
+struct rect ui_panel_elem(const struct ui_panel *panel, struct str id)
+{
+    assert(panel);
+    if (!panel->visible) return rect_nil();
+
+    struct rect r = ui_layout_elem_rect(&panel->layout, id);
+    if (!rect_is_nil(r)) return r;
+
+    if (str_eq(id, str_lit("menu")) && ui_menu_owner_panel() == panel)
+        return ui_menu_rect(0);
+    if (str_empty(id) || str_eq(id, str_lit("panel")) ||
+        (panel->w.id && str_eq(id, make_str_cstr(panel->w.id)))) {
+        return panel->w.r;
+    }
+    if (str_eq(id, str_lit("close")))
+        return ui_panel_close_rect(panel);
+    return rect_nil();
+}
+
+void ui_panel_list_ids(const struct ui_panel *panel, ui_id_arr *out)
+{
+    assert(panel && out);
+    if (!panel->visible) return;
+    if (panel->w.id && panel->w.r.w > 0 && panel->w.r.h > 0)
+        arr_push(out, panel->w.id);
+    ui_layout_list_ids(&panel->layout, out);
+    if (ui_menu_owner_panel() == panel) {
+        struct rect mr = ui_menu_rect(0);
+        if (mr.w > 0 && mr.h > 0) arr_push(out, "menu");
+    }
 }
 
 

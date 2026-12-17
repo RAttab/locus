@@ -10,6 +10,15 @@
 // input
 // -----------------------------------------------------------------------------
 
+enum ui_input_ev : uint8_t
+{
+    ui_input_ev_none      = 0,
+    ui_input_ev_changed   = 1U << 0,
+    ui_input_ev_submitted = 1U << 1,
+    ui_input_ev_blurred   = 1U << 2,
+    ui_input_ev_cancelled = 1U << 3,
+};
+
 struct ui_input_opts
 {
     const char *placeholder;
@@ -35,6 +44,7 @@ struct ui_input
     struct strbuf buf;
     size_t carret;
     size_t anchor;
+    bool was_focused;
 };
 
 static_assert(offsetof(struct ui_input, w) == 0);
@@ -53,6 +63,10 @@ void ui_input_set_str(struct ui_input *, struct str);
 void ui_input_set_end_str(struct ui_input *, struct str);
 [[gnu::format(printf, 2, 3)]]
 void ui_input_setf(struct ui_input *, const char *fmt, ...);
+bool ui_input_sync(struct ui_input *, struct str);
+bool ui_input_sync_cstr(struct ui_input *, const char *);
+[[gnu::format(printf, 2, 3)]]
+bool ui_input_syncf(struct ui_input *, const char *fmt, ...);
 void ui_input_select_all(struct ui_input *);
 
 [[nodiscard]] struct str ui_input_str(const struct ui_input *);
@@ -61,5 +75,9 @@ bool ui_input_get_u64(struct ui_input *, uint64_t *ret);
 bool ui_input_get_hex(struct ui_input *, uint64_t *ret);
 bool ui_input_get_f64(struct ui_input *, double *ret);
 
-bool ui_input_event(struct ui_input *);
+enum ui_input_ev ui_input_poll(struct ui_input *);
+static inline bool ui_input_event(struct ui_input *in)
+{
+    return (ui_input_poll(in) & ui_input_ev_submitted) != 0;
+}
 void ui_input_render(struct ui_input *);

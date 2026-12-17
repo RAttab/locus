@@ -1005,13 +1005,82 @@ static void t_menu_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 8, 48, menu_fuzz_check_invariants);
 
-        ui_menu_close_popup();
-        (void) ui_menu_poll(&s.owner_a);
-        (void) ui_menu_poll(&s.owner_b);
-        ev_inject_reset();
-        ui_test_check_teardown(test_loc_here());
-    }
+    ui_menu_close_popup();
+    (void) ui_menu_poll(&s.owner_a);
+    (void) ui_menu_poll(&s.owner_b);
+    ev_inject_reset();
+    ui_test_check_teardown(test_loc_here());
+}
 
+    ui_test_end();
+}
+
+static void t_menu_panel_ownership(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p1 = ui_panel_alloc_title(make_dim(220, 140), "P1");
+    struct ui_panel *p2 = ui_panel_alloc_title(make_dim(220, 140), "P2");
+    require_not_null(p1);
+    require_not_null(p2);
+
+    struct ui_button btn = ui_button(.text = "Focus");
+    const struct ui_dropdown_item dd_items[] = {
+        { .id = 1, .text = "Alpha" },
+        { .id = 2, .text = "Beta" },
+    };
+    struct ui_dropdown dd = ui_dropdown(.items = dd_items, .len = array_len(dd_items), .selected = 1);
+    ui_layout_build(p1) {
+        ui_item(&btn);
+        ui_item(&dd);
+    }
+    ui_panel_render(p1, make_rect(0, 0, 220, 140));
+    ui_panel_render(p2, make_rect(240, 0, 220, 140));
+    render_clear();
+
+    // Non-widget opaque owner via ui_panel_event_push/pop must never be cast to ui_widget*.
+    struct { uint32_t not_magic; } opaque_owner = { 0xDEADBEEFU };
+    ui_focus_acquire(p1, &btn.w);
+    ui_panel_event_push(p1);
+    ui_menu_begin(&opaque_owner, make_pos(20, 20));
+    ui_menu_set_searchable(true);
+    ui_menu_item(1, .text = "One");
+    ui_menu_open();
+    ui_panel_event_pop(p1);
+
+    expect(ui_menu_is_open(&opaque_owner));
+    expect_eq(ui_menu_owner_panel(), p1);
+
+    // Hiding p2 does not close menu owned by p1.
+    ui_panel_hide(p2);
+    expect(ui_menu_is_open(&opaque_owner));
+    expect_eq(ui_menu_owner_panel(), p1);
+
+    // Hiding p1 closes menu owned by p1 without restoring stale focus into p1.
+    ui_panel_hide(p1);
+    expect(!ui_menu_is_open(nullptr));
+    expect_null(ui_menu_owner_panel());
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+
+    // ui_dropdown captures dd.w.panel via ui_menu_begin_anchored_in, and ui_panel_free closes it.
+    ui_panel_show(p1);
+    ev_inject_mouse(ui_test_rect_mid(dd.w.r), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect(!ui_dropdown_event(&dd));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect(!ui_dropdown_event(&dd));
+    ev_inject_reset();
+    expect(ui_menu_is_open(&dd));
+    expect_eq(ui_menu_owner_panel(), p1);
+
+    ui_panel_free(p1);
+    expect(!ui_menu_is_open(nullptr));
+    expect_null(ui_menu_owner_panel());
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+
+    ui_panel_free(p2);
     ui_test_end();
 }
 
@@ -1031,5 +1100,6 @@ static const struct test_case menu_tests[] = {
     test_case(menu_overlapping_submenu_zorder),
     test_case(menu_searchable_filter_and_keys),
     test_case(menu_searchable_drag_focus_and_submenu),
+    test_case(menu_panel_ownership),
     test_fuzz_case(menu_fuzz),
 };

@@ -1352,14 +1352,137 @@ static void t_input_fuzz(void)
         test_fuzz_steps(&fz, &s, ops, 8, 48, input_fuzz_check_invariants);
 
         ui_capture_release(&s.thief);
-        ui_panel_free(s.panel);
-        ui_widget_free(&s.thief);
-        ev_inject_reset();
-        ui_tooltip_unset();
-        ui_clipboard_clear();
-        ui_test_check_teardown(test_loc_here());
-    }
+    ui_panel_free(s.panel);
+    ui_widget_free(&s.thief);
+    ev_inject_reset();
+    ui_tooltip_unset();
+    ui_clipboard_clear();
+    ui_test_check_teardown(test_loc_here());
+}
 
+    ui_test_end();
+}
+
+static void t_input_poll_signals(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 120), "form");
+    require_not_null(p);
+
+    struct ui_input in = ui_input(.max_len = 6);
+    struct ui_button other = ui_button(.text = "Other");
+    ui_layout_build(p) {
+        ui_item(&in, .w = ui_grow(1));
+        ui_item(&other);
+    }
+    ui_panel_render(p, make_rect(0, 0, 220, 120));
+    render_clear();
+
+    ui_input_focus(&in);
+    expect(in.was_focused);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    // Non-mutating edits (empty backspace/delete/cut, arrows, copy, select-all) never emit changed.
+    ev_inject_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_delete, ev_state_down, ev_mods_nil);
+    ev_inject_key('x', ev_state_down, ev_mods_ctrl);
+    ev_inject_key('c', ev_state_down, ev_mods_ctrl);
+    ev_inject_key('a', ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    // Text insert mutates buf -> changed.
+    ev_inject_text('a');
+    ev_inject_text('b');
+    expect_eq(ui_input_poll(&in), ui_input_ev_changed);
+
+    // Move caret and Return -> submitted without changed.
+    ev_inject_key(ev_key_left, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    expect_eq(ui_input_poll(&in), ui_input_ev_submitted);
+
+    // Ctrl+A + Ctrl+X mutates buf -> changed.
+    ev_inject_key('a', ev_state_down, ev_mods_ctrl);
+    ev_inject_key('x', ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_input_poll(&in), ui_input_ev_changed);
+    expect_str_eq(strbuf_cstr(&in.buf), "");
+
+    // Ctrl+V of non-empty clipboard -> changed; paste of empty/ctrl-only -> none.
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+    ev_inject_key('v', ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_input_poll(&in), ui_input_ev_changed);
+    expect_str_eq(strbuf_cstr(&in.buf), "ab");
+
+    ui_clipboard_copy("\n\t", 2);
+    ev_inject_key('v', ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    // Backspace & Delete mutate buf -> changed; max_len rejects extra insert -> none.
+    ev_inject_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+    expect_eq(ui_input_poll(&in), ui_input_ev_changed);
+    ui_input_set(&in, "123456");
+    ev_inject_text('7');
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    // Escape sets cancelled and is mutually exclusive with blurred.
+    in.anchor = 0;
+    in.carret = 3;
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    enum ui_input_ev esc_ev = ui_input_poll(&in);
+    expect_eq(esc_ev, ui_input_ev_cancelled);
+    expect(!(esc_ev & ui_input_ev_blurred));
+    expect(!in.was_focused);
+    expect_null(ui_focus_element());
+
+    // Blur (via another widget acquiring focus or outside click) emits blurred & resets selection.
+    ui_input_focus(&in);
+    in.anchor = 1;
+    in.carret = 4;
+    ui_focus_acquire(p, &other.w);
+    expect_eq(ui_input_poll(&in), ui_input_ev_blurred);
+    expect_eq(in.anchor, in.carret);
+    expect(!in.was_focused);
+
+    // Hiding/disabling focused input must NOT emit a phantom blur on re-show.
+    ui_input_focus(&in);
+    expect(in.was_focused);
+    ui_panel_hide(p);
+    expect(!in.was_focused);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+    ui_panel_show(p);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    ui_widget_hide(&in.w);
+    expect(!in.was_focused);
+    ui_widget_show(&in.w);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void t_input_sync(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input(.value = "init");
+    expect(ui_input_sync(&in, str_lit("next")));
+    expect_str_eq(strbuf_cstr(&in.buf), "next");
+    expect(!ui_input_sync(&in, str_lit("next")));
+    expect(ui_input_sync_cstr(&in, "cstr"));
+    expect(!ui_input_sync_cstr(&in, "cstr"));
+    expect(ui_input_syncf(&in, "val=%d", 42));
+    expect_str_eq(strbuf_cstr(&in.buf), "val=42");
+    expect(!ui_input_syncf(&in, "val=%d", 42));
+
+    // Focused input refuses sync without modifying text.
+    ui_input_focus(&in);
+    expect(!ui_input_sync(&in, str_lit("blocked")));
+    expect(!ui_input_sync_cstr(&in, "blocked"));
+    expect(!ui_input_syncf(&in, "blocked-%d", 1));
+    expect_str_eq(strbuf_cstr(&in.buf), "val=42");
+
+    ui_input_free(&in);
     ui_test_end();
 }
 
@@ -1387,5 +1510,7 @@ static const struct test_case input_tests[] = {
     test_case(input_proportional_hit),
     test_case(input_proportional_scroll),
     test_case(input_selection),
+    test_case(input_poll_signals),
+    test_case(input_sync),
     test_fuzz_case(input_fuzz),
 };

@@ -666,14 +666,96 @@ static void t_slider_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 8, 48, slider_fuzz_check_invariants);
 
-        ui_panel_free(s.panel);
-        ui_widget_free(&s.other);
-        ui_tooltip_unset();
-        ui_clipboard_clear();
-        ev_inject_reset();
-        ui_test_check_teardown(test_loc_here());
-    }
+    ui_panel_free(s.panel);
+    ui_widget_free(&s.other);
+    ui_tooltip_unset();
+    ui_clipboard_clear();
+    ev_inject_reset();
+    ui_test_check_teardown(test_loc_here());
+}
 
+    ui_test_end();
+}
+
+static void t_slider_poll_done_signals(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 120), "sl");
+    require_not_null(p);
+
+    struct ui_slider sl = ui_slider(.value = 10.0, .min = 0.0, .max = 100.0, .step = 5.0);
+    ui_layout_build(p) { ui_item(&sl, .w = ui_grow(1)); }
+    ui_panel_render(p, make_rect(0, 0, 220, 120));
+    render_clear();
+
+    struct pos mid = ui_test_rect_mid(sl.w.r);
+
+    // 1. Click without drag enters edit without done; Escape cancels without done.
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    expect(sl.editing);
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    expect(!sl.editing);
+
+    // 2. Inline edit Return commit emits changed | done.
+    ev_inject_reset();
+    ev_inject_mouse(mid, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    slider_type_str(&sl, "25");
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed | ui_slider_ev_done);
+    expect_near(ui_slider_value(&sl), 25.0, 1e-9);
+
+    // 3. Discrete arrow-key change emits changed | done; clamped no-op emits none.
+    ev_inject_key(ev_key_right, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed | ui_slider_ev_done);
+    expect_near(ui_slider_value(&sl), 30.0, 1e-9);
+    ui_slider_set(&sl, 100.0);
+    ev_inject_key(ev_key_right, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+
+    // 4. Drag emits changed while moving and done on mouse-up.
+    ev_inject_reset();
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    ev_inject_mouse(make_pos(mid.x - 20, mid.y), true);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_done);
+
+    // 5. External capture loss while drag.moved emits done.
+    ev_inject_reset();
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    ev_inject_mouse(make_pos(mid.x - 20, mid.y), true);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed);
+    ui_capture_clear();
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_done);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    ev_inject_reset();
+
+    // 6. Deactivate while drag.moved latches pending_done and drains on next poll.
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    ev_inject_mouse(make_pos(mid.x - 20, mid.y), true);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed);
+    ui_panel_hide(p);
+    expect(sl.pending_done);
+    ui_panel_show(p);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_done);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    ev_inject_reset();
+
+    ui_panel_free(p);
     ui_test_end();
 }
 
@@ -689,5 +771,6 @@ static const struct test_case slider_tests[] = {
     test_case(slider_keyboard_nudge),
     test_case(slider_nonfinite_and_extreme_bounds),
     test_case(slider_edit_exit_releases_capture),
+    test_case(slider_poll_done_signals),
     test_fuzz_case(slider_fuzz),
 };

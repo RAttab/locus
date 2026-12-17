@@ -115,7 +115,7 @@ static void ui_dropdown_open_menu(struct ui_dropdown *dd)
     size_t n = ui_dropdown_count(dd);
     if (!n) return;
 
-    ui_menu_begin_anchored(dd, dd->w.r, dd->w.w, true);
+    ui_menu_begin_anchored_in(dd->w.panel, dd, dd->w.r, dd->w.w, true);
     ui_menu_set_searchable(dd->searchable);
     for (size_t i = 0; i < n; ++i) {
         struct ui_dropdown_item it = ui_dropdown_at(dd, i);

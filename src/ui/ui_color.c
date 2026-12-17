@@ -22,6 +22,7 @@ static struct
 {
     bool open;
     bool dirty_commit;
+    bool dirty_done;
     enum ui_color_drag drag;
 
     struct ui_color *owner;
@@ -38,7 +39,7 @@ static struct
 } ui_color_pop = {0};
 
 static void ui_color_pop_open(struct ui_color *);
-static void ui_color_pop_close(bool commit);
+static void ui_color_pop_close(bool commit, bool restore_focus);
 
 
 // -----------------------------------------------------------------------------
@@ -115,8 +116,10 @@ static void ui_color_apply(struct ui_color *c, struct rgba val, bool sync_hsv)
     if (!rgba_eq(c->value, val)) {
         c->value = val;
         c->changed = true;
-        if (ui_color_pop.open && ui_color_pop.owner == c)
+        if (ui_color_pop.open && ui_color_pop.owner == c) {
             ui_color_pop.dirty_commit = true;
+            ui_color_pop.dirty_done = true;
+        }
     }
     ui_color_sync_inputs(c);
 }
@@ -225,7 +228,7 @@ static void ui_color_op_render(struct ui_widget *w)
 static void ui_color_op_deactivate(struct ui_widget *w)
 {
     struct ui_color *c = (struct ui_color *) w;
-    if (ui_color_is_open(c)) ui_color_pop_close(false);
+    if (ui_color_is_open(c)) ui_color_pop_close(false, false);
     ui_capture_release(&c->hex.w);
     ui_focus_clear(&c->hex.w);
     ui_color_sync_inputs(c);
@@ -249,6 +252,11 @@ static const struct ui_widget_ops ui_color_ops = {
     .detach = ui_color_op_detach,
     .free = ui_color_op_free,
 };
+
+static bool ui_widget_is_color(const struct ui_widget *w)
+{
+    return w && w->ops == &ui_color_ops;
+}
 
 
 // -----------------------------------------------------------------------------
@@ -292,7 +300,7 @@ void ui_color_free(struct ui_color *c)
     if (!c) return;
     if (ui_color_pop.open && ui_color_pop.owner == c) {
         ui_color_pop.owner = nullptr;
-        ui_color_pop_close(false);
+        ui_color_pop_close(false, false);
     }
 
     ui_input_free(&c->hex);
@@ -331,32 +339,52 @@ static void ui_color_event_swatch(struct ui_color *c)
     struct rect hit = rect_intersect(ui_color_swatch_rect(c), ui_widget_visible_rect(&c->w));
     if (!ui_widget_activate_rect_event(c, hit)) return;
 
-    if (ui_color_is_open(c)) ui_color_pop_close(true);
+    if (ui_color_is_open(c)) ui_color_pop_close(true, true);
     else ui_color_pop_open(c);
 }
 
-bool ui_color_event(struct ui_color *c)
+void ui_color_close_for_panel(struct ui_panel *panel)
+{
+    if (!panel || !ui_color_pop.open || !ui_color_pop.owner) return;
+    if (ui_color_pop.owner->w.panel == panel)
+        ui_color_pop_close(false, false);
+}
+
+enum ui_color_ev ui_color_poll(struct ui_color *c)
 {
     assert(c);
-    bool changed = c->changed;
-    c->changed = false;
+    enum ui_color_ev ev = ui_color_ev_none;
+    if (c->changed) { ev |= ui_color_ev_changed; c->changed = false; }
+    if (c->done)    { ev |= ui_color_ev_done;    c->done = false; }
 
     if (!ui_widget_active(c)) {
-        if (ui_color_is_open(c)) ui_color_pop_close(false);
-        return changed;
+        if (ui_color_is_open(c)) {
+            ui_color_pop_close(false, false);
+            if (c->done) { ev |= ui_color_ev_done; c->done = false; }
+        }
+        return ev;
     }
 
     ui_color_sync_hex_widget(c);
     ui_color_event_swatch(c);
+    if (c->done) { ev |= ui_color_ev_done; c->done = false; }
 
     if (c->show_hex) {
-        if (ui_input_event(&c->hex) && ui_color_commit_hex(c, &c->hex, true))
-            changed = true;
-        else
-            ui_color_sync_hex_widget(c);
+        enum ui_input_ev hev = ui_input_poll(&c->hex);
+        if (hev & ui_input_ev_submitted) {
+            if (ui_color_commit_hex(c, &c->hex, true)) {
+                ev |= ui_color_ev_changed | ui_color_ev_done;
+                c->changed = false;
+                c->done = false;
+            }
+        }
+        else if (hev & (ui_input_ev_blurred | ui_input_ev_cancelled)) {
+            ui_color_sync_inputs(c);
+        }
+        ui_color_sync_hex_widget(c);
     }
 
-    return changed;
+    return ev;
 }
 
 void ui_color_render(struct ui_color *c)

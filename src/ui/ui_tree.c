@@ -342,6 +342,29 @@ struct strbuf *ui_tree_add(
     return ui_tree_add_opts(tree, parent, user, (struct ui_tree_add_opts) {0});
 }
 
+struct ui_tree_rebuild_guard ui_tree_rebuild_begin(struct ui_tree *tree, uint64_t sel_id)
+{
+    assert(tree);
+    unit scroll_y = tree->scroll.y.off;
+    ui_tree_clear(tree);
+    return (struct ui_tree_rebuild_guard) {
+        .tree = tree,
+        .sel_id = sel_id,
+        .scroll_y = scroll_y,
+    };
+}
+
+void ui_tree_rebuild_end(struct ui_tree_rebuild_guard *g)
+{
+    if (!g || !g->tree) return;
+    struct ui_tree *tree = g->tree;
+    g->tree = nullptr;
+    if (g->sel_id) (void) ui_tree_select(tree, g->sel_id);
+    else ui_tree_deselect(tree);
+    ui_tree_sync_scroll(tree);
+    ui_scroll_to(&tree->scroll, tree->scroll.x.off, g->scroll_y);
+}
+
 
 // -----------------------------------------------------------------------------
 // event

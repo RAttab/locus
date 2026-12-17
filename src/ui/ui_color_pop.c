@@ -164,13 +164,17 @@ static void ui_color_build_alpha_mesh(struct mesh *m, struct rect r, struct rgba
 // popover overlay
 // -----------------------------------------------------------------------------
 
-static void ui_color_pop_close(bool commit)
+static void ui_color_pop_close(bool commit, bool restore_focus)
 {
     if (!ui_color_pop.open) return;
 
     struct ui_color *owner = ui_color_pop.owner;
-    if (commit && ui_color_pop.dirty_commit && owner)
-        ui_color_recent_push(owner->value);
+    if (owner) {
+        if (commit && ui_color_pop.dirty_commit)
+            ui_color_recent_push(owner->value);
+        if (ui_color_pop.dirty_done)
+            owner->done = true;
+    }
 
     ui_capture_release(&ui_color_pop.w);
     ui_widget_deactivate(&ui_color_pop.hex.w);
@@ -181,19 +185,20 @@ static void ui_color_pop_close(bool commit)
 
     ui_color_pop.open = false;
     ui_color_pop.dirty_commit = false;
+    ui_color_pop.dirty_done = false;
     ui_color_pop.drag = ui_color_drag_none;
     ui_color_pop.owner = nullptr;
 
     if (ui_overlay_has(&ui_color_pop))
         ui_overlay_pop(&ui_color_pop);
 
-    if (owner && ui_widget_active(owner))
+    if (restore_focus && owner && ui_widget_active(owner))
         ui_focus_acquire(owner->w.panel, &owner->w);
 }
 
 static void ui_color_pop_dismiss(void *)
 {
-    ui_color_pop_close(true);
+    ui_color_pop_close(true, true);
 }
 
 static struct rect ui_color_pop_bounds(void *)
@@ -245,6 +250,14 @@ static bool ui_color_pop_click_swatches(
            ui_color_pop_click_grid(c, lo->recent_pos, ui_color_pop.recent, ui_color_pop.recent_len, cur);
 }
 
+static void ui_color_pop_latch_done(struct ui_color *c)
+{
+    if (ui_color_pop.dirty_done) {
+        c->done = true;
+        ui_color_pop.dirty_done = false;
+    }
+}
+
 static void ui_color_pop_event_bars(struct ui_color *c, const struct ui_color_pop_rects *lo)
 {
     struct pos cur = ev_mouse_pos();
@@ -256,6 +269,7 @@ static void ui_color_pop_event_bars(struct ui_color *c, const struct ui_color_po
             else if (rect_contains(lo->hue, cur)) ui_color_pop.drag = ui_color_drag_hue;
             else if (c->alpha && rect_contains(lo->alpha, cur)) ui_color_pop.drag = ui_color_drag_alpha;
             else if (ui_color_pop_click_swatches(c, lo, cur)) {
+                ui_color_pop_latch_done(c);
                 ev_consume_button(ev);
                 continue;
             }
@@ -269,36 +283,49 @@ static void ui_color_pop_event_bars(struct ui_color *c, const struct ui_color_po
             ui_color_pop.drag = ui_color_drag_none;
             ui_capture_release(&ui_color_pop.w);
             ev_consume_button(ev);
+            ui_color_pop_latch_done(c);
         }
     }
 
     if (ui_color_pop.drag != ui_color_drag_none) {
-        if (!ui_capture_is(&ui_color_pop.w))
+        if (!ui_capture_is(&ui_color_pop.w)) {
             ui_color_pop.drag = ui_color_drag_none;
-        else
+            ui_color_pop_latch_done(c);
+        }
+        else {
             ui_color_pop_apply_drag(c, lo);
+        }
     }
 }
 
 static void ui_color_pop_event_inputs(struct ui_color *c, const struct ui_color_pop_rects *lo)
 {
     ui_color_pop.hex.w.r = lo->hex;
-    if (ui_input_event(&ui_color_pop.hex))
-        (void) ui_color_commit_hex(c, &ui_color_pop.hex, false);
+    enum ui_input_ev hev = ui_input_poll(&ui_color_pop.hex);
+    if (hev & ui_input_ev_submitted) {
+        if (ui_color_commit_hex(c, &ui_color_pop.hex, false))
+            ui_color_pop_latch_done(c);
+    }
+    else if (hev & (ui_input_ev_blurred | ui_input_ev_cancelled)) {
+        ui_color_sync_inputs(c);
+    }
 
     size_t n_ch = c->alpha ? 4 : 3;
     for (size_t i = 0; i < n_ch; ++i) {
         struct ui_slider *sl = &ui_color_pop.sliders[i];
         sl->w.r = lo->sliders[i];
-        if (!ui_slider_event(sl)) continue;
-
-        uint8_t v = (uint8_t) locus_bound(lround(ui_slider_value(sl)), 0L, 255L);
-        struct rgba next = c->value;
-        if (i == 0) next.r = v;
-        else if (i == 1) next.g = v;
-        else if (i == 2) next.b = v;
-        else next.a = v;
-        ui_color_apply(c, next, i < 3);
+        enum ui_slider_ev sev = ui_slider_poll(sl);
+        if (sev & ui_slider_ev_changed) {
+            uint8_t v = (uint8_t) locus_bound(lround(ui_slider_value(sl)), 0L, 255L);
+            struct rgba next = c->value;
+            if (i == 0) next.r = v;
+            else if (i == 1) next.g = v;
+            else if (i == 2) next.b = v;
+            else next.a = v;
+            ui_color_apply(c, next, i < 3);
+        }
+        if (sev & ui_slider_ev_done)
+            ui_color_pop_latch_done(c);
     }
 }
 
@@ -460,7 +487,7 @@ static const struct ui_overlay_ops ui_color_overlay_ops = {
 static void ui_color_pop_open(struct ui_color *c)
 {
     if (ui_color_pop.open)
-        ui_color_pop_close(true);
+        ui_color_pop_close(true, true);
 
     struct rect sw = ui_color_swatch_rect(c);
     if (rect_is_nil(sw)) sw = c->w.r;
@@ -469,6 +496,7 @@ static void ui_color_pop_open(struct ui_color *c)
     ui_color_pop.rect = ui_rect_clamp_popup(sw, pop_dim, engine_area(), true);
     ui_color_pop.owner = c;
     ui_color_pop.dirty_commit = false;
+    ui_color_pop.dirty_done = false;
     ui_color_pop.drag = ui_color_drag_none;
     ui_color_pop.hex.max_len = c->alpha ? 9 : 7;
     ui_color_pop.open = ui_overlay_push(
@@ -512,13 +540,13 @@ void ui_color_init(void)
 
 void ui_color_close_popup(void)
 {
-    ui_color_pop_close(true);
+    ui_color_pop_close(true, true);
 }
 
 void ui_color_close(void)
 {
     if (ui_color_pop.open)
-        ui_color_pop_close(false);
+        ui_color_pop_close(false, false);
 
     ui_capture_release(&ui_color_pop.w);
     ui_input_free(&ui_color_pop.hex);

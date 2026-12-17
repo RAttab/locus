@@ -22,6 +22,7 @@ struct ui_box_opts
     ui_node *handle;
     struct ui_len cols[ui_grid_max_cols];
     struct ui_scroll *scroll;
+    const char *id_prefix;
 };
 
 struct ui_item_opts
@@ -56,6 +57,13 @@ ui_node ui_builder_spacer(void);
 ui_node ui_builder_item(void *elem, struct ui_item_opts);
 ui_node ui_builder_rect_slot(struct rect *out, struct ui_item_opts);
 ui_node ui_builder_section_push(void *elem, ui_node *content, bool open, struct ui_box_opts);
+ui_node ui_builder_text(struct ui_label_opts);
+ui_node ui_builder_rule(struct ui_sep_opts);
+ui_node ui_builder_form_push(struct ui_len lbl_w, struct ui_box_opts);
+ui_node ui_builder_field(const char *label, void *elem, struct ui_item_opts);
+
+static inline struct ui_len ui_form_col0_len(struct ui_len len) { return len; }
+static inline struct ui_len ui_form_col0_px(unit px) { return px > 0 ? ui_px(px) : ui_fit(); }
 
 #define ui_layout_build_tree_impl(tree_, ub)                            \
     for (locus_cleanup(ui_builder_end) struct ui_builder ub = {0};      \
@@ -110,3 +118,28 @@ ui_node ui_builder_section_push(void *elem, ui_node *content, bool open, struct 
 
 #define ui_section(sec, ...) \
     ui_section_impl((sec), locus_unique(ui_sec), locus_unique(ui_n), __VA_ARGS__)
+
+#define ui_text(s, ...) \
+    ui_builder_text((struct ui_label_opts) { .text = (s) __VA_OPT__(,) __VA_ARGS__ })
+
+#define ui_header(s, ...) \
+    ui_builder_text((struct ui_label_opts) { \
+        .text = (s), .variant = ui_label_header __VA_OPT__(,) __VA_ARGS__ })
+
+#define ui_rule(...) \
+    ui_builder_rule((struct ui_sep_opts) { __VA_ARGS__ })
+
+#define ui_form_impl(lbl_w_, us, ...)                                           \
+    for (locus_cleanup(ui_builder_scope_end) struct ui_builder_scope us = {     \
+             .node = ui_builder_form_push(                                      \
+                     _Generic((lbl_w_),                                         \
+                             struct ui_len: ui_form_col0_len,                   \
+                             default: ui_form_col0_px)(lbl_w_),                 \
+                     (struct ui_box_opts) { __VA_ARGS__ }),                     \
+         }; !us.done; us.done = true)
+
+#define ui_form(lbl_w, ...) \
+    ui_form_impl((lbl_w), locus_unique(ui_n), __VA_ARGS__)
+
+#define ui_field(lbl, elem, ...) \
+    ui_builder_field((lbl), (elem), (struct ui_item_opts) { __VA_ARGS__ })
