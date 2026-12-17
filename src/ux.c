@@ -11,6 +11,7 @@
 
 #include "ux/ux_cmd_db.c"
 #include "ux/ux.c"
+#include "ux/ux_workspace.c"
 #include "ux/ux_cmd_cfg.c"
 #include "ux/ux_shortcuts.c"
 #include "ux/ux_rail.c"

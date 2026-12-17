@@ -26,14 +26,6 @@ enum ux_tool : uint8_t
 static_assert(sizeof(enum ux_tool) == 1);
 static_assert((int) ux_tool_len == (int) session_tool_len);
 
-enum ux_assets_pin : uint8_t
-{
-    ux_assets_pin_auto = 0,
-    ux_assets_pin_open,
-    ux_assets_pin_closed,
-};
-static_assert(sizeof(enum ux_assets_pin) == 1);
-
 struct ux_editor;
 
 

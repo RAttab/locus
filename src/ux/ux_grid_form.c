@@ -5,7 +5,7 @@
 
 
 // -----------------------------------------------------------------------------
-// shared dropdown tables & id specs
+// shared dropdown tables
 // -----------------------------------------------------------------------------
 
 static const struct ui_dropdown_item ux_grid_kind_items[map_grid_kind_len] = {
@@ -28,79 +28,6 @@ static const struct ui_dropdown_item ux_grid_paper_unit_items[map_paper_unit_len
 };
 
 constexpr uint64_t ux_grid_paper_id_custom = 1U;
-
-struct ux_grid_form_ids
-{
-    const char *mode_grid, *mode_print;
-    const char *w, *h, *swap;
-    const char *paper, *paper_unit, *paper_w, *paper_h, *paper_swap, *margin;
-    const char *kind, *cell_scale, *unit;
-    const char *cell_in_1, *cell_in_half, *cell_in;
-    const char *ppi_70, *ppi_100, *ppi_140, *ppi_150, *ppi_300, *ppi;
-};
-
-struct ux_grid_form_opts
-{
-    bool has_sizing; // True in New Map & Map Presets; false in Map & Grid panel
-    bool live_edit;  // True in Map & Grid panel (dirty-gated live commit + blur revert)
-    unit unit_w;     // Width of the Cell Scale unit dropdown (default 76)
-};
-
-enum ux_grid_form_ev : uint32_t
-{
-    ux_grid_ev_none       = 0U,
-    ux_grid_ev_changed    = 1U << 0,
-    ux_grid_ev_submitted  = 1U << 1,
-    ux_grid_ev_kind       = 1U << 2,
-    ux_grid_ev_unit       = 1U << 3,
-    ux_grid_ev_scale      = 1U << 4,
-    ux_grid_ev_cell_in    = 1U << 5,
-    ux_grid_ev_ppi        = 1U << 6,
-    ux_grid_ev_discrete   = 1U << 7,
-    ux_grid_ev_break_coal = 1U << 8,
-    ux_grid_ev_blur_scale = 1U << 9,
-    ux_grid_ev_blur_in    = 1U << 10,
-    ux_grid_ev_blur_ppi   = 1U << 11,
-};
-
-struct ux_grid_form
-{
-    struct ux_grid_form_opts opts;
-    struct ui_layout_tree *tree;
-    enum map_size_mode mode;
-    enum map_paper_unit paper_unit;
-    double paper_w_in, paper_h_in, margin_in;
-    bool disabled;
-
-    bool prev_foc_scale, prev_foc_cell_in, prev_foc_ppi;
-    struct strbuf last_scale, last_cell_in, last_ppi;
-
-    ui_node node_grid;
-    ui_node node_print;
-    ui_node node_cell_in;
-    ui_node node_ppi_grid;
-    ui_node node_ppi_print;
-
-    struct
-    {
-        struct ui_label lbl_mode, lbl_dim, lbl_w, lbl_h;
-        struct ui_label lbl_paper, lbl_pdim, lbl_pw, lbl_ph, lbl_margin;
-        struct ui_label lbl_kind, lbl_scale, lbl_cell_in, lbl_ppi;
-
-        struct ui_button mode_grid, mode_print;
-        struct ui_input w, h;
-        struct ui_button swap;
-
-        struct ui_dropdown paper, paper_unit;
-        struct ui_input paper_w, paper_h, margin;
-        struct ui_button paper_swap;
-
-        struct ui_dropdown kind, unit;
-        struct ui_input cell_scale, cell_in, ppi;
-        struct ui_button cell_in_1, cell_in_half;
-        struct ui_button ppi_70, ppi_100, ppi_140, ppi_150, ppi_300;
-    } ui;
-};
 
 
 // -----------------------------------------------------------------------------
@@ -139,7 +66,7 @@ static enum map_paper_id ux_grid_selected_paper(const struct ux_grid_form *f)
     return (pid < map_paper_len) ? (enum map_paper_id) pid : map_paper_custom;
 }
 
-static bool ux_grid_form_get_cell_in(struct ux_grid_form *f, double *out_in)
+bool ux_grid_form_get_cell_in(struct ux_grid_form *f, double *out_in)
 {
     double v = 0.0;
     if (!ui_input_get_f64(&f->ui.cell_in, &v) || !f64_is_pos(v)) return false;
@@ -214,7 +141,7 @@ static void ux_grid_form_sync_mode_ui(struct ux_grid_form *f)
     ux_grid_form_sync_chips(f);
 }
 
-static void ux_grid_form_set_phys_unit(struct ux_grid_form *f, enum map_paper_unit u)
+void ux_grid_form_set_phys_unit(struct ux_grid_form *f, enum map_paper_unit u)
 {
     if (f->paper_unit == u) return;
     f->paper_unit = u;
@@ -244,12 +171,9 @@ static void ux_grid_form_read_paper_inputs(struct ux_grid_form *f)
 // lifecycle & layout build
 // -----------------------------------------------------------------------------
 
-static void ux_grid_form_init(
-        struct ux_grid_form *f,
-        const struct ux_grid_form_ids *ids,
-        struct ux_grid_form_opts opts)
+void ux_grid_form_init(struct ux_grid_form *f, struct ux_grid_form_opts opts)
 {
-    assert(f && ids);
+    assert(f);
     if (!opts.unit_w) opts.unit_w = 76;
 
     *f = (struct ux_grid_form) {
@@ -265,139 +189,114 @@ static void ux_grid_form_init(
         .node_ppi_grid = ui_node_nil,
         .node_ppi_print = ui_node_nil,
         .ui = {
-            .lbl_kind     = ui_label(.text = "Grid Type",  .variant = ui_label_small),
-            .lbl_scale    = ui_label(.text = "Cell Scale", .variant = ui_label_small),
-            .lbl_cell_in  = ui_label(.text = "Cell Size",  .variant = ui_label_small),
-            .lbl_ppi      = ui_label(.text = "Resolution", .variant = ui_label_small),
+            .kind         = ui_dropdown(.items = ux_grid_kind_items, .len = array_len(ux_grid_kind_items), .id = "grid_kind"),
+            .cell_scale   = ui_input(.mono = true, .max_len = 24, .id = "cell_scale"),
+            .unit         = ui_dropdown(.items = ux_grid_unit_items, .len = array_len(ux_grid_unit_items), .id = "unit"),
+            .cell_in_1    = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = "cell_in_1"),
+            .cell_in_half = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = "cell_in_half"),
+            .cell_in      = ui_input(.mono = true, .max_len = 24, .suffix = "in", .id = "cell_in"),
 
-            .kind         = ui_dropdown(.items = ux_grid_kind_items, .len = array_len(ux_grid_kind_items), .id = ids->kind),
-            .cell_scale   = ui_input(.mono = true, .max_len = 24, .id = ids->cell_scale),
-            .unit         = ui_dropdown(.items = ux_grid_unit_items, .len = array_len(ux_grid_unit_items), .id = ids->unit),
-            .cell_in_1    = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = ids->cell_in_1),
-            .cell_in_half = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = ids->cell_in_half),
-            .cell_in      = ui_input(.mono = true, .max_len = 24, .suffix = "in", .id = ids->cell_in),
-
-            .ppi_150      = ui_button(.text = "150", .toggle = true, .id = ids->ppi_150, .tooltip = "150 PPI"),
-            .ppi_300      = ui_button(.text = "300", .toggle = true, .id = ids->ppi_300, .tooltip = "300 PPI"),
-            .ppi          = ui_input(.mono = true, .max_len = 8, .suffix = "PPI", .id = ids->ppi),
+            .ppi_150      = ui_button(.text = "150", .toggle = true, .id = "ppi_150", .tooltip = "150 PPI"),
+            .ppi_300      = ui_button(.text = "300", .toggle = true, .id = "ppi_300", .tooltip = "300 PPI"),
+            .ppi          = ui_input(.mono = true, .max_len = 8, .suffix = "PPI", .id = "ppi"),
         },
     };
 
-    if (opts.has_sizing) {
-        f->ui.lbl_mode   = ui_label(.text = "Sizing",          .variant = ui_label_small);
-        f->ui.lbl_dim    = ui_label(.text = "Width \xc3\x97 Height", .variant = ui_label_small);
-        f->ui.lbl_w      = ui_label(.text = "W",               .variant = ui_label_muted);
-        f->ui.lbl_h      = ui_label(.text = "H",               .variant = ui_label_muted);
-        f->ui.lbl_paper  = ui_label(.text = "Paper",           .variant = ui_label_small);
-        f->ui.lbl_pdim   = ui_label(.text = "Paper Size",      .variant = ui_label_small);
-        f->ui.lbl_pw     = ui_label(.text = "W",               .variant = ui_label_muted);
-        f->ui.lbl_ph     = ui_label(.text = "H",               .variant = ui_label_muted);
-        f->ui.lbl_margin = ui_label(.text = "Margin",          .variant = ui_label_small);
+    if (!opts.has_sizing) return;
 
-        f->ui.mode_grid  = ui_button(.text = "Grid / VTT",    .icon = icon_grid,    .toggle = true, .id = ids->mode_grid);
-        f->ui.mode_print = ui_button(.text = "Print / Paper", .icon = icon_printer, .toggle = true, .id = ids->mode_print);
-        f->ui.w          = ui_input(.mono = true, .max_len = 8,  .id = ids->w);
-        f->ui.h          = ui_input(.mono = true, .max_len = 8,  .id = ids->h);
-        f->ui.swap       = ui_button(.icon = icon_swap, .variant = ui_btn_ghost, .id = ids->swap, .tooltip = "Swap width and height");
+    f->ui.mode_grid  = ui_button(.text = "Grid / VTT",    .icon = icon_grid,    .toggle = true, .id = "mode_grid");
+    f->ui.mode_print = ui_button(.text = "Print / Paper", .icon = icon_printer, .toggle = true, .id = "mode_print");
+    f->ui.w          = ui_input(.mono = true, .max_len = 8,  .id = "w");
+    f->ui.h          = ui_input(.mono = true, .max_len = 8,  .id = "h");
+    f->ui.swap       = ui_button(.icon = icon_swap, .variant = ui_btn_ghost, .id = "swap", .tooltip = "Swap width and height");
 
-        f->ui.paper      = ui_dropdown(.id = ids->paper);
-        f->ui.paper_unit = ui_dropdown(.items = ux_grid_paper_unit_items, .len = array_len(ux_grid_paper_unit_items), .id = ids->paper_unit);
-        f->ui.paper_w    = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = ids->paper_w);
-        f->ui.paper_h    = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = ids->paper_h);
-        f->ui.paper_swap = ui_button(.icon = icon_swap, .variant = ui_btn_ghost, .id = ids->paper_swap, .tooltip = "Swap portrait and landscape");
-        f->ui.margin     = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = ids->margin);
+    f->ui.paper      = ui_dropdown(.id = "paper");
+    f->ui.paper_unit = ui_dropdown(.items = ux_grid_paper_unit_items, .len = array_len(ux_grid_paper_unit_items), .id = "paper_unit");
+    f->ui.paper_w    = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "paper_w");
+    f->ui.paper_h    = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "paper_h");
+    f->ui.paper_swap = ui_button(.icon = icon_swap, .variant = ui_btn_ghost, .id = "paper_swap", .tooltip = "Swap portrait and landscape");
+    f->ui.margin     = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "margin");
 
-        f->ui.ppi_70     = ui_button(.text = "70",  .toggle = true, .id = ids->ppi_70,  .tooltip = "70 px/cell");
-        f->ui.ppi_100    = ui_button(.text = "100", .toggle = true, .id = ids->ppi_100, .tooltip = "100 px/cell");
-        f->ui.ppi_140    = ui_button(.text = "140", .toggle = true, .id = ids->ppi_140, .tooltip = "140 px/cell");
+    f->ui.ppi_70     = ui_button(.text = "70",  .toggle = true, .id = "ppi_70",  .tooltip = "70 px/cell");
+    f->ui.ppi_100    = ui_button(.text = "100", .toggle = true, .id = "ppi_100", .tooltip = "100 px/cell");
+    f->ui.ppi_140    = ui_button(.text = "140", .toggle = true, .id = "ppi_140", .tooltip = "140 px/cell");
 
-        size_t n_papers = map_paper_count();
-        for (size_t i = 0; i < n_papers; ++i) {
-            const struct map_paper *p = map_paper_at(i);
-            ui_dropdown_add(&f->ui.paper, (struct ui_dropdown_item) {
-                .id = ux_grid_paper_id_custom + (uint64_t) p->id,
-                .str = p->label,
-            });
-        }
+    size_t n_papers = map_paper_count();
+    for (size_t i = 0; i < n_papers; ++i) {
+        const struct map_paper *p = map_paper_at(i);
         ui_dropdown_add(&f->ui.paper, (struct ui_dropdown_item) {
-            .id = ux_grid_paper_id_custom, .text = "Custom",
+            .id = ux_grid_paper_id_custom + (uint64_t) p->id,
+            .str = p->label,
         });
+    }
+    ui_dropdown_add(&f->ui.paper, (struct ui_dropdown_item) {
+        .id = ux_grid_paper_id_custom, .text = "Custom",
+    });
+}
+
+void ux_grid_form_free(struct ux_grid_form *f)
+{
+    (void) f;
+}
+
+static void ux_grid_form_build_sizing(struct ux_grid_form *f, unit lbl_w)
+{
+    ui_form(lbl_w) {
+        ui_text("Sizing", .variant = ui_label_small);
+        ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+            ui_item(&f->ui.mode_grid,  .w = ui_grow(1));
+            ui_item(&f->ui.mode_print, .w = ui_grow(1));
+        }
+    }
+
+    ui_form(lbl_w, .handle = &f->node_grid) {
+        ui_text("Width \xc3\x97 Height", .variant = ui_label_small);
+        ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+            ui_text("W", .variant = ui_label_muted);
+            ui_item(&f->ui.w, .w = ui_grow(1));
+            ui_item(&f->ui.swap, .w = ui_px(ui_ctrl_h));
+            ui_text("H", .variant = ui_label_muted);
+            ui_item(&f->ui.h, .w = ui_grow(1));
+        }
+    }
+
+    ui_form(lbl_w, .handle = &f->node_print) {
+        ui_text("Paper", .variant = ui_label_small);
+        ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+            ui_item(&f->ui.paper, .w = ui_grow(1));
+            ui_item(&f->ui.paper_unit, .w = ui_px(58));
+        }
+        ui_text("Paper Size", .variant = ui_label_small);
+        ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+            ui_text("W", .variant = ui_label_muted);
+            ui_item(&f->ui.paper_w, .w = ui_grow(1));
+            ui_item(&f->ui.paper_swap, .w = ui_px(ui_ctrl_h));
+            ui_text("H", .variant = ui_label_muted);
+            ui_item(&f->ui.paper_h, .w = ui_grow(1));
+        }
+        ui_field("Margin", &f->ui.margin);
     }
 }
 
-static void ux_grid_form_free(struct ux_grid_form *f)
-{
-    if (!f) return;
-    strbuf_free(&f->last_scale);
-    strbuf_free(&f->last_cell_in);
-    strbuf_free(&f->last_ppi);
-}
-
-static void ux_grid_form_build(
+void ux_grid_form_build(
         struct ux_grid_form *f, struct ui_layout_tree *tree, unit lbl_w)
 {
     assert(f && tree);
     f->tree = tree;
 
-    if (f->opts.has_sizing) {
-        ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-                .align = ui_align_center, .cols = { ui_px(lbl_w), ui_grow(1) }) {
-            ui_item(&f->ui.lbl_mode);
-            ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                ui_item(&f->ui.mode_grid,  .w = ui_grow(1));
-                ui_item(&f->ui.mode_print, .w = ui_grow(1));
-            }
-        }
+    if (f->opts.has_sizing) ux_grid_form_build_sizing(f, lbl_w);
 
-        ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-                .align = ui_align_center, .cols = { ui_px(lbl_w), ui_grow(1) },
-                .handle = &f->node_grid) {
-            ui_item(&f->ui.lbl_dim);
-            ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                ui_item(&f->ui.lbl_w);
-                ui_item(&f->ui.w, .w = ui_grow(1));
-                ui_item(&f->ui.swap, .w = ui_px(ui_ctrl_h));
-                ui_item(&f->ui.lbl_h);
-                ui_item(&f->ui.h, .w = ui_grow(1));
-            }
-        }
-
-        ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-                .align = ui_align_center, .cols = { ui_px(lbl_w), ui_grow(1) },
-                .handle = &f->node_print) {
-            ui_item(&f->ui.lbl_paper);
-            ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                ui_item(&f->ui.paper, .w = ui_grow(1));
-                ui_item(&f->ui.paper_unit, .w = ui_px(58));
-            }
-            ui_item(&f->ui.lbl_pdim);
-            ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                ui_item(&f->ui.lbl_pw);
-                ui_item(&f->ui.paper_w, .w = ui_grow(1));
-                ui_item(&f->ui.paper_swap, .w = ui_px(ui_ctrl_h));
-                ui_item(&f->ui.lbl_ph);
-                ui_item(&f->ui.paper_h, .w = ui_grow(1));
-            }
-            ui_item(&f->ui.lbl_margin);
-            ui_item(&f->ui.margin, .w = ui_grow(1));
-        }
-    }
-
-    ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-            .align = ui_align_center, .cols = { ui_px(lbl_w), ui_grow(1) }) {
-        ui_item(&f->ui.lbl_kind);
-        ui_item(&f->ui.kind, .w = ui_grow(1));
-        ui_item(&f->ui.lbl_scale);
+    ui_form(lbl_w) {
+        ui_field("Grid Type", &f->ui.kind);
+        ui_text("Cell Scale", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_item(&f->ui.cell_scale, .w = ui_grow(1));
             ui_item(&f->ui.unit, .w = ui_px(f->opts.unit_w));
         }
     }
 
-    ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-            .align = ui_align_center, .cols = { ui_px(lbl_w), ui_grow(1) },
-            .handle = &f->node_cell_in) {
-        ui_item(&f->ui.lbl_cell_in);
+    ui_form(lbl_w, .handle = &f->node_cell_in) {
+        ui_text("Cell Size", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_item(&f->ui.cell_in_1);
             ui_item(&f->ui.cell_in_half);
@@ -405,20 +304,17 @@ static void ux_grid_form_build(
         }
     }
 
-    ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-            .align = ui_align_center, .cols = { ui_px(lbl_w), ui_grow(1) }) {
-        ui_item(&f->ui.lbl_ppi);
+    ui_form(lbl_w) {
+        ui_text("Resolution", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             if (f->opts.has_sizing) {
-                ui_row(.gap = ui_gap_xs, .align = ui_align_center,
-                       .handle = &f->node_ppi_grid) {
+                ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node_ppi_grid) {
                     ui_item(&f->ui.ppi_70);
                     ui_item(&f->ui.ppi_100);
                     ui_item(&f->ui.ppi_140);
                 }
             }
-            ui_row(.gap = ui_gap_xs, .align = ui_align_center,
-                   .handle = &f->node_ppi_print) {
+            ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node_ppi_print) {
                 ui_item(&f->ui.ppi_150);
                 ui_item(&f->ui.ppi_300);
             }
@@ -429,16 +325,7 @@ static void ux_grid_form_build(
     ux_grid_form_sync_mode_ui(f);
 }
 
-static bool ux_grid_form_owns_menu(const struct ux_grid_form *f)
-{
-    if (!f) return false;
-    return ui_menu_is_open(&f->ui.kind)
-        || ui_menu_is_open(&f->ui.unit)
-        || (f->opts.has_sizing && ui_menu_is_open(&f->ui.paper))
-        || (f->opts.has_sizing && ui_menu_is_open(&f->ui.paper_unit));
-}
-
-static void ux_grid_form_set_disabled(struct ux_grid_form *f, bool disabled)
+void ux_grid_form_set_disabled(struct ux_grid_form *f, bool disabled)
 {
     f->disabled = disabled;
     if (f->opts.has_sizing) {
@@ -473,7 +360,7 @@ static void ux_grid_form_set_disabled(struct ux_grid_form *f, bool disabled)
 // load, read & formatting
 // -----------------------------------------------------------------------------
 
-static void ux_grid_form_load_preset(
+void ux_grid_form_load_preset(
         struct ux_grid_form *f, const struct map_preset_def *p)
 {
     assert(f && p);
@@ -498,64 +385,41 @@ static void ux_grid_form_load_preset(
     (void) ui_dropdown_select(&f->ui.unit, (uint64_t) p->unit + 1U);
     ui_input_setf(&f->ui.cell_scale, "%.9g", p->cell_scale);
     ux_grid_form_set_cell_in(f, p->cell_in);
-    ui_input_setf(&f->ui.ppi,        "%u",   p->ppi);
-    strbuf_set(&f->last_scale,   ui_input_str(&f->ui.cell_scale));
-    strbuf_set(&f->last_cell_in, ui_input_str(&f->ui.cell_in));
-    strbuf_set(&f->last_ppi,     ui_input_str(&f->ui.ppi));
+    ui_input_setf(&f->ui.ppi, "%u", p->ppi);
 
     ux_grid_form_sync_mode_ui(f);
 }
 
-static void ux_grid_form_sync_grid(
+void ux_grid_form_sync_grid(
         struct ux_grid_form *f, const struct map_grid *g, bool force_inputs)
 {
     assert(f && g);
     (void) ui_dropdown_select(&f->ui.kind, (uint64_t) g->kind + 1U);
     (void) ui_dropdown_select(&f->ui.unit, (uint64_t) g->unit + 1U);
 
-    if (force_inputs)
-        f->prev_foc_scale = f->prev_foc_cell_in = f->prev_foc_ppi = false;
-
-    if (force_inputs || ui_focus_element() != &f->ui.cell_scale.w) {
+    if (force_inputs) {
         ui_input_setf(&f->ui.cell_scale, "%.9g", g->cell_scale);
-        strbuf_set(&f->last_scale, ui_input_str(&f->ui.cell_scale));
-    }
-    if (force_inputs || ui_focus_element() != &f->ui.cell_in.w) {
         ux_grid_form_set_cell_in(f, g->cell_in);
-        strbuf_set(&f->last_cell_in, ui_input_str(&f->ui.cell_in));
-    }
-    if (force_inputs || ui_focus_element() != &f->ui.ppi.w) {
         ui_input_setf(&f->ui.ppi, "%u", g->ppi);
-        strbuf_set(&f->last_ppi, ui_input_str(&f->ui.ppi));
+    }
+    else {
+        (void) ui_input_syncf(&f->ui.cell_scale, "%.9g", g->cell_scale);
+        (void) ui_input_syncf(&f->ui.cell_in, "%.9g",
+                ux_grid_in_to_unit(g->cell_in, f->paper_unit));
+        (void) ui_input_syncf(&f->ui.ppi, "%u", g->ppi);
     }
     ux_grid_form_sync_chips(f);
 }
 
-static void ux_grid_form_commit_field(struct ux_grid_form *f, uint32_t field)
-{
-    if (field & ux_grid_ev_scale)
-        strbuf_set(&f->last_scale, ui_input_str(&f->ui.cell_scale));
-    if (field & ux_grid_ev_cell_in)
-        strbuf_set(&f->last_cell_in, ui_input_str(&f->ui.cell_in));
-    if (field & ux_grid_ev_ppi)
-        strbuf_set(&f->last_ppi, ui_input_str(&f->ui.ppi));
-}
-
-static void ux_grid_form_revert(
+void ux_grid_form_revert(
         struct ux_grid_form *f, const struct map_grid *g, uint32_t mask)
 {
-    if (mask & ux_grid_ev_scale) {
+    if (mask & ux_grid_ev_scale)
         ui_input_setf(&f->ui.cell_scale, "%.9g", g->cell_scale);
-        strbuf_set(&f->last_scale, ui_input_str(&f->ui.cell_scale));
-    }
-    if (mask & ux_grid_ev_cell_in) {
+    if (mask & ux_grid_ev_cell_in)
         ux_grid_form_set_cell_in(f, g->cell_in);
-        strbuf_set(&f->last_cell_in, ui_input_str(&f->ui.cell_in));
-    }
-    if (mask & ux_grid_ev_ppi) {
+    if (mask & ux_grid_ev_ppi)
         ui_input_setf(&f->ui.ppi, "%u", g->ppi);
-        strbuf_set(&f->last_ppi, ui_input_str(&f->ui.ppi));
-    }
     if (mask & (ux_grid_ev_cell_in | ux_grid_ev_ppi))
         ux_grid_form_sync_chips(f);
 }
@@ -603,7 +467,7 @@ static bool ux_grid_form_read_print(
     return true;
 }
 
-static bool ux_grid_form_read_preset(
+bool ux_grid_form_read_preset(
         struct ux_grid_form *f,
         struct map_preset_def *out, struct map_grid *grid_out,
         const char **err_out)
@@ -684,7 +548,7 @@ static bool ux_grid_form_read_preset(
     return true;
 }
 
-static void ux_grid_form_fmt_summary(
+void ux_grid_form_fmt_summary(
         const struct map_grid *g, enum map_size_mode mode,
         enum map_paper_unit paper_unit, struct strbuf *out)
 {

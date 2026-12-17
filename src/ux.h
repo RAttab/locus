@@ -16,8 +16,10 @@
 #include "ux/ux_cmd_db.h"
 
 #include "ux/ux.h"
+#include "ux/ux_workspace.h"
 #include "ux/ux_cmd.h"
 #include "ux/status/status.h"
+#include "ux/ux_grid_form.h"
 #include "ux/ux_asset_slot.h"
 #include "ux/assets/assets.h"
 #include "ux/editor/editor.h"

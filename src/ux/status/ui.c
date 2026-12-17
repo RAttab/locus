@@ -38,12 +38,12 @@ struct ux_status_tog_spec
 };
 
 static const struct ux_status_tog_spec ux_status_tog_specs[ux_status_tog_len] = {
-    [ux_status_tog_snap]      = { icon_snap,      ux_cmd_editor_toggle_snap,   "status_snap",       "Grid Snap",              ux_editor_snap,             ux_editor_set_snap             },
-    [ux_status_tog_grid]      = { icon_grid,      ux_cmd_editor_toggle_grid,   "status_grid",       "Show Grid",              ux_editor_grid,             ux_editor_set_grid             },
-    [ux_status_tog_light]     = { icon_sun,       ux_cmd_editor_toggle_light,  "status_light",      "Lighting",               ux_editor_lighting,         ux_editor_set_lighting         },
-    [ux_status_tog_ruler]     = { icon_ruler,     ux_cmd_editor_toggle_ruler,  "status_ruler",      "Ruler",                  ux_editor_ruler,            ux_editor_set_ruler            },
-    [ux_status_tog_coords]    = { icon_crosshair, ux_cmd_editor_toggle_coords, "status_coords_tog", "Coords on Cursor",       ux_editor_coords_on_cursor, ux_editor_set_coords_on_cursor },
-    [ux_status_tog_highlight] = { icon_focus,     ux_cmd_editor_toggle_hi,     "status_highlight",  "Highlight Active Layer", ux_editor_highlight_active, ux_editor_set_highlight_active },
+    [ux_status_tog_snap]      = { icon_snap,      ux_cmd_editor_toggle_snap,   "status_snap",       "Grid Snap",              session_snap,             session_set_snap             },
+    [ux_status_tog_grid]      = { icon_grid,      ux_cmd_editor_toggle_grid,   "status_grid",       "Show Grid",              session_grid,             session_set_grid             },
+    [ux_status_tog_light]     = { icon_sun,       ux_cmd_editor_toggle_light,  "status_light",      "Lighting",               session_lighting,         session_set_lighting         },
+    [ux_status_tog_ruler]     = { icon_ruler,     ux_cmd_editor_toggle_ruler,  "status_ruler",      "Ruler",                  session_ruler,            session_set_ruler            },
+    [ux_status_tog_coords]    = { icon_crosshair, ux_cmd_editor_toggle_coords, "status_coords_tog", "Coords on Cursor",       session_coords_on_cursor, session_set_coords_on_cursor },
+    [ux_status_tog_highlight] = { icon_focus,     ux_cmd_editor_toggle_hi,     "status_highlight",  "Highlight Active Layer", session_highlight_active, session_set_highlight_active },
 };
 
 enum ux_status_pop_part : uint8_t
@@ -89,7 +89,6 @@ struct ux_status
         struct ui_button layer;
         struct rect center_rect;
         struct ui_label coords;
-        struct ui_sep sep1, sep2;
         struct ui_button toggles[ux_status_tog_len];
         struct ui_button zoom;
     } ui;
@@ -139,50 +138,60 @@ static void ux_status_set_btn_str(
     ui_layout_tree_dirty(&st->ui.panel->layout);
 }
 
-static void ux_status_sync_widgets(struct ux_status *st)
+static void ux_status_sync_widgets(struct ux_status *st, uint32_t dirty)
 {
-    const struct map *m = ux_editor_map();
+    const struct map *m = session_map();
     locus_cleanup(strbuf_free) struct strbuf tmp = {0};
 
-    const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
-    if (lvl) {
-        size_t ix = map_level_index(m, lvl->id);
-        strbuf_setf(&tmp, "L%zu: ", ix + 1U);
-        ux_status_fmt_trunc(&tmp, strbuf_str(&lvl->name));
-    }
-    else {
-        strbuf_set_cstr(&tmp, "L1: --");
-    }
-    ux_status_set_btn_str(st, &st->ui.level, strbuf_str(&tmp));
-
-    strbuf_clear(&tmp);
-    const struct map_layer *layer = m ? map_active_layer((struct map *) m) : nullptr;
-    if (layer) {
-        if (layer->slot > 0) {
-            uint8_t key_num = (layer->slot == 10) ? 0 : layer->slot;
-            strbuf_setf(&tmp, "[%u] ", key_num);
+    if (dirty & session_topic_levels) {
+        const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
+        if (lvl) {
+            size_t ix = map_level_index(m, lvl->id);
+            strbuf_setf(&tmp, "L%zu: ", ix + 1U);
+            ux_status_fmt_trunc(&tmp, strbuf_str(&lvl->name));
         }
-        ux_status_fmt_trunc(&tmp, strbuf_str(&layer->name));
+        else {
+            strbuf_set_cstr(&tmp, "L1: --");
+        }
+        ux_status_set_btn_str(st, &st->ui.level, strbuf_str(&tmp));
     }
-    else {
-        strbuf_set_cstr(&tmp, "Layer");
+
+    if (dirty & (session_topic_levels | session_topic_layers)) {
+        strbuf_clear(&tmp);
+        const struct map_layer *layer = m ? map_active_layer((struct map *) m) : nullptr;
+        if (layer) {
+            if (layer->slot > 0) {
+                uint8_t key_num = (layer->slot == 10) ? 0 : layer->slot;
+                strbuf_setf(&tmp, "[%u] ", key_num);
+            }
+            ux_status_fmt_trunc(&tmp, strbuf_str(&layer->name));
+        }
+        else {
+            strbuf_set_cstr(&tmp, "Layer");
+        }
+        ux_status_set_btn_str(st, &st->ui.layer, strbuf_str(&tmp));
     }
-    ux_status_set_btn_str(st, &st->ui.layer, strbuf_str(&tmp));
 
-    strbuf_clear(&tmp);
-    int pct = (int) llround(ux_editor_zoom() * 100.0);
-    strbuf_setf(&tmp, "%d%%", pct);
-    ux_status_set_btn_str(st, &st->ui.zoom, strbuf_str(&tmp));
+    if (dirty & session_topic_viewport) {
+        strbuf_clear(&tmp);
+        int pct = (int) llround(session_zoom() * 100.0);
+        strbuf_setf(&tmp, "%d%%", pct);
+        ux_status_set_btn_str(st, &st->ui.zoom, strbuf_str(&tmp));
 
-    bool in_canvas = false;
-    struct map_cell cell = (ux_slot(ux_slot_back) == ux_view_editor)
-        ? ux_editor_cursor_cell(&in_canvas)
-        : make_map_cell(0, 0);
-    if (in_canvas) map_grid_fmt_cell(cell, ui_set(&st->ui.coords));
-    else strbuf_set_cstr(ui_set(&st->ui.coords), "--,--");
+        for (size_t i = 0; i < ux_status_tog_len; ++i)
+            ui_button_set_checked(&st->ui.toggles[i], ux_status_tog_specs[i].get());
+    }
 
-    for (size_t i = 0; i < ux_status_tog_len; ++i)
-        ui_button_set_checked(&st->ui.toggles[i], ux_status_tog_specs[i].get());
+    if (dirty & (session_topic_cursor | ux_topic_slots)) {
+        bool in_canvas = false;
+        struct map_cell cell = (ux_slot(ux_slot_back) == ux_view_editor)
+            ? session_cursor_cell(&in_canvas)
+            : make_map_cell(0, 0);
+        if (in_canvas) map_grid_fmt_cell(cell, ui_set(&st->ui.coords));
+        else strbuf_set_cstr(ui_set(&st->ui.coords), "--,--");
+    }
+
+    if (dirty & ux_topic_cmds) engine_redraw();
 }
 
 
@@ -205,8 +214,6 @@ static void ux_status_init_widgets(struct ux_status *st, struct ui_panel *panel)
             .str = ui_str_v(8), .variant = ui_label_mono_sm,
             .align = ui_align_end, .id = "status_coords",
             .tooltip = "Cursor grid cell");
-    st->ui.sep1 = ui_sep(.orient = ui_sep_vert, .inset = 3);
-    st->ui.sep2 = ui_sep(.orient = ui_sep_vert, .inset = 3);
 
     for (size_t i = 0; i < ux_status_tog_len; ++i) {
         const struct ux_status_tog_spec *sp = &ux_status_tog_specs[i];
@@ -230,10 +237,10 @@ static void ux_status_build_layout(struct ux_status *st)
             ui_item(&st->ui.layer);
             ui_rect_slot(&st->ui.center_rect, .w = ui_grow(1), .h = ui_grow(1));
             ui_item(&st->ui.coords);
-            ui_item(&st->ui.sep1, .h = ui_grow(1));
+            ui_rule(.orient = ui_sep_vert, .inset = 3);
             for (size_t i = 0; i < ux_status_tog_len; ++i)
                 ui_item(&st->ui.toggles[i], .w = ui_px(22), .h = ui_px(ux_status_btn_h));
-            ui_item(&st->ui.sep2, .h = ui_grow(1));
+            ui_rule(.orient = ui_sep_vert, .inset = 3);
             ui_item(&st->ui.zoom);
         }
     }

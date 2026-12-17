@@ -54,7 +54,7 @@ static void t_script_primitives_and_pos(void)
     // Pending primitives accumulate on the frame without stepping until (frame).
     static constexpr char src_pending[] =
             "; comment\n"
-            "(mouse (pos rail.menu (2 -1)))\n"
+            "(mouse (pos rail.menu_btn (2 -1)))\n"
             "(button down left alt shift)\n"
             "(key down \"-\" ctrl)\n"
             "(key repeat escape)\n"
@@ -63,7 +63,7 @@ static void t_script_primitives_and_pos(void)
     expect(ux_script_run_mem("pending", src_pending, sizeof(src_pending) - 1, 0));
 
     struct pos open_pos = {0};
-    require(ux_elem_pos(ux_view_rail, str_lit("menu"), &open_pos));
+    require(ux_elem_pos(ux_view_rail, str_lit("menu_btn"), &open_pos));
     expect_eq(ev_mouse_pos().x, open_pos.x + 2);
     expect_eq(ev_mouse_pos().y, open_pos.y - 1);
     expect(ev_button_down(ev_button_left));
@@ -139,7 +139,7 @@ static void t_script_primitives_and_pos(void)
 
     static constexpr char src_ux_show_pos[] =
             "(ux.show rail)\n"
-            "(mouse (pos rail.menu))\n";
+            "(mouse (pos rail.menu_btn))\n";
     expect(ux_script_run_mem("ux_show_pos", src_ux_show_pos, sizeof(src_ux_show_pos) - 1, 0));
     expect(!rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("panel"))));
     expect_eq(ev_mouse_pos().x, open_pos.x);
@@ -363,7 +363,7 @@ static void t_script_errors(void)
             test_loc_here(), "bad_slot_for_view", "(ux.show rail back)",
             "does not support slot");
     script_check_fail(
-            test_loc_here(), "bad_pos_kw", "(mouse (bad rail.menu))", "expected 'pos'");
+            test_loc_here(), "bad_pos_kw", "(mouse (bad rail.menu_btn))", "expected 'pos'");
     script_check_fail(
             test_loc_here(), "bad_pos_trailing_dot", "(mouse (pos rail.))",
             "empty ux element");
@@ -372,16 +372,16 @@ static void t_script_errors(void)
             "unknown or hidden");
     script_check_fail(
             test_loc_here(), "pos_overflow",
-            "(mouse (pos rail.menu (9223372036854775807 0)))", "position offset overflow");
+            "(mouse (pos rail.menu_btn (9223372036854775807 0)))", "position offset overflow");
     script_check_fail(
             test_loc_here(), "hidden_pos",
-            "(ux.hide rail) (mouse (pos rail.menu))", "unknown or hidden");
+            "(ux.hide rail) (mouse (pos rail.menu_btn))", "unknown or hidden");
     script_check_fail(test_loc_here(), "trunc_frame", "(frame 1", "unexpected token");
     script_check_fail(test_loc_here(), "trunc_frame_eof", "(frame", "unexpected eof");
     script_check_fail(test_loc_here(), "stray_close", ")", "unexpected ')'");
     script_check_fail(test_loc_here(), "malformed_top", "#bad", "invalid character");
     script_check_fail(
-            test_loc_here(), "trunc_pos", "(mouse (pos rail.menu", "unexpected token");
+            test_loc_here(), "trunc_pos", "(mouse (pos rail.menu_btn", "unexpected token");
     script_check_fail(
             test_loc_here(), "bad_btn_state", "(button hold left)", "symbol 'hold' not in table");
     script_check_fail(
@@ -440,7 +440,7 @@ static void t_script_headless_shots(void)
 
     // Capture rail rect before hiding it.
     engine_step();
-    struct rect r_open = ux_elem_rect(ux_view_rail, str_lit("menu"));
+    struct rect r_open = ux_elem_rect(ux_view_rail, str_lit("menu_btn"));
     struct rect r_panel = ux_elem_rect(ux_view_rail, str_lit("panel"));
     expect_gt(r_open.w, 0);
     expect_gt(r_panel.w, 0);
@@ -449,7 +449,7 @@ static void t_script_headless_shots(void)
     strbuf_fmt(&script,
             "(ux.reset)\n"
             "(shot \"%s\")\n"
-            "(mouse (pos rail.menu))\n"
+            "(mouse (pos rail.menu_btn))\n"
             "(shot \"%s\")\n"
             "(ux.hide rail)\n"
             "(shot \"%s\" 300)\n",
@@ -824,7 +824,7 @@ static void t_script_fuzz(void)
 {
     static const char *const corpus[] = {
         "(mouse (10 20))",
-        "(mouse (pos rail.menu (1 -1)))",
+        "(mouse (pos rail.menu_btn (1 -1)))",
         "(mouse (pos rail))",
         "(mouse.leave (5 5))",
         "(button down left alt)",

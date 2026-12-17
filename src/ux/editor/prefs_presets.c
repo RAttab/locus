@@ -399,11 +399,8 @@ static void ux_prefs_build_presets_tab(struct ux_prefs *pr, struct ui_panel *pan
         ui_row(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md) {
             ui_item(&pr->ui.presets, .w = ui_px(ux_prefs_list_w), .h = ui_grow(1));
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm) {
-                ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm,
-                        .align = ui_align_center,
-                        .cols = { ui_px(ux_prefs_lbl_w), ui_grow(1) }) {
-                    ui_item(&pr->ui.lbl_pname);
-                    ui_item(&pr->ui.preset_name, .w = ui_grow(1));
+                ui_form(ux_prefs_lbl_w) {
+                    ui_field("Preset Name", &pr->ui.preset_name);
                 }
                 ux_grid_form_build(&pr->form, &panel->layout, ux_prefs_lbl_w);
                 ui_spacer();

@@ -907,11 +907,11 @@ static void t_editor_focus_space_pan_log_and_fav(void)
     ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
     engine_step();
     ux_test_press_key('n', ev_mods_ctrl);
-    require(expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("new_map")))));
+    require(expect(!rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("modal")))));
     ev_inject_key(ev_key_space, ev_state_up, ev_mods_nil);
     engine_step();
     ux_test_press_key(ev_key_escape, ev_mods_nil);
-    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("new_map"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("modal"))));
 
     ev_inject_mouse(mid, true);
     engine_step();

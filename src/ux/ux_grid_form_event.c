@@ -15,23 +15,26 @@ static void ux_grid_swap_inputs(struct ui_input *a, struct ui_input *b)
     ui_input_set_end_str(b, strbuf_str(&tmp));
 }
 
-static uint32_t ux_grid_form_poll_input(
-        struct ui_input *in, bool *prev_foc, struct strbuf *last,
-        bool live_edit, uint32_t ev_field, uint32_t ev_blur)
+static uint32_t ux_grid_form_poll_plain(struct ui_input *in)
 {
+    enum ui_input_ev iev = ui_input_poll(in);
     uint32_t ev = ux_grid_ev_none;
-    bool sub = ui_input_event(in);
-    if (sub) ev |= ux_grid_ev_submitted;
+    if (iev & ui_input_ev_changed)   ev |= ux_grid_ev_changed;
+    if (iev & ui_input_ev_submitted) ev |= ux_grid_ev_submitted;
+    return ev;
+}
 
-    bool foc = (ui_focus_element() == &in->w);
-    struct str cur = ui_input_str(in);
-    if (!str_eq(cur, strbuf_str(last)) && (!live_edit || foc || sub || *prev_foc))
+static uint32_t ux_grid_form_poll_input(
+        struct ui_input *in, uint32_t ev_field, uint32_t ev_blur)
+{
+    enum ui_input_ev iev = ui_input_poll(in);
+    uint32_t ev = ux_grid_ev_none;
+    if (iev & ui_input_ev_changed)
         ev |= ux_grid_ev_changed | ev_field;
-    if (sub || (*prev_foc && !foc))
+    if (iev & ui_input_ev_submitted)
+        ev |= ux_grid_ev_changed | ev_field | ux_grid_ev_submitted | ux_grid_ev_break_coal | ev_blur;
+    if (iev & (ui_input_ev_blurred | ui_input_ev_cancelled))
         ev |= ux_grid_ev_break_coal | ev_blur;
-
-    *prev_foc = foc;
-    if (!live_edit) strbuf_set(last, cur);
     return ev;
 }
 
@@ -128,9 +131,9 @@ static uint32_t ux_grid_form_event_print(struct ux_grid_form *f)
         ev |= ux_grid_ev_changed;
     }
 
-    if (ui_input_event(&f->ui.paper_w)) ev |= ux_grid_ev_submitted;
-    if (ui_input_event(&f->ui.paper_h)) ev |= ux_grid_ev_submitted;
-    if (ui_input_event(&f->ui.margin))  ev |= ux_grid_ev_submitted;
+    ev |= ux_grid_form_poll_plain(&f->ui.paper_w);
+    ev |= ux_grid_form_poll_plain(&f->ui.paper_h);
+    ev |= ux_grid_form_poll_plain(&f->ui.margin);
 
     double pw = 0.0, ph = 0.0;
     if (ui_input_get_f64(&f->ui.paper_w, &pw) && f64_is_pos(pw) &&
@@ -166,22 +169,53 @@ static uint32_t ux_grid_form_event_sizing(struct ux_grid_form *f)
             ux_grid_swap_inputs(&f->ui.w, &f->ui.h);
             ev |= ux_grid_ev_changed;
         }
-        if (ui_input_event(&f->ui.w)) ev |= ux_grid_ev_submitted;
-        if (ui_input_event(&f->ui.h)) ev |= ux_grid_ev_submitted;
+        ev |= ux_grid_form_poll_plain(&f->ui.w);
+        ev |= ux_grid_form_poll_plain(&f->ui.h);
         return ev;
     }
 
     return ev | ux_grid_form_event_print(f);
 }
 
-static uint32_t ux_grid_form_event(struct ux_grid_form *f)
+static bool ux_grid_form_event_cell_chips(struct ux_grid_form *f)
+{
+    bool chip = false;
+    if (ui_button_event(&f->ui.cell_in_1)) {
+        ui_input_set_end(&f->ui.cell_in, (f->paper_unit == map_paper_mm) ? "25" : "1");
+        chip = true;
+    }
+    if (ui_button_event(&f->ui.cell_in_half)) {
+        ui_input_set_end(&f->ui.cell_in, (f->paper_unit == map_paper_mm) ? "12.5" : "0.5");
+        chip = true;
+    }
+    if (chip && ui_focus_element() == &f->ui.cell_in.w)
+        ui_focus_clear(&f->ui.cell_in);
+    return chip;
+}
+
+static bool ux_grid_form_event_ppi_chips(struct ux_grid_form *f, bool is_print)
+{
+    bool chip = false;
+    if (f->opts.has_sizing && !is_print) {
+        if (ui_button_event(&f->ui.ppi_70))  { ui_input_set_end(&f->ui.ppi, "70");  chip = true; }
+        if (ui_button_event(&f->ui.ppi_100)) { ui_input_set_end(&f->ui.ppi, "100"); chip = true; }
+        if (ui_button_event(&f->ui.ppi_140)) { ui_input_set_end(&f->ui.ppi, "140"); chip = true; }
+    }
+    else {
+        if (ui_button_event(&f->ui.ppi_150)) { ui_input_set_end(&f->ui.ppi, "150"); chip = true; }
+        if (ui_button_event(&f->ui.ppi_300)) { ui_input_set_end(&f->ui.ppi, "300"); chip = true; }
+    }
+    if (chip && ui_focus_element() == &f->ui.ppi.w)
+        ui_focus_clear(&f->ui.ppi);
+    return chip;
+}
+
+uint32_t ux_grid_form_event(struct ux_grid_form *f)
 {
     assert(f);
     if (f->disabled) return ux_grid_ev_none;
 
-    uint32_t ev = ux_grid_ev_none;
-    if (f->opts.has_sizing)
-        ev |= ux_grid_form_event_sizing(f);
+    uint32_t ev = f->opts.has_sizing ? ux_grid_form_event_sizing(f) : ux_grid_ev_none;
 
     if (ui_dropdown_event(&f->ui.kind))
         ev |= ux_grid_ev_changed | ux_grid_ev_kind | ux_grid_ev_discrete;
@@ -189,58 +223,19 @@ static uint32_t ux_grid_form_event(struct ux_grid_form *f)
         ev |= ux_grid_ev_changed | ux_grid_ev_unit | ux_grid_ev_discrete;
 
     bool is_print = (!f->opts.has_sizing) || (f->mode == map_size_print);
-    bool cell_chip = false;
-    if (is_print) {
-        if (ui_button_event(&f->ui.cell_in_1)) {
-            ui_input_set_end(&f->ui.cell_in, (f->paper_unit == map_paper_mm) ? "25" : "1");
-            cell_chip = true;
-        }
-        if (ui_button_event(&f->ui.cell_in_half)) {
-            ui_input_set_end(&f->ui.cell_in, (f->paper_unit == map_paper_mm) ? "12.5" : "0.5");
-            cell_chip = true;
-        }
-        if (cell_chip) {
-            if (ui_focus_element() == &f->ui.cell_in.w)
-                ui_focus_clear(&f->ui.cell_in);
-            f->prev_foc_cell_in = false;
-            strbuf_set(&f->last_cell_in, ui_input_str(&f->ui.cell_in));
-            ev |= ux_grid_ev_changed | ux_grid_ev_cell_in |
-                  ux_grid_ev_discrete | ux_grid_ev_break_coal;
-        }
-    }
+    bool cell_chip = is_print && ux_grid_form_event_cell_chips(f);
+    if (cell_chip)
+        ev |= ux_grid_ev_changed | ux_grid_ev_cell_in | ux_grid_ev_discrete | ux_grid_ev_break_coal;
 
-    bool ppi_chip = false;
-    if (f->opts.has_sizing && !is_print) {
-        if (ui_button_event(&f->ui.ppi_70))  { ui_input_set_end(&f->ui.ppi, "70");  ppi_chip = true; }
-        if (ui_button_event(&f->ui.ppi_100)) { ui_input_set_end(&f->ui.ppi, "100"); ppi_chip = true; }
-        if (ui_button_event(&f->ui.ppi_140)) { ui_input_set_end(&f->ui.ppi, "140"); ppi_chip = true; }
-    }
-    else {
-        if (ui_button_event(&f->ui.ppi_150)) { ui_input_set_end(&f->ui.ppi, "150"); ppi_chip = true; }
-        if (ui_button_event(&f->ui.ppi_300)) { ui_input_set_end(&f->ui.ppi, "300"); ppi_chip = true; }
-    }
-    if (ppi_chip) {
-        if (ui_focus_element() == &f->ui.ppi.w)
-            ui_focus_clear(&f->ui.ppi);
-        f->prev_foc_ppi = false;
-        strbuf_set(&f->last_ppi, ui_input_str(&f->ui.ppi));
-        ev |= ux_grid_ev_changed | ux_grid_ev_ppi |
-              ux_grid_ev_discrete | ux_grid_ev_break_coal;
-    }
+    bool ppi_chip = ux_grid_form_event_ppi_chips(f, is_print);
+    if (ppi_chip)
+        ev |= ux_grid_ev_changed | ux_grid_ev_ppi | ux_grid_ev_discrete | ux_grid_ev_break_coal;
 
-    ev |= ux_grid_form_poll_input(
-            &f->ui.cell_scale, &f->prev_foc_scale, &f->last_scale,
-            f->opts.live_edit, ux_grid_ev_scale, ux_grid_ev_blur_scale);
-    if (is_print && !cell_chip) {
-        ev |= ux_grid_form_poll_input(
-                &f->ui.cell_in, &f->prev_foc_cell_in, &f->last_cell_in,
-                f->opts.live_edit, ux_grid_ev_cell_in, ux_grid_ev_blur_in);
-    }
-    if (!ppi_chip) {
-        ev |= ux_grid_form_poll_input(
-                &f->ui.ppi, &f->prev_foc_ppi, &f->last_ppi,
-                f->opts.live_edit, ux_grid_ev_ppi, ux_grid_ev_blur_ppi);
-    }
+    ev |= ux_grid_form_poll_input(&f->ui.cell_scale, ux_grid_ev_scale, ux_grid_ev_blur_scale);
+    if (is_print && !cell_chip)
+        ev |= ux_grid_form_poll_input(&f->ui.cell_in, ux_grid_ev_cell_in, ux_grid_ev_blur_in);
+    if (!ppi_chip)
+        ev |= ux_grid_form_poll_input(&f->ui.ppi, ux_grid_ev_ppi, ux_grid_ev_blur_ppi);
 
     ux_grid_form_sync_chips(f);
     return ev;

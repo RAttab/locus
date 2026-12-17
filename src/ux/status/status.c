@@ -6,6 +6,7 @@
 
 static void ux_status_free(void *);
 static void ux_status_hide(void *);
+static void ux_status_sync(void *, uint32_t dirty);
 static void ux_status_event(void *);
 static void ux_status_layout(void *, struct rect area);
 static void ux_status_render(void *, struct rect area);
@@ -48,15 +49,15 @@ static void ux_status_poll_zoom_menu(struct ux_status *st)
     uint64_t id = ui_menu_poll(st);
     if (!id) return;
 
-    if (id == (uint64_t) ux_cmd_editor_zoom_fit) { ux_editor_zoom_fit(); return; }
-    if (id == (uint64_t) ux_cmd_editor_zoom_100) { ux_editor_set_zoom(1.0); return; }
+    if (id == (uint64_t) ux_cmd_editor_zoom_fit) { session_zoom_fit(); return; }
+    if (id == (uint64_t) ux_cmd_editor_zoom_100) { session_set_zoom(1.0); return; }
 
     switch ((enum ux_status_zoom_id) id)
     {
-    case ux_status_zoom_25:  { ux_editor_set_zoom(0.25); break; }
-    case ux_status_zoom_50:  { ux_editor_set_zoom(0.50); break; }
-    case ux_status_zoom_200: { ux_editor_set_zoom(2.00); break; }
-    case ux_status_zoom_400: { ux_editor_set_zoom(4.00); break; }
+    case ux_status_zoom_25:  { session_set_zoom(0.25); break; }
+    case ux_status_zoom_50:  { session_set_zoom(0.50); break; }
+    case ux_status_zoom_200: { session_set_zoom(2.00); break; }
+    case ux_status_zoom_400: { session_set_zoom(4.00); break; }
     default:                 { break; }
     }
 }
@@ -108,15 +109,25 @@ void ux_status_init(struct ux_view_state *state)
 
     ux_status_init_widgets(st, panel);
     ux_status_build_layout(st);
-    ux_status_sync_widgets(st);
+    ux_status_sync_widgets(st, UINT32_MAX);
+
+    constexpr uint32_t topics = session_topic_levels
+        | session_topic_layers
+        | session_topic_viewport
+        | session_topic_cursor
+        | session_topic_pick
+        | ux_topic_cmds
+        | ux_topic_slots;
 
     *state = (struct ux_view_state) {
         .state = st,
         .view = ux_view_status,
+        .topics = topics,
         .panel = panel,
         .fn = {
             .free = ux_status_free,
             .hide = ux_status_hide,
+            .sync = ux_status_sync,
             .event = ux_status_event,
             .layout = ux_status_layout,
             .render = ux_status_render,
@@ -131,7 +142,6 @@ static void ux_status_free(void *state)
     struct ux_status *st = state;
     ux_status_pop_close(&st->level_pop);
     ux_status_pop_close(&st->layer_pop);
-    if (ui_menu_is_open(st)) ui_menu_close_popup();
     ui_scroll_free(&st->level_pop.scroll);
     ui_scroll_free(&st->layer_pop.scroll);
     strbuf_free(&st->log.msg);
@@ -144,7 +154,11 @@ static void ux_status_hide(void *state)
     struct ux_status *st = state;
     ux_status_pop_close(&st->level_pop);
     ux_status_pop_close(&st->layer_pop);
-    if (ui_menu_is_open(st)) ui_menu_close_popup();
+}
+
+static void ux_status_sync(void *state, uint32_t dirty)
+{
+    ux_status_sync_widgets(state, dirty);
 }
 
 static void ux_status_event(void *state)
@@ -182,8 +196,6 @@ static void ux_status_event(void *state)
 
     if (ui_button_event(&st->ui.zoom))
         ux_status_open_zoom_menu(st);
-
-    ux_status_sync_widgets(st);
 }
 
 static void ux_status_layout(void *state, struct rect)
@@ -191,7 +203,6 @@ static void ux_status_layout(void *state, struct rect)
     struct ux_status *st = state;
     if (st->log.active && sys_now() >= st->log.deadline)
         st->log.active = false;
-    ux_status_sync_widgets(st);
 }
 
 static void ux_status_render(void *state, struct rect)
@@ -213,8 +224,6 @@ static struct rect ux_status_elem(void *state, struct str elem)
         return st->level_pop.open ? st->level_pop.rect : rect_nil();
     if (str_eq(elem, str_lit("layer_popover")))
         return st->layer_pop.open ? st->layer_pop.rect : rect_nil();
-    if (str_eq(elem, str_lit("menu")))
-        return ui_menu_is_open(st) ? ui_menu_rect(0) : rect_nil();
     if (str_eq(elem, str_lit("center")))
         return st->ui.center_rect;
     return rect_nil();
@@ -222,10 +231,9 @@ static struct rect ux_status_elem(void *state, struct str elem)
 
 static void ux_status_elem_list(void *state, ui_id_arr *out)
 {
-    const struct ux_status *st = state;
-    static const char *const extras[] = { "level_popover", "layer_popover", "menu", "center" };
+    static const char *const extras[] = { "level_popover", "layer_popover", "center" };
     for (size_t i = 0; i < array_len(extras); ++i) {
-        struct rect r = ux_status_elem((void *) st, make_str_cstr(extras[i]));
+        struct rect r = ux_status_elem(state, make_str_cstr(extras[i]));
         if (r.w > 0 && r.h > 0) arr_push(out, extras[i]);
     }
 }

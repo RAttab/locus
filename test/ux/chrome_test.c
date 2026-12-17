@@ -42,20 +42,20 @@ static void t_chrome_rail_menu_tools_and_compact(void)
     ux_test_begin();
     engine_step();
 
-    // 1. Locus menu opens anchored to rail.menu; disabled items stay open; Shortcuts opens modal.
-    ux_test_click_elem(test_loc_here(), ux_view_rail, "menu");
-    struct rect menu_r = ux_elem_rect(ux_view_rail, str_lit("locus_menu"));
+    // 1. Locus menu opens anchored to rail.menu_btn; disabled items stay open; Shortcuts opens modal.
+    ux_test_click_elem(test_loc_here(), ux_view_rail, "menu_btn");
+    struct rect menu_r = ux_elem_rect(ux_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
     expect_eq(menu_r.x, ui_rail_w);
 
     unit y_open = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
     chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_open));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("locus_menu"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("menu"))));
 
     unit y_sc = menu_r.y + ui_st.menu.pad.h + 6 * ui_st.menu.row_h + 2 * ui_st.menu.sep_h +
                 ui_st.menu.row_h / 2;
     chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_sc));
-    expect(rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("locus_menu"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("menu"))));
     expect(ux_shortcuts_is_open());
     ux_test_press_key(ev_key_escape, ev_mods_nil);
     expect(!ux_shortcuts_is_open());
@@ -93,7 +93,7 @@ static void t_chrome_rail_menu_tools_and_compact(void)
     expect_eq(rail_r.h, 400 - ui_status_h);
 
     static const char *const all_btns[] = {
-        "menu", "tool_select", "tool_area", "tool_brush", "tool_path",
+        "menu_btn", "tool_select", "tool_area", "tool_brush", "tool_path",
         "tool_wall", "tool_portal", "tool_object", "tool_text", "tool_light",
         "drawer_map", "drawer_scene", "drawer_history", "drawer_assets",
     };
@@ -263,13 +263,13 @@ static void t_chrome_new_map_modal(void)
     expect(hist_can_undo(ux_editor_hist()));
 
     // Open New Map via Locus menu -> New.
-    ux_test_click_elem(test_loc_here(), ux_view_rail, "menu");
-    struct rect menu_r = ux_elem_rect(ux_view_rail, str_lit("locus_menu"));
+    ux_test_click_elem(test_loc_here(), ux_view_rail, "menu_btn");
+    struct rect menu_r = ux_elem_rect(ux_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
     chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2));
-    require(expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("new_map")))));
+    require(expect(!rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("modal")))));
 
-    struct ui_panel *mp = chrome_panel(ux_view_editor);
+    struct ui_panel *mp = chrome_panel(ux_view_new_map);
     require_not_null(mp);
     struct ui_input *in_w = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("new_map_w"));
     struct ui_input *in_h = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("new_map_h"));
@@ -294,22 +294,22 @@ static void t_chrome_new_map_modal(void)
     expect(btn_upd->w.disabled);
 
     // Paper swap flips Portrait -> Landscape (36x24 in); 0.5" chip doubles derived cells to 72x48.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_paper_swap");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_paper_swap");
     expect_str_eq(strbuf_cstr(&in_pw->buf), "36");
     expect_str_eq(strbuf_cstr(&in_ph->buf), "24");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_cell_in_half");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_cell_in_half");
     expect_not_null(strstr(ui_str_str(&lbl_sum->str).str, "W 72\xc3\x97H 48"));
 
     // Switching Print -> Grid preserves derived 72x48 cells and swaps PPI chips.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_mode_grid");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_mode_grid");
     expect_str_eq(strbuf_cstr(&in_w->buf), "72");
     expect_str_eq(strbuf_cstr(&in_h->buf), "48");
-    expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("new_map_ppi_100"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("new_map_cell_in"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("new_map_ppi_100"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("new_map_cell_in"))));
 
     // Select last preset (VTT Dungeon 48x32 @ 100 PPI = item index 12).
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_preset");
-    struct rect dd_r = ux_elem_rect(ux_view_editor, str_lit("menu"));
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset");
+    struct rect dd_r = ux_elem_rect(ux_view_new_map, str_lit("menu"));
     require(expect_gt(dd_r.w, 0));
     unit y_dungeon = dd_r.y + ui_st.menu.pad.h + 12 * ui_st.menu.row_h + ui_st.menu.row_h / 2;
     chrome_click_pos(make_pos(dd_r.x + dd_r.w / 2, y_dungeon));
@@ -319,35 +319,35 @@ static void t_chrome_new_map_modal(void)
     expect(!btn_create->w.disabled);
 
     // Inline Save As creates a new user preset; editing enables Update and saves in place.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_preset_save_as");
-    chrome_replace_input(ux_view_editor, "new_map_preset_name", "My Dungeon");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_preset_save");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset_save_as");
+    chrome_replace_input(ux_view_new_map, "new_map_preset_name", "My Dungeon");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset_save");
     expect_eq(ux_editor_presets()->user.len, 1U);
     expect(btn_upd->w.disabled); // Matches newly saved preset cleanly
 
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_ppi_140");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_ppi_140");
     expect_str_eq(strbuf_cstr(&in_ppi->buf), "140");
     expect(!btn_upd->w.disabled); // Modified user preset can be updated
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_preset_update");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset_update");
     expect_eq(ux_editor_presets()->user.v[0].ppi, 140U);
     expect(btn_upd->w.disabled);
 
     // Oversized pixel dimension (4000 * 140 > 32768) shows validation error & disables Create.
-    chrome_replace_input(ux_view_editor, "new_map_w", "4000");
+    chrome_replace_input(ux_view_new_map, "new_map_w", "4000");
     expect(btn_create->w.disabled);
     expect_eq(lbl_sum->s, &ui_st.label.error);
 
     // Valid custom inputs + Swap W<->H + name -> Create resets map, history, and Map & Grid drawer.
-    chrome_replace_input(ux_view_editor, "new_map_w", "16");
-    chrome_replace_input(ux_view_editor, "new_map_h", "24");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_swap");
+    chrome_replace_input(ux_view_new_map, "new_map_w", "16");
+    chrome_replace_input(ux_view_new_map, "new_map_h", "24");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_swap");
     expect_str_eq(strbuf_cstr(&in_w->buf), "24");
     expect_str_eq(strbuf_cstr(&in_h->buf), "16");
-    chrome_replace_input(ux_view_editor, "new_map_name", "Dungeon Keep");
+    chrome_replace_input(ux_view_new_map, "new_map_name", "Dungeon Keep");
     expect(!btn_create->w.disabled);
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_create");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_create");
 
-    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("new_map"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("modal"))));
     const struct map *m = ux_editor_map();
     expect_str_eq(strbuf_cstr(&m->name), "Dungeon Keep");
     expect_eq(m->grid.w, 24U);
@@ -375,8 +375,8 @@ static void t_chrome_new_map_modal(void)
     expect_eq(ui_focus_element(), &map_name->w);
     ux_test_press_key('n', ev_mods_ctrl);
     engine_step();
-    chrome_replace_input(ux_view_editor, "new_map_name", "Emerald Citadel");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_create");
+    chrome_replace_input(ux_view_new_map, "new_map_name", "Emerald Citadel");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_create");
     engine_step();
     expect_str_eq(strbuf_cstr(&ux_editor_map()->name), "Emerald Citadel");
     expect_str_eq(strbuf_cstr(&map_name->buf), "Emerald Citadel");
@@ -399,23 +399,23 @@ static void t_chrome_prefs_modal(void)
     engine_step();
 
     // Open Preferences via Locus menu -> lands on General tab (Imperial default).
-    ux_test_click_elem(test_loc_here(), ux_view_rail, "menu");
-    struct rect menu_r = ux_elem_rect(ux_view_rail, str_lit("locus_menu"));
+    ux_test_click_elem(test_loc_here(), ux_view_rail, "menu_btn");
+    struct rect menu_r = ux_elem_rect(ux_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
     unit y_prefs = menu_r.y + ui_st.menu.pad.h + 5 * ui_st.menu.row_h + 2 * ui_st.menu.sep_h +
                    ui_st.menu.row_h / 2;
     chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_prefs));
-    require(expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("prefs")))));
-    require(expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("prefs_units_metric")))));
+    require(expect(!rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("modal")))));
+    require(expect(!rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("prefs_units_metric")))));
 
     // Switch global unit system to Metric on General tab.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_units_metric");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_units_metric");
 
     // Switch to Map Presets tab.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_tab_presets");
-    require(expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("prefs_presets_list")))));
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_tab_presets");
+    require(expect(!rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("prefs_presets_list")))));
 
-    struct ui_panel *mp = chrome_panel(ux_view_editor);
+    struct ui_panel *mp = chrome_panel(ux_view_prefs);
     require_not_null(mp);
     struct ui_button *btn_pdel = (struct ui_button *) ui_layout_find_id(&mp->layout, str_lit("prefs_preset_del"));
     struct ui_input *in_pname = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("prefs_preset_name"));
@@ -437,47 +437,47 @@ static void t_chrome_prefs_modal(void)
     expect_str_eq(strbuf_cstr(&in_cin->buf), "25");
 
     // Create a new user preset (seeded from Metric -> 1.5 m), then customize as Grid 32x24 @ 140 PPI.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_preset_add");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_preset_add");
     expect(!btn_pdel->w.disabled);
     expect(!in_pname->w.disabled);
     expect_str_eq(strbuf_cstr(&in_scale->buf), "1.5");
-    chrome_replace_input(ux_view_editor, "prefs_preset_name", "Campaign VTT");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_mode_grid");
-    chrome_replace_input(ux_view_editor, "prefs_w", "32");
-    chrome_replace_input(ux_view_editor, "prefs_h", "24");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_ppi_140");
-    chrome_replace_input(ux_view_editor, "prefs_cell_scale", "10");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_preset_default");
+    chrome_replace_input(ux_view_prefs, "prefs_preset_name", "Campaign VTT");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_mode_grid");
+    chrome_replace_input(ux_view_prefs, "prefs_w", "32");
+    chrome_replace_input(ux_view_prefs, "prefs_h", "24");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_ppi_140");
+    chrome_replace_input(ux_view_prefs, "prefs_cell_scale", "10");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_preset_default");
 
     // Duplicate and then delete the duplicate cleanly.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_preset_dup");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_preset_del");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_preset_dup");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_preset_del");
 
     // Switch to Default Layers tab.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_tab_layers");
-    require(expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("prefs_layers_list")))));
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_tab_layers");
+    require(expect(!rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("prefs_layers_list")))));
 
     struct ui_list *list = (struct ui_list *) ui_layout_find_id(&mp->layout, str_lit("prefs_layers_list"));
     require_not_null(list);
     expect_eq(list->entries.len, 10U);
 
     // Add layer -> 11, rename -> "Fog", toggle infinite, move down/up, delete -> 10, reset -> 10, add -> 11.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_add");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_add");
     expect_eq(list->entries.len, 11U);
-    chrome_replace_input(ux_view_editor, "prefs_layer_name", "Fog");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_inf");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_down");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_up");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_del");
+    chrome_replace_input(ux_view_prefs, "prefs_layer_name", "Fog");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_inf");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_down");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_up");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_del");
     expect_eq(list->entries.len, 10U);
 
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_reset");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_reset");
     expect_eq(list->entries.len, 10U);
 
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_add");
-    chrome_replace_input(ux_view_editor, "prefs_layer_name", "Secret Traps");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_apply");
-    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("prefs"))));
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_add");
+    chrome_replace_input(ux_view_prefs, "prefs_layer_name", "Secret Traps");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_apply");
+    expect(rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("modal"))));
 
     expect_eq(ux_editor_unit_system(), map_units_metric);
     expect_eq(ux_editor_presets()->user.len, 1U);
@@ -519,9 +519,9 @@ static void t_chrome_prefs_modal(void)
     // Preferences regressions: default user rename preserves [*] across empty clear,
     // deleting blank-named user preset works by index, and unchecking layer_inf with
     // negative text resets layer_h to "1".
-    ux_editor_open_prefs_presets();
+    ux_show_arg(ux_view_prefs, ux_prefs_tab_presets);
     engine_step();
-    struct ui_panel *pp2 = chrome_panel(ux_view_editor);
+    struct ui_panel *pp2 = chrome_panel(ux_view_prefs);
     require_not_null(pp2);
     struct ui_list *pl2 = (struct ui_list *) ui_layout_find_id(&pp2->layout, str_lit("prefs_presets_list"));
     require_not_null(pl2);
@@ -529,33 +529,33 @@ static void t_chrome_prefs_modal(void)
     expect(str_starts_with(strbuf_str(&pl2->entries.v[0].str), str_lit("[*] ")));
 
     // Clear default preset name to "" and type new name -> [*] stays on slot 0.
-    chrome_replace_input(ux_view_editor, "prefs_preset_name", "");
-    chrome_replace_input(ux_view_editor, "prefs_preset_name", "Renamed Default");
+    chrome_replace_input(ux_view_prefs, "prefs_preset_name", "");
+    chrome_replace_input(ux_view_prefs, "prefs_preset_name", "Renamed Default");
     expect(str_starts_with(strbuf_str(&pl2->entries.v[0].str), str_lit("[*] ")));
 
     // Add a preset, clear its name to "", then Delete -> deletes by index cleanly.
     size_t n_before = pl2->entries.len;
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_preset_add");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_preset_add");
     expect_eq(pl2->entries.len, n_before + 1U);
-    chrome_replace_input(ux_view_editor, "prefs_preset_name", "");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_preset_del");
+    chrome_replace_input(ux_view_prefs, "prefs_preset_name", "");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_preset_del");
     expect_eq(pl2->entries.len, n_before);
 
     // Default Layers: negative layer_h -> check Infinite -> uncheck resets to "1".
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_tab_layers");
-    chrome_replace_input(ux_view_editor, "prefs_layer_height", "-5");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_inf");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_layer_inf");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_tab_layers");
+    chrome_replace_input(ux_view_prefs, "prefs_layer_height", "-5");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_inf");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_inf");
     struct ui_input *lh_in = (struct ui_input *) ui_layout_find_id(&pp2->layout, str_lit("prefs_layer_height"));
     require_not_null(lh_in);
     expect_str_eq(strbuf_cstr(&lh_in->buf), "1");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "prefs_cancel");
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_cancel");
 
     // Opening New Map seeds from default preset (Campaign VTT), and Save As invalid
     // Return preserves error feedback while Paper change preserves Margin.
     ux_test_press_key('n', ev_mods_ctrl);
     engine_step();
-    struct ui_panel *nmp = chrome_panel(ux_view_editor);
+    struct ui_panel *nmp = chrome_panel(ux_view_new_map);
     require_not_null(nmp);
     struct ui_input *nm_w = (struct ui_input *) ui_layout_find_id(&nmp->layout, str_lit("new_map_w"));
     struct ui_label *nm_sum = (struct ui_label *) ui_layout_find_id(&nmp->layout, str_lit("new_map_summary"));
@@ -563,16 +563,16 @@ static void t_chrome_prefs_modal(void)
     require_not_null(nm_sum);
     expect_str_eq(strbuf_cstr(&nm_w->buf), "32");
 
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_preset_save_as");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset_save_as");
     ux_test_press_key(ev_key_return, ev_mods_nil);
     expect_eq(nm_sum->s, &ui_st.label.error);
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_preset_cancel");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset_cancel");
 
     // Switch to Print mode, set Margin = 0.5, pick a Paper preset -> Margin preserved.
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_mode_print");
-    chrome_replace_input(ux_view_editor, "new_map_margin", "0.5");
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_paper");
-    struct rect pmr = ux_elem_rect(ux_view_editor, str_lit("menu"));
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_mode_print");
+    chrome_replace_input(ux_view_new_map, "new_map_margin", "0.5");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_paper");
+    struct rect pmr = ux_elem_rect(ux_view_new_map, str_lit("menu"));
     require(pmr.w > 0 && pmr.h > 0);
     // Pick item 1 (A4, in mm): 0.5 in -> ~12.7 mm (non-zero, not reset to 0).
     ev_inject_mouse(make_pos(pmr.x + pmr.w / 2, pmr.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2), true);
@@ -585,7 +585,7 @@ static void t_chrome_prefs_modal(void)
     double mval = 0.0;
     expect(ui_input_get_f64(nm_m, &mval));
     expect_gt(mval, 0.1);
-    ux_test_click_elem(test_loc_here(), ux_view_editor, "new_map_cancel");
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_cancel");
 
     ux_test_end();
 }

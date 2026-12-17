@@ -43,8 +43,24 @@ enum ux_view : uint8_t
     ux_view_assets,
     ux_view_light,
     ux_view_shortcuts,
+    ux_view_new_map,
+    ux_view_prefs,
 
     ux_view_len,
+};
+
+enum ux_topic : uint32_t
+{
+    ux_topic_slots = 1U << 24,
+    ux_topic_cmds  = 1U << 25,
+};
+static_assert(sizeof(enum ux_topic) == 4);
+
+enum ux_prefs_tab : uint64_t
+{
+    ux_prefs_tab_general = 1,
+    ux_prefs_tab_presets = 2,
+    ux_prefs_tab_layers  = 3,
 };
 
 const char *ux_view_str(enum ux_view);
@@ -52,6 +68,8 @@ enum ux_view ux_view_parse(struct str);
 
 
 typedef void (*ux_state_fn) (void *);
+typedef void (*ux_show_arg_fn) (void *, uint64_t arg);
+typedef void (*ux_sync_fn) (void *, uint32_t dirty);
 typedef void (*ux_event_fn) (void *);
 typedef void (*ux_render_fn) (void *, struct rect area);
 typedef struct rect (*ux_elem_fn) (void *, struct str elem);
@@ -63,12 +81,17 @@ struct ux_view_state
     enum ux_view view, parent;
     enum ux_slot slots;
     ui_scope_t scope;
+    uint32_t topics, dirty;
     bool no_auto_show;
+    bool default_back;
     struct ui_panel *panel;
+    struct ui_modal *modal;
 
     struct
     {
         ux_state_fn free, show, hide;
+        ux_show_arg_fn show_arg;
+        ux_sync_fn sync;
         ux_event_fn event;
         ux_render_fn layout, render;
         ux_elem_fn elem;
@@ -83,21 +106,28 @@ struct ux_view_state
 
 void ux_init(void);
 void ux_close(void);
+void ux_register(const struct ux_view_state *);
+void ux_unregister(enum ux_view);
 
 void *ux_state(enum ux_view);
 enum ux_view ux_slot(enum ux_slot);
 bool ux_view_exists(enum ux_view);
 struct ui_panel *ux_cursor_panel(void);
 bool ux_point_occluded(struct pos p);
+struct ui_panel *ux_drawer_alloc(
+        const char *title, enum ui_panel_edge resize_edge,
+        unit def_w, unit min_w, unit max_w);
 
 void ux_event(void);
 void ux_render(void);
 
 void ux_reset(void);
 void ux_show(enum ux_view);
+void ux_show_arg(enum ux_view, uint64_t arg);
 void ux_show_slot(enum ux_view, enum ux_slot);
 void ux_hide(enum ux_view);
 void ux_toggle(enum ux_view);
+void ux_sync_view(enum ux_view);
 
 struct rect ux_elem_rect(enum ux_view, struct str elem);
 bool ux_elem_pos(enum ux_view, struct str elem, struct pos *out);
@@ -139,3 +169,5 @@ void ux_showcase_init(struct ux_view_state *);
 void ux_assets_init(struct ux_view_state *);
 void ux_light_init(struct ux_view_state *);
 void ux_shortcuts_init(struct ux_view_state *);
+void ux_new_map_init(struct ux_view_state *);
+void ux_prefs_init(struct ux_view_state *);

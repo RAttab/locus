@@ -198,6 +198,7 @@ static void ux_test_check_state(struct test_loc loc)
         ux_view_rail, ux_view_status, ux_view_tool, ux_view_map,
         ux_view_scene, ux_view_history, ux_view_showcase,
         ux_view_assets, ux_view_light, ux_view_shortcuts,
+        ux_view_new_map, ux_view_prefs,
     };
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
     for (size_t vi = 0; vi < array_len(views); ++vi)

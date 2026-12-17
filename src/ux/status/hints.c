@@ -152,7 +152,7 @@ static void ux_status_hint_push_cmd(
 
 static size_t ux_status_collect_hints(struct ux_status_hint_item *out, bool *picking_out)
 {
-    *picking_out = ux_assets_is_picking();
+    *picking_out = session_pick_active();
     size_t n_items = 0;
 
     if (*picking_out) {
@@ -161,7 +161,7 @@ static size_t ux_status_collect_hints(struct ux_status_hint_item *out, bool *pic
         *picking_out = false;
     }
 
-    bool bare_zoom = ux_editor_bare_wheel_zoom(ux_editor_tool());
+    bool bare_zoom = session_bare_wheel_zoom(session_tool());
     ui_cmd_t cmds[ux_status_hint_cap] = {0};
     size_t n_cmds = ui_cmd_active_hints(cmds, array_len(cmds));
     for (size_t i = 0; i < n_cmds && n_items < ux_status_hint_item_cap; ++i) {

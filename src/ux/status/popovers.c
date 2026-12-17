@@ -8,16 +8,9 @@
 // geometry & hit helpers
 // -----------------------------------------------------------------------------
 
-static struct ux_status *ux_status_from_pop(const struct ux_status_pop *pop)
-{
-    if (pop->is_layer)
-        return (struct ux_status *) ((char *) pop - offsetof(struct ux_status, layer_pop));
-    return (struct ux_status *) ((char *) pop - offsetof(struct ux_status, level_pop));
-}
-
 static size_t ux_status_pop_count(const struct ux_status_pop *pop)
 {
-    const struct map *m = ux_editor_map();
+    const struct map *m = session_map();
     if (!m) return 0;
     if (!pop->is_layer) return m->levels.len;
     const struct map_level *lvl = map_active_level_c(m);
@@ -26,7 +19,7 @@ static size_t ux_status_pop_count(const struct ux_status_pop *pop)
 
 static void ux_status_pop_layout(struct ux_status_pop *pop)
 {
-    const struct map *m = ux_editor_map();
+    const struct map *m = session_map();
     size_t count = ux_status_pop_count(pop);
     if (!m || !count) { pop->rect = rect_nil(); return; }
 
@@ -106,17 +99,15 @@ static struct rect ux_status_pop_bounds(void *ctx)
 }
 
 static void ux_status_pop_click_row(
-        struct ux_status *st, struct ux_status_pop *pop,
-        size_t doc_ix, enum ux_status_pop_part part)
+        struct ux_status_pop *pop, size_t doc_ix, enum ux_status_pop_part part)
 {
-    struct map *m = ux_editor_map();
+    struct map *m = session_map();
     if (!m) return;
 
     if (!pop->is_layer) {
         if (doc_ix < m->levels.len)
-            (void) ux_editor_set_active_level(m->levels.v[doc_ix].id);
+            (void) session_set_active_level(m->levels.v[doc_ix].id);
         ux_status_pop_close(pop);
-        ux_status_sync_widgets(st);
         return;
     }
 
@@ -125,19 +116,16 @@ static void ux_status_pop_click_row(
     const struct map_layer *layer = &lvl->layers.v[doc_ix];
 
     if (part == ux_status_part_eye) {
-        (void) ux_editor_set_layer_visible(layer->id, !layer->visible);
-        ux_status_sync_widgets(st);
+        (void) session_set_layer_visible(layer->id, !layer->visible);
         return;
     }
     if (part == ux_status_part_lock) {
-        (void) ux_editor_set_layer_locked(layer->id, !layer->locked);
-        ux_status_sync_widgets(st);
+        (void) session_set_layer_locked(layer->id, !layer->locked);
         return;
     }
 
-    (void) ux_editor_set_active_layer(layer->id);
+    (void) session_set_active_layer(layer->id);
     ux_status_pop_close(pop);
-    ux_status_sync_widgets(st);
 }
 
 static void ux_status_pop_event(void *ctx)
@@ -145,7 +133,6 @@ static void ux_status_pop_event(void *ctx)
     struct ux_status_pop *pop = ctx;
     if (!pop->open) return;
 
-    struct ux_status *st = ux_status_from_pop(pop);
     ux_status_pop_layout(pop);
     size_t count = ux_status_pop_count(pop);
     if (!count) { ux_status_pop_close(pop); return; }
@@ -182,7 +169,7 @@ static void ux_status_pop_event(void *ctx)
 
         ev_consume_button(ev);
         size_t doc_ix = count - 1U - pop->hover_row;
-        ux_status_pop_click_row(st, pop, doc_ix, pop->hover_part);
+        ux_status_pop_click_row(pop, doc_ix, pop->hover_part);
         break;
     }
 }
@@ -272,7 +259,7 @@ static void ux_status_pop_render(void *ctx)
     struct ux_status_pop *pop = ctx;
     if (!pop->open) return;
 
-    const struct map *m = ux_editor_map();
+    const struct map *m = session_map();
     size_t count = ux_status_pop_count(pop);
     if (!m || !count) return;
 

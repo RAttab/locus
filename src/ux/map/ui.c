@@ -18,18 +18,6 @@ constexpr uint64_t ux_map_ckey_scale   = 0x4D415002ULL;
 constexpr uint64_t ux_map_ckey_cell_in = 0x4D415003ULL;
 constexpr uint64_t ux_map_ckey_color   = 0x4D415004ULL;
 
-static const struct ux_grid_form_ids ux_map_form_ids = {
-    .kind         = "map_grid_kind",
-    .cell_scale   = "map_cell_scale",
-    .unit         = "map_unit",
-    .cell_in_1    = "map_cell_in_1",
-    .cell_in_half = "map_cell_in_half",
-    .cell_in      = "map_cell_in",
-    .ppi_150      = "map_ppi_150",
-    .ppi_300      = "map_ppi_300",
-    .ppi          = "map_ppi",
-};
-
 static const struct ui_dropdown_item ux_map_line_items[map_grid_line_len] = {
     [map_grid_line_solid]     = { .id = map_grid_line_solid + 1U,     .text = "Solid"     },
     [map_grid_line_dashed]    = { .id = map_grid_line_dashed + 1U,    .text = "Dashed"    },
@@ -135,7 +123,7 @@ static void ux_map_init_widgets(struct ux_map *mp, struct ui_panel *panel)
         },
     };
 
-    ux_grid_form_init(&mp->grid_form, &ux_map_form_ids, (struct ux_grid_form_opts) {
+    ux_grid_form_init(&mp->grid_form, (struct ux_grid_form_opts) {
         .has_sizing = false,
         .live_edit = true,
         .unit_w = 72,
@@ -162,7 +150,9 @@ static void ux_map_build_resize_section(struct ux_map *mp)
 static void ux_map_build_grid_section(struct ux_map *mp)
 {
     ui_item(&mp->ui.hdr_grid);
-    ux_grid_form_build(&mp->grid_form, &mp->ui.panel->layout, ux_map_lbl_w);
+    ui_col(.w = ui_grow(1), .gap = ui_gap_sm, .id_prefix = "map_") {
+        ux_grid_form_build(&mp->grid_form, &mp->ui.panel->layout, ux_map_lbl_w);
+    }
 
     ui_item(&mp->ui.sep_display, .w = ui_grow(1));
     ui_item(&mp->ui.hdr_display);

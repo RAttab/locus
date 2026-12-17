@@ -240,17 +240,14 @@ static void ux_prefs_build_layers_tab(struct ux_prefs *pr)
             ui_item(&pr->ui.reset);
         }
         ui_item(&pr->ui.layers, .w = ui_grow(1), .h = ui_grow(1));
-        ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-                .align = ui_align_center,
-                .cols = { ui_px(ux_prefs_lbl_w), ui_grow(1) }) {
-            ui_item(&pr->ui.lbl_lname);
-            ui_item(&pr->ui.layer_name, .w = ui_grow(1));
-            ui_item(&pr->ui.lbl_lh);
+        ui_form(ux_prefs_lbl_w) {
+            ui_field("Layer Name", &pr->ui.layer_name);
+            ui_text("Shadow Height", .variant = ui_label_small);
             ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
                 ui_item(&pr->ui.layer_h, .w = ui_grow(1));
                 ui_item(&pr->ui.layer_inf);
             }
-            ui_item(&pr->ui.lbl_lslot);
+            ui_text("Shortcut Slot", .variant = ui_label_small);
             ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
                 ui_item(&pr->ui.layer_slot, .w = ui_px(96));
                 ui_item(&pr->ui.layer_print);

@@ -17,54 +17,24 @@ constexpr unit ux_new_map_min_h      = 300;
 constexpr unit ux_new_map_lbl_w      = 104;
 constexpr uint64_t ux_new_map_user_base = 1000U;
 
-static const struct ux_grid_form_ids ux_new_map_form_ids = {
-    .mode_grid    = "new_map_mode_grid",
-    .mode_print   = "new_map_mode_print",
-    .w            = "new_map_w",
-    .h            = "new_map_h",
-    .swap         = "new_map_swap",
-    .paper        = "new_map_paper",
-    .paper_unit   = "new_map_paper_unit",
-    .paper_w      = "new_map_paper_w",
-    .paper_h      = "new_map_paper_h",
-    .paper_swap   = "new_map_paper_swap",
-    .margin       = "new_map_margin",
-    .kind         = "new_map_kind",
-    .cell_scale   = "new_map_cell_scale",
-    .unit         = "new_map_unit",
-    .cell_in_1    = "new_map_cell_in_1",
-    .cell_in_half = "new_map_cell_in_half",
-    .cell_in      = "new_map_cell_in",
-    .ppi_70       = "new_map_ppi_70",
-    .ppi_100      = "new_map_ppi_100",
-    .ppi_140      = "new_map_ppi_140",
-    .ppi_150      = "new_map_ppi_150",
-    .ppi_300      = "new_map_ppi_300",
-    .ppi          = "new_map_ppi",
-};
-
 struct ux_new_map
 {
-    struct ux_editor *ed;
     struct ui_modal modal;
     struct ux_grid_form form;
     bool valid;
     bool form_valid;
     bool save_as_open;
     const char *save_err;
-    struct strbuf last_pnm;
 
     ui_node node_save_as;
 
     struct
     {
         struct ui_scroll scroll;
-        struct ui_label lbl_name, lbl_preset, lbl_pname;
         struct ui_input name, preset_name;
         struct ui_dropdown preset;
         struct ui_button preset_update, preset_save_as, preset_manage;
         struct ui_button preset_save, preset_cancel;
-        struct ui_sep sep_top, sep;
         struct ui_label summary;
         struct ui_button cancel, create;
     } ui;
@@ -82,12 +52,6 @@ static const struct ui_modal_ops ux_new_map_modal_ops = {
 // -----------------------------------------------------------------------------
 // preset dropdown & validation
 // -----------------------------------------------------------------------------
-
-static bool ux_new_map_owns_menu(const struct ux_new_map *nm)
-{
-    return ui_menu_is_open(&nm->ui.preset)
-        || ux_grid_form_owns_menu(&nm->form);
-}
 
 static const struct map_preset_def *ux_new_map_selected_user(
         const struct ux_new_map *nm)
@@ -177,7 +141,6 @@ static void ux_new_map_set_save_as_open(struct ux_new_map *nm, bool open)
     ux_new_map_fit_height(nm);
     if (open) {
         ui_input_set_end(&nm->ui.preset_name, "");
-        strbuf_clear(&nm->last_pnm);
         ui_input_focus(&nm->ui.preset_name);
     }
 }
@@ -256,7 +219,7 @@ static void ux_new_map_save_user_preset(struct ux_new_map *nm, struct str name)
     cur.name = strbuf_from(trimmed);
 
     bool existed = map_preset_cfg_find_user_c(session_presets(), trimmed) != nullptr;
-    if (!ux_editor_upsert_preset(&cur)) {
+    if (!session_upsert_preset(&cur)) {
         nm->save_err = "Unable to save preset (limit reached)";
         return;
     }
@@ -282,8 +245,10 @@ static void ux_new_map_commit(struct ux_new_map *nm)
         .default_layers = def_layers->v,
         .default_layers_len = def_layers->len,
     });
-    ui_modal_close(&nm->modal);
+    ux_hide(ux_view_new_map);
     ux_editor_reset_map(m);
+    if (ux_slot(ux_slot_back) != ux_view_editor)
+        ux_show(ux_view_editor);
 }
 
 
@@ -293,19 +258,18 @@ static void ux_new_map_commit(struct ux_new_map *nm)
 
 static void ux_new_map_modal_dismiss(struct ui_modal *m)
 {
-    struct ux_new_map *nm = ux_editor()->new_map;
-    if (nm && &nm->modal == m && ux_new_map_owns_menu(nm))
-        ui_menu_close_popup();
+    struct ux_new_map *nm = ux_state(ux_view_new_map);
+    if (nm && &nm->modal == m)
+        nm->save_err = nullptr;
 }
 
 static void ux_new_map_modal_event(struct ui_modal *m)
 {
-    struct ux_editor *ed = ux_editor();
-    struct ux_new_map *nm = ed->new_map;
+    struct ux_new_map *nm = ux_state(ux_view_new_map);
     assert(nm && &nm->modal == m);
 
     if (ui_button_event(&nm->ui.cancel)) {
-        ui_modal_close(&nm->modal);
+        ux_hide(ux_view_new_map);
         return;
     }
     if (ui_button_event(&nm->ui.create)) {
@@ -313,8 +277,8 @@ static void ux_new_map_modal_event(struct ui_modal *m)
         return;
     }
     if (ui_button_event(&nm->ui.preset_manage)) {
-        ui_modal_close(&nm->modal);
-        ux_editor_open_prefs_presets();
+        ux_hide(ux_view_new_map);
+        ux_show_arg(ux_view_prefs, ux_prefs_tab_presets);
         return;
     }
 
@@ -335,17 +299,14 @@ static void ux_new_map_modal_event(struct ui_modal *m)
         ux_new_map_set_save_as_open(nm, !nm->save_as_open);
 
     if (nm->save_as_open) {
-        bool sub_pnm = ui_input_event(&nm->ui.preset_name);
-        struct str cur_pnm = strbuf_str(&nm->ui.preset_name.buf);
-        if (!str_eq(cur_pnm, strbuf_str(&nm->last_pnm))) {
-            strbuf_set(&nm->last_pnm, cur_pnm);
+        enum ui_input_ev pev = ui_input_poll(&nm->ui.preset_name);
+        if (pev & ui_input_ev_changed)
             nm->save_err = nullptr;
-        }
         bool cancel_pnm = ui_button_event(&nm->ui.preset_cancel);
         bool save_pnm = ui_button_event(&nm->ui.preset_save);
         if (cancel_pnm)
             ux_new_map_set_save_as_open(nm, false);
-        else if (save_pnm || sub_pnm)
+        else if (save_pnm || (pev & ui_input_ev_submitted))
             ux_new_map_save_user_preset(nm, ui_input_str(&nm->ui.preset_name));
     }
 
@@ -367,14 +328,11 @@ static void ux_new_map_build_layout(struct ux_new_map *nm)
 {
     struct ui_panel *panel = ui_modal_panel(&nm->modal);
     ui_layout_build(panel) {
-        ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm) {
+        ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .id_prefix = "new_map_") {
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .scroll = &nm->ui.scroll) {
-                ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-                        .align = ui_align_center,
-                        .cols = { ui_px(ux_new_map_lbl_w), ui_grow(1) }) {
-                    ui_item(&nm->ui.lbl_name);
-                    ui_item(&nm->ui.name, .w = ui_grow(1));
-                    ui_item(&nm->ui.lbl_preset);
+                ui_form(ux_new_map_lbl_w) {
+                    ui_field("Map Name", &nm->ui.name);
+                    ui_text("Preset", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                         ui_item(&nm->ui.preset, .w = ui_grow(1));
                         ui_item(&nm->ui.preset_update,  .w = ui_px(ui_ctrl_h));
@@ -383,10 +341,8 @@ static void ux_new_map_build_layout(struct ux_new_map *nm)
                     }
                 }
 
-                ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center,
-                        .cols = { ui_px(ux_new_map_lbl_w), ui_grow(1) },
-                        .hidden = true, .handle = &nm->node_save_as) {
-                    ui_item(&nm->ui.lbl_pname);
+                ui_form(ux_new_map_lbl_w, .hidden = true, .handle = &nm->node_save_as) {
+                    ui_text("Save Preset", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                         ui_item(&nm->ui.preset_name, .w = ui_grow(1));
                         ui_item(&nm->ui.preset_save);
@@ -394,11 +350,11 @@ static void ux_new_map_build_layout(struct ux_new_map *nm)
                     }
                 }
 
-                ui_item(&nm->ui.sep_top, .w = ui_grow(1));
+                ui_rule();
                 ux_grid_form_build(&nm->form, &panel->layout, ux_new_map_lbl_w);
             }
 
-            ui_item(&nm->ui.sep, .w = ui_grow(1));
+            ui_rule();
             ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
                 ui_item(&nm->ui.summary);
                 ui_spacer();
@@ -409,78 +365,17 @@ static void ux_new_map_build_layout(struct ux_new_map *nm)
     }
 }
 
-static struct ux_new_map *ux_new_map_alloc(struct ux_editor *ed)
+static void ux_new_map_free(void *state)
 {
-    struct ux_new_map *nm = mem_alloc_t(nm);
-    *nm = (struct ux_new_map) {
-        .ed = ed,
-        .node_save_as = ui_node_nil,
-        .modal = ui_modal(
-                .title = "New Map", .id = "new_map",
-                .size = make_dim(ux_new_map_w, ux_new_map_print_h),
-                .min_size = make_dim(ux_new_map_min_w, ux_new_map_min_h),
-                .closable = true, .resizable = true, .ops = &ux_new_map_modal_ops),
-        .ui = {
-            .scroll         = ui_scroll_new(ui_scroll_vert),
-            .lbl_name       = ui_label(.text = "Map Name",    .variant = ui_label_small),
-            .lbl_preset     = ui_label(.text = "Preset",      .variant = ui_label_small),
-            .lbl_pname      = ui_label(.text = "Save Preset", .variant = ui_label_small),
-            .name           = ui_input(.placeholder = "Map name...", .max_len = map_name_max, .id = "new_map_name"),
-            .preset         = ui_dropdown(.id = "new_map_preset"),
-            .preset_update  = ui_button(.icon = icon_file_save, .variant = ui_btn_ghost, .id = "new_map_preset_update", .tooltip = "Update selected user preset"),
-            .preset_save_as = ui_button(.icon = icon_plus,      .variant = ui_btn_ghost, .id = "new_map_preset_save_as", .tooltip = "Save as new user preset"),
-            .preset_manage  = ui_button(.icon = icon_settings,  .variant = ui_btn_ghost, .id = "new_map_preset_manage", .tooltip = "Manage presets"),
-            .preset_name    = ui_input(.placeholder = "Preset name...", .max_len = map_name_max, .id = "new_map_preset_name"),
-            .preset_save    = ui_button(.text = "Save", .variant = ui_btn_primary, .id = "new_map_preset_save"),
-            .preset_cancel  = ui_button(.icon = icon_close, .variant = ui_btn_ghost, .id = "new_map_preset_cancel", .tooltip = "Cancel"),
-            .sep_top        = ui_sep(),
-            .sep            = ui_sep(),
-            .summary        = ui_label(.str = ui_str_buf_new(80), .variant = ui_label_mono_sm, .id = "new_map_summary"),
-            .cancel         = ui_button(.text = "Cancel", .id = "new_map_cancel"),
-            .create         = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "new_map_create"),
-        },
-    };
-
-    ux_grid_form_init(&nm->form, &ux_new_map_form_ids, (struct ux_grid_form_opts) {
-        .has_sizing = true,
-        .live_edit = false,
-        .unit_w = 88,
-    });
-    ux_new_map_build_layout(nm);
-    return nm;
+    struct ux_new_map *nm = state;
+    ux_grid_form_free(&nm->form);
+    ui_modal_free(&nm->modal);
+    mem_free(nm);
 }
 
-
-// -----------------------------------------------------------------------------
-// editor hooks
-// -----------------------------------------------------------------------------
-
-static void ux_new_map_free(struct ux_editor *ed)
+static void ux_new_map_show(void *state)
 {
-    if (!ed || !ed->new_map) return;
-    if (ux_new_map_owns_menu(ed->new_map)) ui_menu_close_popup();
-    strbuf_free(&ed->new_map->last_pnm);
-    ux_grid_form_free(&ed->new_map->form);
-    ui_modal_free(&ed->new_map->modal);
-    mem_free(ed->new_map);
-    ed->new_map = nullptr;
-}
-
-static void ux_new_map_close(struct ux_editor *ed)
-{
-    if (!ed || !ed->new_map) return;
-    if (ux_new_map_owns_menu(ed->new_map)) ui_menu_close_popup();
-    ui_modal_close(&ed->new_map->modal);
-}
-
-static void ux_new_map_open(struct ux_editor *ed)
-{
-    if (!ed->new_map) ed->new_map = ux_new_map_alloc(ed);
-    struct ux_new_map *nm = ed->new_map;
-    if (ui_modal_is_open(&nm->modal)) return;
-
-    ui_menu_close_popup();
-    ui_color_close_popup();
+    struct ux_new_map *nm = state;
 
     locus_cleanup(map_preset_def_free) struct map_preset_def def =
         map_preset_cfg_resolve_default(session_presets());
@@ -490,29 +385,50 @@ static void ux_new_map_open(struct ux_editor *ed)
 
     ui_input_set_end(&nm->ui.name, "Untitled");
     ux_new_map_validate(nm, nullptr);
-
-    if (ui_modal_open(&nm->modal)) {
-        ui_input_focus(&nm->ui.name);
-        ui_input_select_all(&nm->ui.name);
-    }
+    ui_input_focus(&nm->ui.name);
+    ui_input_select_all(&nm->ui.name);
 }
 
-static struct rect ux_new_map_elem(const struct ux_editor *ed, struct str elem)
+void ux_new_map_init(struct ux_view_state *state)
 {
-    const struct ux_new_map *nm = ed ? ed->new_map : nullptr;
-    if (!nm || !ui_modal_is_open(&nm->modal)) return rect_nil();
-    if (str_eq(elem, str_lit("menu")) && ux_new_map_owns_menu(nm))
-        return ui_menu_rect(0);
-    return ui_modal_elem(&nm->modal, elem);
-}
+    struct ux_new_map *nm = mem_alloc_t(nm);
+    *nm = (struct ux_new_map) {
+        .node_save_as = ui_node_nil,
+        .modal = ui_modal(
+                .title = "New Map", .id = "new_map",
+                .size = make_dim(ux_new_map_w, ux_new_map_print_h),
+                .min_size = make_dim(ux_new_map_min_w, ux_new_map_min_h),
+                .closable = true, .resizable = true, .ops = &ux_new_map_modal_ops),
+        .ui = {
+            .scroll         = ui_scroll_new(ui_scroll_vert),
+            .name           = ui_input(.placeholder = "Map name...", .max_len = map_name_max, .id = "name"),
+            .preset         = ui_dropdown(.id = "preset"),
+            .preset_update  = ui_button(.icon = icon_file_save, .variant = ui_btn_ghost, .id = "preset_update", .tooltip = "Update selected user preset"),
+            .preset_save_as = ui_button(.icon = icon_plus,      .variant = ui_btn_ghost, .id = "preset_save_as", .tooltip = "Save as new user preset"),
+            .preset_manage  = ui_button(.icon = icon_settings,  .variant = ui_btn_ghost, .id = "preset_manage", .tooltip = "Manage presets"),
+            .preset_name    = ui_input(.placeholder = "Preset name...", .max_len = map_name_max, .id = "preset_name"),
+            .preset_save    = ui_button(.text = "Save", .variant = ui_btn_primary, .id = "preset_save"),
+            .preset_cancel  = ui_button(.icon = icon_close, .variant = ui_btn_ghost, .id = "preset_cancel", .tooltip = "Cancel"),
+            .summary        = ui_label(.str = ui_str_buf_new(80), .variant = ui_label_mono_sm, .id = "summary"),
+            .cancel         = ui_button(.text = "Cancel", .id = "cancel"),
+            .create         = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "create"),
+        },
+    };
 
-static void ux_new_map_elem_list(const struct ux_editor *ed, ui_id_arr *out)
-{
-    const struct ux_new_map *nm = ed ? ed->new_map : nullptr;
-    if (!nm || !ui_modal_is_open(&nm->modal)) return;
-    ui_modal_list_ids(&nm->modal, out);
-    if (ux_new_map_owns_menu(nm)) {
-        struct rect mr = ui_menu_rect(0);
-        if (mr.w > 0 && mr.h > 0) arr_push(out, "menu");
-    }
+    ux_grid_form_init(&nm->form, (struct ux_grid_form_opts) {
+        .has_sizing = true,
+        .live_edit = false,
+        .unit_w = 88,
+    });
+    ux_new_map_build_layout(nm);
+
+    *state = (struct ux_view_state) {
+        .state = nm,
+        .view = ux_view_new_map,
+        .modal = &nm->modal,
+        .fn = {
+            .free = ux_new_map_free,
+            .show = ux_new_map_show,
+        },
+    };
 }

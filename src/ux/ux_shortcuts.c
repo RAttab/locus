@@ -8,7 +8,7 @@ static void ux_shortcuts_modal_event(struct ui_modal *);
 static void ux_shortcuts_modal_free(void);
 static void ux_shortcuts_view_free(void *);
 static void ux_shortcuts_view_show(void *);
-static void ux_shortcuts_view_hide(void *);
+static void ux_shortcuts_view_sync(void *, uint32_t dirty);
 static struct rect ux_shortcuts_elem(void *, struct str elem);
 static void ux_shortcuts_elem_list(void *, ui_id_arr *out);
 
@@ -331,32 +331,31 @@ static void ux_shortcuts_modal_free(void)
     mem_free(s);
 }
 
-static void ux_shortcuts_open(void)
+static void ux_shortcuts_view_show(void *)
 {
     struct ux_shortcuts *s = ux_shortcuts;
-    if (!s || ui_modal_is_open(&s->modal)) return;
+    if (!s) return;
 
-    ui_menu_close_popup();
-    ui_color_close_popup();
-
-    // Capture active scopes before ui_modal_open() steals ui_focus_panel().
     s->active_len = ui_scope_active_stack(s->active_scopes, array_len(s->active_scopes));
+    const struct ui_panel *pp = s->modal.prev_focus.panel;
+    if (pp && pp->visible && pp->scope != ui_scope_nil &&
+        s->active_len < array_len(s->active_scopes))
+    {
+        const struct ui_scope_info *sp = ui_scope_info(pp->scope);
+        if (sp && sp->kind == ui_scope_kind_panel &&
+            !ux_shortcuts_scope_is_active(s, pp->scope))
+        {
+            s->active_scopes[s->active_len++] = pp->scope;
+        }
+    }
+
     ui_input_clear(&s->ui.filter);
     ui_tabs_select(&s->ui.tabs, ux_shortcuts_tab_all);
     ui_table_deselect(&s->ui.table);
     ui_scroll_to(&s->ui.table.scroll, 0, 0);
 
-    if (!ui_modal_open(&s->modal)) return;
-
     ux_shortcuts_rebuild(s);
     ui_input_focus(&s->ui.filter);
-}
-
-static void ux_shortcuts_close_modal(void)
-{
-    struct ux_shortcuts *s = ux_shortcuts;
-    if (!s) return;
-    ui_modal_close(&s->modal);
 }
 
 bool ux_shortcuts_is_open(void)
@@ -375,13 +374,12 @@ void ux_shortcuts_init(struct ux_view_state *state)
     *state = (struct ux_view_state) {
         .state = ux_shortcuts,
         .view = ux_view_shortcuts,
-        .no_auto_show = true,
-        // Leave .panel nullptr so ux_show(ux_view_shortcuts) does not call
-        // ui_panel_show() and steal focus before ux_shortcuts_open() snapshots it.
+        .topics = ux_topic_cmds,
+        .modal = &ux_shortcuts->modal,
         .fn = {
             .free = ux_shortcuts_view_free,
             .show = ux_shortcuts_view_show,
-            .hide = ux_shortcuts_view_hide,
+            .sync = ux_shortcuts_view_sync,
             .elem = ux_shortcuts_elem,
             .elem_list = ux_shortcuts_elem_list,
         },
@@ -393,28 +391,18 @@ static void ux_shortcuts_view_free(void *)
     ux_shortcuts_modal_free();
 }
 
-static void ux_shortcuts_view_show(void *)
+static void ux_shortcuts_view_sync(void *state, uint32_t dirty)
 {
-    ux_shortcuts_open();
-}
-
-static void ux_shortcuts_view_hide(void *)
-{
-    ux_shortcuts_close_modal();
+    struct ux_shortcuts *s = state;
+    if ((dirty & ux_topic_cmds) && ui_modal_is_open(&s->modal)) {
+        ui_scroll_to(&s->ui.table.scroll, 0, 0);
+        ux_shortcuts_rebuild(s);
+    }
 }
 
 static struct rect ux_shortcuts_elem(void *state, struct str elem)
 {
-    struct ux_shortcuts *s = state;
-    if (!s || !ux_shortcuts_is_open()) return rect_nil();
-
-    if (str_empty(elem) || str_eq(elem, str_lit("panel")) || str_eq(elem, str_lit("modal")))
-        return ui_modal_rect(&s->modal);
-
-    struct ui_panel *panel = ui_modal_panel(&s->modal);
-    struct rect r = ui_layout_elem_rect(&panel->layout, elem);
-    if (!rect_is_nil(r)) return r;
-
+    const struct ux_shortcuts *s = state;
     static const struct { struct str id; enum ux_shortcuts_tab tab; } tabs[] = {
         { str_lit("tab_all"),       ux_shortcuts_tab_all },
         { str_lit("tab_active"),    ux_shortcuts_tab_active },
@@ -424,21 +412,18 @@ static struct rect ux_shortcuts_elem(void *state, struct str elem)
         if (str_eq(elem, tabs[i].id))
             return ui_tabs_tab_rect(&s->ui.tabs, tabs[i].tab);
     }
-
     return rect_nil();
 }
 
 static void ux_shortcuts_elem_list(void *state, ui_id_arr *out)
 {
-    struct ux_shortcuts *s = state;
-    if (!s || !ux_shortcuts_is_open()) return;
-
-    ui_layout_list_ids(&ui_modal_panel(&s->modal)->layout, out);
+    const struct ux_shortcuts *s = state;
+    struct rect mr = ui_modal_rect(&s->modal);
+    if (mr.w > 0 && mr.h > 0) arr_push(out, "modal");
 
     static const char *const extras[] = {
-        "modal", "tab_all", "tab_active", "tab_conflicts",
+        "tab_all", "tab_active", "tab_conflicts",
     };
-
     for (size_t i = 0; i < array_len(extras); ++i) {
         struct rect r = ux_shortcuts_elem(state, make_str_cstr(extras[i]));
         if (r.w > 0 && r.h > 0) arr_push(out, extras[i]);

@@ -17,13 +17,6 @@ static void ux_map_elem_list(void *, ui_id_arr *out);
 // helpers & sync
 // -----------------------------------------------------------------------------
 
-static bool ux_map_owns_menu(const struct ux_map *mp)
-{
-    return ux_grid_form_owns_menu(&mp->grid_form)
-        || ui_menu_is_open(&mp->ui.line_style)
-        || ui_menu_is_open(&mp->ui.snap_div);
-}
-
 static bool ux_map_parse_i32(struct ui_input *in, int32_t *out)
 {
     struct str s = ui_input_str(in);
@@ -281,7 +274,6 @@ static void ux_map_event_grid_form(struct ux_map *mp, const struct map *m)
             struct map_grid g = m->grid;
             g.cell_scale = scale;
             ux_map_commit_grid(mp, &g, ux_map_ckey_scale);
-            ux_grid_form_commit_field(gf, ux_grid_ev_scale);
         }
     }
     if (fev & ux_grid_ev_cell_in) {
@@ -293,7 +285,6 @@ static void ux_map_event_grid_form(struct ux_map *mp, const struct map *m)
             if (ux_map_grid_dim_ok(&test)) {
                 if (fev & ux_grid_ev_discrete) ux_editor_coalesce_break();
                 ux_map_commit_grid(mp, &test, (fev & ux_grid_ev_discrete) ? 0 : ux_map_ckey_cell_in);
-                ux_grid_form_commit_field(gf, ux_grid_ev_cell_in);
                 committed = true;
             }
         }
@@ -311,7 +302,6 @@ static void ux_map_event_grid_form(struct ux_map *mp, const struct map *m)
             if (ux_map_grid_dim_ok(&test)) {
                 if (fev & ux_grid_ev_discrete) ux_editor_coalesce_break();
                 ux_map_commit_grid(mp, &test, (fev & ux_grid_ev_discrete) ? 0 : ux_map_ckey_ppi);
-                ux_grid_form_commit_field(gf, ux_grid_ev_ppi);
                 committed = true;
             }
         }
@@ -425,8 +415,6 @@ void ux_map_init(struct ux_view_state *state)
 static void ux_map_free(void *state)
 {
     struct ux_map *mp = state;
-    if (ux_map_owns_menu(mp)) ui_menu_close_popup();
-    if (ui_color_is_open(&mp->ui.grid_color)) ui_color_close_popup();
     ux_grid_form_free(&mp->grid_form);
     ui_panel_free(mp->ui.panel);
     mem_free(mp);
@@ -442,15 +430,15 @@ static void ux_map_show(void *state)
 static void ux_map_hide(void *state)
 {
     struct ux_map *mp = state;
-    if (ux_map_owns_menu(mp)) ui_menu_close_popup();
-    if (ui_color_is_open(&mp->ui.grid_color)) ui_color_close_popup();
     struct ux_grid_form *gf = &mp->grid_form;
-    if (mp->was_capturing || gf->prev_foc_ppi || gf->prev_foc_scale || gf->prev_foc_cell_in) {
+    const void *foc = ui_focus_element();
+    if (mp->was_capturing || foc == &gf->ui.ppi.w ||
+        foc == &gf->ui.cell_scale.w || foc == &gf->ui.cell_in.w)
+    {
         ux_editor_coalesce_break();
         mp->was_capturing = false;
     }
     mp->prev_foc_name = false;
-    gf->prev_foc_ppi = gf->prev_foc_scale = gf->prev_foc_cell_in = false;
     ux_map_set_save_preset_open(mp, false);
     ui_scroll_to(&mp->ui.scroll, 0, 0);
 }
@@ -487,14 +475,12 @@ static struct rect ux_map_elem(void *state, struct str elem)
     }
     if (str_eq(elem, str_lit("color_popover")))
         return ui_color_is_open(&mp->ui.grid_color) ? ui_color_popover_rect() : rect_nil();
-    if (str_eq(elem, str_lit("menu")))
-        return ux_map_owns_menu(mp) ? ui_menu_rect(0) : rect_nil();
     return rect_nil();
 }
 
 static void ux_map_elem_list(void *state, ui_id_arr *out)
 {
-    static const char *const extras[] = { "color_swatch", "color_popover", "menu" };
+    static const char *const extras[] = { "color_swatch", "color_popover" };
     for (size_t i = 0; i < array_len(extras); ++i) {
         struct rect r = ux_map_elem(state, make_str_cstr(extras[i]));
         if (r.w > 0 && r.h > 0) arr_push(out, extras[i]);

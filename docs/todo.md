@@ -20,8 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Refactor — UX Boilerplate Reduction & Module Organization
 
-- **`[neon]` Upgrade `src/ux/` core (`ux_register`, `fn.sync`, first-class modals, `ux_workspace`, `ux_drawer_alloc`)**:
-  - Implement `ux_register`, `ux_show_arg`, `struct ui_modal *modal`, `fn.sync` dirty fanout, `ux_workspace.c`, `ux_drawer_alloc`, and `ux_tool_ui_info`; convert `new_map`/`prefs`/`shortcuts` to native modal views; migrate `rail`, `status`, `ux_grid_form`, `ux_asset_slot`, and capture scripts/standardized IDs.
 - **`[neon]` Split `src/panels/` & `src/editor/`, wire `src/locus`, & split 1:1 test suites (`panels`, `editor`, `locus`, `Makefile`, docs)**:
   - Extract `src/panels/` (`map`, `scene`, `history`, `assets`, `new_map`, `prefs`, `showcase`, `light` refactored onto `fn.sync`, `ui_form`, `ui_*_poll`, `ui_*_rebuild`, `ux_drawer_alloc`) and `src/editor/` (`canvas`, `render`, `tool_panel`, `editor_tool_ops`, `tools/stub`); wire `src/locus.c`; split tests into `test/ux_test.c`, `test/panels_test.c`, `test/editor_test.c`; sync docs & visual captures and run full `make check`.
 

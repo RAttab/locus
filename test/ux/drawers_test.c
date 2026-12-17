@@ -369,9 +369,9 @@ static void t_drawers_scene_levels_and_layers(void)
 
     // Defaults button opens Preferences modal.
     ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_prefs");
-    expect(!rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("prefs"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("modal"))));
     ux_test_press_key(ev_key_escape, ev_mods_nil);
-    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("prefs"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("modal"))));
 
     ux_test_end();
 }
