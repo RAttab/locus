@@ -20,8 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Refactor — UX Boilerplate Reduction & Module Organization
 
-- **`[neon]` Extract headless `src/session/` module & pure-headless `test/session_test.c` (`session`, `ux`, `Makefile`)**:
-  - Create `src/session.{h,c,md}` + `src/session/` owning `map`, `hist`, presets/default layers, `assets_db` + `selected_asset` + `pick` draft, `session_tool` + `session_tool_info`, numeric camera/cursor, toggles, `session_tick()`, and `session_topic` emission; enforce non-UI link rule for `test/session`; bridge `src/ux/` onto `session`.
 - **`[neon]` Upgrade `src/ux/` core (`ux_register`, `fn.sync`, first-class modals, `ux_workspace`, `ux_drawer_alloc`)**:
   - Implement `ux_register`, `ux_show_arg`, `struct ui_modal *modal`, `fn.sync` dirty fanout, `ux_workspace.c`, `ux_drawer_alloc`, and `ux_tool_ui_info`; convert `new_map`/`prefs`/`shortcuts` to native modal views; migrate `rail`, `status`, `ux_grid_form`, `ux_asset_slot`, and capture scripts/standardized IDs.
 - **`[neon]` Split `src/panels/` & `src/editor/`, wire `src/locus`, & split 1:1 test suites (`panels`, `editor`, `locus`, `Makefile`, docs)**:

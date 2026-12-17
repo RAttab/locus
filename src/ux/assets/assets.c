@@ -21,13 +21,14 @@ static void ux_assets_elem_list(void *, ui_id_arr *out);
 static bool ux_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
 {
     struct ux_assets *ax = ctx;
+    struct assets_db *db = session_assets_db();
     asset_id id = assets_db_result_id(&ax->res, index);
-    if (!id) return false;
+    if (!id || !db) return false;
 
     struct assets_info info = {0};
-    if (!assets_db_info(ax->db, id, &info)) return false;
+    if (!assets_db_info(db, id, &info)) return false;
 
-    struct assets_tex tex = assets_db_thumb_get(ax->db, id, ax->viewport_gen);
+    struct assets_tex tex = assets_db_thumb_get(db, id, ax->viewport_gen);
     *out = (struct ui_tile) {
         .id = id,
         .label = info.name,
@@ -46,7 +47,7 @@ static bool ux_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
         out->badges[b++] = (struct ui_tile_badge) { icon_star, icon_style_filled, ui_st.primary.bg };
     if (info.flags & asset_flag_colorable)
         out->badges[b++] = (struct ui_tile_badge) { icon_palette, icon_style_outline, ui_st.accent.fg };
-    if (assets_db_links(ax->db, id, nullptr, 0) > 0)
+    if (assets_db_links(db, id, nullptr, 0) > 0)
         out->badges[b++] = (struct ui_tile_badge) { icon_link, icon_style_outline, ui_st.fg.strong };
 
     return true;
@@ -75,7 +76,7 @@ static void ux_assets_run_query(struct ux_assets *ax)
     opts.packs_len = pack_views.len;
     opts.tags = tag_views.v;
     opts.tags_len = tag_views.len;
-    assets_query(ax->db, opts, &ax->res);
+    assets_query(session_assets_db(), opts, &ax->res);
     strbuf_set(&ax->search_last, opts.text);
 
     size_t shown = assets_db_result_count(&ax->res);
@@ -92,7 +93,7 @@ static void ux_assets_run_query(struct ux_assets *ax)
 
 static void ux_assets_update_progress(struct ux_assets *ax)
 {
-    struct assets_progress p = assets_db_progress(ax->db);
+    struct assets_progress p = assets_db_progress(session_assets_db());
     bool scanning = (p.state == assets_scan_running);
 
     ui_node_visible(&ax->ui.panel->layout, ax->scan_row, scanning);
@@ -118,7 +119,7 @@ static void ux_assets_update_progress(struct ux_assets *ax)
 
 static void ux_assets_sync_tile_size(struct ux_assets *ax)
 {
-    unit cfg_sz = assets_db_cfg(ax->db)->tile_size;
+    unit cfg_sz = assets_db_cfg(session_assets_db())->tile_size;
     unit sz = (cfg_sz >= ux_assets_tile_min && cfg_sz <= ux_assets_tile_max)
         ? cfg_sz
         : ux_assets_tile_default;
@@ -128,10 +129,11 @@ static void ux_assets_sync_tile_size(struct ux_assets *ax)
 
 static void ux_assets_restore_ui_cfg(struct ux_assets *ax)
 {
+    struct assets_db *db = session_assets_db();
     const struct assets_ui_cfg *ui = assets_cfg_ui_for(
-            assets_db_cfg(ax->db), strbuf_str(&ax->context));
+            assets_db_cfg(db), strbuf_str(&ax->loaded_ctx));
     struct assets_ui_cfg fallback = {
-        .kind = ax->default_kind,
+        .kind = ax->loaded_default_kind,
         .fuzzy_threshold = assets_fuzzy_default,
     };
     if (!ui) ui = &fallback;
@@ -158,7 +160,8 @@ static void ux_assets_restore_ui_cfg(struct ux_assets *ax)
 
 static void ux_assets_flush_ui_cfg(struct ux_assets *ax, bool force)
 {
-    if (!ax->db || !ax->ui_cfg_dirty || (!force && ui_capture_any())) return;
+    struct assets_db *db = session_assets_db();
+    if (!db || !ax->ui_cfg_dirty || (!force && ui_capture_any())) return;
 
     locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg cfg = {
         .kind = ax->query_opts.kind,
@@ -170,20 +173,51 @@ static void ux_assets_flush_ui_cfg(struct ux_assets *ax, bool force)
     ux_assets_filter_capture(&ax->tags_f, &ax->ui.tags_f, &cfg.tags);
     ux_assets_filter_capture(&ax->packs, &ax->ui.packs, &cfg.packs);
 
-    assets_db_set_ui_profile(ax->db, strbuf_str(&ax->context), &cfg);
-    ax->last_gen = assets_db_gen(ax->db);
+    assets_db_set_ui_profile(db, strbuf_str(&ax->loaded_ctx), &cfg);
+    ax->last_gen = assets_db_gen(db);
     ax->ui_cfg_dirty = false;
 }
 
 static void ux_assets_refresh(struct ux_assets *ax)
 {
-    ax->last_gen = assets_db_gen(ax->db);
+    ax->last_gen = assets_db_gen(session_assets_db());
     ux_assets_sync_filter_widgets(ax);
     ux_assets_sync_packs(ax);
     ux_assets_sync_tags(ax);
     ax->packs_dirty = false;
     ux_assets_run_query(ax);
     ux_assets_update_progress(ax);
+}
+
+static void ux_assets_sync_ctx(struct ux_assets *ax)
+{
+    struct str target_ctx = session_assets_ctx();
+    enum asset_kind target_kind = session_assets_default_kind();
+    if (str_eq(strbuf_str(&ax->loaded_ctx), target_ctx) &&
+        ax->loaded_default_kind == target_kind)
+    {
+        return;
+    }
+
+    struct assets_db *db = session_assets_db();
+    if (db) ux_assets_flush_ui_cfg(ax, true);
+
+    strbuf_set(&ax->loaded_ctx, target_ctx);
+    ax->loaded_default_kind = target_kind;
+    ax->activated_asset = asset_id_nil;
+    ui_tile_grid_deselect(&ax->ui.grid);
+    ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
+    ax->last_scroll_y = 0;
+
+    if (db) {
+        ux_assets_restore_ui_cfg(ax);
+        ux_assets_refresh(ax);
+    }
+    else {
+        ax->query_opts.kind = ax->loaded_default_kind;
+        ux_assets_update_title(ax);
+        ax->query_dirty = true;
+    }
 }
 
 
@@ -205,14 +239,8 @@ void ux_assets_init(struct ux_view_state *state)
     ax->viewport_gen = 1U;
     ax->scan_row = ui_node_nil;
     ax->pick_banner = ui_node_nil;
-
-    if (!engine_is_headless() && engine_has_gl()) {
-        ax->db = assets_db_alloc((struct assets_db_opts) {0});
-        assets_db_scan_async(ax->db);
-    }
-    else {
-        ax->db = assets_db_alloc((struct assets_db_opts) { .no_default_root = true });
-    }
+    strbuf_set(&ax->loaded_ctx, session_assets_ctx());
+    ax->loaded_default_kind = session_assets_default_kind();
 
     ux_assets_init_widgets(ax, panel);
     ax->ui.grid.ops = &ux_assets_grid_ops;
@@ -250,8 +278,7 @@ static void ux_assets_free(void *state)
     ux_assets_libs_free(ax);
     ui_modal_free(&ax->ui.tags.modal);
     assets_query_res_free(&ax->res);
-    assets_db_free(ax->db);
-    strbuf_free(&ax->context);
+    strbuf_free(&ax->loaded_ctx);
     strbuf_free(&ax->search_last);
     strbuf_free(&ax->pick.hover_tip);
     ux_assets_filter_free(&ax->packs);
@@ -263,6 +290,7 @@ static void ux_assets_free(void *state)
 static void ux_assets_show(void *state)
 {
     struct ux_assets *ax = state;
+    ux_assets_sync_ctx(ax);
     (void) ux_assets_poll_db(ax);
     ux_assets_preview_reset(ax);
     ux_assets_refresh(ax);
@@ -336,10 +364,11 @@ static void ux_assets_event_filters(struct ux_assets *ax)
     }
 
     if (ui_slider_event(&ax->ui.tile_sz)) {
+        struct assets_db *db = session_assets_db();
         unit sz = (unit) llround(ui_slider_value(&ax->ui.tile_sz));
         ui_tile_grid_set_tile_size(&ax->ui.grid, sz);
-        assets_db_set_tile_size(ax->db, sz);
-        ax->last_gen = assets_db_gen(ax->db);
+        assets_db_set_tile_size(db, sz);
+        ax->last_gen = assets_db_gen(db);
         ux_assets_bump_vgen(ax);
     }
 
@@ -370,6 +399,7 @@ static void ux_assets_event(void *state)
 {
     struct ux_assets *ax = state;
 
+    ux_assets_sync_ctx(ax);
     (void) ux_assets_poll_db(ax);
     ux_assets_poll_menu(ax);
     if (ax->pick.active) {
@@ -391,6 +421,7 @@ static void ux_assets_event(void *state)
             }
             else {
                 ax->activated_asset = sel;
+                session_set_selected_asset(sel);
             }
         }
     }
@@ -398,6 +429,9 @@ static void ux_assets_event(void *state)
         ax->pick.preview_asset = (asset_id) grid_ev;
         if (ax->pick.ev == ux_assets_pick_ev_none)
             ax->pick.ev = ux_assets_pick_ev_preview;
+    }
+    else if (!ax->pick.active && grid_ev) {
+        session_set_selected_asset(ux_assets_selected());
     }
     if (ax->ui.grid.scroll.y.off != ax->last_scroll_y) {
         ax->last_scroll_y = ax->ui.grid.scroll.y.off;
@@ -466,8 +500,7 @@ static void ux_assets_elem_list(void *state, ui_id_arr *out)
 
 struct assets_db *ux_assets_db(void)
 {
-    struct ux_assets *ax = ux_state(ux_view_assets);
-    return ax->db;
+    return session_assets_db();
 }
 
 void ux_assets_set_db(struct assets_db *owned)
@@ -478,11 +511,10 @@ void ux_assets_set_db(struct assets_db *owned)
     ux_assets_pick_reset(ax);
 
     assets_query_res_free(&ax->res);
-    assets_db_free(ax->db);
-    ax->db = owned ? owned : assets_db_alloc((struct assets_db_opts) { .no_default_root = true });
+    session_set_assets_db(owned);
 
-    strbuf_clear(&ax->context);
-    ax->default_kind = asset_kind_nil;
+    strbuf_clear(&ax->loaded_ctx);
+    ax->loaded_default_kind = asset_kind_nil;
     ax->activated_asset = asset_id_nil;
     ui_input_clear(&ax->ui.search);
     ux_assets_restore_ui_cfg(ax);
@@ -497,40 +529,19 @@ void ux_assets_set_db(struct assets_db *owned)
 void ux_assets_set_context(struct str context, enum asset_kind default_kind)
 {
     struct ux_assets *ax = ux_state(ux_view_assets);
-    if (str_eq(strbuf_str(&ax->context), context)) return;
-
-    if (ax->db) ux_assets_flush_ui_cfg(ax, true);
-
-    locus_cleanup(strbuf_free) struct strbuf copy = {0};
-    context = strbuf_unalias(&ax->context, context, &copy);
-    strbuf_set(&ax->context, context);
-    ax->default_kind = (default_kind < asset_kind_len) ? default_kind : asset_kind_nil;
-    ax->activated_asset = asset_id_nil;
-    ui_tile_grid_deselect(&ax->ui.grid);
-    ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
-    ax->last_scroll_y = 0;
-
-    if (ax->db) {
-        ux_assets_restore_ui_cfg(ax);
-        ux_assets_refresh(ax);
-    }
-    else {
-        ax->query_opts.kind = ax->default_kind;
-        ux_assets_update_title(ax);
-        ax->query_dirty = true;
-    }
+    session_set_assets_ctx(context, default_kind);
+    ux_assets_sync_ctx(ax);
 }
 
 struct str ux_assets_context(void)
 {
-    const struct ux_assets *ax = ux_state(ux_view_assets);
-    return strbuf_str(&ax->context);
+    return session_assets_ctx();
 }
 
 asset_id ux_assets_selected(void)
 {
     const struct ux_assets *ax = ux_state(ux_view_assets);
-    if (!ax->db) return asset_id_nil;
+    if (!session_assets_db()) return asset_id_nil;
     asset_id id = ui_tile_grid_selected(&ax->ui.grid);
     if (!id || assets_db_result_pos(&ax->res, id) == SIZE_MAX) return asset_id_nil;
     return id;
@@ -540,9 +551,9 @@ bool ux_assets_selected_info(struct assets_info *out)
 {
     assert(out);
     *out = (struct assets_info) {0};
-    const struct ux_assets *ax = ux_state(ux_view_assets);
+    struct assets_db *db = session_assets_db();
     asset_id id = ux_assets_selected();
-    return ax->db && id && assets_db_info(ax->db, id, out);
+    return db && id && assets_db_info(db, id, out);
 }
 
 asset_id ux_assets_poll_activated(void)

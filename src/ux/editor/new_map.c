@@ -95,8 +95,9 @@ static const struct map_preset_def *ux_new_map_selected_user(
     uint64_t sel = ui_dropdown_selected(&nm->ui.preset);
     if (sel < ux_new_map_user_base) return nullptr;
     size_t ix = (size_t) (sel - ux_new_map_user_base);
-    if (ix >= nm->ed->presets.user.len) return nullptr;
-    return &nm->ed->presets.user.v[ix];
+    const struct map_preset_cfg *cfg = session_presets();
+    if (ix >= cfg->user.len) return nullptr;
+    return &cfg->user.v[ix];
 }
 
 static void ux_new_map_rebuild_presets(
@@ -105,7 +106,7 @@ static void ux_new_map_rebuild_presets(
     ui_dropdown_clear(&nm->ui.preset);
 
     uint64_t sel_id = 0;
-    const struct map_preset_cfg *cfg = &nm->ed->presets;
+    const struct map_preset_cfg *cfg = session_presets();
     for (size_t i = 0; i < cfg->user.len; ++i) {
         const struct map_preset_def *u = &cfg->user.v[i];
         uint64_t id = ux_new_map_user_base + (uint64_t) i;
@@ -127,7 +128,7 @@ static void ux_new_map_rebuild_presets(
         if (!sel_id && def_b == p) sel_id = (uint64_t) p->id;
     }
 
-    if (!sel_id) sel_id = (uint64_t) map_preset_default_for(nm->ed->presets.units);
+    if (!sel_id) sel_id = (uint64_t) map_preset_default_for(cfg->units);
     (void) ui_dropdown_select(&nm->ui.preset, sel_id);
 }
 
@@ -142,7 +143,7 @@ static void ux_new_map_apply_selected_preset(struct ux_new_map *nm)
 
     if (sel > map_preset_nil && sel < map_preset_len) {
         locus_cleanup(map_preset_def_free) struct map_preset_def b =
-            map_preset_def_from_builtin((enum map_preset_id) sel, nm->ed->presets.units);
+            map_preset_def_from_builtin((enum map_preset_id) sel, session_unit_system());
         ux_grid_form_load_preset(&nm->form, &b);
     }
 }
@@ -198,7 +199,7 @@ static void ux_new_map_validate(struct ux_new_map *nm, struct map_grid *grid_out
 
     const struct map_preset_def *sel_u = ux_new_map_selected_user(nm);
     bool can_update = nm->form_valid && sel_u && !map_preset_def_eq(&cur, sel_u);
-    bool can_save_as = nm->form_valid && nm->ed->presets.user.len < map_max_user_presets;
+    bool can_save_as = nm->form_valid && session_presets()->user.len < map_max_user_presets;
     ui_widget_disabled(&nm->ui.preset_update, !can_update);
     ui_widget_disabled(&nm->ui.preset_save_as, !can_save_as);
 
@@ -254,7 +255,7 @@ static void ux_new_map_save_user_preset(struct ux_new_map *nm, struct str name)
     }
     cur.name = strbuf_from(trimmed);
 
-    bool existed = map_preset_cfg_find_user_c(&nm->ed->presets, trimmed) != nullptr;
+    bool existed = map_preset_cfg_find_user_c(session_presets(), trimmed) != nullptr;
     if (!ux_editor_upsert_preset(&cur)) {
         nm->save_err = "Unable to save preset (limit reached)";
         return;
@@ -274,11 +275,12 @@ static void ux_new_map_commit(struct ux_new_map *nm)
 
     struct str name = ui_input_str(&nm->ui.name);
 
+    const map_layer_def_arr *def_layers = session_default_layers();
     struct map *m = map_alloc((struct map_opts) {
         .name = name,
         .grid = g,
-        .default_layers = nm->ed->default_layers.v,
-        .default_layers_len = nm->ed->default_layers.len,
+        .default_layers = def_layers->v,
+        .default_layers_len = def_layers->len,
     });
     ui_modal_close(&nm->modal);
     ux_editor_reset_map(m);
@@ -481,7 +483,7 @@ static void ux_new_map_open(struct ux_editor *ed)
     ui_color_close_popup();
 
     locus_cleanup(map_preset_def_free) struct map_preset_def def =
-        map_preset_cfg_resolve_default(&ed->presets);
+        map_preset_cfg_resolve_default(session_presets());
     ux_new_map_rebuild_presets(nm, strbuf_str(&def.name));
     ux_grid_form_load_preset(&nm->form, &def);
     ux_new_map_set_save_as_open(nm, false);

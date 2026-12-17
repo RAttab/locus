@@ -65,20 +65,22 @@ static struct str ux_assets_filter_key_at(
 }
 
 static bool ux_assets_filter_is_fav(
-        const struct ux_assets *ax, const struct ux_assets_filter_sec *sec, struct str key)
+        const struct ux_assets *, const struct ux_assets_filter_sec *sec, struct str key)
 {
+    struct assets_db *db = session_assets_db();
     return sec->is_packs
-        ? assets_db_is_favorite_pack(ax->db, key)
-        : assets_db_is_favorite_tag(ax->db, key);
+        ? assets_db_is_favorite_pack(db, key)
+        : assets_db_is_favorite_tag(db, key);
 }
 
 static bool ux_assets_filter_toggle_fav(
         struct ux_assets *ax, const struct ux_assets_filter_sec *sec, struct str key)
 {
+    struct assets_db *db = session_assets_db();
     bool fav = sec->is_packs
-        ? assets_db_toggle_favorite_pack(ax->db, key)
-        : assets_db_toggle_favorite_tag(ax->db, key);
-    ax->last_gen = assets_db_gen(ax->db);
+        ? assets_db_toggle_favorite_pack(db, key)
+        : assets_db_toggle_favorite_tag(db, key);
+    ax->last_gen = assets_db_gen(db);
     return fav;
 }
 
@@ -199,8 +201,9 @@ static void ux_assets_filter_apply_list_filter(
 static void ux_assets_filter_prune_active(
         struct ux_assets *ax, struct ux_assets_filter_sec *sec)
 {
-    if (!assets_db_pack_count(ax->db)
-     || assets_db_progress(ax->db).state == assets_scan_running)
+    struct assets_db *db = session_assets_db();
+    if (!assets_db_pack_count(db)
+     || assets_db_progress(db).state == assets_scan_running)
         return;
 
     for (size_t i = sec->active.len; i > 0; --i) {
@@ -250,16 +253,17 @@ static void ux_assets_refresh_relevant_sec(
     locus_cleanup(arr_cleanup) str_arr views = {0};
     ux_assets_str_views(&other->active, &views);
 
+    struct assets_db *db = session_assets_db();
     struct assets_query_opts opts = ux_assets_base_query_opts(ax);
     if (sec->is_packs) {
         opts.tags = views.v;
         opts.tags_len = views.len;
-        assets_db_matching_packs(ax->db, opts, &sec->relevant);
+        assets_db_matching_packs(db, opts, &sec->relevant);
     }
     else {
         opts.packs = views.v;
         opts.packs_len = views.len;
-        assets_db_matching_tags(ax->db, opts, &sec->relevant);
+        assets_db_matching_tags(db, opts, &sec->relevant);
     }
 }
 
@@ -304,11 +308,12 @@ static void ux_assets_sync_packs(struct ux_assets *ax)
 {
     ux_assets_filter_items_clear(&ax->packs);
 
+    struct assets_db *db = session_assets_db();
     locus_cleanup(arr_cleanup) arr(struct ux_assets_pack_opt) list = {0};
-    size_t n_packs = assets_db_pack_count(ax->db);
+    size_t n_packs = assets_db_pack_count(db);
     for (size_t i = 0; i < n_packs; ++i) {
         struct assets_pack_info p = {0};
-        if (!assets_db_pack_at(ax->db, i, &p) || p.disabled) continue;
+        if (!assets_db_pack_at(db, i, &p) || p.disabled) continue;
         struct str label = p.name.len ? p.name : p.pack_id;
         arr_push(&list, (struct ux_assets_pack_opt) { .pack_id = p.pack_id, .label = label });
     }
@@ -332,14 +337,15 @@ static void ux_assets_sync_tags(struct ux_assets *ax)
 {
     ux_assets_filter_items_clear(&ax->tags_f);
 
+    struct assets_db *db = session_assets_db();
     locus_cleanup(arr_cleanup) str_arr raw = {0};
-    size_t n_tags = assets_db_tag_count(ax->db);
+    size_t n_tags = assets_db_tag_count(db);
     for (size_t i = 0; i < n_tags; ++i) {
-        struct str t = assets_db_tag_at(ax->db, i);
+        struct str t = assets_db_tag_at(db, i);
         if (t.len) arr_push(&raw, t);
     }
 
-    const struct assets_cfg *cfg = assets_db_cfg(ax->db);
+    const struct assets_cfg *cfg = assets_db_cfg(db);
     for (size_t i = 0; i < cfg->user_tags.len; ++i) {
         const struct assets_user_tag_cfg *u = &cfg->user_tags.v[i];
         for (size_t k = 0; k < u->tags.len; ++k) {

@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= utils geom map assets ui engine ux
+TEST ?= utils geom map assets session ui engine ux
 TEST_ARGS ?=
 
 FUZZ_ITERS ?= 2000
@@ -94,8 +94,9 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --error-exitcode=1
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
 VALGRIND_TEST_ARGS ?= --timeout 30000
 
-OBJECTS_LOCUS := common utils geom map assets ui ux engine
+OBJECTS_LOCUS := common utils geom map assets session ui ux engine
 OBJECTS_NO_ENGINE := common utils geom
+OBJECTS_NO_UI := common utils geom map assets session engine
 
 
 # -----------------------------------------------------------------------------
@@ -232,6 +233,10 @@ $(PREFIX)/test/engine: $(PREFIX)/obj/test-engine.o $(PREFIX)/obj/test.o $(foreac
 	@echo -e "\e[32m[build]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(CFLAGS)
 
+$(PREFIX)/test/session: $(PREFIX)/obj/test-session.o $(PREFIX)/obj/test.o $(foreach obj,$(OBJECTS_NO_UI),$(PREFIX)/obj/$(obj).o)
+	@echo -e "\e[32m[build]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(CFLAGS)
+
 test-%: $(PREFIX)/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
 	@$< $(TEST_ARGS)
@@ -285,6 +290,10 @@ $(PREFIX)/vg/test/engine: $(PREFIX)/vg/obj/test-engine.o $(PREFIX)/vg/obj/test.o
 	@echo -e "\e[32m[vg]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(VG_CFLAGS)
 
+$(PREFIX)/vg/test/session: $(PREFIX)/vg/obj/test-session.o $(PREFIX)/vg/obj/test.o $(foreach obj,$(OBJECTS_NO_UI),$(PREFIX)/vg/obj/$(obj).o)
+	@echo -e "\e[32m[vg]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(VG_CFLAGS)
+
 valgrind-%: $(PREFIX)/vg/test/%
 	@echo -e "\e[32m[test]\e[0m $@"
 	@valgrind $(VALGRIND_FLAGS) $< $(VALGRIND_TEST_ARGS) $(TEST_ARGS)
@@ -331,6 +340,10 @@ $(PREFIX)/san/test/%: $(PREFIX)/san/obj/test-%.o $(PREFIX)/san/obj/test.o $(PREF
 # White-box exception strictly for engine (test/engine_test.c includes src/engine.c).
 $(PREFIX)/san/obj/test-engine.o: $(SHADERS)
 $(PREFIX)/san/test/engine: $(PREFIX)/san/obj/test-engine.o $(PREFIX)/san/obj/test.o $(foreach obj,$(OBJECTS_NO_ENGINE),$(PREFIX)/san/obj/$(obj).o)
+	@echo -e "\e[32m[san]\e[0m $@"
+	@$(CC) -o $@ $^ $(LIBS) $(SAN_CFLAGS)
+
+$(PREFIX)/san/test/session: $(PREFIX)/san/obj/test-session.o $(PREFIX)/san/obj/test.o $(foreach obj,$(OBJECTS_NO_UI),$(PREFIX)/san/obj/$(obj).o)
 	@echo -e "\e[32m[san]\e[0m $@"
 	@$(CC) -o $@ $^ $(LIBS) $(SAN_CFLAGS)
 
@@ -405,6 +418,10 @@ $(PREFIX)/afl/test/%: $(PREFIX)/afl/obj/test-%.o $(PREFIX)/afl/obj/test.o $(PREF
 # White-box exception strictly for engine (test/engine_test.c includes src/engine.c).
 $(PREFIX)/afl/obj/test-engine.o: $(SHADERS)
 $(PREFIX)/afl/test/engine: $(PREFIX)/afl/obj/test-engine.o $(PREFIX)/afl/obj/test.o $(foreach obj,$(OBJECTS_NO_ENGINE),$(PREFIX)/afl/obj/$(obj).o)
+	@echo -e "\e[32m[afl]\e[0m $@"
+	@$(AFL_CC) -o $@ $^ $(LIBS) $(AFL_CFLAGS)
+
+$(PREFIX)/afl/test/session: $(PREFIX)/afl/obj/test-session.o $(PREFIX)/afl/obj/test.o $(foreach obj,$(OBJECTS_NO_UI),$(PREFIX)/afl/obj/$(obj).o)
 	@echo -e "\e[32m[afl]\e[0m $@"
 	@$(AFL_CC) -o $@ $^ $(LIBS) $(AFL_CFLAGS)
 

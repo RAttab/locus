@@ -31,7 +31,7 @@ static void ux_assets_preview_meta_free(struct ux_assets_preview_meta *m)
 }
 
 static void ux_assets_preview_format_meta(
-        const struct ux_assets *ax,
+        const struct ux_assets *,
         const struct assets_info *info,
         struct ux_assets_preview_meta *m)
 {
@@ -49,9 +49,10 @@ static void ux_assets_preview_format_meta(
     else
         strbuf_set(&m->line_pack, pack);
 
+    struct assets_db *db = session_assets_db();
     strbuf_clear(&m->line_tags);
     struct str tags[ux_assets_preview_tag_show] = {0};
-    size_t n_tags = assets_db_asset_tags(ax->db, info->id, tags, array_len(tags), nullptr);
+    size_t n_tags = assets_db_asset_tags(db, info->id, tags, array_len(tags), nullptr);
     size_t show_tags = locus_min(n_tags, ux_assets_preview_tag_show);
     for (size_t i = 0; i < show_tags; ++i) {
         if (!strbuf_empty(&m->line_tags)) strbuf_append(&m->line_tags, str_lit(", "));
@@ -62,11 +63,11 @@ static void ux_assets_preview_format_meta(
 
     strbuf_clear(&m->line_links);
     struct assets_link links[ux_assets_link_cap] = {0};
-    size_t n_links = assets_db_links(ax->db, info->id, links, array_len(links));
+    size_t n_links = assets_db_links(db, info->id, links, array_len(links));
     size_t show_links = locus_min(n_links, ux_assets_preview_link_show);
     for (size_t i = 0; i < show_links; ++i) {
         struct assets_info tinfo = {0};
-        if (!assets_db_info(ax->db, links[i].target, &tinfo)) continue;
+        if (!assets_db_info(db, links[i].target, &tinfo)) continue;
         if (strbuf_empty(&m->line_links)) strbuf_set_cstr(&m->line_links, "Links: ");
         else strbuf_append(&m->line_links, str_lit(", "));
         strbuf_append(&m->line_links, tinfo.name);
@@ -172,10 +173,11 @@ static void ux_assets_preview_update(struct ux_assets *ax)
         return;
     }
 
+    struct assets_db *db = session_assets_db();
     if (ax->pick.active) {
         ux_assets_preview_reset(ax);
         struct assets_info info = {0};
-        if (assets_db_info(ax->db, id, &info)) {
+        if (assets_db_info(db, id, &info)) {
             strbuf_setf(&ax->pick.hover_tip, "%.*s \xc2\xb7 %u \xc3\x97 %u px",
                     str_fmt(info.name), info.w, info.h);
             ui_tooltip_set(tile_r, ui_str_s(strbuf_str(&ax->pick.hover_tip)));
@@ -202,16 +204,16 @@ static void ux_assets_preview_update(struct ux_assets *ax)
     }
 
     struct assets_info info = {0};
-    if (!assets_db_info(ax->db, id, &info)) {
+    if (!assets_db_info(db, id, &info)) {
         ux_assets_preview_reset(ax);
         return;
     }
 
-    struct assets_tex tex = assets_db_preview_get(ax->db, id);
-    if (!tex.tex) tex = assets_db_thumb_get(ax->db, id, ax->viewport_gen);
+    struct assets_tex tex = assets_db_preview_get(db, id);
+    if (!tex.tex) tex = assets_db_thumb_get(db, id, ax->viewport_gen);
     ax->preview.tex = tex;
 
-    uint32_t db_gen = assets_db_gen(ax->db);
+    uint32_t db_gen = assets_db_gen(db);
     if (ax->preview.meta_id != id || ax->preview.meta_gen != db_gen) {
         ux_assets_preview_format_meta(ax, &info, &ax->preview.meta);
         ax->preview.meta_id = id;

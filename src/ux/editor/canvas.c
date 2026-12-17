@@ -12,53 +12,35 @@ constexpr unit ux_editor_pan_thresh = 4;
 constexpr double ux_editor_zoom_step_btn   = 1.25;
 constexpr double ux_editor_zoom_step_wheel = 1.15;
 
-static struct rect ux_editor_canvas_rect(const struct ux_editor *ed)
+static struct rect ux_editor_canvas_rect(const struct ux_editor *)
 {
-    if (ed && ed->canvas_rect.w > 0 && ed->canvas_rect.h > 0)
-        return ed->canvas_rect;
+    struct rect r = session_canvas_rect();
+    if (r.w > 0 && r.h > 0) return r;
     return engine_area();
 }
 
-static inline double ux_editor_px_per_cell(const struct ux_editor *ed)
+static void ux_editor_ensure_canvas_rect(const struct ux_editor *ed)
 {
-    return ed->cam.zoom * ux_editor_base_px_per_cell;
+    struct rect r = session_canvas_rect();
+    if (r.w <= 0 || r.h <= 0)
+        session_set_canvas_rect(ux_editor_canvas_rect(ed));
+}
+
+static inline double ux_editor_px_per_cell(const struct ux_editor *)
+{
+    return session_zoom() * session_base_px_per_cell;
 }
 
 static struct pt ux_editor_screen_to_world(const struct ux_editor *ed, struct pos p)
 {
-    struct rect area = ux_editor_canvas_rect(ed);
-    double s = ux_editor_px_per_cell(ed);
-    double cx = (double) area.x + 0.5 * (double) area.w;
-    double cy = (double) area.y + 0.5 * (double) area.h;
-    return make_pt(
-            ed->cam.center.x + ((double) p.x - cx) / s,
-            ed->cam.center.y + ((double) p.y - cy) / s);
-}
-
-static struct pt ux_editor_world_to_screen_pt(const struct ux_editor *ed, struct pt world)
-{
-    struct rect area = ux_editor_canvas_rect(ed);
-    double s = ux_editor_px_per_cell(ed);
-    double cx = (double) area.x + 0.5 * (double) area.w;
-    double cy = (double) area.y + 0.5 * (double) area.h;
-    return make_pt(
-            cx + (world.x - ed->cam.center.x) * s,
-            cy + (world.y - ed->cam.center.y) * s);
-}
-
-static double ux_editor_clamp_screen_coord(double v)
-{
-    if (isnan(v)) return 0.0;
-    if (isinf(v)) return signbit(v) ? -1e9 : 1e9;
-    return locus_bound(v, -1e9, 1e9);
+    ux_editor_ensure_canvas_rect(ed);
+    return session_screen_to_world(p);
 }
 
 static struct pos ux_editor_world_to_screen(const struct ux_editor *ed, struct pt world)
 {
-    struct pt sp = ux_editor_world_to_screen_pt(ed, world);
-    double x = ux_editor_clamp_screen_coord(sp.x);
-    double y = ux_editor_clamp_screen_coord(sp.y);
-    return make_pos((unit) llround(x), (unit) llround(y));
+    ux_editor_ensure_canvas_rect(ed);
+    return session_world_to_screen(world);
 }
 
 
@@ -66,136 +48,67 @@ static struct pos ux_editor_world_to_screen(const struct ux_editor *ed, struct p
 // public status toggles & viewport
 // -----------------------------------------------------------------------------
 
-bool ux_editor_snap(void)             { return ux_editor()->snap; }
-bool ux_editor_grid(void)             { return ux_editor()->grid; }
-bool ux_editor_lighting(void)         { return ux_editor()->lighting; }
-bool ux_editor_ruler(void)            { return ux_editor()->ruler; }
-bool ux_editor_coords_on_cursor(void) { return ux_editor()->coords_on_cursor; }
-bool ux_editor_highlight_active(void) { return ux_editor()->highlight_active; }
-double ux_editor_zoom(void)           { return ux_editor()->cam.zoom; }
+bool ux_editor_snap(void)             { return session_snap(); }
+bool ux_editor_grid(void)             { return session_grid(); }
+bool ux_editor_lighting(void)         { return session_lighting(); }
+bool ux_editor_ruler(void)            { return session_ruler(); }
+bool ux_editor_coords_on_cursor(void) { return session_coords_on_cursor(); }
+bool ux_editor_highlight_active(void) { return session_highlight_active(); }
+double ux_editor_zoom(void)           { return session_zoom(); }
 
-void ux_editor_set_snap(bool on)
-{
-    struct ux_editor *ed = ux_editor();
-    if (ed->snap == on) return;
-    ed->snap = on;
-    ux_editor_bump_view(ed);
-}
-
-void ux_editor_set_grid(bool on)
-{
-    struct ux_editor *ed = ux_editor();
-    if (ed->grid == on) return;
-    ed->grid = on;
-    ux_editor_bump_view(ed);
-}
-
-void ux_editor_set_lighting(bool on)
-{
-    struct ux_editor *ed = ux_editor();
-    if (ed->lighting == on) return;
-    ed->lighting = on;
-    ux_editor_bump_view(ed);
-}
+void ux_editor_set_snap(bool on)             { session_set_snap(on); }
+void ux_editor_set_grid(bool on)             { session_set_grid(on); }
+void ux_editor_set_lighting(bool on)         { session_set_lighting(on); }
+void ux_editor_set_coords_on_cursor(bool on) { session_set_coords_on_cursor(on); }
+void ux_editor_set_highlight_active(bool on) { session_set_highlight_active(on); }
 
 void ux_editor_set_ruler(bool on)
 {
     struct ux_editor *ed = ux_editor();
-    if (ed->ruler == on) return;
-    ed->ruler = on;
     if (!on) ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
-    ux_editor_sync_scopes(ed);
-    ux_editor_bump_view(ed);
+    session_set_ruler(on);
 }
 
-void ux_editor_set_coords_on_cursor(bool on)
+static void ux_editor_sync_cursor(const struct ux_editor *ed)
 {
-    struct ux_editor *ed = ux_editor();
-    if (ed->coords_on_cursor == on) return;
-    ed->coords_on_cursor = on;
-    ux_editor_bump_view(ed);
-}
-
-void ux_editor_set_highlight_active(bool on)
-{
-    struct ux_editor *ed = ux_editor();
-    if (ed->highlight_active == on) return;
-    ed->highlight_active = on;
-    ux_editor_bump_view(ed);
+    struct pos mp = ev_mouse_pos();
+    struct rect area = ux_editor_canvas_rect(ed);
+    bool in = rect_contains(area, mp) && !ux_point_occluded(mp);
+    session_set_cursor(ux_editor_screen_to_world(ed, mp), in);
 }
 
 struct pt ux_editor_cursor_world(bool *in_canvas_out)
 {
-    struct ux_editor *ed = ux_editor();
-    struct pos mp = ev_mouse_pos();
-    struct rect area = ux_editor_canvas_rect(ed);
-    bool in = rect_contains(area, mp) && !ux_point_occluded(mp);
-    if (in_canvas_out) *in_canvas_out = in;
-    return ux_editor_screen_to_world(ed, mp);
+    ux_editor_sync_cursor(ux_editor());
+    return session_cursor_world(in_canvas_out);
 }
 
 struct map_cell ux_editor_cursor_cell(bool *in_canvas_out)
 {
-    struct ux_editor *ed = ux_editor();
-    if (!ed->map) {
-        if (in_canvas_out) *in_canvas_out = false;
-        return make_map_cell(0, 0);
-    }
-    struct pt wp = ux_editor_cursor_world(in_canvas_out);
-    return map_grid_pt_to_cell(&ed->map->grid, wp);
+    ux_editor_sync_cursor(ux_editor());
+    return session_cursor_cell(in_canvas_out);
 }
 
 void ux_editor_set_zoom(double zoom)
 {
-    struct ux_editor *ed = ux_editor();
-    if (!isfinite(zoom)) return;
-    ed->cam.zoom = locus_bound(zoom, ux_editor_min_zoom, ux_editor_max_zoom);
-    ux_editor_bump_view(ed);
+    session_set_zoom(zoom);
 }
 
 void ux_editor_zoom_step(double factor, struct pos pivot_px)
 {
-    struct ux_editor *ed = ux_editor();
-    if (!f64_is_pos(factor)) return;
-
-    struct pt world_before = ux_editor_screen_to_world(ed, pivot_px);
-    ed->cam.zoom = locus_bound(ed->cam.zoom * factor, ux_editor_min_zoom, ux_editor_max_zoom);
-
-    struct rect area = ux_editor_canvas_rect(ed);
-    double s = ux_editor_px_per_cell(ed);
-    double cx = (double) area.x + 0.5 * (double) area.w;
-    double cy = (double) area.y + 0.5 * (double) area.h;
-    ed->cam.center = make_pt(
-            world_before.x - ((double) pivot_px.x - cx) / s,
-            world_before.y - ((double) pivot_px.y - cy) / s);
-    ux_editor_bump_view(ed);
+    ux_editor_ensure_canvas_rect(ux_editor());
+    session_zoom_step(factor, pivot_px);
 }
 
 void ux_editor_zoom_fit(void)
 {
-    struct ux_editor *ed = ux_editor();
-    if (!ed->map) return;
-
-    struct rect area = ux_editor_canvas_rect(ed);
-    double w = (double) ed->map->grid.w;
-    double h = (double) ed->map->grid.h;
-    double pad = locus_min(24.0, 0.1 * locus_min((double) area.w, (double) area.h));
-    double avail_w = locus_max((double) area.w - 2.0 * pad, 1.0);
-    double avail_h = locus_max((double) area.h - 2.0 * pad, 1.0);
-    double ppc = locus_min(avail_w / w, avail_h / h);
-
-    ed->cam.zoom = locus_bound(
-            ppc / ux_editor_base_px_per_cell, ux_editor_min_zoom, ux_editor_max_zoom);
-    ed->cam.center = make_pt(0.5 * w, 0.5 * h);
-    ux_editor_bump_view(ed);
+    ux_editor_ensure_canvas_rect(ux_editor());
+    session_zoom_fit();
 }
 
 void ux_editor_center_on(struct pt world)
 {
-    struct ux_editor *ed = ux_editor();
-    if (!pt_finite(world)) return;
-    ed->cam.center = world;
-    ux_editor_bump_view(ed);
+    session_center_on(world);
 }
 
 
@@ -205,24 +118,18 @@ void ux_editor_center_on(struct pt world)
 
 bool ux_editor_bare_wheel_zoom(enum ux_tool tool)
 {
-    return tool == ux_tool_select
-        || tool == ux_tool_area
-        || tool == ux_tool_path
-        || tool == ux_tool_wall
-        || tool == ux_tool_text;
+    return session_bare_wheel_zoom((enum session_tool) tool);
 }
 
-static void ux_editor_activate_slot(struct ux_editor *ed, uint8_t slot)
+static void ux_editor_activate_slot(uint8_t slot)
 {
-    struct map_level *lvl = map_active_level(ed->map);
+    const struct map *m = session_map();
+    const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
     if (!lvl) return;
 
     for (size_t i = 0; i < lvl->layers.len; ++i) {
         if (lvl->layers.v[i].slot != slot) continue;
-        if (lvl->active_layer != lvl->layers.v[i].id) {
-            (void) map_set_active_layer(ed->map, lvl->layers.v[i].id);
-            ux_editor_bump_map(ed, false);
-        }
+        (void) session_set_active_layer(lvl->layers.v[i].id);
         return;
     }
 }
@@ -249,7 +156,7 @@ static void ux_editor_poll_cmds(struct ux_editor *ed)
         return;
     }
     if (cmd >= ux_cmd_layer_slot_1 && cmd <= ux_cmd_layer_slot_0) {
-        ux_editor_activate_slot(ed, (uint8_t) (cmd - ux_cmd_layer_slot_1 + 1U));
+        ux_editor_activate_slot((uint8_t) (cmd - ux_cmd_layer_slot_1 + 1U));
         return;
     }
 
@@ -267,16 +174,16 @@ static void ux_editor_poll_cmds(struct ux_editor *ed)
         ux_history_focus_bookmark();
         break;
     }
-    case ux_cmd_editor_zoom_in:    { ux_editor_zoom_step(ux_editor_zoom_step_btn, center_px); break; }
-    case ux_cmd_editor_zoom_out:   { ux_editor_zoom_step(1.0 / ux_editor_zoom_step_btn, center_px); break; }
-    case ux_cmd_editor_zoom_fit:   { ux_editor_zoom_fit(); break; }
-    case ux_cmd_editor_zoom_100:   { ux_editor_set_zoom(1.0); break; }
-    case ux_cmd_editor_toggle_snap:   { ux_editor_set_snap(!ed->snap); break; }
-    case ux_cmd_editor_toggle_grid:   { ux_editor_set_grid(!ed->grid); break; }
-    case ux_cmd_editor_toggle_light:  { ux_editor_set_lighting(!ed->lighting); break; }
-    case ux_cmd_editor_toggle_ruler:  { ux_editor_set_ruler(!ed->ruler); break; }
-    case ux_cmd_editor_toggle_coords: { ux_editor_set_coords_on_cursor(!ed->coords_on_cursor); break; }
-    case ux_cmd_editor_toggle_hi:     { ux_editor_set_highlight_active(!ed->highlight_active); break; }
+    case ux_cmd_editor_zoom_in:       { ux_editor_zoom_step(ux_editor_zoom_step_btn, center_px); break; }
+    case ux_cmd_editor_zoom_out:      { ux_editor_zoom_step(1.0 / ux_editor_zoom_step_btn, center_px); break; }
+    case ux_cmd_editor_zoom_fit:      { ux_editor_zoom_fit(); break; }
+    case ux_cmd_editor_zoom_100:      { ux_editor_set_zoom(1.0); break; }
+    case ux_cmd_editor_toggle_snap:   { ux_editor_set_snap(!session_snap()); break; }
+    case ux_cmd_editor_toggle_grid:   { ux_editor_set_grid(!session_grid()); break; }
+    case ux_cmd_editor_toggle_light:  { ux_editor_set_lighting(!session_lighting()); break; }
+    case ux_cmd_editor_toggle_ruler:  { ux_editor_set_ruler(!session_ruler()); break; }
+    case ux_cmd_editor_toggle_coords: { ux_editor_set_coords_on_cursor(!session_coords_on_cursor()); break; }
+    case ux_cmd_editor_toggle_hi:     { ux_editor_set_highlight_active(!session_highlight_active()); break; }
     default: { break; }
     }
 }
@@ -286,9 +193,8 @@ static bool ux_editor_space_pan_allowed(void)
     return ev_space_down() && !ui_focus_is_text_input() && !ui_overlay_active();
 }
 
-static void ux_editor_update_keys(struct ux_editor *ed)
+static void ux_editor_update_keys(struct ux_editor *)
 {
-    (void) ed;
     if (ui_focus_is_text_input() || ui_overlay_active()) return;
     if (ux_point_occluded(ev_mouse_pos())) return;
 
@@ -300,8 +206,9 @@ static void ux_editor_update_keys(struct ux_editor *ed)
 static struct pt ux_editor_ruler_pt(const struct ux_editor *ed, struct pos mp, enum ev_mods mods)
 {
     struct pt wp = ux_editor_screen_to_world(ed, mp);
-    if (ev_mods_has(mods, ev_mods_shift))
-        wp = map_grid_snap(&ed->map->grid, wp);
+    const struct map *m = session_map();
+    if (m && ev_mods_has(mods, ev_mods_shift))
+        wp = map_grid_snap(&m->grid, wp);
     return wp;
 }
 
@@ -317,7 +224,7 @@ static void ux_editor_handle_buttons(struct ux_editor *ed, struct rect area)
                 ui_focus_reset();
                 ed->pan = (typeof(ed->pan)) {
                     .pending = true, .btn = ev_button_right,
-                    .start_px = mp, .start_center = ed->cam.center,
+                    .start_px = mp, .start_center = session_cam_center(),
                 };
                 ev_consume_button(ev);
             }
@@ -327,11 +234,11 @@ static void ux_editor_handle_buttons(struct ux_editor *ed, struct rect area)
                 if (space_pan) {
                     ed->pan = (typeof(ed->pan)) {
                         .pending = true, .btn = ev_button_left,
-                        .start_px = mp, .start_center = ed->cam.center,
+                        .start_px = mp, .start_center = session_cam_center(),
                     };
                     ev_consume_button(ev);
                 }
-                else if (ed->ruler) {
+                else if (session_ruler()) {
                     struct pt wp = ux_editor_ruler_pt(ed, mp, ev->mods);
                     ed->ruler_drag = (typeof(ed->ruler_drag)) {
                         .active = true, .has_measure = true, .start = wp, .end = wp,
@@ -376,9 +283,9 @@ static void ux_editor_update_drags(struct ux_editor *ed)
             }
             if (ed->pan.active) {
                 double s = ux_editor_px_per_cell(ed);
-                ed->cam.center = make_pt(
+                session_set_cam_center(make_pt(
                         ed->pan.start_center.x - (double) dx / s,
-                        ed->pan.start_center.y - (double) dy / s);
+                        ed->pan.start_center.y - (double) dy / s));
                 engine_redraw();
             }
         }
@@ -395,13 +302,13 @@ static void ux_editor_update_drags(struct ux_editor *ed)
     }
 }
 
-static void ux_editor_handle_wheel(struct ux_editor *ed, struct rect area)
+static void ux_editor_handle_wheel(struct ux_editor *, struct rect area)
 {
     struct pos mp = ev_mouse_pos();
     if (ui_capture_any() || ux_point_occluded(mp) || !rect_contains(area, mp))
         return;
 
-    bool bare_ok = ux_editor_bare_wheel_zoom(ed->tool);
+    bool bare_ok = session_bare_wheel_zoom(session_tool());
     ev_foreach_scroll(ev) {
         bool ctrl = ev_mods_has(ev->mods, ev_mods_ctrl);
         if (!ctrl && (!bare_ok || !ev_mods_eq(ev->mods, ev_mods_nil))) continue;
@@ -416,14 +323,16 @@ static void ux_editor_handle_wheel(struct ux_editor *ed, struct rect area)
 static void ux_editor_canvas_event(struct ux_editor *ed)
 {
     struct rect area = ux_editor_canvas_rect(ed);
+    ux_editor_ensure_canvas_rect(ed);
     ux_editor_poll_cmds(ed);
     ux_editor_update_keys(ed);
     ux_editor_handle_buttons(ed, area);
     ux_editor_update_drags(ed);
     ux_editor_handle_wheel(ed, area);
+    ux_editor_sync_cursor(ed);
 
     struct pos mp = ev_mouse_pos();
     if (ed->pan.active) engine_set_cursor(engine_cursor_hand);
     else if (!ux_point_occluded(mp) && rect_contains(area, mp))
-        engine_set_cursor(ed->ruler ? engine_cursor_crosshair : engine_cursor_arrow);
+        engine_set_cursor(session_ruler() ? engine_cursor_crosshair : engine_cursor_arrow);
 }

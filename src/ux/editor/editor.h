@@ -24,6 +24,7 @@ enum ux_tool : uint8_t
     ux_tool_len,
 };
 static_assert(sizeof(enum ux_tool) == 1);
+static_assert((int) ux_tool_len == (int) session_tool_len);
 
 enum ux_assets_pin : uint8_t
 {

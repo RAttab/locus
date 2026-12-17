@@ -43,12 +43,12 @@ static void ux_editor_blur_ensure(struct ux_editor *ed, struct rect area)
     }
 }
 
-static struct bbox ux_editor_vis_world(const struct ux_editor *ed, struct rect vis_frame)
+static struct bbox ux_editor_vis_world(const struct ux_editor *ed, const struct map *m, struct rect vis_frame)
 {
     struct pt a = ux_editor_screen_to_world(ed, make_pos(vis_frame.x, vis_frame.y));
     struct pt b = ux_editor_screen_to_world(ed, make_pos(vis_frame.x + vis_frame.w, vis_frame.y + vis_frame.h));
     struct bbox world = make_bbox(a.x, a.y, b.x, b.y);
-    struct bbox bounds = map_grid_bounds(&ed->map->grid);
+    struct bbox bounds = map_grid_bounds(&m->grid);
     return make_bbox(
             locus_max(world.x0, bounds.x0), locus_max(world.y0, bounds.y0),
             locus_min(world.x1, bounds.x1), locus_min(world.y1, bounds.y1));
@@ -76,6 +76,7 @@ static void ux_editor_draw_pill(
 
 static bool ux_editor_render_bg_tex(
         const struct ux_editor *ed,
+        const struct map *m,
         render_layer layer,
         asset_id aid,
         struct str uri,
@@ -87,7 +88,7 @@ static bool ux_editor_render_bg_tex(
 {
     if (!uri.len || bbox_empty(vis_world)) return false;
 
-    struct assets_db *db = ux_assets_db();
+    struct assets_db *db = session_assets_db();
     if (!db) return false;
 
     asset_id id = aid ? aid : assets_uri_id(uri);
@@ -97,7 +98,7 @@ static bool ux_editor_render_bg_tex(
 
     uint32_t px_w = asset_w ? asset_w : (tex.w ? tex.w : 256U);
     uint32_t px_h = asset_h ? asset_h : (tex.h ? tex.h : 256U);
-    double ppc_px = (double) ed->map->grid.ppi * ed->map->grid.cell_in;
+    double ppc_px = (double) m->grid.ppi * m->grid.cell_in;
     if (!f64_is_pos(ppc_px)) return false;
 
     double tile_w = locus_max(((double) px_w / ppc_px) * scale, 0.1);
@@ -291,12 +292,13 @@ static constexpr render_layer ux_editor_level_layers = 3;
 
 static void ux_editor_render_level(
         const struct ux_editor *ed,
+        const struct map *m,
         const struct map_level *lvl,
         render_layer base,
         struct rect vis_frame,
         struct bbox vis_world,
         bool fill_well,
-        bool use_bg_preview)
+        const struct session_pick_preview *bg_preview)
 {
     if (vis_frame.w <= 0 || vis_frame.h <= 0) return;
 
@@ -305,47 +307,48 @@ static void ux_editor_render_level(
     if (fill_well)
         render_rect(base, vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
 
-    if (use_bg_preview) {
+    if (bg_preview && bg_preview->has_asset) {
         (void) ux_editor_render_bg_tex(
-                ed, base + 1, ed->bg_pick.asset_id, strbuf_str(&ed->bg_pick.uri),
-                ed->bg_pick.w, ed->bg_pick.h, ed->bg_pick.scale, ed->bg_pick.tint,
+                ed, m, base + 1, bg_preview->asset_id, bg_preview->uri,
+                bg_preview->w, bg_preview->h, bg_preview->scale, bg_preview->tint,
                 vis_world);
     }
     else if (lvl) {
         (void) ux_editor_render_bg_tex(
-                ed, base + 1, lvl->bg.asset.asset_id, strbuf_str(&lvl->bg.asset.uri),
+                ed, m, base + 1, lvl->bg.asset.asset_id, strbuf_str(&lvl->bg.asset.uri),
                 lvl->bg.asset.w, lvl->bg.asset.h, lvl->bg.scale, lvl->bg.tint,
                 vis_world);
     }
 
-    if (ed->grid && ed->map->grid.visible)
-        ux_editor_render_grid(ed, base + 2, &ed->map->grid, vis_world);
+    if (session_grid() && m->grid.visible)
+        ux_editor_render_grid(ed, base + 2, &m->grid, vis_world);
 
     render_clip_pop();
 }
 
 static void ux_editor_render_below_blur(
         struct ux_editor *ed,
+        const struct map *m,
         render_layer layer,
         struct rect area,
         struct rect vis_frame,
         struct bbox vis_world)
 {
-    const struct map_level *lvl = map_active_level_c(ed->map);
-    size_t lvl_ix = lvl ? map_level_index(ed->map, lvl->id) : SIZE_MAX;
+    const struct map_level *lvl = map_active_level_c(m);
+    size_t lvl_ix = lvl ? map_level_index(m, lvl->id) : SIZE_MAX;
     if (!lvl || !strbuf_empty(&lvl->bg.asset.uri) || !lvl->bg.blur_below ||
         lvl_ix == 0 || lvl_ix == SIZE_MAX || vis_frame.w <= 0 || vis_frame.h <= 0)
     {
         return;
     }
 
-    const struct map_level *below = &ed->map->levels.v[lvl_ix - 1];
+    const struct map_level *below = &m->levels.v[lvl_ix - 1];
     ux_editor_blur_ensure(ed, area);
 
     render_target_begin(ed->blur.dst, rgba_nil());
     {
         render_layer bl = render_layer_push(ux_editor_level_layers);
-        ux_editor_render_level(ed, below, bl, vis_frame, vis_world, true, false);
+        ux_editor_render_level(ed, m, below, bl, vis_frame, vis_world, true, nullptr);
         render_layer_pop();
     }
     render_target_end();
@@ -366,9 +369,10 @@ static void ux_editor_render_below_blur(
 // -----------------------------------------------------------------------------
 
 static void ux_editor_render_ruler(
-        const struct ux_editor *ed, render_layer layer_bg, render_layer layer_fg, struct rect area)
+        const struct ux_editor *ed, const struct map *m,
+        render_layer layer_bg, render_layer layer_fg, struct rect area)
 {
-    if (!ed->ruler || !ed->ruler_drag.has_measure) return;
+    if (!session_ruler() || !ed->ruler_drag.has_measure) return;
 
     struct pos sa = ux_editor_world_to_screen(ed, ed->ruler_drag.start);
     struct pos sb = ux_editor_world_to_screen(ed, ed->ruler_drag.end);
@@ -382,13 +386,13 @@ static void ux_editor_render_ruler(
     render_circle(layer_bg, sb, 4.0, copts);
 
     double cells = pt_dist(ed->ruler_drag.start, ed->ruler_drag.end);
-    double dist = cells * ed->map->grid.cell_scale;
+    double dist = cells * m->grid.cell_scale;
     locus_cleanup(strbuf_free) struct strbuf lbl = {0};
-    if (ed->map->grid.unit == map_unit_cells) {
+    if (m->grid.unit == map_unit_cells) {
         strbuf_setf(&lbl, "%.1f cells", cells);
     }
     else {
-        struct str u = map_unit_str(ed->map->grid.unit);
+        struct str u = map_unit_str(m->grid.unit);
         strbuf_setf(&lbl, "%.1f %.*s \xc2\xb7 %.1f cells", dist, str_fmt(u), cells);
     }
 
@@ -403,9 +407,10 @@ static void ux_editor_render_ruler(
 }
 
 static void ux_editor_render_coords(
-        const struct ux_editor *ed, render_layer layer_bg, render_layer layer_fg, struct rect area)
+        const struct ux_editor *ed, const struct map *m,
+        render_layer layer_bg, render_layer layer_fg, struct rect area)
 {
-    if (!ed->coords_on_cursor) return;
+    if (!session_coords_on_cursor()) return;
     struct pos mp = ev_mouse_pos();
     if (ux_point_occluded(mp) || !rect_contains(area, mp)) return;
 
@@ -413,7 +418,7 @@ static void ux_editor_render_coords(
     render_line(layer_bg, (struct line) { make_pos(mp.x - 8, mp.y), make_pos(mp.x + 8, mp.y) }, copts);
     render_line(layer_bg, (struct line) { make_pos(mp.x, mp.y - 8), make_pos(mp.x, mp.y + 8) }, copts);
 
-    struct map_cell cell = map_grid_pt_to_cell(&ed->map->grid, ux_editor_screen_to_world(ed, mp));
+    struct map_cell cell = map_grid_pt_to_cell(&m->grid, ux_editor_screen_to_world(ed, mp));
     locus_cleanup(strbuf_free) struct strbuf buf = {0};
     map_grid_fmt_cell(cell, &buf);
 
@@ -428,10 +433,10 @@ static void ux_editor_render_coords(
 }
 
 static void ux_editor_render_highlight(
-        const struct ux_editor *ed, render_layer layer_bg, render_layer layer_fg, struct rect area)
+        const struct map *m, render_layer layer_bg, render_layer layer_fg, struct rect area)
 {
-    if (!ed->highlight_active) return;
-    const struct map_layer *layer = map_active_layer(ed->map);
+    if (!session_highlight_active()) return;
+    const struct map_layer *layer = map_active_layer((struct map *) m);
     if (!layer) return;
 
     locus_cleanup(strbuf_free) struct strbuf lbl = {0};
@@ -447,9 +452,10 @@ static void ux_editor_render_highlight(
 
 static void ux_editor_canvas_render(struct ux_editor *ed, struct rect area)
 {
-    if (area.w <= 0 || area.h <= 0 || !ed->map) return;
+    const struct map *m = session_map();
+    if (area.w <= 0 || area.h <= 0 || !m) return;
 
-    const struct map_grid *g = &ed->map->grid;
+    const struct map_grid *g = &m->grid;
     struct pos fp0 = ux_editor_world_to_screen(ed, make_pt(0.0, 0.0));
     struct pos fp1 = ux_editor_world_to_screen(ed, make_pt((double) g->w, (double) g->h));
     struct rect frame = make_rect(
@@ -457,7 +463,7 @@ static void ux_editor_canvas_render(struct ux_editor *ed, struct rect area)
             locus_max(fp1.x - fp0.x, (unit) 0),
             locus_max(fp1.y - fp0.y, (unit) 0));
     struct rect vis_frame = rect_intersect(area, frame);
-    struct bbox vis_world = ux_editor_vis_world(ed, vis_frame);
+    struct bbox vis_world = ux_editor_vis_world(ed, m, vis_frame);
 
     render_layer l = render_layer_push(2 + ux_editor_level_layers + 2);
     render_clip_push(area);
@@ -466,29 +472,31 @@ static void ux_editor_canvas_render(struct ux_editor *ed, struct rect area)
     if (vis_frame.w > 0 && vis_frame.h > 0)
         render_rect(l, vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
 
-    const struct map_level *lvl = map_active_level_c(ed->map);
-    bool picking_lvl = lvl && ed->bg_pick.level_id == lvl->id;
-    bool preview_bg = picking_lvl && ed->bg_pick.has_asset;
+    const struct map_level *lvl = map_active_level_c(m);
+    struct session_pick_preview bg_prev = {0};
+    bool picking_lvl = lvl && session_pick_level_bg_preview(lvl->id, &bg_prev);
+    bool preview_bg = picking_lvl && bg_prev.has_asset;
 
     if (!preview_bg)
-        ux_editor_render_below_blur(ed, l + 1, area, vis_frame, vis_world);
+        ux_editor_render_below_blur(ed, m, l + 1, area, vis_frame, vis_world);
 
-    ux_editor_render_level(ed, lvl, l + 2, vis_frame, vis_world, false, preview_bg);
+    ux_editor_render_level(ed, m, lvl, l + 2, vis_frame, vis_world, false,
+            preview_bg ? &bg_prev : nullptr);
 
     render_layer ov = l + 2 + ux_editor_level_layers;
     if (frame.w > 0 && frame.h > 0) {
         struct rgba frame_col = picking_lvl
             ? ui_st.pick.border
-            : (ed->highlight_active ? ui_st.accent.border : ui_st.border.strong);
+            : (session_highlight_active() ? ui_st.accent.border : ui_st.border.strong);
         render_rect(ov - 1, frame, (struct render_rect_opts) {
             .stroke = frame_col,
             .stroke_width = 1.0f,
         });
     }
 
-    ux_editor_render_ruler(ed, ov, ov + 1, area);
-    ux_editor_render_coords(ed, ov, ov + 1, area);
-    ux_editor_render_highlight(ed, ov, ov + 1, area);
+    ux_editor_render_ruler(ed, m, ov, ov + 1, area);
+    ux_editor_render_coords(ed, m, ov, ov + 1, area);
+    ux_editor_render_highlight(m, ov, ov + 1, area);
 
     render_clip_pop();
     render_layer_pop();

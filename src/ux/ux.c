@@ -71,14 +71,37 @@ struct
 } ux = { .init = false };
 
 
+static void ux_editor_on_session_change(uint32_t topics);
+
 static void ux_ui_log_cb(struct str msg, void *)
 {
     ux_log_msg(st_info, msg.str, msg.len);
 }
 
+static void ux_session_on_log(uint8_t status_type, struct str msg, void *)
+{
+    ux_log_msg((enum status_type) status_type, msg.str, msg.len);
+}
+
+static void ux_session_on_change(uint32_t topics, void *)
+{
+    if (!ux.init) return;
+    if (ux_view_exists(ux_view_editor)) ux_editor_on_session_change(topics);
+    if (topics & ~session_topic_cursor) engine_redraw();
+}
+
 void ux_init(void)
 {
     ux.init = true;
+
+    bool live = !engine_is_headless() && engine_has_gl();
+    session_init((struct session_opts) {
+        .user_cfg = live,
+        .assets = { .no_default_root = !live },
+        .scan_async = live,
+        .on_change = ux_session_on_change,
+        .on_log = ux_session_on_log,
+    });
 
     ui_init();
     ui_set_log_fn(ux_ui_log_cb, nullptr);
@@ -123,6 +146,7 @@ void ux_close(void)
     ux_cmd_close();
     ui_set_log_fn(nullptr, nullptr);
     ui_close();
+    session_close();
     ux = (typeof(ux)) {0};
 }
 
@@ -228,6 +252,7 @@ void ux_event(void)
         event_view(ux.slots[u64_ctz(slot)]);
     }
 
+    session_tick();
     ui_tooltip_unset();
     ui_overlay_event();
     if (ui_overlay_has_modal()) return;

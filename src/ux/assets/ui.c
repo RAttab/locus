@@ -110,9 +110,8 @@ struct ux_assets_preview_meta
 
 struct ux_assets
 {
-    struct assets_db *db;
-    struct strbuf context;
-    enum asset_kind default_kind;
+    struct strbuf loaded_ctx;
+    enum asset_kind loaded_default_kind;
     asset_id activated_asset;
     struct assets_query_opts query_opts;
     struct assets_query_res res;
@@ -236,16 +235,17 @@ static void ux_assets_bump_vgen(struct ux_assets *ax)
     if (!ax->viewport_gen) ax->viewport_gen = 1U;
 }
 
-static void ux_assets_rescan(struct ux_assets *ax)
+static void ux_assets_rescan(struct ux_assets *)
 {
-    assets_db_scan_async(ax->db);
+    assets_db_scan_async(session_assets_db());
     ux_log(st_info, "assets rescan started");
 }
 
 static bool ux_assets_poll_db(struct ux_assets *ax)
 {
-    bool swapped = assets_db_poll(ax->db);
-    uint32_t gen = assets_db_gen(ax->db);
+    struct assets_db *db = session_assets_db();
+    bool swapped = assets_db_poll(db);
+    uint32_t gen = assets_db_gen(db);
     if (swapped || gen != ax->last_gen) {
         ax->last_gen = gen;
         ax->query_dirty = true;

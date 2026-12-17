@@ -18,8 +18,9 @@ static void ux_assets_run_query(struct ux_assets *);
 static void ux_assets_toggle_favorite(struct ux_assets *ax, asset_id id)
 {
     if (!id) return;
-    (void) assets_db_toggle_favorite(ax->db, id);
-    ax->last_gen = assets_db_gen(ax->db);
+    struct assets_db *db = session_assets_db();
+    (void) assets_db_toggle_favorite(db, id);
+    ax->last_gen = assets_db_gen(db);
     ax->query_dirty = true;
 }
 
@@ -39,8 +40,9 @@ static void ux_assets_close_popups(struct ux_assets *ax)
 static void ux_assets_drop_blocking_tags(struct ux_assets *ax, asset_id target)
 {
     if (!ax->tags_f.active.len) return;
+    struct assets_db *db = session_assets_db();
     for (size_t i = 0; i < ax->tags_f.active.len; ++i) {
-        if (assets_db_has_tag(ax->db, target, strbuf_str(&ax->tags_f.active.v[i])))
+        if (assets_db_has_tag(db, target, strbuf_str(&ax->tags_f.active.v[i])))
             return;
     }
     ux_assets_filter_clear_active(ax, &ax->tags_f, &ax->ui.tags_f, false);
@@ -52,7 +54,7 @@ static void ux_assets_jump_to(struct ux_assets *ax, asset_id target)
     if (ui_tile_grid_select(&ax->ui.grid, target)) return;
 
     struct assets_info info = {0};
-    if (!assets_db_info(ax->db, target, &info)) return;
+    if (!assets_db_info(session_assets_db(), target, &info)) return;
 
     if (!strbuf_empty(&ax->ui.search.buf)) {
         ui_input_clear(&ax->ui.search);
@@ -83,18 +85,19 @@ static void ux_assets_jump_to(struct ux_assets *ax, asset_id target)
 
 static void ux_assets_open_tags_modal(struct ux_assets *ax, asset_id target)
 {
+    struct assets_db *db = session_assets_db();
     struct assets_info info = {0};
-    if (!target || !assets_db_info(ax->db, target, &info)) return;
+    if (!target || !assets_db_info(db, target, &info)) return;
 
     ax->tags.target = target;
     strbuf_setf(ui_set(&ax->ui.tags.asset_lbl), "Asset: %.*s", str_fmt(info.name));
 
     locus_cleanup(strbuf_free) struct strbuf joined = {0};
-    size_t n = assets_db_user_tags(ax->db, target, nullptr, 0);
+    size_t n = assets_db_user_tags(db, target, nullptr, 0);
     if (n) {
         locus_cleanup(arr_cleanup) str_arr tags = {0};
         arr_resize(&tags, n);
-        size_t got = assets_db_user_tags(ax->db, target, tags.v, n);
+        size_t got = assets_db_user_tags(db, target, tags.v, n);
         for (size_t i = 0; i < locus_min(got, n); ++i) {
             if (!strbuf_empty(&joined)) strbuf_append(&joined, str_lit(", "));
             strbuf_append(&joined, tags.v[i]);
@@ -115,8 +118,9 @@ static void ux_assets_save_tags(struct ux_assets *ax)
     while (str_next_token(&it, ',', &raw))
         arr_push(&parsed, raw);
 
-    (void) assets_db_set_user_tags(ax->db, ax->tags.target, parsed.v, parsed.len);
-    ax->last_gen = assets_db_gen(ax->db);
+    struct assets_db *db = session_assets_db();
+    (void) assets_db_set_user_tags(db, ax->tags.target, parsed.v, parsed.len);
+    ax->last_gen = assets_db_gen(db);
     ax->query_dirty = true;
     ax->packs_dirty = true;
     ui_modal_close(&ax->ui.tags.modal);
@@ -174,8 +178,9 @@ static void ux_assets_tags_init(struct ux_assets *ax)
 
 static void ux_assets_open_menu(struct ux_assets *ax, asset_id id)
 {
+    struct assets_db *db = session_assets_db();
     struct assets_info info = {0};
-    if (!id || !assets_db_info(ax->db, id, &info)) return;
+    if (!id || !assets_db_info(db, id, &info)) return;
 
     ax->menu_asset = id;
     ax->menu_links_len = 0;
@@ -185,14 +190,14 @@ static void ux_assets_open_menu(struct ux_assets *ax, asset_id id)
     ui_menu_item(ux_assets_menu_tags, .text = "Edit Custom Tags...", .icon = icon_tag);
 
     struct assets_link links[ux_assets_link_cap] = {0};
-    size_t n_links = assets_db_links(ax->db, id, links, array_len(links));
+    size_t n_links = assets_db_links(db, id, links, array_len(links));
     size_t show_links = locus_min(n_links, array_len(links));
     if (show_links > 0) {
         locus_cleanup(strbuf_free) struct strbuf lbl = {0};
         ui_menu_sep();
         for (size_t i = 0; i < show_links; ++i) {
             struct assets_info tinfo = {0};
-            if (!assets_db_info(ax->db, links[i].target, &tinfo)) continue;
+            if (!assets_db_info(db, links[i].target, &tinfo)) continue;
 
             strbuf_setf(&lbl, "Jump to %.*s", str_fmt(tinfo.name));
             ax->menu_links[ax->menu_links_len] = links[i].target;

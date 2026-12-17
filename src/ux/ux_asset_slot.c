@@ -213,7 +213,7 @@ void ux_asset_slot_render(struct ux_asset_slot *slot)
 
         struct assets_tex tex = {0};
         struct assets_info info = {0};
-        struct assets_db *db = ux_assets_db();
+        struct assets_db *db = session_assets_db();
         if (db && slot->asset) {
             tex = assets_db_thumb_get(db, slot->asset, 1U);
             (void) assets_db_info(db, slot->asset, &info);

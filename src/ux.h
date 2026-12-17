@@ -10,6 +10,7 @@
 #include "map.h"
 #include "ui.h"
 #include "assets/types.h"
+#include "session.h"
 
 #include "ux/types.h"
 #include "ux/ux_cmd_db.h"

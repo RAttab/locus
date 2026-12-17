@@ -194,14 +194,8 @@ static void ux_prefs_apply(struct ux_prefs *pr)
     }
     ux_prefs_sync_default_name(pr);
 
-    map_preset_cfg_copy(&pr->ed->presets, &pr->draft_presets);
-    map_layer_def_arr_copy(&pr->ed->default_layers, &pr->draft_layers);
-    if (pr->ed->map)
-        map_layer_def_arr_copy(&pr->ed->map->default_layers, &pr->ed->default_layers);
-
-    (void) ux_editor_save_cfg(pr->ed);
+    (void) session_apply_prefs(&pr->draft_presets, &pr->draft_layers);
     ui_modal_close(&pr->modal);
-    ux_editor_bump_view(pr->ed);
 }
 
 static void ux_prefs_modal_dismiss(struct ui_modal *m)
@@ -370,11 +364,11 @@ static void ux_prefs_open(struct ux_editor *ed, uint64_t tab_id)
     ui_menu_close_popup();
     ui_color_close_popup();
 
-    map_preset_cfg_copy(&pr->draft_presets, &ed->presets);
+    map_preset_cfg_copy(&pr->draft_presets, session_presets());
     ux_prefs_sync_units_ui(pr);
     ux_prefs_open_presets(pr);
 
-    map_layer_def_arr_copy(&pr->draft_layers, &ed->default_layers);
+    map_layer_def_arr_copy(&pr->draft_layers, session_default_layers());
     ux_prefs_open_layers(pr);
 
     if (tab_id < ux_prefs_tab_general || tab_id > ux_prefs_tab_layers)

@@ -71,7 +71,7 @@ static const struct ui_modal_ops ux_assets_libs_modal_ops = {
 
 static void ux_assets_libs_sync_root_ctrls(struct ux_assets *ax)
 {
-    const struct assets_cfg *cfg = assets_db_cfg(ax->db);
+    const struct assets_cfg *cfg = assets_db_cfg(session_assets_db());
     uint64_t sel = ui_table_selected(&ax->ui.libs.roots);
     size_t ix = sel ? (size_t) (sel - 1U) : SIZE_MAX;
 
@@ -90,11 +90,12 @@ static void ux_assets_libs_sync_root_ctrls(struct ux_assets *ax)
 
 static void ux_assets_libs_sync_pack_ctrls(struct ux_assets *ax)
 {
+    struct assets_db *db = session_assets_db();
     uint64_t sel = ui_table_selected(&ax->ui.libs.packs);
     size_t ix = sel ? (size_t) (sel - 1U) : SIZE_MAX;
     struct assets_pack_info p = {0};
 
-    if (ix >= assets_db_pack_count(ax->db) || !assets_db_pack_at(ax->db, ix, &p)) {
+    if (ix >= assets_db_pack_count(db) || !assets_db_pack_at(db, ix, &p)) {
         strbuf_clear(&ax->libs.selected_pack_id);
         return;
     }
@@ -134,7 +135,7 @@ static int ux_assets_libs_root_cmp(const void *a_raw, const void *b_raw, void *c
 
 static void ux_assets_libs_refresh_roots(struct ux_assets *ax)
 {
-    const struct assets_cfg *cfg = assets_db_cfg(ax->db);
+    const struct assets_cfg *cfg = assets_db_cfg(session_assets_db());
     ui_table_clear(&ax->ui.libs.roots);
 
     locus_cleanup(arr_cleanup) arr(size_t) order = {0};
@@ -228,7 +229,8 @@ static bool ux_assets_libs_pack_matches(const struct assets_pack_info *p, struct
 
 static void ux_assets_libs_refresh_packs(struct ux_assets *ax)
 {
-    size_t n_packs = assets_db_pack_count(ax->db);
+    struct assets_db *db = session_assets_db();
+    size_t n_packs = assets_db_pack_count(db);
     struct str filter = str_trim(strbuf_str(&ax->ui.libs.pack_filter.buf));
     ui_table_clear(&ax->ui.libs.packs);
 
@@ -236,7 +238,7 @@ static void ux_assets_libs_refresh_packs(struct ux_assets *ax)
     arr_reserve(&rows, n_packs);
     for (size_t i = 0; i < n_packs; ++i) {
         struct assets_pack_info p = {0};
-        if (!assets_db_pack_at(ax->db, i, &p)) continue;
+        if (!assets_db_pack_at(db, i, &p)) continue;
         if (!ux_assets_libs_pack_matches(&p, filter)) continue;
         arr_push(&rows, (struct ux_assets_libs_pack_row) { .orig_ix = i, .info = p });
     }
@@ -276,7 +278,8 @@ static void ux_assets_libs_refresh_packs(struct ux_assets *ax)
 
 static void ux_assets_libs_update_progress(struct ux_assets *ax)
 {
-    struct assets_progress p = assets_db_progress(ax->db);
+    struct assets_db *db = session_assets_db();
+    struct assets_progress p = assets_db_progress(db);
     struct strbuf *dst = ui_set(&ax->ui.libs.status);
 
     if (p.state == assets_scan_running) {
@@ -300,8 +303,8 @@ static void ux_assets_libs_update_progress(struct ux_assets *ax)
         return;
     }
 
-    size_t n_roots = assets_db_cfg(ax->db)->roots.len;
-    size_t n_packs = assets_db_pack_count(ax->db);
+    size_t n_roots = assets_db_cfg(db)->roots.len;
+    size_t n_packs = assets_db_pack_count(db);
     ui_progress_set(&ax->ui.libs.prog, n_packs ? 1.0f : 0.0f);
     strbuf_setf(dst, "%zu root%s \xc2\xb7 %zu pack%s",
             n_roots, n_roots == 1 ? "" : "s",
@@ -312,18 +315,19 @@ static void ux_assets_libs_update_progress(struct ux_assets *ax)
 
 static void ux_assets_libs_refresh_cache(struct ux_assets *ax)
 {
-    struct assets_cache_stats st = assets_db_thumb_cache_stats(ax->db);
+    struct assets_db *db = session_assets_db();
+    struct assets_cache_stats st = assets_db_thumb_cache_stats(db);
     struct strbuf *dst = ui_set(&ax->ui.libs.cache_info);
     strbuf_clear(dst);
     (void) file_fmt_size(dst, st.bytes);
     strbuf_fmt(dst, " \xc2\xb7 %zu file%s", st.files, st.files == 1 ? "" : "s");
     ui_widget_disabled(&ax->ui.libs.cache_clear, st.files == 0 && st.bytes == 0);
-    ax->libs.last_thumbs_gen = assets_db_progress(ax->db).thumbs_gen;
+    ax->libs.last_thumbs_gen = assets_db_progress(db).thumbs_gen;
 }
 
 static void ux_assets_libs_refresh(struct ux_assets *ax)
 {
-    ax->libs.last_gen = assets_db_gen(ax->db);
+    ax->libs.last_gen = assets_db_gen(session_assets_db());
     ux_assets_libs_refresh_roots(ax);
     ux_assets_libs_refresh_packs(ax);
     ux_assets_libs_refresh_cache(ax);
@@ -340,13 +344,14 @@ static void ux_assets_libs_on_roots_changed(struct ux_assets *ax)
 
 static void ux_assets_libs_toggle_pack(struct ux_assets *ax, uint64_t user)
 {
+    struct assets_db *db = session_assets_db();
     size_t ix = user ? (size_t) (user - 1U) : SIZE_MAX;
     struct assets_pack_info p = {0};
-    if (ix >= assets_db_pack_count(ax->db) || !assets_db_pack_at(ax->db, ix, &p)) return;
+    if (ix >= assets_db_pack_count(db) || !assets_db_pack_at(db, ix, &p)) return;
 
     strbuf_set(&ax->libs.selected_pack_id, p.pack_id);
-    (void) assets_db_set_pack_disabled(ax->db, p.pack_id, !p.disabled);
-    ax->last_gen = assets_db_gen(ax->db);
+    (void) assets_db_set_pack_disabled(db, p.pack_id, !p.disabled);
+    ax->last_gen = assets_db_gen(db);
     ax->query_dirty = true;
     ax->packs_dirty = true;
     ux_assets_libs_refresh(ax);
@@ -362,10 +367,11 @@ static void ux_assets_libs_poll_folder(struct ux_assets *ax)
     enum ui_dialog_res res = ui_file_dialog_event(ax->ui.libs.folder_dlg);
     if (res != ui_dialog_ok) return;
 
+    struct assets_db *db = session_assets_db();
     struct str path = ui_file_dialog_path(ax->ui.libs.folder_dlg);
     enum asset_kind kind = ux_assets_libs_kind_from_dd(ui_dropdown_selected(&ax->ui.libs.kind_dd));
-    if (assets_db_add_root(ax->db, path, kind)) {
-        struct str root_id = assets_db_find_root_by_path(ax->db, path);
+    if (assets_db_add_root(db, path, kind)) {
+        struct str root_id = assets_db_find_root_by_path(db, path);
         if (root_id.len) strbuf_set(&ax->libs.selected_root_id, root_id);
         ux_assets_libs_on_roots_changed(ax);
     }
@@ -373,11 +379,12 @@ static void ux_assets_libs_poll_folder(struct ux_assets *ax)
 
 static void ux_assets_libs_event_roots(struct ux_assets *ax)
 {
+    struct assets_db *db = session_assets_db();
     if (ui_button_event(&ax->ui.libs.add))
         ui_file_dialog_open(ax->ui.libs.folder_dlg, nullptr, nullptr);
 
     if (ui_button_event(&ax->ui.libs.remove) && !strbuf_empty(&ax->libs.selected_root_id)) {
-        if (assets_db_remove_root(ax->db, strbuf_str(&ax->libs.selected_root_id))) {
+        if (assets_db_remove_root(db, strbuf_str(&ax->libs.selected_root_id))) {
             strbuf_clear(&ax->libs.selected_root_id);
             ux_assets_libs_on_roots_changed(ax);
         }
@@ -386,7 +393,7 @@ static void ux_assets_libs_event_roots(struct ux_assets *ax)
     if (ui_dropdown_event(&ax->ui.libs.kind_dd) && !strbuf_empty(&ax->libs.selected_root_id)) {
         enum asset_kind kind = ux_assets_libs_kind_from_dd(
                 ui_dropdown_selected(&ax->ui.libs.kind_dd));
-        if (assets_db_set_root_kind(ax->db, strbuf_str(&ax->libs.selected_root_id), kind))
+        if (assets_db_set_root_kind(db, strbuf_str(&ax->libs.selected_root_id), kind))
             ux_assets_libs_on_roots_changed(ax);
     }
 
@@ -417,9 +424,10 @@ static void ux_assets_libs_modal_event(struct ui_modal *m)
     struct ux_assets *ax = ux_state(ux_view_assets);
     assert(&ax->ui.libs.modal == m);
 
-    if (ux_assets_poll_db(ax) || assets_db_gen(ax->db) != ax->libs.last_gen)
+    struct assets_db *db = session_assets_db();
+    if (ux_assets_poll_db(ax) || assets_db_gen(db) != ax->libs.last_gen)
         ux_assets_libs_refresh(ax);
-    if (assets_db_progress(ax->db).thumbs_gen != ax->libs.last_thumbs_gen)
+    if (assets_db_progress(db).thumbs_gen != ax->libs.last_thumbs_gen)
         ux_assets_libs_refresh_cache(ax);
 
     ux_assets_libs_poll_folder(ax);
@@ -430,7 +438,7 @@ static void ux_assets_libs_modal_event(struct ui_modal *m)
     }
     if (ui_button_event(&ax->ui.libs.rescan)) ux_assets_rescan(ax);
     if (ui_button_event(&ax->ui.libs.cache_clear)) {
-        bool ok = assets_db_thumb_cache_clear(ax->db);
+        bool ok = assets_db_thumb_cache_clear(db);
         ux_assets_bump_vgen(ax);
         ux_assets_libs_refresh_cache(ax);
         ux_log(ok ? st_info : st_warn,

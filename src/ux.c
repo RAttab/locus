@@ -20,8 +20,6 @@
 #include "ux/status/status.c"
 #include "ux/ux_tool.c"
 #include "ux/editor/editor.c"
-#include "ux/editor/hist.c"
-#include "ux/editor/hist_layers.c"
 #include "ux/editor/canvas.c"
 #include "ux/editor/render.c"
 #include "ux/ux_grid_form.c"
