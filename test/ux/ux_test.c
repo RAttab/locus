@@ -851,6 +851,96 @@ static void t_ux_outside_right_click_dismisses_menu(void)
     ux_test_end();
 }
 
+static void ux_fuzz_check_focus_and_overlays(
+        struct test_loc loc, struct rect rail_panel, struct rect st_panel, struct rect sc_panel);
+
+static void t_ux_modal_popup_overlay_and_reset(void)
+{
+    ux_ws_test_begin_rect(make_rect(0, 0, 640, 400));
+    engine_step();
+
+    struct rect rail_r = ux_elem_rect(ux_view_rail, str_lit("panel"));
+    struct rect st_r = ux_elem_rect(ux_view_status, str_lit("panel"));
+    struct rect sc_r = rect_nil();
+
+    // Opening New Map at 640x400 centers the height-fitted modal cleanly.
+    ux_show(ux_view_new_map);
+    engine_step();
+    struct rect nm_r0 = ux_elem_rect(ux_view_new_map, str_lit("modal"));
+    require(!rect_is_nil(nm_r0));
+    expect_eq(nm_r0.w, 480);
+    expect_eq(nm_r0.x, (640 - nm_r0.w) / 2);
+    expect_eq(nm_r0.y, (400 - nm_r0.h) / 2);
+    ux_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, sc_r);
+
+    struct rect paper_r0 = ux_elem_rect(ux_view_new_map, str_lit("new_map_paper"));
+    struct rect grid_r0 = ux_elem_rect(ux_view_new_map, str_lit("new_map_mode_grid"));
+    require(!rect_is_nil(paper_r0));
+    require(!rect_is_nil(grid_r0));
+
+    // Dropdown popups inside New Map stack over the modal and block the modal panel.
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_paper");
+    expect(!rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("menu"))));
+    expect(ui_overlay_has_modal());
+    expect_ge(ui_overlay_count(), 2U);
+    expect(ui_overlay_blocks_panel(ui_focus_panel()));
+    ux_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, sc_r);
+
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("menu"))));
+    ux_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, sc_r);
+
+    ux_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_paper_unit");
+    expect(!rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("menu"))));
+    ux_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, sc_r);
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+
+    // Resize, scroll, and switch mode, then dismiss -> reopening resets scroll, size, and center.
+    ev_inject_mouse(make_pos(nm_r0.x + nm_r0.w, nm_r0.y + nm_r0.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(nm_r0.x + nm_r0.w - 40, nm_r0.y + nm_r0.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    struct rect nm_resized = ux_elem_rect(ux_view_new_map, str_lit("modal"));
+    expect_lt(nm_resized.w, nm_r0.w);
+
+    ev_inject_mouse(make_pos(nm_resized.x + nm_resized.w / 2, nm_resized.y + nm_resized.h / 2), true);
+    ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    struct rect paper_scrolled = ux_elem_rect(ux_view_new_map, str_lit("new_map_paper"));
+    expect_lt(paper_scrolled.y, paper_r0.y);
+
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("modal"))));
+
+    ux_show(ux_view_new_map);
+    engine_step();
+    struct rect nm_reopen = ux_elem_rect(ux_view_new_map, str_lit("modal"));
+    struct rect paper_reopen = ux_elem_rect(ux_view_new_map, str_lit("new_map_paper"));
+    struct rect grid_reopen = ux_elem_rect(ux_view_new_map, str_lit("new_map_mode_grid"));
+    expect(rect_eq(nm_reopen, nm_r0));
+    expect(rect_eq(paper_reopen, paper_r0));
+    expect(rect_eq(grid_reopen, grid_r0));
+    ux_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, sc_r);
+    ux_hide(ux_view_new_map);
+
+    // Dropdown popups inside Preferences also satisfy the overlay stack invariants.
+    ux_show_arg(ux_view_prefs, ux_prefs_tab_layers);
+    engine_step();
+    ux_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, sc_r);
+    ux_test_click_elem(test_loc_here(), ux_view_prefs, "prefs_layer_slot");
+    expect(!rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("menu"))));
+    expect(ui_overlay_blocks_panel(ui_focus_panel()));
+    ux_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, sc_r);
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_prefs, str_lit("menu"))));
+    ux_hide(ux_view_prefs);
+
+    ux_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -1306,25 +1396,21 @@ static void ux_fuzz_check_focus_and_overlays(
     struct rect ax_tags_r = ux_elem_rect(ux_view_assets, str_lit("tags_modal"));
     struct rect ax_libs_r = ux_elem_rect(ux_view_assets, str_lit("libs_modal"));
     struct rect ax_fd_r = ux_elem_rect(ux_view_assets, str_lit("file_dialog"));
-    struct rect menu_r = ux_elem_rect(ux_view_showcase, str_lit("menu"));
-    struct rect rail_menu_r = ux_elem_rect(ux_view_rail, str_lit("menu"));
-    struct rect st_menu_r = ux_elem_rect(ux_view_status, str_lit("menu"));
     struct rect st_lvl_r = ux_elem_rect(ux_view_status, str_lit("level_popover"));
     struct rect st_lay_r = ux_elem_rect(ux_view_status, str_lit("layer_popover"));
-    struct rect ed_menu_r = ux_elem_rect(ux_view_editor, str_lit("menu"));
-    struct rect ax_menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
     struct rect cp_r = ux_elem_rect(ux_view_showcase, str_lit("color.popover"));
     struct rect map_cp_r = ux_elem_rect(ux_view_map, str_lit("map_grid_color.popover"));
-    struct rect map_menu_r = ux_elem_rect(ux_view_map, str_lit("menu"));
     struct rect scn_cp_r = ux_elem_rect(ux_view_scene, str_lit("scene_lvl_bg_tint.popover"));
-    struct rect scn_menu_r = ux_elem_rect(ux_view_scene, str_lit("menu"));
-    struct rect hist_menu_r = ux_elem_rect(ux_view_history, str_lit("menu"));
 
-    bool any_popup = !rect_is_nil(menu_r) || !rect_is_nil(rail_menu_r) ||
-        !rect_is_nil(st_menu_r) || !rect_is_nil(st_lvl_r) || !rect_is_nil(st_lay_r) ||
-        !rect_is_nil(ed_menu_r) || !rect_is_nil(ax_menu_r) || !rect_is_nil(cp_r) ||
-        !rect_is_nil(map_cp_r) || !rect_is_nil(map_menu_r) ||
-        !rect_is_nil(scn_cp_r) || !rect_is_nil(scn_menu_r) || !rect_is_nil(hist_menu_r);
+    bool any_menu =
+        !rect_is_nil(ux_elem_rect(ux_view_showcase, str_lit("file_dialog.menu"))) ||
+        !rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("file_dialog.menu")));
+    for (enum ux_view v = 1; !any_menu && v < ux_view_len; ++v)
+        any_menu = !rect_is_nil(ux_elem_rect(v, str_lit("menu")));
+
+    bool any_popup = any_menu ||
+        !rect_is_nil(st_lvl_r) || !rect_is_nil(st_lay_r) ||
+        !rect_is_nil(cp_r) || !rect_is_nil(map_cp_r) || !rect_is_nil(scn_cp_r);
 
     if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r) ||
         !rect_is_nil(nm_modal_r) || !rect_is_nil(pr_modal_r) ||
@@ -1332,7 +1418,7 @@ static void ux_fuzz_check_focus_and_overlays(
         expect(ui_overlay_has_modal());
         expect(ui_overlay_active());
     }
-    if (any_popup) expect(ui_overlay_active());
+    expect_eq(ui_overlay_active(), (bool) (ui_overlay_has_modal() || any_popup));
 
     const struct ui_panel *fp = ui_focus_panel();
     if (ui_overlay_has_modal()) expect_not_null(fp);
@@ -1341,7 +1427,13 @@ static void ux_fuzz_check_focus_and_overlays(
         if (!ui_overlay_active())
             expect(!ui_overlay_blocks_panel(fp));
         if (ui_overlay_has_modal()) {
-            if (!any_popup) expect(!ui_overlay_blocks_panel(fp));
+            if (any_popup) {
+                expect_ge(ui_overlay_count(), 2U);
+                expect(ui_overlay_blocks_panel(fp));
+            }
+            else {
+                expect(!ui_overlay_blocks_panel(fp));
+            }
             expect((!rect_is_nil(modal_r) && rect_eq(fp->w.r, modal_r)) ||
                    (!rect_is_nil(fd_r) && rect_eq(fp->w.r, fd_r)) ||
                    (!rect_is_nil(sc_modal_r) && rect_eq(fp->w.r, sc_modal_r)) ||
@@ -1566,18 +1658,20 @@ static void t_ux_fuzz(void)
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
     locus_cleanup(ux_ws_asset_fixture_close) struct ux_ws_asset_fixture ff = {0};
 
-    ux_ws_test_headless_begin((struct engine_headless_opts) {
+    require(expect(engine_init_headless((struct engine_headless_opts) {
         .size = make_dim(640, 400),
         .no_msaa = true,
-    });
-    engine_step();
+    })));
 
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
-        ux_reset();
-        session_reset_map(nullptr);
-        ux_ws_asset_fixture_reset(&ff, false);
         ev_inject_reset();
+        ux_init((struct ux_opts) {0});
+        panels_register();
+        editor_register();
+        ux_reset();
+        engine_set_host(ux_test_host());
+        ux_ws_asset_fixture_reset(&ff, false);
         ux_test_check_reset(test_loc_here());
         engine_step();
 
@@ -1601,11 +1695,14 @@ static void t_ux_fuzz(void)
             expect_eq(img.h, 400U);
             expect_eq(glad_glGetError(), ux_gl_no_error);
         }
+
+        engine_set_host((struct engine_host) {0});
+        ux_close();
+        ev_inject_reset();
     }
 
-    session_set_assets_db(nullptr);
     expect_eq(glad_glGetError(), ux_gl_no_error);
-    ux_ws_test_headless_end();
+    engine_close();
     expect(!engine_initialized());
     expect(!engine_has_gl());
     expect(!engine_is_headless());
@@ -1632,5 +1729,6 @@ static const struct test_case ux_tests[] = {
     test_case(ux_reset_clears_overlays_and_state),
     test_case(ux_side_dock_reserves_back_width),
     test_case(ux_outside_right_click_dismisses_menu),
+    test_case(ux_modal_popup_overlay_and_reset),
     test_fuzz_case(ux_fuzz),
 };

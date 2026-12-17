@@ -258,11 +258,19 @@ static void panels_new_map_commit(struct panels_new_map *nm)
 // modal events & layout
 // -----------------------------------------------------------------------------
 
+static void panels_new_map_reset_ui(struct panels_new_map *nm)
+{
+    nm->save_err = nullptr;
+    ui_scroll_to(&nm->ui.scroll, 0, 0);
+    ui_panel_resize(ui_modal_panel(&nm->modal),
+            make_dim(panels_new_map_w, panels_new_map_print_h));
+}
+
 static void panels_new_map_modal_dismiss(struct ui_modal *m)
 {
     struct panels_new_map *nm = ux_state(ux_view_new_map);
     if (nm && &nm->modal == m)
-        nm->save_err = nullptr;
+        panels_new_map_reset_ui(nm);
 }
 
 static void panels_new_map_modal_event(struct ui_modal *m)
@@ -377,18 +385,24 @@ static void panels_new_map_free(void *state)
 static void panels_new_map_show(void *state)
 {
     struct panels_new_map *nm = state;
-    nm->save_err = nullptr;
+    panels_new_map_reset_ui(nm);
 
     locus_cleanup(map_preset_def_free) struct map_preset_def def =
         map_preset_cfg_resolve_default(session_presets());
     panels_new_map_rebuild_presets(nm, strbuf_str(&def.name));
     ux_grid_form_load_preset(&nm->form, &def);
     panels_new_map_set_save_as_open(nm, false);
+    ui_modal_recenter(&nm->modal);
 
     ui_input_set_end(&nm->ui.name, "Untitled");
     panels_new_map_validate(nm, nullptr);
     ui_input_focus(&nm->ui.name);
     ui_input_select_all(&nm->ui.name);
+}
+
+static void panels_new_map_hide(void *state)
+{
+    panels_new_map_reset_ui((struct panels_new_map *) state);
 }
 
 static void panels_new_map_init(struct ux_view_state *state)
@@ -431,6 +445,7 @@ static void panels_new_map_init(struct ux_view_state *state)
         .fn = {
             .free = panels_new_map_free,
             .show = panels_new_map_show,
+            .hide = panels_new_map_hide,
         },
     };
 }

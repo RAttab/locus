@@ -512,6 +512,93 @@ static void t_modals_activate_editor_and_focus_restore(void)
     panels_test_end();
 }
 
+static void t_modals_new_map_reset_on_reopen(void)
+{
+    panels_test_begin_rect(make_rect(0, 0, 640, 400));
+    engine_step();
+
+    panels_test_press_key('n', ev_mods_ctrl);
+    engine_step();
+
+    struct rect r0 = ux_elem_rect(ux_view_new_map, str_lit("modal"));
+    require(!rect_is_nil(r0));
+    expect_eq(r0.w, 480);
+    expect_eq(r0.x, (640 - r0.w) / 2);
+    expect_eq(r0.y, (400 - r0.h) / 2);
+
+    struct rect paper_r0 = ux_elem_rect(ux_view_new_map, str_lit("new_map_paper"));
+    struct rect grid_r0 = ux_elem_rect(ux_view_new_map, str_lit("new_map_mode_grid"));
+    require(!rect_is_nil(paper_r0));
+    require(!rect_is_nil(grid_r0));
+
+    // Resize width, switch modes, open inline Save As, and scroll down -> Escape resets all on reopen.
+    ev_inject_mouse(make_pos(r0.x + r0.w, r0.y + r0.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(r0.x + r0.w - 40, r0.y + r0.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    struct rect resized = ux_elem_rect(ux_view_new_map, str_lit("modal"));
+    expect_lt(resized.w, r0.w);
+
+    panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_preset_save_as");
+    expect(!rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("new_map_preset_save"))));
+
+    ev_inject_mouse(make_pos(resized.x + resized.w / 2, resized.y + resized.h / 2), true);
+    ev_inject_scroll(0.0, -6.0);
+    engine_step();
+    expect_lt(ux_elem_rect(ux_view_new_map, str_lit("new_map_paper")).y, paper_r0.y);
+
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("modal"))));
+
+    panels_test_press_key('n', ev_mods_ctrl);
+    engine_step();
+    expect(rect_eq(ux_elem_rect(ux_view_new_map, str_lit("modal")), r0));
+    expect(rect_eq(ux_elem_rect(ux_view_new_map, str_lit("new_map_paper")), paper_r0));
+    expect(rect_eq(ux_elem_rect(ux_view_new_map, str_lit("new_map_mode_grid")), grid_r0));
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("new_map_preset_save"))));
+
+    // Scrolling & switching to Grid mode then closing via Cancel also restores center/size/scroll.
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2), true);
+    ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    expect_lt(ux_elem_rect(ux_view_new_map, str_lit("new_map_paper")).y, paper_r0.y);
+
+    panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_mode_grid");
+    struct rect grid_modal = ux_elem_rect(ux_view_new_map, str_lit("modal"));
+    expect_lt(grid_modal.h, r0.h);
+
+    panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_cancel");
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("modal"))));
+
+    ux_show(ux_view_new_map);
+    engine_step();
+    expect(rect_eq(ux_elem_rect(ux_view_new_map, str_lit("modal")), r0));
+    expect(rect_eq(ux_elem_rect(ux_view_new_map, str_lit("new_map_paper")), paper_r0));
+
+    // Clicking the original grid mode chip coordinate hits grid mode cleanly (never scrolled paper).
+    modals_click_pos(make_pos(grid_r0.x + grid_r0.w / 2, grid_r0.y + grid_r0.h / 2));
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("menu"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_new_map, str_lit("new_map_paper"))));
+
+    // Closing via ux_hide resets scrolled/resized Print mode cleanly as well.
+    panels_test_click_elem(test_loc_here(), ux_view_new_map, "new_map_mode_print");
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2), true);
+    ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    expect_lt(ux_elem_rect(ux_view_new_map, str_lit("new_map_paper")).y, paper_r0.y);
+    ux_hide(ux_view_new_map);
+
+    ux_show(ux_view_new_map);
+    engine_step();
+    expect(rect_eq(ux_elem_rect(ux_view_new_map, str_lit("modal")), r0));
+    expect(rect_eq(ux_elem_rect(ux_view_new_map, str_lit("new_map_paper")), paper_r0));
+
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -521,4 +608,5 @@ static const struct test_case modals_tests[] = {
     test_case(modals_new_map),
     test_case(modals_prefs),
     test_case(modals_activate_editor_and_focus_restore),
+    test_case(modals_new_map_reset_on_reopen),
 };

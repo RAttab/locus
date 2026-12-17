@@ -175,6 +175,13 @@ void ui_modal_close(struct ui_modal *m)
     ui_modal_finish(m, false, true);
 }
 
+void ui_modal_recenter(struct ui_modal *m)
+{
+    assert(m && m->panel);
+    if (!m->open) return;
+    ui_panel_solve(m->panel, ui_modal_center_rect(m));
+}
+
 bool ui_modal_is_open(const struct ui_modal *m)
 {
     assert(m);
