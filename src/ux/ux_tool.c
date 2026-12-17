@@ -169,7 +169,7 @@ void ux_tool_init(struct ux_view_state *state)
                     .str = ui_str_buf_new(24),
                     .variant = ui_label_mono_sm,
                     .id = "tool_shortcut"),
-            .sep = ui_sep(),
+            .sep = ui_sep_section(),
             .desc = ui_label(
                     .str = ui_str_buf_new(160),
                     .variant = ui_label_muted,
@@ -178,7 +178,7 @@ void ux_tool_init(struct ux_view_state *state)
     };
 
     ui_layout_build(panel) {
-        ui_col(.gap = ui_gap_md, .w = ui_grow(1)) {
+        ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
                 ui_item(&tl->ui.name);
                 ui_spacer();

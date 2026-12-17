@@ -15,7 +15,11 @@
 #   repeat   (false)       Allow key-repeat dispatch
 #   icon     ("nil")       Icon name from res/icons/manifest.toml
 #   shortcut ("")          Default binding (e.g. "Ctrl+S", "Alt+1", "Delete", "?")
-#   hint     ("")          Passive input hint (required when kind = "hint")
+#   hint     ("")          Passive input hint (required when kind = "hint");
+#                          items separated by '·' as "<keys>: <action>" (or "<keys>"
+#                          defaulting to label), with explicit "{<icon>}" / "{<icon>:<text>}"
+#                          macros validated against res/icons/manifest.toml (e.g.
+#                          "{mouse_left}", "{mouse_left:Drag}", "{key_shift}")
 
 [scopes]
 global   = { label = "Global",   kind = "global" }
@@ -38,6 +42,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.text"   = { label = "Text",   kind = "mode", parent = "editor" }
 "editor.light"  = { label = "Light",  kind = "mode", parent = "editor" }
 "editor.ruler"  = { label = "Ruler",  kind = "mode", parent = "editor" }
+"editor.pick"   = { label = "Asset Picker", kind = "mode", parent = "editor" }
 
 [cmds.global]
 "file.new"       = { label = "New Map",              category = "File", icon = "file_new",  fixed = true, shortcut = "Ctrl+N" }
@@ -93,48 +98,53 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.toggle_coords" = { label = "Toggle Cursor Coords",   category = "Viewport", icon = "crosshair", kind = "toggle" }
 "editor.toggle_hi"     = { label = "Toggle Highlight Layer", category = "Viewport", icon = "focus",     kind = "toggle" }
 
-"editor.hint_pan"      = { label = "Pan Canvas",             category = "Viewport", icon = "pan",       kind = "hint", hint = "Space+Drag / Right-Drag" }
-"editor.hint_zoom"     = { label = "Zoom to Cursor",         category = "Viewport", icon = "zoom_in",   kind = "hint", hint = "Ctrl+Wheel" }
+"editor.hint_pan"      = { label = "Pan Canvas",             category = "Viewport", icon = "pan",       kind = "hint", hint = "{key_space}+{mouse_left:Drag} / {mouse_right:Drag}" }
+"editor.hint_zoom"     = { label = "Zoom to Cursor",         category = "Viewport", icon = "zoom_in",   kind = "hint", hint = "Ctrl+{mouse_wheel}" }
 
 [cmds."editor.select"]
-"select.hint_pick" = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "Click / Drag: Select · Shift: Toggle" }
-"select.hint_move" = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "Wheel: Zoom · Arrows: Nudge" }
+"select.hint_pick" = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
+"select.hint_move" = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }
 
 [cmds."editor.area"]
-"area.hint_draw" = { label = "Draw Area",   kind = "hint", icon = "polygon",    hint = "Click/Drag: Draw · Shift: Snap" }
-"area.hint_bool" = { label = "Boolean Ops", kind = "hint", icon = "bool_union", hint = "Alt+Drag: Subtract · Wheel: Zoom" }
+"area.hint_draw" = { label = "Draw Area",   kind = "hint", icon = "polygon",    hint = "{mouse_left} / {mouse_left:Drag}: Draw · {key_shift}: Snap" }
+"area.hint_bool" = { label = "Boolean Ops", kind = "hint", icon = "bool_union", hint = "Alt+{mouse_left:Drag}: Subtract · {mouse_wheel}: Zoom" }
 
 [cmds."editor.brush"]
-"brush.hint_paint" = { label = "Paint Terrain",  kind = "hint", icon = "brush", hint = "Drag: Paint · Alt+Drag: Erase" }
-"brush.hint_size"  = { label = "Brush Settings", kind = "hint", icon = "brush", hint = "Wheel: Size · Shift: Soft · Alt: Strength" }
+"brush.hint_paint" = { label = "Paint Terrain",  kind = "hint", icon = "brush", hint = "{mouse_left:Drag}: Paint · Alt+{mouse_left:Drag}: Erase" }
+"brush.hint_size"  = { label = "Brush Settings", kind = "hint", icon = "brush", hint = "{mouse_wheel}: Size · {key_shift}: Soft · Alt: Strength" }
 
 [cmds."editor.path"]
-"path.hint_draw"   = { label = "Draw Path",   kind = "hint", icon = "curve", hint = "Click: Point · Drag: Curve" }
-"path.hint_finish" = { label = "Finish Path", kind = "hint", icon = "check", hint = "Enter/DblClick: Finish · Esc: Cancel" }
+"path.hint_draw"   = { label = "Draw Path",   kind = "hint", icon = "curve", hint = "{mouse_left}: Point · {mouse_left:Drag}: Curve" }
+"path.hint_finish" = { label = "Finish Path", kind = "hint", icon = "check", hint = "{key_enter} / {mouse_left:2×}: Finish · Esc: Cancel" }
 
 [cmds."editor.wall"]
-"wall.hint_draw"   = { label = "Draw Wall",   kind = "hint", icon = "wall",  hint = "Click: Corner · Shift: Snap" }
-"wall.hint_finish" = { label = "Finish Wall", kind = "hint", icon = "check", hint = "Enter/DblClick: Finish · Esc: Cancel" }
+"wall.hint_draw"   = { label = "Draw Wall",   kind = "hint", icon = "wall",  hint = "{mouse_left}: Corner · {key_shift}: Snap" }
+"wall.hint_finish" = { label = "Finish Wall", kind = "hint", icon = "check", hint = "{key_enter} / {mouse_left:2×}: Finish · Esc: Cancel" }
 
 [cmds."editor.portal"]
-"portal.hint_place" = { label = "Place Portal", kind = "hint", icon = "door",   hint = "Click Wall: Place · Drag: Width" }
-"portal.hint_flip"  = { label = "Flip Portal",  kind = "hint", icon = "flip_h", hint = "Wheel: Rotate/Variant" }
+"portal.hint_place" = { label = "Place Portal", kind = "hint", icon = "door",   hint = "{mouse_left}: Place on Wall · {mouse_left:Drag}: Width" }
+"portal.hint_flip"  = { label = "Flip Portal",  kind = "hint", icon = "flip_h", hint = "{mouse_wheel}: Rotate/Variant" }
 
 [cmds."editor.object"]
-"object.hint_place" = { label = "Place Object",  kind = "hint", icon = "stamp",  hint = "Click: Place · Drag: Rotate/Scale" }
-"object.hint_mod"   = { label = "Adjust Object", kind = "hint", icon = "rotate", hint = "Wheel: Rotate · Shift: Scale" }
+"object.hint_place" = { label = "Place Object",  kind = "hint", icon = "stamp",  hint = "{mouse_left}: Place · {mouse_left:Drag}: Rotate/Scale" }
+"object.hint_mod"   = { label = "Adjust Object", kind = "hint", icon = "rotate", hint = "{mouse_wheel}: Rotate · {key_shift}: Scale" }
 
 [cmds."editor.text"]
-"text.hint_place" = { label = "Place Label", kind = "hint", icon = "text",    hint = "Click: New Label · DblClick: Edit" }
-"text.hint_zoom"  = { label = "Navigate",    kind = "hint", icon = "zoom_in", hint = "Wheel: Zoom" }
+"text.hint_place" = { label = "Place Label", kind = "hint", icon = "text",    hint = "{mouse_left}: New Label · {mouse_left:2×}: Edit" }
+"text.hint_zoom"  = { label = "Navigate",    kind = "hint", icon = "zoom_in", hint = "{mouse_wheel}: Zoom" }
 
 [cmds."editor.light"]
-"editor_light.hint_place"  = { label = "Place Light",  kind = "hint", icon = "light", hint = "Click: Point · Drag: Spotlight" }
-"editor_light.hint_radius" = { label = "Adjust Light", kind = "hint", icon = "sun",   hint = "Wheel: Radius · Shift: Intensity" }
+"editor_light.hint_place"  = { label = "Place Light",  kind = "hint", icon = "light", hint = "{mouse_left}: Point · {mouse_left:Drag}: Spotlight" }
+"editor_light.hint_radius" = { label = "Adjust Light", kind = "hint", icon = "sun",   hint = "{mouse_wheel}: Radius · {key_shift}: Intensity" }
 
 [cmds."editor.ruler"]
 "ruler.cancel"    = { label = "Exit Ruler",       icon = "ruler", shortcut = "Escape" }
-"ruler.hint_drag" = { label = "Measure Distance", icon = "ruler", kind = "hint", hint = "Drag: Measure · Shift: Snap · Esc: Exit" }
+"ruler.hint_drag" = { label = "Measure Distance", icon = "ruler", kind = "hint", hint = "{mouse_left:Drag}: Measure · {key_shift}: Snap · Esc: Exit" }
+
+[cmds."editor.pick"]
+"pick.apply"  = { label = "Apply Asset", icon = "check",  shortcut = "Return" }
+"pick.cancel" = { label = "Cancel Pick", icon = "close",  shortcut = "Escape" }
+"pick.hint"   = { label = "Pick Asset",  icon = "assets", kind = "hint", hint = "{mouse_left} / {key_arrows}: Preview · {key_enter} / {mouse_left:2×}: Apply · Esc: Cancel" }
 
 [cmds.scene]
 "scene.search" = { label = "Focus Outliner Search", icon = "search", shortcut = "Ctrl+F" }
@@ -153,7 +163,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "light.roof"       = { label = "Toggle Roof Mask",          kind = "toggle", icon = "roof",       shortcut = "5" }
 "light.scale"      = { label = "Toggle Lightmap Scale",     kind = "toggle", icon = "settings",   shortcut = "6" }
 "light.vis"        = { label = "Toggle Visibility Polygon", kind = "toggle", icon = "visibility", shortcut = "7" }
-"light.move_torch" = { label = "Move Torch",                kind = "hint",   icon = "torch",      hint = "Left Drag" }
+"light.move_torch" = { label = "Move Torch",                kind = "hint",   icon = "torch",      hint = "{mouse_left:Drag}" }
 
 [cmds.showcase]
 "showcase.dup"    = { label = "Duplicate",     icon = "copy",         shortcut = "Ctrl+D" }

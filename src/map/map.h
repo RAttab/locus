@@ -39,24 +39,6 @@ void map_layer_cfg_default(map_layer_def_arr *out);
 [[nodiscard]] bool map_layer_cfg_save(const map_layer_def_arr *, struct str path);
 [[nodiscard]] bool map_layer_cfg_save_mem(const map_layer_def_arr *, struct strbuf *out);
 
-struct map_defaults_cfg
-{
-    enum map_grid_kind kind; // Default: map_grid_square
-    enum map_unit unit;      // Default: map_unit_ft
-    double cell_scale;       // Default: map_grid_default_cell_scale (5.0)
-    double cell_in;          // Default: map_grid_default_cell_in (1.0)
-    uint32_t ppi;            // Default: map_grid_default_ppi (300)
-};
-
-[[nodiscard]] struct map_defaults_cfg map_defaults_cfg_default(void);
-[[nodiscard]] bool map_defaults_cfg_load(struct map_defaults_cfg *out, struct str path);
-[[nodiscard]] bool map_defaults_cfg_load_mem(
-        struct map_defaults_cfg *out, struct str name, struct str src);
-[[nodiscard]] bool map_defaults_cfg_save(const struct map_defaults_cfg *, struct str path);
-[[nodiscard]] bool map_defaults_cfg_save_mem(
-        const struct map_defaults_cfg *, struct strbuf *out);
-[[nodiscard]] struct map_grid map_grid_from_defaults(const struct map_defaults_cfg *);
-
 
 // -----------------------------------------------------------------------------
 // document structs

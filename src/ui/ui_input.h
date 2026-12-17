@@ -13,6 +13,7 @@
 struct ui_input_opts
 {
     const char *placeholder;
+    const char *suffix;
     const char *value;
     bool mono;
     size_t max_len;
@@ -26,6 +27,7 @@ struct ui_input
     struct ui_widget w;
     const struct ui_input_style *s;
     struct ui_str placeholder;
+    struct ui_str suffix;
     size_t max_len;
 
     unit scroll_x;
@@ -44,6 +46,7 @@ void ui_input_free(struct ui_input *);
 void ui_input_focus(struct ui_input *);
 
 void ui_input_clear(struct ui_input *);
+void ui_input_set_suffix(struct ui_input *, const char *suffix);
 void ui_input_set(struct ui_input *, const char *str);
 void ui_input_set_end(struct ui_input *, const char *str);
 void ui_input_set_str(struct ui_input *, struct str);

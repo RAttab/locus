@@ -133,9 +133,7 @@ static void ux_history_poll_menu(struct ux_history *hi)
 
 void ux_history_focus_bookmark(void)
 {
-    if (!ux_view_exists(ux_view_history)) return;
     struct ux_history *hi = ux_state(ux_view_history);
-    if (!hi) return;
     hi->bm_target = hist_id_nil;
     ui_input_focus(&hi->ui.bm_input);
     ui_input_select_all(&hi->ui.bm_input);
@@ -214,7 +212,8 @@ static void ux_history_event(void *state)
     if (ui_button_event(&hi->ui.redo)) ux_editor_redo();
 
     bool sub_bm = ui_input_event(&hi->ui.bm_input);
-    if (sub_bm || ui_button_event(&hi->ui.bm_add))
+    bool add_bm = ui_button_event(&hi->ui.bm_add);
+    if (sub_bm || add_bm)
         ux_history_commit_bookmark(hi);
 
     if (hi->last_hist_gen != ux_editor_hist_gen()) {

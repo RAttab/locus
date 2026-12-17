@@ -57,21 +57,6 @@ enum ux_view ux_view_parse(struct str s)
     return ux_view_nil;
 }
 
-static const struct ui_dropdown_item ux_grid_kind_items[map_grid_kind_len] = {
-    [map_grid_square]     = { .id = map_grid_square + 1U,     .text = "Square"       },
-    [map_grid_hex_pointy] = { .id = map_grid_hex_pointy + 1U, .text = "Hex (Pointy)" },
-    [map_grid_hex_flat]   = { .id = map_grid_hex_flat + 1U,   .text = "Hex (Flat)"   },
-};
-
-static const struct ui_dropdown_item ux_grid_unit_items[map_unit_len] = {
-    [map_unit_ft]    = { .id = map_unit_ft + 1U,    .text = "ft"    },
-    [map_unit_m]     = { .id = map_unit_m + 1U,     .text = "m"     },
-    [map_unit_mi]    = { .id = map_unit_mi + 1U,    .text = "mi"    },
-    [map_unit_km]    = { .id = map_unit_km + 1U,    .text = "km"    },
-    [map_unit_cells] = { .id = map_unit_cells + 1U, .text = "cells" },
-};
-
-
 
 // -----------------------------------------------------------------------------
 // ui
@@ -93,15 +78,15 @@ void ux_init(void)
     ui_init();
     ux_cmd_init();
 
+    ux_editor_init(ux.views + ux_view_editor);
+    ux_assets_init(ux.views + ux_view_assets);
     ux_rail_init(ux.views + ux_view_rail);
     ux_status_init(ux.views + ux_view_status);
-    ux_editor_init(ux.views + ux_view_editor);
     ux_tool_init(ux.views + ux_view_tool);
     ux_map_init(ux.views + ux_view_map);
     ux_scene_init(ux.views + ux_view_scene);
     ux_history_init(ux.views + ux_view_history);
     ux_showcase_init(ux.views + ux_view_showcase);
-    ux_assets_init(ux.views + ux_view_assets);
     ux_light_init(ux.views + ux_view_light);
     ux_shortcuts_init(ux.views + ux_view_shortcuts);
 
@@ -137,6 +122,7 @@ void ux_close(void)
 void *ux_state(enum ux_view view)
 {
     assert(view > 0 && view < ux_view_len);
+    assert(ux.views[view].view == view && ux.views[view].state);
     return ux.views[view].state;
 }
 
@@ -376,23 +362,12 @@ static void ux_sync_canvas_scope(enum ux_view view, bool active)
     else if (ui_scope_is_active(scope)) ui_scope_set_canvas(ui_scope_nil);
 }
 
-static bool ux_view_is_drawer(enum ux_view view)
-{
-    return view == ux_view_tool
-        || view == ux_view_map
-        || view == ux_view_scene
-        || view == ux_view_history
-        || view == ux_view_assets;
-}
-
 static void ux_hide_state(enum ux_view view, struct ux_view_state *state)
 {
     ui_tooltip_unset();
     if (state->fn.hide) state->fn.hide(state->state);
     if (state->panel) ui_panel_hide(state->panel);
     ux_sync_canvas_scope(view, false);
-    if (ux_view_is_drawer(view))
-        ux_editor_notify_view_hidden(view);
 }
 
 void ux_reset(void)

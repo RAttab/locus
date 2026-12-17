@@ -8,6 +8,15 @@
 // helpers
 // -----------------------------------------------------------------------------
 
+static void drawers_click_pos(struct pos p)
+{
+    ev_inject_mouse(p, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+}
+
 static void drawers_type_str(const char *s)
 {
     for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
@@ -63,7 +72,13 @@ static void t_drawers_map_grid_and_resize(void)
 
     struct map *m = ux_editor_map();
     require_not_null(m);
-    ux_test_click_elem(test_loc_here(), ux_view_map, "panel");
+    struct rect map_pr = ux_elem_rect(ux_view_map, str_lit("panel"));
+    require(expect_gt(map_pr.w, 0));
+    ev_inject_mouse(make_pos(map_pr.x + 16, map_pr.y + 12), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
 
@@ -101,7 +116,7 @@ static void t_drawers_map_grid_and_resize(void)
     struct ui_label *lbl_sum = (struct ui_label *) ui_layout_find_id(&mp->layout, str_lit("map_summary"));
     require_not_null(lbl_sum);
     char exp_sum[32] = {0};
-    snprintf(exp_sum, sizeof(exp_sum), "%u \xc3\x97 %u", w0 + 5U, h0 + 5U);
+    snprintf(exp_sum, sizeof(exp_sum), "W %u\xc3\x97H %u", w0 + 5U, h0 + 5U);
     expect_not_null(strstr(ui_str_str(&lbl_sum->str).str, exp_sum));
     ux_test_check_state(test_loc_here());
 
@@ -127,10 +142,15 @@ static void t_drawers_map_grid_and_resize(void)
     drawers_pick_dropdown(test_loc_here(), ux_view_map, "map_snap_div", 1);
     expect_eq(m->grid.snap_div, map_snap_half);
 
-    // PPI, unit, cell scale, cell size 0.5", line style, Show Grid, color popover.
-    drawers_replace_input(ux_view_map, "map_ppi", "150");
-    ux_test_press_key(ev_key_return, ev_mods_nil);
+    // PPI chip & input, unit, cell scale, cell size 0.5", line style, Show Grid, color popover.
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_ppi_150");
     expect_eq(m->grid.ppi, 150U);
+
+    // Save as Preset from Map & Grid panel.
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_save_preset");
+    drawers_replace_input(ux_view_map, "map_preset_name", "Crypt Preset");
+    ux_test_click_elem(test_loc_here(), ux_view_map, "map_preset_save");
+    expect_not_null(map_preset_cfg_find_user_c(ux_editor_presets(), str_lit("Crypt Preset")));
 
     drawers_pick_dropdown(test_loc_here(), ux_view_map, "map_unit", 1); // m
     expect_eq(m->grid.unit, map_unit_m);
@@ -299,12 +319,18 @@ static void t_drawers_scene_levels_and_layers(void)
 
     ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lyr_inf");
     expect(isinf(map_layer_c(m, added_lyr, nullptr)->shadow_h));
+    ui_tree_node added_node = ui_tree_user(tree, added_lyr);
+    require(added_node != ui_tree_node_nil);
+    expect_str_eq(strbuf_cstr(&tree->nodes.v[added_node].meta), "\xe2\x88\x9e");
     struct ui_slider *sl_h = (struct ui_slider *) ui_layout_find_id(&sp->layout, str_lit("scene_lyr_h"));
     require_not_null(sl_h);
     expect(sl_h->w.disabled);
     ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lyr_inf");
     expect(!sl_h->w.disabled);
     expect(!isinf(map_layer_c(m, added_lyr, nullptr)->shadow_h));
+    added_node = ui_tree_user(tree, added_lyr);
+    require(added_node != ui_tree_node_nil);
+    expect_eq(tree->nodes.v[added_node].meta.len, 0U);
 
     drawers_pick_dropdown(test_loc_here(), ux_view_scene, "scene_lyr_slot", 1); // [1]
     expect_eq(map_layer_c(m, added_lyr, nullptr)->slot, 1U);
@@ -316,6 +342,27 @@ static void t_drawers_scene_levels_and_layers(void)
     expect(!al->visible);
     expect(al->locked);
     expect(!al->printable);
+
+    // Clicking the eyeball icon directly in the layers tree toggles visibility
+    // without changing the active layer selection.
+    struct rect tree_r = ux_elem_rect(ux_view_scene, str_lit("scene_tree"));
+    require(tree_r.w > 0 && tree_r.h > 0 && tree->nodes.len >= 3U);
+    size_t target_row = 1U;
+    if (tree->nodes.v[target_row].user == added_lyr) target_row = 2U;
+    map_id other_lyr = (map_id) tree->nodes.v[target_row].user;
+    expect_ne(other_lyr, added_lyr);
+    bool other_vis0 = map_layer_c(m, other_lyr, nullptr)->visible;
+    unit eye_x = tree_r.x + tree->s->pad.w + ui_gap_md + ui_icon_sm + ui_gap_sm + ui_icon_sm / 2;
+    unit eye_y = tree_r.y + tree->s->pad.h + (unit) target_row * tree->row_h + tree->row_h / 2 - tree->scroll.y.off;
+    drawers_click_pos(make_pos(eye_x, eye_y));
+    expect_eq(lvl->active_layer, added_lyr);
+    expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, (bool) !other_vis0);
+    expect_eq(tree->nodes.v[target_row].icon, other_vis0 ? icon_eye_off : icon_eye);
+    expect_eq(tree->nodes.v[target_row].icon_muted, other_vis0);
+    drawers_click_pos(make_pos(eye_x, eye_y));
+    expect_eq(lvl->active_layer, added_lyr);
+    expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, other_vis0);
+    expect_eq(tree->nodes.v[target_row].icon, other_vis0 ? icon_eye : icon_eye_off);
 
     ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lyr_del");
     expect_eq(lvl->layers.len, lyr_n0);
@@ -506,15 +553,6 @@ static void t_drawers_headless_render_smoke(void)
 // regression tests (Pass-1b)
 // -----------------------------------------------------------------------------
 
-static void drawers_click_pos(struct pos p)
-{
-    ev_inject_mouse(p, true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
-}
-
 static void t_drawers_map_regressions(void)
 {
     ux_test_begin();
@@ -522,7 +560,9 @@ static void t_drawers_map_regressions(void)
 
     ux_test_press_key('m', ev_mods_nil);
     engine_step();
-    ux_test_click_elem(test_loc_here(), ux_view_map, "panel");
+    struct rect map_pr = ux_elem_rect(ux_view_map, str_lit("panel"));
+    require(expect_gt(map_pr.w, 0));
+    drawers_click_pos(make_pos(map_pr.x + 16, map_pr.y + 12));
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
     struct map *m = ux_editor_map();
@@ -636,7 +676,9 @@ static void t_drawers_map_regressions(void)
     ux_test_press_key(ev_key_return, ev_mods_nil);
     drawers_replace_input(ux_view_map, "map_cell_in", "0.01");
     ux_test_press_key(ev_key_return, ev_mods_nil);
-    drawers_replace_input(ux_view_map, "map_d_left", "-19");
+    char crop_to_one[16] = {0};
+    snprintf(crop_to_one, sizeof(crop_to_one), "-%u", m->grid.w - 1U);
+    drawers_replace_input(ux_view_map, "map_d_left", crop_to_one);
     expect(btn_apply->w.disabled);
     expect_not_null(strstr(ui_str_str(&lbl_prev->str).str, "< 1"));
 
@@ -729,6 +771,15 @@ static void t_drawers_scene_regressions(void)
     expect_str_eq(strbuf_cstr(&lyr_in->buf),
             strbuf_cstr(&map_layer_c(m, lvl->active_layer, nullptr)->name));
 
+    // 5. Editing scene_lyr_name then clicking scene_lvl_add commits the rename
+    //    on the original level instead of silently reverting it.
+    map_id orig_lvl_id = m->active_level;
+    map_id orig_lyr_id = map_active_level_c(m)->active_layer;
+    drawers_replace_input(ux_view_scene, "scene_lyr_name", "KeepName");
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_add");
+    expect_ne(m->active_level, orig_lvl_id);
+    expect_str_eq(strbuf_cstr(&map_layer_c(m, orig_lyr_id, nullptr)->name), "KeepName");
+
     ux_test_end();
 }
 
@@ -812,6 +863,201 @@ static void t_drawers_history_deep_and_menu(void)
     ux_test_end();
 }
 
+static void t_drawers_scene_floor_audition(void)
+{
+    ux_test_begin();
+    locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
+    assets_test_fixture_build(&f);
+
+    // Add a second floor texture so we can audition & arrow-step between two floors.
+    locus_cleanup(image_buf_free) struct image_buf png_wood =
+            assets_test_encode_png(128, 128, make_rgba(140, 100, 70, 255));
+    require(png_wood.data != nullptr);
+    assets_test_write_img(test_loc_here(), strbuf_str(&f.root_main),
+            "textures/terrain/wood_floor.png", &png_wood);
+    assets_test_inject_fixture(&f, nullptr);
+    engine_step();
+
+    ux_test_press_key('y', ev_mods_nil);
+    engine_step();
+    expect_eq(ux_slot(ux_slot_left), ux_view_scene);
+
+    struct map *m = ux_editor_map();
+    struct hist_tree *h = ux_editor_hist();
+    require_not_null(m);
+    require_not_null(h);
+    map_id lvl1 = m->active_level;
+    size_t h0 = hist_count(h);
+
+    // 1. Start picking on a Transparent level: amber pick banner visible, Apply disabled.
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    expect_eq(ux_editor_picking_level_bg(), lvl1);
+    expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    expect(ux_assets_is_picking());
+    expect(ui_scope_is_active(ux_scope_editor_pick));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_pick_target"))));
+    struct ui_button *apply_btn = (struct ui_button *) drawers_widget(ux_view_assets, "assets_pick_apply");
+    struct ux_asset_slot *slot = (struct ux_asset_slot *) drawers_widget(ux_view_scene, "scene_lvl_bg_pick");
+    require_not_null(apply_btn);
+    require_not_null(slot);
+    expect(apply_btn->w.disabled);
+    expect_eq(slot->mode, ux_asset_slot_picking);
+
+    // 2. Single-click tile 0: previews live WITHOUT closing Assets or mutating map/history.
+    struct ui_tile_grid *agrid = (struct ui_tile_grid *) drawers_widget(ux_view_assets, "assets_grid");
+    require_not_null(agrid);
+    require(expect_ge(agrid->count, 2U));
+    struct rect tile0 = ui_tile_grid_tile_rect(agrid, 0);
+    drawers_click_pos(make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2));
+
+    expect_eq(ux_editor_picking_level_bg(), lvl1);
+    expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    expect(!apply_btn->w.disabled);
+    expect(strbuf_empty(&map_level_c(m, lvl1)->bg.asset.uri));
+    expect_eq(hist_count(h), h0);
+
+    struct ux_level_bg_preview prev = {0};
+    expect(ux_editor_level_bg_preview(lvl1, &prev));
+    expect(prev.has_asset);
+    asset_id first_id = prev.asset_id;
+    expect_ne(first_id, asset_id_nil);
+
+    // Scale/Tint controls appear live on a Transparent level while auditioning.
+    expect(!rect_is_nil(ux_elem_rect(ux_view_scene, str_lit("scene_lvl_bg_scale"))));
+    expect(!rect_is_nil(ux_elem_rect(ux_view_scene, str_lit("scene_lvl_bg_tint"))));
+    expect(rect_is_nil(ux_elem_rect(ux_view_scene, str_lit("scene_lvl_blur_below"))));
+
+    // Floating hover preview popover is suppressed while auditioning, tooltip is set instead.
+    ev_inject_mouse(make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2), true);
+    engine_step();
+    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("preview_popover"))));
+    expect(ui_tooltip_active());
+
+    // 3. Arrow key steps to the second floor and updates preview live.
+    ux_test_press_key(ev_key_right, ev_mods_nil);
+    expect(ux_editor_level_bg_preview(lvl1, &prev));
+    expect_ne(prev.asset_id, first_id);
+    asset_id second_id = prev.asset_id;
+
+    // 4. Draft Scale edit updates preview WITHOUT mutating map or history.
+    struct rect sc_r = ux_elem_rect(ux_view_scene, str_lit("scene_lvl_bg_scale"));
+    ev_inject_mouse(make_pos(sc_r.x + 8, sc_r.y + sc_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(sc_r.x + sc_r.w - 8, sc_r.y + sc_r.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(ux_editor_level_bg_preview(lvl1, &prev));
+    expect_gt(prev.scale, 1.0);
+    expect_near(map_level_c(m, lvl1)->bg.scale, 1.0, 1e-6);
+    expect_eq(hist_count(h), h0);
+
+    // 5. Esc in Assets search blurs search first; second Esc cancels & reverts cleanly.
+    ux_test_click_elem(test_loc_here(), ux_view_assets, "assets_search");
+    expect(ui_focus_is_text_input());
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_focus_is_text_input());
+    expect_eq(ux_editor_picking_level_bg(), lvl1);
+
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(ux_editor_picking_level_bg(), map_id_nil);
+    expect(!ux_assets_is_picking());
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    expect(strbuf_empty(&map_level_c(m, lvl1)->bg.asset.uri));
+    expect_near(map_level_c(m, lvl1)->bg.scale, 1.0, 1e-6);
+    expect_eq(hist_count(h), h0);
+    expect_eq(slot->mode, ux_asset_slot_idle);
+
+    // 6. Audition + draft scale + click Apply commits floor & scale as 1 single undo step.
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    tile0 = ui_tile_grid_tile_rect(agrid, 0);
+    drawers_click_pos(make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2));
+    sc_r = ux_elem_rect(ux_view_scene, str_lit("scene_lvl_bg_scale"));
+    ev_inject_mouse(make_pos(sc_r.x + 8, sc_r.y + sc_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(sc_r.x + sc_r.w - 8, sc_r.y + sc_r.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    ux_test_click_elem(test_loc_here(), ux_view_assets, "assets_pick_apply");
+    expect_eq(ux_editor_picking_level_bg(), map_id_nil);
+    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    expect(!strbuf_empty(&map_level_c(m, lvl1)->bg.asset.uri));
+    expect_gt(map_level_c(m, lvl1)->bg.scale, 1.0);
+    expect_eq(hist_count(h), h0 + 1U);
+
+    // Ctrl+Z undoes BOTH floor and scale in 1 step; Ctrl+Y restores both.
+    ux_test_press_key('z', ev_mods_ctrl);
+    engine_step();
+    expect(strbuf_empty(&map_level_c(m, lvl1)->bg.asset.uri));
+    expect_near(map_level_c(m, lvl1)->bg.scale, 1.0, 1e-6);
+    ux_test_press_key('y', ev_mods_ctrl);
+    engine_step();
+    expect(!strbuf_empty(&map_level_c(m, lvl1)->bg.asset.uri));
+    expect_gt(map_level_c(m, lvl1)->bg.scale, 1.0);
+
+    // 7. Re-picking pre-selects current floor; implicit exits (Cancel, X, tool switch) revert.
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    expect_eq(ui_tile_grid_selected(agrid), first_id);
+    struct rect tile1 = ui_tile_grid_tile_rect(agrid, 1);
+    drawers_click_pos(make_pos(tile1.x + tile1.w / 2, tile1.y + tile1.h / 2));
+    expect(ux_editor_level_bg_preview(lvl1, &prev));
+    expect_eq(prev.asset_id, second_id);
+
+    // Switching to Brush tool (B) reverts unconfirmed pick and switches Assets to "brush" context.
+    ux_test_press_key('b', ev_mods_nil);
+    engine_step();
+    expect_eq(ux_editor_picking_level_bg(), map_id_nil);
+    expect(!ux_assets_is_picking());
+    expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    expect_str_eq(ux_assets_context().str, "brush");
+    expect_eq(assets_uri_id(strbuf_str(&map_level_c(m, lvl1)->bg.asset.uri)), first_id);
+
+    // 8. Clicking Cancel while on Brush restores Assets back to Brush context (stays open!).
+    ux_test_press_key('y', ev_mods_nil);
+    engine_step();
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    expect_str_eq(ux_assets_context().str, "level_bg");
+    ux_test_click_elem(test_loc_here(), ux_view_assets, "assets_pick_cancel");
+    expect_eq(ux_editor_picking_level_bg(), map_id_nil);
+    expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    expect_str_eq(ux_assets_context().str, "brush");
+
+    // 9. Enter on unfocused canvas applies the previewed floor.
+    ux_test_press_key('v', ev_mods_nil);
+    ux_test_press_key('y', ev_mods_nil);
+    engine_step();
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    tile1 = ui_tile_grid_tile_rect(agrid, 1);
+    drawers_click_pos(make_pos(tile1.x + tile1.w / 2, tile1.y + tile1.h / 2));
+    ux_test_click_elem(test_loc_here(), ux_view_editor, "canvas");
+    ux_test_press_key(ev_key_return, ev_mods_nil);
+    expect_eq(ux_editor_picking_level_bg(), map_id_nil);
+    expect_eq(assets_uri_id(strbuf_str(&map_level_c(m, lvl1)->bg.asset.uri)), second_id);
+
+    // 10. Double-click on a tile commits directly; Clear (x) during pick cancels & clears floor.
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    tile0 = ui_tile_grid_tile_rect(agrid, 0);
+    struct pos t0_mid = make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2);
+    drawers_click_pos(t0_mid);
+    drawers_click_pos(t0_mid);
+    expect_eq(ux_editor_picking_level_bg(), map_id_nil);
+    expect_eq(assets_uri_id(strbuf_str(&map_level_c(m, lvl1)->bg.asset.uri)), first_id);
+
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_pick");
+    expect(ux_assets_is_picking());
+    ux_test_click_elem(test_loc_here(), ux_view_scene, "scene_lvl_bg_clear");
+    expect_eq(ux_editor_picking_level_bg(), map_id_nil);
+    expect(!ux_assets_is_picking());
+    expect(strbuf_empty(&map_level_c(m, lvl1)->bg.asset.uri));
+
+    ux_test_check_state(test_loc_here());
+    ux_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -820,6 +1066,7 @@ static void t_drawers_history_deep_and_menu(void)
 static const struct test_case drawers_tests[] = {
     test_case(drawers_map_grid_and_resize),
     test_case(drawers_scene_levels_and_layers),
+    test_case(drawers_scene_floor_audition),
     test_case(drawers_history_branching_and_bookmarks),
     test_case(drawers_headless_render_smoke),
     test_case(drawers_map_regressions),

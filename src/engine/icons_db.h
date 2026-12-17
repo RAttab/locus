@@ -69,6 +69,7 @@ enum icon_id : uint16_t
     icon_rotate,
     icon_flip_h,
     icon_flip_v,
+    icon_swap,
     icon_polygon,
     icon_rect,
     icon_circle,
@@ -100,6 +101,13 @@ enum icon_id : uint16_t
     icon_link,
     icon_refresh,
     icon_tag,
+    icon_mouse_left,
+    icon_mouse_right,
+    icon_mouse_wheel,
+    icon_key_arrows,
+    icon_key_enter,
+    icon_key_space,
+    icon_key_shift,
     icon_len,
 };
 

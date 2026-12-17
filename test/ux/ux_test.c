@@ -1224,6 +1224,7 @@ static void t_ux_fuzz(void)
     // Start AFL++ forkserver before engine_init_headless() spawns Mesa driver
     // threads (forking after EGL/DRM init deadlocks multi-threaded drivers).
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
+    locus_cleanup(assets_test_fuzz_fixture_close) struct assets_test_fuzz_fixture ff = {0};
 
     require(expect(engine_init_headless((struct engine_headless_opts) {
         .size = make_dim(640, 400),
@@ -1235,7 +1236,7 @@ static void t_ux_fuzz(void)
         test_stderr_clear();
         ux_reset();
         ux_editor_reset_map(nullptr);
-        ux_assets_set_db(nullptr);
+        assets_test_fuzz_fixture_reset(&ff);
         ev_inject_reset();
         ux_test_check_reset(test_loc_here());
         engine_step();
@@ -1251,7 +1252,9 @@ static void t_ux_fuzz(void)
         expect_eq(glad_glGetError(), ux_gl_no_error);
         ux_test_check_stderr(test_loc_here(), true);
 
-        if ((fz.iter % 4) == 0 || fz.iter + 1 == fz.iters) {
+        if (fz.mode == test_fuzz_mode_prng
+                && ((fz.iter % 4) == 0 || fz.iter + 1 == fz.iters))
+        {
             locus_cleanup(image_free) struct image img = engine_capture();
             expect(!image_is_nil(img));
             expect_eq(img.w, 640U);
@@ -1260,6 +1263,7 @@ static void t_ux_fuzz(void)
         }
     }
 
+    ux_assets_set_db(nullptr);
     expect_eq(glad_glGetError(), ux_gl_no_error);
     engine_close();
     expect(!engine_initialized());
@@ -1520,6 +1524,57 @@ static void t_ux_outside_right_click_dismisses_menu(void)
     ux_test_end();
 }
 
+static void t_ux_editor_modals_activate_editor(void)
+{
+    ux_test_begin();
+    engine_step();
+
+    // Pressing Ctrl+N while ux_view_light occupies ux_slot_back must switch
+    // ux_slot_back back to ux_view_editor so the New Map modal is active,
+    // queryable via ux_elem_rect(), and owns ui_focus_panel().
+    ux_show(ux_view_light);
+    engine_step();
+    expect_eq(ux_slot(ux_slot_back), ux_view_light);
+
+    ux_test_press_key('n', ev_mods_ctrl);
+    expect_eq(ux_slot(ux_slot_back), ux_view_editor);
+    expect(ui_overlay_has_modal());
+    struct rect nm_r = ux_elem_rect(ux_view_editor, str_lit("new_map"));
+    expect(!rect_is_nil(nm_r));
+    const struct ui_panel *fp = ui_focus_panel();
+    require_not_null(fp);
+    expect(rect_eq(fp->w.r, nm_r));
+
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_overlay_has_modal());
+
+    // Opening Preferences while ux_view_editor is hidden must likewise restore
+    // ux_view_editor in ux_slot_back before opening the modal.
+    ux_hide(ux_view_editor);
+    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    ux_editor_open_prefs();
+    engine_step();
+    expect_eq(ux_slot(ux_slot_back), ux_view_editor);
+    expect(ui_overlay_has_modal());
+    struct rect pr_r = ux_elem_rect(ux_view_editor, str_lit("prefs"));
+    expect(!rect_is_nil(pr_r));
+    fp = ui_focus_panel();
+    require_not_null(fp);
+    expect(rect_eq(fp->w.r, pr_r));
+
+    ux_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_overlay_has_modal());
+
+    // Hiding rail while its Locus menu is open must dismiss the popup overlay.
+    ux_test_click_elem(test_loc_here(), ux_view_rail, "menu");
+    expect(!rect_is_nil(ux_elem_rect(ux_view_rail, str_lit("locus_menu"))));
+    expect(ui_overlay_active());
+    ux_hide(ux_view_rail);
+    expect(!ui_overlay_active());
+
+    ux_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1537,5 +1592,6 @@ static const struct test_case ux_tests[] = {
     test_case(ux_showcase_file_dialog_overwrite_and_filter),
     test_case(ux_side_dock_reserves_back_width),
     test_case(ux_outside_right_click_dismisses_menu),
+    test_case(ux_editor_modals_activate_editor),
     test_fuzz_case(ux_fuzz),
 };

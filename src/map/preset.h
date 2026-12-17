@@ -1,0 +1,216 @@
+/* preset.h
+   Rémi Attab (remi.attab@gmail.com), 15 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+
+// -----------------------------------------------------------------------------
+// constants & enums
+// -----------------------------------------------------------------------------
+
+constexpr double map_mm_per_in = 25.4;
+constexpr size_t map_max_user_presets = 64;
+
+enum map_size_mode : uint8_t
+{
+    map_size_grid = 0,
+    map_size_print,
+    map_size_mode_len,
+};
+static_assert(sizeof(enum map_size_mode) == 1);
+
+enum map_unit_system : uint8_t
+{
+    map_units_imperial = 0,
+    map_units_metric,
+    map_unit_system_len,
+};
+static_assert(sizeof(enum map_unit_system) == 1);
+
+enum map_paper_unit : uint8_t
+{
+    map_paper_in = 0,
+    map_paper_mm,
+    map_paper_unit_len,
+};
+static_assert(sizeof(enum map_paper_unit) == 1);
+
+enum map_paper_id : uint8_t
+{
+    map_paper_custom = 0,
+    map_paper_a4,
+    map_paper_a3,
+    map_paper_a2,
+    map_paper_a1,
+    map_paper_letter,
+    map_paper_tabloid,
+    map_paper_ansi_c,
+    map_paper_ansi_d,
+    map_paper_ansi_e,
+    map_paper_len,
+};
+static_assert(sizeof(enum map_paper_id) == 1);
+
+enum map_preset_id : uint8_t
+{
+    map_preset_nil = 0,
+    map_preset_a4,          // 8x11  @ 300 PPI
+    map_preset_a3,          // 11x16 @ 300 PPI
+    map_preset_a2,          // 16x23 @ 300 PPI
+    map_preset_a1,          // 23x33 @ 300 PPI
+    map_preset_letter,      // 8x10  @ 300 PPI
+    map_preset_tabloid,     // 11x17 @ 300 PPI
+    map_preset_ansi_c,      // 18x24 @ 300 PPI
+    map_preset_ansi_d,      // 24x36 @ 300 PPI
+    map_preset_ansi_e,      // 36x48 @ 300 PPI
+    map_preset_vtt_small,   // 20x20 @ 70 PPI
+    map_preset_vtt_medium,  // 30x30 @ 100 PPI
+    map_preset_vtt_large,   // 40x40 @ 140 PPI
+    map_preset_vtt_dungeon, // 48x32 @ 100 PPI
+    map_preset_len,
+};
+static_assert(sizeof(enum map_preset_id) == 1);
+
+constexpr enum map_preset_id map_preset_default_id = map_preset_ansi_d;
+constexpr enum map_preset_id map_preset_default_metric_id = map_preset_a1;
+
+static inline enum map_preset_id map_preset_default_for(enum map_unit_system sys)
+{
+    return (sys == map_units_metric) ? map_preset_default_metric_id : map_preset_default_id;
+}
+
+
+// -----------------------------------------------------------------------------
+// paper catalog & built-in presets
+// -----------------------------------------------------------------------------
+
+struct map_paper
+{
+    enum map_paper_id id;
+    struct str key;
+    struct str label;
+    enum map_paper_unit unit;
+    double w_in, h_in; // Portrait canonical dimensions in inches
+};
+
+struct map_preset
+{
+    enum map_preset_id id;
+    struct str key;
+    struct str label;
+    enum map_size_mode mode;
+    enum map_paper_id paper;
+    double margin_in;
+    uint32_t w, h;
+    uint32_t ppi;
+};
+
+size_t map_paper_count(void);
+const struct map_paper *map_paper_get(enum map_paper_id);
+const struct map_paper *map_paper_at(size_t ix);
+const struct map_paper *map_paper_find(struct str key);
+[[nodiscard]] bool map_paper_fit_cells(
+        double paper_w_in, double paper_h_in, double margin_in, double cell_in,
+        uint32_t *out_w, uint32_t *out_h);
+
+size_t map_preset_count(void);
+const struct map_preset *map_preset_get(enum map_preset_id);
+const struct map_preset *map_preset_at(size_t ix);
+const struct map_preset *map_preset_find(struct str key);
+const struct map_preset *map_preset_find_any(struct str name_or_key);
+[[nodiscard]] struct map_grid map_grid_from_preset(enum map_preset_id);
+
+struct str map_unit_system_str(enum map_unit_system);
+enum map_unit_system map_unit_system_parse(struct str);
+struct str map_size_mode_str(enum map_size_mode);
+enum map_size_mode map_size_mode_parse(struct str);
+struct str map_paper_unit_str(enum map_paper_unit);
+enum map_paper_unit map_paper_unit_parse(struct str);
+struct str map_paper_str(enum map_paper_id);
+enum map_paper_id map_paper_parse(struct str);
+
+
+// -----------------------------------------------------------------------------
+// user presets & ~/.locus/locus.cfg (map-presets ...) persistence
+// -----------------------------------------------------------------------------
+
+struct map_preset_def
+{
+    struct strbuf name;
+    enum map_size_mode mode;
+    uint32_t w, h;
+    enum map_paper_id paper;
+    enum map_paper_unit paper_unit;
+    double paper_w_in, paper_h_in;
+    double margin_in;
+    enum map_grid_kind kind;
+    enum map_unit unit;
+    double cell_scale;
+    double cell_in;
+    uint32_t ppi;
+    bool builtin;
+};
+typedef arr(struct map_preset_def) map_preset_def_arr;
+
+struct map_preset_cfg
+{
+    enum map_unit_system units; // Preferred physical/world unit system (Imperial or Metric)
+    struct strbuf default_name; // Matches a user preset name or built-in label/key
+    map_preset_def_arr user;    // User-created presets (builtin == false)
+};
+
+static inline enum map_paper_unit map_unit_system_paper_unit(enum map_unit_system sys)
+{
+    return (sys == map_units_metric) ? map_paper_mm : map_paper_in;
+}
+
+static inline enum map_unit map_unit_system_world_unit(enum map_unit_system sys)
+{
+    return (sys == map_units_metric) ? map_unit_m : map_unit_ft;
+}
+
+static inline double map_unit_system_cell_scale(enum map_unit_system sys)
+{
+    return (sys == map_units_metric) ? 1.5 : map_grid_default_cell_scale;
+}
+
+static inline double map_unit_system_cell_in(enum map_unit_system sys)
+{
+    return (sys == map_units_metric) ? (25.0 / map_mm_per_in) : map_grid_default_cell_in;
+}
+
+void map_preset_def_free(struct map_preset_def *);
+void map_preset_def_arr_free(map_preset_def_arr *);
+[[nodiscard]] struct map_preset_def map_preset_def_clone(const struct map_preset_def *);
+[[nodiscard]] struct map_preset_def map_preset_def_from_builtin(
+        enum map_preset_id, enum map_unit_system);
+[[nodiscard]] struct map_preset_def map_preset_def_from_grid(
+        struct str name, const struct map_grid *, enum map_size_mode);
+[[nodiscard]] bool map_preset_def_valid(
+        const struct map_preset_def *, struct map_grid *grid_out);
+[[nodiscard]] bool map_preset_def_eq(
+        const struct map_preset_def *a, const struct map_preset_def *b);
+[[nodiscard]] struct map_grid map_grid_from_preset_def(const struct map_preset_def *);
+[[nodiscard]] bool map_preset_is_builtin_name(struct str name);
+
+void map_preset_cfg_free(struct map_preset_cfg *);
+void map_preset_cfg_copy(struct map_preset_cfg *dst, const struct map_preset_cfg *src);
+void map_preset_cfg_default(struct map_preset_cfg *out);
+[[nodiscard]] struct map_preset_def *map_preset_cfg_find_user(
+        struct map_preset_cfg *, struct str name);
+[[nodiscard]] const struct map_preset_def *map_preset_cfg_find_user_c(
+        const struct map_preset_cfg *, struct str name);
+[[nodiscard]] struct map_preset_def map_preset_cfg_resolve_default(
+        const struct map_preset_cfg *);
+[[nodiscard]] bool map_preset_cfg_upsert(
+        struct map_preset_cfg *, const struct map_preset_def *);
+[[nodiscard]] bool map_preset_cfg_remove(struct map_preset_cfg *, struct str name);
+
+[[nodiscard]] bool map_preset_cfg_load(struct map_preset_cfg *out, struct str path);
+[[nodiscard]] bool map_preset_cfg_load_mem(
+        struct map_preset_cfg *out, struct str name, struct str src);
+[[nodiscard]] bool map_preset_cfg_save(const struct map_preset_cfg *, struct str path);
+[[nodiscard]] bool map_preset_cfg_save_mem(
+        const struct map_preset_cfg *, struct strbuf *out);

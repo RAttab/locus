@@ -13,6 +13,39 @@ static unit ui_tree_toggle_w(void)
     return ui_icon_sm + ui_gap_sm;
 }
 
+static bool ui_tree_has_icon_right(const struct ui_tree *tree)
+{
+    for (size_t i = 0; i < tree->nodes.len; ++i) {
+        if (icon_valid(tree->nodes.v[i].icon_right)) return true;
+    }
+    return false;
+}
+
+static struct rect ui_tree_icon_rect(
+        const struct ui_tree *tree,
+        const struct ui_tree_node *node,
+        struct rect row_r,
+        bool reserve_icon_right)
+{
+    if (!icon_valid(node->icon)) return rect_nil();
+    unit icon_px = ui_widget_row_icon_px(row_r.h);
+    if (icon_px <= 0) return rect_nil();
+
+    unit x = row_r.x + ui_gap_md + (unit) node->depth * tree->s->indent + ui_tree_toggle_w();
+    unit right_x = row_r.x + row_r.w - ui_gap_md;
+    unit icon_rx = 0;
+    if ((icon_valid(node->icon_right) || reserve_icon_right) &&
+        ui_widget_row_right_icon_x(row_r, ui_gap_md, x, icon_px, &icon_rx))
+    {
+        right_x = icon_rx - ui_gap_sm;
+    }
+    if (x + icon_px > right_x) return rect_nil();
+
+    unit pad_l = node->leaf ? ui_gap_xs : 0;
+    unit pad_r = ui_gap_xs;
+    return make_rect(x - pad_l, row_r.y, icon_px + pad_l + pad_r, row_r.h);
+}
+
 static ui_tree_node ui_tree_next(const struct ui_tree *tree, ui_tree_node index)
 {
     if (index >= tree->nodes.len) return ui_tree_node_nil;
@@ -88,6 +121,7 @@ static struct dim ui_tree_intrinsic(const struct ui_tree *tree)
         unit w = pad_x * 2 + (unit) n->depth * tree->s->indent + toggle_w;
         if (icon_valid(n->icon)) w += icon_sz + ui_gap_sm;
         if (n->str.len) w += font_measure(tree->s->idle.font, strbuf_str(&n->str)).w;
+        if (n->meta.len) w += font_measure(ui_st.font.mono_sm, strbuf_str(&n->meta)).w + ui_gap_md;
         if (icon_valid(n->icon_right)) w += icon_sz + ui_gap_sm;
         max_w = locus_max(max_w, w);
     }
@@ -166,8 +200,10 @@ void ui_tree_free(struct ui_tree *tree)
     ui_widget_free(&tree->w);
     ui_scroll_free(&tree->scroll);
 
-    for (size_t i = 0; i < tree->nodes.cap; ++i)
+    for (size_t i = 0; i < tree->nodes.cap; ++i) {
         strbuf_free(&tree->nodes.v[i].str);
+        strbuf_free(&tree->nodes.v[i].meta);
+    }
 
     arr_free(&tree->nodes);
     hset_free(tree->open);
@@ -237,6 +273,12 @@ uint64_t ui_tree_selected(const struct ui_tree *tree)
     return tree->selected;
 }
 
+uint64_t ui_tree_icon_id(const struct ui_tree *tree)
+{
+    assert(tree);
+    return tree->icon_id;
+}
+
 bool ui_tree_activated(const struct ui_tree *tree)
 {
     assert(tree);
@@ -246,8 +288,10 @@ bool ui_tree_activated(const struct ui_tree *tree)
 void ui_tree_clear(struct ui_tree *tree)
 {
     assert(tree);
-    for (size_t i = 0; i < tree->nodes.len; ++i)
+    for (size_t i = 0; i < tree->nodes.len; ++i) {
         strbuf_clear(&tree->nodes.v[i].str);
+        strbuf_clear(&tree->nodes.v[i].meta);
+    }
     arr_clear(&tree->nodes);
     ui_widget_dirty(tree);
 }
@@ -269,15 +313,20 @@ struct strbuf *ui_tree_add_opts(
     struct ui_tree_node *node = arr_add(&tree->nodes);
     node->leaf = true;
     node->open = hset_test(tree->open, user);
+    node->icon_clickable = opts.icon_clickable;
+    node->icon_muted = opts.icon_muted;
     node->depth = 0;
     node->icon = opts.icon;
     node->icon_right = opts.icon_right;
     node->user = user;
     node->parent = parent;
     strbuf_clear(&node->str);
+    strbuf_clear(&node->meta);
+    if (opts.meta && *opts.meta) strbuf_set_cstr(&node->meta, opts.meta);
 
     if (parent != ui_tree_node_nil) {
         struct ui_tree_node *parent_node = &tree->nodes.v[parent];
+        assert(parent_node->depth < UINT8_MAX);
         parent_node->leaf = false;
         node->depth = parent_node->depth + 1;
     }
@@ -304,7 +353,8 @@ static uint64_t ui_tree_click_row(
     unit rel_y = (cursor.y - vp.y) + tree->scroll.y.off;
     if (rel_y < 0) return 0;
 
-    ui_tree_node index = ui_tree_row(tree, (size_t) (rel_y / tree->row_h));
+    size_t row_ix = (size_t) (rel_y / tree->row_h);
+    ui_tree_node index = ui_tree_row(tree, row_ix);
     if (index == ui_tree_node_nil) return 0;
 
     struct ui_tree_node *node = &tree->nodes.v[index];
@@ -319,6 +369,17 @@ static uint64_t ui_tree_click_row(
     }
 
     if (!node->user) return 0;
+
+    if (node->icon_clickable) {
+        struct rect row_r = make_rect(
+                vp.x, vp.y + (unit) row_ix * tree->row_h - tree->scroll.y.off,
+                vp.w, tree->row_h);
+        bool reserve_right = ui_tree_has_icon_right(tree);
+        if (rect_contains(ui_tree_icon_rect(tree, node, row_r, reserve_right), cursor)) {
+            tree->icon_id = node->user;
+            return 0;
+        }
+    }
 
     tree->selected = node->user;
     hset_clear(tree->path);
@@ -470,6 +531,7 @@ uint64_t ui_tree_event(struct ui_tree *tree)
 {
     assert(tree);
     tree->activated = false;
+    tree->icon_id = 0;
     if (!ui_widget_active(tree)) return 0;
 
     ui_tree_sync_scroll(tree);
@@ -502,7 +564,8 @@ static void ui_tree_render_row(
         const struct ui_tree_node *node,
         struct rect row_r,
         bool selected,
-        bool hover)
+        bool hover,
+        bool reserve_icon_right)
 {
     struct font_spec font = tree->s->idle.font;
     struct rgba fg = tree->s->idle.fg;
@@ -524,6 +587,12 @@ static void ui_tree_render_row(
         bg = tree->s->hover.bg;
     }
 
+    bool icon_hover = hover && node->icon_clickable &&
+        rect_contains(ui_tree_icon_rect(tree, node, row_r, reserve_icon_right), ev_mouse_pos());
+    struct rgba icon_tint = icon_hover
+        ? ui_st.accent.fg
+        : (node->icon_muted ? ui_st.fg.muted : fg);
+
     unit x = row_r.x + ui_gap_md + (unit) node->depth * tree->s->indent;
     ui_widget_render_row(layer_bg, layer_fg, (struct ui_row_render_opts) {
         .row = row_r,
@@ -535,9 +604,13 @@ static void ui_tree_render_row(
         .text_x = x + ui_tree_toggle_w(),
         .icon = node->icon,
         .icon_right = node->icon_right,
-        .icon_tint = fg,
+        .icon_tint = icon_tint,
         .icon_right_tint = fg,
+        .reserve_icon_right = reserve_icon_right,
         .text = strbuf_str(&node->str),
+        .text_right = strbuf_str(&node->meta),
+        .text_right_font = ui_st.font.mono_sm,
+        .text_right_fg = ui_st.fg.muted,
     });
 
     unit icon_sz = ui_widget_row_icon_px(row_r.h);
@@ -569,6 +642,8 @@ void ui_tree_render(struct ui_tree *tree)
 
     struct rect vp = ui_scroll_viewport(&tree->scroll);
     if (vp.w > 0 && vp.h > 0 && tree->nodes.len) {
+        bool has_icon_right = ui_tree_has_icon_right(tree);
+
         bool tree_hover = ui_widget_hover(tree) && ev_mouse_in(vp);
         size_t first = (size_t) (tree->scroll.y.off / tree->row_h);
         unit y0 = vp.y - (tree->scroll.y.off % tree->row_h);
@@ -581,7 +656,9 @@ void ui_tree_render(struct ui_tree *tree)
             bool selected = hset_test(tree->path, index + 1);
             bool row_hover = tree_hover && ev_mouse_in(row_r);
 
-            ui_tree_render_row(tree, layer_bg, layer_fg, node, row_r, selected, row_hover);
+            ui_tree_render_row(
+                    tree, layer_bg, layer_fg, node, row_r,
+                    selected, row_hover, has_icon_right);
             y0 += tree->row_h;
             index = ui_tree_next(tree, index);
         }

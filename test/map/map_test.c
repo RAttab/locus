@@ -278,164 +278,235 @@ static void t_map_default_layers_cfg(void)
     expect(loaded.v[0].shadow_h == 0.0 && !signbit(loaded.v[0].shadow_h));
 }
 
-static void t_map_defaults_cfg(void)
+static void t_map_preset_cfg(void)
 {
-    struct map_defaults_cfg def = map_defaults_cfg_default();
-    expect_eq(def.kind, map_grid_square);
-    expect_eq(def.unit, map_unit_ft);
-    expect_near(def.cell_scale, map_grid_default_cell_scale, 0.0);
-    expect_near(def.cell_in, map_grid_default_cell_in, 0.0);
-    expect_eq(def.ppi, map_grid_default_ppi);
+    // Paper catalog & fit-cells math (ISO mm, US in, margins, half-scale, invalid bounds).
+    expect_eq(map_paper_count(), (size_t) (map_paper_len - 1));
+    const struct map_paper *a4 = map_paper_get(map_paper_a4);
+    const struct map_paper *letter = map_paper_find(str_lit("letter"));
+    require_not_null(a4);
+    require_not_null(letter);
+    expect_eq(a4->unit, map_paper_mm);
+    expect_eq(letter->unit, map_paper_in);
 
-    struct map_grid dg = map_grid_from_defaults(&def);
-    expect(map_grid_valid(&dg));
-    expect_eq(dg.kind, def.kind);
-    expect_eq(dg.unit, def.unit);
-    expect_near(dg.cell_scale, def.cell_scale, 0.0);
-    expect_near(dg.cell_in, def.cell_in, 0.0);
-    expect_eq(dg.ppi, def.ppi);
+    uint32_t cw = 0, ch = 0;
+    expect(map_paper_fit_cells(a4->w_in, a4->h_in, 0.0, 1.0, &cw, &ch));
+    expect_eq(cw, 8U);
+    expect_eq(ch, 11U);
+    expect(map_paper_fit_cells(letter->w_in, letter->h_in, 0.25, 1.0, &cw, &ch));
+    expect_eq(cw, 8U);
+    expect_eq(ch, 10U);
+    expect(map_paper_fit_cells(24.0, 36.0, 0.0, 0.5, &cw, &ch));
+    expect_eq(cw, 48U);
+    expect_eq(ch, 72U);
 
-    // Memory round-trip with custom values.
-    struct map_defaults_cfg custom = {
+    // Negative fit-cells: margin swallows paper, negative margin, zero cell, exceeds max_dim.
+    expect(!map_paper_fit_cells(8.5, 11.0, 4.25, 1.0, &cw, &ch));
+    expect(!map_paper_fit_cells(8.5, 11.0, -0.1, 1.0, &cw, &ch));
+    expect(!map_paper_fit_cells(8.5, 11.0, 0.0, 0.0, &cw, &ch));
+    expect(!map_paper_fit_cells(5000.0, 10.0, 0.0, 1.0, &cw, &ch));
+
+    // Built-in preset definitions match static preset table dimensions & PPI in both Imperial & Metric.
+    for (size_t i = 0; i < map_preset_count(); ++i) {
+        const struct map_preset *bp = map_preset_at(i);
+        for (enum map_unit_system us = 0; us < map_unit_system_len; ++us) {
+            locus_cleanup(map_preset_def_free) struct map_preset_def d =
+                map_preset_def_from_builtin(bp->id, us);
+            struct map_grid g = {0};
+            expect(map_preset_def_valid(&d, &g));
+            expect_eq(g.w, bp->w);
+            expect_eq(g.h, bp->h);
+            expect_eq(g.ppi, bp->ppi);
+            expect_eq(d.paper_unit, map_unit_system_paper_unit(us));
+            expect_eq(g.unit, map_unit_system_world_unit(us));
+        }
+        expect(map_preset_is_builtin_name(bp->label));
+        expect(map_preset_is_builtin_name(bp->key));
+    }
+
+    // Default config resolves ANSI D in Imperial and A1 in Metric automatically.
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg cfg = {0};
+    map_preset_cfg_default(&cfg);
+    expect_eq(cfg.units, map_units_imperial);
+    expect(strbuf_empty(&cfg.default_name));
+    expect_eq(cfg.user.len, 0U);
+    expect_eq(map_unit_system_paper_unit(map_units_metric), map_paper_mm);
+    expect_eq(map_unit_system_world_unit(map_units_metric), map_unit_m);
+    expect_near(map_unit_system_cell_scale(map_units_metric), 1.5, 1e-9);
+    expect_near(map_unit_system_cell_in(map_units_metric), 25.0 / 25.4, 1e-9);
+    locus_cleanup(map_preset_def_free) struct map_preset_def rdef =
+        map_preset_cfg_resolve_default(&cfg);
+    expect_eq(rdef.mode, map_size_print);
+    expect_eq(rdef.w, 24U);
+    expect_eq(rdef.h, 36U);
+    expect_eq(rdef.ppi, 300U);
+    expect_eq(rdef.paper_unit, map_paper_in);
+
+    cfg.units = map_units_metric;
+    locus_cleanup(map_preset_def_free) struct map_preset_def mdef =
+        map_preset_cfg_resolve_default(&cfg);
+    expect_eq(mdef.paper, map_paper_a1);
+    expect_eq(mdef.paper_unit, map_paper_mm);
+    expect_eq(mdef.unit, map_unit_m);
+    expect_near(mdef.cell_scale, 1.5, 1e-9);
+    expect_near(mdef.cell_in, 25.0 / 25.4, 1e-9);
+    cfg.units = map_units_imperial;
+
+    // Upsert Grid & Print user presets, reject built-in name collision.
+    locus_cleanup(map_preset_def_free) struct map_preset_def u_vtt = {
+        .name = strbuf_from(str_lit("Foundry Boss")),
+        .mode = map_size_grid,
+        .w = 32,
+        .h = 24,
         .kind = map_grid_hex_pointy,
         .unit = map_unit_m,
         .cell_scale = 1.5,
-        .cell_in = 0.5,
+        .cell_in = 1.0,
         .ppi = 140,
     };
+    locus_cleanup(map_preset_def_free) struct map_preset_def u_print = {
+        .name = strbuf_from(str_lit("Tabletop Half")),
+        .mode = map_size_print,
+        .paper = map_paper_ansi_c,
+        .paper_unit = map_paper_in,
+        .paper_w_in = 24.0,
+        .paper_h_in = 18.0,
+        .margin_in = 0.5,
+        .kind = map_grid_square,
+        .unit = map_unit_ft,
+        .cell_scale = 5.0,
+        .cell_in = 0.5,
+        .ppi = 300,
+    };
+    expect(map_preset_cfg_upsert(&cfg, &u_vtt));
+    expect(map_preset_cfg_upsert(&cfg, &u_print));
+    expect_eq(cfg.user.len, 2U);
+    expect_eq(cfg.user.v[1].w, 46U); // floor((24 - 1) / 0.5)
+    expect_eq(cfg.user.v[1].h, 34U); // floor((18 - 1) / 0.5)
+
+    // Built-in collision rejected.
+    locus_cleanup(map_preset_def_free) struct map_preset_def bad_col =
+        map_preset_def_clone(&u_vtt);
+    strbuf_set(&bad_col.name, str_lit("ANSI D (24x36)"));
+    expect(!map_preset_cfg_upsert(&cfg, &bad_col));
+
+    // Update existing user preset case-insensitively.
+    u_vtt.w = 36;
+    strbuf_set(&u_vtt.name, str_lit("foundry boss"));
+    expect(map_preset_cfg_upsert(&cfg, &u_vtt));
+    expect_eq(cfg.user.len, 2U);
+    expect_eq(cfg.user.v[0].w, 36U);
+    cfg.units = map_units_metric;
+    strbuf_set(&cfg.default_name, str_lit("foundry boss"));
+
+    // Memory round-trip.
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
-    expect(map_defaults_cfg_save_mem(&custom, &saved));
+    expect(map_preset_cfg_save_mem(&cfg, &saved));
 
-    struct map_defaults_cfg loaded = {0};
-    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
-    expect_eq(loaded.kind, custom.kind);
-    expect_eq(loaded.unit, custom.unit);
-    expect_near(loaded.cell_scale, 1.5, 1e-9);
-    expect_near(loaded.cell_in, 0.5, 1e-9);
-    expect_eq(loaded.ppi, 140U);
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg loaded = {0};
+    expect(map_preset_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
+    expect_eq(loaded.units, map_units_metric);
+    expect_eq(loaded.user.len, 2U);
+    expect_str_eq(strbuf_cstr(&loaded.default_name), "foundry boss");
+    expect(map_preset_def_eq(&loaded.user.v[0], &cfg.user.v[0]));
+    expect(map_preset_def_eq(&loaded.user.v[1], &cfg.user.v[1]));
 
-    // Integer tokens and partial fields parse and fill remaining fields from defaults.
-    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<int>"),
-            str_lit("(map-defaults (kind hex_flat) (unit km) (cell-scale 5) (cell-in 1) (ppi 70))")));
-    expect_eq(loaded.kind, map_grid_hex_flat);
-    expect_eq(loaded.unit, map_unit_km);
-    expect_near(loaded.cell_scale, 5.0, 0.0);
-    expect_near(loaded.cell_in, 1.0, 0.0);
-    expect_eq(loaded.ppi, 70U);
-
-    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<partial>"),
-            str_lit("(map-defaults (ppi 200) (unknown-key 123))")));
-    expect_eq(loaded.kind, map_grid_square);
-    expect_eq(loaded.unit, map_unit_ft);
-    expect_near(loaded.cell_scale, 5.0, 0.0);
-    expect_near(loaded.cell_in, 1.0, 0.0);
-    expect_eq(loaded.ppi, 200U);
+    // Hand-written print preset with (paper a4) inherits paper dimensions & unit.
+    expect(map_preset_cfg_load_mem(&loaded, str_lit("<hand>"),
+            str_lit("(map-presets (default \"A4 Sheet\") "
+                    "(preset (name \"A4 Sheet\") (mode print) (paper a4) (ppi 300)))")));
+    expect_eq(loaded.user.len, 1U);
+    expect_eq(loaded.user.v[0].w, 8U);
+    expect_eq(loaded.user.v[0].h, 11U);
+    expect_eq(loaded.user.v[0].paper_unit, map_paper_mm);
 
     // Missing form or empty source returns true with defaults.
-    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<empty>"), str_nil()));
-    expect_eq(loaded.ppi, map_grid_default_ppi);
-    expect(map_defaults_cfg_load_mem(&loaded, str_lit("<siblings>"),
+    expect(map_preset_cfg_load_mem(&loaded, str_lit("<empty>"), str_nil()));
+    expect_eq(loaded.user.len, 0U);
+    expect(map_preset_cfg_load_mem(&loaded, str_lit("<siblings>"),
             str_lit("(window (w 1280) (h 800))\n(default-layers (layer (name \"Floor\")))\n")));
-    expect_eq(loaded.kind, map_grid_square);
-    expect_eq(loaded.ppi, map_grid_default_ppi);
+    expect_eq(loaded.user.len, 0U);
 
     // Malformed / out-of-range inputs fail cleanly and reset to defaults.
     static const char *const bad_cfgs[] = {
-        "(map-defaults",
-        "(map-defaults (kind iso))",
-        "(map-defaults (unit cubits))",
-        "(map-defaults (cell-scale 0))",
-        "(map-defaults (cell-scale -2.5))",
-        "(map-defaults (cell-in 0.0))",
-        "(map-defaults (cell-in bogus))",
-        "(map-defaults (ppi 15))",
-        "(map-defaults (ppi 1201))",
+        "(map-presets",
+        "(map-presets (units cubits))",
+        "(map-presets (preset (name \"\") (mode grid)))",
+        "(map-presets (preset (name \"   \") (mode grid)))",
+        "(map-presets (default \"   \"))",
+        "(map-presets (preset (name \"a4\") (mode grid)))",
+        "(map-presets (preset (name \"Bad\") (mode iso)))",
+        "(map-presets (preset (name \"Bad\") (mode grid) (ppi 15)))",
+        "(map-presets (preset (name \"Bad\") (mode grid) (ppi 1201)))",
+        "(map-presets (preset (name \"Bad\") (mode grid) (cell-scale 0)))",
+        "(map-presets (preset (name \"Bad\") (mode print) (paper bogus)))",
+        "(map-presets (preset (name \"Bad\") (mode print) (paper-w 8) (paper-h 8) (margin 4)))",
+        "(map-presets (preset (name \"Dup\") (mode grid)) (preset (name \"dup\") (mode grid)))",
     };
     for (size_t i = 0; i < array_len(bad_cfgs); ++i) {
-        test_scope("bad_defaults=%zu", i) {
+        test_scope("bad_presets=%zu", i) {
             test_stderr_clear();
-            loaded = custom;
-            expect(!map_defaults_cfg_load_mem(
+            expect(!map_preset_cfg_load_mem(
                     &loaded, str_lit("<bad>"), make_str_cstr(bad_cfgs[i])));
-            expect_eq(loaded.kind, map_grid_square);
-            expect_eq(loaded.unit, map_unit_ft);
-            expect_near(loaded.cell_scale, map_grid_default_cell_scale, 0.0);
-            expect_near(loaded.cell_in, map_grid_default_cell_in, 0.0);
-            expect_eq(loaded.ppi, map_grid_default_ppi);
+            expect_eq(loaded.user.len, 0U);
         }
     }
 
-    // save_mem rejects invalid fields.
+    // Whitespace-only preset and default names must be rejected by upsert & save_mem.
+    struct map_grid g_ws = map_grid_default();
+    locus_cleanup(map_preset_def_free) struct map_preset_def ws_def =
+            map_preset_def_from_grid(str_lit("   "), &g_ws, map_size_grid);
+    expect(!map_preset_def_valid(&ws_def, nullptr));
+    expect(!map_preset_cfg_upsert(&cfg, &ws_def));
+    strbuf_set_cstr(&cfg.default_name, "   ");
     test_stderr_clear();
-    struct map_defaults_cfg bad = custom;
-    bad.kind = map_grid_kind_len;
-    expect(!map_defaults_cfg_save_mem(&bad, &saved));
-    bad = custom;
-    bad.unit = map_unit_len;
-    expect(!map_defaults_cfg_save_mem(&bad, &saved));
-    bad = custom;
-    bad.cell_scale = 0.0;
-    expect(!map_defaults_cfg_save_mem(&bad, &saved));
-    bad = custom;
-    bad.cell_in = NAN;
-    expect(!map_defaults_cfg_save_mem(&bad, &saved));
-    bad = custom;
-    bad.ppi = map_grid_min_ppi - 1;
-    expect(!map_defaults_cfg_save_mem(&bad, &saved));
-    bad.ppi = map_grid_max_ppi + 1;
-    expect(!map_defaults_cfg_save_mem(&bad, &saved));
+    expect(!map_preset_cfg_save_mem(&cfg, &saved));
+    strbuf_clear(&cfg.default_name);
+
+    // map_preset_find_any matches both key and label case-insensitively.
+    const struct map_preset *fa1 = map_preset_find_any(str_lit("a4"));
+    const struct map_preset *fa2 = map_preset_find_any(str_lit("A4 (8x11)"));
+    require_not_null(fa1);
+    expect_eq(fa1, fa2);
+    expect_null(map_preset_find_any(str_lit("no_such_preset")));
+
+    // Remove user preset that was default resets default back to auto (empty).
+    expect(map_preset_cfg_remove(&cfg, str_lit("foundry boss")));
+    expect_eq(cfg.user.len, 1U);
+    expect(strbuf_empty(&cfg.default_name));
 
     // Disk splice preserves comments and sibling forms.
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_map_def_XXXXXX");
+            test_tmp_dir_open("/tmp/locus_map_preset_XXXXXX");
     require(dir.ok);
     locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
     path_join(&cfg_path, make_str_cstr(dir.path), str_lit("locus.cfg"));
 
-    expect(map_defaults_cfg_load(&loaded, strbuf_str(&cfg_path)));
-    expect_eq(loaded.ppi, map_grid_default_ppi);
+    expect(map_preset_cfg_load(&loaded, strbuf_str(&cfg_path)));
+    expect_eq(loaded.user.len, 0U);
 
     const char *seed =
-            "; user map defaults\n"
+            "; user map presets\n"
             "(window (w 1280) (h 800))\n";
     test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), seed, strlen(seed));
     require(!test_failed());
 
-    expect(map_defaults_cfg_save(&custom, strbuf_str(&cfg_path)));
+    expect(map_preset_cfg_save(&cfg, strbuf_str(&cfg_path)));
 
     locus_cleanup(strbuf_free) struct strbuf file_text = {0};
     expect(file_read_all(strbuf_str(&cfg_path), file_read_default_max, &file_text));
-    expect(str_contains(strbuf_str(&file_text), str_lit("; user map defaults")));
+    expect(str_contains(strbuf_str(&file_text), str_lit("; user map presets")));
     expect(str_contains(strbuf_str(&file_text), str_lit("(window (w 1280) (h 800))")));
-    expect(str_contains(strbuf_str(&file_text), str_lit("(map-defaults")));
+    expect(str_contains(strbuf_str(&file_text), str_lit("(map-presets")));
 
-    expect(map_defaults_cfg_load(&loaded, strbuf_str(&cfg_path)));
-    expect_eq(loaded.kind, custom.kind);
-    expect_eq(loaded.unit, custom.unit);
-    expect_near(loaded.cell_scale, 1.5, 1e-9);
-    expect_near(loaded.cell_in, 0.5, 1e-9);
-    expect_eq(loaded.ppi, 140U);
+    expect(map_preset_cfg_load(&loaded, strbuf_str(&cfg_path)));
+    expect_eq(loaded.user.len, 1U);
+    expect(map_preset_def_eq(&loaded.user.v[0], &cfg.user.v[0]));
 
-    // Negative disk paths: empty path "" and malformed disk file fail and reset to defaults.
+    // Negative disk paths fail and reset to defaults.
     test_stderr_clear();
-    loaded = custom;
-    expect(!map_defaults_cfg_load(&loaded, str_lit("")));
-    expect_eq(loaded.kind, map_grid_square);
-    expect_eq(loaded.unit, map_unit_ft);
-    expect_near(loaded.cell_scale, map_grid_default_cell_scale, 0.0);
-    expect_near(loaded.cell_in, map_grid_default_cell_in, 0.0);
-    expect_eq(loaded.ppi, map_grid_default_ppi);
-
-    const char *bad_disk = "(map-defaults (ppi 9999))\n";
-    test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), bad_disk, strlen(bad_disk));
-    require(!test_failed());
-    loaded = custom;
-    expect(!map_defaults_cfg_load(&loaded, strbuf_str(&cfg_path)));
-    expect_eq(loaded.kind, map_grid_square);
-    expect_eq(loaded.unit, map_unit_ft);
-    expect_near(loaded.cell_scale, map_grid_default_cell_scale, 0.0);
-    expect_near(loaded.cell_in, map_grid_default_cell_in, 0.0);
-    expect_eq(loaded.ppi, map_grid_default_ppi);
+    expect(!map_preset_cfg_load(&loaded, str_lit("")));
+    expect_eq(loaded.user.len, 0U);
 }
 
 static void t_map_restore_and_setters(void)
@@ -1100,6 +1171,68 @@ static void map_cfg_fuzz_gen(struct test_fuzz *fz, struct strbuf *out)
     }
 }
 
+static void map_preset_cfg_fuzz_check(struct str name, struct str src)
+{
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg cfg = {0};
+    bool ok = map_preset_cfg_load_mem(&cfg, name, src);
+
+    expect_lt(cfg.units, map_unit_system_len);
+    expect_le(cfg.user.len, map_max_user_presets);
+    for (size_t i = 0; i < cfg.user.len; ++i) {
+        expect(map_preset_def_valid(&cfg.user.v[i], nullptr));
+        expect(!map_preset_is_builtin_name(strbuf_str(&cfg.user.v[i].name)));
+    }
+    if (!ok) return;
+
+    locus_cleanup(strbuf_free) struct strbuf saved1 = {0};
+    locus_cleanup(strbuf_free) struct strbuf saved2 = {0};
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg cfg2 = {0};
+    expect(map_preset_cfg_save_mem(&cfg, &saved1));
+    expect(map_preset_cfg_load_mem(&cfg2, str_lit("<rt_p>"), strbuf_str(&saved1)));
+    expect(map_preset_cfg_save_mem(&cfg2, &saved2));
+    expect(str_eq(strbuf_str(&saved1), strbuf_str(&saved2)));
+}
+
+static void map_preset_cfg_fuzz_gen(struct test_fuzz *fz, struct strbuf *out)
+{
+    strbuf_clear(out);
+    strbuf_append(out, str_lit("(map-presets\n"));
+    strbuf_fmt(out, "  (units %s)\n", test_fuzz_bool(fz) ? "metric" : "imperial");
+    if (test_fuzz_chance(fz, 1, 2))
+        strbuf_append(out, str_lit("  (default \"Custom 1\")\n"));
+
+    size_t n = (size_t) test_fuzz_range(fz, 0, 4);
+    for (size_t i = 0; i < n; ++i) {
+        bool is_print = test_fuzz_bool(fz);
+        strbuf_fmt(out, "  (preset (name \"Custom %zu\") (mode %s)",
+                i + 1U, is_print ? "print" : "grid");
+        if (is_print) {
+            strbuf_fmt(out, " (paper custom) (paper-unit %s) (paper-w %.3f) (paper-h %.3f)"
+                    " (margin %.3f) (cell-in %.3f)",
+                    test_fuzz_bool(fz) ? "mm" : "in",
+                    test_fuzz_f64(fz, 0.5, 48.0),
+                    test_fuzz_f64(fz, 0.5, 48.0),
+                    test_fuzz_f64(fz, 0.0, 2.0),
+                    test_fuzz_f64(fz, 0.25, 2.0));
+        }
+        else {
+            strbuf_fmt(out, " (w %lu) (h %lu)",
+                    test_fuzz_range(fz, 1, 128), test_fuzz_range(fz, 1, 128));
+        }
+        strbuf_fmt(out, " (kind square) (unit ft) (cell-scale %.3f) (ppi %lu))\n",
+                test_fuzz_f64(fz, 0.5, 20.0), test_fuzz_range(fz, 16, 600));
+    }
+    strbuf_append(out, str_lit(")\n"));
+
+    if (test_fuzz_chance(fz, 1, 4) && out->len > 0) {
+        uint8_t mut[2048] = {0};
+        size_t copy = locus_min(out->len, sizeof(mut));
+        memcpy(mut, out->str, copy);
+        size_t mlen = test_fuzz_mutate(fz, mut, copy, sizeof(mut));
+        strbuf_set(out, make_str((const char *) mut, mlen));
+    }
+}
+
 static void t_map_cfg_fuzz(void)
 {
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
@@ -1109,11 +1242,19 @@ static void t_map_cfg_fuzz(void)
         const uint8_t *in = nullptr;
         size_t len = 0;
         if (test_fuzz_input(&fz, &in, &len)) {
-            map_cfg_fuzz_check(str_lit("<afl>"), make_str((const char *) in, len));
+            struct str s = make_str((const char *) in, len);
+            map_cfg_fuzz_check(str_lit("<afl>"), s);
+            map_preset_cfg_fuzz_check(str_lit("<afl_p>"), s);
             continue;
         }
-        map_cfg_fuzz_gen(&fz, &gen);
-        map_cfg_fuzz_check(str_lit("<fuzz>"), strbuf_str(&gen));
+        if (test_fuzz_bool(&fz)) {
+            map_cfg_fuzz_gen(&fz, &gen);
+            map_cfg_fuzz_check(str_lit("<fuzz>"), strbuf_str(&gen));
+        }
+        else {
+            map_preset_cfg_fuzz_gen(&fz, &gen);
+            map_preset_cfg_fuzz_check(str_lit("<fuzz_p>"), strbuf_str(&gen));
+        }
     }
 }
 
@@ -1320,7 +1461,7 @@ static void t_map_fuzz(void)
 static const struct test_case map_tests[] = {
     test_case(map_types_and_ids),
     test_case(map_default_layers_cfg),
-    test_case(map_defaults_cfg),
+    test_case(map_preset_cfg),
     test_case(map_restore_and_setters),
     test_case(map_levels_and_layers),
     test_case(map_resize_and_shift_hooks),

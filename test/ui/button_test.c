@@ -270,6 +270,32 @@ static void t_button_rail_and_badge(void)
     render_clear();
 
     ui_button_free(&rail);
+
+    // Space activation consumes matching ' ' text event so a same-frame newly
+    // focused ui_input does not receive a stray space.
+    struct ui_panel *sp = ui_panel_alloc_title(make_dim(200, 120), "space_act");
+    require_not_null(sp);
+    struct ui_button act = ui_button(.text = "Add");
+    struct ui_input fld = ui_input(.value = "Preset");
+    ui_layout_build(sp) {
+        ui_col(.gap = 4) {
+            ui_item(&act);
+            ui_item(&fld);
+        }
+    }
+    ui_panel_render(sp, make_rect(0, 0, 200, 120));
+    render_clear();
+    ui_focus_acquire(sp, &act.w);
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    ev_inject_text(' ');
+    expect(ui_button_event(&act));
+    ui_input_focus(&fld);
+    ui_input_select_all(&fld);
+    (void) ui_input_event(&fld);
+    expect_str_eq(strbuf_cstr(&fld.buf), "Preset");
+    ev_inject_reset();
+    ui_panel_free(sp);
+
     ui_test_end();
 
     // Headless GL verification: unmodified 1-char shortcut draws bottom-right badge;

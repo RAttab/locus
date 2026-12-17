@@ -8,47 +8,177 @@
 // constants & shared tables
 // -----------------------------------------------------------------------------
 
-constexpr unit ux_new_map_w     = 440;
-constexpr unit ux_new_map_h     = 360;
-constexpr unit ux_new_map_min_w = 360;
-constexpr unit ux_new_map_min_h = 310;
-constexpr unit ux_new_map_lbl_w = 112;
-constexpr uint64_t ux_new_map_preset_custom = map_preset_len;
+constexpr unit ux_new_map_w          = 480;
+constexpr unit ux_new_map_grid_h     = 312;
+constexpr unit ux_new_map_print_h    = 408;
+constexpr unit ux_new_map_save_row_h = 34;
+constexpr unit ux_new_map_min_w      = 400;
+constexpr unit ux_new_map_min_h      = 300;
+constexpr unit ux_new_map_lbl_w      = 104;
+constexpr uint64_t ux_new_map_user_base = 1000U;
+
+static const struct ux_grid_form_ids ux_new_map_form_ids = {
+    .mode_grid    = "new_map_mode_grid",
+    .mode_print   = "new_map_mode_print",
+    .w            = "new_map_w",
+    .h            = "new_map_h",
+    .swap         = "new_map_swap",
+    .paper        = "new_map_paper",
+    .paper_unit   = "new_map_paper_unit",
+    .paper_w      = "new_map_paper_w",
+    .paper_h      = "new_map_paper_h",
+    .paper_swap   = "new_map_paper_swap",
+    .margin       = "new_map_margin",
+    .kind         = "new_map_kind",
+    .cell_scale   = "new_map_cell_scale",
+    .unit         = "new_map_unit",
+    .cell_in_1    = "new_map_cell_in_1",
+    .cell_in_half = "new_map_cell_in_half",
+    .cell_in      = "new_map_cell_in",
+    .ppi_70       = "new_map_ppi_70",
+    .ppi_100      = "new_map_ppi_100",
+    .ppi_140      = "new_map_ppi_140",
+    .ppi_150      = "new_map_ppi_150",
+    .ppi_300      = "new_map_ppi_300",
+    .ppi          = "new_map_ppi",
+};
 
 struct ux_new_map
 {
     struct ux_editor *ed;
     struct ui_modal modal;
+    struct ux_grid_form form;
     bool valid;
+    bool form_valid;
+    bool save_as_open;
+    const char *save_err;
+    struct strbuf last_pnm;
+
+    ui_node node_save_as;
 
     struct
     {
-        struct ui_label lbl_name, lbl_preset, lbl_kind, lbl_dim, lbl_x;
-        struct ui_label lbl_ppi, lbl_scale, lbl_cell_in;
-        struct ui_input name, w, h, ppi, cell_scale, cell_in;
-        struct ui_dropdown preset, kind, unit;
-        struct ui_sep sep;
+        struct ui_scroll scroll;
+        struct ui_label lbl_name, lbl_preset, lbl_pname;
+        struct ui_input name, preset_name;
+        struct ui_dropdown preset;
+        struct ui_button preset_update, preset_save_as, preset_manage;
+        struct ui_button preset_save, preset_cancel;
+        struct ui_sep sep_top, sep;
         struct ui_label summary;
         struct ui_button cancel, create;
     } ui;
 };
 
 static void ux_new_map_modal_event(struct ui_modal *);
+static void ux_new_map_modal_dismiss(struct ui_modal *);
 
 static const struct ui_modal_ops ux_new_map_modal_ops = {
     .event = ux_new_map_modal_event,
+    .dismiss = ux_new_map_modal_dismiss,
 };
 
 
 // -----------------------------------------------------------------------------
-// validation & sync
+// preset dropdown & validation
 // -----------------------------------------------------------------------------
 
 static bool ux_new_map_owns_menu(const struct ux_new_map *nm)
 {
     return ui_menu_is_open(&nm->ui.preset)
-        || ui_menu_is_open(&nm->ui.kind)
-        || ui_menu_is_open(&nm->ui.unit);
+        || ux_grid_form_owns_menu(&nm->form);
+}
+
+static const struct map_preset_def *ux_new_map_selected_user(
+        const struct ux_new_map *nm)
+{
+    uint64_t sel = ui_dropdown_selected(&nm->ui.preset);
+    if (sel < ux_new_map_user_base) return nullptr;
+    size_t ix = (size_t) (sel - ux_new_map_user_base);
+    if (ix >= nm->ed->presets.user.len) return nullptr;
+    return &nm->ed->presets.user.v[ix];
+}
+
+static void ux_new_map_rebuild_presets(
+        struct ux_new_map *nm, struct str select_name)
+{
+    ui_dropdown_clear(&nm->ui.preset);
+
+    uint64_t sel_id = 0;
+    const struct map_preset_cfg *cfg = &nm->ed->presets;
+    for (size_t i = 0; i < cfg->user.len; ++i) {
+        const struct map_preset_def *u = &cfg->user.v[i];
+        uint64_t id = ux_new_map_user_base + (uint64_t) i;
+        ui_dropdown_add(&nm->ui.preset, (struct ui_dropdown_item) {
+            .id = id, .str = strbuf_str(&u->name),
+        });
+        if (select_name.len && str_eq_ci(strbuf_str(&u->name), select_name))
+            sel_id = id;
+    }
+
+    const struct map_preset *def_b = (!sel_id && select_name.len)
+        ? map_preset_find_any(select_name) : nullptr;
+    size_t n_builtin = map_preset_count();
+    for (size_t i = 0; i < n_builtin; ++i) {
+        const struct map_preset *p = map_preset_at(i);
+        ui_dropdown_add(&nm->ui.preset, (struct ui_dropdown_item) {
+            .id = (uint64_t) p->id, .str = p->label,
+        });
+        if (!sel_id && def_b == p) sel_id = (uint64_t) p->id;
+    }
+
+    if (!sel_id) sel_id = (uint64_t) map_preset_default_for(nm->ed->presets.units);
+    (void) ui_dropdown_select(&nm->ui.preset, sel_id);
+}
+
+static void ux_new_map_apply_selected_preset(struct ux_new_map *nm)
+{
+    uint64_t sel = ui_dropdown_selected(&nm->ui.preset);
+    const struct map_preset_def *u = ux_new_map_selected_user(nm);
+    if (u) {
+        ux_grid_form_load_preset(&nm->form, u);
+        return;
+    }
+
+    if (sel > map_preset_nil && sel < map_preset_len) {
+        locus_cleanup(map_preset_def_free) struct map_preset_def b =
+            map_preset_def_from_builtin((enum map_preset_id) sel, nm->ed->presets.units);
+        ux_grid_form_load_preset(&nm->form, &b);
+    }
+}
+
+static void ux_new_map_fit_height(struct ux_new_map *nm)
+{
+    unit h = (nm->form.mode == map_size_print) ? ux_new_map_print_h : ux_new_map_grid_h;
+    if (nm->save_as_open) h += ux_new_map_save_row_h;
+
+    struct rect area = engine_area();
+    unit max_h = area.h - ui_st.modal.max_margin * 2;
+    if (max_h > 0) h = locus_min(h, max_h);
+    h = locus_max(h, ux_new_map_min_h);
+
+    struct ui_panel *panel = ui_modal_panel(&nm->modal);
+    if (panel->w.size.h != h || panel->w.r.h != h) {
+        ui_panel_resize(panel, make_dim(0, h));
+        if (panel->w.r.h > 0 && area.h > 0 &&
+            panel->w.r.y + panel->w.r.h > area.y + area.h)
+        {
+            panel->w.r.y = locus_max(area.y, area.y + area.h - panel->w.r.h);
+        }
+    }
+}
+
+static void ux_new_map_set_save_as_open(struct ux_new_map *nm, bool open)
+{
+    nm->save_as_open = open;
+    nm->save_err = nullptr;
+    ui_node_visible(ui_modal_layout(&nm->modal), nm->node_save_as, open);
+    ux_new_map_fit_height(nm);
+    if (open) {
+        ui_input_set_end(&nm->ui.preset_name, "");
+        strbuf_clear(&nm->last_pnm);
+        ui_input_focus(&nm->ui.preset_name);
+    }
 }
 
 static void ux_new_map_set_err(struct ux_new_map *nm, const char *msg)
@@ -59,96 +189,81 @@ static void ux_new_map_set_err(struct ux_new_map *nm, const char *msg)
     ui_widget_disable(&nm->ui.create);
 }
 
-static bool ux_new_map_parse_grid(struct ux_new_map *nm, struct map_grid *out)
-{
-    uint64_t w = 0, h = 0, ppi = 0;
-    double scale = 0.0, cell_in = 0.0;
-
-    if (!ui_input_get_u64(&nm->ui.w, &w) || w < 1 || w > map_grid_max_dim ||
-        !ui_input_get_u64(&nm->ui.h, &h) || h < 1 || h > map_grid_max_dim)
-    {
-        ux_new_map_set_err(nm, "Size must be 1..4096 cells");
-        return false;
-    }
-    if (!ui_input_get_u64(&nm->ui.ppi, &ppi) ||
-        ppi < map_grid_min_ppi || ppi > map_grid_max_ppi)
-    {
-        ux_new_map_set_err(nm, "PPI must be 16..1200");
-        return false;
-    }
-    if (!ui_input_get_f64(&nm->ui.cell_scale, &scale) || !f64_is_pos(scale) ||
-        !ui_input_get_f64(&nm->ui.cell_in, &cell_in) || !f64_is_pos(cell_in))
-    {
-        ux_new_map_set_err(nm, "Scale & cell size must be > 0");
-        return false;
-    }
-
-    struct map_grid g = map_grid_default();
-    uint64_t kind_id = ui_dropdown_selected(&nm->ui.kind);
-    uint64_t unit_id = ui_dropdown_selected(&nm->ui.unit);
-    g.kind = (kind_id > 0 && kind_id <= map_grid_kind_len)
-        ? (enum map_grid_kind) (kind_id - 1U) : map_grid_square;
-    g.unit = (unit_id > 0 && unit_id <= map_unit_len)
-        ? (enum map_unit) (unit_id - 1U) : map_unit_ft;
-    g.w = (uint32_t) w;
-    g.h = (uint32_t) h;
-    g.ppi = (uint32_t) ppi;
-    g.cell_scale = scale;
-    g.cell_in = cell_in;
-
-    uint32_t px_w = 0, px_h = 0;
-    if (!map_grid_valid(&g) || !map_grid_pixel_dim(&g, &px_w, &px_h)) {
-        ux_new_map_set_err(nm, "Pixel size exceeds 32768");
-        return false;
-    }
-
-    *out = g;
-    return true;
-}
-
 static void ux_new_map_validate(struct ux_new_map *nm, struct map_grid *grid_out)
 {
+    struct map_preset_def cur = {0};
+    struct map_grid g = {0};
+    const char *form_err = nullptr;
+    nm->form_valid = ux_grid_form_read_preset(&nm->form, &cur, &g, &form_err);
+
+    const struct map_preset_def *sel_u = ux_new_map_selected_user(nm);
+    bool can_update = nm->form_valid && sel_u && !map_preset_def_eq(&cur, sel_u);
+    bool can_save_as = nm->form_valid && nm->ed->presets.user.len < map_max_user_presets;
+    ui_widget_disabled(&nm->ui.preset_update, !can_update);
+    ui_widget_disabled(&nm->ui.preset_save_as, !can_save_as);
+
+    if (nm->save_as_open) {
+        struct str pnm = ui_input_str(&nm->ui.preset_name);
+        bool pnm_ok = nm->form_valid
+            && map_valid_name(pnm)
+            && !map_preset_is_builtin_name(pnm);
+        ui_widget_disabled(&nm->ui.preset_save, !pnm_ok);
+    }
+
     struct str name = ui_input_str(&nm->ui.name);
-    if (!name.len || name.len > map_name_max || str_has_char(name, '\0')) {
-        ux_new_map_set_err(nm, "Map name required (1..64)");
+    if (!map_valid_name(name)) {
+        ux_new_map_set_err(nm, "Map name required (1..128)");
+        return;
+    }
+    if (!nm->form_valid) {
+        ux_new_map_set_err(nm, form_err ? form_err : "Invalid grid settings");
         return;
     }
 
-    struct map_grid g = {0};
-    if (!ux_new_map_parse_grid(nm, &g)) return;
-
-    uint32_t px_w = 0, px_h = 0;
-    (void) map_grid_pixel_dim(&g, &px_w, &px_h);
     nm->valid = true;
-    nm->ui.summary.s = &ui_st.label.mono_sm;
-    strbuf_setf(ui_set(&nm->ui.summary), "%u \xc3\x97 %u px", px_w, px_h);
     ui_widget_enable(&nm->ui.create);
+    if (nm->save_err) {
+        nm->ui.summary.s = &ui_st.label.error;
+        strbuf_set_cstr(ui_set(&nm->ui.summary), nm->save_err);
+    }
+    else {
+        nm->ui.summary.s = &ui_st.label.mono_sm;
+        ux_grid_form_fmt_summary(&g, nm->form.mode, nm->form.paper_unit, ui_set(&nm->ui.summary));
+    }
     if (grid_out) *grid_out = g;
 }
 
-static void ux_new_map_apply_preset(struct ux_new_map *nm, uint64_t id)
+static void ux_new_map_save_user_preset(struct ux_new_map *nm, struct str name)
 {
-    if (id == ux_new_map_preset_custom) return;
-    const struct map_preset *p = map_preset_get((enum map_preset_id) id);
-    if (!p) return;
-
-    ui_input_setf(&nm->ui.w, "%u", p->w);
-    ui_input_setf(&nm->ui.h, "%u", p->h);
-    ui_input_setf(&nm->ui.ppi, "%u", p->ppi);
-}
-
-static void ux_new_map_sync_preset_from_fields(struct ux_new_map *nm)
-{
-    uint64_t sel = ui_dropdown_selected(&nm->ui.preset);
-    if (sel == ux_new_map_preset_custom) return;
-
-    const struct map_preset *p = map_preset_get((enum map_preset_id) sel);
-    uint64_t w = 0, h = 0, ppi = 0;
-    if (!p || !ui_input_get_u64(&nm->ui.w, &w) || !ui_input_get_u64(&nm->ui.h, &h) ||
-        !ui_input_get_u64(&nm->ui.ppi, &ppi) || w != p->w || h != p->h || ppi != p->ppi)
-    {
-        (void) ui_dropdown_select(&nm->ui.preset, ux_new_map_preset_custom);
+    nm->save_err = nullptr;
+    struct str trimmed = str_trim(name);
+    if (!map_valid_name(trimmed)) {
+        nm->save_err = "Preset name required (1..128)";
+        return;
     }
+    if (map_preset_is_builtin_name(trimmed)) {
+        nm->save_err = "Cannot overwrite built-in preset";
+        return;
+    }
+
+    locus_cleanup(map_preset_def_free) struct map_preset_def cur = {0};
+    const char *err = nullptr;
+    if (!ux_grid_form_read_preset(&nm->form, &cur, nullptr, &err)) {
+        nm->save_err = err ? err : "Invalid preset settings";
+        return;
+    }
+    cur.name = strbuf_from(trimmed);
+
+    bool existed = map_preset_cfg_find_user_c(&nm->ed->presets, trimmed) != nullptr;
+    if (!ux_editor_upsert_preset(&cur)) {
+        nm->save_err = "Unable to save preset (limit reached)";
+        return;
+    }
+
+    ux_new_map_rebuild_presets(nm, trimmed);
+    ux_new_map_set_save_as_open(nm, false);
+    ux_log(st_info, "%s preset '%.*s'",
+            existed ? "Updated" : "Saved", str_fmt_n(trimmed, 48));
 }
 
 static void ux_new_map_commit(struct ux_new_map *nm)
@@ -174,10 +289,17 @@ static void ux_new_map_commit(struct ux_new_map *nm)
 // modal events & layout
 // -----------------------------------------------------------------------------
 
+static void ux_new_map_modal_dismiss(struct ui_modal *m)
+{
+    struct ux_new_map *nm = ux_editor()->new_map;
+    if (nm && &nm->modal == m && ux_new_map_owns_menu(nm))
+        ui_menu_close_popup();
+}
+
 static void ux_new_map_modal_event(struct ui_modal *m)
 {
     struct ux_editor *ed = ux_editor();
-    struct ux_new_map *nm = ed ? ed->new_map : nullptr;
+    struct ux_new_map *nm = ed->new_map;
     assert(nm && &nm->modal == m);
 
     if (ui_button_event(&nm->ui.cancel)) {
@@ -188,21 +310,51 @@ static void ux_new_map_modal_event(struct ui_modal *m)
         ux_new_map_commit(nm);
         return;
     }
+    if (ui_button_event(&nm->ui.preset_manage)) {
+        ui_modal_close(&nm->modal);
+        ux_editor_open_prefs_presets();
+        return;
+    }
 
-    if (ui_dropdown_event(&nm->ui.preset))
-        ux_new_map_apply_preset(nm, ui_dropdown_selected(&nm->ui.preset));
-    (void) ui_dropdown_event(&nm->ui.kind);
-    (void) ui_dropdown_event(&nm->ui.unit);
+    if (ui_dropdown_event(&nm->ui.preset)) {
+        ux_new_map_apply_selected_preset(nm);
+        ux_new_map_set_save_as_open(nm, false);
+    }
 
-    bool sub = false;
-    sub |= ui_input_event(&nm->ui.name);
-    if (ui_input_event(&nm->ui.w)) sub = true;
-    if (ui_input_event(&nm->ui.h)) sub = true;
-    if (ui_input_event(&nm->ui.ppi)) sub = true;
-    sub |= ui_input_event(&nm->ui.cell_scale);
-    sub |= ui_input_event(&nm->ui.cell_in);
+    if (ui_button_event(&nm->ui.preset_update)) {
+        const struct map_preset_def *sel_u = ux_new_map_selected_user(nm);
+        if (sel_u) {
+            locus_cleanup(strbuf_free) struct strbuf pname = strbuf_clone(&sel_u->name);
+            ux_new_map_save_user_preset(nm, strbuf_str(&pname));
+        }
+    }
 
-    ux_new_map_sync_preset_from_fields(nm);
+    if (ui_button_event(&nm->ui.preset_save_as))
+        ux_new_map_set_save_as_open(nm, !nm->save_as_open);
+
+    if (nm->save_as_open) {
+        bool sub_pnm = ui_input_event(&nm->ui.preset_name);
+        struct str cur_pnm = strbuf_str(&nm->ui.preset_name.buf);
+        if (!str_eq(cur_pnm, strbuf_str(&nm->last_pnm))) {
+            strbuf_set(&nm->last_pnm, cur_pnm);
+            nm->save_err = nullptr;
+        }
+        bool cancel_pnm = ui_button_event(&nm->ui.preset_cancel);
+        bool save_pnm = ui_button_event(&nm->ui.preset_save);
+        if (cancel_pnm)
+            ux_new_map_set_save_as_open(nm, false);
+        else if (save_pnm || sub_pnm)
+            ux_new_map_save_user_preset(nm, ui_input_str(&nm->ui.preset_name));
+    }
+
+    bool sub = ui_input_event(&nm->ui.name);
+    enum map_size_mode prev_mode = nm->form.mode;
+    uint32_t fev = ux_grid_form_event(&nm->form);
+    if (fev & ux_grid_ev_submitted) sub = true;
+    if (fev & ux_grid_ev_changed) nm->save_err = nullptr;
+    if (nm->form.mode != prev_mode)
+        ux_new_map_fit_height(nm);
+
     ux_new_map_validate(nm, nullptr);
 
     if (sub && nm->valid)
@@ -211,34 +363,39 @@ static void ux_new_map_modal_event(struct ui_modal *m)
 
 static void ux_new_map_build_layout(struct ux_new_map *nm)
 {
-    ui_layout_build(ui_modal_panel(&nm->modal)) {
-        ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md) {
-            ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
-                    .align = ui_align_center,
-                    .cols = { ui_px(ux_new_map_lbl_w), ui_grow(1) }) {
-                ui_item(&nm->ui.lbl_name);
-                ui_item(&nm->ui.name, .w = ui_grow(1));
-                ui_item(&nm->ui.lbl_preset);
-                ui_item(&nm->ui.preset, .w = ui_grow(1));
-                ui_item(&nm->ui.lbl_kind);
-                ui_item(&nm->ui.kind, .w = ui_grow(1));
-                ui_item(&nm->ui.lbl_dim);
-                ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-                    ui_item(&nm->ui.w, .w = ui_grow(1));
-                    ui_item(&nm->ui.lbl_x);
-                    ui_item(&nm->ui.h, .w = ui_grow(1));
+    struct ui_panel *panel = ui_modal_panel(&nm->modal);
+    ui_layout_build(panel) {
+        ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm) {
+            ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .scroll = &nm->ui.scroll) {
+                ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .gap_y = ui_gap_sm,
+                        .align = ui_align_center,
+                        .cols = { ui_px(ux_new_map_lbl_w), ui_grow(1) }) {
+                    ui_item(&nm->ui.lbl_name);
+                    ui_item(&nm->ui.name, .w = ui_grow(1));
+                    ui_item(&nm->ui.lbl_preset);
+                    ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+                        ui_item(&nm->ui.preset, .w = ui_grow(1));
+                        ui_item(&nm->ui.preset_update,  .w = ui_px(ui_ctrl_h));
+                        ui_item(&nm->ui.preset_save_as, .w = ui_px(ui_ctrl_h));
+                        ui_item(&nm->ui.preset_manage,  .w = ui_px(ui_ctrl_h));
+                    }
                 }
-                ui_item(&nm->ui.lbl_ppi);
-                ui_item(&nm->ui.ppi, .w = ui_grow(1));
-                ui_item(&nm->ui.lbl_scale);
-                ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-                    ui_item(&nm->ui.cell_scale, .w = ui_grow(1));
-                    ui_item(&nm->ui.unit, .w = ui_px(88));
+
+                ui_grid(2, .w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center,
+                        .cols = { ui_px(ux_new_map_lbl_w), ui_grow(1) },
+                        .hidden = true, .handle = &nm->node_save_as) {
+                    ui_item(&nm->ui.lbl_pname);
+                    ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+                        ui_item(&nm->ui.preset_name, .w = ui_grow(1));
+                        ui_item(&nm->ui.preset_save);
+                        ui_item(&nm->ui.preset_cancel, .w = ui_px(ui_ctrl_h));
+                    }
                 }
-                ui_item(&nm->ui.lbl_cell_in);
-                ui_item(&nm->ui.cell_in, .w = ui_grow(1));
+
+                ui_item(&nm->ui.sep_top, .w = ui_grow(1));
+                ux_grid_form_build(&nm->form, &panel->layout, ux_new_map_lbl_w);
             }
-            ui_spacer();
+
             ui_item(&nm->ui.sep, .w = ui_grow(1));
             ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
                 ui_item(&nm->ui.summary);
@@ -255,45 +412,38 @@ static struct ux_new_map *ux_new_map_alloc(struct ux_editor *ed)
     struct ux_new_map *nm = mem_alloc_t(nm);
     *nm = (struct ux_new_map) {
         .ed = ed,
+        .node_save_as = ui_node_nil,
         .modal = ui_modal(
                 .title = "New Map", .id = "new_map",
-                .size = make_dim(ux_new_map_w, ux_new_map_h),
+                .size = make_dim(ux_new_map_w, ux_new_map_print_h),
                 .min_size = make_dim(ux_new_map_min_w, ux_new_map_min_h),
-                .closable = true, .ops = &ux_new_map_modal_ops),
+                .closable = true, .resizable = true, .ops = &ux_new_map_modal_ops),
         .ui = {
-            .lbl_name    = ui_label(.text = "Map Name",       .variant = ui_label_small),
-            .lbl_preset  = ui_label(.text = "Preset",         .variant = ui_label_small),
-            .lbl_kind    = ui_label(.text = "Grid Type",      .variant = ui_label_small),
-            .lbl_dim     = ui_label(.text = "Dimensions",     .variant = ui_label_small),
-            .lbl_x       = ui_label(.text = "\xc3\x97",       .variant = ui_label_muted),
-            .lbl_ppi     = ui_label(.text = "PPI",            .variant = ui_label_small),
-            .lbl_scale   = ui_label(.text = "Cell Scale",     .variant = ui_label_small),
-            .lbl_cell_in = ui_label(.text = "Cell Size (in)", .variant = ui_label_small),
-            .name       = ui_input(.placeholder = "Map name...", .max_len = map_name_max, .id = "new_map_name"),
-            .preset     = ui_dropdown(.id = "new_map_preset"),
-            .kind       = ui_dropdown(.items = ux_grid_kind_items, .len = array_len(ux_grid_kind_items), .id = "new_map_kind"),
-            .w          = ui_input(.mono = true, .max_len = 8,  .id = "new_map_w"),
-            .h          = ui_input(.mono = true, .max_len = 8,  .id = "new_map_h"),
-            .ppi        = ui_input(.mono = true, .max_len = 8,  .id = "new_map_ppi"),
-            .cell_scale = ui_input(.mono = true, .max_len = 24, .id = "new_map_cell_scale"),
-            .unit       = ui_dropdown(.items = ux_grid_unit_items, .len = array_len(ux_grid_unit_items), .id = "new_map_unit"),
-            .cell_in    = ui_input(.mono = true, .max_len = 24, .id = "new_map_cell_in"),
-            .sep        = ui_sep(),
-            .summary    = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_mono_sm, .id = "new_map_summary"),
-            .cancel     = ui_button(.text = "Cancel", .id = "new_map_cancel"),
-            .create     = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "new_map_create"),
+            .scroll         = ui_scroll_new(ui_scroll_vert),
+            .lbl_name       = ui_label(.text = "Map Name",    .variant = ui_label_small),
+            .lbl_preset     = ui_label(.text = "Preset",      .variant = ui_label_small),
+            .lbl_pname      = ui_label(.text = "Save Preset", .variant = ui_label_small),
+            .name           = ui_input(.placeholder = "Map name...", .max_len = map_name_max, .id = "new_map_name"),
+            .preset         = ui_dropdown(.id = "new_map_preset"),
+            .preset_update  = ui_button(.icon = icon_file_save, .variant = ui_btn_ghost, .id = "new_map_preset_update", .tooltip = "Update selected user preset"),
+            .preset_save_as = ui_button(.icon = icon_plus,      .variant = ui_btn_ghost, .id = "new_map_preset_save_as", .tooltip = "Save as new user preset"),
+            .preset_manage  = ui_button(.icon = icon_settings,  .variant = ui_btn_ghost, .id = "new_map_preset_manage", .tooltip = "Manage presets"),
+            .preset_name    = ui_input(.placeholder = "Preset name...", .max_len = map_name_max, .id = "new_map_preset_name"),
+            .preset_save    = ui_button(.text = "Save", .variant = ui_btn_primary, .id = "new_map_preset_save"),
+            .preset_cancel  = ui_button(.icon = icon_close, .variant = ui_btn_ghost, .id = "new_map_preset_cancel", .tooltip = "Cancel"),
+            .sep_top        = ui_sep(),
+            .sep            = ui_sep(),
+            .summary        = ui_label(.str = ui_str_buf_new(80), .variant = ui_label_mono_sm, .id = "new_map_summary"),
+            .cancel         = ui_button(.text = "Cancel", .id = "new_map_cancel"),
+            .create         = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "new_map_create"),
         },
     };
 
-    size_t n_presets = map_preset_count();
-    for (size_t i = 0; i < n_presets; ++i) {
-        const struct map_preset *p = map_preset_at(i);
-        ui_dropdown_add(&nm->ui.preset, (struct ui_dropdown_item) { .id = p->id, .str = p->label });
-    }
-    ui_dropdown_add(&nm->ui.preset, (struct ui_dropdown_item) {
-        .id = ux_new_map_preset_custom, .text = "Custom",
+    ux_grid_form_init(&nm->form, &ux_new_map_form_ids, (struct ux_grid_form_opts) {
+        .has_sizing = true,
+        .live_edit = false,
+        .unit_w = 88,
     });
-
     ux_new_map_build_layout(nm);
     return nm;
 }
@@ -306,6 +456,9 @@ static struct ux_new_map *ux_new_map_alloc(struct ux_editor *ed)
 static void ux_new_map_free(struct ux_editor *ed)
 {
     if (!ed || !ed->new_map) return;
+    if (ux_new_map_owns_menu(ed->new_map)) ui_menu_close_popup();
+    strbuf_free(&ed->new_map->last_pnm);
+    ux_grid_form_free(&ed->new_map->form);
     ui_modal_free(&ed->new_map->modal);
     mem_free(ed->new_map);
     ed->new_map = nullptr;
@@ -313,7 +466,9 @@ static void ux_new_map_free(struct ux_editor *ed)
 
 static void ux_new_map_close(struct ux_editor *ed)
 {
-    if (ed && ed->new_map) ui_modal_close(&ed->new_map->modal);
+    if (!ed || !ed->new_map) return;
+    if (ux_new_map_owns_menu(ed->new_map)) ui_menu_close_popup();
+    ui_modal_close(&ed->new_map->modal);
 }
 
 static void ux_new_map_open(struct ux_editor *ed)
@@ -325,17 +480,13 @@ static void ux_new_map_open(struct ux_editor *ed)
     ui_menu_close_popup();
     ui_color_close_popup();
 
-    struct map_grid g = map_grid_from_defaults(&ed->defaults);
-    ui_input_set_end(&nm->ui.name, "Untitled");
-    ui_input_setf(&nm->ui.w, "%u", g.w);
-    ui_input_setf(&nm->ui.h, "%u", g.h);
-    ui_input_setf(&nm->ui.ppi, "%u", g.ppi);
-    ui_input_setf(&nm->ui.cell_scale, "%.9g", g.cell_scale);
-    ui_input_setf(&nm->ui.cell_in, "%.9g", g.cell_in);
+    locus_cleanup(map_preset_def_free) struct map_preset_def def =
+        map_preset_cfg_resolve_default(&ed->presets);
+    ux_new_map_rebuild_presets(nm, strbuf_str(&def.name));
+    ux_grid_form_load_preset(&nm->form, &def);
+    ux_new_map_set_save_as_open(nm, false);
 
-    (void) ui_dropdown_select(&nm->ui.kind, g.kind + 1U);
-    (void) ui_dropdown_select(&nm->ui.unit, g.unit + 1U);
-    (void) ui_dropdown_select(&nm->ui.preset, ux_new_map_preset_custom);
+    ui_input_set_end(&nm->ui.name, "Untitled");
     ux_new_map_validate(nm, nullptr);
 
     if (ui_modal_open(&nm->modal)) {

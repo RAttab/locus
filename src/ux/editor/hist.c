@@ -11,8 +11,12 @@
 static void ux_editor_post_hist(struct ux_editor *ed)
 {
     assert(map_validate(ed->map));
-    if (ed->picking_level_bg && !map_level_c(ed->map, ed->picking_level_bg))
-        ed->picking_level_bg = map_id_nil;
+    if (ed->bg_pick.level_id &&
+        (!map_level_c(ed->map, ed->bg_pick.level_id) ||
+         ed->map->active_level != ed->bg_pick.level_id))
+    {
+        ux_editor_cancel_level_bg_pick();
+    }
     ux_editor_bump_map(ed, true);
 }
 
@@ -32,11 +36,6 @@ static bool ux_editor_push_hist(
     if (!id) return false;
     ux_editor_post_hist(ed);
     return true;
-}
-
-static bool ux_editor_valid_name(struct str name)
-{
-    return name.len > 0 && name.len <= map_name_max && !str_has_char(name, '\0');
 }
 
 static bool ux_editor_grid_eq(const struct map_grid *a, const struct map_grid *b)
@@ -72,7 +71,7 @@ static map_id ux_editor_find_slot_owner(const struct map_level *lvl, uint8_t slo
 void ux_editor_undo(void)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->hist || !ed->map) return;
+    if (!ed->hist || !ed->map) return;
     if (!hist_undo(ed->hist, ed->map)) return;
     ux_editor_post_hist(ed);
 }
@@ -80,7 +79,7 @@ void ux_editor_undo(void)
 void ux_editor_redo(void)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->hist || !ed->map) return;
+    if (!ed->hist || !ed->map) return;
     if (!hist_redo(ed->hist, ed->map)) return;
     ux_editor_post_hist(ed);
 }
@@ -88,7 +87,7 @@ void ux_editor_redo(void)
 void ux_editor_jump_hist(hist_id target)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->hist || !ed->map) return;
+    if (!ed->hist || !ed->map) return;
     if (!hist_jump(ed->hist, ed->map, target)) return;
     ux_editor_post_hist(ed);
 }
@@ -96,7 +95,7 @@ void ux_editor_jump_hist(hist_id target)
 void ux_editor_add_bookmark_at(hist_id target, struct str name)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->hist || !target) return;
+    if (!ed->hist || !target) return;
     if (!hist_bookmark_set(ed->hist, target, name)) return;
     ed->hist_gen = ux_editor_next_gen(ed->hist_gen);
     engine_redraw();
@@ -105,14 +104,14 @@ void ux_editor_add_bookmark_at(hist_id target, struct str name)
 void ux_editor_add_bookmark(struct str name)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->hist) return;
+    if (!ed->hist) return;
     ux_editor_add_bookmark_at(hist_current(ed->hist), name);
 }
 
 void ux_editor_del_bookmark(struct str name)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->hist) return;
+    if (!ed->hist) return;
     if (!hist_bookmark_del(ed->hist, name)) return;
     ed->hist_gen = ux_editor_next_gen(ed->hist_gen);
     engine_redraw();
@@ -121,7 +120,7 @@ void ux_editor_del_bookmark(struct str name)
 void ux_editor_coalesce_break(void)
 {
     struct ux_editor *ed = ux_editor();
-    if (ed && ed->hist) hist_coalesce_break(ed->hist);
+    if (ed->hist) hist_coalesce_break(ed->hist);
 }
 
 
@@ -179,7 +178,7 @@ static const struct hist_ops ux_hist_rename_ops = {
 bool ux_editor_set_map_name(struct str name)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ux_editor_valid_name(name)) return false;
+    if (!map_valid_name(name)) return false;
     if (str_eq(strbuf_str(&ed->map->name), name)) return true;
 
     struct ux_hist_rename *c = mem_alloc_t(c);
@@ -218,7 +217,7 @@ static const struct hist_ops ux_hist_grid_ops = {
 bool ux_editor_set_grid_props(const struct map_grid *grid, uint64_t coalesce_key)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !grid || !map_grid_valid(grid)) return false;
+    if (!grid || !map_grid_valid(grid)) return false;
     if (grid->w != ed->map->grid.w || grid->h != ed->map->grid.h) return false;
     if (ux_editor_grid_eq(&ed->map->grid, grid)) return true;
 
@@ -230,7 +229,6 @@ bool ux_editor_set_grid_props(const struct map_grid *grid, uint64_t coalesce_key
 bool ux_editor_resize_map(int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed) return false;
     if (!d_left && !d_top && !d_right && !d_bottom) return true;
 
     hist_id id = map_hist_resize(ed->map, ed->hist, d_left, d_top, d_right, d_bottom);
@@ -322,7 +320,7 @@ static const struct hist_ops ux_hist_level_ops = {
 map_id ux_editor_add_level(struct str name, size_t at_ix)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ux_editor_valid_name(name) || ed->map->levels.len >= map_max_levels)
+    if (!map_valid_name(name) || ed->map->levels.len >= map_max_levels)
         return map_id_nil;
 
     struct ux_hist_level_op *c = mem_alloc_t(c);
@@ -338,7 +336,7 @@ map_id ux_editor_add_level(struct str name, size_t at_ix)
 bool ux_editor_del_level(map_id level_id)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || ed->map->levels.len <= 1 || !map_level_c(ed->map, level_id))
+    if (ed->map->levels.len <= 1 || !map_level_c(ed->map, level_id))
         return false;
 
     struct ux_hist_level_op *c = mem_alloc_t(c);
@@ -373,7 +371,6 @@ static const struct hist_ops ux_hist_move_ops = {
 bool ux_editor_move_level(map_id level_id, size_t to_ix)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed) return false;
     size_t from_ix = map_level_index(ed->map, level_id);
     if (from_ix == SIZE_MAX) return false;
     to_ix = locus_min(to_ix, ed->map->levels.len - 1);
@@ -387,7 +384,7 @@ bool ux_editor_move_level(map_id level_id, size_t to_ix)
 bool ux_editor_rename_level(map_id level_id, struct str name)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ux_editor_valid_name(name)) return false;
+    if (!map_valid_name(name)) return false;
     const struct map_level *lvl = map_level_c(ed->map, level_id);
     if (!lvl) return false;
     if (str_eq(strbuf_str(&lvl->name), name)) return true;
@@ -464,7 +461,7 @@ bool ux_editor_set_level_bg(
         double scale, struct rgba tint, bool blur_below, uint64_t coalesce_key)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || str_has_char(uri, '\0')) return false;
+    if (str_has_char(uri, '\0')) return false;
     const struct map_level *lvl = map_level_c(ed->map, level_id);
     if (!lvl) return false;
 

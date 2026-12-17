@@ -22,6 +22,7 @@ struct ui_sep_opts
     enum ui_sep_orient orient;
     unit thickness;
     unit inset;
+    unit pad;
     const struct ui_sep_style *style;
 };
 
@@ -32,12 +33,15 @@ struct ui_sep
     enum ui_sep_orient orient;
     unit thickness;
     unit inset;
+    unit pad;
 };
 
 static_assert(offsetof(struct ui_sep, w) == 0);
 
 [[nodiscard]] struct ui_sep ui_sep_new(struct ui_sep_opts);
-#define ui_sep(...) ui_sep_new((struct ui_sep_opts) { __VA_ARGS__ })
+[[nodiscard]] struct ui_sep ui_sep_section_new(struct ui_sep_opts);
+#define ui_sep(...)         ui_sep_new((struct ui_sep_opts) { __VA_ARGS__ })
+#define ui_sep_section(...) ui_sep_section_new((struct ui_sep_opts) { __VA_ARGS__ })
 
 void ui_sep_free(struct ui_sep *);
 void ui_sep_render(struct ui_sep *);

@@ -125,7 +125,7 @@ static void ux_assets_save_tags(struct ux_assets *ax)
 static void ux_assets_tags_modal_event(struct ui_modal *m)
 {
     struct ux_assets *ax = ux_state(ux_view_assets);
-    assert(ax && &ax->ui.tags.modal == m);
+    assert(&ax->ui.tags.modal == m);
 
     (void) ux_assets_poll_db(ax);
     if (ui_button_event(&ax->ui.tags.cancel)) {

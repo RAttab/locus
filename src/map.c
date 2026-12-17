@@ -10,4 +10,6 @@
 #include "map/history.c"
 #include "map/map.c"
 #include "map/map_cfg.c"
+#include "map/preset.c"
+#include "map/preset_cfg.c"
 #include "map/map_resize.c"

@@ -84,30 +84,6 @@ static void ux_status_render_log(const struct ux_status *st, render_layer layer,
             strbuf_str(&st->log.msg), fg);
 }
 
-static void ux_status_render_hints(render_layer layer, struct rect box)
-{
-    ui_cmd_t hints[ux_status_hint_cap] = {0};
-    size_t n = ui_cmd_active_hints(hints, array_len(hints));
-    if (!n) return;
-
-    locus_cleanup(strbuf_free) struct strbuf line = {0};
-    for (size_t i = 0; i < n; ++i) {
-        const struct ui_cmd_info *info = ui_cmd_info(hints[i]);
-        if (!info) continue;
-        struct str part = info->hint.len ? strbuf_str(&info->hint) : strbuf_str(&info->label);
-        if (!part.len) continue;
-        if (!strbuf_empty(&line)) strbuf_append(&line, str_lit("  \xc2\xb7  "));
-        strbuf_append(&line, part);
-    }
-    if (strbuf_empty(&line)) return;
-
-    struct rect text_box = make_rect(
-            box.x + ui_gap_sm, box.y,
-            locus_max(box.w - ui_gap_sm * 2, (unit) 0), box.h);
-    ui_widget_render_text_clipped(
-            layer, ui_st.font.caption, text_box, strbuf_str(&line), ui_st.fg.muted);
-}
-
 
 // -----------------------------------------------------------------------------
 // view lifecycle & public log API
@@ -224,9 +200,9 @@ static void ux_status_render(void *state, struct rect)
 
     if (st->ui.center_rect.w <= 0 || st->ui.center_rect.h <= 0) return;
 
-    render_layer layer = render_layer_push(1);
-    if (st->log.active) ux_status_render_log(st, layer, st->ui.center_rect);
-    else ux_status_render_hints(layer, st->ui.center_rect);
+    render_layer layer = render_layer_push(2);
+    if (st->log.active) ux_status_render_log(st, layer + 1, st->ui.center_rect);
+    else ux_status_render_hints(layer, layer + 1, st->ui.center_rect);
     render_layer_pop();
 }
 
@@ -258,7 +234,6 @@ void ux_status_log_ttl(enum status_type type, struct str msg, sys_ts ttl)
 {
     if (!ux_view_exists(ux_view_status)) return;
     struct ux_status *st = ux_state(ux_view_status);
-    if (!st) return;
 
     if (!msg.len) {
         st->log.active = false;
@@ -285,5 +260,5 @@ bool ux_status_log_active(void)
 {
     if (!ux_view_exists(ux_view_status)) return false;
     const struct ux_status *st = ux_state(ux_view_status);
-    return st && st->log.active;
+    return st->log.active;
 }

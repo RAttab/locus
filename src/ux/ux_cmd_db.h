@@ -34,6 +34,7 @@ enum ux_scope_id : uint16_t
     ux_scope_editor_text,
     ux_scope_editor_light,
     ux_scope_editor_ruler,
+    ux_scope_editor_pick,
     ux_scope_builtin_len,
 };
 static_assert(sizeof(enum ux_scope_id) == 2);
@@ -112,6 +113,9 @@ enum ux_cmd_id : uint32_t
     ux_cmd_editor_light_hint_radius,
     ux_cmd_ruler_cancel,
     ux_cmd_ruler_hint_drag,
+    ux_cmd_pick_apply,
+    ux_cmd_pick_cancel,
+    ux_cmd_pick_hint,
     ux_cmd_scene_search,
     ux_cmd_assets_search,
     ux_cmd_assets_libraries,
@@ -135,3 +139,37 @@ enum ux_cmd_id : uint32_t
 };
 static_assert(sizeof(enum ux_cmd_id) == 4);
 static_assert(ux_cmd_nil == ui_cmd_nil);
+
+
+// -----------------------------------------------------------------------------
+// hints
+// -----------------------------------------------------------------------------
+
+enum ux_hint_tok_kind : uint8_t
+{
+    ux_hint_tok_keycap = 0,
+    ux_hint_tok_mouse,
+    ux_hint_tok_plus,
+    ux_hint_tok_slash,
+};
+static_assert(sizeof(enum ux_hint_tok_kind) == 1);
+
+struct ux_hint_tok
+{
+    enum ux_hint_tok_kind kind;
+    enum icon_id icon;
+    struct str text;
+};
+
+struct ux_hint_item_spec
+{
+    uint16_t tok_off;
+    uint16_t tok_len;
+    struct str action;
+};
+
+struct ux_hint_span
+{
+    uint16_t item_off;
+    uint16_t item_len;
+};

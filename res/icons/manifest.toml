@@ -92,6 +92,7 @@ move = "tabler:outline/arrows-move"
 rotate = "tabler:outline/rotate-clockwise"
 flip_h = "tabler:outline/flip-horizontal"
 flip_v = "tabler:outline/flip-vertical"
+swap = "tabler:outline/arrows-exchange"
 
 # Map geometry & drawing tools
 polygon = "tabler:outline/lasso-polygon"
@@ -129,3 +130,12 @@ palette = "tabler:outline/palette"
 link = "tabler:outline/link"
 refresh = "tabler:outline/refresh"
 tag = "tabler:outline/tag"
+
+# Input & shortcut hints
+mouse_left = { src = "custom:mouse_left.svg", filled = false }
+mouse_right = { src = "custom:mouse_right.svg", filled = false }
+mouse_wheel = { src = "custom:mouse_wheel.svg", filled = false }
+key_arrows = { src = "custom:key_arrows.svg", filled = false }
+key_enter = "tabler:outline/corner-down-left"
+key_space = "tabler:outline/space"
+key_shift = "tabler:outline/arrow-big-up"

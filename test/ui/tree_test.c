@@ -324,9 +324,13 @@ static void tree_fuzz_populate_dfs(
         (*budget)--;
         ui_tree_node idx = ui_tree_index(&s->tree);
         uint64_t id = stable_ids ? (uint64_t) (idx + 1) : ++s->next_id;
+        static const char *const metas[] = { nullptr, "0.5", "1.0", "2.5", "\xe2\x88\x9e" };
         struct ui_tree_add_opts opts = {
             .icon = icons[test_fuzz_index(fz, array_len(icons))],
             .icon_right = icons[test_fuzz_index(fz, array_len(icons))],
+            .icon_clickable = test_fuzz_chance(fz, 1, 3),
+            .icon_muted = test_fuzz_chance(fz, 1, 3),
+            .meta = metas[test_fuzz_index(fz, array_len(metas))],
         };
         struct strbuf *sb = ui_tree_add_opts(&s->tree, parent, id, opts);
 
@@ -599,6 +603,108 @@ static void t_tree_fuzz(void)
 }
 
 
+static void t_tree_clickable_icon(void)
+{
+    ui_test_begin();
+
+    struct ui_tree tree = ui_tree();
+    tree.w.r = make_rect(0, 0, 220, 120);
+    strbuf_set_cstr(
+            ui_tree_add_opts(&tree, ui_tree_node_nil, 10,
+                (struct ui_tree_add_opts) { .icon = icon_polygon }),
+            "Areas");
+    strbuf_set_cstr(
+            ui_tree_add_opts(&tree, ui_tree_node_nil, 20,
+                (struct ui_tree_add_opts) {
+                    .icon = icon_eye,
+                    .icon_clickable = true,
+                }),
+            "Walls");
+    ui_tree_select(&tree, 10);
+
+    ui_tree_render(&tree);
+    render_clear();
+
+    unit row_h = tree.row_h;
+    unit vp_x = tree.w.x + tree.s->pad.w;
+    unit vp_y = tree.w.y + tree.s->pad.h;
+    unit icon_cx = vp_x + ui_gap_md + ui_icon_sm + ui_gap_sm + ui_icon_sm / 2;
+    unit text_x = vp_x + ui_gap_md + ui_icon_sm + ui_gap_sm + ui_icon_sm + ui_gap_sm + 10;
+
+    // Clicking clickable left icon reports icon_id without changing selection.
+    ev_inject_mouse(make_pos(icon_cx, vp_y + row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 0);
+    expect_eq(ui_tree_icon_id(&tree), 20);
+    expect_eq(ui_tree_selected(&tree), 10);
+    ev_inject_reset();
+
+    // Next event frame clears icon_id.
+    expect_eq(ui_tree_event(&tree), 0);
+    expect_eq(ui_tree_icon_id(&tree), 0);
+
+    // Clicking the label selects the row normally.
+    ev_inject_mouse(make_pos(text_x, vp_y + row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 20);
+    expect_eq(ui_tree_icon_id(&tree), 0);
+    expect_eq(ui_tree_selected(&tree), 20);
+    ev_inject_reset();
+
+    // Clicking a non-clickable left icon selects the row rather than reporting icon_id.
+    ev_inject_mouse(make_pos(icon_cx, vp_y + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 10);
+    expect_eq(ui_tree_icon_id(&tree), 0);
+    expect_eq(ui_tree_selected(&tree), 10);
+    ev_inject_reset();
+
+    // Hovering a clickable muted icon + right-aligned meta renders cleanly.
+    tree.nodes.v[1].icon = icon_eye_off;
+    tree.nodes.v[1].icon_muted = true;
+    strbuf_set_cstr(&tree.nodes.v[1].meta, "2.5");
+    tree.nodes.v[0].icon_right = icon_printer_off;
+    ev_inject_mouse(make_pos(icon_cx, vp_y + row_h + row_h / 2), true);
+    ui_tree_render(&tree);
+    ui_test_check_render_flush(test_loc_here());
+    ev_inject_reset();
+
+    // Clear resets meta strings cleanly without leaking on rebuild.
+    ui_tree_clear(&tree);
+    strbuf_set_cstr(
+            ui_tree_add_opts(&tree, ui_tree_node_nil, 30,
+                (struct ui_tree_add_opts) { .meta = "3.5" }),
+            "Canopy");
+    expect_str_eq(strbuf_cstr(&tree.nodes.v[0].meta), "3.5");
+    ui_tree_clear(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 31), "Ground");
+    expect_eq(tree.nodes.v[0].meta.len, 0U);
+
+    // Narrow row where another node has icon_right suppresses left icon drawing
+    // and must NOT trigger ui_tree_icon_id on click.
+    ui_tree_clear(&tree);
+    strbuf_set_cstr(
+            ui_tree_add_opts(&tree, ui_tree_node_nil, 40,
+                (struct ui_tree_add_opts) { .icon_right = icon_printer_off }),
+            "Notes");
+    strbuf_set_cstr(
+            ui_tree_add_opts(&tree, ui_tree_node_nil, 41,
+                (struct ui_tree_add_opts) { .icon = icon_eye, .icon_clickable = true }),
+            "Walls");
+    tree.w.r = make_rect(0, 0, tree.s->pad.w * 2 + ui_gap_md * 2 + ui_icon_sm + ui_gap_sm + ui_icon_sm + 4, 120);
+    ui_tree_render(&tree);
+    render_clear();
+    ev_inject_mouse(make_pos(icon_cx, vp_y + row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 41);
+    expect_eq(ui_tree_icon_id(&tree), 0);
+    ev_inject_reset();
+
+    ui_tree_free(&tree);
+    ui_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -609,5 +715,6 @@ static const struct test_case tree_tests[] = {
     test_case(tree_clear_open_state),
     test_case(tree_event_toggle_select_and_keys),
     test_case(tree_realloc_and_pool_free),
+    test_case(tree_clickable_icon),
     test_fuzz_case(tree_fuzz),
 };

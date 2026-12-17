@@ -368,6 +368,17 @@
         <span class="tag">Voronoi Snap</span>
       </div>
     </a>
+
+    <a class="card" href="blur.html">
+      <h2>Two-Pass Separable Gaussian Blur</h2>
+      <p>Factorizing 2D Gaussian convolution into O(N) horizontal + vertical 1D passes (<code>blur.frag</code>, <code>render_target_blur()</code>): bounded 16-tap kernel with stretched <code>GL_LINEAR</code> steps, overflow-safe <code>1e30</code> clamping, linear premultiplied sRGB filtering, and half-resolution transparent level underlays.</p>
+      <div class="tags">
+        <span class="tag">blur.frag</span>
+        <span class="tag">render_target</span>
+        <span class="tag">Separable 1D</span>
+        <span class="tag">Linear Premul</span>
+      </div>
+    </a>
   </div>
 </div>
 </body>

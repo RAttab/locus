@@ -18,12 +18,24 @@ static bool ui_sep_is_vert(const struct ui_sep *sep)
     return ui_node_parent_kind(w->tree, w->node, &kind) && kind == ui_node_row;
 }
 
+static unit ui_sep_cross_dim(unit thickness, unit pad)
+{
+    unit t = locus_max(thickness, (unit) 1);
+    unit p = locus_max(pad, (unit) 0);
+    unit p2 = 0;
+    if (ckd_mul(&p2, p, (unit) 2)) return INT64_MAX;
+    unit cross = 0;
+    if (ckd_add(&cross, t, p2)) return INT64_MAX;
+    return cross;
+}
+
 static struct dim ui_sep_op_measure(const struct ui_widget *w, struct dim)
 {
     const struct ui_sep *sep = (const struct ui_sep *) w;
+    unit cross = ui_sep_cross_dim(sep->thickness, sep->pad);
     return ui_sep_is_vert(sep)
-        ? make_dim(sep->thickness, 1)
-        : make_dim(1, sep->thickness);
+        ? make_dim(cross, 1)
+        : make_dim(1, cross);
 }
 
 static void ui_sep_op_render(struct ui_widget *w)
@@ -52,11 +64,13 @@ struct ui_sep ui_sep_new(struct ui_sep_opts opts)
     const struct ui_sep_style *s = opts.style ? opts.style : &ui_st.sep;
     assert(s);
 
-    unit thickness = opts.thickness > 0 ? opts.thickness : s->thickness;
-    unit inset = opts.inset > 0 ? opts.inset : s->inset;
+    unit thickness = locus_max(opts.thickness > 0 ? opts.thickness : s->thickness, (unit) 1);
+    unit inset = locus_max(opts.inset > 0 ? opts.inset : s->inset, (unit) 0);
+    unit pad = locus_max(opts.pad > 0 ? opts.pad : s->pad, (unit) 0);
+    unit cross = ui_sep_cross_dim(thickness, pad);
     struct dim d = (opts.orient == ui_sep_vert)
-        ? make_dim(thickness, 1)
-        : make_dim(1, thickness);
+        ? make_dim(cross, 1)
+        : make_dim(1, cross);
 
     struct ui_sep sep = {
         .w = make_ui_widget(d),
@@ -64,9 +78,18 @@ struct ui_sep ui_sep_new(struct ui_sep_opts opts)
         .orient = opts.orient,
         .thickness = thickness,
         .inset = inset,
+        .pad = pad,
     };
     sep.w.ops = &ui_sep_ops;
     return sep;
+}
+
+struct ui_sep ui_sep_section_new(struct ui_sep_opts opts)
+{
+    const struct ui_sep_style *s = opts.style ? opts.style : &ui_st.sep;
+    assert(s);
+    if (opts.pad <= 0) opts.pad = s->section_pad;
+    return ui_sep_new(opts);
 }
 
 void ui_sep_free(struct ui_sep *sep)
@@ -79,20 +102,26 @@ void ui_sep_free(struct ui_sep *sep)
 void ui_sep_render(struct ui_sep *sep)
 {
     assert(sep);
-    if (sep->w.w <= 0 || sep->w.h <= 0) return;
+    if (sep->w.w <= 0 || sep->w.h <= 0 || sep->thickness <= 0) return;
+
+    unit inset = locus_max(sep->inset, (unit) 0);
+    unit inset2 = 0;
+    if (ckd_mul(&inset2, inset, (unit) 2)) return;
 
     struct rect line = rect_nil();
     if (ui_sep_is_vert(sep)) {
-        unit h = sep->w.h - sep->inset * 2;
-        if (h <= 0) return;
-        unit x = sep->w.x + (sep->w.w - sep->thickness) / 2;
-        line = make_rect(x, sep->w.y + sep->inset, sep->thickness, h);
+        if (sep->w.h <= inset2) return;
+        unit h = sep->w.h - inset2;
+        unit t = locus_min(sep->thickness, sep->w.w);
+        unit x = sep->w.x + (sep->w.w - t) / 2;
+        line = make_rect(x, sep->w.y + inset, t, h);
     }
     else {
-        unit w = sep->w.w - sep->inset * 2;
-        if (w <= 0) return;
-        unit y = sep->w.y + (sep->w.h - sep->thickness) / 2;
-        line = make_rect(sep->w.x + sep->inset, y, w, sep->thickness);
+        if (sep->w.w <= inset2) return;
+        unit w = sep->w.w - inset2;
+        unit t = locus_min(sep->thickness, sep->w.h);
+        unit y = sep->w.y + (sep->w.h - t) / 2;
+        line = make_rect(sep->w.x + inset, y, w, t);
     }
 
     const render_layer layer = render_layer_push(1);

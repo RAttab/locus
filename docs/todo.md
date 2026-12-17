@@ -18,6 +18,48 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## Refactor — UX Boilerplate Reduction & Module Organization
+
+- **`[design]` Audit `src/ux/` boilerplate & future module split (`ui` / `ux`)**:
+  - Review [`src/ux.md`](../src/ux.md) and all views under `src/ux/` (panel
+    scaffolding, modal/popover wiring, input/dropdown/slider sync, anonymous
+    sub-struct widget grouping, layout builders, element lookup, and shared
+    drawer patterns) to identify repetitive boilerplate and propose concrete,
+    high-leverage helpers or `ui` primitives with tradeoff analysis.
+  - Evaluate `src/ux/` folder layout and splitting `ux` into multiple unity
+    modules to keep compile times and module DAG boundaries clean as UX code
+    scales past the rest of the codebase combined (`Curves`, `Areas`, `Brush`,
+    `Props`, `Lighting`, `Persist`). In particular, evaluate separating the four
+    responsibilities currently bundled in `src/ux/editor/` into a clean DAG:
+    1. **Session / workspace state** (headless active `map`, `hist_tree`,
+       undoable commands, persisted presets/default layers, active tool, status
+       flags, `bg_pick` audition state);
+    2. **Shell / chrome orchestration** (generic `ux` slot/view host, `rail`,
+       `status`, `cmds`, `script`, shared widgets, drawer/tool/pick
+       coordination);
+    3. **Standalone drawers & modals** (extract `new_map/` and `prefs/` out of
+       `editor/` as siblings of `map/`, `scene/`, `history/`, `assets/`,
+       `shortcuts/` depending only on session + `ui`);
+    4. **Canvas / tools** (camera, GPU map/blur renderer, and future tool
+       sub-folders compiling independently of drawers/modals).
+  - Audit and decouple host-to-view back-references between `src/ux/ux.c` and
+    `editor` (`ux_editor_open_new_map`, `ux_editor_open_prefs`,
+    `ux_editor_toggle_assets_drawer`, default `ux_view_editor` in `ux_reset`,
+    and slot/drawer lifecycle observation vs. view `close`/slot hooks so
+    splitting `editor` out of `ux` avoids circular dependencies, re-entrant
+    mute flags, and modal/same-burst reconciliation edge cases).
+  - Design a common map/session-to-UI sync mechanism (e.g. typed change
+    notifications / dirty flags or view subscriptions instead of every UX view
+    repeatedly calling bespoke `*_sync()` functions on coarse generation
+    counters in `show`/`event`/`layout`), so views react cleanly to specific
+    domain changes (grid, levels, layers, history, tool/viewport state).
+- **`[neon]` Apply approved UX simplifications & module split (`ui` / `ux`)**:
+  - Implement the approved helpers, folder/module split (`Makefile`, umbrella
+    headers/TUs, tests, and docs), and refactors across `src/ui/` and `src/ux/`,
+    keeping `make check` green.
+
+---
+
 ## Curves — Direct Handles, Paths, Walls & Portals
 
 - **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `ux`)**:
@@ -36,10 +78,13 @@ the stage section when empty). Tasks are tagged by execution tier (see
     `left`/`center`/`right` alignment, independent `none`/`fade`/`triangle`
     endings) with live draw preview and Left Drawer inspector.
 - **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `ux/editor`)**:
-  - Persist Top-down vs. Perspective default wall flags in `assets.cfg`;
-    implement direct walls (`wall` assets, thickness, side flip, Infinite vs.
-    Layer height, `Opaque`/`Translucent`/`None` light modes, automatic
-    `asset_link_wall_end` endpoint caps, miter-limit beveling on sharp turns).
+  - Persist Top-down vs. Perspective default wall flags in `assets.cfg`; hide
+    `asset_flag_wall_end` companion assets from the Assets browser query/grid
+    (consuming them automatically via `asset_link_wall_end` so wall end caps do
+    not clutter the wall list); implement direct walls (`wall` assets,
+    thickness, side flip, Infinite vs. Layer height, `Opaque`/`Translucent`/
+    `None` light modes, automatic `asset_link_wall_end` endpoint caps,
+    miter-limit beveling on sharp turns).
 - **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `ux/editor`)**:
   - Implement `portal`-filtered placement snapping onto standalone and Area
     walls with live non-destructive geometry & shadow-occluder splitting (heals
@@ -75,7 +120,9 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Spec per-layer sparse/tiled `R8` alpha masks (`16–32 px/grid-cell`), GPU
     mask texture lifecycle and world-tiled floor shader compositing, dab
     accumulation (Radius, Softness, Strength, Noise Edge, Erase, Smooth),
-    coalesced undo tile deltas, and lossless WebP encoding.
+    coalesced undo tile deltas (self-inverse XOR `dst[i] ^= delta[i]` +
+    zero-run RLE to keep sparse stroke deltas compact in RAM), and lossless
+    WebP encoding.
 - **`[neon]` Terrain-mask shader & painting engine (`engine`, `map/brush`)**:
   - Add GLSL 450 masked-floor compositing shader (`make shaders`), GPU mask
     upload/sub-rect updates, and `src/map/brush.{h,c}` stroke/erase/smooth
@@ -166,6 +213,16 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Backlog
 
+- **Icons for remaining keyboard and mouse shortcuts & hints (`res/icons`, `ui`, `ux`)**:
+  Extend the build-time `{<icon>}` / `{<icon>:<text>}` hint tokens and icon/keycap
+  badges (already active in status bar Live Hints via
+  [`src/ux/cmds.toml`](../src/ux/cmds.toml) →
+  [`scripts/update-cmds.py`](../scripts/update-cmds.py) →
+  [`src/ux/status/hints.c`](../src/ux/status/hints.c)) across the `?` shortcut
+  reference modal ([`src/ux/ux_shortcuts.c`](../src/ux/ux_shortcuts.c)), menus
+  ([`src/ui/ui_menu.c`](../src/ui/ui_menu.c)), and tooltips
+  ([`src/ui/ui_tooltip.c`](../src/ui/ui_tooltip.c)), adding any remaining mouse
+  and key icons to [`res/icons/manifest.toml`](../res/icons/manifest.toml).
 - **VTT export (`map/export`)**: Export Universal VTT (`.dd2vtt`) and
   FoundryVTT packages carrying rendered map images alongside wall occluders,
   portals, light sources, and grid metadata.

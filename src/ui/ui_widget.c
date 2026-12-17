@@ -85,6 +85,16 @@ bool ui_widget_hover(const void *elem)
     return !rect_is_nil(vr) && ev_mouse_in(vr);
 }
 
+void ui_widget_consume_space_text(void)
+{
+    ev_foreach_text(ev) {
+        if (ev->codepoint == ' ') {
+            ev_consume_text(ev);
+            break;
+        }
+    }
+}
+
 bool ui_widget_activate_rect_event(void *elem, struct rect hit)
 {
     struct ui_widget *w = elem;
@@ -110,8 +120,11 @@ bool ui_widget_activate_rect_event(void *elem, struct rect hit)
 
     if (!w->panel || (w->panel->visible && !ui_overlay_blocks_panel(w->panel))) {
         if (ui_focus_element() == w) {
-            if (ev_key_press(ev_key_return, ev_mods_nil) ||
-                ev_key_press(ev_key_space, ev_mods_nil)) {
+            if (ev_key_press(ev_key_return, ev_mods_nil)) {
+                ret = true;
+            }
+            else if (ev_key_press(ev_key_space, ev_mods_nil)) {
+                ui_widget_consume_space_text();
                 ret = true;
             }
         }
@@ -304,6 +317,7 @@ unit ui_widget_row_icon_px(unit h)
 void ui_widget_render_row(
         render_layer layer_bg, render_layer layer_fg, struct ui_row_render_opts opts)
 {
+    if (opts.row.w <= 0 || opts.row.h <= 0) return;
     if (!rgba_is_nil(opts.bg)) {
         render_rect(layer_bg, opts.row, (struct render_rect_opts) {
             .fill = opts.bg,
@@ -314,11 +328,14 @@ void ui_widget_render_row(
     unit icon_px = ui_widget_row_icon_px(opts.row.h);
     unit right_x = opts.row.x + opts.row.w - opts.pad_x;
     unit icon_rx = 0;
-    if (icon_valid(opts.icon_right) &&
-        ui_widget_row_right_icon_x(opts.row, opts.pad_x, opts.text_x, icon_px, &icon_rx)) {
-        ui_widget_render_icon(
-                layer_fg, opts.icon_right, opts.icon_right_style,
-                opts.row, icon_rx, icon_px, opts.icon_right_tint);
+    if ((icon_valid(opts.icon_right) || opts.reserve_icon_right) &&
+        ui_widget_row_right_icon_x(opts.row, opts.pad_x, opts.text_x, icon_px, &icon_rx))
+    {
+        if (icon_valid(opts.icon_right)) {
+            ui_widget_render_icon(
+                    layer_fg, opts.icon_right, opts.icon_right_style,
+                    opts.row, icon_rx, icon_px, opts.icon_right_tint);
+        }
         right_x = icon_rx - ui_gap_sm;
     }
 
@@ -328,6 +345,20 @@ void ui_widget_render_row(
                 layer_fg, opts.icon, icon_style_outline,
                 opts.row, tx, icon_px, opts.icon_tint);
         tx += icon_px + ui_gap_sm;
+    }
+
+    if (opts.text_right.len && right_x > tx) {
+        struct font_spec rfont = opts.text_right_font.px > 0 ? opts.text_right_font : opts.font;
+        struct rgba rfg = rgba_is_nil(opts.text_right_fg) ? opts.fg : opts.text_right_fg;
+        unit rw = font_measure(rfont, opts.text_right).w;
+        if (rw > 0 && tx + ui_gap_md + rw <= right_x) {
+            unit rx = right_x - rw;
+            ui_widget_render_text_clipped(
+                    layer_fg, rfont,
+                    make_rect(rx, opts.row.y, rw, opts.row.h),
+                    opts.text_right, rfg);
+            right_x = rx - ui_gap_md;
+        }
     }
 
     if (opts.text.len && right_x > tx) {

@@ -39,9 +39,22 @@ static const struct ui_widget_ops ui_input_ops = {
     .free = ui_input_op_free,
 };
 
+static unit ui_input_suffix_reserve(const struct ui_input *input, unit inner_w, struct dim *out_dim)
+{
+    if (out_dim) *out_dim = make_dim(0, 0);
+    if (ui_str_empty(&input->suffix) || inner_w <= 0) return 0;
+
+    struct dim sd = font_measure(ui_st.font.small, ui_str_str(&input->suffix));
+    unit reserve = sd.w + ui_gap_xs;
+    if (sd.w <= 0 || inner_w <= reserve + 12) return 0;
+    if (out_dim) *out_dim = sd;
+    return reserve;
+}
+
 static void ui_input_scroll_update(struct ui_input *input)
 {
-    unit inner_w = locus_max(input->w.w - (2 * input->s->pad.w), (unit) 0);
+    unit full_w = locus_max(input->w.w - (2 * input->s->pad.w), (unit) 0);
+    unit inner_w = locus_max(full_w - ui_input_suffix_reserve(input, full_w, nullptr), (unit) 0);
     unit caret_w = locus_min((unit) 2, inner_w);
     struct str text = strbuf_str(&input->buf);
     unit caret_x = font_cursor(input->s->font, text, input->carret).x;
@@ -100,6 +113,7 @@ struct ui_input ui_input_new(struct ui_input_opts opts)
         .w = make_ui_widget(d),
         .s = s,
         .placeholder = opts.placeholder ? ui_str_c(opts.placeholder) : ui_str_nil(),
+        .suffix = opts.suffix ? ui_str_c(opts.suffix) : ui_str_nil(),
         .max_len = opts.max_len,
     };
     input.w.tabbable = true;
@@ -118,8 +132,17 @@ void ui_input_free(struct ui_input *input)
     if (!input) return;
     ui_widget_free(&input->w);
     ui_str_free(&input->placeholder);
+    ui_str_free(&input->suffix);
     strbuf_free(&input->buf);
     *input = (struct ui_input) {0};
+}
+
+void ui_input_set_suffix(struct ui_input *input, const char *suffix)
+{
+    assert(input);
+    ui_str_free(&input->suffix);
+    input->suffix = suffix ? ui_str_c(suffix) : ui_str_nil();
+    ui_input_scroll_update(input);
 }
 
 void ui_input_focus(struct ui_input *input)
@@ -278,11 +301,16 @@ static void ui_input_select_word(struct ui_input *input, size_t pos)
     input->carret = hi;
 }
 
-static size_t ui_input_hit_pos(const struct ui_input *input)
+static size_t ui_input_hit_pos(const struct ui_input *input, bool clamp_suffix)
 {
     struct pos cursor = ev_mouse_pos();
     struct rect inner = ui_rect_inset(input->w.r, input->s->pad);
-    unit rel_x = (cursor.x - inner.x) + input->scroll_x;
+    unit cx = cursor.x;
+    if (clamp_suffix) {
+        unit suf_res = ui_input_suffix_reserve(input, inner.w, nullptr);
+        if (suf_res > 0) cx = locus_min(cx, inner.x + inner.w - suf_res);
+    }
+    unit rel_x = (cx - inner.x) + input->scroll_x;
     return font_hit_test(input->s->font, strbuf_str(&input->buf), make_pos(rel_x, 0));
 }
 
@@ -379,14 +407,14 @@ static void ui_input_drag_update(struct ui_input *input)
     unit mx = ev_mouse_pos().x;
     if (mx == input->drag_x) return;
     input->drag_x = mx;
-    input->carret = ui_input_hit_pos(input);
+    input->carret = ui_input_hit_pos(input, false);
     ui_input_scroll_update(input);
 }
 
 static void ui_input_press(struct ui_input *input, const struct ev_button *ev)
 {
     ui_focus_acquire(input->w.panel, input);
-    size_t pos = ui_input_hit_pos(input);
+    size_t pos = ui_input_hit_pos(input, true);
     if (ev->clicks >= 3) {
         input->anchor = 0;
         input->carret = input->buf.len;
@@ -595,16 +623,21 @@ void ui_input_render(struct ui_input *input)
         return;
     }
 
+    struct dim suf_dim = {0};
+    unit suf_res = ui_input_suffix_reserve(input, inner.w, &suf_dim);
+    struct rect text_inner = inner;
+    text_inner.w = locus_max(inner.w - suf_res, (unit) 0);
+
     unit line_h = font_metrics(input->s->font).line_h;
     unit text_y = input->w.y + (input->w.h - line_h) / 2;
     struct str text = strbuf_str(&input->buf);
 
     if (text.len) {
-        if (focused) ui_input_render_sel(input, layer_sel, inner, text_y, text);
-        render_clip_push(inner);
+        if (focused) ui_input_render_sel(input, layer_sel, text_inner, text_y, text);
+        render_clip_push(text_inner);
         render_text(
                 layer_fg, input->s->font,
-                make_pos(inner.x - input->scroll_x, text_y), text,
+                make_pos(text_inner.x - input->scroll_x, text_y), text,
                 (struct render_text_opts) { .fg = fg });
         render_clip_pop();
     }
@@ -613,11 +646,25 @@ void ui_input_render(struct ui_input *input)
             ? input->s->disabled_fg
             : input->s->placeholder;
         ui_widget_render_text_clipped(
-                layer_fg, input->s->font, inner, ui_str_str(&input->placeholder), ph_fg);
+                layer_fg, input->s->font, text_inner, ui_str_str(&input->placeholder), ph_fg);
+    }
+
+    if (suf_res > 0) {
+        struct rgba suf_fg = input->w.disabled
+            ? input->s->disabled_fg
+            : input->s->placeholder;
+        unit suf_y = input->w.y + (input->w.h - suf_dim.h) / 2;
+        render_clip_push(inner);
+        render_text(
+                layer_fg, ui_st.font.small,
+                make_pos(inner.x + inner.w - suf_dim.w, suf_y),
+                ui_str_str(&input->suffix),
+                (struct render_text_opts) { .fg = suf_fg });
+        render_clip_pop();
     }
 
     if (focused)
-        ui_input_render_caret(input, layer_cursor, inner, text_y, text);
+        ui_input_render_caret(input, layer_cursor, text_inner, text_y, text);
 
     render_layer_pop();
 }

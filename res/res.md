@@ -9,7 +9,7 @@ the build pipeline).
 | Directory | Files | Baked Arrays (`#embed`) | Loader |
 | :--- | :--- | :--- | :--- |
 | `res/font/` | 3 `IbmPlexSans{Regular,Bold,Italic}.otf` + 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{ui,mono}_{regular,bold,italic}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
-| `res/icons/` | `manifest.toml`, `atlas.webp`, `custom/locus_emblem.svg` (plus gitignored `upstream/` cache) | `db_icons_atlas` | [`src/engine/icons_db.c`](../src/engine/icons_db.c), [`src/engine/icons.c`](../src/engine/icons.c) |
+| `res/icons/` | `manifest.toml`, `atlas.webp`, `custom/{locus_emblem,mouse_left,mouse_right,mouse_wheel,key_arrows}.svg` (plus gitignored `upstream/` cache) | `db_icons_atlas` | [`src/engine/icons_db.c`](../src/engine/icons_db.c), [`src/engine/icons.c`](../src/engine/icons.c) |
 | `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,ao,composite}.frag`, `light_accum.{vert,frag}`, `blur.frag` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,light_*,blur_frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
 
 ## Formats & Constraints
@@ -36,9 +36,10 @@ the build pipeline).
 - **Manifest & regeneration**: [`res/icons/manifest.toml`](icons/manifest.toml)
   declares pinned upstream sources, defaults (`buckets = [16, 24, 32, 48, 64]`,
   `padding = 2`, `stroke_width = 1.5`, `filled_stroke_width = 2.0`), and the
-  curated `85`-icon roster (`icon_len = 86`, including `assets`, `star`,
+  curated `93`-icon roster (`icon_len = 94`, including `assets`, `star`,
   `palette`, `link`, `refresh`, `tag`, `map`, `history`, `bookmark`,
-  `crosshair`, `focus`, `printer`, `printer_off`). Run `make icons` (`scripts/update-icons.py`) to fetch
+  `crosshair`, `focus`, `printer`, `printer_off`, `swap`, `mouse_{left,right,wheel}`,
+  `key_{arrows,enter,space,shift}`). Run `make icons` (`scripts/update-icons.py`) to fetch
   missing upstream packs, rasterize all `outline` + paired `filled` variants
   (using native Tabler `filled/` SVGs when present and synthesizing bold
   `filled_stroke_width` variants for stroke-only mono SVGs) across all 5
@@ -89,7 +90,8 @@ the build pipeline).
     compositing (`albedo * exposure * E_HDR`) with max-channel identity-knee
     rational soft-shoulder tone mapping preserving premultiplied alpha.
   - `blur` (`light_fs.vert` + `blur.frag`): Two-pass separable Gaussian blur
-    over linear premultiplied `u_src` textures (`render_target_blur()`).
+    over linear premultiplied `u_src` textures (`render_target_blur()`; see
+    [`../algos/blur.html`](../algos/blur.html)).
 - **Visual guides**: See [`algos/shaders.html`](../algos/shaders.html) for
   packing layouts, analytic SDF formulas, and blend-mode math, and
   [`algos/lighting.html`](../algos/lighting.html) for the 2.5D lighting, shadow,

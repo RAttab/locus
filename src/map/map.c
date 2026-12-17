@@ -11,11 +11,6 @@
 static struct map_layer_def map_layer_def_copy(
         const struct map_layer_def *src, uint8_t slot);
 
-static bool map_valid_name(struct str name)
-{
-    return name.len > 0 && name.len <= map_name_max && !str_has_char(name, '\0');
-}
-
 static bool map_valid_height(double shadow_h)
 {
     return !isnan(shadow_h) && shadow_h >= 0.0;

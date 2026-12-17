@@ -102,9 +102,9 @@ static const struct hist_ops ux_hist_layer_ops = {
 map_id ux_editor_add_layer(map_id level_id, const struct map_layer_def *def, size_t at_ix)
 {
     struct ux_editor *ed = ux_editor();
-    const struct map_level *lvl = ed ? map_level_c(ed->map, level_id) : nullptr;
+    const struct map_level *lvl = map_level_c(ed->map, level_id);
     if (!lvl || !def || lvl->layers.len >= map_max_layers) return map_id_nil;
-    if (!ux_editor_valid_name(strbuf_str(&def->name))) return map_id_nil;
+    if (!map_valid_name(strbuf_str(&def->name))) return map_id_nil;
     if (isnan(def->shadow_h) || def->shadow_h < 0.0 || def->slot > map_layer_slots)
         return map_id_nil;
 
@@ -128,7 +128,7 @@ bool ux_editor_del_layer(map_id layer_id)
 {
     struct ux_editor *ed = ux_editor();
     const struct map_level *lvl = nullptr;
-    if (!ed || !map_layer_c(ed->map, layer_id, &lvl) || lvl->layers.len <= 1) return false;
+    if (!map_layer_c(ed->map, layer_id, &lvl) || lvl->layers.len <= 1) return false;
 
     struct ux_hist_layer_op *c = mem_alloc_t(c);
     *c = (struct ux_hist_layer_op) { .is_del = true, .layer_id = layer_id };
@@ -139,7 +139,7 @@ bool ux_editor_move_layer(map_id layer_id, size_t to_ix)
 {
     struct ux_editor *ed = ux_editor();
     const struct map_level *lvl = nullptr;
-    if (!ed || !map_layer_c(ed->map, layer_id, &lvl)) return false;
+    if (!map_layer_c(ed->map, layer_id, &lvl)) return false;
 
     size_t from_ix = map_layer_index(lvl, layer_id);
     to_ix = locus_min(to_ix, lvl->layers.len - 1);
@@ -153,7 +153,7 @@ bool ux_editor_move_layer(map_id layer_id, size_t to_ix)
 bool ux_editor_rename_layer(map_id layer_id, struct str name)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ux_editor_valid_name(name)) return false;
+    if (!map_valid_name(name)) return false;
     const struct map_layer *l = map_layer_c(ed->map, layer_id, nullptr);
     if (!l) return false;
     if (str_eq(strbuf_str(&l->name), name)) return true;
@@ -243,7 +243,7 @@ bool ux_editor_set_layer_slot(map_id layer_id, uint8_t slot)
 {
     struct ux_editor *ed = ux_editor();
     const struct map_level *lvl = nullptr;
-    const struct map_layer *l = ed ? map_layer_c(ed->map, layer_id, &lvl) : nullptr;
+    const struct map_layer *l = map_layer_c(ed->map, layer_id, &lvl);
     if (!l || slot > map_layer_slots) return false;
     if (l->slot == slot) return true;
 
@@ -259,7 +259,7 @@ bool ux_editor_set_layer_slot(map_id layer_id, uint8_t slot)
 bool ux_editor_set_layer_height(map_id layer_id, double shadow_h, uint64_t coalesce_key)
 {
     struct ux_editor *ed = ux_editor();
-    const struct map_layer *l = ed ? map_layer_c(ed->map, layer_id, nullptr) : nullptr;
+    const struct map_layer *l = map_layer_c(ed->map, layer_id, nullptr);
     if (!l || isnan(shadow_h) || shadow_h < 0.0) return false;
 
     double norm_h = shadow_h == 0.0 ? 0.0 : shadow_h;
@@ -278,7 +278,7 @@ static bool ux_editor_set_layer_flag(
         map_id layer_id, enum ux_hist_layer_prop prop, bool next_val, struct str label)
 {
     struct ux_editor *ed = ux_editor();
-    const struct map_layer *l = ed ? map_layer_c(ed->map, layer_id, nullptr) : nullptr;
+    const struct map_layer *l = map_layer_c(ed->map, layer_id, nullptr);
     if (!l) return false;
 
     bool cur = (prop == ux_hist_prop_visible) ? l->visible

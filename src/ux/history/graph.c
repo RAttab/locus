@@ -22,14 +22,112 @@ struct ux_hist_walk_frame
     bool expanded;
 };
 
+struct ux_hist_walk
+{
+    arr(struct ux_hist_walk_frame) stack;
+    arr(struct ux_hist_walk_frame) tmp;
+    arr(hist_id) children;
+};
+
+static void ux_hist_walk_free(struct ux_hist_walk *w)
+{
+    arr_free(&w->stack);
+    arr_free(&w->tmp);
+    arr_free(&w->children);
+}
+
+static void ux_hist_walk_expand(
+        const struct hist_tree *h, struct ux_hist_walk *w, size_t frame_ix)
+{
+    struct ux_hist_walk_frame f = w->stack.v[frame_ix];
+    struct hist_node_info info = {0};
+    if (!hist_node_info(h, f.id, &info)) {
+        w->stack.len--;
+        return;
+    }
+
+    w->stack.v[frame_ix].expanded = true;
+    if (!info.children.count) return;
+
+    arr_clear(&w->tmp);
+    arr_resize(&w->children, info.children.count);
+    size_t got = hist_children(h, f.id, w->children.v, w->children.len);
+    uint32_t next_lane = f.next_lane;
+
+    if (info.children.active != hist_id_nil) {
+        arr_push(&w->tmp, ((struct ux_hist_walk_frame) {
+            .id = info.children.active,
+            .my_lane = f.my_lane,
+            .next_lane = next_lane,
+            .parent_frame = (int32_t) frame_ix,
+            .child_head = -1,
+            .on_spine = f.on_spine,
+        }));
+    }
+
+    for (size_t i = got; i-- > 0; ) {
+        hist_id cid = w->children.v[i];
+        if (cid == info.children.active) continue;
+        uint32_t br_lane = next_lane++;
+        arr_push(&w->tmp, ((struct ux_hist_walk_frame) {
+            .id = cid,
+            .my_lane = br_lane,
+            .next_lane = next_lane,
+            .parent_frame = (int32_t) frame_ix,
+            .child_head = -1,
+            .on_spine = false,
+        }));
+    }
+
+    for (size_t j = w->tmp.len; j-- > 0; )
+        arr_push(&w->stack, w->tmp.v[j]);
+}
+
+static void ux_hist_walk_emit(
+        const struct hist_tree *h, struct ux_hist_graph *g, struct ux_hist_walk *w)
+{
+    struct ux_hist_walk_frame f = w->stack.v[--w->stack.len];
+    if (g->rows.len >= (size_t) INT32_MAX) return;
+
+    struct hist_node_info info = {0};
+    if (!hist_node_info(h, f.id, &info)) return;
+
+    int32_t self_row = (int32_t) g->rows.len;
+    struct ux_hist_row *row = arr_add(&g->rows);
+    *row = (struct ux_hist_row) {
+        .id = info.id,
+        .lane = f.my_lane,
+        .parent_lane = f.my_lane,
+        .parent_row = -1,
+        .on_active_spine = f.on_spine,
+        .is_current = info.is.current,
+        .is_saved = info.is.saved,
+        .has_bookmark = (info.bookmarks > 0),
+        .label = strbuf_from(info.label.len ? info.label : str_lit("Edit")),
+    };
+    snprintf(row->row_id, sizeof(row->row_id), "hist_row.%d", self_row);
+
+    g->max_lane = locus_max(g->max_lane, f.my_lane);
+    if (info.is.current) g->current_row = (size_t) self_row;
+
+    for (int32_t crow = f.child_head; crow >= 0; ) {
+        int32_t next_crow = g->rows.v[crow].parent_row;
+        g->rows.v[crow].parent_row = self_row;
+        g->rows.v[crow].parent_lane = f.my_lane;
+        crow = next_crow;
+    }
+
+    if (f.parent_frame >= 0) {
+        row->parent_row = w->stack.v[f.parent_frame].child_head;
+        w->stack.v[f.parent_frame].child_head = self_row;
+    }
+}
+
 static void ux_hist_graph_walk(
         const struct hist_tree *h, struct ux_hist_graph *g, hist_id root)
 {
-    locus_cleanup(arr_cleanup) arr(struct ux_hist_walk_frame) stack = {0};
-    locus_cleanup(arr_cleanup) arr(struct ux_hist_walk_frame) tmp = {0};
-    locus_cleanup(arr_cleanup) arr(hist_id) children = {0};
-
-    arr_push(&stack, ((struct ux_hist_walk_frame) {
+    locus_cleanup(ux_hist_walk_free) struct ux_hist_walk w = {0};
+    arr_push(&w.stack, ((struct ux_hist_walk_frame) {
         .id = root,
         .my_lane = 0,
         .next_lane = 1,
@@ -38,91 +136,10 @@ static void ux_hist_graph_walk(
         .on_spine = true,
     }));
 
-    while (stack.len > 0) {
-        size_t frame_ix = stack.len - 1U;
-        struct ux_hist_walk_frame f = stack.v[frame_ix];
-
-        if (!f.expanded) {
-            struct hist_node_info info = {0};
-            if (!hist_node_info(h, f.id, &info)) {
-                stack.len--;
-                continue;
-            }
-
-            stack.v[frame_ix].expanded = true;
-            if (info.children.count > 0) {
-                arr_clear(&tmp);
-                arr_resize(&children, info.children.count);
-                size_t got = hist_children(h, f.id, children.v, children.len);
-                uint32_t next_lane = f.next_lane;
-
-                if (info.children.active != hist_id_nil) {
-                    arr_push(&tmp, ((struct ux_hist_walk_frame) {
-                        .id = info.children.active,
-                        .my_lane = f.my_lane,
-                        .next_lane = next_lane,
-                        .parent_frame = (int32_t) frame_ix,
-                        .child_head = -1,
-                        .on_spine = f.on_spine,
-                    }));
-                }
-
-                for (size_t i = got; i-- > 0; ) {
-                    hist_id cid = children.v[i];
-                    if (cid == info.children.active) continue;
-                    uint32_t br_lane = next_lane++;
-                    arr_push(&tmp, ((struct ux_hist_walk_frame) {
-                        .id = cid,
-                        .my_lane = br_lane,
-                        .next_lane = next_lane,
-                        .parent_frame = (int32_t) frame_ix,
-                        .child_head = -1,
-                        .on_spine = false,
-                    }));
-                }
-
-                for (size_t j = tmp.len; j-- > 0; )
-                    arr_push(&stack, tmp.v[j]);
-            }
-            continue;
-        }
-
-        stack.len--;
-        if (g->rows.len >= (size_t) INT32_MAX) continue;
-
-        struct hist_node_info info = {0};
-        if (!hist_node_info(h, f.id, &info)) continue;
-
-        int32_t self_row = (int32_t) g->rows.len;
-        struct ux_hist_row *row = arr_add(&g->rows);
-        *row = (struct ux_hist_row) {
-            .id = info.id,
-            .lane = f.my_lane,
-            .parent_lane = f.my_lane,
-            .parent_row = -1,
-            .on_active_spine = f.on_spine,
-            .is_current = info.is.current,
-            .is_saved = info.is.saved,
-            .has_bookmark = (info.bookmarks > 0),
-            .label = strbuf_from(info.label.len ? info.label : str_lit("Edit")),
-        };
-        snprintf(row->row_id, sizeof(row->row_id), "hist_row.%d", self_row);
-
-        g->max_lane = locus_max(g->max_lane, f.my_lane);
-        if (info.is.current) g->current_row = (size_t) self_row;
-
-        int32_t crow = f.child_head;
-        while (crow >= 0) {
-            int32_t next_crow = g->rows.v[crow].parent_row;
-            g->rows.v[crow].parent_row = self_row;
-            g->rows.v[crow].parent_lane = f.my_lane;
-            crow = next_crow;
-        }
-
-        if (f.parent_frame >= 0) {
-            row->parent_row = stack.v[f.parent_frame].child_head;
-            stack.v[f.parent_frame].child_head = self_row;
-        }
+    while (w.stack.len > 0) {
+        size_t top = w.stack.len - 1U;
+        if (!w.stack.v[top].expanded) ux_hist_walk_expand(h, &w, top);
+        else ux_hist_walk_emit(h, g, &w);
     }
 }
 

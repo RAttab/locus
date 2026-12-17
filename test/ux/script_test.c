@@ -793,10 +793,12 @@ static void t_script_showcase_headless(void)
 // fuzz
 // -----------------------------------------------------------------------------
 
-static void script_fuzz_one(const uint8_t *data, size_t len, uint32_t default_dpi)
+static void script_fuzz_one(
+        struct assets_test_fuzz_fixture *ff,
+        const uint8_t *data, size_t len, uint32_t default_dpi)
 {
     ux_reset();
-    ux_assets_set_db(nullptr);
+    assets_test_fuzz_fixture_reset(ff);
     ev_inject_reset();
     test_stderr_clear();
 
@@ -848,6 +850,7 @@ static void t_script_fuzz(void)
     static constexpr uint32_t dpi_opts[] = { 0, 96, 150, 300 };
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
+    locus_cleanup(assets_test_fuzz_fixture_close) struct assets_test_fuzz_fixture ff = {0};
     ux_test_begin();
     while (test_fuzz_next(&fz)) {
         // Periodically reset font atlas state across persistent AFL iterations.
@@ -862,7 +865,7 @@ static void t_script_fuzz(void)
             // Bound input size so multi-KB (text "...") strings cannot force dozens of
             // redundant software-rendered frames inside AFL++'s per-exec timeout.
             if (len > 2048U) len = 2048U;
-            script_fuzz_one(in, len, 0);
+            script_fuzz_one(&ff, in, len, 0);
             continue;
         }
 
@@ -879,7 +882,7 @@ static void t_script_fuzz(void)
         }
 
         uint32_t default_dpi = dpi_opts[test_fuzz_index(&fz, array_len(dpi_opts))];
-        script_fuzz_one(buf, len, default_dpi);
+        script_fuzz_one(&ff, buf, len, default_dpi);
     }
 
     ux_test_end();

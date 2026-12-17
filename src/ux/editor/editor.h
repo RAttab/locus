@@ -56,15 +56,30 @@ uint32_t ux_editor_view_gen(void);
 
 enum ux_tool ux_editor_tool(void);
 bool ux_editor_tool_is_asset_backed(enum ux_tool);
+bool ux_editor_bare_wheel_zoom(enum ux_tool);
 void ux_editor_set_tool(enum ux_tool, bool from_rail_click);
 void ux_editor_toggle_left_drawer(enum ux_view drawer_view);
 void ux_editor_toggle_assets_drawer(void);
-void ux_editor_notify_view_hidden(enum ux_view drawer_view);
 enum ux_assets_pin ux_editor_assets_pin(void);
 
+struct ux_level_bg_preview
+{
+    bool active;
+    bool has_asset;
+    asset_id asset_id;
+    struct str name;
+    struct str uri;
+    uint32_t w, h;
+    double scale;
+    struct rgba tint;
+};
+
 void ux_editor_begin_level_bg_pick(map_id level_id);
+void ux_editor_apply_level_bg_pick(void);
 void ux_editor_cancel_level_bg_pick(void);
 map_id ux_editor_picking_level_bg(void);
+bool ux_editor_level_bg_preview(map_id level_id, struct ux_level_bg_preview *out);
+void ux_editor_set_level_bg_preview_props(double scale, struct rgba tint);
 
 
 // -----------------------------------------------------------------------------
@@ -143,6 +158,10 @@ bool ux_editor_set_layer_printable(map_id layer_id, bool printable);
 void ux_editor_reset_map(struct map *owned_map);
 void ux_editor_open_new_map(void);
 void ux_editor_open_prefs(void);
+void ux_editor_open_prefs_presets(void);
+void ux_editor_open_prefs_layers(void);
 void ux_editor_set_cfg_path(struct str path);
-const struct map_defaults_cfg *ux_editor_defaults(void);
+enum map_unit_system ux_editor_unit_system(void);
+const struct map_preset_cfg *ux_editor_presets(void);
+bool ux_editor_upsert_preset(const struct map_preset_def *);
 const map_layer_def_arr *ux_editor_default_layers(void);

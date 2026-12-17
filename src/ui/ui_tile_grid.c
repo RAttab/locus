@@ -532,6 +532,33 @@ static void ui_tile_grid_render_badges(
     }
 }
 
+static void ui_tile_grid_render_tag(
+        render_layer layer_bg,
+        render_layer layer_fg,
+        struct rect preview,
+        struct str tag,
+        const struct ui_tile_grid_style *s)
+{
+    if (!tag.len || preview.w < 24 || preview.h < 18) return;
+
+    struct dim td = font_measure(s->font, tag);
+    unit pad_x = ui_gap_sm;
+    unit pad_y = 1;
+    unit pill_w = locus_min(td.w + pad_x * 2, locus_max(preview.w - ui_gap_xs * 2, (unit) 0));
+    unit pill_h = locus_min(td.h + pad_y * 2, locus_max(preview.h - ui_gap_xs * 2, (unit) 0));
+    if (pill_w <= pad_x * 2 || pill_h <= 0) return;
+
+    struct rect box = make_rect(preview.x + ui_gap_xs, preview.y + ui_gap_xs, pill_w, pill_h);
+    render_rect(layer_bg, box, (struct render_rect_opts) {
+        .fill = s->badge_bg,
+        .stroke = ui_st.border.strong,
+        .stroke_width = 1.0f,
+        .radius = ui_radius_row,
+    });
+    struct rect tr = make_rect(box.x + pad_x, box.y, box.w - pad_x * 2, box.h);
+    ui_widget_render_text_clipped(layer_fg, s->font, tr, tag, ui_st.fg.muted);
+}
+
 static void ui_tile_grid_render_preview(
         render_layer layer_base,
         struct rect preview,
@@ -553,6 +580,7 @@ static void ui_tile_grid_render_preview(
         .placeholder = tile->placeholder,
         .placeholder_fg = s->placeholder_fg,
     });
+    ui_tile_grid_render_tag(layer_base + 3, layer_base + 4, preview, tile->tag, s);
     ui_tile_grid_render_badges(layer_base + 3, layer_base + 4, preview, tile, s);
 }
 
@@ -570,9 +598,13 @@ static void ui_tile_grid_render_tile(
     bool selected = tile.id == grid->selected;
     bool hovered = grid_hover && ev_mouse_in(tile_r);
 
+    struct rgba border = selected
+        ? s->tile_sel_border
+        : ((hovered || tile.tag.len) ? ui_st.border.strong : s->tile_border);
+
     render_rect(layer_base, tile_r, (struct render_rect_opts) {
         .fill = selected ? s->tile_sel : (hovered ? s->tile_hover : s->tile_bg),
-        .stroke = selected ? s->tile_sel_border : (hovered ? ui_st.border.strong : s->tile_border),
+        .stroke = border,
         .stroke_width = s->border_w,
         .radius = s->radius,
     });

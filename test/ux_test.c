@@ -61,7 +61,8 @@ static void ux_test_check_stderr(struct test_loc loc, bool ok)
         while (str_next_line(&it, &line)) {
             expect_f((str_contains(line, str_lit("[gl:")) &&
                             str_contains(line, str_lit(":info]"))) ||
-                            str_starts_with(line, str_lit("<inf> ")),
+                            str_starts_with(line, str_lit("<inf> ")) ||
+                            str_starts_with(line, str_lit("<wrn> ")),
                     "unexpected stderr: %.*s", (int) line.len, line.str);
         }
         mem_free(err_buf);

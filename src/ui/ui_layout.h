@@ -81,6 +81,8 @@ struct ui_node
         enum ui_align align;
         unit gap, gap_y;
         struct dim pad;
+        struct rgba bg, border;
+        float radius;
     } box;
 
     struct

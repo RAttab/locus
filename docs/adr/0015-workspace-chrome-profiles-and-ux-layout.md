@@ -78,10 +78,27 @@ top toolbar (`ux_toolbar.c`).
      lanes on divergence, active spine highlighted, click-to-jump) plus a top
      Bookmarks quick-jump section when bookmarks exist.
    - **Locus `≡` menu** wires a live **New Map (`Ctrl+N`)** modal and a live
-     **Preferences & Default Layers** modal (persisting `(default-layers ...)`
-     and `(map-defaults ...)` in `~/.locus/locus.cfg`); `Open`/`Save`/`Save As`/
+     **Preferences & Presets** modal (persisting `(default-layers ...)` and
+     `(map-presets ...)` in `~/.locus/locus.cfg`); `Open`/`Save`/`Save As`/
      `Export` appear disabled until the `Persist` stage. All Map (`M`) and Scene
      (`Y`) edits are history-backed from day one.
+   - **Harmonized Grid / Print sizing, Unit System & User Map Presets**: A shared
+     `ux_grid_form` component (`src/ux/ux_grid_form.c`) unifies **New Map**,
+     **Preferences → Map Presets**, and **Map & Grid (`M`)** with identical
+     labels, inline `ui_input` `.suffix` unit tags (`in`/`mm`/`PPI`/`px`),
+     quick-select chips (`1.0"`/`0.5"` in Imperial, `25mm`/`12.5mm` in Metric;
+     `70`/`100`/`140` px/cell in `Grid / VTT` mode, `150`/`300` PPI in
+     `Print / Paper` mode and `Map & Grid`), and summaries. Drawing tools
+     operate in unitless grid cells while physical print sizes follow a global
+     **`Imperial` | `Metric`** preference (`Preferences → General`, persisted as
+     `(units imperial|metric)` in `~/.locus/locus.cfg`; resolution stays in
+     `PPI`). `New Map` (auto-fitting its height to active mode) and `Map Presets`
+     provide a 2-way `Grid / VTT` vs. `Print / Paper` sizing toggle
+     (single-sheet ISO/US/ANSI paper catalog + Custom `in`/`mm`, Portrait/Landscape
+     swap, and margin deriving `W × H` cells via `map_paper_fit_cells()`).
+     Built-in presets are read-only (duplicable / settable as default); user
+     presets can be saved/updated inline in `New Map`, snapshotted from
+     `Map & Grid`, or managed in `Preferences → Map Presets`.
 6. **`src/ux/` view file organization convention**:
    - Multi-file views live in `src/ux/<view>/`: optional `<view>.h` (cross-view
      API included in `src/ux.h`), `ui.c` (state struct + widgets +
@@ -91,6 +108,23 @@ top toolbar (`ux_toolbar.c`).
      event dispatch, element lookup).
    - Small self-contained views (`<= ~450` lines) may remain a single
      `src/ux/ux_<name>.c` file.
+7. **Two-mode Left ↔ Right Assets interaction & Live-Audition Picking**
+   ([mock](mocks/0015-asset-picker-modes.html)):
+   - Left-panel asset bindings use a reusable `ux_asset_slot` widget (`34px`
+     row with `26×26` swatch, name, subtitle, and optional paired Clear `×`).
+   - **Tool-Binding** uses cool blue (`ui_st.accent`): single-click in Assets
+     immediately updates the active drawing tool's asset.
+   - **Live-Audition Picking** (Level Floor in `Scene`, reusable by future
+     property pickers) uses warm amber (`ui_st.pick`) across the active
+     `ux_asset_slot`, the Right Assets drawer outline (`panel.docked_pick`) and
+     `Cancel`/`Apply` pick banner, tile selection (`tile_grid_pick`, with a
+     quiet `"Current"` corner tag on the pre-pick tile), the `1px` canvas map
+     frame, and the bottom status bar hint (`editor.pick` scope). Single-click
+     or Arrow keys preview live on-canvas with zero map/history mutation
+     (replacing the floating hover preview popover with a compact tooltip);
+     draft `Scale`/`Tint` edits stay live; `Apply`/double-click/`Enter` commits
+     as 1 undo step; `Esc`/`Cancel`/tool or level switch/closing Assets reverts
+     cleanly and restores Assets to the active tool's profile.
 
 ## Options Considered
 
@@ -115,4 +149,7 @@ top toolbar (`ux_toolbar.c`).
   forms alongside `(ui ...)`.
 - `engine` gains a reusable `render_target_blur()` helper and embedded
   `res/shaders/blur.frag`.
-- `map` gains `(map-defaults ...)` persistence in `src/map/map_cfg.c`.
+- `map` gains the paper catalog (`map_paper_*`, `map_paper_fit_cells()`) and
+  `(map-presets ...)` user preset persistence in `src/map/preset.{h,c}`.
+- `ux` shares grid/sizing controls across `New Map`, `Preferences → Map Presets`,
+  and `Map & Grid` via `src/ux/ux_grid_form.c`.

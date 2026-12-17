@@ -725,15 +725,48 @@ static void t_editor_headless_render_smoke(void)
     engine_step();
     locus_cleanup(image_free) struct image img_no_blur = engine_capture();
 
+    // Hex grids must cover the full map frame (no sqrt(3)/2 bottom/right gap).
+    struct rect canvas = ux_elem_rect(ux_view_editor, str_lit("canvas"));
+    ux_editor_set_grid(false);
+    engine_step();
+    locus_cleanup(image_free) struct image img_no_grid = engine_capture();
+    ux_editor_set_grid(true);
+
+    // Map is fitted centered in canvas (24x36 aspect = 2:3); sample bottom & right interior strips.
+    unit fit_h = (canvas.h * 9) / 10;
+    unit fit_w = (fit_h * 2) / 3;
+    struct rect fit_r = make_rect(
+            canvas.x + (canvas.w - fit_w) / 2,
+            canvas.y + (canvas.h - fit_h) / 2,
+            fit_w, fit_h);
+    struct rect bot_strip = make_rect(
+            fit_r.x + fit_r.w / 4, fit_r.y + fit_r.h - 24,
+            fit_r.w / 2, 16);
+    struct rect right_strip = make_rect(
+            fit_r.x + fit_r.w - 24, fit_r.y + fit_r.h / 4,
+            16, fit_r.h / 2);
+
+    struct map_grid g_hex = m->grid;
+    g_hex.kind = map_grid_hex_pointy;
+    g_hex.line = map_grid_line_solid;
+    expect(ux_editor_set_grid_props(&g_hex, 0));
+    engine_step();
+    locus_cleanup(image_free) struct image img_hex_p = engine_capture();
+    expect(ux_test_rects_differ(&img_no_grid, &img_hex_p, bot_strip));
+
+    g_hex.kind = map_grid_hex_flat;
+    expect(ux_editor_set_grid_props(&g_hex, 0));
+    engine_step();
+    locus_cleanup(image_free) struct image img_hex_f = engine_capture();
+    expect(ux_test_rects_differ(&img_no_grid, &img_hex_f, right_strip));
+
     expect(ux_editor_set_level_bg(lvl2, str_nil(), 0, 0, 1.0, rgba_white(), true, 0));
     engine_step();
     locus_cleanup(image_free) struct image img_blur = engine_capture();
     expect_eq(glad_glGetError(), ux_gl_no_error);
-    expect(ux_test_rects_differ(&img_no_blur, &img_blur,
-            ux_elem_rect(ux_view_editor, str_lit("canvas"))));
+    expect(ux_test_rects_differ(&img_no_blur, &img_blur, canvas));
 
     // Ruler + coords_on_cursor + highlight_active overlays render cleanly and visibly.
-    struct rect canvas = ux_elem_rect(ux_view_editor, str_lit("canvas"));
     ux_editor_set_coords_on_cursor(true);
     ux_editor_set_highlight_active(true);
     ux_editor_set_ruler(true);
@@ -749,24 +782,27 @@ static void t_editor_headless_render_smoke(void)
     // Shift snaps endpoints to grid: a tiny 1px shift within the same snap cell keeps
     // the ruler overlay identical, whereas unsnapped drag changes the rendered line.
     ux_editor_set_coords_on_cursor(false);
+    ux_editor_set_zoom(1.0);
+    engine_step();
+    unit cx = canvas.x + canvas.w / 2, cy = canvas.y + canvas.h / 2;
     editor_drag_at(
             ev_button_left,
-            make_pos(canvas.x + 201, canvas.y + 181),
-            make_pos(canvas.x + 421, canvas.y + 301),
+            make_pos(cx + 1, cy + 1),
+            make_pos(cx + 121, cy + 81),
             ev_mods_shift);
     locus_cleanup(image_free) struct image img_snap1 = engine_capture();
     editor_drag_at(
             ev_button_left,
-            make_pos(canvas.x + 202, canvas.y + 182),
-            make_pos(canvas.x + 422, canvas.y + 302),
+            make_pos(cx + 2, cy + 2),
+            make_pos(cx + 122, cy + 82),
             ev_mods_shift);
     locus_cleanup(image_free) struct image img_snap2 = engine_capture();
     expect(!ux_test_rects_differ(&img_snap1, &img_snap2, canvas));
 
     editor_drag_at(
             ev_button_left,
-            make_pos(canvas.x + 206, canvas.y + 186),
-            make_pos(canvas.x + 426, canvas.y + 306),
+            make_pos(cx + 6, cy + 6),
+            make_pos(cx + 126, cy + 86),
             ev_mods_nil);
     locus_cleanup(image_free) struct image img_free = engine_capture();
     expect(ux_test_rects_differ(&img_snap1, &img_free, canvas));

@@ -74,33 +74,34 @@ static void ux_editor_draw_pill(
 // level background & grid rendering
 // -----------------------------------------------------------------------------
 
-static bool ux_editor_render_level_bg(
+static bool ux_editor_render_bg_tex(
         const struct ux_editor *ed,
         render_layer layer,
-        const struct map_level *lvl,
-        struct rect vis_frame,
+        asset_id aid,
+        struct str uri,
+        uint32_t asset_w,
+        uint32_t asset_h,
+        double scale,
+        struct rgba tint,
         struct bbox vis_world)
 {
-    if (!lvl || strbuf_empty(&lvl->bg.asset.uri) || bbox_empty(vis_world))
-        return false;
+    if (!uri.len || bbox_empty(vis_world)) return false;
 
     struct assets_db *db = ux_assets_db();
     if (!db) return false;
 
-    asset_id id = lvl->bg.asset.asset_id
-        ? lvl->bg.asset.asset_id
-        : assets_uri_id(strbuf_str(&lvl->bg.asset.uri));
+    asset_id id = aid ? aid : assets_uri_id(uri);
     struct assets_tex tex = assets_db_preview_get(db, id);
     if (!tex.tex) tex = assets_db_thumb_get(db, id, 1U);
     if (!tex.tex) return false;
 
-    uint32_t px_w = lvl->bg.asset.w ? lvl->bg.asset.w : (tex.w ? tex.w : 256U);
-    uint32_t px_h = lvl->bg.asset.h ? lvl->bg.asset.h : (tex.h ? tex.h : 256U);
+    uint32_t px_w = asset_w ? asset_w : (tex.w ? tex.w : 256U);
+    uint32_t px_h = asset_h ? asset_h : (tex.h ? tex.h : 256U);
     double ppc_px = (double) ed->map->grid.ppi * ed->map->grid.cell_in;
     if (!f64_is_pos(ppc_px)) return false;
 
-    double tile_w = locus_max(((double) px_w / ppc_px) * lvl->bg.scale, 0.1);
-    double tile_h = locus_max(((double) px_h / ppc_px) * lvl->bg.scale, 0.1);
+    double tile_w = locus_max(((double) px_w / ppc_px) * scale, 0.1);
+    double tile_h = locus_max(((double) px_h / ppc_px) * scale, 0.1);
     if (!f64_all_finite(tile_w, tile_h) || tile_w <= 0.0 || tile_h <= 0.0)
         return false;
 
@@ -117,7 +118,6 @@ static bool ux_editor_render_level_bg(
     int64_t r0 = (int64_t) floor(vis_world.y0 / tile_h);
     int64_t r1 = (int64_t) floor(vis_world.y1 / tile_h);
 
-    render_clip_push(vis_frame);
     for (int64_t r = r0; r <= r1; ++r) {
         for (int64_t c = c0; c <= c1; ++c) {
             double x0 = (double) c * tile_w;
@@ -130,11 +130,10 @@ static bool ux_editor_render_level_bg(
             struct pos p1 = ux_editor_world_to_screen(ed, make_pt(x1, y1));
             struct rect dst = make_rect(p0.x, p0.y, locus_max(p1.x - p0.x, (unit) 1), locus_max(p1.y - p0.y, (unit) 1));
             render_tex(layer, tex.tex, dst, (struct render_tex_opts) {
-                .tint = lvl->bg.tint, .uv = tex.uv,
+                .tint = tint, .uv = tex.uv,
             });
         }
     }
-    render_clip_pop();
     return true;
 }
 
@@ -246,19 +245,22 @@ static void ux_editor_render_hex_grid(
     double s = ux_editor_px_per_cell(ed);
     if (s < 8.0) return;
 
+    // `vis` is already clipped to the map frame [0, g->w] x [0, g->h] (and scissored
+    // to `vis_frame`). Hex cells pack at sqrt(3)/2 along the staggered axis and overhang
+    // by 0.5 on odd rows/cols, so cover the visible cell range without clamping to [0, g->w/h).
     struct map_cell tl = map_grid_pt_to_cell(g, make_pt(vis.x0, vis.y0));
     struct map_cell br = map_grid_pt_to_cell(g, make_pt(vis.x1, vis.y1));
-    int32_t c0 = locus_max((int32_t) 0, tl.col - 2);
-    int32_t r0 = locus_max((int32_t) 0, tl.row - 2);
-    int32_t c1 = locus_min((int32_t) g->w - 1, br.col + 2);
-    int32_t r1 = locus_min((int32_t) g->h - 1, br.row + 2);
+    int64_t c0 = (int64_t) tl.col - 2;
+    int64_t r0 = (int64_t) tl.row - 2;
+    int64_t c1 = (int64_t) br.col + 2;
+    int64_t r1 = (int64_t) br.row + 2;
     if (c1 < c0 || r1 < r0) return;
-    if ((int64_t) (c1 - c0 + 1) * (int64_t) (r1 - r0 + 1) > 4096) return;
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > 16384) return;
 
     unit arm = (unit) locus_bound(llround(s * 0.12), 2, 5);
-    for (int32_t row = r0; row <= r1; ++row) {
-        for (int32_t col = c0; col <= c1; ++col) {
-            struct map_cell cell = make_map_cell(col, row);
+    for (int64_t row = r0; row <= r1; ++row) {
+        for (int64_t col = c0; col <= c1; ++col) {
+            struct map_cell cell = make_map_cell((int32_t) col, (int32_t) row);
             if (g->line == map_grid_line_dots || g->line == map_grid_line_crosshair) {
                 struct pos p = ux_editor_world_to_screen(ed, map_grid_cell_center(g, cell));
                 ux_editor_draw_grid_mark(layer, g, p, arm);
@@ -272,7 +274,7 @@ static void ux_editor_render_hex_grid(
             ux_editor_draw_hex_edge(ed, layer, g, v[2], v[3]);
             if (row == r0 || col == c0) ux_editor_draw_hex_edge(ed, layer, g, v[3], v[4]);
             if (row == r0 || col == c1) ux_editor_draw_hex_edge(ed, layer, g, v[4], v[5]);
-            if (col == c1) ux_editor_draw_hex_edge(ed, layer, g, v[5], v[0]);
+            if (row == r0 || col == c1) ux_editor_draw_hex_edge(ed, layer, g, v[5], v[0]);
         }
     }
 }
@@ -283,6 +285,43 @@ static void ux_editor_render_grid(
     if (bbox_empty(vis)) return;
     if (g->kind == map_grid_square) ux_editor_render_square_grid(ed, layer, g, vis);
     else ux_editor_render_hex_grid(ed, layer, g, vis);
+}
+
+static constexpr render_layer ux_editor_level_layers = 3;
+
+static void ux_editor_render_level(
+        const struct ux_editor *ed,
+        const struct map_level *lvl,
+        render_layer base,
+        struct rect vis_frame,
+        struct bbox vis_world,
+        bool fill_well,
+        bool use_bg_preview)
+{
+    if (vis_frame.w <= 0 || vis_frame.h <= 0) return;
+
+    render_clip_push(vis_frame);
+
+    if (fill_well)
+        render_rect(base, vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
+
+    if (use_bg_preview) {
+        (void) ux_editor_render_bg_tex(
+                ed, base + 1, ed->bg_pick.asset_id, strbuf_str(&ed->bg_pick.uri),
+                ed->bg_pick.w, ed->bg_pick.h, ed->bg_pick.scale, ed->bg_pick.tint,
+                vis_world);
+    }
+    else if (lvl) {
+        (void) ux_editor_render_bg_tex(
+                ed, base + 1, lvl->bg.asset.asset_id, strbuf_str(&lvl->bg.asset.uri),
+                lvl->bg.asset.w, lvl->bg.asset.h, lvl->bg.scale, lvl->bg.tint,
+                vis_world);
+    }
+
+    if (ed->grid && ed->map->grid.visible)
+        ux_editor_render_grid(ed, base + 2, &ed->map->grid, vis_world);
+
+    render_clip_pop();
 }
 
 static void ux_editor_render_below_blur(
@@ -305,13 +344,8 @@ static void ux_editor_render_below_blur(
 
     render_target_begin(ed->blur.dst, rgba_nil());
     {
-        render_layer bl = render_layer_push(3);
-        render_clip_push(vis_frame);
-        render_rect(bl, vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
-        (void) ux_editor_render_level_bg(ed, bl + 1, below, vis_frame, vis_world);
-        if (ed->grid && ed->map->grid.visible)
-            ux_editor_render_grid(ed, bl + 2, &ed->map->grid, vis_world);
-        render_clip_pop();
+        render_layer bl = render_layer_push(ux_editor_level_layers);
+        ux_editor_render_level(ed, below, bl, vis_frame, vis_world, true, false);
         render_layer_pop();
     }
     render_target_end();
@@ -425,34 +459,36 @@ static void ux_editor_canvas_render(struct ux_editor *ed, struct rect area)
     struct rect vis_frame = rect_intersect(area, frame);
     struct bbox vis_world = ux_editor_vis_world(ed, vis_frame);
 
-    render_layer l = render_layer_push(6);
+    render_layer l = render_layer_push(2 + ux_editor_level_layers + 2);
     render_clip_push(area);
 
     render_rect(l, area, (struct render_rect_opts) { .fill = ui_st.bg.canvas });
     if (vis_frame.w > 0 && vis_frame.h > 0)
         render_rect(l, vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
 
-    ux_editor_render_below_blur(ed, l + 1, area, vis_frame, vis_world);
-
     const struct map_level *lvl = map_active_level_c(ed->map);
-    (void) ux_editor_render_level_bg(ed, l + 2, lvl, vis_frame, vis_world);
+    bool picking_lvl = lvl && ed->bg_pick.level_id == lvl->id;
+    bool preview_bg = picking_lvl && ed->bg_pick.has_asset;
 
-    if (ed->grid && g->visible && vis_frame.w > 0 && vis_frame.h > 0) {
-        render_clip_push(vis_frame);
-        ux_editor_render_grid(ed, l + 3, g, vis_world);
-        render_clip_pop();
-    }
+    if (!preview_bg)
+        ux_editor_render_below_blur(ed, l + 1, area, vis_frame, vis_world);
 
+    ux_editor_render_level(ed, lvl, l + 2, vis_frame, vis_world, false, preview_bg);
+
+    render_layer ov = l + 2 + ux_editor_level_layers;
     if (frame.w > 0 && frame.h > 0) {
-        render_rect(l + 3, frame, (struct render_rect_opts) {
-            .stroke = ed->highlight_active ? ui_st.accent.border : ui_st.border.strong,
+        struct rgba frame_col = picking_lvl
+            ? ui_st.pick.border
+            : (ed->highlight_active ? ui_st.accent.border : ui_st.border.strong);
+        render_rect(ov - 1, frame, (struct render_rect_opts) {
+            .stroke = frame_col,
             .stroke_width = 1.0f,
         });
     }
 
-    ux_editor_render_ruler(ed, l + 4, l + 5, area);
-    ux_editor_render_coords(ed, l + 4, l + 5, area);
-    ux_editor_render_highlight(ed, l + 4, l + 5, area);
+    ux_editor_render_ruler(ed, ov, ov + 1, area);
+    ux_editor_render_coords(ed, ov, ov + 1, area);
+    ux_editor_render_highlight(ed, ov, ov + 1, area);
 
     render_clip_pop();
     render_layer_pop();

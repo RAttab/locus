@@ -5,6 +5,8 @@
 // fetch and re-encoded when GL_FRAMEBUFFER_SRGB is enabled on the target FBO).
 //
 // References:
+//   - algos/blur.html (separability, bounded tap kernel, linear premul sRGB,
+//     and half-res underlay ping-pong flow).
 //   - IEC 61966-2-1:1999 (sRGB linear-space premultiplied filtering avoids dark
 //     halos when blurring bright regions against dark/transparent backgrounds).
 

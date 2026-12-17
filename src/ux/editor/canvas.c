@@ -66,18 +66,18 @@ static struct pos ux_editor_world_to_screen(const struct ux_editor *ed, struct p
 // public status toggles & viewport
 // -----------------------------------------------------------------------------
 
-bool ux_editor_snap(void)             { struct ux_editor *ed = ux_editor(); return ed && ed->snap; }
-bool ux_editor_grid(void)             { struct ux_editor *ed = ux_editor(); return ed && ed->grid; }
-bool ux_editor_lighting(void)         { struct ux_editor *ed = ux_editor(); return ed && ed->lighting; }
-bool ux_editor_ruler(void)            { struct ux_editor *ed = ux_editor(); return ed && ed->ruler; }
-bool ux_editor_coords_on_cursor(void) { struct ux_editor *ed = ux_editor(); return ed && ed->coords_on_cursor; }
-bool ux_editor_highlight_active(void) { struct ux_editor *ed = ux_editor(); return ed && ed->highlight_active; }
-double ux_editor_zoom(void)           { struct ux_editor *ed = ux_editor(); return ed ? ed->cam.zoom : ux_editor_default_zoom; }
+bool ux_editor_snap(void)             { return ux_editor()->snap; }
+bool ux_editor_grid(void)             { return ux_editor()->grid; }
+bool ux_editor_lighting(void)         { return ux_editor()->lighting; }
+bool ux_editor_ruler(void)            { return ux_editor()->ruler; }
+bool ux_editor_coords_on_cursor(void) { return ux_editor()->coords_on_cursor; }
+bool ux_editor_highlight_active(void) { return ux_editor()->highlight_active; }
+double ux_editor_zoom(void)           { return ux_editor()->cam.zoom; }
 
 void ux_editor_set_snap(bool on)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || ed->snap == on) return;
+    if (ed->snap == on) return;
     ed->snap = on;
     ux_editor_bump_view(ed);
 }
@@ -85,7 +85,7 @@ void ux_editor_set_snap(bool on)
 void ux_editor_set_grid(bool on)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || ed->grid == on) return;
+    if (ed->grid == on) return;
     ed->grid = on;
     ux_editor_bump_view(ed);
 }
@@ -93,7 +93,7 @@ void ux_editor_set_grid(bool on)
 void ux_editor_set_lighting(bool on)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || ed->lighting == on) return;
+    if (ed->lighting == on) return;
     ed->lighting = on;
     ux_editor_bump_view(ed);
 }
@@ -101,7 +101,7 @@ void ux_editor_set_lighting(bool on)
 void ux_editor_set_ruler(bool on)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || ed->ruler == on) return;
+    if (ed->ruler == on) return;
     ed->ruler = on;
     if (!on) ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
     ux_editor_sync_scopes(ed);
@@ -111,7 +111,7 @@ void ux_editor_set_ruler(bool on)
 void ux_editor_set_coords_on_cursor(bool on)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || ed->coords_on_cursor == on) return;
+    if (ed->coords_on_cursor == on) return;
     ed->coords_on_cursor = on;
     ux_editor_bump_view(ed);
 }
@@ -119,7 +119,7 @@ void ux_editor_set_coords_on_cursor(bool on)
 void ux_editor_set_highlight_active(bool on)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || ed->highlight_active == on) return;
+    if (ed->highlight_active == on) return;
     ed->highlight_active = on;
     ux_editor_bump_view(ed);
 }
@@ -127,11 +127,6 @@ void ux_editor_set_highlight_active(bool on)
 struct pt ux_editor_cursor_world(bool *in_canvas_out)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed) {
-        if (in_canvas_out) *in_canvas_out = false;
-        return pt_nil();
-    }
-
     struct pos mp = ev_mouse_pos();
     struct rect area = ux_editor_canvas_rect(ed);
     bool in = rect_contains(area, mp) && !ux_point_occluded(mp);
@@ -142,7 +137,7 @@ struct pt ux_editor_cursor_world(bool *in_canvas_out)
 struct map_cell ux_editor_cursor_cell(bool *in_canvas_out)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->map) {
+    if (!ed->map) {
         if (in_canvas_out) *in_canvas_out = false;
         return make_map_cell(0, 0);
     }
@@ -153,7 +148,7 @@ struct map_cell ux_editor_cursor_cell(bool *in_canvas_out)
 void ux_editor_set_zoom(double zoom)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !isfinite(zoom)) return;
+    if (!isfinite(zoom)) return;
     ed->cam.zoom = locus_bound(zoom, ux_editor_min_zoom, ux_editor_max_zoom);
     ux_editor_bump_view(ed);
 }
@@ -161,7 +156,7 @@ void ux_editor_set_zoom(double zoom)
 void ux_editor_zoom_step(double factor, struct pos pivot_px)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !f64_is_pos(factor)) return;
+    if (!f64_is_pos(factor)) return;
 
     struct pt world_before = ux_editor_screen_to_world(ed, pivot_px);
     ed->cam.zoom = locus_bound(ed->cam.zoom * factor, ux_editor_min_zoom, ux_editor_max_zoom);
@@ -179,7 +174,7 @@ void ux_editor_zoom_step(double factor, struct pos pivot_px)
 void ux_editor_zoom_fit(void)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->map) return;
+    if (!ed->map) return;
 
     struct rect area = ux_editor_canvas_rect(ed);
     double w = (double) ed->map->grid.w;
@@ -198,7 +193,7 @@ void ux_editor_zoom_fit(void)
 void ux_editor_center_on(struct pt world)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !pt_finite(world)) return;
+    if (!pt_finite(world)) return;
     ed->cam.center = world;
     ux_editor_bump_view(ed);
 }
@@ -208,7 +203,7 @@ void ux_editor_center_on(struct pt world)
 // input, pan, zoom & shortcuts
 // -----------------------------------------------------------------------------
 
-static bool ux_editor_bare_wheel_zoom(enum ux_tool tool)
+bool ux_editor_bare_wheel_zoom(enum ux_tool tool)
 {
     return tool == ux_tool_select
         || tool == ux_tool_area
@@ -236,6 +231,10 @@ static void ux_editor_poll_cmds(struct ux_editor *ed)
 {
     if (ui_cmd_poll(ux_cmd_edit_undo)) { ux_editor_undo(); return; }
     if (ui_cmd_poll(ux_cmd_edit_redo) || ui_cmd_poll(ux_cmd_edit_redo_alt)) { ux_editor_redo(); return; }
+
+    ui_cmd_t pick_cmd = ui_cmd_poll_scope(ux_scope_editor_pick);
+    if (pick_cmd == ux_cmd_pick_cancel) { ux_editor_cancel_level_bg_pick(); return; }
+    if (pick_cmd == ux_cmd_pick_apply)  { ux_editor_apply_level_bg_pick(); return; }
 
     if (ui_cmd_poll_scope(ux_scope_editor_ruler) == ux_cmd_ruler_cancel) {
         ux_editor_set_ruler(false);

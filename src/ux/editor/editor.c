@@ -31,7 +31,7 @@ static struct rect ux_new_map_elem(const struct ux_editor *, struct str elem);
 static void ux_new_map_elem_list(const struct ux_editor *, ui_id_arr *out);
 
 static void ux_prefs_free(struct ux_editor *);
-static void ux_prefs_open(struct ux_editor *);
+static void ux_prefs_open(struct ux_editor *, uint64_t tab_id);
 static void ux_prefs_close(struct ux_editor *);
 static struct rect ux_prefs_elem(const struct ux_editor *, struct str elem);
 static void ux_prefs_elem_list(const struct ux_editor *, ui_id_arr *out);
@@ -72,9 +72,20 @@ struct ux_editor
 
     enum ux_tool tool;
     enum ux_assets_pin assets_pin;
+    enum ux_view last_left, last_right;
     bool restore_tool_drawer;
-    bool suppress_hide_notify;
-    map_id picking_level_bg;
+
+    struct
+    {
+        map_id level_id;
+        asset_id asset_id;
+        struct strbuf uri;
+        struct strbuf name;
+        uint32_t w, h;
+        double scale;
+        struct rgba tint;
+        bool has_asset;
+    } bg_pick;
 
     bool snap;
     bool grid;
@@ -112,7 +123,7 @@ struct ux_editor
     struct strbuf title_cache;
     bool title_init;
 
-    struct map_defaults_cfg defaults;
+    struct map_preset_cfg presets;
     map_layer_def_arr default_layers;
     struct strbuf cfg_path;
     struct ux_new_map *new_map;
@@ -129,6 +140,7 @@ static void ux_editor_sync_scopes(const struct ux_editor *ed)
     if (!ui_scope_is_active(ux_scope_editor)) return;
     ui_scope_set_mode(ux_editor_tools[ed->tool].scope);
     if (ed->ruler) ui_scope_push(ux_scope_editor_ruler);
+    if (ed->bg_pick.level_id) ui_scope_push(ux_scope_editor_pick);
 }
 
 static void ux_editor_sync_title(struct ux_editor *ed)
@@ -184,12 +196,12 @@ static bool ux_editor_resolve_cfg_path(const struct ux_editor *ed, struct strbuf
 
 static void ux_editor_load_cfg(struct ux_editor *ed)
 {
-    ed->defaults = map_defaults_cfg_default();
+    map_preset_cfg_default(&ed->presets);
     map_layer_cfg_default(&ed->default_layers);
 
     locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
     if (ux_editor_resolve_cfg_path(ed, &cfg_path)) {
-        (void) map_defaults_cfg_load(&ed->defaults, strbuf_str(&cfg_path));
+        (void) map_preset_cfg_load(&ed->presets, strbuf_str(&cfg_path));
         (void) map_layer_cfg_load(&ed->default_layers, strbuf_str(&cfg_path));
     }
 }
@@ -200,15 +212,17 @@ static bool ux_editor_save_cfg(const struct ux_editor *ed)
     if (!ux_editor_resolve_cfg_path(ed, &cfg_path)) return true;
 
     struct str path = strbuf_str(&cfg_path);
-    return map_defaults_cfg_save(&ed->defaults, path)
+    return map_preset_cfg_save(&ed->presets, path)
         && map_layer_cfg_save(&ed->default_layers, path);
 }
 
 static struct map *ux_editor_alloc_default_map(const struct ux_editor *ed)
 {
+    locus_cleanup(map_preset_def_free) struct map_preset_def def =
+        map_preset_cfg_resolve_default(&ed->presets);
     return map_alloc((struct map_opts) {
         .name = str_lit("Untitled"),
-        .grid = map_grid_from_defaults(&ed->defaults),
+        .grid = map_grid_from_preset_def(&def),
         .default_layers = ed->default_layers.v,
         .default_layers_len = ed->default_layers.len,
     });
@@ -226,33 +240,100 @@ static void ux_editor_sync_assets(struct ux_editor *ed)
     else if (want_open) ux_assets_set_context(str_nil(), asset_kind_nil);
 
     bool is_open = (ux_slot(ux_slot_right) == ux_view_assets);
-    if (want_open && !is_open) {
+    if (want_open && !is_open)
         ux_show_slot(ux_view_assets, ux_slot_right);
-    }
-    else if (!want_open && is_open) {
-        ed->suppress_hide_notify = true;
+    else if (!want_open && is_open)
         ux_hide(ux_view_assets);
-        ed->suppress_hide_notify = false;
+    ed->last_right = ux_slot(ux_slot_right);
+}
+
+static void ux_editor_bg_pick_clear(struct ux_editor *ed);
+
+static void ux_editor_reconcile_drawers(struct ux_editor *ed)
+{
+    bool changed = false;
+
+    enum ux_view cur_right = ux_slot(ux_slot_right);
+    if (ed->last_right == ux_view_assets && cur_right != ux_view_assets) {
+        ed->assets_pin = ux_editor_tool_is_asset_backed(ed->tool)
+            ? ux_assets_pin_closed
+            : ux_assets_pin_auto;
+        changed = true;
     }
+    ed->last_right = cur_right;
+
+    if (ed->bg_pick.level_id && (cur_right != ux_view_assets || !ux_assets_is_picking())) {
+        ux_editor_bg_pick_clear(ed);
+        ux_assets_end_pick();
+        ux_editor_sync_scopes(ed);
+        changed = true;
+    }
+
+    enum ux_view cur_left = ux_slot(ux_slot_left);
+    if (cur_left != ed->last_left) {
+        if (ed->last_left == ux_view_map
+                || ed->last_left == ux_view_scene
+                || ed->last_left == ux_view_history)
+            ed->restore_tool_drawer = false;
+        ed->last_left = cur_left;
+        changed = true;
+    }
+
+    if (changed) ux_editor_bump_view(ed);
+}
+
+static void ux_editor_bg_pick_clear(struct ux_editor *ed)
+{
+    ed->bg_pick.level_id = map_id_nil;
+    ed->bg_pick.asset_id = asset_id_nil;
+    strbuf_clear(&ed->bg_pick.uri);
+    strbuf_clear(&ed->bg_pick.name);
+    ed->bg_pick.w = 0;
+    ed->bg_pick.h = 0;
+    ed->bg_pick.scale = 1.0;
+    ed->bg_pick.tint = rgba_white();
+    ed->bg_pick.has_asset = false;
+}
+
+static void ux_editor_bg_pick_set_asset(struct ux_editor *ed, asset_id aid)
+{
+    struct assets_db *db = ux_assets_db();
+    struct assets_info info = {0};
+    if (!db || !aid || !assets_db_info(db, aid, &info)) return;
+
+    ed->bg_pick.asset_id = aid;
+    strbuf_set(&ed->bg_pick.uri, info.uri);
+    strbuf_set(&ed->bg_pick.name, info.name);
+    ed->bg_pick.w = info.w;
+    ed->bg_pick.h = info.h;
+    ed->bg_pick.has_asset = true;
+    ux_assets_set_pick_can_apply(true);
+    ux_editor_bump_view(ed);
 }
 
 static void ux_editor_poll_bg_pick(struct ux_editor *ed)
 {
-    if (!ed->picking_level_bg) return;
+    if (!ed->bg_pick.level_id) return;
 
-    asset_id aid = ux_assets_poll_activated();
-    if (!aid) return;
-
-    struct assets_db *db = ux_assets_db();
-    struct assets_info info = {0};
-    const struct map_level *lvl = map_level_c(ed->map, ed->picking_level_bg);
-    if (db && lvl && assets_db_info(db, aid, &info)) {
-        (void) ux_editor_set_level_bg(
-                ed->picking_level_bg, info.uri, info.w, info.h,
-                lvl->bg.scale, lvl->bg.tint, lvl->bg.blur_below, 0);
+    asset_id aid = asset_id_nil;
+    enum ux_assets_pick_ev ev = ux_assets_poll_pick(&aid);
+    switch (ev)
+    {
+    case ux_assets_pick_ev_preview: {
+        ux_editor_bg_pick_set_asset(ed, aid);
+        break;
     }
-
-    ux_editor_cancel_level_bg_pick();
+    case ux_assets_pick_ev_apply: {
+        if (aid) ux_editor_bg_pick_set_asset(ed, aid);
+        ux_editor_apply_level_bg_pick();
+        break;
+    }
+    case ux_assets_pick_ev_cancel: {
+        ux_editor_cancel_level_bg_pick();
+        break;
+    }
+    default: { break; }
+    }
 }
 
 
@@ -300,9 +381,12 @@ static void ux_editor_free(void *state)
     ux_editor_blur_free(ed);
     hist_free(ed->hist);
     map_free(ed->map);
+    map_preset_cfg_free(&ed->presets);
     map_layer_def_arr_free(&ed->default_layers);
     strbuf_free(&ed->cfg_path);
     strbuf_free(&ed->title_cache);
+    strbuf_free(&ed->bg_pick.uri);
+    strbuf_free(&ed->bg_pick.name);
     mem_free(ed);
 }
 
@@ -311,9 +395,12 @@ static void ux_editor_show(void *state)
     struct ux_editor *ed = state;
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
-    ed->picking_level_bg = map_id_nil;
+    ux_editor_bg_pick_clear(ed);
+    ux_assets_end_pick();
     if (ux_slot(ux_slot_left) == ux_view_nil)
         ed->restore_tool_drawer = false;
+    ed->last_left = ux_slot(ux_slot_left);
+    ed->last_right = ux_slot(ux_slot_right);
     ux_editor_sync_scopes(ed);
     ux_editor_sync_title(ed);
     ux_editor_bump_view(ed);
@@ -326,12 +413,14 @@ static void ux_editor_hide(void *state)
     ux_prefs_close(ed);
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
-    ed->picking_level_bg = map_id_nil;
+    ux_editor_bg_pick_clear(ed);
+    ux_assets_end_pick();
 }
 
 static void ux_editor_event(void *state)
 {
     struct ux_editor *ed = state;
+    ux_editor_reconcile_drawers(ed);
     ux_editor_poll_bg_pick(ed);
     ux_editor_canvas_event(ed);
 }
@@ -339,6 +428,7 @@ static void ux_editor_event(void *state)
 static void ux_editor_render(void *state, struct rect area)
 {
     struct ux_editor *ed = state;
+    ux_editor_reconcile_drawers(ed);
     ed->canvas_rect = area;
     ux_editor_canvas_render(ed, area);
 }
@@ -371,15 +461,15 @@ static void ux_editor_elem_list(void *state, ui_id_arr *out)
 // -----------------------------------------------------------------------------
 
 struct ux_editor *ux_editor(void)        { return ux_state(ux_view_editor); }
-struct map *ux_editor_map(void)          { struct ux_editor *ed = ux_editor(); return ed ? ed->map : nullptr; }
-struct hist_tree *ux_editor_hist(void)   { struct ux_editor *ed = ux_editor(); return ed ? ed->hist : nullptr; }
-bool ux_editor_dirty(void)               { struct ux_editor *ed = ux_editor(); return ed && ed->hist && hist_is_dirty(ed->hist); }
-uint32_t ux_editor_map_gen(void)         { struct ux_editor *ed = ux_editor(); return ed ? ed->map_gen : 0; }
-uint32_t ux_editor_hist_gen(void)        { struct ux_editor *ed = ux_editor(); return ed ? ed->hist_gen : 0; }
-uint32_t ux_editor_view_gen(void)        { struct ux_editor *ed = ux_editor(); return ed ? ed->view_gen : 0; }
-enum ux_tool ux_editor_tool(void)        { struct ux_editor *ed = ux_editor(); return ed ? ed->tool : ux_tool_select; }
-enum ux_assets_pin ux_editor_assets_pin(void) { struct ux_editor *ed = ux_editor(); return ed ? ed->assets_pin : ux_assets_pin_auto; }
-map_id ux_editor_picking_level_bg(void)  { struct ux_editor *ed = ux_editor(); return ed ? ed->picking_level_bg : map_id_nil; }
+struct map *ux_editor_map(void)          { return ux_editor()->map; }
+struct hist_tree *ux_editor_hist(void)   { return ux_editor()->hist; }
+bool ux_editor_dirty(void)               { struct ux_editor *ed = ux_editor(); return ed->hist && hist_is_dirty(ed->hist); }
+uint32_t ux_editor_map_gen(void)         { return ux_editor()->map_gen; }
+uint32_t ux_editor_hist_gen(void)        { return ux_editor()->hist_gen; }
+uint32_t ux_editor_view_gen(void)        { return ux_editor()->view_gen; }
+enum ux_tool ux_editor_tool(void)        { return ux_editor()->tool; }
+enum ux_assets_pin ux_editor_assets_pin(void) { return ux_editor()->assets_pin; }
+map_id ux_editor_picking_level_bg(void)  { return ux_editor()->bg_pick.level_id; }
 
 bool ux_editor_tool_is_asset_backed(enum ux_tool tool)
 {
@@ -390,19 +480,21 @@ bool ux_editor_tool_is_asset_backed(enum ux_tool tool)
 void ux_editor_set_tool(enum ux_tool tool, bool from_rail_click)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed) return;
     assert(tool < ux_tool_len);
+    ux_editor_reconcile_drawers(ed);
 
     if (ed->ruler) ed->ruler = false;
     ed->ruler_drag.active = false;
-    ed->picking_level_bg = map_id_nil;
+    if (ed->bg_pick.level_id) {
+        ux_editor_bg_pick_clear(ed);
+        ux_assets_end_pick();
+    }
 
     if (from_rail_click) {
         if (tool == ed->tool) {
-            ed->suppress_hide_notify = true;
             if (ux_slot(ux_slot_left) == ux_view_tool) ux_hide(ux_view_tool);
             else ux_show_slot(ux_view_tool, ux_slot_left);
-            ed->suppress_hide_notify = false;
+            ed->last_left = ux_slot(ux_slot_left);
             ed->restore_tool_drawer = false;
             ui_focus_reset();
             ux_editor_sync_scopes(ed);
@@ -411,9 +503,8 @@ void ux_editor_set_tool(enum ux_tool tool, bool from_rail_click)
         }
 
         ed->tool = tool;
-        ed->suppress_hide_notify = true;
         ux_show_slot(ux_view_tool, ux_slot_left);
-        ed->suppress_hide_notify = false;
+        ed->last_left = ux_slot(ux_slot_left);
         ed->restore_tool_drawer = false;
     }
     else {
@@ -429,10 +520,10 @@ void ux_editor_set_tool(enum ux_tool tool, bool from_rail_click)
 void ux_editor_toggle_left_drawer(enum ux_view drawer_view)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ux_view_exists(drawer_view)) return;
+    if (!ux_view_exists(drawer_view)) return;
+    ux_editor_reconcile_drawers(ed);
 
     enum ux_view cur = ux_slot(ux_slot_left);
-    ed->suppress_hide_notify = true;
 
     if (cur == drawer_view) {
         if (ed->restore_tool_drawer && ux_view_exists(ux_view_tool))
@@ -447,7 +538,7 @@ void ux_editor_toggle_left_drawer(enum ux_view drawer_view)
         ux_show_slot(drawer_view, ux_slot_left);
     }
 
-    ed->suppress_hide_notify = false;
+    ed->last_left = ux_slot(ux_slot_left);
     ui_focus_reset();
     ux_editor_bump_view(ed);
 }
@@ -455,17 +546,20 @@ void ux_editor_toggle_left_drawer(enum ux_view drawer_view)
 void ux_editor_toggle_assets_drawer(void)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed) return;
+    ux_editor_reconcile_drawers(ed);
 
     bool is_open = (ux_slot(ux_slot_right) == ux_view_assets);
     bool backed = ux_editor_tool_is_asset_backed(ed->tool);
-    ed->picking_level_bg = map_id_nil;
+    if (ed->bg_pick.level_id) {
+        ux_editor_bg_pick_clear(ed);
+        ux_assets_end_pick();
+        ux_editor_sync_scopes(ed);
+    }
 
     if (is_open) {
         ed->assets_pin = backed ? ux_assets_pin_closed : ux_assets_pin_auto;
-        ed->suppress_hide_notify = true;
         ux_hide(ux_view_assets);
-        ed->suppress_hide_notify = false;
+        ed->last_right = ux_slot(ux_slot_right);
     }
     else {
         ed->assets_pin = backed ? ux_assets_pin_auto : ux_assets_pin_open;
@@ -475,61 +569,134 @@ void ux_editor_toggle_assets_drawer(void)
     ux_editor_bump_view(ed);
 }
 
-void ux_editor_notify_view_hidden(enum ux_view drawer_view)
-{
-    struct ux_editor *ed = ux_editor();
-    if (!ed || ed->suppress_hide_notify) return;
-    if (ux_slot(ux_slot_back) != ux_view_editor) return;
-
-    if (drawer_view == ux_view_assets) {
-        ed->picking_level_bg = map_id_nil;
-        ed->assets_pin = ux_editor_tool_is_asset_backed(ed->tool)
-            ? ux_assets_pin_closed
-            : ux_assets_pin_auto;
-        ux_editor_bump_view(ed);
-        return;
-    }
-
-    if (drawer_view == ux_view_tool) {
-        ux_editor_bump_view(ed);
-        return;
-    }
-
-    if (drawer_view == ux_view_map || drawer_view == ux_view_scene || drawer_view == ux_view_history) {
-        ed->restore_tool_drawer = false;
-        ux_editor_bump_view(ed);
-    }
-}
-
 void ux_editor_begin_level_bg_pick(map_id level_id)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !map_level_c(ed->map, level_id)) return;
+    const struct map_level *lvl = map_level_c(ed->map, level_id);
+    if (!lvl) return;
 
-    ed->picking_level_bg = level_id;
-    ux_assets_set_context(str_lit("level_bg"), asset_kind_floor);
+    if (ed->ruler) {
+        ed->ruler = false;
+        ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+    }
+
+    ux_editor_bg_pick_clear(ed);
+    ed->bg_pick.level_id = lvl->id;
+    ed->bg_pick.scale = lvl->bg.scale;
+    ed->bg_pick.tint = lvl->bg.tint;
+    ed->bg_pick.has_asset = !strbuf_empty(&lvl->bg.asset.uri);
+    if (ed->bg_pick.has_asset) {
+        struct str uri = strbuf_str(&lvl->bg.asset.uri);
+        asset_id aid = lvl->bg.asset.asset_id ? lvl->bg.asset.asset_id : assets_uri_id(uri);
+        ed->bg_pick.asset_id = aid;
+        strbuf_set(&ed->bg_pick.uri, uri);
+        ed->bg_pick.w = lvl->bg.asset.w;
+        ed->bg_pick.h = lvl->bg.asset.h;
+
+        struct assets_db *db = ux_assets_db();
+        struct assets_info info = {0};
+        if (db && aid && assets_db_info(db, aid, &info))
+            strbuf_set(&ed->bg_pick.name, info.name);
+        else
+            strbuf_set(&ed->bg_pick.name, uri);
+    }
+
+    size_t ix = map_level_index(ed->map, lvl->id);
+    locus_cleanup(strbuf_free) struct strbuf target = {0};
+    strbuf_setf(&target, "L%zu: %.*s \xc2\xb7 Floor",
+            (ix == SIZE_MAX ? 0U : ix) + 1U, str_fmt(strbuf_str(&lvl->name)));
+
     if (ux_slot(ux_slot_right) != ux_view_assets)
         ux_show_slot(ux_view_assets, ux_slot_right);
+    ed->last_right = ux_slot(ux_slot_right);
+    ux_assets_begin_pick((struct ux_assets_pick_opts) {
+        .context = str_lit("level_bg"),
+        .default_kind = asset_kind_floor,
+        .target_label = strbuf_str(&target),
+        .initial_asset = ed->bg_pick.asset_id,
+    });
+    ux_assets_set_pick_can_apply(ed->bg_pick.has_asset);
+    ux_editor_sync_scopes(ed);
+    ux_editor_bump_view(ed);
+}
+
+void ux_editor_apply_level_bg_pick(void)
+{
+    struct ux_editor *ed = ux_editor();
+    if (!ed->bg_pick.level_id || !ed->bg_pick.has_asset) return;
+
+    map_id level_id = ed->bg_pick.level_id;
+    locus_cleanup(strbuf_free) struct strbuf uri = strbuf_clone(&ed->bg_pick.uri);
+    uint32_t w = ed->bg_pick.w;
+    uint32_t h = ed->bg_pick.h;
+    double scale = ed->bg_pick.scale;
+    struct rgba tint = ed->bg_pick.tint;
+
+    ux_editor_bg_pick_clear(ed);
+    ux_assets_end_pick();
+
+    const struct map_level *lvl = map_level_c(ed->map, level_id);
+    if (lvl) {
+        (void) ux_editor_set_level_bg(
+                level_id, strbuf_str(&uri), w, h, scale, tint, lvl->bg.blur_below, 0);
+    }
+
+    ux_editor_sync_scopes(ed);
+    ux_editor_sync_assets(ed);
     ux_editor_bump_view(ed);
 }
 
 void ux_editor_cancel_level_bg_pick(void)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->picking_level_bg) return;
+    if (!ed->bg_pick.level_id) return;
 
-    ed->picking_level_bg = map_id_nil;
+    ux_editor_bg_pick_clear(ed);
+    ux_assets_end_pick();
+    ux_editor_sync_scopes(ed);
     ux_editor_sync_assets(ed);
+    ux_editor_bump_view(ed);
+}
+
+bool ux_editor_level_bg_preview(map_id level_id, struct ux_level_bg_preview *out)
+{
+    if (out) *out = (struct ux_level_bg_preview) {0};
+    const struct ux_editor *ed = ux_editor();
+    if (!level_id || ed->bg_pick.level_id != level_id) return false;
+
+    if (out) {
+        *out = (struct ux_level_bg_preview) {
+            .active = true,
+            .has_asset = ed->bg_pick.has_asset,
+            .asset_id = ed->bg_pick.asset_id,
+            .name = strbuf_str(&ed->bg_pick.name),
+            .uri = strbuf_str(&ed->bg_pick.uri),
+            .w = ed->bg_pick.w,
+            .h = ed->bg_pick.h,
+            .scale = ed->bg_pick.scale,
+            .tint = ed->bg_pick.tint,
+        };
+    }
+    return true;
+}
+
+void ux_editor_set_level_bg_preview_props(double scale, struct rgba tint)
+{
+    struct ux_editor *ed = ux_editor();
+    if (!ed->bg_pick.level_id || !f64_is_pos(scale)) return;
+
+    ed->bg_pick.scale = locus_bound(scale, 0.1, 8.0);
+    ed->bg_pick.tint = tint;
     ux_editor_bump_view(ed);
 }
 
 bool ux_editor_set_active_level(map_id level_id)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->map) return false;
+    if (!ed->map) return false;
     if (ed->map->active_level == level_id) return true;
     if (!map_set_active_level(ed->map, level_id)) return false;
-    ed->picking_level_bg = map_id_nil;
+    if (ed->bg_pick.level_id) ux_editor_cancel_level_bg_pick();
     ux_editor_bump_map(ed, false);
     return true;
 }
@@ -537,7 +704,7 @@ bool ux_editor_set_active_level(map_id level_id)
 bool ux_editor_set_active_layer(map_id layer_id)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed || !ed->map) return false;
+    if (!ed->map) return false;
     struct map_level *lvl = map_active_level(ed->map);
     if (lvl && lvl->active_layer == layer_id) return true;
     if (!map_set_active_layer(ed->map, layer_id)) return false;
@@ -548,7 +715,6 @@ bool ux_editor_set_active_layer(map_id layer_id)
 void ux_editor_reset_map(struct map *owned_map)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed) return;
 
     struct map *next_map = owned_map ? owned_map : ux_editor_alloc_default_map(ed);
     assert(map_validate(next_map));
@@ -557,44 +723,81 @@ void ux_editor_reset_map(struct map *owned_map)
     map_free(ed->map);
     ed->map = next_map;
     ed->hist = hist_alloc((struct hist_opts) { .root_label = str_lit("New Map") });
-    ed->picking_level_bg = map_id_nil;
+    if (ed->bg_pick.level_id) {
+        ux_editor_bg_pick_clear(ed);
+        ux_assets_end_pick();
+        ux_editor_sync_scopes(ed);
+        ux_editor_sync_assets(ed);
+    }
     ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
 
     ed->cam.center = make_pt(0.5 * (double) ed->map->grid.w, 0.5 * (double) ed->map->grid.h);
     ed->cam.zoom = ux_editor_default_zoom;
 
+    ui_focus_reset();
     ux_editor_bump_map(ed, true);
     ux_editor_bump_view(ed);
 }
 
-void ux_editor_open_new_map(void)
+static struct ux_editor *ux_editor_ensure_active(void)
 {
     struct ux_editor *ed = ux_editor();
-    if (ed) ux_new_map_open(ed);
+    if (ux_slot(ux_slot_back) != ux_view_editor)
+        ux_show(ux_view_editor);
+    return ed;
+}
+
+void ux_editor_open_new_map(void)
+{
+    ux_new_map_open(ux_editor_ensure_active());
 }
 
 void ux_editor_open_prefs(void)
 {
-    struct ux_editor *ed = ux_editor();
-    if (ed) ux_prefs_open(ed);
+    ux_prefs_open(ux_editor_ensure_active(), 1U);
+}
+
+void ux_editor_open_prefs_presets(void)
+{
+    ux_prefs_open(ux_editor_ensure_active(), 2U);
+}
+
+void ux_editor_open_prefs_layers(void)
+{
+    ux_prefs_open(ux_editor_ensure_active(), 3U);
 }
 
 void ux_editor_set_cfg_path(struct str path)
 {
     struct ux_editor *ed = ux_editor();
-    if (!ed) return;
     strbuf_set(&ed->cfg_path, path);
     ux_editor_load_cfg(ed);
+    if (ed->map)
+        map_layer_def_arr_copy(&ed->map->default_layers, &ed->default_layers);
+    ux_editor_bump_view(ed);
 }
 
-const struct map_defaults_cfg *ux_editor_defaults(void)
+enum map_unit_system ux_editor_unit_system(void)
+{
+    return ux_editor()->presets.units;
+}
+
+const struct map_preset_cfg *ux_editor_presets(void)
+{
+    return &ux_editor()->presets;
+}
+
+bool ux_editor_upsert_preset(const struct map_preset_def *def)
 {
     struct ux_editor *ed = ux_editor();
-    return ed ? &ed->defaults : nullptr;
+    if (!def) return false;
+    if (!map_preset_cfg_upsert(&ed->presets, def)) return false;
+    (void) ux_editor_save_cfg(ed);
+    ux_editor_bump_view(ed);
+    return true;
 }
 
 const map_layer_def_arr *ux_editor_default_layers(void)
 {
-    struct ux_editor *ed = ux_editor();
-    return ed ? &ed->default_layers : nullptr;
+    return &ux_editor()->default_layers;
 }

@@ -55,7 +55,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
-| **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Default Layers, Shortcuts (`?`), Quit. |
+| **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets, Shortcuts (`?`), Quit. |
 | **Tools** | **Select / Edit** | `V` | Universal pick, marquee multi-select, move, group (`Ctrl+G`), and inspector. Double-click enters node/curve edit. |
 | | **Area** | `A` | Abstract multi-ring shape creation, booleans, curve editing, and live extrusions/scatters. |
 | | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
@@ -65,7 +65,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | | **Object** | `O` | Prop/furniture stamps, variation jitter, and Prefabs (`object` / `prefab` assets). |
 | | **Text** | `T` | World-space labels & callouts using system/embedded fonts. |
 | | **Lighting** | `L` | Level ambiance, Sun/Moon, light sources (`light` assets), and Layer shadow heights. |
-| **Drawers** | **Map & Grid** | `M` | Map dimensions, 4-edge expand/crop, `GridPPI`, cell scale & unit (`ft`/`m`/`mi`/`km`/`cells`), physical cell size (`1.0"` / `0.5"`), grid type/style, snap divisions. |
+| **Drawers** | **Map & Grid** | `M` | Map name, summary & `Save as Preset`, 4-edge expand/crop (grid cells), harmonized Grid & Scale controls (`Grid Type`, cell scale/unit, physical cell size `1.0"`/`0.5"` or `25mm`/`12.5mm` per global Imperial/Metric unit setting, `150`/`300` PPI), line style/color, snap divisions. |
 | *(bottom)* | **Scene** | `Y` | Unified Levels, Layers, and expandable per-layer Outliner tree. |
 | | **History** | `H` | Branching undo/redo tree and named session bookmarks. |
 | | **Assets Toggle** | `X` | Show/hide the Right Assets drawer (auto-opens on asset-backed tools). |
@@ -82,14 +82,29 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
   Object/Area scatter, `light` for Lighting, plus `Prefabs`) and persists
   independent filter profiles per tool/context in `~/.locus/assets.cfg`
   (`(ui-profiles ...)`). Hidden automatically when no asset-using mode is
-  active (unless pinned via `X`).
+  active (unless pinned via `X`). Supports two visually distinct Left ↔ Right
+  interaction modes paired with left-panel `ux_asset_slot` controls:
+  - **Tool-Binding (cool blue `accent`)**: Single-click immediately updates the
+    active drawing tool's asset.
+  - **Live-Audition Picking (warm amber `pick`)**: Used when editing an existing
+    entity or level property (starting with Level Floor in `Scene`). Clicking a
+    slot opens Assets with an amber drawer outline, compact `Cancel` / `Apply`
+    pick banner, amber tile selection, and a `"Current"` badge on the pre-pick
+    asset, while framing the map in a `1px` amber border and switching the
+    status bar to an amber hint. Single-click or Arrow keys preview the asset
+    live on the canvas without mutating map state or history (suppressing the
+    large hover preview popover in favor of a compact tooltip); `Scale` / `Tint`
+    edits stay live on the draft preview; `Apply`, double-click, or `Enter`
+    commits as one undo step; `Esc`, `Cancel`, switching tools/levels, or
+    closing Assets reverts cleanly and restores Assets to the active tool's
+    state.
 
 ### 3. Compact Bottom Status Bar (`24px` high)
 
 | Zone | Controls |
 | :--- | :--- |
 | **Left** | **Active Level** quick-switcher (`L1: Ground ▾`) and **Active Layer** quick-switcher (`[3] Tables ▾`). Clicking either opens a compact popover with inline visibility (eye) and lock toggles so routine switching never leaves the active drawing tool. |
-| **Center** | **Live Contextual Control Hints**, populated dynamically from active `ui_cmd` `kind = "hint"` entries for the current tool/mode (e.g., `Wheel: Rotate 15° · Shift+Wheel: 1° · Alt+Wheel: Scale · Right-Drag: Pan`). Timed `ux_log()` status messages (`4 s` info, `6 s` warn/error, click-to-dismiss) temporarily override this strip. |
+| **Center** | **Live Contextual Control Hints**, centered and populated dynamically from active `ui_cmd` `kind = "hint"` entries as bright mouse/key icons & rounded keycap pills paired with muted action labels (switching to warm-amber badges during live-audition picking). Timed `ux_log()` status messages (`4 s` info, `6 s` warn/error, click-to-dismiss) temporarily override this strip. |
 | **Right** | **Cursor Grid Coordinates** (`font.mono_sm`), **6 Compact Toggles** (`Snap`, `Grid`, `Lighting`, interactive drag-to-measure `Ruler` `U`, `Coord-on-Cursor`, `Highlight Active Tool/Layer`), and **Zoom Switcher** (`100% ▾`, with Fit / 100% / presets). |
 
 ## Key Panel Designs
@@ -106,8 +121,8 @@ Combines Levels, Layers, and the Scene Outliner into one view:
   - Top-level virtual **`Areas`** group listing abstract Areas that span
     layers (select, rename, toggle visibility).
   - Ordered **Layer** rows displaying shortcut badge (`[1]`–`[9]`, `[0]`), shadow
-    height readout (`h:1.0`, `h:∞`), visibility eye, lock toggle, and
-    print/export toggle.
+    height readout (`1.0`, `∞`, omitted when `0.0`), visibility eye, lock
+    toggle, and print/export toggle.
   - Expanding a layer reveals every object, wall, path, portal, brush mask,
     text, and Area extrusion assigned to it (drag-to-reorder or reparent across
     layers).

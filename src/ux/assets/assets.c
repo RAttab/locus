@@ -31,6 +31,8 @@ static bool ux_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
     *out = (struct ui_tile) {
         .id = id,
         .label = info.name,
+        .tag = (ax->pick.active && ax->pick.initial_asset && id == ax->pick.initial_asset)
+            ? str_lit("Current") : str_nil(),
         .tex = tex.tex,
         .uv = tex.uv,
         .src_w = info.w,
@@ -202,6 +204,7 @@ void ux_assets_init(struct ux_view_state *state)
     struct ux_assets *ax = mem_alloc_t(ax);
     ax->viewport_gen = 1U;
     ax->scan_row = ui_node_nil;
+    ax->pick_banner = ui_node_nil;
 
     if (!engine_is_headless() && engine_has_gl()) {
         ax->db = assets_db_alloc((struct assets_db_opts) {0});
@@ -250,6 +253,7 @@ static void ux_assets_free(void *state)
     assets_db_free(ax->db);
     strbuf_free(&ax->context);
     strbuf_free(&ax->search_last);
+    strbuf_free(&ax->pick.hover_tip);
     ux_assets_filter_free(&ax->packs);
     ux_assets_filter_free(&ax->tags_f);
     ui_panel_free(ax->ui.panel);
@@ -264,11 +268,25 @@ static void ux_assets_show(void *state)
     ux_assets_refresh(ax);
 }
 
+static void ux_assets_pick_reset(struct ux_assets *ax)
+{
+    ax->pick.active = false;
+    ax->pick.initial_asset = asset_id_nil;
+    ax->pick.preview_asset = asset_id_nil;
+    ax->pick.ev = ux_assets_pick_ev_none;
+    if (ax->ui.panel) {
+        ax->ui.panel->s = &ui_st.panel.docked;
+        ui_node_visible(&ax->ui.panel->layout, ax->pick_banner, false);
+    }
+    ax->ui.grid.s = &ui_st.tile_grid;
+}
+
 static void ux_assets_hide(void *state)
 {
     struct ux_assets *ax = state;
     ux_assets_flush_ui_cfg(ax, true);
     ux_assets_close_popups(ax);
+    ux_assets_pick_reset(ax);
     ax->activated_asset = asset_id_nil;
     ui_tooltip_unset();
 }
@@ -354,12 +372,32 @@ static void ux_assets_event(void *state)
 
     (void) ux_assets_poll_db(ax);
     ux_assets_poll_menu(ax);
+    if (ax->pick.active) {
+        if (ui_button_event(&ax->ui.pick_cancel))
+            ax->pick.ev = ux_assets_pick_ev_cancel;
+        else if (ui_button_event(&ax->ui.pick_apply))
+            ax->pick.ev = ux_assets_pick_ev_apply;
+    }
+
     ux_assets_event_filters(ax);
 
-    (void) ui_tile_grid_event(&ax->ui.grid);
+    uint64_t grid_ev = ui_tile_grid_event(&ax->ui.grid);
     if (ui_tile_grid_activated(&ax->ui.grid)) {
         asset_id sel = ui_tile_grid_selected(&ax->ui.grid);
-        if (sel) ax->activated_asset = sel;
+        if (sel) {
+            if (ax->pick.active) {
+                ax->pick.preview_asset = sel;
+                ax->pick.ev = ux_assets_pick_ev_apply;
+            }
+            else {
+                ax->activated_asset = sel;
+            }
+        }
+    }
+    else if (ax->pick.active && grid_ev && !ui_tile_grid_context_id(&ax->ui.grid)) {
+        ax->pick.preview_asset = (asset_id) grid_ev;
+        if (ax->pick.ev == ux_assets_pick_ev_none)
+            ax->pick.ev = ux_assets_pick_ev_preview;
     }
     if (ax->ui.grid.scroll.y.off != ax->last_scroll_y) {
         ax->last_scroll_y = ax->ui.grid.scroll.y.off;
@@ -429,15 +467,15 @@ static void ux_assets_elem_list(void *state, ui_id_arr *out)
 struct assets_db *ux_assets_db(void)
 {
     struct ux_assets *ax = ux_state(ux_view_assets);
-    return ax ? ax->db : nullptr;
+    return ax->db;
 }
 
 void ux_assets_set_db(struct assets_db *owned)
 {
     struct ux_assets *ax = ux_state(ux_view_assets);
-    assert(ax);
 
     ux_assets_close_popups(ax);
+    ux_assets_pick_reset(ax);
 
     assets_query_res_free(&ax->res);
     assets_db_free(ax->db);
@@ -459,7 +497,6 @@ void ux_assets_set_db(struct assets_db *owned)
 void ux_assets_set_context(struct str context, enum asset_kind default_kind)
 {
     struct ux_assets *ax = ux_state(ux_view_assets);
-    if (!ax) return;
     if (str_eq(strbuf_str(&ax->context), context)) return;
 
     if (ax->db) ux_assets_flush_ui_cfg(ax, true);
@@ -487,13 +524,13 @@ void ux_assets_set_context(struct str context, enum asset_kind default_kind)
 struct str ux_assets_context(void)
 {
     const struct ux_assets *ax = ux_state(ux_view_assets);
-    return ax ? strbuf_str(&ax->context) : str_nil();
+    return strbuf_str(&ax->context);
 }
 
 asset_id ux_assets_selected(void)
 {
     const struct ux_assets *ax = ux_state(ux_view_assets);
-    if (!ax || !ax->db) return asset_id_nil;
+    if (!ax->db) return asset_id_nil;
     asset_id id = ui_tile_grid_selected(&ax->ui.grid);
     if (!id || assets_db_result_pos(&ax->res, id) == SIZE_MAX) return asset_id_nil;
     return id;
@@ -505,14 +542,71 @@ bool ux_assets_selected_info(struct assets_info *out)
     *out = (struct assets_info) {0};
     const struct ux_assets *ax = ux_state(ux_view_assets);
     asset_id id = ux_assets_selected();
-    return ax && ax->db && id && assets_db_info(ax->db, id, out);
+    return ax->db && id && assets_db_info(ax->db, id, out);
 }
 
 asset_id ux_assets_poll_activated(void)
 {
     struct ux_assets *ax = ux_state(ux_view_assets);
-    if (!ax) return asset_id_nil;
     asset_id id = ax->activated_asset;
     ax->activated_asset = asset_id_nil;
     return id;
+}
+
+void ux_assets_begin_pick(struct ux_assets_pick_opts opts)
+{
+    struct ux_assets *ax = ux_state(ux_view_assets);
+
+    ux_assets_set_context(opts.context, opts.default_kind);
+    if (ax->query_dirty) ux_assets_run_query(ax);
+
+    ax->pick.active = true;
+    ax->pick.initial_asset = opts.initial_asset;
+    ax->pick.preview_asset = opts.initial_asset;
+    ax->pick.ev = ux_assets_pick_ev_none;
+    ax->activated_asset = asset_id_nil;
+
+    strbuf_set(ui_set(&ax->ui.pick_target), opts.target_label);
+    ui_widget_disabled(&ax->ui.pick_apply, opts.initial_asset == asset_id_nil);
+
+    ax->ui.panel->s = &ui_st.panel.docked_pick;
+    ax->ui.grid.s = &ui_st.tile_grid_pick;
+    ui_node_visible(&ax->ui.panel->layout, ax->pick_banner, true);
+    ux_assets_preview_reset(ax);
+
+    if (opts.initial_asset) (void) ui_tile_grid_select(&ax->ui.grid, opts.initial_asset);
+    else ui_tile_grid_deselect(&ax->ui.grid);
+}
+
+void ux_assets_end_pick(void)
+{
+    struct ux_assets *ax = ux_state(ux_view_assets);
+    if (!ax->pick.active) return;
+    ux_assets_pick_reset(ax);
+}
+
+bool ux_assets_is_picking(void)
+{
+    const struct ux_assets *ax = ux_state(ux_view_assets);
+    return ax->pick.active;
+}
+
+void ux_assets_set_pick_can_apply(bool can_apply)
+{
+    struct ux_assets *ax = ux_state(ux_view_assets);
+    if (!ax->pick.active) return;
+    ui_widget_disabled(&ax->ui.pick_apply, !can_apply);
+}
+
+enum ux_assets_pick_ev ux_assets_poll_pick(asset_id *asset_out)
+{
+    if (asset_out) *asset_out = asset_id_nil;
+    struct ux_assets *ax = ux_state(ux_view_assets);
+    if (!ax->pick.active) return ux_assets_pick_ev_none;
+
+    enum ux_assets_pick_ev ev = ax->pick.ev;
+    ax->pick.ev = ux_assets_pick_ev_none;
+    if (ev != ux_assets_pick_ev_none && asset_out)
+        *asset_out = ax->pick.preview_asset;
+    return ev;
 }

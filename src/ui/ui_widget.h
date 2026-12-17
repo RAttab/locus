@@ -106,6 +106,7 @@ bool ui_widget_active(const void *elem);
 bool ui_widget_hover(const void *elem);
 bool ui_widget_activate_rect_event(void *elem, struct rect hit);
 bool ui_widget_activate_event(void *elem);
+void ui_widget_consume_space_text(void);
 struct rect ui_widget_visible_rect(const struct ui_widget *);
 void ui_widget_sync_child(struct ui_widget *child, const struct ui_widget *parent);
 
@@ -164,7 +165,11 @@ struct ui_row_render_opts
     enum icon_id icon, icon_right;
     enum icon_style icon_right_style;
     struct rgba icon_tint, icon_right_tint;
+    bool reserve_icon_right;
     struct str text;
+    struct str text_right;
+    struct font_spec text_right_font;
+    struct rgba text_right_fg;
 };
 
 void ui_widget_render_row(

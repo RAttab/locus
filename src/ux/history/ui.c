@@ -92,7 +92,7 @@ static void ux_history_init_widgets(struct ux_history *hi, struct ui_panel *pane
             .bm_add    = ui_button(.text = "Bookmark", .icon = icon_bookmark, .id = "hist_bm_add", .tooltip = "Add bookmark", .cmd = ux_cmd_history_bookmark),
             .bm_sec    = ui_section_w(.text = "Bookmarks", .open = true, .id = "hist_bm_sec"),
             .bookmarks = ui_list(.id = "hist_bookmarks"),
-            .sep_graph = ui_sep(),
+            .sep_graph = ui_sep_section(),
         },
     };
     hi->graph.scroll.w.panel = panel;

@@ -37,6 +37,12 @@ static void t_style_defaults(void)
     expect(font_spec_eq(ui_st.label.base.font, ui_st.font.base));
     expect(font_spec_eq(ui_st.label.bold.font, ui_st.font.bold));
     expect(!rgba_is_nil(ui_st.label.error.fg));
+    expect(!rgba_is_nil(ui_st.label.pick.fg));
+    expect(!rgba_is_nil(ui_st.pick.bg));
+    expect(!rgba_is_nil(ui_st.pick.hover));
+    expect(!rgba_is_nil(ui_st.pick.border));
+    expect(!rgba_is_nil(ui_st.pick.border_muted));
+    expect(!rgba_is_nil(ui_st.pick.fg));
 
     expect_eq(ui_st.button.base.height, ui_ctrl_h);
     expect_eq(ui_st.button.toolbar.height, ui_row_h);
@@ -63,6 +69,8 @@ static void t_style_defaults(void)
     expect_gt(ui_st.tile_grid.checker_sz, 0);
     expect(!rgba_is_nil(ui_st.tile_grid.tile_bg));
     expect(!rgba_is_nil(ui_st.tile_grid.progress_fg));
+    expect(rgba_eq(ui_st.tile_grid_pick.tile_sel, ui_st.pick.bg));
+    expect(rgba_eq(ui_st.tile_grid_pick.tile_sel_border, ui_st.pick.border));
 
     expect(font_spec_eq(ui_st.tabs.font, ui_st.font.small));
     expect(font_spec_eq(ui_st.tabs.bold, ui_st.font.header));
@@ -70,6 +78,7 @@ static void t_style_defaults(void)
 
     expect(font_spec_eq(ui_st.panel.docked.head.font, ui_st.font.header));
     expect_eq(ui_st.panel.docked.radius, 0.0f);
+    expect(rgba_eq(ui_st.panel.docked_pick.border, ui_st.pick.border));
     expect_eq(ui_st.panel.framed.radius, ui_radius_panel);
     expect_gt(ui_st.panel.docked.pad.w, 0);
 
@@ -78,6 +87,8 @@ static void t_style_defaults(void)
     expect(!rgba_is_nil(ui_st.checkbox.checked.check));
 
     expect_eq(ui_st.sep.thickness, 1);
+    expect_eq(ui_st.sep.pad, 0);
+    expect_eq(ui_st.sep.section_pad, ui_gap_md);
     expect(!rgba_is_nil(ui_st.sep.color));
 
     expect_eq(ui_st.section.height, ui_row_h);

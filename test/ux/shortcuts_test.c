@@ -316,13 +316,13 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
 
     // All tab lists all built-in commands with correct formatting.
     expect_eq(table->rows.len, (size_t) (ux_cmd_builtin_len - 1));
-    expect_str_eq(ui_str_str(&summary->str).str, "88 shortcuts");
+    expect_str_eq(ui_str_str(&summary->str).str, "91 shortcuts");
     expect_eq(summary->s, &ui_st.label.muted);
 
     const struct ui_table_row *r_torch = shortcuts_find_row(table, ux_cmd_light_move_torch);
     require_not_null(r_torch);
     expect_str_eq(strbuf_cstr(&r_torch->cells[1]), "Lighting");
-    expect_str_eq(strbuf_cstr(&r_torch->cells[3]), "Left Drag");
+    expect_str_eq(strbuf_cstr(&r_torch->cells[3]), "Left-Drag");
 
     const struct ui_table_row *r_fwd = shortcuts_find_row(table, ux_cmd_showcase_fwd);
     require_not_null(r_fwd);
@@ -342,9 +342,9 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     // 3. Live filtering matches label, name, category, scope label, and shortcut/hint.
     ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "tab_all");
     ux_test_click_elem(test_loc_here(), ux_view_shortcuts, "filter");
-    shortcuts_type_str("left drag");
+    shortcuts_type_str("right-drag");
     expect_eq(table->rows.len, 1U);
-    expect_not_null(shortcuts_find_row(table, ux_cmd_light_move_torch));
+    expect_not_null(shortcuts_find_row(table, ux_cmd_editor_hint_pan));
     expect_str_eq(ui_str_str(&summary->str).str, "1 shortcut");
 
     // Escape dismisses modal even while filter ui_input is focused, restoring previous focus.

@@ -5,6 +5,7 @@
 
 
 static void ux_rail_free(void *);
+static void ux_rail_hide(void *);
 static void ux_rail_event(void *);
 static void ux_rail_layout(void *, struct rect area);
 static struct rect ux_rail_elem(void *, struct str elem);
@@ -119,7 +120,7 @@ static void ux_rail_open_menu(struct ux_rail *rail)
     ui_menu_sep();
     ui_menu_cmd(ux_cmd_file_export, .disabled = true);
     ui_menu_sep();
-    ui_menu_cmd(ux_cmd_app_prefs, .text = "Preferences & Default Layers");
+    ui_menu_cmd(ux_cmd_app_prefs, .text = "Preferences & Presets");
     ui_menu_cmd(ux_cmd_help_shortcuts);
     ui_menu_sep();
     ui_menu_cmd(ux_cmd_app_quit);
@@ -221,6 +222,7 @@ void ux_rail_init(struct ux_view_state *state)
         .panel = panel,
         .fn = {
             .free = ux_rail_free,
+            .hide = ux_rail_hide,
             .event = ux_rail_event,
             .layout = ux_rail_layout,
             .elem = ux_rail_elem,
@@ -235,6 +237,12 @@ static void ux_rail_free(void *state)
     if (ui_menu_is_open(rail)) ui_menu_close_popup();
     ui_panel_free(rail->ui.panel);
     mem_free(rail);
+}
+
+static void ux_rail_hide(void *state)
+{
+    struct ux_rail *rail = state;
+    if (ui_menu_is_open(rail)) ui_menu_close_popup();
 }
 
 static void ux_rail_apply_compact(struct ux_rail *rail, unit btn_h, unit gap)

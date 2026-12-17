@@ -164,7 +164,7 @@ struct ui_checkbox_style
 
 struct ui_sep_style
 {
-    unit thickness, inset;
+    unit thickness, inset, pad, section_pad;
     struct rgba color;
 };
 
@@ -287,6 +287,7 @@ extern struct ui_style
     struct { struct rgba bg, hover; } select;
     struct { struct rgba bg, hover, border; } primary;
     struct { struct rgba ok, warn, error; } status;
+    struct { struct rgba fg, bg, hover, border, border_muted; } pick;
     struct { struct rgba bg, border; } danger;
 
     struct { struct font_spec base, bold, small, header, caption, mono, mono_sm; } font;
@@ -295,7 +296,7 @@ extern struct ui_style
     {
         struct ui_label_style base, bold, muted, small, header, caption;
         struct ui_label_style mono, mono_sm;
-        struct ui_label_style ok, warn, error;
+        struct ui_label_style ok, warn, error, pick;
     } label;
     
     struct { struct ui_button_style base, primary, ghost, danger, active, toolbar, rail; } button;
@@ -307,7 +308,7 @@ extern struct ui_style
     struct ui_list_style list;
     struct ui_table_style table;
     struct ui_tree_style tree;
-    struct ui_tile_grid_style tile_grid;
+    struct ui_tile_grid_style tile_grid, tile_grid_pick;
     struct ui_tabs_style tabs;
     struct ui_checkbox_style checkbox;
     struct ui_sep_style sep;
@@ -318,7 +319,7 @@ extern struct ui_style
     struct ui_menu_style menu;
     struct ui_dropdown_style dropdown;
     struct ui_color_style color;
-    struct { struct ui_panel_style docked, framed, menu; } panel;
+    struct { struct ui_panel_style docked, docked_pick, framed, menu; } panel;
     struct ui_modal_style modal;
     struct ui_dialog_style dialog;
     struct ui_file_dialog_style file_dialog;

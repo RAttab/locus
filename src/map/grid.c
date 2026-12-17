@@ -5,56 +5,12 @@
 
 
 // -----------------------------------------------------------------------------
-// constants & presets
+// constants
 // -----------------------------------------------------------------------------
 
 // Flat-to-flat width is 1.0; circumradius R = 1 / sqrt(3). See algos/hex.html.
 static constexpr double map_hex_r = 0.577350269189625764509148780501957456;
 static constexpr double map_hex_two_inv_sqrt3 = 2.0 * map_hex_r;
-
-static const struct map_preset map_presets[] = {
-    { map_preset_a4,          str_lit("a4"),          str_lit("A4 (8x11)"),           8,  11, 300 },
-    { map_preset_a3,          str_lit("a3"),          str_lit("A3 (11x16)"),         11,  16, 300 },
-    { map_preset_a2,          str_lit("a2"),          str_lit("A2 (16x23)"),         16,  23, 300 },
-    { map_preset_a1,          str_lit("a1"),          str_lit("A1 (23x33)"),         23,  33, 300 },
-    { map_preset_letter,      str_lit("letter"),      str_lit("Letter (8x10)"),       8,  10, 300 },
-    { map_preset_tabloid,     str_lit("tabloid"),     str_lit("Tabloid (11x17)"),    11,  17, 300 },
-    { map_preset_ansi_c,      str_lit("ansi_c"),      str_lit("ANSI C (18x24)"),     18,  24, 300 },
-    { map_preset_ansi_d,      str_lit("ansi_d"),      str_lit("ANSI D (24x36)"),     24,  36, 300 },
-    { map_preset_ansi_e,      str_lit("ansi_e"),      str_lit("ANSI E (36x48)"),     36,  48, 300 },
-    { map_preset_vtt_small,   str_lit("vtt_small"),   str_lit("VTT Small (20x20)"),  20,  20,  70 },
-    { map_preset_vtt_medium,  str_lit("vtt_medium"),  str_lit("VTT Medium (30x30)"), 30,  30, 100 },
-    { map_preset_vtt_large,   str_lit("vtt_large"),   str_lit("VTT Large (40x40)"),  40,  40, 140 },
-    { map_preset_vtt_dungeon, str_lit("vtt_dungeon"), str_lit("VTT Dungeon (48x32)"),48,  32, 100 },
-};
-static_assert(array_len(map_presets) == map_preset_len - 1);
-
-size_t map_preset_count(void)
-{
-    return array_len(map_presets);
-}
-
-const struct map_preset *map_preset_get(enum map_preset_id id)
-{
-    if (id <= map_preset_nil || id >= map_preset_len) return nullptr;
-    return &map_presets[id - 1];
-}
-
-const struct map_preset *map_preset_at(size_t ix)
-{
-    if (ix >= array_len(map_presets)) return nullptr;
-    return &map_presets[ix];
-}
-
-const struct map_preset *map_preset_find(struct str key)
-{
-    if (!key.len) return nullptr;
-    for (size_t i = 0; i < array_len(map_presets); ++i) {
-        if (str_eq_ci(key, map_presets[i].key))
-            return &map_presets[i];
-    }
-    return nullptr;
-}
 
 
 // -----------------------------------------------------------------------------
@@ -77,18 +33,6 @@ struct map_grid map_grid_default(void)
         .cell_scale = map_grid_default_cell_scale,
         .color = make_rgba(0xE6, 0xEA, 0xF2, 0x40),
     };
-}
-
-struct map_grid map_grid_from_preset(enum map_preset_id id)
-{
-    struct map_grid g = map_grid_default();
-    const struct map_preset *p = map_preset_get(id);
-    if (!p) return g;
-
-    g.w = p->w;
-    g.h = p->h;
-    g.ppi = p->ppi;
-    return g;
 }
 
 bool map_grid_valid(const struct map_grid *g)

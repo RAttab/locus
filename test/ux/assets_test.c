@@ -179,6 +179,68 @@ static void assets_test_inject_fixture(
     if (out) *out = db;
 }
 
+struct assets_test_fuzz_fixture
+{
+    struct assets_test_fixture f;
+    struct strbuf idx_path;
+    struct strbuf idx_seed;
+    int64_t idx_mtime;
+};
+
+static void assets_test_fuzz_fixture_close(struct assets_test_fuzz_fixture *ff)
+{
+    strbuf_free(&ff->idx_path);
+    strbuf_free(&ff->idx_seed);
+    assets_test_fixture_close(&ff->f);
+    *ff = (struct assets_test_fuzz_fixture) {0};
+}
+
+static void assets_test_fuzz_fixture_reset(struct assets_test_fuzz_fixture *ff)
+{
+    // Tear down any previous DB (and its mmap / background scan worker) first.
+    ux_assets_set_db(nullptr);
+
+    if (!ff->f.dir.ok) {
+        assets_test_fixture_build(&ff->f);
+        path_join(&ff->idx_path, strbuf_str(&ff->f.cache_dir), str_lit("assets.idx"));
+
+        struct assets_db *seed = assets_db_alloc((struct assets_db_opts) {
+            .cfg_path = strbuf_str(&ff->f.cfg_path),
+            .cache_dir = strbuf_str(&ff->f.cache_dir),
+            .default_root = strbuf_str(&ff->f.root_main),
+        });
+        require_not_null(seed);
+        require(assets_db_scan_sync(seed));
+        assets_db_free(seed);
+
+        require(file_read_all(strbuf_str(&ff->idx_path), 1U << 20, &ff->idx_seed));
+        struct file_info fi = {0};
+        require(file_stat(strbuf_str(&ff->idx_path), &fi) && fi.is_file);
+        ff->idx_mtime = fi.mtime;
+    }
+
+    if (file_exists(strbuf_str(&ff->f.cfg_path)))
+        (void) file_remove(strbuf_str(&ff->f.cfg_path));
+
+    struct file_info fi = {0};
+    if (!file_stat(strbuf_str(&ff->idx_path), &fi) || !fi.is_file ||
+        fi.size != ff->idx_seed.len || fi.mtime != ff->idx_mtime)
+    {
+        require(file_write_atomic(
+                strbuf_str(&ff->idx_path), ff->idx_seed.str, ff->idx_seed.len, false));
+        require(file_stat(strbuf_str(&ff->idx_path), &fi) && fi.is_file);
+        ff->idx_mtime = fi.mtime;
+    }
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&ff->f.cfg_path),
+        .cache_dir = strbuf_str(&ff->f.cache_dir),
+        .default_root = strbuf_str(&ff->f.root_main),
+    });
+    require_not_null(db);
+    ux_assets_set_db(db);
+}
+
 static void assets_test_type_str(const char *s)
 {
     for (const unsigned char *p = (const unsigned char *) s; *p; ++p)

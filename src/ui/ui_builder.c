@@ -168,6 +168,9 @@ ui_node ui_builder_push(
     n->box.gap = opts.gap;
     n->box.gap_y = opts.gap_y;
     n->box.pad = opts.pad;
+    n->box.bg = opts.bg;
+    n->box.border = opts.border;
+    n->box.radius = opts.radius;
     n->grid.ncols = ncols;
     memcpy(n->grid.cols, opts.cols, sizeof(n->grid.cols));
     n->ref.scroll = opts.scroll;

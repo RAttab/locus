@@ -193,6 +193,7 @@ static void ui_menu_handle_key(size_t d, uint32_t pane_ix, const struct ev_key *
     case ev_key_return:
     case ev_key_space: {
         ev_consume_key(ev);
+        if (ev->c == ev_key_space) ui_widget_consume_space_text();
         ui_menu_activate_item(d, p->hover_ix);
         break;
     }
