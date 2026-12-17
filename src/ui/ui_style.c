@@ -48,6 +48,12 @@ static void ui_style_init_rgba(struct ui_style *s)
     s->status.warn = make_rgba(0xE5, 0xA0, 0x28, 0xFF);
     s->status.error = make_rgba(0xEB, 0x6B, 0x6B, 0xFF);
 
+    s->pick.fg = make_rgba(0xF0, 0xB4, 0x43, 0xFF);
+    s->pick.bg = make_rgba(0x2A, 0x22, 0x15, 0xFF);
+    s->pick.hover = make_rgba(0x34, 0x2A, 0x1A, 0xFF);
+    s->pick.border = make_rgba(0xE5, 0xA0, 0x28, 0xFF);
+    s->pick.border_muted = make_rgba(0xA8, 0x76, 0x24, 0xFF);
+
     s->danger.bg = make_rgba(0x3A, 0x1D, 0x22, 0xFF);
     s->danger.border = make_rgba(0x8C, 0x34, 0x3A, 0xFF);
 }
@@ -105,6 +111,9 @@ static void ui_style_init_labels(struct ui_style *s)
 
     s->label.error = s->label.base;
     s->label.error.fg = s->status.error;
+
+    s->label.pick = s->label.caption;
+    s->label.pick.fg = s->pick.fg;
 }
 
 static void ui_style_init_buttons(struct ui_style *s)
@@ -188,6 +197,13 @@ static void ui_style_init_buttons(struct ui_style *s)
     s->button.toolbar.height = ui_row_h;
     s->button.toolbar.pad = make_dim(ui_gap_md, ui_gap_xs);
     s->button.toolbar.icon_px = ui_icon_md;
+
+    s->button.rail = s->button.ghost;
+    s->button.rail.height = ui_rail_btn_sz;
+    s->button.rail.pad = dim_nil();
+    s->button.rail.icon_px = ui_icon_md;
+    s->button.rail.radius = ui_radius_ctrl;
+    s->button.rail.hover.border = s->border.strong;
 }
 
 static void ui_style_init_text_controls(struct ui_style *s)
@@ -254,6 +270,8 @@ static void ui_style_init_value_controls(struct ui_style *s)
     s->sep = (struct ui_sep_style) {
         .thickness = 1,
         .inset = 0,
+        .pad = 0,
+        .section_pad = ui_gap_md,
         .color = s->border.subtle,
     };
 
@@ -380,6 +398,10 @@ static void ui_style_init_tile_grid(struct ui_style *s)
         .badge_bg = make_rgba(s->bg.canvas.r, s->bg.canvas.g, s->bg.canvas.b, 0xCC),
         .progress_fg = s->accent.fg,
     };
+
+    s->tile_grid_pick = s->tile_grid;
+    s->tile_grid_pick.tile_sel = s->pick.bg;
+    s->tile_grid_pick.tile_sel_border = s->pick.border;
 }
 
 static void ui_style_init_nav(struct ui_style *s)
@@ -561,7 +583,7 @@ static void ui_style_init_chrome(struct ui_style *s)
         .bar_h = ui_bar_h,
         .radius = 0.0f,
         .bg = s->bg.panel,
-        .border = s->border.base,
+        .border = s->border.strong,
         .head = {
             .font = s->font.header,
             .fg = s->fg.muted,
@@ -581,6 +603,11 @@ static void ui_style_init_chrome(struct ui_style *s)
             .drag = s->accent.fg,
         },
     };
+
+    s->panel.docked_pick = s->panel.docked;
+    s->panel.docked_pick.border = s->pick.border;
+    s->panel.docked_pick.resize.hover = s->pick.border;
+    s->panel.docked_pick.resize.drag = s->pick.fg;
 
     s->panel.framed = s->panel.docked;
     s->panel.framed.radius = ui_radius_panel;

@@ -23,6 +23,7 @@ struct ui_tile
 {
     uint64_t id;            // Non-zero item identifier (0 = invalid)
     struct str label;       // Displayed below thumbnail when show_labels is true
+    struct str tag;         // Optional quiet top-left corner pill (e.g. "Current")
     uint32_t tex;           // GLuint texture (0 = pending/placeholder)
     struct uv uv;           // uv_nil() -> uv_top_down()
     uint32_t src_w, src_h;  // Optional source dims for aspect-ratio fit inside cell

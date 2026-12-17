@@ -12,25 +12,33 @@ status logging. Target editor workspace layout and interaction design live in
 
 | File | Role |
 | :--- | :--- |
-| [`ux.h`](ux.h) | Umbrella header (`common.h`, `ui.h`, `ux/types.h`, `ux/ux_cmd_db.h`, `ux/ux.h`, `ux/ux_cmd.h`, `ux/assets/assets.h`). |
-| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux_cmd_db.c`, `ux/ux.c`, `ux/ux_cmd_cfg.c`, `ux/ux_shortcuts.c`, `ux/ux_toolbar.c`, `ux/showcase/{ui,showcase}.c`, `ux/assets/{ui,filters,preview,libs,actions,assets}.c`, `ux/light/{scene,light}.c`, and `ux/ux_script.c`. |
+| [`ux.h`](ux.h) | Umbrella header (`common.h`, `map.h`, `ui.h`, `assets/types.h`, `ux/types.h`, `ux/ux_cmd_db.h`, `ux/ux.h`, `ux/ux_cmd.h`, `ux/ux_asset_slot.h`, `ux/status/status.h`, `ux/assets/assets.h`, `ux/editor/editor.h`). |
+| [`ux.c`](ux.c) | Unity translation unit `#include`-ing `ux/ux_cmd_db.c`, `ux/ux.c`, `ux/ux_cmd_cfg.c`, `ux/ux_shortcuts.c`, `ux/ux_asset_slot.c`, `ux/ux_rail.c`, `ux/status/*.c`, `ux/ux_tool.c`, `ux/editor/*.c`, `ux/ux_grid_form*.c`, `ux/map/*.c`, `ux/scene/*.c`, `ux/history/*.c`, `ux/showcase/*.c`, `ux/assets/*.c`, `ux/light/*.c`, and `ux/ux_script.c`. |
 | [`ux/types.h`](ux/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`). |
-| [`ux/cmds.toml`](ux/cmds.toml) | Declarative TOML manifest (`[scopes]` + per-scope `[cmds.<scope>]`) of built-in scopes and commands (regenerated via `make cmds` / [`scripts/update-cmds.py`](../scripts/update-cmds.py)). |
-| [`ux/ux_cmd_db.h`](ux/ux_cmd_db.h) / [`.c`](ux/ux_cmd_db.c) | Generated `ux_scope_id`/`ux_cmd_id` enums and `ux_builtin_scopes`/`ux_builtin_scope_views`/`ux_builtin_cmds` tables (do not edit manually). |
+| [`ux/cmds.toml`](ux/cmds.toml) | Declarative TOML manifest (`[scopes]` + per-scope `[cmds.<scope>]`) of built-in scopes and commands (regenerated via `make cmds` / [`scripts/update-cmds.py`](../scripts/update-cmds.py); `kind = "hint"` entries use explicit `{<icon>}` / `{<icon>:<text>}` macros validated against `res/icons/manifest.toml`). |
+| [`ux/ux_cmd_db.h`](ux/ux_cmd_db.h) / [`.c`](ux/ux_cmd_db.c) | Generated `ux_scope_id`/`ux_cmd_id` enums, `ux_hint_tok*` types, and `ux_builtin_scopes`/`ux_builtin_scope_views`/`ux_builtin_cmds`/`ux_builtin_hint_*` tables (do not edit manually). |
 | [`ux/ux.h`](ux/ux.h) | Slot/view enums & parsers, `struct ux_view_state` interface (including `.scope`), `ux_init`/`ux_close`, visibility, element lookup, logging, and script runner APIs. |
-| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers (including `ui_overlay` & `ui_cmd_dispatch` hooks), `ux_init()` view/panel scope binding (`ux_builtin_scope_views`), `ux_show`/`hide`/`toggle` (syncing canvas scopes via `ui_scope_set_canvas()`), automatic `.id` `ux_elem_rect`/`pos`/`list` lookup, `ux_log*`. |
+| [`ux/ux.c`](ux/ux.c) | Slot manager, event/render frame dispatchers (`ui_overlay` & `ui_cmd_dispatch` hooks, zero-reflow overlay `ux_slot_left`/`ux_slot_right` geometry, `ux_point_occluded()`), `ux_init()` view/panel scope binding (`ux_builtin_scope_views`), `ux_show`/`hide`/`toggle` (syncing canvas scopes via `ui_scope_set_canvas()`), automatic `.id` `ux_elem_rect`/`pos`/`list` lookup, `ux_log*`. |
 | [`ux/ux_cmd.h`](ux/ux_cmd.h) | Built-in scope/command seeding (`ux_cmd_init`/`close`), late-registration wrapper (`ux_cmd_add` / `ux_cmd`), `~/.locus/locus.cfg` persistence API, and `?` shortcut modal controls. |
 | [`ux/ux_cmd_cfg.c`](ux/ux_cmd_cfg.c) | Built-in seeding into `ui_scope`/`ui_cmd` and delta-only `(keybindings ...)` persistence in `~/.locus/locus.cfg` (coexisting alongside [`engine`](engine.md)'s `(window ...)` form via `config_splice_form()`): `ux_cmd_config_path`/`load`/`save`, fixed/hint rejection, unknown-command retention & conflict warnings across late `ux_cmd_add()`, and `ui_cmd_epoch()` staleness check. |
 | [`ux/ux_shortcuts.c`](ux/ux_shortcuts.c) | Read-only `?` shortcut reference modal (`ux_shortcuts_init`, `ux_shortcuts_is_open`) shown/hidden via `ux_show`/`ux_hide(ux_view_shortcuts)` with `.panel = nullptr` so `ux_show()` preserves pre-modal focus/scopes, dismissing transient popups before opening, live filter `ui_input`, `All`/`Active`/`Conflicts` `ui_tabs`, 4-column `ui_table`, and conflict summary. |
-| [`ux/ux_toolbar.c`](ux/ux_toolbar.c) | Top toolbar (`ux_toolbar_init`; `new`, `open`, `save`, `showcase`, `assets`, `light`, `shortcuts` buttons wired to `ux_cmd_*` via `ui_layout_build`). |
+| [`ux/ux_asset_slot.h`](ux/ux_asset_slot.h) / [`.c`](ux/ux_asset_slot.c) | Reusable `34px`-tall left-panel asset slot widget (`struct ux_asset_slot`, `ux_asset_slot(...)`, `ux_asset_slot_set_*()`) rendering a `26×26` thumbnail/placeholder swatch, name, and subtitle across `idle`, `active` (cool blue tool-binding), and `picking` (warm amber live-audition) modes with keyboard/mouse activation. |
+| [`ux/ux_rail.c`](ux/ux_rail.c) | Fixed `38px` left icon rail (`ux_rail_init`; Locus `≡` menu, 9 tool toggles `V..L` + 4 drawer toggles `M, Y, H, X` with `.badge_cmd` corner shortcut badges and compact-height scaling). |
+| [`ux/status/status.h`](ux/status/status.h), [`ui.c`](ux/status/ui.c), [`popovers.c`](ux/status/popovers.c), [`hints.c`](ux/status/hints.c), [`status.c`](ux/status/status.c) | Fixed `24px` bottom status bar (`ux_status_init`): active level/layer quick-switch popovers with inline eye/lock toggles, centered structured `ui_cmd_active_hints()` strip (reading pre-compiled `ux_builtin_hint_*` tables to render `mouse_{left,right,wheel}` icons & `key_{arrows,enter,space,shift}`/monospace keycaps visually distinct from muted action labels, switching to warm-amber `ui_st.pick` styling during `editor.pick` live audition and overridden temporarily by `ux_status_log()`/`ux_status_log_ttl()`), cursor grid coords, 6 viewport toggles, and zoom menu. |
+| [`ux/ux_tool.c`](ux/ux_tool.c) | Left tool options drawer (`ux_tool_init`; `ux_slot_left`, active tool header, shortcut readout, and tool guidance). |
+| [`ux/ux_grid_form.c`](ux/ux_grid_form.c), [`ux_grid_form_event.c`](ux/ux_grid_form_event.c) | Shared harmonized grid & sizing widget group (`struct ux_grid_form`) reused by `New Map`, `Preferences → Map Presets`, and `Map & Grid (M)`: `Grid / VTT` vs. `Print / Paper` sizing toggle (paper catalog + `in`/`mm` + Portrait/Landscape swap + margin), inline unit suffixes (`in`/`mm`/`PPI`/`px`), `Grid Type`, `Cell Scale + Unit`, `Cell Size` (`1.0"`/`0.5"` or `25mm`/`12.5mm` chips), `Resolution` (`70`/`100`/`140` or `150`/`300` chips), live-edit dirty gating, and unified summary formatting. |
+| [`ux/editor/editor.h`](ux/editor/editor.h), [`editor.c`](ux/editor/editor.c), [`hist.c`](ux/editor/hist.c), [`hist_layers.c`](ux/editor/hist_layers.c), [`canvas.c`](ux/editor/canvas.c), [`render.c`](ux/editor/render.c), [`new_map.c`](ux/editor/new_map.c), [`prefs.c`](ux/editor/prefs.c), [`prefs_presets.c`](ux/editor/prefs_presets.c), [`prefs_layers.c`](ux/editor/prefs_layers.c) | Primary `ux_slot_back` editor canvas (`ux_editor_init`): camera pan/zoom, square/hex grid & print frame (switching to `1px` `ui_st.pick.border` during live floor audition), ruler drag & coord-on-cursor overlays, live-audition level floor draft preview (`bg_pick` + `editor.pick` mode scope + single-undo apply/revert), `map`/`hist_tree` mutators & branching undo/redo, dirty window titlebar, `~/.locus/locus.cfg` `(map-presets ...)` & `(default-layers ...)` persistence, `render_target_blur()` level backdrop blur, and dynamic-height `New Map` (`Ctrl+N`, with inline preset Update/Save As/Manage) & `Preferences & Presets` (`General`, `Map Presets`, `Default Layers` tabs) modals. |
+| [`ux/map/ui.c`](ux/map/ui.c), [`map.c`](ux/map/map.c) | `Map & Grid (M)` left drawer (`ux_map_init`): map name, harmonized summary, inline `Save as Preset`, 4-edge expand/crop with preview, shared `ux_grid_form` Grid & Scale controls, line style/color, and snap controls. |
+| [`ux/scene/ui.c`](ux/scene/ui.c), [`levels.c`](ux/scene/levels.c), [`scene.c`](ux/scene/scene.c) | `Unified Scene (Y)` left drawer (`ux_scene_init`): Levels CRUD + live-audition `ux_asset_slot` floor background picker (`scene_lvl_bg_pick` / `scene_lvl_bg_clear`, draft `Scale`/`Tint` edits, `blur_below`), virtual `Areas` group + `Ctrl+F` layer filter `ui_tree` with clickable visibility eyeballs, and height/slot/visibility/lock/print layer controls. |
+| [`ux/history/ui.c`](ux/history/ui.c), [`graph.c`](ux/history/graph.c), [`history.c`](ux/history/history.c) | `History (H)` left drawer (`ux_history_init`): Undo/Redo, `Ctrl+B` Bookmarks section, and clickable branching undo graph with lane rails and jump context menu. |
 | [`ux/showcase/ui.c`](ux/showcase/ui.c) | Showcase state struct, fixture tables/populators, widget initialization, and declarative `ui_layout_build` layout for the 3 showcase tabs. |
-| [`ux/showcase/showcase.c`](ux/showcase/showcase.c) | 3-tab widget showcase panel (`Inspector`, `Lists`, `Dialogs`) docked in `ux_slot_left` by default in `ux_init()`, handling tab/control events, context menus, modals, and element lookup (`ux_showcase_elem*`). |
-| [`ux/assets/assets.h`](ux/assets/assets.h) / [`ui.c`](ux/assets/ui.c) | Assets panel state (`struct ux_assets`, `struct ux_assets_filter_{ui,sec}`), retained layout (`assets_search`, kind filter pills, favorites/colorable toggles + fuzzy match threshold slider `assets_fuzzy` (`50%–100%`) + thumbnail size slider `assets_tile_size`, progress row, `ui_tile_grid`, unified resizable collapsible Tags & Packs filter sections `assets_{tags,packs}_sec` with Tags above Packs), and `ux_assets_db()` / `ux_assets_set_db()` test/script accessors. |
+| [`ux/showcase/showcase.c`](ux/showcase/showcase.c) | On-demand 3-tab widget showcase panel (`Inspector`, `Lists`, `Dialogs`; `ux_slot_left` / `ux_slot_right`) opened via `view.showcase` or scripts, handling tab/control events, context menus, modals, and element lookup (`ux_showcase_elem*`). |
+| [`ux/assets/assets.h`](ux/assets/assets.h) / [`ui.c`](ux/assets/ui.c) | Assets panel state (`struct ux_assets`, `struct ux_assets_filter_{ui,sec}`), retained layout (`assets_pick_{target,sub,cancel,apply}` warm-amber live-audition pick banner, `assets_search`, kind filter pills, favorites/colorable toggles + fuzzy match threshold slider `assets_fuzzy` (`50%–100%`) + thumbnail size slider `assets_tile_size`, progress row, `ui_tile_grid`, unified resizable collapsible Tags & Packs filter sections `assets_{tags,packs}_sec` with Tags above Packs), live-audition pick API (`ux_assets_begin_pick()` / `end_pick()` / `is_picking()` / `set_pick_can_apply()` / `poll_pick()`), and `ux_assets_db()` / `ux_assets_set_db()` test/script accessors. |
 | [`ux/assets/filters.c`](ux/assets/filters.c) | Unified Tags & Packs filter sections (`assets_{tags,packs}_split`, search, favorites `★`, selected-only `✓`, cross-facet relevant-only `icon_eye` via `assets_db_matching_{tags,packs}()` pinning checked items at the top so active filters never vanish, `ui_section_set_active()` header highlight + `ui_btn_danger` clear `×`, star/right-click favorite persistence, dual-open splitter clamping, scroll preservation, and `assets.cfg` `(ui ...)` state restore/capture). |
-| [`ux/assets/preview.c`](ux/assets/preview.c) | Debounced (`200 ms`) hover preview popover (`preview_popover`) rendering `1024px`-decoded / `640`-DIP-capped (viewport-clamped) texture on checkerboard with cached kind/dimensions, pack/author, tags, and companion links. |
+| [`ux/assets/preview.c`](ux/assets/preview.c) | Debounced (`200 ms`) hover preview popover (`preview_popover`) rendering `1024px`-decoded / `640`-DIP-capped (viewport-clamped) texture on checkerboard with cached kind/dimensions, pack/author, tags, and companion links (suppressed during live-audition picking and replaced by a compact name/size `ui_tooltip_set()`). |
 | [`ux/assets/libs.c`](ux/assets/libs.c) | Libraries & Packs modal (`libs_modal`, `ui_file_dialog` folder chooser, sortable `libs_roots` and `libs_packs` tables preserving selection, live `libs_pack_filter` search box, root kind selector including `Pack` for multi-kind roots, add/remove roots, untitled sortable inline pack enable/disable checkbox column with hover tooltip, Thumbnail Cache disk usage readout & `Clear Cache` action, scan progress/rescan). |
 | [`ux/assets/actions.c`](ux/assets/actions.c) | Asset action handlers, right-click context menu (favorite toggle, Edit Custom Tags modal widget/layout/events, companion asset jumps with blocking-filter clearing), and popup teardown helpers. |
-| [`ux/assets/assets.c`](ux/assets/assets.c) | Docked `ux_slot_right` asset browser (`ux_assets_init`, `ux_scope_assets` commands `assets.{search,libraries,rescan,favorite}`, grid provider, filter/query/UI-cfg lifecycle, element lookup, and headless/non-GL isolated DB init). |
+| [`ux/assets/assets.c`](ux/assets/assets.c) | Docked `ux_slot_right` asset browser (`ux_assets_init`, `ux_scope_assets` commands `assets.{search,libraries,rescan,favorite}`, per-tool `ux_assets_set_context()` `(ui-profiles ...)` switching, grid provider, filter/query/UI-cfg lifecycle, element lookup, and headless/non-GL isolated DB init). |
 | [`ux/light/scene.c`](ux/light/scene.c) | Lighting sandbox scene definition (`ux_light_walls`, procedural tree canopy texture, ground/prop/roof-mask target painting, and `render_light` scene sync). |
 | [`ux/light/light.c`](ux/light/light.c) | Interactive 2D lighting sandbox (`ux_light_init`; `ux_slot_back` courtyard + cutaway tavern scene with `ui_layout_tree` toggle bar `sun`/`ao`/`objs`/`hard`/`roof`/`scale`/`vis` and draggable dynamic torch). |
 | [`ux/ux_script.c`](ux/ux_script.c) | S-expression UI automation & visibility script runner (`ux_script_run_mem()`, `ux_script_run_file()`). |
@@ -41,8 +49,8 @@ status logging. Target editor workspace layout and interaction design live in
 objects and an active slot table `ux.slots[ux_slot_len]`:
 
 - **Fixed chrome views** (always active, not slot-managed):
-  - `ux_view_toolbar`: Full-width top bar (`ui_toolbar_h`).
-  - `ux_view_status`: Full-width bottom status bar (`ui_status_h`).
+  - `ux_view_rail`: Full-height left icon rail (`ui_rail_w = 38px`) above status bar.
+  - `ux_view_status`: Full-width bottom status bar (`ui_status_h = 24px`).
 - **On-demand modal view** (`slots == ux_slot_nil`, `no_auto_show = true`, `panel = nullptr`):
   - `ux_view_shortcuts`: Read-only `?` shortcut reference modal (toggled via
     `ux_show(ux_view_shortcuts)` / `ux_hide(ux_view_shortcuts)`, skipped by
@@ -51,9 +59,20 @@ objects and an active slot table `ux.slots[ux_slot_len]`:
     pre-modal active scopes and focus, exposing
     `shortcuts.{modal,filter,tabs,tab_all,tab_active,tab_conflicts,table,summary,close}`).
 - **Dockable slots (`enum ux_slot` bitmask)**:
-  - `ux_slot_back` (`1 << 0`): Full-window background canvas (e.g., `ux_view_light`, `ux_view_editor`).
-  - `ux_slot_left` (`1 << 3`): Left side panel docked between toolbar and status bar.
-  - `ux_slot_right` (`1 << 1`): Right side panel docked between toolbar and status bar (e.g., `ux_view_assets`, resizable on its left edge).
+  - `ux_slot_back` (`1 << 0`): Canvas area beside `ux_view_rail` and above
+    `ux_view_status` (`ux_view_editor` by default on `ux_reset()`, or
+    `ux_view_light`).
+  - `ux_slot_left` (`1 << 3`): Full-height left overlay drawer (`ux_view_tool`,
+    `ux_view_map`, `ux_view_scene`, `ux_view_history`, `ux_view_showcase`)
+    floating immediately right of `ux_view_rail` with zero canvas reflow.
+  - `ux_slot_right` (`1 << 1`): Full-height right overlay drawer
+    (`ux_view_assets`, resizable on its left edge) floating over the canvas with
+    zero canvas reflow.
+
+`ux_point_occluded(struct pos p)` returns `true` when `p` falls inside an active
+overlay (`ui_overlay_active()`), `ux_view_rail`, `ux_view_status`, or an active
+`ux_slot_left` / `ux_slot_right` drawer so `ux_slot_back` views suppress canvas
+hover/clicks behind overlays.
 
 Each view populates a `struct ux_view_state`:
 - `state`: Opaque view-owned state pointer.
@@ -79,7 +98,8 @@ Fixed-chrome views (`slots == ux_slot_nil`) toggle `state->panel` directly in
 cap; `"-"` reads `stdin`; 0-byte scripts are a no-op). Execution stops on the
 first error. Curated headless visual review scripts live in
 [`test/ux/captures/`](../test/ux/captures/) (`inspector.cfg`, `lists.cfg`,
-`overlays.cfg`, `file_dialog.cfg`, `assets.cfg`); see [`ui-capture`](../.agents/skills/ui-capture/SKILL.md).
+`overlays.cfg`, `file_dialog.cfg`, `assets.cfg`, `workspace.cfg`,
+`workspace_drawers.cfg`); see [`ui-capture`](../.agents/skills/ui-capture/SKILL.md).
 
 ### Frame Semantics
 
@@ -100,7 +120,7 @@ first error. Curated headless visual review scripts live in
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button code (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed into `enum ev_mods`. |
 | `<key>` | Printable char symbol/string (`a`, `"-"`, `" "`) or special name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
-| `<view>` | `toolbar` \| `status` \| `editor` \| `showcase` \| `assets` \| `light` \| `shortcuts` | Must be registered in `ux.views[]`. |
+| `<view>` | `rail` \| `status` \| `editor` \| `tool` \| `map` \| `scene` \| `history` \| `showcase` \| `assets` \| `light` \| `shortcuts` | Must be registered in `ux.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be in `ux.views[view].slots`. |
 
 ### Command Reference
@@ -131,8 +151,8 @@ panels consume clicks/keys before the canvas sees them:
 
 | Phase | Order |
 | :--- | :--- |
-| **`ux_event()`** | `ui_tooltip_unset()` -> `ui_overlay_event()` (returns early if `ui_overlay_has_modal()`) -> `ui_cmd_dispatch()` -> `toolbar` -> `status` -> `slot_left` -> `slot_right` -> `slot_back` -> global `view.showcase` / `view.assets` / `view.light` / `help.shortcuts` fallback polls |
-| **`ux_render()`** | `slot_back` (base layers) -> `render_layer_push_max()` -> `toolbar`, `status`, `slot_left`, `slot_right` -> `ui_overlay_render()` (popups/modals) -> `render_layer_push_max()` -> `ui_tooltip_render()` |
+| **`ux_event()`** | `ui_tooltip_unset()` -> `ui_overlay_event()` (returns early if `ui_overlay_has_modal()`) -> `ui_cmd_dispatch()` -> `rail` -> `status` -> `slot_left` -> `slot_right` -> `slot_back` -> global `file.new` / `app.prefs` / `app.quit` / `view.showcase` / `view.assets` / `view.light` / `help.shortcuts` fallback polls |
+| **`ux_render()`** | `slot_back` (canvas area right of `rail`, above `status`) -> `render_layer_push_max()` -> `rail`, `status`, `slot_left`, `slot_right` (overlay drawers) -> `ui_overlay_render()` (popups/modals) -> `render_layer_push_max()` -> `ui_tooltip_render()` |
 
 If a view has an attached `panel`, `ux_event()` runs `ui_panel_event()` before
 `state->fn.event()` (auto-hiding on close button or skipping if hidden/blocked
@@ -143,21 +163,27 @@ visible panel currently contains the mouse cursor.
 ## Status Logging
 
 `ux_log(type, fmt, ...)`, `ux_logv()`, and `ux_log_msg()` format `<inf>`,
-`<wrn>`, or `<err>` messages (up to 256 bytes; no-op before `ux_init()`).
-Currently writes to `stderr` until `ux_view_status` is wired.
+`<wrn>`, or `<err>` messages (up to 256 bytes; no-op before `ux_init()`), write
+to `stderr`, and surface them via `ux_status_log()` (`ux_status_log_ttl()` in
+the bottom status bar center strip: `4 s` for info, `6 s` for warn/error,
+click-to-dismiss).
 
 ## View Authoring Conventions
 
-See [`ux_toolbar.c`](ux/ux_toolbar.c) for the minimal skeleton and
-[`showcase/showcase.c`](ux/showcase/showcase.c) for retained DSL composition:
+See [`ux_rail.c`](ux/ux_rail.c) / [`ux_tool.c`](ux/ux_tool.c) for single-file
+views and [`showcase/showcase.c`](ux/showcase/showcase.c) for multi-file
+composition:
 
 ### 1. File & Struct Anatomy
 
-- **Single vs. multi-file views**: Put single-file views in
-  `src/ux/ux_<name>.c` and multi-file views in their own subfolder
-  `src/ux/<name>/` (e.g., `src/ux/showcase/`, `src/ux/assets/`,
-  `src/ux/light/`). `#include` the file(s) in [`ux.c`](ux.c), add
-  `ux_view_<name>` to `enum ux_view` and `ux_view_str()`, declare
+- **Single vs. multi-file views (`src/ux/<view>/` convention)**: Put single-file
+  views in `src/ux/ux_<name>.c` and multi-file views in their own subfolder
+  `src/ux/<name>/` (`ui.c` for constants, types, widget init, and layout build,
+  feature files such as `levels.c` / `graph.c` / `popovers.c`, and `<name>.c`
+  for lifecycle/events/render/elem; see
+  [`ADR-0015`](../docs/adr/0015-workspace-chrome-profiles-and-ux-layout.md)).
+  `#include` the file(s) in [`ux.c`](ux.c), add `ux_view_<name>` to
+  `enum ux_view` and `ux_view_str()`, declare
   `void ux_<name>_init(struct ux_view_state *);` in [`ux/ux.h`](ux/ux.h), and
   call it from `ux_init()`.
 - **State struct & anonymous `ui` block**: `struct ux_<name>` groups `ui_*`
@@ -209,10 +235,5 @@ See [`ux_toolbar.c`](ux/ux_toolbar.c) for the minimal skeleton and
   modals/popups, calls `ui_panel_event()` (which handles close X, `Tab` cycling,
   and `ui_layout_hover_tooltip()`), runs `fn.event()`, and swallows remaining
   input via `ui_panel_event_consume()`. Background views in `ux_slot_back`
-  check `ux_cursor_panel()` when needed so docked panels mask canvas hover.
-
-## Gotchas
-
-- `ux_reset()` skips `ux_show(ux_view_editor)` until an editor view initializer is
-  registered, leaving `ux_slot_back` empty (`ux_view_nil`) (see
-  [`docs/todo.md`](../docs/todo.md)).
+  check `ux_point_occluded(ev_mouse_pos())` so docked panels, chrome, and
+  overlays mask canvas hover/clicks.

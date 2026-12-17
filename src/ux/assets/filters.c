@@ -389,10 +389,11 @@ static bool ux_assets_filter_sync_open(
 }
 
 static void ux_assets_filter_budget(
-        unit content_h, unit open_n, unit *budget_out, unit *min_h_out)
+        const struct ux_assets *ax, unit content_h, unit open_n, unit *budget_out, unit *min_h_out)
 {
+    unit pick_res = ax->pick.active ? ux_assets_pick_banner_reserve : 0;
     unit budget = locus_max(
-            content_h - ux_assets_filter_base_reserve
+            content_h - ux_assets_filter_base_reserve - pick_res
             - open_n * ux_assets_filter_sec_chrome,
             (unit) 0);
     *budget_out = budget;
@@ -486,7 +487,7 @@ static void ux_assets_apply_filter_splits(
     if (!open_n || content_h <= 0) return;
 
     unit budget = 0, min_h = 0;
-    ux_assets_filter_budget(content_h, open_n, &budget, &min_h);
+    ux_assets_filter_budget(ax, content_h, open_n, &budget, &min_h);
 
     if (tags_open && packs_open) {
         if (poll_events) {

@@ -307,12 +307,12 @@ static void ui_panel_update_resize(struct ui_panel *panel)
     changed |= ui_panel_resize_axis(
             (panel->resize.active & ui_panel_edge_left) != 0,
             (panel->resize.active & ui_panel_edge_right) != 0,
-            panel->movable, sr.x, sr.w, dx, area.x, area.w,
+            true, sr.x, sr.w, dx, area.x, area.w,
             min_w, panel->resize.max.w, &panel->w.x, panel->w.size.w, &next.w);
     changed |= ui_panel_resize_axis(
             (panel->resize.active & ui_panel_edge_top) != 0,
             (panel->resize.active & ui_panel_edge_bottom) != 0,
-            panel->movable, sr.y, sr.h, dy, area.y, area.h,
+            true, sr.y, sr.h, dy, area.y, area.h,
             min_h, panel->resize.max.h, &panel->w.y, panel->w.size.h, &next.h);
 
     if (changed) ui_panel_resize(panel, next);

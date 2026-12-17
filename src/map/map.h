@@ -131,7 +131,13 @@ locus_alloc(map_free) struct map *map_alloc_preset(
 
 [[nodiscard]] map_id map_add_level(struct map *, struct str name, size_t at_ix);
 [[nodiscard]] bool map_del_level(struct map *, map_id);
+void map_level_free(struct map_level *);
+[[nodiscard]] bool map_detach_level(
+        struct map *, map_id level_id, struct map_level *out, size_t *out_ix);
+[[nodiscard]] bool map_restore_level(
+        struct map *, struct map_level *owned_lvl, size_t at_ix);
 [[nodiscard]] bool map_move_level(struct map *, map_id, size_t to_ix);
+[[nodiscard]] bool map_level_set_name(struct map *, map_id level_id, struct str name);
 void map_level_set_bg(
         struct map_level *, struct str uri, uint32_t w, uint32_t h,
         double scale, struct rgba tint, bool blur_below);
@@ -148,6 +154,10 @@ void map_level_set_bg(
         struct map *, map_id level_id,
         const struct map_layer_def *def, size_t at_ix);
 [[nodiscard]] bool map_del_layer(struct map *, map_id layer_id);
+void map_layer_free(struct map_layer *);
+[[nodiscard]] struct map_layer map_layer_clone(const struct map_layer *);
+[[nodiscard]] bool map_restore_layer(
+        struct map *, map_id level_id, const struct map_layer *src, size_t at_ix);
 [[nodiscard]] bool map_move_layer(
         struct map *, map_id layer_id, size_t to_ix);
 // Assigning slot 1..10 clears that slot from any sibling layer on the same level.
@@ -157,6 +167,12 @@ void map_level_set_bg(
         struct map *, map_id layer_id, double shadow_h);
 [[nodiscard]] bool map_layer_set_name(
         struct map *, map_id layer_id, struct str name);
+[[nodiscard]] bool map_layer_set_visible(
+        struct map *, map_id layer_id, bool visible);
+[[nodiscard]] bool map_layer_set_locked(
+        struct map *, map_id layer_id, bool locked);
+[[nodiscard]] bool map_layer_set_printable(
+        struct map *, map_id layer_id, bool printable);
 
 
 // -----------------------------------------------------------------------------

@@ -172,6 +172,17 @@ static void ux_assets_preview_update(struct ux_assets *ax)
         return;
     }
 
+    if (ax->pick.active) {
+        ux_assets_preview_reset(ax);
+        struct assets_info info = {0};
+        if (assets_db_info(ax->db, id, &info)) {
+            strbuf_setf(&ax->pick.hover_tip, "%.*s \xc2\xb7 %u \xc3\x97 %u px",
+                    str_fmt(info.name), info.w, info.h);
+            ui_tooltip_set(tile_r, ui_str_s(strbuf_str(&ax->pick.hover_tip)));
+        }
+        return;
+    }
+
     sys_ts now = sys_now();
     if (id != ax->preview.hover_id) {
         ax->preview.hover_id = id;

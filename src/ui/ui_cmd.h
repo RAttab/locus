@@ -69,6 +69,10 @@ ui_cmd_t ui_cmd_triggered(void);        // Peek current frame's triggered comman
 bool ui_cmd_poll(ui_cmd_t);             // Returns true & consumes if cmd triggered this frame
 ui_cmd_t ui_cmd_poll_scope(ui_scope_t); // Returns & consumes triggered cmd if in scope
 
+// Returns up to `cap` active ui_cmd_hint IDs ordered top-down across active
+// non-panel scopes (modes -> canvas -> global).
+size_t ui_cmd_active_hints(ui_cmd_t *out, size_t cap);
+
 
 // -----------------------------------------------------------------------------
 // remapping & conflicts

@@ -302,15 +302,53 @@ static void t_input_set_strip(void)
     expect_str_eq(strbuf_cstr(&in.buf), "");
     expect_eq(in.carret, 0);
 
-    // max_len clamps cleanly and placeholder/mono options work.
+    // max_len clamps cleanly and placeholder/mono/suffix options work.
     struct ui_input lim = ui_input(
-            .placeholder = "hint", .value = "abcdef", .mono = true, .max_len = 4);
+            .placeholder = "hint", .suffix = "PPI", .value = "abcdef", .mono = true, .max_len = 4);
     expect_eq(lim.s, &ui_st.input.mono);
     expect_str_eq(strbuf_cstr(&lim.buf), "abcd");
-    lim.w.r = make_rect(0, 0, lim.w.size.w, lim.w.size.h);
+    expect_str_eq(ui_str_str(&lim.suffix).str, "PPI");
+    lim.w.r = make_rect(0, 0, 120, lim.w.size.h);
+    ui_input_render(&lim);
+    ui_input_set_suffix(&lim, "mm");
+    expect_str_eq(ui_str_str(&lim.suffix).str, "mm");
     ui_input_clear(&lim);
     ui_input_render(&lim);
+    ui_input_set_suffix(&lim, nullptr);
+    expect(ui_str_empty(&lim.suffix));
+    lim.w.r = make_rect(0, 0, 20, lim.w.size.h);
+    ui_input_set_suffix(&lim, "PPI");
+    ui_input_render(&lim);
     render_clear();
+
+    // Clicking on .suffix when text overflows clamps to visible text_inner end
+    // rather than advancing into hidden characters behind the suffix.
+    struct ui_input suf = ui_input(.suffix = "PPI", .value = "0123456789abcdefghij", .mono = true);
+    struct ui_input nosuf = ui_input(.value = "0123456789abcdefghij", .mono = true);
+    suf.w.r = make_rect(0, 0, 90, suf.w.size.h);
+    nosuf.w.r = suf.w.r;
+    suf.carret = suf.anchor = 0; suf.scroll_x = 0;
+    nosuf.carret = nosuf.anchor = 0; nosuf.scroll_x = 0;
+    ui_input_render(&suf);
+    ui_input_render(&nosuf);
+    render_clear();
+    struct pos suf_click = make_pos(suf.w.x + suf.w.w - suf.s->pad.w - 2, suf.w.y + suf.w.h / 2);
+    ev_inject_mouse(suf_click, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(&suf);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_input_event(&suf);
+    ev_inject_reset();
+    ev_inject_mouse(suf_click, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_input_event(&nosuf);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_input_event(&nosuf);
+    ev_inject_reset();
+    expect_lt(suf.carret, nosuf.carret);
+    expect_lt(suf.carret, suf.buf.len);
+    ui_input_free(&nosuf);
+    ui_input_free(&suf);
 
     ui_input_free(&lim);
     ui_input_free(&in);
@@ -480,6 +518,50 @@ static void t_input_get_str(void)
     expect_eq(ui_input_get_str(&in, &s), 0);
     expect_str_eq(s, "");
 
+    ui_input_free(&in);
+    ui_test_end();
+}
+
+static void t_input_str_and_setf(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input();
+
+    ui_input_set(&in, "  alpha beta  ");
+    struct str trimmed = ui_input_str(&in);
+    expect(str_eq(trimmed, str_lit("alpha beta")));
+
+    ui_input_set(&in, "   ");
+    expect_eq(ui_input_str(&in).len, 0U);
+
+    ui_input_clear(&in);
+    expect_eq(ui_input_str(&in).len, 0U);
+
+    // ui_input_setf formats, strips control chars, and moves caret/anchor to end.
+    ui_input_setf(&in, " %s:%d\n ", "item", 42);
+    expect_str_eq(strbuf_cstr(&in.buf), " item:42 ");
+    expect_eq(in.carret, in.buf.len);
+    expect_eq(in.anchor, in.buf.len);
+    expect(str_eq(ui_input_str(&in), str_lit("item:42")));
+
+    // Self-aliasing via buffer contents and >256-byte formatted strings work safely.
+    char long_pad[300];
+    memset(long_pad, 'x', sizeof(long_pad));
+    long_pad[sizeof(long_pad) - 1] = '\0';
+    ui_input_setf(&in, "%s-%s", strbuf_cstr(&in.buf), long_pad);
+    expect_eq(in.buf.len, 9U + 1U + (sizeof(long_pad) - 1U));
+    expect_eq(in.carret, in.buf.len);
+    expect(str_starts_with(ui_input_str(&in), str_lit("item:42 -xxx")));
+
+    // Respects max_len truncation.
+    struct ui_input bounded = ui_input(.max_len = 5);
+    ui_input_setf(&bounded, "123456789");
+    expect_str_eq(strbuf_cstr(&bounded.buf), "12345");
+    expect_eq(bounded.carret, 5U);
+    expect_eq(bounded.anchor, 5U);
+
+    ui_input_free(&bounded);
     ui_input_free(&in);
     ui_test_end();
 }
@@ -1034,9 +1116,11 @@ static uint16_t input_fuzz_key(struct test_fuzz *fz, enum ev_mods *out_mods)
 
 static struct ui_input input_fuzz_new(struct test_fuzz *fz)
 {
+    static const char *const suffixes[] = { nullptr, "in", "mm", "PPI", "px" };
     bool mono = test_fuzz_bool(fz);
     size_t max_len = test_fuzz_chance(fz, 1, 3) ? test_fuzz_range(fz, 1, 24) : 0;
-    struct ui_input in = ui_input(.mono = mono, .max_len = max_len);
+    const char *suf = suffixes[test_fuzz_index(fz, array_len(suffixes))];
+    struct ui_input in = ui_input(.mono = mono, .max_len = max_len, .suffix = suf);
     in.w.r = make_rect(0, 0, test_fuzz_range(fz, 20, 200), in.s->height);
     ui_input_clear(&in);
     return in;
@@ -1294,6 +1378,7 @@ static const struct test_case input_tests[] = {
     test_case(input_tab_cycle),
     test_case(input_cycle_boundaries),
     test_case(input_get_str),
+    test_case(input_str_and_setf),
     test_case(input_get_u64),
     test_case(input_get_hex),
     test_case(input_get_f64),

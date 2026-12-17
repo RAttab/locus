@@ -1,0 +1,1129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus UI Mock — Left/Right Asset Modes: Tool Binding vs. Live-Audition Picking</title>
+<style>
+  :root {
+    --bg-canvas: #111317;
+    --bg-well: #121419;
+    --bg-panel: #191C22;
+    --bg-header: #1E222A;
+    --bg-ctrl: #242933;
+    --bg-ctrl-hover: #2D3340;
+    --border-subtle: #242933;
+    --border-base: #2E3440;
+    --border-strong: #444D5E;
+    --fg-base: #E2E6EE;
+    --fg-strong: #FFFFFF;
+    --fg-muted: #8E97A8;
+    --fg-disabled: #5A6270;
+    --fg-inverse: #121419;
+    --accent-fg: #38BDF8;
+    --accent-bg: #1B3446;
+    --accent-border: #2C7CA8;
+    --select-bg: #203344;
+    --primary-bg: #E5A028;
+    --primary-hover: #F0B03C;
+    --primary-border: #F0B443;
+    --pick-bg: #2A2215;
+    --pick-header: #2E2414;
+    --pick-border: #A87624;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0B0D10;
+    color: var(--fg-base);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-size: 12px;
+    padding: 24px 20px 48px 20px;
+    line-height: 1.4;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .page-header h1 {
+    font-size: 17px;
+    color: var(--fg-strong);
+    margin-bottom: 6px;
+  }
+  .page-header p {
+    color: var(--fg-muted);
+    font-size: 12.5px;
+    max-width: 920px;
+  }
+  .section-card {
+    background: #13161B;
+    border: 1px solid var(--border-base);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .section-card.rec { border-color: var(--primary-border); }
+  .section-head {
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .section-head .title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--fg-strong);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-head .desc {
+    color: var(--fg-muted);
+    font-size: 11.5px;
+  }
+  .pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 2px;
+    letter-spacing: 0.02em;
+  }
+  .pill-blue { background: var(--accent-bg); color: var(--accent-fg); border: 1px solid var(--accent-border); }
+  .pill-amber { background: var(--primary-bg); color: var(--fg-inverse); }
+  .pill-muted { background: var(--bg-ctrl); color: var(--fg-muted); border: 1px solid var(--border-base); }
+
+  .stage {
+    padding: 14px;
+    background: #0E1014;
+  }
+  .notes {
+    padding: 10px 14px;
+    border-top: 1px solid var(--border-subtle);
+    background: #14171D;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+  .notes strong { color: var(--fg-base); }
+
+  /* Simulated Locus workspace window */
+  .win {
+    width: 100%;
+    height: 368px;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    background: var(--bg-canvas);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .win-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* Left Icon Rail */
+  .rail {
+    width: 38px;
+    background: var(--bg-header);
+    border-right: 1px solid var(--border-base);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 5px 0;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+  .rail-sep {
+    width: 24px;
+    height: 1px;
+    background: var(--border-base);
+    margin: 3px 0;
+  }
+  .rail-spacer { flex: 1; }
+  .rail-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .rail-btn.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: var(--fg-strong);
+  }
+  .rail-btn .k {
+    position: absolute;
+    right: 2px;
+    bottom: 1px;
+    font-size: 8px;
+    color: var(--accent-fg);
+    font-family: "IBM Plex Mono", monospace;
+    line-height: 1;
+  }
+  .rail-btn.active .k { color: var(--fg-strong); }
+
+  /* Left Drawer */
+  .drawer-left {
+    width: 248px;
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border-strong);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+  .panel-hdr {
+    height: 26px;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--fg-strong);
+    flex-shrink: 0;
+  }
+  .panel-hdr .x { color: var(--fg-muted); font-weight: 400; font-size: 13px; }
+  .panel-body {
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+    overflow: hidden;
+  }
+  .sec-hdr {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+  .sep {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 4px 0;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .lbl {
+    width: 56px;
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+  .ctrl-well {
+    height: 24px;
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 0 7px;
+    display: flex;
+    align-items: center;
+    flex: 1;
+    font-size: 11.5px;
+    color: var(--fg-base);
+  }
+  .slider-well {
+    height: 24px;
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 7px;
+  }
+  .slider-fill {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 48%;
+    background: var(--accent-bg);
+    border-right: 1px solid var(--accent-border);
+  }
+  .slider-val { position: relative; font-size: 11px; color: var(--fg-base); }
+  .swatch-box {
+    width: 24px;
+    height: 24px;
+    border-radius: 3px;
+    border: 1px solid var(--border-strong);
+    background: #D8D2C5;
+    flex-shrink: 0;
+  }
+  .list-well {
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 3px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .list-row {
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 2px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--fg-base);
+  }
+  .list-row.sel {
+    background: var(--select-bg);
+    color: var(--fg-strong);
+  }
+
+  /* Reusable Asset Slot widget */
+  .asset-slot-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .asset-slot {
+    flex: 1;
+    height: 34px;
+    background: var(--bg-ctrl);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 3px 6px 3px 4px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .asset-slot.tool-active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+  }
+  .asset-slot.pick-amber {
+    background: var(--pick-bg);
+    border-color: var(--primary-bg);
+  }
+  .asset-slot.pick-blue {
+    background: var(--accent-bg);
+    border-color: var(--accent-fg);
+  }
+  .slot-thumb {
+    width: 26px;
+    height: 26px;
+    border-radius: 2px;
+    border: 1px solid var(--border-strong);
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+  .slot-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+  .slot-name {
+    font-size: 11.5px;
+    color: var(--fg-strong);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
+  }
+  .slot-sub {
+    font-size: 10px;
+    color: var(--fg-muted);
+    line-height: 1.2;
+  }
+  .slot-sub.amber { color: var(--primary-border); }
+  .slot-sub.blue { color: var(--accent-fg); }
+  .slot-clear {
+    width: 24px;
+    height: 34px;
+    border-radius: 3px;
+    background: var(--bg-ctrl);
+    border: 1px solid var(--border-base);
+    color: var(--fg-muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  /* Map Canvas */
+  .canvas {
+    flex: 1;
+    background: var(--bg-canvas);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+    padding: 18px;
+  }
+  .map-frame {
+    width: 100%;
+    height: 100%;
+    max-width: 470px;
+    max-height: 280px;
+    border: 1px solid var(--border-strong);
+    position: relative;
+    overflow: hidden;
+    background: var(--bg-well);
+  }
+  .map-frame.amber-frame {
+    border: 1px solid var(--primary-bg);
+  }
+  .map-grid-overlay {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(226, 230, 238, 0.14) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(226, 230, 238, 0.14) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+  .canvas-caption {
+    position: absolute;
+    left: 10px;
+    bottom: 8px;
+    background: rgba(25, 28, 34, 0.92);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    color: var(--fg-muted);
+  }
+  .canvas-caption.amber {
+    border-color: var(--pick-border);
+    color: var(--primary-border);
+  }
+
+  /* Procedural floor textures (SVG data-free CSS patterns) */
+  .tex-cobble {
+    background-color: #3A3D42;
+    background-image:
+      radial-gradient(circle at 8px 8px, #4C5058 4px, transparent 5px),
+      radial-gradient(circle at 20px 18px, #454950 5px, transparent 6px),
+      radial-gradient(circle at 6px 22px, #31343A 4px, transparent 5px);
+    background-size: 28px 28px;
+  }
+  .tex-wood {
+    background-color: #4D3B2C;
+    background-image:
+      repeating-linear-gradient(0deg, #4D3B2C 0px, #4D3B2C 9px, #3B2C20 9px, #3B2C20 10px),
+      repeating-linear-gradient(90deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 24px, rgba(0,0,0,0.12) 24px, rgba(0,0,0,0.12) 25px);
+  }
+  .tex-flagstone {
+    background-color: #3E444C;
+    background-image:
+      linear-gradient(90deg, #2B3036 1px, transparent 1px),
+      linear-gradient(0deg, #2B3036 1px, transparent 1px),
+      linear-gradient(135deg, rgba(255,255,255,0.06) 0%, transparent 60%);
+    background-size: 22px 18px;
+  }
+  .tex-grass {
+    background-color: #2D4029;
+    background-image:
+      radial-gradient(circle at 5px 7px, #3A5234 2px, transparent 3px),
+      radial-gradient(circle at 14px 15px, #243620 2px, transparent 3px);
+    background-size: 18px 18px;
+  }
+  .tex-sand {
+    background-color: #5C4F3B;
+    background-image:
+      repeating-linear-gradient(12deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 4px, transparent 4px, transparent 9px);
+  }
+  .tex-slate {
+    background-color: #2F3742;
+    background-image:
+      linear-gradient(90deg, #222830 1px, transparent 1px),
+      linear-gradient(0deg, #222830 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+  .tex-wall {
+    background-color: #4A443E;
+    background-image: repeating-linear-gradient(90deg, #5A534B 0 6px, #332E2A 6px 8px);
+  }
+  .tex-path {
+    background-color: #52493D;
+    background-image: radial-gradient(circle at 10px 10px, #685D4E 3px, transparent 4px);
+    background-size: 14px 14px;
+  }
+
+  /* Right Assets Drawer */
+  .drawer-right {
+    width: 318px;
+    background: var(--bg-panel);
+    border-left: 1px solid var(--border-strong);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+  .drawer-right.amber-edge {
+    border-left: 1px solid var(--primary-bg);
+  }
+  .pick-banner {
+    padding: 6px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .pick-banner.amber {
+    background: var(--pick-bg);
+    border-bottom: 1px solid var(--pick-border);
+  }
+  .pick-banner.blue {
+    background: var(--accent-bg);
+    border-bottom: 1px solid var(--accent-border);
+  }
+  .pick-hdr-amber {
+    height: 30px;
+    background: var(--pick-header);
+    border-bottom: 1px solid var(--primary-bg);
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .pick-target {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .pick-target .t-main {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--fg-strong);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pick-target .t-sub {
+    font-size: 10px;
+    color: var(--fg-muted);
+  }
+  .pick-target .t-sub.amber { color: var(--primary-border); }
+  .pick-target .t-sub.blue { color: var(--accent-fg); }
+
+  .pick-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .btn {
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border-base);
+    background: var(--bg-ctrl);
+    color: var(--fg-base);
+  }
+  .btn.primary {
+    background: var(--primary-bg);
+    border-color: var(--primary-border);
+    color: var(--fg-inverse);
+    font-weight: 700;
+  }
+  .btn.ghost {
+    background: transparent;
+    border-color: var(--border-strong);
+    color: var(--fg-base);
+  }
+
+  .assets-tools {
+    padding: 7px 8px 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .chip-row {
+    display: flex;
+    gap: 3px;
+  }
+  .chip {
+    flex: 1;
+    height: 21px;
+    border-radius: 3px;
+    background: var(--bg-ctrl);
+    border: 1px solid var(--border-base);
+    color: var(--fg-muted);
+    font-size: 10.5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .chip.on {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: var(--fg-strong);
+  }
+
+  .tile-grid {
+    margin: 0 8px 8px 8px;
+    padding: 5px;
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    flex: 1;
+    align-content: start;
+  }
+  .tile {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 3px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    position: relative;
+  }
+  .tile.sel-blue {
+    background: var(--select-bg);
+    border-color: var(--accent-fg);
+  }
+  .tile.sel-amber {
+    background: var(--pick-bg);
+    border-color: var(--primary-bg);
+  }
+  .tile.orig-mark {
+    border-color: var(--border-strong);
+  }
+  .tile-img {
+    height: 54px;
+    border-radius: 2px;
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+  .tile-lbl {
+    font-size: 10px;
+    color: var(--fg-base);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .orig-tag {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    font-size: 8.5px;
+    padding: 1px 4px;
+    border-radius: 2px;
+    background: rgba(18, 20, 25, 0.88);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-muted);
+  }
+
+  /* Bottom Status Bar */
+  .status {
+    height: 24px;
+    background: var(--bg-header);
+    border-top: 1px solid var(--border-base);
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--fg-muted);
+    flex-shrink: 0;
+  }
+  .status .hint strong { color: var(--fg-base); font-weight: 600; }
+  .status .hint.amber { color: var(--primary-border); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="page-header">
+    <h1>Left Panel ↔ Right Assets Panel — Visual Mode Indicators</h1>
+    <p>
+      Compare the <strong>Baseline (Tool-Binding mode)</strong> against three visual indicator options for
+      <strong>Live-Audition Picking mode</strong> (clicking an existing property slot like <em>Level Floor</em> to preview candidates live on the map without closing Assets, then committing with <strong>Apply / Dbl-Click / Enter</strong> or reverting with <strong>Cancel / Esc</strong>).
+    </p>
+  </div>
+
+  <!-- BASELINE: TOOL-BINDING MODE -->
+  <div class="section-card">
+    <div class="section-head">
+      <div class="title">
+        <span class="pill pill-blue">BASELINE · MODE 1</span>
+        Tool-Binding Mode (Direct Click Updates Active Drawing Asset)
+      </div>
+      <div class="desc">Multi-slot tools (Area) or single-slot tools (Brush, Wall, Object) — no Apply/Cancel banner</div>
+    </div>
+    <div class="stage">
+      <div class="win">
+        <div class="win-body">
+          <div class="rail">
+            <div class="rail-btn">≡</div>
+            <div class="rail-sep"></div>
+            <div class="rail-btn">V<span class="k">V</span></div>
+            <div class="rail-btn active">A<span class="k">A</span></div>
+            <div class="rail-btn">B<span class="k">B</span></div>
+            <div class="rail-btn">P<span class="k">P</span></div>
+            <div class="rail-btn">W<span class="k">W</span></div>
+            <div class="rail-spacer"></div>
+            <div class="rail-sep"></div>
+            <div class="rail-btn">M<span class="k">M</span></div>
+            <div class="rail-btn">Y<span class="k">Y</span></div>
+            <div class="rail-btn active">X<span class="k">X</span></div>
+          </div>
+
+          <div class="drawer-left">
+            <div class="panel-hdr"><span>Area</span><span class="x">×</span></div>
+            <div class="panel-body">
+              <div class="sec-hdr">Slots (click to browse)</div>
+              <div class="asset-slot-row">
+                <div class="asset-slot tool-active">
+                  <div class="slot-thumb tex-flagstone"></div>
+                  <div class="slot-meta">
+                    <span class="slot-name">Flagstone_03</span>
+                    <span class="slot-sub blue">Floor · Active</span>
+                  </div>
+                </div>
+                <div class="slot-clear">×</div>
+              </div>
+              <div class="asset-slot-row">
+                <div class="asset-slot">
+                  <div class="slot-thumb tex-wall"></div>
+                  <div class="slot-meta">
+                    <span class="slot-name">Stone_Wall_01</span>
+                    <span class="slot-sub">Wall</span>
+                  </div>
+                </div>
+                <div class="slot-clear">×</div>
+              </div>
+              <div class="asset-slot-row">
+                <div class="asset-slot">
+                  <div class="slot-thumb tex-path"></div>
+                  <div class="slot-meta">
+                    <span class="slot-name">Trim_Moss</span>
+                    <span class="slot-sub">Border Path</span>
+                  </div>
+                </div>
+                <div class="slot-clear">×</div>
+              </div>
+              <div class="sep"></div>
+              <div class="sec-hdr">Shape &amp; Boolean</div>
+              <div class="row"><span class="lbl">Shape</span><div class="ctrl-well">Rectangle</div></div>
+              <div class="row"><span class="lbl">Boolean</span><div class="ctrl-well">Union</div></div>
+            </div>
+          </div>
+
+          <div class="canvas">
+            <div class="map-frame tex-wood">
+              <div class="map-grid-overlay"></div>
+              <div class="canvas-caption">Map untouched until you draw on canvas</div>
+            </div>
+          </div>
+
+          <div class="drawer-right">
+            <div class="panel-hdr"><span>Assets · Floors</span><span class="x">×</span></div>
+            <div class="assets-tools">
+              <div class="ctrl-well" style="color:var(--fg-muted)">Search (#tag, @pack, -exclude)</div>
+              <div class="chip-row">
+                <div class="chip">All</div>
+                <div class="chip">Obj</div>
+                <div class="chip on">Floor</div>
+                <div class="chip">Path</div>
+                <div class="chip">Wall</div>
+              </div>
+            </div>
+            <div class="tile-grid">
+              <div class="tile"><div class="tile-img tex-wood"></div><div class="tile-lbl">Oak_Planks</div></div>
+              <div class="tile sel-blue"><div class="tile-img tex-flagstone"></div><div class="tile-lbl">Flagstone_03</div></div>
+              <div class="tile"><div class="tile-img tex-cobble"></div><div class="tile-lbl">Cobble_Wet</div></div>
+              <div class="tile"><div class="tile-img tex-grass"></div><div class="tile-lbl">Meadow_01</div></div>
+              <div class="tile"><div class="tile-img tex-sand"></div><div class="tile-lbl">Dune_Sand</div></div>
+              <div class="tile"><div class="tile-img tex-slate"></div><div class="tile-lbl">Dark_Slate</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="status">
+          <span>L1: Ground ▾ &nbsp; [1] Floor ▾</span>
+          <span class="hint"><strong>Drag:</strong> Draw Area · <strong>Shift+Drag:</strong> Union · <strong>Right-Drag:</strong> Pan</span>
+          <span class="mono">10, 07 &nbsp; 75%</span>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div><strong>Cool-blue semantic hue:</strong> Active tool slot and selected tile use standard <code>accent</code> blue (<code>#38BDF8</code> / <code>#2C7CA8</code>).</div>
+      <div><strong>Neutral Assets frame:</strong> Standard titlebar + neutral <code>border.strong</code> edge; single-click updates the active drawing slot immediately.</div>
+      <div><strong>Zero modal friction:</strong> No banner or Apply/Cancel buttons because you haven't modified existing map geometry yet.</div>
+    </div>
+  </div>
+
+  <!-- OPTION A (RECOMMENDED) -->
+  <div class="section-card rec">
+    <div class="section-head">
+      <div class="title">
+        <span class="pill pill-amber">OPTION A · RECOMMENDED</span>
+        Amber Pick Accent + Compact Action Banner Below Titlebar
+      </div>
+      <div class="desc">Clear warm-amber vs. cool-blue mode split across Left Slot, Assets Edge, Banner &amp; Tile Selection</div>
+    </div>
+    <div class="stage">
+      <div class="win">
+        <div class="win-body">
+          <div class="rail">
+            <div class="rail-btn">≡</div>
+            <div class="rail-sep"></div>
+            <div class="rail-btn active">V<span class="k">V</span></div>
+            <div class="rail-btn">A<span class="k">A</span></div>
+            <div class="rail-btn">B<span class="k">B</span></div>
+            <div class="rail-btn">P<span class="k">P</span></div>
+            <div class="rail-btn">W<span class="k">W</span></div>
+            <div class="rail-spacer"></div>
+            <div class="rail-sep"></div>
+            <div class="rail-btn">M<span class="k">M</span></div>
+            <div class="rail-btn active">Y<span class="k">Y</span></div>
+            <div class="rail-btn active">X<span class="k">X</span></div>
+          </div>
+
+          <div class="drawer-left">
+            <div class="panel-hdr"><span>Scene</span><span class="x">×</span></div>
+            <div class="panel-body">
+              <div class="sec-hdr">Levels</div>
+              <div class="list-well">
+                <div class="list-row"><span>L2: Upper</span></div>
+                <div class="list-row sel"><span>L1: Ground</span></div>
+              </div>
+              <div class="row"><span class="lbl">Floor</span></div>
+              <div class="asset-slot-row">
+                <div class="asset-slot pick-amber">
+                  <div class="slot-thumb tex-cobble"></div>
+                  <div class="slot-meta">
+                    <span class="slot-name">Cobble_Wet</span>
+                    <span class="slot-sub amber">Previewing…</span>
+                  </div>
+                </div>
+                <div class="slot-clear">×</div>
+              </div>
+              <div class="row">
+                <span class="lbl">Scale</span>
+                <div class="slider-well"><div class="slider-fill"></div><span class="slider-val mono">1.00</span></div>
+              </div>
+              <div class="row">
+                <span class="lbl">Tint</span>
+                <div class="swatch-box"></div>
+                <div class="ctrl-well mono">#D8D2C5</div>
+              </div>
+              <div class="sep"></div>
+              <div class="sec-hdr">Layers</div>
+              <div class="list-well">
+                <div class="list-row sel"><span>[1] Floor</span><span class="mono" style="color:var(--fg-muted)">0.0</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="canvas">
+            <div class="map-frame tex-cobble">
+              <div class="map-grid-overlay"></div>
+              <div class="canvas-caption amber">Live preview: Cobble_Wet (was Oak_Planks)</div>
+            </div>
+          </div>
+
+          <div class="drawer-right amber-edge">
+            <div class="panel-hdr"><span>Assets · Floors</span><span class="x">×</span></div>
+            <div class="pick-banner amber">
+              <div class="pick-target">
+                <span class="t-main">L1: Ground · Floor</span>
+                <span class="t-sub amber">Click to preview · Esc cancels</span>
+              </div>
+              <div class="pick-actions">
+                <span class="btn ghost">Cancel</span>
+                <span class="btn primary">Apply</span>
+              </div>
+            </div>
+            <div class="assets-tools">
+              <div class="ctrl-well" style="color:var(--fg-muted)">Search (#tag, @pack, -exclude)</div>
+              <div class="chip-row">
+                <div class="chip">All</div>
+                <div class="chip">Obj</div>
+                <div class="chip on">Floor</div>
+                <div class="chip">Path</div>
+                <div class="chip">Wall</div>
+              </div>
+            </div>
+            <div class="tile-grid">
+              <div class="tile orig-mark"><span class="orig-tag">Current</span><div class="tile-img tex-wood"></div><div class="tile-lbl">Oak_Planks</div></div>
+              <div class="tile"><div class="tile-img tex-flagstone"></div><div class="tile-lbl">Flagstone_03</div></div>
+              <div class="tile sel-amber"><div class="tile-img tex-cobble"></div><div class="tile-lbl">Cobble_Wet</div></div>
+              <div class="tile"><div class="tile-img tex-grass"></div><div class="tile-lbl">Meadow_01</div></div>
+              <div class="tile"><div class="tile-img tex-sand"></div><div class="tile-lbl">Dune_Sand</div></div>
+              <div class="tile"><div class="tile-img tex-slate"></div><div class="tile-lbl">Dark_Slate</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="status">
+          <span>L1: Ground ▾ &nbsp; [1] Floor ▾</span>
+          <span class="hint amber"><strong>Click / Arrows:</strong> Preview Floor · <strong>Enter / Dbl-Click:</strong> Apply · <strong>Esc:</strong> Cancel</span>
+          <span class="mono">10, 07 &nbsp; 75%</span>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div><strong>Instant peripheral cue:</strong> Warm amber (Locus's existing <code>primary</code> CTA hue) signals "temporary uncommitted edit" vs. cool blue for persistent tool defaults.</div>
+      <div><strong>Paired endpoints:</strong> Both the Left Floor slot and the Right Assets edge/banner/tile share the amber accent, visually linking source and destination across the map.</div>
+      <div><strong>Original remembered:</strong> A quiet <code>Current</code> tag stays on the pre-pick tile (<code>Oak_Planks</code>) so you can always see what <code>Cancel</code> will restore.</div>
+    </div>
+  </div>
+
+  <!-- OPTION B -->
+  <div class="section-card">
+    <div class="section-head">
+      <div class="title">
+        <span class="pill pill-muted">OPTION B</span>
+        Cool-Blue Banner Only (Single-Hue, Structural Distinction)
+      </div>
+      <div class="desc">No amber edge or tile outline — relies strictly on the picking banner + primary Apply button</div>
+    </div>
+    <div class="stage">
+      <div class="win">
+        <div class="win-body">
+          <div class="rail">
+            <div class="rail-btn">≡</div>
+            <div class="rail-sep"></div>
+            <div class="rail-btn active">V<span class="k">V</span></div>
+            <div class="rail-btn">A<span class="k">A</span></div>
+            <div class="rail-btn">B<span class="k">B</span></div>
+            <div class="rail-btn">P<span class="k">P</span></div>
+            <div class="rail-btn">W<span class="k">W</span></div>
+            <div class="rail-spacer"></div>
+            <div class="rail-sep"></div>
+            <div class="rail-btn">M<span class="k">M</span></div>
+            <div class="rail-btn active">Y<span class="k">Y</span></div>
+            <div class="rail-btn active">X<span class="k">X</span></div>
+          </div>
+
+          <div class="drawer-left">
+            <div class="panel-hdr"><span>Scene</span><span class="x">×</span></div>
+            <div class="panel-body">
+              <div class="sec-hdr">Levels</div>
+              <div class="list-well">
+                <div class="list-row"><span>L2: Upper</span></div>
+                <div class="list-row sel"><span>L1: Ground</span></div>
+              </div>
+              <div class="row"><span class="lbl">Floor</span></div>
+              <div class="asset-slot-row">
+                <div class="asset-slot pick-blue">
+                  <div class="slot-thumb tex-cobble"></div>
+                  <div class="slot-meta">
+                    <span class="slot-name">Cobble_Wet</span>
+                    <span class="slot-sub blue">Picking…</span>
+                  </div>
+                </div>
+                <div class="slot-clear">×</div>
+              </div>
+              <div class="row">
+                <span class="lbl">Scale</span>
+                <div class="slider-well"><div class="slider-fill"></div><span class="slider-val mono">1.00</span></div>
+              </div>
+              <div class="row">
+                <span class="lbl">Tint</span>
+                <div class="swatch-box"></div>
+                <div class="ctrl-well mono">#D8D2C5</div>
+              </div>
+              <div class="sep"></div>
+              <div class="sec-hdr">Layers</div>
+              <div class="list-well">
+                <div class="list-row sel"><span>[1] Floor</span><span class="mono" style="color:var(--fg-muted)">0.0</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="canvas">
+            <div class="map-frame tex-cobble">
+              <div class="map-grid-overlay"></div>
+            </div>
+          </div>
+
+          <div class="drawer-right">
+            <div class="panel-hdr"><span>Assets · Floors</span><span class="x">×</span></div>
+            <div class="pick-banner blue">
+              <div class="pick-target">
+                <span class="t-main">Picking · L1 Floor</span>
+                <span class="t-sub blue">Click to preview · Esc cancels</span>
+              </div>
+              <div class="pick-actions">
+                <span class="btn ghost">Cancel</span>
+                <span class="btn primary">Apply</span>
+              </div>
+            </div>
+            <div class="assets-tools">
+              <div class="ctrl-well" style="color:var(--fg-muted)">Search (#tag, @pack, -exclude)</div>
+              <div class="chip-row">
+                <div class="chip">All</div>
+                <div class="chip">Obj</div>
+                <div class="chip on">Floor</div>
+                <div class="chip">Path</div>
+                <div class="chip">Wall</div>
+              </div>
+            </div>
+            <div class="tile-grid">
+              <div class="tile orig-mark"><span class="orig-tag">Current</span><div class="tile-img tex-wood"></div><div class="tile-lbl">Oak_Planks</div></div>
+              <div class="tile"><div class="tile-img tex-flagstone"></div><div class="tile-lbl">Flagstone_03</div></div>
+              <div class="tile sel-blue"><div class="tile-img tex-cobble"></div><div class="tile-lbl">Cobble_Wet</div></div>
+              <div class="tile"><div class="tile-img tex-grass"></div><div class="tile-lbl">Meadow_01</div></div>
+              <div class="tile"><div class="tile-img tex-sand"></div><div class="tile-lbl">Dune_Sand</div></div>
+              <div class="tile"><div class="tile-img tex-slate"></div><div class="tile-lbl">Dark_Slate</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="status">
+          <span>L1: Ground ▾ &nbsp; [1] Floor ▾</span>
+          <span class="hint"><strong>Click / Arrows:</strong> Preview Floor · <strong>Enter / Dbl-Click:</strong> Apply · <strong>Esc:</strong> Cancel</span>
+          <span class="mono">10, 07 &nbsp; 75%</span>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div><strong>Calmest palette:</strong> Zero new colors added to <code>ui_st</code>; reuses existing <code>accent.bg</code> / <code>accent.border</code> + <code>primary</code> CTA button.</div>
+      <div><strong>Lower contrast vs. Mode 1:</strong> Slot fill and tile selection look identical to Tool-Binding mode — you rely on spotting the banner above the search box.</div>
+      <div><strong>No map overlay:</strong> Canvas stays 100% pure with no border or preview indicator.</div>
+    </div>
+  </div>
+
+  <!-- OPTION C -->
+  <div class="section-card">
+    <div class="section-head">
+      <div class="title">
+        <span class="pill pill-muted">OPTION C</span>
+        Replaced Amber Titlebar + Amber Map-Frame Outline (Zero Extra Vertical Chrome)
+      </div>
+      <div class="desc">Titlebar transforms into the pick header (reclaiming ~38px for tiles) + 1px amber map outline</div>
+    </div>
+    <div class="stage">
+      <div class="win">
+        <div class="win-body">
+          <div class="rail">
+            <div class="rail-btn">≡</div>
+            <div class="rail-sep"></div>
+            <div class="rail-btn active">V<span class="k">V</span></div>
+            <div class="rail-btn">A<span class="k">A</span></div>
+            <div class="rail-btn">B<span class="k">B</span></div>
+            <div class="rail-btn">P<span class="k">P</span></div>
+            <div class="rail-btn">W<span class="k">W</span></div>
+            <div class="rail-spacer"></div>
+            <div class="rail-sep"></div>
+            <div class="rail-btn">M<span class="k">M</span></div>
+            <div class="rail-btn active">Y<span class="k">Y</span></div>
+            <div class="rail-btn active">X<span class="k">X</span></div>
+          </div>
+
+          <div class="drawer-left">
+            <div class="panel-hdr"><span>Scene</span><span class="x">×</span></div>
+            <div class="panel-body">
+              <div class="sec-hdr">Levels</div>
+              <div class="list-well">
+                <div class="list-row"><span>L2: Upper</span></div>
+                <div class="list-row sel"><span>L1: Ground</span></div>
+              </div>
+              <div class="row"><span class="lbl">Floor</span></div>
+              <div class="asset-slot-row">
+                <div class="asset-slot pick-amber">
+                  <div class="slot-thumb tex-cobble"></div>
+                  <div class="slot-meta">
+                    <span class="slot-name">Cobble_Wet</span>
+                    <span class="slot-sub amber">Previewing…</span>
+                  </div>
+                </div>
+                <div class="slot-clear">×</div>
+              </div>
+              <div class="row">
+                <span class="lbl">Scale</span>
+                <div class="slider-well"><div class="slider-fill"></div><span class="slider-val mono">1.00</span></div>
+              </div>
+              <div class="row">
+                <span class="lbl">Tint</span>
+                <div class="swatch-box"></div>
+                <div class="ctrl-well mono">#D8D2C5</div>
+              </div>
+              <div class="sep"></div>
+              <div class="sec-hdr">Layers</div>
+              <div class="list-well">
+                <div class="list-row sel"><span>[1] Floor</span><span class="mono" style="color:var(--fg-muted)">0.0</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="canvas">
+            <div class="map-frame tex-cobble amber-frame">
+              <div class="map-grid-overlay"></div>
+            </div>
+          </div>
+
+          <div class="drawer-right amber-edge">
+            <div class="pick-hdr-amber">
+              <span style="font-weight:700;color:var(--fg-strong);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Pick: L1 Floor</span>
+              <div class="pick-actions">
+                <span class="btn ghost">Cancel</span>
+                <span class="btn primary">Apply</span>
+              </div>
+            </div>
+            <div class="assets-tools">
+              <div class="ctrl-well" style="color:var(--fg-muted)">Search (#tag, @pack, -exclude)</div>
+              <div class="chip-row">
+                <div class="chip">All</div>
+                <div class="chip">Obj</div>
+                <div class="chip on">Floor</div>
+                <div class="chip">Path</div>
+                <div class="chip">Wall</div>
+              </div>
+            </div>
+            <div class="tile-grid">
+              <div class="tile orig-mark"><span class="orig-tag">Current</span><div class="tile-img tex-wood"></div><div class="tile-lbl">Oak_Planks</div></div>
+              <div class="tile"><div class="tile-img tex-flagstone"></div><div class="tile-lbl">Flagstone_03</div></div>
+              <div class="tile sel-amber"><div class="tile-img tex-cobble"></div><div class="tile-lbl">Cobble_Wet</div></div>
+              <div class="tile"><div class="tile-img tex-grass"></div><div class="tile-lbl">Meadow_01</div></div>
+              <div class="tile"><div class="tile-img tex-sand"></div><div class="tile-lbl">Dune_Sand</div></div>
+              <div class="tile"><div class="tile-img tex-slate"></div><div class="tile-lbl">Dark_Slate</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="status">
+          <span>L1: Ground ▾ &nbsp; [1] Floor ▾</span>
+          <span class="hint amber"><strong>Click / Arrows:</strong> Preview Floor · <strong>Enter / Dbl-Click:</strong> Apply · <strong>Esc:</strong> Cancel</span>
+          <span class="mono">10, 07 &nbsp; 75%</span>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div><strong>Maximum tile space:</strong> Replaces the titlebar in place so the tile grid doesn't shift down; eliminates duplicate <code>×</code> vs. <code>Cancel</code> ambiguity.</div>
+      <div><strong>On-canvas cue:</strong> The map frame border switches to <code>1px</code> amber while previewing (zero floating pills covering map art), matching <code>Highlight Active</code>'s blue border convention.</div>
+      <div><strong>Tradeoff:</strong> Requires custom header buttons inside <code>ui_panel</code> (or hiding panel header during pick), and tighter horizontal room for long level names.</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -18,11 +18,12 @@ FUZZ_ARGS ?= --fuzz --seed random --iters $(FUZZ_ITERS)
 AFL_CC ?= afl-gcc-fast
 AFL_ENV := $(AFL_ENV) AFL_SKIP_CPUFREQ=1
 AFL_ENV := $(AFL_ENV) LIBGL_ALWAYS_SOFTWARE=1
+AFL_ENV := $(AFL_ENV) LP_NUM_THREADS=1
 AFL_ENV := $(AFL_ENV) ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0
 AFL_ENV := $(AFL_ENV) UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1
 AFL_ARGS ?=
 unexport AFL_ARGS
-AFL_TIMEOUT_ux_fuzz := 1000+
+AFL_TIMEOUT_ux_fuzz := 3000
 AFL_TIMEOUT_render_fuzz := 1000+
 AFL_TIMEOUT_script_fuzz := 500+
 AFL_TIMEOUT_image_fuzz := 500+

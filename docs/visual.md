@@ -30,7 +30,7 @@ All UI components and views must pass this audit before merging:
 | **Monospace eyebrows & tactical furniture** | Never place decorative ALL-CAPS or monospace tags (`01 // INSPECTOR`, `// PROPERTIES`) above headings. |
 | **Pulsing badges & fake telemetry** | Never animate status dots or display static `LIVE` / `READY` / `ACTIVE` pills. Motion is allowed only for genuine in-flight work (e.g. indeterminate `ui_progress`). |
 | **Purple/aurora monoculture & glassmorphism** | No indigo/violet SaaS gradients, ambient radial glows, frosted blurs, or drop-shadow glow rings. Depth comes from stepped flat surfaces and `1px` borders. |
-| **Cardception & fingernail borders** | Never nest bordered cards inside cards or add decorative accent bars on card edges. Separate inspector sections with `1px` hairlines (`ui_sep`) and vertical spacing. |
+| **Cardception & fingernail borders** | Never nest bordered cards inside cards or add decorative accent bars on card edges. Separate inspector sections with `ui_sep_section()` (`1px` hairline + `ui_st.sep.section_pad` vertical breathing room). |
 | **Icon & emoji clutter** | Never use Unicode emojis in UI copy. Do not attach decorative icons to every label or section heading—use icons only where they speed recognition (toolbars, menus, layer flags, file types). |
 | **Performative copy & context leakage** | Keep labels, tooltips, and status text literal and terse (`Cast shadows`, `Export PNG`). Never write marketing copy or leak implementation details (`GPU-accelerated`, `OpenGL 4.5`) into UI chrome. |
 | **Second-order "tasteful AI" tropes** | No warm oatmeal/paper themes, editorial serifs, or terracotta/sage indie-SaaS styling. |
@@ -75,6 +75,11 @@ renderer ([`res/res.md`](../res/res.md)).
 | `primary.bg` | `#E5A028` | Primary CTA buttons (e.g. `Apply`, `Save`, `Open` in dialogs) |
 | `primary.hover` | `#F0B03C` | Hovered primary CTA |
 | `primary.border` | `#F0B443` | Primary CTA hairline border |
+| `pick.fg` | `#F0B443` | Warm amber ink for live-audition picking subtitles, banner hints, and status bar hints |
+| `pick.bg` | `#332512` | Warm amber tint for picking asset slots, pick banner surface, and selected picking tiles |
+| `pick.hover` | `#402E17` | Hovered picking asset slot / tile fill |
+| `pick.border` | `#E5A028` | `1px` amber border on picking asset slots, Assets drawer (`panel.docked_pick`), selected pick tile (`tile_grid_pick`), and canvas map frame |
+| `pick.border_muted` | `#80581D` | Muted amber hairline framing the Assets pick banner |
 | `status.ok` | `#4ADE80` | Success indicator |
 | `status.warn` | `#E5A028` | Non-fatal warnings |
 | `status.error` | `#EB6B6B` | Validation errors, destructive menu items (`Delete`) |
@@ -124,7 +129,7 @@ analytic SDF primitives (`render_rect` with `stroke_width = 1.0f`).
 | Padding: panel | `8` | Outer inset inside panels and modals |
 | Padding: control (`pad.ctrl`) | `8 x 4` | Horizontal x vertical inside buttons, inputs, dropdowns |
 | Padding: menu / well | `4` / `3` | Inner frame around menu items or list/tree rows |
-| Gaps (`xs` / `sm` / `md` / `lg`) | `2` / `4` / `6` / `10` | Tight pairs / button rows / form rows / inspector sections |
+| Gaps (`xs` / `sm` / `md` / `lg`) | `2` / `4` / `6` / `10` | Tight pairs / button & form rows / medium spacing / section breaks (`ui_sep_section()` adds `ui_st.sep.section_pad = 6` each side of the hairline) |
 
 ## Interaction States & Iconography
 

@@ -17,6 +17,7 @@ static const struct ui_button_style *ui_button_style_for(enum ui_btn_variant v)
     case ui_btn_ghost:   { return &ui_st.button.ghost; }
     case ui_btn_danger:  { return &ui_st.button.danger; }
     case ui_btn_toolbar: { return &ui_st.button.toolbar; }
+    case ui_btn_rail:    { return &ui_st.button.rail; }
     default:             { assert(false); }
     }
 }
@@ -94,6 +95,7 @@ struct ui_button ui_button_new(struct ui_button_opts opts)
         .align = (opts.align != ui_align_start) ? opts.align : s->align,
         .toggle = opts.toggle,
         .checked = opts.toggle && opts.checked,
+        .badge_cmd = opts.badge_cmd,
     };
 
     struct dim d = ui_button_intrinsic(&btn);
@@ -134,6 +136,18 @@ bool ui_button_event(struct ui_button *btn)
     return true;
 }
 
+static char ui_button_badge_char(const struct ui_button *btn)
+{
+    if (!btn->badge_cmd || btn->w.cmd == ui_cmd_nil) return '\0';
+
+    struct ui_shortcut sc = ui_cmd_shortcut(btn->w.cmd);
+    if (ui_shortcut_is_nil(sc) || sc.mods != ev_mods_nil) return '\0';
+
+    struct str ks = ui_shortcut_key_str(sc.key);
+    if (ks.len != 1) return '\0';
+    return str_upper_case(ks.str[0]);
+}
+
 static void ui_button_render_content(
         const struct ui_button *btn,
         render_layer layer,
@@ -146,8 +160,16 @@ static void ui_button_render_content(
     unit icon_sz = ui_button_icon_px(btn, icon);
     struct str str = ui_str_str(&btn->str);
 
+    struct rect box = btn->w.r;
+    if (!str.len && ui_button_badge_char(btn) &&
+        box.w >= icon_sz + 4 && box.h >= icon_sz + 4)
+    {
+        box.w -= 4;
+        box.h -= 4;
+    }
+
     ui_widget_render_icon_text(layer, (struct ui_icon_text_opts) {
-        .box = btn->w.r,
+        .box = box,
         .pad = make_dim((str.len && btn->align != ui_align_center) ? btn->s->pad.w : 0, 0),
         .align = btn->align,
         .icon = icon,
@@ -159,6 +181,27 @@ static void ui_button_render_content(
         .fg = bs->fg,
         .icon_tint = bs->fg,
     });
+}
+
+static void ui_button_render_badge(
+        const struct ui_button *btn, render_layer layer, bool active_checked)
+{
+    char ch = ui_button_badge_char(btn);
+    if (!ch) return;
+
+    struct str badge = make_str(&ch, 1);
+    struct font_spec font = ui_st.font.mono_sm;
+    struct dim bd = font_measure(font, badge);
+    if (bd.w <= 0 || bd.h <= 0 || btn->w.w < bd.w + 4 || btn->w.h < bd.h) return;
+
+    unit bx = btn->w.x + btn->w.w - bd.w - 2;
+    unit by = btn->w.y + btn->w.h - bd.h + 1;
+    struct rgba fg = btn->w.disabled
+        ? ui_st.fg.disabled
+        : (active_checked ? ui_st.accent.fg : ui_st.primary.bg);
+    render_clip_push(btn->w.r);
+    render_text(layer, font, make_pos(bx, by), badge, (struct render_text_opts) { .fg = fg });
+    render_clip_pop();
 }
 
 void ui_button_render(struct ui_button *btn)
@@ -191,6 +234,7 @@ void ui_button_render(struct ui_button *btn)
     }
 
     ui_button_render_content(btn, layer_fg, bs, active_checked);
+    ui_button_render_badge(btn, layer_fg, active_checked);
     ui_widget_render_focus(layer_fg, btn, btn->s->radius);
     render_layer_pop();
 }

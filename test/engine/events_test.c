@@ -197,18 +197,24 @@ static void t_events_scroll_queue_and_consume(void)
 {
     engine_test_begin();
 
+    expect_eq(ev_mods(), ev_mods_nil);
+    ev_inject_mods(ev_mods_ctrl);
+    expect_eq(ev_mods(), ev_mods_ctrl);
     ev_inject_scroll(0.25, 3.5);
+    ev_inject_mods(ev_mods_nil);
     ev_inject_scroll(-2.75, -1.25);
 
     const struct ev_scroll *s1 = ev_next_scroll(nullptr);
     require_not_null(s1);
     expect_near(s1->dx, 0.25, 1e-9);
     expect_near(s1->dy, 3.5, 1e-9);
+    expect_eq(s1->mods, ev_mods_ctrl);
 
     const struct ev_scroll *s2 = ev_next_scroll(s1);
     require_not_null(s2);
     expect_near(s2->dx, -2.75, 1e-9);
     expect_near(s2->dy, -1.25, 1e-9);
+    expect_eq(s2->mods, ev_mods_nil);
     expect_null(ev_next_scroll(s2));
 
     ev_consume_scroll(s1);
@@ -219,6 +225,11 @@ static void t_events_scroll_queue_and_consume(void)
 
     ev_consume_scroll(rem);
     expect_null(ev_next_scroll(nullptr));
+
+    ev_inject_key('a', ev_state_down, ev_mods_alt | ev_mods_shift);
+    expect_eq(ev_mods(), ev_mods_alt | ev_mods_shift);
+    ev_inject_reset();
+    expect_eq(ev_mods(), ev_mods_nil);
 
     engine_test_end();
 }
@@ -580,6 +591,64 @@ static void t_events_function_keys(void)
     engine_test_end();
 }
 
+static void t_events_space_and_mods_consistency(void)
+{
+    engine_test_begin();
+
+    expect(!ev_space_down());
+
+    // Press -> repeat -> frame clear keeps space down; release clears it.
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    expect(ev_space_down());
+    ev_inject_key(ev_key_space, ev_state_repeat, ev_mods_nil);
+    expect(ev_space_down());
+    events_clear();
+    expect(ev_space_down());
+    ev_inject_key(ev_key_space, ev_state_up, ev_mods_nil);
+    expect(!ev_space_down());
+
+    // Non-space keys do not alter space state; ev_inject_reset() clears space state.
+    ev_inject_key('a', ev_state_down, ev_mods_nil);
+    expect(!ev_space_down());
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
+    expect(ev_space_down());
+    ev_inject_reset();
+    expect(!ev_space_down());
+
+    // GLFW callback updates space state and focus loss clears held state.
+    ev_key_fn(nullptr, GLFW_KEY_SPACE, 0, GLFW_PRESS, GLFW_MOD_CAPS_LOCK);
+    expect(ev_space_down());
+    expect_eq(ev_mods(), ev_mods_nil);
+    events_focus(false);
+    expect(!ev_space_down());
+    expect_eq(ev_mods(), ev_mods_nil);
+    ev_consume_all_keys();
+
+    // Caps Lock is masked out of ev_mods() consistently across button, key, and mods injection.
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_ctrl | ev_mods_caps_lock);
+    expect_eq(ev_mods(), ev_mods_ctrl);
+    const struct ev_button *bev = ev_next_button(nullptr);
+    require_not_null(bev);
+    expect(ev_mods_eq(bev->mods, ev_mods_ctrl));
+    ev_consume_all_buttons();
+
+    ev_inject_key('x', ev_state_down, ev_mods_shift | ev_mods_caps_lock);
+    expect_eq(ev_mods(), ev_mods_shift);
+    ev_consume_all_keys();
+
+    ev_inject_mods(ev_mods_alt | ev_mods_caps_lock);
+    expect_eq(ev_mods(), ev_mods_alt);
+
+    // Modifier-only key callback wakes redraw when ev_mods() changes even when !c.
+    (void) test_take_redraw();
+    ev_key_fn(nullptr, GLFW_KEY_LEFT_ALT, 0, GLFW_RELEASE, 0);
+    expect_eq(ev_mods(), ev_mods_nil);
+    expect(test_take_redraw());
+    expect_null(ev_next_key(nullptr));
+
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -598,4 +667,5 @@ static const struct test_case events_tests[] = {
     test_case(events_button_clicks_tracking),
     test_case(events_match_and_consume_helpers),
     test_case(events_function_keys),
+    test_case(events_space_and_mods_consistency),
 };

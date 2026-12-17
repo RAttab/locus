@@ -278,6 +278,410 @@ static void t_map_default_layers_cfg(void)
     expect(loaded.v[0].shadow_h == 0.0 && !signbit(loaded.v[0].shadow_h));
 }
 
+static void t_map_preset_cfg(void)
+{
+    // Paper catalog & fit-cells math (ISO mm, US in, margins, half-scale, invalid bounds).
+    expect_eq(map_paper_count(), (size_t) (map_paper_len - 1));
+    const struct map_paper *a4 = map_paper_get(map_paper_a4);
+    const struct map_paper *letter = map_paper_find(str_lit("letter"));
+    require_not_null(a4);
+    require_not_null(letter);
+    expect_eq(a4->unit, map_paper_mm);
+    expect_eq(letter->unit, map_paper_in);
+
+    uint32_t cw = 0, ch = 0;
+    expect(map_paper_fit_cells(a4->w_in, a4->h_in, 0.0, 1.0, &cw, &ch));
+    expect_eq(cw, 8U);
+    expect_eq(ch, 11U);
+    expect(map_paper_fit_cells(letter->w_in, letter->h_in, 0.25, 1.0, &cw, &ch));
+    expect_eq(cw, 8U);
+    expect_eq(ch, 10U);
+    expect(map_paper_fit_cells(24.0, 36.0, 0.0, 0.5, &cw, &ch));
+    expect_eq(cw, 48U);
+    expect_eq(ch, 72U);
+
+    // Negative fit-cells: margin swallows paper, negative margin, zero cell, exceeds max_dim.
+    expect(!map_paper_fit_cells(8.5, 11.0, 4.25, 1.0, &cw, &ch));
+    expect(!map_paper_fit_cells(8.5, 11.0, -0.1, 1.0, &cw, &ch));
+    expect(!map_paper_fit_cells(8.5, 11.0, 0.0, 0.0, &cw, &ch));
+    expect(!map_paper_fit_cells(5000.0, 10.0, 0.0, 1.0, &cw, &ch));
+
+    // Built-in preset definitions match static preset table dimensions & PPI in both Imperial & Metric.
+    for (size_t i = 0; i < map_preset_count(); ++i) {
+        const struct map_preset *bp = map_preset_at(i);
+        for (enum map_unit_system us = 0; us < map_unit_system_len; ++us) {
+            locus_cleanup(map_preset_def_free) struct map_preset_def d =
+                map_preset_def_from_builtin(bp->id, us);
+            struct map_grid g = {0};
+            expect(map_preset_def_valid(&d, &g));
+            expect_eq(g.w, bp->w);
+            expect_eq(g.h, bp->h);
+            expect_eq(g.ppi, bp->ppi);
+            expect_eq(d.paper_unit, map_unit_system_paper_unit(us));
+            expect_eq(g.unit, map_unit_system_world_unit(us));
+        }
+        expect(map_preset_is_builtin_name(bp->label));
+        expect(map_preset_is_builtin_name(bp->key));
+    }
+
+    // Default config resolves ANSI D in Imperial and A1 in Metric automatically.
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg cfg = {0};
+    map_preset_cfg_default(&cfg);
+    expect_eq(cfg.units, map_units_imperial);
+    expect(strbuf_empty(&cfg.default_name));
+    expect_eq(cfg.user.len, 0U);
+    expect_eq(map_unit_system_paper_unit(map_units_metric), map_paper_mm);
+    expect_eq(map_unit_system_world_unit(map_units_metric), map_unit_m);
+    expect_near(map_unit_system_cell_scale(map_units_metric), 1.5, 1e-9);
+    expect_near(map_unit_system_cell_in(map_units_metric), 25.0 / 25.4, 1e-9);
+    locus_cleanup(map_preset_def_free) struct map_preset_def rdef =
+        map_preset_cfg_resolve_default(&cfg);
+    expect_eq(rdef.mode, map_size_print);
+    expect_eq(rdef.w, 24U);
+    expect_eq(rdef.h, 36U);
+    expect_eq(rdef.ppi, 300U);
+    expect_eq(rdef.paper_unit, map_paper_in);
+
+    cfg.units = map_units_metric;
+    locus_cleanup(map_preset_def_free) struct map_preset_def mdef =
+        map_preset_cfg_resolve_default(&cfg);
+    expect_eq(mdef.paper, map_paper_a1);
+    expect_eq(mdef.paper_unit, map_paper_mm);
+    expect_eq(mdef.unit, map_unit_m);
+    expect_near(mdef.cell_scale, 1.5, 1e-9);
+    expect_near(mdef.cell_in, 25.0 / 25.4, 1e-9);
+    cfg.units = map_units_imperial;
+
+    // Upsert Grid & Print user presets, reject built-in name collision.
+    locus_cleanup(map_preset_def_free) struct map_preset_def u_vtt = {
+        .name = strbuf_from(str_lit("Foundry Boss")),
+        .mode = map_size_grid,
+        .w = 32,
+        .h = 24,
+        .kind = map_grid_hex_pointy,
+        .unit = map_unit_m,
+        .cell_scale = 1.5,
+        .cell_in = 1.0,
+        .ppi = 140,
+    };
+    locus_cleanup(map_preset_def_free) struct map_preset_def u_print = {
+        .name = strbuf_from(str_lit("Tabletop Half")),
+        .mode = map_size_print,
+        .paper = map_paper_ansi_c,
+        .paper_unit = map_paper_in,
+        .paper_w_in = 24.0,
+        .paper_h_in = 18.0,
+        .margin_in = 0.5,
+        .kind = map_grid_square,
+        .unit = map_unit_ft,
+        .cell_scale = 5.0,
+        .cell_in = 0.5,
+        .ppi = 300,
+    };
+    expect(map_preset_cfg_upsert(&cfg, &u_vtt));
+    expect(map_preset_cfg_upsert(&cfg, &u_print));
+    expect_eq(cfg.user.len, 2U);
+    expect_eq(cfg.user.v[1].w, 46U); // floor((24 - 1) / 0.5)
+    expect_eq(cfg.user.v[1].h, 34U); // floor((18 - 1) / 0.5)
+
+    // Built-in collision rejected.
+    locus_cleanup(map_preset_def_free) struct map_preset_def bad_col =
+        map_preset_def_clone(&u_vtt);
+    strbuf_set(&bad_col.name, str_lit("ANSI D (24x36)"));
+    expect(!map_preset_cfg_upsert(&cfg, &bad_col));
+
+    // Update existing user preset case-insensitively.
+    u_vtt.w = 36;
+    strbuf_set(&u_vtt.name, str_lit("foundry boss"));
+    expect(map_preset_cfg_upsert(&cfg, &u_vtt));
+    expect_eq(cfg.user.len, 2U);
+    expect_eq(cfg.user.v[0].w, 36U);
+    cfg.units = map_units_metric;
+    strbuf_set(&cfg.default_name, str_lit("foundry boss"));
+
+    // Memory round-trip.
+    locus_cleanup(strbuf_free) struct strbuf saved = {0};
+    expect(map_preset_cfg_save_mem(&cfg, &saved));
+
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg loaded = {0};
+    expect(map_preset_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
+    expect_eq(loaded.units, map_units_metric);
+    expect_eq(loaded.user.len, 2U);
+    expect_str_eq(strbuf_cstr(&loaded.default_name), "foundry boss");
+    expect(map_preset_def_eq(&loaded.user.v[0], &cfg.user.v[0]));
+    expect(map_preset_def_eq(&loaded.user.v[1], &cfg.user.v[1]));
+
+    // Hand-written print preset with (paper a4) inherits paper dimensions & unit.
+    expect(map_preset_cfg_load_mem(&loaded, str_lit("<hand>"),
+            str_lit("(map-presets (default \"A4 Sheet\") "
+                    "(preset (name \"A4 Sheet\") (mode print) (paper a4) (ppi 300)))")));
+    expect_eq(loaded.user.len, 1U);
+    expect_eq(loaded.user.v[0].w, 8U);
+    expect_eq(loaded.user.v[0].h, 11U);
+    expect_eq(loaded.user.v[0].paper_unit, map_paper_mm);
+
+    // Missing form or empty source returns true with defaults.
+    expect(map_preset_cfg_load_mem(&loaded, str_lit("<empty>"), str_nil()));
+    expect_eq(loaded.user.len, 0U);
+    expect(map_preset_cfg_load_mem(&loaded, str_lit("<siblings>"),
+            str_lit("(window (w 1280) (h 800))\n(default-layers (layer (name \"Floor\")))\n")));
+    expect_eq(loaded.user.len, 0U);
+
+    // Malformed / out-of-range inputs fail cleanly and reset to defaults.
+    static const char *const bad_cfgs[] = {
+        "(map-presets",
+        "(map-presets (units cubits))",
+        "(map-presets (preset (name \"\") (mode grid)))",
+        "(map-presets (preset (name \"   \") (mode grid)))",
+        "(map-presets (default \"   \"))",
+        "(map-presets (preset (name \"a4\") (mode grid)))",
+        "(map-presets (preset (name \"Bad\") (mode iso)))",
+        "(map-presets (preset (name \"Bad\") (mode grid) (ppi 15)))",
+        "(map-presets (preset (name \"Bad\") (mode grid) (ppi 1201)))",
+        "(map-presets (preset (name \"Bad\") (mode grid) (cell-scale 0)))",
+        "(map-presets (preset (name \"Bad\") (mode print) (paper bogus)))",
+        "(map-presets (preset (name \"Bad\") (mode print) (paper-w 8) (paper-h 8) (margin 4)))",
+        "(map-presets (preset (name \"Dup\") (mode grid)) (preset (name \"dup\") (mode grid)))",
+    };
+    for (size_t i = 0; i < array_len(bad_cfgs); ++i) {
+        test_scope("bad_presets=%zu", i) {
+            test_stderr_clear();
+            expect(!map_preset_cfg_load_mem(
+                    &loaded, str_lit("<bad>"), make_str_cstr(bad_cfgs[i])));
+            expect_eq(loaded.user.len, 0U);
+        }
+    }
+
+    // Whitespace-only preset and default names must be rejected by upsert & save_mem.
+    struct map_grid g_ws = map_grid_default();
+    locus_cleanup(map_preset_def_free) struct map_preset_def ws_def =
+            map_preset_def_from_grid(str_lit("   "), &g_ws, map_size_grid);
+    expect(!map_preset_def_valid(&ws_def, nullptr));
+    expect(!map_preset_cfg_upsert(&cfg, &ws_def));
+    strbuf_set_cstr(&cfg.default_name, "   ");
+    test_stderr_clear();
+    expect(!map_preset_cfg_save_mem(&cfg, &saved));
+    strbuf_clear(&cfg.default_name);
+
+    // map_preset_find_any matches both key and label case-insensitively.
+    const struct map_preset *fa1 = map_preset_find_any(str_lit("a4"));
+    const struct map_preset *fa2 = map_preset_find_any(str_lit("A4 (8x11)"));
+    require_not_null(fa1);
+    expect_eq(fa1, fa2);
+    expect_null(map_preset_find_any(str_lit("no_such_preset")));
+
+    // Remove user preset that was default resets default back to auto (empty).
+    expect(map_preset_cfg_remove(&cfg, str_lit("foundry boss")));
+    expect_eq(cfg.user.len, 1U);
+    expect(strbuf_empty(&cfg.default_name));
+
+    // Disk splice preserves comments and sibling forms.
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_map_preset_XXXXXX");
+    require(dir.ok);
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    path_join(&cfg_path, make_str_cstr(dir.path), str_lit("locus.cfg"));
+
+    expect(map_preset_cfg_load(&loaded, strbuf_str(&cfg_path)));
+    expect_eq(loaded.user.len, 0U);
+
+    const char *seed =
+            "; user map presets\n"
+            "(window (w 1280) (h 800))\n";
+    test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), seed, strlen(seed));
+    require(!test_failed());
+
+    expect(map_preset_cfg_save(&cfg, strbuf_str(&cfg_path)));
+
+    locus_cleanup(strbuf_free) struct strbuf file_text = {0};
+    expect(file_read_all(strbuf_str(&cfg_path), file_read_default_max, &file_text));
+    expect(str_contains(strbuf_str(&file_text), str_lit("; user map presets")));
+    expect(str_contains(strbuf_str(&file_text), str_lit("(window (w 1280) (h 800))")));
+    expect(str_contains(strbuf_str(&file_text), str_lit("(map-presets")));
+
+    expect(map_preset_cfg_load(&loaded, strbuf_str(&cfg_path)));
+    expect_eq(loaded.user.len, 1U);
+    expect(map_preset_def_eq(&loaded.user.v[0], &cfg.user.v[0]));
+
+    // Negative disk paths fail and reset to defaults.
+    test_stderr_clear();
+    expect(!map_preset_cfg_load(&loaded, str_lit("")));
+    expect_eq(loaded.user.len, 0U);
+}
+
+static void t_map_restore_and_setters(void)
+{
+    locus_cleanup(map_test_cleanup_map) struct map *m =
+            map_alloc((struct map_opts) { .name = str_lit("RestoreTest") });
+    require_not_null(m);
+    expect(map_validate(m));
+
+    map_id base_lvl_id = m->levels.v[0].id;
+    map_id upper_id = map_add_level(m, str_lit("Upper"), 1);
+    require(expect_ne(upper_id, map_id_nil));
+
+    // Level rename including self-alias and rejection of empty/missing.
+    expect(map_level_set_name(m, upper_id, str_lit("Upper Hall")));
+    expect_str_eq(strbuf_cstr(&map_level_c(m, upper_id)->name), "Upper Hall");
+    struct map_level *upper_mut = map_level(m, upper_id);
+    expect(map_level_set_name(m, upper_id, str_head(strbuf_str(&upper_mut->name), 5)));
+    expect_str_eq(strbuf_cstr(&upper_mut->name), "Upper");
+    expect(!map_level_set_name(m, upper_id, str_nil()));
+    expect(!map_level_set_name(m, map_id_nil, str_lit("X")));
+    expect(map_validate(m));
+
+    // Layer visibility/lock/printable setters.
+    map_id layer_id = upper_mut->layers.v[2].id;
+    expect(map_layer_set_visible(m, layer_id, false));
+    expect(!map_layer_c(m, layer_id, nullptr)->visible);
+    expect(map_layer_set_locked(m, layer_id, true));
+    expect(map_layer_c(m, layer_id, nullptr)->locked);
+    expect(map_layer_set_printable(m, layer_id, false));
+    expect(!map_layer_c(m, layer_id, nullptr)->printable);
+    expect(!map_layer_set_visible(m, base_lvl_id, false));
+    expect(!map_layer_set_locked(m, map_id_nil, true));
+    expect(!map_layer_set_printable(m, map_id_nil, false));
+    expect(map_validate(m));
+
+    // Clone layer (verifying -0.0 normalization and deep-copied name), then delete and restore.
+    struct map_layer saved_layer = map_layer_clone(map_layer_c(m, layer_id, nullptr));
+    expect_str_eq(strbuf_cstr(&saved_layer.name), strbuf_cstr(&map_layer_c(m, layer_id, nullptr)->name));
+    {
+        struct map_layer src_neg0 = {
+            .id = layer_id,
+            .name = strbuf_from(str_lit("OrigName")),
+            .shadow_h = -0.0,
+            .slot = 4,
+            .visible = false,
+            .locked = true,
+            .printable = false,
+        };
+        struct map_layer cloned = map_layer_clone(&src_neg0);
+        strbuf_set_cstr(&src_neg0.name, "Mutated");
+        expect_eq(cloned.id, layer_id);
+        expect_str_eq(strbuf_cstr(&cloned.name), "OrigName");
+        expect(cloned.shadow_h == 0.0 && !signbit(cloned.shadow_h));
+        expect_eq(cloned.slot, 4);
+        expect(!cloned.visible);
+        expect(cloned.locked);
+        expect(!cloned.printable);
+        strbuf_free(&src_neg0.name);
+        map_layer_free(&cloned);
+    }
+    uint8_t orig_slot = saved_layer.slot;
+    expect(map_del_layer(m, layer_id));
+    expect_null(map_layer(m, layer_id, nullptr));
+    expect(map_validate(m));
+
+    // Steal orig_slot on a sibling layer, then restore saved_layer -> clears sibling slot.
+    map_id sibling_id = map_level(m, upper_id)->layers.v[0].id;
+    expect(map_layer_set_slot(m, sibling_id, orig_slot));
+    expect(map_restore_layer(m, upper_id, &saved_layer, 2));
+    expect_eq(map_layer_c(m, sibling_id, nullptr)->slot, 0);
+    const struct map_layer *restored_l = map_layer_c(m, layer_id, nullptr);
+    require_not_null(restored_l);
+    expect_eq(restored_l->id, layer_id);
+    expect_eq(restored_l->slot, orig_slot);
+    expect(!restored_l->visible);
+    expect(restored_l->locked);
+    expect(!restored_l->printable);
+    expect_eq(map_layer_index(map_level_c(m, upper_id), layer_id), 2UL);
+    expect(map_validate(m));
+
+    // Duplicate restore / future seq / wrong kind rejected cleanly.
+    expect(!map_restore_layer(m, upper_id, &saved_layer, 0));
+    struct map_layer bad_layer = saved_layer;
+    bad_layer.name = strbuf_from(str_lit("Bad"));
+    bad_layer.id = make_map_id(map_kind_level, m->next_id_seq - 1);
+    expect(!map_restore_layer(m, upper_id, &bad_layer, 0));
+    bad_layer.id = make_map_id(map_kind_layer, m->next_id_seq);
+    expect(!map_restore_layer(m, upper_id, &bad_layer, 0));
+    strbuf_free(&bad_layer.name);
+    map_layer_free(&saved_layer);
+    expect(map_validate(m));
+
+    // Detach and restore level preserving ID, child layer IDs, BVH, and index.
+    map_id ent_id = map_new_id(m, map_kind_object);
+    bvh_node bnode = bvh_insert(&map_level(m, upper_id)->spatial, make_bbox(1, 2, 5, 6), ent_id);
+    expect_ne(bnode, bvh_nil);
+    map_level_set_bg(map_level(m, upper_id), str_lit("dd:bg/floor.png"), 64, 64, 2.0, rgba_white(), true);
+    expect(map_set_active_level(m, upper_id));
+
+    locus_cleanup(map_level_free) struct map_level detached = {0};
+    size_t det_ix = SIZE_MAX;
+    expect(map_detach_level(m, upper_id, &detached, &det_ix));
+    expect_eq(det_ix, 1UL);
+    expect_eq(detached.id, upper_id);
+    expect_null(map_level(m, upper_id));
+    expect_null(map_layer(m, layer_id, nullptr));
+    expect_eq(m->active_level, base_lvl_id);
+    expect(map_validate(m));
+
+    // Cannot detach last remaining level.
+    struct map_level fail_det = {0};
+    expect(!map_detach_level(m, base_lvl_id, &fail_det, nullptr));
+
+    // Invalid restore attempts leave detached intact and map valid.
+    map_id orig_det_id = detached.id;
+    detached.id = make_map_id(map_kind_level, m->next_id_seq); // Future seq
+    expect(!map_restore_level(m, &detached, det_ix));
+    expect_gt(detached.layers.len, 0UL);
+    detached.id = orig_det_id;
+
+    // layers.len == 0 rejected.
+    map_layer_arr orig_layers = detached.layers;
+    detached.layers = (map_layer_arr) {0};
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.layers = orig_layers;
+
+    // Duplicate internal layer IDs rejected.
+    require(expect_ge(detached.layers.len, 2UL));
+    map_id orig_l1_id = detached.layers.v[1].id;
+    detached.layers.v[1].id = detached.layers.v[0].id;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.layers.v[1].id = orig_l1_id;
+
+    // Duplicate internal layer slots rejected.
+    uint8_t orig_s0 = detached.layers.v[0].slot;
+    uint8_t orig_s1 = detached.layers.v[1].slot;
+    detached.layers.v[0].slot = 3;
+    detached.layers.v[1].slot = 3;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.layers.v[0].slot = orig_s0;
+    detached.layers.v[1].slot = orig_s1;
+
+    // Missing active_layer rejected.
+    map_id orig_active = detached.active_layer;
+    detached.active_layer = map_id_nil;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.active_layer = make_map_id(map_kind_layer, m->next_id_seq - 1);
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.active_layer = orig_active;
+
+    // Non-positive / non-finite bg.scale rejected.
+    double orig_scale = detached.bg.scale;
+    detached.bg.scale = 0.0;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.bg.scale = -1.0;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.bg.scale = NAN;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.bg.scale = orig_scale;
+    expect(map_validate(m));
+
+    // Valid restore transfers ownership, zeroes `detached`, and passes map_validate().
+    expect(map_restore_level(m, &detached, det_ix));
+    expect_eq(detached.id, map_id_nil);
+    expect_eq(detached.layers.len, 0UL);
+    expect_eq(map_level_index(m, upper_id), det_ix);
+    const struct map_level *restored_lvl = map_level_c(m, upper_id);
+    require_not_null(restored_lvl);
+    expect_eq(restored_lvl->spatial.len, 1U);
+    expect(restored_lvl->bg.blur_below);
+    expect_not_null(map_layer_c(m, layer_id, nullptr));
+    expect(map_validate(m));
+}
+
 static void t_map_levels_and_layers(void)
 {
     locus_cleanup(map_test_cleanup_map) struct map *m =
@@ -767,6 +1171,68 @@ static void map_cfg_fuzz_gen(struct test_fuzz *fz, struct strbuf *out)
     }
 }
 
+static void map_preset_cfg_fuzz_check(struct str name, struct str src)
+{
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg cfg = {0};
+    bool ok = map_preset_cfg_load_mem(&cfg, name, src);
+
+    expect_lt(cfg.units, map_unit_system_len);
+    expect_le(cfg.user.len, map_max_user_presets);
+    for (size_t i = 0; i < cfg.user.len; ++i) {
+        expect(map_preset_def_valid(&cfg.user.v[i], nullptr));
+        expect(!map_preset_is_builtin_name(strbuf_str(&cfg.user.v[i].name)));
+    }
+    if (!ok) return;
+
+    locus_cleanup(strbuf_free) struct strbuf saved1 = {0};
+    locus_cleanup(strbuf_free) struct strbuf saved2 = {0};
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg cfg2 = {0};
+    expect(map_preset_cfg_save_mem(&cfg, &saved1));
+    expect(map_preset_cfg_load_mem(&cfg2, str_lit("<rt_p>"), strbuf_str(&saved1)));
+    expect(map_preset_cfg_save_mem(&cfg2, &saved2));
+    expect(str_eq(strbuf_str(&saved1), strbuf_str(&saved2)));
+}
+
+static void map_preset_cfg_fuzz_gen(struct test_fuzz *fz, struct strbuf *out)
+{
+    strbuf_clear(out);
+    strbuf_append(out, str_lit("(map-presets\n"));
+    strbuf_fmt(out, "  (units %s)\n", test_fuzz_bool(fz) ? "metric" : "imperial");
+    if (test_fuzz_chance(fz, 1, 2))
+        strbuf_append(out, str_lit("  (default \"Custom 1\")\n"));
+
+    size_t n = (size_t) test_fuzz_range(fz, 0, 4);
+    for (size_t i = 0; i < n; ++i) {
+        bool is_print = test_fuzz_bool(fz);
+        strbuf_fmt(out, "  (preset (name \"Custom %zu\") (mode %s)",
+                i + 1U, is_print ? "print" : "grid");
+        if (is_print) {
+            strbuf_fmt(out, " (paper custom) (paper-unit %s) (paper-w %.3f) (paper-h %.3f)"
+                    " (margin %.3f) (cell-in %.3f)",
+                    test_fuzz_bool(fz) ? "mm" : "in",
+                    test_fuzz_f64(fz, 0.5, 48.0),
+                    test_fuzz_f64(fz, 0.5, 48.0),
+                    test_fuzz_f64(fz, 0.0, 2.0),
+                    test_fuzz_f64(fz, 0.25, 2.0));
+        }
+        else {
+            strbuf_fmt(out, " (w %lu) (h %lu)",
+                    test_fuzz_range(fz, 1, 128), test_fuzz_range(fz, 1, 128));
+        }
+        strbuf_fmt(out, " (kind square) (unit ft) (cell-scale %.3f) (ppi %lu))\n",
+                test_fuzz_f64(fz, 0.5, 20.0), test_fuzz_range(fz, 16, 600));
+    }
+    strbuf_append(out, str_lit(")\n"));
+
+    if (test_fuzz_chance(fz, 1, 4) && out->len > 0) {
+        uint8_t mut[2048] = {0};
+        size_t copy = locus_min(out->len, sizeof(mut));
+        memcpy(mut, out->str, copy);
+        size_t mlen = test_fuzz_mutate(fz, mut, copy, sizeof(mut));
+        strbuf_set(out, make_str((const char *) mut, mlen));
+    }
+}
+
 static void t_map_cfg_fuzz(void)
 {
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
@@ -776,11 +1242,19 @@ static void t_map_cfg_fuzz(void)
         const uint8_t *in = nullptr;
         size_t len = 0;
         if (test_fuzz_input(&fz, &in, &len)) {
-            map_cfg_fuzz_check(str_lit("<afl>"), make_str((const char *) in, len));
+            struct str s = make_str((const char *) in, len);
+            map_cfg_fuzz_check(str_lit("<afl>"), s);
+            map_preset_cfg_fuzz_check(str_lit("<afl_p>"), s);
             continue;
         }
-        map_cfg_fuzz_gen(&fz, &gen);
-        map_cfg_fuzz_check(str_lit("<fuzz>"), strbuf_str(&gen));
+        if (test_fuzz_bool(&fz)) {
+            map_cfg_fuzz_gen(&fz, &gen);
+            map_cfg_fuzz_check(str_lit("<fuzz>"), strbuf_str(&gen));
+        }
+        else {
+            map_preset_cfg_fuzz_gen(&fz, &gen);
+            map_preset_cfg_fuzz_check(str_lit("<fuzz_p>"), strbuf_str(&gen));
+        }
     }
 }
 
@@ -987,6 +1461,8 @@ static void t_map_fuzz(void)
 static const struct test_case map_tests[] = {
     test_case(map_types_and_ids),
     test_case(map_default_layers_cfg),
+    test_case(map_preset_cfg),
+    test_case(map_restore_and_setters),
     test_case(map_levels_and_layers),
     test_case(map_resize_and_shift_hooks),
     test_case(map_hist_resize_undo),

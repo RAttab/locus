@@ -44,6 +44,9 @@ static inline bool ev_mods_eq(enum ev_mods mods, enum ev_mods want)
     return (mods & ~ev_mods_caps_lock) == (want & ~ev_mods_caps_lock);
 }
 
+enum ev_mods ev_mods(void);
+void ev_inject_mods(enum ev_mods);
+
 
 // -----------------------------------------------------------------------------
 // key
@@ -89,6 +92,7 @@ void ev_inject_key(uint16_t c, enum ev_state, enum ev_mods);
 
 bool ev_key_press(uint16_t key, enum ev_mods mods);
 bool ev_key_repeat(uint16_t key, enum ev_mods mods);
+bool ev_space_down(void);
 void ev_consume_all_keys(void);
 
 #define ev_foreach_key(ev) \
@@ -150,7 +154,7 @@ void ev_consume_all_buttons(void);
 // scroll
 // -----------------------------------------------------------------------------
 
-struct ev_scroll { double dx, dy; };
+struct ev_scroll { double dx, dy; enum ev_mods mods; };
 const struct ev_scroll *ev_next_scroll(const struct ev_scroll *);
 void ev_consume_scroll(const struct ev_scroll *);
 void ev_inject_scroll(double dx, double dy);

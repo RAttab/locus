@@ -183,6 +183,9 @@ headless EGL, OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target`
 FBOs, GPU 2D HDR `render_light` shadows/AO, hybrid raster/SDF FreeType atlas,
 embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
 widgets, overlays, scoped command/keybinding engine), and `ux` (slot manager,
-`cmds.toml` manifest, `?` shortcut modal, docked `ux_assets` browser, `ux_light`
-sandbox, `ux_script` automation). Next stages implement workspace chrome,
-tools, persistence, and print export (see [`docs/todo.md`](todo.md)).
+`cmds.toml` manifest, `?` shortcut modal, workspace chrome (`ux_rail`,
+`ux_status`), `ux_editor` canvas/modals, `ux_map`/`ux_scene`/`ux_history`
+drawers, `ux_assets` browser with per-tool filter profiles, `ux_light` sandbox,
+`ux_script` automation). Next stages implement curves, areas, terrain brush,
+props/text, level lighting, persistence, and print export (see
+[`docs/todo.md`](todo.md)).

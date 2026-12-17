@@ -17,7 +17,7 @@ into `.rodata`) in a single portable executable.
 ├── scripts/               # Maintenance scripts (afl-seeds.sh, update-glad.sh, update-icons.py, update-cmds.py, check-docs.sh)
 ├── docs/                  # Project, architecture, build, style, visual, copy, todo, ideas docs
 ├── algos/                 # Self-contained offline HTML math/algorithm learning guides
-├── res/                   # Fonts, UI icon atlas, and GLSL shaders (embedded via C23 #embed)
+├── res/                   # Fonts, UI icon atlas, and GLSL shaders (`blur.frag`, etc.; embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
 ├── src/
 │   ├── common.h / .c      # Compiler macros, mem_* allocators, stdc bit/ckdint
@@ -28,7 +28,7 @@ into `.rodata`) in a single portable executable.
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Dynamic BVH (`bvh.c`), curves, paths, polygons, triangulation, booleans, and visibility
 │   ├── ux.h / .c          # UX view manager umbrella header & unity TU
-│   ├── ux/                # Screen slots, views, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, toolbar, showcase/, assets/, light/, scripts, log
+│   ├── ux/                # Screen slots, views, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, rail (`ux_rail.c`), tool drawer (`ux_tool.c`), status/, editor/, map/, scene/, history/, showcase/, assets/, light/, scripts
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
 │   ├── assets/            # PCK reader, Dungeondraft/loose scanner, mmap assets.idx, ranked search, WebP cache & GPU LRU
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
@@ -51,8 +51,8 @@ into `.rodata`) in a single portable executable.
 | **`assets`** | `src/assets.h`, `src/assets.c` | Asset catalog & browser backend: Godot PCK v1/v2 reader (`pck`), loose & `.dungeondraft_pack` scanner + companion linker (`scan*`), `mmap`-backed binary `assets.idx` (`index`), `~/.locus/assets.cfg` persistence (`cfg`, `cfg_ui`), ranked multi-token search (`query`), priority decode workers + sharded WebP disk cache + bounded GPU LRU (`cache.c`), and `assets_db` lifecycle/query API (`assets.c`, `assets_ops.c`). | [src/assets.md](../src/assets.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
-| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_toolbar`, `ux_showcase`, `ux_assets`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/locus.cfg` persistence, status logging) built out of `ui` widgets, `assets`, and `map` state. | [src/ux.md](../src/ux.md) |
-| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms & presets (`grid`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh` & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map`, `map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
+| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_rail`, `ux_status`, `ux_editor`, `ux_tool`, `ux_map`, `ux_scene`, `ux_history`, `ux_showcase`, `ux_assets`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/locus.cfg` persistence, status logging) built out of `ui` widgets, `assets`, and `map` state. | [src/ux.md](../src/ux.md) |
+| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh` & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map`, `map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `engine_loop` -> `engine_close`, or `engine_init_headless` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `engine_close`). | [src/locus.md](../src/locus.md) |
 
@@ -61,7 +61,7 @@ flowchart TD
     locus["locus (CLI & main)"] --> ux
     locus --> engine
     locus --> map
-    ux["ux (views, toolbar, scripts)"] --> ui
+    ux["ux (views, rail, scripts)"] --> ui
     ux --> assets
     ux --> map
     ui["ui (widgets & layout)"] --> engine
@@ -69,7 +69,7 @@ flowchart TD
     assets --> utils
     engine["engine (GLFW/EGL / GL 4.5 / FreeType / workers)"] -. "drives loop" .-> ux
     engine --> geom
-    map["map (grid, map, map_cfg, history)"] --> geom
+    map["map (grid, preset, map, map_cfg, history)"] --> geom
     geom["geom (bvh, curves, paths, poly, bool, vis)"] --> utils
     ui --> utils
     engine --> utils
@@ -165,7 +165,7 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      delta state (`events_clear()` resets at end of wait/step).
    - `ux_event()` dispatches in priority order: `ui_overlay_event()` (returns
      early if `ui_overlay_has_modal()`) -> scoped command dispatch
-     (`ui_cmd_dispatch()`) -> `toolbar` -> `status` -> `left` slot -> `right`
+     (`ui_cmd_dispatch()`) -> `rail` -> `status` -> `left` slot -> `right`
      slot -> `back` slot.
    - Widgets iterate unconsumed events (`ev_next_key`, `ev_next_text`,
      `ev_next_button`, `ev_next_scroll`) and call `ev_consume_*()` (which
@@ -184,8 +184,9 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      `GL_FRAMEBUFFER_SRGB` and linear premultiplied blending (default
      `render_blend_over`: `GL_ONE, GL_ONE_MINUS_SRC_ALPHA`) without depth
      testing, preserving exact intra-layer submission order.
-   - `ux_render()` draws `ux_slot_back` first, calls `render_layer_push_max()`
-     to draw `toolbar`, `status`, `left`, and `right` panels, then draws active
+   - `ux_render()` draws `ux_slot_back` (full area beside `rail` and above
+     `status`) first, calls `render_layer_push_max()` to draw `rail`, `status`,
+     `left`, and `right` overlay panels, then draws active
      `ui_overlay_render()` popups/modals and `ui_tooltip_render()` before
      `render_draw()` uploads quads to an SSBO (`glDrawArrays`) and meshes to
      VBO/EBO (`glDrawElementsBaseVertex`) via OpenGL 4.5 DSA.

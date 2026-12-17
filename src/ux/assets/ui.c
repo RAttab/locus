@@ -22,6 +22,7 @@ constexpr unit ux_assets_filter_list_min_h = 72;
 constexpr unit ux_assets_filter_list_max_h = 560;
 // Height reserved for panel header/padding + 3 top filter rows + summary + minimum tile grid.
 constexpr unit ux_assets_filter_base_reserve = 310;
+constexpr unit ux_assets_pick_banner_reserve = 46;
 // Height per collapsible filter section chrome: splitter + section header + search row + gaps.
 constexpr unit ux_assets_filter_sec_chrome = 52;
 constexpr size_t ux_assets_link_cap = 8;
@@ -110,6 +111,9 @@ struct ux_assets_preview_meta
 struct ux_assets
 {
     struct assets_db *db;
+    struct strbuf context;
+    enum asset_kind default_kind;
+    asset_id activated_asset;
     struct assets_query_opts query_opts;
     struct assets_query_res res;
     struct strbuf search_last;
@@ -129,9 +133,12 @@ struct ux_assets
     size_t menu_links_len;
 
     ui_node scan_row;
+    ui_node pick_banner;
     struct
     {
         struct ui_panel *panel;
+        struct ui_label pick_target, pick_sub;
+        struct ui_button pick_cancel, pick_apply;
         struct ui_input search;
         struct ui_button rescan, libs_btn;
         struct ui_button kinds[array_len(ux_assets_kind_btns)];
@@ -179,6 +186,15 @@ struct ux_assets
         uint32_t meta_gen;
         struct ux_assets_preview_meta meta;
     } preview;
+
+    struct
+    {
+        bool active;
+        asset_id initial_asset;
+        asset_id preview_asset;
+        enum ux_assets_pick_ev ev;
+        struct strbuf hover_tip;
+    } pick;
 
     struct
     {
@@ -239,6 +255,26 @@ static bool ux_assets_poll_db(struct ux_assets *ax)
     return false;
 }
 
+static const char *ux_assets_title_for_kind(enum asset_kind kind)
+{
+    switch (kind)
+    {
+    case asset_kind_object: { return "Assets \xc2\xb7 Objects"; }
+    case asset_kind_floor:  { return "Assets \xc2\xb7 Floors"; }
+    case asset_kind_path:   { return "Assets \xc2\xb7 Paths"; }
+    case asset_kind_wall:   { return "Assets \xc2\xb7 Walls"; }
+    case asset_kind_portal: { return "Assets \xc2\xb7 Portals"; }
+    case asset_kind_light:  { return "Assets \xc2\xb7 Lights"; }
+    default:                { return "Assets"; }
+    }
+}
+
+static void ux_assets_update_title(struct ux_assets *ax)
+{
+    if (ax->ui.panel)
+        ui_panel_set_title(ax->ui.panel, ui_str_c(ux_assets_title_for_kind(ax->query_opts.kind)));
+}
+
 static void ux_assets_sync_filter_widgets(struct ux_assets *ax)
 {
     for (size_t i = 0; i < array_len(ax->ui.kinds); ++i) {
@@ -247,6 +283,7 @@ static void ux_assets_sync_filter_widgets(struct ux_assets *ax)
     }
     ui_button_set_checked(&ax->ui.fav_only, ax->query_opts.favorites_only);
     ui_button_set_checked(&ax->ui.color_only, ax->query_opts.colorable_only);
+    ux_assets_update_title(ax);
 }
 
 
@@ -343,6 +380,23 @@ static const struct ux_assets_filter_spec ux_assets_tags_spec = {
 static void ux_assets_init_widgets(struct ux_assets *ax, struct ui_panel *panel)
 {
     ax->ui.panel = panel;
+    ax->ui.pick_target = ui_label(
+            .str = ui_str_buf_new(64), .variant = ui_label_header,
+            .id = "assets_pick_target");
+    ax->ui.pick_sub = ui_label(
+            .text = "Click to preview \xc2\xb7 Esc cancels",
+            .style = &ui_st.label.pick,
+            .id = "assets_pick_sub");
+    ax->ui.pick_cancel = ui_button(
+            .text = "Cancel", .variant = ui_btn_ghost,
+            .id = "assets_pick_cancel",
+            .tooltip = "Cancel and restore original",
+            .cmd = ux_cmd_pick_cancel);
+    ax->ui.pick_apply = ui_button(
+            .text = "Apply", .variant = ui_btn_primary,
+            .id = "assets_pick_apply",
+            .tooltip = "Apply previewed asset",
+            .cmd = ux_cmd_pick_apply);
     ax->ui.search = ui_input(
             .placeholder = "Search (#tag, @pack, -exclude)",
             .id = "assets_search",
@@ -412,6 +466,18 @@ static void ux_assets_build_layout(struct ux_assets *ax)
 {
     ui_layout_build(ax->ui.panel) {
         ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .h = ui_grow(1)) {
+            ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center,
+                   .pad = make_dim(ui_pad_ctrl.w, ui_gap_md),
+                   .bg = ui_st.pick.bg, .border = ui_st.pick.border_muted,
+                   .radius = ui_radius_ctrl,
+                   .hidden = true, .handle = &ax->pick_banner) {
+                ui_col(.w = ui_grow(1), .gap = 0) {
+                    ui_item(&ax->ui.pick_target, .w = ui_grow(1));
+                    ui_item(&ax->ui.pick_sub, .w = ui_grow(1));
+                }
+                ui_item(&ax->ui.pick_cancel);
+                ui_item(&ax->ui.pick_apply);
+            }
             ui_row(.gap = ui_gap_xs, .w = ui_grow(1), .align = ui_align_center) {
                 ui_item(&ax->ui.search, .w = ui_grow(1));
                 ui_item(&ax->ui.rescan);

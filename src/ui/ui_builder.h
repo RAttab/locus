@@ -15,6 +15,8 @@ struct ui_box_opts
     struct ui_len w, h;
     unit gap, gap_y;
     struct dim pad;
+    struct rgba bg, border;
+    float radius;
     enum ui_align align;
     bool hidden;
     ui_node *handle;

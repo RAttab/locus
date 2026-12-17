@@ -33,7 +33,7 @@ Before implementing `[design]` items:
 2. Present the design (or place extensive specs into a markdown artifact for section-by-section walkthrough) and **pause for human approval** before migrating call sites:
    - **Any design change re-opens the gate**: If the user modifies, questions, or simplifies any part of a design, update the spec artifact, summarize the delta, and **stop** — never start implementing or spawn implementation subagents in the same turn a spec change is introduced.
    - **Require an explicit go-ahead**: Only transition from `[design]` to implementation after a user reply whose sole intent is approval (e.g. `"approved"`, `"go ahead"`, `"start implementing"`), with no unresolved questions or new design changes attached.
-3. Once explicitly approved, replace the `[design]` entry in `docs/todo.md` with sequenced `[neon]` / `[hydrogen]` checkpoints.
+3. Once explicitly approved, replace the `[design]` entry in `docs/todo.md` with sequenced `[neon]` / `[hydrogen]` checkpoints and record the stage's settled architectural decisions, rejected alternatives, and tradeoffs in a new append-only ADR (`docs/adr/NNNN-<slug>.md`, linked from `docs/adr/index.md` and cross-referencing any earlier vision ADR it refines). (You may draft the ADR as `Proposed` alongside the design spec and flip its status to `Accepted` on explicit approval.)
 
 ### 3. Atomic Sub-Task Checkpoints
 Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
@@ -41,7 +41,7 @@ Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
 2. Write/update silent, deterministic tests (load `new-test` when adding suites or fuzz cases; load `ui-capture` for visual UI/render changes).
 3. **Mutation verify**: temporarily inject a defect into the code under test, confirm the tests fail with clear diagnostics, and revert (`git checkout -- <file>`).
 4. Clean stray core dumps (`rm -f core.*`), run a quick structural check on modified files (`<= ~60L` functions, nesting `<= 3`, no duplicated loops/predicates across sibling `.c` files—especially after `debug`/AFL hardening fixes), and run verification: for localized checkpoints, scope to affected module(s) (`make test-<mod> san-<mod> valgrind-<mod>` plus `cmds-check` / `shaders` if relevant, or `make TEST="<mods>" check`); run full `make check` for cross-cutting checkpoints or before entering Step 4. On heavy algorithmic `[design]` checkpoints, optionally run a scoped Track-A `pro` check right after the checkpoint lands so deep numeric/invariant edge cases are caught before later checkpoints build on top of it.
-5. Remove completed items from `docs/todo.md` (delete the stage section once empty) and update affected docs/skills via `sync-docs`.
+5. Remove completed items from `docs/todo.md` (delete the stage section once empty) and update affected docs/skills via `sync-docs` (keeping the stage's `docs/adr/NNNN-*.md` accurate if implementation materially revised any settled decision).
 6. Create an **atomic commit** on `<stage>` prefixed with `<Stage>: ...`.
 
 ### 4. Parallel `pro` Pre-Gate Audits

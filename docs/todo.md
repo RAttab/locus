@@ -18,36 +18,45 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Workspace — Chrome, Editor Canvas & Structure Drawers
+## Refactor — UX Boilerplate Reduction & Module Organization
 
-- **`[design]` Editor chrome, overlay drawers & `cmds.toml` scopes (`ux` / `ui`)**:
-  - Spec the [`docs/ux.md`](ux.md) workspace layout: replace top
-    [`src/ux/ux_toolbar.c`](../src/ux/ux_toolbar.c) with the `38px` 1-col left
-    icon rail + Locus `≡` menu, full-height overlay `ux_slot_left` /
-    `ux_slot_right` drawers (no canvas reflow), `24px` bottom `ux_view_status`
-    bar, OS titlebar filename + `*` indicator, and [`src/ux/cmds.toml`](../src/ux/cmds.toml)
-    tool/mode scopes and passive `hint` commands.
-- **`[neon]` Editor canvas view & viewport overlays (`ux/editor`)**:
-  - Implement `ux_view_editor` in `ux_slot_back`: pan (`Space+Left-Drag` and
-    `Right-Drag > 4px` threshold—no middle-click), zoom-to-cursor
-    (`Ctrl+Wheel` / bare `Wheel` in nav tools), square/hex grid overlay,
-    `[0..W]×[0..H]` frame with soft overhanging art, per-level floor background
-    with optional blurred lower-level underlay, ruler, coord-on-cursor readout,
-    and active-layer/tool highlight mode.
-- **`[neon]` Left icon rail, status bar & auto-filtered Assets drawer (`ux`)**:
-  - Build `ux_rail` (Locus menu + 9 tool icons + 4 bottom drawers),
-    `ux_view_status` (Level & Layer quick popovers with eye/lock toggles, live
-    `ui_cmd` hint strip, mono grid coords, 6 toggles, zoom switcher), overlay
-    slot geometry, and active-tool `ux_assets` kind auto-filtering.
-- **`[neon]` Map, Scene & History drawers (`ux/editor`, `ux/scene`, `ux/history`)**:
-  - Implement **Map & Grid (`M`)** (4-edge expand/crop, `GridPPI`, cell scale
-    & unit `ft`/`m`/`mi`/`km`/`cells` with global default in
-    `~/.locus/locus.cfg`, physical cell size `1.0"` / `0.5"` / custom, grid
-    style, snap), **Unified Scene (`Y`)** (Levels + background picker +
-    filterable Layers/Outliner `ui_tree` + virtual `Areas` group + Default
-    Layers & unit preferences modal), and **History (`H`)** (branching undo
-    tree + bookmarks) with `test/ux_test.c` and `1x`/`2x` headless capture
-    scripts.
+- **`[design]` Audit `src/ux/` boilerplate & future module split (`ui` / `ux`)**:
+  - Review [`src/ux.md`](../src/ux.md) and all views under `src/ux/` (panel
+    scaffolding, modal/popover wiring, input/dropdown/slider sync, anonymous
+    sub-struct widget grouping, layout builders, element lookup, and shared
+    drawer patterns) to identify repetitive boilerplate and propose concrete,
+    high-leverage helpers or `ui` primitives with tradeoff analysis.
+  - Evaluate `src/ux/` folder layout and splitting `ux` into multiple unity
+    modules to keep compile times and module DAG boundaries clean as UX code
+    scales past the rest of the codebase combined (`Curves`, `Areas`, `Brush`,
+    `Props`, `Lighting`, `Persist`). In particular, evaluate separating the four
+    responsibilities currently bundled in `src/ux/editor/` into a clean DAG:
+    1. **Session / workspace state** (headless active `map`, `hist_tree`,
+       undoable commands, persisted presets/default layers, active tool, status
+       flags, `bg_pick` audition state);
+    2. **Shell / chrome orchestration** (generic `ux` slot/view host, `rail`,
+       `status`, `cmds`, `script`, shared widgets, drawer/tool/pick
+       coordination);
+    3. **Standalone drawers & modals** (extract `new_map/` and `prefs/` out of
+       `editor/` as siblings of `map/`, `scene/`, `history/`, `assets/`,
+       `shortcuts/` depending only on session + `ui`);
+    4. **Canvas / tools** (camera, GPU map/blur renderer, and future tool
+       sub-folders compiling independently of drawers/modals).
+  - Audit and decouple host-to-view back-references between `src/ux/ux.c` and
+    `editor` (`ux_editor_open_new_map`, `ux_editor_open_prefs`,
+    `ux_editor_toggle_assets_drawer`, default `ux_view_editor` in `ux_reset`,
+    and slot/drawer lifecycle observation vs. view `close`/slot hooks so
+    splitting `editor` out of `ux` avoids circular dependencies, re-entrant
+    mute flags, and modal/same-burst reconciliation edge cases).
+  - Design a common map/session-to-UI sync mechanism (e.g. typed change
+    notifications / dirty flags or view subscriptions instead of every UX view
+    repeatedly calling bespoke `*_sync()` functions on coarse generation
+    counters in `show`/`event`/`layout`), so views react cleanly to specific
+    domain changes (grid, levels, layers, history, tool/viewport state).
+- **`[neon]` Apply approved UX simplifications & module split (`ui` / `ux`)**:
+  - Implement the approved helpers, folder/module split (`Makefile`, umbrella
+    headers/TUs, tests, and docs), and refactors across `src/ui/` and `src/ux/`,
+    keeping `make check` green.
 
 ---
 
@@ -69,10 +78,13 @@ the stage section when empty). Tasks are tagged by execution tier (see
     `left`/`center`/`right` alignment, independent `none`/`fade`/`triangle`
     endings) with live draw preview and Left Drawer inspector.
 - **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `ux/editor`)**:
-  - Persist Top-down vs. Perspective default wall flags in `assets.cfg`;
-    implement direct walls (`wall` assets, thickness, side flip, Infinite vs.
-    Layer height, `Opaque`/`Translucent`/`None` light modes, automatic
-    `asset_link_wall_end` endpoint caps, miter-limit beveling on sharp turns).
+  - Persist Top-down vs. Perspective default wall flags in `assets.cfg`; hide
+    `asset_flag_wall_end` companion assets from the Assets browser query/grid
+    (consuming them automatically via `asset_link_wall_end` so wall end caps do
+    not clutter the wall list); implement direct walls (`wall` assets,
+    thickness, side flip, Infinite vs. Layer height, `Opaque`/`Translucent`/
+    `None` light modes, automatic `asset_link_wall_end` endpoint caps,
+    miter-limit beveling on sharp turns).
 - **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `ux/editor`)**:
   - Implement `portal`-filtered placement snapping onto standalone and Area
     walls with live non-destructive geometry & shadow-occluder splitting (heals
@@ -108,7 +120,9 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Spec per-layer sparse/tiled `R8` alpha masks (`16–32 px/grid-cell`), GPU
     mask texture lifecycle and world-tiled floor shader compositing, dab
     accumulation (Radius, Softness, Strength, Noise Edge, Erase, Smooth),
-    coalesced undo tile deltas, and lossless WebP encoding.
+    coalesced undo tile deltas (self-inverse XOR `dst[i] ^= delta[i]` +
+    zero-run RLE to keep sparse stroke deltas compact in RAM), and lossless
+    WebP encoding.
 - **`[neon]` Terrain-mask shader & painting engine (`engine`, `map/brush`)**:
   - Add GLSL 450 masked-floor compositing shader (`make shaders`), GPU mask
     upload/sub-rect updates, and `src/map/brush.{h,c}` stroke/erase/smooth
@@ -199,6 +213,16 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Backlog
 
+- **Icons for remaining keyboard and mouse shortcuts & hints (`res/icons`, `ui`, `ux`)**:
+  Extend the build-time `{<icon>}` / `{<icon>:<text>}` hint tokens and icon/keycap
+  badges (already active in status bar Live Hints via
+  [`src/ux/cmds.toml`](../src/ux/cmds.toml) →
+  [`scripts/update-cmds.py`](../scripts/update-cmds.py) →
+  [`src/ux/status/hints.c`](../src/ux/status/hints.c)) across the `?` shortcut
+  reference modal ([`src/ux/ux_shortcuts.c`](../src/ux/ux_shortcuts.c)), menus
+  ([`src/ui/ui_menu.c`](../src/ui/ui_menu.c)), and tooltips
+  ([`src/ui/ui_tooltip.c`](../src/ui/ui_tooltip.c)), adding any remaining mouse
+  and key icons to [`res/icons/manifest.toml`](../res/icons/manifest.toml).
 - **VTT export (`map/export`)**: Export Universal VTT (`.dd2vtt`) and
   FoundryVTT packages carrying rendered map images alongside wall occluders,
   portals, light sources, and grid metadata.

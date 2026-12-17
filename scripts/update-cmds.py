@@ -117,6 +117,46 @@ class Shortcut:
         return not self.key and self.mods == 0
 
 
+HINT_BARE_ICON_WORDS: dict[str, str] = {
+    "click": "{mouse_left}",
+    "drag": "{mouse_left:Drag}",
+    "left drag": "{mouse_left:Drag}",
+    "left-drag": "{mouse_left:Drag}",
+    "right-click": "{mouse_right}",
+    "right click": "{mouse_right}",
+    "right-drag": "{mouse_right:Drag}",
+    "right drag": "{mouse_right:Drag}",
+    "dblclick": "{mouse_left:2×}",
+    "dbl-click": "{mouse_left:2×}",
+    "wheel": "{mouse_wheel}",
+    "enter": "{key_enter}",
+    "return": "{key_enter}",
+    "space": "{key_space}",
+    "shift": "{key_shift}",
+    "arrows": "{key_arrows}",
+}
+
+HINT_ICON_PLAIN: dict[str, str] = {
+    "key_space": "Space",
+    "key_shift": "Shift",
+    "key_enter": "Enter",
+    "key_arrows": "Arrows",
+}
+
+
+@dataclass(frozen=True)
+class HintTok:
+    kind: str  # "keycap" | "mouse" | "plus" | "slash"
+    icon: str  # "nil" or icon name in res/icons/manifest.toml
+    text: str
+
+
+@dataclass(frozen=True)
+class HintItem:
+    toks: tuple[HintTok, ...]
+    action: str
+
+
 @dataclass(frozen=True)
 class CmdSpec:
     name: str
@@ -130,6 +170,7 @@ class CmdSpec:
     icon: str
     shortcut: Shortcut
     hint: str
+    hint_items: tuple[HintItem, ...] = ()
 
 
 def die(msg: str) -> None:
@@ -396,24 +437,179 @@ def parse_scopes(raw_scopes: object, valid_views: set[str]) -> list[ScopeSpec]:
     return sorted_scopes
 
 
+def _hint_find_top_level(s: str, needle: str, ctx: str) -> int:
+    depth = 0
+    for i, ch in enumerate(s):
+        if ch == "{":
+            if depth > 0:
+                die(f"{ctx}: nested '{{' in hint '{s}'")
+            depth = 1
+        elif ch == "}":
+            if depth == 0:
+                die(f"{ctx}: unmatched '}}' in hint '{s}'")
+            depth = 0
+        elif depth == 0 and ch == needle:
+            return i
+    if depth != 0:
+        die(f"{ctx}: unclosed '{{' in hint '{s}'")
+    return -1
+
+
+def _hint_parse_atom(atom: str, valid_icons: set[str] | None, ctx: str) -> HintTok:
+    if atom.startswith("{"):
+        if not atom.endswith("}") or "{" in atom[1:-1] or "}" in atom[1:-1]:
+            die(f"{ctx}: malformed icon macro '{atom}' (expected '{{icon}}' or '{{icon:text}}')")
+        inner = atom[1:-1]
+        if ":" in inner:
+            icon, suffix = inner.split(":", 1)
+            if not suffix:
+                die(f"{ctx}: empty suffix in icon macro '{atom}'")
+        else:
+            icon, suffix = inner, ""
+        if not SNAKE_RE.match(icon) or icon in ("nil", "len"):
+            die(f"{ctx}: invalid icon name '{icon}' in hint macro '{atom}'")
+        if valid_icons is not None and icon not in valid_icons:
+            die(f"{ctx}: hint icon '{icon}' is not defined in res/icons/manifest.toml")
+        kind = "mouse" if icon.startswith("mouse_") else "keycap"
+        return HintTok(kind=kind, icon=icon, text=suffix)
+
+    if "{" in atom or "}" in atom:
+        die(f"{ctx}: malformed braces in hint token '{atom}'")
+    suggestion = HINT_BARE_ICON_WORDS.get(atom.lower())
+    if suggestion:
+        die(f"{ctx}: bare hint word '{atom}' must use explicit icon macro '{suggestion}'")
+    return HintTok(kind="keycap", icon="nil", text=atom)
+
+
+def _hint_tokenize_keys(keys: str, valid_icons: set[str] | None, ctx: str) -> tuple[HintTok, ...]:
+    toks: list[HintTok] = []
+    depth = 0
+    start = 0
+    expect_atom = True
+
+    for i in range(len(keys) + 1):
+        ch = keys[i] if i < len(keys) else ""
+        if ch == "{":
+            if depth > 0:
+                die(f"{ctx}: nested '{{' in hint keys '{keys}'")
+            depth = 1
+            continue
+        if ch == "}":
+            if depth == 0:
+                die(f"{ctx}: unmatched '}}' in hint keys '{keys}'")
+            depth = 0
+            continue
+        if i < len(keys) and (depth > 0 or ch not in ("+", "/")):
+            continue
+
+        atom = keys[start:i].strip()
+        if not atom:
+            die(f"{ctx}: empty token in hint keys '{keys}'")
+        toks.append(_hint_parse_atom(atom, valid_icons, ctx))
+        expect_atom = False
+
+        if ch == "+":
+            toks.append(HintTok(kind="plus", icon="nil", text=""))
+            expect_atom = True
+        elif ch == "/":
+            toks.append(HintTok(kind="slash", icon="nil", text=""))
+            expect_atom = True
+        start = i + 1
+
+    if depth != 0:
+        die(f"{ctx}: unclosed '{{' in hint keys '{keys}'")
+    if expect_atom or not toks:
+        die(f"{ctx}: trailing operator or empty hint keys '{keys}'")
+    return tuple(toks)
+
+
+def _hint_tok_plain(tok: HintTok) -> str:
+    if tok.kind == "plus":
+        return "+"
+    if tok.kind == "slash":
+        return " / "
+    if tok.icon == "nil":
+        return tok.text
+    if tok.icon == "mouse_left":
+        if not tok.text:
+            return "Click"
+        if tok.text == "Drag":
+            return "Left-Drag"
+        if tok.text == "2×":
+            return "Dbl-Click"
+        return f"Left-{tok.text}"
+    if tok.icon == "mouse_right":
+        if not tok.text:
+            return "Right-Click"
+        return f"Right-{tok.text}"
+    if tok.icon == "mouse_wheel":
+        return f"Wheel {tok.text}" if tok.text else "Wheel"
+    if tok.icon in HINT_ICON_PLAIN:
+        base = HINT_ICON_PLAIN[tok.icon]
+        return f"{base} {tok.text}" if tok.text else base
+    return tok.text if tok.text else tok.icon
+
+
+def parse_hint(
+    raw_hint: str, label: str, valid_icons: set[str] | None, ctx: str
+) -> tuple[str, tuple[HintItem, ...]]:
+    items: list[HintItem] = []
+    plain_parts: list[str] = []
+
+    for seg in raw_hint.split("·"):
+        seg = seg.strip()
+        if not seg:
+            die(f"{ctx}: empty segment in hint '{raw_hint}'")
+        colon = _hint_find_top_level(seg, ":", ctx)
+        if colon >= 0:
+            keys_raw = seg[:colon].strip()
+            action = seg[colon + 1 :].strip()
+            if not keys_raw or not action:
+                die(f"{ctx}: malformed 'keys: action' segment '{seg}' in hint")
+            if "{" in action or "}" in action:
+                die(f"{ctx}: braces are not allowed in hint action '{action}'")
+            has_explicit_action = True
+        else:
+            keys_raw = seg
+            action = label
+            has_explicit_action = False
+
+        toks = _hint_tokenize_keys(keys_raw, valid_icons, ctx)
+        items.append(HintItem(toks=toks, action=action))
+        keys_plain = "".join(_hint_tok_plain(t) for t in toks)
+        plain_parts.append(f"{keys_plain}: {action}" if has_explicit_action else keys_plain)
+
+    if not items:
+        die(f"{ctx}: hint '{raw_hint}' defines no items")
+    plain = _check_str_bounds(" · ".join(plain_parts), f"{ctx}.hint")
+    return plain, tuple(items)
+
+
 def _parse_cmd_shortcut(
-    raw: dict, kind: str, fixed: bool, repeat: bool, ctx: str
-) -> tuple[Shortcut, str, str]:
+    raw: dict,
+    kind: str,
+    fixed: bool,
+    repeat: bool,
+    label: str,
+    valid_icons: set[str] | None,
+    ctx: str,
+) -> tuple[Shortcut, str, tuple[HintItem, ...], str]:
     sc_raw = _optional_str(raw, "shortcut", "", ctx)
-    hint = _optional_str(raw, "hint", "", ctx)
+    hint_raw = _optional_str(raw, "hint", "", ctx)
     if kind == "hint":
-        if not hint:
+        if not hint_raw:
             die(f"{ctx}: kind='hint' requires a non-empty 'hint'")
         if sc_raw:
             die(f"{ctx}: kind='hint' must not specify a 'shortcut'")
         if fixed or repeat:
             die(f"{ctx}: kind='hint' cannot set 'fixed' or 'repeat'")
-        return Shortcut("", 0), hint, ""
+        hint_plain, hint_items = parse_hint(hint_raw, label, valid_icons, ctx)
+        return Shortcut("", 0), hint_plain, hint_items, ""
 
-    if hint:
+    if hint_raw:
         die(f"{ctx}: only kind='hint' may specify a 'hint'")
     sc = shortcut_parse(sc_raw, ctx) if sc_raw else Shortcut("", 0)
-    return sc, "", sc_raw
+    return sc, "", (), sc_raw
 
 
 def _parse_cmd(
@@ -461,7 +657,9 @@ def _parse_cmd(
     if icon != "nil" and valid_icons is not None and icon not in valid_icons:
         die(f"{ctx}.icon '{icon}' is not defined in res/icons/manifest.toml")
 
-    sc, hint, sc_raw = _parse_cmd_shortcut(raw, kind, fixed, repeat, ctx)
+    sc, hint, hint_items, sc_raw = _parse_cmd_shortcut(
+        raw, kind, fixed, repeat, label, valid_icons, ctx
+    )
     if not sc.is_nil:
         sc_key = (scope_spec.name, sc.key, sc.mods)
         if sc_key in seen_shortcuts:
@@ -474,6 +672,7 @@ def _parse_cmd(
     return CmdSpec(
         name=name, slug=slug, label=label, category=category, scope=scope_spec.name,
         kind=kind, fixed=fixed, repeat=repeat, icon=icon, shortcut=sc, hint=hint,
+        hint_items=hint_items,
     )
 
 
@@ -623,6 +822,40 @@ def render_header(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
         "static_assert(sizeof(enum ux_cmd_id) == 4);",
         "static_assert(ux_cmd_nil == ui_cmd_nil);",
         "",
+        "",
+        "// -----------------------------------------------------------------------------",
+        "// hints",
+        "// -----------------------------------------------------------------------------",
+        "",
+        "enum ux_hint_tok_kind : uint8_t",
+        "{",
+        "    ux_hint_tok_keycap = 0,",
+        "    ux_hint_tok_mouse,",
+        "    ux_hint_tok_plus,",
+        "    ux_hint_tok_slash,",
+        "};",
+        "static_assert(sizeof(enum ux_hint_tok_kind) == 1);",
+        "",
+        "struct ux_hint_tok",
+        "{",
+        "    enum ux_hint_tok_kind kind;",
+        "    enum icon_id icon;",
+        "    struct str text;",
+        "};",
+        "",
+        "struct ux_hint_item_spec",
+        "{",
+        "    uint16_t tok_off;",
+        "    uint16_t tok_len;",
+        "    struct str action;",
+        "};",
+        "",
+        "struct ux_hint_span",
+        "{",
+        "    uint16_t item_off;",
+        "    uint16_t item_len;",
+        "};",
+        "",
     ]
     return "\n".join(lines)
 
@@ -687,6 +920,37 @@ def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
             "    },",
         ]
 
+    lines += ["};", ""]
+
+    all_toks: list[HintTok] = []
+    all_items: list[tuple[int, int, str]] = []
+    cmd_spans: list[tuple[str, int, int]] = []
+    for c in cmds:
+        if not c.hint_items:
+            continue
+        item_off = len(all_items)
+        for item in c.hint_items:
+            tok_off = len(all_toks)
+            all_toks.extend(item.toks)
+            all_items.append((tok_off, len(item.toks), item.action))
+        cmd_spans.append((c.slug, item_off, len(c.hint_items)))
+
+    lines += ["static const struct ux_hint_tok ux_builtin_hint_toks[] = {"]
+    for tok in all_toks:
+        fields = [f".kind = ux_hint_tok_{tok.kind}"]
+        if tok.icon != "nil":
+            fields.append(f".icon = icon_{tok.icon}")
+        if tok.text:
+            fields.append(f".text = {c_str_lit(tok.text)}")
+        lines.append(f"    {{ {', '.join(fields)} }},")
+    lines += ["};", "", "static const struct ux_hint_item_spec ux_builtin_hint_items[] = {"]
+    for tok_off, tok_len, action in all_items:
+        lines.append(
+            f"    {{ .tok_off = {tok_off}, .tok_len = {tok_len}, .action = {c_str_lit(action)} }},"
+        )
+    lines += ["};", "", "static const struct ux_hint_span ux_builtin_hint_spans[ux_cmd_builtin_len] = {"]
+    for slug, item_off, item_len in cmd_spans:
+        lines.append(f"    [ux_cmd_{slug}] = {{ .item_off = {item_off}, .item_len = {item_len} }},")
     lines += ["};", ""]
     return "\n".join(lines)
 

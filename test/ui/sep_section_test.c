@@ -20,14 +20,18 @@ static void t_sep_section_sep_auto_orient(void)
     struct ui_sep s_grid = ui_sep();
     struct ui_sep s_forced_h = ui_sep(.orient = ui_sep_hori, .thickness = 2, .inset = 4);
     struct ui_sep s_forced_v = ui_sep(.orient = ui_sep_vert, .thickness = 3, .inset = 2);
+    struct ui_sep s_sec = ui_sep_section();
+    struct ui_sep s_pad_v = ui_sep(.orient = ui_sep_vert, .thickness = 2, .pad = 5);
 
     ui_layout_build_tree(&tree) {
         ui_col(.align = ui_align_stretch, .gap = 4) {
             ui_item(&s_col);
+            ui_item(&s_sec);
             ui_item(&s_forced_v);
             ui_row(.align = ui_align_stretch, .h = ui_px(40), .gap = 4) {
                 ui_item(&s_row);
                 ui_item(&s_forced_h);
+                ui_item(&s_pad_v);
             }
             ui_grid(2, .align = ui_align_stretch, .cols = { ui_grow(1), ui_grow(1) }) {
                 ui_item(&s_grid, .col_span = 2);
@@ -44,9 +48,18 @@ static void t_sep_section_sep_auto_orient(void)
     expect_eq(s_col.w.w, 200);
     expect_eq(s_col.w.h, 1);
 
+    // Section separator adds cross-axis padding (thickness + 2 * section_pad).
+    expect_eq(s_sec.pad, ui_st.sep.section_pad);
+    expect_eq(s_sec.w.w, 200);
+    expect_eq(s_sec.w.h, ui_st.sep.thickness + ui_st.sep.section_pad * 2);
+
     // Auto in ui_row -> vertical hairline spanning row height.
     expect_eq(s_row.w.w, 1);
     expect_eq(s_row.w.h, 40);
+
+    // Vertical separator with custom cross-axis pad.
+    expect_eq(s_pad_v.w.w, 2 + 5 * 2);
+    expect_eq(s_pad_v.w.h, 40);
 
     // Auto in ui_grid -> horizontal hairline spanning grid width.
     expect_eq(s_grid.w.w, 200);
@@ -59,6 +72,24 @@ static void t_sep_section_sep_auto_orient(void)
     expect_eq(mv.h, 1);
     expect_eq(mh.w, 1);
     expect_eq(mh.h, 2);
+
+    // Degenerate bounds and extreme values must not overflow or fail render flush.
+    struct ui_sep s_deg = ui_sep(.orient = ui_sep_hori, .thickness = 4, .inset = 20, .pad = 0);
+    s_deg.w.r = make_rect(0, 0, 10, 2);
+    ui_sep_render(&s_deg);
+    s_deg.inset = 0;
+    ui_sep_render(&s_deg);
+    s_deg.w.r = make_rect(0, 0, 0, 0);
+    ui_sep_render(&s_deg);
+    s_deg.inset = INT64_MAX;
+    s_deg.w.r = make_rect(0, 0, 20, 20);
+    ui_sep_render(&s_deg);
+    struct ui_sep s_ovf = ui_sep(.orient = ui_sep_vert, .thickness = 2, .pad = INT64_MAX);
+    struct dim m_ovf = s_ovf.w.ops->measure(&s_ovf.w, make_dim(200, 200));
+    expect_eq(m_ovf.w, INT64_MAX);
+    ui_test_check_render_flush(test_loc_here());
+    ui_sep_free(&s_deg);
+    ui_sep_free(&s_ovf);
 
     ui_layout_free_widgets(&tree);
     ui_layout_tree_free(&tree);

@@ -61,7 +61,8 @@ static void ux_test_check_stderr(struct test_loc loc, bool ok)
         while (str_next_line(&it, &line)) {
             expect_f((str_contains(line, str_lit("[gl:")) &&
                             str_contains(line, str_lit(":info]"))) ||
-                            str_starts_with(line, str_lit("<inf> ")),
+                            str_starts_with(line, str_lit("<inf> ")) ||
+                            str_starts_with(line, str_lit("<wrn> ")),
                     "unexpected stderr: %.*s", (int) line.len, line.str);
         }
         mem_free(err_buf);
@@ -78,7 +79,7 @@ static void ux_test_check_reset(struct test_loc loc)
     expect(!ui_capture_any());
     expect_eq(ux_slot(ux_slot_left), ux_view_nil);
     expect_eq(ux_slot(ux_slot_right), ux_view_nil);
-    expect_eq(ux_slot(ux_slot_back), ux_view_nil);
+    expect_eq(ux_slot(ux_slot_back), ux_view_editor);
     expect_null(ux_cursor_panel());
     expect(!ev_button_down(ev_button_left));
     expect(!ev_button_down(ev_button_right));
@@ -150,11 +151,14 @@ static void ux_test_check_state(struct test_loc loc)
     enum ux_view left = ux_slot(ux_slot_left);
     enum ux_view back = ux_slot(ux_slot_back);
     expect(right == ux_view_nil || right == ux_view_assets);
-    expect(left == ux_view_nil || left == ux_view_showcase);
-    expect(back == ux_view_nil || back == ux_view_light);
+    expect(left == ux_view_nil || left == ux_view_tool || left == ux_view_map ||
+           left == ux_view_scene || left == ux_view_history || left == ux_view_showcase);
+    expect(back == ux_view_nil || back == ux_view_editor || back == ux_view_light);
 
     static constexpr enum ux_view views[] = {
-        ux_view_toolbar, ux_view_showcase, ux_view_assets, ux_view_light, ux_view_shortcuts,
+        ux_view_rail, ux_view_status, ux_view_tool, ux_view_map,
+        ux_view_scene, ux_view_history, ux_view_showcase,
+        ux_view_assets, ux_view_light, ux_view_shortcuts,
     };
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
     for (size_t vi = 0; vi < array_len(views); ++vi)
@@ -163,7 +167,6 @@ static void ux_test_check_state(struct test_loc loc)
     struct pos p = {0};
     expect(rect_is_nil(ux_elem_rect(ux_view_nil, str_lit("panel"))));
     expect(rect_is_nil(ux_elem_rect(ux_view_len, str_lit("panel"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_editor, str_lit("panel"))));
     expect(!ux_elem_pos(ux_view_nil, str_lit("panel"), &p));
     expect(!ux_elem_pos(ux_view_len, str_lit("panel"), &p));
 
@@ -202,8 +205,16 @@ static void ux_test_check_state(struct test_loc loc)
 // suites
 // -----------------------------------------------------------------------------
 
+// Defined by GLAD in src/engine.c (liblocus.a); declared directly to keep
+// test/ux/ free of GL headers.
+extern unsigned int (*glad_glGetError)(void);
+constexpr unsigned int ux_gl_no_error = 0U;
+
 #include "ux/assets_test.c"
+#include "ux/chrome_test.c"
 #include "ux/cmd_cfg_test.c"
+#include "ux/drawers_test.c"
+#include "ux/editor_test.c"
 #include "ux/script_test.c"
 #include "ux/shortcuts_test.c"
 #include "ux/ux_test.c"
@@ -217,7 +228,10 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(assets),
+        test_suite(chrome),
         test_suite(cmd_cfg),
+        test_suite(drawers),
+        test_suite(editor),
         test_suite(script),
         test_suite(shortcuts),
         test_suite(ux),

@@ -1291,6 +1291,108 @@ static void t_layout_grow_mixed_min_max_clamp(void)
     ui_test_end();
 }
 
+static void t_layout_node_set_gap(void)
+{
+    ui_test_begin();
+
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+
+    struct ui_widget a = make_ui_widget(make_dim(50, 20));
+    struct ui_widget b = make_ui_widget(make_dim(50, 20));
+    struct ui_widget c = make_ui_widget(make_dim(30, 15));
+    struct ui_widget d = make_ui_widget(make_dim(30, 15));
+    ui_node row = ui_node_nil;
+    ui_node col = ui_node_nil;
+
+    ui_layout_build_tree(&tree) {
+        ui_col(.gap = 4, .handle = &col) {
+            ui_row(.gap = 4, .handle = &row) {
+                ui_item(&a);
+                ui_item(&b);
+            }
+            ui_item(&c);
+            ui_item(&d);
+        }
+    }
+
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 200));
+    expect(!tree.dirty);
+    expect_eq(b.r.x, 54);
+    expect_eq(c.r.y, 24);
+    expect_eq(d.r.y, 43);
+
+    // Null/nil guards are harmless no-ops.
+    ui_node_set_gap(nullptr, row, 12);
+    ui_node_set_gap(&tree, ui_node_nil, 12);
+
+    ui_node_set_gap(&tree, row, 16);
+    expect(tree.dirty);
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 200));
+    expect(!tree.dirty);
+    expect_eq(b.r.x, 66);
+
+    ui_node_set_gap(&tree, col, 12);
+    expect(tree.dirty);
+    ui_layout_solve(&tree, make_rect(0, 0, 300, 200));
+    expect(!tree.dirty);
+    expect_eq(c.r.y, 32);
+    expect_eq(d.r.y, 59);
+
+    ui_layout_tree_free(&tree);
+    ui_test_end();
+}
+
+static void t_layout_box_bg_and_border_render(void)
+{
+    constexpr struct dim vp = { 120, 80 };
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp,
+        .no_msaa = true,
+    })));
+
+    struct ui_layout_tree tree = {0};
+    ui_layout_tree_init(&tree, nullptr);
+    struct ui_label lbl = ui_label(.text = "Pick");
+    ui_node box = ui_node_nil;
+
+    ui_layout_build_tree(&tree) {
+        ui_col(.handle = &box, .pad = make_dim(8, 8),
+                .bg = ui_st.pick.bg, .border = ui_st.pick.border, .radius = 0) {
+            ui_item(&lbl, .h = ui_px(20));
+        }
+    }
+
+    struct rect area = make_rect(10, 10, 100, 60);
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = vp,
+    });
+    require_not_null(rt);
+
+    render_target_begin(rt, make_rgba(12, 14, 18, 255));
+    render_layer_push(1);
+    ui_layout_render(&tree, area);
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    render_target_free(rt);
+    require(!image_is_nil(img));
+
+    // Top border pixel at (60, 10) matches pick.border; interior pixel (14, 42) blends pick.bg over clear.
+    struct rgba bpx = img.px[10 * img.w + 60];
+    struct rgba ipx = img.px[42 * img.w + 14];
+    struct rgba opx = img.px[2 * img.w + 2];
+    expect_le(abs((int) bpx.r - (int) ui_st.pick.border.r), 4);
+    expect_le(abs((int) bpx.g - (int) ui_st.pick.border.g), 4);
+    expect_le(abs((int) bpx.b - (int) ui_st.pick.border.b), 4);
+    expect_gt(ipx.r, opx.r + 4);
+
+    ui_label_free(&lbl);
+    ui_layout_tree_free(&tree);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1304,5 +1406,7 @@ static const struct test_case layout_tests[] = {
     test_case(layout_rebuild_detach_and_non_finite),
     test_case(layout_builder_early_exit),
     test_case(layout_grow_mixed_min_max_clamp),
+    test_case(layout_node_set_gap),
+    test_case(layout_box_bg_and_border_render),
     test_fuzz_case(layout_fuzz),
 };

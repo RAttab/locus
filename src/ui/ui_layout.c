@@ -135,6 +135,14 @@ void ui_node_set_h(struct ui_layout_tree *tree, ui_node ix, struct ui_len h)
     tree->dirty = true;
 }
 
+void ui_node_set_gap(struct ui_layout_tree *tree, ui_node ix, unit gap)
+{
+    if (!tree || ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+    tree->nodes.v[ix].box.gap = gap;
+    tree->dirty = true;
+}
+
 bool ui_node_parent_kind(
         const struct ui_layout_tree *tree, ui_node ix, enum ui_node_kind *out)
 {
@@ -227,6 +235,19 @@ static void ui_layout_render_node(const struct ui_layout_tree *tree, ui_node ix)
         return;
     }
 
+    bool has_bg = !rgba_is_nil(n->box.bg) || !rgba_is_nil(n->box.border);
+    bool pushed = false;
+    if (has_bg && n->out.rect.w > 0 && n->out.rect.h > 0) {
+        render_layer l = render_layer_push(1);
+        render_rect(l, n->out.rect, (struct render_rect_opts) {
+            .fill = n->box.bg,
+            .stroke = n->box.border,
+            .stroke_width = rgba_is_nil(n->box.border) ? 0.0f : 1.0f,
+            .radius = n->box.radius,
+        });
+        pushed = true;
+    }
+
     if (n->ref.scroll) render_clip_push(ui_scroll_viewport(n->ref.scroll));
 
     ui_node_foreach_child(tree, n, c) {
@@ -237,6 +258,8 @@ static void ui_layout_render_node(const struct ui_layout_tree *tree, ui_node ix)
         render_clip_pop();
         ui_scroll_render(n->ref.scroll);
     }
+
+    if (pushed) render_layer_pop();
 }
 
 void ui_layout_render(struct ui_layout_tree *tree, struct rect area)

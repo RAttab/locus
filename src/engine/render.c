@@ -98,6 +98,14 @@ struct render_xform
     double sx, sy, s;
 };
 
+struct render_blur_locs
+{
+    GLuint prog;
+    GLint u_inv_dst;
+    GLint u_dir_step;
+    GLint u_radius;
+};
+
 static_assert(sizeof(GLuint) == sizeof(uint32_t));
 
 static struct
@@ -109,6 +117,8 @@ static struct
 
         GLuint mesh_vao, mesh_vbo, mesh_ebo;
         size_t mesh_vbo_cap, mesh_ebo_cap;
+
+        struct render_blur_locs blur;
     } gl;
 
     struct mesh scratch;

@@ -248,6 +248,39 @@ ui_cmd_t ui_cmd_poll_scope(ui_scope_t scope)
     return id;
 }
 
+static bool ui_cmd_list_contains(const ui_cmd_t *ids, size_t len, ui_cmd_t id)
+{
+    for (size_t i = 0; i < len; ++i) {
+        if (ids[i] == id) return true;
+    }
+    return false;
+}
+
+size_t ui_cmd_active_hints(ui_cmd_t *out, size_t cap)
+{
+    assert(out || !cap);
+    if (!ui_cmd.init || !cap) return 0;
+
+    ui_scope_t stack[ui_scope_stack_cap] = {0};
+    size_t stack_len = ui_scope_active_stack(stack, array_len(stack));
+    size_t written = 0;
+
+    for (size_t si = stack_len; si > 0 && written < cap; --si) {
+        ui_scope_t scope = stack[si - 1];
+        const struct ui_scope_info *sp = ui_scope_info(scope);
+        if (!sp || sp->kind == ui_scope_kind_panel) continue;
+
+        for (size_t ci = 1; ci < ui_cmd.cmds.list.len && written < cap; ++ci) {
+            const struct ui_cmd_info *info = &ui_cmd.cmds.list.v[ci];
+            if (info->scope != scope || info->kind != ui_cmd_hint) continue;
+            if (ui_cmd_list_contains(out, written, info->id)) continue;
+            out[written++] = info->id;
+        }
+    }
+
+    return written;
+}
+
 
 // -----------------------------------------------------------------------------
 // remapping & conflicts

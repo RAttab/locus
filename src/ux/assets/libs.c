@@ -415,7 +415,7 @@ static void ux_assets_libs_event_packs(struct ux_assets *ax)
 static void ux_assets_libs_modal_event(struct ui_modal *m)
 {
     struct ux_assets *ax = ux_state(ux_view_assets);
-    assert(ax && &ax->ui.libs.modal == m);
+    assert(&ax->ui.libs.modal == m);
 
     if (ux_assets_poll_db(ax) || assets_db_gen(ax->db) != ax->libs.last_gen)
         ux_assets_libs_refresh(ax);

@@ -9,7 +9,10 @@
 // -----------------------------------------------------------------------------
 
 static bool assets_cfg_read_ui(struct reader *in, struct assets_ui_cfg *ui);
+static bool assets_cfg_read_ui_profiles(struct reader *in, struct assets_cfg *cfg);
 static void assets_cfg_write_ui(struct writer *w, const struct assets_ui_cfg *ui);
+static void assets_cfg_write_ui_profiles(struct writer *w, const struct assets_cfg *cfg);
+static void assets_ui_profile_free(struct assets_ui_profile *p);
 
 static bool assets_norm_root_path(struct str raw, struct strbuf *out)
 {
@@ -316,6 +319,7 @@ static bool assets_cfg_read_assets_key(
         return assets_cfg_read_str_list(in, &cfg->favorite_tags, true);
     if (str_eq(key, str_lit("user_tags"))) return assets_cfg_read_user_tags(in, cfg);
     if (str_eq(key, str_lit("ui"))) return assets_cfg_read_ui(in, &cfg->ui);
+    if (str_eq(key, str_lit("ui-profiles"))) return assets_cfg_read_ui_profiles(in, cfg);
 
     return reader_skip_rest(in) && reader_close(in);
 }
@@ -410,6 +414,7 @@ static void assets_cfg_write_body(const struct assets_cfg *cfg, struct writer *w
     }
 
     assets_cfg_write_ui(w, &cfg->ui);
+    assets_cfg_write_ui_profiles(w, cfg);
     writer_close_nl(w);
 }
 
@@ -456,6 +461,9 @@ void assets_cfg_free(struct assets_cfg *cfg)
 
     htable_free(&cfg->user_tag_map);
     assets_ui_cfg_free(&cfg->ui);
+    for (size_t i = 0; i < cfg->ui_profiles.len; ++i)
+        assets_ui_profile_free(&cfg->ui_profiles.v[i]);
+    arr_free(&cfg->ui_profiles);
     *cfg = (struct assets_cfg) {0};
 }
 
@@ -599,4 +607,38 @@ void assets_cfg_set_user_tags(
         assets_cfg_push_unique_tag(&clean, tags[i]);
 
     assets_cfg_apply_user_tags(cfg, id, uri, &clean);
+}
+
+const struct assets_ui_cfg *assets_cfg_ui_for(
+        const struct assets_cfg *cfg, struct str context)
+{
+    assert(cfg);
+    if (!context.len) return &cfg->ui;
+    for (size_t i = 0; i < cfg->ui_profiles.len; ++i) {
+        if (str_eq(strbuf_str(&cfg->ui_profiles.v[i].context), context))
+            return &cfg->ui_profiles.v[i].ui;
+    }
+    return nullptr;
+}
+
+void assets_cfg_set_ui_for(
+        struct assets_cfg *cfg, struct str context, const struct assets_ui_cfg *ui)
+{
+    assert(cfg && ui);
+    if (!context.len) {
+        assets_ui_cfg_copy(&cfg->ui, ui);
+        return;
+    }
+    assert(!str_has_char(context, '\0'));
+
+    for (size_t i = 0; i < cfg->ui_profiles.len; ++i) {
+        if (str_eq(strbuf_str(&cfg->ui_profiles.v[i].context), context)) {
+            assets_ui_cfg_copy(&cfg->ui_profiles.v[i].ui, ui);
+            return;
+        }
+    }
+
+    struct assets_ui_profile entry = { .context = strbuf_from(context) };
+    assets_ui_cfg_copy(&entry.ui, ui);
+    arr_push(&cfg->ui_profiles, entry);
 }

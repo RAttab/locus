@@ -16,10 +16,13 @@ constexpr ui_tree_node ui_tree_node_nil = UINT32_MAX;
 struct ui_tree_node
 {
     bool open, leaf;
+    bool icon_clickable;
+    bool icon_muted;
     uint8_t depth;
     enum icon_id icon;
     enum icon_id icon_right;
     struct strbuf str;
+    struct strbuf meta;
     uint64_t user;
     ui_tree_node parent;
 };
@@ -28,6 +31,9 @@ struct ui_tree_add_opts
 {
     enum icon_id icon;
     enum icon_id icon_right;
+    bool icon_clickable;
+    bool icon_muted;
+    const char *meta;
 };
 
 struct ui_tree_opts
@@ -48,6 +54,7 @@ struct ui_tree
     arr(struct ui_tree_node) nodes;
 
     uint64_t selected;
+    uint64_t icon_id;
     bool activated;
     struct hset *open, *path;
 };
@@ -65,6 +72,7 @@ ui_tree_node ui_tree_user(struct ui_tree *, uint64_t user);
 void ui_tree_deselect(struct ui_tree *);
 ui_tree_node ui_tree_select(struct ui_tree *, uint64_t user);
 uint64_t ui_tree_selected(const struct ui_tree *);
+uint64_t ui_tree_icon_id(const struct ui_tree *);
 bool ui_tree_activated(const struct ui_tree *);
 
 void ui_tree_clear(struct ui_tree *);

@@ -459,6 +459,52 @@ static void t_panel_edge_drag_resize(void)
     expect_eq(ui_panel_event(win), ui_panel_ev_close);
     expect(!win->visible);
 
+    // Unbounded docked (!movable) panel clamps right/bottom and left/top drags to engine_area().
+    struct rect area = engine_area();
+    struct ui_panel *dock = ui_panel_alloc_title(make_dim(220, 180), "dock_area");
+    require_not_null(dock);
+    expect(!dock->movable);
+    ui_panel_set_resizable(dock, (struct ui_panel_resize_opts) {
+        .edges = ui_panel_edge_all,
+    });
+    ui_panel_render(dock, make_rect(200, 150, 220, 180));
+    render_clear();
+
+    ev_inject_mouse(make_pos(420, 330), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(dock), ui_panel_ev_nil);
+    expect_eq(dock->resize.active, ui_panel_edge_right | ui_panel_edge_bottom);
+
+    ev_inject_mouse(make_pos(area.x + area.w + 500, area.y + area.h + 500), true);
+    expect_eq(ui_panel_event(dock), ui_panel_ev_nil);
+    expect_eq(dock->w.size.w, (area.x + area.w) - 200);
+    expect_eq(dock->w.size.h, (area.y + area.h) - 150);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_panel_event(dock), ui_panel_ev_nil);
+    expect(!ui_capture_any());
+
+    ui_panel_resize(dock, make_dim(220, 180));
+    ui_panel_render(dock, make_rect(200, 150, 220, 180));
+    render_clear();
+
+    ev_inject_mouse(make_pos(200, 150), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_panel_event(dock), ui_panel_ev_nil);
+    expect_eq(dock->resize.active, ui_panel_edge_left | ui_panel_edge_top);
+
+    ev_inject_mouse(make_pos(area.x - 500, area.y - 400), true);
+    expect_eq(ui_panel_event(dock), ui_panel_ev_nil);
+    expect_eq(dock->w.x, area.x);
+    expect_eq(dock->w.y, area.y);
+    expect_eq(dock->w.size.w, (200 + 220) - area.x);
+    expect_eq(dock->w.size.h, (150 + 180) - area.y);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_panel_event(dock), ui_panel_ev_nil);
+    expect(!ui_capture_any());
+
+    ui_panel_free(dock);
     ui_panel_free(win);
     ui_test_end();
 }

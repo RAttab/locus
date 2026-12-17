@@ -154,6 +154,8 @@ bool assets_db_set_user_tags(
         struct assets_db *, asset_id, const struct str *tags, size_t len);
 void assets_db_set_tile_size(struct assets_db *, unit tile_size);
 void assets_db_set_ui_cfg(struct assets_db *, const struct assets_ui_cfg *);
+void assets_db_set_ui_profile(
+        struct assets_db *, struct str context, const struct assets_ui_cfg *);
 
 
 // -----------------------------------------------------------------------------

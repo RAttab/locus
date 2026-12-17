@@ -17,6 +17,7 @@ struct tile_grid_test_ctx
     bool use_checker;
     bool use_tex;
     bool use_badges;
+    bool use_tag;
     uint32_t tex_id;
     uint32_t src_w, src_h;
 };
@@ -42,6 +43,7 @@ static bool tile_grid_test_tile_at(void *ctx, size_t index, struct ui_tile *out)
     *out = (struct ui_tile) {
         .id = tile_grid_test_id(index),
         .label = make_str_cstr(lbl),
+        .tag = (c->use_tag && index == 0) ? str_lit("Current") : str_nil(),
         .tex = c->use_tex ? c->tex_id : 0,
         .uv = uv_nil(),
         .src_w = c->src_w,
@@ -605,6 +607,14 @@ static void t_tile_grid_headless_pixels(void)
     struct rect p0 = ui_rect_inset(make_rect(r0.x, r0.y, r0.w, r0.h - lbl_h), make_dim(ui_gap_xs, ui_gap_xs));
     struct rect badge_zone = make_rect(p0.x + p0.w / 2, p0.y, p0.w / 2, p0.h / 2);
     expect_gt(tile_grid_count_diff(&with_badges, &no_badges, badge_zone, 4), 10U);
+
+    // 6. Optional top-left corner tag ("Current") alters pixels in top-left of tile 0 preview.
+    ctx.use_badges = false;
+    ctx.use_tag = true;
+    locus_cleanup(image_free) struct image with_tag = tile_grid_render_to_image(&grid, vp);
+    require(!image_is_nil(with_tag));
+    struct rect tag_zone = make_rect(p0.x, p0.y, p0.w, p0.h / 2);
+    expect_gt(tile_grid_count_diff(&with_tag, &no_badges, tag_zone, 4), 10U);
 
     ui_tile_grid_free(&grid);
     engine_close();

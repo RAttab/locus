@@ -15,6 +15,11 @@ constexpr map_id map_id_nil = 0;
 constexpr uint64_t map_id_seq_mask = (1ULL << 56) - 1;
 constexpr size_t map_name_max = 128;
 
+[[nodiscard]] static inline bool map_valid_name(struct str name)
+{
+    return name.len > 0 && name.len <= map_name_max && !str_has_char(name, '\0');
+}
+
 enum map_kind : uint8_t
 {
     map_kind_nil = 0,

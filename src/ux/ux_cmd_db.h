@@ -16,9 +16,25 @@ enum ux_scope_id : uint16_t
 {
     ux_scope_nil = 0,
     ux_scope_global = 1,
+    ux_scope_editor,
     ux_scope_light,
     ux_scope_showcase,
     ux_scope_assets,
+    ux_scope_tool,
+    ux_scope_map,
+    ux_scope_scene,
+    ux_scope_history,
+    ux_scope_editor_select,
+    ux_scope_editor_area,
+    ux_scope_editor_brush,
+    ux_scope_editor_path,
+    ux_scope_editor_wall,
+    ux_scope_editor_portal,
+    ux_scope_editor_object,
+    ux_scope_editor_text,
+    ux_scope_editor_light,
+    ux_scope_editor_ruler,
+    ux_scope_editor_pick,
     ux_scope_builtin_len,
 };
 static_assert(sizeof(enum ux_scope_id) == 2);
@@ -31,10 +47,76 @@ enum ux_cmd_id : uint32_t
     ux_cmd_file_new,
     ux_cmd_file_open,
     ux_cmd_file_save,
-    ux_cmd_view_showcase,
+    ux_cmd_file_save_as,
+    ux_cmd_file_export,
+    ux_cmd_app_prefs,
+    ux_cmd_app_quit,
+    ux_cmd_edit_undo,
+    ux_cmd_edit_redo,
+    ux_cmd_edit_redo_alt,
     ux_cmd_view_assets,
+    ux_cmd_view_showcase,
     ux_cmd_view_light,
     ux_cmd_help_shortcuts,
+    ux_cmd_view_map,
+    ux_cmd_view_scene,
+    ux_cmd_view_history,
+    ux_cmd_history_bookmark,
+    ux_cmd_tool_select,
+    ux_cmd_tool_area,
+    ux_cmd_tool_brush,
+    ux_cmd_tool_path,
+    ux_cmd_tool_wall,
+    ux_cmd_tool_portal,
+    ux_cmd_tool_object,
+    ux_cmd_tool_text,
+    ux_cmd_tool_light,
+    ux_cmd_layer_slot_1,
+    ux_cmd_layer_slot_2,
+    ux_cmd_layer_slot_3,
+    ux_cmd_layer_slot_4,
+    ux_cmd_layer_slot_5,
+    ux_cmd_layer_slot_6,
+    ux_cmd_layer_slot_7,
+    ux_cmd_layer_slot_8,
+    ux_cmd_layer_slot_9,
+    ux_cmd_layer_slot_0,
+    ux_cmd_editor_zoom_in,
+    ux_cmd_editor_zoom_out,
+    ux_cmd_editor_zoom_fit,
+    ux_cmd_editor_zoom_100,
+    ux_cmd_editor_toggle_snap,
+    ux_cmd_editor_toggle_grid,
+    ux_cmd_editor_toggle_light,
+    ux_cmd_editor_toggle_ruler,
+    ux_cmd_editor_toggle_coords,
+    ux_cmd_editor_toggle_hi,
+    ux_cmd_editor_hint_pan,
+    ux_cmd_editor_hint_zoom,
+    ux_cmd_select_hint_pick,
+    ux_cmd_select_hint_move,
+    ux_cmd_area_hint_draw,
+    ux_cmd_area_hint_bool,
+    ux_cmd_brush_hint_paint,
+    ux_cmd_brush_hint_size,
+    ux_cmd_path_hint_draw,
+    ux_cmd_path_hint_finish,
+    ux_cmd_wall_hint_draw,
+    ux_cmd_wall_hint_finish,
+    ux_cmd_portal_hint_place,
+    ux_cmd_portal_hint_flip,
+    ux_cmd_object_hint_place,
+    ux_cmd_object_hint_mod,
+    ux_cmd_text_hint_place,
+    ux_cmd_text_hint_zoom,
+    ux_cmd_editor_light_hint_place,
+    ux_cmd_editor_light_hint_radius,
+    ux_cmd_ruler_cancel,
+    ux_cmd_ruler_hint_drag,
+    ux_cmd_pick_apply,
+    ux_cmd_pick_cancel,
+    ux_cmd_pick_hint,
+    ux_cmd_scene_search,
     ux_cmd_assets_search,
     ux_cmd_assets_libraries,
     ux_cmd_assets_rescan,
@@ -57,3 +139,37 @@ enum ux_cmd_id : uint32_t
 };
 static_assert(sizeof(enum ux_cmd_id) == 4);
 static_assert(ux_cmd_nil == ui_cmd_nil);
+
+
+// -----------------------------------------------------------------------------
+// hints
+// -----------------------------------------------------------------------------
+
+enum ux_hint_tok_kind : uint8_t
+{
+    ux_hint_tok_keycap = 0,
+    ux_hint_tok_mouse,
+    ux_hint_tok_plus,
+    ux_hint_tok_slash,
+};
+static_assert(sizeof(enum ux_hint_tok_kind) == 1);
+
+struct ux_hint_tok
+{
+    enum ux_hint_tok_kind kind;
+    enum icon_id icon;
+    struct str text;
+};
+
+struct ux_hint_item_spec
+{
+    uint16_t tok_off;
+    uint16_t tok_len;
+    struct str action;
+};
+
+struct ux_hint_span
+{
+    uint16_t item_off;
+    uint16_t item_len;
+};

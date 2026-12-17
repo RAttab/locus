@@ -17,6 +17,7 @@ enum ui_btn_variant : uint8_t
     ui_btn_ghost,
     ui_btn_danger,
     ui_btn_toolbar,
+    ui_btn_rail,
 };
 
 struct ui_button_opts
@@ -31,6 +32,7 @@ struct ui_button_opts
     enum ui_align align;
     bool toggle;
     bool checked;
+    bool badge_cmd;
     const char *id;
     const char *tooltip;
     ui_cmd_t cmd;
@@ -48,6 +50,7 @@ struct ui_button
     enum ui_align align;
     bool toggle;
     bool checked;
+    bool badge_cmd;
 };
 
 static_assert(offsetof(struct ui_button, w) == 0);

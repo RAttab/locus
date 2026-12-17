@@ -89,7 +89,7 @@ static void t_cmd_cfg_roundtrip_keys(void)
         "  (bind showcase.dup ctrl shift d)\n"
         "  (bind showcase.snap page_up)\n"
         "  (bind showcase.fwd page_down)\n"
-        "  (unbind \"view.showcase\"))\n";
+        "  (unbind \"view.assets\"))\n";
     ui_cmd_reset_all_bindings();
     expect(ux_cmd_config_load_mem("mixed", mixed_cfg, sizeof(mixed_cfg) - 1));
     expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('?', ev_mods_nil)));
@@ -99,7 +99,7 @@ static void t_cmd_cfg_roundtrip_keys(void)
             make_ui_shortcut(ev_key_page_up, ev_mods_nil)));
     expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_showcase_fwd),
             make_ui_shortcut(ev_key_page_down, ev_mods_nil)));
-    expect(ui_shortcut_is_nil(ui_cmd_shortcut(ux_cmd_view_showcase)));
+    expect(ui_shortcut_is_nil(ui_cmd_shortcut(ux_cmd_view_assets)));
 
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(ux_cmd_config_save_mem(&saved));
@@ -107,7 +107,7 @@ static void t_cmd_cfg_roundtrip_keys(void)
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.dup\" ctrl shift d)"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.snap\" page_up)"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.fwd\" page_down)"));
-    expect_not_null(strstr(strbuf_cstr(&saved), "(unbind \"view.showcase\")"));
+    expect_not_null(strstr(strbuf_cstr(&saved), "(unbind \"view.assets\")"));
     expect_null(strstr(strbuf_cstr(&saved), "file.save"));
     expect_null(strstr(strbuf_cstr(&saved), "light.sun"));
 
@@ -279,7 +279,7 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     expect(ui_shortcut_eq(ui_cmd_shortcut(ux_cmd_view_light), make_ui_shortcut('z', ev_mods_nil)));
 
     expect(ui_cmd_bind(ux_cmd_view_light, make_ui_shortcut('l', ev_mods_ctrl | ev_mods_shift)));
-    expect(ui_cmd_unbind(ux_cmd_view_showcase));
+    expect(ui_cmd_unbind(ux_cmd_view_assets));
 
     expect(ux_cmd_config_save(strbuf_cstr(&cfg_path)));
     locus_cleanup(strbuf_free) struct strbuf disk1 = {0};
@@ -288,7 +288,7 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     const char *s1 = strbuf_cstr(&disk1);
     expect_not_null(strstr(s1, "; User preferences\n(version 1)\n(window (x 120) (y 80))\n"));
     expect_not_null(strstr(s1, "(bind \"view.light\" ctrl shift l)"));
-    expect_not_null(strstr(s1, "(unbind \"view.showcase\")"));
+    expect_not_null(strstr(s1, "(unbind \"view.assets\")"));
     expect_not_null(strstr(s1, "\n; Trailing note\n"));
     expect_null(strstr(s1, "\"z\""));
 

@@ -604,6 +604,44 @@ static void grid_fuzz_check_bounds_and_enums(struct test_fuzz *fz)
     struct map_cell back_c = map_axial_to_cell(g.kind, big_ax);
     expect(pt_finite(map_grid_cell_center(&g, big_c)));
     expect(pt_finite(map_grid_cell_center(&g, back_c)));
+
+    static const double edge_f64[] = {
+        NAN, INFINITY, -INFINITY, -1.0, -0.0, 0.0,
+        1e-320, 1e-12, 0.5, 1.0, 24.0, 1e6, 1e308,
+    };
+    double fw = edge_f64[test_fuzz_index(fz, array_len(edge_f64))];
+    double fh = edge_f64[test_fuzz_index(fz, array_len(edge_f64))];
+    double fm = edge_f64[test_fuzz_index(fz, array_len(edge_f64))];
+    double fc = edge_f64[test_fuzz_index(fz, array_len(edge_f64))];
+    uint32_t out_w = 0, out_h = 0;
+    if (map_paper_fit_cells(fw, fh, fm, fc, &out_w, &out_h)) {
+        expect_ge(out_w, 1U);
+        expect_le(out_w, map_grid_max_dim);
+        expect_ge(out_h, 1U);
+        expect_le(out_h, map_grid_max_dim);
+    }
+
+    locus_cleanup(map_preset_def_free) struct map_preset_def pd = {
+        .name = strbuf_from(str_lit("FuzzPreset")),
+        .mode = test_fuzz_bool(fz) ? map_size_print : map_size_grid,
+        .w = g.w,
+        .h = g.h,
+        .paper = map_paper_custom,
+        .paper_unit = test_fuzz_bool(fz) ? map_paper_mm : map_paper_in,
+        .paper_w_in = fw,
+        .paper_h_in = fh,
+        .margin_in = fm,
+        .kind = g.kind,
+        .unit = g.unit,
+        .cell_scale = fc,
+        .cell_in = fc,
+        .ppi = g.ppi,
+    };
+    struct map_grid pg = {0};
+    if (map_preset_def_valid(&pd, &pg)) {
+        expect(map_grid_valid(&pg));
+        expect(map_preset_def_eq(&pd, &pd));
+    }
 }
 
 static void grid_fuzz_one(struct test_fuzz *fz)

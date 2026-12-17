@@ -65,29 +65,9 @@ enum map_hex_snap : uint8_t
 };
 static_assert(sizeof(enum map_hex_snap) == 1);
 
-enum map_preset_id : uint8_t
-{
-    map_preset_nil = 0,
-    map_preset_a4,          // 8x11  @ 300 PPI
-    map_preset_a3,          // 11x16 @ 300 PPI
-    map_preset_a2,          // 16x23 @ 300 PPI
-    map_preset_a1,          // 23x33 @ 300 PPI
-    map_preset_letter,      // 8x10  @ 300 PPI
-    map_preset_tabloid,     // 11x17 @ 300 PPI
-    map_preset_ansi_c,      // 18x24 @ 300 PPI
-    map_preset_ansi_d,      // 24x36 @ 300 PPI
-    map_preset_ansi_e,      // 36x48 @ 300 PPI
-    map_preset_vtt_small,   // 20x20 @ 70 PPI
-    map_preset_vtt_medium,  // 30x30 @ 100 PPI
-    map_preset_vtt_large,   // 40x40 @ 140 PPI
-    map_preset_vtt_dungeon, // 48x32 @ 100 PPI
-    map_preset_len,
-};
-static_assert(sizeof(enum map_preset_id) == 1);
-
 
 // -----------------------------------------------------------------------------
-// coordinates & presets
+// coordinates & grid struct
 // -----------------------------------------------------------------------------
 
 // 0-based offset coordinates (odd-r for pointy hex, odd-q for flat hex).
@@ -95,15 +75,6 @@ struct map_cell { int32_t col, row; };
 
 // Internal cube-derived axial coordinates (s = -q - r).
 struct map_axial { int32_t q, r; };
-
-struct map_preset
-{
-    enum map_preset_id id;
-    struct str key;
-    struct str label;
-    uint32_t w, h;
-    uint32_t ppi;
-};
 
 struct map_grid
 {
@@ -151,13 +122,7 @@ struct map_grid
     return make_bbox(0.0, 0.0, (double) g->w, (double) g->h);
 }
 
-size_t map_preset_count(void);
-const struct map_preset *map_preset_get(enum map_preset_id);
-const struct map_preset *map_preset_at(size_t ix);
-const struct map_preset *map_preset_find(struct str key);
-
 [[nodiscard]] struct map_grid map_grid_default(void);
-[[nodiscard]] struct map_grid map_grid_from_preset(enum map_preset_id);
 [[nodiscard]] bool map_grid_valid(const struct map_grid *);
 
 // Computes round(W * cell_in * ppi) x round(H * cell_in * ppi) checked against

@@ -5,13 +5,13 @@ description: Scaffolds and registers a concrete UX view in src/ux/ following Loc
 
 # New View
 
-Implement single-file views under `src/ux/ux_<name>.c` and multi-file views in their own subfolder `src/ux/<name>/` (e.g., `src/ux/showcase/`, `src/ux/assets/`, `src/ux/light/`), register them in `ux.views[ux_view_len]`, and test them in `test/ux/ux_test.c`.
+Implement single-file views under `src/ux/ux_<name>.c` and multi-file views in their own subfolder `src/ux/<name>/` (e.g., `src/ux/editor/`, `src/ux/scene/`, `src/ux/history/`, `src/ux/showcase/`, `src/ux/assets/`, `src/ux/light/`), register them in `ux.views[ux_view_len]`, and test them in `test/ux/ux_test.c`.
 
 ## Architecture & Key Types (`src/ux/ux.h`, `src/ux/ux.c`)
 
 - **Registry struct**: `struct ux_view_state` (fields: `state`, `view`, `parent`, `slots`, `scope`, `no_auto_show`, `panel`, `fn.{free,show,hide,event,layout,render,elem,elem_list}`).
 - **Fixed chrome vs. slots vs. modal views (`enum ux_slot`)**:
-  - `ux_slot_nil` (`0`), `no_auto_show = false`: Fixed chrome (`ux_view_toolbar`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
+  - `ux_slot_nil` (`0`), `no_auto_show = false`: Fixed chrome (`ux_view_rail`, `ux_view_status`); shown automatically by `ux_reset()` and toggled directly via `state->panel`.
   - `ux_slot_nil` (`0`), `no_auto_show = true`: On-demand modal views
     (`ux_view_shortcuts`); skipped by `ux_reset()` auto-show, leave
     `.panel = nullptr` so `ux_show()` does not call `ui_panel_show()` and steal
@@ -28,7 +28,7 @@ Implement single-file views under `src/ux/ux_<name>.c` and multi-file views in t
 1. Add `ux_view_<name>` before `ux_view_len` in `enum ux_view` (`src/ux/ux.h`).
 2. Add its string name in `ux_view_str()` (`src/ux/ux.c`); `ux_view_parse()` scans `1..ux_view_len - 1` automatically.
 3. Declare `void ux_<name>_init(struct ux_view_state *);` in `src/ux/ux.h`.
-4. Add `#include "ux/ux_<name>.c"` (or `#include "ux/<name>/..."` for multi-file views) to `src/ux.c` (unity TU) and call `ux_<name>_init(ux.views + ux_view_<name>);` in `ux_init()` (`src/ux/ux.c`).
+4. Add `#include "ux/ux_<name>.c"` (or `#include "ux/<name>/..."` for multi-file views: `ui.c`, cohesive feature `.c` files, and `<name>.c`) to `src/ux.c` (unity TU) and call `ux_<name>_init(ux.views + ux_view_<name>);` in `ux_init()` (`src/ux/ux.c`).
 
 ### 2. Author `src/ux/ux_<name>.c`
 
@@ -36,7 +36,7 @@ Keep all `#include`s out of `src/ux/ux_<name>.c` (managed in `src/ux.h` / `src/u
 
 1. **Group UI widgets in an anonymous `ui` struct**: Place `struct ui_panel *panel` (when present) and all retained `ui_*` widgets inside `struct { ... } ui;` on `struct ux_<name>`, keeping domain/view state outside it so widget names never collide with state fields (`ex->ui.name` vs. `ex->selected`).
 2. **Allocate `panel` & construct widgets via `*_opts` macros**: Use `ui_panel_alloc_title(dim, "Title")` for docked panels, `ui_panel_alloc_menu(dim)` for non-focus-stealing chrome, `ui_modal(...)` (leaving `ux_view_state.panel = nullptr`) for on-demand modal views, or omit `panel` for `ux_slot_back` canvas views. Construct widgets via `ui_button(...)`, `ui_input(...)`, etc., tagging `.id` for automatic `ux_elem_rect()` lookup and `.tooltip` for automatic hover tooltips. When choosing default docked panel widths for scrollable grids, account for panel/well padding plus `ui_scroll_track_w()` so default column counts do not collapse once scrolling activates.
-3. **Assemble layout & focus via `ui_layout_build(panel)`**: Compose `ui_col`, `ui_row`, `ui_grid`, `ui_section`, `ui_item`, `ui_rect_slot`, and `ui_spacer` once in `init`. `ui_layout_build(panel)` wires `w->panel` / `w->tree`, drives automatic `Tab`/`Shift+Tab` cycling via `ui_layout_focus_cycle()`, and lets `ui_panel_free(panel)` tear down all tree-owned widgets and `ui_scroll` containers automatically.
+3. **Assemble layout & focus via `ui_layout_build(panel)`**: Compose `ui_col`, `ui_row`, `ui_grid`, `ui_section`, `ui_sep_section`, `ui_item`, `ui_rect_slot`, and `ui_spacer` once in `init` (use `ui_sep_section()` rather than bare `ui_sep()` or wrapper boxes between top-level drawer/tool panel sections so section spacing stays uniform across panels). `ui_layout_build(panel)` wires `w->panel` / `w->tree`, drives automatic `Tab`/`Shift+Tab` cycling via `ui_layout_focus_cycle()`, and lets `ui_panel_free(panel)` tear down all tree-owned widgets and `ui_scroll` containers automatically.
 4. **Respect the panel event & balanced render contracts**:
    - `ux_event()` calls `ui_panel_event(state->panel)` before `fn.event()` and `ui_panel_event_consume(state->panel)` afterward—never call `ui_panel_event()` inside `fn.event()`.
    - `ux_render()` calls optional `fn.layout(state->state, panel_rect)` before `ui_panel_render(state->panel, panel_rect)` (so dynamic splitters/constraints can rebalance against `ui_panel_content_rect(state->panel, panel_rect)` before the layout tree solves), calls `ui_panel_render(state->panel, panel_rect)` (which solves & renders the layout tree and **balances its own layer pushes/pops**), then calls optional `fn.render(state->state, inner)` with `inner = ui_panel_content_rect(state->panel, panel_rect)` (or full area when `panel == nullptr`). Tree-only panel views omit `fn.layout` and `fn.render`.
