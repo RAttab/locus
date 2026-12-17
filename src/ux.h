@@ -21,5 +21,3 @@
 #include "ux/status/status.h"
 #include "ux/ux_grid_form.h"
 #include "ux/ux_asset_slot.h"
-#include "ux/assets/assets.h"
-#include "ux/editor/editor.h"

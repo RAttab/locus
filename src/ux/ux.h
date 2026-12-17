@@ -104,7 +104,7 @@ struct ux_view_state
 // ux
 // -----------------------------------------------------------------------------
 
-void ux_init(void);
+void ux_init(struct ux_opts);
 void ux_close(void);
 void ux_register(const struct ux_view_state *);
 void ux_unregister(enum ux_view);
@@ -159,15 +159,4 @@ void ux_log(enum status_type, const char *fmt, ...);
 
 void ux_rail_init(struct ux_view_state *);
 void ux_status_init(struct ux_view_state *);
-void ux_editor_init(struct ux_view_state *);
-void ux_tool_init(struct ux_view_state *);
-void ux_map_init(struct ux_view_state *);
-void ux_scene_init(struct ux_view_state *);
-void ux_history_init(struct ux_view_state *);
-void ux_history_focus_bookmark(void);
-void ux_showcase_init(struct ux_view_state *);
-void ux_assets_init(struct ux_view_state *);
-void ux_light_init(struct ux_view_state *);
 void ux_shortcuts_init(struct ux_view_state *);
-void ux_new_map_init(struct ux_view_state *);
-void ux_prefs_init(struct ux_view_state *);

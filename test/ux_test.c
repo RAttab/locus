@@ -10,7 +10,10 @@
 #include "map.h"
 #include "ui.h"
 #include "assets.h"
+#include "session.h"
 #include "ux.h"
+#include "panels.h"
+#include "editor.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -43,7 +46,8 @@ static void ux_test_begin_rect(struct rect area)
 {
     engine_test_init(area);
     ev_inject_reset();
-    ux_init();
+    ux_init((struct ux_opts) {0});
+    ux_reset();
     engine_set_host(ux_test_host());
 }
 
@@ -60,14 +64,33 @@ static void ux_test_end(void)
     engine_test_close();
 }
 
-static void ux_test_headless_begin(struct engine_headless_opts opts)
+static void ux_ws_test_begin_rect(struct rect area)
 {
-    require(expect(engine_init_headless(opts)));
-    ux_init();
+    engine_test_init(area);
+    ev_inject_reset();
+    ux_init((struct ux_opts) {0});
+    panels_register();
+    editor_register();
+    ux_reset();
     engine_set_host(ux_test_host());
 }
 
-static void ux_test_headless_end(void)
+static void ux_ws_test_begin(void)
+{
+    ux_ws_test_begin_rect(make_rect(0, 0, 1280, 800));
+}
+
+static void ux_ws_test_headless_begin(struct engine_headless_opts opts)
+{
+    require(expect(engine_init_headless(opts)));
+    ux_init((struct ux_opts) {0});
+    panels_register();
+    editor_register();
+    ux_reset();
+    engine_set_host(ux_test_host());
+}
+
+static void ux_ws_test_headless_end(void)
 {
     engine_set_host((struct engine_host) {0});
     ux_close();
@@ -240,6 +263,108 @@ static void ux_test_check_state(struct test_loc loc)
     test_scope_pop();
 }
 
+struct ux_ws_asset_fixture
+{
+    struct test_tmp_dir dir;
+    struct strbuf cfg_path;
+    struct strbuf cache_dir;
+    struct strbuf root_dir;
+    struct strbuf idx_path;
+    struct strbuf idx_seed;
+    int64_t idx_mtime;
+    asset_id id_floor;
+    asset_id id_wall;
+};
+
+static void ux_ws_asset_fixture_close(struct ux_ws_asset_fixture *f)
+{
+    strbuf_free(&f->cfg_path);
+    strbuf_free(&f->cache_dir);
+    strbuf_free(&f->root_dir);
+    strbuf_free(&f->idx_path);
+    strbuf_free(&f->idx_seed);
+    test_tmp_dir_close(&f->dir);
+    *f = (struct ux_ws_asset_fixture) {0};
+}
+
+static void ux_ws_asset_fixture_write_png(
+        struct test_loc loc, struct str base, const char *rel, struct rgba col)
+{
+    locus_cleanup(image_free) struct image img = image_new(24, 24);
+    for (size_t i = 0; i < 24U * 24U; ++i) img.px[i] = col;
+    locus_cleanup(image_buf_free) struct image_buf png = image_encode(
+            &img, (struct image_opts) { .format = image_format_png, .lossless = true });
+    require(png.data);
+
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+    path_join(&p, base, make_str_cstr(rel));
+    require(dir_create_all(path_parent(strbuf_str(&p))));
+    test_write_file(loc, strbuf_cstr(&p), png.data, png.len);
+}
+
+static void ux_ws_asset_fixture_reset(struct ux_ws_asset_fixture *f, bool need_scan)
+{
+    session_set_assets_db(nullptr);
+    ux_sync_view(ux_view_assets);
+
+    if (!f->dir.ok) {
+        f->dir = test_tmp_dir_open("/tmp/locus_ux_ws_assets_XXXXXX");
+        require(f->dir.ok);
+        struct str d = make_str_cstr(f->dir.path);
+        path_join(&f->cfg_path, d, str_lit("assets.cfg"));
+        path_join(&f->cache_dir, d, str_lit("cache"));
+        path_join(&f->root_dir, d, str_lit("root"));
+        path_join(&f->idx_path, strbuf_str(&f->cache_dir), str_lit("assets.idx"));
+
+        ux_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
+                "textures/terrain/cobble_floor.png", make_rgba(120, 120, 130, 255));
+        ux_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
+                "textures/walls/stone_wall.png", make_rgba(150, 145, 140, 255));
+        ux_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
+                "textures/walls/stone_wall_end.png", make_rgba(160, 155, 150, 255));
+
+        f->id_floor = assets_uri_id(str_lit("fs:default/textures/terrain/cobble_floor.png"));
+        f->id_wall = assets_uri_id(str_lit("fs:default/textures/walls/stone_wall.png"));
+
+        struct assets_db *seed = assets_db_alloc((struct assets_db_opts) {
+            .cfg_path = strbuf_str(&f->cfg_path),
+            .cache_dir = strbuf_str(&f->cache_dir),
+            .default_root = strbuf_str(&f->root_dir),
+        });
+        require_not_null(seed);
+        require(assets_db_scan_sync(seed));
+        assets_db_free(seed);
+
+        require(file_read_all(strbuf_str(&f->idx_path), 1U << 20, &f->idx_seed));
+        struct file_info fi = {0};
+        require(file_stat(strbuf_str(&f->idx_path), &fi) && fi.is_file);
+        f->idx_mtime = fi.mtime;
+    }
+
+    if (file_exists(strbuf_str(&f->cfg_path)))
+        (void) file_remove(strbuf_str(&f->cfg_path));
+
+    struct file_info fi = {0};
+    if (!file_stat(strbuf_str(&f->idx_path), &fi) || !fi.is_file ||
+        fi.size != f->idx_seed.len || fi.mtime != f->idx_mtime)
+    {
+        require(file_write_atomic(
+                strbuf_str(&f->idx_path), f->idx_seed.str, f->idx_seed.len, false));
+        require(file_stat(strbuf_str(&f->idx_path), &fi) && fi.is_file);
+        f->idx_mtime = fi.mtime;
+    }
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&f->cfg_path),
+        .cache_dir = strbuf_str(&f->cache_dir),
+        .default_root = strbuf_str(&f->root_dir),
+    });
+    require_not_null(db);
+    if (need_scan) require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+    ux_sync_view(ux_view_assets);
+}
+
 
 // -----------------------------------------------------------------------------
 // suites
@@ -250,11 +375,8 @@ static void ux_test_check_state(struct test_loc loc)
 extern unsigned int (*glad_glGetError)(void);
 constexpr unsigned int ux_gl_no_error = 0U;
 
-#include "ux/assets_test.c"
 #include "ux/chrome_test.c"
 #include "ux/cmd_cfg_test.c"
-#include "ux/drawers_test.c"
-#include "ux/editor_test.c"
 #include "ux/script_test.c"
 #include "ux/shortcuts_test.c"
 #include "ux/ux_test.c"
@@ -267,11 +389,8 @@ constexpr unsigned int ux_gl_no_error = 0U;
 int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
-        test_suite(assets),
         test_suite(chrome),
         test_suite(cmd_cfg),
-        test_suite(drawers),
-        test_suite(editor),
         test_suite(script),
         test_suite(shortcuts),
         test_suite(ux),

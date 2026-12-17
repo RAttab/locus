@@ -18,13 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Refactor — UX Boilerplate Reduction & Module Organization
-
-- **`[neon]` Split `src/panels/` & `src/editor/`, wire `src/locus`, & split 1:1 test suites (`panels`, `editor`, `locus`, `Makefile`, docs)**:
-  - Extract `src/panels/` (`map`, `scene`, `history`, `assets`, `new_map`, `prefs`, `showcase`, `light` refactored onto `fn.sync`, `ui_form`, `ui_*_poll`, `ui_*_rebuild`, `ux_drawer_alloc`) and `src/editor/` (`canvas`, `render`, `tool_panel`, `editor_tool_ops`, `tools/stub`); wire `src/locus.c`; split tests into `test/ux_test.c`, `test/panels_test.c`, `test/editor_test.c`; sync docs & visual captures and run full `make check`.
-
----
-
 ## Curves — Direct Handles, Paths, Walls & Portals
 
 - **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `ux`)**:
@@ -33,16 +26,16 @@ the stage section when empty). Tasks are tagged by execution tier (see
     persisted Top-down vs. Perspective wall asset flags in `assets.cfg`, and
     non-destructive portal wall-splitting + light-state (`Closed`/`Open`/`Window`)
     contracts.
-- **`[neon]` Direct curve engine & universal `Select` tool (`map/curve`, `ux/editor`)**:
+- **`[neon]` Direct curve engine & universal `Select` tool (`map/curve`, `editor`)**:
   - Implement `src/map/curve.{h,c}` (flattening via `geom/curve`, live
     fillets, self-intersection detection, handle hit-testing), shared on-canvas
     direct curve manipulation, and **`Select` (`V`)** (pick, marquee
     multi-select, drag move, double-click node edit, inspector dispatch).
-- **`[neon]` Standalone `Path` (`P`) tool & renderer (`map/path`, `ux/editor`)**:
+- **`[neon]` Standalone `Path` (`P`) tool & renderer (`map/path`, `editor`)**:
   - Implement direct textured paths (`path` assets, width, texture scale,
     `left`/`center`/`right` alignment, independent `none`/`fade`/`triangle`
     endings) with live draw preview and Left Drawer inspector.
-- **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `ux/editor`)**:
+- **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `editor`)**:
   - Persist Top-down vs. Perspective default wall flags in `assets.cfg`; hide
     `asset_flag_wall_end` companion assets from the Assets browser query/grid
     (consuming them automatically via `asset_link_wall_end` so wall end caps do
@@ -50,7 +43,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
     thickness, side flip, Infinite vs. Layer height, `Opaque`/`Translucent`/
     `None` light modes, automatic `asset_link_wall_end` endpoint caps,
     miter-limit beveling on sharp turns).
-- **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `ux/editor`)**:
+- **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `editor`)**:
   - Implement `portal`-filtered placement snapping onto standalone and Area
     walls with live non-destructive geometry & shadow-occluder splitting (heals
     on move/resize/delete), optional freestanding placement, flip, and
@@ -71,7 +64,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
     walls/paths (preserving anchored portals), seeded object scatter (density,
     spread, jitter, perimeter-overlap), and `Detach / Bake`, with unit & fuzz
     tests.
-- **`[neon]` `Area` (`A`) tool & extrusion inspector (`ux/editor`)**:
+- **`[neon]` `Area` (`A`) tool & extrusion inspector (`editor`)**:
   - Implement context-smart `Area` UX (`S`/`E`/`L`/`F` shapes, `Shift+Drag`
     Union, `Alt+Drag` Subtract, `Esc` deselect, immediate live handles),
     Left Drawer extrusion list & per-operation inspector, and `Scene` Outliner
@@ -92,7 +85,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Add GLSL 450 masked-floor compositing shader (`make shaders`), GPU mask
     upload/sub-rect updates, and `src/map/brush.{h,c}` stroke/erase/smooth
     rasterizer + undo deltas with unit tests.
-- **`[neon]` `Terrain Brush` (`B`) tool (`ux/editor`)**:
+- **`[neon]` `Terrain Brush` (`B`) tool (`editor`)**:
   - Implement dual-ring Radius/Hardness cursor, `Wheel`/`Shift+Wheel`/
     `Alt+Wheel` controls, `Alt+Drag` erase, auto-filtered `floor` Assets, and
     Left Drawer brush controls.
@@ -106,16 +99,16 @@ the stage section when empty). Tasks are tagged by execution tier (see
     recoloring (`asset_flag_colorable` + `custom_color_overrides`), in-map
     Groups (`Ctrl+G`) and `~/.locus/prefabs/` stamped-copy Prefabs, and
     dynamic lazy system font scanning in `engine/fonts`.
-- **`[neon]` Red-channel recoloring & `Object` (`O`) tool (`engine`, `map/object`, `ux/editor`)**:
+- **`[neon]` Red-channel recoloring & `Object` (`O`) tool (`engine`, `map/object`, `editor`)**:
   - Add optional red-channel hue-replacement shader path in `engine`, implement
     `src/map/object.{h,c}` and `Object` tool (`Wheel`/`Shift+Wheel`/
     `Alt+Wheel`, H/V flip, tinting, Placement Variation jitter, multi-asset
     stamp cycling).
-- **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `ux/assets`)**:
+- **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `panels/assets`)**:
   - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
     thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
     via a `Prefabs` filter in `ux_assets`.
-- **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `ux/editor`)**:
+- **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `editor`)**:
   - Grow `engine/fonts` face storage dynamically with lazy directory scanning
     (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,
     `~/.fonts`), and implement `Text` authoring (world-space size, rotation,
@@ -133,7 +126,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Wire per-level static/dynamic `render_light` solving into `ux_view_editor`,
     stamp height-class layers & Area `roof_mask`, support `light`-kind cookie
     overlays, and connect the bottom-bar Lighting toggle.
-- **`[neon]` `Lighting` (`L`) drawer & on-canvas elevation stem gizmo (`ux/editor`)**:
+- **`[neon]` `Lighting` (`L`) drawer & on-canvas elevation stem gizmo (`editor`)**:
   - Build the 3-part Lighting drawer (`Sources`, `Ambiance`, and live `Layer
     Heights` sliders) plus the on-canvas gizmo (ground crosshair `⊕`,
     radius/core rings, cone aim/spread handles, vertical elevation stem & bulb

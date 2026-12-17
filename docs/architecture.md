@@ -1,9 +1,10 @@
 # Architecture
 
-Locus is structured as eight library modules (`utils`, `geom`, `map`, `assets`,
-`session`, `engine`, `ui`, `ux`) plus a thin executable entrypoint (`locus`),
-compiled as unity translation units into `liblocus.a` with baked binary
-resources (`#embed` into `.rodata`) in a single portable executable.
+Locus is structured as ten library modules (`utils`, `geom`, `map`, `assets`,
+`session`, `engine`, `ui`, `ux`, `panels`, `editor`) plus a thin executable
+entrypoint (`locus`), compiled as unity translation units into `liblocus.a`
+with baked binary resources (`#embed` into `.rodata`) in a single portable
+executable.
 
 ## Repository Layout
 
@@ -21,14 +22,18 @@ resources (`#embed` into `.rodata`) in a single portable executable.
 │   └── res.md             # Resource inventory and format guide
 ├── src/
 │   ├── common.h / .c      # Compiler macros, mem_* allocators, stdc bit/ckdint
-│   ├── locus.c            # Application TU
+│   ├── locus.h / .c       # Workspace bootstrap header & application TU
 │   ├── locus/             # CLI parsing and windowed/headless startup (main.c)
+│   ├── editor.h / .c      # Map editor canvas & tool-host umbrella header & unity TU
+│   ├── editor/            # Canvas pan/zoom/ruler (`canvas.c`), level/grid/blur renderer (`render.c`), per-tool vtable & left `tool_panel.c`, `tools/stub.c`
+│   ├── panels.h / .c      # Standalone drawers & modals umbrella header & unity TU
+│   ├── panels/            # Drawers/modals (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`)
 │   ├── map.h / .c         # Map domain umbrella header & unity TU
 │   ├── map/               # World grid/presets, core map model (`map.c`, `map_cfg.c`, `map_resize.c`), branching history (`history.c`)
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Dynamic BVH (`bvh.c`), curves, paths, polygons, triangulation, booleans, and visibility
-│   ├── ux.h / .c          # UX view manager umbrella header & unity TU
-│   ├── ux/                # Screen slots, views, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, rail (`ux_rail.c`), tool drawer (`ux_tool.c`), status/, editor/, map/, scene/, history/, showcase/, assets/, light/, scripts
+│   ├── ux.h / .c          # UX host & chrome umbrella header & unity TU
+│   ├── ux/                # Screen slots, view registry, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, rail (`ux_rail.c`), status/, `ux_grid_form*.c`, `ux_asset_slot.c`, `ux_workspace.c`, `ux_script.c`
 │   ├── session.h / .c     # Headless workspace session hub umbrella header & unity TU
 │   ├── session/           # Document/hist_tree ownership, presets/default-layers cfg, assets_db + pick draft, tool table, camera/toggles/cursor, session_topic_* emission (`session.c`, `assets.c`, `hist.c`, `hist_layers.c`)
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
@@ -53,21 +58,26 @@ resources (`#embed` into `.rodata`) in a single portable executable.
 | **`assets`** | `src/assets.h`, `src/assets.c` | Asset catalog & browser backend: Godot PCK v1/v2 reader (`pck`), loose & `.dungeondraft_pack` scanner + companion linker (`scan*`), `mmap`-backed binary `assets.idx` (`index`), `~/.locus/assets.cfg` persistence (`cfg`, `cfg_ui`), ranked multi-token search (`query`), priority decode workers + sharded WebP disk cache + bounded GPU LRU (`cache.c`), and `assets_db` lifecycle/query API (`assets.c`, `assets_ops.c`). | [src/assets.md](../src/assets.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
-| **`ux`** | `src/ux.h`, `src/ux.c` | Concrete application views & interfaces (`ux_rail`, `ux_status`, `ux_editor`, `ux_tool`, `ux_map`, `ux_scene`, `ux_history`, `ux_showcase`, `ux_assets`, `ux_light`, `ux_shortcuts`, `ux_script` S-expression automation, slot/view routing, `cmds.toml` built-in command manifest & `~/.locus/locus.cfg` persistence, status logging) built out of `ui` widgets and [`session`](../src/session.md) state. | [src/ux.md](../src/ux.md) |
-| **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`ux`/`engine` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators, presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft, active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
+| **`editor`** | `src/editor.h`, `src/editor.c` | Primary `ux_slot_back` editor canvas (`canvas.c`, `render.c`), shared left tool-options drawer host (`tool_panel.c`), hot-swappable `struct editor_tool_ops` dispatch vtable, and initial `tools/stub.c` tool descriptors (`Select..Light`), strictly isolated from `panels`. | [src/editor.md](../src/editor.md) |
+| **`panels`** | `src/panels.h`, `src/panels.c` | Standalone drawers, modals, and secondary views (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`) wired via [`session`](../src/session.md) and [`ux`](../src/ux.md), strictly isolated from `editor`. | [src/panels.md](../src/panels.md) |
+| **`ux`** | `src/ux.h`, `src/ux.c` | View registry & slot/topic fanout (`ux_show_arg`, `fn.sync`), fixed chrome (`ux_rail`, `ux_status`, `ux_shortcuts`), `ux_workspace` coordination, shared `ux_grid_form` & `ux_asset_slot` helpers, `ux_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/ux.md](../src/ux.md) |
+| **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`ux`/`engine`/`panels`/`editor` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators, presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft, active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
 | **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh` & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map`, `map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
-| **`locus`** | `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `ux_init` + `engine_set_host` -> `engine_loop` -> `ux_close` + `engine_close`, or `engine_init_headless` -> `ux_init` + `engine_set_host` -> `ux_script_run_*` / `engine_step` / `engine_capture` -> `ux_close` + `engine_close`). | [src/locus.md](../src/locus.md) |
+| **`locus`** | `src/locus.h`, `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `locus_ux_init(true)` -> `engine_loop` -> `locus_ux_close()` + `engine_close`, or `engine_init_headless` -> `locus_ux_init(false)` -> scripts/shot -> `locus_ux_close()` + `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
 flowchart TD
-    locus["locus (CLI & main)"] --> ux
+    locus["locus (CLI & bootstrap)"] --> panels
+    locus --> editor
+    locus --> ux
     locus --> engine
-    locus --> map
-    ux["ux (views, rail, scripts)"] --> ui
+    locus --> session
+    panels["panels (drawers, modals, light)"] --> ux
+    panels --> assets
+    editor["editor (canvas, tool_panel, tools)"] --> ux
+    ux["ux (chrome, slots, workspace, scripts)"] --> ui
     ux --> session
-    ux --> assets
-    ux --> map
     session["session (headless state hub)"] --> assets
     session --> map
     ui["ui (widgets & layout)"] --> engine
@@ -107,10 +117,10 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
   within the same unity TU; `#undef` local helper macros at EOF.
 
 `build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `map.o`, `assets.o`,
-`session.o`, `ui.o`, `ux.o`, and `engine.o` (which embeds `res/` assets into
-`.rodata` via C23 `#embed`). Both `build/locus` and `build/test/*` link against
-`liblocus.a` (with explicit non-UI/non-engine link rules in `Makefile` for
-`test/engine` and `test/session`).
+`session.o`, `ui.o`, `ux.o`, `panels.o`, `editor.o`, and `engine.o` (which embeds
+`res/` assets into `.rodata` via C23 `#embed`). Both `build/locus` and
+`build/test/*` link against `liblocus.a` (with explicit non-UI/non-engine link
+rules in `Makefile` for `test/engine` and `test/session`).
 
 ## Runtime Lifecycle & Threading
 

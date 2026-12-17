@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= utils geom map assets session ui engine ux
+TEST ?= utils geom map assets session ui ux panels editor engine
 TEST_ARGS ?=
 
 FUZZ_ITERS ?= 2000
@@ -94,7 +94,7 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --error-exitcode=1
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
 VALGRIND_TEST_ARGS ?= --timeout 30000
 
-OBJECTS_LOCUS := common utils geom map assets session ui ux engine
+OBJECTS_LOCUS := common utils geom map assets session ui ux panels editor engine
 OBJECTS_NO_ENGINE := common utils geom
 OBJECTS_NO_UI := common utils geom map assets session engine
 

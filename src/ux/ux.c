@@ -156,15 +156,14 @@ void ux_unregister(enum ux_view view)
     *state = (struct ux_view_state) {0};
 }
 
-void ux_init(void)
+void ux_init(struct ux_opts opts)
 {
     ux.init = true;
 
-    bool live = !engine_is_headless() && engine_has_gl();
     session_init((struct session_opts) {
-        .user_cfg = live,
-        .assets = { .no_default_root = !live },
-        .scan_async = live,
+        .user_cfg = opts.user_cfg,
+        .assets = { .no_default_root = !opts.user_cfg },
+        .scan_async = opts.user_cfg,
         .on_change = ux_session_on_change,
         .on_log = ux_session_on_log,
     });
@@ -177,19 +176,9 @@ void ux_init(void)
 
     typedef void (*ux_view_init_fn)(struct ux_view_state *);
     static const ux_view_init_fn inits[] = {
-        ux_editor_init,
-        ux_assets_init,
         ux_rail_init,
         ux_status_init,
-        ux_tool_init,
-        ux_map_init,
-        ux_scene_init,
-        ux_history_init,
-        ux_showcase_init,
-        ux_light_init,
         ux_shortcuts_init,
-        ux_new_map_init,
-        ux_prefs_init,
     };
     for (size_t i = 0; i < array_len(inits); ++i) {
         struct ux_view_state vs = {0};
@@ -199,7 +188,7 @@ void ux_init(void)
 
     ux_reset();
 
-    if (live) (void) ux_cmd_config_load(nullptr);
+    if (opts.user_cfg) (void) ux_cmd_config_load(nullptr);
 }
 
 void ux_close(void)
@@ -563,7 +552,11 @@ void ux_show_arg(enum ux_view view, uint64_t arg)
 
     if (!state->slots) {
         if (state->panel) {
-            if (state->panel->visible) return;
+            if (state->panel->visible) {
+                ux_flush_sync(state);
+                if (arg && state->fn.show_arg) state->fn.show_arg(state->state, arg);
+                return;
+            }
             ui_panel_show(state->panel);
         }
         ux_flush_sync(state);
@@ -576,7 +569,11 @@ void ux_show_arg(enum ux_view view, uint64_t arg)
     enum ux_view *target = nullptr;
     for (enum ux_slot slots = state->slots; slots; slots &= slots - 1) {
         enum ux_view *entry = ux.slots + u64_ctz(slots);
-        if (*entry == view) return;
+        if (*entry == view) {
+            ux_flush_sync(state);
+            if (arg && state->fn.show_arg) state->fn.show_arg(state->state, arg);
+            return;
+        }
         if (!*entry && !target) {
             target = entry;
             target_slot = (enum ux_slot) (1U << u64_ctz(slots));

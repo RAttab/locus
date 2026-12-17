@@ -1,0 +1,174 @@
+/* tool_panel.c
+   Rémi Attab (remi.attab@gmail.com), 15 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// constants & tool subtree prefixes
+// -----------------------------------------------------------------------------
+
+constexpr unit editor_tool_default_w = 250;
+constexpr unit editor_tool_min_w     = 200;
+constexpr unit editor_tool_max_w     = 420;
+
+static const char *const editor_tool_prefixes[session_tool_len] = {
+    [session_tool_select] = "select.",
+    [session_tool_area]   = "area.",
+    [session_tool_brush]  = "brush.",
+    [session_tool_path]   = "path.",
+    [session_tool_wall]   = "wall.",
+    [session_tool_portal] = "portal.",
+    [session_tool_object] = "object.",
+    [session_tool_text]   = "text.",
+    [session_tool_light]  = "light.",
+};
+
+struct editor_tool_panel
+{
+    struct editor *ed;
+    struct ui_panel *panel;
+};
+
+
+// -----------------------------------------------------------------------------
+// sync & callbacks
+// -----------------------------------------------------------------------------
+
+static void editor_tool_panel_rebuild_slot(struct editor *ed, enum session_tool tool)
+{
+    assert(tool < session_tool_len);
+    if (!ed->tool_panel || ed->tool_nodes[tool] == ui_node_nil) return;
+
+    struct editor_tool_slot *slot = &ed->tools[tool];
+    ui_layout_rebuild(&ed->tool_panel->layout, ed->tool_nodes[tool]) {
+        if (slot->ops && slot->ops->build)
+            slot->ops->build(slot->state, &ed->tool_panel->layout, ed->tool_panel);
+    }
+    ui_layout_tree_dirty(&ed->tool_panel->layout);
+}
+
+static void editor_tool_panel_sync(void *state, uint32_t dirty)
+{
+    struct editor_tool_panel *tl = state;
+    if (dirty & session_topic_tool)
+        editor_sync_active_tool(tl->ed);
+
+    enum session_tool active = session_tool();
+    const struct ux_tool_ui_info *info = ux_tool_ui_info(active);
+
+    if (dirty & (session_topic_tool | ux_topic_cmds)) {
+        ui_panel_set_title(tl->panel, ui_str_c(info->title));
+        for (size_t i = 0; i < session_tool_len; ++i)
+            ui_node_visible(&tl->panel->layout, tl->ed->tool_nodes[i], i == active);
+        ui_layout_tree_dirty(&tl->panel->layout);
+    }
+
+    struct editor_tool_slot *slot = &tl->ed->tools[active];
+    if (slot->ops && slot->ops->sync) {
+        uint32_t pass = (dirty & session_topic_tool)
+            ? (dirty | slot->ops->topics | ux_topic_cmds)
+            : (dirty & (slot->ops->topics | ux_topic_cmds));
+        if (pass) slot->ops->sync(slot->state, pass);
+    }
+}
+
+static void editor_tool_panel_event(void *state)
+{
+    struct editor_tool_panel *tl = state;
+    struct editor_tool_slot *slot = editor_active_slot(tl->ed);
+    if (slot->ops && slot->ops->panel_event)
+        slot->ops->panel_event(slot->state);
+}
+
+static struct rect editor_tool_panel_elem(void *state, struct str elem)
+{
+    struct editor_tool_panel *tl = state;
+    enum session_tool active = session_tool();
+
+    if (!memchr(elem.str, '.', elem.len)) {
+        char buf[128] = {0};
+        const char *pfx = editor_tool_prefixes[active];
+        size_t pfx_len = strlen(pfx);
+        if (pfx_len + elem.len < sizeof(buf)) {
+            memcpy(buf, pfx, pfx_len);
+            memcpy(buf + pfx_len, elem.str, elem.len);
+            struct rect r = ui_layout_elem_rect(
+                    &tl->panel->layout, make_str_cstr_n(buf, pfx_len + elem.len));
+            if (!rect_is_nil(r)) return r;
+        }
+    }
+
+    struct editor_tool_slot *slot = &tl->ed->tools[active];
+    if (slot->ops && slot->ops->panel_elem)
+        return slot->ops->panel_elem(slot->state, elem);
+    return rect_nil();
+}
+
+static void editor_tool_panel_elem_list(void *state, ui_id_arr *out)
+{
+    struct editor_tool_panel *tl = state;
+    struct editor_tool_slot *slot = editor_active_slot(tl->ed);
+    if (slot->ops && slot->ops->panel_elem_list)
+        slot->ops->panel_elem_list(slot->state, out);
+}
+
+static void editor_tool_panel_free(void *state)
+{
+    struct editor_tool_panel *tl = state;
+    tl->ed->tool_panel = nullptr;
+    for (size_t i = 0; i < session_tool_len; ++i)
+        tl->ed->tool_nodes[i] = ui_node_nil;
+    ui_panel_free(tl->panel);
+    editor_release(tl->ed);
+    mem_free(tl);
+}
+
+static void editor_tool_panel_init(struct ux_view_state *state, struct editor *ed)
+{
+    struct ui_panel *panel = ux_drawer_alloc(
+            "Select", ui_panel_edge_right,
+            editor_tool_default_w, editor_tool_min_w, editor_tool_max_w);
+
+    struct editor_tool_panel *tl = mem_alloc_t(tl);
+    tl->ed = ed;
+    tl->panel = panel;
+    ed->tool_panel = panel;
+
+    enum session_tool active = session_tool();
+    ui_layout_build(panel) {
+        for (size_t i = 0; i < session_tool_len; ++i) {
+            ui_col(.w = ui_grow(1), .gap = ui_gap_sm,
+                   .hidden = (i != active),
+                   .id_prefix = editor_tool_prefixes[i],
+                   .handle = &ed->tool_nodes[i])
+            {
+                struct editor_tool_slot *slot = &ed->tools[i];
+                if (slot->ops && slot->ops->build)
+                    slot->ops->build(slot->state, &panel->layout, panel);
+            }
+        }
+    }
+
+    for (size_t i = 0; i < session_tool_len; ++i) {
+        struct editor_tool_slot *slot = &ed->tools[i];
+        if (slot->ops && slot->ops->sync)
+            slot->ops->sync(slot->state, session_topic_all | ux_topic_cmds);
+    }
+    editor_tool_panel_sync(tl, session_topic_tool | ux_topic_cmds);
+
+    *state = (struct ux_view_state) {
+        .state = tl,
+        .view = ux_view_tool,
+        .slots = ux_slot_left,
+        .topics = session_topic_all | ux_topic_cmds,
+        .panel = panel,
+        .fn = {
+            .free = editor_tool_panel_free,
+            .sync = editor_tool_panel_sync,
+            .event = editor_tool_panel_event,
+            .elem = editor_tool_panel_elem,
+            .elem_list = editor_tool_panel_elem_list,
+        },
+    };
+}

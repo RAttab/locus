@@ -41,7 +41,7 @@ static const struct ui_table_row *shortcuts_find_row(
 
 static void t_shortcuts_builtin_seeding(void)
 {
-    ux_test_begin();
+    ux_ws_test_begin();
 
     expect_ge(ui_cmd_gen(), 1U);
     expect_eq(ui_cmd_count(), (size_t) (ux_cmd_builtin_len - 1));
@@ -113,7 +113,7 @@ static void t_shortcuts_builtin_seeding(void)
 
 static void t_shortcuts_views_and_focus_suppression(void)
 {
-    ux_test_begin();
+    ux_ws_test_begin();
     expect_eq(ux_slot(ux_slot_back), ux_view_editor);
     expect_eq(ux_slot(ux_slot_left), ux_view_nil);
     ux_show_slot(ux_view_showcase, ux_slot_left);
@@ -219,7 +219,7 @@ static void t_shortcuts_light_buttons_headless(void)
             test_tmp_dir_open("/tmp/locus_shortcuts_lx_XXXXXX");
     require(dir.ok);
 
-    ux_test_headless_begin((struct engine_headless_opts) {
+    ux_ws_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(1280, 800),
         .no_msaa = true,
     });
@@ -253,7 +253,7 @@ static void t_shortcuts_light_buttons_headless(void)
             before_path, after_path);
     expect(ux_script_run_mem("toggle_1_7", strbuf_cstr(&script), script.len, 0));
 
-    ux_test_headless_end();
+    ux_ws_test_headless_end();
 
     locus_cleanup(image_free) struct image img0 = image_load(make_str_cstr(before_path));
     locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(after_path));
@@ -273,7 +273,7 @@ static void t_shortcuts_light_buttons_headless(void)
 
 static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
 {
-    ux_test_begin();
+    ux_ws_test_begin();
     ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
@@ -408,7 +408,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
 
 static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
 {
-    ux_test_begin();
+    ux_ws_test_begin();
     engine_step();
     ui_focus_reset();
 
@@ -484,7 +484,7 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
 
 static void t_shortcuts_modal_stacking_and_popups(void)
 {
-    ux_test_begin();
+    ux_ws_test_begin();
     ux_show_slot(ux_view_showcase, ux_slot_left);
     engine_step();
 
@@ -503,7 +503,7 @@ static void t_shortcuts_modal_stacking_and_popups(void)
     ux_hide(ux_view_shortcuts);
 
     // Opening shortcuts dismisses active color popover cleanly.
-    ux_test_click_elem(test_loc_here(), ux_view_showcase, "color_swatch");
+    ux_test_click_elem(test_loc_here(), ux_view_showcase, "color.swatch");
     expect(ui_color_is_open(nullptr));
     ux_show(ux_view_shortcuts);
     expect(ux_shortcuts_is_open());

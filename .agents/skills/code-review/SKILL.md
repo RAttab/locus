@@ -102,7 +102,7 @@ Runs in parallel during pre-gate review (and can also be invoked standalone on d
 
 ### 2. File Organization & Symbol Placement
 - Audit every split component (`<stem>.c` + `<stem>_<part>.c`) in the unity TU to verify types, helpers, and public entry points live in the file that logically owns them rather than wherever `#include` order happened to expose them:
-  - Core state structs, shared progress/lifecycle helpers, and public `<stem>_*` API functions belong in `<stem>.c` (or `ux/<view>/ui.c` for multi-file UX views matching `ux/showcase/ui.c`), not parked in a helper/phase sub-file that does not use them.
+  - Core state structs, shared progress/lifecycle helpers, and public `<stem>_*` API functions belong in `<stem>.c` (or `panels/<view>/ui.c` for multi-file UX views matching `panels/showcase/ui.c`), not parked in a helper/phase sub-file that does not use them.
   - Companion split files use consistent `<stem>_<part>.c` naming (not unrelated prefixes) and order `#include`s in `src/<mod>.c` to minimize cross-file forward declarations; flag dead or unrelated forward-declaration blocks at the top of sub-files.
 
 ### 3. Redundancy, Indirection & Speculative Complexity

@@ -103,6 +103,8 @@ static void ux_workspace_sync_assets(void)
     if (session_picking_level_bg()) {
         if (ux_slot(ux_slot_right) != ux_view_assets && ux_view_exists(ux_view_assets))
             ux_show_slot(ux_view_assets, ux_slot_right);
+        else if (ux_view_exists(ux_view_assets))
+            ux_sync_view(ux_view_assets);
         return;
     }
 
@@ -114,8 +116,8 @@ static void ux_workspace_sync_assets(void)
         : (ux_ws.assets_pin == ux_assets_pin_open);
 
     if (ux_view_exists(ux_view_assets)) {
-        if (backed) ux_assets_set_context(meta->assets_ctx, meta->assets_kind);
-        else if (want_open) ux_assets_set_context(str_nil(), asset_kind_nil);
+        if (backed) session_set_assets_ctx(meta->assets_ctx, meta->assets_kind);
+        else if (want_open) session_set_assets_ctx(str_nil(), asset_kind_nil);
     }
 
     bool is_open = (ux_slot(ux_slot_right) == ux_view_assets);
@@ -123,12 +125,8 @@ static void ux_workspace_sync_assets(void)
         ux_show_slot(ux_view_assets, ux_slot_right);
     else if (!want_open && is_open)
         ux_hide(ux_view_assets);
-}
-
-static void ux_workspace_end_pick_ui(void)
-{
-    if (ux_view_exists(ux_view_assets) && ux_assets_is_picking())
-        ux_assets_end_pick();
+    else if (want_open && is_open && ux_view_exists(ux_view_assets))
+        ux_sync_view(ux_view_assets);
 }
 
 
@@ -147,7 +145,6 @@ void ux_workspace_reset(void)
     ux_ws.restore_tool_drawer = false;
     ux_ws.picking = false;
     if (session_picking_level_bg()) session_pick_cancel();
-    ux_workspace_end_pick_ui();
     ux_workspace_sync_title();
 }
 
@@ -182,7 +179,7 @@ void ux_workspace_set_tool(enum session_tool tool, bool from_rail_click)
     enum session_tool prev = session_tool();
     session_set_tool(tool);
 
-    if (from_rail_click) {
+    if (from_rail_click && ux_view_exists(ux_view_tool)) {
         if (prev == tool) {
             if (ux_slot(ux_slot_left) == ux_view_tool) ux_hide(ux_view_tool);
             else ux_show_slot(ux_view_tool, ux_slot_left);
@@ -234,7 +231,6 @@ void ux_workspace_toggle_assets(void)
     bool backed = session_tool_is_asset_backed(session_tool());
     if (session_picking_level_bg()) {
         session_pick_cancel();
-        ux_workspace_end_pick_ui();
         ux_workspace_sync_scopes();
     }
 
@@ -258,27 +254,16 @@ void ux_workspace_begin_level_bg_pick(map_id level_id)
 {
     if (!session_pick_begin_level_bg(level_id)) return;
 
-    struct session_pick_preview prev = {0};
-    (void) session_pick_level_bg_preview(level_id, &prev);
-
     if (ux_slot(ux_slot_right) != ux_view_assets && ux_view_exists(ux_view_assets))
         ux_show_slot(ux_view_assets, ux_slot_right);
-    if (ux_view_exists(ux_view_assets)) {
-        ux_assets_begin_pick((struct ux_assets_pick_opts) {
-            .context = str_lit("level_bg"),
-            .default_kind = asset_kind_floor,
-            .target_label = session_pick_target_label(),
-            .initial_asset = prev.asset_id,
-        });
-        ux_assets_set_pick_can_apply(session_pick_can_apply());
-    }
+    else if (ux_view_exists(ux_view_assets))
+        ux_sync_view(ux_view_assets);
     ux_workspace_sync_scopes();
 }
 
 void ux_workspace_apply_level_bg_pick(void)
 {
     if (!session_pick_apply()) return;
-    ux_workspace_end_pick_ui();
     ux_workspace_sync_scopes();
     ux_workspace_sync_assets();
 }
@@ -287,7 +272,6 @@ void ux_workspace_cancel_level_bg_pick(void)
 {
     if (!session_picking_level_bg()) return;
     session_pick_cancel();
-    ux_workspace_end_pick_ui();
     ux_workspace_sync_scopes();
     ux_workspace_sync_assets();
 }
@@ -305,10 +289,8 @@ void ux_workspace_on_slot_change(
             ? ux_assets_pin_closed
             : ux_assets_pin_auto;
         ux_ws.picking = false;
-        if (session_picking_level_bg()) {
+        if (session_picking_level_bg())
             session_pick_cancel();
-            ux_workspace_end_pick_ui();
-        }
         ux_workspace_sync_scopes();
         return;
     }
@@ -327,10 +309,8 @@ void ux_workspace_on_slot_change(
     }
 
     if (slot == ux_slot_back) {
-        if (old_view == ux_view_editor && session_picking_level_bg()) {
+        if (old_view == ux_view_editor && session_picking_level_bg())
             session_pick_cancel();
-            ux_workspace_end_pick_ui();
-        }
         ux_workspace_sync_scopes();
         if (new_view == ux_view_editor) ux_workspace_sync_title();
     }
@@ -348,8 +328,6 @@ void ux_workspace_on_session_change(uint32_t topics)
         bool now_picking = session_picking_level_bg();
         bool pick_changed = (now_picking != ux_ws.picking);
         ux_ws.picking = now_picking;
-        if ((topics & session_topic_pick) && !now_picking)
-            ux_workspace_end_pick_ui();
         ux_workspace_sync_scopes();
         if ((topics & session_topic_tool) ||
             ((topics & session_topic_pick) && pick_changed))
