@@ -128,6 +128,9 @@ bool editor_curve_del_selected_vert(struct editor_curve_edit *ce)
 {
     if (!ce || ce->mode != editor_curve_edit || ce->dragging || ce->drag_pending)
         return false;
+    const struct map *m = session_map();
+    if (!m || !editor_layer_unlocked_visible(m, map_entity_layer_id(m, ce->entity_id), true))
+        return false;
 
     size_t v_ix = SIZE_MAX;
     if (ce->active.kind == editor_curve_hit_vert) v_ix = ce->active.vert_ix;

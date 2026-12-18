@@ -674,5 +674,11 @@ static void t_session_curve_coalesce_portal_remap(void)
     expect_near(map_portal_get_c(m, hpid)->seg_t, 1.0, 1e-9);
     expect(map_validate(m));
 
+    // Negative check: map_id_nil must abort cleanly without hitting htable's assert(key).
+    const map_id bad_ids[2] = { wid, map_id_nil };
+    expect(!session_set_walls_curve_flags(bad_ids, 2, true, true, false, false, str_lit("Nil")));
+    expect(!map_wall_get_c(m, wid)->curve.closed);
+    expect(map_validate(m));
+
     session_test_end(&log);
 }

@@ -835,6 +835,23 @@ static void t_editor_select_curve_edit_cmds_and_locked(void)
     editor_test_press_key(ev_key_escape, ev_mods_nil);
     expect_eq(editor_curve_edit_entity(), map_id_nil);
 
+    // 2b. Locking the active curve's layer before Delete must NOT delete a vertex.
+    expect(session_curve_insert_vert(wu_id, 0, 0.5, nullptr));
+    engine_step();
+    struct pt mid_v = map_wall_get_c(m, wu_id)->curve.pts.v[1].pos;
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(4.0, 3.0)), ev_mods_nil);
+    expect_eq(editor_curve_edit_entity(), wu_id);
+    ev_inject_mouse(editor_world_to_screen(mid_v), true);
+    engine_step();
+    size_t pts_before_lock = map_wall_get_c(m, wu_id)->curve.pts.len;
+    expect_eq(pts_before_lock, 3U);
+    expect(session_set_layer_locked(lyr_u, true));
+    editor_test_press_key(ev_key_delete, ev_mods_nil);
+    expect_eq(map_wall_get_c(m, wu_id)->curve.pts.len, pts_before_lock);
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+    expect(session_set_layer_locked(lyr_u, false));
+    engine_step();
+
     // 3. Locked-layer guards: locked wall cannot be deleted, nudged, edited, reparented, or picked.
     session_select_set(&wl_id, 1);
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);

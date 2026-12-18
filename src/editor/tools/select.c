@@ -654,19 +654,19 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
     const struct map *m = session_map();
     if (!m) return;
 
+    if (st->curve.mode == editor_curve_edit) {
+        map_id lid = map_entity_layer_id(m, st->curve.entity_id);
+        if (!editor_layer_unlocked_visible(m, lid, true))
+            editor_curve_clear(&st->curve);
+    }
+
     select_poll_canvas_cmds(st, m);
 
     if (st->curve.mode == editor_curve_edit) {
-        map_id lid = map_entity_layer_id(m, st->curve.entity_id);
-        if (!editor_layer_unlocked_visible(m, lid, true)) {
-            editor_curve_clear(&st->curve);
-        }
-        else {
-            bool can = false;
-            editor_curve_event(&st->curve, area, nullptr, &can);
-            if (can) { editor_curve_clear(&st->curve); return; }
-            if (st->curve.dragging || st->curve.drag_pending) return;
-        }
+        bool can = false;
+        editor_curve_event(&st->curve, area, nullptr, &can);
+        if (can) { editor_curve_clear(&st->curve); return; }
+        if (st->curve.dragging || st->curve.drag_pending) return;
     }
 
     struct pos mp = ev_mouse_pos();

@@ -427,9 +427,9 @@ bool session_set_walls_curve_flags(
     locus_cleanup(htable_free) struct htable seen = {0};
     for (size_t i = 0; i < len && ok; ++i) {
         map_id id = ids[i];
-        if (!htable_put(&seen, id, 1).ok) continue;
         const struct map_wall *cur = map_wall_get_c(sess.map, id);
         if (!cur) { ok = false; break; }
+        if (!htable_put(&seen, id, 1).ok) continue;
 
         struct map_curve next = map_curve_clone(&cur->curve);
         bool valid = true;
