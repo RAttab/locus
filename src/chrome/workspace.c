@@ -1,0 +1,319 @@
+/* workspace.c
+   Rémi Attab (remi.attab@gmail.com), 17 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// tool metadata & workspace state
+// -----------------------------------------------------------------------------
+
+static const struct chrome_tool_ui_info chrome_workspace_tools[session_tool_len] = {
+    [session_tool_select] = {
+        icon_select,  chrome_cmd_tool_select, chrome_scope_editor_select,
+        "tool_select", "Select", "Select Tool",
+    },
+    [session_tool_area] = {
+        icon_polygon, chrome_cmd_tool_area, chrome_scope_editor_area,
+        "tool_area", "Area", "Area Tool",
+    },
+    [session_tool_brush] = {
+        icon_brush,   chrome_cmd_tool_brush, chrome_scope_editor_brush,
+        "tool_brush", "Brush", "Brush Tool",
+    },
+    [session_tool_path] = {
+        icon_curve,   chrome_cmd_tool_path, chrome_scope_editor_path,
+        "tool_path", "Path", "Path Tool",
+    },
+    [session_tool_wall] = {
+        icon_wall,    chrome_cmd_tool_wall, chrome_scope_editor_wall,
+        "tool_wall", "Wall", "Wall Tool",
+    },
+    [session_tool_portal] = {
+        icon_door,    chrome_cmd_tool_portal, chrome_scope_editor_portal,
+        "tool_portal", "Portal", "Portal Tool",
+    },
+    [session_tool_object] = {
+        icon_stamp,   chrome_cmd_tool_object, chrome_scope_editor_object,
+        "tool_object", "Object", "Object Tool",
+    },
+    [session_tool_text] = {
+        icon_text,    chrome_cmd_tool_text, chrome_scope_editor_text,
+        "tool_text", "Text", "Text Tool",
+    },
+    [session_tool_light] = {
+        icon_light,   chrome_cmd_tool_light, chrome_scope_editor_light,
+        "tool_light", "Light", "Light Tool",
+    },
+};
+
+static struct
+{
+    enum chrome_assets_pin assets_pin;
+    bool restore_tool_drawer;
+    bool picking;
+    struct strbuf title_cache;
+    bool title_init;
+} chrome_ws = {0};
+
+const struct chrome_tool_ui_info *chrome_tool_ui_info(enum session_tool tool)
+{
+    assert(tool < session_tool_len);
+    return &chrome_workspace_tools[tool];
+}
+
+
+// -----------------------------------------------------------------------------
+// internal sync helpers
+// -----------------------------------------------------------------------------
+
+static void chrome_workspace_sync_scopes(void)
+{
+    if (chrome_slot(chrome_slot_back) != chrome_view_editor || !ui_scope_is_active(chrome_scope_editor))
+        return;
+
+    ui_scope_set_mode(chrome_workspace_tools[session_tool()].scope);
+    if (session_ruler()) ui_scope_push(chrome_scope_editor_ruler);
+    if (session_picking_level_bg()) ui_scope_push(chrome_scope_editor_pick);
+}
+
+static void chrome_workspace_sync_title(void)
+{
+    const struct map *m = session_map();
+    if (!m) return;
+
+    const struct map_level *lvl = map_active_level_c(m);
+    struct str map_name = strbuf_str(&m->name);
+    struct str lvl_name = lvl ? strbuf_str(&lvl->name) : str_lit("Level 1");
+    const char *dirty_mark = session_dirty() ? " *" : "";
+
+    locus_cleanup(strbuf_free) struct strbuf next = {0};
+    strbuf_setf(&next, "%.*s%s \xe2\x80\x94 %.*s \xe2\x80\x94 Locus",
+            str_fmt(map_name), dirty_mark, str_fmt(lvl_name));
+
+    if (!chrome_ws.title_init || !str_eq(strbuf_str(&next), strbuf_str(&chrome_ws.title_cache))) {
+        strbuf_set(&chrome_ws.title_cache, strbuf_str(&next));
+        chrome_ws.title_init = true;
+        engine_set_title(strbuf_cstr(&chrome_ws.title_cache));
+    }
+}
+
+static void chrome_workspace_sync_assets(void)
+{
+    if (session_picking_level_bg()) {
+        if (chrome_slot(chrome_slot_right) != chrome_view_assets && chrome_view_exists(chrome_view_assets))
+            chrome_show_slot(chrome_view_assets, chrome_slot_right);
+        else if (chrome_view_exists(chrome_view_assets))
+            chrome_sync_view(chrome_view_assets);
+        return;
+    }
+
+    enum session_tool tool = session_tool();
+    const struct session_tool_info *meta = session_tool_info(tool);
+    bool backed = session_tool_is_asset_backed(tool);
+    bool want_open = backed
+        ? (chrome_ws.assets_pin != chrome_assets_pin_closed)
+        : (chrome_ws.assets_pin == chrome_assets_pin_open);
+
+    if (chrome_view_exists(chrome_view_assets)) {
+        if (backed) session_set_assets_ctx(meta->assets_ctx, meta->assets_kind);
+        else if (want_open) session_set_assets_ctx(session_assets_ctx_nil, asset_kind_nil);
+    }
+
+    bool is_open = (chrome_slot(chrome_slot_right) == chrome_view_assets);
+    if (want_open && !is_open && chrome_view_exists(chrome_view_assets))
+        chrome_show_slot(chrome_view_assets, chrome_slot_right);
+    else if (!want_open && is_open)
+        chrome_hide(chrome_view_assets);
+    else if (want_open && is_open && chrome_view_exists(chrome_view_assets))
+        chrome_sync_view(chrome_view_assets);
+}
+
+
+// -----------------------------------------------------------------------------
+// lifecycle & frame dispatch
+// -----------------------------------------------------------------------------
+
+void chrome_workspace_init(void)
+{
+    chrome_ws = (typeof(chrome_ws)) { .assets_pin = chrome_assets_pin_auto };
+}
+
+void chrome_workspace_reset(void)
+{
+    chrome_ws.assets_pin = chrome_assets_pin_auto;
+    chrome_ws.restore_tool_drawer = false;
+    chrome_ws.picking = false;
+    session_pick_cancel();
+    chrome_workspace_sync_title();
+}
+
+void chrome_workspace_close(void)
+{
+    strbuf_free(&chrome_ws.title_cache);
+    chrome_ws = (typeof(chrome_ws)) {0};
+}
+
+void chrome_workspace_event(void)
+{
+    if (ui_cmd_poll(chrome_cmd_file_new))       chrome_show(chrome_view_new_map);
+    if (ui_cmd_poll(chrome_cmd_app_prefs))      chrome_show(chrome_view_prefs);
+    if (ui_cmd_poll(chrome_cmd_app_quit))       engine_quit();
+    if (ui_cmd_poll(chrome_cmd_view_showcase))  chrome_toggle(chrome_view_showcase);
+    if (ui_cmd_poll(chrome_cmd_view_assets))    chrome_workspace_toggle_assets();
+    if (ui_cmd_poll(chrome_cmd_view_light)) {
+        chrome_show(chrome_slot(chrome_slot_back) == chrome_view_light ? chrome_view_editor : chrome_view_light);
+    }
+    if (ui_cmd_poll(chrome_cmd_help_shortcuts)) chrome_show(chrome_view_shortcuts);
+}
+
+
+// -----------------------------------------------------------------------------
+// tool, drawer & pick orchestration
+// -----------------------------------------------------------------------------
+
+void chrome_workspace_set_tool(enum session_tool tool, bool from_rail_click)
+{
+    assert(tool < session_tool_len);
+
+    enum session_tool prev = session_tool();
+    session_set_tool(tool);
+
+    if (from_rail_click && chrome_view_exists(chrome_view_tool)) {
+        if (prev == tool) {
+            if (chrome_slot(chrome_slot_left) == chrome_view_tool) chrome_hide(chrome_view_tool);
+            else chrome_show_slot(chrome_view_tool, chrome_slot_left);
+            chrome_ws.restore_tool_drawer = false;
+            ui_focus_reset();
+            chrome_workspace_sync_scopes();
+            return;
+        }
+
+        chrome_show_slot(chrome_view_tool, chrome_slot_left);
+        chrome_ws.restore_tool_drawer = false;
+    }
+
+    chrome_workspace_sync_scopes();
+    chrome_workspace_sync_assets();
+    ui_focus_reset();
+}
+
+void chrome_workspace_toggle_left(enum chrome_view drawer_view)
+{
+    if (!chrome_view_exists(drawer_view)) return;
+
+    enum chrome_view cur = chrome_slot(chrome_slot_left);
+    if (cur == drawer_view) {
+        if (chrome_ws.restore_tool_drawer && chrome_view_exists(chrome_view_tool))
+            chrome_show_slot(chrome_view_tool, chrome_slot_left);
+        else
+            chrome_hide(drawer_view);
+        chrome_ws.restore_tool_drawer = false;
+    }
+    else {
+        bool is_drawer = (cur == chrome_view_map || cur == chrome_view_scene || cur == chrome_view_history);
+        bool next_restore = is_drawer ? chrome_ws.restore_tool_drawer : (cur == chrome_view_tool);
+        chrome_show_slot(drawer_view, chrome_slot_left);
+        chrome_ws.restore_tool_drawer = next_restore;
+    }
+
+    ui_focus_reset();
+}
+
+void chrome_workspace_toggle_assets(void)
+{
+    bool is_open = (chrome_slot(chrome_slot_right) == chrome_view_assets);
+    bool backed = session_tool_is_asset_backed(session_tool());
+    if (session_picking_level_bg()) {
+        session_pick_cancel();
+        chrome_workspace_sync_scopes();
+    }
+
+    if (is_open) {
+        chrome_ws.assets_pin = backed ? chrome_assets_pin_closed : chrome_assets_pin_auto;
+        chrome_hide(chrome_view_assets);
+    }
+    else {
+        chrome_ws.assets_pin = backed ? chrome_assets_pin_auto : chrome_assets_pin_open;
+        chrome_workspace_sync_assets();
+    }
+    ui_focus_reset();
+}
+
+enum chrome_assets_pin chrome_workspace_assets_pin(void)
+{
+    return chrome_ws.assets_pin;
+}
+
+void chrome_workspace_begin_level_bg_pick(map_id level_id)
+{
+    if (chrome_slot(chrome_slot_back) != chrome_view_editor && chrome_view_exists(chrome_view_editor))
+        chrome_show(chrome_view_editor);
+
+    bool was_picking = chrome_ws.picking;
+    if (!session_pick_begin_level_bg(level_id)) return;
+    if (was_picking) chrome_workspace_sync_assets();
+}
+
+
+// -----------------------------------------------------------------------------
+// synchronous slot & session change handlers
+// -----------------------------------------------------------------------------
+
+void chrome_workspace_on_slot_change(
+        enum chrome_slot slot, enum chrome_view old_view, enum chrome_view new_view)
+{
+    if (slot == chrome_slot_right && old_view == chrome_view_assets && new_view != chrome_view_assets) {
+        chrome_ws.assets_pin = session_tool_is_asset_backed(session_tool())
+            ? chrome_assets_pin_closed
+            : chrome_assets_pin_auto;
+        chrome_ws.picking = false;
+        session_pick_cancel();
+        chrome_workspace_sync_scopes();
+        return;
+    }
+
+    if (slot == chrome_slot_left) {
+        if (new_view == chrome_view_nil || new_view == chrome_view_tool) {
+            chrome_ws.restore_tool_drawer = false;
+        }
+        else if (old_view != chrome_view_nil && old_view != chrome_view_tool &&
+                 old_view != chrome_view_map && old_view != chrome_view_scene &&
+                 old_view != chrome_view_history)
+        {
+            chrome_ws.restore_tool_drawer = false;
+        }
+        return;
+    }
+
+    if (slot == chrome_slot_back) {
+        if (old_view == chrome_view_editor)
+            session_pick_cancel();
+        chrome_workspace_sync_scopes();
+        if (new_view == chrome_view_editor) {
+            chrome_workspace_sync_title();
+            if (old_view != chrome_view_nil) chrome_workspace_sync_assets();
+        }
+    }
+}
+
+void chrome_workspace_on_session_change(uint32_t topics)
+{
+    constexpr uint32_t title_mask = session_topic_map_meta
+        | session_topic_levels
+        | session_topic_history;
+    if (topics & title_mask)
+        chrome_workspace_sync_title();
+
+    if (topics & (session_topic_tool | session_topic_pick | session_topic_viewport)) {
+        bool now_picking = session_picking_level_bg();
+        bool pick_changed = (now_picking != chrome_ws.picking);
+        chrome_ws.picking = now_picking;
+        chrome_workspace_sync_scopes();
+        if ((topics & session_topic_tool) ||
+            ((topics & session_topic_pick) && pick_changed))
+        {
+            chrome_workspace_sync_assets();
+        }
+    }
+}

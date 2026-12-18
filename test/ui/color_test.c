@@ -679,15 +679,236 @@ static void t_color_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 8, 48, color_fuzz_check_invariants);
 
-        ui_capture_release(&s.thief);
-        ui_panel_free(s.panel);
-        ui_widget_free(&s.thief);
-        ui_tooltip_unset();
-        ui_clipboard_clear();
-        ev_inject_reset();
-        ui_test_check_teardown(test_loc_here());
-    }
+    ui_capture_release(&s.thief);
+    ui_panel_free(s.panel);
+    ui_widget_free(&s.thief);
+    ui_tooltip_unset();
+    ui_clipboard_clear();
+    ev_inject_reset();
+    ui_test_check_teardown(test_loc_here());
+}
 
+    ui_test_end();
+}
+
+static void t_color_poll_and_popover_done(void)
+{
+    ui_test_begin();
+
+    struct ui_color c = ui_color(
+            .value = make_rgba(0x40, 0x80, 0xC0, 0xFF),
+            .alpha = true,
+            .show_hex = true,
+            .presets = color_test_presets,
+            .presets_len = array_len(color_test_presets));
+    c.w.r = make_rect(40, 40, c.w.size.w, c.w.size.h);
+    ui_color_render(&c);
+    render_clear();
+
+    // 1. Inline hex submit -> changed | done; blur/cancel -> re-sync without done.
+    struct pos hex_mid = ui_test_rect_mid(c.hex.w.r);
+    ev_inject_mouse(hex_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_color_poll(&c), ui_color_ev_none);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_color_poll(&c), ui_color_ev_none);
+    ev_inject_reset();
+    ui_input_clear(&c.hex);
+    color_type_str(&c, "#11223344");
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    expect_eq(ui_color_poll(&c), ui_color_ev_changed | ui_color_ev_done);
+
+    ui_input_clear(&c.hex);
+    color_type_str(&c, "#99887766");
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    expect_eq(ui_color_poll(&c), ui_color_ev_none);
+    expect(rgba_eq(ui_color_value(&c), make_rgba(0x11, 0x22, 0x33, 0x44)));
+    expect_str_eq(strbuf_cstr(&c.hex.buf), "#11223344");
+
+    // 2. Popover bar drag -> changed during drag, done on mouse-up same frame.
+    color_click_swatch(&c);
+    expect(ui_color_is_open(&c));
+    struct rect pop = ui_color_popover_rect();
+    const struct ui_color_style *s = c.s;
+    unit x0 = pop.x + s->pop_pad.w;
+    unit sv_y = pop.y + s->pop_pad.h;
+    unit hue_y = sv_y + s->pop_sv_h + ui_gap_md;
+    unit alpha_y = hue_y + s->pop_bar_h + ui_gap_md;
+    unit row_y = alpha_y + s->pop_bar_h + ui_gap_md;
+    unit sl_y = row_y + s->swatch_sz + ui_gap_md;
+    unit preset_y = sl_y + ui_row_h + ui_gap_md;
+
+    ev_inject_mouse(make_pos(x0 + s->pop_sv_w - 4, sv_y + 4), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c), ui_color_ev_changed);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c), ui_color_ev_done);
+
+    // 3. Preset swatch click -> changed | done; clicking same color again -> none.
+    struct rect p0_r = make_rect(x0, preset_y, s->pop_preset_sz, s->pop_preset_sz);
+    ui_test_overlay_click(p0_r);
+    expect_eq(ui_color_poll(&c), ui_color_ev_changed | ui_color_ev_done);
+    ui_test_overlay_click(p0_r);
+    expect_eq(ui_color_poll(&c), ui_color_ev_none);
+
+    // 4. Popover slider inline edit Return -> changed | done.
+    ui_test_overlay_click(make_rect(x0 + 12, sl_y + ui_row_h / 2, 4, 4));
+    for (int i = 0; i < 4; ++i) {
+        ev_inject_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+        ui_overlay_event();
+    }
+    const char *r_val = "100";
+    for (const char *p = r_val; *p; ++p) {
+        ev_inject_text((uint32_t) (unsigned char) *p);
+        ui_overlay_event();
+    }
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c), ui_color_ev_changed | ui_color_ev_done);
+    expect_eq(ui_color_value(&c).r, 100);
+
+    // 5. Popover hex submit -> changed | done.
+    unit hex_x = x0 + s->swatch_sz + ui_gap_md + 20;
+    ui_test_overlay_click(make_rect(hex_x, row_y + s->swatch_sz / 2, 4, 4));
+    ev_inject_key('a', ev_state_down, ev_mods_ctrl);
+    ui_overlay_event();
+    const char *pop_hex = "#AABBCCDD";
+    for (const char *p = pop_hex; *p; ++p) {
+        ev_inject_text((uint32_t) (unsigned char) *p);
+        ui_overlay_event();
+    }
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c), ui_color_ev_changed | ui_color_ev_done);
+    expect(rgba_eq(ui_color_value(&c), make_rgba(0xAA, 0xBB, 0xCC, 0xDD)));
+
+    // 6. Closing via Escape after no new edits emits none; mid-drag Escape emits done.
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_color_is_open(&c));
+    expect_eq(ui_color_poll(&c), ui_color_ev_none);
+
+    color_click_swatch(&c);
+    pop = ui_color_popover_rect();
+    x0 = pop.x + s->pop_pad.w;
+    sv_y = pop.y + s->pop_pad.h;
+    ev_inject_mouse(make_pos(x0 + 2, sv_y + s->pop_sv_h - 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c), ui_color_ev_changed);
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_color_is_open(&c));
+    expect_eq(ui_color_poll(&c), ui_color_ev_done);
+    ev_inject_reset();
+
+    ui_color_free(&c);
+    ui_test_end();
+}
+
+
+static void t_color_popover_escape_slider_no_stale_done(void)
+{
+    ui_test_begin();
+
+    struct ui_color c1 = ui_color(.value = make_rgba(0x40, 0x80, 0xC0, 0xFF), .alpha = true);
+    struct ui_color c2 = ui_color(.value = make_rgba(0x80, 0x40, 0x20, 0xFF), .alpha = true);
+    c1.w.r = make_rect(40, 40, c1.w.size.w, c1.w.size.h);
+    c2.w.r = make_rect(120, 40, c2.w.size.w, c2.w.size.h);
+
+    color_click_swatch(&c1);
+    expect(ui_color_is_open(&c1));
+
+    struct rect pop = ui_color_popover_rect();
+    const struct ui_color_style *s = c1.s;
+    unit x0 = pop.x + s->pop_pad.w;
+    unit sv_y = pop.y + s->pop_pad.h;
+    unit hue_y = sv_y + s->pop_sv_h + ui_gap_md;
+    unit alpha_y = hue_y + s->pop_bar_h + ui_gap_md;
+    unit row_y = alpha_y + s->pop_bar_h + ui_gap_md;
+    unit sl_y = row_y + s->swatch_sz + ui_gap_md + ui_row_h / 2;
+    unit sl_w = (s->pop_sv_w - 3 * ui_gap_sm) / 4;
+    unit r_x = x0 + sl_w / 2;
+
+    // Start dragging R slider on c1, then dismiss via Escape before mouse-up.
+    ev_inject_mouse(make_pos(r_x, sl_y), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    ev_inject_mouse(make_pos(r_x - 16, sl_y), true);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c1), ui_color_ev_changed);
+
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_color_is_open(nullptr));
+    expect_eq(ui_color_poll(&c1), ui_color_ev_done);
+    ev_inject_reset();
+
+    // Open c2 and drag G slider; must not emit stale ui_color_ev_done mid-drag.
+    color_click_swatch(&c2);
+    expect(ui_color_is_open(&c2));
+    expect_eq(ui_color_poll(&c2), ui_color_ev_none);
+
+    struct rect pop2 = ui_color_popover_rect();
+    unit x0_2 = pop2.x + s->pop_pad.w;
+    unit sv_y_2 = pop2.y + s->pop_pad.h;
+    unit sl_y_2 = sv_y_2 + s->pop_sv_h + ui_gap_md + s->pop_bar_h + ui_gap_md
+        + s->pop_bar_h + ui_gap_md + s->swatch_sz + ui_gap_md + ui_row_h / 2;
+    unit g_x = x0_2 + sl_w + ui_gap_sm + sl_w / 2;
+
+    ev_inject_mouse(make_pos(g_x, sl_y_2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c2), ui_color_ev_none);
+
+    ev_inject_mouse(make_pos(g_x - 16, sl_y_2), true);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c2), ui_color_ev_changed);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ui_overlay_event();
+    expect_eq(ui_color_poll(&c2), ui_color_ev_done);
+    ev_inject_reset();
+
+    ui_color_free(&c2);
+    ui_color_free(&c1);
+    ui_test_end();
+}
+
+static void t_color_deactivate_clears_hex_focus(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_menu(make_dim(220, 80));
+    require_not_null(p);
+
+    struct ui_color c = ui_color(.value = make_rgba(0x11, 0x22, 0x33, 0xFF), .show_hex = true);
+    ui_layout_build(p) { ui_item(&c); }
+    ui_panel_render(p, make_rect(0, 0, 220, 80));
+    render_clear();
+
+    (void) ui_color_poll(&c);
+    struct pos hex_mid = ui_test_rect_mid(c.hex.w.r);
+    ev_inject_mouse(hex_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_color_poll(&c), ui_color_ev_none);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_color_poll(&c), ui_color_ev_none);
+    expect_eq(ui_focus_element(), &c.hex.w);
+    expect(c.hex.was_focused);
+    ev_inject_reset();
+
+    ui_panel_hide(p);
+    expect(!c.hex.was_focused);
+    expect_ne(ui_focus_element(), &c.hex.w);
+
+    ui_panel_show(p);
+    expect_eq(ui_color_poll(&c), ui_color_ev_none);
+    expect_eq(ui_input_poll(&c.hex), ui_input_ev_none);
+
+    ui_panel_free(p);
     ui_test_end();
 }
 
@@ -702,5 +923,8 @@ static const struct test_case color_tests[] = {
     test_case(color_presets_recent_and_clamp),
     test_case(color_popover_drag_capture_loss),
     test_case(color_popover_close_releases_slider_capture),
+    test_case(color_poll_and_popover_done),
+    test_case(color_popover_escape_slider_no_stale_done),
+    test_case(color_deactivate_clears_hex_focus),
     test_fuzz_case(color_fuzz),
 };

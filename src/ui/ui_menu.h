@@ -24,8 +24,9 @@ struct ui_menu_item_opts
 void ui_menu_init(void);
 void ui_menu_close(void);
 
-void ui_menu_begin(const void *owner, struct pos pos);
-void ui_menu_begin_anchored(const void *owner, struct rect anchor, unit min_w, bool below);
+void ui_menu_begin(struct ui_panel *, const void *owner, struct pos pos);
+void ui_menu_begin_anchored(
+        struct ui_panel *, const void *owner, struct rect anchor, unit min_w, bool below);
 void ui_menu_set_searchable(bool searchable);
 
 void ui_menu_add(uint64_t id, struct ui_menu_item_opts opts);
@@ -41,5 +42,6 @@ void ui_menu_sub_end(void);
 void ui_menu_open(void);
 void ui_menu_close_popup(void);
 bool ui_menu_is_open(const void *owner);
+struct ui_panel *ui_menu_owner_panel(void);
 uint64_t ui_menu_poll(const void *owner);
 struct rect ui_menu_rect(size_t depth);

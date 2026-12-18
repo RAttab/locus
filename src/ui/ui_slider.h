@@ -10,6 +10,13 @@
 // slider
 // -----------------------------------------------------------------------------
 
+enum ui_slider_ev : uint8_t
+{
+    ui_slider_ev_none    = 0,
+    ui_slider_ev_changed = 1U << 0,
+    ui_slider_ev_done    = 1U << 1,
+};
+
 struct ui_slider_opts
 {
     double value;
@@ -34,6 +41,7 @@ struct ui_slider
     const char *unit;
 
     bool editing;
+    bool pending_done;
     struct ui_input edit;
 
     struct
@@ -52,7 +60,17 @@ static_assert(offsetof(struct ui_slider, w) == 0);
 
 void ui_slider_free(struct ui_slider *);
 double ui_slider_value(const struct ui_slider *);
+int64_t ui_slider_i64(const struct ui_slider *);
+int32_t ui_slider_i32(const struct ui_slider *);
+uint64_t ui_slider_u64(const struct ui_slider *);
+uint32_t ui_slider_u32(const struct ui_slider *);
+double ui_slider_f64(const struct ui_slider *);
+float ui_slider_f32(const struct ui_slider *);
 void ui_slider_set(struct ui_slider *, double value);
 
-bool ui_slider_event(struct ui_slider *);
+enum ui_slider_ev ui_slider_poll(struct ui_slider *);
+static inline bool ui_slider_event(struct ui_slider *sl)
+{
+    return (ui_slider_poll(sl) & ui_slider_ev_changed) != 0;
+}
 void ui_slider_render(struct ui_slider *);

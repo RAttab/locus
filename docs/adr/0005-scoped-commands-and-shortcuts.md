@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Date** | 2026-12-11 |
 | **Status** | Accepted |
-| **Modules** | [`src/ux/cmds.toml`](../../src/ux/cmds.toml), `src/ui/ui_{scope,cmd,shortcut}.*`, `src/ux/ux_{cmd_cfg,shortcuts}.c` |
+| **Modules** | [`src/chrome/cmds.toml`](../../src/chrome/cmds.toml), `src/ui/ui_{scope,cmd,shortcut}.*`, `src/chrome/{cmd_cfg,shortcuts}.c` |
 
 ## Context
 
@@ -17,8 +17,8 @@ and the status bar.
 ## Decision
 
 1. **Declarative `cmds.toml` manifest + `make cmds` codegen**: Built-in scopes
-   and commands are declared concisely in [`src/ux/cmds.toml`](../../src/ux/cmds.toml)
-   and compiled by `scripts/update-cmds.py` into `src/ux/ux_cmd_db.{h,c}`,
+   and commands are declared concisely in [`src/chrome/cmds.toml`](../../src/chrome/cmds.toml)
+   and compiled by `scripts/update-cmds.py` into `src/chrome/cmd_db.{h,c}`,
    validating conflicts at generation time (`cmds-check` in `make check`).
 2. **Frame pre-resolution + polling-first widget activation**: `ux_event()`
    runs `ui_cmd_dispatch()` once per frame (skipping keys owned by focused

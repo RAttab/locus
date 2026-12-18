@@ -71,8 +71,10 @@ static void ui_slider_cancel_edit(struct ui_slider *, bool restore_focus);
 static void ui_slider_op_deactivate(struct ui_widget *w)
 {
     struct ui_slider *sl = (struct ui_slider *) w;
+    if (sl->drag.moved) sl->pending_done = true;
     sl->drag = (typeof(sl->drag)) {0};
     if (sl->editing) ui_slider_cancel_edit(sl, false);
+    ui_widget_deactivate(&sl->edit.w);
     ui_capture_release(&sl->edit.w);
     ui_focus_clear(&sl->edit.w);
 }
@@ -106,6 +108,7 @@ static void ui_slider_enter_edit(struct ui_slider *sl)
     char buf[64];
     ui_slider_fmt(sl, buf, sizeof(buf));
 
+    ui_capture_release(&sl->w);
     sl->editing = true;
     sl->drag = (typeof(sl->drag)) {0};
     sl->edit.w.panel = sl->w.panel;
@@ -125,37 +128,37 @@ static void ui_slider_cancel_edit(struct ui_slider *sl, bool restore_focus)
         ui_focus_clear(&sl->edit.w);
 }
 
-static bool ui_slider_event_edit(struct ui_slider *sl)
+static enum ui_slider_ev ui_slider_event_edit(struct ui_slider *sl)
 {
     sl->edit.w.panel = sl->w.panel;
     sl->edit.w.r = sl->w.r;
 
     if (ui_focus_element() != &sl->edit.w) {
         ui_slider_cancel_edit(sl, false);
-        return false;
+        return ui_slider_ev_none;
     }
 
     if (ev_key_press(ev_key_escape, ev_mods_nil)) {
         ui_slider_cancel_edit(sl, true);
-        return false;
+        return ui_slider_ev_none;
     }
 
     bool commit = ui_input_event(&sl->edit);
     if (ui_focus_element() != &sl->edit.w) {
         ui_slider_cancel_edit(sl, false);
-        return false;
+        return ui_slider_ev_none;
     }
-    if (!commit) return false;
+    if (!commit) return ui_slider_ev_none;
 
     double parsed = 0.0;
     bool ok = ui_input_get_f64(&sl->edit, &parsed);
     ui_slider_cancel_edit(sl, true);
-    if (!ok || !isfinite(parsed)) return false;
+    if (!ok || !isfinite(parsed)) return ui_slider_ev_none;
 
     double next = ui_slider_clamp(sl, parsed);
-    if (next == sl->value) return false;
+    if (next == sl->value) return ui_slider_ev_none;
     sl->value = next;
-    return true;
+    return ui_slider_ev_changed | ui_slider_ev_done;
 }
 
 
@@ -233,7 +236,7 @@ struct ui_slider ui_slider_new(struct ui_slider_opts opts)
     double half_span = bounded ? ui_slider_half_span(min, max) : 0.0;
     double step = f64_is_pos(opts.step)
         ? opts.step
-        : (bounded ? (half_span / (ui_slider_default_steps * 0.5)) : 1.0);
+        : (bounded ? f64_pos_or(half_span / (ui_slider_default_steps * 0.5), DBL_TRUE_MIN) : 1.0);
 
     struct ui_slider sl = {
         .w = make_ui_widget(ui_slider_default_dim(s)),
@@ -272,13 +275,56 @@ double ui_slider_value(const struct ui_slider *sl)
     return sl->value;
 }
 
+int64_t ui_slider_i64(const struct ui_slider *sl)
+{
+    double v = ui_slider_value(sl);
+    if (!isfinite(v)) return 0;
+    double r = round(v);
+    if (r <= -0x1p63) return INT64_MIN;
+    if (r >= 0x1p63) return INT64_MAX;
+    return (int64_t) r;
+}
+
+int32_t ui_slider_i32(const struct ui_slider *sl)
+{
+    int64_t v = ui_slider_i64(sl);
+    return (int32_t) locus_bound(v, (int64_t) INT32_MIN, (int64_t) INT32_MAX);
+}
+
+uint64_t ui_slider_u64(const struct ui_slider *sl)
+{
+    double v = ui_slider_value(sl);
+    if (!isfinite(v) || v <= 0.0) return 0;
+    double r = round(v);
+    if (r >= 0x1p64) return UINT64_MAX;
+    return (uint64_t) r;
+}
+
+uint32_t ui_slider_u32(const struct ui_slider *sl)
+{
+    uint64_t v = ui_slider_u64(sl);
+    return (uint32_t) locus_min(v, (uint64_t) UINT32_MAX);
+}
+
+double ui_slider_f64(const struct ui_slider *sl)
+{
+    return ui_slider_value(sl);
+}
+
+float ui_slider_f32(const struct ui_slider *sl)
+{
+    double v = ui_slider_value(sl);
+    if (!isfinite(v)) return 0.0f;
+    return (float) locus_bound(v, -(double) FLT_MAX, (double) FLT_MAX);
+}
+
 void ui_slider_set(struct ui_slider *sl, double value)
 {
     assert(sl);
     sl->value = ui_slider_clamp(sl, value);
 }
 
-static bool ui_slider_handle_buttons(struct ui_slider *sl)
+static bool ui_slider_handle_buttons(struct ui_slider *sl, enum ui_slider_ev *ev_out)
 {
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left) continue;
@@ -297,13 +343,17 @@ static bool ui_slider_handle_buttons(struct ui_slider *sl)
             ui_capture_set(&sl->w, ev_button_left);
         }
         else if (ev->state == ev_state_up && ui_capture_is(&sl->w)) {
+            if (ui_slider_event_drag(sl)) *ev_out |= ui_slider_ev_changed;
             struct rect vr = ui_widget_visible_rect(&sl->w);
             bool hit = !rect_is_nil(vr) && ev_mouse_in(vr);
             bool moved = sl->drag.moved;
             sl->drag = (typeof(sl->drag)) {0};
             ui_capture_release(&sl->w);
             ev_consume_button(ev);
-            if (!moved && hit) {
+            if (moved) {
+                *ev_out |= ui_slider_ev_done;
+            }
+            else if (hit) {
                 ui_slider_enter_edit(sl);
                 return true;
             }
@@ -312,21 +362,33 @@ static bool ui_slider_handle_buttons(struct ui_slider *sl)
     return false;
 }
 
-bool ui_slider_event(struct ui_slider *sl)
+enum ui_slider_ev ui_slider_poll(struct ui_slider *sl)
 {
     assert(sl);
+    enum ui_slider_ev ev = sl->pending_done ? ui_slider_ev_done : ui_slider_ev_none;
+    sl->pending_done = false;
+
     if (!ui_widget_active(sl)) {
         if (sl->editing) ui_slider_cancel_edit(sl, false);
+        if (sl->drag.moved) ev |= ui_slider_ev_done;
         sl->drag = (typeof(sl->drag)) {0};
-        return false;
+        return ev;
     }
 
-    if (sl->editing) return ui_slider_event_edit(sl);
-    if (ui_slider_handle_buttons(sl)) return false;
+    if (sl->editing) {
+        ev |= ui_slider_event_edit(sl);
+        return ev;
+    }
 
-    bool changed = ui_slider_event_drag(sl);
-    if (ui_slider_event_keys(sl)) changed = true;
-    return changed;
+    if (!ui_capture_is(&sl->w)) {
+        if (sl->drag.moved) ev |= ui_slider_ev_done;
+        sl->drag = (typeof(sl->drag)) {0};
+    }
+
+    if (ui_slider_handle_buttons(sl, &ev)) return ev;
+    if (ui_slider_event_drag(sl)) ev |= ui_slider_ev_changed;
+    if (ui_slider_event_keys(sl)) ev |= ui_slider_ev_changed | ui_slider_ev_done;
+    return ev;
 }
 
 

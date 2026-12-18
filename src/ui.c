@@ -4,7 +4,6 @@
 */
 
 #include "ui.h"
-#include "ux.h"
 
 #include <math.h>
 #include <stdarg.h>

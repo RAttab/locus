@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -146,6 +147,11 @@ inline double f64_finite_or(double x, double fallback)
 inline float f32_pos_or(float x, float fallback)
 {
     return f32_is_pos(x) ? x : fallback;
+}
+
+inline double f64_pos_or(double x, double fallback)
+{
+    return f64_is_pos(x) ? x : fallback;
 }
 
 inline bool f64_all_finite_n(const double *vals, size_t n)

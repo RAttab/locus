@@ -23,11 +23,11 @@ Build `build/locus` first with `make locus`. Any headless, script, scale, size, 
 | `--dpi` | `<N>` | Default print DPI in `0..65535` (default `0`; used by `-o` and `(shot ...)` without DPI). |
 | `--software` | — | Sets `LIBGL_ALWAYS_SOFTWARE=1` (llvmpipe fallback if hardware EGL fails). |
 
-## S-Expression Script Syntax (`src/ux/ux_script.c`)
+## S-Expression Script Syntax (`src/chrome/script.c`)
 
 Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scripts are valid no-ops):
 
-- **Frame semantics**: Frame 0 auto-renders on the first input or `(pos ...)` lookup. Primitive input/`ux.*` commands batch onto the pending frame (`frame_dirty = true`) until `(frame [n])`. `(pos ...)`, `(shot ...)`, `(click ...)`, `(press ...)`, and `(drag ...)` auto-flush pending state first.
+- **Frame semantics**: Frame 0 auto-renders on the first input or `(pos ...)` lookup. Primitive input/`chrome.*` commands batch onto the pending frame (`frame_dirty = true`) until `(frame [n])`. `(pos ...)`, `(shot ...)`, `(click ...)`, `(press ...)`, and `(drag ...)` auto-flush pending state first.
 
 ### Argument Forms
 
@@ -37,17 +37,17 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed `enum ev_mods`. |
 | `<key>` | Printable ASCII char/string (`a`, `"-"`, `" "`) or name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
-| `<view>` | Registered `ux_view_str()` name (e.g. `rail`, `status`, `editor`, `tool`, `map`, `scene`, `history`, `showcase`, `assets`, `light`, `shortcuts`) | Must be registered in `ux.views[]`. |
-| `<slot>` | `back` \| `right` \| `left` | Must be supported in `ux.views[view].slots`. |
+| `<view>` | Registered `chrome_view_str()` name (e.g. `rail`, `status`, `editor`, `tool`, `map`, `scene`, `history`, `showcase`, `assets`, `light`, `shortcuts`, `new_map`, `prefs`) | Must be registered in `chrome.views[]`. |
+| `<slot>` | `back` \| `right` \| `left` | Must be supported in `chrome.views[view].slots`. |
 
 ### Command Reference
 
 | Command | Category | Effect |
 | :--- | :--- | :--- |
-| `(ux.reset)` | Primitive | Calls `ux_reset()`. |
-| `(ux.show <view> [<slot>])` | Primitive | Calls `ux_show()` or `ux_show_slot()`. |
-| `(ux.hide <view>)` | Primitive | Calls `ux_hide()`. |
-| `(ux.toggle <view>)` | Primitive | Calls `ux_toggle()`. |
+| `(chrome.reset)` | Primitive | Calls `chrome_reset()`. |
+| `(chrome.show <view> [<slot>])` | Primitive | Calls `chrome_show()` or `chrome_show_slot()`. |
+| `(chrome.hide <view>)` | Primitive | Calls `chrome_hide()`. |
+| `(chrome.toggle <view>)` | Primitive | Calls `chrome_toggle()`. |
 | `(mouse <pos>)` | Primitive | Injects cursor move (`in = true`). |
 | `(mouse.leave <pos>)` | Primitive | Injects cursor leave (`in = false`). |
 | `(button <down\|up> <btn> [<mods>...])` | Primitive | Injects mouse button state. |
@@ -70,17 +70,17 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 2. Run a capture script writing outputs to `/tmp/` (avoid polluting the repo):
    ```sh
    ./build/locus -H -S 1280x800 --no-msaa -e '
-     (ux.reset)
+     (chrome.reset)
      (shot "/tmp/locus_01_init.png")
-     (mouse (pos rail.menu))
+     (mouse (pos rail.menu_btn))
      (shot "/tmp/locus_02_hover.png")
-     (click left (pos rail.menu))
+     (click left (pos rail.menu_btn))
      (shot "/tmp/locus_03_click.webp")
    '
    ```
    - For HiDPI checks, add `-x 2` (`--scale 2`) and inspect physical resolution (`2560x1600`).
    - For multi-step workflows, pipe via `-s -` or pass a `.cfg` file with `-s path/to/script.cfg`, or append `-o /tmp/out.png` for a final capture.
-   - Curated Workspace & widget capture scripts live in `test/ux/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `inspector.cfg`, `lists.cfg`, `overlays.cfg`, `file_dialog.cfg`, `assets.cfg`).
+   - Curated Workspace & widget capture scripts live in `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `inspector.cfg`, `lists.cfg`, `overlays.cfg`, `file_dialog.cfg`, `assets.cfg`).
    - If hardware EGL context initialization fails in an isolated environment, add `--software`.
 3. Inspect each captured PNG/WebP/JPEG directly with `read_file` to visually verify layout bounds, text sharpness, clipping, hover/focus highlights, and z-layering.
 
@@ -91,7 +91,7 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
    file /tmp/locus_01_init.png
    ```
 2. Visually inspect the captured image(s) via `read_file`.
-3. Run the automated script & headless screenshot test suite when modifying `ux_script` or views:
+3. Run the automated script & headless screenshot test suite when modifying `chrome_script` or views:
    ```sh
-   make TEST_ARGS="-s script" test-ux
+   make TEST_ARGS="-s script" test-chrome
    ```

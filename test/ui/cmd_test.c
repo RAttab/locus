@@ -590,7 +590,7 @@ static void t_cmd_suppression_overlay_and_focus(void)
 
     // 3. Open overlay (popup menu) blocks ui_cmd_dispatch() completely.
     int dummy_owner = 0;
-    ui_menu_begin(&dummy_owner, make_pos(40, 40));
+    ui_menu_begin(nullptr, &dummy_owner, make_pos(40, 40));
     ui_menu_cmd(dup_cmd);
     ui_menu_open();
     expect(ui_overlay_active());
@@ -817,7 +817,7 @@ static void t_cmd_widget_menu_tooltip_integration(void)
 
     // Menu integration: ui_menu_cmd / ui_menu_poll / ui_cmd_poll_scope.
     int menu_owner = 0;
-    ui_menu_begin(&menu_owner, make_pos(20, 40));
+    ui_menu_begin(nullptr, &menu_owner, make_pos(20, 40));
     ui_menu_cmd(menu_dup);
     ui_menu_cmd(menu_snap, .checked = true);
     ui_menu_cmd(menu_fwd, .text = "Forward Override");

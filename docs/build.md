@@ -84,7 +84,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 (`-ggdb -march=native -std=gnu23 -fstrict-flex-arrays=3 -MMD -MP` plus strict
 `WARN_CFLAGS` with `-Werror` and `-Wtrampolines`):
 
-1. **Release build (`$(PREFIX)/`)**: `src/{common,utils,geom,map,assets,ui,ux,engine}.c`
+1. **Release build (`$(PREFIX)/`)**: `src/{common,utils,geom,map,assets,session,ui,chrome,panels,editor,engine}.c`
    -> `$(PREFIX)/obj/*.o` -> `$(PREFIX)/liblocus.a` using `CFLAGS` (`BASE_CFLAGS`
    + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`). Links
    `$(PREFIX)/locus` (`locus-main.o`, `locus.o`, `liblocus.a`) and
@@ -112,9 +112,9 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
 | `make icons-fetch` | Download and SHA-256-verify pinned upstream icon pack(s) into gitignored `res/icons/upstream/` (tracked per source via `res/icons/upstream/<source>.<sha256>.stamp`). |
 | `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
-| `make cmds` | Validates [`src/ux/cmds.toml`](../src/ux/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/ux/ux_cmd_db.{h,c}`. |
-| `make cmds-check` | Verifies [`src/ux/ux_cmd_db.{h,c}`](../src/ux/ux_cmd_db.h) match `src/ux/cmds.toml` without writing. |
-| `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom map assets ui engine ux`). |
+| `make cmds` | Validates [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/chrome/cmd_db.{h,c}`. |
+| `make cmds-check` | Verifies [`src/chrome/cmd_db.{h,c}`](../src/chrome/cmd_db.h) match `src/chrome/cmds.toml` without writing. |
+| `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom map assets session ui chrome panels editor engine`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
 | `make san-<name>` | Build and run a single sanitizer test binary `build/san/test/<name>`. |
@@ -138,13 +138,13 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
-| `TEST` | `utils geom map assets ui engine ux` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
+| `TEST` | `utils geom map assets session ui chrome panels editor engine` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
 | `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-s ring -k basics" test-utils`). |
 | `FUZZ_ITERS` | `2000` | Iteration count passed via `FUZZ_ARGS` (`--iters $(FUZZ_ITERS)`). |
 | `FUZZ_ARGS` | `--fuzz --seed random --iters $(FUZZ_ITERS)` | Flags passed to test binaries by `fuzz` and `fuzz-san` targets. |
 | `AFL_CC` | `afl-gcc-fast` | Compiler wrapper used for `afl-*` builds. |
 | `AFL_ENV` | *(see `Makefile`)* | Environment variables passed to `afl-fuzz` (`AFL_SKIP_CPUFREQ=1`, `LIBGL_ALWAYS_SOFTWARE=1`, ASan/UBSan options). |
-| `AFL_TIMEOUT` | `1000+` / `500+` / `100+` | Per-exec timeout passed via `-t $(AFL_TIMEOUT)` (`1000+` for `ux_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` otherwise). |
+| `AFL_TIMEOUT` | `1000+` / `500+` / `100+` | Per-exec timeout passed via `-t $(AFL_TIMEOUT)` (`1000+` for `chrome_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` otherwise). |
 | `AFL_ARGS` | *(empty)* | Extra CLI flags forwarded to `afl-fuzz`. |
 | `CASE` | *(empty)* | Required fuzz test case name for `make afl-<name> CASE=<case>`. |
 | `WARN_CFLAGS` | *(see `Makefile`)* | Strict warning flags (`-Wall -Wextra -Werror -Wshadow -Wmissing-prototypes -Wtrampolines`, etc.). |

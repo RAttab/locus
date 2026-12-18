@@ -1,0 +1,152 @@
+/* session.h
+   Rémi Attab (remi.attab@gmail.com), 17 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+
+// -----------------------------------------------------------------------------
+// lifecycle
+// -----------------------------------------------------------------------------
+
+void session_init(struct session_opts);
+void session_close(void);
+bool session_initialized(void);
+void session_tick(void);
+void session_emit(uint32_t topics);
+
+
+// -----------------------------------------------------------------------------
+// tools
+// -----------------------------------------------------------------------------
+
+const struct session_tool_info *session_tool_info(enum session_tool);
+enum session_tool session_tool(void);
+void session_set_tool(enum session_tool);
+bool session_tool_is_asset_backed(enum session_tool);
+
+
+// -----------------------------------------------------------------------------
+// document & config
+// -----------------------------------------------------------------------------
+
+struct map *session_map(void);
+struct hist_tree *session_hist(void);
+bool session_dirty(void);
+void session_reset_map(struct map *owned);
+void session_set_cfg_path(struct str path);
+
+enum map_unit_system session_unit_system(void);
+const struct map_preset_cfg *session_presets(void);
+bool session_upsert_preset(const struct map_preset_def *);
+bool session_apply_prefs(const struct map_preset_cfg *, const map_layer_def_arr *);
+const map_layer_def_arr *session_default_layers(void);
+
+
+// -----------------------------------------------------------------------------
+// viewport toggles, camera & cursor
+// -----------------------------------------------------------------------------
+
+// 1.0 zoom (100%) == 64 DIP/cell; default 0.75 == 48 DIP/cell; clamped [4..512] DIP/cell.
+constexpr double session_base_px_per_cell    = 64.0;
+constexpr double session_default_px_per_cell = 48.0;
+constexpr double session_min_px_per_cell     = 4.0;
+constexpr double session_max_px_per_cell     = 512.0;
+constexpr double session_default_zoom = session_default_px_per_cell / session_base_px_per_cell;
+constexpr double session_min_zoom     = session_min_px_per_cell / session_base_px_per_cell;
+constexpr double session_max_zoom     = session_max_px_per_cell / session_base_px_per_cell;
+
+bool session_snap(void);
+bool session_grid(void);
+bool session_lighting(void);
+bool session_ruler(void);
+bool session_coords_on_cursor(void);
+bool session_highlight_active(void);
+void session_set_snap(bool);
+void session_set_grid(bool);
+void session_set_lighting(bool);
+void session_set_ruler(bool);
+void session_set_coords_on_cursor(bool);
+void session_set_highlight_active(bool);
+
+struct pt session_cam_center(void);
+void session_set_cam_center(struct pt);
+double session_zoom(void);
+void session_set_zoom(double zoom);
+void session_zoom_step(double factor, struct pos pivot_px);
+void session_zoom_fit(void);
+void session_center_on(struct pt world);
+
+struct rect session_canvas_rect(void);
+void session_set_canvas_rect(struct rect);
+struct pt session_screen_to_world(struct pos);
+struct pt session_world_to_screen_pt(struct pt world);
+struct pos session_world_to_screen(struct pt world);
+
+void session_set_cursor(struct pt world, bool in_canvas);
+struct pt session_cursor_world(bool *in_canvas_out);
+struct map_cell session_cursor_cell(bool *in_canvas_out);
+
+
+// -----------------------------------------------------------------------------
+// assets & live-audition pick
+// -----------------------------------------------------------------------------
+
+struct assets_db *session_assets_db(void);
+void session_set_assets_db(struct assets_db *owned);
+struct str session_assets_ctx_name(enum session_assets_ctx);
+void session_set_assets_ctx(enum session_assets_ctx, enum asset_kind);
+enum session_assets_ctx session_assets_ctx(void);
+enum asset_kind session_assets_default_kind(void);
+asset_id session_selected_asset(void);
+void session_set_selected_asset(asset_id);
+
+bool session_pick_begin_level_bg(map_id level_id);
+bool session_pick_preview_asset(asset_id);
+void session_pick_set_level_bg_props(double scale, struct rgba tint);
+bool session_pick_apply(void);
+void session_pick_cancel(void);
+map_id session_picking_level_bg(void);
+bool session_pick_level_bg_preview(map_id level_id, struct session_pick_preview *out);
+bool session_pick_active(void);
+struct str session_pick_target_label(void);
+bool session_pick_can_apply(void);
+
+
+// -----------------------------------------------------------------------------
+// history & map/scene mutators
+// -----------------------------------------------------------------------------
+
+void session_undo(void);
+void session_redo(void);
+void session_jump_hist(hist_id target);
+void session_add_bookmark(struct str name);
+void session_add_bookmark_at(hist_id target, struct str name);
+void session_del_bookmark(struct str name);
+void session_coalesce_break(void);
+
+bool session_set_map_name(struct str name);
+bool session_set_grid_props(const struct map_grid *, uint64_t coalesce_key);
+bool session_resize_map(int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom);
+
+map_id session_add_level(struct str name, size_t at_ix);
+bool session_del_level(map_id);
+bool session_move_level(map_id, size_t to_ix);
+bool session_rename_level(map_id, struct str name);
+bool session_set_level_bg(
+        map_id, struct str uri, uint32_t w, uint32_t h,
+        double scale, struct rgba tint, bool blur_below, uint64_t coalesce_key);
+
+map_id session_add_layer(map_id level_id, const struct map_layer_def *, size_t at_ix);
+bool session_del_layer(map_id layer_id);
+bool session_move_layer(map_id layer_id, size_t to_ix);
+bool session_rename_layer(map_id layer_id, struct str name);
+bool session_set_layer_slot(map_id layer_id, uint8_t slot);
+bool session_set_layer_height(map_id layer_id, double shadow_h, uint64_t coalesce_key);
+bool session_set_layer_visible(map_id layer_id, bool visible);
+bool session_set_layer_locked(map_id layer_id, bool locked);
+bool session_set_layer_printable(map_id layer_id, bool printable);
+
+bool session_set_active_level(map_id level_id);
+bool session_set_active_layer(map_id layer_id);

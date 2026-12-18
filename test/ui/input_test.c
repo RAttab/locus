@@ -629,6 +629,80 @@ static void t_input_get_f64(void)
     ui_test_end();
 }
 
+static void t_input_get_numeric(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input();
+    int64_t i64 = 0;
+    int32_t i32 = 0;
+    uint32_t u32 = 0;
+    float f32 = 0.0f;
+
+    // Signed i64 / i32: trims, accepts optional leading '+', rejects malformed signs & overflow.
+    ui_input_set(&in, " +42 ");
+    expect(ui_input_get_i64(&in, &i64));
+    expect_eq(i64, 42);
+    expect(ui_input_get_i32(&in, &i32));
+    expect_eq(i32, 42);
+
+    ui_input_set(&in, " -2147483648 ");
+    expect(ui_input_get_i32(&in, &i32));
+    expect_eq(i32, INT32_MIN);
+
+    ui_input_set(&in, "2147483647");
+    expect(ui_input_get_i32(&in, &i32));
+    expect_eq(i32, INT32_MAX);
+
+    ui_input_set(&in, "2147483648");
+    expect(ui_input_get_i64(&in, &i64));
+    expect_eq(i64, 2147483648LL);
+    expect(!ui_input_get_i32(&in, &i32));
+    expect_eq(i32, 0);
+
+    ui_input_set(&in, "-2147483649");
+    expect(ui_input_get_i64(&in, &i64));
+    expect_eq(i64, -2147483649LL);
+    expect(!ui_input_get_i32(&in, &i32));
+    expect_eq(i32, 0);
+
+    ui_input_set(&in, "+");
+    expect(!ui_input_get_i64(&in, &i64));
+    ui_input_set(&in, "+-1");
+    expect(!ui_input_get_i64(&in, &i64));
+    ui_input_set(&in, "+ 1");
+    expect(!ui_input_get_i64(&in, &i64));
+    ui_input_set(&in, "++1");
+    expect(!ui_input_get_i64(&in, &i64));
+
+    // Unsigned u32: exact upper bound & overflow rejection.
+    ui_input_set(&in, " 4294967295 ");
+    expect(ui_input_get_u32(&in, &u32));
+    expect_eq(u32, UINT32_MAX);
+
+    ui_input_set(&in, "4294967296");
+    expect(!ui_input_get_u32(&in, &u32));
+    expect_eq(u32, 0U);
+
+    ui_input_set(&in, "-1");
+    expect(!ui_input_get_u32(&in, &u32));
+
+    // Float f32: finite values parse; double values overflowing FLT_MAX fail cleanly.
+    ui_input_set(&in, " +3.25 ");
+    expect(ui_input_get_f32(&in, &f32));
+    expect_near(f32, 3.25f, 1e-6);
+
+    ui_input_set(&in, "1e300");
+    expect(!ui_input_get_f32(&in, &f32));
+    expect_eq(f32, 0.0f);
+
+    ui_input_set(&in, "nan");
+    expect(!ui_input_get_f32(&in, &f32));
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
 static void t_input_utf8_and_key_isolation(void)
 {
     ui_test_begin();
@@ -1262,10 +1336,21 @@ static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct input_fuzz_
     if (str) expect_eq(strnlen(str, slen + 1), slen);
 
     struct str trimmed = str_trim(strbuf_str(&in->buf));
+    int64_t ival = 0;
+    bool iok = ui_input_get_i64(in, &ival);
+    int32_t i32 = 0;
+    bool i32_ok = ui_input_get_i32(in, &i32);
+    expect_eq(i32_ok, (bool) (iok && ival >= INT32_MIN && ival <= INT32_MAX));
+    if (i32_ok) expect_eq((int64_t) i32, ival);
+
     uint64_t uval = 0, exp_u = 0;
     bool uok = ui_input_get_u64(in, &uval);
     expect_eq(uok, str_parse_u64(trimmed, &exp_u));
     if (uok) expect_eq(uval, exp_u);
+    uint32_t u32 = 0;
+    bool u32_ok = ui_input_get_u32(in, &u32);
+    expect_eq(u32_ok, (bool) (uok && uval <= UINT32_MAX));
+    if (u32_ok) expect_eq((uint64_t) u32, uval);
 
     uint64_t hval = 0, exp_h = 0;
     bool hok = ui_input_get_hex(in, &hval);
@@ -1276,6 +1361,10 @@ static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct input_fuzz_
     bool fok = ui_input_get_f64(in, &fval);
     expect_eq(fok, str_parse_f64(trimmed, &exp_f));
     if (fok && isfinite(exp_f)) expect_eq(fval, exp_f);
+    float f32 = 0.0f;
+    bool f32_ok = ui_input_get_f32(in, &f32);
+    expect_eq(f32_ok, (bool) (fok && isfinite((float) fval)));
+    if (f32_ok) expect(isfinite(f32));
 }
 
 static void input_fuzz_op_flags(struct test_fuzz *fz, struct input_fuzz_state *s)
@@ -1352,14 +1441,137 @@ static void t_input_fuzz(void)
         test_fuzz_steps(&fz, &s, ops, 8, 48, input_fuzz_check_invariants);
 
         ui_capture_release(&s.thief);
-        ui_panel_free(s.panel);
-        ui_widget_free(&s.thief);
-        ev_inject_reset();
-        ui_tooltip_unset();
-        ui_clipboard_clear();
-        ui_test_check_teardown(test_loc_here());
-    }
+    ui_panel_free(s.panel);
+    ui_widget_free(&s.thief);
+    ev_inject_reset();
+    ui_tooltip_unset();
+    ui_clipboard_clear();
+    ui_test_check_teardown(test_loc_here());
+}
 
+    ui_test_end();
+}
+
+static void t_input_poll_signals(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(220, 120), "form");
+    require_not_null(p);
+
+    struct ui_input in = ui_input(.max_len = 6);
+    struct ui_button other = ui_button(.text = "Other");
+    ui_layout_build(p) {
+        ui_item(&in, .w = ui_grow(1));
+        ui_item(&other);
+    }
+    ui_panel_render(p, make_rect(0, 0, 220, 120));
+    render_clear();
+
+    ui_input_focus(&in);
+    expect(in.was_focused);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    // Non-mutating edits (empty backspace/delete/cut, arrows, copy, select-all) never emit changed.
+    ev_inject_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_delete, ev_state_down, ev_mods_nil);
+    ev_inject_key('x', ev_state_down, ev_mods_ctrl);
+    ev_inject_key('c', ev_state_down, ev_mods_ctrl);
+    ev_inject_key('a', ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    // Text insert mutates buf -> changed.
+    ev_inject_text('a');
+    ev_inject_text('b');
+    expect_eq(ui_input_poll(&in), ui_input_ev_changed);
+
+    // Move caret and Return -> submitted without changed.
+    ev_inject_key(ev_key_left, ev_state_down, ev_mods_nil);
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
+    expect_eq(ui_input_poll(&in), ui_input_ev_submitted);
+
+    // Ctrl+A + Ctrl+X mutates buf -> changed.
+    ev_inject_key('a', ev_state_down, ev_mods_ctrl);
+    ev_inject_key('x', ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_input_poll(&in), ui_input_ev_changed);
+    expect_str_eq(strbuf_cstr(&in.buf), "");
+
+    // Ctrl+V of non-empty clipboard -> changed; paste of empty/ctrl-only -> none.
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+    ev_inject_key('v', ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_input_poll(&in), ui_input_ev_changed);
+    expect_str_eq(strbuf_cstr(&in.buf), "ab");
+
+    ui_clipboard_copy("\n\t", 2);
+    ev_inject_key('v', ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    // Backspace & Delete mutate buf -> changed; max_len rejects extra insert -> none.
+    ev_inject_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+    expect_eq(ui_input_poll(&in), ui_input_ev_changed);
+    ui_input_set(&in, "123456");
+    ev_inject_text('7');
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    // Escape sets cancelled and is mutually exclusive with blurred.
+    in.anchor = 0;
+    in.carret = 3;
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    enum ui_input_ev esc_ev = ui_input_poll(&in);
+    expect_eq(esc_ev, ui_input_ev_cancelled);
+    expect(!(esc_ev & ui_input_ev_blurred));
+    expect(!in.was_focused);
+    expect_null(ui_focus_element());
+
+    // Blur (via another widget acquiring focus or outside click) emits blurred & resets selection.
+    ui_input_focus(&in);
+    in.anchor = 1;
+    in.carret = 4;
+    ui_focus_acquire(p, &other.w);
+    expect_eq(ui_input_poll(&in), ui_input_ev_blurred);
+    expect_eq(in.anchor, in.carret);
+    expect(!in.was_focused);
+
+    // Hiding/disabling focused input must NOT emit a phantom blur on re-show.
+    ui_input_focus(&in);
+    expect(in.was_focused);
+    ui_panel_hide(p);
+    expect(!in.was_focused);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+    ui_panel_show(p);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    ui_widget_hide(&in.w);
+    expect(!in.was_focused);
+    ui_widget_show(&in.w);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
+static void t_input_sync(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input(.value = "init");
+    expect(ui_input_sync(&in, str_lit("next")));
+    expect_str_eq(strbuf_cstr(&in.buf), "next");
+    expect(!ui_input_sync(&in, str_lit("next")));
+    expect(ui_input_sync_cstr(&in, "cstr"));
+    expect(!ui_input_sync_cstr(&in, "cstr"));
+    expect(ui_input_syncf(&in, "val=%d", 42));
+    expect_str_eq(strbuf_cstr(&in.buf), "val=42");
+    expect(!ui_input_syncf(&in, "val=%d", 42));
+
+    // Focused input refuses sync without modifying text.
+    ui_input_focus(&in);
+    expect(!ui_input_sync(&in, str_lit("blocked")));
+    expect(!ui_input_sync_cstr(&in, "blocked"));
+    expect(!ui_input_syncf(&in, "blocked-%d", 1));
+    expect_str_eq(strbuf_cstr(&in.buf), "val=42");
+
+    ui_input_free(&in);
     ui_test_end();
 }
 
@@ -1382,10 +1594,13 @@ static const struct test_case input_tests[] = {
     test_case(input_get_u64),
     test_case(input_get_hex),
     test_case(input_get_f64),
+    test_case(input_get_numeric),
     test_case(input_utf8_and_key_isolation),
     test_case(input_caret_wake),
     test_case(input_proportional_hit),
     test_case(input_proportional_scroll),
     test_case(input_selection),
+    test_case(input_poll_signals),
+    test_case(input_sync),
     test_fuzz_case(input_fuzz),
 };

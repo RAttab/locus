@@ -70,10 +70,18 @@ enum ui_node_kind : uint8_t
     ui_node_custom,
 };
 
+struct ui_str_slab;
+
 struct ui_node
 {
     enum ui_node_kind kind;
     bool visible;
+    bool owned;
+
+    const char *id;
+    const char *swatch_id;
+    const char *popover_id;
+    const char *prefix;
 
     struct
     {
@@ -118,6 +126,7 @@ struct ui_node
 struct ui_layout_tree
 {
     arr(struct ui_node) nodes;
+    struct ui_str_slab *id_slabs;
     ui_node root;
     struct rect area;
     bool dirty;

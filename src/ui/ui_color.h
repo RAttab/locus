@@ -10,6 +10,13 @@
 // color
 // -----------------------------------------------------------------------------
 
+enum ui_color_ev : uint8_t
+{
+    ui_color_ev_none    = 0,
+    ui_color_ev_changed = 1U << 0,
+    ui_color_ev_done    = 1U << 1,
+};
+
 struct ui_color_opts
 {
     struct rgba value;
@@ -32,6 +39,7 @@ struct ui_color
     bool alpha;
     bool show_hex;
     bool changed;
+    bool done;
 
     struct ui_input hex;
     const struct rgba *presets;
@@ -54,6 +62,11 @@ struct rect ui_color_swatch_rect(const struct ui_color *);
 bool ui_color_is_open(const struct ui_color *);
 struct rect ui_color_popover_rect(void);
 void ui_color_close_popup(void);
+void ui_color_close_for_panel(struct ui_panel *);
 
-bool ui_color_event(struct ui_color *);
+enum ui_color_ev ui_color_poll(struct ui_color *);
+static inline bool ui_color_event(struct ui_color *c)
+{
+    return (ui_color_poll(c) & ui_color_ev_changed) != 0;
+}
 void ui_color_render(struct ui_color *);

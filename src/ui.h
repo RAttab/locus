@@ -26,7 +26,6 @@
 #include "ui/ui_layout.h"
 #include "ui/ui_tooltip.h"
 #include "ui/ui_panel.h"
-#include "ui/ui_builder.h"
 #include "ui/ui_focus.h"
 
 #include "ui/ui_label.h"
@@ -40,6 +39,7 @@
 #include "ui/ui_tile_grid.h"
 #include "ui/ui_checkbox.h"
 #include "ui/ui_sep.h"
+#include "ui/ui_builder.h"
 #include "ui/ui_section.h"
 #include "ui/ui_progress.h"
 #include "ui/ui_splitter.h"

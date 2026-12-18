@@ -1,0 +1,324 @@
+/* canvas.c
+   Rémi Attab (remi.attab@gmail.com), 15 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// constants & coordinate math
+// -----------------------------------------------------------------------------
+
+constexpr unit editor_pan_thresh = 4;
+constexpr double editor_zoom_step_btn   = 1.25;
+constexpr double editor_zoom_step_wheel = 1.15;
+
+static struct rect editor_canvas_rect(void)
+{
+    struct rect r = session_canvas_rect();
+    if (r.w > 0 && r.h > 0) return r;
+    return engine_area();
+}
+
+static void editor_ensure_canvas_rect(void)
+{
+    struct rect r = session_canvas_rect();
+    if (r.w <= 0 || r.h <= 0)
+        session_set_canvas_rect(editor_canvas_rect());
+}
+
+static inline double editor_px_per_cell(void)
+{
+    return session_zoom() * session_base_px_per_cell;
+}
+
+static struct pt editor_screen_to_world(struct pos p)
+{
+    editor_ensure_canvas_rect();
+    return session_screen_to_world(p);
+}
+
+static struct pos editor_world_to_screen(struct pt world)
+{
+    editor_ensure_canvas_rect();
+    return session_world_to_screen(world);
+}
+
+
+// -----------------------------------------------------------------------------
+// input, pan, zoom & shortcuts
+// -----------------------------------------------------------------------------
+
+static void editor_activate_slot(uint8_t slot)
+{
+    const struct map *m = session_map();
+    const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
+    if (!lvl) return;
+
+    for (size_t i = 0; i < lvl->layers.len; ++i) {
+        if (lvl->layers.v[i].slot != slot) continue;
+        (void) session_set_active_layer(lvl->layers.v[i].id);
+        return;
+    }
+}
+
+static void editor_poll_cmds(struct editor *ed)
+{
+    if (ui_cmd_poll(chrome_cmd_edit_undo)) { session_undo(); return; }
+    if (ui_cmd_poll(chrome_cmd_edit_redo) || ui_cmd_poll(chrome_cmd_edit_redo_alt)) {
+        session_redo();
+        return;
+    }
+
+    ui_cmd_t pick_cmd = ui_cmd_poll_scope(chrome_scope_editor_pick);
+    if (pick_cmd == chrome_cmd_pick_cancel) { session_pick_cancel(); return; }
+    if (pick_cmd == chrome_cmd_pick_apply)  { (void) session_pick_apply(); return; }
+
+    if (ui_cmd_poll_scope(chrome_scope_editor_ruler) == chrome_cmd_ruler_cancel) {
+        ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+        session_set_ruler(false);
+        return;
+    }
+
+    ui_cmd_t cmd = ui_cmd_poll_scope(chrome_scope_editor);
+    if (!cmd) return;
+
+    static_assert(chrome_cmd_tool_area   - chrome_cmd_tool_select == session_tool_area);
+    static_assert(chrome_cmd_tool_brush  - chrome_cmd_tool_select == session_tool_brush);
+    static_assert(chrome_cmd_tool_path   - chrome_cmd_tool_select == session_tool_path);
+    static_assert(chrome_cmd_tool_wall   - chrome_cmd_tool_select == session_tool_wall);
+    static_assert(chrome_cmd_tool_portal - chrome_cmd_tool_select == session_tool_portal);
+    static_assert(chrome_cmd_tool_object - chrome_cmd_tool_select == session_tool_object);
+    static_assert(chrome_cmd_tool_text   - chrome_cmd_tool_select == session_tool_text);
+    static_assert(chrome_cmd_tool_light  - chrome_cmd_tool_select == session_tool_light);
+    static_assert(chrome_cmd_tool_light  - chrome_cmd_tool_select + 1 == session_tool_len);
+
+    static_assert(chrome_cmd_layer_slot_2 - chrome_cmd_layer_slot_1 == 1);
+    static_assert(chrome_cmd_layer_slot_3 - chrome_cmd_layer_slot_1 == 2);
+    static_assert(chrome_cmd_layer_slot_4 - chrome_cmd_layer_slot_1 == 3);
+    static_assert(chrome_cmd_layer_slot_5 - chrome_cmd_layer_slot_1 == 4);
+    static_assert(chrome_cmd_layer_slot_6 - chrome_cmd_layer_slot_1 == 5);
+    static_assert(chrome_cmd_layer_slot_7 - chrome_cmd_layer_slot_1 == 6);
+    static_assert(chrome_cmd_layer_slot_8 - chrome_cmd_layer_slot_1 == 7);
+    static_assert(chrome_cmd_layer_slot_9 - chrome_cmd_layer_slot_1 == 8);
+    static_assert(chrome_cmd_layer_slot_0 - chrome_cmd_layer_slot_1 == 9);
+    static_assert(chrome_cmd_layer_slot_0 - chrome_cmd_layer_slot_1 + 1 == map_layer_slots);
+
+    if (cmd >= chrome_cmd_tool_select && cmd <= chrome_cmd_tool_light) {
+        ed->ruler_drag.active = false;
+        chrome_workspace_set_tool((enum session_tool) (cmd - chrome_cmd_tool_select), false);
+        return;
+    }
+    if (cmd >= chrome_cmd_layer_slot_1 && cmd <= chrome_cmd_layer_slot_0) {
+        editor_activate_slot((uint8_t) (cmd - chrome_cmd_layer_slot_1 + 1U));
+        return;
+    }
+
+    struct rect area = editor_canvas_rect();
+    struct pos center_px = make_pos(area.x + area.w / 2, area.y + area.h / 2);
+
+    switch (cmd)
+    {
+    case chrome_cmd_view_map:             { chrome_workspace_toggle_left(chrome_view_map); break; }
+    case chrome_cmd_view_scene:           { chrome_workspace_toggle_left(chrome_view_scene); break; }
+    case chrome_cmd_view_history:         { chrome_workspace_toggle_left(chrome_view_history); break; }
+    case chrome_cmd_history_bookmark:     { chrome_show_arg(chrome_view_history, 1); break; }
+    case chrome_cmd_editor_zoom_in:       { session_zoom_step(editor_zoom_step_btn, center_px); break; }
+    case chrome_cmd_editor_zoom_out:      { session_zoom_step(1.0 / editor_zoom_step_btn, center_px); break; }
+    case chrome_cmd_editor_zoom_fit:      { session_zoom_fit(); break; }
+    case chrome_cmd_editor_zoom_100:      { session_set_zoom(1.0); break; }
+    case chrome_cmd_editor_toggle_snap:   { session_set_snap(!session_snap()); break; }
+    case chrome_cmd_editor_toggle_grid:   { session_set_grid(!session_grid()); break; }
+    case chrome_cmd_editor_toggle_light:  { session_set_lighting(!session_lighting()); break; }
+    case chrome_cmd_editor_toggle_ruler: {
+        bool next = !session_ruler();
+        if (!next) ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+        session_set_ruler(next);
+        break;
+    }
+    case chrome_cmd_editor_toggle_coords: { session_set_coords_on_cursor(!session_coords_on_cursor()); break; }
+    case chrome_cmd_editor_toggle_hi:     { session_set_highlight_active(!session_highlight_active()); break; }
+    default: { break; }
+    }
+}
+
+static bool editor_space_pan_allowed(void)
+{
+    return ev_space_down() && !ui_focus_is_text_input() && !ui_overlay_active();
+}
+
+static void editor_consume_pan_key(void)
+{
+    if (ui_focus_is_text_input() || ui_overlay_active()) return;
+    if (chrome_point_occluded(ev_mouse_pos())) return;
+
+    ev_foreach_key(ev) {
+        if (ev->c == ev_key_space) ev_consume_key(ev);
+    }
+}
+
+static struct pt editor_ruler_pt(struct pos mp, enum ev_mods mods)
+{
+    struct pt wp = editor_screen_to_world(mp);
+    const struct map *m = session_map();
+    if (m && ev_mods_has(mods, ev_mods_shift))
+        wp = map_grid_snap(&m->grid, wp);
+    return wp;
+}
+
+static void editor_start_pan(struct editor *ed, enum ev_button_code btn, struct pos mp)
+{
+    ed->pan = (typeof(ed->pan)) {
+        .pending = true,
+        .btn = btn,
+        .start_px = mp,
+        .start_center = session_cam_center(),
+    };
+}
+
+static void editor_handle_button_down(
+        struct editor *ed, const struct ev_button *ev, struct pos mp)
+{
+    if (ev->button == ev_button_right) {
+        ui_focus_reset();
+        editor_start_pan(ed, ev_button_right, mp);
+        ev_consume_button(ev);
+        return;
+    }
+    if (ev->button != ev_button_left) return;
+
+    ui_focus_reset();
+    if (editor_space_pan_allowed()) {
+        editor_start_pan(ed, ev_button_left, mp);
+        ev_consume_button(ev);
+    }
+    else if (session_ruler()) {
+        struct pt wp = editor_ruler_pt(mp, ev->mods);
+        ed->ruler_drag = (typeof(ed->ruler_drag)) {
+            .active = true, .has_measure = true, .start = wp, .end = wp,
+        };
+        ev_consume_button(ev);
+    }
+}
+
+static void editor_handle_button_up(
+        struct editor *ed, const struct ev_button *ev, struct pos mp)
+{
+    if ((ed->pan.pending || ed->pan.active) && ev->button == ed->pan.btn) {
+        if (!ed->pan.active && ev->button == ev_button_right)
+            ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+        ed->pan.pending = false;
+        ed->pan.active = false;
+        ev_consume_button(ev);
+        return;
+    }
+    if (ed->ruler_drag.active && ev->button == ev_button_left) {
+        ed->ruler_drag.end = editor_ruler_pt(mp, ev->mods);
+        ed->ruler_drag.active = false;
+        ev_consume_button(ev);
+    }
+}
+
+static void editor_handle_buttons(struct editor *ed, struct rect area)
+{
+    struct pos mp = ev_mouse_pos();
+    bool can_start = !ui_capture_any() && !chrome_point_occluded(mp) && rect_contains(area, mp);
+
+    ev_foreach_button(ev) {
+        if (ev->state == ev_state_down && can_start)
+            editor_handle_button_down(ed, ev, mp);
+        else if (ev->state == ev_state_up)
+            editor_handle_button_up(ed, ev, mp);
+    }
+}
+
+static void editor_update_drags(struct editor *ed)
+{
+    struct pos mp = ev_mouse_pos();
+
+    if (ed->pan.pending || ed->pan.active) {
+        bool space_lost = (ed->pan.btn == ev_button_left) && !editor_space_pan_allowed();
+        if (!ev_button_down(ed->pan.btn) || space_lost) {
+            ed->pan.pending = false;
+            ed->pan.active = false;
+        }
+        else {
+            double dx = (double) mp.x - (double) ed->pan.start_px.x;
+            double dy = (double) mp.y - (double) ed->pan.start_px.y;
+            if (ed->pan.pending && (dx * dx + dy * dy) > (double) (editor_pan_thresh * editor_pan_thresh)) {
+                ed->pan.pending = false;
+                ed->pan.active = true;
+            }
+            if (ed->pan.active) {
+                double s = editor_px_per_cell();
+                session_set_cam_center(make_pt(
+                        ed->pan.start_center.x - dx / s,
+                        ed->pan.start_center.y - dy / s));
+                engine_redraw();
+            }
+        }
+    }
+
+    if (ed->ruler_drag.active) {
+        if (!ev_button_down(ev_button_left)) {
+            ed->ruler_drag.active = false;
+        }
+        else {
+            ed->ruler_drag.end = editor_ruler_pt(mp, ev_mods());
+            engine_redraw();
+        }
+    }
+}
+
+static void editor_sync_cursor(void)
+{
+    struct pos mp = ev_mouse_pos();
+    struct rect area = editor_canvas_rect();
+    bool in = rect_contains(area, mp) && !chrome_point_occluded(mp);
+    session_set_cursor(editor_screen_to_world(mp), in);
+}
+
+static void editor_handle_wheel(struct rect area)
+{
+    struct pos mp = ev_mouse_pos();
+    if (ui_capture_any() || chrome_point_occluded(mp) || !rect_contains(area, mp))
+        return;
+
+    bool zoomed = false;
+    ev_foreach_scroll(ev) {
+        if (!ev_mods_has(ev->mods, ev_mods_ctrl) && !ev_mods_eq(ev->mods, ev_mods_nil))
+            continue;
+        if (ev->dy == 0.0) continue;
+
+        double steps = locus_bound(ev->dy, -8.0, 8.0);
+        session_zoom_step(pow(editor_zoom_step_wheel, steps), mp);
+        ev_consume_scroll(ev);
+        zoomed = true;
+    }
+    if (zoomed) editor_sync_cursor();
+}
+
+static void editor_canvas_event(struct editor *ed)
+{
+    struct rect area = editor_canvas_rect();
+    editor_ensure_canvas_rect();
+    editor_poll_cmds(ed);
+    editor_sync_active_tool(ed);
+    editor_consume_pan_key();
+    editor_handle_buttons(ed, area);
+    editor_update_drags(ed);
+    editor_sync_cursor();
+
+    struct pos mp = ev_mouse_pos();
+    if (!chrome_point_occluded(mp) && rect_contains(area, mp))
+        engine_set_cursor(session_ruler() ? engine_cursor_crosshair : engine_cursor_arrow);
+
+    if (!ed->pan.active && !ed->ruler_drag.active && !session_ruler()) {
+        struct editor_tool_slot *slot = editor_active_slot(ed);
+        if (slot->ops && slot->ops->canvas_event)
+            slot->ops->canvas_event(slot->state, area);
+    }
+
+    editor_handle_wheel(area);
+
+    if (ed->pan.active) engine_set_cursor(engine_cursor_hand);
+}

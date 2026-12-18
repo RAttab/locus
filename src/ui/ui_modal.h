@@ -45,6 +45,7 @@ void ui_modal_free(struct ui_modal *);
 
 bool ui_modal_open(struct ui_modal *);
 void ui_modal_close(struct ui_modal *);
+void ui_modal_recenter(struct ui_modal *);
 bool ui_modal_is_open(const struct ui_modal *);
 
 struct ui_panel *ui_modal_panel(struct ui_modal *);

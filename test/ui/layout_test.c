@@ -817,7 +817,18 @@ static void layout_fuzz_check_ids_parity(const struct layout_fuzz_state *s)
         struct rect er = ui_layout_elem_rect(tree, id);
         expect_gt(er.w, 0);
         expect_gt(er.h, 0);
-        expect(rect_eq(er, ui_widget_visible_rect(w)));
+        if (str_ends_with(id, str_lit(".swatch"))) {
+            const struct ui_color *c = (const struct ui_color *) w;
+            expect(rect_eq(er, rect_intersect(ui_color_swatch_rect(c), ui_widget_visible_rect(w))));
+        }
+        else if (str_ends_with(id, str_lit(".popover"))) {
+            const struct ui_color *c = (const struct ui_color *) w;
+            expect(ui_color_is_open(c));
+            expect(rect_eq(er, ui_color_popover_rect()));
+        }
+        else {
+            expect(rect_eq(er, ui_widget_visible_rect(w)));
+        }
     }
 
     for (size_t i = 0; i < layout_fuzz_pool_cap; ++i) {
@@ -1350,6 +1361,7 @@ static void t_layout_box_bg_and_border_render(void)
         .size = vp,
         .no_msaa = true,
     })));
+    ui_init();
 
     struct ui_layout_tree tree = {0};
     ui_layout_tree_init(&tree, nullptr);
@@ -1390,7 +1402,173 @@ static void t_layout_box_bg_and_border_render(void)
 
     ui_label_free(&lbl);
     ui_layout_tree_free(&tree);
+    ui_close();
     engine_close();
+}
+
+static void t_layout_prefix_slabs_and_color_sub_ids(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(300, 320), "Prefix");
+    require_not_null(p);
+
+    struct ui_input name = ui_input(.id = "name");
+    struct ui_input width = ui_input(.id = "w");
+    struct ui_input plain = ui_input();
+    struct ui_color tint = ui_color(
+            .value = make_rgba(0x40, 0x80, 0xC0, 0xFF),
+            .show_hex = true, .id = "tint");
+    struct ui_button *reb_btn = nullptr;
+    ui_node dyn = ui_node_nil;
+
+    ui_layout_build(p) {
+        ui_col(.w = ui_grow(1), .id_prefix = "grid.") {
+            ui_item(&name, .w = ui_grow(1));
+            ui_item(&plain, .w = ui_grow(1));
+            ui_row(.w = ui_grow(1), .id_prefix = "cell.") {
+                ui_item(&width, .w = ui_grow(1));
+                ui_col(.w = ui_grow(1)) {
+                    ui_item(&tint);
+                }
+            }
+            ui_col(.w = ui_grow(1), .handle = &dyn) {
+                ui_text("Old", .id = "old_lbl");
+            }
+        }
+    }
+
+    ui_panel_render(p, make_rect(0, 0, 300, 320));
+    render_clear();
+
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("grid.name")), &name.w);
+    expect_null(ui_layout_find_id(&p->layout, str_lit("name")));
+    expect_null(ui_layout_find_id(&p->layout, str_lit("grid.")));
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("grid.cell.w")), &width.w);
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("grid.cell.tint")), &tint.w);
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("grid.cell.tint.swatch")), &tint.w);
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("grid.cell.tint.popover")), &tint.w);
+
+    struct rect sw = ui_layout_elem_rect(&p->layout, str_lit("grid.cell.tint.swatch"));
+    expect(rect_eq(sw, rect_intersect(ui_color_swatch_rect(&tint), ui_widget_visible_rect(&tint.w))));
+    expect_lt(sw.w, tint.w.w);
+    expect(rect_is_nil(ui_layout_elem_rect(&p->layout, str_lit("grid.cell.tint.popover"))));
+
+    // Open color popover and verify .popover rect + list_ids.
+    ev_inject_mouse(ui_test_rect_mid(sw), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_color_poll(&tint), ui_color_ev_none);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_color_poll(&tint), ui_color_ev_none);
+    ev_inject_reset();
+    expect(ui_color_is_open(&tint));
+    struct rect pop_r = ui_layout_elem_rect(&p->layout, str_lit("grid.cell.tint.popover"));
+    expect(rect_eq(pop_r, ui_color_popover_rect()));
+
+    ui_id_arr ids = {0};
+    ui_layout_list_ids(&p->layout, &ids);
+    bool has_name = false, has_sw = false, has_pop = false;
+    for (size_t i = 0; i < ids.len; ++i) {
+        if (strcmp(ids.v[i], "grid.name") == 0) has_name = true;
+        if (strcmp(ids.v[i], "grid.cell.tint.swatch") == 0) has_sw = true;
+        if (strcmp(ids.v[i], "grid.cell.tint.popover") == 0) has_pop = true;
+    }
+    expect(has_name);
+    expect(has_sw);
+    expect(has_pop);
+    arr_free(&ids);
+    ui_color_close_popup();
+
+    // ui_layout_rebuild walks parent chain for active prefix and frees owned leaves.
+    reb_btn = mem_alloc_t(reb_btn);
+    *reb_btn = ui_button(.text = "Rebuilt", .id = "btn");
+    ui_layout_rebuild(&p->layout, dyn) {
+        ui_text("New", .id = "new_lbl");
+        ui_row(.id_prefix = "sub.") {
+            ui_item(reb_btn);
+        }
+    }
+    expect_null(ui_layout_find_id(&p->layout, str_lit("grid.old_lbl")));
+    expect_not_null(ui_layout_find_id(&p->layout, str_lit("grid.new_lbl")));
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("grid.sub.btn")), &reb_btn->w);
+
+    ui_panel_render(p, make_rect(0, 0, 300, 320));
+    render_clear();
+    expect_gt(ui_layout_elem_rect(&p->layout, str_lit("grid.sub.btn")).w, 0);
+
+    ui_panel_free(p);
+    ui_button_free(reb_btn);
+    mem_free(reb_btn);
+    ui_test_end();
+}
+
+static void t_layout_owned_leaves_form_and_field(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(320, 320), "Form");
+    require_not_null(p);
+
+    struct ui_input f_grow = ui_input(.id = "grow");
+    struct ui_input f_px = ui_input(.id = "fixed");
+    struct ui_button ok = ui_button(.text = "OK", .id = "ok");
+
+    ui_layout_build(p) {
+        ui_col(.w = ui_grow(1), .gap = ui_gap_sm) {
+            ui_header("Section", .id = "hdr");
+            ui_text("Subtext", .id = "txt");
+            ui_rule();
+            ui_form(80, .id_prefix = "f.") {
+                ui_field("Name", &f_grow);
+                ui_field("Short", &f_px, .w = ui_px(60));
+            }
+            ui_row(.w = ui_grow(1), .h = ui_px(24)) {
+                ui_rule(.orient = ui_sep_vert);
+                ui_item(&ok);
+            }
+            ui_form(ui_fit(), .gap = ui_gap_md) {
+                ui_text("A");
+                ui_text("B");
+            }
+        }
+    }
+
+    ui_panel_render(p, make_rect(0, 0, 320, 320));
+    render_clear();
+
+    const struct ui_label *hdr = (const struct ui_label *) ui_layout_find_id(&p->layout, str_lit("hdr"));
+    const struct ui_label *txt = (const struct ui_label *) ui_layout_find_id(&p->layout, str_lit("txt"));
+    require_not_null(hdr);
+    require_not_null(txt);
+    expect_eq(hdr->s, &ui_st.label.header);
+    expect_eq(txt->s, &ui_st.label.base);
+
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("f.grow")), &f_grow.w);
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("f.fixed")), &f_px.w);
+    expect_gt(f_grow.w.w, 100);
+    expect_eq(f_px.w.w, 60);
+
+    // Owned label of ui_field("Name", ...) starts at content x and has small variant.
+    ui_node form_node = p->layout.nodes.v[f_grow.w.node].tree.parent;
+    ui_node lbl_node = p->layout.nodes.v[form_node].tree.first;
+    expect(p->layout.nodes.v[lbl_node].owned);
+    const struct ui_label *flbl = (const struct ui_label *) p->layout.nodes.v[lbl_node].ref.widget;
+    expect_eq(flbl->s, &ui_st.label.small);
+
+    // Vertical rule stretched to row height (24).
+    ui_node ok_row = p->layout.nodes.v[ok.w.node].tree.parent;
+    ui_node vrule_node = p->layout.nodes.v[ok_row].tree.first;
+    expect(p->layout.nodes.v[vrule_node].owned);
+    expect_eq(p->layout.nodes.v[vrule_node].ref.widget->h, 24);
+
+    // Horizontal rule stretched across panel content width.
+    ui_node hdr_node = hdr->w.node;
+    ui_node hrule_node = p->layout.nodes.v[p->layout.nodes.v[hdr_node].tree.next].tree.next;
+    expect(p->layout.nodes.v[hrule_node].owned);
+    expect_eq(p->layout.nodes.v[hrule_node].ref.widget->w, p->content.w);
+
+    ui_panel_free(p);
+    ui_test_end();
 }
 
 
@@ -1408,5 +1586,7 @@ static const struct test_case layout_tests[] = {
     test_case(layout_grow_mixed_min_max_clamp),
     test_case(layout_node_set_gap),
     test_case(layout_box_bg_and_border_render),
+    test_case(layout_prefix_slabs_and_color_sub_ids),
+    test_case(layout_owned_leaves_form_and_field),
     test_fuzz_case(layout_fuzz),
 };

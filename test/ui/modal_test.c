@@ -363,6 +363,114 @@ static void t_modal_move_and_resize(void)
     ui_test_end();
 }
 
+static void t_modal_recenter(void)
+{
+    ui_test_begin();
+
+    // Closed modal recenter is a safe no-op.
+    struct ui_modal m = ui_modal(
+            .title = "Recenter", .size = make_dim(300, 200), .closable = true);
+    ui_modal_recenter(&m);
+    expect(!ui_modal_is_open(&m));
+    expect(rect_is_nil(ui_modal_rect(&m)));
+
+    expect(ui_modal_open(&m));
+    ui_panel_resize(ui_modal_panel(&m), make_dim(420, 260));
+    ui_modal_recenter(&m);
+    struct rect area = engine_area();
+    struct rect r1 = ui_modal_rect(&m);
+    expect_eq(r1.w, 420);
+    expect_eq(r1.h, 260);
+    expect_eq(r1.x, area.x + (area.w - r1.w) / 2);
+    expect_eq(r1.y, area.y + (area.h - r1.h) / 2);
+
+    engine_test_resize(make_rect(0, 0, 900, 700));
+    ui_modal_recenter(&m);
+    struct rect area2 = engine_area();
+    struct rect r2 = ui_modal_rect(&m);
+    expect_eq(r2.x, area2.x + (area2.w - r2.w) / 2);
+    expect_eq(r2.y, area2.y + (area2.h - r2.h) / 2);
+
+    ui_modal_free(&m);
+    ui_test_end();
+}
+
+struct test_modal_menu_ctx
+{
+    struct ui_modal modal;
+    struct ui_button menu_btn;
+    struct ui_color col;
+    uint64_t picked;
+};
+
+static_assert(offsetof(struct test_modal_menu_ctx, modal) == 0);
+
+static void test_modal_menu_event(struct ui_modal *m)
+{
+    struct test_modal_menu_ctx *ctx = (struct test_modal_menu_ctx *) m;
+    uint64_t id = ui_menu_poll(ctx);
+    if (id) ctx->picked = id;
+    (void) ui_color_poll(&ctx->col);
+    if (ui_button_event(&ctx->menu_btn)) {
+        ui_menu_begin(ui_modal_panel(m), ctx, make_pos(ctx->menu_btn.w.x, ctx->menu_btn.w.y + ctx->menu_btn.w.h));
+        ui_menu_item(7, .text = "Action");
+        ui_menu_open();
+    }
+}
+
+static const struct ui_modal_ops test_modal_menu_ops = {
+    .event = test_modal_menu_event,
+};
+
+static void t_modal_alias_menu_and_color_delegation(void)
+{
+    ui_test_begin();
+
+    struct test_modal_menu_ctx ctx = {
+        .modal = ui_modal(
+                .title = "Delegated", .id = "dlg",
+                .size = make_dim(320, 200), .closable = true,
+                .ops = &test_modal_menu_ops),
+        .menu_btn = ui_button(.text = "Menu", .id = "menu_btn"),
+        .col = ui_color(.value = make_rgba(0x20, 0xA0, 0x60, 0xFF), .id = "tint"),
+    };
+    ui_layout_build(ui_modal_panel(&ctx.modal)) {
+        ui_row(.gap = ui_gap_sm) {
+            ui_item(&ctx.menu_btn);
+            ui_item(&ctx.col);
+        }
+    }
+
+    expect(ui_modal_open(&ctx.modal));
+    expect(rect_eq(ui_modal_elem(&ctx.modal, str_lit("modal")), ui_modal_rect(&ctx.modal)));
+    expect(rect_eq(ui_modal_elem(&ctx.modal, str_lit("tint.swatch")), ui_color_swatch_rect(&ctx.col)));
+
+    // Clicking menu_btn inside ops->event calls ui_menu_begin(ui_modal_panel(m), ctx, ...), binding modal panel.
+    ui_test_overlay_click(ctx.menu_btn.w.r);
+    expect(ui_menu_is_open(&ctx));
+    expect_eq(ui_menu_owner_panel(), ui_modal_panel(&ctx.modal));
+    expect(rect_eq(ui_modal_elem(&ctx.modal, str_lit("menu")), ui_menu_rect(0)));
+
+    ui_id_arr ids = {0};
+    ui_modal_list_ids(&ctx.modal, &ids);
+    bool has_menu = false, has_sw = false;
+    for (size_t i = 0; i < ids.len; ++i) {
+        if (strcmp(ids.v[i], "menu") == 0) has_menu = true;
+        if (strcmp(ids.v[i], "tint.swatch") == 0) has_sw = true;
+    }
+    expect(has_menu);
+    expect(has_sw);
+    arr_free(&ids);
+
+    // Closing modal auto-closes owned menu cleanly.
+    ui_modal_close(&ctx.modal);
+    expect(!ui_menu_is_open(nullptr));
+    expect_null(ui_menu_owner_panel());
+
+    ui_modal_free(&ctx.modal);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -374,4 +482,6 @@ static const struct test_case modal_tests[] = {
     test_case(modal_ops_custom_and_nested),
     test_case(modal_restore_freed_background),
     test_case(modal_move_and_resize),
+    test_case(modal_alias_menu_and_color_delegation),
+    test_case(modal_recenter),
 };

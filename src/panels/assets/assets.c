@@ -1,0 +1,572 @@
+/* assets.c
+   Rémi Attab (remi.attab@gmail.com), 12 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+static void panels_assets_free(void *);
+static void panels_assets_show(void *);
+static void panels_assets_hide(void *);
+static void panels_assets_sync(void *, uint32_t dirty);
+static void panels_assets_event(void *);
+static void panels_assets_layout(void *, struct rect area);
+static void panels_assets_render(void *, struct rect area);
+static struct rect panels_assets_elem(void *, struct str elem);
+static void panels_assets_elem_list(void *, ui_id_arr *out);
+
+
+// -----------------------------------------------------------------------------
+// grid provider & query sync
+// -----------------------------------------------------------------------------
+
+static bool panels_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
+{
+    struct panels_assets *ax = ctx;
+    struct assets_db *db = session_assets_db();
+    asset_id id = assets_db_result_id(&ax->res, index);
+    if (!id || !db) return false;
+
+    struct assets_info info = {0};
+    if (!assets_db_info(db, id, &info)) return false;
+
+    struct assets_tex tex = assets_db_thumb_get(db, id, ax->viewport_gen);
+    *out = (struct ui_tile) {
+        .id = id,
+        .label = info.name,
+        .tag = (ax->pick.active && ax->pick.initial_asset && id == ax->pick.initial_asset)
+            ? str_lit("Current") : str_nil(),
+        .tex = tex.tex,
+        .uv = tex.uv,
+        .src_w = info.w,
+        .src_h = info.h,
+        .checker = true,
+        .placeholder = chrome_asset_kind_icon(info.kind),
+    };
+
+    size_t b = 0;
+    if (info.favorite)
+        out->badges[b++] = (struct ui_tile_badge) { icon_star, icon_style_filled, ui_st.primary.bg };
+    if (info.flags & asset_flag_colorable)
+        out->badges[b++] = (struct ui_tile_badge) { icon_palette, icon_style_outline, ui_st.accent.fg };
+    if (assets_db_links(db, id, nullptr, 0) > 0)
+        out->badges[b++] = (struct ui_tile_badge) { icon_link, icon_style_outline, ui_st.fg.strong };
+
+    return true;
+}
+
+static size_t panels_assets_index_of(void *ctx, uint64_t id)
+{
+    const struct panels_assets *ax = ctx;
+    return assets_db_result_pos(&ax->res, (asset_id) id);
+}
+
+static const struct ui_tile_grid_ops panels_assets_grid_ops = {
+    .tile_at = panels_assets_tile_at,
+    .index_of = panels_assets_index_of,
+};
+
+static void panels_assets_run_query(struct panels_assets *ax)
+{
+    locus_cleanup(arr_cleanup) str_arr pack_views = {0};
+    locus_cleanup(arr_cleanup) str_arr tag_views = {0};
+    panels_assets_str_views(&ax->packs.active, &pack_views);
+    panels_assets_str_views(&ax->tags_f.active, &tag_views);
+
+    struct assets_query_opts opts = panels_assets_base_query_opts(ax);
+    opts.packs = pack_views.v;
+    opts.packs_len = pack_views.len;
+    opts.tags = tag_views.v;
+    opts.tags_len = tag_views.len;
+    assets_query(session_assets_db(), opts, &ax->res);
+    strbuf_set(&ax->search_last, opts.text);
+
+    size_t shown = assets_db_result_count(&ax->res);
+    ui_tile_grid_set_count(&ax->ui.grid, shown);
+    if (ax->preview.hover_id && assets_db_result_pos(&ax->res, ax->preview.hover_id) == SIZE_MAX)
+        panels_assets_preview_reset(ax);
+    strbuf_setf(ui_set(&ax->ui.summary), "%zu / %u assets", shown, ax->res.total_active);
+
+    panels_assets_refresh_relevant(ax);
+
+    ax->query_dirty = false;
+    panels_assets_bump_vgen(ax);
+}
+
+static void panels_assets_update_progress(struct panels_assets *ax)
+{
+    struct assets_progress p = assets_db_progress(session_assets_db());
+    bool scanning = (p.state == assets_scan_running);
+
+    ui_node_visible(&ax->ui.panel->layout, ax->scan_row, scanning);
+
+    if (scanning) {
+        if (p.sources_total > 0) {
+            ui_progress_set_indeterminate(&ax->ui.scan_prog, false);
+            ui_progress_set(&ax->ui.scan_prog, (float) p.sources_done / (float) p.sources_total);
+            strbuf_setf(ui_set(&ax->ui.scan_lbl), "Scanning %u/%u\xe2\x80\xa6",
+                    p.sources_done, p.sources_total);
+        }
+        else {
+            ui_progress_set_indeterminate(&ax->ui.scan_prog, true);
+            strbuf_setf(ui_set(&ax->ui.scan_lbl), "Scanning %u\xe2\x80\xa6", p.assets_done);
+        }
+    }
+
+    float thumb_frac = (p.thumbs_total > 0)
+        ? (float) p.thumbs_done / (float) p.thumbs_total
+        : -1.0f;
+    ui_tile_grid_set_progress(&ax->ui.grid, thumb_frac);
+}
+
+static void panels_assets_sync_tile_size(struct panels_assets *ax)
+{
+    unit cfg_sz = assets_db_cfg(session_assets_db())->tile_size;
+    unit sz = (cfg_sz >= panels_assets_tile_min && cfg_sz <= panels_assets_tile_max)
+        ? cfg_sz
+        : panels_assets_tile_default;
+    ui_slider_set(&ax->ui.tile_sz, (double) sz);
+    ui_tile_grid_set_tile_size(&ax->ui.grid, sz);
+}
+
+static void panels_assets_restore_ui_cfg(struct panels_assets *ax)
+{
+    struct assets_db *db = session_assets_db();
+    const struct assets_ui_cfg *ui = assets_cfg_ui_for(
+            assets_db_cfg(db), session_assets_ctx_name(ax->loaded_ctx));
+    struct assets_ui_cfg fallback = {
+        .kind = ax->loaded_default_kind,
+        .fuzzy_threshold = assets_fuzzy_default,
+    };
+    if (!ui) ui = &fallback;
+
+    float fuzzy = (isfinite(ui->fuzzy_threshold)
+                && ui->fuzzy_threshold >= assets_fuzzy_min
+                && ui->fuzzy_threshold <= 1.0f)
+        ? ui->fuzzy_threshold
+        : assets_fuzzy_default;
+    ax->query_opts = (struct assets_query_opts) {
+        .kind = (ui->kind < asset_kind_len) ? ui->kind : asset_kind_nil,
+        .favorites_only = ui->favorites_only,
+        .colorable_only = ui->colorable_only,
+        .fuzzy_threshold = fuzzy,
+    };
+    ui_slider_set(&ax->ui.fuzzy, round((double) fuzzy * 100.0));
+    ui_input_set_end_str(&ax->ui.search, strbuf_str(&ui->search));
+    strbuf_set(&ax->search_last, strbuf_str(&ax->ui.search.buf));
+    panels_assets_filter_restore(ax, &ax->tags_f, &ax->ui.tags_f, &ui->tags);
+    panels_assets_filter_restore(ax, &ax->packs, &ax->ui.packs, &ui->packs);
+    panels_assets_update_title(ax);
+    ax->ui_cfg_dirty = false;
+}
+
+static void panels_assets_flush_ui_cfg(struct panels_assets *ax, bool force)
+{
+    struct assets_db *db = session_assets_db();
+    if (!db || !ax->ui_cfg_dirty || (!force && ui_capture_any())) return;
+
+    locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg cfg = {
+        .kind = ax->query_opts.kind,
+        .favorites_only = ax->query_opts.favorites_only,
+        .colorable_only = ax->query_opts.colorable_only,
+        .fuzzy_threshold = ax->query_opts.fuzzy_threshold,
+        .search = strbuf_clone(&ax->ui.search.buf),
+    };
+    panels_assets_filter_capture(&ax->tags_f, &ax->ui.tags_f, &cfg.tags);
+    panels_assets_filter_capture(&ax->packs, &ax->ui.packs, &cfg.packs);
+
+    assets_db_set_ui_profile(db, session_assets_ctx_name(ax->loaded_ctx), &cfg);
+    ax->last_gen = assets_db_gen(db);
+    ax->ui_cfg_dirty = false;
+}
+
+static void panels_assets_refresh(struct panels_assets *ax)
+{
+    ax->last_gen = assets_db_gen(session_assets_db());
+    panels_assets_sync_filter_widgets(ax);
+    panels_assets_sync_packs(ax);
+    panels_assets_sync_tags(ax);
+    ax->packs_dirty = false;
+    panels_assets_run_query(ax);
+    panels_assets_update_progress(ax);
+}
+
+static void panels_assets_pick_reset(struct panels_assets *ax)
+{
+    ax->pick.active = false;
+    ax->pick.level_id = map_id_nil;
+    ax->pick.initial_asset = asset_id_nil;
+    if (ax->ui.panel) {
+        ax->ui.panel->s = &ui_st.panel.docked;
+        ui_node_visible(&ax->ui.panel->layout, ax->pick_banner, false);
+    }
+    ax->ui.grid.s = &ui_st.tile_grid;
+}
+
+static bool panels_assets_sync_ctx(struct panels_assets *ax)
+{
+    enum session_assets_ctx target_ctx = session_assets_ctx();
+    enum asset_kind target_kind = session_assets_default_kind();
+    if (ax->loaded_ctx == target_ctx &&
+        ax->loaded_default_kind == target_kind)
+    {
+        return false;
+    }
+
+    struct assets_db *db = session_assets_db();
+    if (db) panels_assets_flush_ui_cfg(ax, true);
+
+    ax->loaded_ctx = target_ctx;
+    ax->loaded_default_kind = target_kind;
+    ui_tile_grid_deselect(&ax->ui.grid);
+    ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
+    ax->last_scroll_y = 0;
+
+    if (db) {
+        panels_assets_restore_ui_cfg(ax);
+        panels_assets_refresh(ax);
+    }
+    else {
+        ax->query_opts.kind = ax->loaded_default_kind;
+        panels_assets_update_title(ax);
+        ax->query_dirty = true;
+    }
+    return true;
+}
+
+static void panels_assets_sync_pick(struct panels_assets *ax)
+{
+    map_id lvl_id = session_picking_level_bg();
+    if (!lvl_id) {
+        if (ax->pick.active) panels_assets_pick_reset(ax);
+        return;
+    }
+
+    struct session_pick_preview prev = {0};
+    (void) session_pick_level_bg_preview(lvl_id, &prev);
+
+    if (!ax->pick.active || ax->pick.level_id != lvl_id) {
+        ax->pick.active = true;
+        ax->pick.level_id = lvl_id;
+        ax->pick.initial_asset = prev.asset_id;
+
+        strbuf_set(ui_set(&ax->ui.pick_target), session_pick_target_label());
+        ax->ui.panel->s = &ui_st.panel.docked_pick;
+        ax->ui.grid.s = &ui_st.tile_grid_pick;
+        ui_node_visible(&ax->ui.panel->layout, ax->pick_banner, true);
+        panels_assets_preview_reset(ax);
+    }
+
+    ui_widget_disabled(&ax->ui.pick_apply, !session_pick_can_apply());
+    if (prev.has_asset && prev.asset_id)
+        (void) ui_tile_grid_select(&ax->ui.grid, prev.asset_id);
+    else
+        ui_tile_grid_deselect(&ax->ui.grid);
+}
+
+static void panels_assets_sync_db_swap(struct panels_assets *ax)
+{
+    struct assets_db *db = session_assets_db();
+    panels_assets_close_popups(ax);
+    panels_assets_pick_reset(ax);
+
+    assets_query_res_free(&ax->res);
+    ax->last_db = db;
+    ax->loaded_ctx = session_assets_ctx();
+    ax->loaded_default_kind = session_assets_default_kind();
+
+    ui_input_clear(&ax->ui.search);
+    panels_assets_restore_ui_cfg(ax);
+    ui_tile_grid_deselect(&ax->ui.grid);
+    ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
+    ax->last_scroll_y = 0;
+
+    panels_assets_sync_tile_size(ax);
+    panels_assets_refresh(ax);
+}
+
+
+// -----------------------------------------------------------------------------
+// init / free / show / hide / sync
+// -----------------------------------------------------------------------------
+
+static void panels_assets_init(struct chrome_view_state *state)
+{
+    struct ui_panel *panel = chrome_drawer_alloc(
+            "Assets", ui_panel_edge_left,
+            panels_assets_width, panels_assets_min_width, panels_assets_max_width);
+
+    struct panels_assets *ax = mem_alloc_t(ax);
+    ax->last_db = session_assets_db();
+    ax->viewport_gen = 1U;
+    ax->scan_row = ui_node_nil;
+    ax->pick_banner = ui_node_nil;
+    ax->loaded_ctx = session_assets_ctx();
+    ax->loaded_default_kind = session_assets_default_kind();
+
+    panels_assets_init_widgets(ax, panel);
+    ax->ui.grid.ops = &panels_assets_grid_ops;
+    ax->ui.grid.ctx = ax;
+    panels_assets_libs_init(ax);
+    panels_assets_tags_init(ax);
+    panels_assets_build_layout(ax);
+    panels_assets_restore_ui_cfg(ax);
+    panels_assets_sync_tile_size(ax);
+    panels_assets_refresh(ax);
+
+    *state = (struct chrome_view_state) {
+        .state = ax,
+        .view = chrome_view_assets,
+        .slots = chrome_slot_right,
+        .topics = session_topic_assets
+            | session_topic_catalog
+            | session_topic_pick
+            | session_topic_selection,
+        .panel = panel,
+        .fn = {
+            .free = panels_assets_free,
+            .show = panels_assets_show,
+            .hide = panels_assets_hide,
+            .sync = panels_assets_sync,
+            .event = panels_assets_event,
+            .layout = panels_assets_layout,
+            .render = panels_assets_render,
+            .elem = panels_assets_elem,
+            .elem_list = panels_assets_elem_list,
+        },
+    };
+}
+
+static void panels_assets_free(void *state)
+{
+    struct panels_assets *ax = state;
+    panels_assets_flush_ui_cfg(ax, true);
+    panels_assets_preview_reset(ax);
+    panels_assets_libs_free(ax);
+    ui_modal_free(&ax->ui.tags.modal);
+    assets_query_res_free(&ax->res);
+    strbuf_free(&ax->search_last);
+    strbuf_free(&ax->pick.hover_tip);
+    panels_assets_filter_free(&ax->packs);
+    panels_assets_filter_free(&ax->tags_f);
+    ui_panel_free(ax->ui.panel);
+    mem_free(ax);
+}
+
+static void panels_assets_show(void *state)
+{
+    struct panels_assets *ax = state;
+    if (ax->last_db != session_assets_db()) {
+        panels_assets_sync_db_swap(ax);
+    }
+    else {
+        (void) panels_assets_sync_ctx(ax);
+        (void) panels_assets_poll_db(ax);
+        panels_assets_preview_reset(ax);
+        panels_assets_refresh(ax);
+    }
+    panels_assets_sync_pick(ax);
+}
+
+static void panels_assets_hide(void *state)
+{
+    struct panels_assets *ax = state;
+    panels_assets_flush_ui_cfg(ax, true);
+    panels_assets_close_popups(ax);
+    panels_assets_pick_reset(ax);
+    ui_tooltip_unset();
+}
+
+static void panels_assets_sync(void *state, uint32_t dirty)
+{
+    struct panels_assets *ax = state;
+
+    if (ax->last_db != session_assets_db()) {
+        panels_assets_sync_db_swap(ax);
+        panels_assets_sync_pick(ax);
+        return;
+    }
+
+    if (dirty & (session_topic_assets | session_topic_catalog)) {
+        bool switched = panels_assets_sync_ctx(ax);
+        bool polled = panels_assets_poll_db(ax);
+        if (!switched && polled)
+            panels_assets_refresh(ax);
+    }
+
+    if (dirty & session_topic_pick)
+        panels_assets_sync_pick(ax);
+
+    if ((dirty & session_topic_selection) && !ax->pick.active) {
+        asset_id want = session_selected_asset();
+        if (want) (void) ui_tile_grid_select(&ax->ui.grid, want);
+        else ui_tile_grid_deselect(&ax->ui.grid);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// event, render, & elem
+// -----------------------------------------------------------------------------
+
+static void panels_assets_event_filters(struct panels_assets *ax)
+{
+    (void) ui_input_poll(&ax->ui.search);
+    if (!str_eq(strbuf_str(&ax->ui.search.buf), strbuf_str(&ax->search_last))) {
+        ax->query_dirty = true;
+        ax->ui_cfg_dirty = true;
+    }
+
+    if (ui_button_event(&ax->ui.rescan)) panels_assets_rescan();
+    if (ui_button_event(&ax->ui.libs_btn)) panels_assets_libs_open(ax);
+
+    for (size_t i = 0; i < array_len(ax->ui.kinds); ++i) {
+        if (!ui_button_event(&ax->ui.kinds[i])) continue;
+        if (ax->query_opts.kind != panels_assets_kind_btns[i].kind) {
+            ax->query_opts.kind = panels_assets_kind_btns[i].kind;
+            ax->ui_cfg_dirty = true;
+        }
+        panels_assets_sync_filter_widgets(ax);
+        ax->query_dirty = true;
+    }
+
+    if (ui_button_event(&ax->ui.fav_only)) {
+        ax->query_opts.favorites_only = ui_button_checked(&ax->ui.fav_only);
+        ax->query_dirty = true;
+        ax->ui_cfg_dirty = true;
+    }
+    if (ui_button_event(&ax->ui.color_only)) {
+        ax->query_opts.colorable_only = ui_button_checked(&ax->ui.color_only);
+        ax->query_dirty = true;
+        ax->ui_cfg_dirty = true;
+    }
+
+    if (ui_slider_event(&ax->ui.fuzzy)) {
+        float thr = ui_slider_f32(&ax->ui.fuzzy) / 100.0f;
+        ax->query_opts.fuzzy_threshold = locus_bound(thr, assets_fuzzy_min, 1.0f);
+        ax->query_dirty = true;
+        ax->ui_cfg_dirty = true;
+    }
+
+    if (ui_slider_event(&ax->ui.tile_sz)) {
+        struct assets_db *db = session_assets_db();
+        unit sz = (unit) ui_slider_i32(&ax->ui.tile_sz);
+        ui_tile_grid_set_tile_size(&ax->ui.grid, sz);
+        assets_db_set_tile_size(db, sz);
+        ax->last_gen = assets_db_gen(db);
+        panels_assets_bump_vgen(ax);
+    }
+
+    panels_assets_event_filter_sections(ax);
+}
+
+static void panels_assets_poll_cmds(struct panels_assets *ax)
+{
+    ui_cmd_t cmd = ui_cmd_poll_scope(chrome_scope_assets);
+    switch (cmd)
+    {
+    case chrome_cmd_assets_search: {
+        ui_input_focus(&ax->ui.search);
+        ui_input_select_all(&ax->ui.search);
+        break;
+    }
+    case chrome_cmd_assets_libraries: { panels_assets_libs_open(ax); break; }
+    case chrome_cmd_assets_rescan:    { panels_assets_rescan(); break; }
+    case chrome_cmd_assets_favorite:  {
+        panels_assets_toggle_favorite(ax, panels_assets_selected(ax));
+        break;
+    }
+    default: { break; }
+    }
+}
+
+static void panels_assets_event(void *state)
+{
+    struct panels_assets *ax = state;
+
+    (void) panels_assets_poll_db(ax);
+    panels_assets_poll_menu(ax);
+    if (ax->pick.active) {
+        if (ui_button_event(&ax->ui.pick_cancel)) session_pick_cancel();
+        else if (ui_button_event(&ax->ui.pick_apply)) (void) session_pick_apply();
+    }
+
+    panels_assets_event_filters(ax);
+
+    uint64_t grid_ev = ui_tile_grid_event(&ax->ui.grid);
+    if (ui_tile_grid_activated(&ax->ui.grid)) {
+        asset_id sel = ui_tile_grid_selected(&ax->ui.grid);
+        if (sel) {
+            if (ax->pick.active) {
+                (void) session_pick_preview_asset(sel);
+                (void) session_pick_apply();
+            }
+            else {
+                session_set_selected_asset(sel);
+            }
+        }
+    }
+    else if (ax->pick.active && grid_ev && !ui_tile_grid_context_id(&ax->ui.grid)) {
+        (void) session_pick_preview_asset((asset_id) grid_ev);
+    }
+    else if (!ax->pick.active && grid_ev) {
+        session_set_selected_asset(panels_assets_selected(ax));
+    }
+
+    if (ax->ui.grid.scroll.y.off != ax->last_scroll_y) {
+        ax->last_scroll_y = ax->ui.grid.scroll.y.off;
+        panels_assets_bump_vgen(ax);
+    }
+
+    asset_id ctx_id = ui_tile_grid_context_id(&ax->ui.grid);
+    if (ctx_id) panels_assets_open_menu(ax, ctx_id);
+
+    panels_assets_poll_cmds(ax);
+
+    if (ax->packs_dirty) {
+        panels_assets_sync_packs(ax);
+        panels_assets_sync_tags(ax);
+        ax->packs_dirty = false;
+    }
+    if (ax->query_dirty) panels_assets_run_query(ax);
+    panels_assets_flush_ui_cfg(ax, false);
+    panels_assets_update_progress(ax);
+    panels_assets_preview_update(ax);
+}
+
+static void panels_assets_layout(void *state, struct rect area)
+{
+    struct panels_assets *ax = state;
+    panels_assets_apply_filter_splits(ax, ui_panel_content_rect(ax->ui.panel, area).h, false);
+}
+
+static void panels_assets_render(void *state, struct rect)
+{
+    panels_assets_preview_render((struct panels_assets *) state);
+}
+
+static struct rect panels_assets_elem(void *state, struct str elem)
+{
+    const struct panels_assets *ax = state;
+
+    if (str_eq(elem, str_lit("preview_popover")))
+        return panels_assets_preview_rect(ax);
+
+    struct rect r = ui_modal_elem(&ax->ui.tags.modal, elem);
+    if (!rect_is_nil(r)) return r;
+
+    if (panels_assets_libs_is_open(ax)) {
+        r = panels_assets_libs_elem(ax, elem);
+        if (!rect_is_nil(r)) return r;
+    }
+
+    return rect_nil();
+}
+
+static void panels_assets_elem_list(void *state, ui_id_arr *out)
+{
+    struct panels_assets *ax = state;
+    struct rect pr = panels_assets_preview_rect(ax);
+    if (pr.w > 0 && pr.h > 0) arr_push(out, "preview_popover");
+    ui_modal_list_ids(&ax->ui.tags.modal, out);
+    panels_assets_libs_elem_list(ax, out);
+}

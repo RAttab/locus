@@ -1,0 +1,795 @@
+/* modals_test.c
+   Rémi Attab (remi.attab@gmail.com), 15 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static void modals_click_pos(struct pos p)
+{
+    ev_inject_mouse(p, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+}
+
+static void modals_replace_input(enum chrome_view view, const char *elem, const char *text)
+{
+    panels_test_click_elem(test_loc_here(), view, elem);
+    panels_test_press_key('a', ev_mods_ctrl);
+    for (size_t i = 0; text[i]; ++i)
+        ev_inject_text((uint32_t) (unsigned char) text[i]);
+    engine_step();
+}
+
+
+// -----------------------------------------------------------------------------
+// new_map & prefs modals
+// -----------------------------------------------------------------------------
+
+static void t_modals_new_map(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_panels_newmap_XXXXXX");
+    require(tmp.ok);
+
+    char cfg_file[PATH_MAX] = {0};
+    test_join_path(cfg_file, sizeof(cfg_file), tmp.path, "locus.cfg");
+
+    panels_test_begin();
+    session_set_cfg_path(make_str_cstr(cfg_file));
+    engine_step();
+
+    // Edit current map first so old history has an undoable step; Create resets to a fresh history tree.
+    expect(session_set_map_name(str_lit("Old Dirty Map")));
+    expect(hist_can_undo(session_hist()));
+
+    // Open New Map via Locus menu -> New.
+    panels_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
+    struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
+    require(expect_gt(menu_r.w, 0));
+    modals_click_pos(make_pos(menu_r.x + menu_r.w / 2, menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2));
+    require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal")))));
+
+    struct ui_panel *mp = ui_focus_panel();
+    require_not_null(mp);
+    struct ui_input *in_w = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("new_map_w"));
+    struct ui_input *in_h = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("new_map_h"));
+    struct ui_input *in_pw = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("new_map_paper_w"));
+    struct ui_input *in_ph = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("new_map_paper_h"));
+    struct ui_input *in_ppi = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("new_map_ppi"));
+    struct ui_button *btn_create = (struct ui_button *) ui_layout_find_id(&mp->layout, str_lit("new_map_create"));
+    struct ui_button *btn_upd = (struct ui_button *) ui_layout_find_id(&mp->layout, str_lit("new_map_preset_update"));
+    struct ui_label *lbl_sum = (struct ui_label *) ui_layout_find_id(&mp->layout, str_lit("new_map_summary"));
+    require_not_null(in_w);
+    require_not_null(in_h);
+    require_not_null(in_pw);
+    require_not_null(in_ph);
+    require_not_null(in_ppi);
+    require_not_null(btn_create);
+    require_not_null(btn_upd);
+    require_not_null(lbl_sum);
+
+    // Opens on default ANSI D (Print mode): 24x36 in @ 300 PPI; built-in Update is disabled.
+    expect_str_eq(strbuf_cstr(&in_pw->buf), "24");
+    expect_str_eq(strbuf_cstr(&in_ph->buf), "36");
+    expect(btn_upd->w.disabled);
+
+    // Paper swap flips Portrait -> Landscape (36x24 in); 0.5" chip doubles derived cells to 72x48.
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_paper_swap");
+    expect_str_eq(strbuf_cstr(&in_pw->buf), "36");
+    expect_str_eq(strbuf_cstr(&in_ph->buf), "24");
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_cell_in_half");
+    expect_not_null(strstr(ui_str_str(&lbl_sum->str).str, "W 72\xc3\x97H 48"));
+
+    // Switching Print -> Grid preserves derived 72x48 cells and swaps PPI chips.
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_mode_grid");
+    expect_str_eq(strbuf_cstr(&in_w->buf), "72");
+    expect_str_eq(strbuf_cstr(&in_h->buf), "48");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_ppi_100"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_cell_in"))));
+
+    // Select last preset (VTT Dungeon 48x32 @ 100 PPI = item index 12).
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset");
+    struct rect dd_r = chrome_elem_rect(chrome_view_new_map, str_lit("menu"));
+    require(expect_gt(dd_r.w, 0));
+    unit y_dungeon = dd_r.y + ui_st.menu.pad.h + 12 * ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    modals_click_pos(make_pos(dd_r.x + dd_r.w / 2, y_dungeon));
+    expect_str_eq(strbuf_cstr(&in_w->buf), "48");
+    expect_str_eq(strbuf_cstr(&in_h->buf), "32");
+    expect_str_eq(strbuf_cstr(&in_ppi->buf), "100");
+    expect(!btn_create->w.disabled);
+
+    // Inline Save As creates a new user preset; editing enables Update and saves in place.
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset_save_as");
+    modals_replace_input(chrome_view_new_map, "new_map_preset_name", "My Dungeon");
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset_save");
+    expect_eq(session_presets()->user.len, 1U);
+    expect(btn_upd->w.disabled);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_ppi_140");
+    expect_str_eq(strbuf_cstr(&in_ppi->buf), "140");
+    expect(!btn_upd->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset_update");
+    expect_eq(session_presets()->user.v[0].ppi, 140U);
+    expect(btn_upd->w.disabled);
+
+    // Oversized pixel dimension (4000 * 140 > 32768) shows validation error & disables Create.
+    modals_replace_input(chrome_view_new_map, "new_map_w", "4000");
+    expect(btn_create->w.disabled);
+    expect_eq(lbl_sum->s, &ui_st.label.error);
+
+    // Valid custom inputs + Swap W<->H + name -> Create resets map, history, and Map & Grid drawer.
+    modals_replace_input(chrome_view_new_map, "new_map_w", "16");
+    modals_replace_input(chrome_view_new_map, "new_map_h", "24");
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_swap");
+    expect_str_eq(strbuf_cstr(&in_w->buf), "24");
+    expect_str_eq(strbuf_cstr(&in_h->buf), "16");
+    modals_replace_input(chrome_view_new_map, "new_map_name", "Dungeon Keep");
+    expect(!btn_create->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_create");
+
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
+    const struct map *m = session_map();
+    expect_str_eq(strbuf_cstr(&m->name), "Dungeon Keep");
+    expect_eq(m->grid.w, 24U);
+    expect_eq(m->grid.h, 16U);
+    expect_eq(m->grid.ppi, 140U);
+    expect(!hist_can_undo(session_hist()));
+    expect_eq(hist_count(session_hist()), 1U);
+
+    // Map & Grid drawer reflects the new map name (both when opened afterward and when already open).
+    panels_test_press_key('m', ev_mods_nil);
+    engine_step();
+    struct rect map_pr = chrome_elem_rect(chrome_view_map, str_lit("panel"));
+    require(expect_gt(map_pr.w, 0));
+    modals_click_pos(make_pos(map_pr.x + 16, map_pr.y + 12));
+    struct ui_panel *map_panel = ui_focus_panel();
+    require_not_null(map_panel);
+    struct ui_input *map_name = (struct ui_input *) ui_layout_find_id(
+            &map_panel->layout, str_lit("map_name"));
+    require_not_null(map_name);
+    expect_str_eq(strbuf_cstr(&map_name->buf), "Dungeon Keep");
+    expect_eq(map_name->scroll_x, 0);
+
+    // Focus map_name in Map & Grid, then create another map via Ctrl+N -> focus clears & name updates.
+    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_name");
+    expect_eq(ui_focus_element(), &map_name->w);
+    panels_test_press_key('n', ev_mods_ctrl);
+    engine_step();
+    modals_replace_input(chrome_view_new_map, "new_map_name", "Emerald Citadel");
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_create");
+    engine_step();
+    expect_str_eq(strbuf_cstr(&session_map()->name), "Emerald Citadel");
+    expect_str_eq(strbuf_cstr(&map_name->buf), "Emerald Citadel");
+    expect_null(ui_focus_element());
+
+    panels_test_end();
+}
+
+static void t_modals_prefs(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_panels_prefs_XXXXXX");
+    require(tmp.ok);
+
+    char cfg_file[PATH_MAX] = {0};
+    test_join_path(cfg_file, sizeof(cfg_file), tmp.path, "locus.cfg");
+
+    panels_test_begin();
+    session_set_cfg_path(make_str_cstr(cfg_file));
+    engine_step();
+
+    // Open Preferences via Locus menu -> lands on General tab (Imperial default).
+    panels_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
+    struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
+    require(expect_gt(menu_r.w, 0));
+    unit y_prefs = menu_r.y + ui_st.menu.pad.h + 5 * ui_st.menu.row_h + 2 * ui_st.menu.sep_h +
+                   ui_st.menu.row_h / 2;
+    modals_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_prefs));
+    require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal")))));
+    require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_units_metric")))));
+
+    // Switch global unit system to Metric on General tab.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_units_metric");
+
+    // Switch to Map Presets tab.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_presets");
+    require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_presets_list")))));
+
+    struct ui_panel *mp = ui_focus_panel();
+    require_not_null(mp);
+    struct ui_button *btn_pdel = (struct ui_button *) ui_layout_find_id(&mp->layout, str_lit("prefs_preset_del"));
+    struct ui_input *in_pname = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("prefs_preset_name"));
+    struct ui_input *in_scale = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("prefs_cell_scale"));
+    struct ui_input *in_pw = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("prefs_paper_w"));
+    struct ui_input *in_cin = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("prefs_cell_in"));
+    require_not_null(btn_pdel);
+    require_not_null(in_pname);
+    require_not_null(in_scale);
+    require_not_null(in_pw);
+    require_not_null(in_cin);
+
+    // Built-in default preset switches to A1 (Metric: 594x841 mm, 1.5 m, 25 mm) and stays read-only.
+    expect(btn_pdel->w.disabled);
+    expect(in_pname->w.disabled);
+    expect_str_eq(strbuf_cstr(&in_pname->buf), "A1 (23x33)");
+    expect_str_eq(strbuf_cstr(&in_pw->buf), "594");
+    expect_str_eq(strbuf_cstr(&in_scale->buf), "1.5");
+    expect_str_eq(strbuf_cstr(&in_cin->buf), "25");
+
+    // Create a new user preset (seeded from Metric -> 1.5 m), then customize as Grid 32x24 @ 140 PPI.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_add");
+    expect(!btn_pdel->w.disabled);
+    expect(!in_pname->w.disabled);
+    expect_str_eq(strbuf_cstr(&in_scale->buf), "1.5");
+    modals_replace_input(chrome_view_prefs, "prefs_preset_name", "Campaign VTT");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_mode_grid");
+    modals_replace_input(chrome_view_prefs, "prefs_w", "32");
+    modals_replace_input(chrome_view_prefs, "prefs_h", "24");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_ppi_140");
+    modals_replace_input(chrome_view_prefs, "prefs_cell_scale", "10");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_default");
+
+    // Duplicate and then delete the duplicate cleanly.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_dup");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_del");
+
+    // UTF-8 truncation on long preset duplicate keeps valid UTF-8 and <= map_name_max bytes.
+    char utf8_name[map_name_max + 1] = {0};
+    memset(utf8_name, 'a', map_name_max - 8U);
+    memcpy(utf8_name + (map_name_max - 8U), "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9", 8);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_add");
+    modals_replace_input(chrome_view_prefs, "prefs_preset_name", utf8_name);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_dup");
+    expect(map_valid_name(ui_input_str(in_pname)));
+    expect_le(in_pname->buf.len, map_name_max);
+    for (size_t pos = 0; pos < in_pname->buf.len; ) {
+        size_t next = str_utf8_next(strbuf_str(&in_pname->buf), pos);
+        expect_gt(next, pos);
+        const char *it = in_pname->buf.str + pos;
+        expect_ne(str_utf8_decode(&it, in_pname->buf.str + in_pname->buf.len),
+                  str_utf8_replacement);
+        pos = next;
+    }
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_dup");
+    expect(map_valid_name(ui_input_str(in_pname)));
+    expect_le(in_pname->buf.len, map_name_max);
+    for (size_t pos = 0; pos < in_pname->buf.len; ) {
+        size_t next = str_utf8_next(strbuf_str(&in_pname->buf), pos);
+        expect_gt(next, pos);
+        const char *it = in_pname->buf.str + pos;
+        expect_ne(str_utf8_decode(&it, in_pname->buf.str + in_pname->buf.len),
+                  str_utf8_replacement);
+        pos = next;
+    }
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_del");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_del");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_del");
+    // Re-select Campaign VTT (last user preset at index 0) and restore default star.
+    struct rect pr_list_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_presets_list"));
+    modals_click_pos(make_pos(pr_list_r.x + 24, pr_list_r.y + ui_pad_well.h + ui_row_h / 2));
+
+    // Switch to Default Layers tab.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_layers");
+    require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_layers_list")))));
+
+    struct ui_list *list = (struct ui_list *) ui_layout_find_id(&mp->layout, str_lit("prefs_layers_list"));
+    require_not_null(list);
+    expect_eq(list->entries.len, 10U);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_add");
+    expect_eq(list->entries.len, 11U);
+    modals_replace_input(chrome_view_prefs, "prefs_layer_name", "Fog");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_inf");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_down");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_up");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_del");
+    expect_eq(list->entries.len, 10U);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_reset");
+    expect_eq(list->entries.len, 10U);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_add");
+    modals_replace_input(chrome_view_prefs, "prefs_layer_name", "Secret Traps");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+
+    expect_eq(session_unit_system(), map_units_metric);
+    expect_eq(session_presets()->user.len, 1U);
+    expect_str_eq(strbuf_cstr(&session_presets()->default_name), "Campaign VTT");
+    expect_eq(session_presets()->user.v[0].w, 32U);
+    expect_eq(session_presets()->user.v[0].h, 24U);
+    expect_eq(session_presets()->user.v[0].ppi, 140U);
+    expect_near(session_presets()->user.v[0].cell_scale, 10.0, 0.001);
+    expect_eq(session_default_layers()->len, 11U);
+
+    // Verify saved config file reloads identically.
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg loaded_presets = {0};
+    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr loaded_layers = {0};
+    expect(map_preset_cfg_load(&loaded_presets, make_str_cstr(cfg_file)));
+    expect(map_layer_cfg_load(&loaded_layers, make_str_cstr(cfg_file)));
+    expect_eq(loaded_presets.units, map_units_metric);
+    expect_eq(loaded_presets.user.len, 1U);
+    expect_str_eq(strbuf_cstr(&loaded_presets.default_name), "Campaign VTT");
+    expect_eq(loaded_presets.user.v[0].ppi, 140U);
+    expect_near(loaded_presets.user.v[0].cell_scale, 10.0, 0.001);
+    expect_eq(loaded_layers.len, 11U);
+
+    // Map & Grid drawer reflects Metric mode: 25mm chip sets cell_in = 25/25.4 in,
+    // and Save as Preset preserves map_paper_mm.
+    panels_test_press_key('m', ev_mods_nil);
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_1");
+    expect_near(session_map()->grid.cell_in, 25.0 / 25.4, 1e-6);
+    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_save_preset");
+    modals_replace_input(chrome_view_map, "map_preset_name", "Metric Saved");
+    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_preset_save");
+    const struct map_preset_def *ms =
+            map_preset_cfg_find_user_c(session_presets(), str_lit("Metric Saved"));
+    require_not_null(ms);
+    expect_eq(ms->paper_unit, map_paper_mm);
+    panels_test_press_key('m', ev_mods_nil);
+    engine_step();
+
+    // Preferences regressions: default user rename preserves [*] across empty clear,
+    // deleting blank-named user preset works by index, and unchecking layer_inf with
+    // negative text resets layer_h to "1".
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_presets);
+    engine_step();
+    struct ui_panel *pp2 = ui_focus_panel();
+    require_not_null(pp2);
+    struct ui_list *pl2 = (struct ui_list *) ui_layout_find_id(&pp2->layout, str_lit("prefs_presets_list"));
+    require_not_null(pl2);
+    expect_eq(pl2->entries.len, 2U + map_preset_count());
+    expect(str_starts_with(strbuf_str(&pl2->entries.v[0].str), str_lit("[*] ")));
+
+    modals_replace_input(chrome_view_prefs, "prefs_preset_name", "");
+    modals_replace_input(chrome_view_prefs, "prefs_preset_name", "Renamed Default");
+    expect(str_starts_with(strbuf_str(&pl2->entries.v[0].str), str_lit("[*] ")));
+
+    size_t n_before = pl2->entries.len;
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_add");
+    expect_eq(pl2->entries.len, n_before + 1U);
+    modals_replace_input(chrome_view_prefs, "prefs_preset_name", "");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_del");
+    expect_eq(pl2->entries.len, n_before);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_layers");
+    modals_replace_input(chrome_view_prefs, "prefs_layer_height", "-5");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_inf");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_inf");
+    struct ui_input *lh_in = (struct ui_input *) ui_layout_find_id(&pp2->layout, str_lit("prefs_layer_height"));
+    require_not_null(lh_in);
+    expect_str_eq(strbuf_cstr(&lh_in->buf), "1");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_cancel");
+
+    // Opening New Map seeds from default preset (Campaign VTT), and Save As invalid
+    // Return preserves error feedback while Paper change preserves Margin.
+    panels_test_press_key('n', ev_mods_ctrl);
+    engine_step();
+    struct ui_panel *nmp = ui_focus_panel();
+    require_not_null(nmp);
+    struct ui_input *nm_w = (struct ui_input *) ui_layout_find_id(&nmp->layout, str_lit("new_map_w"));
+    struct ui_label *nm_sum = (struct ui_label *) ui_layout_find_id(&nmp->layout, str_lit("new_map_summary"));
+    require_not_null(nm_w);
+    require_not_null(nm_sum);
+    expect_str_eq(strbuf_cstr(&nm_w->buf), "32");
+
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset_save_as");
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    expect_eq(nm_sum->s, &ui_st.label.error);
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset_cancel");
+
+    // Reopening New Map after Cancel with a previous save_err clears stale error cleanly.
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset_save_as");
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    expect_eq(nm_sum->s, &ui_st.label.error);
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_cancel");
+    panels_test_press_key('n', ev_mods_ctrl);
+    engine_step();
+    expect_ne(nm_sum->s, &ui_st.label.error);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_mode_print");
+    modals_replace_input(chrome_view_new_map, "new_map_margin", "0.5");
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_paper");
+    struct rect pmr = chrome_elem_rect(chrome_view_new_map, str_lit("menu"));
+    require(pmr.w > 0 && pmr.h > 0);
+    modals_click_pos(make_pos(pmr.x + pmr.w / 2, pmr.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2));
+    struct ui_input *nm_m = (struct ui_input *) ui_layout_find_id(&nmp->layout, str_lit("new_map_margin"));
+    require_not_null(nm_m);
+    double mval = 0.0;
+    expect(ui_input_get_f64(nm_m, &mval));
+    expect_gt(mval, 0.1);
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_cancel");
+
+    // Overflowing prefs_presets_list and prefs_layers_list scroll added/moved items into view.
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_presets);
+    engine_step();
+    struct ui_panel *pp3 = ui_focus_panel();
+    require_not_null(pp3);
+    struct ui_list *pl3 = (struct ui_list *) ui_layout_find_id(&pp3->layout, str_lit("prefs_presets_list"));
+    struct ui_list *ll3 = (struct ui_list *) ui_layout_find_id(&pp3->layout, str_lit("prefs_layers_list"));
+    require_not_null(pl3);
+    require_not_null(ll3);
+
+    for (int i = 0; i < 10; ++i)
+        panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_add");
+    expect_gt(ui_scroll_max_y(&pl3->scroll), 0);
+    ui_scroll_to(&pl3->scroll, 0, ui_scroll_max_y(&pl3->scroll));
+    expect_gt(pl3->scroll.y.off, 0);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_preset_add");
+    size_t sel_p_row = SIZE_MAX;
+    for (size_t i = 0; i < pl3->entries.len; ++i) {
+        if (pl3->entries.v[i].user == ui_list_selected(pl3)) { sel_p_row = i; break; }
+    }
+    require(sel_p_row != SIZE_MAX);
+    unit py = (unit) sel_p_row * pl3->row_h;
+    expect_le(pl3->scroll.y.off, py);
+    expect_ge(pl3->scroll.y.off + pl3->scroll.y.view, py + pl3->row_h);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_layers");
+    for (int i = 0; i < 12; ++i)
+        panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_add");
+    expect_gt(ui_scroll_max_y(&ll3->scroll), 0);
+    // Top-most layer is currently selected (row 0); scroll to bottom, then move down until off-screen.
+    ui_scroll_to(&ll3->scroll, 0, ui_scroll_max_y(&ll3->scroll));
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_layer_down");
+    size_t sel_l_row = SIZE_MAX;
+    for (size_t i = 0; i < ll3->entries.len; ++i) {
+        if (ll3->entries.v[i].user == ui_list_selected(ll3)) { sel_l_row = i; break; }
+    }
+    require(sel_l_row != SIZE_MAX);
+    unit ly = (unit) sel_l_row * ll3->row_h;
+    expect_le(ll3->scroll.y.off, ly);
+    expect_ge(ll3->scroll.y.off + ll3->scroll.y.view, ly + ll3->row_h);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_cancel");
+
+    panels_test_end();
+}
+
+static void t_modals_activate_editor_and_focus_restore(void)
+{
+    panels_test_begin();
+    engine_step();
+
+    // Focus map_name in Map & Grid drawer and test prefs/new_map focus restoration.
+    chrome_show(chrome_view_map);
+    engine_step();
+    struct rect map_pr = chrome_elem_rect(chrome_view_map, str_lit("panel"));
+    modals_click_pos(make_pos(map_pr.x + 16, map_pr.y + 12));
+    struct ui_panel *map_p = ui_focus_panel();
+    require_not_null(map_p);
+    struct ui_input *map_name = (struct ui_input *) ui_layout_find_id(&map_p->layout, str_lit("map_name"));
+    require_not_null(map_name);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_name");
+    expect_eq(ui_focus_panel(), map_p);
+    expect_eq(ui_focus_element(), &map_name->w);
+
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_presets);
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_presets_list"))));
+    expect_ne(ui_focus_panel(), map_p);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_cancel");
+    expect_eq(ui_focus_panel(), map_p);
+    expect_eq(ui_focus_element(), &map_name->w);
+
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_layers);
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_layers_list"))));
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(ui_focus_panel(), map_p);
+    expect_eq(ui_focus_element(), &map_name->w);
+
+    chrome_show(chrome_view_new_map);
+    engine_step();
+    expect(ui_focus_is_text_input());
+    expect_ne(ui_focus_panel(), map_p);
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_cancel");
+    expect_eq(ui_focus_panel(), map_p);
+    expect_eq(ui_focus_element(), &map_name->w);
+
+    // Pressing Ctrl+N while chrome_view_light occupies chrome_slot_back opens first-class
+    // chrome_view_new_map without forcing chrome_slot_back away from light until Create.
+    chrome_show(chrome_view_light);
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
+
+    panels_test_press_key('n', ev_mods_ctrl);
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
+    expect(ui_overlay_has_modal());
+    struct rect nm_r = chrome_elem_rect(chrome_view_new_map, str_lit("modal"));
+    expect(!rect_is_nil(nm_r));
+    const struct ui_panel *fp = ui_focus_panel();
+    require_not_null(fp);
+    expect(rect_eq(fp->w.r, nm_r));
+
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_overlay_has_modal());
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
+
+    // Creating a map from chrome_view_new_map while light is active switches to chrome_view_editor.
+    panels_test_press_key('n', ev_mods_ctrl);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_create");
+    expect(!ui_overlay_has_modal());
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_editor);
+
+    // Opening Preferences while chrome_slot_back is nil works independently as a first-class modal.
+    chrome_hide(chrome_view_editor);
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_nil);
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_presets);
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_nil);
+    expect(ui_overlay_has_modal());
+    struct rect pr_r = chrome_elem_rect(chrome_view_prefs, str_lit("modal"));
+    expect(!rect_is_nil(pr_r));
+    fp = ui_focus_panel();
+    require_not_null(fp);
+    expect(rect_eq(fp->w.r, pr_r));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_presets_list"))));
+
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_overlay_has_modal());
+
+    // Hiding rail while its Locus menu is open must dismiss the popup overlay.
+    panels_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
+    expect(ui_overlay_active());
+    chrome_hide(chrome_view_rail);
+    expect(!ui_overlay_active());
+
+    panels_test_end();
+}
+
+static void t_modals_new_map_reset_on_reopen(void)
+{
+    panels_test_begin_rect(make_rect(0, 0, 640, 400));
+    engine_step();
+
+    panels_test_press_key('n', ev_mods_ctrl);
+    engine_step();
+
+    struct rect r0 = chrome_elem_rect(chrome_view_new_map, str_lit("modal"));
+    require(!rect_is_nil(r0));
+    expect_eq(r0.w, 480);
+    expect_eq(r0.x, (640 - r0.w) / 2);
+    expect_eq(r0.y, (400 - r0.h) / 2);
+
+    struct rect paper_r0 = chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper"));
+    struct rect grid_r0 = chrome_elem_rect(chrome_view_new_map, str_lit("new_map_mode_grid"));
+    require(!rect_is_nil(paper_r0));
+    require(!rect_is_nil(grid_r0));
+
+    // Resize width, switch modes, open inline Save As, and scroll down -> Escape resets all on reopen.
+    ev_inject_mouse(make_pos(r0.x + r0.w, r0.y + r0.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(r0.x + r0.w - 40, r0.y + r0.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    struct rect resized = chrome_elem_rect(chrome_view_new_map, str_lit("modal"));
+    expect_lt(resized.w, r0.w);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset_save_as");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_preset_save"))));
+
+    ev_inject_mouse(make_pos(resized.x + resized.w / 2, resized.y + resized.h / 2), true);
+    ev_inject_scroll(0.0, -6.0);
+    engine_step();
+    expect_lt(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper")).y, paper_r0.y);
+
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
+
+    panels_test_press_key('n', ev_mods_ctrl);
+    engine_step();
+    expect(rect_eq(chrome_elem_rect(chrome_view_new_map, str_lit("modal")), r0));
+    expect(rect_eq(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper")), paper_r0));
+    expect(rect_eq(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_mode_grid")), grid_r0));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_preset_save"))));
+
+    // Scrolling & switching to Grid mode then closing via Cancel also restores center/size/scroll.
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2), true);
+    ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    expect_lt(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper")).y, paper_r0.y);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_mode_grid");
+    struct rect grid_modal = chrome_elem_rect(chrome_view_new_map, str_lit("modal"));
+    expect_lt(grid_modal.h, r0.h);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_cancel");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
+
+    chrome_show(chrome_view_new_map);
+    engine_step();
+    expect(rect_eq(chrome_elem_rect(chrome_view_new_map, str_lit("modal")), r0));
+    expect(rect_eq(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper")), paper_r0));
+
+    // Clicking the original grid mode chip coordinate hits grid mode cleanly (never scrolled paper).
+    modals_click_pos(make_pos(grid_r0.x + grid_r0.w / 2, grid_r0.y + grid_r0.h / 2));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("menu"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper"))));
+
+    // Closing via chrome_hide resets scrolled/resized Print mode cleanly as well.
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_mode_print");
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2), true);
+    ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    expect_lt(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper")).y, paper_r0.y);
+    chrome_hide(chrome_view_new_map);
+
+    chrome_show(chrome_view_new_map);
+    engine_step();
+    expect(rect_eq(chrome_elem_rect(chrome_view_new_map, str_lit("modal")), r0));
+    expect(rect_eq(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper")), paper_r0));
+
+    panels_test_end();
+}
+
+static void t_modals_grid_form_id_prefix(void)
+{
+    panels_test_begin();
+
+    struct ui_panel *p = chrome_drawer_alloc("Grid Form Prefix", ui_panel_edge_right, 300, 220, 420);
+    struct panels_grid_form f = {0};
+    panels_grid_form_init(&f, (struct panels_grid_form_opts) {
+        .has_sizing = true,
+        .live_edit = false,
+    });
+
+    ui_layout_build(p) {
+        ui_col(.w = ui_grow(1), .gap = ui_gap_sm, .id_prefix = "custom_") {
+            panels_grid_form_build(&f, &p->layout, 96);
+        }
+    }
+
+    locus_cleanup(map_preset_def_free) struct map_preset_def def =
+        map_preset_cfg_resolve_default(session_presets());
+    panels_grid_form_load_preset(&f, &def);
+    ui_panel_show(p);
+    ui_panel_solve(p, make_rect(0, 0, 300, 500));
+
+    static const char *const prefixed[] = {
+        "custom_mode_grid", "custom_mode_print", "custom_paper",
+        "custom_grid_kind", "custom_cell_scale", "custom_ppi",
+    };
+    for (size_t i = 0; i < array_len(prefixed); ++i) {
+        struct rect r = ui_panel_elem(p, make_str_cstr(prefixed[i]));
+        expect_gt(r.w, 0);
+        expect_gt(r.h, 0);
+    }
+
+    expect(rect_is_nil(ui_panel_elem(p, str_lit("grid_kind"))));
+    expect(rect_is_nil(ui_panel_elem(p, str_lit("ppi"))));
+
+    ui_panel_free(p);
+    panels_test_end();
+}
+
+static void t_modals_grid_form_chip_after_focused_input(void)
+{
+    panels_test_begin();
+
+    struct ui_panel *p = chrome_drawer_alloc("Grid Form Chip", ui_panel_edge_right, 340, 240, 460);
+    struct panels_grid_form f = {0};
+    panels_grid_form_init(&f, (struct panels_grid_form_opts) {
+        .has_sizing = true,
+        .live_edit = true,
+    });
+    ui_layout_build(p) { panels_grid_form_build(&f, &p->layout, 96); }
+
+    locus_cleanup(map_preset_def_free) struct map_preset_def def =
+        map_preset_cfg_resolve_default(session_presets());
+    panels_grid_form_load_preset(&f, &def);
+    ui_panel_show(p);
+    ui_panel_render(p, make_rect(0, 0, 340, 500));
+    render_clear();
+
+    // Focus cell_in and poll once so was_focused latches, then click 0.5" chip.
+    ui_input_focus(&f.ui.cell_in);
+    expect_eq(panels_grid_form_event(&f), panels_grid_ev_none);
+    expect(f.ui.cell_in.was_focused);
+
+    struct rect chip_r = f.ui.cell_in_half.w.r;
+    struct pos chip_mid = make_pos(chip_r.x + chip_r.w / 2, chip_r.y + chip_r.h / 2);
+    ev_inject_mouse(chip_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) panels_grid_form_event(&f);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    uint32_t ev = panels_grid_form_event(&f);
+    expect(ev & panels_grid_ev_cell_in);
+    expect(ev & panels_grid_ev_discrete);
+    expect(!(ev & panels_grid_ev_blur_in));
+    expect(!f.ui.cell_in.was_focused);
+    expect_ne(ui_focus_element(), &f.ui.cell_in.w);
+    ev_inject_reset();
+    expect_eq(panels_grid_form_event(&f), panels_grid_ev_none);
+
+    // Focus ppi and poll once so was_focused latches, then click 300 PPI chip.
+    ui_input_focus(&f.ui.ppi);
+    expect_eq(panels_grid_form_event(&f), panels_grid_ev_none);
+    expect(f.ui.ppi.was_focused);
+
+    struct rect ppi_r = f.ui.ppi_300.w.r;
+    struct pos ppi_mid = make_pos(ppi_r.x + ppi_r.w / 2, ppi_r.y + ppi_r.h / 2);
+    ev_inject_mouse(ppi_mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) panels_grid_form_event(&f);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ev = panels_grid_form_event(&f);
+    expect(ev & panels_grid_ev_ppi);
+    expect(ev & panels_grid_ev_discrete);
+    expect(!(ev & panels_grid_ev_blur_ppi));
+    expect(!f.ui.ppi.was_focused);
+    expect_ne(ui_focus_element(), &f.ui.ppi.w);
+    ev_inject_reset();
+    expect_eq(panels_grid_form_event(&f), panels_grid_ev_none);
+
+    ui_panel_free(p);
+    panels_test_end();
+}
+
+static void t_modals_prefs_save_failure_stays_open(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_panels_prefs_fail_XXXXXX");
+    require(tmp.ok);
+
+    // Point cfg_path at the directory itself so file_stat_regular() / write fails.
+    panels_test_begin();
+    session_set_cfg_path(make_str_cstr(tmp.path));
+    engine_step();
+
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
+    engine_step();
+    require(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+
+    struct ui_panel *pp = ui_focus_panel();
+    require_not_null(pp);
+    struct ui_label *err_lbl = (struct ui_label *) ui_layout_find_id(&pp->layout, str_lit("prefs_error"));
+    require_not_null(err_lbl);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_units_metric");
+    test_stderr_clear();
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
+    test_stderr_clear();
+
+    // Modal stays open with an error message on immediate and subsequent frames; session unchanged.
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+    expect_gt(ui_str_str(&err_lbl->str).len, 0U);
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+    expect_gt(ui_str_str(&err_lbl->str).len, 0U);
+
+    expect_eq(session_unit_system(), map_units_imperial);
+    expect_eq(session_presets()->user.len, 0U);
+    expect_eq(session_default_layers()->len, 10U);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_cancel");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+
+    panels_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case modals_tests[] = {
+    test_case(modals_new_map),
+    test_case(modals_prefs),
+    test_case(modals_activate_editor_and_focus_restore),
+    test_case(modals_new_map_reset_on_reopen),
+    test_case(modals_grid_form_id_prefix),
+    test_case(modals_grid_form_chip_after_focused_input),
+    test_case(modals_prefs_save_failure_stays_open),
+};

@@ -1,0 +1,23 @@
+/* chrome.c
+   Rémi Attab (remi.attab@gmail.com), 28 Nov 2020
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#include "chrome.h"
+#include "assets.h"
+
+#include <stdarg.h>
+#include <unistd.h>
+
+#include "chrome/cmd_db.c"
+#include "chrome/chrome.c"
+#include "chrome/workspace.c"
+#include "chrome/cmd_cfg.c"
+#include "chrome/shortcuts.c"
+#include "chrome/rail.c"
+#include "chrome/status/ui.c"
+#include "chrome/status/popovers.c"
+#include "chrome/status/hints.c"
+#include "chrome/status/status.c"
+#include "chrome/asset_slot.c"
+#include "chrome/script.c"

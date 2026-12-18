@@ -52,6 +52,7 @@ static struct
 
     const struct ui_menu_style *s;
     const void *owner;
+    struct ui_panel *owner_panel;
     struct rect anchor;
     unit min_w;
     bool below;
@@ -417,6 +418,7 @@ static void ui_menu_reset_open(void)
     ui_menu.open_depth = 0;
     ui_menu.building = false;
     ui_menu.owner = nullptr;
+    ui_menu.owner_panel = nullptr;
     ui_focus_restore(&ui_menu.prev_focus);
 }
 
@@ -451,7 +453,7 @@ void ui_menu_close(void)
 }
 
 void ui_menu_begin_anchored(
-        const void *owner, struct rect anchor, unit min_w, bool below)
+        struct ui_panel *panel, const void *owner, struct rect anchor, unit min_w, bool below)
 {
     assert(owner);
     ui_menu_close_popup();
@@ -462,6 +464,7 @@ void ui_menu_begin_anchored(
 
     ui_menu.s = &ui_st.menu;
     ui_menu.owner = owner;
+    ui_menu.owner_panel = panel;
     ui_menu.anchor = anchor;
     ui_menu.min_w = min_w;
     ui_menu.below = below;
@@ -476,9 +479,9 @@ void ui_menu_begin_anchored(
     ui_menu.build.depth = 1;
 }
 
-void ui_menu_begin(const void *owner, struct pos pos)
+void ui_menu_begin(struct ui_panel *panel, const void *owner, struct pos pos)
 {
-    ui_menu_begin_anchored(owner, make_rect(pos.x, pos.y, 0, 0), 0, true);
+    ui_menu_begin_anchored(panel, owner, make_rect(pos.x, pos.y, 0, 0), 0, true);
 }
 
 void ui_menu_set_searchable(bool searchable)
@@ -563,6 +566,7 @@ void ui_menu_open(void)
     if (!ui_menu.panes.len || !ui_menu.panes.v[0].count) {
         ui_menu.searchable = false;
         ui_menu.owner = nullptr;
+        ui_menu.owner_panel = nullptr;
         return;
     }
 
@@ -599,10 +603,28 @@ void ui_menu_close_popup(void)
     ui_menu_reset_open();
 }
 
+static void ui_menu_close_for_panel(struct ui_panel *panel)
+{
+    if (!panel) return;
+    if (ui_menu.open && ui_menu.owner_panel == panel) {
+        if (ui_menu.prev_focus.panel == panel)
+            ui_menu.prev_focus = (struct ui_focus_saved) {0};
+        ui_menu_close_popup();
+    }
+    else if (ui_menu.owner_panel == panel) {
+        ui_menu.owner_panel = nullptr;
+    }
+}
+
 bool ui_menu_is_open(const void *owner)
 {
     if (!ui_menu.open) return false;
     return owner ? (ui_menu.owner == owner) : true;
+}
+
+struct ui_panel *ui_menu_owner_panel(void)
+{
+    return ui_menu.open ? ui_menu.owner_panel : nullptr;
 }
 
 uint64_t ui_menu_poll(const void *owner)

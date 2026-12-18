@@ -1,0 +1,13 @@
+/* editor.c
+   Rémi Attab (remi.attab@gmail.com), 17 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#include "editor.h"
+#include "assets.h"
+
+#include "editor/editor.c"
+#include "editor/canvas.c"
+#include "editor/render.c"
+#include "editor/tool_panel.c"
+#include "editor/tools/stub.c"

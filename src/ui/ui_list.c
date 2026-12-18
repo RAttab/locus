@@ -260,6 +260,34 @@ struct strbuf *ui_list_add(struct ui_list *list, uint64_t user)
     return ui_list_add_opts(list, user, (struct ui_list_add_opts) {0});
 }
 
+struct ui_list_rebuild_guard ui_list_rebuild_begin(
+        struct ui_list *list, uint64_t sel_id, bool keep_scroll)
+{
+    assert(list);
+    unit scroll_y = list->scroll.y.off;
+    ui_list_clear(list);
+    return (struct ui_list_rebuild_guard) {
+        .list = list,
+        .sel_id = sel_id,
+        .scroll_y = scroll_y,
+        .keep_scroll = keep_scroll,
+    };
+}
+
+void ui_list_rebuild_end(struct ui_list_rebuild_guard *g)
+{
+    if (!g || !g->list) return;
+    struct ui_list *list = g->list;
+    g->list = nullptr;
+
+    ui_list_sync_scroll(list);
+    if (g->sel_id) (void) ui_list_select(list, g->sel_id);
+    else ui_list_deselect(list);
+
+    if (g->keep_scroll)
+        ui_scroll_to(&list->scroll, list->scroll.x.off, g->scroll_y);
+}
+
 
 // -----------------------------------------------------------------------------
 // event

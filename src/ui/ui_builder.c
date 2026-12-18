@@ -10,6 +10,8 @@
 
 static struct ui_builder *ui_builder_cur = nullptr;
 
+static bool ui_widget_is_color(const struct ui_widget *w);
+
 static void ui_builder_close(void)
 {
     ui_builder_cur = nullptr;
@@ -82,13 +84,22 @@ static void ui_layout_detach_subtree(struct ui_layout_tree *tree, ui_node ix)
     }
 
     if (n->kind == ui_node_item && n->ref.widget) {
-        ui_layout_detach_widget(n->ref.widget);
+        struct ui_widget *w = n->ref.widget;
+        bool owned = n->owned;
+        ui_layout_detach_widget(w);
         n->ref.widget = nullptr;
+        n->owned = false;
+        if (owned && ui_widget_valid(w)) {
+            if (w->ops && w->ops->free) w->ops->free(w);
+            else ui_widget_free(w);
+            mem_free(w);
+        }
     }
     if (n->ref.scroll) {
         ui_layout_detach_widget(&n->ref.scroll->w);
         n->ref.scroll = nullptr;
     }
+    n->id = n->swatch_id = n->popover_id = n->prefix = nullptr;
     n->ref.rect = nullptr;
     n->tree.first = ui_node_nil;
     n->tree.last = ui_node_nil;
@@ -125,6 +136,16 @@ bool ui_builder_start(
     return ui_builder_begin_at(b, tree, root);
 }
 
+static const char *ui_builder_active_prefix(
+        const struct ui_layout_tree *tree, ui_node node)
+{
+    for (ui_node it = node; it != ui_node_nil; it = tree->nodes.v[it].tree.parent) {
+        const char *p = tree->nodes.v[it].prefix;
+        if (p && p[0] != '\0') return p;
+    }
+    return nullptr;
+}
+
 bool ui_builder_restart(
         struct ui_builder *b, struct ui_layout_tree *tree, ui_node node)
 {
@@ -139,6 +160,7 @@ bool ui_builder_restart(
     }
     n->tree.first = ui_node_nil;
     n->tree.last = ui_node_nil;
+    n->prefix = ui_builder_active_prefix(tree, node);
     tree->dirty = true;
 
     return ui_builder_begin_at(b, tree, node);
@@ -174,6 +196,17 @@ ui_node ui_builder_push(
     n->grid.ncols = ncols;
     memcpy(n->grid.cols, opts.cols, sizeof(n->grid.cols));
     n->ref.scroll = opts.scroll;
+
+    const char *parent_prefix = ui_builder_active_prefix(b->tree, b->stack[b->depth - 1]);
+    if (opts.id_prefix && opts.id_prefix[0] != '\0') {
+        n->prefix = (parent_prefix && parent_prefix[0] != '\0')
+            ? ui_layout_intern_cat(
+                    b->tree, make_str_cstr(parent_prefix), make_str_cstr(opts.id_prefix))
+            : ui_layout_intern_cat(b->tree, make_str_cstr(opts.id_prefix), str_nil());
+    }
+    else {
+        n->prefix = parent_prefix;
+    }
 
     if (opts.scroll) ui_layout_attach_widget(&opts.scroll->w, b->tree, ix);
 
@@ -237,8 +270,21 @@ ui_node ui_builder_item(void *elem, struct ui_item_opts opts)
 
     ui_node ix = ui_builder_leaf(ui_node_item, opts);
     struct ui_layout_tree *tree = ui_builder_cur->tree;
-    tree->nodes.v[ix].ref.widget = w;
+    struct ui_node *n = &tree->nodes.v[ix];
+    n->ref.widget = w;
     ui_layout_attach_widget(w, tree, ix);
+
+    const char *prefix = ui_builder_active_prefix(tree, ui_builder_cur->stack[ui_builder_cur->depth - 1]);
+    if (w->id && w->id[0] != '\0') {
+        n->id = (prefix && prefix[0] != '\0')
+            ? ui_layout_intern_cat(tree, make_str_cstr(prefix), make_str_cstr(w->id))
+            : w->id;
+    }
+    if (ui_widget_is_color(w) && n->id && n->id[0] != '\0') {
+        struct str nid = make_str_cstr(n->id);
+        n->swatch_id = ui_layout_intern_cat(tree, nid, str_lit(".swatch"));
+        n->popover_id = ui_layout_intern_cat(tree, nid, str_lit(".popover"));
+    }
     return ix;
 }
 
@@ -259,4 +305,48 @@ ui_node ui_builder_section_push(
     opts.hidden = !open;
     if (!opts.align) opts.align = ui_align_stretch;
     return ui_builder_push(ui_node_col, 0, opts);
+}
+
+ui_node ui_builder_text(struct ui_label_opts opts)
+{
+    struct ui_label *lbl = mem_alloc_t(lbl);
+    *lbl = ui_label_new(opts);
+    ui_node ix = ui_builder_item(lbl, (struct ui_item_opts) { .align = opts.align });
+    ui_builder_cur->tree->nodes.v[ix].owned = true;
+    return ix;
+}
+
+ui_node ui_builder_rule(struct ui_sep_opts opts)
+{
+    struct ui_sep *sep = mem_alloc_t(sep);
+    bool vert = (opts.orient == ui_sep_vert);
+    *sep = vert ? ui_sep_new(opts) : ui_sep_section_new(opts);
+    ui_node ix = ui_builder_item(sep, vert
+            ? (struct ui_item_opts) { .h = ui_grow(1) }
+            : (struct ui_item_opts) { .w = ui_grow(1) });
+    ui_builder_cur->tree->nodes.v[ix].owned = true;
+    return ix;
+}
+
+ui_node ui_builder_form_push(struct ui_len lbl_w, struct ui_box_opts opts)
+{
+    if (opts.w.kind == ui_len_fit && opts.w.px == 0 && opts.w.min == 0 && opts.w.max == 0)
+        opts.w = ui_grow(1);
+    if (!opts.gap) opts.gap = ui_gap_sm;
+    if (!opts.gap_y) opts.gap_y = ui_gap_sm;
+    if (!opts.align) opts.align = ui_align_center;
+    opts.cols[0] = lbl_w;
+    opts.cols[1] = ui_grow(1);
+    return ui_builder_push(ui_node_grid, 2, opts);
+}
+
+ui_node ui_builder_field(const char *label, void *elem, struct ui_item_opts opts)
+{
+    ui_builder_text((struct ui_label_opts) {
+        .text = label,
+        .variant = ui_label_small,
+    });
+    if (opts.w.kind == ui_len_fit && opts.w.px == 0 && opts.w.min == 0 && opts.w.max == 0)
+        opts.w = ui_grow(1);
+    return ui_builder_item(elem, opts);
 }

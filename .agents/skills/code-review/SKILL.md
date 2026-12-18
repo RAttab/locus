@@ -42,9 +42,10 @@ Pre-gate review runs as **parallel `pro` tracks** over `master..<stage>` so corr
 ### 3. UI / UX & Event Contracts
 - `ui_panel_render()` and all widgets balance their own `render_layer_push/pop` and `render_clip_push/pop`.
 - Focusable widgets register in `ui_focus` in logical Tab order and hide cleanly when inactive/switched tabs.
-- `ux_*_elem()` returns `rect_nil()` when hidden and accurate `w.r` when visible; `ux_view_str` / `ux_view_parse` stay symmetric.
-- `struct ux_<name>` groups all `ui_*` widgets (including `panel`) inside an anonymous `struct { ... } ui;` member, separate from view/domain state.
-- Flag one-off per-widget `s.*` color/style overrides inside `src/ux/`; repeated visual states belong in shared `ui_st` presets (`src/ui/ui_style.c`) or dedicated `ui_*` widgets.
+- `chrome_*_elem()` returns `rect_nil()` when hidden and accurate `w.r` when visible; `chrome_view_str` / `chrome_view_parse` stay symmetric.
+- `struct panels_<name>` / `struct chrome_<name>` groups all `ui_*` widgets (including `panel`) inside an anonymous `struct { ... } ui;` member, separate from view/domain state.
+- Flag one-off per-widget `s.*` color/style overrides inside `src/{chrome,panels,editor}/`; repeated visual states belong in shared `ui_st` presets (`src/ui/ui_style.c`) or dedicated `ui_*` widgets.
+- **Scheduled wakeups (`engine_wake_at`)**: `engine_loop()` clears `engine.wake.next` every frame; verify every timed/expiring view or banner re-arms `engine_wake_at(deadline)` on every frame while active (one-shot arming stalls if any earlier event/wake runs before expiry).
 - 1px borders align on pixel centers (use `render_rect` fills/strokes rather than integer-boundary `render_line` hairlines) and look crisp at both 1× and 2× HiDPI.
 - Scrollable grid/list widgets reserve `ui_scroll_track_w()` up front and call `ui_scroll_set_area()` once per layout pass—never twice with changing widths (which drops columns on scrollbar appearance and destructively clamps `scroll.off`).
 
@@ -65,19 +66,22 @@ Audit every touched function systematically without capping finding count to app
 Do **not** rely on memory of what utilities exist. Before reading `git diff master..<stage>`, read:
 - [`src/utils.md`](../../../src/utils.md) and [`src/common.h`](../../../src/common.h).
 - [`docs/style.md`](../../../docs/style.md).
-- `src/<mod>.md` for every touched module and its direct dependencies (`src/geom.md`, `src/map.md`, `src/assets.md`, `src/engine.md`, `src/ui.md`, `src/ux.md`, `src/locus.md` as applicable).
+- `src/<mod>.md` for every touched module and its direct dependencies (`src/geom.md`, `src/map.md`, `src/assets.md`, `src/engine.md`, `src/ui.md`, `src/chrome.md`, `src/locus.md` as applicable).
 
 ### 1. Diff Inventory & Internal Library Reuse
 Explicitly inventory every new container, scratch buffer, flag/mask array, tree/map/set, parser, math/float/bit helper, string builder, allocator, or file/I/O loop introduced in the diff, and cross-check each against `src/utils.md`, `src/common.h`, and sibling modules. Flag concrete anti-patterns:
 - **Bool / flag arrays**: `arr(uint8_t)`, `arr(bool)`, `bool *`, or manual byte-flag arrays → replace with `struct bits` (`utils/bits.h`).
 - **Containers & algorithms**: hand-rolled trees, hash maps/sets, rings, growable string buffers, sorting/dedup loops, or raw `malloc`/`realloc` → replace with `avlx.h`, `htable`, `hset`, `ring*`, `str`/`strbuf`, `arr_sort`/`arr_unique`, `mem_*`.
 - **Strings (`char *` / `const char *`)**: audit every new `char *` / `const char *` field, parameter, and return value for replacement with `struct str` (non-owning slice) or `struct strbuf` (owned/mutable buffer); flag raw C-strings whenever callers re-measure with `strlen`/`make_str_cstr*` or duplicate into heap buffers outside C/OS FFI boundaries or literal-only opts.
+- **Finite domain sets as `enum`s**: flag internal `struct str` / `struct strbuf` / `const char *` discriminants representing a closed set of internal states or contexts—replace with a fixed-width `enum` and map to strings only at persistence, CLI, or script boundaries.
+- **Widget value helpers**: flag repeated `str_parse_*` or float-to-int clamping/rounding boilerplate around `ui_input` / `ui_slider` in `panels`/`chrome`/`editor`; reuse `ui_input_get_{i64,i32,u32,f64,f32}` and `ui_slider_{i64,i32,u64,u32,f64,f32}`.
 - **Common helpers & bitops**: hand-rolled clamps/min/max/swap, repeated `isfinite(...)` chains, manual padding arrays (`uint8_t _pad[...]`), raw bit-mask alignment checks/round-ups (`& 7U`), or bit-twiddling/ceil-div/saturating math → replace with `locus_min`/`locus_max`/`locus_bound`/`locus_xchg`/`locus_pad`, `f32_is_pos`/`f64_all_finite`, `is_aligned`/`is_aligned_ptr`/`align_up`, `u64_pop`/`clz`/`ctz`/`ceil_div`/`*_saturate_add`, or `<stdckdint.h>`.
 - **I/O, parsing, color & RNG**: raw syscalls, `fopen`, manual `mmap`, fd-read loops for read-only binary formats, manual little/big-endian byte-shift readers, ad-hoc parsers/formatters, or duplicate sRGB/premul math → replace with `fs`/`mfile_*`/`mread_*` (`<endian.h>` helpers), `config`/`token` (persisted files under `~/.locus/*.cfg` via `config_splice_form`), `image_*`, `color` (`rgba_*`, `srgb_*`), `rng_*`, `errf`/`failf`.
 - **Cross-module & intra-module reuse**: flag `>= 2` copies of non-trivial logic (ray-casts, comparators, normalization frames, projections, path resolution, cleanup loops) across sibling `.c` files (extract to `<mod>/types.h` or `<mod>/util.c`), reuse `geom` (`pt2_*`, `rect2_*`, `mesh*`, `curve_*`, `path_*`, `poly_*`), `engine` (`engine_area`/`viewport`/`scale`, `render_proj`), and `ui` (`ui_layout*`, `ui_focus*`, `ui_str*`). Flag promotion to `src/utils/` only for **non-trivial** general-purpose logic (not 2–3 line wrappers) with `>= 2` concrete existing callers—never speculative future reuse.
 
 ### 2. Style Compliance
 - Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, `sizeof(var)`/`sizeof(*ptr)` over `sizeof(type)` when a variable is in scope, nested anonymous structs for coupled state, explicit `{ mutex_guard(...); ... }` blocks for mutex critical sections, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` and citing source papers/specs where applicable).
+- Flag mixed domain abbreviations within the same module (`lvl` vs `level`, `lyr` vs `layer`) and vague function names (`*_update_keys`) that obscure the actual side effect.
 - For any new or modified GLSL shader (`res/shaders/*`), explicitly verify it matches the commenting density and structure of [`res/shaders/quad_prim.frag`](../../../res/shaders/quad_prim.frag): file header with spaces/papers, unit tags on every uniform/SSBO/varying/output, 80-column section banners, helper doc comments, and conceptual step comments through multi-step math. Flag under-commented shaders as actionable findings.
 
 ### 3. Documentation & Skill Sync
@@ -102,11 +106,14 @@ Runs in parallel during pre-gate review (and can also be invoked standalone on d
 
 ### 2. File Organization & Symbol Placement
 - Audit every split component (`<stem>.c` + `<stem>_<part>.c`) in the unity TU to verify types, helpers, and public entry points live in the file that logically owns them rather than wherever `#include` order happened to expose them:
-  - Core state structs, shared progress/lifecycle helpers, and public `<stem>_*` API functions belong in `<stem>.c` (or `ux/<view>/ui.c` for multi-file UX views matching `ux/showcase/ui.c`), not parked in a helper/phase sub-file that does not use them.
+  - Core state structs, shared progress/lifecycle helpers, and public `<stem>_*` API functions belong in `<stem>.c` (or `panels/<view>/ui.c` for multi-file UX views matching `panels/showcase/ui.c`), not parked in a helper/phase sub-file that does not use them.
+  - Shared helpers live in the lowest module that actually uses them (e.g., `panels`-only form helpers belong in `src/panels/`, not lifted speculatively into `src/chrome/`).
   - Companion split files use consistent `<stem>_<part>.c` naming (not unrelated prefixes) and order `#include`s in `src/<mod>.c` to minimize cross-file forward declarations; flag dead or unrelated forward-declaration blocks at the top of sub-files.
 
 ### 3. Redundancy, Indirection & Speculative Complexity
 - Flag dead parameters, unreachable/redundant branches, single-use wrapper structs or unnecessary indirection, duplicated micro-loops/predicates within a module, and unexplained magic tolerances.
+- **Post-refactor dead-API & vestigial-state sweep**: Audit every public function in touched headers and every state/generation field in touched structs for zero-caller leftovers (`*_unregister()`, unused `*_gen()` counters), redundant post-init setters (`*_set_hooks()` when callbacks belong in `*_init()`), or obsolete polling fields superseded by topics/events.
+- **Ambient state & global behavioral flags**: Flag hidden global push/pop context stacks (when callers already have the parameter in scope) and global behavioral flags in shared metadata (when the active component/tool can consume events locally instead).
 - Flag speculative fast-paths or premature caching/optimizations whose complexity outweighs their measured benefit—move these to **Optional Cuts** with an explicit tradeoff.
 - Do **not** flag test-only helpers or general-purpose module utilities that keep unit/fuzz tests cleaner and simpler as dead code or Optional Cuts; code that serves test clarity and completeness is valid and intentionally kept.
 

@@ -30,7 +30,7 @@ and GNU extensions where they reduce boilerplate or catch bugs.
     and `src/<mod>.c` level.
   - **`<mod>/types.h` for cycle breaking**: Modules provide `src/<mod>/types.h`
     (`geom/types.h`, `map/types.h`, `engine/types.h`, `assets/types.h`,
-    `ui/types.h`, and `ux/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
+    `ui/types.h`, and `chrome/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
     `<mod>/types.h` first, and other modules may `#include "<mod>/types.h"`
     directly to avoid cyclic umbrella-header dependencies.
 - **Internal linkage**: Because submodules share a translation unit, keep
@@ -52,9 +52,14 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
 | Value constructors | `make_<type>(...)` | `make_pos()`, `make_rect()`, `make_rgba()`, `make_pt()` |
 | Zero / empty sentinels | `<type>_nil()` / `<type>_is_nil()` | `rect_nil()`, `rgba_is_nil()`, `bbox_is_nil()` |
 | Lifecycle pairs | `make_<type>`, `<type>_new`, `<type>_init`, `<type>_alloc`, `<type>_open`/`_close`, `<mod>_init`/`_close`, `_clone`/`_copy`/`_clear`/`_reset`/`_free` | `ui_button()`, `bits_init()` / `bits_free()`, `vec64_alloc()`, `mfile_open()` / `mfile_close()` |
-| Enums | Fixed underlying type; `0` is `<stem>_nil`, count is `<stem>_len` | `enum ux_view : uint8_t { ux_view_nil = 0, ..., ux_view_len };` |
+| Enums | Fixed underlying type; `0` is `<stem>_nil`, count is `<stem>_len` | `enum chrome_view : uint8_t { chrome_view_nil = 0, ..., chrome_view_len };` |
 | Scoped projection | `render_proj_push()`/`pop()` sets stack default; `*_opts.area` overrides per call | `render_proj_push(proj)`, `render_line(..., .area = proj)` |
 | Styled constructors | `*_opts.style` or `_s` suffix takes explicit style override | `ui_button(.style = ...)`, `ui_scroll_new_s()` |
+
+- **Consistent domain vocabulary**: Pick one form for domain nouns within a
+  module—do not mix abbreviations (`lvl`, `lyr`) with full words (`level`,
+  `layer`) in sibling functions or fields. Name helpers for their concrete
+  effect (`editor_consume_pan_key`) rather than generic verbs (`*_update_keys`).
 
 ### Lifecycle
 
@@ -65,8 +70,8 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
 | **In-place struct** | `<type>_init(struct <type> *, ...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)`, `<type>_reset(...)` | Initializes via pointer; `_free` is `{0}`-safe and zeroes fields. | `bits_init()` / `bits_free()`, `strbuf_init()` / `strbuf_free()`, `htable_free()` |
 | **Heap object / FAM** | `<type>_alloc(...)`, `<type>_from(...)`, `<type>_clone(...)` | `<type>_free(struct <type> *)` | `<type>_clear(...)` | Returns `struct <type> *` (`[[nodiscard, gnu::malloc]]`); `_free(nullptr)` is no-op. | `vec64_alloc()`, `hset_alloc()`, `hset_from()`, `ui_panel_alloc_menu()`, `render_target_alloc()` |
 | **OS / I/O handle** | `<type>_open(...)`, `<type>_create*(...)`, `<type>_load(...)` | `<type>_close(...)` | `<type>_reset(...)` | Owns fd / `DIR *` / `mmap`; `_close` is null/`{0}`-safe. | `mfile_open()` / `mfile_close()`, `dir_it_open()` / `dir_it_close()`, `config_read()` / `config_close()` |
-| **Module singleton** | `<mod>_init(...)` | `<mod>_close(void)` | `<mod>_reset(void)` | Process/subsystem global state; symmetric `_init` / `_close`. | `engine_init()` / `engine_close()`, `ux_init()` / `ux_close()`, `ui_clipboard_init()` / `ui_clipboard_close()` |
-| **Copy / Clear / Reset** | — | — | `_clone`, `_copy`, `_clear`, `_reset` | `_clone` allocates new copy; `_copy(dst, src)` writes into existing `dst`; `_clear` empties keeping cap; `_reset` rewinds/restores defaults (**never frees**). | `vec64_clone()`, `bits_copy()`, `htable_clear()`, `strbuf_clear()`, `ux_reset()` |
+| **Module singleton** | `<mod>_init(...)` | `<mod>_close(void)` | `<mod>_reset(void)` | Process/subsystem global state; symmetric `_init` / `_close`. | `engine_init()` / `engine_close()`, `chrome_init()` / `chrome_close()`, `ui_clipboard_init()` / `ui_clipboard_close()` |
+| **Copy / Clear / Reset** | — | — | `_clone`, `_copy`, `_clear`, `_reset` | `_clone` allocates new copy; `_copy(dst, src)` writes into existing `dst`; `_clear` empties keeping cap; `_reset` rewinds/restores defaults (**never frees**). | `vec64_clone()`, `bits_copy()`, `htable_clear()`, `strbuf_clear()`, `chrome_reset()` |
 
 ## Formatting
 
@@ -131,14 +136,17 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     underlying type.
   - Use `nullptr` for null pointers.
   - Use unnamed parameters in function definitions when a parameter is unused
-    (`void ux_log_msg(enum status_type type, const char *msg, size_t)`).
+    (`void chrome_log_msg(enum status_type type, const char *msg, size_t)`).
   - Use `auto` for iterator loops (`for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`).
   - Specify fixed enum widths (`enum status_type : uint8_t`) and verify binary
     layouts with `static_assert(sizeof(...) == ...)`. Type struct fields,
     parameters, and locals with the `enum` itself—including bitmask flag enums
     (e.g. `enum ev_mods`, `enum ui_panel_edge`, `enum token_flags`)—rather than
     the raw underlying integer type (`uint8_t`), so valid values are
-    self-documenting (avoid `switch` on bitmask enums).
+    self-documenting (avoid `switch` on bitmask enums). Use fixed-width `enum`s
+    for finite internal domains (contexts, modes, slots) rather than strings;
+    convert to/from `struct str` only at serialization, CLI, or script
+    boundaries.
   - Rely on built-in C23 `bool`/`true`/`false`, `static_assert`, `alignas`,
     `<stdbit.h>`, and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`).
 - **Nested anonymous `struct`s for coupled state**: Group related fields into

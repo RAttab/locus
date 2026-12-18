@@ -304,6 +304,7 @@ static void t_button_rail_and_badge(void)
         .size = make_dim(64, 64),
         .no_msaa = true,
     })));
+    ui_init();
 
     ui_cmd_t gl_key = ui_cmd(
             .name = str_lit("rail.wall"), .shortcut = make_ui_shortcut('w', ev_mods_nil));
@@ -355,6 +356,7 @@ static void t_button_rail_and_badge(void)
 
     ui_button_free(&b);
     render_target_free(rt);
+    ui_close();
     engine_close();
 }
 

@@ -683,6 +683,83 @@ static void t_panel_tiny_close_rect_clamped(void)
     ui_test_end();
 }
 
+static void t_panel_elem_list_ids_and_popup_teardown(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(240, 180), "Panel");
+    require_not_null(p);
+    ui_widget_set_id(p, "root_panel");
+
+    struct ui_button btn = ui_button(.text = "Act", .id = "act");
+    struct ui_color col = ui_color(.value = make_rgba(0x40, 0x80, 0xC0, 0xFF), .id = "tint");
+    ui_layout_build(p) {
+        ui_col(.w = ui_grow(1), .gap = ui_gap_sm, .id_prefix = "sec.") {
+            ui_item(&btn);
+            ui_item(&col);
+        }
+    }
+    ui_panel_render(p, make_rect(10, 10, 240, 180));
+    render_clear();
+
+    // ui_panel_elem resolves layout IDs, <color>.swatch, panel, root_panel, close, and menu.
+    expect(rect_eq(ui_panel_elem(p, str_lit("panel")), p->w.r));
+    expect(rect_eq(ui_panel_elem(p, str_lit("root_panel")), p->w.r));
+    expect(rect_eq(ui_panel_elem(p, str_lit("close")), ui_panel_close_rect(p)));
+    expect(rect_eq(ui_panel_elem(p, str_lit("sec.act")), ui_widget_visible_rect(&btn.w)));
+    expect(rect_eq(ui_panel_elem(p, str_lit("sec.tint.swatch")), ui_color_swatch_rect(&col)));
+    expect(rect_is_nil(ui_panel_elem(p, str_lit("menu"))));
+    expect(rect_is_nil(ui_panel_elem(p, str_lit("missing"))));
+
+    // Open color popover -> sec.tint.popover resolves and panel_hide closes cleanly without stale focus.
+    struct rect sw = ui_panel_elem(p, str_lit("sec.tint.swatch"));
+    ev_inject_mouse(ui_test_rect_mid(sw), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_color_poll(&col), ui_color_ev_none);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_color_poll(&col), ui_color_ev_none);
+    ev_inject_reset();
+    expect(ui_color_is_open(&col));
+    expect(rect_eq(ui_panel_elem(p, str_lit("sec.tint.popover")), ui_color_popover_rect()));
+    ui_panel_hide(p);
+    expect(!ui_color_is_open(&col));
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+    expect(rect_is_nil(ui_panel_elem(p, str_lit("sec.act"))));
+
+    // Open menu owned by panel -> ui_panel_elem("menu") and ui_panel_list_ids include "menu".
+    ui_panel_show(p);
+    int menu_owner = 1;
+    ui_menu_begin(p, &menu_owner, make_pos(20, 20));
+    ui_menu_set_searchable(true);
+    ui_menu_item(1, .text = "Item");
+    ui_menu_open();
+    expect(rect_eq(ui_panel_elem(p, str_lit("menu")), ui_menu_rect(0)));
+
+    ui_id_arr ids = {0};
+    ui_panel_list_ids(p, &ids);
+    bool has_root = false, has_act = false, has_sw = false, has_menu = false;
+    for (size_t i = 0; i < ids.len; ++i) {
+        if (strcmp(ids.v[i], "root_panel") == 0) has_root = true;
+        if (strcmp(ids.v[i], "sec.act") == 0) has_act = true;
+        if (strcmp(ids.v[i], "sec.tint.swatch") == 0) has_sw = true;
+        if (strcmp(ids.v[i], "menu") == 0) has_menu = true;
+    }
+    expect(has_root);
+    expect(has_act);
+    expect(has_sw);
+    expect(has_menu);
+    arr_free(&ids);
+
+    // Freeing panel while searchable menu is open closes menu cleanly with zero focus leak.
+    ui_panel_free(p);
+    expect(!ui_menu_is_open(nullptr));
+    expect_null(ui_menu_owner_panel());
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -703,4 +780,5 @@ static const struct test_case panel_tests[] = {
     test_case(panel_auto_section_and_scroll_events),
     test_case(panel_framed_move_and_anchored_resize),
     test_case(panel_tiny_close_rect_clamped),
+    test_case(panel_elem_list_ids_and_popup_teardown),
 };

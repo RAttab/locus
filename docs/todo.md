@@ -18,66 +18,24 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Refactor — UX Boilerplate Reduction & Module Organization
-
-- **`[design]` Audit `src/ux/` boilerplate & future module split (`ui` / `ux`)**:
-  - Review [`src/ux.md`](../src/ux.md) and all views under `src/ux/` (panel
-    scaffolding, modal/popover wiring, input/dropdown/slider sync, anonymous
-    sub-struct widget grouping, layout builders, element lookup, and shared
-    drawer patterns) to identify repetitive boilerplate and propose concrete,
-    high-leverage helpers or `ui` primitives with tradeoff analysis.
-  - Evaluate `src/ux/` folder layout and splitting `ux` into multiple unity
-    modules to keep compile times and module DAG boundaries clean as UX code
-    scales past the rest of the codebase combined (`Curves`, `Areas`, `Brush`,
-    `Props`, `Lighting`, `Persist`). In particular, evaluate separating the four
-    responsibilities currently bundled in `src/ux/editor/` into a clean DAG:
-    1. **Session / workspace state** (headless active `map`, `hist_tree`,
-       undoable commands, persisted presets/default layers, active tool, status
-       flags, `bg_pick` audition state);
-    2. **Shell / chrome orchestration** (generic `ux` slot/view host, `rail`,
-       `status`, `cmds`, `script`, shared widgets, drawer/tool/pick
-       coordination);
-    3. **Standalone drawers & modals** (extract `new_map/` and `prefs/` out of
-       `editor/` as siblings of `map/`, `scene/`, `history/`, `assets/`,
-       `shortcuts/` depending only on session + `ui`);
-    4. **Canvas / tools** (camera, GPU map/blur renderer, and future tool
-       sub-folders compiling independently of drawers/modals).
-  - Audit and decouple host-to-view back-references between `src/ux/ux.c` and
-    `editor` (`ux_editor_open_new_map`, `ux_editor_open_prefs`,
-    `ux_editor_toggle_assets_drawer`, default `ux_view_editor` in `ux_reset`,
-    and slot/drawer lifecycle observation vs. view `close`/slot hooks so
-    splitting `editor` out of `ux` avoids circular dependencies, re-entrant
-    mute flags, and modal/same-burst reconciliation edge cases).
-  - Design a common map/session-to-UI sync mechanism (e.g. typed change
-    notifications / dirty flags or view subscriptions instead of every UX view
-    repeatedly calling bespoke `*_sync()` functions on coarse generation
-    counters in `show`/`event`/`layout`), so views react cleanly to specific
-    domain changes (grid, levels, layers, history, tool/viewport state).
-- **`[neon]` Apply approved UX simplifications & module split (`ui` / `ux`)**:
-  - Implement the approved helpers, folder/module split (`Makefile`, umbrella
-    headers/TUs, tests, and docs), and refactors across `src/ui/` and `src/ux/`,
-    keeping `make check` green.
-
----
-
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `ux`)**:
+- **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `chrome`)**:
   - Spec `map/curve` (vertices, live corner fillets, midpoint arc bulges,
     quad/cubic Beziers, Catmull-Rom mode, self-intersection flagging),
     persisted Top-down vs. Perspective wall asset flags in `assets.cfg`, and
     non-destructive portal wall-splitting + light-state (`Closed`/`Open`/`Window`)
     contracts.
-- **`[neon]` Direct curve engine & universal `Select` tool (`map/curve`, `ux/editor`)**:
+- **`[neon]` Direct curve engine & universal `Select` tool (`map/curve`, `editor`)**:
   - Implement `src/map/curve.{h,c}` (flattening via `geom/curve`, live
     fillets, self-intersection detection, handle hit-testing), shared on-canvas
     direct curve manipulation, and **`Select` (`V`)** (pick, marquee
     multi-select, drag move, double-click node edit, inspector dispatch).
-- **`[neon]` Standalone `Path` (`P`) tool & renderer (`map/path`, `ux/editor`)**:
+- **`[neon]` Standalone `Path` (`P`) tool & renderer (`map/path`, `editor`)**:
   - Implement direct textured paths (`path` assets, width, texture scale,
     `left`/`center`/`right` alignment, independent `none`/`fade`/`triangle`
     endings) with live draw preview and Left Drawer inspector.
-- **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `ux/editor`)**:
+- **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `editor`)**:
   - Persist Top-down vs. Perspective default wall flags in `assets.cfg`; hide
     `asset_flag_wall_end` companion assets from the Assets browser query/grid
     (consuming them automatically via `asset_link_wall_end` so wall end caps do
@@ -85,7 +43,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
     thickness, side flip, Infinite vs. Layer height, `Opaque`/`Translucent`/
     `None` light modes, automatic `asset_link_wall_end` endpoint caps,
     miter-limit beveling on sharp turns).
-- **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `ux/editor`)**:
+- **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `editor`)**:
   - Implement `portal`-filtered placement snapping onto standalone and Area
     walls with live non-destructive geometry & shadow-occluder splitting (heals
     on move/resize/delete), optional freestanding placement, flip, and
@@ -106,7 +64,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
     walls/paths (preserving anchored portals), seeded object scatter (density,
     spread, jitter, perimeter-overlap), and `Detach / Bake`, with unit & fuzz
     tests.
-- **`[neon]` `Area` (`A`) tool & extrusion inspector (`ux/editor`)**:
+- **`[neon]` `Area` (`A`) tool & extrusion inspector (`editor`)**:
   - Implement context-smart `Area` UX (`S`/`E`/`L`/`F` shapes, `Shift+Drag`
     Union, `Alt+Drag` Subtract, `Esc` deselect, immediate live handles),
     Left Drawer extrusion list & per-operation inspector, and `Scene` Outliner
@@ -127,7 +85,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Add GLSL 450 masked-floor compositing shader (`make shaders`), GPU mask
     upload/sub-rect updates, and `src/map/brush.{h,c}` stroke/erase/smooth
     rasterizer + undo deltas with unit tests.
-- **`[neon]` `Terrain Brush` (`B`) tool (`ux/editor`)**:
+- **`[neon]` `Terrain Brush` (`B`) tool (`editor`)**:
   - Implement dual-ring Radius/Hardness cursor, `Wheel`/`Shift+Wheel`/
     `Alt+Wheel` controls, `Alt+Drag` erase, auto-filtered `floor` Assets, and
     Left Drawer brush controls.
@@ -141,16 +99,16 @@ the stage section when empty). Tasks are tagged by execution tier (see
     recoloring (`asset_flag_colorable` + `custom_color_overrides`), in-map
     Groups (`Ctrl+G`) and `~/.locus/prefabs/` stamped-copy Prefabs, and
     dynamic lazy system font scanning in `engine/fonts`.
-- **`[neon]` Red-channel recoloring & `Object` (`O`) tool (`engine`, `map/object`, `ux/editor`)**:
+- **`[neon]` Red-channel recoloring & `Object` (`O`) tool (`engine`, `map/object`, `editor`)**:
   - Add optional red-channel hue-replacement shader path in `engine`, implement
     `src/map/object.{h,c}` and `Object` tool (`Wheel`/`Shift+Wheel`/
     `Alt+Wheel`, H/V flip, tinting, Placement Variation jitter, multi-asset
     stamp cycling).
-- **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `ux/assets`)**:
+- **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `panels/assets`)**:
   - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
     thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
-    via a `Prefabs` filter in `ux_assets`.
-- **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `ux/editor`)**:
+    via a `Prefabs` filter in `panels/assets` (`chrome_view_assets`).
+- **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `editor`)**:
   - Grow `engine/fonts` face storage dynamically with lazy directory scanning
     (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,
     `~/.fonts`), and implement `Text` authoring (world-space size, rotation,
@@ -160,15 +118,15 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
-- **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `ux`)**:
+- **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `chrome`)**:
   - Spec level ambiance/Sun state, Area `roof_mask` pass, height-class layer
     object/wall occlusion stamping, portal splits, optional `light`-kind cookie
     overlays, and on-canvas light gizmo ergonomics.
 - **`[neon]` Live `render_light` scene sync & light cookies (`map/light`, `engine/light`)**:
-  - Wire per-level static/dynamic `render_light` solving into `ux_view_editor`,
+  - Wire per-level static/dynamic `render_light` solving into `chrome_view_editor`,
     stamp height-class layers & Area `roof_mask`, support `light`-kind cookie
     overlays, and connect the bottom-bar Lighting toggle.
-- **`[neon]` `Lighting` (`L`) drawer & on-canvas elevation stem gizmo (`ux/editor`)**:
+- **`[neon]` `Lighting` (`L`) drawer & on-canvas elevation stem gizmo (`editor`)**:
   - Build the 3-part Lighting drawer (`Sources`, `Ambiance`, and live `Layer
     Heights` sliders) plus the on-canvas gizmo (ground crosshair `⊕`,
     radius/core rings, cone aim/spread handles, vertical elevation stem & bulb
@@ -178,7 +136,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Persist — `.locus` Files, Session Restore & Print Export
 
-- **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`map/io`, `ux`)**:
+- **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`map/io`, `chrome`)**:
   - Spec versioned S-expression `.locus` format (locale-independent exact
     IEEE-754 floats, base64 lossless WebP `R8` masks, canonical asset URIs +
     cached `(w, h)` non-destructive missing-pack placeholders, and optional
@@ -191,12 +149,12 @@ the stage section when empty). Tasks are tagged by execution tier (see
     map-scoped fallback when local packs are absent, non-destructive missing-
     pack placeholders + Scene warnings, and cross-OS float round-trip +
     `map_io_fuzz` tests.
-- **`[neon]` Exact session restore, autosave & script `(load)` (`ux`, `locus`)**:
+- **`[neon]` Exact session restore, autosave & script `(load)` (`chrome`, `locus`)**:
   - Persist & restore last map, camera, level/layer, active tool/options,
     drawer states, and status toggles in `~/.locus/locus.cfg` via
     `config_splice_form()`, add `~/.locus/autosave/` crash recovery prompt, and
-    wire `(load "<path>")` in [`src/ux/ux_script.c`](../src/ux/ux_script.c).
-- **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`map/export`, `ux`)**:
+    wire `(load "<path>")` in [`src/chrome/script.c`](../src/chrome/script.c).
+- **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`map/export`, `chrome`)**:
   - Implement offscreen `render_target` export for single or batch-all levels
     (PNG/WebP/JPEG at map or override `GridPPI` and physical cell size `1.0"` /
     `0.5"` / custom, toggling grid/lighting/non-print layers), optional
@@ -213,13 +171,13 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Backlog
 
-- **Icons for remaining keyboard and mouse shortcuts & hints (`res/icons`, `ui`, `ux`)**:
+- **Icons for remaining keyboard and mouse shortcuts & hints (`res/icons`, `ui`, `chrome`)**:
   Extend the build-time `{<icon>}` / `{<icon>:<text>}` hint tokens and icon/keycap
   badges (already active in status bar Live Hints via
-  [`src/ux/cmds.toml`](../src/ux/cmds.toml) →
+  [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) →
   [`scripts/update-cmds.py`](../scripts/update-cmds.py) →
-  [`src/ux/status/hints.c`](../src/ux/status/hints.c)) across the `?` shortcut
-  reference modal ([`src/ux/ux_shortcuts.c`](../src/ux/ux_shortcuts.c)), menus
+  [`src/chrome/status/hints.c`](../src/chrome/status/hints.c)) across the `?` shortcut
+  reference modal ([`src/chrome/shortcuts.c`](../src/chrome/shortcuts.c)), menus
   ([`src/ui/ui_menu.c`](../src/ui/ui_menu.c)), and tooltips
   ([`src/ui/ui_tooltip.c`](../src/ui/ui_tooltip.c)), adding any remaining mouse
   and key icons to [`res/icons/manifest.toml`](../res/icons/manifest.toml).

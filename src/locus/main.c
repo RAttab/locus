@@ -3,9 +3,9 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-#include "map.h"
+#include "locus.h"
 #include "engine.h"
-#include "ux.h"
+#include "chrome.h"
 
 #include <getopt.h>
 
@@ -205,16 +205,18 @@ static int run_headless(const struct args *args)
         }))
         return 1;
 
+    locus_chrome_init(false);
+
     constexpr size_t eval_max = 1024 * 1024;
     bool ok = true;
-    if (args->script) ok = ux_script_run_file(args->script, args->dpi);
+    if (args->script) ok = chrome_script_run_file(args->script, args->dpi);
     if (ok && args->eval) {
         size_t eval_len = strnlen(args->eval, eval_max + 1);
         if (eval_len > eval_max) {
             errf("--eval script exceeds max length (%zu)", eval_max);
             ok = false;
         }
-        else ok = ux_script_run_mem("<eval>", args->eval, eval_len, args->dpi);
+        else ok = chrome_script_run_mem("<eval>", args->eval, eval_len, args->dpi);
     }
 
     if (ok && args->shot) {
@@ -224,6 +226,7 @@ static int run_headless(const struct args *args)
                 &img, make_str_cstr(args->shot), (struct image_opts) { .dpi = args->dpi });
     }
 
+    locus_chrome_close();
     engine_close();
     return ok ? 0 : 1;
 }
@@ -232,7 +235,9 @@ static int run_windowed(void)
 {
     engine_populate();
     engine_init();
+    locus_chrome_init(true);
     engine_loop();
+    locus_chrome_close();
     engine_close();
     return 0;
 }

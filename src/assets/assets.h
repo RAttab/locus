@@ -10,16 +10,6 @@
 // options, info, & query types
 // -----------------------------------------------------------------------------
 
-struct assets_db_opts
-{
-    struct str cfg_path;     // nullptr -> ~/.locus/assets.cfg (unless no_default_root)
-    struct str cache_dir;    // nullptr -> ~/.locus/cache (unless no_default_root)
-    struct str default_root; // nullptr -> ~/.locus/assets
-    bool no_default_root;    // true for isolated headless/test DBs
-    size_t gpu_thumb_cap;    // 0 -> assets_gpu_thumb_cap
-    size_t gpu_preview_cap;  // 0 -> assets_gpu_preview_cap
-};
-
 struct assets_query_opts
 {
     struct str text;         // Supports multi-token, #tag, @pack, -exclude

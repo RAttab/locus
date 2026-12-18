@@ -17,6 +17,14 @@ bool engine_is_headless(void);
 bool engine_should_quit(void);
 void engine_populate(void);
 
+struct engine_host
+{
+    void (*event)(void *);
+    void (*render)(void *);
+    void *ctx;
+};
+void engine_set_host(struct engine_host);
+
 struct engine_scale { float x, y; };
 struct rect engine_area(void);
 struct dim engine_viewport(void);
@@ -57,6 +65,8 @@ void engine_clipboard_set(const struct strbuf *text);
 
 void engine_loop(void);
 void engine_redraw(void);
+// Per-frame deadline: cleared on every stepped frame, so active timers must
+// re-call engine_wake_at() (or engine_wake_pending()) each frame until due.
 void engine_wake_at(sys_ts deadline);
 [[nodiscard]] bool engine_wake_pending(sys_ts since, sys_ts delay, sys_ts now);
 void engine_quit(void);
@@ -76,7 +86,7 @@ struct engine_headless_opts
 
 [[nodiscard]] bool engine_init_headless(struct engine_headless_opts opts);
 
-// Runs one deterministic tick (ux_event -> render -> events_clear).
+// Runs one deterministic tick (host.event -> render(host.render) -> events_clear).
 void engine_step(void);
 
 // Reads back the headless root framebuffer as a top-down RGBA image.
@@ -138,3 +148,4 @@ void engine_test_init(struct rect area);
 void engine_test_resize(struct rect area);
 void engine_test_close(void);
 sys_ts engine_test_take_wake(void);
+enum engine_cursor engine_test_cursor(void);

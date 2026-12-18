@@ -1,0 +1,223 @@
+# Module: `chrome`
+
+Where application chrome, screen slot management, shared UX helpers, command
+routing, and automation scripts are built. While [`ui`](ui.md) provides reusable,
+domain-agnostic widgets and layout primitives and [`session`](session.md) owns
+headless workspace state, `chrome` implements slot routing, fixed chrome (`rail`,
+`status`, `shortcuts`), `chrome_workspace` coordination, shared
+`chrome_asset_slot` helper, global command tables, and script automation—while
+standalone drawers/modals live in [`panels`](panels.md) and the map canvas & tool
+pipeline live in [`editor`](editor.md). Target editor workspace layout and
+interaction design live in [`docs/ux.md`](../docs/ux.md).
+
+## Files
+
+| File | Role |
+| :--- | :--- |
+| [`chrome.h`](chrome.h) | Umbrella header (`common.h`, `map.h`, `ui.h`, `assets/types.h`, `session.h`, `chrome/types.h`, `chrome/cmd_db.h`, `chrome/chrome.h`, `chrome/workspace.h`, `chrome/cmd.h`, `chrome/status/status.h`, `chrome/asset_slot.h`). |
+| [`chrome.c`](chrome.c) | Unity translation unit `#include`-ing `chrome/cmd_db.c`, `chrome/chrome.c`, `chrome/workspace.c`, `chrome/cmd_cfg.c`, `chrome/shortcuts.c`, `chrome/rail.c`, `chrome/status/*.c`, `chrome/asset_slot.c`, and `chrome/script.c` (plus `"assets.h"` for `asset_slot.c` thumbnails). |
+| [`chrome/types.h`](chrome/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`) and `struct chrome_opts` (`bool user_cfg;`). |
+| [`chrome/cmds.toml`](chrome/cmds.toml) | Declarative TOML manifest (`[scopes]` + per-scope `[cmds.<scope>]`) of built-in scopes and commands (regenerated via `make cmds` / [`scripts/update-cmds.py`](../scripts/update-cmds.py); `kind = "hint"` entries use explicit `{<icon>}` / `{<icon>:<text>}` macros validated against `res/icons/manifest.toml`). |
+| [`chrome/cmd_db.h`](chrome/cmd_db.h) / [`.c`](chrome/cmd_db.c) | Generated `chrome_scope_id`/`chrome_cmd_id` enums, `chrome_hint_tok*` types, and `chrome_builtin_scopes`/`chrome_builtin_scope_views`/`chrome_builtin_cmds`/`chrome_builtin_hint_*` tables (do not edit manually). |
+| [`chrome/chrome.h`](chrome/chrome.h) | Slot/view enums (`chrome_view_*`, `enum chrome_prefs_tab`) & parsers, `enum chrome_topic` (`chrome_topic_slots`, `chrome_topic_cmds`), `struct chrome_view_state` (including `.topics`, `.dirty`, `.default_back`, `.modal`, `.fn.{show_arg,sync}`), `chrome_init(struct chrome_opts)`/`chrome_close()`, `chrome_register`, `chrome_drawer_alloc`, visibility (`chrome_show_arg`, `chrome_sync_view`), element lookup, logging, and script runner APIs. |
+| [`chrome/chrome.c`](chrome/chrome.c) | View registry & slot manager (`chrome_init()`, `chrome_register()`, `chrome_drawer_alloc()`), [`session`](session.md) lifecycle/tick/topic fanout (`v->dirty |= (topics & v->topics)`, auto `fn.sync` flushing on show/event/render, `chrome_topic_cmds` on `ui_cmd_gen()` change), event/render dispatch (zero-reflow `chrome_slot_left`/`chrome_slot_right`), automatic `ui_modal_elem`/`ui_panel_elem` lookup, `chrome_show_arg`/`hide`/`toggle`, and `chrome_log*`. |
+| [`chrome/workspace.h`](chrome/workspace.h) / [`.c`](chrome/workspace.c) | Workspace coordinator (`chrome_workspace_init`/`reset`/`close`/`event`), single `chrome_tool_ui_info()` metadata table, synchronous `chrome_workspace_on_slot_change()` / `chrome_workspace_on_session_change()` (Assets auto-dock/pin & `bg_pick` cancellation, `restore_tool_drawer`, scope modes, window titlebar), and global command routing (`file.new`, `app.prefs`, `app.quit`, `view.*`, `help.shortcuts`). |
+| [`chrome/cmd.h`](chrome/cmd.h) | Built-in scope/command seeding (`chrome_cmd_init`/`close`), late-registration wrapper (`chrome_cmd_add` / `chrome_cmd`), `~/.locus/locus.cfg` persistence API, and `?` shortcut modal controls. |
+| [`chrome/cmd_cfg.c`](chrome/cmd_cfg.c) | Built-in seeding into `ui_scope`/`ui_cmd` and delta-only `(keybindings ...)` persistence in `~/.locus/locus.cfg` (coexisting alongside [`engine`](engine.md)'s `(window ...)` form via `config_splice_form()`): `chrome_cmd_config_path`/`load`/`save`, fixed/hint rejection, unknown-command retention & conflict warnings across late `chrome_cmd_add()`, and `ui_cmd_epoch()` staleness check. |
+| [`chrome/shortcuts.c`](chrome/shortcuts.c) | First-class `?` shortcut reference modal (`chrome_shortcuts_init`, `chrome_shortcuts_is_open`) using `.modal = &s->modal` + `.topics = chrome_topic_cmds`, preserving pre-modal focus/scopes (`s->modal.prev_focus.panel->scope`), live filter `ui_input`, `All`/`Active`/`Conflicts` `ui_tabs`, 4-column `ui_table`, and conflict summary. |
+| [`chrome/asset_slot.h`](chrome/asset_slot.h) / [`.c`](chrome/asset_slot.c) | Reusable `34px`-tall left-panel asset slot widget (`struct chrome_asset_slot`, `chrome_asset_slot_new()`, `chrome_asset_slot_set()`, `chrome_asset_kind_icon()`) rendering a `26×26` thumbnail/placeholder swatch, name, and subtitle across `idle`, `active` (cool blue tool-binding), and `picking` (warm amber live-audition) modes with keyboard/mouse activation. |
+| [`chrome/rail.c`](chrome/rail.c) | Fixed `38px` left icon rail (`chrome_rail_init`, subscribed to `session_topic_tool \| chrome_topic_slots` with `fn.sync`, reading `chrome_tool_ui_info()`, Locus `≡` button `.id = "menu_btn"` + popup `"menu"`, 9 tool toggles `V..L`, 4 drawer toggles `M, Y, H, X`, and compact-height scaling). |
+| [`chrome/status/status.h`](chrome/status/status.h), [`ui.c`](chrome/status/ui.c), [`popovers.c`](chrome/status/popovers.c), [`hints.c`](chrome/status/hints.c), [`status.c`](chrome/status/status.c) | Fixed `24px` bottom status bar (`chrome_status_init`, `chrome_status_close_popups()`, subscribed to `session_topic_{levels,layers,viewport,cursor,pick} \| chrome_topic_cmds \| chrome_topic_slots` with `fn.sync`): active level/layer quick-switch popovers with inline eye/lock toggles, centered structured `ui_cmd_active_hints()` strip (switched to warm-amber `ui_st.pick` styling during `editor.pick`, temporarily overridden by `chrome_status_log*`), cursor coords, 6 toggles, and zoom menu. |
+| [`chrome/script.c`](chrome/script.c) | S-expression UI automation & visibility script runner (`chrome_script_run_mem()`, `chrome_script_run_file()`). |
+
+## Slots & Views Architecture
+
+`chrome` maintains a static registry `chrome.views[chrome_view_len]` of `struct chrome_view_state`
+objects and an active slot table `chrome.slots[chrome_slot_len]`:
+
+- **Fixed chrome views** (always active, not slot-managed):
+  - `chrome_view_rail`: Full-height left icon rail (`ui_rail_w = 38px`) above status bar (`rail.menu_btn` opens `rail.menu`).
+  - `chrome_view_status`: Full-width bottom status bar (`ui_status_h = 24px`).
+- **First-class modal views** (`slots == chrome_slot_nil`, `modal != nullptr`, auto-marked `no_auto_show = true`):
+  - `chrome_view_shortcuts`: Read-only `?` shortcut reference modal (preserves pre-modal focus/scopes; exposes `shortcuts.{modal,filter,tabs,tab_all,tab_active,tab_conflicts,table,summary,close}`).
+  - `chrome_view_new_map`: Dynamic-height `New Map` (`Ctrl+N`) modal (`new_map.*`, switching `chrome_slot_back` to `chrome_view_editor` only when creating a map).
+  - `chrome_view_prefs`: `Preferences & Presets` modal (`prefs.*`, opened via `chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_*)`).
+- **Dockable slots (`enum chrome_slot` bitmask)**:
+  - `chrome_slot_back` (`1 << 0`): Canvas area beside `chrome_view_rail` and above
+    `chrome_view_status` (`chrome_view_editor` marked `.default_back = true` on
+    `chrome_reset()`, or `chrome_view_light`).
+  - `chrome_slot_left` (`1 << 3`): Full-height left overlay drawer (`chrome_view_tool`,
+    `chrome_view_map`, `chrome_view_scene`, `chrome_view_history`, `chrome_view_showcase`)
+    floating immediately right of `chrome_view_rail` with zero canvas reflow.
+  - `chrome_slot_right` (`1 << 1`): Full-height right overlay drawer
+    (`chrome_view_assets`, resizable on its left edge) floating over the canvas with
+    zero canvas reflow.
+
+`chrome_point_occluded(struct pos p)` returns `true` when `p` falls inside an active
+overlay (`ui_overlay_active()`), `chrome_view_rail`, `chrome_view_status`, or an active
+`chrome_slot_left` / `chrome_slot_right` drawer so `chrome_slot_back` views suppress canvas
+hover/clicks behind overlays.
+
+Each view registers a `struct chrome_view_state` via `chrome_register()`:
+- `state`: Opaque view-owned state pointer.
+- `slots`: Bitmask of `enum chrome_slot` positions the view is allowed to occupy (`chrome_slot_nil` for fixed chrome or modal views).
+- `scope`: Optional `ui_scope_t` populated automatically in `chrome_register()` from `chrome_builtin_scope_views[]` (canvas scopes sync via `ui_scope_set_canvas()`; panel scopes bind to `panel` or `ui_modal_panel(modal)` via `ui_panel_set_scope()`).
+- `topics`, `dirty`: Bitmask of `session_topic_*` / `enum chrome_topic` (`chrome_topic_slots`, `chrome_topic_cmds`) flags. Changes set `v->dirty |= (topics & v->topics)` without immediate work; `fn.sync(state, dirty)` flushes lazily on `chrome_show_arg()`/`chrome_show_slot()`, before active `fn.event()`/`chrome_render()`, or on `chrome_sync_view()`.
+- `no_auto_show`, `default_back`: `chrome_reset()` opens non-slot, non-modal views unless `no_auto_show` (auto-set when `modal != nullptr`) and activates the view marked `default_back`.
+- `panel`, `modal`: Mutually exclusive managed `struct ui_panel *` or `struct ui_modal *`.
+- `fn`: Optional callbacks `{ free, show, hide, show_arg, sync, event, layout, render, elem, elem_list }`. `chrome_show_arg(view, arg)` opens `modal` (calling `ui_modal_open()` before `fn.show_arg`/`fn.show` so `ui_focus_save()` captures pre-modal focus) or assigns `slots` and notifies `chrome_workspace_on_slot_change()`; `chrome_drawer_alloc()` builds resizable docked drawer panels.
+
+`chrome_slot_parse()` and `chrome_view_parse()` invert `chrome_slot_str()` / `chrome_view_str()`.
+`chrome_elem_rect()` and `chrome_elem_pos()` delegate automatically to `ui_modal_elem()`
+or `ui_panel_elem()` (resolving `"modal"`, `"panel"`, `"close"`, `"menu"`,
+`"canvas"`, `.swatch`/`.popover`, and layout IDs) before falling back to
+`fn.elem()`. `chrome_elem_list()` likewise combines `ui_modal_list_ids()` /
+`ui_panel_list_ids()` with `fn.elem_list()`. Fixed-chrome and modal views
+toggle directly in `chrome_show()`/`hide()`/`toggle()` and restore cleanly on `chrome_reset()`.
+
+## Automation Scripts & Visual Review (`chrome/script.c`, `test/chrome/captures/`)
+
+`chrome_script_run_mem()` and `chrome_script_run_file()` execute S-expression scripts
+(parsed via [`utils/config`](utils.md), `;` line comments, 1 MiB file/`stdin`
+cap; `"-"` reads `stdin`; 0-byte scripts are a no-op). Execution stops on the
+first error. Curated headless visual review scripts live in
+[`test/chrome/captures/`](../test/chrome/captures/) (`inspector.cfg`, `lists.cfg`,
+`overlays.cfg`, `file_dialog.cfg`, `assets.cfg`, `workspace.cfg`,
+`workspace_drawers.cfg`); see [`ui-capture`](../.agents/skills/ui-capture/SKILL.md).
+
+### Frame Semantics
+
+- **Frame 0 auto-layout**: The first input or `(pos ...)` lookup renders an
+  initial frame via `engine_step()` so widgets have laid-out screen rects.
+- **Primitive batching**: Input and `chrome.*` primitives inject into the current
+  pending frame and set `frame_dirty = true` without stepping, allowing multiple
+  events on one frame until `(frame [n])`.
+- **Auto-flush**: `(pos ...)`, `(shot ...)`, and multi-frame sugar (`click`,
+  `press`, `drag`) step a frame first whenever Frame 0 has not rendered or
+  `frame_dirty` is set.
+
+### Argument Forms
+
+| Form | Syntax | Notes |
+| :--- | :--- | :--- |
+| `<pos>` | `(<x> <y>)` or `(pos <view>[.<elem>] [(<dx> <dy>)])` | Logical DIP coordinates, or center of a visible widget (`<view>` alone defaults to `panel`; quotes allowed for `<view>.<elem>`; optional integer offset `(<dx> <dy>)`). |
+| `<btn>` | `left` \| `right` \| `middle` | Mouse button code (`enum ev_button_code`). |
+| `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed into `enum ev_mods`. |
+| `<key>` | Printable char symbol/string (`a`, `"-"`, `" "`) or special name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
+| `<view>` | `rail` \| `status` \| `editor` \| `tool` \| `map` \| `scene` \| `history` \| `showcase` \| `assets` \| `light` \| `shortcuts` \| `new_map` \| `prefs` | Must be registered in `chrome.views[]`. |
+| `<slot>` | `back` \| `right` \| `left` | Must be in `chrome.views[view].slots`. |
+
+### Command Reference
+
+| Command | Category | Effect |
+| :--- | :--- | :--- |
+| `(mouse <pos>)` | Primitive | Injects cursor move (`in = true`). |
+| `(mouse.leave <pos>)` | Primitive | Injects cursor leave (`in = false`). |
+| `(button <down\|up> <btn> [<mods>...])` | Primitive | Injects mouse button press or release. |
+| `(key <down\|up\|repeat> <key> [<mods>...])` | Primitive | Injects keyboard event. |
+| `(text "<utf8>")` | Primitive | Decodes UTF-8 string and injects each codepoint via `ev_inject_text()`. |
+| `(scroll (<dx> <dy>))` | Primitive | Injects floating-point scroll delta. |
+| `(chrome.reset)` | Primitive | Calls `chrome_reset()`. |
+| `(chrome.show <view> [<slot>])` | Primitive | Calls `chrome_show()` or `chrome_show_slot()`. |
+| `(chrome.hide <view>)` | Primitive | Calls `chrome_hide()`. |
+| `(chrome.toggle <view>)` | Primitive | Calls `chrome_toggle()`. |
+| `(frame [<n>])` | Barrier | Steps `n` frames (`1..10000`, default `1`) and clears `frame_dirty`. |
+| `(click <btn> <pos> [<mods>...])` | Sugar | Flushes pending state, steps `mouse` + `button down`, then steps `button up`. |
+| `(press <key> [<mods>...])` | Sugar | Flushes pending state, steps `key down`, then steps `key up`. |
+| `(drag <btn> <pos0> <pos1> [<steps>])` | Sugar | Flushes, steps press at `pos0`, `steps` (`1..1000`, default `1`) interpolated move frames, then release at `pos1`. |
+| `(shot "<path>" [<dpi>])` | Output | Flushes, captures headless framebuffer (`engine_capture()`), and writes image (format from extension; optional `dpi` in `1..65535`, defaults to caller `default_dpi`). Requires headless mode. |
+| `(load "<path>")` | Stub | Forward hook for `.locus` map loading (currently errors as unimplemented). |
+
+## Event vs. Render Ordering
+
+Input priority is the **exact inverse** of draw depth so overlays and floating
+panels consume clicks/keys before the canvas sees them:
+
+| Phase | Order |
+| :--- | :--- |
+| **`chrome_event()`** | `session_tick()` -> `chrome_topic_cmds` fanout + open-modal `fn.sync()` -> `ui_overlay_event()` (returns early if modal open) -> `ui_cmd_dispatch()` -> active `fn.sync()` + `fn.event()` across `rail`, `status`, `slot_left`, `slot_right`, `slot_back` -> `chrome_workspace_event()` |
+| **`chrome_render()`** | `fn.sync()` flush -> `slot_back` (canvas area right of `rail`, above `status`) -> `render_layer_push_max()` -> `rail`, `status`, `slot_left`, `slot_right` (overlay drawers) -> open-modal `fn.sync()` flush + `ui_overlay_render()` (popups/modals) -> `render_layer_push_max()` -> `ui_tooltip_render()` |
+
+If a view has an attached `panel`, `chrome_event()` runs `ui_panel_event()` before
+`state->fn.event()` (auto-hiding on close button or skipping if hidden/blocked
+by an overlay) and `ui_panel_event_consume()` afterward to swallow unhandled
+keys/clicks inside the panel bounds. `chrome_cursor_panel()` returns whichever
+visible panel currently contains the mouse cursor.
+
+## Status Logging
+
+`chrome_log(type, fmt, ...)`, `chrome_logv()`, and `chrome_log_msg()` format `<inf>`,
+`<wrn>`, or `<err>` messages (up to 256 bytes; no-op before `chrome_init()`), write
+to `stderr`, and surface them via `chrome_status_log()` (`chrome_status_log_ttl()` in
+the bottom status bar center strip: `4 s` for info, `6 s` for warn/error,
+click-to-dismiss).
+
+## View Authoring Conventions
+
+See [`rail.c`](chrome/rail.c) for single-file chrome views and
+[`panels/showcase/showcase.c`](panels/showcase/showcase.c) or
+[`editor/tool_panel.c`](editor/tool_panel.c) for views registered from
+[`panels`](panels.md) / [`editor`](editor.md):
+
+### 1. File & Struct Anatomy
+
+- **Module placement (`src/panels/` vs. `src/chrome/` vs. `src/editor/`)**: Put
+  standalone drawers/modals in `src/panels/<view>/` (`ui.c` for constants,
+  types, widget init, and layout build, feature files such as `levels.c` /
+  `graph.c`, and `<view>.c` for lifecycle/events/render/elem; registered in
+  `panels_register()`), core chrome in `src/chrome/<name>.c`, and canvas/tools in
+  `src/editor/`. Add `chrome_view_<name>` to `enum chrome_view` (`src/chrome/chrome.h`) and
+  `chrome_view_str()` (`src/chrome/chrome.c`), and register via `chrome_register()`.
+- **State struct & anonymous `ui` block**: `struct panels_<name>` (or
+  `struct chrome_<name>` for core chrome) groups `ui_*` widgets (including
+  `struct ui_panel *panel` when present, omitted for `chrome_slot_back` canvas
+  views) inside an anonymous `struct { ... } ui;` member, separating retained
+  widgets from view-local state (`selected`, toggles, block handles).
+- **Section cadence**: Use 80-column dashed banners
+  ([`style.md`](../docs/style.md)) in order: `static` forward declarations ->
+  `state` -> `init / free` -> `show / hide` -> `sync` -> `event` -> `render`
+  / `elem`.
+
+### 2. Retained DSL Composition & Lifecycle
+
+- **Construct & assemble once**: Allocate `panel = ui_panel_alloc_title(...)`
+  (or `ui_panel_alloc_menu(...)`), initialize widgets via compound-literal
+  macros (`ui_button(...)`, `ui_input(...)`, etc.) with `.id` tags for
+  automatic `chrome_elem_rect()` lookup, and build the layout tree inside
+  `ui_layout_build(panel) { ... }` (`ui_col`, `ui_row`, `ui_grid`,
+  `ui_section`, `ui_item`, `ui_spacer`).
+- **Tab order & visibility**: Tab order follows the depth-first `ui_layout_tree`
+  automatically (`ui_layout_focus_cycle()`); `ui_node_visible(&panel->layout,
+  block, visible)` and `ui_section()` hide/show subtrees, update layout dirty
+  state, and clear focus/capture on hidden nodes.
+- **Teardown**: `fn.free(void *state)` frees any standalone overlays
+  (`ui_modal_free()`, `ui_dialog_free()`, `ui_file_dialog_free()`), calls
+  `ui_panel_free(panel)` (which frees all widgets and `ui_scroll`s in
+  `panel->layout` via `ui_layout_free_widgets()`), and calls `mem_free(state)`.
+  For `chrome_slot_back` views owning a `ui_layout_tree` without a panel, call
+  `ui_layout_free_widgets()` then `ui_layout_tree_free()`.
+- **Show / hide contract**:
+  - `chrome_show(view)` shows `state->panel`, calls `fn.show()`, and fills the first
+    empty bit of `state->slots` (evicting the lowest-set bit slot via
+    `old->fn.hide` + `ui_panel_hide`). `chrome_show_slot(view, slot)` pins `view` to
+    a specific `slot` bit. `chrome_hide(view)` runs `fn.hide` -> `ui_panel_hide` ->
+    clears the slot.
+  - `ui_panel_hide()` automatically closes panel-owned menus and color popups;
+    `.fn.hide()` closes transient view-owned dialogs/popups
+    (`ui_dialog_close()`, `ui_file_dialog_close()`) and clears `ui_tooltip_unset()`.
+
+### 3. Sync, Styles, & Events
+
+- **Adhere to `docs/visual.md`**: Never hardcode per-view RGB colors or
+  LLM UI smells (monospace eyebrows, pulsing badges, cardception, emojis,
+  marketing copy). Reference `ui_st` tokens and widget variants.
+- **Data binding**: Keep `render()` declarative and flush model/topic state into
+  retained widgets inside `.fn.sync(state, dirty)` driven by `.topics` (flushed
+  lazily on `chrome_show_arg()`, `chrome_show_slot()`, active `event()`/`render()`, and
+  `chrome_sync_view()`).
+- **Panel & overlay isolation**: `chrome_event()` skips blocked panels during
+  modals/popups, calls `ui_panel_event()` (which handles close X, `Tab` cycling,
+  and `ui_layout_hover_tooltip()`), runs `fn.event()`, and swallows remaining
+  input via `ui_panel_event_consume()`. Background views in `chrome_slot_back`
+  check `chrome_point_occluded(ev_mouse_pos())` so docked panels, chrome, and
+  overlays mask canvas hover/clicks.
