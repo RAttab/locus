@@ -254,8 +254,9 @@ static bool vis_add_enclosure(
 static void vis_emit_orient_split_umin(
         struct pt u_min, struct vis_seg_w s, vis_seg_w_arr *out)
 {
-    if (pt_eq(s.a, s.b) || vis_origin_collinear(s.a, s.b)) return;
+    if (pt_eq(s.a, s.b)) return;
     vis_f128 c = vis_cross128(s.a, s.b);
+    if (c == 0) return;
     if (c < 0) {
         s.a = locus_xchg(&s.b, s.a);
         s.a_is_zero = locus_xchg(&s.b_is_2pi, s.a_is_zero);
@@ -424,11 +425,30 @@ static inline double vis_pt_max_coord(struct pt a, struct pt b)
     return fmax(vis_pt_scale(a), vis_pt_scale(b));
 }
 
-static inline bool vis_pt_within_ulps(struct pt a, struct pt b, double scale)
+static inline bool vis_pt_within_ulps(struct pt a, struct pt b)
 {
-    double s = fmax(scale, vis_pt_max_coord(a, b));
-    double tol = vis_origin_collinear_eps * s;
+    double tol = vis_origin_collinear_eps * vis_pt_max_coord(a, b);
     return fabs(a.x - b.x) <= tol && fabs(a.y - b.y) <= tol;
+}
+
+// Snapping/splitting a -> b onto p must not pull either sub-segment onto or
+// across origin (0, 0): origin must stay outside triangle(a, b, p) and neither
+// sub-segment may zero/flip orientation with dot <= 0.
+static inline bool vis_split_preserves_origin(struct pt a, struct pt b, struct pt p)
+{
+    if (pt_is_nil(p)) return false;
+    vis_f128 c_ab = vis_cross128(a, b);
+    if (c_ab == 0) return false;
+
+    vis_f128 c_ap = vis_cross128(a, p);
+    vis_f128 c_pb = vis_cross128(p, b);
+    bool flip_ap = (c_ab > 0) ? (c_ap <= 0) : (c_ap >= 0);
+    bool flip_pb = (c_ab > 0) ? (c_pb <= 0) : (c_pb >= 0);
+
+    if (flip_ap && flip_pb) return false;
+    if (flip_ap && vis_dot128(a, p) <= 0) return false;
+    if (flip_pb && vis_dot128(p, b) <= 0) return false;
+    return true;
 }
 
 // Solves p = a + t * (b - a) at the 113-bit crossing of a->b and c->d using
@@ -461,16 +481,19 @@ static void vis_cross_proper_pair(
     p.y = locus_bound(p.y, iy0, iy1);
 
     // Snap near-endpoint crossings onto an existing endpoint inside the shared
-    // bbox using the pair's coordinate scale so 1-ULP rounding near an axis
-    // cannot march a split point across 32 passes.
-    double scale = fmax(vis_pt_max_coord(a, b), vis_pt_max_coord(c, d));
+    // bbox at the intersection's local coordinate scale, rejecting any snap that
+    // pulls either segment onto or across origin (0, 0).
     struct pt ends[4] = { a, b, c, d };
     double best_d2 = INFINITY;
     struct pt snapped = p;
     for (size_t k = 0; k < 4; ++k) {
         struct pt e = ends[k];
         if (e.x < ix0 || e.x > ix1 || e.y < iy0 || e.y > iy1) continue;
-        if (!vis_pt_within_ulps(p, e, scale)) continue;
+        if (!vis_pt_within_ulps(p, e)) continue;
+        if (!pt_eq(e, a) && !pt_eq(e, b) && !vis_split_preserves_origin(a, b, e))
+            continue;
+        if (!pt_eq(e, c) && !pt_eq(e, d) && !vis_split_preserves_origin(c, d, e))
+            continue;
         double d2 = pt_dist2(p, e);
         if (d2 < best_d2) {
             best_d2 = d2;

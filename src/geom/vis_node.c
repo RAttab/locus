@@ -96,7 +96,8 @@ static bool vis_seg_hits_hot_pt(struct vis_seg_w s, struct pt h)
     if (c < 0) c = -c;
     vis_f128 adx = (dx < 0) ? -dx : dx;
     vis_f128 ady = (dy < 0) ? -dy : dy;
-    return c < (vis_f128) r * (adx + ady);
+    if (!(c < (vis_f128) r * (adx + ady))) return false;
+    return vis_split_preserves_origin(s.a, s.b, h);
 }
 
 static bool vis_collect_pass_splits(

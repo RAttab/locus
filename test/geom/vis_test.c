@@ -2224,6 +2224,142 @@ static void t_vis_reg_world_slit_collapse(void)
     expect(vis_test_world_collapsed(orig125, segs125, array_len(segs125), opts125, true));
 }
 
+static void t_vis_reg_world_chain_repair(void)
+{
+    // AFL++ id:000000 / id:000001: 1-ULP needle along x == y relative to (1e9, -1e9)
+    // where a depth-jump hit inverts by < 1 ULP behind the needle tip and
+    // fixing it requires shifting two adjacent vertices across a new_bad plateau.
+    struct pt orig0 = make_pt(1e9, -1e9);
+    struct vis_opts opts0 = {
+        .max_radius = 146.5625,
+        .dir = 0.22628060132169336,
+        .spread = 3.1370773586719367,
+        .tol = 0.25,
+    };
+    struct vis_seg segs0[] = {
+        { make_pt(1000000062.9411764, -999999937.0588237),
+          make_pt(1000000093.602941, -999999906.3970592) },
+        { make_pt(1000000093.602941, -999999906.3970592),
+          make_pt(1000000103.8235294, -999999896.17647099) },
+        { make_pt(1000000103.8235294, -999999896.17647099),
+          make_pt(1000000093.602941, -999999906.39705908) },
+        { make_pt(1000000093.602941, -999999906.39705908),
+          make_pt(1000000062.9411764, -999999937.05882359) },
+    };
+    vis_check_reg_case(test_loc_here(), orig0, segs0, array_len(segs0), opts0);
+
+    // AFL++ id:000002 / id:000003: shallow crossing pocket packed inside a 1-ULP
+    // angular bracket near (-5.3, -5.3) relative to (1e9, -1e9); world quantization
+    // flips an interior pair so chained 1-ULP DP shifts must propagate outward.
+    struct vis_opts opts2 = {
+        .max_radius = 181.33939297589546,
+        .dir = 0.22628060131394223,
+        .spread = 3.1370773586719367,
+        .tol = 0.25,
+    };
+    struct vis_seg segs2[] = {
+        { make_pt(999999994.70588231, -1000000005.2942612),
+          make_pt(999999994.70588231, -1000000005.2942607) },
+        { make_pt(999999994.70588231, -1000000005.2942612),
+          make_pt(999999859.38779378, -1000000149.9840591) },
+        { make_pt(999999859.38779378, -1000000149.9840591),
+          make_pt(1000000140.6122062, -999999850.0159409) },
+        { make_pt(999999994.70588231, -1000000004.7082424),
+          make_pt(999999994.689942, -1000000005.2941177) },
+        { make_pt(999999994.689942, -1000000005.2941177),
+          make_pt(999999855.88235259, -1000000140.6433914) },
+        { make_pt(999999994.70588231, -1000000005.2942612),
+          make_pt(999999927.64705884, -1000000072.3529193) },
+        { make_pt(999999855.88235295, -1000000144.1176471),
+          make_pt(999999994.70588231, -1000000005.2942606) },
+        { make_pt(999999994.70588231, -1000000005.2942606),
+          make_pt(999999994.70589578, -1000000005.2940389) },
+        { make_pt(999999994.70589578, -1000000005.2940389),
+          make_pt(1000000005.2941042, -999999994.70596111) },
+    };
+    vis_check_reg_case(test_loc_here(), orig0, segs2, array_len(segs2), opts2);
+
+    // Same 1-ULP needle and pocket under full 360-degree sweeps (!apex_open).
+    struct vis_opts opts0_full = { .max_radius = opts0.max_radius, .tol = opts0.tol };
+    vis_check_reg_case(test_loc_here(), orig0, segs0, array_len(segs0), opts0_full);
+
+    struct vis_opts opts2_box = {
+        .bounds = make_bbox(1e9 - 180.0, -1e9 - 180.0, 1e9 + 180.0, -1e9 + 180.0),
+    };
+    vis_check_reg_case(test_loc_here(), orig0, segs2, array_len(segs2), opts2_box);
+}
+
+static void t_vis_reg_cross_snap_origin(void)
+{
+    // AFL++ round 3 (id:000000): diagonal wall ~1.14e-14 from (1e9, -1e9) origin
+    // crosses a long horizontal wall 3.22e-14 from its antipodal endpoint P = -B.
+    // Snapping the crossing to P at the far endpoint's coordinate scale pulled
+    // P -> B onto origin (P x B == 0), dropping the entire half-plane wall.
+    struct pt orig_r3 = make_pt(1e9, -1e9);
+    struct vis_opts opts_r3 = {
+        .max_radius = 36.069018487577125,
+        .dir = -3.14159265358975,
+        .spread = 3.1344917124133227,
+        .tol = 0.25,
+    };
+    struct vis_seg segs_r3_min[] = {
+        { make_pt(1000000115.7752182, -1000000005.2941177),
+          make_pt(999999994.70588219, -1000000005.2941173) },
+        { make_pt(1000000005.2941178, -999999994.70588267),
+          make_pt(999999994.70588183, -1000000005.2941177) },
+    };
+    vis_check_reg_case(
+            test_loc_here(), orig_r3, segs_r3_min, array_len(segs_r3_min), opts_r3);
+
+    // Same geometry at normal origin (0, 0) with a far-away endpoint (1e5) that
+    // previously inflated snap tolerance across origin and flipped P -> B.
+    struct vis_opts opts_far = { .bounds = make_bbox(-20.0, -20.0, 20.0, 20.0) };
+    struct vis_seg segs_far[] = {
+        { make_pt(-5.0, -5.0 - 2e-11), make_pt(5.0, 5.0) },
+        { make_pt(-5.0, -5.0 + 2e-11), make_pt(1e5, -5.0) },
+    };
+    vis_check_reg_case(
+            test_loc_here(), pt_nil(), segs_far, array_len(segs_far), opts_far);
+
+    // Post-noding sub-segments spanning across origin (d_O dipped slightly below
+    // vis_origin_collinear_eps via crossing snap, hot-pixel snap, or endpoint
+    // clustering) must never be dropped by vis_emit_orient_split_umin().
+    struct vis_seg segs_cross_snap[] = {
+        { make_pt(-10.0, 1.80e-14), make_pt(10.0, 1.80e-14) },
+        { make_pt(5.0, 1.00e-14), make_pt(5.0, 10.0) },
+    };
+    vis_check_reg_case(
+            test_loc_here(), pt_nil(), segs_cross_snap, array_len(segs_cross_snap), opts_far);
+
+    struct vis_seg segs_hot_snap[] = {
+        { make_pt(-10.0, 1.80e-14), make_pt(10.0, 1.80e-14) },
+        { make_pt(5.0, 1.60e-14), make_pt(5.0, 10.0) },
+    };
+    vis_check_reg_case(
+            test_loc_here(), pt_nil(), segs_hot_snap, array_len(segs_hot_snap), opts_far);
+
+    struct vis_seg segs_cluster_remap[] = {
+        { make_pt(-10.0, 1.80e-14), make_pt(10.0, 1.80e-14) },
+        { make_pt(-10.0, 1.00e-14), make_pt(-10.0, 10.0) },
+        { make_pt(10.0, 1.00e-14), make_pt(10.0, 10.0) },
+        { make_pt(0.0, -10.0), make_pt(0.0, 10.0) },
+    };
+    vis_check_reg_case(
+            test_loc_here(), pt_nil(), segs_cluster_remap, array_len(segs_cluster_remap), opts_far);
+
+    // Hot-point snap in vis_seg_hits_hot_pt() must not pull a near-origin wall
+    // onto a nearby hot point on the opposite side of origin (0, 0).
+    struct vis_seg segs_hot_across[] = {
+        { make_pt(-10.0, 1.80e-14), make_pt(10.0, 1.80e-14) },
+        { make_pt(-10.0, 0.20e-14), make_pt(-10.0, 10.0) },
+        { make_pt(10.0, 0.20e-14), make_pt(10.0, 10.0) },
+        { make_pt(10.0 - 1e-15, -10.0), make_pt(10.0 - 1e-15, 10.0) },
+        { make_pt(9.0, -0.19e-14), make_pt(9.0, -10.0) },
+    };
+    vis_check_reg_case(
+            test_loc_here(), pt_nil(), segs_hot_across, array_len(segs_hot_across), opts_far);
+}
+
 static void t_vis_regressions_afl(void)
 {
     t_vis_reg_half_cones();
@@ -2247,6 +2383,8 @@ static void t_vis_regressions_afl(void)
     t_vis_reg_world_quant_star();
     t_vis_reg_reflex_collapsed_wedge();
     t_vis_reg_world_slit_collapse();
+    t_vis_reg_world_chain_repair();
+    t_vis_reg_cross_snap_origin();
 }
 
 static void t_vis_errors_and_split_budget(void)

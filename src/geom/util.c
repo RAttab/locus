@@ -174,6 +174,10 @@ static bool geom_pt_in_tri_cw(
 static bool geom_pt_in_tri(
         struct pt a, struct pt b, struct pt c, struct pt p)
 {
+    // Reject outside the triangle AABB before half-plane checks so collinear
+    // degenerate triangles cannot match distant points along their infinite line.
+    struct bbox bb = bbox_expand(bbox_expand(bbox_from_pt(a), b), c);
+    if (!bbox_contains(bb, p)) return false;
     if (pt_orient(a, b, c) >= 0.0) return geom_pt_in_tri_cw(a, b, c, p);
     return geom_pt_in_tri_cw(a, c, b, p);
 }

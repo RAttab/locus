@@ -262,6 +262,7 @@ static void tri_emit_cw(
 {
     double o = tri_turn_orient(
             tri_node_pt(pool, a), tri_node_pt(pool, b), tri_node_pt(pool, c));
+    if (o == 0.0) return;
     if (o < 0.0) { uint32_t t = b; b = c; c = t; }
     arr_push(&out->elems, pool[a].orig_idx);
     arr_push(&out->elems, pool[b].orig_idx);

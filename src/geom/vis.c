@@ -500,17 +500,6 @@ static inline bool vis_tiny_cone(bool use_cone, struct vis_opts opts)
 struct vis_world_pt { struct pt rel, w; };
 typedef arr(struct vis_world_pt) vis_world_pt_arr;
 
-struct vis_world_cand
-{
-    bool found;
-    size_t idx;
-    struct pt w;
-    int new_bad;
-    bool dup;
-    bool non_pos_cross;
-    vis_f128 err2;
-};
-
 static inline vis_f128 vis_world_rel_cross(
         struct pt origin,
         struct pt wa,
@@ -591,42 +580,61 @@ static void vis_world_dedup_close(
     wpts->len = w;
 }
 
-static bool vis_world_cand_better(
-        const struct vis_world_cand *a, const struct vis_world_cand *b)
+struct vis_dp_cost
 {
-    if (!b->found) return true;
-    if (a->new_bad != b->new_bad) return a->new_bad < b->new_bad;
-    if (a->dup != b->dup) return !a->dup;
-    if (a->non_pos_cross != b->non_pos_cross) return !a->non_pos_cross;
-    return a->err2 < b->err2;
+    uint32_t bad;
+    uint32_t dup;
+    uint32_t non_pos;
+    vis_f128 err2;
+};
+
+struct vis_dp_cands
+{
+    struct pt w[9];
+    vis_f128 err2[9];
+    uint8_t len;
+};
+
+struct vis_dp_step
+{
+    struct vis_dp_cost cost[9];
+    uint8_t prev[9];
+};
+
+typedef arr(struct vis_dp_cands) vis_dp_cands_arr;
+typedef arr(struct vis_dp_step) vis_dp_step_arr;
+typedef arr(uint8_t) vis_u8_arr;
+
+static inline bool vis_dp_cost_lt(struct vis_dp_cost a, struct vis_dp_cost b)
+{
+    if (a.bad != b.bad) return a.bad < b.bad;
+    if (a.dup != b.dup) return a.dup < b.dup;
+    if (a.non_pos != b.non_pos) return a.non_pos < b.non_pos;
+    return a.err2 < b.err2;
 }
 
-static void vis_world_try_shift(
-        const vis_world_pt_arr *wpts,
-        size_t idx,
-        bool apex_open,
+static inline void vis_dp_edge_cost(
+        struct pt origin, struct pt p, struct pt q, struct vis_dp_cost *cost)
+{
+    bool cpos = false;
+    if (!vis_world_pair_ok(origin, p, q, &cpos)) cost->bad++;
+    if (pt_eq(p, q)) cost->dup++;
+    if (!cpos) cost->non_pos++;
+}
+
+static void vis_dp_build_cands(
+        struct vis_world_pt wp,
         struct pt origin,
         struct vis_opts opts,
         bool clamp_bounds,
-        struct vis_world_cand *best)
+        struct vis_dp_cands *out)
 {
-    if (apex_open && idx + 1 == wpts->len) return;
-    size_t n = wpts->len;
-    size_t prev_i = (idx == 0) ? (n - 1) : (idx - 1);
-    size_t next_i = (idx + 1 == n) ? 0 : (idx + 1);
-    int cur_bad = !vis_world_edge_ok(wpts, prev_i, idx, apex_open, origin) +
-            !vis_world_edge_ok(wpts, idx, next_i, apex_open, origin);
-    if (cur_bad == 0) return;
-
-    struct pt w0 = wpts->v[idx].w;
-    struct pt wp = wpts->v[prev_i].w;
-    struct pt wn = wpts->v[next_i].w;
-    bool prev_apex = apex_open && (prev_i + 1 == n);
-    bool next_apex = apex_open && (next_i + 1 == n);
+    out->len = 0;
+    struct pt w0 = wp.w;
     double xs[3] = { nextafter(w0.x, -INFINITY), w0.x, nextafter(w0.x, INFINITY) };
     double ys[3] = { nextafter(w0.y, -INFINITY), w0.y, nextafter(w0.y, INFINITY) };
-    vis_f128 ex = (vis_f128) origin.x + (vis_f128) wpts->v[idx].rel.x;
-    vis_f128 ey = (vis_f128) origin.y + (vis_f128) wpts->v[idx].rel.y;
+    vis_f128 ex = (vis_f128) origin.x + (vis_f128) wp.rel.x;
+    vis_f128 ey = (vis_f128) origin.y + (vis_f128) wp.rel.y;
 
     for (size_t ix = 0; ix < 3; ++ix) {
         for (size_t iy = 0; iy < 3; ++iy) {
@@ -637,32 +645,243 @@ static void vis_world_try_shift(
                  q.y < opts.bounds.y0 || q.y > opts.bounds.y1)) {
                 continue;
             }
-            bool cpos_prev = true, cpos_next = true;
-            int new_bad =
-                (!prev_apex && !vis_world_pair_ok(origin, wp, q, &cpos_prev)) +
-                (!next_apex && !vis_world_pair_ok(origin, q, wn, &cpos_next));
-            if (new_bad >= cur_bad) continue;
-
             vis_f128 dx = (vis_f128) q.x - ex;
             vis_f128 dy = (vis_f128) q.y - ey;
-            struct vis_world_cand cand = {
-                .found = true,
-                .idx = idx,
-                .w = q,
-                .new_bad = new_bad,
-                .dup = pt_eq(q, wp) || pt_eq(q, wn),
-                .non_pos_cross = !cpos_prev || !cpos_next,
-                .err2 = dx * dx + dy * dy,
-            };
-            if (vis_world_cand_better(&cand, best)) *best = cand;
+            out->w[out->len] = q;
+            out->err2[out->len] = dx * dx + dy * dy;
+            out->len++;
         }
     }
 }
 
+static bool vis_dp_solve_chain(
+        struct pt origin,
+        const struct vis_dp_cands *cands,
+        size_t len,
+        bool has_left,
+        struct pt left_pt,
+        bool has_right,
+        struct pt right_pt,
+        vis_dp_step_arr *dp,
+        uint8_t *choices,
+        struct vis_dp_cost *out_cost)
+{
+    assert(len > 0);
+    if (cands[0].len == 0) return false;
+    arr_resize(dp, len);
+
+    for (uint8_t c = 0; c < cands[0].len; ++c) {
+        struct vis_dp_cost cost = { .err2 = cands[0].err2[c] };
+        if (has_left) vis_dp_edge_cost(origin, left_pt, cands[0].w[c], &cost);
+        if (len == 1 && has_right)
+            vis_dp_edge_cost(origin, cands[0].w[c], right_pt, &cost);
+        dp->v[0].cost[c] = cost;
+        dp->v[0].prev[c] = 0;
+    }
+
+    for (size_t t = 1; t < len; ++t) {
+        if (cands[t].len == 0) return false;
+        for (uint8_t c = 0; c < cands[t].len; ++c) {
+            bool have = false;
+            struct vis_dp_cost best = {0};
+            uint8_t best_p = 0;
+            for (uint8_t p = 0; p < cands[t - 1].len; ++p) {
+                struct vis_dp_cost cand = dp->v[t - 1].cost[p];
+                cand.err2 += cands[t].err2[c];
+                vis_dp_edge_cost(origin, cands[t - 1].w[p], cands[t].w[c], &cand);
+                if (t + 1 == len && has_right)
+                    vis_dp_edge_cost(origin, cands[t].w[c], right_pt, &cand);
+                if (!have || vis_dp_cost_lt(cand, best)) {
+                    have = true;
+                    best = cand;
+                    best_p = p;
+                }
+            }
+            dp->v[t].cost[c] = best;
+            dp->v[t].prev[c] = best_p;
+        }
+    }
+
+    uint8_t best_end = 0;
+    for (uint8_t c = 1; c < cands[len - 1].len; ++c) {
+        if (vis_dp_cost_lt(dp->v[len - 1].cost[c], dp->v[len - 1].cost[best_end]))
+            best_end = c;
+    }
+    *out_cost = dp->v[len - 1].cost[best_end];
+
+    uint8_t cur = best_end;
+    for (size_t t = len; t-- > 0; ) {
+        choices[t] = cur;
+        cur = dp->v[t].prev[cur];
+    }
+    return true;
+}
+
+static size_t vis_world_find_bad_edge(
+        const vis_world_pt_arr *wpts, bool apex_open, struct pt origin)
+{
+    for (size_t i = 0; i < wpts->len; ++i) {
+        size_t j = (i + 1 == wpts->len) ? 0 : (i + 1);
+        if (!vis_world_edge_ok(wpts, i, j, apex_open, origin)) return i;
+    }
+    return SIZE_MAX;
+}
+
+struct vis_dp_win
+{
+    size_t l;
+    size_t len;
+    size_t mod;
+    bool has_left;
+    bool has_right;
+    struct pt left;
+    struct pt right;
+    uint32_t cur_bad;
+};
+
+static struct vis_dp_win vis_world_window_bounds(
+        const vis_world_pt_arr *wpts, bool apex_open, struct pt origin, size_t b0, size_t pad)
+{
+    size_t n = wpts->len;
+    size_t m = apex_open ? (n - 1) : n;
+    struct vis_dp_win win = { .mod = m };
+
+    if (apex_open) {
+        size_t l = (b0 > pad) ? (b0 - pad) : 0;
+        size_t r = locus_min(b0 + 1 + pad, m - 1);
+        while (l > 0 && !vis_world_edge_ok(wpts, l - 1, l, true, origin)) l--;
+        while (r + 1 < m && !vis_world_edge_ok(wpts, r, r + 1, true, origin)) r++;
+        win.l = l;
+        win.len = r - l + 1;
+        win.has_left = (l > 0);
+        win.has_right = (r + 1 < m);
+        if (win.has_left) win.left = wpts->v[l - 1].w;
+        if (win.has_right) win.right = wpts->v[r + 1].w;
+    }
+    else {
+        size_t l = (b0 + m - (pad % m)) % m;
+        size_t len = locus_min(2 + 2 * pad, m);
+        while (len < m && !vis_world_edge_ok(wpts, (l + m - 1) % m, l, false, origin)) {
+            l = (l + m - 1) % m;
+            len++;
+        }
+        while (len < m &&
+               !vis_world_edge_ok(wpts, (l + len - 1) % m, (l + len) % m, false, origin)) {
+            len++;
+        }
+        win.l = l;
+        win.len = len;
+        if (len < m) {
+            win.has_left = true;
+            win.has_right = true;
+            win.left = wpts->v[(l + m - 1) % m].w;
+            win.right = wpts->v[(l + len) % m].w;
+        }
+    }
+
+    if (win.has_left && !vis_world_pair_ok(origin, win.left, wpts->v[win.l].w, nullptr))
+        win.cur_bad++;
+    for (size_t t = 0; t + 1 < win.len; ++t) {
+        size_t i = (win.l + t) % m;
+        size_t j = (win.l + t + 1) % m;
+        if (!vis_world_pair_ok(origin, wpts->v[i].w, wpts->v[j].w, nullptr))
+            win.cur_bad++;
+    }
+    if (win.has_right &&
+        !vis_world_pair_ok(origin, wpts->v[(win.l + win.len - 1) % m].w, win.right, nullptr)) {
+        win.cur_bad++;
+    }
+    if (!apex_open && win.len == m &&
+        !vis_world_pair_ok(origin, wpts->v[(win.l + m - 1) % m].w, wpts->v[win.l].w, nullptr)) {
+        win.cur_bad++;
+    }
+    return win;
+}
+
+static bool vis_dp_solve_cycle(
+        struct pt origin,
+        const vis_dp_cands_arr *cands,
+        vis_dp_step_arr *dp,
+        vis_u8_arr *choices,
+        vis_u8_arr *best_choices,
+        struct vis_dp_cost *out_cost)
+{
+    size_t len = cands->len;
+    if (cands->v[0].len == 0) return false;
+
+    bool have = false;
+    for (uint8_t c0 = 0; c0 < cands->v[0].len; ++c0) {
+        struct vis_dp_cost tail_cost = {0};
+        struct pt anchor = cands->v[0].w[c0];
+        if (!vis_dp_solve_chain(
+                    origin, cands->v + 1, len - 1, true, anchor, true, anchor,
+                    dp, choices->v + 1, &tail_cost)) {
+            return false;
+        }
+        tail_cost.err2 += cands->v[0].err2[c0];
+        choices->v[0] = c0;
+        if (!have || vis_dp_cost_lt(tail_cost, *out_cost)) {
+            have = true;
+            *out_cost = tail_cost;
+            memcpy(best_choices->v, choices->v, len);
+        }
+    }
+    return have;
+}
+
+static bool vis_world_repair_window(
+        struct pt origin,
+        struct vis_opts opts,
+        bool clamp_bounds,
+        vis_world_pt_arr *wpts,
+        bool *apex_open,
+        size_t b0,
+        size_t pad,
+        bool allow_partial,
+        vis_dp_cands_arr *cands,
+        vis_dp_step_arr *dp,
+        vis_u8_arr *choices,
+        vis_u8_arr *best_choices,
+        bool *applied)
+{
+    *applied = false;
+    struct vis_dp_win win = vis_world_window_bounds(wpts, *apex_open, origin, b0, pad);
+
+    arr_resize(cands, win.len);
+    arr_resize(choices, win.len);
+    arr_resize(best_choices, win.len);
+    for (size_t t = 0; t < win.len; ++t) {
+        vis_dp_build_cands(
+                wpts->v[(win.l + t) % win.mod], origin, opts, clamp_bounds, &cands->v[t]);
+    }
+
+    struct vis_dp_cost best_cost = {0};
+    bool ok = (!*apex_open && win.len == win.mod)
+        ? vis_dp_solve_cycle(origin, cands, dp, choices, best_choices, &best_cost)
+        : vis_dp_solve_chain(
+                origin, cands->v, win.len, win.has_left, win.left, win.has_right, win.right,
+                dp, best_choices->v, &best_cost);
+    if (!ok) return false;
+    if (best_cost.bad > 0 && (!allow_partial || best_cost.bad >= win.cur_bad))
+        return true;
+
+    for (size_t t = 0; t < win.len; ++t)
+        wpts->v[(win.l + t) % win.mod].w = cands->v[t].w[best_choices->v[t]];
+
+    size_t n = wpts->len;
+    bool pinched = *apex_open && n >= 3 && pt_eq(wpts->v[0].w, wpts->v[n - 2].w);
+    if (best_cost.dup > 0 || pinched)
+        vis_world_dedup_close(wpts, apex_open, origin);
+
+    *applied = true;
+    return true;
+}
+
 // Restores the CW star-shaped invariant in world coordinates after 0.5-ULP
 // rounding on origin + rel shifts vertices across origin-collinear rays or
-// creates backward edges. Minimizes 113-bit quantization error over 1-ULP grid
-// neighbors so only the rounding-perturbed endpoint adjusts.
+// creates backward edges. Solves expanding-window Viterbi DP over 1-ULP grid
+// neighbors (minimizing bad edges, duplicates, collinear steps, and 113-bit
+// quantization error).
 static bool vis_world_repair(
         struct pt origin,
         struct vis_opts opts,
@@ -670,30 +889,32 @@ static bool vis_world_repair(
         vis_world_pt_arr *wpts,
         bool *apex_open)
 {
-    size_t max_steps = 4 * wpts->len + 16;
-    for (size_t step = 0; step < max_steps; ++step) {
-        size_t n = wpts->len;
-        struct vis_world_cand best = {0};
-        for (size_t i = 0; i < n; ++i)
-            vis_world_try_shift(wpts, i, *apex_open, origin, opts, clamp_bounds, &best);
-        if (!best.found) break;
+    static constexpr size_t pads[] = { 0, 1, 2, 4, 8, 16 };
+    locus_cleanup(arr_cleanup) vis_dp_cands_arr cands = {0};
+    locus_cleanup(arr_cleanup) vis_dp_step_arr dp = {0};
+    locus_cleanup(arr_cleanup) vis_u8_arr choices = {0};
+    locus_cleanup(arr_cleanup) vis_u8_arr best_choices = {0};
 
-        wpts->v[best.idx].w = best.w;
-        size_t prev_i = (best.idx == 0) ? (n - 1) : (best.idx - 1);
-        size_t next_i = (best.idx + 1 == n) ? 0 : (best.idx + 1);
-        bool pinched = *apex_open && n >= 3 &&
-                pt_eq(wpts->v[0].w, wpts->v[n - 2].w);
-        if (pinched || pt_eq(best.w, wpts->v[prev_i].w) || pt_eq(best.w, wpts->v[next_i].w)) {
-            vis_world_dedup_close(wpts, apex_open, origin);
-            if (wpts->len < 3) return false;
+    size_t max_iters = 2 * wpts->len + 16;
+    for (size_t iter = 0; iter < max_iters; ++iter) {
+        if (wpts->len < 3) return false;
+        size_t b0 = vis_world_find_bad_edge(wpts, *apex_open, origin);
+        if (b0 == SIZE_MAX) return true;
+
+        bool applied = false;
+        for (size_t pi = 0; pi < array_len(pads); ++pi) {
+            bool allow_partial = (pi + 1 == array_len(pads));
+            if (!vis_world_repair_window(
+                        origin, opts, clamp_bounds, wpts, apex_open, b0, pads[pi],
+                        allow_partial, &cands, &dp, &choices, &best_choices, &applied)) {
+                return false;
+            }
+            if (applied) break;
         }
+        if (!applied) return false;
     }
 
-    for (size_t i = 0; i < wpts->len; ++i) {
-        size_t j = (i + 1 == wpts->len) ? 0 : (i + 1);
-        if (!vis_world_edge_ok(wpts, i, j, *apex_open, origin)) return false;
-    }
-    return true;
+    return vis_world_find_bad_edge(wpts, *apex_open, origin) == SIZE_MAX;
 }
 
 static bool vis_ring_world_valid(const pt_arr *pts, bool apex_open, struct pt origin)

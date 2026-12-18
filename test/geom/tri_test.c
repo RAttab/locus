@@ -88,6 +88,30 @@ static void tri_check_valid_mesh(
     test_scope_pop();
 }
 
+static size_t tri_mesh_hits(const struct mesh *mesh, struct pt q)
+{
+    size_t hits = 0;
+    for (size_t i = 0; i + 2 < mesh->elems.len; i += 3) {
+        struct pt a = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i]]);
+        struct pt b = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 1]]);
+        struct pt c = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 2]]);
+        struct bbox bb = bbox_expand(bbox_expand(bbox_from_pt(a), b), c);
+        if (!bbox_contains(bb, q)) continue;
+        if (pt_orient(a, b, c) >= 0.0) {
+            if (pt_orient(a, b, q) >= 0.0 &&
+                pt_orient(b, c, q) >= 0.0 &&
+                pt_orient(c, a, q) >= 0.0)
+                hits++;
+        }
+        else if (pt_orient(a, c, q) >= 0.0 &&
+                 pt_orient(c, b, q) >= 0.0 &&
+                 pt_orient(b, a, q) >= 0.0) {
+            hits++;
+        }
+    }
+    return hits;
+}
+
 
 // -----------------------------------------------------------------------------
 // convex, pentagram guard, & concave
@@ -1088,6 +1112,136 @@ static void t_tri_precision_and_bridging_regression(void)
 }
 
 
+static void tri_check_edge_no_t_junction(
+        const struct poly *p, size_t tri_idx, size_t edge_idx,
+        struct pt u, struct pt w, double edge_eps)
+{
+    for (size_t v = 0; v < p->verts.len; ++v) {
+        struct pt vp = p->verts.v[v];
+        if (pt_eq(vp, u) || pt_eq(vp, w)) continue;
+        expect_gt_f(geom_test_pt_seg_dist(vp, u, w), edge_eps,
+                "T-junction tri %zu edge %zu through vert %zu",
+                tri_idx, edge_idx, v);
+    }
+}
+
+static void tri_check_pinned_convex_case(
+        struct test_loc loc,
+        const struct poly *p,
+        struct pt query,
+        size_t exp_hits,
+        double area_eps)
+{
+    test_scope_push(loc, "rings=%zu verts=%zu", p->rings.len, p->verts.len);
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    if (expect(poly_triangulate(p, &mesh))) {
+        tri_check_valid_mesh(loc, p, &mesh, true, area_eps, true);
+
+        double cscale = fmax(1.0, bbox_max_abs(poly_bounds(p)));
+        double edge_eps = 128.0 * DBL_EPSILON * cscale;
+        for (size_t i = 0; i + 2 < mesh.elems.len; i += 3) {
+            struct pt a = mesh_vert_pt(mesh.verts.v[mesh.elems.v[i]]);
+            struct pt b = mesh_vert_pt(mesh.verts.v[mesh.elems.v[i + 1]]);
+            struct pt c = mesh_vert_pt(mesh.verts.v[mesh.elems.v[i + 2]]);
+            expect_gt_f(pt_orient(a, b, c), 0.0, "degenerate tri %zu", i / 3);
+            tri_check_edge_no_t_junction(p, i / 3, 0, a, b, edge_eps);
+            tri_check_edge_no_t_junction(p, i / 3, 1, b, c, edge_eps);
+            tri_check_edge_no_t_junction(p, i / 3, 2, c, a, edge_eps);
+        }
+        expect_eq_f(tri_mesh_hits(&mesh, query), exp_hits,
+                "q=(%g,%g)", query.x, query.y);
+    }
+    test_scope_pop();
+}
+
+// AFL++ regression (tri_fuzz id:000000): convex rings carrying pinned
+// collinear (or 1-ULP near-collinear) shared vertices must bypass the
+// vertex-0 triangle fan so they neither emit zero-area degenerate triangles
+// nor skip pinned vertices with T-junction edges.
+static void t_tri_pinned_collinear_convex(void)
+{
+    // 1. Minimized AFL++ case: outer ring 0 touches outer ring 1 at (319.608, 319.608),
+    //    pinning a collinear midpoint along ring 1's diagonal edge (x == y).
+    {
+        static const struct pt r0[] = {
+            { -402.0, -277.0 },
+            { -400.0, -402.0 },
+            { 319.60784292221069, 319.60784292221069 },
+        };
+        static const struct pt r1[] = {
+            { -3.0040740966796875e-05, -3.0040740966796875e-05 },
+            { 0.30530691146850586, -0.9240117073059082 },
+            { 500.0, 500.0 },
+            { 319.60784292221069, 319.60784292221069 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, r0, array_len(r0), poly_ring_outer);
+        poly_add_ring(&p, r1, array_len(r1), poly_ring_outer);
+        tri_check_pinned_convex_case(test_loc_here(), &p,
+                make_pt(-383.93752098083496, -383.93752098083496), 1U, 1e-4);
+    }
+
+    // 2. Pinned collinear midpoint at index 1 adjacent to fan apex v[0].
+    {
+        static const struct pt sq[] = {
+            { 0.0, 0.0 }, { 50.0, 0.0 }, { 100.0, 0.0 },
+            { 100.0, 100.0 }, { 0.0, 100.0 },
+        };
+        static const struct pt cap[] = {
+            { 30.0, -40.0 }, { 70.0, -40.0 }, { 50.0, 0.0 },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, sq, array_len(sq), poly_ring_outer);
+        poly_add_ring(&p, cap, array_len(cap), poly_ring_outer);
+        tri_check_pinned_convex_case(test_loc_here(), &p,
+                make_pt(200.0, 0.0), 0U, 1e-7);
+    }
+
+    // 3. Triangle with pinned midpoints on all three edges (no single fan apex
+    //    can triangulate without emitting zero-area triangles).
+    {
+        static const struct pt tri[] = {
+            { 0.0, 0.0 }, { 50.0, 0.0 }, { 100.0, 0.0 },
+            { 50.0, 50.0 }, { 0.0, 100.0 }, { 0.0, 50.0 },
+        };
+        static const struct pt c0[] = { { 40.0, -30.0 }, { 60.0, -30.0 }, { 50.0, 0.0 } };
+        static const struct pt c1[] = { { 80.0, 40.0 }, { 70.0, 60.0 }, { 50.0, 50.0 } };
+        static const struct pt c2[] = { { -30.0, 40.0 }, { 0.0, 50.0 }, { -30.0, 60.0 } };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, tri, array_len(tri), poly_ring_outer);
+        poly_add_ring(&p, c0, array_len(c0), poly_ring_outer);
+        poly_add_ring(&p, c1, array_len(c1), poly_ring_outer);
+        poly_add_ring(&p, c2, array_len(c2), poly_ring_outer);
+        tri_check_pinned_convex_case(test_loc_here(), &p,
+                make_pt(10.0, 10.0), 1U, 1e-7);
+    }
+
+    // 4. 1-ULP outward-perturbed pinned vertex on ring 1's diagonal edge:
+    //    tri_is_collinear() rejects the fast-path so earcut splits cleanly
+    //    instead of forming a sub-ULP sliver along the diagonal.
+    {
+        double pinch_x = 319.60784292221069;
+        double pinch_y = nextafter(pinch_x, INFINITY);
+        struct pt r0[] = {
+            { -402.0, -277.0 },
+            { -400.0, -402.0 },
+            { pinch_x, pinch_y },
+        };
+        struct pt r1[] = {
+            { -3.0040740966796875e-05, -3.0040740966796875e-05 },
+            { 0.30530691146850586, -0.9240117073059082 },
+            { 500.0, 500.0 },
+            { pinch_x, pinch_y },
+        };
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_ring(&p, r0, array_len(r0), poly_ring_outer);
+        poly_add_ring(&p, r1, array_len(r1), poly_ring_outer);
+        tri_check_pinned_convex_case(test_loc_here(), &p,
+                make_pt(-383.93752098083496, -383.93752098083496), 1U, 1e-4);
+    }
+}
+
+
 // -----------------------------------------------------------------------------
 // fuzz
 // -----------------------------------------------------------------------------
@@ -1115,28 +1269,6 @@ static bool tri_fuzz_near_edge(
     return false;
 }
 
-static size_t tri_fuzz_tri_hits(const struct mesh *mesh, struct pt q)
-{
-    size_t hits = 0;
-    for (size_t i = 0; i + 2 < mesh->elems.len; i += 3) {
-        struct pt a = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i]]);
-        struct pt b = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 1]]);
-        struct pt c = mesh_vert_pt(mesh->verts.v[mesh->elems.v[i + 2]]);
-        if (pt_orient(a, b, c) >= 0.0) {
-            if (pt_orient(a, b, q) >= 0.0 &&
-                pt_orient(b, c, q) >= 0.0 &&
-                pt_orient(c, a, q) >= 0.0)
-                hits++;
-        }
-        else if (pt_orient(a, c, q) >= 0.0 &&
-                 pt_orient(c, b, q) >= 0.0 &&
-                 pt_orient(b, a, q) >= 0.0) {
-            hits++;
-        }
-    }
-    return hits;
-}
-
 static void tri_fuzz_check_coverage_and_uv(
         struct test_loc loc, struct test_fuzz *fz,
         const struct poly *poly, struct mesh *mesh)
@@ -1161,7 +1293,7 @@ static void tri_fuzz_check_coverage_and_uv(
         if (tri_fuzz_near_edge(poly, mesh, q, eps)) continue;
 
         size_t exp_hits = poly_contains(poly, q) ? 1U : 0U;
-        size_t got_hits = tri_fuzz_tri_hits(mesh, q);
+        size_t got_hits = tri_mesh_hits(mesh, q);
         expect_eq_f(got_hits, exp_hits, "q=(%g,%g) poly_contains=%zu",
                 q.x, q.y, exp_hits);
     }
@@ -1407,5 +1539,6 @@ static const struct test_case tri_tests[] = {
     test_case(tri_large_morton),
     test_case(tri_degenerates_and_recovery),
     test_case(tri_precision_and_bridging_regression),
+    test_case(tri_pinned_collinear_convex),
     test_fuzz_case(tri_fuzz),
 };

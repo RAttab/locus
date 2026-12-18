@@ -248,15 +248,16 @@ static bool tri_sanitize_rings(
 // helpers: convex fast-path
 // -----------------------------------------------------------------------------
 
-// O(n) simple convex fast-path test in Y-down: every turn must be CW (>= 0,
-// with >= 3 strict corners) and edge Y directions may reverse at most twice.
+// O(n) simple convex fast-path test in Y-down: every turn must be strictly CW
+// (> 0 and non-collinear so pinned edge-touch points fall through to earcut
+// instead of creating T-junctions or zero-area fan triangles), every fan
+// triangle must keep orient > 0, and edge Y directions may reverse at most twice.
 // The Y-monotone reversal check rejects self-intersecting star polygons (e.g. a
 // CW pentagram has all turns > 0 yet winds 4*pi with > 2 Y reversals).
 static bool tri_is_simple_convex(const struct tri_pt *pts, uint32_t n)
 {
     if (n < 3) return false;
 
-    uint32_t strict_pos = 0;
     uint32_t first_nz = tri_nil;
 
     for (uint32_t i = 0; i < n; ++i) {
@@ -264,13 +265,13 @@ static bool tri_is_simple_convex(const struct tri_pt *pts, uint32_t n)
         struct pt b = pts[i].norm;
         struct pt c = pts[(i + 1) % n].norm;
         double o = tri_turn_orient(a, b, c);
-        if (o < 0.0) return false;
-        if (o > 0.0) strict_pos++;
+        if (o <= 0.0 || tri_is_collinear(a, b, c)) return false;
+        if (i >= 2 && tri_orient(pts[0].norm, a, b) <= 0.0) return false;
 
         if (first_nz == tri_nil && pts[(i + 1) % n].norm.y != pts[i].norm.y)
             first_nz = i;
     }
-    if (strict_pos < 3 || first_nz == tri_nil) return false;
+    if (first_nz == tri_nil) return false;
 
     int prev_dir = (pts[(first_nz + 1) % n].norm.y > pts[first_nz].norm.y) ? 1 : -1;
     uint32_t reversals = 0;
