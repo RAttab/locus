@@ -212,13 +212,22 @@ static void editor_tool_panel_event(void *state)
     }
 }
 
+static bool editor_tool_has_prefix(struct str elem)
+{
+    for (size_t i = 0; i < array_len(editor_tool_prefixes); ++i) {
+        if (str_starts_with(elem, editor_tool_prefixes[i]))
+            return true;
+    }
+    return false;
+}
+
 static struct rect editor_tool_panel_elem(void *state, struct str elem)
 {
     struct editor_tool_panel *tl = state;
     enum session_tool active = session_tool();
     enum session_tool sub = editor_tool_panel_sub(tl);
 
-    if (!str_has_char(elem, '.')) {
+    if (!editor_tool_has_prefix(elem)) {
         struct rect r = editor_tool_panel_lookup_prefixed(&tl->panel->layout, active, elem);
         if (!rect_is_nil(r)) return r;
         if (sub != session_tool_select) {

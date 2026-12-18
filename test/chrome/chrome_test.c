@@ -838,6 +838,123 @@ static void t_chrome_modal_popup_overlay_and_reset(void)
     chrome_test_end();
 }
 
+static void chrome_test_click_tool_color(
+        struct test_loc loc,
+        enum session_tool tool,
+        const char *swatch_id,
+        const char *unprefixed_pop,
+        const char *prefixed_pop,
+        struct rect rail_r,
+        struct rect st_r)
+{
+    test_scope_push(loc, "tool=%d swatch=%s", tool, swatch_id);
+    if (session_tool() != tool || chrome_slot(chrome_slot_left) != chrome_view_tool)
+        chrome_workspace_set_tool(tool, true);
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
+    chrome_fuzz_check_focus_and_overlays(loc, rail_r, st_r, rect_nil());
+
+    chrome_test_click_elem(loc, chrome_view_tool, swatch_id);
+    struct rect pop_u = chrome_elem_rect(chrome_view_tool, make_str_cstr(unprefixed_pop));
+    struct rect pop_p = chrome_elem_rect(chrome_view_tool, make_str_cstr(prefixed_pop));
+    expect(ui_color_is_open(nullptr));
+    expect(!rect_is_nil(pop_u));
+    expect(rect_eq(pop_u, ui_color_popover_rect()));
+    expect(rect_eq(pop_u, pop_p));
+    chrome_fuzz_check_focus_and_overlays(loc, rail_r, st_r, rect_nil());
+
+    chrome_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_color_is_open(nullptr));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, make_str_cstr(unprefixed_pop))));
+    chrome_fuzz_check_focus_and_overlays(loc, rail_r, st_r, rect_nil());
+    test_scope_pop();
+}
+
+static void t_chrome_color_popover_modal_and_tool_elem(void)
+{
+    chrome_ws_test_begin_rect(make_rect(0, 0, 640, 400));
+    engine_step();
+
+    struct rect rail_r = chrome_elem_rect(chrome_view_rail, str_lit("panel"));
+    struct rect st_r = chrome_elem_rect(chrome_view_status, str_lit("panel"));
+
+    // Exact prefs + highlight tint popover stacking over modal at 640x400 (chrome_fuzz repro).
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
+    engine_step();
+    chrome_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, rect_nil());
+
+    chrome_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_hi_tint.swatch");
+    struct rect pop = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_hi_tint.popover"));
+    expect(!rect_is_nil(pop));
+    expect(rect_eq(pop, ui_color_popover_rect()));
+    expect(ui_overlay_has_modal());
+    expect_eq(ui_overlay_count(), 2U);
+    expect(ui_overlay_blocks_panel(ui_focus_panel()));
+    chrome_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, rect_nil());
+
+    // Clicking hex input inside the color popover focuses popover input, edits tint, and restores modal on Escape.
+    const struct ui_color_style *cs = &ui_st.color;
+    unit row_y = pop.y + cs->pop_pad.h + cs->pop_sv_h + ui_gap_md
+        + cs->pop_bar_h + ui_gap_md + cs->pop_bar_h + ui_gap_md;
+    unit hex_x = pop.x + cs->pop_pad.w + cs->swatch_sz + ui_gap_md + 20;
+    ev_inject_mouse(make_pos(hex_x, row_y + cs->swatch_sz / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(ui_focus_is_text_input());
+    chrome_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, rect_nil());
+
+    chrome_test_press_key('a', ev_mods_ctrl);
+    static constexpr char hex_str[] = "#11223344";
+    for (size_t i = 0; i < sizeof(hex_str) - 1; ++i)
+        ev_inject_text((uint32_t) (unsigned char) hex_str[i]);
+    engine_step();
+    chrome_test_press_key(ev_key_return, ev_mods_nil);
+    chrome_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, rect_nil());
+
+    chrome_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_color_is_open(nullptr));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_hi_tint.popover"))));
+    expect(ui_overlay_has_modal());
+    expect_eq(ui_overlay_count(), 1U);
+    expect(!ui_overlay_blocks_panel(ui_focus_panel()));
+    chrome_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, rect_nil());
+
+    chrome_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
+    expect(!ui_overlay_active());
+    expect(rgba_eq(session_highlight_tint(), make_rgba(0x11, 0x22, 0x33, 0x44)));
+
+    // Unprefixed tool color .swatch / .popover lookup resolves for active tool subtrees.
+    engine_test_resize(make_rect(0, 0, 1280, 800));
+    engine_step();
+    rail_r = chrome_elem_rect(chrome_view_rail, str_lit("panel"));
+    st_r = chrome_elem_rect(chrome_view_status, str_lit("panel"));
+    chrome_test_click_tool_color(
+            test_loc_here(), session_tool_path, "tint.swatch",
+            "tint.popover", "path.tint.popover", rail_r, st_r);
+    chrome_test_click_tool_color(
+            test_loc_here(), session_tool_wall, "tint.swatch",
+            "tint.popover", "wall.tint.popover", rail_r, st_r);
+
+    chrome_workspace_set_tool(session_tool_portal, true);
+    engine_step();
+    chrome_test_click_elem(test_loc_here(), chrome_view_tool, "light");
+    struct rect menu_r = chrome_elem_rect(chrome_view_tool, str_lit("menu"));
+    require(!rect_is_nil(menu_r));
+    ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, menu_r.y + (menu_r.h * 5) / 6), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("window_tint.swatch"))));
+    chrome_test_click_tool_color(
+            test_loc_here(), session_tool_portal, "window_tint.swatch",
+            "window_tint.popover", "portal.window_tint.popover", rail_r, st_r);
+
+    chrome_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -1298,6 +1415,10 @@ static void chrome_fuzz_check_focus_and_overlays(
     struct rect cp_r = chrome_elem_rect(chrome_view_showcase, str_lit("color.popover"));
     struct rect map_cp_r = chrome_elem_rect(chrome_view_map, str_lit("map_grid_color.popover"));
     struct rect scn_cp_r = chrome_elem_rect(chrome_view_scene, str_lit("scene_lvl_bg_tint.popover"));
+    struct rect pr_cp_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_hi_tint.popover"));
+    struct rect tl_cp_r = chrome_elem_rect(chrome_view_tool, str_lit("tint.popover"));
+    struct rect tl_lcp_r = chrome_elem_rect(chrome_view_tool, str_lit("light_tint.popover"));
+    struct rect tl_wcp_r = chrome_elem_rect(chrome_view_tool, str_lit("window_tint.popover"));
 
     bool any_menu =
         !rect_is_nil(chrome_elem_rect(chrome_view_showcase, str_lit("file_dialog.menu"))) ||
@@ -1307,7 +1428,9 @@ static void chrome_fuzz_check_focus_and_overlays(
 
     bool any_popup = any_menu ||
         !rect_is_nil(st_lvl_r) || !rect_is_nil(st_lay_r) ||
-        !rect_is_nil(cp_r) || !rect_is_nil(map_cp_r) || !rect_is_nil(scn_cp_r);
+        !rect_is_nil(cp_r) || !rect_is_nil(map_cp_r) || !rect_is_nil(scn_cp_r) ||
+        !rect_is_nil(pr_cp_r) || !rect_is_nil(tl_cp_r) ||
+        !rect_is_nil(tl_lcp_r) || !rect_is_nil(tl_wcp_r);
 
     if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r) ||
         !rect_is_nil(nm_modal_r) || !rect_is_nil(pr_modal_r) ||
@@ -1316,29 +1439,35 @@ static void chrome_fuzz_check_focus_and_overlays(
         expect(ui_overlay_active());
     }
     expect_eq(ui_overlay_active(), (bool) (ui_overlay_has_modal() || any_popup));
+    if (ui_color_is_open(nullptr) || ui_menu_is_open(nullptr))
+        expect(any_popup);
 
     const struct ui_panel *fp = ui_focus_panel();
     if (ui_overlay_has_modal()) expect_not_null(fp);
     if (fp) {
-        expect_ne(fp->kind, ui_panel_menu);
+        bool popup_focus = (fp->kind == ui_panel_menu) && !ui_overlay_blocks_panel(fp) &&
+            (ui_color_is_open(nullptr) || ui_menu_is_open(nullptr));
+        if (!popup_focus) expect_ne(fp->kind, ui_panel_menu);
         if (!ui_overlay_active())
             expect(!ui_overlay_blocks_panel(fp));
         if (ui_overlay_has_modal()) {
             if (any_popup) {
                 expect_ge(ui_overlay_count(), 2U);
-                expect(ui_overlay_blocks_panel(fp));
+                if (!popup_focus) expect(ui_overlay_blocks_panel(fp));
             }
             else {
                 expect(!ui_overlay_blocks_panel(fp));
             }
-            expect((!rect_is_nil(modal_r) && rect_eq(fp->w.r, modal_r)) ||
-                   (!rect_is_nil(fd_r) && rect_eq(fp->w.r, fd_r)) ||
-                   (!rect_is_nil(sc_modal_r) && rect_eq(fp->w.r, sc_modal_r)) ||
-                   (!rect_is_nil(nm_modal_r) && rect_eq(fp->w.r, nm_modal_r)) ||
-                   (!rect_is_nil(pr_modal_r) && rect_eq(fp->w.r, pr_modal_r)) ||
-                   (!rect_is_nil(ax_tags_r) && rect_eq(fp->w.r, ax_tags_r)) ||
-                   (!rect_is_nil(ax_libs_r) && rect_eq(fp->w.r, ax_libs_r)) ||
-                   (!rect_is_nil(ax_fd_r) && rect_eq(fp->w.r, ax_fd_r)));
+            if (!popup_focus) {
+                expect((!rect_is_nil(modal_r) && rect_eq(fp->w.r, modal_r)) ||
+                       (!rect_is_nil(fd_r) && rect_eq(fp->w.r, fd_r)) ||
+                       (!rect_is_nil(sc_modal_r) && rect_eq(fp->w.r, sc_modal_r)) ||
+                       (!rect_is_nil(nm_modal_r) && rect_eq(fp->w.r, nm_modal_r)) ||
+                       (!rect_is_nil(pr_modal_r) && rect_eq(fp->w.r, pr_modal_r)) ||
+                       (!rect_is_nil(ax_tags_r) && rect_eq(fp->w.r, ax_tags_r)) ||
+                       (!rect_is_nil(ax_libs_r) && rect_eq(fp->w.r, ax_libs_r)) ||
+                       (!rect_is_nil(ax_fd_r) && rect_eq(fp->w.r, ax_fd_r)));
+            }
         }
     }
 
@@ -1625,5 +1754,6 @@ static const struct test_case chrome_tests[] = {
     test_case(chrome_side_dock_reserves_back_width),
     test_case(chrome_outside_right_click_dismisses_menu),
     test_case(chrome_modal_popup_overlay_and_reset),
+    test_case(chrome_color_popover_modal_and_tool_elem),
     test_fuzz_case(chrome_fuzz),
 };

@@ -606,6 +606,7 @@ struct editor_test_tool_spy
     enum engine_cursor cursor;
     struct ui_button btn;
     struct ui_label custom_lbl;
+    struct ui_color tint;
 };
 
 static struct editor_test_tool_spy *editor_spy_wall = nullptr;
@@ -618,6 +619,7 @@ static void *editor_spy_init(enum session_tool tool)
     s->init_cnt = 1;
     s->btn = ui_button(.text = "Spy Action", .id = "spy_btn");
     s->custom_lbl = ui_label(.str = ui_str_c("Custom"), .id = "custom_lbl");
+    s->tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "tint");
     if (tool == session_tool_wall) editor_spy_wall = s;
     else if (tool == session_tool_area) editor_spy_area = s;
     return s;
@@ -630,6 +632,7 @@ static void editor_spy_free(void *state)
     s->free_cnt++;
     ui_button_free(&s->btn);
     ui_label_free(&s->custom_lbl);
+    ui_color_free(&s->tint);
     if (editor_spy_wall == s) editor_spy_wall = nullptr;
     if (editor_spy_area == s) editor_spy_area = nullptr;
     mem_free(s);
@@ -652,6 +655,7 @@ static void editor_spy_build(void *state, struct ui_layout_tree *, struct ui_pan
     ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
         ui_item(&s->btn);
         ui_item(&s->custom_lbl);
+        ui_item(&s->tint);
     }
 }
 
@@ -667,6 +671,7 @@ static void editor_spy_panel_event(void *state)
     struct editor_test_tool_spy *s = state;
     s->panel_event_cnt++;
     if (ui_button_event(&s->btn)) s->btn_clicks++;
+    (void) ui_color_event(&s->tint);
 }
 
 static struct rect editor_spy_panel_elem(void *state, struct str elem)
@@ -822,6 +827,27 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("spy_btn"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.spy_btn"))));
+    expect(rect_eq(
+            chrome_elem_rect(chrome_view_tool, str_lit("tint.swatch")),
+            chrome_elem_rect(chrome_view_tool, str_lit("wall.tint.swatch"))));
+
+    // Unprefixed .swatch / .popover lookup works on tool color pickers.
+    struct pos sw_pos = {0};
+    require(chrome_elem_pos(chrome_view_tool, str_lit("tint.swatch"), &sw_pos));
+    ev_inject_mouse(sw_pos, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(ui_color_is_open(&editor_spy_wall->tint));
+    expect(rect_eq(
+            chrome_elem_rect(chrome_view_tool, str_lit("tint.popover")),
+            ui_color_popover_rect()));
+    expect(rect_eq(
+            chrome_elem_rect(chrome_view_tool, str_lit("wall.tint.popover")),
+            ui_color_popover_rect()));
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_color_is_open(nullptr));
 
     // Tool-provided custom cursor in canvas_event is preserved on unoccluded canvas.
     struct rect ed_canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
