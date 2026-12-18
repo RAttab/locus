@@ -1288,6 +1288,49 @@ static void t_path_extrude_taper_triangle(void)
         expect_eq(mesh.verts.len, 0U);
         expect_eq(mesh.elems.len, 0U);
     }
+
+    // Short 2-point segments with dual triangle tapers (AFL Signature 3):
+    // asymmetric overlap and sub-2*dup_eps segments must retain peak width & positive area.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(100000.0, 0.0));
+        path_push(&p, make_pt(100000.0, 1e-6));
+
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 76.0, .cap = path_cap_round,
+            .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 38.0 },
+            .end = { .style = path_end_triangle, .mode = path_taper_last_seg },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_gt(mesh.verts.len, 4U);
+        expect_near(path_signed_area(&mesh), 0.5 * 1e-6 * 76.0, 1e-10);
+
+        // Segment shorter than 2 * dup_eps (6.19e-12 vs dup_eps = 4.02e-12) splits at midpoint.
+        path_clear(&p);
+        path_push(&p, make_pt(-460.78431372549022, -460.78431372548403));
+        path_push(&p, make_pt(-460.78431372549022, -460.78431372549022));
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 4.0, .join = path_join_round, .cap = path_cap_round,
+            .start = { .style = path_end_triangle, .mode = path_taper_last_seg },
+            .end = { .style = path_end_triangle, .mode = path_taper_last_seg },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_gt(mesh.verts.len, 4U);
+        expect_gt(path_signed_area(&mesh), 0.0);
+
+        // Non-overlapping sub-dup_eps dual tapers preserve full interior peak instead of collapsing.
+        path_clear(&p);
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(10.0, 0.0));
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 1.0,
+            .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 1e-14 },
+            .end = { .style = path_end_triangle, .mode = path_taper_len, .len = 1e-14 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_gt(mesh.verts.len, 4U);
+        expect_near(path_signed_area(&mesh), 10.0, 1e-9);
+    }
 }
 
 

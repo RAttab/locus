@@ -86,6 +86,11 @@ static void mcurve_check_flat_invariants(
         expect_ge(f->edge_t0.v[e], 0.0);
         expect_le(f->edge_t0.v[e], f->edge_t1.v[e]);
         expect_le(f->edge_t1.v[e], 1.0);
+        bool same_seg = (e > 0 && f->edge_seg.v[e] == f->edge_seg.v[e - 1]);
+        if (!same_seg) expect_near(f->edge_t0.v[e], 0.0, 0.0);
+        else expect_near(f->edge_t0.v[e], f->edge_t1.v[e - 1], 0.0);
+        if (e + 1 == f->edge_seg.len || f->edge_seg.v[e + 1] != f->edge_seg.v[e])
+            expect_near(f->edge_t1.v[e], 1.0, 0.0);
     }
 
     for (size_t s = 0; s < seg_count; ++s) {
@@ -120,11 +125,30 @@ static void mcurve_check_roundtrip(
         expect_near(pt_len(samp.tan), 1.0, 1e-9);
     expect_near(samp.arc_s, s, 1e-12);
 
-    if (f->seg_s1.v[seg_ix] > f->seg_s0.v[seg_ix] + 1e-9) {
+    double seg_len = f->seg_s1.v[seg_ix] - f->seg_s0.v[seg_ix];
+    double s_ulp = DBL_EPSILON * locus_max(1.0, fabs(f->seg_s1.v[seg_ix]));
+    if (seg_len > fmax(1e-9, 16.0 * s_ulp)) {
         double bt = locus_bound(seg_t, 0.0, 1.0);
         if (bt > 0.0 && bt < 1.0) {
-            expect_eq(samp.seg_ix, seg_ix);
-            expect_near(samp.seg_t, bt, 1e-7);
+            if (fmin(bt, 1.0 - bt) * seg_len > 4.0 * s_ulp) {
+                expect_eq(samp.seg_ix, seg_ix);
+                // seg_to_arc -> eval_arc passes a single cumulative double s, so
+                // an edge of arc length edge_ds and span edge_dt incurs up to
+                // 0.5 * ulp(s) * (edge_dt / edge_ds) quantization error.
+                double edge_ds = seg_len;
+                double edge_dt = 1.0;
+                for (size_t e = 0; e < f->edge_seg.len; ++e) {
+                    if (f->edge_seg.v[e] == seg_ix && bt <= f->edge_t1.v[e]) {
+                        edge_ds = f->arc_s.v[e + 1] - f->arc_s.v[e];
+                        edge_dt = f->edge_t1.v[e] - f->edge_t0.v[e];
+                        break;
+                    }
+                }
+                double t_eps = (edge_ds > 0.0)
+                    ? (1e-7 + 4.0 * s_ulp * (edge_dt / edge_ds))
+                    : (1e-7 + edge_dt);
+                expect_near(samp.seg_t, bt, t_eps);
+            }
         }
         else if (bt == 0.0) {
             expect((samp.seg_ix == seg_ix && fabs(samp.seg_t) <= 1e-9) ||
@@ -435,6 +459,38 @@ static void t_map_curve_fillets(void)
         c.pts.v[1].fillet = 2.0;
         expect(!map_curve_fillet_max(&c, 1, nullptr, nullptr));
     }
+
+    // Closed triangle with collapsed leading fillet subspan (d <= 1e-12) still
+    // emits contiguous [0.0, 1.0] edge_t0/t1 on seg 2 and seg 0 (AFL Signature 1).
+    {
+        static const struct pt tri[] = {
+            { -139.91068221840101, -172.12962259309342 },
+            { -139.91068221957713, -172.12962259309339 },
+            { -139.91068222713216, -172.12962259309342 },
+        };
+        locus_cleanup(map_curve_free) struct map_curve c = mcurve_make_poly(tri, 3, true);
+        map_curve_set_fillet(&c, 2, 23.0);
+
+        locus_cleanup(map_curve_flat_free) struct map_curve_flat f = {0};
+        require(map_curve_flatten(&c, 0.05, &f));
+        mcurve_check_flat_invariants(test_loc_here(), &c, &f);
+        mcurve_check_roundtrip(test_loc_here(), &f, 0, 0.5);
+        mcurve_check_roundtrip(test_loc_here(), &f, 2, 0.25);
+
+        // Leading vertex-0 fillet collapsing to <= 1e-12 must start seg 0 at t0 = 0.0.
+        static const struct pt loop0[] = {
+            { -184.31372549019608, -184.31372548824734 },
+            { -184.31372549019608, -184.31372566190868 },
+            { -184.31372549019608, -184.31372549019608 },
+            { -184.31372549019628, -184.31372558698058 },
+        };
+        locus_cleanup(map_curve_free) struct map_curve c0 = mcurve_make_poly(loop0, 4, true);
+        map_curve_set_fillet(&c0, 0, 7.5);
+        map_curve_set_fillet(&c0, 1, 3.1);
+        require(map_curve_flatten(&c0, 0.05, &f));
+        mcurve_check_flat_invariants(test_loc_here(), &c0, &f);
+        mcurve_check_roundtrip(test_loc_here(), &f, 0, 0.5);
+    }
 }
 
 
@@ -492,6 +548,26 @@ static void t_map_curve_queries(void)
     expect_near(hit.arc_s, 0.0, 0.0);
     expect(map_curve_eval_arc(&f, f.total_len + 100.0, &hit));
     expect_near(hit.arc_s, f.total_len, 1e-12);
+
+    // Long arc prefix followed by a tiny trailing segment (AFL Signature 2):
+    // single-double arc_s quantization induces O(ulp(s) / ds), handled cleanly.
+    {
+        static const struct pt long_short[] = {
+            { -48.926208167140992, -149.12097436405332 },
+            { -25.778260166801537, -24.018297790227429 },
+            { 191.91620840254987, -101.28086460528107 },
+            { 222.88287921984616, 25.365834249628342 },
+            { -200.0, -199.9999999500171 },
+            { -200.0, -200.0 },
+        };
+        locus_cleanup(map_curve_free) struct map_curve ls =
+            mcurve_make_poly(long_short, array_len(long_short), false);
+        locus_cleanup(map_curve_flat_free) struct map_curve_flat lf = {0};
+        require(map_curve_flatten(&ls, 0.05, &lf));
+        mcurve_check_flat_invariants(test_loc_here(), &ls, &lf);
+        mcurve_check_roundtrip(test_loc_here(), &lf, 0, 0.5);
+        mcurve_check_roundtrip(test_loc_here(), &lf, 4, 0.25);
+    }
 }
 
 

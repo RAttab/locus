@@ -751,6 +751,18 @@ static void path_taper_split_pts(
         s_acc = s_next;
     }
 
+    if (clean->len == 2 && split.len == 2 && len_s > 0.0 && len_e > 0.0) {
+        struct pt a = clean->v[0];
+        struct pt b = clean->v[1];
+        struct pt mid = pt_mid(a, b);
+        if (f64_is_pos(pt_dist(a, mid)) && f64_is_pos(pt_dist(mid, b))) {
+            split.len = 0;
+            arr_push(&split, a);
+            arr_push(&split, mid);
+            arr_push(&split, b);
+        }
+    }
+
     arr_free(clean);
     *clean = split;
 }
@@ -768,7 +780,8 @@ static bool path_extrude_prepare_taper(
     double len_e = path_taper_resolve_len(
             opts.end, opts.width, clean->v[clean->len - 2], clean->v[clean->len - 1]);
 
-    if (len_s > 0.0 && len_e > 0.0 && (len_s >= total_len || len_e > total_len - len_s)) {
+    bool both_active = (len_s > 0.0 && len_e > 0.0);
+    if (both_active && (len_s >= total_len || len_e > total_len - len_s)) {
         double max_l = fmax(len_s, len_e);
         double rs = len_s / max_l;
         double re = len_e / max_l;
@@ -779,6 +792,27 @@ static bool path_extrude_prepare_taper(
     else {
         if (len_s > total_len) len_s = total_len;
         if (len_e > total_len) len_e = total_len;
+    }
+
+    // Keep overlapping or tiny dual tapers on a single segment splittable so the
+    // interior peak vertex survives deduplication and triangle+triangle never
+    // collapses to zero area.
+    if (clean->len == 2 && both_active) {
+        struct bbox bb = bbox_from_pts(clean->v, clean->len);
+        double min_step = fmax(
+                2.0 * dup_eps, 8.0 * DBL_EPSILON * fmax(1.0, bbox_max_abs(bb)));
+        if (total_len > 2.0 * min_step) {
+            if (len_s < min_step) len_s = min_step;
+            if (len_e < min_step) len_e = min_step;
+            if (len_s > total_len - len_e) {
+                if (len_s > len_e) len_s = total_len - len_e;
+                else len_e = total_len - len_s;
+            }
+        }
+        if (len_s <= 0.0 || len_e <= 0.0 || len_s >= total_len || len_e >= total_len) {
+            len_s = 0.5 * total_len;
+            len_e = total_len - len_s;
+        }
     }
 
     path_taper_split_pts(clean, len_s, len_e, total_len, dup_eps);

@@ -340,6 +340,19 @@ static bool map_curve_push_subspan(
     if (!pt_finite(p_start)) return false;
     arr_resize(cum, len);
 
+    bool has_seg = (out->edge_seg.len > 0 &&
+                    out->edge_seg.v[out->edge_seg.len - 1] == seg_ix);
+    if (!has_seg) {
+        // Any leading subspan(s) of seg_ix produced zero emitted edges, so the
+        // first emitted edge of seg_ix must cover from t = 0.0 without a gap.
+        t0 = 0.0;
+    }
+    else {
+        double prev_t1 = out->edge_t1.v[out->edge_t1.len - 1];
+        t0 = locus_bound(t0, prev_t1, 1.0);
+    }
+    t1 = locus_max(t1, t0);
+
     double run = 0.0;
     struct pt prev_c = p_start;
     for (size_t i = 0; i < len; ++i) {
@@ -548,8 +561,11 @@ static bool map_curve_close_flat(struct map_curve_flat *out, size_t seg_count)
         out->total_len += d;
         if (!isfinite(out->total_len)) return false;
         arr_push(&out->arc_s, out->total_len);
-        arr_push(&out->edge_seg, (uint32_t) (seg_count - 1));
-        arr_push(&out->edge_t0, 0.0);
+        uint32_t last_seg = (uint32_t) (seg_count - 1);
+        double t0 = (out->edge_seg.len && out->edge_seg.v[out->edge_seg.len - 1] == last_seg)
+            ? out->edge_t1.v[out->edge_t1.len - 1] : 0.0;
+        arr_push(&out->edge_seg, last_seg);
+        arr_push(&out->edge_t0, t0);
         arr_push(&out->edge_t1, 1.0);
         out->seg_s1.v[seg_count - 1] = out->total_len;
         return true;
