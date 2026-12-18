@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[neon]` Canvas GPU texture LRU (`assets`, `editor/render`)**:
-  - Add configurable VRAM byte-budgeted `4096px` 3rd LRU (`assets_db_tex_get()`,
-    live `assets_db_set_canvas_budget()`) with kind-derived wrap modes, async
-    high-priority decode, thumb fallback, eviction/budget tests, and upgrade
-    level backgrounds in `editor/render.c`.
 - **`[neon]` `map/curve` engine (`map/curve`, `test/map`)**:
   - Implement `src/map/curve.{h,c}` (flattening, symmetric fillet clamping,
     `(seg_ix, seg_t) <-> arc_s` bijection, sweep self-intersection, vertex/

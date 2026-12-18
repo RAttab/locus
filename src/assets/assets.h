@@ -161,6 +161,12 @@ struct assets_cache_stats
 
 struct assets_tex assets_db_thumb_get(struct assets_db *, asset_id, uint32_t viewport_gen);
 struct assets_tex assets_db_preview_get(struct assets_db *, asset_id);
+// Full-res canvas texture LRU (max 4096px, VRAM byte-budgeted, kind-derived GL wrap modes):
+//   floor -> (repeat, repeat); path/wall -> (repeat, clamp); portal/object/light -> (clamp, clamp).
+// Falls back to thumb (when available) with .pending == true while decoding on high-priority workers.
+struct assets_tex assets_db_tex_get(struct assets_db *, asset_id);
+// Updates canvas LRU VRAM byte budget live and evicts LRU tail entries if over budget.
+void assets_db_set_canvas_budget(struct assets_db *, size_t bytes);
 bool assets_db_decode_thumb_sync(struct assets_db *, asset_id, struct image *out);
 struct assets_cache_stats assets_db_thumb_cache_stats(const struct assets_db *);
 bool assets_db_thumb_cache_clear(struct assets_db *);

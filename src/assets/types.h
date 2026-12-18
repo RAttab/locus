@@ -15,8 +15,14 @@ constexpr asset_id asset_id_nil = 0;
 
 constexpr uint32_t assets_thumb_px = 128;
 constexpr uint32_t assets_preview_max_px = 1024;
+constexpr uint32_t assets_canvas_max_px = 4096;
 constexpr size_t assets_gpu_thumb_cap = 512;
 constexpr size_t assets_gpu_preview_cap = 8;
+constexpr size_t assets_gpu_canvas_cap = 2048;
+constexpr uint32_t assets_gpu_canvas_min_mb = 64;
+constexpr uint32_t assets_gpu_canvas_def_mb = 512;
+constexpr uint32_t assets_gpu_canvas_max_mb = 8192;
+constexpr size_t assets_gpu_canvas_bytes = (size_t) assets_gpu_canvas_def_mb * 1024ULL * 1024ULL;
 constexpr float assets_fuzzy_min = 0.50f;
 constexpr float assets_fuzzy_default = 0.75f;
 
@@ -88,6 +94,8 @@ struct assets_db_opts
     bool no_default_root;    // true for isolated headless/test DBs
     size_t gpu_thumb_cap;    // 0 -> assets_gpu_thumb_cap
     size_t gpu_preview_cap;  // 0 -> assets_gpu_preview_cap
+    size_t gpu_canvas_cap;   // 0 -> assets_gpu_canvas_cap
+    size_t gpu_canvas_bytes; // 0 -> assets_gpu_canvas_bytes
 };
 
 struct assets_color_override

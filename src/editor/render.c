@@ -95,7 +95,7 @@ static bool editor_render_bg_tex(
     if (!db) return false;
 
     asset_id id = aid ? aid : assets_uri_id(uri);
-    struct assets_tex tex = assets_db_preview_get(db, id);
+    struct assets_tex tex = assets_db_tex_get(db, id);
     if (!tex.tex) tex = assets_db_thumb_get(db, id, 1U);
     if (!tex.tex) return false;
 
