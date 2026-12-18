@@ -11,7 +11,7 @@ Each stage heading in `docs/todo.md` starts with a short descriptive name (e.g.,
 
 ## Model & Subagent Routing (Token-Budget Policy)
 
-Delegate sub-tasks into clean-context subagents (`invoke_subagent` or `run_workflow`) explicitly pinned to the tier matching their tag in `docs/todo.md` so multi-turn compile/test/mutation loops do not bloat the main conversation context. When waiting on delegated subagents, arm a `schedule` watchdog timer (e.g., 10 min with `TimerCondition`) so any wedged subagent (`waiting_for_dependents`) is detected and unstuck automatically:
+Delegate sub-tasks into clean-context subagents (`invoke_subagent` or `run_workflow`) explicitly pinned to the tier matching their tag in `docs/todo.md` so multi-turn compile/test/mutation loops do not bloat the main conversation context. When waiting on delegated subagents, arm a single `schedule` watchdog timer (e.g., 10 min with `TimerCondition`, cancelling any stale timer before re-arming) so any wedged subagent (`waiting_for_dependents` / `waiting_for_input`) is detected and unstuck automatically. Inline specs directly in leaf worker prompts (never point worker `run_command` calls at parent brain/artifact directories outside the worker's sandbox), forbid nested `run_workflow`/`invoke_subagent` calls in leaf workers, and have workers revert mutation defects via `edit_file` (leaving `git` writes to the parent) so workers never stall on permission prompts:
 
 | Tag | Subagent `Model` | Scope |
 | :--- | :--- | :--- |

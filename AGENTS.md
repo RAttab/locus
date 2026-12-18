@@ -142,9 +142,18 @@ make clean                  # Wipe and recreate build/
      `run_command` calls.
    - When waiting on long-running subagents (`invoke_subagent`), arm a
      `schedule` watchdog timer (e.g., `DurationSeconds: 600` with
-     `TimerCondition` set to the subagent ID or `"any"`). On trigger, inspect
-     `manage_subagents` (`list`) and transcripts to unstick any subagent wedged
-     in `waiting_for_dependents`.
+     `TimerCondition` set to the subagent ID or `"any"`), cancelling any old
+     timer before spawning a replacement. On trigger, inspect `manage_subagents`
+     (`list`) and transcripts to unstick any subagent wedged in
+     `waiting_for_dependents` or `waiting_for_input`.
+   - **Subagent sandbox hygiene**: Never pass parent brain/artifact paths
+     (`<appDataDir>/brain/<parent-id>/...`) to worker subagents to inspect via
+     `run_command` (outside the subagent's own sandbox, triggering interactive
+     prompts); inline the needed specs in the worker prompt, forbid nested
+     `run_workflow` / `invoke_subagent` calls in leaf workers, keep worker
+     `run_command` calls strictly inside the repo workspace (`BypassSandbox:
+     false`), and revert temporary mutation defects via `edit_file` instead of
+     `git checkout` (leaving `git commit` to the parent).
 
 ## Workflow Skills
 
