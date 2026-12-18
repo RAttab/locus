@@ -1,0 +1,618 @@
+/* curve.c
+   Rémi Attab (remi.attab@gmail.com), 18 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// constants & helpers
+// -----------------------------------------------------------------------------
+
+constexpr double map_curve_default_tol = 0.02;
+constexpr double map_curve_min_tol = 1e-4;
+constexpr size_t map_curve_flat_max_pts = 65536;
+constexpr double map_curve_dedup_eps2 = 1e-24;
+constexpr double map_curve_knot_eps = 1e-12;
+constexpr double map_curve_sweep_eps = 1e-9;
+
+typedef arr(double) map_curve_f64_arr;
+
+static int map_curve_cmp_u32(const void *pa, const void *pb)
+{
+    uint32_t a = *(const uint32_t *) pa;
+    uint32_t b = *(const uint32_t *) pb;
+    return (a > b) - (a < b);
+}
+
+static void map_curve_flat_clear(struct map_curve_flat *f)
+{
+    f->closed = false;
+    f->total_len = 0.0;
+    f->bounds = bbox_nil();
+    arr_clear(&f->pts);
+    arr_clear(&f->arc_s);
+    arr_clear(&f->edge_seg);
+    arr_clear(&f->edge_t0);
+    arr_clear(&f->edge_t1);
+    arr_clear(&f->seg_s0);
+    arr_clear(&f->seg_s1);
+    arr_clear(&f->self_hits);
+}
+
+
+// -----------------------------------------------------------------------------
+// lifecycle & bounds
+// -----------------------------------------------------------------------------
+
+void map_curve_free(struct map_curve *c)
+{
+    if (!c) return;
+    arr_free(&c->pts);
+    arr_free(&c->segs);
+    *c = (struct map_curve) {0};
+}
+
+struct map_curve map_curve_clone(const struct map_curve *src)
+{
+    struct map_curve dst = {0};
+    if (!src) return dst;
+    arr_copy(&dst.pts, &src->pts);
+    arr_copy(&dst.segs, &src->segs);
+    dst.closed = src->closed;
+    dst.catmull_rom = src->catmull_rom;
+    return dst;
+}
+
+size_t map_curve_seg_count(const struct map_curve *c)
+{
+    if (!c || c->pts.len < 2) return 0;
+    return c->closed ? c->pts.len : (c->pts.len - 1);
+}
+
+bool map_curve_valid(const struct map_curve *c)
+{
+    if (!c || c->pts.len < 2 || c->segs.len != c->pts.len) return false;
+
+    for (size_t i = 0; i < c->pts.len; ++i) {
+        const struct map_curve_pt *p = &c->pts.v[i];
+        if (!pt_finite(p->pos) || !isfinite(p->fillet) || p->fillet < 0.0)
+            return false;
+    }
+
+    size_t seg_count = map_curve_seg_count(c);
+    for (size_t i = 0; i < seg_count; ++i) {
+        const struct map_curve_seg *s = &c->segs.v[i];
+        switch (s->kind)
+        {
+        case map_seg_line: { break; }
+        case map_seg_bulge: { if (!isfinite(s->bulge)) return false; break; }
+        case map_seg_quad: { if (!pt_finite(s->c1)) return false; break; }
+        case map_seg_cubic: {
+            if (!pt_finite(s->c1) || !pt_finite(s->c2)) return false;
+            break;
+        }
+        default: { return false; }
+        }
+    }
+    return true;
+}
+
+void map_curve_shift(struct map_curve *c, double dx, double dy)
+{
+    if (!c || !f64_all_finite(dx, dy)) return;
+    struct pt delta = make_pt(dx, dy);
+
+    for (size_t i = 0; i < c->pts.len; ++i)
+        c->pts.v[i].pos = pt_add(c->pts.v[i].pos, delta);
+
+    size_t seg_count = map_curve_seg_count(c);
+    for (size_t i = 0; i < seg_count; ++i) {
+        struct map_curve_seg *s = &c->segs.v[i];
+        if (s->kind == map_seg_quad) {
+            s->c1 = pt_add(s->c1, delta);
+        }
+        else if (s->kind == map_seg_cubic) {
+            s->c1 = pt_add(s->c1, delta);
+            s->c2 = pt_add(s->c2, delta);
+        }
+    }
+}
+
+struct bbox map_curve_ctrl_bounds(const struct map_curve *c)
+{
+    if (!c || !c->pts.len) return bbox_nil();
+
+    bool any = false;
+    struct bbox bb = bbox_nil();
+    for (size_t i = 0; i < c->pts.len; ++i) {
+        if (!pt_finite(c->pts.v[i].pos)) continue;
+        bb = any ? bbox_expand(bb, c->pts.v[i].pos) : bbox_from_pt(c->pts.v[i].pos);
+        any = true;
+    }
+
+    if (!c->catmull_rom && c->segs.len == c->pts.len) {
+        size_t seg_count = map_curve_seg_count(c);
+        for (size_t i = 0; i < seg_count; ++i) {
+            const struct map_curve_seg *s = &c->segs.v[i];
+            if ((s->kind == map_seg_quad || s->kind == map_seg_cubic) && pt_finite(s->c1))
+                bb = any ? bbox_expand(bb, s->c1) : bbox_from_pt(s->c1);
+            if (s->kind == map_seg_cubic && pt_finite(s->c2))
+                bb = any ? bbox_expand(bb, s->c2) : bbox_from_pt(s->c2);
+        }
+    }
+
+    return any ? bb : bbox_nil();
+}
+
+
+// -----------------------------------------------------------------------------
+// fillets
+// -----------------------------------------------------------------------------
+
+struct map_curve_fillet_vert
+{
+    bool active;
+    double l_in;
+    double l_out;
+    double tan_half;
+    double d_want;
+    double d_eff;
+    double bulge_a;
+    double bulge_b;
+    struct pt u;
+    struct pt v;
+    struct pt t_in;
+    struct pt t_mid;
+    struct pt t_out;
+};
+
+static bool map_curve_corner_geom(
+        const struct map_curve *c, size_t v_ix,
+        double *out_l_in, double *out_l_out,
+        struct pt *out_u, struct pt *out_v, double *out_tan_half)
+{
+    if (!c || c->catmull_rom || v_ix >= c->pts.len || c->pts.len < 2)
+        return false;
+    if (!c->closed && (v_ix == 0 || v_ix + 1 >= c->pts.len))
+        return false;
+
+    size_t n = c->pts.len;
+    size_t prev_ix = (v_ix + n - 1) % n;
+    size_t next_ix = (v_ix + 1) % n;
+    if (c->segs.v[prev_ix].kind != map_seg_line || c->segs.v[v_ix].kind != map_seg_line)
+        return false;
+
+    struct pt a = c->pts.v[prev_ix].pos;
+    struct pt b = c->pts.v[v_ix].pos;
+    struct pt d = c->pts.v[next_ix].pos;
+    double l_in = pt_dist(a, b);
+    double l_out = pt_dist(b, d);
+    if (l_in <= 1e-9 || l_out <= 1e-9) return false;
+
+    struct pt u = pt_scale(pt_sub(a, b), 1.0 / l_in);
+    struct pt v = pt_scale(pt_sub(d, b), 1.0 / l_out);
+    double cross = fabs(pt_cross(u, v));
+    double one_plus_dot = 1.0 + pt_dot(u, v);
+    if (cross <= 1e-6 || one_plus_dot <= 1e-9) return false;
+
+    *out_l_in = l_in;
+    *out_l_out = l_out;
+    *out_u = u;
+    *out_v = v;
+    *out_tan_half = cross / one_plus_dot;
+    return true;
+}
+
+static void map_curve_init_fillet_arc(
+        struct pt corner, struct map_curve_fillet_vert *fv)
+{
+    fv->t_in = pt_madd(corner, fv->u, fv->d_eff);
+    fv->t_out = pt_madd(corner, fv->v, fv->d_eff);
+    struct pt dir_in = pt_scale(fv->u, -1.0);
+    double sweep = atan2(pt_cross(dir_in, fv->v), pt_dot(dir_in, fv->v));
+    double bulge = tan(sweep * 0.25);
+    curve_bulge_split(
+            fv->t_in, fv->t_out, bulge, 0.5,
+            &fv->t_mid, &fv->bulge_a, &fv->bulge_b);
+}
+
+static void map_curve_solve_fillets(
+        const struct map_curve *c, size_t skip_vert,
+        struct map_curve_fillet_vert *verts, double *sigma)
+{
+    size_t n = c->pts.len;
+    size_t seg_count = map_curve_seg_count(c);
+    memset(verts, 0, n * sizeof(verts[0]));
+
+    for (size_t i = 0; i < n; ++i) {
+        if (i == skip_vert || c->pts.v[i].fillet <= 0.0) continue;
+        struct map_curve_fillet_vert *fv = &verts[i];
+        if (!map_curve_corner_geom(
+                c, i, &fv->l_in, &fv->l_out, &fv->u, &fv->v, &fv->tan_half))
+            continue;
+        fv->active = true;
+        fv->d_want = locus_min(
+                c->pts.v[i].fillet / fv->tan_half,
+                locus_min(fv->l_in, fv->l_out));
+    }
+
+    for (size_t e = 0; e < seg_count; ++e) {
+        if (c->segs.v[e].kind != map_seg_line) { sigma[e] = 1.0; continue; }
+        double l_e = pt_dist(c->pts.v[e].pos, c->pts.v[(e + 1) % n].pos);
+        double sum = verts[e].d_want + verts[(e + 1) % n].d_want;
+        sigma[e] = (sum > l_e && l_e > 0.0) ? (l_e / sum) : 1.0;
+    }
+
+    for (size_t i = 0; i < n; ++i) {
+        struct map_curve_fillet_vert *fv = &verts[i];
+        if (!fv->active) continue;
+        double s_in = sigma[(i + n - 1) % n];
+        double s_out = sigma[i];
+        double d = fv->d_want * locus_min(s_in, s_out);
+        if (d <= 1e-12) { fv->active = false; continue; }
+        fv->d_eff = d;
+        if (skip_vert == SIZE_MAX)
+            map_curve_init_fillet_arc(c->pts.v[i].pos, fv);
+    }
+}
+
+bool map_curve_fillet_max(
+        const struct map_curve *c, size_t vert_ix,
+        double *out_r_max, struct pt *out_bisector)
+{
+    if (out_r_max) *out_r_max = 0.0;
+    if (out_bisector) *out_bisector = pt_nil();
+    if (!map_curve_valid(c)) return false;
+
+    double l_in = 0.0, l_out = 0.0, tan_half = 0.0;
+    struct pt u = {0}, v = {0};
+    if (!map_curve_corner_geom(c, vert_ix, &l_in, &l_out, &u, &v, &tan_half))
+        return false;
+
+    size_t n = c->pts.len;
+    locus_cleanup(arr_cleanup) arr(struct map_curve_fillet_vert) verts = {0};
+    locus_cleanup(arr_cleanup) map_curve_f64_arr sigma = {0};
+    arr_resize(&verts, n);
+    arr_resize(&sigma, map_curve_seg_count(c));
+    map_curve_solve_fillets(c, vert_ix, verts.v, sigma.v);
+
+    double d_other_in = (c->closed || vert_ix > 0)
+        ? verts.v[(vert_ix + n - 1) % n].d_eff : 0.0;
+    double d_other_out = (c->closed || vert_ix + 1 < n)
+        ? verts.v[(vert_ix + 1) % n].d_eff : 0.0;
+    double max_d = fmax(0.0, locus_min(l_in - d_other_in, l_out - d_other_out));
+
+    if (out_r_max) *out_r_max = max_d * tan_half;
+    if (out_bisector) *out_bisector = pt_norm(pt_add(u, v));
+    return true;
+}
+
+
+// -----------------------------------------------------------------------------
+// flattening & self-intersection
+// -----------------------------------------------------------------------------
+
+static void map_curve_push_subspan(
+        struct map_curve_flat *out, struct pt p_start,
+        const struct pt *pts, size_t len,
+        uint32_t seg_ix, double t0, double t1,
+        map_curve_f64_arr *cum)
+{
+    if (!len) return;
+    arr_resize(cum, len);
+
+    double run = 0.0;
+    struct pt prev_c = p_start;
+    for (size_t i = 0; i < len; ++i) {
+        run += pt_dist(prev_c, pts[i]);
+        cum->v[i] = run;
+        prev_c = pts[i];
+    }
+    if (run <= 0.0) {
+        if (out->edge_seg.len && out->edge_seg.v[out->edge_seg.len - 1] == seg_ix)
+            out->edge_t1.v[out->edge_t1.len - 1] = t1;
+        return;
+    }
+
+    double cur_t = t0;
+    for (size_t i = 0; i < len; ++i) {
+        if (out->pts.len >= map_curve_flat_max_pts && i + 1 < len)
+            continue;
+
+        double t_i = (i + 1 == len) ? t1 : t0 + (t1 - t0) * (cum->v[i] / run);
+        assert(out->pts.len > 0);
+        struct pt prev = out->pts.v[out->pts.len - 1];
+        double d2 = pt_dist2(prev, pts[i]);
+        if (d2 <= map_curve_dedup_eps2) {
+            if (i + 1 == len && out->edge_seg.len &&
+                out->edge_seg.v[out->edge_seg.len - 1] == seg_ix)
+            {
+                out->edge_t1.v[out->edge_t1.len - 1] = t1;
+            }
+            continue;
+        }
+
+        out->total_len += sqrt(d2);
+        arr_push(&out->pts, pts[i]);
+        arr_push(&out->arc_s, out->total_len);
+        arr_push(&out->edge_seg, seg_ix);
+        arr_push(&out->edge_t0, cur_t);
+        arr_push(&out->edge_t1, t_i);
+        cur_t = t_i;
+    }
+}
+
+static struct pt map_curve_catmull_handle(
+        struct pt prev, struct pt curr, struct pt next,
+        double d_prev, double d_next)
+{
+    if (d_prev <= map_curve_knot_eps || !isfinite(d_prev))
+        return pt_lerp(curr, next, 1.0 / 3.0);
+
+    double denom = 3.0 * d_prev * (d_prev + d_next);
+    double w_next = (d_prev * d_prev) / denom;
+    double w_prev = (d_next * d_next) / denom;
+
+    struct pt h = make_pt(
+            curr.x + w_next * (next.x - curr.x) + w_prev * (curr.x - prev.x),
+            curr.y + w_next * (next.y - curr.y) + w_prev * (curr.y - prev.y));
+    return pt_finite(h) ? h : pt_lerp(curr, next, 1.0 / 3.0);
+}
+
+static void map_curve_flatten_catmull(
+        const struct map_curve *c, double tol, struct map_curve_flat *out,
+        pt_arr *tmp, map_curve_f64_arr *cum)
+{
+    size_t n = c->pts.len;
+    size_t seg_count = map_curve_seg_count(c);
+    arr_push(&out->pts, c->pts.v[0].pos);
+    arr_push(&out->arc_s, 0.0);
+
+    for (size_t i = 0; i < seg_count; ++i) {
+        out->seg_s0.v[i] = out->total_len;
+        struct pt p1 = c->pts.v[i].pos;
+        struct pt p2 = c->pts.v[(i + 1) % n].pos;
+
+        if (n == 2) {
+            map_curve_push_subspan(out, p1, &p2, 1, (uint32_t) i, 0.0, 1.0, cum);
+            out->seg_s1.v[i] = out->total_len;
+            continue;
+        }
+
+        struct pt p0 = (i > 0) ? c->pts.v[i - 1].pos
+            : (c->closed ? c->pts.v[n - 1].pos
+                : make_pt(2.0 * p1.x - p2.x, 2.0 * p1.y - p2.y));
+        struct pt p3 = (i + 2 < n) ? c->pts.v[i + 2].pos
+            : (c->closed ? c->pts.v[(i + 2) % n].pos
+                : make_pt(2.0 * p2.x - p1.x, 2.0 * p2.y - p1.y));
+
+        double d1 = sqrt(pt_dist(p0, p1));
+        double d2 = sqrt(pt_dist(p1, p2));
+        double d3 = sqrt(pt_dist(p2, p3));
+        if (d2 > map_curve_knot_eps && isfinite(d2)) {
+            struct pt c1 = map_curve_catmull_handle(p0, p1, p2, d1, d2);
+            struct pt c2 = map_curve_catmull_handle(p3, p2, p1, d3, d2);
+            arr_clear(tmp);
+            curve_cubic_to(tmp, p1, c1, c2, p2, tol);
+            map_curve_push_subspan(out, p1, tmp->v, tmp->len, (uint32_t) i, 0.0, 1.0, cum);
+        }
+        out->seg_s1.v[i] = out->total_len;
+    }
+}
+
+static void map_curve_flatten_seg(
+        const struct map_curve *c, size_t seg_ix, double tol,
+        const struct map_curve_fillet_vert *verts,
+        struct map_curve_flat *out, pt_arr *tmp, map_curve_f64_arr *cum)
+{
+    size_t n = c->pts.len;
+    size_t a = seg_ix;
+    size_t b = (seg_ix + 1) % n;
+    const struct map_curve_fillet_vert *fa = &verts[a];
+    const struct map_curve_fillet_vert *fb = &verts[b];
+
+    out->seg_s0.v[seg_ix] = out->total_len;
+    if (fa->active) {
+        arr_clear(tmp);
+        curve_bulge_to(tmp, fa->t_mid, fa->t_out, fa->bulge_b, tol);
+        double t_end = locus_bound(fa->d_eff / fa->l_out, 0.0, 1.0);
+        map_curve_push_subspan(
+                out, fa->t_mid, tmp->v, tmp->len, (uint32_t) seg_ix, 0.0, t_end, cum);
+    }
+
+    struct pt p_a = fa->active ? fa->t_out : c->pts.v[a].pos;
+    struct pt p_b = fb->active ? fb->t_in : c->pts.v[b].pos;
+    const struct map_curve_seg *seg = &c->segs.v[seg_ix];
+
+    switch (seg->kind)
+    {
+    case map_seg_line: {
+        double t0 = fa->active ? locus_bound(fa->d_eff / fa->l_out, 0.0, 1.0) : 0.0;
+        double t1 = fb->active ? locus_bound(1.0 - fb->d_eff / fb->l_in, t0, 1.0) : 1.0;
+        map_curve_push_subspan(out, p_a, &p_b, 1, (uint32_t) seg_ix, t0, t1, cum);
+        break;
+    }
+    case map_seg_bulge: {
+        arr_clear(tmp);
+        curve_bulge_to(tmp, p_a, p_b, seg->bulge, tol);
+        map_curve_push_subspan(
+                out, p_a, tmp->v, tmp->len, (uint32_t) seg_ix, 0.0, 1.0, cum);
+        break;
+    }
+    case map_seg_quad: {
+        arr_clear(tmp);
+        curve_quad_to(tmp, p_a, seg->c1, p_b, tol);
+        map_curve_push_subspan(
+                out, p_a, tmp->v, tmp->len, (uint32_t) seg_ix, 0.0, 1.0, cum);
+        break;
+    }
+    case map_seg_cubic: {
+        arr_clear(tmp);
+        curve_cubic_to(tmp, p_a, seg->c1, seg->c2, p_b, tol);
+        map_curve_push_subspan(
+                out, p_a, tmp->v, tmp->len, (uint32_t) seg_ix, 0.0, 1.0, cum);
+        break;
+    }
+    default: { assert(false); }
+    }
+
+    if (fb->active) {
+        arr_clear(tmp);
+        curve_bulge_to(tmp, fb->t_in, fb->t_mid, fb->bulge_a, tol);
+        double t_start = locus_bound(1.0 - fb->d_eff / fb->l_in, 0.0, 1.0);
+        map_curve_push_subspan(
+                out, fb->t_in, tmp->v, tmp->len, (uint32_t) seg_ix, t_start, 1.0, cum);
+    }
+    out->seg_s1.v[seg_ix] = out->total_len;
+}
+
+static void map_curve_close_flat(struct map_curve_flat *out, size_t seg_count)
+{
+    if (!out->closed || !out->pts.len) return;
+
+    if (out->pts.len > 1 &&
+        pt_dist2(out->pts.v[out->pts.len - 1], out->pts.v[0]) <= map_curve_dedup_eps2)
+    {
+        out->pts.len--;
+        return;
+    }
+
+    if (out->pts.len > 1) {
+        double d = pt_dist(out->pts.v[out->pts.len - 1], out->pts.v[0]);
+        out->total_len += d;
+        arr_push(&out->arc_s, out->total_len);
+        arr_push(&out->edge_seg, (uint32_t) (seg_count - 1));
+        arr_push(&out->edge_t0, 0.0);
+        arr_push(&out->edge_t1, 1.0);
+        out->seg_s1.v[seg_count - 1] = out->total_len;
+        return;
+    }
+
+    arr_push(&out->arc_s, 0.0);
+    arr_push(&out->edge_seg, 0U);
+    arr_push(&out->edge_t0, 0.0);
+    arr_push(&out->edge_t1, 1.0);
+}
+
+struct map_curve_sweep_edge
+{
+    uint32_t edge_ix;
+    double min_x, max_x;
+    double min_y, max_y;
+};
+
+static int map_curve_cmp_sweep_x(const void *pa, const void *pb)
+{
+    const struct map_curve_sweep_edge *a = pa;
+    const struct map_curve_sweep_edge *b = pb;
+    if (a->min_x != b->min_x) return (a->min_x > b->min_x) - (a->min_x < b->min_x);
+    return (a->edge_ix > b->edge_ix) - (a->edge_ix < b->edge_ix);
+}
+
+static void map_curve_detect_self_hits(struct map_curve_flat *out)
+{
+    size_t edge_count = out->edge_seg.len;
+    if (edge_count < 2) return;
+
+    locus_cleanup(arr_cleanup) arr(struct map_curve_sweep_edge) sweep = {0};
+    arr_reserve(&sweep, edge_count);
+    for (size_t e = 0; e < edge_count; ++e) {
+        struct pt p0 = out->pts.v[e];
+        struct pt p1 = out->pts.v[(e + 1) % out->pts.len];
+        arr_push(&sweep, ((struct map_curve_sweep_edge) {
+            .edge_ix = (uint32_t) e,
+            .min_x = locus_min(p0.x, p1.x),
+            .max_x = locus_max(p0.x, p1.x),
+            .min_y = locus_min(p0.y, p1.y),
+            .max_y = locus_max(p0.y, p1.y),
+        }));
+    }
+    arr_sort(&sweep, map_curve_cmp_sweep_x);
+
+    for (size_t ia = 0; ia < edge_count; ++ia) {
+        const struct map_curve_sweep_edge *ea = &sweep.v[ia];
+        for (size_t ib = ia + 1; ib < edge_count; ++ib) {
+            const struct map_curve_sweep_edge *eb = &sweep.v[ib];
+            if (eb->min_x > ea->max_x + map_curve_sweep_eps) break;
+            if (eb->min_y > ea->max_y + map_curve_sweep_eps ||
+                ea->min_y > eb->max_y + map_curve_sweep_eps)
+                continue;
+
+            uint32_t i = locus_min(ea->edge_ix, eb->edge_ix);
+            uint32_t j = locus_max(ea->edge_ix, eb->edge_ix);
+            if (j == i + 1 || (out->closed && i == 0 && j == edge_count - 1))
+                continue;
+
+            struct pt a0 = out->pts.v[i];
+            struct pt a1 = out->pts.v[(i + 1) % out->pts.len];
+            struct pt b0 = out->pts.v[j];
+            struct pt b1 = out->pts.v[(j + 1) % out->pts.len];
+            if (geom_segs_intersect(a0, a1, b0, b1)) {
+                arr_push(&out->self_hits, out->edge_seg.v[i]);
+                arr_push(&out->self_hits, out->edge_seg.v[j]);
+            }
+        }
+    }
+
+    arr_sort(&out->self_hits, map_curve_cmp_u32);
+    arr_unique(&out->self_hits, map_curve_cmp_u32);
+}
+
+void map_curve_flat_free(struct map_curve_flat *f)
+{
+    if (!f) return;
+    arr_free(&f->pts);
+    arr_free(&f->arc_s);
+    arr_free(&f->edge_seg);
+    arr_free(&f->edge_t0);
+    arr_free(&f->edge_t1);
+    arr_free(&f->seg_s0);
+    arr_free(&f->seg_s1);
+    arr_free(&f->self_hits);
+    *f = (struct map_curve_flat) {0};
+}
+
+bool map_curve_flatten(
+        const struct map_curve *c, double tol, struct map_curve_flat *out)
+{
+    if (!out) return false;
+    map_curve_flat_clear(out);
+
+    if (!map_curve_valid(c) || !isfinite(tol)) {
+        map_curve_flat_free(out);
+        return false;
+    }
+
+    tol = locus_max(tol <= 0.0 ? map_curve_default_tol : tol, map_curve_min_tol);
+    size_t n = c->pts.len;
+    size_t seg_count = map_curve_seg_count(c);
+    out->closed = c->closed;
+    arr_resize(&out->seg_s0, seg_count);
+    arr_resize(&out->seg_s1, seg_count);
+
+    locus_cleanup(arr_cleanup) pt_arr tmp = {0};
+    locus_cleanup(arr_cleanup) map_curve_f64_arr cum = {0};
+
+    if (c->catmull_rom) {
+        map_curve_flatten_catmull(c, tol, out, &tmp, &cum);
+    }
+    else {
+        locus_cleanup(arr_cleanup) arr(struct map_curve_fillet_vert) verts = {0};
+        locus_cleanup(arr_cleanup) map_curve_f64_arr sigma = {0};
+        arr_resize(&verts, n);
+        arr_resize(&sigma, seg_count);
+        map_curve_solve_fillets(c, SIZE_MAX, verts.v, sigma.v);
+
+        struct pt start_pt = verts.v[0].active ? verts.v[0].t_mid : c->pts.v[0].pos;
+        arr_push(&out->pts, start_pt);
+        arr_push(&out->arc_s, 0.0);
+
+        for (size_t i = 0; i < seg_count; ++i)
+            map_curve_flatten_seg(c, i, tol, verts.v, out, &tmp, &cum);
+    }
+
+    map_curve_close_flat(out, seg_count);
+    out->bounds = bbox_from_pts(out->pts.v, out->pts.len);
+    map_curve_detect_self_hits(out);
+    return true;
+}

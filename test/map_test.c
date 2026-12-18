@@ -15,9 +15,10 @@
 // suites
 // -----------------------------------------------------------------------------
 
-#include "map/map_test.c"
+#include "map/curve_test.c"
 #include "map/grid_test.c"
 #include "map/history_test.c"
+#include "map/map_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -27,9 +28,10 @@
 int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
-        test_suite(map),
+        test_suite(curve),
         test_suite(grid),
         test_suite(history),
+        test_suite(map),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

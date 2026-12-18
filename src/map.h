@@ -11,6 +11,7 @@
 
 #include "map/types.h"
 #include "map/grid.h"
+#include "map/curve.h"
 #include "map/preset.h"
 #include "map/history.h"
 #include "map/map.h"

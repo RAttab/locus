@@ -7,6 +7,9 @@
 
 #include "map/types.c"
 #include "map/grid.c"
+#include "map/curve.c"
+#include "map/curve_query.c"
+#include "map/curve_edit.c"
 #include "map/history.c"
 #include "map/map.c"
 #include "map/map_cfg.c"

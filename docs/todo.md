@@ -20,10 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[neon]` `map/curve` engine (`map/curve`, `test/map`)**:
-  - Implement `src/map/curve.{h,c}` (flattening, symmetric fillet clamping,
-    `(seg_ix, seg_t) <-> arc_s` bijection, sweep self-intersection, vertex/
-    handle/bulge edit ops) with deterministic + fuzz tests.
 - **`[neon]` Paths, Walls, Portals, splitters, occluders & exact resize (`map`, `test/map`)**:
   - Implement `map/{path,wall,portal}.c`, typed `map_level` arrays +
     `layer->items` Z-order, closed-loop portal seam stitching,
