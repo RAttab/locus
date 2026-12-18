@@ -20,6 +20,11 @@ lighting remain the visual focus.
   RGBA literals for UI chrome in `src/{chrome,panels,editor}/` (map-canvas scene overlays such as
   visibility polygons, light sources, and torch markers in `panels/light/light.c` are
   scene artwork rather than UI chrome).
+- **Explicit units (Imperial / Metric, keep PPI)**: Every non-grid-cell physical
+  or world measurement in UI controls displays explicit units following the
+  global `Imperial`/`Metric` preference (`Preferences → General`), except image
+  resolution which always stays in `PPI`. Domain structs and presets store
+  canonical unit-neutral values rather than baked display units.
 
 ## Anti-Patterns (LLM UI Smells)
 

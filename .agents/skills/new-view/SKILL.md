@@ -41,6 +41,7 @@ Keep all `#include`s out of submodules (managed in `src/panels.{h,c}` or `src/ch
    - `chrome_event()` runs `ui_panel_event()` before `fn.event()` and `ui_panel_event_consume()` afterward—never call `ui_panel_event()` inside `fn.event()`.
    - `chrome_render()` calls optional `fn.layout(state->state, panel_rect)` before `ui_panel_render(state->panel, panel_rect)`, then optional `fn.render(state->state, inner)`.
    - Avoid one-off per-widget style/RGBA overrides in `src/panels/`; repeated visual states belong in `ui_st` (`src/ui/ui_style.c`) or dedicated `ui_*` widgets.
+   - **Units & shared sub-forms**: Display explicit units on every non-grid-cell physical/world measurement following the global `Imperial`/`Metric` preference (keeping `PPI` in both modes) without baking display units into domain structs or presets. Factor multi-widget forms shared by `>= 2` views/modals into a single retained sub-form helper (e.g., `src/panels/grid_form.c`) rather than duplicating controls.
 5. **Teardown & `.fn.elem`**: Free standalone overlays (`ui_modal_free()`, `ui_dialog_free()`, `ui_file_dialog_free()`) if any, then call `ui_panel_free(ex->ui.panel)` and `mem_free(ex)`. Only implement `.fn.elem` when exposing custom non-widget sub-rects:
 
 ```c

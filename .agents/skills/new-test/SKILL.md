@@ -124,6 +124,7 @@ while (test_fuzz_next(&fz)) {
   - Pair containers/state machines with shadow models checked mid-run; pair parsers/codecs with format->parse->re-format round-trips; pair geometry with algebraic identities and point/ray oracles across `1e-5..1e9` scales.
   - Assert zero unexpected `stderr` on valid paths (and diagnostic `stderr` + zeroed/latched outputs on failed paths), balanced render stacks / `glGetError() == GL_NO_ERROR`, post-`free()` zeroing, self-aliasing, and clean teardown (`ui_test_check_{globals,render_flush,measure,teardown}` in `test/ui/`).
   - Attach UI widgets to a `ui_panel` layout when fuzzing `ui_widget_visible()`, include same-frame event bursts and `NaN`/`±INF`/extreme-size edges, and bound persistent-loop state (`fonts.atlas` resets/bounded codepoints, per-iter temp subdir cleanup) for `__AFL_LOOP(10000)`.
+  - **Populate realistic fixtures in interactive/UI fuzzers**: Do not fuzz views against empty/`nullptr` backing stores (e.g., empty `assets_db`, empty map/layers) where most controls silently early-return. Build a compact synthetic fixture lazily once per persistent child and cheaply reset mutable state each iteration so the fuzzer exercises populated grids, selection, picking, and mutation paths.
 
 ### 4. Register the Suite
 
