@@ -20,34 +20,47 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `chrome`)**:
-  - Spec `map/curve` (vertices, live corner fillets, midpoint arc bulges,
-    quad/cubic Beziers, Catmull-Rom mode, self-intersection flagging),
-    persisted Top-down vs. Perspective wall asset flags in `assets.cfg`, and
-    non-destructive portal wall-splitting + light-state (`Closed`/`Open`/`Window`)
-    contracts.
-- **`[neon]` Direct curve engine & universal `Select` tool (`map/curve`, `editor`)**:
-  - Implement `src/map/curve.{h,c}` (flattening via `geom/curve`, live
-    fillets, self-intersection detection, handle hit-testing), shared on-canvas
-    direct curve manipulation, and **`Select` (`V`)** (pick, marquee
-    multi-select, drag move, double-click node edit, inspector dispatch).
-- **`[neon]` Standalone `Path` (`P`) tool & renderer (`map/path`, `editor`)**:
-  - Implement direct textured paths (`path` assets, width, texture scale,
-    `left`/`center`/`right` alignment, independent `none`/`fade`/`triangle`
-    endings) with live draw preview and Left Drawer inspector.
-- **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `editor`)**:
-  - Persist Top-down vs. Perspective default wall flags in `assets.cfg`; hide
-    `asset_flag_wall_end` companion assets from the Assets browser query/grid
-    (consuming them automatically via `asset_link_wall_end` so wall end caps do
-    not clutter the wall list); implement direct walls (`wall` assets,
-    thickness, side flip, Infinite vs. Layer height, `Opaque`/`Translucent`/
-    `None` light modes, automatic `asset_link_wall_end` endpoint caps,
-    miter-limit beveling on sharp turns).
-- **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `editor`)**:
-  - Implement `portal`-filtered placement snapping onto standalone and Area
-    walls with live non-destructive geometry & shadow-occluder splitting (heals
-    on move/resize/delete), optional freestanding placement, flip, and
-    `Closed`/`Open`/`Window` light states.
+- **`[hydrogen]` Prep & cleanup (`utils`, `geom`, `assets/query`, `panels/scene`)**:
+  - Add `rgba_mul`/`rgba_fmt_hex`/`rgba_parse_hex` in `utils/color`; expose
+    `geom_segs_cross`/`geom_segs_intersect` from `geom/util.c`; hide
+    `asset_flag_wall_end` by default in `assets_query_opts`; remove placeholder
+    `"Areas (0)"` outliner row from `panels/scene` (ADR-0017).
+- **`[neon]` `geom/path` tapering & `engine` alpha-mask wash (`geom`, `engine`)**:
+  - Add independent `start`/`end` tapering (`None`/`Fade`/`Triangle`, `Len`
+    half-width default vs. `Last Segment`) and `flip_v` to `geom/path.{h,c}` +
+    tests; add `mesh_flag_alpha_mask`, `tex_flag_alpha_mask`, and
+    `render_mesh_pack_vert` `rgba_mul` modulation + `make shaders` + tests.
+- **`[neon]` Canvas GPU texture LRU (`assets`, `editor/render`)**:
+  - Add configurable VRAM byte-budgeted `4096px` 3rd LRU (`assets_db_tex_get()`,
+    live `assets_db_set_canvas_budget()`) with kind-derived wrap modes, async
+    high-priority decode, thumb fallback, eviction/budget tests, and upgrade
+    level backgrounds in `editor/render.c`.
+- **`[neon]` `map/curve` engine (`map/curve`, `test/map`)**:
+  - Implement `src/map/curve.{h,c}` (flattening, symmetric fillet clamping,
+    `(seg_ix, seg_t) <-> arc_s` bijection, sweep self-intersection, vertex/
+    handle/bulge edit ops) with deterministic + fuzz tests.
+- **`[neon]` Paths, Walls, Portals, splitters, occluders & exact resize (`map`, `test/map`)**:
+  - Implement `map/{path,wall,portal}.c`, typed `map_level` arrays +
+    `layer->items` Z-order, closed-loop portal seam stitching,
+    `map_wall_extract_lights()`, bit-exact `map_resize()` / `map_hist_resize()`,
+    and `(prefs (highlight-tint ...) (gpu-cache-mb ...))` persistence + tests.
+- **`[neon]` Selection, prefs, generalized pick & entity undo (`session`, `panels`, `chrome`)**:
+  - Add `session` selection API + prune, `map_prefs_cfg` (`highlight_tint` +
+    `gpu_cache_mb` synced live to `assets_db_set_canvas_budget()`) +
+    `Preferences → General` controls, cascade/batch entity undo mutators,
+    generalized `session_pick` + `chrome/workspace.c` / `panels/assets` updates,
+    and `cmds.toml` additions + tests.
+- **`[neon]` `ui_tree` thumb/multi-select & shared `editor/curve_edit` + `editor/render` (`ui`, `editor`)**:
+  - Extend `ui_tree` for `16×16` thumbnails & multi-select; separate short
+    right-click from drag-pan in `editor/canvas.c`; implement
+    `editor/curve_edit.c` direct handles & smart snaps; implement entity mesh
+    caching, `wall_end` caps, portal poses, and `alpha_mask` Highlight Tint wash
+    in `editor/render.c`.
+- **`[neon]` `Path` (`P`), `Wall` (`W`), `Portal` (`D`) & `Select` (`V`) tools + shared Inspector (`editor`)**:
+  - Implement `tools/{path,wall,portal}.c`, `editor/tool_panel.c` dual-subtree
+    Inspector reuse, and `tools/select{,_tree}.c` (`Filters`,
+    `Objects | Inspector`, bulk actions, canvas marquee/move/portal slide),
+    verified with `editor_test` + headless EGL `ui-capture`.
 
 ---
 
