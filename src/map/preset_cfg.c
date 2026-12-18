@@ -462,3 +462,149 @@ bool map_preset_cfg_save(const struct map_preset_cfg *cfg, struct str path)
 
     return config_splice_form(path, str_lit("map-presets"), strbuf_str(&form_buf));
 }
+
+
+// -----------------------------------------------------------------------------
+// (prefs ...) codec
+// -----------------------------------------------------------------------------
+
+static uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
+{
+    return (uint32_t) locus_bound(
+            mb, (uint64_t) map_prefs_gpu_cache_min_mb,
+            (uint64_t) map_prefs_gpu_cache_max_mb);
+}
+
+void map_prefs_cfg_default(struct map_prefs_cfg *out)
+{
+    assert(out);
+    *out = (struct map_prefs_cfg) {
+        .highlight_tint = map_default_highlight_tint,
+        .gpu_cache_mb = map_prefs_gpu_cache_def_mb,
+    };
+}
+
+static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
+{
+    map_prefs_cfg_default(out);
+    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
+    struct str key = {0};
+
+    while (reader_next_form(in, &key)) {
+        if (str_eq(key, str_lit("highlight-tint"))) {
+            struct str s = {0};
+            if (!reader_str_view(in, &s, &scratch) || !reader_close(in)) return false;
+            if (!rgba_parse_hex(s, &out->highlight_tint)) {
+                reader_errf(in, "invalid highlight-tint '%.*s'", str_fmt_n(s, 64));
+                return false;
+            }
+        }
+        else if (str_eq(key, str_lit("gpu-cache-mb"))) {
+            uint64_t v = 0;
+            if (!reader_u64(in, &v) || !reader_close(in)) return false;
+            out->gpu_cache_mb = map_prefs_clamp_gpu_mb(v);
+        }
+        else if (!reader_skip_rest(in) || !reader_close(in)) {
+            return false;
+        }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
+static bool map_prefs_cfg_load_reader(struct reader *in, struct map_prefs_cfg *out)
+{
+    struct map_prefs_cfg parsed = {0};
+    map_prefs_cfg_default(&parsed);
+    bool found = false;
+    struct str form = {0};
+
+    while (reader_next_form(in, &form)) {
+        if (str_eq(form, str_lit("prefs"))) {
+            if (!map_prefs_read_form(in, &parsed)) return false;
+            found = true;
+        }
+        else if (!reader_skip_rest(in) || !reader_close(in)) {
+            return false;
+        }
+    }
+    if (!reader_ok(in)) return false;
+
+    if (!found) {
+        map_prefs_cfg_default(out);
+        return true;
+    }
+
+    *out = parsed;
+    return true;
+}
+
+bool map_prefs_cfg_load_mem(
+        struct map_prefs_cfg *out, struct str name, struct str src)
+{
+    assert(out);
+    if (!src.len) {
+        map_prefs_cfg_default(out);
+        return true;
+    }
+    assert(src.str);
+
+    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
+    if (name.len) strbuf_set(&name_buf, name);
+
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = config_read_mem(
+            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
+    if (!in || !map_prefs_cfg_load_reader(in, out)) {
+        map_prefs_cfg_default(out);
+        return false;
+    }
+    return true;
+}
+
+bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path)
+{
+    assert(out);
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (map_cfg_open_file(&cfg, path, &in, &missing)) {
+        if (missing) {
+            map_prefs_cfg_default(out);
+            return true;
+        }
+        if (map_prefs_cfg_load_reader(in, out)) return true;
+    }
+    map_prefs_cfg_default(out);
+    return false;
+}
+
+bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
+{
+    assert(cfg && out);
+    strbuf_clear(out);
+
+    locus_cleanup(config_close) struct config c = {0};
+    struct writer *w = config_write_mem(&c, out);
+    if (!w) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf hex = {0};
+    rgba_fmt_hex(cfg->highlight_tint, &hex);
+
+    writer_open_form(w, "prefs");
+    writer_field_str(w, "highlight-tint", strbuf_str(&hex));
+    writer_field_u64(w, "gpu-cache-mb", map_prefs_clamp_gpu_mb(cfg->gpu_cache_mb));
+    writer_close(w);
+    return config_commit(&c);
+}
+
+bool map_prefs_cfg_save(const struct map_prefs_cfg *cfg, struct str path)
+{
+    assert(cfg);
+    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
+    if (!config_resolve_path(&path, &resolved)) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
+    if (!map_prefs_cfg_save_mem(cfg, &form_buf)) return false;
+
+    return config_splice_form(path, str_lit("prefs"), strbuf_str(&form_buf));
+}

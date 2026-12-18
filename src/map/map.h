@@ -53,6 +53,7 @@ struct map_layer
     bool visible;
     bool locked;
     bool printable;
+    map_id_arr items; // Bottom-to-top Z-order (paths, walls, freestanding portals)
 };
 typedef arr(struct map_layer) map_layer_arr;
 
@@ -71,6 +72,10 @@ struct map_level
     map_layer_arr layers;    // Bottom-to-top Z-order (>= 1 layer)
     map_id active_layer;
     struct bvh spatial;      // World-space struct bbox -> entity map_id
+
+    map_path_arr paths;
+    map_wall_arr walls;
+    map_portal_arr portals;
 };
 typedef arr(struct map_level) map_level_arr;
 
@@ -173,6 +178,46 @@ void map_layer_free(struct map_layer *);
         struct map *, map_id layer_id, bool locked);
 [[nodiscard]] bool map_layer_set_printable(
         struct map *, map_id layer_id, bool printable);
+
+
+// -----------------------------------------------------------------------------
+// entities & lighting
+// -----------------------------------------------------------------------------
+
+[[nodiscard]] enum map_kind map_entity_kind(const struct map *, map_id id);
+[[nodiscard]] map_id map_entity_layer_id(const struct map *, map_id id);
+[[nodiscard]] bool map_entity_valid(const struct map *, map_id id);
+
+[[nodiscard]] struct map_path *map_path_get(struct map *, map_id id);
+[[nodiscard]] const struct map_path *map_path_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_wall *map_wall_get(struct map *, map_id id);
+[[nodiscard]] const struct map_wall *map_wall_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_portal *map_portal_get(struct map *, map_id id);
+[[nodiscard]] const struct map_portal *map_portal_get_c(const struct map *, map_id id);
+
+[[nodiscard]] map_id map_add_path(
+        struct map *, map_id layer_id, const struct map_path *src);
+[[nodiscard]] map_id map_add_wall(
+        struct map *, map_id layer_id, const struct map_wall *src);
+[[nodiscard]] map_id map_add_portal(
+        struct map *, map_id layer_id, const struct map_portal *src);
+
+[[nodiscard]] bool map_restore_path(struct map *, const struct map_path *src);
+[[nodiscard]] bool map_restore_wall(struct map *, const struct map_wall *src);
+[[nodiscard]] bool map_restore_portal(struct map *, const struct map_portal *src);
+
+// Returns false if deleting a wall that still has anchored portals.
+[[nodiscard]] bool map_del_entity(struct map *, map_id id);
+
+void map_wall_portals_collect(
+        const struct map *, map_id host_id, map_portal_ref_arr *out);
+[[nodiscard]] bool map_entity_sync_spatial(struct map *, map_id id);
+[[nodiscard]] bool map_entity_set_layer(
+        struct map *, map_id id, map_id new_layer_id);
+
+void map_level_extract_lights(
+        const struct map_level *, bool printable_only, double tol,
+        map_light_wall_arr *out);
 
 
 // -----------------------------------------------------------------------------

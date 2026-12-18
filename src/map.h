@@ -13,5 +13,8 @@
 #include "map/grid.h"
 #include "map/curve.h"
 #include "map/preset.h"
+#include "map/path.h"
+#include "map/wall.h"
+#include "map/portal.h"
 #include "map/history.h"
 #include "map/map.h"

@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[neon]` Paths, Walls, Portals, splitters, occluders & exact resize (`map`, `test/map`)**:
-  - Implement `map/{path,wall,portal}.c`, typed `map_level` arrays +
-    `layer->items` Z-order, closed-loop portal seam stitching,
-    `map_wall_extract_lights()`, bit-exact `map_resize()` / `map_hist_resize()`,
-    and `(prefs (highlight-tint ...) (gpu-cache-mb ...))` persistence + tests.
 - **`[neon]` Selection, prefs, generalized pick & entity undo (`session`, `panels`, `chrome`)**:
   - Add `session` selection API + prune, `map_prefs_cfg` (`highlight_tint` +
     `gpu_cache_mb` synced live to `assets_db_set_canvas_budget()`) +

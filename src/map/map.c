@@ -43,11 +43,18 @@ static uint64_t map_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
 static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind);
 static bool map_valid_layer_fields(
         const struct map *m, const struct map_layer *layer, uint32_t *slot_mask);
+static void map_reindex_entities(struct map *m, size_t lvl_ix);
+static void map_unindex_entities(struct map *m, const struct map_level *lvl);
+static void map_del_layer_entities(struct map *m, struct map_level *lvl, map_id layer_id);
+static bool map_validate_level_entities(
+        const struct map *m, const struct map_level *lvl,
+        size_t lvl_ix, bool check_index, size_t *out_ids);
 
 void map_layer_free(struct map_layer *layer)
 {
     if (!layer) return;
     strbuf_free(&layer->name);
+    arr_free(&layer->items);
     *layer = (struct map_layer) {0};
 }
 
@@ -70,6 +77,15 @@ void map_level_free(struct map_level *lvl)
     if (!lvl) return;
     strbuf_free(&lvl->name);
     map_asset_ref_free(&lvl->bg.asset);
+    for (size_t i = 0; i < lvl->paths.len; ++i)
+        map_path_free(&lvl->paths.v[i]);
+    arr_free(&lvl->paths);
+    for (size_t i = 0; i < lvl->walls.len; ++i)
+        map_wall_free(&lvl->walls.v[i]);
+    arr_free(&lvl->walls);
+    for (size_t i = 0; i < lvl->portals.len; ++i)
+        map_portal_free(&lvl->portals.v[i]);
+    arr_free(&lvl->portals);
     for (size_t i = 0; i < lvl->layers.len; ++i)
         map_layer_free(&lvl->layers.v[i]);
     arr_free(&lvl->layers);
@@ -97,6 +113,7 @@ static void map_reindex_levels(struct map *m, size_t from_lvl, size_t to_lvl)
     for (size_t i = from_lvl; i < to_lvl; ++i) {
         map_index_put(m, m->levels.v[i].id, map_pack_level_ix(i));
         map_reindex_layers(m, i, 0);
+        map_reindex_entities(m, i);
     }
 }
 
@@ -325,6 +342,7 @@ bool map_detach_level(
     (void) htable_del(&m->id_index, lvl->id);
     for (size_t j = 0; j < lvl->layers.len; ++j)
         (void) htable_del(&m->id_index, lvl->layers.v[j].id);
+    map_unindex_entities(m, lvl);
 
     if (out_ix) *out_ix = ix;
     *out = *lvl;
@@ -368,7 +386,8 @@ static bool map_restore_level_valid(
         }
         if (l->id == lvl->active_layer) found_active = true;
     }
-    return found_active;
+    if (!found_active) return false;
+    return map_validate_level_entities(m, lvl, 0, false, nullptr);
 }
 
 bool map_restore_level(
@@ -516,6 +535,7 @@ bool map_del_layer(struct map *m, map_id layer_id)
     struct map_level *lvl = &m->levels.v[lvl_ix];
     if (lvl->layers.len <= 1) return false;
 
+    map_del_layer_entities(m, lvl, layer_id);
     (void) htable_del(&m->id_index, layer_id);
     map_layer_free(&lvl->layers.v[layer_ix]);
     arr_erase(&lvl->layers, layer_ix);
@@ -542,6 +562,7 @@ bool map_restore_layer(
     if (!map_valid_name(strbuf_str(&src->name))) return false;
     if (!map_valid_height(src->shadow_h)) return false;
     if (src->slot > map_layer_slots) return false;
+    if (src->items.len > 0) return false;
 
     if (at_ix > lvl->layers.len) at_ix = lvl->layers.len;
 
@@ -691,7 +712,8 @@ static bool map_validate_level(
             found_active = true;
         (*out_ids)++;
     }
-    return found_active;
+    if (!found_active) return false;
+    return map_validate_level_entities(m, lvl, lvl_ix, true, out_ids);
 }
 
 bool map_validate(const struct map *m)
