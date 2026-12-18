@@ -13,6 +13,7 @@
 #include "session.h"
 #include "chrome.h"
 #include "editor.h"
+#include "editor/internal.h"
 
 
 // Defined by GLAD in src/engine.c (liblocus.a); declared directly to keep
@@ -979,6 +980,9 @@ static void t_editor_focus_and_space_pan(void)
 }
 
 
+#include "editor/curve_render_test.c"
+
+
 // -----------------------------------------------------------------------------
 // suite & main
 // -----------------------------------------------------------------------------
@@ -989,6 +993,10 @@ static const struct test_case editor_tests[] = {
     test_case(editor_headless_render_smoke),
     test_case(editor_tool_ops_and_tool_panel),
     test_case(editor_focus_and_space_pan),
+    test_case(editor_snap_and_shift_invert),
+    test_case(editor_curve_draw_workflow),
+    test_case(editor_curve_direct_handles),
+    test_case(editor_render_entities_and_highlight),
 };
 
 int main(int argc, char **argv)

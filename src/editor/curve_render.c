@@ -1,0 +1,284 @@
+/* curve_render.c
+   Rémi Attab (remi.attab@gmail.com), 18 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static bool editor_curve_seg_self_hit(
+        const struct map_curve_flat *flat, uint32_t seg_ix)
+{
+    for (size_t i = 0; i < flat->self_hits.len; ++i) {
+        if (flat->self_hits.v[i] == seg_ix) return true;
+    }
+    return false;
+}
+
+static void editor_curve_draw_dashed(
+        render_layer layer, struct pt a_w, struct pt b_w,
+        struct rgba color, float width, double ppc)
+{
+    double len_px = pt_dist(a_w, b_w) * ppc;
+    if (len_px < 1.0) return;
+
+    double step_px = 8.0;
+    size_t n = (size_t) locus_bound(ceil(len_px / step_px), 1.0, 128.0);
+    struct render_line_opts opts = {
+        .a_fg = color, .width = width, .cap = render_cap_butt,
+    };
+    for (size_t i = 0; i < n; ++i) {
+        double t0 = (double) i / (double) n;
+        double t1 = ((double) i + 0.55) / (double) n;
+        struct pos sa = editor_world_to_screen(pt_lerp(a_w, b_w, t0));
+        struct pos sb = editor_world_to_screen(pt_lerp(a_w, b_w, locus_min(t1, 1.0)));
+        render_line(layer, (struct line) { sa, sb }, opts);
+    }
+}
+
+static void editor_curve_render_centerline(
+        const struct editor_curve_edit *ce, render_layer base, double ppc)
+{
+    for (size_t e = 0; e < ce->flat.edge_seg.len; ++e) {
+        struct pos a = editor_world_to_screen(ce->flat.pts.v[e]);
+        struct pos b = editor_world_to_screen(ce->flat.pts.v[(e + 1) % ce->flat.pts.len]);
+        bool hit = editor_curve_seg_self_hit(&ce->flat, ce->flat.edge_seg.v[e]);
+        render_line(hit ? base + 1 : base, (struct line) { a, b }, (struct render_line_opts) {
+            .a_fg = hit ? ui_st.status.error : ui_st.accent.fg,
+            .width = hit ? 2.5f : 1.5f,
+            .cap = render_cap_round,
+        });
+    }
+
+    if (ce->mode != editor_curve_draw || ce->pulling || !ce->draft.pts.len)
+        return;
+
+    struct pt p0 = ce->draft.pts.v[ce->draft.pts.len - 1].pos;
+    struct pt p1 = ce->cursor_world;
+    struct rgba prev_col = make_rgba(
+            ui_st.accent.fg.r, ui_st.accent.fg.g, ui_st.accent.fg.b, 185);
+    if (!ce->has_next_c1) {
+        editor_curve_draw_dashed(base, p0, p1, prev_col, 1.5f, ppc);
+        return;
+    }
+
+    locus_cleanup(arr_cleanup) pt_arr tmp = {0};
+    arr_push(&tmp, p0);
+    curve_cubic_to(&tmp, p0, ce->next_c1, pt_lerp(p0, p1, 2.0 / 3.0), p1,
+            editor_curve_tol(ppc));
+    for (size_t i = 0; i + 1 < tmp.len; ++i) {
+        render_line(base, (struct line) {
+            editor_world_to_screen(tmp.v[i]),
+            editor_world_to_screen(tmp.v[i + 1]),
+        }, (struct render_line_opts) {
+            .a_fg = prev_col, .width = 1.5f, .cap = render_cap_round,
+        });
+    }
+}
+
+static void editor_curve_draw_handle(
+        render_layer layer_arm, render_layer layer_dot,
+        struct pos anchor, struct pos h_pos, bool hi)
+{
+    render_line(layer_arm, (struct line) { anchor, h_pos }, (struct render_line_opts) {
+        .a_fg = ui_st.fg.muted, .width = 1.0f, .cap = render_cap_butt,
+    });
+    render_circle(layer_dot, h_pos, hi ? 5.5 : 4.5, (struct render_circle_opts) {
+        .center = ui_st.bg.canvas,
+        .stroke = hi ? ui_st.primary.border : ui_st.accent.fg,
+        .stroke_width = 1.5f,
+    });
+}
+
+static void editor_curve_render_handles(
+        const struct editor_curve_edit *ce, render_layer base)
+{
+    if (ce->mode == editor_curve_draw) {
+        if (!ce->draft.pts.len) return;
+        size_t last = ce->draft.pts.len - 1;
+        struct pos anchor = editor_world_to_screen(ce->draft.pts.v[last].pos);
+        if (ce->has_next_c1)
+            editor_curve_draw_handle(base, base + 2, anchor, editor_world_to_screen(ce->next_c1), true);
+        if (last >= 1 && ce->draft.segs.v[last - 1].kind == map_seg_cubic) {
+            editor_curve_draw_handle(
+                    base, base + 2, anchor,
+                    editor_world_to_screen(ce->draft.segs.v[last - 1].c2), false);
+        }
+        return;
+    }
+
+    if (ce->draft.catmull_rom) return;
+    size_t n = ce->draft.pts.len;
+    size_t seg_n = map_curve_seg_count(&ce->draft);
+    for (size_t i = 0; i < seg_n; ++i) {
+        const struct map_curve_seg *seg = &ce->draft.segs.v[i];
+        if (seg->kind != map_seg_quad && seg->kind != map_seg_cubic) continue;
+
+        struct pos p0 = editor_world_to_screen(ce->draft.pts.v[i].pos);
+        struct pos p1 = editor_world_to_screen(ce->draft.pts.v[(i + 1) % n].pos);
+        bool h1_hi = (ce->hover.kind == editor_curve_hit_handle &&
+                      ce->hover.seg_ix == i && ce->hover.handle_ix == 1) ||
+                     (ce->active.kind == editor_curve_hit_handle &&
+                      ce->active.seg_ix == i && ce->active.handle_ix == 1);
+        editor_curve_draw_handle(base, base + 2, p0, editor_world_to_screen(seg->c1), h1_hi);
+
+        if (seg->kind == map_seg_quad) {
+            render_line(base, (struct line) { p1, editor_world_to_screen(seg->c1) },
+                    (struct render_line_opts) { .a_fg = ui_st.fg.muted, .width = 1.0f });
+        }
+        else {
+            bool h2_hi = (ce->hover.kind == editor_curve_hit_handle &&
+                          ce->hover.seg_ix == i && ce->hover.handle_ix == 2) ||
+                         (ce->active.kind == editor_curve_hit_handle &&
+                          ce->active.seg_ix == i && ce->active.handle_ix == 2);
+            editor_curve_draw_handle(base, base + 2, p1, editor_world_to_screen(seg->c2), h2_hi);
+        }
+    }
+}
+
+static void editor_curve_render_fillets(
+        const struct editor_curve_edit *ce, render_layer base, double ppc)
+{
+    if (ce->mode != editor_curve_edit || ce->draft.catmull_rom) return;
+
+    struct rgba amber = make_rgba(0xE5, 0xA0, 0x28, 0xFF);
+    struct rgba corner_ghost = make_rgba(
+            ui_st.fg.muted.r, ui_st.fg.muted.g, ui_st.fg.muted.b, 140);
+
+    for (size_t i = 0; i < ce->draft.pts.len; ++i) {
+        struct pt ring = {0}, t_in = {0}, t_out = {0};
+        if (!editor_curve_fillet_geom(
+                &ce->draft, i, ppc, &ring, nullptr, nullptr, nullptr, &t_in, &t_out))
+        {
+            continue;
+        }
+
+        if (ce->draft.pts.v[i].fillet > 1e-9) {
+            struct pt corner = ce->draft.pts.v[i].pos;
+            editor_curve_draw_dashed(base, t_in, corner, corner_ghost, 1.0f, ppc);
+            editor_curve_draw_dashed(base, corner, t_out, corner_ghost, 1.0f, ppc);
+        }
+
+        bool hi = (ce->hover.kind == editor_curve_hit_fillet && ce->hover.vert_ix == i) ||
+                  (ce->active.kind == editor_curve_hit_fillet && ce->active.vert_ix == i);
+        render_circle(base + 1, editor_world_to_screen(ring), hi ? 5.5 : 4.5,
+                (struct render_circle_opts) {
+                    .inner_radius = 2.0f,
+                    .center = amber,
+                    .stroke = hi ? ui_st.fg.strong : ui_st.bg.canvas,
+                    .stroke_width = 1.0f,
+                });
+    }
+}
+
+static bool editor_curve_edge_is_focused(
+        const struct editor_curve_edit *ce, uint32_t seg_ix)
+{
+    if ((ce->hover.kind == editor_curve_hit_mid || ce->hover.kind == editor_curve_hit_edge) &&
+        ce->hover.seg_ix == seg_ix)
+        return true;
+    if ((ce->active.kind == editor_curve_hit_mid || ce->active.kind == editor_curve_hit_edge) &&
+        ce->active.seg_ix == seg_ix)
+        return true;
+    if (ce->dragging &&
+        (ce->drag_kind == editor_curve_hit_mid || ce->drag_kind == editor_curve_hit_edge) &&
+        ce->drag_seg == seg_ix)
+        return true;
+    return false;
+}
+
+static void editor_curve_render_midpoints(
+        const struct editor_curve_edit *ce, render_layer base)
+{
+    if (ce->mode != editor_curve_edit || ce->draft.catmull_rom) return;
+
+    size_t seg_n = map_curve_seg_count(&ce->draft);
+    for (size_t i = 0; i < seg_n; ++i) {
+        if (!editor_curve_edge_is_focused(ce, (uint32_t) i)) continue;
+
+        double s = 0.0;
+        struct map_curve_sample smp = {0};
+        if (!map_curve_seg_to_arc(&ce->flat, (uint32_t) i, 0.5, &s) ||
+            !map_curve_eval_arc(&ce->flat, s, &smp))
+        {
+            continue;
+        }
+        struct pos mp = editor_world_to_screen(smp.pos);
+        bool hi = (ce->hover.kind == editor_curve_hit_mid && ce->hover.seg_ix == i) ||
+                  (ce->active.kind == editor_curve_hit_mid && ce->active.seg_ix == i);
+        unit half = hi ? 5 : 4;
+        render_rect(base + 1, make_rect(mp.x - half, mp.y - half, half * 2, half * 2),
+                (struct render_rect_opts) {
+                    .fill = hi ? ui_st.primary.bg : ui_st.accent.fg,
+                    .stroke = ui_st.bg.canvas,
+                    .stroke_width = 1.2f,
+                    .angle = (float) (M_PI * 0.25),
+                });
+    }
+}
+
+static void editor_curve_render_verts_and_snap(
+        const struct editor_curve_edit *ce, render_layer base)
+{
+    for (size_t i = 0; i < ce->draft.pts.len; ++i) {
+        struct pos vp = editor_world_to_screen(ce->draft.pts.v[i].pos);
+        bool hi = (ce->mode == editor_curve_edit) &&
+                  ((ce->hover.kind == editor_curve_hit_vert && ce->hover.vert_ix == i) ||
+                   (ce->active.kind == editor_curve_hit_vert && ce->active.vert_ix == i));
+        render_circle(base + 2, vp, hi ? 6.0 : 4.5, (struct render_circle_opts) {
+            .center = ui_st.accent.fg,
+            .stroke = hi ? ui_st.fg.strong : ui_st.bg.canvas,
+            .stroke_width = 1.5f,
+        });
+    }
+
+    if (ce->mode == editor_curve_draw && ce->close_hover && ce->draft.pts.len >= 2) {
+        struct pos p0 = editor_world_to_screen(ce->draft.pts.v[0].pos);
+        render_circle(base + 2, p0, 8.0, (struct render_circle_opts) {
+            .inner_radius = 6.0f,
+            .center = ui_st.status.ok,
+            .stroke = ui_st.bg.canvas,
+            .stroke_width = 1.0f,
+        });
+    }
+
+    bool show_snap = (ce->mode == editor_curve_draw) ||
+        (ce->mode == editor_curve_edit && ce->dragging && ce->drag_kind == editor_curve_hit_vert);
+    if (show_snap && (ce->hover_snap.snapped_vert || ce->hover_snap.snapped_grid)) {
+        struct pos sp = editor_world_to_screen(ce->hover_snap.world);
+        if (ce->hover_snap.snapped_vert) {
+            render_circle(base + 2, sp, 7.0, (struct render_circle_opts) {
+                .inner_radius = 5.0f,
+                .center = ui_st.primary.bg,
+                .stroke = ui_st.bg.canvas,
+                .stroke_width = 1.0f,
+            });
+        }
+        else {
+            render_circle(base + 2, sp, 3.0, (struct render_circle_opts) {
+                .center = ui_st.accent.fg,
+                .stroke = ui_st.bg.canvas,
+                .stroke_width = 1.0f,
+            });
+        }
+    }
+}
+
+void editor_curve_render(
+        const struct editor_curve_edit *ce, render_layer base, struct rect area)
+{
+    assert(ce);
+    if (ce->mode == editor_curve_idle || !ce->draft.pts.len) return;
+    if (area.w <= 0 || area.h <= 0) return;
+
+    double ppc = editor_px_per_cell();
+    render_clip_push(area);
+    editor_curve_render_centerline(ce, base, ppc);
+    editor_curve_render_handles(ce, base);
+    editor_curve_render_fillets(ce, base, ppc);
+    editor_curve_render_midpoints(ce, base);
+    editor_curve_render_verts_and_snap(ce, base);
+    render_clip_pop();
+}

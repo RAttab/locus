@@ -6,8 +6,12 @@
 #include "editor.h"
 #include "assets.h"
 
+#include "editor/internal.h"
 #include "editor/editor.c"
 #include "editor/canvas.c"
+#include "editor/curve_edit.c"
+#include "editor/curve_render.c"
 #include "editor/render.c"
+#include "editor/render_entities.c"
 #include "editor/tool_panel.c"
 #include "editor/tools/stub.c"

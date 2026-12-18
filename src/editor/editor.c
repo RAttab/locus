@@ -8,58 +8,32 @@
 // forward declarations & shared state
 // -----------------------------------------------------------------------------
 
-struct editor;
-
-static void editor_canvas_event(struct editor *);
-static void editor_canvas_render(struct editor *, struct rect area);
-static void editor_blur_free(struct editor *);
-static struct rect editor_canvas_rect(void);
-
 static void editor_tool_panel_init(struct chrome_view_state *, struct editor *);
 static void editor_tool_panel_rebuild_slot(struct editor *, enum session_tool);
 static const struct editor_tool_ops editor_stub_tool_ops;
 
-struct editor_tool_slot
-{
-    const struct editor_tool_ops *ops;
-    void *state;
-};
-
-struct editor
-{
-    uint8_t refs;
-    enum session_tool active_tool;
-    bool tool_entered;
-    struct editor_tool_slot tools[session_tool_len];
-    struct ui_panel *tool_panel;
-    ui_node tool_nodes[session_tool_len];
-
-    struct
-    {
-        bool pending;
-        bool active;
-        enum ev_button_code btn;
-        struct pos start_px;
-        struct pt start_center;
-    } pan;
-
-    struct
-    {
-        bool active;
-        bool has_measure;
-        struct pt start, end;
-    } ruler_drag;
-
-    struct
-    {
-        struct render_target *dst;
-        struct render_target *scratch;
-        struct dim vp;
-    } blur;
-};
-
 static const struct editor_tool_ops *editor_tool_ops_table[session_tool_len] = {0};
 static struct editor *editor_active = nullptr;
+
+bool editor_right_clicked(void)
+{
+    return editor_active && editor_active->short_right_click;
+}
+
+void editor_set_curve_edit_entity(map_id id)
+{
+    if (editor_active) editor_active->curve_edit_entity = id;
+}
+
+map_id editor_curve_edit_entity(void)
+{
+    return editor_active ? editor_active->curve_edit_entity : map_id_nil;
+}
+
+void editor_render_invalidate(void)
+{
+    if (editor_active) editor_mesh_cache_invalidate(&editor_active->cache);
+}
 
 static const struct editor_tool_ops *editor_ops_for(enum session_tool tool)
 {
@@ -97,6 +71,8 @@ static void editor_sync_active_tool(struct editor *ed)
         old_slot->ops->exit(old_slot->state);
 
     ed->ruler_drag.active = false;
+    ed->short_right_click = false;
+    ed->curve_edit_entity = map_id_nil;
     ed->active_tool = next;
 
     struct editor_tool_slot *new_slot = editor_active_slot(ed);
@@ -120,6 +96,7 @@ static void editor_view_free(void *state)
     if (editor_active == ed) editor_active = nullptr;
     memset(editor_tool_ops_table, 0, sizeof(editor_tool_ops_table));
     editor_blur_free(ed);
+    editor_mesh_cache_free(ed);
     editor_release(ed);
 }
 
@@ -128,6 +105,8 @@ static void editor_view_show(void *state)
     struct editor *ed = state;
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
+    ed->short_right_click = false;
+    ed->curve_edit_entity = map_id_nil;
     editor_sync_active_tool(ed);
     if (!ed->tool_entered) {
         ed->tool_entered = true;
@@ -142,6 +121,8 @@ static void editor_view_hide(void *state)
     struct editor *ed = state;
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
+    ed->short_right_click = false;
+    ed->curve_edit_entity = map_id_nil;
     if (ed->tool_entered) {
         struct editor_tool_slot *slot = editor_active_slot(ed);
         if (slot->ops && slot->ops->exit) slot->ops->exit(slot->state);
@@ -156,6 +137,11 @@ static void editor_view_sync(void *state, uint32_t dirty)
         editor_sync_active_tool(ed);
     if ((dirty & session_topic_viewport) && !session_ruler())
         ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+    if (dirty & (session_topic_entities | session_topic_map_meta |
+                 session_topic_levels | session_topic_pick))
+    {
+        editor_mesh_cache_invalidate(&ed->cache);
+    }
 }
 
 static void editor_view_event(void *state)
@@ -216,6 +202,8 @@ void editor_register(void)
             | session_topic_map_meta
             | session_topic_levels
             | session_topic_layers
+            | session_topic_entities
+            | session_topic_selection
             | session_topic_assets,
         .default_back = true,
         .fn = {

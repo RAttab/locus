@@ -13,14 +13,24 @@
 typedef uint32_t ui_tree_node;
 constexpr ui_tree_node ui_tree_node_nil = UINT32_MAX;
 
+struct ui_tree_thumb
+{
+    uint32_t tex;     // 0 -> render node->icon fallback
+    struct uv uv;
+    uint32_t src_w, src_h;
+    bool checker;
+};
+
 struct ui_tree_node
 {
     bool open, leaf;
     bool icon_clickable;
     bool icon_muted;
+    bool selected;
     uint8_t depth;
     enum icon_id icon;
     enum icon_id icon_right;
+    struct ui_tree_thumb thumb;
     struct strbuf str;
     struct strbuf meta;
     uint64_t user;
@@ -33,6 +43,8 @@ struct ui_tree_add_opts
     enum icon_id icon_right;
     bool icon_clickable;
     bool icon_muted;
+    bool selected;
+    struct ui_tree_thumb thumb;
     const char *meta;
 };
 
@@ -40,6 +52,7 @@ struct ui_tree_opts
 {
     const struct ui_tree_style *style;
     unit row_h;
+    bool multi_select;
     const char *id;
     const char *tooltip;
 };
@@ -49,14 +62,17 @@ struct ui_tree
     struct ui_widget w;
     const struct ui_tree_style *s;
     unit row_h;
+    bool multi_select;
 
     struct ui_scroll scroll;
     arr(struct ui_tree_node) nodes;
 
     uint64_t selected;
+    uint64_t clicked_user;
+    enum ev_mods click_mods;
     uint64_t icon_id;
     bool activated;
-    struct hset *open, *path;
+    struct hset *open, *path, *multi_sel;
 };
 
 static_assert(offsetof(struct ui_tree, w) == 0);
@@ -71,9 +87,15 @@ ui_tree_node ui_tree_user(struct ui_tree *, uint64_t user);
 
 void ui_tree_deselect(struct ui_tree *);
 ui_tree_node ui_tree_select(struct ui_tree *, uint64_t user);
+void ui_tree_set_multi(struct ui_tree *, const uint64_t *ids, size_t len);
 uint64_t ui_tree_selected(const struct ui_tree *);
+uint64_t ui_tree_clicked(const struct ui_tree *);
+enum ev_mods ui_tree_click_mods(const struct ui_tree *);
 uint64_t ui_tree_icon_id(const struct ui_tree *);
 bool ui_tree_activated(const struct ui_tree *);
+size_t ui_tree_collect_range(
+        const struct ui_tree *, uint64_t a_user, uint64_t b_user,
+        uint64_t *out, size_t cap);
 
 void ui_tree_clear(struct ui_tree *);
 ui_tree_node ui_tree_index(struct ui_tree *);

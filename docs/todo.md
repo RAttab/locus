@@ -20,12 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[neon]` `ui_tree` thumb/multi-select & shared `editor/curve_edit` + `editor/render` (`ui`, `editor`)**:
-  - Extend `ui_tree` for `16×16` thumbnails & multi-select; separate short
-    right-click from drag-pan in `editor/canvas.c`; implement
-    `editor/curve_edit.c` direct handles & smart snaps; implement entity mesh
-    caching, `wall_end` caps, portal poses, and `alpha_mask` Highlight Tint wash
-    in `editor/render.c`.
 - **`[neon]` `Path` (`P`), `Wall` (`W`), `Portal` (`D`) & `Select` (`V`) tools + shared Inspector (`editor`)**:
   - Implement `tools/{path,wall,portal}.c`, `editor/tool_panel.c` dual-subtree
     Inspector reuse, and `tools/select{,_tree}.c` (`Filters`,

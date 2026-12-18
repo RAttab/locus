@@ -4,15 +4,11 @@
 */
 
 
-constexpr render_layer editor_level_layers = 3;
-constexpr render_layer editor_tool_layers  = 4;
-
-
 // -----------------------------------------------------------------------------
 // helpers & blur targets
 // -----------------------------------------------------------------------------
 
-static void editor_blur_free(struct editor *ed)
+void editor_blur_free(struct editor *ed)
 {
     if (!ed) return;
     render_target_free(ed->blur.dst);
@@ -300,12 +296,15 @@ static void editor_render_grid(
 }
 
 static void editor_render_level(
+        struct editor *ed,
         const struct map *m,
         const struct map_level *lvl,
         render_layer base,
+        struct rect area,
         struct rect vis_frame,
         struct bbox vis_world,
         bool fill_well,
+        bool draw_overlays,
         const struct session_pick_preview *bg_preview)
 {
     if (vis_frame.w <= 0 || vis_frame.h <= 0) return;
@@ -328,8 +327,13 @@ static void editor_render_level(
                 vis_world);
     }
 
+    if (lvl) {
+        editor_render_entities(
+                ed, m, lvl, base + 2, base + 3, base + 5, area, vis_world, draw_overlays);
+    }
+
     if (session_grid() && m->grid.visible)
-        editor_render_grid(base + 2, &m->grid, vis_world);
+        editor_render_grid(base + 4, &m->grid, vis_world);
 
     render_clip_pop();
 }
@@ -356,7 +360,7 @@ static void editor_render_below_blur(
     render_target_begin(ed->blur.dst, rgba_nil());
     {
         render_layer bl = render_layer_push(editor_level_layers);
-        editor_render_level(m, below, bl, vis_frame, vis_world, true, nullptr);
+        editor_render_level(ed, m, below, bl, area, vis_frame, vis_world, true, false, nullptr);
         render_layer_pop();
     }
     render_target_end();
@@ -458,7 +462,7 @@ static void editor_render_highlight(
             ui_st.accent.bg, ui_st.accent.border, ui_st.fg.strong);
 }
 
-static void editor_canvas_render(struct editor *ed, struct rect area)
+void editor_canvas_render(struct editor *ed, struct rect area)
 {
     const struct map *m = session_map();
     if (area.w <= 0 || area.h <= 0 || !m) return;
@@ -488,7 +492,7 @@ static void editor_canvas_render(struct editor *ed, struct rect area)
     if (!preview_bg)
         editor_render_below_blur(ed, m, l + 1, area, vis_frame, vis_world);
 
-    editor_render_level(m, lvl, l + 2, vis_frame, vis_world, false,
+    editor_render_level(ed, m, lvl, l + 2, area, vis_frame, vis_world, false, true,
             preview_bg ? &bg_prev : nullptr);
 
     render_layer tool_base = l + 2 + editor_level_layers;

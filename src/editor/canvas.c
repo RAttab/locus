@@ -12,7 +12,7 @@ constexpr unit editor_pan_thresh = 4;
 constexpr double editor_zoom_step_btn   = 1.25;
 constexpr double editor_zoom_step_wheel = 1.15;
 
-static struct rect editor_canvas_rect(void)
+struct rect editor_canvas_rect(void)
 {
     struct rect r = session_canvas_rect();
     if (r.w > 0 && r.h > 0) return r;
@@ -26,21 +26,109 @@ static void editor_ensure_canvas_rect(void)
         session_set_canvas_rect(editor_canvas_rect());
 }
 
-static inline double editor_px_per_cell(void)
+double editor_px_per_cell(void)
 {
     return session_zoom() * session_base_px_per_cell;
 }
 
-static struct pt editor_screen_to_world(struct pos p)
+struct pt editor_screen_to_world(struct pos p)
 {
     editor_ensure_canvas_rect();
     return session_screen_to_world(p);
 }
 
-static struct pos editor_world_to_screen(struct pt world)
+struct pos editor_world_to_screen(struct pt world)
 {
     editor_ensure_canvas_rect();
     return session_world_to_screen(world);
+}
+
+
+// -----------------------------------------------------------------------------
+// snapping
+// -----------------------------------------------------------------------------
+
+bool editor_effective_snap(void)
+{
+    return session_snap() != ev_mods_has(ev_mods(), ev_mods_shift);
+}
+
+struct editor_snap_ctx
+{
+    const struct map *m;
+    struct pt world;
+    map_id skip_entity_id;
+    size_t skip_vert_ix;
+    double best_d2;
+    struct pt best_pt;
+    bool found;
+};
+
+static bool editor_snap_visit(bvh_node, struct bbox, uint64_t val, void *raw)
+{
+    struct editor_snap_ctx *ctx = raw;
+    map_id id = (map_id) val;
+    enum map_kind kind = map_id_kind(id);
+    if (kind != map_kind_path && kind != map_kind_wall) return true;
+
+    map_id layer_id = map_entity_layer_id(ctx->m, id);
+    const struct map_layer *layer = map_layer_c(ctx->m, layer_id, nullptr);
+    if (!layer || !layer->visible || layer->locked) return true;
+
+    const struct map_curve *curve = nullptr;
+    if (kind == map_kind_path) {
+        const struct map_path *p = map_path_get_c(ctx->m, id);
+        curve = p ? &p->curve : nullptr;
+    }
+    else {
+        const struct map_wall *w = map_wall_get_c(ctx->m, id);
+        curve = w ? &w->curve : nullptr;
+    }
+    if (!curve) return true;
+
+    for (size_t i = 0; i < curve->pts.len; ++i) {
+        if (id == ctx->skip_entity_id && i == ctx->skip_vert_ix) continue;
+        double d2 = pt_dist2(ctx->world, curve->pts.v[i].pos);
+        if (!ctx->found ? (d2 <= ctx->best_d2) : (d2 < ctx->best_d2)) {
+            ctx->best_d2 = d2;
+            ctx->best_pt = curve->pts.v[i].pos;
+            ctx->found = true;
+        }
+    }
+    return true;
+}
+
+struct editor_snap_pt editor_snap_curve_pt(
+        const struct map *m,
+        struct pt world,
+        map_id skip_entity_id,
+        size_t skip_vert_ix,
+        double px_per_cell)
+{
+    if (!m || !pt_finite(world)) return (struct editor_snap_pt) { .world = world };
+
+    const struct map_level *lvl = map_active_level_c(m);
+    if (lvl && px_per_cell > 0.0 && isfinite(px_per_cell)) {
+        double rad = 10.0 / px_per_cell;
+        struct editor_snap_ctx ctx = {
+            .m = m,
+            .world = world,
+            .skip_entity_id = skip_entity_id,
+            .skip_vert_ix = skip_vert_ix,
+            .best_d2 = rad * rad,
+        };
+        (void) bvh_query_radius(&lvl->spatial, world, rad, editor_snap_visit, &ctx);
+        if (ctx.found)
+            return (struct editor_snap_pt) { .world = ctx.best_pt, .snapped_vert = true };
+    }
+
+    if (editor_effective_snap()) {
+        return (struct editor_snap_pt) {
+            .world = map_grid_snap(&m->grid, world),
+            .snapped_grid = true,
+        };
+    }
+    return (struct editor_snap_pt) { .world = world };
 }
 
 
@@ -204,8 +292,14 @@ static void editor_handle_button_up(
         struct editor *ed, const struct ev_button *ev, struct pos mp)
 {
     if ((ed->pan.pending || ed->pan.active) && ev->button == ed->pan.btn) {
-        if (!ed->pan.active && ev->button == ev_button_right)
-            ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+        if (ed->pan.pending && !ed->pan.active && ev->button == ev_button_right) {
+            double dx = (double) mp.x - (double) ed->pan.start_px.x;
+            double dy = (double) mp.y - (double) ed->pan.start_px.y;
+            if ((dx * dx + dy * dy) <= (double) (editor_pan_thresh * editor_pan_thresh)) {
+                ed->short_right_click = true;
+                ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+            }
+        }
         ed->pan.pending = false;
         ed->pan.active = false;
         ev_consume_button(ev);
@@ -297,8 +391,9 @@ static void editor_handle_wheel(struct rect area)
     if (zoomed) editor_sync_cursor();
 }
 
-static void editor_canvas_event(struct editor *ed)
+void editor_canvas_event(struct editor *ed)
 {
+    ed->short_right_click = false;
     struct rect area = editor_canvas_rect();
     editor_ensure_canvas_rect();
     editor_poll_cmds(ed);

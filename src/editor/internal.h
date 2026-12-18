@@ -1,0 +1,224 @@
+/* internal.h
+   Rémi Attab (remi.attab@gmail.com), 18 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+
+// -----------------------------------------------------------------------------
+// constants
+// -----------------------------------------------------------------------------
+
+constexpr render_layer editor_level_layers = 6;
+constexpr render_layer editor_tool_layers  = 4;
+constexpr size_t editor_mesh_cache_cap     = 2048;
+
+
+// -----------------------------------------------------------------------------
+// host & cache types
+// -----------------------------------------------------------------------------
+
+struct editor_tool_slot
+{
+    const struct editor_tool_ops *ops;
+    void *state;
+};
+
+struct editor_mesh_entry
+{
+    map_id id;
+    uint64_t gen;
+    uint64_t pick_gen;
+    uint64_t frame_used;
+    double tol;
+    struct mesh mesh;
+    struct map_curve_flat flat;
+    map_wall_cap_arr caps;
+    bool valid;
+};
+
+struct editor_mesh_cache
+{
+    arr(struct editor_mesh_entry) entries;
+    struct htable index; // map_id -> entry_ix + 1
+    uint64_t gen;
+    uint64_t frame;
+};
+
+struct editor
+{
+    uint8_t refs;
+    enum session_tool active_tool;
+    bool tool_entered;
+    bool short_right_click;
+    map_id curve_edit_entity;
+    struct editor_tool_slot tools[session_tool_len];
+    struct ui_panel *tool_panel;
+    ui_node tool_nodes[session_tool_len];
+
+    struct
+    {
+        bool pending;
+        bool active;
+        enum ev_button_code btn;
+        struct pos start_px;
+        struct pt start_center;
+    } pan;
+
+    struct
+    {
+        bool active;
+        bool has_measure;
+        struct pt start, end;
+    } ruler_drag;
+
+    struct
+    {
+        struct render_target *dst;
+        struct render_target *scratch;
+        struct dim vp;
+    } blur;
+
+    struct editor_mesh_cache cache;
+};
+
+
+// -----------------------------------------------------------------------------
+// snap & curve edit types
+// -----------------------------------------------------------------------------
+
+struct editor_snap_pt
+{
+    struct pt world;
+    bool snapped_vert;
+    bool snapped_grid;
+};
+
+enum editor_curve_mode : uint8_t
+{
+    editor_curve_idle = 0,
+    editor_curve_draw,
+    editor_curve_edit,
+};
+
+enum editor_curve_hit_kind : uint8_t
+{
+    editor_curve_hit_none = 0,
+    editor_curve_hit_handle,
+    editor_curve_hit_vert,
+    editor_curve_hit_fillet,
+    editor_curve_hit_mid,
+    editor_curve_hit_edge,
+};
+
+struct editor_curve_hit
+{
+    enum editor_curve_hit_kind kind;
+    size_t vert_ix;
+    uint32_t seg_ix;
+    uint8_t handle_ix; // 1 or 2
+    double seg_t;
+    struct pt world;
+};
+
+struct editor_curve_edit
+{
+    enum editor_curve_mode mode;
+    enum map_kind kind;
+    map_id entity_id;
+    struct map_curve draft;
+    struct map_curve_flat flat;
+
+    bool pulling;
+    bool has_next_c1;
+    struct pt next_c1;
+    struct pt cursor_world;
+    struct editor_snap_pt hover_snap;
+    bool close_hover;
+
+    struct editor_curve_hit hover;
+    struct editor_curve_hit active;
+    bool dragging;
+    enum editor_curve_hit_kind drag_kind;
+    size_t drag_vert;
+    uint32_t drag_seg;
+    uint8_t drag_handle;
+    double drag_seg_t;
+    uint64_t coalesce_key;
+};
+
+
+// -----------------------------------------------------------------------------
+// canvas & snapping
+// -----------------------------------------------------------------------------
+
+struct rect editor_canvas_rect(void);
+double editor_px_per_cell(void);
+struct pt editor_screen_to_world(struct pos);
+struct pos editor_world_to_screen(struct pt world);
+
+bool editor_right_clicked(void);
+bool editor_effective_snap(void);
+struct editor_snap_pt editor_snap_curve_pt(
+        const struct map *m,
+        struct pt world,
+        map_id skip_entity_id,
+        size_t skip_vert_ix,
+        double px_per_cell);
+
+
+// -----------------------------------------------------------------------------
+// curve_edit & curve_render
+// -----------------------------------------------------------------------------
+
+void editor_curve_edit_free(struct editor_curve_edit *);
+void editor_curve_start_draw(
+        struct editor_curve_edit *, enum map_kind kind, struct pt start_world, bool pull);
+bool editor_curve_bind_entity(struct editor_curve_edit *, map_id id);
+void editor_curve_clear(struct editor_curve_edit *);
+void editor_curve_event(
+        struct editor_curve_edit *, struct rect area,
+        bool *out_finished, bool *out_canceled);
+void editor_curve_render(
+        const struct editor_curve_edit *, render_layer base, struct rect area);
+
+
+// -----------------------------------------------------------------------------
+// render & entity previews
+// -----------------------------------------------------------------------------
+
+void editor_render_invalidate(void);
+void editor_draw_path_preview(
+        render_layer base, const struct map_path *, bool self_intersect_hi);
+void editor_draw_wall_preview(
+        render_layer base, const struct map_wall *,
+        const struct map_portal *const *anchored, size_t n);
+void editor_draw_portal_preview(
+        render_layer base, const struct map_portal *, const struct map_wall *opt_host);
+
+
+// -----------------------------------------------------------------------------
+// internal editor coordination
+// -----------------------------------------------------------------------------
+
+void editor_set_curve_edit_entity(map_id id);
+map_id editor_curve_edit_entity(void);
+
+void editor_canvas_event(struct editor *);
+void editor_canvas_render(struct editor *, struct rect area);
+void editor_blur_free(struct editor *);
+void editor_mesh_cache_free(struct editor *);
+void editor_mesh_cache_invalidate(struct editor_mesh_cache *);
+struct render_proj editor_world_proj(struct rect area);
+double editor_curve_tol(double px_per_cell);
+void editor_render_entities(
+        struct editor *ed,
+        const struct map *m,
+        const struct map_level *lvl,
+        render_layer base_layer,
+        render_layer hi_layer,
+        render_layer ov_layer,
+        struct rect area,
+        struct bbox vis_world,
+        bool draw_overlays);

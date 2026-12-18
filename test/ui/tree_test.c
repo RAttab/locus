@@ -771,6 +771,181 @@ static void t_tree_rebuild_guard(void)
 }
 
 
+static void t_tree_thumb_and_multi_select(void)
+{
+    ui_test_begin();
+
+    struct ui_tree tree = ui_tree(.multi_select = true, .id = "multi_tree");
+    tree.w.r = make_rect(0, 0, 240, 160);
+
+    ui_tree_node n_root = ui_tree_index(&tree);
+    strbuf_set_cstr(
+            ui_tree_add_opts(&tree, ui_tree_node_nil, 10,
+                (struct ui_tree_add_opts) { .icon = icon_folder }),
+            "Layer 1");
+    strbuf_set_cstr(ui_tree_add(&tree, n_root, 11), "Collapsed Child");
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 20), "Path A");
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 30), "Wall B");
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 40), "Portal C");
+
+    // Range collection skips collapsed child 11, works in both directions, and clamps to cap.
+    uint64_t range[8] = {0};
+    expect_eq(ui_tree_collect_range(&tree, 10, 40, range, 8), 4U);
+    expect_eq(range[0], 10U);
+    expect_eq(range[1], 20U);
+    expect_eq(range[2], 30U);
+    expect_eq(range[3], 40U);
+
+    expect_eq(ui_tree_collect_range(&tree, 40, 20, range, 8), 3U);
+    expect_eq(range[0], 20U);
+    expect_eq(range[1], 30U);
+    expect_eq(range[2], 40U);
+
+    expect_eq(ui_tree_collect_range(&tree, 30, 30, range, 8), 1U);
+    expect_eq(range[0], 30U);
+
+    uint64_t small[2] = {0};
+    expect_eq(ui_tree_collect_range(&tree, 10, 40, small, 2), 4U);
+    expect_eq(small[0], 10U);
+    expect_eq(small[1], 20U);
+
+    expect_eq(ui_tree_collect_range(&tree, 11, 40, range, 8), 0U);
+    expect_eq(ui_tree_collect_range(&tree, 10, 999, range, 8), 0U);
+
+    // Clicking a row records clicked_user + click_mods, cleared on next ui_tree_event(),
+    // and still returns clicked_user when clicking an already-selected row in multi_select.
+    ui_tree_render(&tree);
+    render_clear();
+
+    unit row_h = tree.row_h;
+    unit vp_x = tree.w.x + tree.s->pad.w;
+    unit vp_y = tree.w.y + tree.s->pad.h;
+    unit label_x = vp_x + ui_gap_md + ui_icon_sm + ui_gap_sm + 12;
+
+    ev_inject_mouse(make_pos(label_x, vp_y + row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_tree_event(&tree), 20U);
+    expect_eq(ui_tree_clicked(&tree), 20U);
+    expect_eq(ui_tree_click_mods(&tree), ev_mods_ctrl);
+    ev_inject_reset();
+
+    // Clicking same row again (20 == tree.selected) still returns 20 in multi_select.
+    ev_inject_mouse(make_pos(label_x, vp_y + row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_shift);
+    expect_eq(ui_tree_event(&tree), 20U);
+    expect_eq(ui_tree_clicked(&tree), 20U);
+    expect_eq(ui_tree_click_mods(&tree), ev_mods_shift);
+    ev_inject_reset();
+
+    // Next frame with no click clears clicked_user and click_mods.
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect_eq(ui_tree_clicked(&tree), 0U);
+    expect_eq(ui_tree_click_mods(&tree), ev_mods_nil);
+
+    // Chevron toggle does NOT record clicked_user.
+    ev_inject_mouse(make_pos(vp_x + ui_gap_md + 4, vp_y + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect_eq(ui_tree_clicked(&tree), 0U);
+    expect(ui_tree_at(&tree, n_root)->open);
+    ev_inject_reset();
+
+    ui_tree_free(&tree);
+    ui_test_end();
+
+    // Headless GL verification: 16x16 thumb rendering vs icon fallback + multi_sel highlight.
+    struct dim vp = make_dim(240, 160);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+    ui_init();
+
+    struct image green_img = image_new(4, 4);
+    for (uint32_t i = 0; i < 16; ++i)
+        green_img.px[i] = make_rgba(20, 220, 40, 255);
+    uint32_t green_tex = render_tex_alloc(&green_img, (struct render_tex_alloc_opts) {0});
+    image_free(&green_img);
+    require(expect_ne(green_tex, 0U));
+
+    struct ui_tree gl_tree = ui_tree(.multi_select = true);
+    gl_tree.w.r = make_rect(0, 0, vp.w, vp.h);
+    strbuf_set_cstr(
+            ui_tree_add_opts(&gl_tree, ui_tree_node_nil, 101,
+                (struct ui_tree_add_opts) {
+                    .icon = icon_folder,
+                    .thumb = { .tex = green_tex, .uv = uv_top_down(), .src_w = 4, .src_h = 4 },
+                }),
+            "Thumb Row With A Long Label");
+    strbuf_set_cstr(
+            ui_tree_add_opts(&gl_tree, ui_tree_node_nil, 102,
+                (struct ui_tree_add_opts) { .icon = icon_folder }),
+            "Icon Row");
+    strbuf_set_cstr(
+            ui_tree_add(&gl_tree, ui_tree_node_nil, 103),
+            "Multi Row");
+    strbuf_set_cstr(
+            ui_tree_add_opts(&gl_tree, ui_tree_node_nil, 104,
+                (struct ui_tree_add_opts) { .selected = true }),
+            "NodeSel Row");
+    strbuf_set_cstr(
+            ui_tree_add(&gl_tree, ui_tree_node_nil, 105),
+            "Idle Row");
+
+    // Intrinsic width reflects thumb_sz (16) vs icon_sm (14).
+    struct dim d_with_thumb = gl_tree.w.ops->measure(&gl_tree.w, dim_nil());
+    gl_tree.nodes.v[0].thumb.tex = 0;
+    struct dim d_no_thumb = gl_tree.w.ops->measure(&gl_tree.w, dim_nil());
+    expect_eq(d_with_thumb.w, d_no_thumb.w + 2);
+    gl_tree.nodes.v[0].thumb.tex = green_tex;
+
+    const uint64_t multi_ids[] = { 103 };
+    ui_tree_set_multi(&gl_tree, multi_ids, array_len(multi_ids));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = vp,
+    });
+    require_not_null(rt);
+
+    render_target_begin(rt, make_rgba(0, 0, 0, 255));
+    render_layer_push(1);
+    ui_tree_render(&gl_tree);
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    render_target_free(rt);
+    require(!image_is_nil(img));
+
+    unit g_vp_x = gl_tree.w.x + gl_tree.s->pad.w;
+    unit g_vp_y = gl_tree.w.y + gl_tree.s->pad.h;
+    unit g_row_h = gl_tree.row_h;
+    unit thumb_cx = g_vp_x + ui_gap_md + ui_icon_sm + ui_gap_sm + 8;
+    unit bg_probe_x = g_vp_x + 180;
+
+    // Row 0 thumb center pixel is bright green; Row 1 fallback icon center is NOT green.
+    struct rgba px_thumb = img.px[(g_vp_y + g_row_h / 2) * (unit) img.w + thumb_cx];
+    struct rgba px_icon  = img.px[(g_vp_y + g_row_h + g_row_h / 2) * (unit) img.w + thumb_cx];
+    expect_gt(px_thumb.g, 180);
+    expect_lt(px_thumb.r, 60);
+    expect_lt(px_icon.g, 150);
+
+    // Row 2 (multi_sel) & Row 3 (node->selected) render selected bg; Row 4 renders idle well bg.
+    struct rgba px_multi = img.px[(g_vp_y + 2 * g_row_h + g_row_h / 2) * (unit) img.w + bg_probe_x];
+    struct rgba px_nsel  = img.px[(g_vp_y + 3 * g_row_h + g_row_h / 2) * (unit) img.w + bg_probe_x];
+    struct rgba px_idle  = img.px[(g_vp_y + 4 * g_row_h + g_row_h / 2) * (unit) img.w + bg_probe_x];
+    expect_gt(px_multi.b, px_idle.b + 15);
+    expect_gt(px_nsel.b, px_idle.b + 15);
+    expect_le(abs((int) px_multi.b - (int) ui_st.tree.selected.bg.b), 4);
+    expect_le(abs((int) px_nsel.b - (int) ui_st.tree.selected.bg.b), 4);
+
+    ui_tree_free(&gl_tree);
+    expect_null(gl_tree.multi_sel);
+    render_tex_free(green_tex);
+    ui_close();
+    engine_close();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -783,5 +958,6 @@ static const struct test_case tree_tests[] = {
     test_case(tree_realloc_and_pool_free),
     test_case(tree_clickable_icon),
     test_case(tree_rebuild_guard),
+    test_case(tree_thumb_and_multi_select),
     test_fuzz_case(tree_fuzz),
 };
