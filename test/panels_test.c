@@ -11,8 +11,9 @@
 #include "ui.h"
 #include "assets.h"
 #include "session.h"
-#include "ux.h"
+#include "chrome.h"
 #include "panels.h"
+#include "panels/grid_form.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -41,23 +42,23 @@ static void panels_mock_editor_event(void *state)
 {
     struct panels_mock_editor *ed = state;
 
-    if (ui_cmd_poll(ux_cmd_edit_undo)) { session_undo(); return; }
-    if (ui_cmd_poll(ux_cmd_edit_redo) || ui_cmd_poll(ux_cmd_edit_redo_alt)) {
+    if (ui_cmd_poll(chrome_cmd_edit_undo)) { session_undo(); return; }
+    if (ui_cmd_poll(chrome_cmd_edit_redo) || ui_cmd_poll(chrome_cmd_edit_redo_alt)) {
         session_redo();
         return;
     }
 
-    ui_cmd_t pick_cmd = ui_cmd_poll_scope(ux_scope_editor_pick);
-    if (pick_cmd == ux_cmd_pick_cancel) { ux_workspace_cancel_level_bg_pick(); return; }
-    if (pick_cmd == ux_cmd_pick_apply)  { ux_workspace_apply_level_bg_pick(); return; }
+    ui_cmd_t pick_cmd = ui_cmd_poll_scope(chrome_scope_editor_pick);
+    if (pick_cmd == chrome_cmd_pick_cancel) { session_pick_cancel(); return; }
+    if (pick_cmd == chrome_cmd_pick_apply)  { (void) session_pick_apply(); return; }
 
-    ui_cmd_t cmd = ui_cmd_poll_scope(ux_scope_editor);
-    if (cmd >= ux_cmd_tool_select && cmd <= ux_cmd_tool_light) {
-        ux_workspace_set_tool((enum session_tool) (cmd - ux_cmd_tool_select), false);
+    ui_cmd_t cmd = ui_cmd_poll_scope(chrome_scope_editor);
+    if (cmd >= chrome_cmd_tool_select && cmd <= chrome_cmd_tool_light) {
+        chrome_workspace_set_tool((enum session_tool) (cmd - chrome_cmd_tool_select), false);
         return;
     }
-    if (cmd >= ux_cmd_layer_slot_1 && cmd <= ux_cmd_layer_slot_0) {
-        uint8_t slot = (uint8_t) (cmd - ux_cmd_layer_slot_1 + 1U);
+    if (cmd >= chrome_cmd_layer_slot_1 && cmd <= chrome_cmd_layer_slot_0) {
+        uint8_t slot = (uint8_t) (cmd - chrome_cmd_layer_slot_1 + 1U);
         const struct map_level *lvl = map_active_level_c(session_map());
         if (lvl) {
             for (size_t i = 0; i < lvl->layers.len; ++i) {
@@ -71,16 +72,16 @@ static void panels_mock_editor_event(void *state)
     }
     switch (cmd)
     {
-    case ux_cmd_view_map:         { ux_workspace_toggle_left(ux_view_map); return; }
-    case ux_cmd_view_scene:       { ux_workspace_toggle_left(ux_view_scene); return; }
-    case ux_cmd_view_history:     { ux_workspace_toggle_left(ux_view_history); return; }
-    case ux_cmd_history_bookmark: { ux_show_arg(ux_view_history, 1); return; }
+    case chrome_cmd_view_map:         { chrome_workspace_toggle_left(chrome_view_map); return; }
+    case chrome_cmd_view_scene:       { chrome_workspace_toggle_left(chrome_view_scene); return; }
+    case chrome_cmd_view_history:     { chrome_workspace_toggle_left(chrome_view_history); return; }
+    case chrome_cmd_history_bookmark: { chrome_show_arg(chrome_view_history, 1); return; }
     default:                      { break; }
     }
 
     if (ui_overlay_active()) return;
     struct pos mp = ev_mouse_pos();
-    if (ux_point_occluded(mp) || !rect_contains(ed->area, mp)) return;
+    if (chrome_point_occluded(mp) || !rect_contains(ed->area, mp)) return;
     ev_foreach_button(ev) {
         if (ev->state == ev_state_down &&
             (ev->button == ev_button_left || ev->button == ev_button_right))
@@ -123,10 +124,10 @@ static void panels_mock_tool_free(void *state)
 static void panels_test_register_mock_editor(void)
 {
     struct panels_mock_editor *ed = mem_alloc_t(ed);
-    ux_register(&(struct ux_view_state) {
+    chrome_register(&(struct chrome_view_state) {
         .state = ed,
-        .view = ux_view_editor,
-        .slots = ux_slot_back,
+        .view = chrome_view_editor,
+        .slots = chrome_slot_back,
         .default_back = true,
         .topics = session_topic_tool | session_topic_pick,
         .fn = {
@@ -139,11 +140,11 @@ static void panels_test_register_mock_editor(void)
         },
     });
 
-    struct ui_panel *tool_p = ux_drawer_alloc("Tool", ui_panel_edge_right, 240, 200, 320);
-    ux_register(&(struct ux_view_state) {
+    struct ui_panel *tool_p = chrome_drawer_alloc("Tool", ui_panel_edge_right, 240, 200, 320);
+    chrome_register(&(struct chrome_view_state) {
         .state = tool_p,
-        .view = ux_view_tool,
-        .slots = ux_slot_left,
+        .view = chrome_view_tool,
+        .slots = chrome_slot_left,
         .panel = tool_p,
         .fn = { .free = panels_mock_tool_free },
     });
@@ -156,12 +157,12 @@ static void panels_test_register_mock_editor(void)
 
 static void panels_test_host_event(void *)
 {
-    ux_event();
+    chrome_event();
 }
 
 static void panels_test_host_render(void *)
 {
-    ux_render();
+    chrome_render();
 }
 
 static struct engine_host panels_test_host(void)
@@ -172,12 +173,12 @@ static struct engine_host panels_test_host(void)
     };
 }
 
-static void panels_test_init_ux(void)
+static void panels_test_init_chrome(void)
 {
-    ux_init((struct ux_opts) {0});
+    chrome_init((struct chrome_opts) {0});
     panels_test_register_mock_editor();
     panels_register();
-    ux_reset();
+    chrome_reset();
     engine_set_host(panels_test_host());
 }
 
@@ -185,7 +186,7 @@ static void panels_test_begin_rect(struct rect area)
 {
     engine_test_init(area);
     ev_inject_reset();
-    panels_test_init_ux();
+    panels_test_init_chrome();
 }
 
 static void panels_test_begin(void)
@@ -196,7 +197,7 @@ static void panels_test_begin(void)
 static void panels_test_end(void)
 {
     engine_set_host((struct engine_host) {0});
-    ux_close();
+    chrome_close();
     ev_inject_reset();
     engine_test_close();
 }
@@ -204,13 +205,13 @@ static void panels_test_end(void)
 static void panels_test_headless_begin(struct engine_headless_opts opts)
 {
     require(expect(engine_init_headless(opts)));
-    panels_test_init_ux();
+    panels_test_init_chrome();
 }
 
 static void panels_test_headless_end(void)
 {
     engine_set_host((struct engine_host) {0});
-    ux_close();
+    chrome_close();
     engine_close();
 }
 
@@ -249,28 +250,28 @@ static void panels_test_check_stderr(struct test_loc loc, bool ok)
     test_scope_pop();
 }
 
-static void panels_test_check_view_elems(enum ux_view view, ui_id_arr *ids)
+static void panels_test_check_view_elems(enum chrome_view view, ui_id_arr *ids)
 {
     arr_clear(ids);
-    ux_elem_list(view, ids);
+    chrome_elem_list(view, ids);
     for (size_t i = 0; i < ids->len; ++i) {
         struct str id = make_str_cstr(ids->v[i]);
-        struct rect r = ux_elem_rect(view, id);
+        struct rect r = chrome_elem_rect(view, id);
         expect_gt(r.w, 0);
         expect_gt(r.h, 0);
         struct pos p = {0};
-        expect(ux_elem_pos(view, id, &p));
+        expect(chrome_elem_pos(view, id, &p));
         expect_eq(p.x, r.x + r.w / 2);
         expect_eq(p.y, r.y + r.h / 2);
     }
-    expect(rect_is_nil(ux_elem_rect(view, str_lit("__bogus_fuzz_id__"))));
+    expect(rect_is_nil(chrome_elem_rect(view, str_lit("__bogus_fuzz_id__"))));
 }
 
-static void panels_test_click_elem(struct test_loc loc, enum ux_view view, const char *elem)
+static void panels_test_click_elem(struct test_loc loc, enum chrome_view view, const char *elem)
 {
-    test_scope_push(loc, "click=%s.%s", ux_view_str(view), elem);
+    test_scope_push(loc, "click=%s.%s", chrome_view_str(view), elem);
     struct pos p = {0};
-    require(ux_elem_pos(view, make_str_cstr(elem), &p));
+    require(chrome_elem_pos(view, make_str_cstr(elem), &p));
     ev_inject_mouse(p, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -309,19 +310,19 @@ static void panels_test_check_state(struct test_loc loc)
 {
     test_scope_push(loc, "panels_state");
 
-    enum ux_view right = ux_slot(ux_slot_right);
-    enum ux_view left = ux_slot(ux_slot_left);
-    enum ux_view back = ux_slot(ux_slot_back);
-    expect(right == ux_view_nil || right == ux_view_assets);
-    expect(left == ux_view_nil || left == ux_view_tool || left == ux_view_map ||
-           left == ux_view_scene || left == ux_view_history || left == ux_view_showcase);
-    expect(back == ux_view_nil || back == ux_view_editor || back == ux_view_light);
+    enum chrome_view right = chrome_slot(chrome_slot_right);
+    enum chrome_view left = chrome_slot(chrome_slot_left);
+    enum chrome_view back = chrome_slot(chrome_slot_back);
+    expect(right == chrome_view_nil || right == chrome_view_assets);
+    expect(left == chrome_view_nil || left == chrome_view_tool || left == chrome_view_map ||
+           left == chrome_view_scene || left == chrome_view_history || left == chrome_view_showcase);
+    expect(back == chrome_view_nil || back == chrome_view_editor || back == chrome_view_light);
 
-    static constexpr enum ux_view views[] = {
-        ux_view_rail, ux_view_status, ux_view_map,
-        ux_view_scene, ux_view_history, ux_view_showcase,
-        ux_view_assets, ux_view_light, ux_view_shortcuts,
-        ux_view_new_map, ux_view_prefs,
+    static constexpr enum chrome_view views[] = {
+        chrome_view_rail, chrome_view_status, chrome_view_map,
+        chrome_view_scene, chrome_view_history, chrome_view_showcase,
+        chrome_view_assets, chrome_view_light, chrome_view_shortcuts,
+        chrome_view_new_map, chrome_view_prefs,
     };
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
     for (size_t vi = 0; vi < array_len(views); ++vi)

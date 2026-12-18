@@ -18,9 +18,9 @@ static void panels_prefs_sync_tabs(struct panels_prefs *pr)
 {
     uint64_t tab = ui_tabs_selected(&pr->ui.tabs);
     struct ui_layout_tree *tree = ui_modal_layout(&pr->modal);
-    ui_node_visible(tree, pr->node_general, tab == ux_prefs_tab_general);
-    ui_node_visible(tree, pr->node_presets, tab == ux_prefs_tab_presets);
-    ui_node_visible(tree, pr->node_layers, tab == ux_prefs_tab_layers);
+    ui_node_visible(tree, pr->node_general, tab == chrome_prefs_tab_general);
+    ui_node_visible(tree, pr->node_presets, tab == chrome_prefs_tab_presets);
+    ui_node_visible(tree, pr->node_layers, tab == chrome_prefs_tab_layers);
 }
 
 static void panels_prefs_validate(struct panels_prefs *pr)
@@ -29,7 +29,8 @@ static void panels_prefs_validate(struct panels_prefs *pr)
     if (!err) err = panels_prefs_validate_layers(pr);
 
     pr->valid = (err == nullptr);
-    strbuf_set_cstr(ui_set(&pr->ui.error), err ? err : "");
+    const char *shown = err ? err : pr->save_err;
+    strbuf_set_cstr(ui_set(&pr->ui.error), shown ? shown : "");
     ui_widget_disabled(&pr->ui.apply, !pr->valid);
 }
 
@@ -45,6 +46,7 @@ static void panels_prefs_event_general(struct panels_prefs *pr)
         u_changed = true;
     }
     if (u_changed) {
+        pr->save_err = nullptr;
         panels_prefs_sync_units_ui(pr);
         panels_prefs_on_units_changed(pr);
     }
@@ -52,6 +54,7 @@ static void panels_prefs_event_general(struct panels_prefs *pr)
 
 static void panels_prefs_apply(struct panels_prefs *pr)
 {
+    pr->save_err = nullptr;
     panels_prefs_validate(pr);
     if (!pr->valid) return;
 
@@ -61,24 +64,30 @@ static void panels_prefs_apply(struct panels_prefs *pr)
     }
     panels_prefs_sync_default_name(pr);
 
-    (void) session_apply_prefs(&pr->draft_presets, &pr->draft_layers);
-    ux_hide(ux_view_prefs);
+    if (!session_apply_prefs(&pr->draft_presets, &pr->draft_layers)) {
+        pr->save_err = "Failed to save preferences";
+        panels_prefs_validate(pr);
+        return;
+    }
+    chrome_hide(chrome_view_prefs);
 }
 
 static void panels_prefs_modal_event(struct ui_modal *m)
 {
-    struct panels_prefs *pr = ux_state(ux_view_prefs);
+    struct panels_prefs *pr = chrome_state(chrome_view_prefs);
     assert(pr && &pr->modal == m);
 
-    if (ui_button_event(&pr->ui.cancel)) { ux_hide(ux_view_prefs); return; }
+    if (ui_button_event(&pr->ui.cancel)) { chrome_hide(chrome_view_prefs); return; }
     if (ui_button_event(&pr->ui.apply))  { panels_prefs_apply(pr); return; }
 
-    if (ui_tabs_event(&pr->ui.tabs) == ui_tabs_ev_select)
+    if (ui_tabs_event(&pr->ui.tabs) == ui_tabs_ev_select) {
+        pr->save_err = nullptr;
         panels_prefs_sync_tabs(pr);
+    }
 
     uint64_t cur_tab = ui_tabs_selected(&pr->ui.tabs);
-    if (cur_tab == ux_prefs_tab_general)      panels_prefs_event_general(pr);
-    else if (cur_tab == ux_prefs_tab_presets) panels_prefs_event_presets(pr);
+    if (cur_tab == chrome_prefs_tab_general)      panels_prefs_event_general(pr);
+    else if (cur_tab == chrome_prefs_tab_presets) panels_prefs_event_presets(pr);
     else                                      panels_prefs_event_layers(pr);
 
     panels_prefs_validate(pr);
@@ -140,6 +149,7 @@ static void panels_prefs_free(void *state)
 static void panels_prefs_show_arg(void *state, uint64_t tab_id)
 {
     struct panels_prefs *pr = state;
+    pr->save_err = nullptr;
 
     map_preset_cfg_copy(&pr->draft_presets, session_presets());
     panels_prefs_sync_units_ui(pr);
@@ -148,8 +158,8 @@ static void panels_prefs_show_arg(void *state, uint64_t tab_id)
     map_layer_def_arr_copy(&pr->draft_layers, session_default_layers());
     panels_prefs_open_layers(pr);
 
-    if (tab_id < ux_prefs_tab_general || tab_id > ux_prefs_tab_layers)
-        tab_id = ux_prefs_tab_general;
+    if (tab_id < chrome_prefs_tab_general || tab_id > chrome_prefs_tab_layers)
+        tab_id = chrome_prefs_tab_general;
     ui_tabs_select(&pr->ui.tabs, tab_id);
     panels_prefs_sync_tabs(pr);
     panels_prefs_validate(pr);
@@ -159,11 +169,11 @@ static struct rect panels_prefs_elem(void *state, struct str elem)
 {
     const struct panels_prefs *pr = state;
     if (str_eq(elem, str_lit("prefs_tab_general")))
-        return ui_tabs_tab_rect(&pr->ui.tabs, ux_prefs_tab_general);
+        return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_general);
     if (str_eq(elem, str_lit("prefs_tab_presets")))
-        return ui_tabs_tab_rect(&pr->ui.tabs, ux_prefs_tab_presets);
+        return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_presets);
     if (str_eq(elem, str_lit("prefs_tab_layers")))
-        return ui_tabs_tab_rect(&pr->ui.tabs, ux_prefs_tab_layers);
+        return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_layers);
     return rect_nil();
 }
 
@@ -173,11 +183,11 @@ static void panels_prefs_elem_list(void *state, ui_id_arr *out)
     static const struct
     {
         const char *id;
-        enum ux_prefs_tab tab;
+        enum chrome_prefs_tab tab;
     } tabs[] = {
-        { "prefs_tab_general", ux_prefs_tab_general },
-        { "prefs_tab_presets", ux_prefs_tab_presets },
-        { "prefs_tab_layers",  ux_prefs_tab_layers  },
+        { "prefs_tab_general", chrome_prefs_tab_general },
+        { "prefs_tab_presets", chrome_prefs_tab_presets },
+        { "prefs_tab_layers",  chrome_prefs_tab_layers  },
     };
     for (size_t i = 0; i < array_len(tabs); ++i) {
         struct rect r = ui_tabs_tab_rect(&pr->ui.tabs, tabs[i].tab);
@@ -185,7 +195,7 @@ static void panels_prefs_elem_list(void *state, ui_id_arr *out)
     }
 }
 
-static void panels_prefs_init(struct ux_view_state *state)
+static void panels_prefs_init(struct chrome_view_state *state)
 {
     struct panels_prefs *pr = mem_alloc_t(pr);
     *pr = (struct panels_prefs) {
@@ -227,22 +237,22 @@ static void panels_prefs_init(struct ux_view_state *state)
         },
     };
 
-    ux_grid_form_init(&pr->form, (struct ux_grid_form_opts) {
+    panels_grid_form_init(&pr->form, (struct panels_grid_form_opts) {
         .has_sizing = true,
         .live_edit = false,
         .unit_w = 88,
     });
 
-    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, ux_prefs_tab_general), "General");
-    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, ux_prefs_tab_presets), "Map Presets");
-    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, ux_prefs_tab_layers), "Default Layers");
-    ui_tabs_select(&pr->ui.tabs, ux_prefs_tab_general);
+    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_general), "General");
+    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_presets), "Map Presets");
+    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_layers), "Default Layers");
+    ui_tabs_select(&pr->ui.tabs, chrome_prefs_tab_general);
 
     panels_prefs_build_layout(pr);
 
-    *state = (struct ux_view_state) {
+    *state = (struct chrome_view_state) {
         .state = pr,
-        .view = ux_view_prefs,
+        .view = chrome_view_prefs,
         .modal = &pr->modal,
         .fn = {
             .free = panels_prefs_free,

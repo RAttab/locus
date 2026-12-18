@@ -3,44 +3,6 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-
-// -----------------------------------------------------------------------------
-// panel event stack
-// -----------------------------------------------------------------------------
-
-constexpr size_t ui_panel_event_cap = 8;
-
-static struct
-{
-    struct ui_panel *stack[ui_panel_event_cap];
-    size_t len;
-} ui_panel_ev_stack = {0};
-
-static void ui_panel_ev_reset(void)
-{
-    ui_panel_ev_stack = (typeof(ui_panel_ev_stack)) {0};
-}
-
-void ui_panel_event_push(struct ui_panel *panel)
-{
-    assert(ui_panel_ev_stack.len < ui_panel_event_cap);
-    ui_panel_ev_stack.stack[ui_panel_ev_stack.len++] = panel;
-}
-
-void ui_panel_event_pop(struct ui_panel *panel)
-{
-    assert(ui_panel_ev_stack.len > 0);
-    assert(ui_panel_ev_stack.stack[ui_panel_ev_stack.len - 1] == panel);
-    ui_panel_ev_stack.stack[--ui_panel_ev_stack.len] = nullptr;
-}
-
-static struct ui_panel *ui_panel_event_current(void)
-{
-    return ui_panel_ev_stack.len
-        ? ui_panel_ev_stack.stack[ui_panel_ev_stack.len - 1]
-        : nullptr;
-}
-
 static void ui_menu_close_for_panel(struct ui_panel *);
 
 

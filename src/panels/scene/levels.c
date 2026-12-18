@@ -27,7 +27,7 @@ static void panels_scene_sync_level_bg(
     asset_id aid = asset_id_nil;
     double scale = active->bg.scale;
     struct rgba tint = active->bg.tint;
-    enum ux_asset_slot_mode mode = ux_asset_slot_idle;
+    enum chrome_asset_slot_mode mode = chrome_asset_slot_idle;
     struct str name = str_lit("Transparent");
     struct str sub = str_lit("Click to pick floor");
 
@@ -36,7 +36,7 @@ static void panels_scene_sync_level_bg(
         aid = prev.asset_id;
         scale = prev.scale;
         tint = prev.tint;
-        mode = ux_asset_slot_picking;
+        mode = chrome_asset_slot_picking;
         if (prev.has_asset) {
             name = prev.name.len ? prev.name : panels_scene_uri_basename(prev.uri);
             sub = str_lit("Previewing\xe2\x80\xa6");
@@ -59,7 +59,7 @@ static void panels_scene_sync_level_bg(
     }
 
     auto ui = &sc->ui.lvl;
-    ux_asset_slot_set(&ui->bg_pick, aid, name, sub, mode);
+    chrome_asset_slot_set(&ui->bg_pick, aid, name, sub, mode);
     ui_widget_disabled(&ui->bg_clear, !has_floor);
     ui_slider_set(&ui->bg_scale, scale);
     if (!ui_color_is_open(&ui->bg_tint))
@@ -120,7 +120,7 @@ static void panels_scene_sync_levels(struct panels_scene *sc)
 // levels events
 // -----------------------------------------------------------------------------
 
-static void panels_scene_poll_lvl_name(struct panels_scene *sc)
+static void panels_scene_poll_level_name(struct panels_scene *sc)
 {
     const struct map *m = session_map();
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
@@ -163,7 +163,7 @@ static void panels_scene_event_levels_actions(struct panels_scene *sc)
     uint64_t sel_lvl = ui_list_event(&ui->list);
 
     // Commit any pending blur on the current level name before changing active level.
-    panels_scene_poll_lvl_name(sc);
+    panels_scene_poll_level_name(sc);
 
     if (add_click) {
         size_t ix = map_level_index(m, lvl_id);
@@ -190,7 +190,7 @@ static void panels_scene_event_levels_actions(struct panels_scene *sc)
 
 static void panels_scene_event_levels(struct panels_scene *sc)
 {
-    panels_scene_poll_lvl_name(sc);
+    panels_scene_poll_level_name(sc);
     panels_scene_event_levels_actions(sc);
 
     const struct map *m = session_map();
@@ -199,14 +199,14 @@ static void panels_scene_event_levels(struct panels_scene *sc)
     map_id lvl_id = lvl->id;
     auto ui = &sc->ui.lvl;
 
-    if (ux_asset_slot_event(&ui->bg_pick)) {
-        if (session_picking_level_bg() == lvl_id) ux_workspace_cancel_level_bg_pick();
-        else ux_workspace_begin_level_bg_pick(lvl_id);
+    if (chrome_asset_slot_event(&ui->bg_pick)) {
+        if (session_picking_level_bg() == lvl_id) session_pick_cancel();
+        else chrome_workspace_begin_level_bg_pick(lvl_id);
     }
 
     lvl = map_level_c(session_map(), lvl_id);
     if (lvl && ui_button_event(&ui->bg_clear)) {
-        if (session_picking_level_bg() == lvl_id) ux_workspace_cancel_level_bg_pick();
+        if (session_picking_level_bg() == lvl_id) session_pick_cancel();
         lvl = map_level_c(session_map(), lvl_id);
         if (lvl) {
             (void) session_set_level_bg(

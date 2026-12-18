@@ -318,7 +318,7 @@ static void ui_color_pop_event_inputs(struct ui_color *c, const struct ui_color_
         sl->w.r = lo->sliders[i];
         enum ui_slider_ev sev = ui_slider_poll(sl);
         if (sev & ui_slider_ev_changed) {
-            uint8_t v = (uint8_t) locus_bound(lround(ui_slider_value(sl)), 0L, 255L);
+            uint8_t v = (uint8_t) locus_min(ui_slider_u32(sl), 255U);
             struct rgba next = c->value;
             if (i == 0) next.r = v;
             else if (i == 1) next.g = v;

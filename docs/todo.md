@@ -20,7 +20,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `ux`)**:
+- **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `chrome`)**:
   - Spec `map/curve` (vertices, live corner fillets, midpoint arc bulges,
     quad/cubic Beziers, Catmull-Rom mode, self-intersection flagging),
     persisted Top-down vs. Perspective wall asset flags in `assets.cfg`, and
@@ -107,7 +107,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
 - **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `panels/assets`)**:
   - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
     thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
-    via a `Prefabs` filter in `panels/assets` (`ux_view_assets`).
+    via a `Prefabs` filter in `panels/assets` (`chrome_view_assets`).
 - **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `editor`)**:
   - Grow `engine/fonts` face storage dynamically with lazy directory scanning
     (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,
@@ -118,12 +118,12 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
-- **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `ux`)**:
+- **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `chrome`)**:
   - Spec level ambiance/Sun state, Area `roof_mask` pass, height-class layer
     object/wall occlusion stamping, portal splits, optional `light`-kind cookie
     overlays, and on-canvas light gizmo ergonomics.
 - **`[neon]` Live `render_light` scene sync & light cookies (`map/light`, `engine/light`)**:
-  - Wire per-level static/dynamic `render_light` solving into `ux_view_editor`,
+  - Wire per-level static/dynamic `render_light` solving into `chrome_view_editor`,
     stamp height-class layers & Area `roof_mask`, support `light`-kind cookie
     overlays, and connect the bottom-bar Lighting toggle.
 - **`[neon]` `Lighting` (`L`) drawer & on-canvas elevation stem gizmo (`editor`)**:
@@ -136,7 +136,7 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Persist — `.locus` Files, Session Restore & Print Export
 
-- **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`map/io`, `ux`)**:
+- **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`map/io`, `chrome`)**:
   - Spec versioned S-expression `.locus` format (locale-independent exact
     IEEE-754 floats, base64 lossless WebP `R8` masks, canonical asset URIs +
     cached `(w, h)` non-destructive missing-pack placeholders, and optional
@@ -149,12 +149,12 @@ the stage section when empty). Tasks are tagged by execution tier (see
     map-scoped fallback when local packs are absent, non-destructive missing-
     pack placeholders + Scene warnings, and cross-OS float round-trip +
     `map_io_fuzz` tests.
-- **`[neon]` Exact session restore, autosave & script `(load)` (`ux`, `locus`)**:
+- **`[neon]` Exact session restore, autosave & script `(load)` (`chrome`, `locus`)**:
   - Persist & restore last map, camera, level/layer, active tool/options,
     drawer states, and status toggles in `~/.locus/locus.cfg` via
     `config_splice_form()`, add `~/.locus/autosave/` crash recovery prompt, and
-    wire `(load "<path>")` in [`src/ux/ux_script.c`](../src/ux/ux_script.c).
-- **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`map/export`, `ux`)**:
+    wire `(load "<path>")` in [`src/chrome/script.c`](../src/chrome/script.c).
+- **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`map/export`, `chrome`)**:
   - Implement offscreen `render_target` export for single or batch-all levels
     (PNG/WebP/JPEG at map or override `GridPPI` and physical cell size `1.0"` /
     `0.5"` / custom, toggling grid/lighting/non-print layers), optional
@@ -171,13 +171,13 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Backlog
 
-- **Icons for remaining keyboard and mouse shortcuts & hints (`res/icons`, `ui`, `ux`)**:
+- **Icons for remaining keyboard and mouse shortcuts & hints (`res/icons`, `ui`, `chrome`)**:
   Extend the build-time `{<icon>}` / `{<icon>:<text>}` hint tokens and icon/keycap
   badges (already active in status bar Live Hints via
-  [`src/ux/cmds.toml`](../src/ux/cmds.toml) →
+  [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) →
   [`scripts/update-cmds.py`](../scripts/update-cmds.py) →
-  [`src/ux/status/hints.c`](../src/ux/status/hints.c)) across the `?` shortcut
-  reference modal ([`src/ux/ux_shortcuts.c`](../src/ux/ux_shortcuts.c)), menus
+  [`src/chrome/status/hints.c`](../src/chrome/status/hints.c)) across the `?` shortcut
+  reference modal ([`src/chrome/shortcuts.c`](../src/chrome/shortcuts.c)), menus
   ([`src/ui/ui_menu.c`](../src/ui/ui_menu.c)), and tooltips
   ([`src/ui/ui_tooltip.c`](../src/ui/ui_tooltip.c)), adding any remaining mouse
   and key icons to [`res/icons/manifest.toml`](../res/icons/manifest.toml).

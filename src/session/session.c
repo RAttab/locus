@@ -9,15 +9,15 @@
 // -----------------------------------------------------------------------------
 
 static const struct session_tool_info session_tools[session_tool_len] = {
-    [session_tool_select] = { str_lit("Select"), {0},               asset_kind_nil,    true  },
-    [session_tool_area]   = { str_lit("Area"),   str_lit("area"),   asset_kind_floor,  true  },
-    [session_tool_brush]  = { str_lit("Brush"),  str_lit("brush"),  asset_kind_floor,  false },
-    [session_tool_path]   = { str_lit("Path"),   str_lit("path"),   asset_kind_path,   true  },
-    [session_tool_wall]   = { str_lit("Wall"),   str_lit("wall"),   asset_kind_wall,   true  },
-    [session_tool_portal] = { str_lit("Portal"), str_lit("portal"), asset_kind_portal, false },
-    [session_tool_object] = { str_lit("Object"), str_lit("object"), asset_kind_object, false },
-    [session_tool_text]   = { str_lit("Text"),   {0},               asset_kind_nil,    true  },
-    [session_tool_light]  = { str_lit("Light"),  str_lit("light"),  asset_kind_light,  false },
+    [session_tool_select] = { session_assets_ctx_nil,    asset_kind_nil    },
+    [session_tool_area]   = { session_assets_ctx_area,   asset_kind_floor  },
+    [session_tool_brush]  = { session_assets_ctx_brush,  asset_kind_floor  },
+    [session_tool_path]   = { session_assets_ctx_path,   asset_kind_path   },
+    [session_tool_wall]   = { session_assets_ctx_wall,   asset_kind_wall   },
+    [session_tool_portal] = { session_assets_ctx_portal, asset_kind_portal },
+    [session_tool_object] = { session_assets_ctx_object, asset_kind_object },
+    [session_tool_text]   = { session_assets_ctx_nil,    asset_kind_nil    },
+    [session_tool_light]  = { session_assets_ctx_light,  asset_kind_light  },
 };
 
 static struct
@@ -26,10 +26,7 @@ static struct
     bool user_cfg;
     struct strbuf cfg_path;
     void (*on_change)(uint32_t topics, void *ctx);
-    void (*on_log)(uint8_t status_type, struct str msg, void *ctx);
     void *ctx;
-
-    struct { uint32_t map, hist, view; } gen;
 
     struct map *map;
     struct hist_tree *hist;
@@ -56,7 +53,7 @@ static struct
     {
         struct assets_db *db;
         uint32_t last_db_gen;
-        struct strbuf assets_ctx;
+        enum session_assets_ctx assets_ctx;
         enum asset_kind assets_default_kind;
         asset_id selected_asset;
 
@@ -82,11 +79,6 @@ static void session_restore_tool_assets_ctx(void);
 // -----------------------------------------------------------------------------
 // internal helpers
 // -----------------------------------------------------------------------------
-
-static inline uint32_t session_next_gen(uint32_t g)
-{
-    return (g + 1U) ? (g + 1U) : 1U;
-}
 
 static bool session_resolve_cfg_path(struct strbuf *out)
 {
@@ -233,9 +225,7 @@ void session_init(struct session_opts opts)
         .init = true,
         .user_cfg = opts.user_cfg,
         .on_change = opts.on_change,
-        .on_log = opts.on_log,
         .ctx = opts.ctx,
-        .gen = { .map = 1U, .hist = 1U, .view = 1U },
         .tool = session_tool_select,
         .toggles = { .snap = true, .grid = true },
         .cam = { .zoom = session_default_zoom },
@@ -256,7 +246,6 @@ void session_close(void)
     if (!sess.init) return;
 
     assets_db_free(sess.assets.db);
-    strbuf_free(&sess.assets.assets_ctx);
     strbuf_free(&sess.assets.bg_pick.uri);
     strbuf_free(&sess.assets.bg_pick.name);
     strbuf_free(&sess.assets.bg_pick.target_label);
@@ -274,36 +263,11 @@ bool session_initialized(void)
     return sess.init;
 }
 
-void session_set_hooks(
-        void (*on_change)(uint32_t topics, void *ctx),
-        void (*on_log)(uint8_t status_type, struct str msg, void *ctx),
-        void *ctx)
-{
-    assert(sess.init);
-    sess.on_change = on_change;
-    sess.on_log = on_log;
-    sess.ctx = ctx;
-}
-
 void session_emit(uint32_t topics)
 {
     if (!sess.init || !topics) return;
-
-    constexpr uint32_t map_mask = session_topic_map_meta
-        | session_topic_levels
-        | session_topic_layers
-        | session_topic_entities;
-    if (topics & map_mask) sess.gen.map = session_next_gen(sess.gen.map);
-    if (topics & session_topic_history) sess.gen.hist = session_next_gen(sess.gen.hist);
-    if (topics & ~(map_mask | session_topic_history | session_topic_cursor))
-        sess.gen.view = session_next_gen(sess.gen.view);
-
     if (sess.on_change) sess.on_change(topics, sess.ctx);
 }
-
-uint32_t session_map_gen(void)  { return sess.gen.map; }
-uint32_t session_hist_gen(void) { return sess.gen.hist; }
-uint32_t session_view_gen(void) { return sess.gen.view; }
 
 
 // -----------------------------------------------------------------------------
@@ -350,11 +314,6 @@ void session_set_tool(enum session_tool tool)
 bool session_tool_is_asset_backed(enum session_tool tool)
 {
     return session_tool_info(tool)->assets_kind != asset_kind_nil;
-}
-
-bool session_bare_wheel_zoom(enum session_tool tool)
-{
-    return session_tool_info(tool)->bare_wheel_zoom;
 }
 
 

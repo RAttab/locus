@@ -5,35 +5,35 @@
 
 #include "locus.h"
 #include "session.h"
-#include "ux.h"
+#include "chrome.h"
 #include "panels.h"
 #include "editor.h"
 #include "engine.h"
 
 static void locus_host_event(void *)
 {
-    ux_event();
+    chrome_event();
 }
 
 static void locus_host_render(void *)
 {
-    ux_render();
+    chrome_render();
 }
 
-void locus_ux_init(bool user_cfg)
+void locus_chrome_init(bool user_cfg)
 {
-    ux_init((struct ux_opts) { .user_cfg = user_cfg });
+    chrome_init((struct chrome_opts) { .user_cfg = user_cfg });
     panels_register();
     editor_register();
-    ux_reset();
+    chrome_reset();
     engine_set_host((struct engine_host) {
         .event = locus_host_event,
         .render = locus_host_render,
     });
 }
 
-void locus_ux_close(void)
+void locus_chrome_close(void)
 {
     engine_set_host((struct engine_host) {0});
-    ux_close();
+    chrome_close();
 }

@@ -363,6 +363,38 @@ static void t_modal_move_and_resize(void)
     ui_test_end();
 }
 
+static void t_modal_recenter(void)
+{
+    ui_test_begin();
+
+    // Closed modal recenter is a safe no-op.
+    struct ui_modal m = ui_modal(
+            .title = "Recenter", .size = make_dim(300, 200), .closable = true);
+    ui_modal_recenter(&m);
+    expect(!ui_modal_is_open(&m));
+    expect(rect_is_nil(ui_modal_rect(&m)));
+
+    expect(ui_modal_open(&m));
+    ui_panel_resize(ui_modal_panel(&m), make_dim(420, 260));
+    ui_modal_recenter(&m);
+    struct rect area = engine_area();
+    struct rect r1 = ui_modal_rect(&m);
+    expect_eq(r1.w, 420);
+    expect_eq(r1.h, 260);
+    expect_eq(r1.x, area.x + (area.w - r1.w) / 2);
+    expect_eq(r1.y, area.y + (area.h - r1.h) / 2);
+
+    engine_test_resize(make_rect(0, 0, 900, 700));
+    ui_modal_recenter(&m);
+    struct rect area2 = engine_area();
+    struct rect r2 = ui_modal_rect(&m);
+    expect_eq(r2.x, area2.x + (area2.w - r2.w) / 2);
+    expect_eq(r2.y, area2.y + (area2.h - r2.h) / 2);
+
+    ui_modal_free(&m);
+    ui_test_end();
+}
+
 struct test_modal_menu_ctx
 {
     struct ui_modal modal;
@@ -380,7 +412,7 @@ static void test_modal_menu_event(struct ui_modal *m)
     if (id) ctx->picked = id;
     (void) ui_color_poll(&ctx->col);
     if (ui_button_event(&ctx->menu_btn)) {
-        ui_menu_begin(ctx, make_pos(ctx->menu_btn.w.x, ctx->menu_btn.w.y + ctx->menu_btn.w.h));
+        ui_menu_begin(ui_modal_panel(m), ctx, make_pos(ctx->menu_btn.w.x, ctx->menu_btn.w.y + ctx->menu_btn.w.h));
         ui_menu_item(7, .text = "Action");
         ui_menu_open();
     }
@@ -413,7 +445,7 @@ static void t_modal_alias_menu_and_color_delegation(void)
     expect(rect_eq(ui_modal_elem(&ctx.modal, str_lit("modal")), ui_modal_rect(&ctx.modal)));
     expect(rect_eq(ui_modal_elem(&ctx.modal, str_lit("tint.swatch")), ui_color_swatch_rect(&ctx.col)));
 
-    // Clicking menu_btn inside ops->event calls ui_menu_begin(ctx, ...), which auto-binds modal panel.
+    // Clicking menu_btn inside ops->event calls ui_menu_begin(ui_modal_panel(m), ctx, ...), binding modal panel.
     ui_test_overlay_click(ctx.menu_btn.w.r);
     expect(ui_menu_is_open(&ctx));
     expect_eq(ui_menu_owner_panel(), ui_modal_panel(&ctx.modal));
@@ -451,4 +483,5 @@ static const struct test_case modal_tests[] = {
     test_case(modal_restore_freed_background),
     test_case(modal_move_and_resize),
     test_case(modal_alias_menu_and_color_delegation),
+    test_case(modal_recenter),
 };

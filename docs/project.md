@@ -184,8 +184,8 @@ FBOs, GPU 2D HDR `render_light` shadows/AO, hybrid raster/SDF FreeType atlas,
 embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
 widgets, overlays, scoped command/keybinding engine), `session` (headless
 workspace state hub, topic notifications, camera/pick/preset management),
-`ux` (slot manager, `cmds.toml` manifest, `?` shortcut modal, workspace chrome
-`ux_rail`/`ux_status`, `ux_workspace` coordination, `ux_script` automation),
+`chrome` (slot manager, `cmds.toml` manifest, `?` shortcut modal, workspace chrome
+`chrome_rail`/`chrome_status`, `chrome_workspace` coordination, `chrome_script` automation),
 `panels` (`map`/`scene`/`history` drawers, `assets` browser with per-tool filter
 profiles, `new_map`/`prefs` modals, `showcase`, `light` sandbox), and `editor`
 (map canvas, shared left tool-options drawer, modular `editor_tool_ops`).

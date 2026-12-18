@@ -45,12 +45,24 @@ enum session_topic : uint32_t
 };
 static_assert(sizeof(enum session_topic) == 4);
 
+enum session_assets_ctx : uint8_t
+{
+    session_assets_ctx_nil = 0,
+    session_assets_ctx_area,
+    session_assets_ctx_brush,
+    session_assets_ctx_path,
+    session_assets_ctx_wall,
+    session_assets_ctx_portal,
+    session_assets_ctx_object,
+    session_assets_ctx_light,
+    session_assets_ctx_level_bg,
+    session_assets_ctx_len,
+};
+
 struct session_tool_info
 {
-    struct str name;
-    struct str assets_ctx;
+    enum session_assets_ctx assets_ctx;
     enum asset_kind assets_kind;
-    bool bare_wheel_zoom;
 };
 
 struct session_opts
@@ -60,13 +72,11 @@ struct session_opts
     struct assets_db_opts assets;
     bool scan_async;
     void (*on_change)(uint32_t topics, void *ctx);
-    void (*on_log)(uint8_t status_type, struct str msg, void *ctx);
     void *ctx;
 };
 
 struct session_pick_preview
 {
-    bool active;
     bool has_asset;
     asset_id asset_id;
     struct str name;

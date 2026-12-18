@@ -119,7 +119,8 @@ static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
     struct map_layer_def *d = &pr->draft_layers.v[pr->sel_ix];
     bool list_dirty = false;
 
-    (void) ui_input_poll(&pr->ui.layer_name);
+    enum ui_input_ev nev = ui_input_poll(&pr->ui.layer_name);
+    if (nev & ui_input_ev_changed) pr->save_err = nullptr;
     struct str nstr = ui_input_str(&pr->ui.layer_name);
     if (!str_eq(strbuf_str(&d->name), nstr)) {
         strbuf_set(&d->name, str_utf8_trunc(nstr, map_name_max));
@@ -127,6 +128,7 @@ static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
     }
 
     if (ui_checkbox_event(&pr->ui.layer_inf)) {
+        pr->save_err = nullptr;
         bool inf = ui_checkbox_checked(&pr->ui.layer_inf);
         ui_widget_disabled(&pr->ui.layer_h, inf);
         if (inf) {
@@ -142,7 +144,8 @@ static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
     }
 
     if (!ui_checkbox_checked(&pr->ui.layer_inf)) {
-        (void) ui_input_poll(&pr->ui.layer_h);
+        enum ui_input_ev hev = ui_input_poll(&pr->ui.layer_h);
+        if (hev & ui_input_ev_changed) pr->save_err = nullptr;
         double v = 0.0;
         if (ui_input_get_f64(&pr->ui.layer_h, &v) && isfinite(v) && v >= 0.0) {
             double norm = (v == 0.0) ? 0.0 : v;
@@ -154,6 +157,7 @@ static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
     }
 
     if (ui_dropdown_event(&pr->ui.layer_slot)) {
+        pr->save_err = nullptr;
         uint64_t sid = ui_dropdown_selected(&pr->ui.layer_slot);
         uint8_t slot = (sid > 0 && sid <= map_layer_slots + 1U) ? (uint8_t) (sid - 1U) : 0;
         if (slot > 0) {
@@ -166,6 +170,7 @@ static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
     }
 
     if (ui_checkbox_event(&pr->ui.layer_print)) {
+        pr->save_err = nullptr;
         d->printable = ui_checkbox_checked(&pr->ui.layer_print);
         list_dirty = true;
     }
@@ -175,11 +180,12 @@ static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
 
 static void panels_prefs_event_layers(struct panels_prefs *pr)
 {
-    if (ui_button_event(&pr->ui.add)) panels_prefs_add_layer(pr);
-    if (ui_button_event(&pr->ui.del)) panels_prefs_del_layer(pr);
-    if (ui_button_event(&pr->ui.up)) panels_prefs_move_layer(pr, 1);
-    if (ui_button_event(&pr->ui.down)) panels_prefs_move_layer(pr, -1);
+    if (ui_button_event(&pr->ui.add))   { pr->save_err = nullptr; panels_prefs_add_layer(pr); }
+    if (ui_button_event(&pr->ui.del))   { pr->save_err = nullptr; panels_prefs_del_layer(pr); }
+    if (ui_button_event(&pr->ui.up))    { pr->save_err = nullptr; panels_prefs_move_layer(pr, 1); }
+    if (ui_button_event(&pr->ui.down))  { pr->save_err = nullptr; panels_prefs_move_layer(pr, -1); }
     if (ui_button_event(&pr->ui.reset)) {
+        pr->save_err = nullptr;
         map_layer_cfg_default(&pr->draft_layers);
         pr->sel_ix = pr->draft_layers.len ? (pr->draft_layers.len - 1U) : 0;
         panels_prefs_rebuild_list(pr, false);
@@ -188,6 +194,7 @@ static void panels_prefs_event_layers(struct panels_prefs *pr)
 
     uint64_t sel = ui_list_event(&pr->ui.layers);
     if (sel > 0 && sel <= pr->draft_layers.len) {
+        pr->save_err = nullptr;
         pr->sel_ix = (size_t) (sel - 1U);
         panels_prefs_load_layer_fields(pr);
     }

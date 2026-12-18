@@ -67,7 +67,7 @@ struct editor_stub_tool
 static void *editor_stub_init(enum session_tool tool)
 {
     struct editor_stub_tool *st = mem_alloc_t(st);
-    const struct ux_tool_ui_info *info = ux_tool_ui_info(tool);
+    const struct chrome_tool_ui_info *info = chrome_tool_ui_info(tool);
     *st = (struct editor_stub_tool) {
         .tool = tool,
         .ui = {
@@ -118,9 +118,9 @@ static void editor_stub_build(
 static void editor_stub_sync(void *ctx, uint32_t dirty)
 {
     struct editor_stub_tool *st = ctx;
-    if (!(dirty & (session_topic_tool | ux_topic_cmds))) return;
+    if (!(dirty & (session_topic_tool | chrome_topic_cmds))) return;
 
-    const struct ux_tool_ui_info *info = ux_tool_ui_info(st->tool);
+    const struct chrome_tool_ui_info *info = chrome_tool_ui_info(st->tool);
     struct ui_shortcut sc = ui_cmd_shortcut(info->cmd);
     if (ui_shortcut_is_nil(sc)) {
         strbuf_set_cstr(ui_set(&st->ui.shortcut), "Unbound");
@@ -133,7 +133,7 @@ static void editor_stub_sync(void *ctx, uint32_t dirty)
 }
 
 static const struct editor_tool_ops editor_stub_tool_ops = {
-    .topics = ux_topic_cmds,
+    .topics = chrome_topic_cmds,
     .init   = editor_stub_init,
     .free   = editor_stub_free,
     .build  = editor_stub_build,

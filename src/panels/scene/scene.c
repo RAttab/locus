@@ -112,7 +112,7 @@ static void panels_scene_sync_layers(struct panels_scene *sc)
 // layers events
 // -----------------------------------------------------------------------------
 
-static void panels_scene_poll_lyr_name(struct panels_scene *sc)
+static void panels_scene_poll_layer_name(struct panels_scene *sc)
 {
     const struct map *m = session_map();
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
@@ -165,7 +165,7 @@ static void panels_scene_event_layers_actions(struct panels_scene *sc)
     uint64_t sel_tree = ui_tree_event(&ui->tree);
     uint64_t vis_id = ui_tree_icon_id(&ui->tree);
 
-    panels_scene_poll_lyr_name(sc);
+    panels_scene_poll_layer_name(sc);
 
     if (add_click) {
         size_t lyr_ix = map_layer_index(lvl, lyr_id);
@@ -192,7 +192,7 @@ static void panels_scene_event_layers_actions(struct panels_scene *sc)
             (void) session_move_layer(lyr_id, lyr_ix - 1U);
     }
     if (del_click)   (void) session_del_layer(lyr_id);
-    if (prefs_click) ux_show_arg(ux_view_prefs, ux_prefs_tab_layers);
+    if (prefs_click) chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_layers);
 
     if (vis_id) {
         const struct map *cur_m = session_map();
@@ -224,7 +224,7 @@ static void panels_scene_event_layer_props(struct panels_scene *sc)
 
     enum ui_slider_ev hev = ui_slider_poll(&ui->h);
     if (hev & ui_slider_ev_changed)
-        (void) session_set_layer_height(lyr_id, ui_slider_value(&ui->h), panels_scene_ckey_lyr_h);
+        (void) session_set_layer_height(lyr_id, ui_slider_value(&ui->h), panels_scene_ckey_layer_h);
     if (hev & ui_slider_ev_done) session_coalesce_break();
 
     if (ui_dropdown_event(&ui->slot)) {
@@ -245,13 +245,14 @@ static void panels_scene_event_layer_props(struct panels_scene *sc)
 // lifecycle & dispatch
 // -----------------------------------------------------------------------------
 
-static void panels_scene_init(struct ux_view_state *state)
+static void panels_scene_init(struct chrome_view_state *state)
 {
-    struct ui_panel *panel = ux_drawer_alloc(
+    struct ui_panel *panel = chrome_drawer_alloc(
             "Scene", ui_panel_edge_right,
             panels_scene_default_w, panels_scene_min_w, panels_scene_max_w);
 
     struct panels_scene *sc = mem_alloc_t(sc);
+    sc->last_map = session_map();
     sc->ui.panel = panel;
     sc->node_bg_tex = ui_node_nil;
     sc->node_bg_trans = ui_node_nil;
@@ -262,11 +263,12 @@ static void panels_scene_init(struct ux_view_state *state)
     panels_scene_sync_levels(sc);
     panels_scene_sync_layers(sc);
 
-    *state = (struct ux_view_state) {
+    *state = (struct chrome_view_state) {
         .state = sc,
-        .view = ux_view_scene,
-        .slots = ux_slot_left,
-        .topics = session_topic_levels
+        .view = chrome_view_scene,
+        .slots = chrome_slot_left,
+        .topics = session_topic_map_meta
+            | session_topic_levels
             | session_topic_layers
             | session_topic_pick
             | session_topic_assets,
@@ -322,6 +324,17 @@ static void panels_scene_hide(void *state)
 static void panels_scene_sync(void *state, uint32_t dirty)
 {
     struct panels_scene *sc = state;
+    const struct map *cur = session_map();
+    if (cur != sc->last_map) {
+        sc->last_map = cur;
+        ui_widget_deactivate(&sc->ui.lvl.name.w);
+        ui_widget_deactivate(&sc->ui.lyr.name.w);
+        sc->foc_lvl_id = map_id_nil;
+        sc->last_lvl_id = map_id_nil;
+        sc->foc_lyr_id = map_id_nil;
+        sc->last_lyr_id = map_id_nil;
+        dirty |= session_topic_levels | session_topic_layers;
+    }
     if (dirty & (session_topic_levels | session_topic_pick | session_topic_assets))
         panels_scene_sync_levels(sc);
     if (dirty & (session_topic_levels | session_topic_layers))
@@ -332,12 +345,12 @@ static void panels_scene_event(void *state)
 {
     struct panels_scene *sc = state;
 
-    if (ui_cmd_poll(ux_cmd_scene_search)) {
+    if (ui_cmd_poll(chrome_cmd_scene_search)) {
         ui_input_focus(&sc->ui.lyr.filter);
         ui_input_select_all(&sc->ui.lyr.filter);
     }
 
-    panels_scene_poll_lyr_name(sc);
+    panels_scene_poll_layer_name(sc);
     panels_scene_event_levels(sc);
     panels_scene_event_layers_actions(sc);
     panels_scene_event_layer_props(sc);

@@ -103,9 +103,9 @@ static void panels_prefs_update_preset_summary(struct panels_prefs *pr)
 {
     struct map_grid g = {0};
     const char *err = nullptr;
-    if (ux_grid_form_read_preset(&pr->form, nullptr, &g, &err)) {
+    if (panels_grid_form_read_preset(&pr->form, nullptr, &g, &err)) {
         pr->ui.p_summary.s = &ui_st.label.mono_sm;
-        ux_grid_form_fmt_summary(
+        panels_grid_form_fmt_summary(
                 &g, pr->form.mode, pr->form.paper_unit, ui_set(&pr->ui.p_summary));
         if (!pr->sel_preset_is_user)
             strbuf_append(ui_set(&pr->ui.p_summary), str_lit("  (Built-in)"));
@@ -122,8 +122,8 @@ static void panels_prefs_load_preset_fields(struct panels_prefs *pr)
     if (u) {
         ui_input_set_str(&pr->ui.preset_name, strbuf_str(&u->name));
         ui_widget_enable(&pr->ui.preset_name);
-        ux_grid_form_set_disabled(&pr->form, false);
-        ux_grid_form_load_preset(&pr->form, u);
+        panels_grid_form_set_disabled(&pr->form, false);
+        panels_grid_form_load_preset(&pr->form, u);
     }
     else {
         pr->sel_preset_is_user = false;
@@ -133,8 +133,8 @@ static void panels_prefs_load_preset_fields(struct panels_prefs *pr)
             map_preset_def_from_builtin(pr->sel_builtin_id, pr->draft_presets.units);
         ui_input_set_str(&pr->ui.preset_name, strbuf_str(&b.name));
         ui_widget_disable(&pr->ui.preset_name);
-        ux_grid_form_load_preset(&pr->form, &b);
-        ux_grid_form_set_disabled(&pr->form, true);
+        panels_grid_form_load_preset(&pr->form, &b);
+        panels_grid_form_set_disabled(&pr->form, true);
     }
 
     panels_prefs_sync_preset_btns(pr);
@@ -157,7 +157,8 @@ static void panels_prefs_make_unique_name(
     }
 
     for (unsigned n = 2; n < 1000; ++n) {
-        strbuf_setf(out, "%.*s %u", str_fmt_n(base, map_name_max - 6U), n);
+        struct str prefix = str_utf8_trunc(base, map_name_max - 6U);
+        strbuf_setf(out, "%.*s %u", str_fmt(prefix), n);
         if (!map_preset_is_builtin_name(strbuf_str(out)) &&
             !map_preset_cfg_find_user_c(&pr->draft_presets, strbuf_str(out)))
         {
@@ -178,7 +179,8 @@ static void panels_prefs_add_preset(struct panels_prefs *pr, bool duplicate_sele
         copy = u ? map_preset_def_clone(u)
                  : map_preset_def_from_builtin(pr->sel_builtin_id, pr->draft_presets.units);
         locus_cleanup(strbuf_free) struct strbuf base = {0};
-        strbuf_setf(&base, "%.*s Copy", str_fmt_n(strbuf_str(&copy.name), map_name_max - 8U));
+        struct str prefix = str_utf8_trunc(strbuf_str(&copy.name), map_name_max - 8U);
+        strbuf_setf(&base, "%.*s Copy", str_fmt(prefix));
         panels_prefs_make_unique_name(pr, strbuf_str(&base), &name);
     }
     else {
@@ -262,7 +264,8 @@ static void panels_prefs_event_preset_fields(struct panels_prefs *pr)
     if (!u) return;
 
     bool list_dirty = false;
-    (void) ui_input_poll(&pr->ui.preset_name);
+    enum ui_input_ev nev = ui_input_poll(&pr->ui.preset_name);
+    if (nev & ui_input_ev_changed) pr->save_err = nullptr;
     struct str nstr = ui_input_str(&pr->ui.preset_name);
     if (!str_eq(strbuf_str(&u->name), nstr)) {
         strbuf_set(&u->name, str_utf8_trunc(nstr, map_name_max));
@@ -271,10 +274,11 @@ static void panels_prefs_event_preset_fields(struct panels_prefs *pr)
         list_dirty = true;
     }
 
-    (void) ux_grid_form_event(&pr->form);
+    uint32_t fev = panels_grid_form_event(&pr->form);
+    if (fev & panels_grid_ev_changed) pr->save_err = nullptr;
 
     struct map_preset_def cur = {0};
-    if (ux_grid_form_read_preset(&pr->form, &cur, nullptr, nullptr) &&
+    if (panels_grid_form_read_preset(&pr->form, &cur, nullptr, nullptr) &&
         !map_preset_def_eq(&cur, u))
     {
         cur.name = u->name;
@@ -288,13 +292,14 @@ static void panels_prefs_event_preset_fields(struct panels_prefs *pr)
 
 static void panels_prefs_event_presets(struct panels_prefs *pr)
 {
-    if (ui_button_event(&pr->ui.p_add)) panels_prefs_add_preset(pr, false);
-    if (ui_button_event(&pr->ui.p_dup)) panels_prefs_add_preset(pr, true);
-    if (ui_button_event(&pr->ui.p_del)) panels_prefs_del_preset(pr);
-    if (ui_button_event(&pr->ui.p_def)) panels_prefs_set_default_preset(pr);
+    if (ui_button_event(&pr->ui.p_add)) { pr->save_err = nullptr; panels_prefs_add_preset(pr, false); }
+    if (ui_button_event(&pr->ui.p_dup)) { pr->save_err = nullptr; panels_prefs_add_preset(pr, true); }
+    if (ui_button_event(&pr->ui.p_del)) { pr->save_err = nullptr; panels_prefs_del_preset(pr); }
+    if (ui_button_event(&pr->ui.p_def)) { pr->save_err = nullptr; panels_prefs_set_default_preset(pr); }
 
     uint64_t sel = ui_list_event(&pr->ui.presets);
     if (sel > 0) {
+        pr->save_err = nullptr;
         if (sel >= panels_prefs_builtin_base) {
             uint64_t bid = sel - panels_prefs_builtin_base;
             if (bid > map_preset_nil && bid < map_preset_len) {
@@ -316,7 +321,7 @@ static const char *panels_prefs_validate_presets(struct panels_prefs *pr)
 {
     if (panels_prefs_selected_user(pr)) {
         const char *ferr = nullptr;
-        if (!ux_grid_form_read_preset(&pr->form, nullptr, nullptr, &ferr))
+        if (!panels_grid_form_read_preset(&pr->form, nullptr, nullptr, &ferr))
             return ferr ? ferr : "Invalid preset settings";
     }
 
@@ -401,7 +406,7 @@ static void panels_prefs_build_presets_tab(struct panels_prefs *pr, struct ui_pa
                 ui_form(panels_prefs_lbl_w) {
                     ui_field("Preset Name", &pr->ui.preset_name);
                 }
-                ux_grid_form_build(&pr->form, &panel->layout, panels_prefs_lbl_w);
+                panels_grid_form_build(&pr->form, &panel->layout, panels_prefs_lbl_w);
                 ui_spacer();
                 ui_item(&pr->ui.p_summary, .w = ui_grow(1));
             }

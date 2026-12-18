@@ -4,7 +4,7 @@ Target user experience, workspace chrome, panel layout, and input grammar for
 the Locus map editor. Visual styling adheres strictly to
 [`docs/visual.md`](visual.md); domain semantics live in
 [`docs/project.md`](project.md); current implementation details live in
-[`src/ux.md`](../src/ux.md), [`src/panels.md`](../src/panels.md), and
+[`src/chrome.md`](../src/chrome.md), [`src/panels.md`](../src/panels.md), and
 [`src/editor.md`](../src/editor.md).
 
 ## Ergonomic Principles
@@ -30,7 +30,7 @@ the Locus map editor. Visual styling adheres strictly to
 │────│  Left Drawer         │                             │  Right Drawer    │
 │ V  │  (Overlay, full-H)   │                             │  (Overlay,       │
 │ A  │                      │         Map Canvas          │   full-H,        │
-│ B  │  Active Tool Options │       (ux_slot_back)        │   resizable)     │
+│ B  │  Active Tool Options │       (chrome_slot_back)        │   resizable)     │
 │ P  │  OR                  │                             │                  │
 │ W  │  Map / Scene / Hist  │                             │  Assets Browser  │
 │ D  │                      │                             │  (auto-filtered  │
@@ -77,14 +77,14 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
   immediately right of the Left Rail. Clicking the active rail button or
   pressing the drawer collapse shortcut hides it to maximize canvas view.
 - **Right Assets Drawer (`~300–360px` wide, resizable left edge, full height)**:
-  Implemented by `panels/assets` (`ux_view_assets`). Auto-filters to the active tool's required asset
+  Implemented by `panels/assets` (`chrome_view_assets`). Auto-filters to the active tool's required asset
   kind (`floor` for Brush/Level background/Area floor, `wall` for Wall/Area
   wall, `path` for Path/Area path, `portal` for Portal, `object` for
   Object/Area scatter, `light` for Lighting, plus `Prefabs`) and persists
   independent filter profiles per tool/context in `~/.locus/assets.cfg`
   (`(ui-profiles ...)`). Hidden automatically when no asset-using mode is
   active (unless pinned via `X`). Supports two visually distinct Left ↔ Right
-  interaction modes paired with left-panel `ux_asset_slot` controls:
+  interaction modes paired with left-panel `chrome_asset_slot` controls:
   - **Tool-Binding (cool blue `accent`)**: Single-click immediately updates the
     active drawing tool's asset.
   - **Live-Audition Picking (warm amber `pick`)**: Used when editing an existing
@@ -105,7 +105,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | Zone | Controls |
 | :--- | :--- |
 | **Left** | **Active Level** quick-switcher (`L1: Ground ▾`) and **Active Layer** quick-switcher (`[3] Tables ▾`). Clicking either opens a compact popover with inline visibility (eye) and lock toggles so routine switching never leaves the active drawing tool. |
-| **Center** | **Live Contextual Control Hints**, centered and populated dynamically from active `ui_cmd` `kind = "hint"` entries as bright mouse/key icons & rounded keycap pills paired with muted action labels (switching to warm-amber badges during live-audition picking). Timed `ux_log()` status messages (`4 s` info, `6 s` warn/error, click-to-dismiss) temporarily override this strip. |
+| **Center** | **Live Contextual Control Hints**, centered and populated dynamically from active `ui_cmd` `kind = "hint"` entries as bright mouse/key icons & rounded keycap pills paired with muted action labels (switching to warm-amber badges during live-audition picking). Timed `chrome_log()` status messages (`4 s` info, `6 s` warn/error, click-to-dismiss) temporarily override this strip. |
 | **Right** | **Cursor Grid Coordinates** (`font.mono_sm`), **6 Compact Toggles** (`Snap`, `Grid`, `Lighting`, interactive drag-to-measure `Ruler` `U`, `Coord-on-Cursor`, `Highlight Active Tool/Layer`), and **Zoom Switcher** (`100% ▾`, with Fit / 100% / presets). |
 
 ## Key Panel Designs
@@ -186,7 +186,7 @@ Bookmarks** for quick A/B layout comparisons.
 ### Navigation, Mouse Wheel & Shortcuts
 
 Middle-click is **never required** for panning (avoiding accidental wheel
-scrolls). All bindings register in [`src/ux/cmds.toml`](../src/ux/cmds.toml),
+scrolls). All bindings register in [`src/chrome/cmds.toml`](../src/chrome/cmds.toml),
 surface in the `?` Shortcuts modal, and are user-remappable in
 `~/.locus/locus.cfg`:
 

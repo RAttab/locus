@@ -50,7 +50,9 @@ textures, and worker threads & priority pools.
 - `engine_loop()` renders an initial frame then blocks in `glfwWaitEvents()`
   (or `glfwWaitEventsTimeout()` until the earliest `engine_wake_at(deadline)`,
   with `engine_wake_pending(since, delay, now)` scheduling the deadline when a
-  debounce delay has not yet elapsed)
+  debounce delay has not yet elapsed; `engine.wake.next` resets on every stepped
+  frame so active timers must re-arm each frame until due—add keyed scheduled
+  timers only if hidden/unmounted subsystems later need background deadlines)
   so idle CPU/GPU usage is zero; `engine_redraw()` sets an atomic flag and
   calls `glfwPostEmptyEvent()` for cross-thread wakeups.
 - **Headless EGL context (`engine_init_headless`)**: Initializes an OpenGL 4.5
@@ -64,8 +66,9 @@ textures, and worker threads & priority pools.
   `struct image`).
 - Mock unit tests initialize state via `engine_test_init()`, resize via
   `engine_test_resize()`, and tear down via `engine_test_close()` without
-  creating a window or GL context (`!engine_has_gl()`), and consume scheduled
-  deadlines via `engine_test_take_wake()`.
+  creating a window or GL context (`!engine_has_gl()`), inspect the active
+  cursor via `engine_test_cursor()`, and consume scheduled deadlines via
+  `engine_test_take_wake()`.
 
 ### 2. Consumptive Input Queue (`events.c`)
 - `events_clear()` resets `events.io` before `glfwWaitEvents*()` /

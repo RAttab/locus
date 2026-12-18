@@ -629,6 +629,80 @@ static void t_input_get_f64(void)
     ui_test_end();
 }
 
+static void t_input_get_numeric(void)
+{
+    ui_test_begin();
+
+    struct ui_input in = ui_input();
+    int64_t i64 = 0;
+    int32_t i32 = 0;
+    uint32_t u32 = 0;
+    float f32 = 0.0f;
+
+    // Signed i64 / i32: trims, accepts optional leading '+', rejects malformed signs & overflow.
+    ui_input_set(&in, " +42 ");
+    expect(ui_input_get_i64(&in, &i64));
+    expect_eq(i64, 42);
+    expect(ui_input_get_i32(&in, &i32));
+    expect_eq(i32, 42);
+
+    ui_input_set(&in, " -2147483648 ");
+    expect(ui_input_get_i32(&in, &i32));
+    expect_eq(i32, INT32_MIN);
+
+    ui_input_set(&in, "2147483647");
+    expect(ui_input_get_i32(&in, &i32));
+    expect_eq(i32, INT32_MAX);
+
+    ui_input_set(&in, "2147483648");
+    expect(ui_input_get_i64(&in, &i64));
+    expect_eq(i64, 2147483648LL);
+    expect(!ui_input_get_i32(&in, &i32));
+    expect_eq(i32, 0);
+
+    ui_input_set(&in, "-2147483649");
+    expect(ui_input_get_i64(&in, &i64));
+    expect_eq(i64, -2147483649LL);
+    expect(!ui_input_get_i32(&in, &i32));
+    expect_eq(i32, 0);
+
+    ui_input_set(&in, "+");
+    expect(!ui_input_get_i64(&in, &i64));
+    ui_input_set(&in, "+-1");
+    expect(!ui_input_get_i64(&in, &i64));
+    ui_input_set(&in, "+ 1");
+    expect(!ui_input_get_i64(&in, &i64));
+    ui_input_set(&in, "++1");
+    expect(!ui_input_get_i64(&in, &i64));
+
+    // Unsigned u32: exact upper bound & overflow rejection.
+    ui_input_set(&in, " 4294967295 ");
+    expect(ui_input_get_u32(&in, &u32));
+    expect_eq(u32, UINT32_MAX);
+
+    ui_input_set(&in, "4294967296");
+    expect(!ui_input_get_u32(&in, &u32));
+    expect_eq(u32, 0U);
+
+    ui_input_set(&in, "-1");
+    expect(!ui_input_get_u32(&in, &u32));
+
+    // Float f32: finite values parse; double values overflowing FLT_MAX fail cleanly.
+    ui_input_set(&in, " +3.25 ");
+    expect(ui_input_get_f32(&in, &f32));
+    expect_near(f32, 3.25f, 1e-6);
+
+    ui_input_set(&in, "1e300");
+    expect(!ui_input_get_f32(&in, &f32));
+    expect_eq(f32, 0.0f);
+
+    ui_input_set(&in, "nan");
+    expect(!ui_input_get_f32(&in, &f32));
+
+    ui_input_free(&in);
+    ui_test_end();
+}
+
 static void t_input_utf8_and_key_isolation(void)
 {
     ui_test_begin();
@@ -1262,10 +1336,21 @@ static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct input_fuzz_
     if (str) expect_eq(strnlen(str, slen + 1), slen);
 
     struct str trimmed = str_trim(strbuf_str(&in->buf));
+    int64_t ival = 0;
+    bool iok = ui_input_get_i64(in, &ival);
+    int32_t i32 = 0;
+    bool i32_ok = ui_input_get_i32(in, &i32);
+    expect_eq(i32_ok, (bool) (iok && ival >= INT32_MIN && ival <= INT32_MAX));
+    if (i32_ok) expect_eq((int64_t) i32, ival);
+
     uint64_t uval = 0, exp_u = 0;
     bool uok = ui_input_get_u64(in, &uval);
     expect_eq(uok, str_parse_u64(trimmed, &exp_u));
     if (uok) expect_eq(uval, exp_u);
+    uint32_t u32 = 0;
+    bool u32_ok = ui_input_get_u32(in, &u32);
+    expect_eq(u32_ok, (bool) (uok && uval <= UINT32_MAX));
+    if (u32_ok) expect_eq((uint64_t) u32, uval);
 
     uint64_t hval = 0, exp_h = 0;
     bool hok = ui_input_get_hex(in, &hval);
@@ -1276,6 +1361,10 @@ static void input_fuzz_op_set_and_parse(struct test_fuzz *fz, struct input_fuzz_
     bool fok = ui_input_get_f64(in, &fval);
     expect_eq(fok, str_parse_f64(trimmed, &exp_f));
     if (fok && isfinite(exp_f)) expect_eq(fval, exp_f);
+    float f32 = 0.0f;
+    bool f32_ok = ui_input_get_f32(in, &f32);
+    expect_eq(f32_ok, (bool) (fok && isfinite((float) fval)));
+    if (f32_ok) expect(isfinite(f32));
 }
 
 static void input_fuzz_op_flags(struct test_fuzz *fz, struct input_fuzz_state *s)
@@ -1505,6 +1594,7 @@ static const struct test_case input_tests[] = {
     test_case(input_get_u64),
     test_case(input_get_hex),
     test_case(input_get_f64),
+    test_case(input_get_numeric),
     test_case(input_utf8_and_key_isolation),
     test_case(input_caret_wake),
     test_case(input_proportional_hit),

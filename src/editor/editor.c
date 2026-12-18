@@ -15,7 +15,7 @@ static void editor_canvas_render(struct editor *, struct rect area);
 static void editor_blur_free(struct editor *);
 static struct rect editor_canvas_rect(void);
 
-static void editor_tool_panel_init(struct ux_view_state *, struct editor *);
+static void editor_tool_panel_init(struct chrome_view_state *, struct editor *);
 static void editor_tool_panel_rebuild_slot(struct editor *, enum session_tool);
 static const struct editor_tool_ops editor_stub_tool_ops;
 
@@ -155,7 +155,7 @@ static void editor_view_sync(void *state, uint32_t dirty)
     if (dirty & session_topic_tool)
         editor_sync_active_tool(ed);
     if ((dirty & session_topic_viewport) && !session_ruler())
-        ed->ruler_drag.active = false;
+        ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
 }
 
 static void editor_view_event(void *state)
@@ -206,10 +206,10 @@ void editor_register(void)
     struct editor *ed = editor_alloc();
     editor_active = ed;
 
-    struct ux_view_state editor_vs = {
+    struct chrome_view_state editor_vs = {
         .state = ed,
-        .view = ux_view_editor,
-        .slots = ux_slot_back,
+        .view = chrome_view_editor,
+        .slots = chrome_slot_back,
         .topics = session_topic_tool
             | session_topic_viewport
             | session_topic_pick
@@ -229,11 +229,11 @@ void editor_register(void)
             .elem_list = editor_view_elem_list,
         },
     };
-    ux_register(&editor_vs);
+    chrome_register(&editor_vs);
 
-    struct ux_view_state tool_vs = {0};
+    struct chrome_view_state tool_vs = {0};
     editor_tool_panel_init(&tool_vs, ed);
-    ux_register(&tool_vs);
+    chrome_register(&tool_vs);
 }
 
 void editor_set_tool_ops(enum session_tool tool, const struct editor_tool_ops *ops)
@@ -261,7 +261,7 @@ void editor_set_tool_ops(enum session_tool tool, const struct editor_tool_ops *o
     editor_tool_panel_rebuild_slot(ed, tool);
 
     if (next_ops->sync)
-        next_ops->sync(slot->state, session_topic_all | ux_topic_cmds);
+        next_ops->sync(slot->state, session_topic_all | chrome_topic_cmds);
     if (ed->tool_entered && ed->active_tool == tool && next_ops->enter)
         next_ops->enter(slot->state);
 }

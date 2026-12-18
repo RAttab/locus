@@ -65,6 +65,8 @@ void engine_clipboard_set(const struct strbuf *text);
 
 void engine_loop(void);
 void engine_redraw(void);
+// Per-frame deadline: cleared on every stepped frame, so active timers must
+// re-call engine_wake_at() (or engine_wake_pending()) each frame until due.
 void engine_wake_at(sys_ts deadline);
 [[nodiscard]] bool engine_wake_pending(sys_ts since, sys_ts delay, sys_ts now);
 void engine_quit(void);
@@ -146,3 +148,4 @@ void engine_test_init(struct rect area);
 void engine_test_resize(struct rect area);
 void engine_test_close(void);
 sys_ts engine_test_take_wake(void);
+enum engine_cursor engine_test_cursor(void);

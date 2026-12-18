@@ -111,7 +111,7 @@ struct panels_assets_preview_meta
 struct panels_assets
 {
     struct assets_db *last_db;
-    struct strbuf loaded_ctx;
+    enum session_assets_ctx loaded_ctx;
     enum asset_kind loaded_default_kind;
     struct assets_query_opts query_opts;
     struct assets_query_res res;
@@ -213,20 +213,6 @@ struct panels_assets
 // shared helpers
 // -----------------------------------------------------------------------------
 
-static enum icon_id panels_assets_kind_icon(enum asset_kind kind)
-{
-    switch (kind)
-    {
-    case asset_kind_object: { return icon_stamp; }
-    case asset_kind_floor:  { return icon_rect; }
-    case asset_kind_path:   { return icon_curve; }
-    case asset_kind_wall:   { return icon_wall; }
-    case asset_kind_portal: { return icon_door; }
-    case asset_kind_light:  { return icon_light; }
-    default:                { return icon_assets; }
-    }
-}
-
 static void panels_assets_bump_vgen(struct panels_assets *ax)
 {
     ax->viewport_gen++;
@@ -236,7 +222,7 @@ static void panels_assets_bump_vgen(struct panels_assets *ax)
 static void panels_assets_rescan(void)
 {
     assets_db_scan_async(session_assets_db());
-    ux_log(st_info, "assets rescan started");
+    chrome_log(st_info, "assets rescan started");
 }
 
 static bool panels_assets_poll_db(struct panels_assets *ax)
@@ -389,22 +375,22 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
             .text = "Cancel", .variant = ui_btn_ghost,
             .id = "assets_pick_cancel",
             .tooltip = "Cancel and restore original",
-            .cmd = ux_cmd_pick_cancel);
+            .cmd = chrome_cmd_pick_cancel);
     ax->ui.pick_apply = ui_button(
             .text = "Apply", .variant = ui_btn_primary,
             .id = "assets_pick_apply",
             .tooltip = "Apply previewed asset",
-            .cmd = ux_cmd_pick_apply);
+            .cmd = chrome_cmd_pick_apply);
     ax->ui.search = ui_input(
             .placeholder = "Search (#tag, @pack, -exclude)",
             .id = "assets_search",
             .tooltip = "Filter assets (Ctrl+F)");
     ax->ui.rescan = ui_button(
             .icon = icon_refresh, .id = "assets_rescan",
-            .tooltip = "Rescan asset libraries", .cmd = ux_cmd_assets_rescan);
+            .tooltip = "Rescan asset libraries", .cmd = chrome_cmd_assets_rescan);
     ax->ui.libs_btn = ui_button(
             .icon = icon_settings, .id = "assets_libs",
-            .tooltip = "Libraries & Packs", .cmd = ux_cmd_assets_libraries);
+            .tooltip = "Libraries & Packs", .cmd = chrome_cmd_assets_libraries);
 
     for (size_t i = 0; i < array_len(panels_assets_kind_btns); ++i) {
         const struct panels_assets_kind_btn *k = &panels_assets_kind_btns[i];

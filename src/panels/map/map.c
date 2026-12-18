@@ -15,20 +15,6 @@ static void panels_map_event(void *);
 // helpers & sync
 // -----------------------------------------------------------------------------
 
-static bool panels_map_parse_i32(struct ui_input *in, int32_t *out)
-{
-    struct str s = ui_input_str(in);
-    if (s.len > 1 && s.str[0] == '+') {
-        if (s.str[1] < '0' || s.str[1] > '9') return false;
-        s = str_drop_head(s, 1);
-    }
-
-    int64_t val = 0;
-    if (!str_parse_i64(s, &val) || val < INT32_MIN || val > INT32_MAX) return false;
-    *out = (int32_t) val;
-    return true;
-}
-
 static bool panels_map_grid_dim_ok(const struct map_grid *g)
 {
     uint32_t pw = 0, ph = 0;
@@ -50,10 +36,10 @@ static bool panels_map_read_resize(
         int32_t *dl_out, int32_t *dt_out, int32_t *dr_out, int32_t *db_out)
 {
     int32_t dl = 0, dt = 0, dr = 0, db = 0;
-    if (!panels_map_parse_i32(&mp->ui.d_left, &dl) ||
-        !panels_map_parse_i32(&mp->ui.d_top, &dt) ||
-        !panels_map_parse_i32(&mp->ui.d_right, &dr) ||
-        !panels_map_parse_i32(&mp->ui.d_bottom, &db))
+    if (!ui_input_get_i32(&mp->ui.d_left, &dl) ||
+        !ui_input_get_i32(&mp->ui.d_top, &dt) ||
+        !ui_input_get_i32(&mp->ui.d_right, &dr) ||
+        !ui_input_get_i32(&mp->ui.d_bottom, &db))
     {
         mp->ui.resize_preview.s = &ui_st.label.error;
         strbuf_set_cstr(ui_set(&mp->ui.resize_preview), "Invalid delta");
@@ -118,11 +104,11 @@ static void panels_map_sync_state(struct panels_map *mp, bool force_inputs)
 
     enum map_paper_unit phys_u = map_unit_system_paper_unit(session_unit_system());
     bool unit_changed = (mp->grid_form.paper_unit != phys_u);
-    ux_grid_form_set_phys_unit(&mp->grid_form, phys_u);
+    panels_grid_form_set_phys_unit(&mp->grid_form, phys_u);
 
-    ux_grid_form_fmt_summary(g, map_size_print, phys_u, ui_set(&mp->ui.summary));
+    panels_grid_form_fmt_summary(g, map_size_print, phys_u, ui_set(&mp->ui.summary));
     (void) panels_map_read_resize(mp, g, nullptr, nullptr, nullptr, nullptr);
-    ux_grid_form_sync_grid(&mp->grid_form, g, force_inputs || unit_changed);
+    panels_grid_form_sync_grid(&mp->grid_form, g, force_inputs || unit_changed);
 
     (void) ui_dropdown_select(&mp->ui.line_style, (uint64_t) g->line + 1U);
     ui_checkbox_set_checked(&mp->ui.grid_visible, g->visible);
@@ -148,11 +134,11 @@ static void panels_map_save_current_as_preset(struct panels_map *mp, const struc
 {
     struct str name = ui_input_str(&mp->ui.preset_name);
     if (!map_valid_name(name)) {
-        ux_log(st_warn, "Preset name required (1..128)");
+        chrome_log(st_warn, "Preset name required (1..128)");
         return;
     }
     if (map_preset_is_builtin_name(name)) {
-        ux_log(st_warn, "Cannot overwrite built-in preset");
+        chrome_log(st_warn, "Cannot overwrite built-in preset");
         return;
     }
 
@@ -162,12 +148,12 @@ static void panels_map_save_current_as_preset(struct panels_map *mp, const struc
         map_preset_def_from_grid(name, &m->grid, mode);
     def.paper_unit = mp->grid_form.paper_unit;
     if (!session_upsert_preset(&def)) {
-        ux_log(st_warn, "Unable to save preset");
+        chrome_log(st_warn, "Unable to save preset");
         return;
     }
 
     panels_map_set_save_preset_open(mp, false);
-    ux_log(st_info, "Saved preset '%.*s'", str_fmt_n(name, 48));
+    chrome_log(st_info, "Saved preset '%.*s'", str_fmt_n(name, 48));
 }
 
 static void panels_map_event_map_and_resize(struct panels_map *mp)
@@ -220,11 +206,11 @@ static void panels_map_event_map_and_resize(struct panels_map *mp)
 
 static void panels_map_event_grid_form(struct panels_map *mp, const struct map *m)
 {
-    struct ux_grid_form *gf = &mp->grid_form;
-    uint32_t fev = ux_grid_form_event(gf);
+    struct panels_grid_form *gf = &mp->grid_form;
+    uint32_t fev = panels_grid_form_event(gf);
     uint32_t revert_mask = 0;
 
-    if (fev & ux_grid_ev_kind) {
+    if (fev & panels_grid_ev_kind) {
         uint64_t id = ui_dropdown_selected(&gf->ui.kind);
         if (id > 0 && id <= map_grid_kind_len) {
             struct map_grid g = m->grid;
@@ -232,7 +218,7 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
             (void) session_set_grid_props(&g, 0);
         }
     }
-    if (fev & ux_grid_ev_unit) {
+    if (fev & panels_grid_ev_unit) {
         uint64_t id = ui_dropdown_selected(&gf->ui.unit);
         if (id > 0 && id <= map_unit_len) {
             struct map_grid g = m->grid;
@@ -240,7 +226,7 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
             (void) session_set_grid_props(&g, 0);
         }
     }
-    if (fev & ux_grid_ev_scale) {
+    if (fev & panels_grid_ev_scale) {
         double scale = 0.0;
         if (ui_input_get_f64(&gf->ui.cell_scale, &scale) && f64_is_pos(scale)) {
             struct map_grid g = m->grid;
@@ -248,46 +234,46 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
             (void) session_set_grid_props(&g, panels_map_ckey_scale);
         }
     }
-    if (fev & ux_grid_ev_cell_in) {
+    if (fev & panels_grid_ev_cell_in) {
         double cin = 0.0;
         bool committed = false;
-        if (ux_grid_form_get_cell_in(gf, &cin)) {
+        if (panels_grid_form_get_cell_in(gf, &cin)) {
             struct map_grid test = m->grid;
             test.cell_in = cin;
             if (panels_map_grid_dim_ok(&test)) {
-                if (fev & ux_grid_ev_discrete) session_coalesce_break();
+                if (fev & panels_grid_ev_discrete) session_coalesce_break();
                 (void) session_set_grid_props(
-                        &test, (fev & ux_grid_ev_discrete) ? 0 : panels_map_ckey_cell_in);
+                        &test, (fev & panels_grid_ev_discrete) ? 0 : panels_map_ckey_cell_in);
                 committed = true;
             }
         }
-        if (!committed && (fev & ux_grid_ev_discrete))
-            revert_mask |= ux_grid_ev_cell_in;
+        if (!committed && (fev & panels_grid_ev_discrete))
+            revert_mask |= panels_grid_ev_cell_in;
     }
-    if (fev & ux_grid_ev_ppi) {
-        uint64_t ppi = 0;
+    if (fev & panels_grid_ev_ppi) {
+        uint32_t ppi = 0;
         bool committed = false;
-        if (ui_input_get_u64(&gf->ui.ppi, &ppi) &&
+        if (ui_input_get_u32(&gf->ui.ppi, &ppi) &&
             ppi >= map_grid_min_ppi && ppi <= map_grid_max_ppi)
         {
             struct map_grid test = m->grid;
-            test.ppi = (uint32_t) ppi;
+            test.ppi = ppi;
             if (panels_map_grid_dim_ok(&test)) {
-                if (fev & ux_grid_ev_discrete) session_coalesce_break();
+                if (fev & panels_grid_ev_discrete) session_coalesce_break();
                 (void) session_set_grid_props(
-                        &test, (fev & ux_grid_ev_discrete) ? 0 : panels_map_ckey_ppi);
+                        &test, (fev & panels_grid_ev_discrete) ? 0 : panels_map_ckey_ppi);
                 committed = true;
             }
         }
-        if (!committed && (fev & ux_grid_ev_discrete))
-            revert_mask |= ux_grid_ev_ppi;
+        if (!committed && (fev & panels_grid_ev_discrete))
+            revert_mask |= panels_grid_ev_ppi;
     }
 
-    if (fev & ux_grid_ev_break_coal) session_coalesce_break();
-    if (fev & ux_grid_ev_blur_scale) revert_mask |= ux_grid_ev_scale;
-    if (fev & ux_grid_ev_blur_in)    revert_mask |= ux_grid_ev_cell_in;
-    if (fev & ux_grid_ev_blur_ppi)   revert_mask |= ux_grid_ev_ppi;
-    if (revert_mask) ux_grid_form_revert(gf, &m->grid, revert_mask);
+    if (fev & panels_grid_ev_break_coal) session_coalesce_break();
+    if (fev & panels_grid_ev_blur_scale) revert_mask |= panels_grid_ev_scale;
+    if (fev & panels_grid_ev_blur_in)    revert_mask |= panels_grid_ev_cell_in;
+    if (fev & panels_grid_ev_blur_ppi)   revert_mask |= panels_grid_ev_ppi;
+    if (revert_mask) panels_grid_form_revert(gf, &m->grid, revert_mask);
 }
 
 static void panels_map_event_display(struct panels_map *mp, const struct map *m)
@@ -351,9 +337,9 @@ static void panels_map_event_grid(struct panels_map *mp)
 // lifecycle
 // -----------------------------------------------------------------------------
 
-static void panels_map_init(struct ux_view_state *state)
+static void panels_map_init(struct chrome_view_state *state)
 {
-    struct ui_panel *panel = ux_drawer_alloc(
+    struct ui_panel *panel = chrome_drawer_alloc(
             "Map & Grid", ui_panel_edge_right,
             panels_map_default_w, panels_map_min_w, panels_map_max_w);
 
@@ -362,10 +348,10 @@ static void panels_map_init(struct ux_view_state *state)
     panels_map_build_layout(mp);
     panels_map_sync_state(mp, true);
 
-    *state = (struct ux_view_state) {
+    *state = (struct chrome_view_state) {
         .state = mp,
-        .view = ux_view_map,
-        .slots = ux_slot_left,
+        .view = chrome_view_map,
+        .slots = chrome_slot_left,
         .topics = session_topic_map_meta | session_topic_presets,
         .panel = panel,
         .fn = {

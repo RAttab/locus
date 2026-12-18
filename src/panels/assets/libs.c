@@ -421,7 +421,7 @@ static void panels_assets_libs_event_packs(struct panels_assets *ax)
 
 static void panels_assets_libs_modal_event(struct ui_modal *m)
 {
-    struct panels_assets *ax = ux_state(ux_view_assets);
+    struct panels_assets *ax = chrome_state(chrome_view_assets);
     assert(&ax->ui.libs.modal == m);
 
     struct assets_db *db = session_assets_db();
@@ -441,7 +441,7 @@ static void panels_assets_libs_modal_event(struct ui_modal *m)
         bool ok = assets_db_thumb_cache_clear(db);
         panels_assets_bump_vgen(ax);
         panels_assets_libs_refresh_cache(ax);
-        ux_log(ok ? st_info : st_warn,
+        chrome_log(ok ? st_info : st_warn,
                 ok ? "thumbnail cache cleared" : "failed to clear thumbnail cache");
         engine_redraw();
     }

@@ -1,7 +1,7 @@
 # Architecture
 
 Locus is structured as ten library modules (`utils`, `geom`, `map`, `assets`,
-`session`, `engine`, `ui`, `ux`, `panels`, `editor`) plus a thin executable
+`session`, `engine`, `ui`, `chrome`, `panels`, `editor`) plus a thin executable
 entrypoint (`locus`), compiled as unity translation units into `liblocus.a`
 with baked binary resources (`#embed` into `.rodata`) in a single portable
 executable.
@@ -32,8 +32,8 @@ executable.
 │   ├── map/               # World grid/presets, core map model (`map.c`, `map_cfg.c`, `map_resize.c`), branching history (`history.c`)
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Dynamic BVH (`bvh.c`), curves, paths, polygons, triangulation, booleans, and visibility
-│   ├── ux.h / .c          # UX host & chrome umbrella header & unity TU
-│   ├── ux/                # Screen slots, view registry, builtin commands (cmds.toml -> ux_cmd_db.{h,c}), config persistence, shortcuts modal, rail (`ux_rail.c`), status/, `ux_grid_form*.c`, `ux_asset_slot.c`, `ux_workspace.c`, `ux_script.c`
+│   ├── chrome.h / .c      # Application chrome & workspace shell umbrella header & unity TU
+│   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence, shortcuts modal, rail (`rail.c`), status/, `asset_slot.c`, `workspace.c`, `script.c`
 │   ├── session.h / .c     # Headless workspace session hub umbrella header & unity TU
 │   ├── session/           # Document/hist_tree ownership, presets/default-layers cfg, assets_db + pick draft, tool table, camera/toggles/cursor, session_topic_* emission (`session.c`, `assets.c`, `hist.c`, `hist_layers.c`)
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
@@ -58,26 +58,26 @@ executable.
 | **`assets`** | `src/assets.h`, `src/assets.c` | Asset catalog & browser backend: Godot PCK v1/v2 reader (`pck`), loose & `.dungeondraft_pack` scanner + companion linker (`scan*`), `mmap`-backed binary `assets.idx` (`index`), `~/.locus/assets.cfg` persistence (`cfg`, `cfg_ui`), ranked multi-token search (`query`), priority decode workers + sharded WebP disk cache + bounded GPU LRU (`cache.c`), and `assets_db` lifecycle/query API (`assets.c`, `assets_ops.c`). | [src/assets.md](../src/assets.md) |
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas, embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
-| **`editor`** | `src/editor.h`, `src/editor.c` | Primary `ux_slot_back` editor canvas (`canvas.c`, `render.c`), shared left tool-options drawer host (`tool_panel.c`), hot-swappable `struct editor_tool_ops` dispatch vtable, and initial `tools/stub.c` tool descriptors (`Select..Light`), strictly isolated from `panels`. | [src/editor.md](../src/editor.md) |
-| **`panels`** | `src/panels.h`, `src/panels.c` | Standalone drawers, modals, and secondary views (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`) wired via [`session`](../src/session.md) and [`ux`](../src/ux.md), strictly isolated from `editor`. | [src/panels.md](../src/panels.md) |
-| **`ux`** | `src/ux.h`, `src/ux.c` | View registry & slot/topic fanout (`ux_show_arg`, `fn.sync`), fixed chrome (`ux_rail`, `ux_status`, `ux_shortcuts`), `ux_workspace` coordination, shared `ux_grid_form` & `ux_asset_slot` helpers, `ux_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/ux.md](../src/ux.md) |
-| **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`ux`/`engine`/`panels`/`editor` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators, presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft, active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
+| **`editor`** | `src/editor.h`, `src/editor.c` | Primary `chrome_slot_back` editor canvas (`canvas.c`, `render.c`), shared left tool-options drawer host (`tool_panel.c`), hot-swappable `struct editor_tool_ops` dispatch vtable, and initial `tools/stub.c` tool descriptors (`Select..Light`), strictly isolated from `panels`. | [src/editor.md](../src/editor.md) |
+| **`panels`** | `src/panels.h`, `src/panels.c` | Standalone drawers, modals, and secondary views (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`) wired via [`session`](../src/session.md) and [`chrome`](../src/chrome.md), strictly isolated from `editor`. | [src/panels.md](../src/panels.md) |
+| **`chrome`** | `src/chrome.h`, `src/chrome.c` | View registry & slot/topic fanout (`chrome_show_arg`, `fn.sync`), fixed chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), `chrome_workspace` coordination, shared `chrome_asset_slot` helper, `chrome_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/chrome.md](../src/chrome.md) |
+| **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`chrome`/`engine`/`panels`/`editor` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators, presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft, active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
 | **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh` & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map`, `map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
-| **`locus`** | `src/locus.h`, `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `locus_ux_init(true)` -> `engine_loop` -> `locus_ux_close()` + `engine_close`, or `engine_init_headless` -> `locus_ux_init(false)` -> scripts/shot -> `locus_ux_close()` + `engine_close`). | [src/locus.md](../src/locus.md) |
+| **`locus`** | `src/locus.h`, `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `locus_chrome_init(true)` -> `engine_loop` -> `locus_chrome_close()` + `engine_close`, or `engine_init_headless` -> `locus_chrome_init(false)` -> scripts/shot -> `locus_chrome_close()` + `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
 flowchart TD
     locus["locus (CLI & bootstrap)"] --> panels
     locus --> editor
-    locus --> ux
+    locus --> chrome
     locus --> engine
     locus --> session
-    panels["panels (drawers, modals, light)"] --> ux
+    panels["panels (drawers, modals, light)"] --> chrome
     panels --> assets
-    editor["editor (canvas, tool_panel, tools)"] --> ux
-    ux["ux (chrome, slots, workspace, scripts)"] --> ui
-    ux --> session
+    editor["editor (canvas, tool_panel, tools)"] --> chrome
+    chrome["chrome (rail, status, slots, workspace, scripts)"] --> ui
+    chrome --> session
     session["session (headless state hub)"] --> assets
     session --> map
     ui["ui (widgets & layout)"] --> engine
@@ -92,11 +92,11 @@ flowchart TD
     utils["utils (arr, containers, config, json, image, fs, str, rng)"] --> common["common (macros & mem_*)"]
 ```
 
-> **Host & log inversion**: `engine` stays strictly below `ui` and `ux`,
+> **Host & log inversion**: `engine` stays strictly below `ui` and `chrome`,
 > driving frames through `engine_set_host()` (`struct engine_host { event, render, ctx }`)
-> wired by `locus` (`ux_event()` / `ux_render()`). Similarly, `ui` stays strictly
-> below `ux`, emitting clipboard copy notifications through `ui_set_log_fn()`
-> registered in `ux_init()`.
+> wired by `locus` (`chrome_event()` / `chrome_render()`). Similarly, `ui` stays strictly
+> below `chrome`, emitting clipboard copy notifications through `ui_set_log_fn()`
+> registered in `chrome_init()`.
 
 ## Unity Build Model
 
@@ -107,7 +107,7 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
   do not manage their own `#include`s; dependencies are ordered once in
   `src/<mod>.h` and `src/<mod>.c`.
 - **Cycle breaking via `types.h`**: `geom/types.h`, `map/types.h`, `assets/types.h`,
-  `engine/types.h`, `ui/types.h`, and `ux/types.h` isolate base types/enums so sibling sub-headers—or other modules
+  `engine/types.h`, `ui/types.h`, and `chrome/types.h` isolate base types/enums so sibling sub-headers—or other modules
   needing only types—can include `<mod>/types.h` without pulling the full
   `src/<mod>.h` umbrella and creating header cycles.
 - **Pros**: Fast clean builds, zero per-file `#include` bookkeeping, cross-file
@@ -117,7 +117,7 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
   within the same unity TU; `#undef` local helper macros at EOF.
 
 `build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `map.o`, `assets.o`,
-`session.o`, `ui.o`, `ux.o`, `panels.o`, `editor.o`, and `engine.o` (which embeds
+`session.o`, `ui.o`, `chrome.o`, `panels.o`, `editor.o`, and `engine.o` (which embeds
 `res/` assets into `.rodata` via C23 `#embed`). Both `build/locus` and
 `build/test/*` link against `liblocus.a` (with explicit non-UI/non-engine link
 rules in `Makefile` for `test/engine` and `test/session`).
@@ -133,14 +133,14 @@ rules in `Makefile` for `test/engine` and `test/session`).
    Core window (4x MSAA, `GLFW_SCALE_FRAMEBUFFER`), loads GLAD, compiles
    embedded GLSL 450 shaders, and initializes FreeType, the embedded UI icon
    atlas (`icons_init()`), and `render` buffers.
-3. **`ux_init()` & `engine_set_host()`**: Initializes `ui`/`ux` views and
-   registers `ux_event()` / `ux_render()` as the engine host callbacks.
+3. **`chrome_init()` & `engine_set_host()`**: Initializes `ui`/`chrome` views and
+   registers `chrome_event()` / `chrome_render()` as the engine host callbacks.
 4. **`engine_loop()`**: Renders an initial frame, then blocks in
    `glfwWaitEvents()` (or `glfwWaitEventsTimeout()` until the earliest
    `engine_wake_at()` deadline) with zero idle CPU/GPU wakeups until input,
    timer expiry, or `engine_redraw()` (`glfwPostEmptyEvent()`) fires.
-5. **`ux_close()` & `engine_close()`**: Detaches host callbacks, tears down
-   `ux`/`ui`, saves windowed geometry/monitor/maximized state to
+5. **`chrome_close()` & `engine_close()`**: Detaches host callbacks, tears down
+   `chrome`/`ui`, saves windowed geometry/monitor/maximized state to
    `~/.locus/locus.cfg`, and frees GL/GLFW resources.
 
 ### Headless EGL Capture Mode
@@ -152,11 +152,11 @@ Activated by `-H`/`--headless`, `-S`/`--size`, `-x`/`--scale`, `--no-msaa`,
    OpenGL 4.5 Core context via `EGL_PLATFORM_SURFACELESS_MESA` (falling back to
    `EGL_PLATFORM_DEVICE_EXT`), binds an offscreen `render_target` sized to
    `size * scale`, and initializes subsystems without touching `~/.locus`,
-   followed by `ux_init()` and `engine_set_host()`.
-2. **Script & capture execution**: Runs `--script` (`ux_script_run_file()`),
-   `--eval` (`ux_script_run_mem()`), and/or `--shot` (`engine_step()` +
+   followed by `chrome_init()` and `engine_set_host()`.
+2. **Script & capture execution**: Runs `--script` (`chrome_script_run_file()`),
+   `--eval` (`chrome_script_run_mem()`), and/or `--shot` (`engine_step()` +
    `engine_capture()` + `image_save_opts()`).
-3. **`ux_close()` & `engine_close()`**: Detaches host callbacks and tears down
+3. **`chrome_close()` & `engine_close()`**: Detaches host callbacks and tears down
    UX, UI, headless `render_target`, GL, and EGL.
 
 ### Worker Threads & Pools (`engine/threads.{h,c}`)
@@ -178,12 +178,12 @@ Activated by `-H`/`--headless`, `-S`/`--size`, `-x`/`--scale`, `--no-msaa`,
 
 Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
 
-1. **Event Phase (`ux_event()`)**:
+1. **Event Phase (`chrome_event()`)**:
    - Windowed GLFW callbacks (or `ev_inject_*` synthetic helpers in scripts and
      tests) populate a 256-slot per-frame queue (`events.io.queue`) of key,
      UTF-8 `ev_text`, mouse button, and fractional scroll events plus mouse
      delta state (`events_clear()` resets at end of wait/step).
-   - `ux_event()` dispatches in priority order: `ui_overlay_event()` (returns
+   - `chrome_event()` dispatches in priority order: `ui_overlay_event()` (returns
      early if `ui_overlay_has_modal()`) -> scoped command dispatch
      (`ui_cmd_dispatch()`) -> `rail` -> `status` -> `left` slot -> `right`
      slot -> `back` slot.
@@ -192,7 +192,7 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      zeroes `ev->type` in place). Focused or hovered panels swallow remaining
      key/mouse events in `ui_panel_event_consume()`.
 
-2. **Render Phase (`render_clear()` -> `ux_render()` -> `render_draw()`, or wrapped in `render_target_begin()`/`end()` in headless mode)**:
+2. **Render Phase (`render_clear()` -> `chrome_render()` -> `render_draw()`, or wrapped in `render_target_begin()`/`end()` in headless mode)**:
    - Drawing is staged on CPU per pass (`render_pass_cap = 4`) into
      `pass->buf[layer]` (`128` max layers), storing `gpu_quad` instances,
      `gpu_mesh_vert`/`uint32_t` mesh geometry, and coalesced `render_cmd` ranges
@@ -204,7 +204,7 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      `GL_FRAMEBUFFER_SRGB` and linear premultiplied blending (default
      `render_blend_over`: `GL_ONE, GL_ONE_MINUS_SRC_ALPHA`) without depth
      testing, preserving exact intra-layer submission order.
-   - `ux_render()` draws `ux_slot_back` (full area beside `rail` and above
+   - `chrome_render()` draws `chrome_slot_back` (full area beside `rail` and above
      `status`) first, calls `render_layer_push_max()` to draw `rail`, `status`,
      `left`, and `right` overlay panels, then draws active
      `ui_overlay_render()` popups/modals and `ui_tooltip_render()` before
@@ -252,8 +252,8 @@ and explain otherwise surprising hooks:
 - **Build-time `gen` & `db`**: Earlier assembly `.incbin` resource tables came
   from Legion's build-time asset compiler (`src/gen`), which generated C headers
   and assembly into `src/db/gen/` before Locus migrated to C23 `#embed`.
-- **UX slot bitmask gap**: `ux_slot` skips `1U << 2` because Legion had a fourth
-  dockable slot (`ux_slot_right_sub`) paired with `ux_view_state.parent`.
+- **UX slot bitmask gap**: `chrome_slot` skips `1U << 2` because Legion had a fourth
+  dockable slot (`chrome_slot_right_sub`) paired with `chrome_view_state.parent`.
 
 When a design decision or half-removed hook is unclear, inspect the pre-extraction
 git history (`git show 12e8300:<path>`) rather than external directories.
@@ -272,5 +272,5 @@ Task-specific playbooks live under `.agents/skills/`:
 | [`new-test`](../.agents/skills/new-test/SKILL.md) | Adding module/component unit tests, fuzzers, AFL targets, and mutation checks. |
 | [`afl-fuzz`](../.agents/skills/afl-fuzz/SKILL.md) | Coverage-guided AFL++ campaigns, multi-round fuzz-fix loops, and crash/hang triage. |
 | [`add-resource`](../.agents/skills/add-resource/SKILL.md) | Adding `#embed` fonts, UI icons, or shaders and validating with `make icons` / `make shaders` / `make check`. |
-| [`new-view`](../.agents/skills/new-view/SKILL.md) | Creating `ux` views, slot vs. fixed-chrome layout, focus registration, and `ux_elem_fn`. |
+| [`new-view`](../.agents/skills/new-view/SKILL.md) | Creating `chrome` views, slot vs. fixed-chrome layout, focus registration, and `chrome_elem_fn`. |
 | [`ui-capture`](../.agents/skills/ui-capture/SKILL.md) | Headless EGL screenshots, S-expression automation scripts, and visual inspection. |

@@ -8,6 +8,6 @@
 #include "common.h"
 #include "session.h"
 #include "ui.h"
-#include "ux.h"
+#include "chrome.h"
 
 #include "editor/editor.h"

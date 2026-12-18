@@ -17,9 +17,9 @@ static void panels_showcase_update(struct panels_showcase *);
 // init / free
 // -----------------------------------------------------------------------------
 
-static void panels_showcase_init(struct ux_view_state *state)
+static void panels_showcase_init(struct chrome_view_state *state)
 {
-    struct ui_panel *panel = ux_drawer_alloc(
+    struct ui_panel *panel = chrome_drawer_alloc(
             "Showcase", ui_panel_edge_right,
             panels_showcase_width, panels_showcase_min_width, panels_showcase_max_width);
 
@@ -28,8 +28,8 @@ static void panels_showcase_init(struct ux_view_state *state)
     panels_showcase_build_layout(sc);
     panels_showcase_update(sc);
 
-    *state = (struct ux_view_state) {
-        .state = sc, .view = ux_view_showcase, .slots = ux_slot_left, .panel = panel,
+    *state = (struct chrome_view_state) {
+        .state = sc, .view = chrome_view_showcase, .slots = chrome_slot_left, .panel = panel,
         .fn = {
             .free = panels_showcase_free, .show = panels_showcase_show,
             .hide = panels_showcase_hide, .event = panels_showcase_event,
@@ -114,7 +114,7 @@ static void panels_showcase_set_status(struct panels_showcase *sc, const char *f
     const char *msg = strbuf_vsetf(ui_set(&sc->ui.dialog_status), fmt, args);
     va_end(args);
 
-    ux_log(st_info, "showcase %s", msg);
+    chrome_log(st_info, "showcase %s", msg);
 }
 
 static void panels_showcase_reset_inspector(struct panels_showcase *sc)
@@ -126,7 +126,7 @@ static void panels_showcase_reset_inspector(struct panels_showcase *sc)
     ui_color_set(&sc->ui.color, panels_showcase_presets[0]);
     ui_checkbox_set_checked(&sc->ui.shadows, true);
     ui_checkbox_set_checked(&sc->ui.hard_edges, false);
-    ux_log(st_info, "showcase reset defaults");
+    chrome_log(st_info, "showcase reset defaults");
 }
 
 
@@ -137,22 +137,22 @@ static void panels_showcase_reset_inspector(struct panels_showcase *sc)
 static void panels_showcase_open_menu(
         struct panels_showcase *sc, const struct rect *anchor, struct pos pos)
 {
-    if (anchor) ui_menu_begin_anchored_in(sc->ui.panel, sc, *anchor, 0, true);
-    else ui_menu_begin_in(sc->ui.panel, sc, pos);
+    if (anchor) ui_menu_begin_anchored(sc->ui.panel, sc, *anchor, 0, true);
+    else ui_menu_begin(sc->ui.panel, sc, pos);
 
-    ui_menu_cmd(ux_cmd_showcase_dup);
-    ui_menu_cmd(ux_cmd_showcase_snap, .checked = sc->snap_grid);
+    ui_menu_cmd(chrome_cmd_showcase_dup);
+    ui_menu_cmd(chrome_cmd_showcase_snap, .checked = sc->snap_grid);
     ui_menu_sep();
 
     if (ui_menu_sub_begin("Arrange", icon_layers)) {
-        ui_menu_cmd(ux_cmd_showcase_fwd);
-        ui_menu_cmd(ux_cmd_showcase_back);
+        ui_menu_cmd(chrome_cmd_showcase_fwd);
+        ui_menu_cmd(chrome_cmd_showcase_back);
         ui_menu_sub_end();
     }
 
-    ui_menu_cmd(ux_cmd_showcase_group, .disabled = true);
+    ui_menu_cmd(chrome_cmd_showcase_group, .disabled = true);
     ui_menu_sep();
-    ui_menu_cmd(ux_cmd_showcase_delete, .danger = true);
+    ui_menu_cmd(chrome_cmd_showcase_delete, .danger = true);
 
     ui_menu_open();
 }
@@ -160,20 +160,20 @@ static void panels_showcase_open_menu(
 static void panels_showcase_poll_menu(struct panels_showcase *sc)
 {
     ui_cmd_t picked = (ui_cmd_t) ui_menu_poll(sc);
-    if (!picked) picked = ui_cmd_poll_scope(ux_scope_showcase);
+    if (!picked) picked = ui_cmd_poll_scope(chrome_scope_showcase);
     if (!picked) return;
 
     switch (picked)
     {
-    case ux_cmd_showcase_dup:    { panels_showcase_set_status(sc, "Menu: Duplicate"); break; }
-    case ux_cmd_showcase_snap: {
+    case chrome_cmd_showcase_dup:    { panels_showcase_set_status(sc, "Menu: Duplicate"); break; }
+    case chrome_cmd_showcase_snap: {
         sc->snap_grid = !sc->snap_grid;
         panels_showcase_set_status(sc, "Menu: Snap %s", sc->snap_grid ? "On" : "Off");
         break;
     }
-    case ux_cmd_showcase_fwd:    { panels_showcase_set_status(sc, "Menu: Bring Forward"); break; }
-    case ux_cmd_showcase_back:   { panels_showcase_set_status(sc, "Menu: Send Backward"); break; }
-    case ux_cmd_showcase_delete: { panels_showcase_set_status(sc, "Menu: Delete"); break; }
+    case chrome_cmd_showcase_fwd:    { panels_showcase_set_status(sc, "Menu: Bring Forward"); break; }
+    case chrome_cmd_showcase_back:   { panels_showcase_set_status(sc, "Menu: Send Backward"); break; }
+    case chrome_cmd_showcase_delete: { panels_showcase_set_status(sc, "Menu: Delete"); break; }
     default:                     { break; }
     }
 }
@@ -215,7 +215,7 @@ static void panels_showcase_poll_modals(struct panels_showcase *sc)
 static void panels_showcase_event_inspector(struct panels_showcase *sc)
 {
     if (ui_input_event(&sc->ui.name))
-        ux_log(st_info, "showcase input: %s", strbuf_cstr(&sc->ui.name.buf));
+        chrome_log(st_info, "showcase input: %s", strbuf_cstr(&sc->ui.name.buf));
 
     (void) ui_dropdown_event(&sc->ui.falloff);
     (void) ui_slider_event(&sc->ui.radius);
@@ -227,7 +227,7 @@ static void panels_showcase_event_inspector(struct panels_showcase *sc)
     if (ui_button_event(&sc->ui.apply)) {
         sc->clicks++;
         panels_showcase_update(sc);
-        ux_log(st_info, "showcase apply (%lu)", sc->clicks);
+        chrome_log(st_info, "showcase apply (%lu)", sc->clicks);
     }
     if (ui_button_event(&sc->ui.reset)) panels_showcase_reset_inspector(sc);
     (void) ui_button_event(&sc->ui.bake);
@@ -240,7 +240,7 @@ static void panels_showcase_event_inspector(struct panels_showcase *sc)
     if (ui_link_event(&sc->ui.reset_link)) {
         sc->clicks = 0;
         panels_showcase_update(sc);
-        ux_log(st_info, "showcase reset");
+        chrome_log(st_info, "showcase reset");
     }
 
     if (ui_button_event(&sc->ui.menu_btn))

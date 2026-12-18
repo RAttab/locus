@@ -33,7 +33,7 @@ static const struct ui_dropdown_item panels_prefs_slot_items[map_layer_slots + 1
 struct panels_prefs
 {
     struct ui_modal modal;
-    struct ux_grid_form form;
+    struct panels_grid_form form;
 
     struct map_preset_cfg draft_presets;
     bool sel_preset_is_user;
@@ -46,6 +46,7 @@ struct panels_prefs
     map_layer_def_arr draft_layers;
     size_t sel_ix;
     bool valid;
+    const char *save_err;
 
     ui_node node_general;
     ui_node node_presets;

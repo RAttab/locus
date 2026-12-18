@@ -164,16 +164,12 @@ static void panels_hist_graph_free(struct panels_hist_graph *g)
 static void panels_hist_graph_rebuild(struct panels_history *hi, const struct hist_tree *h)
 {
     panels_hist_graph_clear(&hi->graph);
-    if (!h) return;
+    if (!h) { hi->graph.ensure_current = false; return; }
     hist_id root = hist_root(h);
-    if (root == hist_id_nil) return;
+    if (root == hist_id_nil) { hi->graph.ensure_current = false; return; }
 
     panels_hist_graph_walk(h, &hi->graph, root);
-    if (hi->graph.scroll.y.view > 0 && hi->graph.current_row < hi->graph.rows.len) {
-        ui_scroll_ensure_visible(
-                &hi->graph.scroll,
-                (unit) hi->graph.current_row * ui_row_h, ui_row_h, true);
-    }
+    hi->graph.ensure_current = (hi->graph.current_row < hi->graph.rows.len);
 }
 
 
@@ -186,6 +182,16 @@ static void panels_hist_graph_sync_scroll(struct panels_history *hi)
     struct rect inner = ui_rect_inset(hi->ui.graph_rect, ui_pad_well);
     struct dim content = make_dim(inner.w, (unit) hi->graph.rows.len * ui_row_h);
     ui_scroll_set_area(&hi->graph.scroll, inner, content);
+
+    if (hi->graph.ensure_current &&
+        hi->graph.scroll.y.view > 0 &&
+        hi->graph.current_row < hi->graph.rows.len)
+    {
+        ui_scroll_ensure_visible(
+                &hi->graph.scroll,
+                (unit) hi->graph.current_row * ui_row_h, ui_row_h, true);
+        hi->graph.ensure_current = false;
+    }
 }
 
 static struct rect panels_hist_graph_row_rect(
@@ -351,7 +357,7 @@ static void panels_hist_graph_open_menu(
         struct panels_history *hi, const struct panels_hist_row *row, struct pos mp)
 {
     hi->ctx_node = row->id;
-    ui_menu_begin_in(hi->ui.panel, hi, mp);
+    ui_menu_begin(hi->ui.panel, hi, mp);
     ui_menu_item(panels_hist_menu_jump, .text = "Jump to State", .icon = icon_redo, .disabled = row->is_current);
     ui_menu_item(panels_hist_menu_bm_add, .text = "Bookmark\xe2\x80\xa6", .icon = icon_bookmark);
     if (row->has_bookmark)

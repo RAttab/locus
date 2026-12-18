@@ -24,10 +24,8 @@ struct ui_menu_item_opts
 void ui_menu_init(void);
 void ui_menu_close(void);
 
-void ui_menu_begin(const void *owner, struct pos pos);
-void ui_menu_begin_in(struct ui_panel *, const void *owner, struct pos pos);
-void ui_menu_begin_anchored(const void *owner, struct rect anchor, unit min_w, bool below);
-void ui_menu_begin_anchored_in(
+void ui_menu_begin(struct ui_panel *, const void *owner, struct pos pos);
+void ui_menu_begin_anchored(
         struct ui_panel *, const void *owner, struct rect anchor, unit min_w, bool below);
 void ui_menu_set_searchable(bool searchable);
 

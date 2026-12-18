@@ -244,7 +244,7 @@ struct str ui_input_str(const struct ui_input *input)
     return str_trim(strbuf_str(&input->buf));
 }
 
-size_t ui_input_get_str(struct ui_input *input, const char **str)
+size_t ui_input_get_str(const struct ui_input *input, const char **str)
 {
     assert(input && str);
     struct str s = str_trim_left(strbuf_str(&input->buf));
@@ -252,22 +252,73 @@ size_t ui_input_get_str(struct ui_input *input, const char **str)
     return s.len;
 }
 
-bool ui_input_get_u64(struct ui_input *input, uint64_t *ret)
+bool ui_input_get_i64(const struct ui_input *input, int64_t *ret)
 {
     assert(input && ret);
-    return str_parse_u64(str_trim(strbuf_str(&input->buf)), ret);
+    *ret = 0;
+
+    struct str s = ui_input_str(input);
+    if (s.len > 1 && s.str[0] == '+') {
+        if (!str_is_digit(s.str[1])) return false;
+        s = str_drop_head(s, 1);
+    }
+    return str_parse_i64(s, ret);
 }
 
-bool ui_input_get_hex(struct ui_input *input, uint64_t *ret)
+bool ui_input_get_i32(const struct ui_input *input, int32_t *ret)
 {
     assert(input && ret);
-    return str_parse_hex(str_trim(strbuf_str(&input->buf)), ret);
+    *ret = 0;
+
+    int64_t val = 0;
+    if (!ui_input_get_i64(input, &val) || val < INT32_MIN || val > INT32_MAX)
+        return false;
+    *ret = (int32_t) val;
+    return true;
 }
 
-bool ui_input_get_f64(struct ui_input *input, double *ret)
+bool ui_input_get_u64(const struct ui_input *input, uint64_t *ret)
 {
     assert(input && ret);
-    return str_parse_f64(str_trim(strbuf_str(&input->buf)), ret);
+    return str_parse_u64(ui_input_str(input), ret);
+}
+
+bool ui_input_get_u32(const struct ui_input *input, uint32_t *ret)
+{
+    assert(input && ret);
+    *ret = 0;
+
+    uint64_t val = 0;
+    if (!ui_input_get_u64(input, &val) || val > UINT32_MAX)
+        return false;
+    *ret = (uint32_t) val;
+    return true;
+}
+
+bool ui_input_get_hex(const struct ui_input *input, uint64_t *ret)
+{
+    assert(input && ret);
+    return str_parse_hex(ui_input_str(input), ret);
+}
+
+bool ui_input_get_f64(const struct ui_input *input, double *ret)
+{
+    assert(input && ret);
+    return str_parse_f64(ui_input_str(input), ret);
+}
+
+bool ui_input_get_f32(const struct ui_input *input, float *ret)
+{
+    assert(input && ret);
+    *ret = 0.0f;
+
+    double val = 0.0;
+    if (!ui_input_get_f64(input, &val)) return false;
+
+    float f = (float) val;
+    if (!isfinite(f)) return false;
+    *ret = f;
+    return true;
 }
 
 

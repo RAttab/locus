@@ -60,6 +60,12 @@ static_assert(offsetof(struct ui_slider, w) == 0);
 
 void ui_slider_free(struct ui_slider *);
 double ui_slider_value(const struct ui_slider *);
+int64_t ui_slider_i64(const struct ui_slider *);
+int32_t ui_slider_i32(const struct ui_slider *);
+uint64_t ui_slider_u64(const struct ui_slider *);
+uint32_t ui_slider_u32(const struct ui_slider *);
+double ui_slider_f64(const struct ui_slider *);
+float ui_slider_f32(const struct ui_slider *);
 void ui_slider_set(struct ui_slider *, double value);
 
 enum ui_slider_ev ui_slider_poll(struct ui_slider *);

@@ -93,6 +93,35 @@ static void t_slider_modes_and_render(void)
     render_layer_pop();
     render_clear();
 
+    // Subnormal span produces a positive finite step (>= DBL_TRUE_MIN).
+    struct ui_slider sub = ui_slider(.value = 0.0, .min = 0.0, .max = DBL_TRUE_MIN);
+    expect(sub.has_range);
+    expect(f64_is_pos(sub.step));
+    expect_eq(sub.step, DBL_TRUE_MIN);
+    ui_slider_free(&sub);
+
+    // Deactivating slider in edit mode clears edit.was_focused cleanly.
+    struct ui_panel *ep = ui_panel_alloc_title(make_dim(220, 120), "sl_deact");
+    require_not_null(ep);
+    struct ui_slider esl = ui_slider(.value = 10.0, .min = 0.0, .max = 50.0);
+    ui_layout_build(ep) { ui_item(&esl, .w = ui_grow(1)); }
+    ui_panel_render(ep, make_rect(0, 0, 220, 120));
+    render_clear();
+    struct pos emid = make_pos(esl.w.x + esl.w.w / 2, esl.w.y + esl.w.h / 2);
+    ev_inject_mouse(emid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect(!ui_slider_event(&esl));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect(!ui_slider_event(&esl));
+    expect(esl.editing);
+    expect(!ui_slider_event(&esl));
+    expect(esl.edit.was_focused);
+    ui_widget_deactivate(&esl.w);
+    expect(!esl.editing);
+    expect(!esl.edit.was_focused);
+    expect_null(ui_focus_element());
+    ui_panel_free(ep);
+
     ui_slider_free(&u);
     ui_slider_free(&b);
     ui_test_end();
@@ -420,6 +449,15 @@ static void slider_fuzz_check_invariants(
     ui_test_check_globals(loc);
 
     expect(isfinite(sl->value));
+    expect_eq(ui_slider_f64(sl), sl->value);
+    expect(isfinite(ui_slider_f32(sl)));
+    int64_t si64 = ui_slider_i64(sl);
+    int32_t si32 = ui_slider_i32(sl);
+    uint64_t su64 = ui_slider_u64(sl);
+    uint32_t su32 = ui_slider_u32(sl);
+    expect_eq(si32, (int32_t) locus_bound(si64, (int64_t) INT32_MIN, (int64_t) INT32_MAX));
+    expect_eq(su32, (uint32_t) locus_min(su64, (uint64_t) UINT32_MAX));
+    if (sl->value <= 0.0) expect_eq(su64, 0ULL);
     expect(isfinite(sl->step));
     expect_gt(sl->step, 0.0);
     if (sl->has_range) {
@@ -772,6 +810,61 @@ static void t_slider_poll_done_signals(void)
     ui_test_end();
 }
 
+static void t_slider_numeric_readers(void)
+{
+    ui_test_begin();
+
+    struct ui_slider sl = ui_slider(.value = 0.0, .step = 1.0);
+
+    // Rounding to nearest integer (halfway away from zero via round()).
+    ui_slider_set(&sl, 2.4);
+    expect_eq(ui_slider_i64(&sl), 2LL);
+    expect_eq(ui_slider_i32(&sl), 2);
+    expect_eq(ui_slider_u64(&sl), 2ULL);
+    expect_eq(ui_slider_u32(&sl), 2U);
+    expect_near(ui_slider_f64(&sl), 2.4, 1e-12);
+    expect_near(ui_slider_f32(&sl), 2.4f, 1e-6);
+
+    ui_slider_set(&sl, 2.5);
+    expect_eq(ui_slider_i32(&sl), 3);
+    expect_eq(ui_slider_u32(&sl), 3U);
+
+    ui_slider_set(&sl, -2.5);
+    expect_eq(ui_slider_i64(&sl), -3LL);
+    expect_eq(ui_slider_i32(&sl), -3);
+    expect_eq(ui_slider_u64(&sl), 0ULL);
+    expect_eq(ui_slider_u32(&sl), 0U);
+
+    // Saturation at 32-bit, 64-bit, and float extremes without UB.
+    ui_slider_set(&sl, 1e12);
+    expect_eq(ui_slider_i64(&sl), 1000000000000LL);
+    expect_eq(ui_slider_i32(&sl), INT32_MAX);
+    expect_eq(ui_slider_u64(&sl), 1000000000000ULL);
+    expect_eq(ui_slider_u32(&sl), UINT32_MAX);
+
+    ui_slider_set(&sl, -1e12);
+    expect_eq(ui_slider_i64(&sl), -1000000000000LL);
+    expect_eq(ui_slider_i32(&sl), INT32_MIN);
+    expect_eq(ui_slider_u64(&sl), 0ULL);
+
+    ui_slider_set(&sl, 1e300);
+    expect_eq(ui_slider_i64(&sl), INT64_MAX);
+    expect_eq(ui_slider_i32(&sl), INT32_MAX);
+    expect_eq(ui_slider_u64(&sl), UINT64_MAX);
+    expect_eq(ui_slider_u32(&sl), UINT32_MAX);
+    expect_eq(ui_slider_f32(&sl), FLT_MAX);
+
+    ui_slider_set(&sl, -1e300);
+    expect_eq(ui_slider_i64(&sl), INT64_MIN);
+    expect_eq(ui_slider_i32(&sl), INT32_MIN);
+    expect_eq(ui_slider_u64(&sl), 0ULL);
+    expect_eq(ui_slider_u32(&sl), 0U);
+    expect_eq(ui_slider_f32(&sl), -FLT_MAX);
+
+    ui_slider_free(&sl);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -785,5 +878,6 @@ static const struct test_case slider_tests[] = {
     test_case(slider_nonfinite_and_extreme_bounds),
     test_case(slider_edit_exit_releases_capture),
     test_case(slider_poll_done_signals),
+    test_case(slider_numeric_readers),
     test_fuzz_case(slider_fuzz),
 };

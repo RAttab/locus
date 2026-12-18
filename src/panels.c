@@ -6,6 +6,8 @@
 #include "panels.h"
 #include "assets.h"
 
+#include "panels/grid_form.h"
+#include "panels/grid_form.c"
 #include "panels/map/ui.c"
 #include "panels/map/map.c"
 #include "panels/scene/ui.c"
@@ -32,7 +34,7 @@
 
 void panels_register(void)
 {
-    typedef void (*panels_init_fn)(struct ux_view_state *);
+    typedef void (*panels_init_fn)(struct chrome_view_state *);
     static const panels_init_fn inits[] = {
         panels_map_init,
         panels_scene_init,
@@ -45,8 +47,8 @@ void panels_register(void)
     };
 
     for (size_t i = 0; i < array_len(inits); ++i) {
-        struct ux_view_state vs = {0};
+        struct chrome_view_state vs = {0};
         inits[i](&vs);
-        ux_register(&vs);
+        chrome_register(&vs);
     }
 }

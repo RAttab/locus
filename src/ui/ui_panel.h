@@ -95,9 +95,6 @@ struct rect ui_panel_close_rect(const struct ui_panel *);
 struct rect ui_panel_elem(const struct ui_panel *, struct str id);
 void ui_panel_list_ids(const struct ui_panel *, ui_id_arr *out);
 
-void ui_panel_event_push(struct ui_panel *);
-void ui_panel_event_pop(struct ui_panel *);
-
 enum ui_panel_ev : uint8_t { ui_panel_ev_nil = 0, ui_panel_ev_skip, ui_panel_ev_close };
 enum ui_panel_ev ui_panel_event(struct ui_panel *);
 void ui_panel_event_consume(struct ui_panel *);

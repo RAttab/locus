@@ -17,7 +17,7 @@ lighting remain the visual focus.
   no information, cut it.
 - **No per-view style overrides**: Views reference shared presets and tokens in
   `ui_st` ([`src/ui/ui_style.c`](../src/ui/ui_style.c)); never hardcode ad-hoc
-  RGBA literals for UI chrome in `src/{ux,panels,editor}/` (map-canvas scene overlays such as
+  RGBA literals for UI chrome in `src/{chrome,panels,editor}/` (map-canvas scene overlays such as
   visibility polygons, light sources, and torch markers in `panels/light/light.c` are
   scene artwork rather than UI chrome).
 
@@ -153,7 +153,7 @@ analytic SDF primitives (`render_rect` with `stroke_width = 1.0f`).
 
 ## Pre-Ship Visual Review Checklist
 
-Run headless `ux_script` captures at `1x` and `2x` HiDPI scales
+Run headless `chrome_script` captures at `1x` and `2x` HiDPI scales
 ([`ui-capture`](../.agents/skills/ui-capture/SKILL.md)) and verify:
 
 - [ ] Every visible border, fill, badge, icon, and animation communicates state.

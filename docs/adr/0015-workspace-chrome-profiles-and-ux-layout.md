@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Date** | 2026-12-15 |
 | **Status** | Accepted |
-| **Modules** | [`src/ux.md`](../../src/ux.md), [`src/assets.md`](../../src/assets.md), [`src/map.md`](../../src/map.md), [`src/engine.md`](../../src/engine.md), [`docs/ux.md`](../ux.md) |
+| **Modules** | [`src/chrome.md`](../../src/chrome.md), [`src/assets.md`](../../src/assets.md), [`src/map.md`](../../src/map.md), [`src/engine.md`](../../src/engine.md), [`docs/ux.md`](../ux.md) |
 
 ## Context
 

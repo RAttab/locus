@@ -10,7 +10,7 @@
 
 static void menu_build_sample(const void *owner, struct pos pos, bool checked, bool radio)
 {
-    ui_menu_begin(owner, pos);
+    ui_menu_begin(nullptr, owner, pos);
     ui_menu_item(10, .text = "Cut", .icon = icon_copy,
                  .shortcut = make_ui_shortcut('x', ev_mods_ctrl));
     ui_menu_sep();
@@ -166,7 +166,7 @@ static void t_menu_depth_cap_hover_and_clamping(void)
 
     int owner = 1;
     // Open near right edge of 1920x1080 so submenu flips to the left.
-    ui_menu_begin(&owner, make_pos(1880, 40));
+    ui_menu_begin(nullptr, &owner, make_pos(1880, 40));
     ui_menu_item(1, .text = "Top");
     expect(ui_menu_sub_begin("L1", icon_nil));
     expect(ui_menu_sub_begin("L2", icon_nil));
@@ -253,7 +253,7 @@ static void t_menu_submenu_right_middle_click(void)
 
 static void menu_build_tall(const void *owner, struct pos pos, size_t count, size_t checked_ix)
 {
-    ui_menu_begin(owner, pos);
+    ui_menu_begin(nullptr, owner, pos);
     for (size_t i = 0; i < count; ++i) {
         char buf[32] = {0};
         snprintf(buf, sizeof(buf), "Item %02zu", i + 1);
@@ -363,7 +363,7 @@ static void t_menu_small_viewport_and_scrolled_submenu(void)
     ui_init();
 
     int owner = 1;
-    ui_menu_begin(&owner, make_pos(10, 10));
+    ui_menu_begin(nullptr, &owner, make_pos(10, 10));
     for (size_t i = 0; i < 30; ++i) {
         if (i == 20 && ui_menu_sub_begin("Sub21", icon_nil)) {
             ui_menu_item(999, .text = "Leaf");
@@ -405,7 +405,7 @@ static void t_menu_submenu_drag_capture_release(void)
     ui_test_begin();
 
     int owner = 1;
-    ui_menu_begin(&owner, make_pos(40, 40));
+    ui_menu_begin(nullptr, &owner, make_pos(40, 40));
     if (ui_menu_sub_begin("LongSub", icon_nil)) {
         for (size_t i = 0; i < 40; ++i) {
             char buf[24] = {0};
@@ -450,7 +450,7 @@ static void t_menu_overlapping_submenu_zorder(void)
     ui_init();
 
     int owner = 1;
-    ui_menu_begin(&owner, make_pos(4, 4));
+    ui_menu_begin(nullptr, &owner, make_pos(4, 4));
     if (ui_menu_sub_begin("Parent Submenu", icon_nil)) {
         ui_menu_item(1, .text = "A");
         ui_menu_item(2, .text = "B");
@@ -506,7 +506,7 @@ static void menu_type_str(const char *s)
 
 static void menu_open_searchable_sample(const void *owner)
 {
-    ui_menu_begin(owner, make_pos(40, 40));
+    ui_menu_begin(nullptr, owner, make_pos(40, 40));
     ui_menu_set_searchable(true);
     ui_menu_item(1, .text = "Core Pack");
     ui_menu_item(2, .text = "Tavern Props");
@@ -610,7 +610,7 @@ static void t_menu_searchable_drag_focus_and_submenu(void)
     expect_null(ui_focus_panel());
 
     // Tall searchable menu so scrollbar is active; drag scrollbar outside pane & release.
-    ui_menu_begin(&owner, make_pos(40, 40));
+    ui_menu_begin(nullptr, &owner, make_pos(40, 40));
     ui_menu_set_searchable(true);
     for (size_t i = 0; i < 40; ++i) {
         char buf[32] = {0};
@@ -651,7 +651,7 @@ static void t_menu_searchable_drag_focus_and_submenu(void)
     expect_null(ui_focus_panel());
 
     // 2. Freeing panel-less widget while menu is open does not UAF or leave stale focus.
-    ui_menu_begin(&owner, make_pos(40, 40));
+    ui_menu_begin(nullptr, &owner, make_pos(40, 40));
     ui_menu_set_searchable(true);
     ui_menu_item(1, .text = "One");
     ui_menu_open();
@@ -661,7 +661,7 @@ static void t_menu_searchable_drag_focus_and_submenu(void)
     expect_null(ui_focus_panel());
 
     // 3. Searchable menu with open submenu routes Up/Down/Return to deepest open pane.
-    ui_menu_begin(&owner, make_pos(40, 40));
+    ui_menu_begin(nullptr, &owner, make_pos(40, 40));
     ui_menu_set_searchable(true);
     ui_menu_item(1, .text = "Top Action");
     require(ui_menu_sub_begin("More", icon_nil));
@@ -846,7 +846,7 @@ static void menu_fuzz_op_open(struct test_fuzz *fz, struct menu_fuzz_state *s)
     if (test_fuzz_bool(fz)) {
         unit x = (unit) test_fuzz_irange(fz, -20, vp.w + 20);
         unit y = (unit) test_fuzz_irange(fz, -20, vp.h + 20);
-        ui_menu_begin(owner, make_pos(x, y));
+        ui_menu_begin(nullptr, owner, make_pos(x, y));
     }
     else {
         struct rect anchor = make_rect(
@@ -855,7 +855,7 @@ static void menu_fuzz_op_open(struct test_fuzz *fz, struct menu_fuzz_state *s)
                 (unit) test_fuzz_range(fz, 0, 240),
                 (unit) test_fuzz_range(fz, 0, 60));
         unit min_w = (unit) test_fuzz_range(fz, 0, 300);
-        ui_menu_begin_anchored(owner, anchor, min_w, test_fuzz_bool(fz));
+        ui_menu_begin_anchored(nullptr, owner, anchor, min_w, test_fuzz_bool(fz));
     }
 
     menu_fuzz_populate(fz, s, 0);
@@ -1038,15 +1038,13 @@ static void t_menu_panel_ownership(void)
     ui_panel_render(p2, make_rect(240, 0, 220, 140));
     render_clear();
 
-    // Non-widget opaque owner via ui_panel_event_push/pop must never be cast to ui_widget*.
+    // Non-widget opaque owner with explicit panel must never be cast to ui_widget*.
     struct { uint32_t not_magic; } opaque_owner = { 0xDEADBEEFU };
     ui_focus_acquire(p1, &btn.w);
-    ui_panel_event_push(p1);
-    ui_menu_begin(&opaque_owner, make_pos(20, 20));
+    ui_menu_begin(p1, &opaque_owner, make_pos(20, 20));
     ui_menu_set_searchable(true);
     ui_menu_item(1, .text = "One");
     ui_menu_open();
-    ui_panel_event_pop(p1);
 
     expect(ui_menu_is_open(&opaque_owner));
     expect_eq(ui_menu_owner_panel(), p1);
@@ -1063,7 +1061,7 @@ static void t_menu_panel_ownership(void)
     expect_null(ui_focus_panel());
     expect_null(ui_focus_element());
 
-    // ui_dropdown captures dd.w.panel via ui_menu_begin_anchored_in, and ui_panel_free closes it.
+    // ui_dropdown captures dd.w.panel via ui_menu_begin_anchored, and ui_panel_free closes it.
     ui_panel_show(p1);
     ev_inject_mouse(ui_test_rect_mid(dd.w.r), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);

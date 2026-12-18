@@ -74,6 +74,7 @@ static void ui_slider_op_deactivate(struct ui_widget *w)
     if (sl->drag.moved) sl->pending_done = true;
     sl->drag = (typeof(sl->drag)) {0};
     if (sl->editing) ui_slider_cancel_edit(sl, false);
+    ui_widget_deactivate(&sl->edit.w);
     ui_capture_release(&sl->edit.w);
     ui_focus_clear(&sl->edit.w);
 }
@@ -235,7 +236,7 @@ struct ui_slider ui_slider_new(struct ui_slider_opts opts)
     double half_span = bounded ? ui_slider_half_span(min, max) : 0.0;
     double step = f64_is_pos(opts.step)
         ? opts.step
-        : (bounded ? (half_span / (ui_slider_default_steps * 0.5)) : 1.0);
+        : (bounded ? f64_pos_or(half_span / (ui_slider_default_steps * 0.5), DBL_TRUE_MIN) : 1.0);
 
     struct ui_slider sl = {
         .w = make_ui_widget(ui_slider_default_dim(s)),
@@ -272,6 +273,49 @@ double ui_slider_value(const struct ui_slider *sl)
 {
     assert(sl);
     return sl->value;
+}
+
+int64_t ui_slider_i64(const struct ui_slider *sl)
+{
+    double v = ui_slider_value(sl);
+    if (!isfinite(v)) return 0;
+    double r = round(v);
+    if (r <= -0x1p63) return INT64_MIN;
+    if (r >= 0x1p63) return INT64_MAX;
+    return (int64_t) r;
+}
+
+int32_t ui_slider_i32(const struct ui_slider *sl)
+{
+    int64_t v = ui_slider_i64(sl);
+    return (int32_t) locus_bound(v, (int64_t) INT32_MIN, (int64_t) INT32_MAX);
+}
+
+uint64_t ui_slider_u64(const struct ui_slider *sl)
+{
+    double v = ui_slider_value(sl);
+    if (!isfinite(v) || v <= 0.0) return 0;
+    double r = round(v);
+    if (r >= 0x1p64) return UINT64_MAX;
+    return (uint64_t) r;
+}
+
+uint32_t ui_slider_u32(const struct ui_slider *sl)
+{
+    uint64_t v = ui_slider_u64(sl);
+    return (uint32_t) locus_min(v, (uint64_t) UINT32_MAX);
+}
+
+double ui_slider_f64(const struct ui_slider *sl)
+{
+    return ui_slider_value(sl);
+}
+
+float ui_slider_f32(const struct ui_slider *sl)
+{
+    double v = ui_slider_value(sl);
+    if (!isfinite(v)) return 0.0f;
+    return (float) locus_bound(v, -(double) FLT_MAX, (double) FLT_MAX);
 }
 
 void ui_slider_set(struct ui_slider *sl, double value)

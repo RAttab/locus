@@ -7,22 +7,14 @@
 
 
 // -----------------------------------------------------------------------------
-// lifecycle & hooks
+// lifecycle
 // -----------------------------------------------------------------------------
 
 void session_init(struct session_opts);
 void session_close(void);
 bool session_initialized(void);
-void session_set_hooks(
-        void (*on_change)(uint32_t topics, void *ctx),
-        void (*on_log)(uint8_t status_type, struct str msg, void *ctx),
-        void *ctx);
 void session_tick(void);
 void session_emit(uint32_t topics);
-
-uint32_t session_map_gen(void);
-uint32_t session_hist_gen(void);
-uint32_t session_view_gen(void);
 
 
 // -----------------------------------------------------------------------------
@@ -33,7 +25,6 @@ const struct session_tool_info *session_tool_info(enum session_tool);
 enum session_tool session_tool(void);
 void session_set_tool(enum session_tool);
 bool session_tool_is_asset_backed(enum session_tool);
-bool session_bare_wheel_zoom(enum session_tool);
 
 
 // -----------------------------------------------------------------------------
@@ -104,8 +95,9 @@ struct map_cell session_cursor_cell(bool *in_canvas_out);
 
 struct assets_db *session_assets_db(void);
 void session_set_assets_db(struct assets_db *owned);
-void session_set_assets_ctx(struct str ctx, enum asset_kind);
-struct str session_assets_ctx(void);
+struct str session_assets_ctx_name(enum session_assets_ctx);
+void session_set_assets_ctx(enum session_assets_ctx, enum asset_kind);
+enum session_assets_ctx session_assets_ctx(void);
 enum asset_kind session_assets_default_kind(void);
 asset_id session_selected_asset(void);
 void session_set_selected_asset(asset_id);

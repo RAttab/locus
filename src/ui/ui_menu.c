@@ -452,7 +452,7 @@ void ui_menu_close(void)
     ui_menu = (typeof(ui_menu)) {0};
 }
 
-void ui_menu_begin_anchored_in(
+void ui_menu_begin_anchored(
         struct ui_panel *panel, const void *owner, struct rect anchor, unit min_w, bool below)
 {
     assert(owner);
@@ -479,20 +479,9 @@ void ui_menu_begin_anchored_in(
     ui_menu.build.depth = 1;
 }
 
-void ui_menu_begin_anchored(
-        const void *owner, struct rect anchor, unit min_w, bool below)
+void ui_menu_begin(struct ui_panel *panel, const void *owner, struct pos pos)
 {
-    ui_menu_begin_anchored_in(ui_panel_event_current(), owner, anchor, min_w, below);
-}
-
-void ui_menu_begin_in(struct ui_panel *panel, const void *owner, struct pos pos)
-{
-    ui_menu_begin_anchored_in(panel, owner, make_rect(pos.x, pos.y, 0, 0), 0, true);
-}
-
-void ui_menu_begin(const void *owner, struct pos pos)
-{
-    ui_menu_begin_in(ui_panel_event_current(), owner, pos);
+    ui_menu_begin_anchored(panel, owner, make_rect(pos.x, pos.y, 0, 0), 0, true);
 }
 
 void ui_menu_set_searchable(bool searchable)

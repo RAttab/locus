@@ -77,21 +77,22 @@ static void panels_history_focus_bookmark(struct panels_history *hi)
     ui_input_select_all(&hi->ui.bm_input);
 }
 
-static void panels_history_commit_bookmark(struct panels_history *hi)
+static bool panels_history_commit_bookmark(struct panels_history *hi)
 {
     struct hist_tree *h = session_hist();
-    if (!h) return;
+    if (!h) return false;
 
     struct str name = ui_input_str(&hi->ui.bm_input);
     if (!name.len) {
         ui_input_focus(&hi->ui.bm_input);
-        return;
+        return false;
     }
 
     hist_id target = hi->bm_target ? hi->bm_target : hist_current(h);
     session_add_bookmark_at(target, name);
     hi->bm_target = hist_id_nil;
     ui_input_clear(&hi->ui.bm_input);
+    return true;
 }
 
 static void panels_history_del_node_bookmarks(hist_id node_id)
@@ -110,28 +111,28 @@ static void panels_history_del_node_bookmarks(hist_id node_id)
         session_del_bookmark(strbuf_str(&names.v[i]));
 }
 
-static void panels_history_poll_menu(struct panels_history *hi)
+static bool panels_history_poll_menu(struct panels_history *hi)
 {
     uint64_t picked = ui_menu_poll(hi);
-    if (!picked) return;
+    if (!picked) return false;
 
     switch ((enum panels_hist_menu_id) picked)
     {
     case panels_hist_menu_jump: {
         session_jump_hist(hi->ctx_node);
-        break;
+        return true;
     }
     case panels_hist_menu_bm_add: {
         hi->bm_target = hi->ctx_node;
         ui_input_focus(&hi->ui.bm_input);
         ui_input_select_all(&hi->ui.bm_input);
-        break;
+        return false;
     }
     case panels_hist_menu_bm_del: {
         panels_history_del_node_bookmarks(hi->ctx_node);
-        break;
+        return true;
     }
-    default: { break; }
+    default: { return false; }
     }
 }
 
@@ -140,9 +141,9 @@ static void panels_history_poll_menu(struct panels_history *hi)
 // lifecycle, events & render
 // -----------------------------------------------------------------------------
 
-static void panels_history_init(struct ux_view_state *state)
+static void panels_history_init(struct chrome_view_state *state)
 {
-    struct ui_panel *panel = ux_drawer_alloc(
+    struct ui_panel *panel = chrome_drawer_alloc(
             "History", ui_panel_edge_right,
             panels_hist_default_w, panels_hist_min_w, panels_hist_max_w);
 
@@ -151,10 +152,10 @@ static void panels_history_init(struct ux_view_state *state)
     panels_history_build_layout(hi);
     panels_history_sync_state(hi);
 
-    *state = (struct ux_view_state) {
+    *state = (struct chrome_view_state) {
         .state = hi,
-        .view = ux_view_history,
-        .slots = ux_slot_left,
+        .view = chrome_view_history,
+        .slots = chrome_slot_left,
         .topics = session_topic_history,
         .panel = panel,
         .fn = {
@@ -202,22 +203,18 @@ static void panels_history_event(void *state)
 {
     struct panels_history *hi = state;
 
-    if (ui_cmd_poll(ux_cmd_history_bookmark))
+    if (ui_cmd_poll(chrome_cmd_history_bookmark))
         panels_history_focus_bookmark(hi);
 
-    uint32_t gen0 = session_hist_gen();
-    panels_history_poll_menu(hi);
-    bool bm_stale = (gen0 != session_hist_gen());
+    bool bm_stale = panels_history_poll_menu(hi);
 
-    if (ui_button_event(&hi->ui.undo)) session_undo();
-    if (ui_button_event(&hi->ui.redo)) session_redo();
+    if (ui_button_event(&hi->ui.undo)) { session_undo(); bm_stale = true; }
+    if (ui_button_event(&hi->ui.redo)) { session_redo(); bm_stale = true; }
 
     bool sub_bm = ui_input_event(&hi->ui.bm_input);
     bool add_bm = ui_button_event(&hi->ui.bm_add);
-    if (sub_bm || add_bm)
-        panels_history_commit_bookmark(hi);
-
-    if (gen0 != session_hist_gen()) bm_stale = true;
+    if ((sub_bm || add_bm) && panels_history_commit_bookmark(hi))
+        bm_stale = true;
 
     uint64_t sel_bm = ui_list_event(&hi->ui.bookmarks);
     uint64_t del_bm = ui_list_icon_right_id(&hi->ui.bookmarks);

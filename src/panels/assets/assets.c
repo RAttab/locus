@@ -40,7 +40,7 @@ static bool panels_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
         .src_w = info.w,
         .src_h = info.h,
         .checker = true,
-        .placeholder = panels_assets_kind_icon(info.kind),
+        .placeholder = chrome_asset_kind_icon(info.kind),
     };
 
     size_t b = 0;
@@ -132,7 +132,7 @@ static void panels_assets_restore_ui_cfg(struct panels_assets *ax)
 {
     struct assets_db *db = session_assets_db();
     const struct assets_ui_cfg *ui = assets_cfg_ui_for(
-            assets_db_cfg(db), strbuf_str(&ax->loaded_ctx));
+            assets_db_cfg(db), session_assets_ctx_name(ax->loaded_ctx));
     struct assets_ui_cfg fallback = {
         .kind = ax->loaded_default_kind,
         .fuzzy_threshold = assets_fuzzy_default,
@@ -174,7 +174,7 @@ static void panels_assets_flush_ui_cfg(struct panels_assets *ax, bool force)
     panels_assets_filter_capture(&ax->tags_f, &ax->ui.tags_f, &cfg.tags);
     panels_assets_filter_capture(&ax->packs, &ax->ui.packs, &cfg.packs);
 
-    assets_db_set_ui_profile(db, strbuf_str(&ax->loaded_ctx), &cfg);
+    assets_db_set_ui_profile(db, session_assets_ctx_name(ax->loaded_ctx), &cfg);
     ax->last_gen = assets_db_gen(db);
     ax->ui_cfg_dirty = false;
 }
@@ -204,9 +204,9 @@ static void panels_assets_pick_reset(struct panels_assets *ax)
 
 static bool panels_assets_sync_ctx(struct panels_assets *ax)
 {
-    struct str target_ctx = session_assets_ctx();
+    enum session_assets_ctx target_ctx = session_assets_ctx();
     enum asset_kind target_kind = session_assets_default_kind();
-    if (str_eq(strbuf_str(&ax->loaded_ctx), target_ctx) &&
+    if (ax->loaded_ctx == target_ctx &&
         ax->loaded_default_kind == target_kind)
     {
         return false;
@@ -215,7 +215,7 @@ static bool panels_assets_sync_ctx(struct panels_assets *ax)
     struct assets_db *db = session_assets_db();
     if (db) panels_assets_flush_ui_cfg(ax, true);
 
-    strbuf_set(&ax->loaded_ctx, target_ctx);
+    ax->loaded_ctx = target_ctx;
     ax->loaded_default_kind = target_kind;
     ui_tile_grid_deselect(&ax->ui.grid);
     ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
@@ -271,7 +271,7 @@ static void panels_assets_sync_db_swap(struct panels_assets *ax)
 
     assets_query_res_free(&ax->res);
     ax->last_db = db;
-    strbuf_set(&ax->loaded_ctx, session_assets_ctx());
+    ax->loaded_ctx = session_assets_ctx();
     ax->loaded_default_kind = session_assets_default_kind();
 
     ui_input_clear(&ax->ui.search);
@@ -289,9 +289,9 @@ static void panels_assets_sync_db_swap(struct panels_assets *ax)
 // init / free / show / hide / sync
 // -----------------------------------------------------------------------------
 
-static void panels_assets_init(struct ux_view_state *state)
+static void panels_assets_init(struct chrome_view_state *state)
 {
-    struct ui_panel *panel = ux_drawer_alloc(
+    struct ui_panel *panel = chrome_drawer_alloc(
             "Assets", ui_panel_edge_left,
             panels_assets_width, panels_assets_min_width, panels_assets_max_width);
 
@@ -300,7 +300,7 @@ static void panels_assets_init(struct ux_view_state *state)
     ax->viewport_gen = 1U;
     ax->scan_row = ui_node_nil;
     ax->pick_banner = ui_node_nil;
-    strbuf_set(&ax->loaded_ctx, session_assets_ctx());
+    ax->loaded_ctx = session_assets_ctx();
     ax->loaded_default_kind = session_assets_default_kind();
 
     panels_assets_init_widgets(ax, panel);
@@ -313,10 +313,10 @@ static void panels_assets_init(struct ux_view_state *state)
     panels_assets_sync_tile_size(ax);
     panels_assets_refresh(ax);
 
-    *state = (struct ux_view_state) {
+    *state = (struct chrome_view_state) {
         .state = ax,
-        .view = ux_view_assets,
-        .slots = ux_slot_right,
+        .view = chrome_view_assets,
+        .slots = chrome_slot_right,
         .topics = session_topic_assets
             | session_topic_catalog
             | session_topic_pick
@@ -344,7 +344,6 @@ static void panels_assets_free(void *state)
     panels_assets_libs_free(ax);
     ui_modal_free(&ax->ui.tags.modal);
     assets_query_res_free(&ax->res);
-    strbuf_free(&ax->loaded_ctx);
     strbuf_free(&ax->search_last);
     strbuf_free(&ax->pick.hover_tip);
     panels_assets_filter_free(&ax->packs);
@@ -442,7 +441,7 @@ static void panels_assets_event_filters(struct panels_assets *ax)
     }
 
     if (ui_slider_event(&ax->ui.fuzzy)) {
-        float thr = (float) (ui_slider_value(&ax->ui.fuzzy) / 100.0);
+        float thr = ui_slider_f32(&ax->ui.fuzzy) / 100.0f;
         ax->query_opts.fuzzy_threshold = locus_bound(thr, assets_fuzzy_min, 1.0f);
         ax->query_dirty = true;
         ax->ui_cfg_dirty = true;
@@ -450,7 +449,7 @@ static void panels_assets_event_filters(struct panels_assets *ax)
 
     if (ui_slider_event(&ax->ui.tile_sz)) {
         struct assets_db *db = session_assets_db();
-        unit sz = (unit) llround(ui_slider_value(&ax->ui.tile_sz));
+        unit sz = (unit) ui_slider_i32(&ax->ui.tile_sz);
         ui_tile_grid_set_tile_size(&ax->ui.grid, sz);
         assets_db_set_tile_size(db, sz);
         ax->last_gen = assets_db_gen(db);
@@ -462,17 +461,17 @@ static void panels_assets_event_filters(struct panels_assets *ax)
 
 static void panels_assets_poll_cmds(struct panels_assets *ax)
 {
-    ui_cmd_t cmd = ui_cmd_poll_scope(ux_scope_assets);
+    ui_cmd_t cmd = ui_cmd_poll_scope(chrome_scope_assets);
     switch (cmd)
     {
-    case ux_cmd_assets_search: {
+    case chrome_cmd_assets_search: {
         ui_input_focus(&ax->ui.search);
         ui_input_select_all(&ax->ui.search);
         break;
     }
-    case ux_cmd_assets_libraries: { panels_assets_libs_open(ax); break; }
-    case ux_cmd_assets_rescan:    { panels_assets_rescan(); break; }
-    case ux_cmd_assets_favorite:  {
+    case chrome_cmd_assets_libraries: { panels_assets_libs_open(ax); break; }
+    case chrome_cmd_assets_rescan:    { panels_assets_rescan(); break; }
+    case chrome_cmd_assets_favorite:  {
         panels_assets_toggle_favorite(ax, panels_assets_selected(ax));
         break;
     }
@@ -487,8 +486,8 @@ static void panels_assets_event(void *state)
     (void) panels_assets_poll_db(ax);
     panels_assets_poll_menu(ax);
     if (ax->pick.active) {
-        if (ui_button_event(&ax->ui.pick_cancel)) ux_workspace_cancel_level_bg_pick();
-        else if (ui_button_event(&ax->ui.pick_apply)) ux_workspace_apply_level_bg_pick();
+        if (ui_button_event(&ax->ui.pick_cancel)) session_pick_cancel();
+        else if (ui_button_event(&ax->ui.pick_apply)) (void) session_pick_apply();
     }
 
     panels_assets_event_filters(ax);
@@ -499,7 +498,7 @@ static void panels_assets_event(void *state)
         if (sel) {
             if (ax->pick.active) {
                 (void) session_pick_preview_asset(sel);
-                ux_workspace_apply_level_bg_pick();
+                (void) session_pick_apply();
             }
             else {
                 session_set_selected_asset(sel);

@@ -44,6 +44,7 @@ struct panels_hist_graph
     uint32_t max_lane;
     size_t current_row;
     size_t hover_row;
+    bool ensure_current;
 };
 
 struct panels_history
@@ -84,10 +85,10 @@ static void panels_history_init_widgets(struct panels_history *hi, struct ui_pan
         },
         .ui = {
             .panel     = panel,
-            .undo      = ui_button(.text = "Undo", .icon = icon_undo, .id = "hist_undo", .tooltip = "Undo", .cmd = ux_cmd_edit_undo),
-            .redo      = ui_button(.text = "Redo", .icon = icon_redo, .id = "hist_redo", .tooltip = "Redo", .cmd = ux_cmd_edit_redo),
+            .undo      = ui_button(.text = "Undo", .icon = icon_undo, .id = "hist_undo", .tooltip = "Undo", .cmd = chrome_cmd_edit_undo),
+            .redo      = ui_button(.text = "Redo", .icon = icon_redo, .id = "hist_redo", .tooltip = "Redo", .cmd = chrome_cmd_edit_redo),
             .bm_input  = ui_input(.placeholder = "Bookmark name...", .max_len = hist_label_max, .id = "hist_bm_input"),
-            .bm_add    = ui_button(.text = "Bookmark", .icon = icon_bookmark, .id = "hist_bm_add", .tooltip = "Add bookmark", .cmd = ux_cmd_history_bookmark),
+            .bm_add    = ui_button(.text = "Bookmark", .icon = icon_bookmark, .id = "hist_bm_add", .tooltip = "Add bookmark", .cmd = chrome_cmd_history_bookmark),
             .bm_sec    = ui_section_w(.text = "Bookmarks", .open = true, .id = "hist_bm_sec"),
             .bookmarks = ui_list(.id = "hist_bookmarks"),
         },

@@ -730,7 +730,7 @@ static void t_panel_elem_list_ids_and_popup_teardown(void)
     // Open menu owned by panel -> ui_panel_elem("menu") and ui_panel_list_ids include "menu".
     ui_panel_show(p);
     int menu_owner = 1;
-    ui_menu_begin_in(p, &menu_owner, make_pos(20, 20));
+    ui_menu_begin(p, &menu_owner, make_pos(20, 20));
     ui_menu_set_searchable(true);
     ui_menu_item(1, .text = "Item");
     ui_menu_open();

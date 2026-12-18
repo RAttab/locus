@@ -18,7 +18,7 @@ constexpr uint64_t panels_scene_areas_id  = 1ULL;
 
 constexpr uint64_t panels_scene_ckey_bg_scale = 0x53434E01ULL;
 constexpr uint64_t panels_scene_ckey_bg_tint  = 0x53434E02ULL;
-constexpr uint64_t panels_scene_ckey_lyr_h    = 0x53434E03ULL;
+constexpr uint64_t panels_scene_ckey_layer_h  = 0x53434E03ULL;
 
 static const struct ui_dropdown_item panels_scene_slot_items[map_layer_slots + 1U] = {
     { .id = 1,  .text = "None" },
@@ -36,6 +36,7 @@ static const struct ui_dropdown_item panels_scene_slot_items[map_layer_slots + 1
 
 struct panels_scene
 {
+    const struct map *last_map;
     map_id last_lvl_id;
     map_id last_lyr_id;
     map_id foc_lvl_id;
@@ -54,7 +55,7 @@ struct panels_scene
             struct ui_button add, up, down, del, bg_clear;
             struct ui_list list;
             struct ui_input name;
-            struct ux_asset_slot bg_pick;
+            struct chrome_asset_slot bg_pick;
             struct ui_slider bg_scale;
             struct ui_color bg_tint;
             struct ui_checkbox blur_below;
@@ -86,7 +87,7 @@ static void panels_scene_init_level_widgets(struct panels_scene *sc)
     ui->del        = ui_button(.icon = icon_trash, .id = "scene_lvl_del", .tooltip = "Delete level");
     ui->list       = ui_list(.id = "scene_levels");
     ui->name       = ui_input(.placeholder = "Level name...", .max_len = map_name_max, .id = "scene_lvl_name");
-    ui->bg_pick    = ux_asset_slot(
+    ui->bg_pick    = chrome_asset_slot(
             .kind = asset_kind_floor, .empty_checker = true,
             .id = "scene_lvl_bg_pick", .tooltip = "Click to audition floor textures in Assets");
     ui->bg_clear   = ui_button(.icon = icon_close, .id = "scene_lvl_bg_clear", .tooltip = "Clear floor texture");
@@ -132,7 +133,7 @@ static void panels_scene_build_levels_layout(struct panels_scene *sc)
         ui_text("Floor", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_item(&ui->bg_pick, .w = ui_grow(1));
-            ui_item(&ui->bg_clear, .w = ui_px(ui_ctrl_h), .h = ui_px(ux_asset_slot_h));
+            ui_item(&ui->bg_clear, .w = ui_px(ui_ctrl_h), .h = ui_px(chrome_asset_slot_h));
         }
     }
     ui_form(panels_scene_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &sc->node_bg_tex) {

@@ -564,7 +564,7 @@ static void widgets_fuzz_op_context_menu(
     uint64_t mode = test_fuzz_range(fz, 0, 2);
     if (mode == 0) {
         struct pos pos = widgets_fuzz_pick_pos(fz, s);
-        ui_menu_begin(&s->menu_owner, pos);
+        ui_menu_begin(nullptr, &s->menu_owner, pos);
         widgets_fuzz_menu_fill(fz, s, 0);
         ui_menu_open();
     }
@@ -593,7 +593,7 @@ static void widgets_fuzz_op_modals(
     default: {
         // Simultaneous modal + context menu + color popover stacking.
         ui_dialog_open(s->modal_confirm);
-        ui_menu_begin(&s->menu_owner, make_pos(220, 220));
+        ui_menu_begin(nullptr, &s->menu_owner, make_pos(220, 220));
         widgets_fuzz_menu_fill(fz, s, 0);
         ui_menu_open();
         struct rect sw = ui_color_swatch_rect(&s->color);

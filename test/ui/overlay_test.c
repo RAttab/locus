@@ -82,9 +82,14 @@ static void t_overlay_popup_stack_and_dismiss(void)
     };
 
     expect(!ui_overlay_active());
+    expect_eq(ui_overlay_count(), 0U);
+    expect_null(ui_overlay_at(0));
     expect(!ui_overlay_blocks_panel(bg));
 
     expect(ui_overlay_push(ui_overlay_popup, &overlay_test_ops, &p1, pop_p));
+    expect_eq(ui_overlay_count(), 1U);
+    expect_eq(ui_overlay_at(0), &p1);
+    expect_null(ui_overlay_at(1));
     expect(ui_overlay_active());
     expect(ui_overlay_has(&p1));
     expect(!ui_overlay_has_modal());
@@ -92,6 +97,10 @@ static void t_overlay_popup_stack_and_dismiss(void)
     expect(!ui_overlay_blocks_panel(pop_p));
 
     expect(ui_overlay_push(ui_overlay_popup, &overlay_test_ops, &p2, nullptr));
+    expect_eq(ui_overlay_count(), 2U);
+    expect_eq(ui_overlay_at(0), &p1);
+    expect_eq(ui_overlay_at(1), &p2);
+    expect_null(ui_overlay_at(2));
     expect(ui_overlay_blocks_panel(pop_p));
 
     // Clicking inside p1 (outside p2) dismisses p2 only and consumes click.
@@ -271,7 +280,7 @@ static void t_overlay_deep_stack_render(void)
 
     // Stack up to ui_overlay_cap overlays (color popover + menu + 6 modals) and render.
     int menu_owner = 0;
-    ui_menu_begin(&menu_owner, make_pos(80, 80));
+    ui_menu_begin(nullptr, &menu_owner, make_pos(80, 80));
     ui_menu_item(1, .text = "Item");
     ui_menu_open();
     expect(ui_menu_is_open(&menu_owner));

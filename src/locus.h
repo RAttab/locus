@@ -7,5 +7,5 @@
 
 #include "common.h"
 
-void locus_ux_init(bool user_cfg);
-void locus_ux_close(void);
+void locus_chrome_init(bool user_cfg);
+void locus_chrome_close(void);

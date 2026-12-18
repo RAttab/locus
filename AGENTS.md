@@ -65,9 +65,9 @@ Read only what your task requires:
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/map.md`](src/map.md) — Headless map domain module (`map/types`, square/hex `map/grid`, branching `map/history`, multi-level/layer `map/map` with per-level `bvh` & 4-edge resize, and `map/map_cfg` `(default-layers ...)`).
 - [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search, sharded WebP disk cache, and GPU LRU.
-- [`src/ux.md`](src/ux.md) — Concrete application chrome (`ux_rail`, `ux_status`, `ux_shortcuts`), slots, `ux_workspace` coordination, shared `ux_grid_form`/`ux_asset_slot` helpers, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, status logging, and S-expression automation scripts.
+- [`src/chrome.md`](src/chrome.md) — Concrete application chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), slots, `chrome_workspace` coordination, shared `chrome_asset_slot` helper, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, status logging, and S-expression automation scripts.
 - [`src/panels.md`](src/panels.md) — Standalone drawers, modals, and secondary views (`map`, `scene`, `history`, `assets`, `new_map`, `prefs`, `showcase`, `light`) isolated from `editor`.
-- [`src/editor.md`](src/editor.md) — Primary `ux_slot_back` editor canvas (`canvas`, `render`), shared left `tool_panel`, and modular `editor_tool_ops` vtable (`tools/stub`) isolated from `panels`.
+- [`src/editor.md`](src/editor.md) — Primary `chrome_slot_back` editor canvas (`canvas`, `render`), shared left `tool_panel`, and modular `editor_tool_ops` vtable (`tools/stub`) isolated from `panels`.
 - [`src/session.md`](src/session.md) — Pure headless workspace state hub (`map`, `hist_tree`, presets/default layers, `assets_db` + `pick` draft, tool metadata, camera/toggles/cursor, and `session_topic_*` emission).
 - [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.
 - [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads & priority `worker_pool`.
@@ -80,7 +80,7 @@ Pass `-j16` to `make` by default (e.g. `make -j16 check`, `make -j16 test-assets
 ```sh
 make locus                  # Build standalone build/locus binary
 make run                    # Build and launch build/locus
-make test                   # Build and run TEST suites (default: utils geom map assets session ui ux panels editor engine)
+make test                   # Build and run TEST suites (default: utils geom map assets session ui chrome panels editor engine)
 make test-<mod>             # Build and run test/<mod>_test.c (e.g. make test-utils)
 make san                    # Build and run TEST suites under ASan + UBSan
 make san-<mod>              # Build and run a single sanitizer suite (e.g. make san-ui)
@@ -97,7 +97,7 @@ make TEST="<mods>" check    # Scoped check for small/localized changes (skips un
 make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
 make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine/icons_db.{h,c}
-make cmds                   # Regenerate src/ux/ux_cmd_db.{h,c} from src/ux/cmds.toml
+make cmds                   # Regenerate src/chrome/cmd_db.{h,c} from src/chrome/cmds.toml
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.sh     # Verify all relative Markdown links in docs & skills
 ```
@@ -173,6 +173,13 @@ make clean                  # Wipe and recreate build/
 - **No busywork**: *"Clean / no changes needed"* is a good answer. Do not add
   speculative abstractions, wrapper layers, or marginal review nits just to
   produce output.
+- **Explicit over implicit, typed over stringly**: Pass context explicitly
+  (nullable parameters, `*_init()` callbacks) and let active components consume
+  events locally instead of adding ambient global stacks, redundant `*_set_*()`
+  setters, or global behavioral flags. Use fixed-width `enum`s for finite
+  internal domains (converting to `struct str` only at persistence, CLI, or
+  script boundaries), and place shared helpers in the lowest module that uses
+  them.
 - **Read before claiming**: Never state unread APIs, flags, or file behavior as
   fact—inspect the source/docs first or explicitly mark it unverified.
 - **Root causes over band-aids**: Never mask broken invariants with silent

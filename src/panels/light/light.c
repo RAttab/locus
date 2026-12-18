@@ -50,13 +50,13 @@ struct panels_light_btn_spec
 };
 
 static const struct panels_light_btn_spec panels_light_btn_specs[panels_light_btn_len] = {
-    [panels_light_btn_sun]   = { "sun",   "Sun",   nullptr,      nullptr,      "Toggle directional sunlight",       true,  panels_light_dirty_env,     ux_cmd_light_sun },
-    [panels_light_btn_ao]    = { "ao",    "AO",    nullptr,      nullptr,      "Toggle contact ambient occlusion",  true,  panels_light_dirty_quality, ux_cmd_light_ao },
-    [panels_light_btn_objs]  = { "objs",  "Objs",  nullptr,      nullptr,      "Toggle heightfield object shadows", true,  panels_light_dirty_quality, ux_cmd_light_objs },
-    [panels_light_btn_hard]  = { "hard",  "Hard",  nullptr,      nullptr,      "Toggle single-ray hard shadows",    false, panels_light_dirty_quality, ux_cmd_light_hard },
-    [panels_light_btn_roof]  = { "roof",  "Roof",  nullptr,      nullptr,      "Toggle tavern indoor roof mask",    true,  panels_light_dirty_env,     ux_cmd_light_roof },
-    [panels_light_btn_scale] = { "scale", "Scale", "Scale 0.5x", "Scale 1.0x", "Toggle lightmap scale (1.0x/0.5x)", false, panels_light_dirty_quality, ux_cmd_light_scale },
-    [panels_light_btn_vis]   = { "vis",   "Vis",   nullptr,      nullptr,      "Toggle CPU vis_poly() overlay",     false, panels_light_dirty_vis,     ux_cmd_light_vis },
+    [panels_light_btn_sun]   = { "sun",   "Sun",   nullptr,      nullptr,      "Toggle directional sunlight",       true,  panels_light_dirty_env,     chrome_cmd_light_sun },
+    [panels_light_btn_ao]    = { "ao",    "AO",    nullptr,      nullptr,      "Toggle contact ambient occlusion",  true,  panels_light_dirty_quality, chrome_cmd_light_ao },
+    [panels_light_btn_objs]  = { "objs",  "Objs",  nullptr,      nullptr,      "Toggle heightfield object shadows", true,  panels_light_dirty_quality, chrome_cmd_light_objs },
+    [panels_light_btn_hard]  = { "hard",  "Hard",  nullptr,      nullptr,      "Toggle single-ray hard shadows",    false, panels_light_dirty_quality, chrome_cmd_light_hard },
+    [panels_light_btn_roof]  = { "roof",  "Roof",  nullptr,      nullptr,      "Toggle tavern indoor roof mask",    true,  panels_light_dirty_env,     chrome_cmd_light_roof },
+    [panels_light_btn_scale] = { "scale", "Scale", "Scale 0.5x", "Scale 1.0x", "Toggle lightmap scale (1.0x/0.5x)", false, panels_light_dirty_quality, chrome_cmd_light_scale },
+    [panels_light_btn_vis]   = { "vis",   "Vis",   nullptr,      nullptr,      "Toggle CPU vis_poly() overlay",     false, panels_light_dirty_vis,     chrome_cmd_light_vis },
 };
 
 struct panels_light
@@ -107,7 +107,7 @@ static void panels_light_update_ui(struct panels_light *);
 // init / free
 // -----------------------------------------------------------------------------
 
-static void panels_light_init(struct ux_view_state *state)
+static void panels_light_init(struct chrome_view_state *state)
 {
     struct panels_light *lx = mem_alloc_t(lx);
     *lx = (struct panels_light) {
@@ -150,10 +150,10 @@ static void panels_light_init(struct ux_view_state *state)
     panels_light_init_geom(&lx->sc);
     panels_light_update_ui(lx);
 
-    *state = (struct ux_view_state) {
+    *state = (struct chrome_view_state) {
         .state = lx,
-        .view = ux_view_light,
-        .slots = ux_slot_back,
+        .view = chrome_view_light,
+        .slots = chrome_slot_back,
         .fn = {
             .free = panels_light_free,
             .show = panels_light_show,

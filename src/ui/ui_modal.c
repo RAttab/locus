@@ -75,12 +75,8 @@ static void ui_modal_overlay_event(void *ctx)
     if (ui_focus_panel() != m->panel)
         ui_focus_panel_acquire(m->panel);
 
-    if (m->ops && m->ops->event) {
-        struct ui_panel *p = m->panel;
-        ui_panel_event_push(p);
+    if (m->ops && m->ops->event)
         m->ops->event(m);
-        ui_panel_event_pop(p);
-    }
 
     if (m->open)
         ui_layout_scroll_event(&m->panel->layout);

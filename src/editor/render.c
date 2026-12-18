@@ -420,7 +420,7 @@ static void editor_render_coords(
 {
     if (!session_coords_on_cursor()) return;
     struct pos mp = ev_mouse_pos();
-    if (ux_point_occluded(mp) || !rect_contains(area, mp)) return;
+    if (chrome_point_occluded(mp) || !rect_contains(area, mp)) return;
 
     struct render_line_opts copts = { .a_fg = ui_st.fg.muted, .width = 1.0f, .cap = render_cap_butt };
     render_line(layer_bg, (struct line) { make_pos(mp.x - 8, mp.y), make_pos(mp.x + 8, mp.y) }, copts);

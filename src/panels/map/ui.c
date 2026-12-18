@@ -34,7 +34,7 @@ static const struct ui_dropdown_item panels_map_snap_items[] = {
 struct panels_map
 {
     bool save_preset_open;
-    struct ux_grid_form grid_form;
+    struct panels_grid_form grid_form;
 
     ui_node node_save_preset;
     ui_node node_snap_sq;
@@ -95,7 +95,7 @@ static void panels_map_init_widgets(struct panels_map *mp, struct ui_panel *pane
         },
     };
 
-    ux_grid_form_init(&mp->grid_form, (struct ux_grid_form_opts) {
+    panels_grid_form_init(&mp->grid_form, (struct panels_grid_form_opts) {
         .has_sizing = false,
         .live_edit = true,
         .unit_w = 72,
@@ -122,7 +122,7 @@ static void panels_map_build_grid_section(struct panels_map *mp)
 {
     ui_header("Grid & Scale");
     ui_col(.w = ui_grow(1), .gap = ui_gap_sm, .id_prefix = "map_") {
-        ux_grid_form_build(&mp->grid_form, &mp->ui.panel->layout, panels_map_lbl_w);
+        panels_grid_form_build(&mp->grid_form, &mp->ui.panel->layout, panels_map_lbl_w);
     }
 
     ui_rule();

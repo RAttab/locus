@@ -275,6 +275,7 @@ void engine_step(void)
 {
     assert(engine.init);
 
+    engine.wake.next = 0;
     engine.cursor.next = engine_cursor_arrow;
     if (engine.host.event) engine.host.event(engine.host.ctx);
 
@@ -339,4 +340,9 @@ sys_ts engine_test_take_wake(void)
     sys_ts next = engine.wake.next;
     engine.wake.next = 0;
     return next;
+}
+
+enum engine_cursor engine_test_cursor(void)
+{
+    return engine.cursor.next;
 }

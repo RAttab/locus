@@ -26,9 +26,6 @@ struct session_test_log
 {
     uint32_t topics;
     uint32_t calls;
-    uint8_t last_log_type;
-    struct strbuf last_log_msg;
-    uint32_t log_calls;
 };
 
 static void session_test_on_change(uint32_t topics, void *ctx)
@@ -36,14 +33,6 @@ static void session_test_on_change(uint32_t topics, void *ctx)
     struct session_test_log *log = ctx;
     log->topics |= topics;
     log->calls++;
-}
-
-static void session_test_on_log(uint8_t status_type, struct str msg, void *ctx)
-{
-    struct session_test_log *log = ctx;
-    log->last_log_type = status_type;
-    strbuf_set(&log->last_log_msg, msg);
-    log->log_calls++;
 }
 
 static void session_test_log_reset(struct session_test_log *log)
@@ -61,15 +50,13 @@ static void session_test_begin(struct session_test_log *log, struct str cfg_path
         .assets = { .no_default_root = true },
         .scan_async = false,
         .on_change = session_test_on_change,
-        .on_log = session_test_on_log,
         .ctx = log,
     });
 }
 
-static void session_test_end(struct session_test_log *log)
+static void session_test_end(struct session_test_log *)
 {
     session_close();
-    strbuf_free(&log->last_log_msg);
 }
 
 static void session_test_write_png(
@@ -130,13 +117,9 @@ static void t_session_lifecycle_and_tools(void)
     for (enum session_tool t = 0; t < session_tool_len; ++t) {
         const struct session_tool_info *info = session_tool_info(t);
         expect_not_null(info);
-        expect_gt(info->name.len, 0U);
         bool backed = (t != session_tool_select && t != session_tool_text);
         expect_eq(session_tool_is_asset_backed(t), backed);
         expect_eq((bool) (info->assets_kind != asset_kind_nil), backed);
-        bool bare = (t == session_tool_select || t == session_tool_area
-                || t == session_tool_path || t == session_tool_wall || t == session_tool_text);
-        expect_eq(session_bare_wheel_zoom(t), bare);
     }
 
     // Setting same tool without ruler/pick emits nothing; changing emits tool.
@@ -153,28 +136,26 @@ static void t_session_lifecycle_and_tools(void)
     expect(!session_ruler());
     expect_eq(log.topics, session_topic_tool | session_topic_viewport);
 
-    // Custom reset_map + hook swap + self-aliasing guard.
-    struct session_test_log log2 = {0};
-    session_set_hooks(session_test_on_change, session_test_on_log, &log2);
+    // Custom reset_map + self-aliasing guard.
+    session_test_log_reset(&log);
     struct map *custom = map_alloc((struct map_opts) { .name = str_lit("Custom") });
     session_reset_map(custom);
     expect_eq(session_map(), custom);
-    expect_eq(log2.calls, 1U);
-    expect_eq(log2.topics,
+    expect_eq(log.calls, 1U);
+    expect_eq(log.topics,
             session_topic_map_meta | session_topic_levels | session_topic_layers
             | session_topic_entities | session_topic_history | session_topic_viewport);
 
-    session_test_log_reset(&log2);
+    session_test_log_reset(&log);
     session_reset_map(custom);
     expect_eq(session_map(), custom);
-    expect_eq(log2.calls, 0U);
+    expect_eq(log.calls, 0U);
     expect_eq(session_assets_db(), session_assets_db());
     session_set_assets_db(session_assets_db());
     expect_not_null(session_assets_db());
-    expect_eq(log2.calls, 0U);
+    expect_eq(log.calls, 0U);
 
     session_test_end(&log);
-    strbuf_free(&log2.last_log_msg);
     expect(!session_initialized());
 }
 
@@ -346,6 +327,65 @@ static void t_session_layers_and_props(void)
 
     expect(session_del_layer(new_lyr));
     expect_null(map_layer_c(session_map(), new_lyr, nullptr));
+
+    // session_add_layer() slot-displacement undo/redo & session_del_layer() undo/redo.
+    expect(session_set_layer_slot(orig_lyr, 6U));
+    struct map_layer_def slot_def = {
+        .name = strbuf_from(str_lit("SlotOverride")),
+        .shadow_h = 1.5,
+        .slot = 6U,
+        .visible = true,
+        .printable = true,
+    };
+    map_id disp_lyr = session_add_layer(lvl_id, &slot_def, 0);
+    map_layer_def_free(&slot_def);
+    require(disp_lyr != map_id_nil);
+    expect_eq(map_layer_c(session_map(), disp_lyr, nullptr)->slot, 6U);
+    expect_eq(map_layer_c(session_map(), orig_lyr, nullptr)->slot, 0U);
+
+    session_undo();
+    expect_null(map_layer_c(session_map(), disp_lyr, nullptr));
+    expect_eq(map_layer_c(session_map(), orig_lyr, nullptr)->slot, 6U);
+
+    session_redo();
+    expect_not_null(map_layer_c(session_map(), disp_lyr, nullptr));
+    expect_eq(map_layer_c(session_map(), disp_lyr, nullptr)->slot, 6U);
+    expect_eq(map_layer_c(session_map(), orig_lyr, nullptr)->slot, 0U);
+
+    expect(session_del_layer(disp_lyr));
+    expect_null(map_layer_c(session_map(), disp_lyr, nullptr));
+    session_undo();
+    expect_not_null(map_layer_c(session_map(), disp_lyr, nullptr));
+    expect_eq(map_layer_c(session_map(), disp_lyr, nullptr)->slot, 6U);
+    session_redo();
+    expect_null(map_layer_c(session_map(), disp_lyr, nullptr));
+
+    // session_set_level_bg() coalescing: same-level coalesces, cross-level does not, undo/redo.
+    map_id lvl_b = session_add_level(str_lit("Level B"), 1);
+    require(lvl_b != map_id_nil);
+    size_t bg_h0 = hist_count(session_hist());
+    expect(session_set_level_bg(
+            lvl_id, str_lit("fs:default/a.png"), 64, 64, 1.0, rgba_white(), false, 888));
+    expect_eq(hist_count(session_hist()), bg_h0 + 1U);
+    expect(session_set_level_bg(
+            lvl_id, str_lit("fs:default/a.png"), 64, 64, 2.5, rgba_white(), false, 888));
+    expect_eq(hist_count(session_hist()), bg_h0 + 1U);
+    expect_near(map_level_c(session_map(), lvl_id)->bg.scale, 2.5, 1e-9);
+
+    expect(session_set_level_bg(
+            lvl_b, str_lit("fs:default/b.png"), 64, 64, 1.5, rgba_white(), true, 888));
+    expect_eq(hist_count(session_hist()), bg_h0 + 2U);
+
+    session_undo();
+    expect(strbuf_empty(&map_level_c(session_map(), lvl_b)->bg.asset.uri));
+    expect_near(map_level_c(session_map(), lvl_id)->bg.scale, 2.5, 1e-9);
+    session_undo();
+    expect(strbuf_empty(&map_level_c(session_map(), lvl_id)->bg.asset.uri));
+    session_redo();
+    expect_near(map_level_c(session_map(), lvl_id)->bg.scale, 2.5, 1e-9);
+    session_redo();
+    expect_str_eq(strbuf_cstr(&map_level_c(session_map(), lvl_b)->bg.asset.uri), "fs:default/b.png");
+    expect(map_level_c(session_map(), lvl_b)->bg.blur_below);
 
     session_test_end(&log);
 }
@@ -711,8 +751,10 @@ static void t_session_assets_and_pick(void)
     // Context & selection
     session_test_log_reset(&log);
     session_set_tool(session_tool_brush);
-    session_set_assets_ctx(str_lit("brush"), asset_kind_floor);
-    expect_str_eq(session_assets_ctx().str, "brush");
+    session_set_assets_ctx(session_assets_ctx_brush, asset_kind_floor);
+    expect_eq(session_assets_ctx(), session_assets_ctx_brush);
+    expect_str_eq(session_assets_ctx_name(session_assets_ctx()).str, "brush");
+    expect_eq(session_assets_ctx_name(session_assets_ctx_nil).len, 0U);
     expect_eq(session_assets_default_kind(), asset_kind_floor);
     expect_eq(log.topics, session_topic_tool | session_topic_assets);
 
@@ -722,12 +764,12 @@ static void t_session_assets_and_pick(void)
     expect_eq(log.topics, session_topic_selection);
 
     session_test_log_reset(&log);
-    session_set_assets_ctx(str_lit("wall"), asset_kind_wall);
+    session_set_assets_ctx(session_assets_ctx_wall, asset_kind_wall);
     expect_eq(session_selected_asset(), asset_id_nil);
     expect_eq(log.topics, session_topic_assets | session_topic_selection);
 
     // Restore brush context before pick test
-    session_set_assets_ctx(str_lit("brush"), asset_kind_floor);
+    session_set_assets_ctx(session_assets_ctx_brush, asset_kind_floor);
 
     // Live-audition pick: begin -> preview -> props -> cancel (0 undo entries!)
     map_id lvl_id = session_map()->active_level;
@@ -740,7 +782,8 @@ static void t_session_assets_and_pick(void)
     expect_eq(session_picking_level_bg(), lvl_id);
     expect(!session_pick_can_apply());
     expect_gt(session_pick_target_label().len, 0U);
-    expect_str_eq(session_assets_ctx().str, "level_bg");
+    expect_eq(session_assets_ctx(), session_assets_ctx_level_bg);
+    expect_str_eq(session_assets_ctx_name(session_assets_ctx()).str, "level_bg");
     expect_eq(log.topics, session_topic_pick | session_topic_assets);
     expect(!session_pick_apply()); // Cannot apply before previewing an asset
 
@@ -753,7 +796,7 @@ static void t_session_assets_and_pick(void)
     session_pick_set_level_bg_props(2.5, tint);
     struct session_pick_preview prev = {0};
     expect(session_pick_level_bg_preview(lvl_id, &prev));
-    expect(prev.active && prev.has_asset);
+    expect(prev.has_asset);
     expect_eq(prev.asset_id, id_stone);
     expect_near(prev.scale, 2.5, 1e-9);
     expect(rgba_eq(prev.tint, tint));
@@ -763,7 +806,7 @@ static void t_session_assets_and_pick(void)
     session_test_log_reset(&log);
     session_pick_cancel();
     expect(!session_pick_active());
-    expect_str_eq(session_assets_ctx().str, "brush");
+    expect_eq(session_assets_ctx(), session_assets_ctx_brush);
     expect_eq(log.topics, session_topic_pick | session_topic_assets);
     expect_eq(hist_count(session_hist()), h0);
 
@@ -775,7 +818,7 @@ static void t_session_assets_and_pick(void)
     session_test_log_reset(&log);
     expect(session_pick_apply());
     expect(!session_pick_active());
-    expect_str_eq(session_assets_ctx().str, "brush");
+    expect_eq(session_assets_ctx(), session_assets_ctx_brush);
     expect_eq(log.topics,
             session_topic_pick | session_topic_assets
             | session_topic_levels | session_topic_history);

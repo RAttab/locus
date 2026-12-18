@@ -20,7 +20,7 @@ constexpr uint64_t panels_new_map_user_base = 1000U;
 struct panels_new_map
 {
     struct ui_modal modal;
-    struct ux_grid_form form;
+    struct panels_grid_form form;
     bool valid;
     bool form_valid;
     bool save_as_open;
@@ -101,14 +101,14 @@ static void panels_new_map_apply_selected_preset(struct panels_new_map *nm)
     uint64_t sel = ui_dropdown_selected(&nm->ui.preset);
     const struct map_preset_def *u = panels_new_map_selected_user(nm);
     if (u) {
-        ux_grid_form_load_preset(&nm->form, u);
+        panels_grid_form_load_preset(&nm->form, u);
         return;
     }
 
     if (sel > map_preset_nil && sel < map_preset_len) {
         locus_cleanup(map_preset_def_free) struct map_preset_def b =
             map_preset_def_from_builtin((enum map_preset_id) sel, session_unit_system());
-        ux_grid_form_load_preset(&nm->form, &b);
+        panels_grid_form_load_preset(&nm->form, &b);
     }
 }
 
@@ -158,7 +158,7 @@ static void panels_new_map_validate(struct panels_new_map *nm, struct map_grid *
     struct map_preset_def cur = {0};
     struct map_grid g = {0};
     const char *form_err = nullptr;
-    nm->form_valid = ux_grid_form_read_preset(&nm->form, &cur, &g, &form_err);
+    nm->form_valid = panels_grid_form_read_preset(&nm->form, &cur, &g, &form_err);
 
     const struct map_preset_def *sel_u = panels_new_map_selected_user(nm);
     bool can_update = nm->form_valid && sel_u && !map_preset_def_eq(&cur, sel_u);
@@ -192,7 +192,7 @@ static void panels_new_map_validate(struct panels_new_map *nm, struct map_grid *
     }
     else {
         nm->ui.summary.s = &ui_st.label.mono_sm;
-        ux_grid_form_fmt_summary(&g, nm->form.mode, nm->form.paper_unit, ui_set(&nm->ui.summary));
+        panels_grid_form_fmt_summary(&g, nm->form.mode, nm->form.paper_unit, ui_set(&nm->ui.summary));
     }
     if (grid_out) *grid_out = g;
 }
@@ -212,7 +212,7 @@ static void panels_new_map_save_user_preset(struct panels_new_map *nm, struct st
 
     locus_cleanup(map_preset_def_free) struct map_preset_def cur = {0};
     const char *err = nullptr;
-    if (!ux_grid_form_read_preset(&nm->form, &cur, nullptr, &err)) {
+    if (!panels_grid_form_read_preset(&nm->form, &cur, nullptr, &err)) {
         nm->save_err = err ? err : "Invalid preset settings";
         return;
     }
@@ -226,7 +226,7 @@ static void panels_new_map_save_user_preset(struct panels_new_map *nm, struct st
 
     panels_new_map_rebuild_presets(nm, trimmed);
     panels_new_map_set_save_as_open(nm, false);
-    ux_log(st_info, "%s preset '%.*s'",
+    chrome_log(st_info, "%s preset '%.*s'",
             existed ? "Updated" : "Saved", str_fmt_n(trimmed, 48));
 }
 
@@ -245,12 +245,13 @@ static void panels_new_map_commit(struct panels_new_map *nm)
         .default_layers = def_layers->v,
         .default_layers_len = def_layers->len,
     });
-    ux_hide(ux_view_new_map);
-    session_reset_map(m);
+    nm->modal.prev_focus = (struct ui_focus_saved) {0};
+    chrome_hide(chrome_view_new_map);
     ui_focus_reset();
+    session_reset_map(m);
     engine_redraw();
-    if (ux_slot(ux_slot_back) != ux_view_editor)
-        ux_show(ux_view_editor);
+    if (chrome_slot(chrome_slot_back) != chrome_view_editor)
+        chrome_show(chrome_view_editor);
 }
 
 
@@ -268,18 +269,18 @@ static void panels_new_map_reset_ui(struct panels_new_map *nm)
 
 static void panels_new_map_modal_dismiss(struct ui_modal *m)
 {
-    struct panels_new_map *nm = ux_state(ux_view_new_map);
+    struct panels_new_map *nm = chrome_state(chrome_view_new_map);
     if (nm && &nm->modal == m)
         panels_new_map_reset_ui(nm);
 }
 
 static void panels_new_map_modal_event(struct ui_modal *m)
 {
-    struct panels_new_map *nm = ux_state(ux_view_new_map);
+    struct panels_new_map *nm = chrome_state(chrome_view_new_map);
     assert(nm && &nm->modal == m);
 
     if (ui_button_event(&nm->ui.cancel)) {
-        ux_hide(ux_view_new_map);
+        chrome_hide(chrome_view_new_map);
         return;
     }
     if (ui_button_event(&nm->ui.create)) {
@@ -287,8 +288,8 @@ static void panels_new_map_modal_event(struct ui_modal *m)
         return;
     }
     if (ui_button_event(&nm->ui.preset_manage)) {
-        ux_hide(ux_view_new_map);
-        ux_show_arg(ux_view_prefs, ux_prefs_tab_presets);
+        chrome_hide(chrome_view_new_map);
+        chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_presets);
         return;
     }
 
@@ -322,9 +323,9 @@ static void panels_new_map_modal_event(struct ui_modal *m)
 
     bool sub = ui_input_event(&nm->ui.name);
     enum map_size_mode prev_mode = nm->form.mode;
-    uint32_t fev = ux_grid_form_event(&nm->form);
-    if (fev & ux_grid_ev_submitted) sub = true;
-    if (fev & ux_grid_ev_changed) nm->save_err = nullptr;
+    uint32_t fev = panels_grid_form_event(&nm->form);
+    if (fev & panels_grid_ev_submitted) sub = true;
+    if (fev & panels_grid_ev_changed) nm->save_err = nullptr;
     if (nm->form.mode != prev_mode)
         panels_new_map_fit_height(nm);
 
@@ -361,7 +362,7 @@ static void panels_new_map_build_layout(struct panels_new_map *nm)
                 }
 
                 ui_rule();
-                ux_grid_form_build(&nm->form, &panel->layout, panels_new_map_lbl_w);
+                panels_grid_form_build(&nm->form, &panel->layout, panels_new_map_lbl_w);
             }
 
             ui_rule();
@@ -390,7 +391,7 @@ static void panels_new_map_show(void *state)
     locus_cleanup(map_preset_def_free) struct map_preset_def def =
         map_preset_cfg_resolve_default(session_presets());
     panels_new_map_rebuild_presets(nm, strbuf_str(&def.name));
-    ux_grid_form_load_preset(&nm->form, &def);
+    panels_grid_form_load_preset(&nm->form, &def);
     panels_new_map_set_save_as_open(nm, false);
     ui_modal_recenter(&nm->modal);
 
@@ -405,7 +406,7 @@ static void panels_new_map_hide(void *state)
     panels_new_map_reset_ui((struct panels_new_map *) state);
 }
 
-static void panels_new_map_init(struct ux_view_state *state)
+static void panels_new_map_init(struct chrome_view_state *state)
 {
     struct panels_new_map *nm = mem_alloc_t(nm);
     *nm = (struct panels_new_map) {
@@ -431,16 +432,16 @@ static void panels_new_map_init(struct ux_view_state *state)
         },
     };
 
-    ux_grid_form_init(&nm->form, (struct ux_grid_form_opts) {
+    panels_grid_form_init(&nm->form, (struct panels_grid_form_opts) {
         .has_sizing = true,
         .live_edit = false,
         .unit_w = 88,
     });
     panels_new_map_build_layout(nm);
 
-    *state = (struct ux_view_state) {
+    *state = (struct chrome_view_state) {
         .state = nm,
-        .view = ux_view_new_map,
+        .view = chrome_view_new_map,
         .modal = &nm->modal,
         .fn = {
             .free = panels_new_map_free,

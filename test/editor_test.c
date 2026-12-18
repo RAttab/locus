@@ -11,7 +11,7 @@
 #include "ui.h"
 #include "assets.h"
 #include "session.h"
-#include "ux.h"
+#include "chrome.h"
 #include "editor.h"
 
 
@@ -27,12 +27,12 @@ constexpr unsigned int editor_gl_no_error = 0U;
 
 static void editor_test_host_event(void *)
 {
-    ux_event();
+    chrome_event();
 }
 
 static void editor_test_host_render(void *)
 {
-    ux_render();
+    chrome_render();
 }
 
 static struct engine_host editor_test_host(void)
@@ -47,16 +47,16 @@ static void editor_test_begin(void)
 {
     engine_test_init(make_rect(0, 0, 1280, 800));
     ev_inject_reset();
-    ux_init((struct ux_opts) {0});
+    chrome_init((struct chrome_opts) {0});
     editor_register();
-    ux_reset();
+    chrome_reset();
     engine_set_host(editor_test_host());
 }
 
 static void editor_test_end(void)
 {
     engine_set_host((struct engine_host) {0});
-    ux_close();
+    chrome_close();
     ev_inject_reset();
     engine_test_close();
 }
@@ -64,16 +64,16 @@ static void editor_test_end(void)
 static void editor_test_headless_begin(struct engine_headless_opts opts)
 {
     require(expect(engine_init_headless(opts)));
-    ux_init((struct ux_opts) {0});
+    chrome_init((struct chrome_opts) {0});
     editor_register();
-    ux_reset();
+    chrome_reset();
     engine_set_host(editor_test_host());
 }
 
 static void editor_test_headless_end(void)
 {
     engine_set_host((struct engine_host) {0});
-    ux_close();
+    chrome_close();
     engine_close();
 }
 
@@ -150,12 +150,54 @@ static void editor_test_check_stderr(struct test_loc loc)
 // camera pan, zoom, ruler & status toggles
 // -----------------------------------------------------------------------------
 
+struct editor_wheel_tool
+{
+    uint32_t wheel_calls;
+    double wheel_sum;
+};
+
+static struct editor_wheel_tool *editor_wheel_spy = nullptr;
+
+static void *editor_wheel_tool_init(enum session_tool)
+{
+    struct editor_wheel_tool *t = mem_alloc_t(t);
+    editor_wheel_spy = t;
+    return t;
+}
+
+static void editor_wheel_tool_free(void *ctx)
+{
+    if (editor_wheel_spy == ctx) editor_wheel_spy = nullptr;
+    mem_free(ctx);
+}
+
+static void editor_wheel_tool_canvas_event(void *ctx, struct rect area)
+{
+    struct editor_wheel_tool *t = ctx;
+    struct pos mp = ev_mouse_pos();
+    if (ui_capture_any() || chrome_point_occluded(mp) || !rect_contains(area, mp))
+        return;
+
+    ev_foreach_scroll(ev) {
+        if (!ev_mods_eq(ev->mods, ev_mods_nil)) continue;
+        t->wheel_calls++;
+        t->wheel_sum += ev->dy;
+        ev_consume_scroll(ev);
+    }
+}
+
+static const struct editor_tool_ops editor_wheel_tool_ops = {
+    .init = editor_wheel_tool_init,
+    .free = editor_wheel_tool_free,
+    .canvas_event = editor_wheel_tool_canvas_event,
+};
+
 static void t_editor_camera_pan_and_zoom(void)
 {
     editor_test_begin();
     engine_step();
 
-    struct rect canvas = ux_elem_rect(ux_view_editor, str_lit("canvas"));
+    struct rect canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
     struct pos mid = make_pos(canvas.x + canvas.w / 2, canvas.y + canvas.h / 2);
     double z0 = session_zoom();
     expect_near(z0, 0.75, 1e-9);
@@ -203,39 +245,39 @@ static void t_editor_camera_pan_and_zoom(void)
     expect_near(w_span.x, w0.x, 1e-9);
     expect_near(w_span.y, w0.y, 1e-9);
 
-    // Bare wheel zooms in Select/Area/Path/Wall/Text, and does NOT zoom in Brush/Portal/Object/Light.
-    static const enum session_tool bare_zoom_tools[] = {
-        session_tool_select, session_tool_area, session_tool_path, session_tool_wall, session_tool_text,
-    };
-    static const enum session_tool bare_nozoom_tools[] = {
-        session_tool_brush, session_tool_portal, session_tool_object, session_tool_light,
-    };
-
+    // Unconsumed bare wheel zooms on canvas across tools; a tool consuming bare wheel
+    // handles it directly without zooming while Ctrl+Wheel still zooms to cursor.
     struct pos pivot = make_pos(mid.x + 120, mid.y - 60);
-    for (size_t i = 0; i < array_len(bare_zoom_tools); ++i) {
-        ux_workspace_set_tool(bare_zoom_tools[i], false);
-        session_set_zoom(1.0);
-        editor_scroll_at(pivot, 1.0, ev_mods_nil);
-        expect_gt(session_zoom(), 1.0);
-    }
-    for (size_t i = 0; i < array_len(bare_nozoom_tools); ++i) {
-        ux_workspace_set_tool(bare_nozoom_tools[i], false);
-        session_set_zoom(1.0);
-        editor_scroll_at(pivot, 1.0, ev_mods_nil);
-        expect_near(session_zoom(), 1.0, 1e-9);
+    chrome_workspace_set_tool(session_tool_select, false);
+    session_set_zoom(1.0);
+    editor_scroll_at(pivot, 1.0, ev_mods_nil);
+    expect_gt(session_zoom(), 1.0);
 
-        ev_inject_mouse(pivot, true);
-        engine_step();
-        struct pt pivot_world_before = session_cursor_world(nullptr);
-        editor_scroll_at(pivot, 2.0, ev_mods_ctrl);
-        expect_gt(session_zoom(), 1.0);
-        struct pt pivot_world_after = session_cursor_world(nullptr);
-        expect_near(pivot_world_after.x, pivot_world_before.x, 1e-6);
-        expect_near(pivot_world_after.y, pivot_world_before.y, 1e-6);
-    }
+    editor_wheel_spy = nullptr;
+    editor_set_tool_ops(session_tool_brush, &editor_wheel_tool_ops);
+    chrome_workspace_set_tool(session_tool_brush, false);
+    require_not_null(editor_wheel_spy);
+
+    session_set_zoom(1.0);
+    editor_scroll_at(pivot, 1.5, ev_mods_nil);
+    expect_near(session_zoom(), 1.0, 1e-9);
+    expect_eq(editor_wheel_spy->wheel_calls, 1U);
+    expect_near(editor_wheel_spy->wheel_sum, 1.5, 1e-9);
+
+    ev_inject_mouse(pivot, true);
+    engine_step();
+    struct pt pivot_world_before = session_cursor_world(nullptr);
+    editor_scroll_at(pivot, 2.0, ev_mods_ctrl);
+    expect_gt(session_zoom(), 1.0);
+    expect_eq(editor_wheel_spy->wheel_calls, 1U);
+    struct pt pivot_world_after = session_cursor_world(nullptr);
+    expect_near(pivot_world_after.x, pivot_world_before.x, 1e-6);
+    expect_near(pivot_world_after.y, pivot_world_before.y, 1e-6);
+
+    editor_set_tool_ops(session_tool_brush, nullptr);
 
     // Keyboard shortcuts: '=', '-', Ctrl+0 (fit), Ctrl+1 (100%).
-    ux_workspace_set_tool(session_tool_select, false);
+    chrome_workspace_set_tool(session_tool_select, false);
     session_set_zoom(1.0);
     editor_test_press_key('=', ev_mods_nil);
     double z_in = session_zoom();
@@ -291,12 +333,12 @@ static void t_editor_ruler_toggles_and_slots(void)
 
     // Ruler toggle pushes editor.ruler scope; drag consumes left button; Esc exits Ruler.
     expect(!session_ruler());
-    expect(!ui_scope_is_active(ux_scope_editor_ruler));
+    expect(!ui_scope_is_active(chrome_scope_editor_ruler));
     editor_test_press_key('u', ev_mods_nil);
     expect(session_ruler());
-    expect(ui_scope_is_active(ux_scope_editor_ruler));
+    expect(ui_scope_is_active(chrome_scope_editor_ruler));
 
-    struct rect canvas = ux_elem_rect(ux_view_editor, str_lit("canvas"));
+    struct rect canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
     struct pos p0 = make_pos(canvas.x + 120, canvas.y + 120);
     struct pos p1 = make_pos(canvas.x + 260, canvas.y + 200);
     ev_inject_mouse(p0, true);
@@ -311,7 +353,7 @@ static void t_editor_ruler_toggles_and_slots(void)
 
     editor_test_press_key(ev_key_escape, ev_mods_nil);
     expect(!session_ruler());
-    expect(!ui_scope_is_active(ux_scope_editor_ruler));
+    expect(!ui_scope_is_active(chrome_scope_editor_ruler));
 
     // Alt+1..4 activate matching layer slots on active level.
     const struct map *m = session_map();
@@ -424,7 +466,7 @@ static void t_editor_headless_render_smoke(void)
     engine_step();
     locus_cleanup(image_free) struct image img_no_blur = engine_capture();
 
-    struct rect canvas = ux_elem_rect(ux_view_editor, str_lit("canvas"));
+    struct rect canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
     session_set_grid(false);
     engine_step();
     locus_cleanup(image_free) struct image img_no_grid = engine_capture();
@@ -466,6 +508,10 @@ static void t_editor_headless_render_smoke(void)
     session_set_coords_on_cursor(true);
     session_set_highlight_active(true);
     session_set_ruler(true);
+    ev_inject_mouse(make_pos(canvas.x + 420, canvas.y + 300), true);
+    engine_step();
+    locus_cleanup(image_free) struct image img_ruler_clean = engine_capture();
+
     editor_drag_at(
             ev_button_left,
             make_pos(canvas.x + 200, canvas.y + 180),
@@ -474,6 +520,15 @@ static void t_editor_headless_render_smoke(void)
     locus_cleanup(image_free) struct image img_overlays = engine_capture();
     expect_eq(glad_glGetError(), editor_gl_no_error);
     expect(editor_rects_differ(&img_blur, &img_overlays, canvas));
+    expect(editor_rects_differ(&img_ruler_clean, &img_overlays, canvas));
+
+    // Turning ruler off clears ruler_drag.has_measure so re-enabling does not redraw old measure.
+    session_set_ruler(false);
+    engine_step();
+    session_set_ruler(true);
+    engine_step();
+    locus_cleanup(image_free) struct image img_ruler_cleared = engine_capture();
+    expect(!editor_rects_differ(&img_ruler_clean, &img_ruler_cleared, canvas));
 
     session_set_coords_on_cursor(false);
     session_set_zoom(1.0);
@@ -544,6 +599,8 @@ struct editor_test_tool_spy
     uint32_t canvas_event_cnt;
     uint32_t canvas_render_cnt;
     uint32_t btn_clicks;
+    bool set_cursor;
+    enum engine_cursor cursor;
     struct ui_button btn;
     struct ui_label custom_lbl;
 };
@@ -623,9 +680,15 @@ static void editor_spy_panel_elem_list(void *, ui_id_arr *out)
     arr_push(out, "virtual_gizmo");
 }
 
-static void editor_spy_canvas_event(void *state, struct rect)
+static void editor_spy_canvas_event(void *state, struct rect area)
 {
-    ((struct editor_test_tool_spy *) state)->canvas_event_cnt++;
+    struct editor_test_tool_spy *s = state;
+    s->canvas_event_cnt++;
+    if (s->set_cursor && rect_contains(area, ev_mouse_pos()) &&
+        !chrome_point_occluded(ev_mouse_pos()))
+    {
+        engine_set_cursor(s->cursor);
+    }
 }
 
 static void editor_spy_canvas_render(void *state, render_layer base, struct rect area)
@@ -694,7 +757,7 @@ static void t_editor_tool_ops_and_tool_panel(void)
 
     engine_test_init(make_rect(0, 0, 1280, 800));
     ev_inject_reset();
-    ux_init((struct ux_opts) {0});
+    chrome_init((struct chrome_opts) {0});
 
     // Register custom wall tool ops before editor_register() AND replace area tool ops afterward.
     editor_set_tool_ops(session_tool_wall, &editor_spy_wall_ops);
@@ -706,14 +769,14 @@ static void t_editor_tool_ops_and_tool_panel(void)
             .closable = true, .ops = &editor_mock_hist_modal_ops);
     mh->input = ui_input(.id = "bm_in");
     ui_layout_build(ui_modal_panel(&mh->modal)) { ui_item(&mh->input); }
-    ux_register(&(struct ux_view_state) {
+    chrome_register(&(struct chrome_view_state) {
         .state = mh,
-        .view = ux_view_history,
+        .view = chrome_view_history,
         .modal = &mh->modal,
         .fn = { .free = editor_mock_hist_free, .show_arg = editor_mock_hist_show_arg },
     });
 
-    ux_reset();
+    chrome_reset();
     engine_set_host(editor_test_host());
     engine_step();
 
@@ -730,15 +793,15 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect_eq(editor_spy_area->build_cnt, 1U);
 
     // Default tool Select opens tool drawer with stub labels; Wall subtree is hidden.
-    ux_show_slot(ux_view_tool, ux_slot_left);
+    chrome_show_slot(chrome_view_tool, chrome_slot_left);
     engine_step();
-    expect_eq(ux_slot(ux_slot_left), ux_view_tool);
-    expect(!rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("tool_name"))));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("select.tool_name"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("wall.spy_btn"))));
+    expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_name"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.tool_name"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.spy_btn"))));
 
     // Clicking Wall rail button enters wall tool, switches active tool subtree, and keeps build_cnt == 1.
-    ux_workspace_set_tool(session_tool_wall, true);
+    chrome_workspace_set_tool(session_tool_wall, true);
     engine_step();
     expect_eq(session_tool(), session_tool_wall);
     expect_eq(editor_spy_wall->enter_cnt, 1U);
@@ -746,25 +809,37 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect_gt(editor_spy_wall->canvas_event_cnt, 0U);
     expect_gt(editor_spy_wall->canvas_render_cnt, 0U);
     expect_gt(editor_spy_wall->panel_event_cnt, 0U);
-    expect(rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("select.tool_name"))));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("spy_btn"))));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("wall.spy_btn"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.tool_name"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("spy_btn"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.spy_btn"))));
+
+    // Tool-provided custom cursor in canvas_event is preserved on unoccluded canvas.
+    struct rect ed_canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
+    struct pos ed_mid = make_pos(ed_canvas.x + ed_canvas.w / 2, ed_canvas.y + ed_canvas.h / 2);
+    editor_spy_wall->set_cursor = true;
+    editor_spy_wall->cursor = engine_cursor_ibeam;
+    ev_inject_mouse(ed_mid, true);
+    engine_step();
+    expect_eq(engine_test_cursor(), engine_cursor_ibeam);
+    editor_spy_wall->set_cursor = false;
+    engine_step();
+    expect_eq(engine_test_cursor(), engine_cursor_arrow);
 
     // Tool-provided virtual panel_elem and panel_elem_list dispatch ONLY for active tool.
-    struct rect vg = ux_elem_rect(ux_view_tool, str_lit("virtual_gizmo"));
+    struct rect vg = chrome_elem_rect(chrome_view_tool, str_lit("virtual_gizmo"));
     expect_eq(vg.x, 10);
     expect_eq(vg.w, 30);
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
-    ux_elem_list(ux_view_tool, &ids);
+    chrome_elem_list(chrome_view_tool, &ids);
     bool found_vg = false;
     for (size_t i = 0; i < ids.len; ++i) {
         if (strcmp(ids.v[i], "virtual_gizmo") == 0) found_vg = true;
     }
     expect(found_vg);
 
-    // Click spy_btn inside ux_view_tool -> active tool handles panel_event.
+    // Click spy_btn inside chrome_view_tool -> active tool handles panel_event.
     struct pos btn_pos = {0};
-    require(ux_elem_pos(ux_view_tool, str_lit("spy_btn"), &btn_pos));
+    require(chrome_elem_pos(chrome_view_tool, str_lit("spy_btn"), &btn_pos));
     ev_inject_mouse(btn_pos, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -786,14 +861,14 @@ static void t_editor_tool_ops_and_tool_panel(void)
 
     // Switching tool to Area exits Wall, enters Area, toggles subtrees without rebuild,
     // and respects Area's topics = session_topic_levels.
-    ux_workspace_set_tool(session_tool_area, false);
+    chrome_workspace_set_tool(session_tool_area, false);
     engine_step();
     expect_eq(editor_spy_wall->exit_cnt, 1U);
     expect_eq(editor_spy_area->enter_cnt, 1U);
     expect_eq(editor_spy_area->build_cnt, 1U);
-    expect(!rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("area.spy_btn"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("wall.spy_btn"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("virtual_gizmo"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.spy_btn"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.spy_btn"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("virtual_gizmo"))));
 
     uint32_t area_sync0 = editor_spy_area->sync_cnt;
     session_emit(session_topic_layers);
@@ -803,7 +878,7 @@ static void t_editor_tool_ops_and_tool_panel(void)
     engine_step();
     expect_eq(editor_spy_area->sync_cnt, area_sync0 + 1U);
 
-    // Ctrl+B on canvas emits ux_show_arg(ux_view_history, 1) without coupling editor -> panels!
+    // Ctrl+B on canvas emits chrome_show_arg(chrome_view_history, 1) without coupling editor -> panels!
     editor_test_press_key('b', ev_mods_ctrl);
     engine_step();
     expect_eq(mh->show_count, 1U);
@@ -811,18 +886,18 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect(ui_focus_is_text_input());
     editor_test_press_key(ev_key_escape, ev_mods_nil);
 
-    // Hiding ux_view_editor calls exit() on active tool; showing calls enter().
-    ux_hide(ux_view_editor);
+    // Hiding chrome_view_editor calls exit() on active tool; showing calls enter().
+    chrome_hide(chrome_view_editor);
     expect_eq(editor_spy_area->exit_cnt, 1U);
-    ux_show(ux_view_editor);
+    chrome_show(chrome_view_editor);
     expect_eq(editor_spy_area->enter_cnt, 2U);
 
     // Clearing area ops back to nullptr restores built-in stub cleanly without leaks.
     editor_set_tool_ops(session_tool_area, nullptr);
     engine_step();
     expect_null(editor_spy_area);
-    expect(!rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("tool_name"))));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_tool, str_lit("area.tool_shortcut"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_name"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.tool_shortcut"))));
 
     editor_test_end();
     expect_null(editor_spy_wall);
@@ -836,16 +911,16 @@ static void t_editor_focus_and_space_pan(void)
     // Register a tiny mock modal so we can verify Space+Drag release during modal doesn't stick.
     struct ui_modal m = ui_modal(.title = "Stub", .id = "modal", .size = make_dim(180, 120),
             .closable = true, .ops = &editor_mock_hist_modal_ops);
-    ux_register(&(struct ux_view_state) {
-        .state = nullptr, .view = ux_view_new_map, .modal = &m,
+    chrome_register(&(struct chrome_view_state) {
+        .state = nullptr, .view = chrome_view_new_map, .modal = &m,
     });
 
     engine_step();
-    struct rect canvas = ux_elem_rect(ux_view_editor, str_lit("canvas"));
+    struct rect canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
     struct pos mid = make_pos(canvas.x + canvas.w / 2, canvas.y + canvas.h / 2);
 
-    // Space + Left-drag pans while ux_view_tool is open & unfocused.
-    ux_workspace_set_tool(session_tool_wall, true);
+    // Space + Left-drag pans while chrome_view_tool is open & unfocused.
+    chrome_workspace_set_tool(session_tool_wall, true);
     engine_step();
     expect_null(ui_focus_panel());
 
@@ -863,7 +938,7 @@ static void t_editor_focus_and_space_pan(void)
 
     // Right-click on unoccluded canvas clears focus on another panel and starts right-drag.
     struct pos tp = {0};
-    require(ux_elem_pos(ux_view_tool, str_lit("panel"), &tp));
+    require(chrome_elem_pos(chrome_view_tool, str_lit("panel"), &tp));
     ev_inject_mouse(tp, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -883,7 +958,7 @@ static void t_editor_focus_and_space_pan(void)
     // Releasing Space while modal is open does NOT leave space-pan stuck.
     ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
     engine_step();
-    ux_show(ux_view_new_map);
+    chrome_show(chrome_view_new_map);
     expect(ui_overlay_has_modal());
     ev_inject_key(ev_key_space, ev_state_up, ev_mods_nil);
     engine_step();

@@ -132,7 +132,7 @@ static void panels_assets_save_tags(struct panels_assets *ax)
 
 static void panels_assets_tags_modal_event(struct ui_modal *m)
 {
-    struct panels_assets *ax = ux_state(ux_view_assets);
+    struct panels_assets *ax = chrome_state(chrome_view_assets);
     assert(&ax->ui.tags.modal == m);
 
     (void) panels_assets_poll_db(ax);
@@ -189,8 +189,8 @@ static void panels_assets_open_menu(struct panels_assets *ax, asset_id id)
     ax->menu_asset = id;
     ax->menu_links_len = 0;
 
-    ui_menu_begin_in(ax->ui.panel, ax, ev_mouse_pos());
-    ui_menu_cmd(ux_cmd_assets_favorite, .checked = info.favorite);
+    ui_menu_begin(ax->ui.panel, ax, ev_mouse_pos());
+    ui_menu_cmd(chrome_cmd_assets_favorite, .checked = info.favorite);
     ui_menu_item(panels_assets_menu_tags, .text = "Edit Custom Tags...", .icon = icon_tag);
 
     struct assets_link links[panels_assets_link_cap] = {0};
@@ -220,7 +220,7 @@ static void panels_assets_poll_menu(struct panels_assets *ax)
     if (!picked) return;
 
     asset_id target = ax->menu_asset;
-    if (picked == ux_cmd_assets_favorite) {
+    if (picked == chrome_cmd_assets_favorite) {
         panels_assets_toggle_favorite(ax, target);
     }
     else if (picked == panels_assets_menu_tags) {

@@ -27,11 +27,21 @@ static void session_pick_clear(void)
     sess.assets.bg_pick.has_asset = false;
 }
 
-static void session_assign_assets_ctx(struct str ctx, enum asset_kind kind)
+static const struct str session_assets_ctx_names[session_assets_ctx_len] = {
+    [session_assets_ctx_nil]      = {0},
+    [session_assets_ctx_area]     = str_lit("area"),
+    [session_assets_ctx_brush]    = str_lit("brush"),
+    [session_assets_ctx_path]     = str_lit("path"),
+    [session_assets_ctx_wall]     = str_lit("wall"),
+    [session_assets_ctx_portal]   = str_lit("portal"),
+    [session_assets_ctx_object]   = str_lit("object"),
+    [session_assets_ctx_light]    = str_lit("light"),
+    [session_assets_ctx_level_bg] = str_lit("level_bg"),
+};
+
+static void session_assign_assets_ctx(enum session_assets_ctx ctx, enum asset_kind kind)
 {
-    locus_cleanup(strbuf_free) struct strbuf copy = {0};
-    ctx = strbuf_unalias(&sess.assets.assets_ctx, ctx, &copy);
-    strbuf_set(&sess.assets.assets_ctx, ctx);
+    sess.assets.assets_ctx = (ctx < session_assets_ctx_len) ? ctx : session_assets_ctx_nil;
     sess.assets.assets_default_kind = (kind < asset_kind_len) ? kind : asset_kind_nil;
 }
 
@@ -41,7 +51,7 @@ static void session_restore_tool_assets_ctx(void)
     if (info->assets_kind != asset_kind_nil)
         session_assign_assets_ctx(info->assets_ctx, info->assets_kind);
     else
-        session_assign_assets_ctx(str_nil(), asset_kind_nil);
+        session_assign_assets_ctx(session_assets_ctx_nil, asset_kind_nil);
 }
 
 
@@ -81,7 +91,7 @@ void session_set_assets_db(struct assets_db *owned)
         : assets_db_alloc((struct assets_db_opts) { .no_default_root = true });
     assert(sess.assets.db);
 
-    strbuf_clear(&sess.assets.assets_ctx);
+    sess.assets.assets_ctx = session_assets_ctx_nil;
     sess.assets.assets_default_kind = asset_kind_nil;
     sess.assets.selected_asset = asset_id_nil;
     sess.assets.last_db_gen = assets_db_gen(sess.assets.db);
@@ -92,17 +102,25 @@ void session_set_assets_db(struct assets_db *owned)
             | session_topic_selection);
 }
 
-void session_set_assets_ctx(struct str ctx, enum asset_kind kind)
+struct str session_assets_ctx_name(enum session_assets_ctx ctx)
+{
+    assert(ctx < session_assets_ctx_len);
+    return session_assets_ctx_names[ctx];
+}
+
+void session_set_assets_ctx(enum session_assets_ctx ctx, enum asset_kind kind)
 {
     assert(sess.init);
+    enum session_assets_ctx norm_ctx =
+        (ctx < session_assets_ctx_len) ? ctx : session_assets_ctx_nil;
     enum asset_kind norm_kind = (kind < asset_kind_len) ? kind : asset_kind_nil;
-    if (str_eq(strbuf_str(&sess.assets.assets_ctx), ctx) &&
+    if (sess.assets.assets_ctx == norm_ctx &&
         sess.assets.assets_default_kind == norm_kind)
     {
         return;
     }
 
-    session_assign_assets_ctx(ctx, norm_kind);
+    session_assign_assets_ctx(norm_ctx, norm_kind);
     uint32_t topics = session_topic_assets;
     if (sess.assets.selected_asset != asset_id_nil) {
         sess.assets.selected_asset = asset_id_nil;
@@ -111,9 +129,9 @@ void session_set_assets_ctx(struct str ctx, enum asset_kind kind)
     session_emit(topics);
 }
 
-struct str session_assets_ctx(void)
+enum session_assets_ctx session_assets_ctx(void)
 {
-    return strbuf_str(&sess.assets.assets_ctx);
+    return sess.assets.assets_ctx;
 }
 
 enum asset_kind session_assets_default_kind(void)
@@ -175,7 +193,7 @@ bool session_pick_begin_level_bg(map_id level_id)
     strbuf_setf(&sess.assets.bg_pick.target_label, "L%zu: %.*s \xc2\xb7 Floor",
             (ix == SIZE_MAX ? 0U : ix) + 1U, str_fmt(strbuf_str(&lvl->name)));
 
-    session_assign_assets_ctx(str_lit("level_bg"), asset_kind_floor);
+    session_assign_assets_ctx(session_assets_ctx_level_bg, asset_kind_floor);
     session_emit(topics);
     return true;
 }
@@ -260,7 +278,6 @@ bool session_pick_level_bg_preview(map_id level_id, struct session_pick_preview 
 
     if (out) {
         *out = (struct session_pick_preview) {
-            .active = true,
             .has_asset = sess.assets.bg_pick.has_asset,
             .asset_id = sess.assets.bg_pick.asset_id,
             .name = strbuf_str(&sess.assets.bg_pick.name),

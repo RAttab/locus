@@ -70,10 +70,14 @@ bool ui_input_syncf(struct ui_input *, const char *fmt, ...);
 void ui_input_select_all(struct ui_input *);
 
 [[nodiscard]] struct str ui_input_str(const struct ui_input *);
-size_t ui_input_get_str(struct ui_input *, const char **str);
-bool ui_input_get_u64(struct ui_input *, uint64_t *ret);
-bool ui_input_get_hex(struct ui_input *, uint64_t *ret);
-bool ui_input_get_f64(struct ui_input *, double *ret);
+size_t ui_input_get_str(const struct ui_input *, const char **str);
+bool ui_input_get_i64(const struct ui_input *, int64_t *ret);
+bool ui_input_get_i32(const struct ui_input *, int32_t *ret);
+bool ui_input_get_u64(const struct ui_input *, uint64_t *ret);
+bool ui_input_get_u32(const struct ui_input *, uint32_t *ret);
+bool ui_input_get_hex(const struct ui_input *, uint64_t *ret);
+bool ui_input_get_f64(const struct ui_input *, double *ret);
+bool ui_input_get_f32(const struct ui_input *, float *ret);
 
 enum ui_input_ev ui_input_poll(struct ui_input *);
 static inline bool ui_input_event(struct ui_input *in)

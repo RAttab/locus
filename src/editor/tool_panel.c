@@ -55,9 +55,9 @@ static void editor_tool_panel_sync(void *state, uint32_t dirty)
         editor_sync_active_tool(tl->ed);
 
     enum session_tool active = session_tool();
-    const struct ux_tool_ui_info *info = ux_tool_ui_info(active);
+    const struct chrome_tool_ui_info *info = chrome_tool_ui_info(active);
 
-    if (dirty & (session_topic_tool | ux_topic_cmds)) {
+    if (dirty & (session_topic_tool | chrome_topic_cmds)) {
         ui_panel_set_title(tl->panel, ui_str_c(info->title));
         for (size_t i = 0; i < session_tool_len; ++i)
             ui_node_visible(&tl->panel->layout, tl->ed->tool_nodes[i], i == active);
@@ -67,8 +67,8 @@ static void editor_tool_panel_sync(void *state, uint32_t dirty)
     struct editor_tool_slot *slot = &tl->ed->tools[active];
     if (slot->ops && slot->ops->sync) {
         uint32_t pass = (dirty & session_topic_tool)
-            ? (dirty | slot->ops->topics | ux_topic_cmds)
-            : (dirty & (slot->ops->topics | ux_topic_cmds));
+            ? (dirty | slot->ops->topics | chrome_topic_cmds)
+            : (dirty & (slot->ops->topics | chrome_topic_cmds));
         if (pass) slot->ops->sync(slot->state, pass);
     }
 }
@@ -123,9 +123,9 @@ static void editor_tool_panel_free(void *state)
     mem_free(tl);
 }
 
-static void editor_tool_panel_init(struct ux_view_state *state, struct editor *ed)
+static void editor_tool_panel_init(struct chrome_view_state *state, struct editor *ed)
 {
-    struct ui_panel *panel = ux_drawer_alloc(
+    struct ui_panel *panel = chrome_drawer_alloc(
             "Select", ui_panel_edge_right,
             editor_tool_default_w, editor_tool_min_w, editor_tool_max_w);
 
@@ -152,15 +152,15 @@ static void editor_tool_panel_init(struct ux_view_state *state, struct editor *e
     for (size_t i = 0; i < session_tool_len; ++i) {
         struct editor_tool_slot *slot = &ed->tools[i];
         if (slot->ops && slot->ops->sync)
-            slot->ops->sync(slot->state, session_topic_all | ux_topic_cmds);
+            slot->ops->sync(slot->state, session_topic_all | chrome_topic_cmds);
     }
-    editor_tool_panel_sync(tl, session_topic_tool | ux_topic_cmds);
+    editor_tool_panel_sync(tl, session_topic_tool | chrome_topic_cmds);
 
-    *state = (struct ux_view_state) {
+    *state = (struct chrome_view_state) {
         .state = tl,
-        .view = ux_view_tool,
-        .slots = ux_slot_left,
-        .topics = session_topic_all | ux_topic_cmds,
+        .view = chrome_view_tool,
+        .slots = chrome_slot_left,
+        .topics = session_topic_all | chrome_topic_cmds,
         .panel = panel,
         .fn = {
             .free = editor_tool_panel_free,

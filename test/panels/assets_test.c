@@ -116,7 +116,7 @@ static void assets_test_fixture_close(struct assets_test_fixture *f)
 static void assets_test_fixture_build(struct assets_test_fixture *f)
 {
     *f = (struct assets_test_fixture) {0};
-    f->dir = test_tmp_dir_open("/tmp/locus_ux_assets_XXXXXX");
+    f->dir = test_tmp_dir_open("/tmp/locus_chrome_assets_XXXXXX");
     require(f->dir.ok);
 
     struct str base = make_str_cstr(f->dir.path);
@@ -176,7 +176,7 @@ static void assets_test_inject_fixture(
     require_not_null(db);
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
-    ux_sync_view(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
     if (out) *out = db;
 }
 
@@ -219,20 +219,20 @@ static void t_assets_toggle_and_isolation(void)
     expect_eq(assets_db_pack_count(init_db), 0U);
     expect_eq(assets_db_cfg(init_db)->roots.len, 0U);
 
-    // Starts closed in ux_slot_right.
-    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("panel"))));
+    // Starts closed in chrome_slot_right.
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("panel"))));
 
-    // Rail button toggles Assets on in ux_slot_right without stealing panel focus.
-    panels_test_click_elem(test_loc_here(), ux_view_rail, "drawer_assets");
-    expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    // Rail button toggles Assets on in chrome_slot_right without stealing panel focus.
+    panels_test_click_elem(test_loc_here(), chrome_view_rail, "drawer_assets");
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
     expect_null(ui_focus_panel());
-    struct rect panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
+    struct rect panel = chrome_elem_rect(chrome_view_assets, str_lit("panel"));
     expect_gt(panel.w, 0);
     expect_gt(panel.h, 0);
     expect_eq(panel.x + panel.w, 1280);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "panel");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "panel");
     struct ui_panel *ap = ui_focus_panel();
     require_not_null(ap);
     struct ui_tile_grid *grid = (struct ui_tile_grid *)
@@ -249,44 +249,44 @@ static void t_assets_toggle_and_isolation(void)
         "assets_grid", "assets_summary",
     };
     for (size_t i = 0; i < array_len(elems); ++i) {
-        struct rect r = ux_elem_rect(ux_view_assets, make_str_cstr(elems[i]));
+        struct rect r = chrome_elem_rect(chrome_view_assets, make_str_cstr(elems[i]));
         expect_gt_f(r.w, 0, "elem=%s", elems[i]);
         expect_gt_f(r.h, 0, "elem=%s", elems[i]);
         expect_ge(r.x, panel.x);
         expect_le(r.x + r.w, panel.x + panel.w);
     }
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_pack"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_pack_search"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_packs_clear"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_packs_list"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_packs_split"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tag_search"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_clear"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_list"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_pack"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_pack_search"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_packs_clear"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_packs_list"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_packs_split"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tag_search"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_clear"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_list"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"))));
 
     // X toggles Assets off and back on.
     panels_test_press_key(ev_key_escape, ev_mods_nil);
     panels_test_press_key('x', ev_mods_nil);
-    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("panel"))));
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("panel"))));
 
     panels_test_press_key('x', ev_mods_nil);
-    expect_eq(ux_slot(ux_slot_right), ux_view_assets);
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
     expect_null(ui_focus_panel());
 
-    // Close X button hides panel and clears ux_slot_right.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "panel");
+    // Close X button hides panel and clears chrome_slot_right.
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "panel");
     ap = ui_focus_panel();
     require_not_null(ap);
-    expect(rect_eq(ap->w.r, ux_elem_rect(ux_view_assets, str_lit("panel"))));
+    expect(rect_eq(ap->w.r, chrome_elem_rect(chrome_view_assets, str_lit("panel"))));
     struct rect close_r = ui_panel_close_rect(ap);
     ev_inject_mouse(make_pos(close_r.x + close_r.w / 2, close_r.y + close_r.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    expect_eq(ux_slot(ux_slot_right), ux_view_nil);
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
 
     panels_test_end();
 }
@@ -298,7 +298,7 @@ static void t_assets_search_filters_and_tile_size(void)
     assets_test_fixture_build(&f);
 
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -318,7 +318,7 @@ static void t_assets_search_filters_and_tile_size(void)
     panels_test_press_key('f', ev_mods_ctrl);
     struct ui_widget *fw = ui_focus_element();
     require_not_null(fw);
-    expect(rect_eq(fw->r, ux_elem_rect(ux_view_assets, str_lit("assets_search"))));
+    expect(rect_eq(fw->r, chrome_elem_rect(chrome_view_assets, str_lit("assets_search"))));
 
     assets_test_type_str("#masonry -end");
     expect_eq(grid->count, 1U);
@@ -335,25 +335,25 @@ static void t_assets_search_filters_and_tile_size(void)
     engine_step();
     expect_eq(grid->count, 4U);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_kind_floor");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_floor");
     expect_eq(grid->count, 1U);
     expect(ui_tile_grid_select(grid, f.id_floor));
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_kind_wall");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_wall");
     expect_eq(grid->count, 2U);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_kind_all");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
     expect_eq(grid->count, 4U);
 
     // Colorable filter isolates tavern_table (under colorable/).
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_color");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_color");
     expect_eq(grid->count, 1U);
     expect(ui_tile_grid_select(grid, f.id_table));
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_color");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_color");
     expect_eq(grid->count, 4U);
 
     // Packs section filters to Core Pack (3), multi-pack union with default (4), and clears.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
     struct ui_list *pack_list = (struct ui_list *)
         ui_layout_find_id(&ap->layout, str_lit("assets_packs_list"));
     require_not_null(pack_list);
@@ -367,12 +367,12 @@ static void t_assets_search_filters_and_tile_size(void)
     expect_eq(grid->count, 3U);
 
     // Clear pack selection and collapse Packs section.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_clear");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_clear");
     expect_eq(grid->count, 4U);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
 
     // Tile size slider updates grid tile size and persists to assets_db_cfg()->tile_size.
-    struct rect sl_r = ux_elem_rect(ux_view_assets, str_lit("assets_tile_size"));
+    struct rect sl_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tile_size"));
     require(expect_gt(sl_r.w, 0));
     ev_inject_mouse(make_pos(sl_r.x + 12, sl_r.y + sl_r.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -393,7 +393,7 @@ static void t_assets_search_filters_and_tile_size(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
     panels_test_press_key('f', ev_mods_nil);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_fav");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_fav");
     expect_eq(grid->count, 1U);
 
     panels_test_end();
@@ -411,7 +411,7 @@ static void t_assets_hover_preview_debounce_and_clamp(void)
     assets_test_fixture_build(&f);
 
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -430,15 +430,15 @@ static void t_assets_hover_preview_debounce_and_clamp(void)
     sys_ts before = sys_now();
     ev_inject_mouse(tile_pt, true);
     engine_step();
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("preview_popover"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"))));
     sys_ts wake = engine_test_take_wake();
     expect_ge(wake, before + 180 * sys_msec);
 
     // After 210ms continuous hover, popover appears clamped to the left of the panel.
     assets_test_sleep_ms(210U);
     engine_step();
-    struct rect pop = ux_elem_rect(ux_view_assets, str_lit("preview_popover"));
-    struct rect panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
+    struct rect pop = chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"));
+    struct rect panel = chrome_elem_rect(chrome_view_assets, str_lit("panel"));
     expect_gt(pop.w, 0);
     expect_gt(pop.h, 0);
     expect_ge(pop.x, 0);
@@ -449,24 +449,24 @@ static void t_assets_hover_preview_debounce_and_clamp(void)
     // Opening shortcuts modal/overlay must immediately clear preview_popover rect.
     panels_test_press_key('?', ev_mods_nil);
     expect(ui_overlay_active());
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("preview_popover"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"))));
     panels_test_press_key(ev_key_escape, ev_mods_nil);
     expect(!ui_overlay_active());
 
     // Re-hover for 210ms so popover returns, then right-click opens context menu and suppresses it.
     assets_test_sleep_ms(210U);
     engine_step();
-    expect_gt(ux_elem_rect(ux_view_assets, str_lit("preview_popover")).w, 0);
+    expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover")).w, 0);
 
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
     engine_step();
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
-    expect_gt(ux_elem_rect(ux_view_assets, str_lit("menu")).w, 0);
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("preview_popover"))));
+    expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("menu")).w, 0);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"))));
 
     panels_test_press_key(ev_key_escape, ev_mods_nil);
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("menu"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("menu"))));
 
     panels_test_end();
 }
@@ -478,7 +478,7 @@ static void t_assets_context_menu_tags_and_jump(void)
     assets_test_fixture_build(&f);
 
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -488,7 +488,7 @@ static void t_assets_context_menu_tags_and_jump(void)
     require_not_null(grid);
 
     // Filter to Wall so stone_wall is easy to target; select it & open context menu.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_kind_wall");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_wall");
     require(expect_eq(grid->count, 2U));
 
     size_t wall_ix = ui_tile_grid_select(grid, f.id_wall)
@@ -502,7 +502,7 @@ static void t_assets_context_menu_tags_and_jump(void)
     engine_step();
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
-    struct rect menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
+    struct rect menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
 
     unit row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
@@ -512,11 +512,11 @@ static void t_assets_context_menu_tags_and_jump(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
 
-    expect_gt(ux_elem_rect(ux_view_assets, str_lit("tags_modal")).w, 0);
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("preview_popover"))));
+    expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("tags_modal")).w, 0);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"))));
     assets_test_type_str("boss_room, fortified");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "tags_ok");
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("tags_modal"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "tags_ok");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("tags_modal"))));
 
     // Search #boss_room finds stone_wall and clears non-matching stone_wall_end.
     panels_test_press_key('f', ev_mods_ctrl);
@@ -532,7 +532,7 @@ static void t_assets_context_menu_tags_and_jump(void)
     engine_step();
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
-    menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
+    menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
 
     // Jump item is the last item (after separator).
@@ -557,12 +557,12 @@ static void t_assets_libraries_modal(void)
 
     struct assets_db *db = nullptr;
     assets_test_inject_fixture(&f, &db);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     // Open Libraries & Packs modal from toolbar/panel button.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_libs");
-    expect_gt(ux_elem_rect(ux_view_assets, str_lit("libs_modal")).w, 0);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_libs");
+    expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal")).w, 0);
 
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
@@ -595,8 +595,8 @@ static void t_assets_libraries_modal(void)
     expect(!ui_table_checked(packs, 0));
 
     // Add extra folder via ui_file_dialog folder picker -> triggers rescan & finds brazier_light.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "libs_add");
-    expect_gt(ux_elem_rect(ux_view_assets, str_lit("file_dialog")).w, 0);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "libs_add");
+    expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("file_dialog")).w, 0);
 
     struct ui_panel *fdp = ui_focus_panel();
     require_not_null(fdp);
@@ -607,18 +607,18 @@ static void t_assets_libraries_modal(void)
     panels_test_press_key('a', ev_mods_ctrl);
     assets_test_type_str(strbuf_cstr(&f.root_extra));
     panels_test_press_key(ev_key_return, ev_mods_nil);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "file_dialog.ok");
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("file_dialog"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "file_dialog.ok");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("file_dialog"))));
 
     expect(assets_test_wait_scan_idle(db));
     expect_eq(roots->rows.len, 2U);
     expect(!rm_btn->w.disabled);
 
     // Rescan button runs cleanly; Remove button deletes added extra root.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "libs_rescan");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "libs_rescan");
     expect(assets_test_wait_scan_idle(db));
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "libs_remove");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "libs_remove");
     expect(assets_test_wait_scan_idle(db));
     expect_eq(roots->rows.len, 1U);
     expect(rm_btn->w.disabled);
@@ -632,8 +632,8 @@ static void t_assets_libraries_modal(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
     expect(ui_table_checked(packs, 0));
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "libs_close");
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("libs_modal"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "libs_close");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal"))));
 
     struct ui_panel *ap = ui_focus_panel();
     require_not_null(ap);
@@ -656,7 +656,7 @@ static void t_assets_headless_render_and_preview(void)
     });
 
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -675,7 +675,7 @@ static void t_assets_headless_render_and_preview(void)
         assets_test_sleep_ms(2U);
     }
 
-    struct rect panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
+    struct rect panel = chrome_elem_rect(chrome_view_assets, str_lit("panel"));
     struct rect tile0 = ui_tile_grid_tile_rect(grid, 0);
     require(expect_gt(tile0.w, 0));
 
@@ -688,7 +688,7 @@ static void t_assets_headless_render_and_preview(void)
     assets_test_sleep_ms(210U);
     engine_step();
 
-    struct rect pop = ux_elem_rect(ux_view_assets, str_lit("preview_popover"));
+    struct rect pop = chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"));
     expect_gt(pop.w, 0);
     expect_gt(pop.h, 0);
     expect_le(pop.x + pop.w, panel.x);
@@ -703,7 +703,7 @@ static void t_assets_headless_render_and_preview(void)
 static void t_assets_preview_oversized_cap(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_ux_preview_cap_XXXXXX");
+            test_tmp_dir_open("/tmp/locus_chrome_preview_cap_XXXXXX");
     require(dir.ok);
 
     locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
@@ -730,8 +730,8 @@ static void t_assets_preview_oversized_cap(void)
     require_not_null(db);
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
-    ux_sync_view(ux_view_assets);
-    ux_show(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -747,8 +747,8 @@ static void t_assets_preview_oversized_cap(void)
     assets_test_sleep_ms(210U);
     engine_step();
 
-    struct rect pop = ux_elem_rect(ux_view_assets, str_lit("preview_popover"));
-    struct rect panel = ux_elem_rect(ux_view_assets, str_lit("panel"));
+    struct rect pop = chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"));
+    struct rect panel = chrome_elem_rect(chrome_view_assets, str_lit("panel"));
     expect_eq(pop.w, 640 + ui_pad_panel.w * 2);
     expect_ge(pop.x, 0);
     expect_ge(pop.y, 0);
@@ -768,8 +768,8 @@ static void t_assets_preview_oversized_cap(void)
     require_not_null(db2);
     require(assets_db_scan_sync(db2));
     session_set_assets_db(db2);
-    ux_sync_view(ux_view_assets);
-    ux_show(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     ap = ui_focus_panel();
@@ -782,7 +782,7 @@ static void t_assets_preview_oversized_cap(void)
     assets_test_sleep_ms(210U);
     engine_step();
 
-    pop = ux_elem_rect(ux_view_assets, str_lit("preview_popover"));
+    pop = chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"));
     expect_gt(pop.w, 0);
     expect_gt(pop.h, 0);
     expect_ge(pop.x, 0);
@@ -831,7 +831,7 @@ static void t_assets_tags_section_and_pack_search(void)
     assets_test_write_pck(test_loc_here(), strbuf_cstr(&zpath), zitems, array_len(zitems));
 
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -850,7 +850,7 @@ static void t_assets_tags_section_and_pack_search(void)
     // 1. Packs section sorted alphabetically, searchable, and supports multi-pack union.
     expect(!ui_section_open(packs_sec));
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
     expect(ui_section_open(packs_sec));
 
     struct ui_list *pack_list = (struct ui_list *)
@@ -861,14 +861,14 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[1].str), "default");
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[2].str), "Zeta Pack");
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_pack_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pack_search");
     assets_test_type_str("zeta");
     require(expect_eq(pack_list->entries.len, 1U));
     assets_test_click_list_row(pack_list, 0);
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs (1)");
     expect_eq(grid->count, 1U);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_pack_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pack_search");
     panels_test_press_key('a', ev_mods_ctrl);
     panels_test_press_key(ev_key_backspace, ev_mods_nil);
     engine_step();
@@ -879,21 +879,21 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs (2)");
     expect_eq(grid->count, 4U);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_clear");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_clear");
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs");
     expect_eq(grid->count, 5U);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
     expect(!ui_section_open(packs_sec));
 
     // 2. Tags section starts collapsed; clicking header opens it and reveals splitter.
     expect(!ui_section_open(tags_sec));
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags");
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_list"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_list"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"))));
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
     expect(ui_section_open(tags_sec));
-    expect(!rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"))));
 
     struct ui_input *tag_search = (struct ui_input *)
         ui_layout_find_id(&ap->layout, str_lit("assets_tag_search"));
@@ -912,7 +912,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[16].str), "wood");
 
     // 3. Scroll down in tags list and toggle 2 overlapping tags -> union (dedup), icons, header, ZERO scroll jump.
-    struct rect list_r = ux_elem_rect(ux_view_assets, str_lit("assets_tags_list"));
+    struct rect list_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_list"));
     ev_inject_mouse(make_pos(list_r.x + list_r.w / 2, list_r.y + list_r.h / 2), true);
     ev_inject_scroll(0.0, -4.0);
     engine_step();
@@ -934,7 +934,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_eq(grid->count, 1U);
 
     // 4. Resize tags list via splitter, collapse & re-open -> height & scroll persist; dblclick resets.
-    struct rect sp_r = ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"));
+    struct rect sp_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"));
     require(expect_gt(sp_r.w, 0));
     unit init_h = tag_list->w.h;
     struct pos sp_mid = make_pos(sp_r.x + sp_r.w / 2, sp_r.y + sp_r.h / 2);
@@ -947,18 +947,18 @@ static void t_assets_tags_section_and_pack_search(void)
     engine_step();
     expect_eq(tag_list->w.h, init_h + 60);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
     expect(!ui_section_open(tags_sec));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_list"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_list"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"))));
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
     expect(ui_section_open(tags_sec));
     expect_eq(tag_list->w.h, init_h + 60);
     expect_eq(tag_list->scroll.y.off, scrolled_y);
 
     // Double-click splitter resets tags list height back to default.
-    sp_r = ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"));
+    sp_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"));
     sp_mid = make_pos(sp_r.x + sp_r.w / 2, sp_r.y + sp_r.h / 2);
     ev_inject_mouse(sp_mid, true);
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
@@ -970,7 +970,7 @@ static void t_assets_tags_section_and_pack_search(void)
 
     // 5. Search in assets_tag_search filters visible tags while preserving active filters;
     //    clearing search restores full list AND saved scroll offset.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tag_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     assets_test_type_str("mas");
     expect_eq(tag_list->entries.len, 1U);
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "masonry");
@@ -983,7 +983,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (3)");
     expect_eq(grid->count, 2U);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tag_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     panels_test_press_key('a', ev_mods_ctrl);
     panels_test_press_key(ev_key_backspace, ev_mods_nil);
     engine_step();
@@ -1027,7 +1027,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect(assets_cfg_is_favorite_tag(&reloaded, str_lit("grp_07")));
 
     // Filter tag list to favorite tags only, unfavorite one via star click, then restore scroll.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_fav");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_fav");
     expect(ui_button_checked(tags_fav));
     require(expect_eq(tag_list->entries.len, 2U));
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "grp_06");
@@ -1043,7 +1043,7 @@ static void t_assets_tags_section_and_pack_search(void)
     require(expect_eq(tag_list->entries.len, 1U));
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "grp_07");
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_fav");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_fav");
     expect(!ui_button_checked(tags_fav));
     expect_eq(tag_list->entries.len, 17U);
     expect_eq(tag_list->scroll.y.off, scrolled_y);
@@ -1052,7 +1052,7 @@ static void t_assets_tags_section_and_pack_search(void)
     struct ui_button *tags_sel = (struct ui_button *)
         ui_layout_find_id(&ap->layout, str_lit("assets_tags_selected"));
     require_not_null(tags_sel);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_selected");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_selected");
     expect(ui_button_checked(tags_sel));
     require(expect_eq(tag_list->entries.len, 3U));
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "grp_06");
@@ -1066,15 +1066,15 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (2)");
     expect_eq(grid->count, 2U);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_selected");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_selected");
     expect(!ui_button_checked(tags_sel));
     expect_eq(tag_list->entries.len, 17U);
     expect_eq(tag_list->scroll.y.off, scrolled_y);
 
     // 6. Clear button resets all active tags (and turns off selected-only) while preserving scroll.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_selected");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_selected");
     expect_eq(tag_list->entries.len, 2U);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_clear");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_clear");
     expect(!ui_button_checked(tags_sel));
     expect_eq(tag_list->entries.len, 17U);
     expect_eq(tag_list->scroll.y.off, scrolled_y);
@@ -1095,7 +1095,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags");
 
     // 7. Companion jump drops blocking active tag filters and updates header/icons.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tag_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     assets_test_type_str("masonry");
     assets_test_click_list_row(tag_list, 0);
     expect_eq(grid->count, 1U);
@@ -1107,7 +1107,7 @@ static void t_assets_tags_section_and_pack_search(void)
     engine_step();
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
-    struct rect menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
+    struct rect menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
     unit jump_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h * 2 + ui_st.menu.sep_h + ui_st.menu.row_h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, jump_y), true);
@@ -1121,7 +1121,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_eq(grid->count, 5U);
 
     // Clear tag search and verify saving custom user tags refreshes tag_list immediately.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tag_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     panels_test_press_key('a', ev_mods_ctrl);
     panels_test_press_key(ev_key_backspace, ev_mods_nil);
     engine_step();
@@ -1133,7 +1133,7 @@ static void t_assets_tags_section_and_pack_search(void)
     engine_step();
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
-    menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
+    menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
     unit ctx_row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, ctx_row1_y), true);
@@ -1142,7 +1142,7 @@ static void t_assets_tags_section_and_pack_search(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
     assets_test_type_str("crypt, masonry, Archway");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "tags_ok");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "tags_ok");
 
     require(expect_eq(tag_list->entries.len, 19U));
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "ambient");
@@ -1159,25 +1159,25 @@ static void t_assets_libs_kind_menu_and_hide(void)
     assets_test_fixture_build(&f);
 
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     // Open Libraries & Packs modal and open libs_kind dropdown menu.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_libs");
-    require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("libs_modal")).w, 0));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_libs");
+    require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal")).w, 0));
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "libs_kind");
-    struct rect menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "libs_kind");
+    struct rect menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     expect(!rect_is_nil(menu_r));
     expect_gt(menu_r.w, 0);
     expect_gt(menu_r.h, 0);
 
-    // Hiding ux_assets must close libs_kind's menu popup as well as the modal.
-    ux_hide(ux_view_assets);
+    // Hiding chrome_assets must close libs_kind's menu popup as well as the modal.
+    chrome_hide(chrome_view_assets);
     engine_step();
     expect(!ui_menu_is_open(nullptr));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("menu"))));
-    expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("libs_modal"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("menu"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal"))));
 
     panels_test_end();
 }
@@ -1186,7 +1186,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
 {
     panels_test_begin();
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_ux_many_tags_XXXXXX");
+            test_tmp_dir_open("/tmp/locus_chrome_many_tags_XXXXXX");
     require(dir.ok);
 
     locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
@@ -1239,8 +1239,8 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     require(assets_db_set_user_tags(db, end_id, utags, 1U));
 
     session_set_assets_db(db);
-    ux_sync_view(ux_view_assets);
-    ux_show(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -1262,7 +1262,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     engine_step();
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
-    struct rect menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
+    struct rect menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
 
     unit row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
@@ -1271,7 +1271,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("tags_modal")).w, 0));
+    require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("tags_modal")).w, 0));
 
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
@@ -1279,11 +1279,11 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
         ui_layout_find_id(&mp->layout, str_lit("tags_input"));
     require_not_null(tags_in);
     expect_str_eq(strbuf_cstr(&tags_in->buf), "zzz_custom");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "tags_ok");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "tags_ok");
 
     // Filter by "zzz_custom" via Tags section search + toggle + search "-end".
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_sec");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tag_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     assets_test_type_str("zzz_custom");
     struct ui_list *tag_list = (struct ui_list *)
         ui_layout_find_id(&ap->layout, str_lit("assets_tags_list"));
@@ -1296,7 +1296,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     assets_test_type_str("-end");
     require(expect_eq(grid->count, 1U));
 
-    // Jump to stone_wall_end: ux_assets_has_tag must find "zzz_custom" at index 40 and keep filter.
+    // Jump to stone_wall_end: chrome_assets_has_tag must find "zzz_custom" at index 40 and keep filter.
     wall_r = ui_tile_grid_tile_rect(grid, 0);
     wall_pt = make_pos(wall_r.x + wall_r.w / 2, wall_r.y + wall_r.h / 2);
     ev_inject_mouse(wall_pt, true);
@@ -1304,7 +1304,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     engine_step();
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
-    menu_r = ux_elem_rect(ux_view_assets, str_lit("menu"));
+    menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
 
     unit jump_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h * 2 + ui_st.menu.sep_h + ui_st.menu.row_h / 2;
@@ -1344,7 +1344,7 @@ static void t_assets_packs_relevant_and_dual_open(void)
     assets_test_write_pck(test_loc_here(), strbuf_cstr(&zpath), zitems, array_len(zitems));
 
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -1354,8 +1354,8 @@ static void t_assets_packs_relevant_and_dual_open(void)
     require_not_null(grid);
 
     // 1. Open BOTH Packs and Tags simultaneously; verify zero overlap & grid keeps >= 120px.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
     struct ui_list *pack_list = (struct ui_list *)
         ui_layout_find_id(&ap->layout, str_lit("assets_packs_list"));
     struct ui_list *tag_list = (struct ui_list *)
@@ -1363,13 +1363,13 @@ static void t_assets_packs_relevant_and_dual_open(void)
     require_not_null(pack_list);
     require_not_null(tag_list);
 
-    struct rect grid_r = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
-    struct rect tsplit_r = ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"));
-    struct rect tsec_r = ux_elem_rect(ux_view_assets, str_lit("assets_tags_sec"));
-    struct rect tlist_r = ux_elem_rect(ux_view_assets, str_lit("assets_tags_list"));
-    struct rect psplit_r = ux_elem_rect(ux_view_assets, str_lit("assets_packs_split"));
-    struct rect psec_r = ux_elem_rect(ux_view_assets, str_lit("assets_packs_sec"));
-    struct rect plist_r = ux_elem_rect(ux_view_assets, str_lit("assets_packs_list"));
+    struct rect grid_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_grid"));
+    struct rect tsplit_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"));
+    struct rect tsec_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_sec"));
+    struct rect tlist_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_list"));
+    struct rect psplit_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_packs_split"));
+    struct rect psec_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_packs_sec"));
+    struct rect plist_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_packs_list"));
     expect_ge(grid_r.h, 120);
     expect_eq(tag_list->w.h, pack_list->w.h);
     expect_le(grid_r.y + grid_r.h, tsplit_r.y);
@@ -1386,11 +1386,11 @@ static void t_assets_packs_relevant_and_dual_open(void)
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    grid_r = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
+    grid_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_grid"));
     expect_ge(grid_r.h, 120);
 
     // Double-click packs splitter resets packs list height back to default.
-    psplit_r = ux_elem_rect(ux_view_assets, str_lit("assets_packs_split"));
+    psplit_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_packs_split"));
     pmid = make_pos(psplit_r.x + psplit_r.w / 2, psplit_r.y + psplit_r.h / 2);
     ev_inject_mouse(pmid, true);
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
@@ -1422,22 +1422,22 @@ static void t_assets_packs_relevant_and_dual_open(void)
     expect(assets_cfg_is_favorite_pack(&reloaded, str_lit("core_pack")));
     expect(assets_cfg_is_favorite_pack(&reloaded, str_lit("zeta_pack")));
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_fav");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_fav");
     require(expect_eq(pack_list->entries.len, 2U));
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[0].str), "Core Pack");
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[1].str), "Zeta Pack");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_fav");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_fav");
     require(expect_eq(pack_list->entries.len, 3U));
 
     // 3. Relevant-only tags: select Core Pack -> toggle assets_tags_relevant -> ONLY masonry & wood!
     assets_test_click_list_row(pack_list, 0); // Core Pack
     expect_eq(grid->count, 3U);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_selected");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_selected");
     require(expect_eq(pack_list->entries.len, 1U));
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[0].str), "Core Pack");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_selected");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_selected");
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_relevant");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_relevant");
     require(expect_eq(tag_list->entries.len, 2U));
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "masonry");
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[1].str), "wood");
@@ -1465,7 +1465,7 @@ static void t_assets_packs_relevant_and_dual_open(void)
     // Switching to Kind "Obj" leaves "masonry" with 0 matches while "wood" matches:
     // active "masonry" MUST remain pinned at row 0 (not hidden by relevant_only)
     // so the active filter stays visible and uncheckable in one click.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_kind_obj");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_obj");
     expect_eq(grid->count, 0U);
     require(expect_eq(tag_list->entries.len, 2U));
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "masonry");
@@ -1483,20 +1483,20 @@ static void t_assets_packs_relevant_and_dual_open(void)
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "wood");
 
     // Re-select "masonry" via Wall kind and verify Wall narrows relevant tags to "masonry".
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_kind_wall");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_wall");
     require(expect_eq(tag_list->entries.len, 1U));
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "masonry");
 
     // Reset Kind/Pack/Tag filters, select tag "ambient", toggle assets_packs_relevant -> ONLY Zeta Pack!
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_kind_all");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_clear");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_clear");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_relevant"); // off
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_clear");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_clear");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_relevant"); // off
     require(expect_eq(tag_list->entries.len, 3U));
 
     assets_test_click_list_row(tag_list, 0); // ambient
     expect_eq(grid->count, 1U);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_relevant");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_relevant");
     require(expect_eq(pack_list->entries.len, 1U));
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[0].str), "Zeta Pack");
 
@@ -1593,12 +1593,12 @@ static void t_assets_libs_table_sorting(void)
     require(assets_db_scan_sync(db));
     require(assets_db_set_pack_disabled(db, str_lit("omega_pack"), true));
     session_set_assets_db(db);
-    ux_sync_view(ux_view_assets);
-    ux_show(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_libs");
-    require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("libs_modal")).w, 0));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_libs");
+    require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal")).w, 0));
 
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
@@ -1796,38 +1796,38 @@ static void t_assets_ui_state_persistence(void)
     assets_test_write_pck(test_loc_here(), strbuf_cstr(&zpath), zitems, array_len(zitems));
 
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
     require_not_null(ap);
 
     // 1. Type main search, toggle kind, fav_only, color_only, and change fuzzy slider to 90%.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
     assets_test_type_str("oak");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_kind_obj");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_fav");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_color");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_obj");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_fav");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_color");
 
     struct ui_slider *fuzzy_sl = (struct ui_slider *)
         ui_layout_find_id(&ap->layout, str_lit("assets_fuzzy"));
     require_not_null(fuzzy_sl);
-    expect_eq((int) llround(ui_slider_value(fuzzy_sl)), 75);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_fuzzy");
+    expect_eq(ui_slider_i32(fuzzy_sl), 75);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_fuzzy");
     assets_test_type_str("90");
     panels_test_press_key(ev_key_return, ev_mods_nil);
-    expect_eq((int) llround(ui_slider_value(fuzzy_sl)), 90);
+    expect_eq(ui_slider_i32(fuzzy_sl), 90);
 
     // 2. Open Tags, resize via splitter drag (down 40px so both Tags + Packs fit without clamping),
     //    select 2 tags ("ambient", "masonry"), and toggle tags_relevant + tags_fav.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
     struct ui_list *tag_list = (struct ui_list *)
         ui_layout_find_id(&ap->layout, str_lit("assets_tags_list"));
     require_not_null(tag_list);
     require(expect_eq(tag_list->entries.len, 3U));
 
     unit init_tag_h = tag_list->w.h;
-    struct rect tsp_r = ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"));
+    struct rect tsp_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"));
     struct pos tsp_mid = make_pos(tsp_r.x + tsp_r.w / 2, tsp_r.y + tsp_r.h / 2);
     ev_inject_mouse(tsp_mid, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -1844,21 +1844,21 @@ static void t_assets_ui_state_persistence(void)
 
     assets_test_click_list_row(tag_list, 0); // ambient
     assets_test_click_list_row(tag_list, 1); // masonry
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tag_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     assets_test_type_str("mas");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_relevant");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_fav");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_relevant");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_fav");
 
     // 3. Open Packs, resize Packs via splitter drag (+24px -> 184px; 120 + 184 <= dual budget),
     //    select Core Pack, toggle packs_selected.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
     struct ui_list *pack_list = (struct ui_list *)
         ui_layout_find_id(&ap->layout, str_lit("assets_packs_list"));
     require_not_null(pack_list);
     require(expect_eq(pack_list->entries.len, 3U));
 
     unit init_pack_h = pack_list->w.h;
-    struct rect psp_r = ux_elem_rect(ux_view_assets, str_lit("assets_packs_split"));
+    struct rect psp_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_packs_split"));
     struct pos psp_mid = make_pos(psp_r.x + psp_r.w / 2, psp_r.y + psp_r.h / 2);
     ev_inject_mouse(psp_mid, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -1871,9 +1871,9 @@ static void t_assets_ui_state_persistence(void)
     expect_eq(resized_pack_h, init_pack_h + 24);
 
     assets_test_click_list_row(pack_list, 0); // Core Pack
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_pack_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pack_search");
     assets_test_type_str("core");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_selected");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_selected");
     engine_step();
 
     // 4. Reload from disk into a fresh assets_db WITHOUT scanning yet -> restored active filters
@@ -1885,7 +1885,7 @@ static void t_assets_ui_state_persistence(void)
     });
     require_not_null(db2);
     session_set_assets_db(db2);
-    ux_sync_view(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
     engine_step();
 
     struct ui_input *search_in = (struct ui_input *)
@@ -1926,7 +1926,7 @@ static void t_assets_ui_state_persistence(void)
     require_not_null(packs_sel);
 
     expect_str_eq(strbuf_cstr(&search_in->buf), "oak");
-    expect_eq((int) llround(ui_slider_value(fuzzy_sl)), 90);
+    expect_eq(ui_slider_i32(fuzzy_sl), 90);
     expect_str_eq(strbuf_cstr(&tags_search->buf), "mas");
     expect_str_eq(strbuf_cstr(&packs_search->buf), "core");
     expect(ui_button_checked(kind_obj));
@@ -1958,7 +1958,7 @@ static void t_assets_ui_state_persistence(void)
     require_not_null(db3);
     expect_eq(assets_db_pack_count(db3), 0U);
     session_set_assets_db(db3);
-    ux_sync_view(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
     engine_step();
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (2)");
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs (1)");
@@ -1981,7 +1981,7 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     // 1. 720p viewport: dual-open Tags+Packs rebalances symmetrically without starving Tags.
     panels_test_begin_rect(make_rect(0, 0, 1280, 720));
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     struct ui_panel *ap = ui_focus_panel();
@@ -1993,15 +1993,15 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     require_not_null(tag_list);
     require_not_null(pack_list);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_sec");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
     expect_eq(tag_list->w.h, pack_list->w.h);
     expect_gt(tag_list->w.h, 90);
-    struct rect grid_r = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
+    struct rect grid_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_grid"));
     expect_ge(grid_r.h, 120);
 
     // Mid-drag hide flushes ui_cfg_dirty even while splitter capture is active.
-    struct rect tsp_r = ux_elem_rect(ux_view_assets, str_lit("assets_tags_split"));
+    struct rect tsp_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_tags_split"));
     struct pos tsp_mid = make_pos(tsp_r.x + tsp_r.w / 2, tsp_r.y + tsp_r.h / 2);
     ev_inject_mouse(tsp_mid, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -2010,12 +2010,12 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     engine_step();
     expect(ui_capture_any());
     unit dragged_h = tag_list->w.h;
-    ux_hide(ux_view_assets);
+    chrome_hide(chrome_view_assets);
     expect_eq(assets_db_cfg(session_assets_db())->ui.tags.list_h, dragged_h);
     ev_inject_reset();
 
     // Disabling ALL packs prunes stale active pack filter instead of preserving it.
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
     struct ui_section *packs_sec = (struct ui_section *)
         ui_layout_find_id(&ap->layout, str_lit("assets_packs_sec"));
@@ -2045,12 +2045,12 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     // 2. Small 640x480 viewport (budget < 2*72): dual-open shrinks min_h so grid is NOT crushed!
     panels_test_begin_rect(make_rect(0, 0, 640, 480));
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_tags_sec");
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
-    grid_r = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
+    grid_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_grid"));
     expect_ge(grid_r.h, 120);
 
     panels_test_end();
@@ -2059,10 +2059,10 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f_tiny = {0};
     assets_test_fixture_build(&f_tiny);
     panels_test_begin_rect(make_rect(0, 0, 110, 280));
-    ux_hide(ux_view_showcase);
+    chrome_hide(chrome_view_showcase);
     assets_test_inject_fixture(&f_tiny, nullptr);
     assets_db_set_tile_size(session_assets_db(), 48);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     ap = ui_focus_panel();
@@ -2080,7 +2080,7 @@ static void t_assets_dual_split_small_vp_and_edge_cases(void)
     assets_test_sleep_ms(210U);
     engine_step();
 
-    struct rect pop = ux_elem_rect(ux_view_assets, str_lit("preview_popover"));
+    struct rect pop = chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"));
     expect_gt(pop.w, 0);
     expect_gt(pop.h, 0);
     expect_ge(pop.x, 0);
@@ -2106,18 +2106,18 @@ static void t_assets_libs_cache_section(void)
     require_not_null(db);
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
-    ux_sync_view(ux_view_assets);
-    ux_show(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
     // Filter out all grid tiles so background tile decoding doesn't race deterministic disk checks.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_search");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
     assets_test_type_str("no_such_asset_xyz");
     require(assets_db_thumb_cache_clear(db));
 
     // Open Libraries modal before any thumbnails exist on disk -> 0 B · 0 files & button disabled.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_libs");
-    require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("libs_modal")).w, 0));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_libs");
+    require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal")).w, 0));
 
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
@@ -2130,7 +2130,7 @@ static void t_assets_libs_cache_section(void)
     expect_str_eq(strbuf_cstr(ui_str_buf(&cache_info->str)), "0 B \xc2\xb7 0 files");
     expect(cache_clear->w.disabled);
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "libs_close");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "libs_close");
 
     // Populate a disk thumbnail via synchronous decode and reopen modal.
     struct assets_query_res qres = {0};
@@ -2146,13 +2146,13 @@ static void t_assets_libs_cache_section(void)
     require(expect_eq(st.files, 1U));
     require(expect_gt(st.bytes, 0ULL));
 
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_libs");
-    require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("libs_modal")).w, 0));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_libs");
+    require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal")).w, 0));
     expect(!cache_clear->w.disabled);
     expect(str_find(strbuf_str(ui_str_buf(&cache_info->str)), str_lit("1 file")) != SIZE_MAX);
 
     // Clicking Clear Cache deletes disk thumbnails, resets label, and disables button.
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "libs_cache_clear");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "libs_cache_clear");
     st = assets_db_thumb_cache_stats(db);
     expect_eq(st.files, 0U);
     expect_eq(st.bytes, 0ULL);
@@ -2194,10 +2194,10 @@ static void t_assets_layout_rebalance_and_readd(void)
     //     very first engine_step() rebalances BEFORE ui_panel_render so grid is NOT crushed!
     panels_test_begin_rect(make_rect(0, 0, 640, 480));
     assets_test_inject_fixture(&f, nullptr);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
-    struct rect grid_r = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
+    struct rect grid_r = chrome_elem_rect(chrome_view_assets, str_lit("assets_grid"));
     expect_ge(grid_r.h, 120);
 
     panels_test_end();
@@ -2207,16 +2207,16 @@ static void t_assets_layout_rebalance_and_readd(void)
     panels_test_begin_rect(make_rect(0, 0, 1280, 900));
     struct assets_db *db = nullptr;
     assets_test_inject_fixture(&f, &db);
-    ux_show(ux_view_assets);
+    chrome_show(chrome_view_assets);
     engine_step();
 
-    struct rect tall_grid = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
+    struct rect tall_grid = chrome_elem_rect(chrome_view_assets, str_lit("assets_grid"));
     expect_ge(tall_grid.h, 120);
 
     engine_test_resize(make_rect(0, 0, 1280, 480));
     engine_step();
 
-    struct rect shrunk_grid = ux_elem_rect(ux_view_assets, str_lit("assets_grid"));
+    struct rect shrunk_grid = chrome_elem_rect(chrome_view_assets, str_lit("assets_grid"));
     expect_ge(shrunk_grid.h, 120);
 
     // (c) Re-adding an already-existing root path selects that updated root (not the last root!).
@@ -2231,8 +2231,8 @@ static void t_assets_layout_rebalance_and_readd(void)
     // Open Libraries modal, pick kind=Light, and re-add f.root_extra via folder dialog.
     engine_test_resize(make_rect(0, 0, 1280, 800));
     engine_step();
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_libs");
-    require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("libs_modal")).w, 0));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_libs");
+    require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal")).w, 0));
 
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
@@ -2245,8 +2245,8 @@ static void t_assets_layout_rebalance_and_readd(void)
 
     // Select root_third first so current selection is NOT extra, and set kind dropdown to Light.
     expect(ui_dropdown_select(kind_dd, (uint64_t) asset_kind_light + 1U));
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "libs_add");
-    require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("file_dialog")).w, 0));
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "libs_add");
+    require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("file_dialog")).w, 0));
 
     struct ui_panel *fdp = ui_focus_panel();
     require_not_null(fdp);
@@ -2257,7 +2257,7 @@ static void t_assets_layout_rebalance_and_readd(void)
     panels_test_press_key('a', ev_mods_ctrl);
     assets_test_type_str(strbuf_cstr(&f.root_extra));
     panels_test_press_key(ev_key_return, ev_mods_nil);
-    panels_test_click_elem(test_loc_here(), ux_view_assets, "file_dialog.ok");
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "file_dialog.ok");
     expect(assets_test_wait_scan_idle(db));
 
     // Selected root row must be f.root_extra (NOT root_third, which is the last root!).
@@ -2332,17 +2332,17 @@ static void t_assets_round5_regressions(void)
         require_not_null(db);
         require(assets_db_scan_sync(db));
         session_set_assets_db(db);
-    ux_sync_view(ux_view_assets);
-        ux_show(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
+        chrome_show(chrome_view_assets);
         engine_step();
 
         // Filter grid to 0 tiles and clear disk cache before opening libs_modal.
-        panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_search");
+        panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
         assets_test_type_str("no_such_asset_xyz");
         require(assets_db_thumb_cache_clear(db));
 
-        panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_libs");
-        require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("libs_modal")).w, 0));
+        panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_libs");
+        require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("libs_modal")).w, 0));
 
         struct ui_panel *mp = ui_focus_panel();
         require_not_null(mp);
@@ -2389,7 +2389,7 @@ static void t_assets_round5_regressions(void)
 
         struct assets_db *db = nullptr;
         assets_test_inject_fixture(&f, &db);
-        ux_show(ux_view_assets);
+        chrome_show(chrome_view_assets);
         engine_step();
 
         struct ui_panel *ap = ui_focus_panel();
@@ -2406,14 +2406,14 @@ static void t_assets_round5_regressions(void)
         engine_step();
         assets_test_sleep_ms(210U);
         engine_step();
-        require(expect_gt(ux_elem_rect(ux_view_assets, str_lit("preview_popover")).w, 0));
+        require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover")).w, 0));
 
         // Disable pack "default" while cursor stays parked on tile 0 -> 3 assets remain (> 0),
         // hovered tile is filtered out, and preview_popover must dismiss on the exact same frame!
         require(assets_db_set_pack_disabled(db, str_lit("default"), true));
         engine_step();
         expect_eq(grid->count, 3U);
-        expect(rect_is_nil(ux_elem_rect(ux_view_assets, str_lit("preview_popover"))));
+        expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"))));
 
         panels_test_end();
     }
@@ -2422,7 +2422,7 @@ static void t_assets_round5_regressions(void)
     {
         panels_test_begin();
         locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-                test_tmp_dir_open("/tmp/locus_ux_dup_pack_XXXXXX");
+                test_tmp_dir_open("/tmp/locus_chrome_dup_pack_XXXXXX");
         require(dir.ok);
 
         locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
@@ -2465,8 +2465,8 @@ static void t_assets_round5_regressions(void)
         expect_eq(assets_db_pack_count(db), 2U);
 
         session_set_assets_db(db);
-    ux_sync_view(ux_view_assets);
-        ux_show(ux_view_assets);
+    chrome_sync_view(chrome_view_assets);
+        chrome_show(chrome_view_assets);
         engine_step();
 
         struct ui_panel *ap = ui_focus_panel();
@@ -2476,7 +2476,7 @@ static void t_assets_round5_regressions(void)
         require_not_null(grid);
         expect_eq(grid->count, 2U);
 
-        panels_test_click_elem(test_loc_here(), ux_view_assets, "assets_packs_sec");
+        panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
         struct ui_list *pack_list = (struct ui_list *)
             ui_layout_find_id(&ap->layout, str_lit("assets_packs_list"));
         require_not_null(pack_list);

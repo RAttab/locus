@@ -247,7 +247,7 @@ static void panels_assets_preview_render_art(
         .src_w = meta->w ? meta->w : tex.w,
         .src_h = meta->h ? meta->h : tex.h,
         .checker = true,
-        .placeholder = panels_assets_kind_icon(meta->kind),
+        .placeholder = chrome_asset_kind_icon(meta->kind),
         .placeholder_px = panels_assets_preview_placeholder_px,
         .placeholder_fg = ui_st.fg.muted,
     });

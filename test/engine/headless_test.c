@@ -15,6 +15,7 @@ struct headless_host_ctx
     int renders;
     int event_seq;
     int render_seq;
+    sys_ts wake_deadline;
     struct rect rect;
     struct rgba fill;
 };
@@ -24,6 +25,7 @@ static void headless_host_event(void *p)
     struct headless_host_ctx *ctx = p;
     ctx->events++;
     ctx->event_seq = ++ctx->seq;
+    if (ctx->wake_deadline) engine_wake_at(ctx->wake_deadline);
 }
 
 static void headless_host_render(void *p)
@@ -95,6 +97,17 @@ static void headless_check_capture_scale(
         expect(!events_any());
         expect_eq(ev_mouse_pos().x, 42);
         expect_eq(ev_mouse_pos().y, 24);
+
+        // engine_step() clears an un-re-armed wake deadline while preserving one re-armed in-frame.
+        engine_wake_at(12345);
+        engine_step();
+        expect_eq(engine_test_take_wake(), 0U);
+
+        host.wake_deadline = 67890;
+        engine_wake_at(12345);
+        engine_step();
+        expect_eq(engine_test_take_wake(), 67890U);
+        host.wake_deadline = 0;
 
         engine_set_host((struct engine_host) {0});
         engine_close();

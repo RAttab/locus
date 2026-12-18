@@ -21,7 +21,7 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
    ```sh
    make fuzz-list
    ```
-3. **Build instrumented binaries** (`build/afl/test/{utils,geom,map,assets,session,ui,ux,panels,editor,engine}`):
+3. **Build instrumented binaries** (`build/afl/test/{utils,geom,map,assets,session,ui,chrome,panels,editor,engine}`):
    ```sh
    make afl-build                 # all TEST modules
    make TEST=<mod> afl-build      # single module (e.g. engine)
@@ -30,12 +30,12 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
 
 ## Running Campaigns
 
-`Makefile` wires `AFL_SKIP_CPUFREQ=1`, `LIBGL_ALWAYS_SOFTWARE=1` + `LP_NUM_THREADS=1` (forcing single-threaded Mesa `llvmpipe` instead of `/dev/dri/renderD*` hardware DRM or multi-threaded software rasterizer contention on pinned cores), `ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0`, `UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1`, per-case `-t` timeouts via `AFL_TIMEOUT` (fixed `3000` for `ux_fuzz` so AFL++ does not auto-shrink below slow multi-step `llvmpipe` inputs, `1000+` for `render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` default), seed copy from `test/corpus/<case>/` (falling back to deterministic 1/16/64/256-byte seeds), and output to `build/afl/out/<case>/default/`.
+`Makefile` wires `AFL_SKIP_CPUFREQ=1`, `LIBGL_ALWAYS_SOFTWARE=1` + `LP_NUM_THREADS=1` (forcing single-threaded Mesa `llvmpipe` instead of `/dev/dri/renderD*` hardware DRM or multi-threaded software rasterizer contention on pinned cores), `ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0`, `UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1`, per-case `-t` timeouts via `AFL_TIMEOUT` (fixed `3000` for `chrome_fuzz` so AFL++ does not auto-shrink below slow multi-step `llvmpipe` inputs, `1000+` for `render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` default), seed copy from `test/corpus/<case>/` (falling back to deterministic 1/16/64/256-byte seeds), and output to `build/afl/out/<case>/default/`.
 
 - **Single time-boxed run** (`AFL_NO_UI=1` suppresses TUI escape noise; `-V <secs>` sets duration; `-b <cpu>` pins a core; override `-t` with `AFL_TIMEOUT=<ms>[+]` or `AFL_ARGS="-t ..."` — prefer `-t ...` inside `AFL_ARGS` rather than passing `AFL_TIMEOUT` as an env var):
   ```sh
   AFL_NO_UI=1 make afl-<mod> CASE=<case> AFL_ARGS="-V 600 -b 20"
-  AFL_NO_UI=1 make afl-ux CASE=ux_fuzz AFL_ARGS="-V 600 -t 3000 -b 0"
+  AFL_NO_UI=1 make afl-chrome CASE=chrome_fuzz AFL_ARGS="-V 600 -t 3000 -b 0"
   ```
 - **Parallel campaigns across disjoint cases**: Check core count (`nproc`), build once via `make afl-build`, then launch one background command per case pinned to distinct `-b <cpu>` IDs (set `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds` above the `-V` limit so each campaign wakes you on completion without polling):
   ```sh
@@ -46,7 +46,7 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
 
 ## Harness Pitfalls & Rules
 
-- **Multi-threaded drivers (EGL / OpenGL / Mesa)**: Call `test_fuzz_open()` (`__AFL_INIT()`) **before** `engine_init_headless()` or spawning worker threads. Forking the AFL++ forkserver after Mesa/EGL creates driver threads deadlocks forked children and triggers immediate `1000 ms` dry-run timeouts (see `t_ux_fuzz` in `test/ux/ux_test.c`).
+- **Multi-threaded drivers (EGL / OpenGL / Mesa)**: Call `test_fuzz_open()` (`__AFL_INIT()`) **before** `engine_init_headless()` or spawning worker threads. Forking the AFL++ forkserver after Mesa/EGL creates driver threads deadlocks forked children and triggers immediate `1000 ms` dry-run timeouts (see `t_chrome_fuzz` in `test/chrome/chrome_test.c`).
 - **Persistent-loop bounded state**: Persistent mode runs `__AFL_LOOP(10000)` per child. Reset or bound cumulative caches inside the loop (e.g., reset the FreeType glyph atlas shelf when half full in `t_render_fuzz`) so fixed arenas never exhaust mid-campaign.
 - **Filesystem temp dirs**: Open `test_tmp_dir_open()` lazily inside `while (test_fuzz_next(&fz))` when `!dir.ok` so each persistent child owns and cleans up its own directory.
 - **Deterministic per-input work**: Never gate work on persistent-loop `fz.iter` (e.g., `(fz.iter % 4) == 0`) in AFL/input mode—different runs of the same input during calibration will hit different code paths and tank AFL++ stability. Guard PRNG-only extras like `engine_capture()` with `fz.mode == test_fuzz_mode_prng`.
@@ -83,9 +83,9 @@ When asked to run a time-boxed AFL++ fuzz-fix loop (for example, 1–2 hours, op
    - Check whether `build/afl/out/<case>/default/crashes/` has stale crash files from prior sessions (archive or clear them once fixed so new crashes in the current run are unambiguous).
    - Build all instrumented targets once upfront (`make afl-build` or `make TEST="<mods>" afl-build`).
 2. **Select targets & core pinning**:
-   - Prioritize cases exercising recently changed code (e.g., `ui`, `ux`, `engine`, plus touched `utils`/`geom` cases), expanding to additional cases if spare cores are available.
-   - Pin each campaign to a distinct CPU core via `-b <cpu>`, keeping a few cores free for the OS/desktop and avoiding startup contention when fuzzing `ux_fuzz` (e.g., at most `nproc - 4` workers).
-   - For slow harnesses (`ux_fuzz`, `render_fuzz`, `script_fuzz`) when spare cores exist, optionally pair a primary (`-M default`) with secondary workers (`-S s1`, `-S s2`, ...) under the same output dir.
+   - Prioritize cases exercising recently changed code (e.g., `ui`, `chrome`, `engine`, plus touched `utils`/`geom` cases), expanding to additional cases if spare cores are available.
+   - Pin each campaign to a distinct CPU core via `-b <cpu>`, keeping a few cores free for the OS/desktop and avoiding startup contention when fuzzing `chrome_fuzz` (e.g., at most `nproc - 4` workers).
+   - For slow harnesses (`chrome_fuzz`, `render_fuzz`, `script_fuzz`) when spare cores exist, optionally pair a primary (`-M default`) with secondary workers (`-S s1`, `-S s2`, ...) under the same output dir.
 3. **Escalating multi-round schedule**:
    - Reserve the last ~10–15 minutes of the total wall-clock budget for final triage, cleanup, and verification.
    - **Round 1 (quick triage blitz)**: Run ~10–15 min (`-V 600`–`900`) when code has just changed to surface shallow crashes quickly, or ~25–30 min (`-V 1500`–`1800`) if the suite is already clean.
