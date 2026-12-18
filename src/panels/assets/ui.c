@@ -188,7 +188,7 @@ struct panels_assets
     struct
     {
         bool active;
-        map_id level_id;
+        uint64_t gen;
         asset_id initial_asset;
         struct strbuf hover_tip;
     } pick;

@@ -1,0 +1,354 @@
+/* hist_props.c
+   Rémi Attab (remi.attab@gmail.com), 18 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// batch property updates
+// -----------------------------------------------------------------------------
+
+struct session_hist_props
+{
+    enum map_kind kind;
+    size_t len;
+    map_id *ids;
+    union
+    {
+        struct map_path *paths;
+        struct map_wall *walls;
+        struct map_portal *portals;
+    } prev, next;
+};
+
+static bool session_apply_path_snap(struct map *m, map_id id, const struct map_path *src)
+{
+    struct map_path *dst = map_path_get(m, id);
+    if (!dst) return false;
+    map_id saved_id = dst->id;
+    map_id saved_layer = dst->layer_id;
+    bvh_node saved_node = dst->spatial_node;
+
+    map_path_free(dst);
+    *dst = map_path_clone(src);
+    dst->id = saved_id;
+    dst->layer_id = saved_layer;
+    dst->spatial_node = saved_node;
+    return map_entity_sync_spatial(m, id);
+}
+
+static bool session_apply_wall_snap(struct map *m, map_id id, const struct map_wall *src)
+{
+    struct map_wall *dst = map_wall_get(m, id);
+    if (!dst) return false;
+    map_id saved_id = dst->id;
+    map_id saved_layer = dst->layer_id;
+    bvh_node saved_node = dst->spatial_node;
+
+    map_wall_free(dst);
+    *dst = map_wall_clone(src);
+    dst->id = saved_id;
+    dst->layer_id = saved_layer;
+    dst->spatial_node = saved_node;
+    return map_entity_sync_spatial(m, id);
+}
+
+static bool session_apply_portal_snap(struct map *m, map_id id, const struct map_portal *src)
+{
+    struct map_portal *dst = map_portal_get(m, id);
+    if (!dst) return false;
+    if (dst->host_id == src->host_id && dst->layer_id == src->layer_id) {
+        map_id saved_id = dst->id;
+        bvh_node saved_node = dst->spatial_node;
+        map_portal_free(dst);
+        *dst = map_portal_clone(src);
+        dst->id = saved_id;
+        dst->spatial_node = saved_node;
+        return map_entity_sync_spatial(m, id);
+    }
+
+    struct map_portal copy = map_portal_clone(src);
+    copy.id = id;
+    bool ok = map_del_entity(m, id) && map_restore_portal(m, &copy);
+    map_portal_free(&copy);
+    return ok;
+}
+
+static bool session_hist_props_set(struct session_hist_props *c, struct map *m, bool use_next)
+{
+    for (size_t i = 0; i < c->len; ++i) {
+        map_id id = c->ids[i];
+        if (c->kind == map_kind_path) {
+            const struct map_path *src = use_next ? &c->next.paths[i] : &c->prev.paths[i];
+            if (!session_apply_path_snap(m, id, src)) return false;
+        }
+        else if (c->kind == map_kind_wall) {
+            const struct map_wall *src = use_next ? &c->next.walls[i] : &c->prev.walls[i];
+            if (!session_apply_wall_snap(m, id, src)) return false;
+        }
+        else {
+            const struct map_portal *src = use_next ? &c->next.portals[i] : &c->prev.portals[i];
+            if (!session_apply_portal_snap(m, id, src)) return false;
+        }
+    }
+    return true;
+}
+
+static bool session_hist_props_apply(void *raw, void *doc)
+{
+    return session_hist_props_set(raw, doc, true);
+}
+
+static bool session_hist_props_revert(void *raw, void *doc)
+{
+    return session_hist_props_set(raw, doc, false);
+}
+
+static bool session_hist_props_coalesce(void *prev_raw, void *next_raw)
+{
+    struct session_hist_props *p = prev_raw;
+    struct session_hist_props *n = next_raw;
+    if (p->kind != n->kind || p->len != n->len) return false;
+    if (memcmp(p->ids, n->ids, p->len * sizeof(map_id)) != 0) return false;
+
+    if (p->kind == map_kind_path) {
+        for (size_t i = 0; i < p->len; ++i) map_path_free(&p->next.paths[i]);
+        mem_free(p->next.paths);
+        p->next.paths = n->next.paths;
+        n->next.paths = nullptr;
+    }
+    else if (p->kind == map_kind_wall) {
+        for (size_t i = 0; i < p->len; ++i) map_wall_free(&p->next.walls[i]);
+        mem_free(p->next.walls);
+        p->next.walls = n->next.walls;
+        n->next.walls = nullptr;
+    }
+    else {
+        for (size_t i = 0; i < p->len; ++i) map_portal_free(&p->next.portals[i]);
+        mem_free(p->next.portals);
+        p->next.portals = n->next.portals;
+        n->next.portals = nullptr;
+    }
+    return true;
+}
+
+static void session_hist_props_free(void *raw)
+{
+    struct session_hist_props *c = raw;
+    if (c->kind == map_kind_path) {
+        for (size_t i = 0; i < c->len; ++i) {
+            if (c->prev.paths) map_path_free(&c->prev.paths[i]);
+            if (c->next.paths) map_path_free(&c->next.paths[i]);
+        }
+        mem_free(c->prev.paths);
+        mem_free(c->next.paths);
+    }
+    else if (c->kind == map_kind_wall) {
+        for (size_t i = 0; i < c->len; ++i) {
+            if (c->prev.walls) map_wall_free(&c->prev.walls[i]);
+            if (c->next.walls) map_wall_free(&c->next.walls[i]);
+        }
+        mem_free(c->prev.walls);
+        mem_free(c->next.walls);
+    }
+    else {
+        for (size_t i = 0; i < c->len; ++i) {
+            if (c->prev.portals) map_portal_free(&c->prev.portals[i]);
+            if (c->next.portals) map_portal_free(&c->next.portals[i]);
+        }
+        mem_free(c->prev.portals);
+        mem_free(c->next.portals);
+    }
+    mem_free(c->ids);
+    mem_free(c);
+}
+
+static const struct hist_ops session_hist_props_ops = {
+    .apply = session_hist_props_apply,
+    .revert = session_hist_props_revert,
+    .coalesce = session_hist_props_coalesce,
+    .free = session_hist_props_free,
+};
+
+static bool session_push_paths_props(
+        const map_id *ids, size_t len, const struct map_path *vals,
+        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out)
+{
+    if (changed_out) *changed_out = false;
+    if (!sess.map || !ids || !vals || !len) return false;
+
+    locus_cleanup(htable_free) struct htable seen = {0};
+    bool any_changed = false;
+    for (size_t i = 0; i < len; ++i) {
+        const struct map_path *cur = map_path_get_c(sess.map, ids[i]);
+        if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
+        if (!map_path_valid(&vals[i]) || !bbox_valid(map_path_bounds(&vals[i]))) return false;
+        if (!session_path_eq(cur, &vals[i])) any_changed = true;
+    }
+    if (!any_changed) return true;
+
+    struct session_hist_props *c = mem_alloc_t(c);
+    c->kind = map_kind_path;
+    c->len = len;
+    c->ids = mem_alloc(len * sizeof(*c->ids));
+    c->prev.paths = mem_alloc(len * sizeof(*c->prev.paths));
+    c->next.paths = mem_alloc(len * sizeof(*c->next.paths));
+    for (size_t i = 0; i < len; ++i) {
+        c->ids[i] = ids[i];
+        c->prev.paths[i] = map_path_clone(map_path_get_c(sess.map, ids[i]));
+        c->next.paths[i] = map_path_clone(&vals[i]);
+        c->next.paths[i].id = c->prev.paths[i].id;
+        c->next.paths[i].layer_id = c->prev.paths[i].layer_id;
+        c->next.paths[i].spatial_node = c->prev.paths[i].spatial_node;
+    }
+
+    struct str lbl = label.len ? label : str_lit("Edit Paths");
+    bool ok = session_push_hist(
+            &session_hist_props_ops, c, lbl, coalesce_key,
+            sizeof(*c) + len * 2 * sizeof(struct map_path),
+            session_topic_entities | session_topic_history, emit_now);
+    if (ok && changed_out) *changed_out = true;
+    return ok;
+}
+
+static bool session_push_walls_props(
+        const map_id *ids, size_t len, const struct map_wall *vals,
+        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out)
+{
+    if (changed_out) *changed_out = false;
+    if (!sess.map || !ids || !vals || !len) return false;
+
+    locus_cleanup(htable_free) struct htable seen = {0};
+    locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+    bool any_changed = false;
+    for (size_t i = 0; i < len; ++i) {
+        const struct map_wall *cur = map_wall_get_c(sess.map, ids[i]);
+        if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
+        if (!map_wall_valid(&vals[i]) || !bbox_valid(map_wall_bounds(&vals[i]))) return false;
+        size_t segs = map_curve_seg_count(&vals[i].curve);
+        map_wall_portals_collect(sess.map, ids[i], &anchored);
+        for (size_t j = 0; j < anchored.len; ++j) {
+            if (anchored.v[j]->seg_ix >= segs) return false;
+        }
+        if (!session_wall_eq(cur, &vals[i])) any_changed = true;
+    }
+    if (!any_changed) return true;
+
+    struct session_hist_props *c = mem_alloc_t(c);
+    c->kind = map_kind_wall;
+    c->len = len;
+    c->ids = mem_alloc(len * sizeof(*c->ids));
+    c->prev.walls = mem_alloc(len * sizeof(*c->prev.walls));
+    c->next.walls = mem_alloc(len * sizeof(*c->next.walls));
+    for (size_t i = 0; i < len; ++i) {
+        c->ids[i] = ids[i];
+        c->prev.walls[i] = map_wall_clone(map_wall_get_c(sess.map, ids[i]));
+        c->next.walls[i] = map_wall_clone(&vals[i]);
+        c->next.walls[i].id = c->prev.walls[i].id;
+        c->next.walls[i].layer_id = c->prev.walls[i].layer_id;
+        c->next.walls[i].spatial_node = c->prev.walls[i].spatial_node;
+    }
+
+    struct str lbl = label.len ? label : str_lit("Edit Walls");
+    bool ok = session_push_hist(
+            &session_hist_props_ops, c, lbl, coalesce_key,
+            sizeof(*c) + len * 2 * sizeof(struct map_wall),
+            session_topic_entities | session_topic_history, emit_now);
+    if (ok && changed_out) *changed_out = true;
+    return ok;
+}
+
+static bool session_validate_portal_prop(
+        const struct map_portal *cur, const struct map_portal *val, bool *changed)
+{
+    if (!map_portal_valid(val)) return false;
+    const struct map_level *cur_lvl = nullptr;
+    if (!map_layer_c(sess.map, cur->layer_id, &cur_lvl)) return false;
+
+    struct map_portal probe = *val;
+    const struct map_wall *host = nullptr;
+    if (probe.host_id != map_id_nil) {
+        host = map_wall_get_c(sess.map, probe.host_id);
+        if (!host || probe.seg_ix >= map_curve_seg_count(&host->curve)) return false;
+        const struct map_level *host_lvl = nullptr;
+        if (!map_layer_c(sess.map, host->layer_id, &host_lvl) || host_lvl != cur_lvl)
+            return false;
+        probe.layer_id = host->layer_id;
+    }
+    else {
+        probe.layer_id = probe.layer_id ? probe.layer_id : cur->layer_id;
+        const struct map_level *dst_lvl = nullptr;
+        if (!map_layer_c(sess.map, probe.layer_id, &dst_lvl) || dst_lvl != cur_lvl)
+            return false;
+    }
+    if (!bbox_valid(map_portal_bounds(&probe, host))) return false;
+    if (!session_portal_eq(cur, &probe)) *changed = true;
+    return true;
+}
+
+static bool session_push_portals_props(
+        const map_id *ids, size_t len, const struct map_portal *vals,
+        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out)
+{
+    if (changed_out) *changed_out = false;
+    if (!sess.map || !ids || !vals || !len) return false;
+
+    locus_cleanup(htable_free) struct htable seen = {0};
+    bool any_changed = false;
+    for (size_t i = 0; i < len; ++i) {
+        const struct map_portal *cur = map_portal_get_c(sess.map, ids[i]);
+        if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
+        if (!session_validate_portal_prop(cur, &vals[i], &any_changed)) return false;
+    }
+    if (!any_changed) return true;
+
+    struct session_hist_props *c = mem_alloc_t(c);
+    c->kind = map_kind_portal;
+    c->len = len;
+    c->ids = mem_alloc(len * sizeof(*c->ids));
+    c->prev.portals = mem_alloc(len * sizeof(*c->prev.portals));
+    c->next.portals = mem_alloc(len * sizeof(*c->next.portals));
+    for (size_t i = 0; i < len; ++i) {
+        c->ids[i] = ids[i];
+        c->prev.portals[i] = map_portal_clone(map_portal_get_c(sess.map, ids[i]));
+        c->next.portals[i] = map_portal_clone(&vals[i]);
+        c->next.portals[i].id = c->prev.portals[i].id;
+        c->next.portals[i].spatial_node = c->prev.portals[i].spatial_node;
+        if (c->next.portals[i].host_id != map_id_nil) {
+            c->next.portals[i].layer_id =
+                map_wall_get_c(sess.map, c->next.portals[i].host_id)->layer_id;
+        }
+        else if (!c->next.portals[i].layer_id) {
+            c->next.portals[i].layer_id = c->prev.portals[i].layer_id;
+        }
+    }
+
+    struct str lbl = label.len ? label : str_lit("Edit Portals");
+    bool ok = session_push_hist(
+            &session_hist_props_ops, c, lbl, coalesce_key,
+            sizeof(*c) + len * 2 * sizeof(struct map_portal),
+            session_topic_entities | session_topic_history, emit_now);
+    if (ok && changed_out) *changed_out = true;
+    return ok;
+}
+
+bool session_set_paths_props(
+        const map_id *ids, size_t len, const struct map_path *vals,
+        struct str label, uint64_t coalesce_key)
+{
+    return session_push_paths_props(ids, len, vals, label, coalesce_key, true, nullptr);
+}
+
+bool session_set_walls_props(
+        const map_id *ids, size_t len, const struct map_wall *vals,
+        struct str label, uint64_t coalesce_key)
+{
+    return session_push_walls_props(ids, len, vals, label, coalesce_key, true, nullptr);
+}
+
+bool session_set_portals_props(
+        const map_id *ids, size_t len, const struct map_portal *vals,
+        struct str label, uint64_t coalesce_key)
+{
+    return session_push_portals_props(ids, len, vals, label, coalesce_key, true, nullptr);
+}

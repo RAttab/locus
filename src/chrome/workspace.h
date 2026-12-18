@@ -46,6 +46,7 @@ void chrome_workspace_toggle_assets(void);
 enum chrome_assets_pin chrome_workspace_assets_pin(void);
 
 void chrome_workspace_begin_level_bg_pick(map_id level_id);
+void chrome_workspace_begin_entity_pick(const map_id *ids, size_t len, enum asset_kind kind);
 
 void chrome_workspace_on_slot_change(enum chrome_slot, enum chrome_view old_view, enum chrome_view new_view);
 void chrome_workspace_on_session_change(uint32_t topics);

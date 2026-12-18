@@ -8,7 +8,7 @@
 #include "utils.h"
 #include "geom.h"
 #include "map.h"
-#include "engine/types.h"
+#include "engine.h"
 #include "assets/types.h"
 #include "assets/cfg.h"
 #include "assets/index.h"
@@ -441,11 +441,16 @@ static void t_session_presets_and_cfg_persistence(void)
     }));
 
     session_test_log_reset(&log);
-    expect(session_apply_prefs(&next_presets, &next_layers));
-    expect_eq(log.topics, session_topic_presets);
+    struct map_prefs_cfg next_prefs = *session_prefs();
+    next_prefs.highlight_tint = make_rgba(0xFF, 0x80, 0x20, 0x90);
+    next_prefs.gpu_cache_mb = 256;
+    expect(session_apply_prefs(&next_presets, &next_layers, &next_prefs));
+    expect_eq(log.topics, session_topic_presets | session_topic_viewport);
     expect_eq(session_unit_system(), map_units_metric);
     expect_eq(session_default_layers()->len, 2U);
     expect_eq(session_map()->default_layers.len, 2U);
+    expect(rgba_eq(session_highlight_tint(), next_prefs.highlight_tint));
+    expect_eq(session_gpu_cache_mb(), 256U);
 
     // Reload in a fresh session from the temp config file
     session_test_end(&log);
@@ -457,15 +462,19 @@ static void t_session_presets_and_cfg_persistence(void)
     expect_str_eq(strbuf_str(&session_default_layers()->v[0].name).str, "Base Terrain");
     expect_eq(session_map()->levels.v[0].layers.len, 2U);
     expect(!session_map()->levels.v[0].layers.v[1].printable);
+    expect(rgba_eq(session_highlight_tint(), next_prefs.highlight_tint));
+    expect_eq(session_gpu_cache_mb(), 256U);
 
     // Set cfg_path dynamically to a fresh nonexistent file resets defaults
     locus_cleanup(strbuf_free) struct strbuf fresh_cfg = {0};
     path_join(&fresh_cfg, make_str_cstr(tmp.path), str_lit("fresh.cfg"));
     session_test_log_reset(&log);
     session_set_cfg_path(strbuf_str(&fresh_cfg));
-    expect_eq(log.topics, session_topic_presets);
+    expect_eq(log.topics, session_topic_presets | session_topic_viewport);
     expect_eq(session_unit_system(), map_units_imperial);
     expect_null(map_preset_cfg_find_user_c(session_presets(), str_lit("My Metric Grid")));
+    expect(rgba_eq(session_highlight_tint(), map_default_highlight_tint));
+    expect_eq(session_gpu_cache_mb(), map_prefs_gpu_cache_def_mb);
 
     // Invalid session_apply_prefs() inputs must not mutate in-memory state or emit topics.
     enum map_unit_system saved_units = session_unit_system();
@@ -473,14 +482,14 @@ static void t_session_presets_and_cfg_persistence(void)
     size_t saved_map_layers = session_map()->default_layers.len;
 
     session_test_log_reset(&log);
-    expect(!session_apply_prefs(nullptr, &next_layers));
-    expect(!session_apply_prefs(&next_presets, nullptr));
+    expect(!session_apply_prefs(nullptr, &next_layers, nullptr));
+    expect(!session_apply_prefs(&next_presets, nullptr, nullptr));
     expect_eq(log.calls, 0U);
 
     // Empty default_layers
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr bad_layers = {0};
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
     expect_eq(session_unit_system(), saved_units);
@@ -491,32 +500,32 @@ static void t_session_presets_and_cfg_persistence(void)
     map_layer_def_arr_copy(&bad_layers, &next_layers);
     bad_layers.v[1].slot = bad_layers.v[0].slot;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
 
     bad_layers.v[1].slot = 2;
     bad_layers.v[1].shadow_h = NAN;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr));
     test_stderr_clear();
     bad_layers.v[1].shadow_h = -1.0;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr));
     test_stderr_clear();
     bad_layers.v[1].shadow_h = -INFINITY;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr));
     test_stderr_clear();
     bad_layers.v[1].shadow_h = 1.0;
     bad_layers.v[1].slot = map_layer_slots + 1U;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr));
     test_stderr_clear();
     bad_layers.v[1].slot = 2;
     strbuf_clear(&bad_layers.v[1].name);
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers));
+    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
     expect_eq(session_unit_system(), saved_units);
@@ -526,7 +535,7 @@ static void t_session_presets_and_cfg_persistence(void)
     map_preset_cfg_copy(&bad_presets, &next_presets);
     arr_push(&bad_presets.user, map_preset_def_clone(&bad_presets.user.v[0]));
     test_stderr_clear();
-    expect(!session_apply_prefs(&bad_presets, &next_layers));
+    expect(!session_apply_prefs(&bad_presets, &next_layers, nullptr));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
     expect_eq(session_unit_system(), saved_units);
@@ -541,12 +550,14 @@ static void t_session_presets_and_cfg_persistence(void)
     session_set_cfg_path(strbuf_str(&bad_cfg));
     session_test_log_reset(&log);
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &next_layers));
+    expect(!session_apply_prefs(&next_presets, &next_layers, &next_prefs));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
     expect_eq(session_unit_system(), map_units_imperial);
     expect_eq(session_default_layers()->len, saved_layers);
     expect_eq(session_map()->default_layers.len, saved_map_layers);
+    expect(rgba_eq(session_highlight_tint(), map_default_highlight_tint));
+    expect_eq(session_gpu_cache_mb(), map_prefs_gpu_cache_def_mb);
 
     session_test_end(&log);
 }
@@ -854,6 +865,8 @@ static void t_session_assets_and_pick(void)
 // suite & main
 // -----------------------------------------------------------------------------
 
+#include "session/entities_test.c"
+
 static const struct test_case session_tests[] = {
     test_case(session_lifecycle_and_tools),
     test_case(session_map_and_levels),
@@ -861,6 +874,10 @@ static const struct test_case session_tests[] = {
     test_case(session_presets_and_cfg_persistence),
     test_case(session_camera_toggles_and_cursor),
     test_case(session_assets_and_pick),
+    test_case(session_selection_and_prune),
+    test_case(session_prefs_and_budget),
+    test_case(session_entity_undo_and_cascade),
+    test_case(session_entity_pick),
 };
 
 int main(int argc, char **argv)

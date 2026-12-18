@@ -102,8 +102,13 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.hint_zoom"     = { label = "Zoom to Cursor",         category = "Viewport", icon = "zoom_in",   kind = "hint", hint = "Ctrl+{mouse_wheel}: Zoom" }
 
 [cmds."editor.select"]
-"select.hint_pick" = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
-"select.hint_move" = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }
+"select.search"     = { label = "Focus Objects Search",        icon = "search", shortcut = "Ctrl+F" }
+"select.select_all" = { label = "Select All Visible",          icon = "select", shortcut = "Ctrl+A" }
+"select.delete"     = { label = "Delete Selection",            icon = "trash",  shortcut = "Delete" }
+"select.cancel"     = { label = "Clear Selection / Exit Edit", icon = "close",  shortcut = "Escape" }
+"select.hint_pick"  = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
+"select.hint_edit"  = { label = "Edit Curve",          kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Nodes · Del: Delete" }
+"select.hint_move"  = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }
 
 [cmds."editor.area"]
 "area.hint_draw" = { label = "Draw Area",   kind = "hint", icon = "polygon",    hint = "{mouse_left} / {mouse_left:Drag}: Draw · {key_shift}: Snap" }
@@ -118,11 +123,11 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "path.hint_finish" = { label = "Finish Path", kind = "hint", icon = "check", hint = "{key_enter} / {mouse_left:2×}: Finish · Esc: Cancel · {mouse_wheel}: Zoom" }
 
 [cmds."editor.wall"]
-"wall.hint_draw"   = { label = "Draw Wall",   kind = "hint", icon = "wall",  hint = "{mouse_left}: Corner · {key_shift}: Snap" }
+"wall.hint_draw"   = { label = "Draw Wall",   kind = "hint", icon = "wall",  hint = "{mouse_left}: Corner · {mouse_left:Drag}: Curve · {key_shift}: Snap" }
 "wall.hint_finish" = { label = "Finish Wall", kind = "hint", icon = "check", hint = "{key_enter} / {mouse_left:2×}: Finish · Esc: Cancel · {mouse_wheel}: Zoom" }
 
 [cmds."editor.portal"]
-"portal.hint_place" = { label = "Place Portal", kind = "hint", icon = "door",   hint = "{mouse_left}: Place on Wall · {mouse_left:Drag}: Width" }
+"portal.hint_place" = { label = "Place Portal", kind = "hint", icon = "door",   hint = "{mouse_left}: Snap to Wall · {mouse_left:Drag}: Width · Alt: Freestanding" }
 "portal.hint_flip"  = { label = "Flip Portal",  kind = "hint", icon = "flip_h", hint = "{mouse_wheel}: Rotate/Variant" }
 
 [cmds."editor.object"]
@@ -147,7 +152,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "pick.hint"   = { label = "Pick Asset",  icon = "assets", kind = "hint", hint = "{mouse_left} / {key_arrows}: Preview · {key_enter} / {mouse_left:2×}: Apply · Esc: Cancel" }
 
 [cmds.scene]
-"scene.search" = { label = "Focus Outliner Search", icon = "search", shortcut = "Ctrl+F" }
+"scene.search" = { label = "Focus Layer Filter", icon = "search", shortcut = "Ctrl+F" }
 
 [cmds.assets]
 "assets.search"    = { label = "Focus Search",      icon = "search",   shortcut = "Ctrl+F" }

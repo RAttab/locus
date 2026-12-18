@@ -39,8 +39,13 @@ void session_set_cfg_path(struct str path);
 
 enum map_unit_system session_unit_system(void);
 const struct map_preset_cfg *session_presets(void);
+const struct map_prefs_cfg *session_prefs(void);
+struct rgba session_highlight_tint(void);
+uint32_t session_gpu_cache_mb(void);
 bool session_upsert_preset(const struct map_preset_def *);
-bool session_apply_prefs(const struct map_preset_cfg *, const map_layer_def_arr *);
+bool session_apply_prefs(
+        const struct map_preset_cfg *, const map_layer_def_arr *,
+        const struct map_prefs_cfg *);
 const map_layer_def_arr *session_default_layers(void);
 
 
@@ -90,8 +95,18 @@ struct map_cell session_cursor_cell(bool *in_canvas_out);
 
 
 // -----------------------------------------------------------------------------
-// assets & live-audition pick
+// selection & assets live-audition pick
 // -----------------------------------------------------------------------------
+
+size_t session_select_count(void);
+const map_id *session_select_ids(void);
+bool session_is_selected(map_id);
+enum map_kind session_select_common_kind(void); // map_kind_nil if 0 or mixed
+void session_select_clear(void);
+void session_select_set(const map_id *ids, size_t len);
+void session_select_add(map_id id);
+void session_select_toggle(map_id id);
+void session_select_prune(void);
 
 struct assets_db *session_assets_db(void);
 void session_set_assets_db(struct assets_db *owned);
@@ -102,16 +117,23 @@ enum asset_kind session_assets_default_kind(void);
 asset_id session_selected_asset(void);
 void session_set_selected_asset(asset_id);
 
+enum session_pick_kind session_pick_kind(void);
+uint64_t session_pick_gen(void);
 bool session_pick_begin_level_bg(map_id level_id);
+bool session_pick_begin_entities(const map_id *ids, size_t len, enum asset_kind kind);
 bool session_pick_preview_asset(asset_id);
 void session_pick_set_level_bg_props(double scale, struct rgba tint);
 bool session_pick_apply(void);
 void session_pick_cancel(void);
 map_id session_picking_level_bg(void);
+bool session_picking_entity(map_id entity_id);
+bool session_pick_preview(struct session_pick_preview *out);
 bool session_pick_level_bg_preview(map_id level_id, struct session_pick_preview *out);
+bool session_pick_entity_asset(map_id entity_id, struct map_asset_ref *out);
 bool session_pick_active(void);
 struct str session_pick_target_label(void);
 bool session_pick_can_apply(void);
+bool session_resolve_wall_end(asset_id wall_aid, struct map_asset_ref *out);
 
 
 // -----------------------------------------------------------------------------
@@ -150,3 +172,34 @@ bool session_set_layer_printable(map_id layer_id, bool printable);
 
 bool session_set_active_level(map_id level_id);
 bool session_set_active_layer(map_id layer_id);
+
+
+// -----------------------------------------------------------------------------
+// entity mutators
+// -----------------------------------------------------------------------------
+
+[[nodiscard]] map_id session_add_path(map_id layer_id, const struct map_path *);
+[[nodiscard]] map_id session_add_wall(map_id layer_id, const struct map_wall *);
+[[nodiscard]] map_id session_add_portal(map_id layer_id, const struct map_portal *);
+
+[[nodiscard]] bool session_set_entity_curve(
+        map_id id, const struct map_curve *, struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_curve_insert_vert(
+        map_id id, uint32_t seg_ix, double seg_t, size_t *out_vert_ix);
+[[nodiscard]] bool session_curve_del_vert(map_id id, size_t vert_ix);
+
+[[nodiscard]] bool session_set_paths_props(
+        const map_id *ids, size_t len, const struct map_path *vals,
+        struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_set_walls_props(
+        const map_id *ids, size_t len, const struct map_wall *vals,
+        struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_set_portals_props(
+        const map_id *ids, size_t len, const struct map_portal *vals,
+        struct str label, uint64_t coalesce_key);
+
+[[nodiscard]] bool session_move_entities(
+        const map_id *ids, size_t len, double dx, double dy, uint64_t coalesce_key);
+[[nodiscard]] bool session_set_entities_layer(
+        const map_id *ids, size_t len, map_id layer_id);
+[[nodiscard]] bool session_del_entities(const map_id *ids, size_t len);

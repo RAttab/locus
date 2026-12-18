@@ -20,12 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[neon]` Selection, prefs, generalized pick & entity undo (`session`, `panels`, `chrome`)**:
-  - Add `session` selection API + prune, `map_prefs_cfg` (`highlight_tint` +
-    `gpu_cache_mb` synced live to `assets_db_set_canvas_budget()`) +
-    `Preferences → General` controls, cascade/batch entity undo mutators,
-    generalized `session_pick` + `chrome/workspace.c` / `panels/assets` updates,
-    and `cmds.toml` additions + tests.
 - **`[neon]` `ui_tree` thumb/multi-select & shared `editor/curve_edit` + `editor/render` (`ui`, `editor`)**:
   - Extend `ui_tree` for `16×16` thumbnails & multi-select; separate short
     right-click from drag-pan in `editor/canvas.c`; implement

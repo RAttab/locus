@@ -59,6 +59,14 @@ enum session_assets_ctx : uint8_t
     session_assets_ctx_len,
 };
 
+enum session_pick_kind : uint8_t
+{
+    session_pick_nil = 0,
+    session_pick_level_bg,
+    session_pick_entity,
+};
+static_assert(sizeof(enum session_pick_kind) == 1);
+
 struct session_tool_info
 {
     enum session_assets_ctx assets_ctx;

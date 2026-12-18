@@ -9,6 +9,10 @@
 #include "assets/assets.h"
 
 #include "session/session.c"
+#include "session/select.c"
 #include "session/assets.c"
 #include "session/hist.c"
 #include "session/hist_layers.c"
+#include "session/hist_entities.c"
+#include "session/hist_props.c"
+#include "session/hist_batch.c"

@@ -15,13 +15,17 @@ dependencies (`test/session` links against `OBJECTS_NO_UI`).
 
 | File | Role |
 | :--- | :--- |
-| [`session.h`](session.h), [`session.c`](session.c) | Umbrella header and unity TU `#include`-ing `session/session.c`, `session/assets.c`, `session/hist.c`, and `session/hist_layers.c` (plus `assets/{cfg,index,assets}.h` privately in `session.c`). |
-| [`session/types.h`](session/types.h) | `enum session_tool` (`select..light`), `enum session_topic` bitmask (`map_meta`, `levels`, `layers`, `entities`, `history`, `tool`, `selection`, `assets`, `catalog`, `pick`, `viewport`, `cursor`, `presets`), `enum session_assets_ctx`, `struct session_tool_info`, `struct session_opts`, and `struct session_pick_preview`. |
+| [`session.h`](session.h), [`session.c`](session.c) | Umbrella header and unity TU `#include`-ing `session/session.c`, `session/select.c`, `session/assets.c`, `session/hist.c`, `session/hist_layers.c`, `session/hist_entities.c`, `session/hist_props.c`, and `session/hist_batch.c` (plus `assets/{cfg,index,assets}.h` privately in `session.c`). |
+| [`session/types.h`](session/types.h) | `enum session_tool` (`select..light`), `enum session_topic` bitmask (`map_meta`, `levels`, `layers`, `entities`, `history`, `tool`, `selection`, `assets`, `catalog`, `pick`, `viewport`, `cursor`, `presets`), `enum session_assets_ctx`, `enum session_pick_kind`, `struct session_tool_info`, `struct session_opts`, and `struct session_pick_preview`. |
 | [`session/session.h`](session/session.h) | Public `session_*` API and camera zoom constants (`session_base_px_per_cell = 64.0`, `default = 48.0`, `min = 4.0`, `max = 512.0`). |
-| [`session/session.c`](session/session.c) | Singleton lifecycle (`session_init()`/`close()`/`initialized()`), `session_emit()` topic fanout, unified `session_tool_info()` table, document reset, `~/.locus/locus.cfg` presets/default-layers load & save (`session_set_cfg_path()`, `session_upsert_preset()`, `session_apply_prefs()`), viewport toggles, numeric camera (`zoom_step()`, `zoom_fit()`, `screen_to_world()`, `world_to_screen()`), and cursor tracking. |
-| [`session/assets.c`](session/assets.c) | Owns `struct assets_db *`, `session_tick()` (`assets_db_poll()` + `assets_db_gen()` change detection), `session_set_assets_db()`, `assets_ctx` / `default_kind` / `selected_asset`, and live-audition level background picking (`session_pick_begin_level_bg()`, `preview_asset()`, `set_level_bg_props()`, `apply()`, `cancel()`, `level_bg_preview()`). |
+| [`session/session.c`](session/session.c) | Singleton lifecycle (`session_init()`/`close()`/`initialized()`), `session_emit()` topic fanout, unified `session_tool_info()` table, document reset, `~/.locus/locus.cfg` presets/default-layers/`(prefs ...)` load & save (`session_set_cfg_path()`, `session_upsert_preset()`, `session_apply_prefs()`, `session_prefs()`, `session_highlight_tint()`, `session_gpu_cache_mb()` synced to `assets_db_set_canvas_budget()`), viewport toggles, numeric camera (`zoom_step()`, `zoom_fit()`, `screen_to_world()`, `world_to_screen()`), and cursor tracking. |
+| [`session/select.c`](session/select.c) | Pure headless active-level entity selection (`session_select_{count,ids,is_selected,common_kind,clear,set,add,toggle,prune}()`), deduplicating and auto-pruning across deletions/undo/level switches. |
+| [`session/assets.c`](session/assets.c) | Owns `struct assets_db *`, `session_tick()` (`assets_db_poll()` + `assets_db_gen()` change detection), `session_set_assets_db()`, `assets_ctx` / `default_kind` / `selected_asset`, `session_resolve_wall_end()`, and generalized live-audition picking (`session_pick_begin_level_bg()`, `session_pick_begin_entities()`, `preview_asset()`, `set_level_bg_props()`, `apply()`, `cancel()`, `session_pick_preview()`, `level_bg_preview()`, `entity_asset()`). |
 | [`session/hist.c`](session/hist.c) | History navigation (`session_undo()`, `redo()`, `jump_hist()`, bookmarks, `coalesce_break()`) and history-backed map/grid/resize/level mutators (`session_set_map_name()`, `set_grid_props()`, `resize_map()`, `add/del/move/rename_level()`, `set_level_bg()`, `set_active_level()`). |
-| [`session/hist_layers.c`](session/hist_layers.c) | History-backed layer CRUD & property mutators (`session_add/del/move/rename_layer()`, `set_layer_slot()`, `set_layer_height()`, `set_layer_visible/locked/printable()`, `set_active_layer()`). |
+| [`session/hist_layers.c`](session/hist_layers.c) | History-backed layer CRUD & property mutators (`session_add/del/move/rename_layer()`, `set_layer_slot()`, `set_layer_height()`, `set_layer_visible/locked/printable()`, `set_active_layer()`), snapshotting and restoring layer entities on `session_del_layer()` + undo. |
+| [`session/hist_entities.c`](session/hist_entities.c) | History-backed entity creation (`session_add_{path,wall,portal}()`) and curve editing (`session_set_entity_curve()`, `session_curve_{insert,del}_vert()` with hosted portal remapping). |
+| [`session/hist_props.c`](session/hist_props.c) | Coalescing batch property mutators (`session_set_{paths,walls,portals}_props()`, including portal host re-anchoring). |
+| [`session/hist_batch.c`](session/hist_batch.c) | Batch `session_move_entities()` (coalesced, skipping hosted portals for bit-exact undo), `session_set_entities_layer()`, and cascade `session_del_entities()` (wall-before-portals restore). |
 
 ## Topics & Contracts
 
@@ -32,10 +36,11 @@ dependencies (`test/session` links against `OBJECTS_NO_UI`).
   `session_emit()`, bumping internal `map`/`hist`/`view` counters and invoking
   `on_change(topics, ctx)`. `session_set_cursor()` emits only
   `session_topic_cursor` when coordinates or `in_canvas` change.
-- **Single-undo live audition**: `session_pick_begin_level_bg()` captures the
-  level's current floor into an isolated draft (`bg_pick`) and switches
-  `assets_ctx` to `session_assets_ctx_level_bg`. Draft asset previews and scale/tint adjustments
-  emit `session_topic_pick` without touching `map` or `hist_tree`;
-  `session_pick_apply()` commits floor + scale + tint as one `Level Background`
-  history entry, and `session_pick_cancel()` / level switches / tool switches
+- **Single-undo live audition**: `session_pick_begin_level_bg()` and
+  `session_pick_begin_entities()` capture target state into an isolated draft
+  (`pick`) and switch `assets_ctx` to the target kind. Draft asset previews and
+  scale/tint adjustments emit `session_topic_pick` without touching `map` or
+  `hist_tree`; `session_pick_apply()` commits as one history entry (including
+  automatic `asset_link_wall_end` resolution for walls), and
+  `session_pick_cancel()` / target removal / level switches / tool switches
   revert cleanly.

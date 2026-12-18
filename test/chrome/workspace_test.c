@@ -507,7 +507,7 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     engine_step();
 
     expect_eq(session_assets_ctx(), session_assets_ctx_wall);
-    expect_eq(grid->count, 2U); // stone_wall & stone_wall_end
+    expect_eq(grid->count, 1U); // stone_wall (stone_wall_end hidden)
     expect_eq(chrome_elem_rect(chrome_view_assets, str_lit("panel")).w, ap_resized.w);
 
     // Switch to Select -> Assets auto-hides; back to Area -> restores width & filters!
@@ -565,6 +565,42 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect_eq(session_picking_level_bg(), map_id_nil);
     expect_str_eq(strbuf_cstr(&map_level_c(m, lvl1)->bg.asset.uri),
             "fs:default/textures/terrain/cobble_floor.png");
+
+    // Generalized entity pick opens Assets in wall context, applies in 1 undo step, and restores.
+    chrome_workspace_set_tool(session_tool_select, false);
+    chrome_workspace_toggle_assets();
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+    struct map_wall w_src = map_wall_default();
+    map_curve_push(&w_src.curve, make_pt(1.0, 1.0));
+    map_curve_push(&w_src.curve, make_pt(5.0, 1.0));
+    map_id wid = session_add_wall(map_level_c(m, lvl1)->active_layer, &w_src);
+    map_wall_free(&w_src);
+    require(expect_ne(wid, map_id_nil));
+
+    chrome_workspace_begin_entity_pick(&wid, 1, asset_kind_wall);
+    engine_step();
+    expect(session_pick_active());
+    expect(session_picking_entity(wid));
+    expect(ui_scope_is_active(chrome_scope_editor_pick));
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+    expect_eq(session_assets_ctx(), session_assets_ctx_wall);
+    expect_str_eq(session_pick_target_label().str, "Wall");
+    expect_eq(grid->count, 1U);
+
+    struct rect wtile0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect_gt(wtile0.w, 0));
+    ev_inject_mouse(make_pos(wtile0.x + wtile0.w / 2, wtile0.y + wtile0.h / 2), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    ev_inject_button_clicks(ev_button_left, ev_state_up, ev_mods_nil, 2);
+    engine_step();
+    expect(!session_pick_active());
+    expect(!ui_scope_is_active(chrome_scope_editor_pick));
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->asset.uri),
+            "fs:default/textures/walls/stone_wall.png");
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->end_cap.uri),
+            "fs:default/textures/walls/stone_wall_end.png");
 
     // Switching tools resets Assets selection & scroll, and 'F' never mutates an off-context asset.
     chrome_workspace_set_tool(session_tool_wall, false);

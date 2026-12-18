@@ -211,7 +211,7 @@ static void panels_assets_refresh(struct panels_assets *ax)
 static void panels_assets_pick_reset(struct panels_assets *ax)
 {
     ax->pick.active = false;
-    ax->pick.level_id = map_id_nil;
+    ax->pick.gen = 0;
     ax->pick.initial_asset = asset_id_nil;
     if (ax->ui.panel) {
         ax->ui.panel->s = &ui_st.panel.docked;
@@ -253,18 +253,18 @@ static bool panels_assets_sync_ctx(struct panels_assets *ax)
 
 static void panels_assets_sync_pick(struct panels_assets *ax)
 {
-    map_id lvl_id = session_picking_level_bg();
-    if (!lvl_id) {
+    if (!session_pick_active()) {
         if (ax->pick.active) panels_assets_pick_reset(ax);
         return;
     }
 
     struct session_pick_preview prev = {0};
-    (void) session_pick_level_bg_preview(lvl_id, &prev);
+    (void) session_pick_preview(&prev);
+    uint64_t gen = session_pick_gen();
 
-    if (!ax->pick.active || ax->pick.level_id != lvl_id) {
+    if (!ax->pick.active || ax->pick.gen != gen) {
         ax->pick.active = true;
-        ax->pick.level_id = lvl_id;
+        ax->pick.gen = gen;
         ax->pick.initial_asset = prev.asset_id;
 
         strbuf_set(ui_set(&ax->ui.pick_target), session_pick_target_label());

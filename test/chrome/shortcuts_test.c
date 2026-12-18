@@ -316,7 +316,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
 
     // All tab lists all built-in commands with correct formatting.
     expect_eq(table->rows.len, (size_t) (chrome_cmd_builtin_len - 1));
-    expect_str_eq(ui_str_str(&summary->str).str, "91 shortcuts");
+    expect_str_eq(ui_str_str(&summary->str).str, "96 shortcuts");
     expect_eq(summary->s, &ui_st.label.muted);
 
     const struct ui_table_row *r_torch = shortcuts_find_row(table, chrome_cmd_light_move_torch);
@@ -329,10 +329,10 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_str_eq(strbuf_cstr(&r_fwd->cells[1]), "Showcase");
     expect_str_eq(strbuf_cstr(&r_fwd->cells[3]), "\xe2\x80\x94");
 
-    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 57).
+    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 62).
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 57U);
-    expect_str_eq(ui_str_str(&summary->str).str, "57 shortcuts");
+    expect_eq(table->rows.len, 62U);
+    expect_str_eq(ui_str_str(&summary->str).str, "62 shortcuts");
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_view_light));
@@ -367,7 +367,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     chrome_show(chrome_view_shortcuts);
     expect(chrome_shortcuts_is_open());
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 57U);
+    expect_eq(table->rows.len, 62U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     chrome_hide(chrome_view_shortcuts);
@@ -380,7 +380,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
             "(click left (pos shortcuts.tab_active))\n";
     expect(chrome_script_run_mem("show_sc", script_show_sc, sizeof(script_show_sc) - 1, 0));
     expect(chrome_shortcuts_is_open());
-    expect_eq(table->rows.len, 57U);
+    expect_eq(table->rows.len, 62U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     static constexpr char script_hide_sc[] = "(chrome.hide shortcuts)\n(frame)\n";
@@ -459,23 +459,23 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
     require_not_null(r_sc);
     expect_eq(r_sc->icon, icon_warn);
 
-    // Conflicts tab shows conflicting commands plus the built-in G shadow pair
-    // (editor.toggle_grid vs showcase.snap).
+    // Conflicts tab shows conflicting commands plus the built-in cross-scope shadow groups
+    // (G: editor.toggle_grid/showcase.snap; Ctrl+F: select/scene/assets.search; Delete: select/showcase.delete).
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_conflicts");
-    expect_eq(table->rows.len, 4U);
+    expect_eq(table->rows.len, 9U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_file_save));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_view_showcase));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_editor_toggle_grid));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_snap));
     expect_null(shortcuts_find_row(table, chrome_cmd_view_light));
-    expect_str_eq(ui_str_str(&summary->str).str, "4 shortcuts \xc2\xb7 1 conflict");
+    expect_str_eq(ui_str_str(&summary->str).str, "9 shortcuts \xc2\xb7 1 conflict");
 
     // Live gen bump updates the open modal on next frame without reopening.
     ui_cmd_reset_binding(chrome_cmd_view_showcase);
     engine_step();
-    expect_eq(table->rows.len, 2U);
+    expect_eq(table->rows.len, 7U);
     expect_eq(summary->s, &ui_st.label.muted);
-    expect_str_eq(ui_str_str(&summary->str).str, "2 shortcuts");
+    expect_str_eq(ui_str_str(&summary->str).str, "7 shortcuts");
 
     chrome_hide(chrome_view_shortcuts);
     expect(!chrome_shortcuts_is_open());

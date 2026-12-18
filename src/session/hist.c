@@ -8,13 +8,28 @@
 // shared helpers
 // -----------------------------------------------------------------------------
 
+static bool session_pick_targets_valid(void)
+{
+    if (sess.assets.pick.kind == session_pick_nil) return true;
+    if (sess.assets.pick.kind == session_pick_level_bg) {
+        return map_level_c(sess.map, sess.assets.pick.level_id) != nullptr
+            && sess.map->active_level == sess.assets.pick.level_id;
+    }
+    if (sess.map->active_level != sess.assets.pick.level_id) return false;
+    for (size_t i = 0; i < sess.assets.pick.entity_ids.len; ++i) {
+        if (!session_entity_on_active_level(sess.assets.pick.entity_ids.v[i]))
+            return false;
+    }
+    return true;
+}
+
 static void session_post_hist(uint32_t topics)
 {
     assert(map_validate(sess.map));
-    if (sess.assets.bg_pick.level_id &&
-        (!map_level_c(sess.map, sess.assets.bg_pick.level_id) ||
-         sess.map->active_level != sess.assets.bg_pick.level_id))
-    {
+    if (session_prune_selection_internal())
+        topics |= session_topic_selection;
+
+    if (!session_pick_targets_valid()) {
         session_pick_clear();
         session_restore_tool_assets_ctx();
         topics |= session_topic_pick | session_topic_assets;
@@ -522,7 +537,9 @@ bool session_set_active_level(map_id level_id)
     if (!map_set_active_level(sess.map, level_id)) return false;
 
     uint32_t topics = session_topic_levels | session_topic_layers;
-    if (sess.assets.bg_pick.level_id) {
+    if (session_prune_selection_internal())
+        topics |= session_topic_selection;
+    if (sess.assets.pick.kind != session_pick_nil) {
         session_pick_clear();
         session_restore_tool_assets_ctx();
         topics |= session_topic_pick | session_topic_assets;
