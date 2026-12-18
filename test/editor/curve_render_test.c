@@ -505,10 +505,13 @@ static void t_editor_render_entities_and_highlight(void)
     locus_cleanup(image_buf_free) struct image_buf png = image_encode(
             &blk, (struct image_opts) { .format = image_format_png, .lossless = true });
     require(png.data);
+    char plain_png[PATH_MAX] = {0};
+    test_join_path(plain_png, sizeof(plain_png), dir_w, "plain_wall.png");
     test_write_file(test_loc_here(), path_png, png.data, png.len);
     test_write_file(test_loc_here(), wall_png, png.data, png.len);
     test_write_file(test_loc_here(), end_png,  png.data, png.len);
     test_write_file(test_loc_here(), door_png, png.data, png.len);
+    test_write_file(test_loc_here(), plain_png, png.data, png.len);
 
     editor_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(800, 600),
@@ -671,6 +674,52 @@ static void t_editor_render_entities_and_highlight(void)
     expect_lt(image_at(&img_hi_sel, (uint32_t) pos_a.x, (uint32_t) pos_a.y)->b, 15);
     expect_lt(image_at(&img_hi_sel, (uint32_t) pos_b.x, (uint32_t) pos_b.y)->b, 15);
     expect_gt(image_at(&img_hi_sel, (uint32_t) pos_c.x, (uint32_t) pos_c.y)->b, 50);
+
+    // 4. Grid-snapped single clicks offset > 4px from grid intersections must NOT
+    //    pull spurious cubic Bezier handles (all segments stay map_seg_line).
+    session_set_snap(true);
+    session_set_highlight_active(false);
+    session_select_clear();
+    chrome_workspace_set_tool(session_tool_wall, false);
+    engine_step();
+    struct pos g0 = editor_world_to_screen(make_pt(3.0, 3.0));
+    struct pos g1 = editor_world_to_screen(make_pt(3.0, 5.0));
+    struct pos g2 = editor_world_to_screen(make_pt(5.0, 5.0));
+    editor_curve_click_at(make_pos(g0.x + 8, g0.y + 8), 1);
+    editor_curve_click_at(make_pos(g1.x + 8, g1.y - 8), 1);
+    editor_curve_click_at(make_pos(g2.x - 8, g2.y - 8), 1);
+    editor_test_press_key(ev_key_return, ev_mods_nil);
+    const struct map_level *lvl_after = map_active_level_c(m);
+    require(expect_ge(lvl_after->walls.len, 2U));
+    const struct map_wall *snapped_w = &lvl_after->walls.v[lvl_after->walls.len - 1U];
+    require(expect_eq(map_curve_seg_count(&snapped_w->curve), 2U));
+    expect_eq(snapped_w->curve.segs.v[0].kind, map_seg_line);
+    expect_eq(snapped_w->curve.segs.v[1].kind, map_seg_line);
+    expect(!snapped_w->curve.pts.v[0].smooth);
+    expect(!snapped_w->curve.pts.v[1].smooth);
+    expect(!snapped_w->curve.pts.v[2].smooth);
+    chrome_workspace_set_tool(session_tool_select, false);
+
+    // 5. Previewing an unlinked wall asset during live-audition pick clears stale
+    //    end_cap rather than leaving the old wall's end_cap pixels rendered.
+    asset_id unlinked_wall = assets_uri_id(str_lit("fs:default/textures/walls/plain_wall.png"));
+    struct map_wall *wb_mut = map_wall_get(m, wid_b);
+    require_not_null(wb_mut);
+    expect_ne(wb_mut->end_cap.asset_id, asset_id_nil);
+    require(session_pick_begin_entities(&wid_b, 1, asset_kind_wall));
+    expect(session_pick_preview_asset(unlinked_wall));
+    engine_step();
+    locus_cleanup(image_free) struct image img_pick_nocap = engine_capture();
+    // Cap pixel at (1.9, 6.0) was black (b < 15) when wb's black cap rendered;
+    // with stale cap suppressed, canvas background shows through cleanly.
+    struct rgba bg_px = *image_at(&img_pick_nocap,
+            (uint32_t) editor_world_to_screen(make_pt(1.9, 5.2)).x,
+            (uint32_t) editor_world_to_screen(make_pt(1.9, 5.2)).y);
+    struct rgba cap_px = *image_at(&img_pick_nocap, (uint32_t) pos_cap.x, (uint32_t) pos_cap.y);
+    expect_le(abs((int) cap_px.r - (int) bg_px.r), 8);
+    expect_le(abs((int) cap_px.g - (int) bg_px.g), 8);
+    expect_le(abs((int) cap_px.b - (int) bg_px.b), 8);
+    session_pick_cancel();
 
     // Preview helpers smoke under headless GL.
     struct map_path pv_p = map_path_default();

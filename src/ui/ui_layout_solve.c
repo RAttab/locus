@@ -508,18 +508,19 @@ static struct rect ui_grid_cell_item_rect(
         struct rect cell,
         struct ui_len col_len)
 {
-    enum ui_align align = (cn->box.align != ui_align_start) ? cn->box.align : grid->box.align;
+    enum ui_align align_y = (cn->box.align != ui_align_start) ? cn->box.align : grid->box.align;
+    enum ui_align align_x = (cn->box.align != ui_align_start) ? cn->box.align : ui_align_start;
     struct ui_len lw = cn->box.w;
     struct ui_len lh = cn->box.h;
 
-    unit fit_w = (col_len.kind != ui_len_grow && align != ui_align_stretch && cn->kind == ui_node_item)
+    unit fit_w = (col_len.kind != ui_len_grow && align_x != ui_align_stretch && cn->kind == ui_node_item)
         ? locus_min(cn->out.measured.w, cell.w) : cell.w;
-    unit fit_h = (align != ui_align_stretch) ? locus_min(cn->out.measured.h, cell.h) : cell.h;
+    unit fit_h = (align_y != ui_align_stretch) ? locus_min(cn->out.measured.h, cell.h) : cell.h;
 
     unit w = ui_len_resolve_axis(lw, cell.w, fit_w, cell.w);
     unit h = ui_len_resolve_axis(lh, cell.h, fit_h, cell.h);
-    unit x = ui_align_pos(cell.x, cell.w, w, align);
-    unit y = ui_align_pos(cell.y, cell.h, h, align);
+    unit x = ui_align_pos(cell.x, cell.w, w, align_x);
+    unit y = ui_align_pos(cell.y, cell.h, h, align_y);
     return make_rect(x, y, w, h);
 }
 

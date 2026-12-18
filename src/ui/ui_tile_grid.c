@@ -686,6 +686,13 @@ void ui_tile_grid_render(struct ui_tile_grid *grid)
     }
 
     ui_scroll_render(&grid->scroll);
-    ui_widget_render_focus(layer_base + 4, grid, s->radius);
+    if (ui_widget_active(&grid->w) && ui_focus_element() == &grid->w) {
+        struct rgba focus = rgba_is_nil(s->border_focus) ? ui_st.border.focus : s->border_focus;
+        render_rect(layer_base + 4, grid->w.r, (struct render_rect_opts) {
+            .stroke = focus,
+            .stroke_width = 1.0f,
+            .radius = s->radius,
+        });
+    }
     render_layer_pop();
 }

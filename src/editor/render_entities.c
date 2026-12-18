@@ -412,9 +412,9 @@ static void editor_render_wall_item(
     editor_resolve_entity_asset(wall->id, &wall->asset, &pick_ref, &eff_ref);
 
     const struct map_asset_ref *eff_cap = &wall->end_cap;
-    if (eff_ref == &pick_ref && pick_ref.asset_id) {
-        if (session_resolve_wall_end(pick_ref.asset_id, &pick_cap))
-            eff_cap = &pick_cap;
+    if (eff_ref == &pick_ref && pick_ref.asset_id != wall->asset.asset_id) {
+        if (pick_ref.asset_id) (void) session_resolve_wall_end(pick_ref.asset_id, &pick_cap);
+        eff_cap = &pick_cap;
     }
 
     locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};

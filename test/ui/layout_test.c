@@ -1554,6 +1554,7 @@ static void t_layout_owned_leaves_form_and_field(void)
     expect(p->layout.nodes.v[lbl_node].owned);
     const struct ui_label *flbl = (const struct ui_label *) p->layout.nodes.v[lbl_node].ref.widget;
     expect_eq(flbl->s, &ui_st.label.small);
+    expect_eq(flbl->w.x, p->content.x);
 
     // Vertical rule stretched to row height (24).
     ui_node ok_row = p->layout.nodes.v[ok.w.node].tree.parent;

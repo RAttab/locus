@@ -139,7 +139,7 @@ struct ui_tile_grid_style
     struct dim pad;
     float radius, border_w;
     struct font_spec font;
-    struct rgba bg, border;
+    struct rgba bg, border, border_focus;
     struct rgba tile_bg, tile_hover, tile_sel, tile_border, tile_sel_border;
     struct rgba checker_a, checker_b;
     struct rgba label_fg, placeholder_fg, badge_bg, progress_fg;

@@ -153,6 +153,8 @@ void editor_curve_start_draw(
     editor_curve_clear(ce);
     ce->mode = editor_curve_draw;
     ce->pulling = pull;
+    ce->pull_moved = false;
+    ce->drag_start_px = ev_mouse_pos();
     ce->cursor_world = start_world;
     ce->last_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
     map_curve_push(&ce->draft, start_world);
@@ -180,13 +182,19 @@ bool editor_curve_bind_entity(struct editor_curve_edit *ce, map_id id)
 // -----------------------------------------------------------------------------
 
 static void editor_curve_draw_pull(
-        struct editor_curve_edit *ce, struct pt raw_world, double ppc)
+        struct editor_curve_edit *ce, struct pos mp, struct pt raw_world, double ppc)
 {
+    if (!ce->pull_moved) {
+        double dx = (double) (mp.x - ce->drag_start_px.x);
+        double dy = (double) (mp.y - ce->drag_start_px.y);
+        if (hypot(dx, dy) > 4.0) ce->pull_moved = true;
+    }
+
     size_t last = ce->draft.pts.len - 1;
     struct pt p = ce->draft.pts.v[last].pos;
     struct pt d = pt_sub(raw_world, p);
 
-    if (pt_len(d) * ppc > 4.0) {
+    if (ce->pull_moved && pt_len(d) * ppc > 4.0) {
         ce->next_c1 = pt_add(p, d);
         ce->has_next_c1 = true;
         ce->draft.pts.v[last].smooth = true;
@@ -201,7 +209,10 @@ static void editor_curve_draw_pull(
         }
     }
 
-    if (editor_left_released()) ce->pulling = false;
+    if (editor_left_released()) {
+        ce->pulling = false;
+        ce->pull_moved = false;
+    }
 }
 
 static bool editor_curve_draw_keys(
@@ -281,6 +292,8 @@ static void editor_curve_draw_click(
             editor_curve_reflatten(ce);
         }
         ce->pulling = true;
+        ce->pull_moved = false;
+        ce->drag_start_px = ev_mouse_pos();
         return;
     }
 }
@@ -316,7 +329,7 @@ static void editor_curve_draw_event(
     }
 
     if (ce->pulling) {
-        editor_curve_draw_pull(ce, raw_world, ppc);
+        editor_curve_draw_pull(ce, mp, raw_world, ppc);
         return;
     }
     if (in_area && !ui_capture_any())

@@ -198,7 +198,7 @@ static void ui_button_render_badge(
     unit by = btn->w.y + btn->w.h - bd.h + 1;
     struct rgba fg = btn->w.disabled
         ? ui_st.fg.disabled
-        : (active_checked ? ui_st.accent.fg : ui_st.primary.bg);
+        : (active_checked ? ui_st.accent.fg : ui_st.fg.muted);
     render_clip_push(btn->w.r);
     render_text(layer, font, make_pos(bx, by), badge, (struct render_text_opts) { .fg = fg });
     render_clip_pop();

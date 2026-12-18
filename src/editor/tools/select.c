@@ -811,11 +811,9 @@ static void select_tool_build(void *ctx, struct ui_layout_tree *tree, struct ui_
             ui_form(44, .gap_y = ui_gap_xs) { ui_field("Layer", &st->ui.insp_layer); }
             ui_col(.w = ui_grow(1), .gap = ui_gap_xs, .hidden = true, .handle = &st->node_insp_mixed) {
                 ui_text("Narrow selection", .variant = ui_label_caption);
-                ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                    ui_item(&st->ui.chip_paths);
-                    ui_item(&st->ui.chip_walls);
-                    ui_item(&st->ui.chip_portals);
-                }
+                ui_item(&st->ui.chip_paths, .w = ui_grow(1));
+                ui_item(&st->ui.chip_walls, .w = ui_grow(1));
+                ui_item(&st->ui.chip_portals, .w = ui_grow(1));
             }
             ui_rule();
         }

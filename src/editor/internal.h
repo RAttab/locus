@@ -130,6 +130,7 @@ struct editor_curve_edit
     struct map_curve_flat flat;
 
     bool pulling;
+    bool pull_moved;
     bool has_next_c1;
     struct pt next_c1;
     struct pt cursor_world;

@@ -735,6 +735,27 @@ static void t_path_extrude_ubend(void)
             .tol = 0.25,
         }, false, true);
     }
+
+    // Short-chord miter corner where outer miter would reverse adjacent outer rail:
+    // falls back to bevel cleanly with non-negative orientation and positive area.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(4.0, 0.0));
+        path_push(&p, make_pt(7.0, 4.0));
+        path_push(&p, make_pt(14.0, 6.0));
+
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 16.0,
+            .tol = 0.25,
+            .join = path_join_miter,
+            .start = { .style = path_end_triangle, .len = 6.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        path_check_nonneg_orient(test_loc_here(), &mesh);
+        expect_gt(path_signed_area(&mesh), 0.0);
+    }
 }
 
 static void t_path_extrude_budget_rollback(void)

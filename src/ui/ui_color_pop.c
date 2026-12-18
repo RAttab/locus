@@ -445,7 +445,6 @@ static void ui_color_pop_render(void *)
     struct pos ret = make_pos(
             lo.sv.x + (unit) lround((double) c->hsv.s * (double) lo.sv.w),
             lo.sv.y + (unit) lround((1.0 - (double) c->hsv.v) * (double) lo.sv.h));
-    render_clip_push(lo.sv);
     render_circle(layer_bg + 3, ret, 5.5, (struct render_circle_opts) {
         .stroke = s->reticle_outer,
         .stroke_width = 1.5f,
@@ -454,7 +453,6 @@ static void ui_color_pop_render(void *)
         .stroke = s->reticle_inner,
         .stroke_width = 1.5f,
     });
-    render_clip_pop();
 
     ui_color_build_hue_mesh(&ui_color_pop.mesh, lo.hue);
     ui_color_render_bar(layer_bg, s, lo.hue, (double) c->hsv.h, false);

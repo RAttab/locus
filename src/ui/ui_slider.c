@@ -417,9 +417,10 @@ static void ui_slider_render_fill(
                 .fill = fill,
                 .radius = sl->s->radius,
             });
-    if (!sl->w.disabled && fill_w > 1 && fill_w < sl->w.w && sl->w.h > 2) {
+    if (!sl->w.disabled && fill_w > 1 && sl->w.h > 4) {
         render_rect(layer_edge,
-                make_rect(sl->w.x + fill_w - 1, sl->w.y + 1, 1, sl->w.h - 2),
+                make_rect(sl->w.x + 1, sl->w.y + sl->w.h - 2,
+                        locus_min(fill_w, sl->w.w - 2), 2),
                 (struct render_rect_opts) { .fill = sl->s->fill_edge });
     }
     render_clip_pop();

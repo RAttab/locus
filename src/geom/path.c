@@ -501,6 +501,13 @@ static bool path_join_valid_outer_miter(
     struct pt actual = pt_sub(m_out, p);
     if (pt_dot(actual, prev->dir) < 0.0 || pt_dot(actual, next->dir) > 0.0)
         return false;
+    // Prevent outer-rail reversal/bowtie spikes when adjacent chords are shorter
+    // than the miter projection.
+    struct pt prev_start_out = left_outer ? prev->start_l : prev->start_r;
+    struct pt next_end_out = left_outer ? next->end_l : next->end_r;
+    if (pt_dot(pt_sub(m_out, prev_start_out), prev->dir) < 0.0 ||
+        pt_dot(pt_sub(next_end_out, m_out), next->dir) < 0.0)
+        return false;
     return path_pt_on_side(prev, m_out, p, !left_outer) &&
            path_pt_on_side(next, m_out, p, !left_outer);
 }

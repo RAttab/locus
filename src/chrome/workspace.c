@@ -72,8 +72,9 @@ static void chrome_workspace_sync_scopes(void)
     if (chrome_slot(chrome_slot_back) != chrome_view_editor || !ui_scope_is_active(chrome_scope_editor))
         return;
 
-    ui_scope_set_mode(chrome_workspace_tools[session_tool()].scope);
-    if (session_ruler()) ui_scope_push(chrome_scope_editor_ruler);
+    ui_scope_set_mode(session_ruler()
+            ? chrome_scope_editor_ruler
+            : chrome_workspace_tools[session_tool()].scope);
     if (session_pick_active()) ui_scope_push(chrome_scope_editor_pick);
 }
 
