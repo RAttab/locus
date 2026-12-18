@@ -25,4 +25,11 @@ static_assert(sizeof(enum status_type) == 1);
 struct chrome_opts
 {
     bool user_cfg;
+    struct str assets_dir; // Optional isolated assets root (skips ~/.locus assets/cache)
+};
+
+struct chrome_script_opts
+{
+    uint32_t default_dpi;
+    struct str shot_dir; // Optional base directory for relative (shot ...) paths
 };

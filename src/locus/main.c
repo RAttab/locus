@@ -19,6 +19,8 @@ enum cli_opt : int
     cli_opt_no_msaa = 256,
     cli_opt_dpi,
     cli_opt_software,
+    cli_opt_assets_dir,
+    cli_opt_shot_dir,
 };
 
 struct args
@@ -32,6 +34,8 @@ struct args
     const char *script;
     const char *eval;
     const char *shot;
+    const char *assets_dir;
+    const char *shot_dir;
 };
 
 
@@ -56,6 +60,8 @@ struct args
         "  -s, --script <path> Run S-expression automation script ('-' for stdin)\n"
         "  -e, --eval <expr>   Run inline S-expression script\n"
         "  -o, --shot <path>   Step and save screenshot to <path>\n"
+        "      --shot-dir <d>  Resolve relative (shot ...) paths under <d>\n"
+        "      --assets-dir <d> Use isolated assets directory <d> (skips ~/.locus assets)\n"
         "      --dpi <N>       Default print DPI in [0, 65535] (default: 0)\n"
         "      --software      Force software rendering (LIBGL_ALWAYS_SOFTWARE=1)\n";
     fputs(str, out);
@@ -130,9 +136,11 @@ static struct args parse_args(int argc, char *const argv[])
         { .val = cli_opt_no_msaa,  .name = "no-msaa",  .has_arg = no_argument },
         { .val = 's',              .name = "script",   .has_arg = required_argument },
         { .val = 'e',              .name = "eval",     .has_arg = required_argument },
-        { .val = 'o',              .name = "shot",     .has_arg = required_argument },
-        { .val = cli_opt_dpi,      .name = "dpi",      .has_arg = required_argument },
-        { .val = cli_opt_software, .name = "software", .has_arg = no_argument },
+        { .val = 'o',                .name = "shot",       .has_arg = required_argument },
+        { .val = cli_opt_shot_dir,   .name = "shot-dir",   .has_arg = required_argument },
+        { .val = cli_opt_assets_dir, .name = "assets-dir", .has_arg = required_argument },
+        { .val = cli_opt_dpi,        .name = "dpi",        .has_arg = required_argument },
+        { .val = cli_opt_software,   .name = "software",   .has_arg = no_argument },
         {0},
     };
 
@@ -173,6 +181,17 @@ static struct args parse_args(int argc, char *const argv[])
             args.headless = true;
             break;
         }
+        case cli_opt_shot_dir: {
+            if (!optarg || !optarg[0]) usage(1, "empty --shot-dir path");
+            args.shot_dir = optarg;
+            args.headless = true;
+            break;
+        }
+        case cli_opt_assets_dir: {
+            if (!optarg || !optarg[0]) usage(1, "empty --assets-dir path");
+            args.assets_dir = optarg;
+            break;
+        }
         case cli_opt_dpi: {
             if (!parse_dpi(optarg, &args.dpi))
                 usage(1, "invalid --dpi (expected integer in 0..65535)");
@@ -198,6 +217,12 @@ static int run_headless(const struct args *args)
 {
     if (args->software) setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
 
+    struct str assets_dir = args->assets_dir ? make_str_cstr(args->assets_dir) : str_nil();
+    if (assets_dir.len && !path_is_dir(assets_dir)) {
+        errf("--assets-dir '%s' is not a directory", args->assets_dir);
+        return 1;
+    }
+
     if (!engine_init_headless((struct engine_headless_opts) {
             .size = args->size,
             .scale = { args->scale, args->scale },
@@ -205,22 +230,31 @@ static int run_headless(const struct args *args)
         }))
         return 1;
 
-    locus_chrome_init(false);
+    locus_chrome_init((struct chrome_opts) {
+        .user_cfg = false,
+        .assets_dir = assets_dir,
+    });
+
+    struct chrome_script_opts script_opts = {
+        .default_dpi = args->dpi,
+        .shot_dir = args->shot_dir ? make_str_cstr(args->shot_dir) : str_nil(),
+    };
 
     constexpr size_t eval_max = 1024 * 1024;
     bool ok = true;
-    if (args->script) ok = chrome_script_run_file(args->script, args->dpi);
+    if (args->script) ok = chrome_script_run_file_opts(args->script, script_opts);
     if (ok && args->eval) {
         size_t eval_len = strnlen(args->eval, eval_max + 1);
         if (eval_len > eval_max) {
             errf("--eval script exceeds max length (%zu)", eval_max);
             ok = false;
         }
-        else ok = chrome_script_run_mem("<eval>", args->eval, eval_len, args->dpi);
+        else ok = chrome_script_run_mem_opts("<eval>", args->eval, eval_len, script_opts);
     }
 
     if (ok && args->shot) {
         engine_step();
+        chrome_drain_assets();
         locus_cleanup(image_free) struct image img = engine_capture();
         ok = !image_is_nil(img) && image_save_opts(
                 &img, make_str_cstr(args->shot), (struct image_opts) { .dpi = args->dpi });
@@ -231,11 +265,20 @@ static int run_headless(const struct args *args)
     return ok ? 0 : 1;
 }
 
-static int run_windowed(void)
+static int run_windowed(const struct args *args)
 {
+    struct str assets_dir = args->assets_dir ? make_str_cstr(args->assets_dir) : str_nil();
+    if (assets_dir.len && !path_is_dir(assets_dir)) {
+        errf("--assets-dir '%s' is not a directory", args->assets_dir);
+        return 1;
+    }
+
     engine_populate();
     engine_init();
-    locus_chrome_init(true);
+    locus_chrome_init((struct chrome_opts) {
+        .user_cfg = true,
+        .assets_dir = assets_dir,
+    });
     engine_loop();
     locus_chrome_close();
     engine_close();
@@ -250,5 +293,5 @@ static int run_windowed(void)
 int main(int argc, char *const argv[])
 {
     struct args args = parse_args(argc, argv);
-    return args.headless ? run_headless(&args) : run_windowed();
+    return args.headless ? run_headless(&args) : run_windowed(&args);
 }

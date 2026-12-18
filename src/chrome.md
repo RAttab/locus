@@ -16,7 +16,7 @@ interaction design live in [`docs/ux.md`](../docs/ux.md).
 | :--- | :--- |
 | [`chrome.h`](chrome.h) | Umbrella header (`common.h`, `map.h`, `ui.h`, `assets/types.h`, `session.h`, `chrome/types.h`, `chrome/cmd_db.h`, `chrome/chrome.h`, `chrome/workspace.h`, `chrome/cmd.h`, `chrome/status/status.h`, `chrome/asset_slot.h`). |
 | [`chrome.c`](chrome.c) | Unity translation unit `#include`-ing `chrome/cmd_db.c`, `chrome/chrome.c`, `chrome/workspace.c`, `chrome/cmd_cfg.c`, `chrome/shortcuts.c`, `chrome/rail.c`, `chrome/status/*.c`, `chrome/asset_slot.c`, and `chrome/script.c` (plus `"assets.h"` for `asset_slot.c` thumbnails). |
-| [`chrome/types.h`](chrome/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`) and `struct chrome_opts` (`bool user_cfg;`). |
+| [`chrome/types.h`](chrome/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`), `struct chrome_opts` (`user_cfg`, optional isolated `assets_dir`), and `struct chrome_script_opts` (`default_dpi`, `shot_dir`). |
 | [`chrome/cmds.toml`](chrome/cmds.toml) | Declarative TOML manifest (`[scopes]` + per-scope `[cmds.<scope>]`) of built-in scopes and commands (regenerated via `make cmds` / [`scripts/update-cmds.py`](../scripts/update-cmds.py); `kind = "hint"` entries use explicit `{<icon>}` / `{<icon>:<text>}` macros validated against `res/icons/manifest.toml`). |
 | [`chrome/cmd_db.h`](chrome/cmd_db.h) / [`.c`](chrome/cmd_db.c) | Generated `chrome_scope_id`/`chrome_cmd_id` enums, `chrome_hint_tok*` types, and `chrome_builtin_scopes`/`chrome_builtin_scope_views`/`chrome_builtin_cmds`/`chrome_builtin_hint_*` tables (do not edit manually). |
 | [`chrome/chrome.h`](chrome/chrome.h) | Slot/view enums (`chrome_view_*`, `enum chrome_prefs_tab`) & parsers, `enum chrome_topic` (`chrome_topic_slots`, `chrome_topic_cmds`), `struct chrome_view_state` (including `.topics`, `.dirty`, `.default_back`, `.modal`, `.fn.{show_arg,sync}`), `chrome_init(struct chrome_opts)`/`chrome_close()`, `chrome_register`, `chrome_drawer_alloc`, visibility (`chrome_show_arg`, `chrome_sync_view`), element lookup, logging, and script runner APIs. |
@@ -28,7 +28,7 @@ interaction design live in [`docs/ux.md`](../docs/ux.md).
 | [`chrome/asset_slot.h`](chrome/asset_slot.h) / [`.c`](chrome/asset_slot.c) | Reusable `34px`-tall left-panel asset slot widget (`struct chrome_asset_slot`, `chrome_asset_slot_new()`, `chrome_asset_slot_set()`, `chrome_asset_kind_icon()`) rendering a `26×26` thumbnail/placeholder swatch, name, and subtitle across `idle`, `active` (cool blue tool-binding), and `picking` (warm amber live-audition) modes with keyboard/mouse activation. |
 | [`chrome/rail.c`](chrome/rail.c) | Fixed `38px` left icon rail (`chrome_rail_init`, subscribed to `session_topic_tool \| chrome_topic_slots` with `fn.sync`, reading `chrome_tool_ui_info()`, Locus `≡` button `.id = "menu_btn"` + popup `"menu"`, 9 tool toggles `V..L`, 4 drawer toggles `M, Y, H, X`, and compact-height scaling). |
 | [`chrome/status/status.h`](chrome/status/status.h), [`ui.c`](chrome/status/ui.c), [`popovers.c`](chrome/status/popovers.c), [`hints.c`](chrome/status/hints.c), [`status.c`](chrome/status/status.c) | Fixed `24px` bottom status bar (`chrome_status_init`, `chrome_status_close_popups()`, subscribed to `session_topic_{levels,layers,viewport,cursor,pick} \| chrome_topic_cmds \| chrome_topic_slots` with `fn.sync`): active level/layer quick-switch popovers with inline eye/lock toggles, centered structured `ui_cmd_active_hints()` strip (switched to warm-amber `ui_st.pick` styling during `editor.pick`, temporarily overridden by `chrome_status_log*`), cursor coords, 6 toggles, and zoom menu. |
-| [`chrome/script.c`](chrome/script.c) | S-expression UI automation & visibility script runner (`chrome_script_run_mem()`, `chrome_script_run_file()`). |
+| [`chrome/script.c`](chrome/script.c) | S-expression UI automation & visibility script runner (`chrome_script_run_mem_opts()`, `chrome_script_run_file_opts()`, `chrome_script_run_mem()`, `chrome_script_run_file()`, `chrome_drain_assets()`). |
 
 ## Slots & Views Architecture
 
@@ -81,9 +81,11 @@ toggle directly in `chrome_show()`/`hide()`/`toggle()` and restore cleanly on `c
 (parsed via [`utils/config`](utils.md), `;` line comments, 1 MiB file/`stdin`
 cap; `"-"` reads `stdin`; 0-byte scripts are a no-op). Execution stops on the
 first error. Curated headless visual review scripts live in
-[`test/chrome/captures/`](../test/chrome/captures/) (`inspector.cfg`, `lists.cfg`,
-`overlays.cfg`, `file_dialog.cfg`, `assets.cfg`, `workspace.cfg`,
-`workspace_drawers.cfg`); see [`ui-capture`](../.agents/skills/ui-capture/SKILL.md).
+[`test/chrome/captures/`](../test/chrome/captures/) (`workspace.cfg`,
+`workspace_drawers.cfg`, `assets.cfg`, `curves.cfg`, `widgets.cfg`), driven by
+`make visual` ([`scripts/visual-diff.py`](../scripts/visual-diff.py) +
+[`scripts/gen-test-assets.py`](../scripts/gen-test-assets.py)); see
+[`ui-capture`](../.agents/skills/ui-capture/SKILL.md).
 
 ### Frame Semantics
 
@@ -125,7 +127,7 @@ first error. Curated headless visual review scripts live in
 | `(click <btn> <pos> [<mods>...])` | Sugar | Flushes pending state, steps `mouse` + `button down`, then steps `button up`. |
 | `(press <key> [<mods>...])` | Sugar | Flushes pending state, steps `key down`, then steps `key up`. |
 | `(drag <btn> <pos0> <pos1> [<steps>])` | Sugar | Flushes, steps press at `pos0`, `steps` (`1..1000`, default `1`) interpolated move frames, then release at `pos1`. |
-| `(shot "<path>" [<dpi>])` | Output | Flushes, captures headless framebuffer (`engine_capture()`), and writes image (format from extension; optional `dpi` in `1..65535`, defaults to caller `default_dpi`). Requires headless mode. |
+| `(shot "<path>" [<dpi>])` | Output | Flushes, drains pending async asset scan/decodes (`chrome_drain_assets()`), captures headless framebuffer (`engine_capture()`), and writes image (relative paths resolve under `shot_dir`; format from extension; optional `dpi` in `1..65535`, defaults to caller `default_dpi`). Requires headless mode. |
 | `(load "<path>")` | Stub | Forward hook for `.locus` map loading (currently errors as unimplemented). |
 
 ## Event vs. Render Ordering

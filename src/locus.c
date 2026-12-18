@@ -20,9 +20,9 @@ static void locus_host_render(void *)
     chrome_render();
 }
 
-void locus_chrome_init(bool user_cfg)
+void locus_chrome_init(struct chrome_opts opts)
 {
-    chrome_init((struct chrome_opts) { .user_cfg = user_cfg });
+    chrome_init(opts);
     panels_register();
     editor_register();
     chrome_reset();

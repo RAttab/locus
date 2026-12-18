@@ -98,6 +98,8 @@ make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
 make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine/icons_db.{h,c}
 make cmds                   # Regenerate src/chrome/cmd_db.{h,c} from src/chrome/cmds.toml
+make visual                 # Run delta-checked headless visual review + HTML gallery
+make visual-assets          # Generate synthetic SVG test asset packs in build/visual/assets/
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.sh     # Verify all relative Markdown links in docs & skills
 ```
@@ -167,7 +169,7 @@ make clean                  # Wipe and recreate build/
   non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
   `Model: "pro"`).
 - **Pre-gate & on-demand audits**: Load [`code-review`](.agents/skills/code-review/SKILL.md)
-  (parallel Correctness + Integration/Reuse + Simplification `pro` reviewers on `master..<stage>`).
+  (parallel Correctness + Integration/Reuse + Simplification + Visual `pro` reviewers on `master..<stage>`).
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
   for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
   or promoting TODOs and IDEAs.

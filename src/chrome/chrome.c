@@ -146,12 +146,19 @@ void chrome_init(struct chrome_opts opts)
 {
     chrome.init = true;
 
+    bool has_assets_dir = !str_empty(opts.assets_dir);
+    struct assets_db_opts assets_opts = {
+        .no_default_root = !opts.user_cfg || has_assets_dir,
+        .default_root = has_assets_dir ? opts.assets_dir : str_nil(),
+    };
+
     session_init((struct session_opts) {
         .user_cfg = opts.user_cfg,
-        .assets = { .no_default_root = !opts.user_cfg },
-        .scan_async = opts.user_cfg,
+        .assets = assets_opts,
+        .scan_async = opts.user_cfg && !has_assets_dir,
         .on_change = chrome_session_on_change,
     });
+    if (has_assets_dir) (void) assets_db_scan_sync(session_assets_db());
 
     ui_init();
     ui_set_log_fn(chrome_ui_log_cb, nullptr);

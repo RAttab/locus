@@ -6,6 +6,8 @@
 #pragma once
 
 #include "common.h"
+#include "utils.h"
+#include "chrome/types.h"
 
-void locus_chrome_init(bool user_cfg);
+void locus_chrome_init(struct chrome_opts opts);
 void locus_chrome_close(void);

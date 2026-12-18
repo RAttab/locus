@@ -210,6 +210,12 @@ bool assets_db_poll(struct assets_db *db)
     return swapped;
 }
 
+bool assets_db_pending(const struct assets_db *db)
+{
+    assert(db);
+    return db->scan != nullptr || assets_cache_pending(&db->cache);
+}
+
 uint32_t assets_db_gen(const struct assets_db *db)
 {
     assert(db);

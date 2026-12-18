@@ -573,6 +573,14 @@ static void assets_cache_reset_failed(struct assets_cache *c)
     }
 }
 
+static bool assets_cache_pending(const struct assets_cache *c)
+{
+    for (size_t i = 0; i < cache_tier_len; ++i) {
+        if (c->inflight[i] && c->inflight[i]->len > 0) return true;
+    }
+    return false;
+}
+
 static void assets_cache_poll(struct assets_cache *c)
 {
     void *batch[cache_poll_batch_max] = {0};

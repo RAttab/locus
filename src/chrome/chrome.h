@@ -137,9 +137,14 @@ void chrome_elem_list(enum chrome_view, ui_id_arr *out);
 // script
 // -----------------------------------------------------------------------------
 
+[[nodiscard]] bool chrome_script_run_mem_opts(
+        const char *name, const char *src, size_t len, struct chrome_script_opts opts);
+[[nodiscard]] bool chrome_script_run_file_opts(
+        const char *path, struct chrome_script_opts opts);
 [[nodiscard]] bool chrome_script_run_mem(
         const char *name, const char *src, size_t len, uint32_t default_dpi);
 [[nodiscard]] bool chrome_script_run_file(const char *path, uint32_t default_dpi);
+void chrome_drain_assets(void);
 
 
 // -----------------------------------------------------------------------------

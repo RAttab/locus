@@ -73,6 +73,7 @@ locus_alloc(assets_db_free) struct assets_db *assets_db_alloc(struct assets_db_o
 
 // Frame pump (uploads bounded GL textures & swaps finished scan snapshot)
 bool assets_db_poll(struct assets_db *);
+bool assets_db_pending(const struct assets_db *);
 uint32_t assets_db_gen(const struct assets_db *);
 
 // Scanning & progress

@@ -15,6 +15,7 @@ struct chrome_script_ctx
     bool events_dirty;
     size_t queued_events;
     uint32_t default_dpi;
+    struct str shot_dir;
 };
 
 static void chrome_script_step(struct chrome_script_ctx *ctx)
@@ -463,6 +464,44 @@ static bool chrome_script_cmd_drag(struct chrome_script_ctx *ctx, struct reader 
     return true;
 }
 
+void chrome_drain_assets(void)
+{
+    struct assets_db *db = session_assets_db();
+    if (!db || !assets_db_pending(db)) return;
+
+    constexpr sys_ts timeout = 10 * sys_sec;
+    sys_ts deadline = sys_now() + timeout;
+    while (assets_db_pending(db) && sys_now() < deadline) {
+        sys_sleep_until(sys_now() + 2 * sys_msec);
+        engine_step();
+    }
+    // Render one final frame after the last upload completes so all newly
+    // uploaded thumbnails and canvas textures appear in the framebuffer.
+    engine_step();
+}
+
+static bool chrome_script_resolve_shot_path(
+        const struct chrome_script_ctx *ctx, struct str raw, struct strbuf *out)
+{
+    if (str_empty(ctx->shot_dir) || path_is_abs(raw)) {
+        strbuf_set(out, raw);
+        return true;
+    }
+
+    // Reject parent-directory traversal when resolving relative to --shot-dir.
+    struct str rest = raw;
+    while (rest.len) {
+        struct str_split cut = str_cut_char(rest, '/');
+        struct str seg = cut.ok ? cut.head : rest;
+        if (str_eq(seg, str_lit(".."))) return false;
+        rest = cut.ok ? cut.tail : str_nil();
+    }
+
+    path_join(out, ctx->shot_dir, raw);
+    struct str parent = path_parent(strbuf_str(out));
+    return str_empty(parent) || dir_create_all(parent);
+}
+
 static bool chrome_script_cmd_shot(struct chrome_script_ctx *ctx, struct reader *in)
 {
     locus_cleanup(strbuf_free) struct strbuf path = {0};
@@ -473,13 +512,19 @@ static bool chrome_script_cmd_shot(struct chrome_script_ctx *ctx, struct reader 
     if (has_dpi && !reader_i64(in, &dpi)) return false;
     if (!reader_close(in)) return false;
 
-    if (!path.len || str_has_char(strbuf_str(&path), '\0')) {
+    if (!path_is_valid(strbuf_str(&path))) {
         reader_err(in, "invalid screenshot path");
         return false;
     }
 
     if (has_dpi && (dpi < 1 || dpi > UINT16_MAX)) {
         reader_errf(in, "screenshot dpi %ld out of range [1, %u]", dpi, UINT16_MAX);
+        return false;
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
+    if (!chrome_script_resolve_shot_path(ctx, strbuf_str(&path), &resolved)) {
+        reader_errf(in, "invalid screenshot path '%s'", strbuf_cstr(&path));
         return false;
     }
 
@@ -490,6 +535,8 @@ static bool chrome_script_cmd_shot(struct chrome_script_ctx *ctx, struct reader 
         return false;
     }
 
+    chrome_drain_assets();
+
     locus_cleanup(image_free) struct image img = engine_capture();
     if (image_is_nil(img)) {
         reader_err(in, "headless capture returned empty image");
@@ -497,8 +544,8 @@ static bool chrome_script_cmd_shot(struct chrome_script_ctx *ctx, struct reader 
     }
 
     uint32_t use_dpi = has_dpi ? (uint32_t) dpi : ctx->default_dpi;
-    if (!image_save_opts(&img, strbuf_str(&path), (struct image_opts) { .dpi = use_dpi })) {
-        reader_errf(in, "failed to save screenshot '%s'", strbuf_cstr(&path));
+    if (!image_save_opts(&img, strbuf_str(&resolved), (struct image_opts) { .dpi = use_dpi })) {
+        reader_errf(in, "failed to save screenshot '%s'", strbuf_cstr(&resolved));
         return false;
     }
 
@@ -553,9 +600,12 @@ static bool chrome_script_exec(struct chrome_script_ctx *ctx, struct reader *in,
     return false;
 }
 
-static bool chrome_script_run_reader(struct reader *in, uint32_t default_dpi)
+static bool chrome_script_run_reader(struct reader *in, struct chrome_script_opts opts)
 {
-    struct chrome_script_ctx ctx = { .default_dpi = default_dpi };
+    struct chrome_script_ctx ctx = {
+        .default_dpi = opts.default_dpi,
+        .shot_dir = opts.shot_dir,
+    };
     struct str cmd = {0};
     while (reader_next_form(in, &cmd)) {
         if (!chrome_script_exec(&ctx, in, cmd)) return false;
@@ -563,7 +613,8 @@ static bool chrome_script_run_reader(struct reader *in, uint32_t default_dpi)
     return reader_ok(in);
 }
 
-bool chrome_script_run_mem(const char *name, const char *src, size_t len, uint32_t default_dpi)
+bool chrome_script_run_mem_opts(
+        const char *name, const char *src, size_t len, struct chrome_script_opts opts)
 {
     assert(engine_initialized() && chrome.init);
     if (!len) return true;
@@ -573,10 +624,10 @@ bool chrome_script_run_mem(const char *name, const char *src, size_t len, uint32
     struct reader *in = config_read_mem(&cfg, name, src, len);
     if (!in) return false;
 
-    return chrome_script_run_reader(in, default_dpi);
+    return chrome_script_run_reader(in, opts);
 }
 
-bool chrome_script_run_file(const char *path, uint32_t default_dpi)
+bool chrome_script_run_file_opts(const char *path, struct chrome_script_opts opts)
 {
     assert(engine_initialized() && chrome.init);
     if (!path || !path[0]) {
@@ -599,5 +650,19 @@ bool chrome_script_run_file(const char *path, uint32_t default_dpi)
         return false;
     }
 
-    return chrome_script_run_mem(label, strbuf_cstr(&buf), buf.len, default_dpi);
+    return chrome_script_run_mem_opts(label, strbuf_cstr(&buf), buf.len, opts);
+}
+
+bool chrome_script_run_mem(const char *name, const char *src, size_t len, uint32_t default_dpi)
+{
+    return chrome_script_run_mem_opts(name, src, len, (struct chrome_script_opts) {
+        .default_dpi = default_dpi,
+    });
+}
+
+bool chrome_script_run_file(const char *path, uint32_t default_dpi)
+{
+    return chrome_script_run_file_opts(path, (struct chrome_script_opts) {
+        .default_dpi = default_dpi,
+    });
 }

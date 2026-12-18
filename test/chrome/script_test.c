@@ -469,17 +469,34 @@ static void t_script_headless_shots(void)
     strbuf_fmt(&dpi_script, "(shot \"%s\")\n", shot4);
     expect(chrome_script_run_mem("dpi.cfg", strbuf_cstr(&dpi_script), dpi_script.len, 144));
 
+    // Relative shots resolve under shot_dir (creating subdirs) and reject '..' traversal.
+    struct chrome_script_opts rel_opts = { .shot_dir = make_str_cstr(dir.path) };
+    static constexpr char rel_script[] = "(shot \"sub/05_rel.png\")\n";
+    expect(chrome_script_run_mem_opts("rel.cfg", rel_script, sizeof(rel_script) - 1, rel_opts));
+
+    test_stderr_clear();
+    static constexpr char esc_script[] = "(shot \"../escape.png\")\n";
+    expect(!chrome_script_run_mem_opts("esc.cfg", esc_script, sizeof(esc_script) - 1, rel_opts));
+    char err_buf[256] = {0};
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+    expect_not_null(strstr(err_buf, "invalid screenshot path"));
+
     chrome_ws_test_headless_end();
+
+    char shot5[PATH_MAX] = {0};
+    test_join_path(shot5, sizeof(shot5), dir.path, "sub/05_rel.png");
 
     locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(shot1));
     locus_cleanup(image_free) struct image img2 = image_load(make_str_cstr(shot2));
     locus_cleanup(image_free) struct image img3 = image_load(make_str_cstr(shot3));
     locus_cleanup(image_free) struct image img4 = image_load(make_str_cstr(shot4));
+    locus_cleanup(image_free) struct image img5 = image_load(make_str_cstr(shot5));
 
     require(!image_is_nil(img1));
     require(!image_is_nil(img2));
     require(!image_is_nil(img3));
     require(!image_is_nil(img4));
+    require(!image_is_nil(img5));
 
     expect_eq(img1.w, 320U);
     expect_eq(img1.h, 200U);
@@ -487,6 +504,53 @@ static void t_script_headless_shots(void)
     expect_eq(img3.dpi_y, 300U);
     expect_eq(img4.dpi_x, 144U);
     expect_eq(img4.dpi_y, 144U);
+    expect_eq(img5.w, 320U);
+    expect_eq(img5.h, 200U);
+
+    // Isolated chrome_opts.assets_dir scans synchronously and chrome_drain_assets()
+    // settles pending thumbnail/canvas decodes before screenshot capture.
+    char assets_root[PATH_MAX] = {0};
+    char paths_dir[PATH_MAX] = {0};
+    char asset_png[PATH_MAX] = {0};
+    test_join_path(assets_root, sizeof(assets_root), dir.path, "assets");
+    test_join_path(paths_dir, sizeof(paths_dir), assets_root, "textures/paths");
+    test_join_path(asset_png, sizeof(asset_png), paths_dir, "stone_path.png");
+    require(dir_create_all(make_str_cstr(paths_dir)));
+    locus_cleanup(image_free) struct image tile = image_new(16, 16);
+    for (uint32_t y = 0; y < 16; ++y)
+        for (uint32_t x = 0; x < 16; ++x)
+            *image_at(&tile, x, y) = make_rgba(180, 120, 60, 255);
+    require(image_save(&tile, make_str_cstr(asset_png)));
+
+    require(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(320, 200),
+        .no_msaa = true,
+    }));
+    chrome_init((struct chrome_opts) { .assets_dir = make_str_cstr(assets_root) });
+    panels_register();
+    editor_register();
+    chrome_reset();
+    engine_set_host(chrome_test_host());
+
+    struct assets_query_res qres = {0};
+    assets_query(session_assets_db(), (struct assets_query_opts) { .kind = asset_kind_path }, &qres);
+    expect_eq(assets_db_result_count(&qres), 1U);
+    asset_id aid = assets_db_result_id(&qres, 0);
+    assets_query_res_free(&qres);
+
+    // Request a thumbnail decode, then let (shot ...) auto-drain it to completion.
+    (void) assets_db_thumb_get(session_assets_db(), aid, 1U);
+    static constexpr char drain_script[] = "(shot \"sub/06_drained.png\")\n";
+    expect(chrome_script_run_mem_opts(
+            "drain.cfg", drain_script, sizeof(drain_script) - 1, rel_opts));
+    expect(!assets_db_pending(session_assets_db()));
+    struct assets_tex ready = assets_db_thumb_get(session_assets_db(), aid, 1U);
+    expect(!ready.pending);
+    expect_ne(ready.tex, 0U);
+
+    engine_set_host((struct engine_host) {0});
+    chrome_close();
+    engine_close();
 
     // Hover changes pixels inside the 'menu' button, while background stays identical.
     expect(chrome_test_rects_differ(&img1, &img2, r_open));
