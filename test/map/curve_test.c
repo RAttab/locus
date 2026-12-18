@@ -713,6 +713,161 @@ static void t_map_curve_edits(void)
                 c.pts.v[0].pos, c.segs.v[0].c1, c.segs.v[0].c2, c.pts.v[1].pos, 0.75);
         mcurve_check_pt_near(test_loc_here(), eval, target2, 1e-11);
     }
+
+    // set_closed unconditionally resets segs[last] to map_seg_line on toggle.
+    {
+        static const struct pt tri[] = { { 0.0, 0.0 }, { 10.0, 0.0 }, { 10.0, 10.0 } };
+        locus_cleanup(map_curve_free) struct map_curve c = mcurve_make_poly(tri, 3, false);
+        c.segs.v[2] = (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = 0.5 };
+        expect(map_curve_set_closed(&c, true));
+        expect_eq(c.segs.v[2].kind, map_seg_line);
+
+        c.segs.v[2] = (struct map_curve_seg) {
+            .kind = map_seg_quad, .c1 = make_pt(5.0, 5.0),
+        };
+        expect(map_curve_set_closed(&c, false));
+        expect_eq(c.segs.v[2].kind, map_seg_line);
+    }
+}
+
+static void t_map_curve_overflow_and_eq(void)
+{
+    // map_curve_eq checks topology, points, and segment attributes.
+    {
+        static const struct pt pts[] = { { 0.0, 0.0 }, { 10.0, 0.0 }, { 10.0, 10.0 } };
+        locus_cleanup(map_curve_free) struct map_curve a = mcurve_make_poly(pts, 3, false);
+        locus_cleanup(map_curve_free) struct map_curve b = map_curve_clone(&a);
+        expect(map_curve_eq(&a, &a));
+        expect(map_curve_eq(&a, &b));
+        expect(!map_curve_eq(&a, nullptr));
+
+        b.pts.v[1].fillet = 1.0;
+        expect(!map_curve_eq(&a, &b));
+        b.pts.v[1].fillet = 0.0;
+        b.segs.v[0].bulge = 0.25;
+        expect(!map_curve_eq(&a, &b));
+        b.segs.v[0].bulge = 0.0;
+        expect(map_curve_set_closed(&b, true));
+        expect(!map_curve_eq(&a, &b));
+    }
+
+    // 1e155 fillets & flattening avoid pt_dist2 and d0 + d1 overflows.
+    {
+        const struct pt big_sq[] = {
+            { 0.0, 0.0 }, { 1e155, 0.0 }, { 1e155, 1e155 }, { 0.0, 1e155 },
+        };
+        locus_cleanup(map_curve_free) struct map_curve c = mcurve_make_poly(big_sq, 4, true);
+        map_curve_set_fillet(&c, 1, 1e155);
+        map_curve_set_fillet(&c, 2, 1e155);
+
+        locus_cleanup(map_curve_flat_free) struct map_curve_flat f = {0};
+        require(map_curve_flatten(&c, 1e150, &f));
+        mcurve_check_flat_invariants(test_loc_here(), &c, &f);
+
+        struct map_curve_sample hit = {0};
+        double d2 = -1.0;
+        require(map_curve_closest(&f, make_pt(0.5e155, -1e154), &hit, &d2));
+        expect(pt_finite(hit.pos));
+        expect_near(hit.pos.x, 0.5e155, 1e143);
+        expect_near(hit.pos.y, 0.0, 1e143);
+        expect_near(d2, 1e308, 1e296);
+
+        require(map_curve_closest(&f, make_pt(0.5e155, -1e155), &hit, &d2));
+        expect(isinf(d2));
+    }
+
+    // 1e155 Catmull-Rom handles avoid d_prev^2 overflow.
+    {
+        const struct pt cr[] = {
+            { 0.0, 0.0 }, { 1e155, 0.0 }, { 2e155, 1e155 }, { 3e155, 0.0 },
+        };
+        locus_cleanup(map_curve_free) struct map_curve c = mcurve_make_poly(cr, 4, false);
+        expect(map_curve_set_catmull(&c, true));
+
+        locus_cleanup(map_curve_flat_free) struct map_curve_flat f = {0};
+        require(map_curve_flatten(&c, 1e152, &f));
+        mcurve_check_flat_invariants(test_loc_here(), &c, &f);
+    }
+
+    // 1e308 total_len / l_in overflow fails cleanly with empty flat and false fillet_max.
+    {
+        const struct pt huge[] = {
+            { -1e308, 0.0 }, { 1e308, 0.0 }, { 1e308, 1e308 },
+        };
+        locus_cleanup(map_curve_free) struct map_curve c = mcurve_make_poly(huge, 3, false);
+        map_curve_set_fillet(&c, 1, 1e307);
+        expect(!map_curve_fillet_max(&c, 1, nullptr, nullptr));
+
+        locus_cleanup(map_curve_flat_free) struct map_curve_flat f = {0};
+        expect(!map_curve_flatten(&c, 1e305, &f));
+        expect_eq(f.pts.len, 0UL);
+        expect_near(f.total_len, 0.0, 0.0);
+
+        // Synthetic 1e308 edge tests quarter-scaled map_curve_closest() projection.
+        struct map_curve_flat synth = { .total_len = 1.0 };
+        arr_push(&synth.pts, make_pt(-1e308, 0.0));
+        arr_push(&synth.pts, make_pt(1e308, 0.0));
+        arr_push(&synth.arc_s, 0.0);
+        arr_push(&synth.arc_s, 1.0);
+        arr_push(&synth.edge_seg, 0U);
+        arr_push(&synth.edge_t0, 0.0);
+        arr_push(&synth.edge_t1, 1.0);
+        struct map_curve_sample hit = {0};
+        require(map_curve_closest(&synth, make_pt(0.0, 1e307), &hit, nullptr));
+        expect_near(hit.pos.x, 0.0, 1e295);
+        expect_near(hit.pos.y, 0.0, 1.0);
+        map_curve_flat_free(&synth);
+    }
+
+    // 1e308 edit overflows are atomic no-ops / false returns leaving curve valid.
+    {
+        const struct pt ext[] = {
+            { -1e308, 0.0 }, { 1e308, 0.0 }, { 1e308, 1e308 },
+        };
+        locus_cleanup(map_curve_free) struct map_curve c = mcurve_make_poly(ext, 3, false);
+        locus_cleanup(map_curve_free) struct map_curve snap = map_curve_clone(&c);
+
+        map_curve_shift(&c, 1e308, 0.0);
+        expect(map_curve_eq(&c, &snap));
+
+        expect(!map_curve_toggle_smooth(&c, 1));
+        expect(map_curve_eq(&c, &snap));
+
+        // 2-point cubic/quad overflow guards on move_vert, move_handle, insert_vert, bend_cubic.
+        const struct pt p2[] = { { 1e308, 0.0 }, { 1e308, 1e307 } };
+        locus_cleanup(map_curve_free) struct map_curve c2 = mcurve_make_poly(p2, 2, false);
+        c2.segs.v[0] = (struct map_curve_seg) {
+            .kind = map_seg_cubic,
+            .c1 = make_pt(1e308, 0.25e307),
+            .c2 = make_pt(1e308, 0.75e307),
+        };
+        locus_cleanup(map_curve_free) struct map_curve snap2 = map_curve_clone(&c2);
+        map_curve_move_vert(&c2, 0, make_pt(-1e308, 0.0)); // delta = -2e308 -> -Inf -> no-op
+        expect(map_curve_eq(&c2, &snap2));
+
+        map_curve_bend_cubic(&c2, 0, 0.5, make_pt(-1.7e308, 0.0));
+        expect(map_curve_valid(&c2));
+
+        // Quad handle overflow on move_vert.
+        locus_cleanup(map_curve_free) struct map_curve cq = mcurve_make_poly(p2, 2, false);
+        cq.segs.v[0] = (struct map_curve_seg) {
+            .kind = map_seg_quad, .c1 = make_pt(1.5e308, 0.5e307),
+        };
+        locus_cleanup(map_curve_free) struct map_curve snap_q = map_curve_clone(&cq);
+        map_curve_move_vert(&cq, 0, make_pt(1.7e308, 0.0)); // half = 0.35e308 -> 1.85e308 Inf
+        expect(map_curve_eq(&cq, &snap_q));
+
+        // Cubic insert_vert overflow (c1 - p0 -> Inf) returns false without mutating curve.
+        const struct pt p_span[] = { { -1e308, 0.0 }, { 1e308, 0.0 } };
+        locus_cleanup(map_curve_free) struct map_curve cs = mcurve_make_poly(p_span, 2, false);
+        cs.segs.v[0] = (struct map_curve_seg) {
+            .kind = map_seg_cubic,
+            .c1 = make_pt(1e308, 1e307),
+            .c2 = make_pt(-1e308, 1e307),
+        };
+        expect(!map_curve_insert_vert(&cs, 0, 0.5, nullptr));
+        expect(map_curve_valid(&cs));
+    }
 }
 
 
@@ -895,5 +1050,6 @@ static const struct test_case curve_tests[] = {
     test_case(map_curve_queries),
     test_case(map_curve_self_hits),
     test_case(map_curve_edits),
+    test_case(map_curve_overflow_and_eq),
     test_fuzz_case(map_curve_fuzz),
 };

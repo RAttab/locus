@@ -127,7 +127,7 @@ bool session_move_entities(
             }));
         }
         else {
-            const struct map_curve *cur = session_entity_curve_c(id);
+            const struct map_curve *cur = map_entity_curve_c(sess.map, id);
             struct map_curve shifted = map_curve_clone(cur);
             map_curve_shift(&shifted, dx, dy);
             if (!session_curve_bounds_ok(id, &shifted)) {

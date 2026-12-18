@@ -106,7 +106,6 @@ void session_select_clear(void);
 void session_select_set(const map_id *ids, size_t len);
 void session_select_add(map_id id);
 void session_select_toggle(map_id id);
-void session_select_prune(void);
 
 struct assets_db *session_assets_db(void);
 void session_set_assets_db(struct assets_db *owned);

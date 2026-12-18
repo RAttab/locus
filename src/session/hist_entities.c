@@ -15,25 +15,6 @@ static bool session_asset_ref_eq(const struct map_asset_ref *a, const struct map
         && str_eq(strbuf_str(&a->uri), strbuf_str(&b->uri));
 }
 
-static bool session_curve_eq(const struct map_curve *a, const struct map_curve *b)
-{
-    if (a->closed != b->closed || a->catmull_rom != b->catmull_rom) return false;
-    if (a->pts.len != b->pts.len || a->segs.len != b->segs.len) return false;
-    for (size_t i = 0; i < a->pts.len; ++i) {
-        const struct map_curve_pt *pa = &a->pts.v[i];
-        const struct map_curve_pt *pb = &b->pts.v[i];
-        if (!pt_eq(pa->pos, pb->pos) || pa->fillet != pb->fillet || pa->smooth != pb->smooth)
-            return false;
-    }
-    for (size_t i = 0; i < a->segs.len; ++i) {
-        const struct map_curve_seg *sa = &a->segs.v[i];
-        const struct map_curve_seg *sb = &b->segs.v[i];
-        if (sa->kind != sb->kind || sa->bulge != sb->bulge) return false;
-        if (!pt_eq(sa->c1, sb->c1) || !pt_eq(sa->c2, sb->c2)) return false;
-    }
-    return true;
-}
-
 static bool session_path_end_eq(const struct path_end_opts *a, const struct path_end_opts *b)
 {
     return a->style == b->style && a->mode == b->mode && a->len == b->len;
@@ -43,7 +24,7 @@ static bool session_path_eq(const struct map_path *a, const struct map_path *b)
 {
     return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
         && session_asset_ref_eq(&a->asset, &b->asset)
-        && session_curve_eq(&a->curve, &b->curve)
+        && map_curve_eq(&a->curve, &b->curve)
         && a->width == b->width && a->tex_scale == b->tex_scale
         && a->miter_limit == b->miter_limit && a->align == b->align
         && a->join == b->join && rgba_eq(a->tint, b->tint)
@@ -56,7 +37,7 @@ static bool session_wall_eq(const struct map_wall *a, const struct map_wall *b)
     return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
         && session_asset_ref_eq(&a->asset, &b->asset)
         && session_asset_ref_eq(&a->end_cap, &b->end_cap)
-        && session_curve_eq(&a->curve, &b->curve)
+        && map_curve_eq(&a->curve, &b->curve)
         && a->thickness == b->thickness && a->tex_scale == b->tex_scale
         && a->miter_limit == b->miter_limit && a->align == b->align
         && a->join == b->join && a->height_mode == b->height_mode
@@ -244,12 +225,13 @@ struct session_portal_anchor
     uint32_t seg_ix;
     double seg_t;
 };
+typedef arr(struct session_portal_anchor) session_portal_anchor_arr;
 
 struct session_hist_curve
 {
     map_id id;
     struct map_curve prev, next;
-    arr(struct session_portal_anchor) prev_portals, next_portals;
+    session_portal_anchor_arr prev_portals, next_portals;
 };
 
 static bool session_hist_curve_set(
@@ -292,6 +274,15 @@ static bool session_hist_curve_revert(void *raw, void *doc)
             doc, c->id, &c->prev, c->prev_portals.v, c->prev_portals.len);
 }
 
+static size_t session_find_portal_anchor(
+        const session_portal_anchor_arr *list, map_id id)
+{
+    for (size_t i = 0; i < list->len; ++i) {
+        if (list->v[i].id == id) return i;
+    }
+    return SIZE_MAX;
+}
+
 static bool session_hist_curve_coalesce(void *prev_raw, void *next_raw)
 {
     struct session_hist_curve *p = prev_raw;
@@ -302,9 +293,18 @@ static bool session_hist_curve_coalesce(void *prev_raw, void *next_raw)
     p->next = n->next;
     n->next = (struct map_curve) {0};
 
-    arr_free(&p->next_portals);
-    p->next_portals = n->next_portals;
-    n->next_portals = (typeof(n->next_portals)) {0};
+    // Keep earliest prev_portals (first-write wins per portal ID).
+    for (size_t i = 0; i < n->prev_portals.len; ++i) {
+        if (session_find_portal_anchor(&p->prev_portals, n->prev_portals.v[i].id) == SIZE_MAX)
+            arr_push(&p->prev_portals, n->prev_portals.v[i]);
+    }
+
+    // Merge latest next_portals (last-write wins per portal ID).
+    for (size_t i = 0; i < n->next_portals.len; ++i) {
+        size_t ix = session_find_portal_anchor(&p->next_portals, n->next_portals.v[i].id);
+        if (ix != SIZE_MAX) p->next_portals.v[ix] = n->next_portals.v[i];
+        else arr_push(&p->next_portals, n->next_portals.v[i]);
+    }
     return true;
 }
 
@@ -334,21 +334,6 @@ static const struct hist_ops session_hist_curve_ops = {
     .free = session_hist_curve_free,
     .size_bytes = session_hist_curve_size,
 };
-
-static const struct map_curve *session_entity_curve_c(map_id id)
-{
-    if (!sess.map || !id) return nullptr;
-    enum map_kind kind = map_id_kind(id);
-    if (kind == map_kind_path) {
-        const struct map_path *p = map_path_get_c(sess.map, id);
-        return p ? &p->curve : nullptr;
-    }
-    if (kind == map_kind_wall) {
-        const struct map_wall *w = map_wall_get_c(sess.map, id);
-        return w ? &w->curve : nullptr;
-    }
-    return nullptr;
-}
 
 static bool session_curve_bounds_ok(map_id id, const struct map_curve *curve)
 {
@@ -406,9 +391,9 @@ static bool session_remap_wall_portals_closest(
 bool session_set_entity_curve(
         map_id id, const struct map_curve *curve, struct str label, uint64_t coalesce_key)
 {
-    const struct map_curve *cur = session_entity_curve_c(id);
+    const struct map_curve *cur = map_entity_curve_c(sess.map, id);
     if (!cur || !curve || !session_curve_bounds_ok(id, curve)) return false;
-    if (session_curve_eq(cur, curve)) return true;
+    if (map_curve_eq(cur, curve)) return true;
 
     struct session_hist_curve *c = mem_alloc_t(c);
     c->id = id;
@@ -428,7 +413,7 @@ bool session_set_entity_curve(
 bool session_curve_insert_vert(
         map_id id, uint32_t seg_ix, double seg_t, size_t *out_vert_ix)
 {
-    const struct map_curve *cur = session_entity_curve_c(id);
+    const struct map_curve *cur = map_entity_curve_c(sess.map, id);
     if (!cur) return false;
 
     struct map_curve next = map_curve_clone(cur);
@@ -471,7 +456,7 @@ bool session_curve_insert_vert(
 
 bool session_curve_del_vert(map_id id, size_t vert_ix)
 {
-    const struct map_curve *cur = session_entity_curve_c(id);
+    const struct map_curve *cur = map_entity_curve_c(sess.map, id);
     if (!cur) return false;
 
     struct map_curve next = map_curve_clone(cur);

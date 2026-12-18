@@ -697,13 +697,16 @@ static double path_taper_factor(
 static void path_taper_split_pts(
         pt_arr *clean, double len_s, double len_e, double total_len, double dup_eps)
 {
-    double cuts[2] = {
-        (len_s > 0.0 && len_s < total_len) ? len_s : -1.0,
-        (len_e > 0.0 && len_e < total_len) ? (total_len - len_e) : -1.0,
-    };
-    if (cuts[0] >= 0.0 && cuts[1] >= 0.0 && cuts[1] < cuts[0])
-        cuts[1] = cuts[0];
-    if (cuts[0] < 0.0 && cuts[1] < 0.0) return;
+    bool has_s = (len_s > 0.0 && len_s < total_len);
+    bool has_e = (len_e > 0.0 && len_e < total_len);
+    if (!has_s && !has_e) return;
+
+    locus_cleanup(arr_cleanup) geom_f64_arr suf = {0};
+    arr_reserve(&suf, clean->len);
+    suf.len = clean->len;
+    suf.v[clean->len - 1] = 0.0;
+    for (size_t i = clean->len - 1; i-- > 0;)
+        suf.v[i] = suf.v[i + 1] + pt_dist(clean->v[i], clean->v[i + 1]);
 
     pt_arr split = {0};
     arr_reserve(&split, clean->len + 2);
@@ -716,14 +719,28 @@ static void path_taper_split_pts(
         struct pt b = clean->v[i + 1];
         double seg_len = pt_dist(a, b);
         double s_next = s_acc + seg_len;
+        double e_next = suf.v[i + 1];
+        double e_acc = suf.v[i];
+
         if (seg_len > dup_eps) {
-            for (size_t c = 0; c < 2; ++c) {
-                double cut = cuts[c];
-                if (cut <= s_acc || cut >= s_next) continue;
-                struct pt q = pt_lerp(a, b, (cut - s_acc) / seg_len);
-                if (pt_dist(prev, q) > dup_eps && pt_dist(q, b) > dup_eps) {
-                    arr_push(&split, q);
-                    prev = q;
+            bool do_s = has_s && len_s > s_acc && len_s < s_next;
+            bool do_e = has_e && len_e > e_next && len_e < e_acc;
+            double t_s = do_s ? ((len_s - s_acc) / seg_len) : 0.0;
+            if (do_s) {
+                struct pt qs = pt_lerp(a, b, t_s);
+                if (pt_dist(prev, qs) > dup_eps && pt_dist(qs, b) > dup_eps) {
+                    arr_push(&split, qs);
+                    prev = qs;
+                }
+            }
+            if (do_e && (!has_s || s_next > len_s)) {
+                double u_e = (len_e - e_next) / seg_len;
+                if (!do_s || t_s + u_e < 1.0) {
+                    struct pt qe = pt_lerp(b, a, u_e);
+                    if (pt_dist(prev, qe) > dup_eps && pt_dist(qe, b) > dup_eps) {
+                        arr_push(&split, qe);
+                        prev = qe;
+                    }
                 }
             }
         }
@@ -751,12 +768,13 @@ static bool path_extrude_prepare_taper(
     double len_e = path_taper_resolve_len(
             opts.end, opts.width, clean->v[clean->len - 2], clean->v[clean->len - 1]);
 
-    if (len_s > 0.0 && len_e > 0.0 && len_s + len_e > total_len) {
-        double scale = total_len / (len_s + len_e);
-        len_s *= scale;
-        len_e *= scale;
-        if (len_s > total_len) len_s = total_len;
-        if (len_e > total_len - len_s) len_e = total_len - len_s;
+    if (len_s > 0.0 && len_e > 0.0 && (len_s >= total_len || len_e > total_len - len_s)) {
+        double max_l = fmax(len_s, len_e);
+        double rs = len_s / max_l;
+        double re = len_e / max_l;
+        double inv = 1.0 / (rs + re);
+        len_s = total_len * (rs * inv);
+        len_e = fmax(0.0, total_len - len_s);
     }
     else {
         if (len_s > total_len) len_s = total_len;
@@ -765,9 +783,12 @@ static bool path_extrude_prepare_taper(
 
     path_taper_split_pts(clean, len_s, len_e, total_len, dup_eps);
 
-    double split_total = 0.0;
-    for (size_t i = 1; i < clean->len; ++i)
-        split_total += pt_dist(clean->v[i - 1], clean->v[i]);
+    locus_cleanup(arr_cleanup) geom_f64_arr suf = {0};
+    arr_reserve(&suf, clean->len);
+    suf.len = clean->len;
+    suf.v[clean->len - 1] = 0.0;
+    for (size_t i = clean->len - 1; i-- > 0;)
+        suf.v[i] = suf.v[i + 1] + pt_dist(clean->v[i], clean->v[i + 1]);
 
     arr_reserve(attrs, clean->len);
     double s = 0.0;
@@ -775,7 +796,7 @@ static bool path_extrude_prepare_taper(
         if (k > 0) s += pt_dist(clean->v[k - 1], clean->v[k]);
         double fs = path_taper_factor(opts.start.style, s, len_s, dup_eps, k == 0);
         double fe = path_taper_factor(
-                opts.end.style, split_total - s, len_e, dup_eps, k + 1 == clean->len);
+                opts.end.style, suf.v[k], len_e, dup_eps, k + 1 == clean->len);
 
         double w = 1.0;
         if (opts.start.style == path_end_triangle) w *= fs;

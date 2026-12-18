@@ -384,6 +384,44 @@ static void t_types_segs_intersect(void)
     expect(geom_segs_intersect(t0, t0, p0, p1));
     expect(!geom_segs_strict_cross(make_pt(5.0, 1.0), make_pt(5.0, 1.0), p0, p1));
     expect(!geom_segs_intersect(make_pt(5.0, 1.0), make_pt(5.0, 1.0), p0, p1));
+
+    // Non-finite inputs always return false
+    static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
+    for (size_t i = 0; i < array_len(bad); ++i) {
+        struct pt bp = make_pt(bad[i], 0.0);
+        expect(!geom_segs_strict_cross(bp, b, c, d));
+        expect(!geom_segs_strict_cross(a, bp, c, d));
+        expect(!geom_segs_strict_cross(a, b, bp, d));
+        expect(!geom_segs_strict_cross(a, b, c, bp));
+        expect(!geom_segs_intersect(bp, b, c, d));
+        expect(!geom_segs_intersect(a, bp, c, d));
+        expect(!geom_segs_intersect(a, b, bp, d));
+        expect(!geom_segs_intersect(a, b, c, bp));
+    }
+
+    // Extreme scale boundaries (1e-200 underflow and 1e200 overflow)
+    static constexpr double scales[] = { 1e-200, 1e200 };
+    for (size_t i = 0; i < array_len(scales); ++i) {
+        double s = scales[i];
+        struct pt sa = make_pt(-s, -s), sb = make_pt(s, s);
+        struct pt sc = make_pt(-s, s),  sd = make_pt(s, -s);
+        expect(geom_segs_strict_cross(sa, sb, sc, sd));
+        expect(geom_segs_intersect(sa, sb, sc, sd));
+
+        // Skew disjoint with overlapping bbox
+        expect(!geom_segs_strict_cross(make_pt(0.0, 0.0), make_pt(s, s),
+                                       make_pt(0.6 * s, 0.0), make_pt(s, 0.4 * s)));
+        expect(!geom_segs_intersect(make_pt(0.0, 0.0), make_pt(s, s),
+                                    make_pt(0.6 * s, 0.0), make_pt(s, 0.4 * s)));
+
+        // Collinear overlap & T-junction
+        expect(!geom_segs_strict_cross(make_pt(0.0, 0.0), make_pt(s, 0.0),
+                                       make_pt(0.5 * s, 0.0), make_pt(0.5 * s, s)));
+        expect(geom_segs_intersect(make_pt(0.0, 0.0), make_pt(s, 0.0),
+                                   make_pt(0.5 * s, 0.0), make_pt(0.5 * s, s)));
+        expect(geom_segs_intersect(make_pt(0.0, 0.0), make_pt(s, 0.0),
+                                   make_pt(0.4 * s, 0.0), make_pt(1.4 * s, 0.0)));
+    }
 }
 
 

@@ -330,8 +330,18 @@ static void tree_fuzz_populate_dfs(
             .icon_right = icons[test_fuzz_index(fz, array_len(icons))],
             .icon_clickable = test_fuzz_chance(fz, 1, 3),
             .icon_muted = test_fuzz_chance(fz, 1, 3),
+            .selected = test_fuzz_chance(fz, 1, 8),
             .meta = metas[test_fuzz_index(fz, array_len(metas))],
         };
+        if (test_fuzz_chance(fz, 1, 5)) {
+            opts.thumb = (struct ui_tree_thumb) {
+                .tex = 1,
+                .uv = uv_top_down(),
+                .src_w = 16,
+                .src_h = 16,
+                .checker = test_fuzz_bool(fz),
+            };
+        }
         struct strbuf *sb = ui_tree_add_opts(&s->tree, parent, id, opts);
 
         char name[24] = {0};
@@ -499,7 +509,7 @@ static void tree_fuzz_op_scroll_and_drag(struct test_fuzz *fz, struct tree_fuzz_
 
 static void tree_fuzz_op_select(struct test_fuzz *fz, struct tree_fuzz_state *s)
 {
-    switch (test_fuzz_range(fz, 0, 2))
+    switch (test_fuzz_range(fz, 0, 4))
     {
     case 0: {
         if (s->tree.nodes.len) {
@@ -523,9 +533,35 @@ static void tree_fuzz_op_select(struct test_fuzz *fz, struct tree_fuzz_state *s)
         expect_eq(ui_tree_selected(&s->tree), 0U);
         break;
     }
+    case 2: {
+        uint64_t ids[8] = {0};
+        size_t n = 0;
+        if (s->tree.nodes.len) {
+            size_t want = test_fuzz_range(fz, 0, array_len(ids));
+            for (size_t i = 0; i < want; ++i) {
+                size_t idx = test_fuzz_index(fz, s->tree.nodes.len);
+                ids[n++] = s->tree.nodes.v[idx].user;
+            }
+        }
+        ui_tree_set_multi(&s->tree, ids, n);
+        break;
+    }
+    case 3: {
+        if (s->tree.nodes.len) {
+            uint64_t a = s->tree.nodes.v[test_fuzz_index(fz, s->tree.nodes.len)].user;
+            uint64_t b = s->tree.nodes.v[test_fuzz_index(fz, s->tree.nodes.len)].user;
+            uint64_t out[tree_fuzz_cap] = {0};
+            size_t count = ui_tree_collect_range(&s->tree, a, b, out, array_len(out));
+            expect_le(count, s->tree.nodes.len);
+            for (size_t i = 0; i < count; ++i)
+                expect(tree_fuzz_exists(s, out[i]));
+        }
+        break;
+    }
     default: {
         ui_tree_deselect(&s->tree);
         expect_eq(ui_tree_selected(&s->tree), 0U);
+        if (s->tree.multi_sel) expect_eq(s->tree.multi_sel->len, 0U);
         break;
     }
     }
@@ -574,7 +610,7 @@ static void t_tree_fuzz(void)
             ? (unit) test_fuzz_range(&fz, 12, 36) : 0;
         struct tree_fuzz_state s = {
             .panel = ui_panel_alloc_menu(make_dim(120, 120)),
-            .tree = ui_tree(.row_h = row_h),
+            .tree = ui_tree(.row_h = row_h, .multi_select = test_fuzz_bool(&fz)),
             .thief = make_ui_widget(make_dim(10, 10)),
         };
         require_not_null(s.panel);
@@ -913,7 +949,6 @@ static void t_tree_thumb_and_multi_select(void)
     render_target_end();
 
     locus_cleanup(image_free) struct image img = render_target_read(rt);
-    render_target_free(rt);
     require(!image_is_nil(img));
 
     unit g_vp_x = gl_tree.w.x + gl_tree.s->pad.w;
@@ -938,6 +973,32 @@ static void t_tree_thumb_and_multi_select(void)
     expect_le(abs((int) px_multi.b - (int) ui_st.tree.selected.bg.b), 4);
     expect_le(abs((int) px_nsel.b - (int) ui_st.tree.selected.bg.b), 4);
 
+    // Setting tree->selected in multi_select must NOT highlight Row 4 (only multi_sel highlights).
+    gl_tree.selected = 105;
+    render_target_begin(rt, make_rgba(0, 0, 0, 255));
+    render_layer_push(1);
+    ui_tree_render(&gl_tree);
+    render_layer_pop();
+    render_target_end();
+    locus_cleanup(image_free) struct image img2 = render_target_read(rt);
+    require(!image_is_nil(img2));
+    struct rgba px_row4_sel = img2.px[(g_vp_y + 4 * g_row_h + g_row_h / 2) * (unit) img2.w + bg_probe_x];
+    expect_le(abs((int) px_row4_sel.b - (int) px_idle.b), 4);
+
+    // ui_tree_deselect() clears multi_sel as well as selected/path.
+    ui_tree_deselect(&gl_tree);
+    expect_eq(gl_tree.selected, 0U);
+    render_target_begin(rt, make_rgba(0, 0, 0, 255));
+    render_layer_push(1);
+    ui_tree_render(&gl_tree);
+    render_layer_pop();
+    render_target_end();
+    locus_cleanup(image_free) struct image img3 = render_target_read(rt);
+    require(!image_is_nil(img3));
+    struct rgba px_row2_desel = img3.px[(g_vp_y + 2 * g_row_h + g_row_h / 2) * (unit) img3.w + bg_probe_x];
+    expect_le(abs((int) px_row2_desel.b - (int) px_idle.b), 4);
+
+    render_target_free(rt);
     ui_tree_free(&gl_tree);
     expect_null(gl_tree.multi_sel);
     render_tex_free(green_tex);

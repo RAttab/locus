@@ -92,10 +92,3 @@ void session_select_toggle(map_id id)
     }
     session_select_add(id);
 }
-
-void session_select_prune(void)
-{
-    assert(sess.init);
-    if (session_prune_selection_internal())
-        session_emit(session_topic_selection);
-}

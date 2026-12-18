@@ -194,6 +194,9 @@ void map_layer_free(struct map_layer *);
 [[nodiscard]] const struct map_wall *map_wall_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_portal *map_portal_get(struct map *, map_id id);
 [[nodiscard]] const struct map_portal *map_portal_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_curve *map_entity_curve(struct map *, map_id id);
+[[nodiscard]] const struct map_curve *map_entity_curve_c(const struct map *, map_id id);
+[[nodiscard]] const struct map_asset_ref *map_entity_asset_c(const struct map *, map_id id);
 
 [[nodiscard]] map_id map_add_path(
         struct map *, map_id layer_id, const struct map_path *src);

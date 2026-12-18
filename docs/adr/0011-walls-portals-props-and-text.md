@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Date** | 2026-12-14 |
-| **Status** | Accepted |
+| **Status** | Accepted (partially superseded by ADR-0017) |
 | **Modules** | [`docs/project.md`](../project.md), `src/assets/`, `src/engine/fonts.c`, `src/editor/` |
 
 ## Context

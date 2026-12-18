@@ -1119,6 +1119,68 @@ static void t_path_extrude_taper_fade(void)
         for (size_t i = 0; i < mesh.verts.len; ++i)
             expect(rgba_is_nil(mesh.verts.v[i].color));
     }
+
+    // Extreme 1e308 overlapping tapers normalize without len_s + len_e overflow.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(90.0, 0.0));
+
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 10.0,
+            .start = { .style = path_end_fade, .mode = path_taper_len, .len = 1e308 },
+            .end = { .style = path_end_fade, .mode = path_taper_len, .len = 5e307 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_eq(mesh.verts.len, 8U); // Split at x = 60
+        size_t peak_n = 0;
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            struct mesh_vert v = mesh.verts.v[i];
+            if (fabs(v.x - 60.0) < 1e-9) {
+                peak_n++;
+                expect(rgba_is_nil(v.color) || v.color.a == 255);
+            }
+            if (fabs(v.x) < 1e-9 || fabs(v.x - 90.0) < 1e-9)
+                expect(rgba_eq(v.color, make_rgba(255, 255, 255, 0)));
+        }
+        expect_eq(peak_n, 4U);
+    }
+
+    // Long-plus-short (1e15 + 0.05) end taper preserves exact end fade via suffix arc lengths.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(1e15, 0.0));
+        path_push(&p, make_pt(1e15, 0.05));
+
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 1.0,
+            .join = path_join_bevel,
+            .end = { .style = path_end_fade, .mode = path_taper_len, .len = 0.025 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+
+        size_t split_n = 0, end_n = 0, corner_n = 0;
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            struct mesh_vert v = mesh.verts.v[i];
+            if (v.x < 1e14) continue;
+            if (fabs(v.y - 0.025) < 1e-6) {
+                split_n++;
+                expect(rgba_is_nil(v.color) || v.color.a == 255);
+            }
+            else if (fabs(v.y - 0.05) < 1e-6) {
+                end_n++;
+                expect(rgba_eq(v.color, make_rgba(255, 255, 255, 0)));
+            }
+            else if (fabs(v.y) < 1e-6) {
+                corner_n++;
+                expect(rgba_is_nil(v.color) || v.color.a == 255);
+            }
+        }
+        expect_eq(split_n, 4U);
+        expect_eq(end_n, 2U);
+        expect_gt(corner_n, 0U);
+    }
 }
 
 static void t_path_extrude_taper_triangle(void)

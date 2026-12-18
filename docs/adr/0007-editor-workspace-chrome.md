@@ -3,7 +3,7 @@
 | Field | Value |
 | :--- | :--- |
 | **Date** | 2026-12-14 |
-| **Status** | Accepted |
+| **Status** | Accepted (partially superseded by ADR-0017) |
 | **Modules** | [`docs/ux.md`](../ux.md), `src/ux/` |
 | **Mocks** | [`mocks/0007-workspace-layout.html`](mocks/0007-workspace-layout.html), [`mocks/0007-scene-layers.html`](mocks/0007-scene-layers.html) |
 

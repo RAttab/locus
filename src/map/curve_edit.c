@@ -8,29 +8,40 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void map_curve_promote_cubic(struct map_curve *c, size_t seg_ix)
+static inline struct pt map_curve_lerp_safe(struct pt a, struct pt b, double t)
+{
+    double u = 1.0 - t;
+    return make_pt(u * a.x + t * b.x, u * a.y + t * b.y);
+}
+
+static bool map_curve_promote_cubic_into(
+        const struct map_curve *c, size_t seg_ix, struct map_curve_seg *out)
 {
     size_t n = c->pts.len;
     struct pt p0 = c->pts.v[seg_ix].pos;
     struct pt p3 = c->pts.v[(seg_ix + 1) % n].pos;
-    struct map_curve_seg *seg = &c->segs.v[seg_ix];
+    struct map_curve_seg seg = c->segs.v[seg_ix];
 
-    if (seg->kind == map_seg_cubic) return;
-    if (seg->kind == map_seg_quad) {
-        struct pt q1 = seg->c1;
-        *seg = (struct map_curve_seg) {
+    if (seg.kind == map_seg_cubic) {
+        *out = seg;
+        return pt_finite(out->c1) && pt_finite(out->c2);
+    }
+    if (seg.kind == map_seg_quad) {
+        struct pt q1 = seg.c1;
+        *out = (struct map_curve_seg) {
             .kind = map_seg_cubic,
-            .c1 = pt_lerp(p0, q1, 2.0 / 3.0),
-            .c2 = pt_lerp(p3, q1, 2.0 / 3.0),
+            .c1 = map_curve_lerp_safe(p0, q1, 2.0 / 3.0),
+            .c2 = map_curve_lerp_safe(p3, q1, 2.0 / 3.0),
         };
-        return;
+        return pt_finite(out->c1) && pt_finite(out->c2);
     }
 
-    *seg = (struct map_curve_seg) {
+    *out = (struct map_curve_seg) {
         .kind = map_seg_cubic,
-        .c1 = pt_lerp(p0, p3, 1.0 / 3.0),
-        .c2 = pt_lerp(p0, p3, 2.0 / 3.0),
+        .c1 = map_curve_lerp_safe(p0, p3, 1.0 / 3.0),
+        .c2 = map_curve_lerp_safe(p0, p3, 2.0 / 3.0),
     };
+    return pt_finite(out->c1) && pt_finite(out->c2);
 }
 
 static void map_curve_clear_seg_fillets(struct map_curve *c, size_t seg_ix)
@@ -40,7 +51,7 @@ static void map_curve_clear_seg_fillets(struct map_curve *c, size_t seg_ix)
     c->pts.v[(seg_ix + 1) % n].fillet = 0.0;
 }
 
-static void map_curve_smooth_enable(struct map_curve *c, size_t vert_ix)
+static bool map_curve_smooth_enable(struct map_curve *c, size_t vert_ix)
 {
     size_t n = c->pts.len;
     bool has_prev = c->closed || vert_ix > 0;
@@ -49,27 +60,46 @@ static void map_curve_smooth_enable(struct map_curve *c, size_t vert_ix)
     size_t next_seg = vert_ix;
     struct map_curve_pt *pt = &c->pts.v[vert_ix];
 
-    pt->smooth = true;
-    pt->fillet = 0.0;
-
     if (has_prev && has_next) {
         struct pt p_prev = c->pts.v[prev_seg].pos;
         struct pt p_next = c->pts.v[(vert_ix + 1) % n].pos;
-        struct pt dir = pt_norm(pt_sub(p_next, p_prev));
-        if (pt_is_nil(dir)) dir = pt_norm(pt_sub(pt->pos, p_prev));
+        struct pt dir = pt_norm(pt_sub(pt_scale(p_next, 0.5), pt_scale(p_prev, 0.5)));
+        if (pt_is_nil(dir)) dir = pt_norm(pt_sub(pt_scale(pt->pos, 0.5), pt_scale(p_prev, 0.5)));
         if (pt_is_nil(dir)) dir = make_pt(1.0, 0.0);
 
         double l_in = pt_dist(p_prev, pt->pos);
         double l_out = pt_dist(pt->pos, p_next);
-        map_curve_promote_cubic(c, prev_seg);
-        map_curve_promote_cubic(c, next_seg);
-        c->segs.v[prev_seg].c2 = pt_madd(pt->pos, dir, -l_in / 3.0);
-        c->segs.v[next_seg].c1 = pt_madd(pt->pos, dir, l_out / 3.0);
-        return;
+        if (!isfinite(l_in) || !isfinite(l_out)) return false;
+
+        struct map_curve_seg next_prev = {0};
+        struct map_curve_seg next_curr = {0};
+        if (!map_curve_promote_cubic_into(c, prev_seg, &next_prev) ||
+            !map_curve_promote_cubic_into(c, next_seg, &next_curr))
+            return false;
+
+        next_prev.c2 = pt_madd(pt->pos, dir, -l_in / 3.0);
+        next_curr.c1 = pt_madd(pt->pos, dir, l_out / 3.0);
+        if (!pt_finite(next_prev.c2) || !pt_finite(next_curr.c1)) return false;
+
+        pt->smooth = true;
+        pt->fillet = 0.0;
+        c->segs.v[prev_seg] = next_prev;
+        c->segs.v[next_seg] = next_curr;
+        return true;
     }
 
-    if (has_next) map_curve_promote_cubic(c, next_seg);
-    if (has_prev) map_curve_promote_cubic(c, prev_seg);
+    struct map_curve_seg promoted = {0};
+    if (has_next) {
+        if (!map_curve_promote_cubic_into(c, next_seg, &promoted)) return false;
+        c->segs.v[next_seg] = promoted;
+    }
+    if (has_prev) {
+        if (!map_curve_promote_cubic_into(c, prev_seg, &promoted)) return false;
+        c->segs.v[prev_seg] = promoted;
+    }
+    pt->smooth = true;
+    pt->fillet = 0.0;
+    return true;
 }
 
 static void map_curve_smooth_disable(struct map_curve *c, size_t vert_ix)
@@ -116,8 +146,7 @@ bool map_curve_set_closed(struct map_curve *c, bool closed)
 
     c->closed = closed;
     size_t last = c->pts.len - 1;
-    if (!closed || c->segs.v[last].kind > map_seg_cubic)
-        c->segs.v[last] = (struct map_curve_seg) { .kind = map_seg_line };
+    c->segs.v[last] = (struct map_curve_seg) { .kind = map_seg_line };
     return true;
 }
 
@@ -145,7 +174,7 @@ bool map_curve_insert_vert(
     struct pt p0 = c->pts.v[seg_ix].pos;
     struct pt p1 = c->pts.v[(seg_ix + 1) % n].pos;
     struct map_curve_seg seg = c->segs.v[seg_ix];
-    struct pt mid = pt_lerp(p0, p1, t);
+    struct pt mid = map_curve_lerp_safe(p0, p1, t);
     struct map_curve_seg left = { .kind = map_seg_line };
     struct map_curve_seg right = { .kind = map_seg_line };
 
@@ -156,6 +185,7 @@ bool map_curve_insert_vert(
         case map_seg_bulge: {
             double ba = 0.0, bb = 0.0;
             curve_bulge_split(p0, p1, seg.bulge, t, &mid, &ba, &bb);
+            if (!pt_finite(mid) || !isfinite(ba) || !isfinite(bb)) return false;
             left = (fabs(ba) < 1e-6)
                 ? (struct map_curve_seg) { .kind = map_seg_line }
                 : (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = ba };
@@ -167,6 +197,7 @@ bool map_curve_insert_vert(
         case map_seg_quad: {
             struct pt a1 = {0}, b1 = {0};
             curve_quad_split(p0, seg.c1, p1, t, &a1, &mid, &b1);
+            if (!pt_finite(a1) || !pt_finite(mid) || !pt_finite(b1)) return false;
             left = (struct map_curve_seg) { .kind = map_seg_quad, .c1 = a1 };
             right = (struct map_curve_seg) { .kind = map_seg_quad, .c1 = b1 };
             break;
@@ -174,6 +205,9 @@ bool map_curve_insert_vert(
         case map_seg_cubic: {
             struct pt a1 = {0}, a2 = {0}, b1 = {0}, b2 = {0};
             curve_cubic_split(p0, seg.c1, seg.c2, p1, t, &a1, &a2, &mid, &b1, &b2);
+            if (!pt_finite(a1) || !pt_finite(a2) || !pt_finite(mid) ||
+                !pt_finite(b1) || !pt_finite(b2))
+                return false;
             left = (struct map_curve_seg) { .kind = map_seg_cubic, .c1 = a1, .c2 = a2 };
             right = (struct map_curve_seg) { .kind = map_seg_cubic, .c1 = b1, .c2 = b2 };
             break;
@@ -181,6 +215,7 @@ bool map_curve_insert_vert(
         default: { assert(false); }
         }
     }
+    if (!pt_finite(mid)) return false;
 
     size_t ins_ix = (size_t) seg_ix + 1;
     c->segs.v[seg_ix] = left;
@@ -216,9 +251,11 @@ bool map_curve_del_vert(struct map_curve *c, size_t vert_ix)
 bool map_curve_toggle_smooth(struct map_curve *c, size_t vert_ix)
 {
     if (!map_curve_valid(c) || vert_ix >= c->pts.len) return false;
-    if (c->pts.v[vert_ix].smooth) map_curve_smooth_disable(c, vert_ix);
-    else map_curve_smooth_enable(c, vert_ix);
-    return true;
+    if (c->pts.v[vert_ix].smooth) {
+        map_curve_smooth_disable(c, vert_ix);
+        return true;
+    }
+    return map_curve_smooth_enable(c, vert_ix);
 }
 
 void map_curve_move_vert(struct map_curve *c, size_t vert_ix, struct pt pos)
@@ -228,19 +265,48 @@ void map_curve_move_vert(struct map_curve *c, size_t vert_ix, struct pt pos)
 
     struct pt delta = pt_sub(pos, c->pts.v[vert_ix].pos);
     struct pt half = pt_scale(delta, 0.5);
-    c->pts.v[vert_ix].pos = pos;
+    if (!pt_finite(delta) || !pt_finite(half)) return;
 
     size_t n = c->pts.len;
-    if (c->closed || vert_ix + 1 < n) {
-        struct map_curve_seg *out_s = &c->segs.v[vert_ix];
-        if (out_s->kind == map_seg_cubic) out_s->c1 = pt_add(out_s->c1, delta);
-        else if (out_s->kind == map_seg_quad) out_s->c1 = pt_add(out_s->c1, half);
+    bool has_out = c->closed || vert_ix + 1 < n;
+    bool has_in = c->closed || vert_ix > 0;
+    struct pt new_out = {0};
+    struct pt new_in = {0};
+
+    if (has_out) {
+        const struct map_curve_seg *out_s = &c->segs.v[vert_ix];
+        if (out_s->kind == map_seg_cubic) {
+            new_out = pt_add(out_s->c1, delta);
+            if (!pt_finite(new_out)) return;
+        }
+        else if (out_s->kind == map_seg_quad) {
+            new_out = pt_add(out_s->c1, half);
+            if (!pt_finite(new_out)) return;
+        }
     }
 
-    if (c->closed || vert_ix > 0) {
+    if (has_in) {
+        const struct map_curve_seg *in_s = &c->segs.v[(vert_ix + n - 1) % n];
+        if (in_s->kind == map_seg_cubic) {
+            new_in = pt_add(in_s->c2, delta);
+            if (!pt_finite(new_in)) return;
+        }
+        else if (in_s->kind == map_seg_quad) {
+            new_in = pt_add(in_s->c1, half);
+            if (!pt_finite(new_in)) return;
+        }
+    }
+
+    c->pts.v[vert_ix].pos = pos;
+    if (has_out) {
+        struct map_curve_seg *out_s = &c->segs.v[vert_ix];
+        if (out_s->kind == map_seg_cubic) out_s->c1 = new_out;
+        else if (out_s->kind == map_seg_quad) out_s->c1 = new_out;
+    }
+    if (has_in) {
         struct map_curve_seg *in_s = &c->segs.v[(vert_ix + n - 1) % n];
-        if (in_s->kind == map_seg_cubic) in_s->c2 = pt_add(in_s->c2, delta);
-        else if (in_s->kind == map_seg_quad) in_s->c1 = pt_add(in_s->c1, half);
+        if (in_s->kind == map_seg_cubic) in_s->c2 = new_in;
+        else if (in_s->kind == map_seg_quad) in_s->c1 = new_in;
     }
 }
 
@@ -253,38 +319,50 @@ void map_curve_move_handle(
         return;
 
     size_t n = c->pts.len;
-    struct map_curve_seg *seg = &c->segs.v[seg_ix];
+    struct map_curve_seg next_seg = c->segs.v[seg_ix];
     if (handle_ix == 1) {
-        if (seg->kind != map_seg_quad) map_curve_promote_cubic(c, seg_ix);
-        seg->c1 = pos;
+        if (next_seg.kind != map_seg_quad &&
+            !map_curve_promote_cubic_into(c, seg_ix, &next_seg))
+            return;
+        next_seg.c1 = pos;
     }
     else {
-        map_curve_promote_cubic(c, seg_ix);
-        seg->c2 = pos;
+        if (!map_curve_promote_cubic_into(c, seg_ix, &next_seg)) return;
+        next_seg.c2 = pos;
     }
-    map_curve_clear_seg_fillets(c, seg_ix);
 
     size_t v_ix = (handle_ix == 1) ? seg_ix : ((seg_ix + 1) % n);
-    if (!keep_smooth) {
-        c->pts.v[v_ix].smooth = false;
-        return;
+    bool update_opp = false;
+    size_t opp_ix = 0;
+    struct pt opp_pos = {0};
+
+    if (keep_smooth && c->pts.v[v_ix].smooth) {
+        bool has_opp = (handle_ix == 1)
+            ? (c->closed || v_ix > 0) : (c->closed || v_ix + 1 < n);
+        if (has_opp) {
+            opp_ix = (handle_ix == 1) ? ((v_ix + n - 1) % n) : v_ix;
+            const struct map_curve_seg *opp = &c->segs.v[opp_ix];
+            if (opp->kind == map_seg_cubic) {
+                struct pt anchor = c->pts.v[v_ix].pos;
+                struct pt dir = pt_norm(pt_sub(pt_scale(pos, 0.5), pt_scale(anchor, 0.5)));
+                struct pt opp_h = (handle_ix == 1) ? opp->c2 : opp->c1;
+                double opp_len = pt_dist(anchor, opp_h);
+                if (!pt_is_nil(dir) && isfinite(opp_len) && opp_len > 1e-12) {
+                    opp_pos = pt_madd(anchor, dir, -opp_len);
+                    if (!pt_finite(opp_pos)) return;
+                    update_opp = true;
+                }
+            }
+        }
     }
-    if (!c->pts.v[v_ix].smooth) return;
 
-    bool has_opp = (handle_ix == 1) ? (c->closed || v_ix > 0) : (c->closed || v_ix + 1 < n);
-    if (!has_opp) return;
-
-    size_t opp_ix = (handle_ix == 1) ? ((v_ix + n - 1) % n) : v_ix;
-    struct map_curve_seg *opp = &c->segs.v[opp_ix];
-    if (opp->kind != map_seg_cubic) return;
-
-    struct pt anchor = c->pts.v[v_ix].pos;
-    struct pt dir = pt_norm(pt_sub(pos, anchor));
-    if (pt_is_nil(dir)) return;
-
-    struct pt *opp_h = (handle_ix == 1) ? &opp->c2 : &opp->c1;
-    double opp_len = pt_dist(anchor, *opp_h);
-    if (opp_len > 1e-12) *opp_h = pt_madd(anchor, dir, -opp_len);
+    c->segs.v[seg_ix] = next_seg;
+    map_curve_clear_seg_fillets(c, seg_ix);
+    if (!keep_smooth) c->pts.v[v_ix].smooth = false;
+    else if (update_opp) {
+        if (handle_ix == 1) c->segs.v[opp_ix].c2 = opp_pos;
+        else c->segs.v[opp_ix].c1 = opp_pos;
+    }
 }
 
 void map_curve_set_fillet(struct map_curve *c, size_t vert_ix, double r)
@@ -319,24 +397,32 @@ void map_curve_bend_cubic(
     struct pt p0 = c->pts.v[seg_ix].pos;
     struct pt p3 = c->pts.v[(seg_ix + 1) % n].pos;
 
-    map_curve_promote_cubic(c, seg_ix);
-    struct map_curve_seg *seg = &c->segs.v[seg_ix];
+    struct map_curve_seg next_seg = {0};
+    if (!map_curve_promote_cubic_into(c, seg_ix, &next_seg)) return;
+
     double u = 1.0 - tc;
     double u2 = u * u;
     double t2 = tc * tc;
     struct pt cur = make_pt(
-            u2 * u * p0.x + 3.0 * u2 * tc * seg->c1.x +
-                3.0 * u * t2 * seg->c2.x + t2 * tc * p3.x,
-            u2 * u * p0.y + 3.0 * u2 * tc * seg->c1.y +
-                3.0 * u * t2 * seg->c2.y + t2 * tc * p3.y);
+            u2 * u * p0.x + 3.0 * u2 * tc * next_seg.c1.x +
+                3.0 * u * t2 * next_seg.c2.x + t2 * tc * p3.x,
+            u2 * u * p0.y + 3.0 * u2 * tc * next_seg.c1.y +
+                3.0 * u * t2 * next_seg.c2.y + t2 * tc * p3.y);
+    if (!pt_finite(cur)) return;
 
     // Proportional Bernstein solve: C1' = C1 + alpha*(1-t)*delta, C2' = C2 + alpha*t*delta
     // guarantees B'(t) == target while pulling the nearer handle harder off-center.
     struct pt delta = pt_sub(target, cur);
+    if (!pt_finite(delta)) return;
     double denom = 3.0 * tc * u * (u2 + t2);
     double alpha = 1.0 / denom;
-    seg->c1 = pt_madd(seg->c1, delta, alpha * u);
-    seg->c2 = pt_madd(seg->c2, delta, alpha * tc);
+    struct pt c1 = pt_madd(next_seg.c1, delta, alpha * u);
+    struct pt c2 = pt_madd(next_seg.c2, delta, alpha * tc);
+    if (!pt_finite(c1) || !pt_finite(c2)) return;
+
+    next_seg.c1 = c1;
+    next_seg.c2 = c2;
+    c->segs.v[seg_ix] = next_seg;
     map_curve_clear_seg_fillets(c, seg_ix);
 }
 

@@ -249,6 +249,7 @@ void ui_tree_deselect(struct ui_tree *tree)
 {
     assert(tree);
     hset_clear(tree->path);
+    if (tree->multi_sel) hset_clear(tree->multi_sel);
     tree->selected = 0;
 }
 
@@ -788,10 +789,9 @@ void ui_tree_render(struct ui_tree *tree)
         while (index != ui_tree_node_nil && y0 < vp.y + vp.h) {
             const struct ui_tree_node *node = &tree->nodes.v[index];
             struct rect row_r = make_rect(vp.x, y0, vp.w, tree->row_h);
-            bool selected = (!tree->multi_select && hset_test(tree->path, index + 1))
-                || node->selected
-                || (node->user == tree->selected)
-                || (tree->multi_select && tree->multi_sel && hset_test(tree->multi_sel, node->user));
+            bool selected = node->selected || (tree->multi_select
+                ? (tree->multi_sel && hset_test(tree->multi_sel, node->user))
+                : (node->user == tree->selected || hset_test(tree->path, index + 1)));
             bool row_hover = tree_hover && ev_mouse_in(row_r);
 
             ui_tree_render_row(

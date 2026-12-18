@@ -535,6 +535,11 @@ static void t_cache_failed_decode_no_spin_and_rescan_reset(void)
     expect(!c.pending);
     expect_eq(c.tex, 0U);
 
+    // assets_db_tex_get(nil) cleanly returns empty non-pending tex.
+    struct assets_tex nil_tex = assets_db_tex_get(db, asset_id_nil);
+    expect(!nil_tex.pending);
+    expect_eq(nil_tex.tex, 0U);
+
     // Repair the file and rescan: failed state resets so thumb, preview & canvas succeed.
     locus_cleanup(image_buf_free) struct image_buf good =
             cache_encode_solid(32, 32, make_rgba(60, 180, 90, 255), image_format_png);
@@ -797,6 +802,24 @@ static void t_cache_canvas_tex_and_fallback(void)
     expect_eq(c0.h, 8U);
     expect_eq(assets_db_progress(db).thumbs_total, 0U); // Must not disturb viewport_gen
 
+    // If canvas decode fails while a cached thumb exists, assets_db_tex_get settles
+    // to !pending and continues returning the cached thumb without re-enqueuing.
+    struct assets_tex th_small = cache_wait_tex(db, ids[2], false, 5U);
+    require(!th_small.pending && th_small.tex == 1U);
+    locus_cleanup(strbuf_free) struct strbuf small_path = {0};
+    path_join(&small_path, strbuf_str(&root_dir), str_lit("small.png"));
+    test_write_file(test_loc_here(), strbuf_cstr(&small_path), "CORRUPT", 7U);
+    struct assets_tex c_fail = assets_db_tex_get(db, ids[2]);
+    expect(c_fail.pending);
+    expect_eq(c_fail.tex, th_small.tex);
+    c_fail = cache_wait_canvas(db, ids[2]);
+    expect(!c_fail.pending);
+    expect_eq(c_fail.tex, th_small.tex);
+    c_fail = assets_db_tex_get(db, ids[2]);
+    expect(!c_fail.pending);
+    expect_eq(c_fail.tex, th_small.tex);
+    test_write_file(test_loc_here(), strbuf_cstr(&small_path), small.data, small.len);
+
     // Canvas LRU keeps native 2048x128 (<= 4096) and clamps 4200x64 -> 4096x62.
     c0 = cache_wait_canvas(db, ids[0]);
     expect(!c0.pending && c0.tex == 1U && c0.w == 2048U && c0.h == 128U);
@@ -885,6 +908,19 @@ static void t_cache_canvas_budget_eviction(void)
     expect(!assets_db_tex_get(db, ids[0]).pending); // Single oversize MRU retained
     expect(!cache_wait_canvas(db, ids[2]).pending);
     expect(assets_db_tex_get(db, ids[0]).pending);  // Previous entry evicted on new insert
+
+    // budget == 0 clamps to default 512 MiB; SIZE_MAX clamps to 8192 MiB without overflow.
+    assets_db_set_canvas_budget(db, 0U);
+    require(!cache_wait_canvas(db, ids[0]).pending);
+    require(!cache_wait_canvas(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[2]).pending);
+
+    assets_db_set_canvas_budget(db, SIZE_MAX);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[2]).pending);
 
     assets_db_free(db);
     engine_test_close();

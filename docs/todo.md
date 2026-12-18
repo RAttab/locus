@@ -34,8 +34,8 @@ the stage section when empty). Tasks are tagged by execution tier (see
 - **`[neon]` `Area` (`A`) tool & extrusion inspector (`editor`)**:
   - Implement context-smart `Area` UX (`S`/`E`/`L`/`F` shapes, `Shift+Drag`
     Union, `Alt+Drag` Subtract, `Esc` deselect, immediate live handles),
-    Left Drawer extrusion list & per-operation inspector, and `Scene` Outliner
-    integration.
+    Left Drawer extrusion list & per-operation inspector, and `Select` (`V`)
+    `Objects` tree integration.
 
 ---
 

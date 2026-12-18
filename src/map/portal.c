@@ -79,27 +79,30 @@ static bool map_portal_pose_hosted(
     if (!map_curve_eval_arc(flat, c, &smp_c)) return false;
 
     double len = flat->total_len;
-    double hw = 0.5 * p->width;
-    double s0 = c - hw;
-    double s1 = c + hw;
-    if (flat->closed && len > 0.0) {
-        s0 = fmod(s0, len);
-        if (s0 < 0.0) s0 += len;
-        s1 = fmod(s1, len);
-        if (s1 < 0.0) s1 += len;
-    }
-    else {
-        s0 = locus_bound(s0, 0.0, len);
-        s1 = locus_bound(s1, 0.0, len);
-    }
+    struct pt dir = smp_c.tan;
+    if (!(flat->closed && (len <= 0.0 || p->width >= len))) {
+        double hw = 0.5 * p->width;
+        double s0 = c - hw;
+        double s1 = c + hw;
+        if (flat->closed && len > 0.0) {
+            s0 = fmod(s0, len);
+            if (s0 < 0.0) s0 += len;
+            s1 = fmod(s1, len);
+            if (s1 < 0.0) s1 += len;
+        }
+        else {
+            s0 = locus_bound(s0, 0.0, len);
+            s1 = locus_bound(s1, 0.0, len);
+        }
 
-    struct map_curve_sample smp0 = {0};
-    struct map_curve_sample smp1 = {0};
-    if (!map_curve_eval_arc(flat, s0, &smp0) || !map_curve_eval_arc(flat, s1, &smp1))
-        return false;
+        struct map_curve_sample smp0 = {0};
+        struct map_curve_sample smp1 = {0};
+        if (!map_curve_eval_arc(flat, s0, &smp0) || !map_curve_eval_arc(flat, s1, &smp1))
+            return false;
 
-    struct pt dir = pt_norm(pt_sub(smp1.pos, smp0.pos));
-    if (pt_is_nil(dir)) dir = smp_c.tan;
+        dir = pt_norm(pt_sub(smp1.pos, smp0.pos));
+        if (pt_is_nil(dir)) dir = smp_c.tan;
+    }
     struct pt n_left = pt_perp_left(dir);
 
     enum path_align eff = map_wall_effective_align(host);
@@ -172,7 +175,8 @@ struct bbox map_portal_bounds(
 void map_portal_remap_insert(
         struct map_portal *p, uint32_t ins_seg, double split_t)
 {
-    if (!p || p->host_id == map_id_nil) return;
+    if (!p || p->host_id == map_id_nil || !isfinite(split_t)) return;
+    split_t = locus_bound(split_t, 0.0, 1.0);
     if (p->seg_ix > ins_seg) {
         p->seg_ix++;
         return;
@@ -207,12 +211,16 @@ void map_portal_extract_freestanding_light(
     if (!p || !out || p->host_id != map_id_nil || !map_portal_valid(p)) return;
     if (p->light_state == map_portal_open) return;
 
+    if (isnan(layer_shadow_h) || layer_shadow_h <= 0.0) return;
+    float h = (float) layer_shadow_h;
+    if (!f32_is_pos(h) && !isinf(h)) return;
+
     struct rgba tint = make_rgba(0, 0, 0, 255);
     float op = 1.0f;
     if (p->light_state == map_portal_window) {
-        if (p->window_opacity <= 0.0) return;
         tint = p->window_tint;
         op = (float) locus_bound(p->window_opacity, 0.0, 1.0);
+        if (!(op > 0.0f)) return;
     }
 
     struct pt dir = make_pt(cos(p->angle), sin(p->angle));
@@ -220,7 +228,7 @@ void map_portal_extract_freestanding_light(
     arr_push(out, ((struct map_light_wall) {
         .a = pt_madd(p->pos, dir, -hw),
         .b = pt_madd(p->pos, dir, +hw),
-        .height = (float) layer_shadow_h,
+        .height = h,
         .tint = tint,
         .opacity = op,
     }));

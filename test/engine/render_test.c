@@ -2139,6 +2139,31 @@ static void t_render_alpha_mask_and_mesh_mod_gl(void)
     engine_check_px(test_loc_here(), &img, 104, 32, mesh_tint, 1);
     engine_check_px(test_loc_here(), &img, 120, 32, rgba_black(), 0);
 
+    // render_path(.alpha_mask = true) sets u_flags == 7u (tex | edge_aa | alpha_mask) in GL.
+    locus_cleanup(path_free) struct path p_mask = {0};
+    path_push(&p_mask, make_pt(0.0, 32.0));
+    path_push(&p_mask, make_pt(128.0, 32.0));
+
+    render_target_begin(rt, rgba_black());
+    render_layer lp = render_layer_push(1);
+    render_path(lp, &p_mask, (struct render_path_opts) {
+        .color = mesh_tint,
+        .tex = tex,
+        .width = 32.0,
+        .tile_len = 128.0,
+        .alpha_mask = true,
+    });
+    require(expect_eq(render_active_pass()->buf[lp].cmds.len, 1U));
+    expect_eq(render_active_pass()->buf[lp].cmds.v[0].flags, 7U);
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img_path = render_target_read(rt);
+    require(!image_is_nil(img_path));
+    engine_check_px(test_loc_here(), &img_path, 32, 32, mesh_tint, 1);
+    engine_check_px(test_loc_here(), &img_path, 96, 32, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img_path, 32, 8, rgba_black(), 0);
+
     render_target_free(rt);
     render_tex_free(tex);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);

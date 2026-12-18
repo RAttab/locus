@@ -229,7 +229,11 @@ static void panels_prefs_init(struct chrome_view_state *state)
             .units_imp      = ui_button(.text = "Imperial (in, ft)", .toggle = true, .id = "units_imperial"),
             .units_met      = ui_button(.text = "Metric (mm, m)",    .toggle = true, .id = "units_metric"),
             .hi_tint        = ui_color(.value = map_default_highlight_tint, .alpha = true, .show_hex = true, .id = "hi_tint"),
-            .gpu_cache      = ui_slider(.value = 512.0, .min = 64.0, .max = 8192.0, .step = 64.0, .precision = 0, .unit = " MiB", .id = "gpu_cache"),
+            .gpu_cache      = ui_slider(
+                    .value = (double) map_prefs_gpu_cache_def_mb,
+                    .min = (double) map_prefs_gpu_cache_min_mb,
+                    .max = (double) map_prefs_gpu_cache_max_mb,
+                    .step = 64.0, .precision = 0, .unit = " MiB", .id = "gpu_cache"),
             .p_add          = ui_button(.text = "New", .icon = icon_plus, .id = "preset_add", .tooltip = "Create new user preset"),
             .p_dup          = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "preset_dup", .tooltip = "Duplicate selected preset"),
             .p_del          = ui_button(.text = "Delete", .icon = icon_trash, .id = "preset_del", .tooltip = "Delete selected user preset"),

@@ -161,19 +161,6 @@ static bool map_resize_cmd_apply(void *raw, void *doc)
             (struct map *) doc, c->d_left, c->d_top, c->d_right, c->d_bottom);
 }
 
-static struct map_curve *map_resize_find_curve(struct map *m, map_id id)
-{
-    if (map_id_kind(id) == map_kind_path) {
-        struct map_path *p = map_path_get(m, id);
-        return p ? &p->curve : nullptr;
-    }
-    if (map_id_kind(id) == map_kind_wall) {
-        struct map_wall *w = map_wall_get(m, id);
-        return w ? &w->curve : nullptr;
-    }
-    return nullptr;
-}
-
 static void map_resize_restore_level_snap(
         struct map *m, struct map_level *lvl, const struct map_resize_lvl *snap)
 {
@@ -189,7 +176,7 @@ static void map_resize_restore_level_snap(
 
     for (size_t j = 0; j < snap->curves.len; ++j) {
         const struct map_resize_curve_snap *cs = &snap->curves.v[j];
-        struct map_curve *cv = map_resize_find_curve(m, cs->id);
+        struct map_curve *cv = map_entity_curve(m, cs->id);
         if (!cv || cv->pts.len != cs->pt_len || cv->segs.len != cs->seg_len)
             continue;
 

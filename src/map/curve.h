@@ -74,6 +74,7 @@ struct map_curve_sample
 
 void map_curve_free(struct map_curve *);
 [[nodiscard]] struct map_curve map_curve_clone(const struct map_curve *);
+[[nodiscard]] bool map_curve_eq(const struct map_curve *, const struct map_curve *);
 [[nodiscard]] bool map_curve_valid(const struct map_curve *);
 [[nodiscard]] size_t map_curve_seg_count(const struct map_curve *);
 void map_curve_shift(struct map_curve *, double dx, double dy);

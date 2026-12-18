@@ -578,3 +578,101 @@ static void t_session_entity_pick(void)
 
     session_test_end(&log);
 }
+
+static void t_session_curve_coalesce_portal_remap(void)
+{
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+
+    struct map *m = session_map();
+    map_id lyr0 = map_active_level_c(m)->active_layer;
+
+    struct map_wall w_src = map_wall_default();
+    map_curve_push(&w_src.curve, make_pt(0.0, 0.0));
+    map_curve_push(&w_src.curve, make_pt(4.0, 0.0));
+    map_curve_push(&w_src.curve, make_pt(8.0, 0.0));
+    map_curve_push(&w_src.curve, make_pt(12.0, 0.0));
+    map_id wid = session_add_wall(lyr0, &w_src);
+    map_wall_free(&w_src);
+    require(expect_ne(wid, map_id_nil));
+
+    struct map_portal hp_src = session_test_make_hosted_portal(wid, 2, 0.5, str_nil());
+    map_id hpid = session_add_portal(lyr0, &hp_src);
+    map_portal_free(&hp_src);
+    require(expect_ne(hpid, map_id_nil));
+
+    // Sequence A: coalesced shrink (remaps OOB portal) then non-shrinking edit -> undo -> redo.
+    session_coalesce_break();
+    size_t h0 = hist_count(session_hist());
+    {
+        struct map_curve c_shrink = {0};
+        map_curve_push(&c_shrink, make_pt(0.0, 0.0));
+        map_curve_push(&c_shrink, make_pt(4.0, 0.0));
+        map_curve_push(&c_shrink, make_pt(8.0, 0.0));
+        expect(session_set_entity_curve(wid, &c_shrink, str_lit("Shrink"), 801));
+        map_curve_free(&c_shrink);
+
+        struct map_curve c_edit = {0};
+        map_curve_push(&c_edit, make_pt(0.0, 0.0));
+        map_curve_push(&c_edit, make_pt(4.0, 0.0));
+        map_curve_push(&c_edit, make_pt(9.0, 0.0));
+        expect(session_set_entity_curve(wid, &c_edit, str_lit("Edit"), 801));
+        map_curve_free(&c_edit);
+    }
+    expect_eq(hist_count(session_hist()), h0 + 1U);
+    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
+    expect(map_validate(m));
+
+    session_undo();
+    expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 4U);
+    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 2U);
+    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+    expect(map_validate(m));
+
+    session_redo();
+    expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 3U);
+    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
+    expect_near(map_portal_get_c(m, hpid)->seg_t, 1.0, 1e-9);
+    expect(map_validate(m));
+
+    session_undo(); // Restore 4-pt wall with portal at (2, 0.5)
+    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 2U);
+    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+
+    // Sequence B: coalesced non-shrinking edit then shrink -> undo restores portal seg_ix.
+    session_coalesce_break();
+    h0 = hist_count(session_hist());
+    {
+        struct map_curve c_edit = {0};
+        map_curve_push(&c_edit, make_pt(0.0, 0.0));
+        map_curve_push(&c_edit, make_pt(4.0, 0.0));
+        map_curve_push(&c_edit, make_pt(8.0, 0.0));
+        map_curve_push(&c_edit, make_pt(14.0, 0.0));
+        expect(session_set_entity_curve(wid, &c_edit, str_lit("Edit"), 802));
+        map_curve_free(&c_edit);
+
+        struct map_curve c_shrink = {0};
+        map_curve_push(&c_shrink, make_pt(0.0, 0.0));
+        map_curve_push(&c_shrink, make_pt(4.0, 0.0));
+        map_curve_push(&c_shrink, make_pt(8.0, 0.0));
+        expect(session_set_entity_curve(wid, &c_shrink, str_lit("Shrink"), 802));
+        map_curve_free(&c_shrink);
+    }
+    expect_eq(hist_count(session_hist()), h0 + 1U);
+    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
+    expect(map_validate(m));
+
+    session_undo();
+    expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 4U);
+    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 2U);
+    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+    expect(map_validate(m));
+
+    session_redo();
+    expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 3U);
+    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
+    expect_near(map_portal_get_c(m, hpid)->seg_t, 1.0, 1e-9);
+    expect(map_validate(m));
+
+    session_test_end(&log);
+}

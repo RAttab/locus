@@ -878,6 +878,7 @@ static const struct test_case session_tests[] = {
     test_case(session_prefs_and_budget),
     test_case(session_entity_undo_and_cascade),
     test_case(session_entity_pick),
+    test_case(session_curve_coalesce_portal_remap),
 };
 
 int main(int argc, char **argv)

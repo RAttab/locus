@@ -129,31 +129,53 @@ static inline bool geom_segs_bbox_overlap(
            geom_interval_overlap(a.y, b.y, c.y, d.y, open);
 }
 
+static inline struct pt geom_scaled_diff(struct pt p, struct pt q)
+{
+    double max_abs = fmax(fmax(fabs(p.x), fabs(p.y)), fmax(fabs(q.x), fabs(q.y)));
+    if (max_abs > 1e150) {
+        p = pt_scale(p, 0.5);
+        q = pt_scale(q, 0.5);
+    }
+    struct pt d = pt_sub(q, p);
+    double d_max = fmax(fabs(d.x), fabs(d.y));
+    if (d_max == 0.0) return pt_nil();
+    int exp = 0;
+    (void) frexp(d_max, &exp);
+    return make_pt(ldexp(d.x, -exp), ldexp(d.y, -exp));
+}
+
+static inline double geom_orient_scaled(struct pt p, struct pt q, struct pt r)
+{
+    return pt_cross(geom_scaled_diff(p, q), geom_scaled_diff(p, r));
+}
+
 bool geom_segs_strict_cross(
         struct pt a, struct pt b, struct pt c, struct pt d)
 {
+    if (!pt_finite(a) || !pt_finite(b) || !pt_finite(c) || !pt_finite(d)) return false;
     if (pt_eq(a, c) || pt_eq(a, d) || pt_eq(b, c) || pt_eq(b, d)) return false;
 
     // Open-bbox rejection prevents 1-ULP orientation sign flips from turning
     // disjoint near-collinear segments into false crossings.
     if (!geom_segs_bbox_overlap(a, b, c, d, true)) return false;
 
-    double o1 = pt_orient(a, b, c);
-    double o2 = pt_orient(a, b, d);
-    double o3 = pt_orient(c, d, a);
-    double o4 = pt_orient(c, d, b);
+    double o1 = geom_orient_scaled(a, b, c);
+    double o2 = geom_orient_scaled(a, b, d);
+    double o3 = geom_orient_scaled(c, d, a);
+    double o4 = geom_orient_scaled(c, d, b);
     return geom_opp_signs(o1, o2) && geom_opp_signs(o3, o4);
 }
 
 bool geom_segs_intersect(
         struct pt a, struct pt b, struct pt c, struct pt d)
 {
+    if (!pt_finite(a) || !pt_finite(b) || !pt_finite(c) || !pt_finite(d)) return false;
     if (!geom_segs_bbox_overlap(a, b, c, d, false)) return false;
 
-    double o1 = pt_orient(a, b, c);
-    double o2 = pt_orient(a, b, d);
-    double o3 = pt_orient(c, d, a);
-    double o4 = pt_orient(c, d, b);
+    double o1 = geom_orient_scaled(a, b, c);
+    double o2 = geom_orient_scaled(a, b, d);
+    double o3 = geom_orient_scaled(c, d, a);
+    double o4 = geom_orient_scaled(c, d, b);
 
     if (geom_opp_signs(o1, o2) && geom_opp_signs(o3, o4)) return true;
     if (o1 == 0.0 && geom_on_seg(a, b, c)) return true;

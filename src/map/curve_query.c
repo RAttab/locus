@@ -160,7 +160,10 @@ bool map_curve_closest(
 
     size_t edge_count = flat->edge_seg.len;
     if (!edge_count) {
-        if (out_dist_sq) *out_dist_sq = pt_dist2(query, flat->pts.v[0]);
+        if (out_dist_sq) {
+            double d = pt_dist(query, flat->pts.v[0]);
+            *out_dist_sq = d * d;
+        }
         if (out) {
             *out = (struct map_curve_sample) {
                 .pos = flat->pts.v[0],
@@ -171,30 +174,64 @@ bool map_curve_closest(
     }
 
     size_t best_e = 0;
+    bool best_found = false;
     double best_frac = 0.0;
-    double best_d2 = INFINITY;
+    double best_d = INFINITY;
+    double best_d_q = INFINITY;
     struct pt best_pos = flat->pts.v[0];
 
     for (size_t e = 0; e < edge_count; ++e) {
         struct pt a = flat->pts.v[e];
         struct pt b = flat->pts.v[(e + 1) % flat->pts.len];
-        double dx = b.x - a.x;
-        double dy = b.y - a.y;
-        double len2 = dx * dx + dy * dy;
-        double frac = (len2 > map_curve_dedup_eps2)
-            ? locus_bound(((query.x - a.x) * dx + (query.y - a.y) * dy) / len2, 0.0, 1.0)
-            : 0.0;
-        struct pt proj = pt_lerp(a, b, frac);
-        double d2 = pt_dist2(query, proj);
-        if (d2 < best_d2) {
-            best_d2 = d2;
+        double len = pt_dist(a, b);
+        double frac = 0.0;
+        if (len > 1e-12) {
+            struct pt sa = a, sb = b, sq = query;
+            double slen = len;
+            if (!isfinite(slen) || !isfinite(sq.x - sa.x) || !isfinite(sq.y - sa.y)) {
+                sa = pt_scale(a, 0.25);
+                sb = pt_scale(b, 0.25);
+                sq = pt_scale(query, 0.25);
+                slen = pt_dist(sa, sb);
+            }
+            if (slen > 0.0 && isfinite(slen)) {
+                double ux = (sb.x - sa.x) / slen;
+                double uy = (sb.y - sa.y) / slen;
+                double dot = (sq.x - sa.x) * ux + (sq.y - sa.y) * uy;
+                if (isnan(dot)) {
+                    sa = pt_scale(sa, 0.5);
+                    sb = pt_scale(sb, 0.5);
+                    sq = pt_scale(sq, 0.5);
+                    slen = pt_dist(sa, sb);
+                    ux = (sb.x - sa.x) / slen;
+                    uy = (sb.y - sa.y) / slen;
+                    dot = (sq.x - sa.x) * ux + (sq.y - sa.y) * uy;
+                }
+                frac = locus_bound(dot / slen, 0.0, 1.0);
+            }
+        }
+        struct pt proj = make_pt(
+                (1.0 - frac) * a.x + frac * b.x,
+                (1.0 - frac) * a.y + frac * b.y);
+        double d = pt_dist(query, proj);
+        double d_q = isfinite(d) ? d : pt_dist(pt_scale(query, 0.25), pt_scale(proj, 0.25));
+        bool better = !best_found;
+        if (!better) {
+            if (isfinite(d) != isfinite(best_d)) better = isfinite(d);
+            else if (isfinite(d)) better = (d < best_d);
+            else better = (d_q < best_d_q);
+        }
+        if (better) {
+            best_found = true;
+            best_d = d;
+            best_d_q = d_q;
             best_e = e;
             best_frac = frac;
             best_pos = proj;
         }
     }
 
-    if (out_dist_sq) *out_dist_sq = best_d2;
+    if (out_dist_sq) *out_dist_sq = best_d * best_d;
     if (out) {
         double arc_s = flat->arc_s.v[best_e] +
             best_frac * (flat->arc_s.v[best_e + 1] - flat->arc_s.v[best_e]);

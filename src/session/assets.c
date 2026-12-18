@@ -208,17 +208,6 @@ static void session_pick_seed_asset(const struct map_asset_ref *ref)
         strbuf_set(&sess.assets.pick.name, uri);
 }
 
-static const struct map_asset_ref *session_pick_ent_ref(const struct map *m, map_id id)
-{
-    switch (map_id_kind(id))
-    {
-    case map_kind_path:   { return &map_path_get_c(m, id)->asset; }
-    case map_kind_wall:   { return &map_wall_get_c(m, id)->asset; }
-    case map_kind_portal: { return &map_portal_get_c(m, id)->asset; }
-    default:              { return nullptr; }
-    }
-}
-
 static bool session_pick_entity_meta(
         enum asset_kind kind, enum map_kind *out_mk, enum session_assets_ctx *out_ctx,
         const char **out_sg, const char **out_pl)
@@ -298,10 +287,10 @@ bool session_pick_begin_entities(const map_id *ids, size_t len, enum asset_kind 
     }
     if (!uniq.len) return false;
 
-    const struct map_asset_ref *first_ref = session_pick_ent_ref(sess.map, uniq.v[0]);
+    const struct map_asset_ref *first_ref = map_entity_asset_c(sess.map, uniq.v[0]);
     bool uniform = first_ref && !strbuf_empty(&first_ref->uri);
     for (size_t i = 1; uniform && i < uniq.len; ++i) {
-        const struct map_asset_ref *ri = session_pick_ent_ref(sess.map, uniq.v[i]);
+        const struct map_asset_ref *ri = map_entity_asset_c(sess.map, uniq.v[i]);
         if (!ri || !str_eq(strbuf_str(&ri->uri), strbuf_str(&first_ref->uri)))
             uniform = false;
     }

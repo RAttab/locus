@@ -185,6 +185,47 @@ const struct map_portal *map_portal_get_c(const struct map *m, map_id id)
     return &lvl->portals.v[ent_ix];
 }
 
+struct map_curve *map_entity_curve(struct map *m, map_id id)
+{
+    return (struct map_curve *) map_entity_curve_c(m, id);
+}
+
+const struct map_curve *map_entity_curve_c(const struct map *m, map_id id)
+{
+    if (!m || !id) return nullptr;
+    enum map_kind kind = map_id_kind(id);
+    if (kind == map_kind_path) {
+        const struct map_path *p = map_path_get_c(m, id);
+        return p ? &p->curve : nullptr;
+    }
+    if (kind == map_kind_wall) {
+        const struct map_wall *w = map_wall_get_c(m, id);
+        return w ? &w->curve : nullptr;
+    }
+    return nullptr;
+}
+
+const struct map_asset_ref *map_entity_asset_c(const struct map *m, map_id id)
+{
+    if (!m || !id) return nullptr;
+    switch (map_id_kind(id))
+    {
+    case map_kind_path: {
+        const struct map_path *p = map_path_get_c(m, id);
+        return p ? &p->asset : nullptr;
+    }
+    case map_kind_wall: {
+        const struct map_wall *w = map_wall_get_c(m, id);
+        return w ? &w->asset : nullptr;
+    }
+    case map_kind_portal: {
+        const struct map_portal *ptl = map_portal_get_c(m, id);
+        return ptl ? &ptl->asset : nullptr;
+    }
+    default: { return nullptr; }
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // add / restore / delete

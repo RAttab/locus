@@ -368,6 +368,42 @@ static void t_map_wall_and_portal_lights(void)
     expect_eq(lights.len, 1UL);
     expect(isinf(lights.v[0].height));
     expect_near(lights.v[0].opacity, 0.25f, 1e-6);
+
+    // Invalid / zero / subnormal (< FLT_TRUE_MIN) layer_shadow_h must not become INFINITY.
+    static constexpr double bad_hs[] = { 0.0, -2.5, 1e-50, NAN };
+    w.light_mode = map_wall_light_opaque;
+    w.height_mode = map_wall_height_layer;
+    p.light_state = map_portal_closed;
+    free_p.light_state = map_portal_closed;
+    for (size_t i = 0; i < array_len(bad_hs); ++i) {
+        arr_clear(&lights);
+        map_wall_extract_lights(&w, bad_hs[i], ptrs, 1, 0.02, &lights);
+        expect_eq(lights.len, 0UL);
+        map_portal_extract_freestanding_light(&free_p, bad_hs[i], &lights);
+        expect_eq(lights.len, 0UL);
+    }
+
+    // Infinite wall height ignores layer_shadow_h.
+    arr_clear(&lights);
+    w.height_mode = map_wall_height_infinite;
+    map_wall_extract_lights(&w, 0.0, ptrs, 1, 0.02, &lights);
+    expect_eq(lights.len, 3UL);
+    expect(isinf(lights.v[0].height));
+
+    // Subnormal opacity (< FLT_TRUE_MIN) underflowing float must emit 0 lights.
+    arr_clear(&lights);
+    w.height_mode = map_wall_height_layer;
+    w.light_mode = map_wall_light_translucent;
+    w.light_opacity = 1e-50;
+    p.light_state = map_portal_window;
+    p.window_opacity = 1e-50;
+    map_wall_extract_lights(&w, 2.5, ptrs, 1, 0.02, &lights);
+    expect_eq(lights.len, 0UL);
+
+    free_p.light_state = map_portal_window;
+    free_p.window_opacity = 1e-50;
+    map_portal_extract_freestanding_light(&free_p, 2.5, &lights);
+    expect_eq(lights.len, 0UL);
 }
 
 static void t_map_portal_pose_and_remap(void)
@@ -424,6 +460,43 @@ static void t_map_portal_pose_and_remap(void)
     map_portal_remap_delete(&hp, &flat, old_pos);
     expect(map_portal_pose_eval(&hp, &w, &flat, &pose));
     expect_near(pose.base_center.x, 4.0, 1e-6);
+
+    // Closed-loop hosted portal with width >= total_len must not flip 180 deg.
+    {
+        locus_cleanup(map_wall_free) struct map_wall loop = map_wall_default();
+        loop.id = make_map_id(map_kind_wall, 11);
+        const struct pt sq[4] = { { 0, 0 }, { 4, 0 }, { 4, 4 }, { 0, 4 } };
+        loop.curve = ent_make_line_curve(sq, 4, true);
+
+        locus_cleanup(map_portal_free) struct map_portal lp = map_portal_default();
+        lp.host_id = loop.id;
+        lp.seg_ix = 0;
+        lp.seg_t = 0.5;
+        lp.width = 24.0; // > perimeter 16.0
+        expect(map_portal_pose_eval(&lp, &loop, nullptr, &pose));
+        expect_near(pose.angle, 0.0, 1e-9);
+    }
+
+    // map_portal_remap_insert guards NaN and clamps out-of-range split_t to [0, 1].
+    {
+        locus_cleanup(map_portal_free) struct map_portal rp = map_portal_default();
+        rp.host_id = w.id;
+        rp.seg_ix = 0;
+        rp.seg_t = 0.4;
+        map_portal_remap_insert(&rp, 0, NAN);
+        expect_eq(rp.seg_ix, 0U);
+        expect_near(rp.seg_t, 0.4, 0.0);
+
+        map_portal_remap_insert(&rp, 0, -0.5); // Clamps to 0.0 -> right half
+        expect_eq(rp.seg_ix, 1U);
+        expect_near(rp.seg_t, 0.4, 1e-9);
+
+        rp.seg_ix = 0;
+        rp.seg_t = 0.4;
+        map_portal_remap_insert(&rp, 0, 1.5); // Clamps to 1.0 -> left half
+        expect_eq(rp.seg_ix, 0U);
+        expect_near(rp.seg_t, 0.4, 1e-9);
+    }
 }
 
 
@@ -480,6 +553,13 @@ static void t_map_entities_crud_and_resize(void)
     expect(map_entity_valid(m, pid));
     expect_eq(map_entity_kind(m, wid1), map_kind_wall);
     expect(!map_entity_valid(m, lyr0));
+    expect_not_null(map_entity_curve(m, pid));
+    expect_not_null(map_entity_curve_c(m, wid1));
+    expect_null(map_entity_curve_c(m, hpid));
+    expect_not_null(map_entity_asset_c(m, pid));
+    expect_not_null(map_entity_asset_c(m, wid1));
+    expect_not_null(map_entity_asset_c(m, hpid));
+    expect_null(map_entity_asset_c(m, lyr0));
     expect(map_validate(m));
 
     // Collect anchored portals.
@@ -643,12 +723,21 @@ static void t_map_wall_split_fuzz(void)
 
         locus_cleanup(map_wall_free) struct map_wall w = map_wall_default();
         w.curve.closed = test_fuzz_bool(&fz);
+        w.curve.catmull_rom = test_fuzz_chance(&fz, 1, 4);
         w.align = (enum path_align) test_fuzz_range(&fz, 0, path_align_right);
         w.join = (enum path_join) test_fuzz_range(&fz, 0, path_join_round);
+        w.height_mode = test_fuzz_bool(&fz)
+            ? map_wall_height_layer : map_wall_height_infinite;
         w.flip = test_fuzz_bool(&fz);
         w.end_caps = test_fuzz_bool(&fz);
         w.light_mode = (enum map_wall_light) test_fuzz_range(&fz, 0, map_wall_light_none);
         w.thickness = test_fuzz_f64(&fz, 0.05, 1.0);
+
+        if (w.height_mode == map_wall_height_layer) {
+            double h_choices[] = { 0.0, 1.5, 3.0, INFINITY };
+            expect(map_layer_set_height(m, lyr_id,
+                    h_choices[test_fuzz_index(&fz, array_len(h_choices))]));
+        }
 
         size_t n_pts = test_fuzz_range(&fz, 2, 8);
         for (size_t i = 0; i < n_pts; ++i) {
@@ -662,12 +751,39 @@ static void t_map_wall_split_fuzz(void)
         }
 
         size_t segs = map_curve_seg_count(&w.curve);
-        for (size_t s = 0; s < segs; ++s) {
-            if (test_fuzz_chance(&fz, 1, 3))
-                map_curve_set_bulge(&w.curve, (uint32_t) s, test_fuzz_f64(&fz, -0.6, 0.6));
+        if (!w.curve.catmull_rom) {
+            for (size_t s = 0; s < segs; ++s) {
+                uint64_t kind = test_fuzz_range(&fz, 0, 5);
+                if (kind == 1) {
+                    map_curve_set_bulge(&w.curve, (uint32_t) s, test_fuzz_f64(&fz, -0.6, 0.6));
+                }
+                else if (kind == 2) {
+                    struct pt a = w.curve.pts.v[s].pos;
+                    struct pt b = w.curve.pts.v[(s + 1) % w.curve.pts.len].pos;
+                    w.curve.segs.v[s] = (struct map_curve_seg) {
+                        .kind = map_seg_quad,
+                        .c1 = pt_add(pt_mid(a, b),
+                                make_pt(test_fuzz_f64(&fz, -1.5, 1.5),
+                                        test_fuzz_f64(&fz, -1.5, 1.5))),
+                    };
+                }
+                else if (kind == 3) {
+                    struct pt a = w.curve.pts.v[s].pos;
+                    struct pt b = w.curve.pts.v[(s + 1) % w.curve.pts.len].pos;
+                    w.curve.segs.v[s] = (struct map_curve_seg) {
+                        .kind = map_seg_cubic,
+                        .c1 = pt_add(pt_lerp(a, b, 1.0 / 3.0),
+                                make_pt(test_fuzz_f64(&fz, -1.0, 1.0),
+                                        test_fuzz_f64(&fz, -1.0, 1.0))),
+                        .c2 = pt_add(pt_lerp(a, b, 2.0 / 3.0),
+                                make_pt(test_fuzz_f64(&fz, -1.0, 1.0),
+                                        test_fuzz_f64(&fz, -1.0, 1.0))),
+                    };
+                }
+            }
+            if (test_fuzz_bool(&fz))
+                map_curve_set_fillet(&w.curve, test_fuzz_index(&fz, w.curve.pts.len), 0.25);
         }
-        if (test_fuzz_bool(&fz))
-            map_curve_set_fillet(&w.curve, test_fuzz_index(&fz, w.curve.pts.len), 0.25);
 
         map_id wid = map_add_wall(m, lyr_id, &w);
         require(expect_ne(wid, map_id_nil));
@@ -678,7 +794,9 @@ static void t_map_wall_split_fuzz(void)
             p.host_id = wid;
             p.seg_ix = (uint32_t) test_fuzz_index(&fz, segs);
             p.seg_t = test_fuzz_f64(&fz, 0.0, 1.0);
-            p.width = test_fuzz_f64(&fz, 0.1, 4.0);
+            p.width = test_fuzz_chance(&fz, 1, 5)
+                ? test_fuzz_f64(&fz, 20.0, 100.0)
+                : test_fuzz_f64(&fz, 0.1, 4.0);
             p.light_state = (enum map_portal_light) test_fuzz_range(&fz, 0, map_portal_window);
             require(expect_ne(map_add_portal(m, lyr_id, &p), map_id_nil));
         }
@@ -743,8 +861,12 @@ static void t_map_wall_split_fuzz(void)
         map_level_extract_lights(map_active_level(m), false, 0.02, &lights);
         for (size_t i = 0; i < lights.len; ++i) {
             expect(pt_finite(lights.v[i].a) && pt_finite(lights.v[i].b));
+            expect(lights.v[i].height > 0.0f);
             expect(lights.v[i].opacity > 0.0f && lights.v[i].opacity <= 1.0f);
         }
+
+        char err[128] = {0};
+        expect_eq(test_stderr_read(err, sizeof(err)), 0U);
     }
 }
 
