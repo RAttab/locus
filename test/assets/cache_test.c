@@ -117,6 +117,8 @@ static void t_cache_db_lifecycle_and_persist(void)
 
     locus_cleanup(assets_query_res_free) struct assets_query_res res = {0};
     assets_query(db, (struct assets_query_opts) {0}, &res);
+    expect_eq(assets_db_result_count(&res), 2U);
+    assets_query(db, (struct assets_query_opts) { .include_wall_ends = true }, &res);
     expect_eq(assets_db_result_count(&res), 3U);
 
     asset_id wall_id = assets_uri_id(str_lit("dd:core_pck/textures/walls/stone_wall.png"));

@@ -22,6 +22,7 @@ struct assets_query_opts
     size_t tags_len;
     bool colorable_only;
     bool favorites_only;
+    bool include_wall_ends;
     float fuzzy_threshold;   // 0 -> assets_fuzzy_default; [0.5..1.0] min OSA word similarity (1.0 = exact/substr)
     enum assets_sort sort;
 };

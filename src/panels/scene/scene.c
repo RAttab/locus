@@ -56,11 +56,6 @@ static void panels_scene_sync_layers(struct panels_scene *sc)
     }
 
     ui_tree_rebuild(&ui->tree, lvl->active_layer, !lyr_changed) {
-        struct strbuf *areas_sb = ui_tree_add_opts(
-                &ui->tree, ui_tree_node_nil, panels_scene_areas_id,
-                (struct ui_tree_add_opts) { .icon = icon_polygon });
-        strbuf_set_cstr(areas_sb, "Areas (0)");
-
         for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
             size_t doc_ix = lvl->layers.len - 1U - vis;
             const struct map_layer *l = &lvl->layers.v[doc_ix];
@@ -199,13 +194,7 @@ static void panels_scene_event_layers_actions(struct panels_scene *sc)
         const struct map_layer *l = cur_m ? map_layer_c(cur_m, (map_id) vis_id, nullptr) : nullptr;
         if (l) (void) session_set_layer_visible(l->id, !l->visible);
     }
-    if (sel_tree == panels_scene_areas_id) {
-        const struct map_level *cur = map_active_level_c(session_map());
-        if (cur) (void) ui_tree_select(&ui->tree, cur->active_layer);
-    }
-    else if (sel_tree) {
-        (void) session_set_active_layer((map_id) sel_tree);
-    }
+    if (sel_tree) (void) session_set_active_layer((map_id) sel_tree);
 }
 
 static void panels_scene_event_layer_props(struct panels_scene *sc)

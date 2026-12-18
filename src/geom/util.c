@@ -129,7 +129,7 @@ static inline bool geom_segs_bbox_overlap(
            geom_interval_overlap(a.y, b.y, c.y, d.y, open);
 }
 
-static bool geom_segs_strict_cross(
+bool geom_segs_strict_cross(
         struct pt a, struct pt b, struct pt c, struct pt d)
 {
     if (pt_eq(a, c) || pt_eq(a, d) || pt_eq(b, c) || pt_eq(b, d)) return false;
@@ -145,7 +145,7 @@ static bool geom_segs_strict_cross(
     return geom_opp_signs(o1, o2) && geom_opp_signs(o3, o4);
 }
 
-static bool geom_segs_intersect(
+bool geom_segs_intersect(
         struct pt a, struct pt b, struct pt c, struct pt d)
 {
     if (!geom_segs_bbox_overlap(a, b, c, d, false)) return false;

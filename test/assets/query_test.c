@@ -721,6 +721,105 @@ static void t_query_fuzzy_and_or(void)
     expect_eq(assets_db_result_id(&res, 0), ids[3]);
 }
 
+static void t_query_wall_end_filtering(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_query_wall_end_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf root = {0};
+    path_join(&root, make_str_cstr(dir.path), str_lit("root"));
+    locus_cleanup(strbuf_free) struct strbuf wall_dir = {0};
+    path_join(&wall_dir, strbuf_str(&root), str_lit("textures/walls"));
+    require(dir_create_all(strbuf_str(&wall_dir)));
+
+    struct image img = image_new(4, 4);
+    locus_cleanup(strbuf_free) struct strbuf p_wall = {0};
+    locus_cleanup(strbuf_free) struct strbuf p_end = {0};
+    path_join(&p_wall, strbuf_str(&wall_dir), str_lit("stone_wall.png"));
+    path_join(&p_end, strbuf_str(&wall_dir), str_lit("stone_wall_end.png"));
+    require(image_save(&img, strbuf_str(&p_wall)));
+    require(image_save(&img, strbuf_str(&p_end)));
+
+    // Second pack containing only a wall_end asset with a unique tag to verify matching_packs/tags.
+    locus_cleanup(image_buf_free) struct image_buf png_bytes =
+            image_encode(&img, (struct image_opts) { .format = image_format_png });
+    require(png_bytes.data && png_bytes.len);
+    image_free(&img);
+
+    static const char cap_pack_json[] =
+        "{\"id\":\"cap_pack\",\"name\":\"Cap Pack\",\"author\":\"Tester\"}";
+    static const char cap_tags_json[] =
+        "{\"tags\":{\"cap_only\":[\"textures/walls/cap_only_wall_end.png\"]}}";
+    struct pck_test_item pck_items[] = {
+        { "res://pack.json", cap_pack_json, sizeof(cap_pack_json) - 1U },
+        { "res://data/default.dungeondraft_tags", cap_tags_json, sizeof(cap_tags_json) - 1U },
+        { "res://textures/walls/cap_only_wall_end.png", png_bytes.data, png_bytes.len },
+    };
+    locus_cleanup(strbuf_free) struct strbuf pck_path = {0};
+    path_join(&pck_path, strbuf_str(&root), str_lit("cap_pack.dungeondraft_pack"));
+    pck_test_write_v1(test_loc_here(), strbuf_cstr(&pck_path), pck_items, array_len(pck_items));
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .default_root = strbuf_str(&root),
+        .no_default_root = true,
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+
+    asset_id wall_id = assets_uri_id(str_lit("fs:default/textures/walls/stone_wall.png"));
+    asset_id end_id = assets_uri_id(str_lit("fs:default/textures/walls/stone_wall_end.png"));
+    asset_id cap_only_id = assets_uri_id(str_lit("dd:cap_pack/textures/walls/cap_only_wall_end.png"));
+
+    // Default queries hide wall_end assets and omit wall_end-only facets.
+    locus_cleanup(assets_query_res_free) struct assets_query_res res = {0};
+    assets_query(db, (struct assets_query_opts) { .kind = asset_kind_wall }, &res);
+    expect_eq(res.total_active, 1U);
+    expect_eq(assets_db_result_count(&res), 1U);
+    expect_ne(assets_db_result_pos(&res, wall_id), SIZE_MAX);
+    expect_eq(assets_db_result_pos(&res, end_id), SIZE_MAX);
+    expect_eq(assets_db_result_pos(&res, cap_only_id), SIZE_MAX);
+
+    locus_cleanup(strbuf_arr_free) strbuf_arr tags = {0};
+    assets_db_matching_tags(db, (struct assets_query_opts) {0}, &tags);
+    expect(!query_test_strbuf_has(&tags, str_lit("cap_only"), true));
+
+    locus_cleanup(strbuf_arr_free) strbuf_arr packs = {0};
+    assets_db_matching_packs(db, (struct assets_query_opts) {0}, &packs);
+    expect(!query_test_strbuf_has(&packs, str_lit("cap_pack"), false));
+
+    // include_wall_ends = true returns wall_end assets and their facets.
+    assets_query(db, (struct assets_query_opts) {
+        .kind = asset_kind_wall,
+        .include_wall_ends = true,
+    }, &res);
+    expect_eq(res.total_active, 3U);
+    expect_eq(assets_db_result_count(&res), 3U);
+    expect_ne(assets_db_result_pos(&res, wall_id), SIZE_MAX);
+    expect_ne(assets_db_result_pos(&res, end_id), SIZE_MAX);
+    expect_ne(assets_db_result_pos(&res, cap_only_id), SIZE_MAX);
+
+    assets_db_matching_tags(db, (struct assets_query_opts) { .include_wall_ends = true }, &tags);
+    expect(query_test_strbuf_has(&tags, str_lit("cap_only"), true));
+
+    assets_db_matching_packs(db, (struct assets_query_opts) { .include_wall_ends = true }, &packs);
+    expect(query_test_strbuf_has(&packs, str_lit("cap_pack"), false));
+
+    // assets_db_info() and assets_db_links() remain unfiltered.
+    struct assets_info info = {0};
+    expect(assets_db_info(db, end_id, &info));
+    expect_eq(info.kind, asset_kind_wall);
+    expect(info.flags & asset_flag_wall_end);
+
+    struct assets_link links[4] = {0};
+    size_t n_links = assets_db_links(db, wall_id, links, array_len(links));
+    require(expect_eq(n_links, 1U));
+    expect_eq(links[0].kind, asset_link_wall_end);
+    expect_eq(links[0].target, end_id);
+
+    assets_db_free(db);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -733,4 +832,5 @@ static const struct test_case query_tests[] = {
     test_case(query_multi_pack_union_and_facets),
     test_case(query_empty_postings_and_dup_pack_id),
     test_case(query_fuzzy_and_or),
+    test_case(query_wall_end_filtering),
 };

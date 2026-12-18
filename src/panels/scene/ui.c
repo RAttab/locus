@@ -14,7 +14,6 @@ constexpr unit panels_scene_max_w         = 460;
 constexpr unit panels_scene_lbl_w         = 56;
 constexpr unit panels_scene_levels_h      = 102;
 constexpr unit panels_scene_tree_min_h    = 72;
-constexpr uint64_t panels_scene_areas_id  = 1ULL;
 
 constexpr uint64_t panels_scene_ckey_bg_scale = 0x53434E01ULL;
 constexpr uint64_t panels_scene_ckey_bg_tint  = 0x53434E02ULL;

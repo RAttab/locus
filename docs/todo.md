@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[hydrogen]` Prep & cleanup (`utils`, `geom`, `assets/query`, `panels/scene`)**:
-  - Add `rgba_mul`/`rgba_fmt_hex`/`rgba_parse_hex` in `utils/color`; expose
-    `geom_segs_cross`/`geom_segs_intersect` from `geom/util.c`; hide
-    `asset_flag_wall_end` by default in `assets_query_opts`; remove placeholder
-    `"Areas (0)"` outliner row from `panels/scene` (ADR-0017).
 - **`[neon]` `geom/path` tapering & `engine` alpha-mask wash (`geom`, `engine`)**:
   - Add independent `start`/`end` tapering (`None`/`Fade`/`Triangle`, `Len`
     half-width default vs. `Last Segment`) and `flip_v` to `geom/path.{h,c}` +

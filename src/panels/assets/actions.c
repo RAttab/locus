@@ -198,11 +198,14 @@ static void panels_assets_open_menu(struct panels_assets *ax, asset_id id)
     size_t show_links = locus_min(n_links, array_len(links));
     if (show_links > 0) {
         locus_cleanup(strbuf_free) struct strbuf lbl = {0};
-        ui_menu_sep();
+        bool sep_added = false;
         for (size_t i = 0; i < show_links; ++i) {
             struct assets_info tinfo = {0};
             if (!assets_db_info(db, links[i].target, &tinfo)) continue;
+            if (!ax->query_opts.include_wall_ends && (tinfo.flags & asset_flag_wall_end))
+                continue;
 
+            if (!sep_added) { ui_menu_sep(); sep_added = true; }
             strbuf_setf(&lbl, "Jump to %.*s", str_fmt(tinfo.name));
             ax->menu_links[ax->menu_links_len] = links[i].target;
             ui_menu_item(panels_assets_menu_link_base + ax->menu_links_len,

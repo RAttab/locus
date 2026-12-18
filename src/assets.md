@@ -87,7 +87,9 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   [`utils/config`](utils.md).
 - `assets_query()` / `assets_catalog_query()` evaluate kind, multi-pack union
   (OR) filters (`opts.pack_id` and/or `opts.packs` / `opts.packs_len`),
-  colorable, and favorites filters, multi-tag union (OR) filters (`opts.tag`
+  colorable, favorites, and `include_wall_ends` (default `false`, hiding
+  `asset_flag_wall_end` companions while keeping `assets_db_info()` and
+  `assets_db_links()` unfiltered), multi-tag union (OR) filters (`opts.tag`
   and/or `opts.tags` / `opts.tags_len`), plus whitespace-separated `-exclude`,
   `#tag`, `@pack`, and plain tokens, seeding candidates from CSR `tag_index.postings`
   when any tag filter is active.

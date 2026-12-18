@@ -88,6 +88,76 @@ static void t_color_pack(void)
     expect_eq(rgba_pack(rgba_red()), 0xFF0000CCU);
 }
 
+static void t_color_mul(void)
+{
+    struct rgba a = make_rgba(0x80, 0xCC, 0x33, 0x40);
+    color_check_rgba_eq(test_loc_here(), rgba_mul(a, rgba_white()), a);
+    color_check_rgba_eq(test_loc_here(), rgba_mul(rgba_white(), a), a);
+    color_check_rgba_eq(test_loc_here(), rgba_mul(a, rgba_nil()), rgba_nil());
+    color_check_rgba_eq(test_loc_here(), rgba_mul(rgba_nil(), a), rgba_nil());
+
+    // Rounding: (128 * 128 + 127) / 255 = 16511 / 255 = 64
+    // (200 * 100 + 127) / 255 = 20127 / 255 = 78
+    // (255 * 1 + 127) / 255 = 382 / 255 = 1
+    // (127 * 255 + 127) / 255 = 127
+    color_check_rgba_eq(
+            test_loc_here(),
+            rgba_mul(make_rgba(128, 200, 255, 127), make_rgba(128, 100, 1, 255)),
+            make_rgba(64, 78, 1, 127));
+}
+
+static void t_color_hex(void)
+{
+    locus_cleanup(strbuf_free) struct strbuf sb = strbuf_from(str_lit("stale"));
+    rgba_fmt_hex(make_rgba(0x38, 0xbd, 0xf8, 0x73), &sb);
+    expect_str_eq(strbuf_cstr(&sb), "#38BDF873");
+
+    rgba_fmt_hex(rgba_nil(), &sb);
+    expect_str_eq(strbuf_cstr(&sb), "#00000000");
+
+    rgba_fmt_hex(rgba_white(), &sb);
+    expect_str_eq(strbuf_cstr(&sb), "#FFFFFFFF");
+
+    struct rgba c = {0};
+    expect(rgba_parse_hex(str_lit("#38BDF8"), &c));
+    color_check_rgba_eq(test_loc_here(), c, make_rgba(0x38, 0xBD, 0xF8, 0xFF));
+
+    expect(rgba_parse_hex(str_lit("1a2b3c"), &c));
+    color_check_rgba_eq(test_loc_here(), c, make_rgba(0x1A, 0x2B, 0x3C, 0xFF));
+
+    expect(rgba_parse_hex(str_lit("#aB12cD34"), &c));
+    color_check_rgba_eq(test_loc_here(), c, make_rgba(0xAB, 0x12, 0xCD, 0x34));
+
+    expect(rgba_parse_hex(str_lit("00ff807f"), &c));
+    color_check_rgba_eq(test_loc_here(), c, make_rgba(0x00, 0xFF, 0x80, 0x7F));
+
+    // Roundtrip via rgba_fmt_hex
+    struct rgba orig = make_rgba(0x09, 0xAF, 0x5C, 0x01);
+    rgba_fmt_hex(orig, &sb);
+    expect(rgba_parse_hex(strbuf_str(&sb), &c));
+    color_check_rgba_eq(test_loc_here(), c, orig);
+
+    // Invalid inputs leave `out` untouched and return false
+    struct rgba sentinel = make_rgba(0x11, 0x22, 0x33, 0x44);
+    c = sentinel;
+    expect(!rgba_parse_hex(str_lit("#38BDF8"), nullptr));
+    expect(!rgba_parse_hex(str_nil(), &c));
+    expect(!rgba_parse_hex(str_lit(""), &c));
+    expect(!rgba_parse_hex(str_lit("#"), &c));
+    expect(!rgba_parse_hex(str_lit("#12345"), &c));
+    expect(!rgba_parse_hex(str_lit("#1234567"), &c));
+    expect(!rgba_parse_hex(str_lit("#123456789"), &c));
+    expect(!rgba_parse_hex(str_lit("12345"), &c));
+    expect(!rgba_parse_hex(str_lit("1234567"), &c));
+    expect(!rgba_parse_hex(str_lit("123456789"), &c));
+    expect(!rgba_parse_hex(str_lit("##112233"), &c));
+    expect(!rgba_parse_hex(str_lit("#11223G"), &c));
+    expect(!rgba_parse_hex(str_lit("#112233 0"), &c));
+    expect(!rgba_parse_hex(str_lit(" #112233"), &c));
+    expect(!rgba_parse_hex(str_lit("#112233 "), &c));
+    color_check_rgba_eq(test_loc_here(), c, sentinel);
+}
+
 
 // -----------------------------------------------------------------------------
 // srgb
@@ -621,6 +691,8 @@ static void t_color_fuzz(void)
 static const struct test_case color_tests[] = {
     test_case(color_rgba),
     test_case(color_pack),
+    test_case(color_mul),
+    test_case(color_hex),
     test_case(color_srgb_lut_and_roundtrip),
     test_case(color_linear_premul),
     test_case(color_unpremul_srgb_cases),

@@ -19,6 +19,24 @@ static void panels_assets_elem_list(void *, ui_id_arr *out);
 // grid provider & query sync
 // -----------------------------------------------------------------------------
 
+static bool panels_assets_has_visible_link(
+        const struct panels_assets *ax, const struct assets_db *db, asset_id id)
+{
+    struct assets_link links[panels_assets_link_cap] = {0};
+    size_t n = assets_db_links(db, id, links, array_len(links));
+    if (!n) return false;
+    if (ax->query_opts.include_wall_ends) return true;
+
+    size_t check_n = locus_min(n, array_len(links));
+    for (size_t i = 0; i < check_n; ++i) {
+        struct assets_info tinfo = {0};
+        if (assets_db_info(db, links[i].target, &tinfo)
+         && !(tinfo.flags & asset_flag_wall_end))
+            return true;
+    }
+    return false;
+}
+
 static bool panels_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
 {
     struct panels_assets *ax = ctx;
@@ -48,7 +66,7 @@ static bool panels_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
         out->badges[b++] = (struct ui_tile_badge) { icon_star, icon_style_filled, ui_st.primary.bg };
     if (info.flags & asset_flag_colorable)
         out->badges[b++] = (struct ui_tile_badge) { icon_palette, icon_style_outline, ui_st.accent.fg };
-    if (assets_db_links(db, id, nullptr, 0) > 0)
+    if (panels_assets_has_visible_link(ax, db, id))
         out->badges[b++] = (struct ui_tile_badge) { icon_link, icon_style_outline, ui_st.fg.strong };
 
     return true;

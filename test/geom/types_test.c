@@ -327,6 +327,65 @@ static void t_types_bbox_queries_and_build(void)
     }
 }
 
+static void t_types_segs_intersect(void)
+{
+    // Proper crossing in interiors
+    struct pt a = make_pt(0.0, 0.0), b = make_pt(10.0, 10.0);
+    struct pt c = make_pt(0.0, 10.0), d = make_pt(10.0, 0.0);
+    expect(geom_segs_strict_cross(a, b, c, d));
+    expect(geom_segs_intersect(a, b, c, d));
+    expect(geom_segs_strict_cross(b, a, d, c));
+    expect(geom_segs_intersect(b, a, d, c));
+
+    // Shared endpoints (angled and collinear) -> intersect true, strict_cross false
+    struct pt p0 = make_pt(0.0, 0.0), p1 = make_pt(10.0, 0.0), p2 = make_pt(10.0, 10.0);
+    expect(!geom_segs_strict_cross(p0, p1, p1, p2));
+    expect(geom_segs_intersect(p0, p1, p1, p2));
+    expect(!geom_segs_strict_cross(p0, p1, p0, p2));
+    expect(geom_segs_intersect(p0, p1, p0, p2));
+
+    // T-junction (endpoint on interior of other segment) -> intersect true, strict_cross false
+    struct pt t0 = make_pt(5.0, 0.0), t1 = make_pt(5.0, 8.0);
+    expect(!geom_segs_strict_cross(p0, p1, t0, t1));
+    expect(geom_segs_intersect(p0, p1, t0, t1));
+    expect(!geom_segs_strict_cross(t0, t1, p0, p1));
+    expect(geom_segs_intersect(t0, t1, p0, p1));
+
+    // Collinear overlap (partial, contained, identical) -> intersect true, strict_cross false
+    expect(!geom_segs_strict_cross(make_pt(0.0, 0.0), make_pt(10.0, 0.0),
+                                   make_pt(4.0, 0.0), make_pt(14.0, 0.0)));
+    expect(geom_segs_intersect(make_pt(0.0, 0.0), make_pt(10.0, 0.0),
+                               make_pt(4.0, 0.0), make_pt(14.0, 0.0)));
+    expect(!geom_segs_strict_cross(make_pt(0.0, 0.0), make_pt(10.0, 0.0),
+                                   make_pt(2.0, 0.0), make_pt(8.0, 0.0)));
+    expect(geom_segs_intersect(make_pt(0.0, 0.0), make_pt(10.0, 0.0),
+                               make_pt(2.0, 0.0), make_pt(8.0, 0.0)));
+    expect(!geom_segs_strict_cross(p0, p1, p0, p1));
+    expect(geom_segs_intersect(p0, p1, p0, p1));
+
+    // Collinear disjoint -> both false
+    expect(!geom_segs_strict_cross(make_pt(0.0, 0.0), make_pt(4.0, 0.0),
+                                   make_pt(5.0, 0.0), make_pt(9.0, 0.0)));
+    expect(!geom_segs_intersect(make_pt(0.0, 0.0), make_pt(4.0, 0.0),
+                                make_pt(5.0, 0.0), make_pt(9.0, 0.0)));
+
+    // Parallel disjoint and skew disjoint (with overlapping bounding boxes) -> both false
+    expect(!geom_segs_strict_cross(make_pt(0.0, 0.0), make_pt(10.0, 0.0),
+                                   make_pt(0.0, 2.0), make_pt(10.0, 2.0)));
+    expect(!geom_segs_intersect(make_pt(0.0, 0.0), make_pt(10.0, 0.0),
+                                make_pt(0.0, 2.0), make_pt(10.0, 2.0)));
+    expect(!geom_segs_strict_cross(make_pt(0.0, 0.0), make_pt(10.0, 10.0),
+                                   make_pt(6.0, 0.0), make_pt(10.0, 4.0)));
+    expect(!geom_segs_intersect(make_pt(0.0, 0.0), make_pt(10.0, 10.0),
+                                make_pt(6.0, 0.0), make_pt(10.0, 4.0)));
+
+    // Degenerate point-segment on vs off another segment
+    expect(!geom_segs_strict_cross(t0, t0, p0, p1));
+    expect(geom_segs_intersect(t0, t0, p0, p1));
+    expect(!geom_segs_strict_cross(make_pt(5.0, 1.0), make_pt(5.0, 1.0), p0, p1));
+    expect(!geom_segs_intersect(make_pt(5.0, 1.0), make_pt(5.0, 1.0), p0, p1));
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -339,4 +398,5 @@ static const struct test_case types_tests[] = {
     test_case(types_pt_rot),
     test_case(types_bbox_basics),
     test_case(types_bbox_queries_and_build),
+    test_case(types_segs_intersect),
 };
