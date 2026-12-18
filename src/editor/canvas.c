@@ -68,23 +68,10 @@ static bool editor_snap_visit(bvh_node, struct bbox, uint64_t val, void *raw)
 {
     struct editor_snap_ctx *ctx = raw;
     map_id id = (map_id) val;
-    enum map_kind kind = map_id_kind(id);
-    if (kind != map_kind_path && kind != map_kind_wall) return true;
-
-    map_id layer_id = map_entity_layer_id(ctx->m, id);
-    const struct map_layer *layer = map_layer_c(ctx->m, layer_id, nullptr);
-    if (!layer || !layer->visible || layer->locked) return true;
-
-    const struct map_curve *curve = nullptr;
-    if (kind == map_kind_path) {
-        const struct map_path *p = map_path_get_c(ctx->m, id);
-        curve = p ? &p->curve : nullptr;
-    }
-    else {
-        const struct map_wall *w = map_wall_get_c(ctx->m, id);
-        curve = w ? &w->curve : nullptr;
-    }
+    const struct map_curve *curve = map_entity_curve_c(ctx->m, id);
     if (!curve) return true;
+    if (!editor_layer_unlocked_visible(ctx->m, map_entity_layer_id(ctx->m, id), true))
+        return true;
 
     for (size_t i = 0; i < curve->pts.len; ++i) {
         if (id == ctx->skip_entity_id && i == ctx->skip_vert_ix) continue;
@@ -136,6 +123,18 @@ struct editor_snap_pt editor_snap_curve_pt(
 // input, pan, zoom & shortcuts
 // -----------------------------------------------------------------------------
 
+bool editor_left_released(void)
+{
+    bool released = !ev_button_down(ev_button_left);
+    ev_foreach_button(ev) {
+        if (ev->button == ev_button_left && ev->state == ev_state_up) {
+            ev_consume_button(ev);
+            released = true;
+        }
+    }
+    return released;
+}
+
 static void editor_activate_slot(uint8_t slot)
 {
     const struct map *m = session_map();
@@ -151,8 +150,13 @@ static void editor_activate_slot(uint8_t slot)
 
 static void editor_poll_cmds(struct editor *ed)
 {
-    if (ui_cmd_poll(chrome_cmd_edit_undo)) { session_undo(); return; }
+    if (ui_cmd_poll(chrome_cmd_edit_undo)) {
+        editor_cancel_drags(ed);
+        session_undo();
+        return;
+    }
     if (ui_cmd_poll(chrome_cmd_edit_redo) || ui_cmd_poll(chrome_cmd_edit_redo_alt)) {
+        editor_cancel_drags(ed);
         session_redo();
         return;
     }

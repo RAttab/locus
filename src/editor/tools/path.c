@@ -118,6 +118,7 @@ static void path_tool_commit_ids(
     if (!m || !ids || !len) return;
 
     if (len == 1 && (field == path_field_closed || field == path_field_catmull)) {
+        if (!editor_entity_unlocked(m, ids[0])) return;
         const struct map_path *cur = map_path_get_c(m, ids[0]);
         if (!cur) return;
         struct map_curve next = map_curve_clone(&cur->curve);
@@ -132,6 +133,7 @@ static void path_tool_commit_ids(
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     locus_cleanup(arr_cleanup) map_path_arr vals = {0};
     for (size_t i = 0; i < len; ++i) {
+        if (!editor_entity_unlocked(m, ids[i])) continue;
         const struct map_path *cur = map_path_get_c(m, ids[i]);
         if (!cur) continue;
         struct map_path next = map_path_clone(cur);
@@ -213,9 +215,23 @@ static void path_tool_sync(void *ctx, uint32_t dirty)
     }
 
     editor_asset_slot_sync(
-            &pt->ui.asset, asset_kind_path, "Path",
+            &pt->ui.asset, "Path",
             pt->inspecting, pt->inspect_ids.v, pt->inspect_ids.len,
             &pt->defaults.asset);
+    bool locked = pt->inspecting && !editor_any_unlocked(m, pt->inspect_ids.v, pt->inspect_ids.len);
+    ui_widget_disabled(&pt->ui.width, locked);
+    ui_widget_disabled(&pt->ui.tex_scale, locked);
+    ui_widget_disabled(&pt->ui.align, locked);
+    ui_widget_disabled(&pt->ui.join, locked);
+    ui_widget_disabled(&pt->ui.tint, locked);
+    ui_widget_disabled(&pt->ui.closed, locked);
+    ui_widget_disabled(&pt->ui.catmull, locked);
+    ui_widget_disabled(&pt->ui.start_style, locked);
+    ui_widget_disabled(&pt->ui.start_mode, locked);
+    ui_widget_disabled(&pt->ui.start_len, locked);
+    ui_widget_disabled(&pt->ui.end_style, locked);
+    ui_widget_disabled(&pt->ui.end_mode, locked);
+    ui_widget_disabled(&pt->ui.end_len, locked);
     path_tool_sync_widgets(pt, src);
 }
 
@@ -252,16 +268,9 @@ static void path_tool_panel_event(void *ctx)
 {
     struct path_tool *pt = ctx;
 
-    if (chrome_asset_slot_event(&pt->ui.asset)) {
-        if (pt->inspecting && pt->inspect_ids.len > 0) {
-            if (session_picking_entity(pt->inspect_ids.v[0])) session_pick_cancel();
-            else chrome_workspace_begin_entity_pick(
-                    pt->inspect_ids.v, pt->inspect_ids.len, asset_kind_path);
-        }
-        else {
-            chrome_workspace_toggle_assets();
-        }
-    }
+    editor_asset_slot_event(
+            &pt->ui.asset, asset_kind_path,
+            pt->inspecting, pt->inspect_ids.v, pt->inspect_ids.len);
 
     enum ui_slider_ev wev = ui_slider_poll(&pt->ui.width);
     if (wev & ui_slider_ev_changed)
@@ -304,7 +313,7 @@ static void path_tool_canvas_event(void *ctx, struct rect area)
     if (pt->inspecting) return;
 
     struct map_curve finished = {0};
-    if (!editor_curve_tool_canvas_event(&pt->curve, map_kind_path, area, &finished))
+    if (!editor_curve_tool_canvas_event(&pt->curve, area, &finished))
         return;
 
     struct map *m = session_map();
@@ -408,6 +417,7 @@ static void path_tool_free(void *ctx)
 }
 
 static void path_tool_exit(void *ctx) { editor_curve_clear(&((struct path_tool *) ctx)->curve); }
+static void path_tool_cancel_drag(void *ctx) { editor_curve_cancel_drag(&((struct path_tool *) ctx)->curve); }
 
 static void path_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
 {
@@ -466,5 +476,6 @@ const struct editor_tool_ops editor_path_tool_ops = {
     .panel_event   = path_tool_panel_event,
     .canvas_event  = path_tool_canvas_event,
     .canvas_render = path_tool_canvas_render,
+    .cancel_drag   = path_tool_cancel_drag,
     .set_inspect   = path_tool_set_inspect,
 };

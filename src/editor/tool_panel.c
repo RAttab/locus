@@ -256,6 +256,16 @@ static void editor_tool_panel_elem_list(void *state, ui_id_arr *out)
     }
 }
 
+static void editor_tool_panel_show(void *state)
+{
+    editor_tool_panel_sync(state, 0);
+}
+
+static void editor_tool_panel_hide(void *state)
+{
+    editor_tool_panel_clear_inspect(state);
+}
+
 static void editor_tool_panel_free(void *state)
 {
     struct editor_tool_panel *tl = state;
@@ -328,6 +338,8 @@ static void editor_tool_panel_init(struct chrome_view_state *state, struct edito
         .panel = panel,
         .fn = {
             .free = editor_tool_panel_free,
+            .show = editor_tool_panel_show,
+            .hide = editor_tool_panel_hide,
             .sync = editor_tool_panel_sync,
             .event = editor_tool_panel_event,
             .elem = editor_tool_panel_elem,

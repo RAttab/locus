@@ -115,17 +115,25 @@ static struct rgba editor_compose_hi_alpha(struct rgba hi, uint8_t ent_alpha)
     return hi;
 }
 
+static unit editor_clamp_screen_px(double v)
+{
+    if (!isfinite(v)) return 0;
+    return (unit) llround(locus_bound(v, -1e8, 1e8));
+}
+
 static struct rect editor_world_quad_rect(
         struct pt center_w, double w_world, double h_world, double ppc)
 {
+    if (!pt_finite(center_w) || !f64_is_pos(ppc)) return rect_nil();
     struct pt c = session_world_to_screen_pt(center_w);
+    if (!pt_finite(c)) return rect_nil();
     double w_px = fmax(w_world * ppc, 1.0);
     double h_px = fmax(h_world * ppc, 1.0);
     return make_rect(
-            (unit) llround(c.x - 0.5 * w_px),
-            (unit) llround(c.y - 0.5 * h_px),
-            locus_max((unit) llround(w_px), (unit) 1),
-            locus_max((unit) llround(h_px), (unit) 1));
+            editor_clamp_screen_px(c.x - 0.5 * w_px),
+            editor_clamp_screen_px(c.y - 0.5 * h_px),
+            locus_max(editor_clamp_screen_px(w_px), (unit) 1),
+            locus_max(editor_clamp_screen_px(h_px), (unit) 1));
 }
 
 static struct rect editor_cap_rect(
@@ -158,6 +166,39 @@ static void editor_resolve_entity_asset(
         *out = scratch;
     else
         *out = orig;
+}
+
+
+static void editor_render_ribbon_mesh(
+        render_layer base_layer,
+        render_layer hi_layer,
+        const struct mesh *mesh,
+        struct assets_tex tex,
+        struct rgba tint,
+        struct rgba untextured_default,
+        struct render_proj world_proj,
+        bool draw_hi,
+        struct rgba hi_tint)
+{
+    if (!mesh || !mesh->elems.len) return;
+    struct rgba col = (tex.tex == 0 && rgba_eq(tint, rgba_white()))
+        ? untextured_default : tint;
+    render_mesh(base_layer, mesh, (struct render_mesh_opts) {
+        .color = col, .tex = tex.tex, .edge_aa = true, .area = world_proj,
+    });
+
+    if (draw_hi && hi_tint.a > 0) {
+        struct rgba hcol = editor_compose_hi_alpha(hi_tint, tint.a);
+        if (hcol.a > 0) {
+            render_mesh(hi_layer, mesh, (struct render_mesh_opts) {
+                .color = hcol,
+                .tex = tex.tex,
+                .edge_aa = true,
+                .alpha_mask = (tex.tex != 0),
+                .area = world_proj,
+            });
+        }
+    }
 }
 
 
@@ -242,11 +283,10 @@ static void editor_render_portal_one(
         struct rgba bcol = (ptl->light_state == map_portal_open)
             ? ui_st.status.ok
             : ((ptl->light_state == map_portal_window) ? ui_st.accent.fg : ui_st.status.error);
-        struct pt sc = session_world_to_screen_pt(pose.center);
+        struct pos sc = editor_world_to_screen(pose.center);
         unit bw = locus_max((unit) 12, dst.w / 2);
         unit bh = 4;
-        struct rect br = make_rect(
-                (unit) llround(sc.x) - bw / 2, (unit) llround(sc.y) - bh / 2, bw, bh);
+        struct rect br = make_rect(sc.x - bw / 2, sc.y - bh / 2, bw, bh);
         render_rect(ov_layer, br, (struct render_rect_opts) {
             .fill = bcol,
             .stroke = ui_st.bg.canvas,
@@ -300,32 +340,10 @@ static void editor_render_path_item(
     }
 
     struct assets_tex tex = editor_ent_tex(eff_ref);
-    if (tex.tex != 0) {
-        render_mesh(base_layer, &e->mesh, (struct render_mesh_opts) {
-            .color = path->tint, .tex = tex.tex, .edge_aa = true, .area = world_proj,
-        });
-    }
-    else {
-        struct rgba fb = rgba_eq(path->tint, rgba_white())
-            ? make_rgba(0x8A, 0x95, 0xA5, 0xCC)
-            : path->tint;
-        render_mesh(base_layer, &e->mesh, (struct render_mesh_opts) {
-            .color = fb, .edge_aa = true, .area = world_proj,
-        });
-    }
-
-    if (draw_overlays && hi_entity && hi_tint.a > 0) {
-        struct rgba hcol = editor_compose_hi_alpha(hi_tint, path->tint.a);
-        if (hcol.a > 0) {
-            render_mesh(hi_layer, &e->mesh, (struct render_mesh_opts) {
-                .color = hcol,
-                .tex = tex.tex,
-                .edge_aa = true,
-                .alpha_mask = (tex.tex != 0),
-                .area = world_proj,
-            });
-        }
-    }
+    editor_render_ribbon_mesh(
+            base_layer, hi_layer, &e->mesh, tex, path->tint,
+            make_rgba(0x8A, 0x95, 0xA5, 0xCC), world_proj,
+            draw_overlays && hi_entity, hi_tint);
 
     if (draw_overlays && session_is_selected(path->id) &&
         path->id != ed->curve_edit_entity)
@@ -426,31 +444,10 @@ static void editor_render_wall_item(
             (has_sel ? session_is_selected(wall->id) : (layer_id == active_layer));
         struct rgba hcol = hi_wall ? editor_compose_hi_alpha(hi_tint, wall->tint.a) : rgba_nil();
 
-        if (e->mesh.elems.len > 0) {
-            if (tex.tex != 0) {
-                render_mesh(base_layer, &e->mesh, (struct render_mesh_opts) {
-                    .color = wall->tint, .tex = tex.tex, .edge_aa = true, .area = world_proj,
-                });
-            }
-            else {
-                struct rgba fb = rgba_eq(wall->tint, rgba_white())
-                    ? make_rgba(0xC8, 0xCE, 0xD8, 0xFF)
-                    : wall->tint;
-                render_mesh(base_layer, &e->mesh, (struct render_mesh_opts) {
-                    .color = fb, .edge_aa = true, .area = world_proj,
-                });
-            }
-
-            if (hi_wall && hcol.a > 0) {
-                render_mesh(hi_layer, &e->mesh, (struct render_mesh_opts) {
-                    .color = hcol,
-                    .tex = tex.tex,
-                    .edge_aa = true,
-                    .alpha_mask = (tex.tex != 0),
-                    .area = world_proj,
-                });
-            }
-        }
+        editor_render_ribbon_mesh(
+                base_layer, hi_layer, &e->mesh, tex, wall->tint,
+                make_rgba(0xC8, 0xCE, 0xD8, 0xFF), world_proj,
+                hi_wall, hi_tint);
 
         editor_render_wall_caps(
                 wall, eff_cap, cap_tex, &e->caps,
@@ -529,6 +526,12 @@ void editor_render_entities(
             else if (kind == map_kind_portal) {
                 const struct map_portal *ptl = map_portal_get_c(m, id);
                 if (ptl) {
+                    if (!bbox_empty(vis_world)) {
+                        double pad = fmax(ptl->width, 1.0);
+                        struct bbox pb = map_portal_bounds(ptl, nullptr);
+                        if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), vis_world))
+                            continue;
+                    }
                     editor_render_portal_one(
                             ptl, nullptr, nullptr, base_layer, hi_layer, ov_layer,
                             ppc, draw_overlays, hi_ent, hi_tint);
@@ -556,26 +559,13 @@ void editor_draw_path_preview(
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
     if (!map_path_build_mesh(path, tol, &mesh, &flat)) return;
 
-    if (mesh.elems.len > 0) {
-        struct assets_tex tex = editor_ent_tex(&path->asset);
-        struct rgba col = tex.tex
-            ? path->tint
-            : (rgba_eq(path->tint, rgba_white())
-                ? make_rgba(0x8A, 0x95, 0xA5, 0xCC)
-                : path->tint);
-        render_mesh(base, &mesh, (struct render_mesh_opts) {
-            .color = col, .tex = tex.tex, .edge_aa = true, .area = world_proj,
-        });
-    }
+    editor_render_ribbon_mesh(
+            base, base, &mesh, editor_ent_tex(&path->asset), path->tint,
+            make_rgba(0x8A, 0x95, 0xA5, 0xCC), world_proj, false, rgba_nil());
 
     if (self_intersect_hi && flat.self_hits.len > 0) {
         for (size_t e = 0; e < flat.edge_seg.len; ++e) {
-            uint32_t seg = flat.edge_seg.v[e];
-            bool hit = false;
-            for (size_t k = 0; k < flat.self_hits.len; ++k) {
-                if (flat.self_hits.v[k] == seg) { hit = true; break; }
-            }
-            if (!hit) continue;
+            if (!editor_curve_seg_self_hit(&flat, flat.edge_seg.v[e])) continue;
             struct pos a = editor_world_to_screen(flat.pts.v[e]);
             struct pos b = editor_world_to_screen(flat.pts.v[(e + 1) % flat.pts.len]);
             render_line(base + 1, (struct line) { a, b }, (struct render_line_opts) {
@@ -600,17 +590,9 @@ void editor_draw_wall_preview(
     if (!map_wall_build_split(wall, anchored, n, tol, &mesh, &caps, nullptr))
         return;
 
-    if (mesh.elems.len > 0) {
-        struct assets_tex tex = editor_ent_tex(&wall->asset);
-        struct rgba col = tex.tex
-            ? wall->tint
-            : (rgba_eq(wall->tint, rgba_white())
-                ? make_rgba(0xC8, 0xCE, 0xD8, 0xFF)
-                : wall->tint);
-        render_mesh(base, &mesh, (struct render_mesh_opts) {
-            .color = col, .tex = tex.tex, .edge_aa = true, .area = world_proj,
-        });
-    }
+    editor_render_ribbon_mesh(
+            base, base, &mesh, editor_ent_tex(&wall->asset), wall->tint,
+            make_rgba(0xC8, 0xCE, 0xD8, 0xFF), world_proj, false, rgba_nil());
 
     struct assets_tex cap_tex = editor_ent_tex(&wall->end_cap);
     editor_render_wall_caps(

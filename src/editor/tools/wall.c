@@ -124,15 +124,15 @@ static void wall_tool_commit_ids(
         bool on = (field == wall_field_closed)
             ? ui_checkbox_checked(&wt->ui.closed)
             : ui_checkbox_checked(&wt->ui.catmull);
+        locus_cleanup(arr_cleanup) map_id_arr valid = {0};
         for (size_t i = 0; i < len; ++i) {
-            const struct map_wall *cur = map_wall_get_c(m, ids[i]);
-            if (!cur) continue;
-            struct map_curve next = map_curve_clone(&cur->curve);
-            bool ok = (field == wall_field_closed)
-                ? map_curve_set_closed(&next, on)
-                : map_curve_set_catmull(&next, on);
-            if (ok) (void) session_set_entity_curve(ids[i], &next, label, ckey);
-            map_curve_free(&next);
+            if (editor_entity_unlocked(m, ids[i])) arr_push(&valid, ids[i]);
+        }
+        if (valid.len) {
+            (void) session_set_walls_curve_flags(
+                    valid.v, valid.len,
+                    field == wall_field_closed, on,
+                    field == wall_field_catmull, on, label);
         }
         return;
     }
@@ -140,6 +140,7 @@ static void wall_tool_commit_ids(
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     locus_cleanup(arr_cleanup) map_wall_arr vals = {0};
     for (size_t i = 0; i < len; ++i) {
+        if (!editor_entity_unlocked(m, ids[i])) continue;
         const struct map_wall *cur = map_wall_get_c(m, ids[i]);
         if (!cur) continue;
         struct map_wall next = map_wall_clone(cur);
@@ -221,9 +222,23 @@ static void wall_tool_sync(void *ctx, uint32_t dirty)
     }
 
     editor_asset_slot_sync(
-            &wt->ui.asset, asset_kind_wall, "Wall",
+            &wt->ui.asset, "Wall",
             wt->inspecting, wt->inspect_ids.v, wt->inspect_ids.len,
             &wt->defaults.asset);
+    bool locked = wt->inspecting && !editor_any_unlocked(m, wt->inspect_ids.v, wt->inspect_ids.len);
+    ui_widget_disabled(&wt->ui.thickness, locked);
+    ui_widget_disabled(&wt->ui.tex_scale, locked);
+    ui_widget_disabled(&wt->ui.align, locked);
+    ui_widget_disabled(&wt->ui.flip, locked);
+    ui_widget_disabled(&wt->ui.join, locked);
+    ui_widget_disabled(&wt->ui.height, locked);
+    ui_widget_disabled(&wt->ui.light, locked);
+    ui_widget_disabled(&wt->ui.light_tint, locked);
+    ui_widget_disabled(&wt->ui.light_opacity, locked);
+    ui_widget_disabled(&wt->ui.end_caps, locked);
+    ui_widget_disabled(&wt->ui.closed, locked);
+    ui_widget_disabled(&wt->ui.catmull, locked);
+    ui_widget_disabled(&wt->ui.tint, locked);
     wall_tool_sync_widgets(wt, src);
 }
 
@@ -236,16 +251,9 @@ static void wall_tool_panel_event(void *ctx)
 {
     struct wall_tool *wt = ctx;
 
-    if (chrome_asset_slot_event(&wt->ui.asset)) {
-        if (wt->inspecting && wt->inspect_ids.len > 0) {
-            if (session_picking_entity(wt->inspect_ids.v[0])) session_pick_cancel();
-            else chrome_workspace_begin_entity_pick(
-                    wt->inspect_ids.v, wt->inspect_ids.len, asset_kind_wall);
-        }
-        else {
-            chrome_workspace_toggle_assets();
-        }
-    }
+    editor_asset_slot_event(
+            &wt->ui.asset, asset_kind_wall,
+            wt->inspecting, wt->inspect_ids.v, wt->inspect_ids.len);
 
     enum ui_slider_ev tev = ui_slider_poll(&wt->ui.thickness);
     if (tev & ui_slider_ev_changed)
@@ -300,7 +308,7 @@ static void wall_tool_canvas_event(void *ctx, struct rect area)
     if (wt->inspecting) return;
 
     struct map_curve finished = {0};
-    if (!editor_curve_tool_canvas_event(&wt->curve, map_kind_wall, area, &finished))
+    if (!editor_curve_tool_canvas_event(&wt->curve, area, &finished))
         return;
 
     struct map *m = session_map();
@@ -420,6 +428,11 @@ static void wall_tool_exit(void *ctx)
     editor_curve_clear(&wt->curve);
 }
 
+static void wall_tool_cancel_drag(void *ctx)
+{
+    editor_curve_cancel_drag(&((struct wall_tool *) ctx)->curve);
+}
+
 static void wall_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
 {
     struct wall_tool *wt = ctx;
@@ -485,5 +498,6 @@ const struct editor_tool_ops editor_wall_tool_ops = {
     .panel_event   = wall_tool_panel_event,
     .canvas_event  = wall_tool_canvas_event,
     .canvas_render = wall_tool_canvas_render,
+    .cancel_drag   = wall_tool_cancel_drag,
     .set_inspect   = wall_tool_set_inspect,
 };

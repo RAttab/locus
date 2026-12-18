@@ -596,6 +596,7 @@ struct editor_test_tool_spy
     uint32_t exit_cnt;
     uint32_t build_cnt;
     uint32_t sync_cnt;
+    uint32_t clear_inspect_cnt;
     uint32_t sync_dirty_last;
     uint32_t panel_event_cnt;
     uint32_t canvas_event_cnt;
@@ -701,6 +702,12 @@ static void editor_spy_canvas_render(void *state, render_layer base, struct rect
                 (struct render_rect_opts) { .fill = rgba_white() });
 }
 
+static void editor_spy_set_inspect(void *state, const map_id *, size_t len)
+{
+    struct editor_test_tool_spy *s = state;
+    if (len == 0) s->clear_inspect_cnt++;
+}
+
 static const struct editor_tool_ops editor_spy_wall_ops = {
     .topics = session_topic_layers,
     .init = editor_spy_init,
@@ -714,6 +721,7 @@ static const struct editor_tool_ops editor_spy_wall_ops = {
     .panel_elem_list = editor_spy_panel_elem_list,
     .canvas_event = editor_spy_canvas_event,
     .canvas_render = editor_spy_canvas_render,
+    .set_inspect = editor_spy_set_inspect,
 };
 
 static const struct editor_tool_ops editor_spy_area_ops = {
@@ -894,6 +902,21 @@ static void t_editor_tool_ops_and_tool_panel(void)
     chrome_show(chrome_view_editor);
     expect_eq(editor_spy_area->enter_cnt, 2U);
 
+    // Hiding chrome_view_tool + switching tools clears inspection via editor_sync_active_tool().
+    chrome_workspace_set_tool(session_tool_wall, false);
+    engine_step();
+    chrome_hide(chrome_view_tool);
+    engine_step();
+    uint32_t clr_before = editor_spy_wall->clear_inspect_cnt;
+    chrome_workspace_set_tool(session_tool_select, false);
+    chrome_sync_view(chrome_view_editor);
+    expect_eq(editor_spy_wall->clear_inspect_cnt, clr_before + 1U);
+    chrome_workspace_set_tool(session_tool_wall, false);
+    chrome_sync_view(chrome_view_editor);
+    expect_eq(editor_spy_wall->clear_inspect_cnt, clr_before + 2U);
+    chrome_workspace_set_tool(session_tool_area, true);
+    engine_step();
+
     // Clearing area ops back to nullptr restores built-in stub cleanly without leaks.
     editor_set_tool_ops(session_tool_area, nullptr);
     engine_step();
@@ -1004,6 +1027,9 @@ static const struct test_case editor_tests[] = {
     test_case(editor_portal_tool_workflow),
     test_case(editor_select_filters_tree_and_inspector),
     test_case(editor_select_canvas_interactions),
+    test_case(editor_drawer_hide_reset_and_hidden_asset_sync),
+    test_case(editor_select_curve_edit_cmds_and_locked),
+    test_case(editor_mid_drag_undo_cancels_drags),
 };
 
 int main(int argc, char **argv)

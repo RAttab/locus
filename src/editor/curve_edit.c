@@ -15,40 +15,6 @@ static uint64_t editor_curve_next_coalesce_key(map_id entity_id)
     return (entity_id << 20) | ((editor_curve_coal_seq++) & ((1ULL << 20) - 1ULL));
 }
 
-static const struct map_curve *editor_curve_entity_c(const struct map *m, map_id id)
-{
-    if (!m || !id) return nullptr;
-    enum map_kind kind = map_id_kind(id);
-    if (kind == map_kind_path) {
-        const struct map_path *p = map_path_get_c(m, id);
-        return p ? &p->curve : nullptr;
-    }
-    if (kind == map_kind_wall) {
-        const struct map_wall *w = map_wall_get_c(m, id);
-        return w ? &w->curve : nullptr;
-    }
-    return nullptr;
-}
-
-static bool editor_curve_eq(const struct map_curve *a, const struct map_curve *b)
-{
-    if (a->closed != b->closed || a->catmull_rom != b->catmull_rom) return false;
-    if (a->pts.len != b->pts.len || a->segs.len != b->segs.len) return false;
-    for (size_t i = 0; i < a->pts.len; ++i) {
-        const struct map_curve_pt *pa = &a->pts.v[i];
-        const struct map_curve_pt *pb = &b->pts.v[i];
-        if (!pt_eq(pa->pos, pb->pos) || pa->fillet != pb->fillet || pa->smooth != pb->smooth)
-            return false;
-    }
-    for (size_t i = 0; i < a->segs.len; ++i) {
-        const struct map_curve_seg *sa = &a->segs.v[i];
-        const struct map_curve_seg *sb = &b->segs.v[i];
-        if (sa->kind != sb->kind || sa->bulge != sb->bulge) return false;
-        if (!pt_eq(sa->c1, sb->c1) || !pt_eq(sa->c2, sb->c2)) return false;
-    }
-    return true;
-}
-
 static void editor_curve_reflatten(struct editor_curve_edit *ce)
 {
     double tol = editor_curve_tol(editor_px_per_cell());
@@ -58,13 +24,14 @@ static void editor_curve_reflatten(struct editor_curve_edit *ce)
 
 static bool editor_curve_sync_entity(struct editor_curve_edit *ce)
 {
-    const struct map_curve *src = editor_curve_entity_c(session_map(), ce->entity_id);
+    const struct map_curve *src = map_entity_curve_c(session_map(), ce->entity_id);
     if (!src) return false;
-    if (!editor_curve_eq(&ce->draft, src)) {
+    if (!map_curve_eq(&ce->draft, src)) {
         map_curve_free(&ce->draft);
         ce->draft = map_curve_clone(src);
         editor_curve_reflatten(ce);
     }
+    ce->last_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
     return true;
 }
 
@@ -137,29 +104,68 @@ void editor_curve_edit_free(struct editor_curve_edit *ce)
     editor_curve_clear(ce);
 }
 
+void editor_curve_cancel_drag(struct editor_curve_edit *ce)
+{
+    if (!ce) return;
+    if (ce->mode == editor_curve_draw) {
+        ce->pulling = false;
+        return;
+    }
+    if (ce->mode != editor_curve_edit) return;
+
+    bool was_dragging = ce->dragging;
+    ce->drag_pending = false;
+    ce->dragging = false;
+    ce->hover_snap = (struct editor_snap_pt) {0};
+    if (was_dragging && session_initialized())
+        session_coalesce_break();
+    if (session_initialized())
+        (void) editor_curve_sync_entity(ce);
+    editor_render_invalidate();
+}
+
+bool editor_curve_del_selected_vert(struct editor_curve_edit *ce)
+{
+    if (!ce || ce->mode != editor_curve_edit || ce->dragging || ce->drag_pending)
+        return false;
+
+    size_t v_ix = SIZE_MAX;
+    if (ce->active.kind == editor_curve_hit_vert) v_ix = ce->active.vert_ix;
+    else if (ce->hover.kind == editor_curve_hit_vert) v_ix = ce->hover.vert_ix;
+    if (v_ix >= ce->draft.pts.len || ce->draft.pts.len <= 2) return false;
+
+    if (session_curve_del_vert(ce->entity_id, v_ix)) {
+        (void) editor_curve_sync_entity(ce);
+        ce->active = (struct editor_curve_hit) {0};
+        ce->hover = (struct editor_curve_hit) {0};
+        editor_render_invalidate();
+    }
+    return true;
+}
+
 void editor_curve_start_draw(
-        struct editor_curve_edit *ce, enum map_kind kind, struct pt start_world, bool pull)
+        struct editor_curve_edit *ce, struct pt start_world, bool pull)
 {
     assert(ce);
     editor_curve_clear(ce);
     ce->mode = editor_curve_draw;
-    ce->kind = kind;
     ce->pulling = pull;
     ce->cursor_world = start_world;
+    ce->last_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
     map_curve_push(&ce->draft, start_world);
 }
 
 bool editor_curve_bind_entity(struct editor_curve_edit *ce, map_id id)
 {
     assert(ce);
-    const struct map_curve *src = editor_curve_entity_c(session_map(), id);
+    const struct map_curve *src = map_entity_curve_c(session_map(), id);
     if (!src) return false;
 
     editor_curve_clear(ce);
     ce->mode = editor_curve_edit;
-    ce->kind = map_id_kind(id);
     ce->entity_id = id;
     ce->draft = map_curve_clone(src);
+    ce->last_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
     editor_curve_reflatten(ce);
     editor_set_curve_edit_entity(id);
     return true;
@@ -192,14 +198,7 @@ static void editor_curve_draw_pull(
         }
     }
 
-    bool released = !ev_button_down(ev_button_left);
-    ev_foreach_button(ev) {
-        if (ev->button == ev_button_left && ev->state == ev_state_up) {
-            ev_consume_button(ev);
-            released = true;
-        }
-    }
-    if (released) ce->pulling = false;
+    if (editor_left_released()) ce->pulling = false;
 }
 
 static bool editor_curve_draw_keys(
@@ -548,13 +547,13 @@ static void editor_curve_apply_drag(
     struct str label = str_lit("Edit Curve");
     ce->hover_snap = (struct editor_snap_pt) {0};
 
-    switch (ce->drag_kind)
+    switch (ce->active.kind)
     {
     case editor_curve_hit_vert: {
         struct editor_snap_pt sp = editor_snap_curve_pt(
-                m, raw_world, ce->entity_id, ce->drag_vert, ppc);
+                m, raw_world, ce->entity_id, ce->active.vert_ix, ppc);
         ce->hover_snap = sp;
-        map_curve_move_vert(&ce->draft, ce->drag_vert, sp.world);
+        map_curve_move_vert(&ce->draft, ce->active.vert_ix, sp.world);
         label = str_lit("Move Vertex");
         break;
     }
@@ -562,11 +561,11 @@ static void editor_curve_apply_drag(
         double r_max = 0.0, k = 0.0;
         struct pt bis = {0};
         if (!editor_curve_fillet_geom(
-                &ce->draft, ce->drag_vert, ppc, nullptr, &r_max, &bis, &k, nullptr, nullptr))
+                &ce->draft, ce->active.vert_ix, ppc, nullptr, &r_max, &bis, &k, nullptr, nullptr))
         {
             return;
         }
-        double proj = pt_dot(pt_sub(raw_world, ce->draft.pts.v[ce->drag_vert].pos), bis);
+        double proj = pt_dot(pt_sub(raw_world, ce->draft.pts.v[ce->active.vert_ix].pos), bis);
         double r = (proj > 0.0 && k > 1e-9) ? locus_bound(proj / k, 0.0, r_max) : 0.0;
         if (fabs(proj - r_max * k) * ppc <= 6.0) {
             r = r_max;
@@ -575,41 +574,47 @@ static void editor_curve_apply_drag(
             double step = 1.0 / (double) m->grid.snap_div;
             r = locus_bound(round(r / step) * step, 0.0, r_max);
         }
-        map_curve_set_fillet(&ce->draft, ce->drag_vert, r);
+        map_curve_set_fillet(&ce->draft, ce->active.vert_ix, r);
         label = str_lit("Fillet Corner");
         break;
     }
     case editor_curve_hit_mid: {
         size_t n = ce->draft.pts.len;
-        struct pt p0 = ce->draft.pts.v[ce->drag_seg].pos;
-        struct pt p1 = ce->draft.pts.v[(ce->drag_seg + 1) % n].pos;
+        struct pt p0 = ce->draft.pts.v[ce->active.seg_ix].pos;
+        struct pt p1 = ce->draft.pts.v[(ce->active.seg_ix + 1) % n].pos;
         struct pt d = pt_sub(p1, p0);
         double len = pt_len(d);
         if (len <= 1e-9) return;
         struct pt n_left = pt_perp_left(pt_scale(d, 1.0 / len));
         double bulge = editor_curve_snap_bulge(
                 m, pt_mid(p0, p1), n_left, len, raw_world, ppc);
-        map_curve_set_bulge(&ce->draft, ce->drag_seg, bulge);
+        map_curve_set_bulge(&ce->draft, ce->active.seg_ix, bulge);
         label = str_lit("Bulge Segment");
         break;
     }
     case editor_curve_hit_edge: {
-        map_curve_bend_cubic(&ce->draft, ce->drag_seg, ce->drag_seg_t, raw_world);
+        map_curve_bend_cubic(&ce->draft, ce->active.seg_ix, ce->active.seg_t, raw_world);
         label = str_lit("Bend Curve");
         break;
     }
     case editor_curve_hit_handle: {
         struct pt pos = editor_curve_snap_handle(
-                &ce->draft, ce->drag_seg, ce->drag_handle, raw_world);
-        map_curve_move_handle(&ce->draft, ce->drag_seg, ce->drag_handle, pos, true);
+                &ce->draft, ce->active.seg_ix, ce->active.handle_ix, raw_world);
+        map_curve_move_handle(&ce->draft, ce->active.seg_ix, ce->active.handle_ix, pos, true);
         label = str_lit("Edit Handle");
         break;
     }
     default: { return; }
     }
 
-    (void) session_set_entity_curve(ce->entity_id, &ce->draft, label, ce->coalesce_key);
-    (void) editor_curve_sync_entity(ce);
+    if (!session_set_entity_curve(ce->entity_id, &ce->draft, label, ce->coalesce_key) ||
+        !editor_curve_sync_entity(ce))
+    {
+        editor_curve_cancel_drag(ce);
+        if (!map_entity_curve_c(session_map(), ce->entity_id))
+            editor_curve_clear(ce);
+        return;
+    }
     editor_curve_reflatten(ce);
     editor_render_invalidate();
 }
@@ -621,9 +626,8 @@ static bool editor_curve_edit_keys(
         if (ev->state != ev_state_down) continue;
         if (ev->c == ev_key_escape) {
             ev_consume_key(ev);
-            if (ce->dragging) {
-                ce->dragging = false;
-                session_coalesce_break();
+            if (ce->dragging || ce->drag_pending) {
+                editor_curve_cancel_drag(ce);
             }
             else {
                 editor_curve_clear(ce);
@@ -631,23 +635,68 @@ static bool editor_curve_edit_keys(
             }
             return true;
         }
-        if ((ev->c == ev_key_delete || ev->c == ev_key_backspace) && !ce->dragging) {
-            size_t v_ix = SIZE_MAX;
-            if (ce->active.kind == editor_curve_hit_vert) v_ix = ce->active.vert_ix;
-            else if (ce->hover.kind == editor_curve_hit_vert) v_ix = ce->hover.vert_ix;
-            if (v_ix < ce->draft.pts.len && ce->draft.pts.len > 2) {
-                ev_consume_key(ev);
-                if (session_curve_del_vert(ce->entity_id, v_ix)) {
-                    (void) editor_curve_sync_entity(ce);
-                    ce->active = (struct editor_curve_hit) {0};
-                    ce->hover = (struct editor_curve_hit) {0};
-                    editor_render_invalidate();
-                }
-                return true;
-            }
+        if ((ev->c == ev_key_delete || ev->c == ev_key_backspace) &&
+            editor_curve_del_selected_vert(ce))
+        {
+            ev_consume_key(ev);
+            return true;
         }
     }
     return false;
+}
+
+static void editor_curve_edit_dblclick(struct editor_curve_edit *ce)
+{
+    ce->drag_pending = false;
+    switch (ce->hover.kind)
+    {
+    case editor_curve_hit_vert: {
+        if (!map_curve_toggle_smooth(&ce->draft, ce->hover.vert_ix)) break;
+        if (session_set_entity_curve(
+                ce->entity_id, &ce->draft, str_lit("Toggle Smooth"), 0))
+        {
+            (void) editor_curve_sync_entity(ce);
+            editor_curve_reflatten(ce);
+            ce->active = ce->hover;
+            editor_render_invalidate();
+        }
+        else {
+            (void) editor_curve_sync_entity(ce);
+        }
+        break;
+    }
+    case editor_curve_hit_mid: {
+        map_curve_reset_seg(&ce->draft, ce->hover.seg_ix);
+        if (session_set_entity_curve(
+                ce->entity_id, &ce->draft, str_lit("Straighten Segment"), 0))
+        {
+            (void) editor_curve_sync_entity(ce);
+            editor_curve_reflatten(ce);
+            ce->active = (struct editor_curve_hit) {
+                .kind = editor_curve_hit_edge, .seg_ix = ce->hover.seg_ix,
+            };
+            editor_render_invalidate();
+        }
+        else {
+            (void) editor_curve_sync_entity(ce);
+        }
+        break;
+    }
+    case editor_curve_hit_edge: {
+        size_t new_v = 0;
+        if (session_curve_insert_vert(
+                ce->entity_id, ce->hover.seg_ix, ce->hover.seg_t, &new_v))
+        {
+            (void) editor_curve_sync_entity(ce);
+            ce->active = (struct editor_curve_hit) {
+                .kind = editor_curve_hit_vert, .vert_ix = new_v,
+            };
+            editor_render_invalidate();
+        }
+        break;
+    }
+    default: { break; }
+    }
 }
 
 static void editor_curve_edit_click(struct editor_curve_edit *ce)
@@ -659,49 +708,14 @@ static void editor_curve_edit_click(struct editor_curve_edit *ce)
         ev_consume_button(ev);
 
         if (ev->clicks >= 2) {
-            if (ce->hover.kind == editor_curve_hit_vert) {
-                if (map_curve_toggle_smooth(&ce->draft, ce->hover.vert_ix)) {
-                    (void) session_set_entity_curve(
-                            ce->entity_id, &ce->draft, str_lit("Toggle Smooth"), 0);
-                    (void) editor_curve_sync_entity(ce);
-                    editor_curve_reflatten(ce);
-                    ce->active = ce->hover;
-                    editor_render_invalidate();
-                }
-            }
-            else if (ce->hover.kind == editor_curve_hit_mid) {
-                map_curve_reset_seg(&ce->draft, ce->hover.seg_ix);
-                (void) session_set_entity_curve(
-                        ce->entity_id, &ce->draft, str_lit("Straighten Segment"), 0);
-                (void) editor_curve_sync_entity(ce);
-                editor_curve_reflatten(ce);
-                ce->active = (struct editor_curve_hit) {
-                    .kind = editor_curve_hit_edge, .seg_ix = ce->hover.seg_ix,
-                };
-                editor_render_invalidate();
-            }
-            else if (ce->hover.kind == editor_curve_hit_edge) {
-                size_t new_v = 0;
-                if (session_curve_insert_vert(
-                        ce->entity_id, ce->hover.seg_ix, ce->hover.seg_t, &new_v))
-                {
-                    (void) editor_curve_sync_entity(ce);
-                    ce->active = (struct editor_curve_hit) {
-                        .kind = editor_curve_hit_vert, .vert_ix = new_v,
-                    };
-                    editor_render_invalidate();
-                }
-            }
+            editor_curve_edit_dblclick(ce);
             return;
         }
 
-        ce->dragging = true;
-        ce->drag_kind = ce->hover.kind;
-        ce->drag_vert = ce->hover.vert_ix;
-        ce->drag_seg = ce->hover.seg_ix;
-        ce->drag_handle = ce->hover.handle_ix;
-        ce->drag_seg_t = ce->hover.seg_t;
+        ce->drag_pending = true;
+        ce->drag_start_px = ev_mouse_pos();
         ce->active = ce->hover;
+        ce->last_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
         ce->coalesce_key = editor_curve_next_coalesce_key(ce->entity_id);
         return;
     }
@@ -711,16 +725,19 @@ static void editor_curve_edit_event(
         struct editor_curve_edit *ce, const struct map *m, struct rect area,
         bool *out_canceled)
 {
-    if (!ce->dragging && !editor_curve_sync_entity(ce)) {
+    hist_id cur_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
+    if ((ce->dragging || ce->drag_pending) && cur_hist != ce->last_hist)
+        editor_curve_cancel_drag(ce);
+
+    if (!ce->dragging && !ce->drag_pending && !editor_curve_sync_entity(ce)) {
         editor_curve_clear(ce);
         *out_canceled = true;
         return;
     }
 
     if (editor_right_clicked()) {
-        if (ce->dragging) {
-            ce->dragging = false;
-            session_coalesce_break();
+        if (ce->dragging || ce->drag_pending) {
+            editor_curve_cancel_drag(ce);
         }
         else {
             editor_curve_clear(ce);
@@ -735,20 +752,29 @@ static void editor_curve_edit_event(
     bool in_area = rect_contains(area, mp) && !chrome_point_occluded(mp);
     double ppc = editor_px_per_cell();
 
-    if (ce->dragging) {
-        editor_curve_apply_drag(ce, m, editor_screen_to_world(mp), ppc);
-
-        bool released = !ev_button_down(ev_button_left);
-        ev_foreach_button(ev) {
-            if (ev->button == ev_button_left && ev->state == ev_state_up) {
-                ev_consume_button(ev);
-                released = true;
+    if (ce->drag_pending || ce->dragging) {
+        if (ce->drag_pending) {
+            double dx = (double) mp.x - (double) ce->drag_start_px.x;
+            double dy = (double) mp.y - (double) ce->drag_start_px.y;
+            if ((dx * dx + dy * dy) > 16.0) {
+                ce->drag_pending = false;
+                ce->dragging = true;
             }
         }
-        if (released) {
-            ce->dragging = false;
-            ce->hover_snap = (struct editor_snap_pt) {0};
-            session_coalesce_break();
+        if (ce->dragging) {
+            editor_curve_apply_drag(ce, m, editor_screen_to_world(mp), ppc);
+            if (ce->mode == editor_curve_idle) {
+                *out_canceled = true;
+                return;
+            }
+        }
+        if (editor_left_released()) {
+            if (ce->dragging) {
+                ce->dragging = false;
+                ce->hover_snap = (struct editor_snap_pt) {0};
+                session_coalesce_break();
+            }
+            ce->drag_pending = false;
         }
         return;
     }

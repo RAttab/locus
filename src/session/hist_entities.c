@@ -410,6 +410,71 @@ bool session_set_entity_curve(
             session_topic_entities | session_topic_history, true);
 }
 
+bool session_set_walls_curve_flags(
+        const map_id *ids, size_t len,
+        bool set_closed, bool closed,
+        bool set_catmull, bool catmull,
+        struct str label)
+{
+    if (!sess.map || !sess.hist || !ids || !len) return false;
+    if (!set_closed && !set_catmull) return true;
+
+    struct str lbl = label.len ? label : str_lit("Edit Walls");
+    hist_tx_begin(sess.hist, lbl);
+    bool any_changed = false;
+    bool ok = true;
+
+    locus_cleanup(htable_free) struct htable seen = {0};
+    for (size_t i = 0; i < len && ok; ++i) {
+        map_id id = ids[i];
+        if (!htable_put(&seen, id, 1).ok) continue;
+        const struct map_wall *cur = map_wall_get_c(sess.map, id);
+        if (!cur) { ok = false; break; }
+
+        struct map_curve next = map_curve_clone(&cur->curve);
+        bool valid = true;
+        if (set_closed && !map_curve_set_closed(&next, closed)) valid = false;
+        if (valid && set_catmull && !map_curve_set_catmull(&next, catmull)) valid = false;
+
+        if (valid && !map_curve_eq(&cur->curve, &next)) {
+            if (!session_curve_bounds_ok(id, &next)) {
+                ok = false;
+            }
+            else {
+                struct session_hist_curve *c = mem_alloc_t(c);
+                c->id = id;
+                c->prev = map_curve_clone(&cur->curve);
+                c->next = next;
+                next = (struct map_curve) {0};
+                if (!session_remap_wall_portals_closest(c, id, true)) {
+                    session_hist_curve_free(c);
+                    ok = false;
+                }
+                else if (!session_push_hist(
+                        &session_hist_curve_ops, c, lbl, 0, sizeof(*c), 0, false))
+                {
+                    ok = false;
+                }
+                else {
+                    any_changed = true;
+                }
+            }
+        }
+        map_curve_free(&next);
+    }
+
+    if (!ok) {
+        hist_tx_abort(sess.hist, sess.map);
+        return false;
+    }
+
+    hist_id hid = hist_tx_end(sess.hist, 0);
+    if (!hid) return false;
+    if (any_changed)
+        session_post_hist(session_topic_entities | session_topic_history);
+    return true;
+}
+
 bool session_curve_insert_vert(
         map_id id, uint32_t seg_ix, double seg_t, size_t *out_vert_ix)
 {

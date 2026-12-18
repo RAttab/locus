@@ -190,6 +190,12 @@ static void editor_curve_click_at(struct pos p, uint8_t clicks)
     engine_step();
 }
 
+static void editor_curve_dblclick_at(struct pos p)
+{
+    editor_curve_click_at(p, 1);
+    editor_curve_click_at(p, 2);
+}
+
 static void t_editor_curve_draw_workflow(void)
 {
     editor_test_begin();
@@ -204,7 +210,7 @@ static void t_editor_curve_draw_workflow(void)
     struct editor_curve_edit *ce = &editor_curve_spy->ce;
 
     // Start draw, place 2nd point, pull C1 handles on 3rd point, then Backspace back to cancel.
-    editor_curve_start_draw(ce, map_kind_path, make_pt(2.0, 2.0), false);
+    editor_curve_start_draw(ce, make_pt(2.0, 2.0), false);
     expect_eq(ce->mode, editor_curve_draw);
     expect_eq(ce->draft.pts.len, 1U);
 
@@ -238,7 +244,7 @@ static void t_editor_curve_draw_workflow(void)
     editor_curve_spy->canceled = false;
 
     // Close loop by clicking pts[0] when draft.pts.len >= 2.
-    editor_curve_start_draw(ce, map_kind_path, make_pt(2.0, 2.0), false);
+    editor_curve_start_draw(ce, make_pt(2.0, 2.0), false);
     editor_curve_click_at(editor_world_to_screen(make_pt(6.0, 2.0)), 1);
     editor_curve_click_at(editor_world_to_screen(make_pt(6.0, 6.0)), 1);
     struct pos p0 = editor_world_to_screen(make_pt(2.0, 2.0));
@@ -252,17 +258,15 @@ static void t_editor_curve_draw_workflow(void)
     editor_curve_spy->finished = false;
 
     // Double-click finishes without adding a duplicate 2nd-click vertex; Enter also finishes.
-    editor_curve_start_draw(ce, map_kind_path, make_pt(2.0, 2.0), false);
+    editor_curve_start_draw(ce, make_pt(2.0, 2.0), false);
     struct pos p_end = editor_world_to_screen(make_pt(6.0, 2.0));
-    editor_curve_click_at(p_end, 1);
-    expect_eq(ce->draft.pts.len, 2U);
-    editor_curve_click_at(p_end, 2);
+    editor_curve_dblclick_at(p_end);
     expect(editor_curve_spy->finished);
     expect_eq(ce->draft.pts.len, 2U);
     editor_curve_clear(ce);
     editor_curve_spy->finished = false;
 
-    editor_curve_start_draw(ce, map_kind_path, make_pt(2.0, 2.0), false);
+    editor_curve_start_draw(ce, make_pt(2.0, 2.0), false);
     editor_curve_click_at(p_end, 1);
     editor_test_press_key(ev_key_return, ev_mods_nil);
     expect(editor_curve_spy->finished);
@@ -270,7 +274,7 @@ static void t_editor_curve_draw_workflow(void)
     editor_curve_spy->finished = false;
 
     // Short right-click (<= 4px drag) cancels draw via editor_right_clicked().
-    editor_curve_start_draw(ce, map_kind_path, make_pt(2.0, 2.0), false);
+    editor_curve_start_draw(ce, make_pt(2.0, 2.0), false);
     struct pos mid = make_pos(canvas.x + canvas.w / 2, canvas.y + canvas.h / 2);
     editor_drag_at(ev_button_right, mid, make_pos(mid.x + 2, mid.y), ev_mods_nil);
     expect(editor_curve_spy->canceled);
@@ -329,13 +333,56 @@ static void t_editor_curve_direct_handles(void)
     expect_near(mp->curve.pts.v[1].pos.x, 6.0, 1e-9);
     expect_near(mp->curve.pts.v[1].pos.y, 2.0, 1e-9);
 
-    // Double-click vertex toggles smooth on/off.
+    // Real 2-step double-click vertex toggles smooth on/off without moving vertex.
     editor_curve_move_and_step(v1_px);
     expect_eq(ce->hover.kind, editor_curve_hit_vert);
-    editor_curve_click_at(v1_px, 2);
+    editor_curve_dblclick_at(v1_px);
     expect(mp->curve.pts.v[1].smooth);
-    editor_curve_click_at(v1_px, 2);
+    editor_curve_dblclick_at(v1_px);
     expect(!mp->curve.pts.v[1].smooth);
+
+    // Off-grid vertex smooth-toggle under snap-on must NOT snap/move vertex on Click 1.
+    struct map_curve off_c = {0};
+    map_curve_push(&off_c, make_pt(2.0, 2.0));
+    map_curve_push(&off_c, make_pt(6.3, 2.3));
+    map_curve_push(&off_c, make_pt(6.0, 6.0));
+    expect(session_set_entity_curve(pid, &off_c, str_lit("OffGrid"), 0));
+    map_curve_free(&off_c);
+    engine_step();
+    struct pos off_v1_px = editor_world_to_screen(make_pt(6.3, 2.3));
+    editor_curve_move_and_step(off_v1_px);
+    expect_eq(ce->hover.kind, editor_curve_hit_vert);
+    editor_curve_click_at(off_v1_px, 1);
+    expect_near(mp->curve.pts.v[1].pos.x, 6.3, 1e-9);
+    expect_near(mp->curve.pts.v[1].pos.y, 2.3, 1e-9);
+    expect(!mp->curve.pts.v[1].smooth);
+    editor_curve_click_at(off_v1_px, 2);
+    expect_near(mp->curve.pts.v[1].pos.x, 6.3, 1e-9);
+    expect_near(mp->curve.pts.v[1].pos.y, 2.3, 1e-9);
+    expect(mp->curve.pts.v[1].smooth);
+    editor_curve_dblclick_at(off_v1_px);
+    expect(!mp->curve.pts.v[1].smooth);
+
+    // Straight edge off-center double-click under snap-on inserts vertex without bending on Click 1.
+    struct pos straight_off_px = editor_world_to_screen(make_pt(6.0, 5.0));
+    editor_curve_move_and_step(straight_off_px);
+    expect_eq(ce->hover.kind, editor_curve_hit_edge);
+    editor_curve_click_at(straight_off_px, 1);
+    expect_eq(mp->curve.segs.v[1].kind, map_seg_line);
+    expect_eq(mp->curve.pts.len, 3U);
+    editor_curve_click_at(straight_off_px, 2);
+    expect_eq(mp->curve.pts.len, 4U);
+    editor_test_press_key(ev_key_delete, ev_mods_nil);
+    expect_eq(mp->curve.pts.len, 3U);
+
+    // Restore on-grid triangle for fillet, bulge, and handle checks.
+    struct map_curve tri_c = {0};
+    map_curve_push(&tri_c, make_pt(2.0, 2.0));
+    map_curve_push(&tri_c, make_pt(6.0, 2.0));
+    map_curve_push(&tri_c, make_pt(6.0, 6.0));
+    expect(session_set_entity_curve(pid, &tri_c, str_lit("Tri"), 0));
+    map_curve_free(&tri_c);
+    engine_step();
 
     // 2. Inner corner fillet ring drag inward along bisector (-1/sqrt(2), +1/sqrt(2)), snapped.
     struct pos f_start = make_pos(v1_px.x - 10, v1_px.y + 10);
@@ -367,10 +414,10 @@ static void t_editor_curve_direct_handles(void)
     expect_eq(mp->curve.segs.v[0].kind, map_seg_bulge);
     expect_near(mp->curve.segs.v[0].bulge, M_SQRT2 - 1.0, 1e-6);
 
-    // Double-click midpoint resets segment straight.
+    // Real 2-step double-click midpoint resets segment straight.
     editor_curve_move_and_step(editor_world_to_screen(make_pt(4.0, apex_y90)));
     expect_eq(ce->hover.kind, editor_curve_hit_mid);
-    editor_curve_click_at(editor_world_to_screen(make_pt(4.0, apex_y90)), 2);
+    editor_curve_dblclick_at(editor_world_to_screen(make_pt(4.0, apex_y90)));
     expect_eq(mp->curve.segs.v[0].kind, map_seg_line);
 
     // 4. Off-center edge drag bends into cubic Bezier + tangent handle 45 deg snap.
@@ -390,7 +437,7 @@ static void t_editor_curve_direct_handles(void)
     struct pt d_h1 = pt_sub(mp->curve.segs.v[0].c1, mp->curve.pts.v[0].pos);
     expect_near(d_h1.x, -d_h1.y, 1e-6);
 
-    // 5. Double-click off-center edge inserts vertex; Delete removes it.
+    // 5. Real 2-step double-click off-center edge inserts vertex; Delete removes it.
     struct map_curve_sample smp = {0};
     double s_mid = 0.0;
     require(map_curve_seg_to_arc(&ce->flat, 1, 0.25, &s_mid));
@@ -398,7 +445,7 @@ static void t_editor_curve_direct_handles(void)
     struct pos ins_px = editor_world_to_screen(smp.pos);
     editor_curve_move_and_step(ins_px);
     expect_eq(ce->hover.kind, editor_curve_hit_edge);
-    editor_curve_click_at(ins_px, 2);
+    editor_curve_dblclick_at(ins_px);
     expect_eq(mp->curve.pts.len, 4U);
 
     editor_test_press_key(ev_key_delete, ev_mods_nil);
@@ -643,8 +690,13 @@ static void t_editor_render_entities_and_highlight(void)
     require_not_null(rt);
     render_target_begin(rt, rgba_black());
     render_layer l = render_layer_push(4);
+    editor_curve_draw_dashed(l, make_pt(NAN, 0.0), make_pt(1.0, 1.0), rgba_white(), 1.0f, 64.0);
+    editor_curve_draw_dashed(l, make_pt(0.0, 0.0), make_pt(INFINITY, 1.0), rgba_white(), 1.0f, 64.0);
+    editor_curve_draw_dashed(l, make_pt(0.0, 0.0), make_pt(1.0, 1.0), rgba_white(), 1.0f, 0.0);
     editor_draw_path_preview(l, &pv_p, true);
     editor_draw_wall_preview(l + 2, &pv_w, nullptr, 0);
+    editor_draw_portal_preview(l + 3, &pv_ptl, nullptr);
+    pv_ptl.pos = make_pt(1e12, 1e12);
     editor_draw_portal_preview(l + 3, &pv_ptl, nullptr);
     render_layer_pop();
     render_target_end();

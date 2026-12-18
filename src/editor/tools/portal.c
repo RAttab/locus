@@ -43,6 +43,7 @@ struct portal_tool
     bool dragging;
     struct pos drag_start_px;
     double drag_arc_s;
+    hist_id drag_hist;
     struct map_curve_flat drag_flat;
 
     ui_node node_window, node_snap;
@@ -89,6 +90,7 @@ static void portal_tool_apply_field(
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     locus_cleanup(arr_cleanup) map_portal_arr vals = {0};
     for (size_t i = 0; i < ptl->inspect_ids.len; ++i) {
+        if (!editor_entity_unlocked(m, ptl->inspect_ids.v[i])) continue;
         const struct map_portal *cur = map_portal_get_c(m, ptl->inspect_ids.v[i]);
         if (!cur) continue;
         struct map_portal next = map_portal_clone(cur);
@@ -126,9 +128,15 @@ static void portal_tool_sync(void *ctx, uint32_t dirty)
     }
 
     editor_asset_slot_sync(
-            &ptl->ui.asset, asset_kind_portal, "Portal",
+            &ptl->ui.asset, "Portal",
             ptl->inspecting, ptl->inspect_ids.v, ptl->inspect_ids.len,
             &ptl->defaults.asset);
+    bool locked = ptl->inspecting && !editor_any_unlocked(m, ptl->inspect_ids.v, ptl->inspect_ids.len);
+    ui_widget_disabled(&ptl->ui.width, locked);
+    ui_widget_disabled(&ptl->ui.flipped, locked);
+    ui_widget_disabled(&ptl->ui.light, locked);
+    ui_widget_disabled(&ptl->ui.window_tint, locked);
+    ui_widget_disabled(&ptl->ui.window_opacity, locked);
 
     ui_slider_set(&ptl->ui.width, locus_bound(src->width, 0.2, 8.0));
     ui_checkbox_set_checked(&ptl->ui.flipped, src->flipped);
@@ -154,16 +162,9 @@ static void portal_tool_panel_event(void *ctx)
 {
     struct portal_tool *ptl = ctx;
 
-    if (chrome_asset_slot_event(&ptl->ui.asset)) {
-        if (ptl->inspecting && ptl->inspect_ids.len > 0) {
-            if (session_picking_entity(ptl->inspect_ids.v[0])) session_pick_cancel();
-            else chrome_workspace_begin_entity_pick(
-                    ptl->inspect_ids.v, ptl->inspect_ids.len, asset_kind_portal);
-        }
-        else {
-            chrome_workspace_toggle_assets();
-        }
-    }
+    editor_asset_slot_event(
+            &ptl->ui.asset, asset_kind_portal,
+            ptl->inspecting, ptl->inspect_ids.v, ptl->inspect_ids.len);
 
     enum ui_slider_ev wev = ui_slider_poll(&ptl->ui.width);
     if (wev & ui_slider_ev_changed)
@@ -238,8 +239,11 @@ static void portal_tool_handle_wheel(struct portal_tool *ptl, bool snapped)
 static void portal_tool_drag_update(
         struct portal_tool *ptl, const struct map *m, struct pos mp)
 {
+    hist_id cur_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
     const struct map_wall *host = map_wall_get_c(m, ptl->preview.host_id);
-    if (!host) {
+    if (cur_hist != ptl->drag_hist || !host ||
+        !editor_layer_unlocked_visible(m, host->layer_id, true))
+    {
         ptl->dragging = false;
         map_curve_flat_free(&ptl->drag_flat);
         return;
@@ -261,14 +265,7 @@ static void portal_tool_drag_update(
     }
     ptl->preview.flipped = ptl->defaults.flipped;
 
-    bool released = !ev_button_down(ev_button_left);
-    ev_foreach_button(ev) {
-        if (ev->button == ev_button_left && ev->state == ev_state_up) {
-            ev_consume_button(ev);
-            released = true;
-        }
-    }
-    if (released) {
+    if (editor_left_released()) {
         map_id id = session_add_portal(host->layer_id, &ptl->preview);
         if (id != map_id_nil) session_select_set(&id, 1);
         ptl->dragging = false;
@@ -323,6 +320,7 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
             if (!host) return;
             ptl->dragging = true;
             ptl->drag_start_px = mp;
+            ptl->drag_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
             map_curve_flat_free(&ptl->drag_flat);
             (void) map_curve_flatten(&host->curve, editor_curve_tol(ppc), &ptl->drag_flat);
             (void) map_curve_seg_to_arc(&ptl->drag_flat, seg_ix, seg_t, &ptl->drag_arc_s);
@@ -405,12 +403,18 @@ static void portal_tool_free(void *ctx)
     mem_free(ptl);
 }
 
+static void portal_tool_cancel_drag(void *ctx)
+{
+    struct portal_tool *ptl = ctx;
+    ptl->dragging = false;
+    map_curve_flat_free(&ptl->drag_flat);
+}
+
 static void portal_tool_exit(void *ctx)
 {
     struct portal_tool *ptl = ctx;
     ptl->has_hover = false;
-    ptl->dragging = false;
-    map_curve_flat_free(&ptl->drag_flat);
+    portal_tool_cancel_drag(ptl);
 }
 
 static void portal_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
@@ -459,5 +463,6 @@ const struct editor_tool_ops editor_portal_tool_ops = {
     .panel_event   = portal_tool_panel_event,
     .canvas_event  = portal_tool_canvas_event,
     .canvas_render = portal_tool_canvas_render,
+    .cancel_drag   = portal_tool_cancel_drag,
     .set_inspect   = portal_tool_set_inspect,
 };

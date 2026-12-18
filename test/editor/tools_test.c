@@ -17,6 +17,12 @@ static void tools_test_click_pos(struct pos p, enum ev_mods mods, uint8_t clicks
     engine_step();
 }
 
+static void tools_test_dblclick_pos(struct pos p, enum ev_mods mods)
+{
+    tools_test_click_pos(p, mods, 1);
+    tools_test_click_pos(p, mods, 2);
+}
+
 static void tools_test_click_elem(
         struct test_loc loc, enum chrome_view view, const char *elem, enum ev_mods mods)
 {
@@ -446,13 +452,15 @@ static void t_editor_select_filters_tree_and_inspector(void)
     tools_test_click_pos(tools_test_tree_row_pos(tr_r, 1), ev_mods_ctrl, 1);
     expect(session_is_selected(wid3));
 
-    // Search filters tree; double-clicking offscreen entity jumps to Inspector and centers camera.
+    // Search filters tree; real 2-click double-click jumps to Inspector, hides Objects, and centers camera.
     session_center_on(make_pt(8.0, 8.0));
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.search", ev_mods_nil);
     tools_test_type_str("Cobble");
     expect_ne(ui_tree_user(tree, pid), ui_tree_node_nil);
     expect_eq(ui_tree_user(tree, wid1), ui_tree_node_nil);
-    tools_test_click_pos(tools_test_tree_row_pos(tr_r, 1), ev_mods_nil, 2); // 2x-click Cobble Road
+    tools_test_dblclick_pos(tools_test_tree_row_pos(tr_r, 1), ev_mods_nil); // 2x-click Cobble Road
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree")))); // Objects hidden!
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.insp_summary")))); // Inspector shown!
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("path.width")))); // delegated Path Inspector!
 
     // Clear search and select all 3 walls -> reused Wall Inspector batch edit preserves thickness!
@@ -487,6 +495,34 @@ static void t_editor_select_filters_tree_and_inspector(void)
     expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid1)->asset.uri), "fs:default/textures/walls/stone_b.png");
     expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid2)->asset.uri), "fs:default/textures/walls/stone_b.png");
     expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid3)->asset.uri), "fs:default/textures/walls/stone_b.png");
+
+    // 3b. Multi-wall closed/catmull toggle commits as 1 atomic undo step.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.closed", ev_mods_nil);
+    expect(map_wall_get_c(m, wid1)->curve.closed);
+    expect(map_wall_get_c(m, wid2)->curve.closed);
+    expect(map_wall_get_c(m, wid3)->curve.closed);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.catmull_rom", ev_mods_nil);
+    expect(map_wall_get_c(m, wid1)->curve.catmull_rom);
+    expect(map_wall_get_c(m, wid2)->curve.catmull_rom);
+    expect(map_wall_get_c(m, wid3)->curve.catmull_rom);
+
+    session_undo();
+    expect(!map_wall_get_c(m, wid1)->curve.catmull_rom);
+    expect(!map_wall_get_c(m, wid2)->curve.catmull_rom);
+    expect(!map_wall_get_c(m, wid3)->curve.catmull_rom);
+    session_undo();
+    expect(!map_wall_get_c(m, wid1)->curve.closed);
+    expect(!map_wall_get_c(m, wid2)->curve.closed);
+    expect(!map_wall_get_c(m, wid3)->curve.closed);
+
+    // 3c. Ctrl+F from Inspector switches to Objects and hides delegated Wall Inspector cleanly.
+    editor_test_press_key('f', ev_mods_ctrl);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.align"))));
+    editor_test_press_key(ev_key_escape, ev_mods_nil); // unfocus search input
+    session_select_set(three_walls, 3);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.align"))));
 
     // 4. Mixed selection -> breakdown chips narrow to Walls -> reused Wall Inspector.
     const map_id mixed[3] = { pid, wid1, d1 };
@@ -600,8 +636,8 @@ static void t_editor_select_canvas_interactions(void)
     expect_eq(md1->host_id, map_id_nil);
     expect_near(md1->pos.y, 11.0, 1e-9);
 
-    // 3. Double-click wall enters curve node edit -> drag vertex -> Esc exits node edit.
-    tools_test_click_pos(editor_world_to_screen(make_pt(6.0, 8.0)), ev_mods_nil, 2);
+    // 3. Real 2-click double-click wall enters curve node edit -> drag vertex -> Esc exits node edit.
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(6.0, 8.0)), ev_mods_nil);
     expect_eq(editor_curve_edit_entity(), wid2);
     editor_drag_at(
             ev_button_left,
@@ -622,6 +658,308 @@ static void t_editor_select_canvas_interactions(void)
 
     editor_test_press_key('a', ev_mods_ctrl);
     expect_eq(session_select_count(), 2U); // wid1 + detached portal md1
+
+    editor_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// Regression Tests: Drawer Hide/Switch, Select Curve Edit, Locks & Mid-Drag Undo
+// -----------------------------------------------------------------------------
+
+static void t_editor_drawer_hide_reset_and_hidden_asset_sync(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_tools_hide_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    char dir_w[PATH_MAX] = {0}, w_png[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    test_join_path(dir_w, sizeof(dir_w), root, "textures/walls");
+    test_join_path(w_png, sizeof(w_png), dir_w, "slate_wall.png");
+    require(dir_create_all(make_str_cstr(dir_w)));
+    tools_test_write_png(w_png, make_rgba(90, 95, 105, 255));
+
+    tools_test_full_begin();
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 8.0));
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, make_pt(2.0, 2.0));
+    map_curve_push(&w.curve, make_pt(6.0, 2.0));
+    map_id wid = session_add_wall(lvl->active_layer, &w);
+    map_wall_free(&w);
+    require(expect_ne(wid, map_id_nil));
+    engine_step();
+
+    // 1. Inspect wall in Select -> Inspector (wall_tool->inspecting = true).
+    session_select_set(&wid, 1);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.align"))));
+
+    // Same-frame tool switch (W) + canvas click must immediately start drawing (not stuck inspecting).
+    struct pos draw_p0 = editor_world_to_screen(make_pt(3.0, 10.0));
+    ev_inject_key('w', ev_state_down, ev_mods_nil);
+    ev_inject_key('w', ev_state_up, ev_mods_nil);
+    ev_inject_mouse(draw_p0, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    tools_test_click_pos(editor_world_to_screen(make_pt(7.0, 10.0)), ev_mods_nil, 1);
+    editor_test_press_key(ev_key_return, ev_mods_nil);
+    expect_eq(lvl->walls.len, 2U);
+
+    // 2. Return to Select -> Inspector on wid, replace chrome_view_tool with Scene, switch to Wall
+    //    without reopening tool drawer, pick a wall asset while hidden/replaced, then draw -> defaults.asset updated!
+    chrome_workspace_set_tool(session_tool_select, true);
+    session_select_set(&wid, 1);
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.align"))));
+
+    chrome_show_slot(chrome_view_scene, chrome_slot_left);
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_left), chrome_view_scene);
+
+    chrome_workspace_set_tool(session_tool_wall, false);
+    engine_step();
+    expect_eq(session_tool(), session_tool_wall);
+    expect_eq(chrome_slot(chrome_slot_left), chrome_view_scene);
+
+    asset_id wall_aid = assets_uri_id(str_lit("fs:default/textures/walls/slate_wall.png"));
+    session_set_selected_asset(wall_aid);
+    engine_step();
+
+    tools_test_click_pos(editor_world_to_screen(make_pt(3.0, 12.0)), ev_mods_nil, 1);
+    tools_test_click_pos(editor_world_to_screen(make_pt(8.0, 12.0)), ev_mods_nil, 1);
+    editor_test_press_key(ev_key_return, ev_mods_nil);
+    require(expect_eq(lvl->walls.len, 3U));
+    expect_str_eq(
+            strbuf_cstr(&lvl->walls.v[2].asset.uri),
+            "fs:default/textures/walls/slate_wall.png");
+
+    // Re-opening chrome_view_tool while Select is on Inspector re-binds inspection cleanly.
+    chrome_workspace_set_tool(session_tool_select, true);
+    session_select_set(&wid, 1);
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.align"))));
+    chrome_hide(chrome_view_tool);
+    engine_step();
+    chrome_show_slot(chrome_view_tool, chrome_slot_left);
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.align"))));
+
+    editor_test_end();
+}
+
+static void t_editor_select_curve_edit_cmds_and_locked(void)
+{
+    tools_test_full_begin();
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(6.0, 6.0));
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    map_id lyr_u = lvl->active_layer;
+    map_id lyr_l = editor_test_add_layer(lvl->id, "Locked Layer", lvl->layers.len);
+    require(expect_ne(lyr_l, map_id_nil));
+    expect(session_set_active_layer(lyr_u));
+
+    // 3-point unlocked wall + locked wall.
+    struct map_wall wu = map_wall_default();
+    map_curve_push(&wu.curve, make_pt(2.0, 3.0));
+    map_curve_push(&wu.curve, make_pt(6.0, 3.0));
+    map_curve_push(&wu.curve, make_pt(10.0, 3.0));
+    map_id wu_id = session_add_wall(lyr_u, &wu);
+    map_wall_free(&wu);
+
+    struct map_wall wl = map_wall_default();
+    strbuf_set_cstr(&wl.name, "Locked Wall");
+    map_curve_push(&wl.curve, make_pt(2.0, 7.0));
+    map_curve_push(&wl.curve, make_pt(8.0, 7.0));
+    map_id wl_id = session_add_wall(lyr_l, &wl);
+    map_wall_free(&wl);
+    expect(session_set_layer_locked(lyr_l, true));
+    engine_step();
+
+    // 1. Delete during Select curve node edit deletes hovered vertex (NOT entity).
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(4.0, 3.0)), ev_mods_nil);
+    expect_eq(editor_curve_edit_entity(), wu_id);
+    ev_inject_mouse(editor_world_to_screen(make_pt(6.0, 3.0)), true);
+    engine_step();
+    editor_test_press_key(ev_key_delete, ev_mods_nil);
+    const struct map_wall *mwu = map_wall_get_c(m, wu_id);
+    require_not_null(mwu);
+    expect_eq(mwu->curve.pts.len, 2U);
+    expect_eq(editor_curve_edit_entity(), wu_id);
+
+    // 2. 1st Escape cancels active vertex drag; 2nd Escape exits curve edit.
+    struct pos v1_px = editor_world_to_screen(make_pt(10.0, 3.0));
+    ev_inject_mouse(v1_px, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(11.0, 3.0)), true);
+    engine_step();
+    expect_near(mwu->curve.pts.v[1].pos.x, 11.0, 1e-9);
+
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(editor_curve_edit_entity(), wu_id); // still in curve edit!
+    ev_inject_mouse(editor_world_to_screen(make_pt(12.0, 4.0)), true);
+    engine_step();
+    expect_near(mwu->curve.pts.v[1].pos.x, 11.0, 1e-9); // drag was canceled!
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+
+    // 3. Locked-layer guards: locked wall cannot be deleted, nudged, edited, reparented, or picked.
+    session_select_set(&wl_id, 1);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    struct ui_panel *tp = ui_focus_panel();
+    if (!tp) {
+        tools_test_click_elem(test_loc_here(), chrome_view_tool, "panel", ev_mods_nil);
+        tp = ui_focus_panel();
+    }
+    require_not_null(tp);
+    const struct ui_widget *w_del = ui_layout_find_id(&tp->layout, str_lit("select.insp_delete"));
+    const struct ui_widget *w_lyr = ui_layout_find_id(&tp->layout, str_lit("select.insp_layer"));
+    const struct ui_widget *w_asset = ui_layout_find_id(&tp->layout, str_lit("wall.asset"));
+    const struct ui_widget *w_flip = ui_layout_find_id(&tp->layout, str_lit("wall.flip"));
+    require(w_del && w_lyr && w_asset && w_flip);
+    expect(w_del->disabled);
+    expect(w_lyr->disabled);
+    expect(w_asset->disabled);
+    expect(w_flip->disabled);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.asset", ev_mods_nil);
+    expect(!session_pick_active());
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.flip", ev_mods_nil);
+    expect(!map_wall_get_c(m, wl_id)->flip);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.insp_delete", ev_mods_nil);
+    expect_not_null(map_wall_get_c(m, wl_id));
+
+    editor_test_press_key(ev_key_right, ev_mods_nil);
+    expect_near(map_wall_get_c(m, wl_id)->curve.pts.v[0].pos.x, 2.0, 1e-9);
+    editor_test_press_key(ev_key_delete, ev_mods_nil);
+    expect_not_null(map_wall_get_c(m, wl_id));
+
+    // Mixed unlocked + locked selection: Shift+Range skips locked; Delete deletes ONLY unlocked wall.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_objects", ev_mods_nil);
+    struct ui_tree *tree = (struct ui_tree *) ui_layout_find_id(&tp->layout, str_lit("select.select_tree"));
+    require_not_null(tree);
+    ui_tree_node n_u = ui_tree_user(tree, wu_id);
+    ui_tree_node n_l = ui_tree_user(tree, wl_id);
+    require(n_u != ui_tree_node_nil && n_l != ui_tree_node_nil);
+    struct rect tr_r = chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"));
+    tools_test_click_pos(tools_test_tree_row_pos(tr_r, n_u), ev_mods_nil, 1);
+    tools_test_click_pos(tools_test_tree_row_pos(tr_r, n_l), ev_mods_shift, 1);
+    expect(session_is_selected(wu_id));
+    expect(!session_is_selected(wl_id));
+
+    const map_id both[2] = { wu_id, wl_id };
+    session_select_set(both, 2);
+    engine_step();
+    editor_test_press_key(ev_key_delete, ev_mods_nil);
+    expect_null(map_wall_get_c(m, wu_id));
+    expect_not_null(map_wall_get_c(m, wl_id));
+
+    editor_test_end();
+}
+
+static void t_editor_mid_drag_undo_cancels_drags(void)
+{
+    editor_test_begin();
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(6.0, 6.0));
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, make_pt(2.0, 4.0));
+    map_curve_push(&w.curve, make_pt(8.0, 4.0));
+    map_id wid = session_add_wall(lvl->active_layer, &w);
+    map_wall_free(&w);
+    require(expect_ne(wid, map_id_nil));
+    engine_step();
+
+    // 1. Mid-drag Ctrl+Z in Select move drag cancels drag and reverts wall cleanly.
+    const struct map_wall *mw = map_wall_get_c(m, wid);
+    ev_inject_mouse(editor_world_to_screen(make_pt(5.0, 4.0)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(6.0, 5.0)), true);
+    engine_step();
+    expect_near(mw->curve.pts.v[0].pos.x, 3.0, 1e-9);
+
+    editor_test_press_key('z', ev_mods_ctrl);
+    expect_near(mw->curve.pts.v[0].pos.x, 2.0, 1e-9);
+    ev_inject_mouse(editor_world_to_screen(make_pt(8.0, 7.0)), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_near(mw->curve.pts.v[0].pos.x, 2.0, 1e-9);
+
+    // 2. Mid-drag Ctrl+Z in Select curve_edit cancels drag cleanly.
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(5.0, 4.0)), ev_mods_nil);
+    expect_eq(editor_curve_edit_entity(), wid);
+    ev_inject_mouse(editor_world_to_screen(make_pt(8.0, 4.0)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(10.0, 4.0)), true);
+    engine_step();
+    expect_near(mw->curve.pts.v[1].pos.x, 10.0, 1e-9);
+
+    editor_test_press_key('z', ev_mods_ctrl);
+    expect_near(mw->curve.pts.v[1].pos.x, 8.0, 1e-9);
+    ev_inject_mouse(editor_world_to_screen(make_pt(11.0, 5.0)), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_near(mw->curve.pts.v[1].pos.x, 8.0, 1e-9);
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+
+    // 3. Mid-drag Ctrl+Z in Portal wall-snap drag cancels drag and does not add portal on release.
+    chrome_workspace_set_tool(session_tool_portal, false);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(5.0, 4.02)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(6.5, 4.02)), true);
+    engine_step();
+
+    editor_test_press_key('z', ev_mods_ctrl);
+    ev_inject_mouse(editor_world_to_screen(make_pt(7.0, 4.02)), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(lvl->portals.len, 0U);
 
     editor_test_end();
 }

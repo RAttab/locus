@@ -24,6 +24,7 @@ struct editor_tool_ops
     void (*panel_elem_list)(void *tool, ui_id_arr *out);
     void (*canvas_event)(void *tool, struct rect area);
     void (*canvas_render)(void *tool, render_layer base, struct rect area);
+    void (*cancel_drag)(void *tool);
     // Implemented by Select: returns session_tool_{path,wall,portal} when Inspector shows
     // homogeneous editable entities, else session_tool_select.
     enum session_tool (*inspect_tool)(const void *tool);

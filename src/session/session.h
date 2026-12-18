@@ -183,6 +183,11 @@ bool session_set_active_layer(map_id layer_id);
 
 [[nodiscard]] bool session_set_entity_curve(
         map_id id, const struct map_curve *, struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_set_walls_curve_flags(
+        const map_id *ids, size_t len,
+        bool set_closed, bool closed,
+        bool set_catmull, bool catmull,
+        struct str label);
 [[nodiscard]] bool session_curve_insert_vert(
         map_id id, uint32_t seg_ix, double seg_t, size_t *out_vert_ix);
 [[nodiscard]] bool session_curve_del_vert(map_id id, size_t vert_ix);

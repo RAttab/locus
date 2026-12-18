@@ -38,7 +38,7 @@ struct select_tool
 {
     struct ui_layout_tree *tree;
 
-    uint8_t kind_mask;
+    enum select_kind_bit kind_mask;
     map_id layer_scope;
     struct strbuf search_last;
     struct hset *seen_nodes;
@@ -55,6 +55,7 @@ struct select_tool
     struct pt drag_start_world, drag_cur_world, drag_applied;
     bool drag_shift;
     uint64_t drag_ckey;
+    hist_id drag_hist;
     map_id drag_hit_id;
     map_id drag_portal_id;
     double drag_portal_angle;
@@ -77,17 +78,27 @@ struct select_tool
     } ui;
 };
 
+static void select_switch_tab(struct select_tool *, uint64_t tab);
+
 
 // -----------------------------------------------------------------------------
 // filter, layer dropdown & entity metadata helpers
 // -----------------------------------------------------------------------------
+
+static bool select_tree_layer_in_scope(
+        const struct select_tool *st, const struct map_level *lvl, map_id lid)
+{
+    if (st->layer_scope == select_layer_active) return lid == lvl->active_layer;
+    if (st->layer_scope != select_layer_all) return lid == st->layer_scope;
+    return true;
+}
 
 static bool editor_select_passes_filter(
         const struct select_tool *st, const struct map *m, map_id id)
 {
     if (!st || !m || !id) return false;
 
-    uint8_t bit = 0;
+    enum select_kind_bit bit = 0;
     switch (map_id_kind(id))
     {
     case map_kind_path:   { bit = select_kind_path; break; }
@@ -102,13 +113,12 @@ static bool editor_select_passes_filter(
     const struct map_layer *lyr = map_layer_c(m, lid, &lvl);
     if (!lyr || !lvl || lvl->id != m->active_level) return false;
 
-    if (st->layer_scope == select_layer_active) return lid == lvl->active_layer;
-    if (st->layer_scope != select_layer_all) return lid == st->layer_scope;
-    return true;
+    return select_tree_layer_in_scope(st, lvl, lid);
 }
 
 static void select_populate_layer_dropdown(
-        struct ui_dropdown *dd, const struct map_level *lvl, bool include_scopes)
+        struct ui_dropdown *dd, const struct map_level *lvl,
+        bool include_scopes, bool disable_locked)
 {
     ui_dropdown_clear(dd);
     if (include_scopes) {
@@ -123,7 +133,12 @@ static void select_populate_layer_dropdown(
         strbuf_clear(&sb);
         if (l->slot > 0) strbuf_fmt(&sb, "[%u] ", l->slot == 10 ? 0U : l->slot);
         strbuf_append(&sb, strbuf_str(&l->name));
-        ui_dropdown_add(dd, (struct ui_dropdown_item) { .id = l->id, .str = strbuf_str(&sb) });
+        ui_dropdown_add(dd, (struct ui_dropdown_item) {
+            .id = l->id,
+            .str = strbuf_str(&sb),
+            .icon = (disable_locked && l->locked) ? icon_lock : icon_nil,
+            .disabled = disable_locked && l->locked,
+        });
     }
 }
 
@@ -135,7 +150,7 @@ static void select_sync_filters(struct select_tool *st)
     for (size_t i = 0; i < 3; ++i)
         ui_button_set_checked(&st->ui.filter_kinds[i], (st->kind_mask & (1U << i)) != 0);
 
-    select_populate_layer_dropdown(&st->ui.filter_layer, lvl, true);
+    select_populate_layer_dropdown(&st->ui.filter_layer, lvl, true, false);
     if (!ui_dropdown_select(&st->ui.filter_layer, st->layer_scope)) {
         st->layer_scope = select_layer_all;
         (void) ui_dropdown_select(&st->ui.filter_layer, select_layer_all);
@@ -199,7 +214,7 @@ static struct str select_entity_display_name(
 static struct ui_tree_thumb select_entity_thumb(
         const struct map *m, struct assets_db *db, map_id id)
 {
-    const struct map_asset_ref *ref = editor_entity_asset_ref_c(m, id);
+    const struct map_asset_ref *ref = map_entity_asset_c(m, id);
     if (!db || !ref || strbuf_empty(&ref->uri)) return (struct ui_tree_thumb) {0};
 
     asset_id aid = ref->asset_id ? ref->asset_id : assets_uri_id(strbuf_str(&ref->uri));
@@ -216,6 +231,14 @@ static bool select_tree_matches_query(
         const struct map *m, struct assets_db *db, map_id id, struct str query)
 {
     return !query.len || str_contains_ci(select_entity_display_name(m, db, id), query);
+}
+
+static bool select_tree_item_matches(
+        const struct select_tool *st, const struct map *m, struct assets_db *db,
+        map_id id, struct str query)
+{
+    return editor_select_passes_filter(st, m, id) &&
+        select_tree_matches_query(m, db, id, query);
 }
 
 static struct bbox select_entity_bounds(const struct map *m, map_id id)
@@ -256,7 +279,7 @@ static void select_tree_collect_filtered_unlocked(
 
         for (size_t ii = 0; ii < lyr->items.len; ++ii) {
             map_id id = lyr->items.v[ii];
-            if (editor_select_passes_filter(st, m, id) && select_tree_matches_query(m, db, id, query))
+            if (select_tree_item_matches(st, m, db, id, query))
                 arr_push(out, id);
             if (map_id_kind(id) != map_kind_wall) continue;
 
@@ -264,7 +287,7 @@ static void select_tree_collect_filtered_unlocked(
             map_wall_portals_collect(m, id, &anchored);
             for (size_t pi = 0; pi < anchored.len; ++pi) {
                 map_id pid = anchored.v[pi]->id;
-                if (editor_select_passes_filter(st, m, pid) && select_tree_matches_query(m, db, pid, query))
+                if (select_tree_item_matches(st, m, db, pid, query))
                     arr_push(out, pid);
             }
         }
@@ -299,33 +322,65 @@ static ui_tree_node select_tree_add_entity(
     return ix;
 }
 
-static bool select_tree_layer_in_scope(
-        const struct select_tool *st, const struct map_level *lvl, map_id lid)
-{
-    if (st->layer_scope == select_layer_active) return lid == lvl->active_layer;
-    if (st->layer_scope != select_layer_all) return lid == st->layer_scope;
-    return true;
-}
-
 static bool select_tree_layer_has_matches(
         const struct select_tool *st, const struct map *m, struct assets_db *db,
         const struct map_layer *lyr, struct str query, map_portal_ref_arr *anchored)
 {
     for (size_t ii = 0; ii < lyr->items.len; ++ii) {
         map_id id = lyr->items.v[ii];
-        if (editor_select_passes_filter(st, m, id) && select_tree_matches_query(m, db, id, query))
-            return true;
+        if (select_tree_item_matches(st, m, db, id, query)) return true;
         if (map_id_kind(id) != map_kind_wall) continue;
 
         arr_clear(anchored);
         map_wall_portals_collect(m, id, anchored);
         for (size_t pi = 0; pi < anchored->len; ++pi) {
-            map_id pid = anchored->v[pi]->id;
-            if (editor_select_passes_filter(st, m, pid) && select_tree_matches_query(m, db, pid, query))
+            if (select_tree_item_matches(st, m, db, anchored->v[pi]->id, query))
                 return true;
         }
     }
     return false;
+}
+
+static void select_tree_sync_layer(
+        struct select_tool *st, const struct map *m, const struct map_level *lvl,
+        struct assets_db *db, const struct map_layer *lyr, struct str query,
+        map_portal_ref_arr *anchored)
+{
+    if (!select_tree_layer_in_scope(st, lvl, lyr->id)) return;
+    if (query.len && !select_tree_layer_has_matches(st, m, db, lyr, query, anchored))
+        return;
+
+    select_tree_ensure_open(st, lyr->id);
+    enum icon_id right = lyr->locked ? icon_lock : (!lyr->visible ? icon_eye_off : icon_nil);
+    ui_tree_node lyr_node = ui_tree_index(&st->ui.tree);
+    struct strbuf *sb = ui_tree_add_opts(&st->ui.tree, ui_tree_node_nil, lyr->id,
+            (struct ui_tree_add_opts) {
+                .icon = lyr->visible ? icon_layers : icon_eye_off,
+                .icon_right = right,
+                .icon_muted = !lyr->visible || lyr->locked,
+            });
+    if (lyr->slot > 0) strbuf_fmt(sb, "[%u] ", lyr->slot == 10 ? 0U : lyr->slot);
+    strbuf_append(sb, strbuf_str(&lyr->name));
+
+    for (size_t ii = 0; ii < lyr->items.len; ++ii) {
+        map_id id = lyr->items.v[ii];
+        bool show_item = select_tree_item_matches(st, m, db, id, query);
+        ui_tree_node item_node = show_item
+            ? select_tree_add_entity(st, m, db, lyr_node, id)
+            : ui_tree_node_nil;
+
+        if (map_id_kind(id) != map_kind_wall) continue;
+        arr_clear(anchored);
+        map_wall_portals_collect(m, id, anchored);
+        if (show_item && anchored->len) select_tree_ensure_open(st, id);
+
+        ui_tree_node p_parent = show_item ? item_node : lyr_node;
+        for (size_t pi = 0; pi < anchored->len; ++pi) {
+            map_id pid = anchored->v[pi]->id;
+            if (select_tree_item_matches(st, m, db, pid, query))
+                (void) select_tree_add_entity(st, m, db, p_parent, pid);
+        }
+    }
 }
 
 static void select_tree_sync(struct select_tool *st)
@@ -345,45 +400,7 @@ static void select_tree_sync(struct select_tool *st)
     ui_tree_rebuild(&st->ui.tree, single_sel, true) {
         for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
             const struct map_layer *lyr = &lvl->layers.v[lvl->layers.len - 1U - vis];
-            if (!select_tree_layer_in_scope(st, lvl, lyr->id)) continue;
-            if (query.len && !select_tree_layer_has_matches(st, m, db, lyr, query, &anchored))
-                continue;
-
-            select_tree_ensure_open(st, lyr->id);
-            enum icon_id right = lyr->locked ? icon_lock : (!lyr->visible ? icon_eye_off : icon_nil);
-            ui_tree_node lyr_node = ui_tree_index(&st->ui.tree);
-            struct strbuf *sb = ui_tree_add_opts(&st->ui.tree, ui_tree_node_nil, lyr->id,
-                    (struct ui_tree_add_opts) {
-                        .icon = lyr->visible ? icon_layers : icon_eye_off,
-                        .icon_right = right,
-                        .icon_muted = !lyr->visible || lyr->locked,
-                    });
-            if (lyr->slot > 0) strbuf_fmt(sb, "[%u] ", lyr->slot == 10 ? 0U : lyr->slot);
-            strbuf_append(sb, strbuf_str(&lyr->name));
-
-            for (size_t ii = 0; ii < lyr->items.len; ++ii) {
-                map_id id = lyr->items.v[ii];
-                bool show_item = editor_select_passes_filter(st, m, id) &&
-                    select_tree_matches_query(m, db, id, query);
-                ui_tree_node item_node = show_item
-                    ? select_tree_add_entity(st, m, db, lyr_node, id)
-                    : ui_tree_node_nil;
-
-                if (map_id_kind(id) != map_kind_wall) continue;
-                arr_clear(&anchored);
-                map_wall_portals_collect(m, id, &anchored);
-                if (show_item && anchored.len) select_tree_ensure_open(st, id);
-
-                ui_tree_node p_parent = show_item ? item_node : lyr_node;
-                for (size_t pi = 0; pi < anchored.len; ++pi) {
-                    map_id pid = anchored.v[pi]->id;
-                    if (editor_select_passes_filter(st, m, pid) &&
-                        select_tree_matches_query(m, db, pid, query))
-                    {
-                        (void) select_tree_add_entity(st, m, db, p_parent, pid);
-                    }
-                }
-            }
+            select_tree_sync_layer(st, m, lvl, db, lyr, query, &anchored);
         }
     }
 
@@ -402,7 +419,7 @@ static void select_filter_event(struct select_tool *st)
 {
     for (size_t i = 0; i < 3; ++i) {
         if (!ui_button_event(&st->ui.filter_kinds[i])) continue;
-        uint8_t bit = (uint8_t) (1U << i);
+        enum select_kind_bit bit = (enum select_kind_bit) (1U << i);
         if (ev_mods_has(ev_mods(), ev_mods_alt))
             st->kind_mask = (st->kind_mask == bit) ? select_kind_all : bit;
         else
@@ -428,7 +445,7 @@ static void select_filter_event(struct select_tool *st)
 static void select_tree_activate_entity(struct select_tool *st, map_id ent_id)
 {
     session_select_set(&ent_id, 1);
-    ui_tabs_select(&st->ui.tabs, select_tab_inspector);
+    select_switch_tab(st, select_tab_inspector);
 
     const struct map *m = session_map();
     if (!m) return;
@@ -451,10 +468,12 @@ static void select_tree_select_range(struct select_tool *st, uint64_t a, uint64_
     arr_resize(&raw, n);
     (void) ui_tree_collect_range(&st->ui.tree, a, b, raw.v, n);
 
+    const struct map *m = session_map();
     locus_cleanup(arr_cleanup) map_id_arr sel = {0};
     for (size_t i = 0; i < n; ++i) {
         map_id id = (map_id) raw.v[i];
-        if (map_id_kind(id) != map_kind_layer) arr_push(&sel, id);
+        if (map_id_kind(id) != map_kind_layer && editor_entity_unlocked(m, id))
+            arr_push(&sel, id);
     }
     if (sel.len) session_select_set(sel.v, sel.len);
 }

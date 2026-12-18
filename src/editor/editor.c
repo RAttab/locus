@@ -61,6 +61,16 @@ static void editor_release(struct editor *ed)
     mem_free(ed);
 }
 
+static void editor_cancel_drags(struct editor *ed)
+{
+    if (!ed) return;
+    ed->pan = (typeof(ed->pan)) {0};
+    ed->ruler_drag.active = false;
+    struct editor_tool_slot *slot = editor_active_slot(ed);
+    if (slot->ops && slot->ops->cancel_drag)
+        slot->ops->cancel_drag(slot->state);
+}
+
 static void editor_sync_active_tool(struct editor *ed)
 {
     enum session_tool next = session_tool();
@@ -69,6 +79,8 @@ static void editor_sync_active_tool(struct editor *ed)
     struct editor_tool_slot *old_slot = editor_active_slot(ed);
     if (ed->tool_entered && old_slot->ops && old_slot->ops->exit)
         old_slot->ops->exit(old_slot->state);
+    if (old_slot->ops && old_slot->ops->set_inspect)
+        old_slot->ops->set_inspect(old_slot->state, nullptr, 0);
 
     ed->ruler_drag.active = false;
     ed->short_right_click = false;
@@ -76,6 +88,8 @@ static void editor_sync_active_tool(struct editor *ed)
     ed->active_tool = next;
 
     struct editor_tool_slot *new_slot = editor_active_slot(ed);
+    if (new_slot->ops && new_slot->ops->set_inspect)
+        new_slot->ops->set_inspect(new_slot->state, nullptr, 0);
     if (ed->tool_entered && new_slot->ops && new_slot->ops->enter)
         new_slot->ops->enter(new_slot->state);
 }
@@ -135,6 +149,19 @@ static void editor_view_sync(void *state, uint32_t dirty)
     struct editor *ed = state;
     if (dirty & session_topic_tool)
         editor_sync_active_tool(ed);
+    if (dirty & session_topic_levels)
+        editor_cancel_drags(ed);
+    if (ed->active_tool != session_tool_select &&
+        (dirty & (session_topic_tool | session_topic_assets | session_topic_selection)))
+    {
+        struct editor_tool_slot *slot = editor_active_slot(ed);
+        if (slot->ops && slot->ops->sync) {
+            uint32_t pass = dirty & (slot->ops->topics | chrome_topic_cmds);
+            if (dirty & session_topic_tool)
+                pass |= (slot->ops->topics & session_topic_assets);
+            if (pass) slot->ops->sync(slot->state, pass);
+        }
+    }
     if ((dirty & session_topic_viewport) && !session_ruler())
         ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
     if (dirty & (session_topic_entities | session_topic_map_meta |
@@ -216,6 +243,7 @@ void editor_register(void)
             | session_topic_levels
             | session_topic_layers
             | session_topic_entities
+            | session_topic_history
             | session_topic_selection
             | session_topic_assets,
         .default_back = true,
@@ -292,16 +320,18 @@ bool editor_layer_unlocked_visible(
     return !require_visible || lyr->visible;
 }
 
-static const struct map_asset_ref *editor_entity_asset_ref_c(
-        const struct map *m, map_id id)
+bool editor_entity_unlocked(const struct map *m, map_id id)
 {
-    switch (map_id_kind(id))
-    {
-    case map_kind_path:   { const struct map_path *p = map_path_get_c(m, id); return p ? &p->asset : nullptr; }
-    case map_kind_wall:   { const struct map_wall *w = map_wall_get_c(m, id); return w ? &w->asset : nullptr; }
-    case map_kind_portal: { const struct map_portal *d = map_portal_get_c(m, id); return d ? &d->asset : nullptr; }
-    default:              { return nullptr; }
+    return m && id && editor_layer_unlocked_visible(m, map_entity_layer_id(m, id), false);
+}
+
+bool editor_any_unlocked(const struct map *m, const map_id *ids, size_t len)
+{
+    if (!m || !ids) return false;
+    for (size_t i = 0; i < len; ++i) {
+        if (editor_entity_unlocked(m, ids[i])) return true;
     }
+    return false;
 }
 
 static struct str editor_resolve_asset_label(
@@ -318,7 +348,6 @@ static struct str editor_resolve_asset_label(
 
 void editor_asset_slot_sync(
         struct chrome_asset_slot *slot,
-        enum asset_kind kind,
         const char *kind_label,
         bool inspecting,
         const map_id *inspect_ids,
@@ -327,15 +356,23 @@ void editor_asset_slot_sync(
 {
     assert(slot && kind_label);
     struct assets_db *db = session_assets_db();
+    const struct map *m = session_map();
     asset_id aid = asset_id_nil;
     enum chrome_asset_slot_mode mode = chrome_asset_slot_idle;
     struct str name = str_lit("Default (Untextured)");
     char sub_buf[64] = {0};
     struct str sub = str_nil();
-    (void) kind;
+
+    ui_widget_disabled(&slot->w, inspecting && !editor_any_unlocked(m, inspect_ids, inspect_len));
 
     if (inspecting && inspect_len > 0) {
-        if (session_pick_active() && session_picking_entity(inspect_ids[0])) {
+        bool picking_this = false;
+        if (session_pick_active()) {
+            for (size_t i = 0; i < inspect_len; ++i) {
+                if (session_picking_entity(inspect_ids[i])) { picking_this = true; break; }
+            }
+        }
+        if (picking_this) {
             struct session_pick_preview prev = {0};
             (void) session_pick_preview(&prev);
             mode = chrome_asset_slot_picking;
@@ -353,11 +390,10 @@ void editor_asset_slot_sync(
             return;
         }
 
-        const struct map *m = session_map();
         const struct map_asset_ref *first_ref = nullptr;
         bool uniform = true;
         for (size_t i = 0; m && i < inspect_len; ++i) {
-            const struct map_asset_ref *ri = editor_entity_asset_ref_c(m, inspect_ids[i]);
+            const struct map_asset_ref *ri = map_entity_asset_c(m, inspect_ids[i]);
             if (!ri) continue;
             if (!first_ref) {
                 first_ref = ri;
@@ -394,6 +430,33 @@ void editor_asset_slot_sync(
         sub = str_lit("Click to browse assets");
     }
     chrome_asset_slot_set(slot, aid, name, sub, mode);
+}
+
+void editor_asset_slot_event(
+        struct chrome_asset_slot *slot,
+        enum asset_kind kind,
+        bool inspecting,
+        const map_id *ids,
+        size_t len)
+{
+    assert(slot);
+    if (!chrome_asset_slot_event(slot)) return;
+    if (!inspecting || !len) {
+        chrome_workspace_toggle_assets();
+        return;
+    }
+
+    const struct map *m = session_map();
+    locus_cleanup(arr_cleanup) map_id_arr unlocked = {0};
+    for (size_t i = 0; i < len; ++i) {
+        if (editor_entity_unlocked(m, ids[i])) arr_push(&unlocked, ids[i]);
+    }
+    if (!unlocked.len) return;
+
+    if (session_picking_entity(unlocked.v[0]))
+        session_pick_cancel();
+    else
+        chrome_workspace_begin_entity_pick(unlocked.v, unlocked.len, kind);
 }
 
 void editor_poll_tool_asset(
@@ -486,7 +549,6 @@ bool editor_find_wall_snap(
 
 bool editor_curve_tool_canvas_event(
         struct editor_curve_edit *ce,
-        enum map_kind kind,
         struct rect area,
         struct map_curve *out_curve)
 {
@@ -522,7 +584,7 @@ bool editor_curve_tool_canvas_event(
                 editor_curve_clear(ce);
                 return false;
             }
-            if (ce->dragging) return false;
+            if (ce->dragging || ce->drag_pending) return false;
         }
     }
 
@@ -536,39 +598,8 @@ bool editor_curve_tool_canvas_event(
         if (ce->mode == editor_curve_edit) editor_curve_clear(ce);
         struct editor_snap_pt sp = editor_snap_curve_pt(
                 m, editor_screen_to_world(mp), map_id_nil, SIZE_MAX, editor_px_per_cell());
-        editor_curve_start_draw(ce, kind, sp.world, true);
+        editor_curve_start_draw(ce, sp.world, true);
         return false;
     }
     return false;
-}
-
-void editor_curve_tool_render_snap(
-        const struct editor_curve_edit *ce, render_layer base, struct rect area)
-{
-    if (!ce || ce->mode != editor_curve_idle) return;
-    struct pos mp = ev_mouse_pos();
-    if (chrome_point_occluded(mp) || !rect_contains(area, mp)) return;
-
-    const struct map *m = session_map();
-    if (!m) return;
-    struct editor_snap_pt sp = editor_snap_curve_pt(
-            m, editor_screen_to_world(mp), map_id_nil, SIZE_MAX, editor_px_per_cell());
-    if (!sp.snapped_vert && !sp.snapped_grid) return;
-
-    struct pos p = editor_world_to_screen(sp.world);
-    if (sp.snapped_vert) {
-        render_circle(base, p, 7.0, (struct render_circle_opts) {
-            .inner_radius = 5.0f,
-            .center = ui_st.primary.bg,
-            .stroke = ui_st.bg.canvas,
-            .stroke_width = 1.0f,
-        });
-    }
-    else {
-        render_circle(base, p, 3.0, (struct render_circle_opts) {
-            .center = ui_st.accent.fg,
-            .stroke = ui_st.bg.canvas,
-            .stroke_width = 1.0f,
-        });
-    }
 }

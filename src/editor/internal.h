@@ -125,7 +125,6 @@ struct editor_curve_hit
 struct editor_curve_edit
 {
     enum editor_curve_mode mode;
-    enum map_kind kind;
     map_id entity_id;
     struct map_curve draft;
     struct map_curve_flat flat;
@@ -139,12 +138,10 @@ struct editor_curve_edit
 
     struct editor_curve_hit hover;
     struct editor_curve_hit active;
+    bool drag_pending;
     bool dragging;
-    enum editor_curve_hit_kind drag_kind;
-    size_t drag_vert;
-    uint32_t drag_seg;
-    uint8_t drag_handle;
-    double drag_seg_t;
+    struct pos drag_start_px;
+    hist_id last_hist;
     uint64_t coalesce_key;
 };
 
@@ -159,6 +156,7 @@ struct pt editor_screen_to_world(struct pos);
 struct pos editor_world_to_screen(struct pt world);
 
 bool editor_right_clicked(void);
+bool editor_left_released(void);
 bool editor_effective_snap(void);
 struct editor_snap_pt editor_snap_curve_pt(
         const struct map *m,
@@ -174,9 +172,11 @@ struct editor_snap_pt editor_snap_curve_pt(
 
 void editor_curve_edit_free(struct editor_curve_edit *);
 void editor_curve_start_draw(
-        struct editor_curve_edit *, enum map_kind kind, struct pt start_world, bool pull);
+        struct editor_curve_edit *, struct pt start_world, bool pull);
 bool editor_curve_bind_entity(struct editor_curve_edit *, map_id id);
 void editor_curve_clear(struct editor_curve_edit *);
+void editor_curve_cancel_drag(struct editor_curve_edit *);
+bool editor_curve_del_selected_vert(struct editor_curve_edit *);
 void editor_curve_event(
         struct editor_curve_edit *, struct rect area,
         bool *out_finished, bool *out_canceled);
@@ -198,14 +198,21 @@ extern const struct editor_tool_ops editor_portal_tool_ops;
 
 struct str editor_uri_basename(struct str uri);
 bool editor_layer_unlocked_visible(const struct map *m, map_id layer_id, bool require_visible);
+bool editor_entity_unlocked(const struct map *m, map_id id);
+bool editor_any_unlocked(const struct map *m, const map_id *ids, size_t len);
 void editor_asset_slot_sync(
         struct chrome_asset_slot *slot,
-        enum asset_kind kind,
         const char *kind_label,
         bool inspecting,
         const map_id *inspect_ids,
         size_t inspect_len,
         const struct map_asset_ref *default_ref);
+void editor_asset_slot_event(
+        struct chrome_asset_slot *slot,
+        enum asset_kind kind,
+        bool inspecting,
+        const map_id *ids,
+        size_t len);
 void editor_poll_tool_asset(
         enum session_tool tool,
         enum asset_kind kind,
@@ -222,7 +229,6 @@ bool editor_find_wall_snap(
         struct map_curve_sample *out_smp);
 bool editor_curve_tool_canvas_event(
         struct editor_curve_edit *ce,
-        enum map_kind kind,
         struct rect area,
         struct map_curve *out_curve);
 void editor_curve_tool_render_snap(

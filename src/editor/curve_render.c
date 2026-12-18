@@ -21,8 +21,9 @@ void editor_curve_draw_dashed(
         render_layer layer, struct pt a_w, struct pt b_w,
         struct rgba color, float width, double ppc)
 {
+    if (!pt_finite(a_w) || !pt_finite(b_w) || !f64_is_pos(ppc)) return;
     double len_px = pt_dist(a_w, b_w) * ppc;
-    if (len_px < 1.0) return;
+    if (!isfinite(len_px) || len_px < 1.0) return;
 
     double step_px = 8.0;
     size_t n = (size_t) locus_bound(ceil(len_px / step_px), 1.0, 128.0);
@@ -182,10 +183,6 @@ static bool editor_curve_edge_is_focused(
     if ((ce->active.kind == editor_curve_hit_mid || ce->active.kind == editor_curve_hit_edge) &&
         ce->active.seg_ix == seg_ix)
         return true;
-    if (ce->dragging &&
-        (ce->drag_kind == editor_curve_hit_mid || ce->drag_kind == editor_curve_hit_edge) &&
-        ce->drag_seg == seg_ix)
-        return true;
     return false;
 }
 
@@ -219,6 +216,27 @@ static void editor_curve_render_midpoints(
     }
 }
 
+static void editor_curve_draw_snap_pt(render_layer layer, struct editor_snap_pt snap)
+{
+    if (!snap.snapped_vert && !snap.snapped_grid) return;
+    struct pos p = editor_world_to_screen(snap.world);
+    if (snap.snapped_vert) {
+        render_circle(layer, p, 7.0, (struct render_circle_opts) {
+            .inner_radius = 5.0f,
+            .center = ui_st.primary.bg,
+            .stroke = ui_st.bg.canvas,
+            .stroke_width = 1.0f,
+        });
+    }
+    else {
+        render_circle(layer, p, 3.0, (struct render_circle_opts) {
+            .center = ui_st.accent.fg,
+            .stroke = ui_st.bg.canvas,
+            .stroke_width = 1.0f,
+        });
+    }
+}
+
 static void editor_curve_render_verts_and_snap(
         const struct editor_curve_edit *ce, render_layer base)
 {
@@ -245,25 +263,8 @@ static void editor_curve_render_verts_and_snap(
     }
 
     bool show_snap = (ce->mode == editor_curve_draw) ||
-        (ce->mode == editor_curve_edit && ce->dragging && ce->drag_kind == editor_curve_hit_vert);
-    if (show_snap && (ce->hover_snap.snapped_vert || ce->hover_snap.snapped_grid)) {
-        struct pos sp = editor_world_to_screen(ce->hover_snap.world);
-        if (ce->hover_snap.snapped_vert) {
-            render_circle(base + 2, sp, 7.0, (struct render_circle_opts) {
-                .inner_radius = 5.0f,
-                .center = ui_st.primary.bg,
-                .stroke = ui_st.bg.canvas,
-                .stroke_width = 1.0f,
-            });
-        }
-        else {
-            render_circle(base + 2, sp, 3.0, (struct render_circle_opts) {
-                .center = ui_st.accent.fg,
-                .stroke = ui_st.bg.canvas,
-                .stroke_width = 1.0f,
-            });
-        }
-    }
+        (ce->mode == editor_curve_edit && ce->dragging && ce->active.kind == editor_curve_hit_vert);
+    if (show_snap) editor_curve_draw_snap_pt(base + 2, ce->hover_snap);
 }
 
 void editor_curve_render(
@@ -281,4 +282,18 @@ void editor_curve_render(
     editor_curve_render_midpoints(ce, base);
     editor_curve_render_verts_and_snap(ce, base);
     render_clip_pop();
+}
+
+void editor_curve_tool_render_snap(
+        const struct editor_curve_edit *ce, render_layer base, struct rect area)
+{
+    if (!ce || ce->mode != editor_curve_idle) return;
+    struct pos mp = ev_mouse_pos();
+    if (chrome_point_occluded(mp) || !rect_contains(area, mp)) return;
+
+    const struct map *m = session_map();
+    if (!m) return;
+    struct editor_snap_pt sp = editor_snap_curve_pt(
+            m, editor_screen_to_world(mp), map_id_nil, SIZE_MAX, editor_px_per_cell());
+    editor_curve_draw_snap_pt(base, sp);
 }
