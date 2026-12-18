@@ -870,6 +870,364 @@ static void t_path_extrude_precision_regression(void)
     }
 }
 
+static void t_path_extrude_flip_v(void)
+{
+    static constexpr enum path_align aligns[] = {
+        path_align_center, path_align_left, path_align_right,
+    };
+
+    // Straight segments across all alignments: v mirrors [0, 1] -> [1, 0], u and edge preserved.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(100.0, 0.0));
+
+        locus_cleanup(mesh_free) struct mesh m_norm = {0};
+        locus_cleanup(mesh_free) struct mesh m_flip = {0};
+
+        for (size_t i = 0; i < array_len(aligns); ++i) {
+            path_extrude(&p, &m_norm, (struct path_extrude_opts) {
+                .width = 12.0, .tile_len = 25.0, .align = aligns[i],
+            });
+            path_extrude(&p, &m_flip, (struct path_extrude_opts) {
+                .width = 12.0, .tile_len = 25.0, .align = aligns[i], .flip_v = true,
+            });
+            path_check_mesh_valid(test_loc_here(), &m_flip, true);
+            require(expect_eq(m_flip.verts.len, m_norm.verts.len));
+            for (size_t k = 0; k < m_norm.verts.len; ++k) {
+                struct mesh_vert a = m_norm.verts.v[k];
+                struct mesh_vert b = m_flip.verts.v[k];
+                expect_near(b.x, a.x, 1e-12);
+                expect_near(b.y, a.y, 1e-12);
+                expect_near(b.u, a.u, 1e-6);
+                expect_near(b.edge, a.edge, 1e-6);
+                expect_near(b.v, 1.0f - a.v, 1e-6);
+            }
+        }
+    }
+
+    // Round caps, round joins, and closed loops also mirror v across all vertices.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(60.0, 0.0));
+        path_push(&p, make_pt(60.0, 60.0));
+
+        locus_cleanup(mesh_free) struct mesh m_norm = {0};
+        locus_cleanup(mesh_free) struct mesh m_flip = {0};
+
+        path_extrude(&p, &m_norm, (struct path_extrude_opts) {
+            .width = 16.0, .tol = 0.25,
+            .join = path_join_round, .cap = path_cap_round, .align = path_align_left,
+        });
+        path_extrude(&p, &m_flip, (struct path_extrude_opts) {
+            .width = 16.0, .tol = 0.25,
+            .join = path_join_round, .cap = path_cap_round, .align = path_align_left,
+            .flip_v = true,
+        });
+        path_check_mesh_valid(test_loc_here(), &m_flip, true);
+        require(expect_eq(m_flip.verts.len, m_norm.verts.len));
+        for (size_t k = 0; k < m_norm.verts.len; ++k) {
+            expect_near(m_flip.verts.v[k].u, m_norm.verts.v[k].u, 1e-6);
+            expect_near(m_flip.verts.v[k].edge, m_norm.verts.v[k].edge, 1e-6);
+            expect_near(m_flip.verts.v[k].v, 1.0f - m_norm.verts.v[k].v, 1e-6);
+        }
+
+        p.closed = true;
+        path_extrude(&p, &m_norm, (struct path_extrude_opts) {
+            .width = 10.0, .join = path_join_bevel,
+        });
+        path_extrude(&p, &m_flip, (struct path_extrude_opts) {
+            .width = 10.0, .join = path_join_bevel, .flip_v = true,
+        });
+        path_check_mesh_valid(test_loc_here(), &m_flip, true);
+        require(expect_eq(m_flip.verts.len, m_norm.verts.len));
+        for (size_t k = 0; k < m_norm.verts.len; ++k)
+            expect_near(m_flip.verts.v[k].v, 1.0f - m_norm.verts.v[k].v, 1e-6);
+    }
+}
+
+static void t_path_extrude_taper_fade(void)
+{
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+
+    // Non-tapered path always emits rgba_nil() on every vertex.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(100.0, 0.0));
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 20.0, .cap = path_cap_round,
+        });
+        for (size_t i = 0; i < mesh.verts.len; ++i)
+            expect(rgba_is_nil(mesh.verts.v[i].color));
+    }
+
+    // Start fade with explicit len = 25 splits at x = 25, forces start butt cap,
+    // and keeps end round cap intact when end.style == path_end_none.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(100.0, 0.0));
+
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 20.0, .tol = 0.25, .cap = path_cap_round,
+            .start = { .style = path_end_fade, .mode = path_taper_len, .len = 25.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        struct bbox bb = path_extrude_bounds(&mesh);
+        expect_near(bb.x0, 0.0, 1e-12);     // Forced butt at start
+        expect_gt(bb.x1, 105.0);            // End round cap preserved
+
+        size_t zero_a = 0, split_x = 0;
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            struct mesh_vert v = mesh.verts.v[i];
+            if (fabs(v.x) < 1e-9) {
+                zero_a++;
+                expect(rgba_eq(v.color, make_rgba(255, 255, 255, 0)));
+            }
+            if (fabs(v.x - 25.0) < 1e-9) {
+                split_x++;
+                expect(rgba_is_nil(v.color) || v.color.a == 255);
+            }
+            if (v.x > 25.0 + 1e-9)
+                expect(rgba_is_nil(v.color));
+        }
+        expect_eq(zero_a, 2U);
+        expect_eq(split_x, 4U); // Shared by [0,25] end and [25,100] start
+    }
+
+    // End fade with default len <= 0 uses 0.5 * width (= 10.0) and honors start square cap.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(100.0, 0.0));
+
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 20.0, .cap = path_cap_square,
+            .end = { .style = path_end_fade, .mode = path_taper_len, .len = 0.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        struct bbox bb = path_extrude_bounds(&mesh);
+        expect_near(bb.x0, -10.0, 1e-12); // Start square cap preserved
+        expect_near(bb.x1, 100.0, 1e-12); // End butt cap forced
+
+        size_t zero_a = 0, split_x = 0;
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            struct mesh_vert v = mesh.verts.v[i];
+            if (fabs(v.x - 100.0) < 1e-9) {
+                zero_a++;
+                expect(rgba_eq(v.color, make_rgba(255, 255, 255, 0)));
+            }
+            if (fabs(v.x - 90.0) < 1e-9) {
+                split_x++;
+                expect(rgba_is_nil(v.color) || v.color.a == 255);
+            }
+        }
+        expect_eq(zero_a, 2U);
+        expect_eq(split_x, 4U);
+    }
+
+    // Overlapping start + end fade scales proportionally (90 + 60 on 100 -> 60 and 40).
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(100.0, 0.0));
+
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 10.0,
+            .start = { .style = path_end_fade, .mode = path_taper_len, .len = 90.0 },
+            .end = { .style = path_end_fade, .mode = path_taper_len, .len = 60.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_eq(mesh.verts.len, 8U); // 2 segments split at x = 60
+        size_t peak_n = 0;
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            struct mesh_vert v = mesh.verts.v[i];
+            if (fabs(v.x - 60.0) < 1e-9) {
+                peak_n++;
+                expect(rgba_is_nil(v.color) || v.color.a == 255);
+            }
+            if (fabs(v.x) < 1e-9 || fabs(v.x - 100.0) < 1e-9)
+                expect(rgba_eq(v.color, make_rgba(255, 255, 255, 0)));
+        }
+        expect_eq(peak_n, 4U);
+    }
+
+    // path_taper_last_seg fades first/last chord and multi-segment corner join carries ramp alpha.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(30.0, 0.0));
+        path_push(&p, make_pt(80.0, 0.0));
+        path_push(&p, make_pt(100.0, 0.0));
+
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 10.0,
+            .start = { .style = path_end_fade, .mode = path_taper_last_seg },
+            .end = { .style = path_end_fade, .mode = path_taper_last_seg },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            struct mesh_vert v = mesh.verts.v[i];
+            if (fabs(v.x) < 1e-9 || fabs(v.x - 100.0) < 1e-9)
+                expect(rgba_eq(v.color, make_rgba(255, 255, 255, 0)));
+            else
+                expect(rgba_is_nil(v.color) || v.color.a == 255);
+        }
+
+        // Corner inside start fade ramp: (0,0)->(20,0)->(20,40) with len=40, join at s=20 -> a=128.
+        path_clear(&p);
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(20.0, 0.0));
+        path_push(&p, make_pt(20.0, 40.0));
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 8.0, .tol = 0.25, .join = path_join_round,
+            .start = { .style = path_end_fade, .mode = path_taper_len, .len = 40.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        size_t mid_alpha = 0;
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            struct mesh_vert v = mesh.verts.v[i];
+            if (pt_dist(mesh_vert_pt(v), make_pt(20.0, 0.0)) < 5.0 &&
+                v.x > 10.0 && v.y < 10.0) {
+                expect(rgba_eq(v.color, make_rgba(255, 255, 255, 128)));
+                mid_alpha++;
+            }
+        }
+        expect_gt(mid_alpha, 2U);
+    }
+
+    // Closed path ignores start/end tapering completely.
+    {
+        locus_cleanup(path_free) struct path p = { .closed = true };
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(80.0, 0.0));
+        path_push(&p, make_pt(80.0, 40.0));
+        path_push(&p, make_pt(0.0, 40.0));
+
+        locus_cleanup(mesh_free) struct mesh ref = {0};
+        path_extrude(&p, &ref, (struct path_extrude_opts) { .width = 10.0 });
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 10.0,
+            .start = { .style = path_end_fade, .len = 20.0 },
+            .end = { .style = path_end_triangle, .len = 20.0 },
+        });
+        expect_eq(mesh.verts.len, ref.verts.len);
+        expect_eq(mesh.elems.len, ref.elems.len);
+        expect_near(path_signed_area(&mesh), path_signed_area(&ref), 1e-9);
+        for (size_t i = 0; i < mesh.verts.len; ++i)
+            expect(rgba_is_nil(mesh.verts.v[i].color));
+    }
+}
+
+static void t_path_extrude_taper_triangle(void)
+{
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+
+    // Start triangle on straight path across center/left/right alignments: exact area & pinch.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(100.0, 0.0));
+
+        // Center: area = 0.5 * 25 * 20 + 75 * 20 = 1750; forced butt start, square end.
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 20.0, .cap = path_cap_square,
+            .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 25.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_near(path_signed_area(&mesh), 1750.0 + 200.0, 1e-9); // +200 from end square cap
+        struct bbox bb = path_extrude_bounds(&mesh);
+        expect_near(bb.x0, 0.0, 1e-12);
+        expect_near(bb.x1, 110.0, 1e-12);
+
+        // Start vertices pinch strictly to (0, 0).
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            if (mesh.verts.v[i].x < 1e-9)
+                expect_near(mesh.verts.v[i].y, 0.0, 1e-12);
+        }
+
+        // Left align: right rail anchored on y == 0; left rail reaches y == -20 at x == 25.
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 20.0, .align = path_align_left,
+            .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 25.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_near(path_signed_area(&mesh), 1750.0, 1e-9);
+        bb = path_extrude_bounds(&mesh);
+        expect_near(bb.y0, -20.0, 1e-12);
+        expect_near(bb.y1, 0.0, 1e-12);
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            if (mesh.verts.v[i].edge > 0.0f) expect_near(mesh.verts.v[i].y, 0.0, 1e-12);
+        }
+
+        // Right align: left rail anchored on y == 0; right rail reaches y == +20 at x == 25.
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 20.0, .align = path_align_right,
+            .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 25.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_near(path_signed_area(&mesh), 1750.0, 1e-9);
+        bb = path_extrude_bounds(&mesh);
+        expect_near(bb.y0, 0.0, 1e-12);
+        expect_near(bb.y1, 20.0, 1e-12);
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            if (mesh.verts.v[i].edge < 0.0f) expect_near(mesh.verts.v[i].y, 0.0, 1e-12);
+        }
+    }
+
+    // Both ends overlapping triangle taper -> diamond shape of area 0.5 * L * width.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(100.0, 0.0));
+
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 20.0,
+            .start = { .style = path_end_triangle, .len = 75.0 },
+            .end = { .style = path_end_triangle, .len = 75.0 },
+        });
+        path_check_mesh_valid(test_loc_here(), &mesh, true);
+        expect_near(path_signed_area(&mesh), 1000.0, 1e-9);
+        for (size_t i = 0; i < mesh.verts.len; ++i) {
+            struct mesh_vert v = mesh.verts.v[i];
+            if (fabs(v.x) < 1e-9 || fabs(v.x - 100.0) < 1e-9)
+                expect_near(v.y, 0.0, 1e-12);
+            else if (fabs(v.x - 50.0) < 1e-9)
+                expect_near(fabs(v.y), 10.0, 1e-12);
+        }
+    }
+
+    // Multi-segment bent path inside triangle taper across joins & alignments.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(0.0, 0.0));
+        path_push(&p, make_pt(15.0, 0.0));
+        path_push(&p, make_pt(15.0, 20.0));
+        path_push(&p, make_pt(50.0, 35.0));
+        path_push(&p, make_pt(60.0, 15.0));
+
+        path_check_joins_aligns(test_loc_here(), &p, (struct path_extrude_opts) {
+            .width = 16.0, .tol = 0.25,
+            .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 40.0 },
+            .end = { .style = path_end_triangle, .mode = path_taper_last_seg },
+        }, true, true);
+    }
+
+    // Single-point path with taper forces butt cap -> empty mesh.
+    {
+        locus_cleanup(path_free) struct path p = {0};
+        path_push(&p, make_pt(10.0, 20.0));
+        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            .width = 16.0, .cap = path_cap_round,
+            .start = { .style = path_end_triangle },
+        });
+        expect_eq(mesh.verts.len, 0U);
+        expect_eq(mesh.elems.len, 0U);
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -1054,6 +1412,22 @@ static void path_fuzz_poly_rings(struct test_fuzz *fz, struct mesh *mesh,
     }
 }
 
+static struct path_end_opts path_fuzz_end_opts(struct test_fuzz *fz)
+{
+    static constexpr enum path_end_style styles[] = {
+        path_end_none, path_end_fade, path_end_triangle,
+    };
+    static constexpr enum path_taper_mode modes[] = {
+        path_taper_len, path_taper_last_seg,
+    };
+
+    return (struct path_end_opts) {
+        .style = styles[test_fuzz_index(fz, array_len(styles))],
+        .mode = modes[test_fuzz_index(fz, array_len(modes))],
+        .len = path_fuzz_opt_f64(fz, 0.1, 200.0),
+    };
+}
+
 static struct path_extrude_opts path_fuzz_opts(struct test_fuzz *fz)
 {
     static constexpr enum path_join joins[] = {
@@ -1079,6 +1453,9 @@ static struct path_extrude_opts path_fuzz_opts(struct test_fuzz *fz)
         .join = joins[test_fuzz_index(fz, array_len(joins))],
         .cap = caps[test_fuzz_index(fz, array_len(caps))],
         .align = aligns[test_fuzz_index(fz, array_len(aligns))],
+        .flip_v = test_fuzz_bool(fz),
+        .start = path_fuzz_end_opts(fz),
+        .end = path_fuzz_end_opts(fz),
     };
 }
 
@@ -1121,8 +1498,10 @@ static void path_fuzz_one(struct test_fuzz *fz, struct path *p, struct mesh *mes
 
     bool expect_empty = !f64_is_pos(opts.width) || !all_finite || !p->pts.len;
     size_t distinct_n = (!expect_empty) ? path_fuzz_distinct_count(p, opts.width) : 0;
+    bool has_taper = !p->closed &&
+        (opts.start.style != path_end_none || opts.end.style != path_end_none);
     if (!expect_empty && (distinct_n == 0 ||
-            (distinct_n == 1 && (p->closed || opts.cap == path_cap_butt)))) {
+            (distinct_n == 1 && (p->closed || opts.cap == path_cap_butt || has_taper)))) {
         expect_empty = true;
     }
 
@@ -1175,5 +1554,8 @@ static const struct test_case path_tests[] = {
     test_case(path_extrude_ubend),
     test_case(path_extrude_budget_rollback),
     test_case(path_extrude_precision_regression),
+    test_case(path_extrude_flip_v),
+    test_case(path_extrude_taper_fade),
+    test_case(path_extrude_taper_triangle),
     test_fuzz_case(path_fuzz),
 };

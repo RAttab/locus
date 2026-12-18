@@ -60,6 +60,28 @@ enum path_align : uint8_t
     path_align_right,      // One-sided right (-n_left; inset on CW rings)
 };
 
+enum path_end_style : uint8_t
+{
+    path_end_none = 0,     // Full width & alpha (uses path_extrude_opts.cap)
+    path_end_fade,         // Linear alpha ramp 0 -> 1 over taper length (forced butt cap)
+    path_end_triangle,     // Linear width pinch 0 -> 1 over taper length (forced butt cap)
+};
+static_assert(sizeof(enum path_end_style) == 1);
+
+enum path_taper_mode : uint8_t
+{
+    path_taper_len = 0,    // Explicit world length `len` (<= 0 -> 0.5 * width, i.e., half-width)
+    path_taper_last_seg,   // Polyline: first/last chord; map_path resolves logical curve segment arc len
+};
+static_assert(sizeof(enum path_taper_mode) == 1);
+
+struct path_end_opts
+{
+    enum path_end_style style;
+    enum path_taper_mode mode;
+    double len; // Used when mode == path_taper_len; <= 0 -> 0.5 * opts.width
+};
+
 struct path_extrude_opts
 {
     double width;
@@ -69,6 +91,9 @@ struct path_extrude_opts
     enum path_join join;
     enum path_cap cap;
     enum path_align align;
+    bool flip_v;           // Mirrors v in [0, 1] -> [1, 0] across ribbon width (Wall Flip)
+    struct path_end_opts start;
+    struct path_end_opts end;
 };
 
 void path_extrude(const struct path *, struct mesh *out, struct path_extrude_opts);

@@ -16,11 +16,15 @@ flat in uvec4 v_meta;
 
 layout(binding = 0) uniform sampler2D u_tex;
 
+const uint tex_flag_alpha_mask = 1u; // Bit 0: tint * tex.a wash (ignores tex.rgb)
+
 out vec4 fs_rgba;       // [linear premul]
 
 void main()
 {
     vec4 tex_col = texture(u_tex, v_uv); // [linear premul]
     vec4 tint = v_col0;                  // [linear premul]
-    fs_rgba = tex_col * tint;
+    fs_rgba = ((v_meta.w & tex_flag_alpha_mask) != 0u)
+        ? (tint * tex_col.a)
+        : (tex_col * tint);
 }

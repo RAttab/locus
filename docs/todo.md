@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Curves — Direct Handles, Paths, Walls & Portals
 
-- **`[neon]` `geom/path` tapering & `engine` alpha-mask wash (`geom`, `engine`)**:
-  - Add independent `start`/`end` tapering (`None`/`Fade`/`Triangle`, `Len`
-    half-width default vs. `Last Segment`) and `flip_v` to `geom/path.{h,c}` +
-    tests; add `mesh_flag_alpha_mask`, `tex_flag_alpha_mask`, and
-    `render_mesh_pack_vert` `rgba_mul` modulation + `make shaders` + tests.
 - **`[neon]` Canvas GPU texture LRU (`assets`, `editor/render`)**:
   - Add configurable VRAM byte-budgeted `4096px` 3rd LRU (`assets_db_tex_get()`,
     live `assets_db_set_canvas_budget()`) with kind-derived wrap modes, async

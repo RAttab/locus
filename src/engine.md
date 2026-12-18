@@ -181,15 +181,18 @@ textures, and worker threads & priority pools.
     premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` default or
     `GL_RGBA8` with `.linear_color`) with independent `.wrap_x`/`.wrap_y`
     (`clamp`, `repeat`, `mirror`) and filter (`linear`, `nearest`) via OpenGL
-    4.5 DSA; `render_tex()` emits tinted, flippable, pivot-rotatable textured
-    quads (`uv_top_down()` for CPU uploads, `uv_fbo()` for FBOs).
+    4.5 DSA; `render_tex()` emits tinted, flippable, pivot-rotatable, optionally
+    alpha-masked (`alpha_mask`) textured quads (`uv_top_down()` for CPU uploads,
+    `uv_fbo()` for FBOs).
   - `render_mesh()` streams unified [`geom`](geom.md) `struct mesh` geometry
     directly into GPU vertex/element buffers using the mesh's baked vertex UVs,
-    fallback `opts.color`, texture sampling (`opts.tex`), and `fwidth(v_edge)`
-    edge anti-aliasing (`mesh->edge_aa || opts.edge_aa`). `render_poly()` and
-    `render_path()` are immediate conveniences that triangulate (plus
-    `mesh_uv()` when textured) or extrude into internal `render.scratch` (freed
-    in `render_close()`) and delegate to `render_mesh()`.
+    fallback/modulating `opts.color` (`rgba_mul` when vertex colors are present),
+    texture sampling (`opts.tex`), optional `alpha_mask` tint wash
+    (`mesh_flag_alpha_mask`), and `fwidth(v_edge)` edge anti-aliasing
+    (`mesh->edge_aa || opts.edge_aa`). `render_poly()` and `render_path()` are
+    immediate conveniences that triangulate (plus `mesh_uv()` when textured) or
+    extrude into internal `render.scratch` (freed in `render_close()`) and
+    delegate to `render_mesh()`.
 - **Text (`render_text.c`)**: `render_text()` emits `quad_font` quads with
   physical pixel-snapping for unrotated raster glyphs (`font_mode_raster`) and
   optional rotation and SDF halo distance (`opts.halo`, `opts.halo_width`) for

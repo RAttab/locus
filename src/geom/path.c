@@ -129,10 +129,20 @@ struct path_seg
     double len;
     double start_used_l, start_used_r;
     double end_used_l, end_used_r;
+    double start_w, end_w;
+    struct rgba start_col, end_col;
     float u_start, u_end;
 };
 
 typedef arr(struct path_seg) path_seg_arr;
+
+struct path_taper_attr
+{
+    double w;
+    struct rgba col;
+};
+
+typedef arr(struct path_taper_attr) path_attr_arr;
 
 struct path_extrude_ctx
 {
@@ -145,6 +155,8 @@ struct path_extrude_ctx
     float center_v, center_edge;
     enum path_join join;
     enum path_cap cap;
+    enum path_end_style start_style, end_style;
+    bool flip_v;
     bool overflow;
 };
 
@@ -158,18 +170,26 @@ static bool path_has_budget(struct path_extrude_ctx *ctx, size_t extra_verts)
     return true;
 }
 
-static uint32_t path_emit_vert(
-        struct path_extrude_ctx *ctx, struct pt p, float u, float v, float edge)
+static uint32_t path_emit_vert_col(
+        struct path_extrude_ctx *ctx,
+        struct pt p, float u, float v, float edge, struct rgba col)
 {
     if (!pt_finite(p) || !isfinite(u) || !isfinite(v) || !isfinite(edge)) {
         ctx->overflow = true;
         return 0;
     }
+    if (ctx->flip_v) v = 1.0f - v;
     uint32_t idx = (uint32_t) ctx->out->verts.len;
     arr_push(&ctx->out->verts, (struct mesh_vert) {
-        .x = p.x, .y = p.y, .u = u, .v = v, .edge = edge, .color = rgba_nil(),
+        .x = p.x, .y = p.y, .u = u, .v = v, .edge = edge, .color = col,
     });
     return idx;
+}
+
+static uint32_t path_emit_vert(
+        struct path_extrude_ctx *ctx, struct pt p, float u, float v, float edge)
+{
+    return path_emit_vert_col(ctx, p, u, v, edge, rgba_nil());
 }
 
 static void path_emit_tri(
@@ -200,7 +220,7 @@ static void path_emit_tri_oriented(
 static void path_emit_arc_fan(
         struct path_extrude_ctx *ctx, struct pt center, double r,
         double a0, double delta, size_t steps, bool forward,
-        float u, float v, float edge,
+        float u, float v, float edge, struct rgba col,
         uint32_t center_idx, uint32_t start_idx, uint32_t end_idx)
 {
     uint32_t prev_rim = start_idx;
@@ -208,7 +228,8 @@ static void path_emit_arc_fan(
     size_t s_limit = (end_idx == UINT32_MAX) ? (steps + 1) : steps;
     for (size_t s = s_begin; s < s_limit; ++s) {
         double a = a0 + delta * ((double) s / (double) steps);
-        uint32_t r_idx = path_emit_vert(ctx, pt_polar(center, r, a), u, v, edge);
+        uint32_t r_idx = path_emit_vert_col(
+                ctx, pt_polar(center, r, a), u, v, edge, col);
         if (prev_rim != UINT32_MAX)
             path_emit_tri_oriented(ctx, forward, center_idx, prev_rim, r_idx);
         prev_rim = r_idx;
@@ -235,7 +256,8 @@ static struct path_extrude_opts path_norm_opts(struct path_extrude_opts opts)
 // Maps stroke alignment into signed offsets along +n_left (left, v=0, edge=-1)
 // and -n_left (right, v=1, edge=+1), plus centerline pivot (center_v, center_edge).
 static void path_init_ctx(
-        struct path_extrude_ctx *ctx, struct mesh *out, struct path_extrude_opts opts)
+        struct path_extrude_ctx *ctx, struct mesh *out,
+        bool closed, struct path_extrude_opts opts)
 {
     *ctx = (struct path_extrude_ctx) {
         .out = out,
@@ -245,6 +267,9 @@ static void path_init_ctx(
         .tile_len = opts.tile_len,
         .join = opts.join,
         .cap = opts.cap,
+        .start_style = closed ? path_end_none : opts.start.style,
+        .end_style = closed ? path_end_none : opts.end.style,
+        .flip_v = opts.flip_v,
     };
 
     switch (opts.align)
@@ -276,6 +301,9 @@ static void path_init_ctx(
 
 static void path_extrude_single(struct path_extrude_ctx *ctx, struct pt p0)
 {
+    if (ctx->start_style != path_end_none || ctx->end_style != path_end_none)
+        return;
+
     double r = 0.5 * ctx->width;
     if (ctx->cap == path_cap_square) {
         if (!path_has_budget(ctx, 4)) return;
@@ -316,15 +344,18 @@ static void path_extrude_single(struct path_extrude_ctx *ctx, struct pt p0)
 // See algos/paths.html (3. End Caps, Closed Loops & Arc-Length Repeating UVs).
 static void path_extrude_round_cap(
         struct path_extrude_ctx *ctx,
-        struct pt p, struct pt dir, struct pt norm, float u_base, bool is_end)
+        struct pt p, struct pt dir, struct pt norm, float u_base,
+        double w_scale, struct rgba col, bool is_end)
 {
-    double r = 0.5 * ctx->width;
-    struct pt center = pt_madd(p, norm, 0.5 * (ctx->off_l + ctx->off_r));
+    double r = 0.5 * ctx->width * w_scale;
+    if (r <= 0.0) return;
+
+    struct pt center = pt_madd(p, norm, 0.5 * (ctx->off_l + ctx->off_r) * w_scale);
     size_t steps = geom_arc_steps(
             r, M_PI, ctx->tol, path_cap_min_steps, path_arc_max_steps);
     if (!path_has_budget(ctx, steps + 2)) return;
 
-    uint32_t c_idx = path_emit_vert(ctx, center, u_base, 0.5f, 0.0f);
+    uint32_t c_idx = path_emit_vert_col(ctx, center, u_base, 0.5f, 0.0f, col);
     double a0 = atan2(norm.y, norm.x);
     double delta = is_end ? M_PI : -M_PI;
 
@@ -339,7 +370,7 @@ static void path_extrude_round_cap(
         struct pt rp = pt_madd(center, dir_r, r);
         float u = u_base + (float) ((r * pt_dot(dir_r, dir)) / ctx->tile_len);
         float v = (float) (0.5 - 0.5 * locus_bound(pt_dot(dir_r, norm), -1.0, 1.0));
-        uint32_t r_idx = path_emit_vert(ctx, rp, u, v, +1.0f);
+        uint32_t r_idx = path_emit_vert_col(ctx, rp, u, v, +1.0f, col);
         if (i > 0) path_emit_tri_oriented(ctx, is_end, c_idx, prev_rim, r_idx);
         prev_rim = r_idx;
     }
@@ -349,14 +380,15 @@ static void path_extrude_round_cap(
 // semicircular fan around P on the active side when one-sided.
 static void path_extrude_reversal_round(
         struct path_extrude_ctx *ctx,
-        struct pt p, struct pt dir1, struct pt norm1, float u_join)
+        struct pt p, struct pt dir1, struct pt norm1, float u_join,
+        double w_scale, struct rgba col)
 {
     if (ctx->off_l > 0.0 && ctx->off_r < 0.0) {
-        path_extrude_round_cap(ctx, p, dir1, norm1, u_join, true);
+        path_extrude_round_cap(ctx, p, dir1, norm1, u_join, w_scale, col, true);
         return;
     }
 
-    double r = fabs(ctx->off_l > 0.0 ? ctx->off_l : ctx->off_r);
+    double r = fabs(ctx->off_l > 0.0 ? ctx->off_l : ctx->off_r) * w_scale;
     if (r <= 0.0) return;
 
     size_t steps = geom_arc_steps(
@@ -370,10 +402,11 @@ static void path_extrude_reversal_round(
     double a0 = atan2(start_dir.y, start_dir.x);
     double delta = is_left ? M_PI : -M_PI;
 
-    uint32_t c_idx = path_emit_vert(ctx, p, u_join, ctx->center_v, ctx->center_edge);
+    uint32_t c_idx = path_emit_vert_col(
+            ctx, p, u_join, ctx->center_v, ctx->center_edge, col);
     path_emit_arc_fan(
             ctx, p, r, a0, delta, steps, is_left,
-            u_join, rim_v, rim_edge, c_idx, UINT32_MAX, UINT32_MAX);
+            u_join, rim_v, rim_edge, col, c_idx, UINT32_MAX, UINT32_MAX);
 }
 
 // Outer circular arc fan for round joins. When the inner miter wasn't clamped
@@ -384,7 +417,8 @@ static void path_extrude_round_join(
         struct pt p, struct pt n1, struct pt n2,
         struct pt m_in, bool inner_clamped,
         struct pt out1, struct pt out2,
-        double off_out, double off_in, bool left_outer, float u_join)
+        double off_out, double off_in, bool left_outer,
+        float u_join, struct rgba col)
 {
     double r_arc = fabs(off_out);
     if (r_arc <= 0.0) return;
@@ -405,19 +439,20 @@ static void path_extrude_round_join(
     path_rail_attrs(left_outer, &out_v, &out_edge);
     path_rail_attrs(!left_outer, &in_v, &in_edge);
 
-    uint32_t p_idx = path_emit_vert(ctx, p, u_join, ctx->center_v, ctx->center_edge);
-    uint32_t o1_idx = path_emit_vert(ctx, out1, u_join, out_v, out_edge);
-    uint32_t o2_idx = path_emit_vert(ctx, out2, u_join, out_v, out_edge);
+    uint32_t p_idx = path_emit_vert_col(
+            ctx, p, u_join, ctx->center_v, ctx->center_edge, col);
+    uint32_t o1_idx = path_emit_vert_col(ctx, out1, u_join, out_v, out_edge, col);
+    uint32_t o2_idx = path_emit_vert_col(ctx, out2, u_join, out_v, out_edge, col);
 
     if (!inner_clamped && off_in != 0.0) {
-        uint32_t mi_idx = path_emit_vert(ctx, m_in, u_join, in_v, in_edge);
+        uint32_t mi_idx = path_emit_vert_col(ctx, m_in, u_join, in_v, in_edge, col);
         path_emit_tri_oriented(ctx, left_outer, mi_idx, o1_idx, p_idx);
         path_emit_tri_oriented(ctx, left_outer, mi_idx, p_idx, o2_idx);
     }
 
     path_emit_arc_fan(
             ctx, p, r_arc, a0, delta, steps, left_outer,
-            u_join, out_v, out_edge, p_idx, o1_idx, o2_idx);
+            u_join, out_v, out_edge, col, p_idx, o1_idx, o2_idx);
 }
 
 // Verifies that pt stays on the intended half-plane of seg (right_side: +cross)
@@ -520,16 +555,16 @@ static bool path_join_clamp_inner(
 static void path_join_emit_bevel(
         struct path_extrude_ctx *ctx,
         struct pt m_in, struct pt out1, struct pt out2,
-        bool left_outer, float u_join)
+        bool left_outer, float u_join, struct rgba col)
 {
     if (!path_has_budget(ctx, 3)) return;
     float out_v, out_edge, in_v, in_edge;
     path_rail_attrs(left_outer, &out_v, &out_edge);
     path_rail_attrs(!left_outer, &in_v, &in_edge);
 
-    uint32_t mi = path_emit_vert(ctx, m_in, u_join, in_v, in_edge);
-    uint32_t o1 = path_emit_vert(ctx, out1, u_join, out_v, out_edge);
-    uint32_t o2 = path_emit_vert(ctx, out2, u_join, out_v, out_edge);
+    uint32_t mi = path_emit_vert_col(ctx, m_in, u_join, in_v, in_edge, col);
+    uint32_t o1 = path_emit_vert_col(ctx, out1, u_join, out_v, out_edge, col);
+    uint32_t o2 = path_emit_vert_col(ctx, out2, u_join, out_v, out_edge, col);
     path_emit_tri_oriented(ctx, left_outer, mi, o1, o2);
 }
 
@@ -562,7 +597,7 @@ static void path_join_emit_outer(
         struct path_seg *prev, struct path_seg *next,
         struct pt p, struct pt m_in, bool inner_clamped,
         double off_out, double off_in, bool left_outer,
-        enum path_join eff_join, float u_join)
+        enum path_join eff_join, float u_join, struct rgba col)
 {
     struct pt n1 = prev->norm, n2 = next->norm;
     struct pt out1 = pt_madd(p, n1, off_out);
@@ -572,7 +607,7 @@ static void path_join_emit_outer(
         if (!inner_clamped && !path_tri_nonneg(left_outer, m_in, out1, out2))
             path_join_reset_inner(prev, next, p, left_outer, &m_in);
         if (path_tri_nonneg(left_outer, m_in, out1, out2))
-            path_join_emit_bevel(ctx, m_in, out1, out2, left_outer, u_join);
+            path_join_emit_bevel(ctx, m_in, out1, out2, left_outer, u_join, col);
         return;
     }
 
@@ -585,7 +620,7 @@ static void path_join_emit_outer(
         }
         path_extrude_round_join(
                 ctx, p, n1, n2, m_in, inner_clamped, out1, out2,
-                off_out, off_in, left_outer, u_join);
+                off_out, off_in, left_outer, u_join, col);
     }
 }
 
@@ -596,6 +631,10 @@ static void path_extrude_join(
         struct path_extrude_ctx *ctx,
         struct path_seg *prev, struct path_seg *next, struct pt p, float u_join)
 {
+    double w_scale = next->start_w;
+    if (w_scale <= 0.0) return;
+
+    struct rgba col = next->start_col;
     double cross_t = pt_cross(prev->dir, next->dir);
     double dot_t = pt_dot(prev->dir, next->dir);
 
@@ -604,7 +643,8 @@ static void path_extrude_join(
 
     if (dot_t <= -1.0 + path_collinear_eps) {
         if (ctx->join == path_join_round)
-            path_extrude_reversal_round(ctx, p, prev->dir, prev->norm, u_join);
+            path_extrude_reversal_round(
+                    ctx, p, prev->dir, prev->norm, u_join, w_scale, col);
         return;
     }
 
@@ -614,8 +654,8 @@ static void path_extrude_join(
     struct pt m = pt_norm(pt_add(prev->norm, next->norm));
     double denom = pt_dot(m, prev->norm);
     bool left_outer = (cross_t > 0.0);
-    double off_out = left_outer ? ctx->off_l : ctx->off_r;
-    double off_in = left_outer ? ctx->off_r : ctx->off_l;
+    double off_out = (left_outer ? ctx->off_l : ctx->off_r) * w_scale;
+    double off_in = (left_outer ? ctx->off_r : ctx->off_l) * w_scale;
 
     struct pt m_in;
     bool inner_clamped = path_join_clamp_inner(
@@ -631,7 +671,126 @@ static void path_extrude_join(
 
     path_join_emit_outer(
             ctx, prev, next, p, m_in, inner_clamped,
-            off_out, off_in, left_outer, eff_join, u_join);
+            off_out, off_in, left_outer, eff_join, u_join, col);
+}
+
+static double path_taper_resolve_len(
+        struct path_end_opts end_opts, double width, struct pt a, struct pt b)
+{
+    if (end_opts.style == path_end_none) return 0.0;
+    if (end_opts.mode == path_taper_last_seg) return pt_dist(a, b);
+    return (end_opts.len > 0.0 && isfinite(end_opts.len))
+        ? end_opts.len
+        : 0.5 * width;
+}
+
+static double path_taper_factor(
+        enum path_end_style style, double dist, double taper_len,
+        double dup_eps, bool is_endpoint)
+{
+    if (style == path_end_none || taper_len <= 0.0) return 1.0;
+    if (is_endpoint) return 0.0;
+    if (dist >= taper_len || fabs(dist - taper_len) <= dup_eps) return 1.0;
+    return locus_bound(dist / taper_len, 0.0, 1.0);
+}
+
+static void path_taper_split_pts(
+        pt_arr *clean, double len_s, double len_e, double total_len, double dup_eps)
+{
+    double cuts[2] = {
+        (len_s > 0.0 && len_s < total_len) ? len_s : -1.0,
+        (len_e > 0.0 && len_e < total_len) ? (total_len - len_e) : -1.0,
+    };
+    if (cuts[0] >= 0.0 && cuts[1] >= 0.0 && cuts[1] < cuts[0])
+        cuts[1] = cuts[0];
+    if (cuts[0] < 0.0 && cuts[1] < 0.0) return;
+
+    pt_arr split = {0};
+    arr_reserve(&split, clean->len + 2);
+    struct pt prev = clean->v[0];
+    arr_push(&split, prev);
+
+    double s_acc = 0.0;
+    for (size_t i = 0; i + 1 < clean->len; ++i) {
+        struct pt a = clean->v[i];
+        struct pt b = clean->v[i + 1];
+        double seg_len = pt_dist(a, b);
+        double s_next = s_acc + seg_len;
+        if (seg_len > dup_eps) {
+            for (size_t c = 0; c < 2; ++c) {
+                double cut = cuts[c];
+                if (cut <= s_acc || cut >= s_next) continue;
+                struct pt q = pt_lerp(a, b, (cut - s_acc) / seg_len);
+                if (pt_dist(prev, q) > dup_eps && pt_dist(q, b) > dup_eps) {
+                    arr_push(&split, q);
+                    prev = q;
+                }
+            }
+        }
+        if (pt_dist(prev, b) > dup_eps) {
+            arr_push(&split, b);
+            prev = b;
+        }
+        s_acc = s_next;
+    }
+
+    arr_free(clean);
+    *clean = split;
+}
+
+static bool path_extrude_prepare_taper(
+        pt_arr *clean, struct path_extrude_opts opts, double dup_eps, path_attr_arr *attrs)
+{
+    double total_len = 0.0;
+    for (size_t i = 1; i < clean->len; ++i)
+        total_len += pt_dist(clean->v[i - 1], clean->v[i]);
+    if (!f64_is_pos(total_len)) return false;
+
+    double len_s = path_taper_resolve_len(
+            opts.start, opts.width, clean->v[0], clean->v[1]);
+    double len_e = path_taper_resolve_len(
+            opts.end, opts.width, clean->v[clean->len - 2], clean->v[clean->len - 1]);
+
+    if (len_s > 0.0 && len_e > 0.0 && len_s + len_e > total_len) {
+        double scale = total_len / (len_s + len_e);
+        len_s *= scale;
+        len_e *= scale;
+        if (len_s > total_len) len_s = total_len;
+        if (len_e > total_len - len_s) len_e = total_len - len_s;
+    }
+    else {
+        if (len_s > total_len) len_s = total_len;
+        if (len_e > total_len) len_e = total_len;
+    }
+
+    path_taper_split_pts(clean, len_s, len_e, total_len, dup_eps);
+
+    double split_total = 0.0;
+    for (size_t i = 1; i < clean->len; ++i)
+        split_total += pt_dist(clean->v[i - 1], clean->v[i]);
+
+    arr_reserve(attrs, clean->len);
+    double s = 0.0;
+    for (size_t k = 0; k < clean->len; ++k) {
+        if (k > 0) s += pt_dist(clean->v[k - 1], clean->v[k]);
+        double fs = path_taper_factor(opts.start.style, s, len_s, dup_eps, k == 0);
+        double fe = path_taper_factor(
+                opts.end.style, split_total - s, len_e, dup_eps, k + 1 == clean->len);
+
+        double w = 1.0;
+        if (opts.start.style == path_end_triangle) w *= fs;
+        if (opts.end.style == path_end_triangle) w *= fe;
+
+        double af = 1.0;
+        if (opts.start.style == path_end_fade) af *= fs;
+        if (opts.end.style == path_end_fade) af *= fe;
+        struct rgba col = (af < 1.0)
+            ? make_rgba(255, 255, 255, (uint8_t) llround(af * 255.0))
+            : rgba_nil();
+
+        arr_push(attrs, (struct path_taper_attr) { .w = w, .col = col });
+    }
+    return true;
 }
 
 // Builds initial unjoined per-segment quads with left normal n_left = (dy, -dx)/len
@@ -640,6 +799,7 @@ static void path_extrude_join(
 static bool path_extrude_build_segs(
         struct path_extrude_ctx *ctx,
         const struct pt *pts, size_t n, bool closed,
+        const struct path_taper_attr *attrs,
         path_seg_arr *segs)
 {
     size_t seg_count = closed ? n : n - 1;
@@ -647,8 +807,9 @@ static bool path_extrude_build_segs(
 
     double s_acc = 0.0;
     for (size_t i = 0; i < seg_count; ++i) {
+        size_t j = (i + 1) % n;
         struct pt a = pts[i];
-        struct pt b = pts[(i + 1) % n];
+        struct pt b = pts[j];
         double seg_len = pt_dist(a, b);
         if (!f64_is_pos(seg_len)) return false;
 
@@ -661,14 +822,24 @@ static bool path_extrude_build_segs(
         float u1 = (float) (s_next / ctx->tile_len);
         if (!isfinite(u0) || !isfinite(u1)) return false;
 
-        struct pt dl = pt_scale(norm, ctx->off_l);
-        struct pt dr = pt_scale(norm, ctx->off_r);
+        struct path_taper_attr a0 = attrs
+            ? attrs[i] : (struct path_taper_attr) { .w = 1.0, .col = rgba_nil() };
+        struct path_taper_attr a1 = attrs
+            ? attrs[j] : (struct path_taper_attr) { .w = 1.0, .col = rgba_nil() };
+
+        struct pt sl = (a0.w == 0.0) ? a : pt_madd(a, norm, ctx->off_l * a0.w);
+        struct pt sr = (a0.w == 0.0) ? a : pt_madd(a, norm, ctx->off_r * a0.w);
+        struct pt el = (a1.w == 0.0) ? b : pt_madd(b, norm, ctx->off_l * a1.w);
+        struct pt er = (a1.w == 0.0) ? b : pt_madd(b, norm, ctx->off_r * a1.w);
+
         arr_push(segs, (struct path_seg) {
             .p0 = a, .p1 = b,
             .dir = dir, .norm = norm,
-            .start_l = pt_add(a, dl), .start_r = pt_add(a, dr),
-            .end_l = pt_add(b, dl), .end_r = pt_add(b, dr),
+            .start_l = sl, .start_r = sr,
+            .end_l = el, .end_r = er,
             .len = seg_len,
+            .start_w = a0.w, .end_w = a1.w,
+            .start_col = a0.col, .end_col = a1.col,
             .u_start = u0, .u_end = u1,
         });
         s_acc = s_next;
@@ -700,22 +871,32 @@ static void path_extrude_apply_caps(
 {
     struct path_seg *first = &segs[0];
     struct path_seg *last = &segs[seg_len - 1];
-    if (ctx->cap == path_cap_square) {
-        double hw = 0.5 * ctx->width;
-        float du = (float) (hw / ctx->tile_len);
+    enum path_cap cap_s = (ctx->start_style != path_end_none) ? path_cap_butt : ctx->cap;
+    enum path_cap cap_e = (ctx->end_style != path_end_none) ? path_cap_butt : ctx->cap;
+
+    double hw = 0.5 * ctx->width;
+    float du = (float) (hw / ctx->tile_len);
+    if (cap_s == path_cap_square) {
         first->start_l = pt_madd(first->start_l, first->dir, -hw);
         first->start_r = pt_madd(first->start_r, first->dir, -hw);
         first->u_start -= du;
+    }
+    else if (cap_s == path_cap_round) {
+        path_extrude_round_cap(
+                ctx, first->p0, first->dir, first->norm, first->u_start,
+                first->start_w, first->start_col, false);
+    }
+
+    if (ctx->overflow) return;
+    if (cap_e == path_cap_square) {
         last->end_l = pt_madd(last->end_l, last->dir, +hw);
         last->end_r = pt_madd(last->end_r, last->dir, +hw);
         last->u_end += du;
     }
-    else if (ctx->cap == path_cap_round) {
+    else if (cap_e == path_cap_round) {
         path_extrude_round_cap(
-                ctx, first->p0, first->dir, first->norm, first->u_start, false);
-        if (!ctx->overflow)
-            path_extrude_round_cap(
-                    ctx, last->p1, last->dir, last->norm, last->u_end, true);
+                ctx, last->p1, last->dir, last->norm, last->u_end,
+                last->end_w, last->end_col, true);
     }
 }
 
@@ -727,10 +908,14 @@ static void path_extrude_emit_seg_quad(
         struct path_extrude_ctx *ctx, const struct path_seg *seg)
 {
     if (!path_has_budget(ctx, 4)) return;
-    uint32_t v0 = path_emit_vert(ctx, seg->start_l, seg->u_start, 0.0f, -1.0f);
-    uint32_t v1 = path_emit_vert(ctx, seg->end_l, seg->u_end, 0.0f, -1.0f);
-    uint32_t v2 = path_emit_vert(ctx, seg->end_r, seg->u_end, 1.0f, +1.0f);
-    uint32_t v3 = path_emit_vert(ctx, seg->start_r, seg->u_start, 1.0f, +1.0f);
+    uint32_t v0 = path_emit_vert_col(
+            ctx, seg->start_l, seg->u_start, 0.0f, -1.0f, seg->start_col);
+    uint32_t v1 = path_emit_vert_col(
+            ctx, seg->end_l, seg->u_end, 0.0f, -1.0f, seg->end_col);
+    uint32_t v2 = path_emit_vert_col(
+            ctx, seg->end_r, seg->u_end, 1.0f, +1.0f, seg->end_col);
+    uint32_t v3 = path_emit_vert_col(
+            ctx, seg->start_r, seg->u_start, 1.0f, +1.0f, seg->start_col);
 
     double a0 = pt_orient(seg->start_l, seg->end_l, seg->end_r);
     double a1 = pt_orient(seg->start_l, seg->end_r, seg->start_r);
@@ -781,7 +966,7 @@ static void path_extrude_ring_append(
     size_t base_elems = out->elems.len;
 
     struct path_extrude_ctx ctx = {0};
-    path_init_ctx(&ctx, out, opts);
+    path_init_ctx(&ctx, out, closed, opts);
 
     if (clean.len == 1) {
         if (!closed) path_extrude_single(&ctx, clean.v[0]);
@@ -789,8 +974,14 @@ static void path_extrude_ring_append(
         return;
     }
 
+    locus_cleanup(arr_cleanup) path_attr_arr attrs = {0};
+    if (ctx.start_style != path_end_none || ctx.end_style != path_end_none) {
+        if (!path_extrude_prepare_taper(&clean, opts, dup_eps, &attrs))
+            return;
+    }
+
     locus_cleanup(arr_cleanup) path_seg_arr segs = {0};
-    if (!path_extrude_build_segs(&ctx, clean.v, clean.len, closed, &segs))
+    if (!path_extrude_build_segs(&ctx, clean.v, clean.len, closed, attrs.v, &segs))
         return;
 
     if (!closed) path_extrude_apply_caps(&ctx, segs.v, segs.len);
