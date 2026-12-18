@@ -15,3 +15,8 @@
 #include "editor/render_entities.c"
 #include "editor/tool_panel.c"
 #include "editor/tools/stub.c"
+#include "editor/tools/path.c"
+#include "editor/tools/wall.c"
+#include "editor/tools/portal.c"
+#include "editor/tools/select_tree.c"
+#include "editor/tools/select.c"

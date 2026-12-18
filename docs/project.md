@@ -81,20 +81,23 @@ Soft-feathered multi-material floor blending complementing crisp vector Areas:
 Standalone Paths and Walls draw directly with live textured preview (sharing the
 same direct curve handles as Areas):
 
-- **Paths** (`path` assets): Width, texture scale, `left`/`center`/`right`
-  extrusion alignment, and start/end styles (`none`, `fade`, `triangle`).
-- **Walls** (`wall` assets): Thickness, **Top-down** (centered) vs.
-  **Perspective** (left/right extruded, flippable; per-asset default flag
-  persisted in `assets.cfg`), **Infinite vs. Layer height** toggle, and light
-  mode (`Opaque`, `Translucent / Tinted`, `None`). Automatically places linked
-  `wall_end` companion caps (`asset_link_wall_end`) at open/portal endpoints and
-  clamps sharp interior corners via miter-limit beveling.
-- **Portals** (`portal` assets): Snap onto standalone or live Area-extruded
-  walls with **non-destructive wall splitting** (wall geometry and shadow
-  occluders heal automatically when the portal moves, resizes, or is deleted;
-  optional freestanding placement for trapdoors/arches). Supports `Closed`
-  (blocks light), `Open` (passes light), and `Window` (tinted translucent) light
-  states.
+- **Paths** (`path` assets): Width, texture scale, `Center`/`Left`/`Right`
+  extrusion alignment, `Miter`/`Bevel`/`Round` joins, tint, and independent
+  start/end styles (`None`, `Fade`, `Triangle` with configurable taper length or
+  last-segment mode).
+- **Walls** (`wall` assets): Thickness, texture scale, `Center` (top-down) vs.
+  `Left`/`Right` (one-sided perspective, flippable) alignment, join, tint,
+  **Infinite vs. Layer height** toggle, and light mode (`Opaque`,
+  `Translucent`, `None` with tint/opacity). Automatically places linked
+  `wall_end` companion caps (`asset_link_wall_end`) at open/portal endpoints
+  (toggleable per wall) and clamps sharp interior corners via miter-limit
+  beveling.
+- **Portals** (`portal` assets): Snap magnetically onto standalone or live
+  Area-extruded walls with **non-destructive wall splitting** (wall geometry
+  and shadow occluders heal automatically when the portal moves, resizes, or is
+  deleted; optional freestanding placement for trapdoors/arches), and support
+  `Closed` (blocks light), `Open` (passes light), and `Window` (tinted
+  translucent) light states.
 
 ### Objects, Groups & Prefabs
 
@@ -187,7 +190,9 @@ workspace state hub, topic notifications, camera/pick/preset management),
 `chrome` (slot manager, `cmds.toml` manifest, `?` shortcut modal, workspace chrome
 `chrome_rail`/`chrome_status`, `chrome_workspace` coordination, `chrome_script` automation),
 `panels` (`map`/`scene`/`history` drawers, `assets` browser with per-tool filter
-profiles, `new_map`/`prefs` modals, `showcase`, `light` sandbox), and `editor`
-(map canvas, shared left tool-options drawer, modular `editor_tool_ops`).
-Next stages implement curves, areas, terrain brush, props/text, level lighting,
-persistence, and print export (see [`docs/todo.md`](todo.md)).
+profiles, `new_map`/`prefs` modals with `Highlight Tint` & VRAM cache cap,
+`showcase`, `light` sandbox), and `editor` (map canvas, shared left tool-options
+& reused Inspector drawer, shared direct curve handle draw/edit, and working
+`Select`, `Path`, `Wall`, and `Portal` tools). Next stages implement parametric
+areas, terrain brush, props/text, level lighting, persistence, and print export
+(see [`docs/todo.md`](todo.md)).

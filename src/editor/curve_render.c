@@ -17,7 +17,7 @@ static bool editor_curve_seg_self_hit(
     return false;
 }
 
-static void editor_curve_draw_dashed(
+void editor_curve_draw_dashed(
         render_layer layer, struct pt a_w, struct pt b_w,
         struct rgba color, float width, double ppc)
 {

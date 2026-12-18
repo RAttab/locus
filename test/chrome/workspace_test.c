@@ -442,12 +442,8 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect_eq(session_assets_ctx(), session_assets_ctx_wall);
 
     chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
-    struct ui_label *w_name = chrome_tool_label("wall.tool_name");
-    struct ui_label *w_sc = chrome_tool_label("wall.tool_shortcut");
-    require_not_null(w_name);
-    require_not_null(w_sc);
-    expect_str_eq(ui_str_str(&w_name->str).str, "Wall");
-    expect_str_eq(ui_str_str(&w_sc->str).str, "W");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.asset"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.thickness"))));
 
     chrome_workspace_set_tool(session_tool_wall, true);
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_nil);

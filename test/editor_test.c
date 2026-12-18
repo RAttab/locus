@@ -12,6 +12,7 @@
 #include "assets.h"
 #include "session.h"
 #include "chrome.h"
+#include "panels.h"
 #include "editor.h"
 #include "editor/internal.h"
 
@@ -793,12 +794,12 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect_eq(editor_spy_area->init_cnt, 1U);
     expect_eq(editor_spy_area->build_cnt, 1U);
 
-    // Default tool Select opens tool drawer with stub labels; Wall subtree is hidden.
+    // Default tool Select opens tool drawer with Select widgets; Wall subtree is hidden.
     chrome_show_slot(chrome_view_tool, chrome_slot_left);
     engine_step();
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_name"))));
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.tool_name"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select_tree"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.spy_btn"))));
 
     // Clicking Wall rail button enters wall tool, switches active tool subtree, and keeps build_cnt == 1.
@@ -810,7 +811,7 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect_gt(editor_spy_wall->canvas_event_cnt, 0U);
     expect_gt(editor_spy_wall->canvas_render_cnt, 0U);
     expect_gt(editor_spy_wall->panel_event_cnt, 0U);
-    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.tool_name"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("spy_btn"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.spy_btn"))));
 
@@ -981,6 +982,7 @@ static void t_editor_focus_and_space_pan(void)
 
 
 #include "editor/curve_render_test.c"
+#include "editor/tools_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -997,6 +999,11 @@ static const struct test_case editor_tests[] = {
     test_case(editor_curve_draw_workflow),
     test_case(editor_curve_direct_handles),
     test_case(editor_render_entities_and_highlight),
+    test_case(editor_path_tool_workflow),
+    test_case(editor_wall_tool_workflow),
+    test_case(editor_portal_tool_workflow),
+    test_case(editor_select_filters_tree_and_inspector),
+    test_case(editor_select_canvas_interactions),
 };
 
 int main(int argc, char **argv)

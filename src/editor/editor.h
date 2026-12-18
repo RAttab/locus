@@ -24,6 +24,12 @@ struct editor_tool_ops
     void (*panel_elem_list)(void *tool, ui_id_arr *out);
     void (*canvas_event)(void *tool, struct rect area);
     void (*canvas_render)(void *tool, render_layer base, struct rect area);
+    // Implemented by Select: returns session_tool_{path,wall,portal} when Inspector shows
+    // homogeneous editable entities, else session_tool_select.
+    enum session_tool (*inspect_tool)(const void *tool);
+    // Implemented by Path/Wall/Portal: len > 0 binds widgets to selected entities (Inspector mode);
+    // len == 0 restores Creation Tool defaults mode.
+    void (*set_inspect)(void *tool, const map_id *ids, size_t len);
 };
 
 void editor_register(void);

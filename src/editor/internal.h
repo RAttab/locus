@@ -182,6 +182,51 @@ void editor_curve_event(
         bool *out_finished, bool *out_canceled);
 void editor_curve_render(
         const struct editor_curve_edit *, render_layer base, struct rect area);
+void editor_curve_draw_dashed(
+        render_layer layer, struct pt a_w, struct pt b_w,
+        struct rgba color, float width, double ppc);
+
+
+// -----------------------------------------------------------------------------
+// shared tool & asset helpers
+// -----------------------------------------------------------------------------
+
+extern const struct editor_tool_ops editor_select_tool_ops;
+extern const struct editor_tool_ops editor_path_tool_ops;
+extern const struct editor_tool_ops editor_wall_tool_ops;
+extern const struct editor_tool_ops editor_portal_tool_ops;
+
+struct str editor_uri_basename(struct str uri);
+bool editor_layer_unlocked_visible(const struct map *m, map_id layer_id, bool require_visible);
+void editor_asset_slot_sync(
+        struct chrome_asset_slot *slot,
+        enum asset_kind kind,
+        const char *kind_label,
+        bool inspecting,
+        const map_id *inspect_ids,
+        size_t inspect_len,
+        const struct map_asset_ref *default_ref);
+void editor_poll_tool_asset(
+        enum session_tool tool,
+        enum asset_kind kind,
+        asset_id *last_sel,
+        struct map_asset_ref *dst_ref,
+        struct map_asset_ref *opt_wall_end);
+bool editor_find_wall_snap(
+        const struct map *m,
+        struct pt world,
+        double rad_world,
+        map_id *out_wall_id,
+        uint32_t *out_seg_ix,
+        double *out_seg_t,
+        struct map_curve_sample *out_smp);
+bool editor_curve_tool_canvas_event(
+        struct editor_curve_edit *ce,
+        enum map_kind kind,
+        struct rect area,
+        struct map_curve *out_curve);
+void editor_curve_tool_render_snap(
+        const struct editor_curve_edit *ce, render_layer base, struct rect area);
 
 
 // -----------------------------------------------------------------------------

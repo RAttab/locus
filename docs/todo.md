@@ -18,16 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Curves — Direct Handles, Paths, Walls & Portals
-
-- **`[neon]` `Path` (`P`), `Wall` (`W`), `Portal` (`D`) & `Select` (`V`) tools + shared Inspector (`editor`)**:
-  - Implement `tools/{path,wall,portal}.c`, `editor/tool_panel.c` dual-subtree
-    Inspector reuse, and `tools/select{,_tree}.c` (`Filters`,
-    `Objects | Inspector`, bulk actions, canvas marquee/move/portal slide),
-    verified with `editor_test` + headless EGL `ui-capture`.
-
----
-
 ## Areas — Abstract Multi-Ring Areas & Live Extrusions
 
 - **`[design]` Parametric Area model & live extrusion pipeline (`map/area`)**:
