@@ -1076,6 +1076,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_area_shapes_booleans_and_layers),
     test_case(editor_area_ops_border_pick_bake_and_scatter),
     test_case(editor_area_select_integration),
+    test_case(editor_area_edge_cases),
 };
 
 int main(int argc, char **argv)

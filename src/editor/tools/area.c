@@ -123,7 +123,7 @@ struct area_tool
             struct ui_checkbox border;
             struct ui_label border_name;
             struct ui_slider border_scale;
-            struct ui_button border_flip;
+            struct ui_checkbox border_flip;
         } floor;
 
         struct
@@ -152,9 +152,8 @@ struct area_tool
             struct ui_input seed;
             struct ui_button reroll;
             struct ui_slider density, spread;
-            struct ui_slider scale_min, scale_max;
-            struct ui_slider rot_min, rot_max;
-            struct ui_checkbox flip_h, flip_v;
+            struct { struct ui_slider min, max; } scale, rot;
+            struct { struct ui_checkbox h, v; } flip;
             struct ui_color tint;
             struct ui_slider margin;
         } scatter;
@@ -259,14 +258,19 @@ static struct ui_str area_ui_str_copy(struct str s)
 
 static void area_flush_pending_name(struct area_tool *at, const struct map *m)
 {
-    if (!at->foc_name_area) return;
-    if (ui_focus_element() == &at->ui.name.w || at->ui.name.was_focused) {
-        const struct map_area *prev = m ? map_area_get_c(m, at->foc_name_area) : nullptr;
-        if (prev && editor_entity_unlocked(m, prev->id))
-            (void) session_set_area_props(prev->id, ui_input_str(&at->ui.name), prev->roofed);
-        ui_widget_deactivate(&at->ui.name.w);
-    }
+    map_id prev_id = at->foc_name_area;
+    if (!prev_id) return;
+    bool had_focus = (ui_focus_element() == &at->ui.name.w || at->ui.name.was_focused);
     at->foc_name_area = map_id_nil;
+    if (!had_focus) return;
+
+    locus_cleanup(strbuf_free) struct strbuf name = {0};
+    strbuf_set(&name, ui_input_str(&at->ui.name));
+    ui_widget_deactivate(&at->ui.name.w);
+
+    const struct map_area *prev = m ? map_area_get_c(m, prev_id) : nullptr;
+    if (prev && editor_entity_unlocked(m, prev->id))
+        (void) session_set_area_props(prev->id, strbuf_str(&name), prev->roofed);
 }
 
 static void area_tool_sync(void *ctx, uint32_t)
@@ -285,8 +289,12 @@ static void area_tool_sync(void *ctx, uint32_t)
         area_flush_pending_name(at, m);
 
     if (at->curve.mode == editor_curve_edit) {
-        if (!area || at->curve.entity_id != area->id || !editor_curve_target_get(&at->curve))
+        if (!area || at->curve.entity_id != area->id ||
+            at->bool_mode != area_bool_new ||
+            !editor_curve_target_unlocked(m, &at->curve))
+        {
             editor_curve_clear(&at->curve);
+        }
     }
 
     if (!area) {
@@ -402,6 +410,21 @@ static void area_add_extrusion(struct area_tool *at, enum map_area_op_kind kind)
     }
 }
 
+static void area_tool_set_shape(struct area_tool *at, enum area_shape_mode shape)
+{
+    if (at->shape == shape) return;
+    area_canvas_cancel_drag(at);
+    if (at->curve.mode == editor_curve_draw) editor_curve_clear(&at->curve);
+    at->shape = shape;
+}
+
+static void area_tool_set_bool(struct area_tool *at, enum area_bool_mode mode)
+{
+    at->bool_mode = mode;
+    if (mode != area_bool_new && at->curve.mode == editor_curve_edit)
+        editor_curve_clear(&at->curve);
+}
+
 static void area_tool_panel_event(void *ctx)
 {
     struct area_tool *at = ctx;
@@ -410,16 +433,12 @@ static void area_tool_panel_event(void *ctx)
     if (!at->inspect.active) {
         for (size_t i = 0; i < area_shape_len; ++i) {
             if (!ui_button_event(&at->ui.shape[i])) continue;
-            if (at->shape != (enum area_shape_mode) i) {
-                area_canvas_cancel_drag(at);
-                if (at->curve.mode == editor_curve_draw) editor_curve_clear(&at->curve);
-                at->shape = (enum area_shape_mode) i;
-            }
+            area_tool_set_shape(at, (enum area_shape_mode) i);
             area_tool_sync(at, 0);
         }
         for (size_t i = 0; i < area_bool_len; ++i) {
             if (!ui_button_event(&at->ui.bool_btn[i])) continue;
-            at->bool_mode = (enum area_bool_mode) i;
+            area_tool_set_bool(at, (enum area_bool_mode) i);
             area_tool_sync(at, 0);
         }
     }

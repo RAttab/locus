@@ -836,6 +836,16 @@ static const struct ui_cmd_spec chrome_builtin_cmds[chrome_cmd_builtin_len] = {
         .flags    = ui_cmd_flag_nil,
         .shortcut = { .key = 's', .mods = ev_mods_nil },
     },
+    [chrome_cmd_area_cancel] = {
+        .name     = str_lit("area.cancel"),
+        .label    = str_lit("Cancel / Deselect"),
+        .category = str_lit("Area"),
+        .icon     = icon_close,
+        .scope    = chrome_scope_editor_area,
+        .kind     = ui_cmd_action,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { .key = ev_key_escape, .mods = ev_mods_nil },
+    },
     [chrome_cmd_area_hint_draw] = {
         .name     = str_lit("area.hint_draw"),
         .label    = str_lit("Draw Area"),

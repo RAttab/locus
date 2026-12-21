@@ -232,6 +232,8 @@ void editor_populate_layer_dropdown(
         bool include_scopes, bool disable_locked);
 
 struct str editor_uri_basename(struct str uri);
+struct str editor_resolve_asset_label(
+        struct assets_db *db, const struct map_asset_ref *ref, asset_id *out_aid);
 bool editor_layer_unlocked_visible(const struct map *m, map_id layer_id, bool require_visible);
 bool editor_entity_unlocked(const struct map *m, map_id id);
 bool editor_any_unlocked(const struct map *m, const map_id *ids, size_t len);
@@ -264,11 +266,6 @@ bool editor_poll_tool_asset(
         asset_id *last_sel,
         struct map_asset_ref *dst_ref,
         struct map_asset_ref *opt_wall_end);
-bool editor_resolve_portal_host(
-        const struct map *m,
-        const struct map_portal *ptl,
-        struct map_wall *out_tmp,
-        const struct map_wall **out_host);
 bool editor_find_wall_snap(
         const struct map *m,
         struct pt world,

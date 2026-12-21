@@ -195,7 +195,7 @@ static void portal_tool_sync(void *ctx, uint32_t dirty)
         struct map_wall host_tmp = {0};
         const struct map_wall *host = nullptr;
         struct map_portal_pose pose = {0};
-        if (editor_resolve_portal_host(m, src, &host_tmp, &host) &&
+        if (map_resolve_portal_host(m, src, &host_tmp, &host) &&
             map_portal_pose_eval(src, host, nullptr, &pose))
         {
             disp_angle = pose.angle;
@@ -356,7 +356,7 @@ static void portal_tool_drag_update(
     struct map_wall host_tmp = {0};
     const struct map_wall *host = nullptr;
     if (cur_hist != ptl->drag.hist ||
-        !editor_resolve_portal_host(m, &ptl->preview, &host_tmp, &host) ||
+        !map_resolve_portal_host(m, &ptl->preview, &host_tmp, &host) ||
         !editor_layer_unlocked_visible(m, host->layer_id, true))
     {
         ptl->drag.active = false;
@@ -444,7 +444,7 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
         if (snapped) {
             struct map_wall host_tmp = {0};
             const struct map_wall *host = nullptr;
-            if (!editor_resolve_portal_host(m, &ptl->preview, &host_tmp, &host)) return;
+            if (!map_resolve_portal_host(m, &ptl->preview, &host_tmp, &host)) return;
             map_curve_flat_free(&ptl->drag.flat);
             if (!map_curve_flatten(&host->curve, editor_curve_tol(ppc), &ptl->drag.flat) ||
                 !map_curve_seg_to_arc(&ptl->drag.flat, smp.seg_ix, smp.seg_t, &ptl->drag.arc_s))
@@ -466,6 +466,35 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
     }
 }
 
+static void portal_tool_render_area_host(
+        const struct portal_tool *ptl, const struct map *m, render_layer base)
+{
+    const struct map_area *area_e = nullptr;
+    const struct map_area_op *op = map_area_op_get_c(m, ptl->preview.host.id, &area_e);
+    if (!op || !area_e || op->kind != map_area_op_wall) return;
+
+    locus_cleanup(arr_cleanup) map_portal_ref_arr ring_ptls = {0};
+    struct map_wall host_snapped = {0};
+    for (size_t i = 0; i < area_e->rings.len; ++i) {
+        const struct map_area_ring *ring = &area_e->rings.v[i];
+        if (!map_area_op_targets_ring(op, ring->id)) continue;
+        map_host_portals_collect(m, op->id, ring->id, &ring_ptls);
+        struct map_wall hw = {
+            .id = op->id,
+            .layer_id = op->layer_id,
+            .curve = ring->curve,
+            .style = op->wall,
+        };
+        if (ring->id == ptl->preview.host.ring) {
+            arr_push(&ring_ptls, &ptl->preview);
+            host_snapped = hw;
+        }
+        editor_draw_wall_preview(base, &hw, ring_ptls.v, ring_ptls.len, nullptr);
+    }
+    if (host_snapped.id != map_id_nil)
+        editor_draw_portal_preview(base + 1, &ptl->preview, &host_snapped);
+}
+
 static void portal_tool_canvas_render(void *ctx, render_layer base, struct rect area)
 {
     struct portal_tool *ptl = ctx;
@@ -475,30 +504,7 @@ static void portal_tool_canvas_render(void *ctx, render_layer base, struct rect 
     render_clip_push(area);
     if (ptl->preview.host.id != map_id_nil) {
         if (map_id_kind(ptl->preview.host.id) == map_kind_area_op) {
-            const struct map_area *area_e = nullptr;
-            const struct map_area_op *op = map_area_op_get_c(m, ptl->preview.host.id, &area_e);
-            if (op && area_e && op->kind == map_area_op_wall) {
-                locus_cleanup(arr_cleanup) map_portal_ref_arr ring_ptls = {0};
-                struct map_wall host_snapped = {0};
-                for (size_t i = 0; i < area_e->rings.len; ++i) {
-                    const struct map_area_ring *ring = &area_e->rings.v[i];
-                    if (!map_area_op_targets_ring(op, ring->id)) continue;
-                    map_host_portals_collect(m, op->id, ring->id, &ring_ptls);
-                    struct map_wall hw = {
-                        .id = op->id,
-                        .layer_id = op->layer_id,
-                        .curve = ring->curve,
-                        .style = op->wall,
-                    };
-                    if (ring->id == ptl->preview.host.ring) {
-                        arr_push(&ring_ptls, &ptl->preview);
-                        host_snapped = hw;
-                    }
-                    editor_draw_wall_preview(base, &hw, ring_ptls.v, ring_ptls.len, nullptr);
-                }
-                if (host_snapped.id != map_id_nil)
-                    editor_draw_portal_preview(base + 1, &ptl->preview, &host_snapped);
-            }
+            portal_tool_render_area_host(ptl, m, base);
         }
         else {
             const struct map_wall *host = map_wall_get_c(m, ptl->preview.host.id);

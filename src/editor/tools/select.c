@@ -25,7 +25,7 @@ static struct bbox select_entity_bounds(const struct map *m, map_id id)
         if (!ptl) return bbox_nil();
         struct map_wall host_tmp = {0};
         const struct map_wall *host = nullptr;
-        (void) editor_resolve_portal_host(m, ptl, &host_tmp, &host);
+        (void) map_resolve_portal_host(m, ptl, &host_tmp, &host);
         return map_portal_bounds(ptl, host);
     }
     case map_kind_area: {
@@ -191,6 +191,7 @@ static void select_sync_inspector_header(struct select_tool *st)
 static void select_switch_tab(struct select_tool *st, uint64_t tab)
 {
     if (ui_tabs_selected(&st->ui.tabs) == tab) return;
+    if (tab != select_tab_inspector) chrome_workspace_set_area_pick(false);
     ui_tabs_select(&st->ui.tabs, tab);
     select_sync_tabs(st);
     select_sync_inspector_header(st);
@@ -204,7 +205,8 @@ static void select_tool_sync(void *ctx, uint32_t)
 {
     struct select_tool *st = ctx;
     if (st->curve.mode == editor_curve_edit &&
-        (session_select_count() != 1 || session_select_ids()[0] != st->curve.entity_id))
+        (session_select_count() != 1 || session_select_ids()[0] != st->curve.entity_id ||
+         !editor_curve_target_unlocked(session_map(), &st->curve)))
     {
         editor_curve_clear(&st->curve);
     }
@@ -308,6 +310,8 @@ static void select_tool_panel_event(void *ctx)
     select_filter_event(st);
 
     if (ui_tabs_event(&st->ui.tabs) == ui_tabs_ev_select) {
+        if (ui_tabs_selected(&st->ui.tabs) != select_tab_inspector)
+            chrome_workspace_set_area_pick(false);
         select_sync_tabs(st);
         select_sync_inspector_header(st);
     }

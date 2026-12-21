@@ -71,7 +71,7 @@ static void chrome_workspace_sync_scopes(void)
     ui_scope_set_mode(session_ruler()
             ? chrome_scope_editor_ruler
             : chrome_workspace_tools[session_tool()].scope);
-    if (!session_ruler() && chrome_ws.curve_edit)
+    if (!session_ruler() && chrome_ws.curve_edit && !chrome_ws.area_pick && !session_pick_active())
         ui_scope_push(chrome_scope_editor_curve_edit);
     if (!session_ruler() && chrome_ws.area_pick)
         ui_scope_push(chrome_scope_editor_area_pick);
@@ -295,18 +295,18 @@ void chrome_workspace_begin_entity_pick(
 
 bool chrome_workspace_begin_area_op_pick(map_id op_id, enum asset_kind kind)
 {
-    chrome_workspace_set_area_pick(false);
     bool was_picking = chrome_workspace_prepare_pick();
     if (!session_pick_begin_area_op(op_id, kind)) return false;
+    chrome_workspace_set_area_pick(false);
     if (was_picking) chrome_workspace_sync_assets();
     return true;
 }
 
 bool chrome_workspace_begin_scatter_palette_pick(map_id op_id)
 {
-    chrome_workspace_set_area_pick(false);
     bool was_picking = chrome_workspace_prepare_pick();
     if (!session_pick_begin_scatter_palette(op_id)) return false;
+    chrome_workspace_set_area_pick(false);
     if (was_picking) chrome_workspace_sync_assets();
     return true;
 }
@@ -371,8 +371,10 @@ void chrome_workspace_on_session_change(uint32_t topics)
             chrome_ws.curve_edit = false;
             chrome_ws.area_pick = false;
         }
-        if (topics & session_topic_levels)
+        if (topics & session_topic_levels) {
+            chrome_ws.curve_edit = false;
             chrome_ws.area_pick = false;
+        }
         bool now_picking = session_pick_active();
         bool pick_changed = (now_picking != chrome_ws.picking);
         chrome_ws.picking = now_picking;

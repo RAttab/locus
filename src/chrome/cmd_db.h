@@ -112,6 +112,7 @@ enum chrome_cmd_id : uint32_t
     chrome_cmd_area_bool_subtract,
     chrome_cmd_area_bool_intersect,
     chrome_cmd_area_auto_smooth,
+    chrome_cmd_area_cancel,
     chrome_cmd_area_hint_draw,
     chrome_cmd_area_hint_bool,
     chrome_cmd_area_pick_done,

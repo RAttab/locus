@@ -60,13 +60,18 @@ static void area_sync_ops_list(
             (int) area_unlocked);
     for (size_t i = 0; i < area->ops.len; ++i) {
         const struct map_area_op *op = &area->ops.v[i];
+        const struct map_layer *lyr = m ? map_layer_c(m, op->layer_id, nullptr) : nullptr;
+        struct str lyr_name = lyr ? strbuf_str(&lyr->name) : str_lit("Layer");
+        bool op_unlocked = editor_entity_unlocked(m, op->id);
         size_t tot = 0;
         size_t inc = area_op_target_counts(geom, op, &tot);
-        strbuf_fmt(&sig, "|%llx:%llx:%u:%zu/%zu:%.*s",
+        strbuf_fmt(&sig, "|%llx:%llx:%d:%u:%zu/%zu:%.*s:%.*s",
                 (unsigned long long) op->id,
                 (unsigned long long) op->layer_id,
+                (int) op_unlocked,
                 (unsigned) op->target.mode,
                 inc, tot,
+                str_fmt(lyr_name),
                 str_fmt(strbuf_str(&op->name)));
     }
 
@@ -107,8 +112,6 @@ static void area_sync_ops_list(
                     .icon = area_op_kind_icon(op->kind),
                     .variant = ui_btn_ghost,
                     .align = ui_align_start,
-                    .toggle = true,
-                    .checked = active,
                     .id = r->id_sel);
             r->layer = ui_label(
                     .str = area_ui_str_copy(lyr_name),
@@ -258,9 +261,9 @@ static void area_ops_init_widgets(struct area_tool *at)
     at->ui.floor.border_scale = ui_slider(
             .value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05,
             .precision = 2, .unit = "x", .id = "floor_border_scale");
-    at->ui.floor.border_flip = ui_button(
-            .text = "Flip", .icon = icon_flip_h, .toggle = true,
-            .id = "floor_border_flip", .tooltip = "Flip linked border orientation");
+    at->ui.floor.border_flip = ui_checkbox(
+            .text = "Flip", .id = "floor_border_flip",
+            .tooltip = "Flip linked border orientation");
 
     at->ui.wall.asset = chrome_asset_slot(
             .kind = asset_kind_wall, .id = "wall_asset",
@@ -295,12 +298,12 @@ static void area_ops_init_widgets(struct area_tool *at)
     at->ui.scatter.reroll = ui_button(.icon = icon_refresh, .id = "scatter_reroll", .tooltip = "Reroll seed");
     at->ui.scatter.density = ui_slider(.value = 0.5, .min = map_area_scatter_min_density, .max = map_area_scatter_max_density, .step = 0.05, .precision = 2, .id = "scatter_density");
     at->ui.scatter.spread = ui_slider(.value = 0.85, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "scatter_spread");
-    at->ui.scatter.scale_min = ui_slider(.value = 0.85, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scatter_scale_min");
-    at->ui.scatter.scale_max = ui_slider(.value = 1.15, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scatter_scale_max");
-    at->ui.scatter.rot_min = ui_slider(.value = 0.0, .min = 0.0, .max = 360.0, .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "scatter_rot_min");
-    at->ui.scatter.rot_max = ui_slider(.value = 360.0, .min = 0.0, .max = 360.0, .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "scatter_rot_max");
-    at->ui.scatter.flip_h = ui_checkbox(.text = "Flip H", .id = "scatter_flip_h");
-    at->ui.scatter.flip_v = ui_checkbox(.text = "Flip V", .id = "scatter_flip_v");
+    at->ui.scatter.scale.min = ui_slider(.value = 0.85, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scatter_scale_min");
+    at->ui.scatter.scale.max = ui_slider(.value = 1.15, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scatter_scale_max");
+    at->ui.scatter.rot.min = ui_slider(.value = 0.0, .min = 0.0, .max = 360.0, .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "scatter_rot_min");
+    at->ui.scatter.rot.max = ui_slider(.value = 360.0, .min = 0.0, .max = 360.0, .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "scatter_rot_max");
+    at->ui.scatter.flip.h = ui_checkbox(.text = "Flip H", .id = "scatter_flip_h");
+    at->ui.scatter.flip.v = ui_checkbox(.text = "Flip V", .id = "scatter_flip_v");
     at->ui.scatter.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "scatter_tint");
     at->ui.scatter.margin = ui_slider(.value = 0.0, .min = -2.0, .max = 2.0, .step = 0.05, .precision = 2, .unit = " g", .id = "scatter_margin");
 }
@@ -386,14 +389,14 @@ static void area_ops_build_inspector(struct area_tool *at)
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
             ui_field("Density", &at->ui.scatter.density);
             ui_field("Spread",  &at->ui.scatter.spread);
-            ui_field("S.Min",   &at->ui.scatter.scale_min);
-            ui_field("S.Max",   &at->ui.scatter.scale_max);
-            ui_field("R.Min",   &at->ui.scatter.rot_min);
-            ui_field("R.Max",   &at->ui.scatter.rot_max);
+            ui_field("S.Min",   &at->ui.scatter.scale.min);
+            ui_field("S.Max",   &at->ui.scatter.scale.max);
+            ui_field("R.Min",   &at->ui.scatter.rot.min);
+            ui_field("R.Max",   &at->ui.scatter.rot.max);
         }
         ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
-            ui_item(&at->ui.scatter.flip_h);
-            ui_item(&at->ui.scatter.flip_v);
+            ui_item(&at->ui.scatter.flip.h);
+            ui_item(&at->ui.scatter.flip.v);
         }
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
             ui_field("Tint",   &at->ui.scatter.tint);

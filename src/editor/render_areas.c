@@ -421,7 +421,8 @@ void editor_render_empty_areas(const struct editor_render_ctx *rc)
             }
         }
 
-        if (area->id == rc->ed->curve_edit_entity) continue;
+        if ((selected && chrome_workspace_area_pick()) || area->id == rc->ed->curve_edit_entity)
+            continue;
 
         struct rgba line_col = selected
             ? ui_st.accent.fg

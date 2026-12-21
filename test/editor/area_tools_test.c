@@ -277,6 +277,17 @@ static void t_editor_area_ops_border_pick_bake_and_scatter(void)
 
     // 3. Scatter palette pick, weight slider, entry remove & seed reroll.
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "area.op_3", ev_mods_nil);
+    struct ui_panel *tp_scat = ui_focus_panel();
+    if (!tp_scat) {
+        tools_test_click_elem(test_loc_here(), chrome_view_tool, "panel", ev_mods_nil);
+        tp_scat = ui_focus_panel();
+    }
+    require_not_null(tp_scat);
+    const struct ui_slider *rmax_sl = (const struct ui_slider *)
+        ui_layout_find_id(&tp_scat->layout, str_lit("area.scatter_rot_max"));
+    require_not_null(rmax_sl);
+    expect_near(ui_slider_value(rmax_sl), 360.0, 1e-6);
+
     uint64_t seed0 = area->ops.v[3].scatter.seed;
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "area.scatter_reroll", ev_mods_nil);
     expect_ne(area->ops.v[3].scatter.seed, seed0);
@@ -459,6 +470,168 @@ static void t_editor_area_select_integration(void)
     tools_test_dblclick_pos(editor_world_to_screen(make_pt(5.0, 6.0)), ev_mods_nil);
     expect_eq(editor_curve_edit_entity(), aid);
     expect_eq(editor_curve_edit_ring(), ring_id);
+
+    editor_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// Area regressions: Escape, bool/curve_edit, lock/level, Select portals, flush
+// -----------------------------------------------------------------------------
+
+static void t_editor_area_edge_cases(void)
+{
+    editor_test_begin();
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(7.0, 6.0));
+    chrome_workspace_set_tool(session_tool_area, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+    map_id lvl1 = lvl->id;
+
+    // Create Area [2..8]x[2..8] with Wall op and hosted Portal.
+    editor_drag_at(ev_button_left,
+            editor_world_to_screen(make_pt(2.0, 2.0)),
+            editor_world_to_screen(make_pt(8.0, 8.0)), ev_mods_nil);
+    require(expect_eq(lvl->areas.len, 1U));
+    map_id aid = lvl->areas.v[0].id;
+    expect_eq(editor_curve_edit_entity(), aid);
+
+    // 1. Escape while hovering Area outline exits curve edit cleanly without hover auto-rebind.
+    struct pos edge_px = editor_world_to_screen(make_pt(5.0, 2.0));
+    ev_inject_mouse(edge_px, true);
+    engine_step();
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+    engine_step();
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+
+    // Second Escape clears selection.
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(session_select_count(), 0U);
+
+    // 2. Switching bool_mode != New clears curve_edit and prevents 'S' from mutating ring 0.
+    session_select_set(&aid, 1);
+    engine_step();
+    tools_test_click_pos(edge_px, ev_mods_nil, 1);
+    expect_eq(editor_curve_edit_entity(), aid);
+    bool cm0 = map_area_get_c(m, aid)->rings.v[0].curve.catmull_rom;
+    editor_test_press_key('2', ev_mods_nil);
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+    editor_test_press_key('s', ev_mods_nil);
+    expect_eq(map_area_get_c(m, aid)->rings.v[0].curve.catmull_rom, cm0);
+    editor_test_press_key('1', ev_mods_nil);
+
+    // 3. Layer lock / level switch with chrome_view_tool closed clears curve_edit & blocks 'S'.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "area.add_wall", ev_mods_nil);
+    map_id wop_id = map_area_get_c(m, aid)->ops.v[0].id;
+    map_id wall_lyr = map_area_op_get_c(m, wop_id, nullptr)->layer_id;
+    uint32_t ring_id = map_area_get_c(m, aid)->rings.v[0].id;
+
+    tools_test_click_pos(edge_px, ev_mods_nil, 1);
+    expect_eq(editor_curve_edit_entity(), aid);
+    chrome_hide(chrome_view_tool);
+    engine_step();
+
+    expect(session_set_layer_locked(wall_lyr, true));
+    engine_step();
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+    editor_test_press_key('s', ev_mods_nil);
+    expect_eq(map_area_get_c(m, aid)->rings.v[0].curve.catmull_rom, cm0);
+    expect(session_set_layer_locked(wall_lyr, false));
+    engine_step();
+
+    tools_test_click_pos(edge_px, ev_mods_nil, 1);
+    expect_eq(editor_curve_edit_entity(), aid);
+    map_id lvl2 = session_add_level(str_lit("Upper"), 1);
+    require(expect_ne(lvl2, map_id_nil));
+    engine_step();
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+    expect(session_set_active_level(lvl1));
+    chrome_show_slot(chrome_view_tool, chrome_slot_left);
+    engine_step();
+
+    // 4. Mid-drag Escape cancels Rect drag cleanly without creating an Area.
+    session_select_clear();
+    editor_test_press_key('r', ev_mods_nil);
+    editor_test_press_key('1', ev_mods_nil);
+    size_t areas0 = lvl->areas.len;
+    ev_inject_mouse(editor_world_to_screen(make_pt(10.0, 2.0)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(13.0, 5.0)), true);
+    engine_step();
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(lvl->areas.len, areas0);
+
+    // 5. area_flush_pending_name() commits name to previous Area cleanly without re-entrancy corruption.
+    editor_drag_at(ev_button_left,
+            editor_world_to_screen(make_pt(10.0, 2.0)),
+            editor_world_to_screen(make_pt(13.0, 5.0)), ev_mods_nil);
+    require(expect_eq(lvl->areas.len, 2U));
+    map_id aid2 = lvl->areas.v[1].id;
+    session_select_set(&aid, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "area.area_name", ev_mods_nil);
+    tools_test_type_str("Courtyard");
+    session_select_set(&aid2, 1);
+    engine_step();
+    expect_str_eq(strbuf_cstr(&map_area_get_c(m, aid)->name), "Courtyard");
+    expect_str_eq(strbuf_cstr(&map_area_get_c(m, aid2)->name), "");
+
+    // 6. Switching Select -> Inspector to Objects tab clears area_pick;
+    //    Portals-only filter (Areas off), Layer-row click & Ctrl+A still include Area-wall-hosted portals.
+    struct map_portal ptl = map_portal_default();
+    ptl.host.id = wop_id;
+    ptl.host.ring = ring_id;
+    ptl.host.seg_ix = 0;
+    ptl.host.seg_t = 0.5;
+    strbuf_set_cstr(&ptl.name, "Wall Gate");
+    map_id ptl_id = session_add_portal(wall_lyr, &ptl);
+    map_portal_free(&ptl);
+    require(expect_ne(ptl_id, map_id_nil));
+
+    session_select_set(&aid, 1);
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "area.op_target_pick", ev_mods_nil);
+    expect(chrome_workspace_area_pick());
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_objects", ev_mods_nil);
+    expect(!chrome_workspace_area_pick());
+
+    struct ui_panel *tp = ui_focus_panel();
+    if (!tp) {
+        tools_test_click_elem(test_loc_here(), chrome_view_tool, "panel", ev_mods_nil);
+        tp = ui_focus_panel();
+    }
+    require_not_null(tp);
+    struct ui_tree *tree = (struct ui_tree *)
+        ui_layout_find_id(&tp->layout, str_lit("select.select_tree"));
+    require_not_null(tree);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_area", ev_mods_nil);
+    expect_eq(ui_tree_user(tree, aid), ui_tree_node_nil);
+    expect_ne(ui_tree_user(tree, ptl_id), ui_tree_node_nil);
+
+    session_select_clear();
+    struct rect tr_r = chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"));
+    ui_tree_node lyr_row = ui_tree_user(tree, wall_lyr);
+    require(expect_ne(lyr_row, ui_tree_node_nil));
+    tools_test_click_pos(tools_test_tree_row_pos(tr_r, lyr_row), ev_mods_nil, 1);
+    expect(session_is_selected(ptl_id));
+
+    session_select_clear();
+    tools_test_click_elem(test_loc_here(), chrome_view_editor, "canvas", ev_mods_nil);
+    editor_test_press_key('a', ev_mods_ctrl);
+    expect(session_is_selected(ptl_id));
 
     editor_test_end();
 }

@@ -359,6 +359,11 @@ static void t_editor_area_headless_render(void)
     session_select_set(&empty_id, 1);
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img_hi_sel = engine_capture();
+    struct rgba hi_fl_px = *image_at(&img_hi_sel, (uint32_t) fl_p.x, (uint32_t) fl_p.y);
+    struct rgba hi_pa_px = *image_at(&img_hi_sel, (uint32_t) pa_p.x, (uint32_t) pa_p.y);
+    expect(!rgba_eq(hi_fl_px, fl_px));
+    expect(rgba_eq(hi_pa_px, pa_px));
     session_select_clear();
     session_set_highlight_active(false);
 
@@ -370,12 +375,41 @@ static void t_editor_area_headless_render(void)
     expect(session_pick_preview_asset(assets_uri_id(str_lit("fs:default/textures/terrain/alt_floor.png"))));
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img_pick_fl = engine_capture();
+    struct rgba pfl_px = *image_at(&img_pick_fl, (uint32_t) fl_p.x, (uint32_t) fl_p.y);
+    expect_gt(pfl_px.r, 150);
+    expect_lt(pfl_px.b, 80);
     session_pick_cancel();
+    engine_step();
+    locus_cleanup(image_free) struct image img_pick_cancel = engine_capture();
+    struct rgba rfl_px = *image_at(&img_pick_cancel, (uint32_t) fl_p.x, (uint32_t) fl_p.y);
+    expect_gt(rfl_px.g, 130);
+    expect_lt(rfl_px.r, 80);
 
-    expect(chrome_workspace_begin_scatter_palette_pick(sop_id));
+    map_id empty_scat_area = area_test_add_rect(lvl->id, make_pt(10.0, 2.5), make_pt(13.5, 5.5));
+    require(expect_ne(empty_scat_area, map_id_nil));
+    struct map_area_op esop = map_area_op_default(map_area_op_scatter);
+    esop.scatter.density = 4.0;
+    esop.scatter.scale.min = 1.0;
+    esop.scatter.scale.max = 1.0;
+    map_id esop_id = session_add_area_op(empty_scat_area, lvl->active_layer, &esop);
+    map_area_op_free(&esop);
+    require(expect_ne(esop_id, map_id_nil));
+    expect(chrome_workspace_begin_scatter_palette_pick(esop_id));
     expect(session_pick_toggle_asset(assets_uri_id(str_lit("fs:default/textures/objects/crate.png"))));
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img_pick_scat = engine_capture();
+    struct pos es0 = editor_world_to_screen(make_pt(10.0, 2.5));
+    struct pos es1 = editor_world_to_screen(make_pt(13.5, 5.5));
+    bool found_pick_crate = false;
+    for (int y = es0.y; y <= es1.y && !found_pick_crate; y += 4) {
+        for (int x = es0.x; x <= es1.x; x += 4) {
+            struct rgba px = *image_at(&img_pick_scat, (uint32_t) x, (uint32_t) y);
+            if (px.r > 160 && px.b > 160 && px.g < 90) { found_pick_crate = true; break; }
+        }
+    }
+    expect(found_pick_crate);
     session_pick_cancel();
 
     // 5. Curve edit render of crossing sibling rings in Area renders without GL errors.
@@ -398,6 +432,31 @@ static void t_editor_area_headless_render(void)
     expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_curve_clear(&editor_curve_spy->ce);
     editor_set_tool_ops(session_tool_path, nullptr);
+
+    // 6. In [Pick] mode on a selected Area, untargeted rings render neutral muted grey (not cyan).
+    chrome_workspace_set_tool(session_tool_area, false);
+    session_select_set(&path_area, 1);
+    expect(session_set_area_op_target(pop_id, map_area_target_pick, nullptr, 0, str_lit("Clear Targets")));
+    engine_step();
+    chrome_workspace_set_area_pick(true);
+    ev_inject_mouse(make_pos(0, 0), true);
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img_pick_ring = engine_capture();
+
+    struct pos ring_edge = editor_world_to_screen(make_pt(8.5, 2.0));
+    bool saw_ring_stroke = false;
+    bool saw_cyan_leak = false;
+    for (int dy = -2; dy <= 2; ++dy) {
+        struct rgba px = *image_at(&img_pick_ring, (uint32_t) ring_edge.x, (uint32_t) (ring_edge.y + dy));
+        if (px.r > 60 || px.g > 60 || px.b > 60) {
+            saw_ring_stroke = true;
+            if ((int) px.b > (int) px.r + 35) saw_cyan_leak = true;
+        }
+    }
+    expect(saw_ring_stroke);
+    expect(!saw_cyan_leak);
+    chrome_workspace_set_area_pick(false);
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

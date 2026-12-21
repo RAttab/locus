@@ -102,7 +102,7 @@ static map_id select_pick_layer_portals(
                 if (!editor_select_passes_filter(st, m, ptl->id)) continue;
                 struct map_wall host_tmp = {0};
                 const struct map_wall *host = nullptr;
-                if (editor_resolve_portal_host(m, ptl, &host_tmp, &host) &&
+                if (map_resolve_portal_host(m, ptl, &host_tmp, &host) &&
                     select_hit_portal(ptl, host, world, tol_w))
                 {
                     return ptl->id;
@@ -205,6 +205,16 @@ struct select_marquee_ctx
     map_id_arr hits;
 };
 
+static void select_marquee_try_add(
+        struct select_marquee_ctx *ctx, struct bbox b, map_id target_id)
+{
+    if (!bbox_empty(b) && bbox_intersects(b, ctx->box) &&
+        htable_put(&ctx->seen, target_id, 1).ok)
+    {
+        arr_push(&ctx->hits, target_id);
+    }
+}
+
 static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
 {
     struct select_marquee_ctx *ctx = raw;
@@ -221,13 +231,7 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
         }
         const struct map_area *area = nullptr;
         const struct map_area_op *op = map_area_op_get_c(ctx->m, id, &area);
-        if (!op || !area) return true;
-        struct bbox ob = map_area_op_bounds(area, op);
-        if (!bbox_empty(ob) && bbox_intersects(ob, ctx->box) &&
-            htable_put(&ctx->seen, area->id, 1).ok)
-        {
-            arr_push(&ctx->hits, area->id);
-        }
+        if (op && area) select_marquee_try_add(ctx, map_area_op_bounds(area, op), area->id);
         return true;
     }
 
@@ -247,24 +251,14 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
             }
             if (!any_vis) return true;
         }
-        struct bbox ab = map_area_bounds(area);
-        if (!bbox_empty(ab) && bbox_intersects(ab, ctx->box) &&
-            htable_put(&ctx->seen, area->id, 1).ok)
-        {
-            arr_push(&ctx->hits, area->id);
-        }
+        select_marquee_try_add(ctx, map_area_bounds(area), area->id);
         return true;
     }
 
     if (!editor_layer_unlocked_visible(ctx->m, map_entity_layer_id(ctx->m, id), true))
         return true;
 
-    struct bbox eb = select_entity_bounds(ctx->m, id);
-    if (!bbox_empty(eb) && bbox_intersects(eb, ctx->box) &&
-        htable_put(&ctx->seen, id, 1).ok)
-    {
-        arr_push(&ctx->hits, id);
-    }
+    select_marquee_try_add(ctx, select_entity_bounds(ctx->m, id), id);
     return true;
 }
 
@@ -297,7 +291,7 @@ static void select_portal_drag_step(
             struct map_wall host_tmp = {0};
             const struct map_wall *host = nullptr;
             struct map_portal_pose pose = {0};
-            if (editor_resolve_portal_host(m, cur, &host_tmp, &host) &&
+            if (map_resolve_portal_host(m, cur, &host_tmp, &host) &&
                 map_portal_pose_eval(cur, host, nullptr, &pose))
             {
                 st->drag.portal.angle = pose.angle;

@@ -83,7 +83,7 @@ toggle directly in `chrome_show()`/`hide()`/`toggle()` and restore cleanly on `c
 cap; `"-"` reads `stdin`; 0-byte scripts are a no-op). Execution stops on the
 first error. Curated headless visual review scripts live in
 [`test/chrome/captures/`](../test/chrome/captures/) (`workspace.cfg`,
-`workspace_drawers.cfg`, `assets.cfg`, `curves.cfg`, `ribbon_stress.cfg`, `widgets.cfg`), driven by
+`workspace_drawers.cfg`, `assets.cfg`, `area_stress.cfg`, `curves.cfg`, `ribbon_stress.cfg`, `widgets.cfg`), driven by
 `make visual` ([`scripts/visual-diff.py`](../scripts/visual-diff.py) +
 [`scripts/gen-test-assets.py`](../scripts/gen-test-assets.py)); see
 [`ui-capture`](../.agents/skills/ui-capture/SKILL.md).

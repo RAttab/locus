@@ -52,6 +52,7 @@ static void editor_tool_panel_clear_inspect(struct editor_tool_panel *tl)
 {
     enum session_tool prev = tl->last_inspect_sub;
     if (prev <= session_tool_select || prev >= session_tool_len) return;
+    if (prev == session_tool_area) chrome_workspace_set_area_pick(false);
     struct editor_tool_slot *slot = &tl->ed->tools[prev];
     if (slot->ops && slot->ops->set_inspect)
         slot->ops->set_inspect(slot->state, nullptr, 0);

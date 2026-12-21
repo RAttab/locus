@@ -84,15 +84,52 @@ static void chrome_debug_dump_mesh(struct strbuf *out, const struct mesh *mesh)
             bb.x0, bb.y0, bb.x1, bb.y1);
 }
 
+static const char *const chrome_dump_join_names[]   = { "miter", "bevel", "round" };
+static const char *const chrome_dump_end_names[]    = { "none", "fade", "triangle" };
+static const char *const chrome_dump_taper_names[]  = { "len", "last_seg" };
+static const char *const chrome_dump_wlight_names[] = { "opaque", "translucent", "none" };
+static const char *const chrome_dump_wh_names[]     = { "infinite", "layer" };
+
+static void chrome_debug_dump_wall_style(
+        struct strbuf *out, const struct map_wall_style *ws, struct strbuf *hex)
+{
+    rgba_fmt_hex(ws->tint, hex);
+    strbuf_fmt(out,
+            " ml=%.2f flip=%d caps=%d join=%s height=%s light=%s tint=%s"
+            " asset=\"%s\" (%ux%u) end_cap=\"%s\" (%ux%u)\n",
+            ws->miter_limit, (int) ws->flip, (int) ws->end_cap.enabled,
+            chrome_dump_join_names[ws->join <= path_join_round ? ws->join : 0],
+            chrome_dump_wh_names[ws->light.height <= map_wall_height_layer ? ws->light.height : 0],
+            chrome_dump_wlight_names[ws->light.mode <= map_wall_light_none ? ws->light.mode : 0],
+            strbuf_cstr(hex),
+            strbuf_cstr(&ws->asset.uri), ws->asset.w, ws->asset.h,
+            strbuf_cstr(&ws->end_cap.asset.uri),
+            ws->end_cap.asset.w, ws->end_cap.asset.h);
+}
+
+static void chrome_debug_dump_path_style(
+        struct strbuf *out, const struct map_path_style *ps, struct strbuf *hex)
+{
+    rgba_fmt_hex(ps->tint, hex);
+    strbuf_fmt(out,
+            " ml=%.2f flip=%d join=%s tint=%s"
+            " start=(%s,%s,%.2f) end=(%s,%s,%.2f) asset=\"%s\" (%ux%u)\n",
+            ps->miter_limit, (int) ps->flip,
+            chrome_dump_join_names[ps->join <= path_join_round ? ps->join : 0],
+            strbuf_cstr(hex),
+            chrome_dump_end_names[ps->ends.start.style <= path_end_triangle ? ps->ends.start.style : 0],
+            chrome_dump_taper_names[ps->ends.start.mode <= path_taper_last_seg ? ps->ends.start.mode : 0],
+            ps->ends.start.len,
+            chrome_dump_end_names[ps->ends.end.style <= path_end_triangle ? ps->ends.end.style : 0],
+            chrome_dump_taper_names[ps->ends.end.mode <= path_taper_last_seg ? ps->ends.end.mode : 0],
+            ps->ends.end.len,
+            strbuf_cstr(&ps->asset.uri), ps->asset.w, ps->asset.h);
+}
+
 static void chrome_debug_dump_area_op(
         struct strbuf *out, const struct map_area_op *op, struct strbuf *hex)
 {
-    static const char *op_names[]     = { "floor", "wall", "path", "scatter" };
-    static const char *join_names[]   = { "miter", "bevel", "round" };
-    static const char *end_names[]    = { "none", "fade", "triangle" };
-    static const char *taper_names[]  = { "len", "last_seg" };
-    static const char *wlight_names[] = { "opaque", "translucent", "none" };
-    static const char *wh_names[]     = { "infinite", "layer" };
+    static const char *const op_names[] = { "floor", "wall", "path", "scatter" };
 
     strbuf_fmt(out,
             "  op id=0x%llx kind=%s layer=0x%llx name=\"%s\" target=%s",
@@ -123,36 +160,13 @@ static void chrome_debug_dump_area_op(
         break;
     }
     case map_area_op_wall: {
-        rgba_fmt_hex(op->wall.tint, hex);
-        strbuf_fmt(out,
-                " scale=%.3f ml=%.2f flip=%d caps=%d join=%s height=%s light=%s tint=%s"
-                " asset=\"%s\" (%ux%u) end_cap=\"%s\" (%ux%u)\n",
-                op->wall.scale, op->wall.miter_limit,
-                (int) op->wall.flip, (int) op->wall.end_cap.enabled,
-                join_names[op->wall.join <= path_join_round ? op->wall.join : 0],
-                wh_names[op->wall.light.height <= map_wall_height_layer ? op->wall.light.height : 0],
-                wlight_names[op->wall.light.mode <= map_wall_light_none ? op->wall.light.mode : 0],
-                strbuf_cstr(hex),
-                strbuf_cstr(&op->wall.asset.uri), op->wall.asset.w, op->wall.asset.h,
-                strbuf_cstr(&op->wall.end_cap.asset.uri),
-                op->wall.end_cap.asset.w, op->wall.end_cap.asset.h);
+        strbuf_fmt(out, " scale=%.3f", op->wall.scale);
+        chrome_debug_dump_wall_style(out, &op->wall, hex);
         break;
     }
     case map_area_op_path: {
-        rgba_fmt_hex(op->path.tint, hex);
-        strbuf_fmt(out,
-                " scale=%.3f ml=%.2f flip=%d join=%s tint=%s"
-                " start=(%s,%s,%.2f) end=(%s,%s,%.2f) asset=\"%s\" (%ux%u)\n",
-                op->path.scale, op->path.miter_limit, (int) op->path.flip,
-                join_names[op->path.join <= path_join_round ? op->path.join : 0],
-                strbuf_cstr(hex),
-                end_names[op->path.ends.start.style <= path_end_triangle ? op->path.ends.start.style : 0],
-                taper_names[op->path.ends.start.mode <= path_taper_last_seg ? op->path.ends.start.mode : 0],
-                op->path.ends.start.len,
-                end_names[op->path.ends.end.style <= path_end_triangle ? op->path.ends.end.style : 0],
-                taper_names[op->path.ends.end.mode <= path_taper_last_seg ? op->path.ends.end.mode : 0],
-                op->path.ends.end.len,
-                strbuf_cstr(&op->path.asset.uri), op->path.asset.w, op->path.asset.h);
+        strbuf_fmt(out, " scale=%.3f", op->path.scale);
+        chrome_debug_dump_path_style(out, &op->path, hex);
         break;
     }
     case map_area_op_scatter: {
@@ -198,12 +212,7 @@ static void chrome_debug_dump_areas(
 static void chrome_debug_dump_entities(
         struct strbuf *out, const struct map *m, const struct map_level *lvl)
 {
-    static const char *join_names[]   = { "miter", "bevel", "round" };
-    static const char *end_names[]    = { "none", "fade", "triangle" };
-    static const char *taper_names[]  = { "len", "last_seg" };
-    static const char *plight_names[] = { "closed", "open", "window" };
-    static const char *wlight_names[] = { "opaque", "translucent", "none" };
-    static const char *wh_names[]     = { "infinite", "layer" };
+    static const char *const plight_names[] = { "closed", "open", "window" };
 
     locus_cleanup(mesh_free) struct mesh mesh = {0};
     locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
@@ -214,23 +223,10 @@ static void chrome_debug_dump_entities(
         const struct map_path *p = &lvl->paths.v[i];
         double pw = map_path_width(p);
         double tl = map_asset_tile_len(&p->style.asset, pw, p->style.scale);
-        rgba_fmt_hex(p->style.tint, &hex);
-        strbuf_fmt(out,
-                "path id=0x%llx layer=0x%llx scale=%.3f w=%.4f tile_len=%.4f ml=%.2f "
-                "flip=%d join=%s tint=%s "
-                "start=(%s,%s,%.2f) end=(%s,%s,%.2f) asset=\"%s\" (%ux%u)\n",
+        strbuf_fmt(out, "path id=0x%llx layer=0x%llx scale=%.3f w=%.4f tile_len=%.4f",
                 (unsigned long long) p->id, (unsigned long long) p->layer_id,
-                p->style.scale, pw, tl, p->style.miter_limit,
-                (int) p->style.flip,
-                join_names[p->style.join <= path_join_round ? p->style.join : 0],
-                strbuf_cstr(&hex),
-                end_names[p->style.ends.start.style <= path_end_triangle ? p->style.ends.start.style : 0],
-                taper_names[p->style.ends.start.mode <= path_taper_last_seg ? p->style.ends.start.mode : 0],
-                p->style.ends.start.len,
-                end_names[p->style.ends.end.style <= path_end_triangle ? p->style.ends.end.style : 0],
-                taper_names[p->style.ends.end.mode <= path_taper_last_seg ? p->style.ends.end.mode : 0],
-                p->style.ends.end.len,
-                strbuf_cstr(&p->style.asset.uri), p->style.asset.w, p->style.asset.h);
+                p->style.scale, pw, tl);
+        chrome_debug_dump_path_style(out, &p->style, &hex);
         chrome_debug_dump_curve(out, &p->curve);
         mesh_clear(&mesh);
         if (map_path_build_mesh(p, 0.02, &mesh, nullptr))
@@ -241,21 +237,10 @@ static void chrome_debug_dump_entities(
         const struct map_wall *w = &lvl->walls.v[i];
         double wt = map_wall_thickness(w);
         double tl = map_asset_tile_len(&w->style.asset, wt, w->style.scale);
-        rgba_fmt_hex(w->style.tint, &hex);
-        strbuf_fmt(out,
-                "wall id=0x%llx layer=0x%llx scale=%.3f thick=%.4f tile_len=%.4f ml=%.2f "
-                "flip=%d caps=%d join=%s height=%s light=%s tint=%s "
-                "asset=\"%s\" (%ux%u) end_cap=\"%s\" (%ux%u)\n",
+        strbuf_fmt(out, "wall id=0x%llx layer=0x%llx scale=%.3f thick=%.4f tile_len=%.4f",
                 (unsigned long long) w->id, (unsigned long long) w->layer_id,
-                w->style.scale, wt, tl, w->style.miter_limit,
-                (int) w->style.flip, (int) w->style.end_cap.enabled,
-                join_names[w->style.join <= path_join_round ? w->style.join : 0],
-                wh_names[w->style.light.height <= map_wall_height_layer ? w->style.light.height : 0],
-                wlight_names[w->style.light.mode <= map_wall_light_none ? w->style.light.mode : 0],
-                strbuf_cstr(&hex),
-                strbuf_cstr(&w->style.asset.uri), w->style.asset.w, w->style.asset.h,
-                strbuf_cstr(&w->style.end_cap.asset.uri),
-                w->style.end_cap.asset.w, w->style.end_cap.asset.h);
+                w->style.scale, wt, tl);
+        chrome_debug_dump_wall_style(out, &w->style, &hex);
         chrome_debug_dump_curve(out, &w->curve);
 
         arr_clear(&hosted);

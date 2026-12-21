@@ -157,15 +157,7 @@ static void editor_curve_render_centerline(
             for (size_t i = 0; i < area->rings.len; ++i) {
                 const struct map_area_ring *ring = &area->rings.v[i];
                 if (ring->id == ce->ring_id) continue;
-                const struct map_area_ring_geom *rg = nullptr;
-                if (geom) {
-                    for (size_t gi = 0; gi < geom->rings.len; ++gi) {
-                        if (geom->rings.v[gi].ring_id == ring->id) {
-                            rg = &geom->rings.v[gi];
-                            break;
-                        }
-                    }
-                }
+                const struct map_area_ring_geom *rg = map_area_geom_find_ring(geom, ring->id);
                 if (rg) {
                     editor_curve_draw_ring_outline(base, &rg->flat, sib_col, 1.2f, ppc);
                 }
@@ -177,17 +169,12 @@ static void editor_curve_render_centerline(
             }
         }
 
-        if (geom) {
-            for (size_t gi = 0; gi < geom->rings.len; ++gi) {
-                if (geom->rings.v[gi].ring_id == ce->ring_id) {
-                    const struct map_area_ring_geom *rg = &geom->rings.v[gi];
-                    if (rg->flat.edge.seg.len == ce->flat.edge.seg.len)
-                        diag = &rg->flat;
-                    cross_hits = rg->cross_hits.v;
-                    cross_len = rg->cross_hits.len;
-                    break;
-                }
-            }
+        const struct map_area_ring_geom *rg = map_area_geom_find_ring(geom, ce->ring_id);
+        if (rg) {
+            if (rg->flat.edge.seg.len == ce->flat.edge.seg.len)
+                diag = &rg->flat;
+            cross_hits = rg->cross_hits.v;
+            cross_len = rg->cross_hits.len;
         }
     }
     else if (ce->mode == editor_curve_edit && ce->entity_id != map_id_nil) {

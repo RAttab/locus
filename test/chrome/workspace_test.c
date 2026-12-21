@@ -356,13 +356,52 @@ static void t_workspace_status_hints_centered_and_icons(void)
     engine_step();
     expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
 
+    // 1c. area_pick suppresses curve_edit and renders exclusive centered hint (no draw/pan hints leaking).
+    struct map *m = session_map();
+    struct map_level *lvl = m ? map_active_level(m) : nullptr;
+    require_not_null(lvl);
+    struct map_area a = map_area_default();
+    struct map_curve rc = {0};
+    require(map_area_shape_rect(make_pt(1.0, 1.0), make_pt(4.0, 4.0), &rc));
+    require(expect_ne(map_area_add_ring(&a, &rc), map_area_ring_nil));
+    map_curve_free(&rc);
+    map_id aid = session_add_area(lvl->id, &a);
+    map_area_free(&a);
+    require(expect_ne(aid, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    require(expect_ne(session_add_area_op(aid, lvl->active_layer, &fop), map_id_nil));
+    map_area_op_free(&fop);
+
+    chrome_workspace_set_tool(session_tool_area, false);
+    session_select_set(&aid, 1);
+    engine_step();
+    chrome_workspace_set_curve_edit(true);
+    chrome_workspace_set_area_pick(true);
+    engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_area_pick));
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+    locus_cleanup(image_free) struct image img_ap = engine_capture();
+    require(!image_is_nil(img_ap));
+    workspace_scan_status_center(&img_ap, center, &min_x, &max_x, &bright, &muted, &amber);
+    expect_lt(min_x, max_x);
+    left_pad = min_x - center.x;
+    right_pad = (center.x + center.w - 1) - max_x;
+    expect_le(labs(left_pad - right_pad), 6);
+    expect_lt(max_x - min_x, 300);
+    expect_gt(bright, 20U);
+    expect_gt(muted, 20U);
+    expect_eq(amber, 0U);
+    chrome_workspace_set_area_pick(false);
+    engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
+
     // 2. Live-audition picking renders centered warm-amber shortcut badges & white action text.
     chrome_test_press_key('y', ev_mods_nil);
     engine_step();
     chrome_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
     engine_step();
     expect(ui_scope_is_active(chrome_scope_editor_pick));
-    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
     center = chrome_elem_rect(chrome_view_status, str_lit("center"));
 
     locus_cleanup(image_free) struct image img_pick = engine_capture();
@@ -708,12 +747,21 @@ static void t_workspace_area_pick_and_op_pick(void)
     require(expect_ne(fop_id, map_id_nil));
     require(expect_ne(sop_id, map_id_nil));
 
-    // 1. area_pick scope pushes below editor.pick and clears on tool/level/view change.
+    // 1. area_pick scope pushes below editor.pick, suppresses curve_edit, and emits exclusive hint.
     chrome_workspace_set_tool(session_tool_area, false);
     expect(!chrome_workspace_area_pick());
+    chrome_workspace_set_curve_edit(true);
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
     chrome_workspace_set_area_pick(true);
     expect(chrome_workspace_area_pick());
     expect(ui_scope_is_active(chrome_scope_editor_area_pick));
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+
+    // Failed begin_area_op_pick / scatter_palette_pick never clobbers an active area_pick.
+    expect(!chrome_workspace_begin_area_op_pick(map_id_nil, asset_kind_floor));
+    expect(chrome_workspace_area_pick());
+    expect(!chrome_workspace_begin_scatter_palette_pick(map_id_nil));
+    expect(chrome_workspace_area_pick());
 
     // Beginning area_op pick cancels active area_pick, opens Assets, and pushes editor.pick.
     expect(chrome_workspace_begin_area_op_pick(fop_id, asset_kind_floor));
@@ -723,6 +771,8 @@ static void t_workspace_area_pick_and_op_pick(void)
     expect(ui_scope_is_active(chrome_scope_editor_pick));
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
     session_pick_cancel();
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
+    chrome_workspace_set_curve_edit(false);
 
     chrome_workspace_set_area_pick(true);
     expect(chrome_workspace_begin_scatter_palette_pick(sop_id));

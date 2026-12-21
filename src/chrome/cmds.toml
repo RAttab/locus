@@ -123,6 +123,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "area.bool_subtract"  = { label = "Subtract",           kind = "toggle", icon = "bool_subtract",  shortcut = "3" }
 "area.bool_intersect" = { label = "Intersect",          kind = "toggle", icon = "bool_intersect", shortcut = "4" }
 "area.auto_smooth"    = { label = "Toggle Auto-Smooth", kind = "toggle", icon = "curve",          shortcut = "S" }
+"area.cancel"         = { label = "Cancel / Deselect",  icon = "close",  shortcut = "Escape" }
 "area.hint_draw"      = { label = "Draw Area",          kind = "hint",   icon = "polygon",        hint = "{mouse_left} / {mouse_left:Drag}: Draw · {key_shift}: Snap" }
 "area.hint_bool"      = { label = "Boolean Ops",        kind = "hint",   icon = "bool_union",     hint = "Alt+{mouse_left:Drag}: Subtract · Esc: Deselect · {mouse_wheel}: Zoom" }
 

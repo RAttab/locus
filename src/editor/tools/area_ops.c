@@ -37,8 +37,12 @@ static double area_rad_to_deg(double rad)
 {
     double deg = fmod(rad * (180.0 / M_PI), 360.0);
     if (deg < 0.0) deg += 360.0;
-    if (deg >= 360.0 && rad < 2.0 * M_PI - 1e-9) deg = 0.0;
     return locus_bound(deg, 0.0, 360.0);
+}
+
+static double area_rot_to_deg(double rad)
+{
+    return locus_bound(rad * (180.0 / M_PI), 0.0, 360.0);
 }
 
 static double area_deg_to_rad(double deg)
@@ -65,17 +69,6 @@ static void area_ops_clear_palette(struct area_tool *at)
     }
     area_free_pal_rows(&at->pal_rows);
     strbuf_clear(&at->pal_sig);
-}
-
-static struct str area_ops_asset_name(struct assets_db *db, const struct map_asset_ref *ref)
-{
-    if (!ref || strbuf_empty(&ref->uri)) return str_lit("Asset");
-    struct str uri = strbuf_str(&ref->uri);
-    asset_id aid = ref->asset_id ? ref->asset_id : assets_uri_id(uri);
-    struct assets_info info = {0};
-    if (db && aid && assets_db_info(db, aid, &info) && info.name.len)
-        return info.name;
-    return editor_uri_basename(uri);
 }
 
 static void area_ops_sync_palette(
@@ -129,8 +122,10 @@ static void area_ops_sync_palette(
             snprintf(r->id_weight, sizeof(r->id_weight), "pal_weight_%zu", i);
             snprintf(r->id_del, sizeof(r->id_del), "pal_del_%zu", i);
 
+            struct str label = strbuf_empty(&se->asset.uri)
+                ? str_lit("Asset") : editor_resolve_asset_label(db, &se->asset, nullptr);
             r->name = ui_label(
-                    .str = area_ui_str_copy(area_ops_asset_name(db, &se->asset)),
+                    .str = area_ui_str_copy(label),
                     .icon = icon_stamp,
                     .variant = ui_label_small);
             r->weight = ui_slider(
@@ -185,7 +180,7 @@ static void area_ops_sync_floor(
     ui_checkbox_set_checked(&at->ui.floor.border, op->floor.border.enabled);
     bool has_border = !strbuf_empty(&bref->uri);
     if (has_border) {
-        struct str bname = area_ops_asset_name(session_assets_db(), bref);
+        struct str bname = editor_resolve_asset_label(session_assets_db(), bref, nullptr);
         strbuf_set(ui_set(&at->ui.floor.border_name), bname);
         at->ui.floor.border_name.s = &ui_st.label.small;
     }
@@ -199,7 +194,7 @@ static void area_ops_sync_floor(
     ui_widget_disabled(&at->ui.floor.border_scale, !unlocked || !show_bctrls);
     ui_widget_disabled(&at->ui.floor.border_flip, !unlocked || !show_bctrls);
     ui_slider_set(&at->ui.floor.border_scale, locus_bound(op->floor.border.scale, 0.1, 8.0));
-    ui_button_set_checked(&at->ui.floor.border_flip, op->floor.border.flip);
+    ui_checkbox_set_checked(&at->ui.floor.border_flip, op->floor.border.flip);
 }
 
 static void area_ops_sync_wall(
@@ -267,26 +262,26 @@ static void area_ops_sync_scatter(
     ui_widget_disabled(&at->ui.scatter.reroll, !unlocked);
     ui_widget_disabled(&at->ui.scatter.density, !unlocked);
     ui_widget_disabled(&at->ui.scatter.spread, !unlocked);
-    ui_widget_disabled(&at->ui.scatter.scale_min, !unlocked);
-    ui_widget_disabled(&at->ui.scatter.scale_max, !unlocked);
-    ui_widget_disabled(&at->ui.scatter.rot_min, !unlocked);
-    ui_widget_disabled(&at->ui.scatter.rot_max, !unlocked);
-    ui_widget_disabled(&at->ui.scatter.flip_h, !unlocked);
-    ui_widget_disabled(&at->ui.scatter.flip_v, !unlocked);
+    ui_widget_disabled(&at->ui.scatter.scale.min, !unlocked);
+    ui_widget_disabled(&at->ui.scatter.scale.max, !unlocked);
+    ui_widget_disabled(&at->ui.scatter.rot.min, !unlocked);
+    ui_widget_disabled(&at->ui.scatter.rot.max, !unlocked);
+    ui_widget_disabled(&at->ui.scatter.flip.h, !unlocked);
+    ui_widget_disabled(&at->ui.scatter.flip.v, !unlocked);
     ui_widget_disabled(&at->ui.scatter.tint, !unlocked);
     ui_widget_disabled(&at->ui.scatter.margin, !unlocked);
 
     ui_slider_set(&at->ui.scatter.density,
             locus_bound(op->scatter.density, map_area_scatter_min_density, map_area_scatter_max_density));
     ui_slider_set(&at->ui.scatter.spread, locus_bound(op->scatter.spread, 0.0, 1.0));
-    ui_slider_set(&at->ui.scatter.scale_min, locus_bound(op->scatter.scale.min, 0.1, 8.0));
-    ui_slider_set(&at->ui.scatter.scale_max, locus_bound(op->scatter.scale.max, 0.1, 8.0));
-    if (!ui_capture_is(&at->ui.scatter.rot_min.w))
-        ui_slider_set(&at->ui.scatter.rot_min, area_rad_to_deg(op->scatter.rot.min));
-    if (!ui_capture_is(&at->ui.scatter.rot_max.w))
-        ui_slider_set(&at->ui.scatter.rot_max, area_rad_to_deg(op->scatter.rot.max));
-    ui_checkbox_set_checked(&at->ui.scatter.flip_h, op->scatter.flip.h);
-    ui_checkbox_set_checked(&at->ui.scatter.flip_v, op->scatter.flip.v);
+    ui_slider_set(&at->ui.scatter.scale.min, locus_bound(op->scatter.scale.min, 0.1, 8.0));
+    ui_slider_set(&at->ui.scatter.scale.max, locus_bound(op->scatter.scale.max, 0.1, 8.0));
+    if (!ui_capture_is(&at->ui.scatter.rot.min.w))
+        ui_slider_set(&at->ui.scatter.rot.min, area_rot_to_deg(op->scatter.rot.min));
+    if (!ui_capture_is(&at->ui.scatter.rot.max.w))
+        ui_slider_set(&at->ui.scatter.rot.max, area_rot_to_deg(op->scatter.rot.max));
+    ui_checkbox_set_checked(&at->ui.scatter.flip.h, op->scatter.flip.h);
+    ui_checkbox_set_checked(&at->ui.scatter.flip.v, op->scatter.flip.v);
     if (!ui_color_is_open(&at->ui.scatter.tint))
         ui_color_set(&at->ui.scatter.tint, op->scatter.tint);
     ui_slider_set(&at->ui.scatter.margin, locus_bound(op->scatter.margin, -2.0, 2.0));
@@ -307,7 +302,10 @@ static void area_ops_sync(
         ui_node_visible(&at->layout, at->nodes.path, false);
         ui_node_visible(&at->layout, at->nodes.scatter, false);
         area_ops_clear_palette(at);
-        at->foc_seed_op = map_id_nil;
+        if (at->foc_seed_op) {
+            ui_widget_deactivate(&at->ui.scatter.seed.w);
+            at->foc_seed_op = map_id_nil;
+        }
         return;
     }
 
@@ -398,8 +396,8 @@ static void area_ops_floor_event(
     }
     if (bsev & ui_slider_ev_done) session_coalesce_break();
 
-    if (ui_button_event(&at->ui.floor.border_flip)) {
-        next->floor.border.flip = !op->floor.border.flip;
+    if (ui_checkbox_event(&at->ui.floor.border_flip)) {
+        next->floor.border.flip = ui_checkbox_checked(&at->ui.floor.border_flip);
         (void) session_set_area_op_props(op->id, next, str_lit("Flip Floor Border"), 0);
     }
 }
@@ -541,48 +539,46 @@ static void area_ops_scatter_event(
         (void) session_set_area_op_props(op->id, next, str_lit("Reroll Scatter Seed"), 0);
     }
 
-    struct { struct ui_slider *sl; double *dst; double *other; bool is_min; uint64_t ckey; const char *lbl; } sliders[] = {
-        { &at->ui.scatter.density,   &next->scatter.density,   nullptr,                 false, area_op_ckey_sdens,   "Edit Scatter Density"   },
-        { &at->ui.scatter.spread,    &next->scatter.spread,    nullptr,                 false, area_op_ckey_sspread, "Edit Scatter Spread"    },
-        { &at->ui.scatter.scale_min, &next->scatter.scale.min, &next->scatter.scale.max, true, area_op_ckey_ssmin,   "Edit Scatter Scale"     },
-        { &at->ui.scatter.scale_max, &next->scatter.scale.max, &next->scatter.scale.min, false, area_op_ckey_ssmax,  "Edit Scatter Scale"     },
-        { &at->ui.scatter.margin,    &next->scatter.margin,    nullptr,                 false, area_op_ckey_smargin, "Edit Scatter Margin"    },
+    struct
+    {
+        struct ui_slider *sl;
+        double *dst;
+        double *other;
+        bool is_min;
+        bool is_deg;
+        uint64_t ckey;
+        const char *lbl;
+    } sliders[] = {
+        { &at->ui.scatter.density,   &next->scatter.density,   nullptr,                 false, false, area_op_ckey_sdens,   "Edit Scatter Density"  },
+        { &at->ui.scatter.spread,    &next->scatter.spread,    nullptr,                 false, false, area_op_ckey_sspread, "Edit Scatter Spread"   },
+        { &at->ui.scatter.scale.min, &next->scatter.scale.min, &next->scatter.scale.max, true,  false, area_op_ckey_ssmin,   "Edit Scatter Scale"    },
+        { &at->ui.scatter.scale.max, &next->scatter.scale.max, &next->scatter.scale.min, false, false, area_op_ckey_ssmax,   "Edit Scatter Scale"    },
+        { &at->ui.scatter.rot.min,   &next->scatter.rot.min,   &next->scatter.rot.max,   true,  true,  area_op_ckey_srmin,   "Edit Scatter Rotation" },
+        { &at->ui.scatter.rot.max,   &next->scatter.rot.max,   &next->scatter.rot.min,   false, true,  area_op_ckey_srmax,   "Edit Scatter Rotation" },
+        { &at->ui.scatter.margin,    &next->scatter.margin,    nullptr,                 false, false, area_op_ckey_smargin, "Edit Scatter Margin"   },
     };
     for (size_t i = 0; i < array_len(sliders); ++i) {
         enum ui_slider_ev ev = ui_slider_poll(sliders[i].sl);
         if (ev & ui_slider_ev_changed) {
-            *sliders[i].dst = ui_slider_value(sliders[i].sl);
+            double val = ui_slider_value(sliders[i].sl);
+            *sliders[i].dst = sliders[i].is_deg ? area_deg_to_rad(val) : val;
             if (sliders[i].other) {
-                if (sliders[i].is_min && *sliders[i].other < *sliders[i].dst) *sliders[i].other = *sliders[i].dst;
-                if (!sliders[i].is_min && *sliders[i].other > *sliders[i].dst) *sliders[i].other = *sliders[i].dst;
+                if (sliders[i].is_min && *sliders[i].other < *sliders[i].dst)
+                    *sliders[i].other = *sliders[i].dst;
+                if (!sliders[i].is_min && *sliders[i].other > *sliders[i].dst)
+                    *sliders[i].other = *sliders[i].dst;
             }
             (void) session_set_area_op_props(op->id, next, make_str_cstr(sliders[i].lbl), sliders[i].ckey);
         }
         if (ev & ui_slider_ev_done) session_coalesce_break();
     }
 
-    enum ui_slider_ev rmin_ev = ui_slider_poll(&at->ui.scatter.rot_min);
-    if (rmin_ev & ui_slider_ev_changed) {
-        next->scatter.rot.min = area_deg_to_rad(ui_slider_value(&at->ui.scatter.rot_min));
-        if (next->scatter.rot.max < next->scatter.rot.min) next->scatter.rot.max = next->scatter.rot.min;
-        (void) session_set_area_op_props(op->id, next, str_lit("Edit Scatter Rotation"), area_op_ckey_srmin);
-    }
-    if (rmin_ev & ui_slider_ev_done) session_coalesce_break();
-
-    enum ui_slider_ev rmax_ev = ui_slider_poll(&at->ui.scatter.rot_max);
-    if (rmax_ev & ui_slider_ev_changed) {
-        next->scatter.rot.max = area_deg_to_rad(ui_slider_value(&at->ui.scatter.rot_max));
-        if (next->scatter.rot.min > next->scatter.rot.max) next->scatter.rot.min = next->scatter.rot.max;
-        (void) session_set_area_op_props(op->id, next, str_lit("Edit Scatter Rotation"), area_op_ckey_srmax);
-    }
-    if (rmax_ev & ui_slider_ev_done) session_coalesce_break();
-
-    if (ui_checkbox_event(&at->ui.scatter.flip_h)) {
-        next->scatter.flip.h = ui_checkbox_checked(&at->ui.scatter.flip_h);
+    if (ui_checkbox_event(&at->ui.scatter.flip.h)) {
+        next->scatter.flip.h = ui_checkbox_checked(&at->ui.scatter.flip.h);
         (void) session_set_area_op_props(op->id, next, str_lit("Toggle Scatter Flip H"), 0);
     }
-    if (ui_checkbox_event(&at->ui.scatter.flip_v)) {
-        next->scatter.flip.v = ui_checkbox_checked(&at->ui.scatter.flip_v);
+    if (ui_checkbox_event(&at->ui.scatter.flip.v)) {
+        next->scatter.flip.v = ui_checkbox_checked(&at->ui.scatter.flip.v);
         (void) session_set_area_op_props(op->id, next, str_lit("Toggle Scatter Flip V"), 0);
     }
 

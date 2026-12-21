@@ -49,14 +49,16 @@ reused across multiple layers without redrawing:
   editing on the perimeter.
 - **Live parametric extrusions**: Each Area owns an ordered list of live
   operations that update in real time whenever the Area is reshaped:
-  - **Surface → Extrude Floor**: Fills all or Shift+clicked non-hole sub-regions
-    onto a target layer (`floor` assets; scale, rotation, tint).
+  - **Surface → Extrude Floor**: Fills all or `[All | Pick]`-targeted
+    (`editor.area_pick`) non-hole islands onto a target layer (`floor` assets;
+    scale, rotation, tint, and auto-linked border).
   - **Surface → Scatter Objects**: Distributes a multi-asset palette onto a
-    target layer (`object` assets) using a deterministic PRNG seed with density,
-    spread, scale/rotation jitter, and perimeter-overlap controls.
-  - **Perimeter → Extrude Walls / Paths**: Strokes all or Shift+clicked
-    outer/hole rings onto a target layer using the standard Wall or Path
-    settings.
+    target layer (`object` assets) over all or `[All | Pick]`-targeted islands
+    using a deterministic PRNG seed with density, spread, scale/rotation
+    jitter, and perimeter-overlap controls.
+  - **Perimeter → Extrude Walls / Paths**: Strokes all or `[All | Pick]`-targeted
+    (`editor.area_pick`) outer/hole rings onto a target layer using the standard
+    Wall or Path settings.
 - **Interior / Roofed flag**: Optional toggle feeding `engine/light`'s
   `roof_mask` so interior areas automatically block sunlight and switch from
   outdoor to indoor ambient lighting.
@@ -192,6 +194,6 @@ workspace state hub, topic notifications, camera/pick/preset management),
 profiles, `new_map`/`prefs` modals with `Highlight Tint` & VRAM cache cap,
 `showcase`, `light` sandbox), and `editor` (map canvas, shared left tool-options
 & reused Inspector drawer, shared direct curve handle draw/edit, and working
-`Select`, `Path`, `Wall`, and `Portal` tools). Next stages implement parametric
-areas, terrain brush, props/text, level lighting, persistence, and print export
+`Select`, `Area`, `Path`, `Wall`, and `Portal` tools). Next stages implement
+terrain brush, props/text, level lighting, persistence, and print export
 (see [`docs/todo.md`](todo.md)).

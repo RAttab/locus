@@ -175,10 +175,14 @@ static void editor_view_sync(void *state, uint32_t dirty)
     struct editor *ed = state;
     if (dirty & session_topic_tool)
         editor_sync_active_tool(ed);
-    if (dirty & session_topic_levels)
+    if (dirty & session_topic_levels) {
         editor_cancel_drags(ed);
-    if (ed->active_tool != session_tool_select &&
-        (dirty & (session_topic_tool | session_topic_assets | session_topic_selection)))
+        editor_set_curve_edit_entity(map_id_nil);
+    }
+    uint32_t fwd = session_topic_tool | session_topic_assets | session_topic_selection;
+    if (chrome_slot(chrome_slot_left) != chrome_view_tool)
+        fwd |= session_topic_levels | session_topic_layers;
+    if (ed->active_tool != session_tool_select && (dirty & fwd))
     {
         struct editor_tool_slot *slot = editor_active_slot(ed);
         if (slot->ops && slot->ops->sync) {
@@ -408,7 +412,7 @@ bool editor_any_unlocked(const struct map *m, const map_id *ids, size_t len)
     return false;
 }
 
-static struct str editor_resolve_asset_label(
+struct str editor_resolve_asset_label(
         struct assets_db *db, const struct map_asset_ref *ref, asset_id *out_aid)
 {
     struct str uri = strbuf_str(&ref->uri);
@@ -620,41 +624,6 @@ bool editor_poll_tool_asset(
     if (opt_wall_end && !session_resolve_wall_end(sel, opt_wall_end))
         map_asset_ref_clear(opt_wall_end);
     return true;
-}
-
-bool editor_resolve_portal_host(
-        const struct map *m,
-        const struct map_portal *ptl,
-        struct map_wall *out_tmp,
-        const struct map_wall **out_host)
-{
-    assert(out_tmp && out_host);
-    *out_host = nullptr;
-    if (!m || !ptl || ptl->host.id == map_id_nil) return false;
-
-    enum map_kind hk = map_id_kind(ptl->host.id);
-    if (hk == map_kind_wall) {
-        const struct map_wall *w = map_wall_get_c(m, ptl->host.id);
-        if (!w) return false;
-        *out_host = w;
-        return true;
-    }
-    if (hk == map_kind_area_op) {
-        const struct map_area *area = nullptr;
-        const struct map_area_op *op = map_area_op_get_c(m, ptl->host.id, &area);
-        if (!op || !area || op->kind != map_area_op_wall) return false;
-        const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
-        if (!ring) return false;
-        *out_tmp = (struct map_wall) {
-            .id = op->id,
-            .layer_id = op->layer_id,
-            .curve = ring->curve,
-            .style = op->wall,
-        };
-        *out_host = out_tmp;
-        return true;
-    }
-    return false;
 }
 
 struct editor_wall_snap_ctx
