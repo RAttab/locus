@@ -76,6 +76,7 @@ struct map_level
     map_path_arr paths;
     map_wall_arr walls;
     map_portal_arr portals;
+    map_area_arr areas;
 };
 typedef arr(struct map_level) map_level_arr;
 
@@ -185,6 +186,7 @@ void map_layer_free(struct map_layer *);
 // -----------------------------------------------------------------------------
 
 [[nodiscard]] enum map_kind map_entity_kind(const struct map *, map_id id);
+[[nodiscard]] map_id map_entity_level_id(const struct map *, map_id id);
 [[nodiscard]] map_id map_entity_layer_id(const struct map *, map_id id);
 [[nodiscard]] bool map_entity_valid(const struct map *, map_id id);
 
@@ -223,6 +225,38 @@ void map_wall_portals_collect(
 void map_level_extract_lights(
         const struct map_level *, bool printable_only, double tol,
         map_light_wall_arr *out);
+
+
+// -----------------------------------------------------------------------------
+// areas & live extrusions
+// -----------------------------------------------------------------------------
+
+[[nodiscard]] map_id map_level_find_layer_by_name(
+        const struct map_level *, struct str name, map_id fallback_id);
+
+[[nodiscard]] struct map_area *map_area_get(struct map *, map_id id);
+[[nodiscard]] const struct map_area *map_area_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_area_op *map_area_op_get(
+        struct map *, map_id id, struct map_area **out_area);
+[[nodiscard]] const struct map_area_op *map_area_op_get_c(
+        const struct map *, map_id id, const struct map_area **out_area);
+
+[[nodiscard]] map_id map_add_area(
+        struct map *, map_id level_id, const struct map_area *src);
+[[nodiscard]] bool map_restore_area(
+        struct map *, map_id level_id, const struct map_area *src);
+[[nodiscard]] map_id map_add_area_op(
+        struct map *, map_id area_id, map_id layer_id, const struct map_area_op *src);
+[[nodiscard]] bool map_restore_area_op(
+        struct map *, map_id area_id, const struct map_area_op *src);
+[[nodiscard]] bool map_del_area_op(struct map *, map_id op_id);
+[[nodiscard]] bool map_area_op_move(struct map *, map_id op_id, size_t to_ix);
+
+void map_host_portals_collect(
+        const struct map *, map_id host_id, uint32_t ring_id,
+        map_portal_ref_arr *out);
+void map_area_portals_collect(
+        const struct map *, map_id area_id, map_portal_ref_arr *out);
 
 
 // -----------------------------------------------------------------------------

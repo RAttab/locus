@@ -20,13 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Areas — Abstract Multi-Ring Areas & Live Extrusions
 
-- **`[neon]` Area domain model, shapes, booleans, extruders & scatter (`map`)**:
-  - Implement `src/map/area.{h,c}`, `area_shapes.c`, `area_bool.c`,
-    `area_extrude.c` (Floor + linked `asset_link_material` border, Wall + portal
-    split/caps/lights, Path, `Detach / Bake`), `area_scatter.c` (origin-anchored
-    spatial hash), `map_areas.c`, and hooks in `map.c`/`map_entities.c`/
-    `map_resize.c`, with `test/map/area_test.c` + `map_area_fuzz` & mutation
-    verification.
 - **`[neon]` Session undo commands & live-audition pick modes (`session`, `panels/assets`)**:
   - Implement `src/session/areas.c`, generalize link lookup for
     `session_resolve_floor_border()`, extend `session/assets.c`

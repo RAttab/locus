@@ -40,6 +40,15 @@ static uint64_t map_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
     return ((uint64_t) lvl_ix << 32) | ((uint64_t) layer_ix + 1ULL);
 }
 
+static_assert(map_max_levels <= (1U << 12));
+static uint64_t map_pack_area_op_ix(size_t lvl_ix, size_t area_ix, size_t op_ix)
+{
+    assert(lvl_ix < map_max_levels);
+    assert(area_ix <= UINT32_MAX);
+    assert(op_ix < (1ULL << 20));
+    return ((uint64_t) lvl_ix << 52) | ((uint64_t) area_ix << 20) | (uint64_t) op_ix;
+}
+
 static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind);
 static bool map_valid_layer_fields(
         const struct map *m, const struct map_layer *layer, uint32_t *slot_mask);
@@ -86,6 +95,9 @@ void map_level_free(struct map_level *lvl)
     for (size_t i = 0; i < lvl->portals.len; ++i)
         map_portal_free(&lvl->portals.v[i]);
     arr_free(&lvl->portals);
+    for (size_t i = 0; i < lvl->areas.len; ++i)
+        map_area_free(&lvl->areas.v[i]);
+    arr_free(&lvl->areas);
     for (size_t i = 0; i < lvl->layers.len; ++i)
         map_layer_free(&lvl->layers.v[i]);
     arr_free(&lvl->layers);

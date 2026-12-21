@@ -15,7 +15,43 @@ static uint64_t map_pack_entity_ix(size_t lvl_ix, size_t ent_ix)
 
 static bool map_is_entity_kind(enum map_kind kind)
 {
-    return kind == map_kind_path || kind == map_kind_wall || kind == map_kind_portal;
+    return kind == map_kind_path || kind == map_kind_wall ||
+        kind == map_kind_portal || kind == map_kind_area ||
+        kind == map_kind_area_op;
+}
+
+static bool map_del_area_entity(struct map *m, map_id area_id);
+static bool map_sync_area_spatial(struct map *m, map_id area_id);
+static bool map_sync_area_op_spatial(struct map *m, map_id op_id);
+static bool map_set_area_op_layer(struct map *m, map_id op_id, map_id new_layer_id);
+static bool map_validate_bvh_area_leaf(
+        const struct map_level *lvl, bvh_node leaf, map_id id, enum map_kind kind);
+static bool map_validate_level_areas(
+        const struct map *m, const struct map_level *lvl,
+        size_t lvl_ix, bool check_index,
+        struct htable *wall_op_map,
+        struct htable *seen_ids, struct htable *item_layers, size_t *out_ids);
+
+static bool map_lookup_area_op_ix(
+        const struct map *m, map_id id,
+        size_t *out_lvl_ix, size_t *out_area_ix, size_t *out_op_ix)
+{
+    if (!id || map_id_kind(id) != map_kind_area_op) return false;
+    struct htable_ret r = htable_get(&m->id_index, id);
+    if (!r.ok) return false;
+
+    size_t lvl_ix = (size_t) (r.value >> 52);
+    size_t area_ix = (size_t) ((r.value >> 20) & 0xFFFFFFFFULL);
+    size_t op_ix = (size_t) (r.value & ((1ULL << 20) - 1ULL));
+    assert(lvl_ix < m->levels.len);
+    assert(area_ix < m->levels.v[lvl_ix].areas.len);
+    assert(op_ix < m->levels.v[lvl_ix].areas.v[area_ix].ops.len);
+    assert(m->levels.v[lvl_ix].areas.v[area_ix].ops.v[op_ix].id == id);
+
+    *out_lvl_ix = lvl_ix;
+    *out_area_ix = area_ix;
+    *out_op_ix = op_ix;
+    return true;
 }
 
 static bool map_lookup_entity_ix(
@@ -44,6 +80,12 @@ static void map_reindex_entities(struct map *m, size_t lvl_ix)
         map_index_put(m, lvl->walls.v[i].id, map_pack_entity_ix(lvl_ix, i));
     for (size_t i = 0; i < lvl->portals.len; ++i)
         map_index_put(m, lvl->portals.v[i].id, map_pack_entity_ix(lvl_ix, i));
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        const struct map_area *a = &lvl->areas.v[i];
+        map_index_put(m, a->id, map_pack_entity_ix(lvl_ix, i));
+        for (size_t j = 0; j < a->ops.len; ++j)
+            map_index_put(m, a->ops.v[j].id, map_pack_area_op_ix(lvl_ix, i, j));
+    }
 }
 
 static void map_unindex_entities(struct map *m, const struct map_level *lvl)
@@ -54,6 +96,12 @@ static void map_unindex_entities(struct map *m, const struct map_level *lvl)
         (void) htable_del(&m->id_index, lvl->walls.v[i].id);
     for (size_t i = 0; i < lvl->portals.len; ++i)
         (void) htable_del(&m->id_index, lvl->portals.v[i].id);
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        const struct map_area *a = &lvl->areas.v[i];
+        (void) htable_del(&m->id_index, a->id);
+        for (size_t j = 0; j < a->ops.len; ++j)
+            (void) htable_del(&m->id_index, a->ops.v[j].id);
+    }
 }
 
 static void map_layer_remove_item(struct map_layer *layer, map_id id)
@@ -96,6 +144,18 @@ static void map_del_layer_entities(struct map *m, struct map_level *lvl, map_id 
             ++i;
         }
     }
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        struct map_area *a = &lvl->areas.v[i];
+        for (size_t j = 0; j < a->ops.len; ) {
+            if (a->ops.v[j].layer_id == layer_id) {
+                bool ok = map_del_area_op(m, a->ops.v[j].id);
+                assert(ok);
+            }
+            else {
+                ++j;
+            }
+        }
+    }
 }
 
 
@@ -116,6 +176,27 @@ bool map_entity_valid(const struct map *m, map_id id)
     return map_entity_kind(m, id) != map_kind_nil;
 }
 
+map_id map_entity_level_id(const struct map *m, map_id id)
+{
+    assert(m);
+    if (!id) return map_id_nil;
+    enum map_kind kind = map_id_kind(id);
+    if (kind == map_kind_level) return map_level_c(m, id) ? id : map_id_nil;
+    if (kind == map_kind_layer) {
+        const struct map_level *lvl = nullptr;
+        return map_layer_c(m, id, &lvl) ? lvl->id : map_id_nil;
+    }
+    if (!map_is_entity_kind(kind)) return map_id_nil;
+
+    struct htable_ret r = htable_get(&m->id_index, id);
+    if (!r.ok) return map_id_nil;
+    size_t lvl_ix = (kind == map_kind_area_op)
+        ? (size_t) (r.value >> 52)
+        : (size_t) u64_top(r.value);
+    assert(lvl_ix < m->levels.len);
+    return m->levels.v[lvl_ix].id;
+}
+
 map_id map_entity_layer_id(const struct map *m, map_id id)
 {
     assert(m);
@@ -132,6 +213,10 @@ map_id map_entity_layer_id(const struct map *m, map_id id)
     case map_kind_portal: {
         const struct map_portal *ptl = map_portal_get_c(m, id);
         return ptl ? ptl->layer_id : map_id_nil;
+    }
+    case map_kind_area_op: {
+        const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
+        return op ? op->layer_id : map_id_nil;
     }
     default: { return map_id_nil; }
     }
@@ -244,6 +329,16 @@ const struct map_asset_ref *map_entity_asset_c(const struct map *m, map_id id)
         const struct map_portal *ptl = map_portal_get_c(m, id);
         return ptl ? &ptl->asset : nullptr;
     }
+    case map_kind_area_op: {
+        const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
+        if (!op) return nullptr;
+        if (op->kind == map_area_op_floor) return &op->floor.asset;
+        if (op->kind == map_area_op_wall) return &op->wall.asset;
+        if (op->kind == map_area_op_path) return &op->path.asset;
+        if (op->kind == map_area_op_scatter && op->scatter.palette.len > 0)
+            return &op->scatter.palette.v[0].asset;
+        return nullptr;
+    }
     default: { return nullptr; }
     }
 }
@@ -309,25 +404,50 @@ map_id map_add_wall(struct map *m, map_id layer_id, const struct map_wall *src)
     return copy.id;
 }
 
+static bool map_resolve_portal_host(
+        const struct map *m, const struct map_portal *ptl,
+        struct map_wall *out_tmp, const struct map_wall **out_host)
+{
+    *out_host = nullptr;
+    if (ptl->host.id == map_id_nil) return true;
+
+    enum map_kind hk = map_id_kind(ptl->host.id);
+    if (hk == map_kind_wall) {
+        const struct map_wall *w = map_wall_get_c(m, ptl->host.id);
+        if (!w || ptl->host.seg_ix >= map_curve_seg_count(&w->curve)) return false;
+        *out_host = w;
+        return true;
+    }
+    if (hk == map_kind_area_op) {
+        const struct map_area *area = nullptr;
+        const struct map_area_op *op = map_area_op_get_c(m, ptl->host.id, &area);
+        if (!op || op->kind != map_area_op_wall) return false;
+        const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
+        if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve)) return false;
+        *out_tmp = (struct map_wall) {
+            .id = op->id,
+            .layer_id = op->layer_id,
+            .curve = ring->curve,
+            .style = op->wall,
+        };
+        *out_host = out_tmp;
+        return true;
+    }
+    return false;
+}
+
 map_id map_add_portal(struct map *m, map_id layer_id, const struct map_portal *src)
 {
     assert(m);
     if (!src || !map_portal_valid(src)) return map_id_nil;
 
     size_t lvl_ix = 0, layer_ix = 0;
+    struct map_wall host_tmp = {0};
     const struct map_wall *host = nullptr;
-    map_id eff_layer = layer_id;
+    if (!map_resolve_portal_host(m, src, &host_tmp, &host)) return map_id_nil;
 
-    if (src->host.id != map_id_nil) {
-        host = map_wall_get_c(m, src->host.id);
-        if (!host) return map_id_nil;
-        if (src->host.seg_ix >= map_curve_seg_count(&host->curve)) return map_id_nil;
-        eff_layer = host->layer_id;
-        if (!map_lookup_layer_ix(m, eff_layer, &lvl_ix, &layer_ix)) return map_id_nil;
-    }
-    else if (!map_lookup_layer_ix(m, eff_layer, &lvl_ix, &layer_ix)) {
-        return map_id_nil;
-    }
+    map_id eff_layer = host ? host->layer_id : layer_id;
+    if (!map_lookup_layer_ix(m, eff_layer, &lvl_ix, &layer_ix)) return map_id_nil;
 
     struct bbox bb = map_portal_bounds(src, host);
     if (!bbox_valid(bb)) return map_id_nil;
@@ -414,12 +534,10 @@ bool map_restore_portal(struct map *m, const struct map_portal *src)
     if (!map_portal_valid(src)) return false;
 
     size_t lvl_ix = 0, layer_ix = 0;
+    struct map_wall host_tmp = {0};
     const struct map_wall *host = nullptr;
-    if (src->host.id != map_id_nil) {
-        host = map_wall_get_c(m, src->host.id);
-        if (!host || src->layer_id != host->layer_id) return false;
-        if (src->host.seg_ix >= map_curve_seg_count(&host->curve)) return false;
-    }
+    if (!map_resolve_portal_host(m, src, &host_tmp, &host)) return false;
+    if (host && src->layer_id != host->layer_id) return false;
     if (!map_lookup_layer_ix(m, src->layer_id, &lvl_ix, &layer_ix)) return false;
 
     struct bbox bb = map_portal_bounds(src, host);
@@ -454,6 +572,8 @@ bool map_del_entity(struct map *m, map_id id)
     assert(m);
     enum map_kind kind = map_id_kind(id);
     if (!map_is_entity_kind(kind)) return false;
+    if (kind == map_kind_area) return map_del_area_entity(m, id);
+    if (kind == map_kind_area_op) return map_del_area_op(m, id);
 
     size_t lvl_ix = 0, ent_ix = 0;
     if (!map_lookup_entity_ix(m, id, kind, &lvl_ix, &ent_ix)) return false;
@@ -544,6 +664,8 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
     assert(m);
     enum map_kind kind = map_id_kind(id);
     if (!map_is_entity_kind(kind)) return false;
+    if (kind == map_kind_area) return map_sync_area_spatial(m, id);
+    if (kind == map_kind_area_op) return map_sync_area_op_spatial(m, id);
 
     size_t lvl_ix = 0, ent_ix = 0;
     if (!map_lookup_entity_ix(m, id, kind, &lvl_ix, &ent_ix)) return false;
@@ -559,7 +681,11 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
 
     if (kind == map_kind_portal) {
         struct map_portal *ptl = &lvl->portals.v[ent_ix];
-        const struct map_wall *host = ptl->host.id ? map_wall_get_c(m, ptl->host.id) : nullptr;
+        struct map_wall host_tmp = {0};
+        const struct map_wall *host = nullptr;
+        if (ptl->host.id != map_id_nil &&
+            !map_resolve_portal_host(m, ptl, &host_tmp, &host))
+            return false;
         struct bbox bb = map_portal_bounds(ptl, host);
         if (!bbox_valid(bb)) return false;
         (void) bvh_update(&lvl->spatial, ptl->spatial_node, bb);
@@ -585,7 +711,8 @@ bool map_entity_set_layer(struct map *m, map_id id, map_id new_layer_id)
 {
     assert(m);
     enum map_kind kind = map_id_kind(id);
-    if (!map_is_entity_kind(kind)) return false;
+    if (!map_is_entity_kind(kind) || kind == map_kind_area) return false;
+    if (kind == map_kind_area_op) return map_set_area_op_layer(m, id, new_layer_id);
 
     size_t lvl_ix = 0, ent_ix = 0;
     if (!map_lookup_entity_ix(m, id, kind, &lvl_ix, &ent_ix)) return false;
@@ -662,6 +789,24 @@ void map_level_extract_lights(
         map_wall_extract_lights(w, l->shadow_h, anchored.v, anchored.len, tol, out);
     }
 
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        const struct map_area *area = &lvl->areas.v[i];
+        for (size_t k = 0; k < area->ops.len; ++k) {
+            const struct map_area_op *op = &area->ops.v[k];
+            if (op->kind != map_area_op_wall) continue;
+            const struct map_layer *l = map_level_find_layer(lvl, op->layer_id);
+            if (!l || !l->visible || (printable_only && !l->printable)) continue;
+
+            arr_clear(&anchored);
+            for (size_t j = 0; j < lvl->portals.len; ++j) {
+                if (lvl->portals.v[j].host.id == op->id)
+                    arr_push(&anchored, &lvl->portals.v[j]);
+            }
+            map_area_wall_extract_lights(
+                    area, nullptr, op, l->shadow_h, anchored.v, anchored.len, tol, out);
+        }
+    }
+
     for (size_t i = 0; i < lvl->portals.len; ++i) {
         const struct map_portal *p = &lvl->portals.v[i];
         if (p->host.id != map_id_nil) continue;
@@ -717,6 +862,8 @@ static bool map_validate_bvh_leaf_entity(
         }
         return false;
     }
+    if (kind == map_kind_area || kind == map_kind_area_op)
+        return map_validate_bvh_area_leaf(lvl, leaf, id, kind);
     return true;
 }
 
@@ -752,6 +899,7 @@ static bool map_validate_level_portals(
         const struct map *m, const struct map_level *lvl,
         size_t lvl_ix, bool check_index,
         const struct htable *wall_map,
+        const struct htable *wall_op_map,
         struct htable *seen_ids, struct htable *item_layers, size_t *out_ids)
 {
     for (size_t i = 0; i < lvl->portals.len; ++i) {
@@ -770,11 +918,28 @@ static bool map_validate_level_portals(
             continue;
         }
 
-        struct htable_ret wr = htable_get(wall_map, ptl->host.id);
-        if (!wr.ok) return false;
-        const struct map_wall *host = &lvl->walls.v[wr.value];
-        if (ptl->layer_id != host->layer_id) return false;
-        if (ptl->host.seg_ix >= map_curve_seg_count(&host->curve)) return false;
+        enum map_kind hk = map_id_kind(ptl->host.id);
+        if (hk == map_kind_wall) {
+            struct htable_ret wr = htable_get(wall_map, ptl->host.id);
+            if (!wr.ok) return false;
+            const struct map_wall *host = &lvl->walls.v[wr.value];
+            if (ptl->layer_id != host->layer_id) return false;
+            if (ptl->host.seg_ix >= map_curve_seg_count(&host->curve)) return false;
+        }
+        else if (hk == map_kind_area_op) {
+            struct htable_ret wr = htable_get(wall_op_map, ptl->host.id);
+            if (!wr.ok) return false;
+            size_t area_ix = (size_t) u64_top(wr.value);
+            size_t op_ix = (size_t) u64_bot(wr.value);
+            const struct map_area *area = &lvl->areas.v[area_ix];
+            const struct map_area_op *op = &area->ops.v[op_ix];
+            if (ptl->layer_id != op->layer_id) return false;
+            const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
+            if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve)) return false;
+        }
+        else {
+            return false;
+        }
     }
     return true;
 }
@@ -783,7 +948,7 @@ static bool map_validate_level_entities(
         const struct map *m, const struct map_level *lvl,
         size_t lvl_ix, bool check_index, size_t *out_ids)
 {
-    if (!lvl->paths.len && !lvl->walls.len && !lvl->portals.len) {
+    if (!lvl->paths.len && !lvl->walls.len && !lvl->portals.len && !lvl->areas.len) {
         for (size_t j = 0; j < lvl->layers.len; ++j) {
             if (lvl->layers.v[j].items.len) return false;
         }
@@ -792,6 +957,7 @@ static bool map_validate_level_entities(
 
     locus_cleanup(htable_free) struct htable seen_ids = {0};
     locus_cleanup(htable_free) struct htable wall_map = {0};
+    locus_cleanup(htable_free) struct htable wall_op_map = {0};
     locus_cleanup(htable_free) struct htable item_layers = {0};
 
     if (!check_index) {
@@ -826,8 +992,12 @@ static bool map_validate_level_entities(
         if (!htable_put(&item_layers, w->id, w->layer_id).ok) return false;
     }
 
+    if (!map_validate_level_areas(
+            m, lvl, lvl_ix, check_index, &wall_op_map, &seen_ids, &item_layers, out_ids))
+        return false;
     if (!map_validate_level_portals(
-            m, lvl, lvl_ix, check_index, &wall_map, &seen_ids, &item_layers, out_ids))
+            m, lvl, lvl_ix, check_index, &wall_map, &wall_op_map,
+            &seen_ids, &item_layers, out_ids))
         return false;
     if (!map_validate_layer_items(lvl, &item_layers)) return false;
     return map_validate_level_bvh_leaves(lvl);
