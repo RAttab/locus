@@ -671,6 +671,80 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     chrome_test_end();
 }
 
+static void t_workspace_area_pick_and_op_pick(void)
+{
+    static struct chrome_ws_asset_fixture f = {0};
+    chrome_ws_test_begin();
+    chrome_ws_asset_fixture_reset(&f, false);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_area area = map_area_default();
+    struct map_curve ring = {0};
+    require(map_area_shape_rect(make_pt(2.0, 2.0), make_pt(6.0, 6.0), &ring));
+    require(expect_ne(map_area_add_ring(&area, &ring), map_area_ring_nil));
+    map_curve_free(&ring);
+    map_id aid = session_add_area(lvl->id, &area);
+    map_area_free(&area);
+    require(expect_ne(aid, map_id_nil));
+
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    map_id fop_id = session_add_area_op(aid, lvl->active_layer, &fop);
+    map_area_op_free(&fop);
+    struct map_area_op sop = map_area_op_default(map_area_op_scatter);
+    map_id sop_id = session_add_area_op(aid, lvl->active_layer, &sop);
+    map_area_op_free(&sop);
+    require(expect_ne(fop_id, map_id_nil));
+    require(expect_ne(sop_id, map_id_nil));
+
+    // 1. area_pick scope pushes below editor.pick and clears on tool/level/view change.
+    chrome_workspace_set_tool(session_tool_area, false);
+    expect(!chrome_workspace_area_pick());
+    chrome_workspace_set_area_pick(true);
+    expect(chrome_workspace_area_pick());
+    expect(ui_scope_is_active(chrome_scope_editor_area_pick));
+
+    // Beginning area_op pick cancels active area_pick, opens Assets, and pushes editor.pick.
+    expect(chrome_workspace_begin_area_op_pick(fop_id, asset_kind_floor));
+    expect(!chrome_workspace_area_pick());
+    expect(!ui_scope_is_active(chrome_scope_editor_area_pick));
+    expect(session_pick_active());
+    expect(ui_scope_is_active(chrome_scope_editor_pick));
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+    session_pick_cancel();
+
+    chrome_workspace_set_area_pick(true);
+    expect(chrome_workspace_begin_scatter_palette_pick(sop_id));
+    expect(!chrome_workspace_area_pick());
+    expect(session_pick_active());
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+    session_pick_cancel();
+
+    // Switching tools clears area_pick automatically.
+    chrome_workspace_set_area_pick(true);
+    chrome_workspace_set_tool(session_tool_select, false);
+    expect(!chrome_workspace_area_pick());
+    expect(!ui_scope_is_active(chrome_scope_editor_area_pick));
+
+    // Switching levels clears area_pick automatically.
+    chrome_workspace_set_tool(session_tool_area, false);
+    chrome_workspace_set_area_pick(true);
+    map_id lvl2 = session_add_level(str_lit("Upper"), 1);
+    require(expect_ne(lvl2, map_id_nil));
+    expect(!chrome_workspace_area_pick());
+
+    // Leaving editor clears area_pick automatically.
+    chrome_workspace_set_area_pick(true);
+    chrome_show(chrome_view_light);
+    expect(!chrome_workspace_area_pick());
+
+    chrome_ws_asset_fixture_close(&f);
+    chrome_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -682,4 +756,5 @@ static const struct test_case workspace_tests[] = {
     test_case(workspace_status_popovers_hints_log_and_zoom),
     test_case(workspace_status_hints_centered_and_icons),
     test_case(workspace_tools_drawers_and_assets_context),
+    test_case(workspace_area_pick_and_op_pick),
 };

@@ -20,10 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Areas — Abstract Multi-Ring Areas & Live Extrusions
 
-- **`[neon]` Commands, multi-ring curve editing & Area rendering (`chrome`, `editor`)**:
-  - Update `src/chrome/{cmds.toml,workspace.{h,c},debug_dump.c}` (`make cmds`),
-    add `src/editor/render_areas.c` + `src/editor/curve_target.c` + portal snap
-    on `wall_op` rings (`tools/portal.c`).
 - **`[neon]` `Area` (`A`) tool, `Select` (`V`) integration & visual stress capture (`editor`, `test`)**:
   - Implement `src/editor/tools/{area.c,area_ops.c,area_canvas.c}` (`R`/`E`/
     `C`/`F` shapes, `1`–`4` booleans, `S` smooth, `Alt+Drag` Subtract, Floor

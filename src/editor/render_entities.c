@@ -36,8 +36,11 @@ void editor_mesh_cache_invalidate(struct editor_mesh_cache *c)
 static void editor_mesh_entry_free(struct editor_mesh_entry *e)
 {
     mesh_free(&e->mesh);
+    mesh_free(&e->border_mesh);
     map_curve_flat_free(&e->flat);
     arr_free(&e->caps);
+    map_area_geom_free(&e->area_geom);
+    arr_free(&e->scatter);
     *e = (struct editor_mesh_entry) {0};
 }
 
@@ -617,8 +620,16 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
                 }
                 editor_render_portal_one(&rc, ptl, nullptr, nullptr, hi_ent);
             }
+            else if (kind == map_kind_area_op) {
+                const struct map_area *area = nullptr;
+                const struct map_area_op *op = map_area_op_get_c(rc.m, id, &area);
+                if (op && area) editor_render_area_op(&rc, area, op, layer->id);
+            }
         }
     }
+
+    if (rc.draw_overlays)
+        editor_render_empty_areas(&rc);
 }
 
 

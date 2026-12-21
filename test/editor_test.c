@@ -1044,6 +1044,7 @@ static void t_editor_focus_and_space_pan(void)
 
 #include "editor/curve_render_test.c"
 #include "editor/tools_test.c"
+#include "editor/area_render_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -1069,6 +1070,8 @@ static const struct test_case editor_tests[] = {
     test_case(editor_select_curve_edit_cmds_and_locked),
     test_case(editor_mid_drag_undo_cancels_drags),
     test_case(editor_tool_toggle_shortcuts),
+    test_case(editor_area_curve_edit_and_wall_snap),
+    test_case(editor_area_headless_render),
 };
 
 int main(int argc, char **argv)

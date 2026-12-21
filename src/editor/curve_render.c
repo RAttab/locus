@@ -8,31 +8,44 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static bool editor_curve_seg_self_hit(
-        const struct map_curve_flat *flat, uint32_t seg_ix)
+static bool editor_curve_seg_in_list(
+        const uint32_t *segs, size_t len, uint32_t seg_ix)
 {
-    for (size_t i = 0; i < flat->self_hits.len; ++i) {
-        if (flat->self_hits.v[i] == seg_ix) return true;
+    for (size_t i = 0; i < len; ++i) {
+        if (segs[i] == seg_ix) return true;
     }
     return false;
 }
 
 static enum path_limit_level editor_flat_edge_level(
-        const struct map_curve_flat *flat, size_t e)
+        const struct map_curve_flat *geom,
+        const struct map_curve_flat *diag,
+        const uint32_t *cross_hits,
+        size_t cross_len,
+        size_t e)
 {
-    if (!flat) return path_limit_ok;
-    if (e < flat->edge.limit.len) return flat->edge.limit.v[e];
-    if (e < flat->edge.seg.len && editor_curve_seg_self_hit(flat, flat->edge.seg.v[e]))
-        return path_limit_over;
+    if (!diag) return path_limit_ok;
+    if (e < diag->edge.limit.len && diag->edge.limit.v[e] != path_limit_ok)
+        return diag->edge.limit.v[e];
+    if (geom && e < geom->edge.seg.len) {
+        uint32_t seg_ix = geom->edge.seg.v[e];
+        if (editor_curve_seg_in_list(diag->self_hits.v, diag->self_hits.len, seg_ix) ||
+            editor_curve_seg_in_list(cross_hits, cross_len, seg_ix))
+            return path_limit_over;
+    }
     return path_limit_ok;
 }
 
-static void editor_draw_flat_limits(
-        render_layer layer, const struct map_curve_flat *geom, const struct map_curve_flat *diag)
+static void editor_draw_flat_limits_ex(
+        render_layer layer,
+        const struct map_curve_flat *geom,
+        const struct map_curve_flat *diag,
+        const uint32_t *cross_hits,
+        size_t cross_len)
 {
     if (!geom || !diag) return;
     for (size_t e = 0; e < geom->edge.seg.len; ++e) {
-        enum path_limit_level lvl = editor_flat_edge_level(diag, e);
+        enum path_limit_level lvl = editor_flat_edge_level(geom, diag, cross_hits, cross_len, e);
         if (lvl == path_limit_ok) continue;
         struct pos a = editor_world_to_screen(geom->pts.v[e]);
         struct pos b = editor_world_to_screen(geom->pts.v[(e + 1) % geom->pts.len]);
@@ -44,21 +57,37 @@ static void editor_draw_flat_limits(
     }
 }
 
-static void editor_draw_flat_centerline(
+static void editor_draw_flat_limits(
+        render_layer layer, const struct map_curve_flat *geom, const struct map_curve_flat *diag)
+{
+    editor_draw_flat_limits_ex(layer, geom, diag, nullptr, 0);
+}
+
+static void editor_draw_flat_centerline_ex(
         render_layer layer, render_layer limit_layer,
         const struct map_curve_flat *geom, const struct map_curve_flat *diag,
+        const uint32_t *cross_hits, size_t cross_len,
         struct rgba col, float width)
 {
     if (!geom || !diag) return;
     for (size_t e = 0; e < geom->edge.seg.len; ++e) {
-        if (editor_flat_edge_level(diag, e) != path_limit_ok) continue;
+        if (editor_flat_edge_level(geom, diag, cross_hits, cross_len, e) != path_limit_ok)
+            continue;
         struct pos a = editor_world_to_screen(geom->pts.v[e]);
         struct pos b = editor_world_to_screen(geom->pts.v[(e + 1) % geom->pts.len]);
         render_line(layer, (struct line) { a, b }, (struct render_line_opts) {
             .a_fg = col, .width = width, .cap = render_cap_round,
         });
     }
-    editor_draw_flat_limits(limit_layer, geom, diag);
+    editor_draw_flat_limits_ex(limit_layer, geom, diag, cross_hits, cross_len);
+}
+
+static void editor_draw_flat_centerline(
+        render_layer layer, render_layer limit_layer,
+        const struct map_curve_flat *geom, const struct map_curve_flat *diag,
+        struct rgba col, float width)
+{
+    editor_draw_flat_centerline_ex(layer, limit_layer, geom, diag, nullptr, 0, col, width);
 }
 
 void editor_curve_draw_dashed(
@@ -83,16 +112,92 @@ void editor_curve_draw_dashed(
     }
 }
 
+static void editor_curve_draw_ring_outline(
+        render_layer layer,
+        const struct map_curve_flat *flat,
+        struct rgba color,
+        float width,
+        double ppc)
+{
+    if (!flat || flat->pts.len < 2) return;
+    size_t seg_n = flat->edge.seg.len;
+    for (size_t e = 0; e < seg_n; ++e) {
+        struct pt a = flat->pts.v[e];
+        struct pt b = flat->pts.v[(e + 1) % flat->pts.len];
+        if (pt_dist(a, b) * ppc >= 8.0) {
+            editor_curve_draw_dashed(layer, a, b, color, width, ppc);
+        }
+        else {
+            render_line(layer, (struct line) {
+                editor_world_to_screen(a), editor_world_to_screen(b),
+            }, (struct render_line_opts) {
+                .a_fg = color, .width = width, .cap = render_cap_round,
+            });
+        }
+    }
+}
+
 static void editor_curve_render_centerline(
         const struct editor_curve_edit *ce, render_layer base, double ppc)
 {
-    const struct map_curve_flat *diag =
-        (ce->mode == editor_curve_edit && ce->entity_id != map_id_nil)
-            ? editor_entity_flat(ce->entity_id)
-            : &ce->flat;
-    if (!diag || diag->edge.seg.len != ce->flat.edge.seg.len) diag = &ce->flat;
+    const struct map_curve_flat *diag = &ce->flat;
+    const uint32_t *cross_hits = nullptr;
+    size_t cross_len = 0;
 
-    editor_draw_flat_centerline(base, base + 1, &ce->flat, diag, ui_st.accent.fg, 1.5f);
+    if (ce->mode == editor_curve_edit && ce->entity_id != map_id_nil && ce->ring_id > 0) {
+        const struct map *m = session_map();
+        const struct map_area *area = m ? map_area_get_c(m, ce->entity_id) : nullptr;
+        const struct map_area_geom *geom = (editor_active && area)
+            ? editor_cache_area_geom(editor_active, area, editor_curve_tol(ppc))
+            : nullptr;
+
+        if (area) {
+            struct rgba sib_col = make_rgba(
+                    ui_st.accent.fg.r, ui_st.accent.fg.g, ui_st.accent.fg.b, 110);
+            for (size_t i = 0; i < area->rings.len; ++i) {
+                const struct map_area_ring *ring = &area->rings.v[i];
+                if (ring->id == ce->ring_id) continue;
+                const struct map_area_ring_geom *rg = nullptr;
+                if (geom) {
+                    for (size_t gi = 0; gi < geom->rings.len; ++gi) {
+                        if (geom->rings.v[gi].ring_id == ring->id) {
+                            rg = &geom->rings.v[gi];
+                            break;
+                        }
+                    }
+                }
+                if (rg) {
+                    editor_curve_draw_ring_outline(base, &rg->flat, sib_col, 1.2f, ppc);
+                }
+                else {
+                    locus_cleanup(map_curve_flat_free) struct map_curve_flat sib_flat = {0};
+                    if (map_curve_flatten(&ring->curve, editor_curve_tol(ppc), &sib_flat))
+                        editor_curve_draw_ring_outline(base, &sib_flat, sib_col, 1.2f, ppc);
+                }
+            }
+        }
+
+        if (geom) {
+            for (size_t gi = 0; gi < geom->rings.len; ++gi) {
+                if (geom->rings.v[gi].ring_id == ce->ring_id) {
+                    const struct map_area_ring_geom *rg = &geom->rings.v[gi];
+                    if (rg->flat.edge.seg.len == ce->flat.edge.seg.len)
+                        diag = &rg->flat;
+                    cross_hits = rg->cross_hits.v;
+                    cross_len = rg->cross_hits.len;
+                    break;
+                }
+            }
+        }
+    }
+    else if (ce->mode == editor_curve_edit && ce->entity_id != map_id_nil) {
+        const struct map_curve_flat *ent_diag = editor_entity_flat(ce->entity_id);
+        if (ent_diag && ent_diag->edge.seg.len == ce->flat.edge.seg.len)
+            diag = ent_diag;
+    }
+
+    editor_draw_flat_centerline_ex(
+            base, base + 1, &ce->flat, diag, cross_hits, cross_len, ui_st.accent.fg, 1.5f);
 
     if (ce->mode != editor_curve_draw || ce->draw.pulling || !ce->draft.pts.len)
         return;

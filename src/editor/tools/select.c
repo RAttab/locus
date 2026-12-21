@@ -423,26 +423,32 @@ static void select_portal_drag_step(
 
     double snap_r = (ppc > 0.0) ? locus_max(18.0 / ppc, 0.5) : 0.5;
     map_id wall_id = map_id_nil;
+    uint32_t ring_id = 0;
     struct map_curve_sample smp = {0};
     bool snap_wall = !ev_mods_has(ev_mods(), ev_mods_alt) &&
-        editor_find_wall_snap(m, wp, snap_r, &wall_id, &smp);
+        editor_find_wall_snap(m, wp, snap_r, &wall_id, &ring_id, &smp);
 
     struct map_portal next = map_portal_clone(cur);
     if (snap_wall) {
-        const struct map_wall *hw = map_wall_get_c(m, wall_id);
         next.host.id = wall_id;
-        next.host.ring = 0;
+        next.host.ring = ring_id;
         next.host.seg_ix = smp.seg_ix;
         next.host.seg_t = smp.seg_t;
-        if (hw) next.layer_id = hw->layer_id;
+        map_id host_lyr = map_entity_layer_id(m, wall_id);
+        if (host_lyr != map_id_nil) next.layer_id = host_lyr;
         (void) session_set_portals_props(
                 &st->drag.portal.id, 1, &next, str_lit("Slide Portal"), st->drag.ckey);
     }
     else {
         if (cur->host.id != map_id_nil) {
+            struct map_wall host_tmp = {0};
+            const struct map_wall *host = nullptr;
             struct map_portal_pose pose = {0};
-            if (map_portal_pose_eval(cur, map_wall_get_c(m, cur->host.id), nullptr, &pose))
+            if (editor_resolve_portal_host(m, cur, &host_tmp, &host) &&
+                map_portal_pose_eval(cur, host, nullptr, &pose))
+            {
                 st->drag.portal.angle = pose.angle;
+            }
         }
         next.host.id = map_id_nil;
         next.host.ring = 0;
@@ -693,8 +699,7 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
     if (!m) return;
 
     if (st->curve.mode == editor_curve_edit) {
-        map_id lid = map_entity_layer_id(m, st->curve.entity_id);
-        if (!editor_layer_unlocked_visible(m, lid, true))
+        if (!editor_curve_target_unlocked(m, &st->curve))
             editor_curve_clear(&st->curve);
     }
 

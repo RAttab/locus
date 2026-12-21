@@ -32,8 +32,9 @@ map      = { label = "Map",      kind = "panel",  view = "map" }
 scene    = { label = "Scene",    kind = "panel",  view = "scene" }
 history  = { label = "History",  kind = "panel",  view = "history" }
 
-"editor.select" = { label = "Select", kind = "mode", parent = "editor" }
-"editor.area"   = { label = "Area",   kind = "mode", parent = "editor" }
+"editor.select"    = { label = "Select",          kind = "mode", parent = "editor" }
+"editor.area"      = { label = "Area",            kind = "mode", parent = "editor" }
+"editor.area_pick" = { label = "Pick Area Rings", kind = "mode", parent = "editor" }
 "editor.brush"  = { label = "Brush",  kind = "mode", parent = "editor" }
 "editor.path"   = { label = "Path",   kind = "mode", parent = "editor" }
 "editor.wall"   = { label = "Wall",   kind = "mode", parent = "editor" }
@@ -109,12 +110,25 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "select.delete"     = { label = "Delete Selection",            icon = "trash",  shortcut = "Delete" }
 "select.cancel"     = { label = "Clear Selection / Exit Edit", icon = "close",  shortcut = "Escape" }
 "select.hint_pick"  = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
-"select.hint_edit"  = { label = "Edit Path / Wall",    kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Path/Wall · Del: Delete" }
+"select.hint_edit"  = { label = "Edit Area / Path / Wall", kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Area/Path/Wall · Del: Delete" }
 "select.hint_move"  = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }
 
 [cmds."editor.area"]
-"area.hint_draw" = { label = "Draw Area",   kind = "hint", icon = "polygon",    hint = "{mouse_left} / {mouse_left:Drag}: Draw · {key_shift}: Snap" }
-"area.hint_bool" = { label = "Boolean Ops", kind = "hint", icon = "bool_union", hint = "Alt+{mouse_left:Drag}: Subtract · {mouse_wheel}: Zoom" }
+"area.shape_rect"     = { label = "Rectangle",          kind = "toggle", icon = "rect",           shortcut = "R" }
+"area.shape_ellipse"  = { label = "Ellipse",            kind = "toggle", icon = "circle",         shortcut = "E" }
+"area.shape_curve"    = { label = "Curve / Polygon",    kind = "toggle", icon = "curve",          shortcut = "C" }
+"area.shape_freehand" = { label = "Freehand",           kind = "toggle", icon = "brush",          shortcut = "F" }
+"area.bool_new"       = { label = "New Area",           kind = "toggle", icon = "polygon",        shortcut = "1" }
+"area.bool_union"     = { label = "Union",              kind = "toggle", icon = "bool_union",     shortcut = "2" }
+"area.bool_subtract"  = { label = "Subtract",           kind = "toggle", icon = "bool_subtract",  shortcut = "3" }
+"area.bool_intersect" = { label = "Intersect",          kind = "toggle", icon = "bool_intersect", shortcut = "4" }
+"area.auto_smooth"    = { label = "Toggle Auto-Smooth", kind = "toggle", icon = "curve",          shortcut = "S" }
+"area.hint_draw"      = { label = "Draw Area",          kind = "hint",   icon = "polygon",        hint = "{mouse_left} / {mouse_left:Drag}: Draw · {key_shift}: Snap" }
+"area.hint_bool"      = { label = "Boolean Ops",        kind = "hint",   icon = "bool_union",     hint = "Alt+{mouse_left:Drag}: Subtract · Esc: Deselect · {mouse_wheel}: Zoom" }
+
+[cmds."editor.area_pick"]
+"area_pick.done" = { label = "Done Picking",       icon = "check",  shortcut = "Escape" }
+"area_pick.hint" = { label = "Pick Area Targets",  kind = "hint", icon = "select", hint = "{mouse_left}: Toggle Island/Ring · Esc / {key_enter}: Done" }
 
 [cmds."editor.brush"]
 "brush.hint_paint" = { label = "Paint Terrain",  kind = "hint", icon = "brush", hint = "{mouse_left:Drag}: Paint · Alt+{mouse_left:Drag}: Erase" }
