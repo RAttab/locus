@@ -30,6 +30,8 @@ struct ui_tree_node
     uint8_t depth;
     enum icon_id icon;
     enum icon_id icon_right;
+    enum icon_id badge;
+    struct rgba badge_tint;
     struct ui_tree_thumb thumb;
     struct strbuf str;
     struct strbuf meta;
@@ -41,6 +43,8 @@ struct ui_tree_add_opts
 {
     enum icon_id icon;
     enum icon_id icon_right;
+    enum icon_id badge;
+    struct rgba badge_tint;
     bool icon_clickable;
     bool icon_muted;
     bool selected;

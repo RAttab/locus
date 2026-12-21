@@ -17,6 +17,50 @@ static bool editor_curve_seg_self_hit(
     return false;
 }
 
+static enum path_limit_level editor_flat_edge_level(
+        const struct map_curve_flat *flat, size_t e)
+{
+    if (!flat) return path_limit_ok;
+    if (e < flat->edge.limit.len) return flat->edge.limit.v[e];
+    if (e < flat->edge.seg.len && editor_curve_seg_self_hit(flat, flat->edge.seg.v[e]))
+        return path_limit_over;
+    return path_limit_ok;
+}
+
+static void editor_draw_flat_limits(
+        render_layer layer, const struct map_curve_flat *geom, const struct map_curve_flat *diag)
+{
+    if (!geom || !diag) return;
+    for (size_t e = 0; e < geom->edge.seg.len; ++e) {
+        enum path_limit_level lvl = editor_flat_edge_level(diag, e);
+        if (lvl == path_limit_ok) continue;
+        struct pos a = editor_world_to_screen(geom->pts.v[e]);
+        struct pos b = editor_world_to_screen(geom->pts.v[(e + 1) % geom->pts.len]);
+        render_line(layer, (struct line) { a, b }, (struct render_line_opts) {
+            .a_fg = (lvl == path_limit_over) ? ui_st.status.error : ui_st.status.warn,
+            .width = (lvl == path_limit_over) ? 2.5f : 2.2f,
+            .cap = render_cap_round,
+        });
+    }
+}
+
+static void editor_draw_flat_centerline(
+        render_layer layer, render_layer limit_layer,
+        const struct map_curve_flat *geom, const struct map_curve_flat *diag,
+        struct rgba col, float width)
+{
+    if (!geom || !diag) return;
+    for (size_t e = 0; e < geom->edge.seg.len; ++e) {
+        if (editor_flat_edge_level(diag, e) != path_limit_ok) continue;
+        struct pos a = editor_world_to_screen(geom->pts.v[e]);
+        struct pos b = editor_world_to_screen(geom->pts.v[(e + 1) % geom->pts.len]);
+        render_line(layer, (struct line) { a, b }, (struct render_line_opts) {
+            .a_fg = col, .width = width, .cap = render_cap_round,
+        });
+    }
+    editor_draw_flat_limits(limit_layer, geom, diag);
+}
+
 void editor_curve_draw_dashed(
         render_layer layer, struct pt a_w, struct pt b_w,
         struct rgba color, float width, double ppc)
@@ -42,32 +86,29 @@ void editor_curve_draw_dashed(
 static void editor_curve_render_centerline(
         const struct editor_curve_edit *ce, render_layer base, double ppc)
 {
-    for (size_t e = 0; e < ce->flat.edge_seg.len; ++e) {
-        struct pos a = editor_world_to_screen(ce->flat.pts.v[e]);
-        struct pos b = editor_world_to_screen(ce->flat.pts.v[(e + 1) % ce->flat.pts.len]);
-        bool hit = editor_curve_seg_self_hit(&ce->flat, ce->flat.edge_seg.v[e]);
-        render_line(hit ? base + 1 : base, (struct line) { a, b }, (struct render_line_opts) {
-            .a_fg = hit ? ui_st.status.error : ui_st.accent.fg,
-            .width = hit ? 2.5f : 1.5f,
-            .cap = render_cap_round,
-        });
-    }
+    const struct map_curve_flat *diag =
+        (ce->mode == editor_curve_edit && ce->entity_id != map_id_nil)
+            ? editor_entity_flat(ce->entity_id)
+            : &ce->flat;
+    if (!diag || diag->edge.seg.len != ce->flat.edge.seg.len) diag = &ce->flat;
 
-    if (ce->mode != editor_curve_draw || ce->pulling || !ce->draft.pts.len)
+    editor_draw_flat_centerline(base, base + 1, &ce->flat, diag, ui_st.accent.fg, 1.5f);
+
+    if (ce->mode != editor_curve_draw || ce->draw.pulling || !ce->draft.pts.len)
         return;
 
     struct pt p0 = ce->draft.pts.v[ce->draft.pts.len - 1].pos;
-    struct pt p1 = ce->cursor_world;
+    struct pt p1 = ce->draw.cursor_world;
     struct rgba prev_col = make_rgba(
             ui_st.accent.fg.r, ui_st.accent.fg.g, ui_st.accent.fg.b, 185);
-    if (!ce->has_next_c1) {
+    if (!ce->draw.has_c1) {
         editor_curve_draw_dashed(base, p0, p1, prev_col, 1.5f, ppc);
         return;
     }
 
     locus_cleanup(arr_cleanup) pt_arr tmp = {0};
     arr_push(&tmp, p0);
-    curve_cubic_to(&tmp, p0, ce->next_c1, pt_lerp(p0, p1, 2.0 / 3.0), p1,
+    curve_cubic_to(&tmp, p0, ce->draw.c1, pt_lerp(p0, p1, 2.0 / 3.0), p1,
             editor_curve_tol(ppc));
     for (size_t i = 0; i + 1 < tmp.len; ++i) {
         render_line(base, (struct line) {
@@ -96,12 +137,13 @@ static void editor_curve_draw_handle(
 static void editor_curve_render_handles(
         const struct editor_curve_edit *ce, render_layer base)
 {
+    if (ce->draft.catmull_rom) return;
     if (ce->mode == editor_curve_draw) {
         if (!ce->draft.pts.len) return;
         size_t last = ce->draft.pts.len - 1;
         struct pos anchor = editor_world_to_screen(ce->draft.pts.v[last].pos);
-        if (ce->has_next_c1)
-            editor_curve_draw_handle(base, base + 2, anchor, editor_world_to_screen(ce->next_c1), true);
+        if (ce->draw.has_c1)
+            editor_curve_draw_handle(base, base + 2, anchor, editor_world_to_screen(ce->draw.c1), true);
         if (last >= 1 && ce->draft.segs.v[last - 1].kind == map_seg_cubic) {
             editor_curve_draw_handle(
                     base, base + 2, anchor,
@@ -110,7 +152,6 @@ static void editor_curve_render_handles(
         return;
     }
 
-    if (ce->draft.catmull_rom) return;
     size_t n = ce->draft.pts.len;
     size_t seg_n = map_curve_seg_count(&ce->draft);
     for (size_t i = 0; i < seg_n; ++i) {
@@ -144,30 +185,25 @@ static void editor_curve_render_fillets(
 {
     if (ce->mode != editor_curve_edit || ce->draft.catmull_rom) return;
 
-    struct rgba amber = make_rgba(0xE5, 0xA0, 0x28, 0xFF);
     struct rgba corner_ghost = make_rgba(
             ui_st.fg.muted.r, ui_st.fg.muted.g, ui_st.fg.muted.b, 140);
 
     for (size_t i = 0; i < ce->draft.pts.len; ++i) {
-        struct pt ring = {0}, t_in = {0}, t_out = {0};
-        if (!editor_curve_fillet_geom(
-                &ce->draft, i, ppc, &ring, nullptr, nullptr, nullptr, &t_in, &t_out))
-        {
-            continue;
-        }
+        struct editor_curve_fillet fg = {0};
+        if (!editor_curve_fillet_geom(&ce->draft, i, ppc, &fg)) continue;
 
         if (ce->draft.pts.v[i].fillet > 1e-9) {
             struct pt corner = ce->draft.pts.v[i].pos;
-            editor_curve_draw_dashed(base, t_in, corner, corner_ghost, 1.0f, ppc);
-            editor_curve_draw_dashed(base, corner, t_out, corner_ghost, 1.0f, ppc);
+            editor_curve_draw_dashed(base, fg.tan.in, corner, corner_ghost, 1.0f, ppc);
+            editor_curve_draw_dashed(base, corner, fg.tan.out, corner_ghost, 1.0f, ppc);
         }
 
         bool hi = (ce->hover.kind == editor_curve_hit_fillet && ce->hover.vert_ix == i) ||
                   (ce->active.kind == editor_curve_hit_fillet && ce->active.vert_ix == i);
-        render_circle(base + 1, editor_world_to_screen(ring), hi ? 5.5 : 4.5,
+        render_circle(base + 1, editor_world_to_screen(fg.ring), hi ? 5.5 : 4.5,
                 (struct render_circle_opts) {
                     .inner_radius = 2.0f,
-                    .center = amber,
+                    .center = ui_st.status.warn,
                     .stroke = hi ? ui_st.fg.strong : ui_st.bg.canvas,
                     .stroke_width = 1.0f,
                 });
@@ -252,7 +288,7 @@ static void editor_curve_render_verts_and_snap(
         });
     }
 
-    if (ce->mode == editor_curve_draw && ce->close_hover && ce->draft.pts.len >= 2) {
+    if (ce->mode == editor_curve_draw && ce->draw.close_hover && ce->draft.pts.len >= 2) {
         struct pos p0 = editor_world_to_screen(ce->draft.pts.v[0].pos);
         render_circle(base + 2, p0, 8.0, (struct render_circle_opts) {
             .inner_radius = 6.0f,
@@ -263,7 +299,7 @@ static void editor_curve_render_verts_and_snap(
     }
 
     bool show_snap = (ce->mode == editor_curve_draw) ||
-        (ce->mode == editor_curve_edit && ce->dragging && ce->active.kind == editor_curve_hit_vert);
+        (ce->mode == editor_curve_edit && ce->drag.active && ce->active.kind == editor_curve_hit_vert);
     if (show_snap) editor_curve_draw_snap_pt(base + 2, ce->hover_snap);
 }
 
@@ -287,7 +323,12 @@ void editor_curve_render(
 void editor_curve_tool_render_snap(
         const struct editor_curve_edit *ce, render_layer base, struct rect area)
 {
-    if (!ce || ce->mode != editor_curve_idle) return;
+    if (!ce || ce->mode == editor_curve_draw) return;
+    if (ce->mode == editor_curve_edit &&
+        (ce->drag.active || ce->drag.pending || ce->hover.kind != editor_curve_hit_none))
+    {
+        return;
+    }
     struct pos mp = ev_mouse_pos();
     if (chrome_point_occluded(mp) || !rect_contains(area, mp)) return;
 

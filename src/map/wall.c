@@ -42,7 +42,7 @@ static void map_wall_append_span_pts(
     if (!map_curve_eval_arc(flat, s1, &smp1)) return;
 
     map_wall_push_pt(out, smp0.pos);
-    for (size_t k = 1; k < flat->edge_seg.len; ++k) {
+    for (size_t k = 1; k < flat->edge.seg.len; ++k) {
         double sk = flat->arc_s.v[k];
         if (sk > s0 + 1e-9 && sk < s1 - 1e-9)
             map_wall_push_pt(out, flat->pts.v[k]);
@@ -90,19 +90,23 @@ static void map_wall_collect_cuts(
         const struct map_wall *w,
         const struct map_curve_flat *flat,
         const struct map_portal *const *anchored, size_t anchored_len,
+        bool for_light,
         map_wall_span_arr *cuts)
 {
     if (!f64_is_pos(flat->total_len)) return;
 
     for (size_t i = 0; i < anchored_len; ++i) {
         const struct map_portal *p = anchored[i];
-        if (!p || p->host_id != w->id || !f64_is_pos(p->width)) continue;
+        if (!p || p->host.id != w->id || !f64_is_pos(p->scale)) continue;
+        if (!for_light && !p->cut.enabled) continue;
+        double pw = map_portal_width(p) * (for_light ? 1.0 : p->cut.scale);
+        if (!f64_is_pos(pw)) continue;
 
         double c = 0.0;
-        if (!map_curve_seg_to_arc(flat, p->seg_ix, p->seg_t, &c)) continue;
+        if (!map_curve_seg_to_arc(flat, p->host.seg_ix, p->host.seg_t, &c)) continue;
 
         struct map_wall_span spans[2] = {0};
-        size_t n = map_wall_wrap_spans(flat, c, p->width, spans);
+        size_t n = map_wall_wrap_spans(flat, c, pw, spans);
         for (size_t k = 0; k < n; ++k)
             arr_push(cuts, spans[k]);
     }
@@ -200,34 +204,22 @@ static struct pt map_wall_last_tan(const struct pt *pts, size_t len)
     return pt_nil();
 }
 
-static double map_wall_align_offset(const struct map_wall *w)
-{
-    enum path_align eff = map_wall_effective_align(w);
-    if (eff == path_align_left) return 0.5 * w->thickness;
-    if (eff == path_align_right) return -0.5 * w->thickness;
-    return 0.0;
-}
-
 static void map_wall_emit_run_caps(
         const struct map_wall *w, const struct path *sub, map_wall_cap_arr *out_caps)
 {
-    if (!out_caps || !w->end_caps || sub->closed || sub->pts.len < 2) return;
+    if (!out_caps || !w->end_cap.enabled || sub->closed || sub->pts.len < 2) return;
 
     struct pt t0 = map_wall_first_tan(sub->pts.v, sub->pts.len);
     struct pt t1 = map_wall_last_tan(sub->pts.v, sub->pts.len);
     if (pt_is_nil(t0) || pt_is_nil(t1)) return;
 
-    double lat = map_wall_align_offset(w);
-    struct pt n0 = pt_perp_left(t0);
-    struct pt n1 = pt_perp_left(t1);
-
     arr_push(out_caps, ((struct map_wall_cap) {
-        .pos = pt_madd(sub->pts.v[0], n0, lat),
+        .pos = sub->pts.v[0],
         .angle = atan2(-t0.y, -t0.x),
         .start_cap = true,
     }));
     arr_push(out_caps, ((struct map_wall_cap) {
-        .pos = pt_madd(sub->pts.v[sub->pts.len - 1], n1, lat),
+        .pos = sub->pts.v[sub->pts.len - 1],
         .angle = atan2(t1.y, t1.x),
         .start_cap = false,
     }));
@@ -278,27 +270,28 @@ static void map_wall_emit_portal_light(
         const struct map_portal *p, float height,
         pt_arr *scratch, map_light_wall_arr *out)
 {
-    if (!p || p->host_id != w->id || !f64_is_pos(p->width)) return;
-    if (p->light_state == map_portal_open) return;
+    if (!p || p->host.id != w->id || !f64_is_pos(p->scale)) return;
+    double pw = map_portal_width(p);
+    if (!f64_is_pos(pw)) return;
+    if (p->light.state == map_portal_open) return;
 
-    struct rgba tint = make_rgba(0, 0, 0, 255);
-    float op = 1.0f;
-    if (p->light_state == map_portal_window) {
-        tint = p->window_tint;
-        op = (float) locus_bound(p->window_opacity, 0.0, 1.0);
-        if (!(op > 0.0f)) return;
-    }
+    struct rgba tint = {0};
+    float op = 0.0f;
+    if (!map_light_resolve_style(
+                p->light.state == map_portal_window, p->light.tint,
+                p->light.opacity, &tint, &op))
+        return;
 
     double c = 0.0;
-    if (!map_curve_seg_to_arc(flat, p->seg_ix, p->seg_t, &c)) return;
+    if (!map_curve_seg_to_arc(flat, p->host.seg_ix, p->host.seg_t, &c)) return;
 
-    if (flat->closed && p->width >= flat->total_len) {
+    if (flat->closed && pw >= flat->total_len) {
         map_wall_emit_light_poly(&flat->pts, true, height, tint, op, out);
         return;
     }
 
     struct map_wall_span spans[2] = {0};
-    size_t n = map_wall_wrap_spans(flat, c, p->width, spans);
+    size_t n = map_wall_wrap_spans(flat, c, pw, spans);
     arr_clear(scratch);
     for (size_t k = 0; k < n; ++k)
         map_wall_append_span_pts(flat, spans[k].a, spans[k].b, scratch);
@@ -313,17 +306,17 @@ static void map_wall_emit_portal_light(
 struct map_wall map_wall_default(void)
 {
     return (struct map_wall) {
-        .thickness = 0.25,
-        .tex_scale = 1.0,
+        .scale = 1.0,
         .miter_limit = 4.0,
-        .align = path_align_center,
         .join = path_join_miter,
-        .height_mode = map_wall_height_infinite,
-        .light_mode = map_wall_light_opaque,
-        .end_caps = true,
         .tint = rgba_white(),
-        .light_tint = rgba_white(),
-        .light_opacity = 0.5,
+        .end_cap = { .enabled = true },
+        .light = {
+            .height = map_wall_height_infinite,
+            .mode = map_wall_light_opaque,
+            .tint = rgba_white(),
+            .opacity = 0.5,
+        },
     };
 }
 
@@ -332,7 +325,7 @@ void map_wall_free(struct map_wall *w)
     if (!w) return;
     strbuf_free(&w->name);
     map_asset_ref_free(&w->asset);
-    map_asset_ref_free(&w->end_cap);
+    map_asset_ref_free(&w->end_cap.asset);
     map_curve_free(&w->curve);
     *w = (struct map_wall) {0};
 }
@@ -346,38 +339,51 @@ struct map_wall map_wall_clone(const struct map_wall *src)
         .spatial_node = src->spatial_node,
         .name = strbuf_clone(&src->name),
         .curve = map_curve_clone(&src->curve),
-        .thickness = src->thickness,
-        .tex_scale = src->tex_scale,
+        .scale = src->scale,
         .miter_limit = src->miter_limit,
-        .align = src->align,
         .join = src->join,
-        .height_mode = src->height_mode,
-        .light_mode = src->light_mode,
         .flip = src->flip,
-        .end_caps = src->end_caps,
         .tint = src->tint,
-        .light_tint = src->light_tint,
-        .light_opacity = src->light_opacity,
+        .end_cap = { .enabled = src->end_cap.enabled },
+        .light = src->light,
     };
     map_asset_ref_copy(&dst.asset, &src->asset);
-    map_asset_ref_copy(&dst.end_cap, &src->end_cap);
+    map_asset_ref_copy(&dst.end_cap.asset, &src->end_cap.asset);
     return dst;
+}
+
+bool map_wall_eq(const struct map_wall *a, const struct map_wall *b)
+{
+    assert(a && b);
+    return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
+        && map_asset_ref_eq(&a->asset, &b->asset)
+        && map_asset_ref_eq(&a->end_cap.asset, &b->end_cap.asset)
+        && map_curve_eq(&a->curve, &b->curve)
+        && a->scale == b->scale
+        && a->miter_limit == b->miter_limit
+        && a->join == b->join && a->light.height == b->light.height
+        && a->light.mode == b->light.mode && a->flip == b->flip
+        && a->end_cap.enabled == b->end_cap.enabled && rgba_eq(a->tint, b->tint)
+        && rgba_eq(a->light.tint, b->light.tint) && a->light.opacity == b->light.opacity;
 }
 
 bool map_wall_valid(const struct map_wall *w)
 {
     if (!w) return false;
     if (!map_valid_opt_name(strbuf_str(&w->name))) return false;
-    if (!map_asset_ref_valid(&w->asset) || !map_asset_ref_valid(&w->end_cap))
+    if (!map_asset_ref_valid(&w->asset) || !map_asset_ref_valid(&w->end_cap.asset))
         return false;
     if (!map_curve_valid(&w->curve)) return false;
-    if (!f64_is_pos(w->thickness) || !f64_is_pos(w->tex_scale) || !f64_is_pos(w->miter_limit))
+    if (!f64_is_pos(w->scale) || !f64_is_pos(w->miter_limit))
         return false;
-    if (w->align > path_align_right || w->join > path_join_round)
+    double thick = map_wall_thickness(w);
+    if (!f64_is_pos(thick) || !f64_is_pos(map_asset_tile_len(&w->asset, thick, w->scale)))
         return false;
-    if (w->height_mode > map_wall_height_layer || w->light_mode > map_wall_light_none)
+    if (w->join > path_join_round)
         return false;
-    if (!isfinite(w->light_opacity) || w->light_opacity < 0.0 || w->light_opacity > 1.0)
+    if (w->light.height > map_wall_height_layer || w->light.mode > map_wall_light_none)
+        return false;
+    if (!isfinite(w->light.opacity) || w->light.opacity < 0.0 || w->light.opacity > 1.0)
         return false;
     return true;
 }
@@ -386,18 +392,8 @@ struct bbox map_wall_bounds(const struct map_wall *w)
 {
     if (!map_wall_valid(w)) return bbox_nil();
 
-    double side = (w->align == path_align_center) ? 0.5 : 1.0;
-    double miter = (w->join == path_join_miter) ? fmax(1.0, w->miter_limit) : 1.0;
-    return map_curve_bounds(&w->curve, side * w->thickness * miter);
-}
-
-enum path_align map_wall_effective_align(const struct map_wall *w)
-{
-    assert(w);
-    if (!w->flip) return w->align;
-    if (w->align == path_align_left) return path_align_right;
-    if (w->align == path_align_right) return path_align_left;
-    return path_align_center;
+    double miter = map_join_miter_pad(w->join, w->miter_limit);
+    return map_curve_bounds(&w->curve, 0.5 * map_wall_thickness(w) * miter);
 }
 
 struct map_wall_build_ctx
@@ -407,15 +403,21 @@ struct map_wall_build_ctx
     struct mesh *scratch;
     struct mesh *out_mesh;
     map_wall_cap_arr *out_caps;
+    struct map_curve_flat *opt_flat;
+    struct path_extrude_diag *diag;
 };
 
 static void map_wall_build_run_cb(const pt_arr *pts, bool closed, void *raw)
 {
+    if (!pts || pts->len < 2) return;
     struct map_wall_build_ctx *ctx = raw;
     struct path sub = { .pts = *pts, .closed = closed };
+    struct path_extrude_opts opts = ctx->opts;
+    opts.diag = ctx->opt_flat ? ctx->diag : nullptr;
     map_wall_extrude_run(
-            ctx->w, &sub, ctx->opts, ctx->scratch, ctx->out_mesh,
+            ctx->w, &sub, opts, ctx->scratch, ctx->out_mesh,
             closed ? nullptr : ctx->out_caps);
+    if (ctx->opt_flat) map_curve_flat_merge_diag(ctx->opt_flat, &sub, ctx->diag);
 }
 
 struct map_wall_light_ctx
@@ -450,29 +452,32 @@ bool map_wall_build_split(
     if (flat.pts.len >= 2 && f64_is_pos(flat.total_len)) {
         locus_cleanup(arr_cleanup) map_wall_span_arr cuts = {0};
         locus_cleanup(arr_cleanup) map_wall_span_arr runs = {0};
-        map_wall_collect_cuts(w, &flat, anchored, anchored_len, &cuts);
+        map_wall_collect_cuts(w, &flat, anchored, anchored_len, false, &cuts);
         map_wall_invert_cuts(flat.total_len, &cuts, &runs);
 
-        enum path_align eff_align = map_wall_effective_align(w);
+        double thick = map_wall_thickness(w);
         struct path_extrude_opts opts = {
-            .width = w->thickness,
+            .width = thick,
             .miter_limit = w->miter_limit,
             .tol = tol,
-            .tile_len = map_path_tile_len(&w->asset, w->thickness, w->tex_scale),
+            .tile_len = map_asset_tile_len(&w->asset, thick, w->scale),
             .join = w->join,
             .cap = path_cap_butt,
-            .align = eff_align,
-            .flip_v = (eff_align == path_align_center) && w->flip,
+            .align = path_align_center,
+            .flip_v = w->flip,
         };
 
         locus_cleanup(mesh_free) struct mesh scratch = {0};
         locus_cleanup(arr_cleanup) pt_arr run_pts = {0};
+        locus_cleanup(path_extrude_diag_free) struct path_extrude_diag diag = {0};
         struct map_wall_build_ctx ctx = {
             .w = w,
             .opts = opts,
             .scratch = &scratch,
             .out_mesh = out_mesh,
             .out_caps = out_caps,
+            .opt_flat = opt_flat ? &flat : nullptr,
+            .diag = &diag,
         };
         map_wall_visit_runs(&flat, &runs, &run_pts, map_wall_build_run_cb, &ctx);
     }
@@ -495,31 +500,24 @@ void map_wall_extract_lights(
     if (!w || !out || !map_wall_valid(w)) return;
 
     float h = INFINITY;
-    if (w->height_mode == map_wall_height_layer) {
-        if (isnan(layer_shadow_h) || layer_shadow_h <= 0.0) return;
-        h = (float) layer_shadow_h;
-        if (!f32_is_pos(h) && !isinf(h)) return;
-    }
+    if (w->light.height == map_wall_height_layer && !map_light_resolve_height(layer_shadow_h, &h))
+        return;
 
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
     if (!map_curve_flatten(&w->curve, tol, &flat)) return;
     if (flat.pts.len < 2 || !f64_is_pos(flat.total_len)) return;
 
     locus_cleanup(arr_cleanup) pt_arr scratch = {0};
-    if (w->light_mode != map_wall_light_none) {
-        struct rgba tint = make_rgba(0, 0, 0, 255);
-        float op = 1.0f;
-        bool emit = true;
-        if (w->light_mode == map_wall_light_translucent) {
-            tint = w->light_tint;
-            op = (float) locus_bound(w->light_opacity, 0.0, 1.0);
-            emit = (op > 0.0f);
-        }
-
-        if (emit) {
+    if (w->light.mode != map_wall_light_none) {
+        struct rgba tint = {0};
+        float op = 0.0f;
+        if (map_light_resolve_style(
+                    w->light.mode == map_wall_light_translucent, w->light.tint,
+                    w->light.opacity, &tint, &op))
+        {
             locus_cleanup(arr_cleanup) map_wall_span_arr cuts = {0};
             locus_cleanup(arr_cleanup) map_wall_span_arr runs = {0};
-            map_wall_collect_cuts(w, &flat, anchored, anchored_len, &cuts);
+            map_wall_collect_cuts(w, &flat, anchored, anchored_len, true, &cuts);
             map_wall_invert_cuts(flat.total_len, &cuts, &runs);
 
             struct map_wall_light_ctx ctx = {

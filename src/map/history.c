@@ -44,14 +44,11 @@ struct hist_tree
 {
     arr(struct hist_node) pool;
     struct htable id_to_slot;
-    uint32_t root_slot;
-    uint32_t current_slot;
-    uint32_t free_head;
+    struct { uint32_t root, current, free_head; } slot;
+    struct { size_t total, max; } bytes;
     hist_id next_id;
     hist_id saved_id;
     size_t count;
-    size_t total_bytes;
-    size_t max_bytes;
     bool coalesce_broken;
 
     struct
@@ -109,8 +106,8 @@ static void hist_free_node_slot(struct hist_tree *t, uint32_t slot)
     arr_free(&n->children);
     strbuf_free(&n->label);
 
-    *n = (struct hist_node) { .next_free = t->free_head };
-    t->free_head = slot;
+    *n = (struct hist_node) { .next_free = t->slot.free_head };
+    t->slot.free_head = slot;
     t->count--;
 }
 
@@ -118,9 +115,9 @@ static uint32_t hist_alloc_node(
         struct hist_tree *t, uint32_t parent_slot, uint32_t depth, struct str label)
 {
     uint32_t slot = hist_slot_nil;
-    if (t->free_head != hist_slot_nil) {
-        slot = t->free_head;
-        t->free_head = t->pool.v[slot].next_free;
+    if (t->slot.free_head != hist_slot_nil) {
+        slot = t->slot.free_head;
+        t->slot.free_head = t->pool.v[slot].next_free;
     }
     else {
         assert(t->pool.len < UINT32_MAX);
@@ -150,8 +147,8 @@ static void hist_init_root(struct hist_tree *t, struct str root_label)
 {
     if (t->pool.len == 0) (void) arr_add(&t->pool);
     struct str label = root_label.len ? root_label : str_lit("Initial");
-    t->root_slot = hist_alloc_node(t, hist_slot_nil, 0, label);
-    t->current_slot = t->root_slot;
+    t->slot.root = hist_alloc_node(t, hist_slot_nil, 0, label);
+    t->slot.current = t->slot.root;
 }
 
 
@@ -224,12 +221,12 @@ static void hist_detach_child(struct hist_node *parent, uint32_t child_slot)
 
 static void hist_prune(struct hist_tree *t)
 {
-    if (t->total_bytes <= t->max_bytes) return;
+    if (t->bytes.total <= t->bytes.max) return;
 
     locus_cleanup(bits_free) struct bits prot = {0};
     bits_init(&prot);
 
-    hist_protect_spine(t, &prot, t->current_slot);
+    hist_protect_spine(t, &prot, t->slot.current);
     hist_protect_spine(t, &prot, hist_lookup(t, t->saved_id));
     for (size_t i = 0; i < t->bookmarks.len; ++i)
         hist_protect_spine(t, &prot, hist_lookup(t, t->bookmarks.v[i].node_id));
@@ -241,7 +238,7 @@ static void hist_prune(struct hist_tree *t)
             hist_heap_push(&heap, (struct hist_prune_item) { n->id, s });
     }
 
-    while (t->total_bytes > t->max_bytes && heap.len > 0) {
+    while (t->bytes.total > t->bytes.max && heap.len > 0) {
         struct hist_prune_item it = hist_heap_pop(&heap);
         struct hist_node *n = &t->pool.v[it.slot];
         uint32_t p_slot = n->parent;
@@ -249,7 +246,7 @@ static void hist_prune(struct hist_tree *t)
 
         struct hist_node *parent = &t->pool.v[p_slot];
         hist_detach_child(parent, it.slot);
-        t->total_bytes -= n->mem_bytes;
+        t->bytes.total -= n->mem_bytes;
         hist_free_node_slot(t, it.slot);
 
         if (parent->children.len == 0 && !bits_has(&prot, p_slot))
@@ -295,7 +292,7 @@ struct hist_tree *hist_alloc(struct hist_opts opts)
 {
     struct hist_tree *t = mem_alloc_t(t);
     t->next_id = 1;
-    t->max_bytes = opts.max_bytes ? opts.max_bytes : hist_default_max_bytes;
+    t->bytes.max = opts.max_bytes ? opts.max_bytes : hist_default_max_bytes;
     hist_init_root(t, opts.root_label);
     return t;
 }
@@ -306,12 +303,12 @@ void hist_clear(struct hist_tree *t, struct str root_label)
     hist_release_contents(t);
     arr_clear(&t->pool);
     htable_clear(&t->id_to_slot);
-    t->root_slot = hist_slot_nil;
-    t->current_slot = hist_slot_nil;
-    t->free_head = hist_slot_nil;
+    t->slot.root = hist_slot_nil;
+    t->slot.current = hist_slot_nil;
+    t->slot.free_head = hist_slot_nil;
     t->saved_id = hist_id_nil;
     t->count = 0;
-    t->total_bytes = 0;
+    t->bytes.total = 0;
     t->coalesce_broken = false;
 
     hist_init_root(t, root_label);
@@ -320,7 +317,7 @@ void hist_clear(struct hist_tree *t, struct str root_label)
 void hist_set_max_bytes(struct hist_tree *t, size_t max_bytes)
 {
     assert(t);
-    t->max_bytes = max_bytes ? max_bytes : hist_default_max_bytes;
+    t->bytes.max = max_bytes ? max_bytes : hist_default_max_bytes;
     hist_prune(t);
 }
 
@@ -328,9 +325,9 @@ static bool hist_try_coalesce(
         struct hist_tree *t, const struct hist_cmd *item, uint64_t coalesce_key)
 {
     if (!coalesce_key || t->coalesce_broken) return false;
-    if (t->current_slot == t->root_slot) return false;
+    if (t->slot.current == t->slot.root) return false;
 
-    struct hist_node *cur = &t->pool.v[t->current_slot];
+    struct hist_node *cur = &t->pool.v[t->slot.current];
     if (cur->children.len != 0 || cur->bookmark_refs != 0) return false;
     if (cur->id == t->saved_id || cur->cmds.len != 1) return false;
     if (cur->coalesce_key != coalesce_key || cur->cmds.v[0].ops != item->ops)
@@ -341,10 +338,10 @@ static bool hist_try_coalesce(
     size_t old_bytes = cur->cmds.v[0].mem_bytes;
     size_t new_bytes = hist_cmd_bytes(item->ops, cur->cmds.v[0].cmd, old_bytes);
     assert(cur->mem_bytes == old_bytes);
-    assert(t->total_bytes >= old_bytes);
+    assert(t->bytes.total >= old_bytes);
     cur->cmds.v[0].mem_bytes = new_bytes;
     cur->mem_bytes = new_bytes;
-    if (unlikely(ckd_add(&t->total_bytes, t->total_bytes - old_bytes, new_bytes)))
+    if (unlikely(ckd_add(&t->bytes.total, t->bytes.total - old_bytes, new_bytes)))
         fail("history total_bytes overflow");
     cur->timestamp_ns = sys_now();
     return true;
@@ -354,7 +351,7 @@ static hist_id hist_commit_node(
         struct hist_tree *t, struct str label, uint64_t coalesce_key,
         const struct hist_cmd *cmds, size_t cmds_len)
 {
-    uint32_t parent_slot = t->current_slot;
+    uint32_t parent_slot = t->slot.current;
     uint32_t depth = t->pool.v[parent_slot].depth + 1;
     uint32_t slot = hist_alloc_node(t, parent_slot, depth, label);
     struct hist_node *n = &t->pool.v[slot];
@@ -371,8 +368,8 @@ static hist_id hist_commit_node(
     arr_push(&parent->children, slot);
     parent->active_child = slot;
 
-    t->current_slot = slot;
-    if (unlikely(ckd_add(&t->total_bytes, t->total_bytes, n->mem_bytes)))
+    t->slot.current = slot;
+    if (unlikely(ckd_add(&t->bytes.total, t->bytes.total, n->mem_bytes)))
         fail("history total_bytes overflow");
     t->coalesce_broken = false;
 
@@ -400,13 +397,13 @@ hist_id hist_push(
 
     if (t->tx.depth > 0) {
         arr_push(&t->tx.cmds, item);
-        return t->pool.v[t->current_slot].id;
+        return t->pool.v[t->slot.current].id;
     }
 
     if (hist_try_coalesce(t, &item, opts.coalesce_key)) {
         ops->free(cmd);
         hist_prune(t);
-        return t->pool.v[t->current_slot].id;
+        return t->pool.v[t->slot.current].id;
     }
 
     return hist_commit_node(t, opts.label, opts.coalesce_key, &item, 1);
@@ -433,11 +430,11 @@ hist_id hist_tx_end(struct hist_tree *t, uint64_t coalesce_key)
 {
     assert(t && t->tx.depth > 0);
     t->tx.depth--;
-    if (t->tx.depth > 0) return t->pool.v[t->current_slot].id;
+    if (t->tx.depth > 0) return t->pool.v[t->slot.current].id;
 
     if (t->tx.cmds.len == 0) {
         strbuf_clear(&t->tx.label);
-        return t->pool.v[t->current_slot].id;
+        return t->pool.v[t->slot.current].id;
     }
 
     hist_id id = hist_commit_node(
@@ -474,8 +471,8 @@ bool hist_in_tx(const struct hist_tree *t)
 
 static bool hist_step_up(struct hist_tree *t, void *doc)
 {
-    uint32_t cur_slot = t->current_slot;
-    if (cur_slot == t->root_slot) return false;
+    uint32_t cur_slot = t->slot.current;
+    if (cur_slot == t->slot.root) return false;
 
     struct hist_node *cur = &t->pool.v[cur_slot];
     for (size_t i = cur->cmds.len; i-- > 0; ) {
@@ -489,7 +486,7 @@ static bool hist_step_up(struct hist_tree *t, void *doc)
 
     uint32_t parent_slot = cur->parent;
     t->pool.v[parent_slot].active_child = cur_slot;
-    t->current_slot = parent_slot;
+    t->slot.current = parent_slot;
     return true;
 }
 
@@ -505,21 +502,21 @@ static bool hist_step_down(struct hist_tree *t, void *doc, uint32_t child_slot)
         }
     }
 
-    t->pool.v[t->current_slot].active_child = child_slot;
-    t->current_slot = child_slot;
+    t->pool.v[t->slot.current].active_child = child_slot;
+    t->slot.current = child_slot;
     return true;
 }
 
 bool hist_can_undo(const struct hist_tree *t)
 {
     assert(t);
-    return t->tx.depth == 0 && t->current_slot != t->root_slot;
+    return t->tx.depth == 0 && t->slot.current != t->slot.root;
 }
 
 bool hist_can_redo(const struct hist_tree *t)
 {
     assert(t);
-    return t->tx.depth == 0 && t->pool.v[t->current_slot].active_child != hist_slot_nil;
+    return t->tx.depth == 0 && t->pool.v[t->slot.current].active_child != hist_slot_nil;
 }
 
 bool hist_undo(struct hist_tree *t, void *doc)
@@ -533,7 +530,7 @@ bool hist_redo(struct hist_tree *t, void *doc)
 {
     assert(t);
     if (t->tx.depth > 0) return false;
-    uint32_t child_slot = t->pool.v[t->current_slot].active_child;
+    uint32_t child_slot = t->pool.v[t->slot.current].active_child;
     if (child_slot == hist_slot_nil) return false;
     return hist_step_down(t, doc, child_slot);
 }
@@ -545,9 +542,9 @@ bool hist_jump(struct hist_tree *t, void *doc, hist_id target)
 
     uint32_t target_slot = hist_lookup(t, target);
     if (target_slot == hist_slot_nil) return false;
-    if (target_slot == t->current_slot) return true;
+    if (target_slot == t->slot.current) return true;
 
-    uint32_t a = t->current_slot;
+    uint32_t a = t->slot.current;
     uint32_t b = target_slot;
     uint32_t da = t->pool.v[a].depth;
     uint32_t db = t->pool.v[b].depth;
@@ -568,7 +565,7 @@ bool hist_jump(struct hist_tree *t, void *doc, hist_id target)
         b = t->pool.v[b].parent;
     }
 
-    while (t->current_slot != a) {
+    while (t->slot.current != a) {
         if (!hist_step_up(t, doc)) return false;
     }
     for (size_t i = down.len; i-- > 0; ) {
@@ -580,7 +577,7 @@ bool hist_jump(struct hist_tree *t, void *doc, hist_id target)
 void hist_mark_saved(struct hist_tree *t)
 {
     assert(t);
-    t->saved_id = t->pool.v[t->current_slot].id;
+    t->saved_id = t->pool.v[t->slot.current].id;
 }
 
 void hist_clear_saved(struct hist_tree *t)
@@ -592,7 +589,7 @@ void hist_clear_saved(struct hist_tree *t)
 bool hist_is_dirty(const struct hist_tree *t)
 {
     assert(t);
-    return t->pool.v[t->current_slot].id != t->saved_id;
+    return t->pool.v[t->slot.current].id != t->saved_id;
 }
 
 static size_t hist_find_bookmark(const struct hist_tree *t, struct str name)
@@ -682,13 +679,13 @@ bool hist_bookmark_at(
 hist_id hist_root(const struct hist_tree *t)
 {
     assert(t);
-    return t->pool.v[t->root_slot].id;
+    return t->pool.v[t->slot.root].id;
 }
 
 hist_id hist_current(const struct hist_tree *t)
 {
     assert(t);
-    return t->pool.v[t->current_slot].id;
+    return t->pool.v[t->slot.current].id;
 }
 
 hist_id hist_saved(const struct hist_tree *t)
@@ -706,7 +703,7 @@ size_t hist_count(const struct hist_tree *t)
 size_t hist_total_bytes(const struct hist_tree *t)
 {
     assert(t);
-    return t->total_bytes;
+    return t->bytes.total;
 }
 
 bool hist_node_info(
@@ -733,8 +730,8 @@ bool hist_node_info(
             .count = (uint32_t) n->children.len,
         },
         .is = {
-            .root = (slot == t->root_slot),
-            .current = (slot == t->current_slot),
+            .root = (slot == t->slot.root),
+            .current = (slot == t->slot.current),
             .saved = (n->id == t->saved_id),
         },
     };
@@ -765,7 +762,7 @@ size_t hist_children(
 static bool hist_validate_freelist(
         const struct hist_tree *t, struct bits *seen_free, size_t *out_free)
 {
-    uint32_t cur = t->free_head;
+    uint32_t cur = t->slot.free_head;
     size_t steps = 0;
     while (cur != hist_slot_nil) {
         if (cur >= t->pool.len || bits_has(seen_free, cur)) return false;
@@ -801,7 +798,7 @@ static bool hist_validate_node(
     if (cmd_bytes != n->mem_bytes) return false;
     if (ckd_add(out_bytes, *out_bytes, n->mem_bytes)) return false;
 
-    if (slot == t->root_slot) {
+    if (slot == t->slot.root) {
         if (n->parent != hist_slot_nil || n->depth != 0 || n->cmds.len != 0)
             return false;
     }
@@ -830,8 +827,8 @@ static bool hist_validate_reach(const struct hist_tree *t)
     locus_cleanup(arr_cleanup) arr(uint32_t) stack = {0};
     bits_init(&visited);
 
-    bits_put(&visited, t->root_slot);
-    arr_push(&stack, t->root_slot);
+    bits_put(&visited, t->slot.root);
+    arr_push(&stack, t->slot.root);
 
     while (stack.len > 0) {
         uint32_t s = arr_pop(&stack);
@@ -845,7 +842,7 @@ static bool hist_validate_reach(const struct hist_tree *t)
     }
 
     if (bits_count(&visited) != t->count) return false;
-    if (!bits_has(&visited, t->current_slot)) return false;
+    if (!bits_has(&visited, t->slot.current)) return false;
     if (t->saved_id != hist_id_nil) {
         uint32_t saved_slot = hist_lookup(t, t->saved_id);
         if (saved_slot == hist_slot_nil || !bits_has(&visited, saved_slot))
@@ -879,10 +876,10 @@ static bool hist_validate_bookmarks(const struct hist_tree *t)
 bool hist_validate(const struct hist_tree *t)
 {
     if (!t || t->pool.len < 2 || t->pool.v[0].id != hist_id_nil) return false;
-    if (t->root_slot == hist_slot_nil || t->root_slot >= t->pool.len) return false;
-    if (t->current_slot == hist_slot_nil || t->current_slot >= t->pool.len)
+    if (t->slot.root == hist_slot_nil || t->slot.root >= t->pool.len) return false;
+    if (t->slot.current == hist_slot_nil || t->slot.current >= t->pool.len)
         return false;
-    if (t->next_id < 2 || t->max_bytes == 0) return false;
+    if (t->next_id < 2 || t->bytes.max == 0) return false;
     if (t->tx.depth == 0 && (t->tx.cmds.len != 0 || t->tx.label.len != 0))
         return false;
     if (t->tx.label.len > hist_label_max) return false;
@@ -908,7 +905,7 @@ bool hist_validate(const struct hist_tree *t)
 
     if (active_count != t->count || t->id_to_slot.len != t->count) return false;
     if (active_count + free_count + 1 != t->pool.len) return false;
-    if (sum_bytes != t->total_bytes) return false;
+    if (sum_bytes != t->bytes.total) return false;
     if (!hist_validate_reach(t)) return false;
     return hist_validate_bookmarks(t);
 }

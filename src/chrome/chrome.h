@@ -74,6 +74,7 @@ typedef void (*chrome_event_fn) (void *);
 typedef void (*chrome_render_fn) (void *, struct rect area);
 typedef struct rect (*chrome_elem_fn) (void *, struct str elem);
 typedef void (*chrome_elem_list_fn) (void *, ui_id_arr *out);
+typedef void (*chrome_debug_fn) (void *, struct strbuf *out);
 
 struct chrome_view_state
 {
@@ -96,6 +97,7 @@ struct chrome_view_state
         chrome_render_fn layout, render;
         chrome_elem_fn elem;
         chrome_elem_list_fn elem_list;
+        chrome_debug_fn debug_dump;
     } fn;
 };
 

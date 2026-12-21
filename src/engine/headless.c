@@ -251,6 +251,33 @@ bool engine_is_headless(void)
 
 struct image engine_capture(void)
 {
-    if (!engine_is_headless() || !engine.headless.target) return (struct image) {0};
-    return render_target_read(engine.headless.target);
+    if (engine_is_headless()) {
+        if (!engine.headless.target) return (struct image) {0};
+        return render_target_read(engine.headless.target);
+    }
+
+    if (!engine_has_gl() || !engine.window) return (struct image) {0};
+    int w = 0, h = 0;
+    glfwGetFramebufferSize(engine.window, &w, &h);
+    if (w <= 0 || h <= 0) return (struct image) {0};
+
+    struct image img = image_new((uint32_t) w, (uint32_t) h);
+    if (image_is_nil(img)) return img;
+
+    GLint prev_read = 0, prev_buf = 0, prev_align = 4;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &prev_align);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glGetIntegerv(GL_READ_BUFFER, &prev_buf);
+    glReadBuffer(GL_FRONT);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, img.px);
+    glPixelStorei(GL_PACK_ALIGNMENT, prev_align);
+    glReadBuffer((GLenum) prev_buf);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) prev_read);
+
+    size_t px_len = (size_t) img.w * (size_t) img.h;
+    for (size_t i = 0; i < px_len; ++i) img.px[i].a = 255;
+    image_flip_y(&img);
+    return img;
 }

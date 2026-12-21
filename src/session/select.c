@@ -60,7 +60,7 @@ void session_select_set(const map_id *ids, size_t len)
     }
 
     if (next.len == sess.sel.len &&
-        (!next.len || memcmp(next.v, sess.sel.v, next.len * sizeof(map_id)) == 0))
+        (!next.len || memcmp(next.v, sess.sel.v, next.len * sizeof(*next.v)) == 0))
     {
         return;
     }

@@ -131,17 +131,15 @@ static inline bool geom_segs_bbox_overlap(
 
 static inline struct pt geom_scaled_diff(struct pt p, struct pt q)
 {
-    double max_abs = fmax(fmax(fabs(p.x), fabs(p.y)), fmax(fabs(q.x), fabs(q.y)));
-    if (max_abs > 1e150) {
-        p = pt_scale(p, 0.5);
-        q = pt_scale(q, 0.5);
-    }
-    struct pt d = pt_sub(q, p);
-    double d_max = fmax(fabs(d.x), fabs(d.y));
-    if (d_max == 0.0) return pt_nil();
+    bool half = fabs(p.x) > 1e307 || fabs(q.x) > 1e307 ||
+                fabs(p.y) > 1e307 || fabs(q.y) > 1e307;
+    double dx = half ? (0.5 * q.x - 0.5 * p.x) : (q.x - p.x);
+    double dy = half ? (0.5 * q.y - 0.5 * p.y) : (q.y - p.y);
+    double d_max = fmax(fabs(dx), fabs(dy));
+    if (!isfinite(d_max) || d_max == 0.0) return pt_nil();
     int exp = 0;
     (void) frexp(d_max, &exp);
-    return make_pt(ldexp(d.x, -exp), ldexp(d.y, -exp));
+    return make_pt(ldexp(dx, -exp), ldexp(dy, -exp));
 }
 
 static inline double geom_orient_scaled(struct pt p, struct pt q, struct pt r)

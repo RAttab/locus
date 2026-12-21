@@ -35,7 +35,7 @@ executable.
 │   ├── chrome.h / .c      # Application chrome & workspace shell umbrella header & unity TU
 │   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence, shortcuts modal, rail (`rail.c`), status/, `asset_slot.c`, `workspace.c`, `script.c`
 │   ├── session.h / .c     # Headless workspace session hub umbrella header & unity TU
-│   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft, tool table, camera/toggles/cursor, session_topic_* emission (`session.c`, `select.c`, `assets.c`, `hist.c`, `hist_layers.c`, `hist_entities.c`, `hist_props.c`, `hist_batch.c`)
+│   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft, tool table, camera/toggles/cursor, session_topic_* emission (`session.c`, `select.c`, `assets.c`, `hist.c`, `map.c`, `layers.c`, `entities.c`, `entity_props.c`, `curves.c`)
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
 │   ├── assets/            # PCK reader, Dungeondraft/loose scanner, mmap assets.idx, ranked search, WebP cache & GPU LRU
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU

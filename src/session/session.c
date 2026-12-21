@@ -55,9 +55,9 @@ static struct
     {
         struct assets_db *db;
         uint32_t last_db_gen;
-        enum session_assets_ctx assets_ctx;
-        enum asset_kind assets_default_kind;
-        asset_id selected_asset;
+        enum session_assets_ctx ctx;
+        enum asset_kind default_kind;
+        asset_id selected;
 
         struct
         {
@@ -85,6 +85,10 @@ static void session_restore_tool_assets_ctx(void);
 // -----------------------------------------------------------------------------
 // internal helpers
 // -----------------------------------------------------------------------------
+
+static_assert(map_prefs_gpu_cache_min_mb == assets_gpu_canvas_min_mb);
+static_assert(map_prefs_gpu_cache_def_mb == assets_gpu_canvas_def_mb);
+static_assert(map_prefs_gpu_cache_max_mb == assets_gpu_canvas_max_mb);
 
 static uint32_t session_clamp_gpu_mb(uint64_t mb)
 {

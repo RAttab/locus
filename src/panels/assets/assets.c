@@ -72,6 +72,34 @@ static bool panels_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
     return true;
 }
 
+static bool panels_assets_tile_render_preview(
+        void *ctx, render_layer layer_bg, render_layer layer_fg,
+        struct rect box, const struct ui_tile *tile)
+{
+    struct panels_assets *ax = ctx;
+    struct assets_db *db = session_assets_db();
+    if (!db || !tile->id) return false;
+
+    struct assets_info info = {0};
+    struct panels_assets_wall_cap cap = {0};
+    if (!assets_db_info(db, (asset_id) tile->id, &info) ||
+        !panels_assets_resolve_wall_cap(db, &info, &cap))
+        return false;
+
+    struct assets_tex cap_tex = assets_db_thumb_get(db, cap.id, ax->viewport_gen);
+    if (!tile->tex) return false;
+
+    struct assets_tex body_tex = {
+        .tex = tile->tex, .uv = tile->uv, .w = tile->src_w, .h = tile->src_h,
+    };
+    struct panels_assets_wall_art wall = {0};
+    if (!panels_assets_wall_art_calc(info.w, info.h, body_tex, cap.w, cap.h, cap_tex, &wall))
+        return false;
+
+    panels_assets_render_wall_art(layer_bg, layer_fg, box, &wall, tile->checker);
+    return true;
+}
+
 static size_t panels_assets_index_of(void *ctx, uint64_t id)
 {
     const struct panels_assets *ax = ctx;
@@ -81,6 +109,7 @@ static size_t panels_assets_index_of(void *ctx, uint64_t id)
 static const struct ui_tile_grid_ops panels_assets_grid_ops = {
     .tile_at = panels_assets_tile_at,
     .index_of = panels_assets_index_of,
+    .render_preview = panels_assets_tile_render_preview,
 };
 
 static void panels_assets_run_query(struct panels_assets *ax)
@@ -153,6 +182,7 @@ static void panels_assets_restore_ui_cfg(struct panels_assets *ax)
             assets_db_cfg(db), session_assets_ctx_name(ax->loaded_ctx));
     struct assets_ui_cfg fallback = {
         .kind = ax->loaded_default_kind,
+        .wide_tiles = panels_assets_default_wide(ax->loaded_default_kind),
         .fuzzy_threshold = assets_fuzzy_default,
     };
     if (!ui) ui = &fallback;
@@ -168,6 +198,8 @@ static void panels_assets_restore_ui_cfg(struct panels_assets *ax)
         .colorable_only = ui->colorable_only,
         .fuzzy_threshold = fuzzy,
     };
+    ax->wide_tiles = ui->wide_tiles;
+    ui_tile_grid_set_wide(&ax->ui.grid, ax->wide_tiles);
     ui_slider_set(&ax->ui.fuzzy, round((double) fuzzy * 100.0));
     ui_input_set_end_str(&ax->ui.search, strbuf_str(&ui->search));
     strbuf_set(&ax->search_last, strbuf_str(&ax->ui.search.buf));
@@ -186,6 +218,7 @@ static void panels_assets_flush_ui_cfg(struct panels_assets *ax, bool force)
         .kind = ax->query_opts.kind,
         .favorites_only = ax->query_opts.favorites_only,
         .colorable_only = ax->query_opts.colorable_only,
+        .wide_tiles = ax->wide_tiles,
         .fuzzy_threshold = ax->query_opts.fuzzy_threshold,
         .search = strbuf_clone(&ax->ui.search.buf),
     };
@@ -245,7 +278,9 @@ static bool panels_assets_sync_ctx(struct panels_assets *ax)
     }
     else {
         ax->query_opts.kind = ax->loaded_default_kind;
-        panels_assets_update_title(ax);
+        ax->wide_tiles = panels_assets_default_wide(ax->loaded_default_kind);
+        ui_tile_grid_set_wide(&ax->ui.grid, ax->wide_tiles);
+        panels_assets_sync_filter_widgets(ax);
         ax->query_dirty = true;
     }
     return true;
@@ -473,6 +508,12 @@ static void panels_assets_event_filters(struct panels_assets *ax)
         ax->last_gen = assets_db_gen(db);
         panels_assets_bump_vgen(ax);
     }
+    if (ui_button_event(&ax->ui.wide_tiles)) {
+        ax->wide_tiles = ui_button_checked(&ax->ui.wide_tiles);
+        ui_tile_grid_set_wide(&ax->ui.grid, ax->wide_tiles);
+        ax->ui_cfg_dirty = true;
+        panels_assets_bump_vgen(ax);
+    }
 
     panels_assets_event_filter_sections(ax);
 }
@@ -528,6 +569,14 @@ static void panels_assets_event(void *state)
     }
     else if (!ax->pick.active && grid_ev) {
         session_set_selected_asset(panels_assets_selected(ax));
+    }
+
+    if (!ax->pick.active &&
+        ui_tile_grid_clicked(&ax->ui.grid) &&
+        chrome_slot(chrome_slot_back) == chrome_view_editor &&
+        session_tool() != session_tool_select)
+    {
+        ui_focus_panel_release(ax->ui.panel);
     }
 
     if (ax->ui.grid.scroll.y.off != ax->last_scroll_y) {

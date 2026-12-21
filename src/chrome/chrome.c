@@ -304,11 +304,17 @@ static void chrome_event_view(enum chrome_view view)
     struct chrome_view_state *state = chrome.views + view;
     if (state->view != view) return;
 
+    bool pop_skip = false;
     if (state->panel) {
         switch (ui_panel_event(state->panel))
         {
-        case ui_panel_ev_close: { chrome_hide(view); [[fallthrough]]; }
-        case ui_panel_ev_skip:  { return; }
+        case ui_panel_ev_close: { chrome_hide(view); return; }
+        case ui_panel_ev_skip: {
+            if (!state->panel->visible || !ui_color_is_open_for_panel(state->panel))
+                return;
+            pop_skip = true;
+            break;
+        }
         default: { break; }
         }
     }
@@ -317,7 +323,7 @@ static void chrome_event_view(enum chrome_view view)
 
     if (state->fn.event)
         state->fn.event(state->state);
-    if (state->panel) ui_panel_event_consume(state->panel);
+    if (state->panel && !pop_skip) ui_panel_event_consume(state->panel);
 }
 
 void chrome_event(void)

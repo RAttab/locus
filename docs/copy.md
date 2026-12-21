@@ -36,7 +36,7 @@ agents. Optimize for reading speed and accuracy.
 | :--- | :--- |
 | [`AGENTS.md`](../AGENTS.md) | Session entrypoint: project snapshot, build/test commands, invariants, and links to all docs. |
 | [`docs/project.md`](project.md) | Product vision, map domain model, core tools, persistence, and export scope. |
-| [`docs/ux.md`](ux.md) | Target editor workspace chrome, overlay drawers, panel layouts, and input grammar. |
+| [`docs/chrome.md`](chrome.md) | Target editor workspace chrome, overlay drawers, panel layouts, and input grammar. |
 | [`docs/architecture.md`](architecture.md) | Repository layout, module graph, unity build model, threading, frame loop, and coordinate spaces. |
 | [`docs/build.md`](build.md) | Toolchain, external dependencies, embedded resource pipeline (`#embed`), and Make targets. |
 | [`docs/style.md`](style.md) | C23 and Makefile conventions plus recommended modern C/GCC idioms. |

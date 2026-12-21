@@ -18,7 +18,7 @@ Read only what your task requires:
   (grid/PPI world space, levels, height-class layers, parametric areas, terrain
   brush, paths, walls, portals, objects/prefabs, text, lighting), `.locus`
   persistence, and tiled print export.
-- **Workspace & UX design**: [`docs/ux.md`](docs/ux.md) — Left icon rail,
+- **Workspace & chrome design**: [`docs/chrome.md`](docs/chrome.md) — Left icon rail,
   full-height overlay drawers, unified Scene/Lighting/History panels, direct
   curve & light gizmos, mouse/shortcut grammar, and session restore.
 - **System overview**: [`docs/architecture.md`](docs/architecture.md) — File
@@ -112,7 +112,14 @@ make clean                  # Wipe and recreate build/
    `<mod>/types.h` to break header cycles). Keep module-internal functions/state `static`.
 2. **Naming & style**: Strict `snake_case` everywhere (including constants and
    macros), `#pragma once`, 4-space indentation, `nullptr`, `constexpr`, and
-   `mem_*` zero-initializing allocators (`src/common.h`). C23 `[[...]]`
+   `mem_*` zero-initializing allocators (`src/common.h`). Group coupled or
+   symmetric struct fields (repeated prefixes/suffixes/infixes like
+   `start_*`/`end_*`, `*_l`/`*_r`, `in_*`/`out_*`) into nested anonymous
+   `struct`s rather than growing flat field lists, and pass existing structs to
+   internal helpers instead of unpacking wide parameter lists. Always place
+   output parameters (`*out*`) last, return `>= 3` outputs via an output
+   `struct *out`, and bundle `4+` shared sibling parameters into a `*_ctx`
+   struct. C23 `[[...]]`
    attributes (standard and `[[gnu::...]]`) may be used directly; never write
    raw `__attribute__` or `__builtin_*` in module code—wrap those in `locus_*`
    macros in `src/common.h`.
@@ -200,3 +207,6 @@ make clean                  # Wipe and recreate build/
   ambiguity materially changes architecture or public APIs; if two debugging
   attempts fail to cleanly resolve a bug, stop patching and re-derive from
   first principles.
+- **Surgical cleanup of `debug/` artifacts**: When cleaning up `debug/`
+  screenshots or `F12` dumps after investigating an issue, delete only the exact
+  filenames you actually inspected and processed—never wildcard-wipe `debug/*`.

@@ -165,15 +165,19 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
         .mode = map_size_grid,
         .w = 20,
         .h = 20,
-        .paper = map_paper_custom,
-        .paper_unit = map_paper_in,
-        .paper_w_in = 20.0,
-        .paper_h_in = 20.0,
-        .margin_in = 0.0,
+        .paper = {
+            .id = map_paper_custom,
+            .unit = map_paper_in,
+            .w_in = 20.0,
+            .h_in = 20.0,
+            .margin_in = 0.0,
+        },
         .kind = map_grid_square,
         .unit = map_unit_ft,
-        .cell_scale = map_grid_default_cell_scale,
-        .cell_in = map_grid_default_cell_in,
+        .cell = {
+            .in = map_grid_default_cell_in,
+            .scale = map_grid_default_cell_scale,
+        },
         .ppi = map_grid_default_ppi,
         .builtin = false,
     };
@@ -197,22 +201,22 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
                 return false;
         }
         else if (str_eq(key, str_lit("paper"))) {
-            if (!map_preset_read_paper(in, &out->paper)) return false;
+            if (!map_preset_read_paper(in, &out->paper.id)) return false;
         }
         else if (str_eq(key, str_lit("paper-unit"))) {
-            if (!map_preset_read_paper_unit(in, &out->paper_unit)) return false;
+            if (!map_preset_read_paper_unit(in, &out->paper.unit)) return false;
             has_punit = true;
         }
         else if (str_eq(key, str_lit("paper-w"))) {
-            if (!map_preset_read_pos_f64(in, "paper-w", &out->paper_w_in)) return false;
+            if (!map_preset_read_pos_f64(in, "paper-w", &out->paper.w_in)) return false;
             has_pw = true;
         }
         else if (str_eq(key, str_lit("paper-h"))) {
-            if (!map_preset_read_pos_f64(in, "paper-h", &out->paper_h_in)) return false;
+            if (!map_preset_read_pos_f64(in, "paper-h", &out->paper.h_in)) return false;
             has_ph = true;
         }
         else if (str_eq(key, str_lit("margin"))) {
-            if (!map_preset_read_nonneg_f64(in, "margin", &out->margin_in)) return false;
+            if (!map_preset_read_nonneg_f64(in, "margin", &out->paper.margin_in)) return false;
         }
         else if (str_eq(key, str_lit("kind"))) {
             if (!map_preset_read_grid_kind(in, &out->kind)) return false;
@@ -221,10 +225,10 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
             if (!map_preset_read_unit(in, &out->unit)) return false;
         }
         else if (str_eq(key, str_lit("cell-scale"))) {
-            if (!map_preset_read_pos_f64(in, "cell-scale", &out->cell_scale)) return false;
+            if (!map_preset_read_pos_f64(in, "cell-scale", &out->cell.scale)) return false;
         }
         else if (str_eq(key, str_lit("cell-in"))) {
-            if (!map_preset_read_pos_f64(in, "cell-in", &out->cell_in)) return false;
+            if (!map_preset_read_pos_f64(in, "cell-in", &out->cell.in)) return false;
         }
         else if (str_eq(key, str_lit("ppi"))) {
             if (!map_preset_read_u32_range(
@@ -239,12 +243,12 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
     }
     if (!reader_ok(in) || !reader_close(in)) return false;
 
-    if (out->mode == map_size_print && out->paper != map_paper_custom) {
-        const struct map_paper *p = map_paper_get(out->paper);
+    if (out->mode == map_size_print && out->paper.id != map_paper_custom) {
+        const struct map_paper *p = map_paper_get(out->paper.id);
         if (p) {
-            if (!has_pw) out->paper_w_in = p->w_in;
-            if (!has_ph) out->paper_h_in = p->h_in;
-            if (!has_punit) out->paper_unit = p->unit;
+            if (!has_pw) out->paper.w_in = p->w_in;
+            if (!has_ph) out->paper.h_in = p->h_in;
+            if (!has_punit) out->paper.unit = p->unit;
         }
     }
 
@@ -259,7 +263,7 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
     }
     out->w = g.w;
     out->h = g.h;
-    out->cell_in = g.cell_in;
+    out->cell.in = g.cell.in;
     return true;
 }
 
@@ -434,16 +438,16 @@ bool map_preset_cfg_save_mem(
             writer_field_u64(w, "h", d->h);
         }
         else {
-            writer_field_sym(w, "paper", map_paper_str(d->paper));
-            writer_field_sym(w, "paper-unit", map_paper_unit_str(d->paper_unit));
-            writer_field_f64(w, "paper-w", d->paper_w_in);
-            writer_field_f64(w, "paper-h", d->paper_h_in);
-            writer_field_f64(w, "margin", d->margin_in);
-            writer_field_f64(w, "cell-in", d->cell_in);
+            writer_field_sym(w, "paper", map_paper_str(d->paper.id));
+            writer_field_sym(w, "paper-unit", map_paper_unit_str(d->paper.unit));
+            writer_field_f64(w, "paper-w", d->paper.w_in);
+            writer_field_f64(w, "paper-h", d->paper.h_in);
+            writer_field_f64(w, "margin", d->paper.margin_in);
+            writer_field_f64(w, "cell-in", d->cell.in);
         }
         writer_field_sym(w, "kind", map_grid_kind_str(d->kind));
         writer_field_sym(w, "unit", map_unit_str(d->unit));
-        writer_field_f64(w, "cell-scale", d->cell_scale);
+        writer_field_f64(w, "cell-scale", d->cell.scale);
         writer_field_u64(w, "ppi", d->ppi);
         writer_close(w);
     }

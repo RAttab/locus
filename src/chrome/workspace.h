@@ -25,7 +25,6 @@ struct chrome_tool_ui_info
     ui_scope_t scope;
     const char *rail_id;
     const char *title;
-    const char *tooltip;
 };
 
 const struct chrome_tool_ui_info *chrome_tool_ui_info(enum session_tool);
@@ -41,6 +40,7 @@ void chrome_workspace_close(void);
 void chrome_workspace_event(void);
 
 void chrome_workspace_set_tool(enum session_tool, bool from_rail_click);
+void chrome_workspace_set_curve_edit(bool active);
 void chrome_workspace_toggle_left(enum chrome_view drawer_view);
 void chrome_workspace_toggle_assets(void);
 enum chrome_assets_pin chrome_workspace_assets_pin(void);

@@ -292,6 +292,7 @@ static void t_cfg_ui_state_roundtrip_and_validation(void)
     cfg.ui.kind = asset_kind_object;
     cfg.ui.favorites_only = true;
     cfg.ui.colorable_only = true;
+    cfg.ui.wide_tiles = true;
     strbuf_set_cstr(&cfg.ui.search, "oak -burnt");
     cfg.ui.tags.open = true;
     cfg.ui.tags.list_h = 220;
@@ -315,6 +316,7 @@ static void t_cfg_ui_state_roundtrip_and_validation(void)
     assets_ui_cfg_copy(&copy, &cfg.ui);
     assets_ui_cfg_copy(&copy, &copy);
     expect_eq(copy.kind, asset_kind_object);
+    expect(copy.wide_tiles);
     expect_str_eq(strbuf_cstr(&copy.search), "oak -burnt");
     expect_eq(copy.tags.list_h, 220);
     expect_str_eq(strbuf_cstr(&copy.tags.search), "sto");
@@ -332,6 +334,7 @@ static void t_cfg_ui_state_roundtrip_and_validation(void)
     expect_eq(loaded.ui.kind, asset_kind_object);
     expect(loaded.ui.favorites_only);
     expect(loaded.ui.colorable_only);
+    expect(loaded.ui.wide_tiles);
     expect_str_eq(strbuf_cstr(&loaded.ui.search), "oak -burnt");
     expect(loaded.ui.tags.open);
     expect_eq(loaded.ui.tags.list_h, 220);

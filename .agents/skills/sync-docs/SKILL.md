@@ -16,7 +16,7 @@ Check every row that matches `git diff --stat master` (or your current commit):
 | Added, deleted, renamed, or split `src/<mod>/*.{h,c}` | `src/<mod>.md`, [`docs/architecture.md`](../../../docs/architecture.md) (file tree & module notes), and any referencing `algos/*.html` |
 | Dependencies, Make targets, GL version, shaders, or embedded assets | `Makefile`, [`docs/build.md`](../../../docs/build.md), [`AGENTS.md`](../../../AGENTS.md), [`README.md`](../../../README.md), [`res/res.md`](../../../res/res.md), `.agents/skills/add-resource/SKILL.md` |
 | Public API idioms, naming suffixes, lifecycle rules, or C23 style | [`docs/style.md`](../../../docs/style.md), `src/<mod>.md`, [`AGENTS.md`](../../../AGENTS.md) |
-| CLI flags, headless mode, UX views, slots, or script commands | [`src/locus.md`](../../../src/locus.md), [`src/chrome.md`](../../../src/chrome.md), [`docs/ux.md`](../../../docs/ux.md), `.agents/skills/ui-capture/SKILL.md`, `.agents/skills/new-view/SKILL.md` |
+| CLI flags, headless mode, UX views, slots, or script commands | [`src/locus.md`](../../../src/locus.md), [`src/chrome.md`](../../../src/chrome.md), [`docs/chrome.md`](../../../docs/chrome.md), `.agents/skills/ui-capture/SKILL.md`, `.agents/skills/new-view/SKILL.md` |
 | UI widgets, layout, focus, or styles | [`src/ui.md`](../../../src/ui.md) |
 | Test suites, fuzz harnesses, AFL++, or Valgrind rules | `src/<mod>.md`, [`test/testing.md`](../../../test/testing.md), `.agents/skills/new-test/SKILL.md`, `.agents/skills/afl-fuzz/SKILL.md` |
 | Completed TODOs, new roadmap items, or parked ideas | [`docs/todo.md`](../../../docs/todo.md) (delete empty stage sections), [`docs/ideas.md`](../../../docs/ideas.md), [`docs/project.md`](../../../docs/project.md) (Current Status) |

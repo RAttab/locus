@@ -1572,6 +1572,159 @@ static void t_layout_owned_leaves_form_and_field(void)
     ui_test_end();
 }
 
+static void t_layout_composable_sublayout(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(300, 140), "Host");
+    require_not_null(p);
+
+    struct ui_button btn = ui_button(.text = "Click", .id = "btn");
+    struct ui_color tint = ui_color(.value = rgba_white(), .alpha = true, .id = "tint");
+    struct ui_button leaf = ui_button(.text = "Leaf", .id = "leaf");
+    struct ui_button alt = ui_button(.text = "Alt", .id = "alt");
+    struct ui_scroll scroll = ui_scroll_new(ui_scroll_vert);
+
+    struct ui_layout_tree inner = {0};
+    ui_layout_tree_init(&inner, nullptr);
+    ui_layout_build_tree(&inner) {
+        ui_col(.w = ui_grow(1)) {
+            ui_item(&leaf, .w = ui_grow(1));
+        }
+    }
+
+    struct ui_layout_tree sub = {0};
+    ui_node inner_slot = ui_node_nil;
+    ui_layout_tree_init(&sub, nullptr);
+    ui_layout_build_tree(&sub) {
+        ui_col(.w = ui_grow(1), .gap = ui_gap_sm) {
+            ui_item(&btn, .w = ui_grow(1));
+            ui_item(&tint, .w = ui_grow(1));
+            ui_sublayout(&inner, .w = ui_grow(1), .id_prefix = "in.", .handle = &inner_slot);
+            for (int i = 0; i < 6; ++i) ui_text("Filler");
+        }
+    }
+
+    struct ui_layout_tree sub2 = {0};
+    ui_layout_tree_init(&sub2, nullptr);
+    ui_layout_build_tree(&sub2) {
+        ui_col(.w = ui_grow(1)) {
+            ui_item(&alt, .w = ui_grow(1));
+        }
+    }
+
+    ui_node mount_slot = ui_node_nil;
+    ui_layout_build(p) {
+        ui_col(.w = ui_grow(1), .h = ui_grow(1), .scroll = &scroll) {
+            ui_sublayout(&sub, .w = ui_grow(1), .id_prefix = "tool.", .handle = &mount_slot);
+        }
+    }
+
+    // Panel binding propagates through nested sublayouts.
+    expect_eq(sub.panel, p);
+    expect_eq(inner.panel, p);
+    expect_eq(btn.w.panel, p);
+    expect_eq(tint.w.panel, p);
+    expect_eq(leaf.w.panel, p);
+
+    ui_panel_render(p, make_rect(0, 0, 300, 140));
+    render_clear();
+
+    // Prefixed ID lookup, color sub-IDs, list_ids, and local lookup all work.
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("tool.btn")), &btn.w);
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("tool.tint.swatch")), &tint.w);
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("tool.in.leaf")), &leaf.w);
+    expect_eq(ui_layout_find_id(&sub, str_lit("btn")), &btn.w);
+    expect_eq(ui_layout_find_id(&sub, str_lit("in.leaf")), &leaf.w);
+    expect_eq(ui_layout_find_id_node(&p->layout, str_lit("tool.btn")), ui_node_nil);
+    expect(!rect_is_nil(ui_layout_elem_rect(&p->layout, str_lit("tool.tint.swatch"))));
+
+    locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
+    ui_layout_list_ids(&p->layout, &ids);
+    bool saw_btn = false, saw_swatch = false, saw_leaf = false;
+    for (size_t i = 0; i < ids.len; ++i) {
+        if (strcmp(ids.v[i], "tool.btn") == 0) saw_btn = true;
+        if (strcmp(ids.v[i], "tool.tint.swatch") == 0) saw_swatch = true;
+        if (strcmp(ids.v[i], "tool.in.leaf") == 0) saw_leaf = true;
+    }
+    expect(saw_btn && saw_swatch && saw_leaf);
+
+    // Focus cycling & existence traverse mounted sublayouts.
+    expect(ui_focus_elem_exists(p, &leaf.w));
+    ui_panel_focus(p);
+    expect(ui_focus_cycle(p, false));
+    expect_eq(ui_focus_element(), &btn.w);
+
+    // Clicking button inside mounted sublayout dispatches through host panel.
+    struct rect br = ui_layout_elem_rect(&p->layout, str_lit("tool.btn"));
+    require(expect(!rect_is_nil(br)));
+    ev_inject_mouse(make_pos(br.x + br.w / 2, br.y + br.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_panel_event(p);
+    expect(!ui_button_event(&btn));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_panel_event(p);
+    expect(ui_button_event(&btn));
+
+    // Upward dirty & visibility propagation from child tree to host panel.
+    expect(!p->layout.dirty);
+    ui_node_visible(&sub, inner_slot, false);
+    expect(p->layout.dirty);
+    expect(!ui_widget_is_visible(&leaf.w));
+    ui_panel_render(p, make_rect(0, 0, 300, 140));
+    render_clear();
+    expect(rect_is_nil(ui_layout_elem_rect(&p->layout, str_lit("tool.in.leaf"))));
+
+    ui_node_visible(&sub, inner_slot, true);
+    expect(p->layout.dirty);
+    expect(ui_widget_is_visible(&leaf.w));
+
+    // Parent scroll viewport clips widgets inside mounted sublayout.
+    ui_panel_render(p, make_rect(0, 0, 300, 60));
+    render_clear();
+    struct rect vp = ui_scroll_viewport(&scroll);
+    struct rect clipped = ui_widget_visible_rect(&leaf.w);
+    expect(clipped.h == 0 || (clipped.y >= vp.y && clipped.y + clipped.h <= vp.y + vp.h));
+
+    // Hot-swapping mount slot detaches old sublayout without freeing its widgets.
+    ui_layout_set_sublayout(&p->layout, mount_slot, &sub2);
+    expect_null(sub.host.tree);
+    expect_null(sub.panel);
+    expect_null(btn.w.panel);
+    expect_null(leaf.w.panel);
+    expect(ui_widget_valid(&btn.w));
+    expect_eq(sub2.panel, p);
+    expect_eq(alt.w.panel, p);
+    expect_eq(ui_layout_find_id(&p->layout, str_lit("tool.alt")), &alt.w);
+    expect_null(ui_layout_find_id(&p->layout, str_lit("tool.btn")));
+
+    // Freeing a mounted sublayout while attached cleanly detaches it from host.
+    ui_layout_free_widgets(&sub2);
+    ui_layout_tree_free(&sub2);
+    expect_null(p->layout.nodes.v[mount_slot].ref.sub);
+    expect(p->layout.dirty);
+    expect_null(ui_layout_find_id(&p->layout, str_lit("tool.alt")));
+
+    // Re-mount sub, then free host panel FIRST -> sub detaches intact, owner frees widgets.
+    ui_layout_set_sublayout(&p->layout, mount_slot, &sub);
+    expect_eq(btn.w.panel, p);
+    ui_panel_free(p);
+    expect_null(sub.host.tree);
+    expect_null(sub.panel);
+    expect_null(btn.w.panel);
+    expect(ui_widget_valid(&btn.w));
+    expect(ui_widget_valid(&leaf.w));
+
+    ui_layout_free_widgets(&sub);
+    ui_layout_tree_free(&sub);
+    expect_null(inner.host.tree);
+    expect(ui_widget_valid(&leaf.w));
+    ui_layout_free_widgets(&inner);
+    ui_layout_tree_free(&inner);
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1589,5 +1742,6 @@ static const struct test_case layout_tests[] = {
     test_case(layout_box_bg_and_border_render),
     test_case(layout_prefix_slabs_and_color_sub_ids),
     test_case(layout_owned_leaves_form_and_field),
+    test_case(layout_composable_sublayout),
     test_fuzz_case(layout_fuzz),
 };

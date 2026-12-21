@@ -50,12 +50,22 @@ struct map_curve_flat
     struct bbox bounds;
     pt_arr pts;               // Deduplicated world vertices
     arr(double) arc_s;        // len == pts.len + (closed ? 1 : 0); monotonic [0 .. total_len]
-    arr(uint32_t) edge_seg;   // Logical seg_ix for edge i -> next(i) (len == pts.len - (!closed ? 1 : 0))
-    arr(double) edge_t0;      // Start seg_t in [0, 1] for edge i
-    arr(double) edge_t1;      // End seg_t in [0, 1] for edge i
-    arr(double) seg_s0;       // Cumulative arc start per logical segment (len == seg_count)
-    arr(double) seg_s1;       // Cumulative arc end per logical segment
     arr(uint32_t) self_hits;  // Sorted unique crossing/self-intersecting logical segment indices
+
+    struct {
+        arr(uint32_t) seg;                // Logical seg_ix for edge i -> next(i)
+        arr(double) t0, t1;               // Start/end seg_t in [0, 1] for edge i
+        arr(enum path_limit_level) limit; // Per flattened edge level (len == seg.len when extruded)
+    } edge;
+
+    struct {
+        arr(double) s0, s1; // Cumulative arc start/end per logical segment (len == seg_count)
+    } seg;
+
+    struct {
+        enum path_limit_level level; // Worst ribbon geometry limit across path/wall (ok/warn/over)
+        enum path_limit_flags flags; // Bitmask of triggered ribbon limit causes
+    } limit;
 };
 
 struct map_curve_sample
@@ -77,7 +87,7 @@ void map_curve_free(struct map_curve *);
 [[nodiscard]] bool map_curve_eq(const struct map_curve *, const struct map_curve *);
 [[nodiscard]] bool map_curve_valid(const struct map_curve *);
 [[nodiscard]] size_t map_curve_seg_count(const struct map_curve *);
-void map_curve_shift(struct map_curve *, double dx, double dy);
+[[nodiscard]] bool map_curve_shift(struct map_curve *, double dx, double dy);
 [[nodiscard]] struct bbox map_curve_ctrl_bounds(const struct map_curve *);
 
 

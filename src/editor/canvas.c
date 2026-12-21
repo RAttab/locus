@@ -57,11 +57,8 @@ struct editor_snap_ctx
 {
     const struct map *m;
     struct pt world;
-    map_id skip_entity_id;
-    size_t skip_vert_ix;
-    double best_d2;
-    struct pt best_pt;
-    bool found;
+    struct { map_id entity_id; size_t vert_ix; } skip;
+    struct { bool found; double d2; struct pt pt; } best;
 };
 
 static bool editor_snap_visit(bvh_node, struct bbox, uint64_t val, void *raw)
@@ -74,12 +71,12 @@ static bool editor_snap_visit(bvh_node, struct bbox, uint64_t val, void *raw)
         return true;
 
     for (size_t i = 0; i < curve->pts.len; ++i) {
-        if (id == ctx->skip_entity_id && i == ctx->skip_vert_ix) continue;
+        if (id == ctx->skip.entity_id && i == ctx->skip.vert_ix) continue;
         double d2 = pt_dist2(ctx->world, curve->pts.v[i].pos);
-        if (!ctx->found ? (d2 <= ctx->best_d2) : (d2 < ctx->best_d2)) {
-            ctx->best_d2 = d2;
-            ctx->best_pt = curve->pts.v[i].pos;
-            ctx->found = true;
+        if (!ctx->best.found ? (d2 <= ctx->best.d2) : (d2 < ctx->best.d2)) {
+            ctx->best.d2 = d2;
+            ctx->best.pt = curve->pts.v[i].pos;
+            ctx->best.found = true;
         }
     }
     return true;
@@ -95,18 +92,17 @@ struct editor_snap_pt editor_snap_curve_pt(
     if (!m || !pt_finite(world)) return (struct editor_snap_pt) { .world = world };
 
     const struct map_level *lvl = map_active_level_c(m);
-    if (lvl && px_per_cell > 0.0 && isfinite(px_per_cell)) {
+    if (lvl && f64_is_pos(px_per_cell)) {
         double rad = 10.0 / px_per_cell;
         struct editor_snap_ctx ctx = {
             .m = m,
             .world = world,
-            .skip_entity_id = skip_entity_id,
-            .skip_vert_ix = skip_vert_ix,
-            .best_d2 = rad * rad,
+            .skip = { .entity_id = skip_entity_id, .vert_ix = skip_vert_ix },
+            .best = { .d2 = rad * rad },
         };
         (void) bvh_query_radius(&lvl->spatial, world, rad, editor_snap_visit, &ctx);
-        if (ctx.found)
-            return (struct editor_snap_pt) { .world = ctx.best_pt, .snapped_vert = true };
+        if (ctx.best.found)
+            return (struct editor_snap_pt) { .world = ctx.best.pt, .snapped_vert = true };
     }
 
     if (editor_effective_snap()) {

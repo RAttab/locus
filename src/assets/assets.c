@@ -284,6 +284,21 @@ struct assets_progress assets_db_progress(const struct assets_db *db)
 // GPU texture caches
 // -----------------------------------------------------------------------------
 
+static struct cache_src assets_db_cache_src(
+        const struct assets_db *db, asset_id id, const struct assets_entry_rec *e)
+{
+    return (struct cache_src) {
+        .id = id,
+        .disk_path = assets_catalog_str(&db->catalog, e->disk_path),
+        .pck_off = e->pck_off,
+        .pck_size = e->pck_size,
+        .kind = e->kind,
+        .flags = e->flags,
+        .w = e->w,
+        .h = e->h,
+    };
+}
+
 static struct assets_tex assets_db_lru_get(
         struct assets_db *db, asset_id id,
         enum assets_cache_tier tier, uint32_t viewport_gen)
@@ -296,10 +311,8 @@ static struct assets_tex assets_db_lru_get(
     const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
     if (!e) return (struct assets_tex) {0};
 
-    bool pending = assets_cache_enqueue(
-            &db->cache, id, assets_catalog_str(&db->catalog, e->disk_path),
-            e->pck_off, e->pck_size, (e->flags & asset_flag_from_pack) != 0,
-            tier, e->kind, viewport_gen);
+    struct cache_src src = assets_db_cache_src(db, id, e);
+    bool pending = assets_cache_enqueue(&db->cache, &src, tier, viewport_gen);
     return (struct assets_tex) { .tex = 0, .pending = pending };
 }
 
@@ -341,12 +354,10 @@ bool assets_db_decode_thumb_sync(
     const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
     if (!e) return false;
 
+    struct cache_src src = assets_db_cache_src(db, id, e);
     bool saved = false;
     bool ok = assets_cache_decode_thumb_sync(
-            strbuf_str(&db->cache_dir), id,
-            assets_catalog_str(&db->catalog, e->disk_path),
-            e->pck_off, e->pck_size, (e->flags & asset_flag_from_pack) != 0,
-            out, &saved);
+            strbuf_str(&db->cache_dir), &src, out, &saved);
     if (saved) atomic_fetch_add_explicit(&db->cache.thumbs_gen, 1U, memory_order_relaxed);
     return ok;
 }

@@ -36,9 +36,9 @@ static struct map_portal session_test_make_hosted_portal(
         map_id wall_id, uint32_t seg_ix, double seg_t, struct str uri)
 {
     struct map_portal p = map_portal_default();
-    p.host_id = wall_id;
-    p.seg_ix = seg_ix;
-    p.seg_t = seg_t;
+    p.host.id = wall_id;
+    p.host.seg_ix = seg_ix;
+    p.host.seg_t = seg_t;
     if (uri.len) map_asset_ref_set(&p.asset, uri, 32, 32);
     return p;
 }
@@ -327,48 +327,48 @@ static void t_session_entity_undo_and_cascade(void)
     expect(session_curve_insert_vert(wid, 0, 0.25, &new_vix));
     expect_eq(new_vix, 1U);
     expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 3U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 1.0 / 3.0, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 1.0 / 3.0, 1e-9);
 
     session_undo();
     expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 2U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 0U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 0U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 0.5, 1e-9);
     session_redo();
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
 
     // Delete middle vertex: portal remaps back to seg 0 at exact world midpoint.
     expect(session_curve_del_vert(wid, 1));
     expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 2U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 0U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 0U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 0.5, 1e-9);
     session_undo();
     expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 3U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 1.0 / 3.0, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 1.0 / 3.0, 1e-9);
     session_undo(); // Back to 2-vert wall with (0, 0.5)
 
     // 3. Batch props preserve untouched fields + portal slide/re-anchor.
     struct map_wall w_vals[1] = { map_wall_clone(map_wall_get_c(m, wid)) };
-    w_vals[0].thickness = 0.75;
-    w_vals[0].light_mode = map_wall_light_translucent;
+    w_vals[0].scale = 1.75;
+    w_vals[0].light.mode = map_wall_light_translucent;
     expect(session_set_walls_props(&wid, 1, w_vals, str_lit("Wall Props"), 0));
     map_wall_free(&w_vals[0]);
-    expect_near(map_wall_get_c(m, wid)->thickness, 0.75, 1e-9);
-    expect_eq(map_wall_get_c(m, wid)->light_mode, map_wall_light_translucent);
+    expect_near(map_wall_get_c(m, wid)->scale, 1.75, 1e-9);
+    expect_eq(map_wall_get_c(m, wid)->light.mode, map_wall_light_translucent);
     expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->asset.uri), "fs:d/w.png");
 
     // Re-anchor freestanding fpid onto wid in batch props, then undo back to freestanding.
     struct map_portal p_vals[1] = { map_portal_clone(map_portal_get_c(m, fpid)) };
-    p_vals[0].host_id = wid;
-    p_vals[0].seg_ix = 0;
-    p_vals[0].seg_t = 0.8;
+    p_vals[0].host.id = wid;
+    p_vals[0].host.seg_ix = 0;
+    p_vals[0].host.seg_t = 0.8;
     expect(session_set_portals_props(&fpid, 1, p_vals, str_lit("Snap Portal"), 0));
     map_portal_free(&p_vals[0]);
-    expect_eq(map_portal_get_c(m, fpid)->host_id, wid);
+    expect_eq(map_portal_get_c(m, fpid)->host.id, wid);
     expect(map_validate(m));
     session_undo();
-    expect_eq(map_portal_get_c(m, fpid)->host_id, map_id_nil);
+    expect_eq(map_portal_get_c(m, fpid)->host.id, map_id_nil);
     expect(map_validate(m));
 
     // 4. Move entities: no double-move of hosted portal, solo hosted portal ignored, bit-exact coalesced undo.
@@ -384,7 +384,7 @@ static void t_session_entity_undo_and_cascade(void)
     expect_eq(hist_count(session_hist()), h_m0 + 1U);
     expect_near(map_wall_get_c(m, wid)->curve.pts.v[0].pos.x, w0_a.x + 2.0, 1e-9);
     expect_near(map_portal_get_c(m, fpid)->pos.x, fp0.x + 2.0, 1e-9);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 0.5, 1e-9);
 
     session_undo();
     expect_eq(map_wall_get_c(m, wid)->curve.pts.v[0].pos.x, w0_a.x);
@@ -551,19 +551,19 @@ static void t_session_entity_pick(void)
             session_topic_pick | session_topic_assets
             | session_topic_entities | session_topic_history);
     expect_eq(map_wall_get_c(m, wid_a)->asset.asset_id, id_brick);
-    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset_id, id_brick_end);
+    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset.asset_id, id_brick_end);
     expect_eq(map_wall_get_c(m, wid_b)->asset.asset_id, id_brick);
-    expect_eq(map_wall_get_c(m, wid_b)->end_cap.asset_id, id_brick_end);
+    expect_eq(map_wall_get_c(m, wid_b)->end_cap.asset.asset_id, id_brick_end);
 
     // Switching to plain_wall clears stale end_cap; undo restores brick + brick_end.
     expect(session_pick_begin_entities(walls, 2, asset_kind_wall));
     expect(session_pick_preview_asset(id_plain));
     expect(session_pick_apply());
     expect_eq(map_wall_get_c(m, wid_a)->asset.asset_id, id_plain);
-    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset_id, 0ULL);
+    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset.asset_id, 0ULL);
     session_undo();
     expect_eq(map_wall_get_c(m, wid_a)->asset.asset_id, id_brick);
-    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset_id, id_brick_end);
+    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset.asset_id, id_brick_end);
 
     // Auto-cancel when target entity disappears (del_entities) or tool changes.
     expect(session_pick_begin_entities(&wid_a, 1, asset_kind_wall));
@@ -620,24 +620,24 @@ static void t_session_curve_coalesce_portal_remap(void)
         map_curve_free(&c_edit);
     }
     expect_eq(hist_count(session_hist()), h0 + 1U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
     expect(map_validate(m));
 
     session_undo();
     expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 4U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 2U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 2U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 0.5, 1e-9);
     expect(map_validate(m));
 
     session_redo();
     expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 3U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 1.0, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 1.0, 1e-9);
     expect(map_validate(m));
 
     session_undo(); // Restore 4-pt wall with portal at (2, 0.5)
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 2U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 2U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 0.5, 1e-9);
 
     // Sequence B: coalesced non-shrinking edit then shrink -> undo restores portal seg_ix.
     session_coalesce_break();
@@ -659,19 +659,19 @@ static void t_session_curve_coalesce_portal_remap(void)
         map_curve_free(&c_shrink);
     }
     expect_eq(hist_count(session_hist()), h0 + 1U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
     expect(map_validate(m));
 
     session_undo();
     expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 4U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 2U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 0.5, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 2U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 0.5, 1e-9);
     expect(map_validate(m));
 
     session_redo();
     expect_eq(map_wall_get_c(m, wid)->curve.pts.len, 3U);
-    expect_eq(map_portal_get_c(m, hpid)->seg_ix, 1U);
-    expect_near(map_portal_get_c(m, hpid)->seg_t, 1.0, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 1.0, 1e-9);
     expect(map_validate(m));
 
     // Negative check: map_id_nil must abort cleanly without hitting htable's assert(key).
@@ -679,6 +679,32 @@ static void t_session_curve_coalesce_portal_remap(void)
     expect(!session_set_walls_curve_flags(bad_ids, 2, true, true, false, false, str_lit("Nil")));
     expect(!map_wall_get_c(m, wid)->curve.closed);
     expect(map_validate(m));
+
+    // Regression: session_move_entities rejects freestanding portal bounds overflow and
+    // mixed batches where one entity's map_curve_shift overflows atomically.
+    {
+        struct map_portal fp = map_portal_default();
+        fp.pos = make_pt(1e307, 0.0);
+        map_id fpid = session_add_portal(lyr0, &fp);
+        map_portal_free(&fp);
+        require(expect_ne(fpid, map_id_nil));
+        expect(!session_move_entities(&fpid, 1, 1.75e308, 0.0, 0));
+        expect_near(map_portal_get_c(m, fpid)->pos.x, 1e307, 1e300);
+
+        struct map_path hp = map_path_default();
+        map_curve_push(&hp.curve, make_pt(1e307, 0.0));
+        map_curve_push(&hp.curve, make_pt(1e307, 1.0));
+        map_id hpid2 = session_add_path(lyr0, &hp);
+        map_path_free(&hp);
+        require(expect_ne(hpid2, map_id_nil));
+
+        double wid_x0 = map_wall_get_c(m, wid)->curve.pts.v[0].pos.x;
+        const map_id mix_ids[2] = { wid, hpid2 };
+        expect(!session_move_entities(mix_ids, 2, 1.75e308, 0.0, 0));
+        expect_near(map_wall_get_c(m, wid)->curve.pts.v[0].pos.x, wid_x0, 1e-9);
+        expect_near(map_path_get_c(m, hpid2)->curve.pts.v[0].pos.x, 1e307, 1e300);
+        expect(map_validate(m));
+    }
 
     session_test_end(&log);
 }

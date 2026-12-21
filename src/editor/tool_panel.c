@@ -84,18 +84,22 @@ static void editor_tool_panel_sync_slot(
 // sync & callbacks
 // -----------------------------------------------------------------------------
 
+static struct ui_layout_tree *editor_tool_slot_layout(const struct editor_tool_slot *slot)
+{
+    return (slot->ops && slot->ops->layout && slot->state)
+        ? slot->ops->layout(slot->state)
+        : nullptr;
+}
+
 static void editor_tool_panel_sync(void *state, uint32_t dirty);
 
-static void editor_tool_panel_rebuild_slot(struct editor *ed, enum session_tool tool)
+static void editor_tool_panel_mount_slot(struct editor *ed, enum session_tool tool)
 {
     assert(tool < session_tool_len);
     if (!ed->tool_panel || ed->tool_nodes[tool] == ui_node_nil) return;
 
-    struct editor_tool_slot *slot = &ed->tools[tool];
-    ui_layout_rebuild(&ed->tool_panel->layout, ed->tool_nodes[tool]) {
-        if (slot->ops && slot->ops->build)
-            slot->ops->build(slot->state, &ed->tool_panel->layout, ed->tool_panel);
-    }
+    struct ui_layout_tree *sub = editor_tool_slot_layout(&ed->tools[tool]);
+    ui_layout_set_sublayout(&ed->tool_panel->layout, ed->tool_nodes[tool], sub);
     if (chrome_view_exists(chrome_view_tool)) {
         struct editor_tool_panel *tl = chrome_state(chrome_view_tool);
         if (tl) {
@@ -303,15 +307,11 @@ static void editor_tool_panel_init(struct chrome_view_state *state, struct edito
     ed->tool_panel = panel;
 
     ui_layout_build(panel) {
-        ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
-               .hidden = (active != session_tool_select),
-               .id_prefix = editor_tool_prefixes[session_tool_select].str,
-               .handle = &ed->tool_nodes[session_tool_select])
-        {
-            struct editor_tool_slot *slot = &ed->tools[session_tool_select];
-            if (slot->ops && slot->ops->build)
-                slot->ops->build(slot->state, &panel->layout, panel);
-        }
+        ui_sublayout(editor_tool_slot_layout(&ed->tools[session_tool_select]),
+                .w = ui_grow(1), .h = ui_grow(1),
+                .hidden = (active != session_tool_select),
+                .id_prefix = editor_tool_prefixes[session_tool_select].str,
+                .handle = &ed->tool_nodes[session_tool_select]);
 
         ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
                .hidden = (active == session_tool_select),
@@ -319,15 +319,11 @@ static void editor_tool_panel_init(struct chrome_view_state *state, struct edito
                .handle = &tl->scroll_node)
         {
             for (size_t i = session_tool_area; i < session_tool_len; ++i) {
-                ui_col(.w = ui_grow(1), .gap = ui_gap_sm,
-                       .hidden = (i != active),
-                       .id_prefix = editor_tool_prefixes[i].str,
-                       .handle = &ed->tool_nodes[i])
-                {
-                    struct editor_tool_slot *slot = &ed->tools[i];
-                    if (slot->ops && slot->ops->build)
-                        slot->ops->build(slot->state, &panel->layout, panel);
-                }
+                ui_sublayout(editor_tool_slot_layout(&ed->tools[i]),
+                        .w = ui_grow(1),
+                        .hidden = (i != active),
+                        .id_prefix = editor_tool_prefixes[i].str,
+                        .handle = &ed->tool_nodes[i]);
             }
         }
     }

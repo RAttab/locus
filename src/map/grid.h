@@ -81,13 +81,14 @@ struct map_grid
     enum map_grid_kind kind;
     enum map_grid_line line;
     enum map_unit unit;
-    enum map_snap_div snap_div;
-    enum map_hex_snap hex_snap;
+    struct { enum map_snap_div div; enum map_hex_snap hex; } snap;
     bool visible;
     uint32_t w, h;
     uint32_t ppi;
-    double cell_in;    // Physical print cell size in inches (1.0 standard, 0.5 half-scale)
-    double cell_scale; // In-world distance per cell in `unit` (e.g., 5.0 ft, 1.5 m)
+    struct {
+        double in;    // Physical print cell size in inches (1.0 standard, 0.5 half-scale)
+        double scale; // In-world distance per cell in `unit` (e.g., 5.0 ft, 1.5 m)
+    } cell;
     struct rgba color;
 };
 
@@ -123,6 +124,7 @@ struct map_grid
 }
 
 [[nodiscard]] struct map_grid map_grid_default(void);
+[[nodiscard]] bool map_grid_eq(const struct map_grid *, const struct map_grid *);
 [[nodiscard]] bool map_grid_valid(const struct map_grid *);
 
 // Computes round(W * cell_in * ppi) x round(H * cell_in * ppi) checked against

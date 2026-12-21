@@ -148,13 +148,50 @@ def svg_lava_crack() -> tuple[int, int, str]:
     return 256, 128, svg_wrap(256, 128, "\n".join(parts))
 
 
+def svg_timber_catwalk() -> tuple[int, int, str]:
+    # Opaque catwalk centered in v=[0.25..0.75] with transparent outer margins + periodic planks
+    # so corner UV smearing and inner-join clamping regressions are immediately visible.
+    parts = [
+        '<rect x="0" y="64" width="256" height="128" fill="#4f4034"/>',
+        '<rect x="0" y="64" width="256" height="16" fill="#c9a14a" stroke="#36281c" stroke-width="2"/>',
+        '<rect x="0" y="176" width="256" height="16" fill="#c9a14a" stroke="#36281c" stroke-width="2"/>',
+    ]
+    for i in range(8):
+        x = i * 32
+        parts.append(
+            f'<rect x="{x + 3}" y="84" width="26" height="88" rx="2" fill="#705b49" '
+            f'stroke="#2f241c" stroke-width="2"/>'
+            f'<circle cx="{x + 16}" cy="94" r="2.5" fill="#2a2119"/>'
+            f'<circle cx="{x + 16}" cy="162" r="2.5" fill="#2a2119"/>'
+        )
+    return 256, 256, svg_wrap(256, 256, "\n".join(parts))
+
+
+def svg_wall_shadow() -> tuple[int, int, str]:
+    # Soft one-sided drop shadow (opaque dark along v=1 / y=192 fading to transparent at v=0 / y=0)
+    # for testing Align: Left / Align: Right + Flip growing stair shadows with Triangle tapers.
+    body = """
+    <defs>
+      <linearGradient id="sh" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#05070a" stop-opacity="0.0"/>
+        <stop offset="45%" stop-color="#05070a" stop-opacity="0.35"/>
+        <stop offset="82%" stop-color="#05070a" stop-opacity="0.78"/>
+        <stop offset="100%" stop-color="#05070a" stop-opacity="0.95"/>
+      </linearGradient>
+    </defs>
+    <rect x="0" y="0" width="256" height="192" fill="url(#sh)"/>
+    """
+    return 256, 192, svg_wrap(256, 192, body)
+
+
 def svg_stone_masonry() -> tuple[int, int, str]:
+    # Asymmetric top sunlit bevel (v=0) vs dark underside (v=1) so start/end cap parity is visible.
     parts = [
         '<rect x="0" y="6" width="256" height="52" fill="#3a3e46"/>',
-        '<rect x="0" y="6" width="256" height="6" fill="#262930"/>',
-        '<rect x="0" y="52" width="256" height="6" fill="#262930"/>',
+        '<rect x="0" y="6" width="256" height="8" fill="#c2a778"/>',
+        '<rect x="0" y="52" width="256" height="6" fill="#20232a"/>',
     ]
-    blocks = [(2, 14, 60, 17), (66, 14, 72, 17), (142, 14, 58, 17), (204, 14, 50, 17),
+    blocks = [(2, 16, 60, 16), (66, 16, 72, 16), (142, 16, 58, 16), (204, 16, 50, 16),
               (2, 34, 40, 16), (46, 34, 68, 16), (118, 34, 68, 16), (190, 34, 64, 16)]
     for x, y, w, h in blocks:
         parts.append(
@@ -167,10 +204,12 @@ def svg_stone_masonry() -> tuple[int, int, str]:
 
 
 def svg_stone_masonry_end() -> tuple[int, int, str]:
+    # Matches stone_masonry top bevel (v=0) and dark underside (v=1) for asymmetric cap verification.
     body = """
     <rect x="6" y="6" width="52" height="52" rx="6" fill="#6f7682" stroke="#2c3038" stroke-width="4"/>
-    <rect x="14" y="14" width="36" height="36" rx="4" fill="#929aa8" stroke="#4f5662" stroke-width="2"/>
-    <circle cx="32" cy="32" r="7" fill="#c0c7d4"/>
+    <rect x="8" y="6" width="48" height="9" rx="3" fill="#c2a778"/>
+    <rect x="14" y="18" width="36" height="30" rx="4" fill="#929aa8" stroke="#4f5662" stroke-width="2"/>
+    <circle cx="32" cy="33" r="6" fill="#c0c7d4"/>
     """
     return 64, 64, svg_wrap(64, 64, body)
 
@@ -207,6 +246,23 @@ def svg_obsidian_wall() -> tuple[int, int, str]:
     return 256, 64, svg_wrap(256, 64, "\n".join(parts))
 
 
+def svg_vault_wall() -> tuple[int, int, str]:
+    # Tall perspective wall: opaque masonry in top half v=[0..0.5], transparent bottom half v=[0.5..1]
+    # so short-edge inner-miter pinches, Flip V-mirroring, and non-cutting portals read clearly.
+    parts = [
+        '<rect x="0" y="6" width="256" height="186" fill="#4c4752"/>',
+        '<rect x="0" y="6" width="256" height="20" fill="#a85560" stroke="#2c1d24" stroke-width="3"/>',
+        '<rect x="0" y="172" width="256" height="20" fill="#8f4550" stroke="#2c1d24" stroke-width="3"/>',
+    ]
+    for i in range(4):
+        x = i * 64
+        parts.append(
+            f'<rect x="{x + 4}" y="32" width="56" height="64" rx="4" fill="#6f737d" stroke="#2d2f36" stroke-width="3"/>'
+            f'<rect x="{x + 18}" y="102" width="44" height="64" rx="4" fill="#646872" stroke="#2d2f36" stroke-width="3"/>'
+        )
+    return 256, 384, svg_wrap(256, 384, "\n".join(parts))
+
+
 def svg_obsidian_wall_end() -> tuple[int, int, str]:
     body = """
     <polygon points="32,4 60,20 60,44 32,60 4,44 4,20" fill="#322d47" stroke="#13101d" stroke-width="4"/>
@@ -218,44 +274,44 @@ def svg_obsidian_wall_end() -> tuple[int, int, str]:
 
 def svg_oak_door() -> tuple[int, int, str]:
     body = """
-    <rect x="4" y="8" width="120" height="32" rx="3" fill="#7c4f2b" stroke="#3c2412" stroke-width="3"/>
-    <line x1="16" y1="16" x2="112" y2="16" stroke="#996439" stroke-width="2"/>
-    <line x1="16" y1="32" x2="112" y2="32" stroke="#5d391d" stroke-width="2"/>
-    <rect x="18" y="8" width="12" height="32" fill="#3a3f47"/>
-    <rect x="98" y="8" width="12" height="32" fill="#3a3f47"/>
-    <circle cx="64" cy="24" r="6" fill="#e5a028" stroke="#593a0c" stroke-width="2"/>
+    <rect x="8" y="16" width="240" height="64" rx="6" fill="#7c4f2b" stroke="#3c2412" stroke-width="6"/>
+    <line x1="32" y1="32" x2="224" y2="32" stroke="#996439" stroke-width="4"/>
+    <line x1="32" y1="64" x2="224" y2="64" stroke="#5d391d" stroke-width="4"/>
+    <rect x="36" y="16" width="24" height="64" fill="#3a3f47"/>
+    <rect x="196" y="16" width="24" height="64" fill="#3a3f47"/>
+    <circle cx="128" cy="48" r="12" fill="#e5a028" stroke="#593a0c" stroke-width="4"/>
     """
-    return 128, 48, svg_wrap(128, 48, body)
+    return 256, 96, svg_wrap(256, 96, body)
 
 
 def svg_iron_gate() -> tuple[int, int, str]:
     bars = [
-        '<rect x="4" y="16" width="120" height="16" rx="2" fill="#343b45" stroke="#181c22" stroke-width="2.5"/>'
+        '<rect x="8" y="32" width="240" height="32" rx="4" fill="#343b45" stroke="#181c22" stroke-width="5"/>'
     ]
-    for x in range(16, 120, 16):
-        bars.append(f'<circle cx="{x}" cy="24" r="5" fill="#586373" stroke="#181c22" stroke-width="2"/>')
-    return 128, 48, svg_wrap(128, 48, "\n".join(bars))
+    for x in range(32, 240, 32):
+        bars.append(f'<circle cx="{x}" cy="48" r="10" fill="#586373" stroke="#181c22" stroke-width="4"/>')
+    return 256, 96, svg_wrap(256, 96, "\n".join(bars))
 
 
 def svg_arched_window() -> tuple[int, int, str]:
     body = """
-    <rect x="4" y="10" width="120" height="28" rx="3" fill="#525a66" stroke="#252930" stroke-width="3"/>
-    <rect x="14" y="16" width="100" height="16" rx="2" fill="#6cc8f5" stroke="#2d5f78" stroke-width="2"/>
-    <line x1="47" y1="16" x2="47" y2="32" stroke="#2d5f78" stroke-width="2"/>
-    <line x1="81" y1="16" x2="81" y2="32" stroke="#2d5f78" stroke-width="2"/>
-    <line x1="14" y1="24" x2="114" y2="24" stroke="#b9e9ff" stroke-width="1.5" opacity="0.75"/>
+    <rect x="8" y="20" width="240" height="56" rx="6" fill="#525a66" stroke="#252930" stroke-width="6"/>
+    <rect x="28" y="32" width="200" height="32" rx="4" fill="#6cc8f5" stroke="#2d5f78" stroke-width="4"/>
+    <line x1="94" y1="32" x2="94" y2="64" stroke="#2d5f78" stroke-width="4"/>
+    <line x1="162" y1="32" x2="162" y2="64" stroke="#2d5f78" stroke-width="4"/>
+    <line x1="28" y1="48" x2="228" y2="48" stroke="#b9e9ff" stroke-width="3" opacity="0.75"/>
     """
-    return 128, 48, svg_wrap(128, 48, body)
+    return 256, 96, svg_wrap(256, 96, body)
 
 
 def svg_rune_door() -> tuple[int, int, str]:
     body = """
-    <rect x="4" y="8" width="120" height="32" rx="3" fill="#313344" stroke="#151620" stroke-width="3"/>
-    <rect x="16" y="14" width="96" height="20" rx="2" fill="#232534" stroke="#4e5270" stroke-width="1.5"/>
-    <path d="M36 24 L52 18 L64 24 L76 18 L92 24 L76 30 L64 24 L52 30 Z"
-          fill="none" stroke="#38bdf8" stroke-width="2.5"/>
+    <rect x="8" y="16" width="240" height="64" rx="6" fill="#313344" stroke="#151620" stroke-width="6"/>
+    <rect x="32" y="28" width="192" height="40" rx="4" fill="#232534" stroke="#4e5270" stroke-width="3"/>
+    <path d="M72 48 L104 36 L128 48 L152 36 L184 48 L152 60 L128 48 L104 60 Z"
+          fill="none" stroke="#38bdf8" stroke-width="5"/>
     """
-    return 128, 48, svg_wrap(128, 48, body)
+    return 256, 96, svg_wrap(256, 96, body)
 
 
 def svg_wooden_table() -> tuple[int, int, str]:
@@ -355,9 +411,12 @@ PACKS = [
             "textures/terrain/mossy_cobble.png": svg_mossy_cobble,
             "textures/paths/cobble_road.png": svg_cobble_road,
             "textures/paths/river_stream.png": svg_river_stream,
+            "textures/paths/timber_catwalk.png": svg_timber_catwalk,
+            "textures/paths/wall_shadow.png": svg_wall_shadow,
             "textures/walls/stone_masonry.png": svg_stone_masonry,
             "textures/walls/stone_masonry_wall_end.png": svg_stone_masonry_end,
             "textures/walls/timber_wall.png": svg_timber_wall,
+            "textures/walls/vault_wall.png": svg_vault_wall,
             "textures/portals/oak_door.png": svg_oak_door,
             "textures/portals/iron_gate.png": svg_iron_gate,
             "textures/portals/arched_window.png": svg_arched_window,

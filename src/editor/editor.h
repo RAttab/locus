@@ -17,7 +17,7 @@ struct editor_tool_ops
     void (*free)(void *tool);
     void (*enter)(void *tool);
     void (*exit)(void *tool);
-    void (*build)(void *tool, struct ui_layout_tree *tree, struct ui_panel *panel);
+    struct ui_layout_tree *(*layout)(void *tool);
     void (*sync)(void *tool, uint32_t dirty);
     void (*panel_event)(void *tool);
     struct rect (*panel_elem)(void *tool, struct str elem);
@@ -31,6 +31,8 @@ struct editor_tool_ops
     // Implemented by Path/Wall/Portal: len > 0 binds widgets to selected entities (Inspector mode);
     // len == 0 restores Creation Tool defaults mode.
     void (*set_inspect)(void *tool, const map_id *ids, size_t len);
+    // Optional: appends active tool defaults & mid-draw draft state to F12 debug dump.
+    void (*debug_dump)(const void *tool, struct strbuf *out);
 };
 
 void editor_register(void);

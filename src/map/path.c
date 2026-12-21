@@ -15,20 +15,19 @@ static bool map_path_end_valid(const struct path_end_opts *end)
     return isfinite(end->len);
 }
 
-static double map_path_tile_len(
-        const struct map_asset_ref *asset, double width, double tex_scale)
-{
-    if (asset->w > 0 && asset->h > 0)
-        return width * ((double) asset->w / (double) asset->h) * tex_scale;
-    return width * tex_scale;
-}
-
 static struct path_end_opts map_path_resolve_end(
         struct path_end_opts end, const struct map_curve_flat *flat, size_t seg_ix)
 {
-    if (end.mode == path_taper_last_seg && flat->seg_s0.len > 0) {
-        end.mode = path_taper_len;
-        end.len = flat->seg_s1.v[seg_ix] - flat->seg_s0.v[seg_ix];
+    if (end.mode == path_taper_last_seg && flat->seg.s0.len > 0) {
+        double seg_len = flat->seg.s1.v[seg_ix] - flat->seg.s0.v[seg_ix];
+        if (!(seg_len > 0.0)) {
+            end.style = path_end_none;
+            end.len = 0.0;
+        }
+        else {
+            end.mode = path_taper_len;
+            end.len = seg_len;
+        }
     }
     return end;
 }
@@ -41,10 +40,8 @@ static struct path_end_opts map_path_resolve_end(
 struct map_path map_path_default(void)
 {
     return (struct map_path) {
-        .width = 0.5,
-        .tex_scale = 1.0,
+        .scale = 1.0,
         .miter_limit = 4.0,
-        .align = path_align_center,
         .join = path_join_round,
         .tint = rgba_white(),
     };
@@ -68,17 +65,33 @@ struct map_path map_path_clone(const struct map_path *src)
         .spatial_node = src->spatial_node,
         .name = strbuf_clone(&src->name),
         .curve = map_curve_clone(&src->curve),
-        .width = src->width,
-        .tex_scale = src->tex_scale,
+        .scale = src->scale,
         .miter_limit = src->miter_limit,
-        .align = src->align,
+        .flip = src->flip,
         .join = src->join,
         .tint = src->tint,
-        .start_end = src->start_end,
-        .finish_end = src->finish_end,
+        .ends = src->ends,
     };
     map_asset_ref_copy(&dst.asset, &src->asset);
     return dst;
+}
+
+static bool map_path_end_eq(const struct path_end_opts *a, const struct path_end_opts *b)
+{
+    return a->style == b->style && a->mode == b->mode && a->len == b->len;
+}
+
+bool map_path_eq(const struct map_path *a, const struct map_path *b)
+{
+    assert(a && b);
+    return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
+        && map_asset_ref_eq(&a->asset, &b->asset)
+        && map_curve_eq(&a->curve, &b->curve)
+        && a->scale == b->scale
+        && a->miter_limit == b->miter_limit && a->flip == b->flip
+        && a->join == b->join && rgba_eq(a->tint, b->tint)
+        && map_path_end_eq(&a->ends.start, &b->ends.start)
+        && map_path_end_eq(&a->ends.end, &b->ends.end);
 }
 
 bool map_path_valid(const struct map_path *p)
@@ -87,11 +100,14 @@ bool map_path_valid(const struct map_path *p)
     if (!map_valid_opt_name(strbuf_str(&p->name))) return false;
     if (!map_asset_ref_valid(&p->asset)) return false;
     if (!map_curve_valid(&p->curve)) return false;
-    if (!f64_is_pos(p->width) || !f64_is_pos(p->tex_scale) || !f64_is_pos(p->miter_limit))
+    if (!f64_is_pos(p->scale) || !f64_is_pos(p->miter_limit))
         return false;
-    if (p->align > path_align_right || p->join > path_join_round)
+    double width = map_path_width(p);
+    if (!f64_is_pos(width) || !f64_is_pos(map_asset_tile_len(&p->asset, width, p->scale)))
         return false;
-    if (!map_path_end_valid(&p->start_end) || !map_path_end_valid(&p->finish_end))
+    if (p->join > path_join_round)
+        return false;
+    if (!map_path_end_valid(&p->ends.start) || !map_path_end_valid(&p->ends.end))
         return false;
     return true;
 }
@@ -100,9 +116,8 @@ struct bbox map_path_bounds(const struct map_path *p)
 {
     if (!map_path_valid(p)) return bbox_nil();
 
-    double side = (p->align == path_align_center) ? 0.5 : 1.0;
-    double miter = (p->join == path_join_miter) ? fmax(1.0, p->miter_limit) : 1.0;
-    return map_curve_bounds(&p->curve, side * p->width * miter);
+    double miter = map_join_miter_pad(p->join, p->miter_limit);
+    return map_curve_bounds(&p->curve, 0.5 * map_path_width(p) * miter);
 }
 
 bool map_path_build_mesh(
@@ -120,19 +135,24 @@ bool map_path_build_mesh(
             .pts = flat.pts,
             .closed = flat.closed,
         };
-        size_t last_seg = flat.seg_s0.len ? (flat.seg_s0.len - 1) : 0;
+        size_t last_seg = flat.seg.s0.len ? (flat.seg.s0.len - 1) : 0;
+        double width = map_path_width(p);
+        locus_cleanup(path_extrude_diag_free) struct path_extrude_diag diag = {0};
         struct path_extrude_opts opts = {
-            .width = p->width,
+            .width = width,
             .miter_limit = p->miter_limit,
             .tol = tol,
-            .tile_len = map_path_tile_len(&p->asset, p->width, p->tex_scale),
+            .tile_len = map_asset_tile_len(&p->asset, width, p->scale),
             .join = p->join,
             .cap = path_cap_butt,
-            .align = p->align,
-            .start = map_path_resolve_end(p->start_end, &flat, 0),
-            .end = map_path_resolve_end(p->finish_end, &flat, last_seg),
+            .align = path_align_center,
+            .flip_v = p->flip,
+            .start = map_path_resolve_end(p->ends.start, &flat, 0),
+            .end = map_path_resolve_end(p->ends.end, &flat, last_seg),
+            .diag = opt_flat ? &diag : nullptr,
         };
         path_extrude(&poly_path, out_mesh, opts);
+        if (opt_flat) map_curve_flat_merge_diag(&flat, nullptr, &diag);
     }
 
     if (opt_flat) {

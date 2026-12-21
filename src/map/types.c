@@ -87,3 +87,11 @@ void map_asset_ref_free(struct map_asset_ref *ref)
     strbuf_free(&ref->uri);
     *ref = (struct map_asset_ref) {0};
 }
+
+bool map_asset_ref_eq(const struct map_asset_ref *a, const struct map_asset_ref *b)
+{
+    assert(a && b);
+    return a->asset_id == b->asset_id
+        && a->w == b->w && a->h == b->h
+        && str_eq(strbuf_str(&a->uri), strbuf_str(&b->uri));
+}

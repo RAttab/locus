@@ -48,6 +48,7 @@ enum icon_id : uint16_t
     icon_zoom_fit,
     icon_pan,
     icon_grid,
+    icon_rows,
     icon_snap,
     icon_ruler,
     icon_crosshair,

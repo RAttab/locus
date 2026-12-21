@@ -14,6 +14,7 @@ typedef uint64_t asset_id;
 constexpr asset_id asset_id_nil = 0;
 
 constexpr uint32_t assets_thumb_px = 128;
+constexpr uint32_t assets_thumb_strip_w = 512;
 constexpr uint32_t assets_preview_max_px = 1024;
 constexpr uint32_t assets_canvas_max_px = 4096;
 constexpr size_t assets_gpu_thumb_cap = 512;

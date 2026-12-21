@@ -45,21 +45,25 @@ struct map_wall
 
     struct strbuf name;
     struct map_asset_ref asset;
-    struct map_asset_ref end_cap; // Auto-resolved asset_link_wall_end companion (empty if none)
     struct map_curve curve;
 
-    double thickness;             // Default 0.25 world cells
-    double tex_scale;             // Default 1.0
-    double miter_limit;           // Default 4.0
-    enum path_align align;        // Center (top-down) | Left / Right (perspective)
-    enum path_join join;          // Default path_join_miter
-    enum map_wall_height height_mode;
-    enum map_wall_light light_mode;
-    bool flip;                    // Swaps Left <-> Right; mirrors V on Center
-    bool end_caps;                // Default true
-    struct rgba tint;             // Default rgba_white()
-    struct rgba light_tint;       // Used when light_mode == map_wall_light_translucent
-    double light_opacity;         // [0..1], default 0.5
+    double scale;        // Default 1.0 multiplier on natural asset size (h/256 cells); > 0
+    double miter_limit;  // Default 4.0
+    enum path_join join; // Default path_join_miter
+    bool flip;           // Mirrors texture V across centered wall & end caps
+    struct rgba tint;    // Default rgba_white()
+
+    struct {
+        struct map_asset_ref asset; // Auto-resolved asset_link_wall_end companion (empty if none)
+        bool enabled;               // Default true
+    } end_cap;
+
+    struct {
+        enum map_wall_height height;
+        enum map_wall_light mode;
+        struct rgba tint; // Used when mode == map_wall_light_translucent
+        double opacity;   // [0..1], default 0.5
+    } light;
 };
 typedef arr(struct map_wall) map_wall_arr;
 
@@ -78,12 +82,45 @@ struct map_portal;
 // wall API
 // -----------------------------------------------------------------------------
 
+[[nodiscard]] static inline bool map_light_resolve_height(
+        double layer_shadow_h, float *out_h)
+{
+    if (isnan(layer_shadow_h) || layer_shadow_h <= 0.0) return false;
+    float h = (float) layer_shadow_h;
+    if (!f32_is_pos(h) && !isinf(h)) return false;
+    *out_h = h;
+    return true;
+}
+
+[[nodiscard]] static inline bool map_light_resolve_style(
+        bool translucent, struct rgba src_tint, double src_opacity,
+        struct rgba *out_tint, float *out_opacity)
+{
+    if (!translucent) {
+        *out_tint = make_rgba(0, 0, 0, 255);
+        *out_opacity = 1.0f;
+        return true;
+    }
+    float op = (float) locus_bound(src_opacity, 0.0, 1.0);
+    if (!(op > 0.0f)) return false;
+    *out_tint = src_tint;
+    *out_opacity = op;
+    return true;
+}
+
+[[nodiscard]] static inline double map_wall_thickness(const struct map_wall *w)
+{
+    assert(w);
+    return map_asset_natural_dim(w->asset.h, map_wall_fallback_thickness) * w->scale;
+}
+
 [[nodiscard]] struct map_wall map_wall_default(void);
 void map_wall_free(struct map_wall *);
 [[nodiscard]] struct map_wall map_wall_clone(const struct map_wall *);
+// Compares value fields (name, assets, curve, style/light), ignoring id/layer_id/spatial_node.
+[[nodiscard]] bool map_wall_eq(const struct map_wall *, const struct map_wall *);
 [[nodiscard]] bool map_wall_valid(const struct map_wall *);
 [[nodiscard]] struct bbox map_wall_bounds(const struct map_wall *);
-[[nodiscard]] enum path_align map_wall_effective_align(const struct map_wall *);
 
 [[nodiscard]] bool map_wall_build_split(
         const struct map_wall *,

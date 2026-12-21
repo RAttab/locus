@@ -43,7 +43,7 @@ static const struct chrome_status_tog_spec chrome_status_tog_specs[chrome_status
     [chrome_status_tog_light]     = { icon_sun,       chrome_cmd_editor_toggle_light,  "status_light",      "Lighting",               session_lighting,         session_set_lighting         },
     [chrome_status_tog_ruler]     = { icon_ruler,     chrome_cmd_editor_toggle_ruler,  "status_ruler",      "Ruler",                  session_ruler,            session_set_ruler            },
     [chrome_status_tog_coords]    = { icon_crosshair, chrome_cmd_editor_toggle_coords, "status_coords_tog", "Coords on Cursor",       session_coords_on_cursor, session_set_coords_on_cursor },
-    [chrome_status_tog_highlight] = { icon_focus,     chrome_cmd_editor_toggle_hi,     "status_highlight",  "Highlight Active Layer", session_highlight_active, session_set_highlight_active },
+    [chrome_status_tog_highlight] = { icon_focus,     chrome_cmd_editor_toggle_hi,     "status_highlight",  "Highlight Selection / Active Layer", session_highlight_active, session_set_highlight_active },
 };
 
 enum chrome_status_pop_part : uint8_t

@@ -324,14 +324,22 @@ static void t_editor_ruler_toggles_and_slots(void)
     expect(session_grid());
 
     expect(!session_lighting());
-    session_set_lighting(true);
+    editor_test_press_key('l', ev_mods_shift);
     expect(session_lighting());
+    editor_test_press_key('l', ev_mods_shift);
+    expect(!session_lighting());
+
     expect(!session_coords_on_cursor());
-    session_set_coords_on_cursor(true);
+    editor_test_press_key('c', ev_mods_shift);
     expect(session_coords_on_cursor());
+    editor_test_press_key('c', ev_mods_shift);
+    expect(!session_coords_on_cursor());
+
     expect(!session_highlight_active());
-    session_set_highlight_active(true);
+    editor_test_press_key('h', ev_mods_shift);
     expect(session_highlight_active());
+    editor_test_press_key('h', ev_mods_shift);
+    expect(!session_highlight_active());
 
     // Ruler toggle pushes editor.ruler scope; drag consumes left button; Esc exits Ruler.
     expect(!session_ruler());
@@ -568,7 +576,7 @@ static void t_editor_headless_render_smoke(void)
             lvl1, str_lit("fs:default/textures/terrain/cobble_floor.png"),
             128, 128, 1.0, rgba_white(), false, 0));
 
-    extreme_g.cell_in = 1e-308;
+    extreme_g.cell.in = 1e-308;
     expect(session_set_grid_props(&extreme_g, 0));
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
@@ -604,6 +612,7 @@ struct editor_test_tool_spy
     uint32_t btn_clicks;
     bool set_cursor;
     enum engine_cursor cursor;
+    struct ui_layout_tree layout;
     struct ui_button btn;
     struct ui_label custom_lbl;
     struct ui_color tint;
@@ -620,6 +629,14 @@ static void *editor_spy_init(enum session_tool tool)
     s->btn = ui_button(.text = "Spy Action", .id = "spy_btn");
     s->custom_lbl = ui_label(.str = ui_str_c("Custom"), .id = "custom_lbl");
     s->tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "tint");
+    ui_layout_tree_init(&s->layout, nullptr);
+    ui_layout_build_tree(&s->layout) {
+        ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
+            ui_item(&s->btn);
+            ui_item(&s->custom_lbl);
+            ui_item(&s->tint);
+        }
+    }
     if (tool == session_tool_wall) editor_spy_wall = s;
     else if (tool == session_tool_area) editor_spy_area = s;
     return s;
@@ -630,9 +647,8 @@ static void editor_spy_free(void *state)
     struct editor_test_tool_spy *s = state;
     if (!s) return;
     s->free_cnt++;
-    ui_button_free(&s->btn);
-    ui_label_free(&s->custom_lbl);
-    ui_color_free(&s->tint);
+    ui_layout_free_widgets(&s->layout);
+    ui_layout_tree_free(&s->layout);
     if (editor_spy_wall == s) editor_spy_wall = nullptr;
     if (editor_spy_area == s) editor_spy_area = nullptr;
     mem_free(s);
@@ -648,15 +664,11 @@ static void editor_spy_exit(void *state)
     ((struct editor_test_tool_spy *) state)->exit_cnt++;
 }
 
-static void editor_spy_build(void *state, struct ui_layout_tree *, struct ui_panel *)
+static struct ui_layout_tree *editor_spy_layout(void *state)
 {
     struct editor_test_tool_spy *s = state;
     s->build_cnt++;
-    ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
-        ui_item(&s->btn);
-        ui_item(&s->custom_lbl);
-        ui_item(&s->tint);
-    }
+    return &s->layout;
 }
 
 static void editor_spy_sync(void *state, uint32_t dirty)
@@ -719,7 +731,7 @@ static const struct editor_tool_ops editor_spy_wall_ops = {
     .free = editor_spy_free,
     .enter = editor_spy_enter,
     .exit = editor_spy_exit,
-    .build = editor_spy_build,
+    .layout = editor_spy_layout,
     .sync = editor_spy_sync,
     .panel_event = editor_spy_panel_event,
     .panel_elem = editor_spy_panel_elem,
@@ -735,7 +747,7 @@ static const struct editor_tool_ops editor_spy_area_ops = {
     .free = editor_spy_free,
     .enter = editor_spy_enter,
     .exit = editor_spy_exit,
-    .build = editor_spy_build,
+    .layout = editor_spy_layout,
     .sync = editor_spy_sync,
     .panel_event = editor_spy_panel_event,
 };
@@ -1056,6 +1068,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_drawer_hide_reset_and_hidden_asset_sync),
     test_case(editor_select_curve_edit_cmds_and_locked),
     test_case(editor_mid_drag_undo_cancels_drags),
+    test_case(editor_tool_toggle_shortcuts),
 };
 
 int main(int argc, char **argv)

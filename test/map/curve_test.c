@@ -57,11 +57,11 @@ static void mcurve_check_flat_invariants(
     require(expect_ge(f->pts.len, 1UL));
     expect_eq(f->closed, c->closed);
     expect_eq(f->arc_s.len, f->pts.len + (f->closed ? 1UL : 0UL));
-    expect_eq(f->edge_seg.len, f->pts.len - (!f->closed ? 1UL : 0UL));
-    expect_eq(f->edge_t0.len, f->edge_seg.len);
-    expect_eq(f->edge_t1.len, f->edge_seg.len);
-    expect_eq(f->seg_s0.len, seg_count);
-    expect_eq(f->seg_s1.len, seg_count);
+    expect_eq(f->edge.seg.len, f->pts.len - (!f->closed ? 1UL : 0UL));
+    expect_eq(f->edge.t0.len, f->edge.seg.len);
+    expect_eq(f->edge.t1.len, f->edge.seg.len);
+    expect_eq(f->seg.s0.len, seg_count);
+    expect_eq(f->seg.s1.len, seg_count);
     expect(isfinite(f->total_len) && f->total_len >= 0.0);
     expect(bbox_valid(f->bounds));
 
@@ -74,30 +74,30 @@ static void mcurve_check_flat_invariants(
     expect_near(f->arc_s.v[f->arc_s.len - 1], f->total_len, 1e-12);
     double sum = 0.0;
     uint32_t prev_seg = 0;
-    for (size_t e = 0; e < f->edge_seg.len; ++e) {
+    for (size_t e = 0; e < f->edge.seg.len; ++e) {
         struct pt a = f->pts.v[e];
         struct pt b = f->pts.v[(e + 1) % f->pts.len];
         sum += pt_dist(a, b);
         expect_near(f->arc_s.v[e + 1], sum, 1e-9 * locus_max(1.0, sum));
         expect_ge(f->arc_s.v[e + 1], f->arc_s.v[e]);
-        expect_lt(f->edge_seg.v[e], (uint32_t) seg_count);
-        expect_ge(f->edge_seg.v[e], prev_seg);
-        prev_seg = f->edge_seg.v[e];
-        expect_ge(f->edge_t0.v[e], 0.0);
-        expect_le(f->edge_t0.v[e], f->edge_t1.v[e]);
-        expect_le(f->edge_t1.v[e], 1.0);
-        bool same_seg = (e > 0 && f->edge_seg.v[e] == f->edge_seg.v[e - 1]);
-        if (!same_seg) expect_near(f->edge_t0.v[e], 0.0, 0.0);
-        else expect_near(f->edge_t0.v[e], f->edge_t1.v[e - 1], 0.0);
-        if (e + 1 == f->edge_seg.len || f->edge_seg.v[e + 1] != f->edge_seg.v[e])
-            expect_near(f->edge_t1.v[e], 1.0, 0.0);
+        expect_lt(f->edge.seg.v[e], (uint32_t) seg_count);
+        expect_ge(f->edge.seg.v[e], prev_seg);
+        prev_seg = f->edge.seg.v[e];
+        expect_ge(f->edge.t0.v[e], 0.0);
+        expect_le(f->edge.t0.v[e], f->edge.t1.v[e]);
+        expect_le(f->edge.t1.v[e], 1.0);
+        bool same_seg = (e > 0 && f->edge.seg.v[e] == f->edge.seg.v[e - 1]);
+        if (!same_seg) expect_near(f->edge.t0.v[e], 0.0, 0.0);
+        else expect_near(f->edge.t0.v[e], f->edge.t1.v[e - 1], 0.0);
+        if (e + 1 == f->edge.seg.len || f->edge.seg.v[e + 1] != f->edge.seg.v[e])
+            expect_near(f->edge.t1.v[e], 1.0, 0.0);
     }
 
     for (size_t s = 0; s < seg_count; ++s) {
-        expect_le(f->seg_s0.v[s], f->seg_s1.v[s]);
-        if (s == 0) expect_near(f->seg_s0.v[s], 0.0, 0.0);
-        if (s + 1 < seg_count) expect_near(f->seg_s1.v[s], f->seg_s0.v[s + 1], 1e-12);
-        else expect_near(f->seg_s1.v[s], f->total_len, 1e-12);
+        expect_le(f->seg.s0.v[s], f->seg.s1.v[s]);
+        if (s == 0) expect_near(f->seg.s0.v[s], 0.0, 0.0);
+        if (s + 1 < seg_count) expect_near(f->seg.s1.v[s], f->seg.s0.v[s + 1], 1e-12);
+        else expect_near(f->seg.s1.v[s], f->total_len, 1e-12);
     }
 
     for (size_t i = 0; i < f->self_hits.len; ++i) {
@@ -114,8 +114,8 @@ static void mcurve_check_roundtrip(
     test_scope_push(loc, "seg=%u t=%g", seg_ix, seg_t);
     double s = -1.0;
     require(map_curve_seg_to_arc(f, seg_ix, seg_t, &s));
-    expect_ge(s, f->seg_s0.v[seg_ix] - 1e-12);
-    expect_le(s, f->seg_s1.v[seg_ix] + 1e-12);
+    expect_ge(s, f->seg.s0.v[seg_ix] - 1e-12);
+    expect_le(s, f->seg.s1.v[seg_ix] + 1e-12);
 
     struct map_curve_sample samp = {0};
     require(map_curve_eval_arc(f, s, &samp));
@@ -125,8 +125,8 @@ static void mcurve_check_roundtrip(
         expect_near(pt_len(samp.tan), 1.0, 1e-9);
     expect_near(samp.arc_s, s, 1e-12);
 
-    double seg_len = f->seg_s1.v[seg_ix] - f->seg_s0.v[seg_ix];
-    double s_ulp = DBL_EPSILON * locus_max(1.0, fabs(f->seg_s1.v[seg_ix]));
+    double seg_len = f->seg.s1.v[seg_ix] - f->seg.s0.v[seg_ix];
+    double s_ulp = DBL_EPSILON * locus_max(1.0, fabs(f->seg.s1.v[seg_ix]));
     if (seg_len > fmax(1e-9, 16.0 * s_ulp)) {
         double bt = locus_bound(seg_t, 0.0, 1.0);
         if (bt > 0.0 && bt < 1.0) {
@@ -137,10 +137,10 @@ static void mcurve_check_roundtrip(
                 // 0.5 * ulp(s) * (edge_dt / edge_ds) quantization error.
                 double edge_ds = seg_len;
                 double edge_dt = 1.0;
-                for (size_t e = 0; e < f->edge_seg.len; ++e) {
-                    if (f->edge_seg.v[e] == seg_ix && bt <= f->edge_t1.v[e]) {
+                for (size_t e = 0; e < f->edge.seg.len; ++e) {
+                    if (f->edge.seg.v[e] == seg_ix && bt <= f->edge.t1.v[e]) {
                         edge_ds = f->arc_s.v[e + 1] - f->arc_s.v[e];
-                        edge_dt = f->edge_t1.v[e] - f->edge_t0.v[e];
+                        edge_dt = f->edge.t1.v[e] - f->edge.t0.v[e];
                         break;
                     }
                 }
@@ -235,7 +235,7 @@ static void t_map_curve_lifecycle(void)
     expect(bbox_contains_bbox(ctrl, make_bbox(1.0, 2.0, 5.0, 6.0)));
     expect(bbox_contains_bbox(bb, make_bbox(-0.5, 0.5, 6.5, 11.5)));
 
-    map_curve_shift(&c, 10.0, -20.0);
+    expect(map_curve_shift(&c, 10.0, -20.0));
     struct bbox shifted = map_curve_ctrl_bounds(&c);
     expect_near(shifted.x0, ctrl.x0 + 10.0, 1e-12);
     expect_near(shifted.y0, ctrl.y0 - 20.0, 1e-12);
@@ -885,9 +885,9 @@ static void t_map_curve_overflow_and_eq(void)
         arr_push(&synth.pts, make_pt(1e308, 0.0));
         arr_push(&synth.arc_s, 0.0);
         arr_push(&synth.arc_s, 1.0);
-        arr_push(&synth.edge_seg, 0U);
-        arr_push(&synth.edge_t0, 0.0);
-        arr_push(&synth.edge_t1, 1.0);
+        arr_push(&synth.edge.seg, 0U);
+        arr_push(&synth.edge.t0, 0.0);
+        arr_push(&synth.edge.t1, 1.0);
         struct map_curve_sample hit = {0};
         require(map_curve_closest(&synth, make_pt(0.0, 1e307), &hit, nullptr));
         expect_near(hit.pos.x, 0.0, 1e295);
@@ -903,7 +903,7 @@ static void t_map_curve_overflow_and_eq(void)
         locus_cleanup(map_curve_free) struct map_curve c = mcurve_make_poly(ext, 3, false);
         locus_cleanup(map_curve_free) struct map_curve snap = map_curve_clone(&c);
 
-        map_curve_shift(&c, 1e308, 0.0);
+        expect(!map_curve_shift(&c, 1e308, 0.0));
         expect(map_curve_eq(&c, &snap));
 
         expect(!map_curve_toggle_smooth(&c, 1));
@@ -1075,7 +1075,7 @@ static void mcurve_fuzz_op_reset(struct test_fuzz *fz, struct mcurve_fuzz_state 
 
 static void mcurve_fuzz_op_shift(struct test_fuzz *fz, struct mcurve_fuzz_state *s)
 {
-    map_curve_shift(&s->c,
+    (void) map_curve_shift(&s->c,
             test_fuzz_f64(fz, -50.0, 50.0),
             test_fuzz_f64(fz, -50.0, 50.0));
 }

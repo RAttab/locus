@@ -21,42 +21,73 @@ static_assert(sizeof(enum map_portal_light) == 1);
 struct map_portal
 {
     map_id id;
-    map_id layer_id; // Synced to host->layer_id whenever host_id != map_id_nil
+    map_id layer_id; // Synced to host->layer_id whenever host.id != map_id_nil
     bvh_node spatial_node;
     locus_pad(4);
 
     struct strbuf name;
     struct map_asset_ref asset;
 
-    map_id host_id;     // map_id_nil -> freestanding; else wall (or future area) id
-    uint32_t host_ring; // 0 for standalone walls; ring index for future Areas
-    uint32_t seg_ix;    // Host curve logical segment index
-    double seg_t;       // Normalized [0, 1] along host segment
+    struct {
+        map_id id;       // map_id_nil -> freestanding; else wall (or future area) id
+        uint32_t ring;   // 0 for standalone walls; ring index for future Areas
+        uint32_t seg_ix; // Host curve logical segment index
+        double seg_t;    // Normalized [0, 1] along host segment
+        double offset;   // Lateral offset along host wall normal [cells], default 0.0
+    } host;
 
-    struct pt pos;      // Freestanding world center (ignored when hosted)
-    double angle;       // Freestanding orientation [rad] (ignored when hosted)
-    double width;       // World cutout/visual span (default 1.0 cells)
+    struct pt pos; // Freestanding world center (ignored when hosted)
+    double angle;  // Freestanding orientation [rad] (ignored when hosted)
+    double scale;  // Default 1.0 multiplier on natural asset size (w/256 x h/256 cells)
     bool flipped;
-    enum map_portal_light light_state;
-    struct rgba window_tint;
-    double window_opacity; // [0..1], default 0.35
+
+    struct {
+        bool enabled; // Default true; false draws over host wall without punching visual gap
+        double scale; // Default 1.0 multiplier on visual wall cutout width (> 0)
+    } cut;
+
+    struct {
+        enum map_portal_light state;
+        struct rgba tint;
+        double opacity; // [0..1], default 0.35
+    } light;
 };
 typedef arr(struct map_portal) map_portal_arr;
 typedef arr(const struct map_portal *) map_portal_ref_arr;
 
 struct map_portal_pose
 {
-    struct pt center;        // Visual center (offset to match wall Left/Right alignment when hosted)
+    struct pt center;        // Visual center (spine + wall_offset along left normal when hosted)
     struct pt base_center;   // Host centerline point (freestanding == center)
     double angle;            // Forward tangent angle [rad]
-    double thickness;        // Render thickness (wall thickness or portal default)
+    double width;            // Effective world cutout/visual span
+    double thickness;        // Render depth (natural h/256 * scale, or host/fallback if untextured)
     double arc_s;            // Host centerline arc position when hosted
     bool anchored;
 };
 
+[[nodiscard]] static inline double map_portal_width(const struct map_portal *p)
+{
+    assert(p);
+    return map_asset_natural_dim(p->asset.w, map_portal_fallback_width) * p->scale;
+}
+
+[[nodiscard]] static inline double map_portal_depth(
+        const struct map_portal *p, const struct map_wall *opt_host)
+{
+    assert(p);
+    if (p->asset.w > 0 && p->asset.h > 0)
+        return ((double) p->asset.h / map_asset_ppc) * p->scale;
+    if (p->host.id != map_id_nil && opt_host)
+        return map_wall_thickness(opt_host);
+    return map_portal_fallback_depth * p->scale;
+}
+
 [[nodiscard]] struct map_portal map_portal_default(void);
 void map_portal_free(struct map_portal *);
 [[nodiscard]] struct map_portal map_portal_clone(const struct map_portal *);
+// Compares value fields (including layer_id and host anchor), ignoring id/spatial_node.
+[[nodiscard]] bool map_portal_eq(const struct map_portal *, const struct map_portal *);
 [[nodiscard]] bool map_portal_valid(const struct map_portal *);
 
 [[nodiscard]] bool map_portal_pose_eval(

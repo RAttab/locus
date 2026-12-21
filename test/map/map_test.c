@@ -317,7 +317,7 @@ static void t_map_preset_cfg(void)
             expect_eq(g.w, bp->w);
             expect_eq(g.h, bp->h);
             expect_eq(g.ppi, bp->ppi);
-            expect_eq(d.paper_unit, map_unit_system_paper_unit(us));
+            expect_eq(d.paper.unit, map_unit_system_paper_unit(us));
             expect_eq(g.unit, map_unit_system_world_unit(us));
         }
         expect(map_preset_is_builtin_name(bp->label));
@@ -340,16 +340,16 @@ static void t_map_preset_cfg(void)
     expect_eq(rdef.w, 24U);
     expect_eq(rdef.h, 36U);
     expect_eq(rdef.ppi, 300U);
-    expect_eq(rdef.paper_unit, map_paper_in);
+    expect_eq(rdef.paper.unit, map_paper_in);
 
     cfg.units = map_units_metric;
     locus_cleanup(map_preset_def_free) struct map_preset_def mdef =
         map_preset_cfg_resolve_default(&cfg);
-    expect_eq(mdef.paper, map_paper_a1);
-    expect_eq(mdef.paper_unit, map_paper_mm);
+    expect_eq(mdef.paper.id, map_paper_a1);
+    expect_eq(mdef.paper.unit, map_paper_mm);
     expect_eq(mdef.unit, map_unit_m);
-    expect_near(mdef.cell_scale, 1.5, 1e-9);
-    expect_near(mdef.cell_in, 25.0 / 25.4, 1e-9);
+    expect_near(mdef.cell.scale, 1.5, 1e-9);
+    expect_near(mdef.cell.in, 25.0 / 25.4, 1e-9);
     cfg.units = map_units_imperial;
 
     // Upsert Grid & Print user presets, reject built-in name collision.
@@ -360,22 +360,22 @@ static void t_map_preset_cfg(void)
         .h = 24,
         .kind = map_grid_hex_pointy,
         .unit = map_unit_m,
-        .cell_scale = 1.5,
-        .cell_in = 1.0,
+        .cell = { .in = 1.0, .scale = 1.5 },
         .ppi = 140,
     };
     locus_cleanup(map_preset_def_free) struct map_preset_def u_print = {
         .name = strbuf_from(str_lit("Tabletop Half")),
         .mode = map_size_print,
-        .paper = map_paper_ansi_c,
-        .paper_unit = map_paper_in,
-        .paper_w_in = 24.0,
-        .paper_h_in = 18.0,
-        .margin_in = 0.5,
+        .paper = {
+            .id = map_paper_ansi_c,
+            .unit = map_paper_in,
+            .w_in = 24.0,
+            .h_in = 18.0,
+            .margin_in = 0.5,
+        },
         .kind = map_grid_square,
         .unit = map_unit_ft,
-        .cell_scale = 5.0,
-        .cell_in = 0.5,
+        .cell = { .in = 0.5, .scale = 5.0 },
         .ppi = 300,
     };
     expect(map_preset_cfg_upsert(&cfg, &u_vtt));
@@ -418,7 +418,7 @@ static void t_map_preset_cfg(void)
     expect_eq(loaded.user.len, 1U);
     expect_eq(loaded.user.v[0].w, 8U);
     expect_eq(loaded.user.v[0].h, 11U);
-    expect_eq(loaded.user.v[0].paper_unit, map_paper_mm);
+    expect_eq(loaded.user.v[0].paper.unit, map_paper_mm);
 
     // Missing form or empty source returns true with defaults.
     expect(map_preset_cfg_load_mem(&loaded, str_lit("<empty>"), str_nil()));

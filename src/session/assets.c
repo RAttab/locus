@@ -53,8 +53,8 @@ static const struct str session_assets_ctx_names[session_assets_ctx_len] = {
 
 static void session_assign_assets_ctx(enum session_assets_ctx ctx, enum asset_kind kind)
 {
-    sess.assets.assets_ctx = (ctx < session_assets_ctx_len) ? ctx : session_assets_ctx_nil;
-    sess.assets.assets_default_kind = (kind < asset_kind_len) ? kind : asset_kind_nil;
+    sess.assets.ctx = (ctx < session_assets_ctx_len) ? ctx : session_assets_ctx_nil;
+    sess.assets.default_kind = (kind < asset_kind_len) ? kind : asset_kind_nil;
 }
 
 static void session_restore_tool_assets_ctx(void)
@@ -104,9 +104,9 @@ void session_set_assets_db(struct assets_db *owned)
     assert(sess.assets.db);
     session_sync_gpu_budget();
 
-    sess.assets.assets_ctx = session_assets_ctx_nil;
-    sess.assets.assets_default_kind = asset_kind_nil;
-    sess.assets.selected_asset = asset_id_nil;
+    sess.assets.ctx = session_assets_ctx_nil;
+    sess.assets.default_kind = asset_kind_nil;
+    sess.assets.selected = asset_id_nil;
     sess.assets.last_db_gen = assets_db_gen(sess.assets.db);
 
     session_emit(session_topic_assets
@@ -127,16 +127,16 @@ void session_set_assets_ctx(enum session_assets_ctx ctx, enum asset_kind kind)
     enum session_assets_ctx norm_ctx =
         (ctx < session_assets_ctx_len) ? ctx : session_assets_ctx_nil;
     enum asset_kind norm_kind = (kind < asset_kind_len) ? kind : asset_kind_nil;
-    if (sess.assets.assets_ctx == norm_ctx &&
-        sess.assets.assets_default_kind == norm_kind)
+    if (sess.assets.ctx == norm_ctx &&
+        sess.assets.default_kind == norm_kind)
     {
         return;
     }
 
     session_assign_assets_ctx(norm_ctx, norm_kind);
     uint32_t topics = session_topic_assets;
-    if (sess.assets.selected_asset != asset_id_nil) {
-        sess.assets.selected_asset = asset_id_nil;
+    if (sess.assets.selected != asset_id_nil) {
+        sess.assets.selected = asset_id_nil;
         topics |= session_topic_selection;
     }
     session_emit(topics);
@@ -144,24 +144,24 @@ void session_set_assets_ctx(enum session_assets_ctx ctx, enum asset_kind kind)
 
 enum session_assets_ctx session_assets_ctx(void)
 {
-    return sess.assets.assets_ctx;
+    return sess.assets.ctx;
 }
 
 enum asset_kind session_assets_default_kind(void)
 {
-    return sess.assets.assets_default_kind;
+    return sess.assets.default_kind;
 }
 
 asset_id session_selected_asset(void)
 {
-    return sess.assets.selected_asset;
+    return sess.assets.selected;
 }
 
 void session_set_selected_asset(asset_id id)
 {
     assert(sess.init);
-    if (sess.assets.selected_asset == id) return;
-    sess.assets.selected_asset = id;
+    if (sess.assets.selected == id) return;
+    sess.assets.selected = id;
     session_emit(session_topic_selection);
 }
 
@@ -208,33 +208,23 @@ static void session_pick_seed_asset(const struct map_asset_ref *ref)
         strbuf_set(&sess.assets.pick.name, uri);
 }
 
-static bool session_pick_entity_meta(
-        enum asset_kind kind, enum map_kind *out_mk, enum session_assets_ctx *out_ctx,
-        const char **out_sg, const char **out_pl)
+struct session_pick_meta
 {
-    switch (kind)
-    {
-    case asset_kind_path:
-        *out_mk = map_kind_path;
-        *out_ctx = session_assets_ctx_path;
-        *out_sg = "Path";
-        *out_pl = "Paths";
-        return true;
-    case asset_kind_wall:
-        *out_mk = map_kind_wall;
-        *out_ctx = session_assets_ctx_wall;
-        *out_sg = "Wall";
-        *out_pl = "Walls";
-        return true;
-    case asset_kind_portal:
-        *out_mk = map_kind_portal;
-        *out_ctx = session_assets_ctx_portal;
-        *out_sg = "Portal";
-        *out_pl = "Portals";
-        return true;
-    default:
-        return false;
-    }
+    enum map_kind map_kind;
+    enum session_assets_ctx ctx;
+    const char *sg;
+    const char *pl;
+};
+
+static const struct session_pick_meta *session_pick_entity_meta(enum asset_kind kind)
+{
+    static const struct session_pick_meta table[] = {
+        [asset_kind_path]   = { map_kind_path,   session_assets_ctx_path,   "Path",   "Paths"   },
+        [asset_kind_wall]   = { map_kind_wall,   session_assets_ctx_wall,   "Wall",   "Walls"   },
+        [asset_kind_portal] = { map_kind_portal, session_assets_ctx_portal, "Portal", "Portals" },
+    };
+    if (kind >= array_len(table) || table[kind].map_kind == map_kind_nil) return nullptr;
+    return &table[kind];
 }
 
 bool session_pick_begin_level_bg(map_id level_id)
@@ -271,17 +261,14 @@ bool session_pick_begin_entities(const map_id *ids, size_t len, enum asset_kind 
     assert(sess.init);
     if (!sess.map || !ids || !len) return false;
 
-    enum map_kind want_kind = map_kind_nil;
-    enum session_assets_ctx ctx = session_assets_ctx_nil;
-    const char *sg = nullptr;
-    const char *pl = nullptr;
-    if (!session_pick_entity_meta(kind, &want_kind, &ctx, &sg, &pl)) return false;
+    const struct session_pick_meta *meta = session_pick_entity_meta(kind);
+    if (!meta) return false;
 
     locus_cleanup(htable_free) struct htable seen = {0};
     locus_cleanup(arr_cleanup) map_id_arr uniq = {0};
     for (size_t i = 0; i < len; ++i) {
         map_id id = ids[i];
-        if (map_id_kind(id) != want_kind || !session_entity_on_active_level(id))
+        if (map_id_kind(id) != meta->map_kind || !session_entity_on_active_level(id))
             return false;
         if (htable_put(&seen, id, 1).ok) arr_push(&uniq, id);
     }
@@ -311,11 +298,11 @@ bool session_pick_begin_entities(const map_id *ids, size_t len, enum asset_kind 
     if (uniform) session_pick_seed_asset(first_ref);
 
     if (sess.assets.pick.entity_ids.len == 1)
-        strbuf_set_cstr(&sess.assets.pick.target_label, sg);
+        strbuf_set_cstr(&sess.assets.pick.target_label, meta->sg);
     else
-        strbuf_setf(&sess.assets.pick.target_label, "%zu %s", sess.assets.pick.entity_ids.len, pl);
+        strbuf_setf(&sess.assets.pick.target_label, "%zu %s", sess.assets.pick.entity_ids.len, meta->pl);
 
-    session_assign_assets_ctx(ctx, kind);
+    session_assign_assets_ctx(meta->ctx, kind);
     session_emit(topics);
     return true;
 }
@@ -328,6 +315,10 @@ bool session_pick_preview_asset(asset_id aid)
 
     struct assets_info info = {0};
     if (!assets_db_info(sess.assets.db, aid, &info)) return false;
+    if (sess.assets.pick.kind == session_pick_entity) {
+        if (info.kind != sess.assets.pick.ent_kind) return false;
+        if (info.kind == asset_kind_wall && (info.flags & asset_flag_wall_end)) return false;
+    }
 
     sess.assets.pick.asset_id = aid;
     strbuf_set(&sess.assets.pick.uri, info.uri);
@@ -383,7 +374,7 @@ static bool session_pick_apply_walls(
         if (!cur) continue;
         struct map_wall next = map_wall_clone(cur);
         map_asset_ref_set(&next.asset, uri, w, h);
-        map_asset_ref_copy(&next.end_cap, &end_cap);
+        map_asset_ref_copy(&next.end_cap.asset, &end_cap);
         arr_push(&valid, ids->v[i]);
         arr_push(&vals, next);
     }

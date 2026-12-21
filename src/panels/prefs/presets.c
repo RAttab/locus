@@ -187,11 +187,11 @@ static void panels_prefs_add_preset(struct panels_prefs *pr, bool duplicate_sele
         panels_prefs_sync_default_name(pr);
         copy = map_preset_cfg_resolve_default(&pr->draft_presets);
         enum map_unit_system us = pr->draft_presets.units;
-        copy.paper_unit = map_unit_system_paper_unit(us);
+        copy.paper.unit = map_unit_system_paper_unit(us);
         copy.unit = map_unit_system_world_unit(us);
-        copy.cell_scale = map_unit_system_cell_scale(us);
+        copy.cell.scale = map_unit_system_cell_scale(us);
         if (copy.mode == map_size_print)
-            copy.cell_in = map_unit_system_cell_in(us);
+            copy.cell.in = map_unit_system_cell_in(us);
         panels_prefs_make_unique_name(pr, str_lit("Custom Preset"), &name);
     }
 

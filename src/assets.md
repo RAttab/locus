@@ -15,7 +15,7 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
 | File(s) | Role |
 | :--- | :--- |
 | [`assets.h`](assets.h), [`assets.c`](assets.c) | Umbrella header and unity TU `#include`-ing all `assets/*.c` files in topological order. |
-| [`assets/types.h`](assets/types.h) / [`.c`](assets/types.c) | `asset_id` (`uint64_t`, `0` = nil), `assets_uri_id()` (wyhash with `0 -> 1`), size/LRU/fuzzy constants (`assets_thumb_px = 128`, `assets_preview_max_px = 1024`, `assets_canvas_max_px = 4096`, `assets_gpu_thumb_cap = 512`, `assets_gpu_preview_cap = 8`, `assets_gpu_canvas_cap = 2048`, `assets_gpu_canvas_{min,def,max}_mb`, `assets_gpu_canvas_bytes`), `enum asset_kind` / `asset_flags` / `asset_link_kind` / `assets_scan_state` / `assets_sort`, `struct assets_db_opts`, `struct assets_tex`, `struct assets_progress`, and `struct str` enum helpers (`asset_kind_str()`, `asset_kind_label()`, `asset_kind_parse()`, `asset_link_kind_str()`). |
+| [`assets/types.h`](assets/types.h) / [`.c`](assets/types.c) | `asset_id` (`uint64_t`, `0` = nil), `assets_uri_id()` (wyhash with `0 -> 1`), size/LRU/fuzzy constants (`assets_thumb_px = 128`, `assets_thumb_strip_w = 512`, `assets_preview_max_px = 1024`, `assets_canvas_max_px = 4096`, `assets_gpu_thumb_cap = 512`, `assets_gpu_preview_cap = 8`, `assets_gpu_canvas_cap = 2048`, `assets_gpu_canvas_{min,def,max}_mb`, `assets_gpu_canvas_bytes`), `enum asset_kind` / `asset_flags` / `asset_link_kind` / `assets_scan_state` / `assets_sort`, `struct assets_db_opts`, `struct assets_tex`, `struct assets_progress`, and `struct str` enum helpers (`asset_kind_str()`, `asset_kind_label()`, `asset_kind_parse()`, `asset_link_kind_str()`). |
 | [`assets/pck.h`](assets/pck.h) / [`.c`](assets/pck.c) | `mmap`-backed zero-copy Godot 3 PCK v1 & Godot 4 PCK v2 reader (`assets_pck_open()`, `assets_pck_read_mem()`, `assets_pck_close()`, `assets_pck_find()`, `assets_pck_entry_str()`). |
 | [`assets/cfg.h`](assets/cfg.h) / [`.c`](assets/cfg.c), [`assets/cfg_ui.c`](assets/cfg_ui.c) | S-expression `~/.locus/assets.cfg` persistence (`assets_cfg_init/free/load/save`, `assets_ui_cfg_copy/free`, `assets_cfg_ui_for()`, `assets_cfg_set_ui_for()`, roots, disabled packs, favorites `hset`, favorite packs, favorite tags, user tags `htable`, default `(ui ...)`, and per-tool `(ui-profiles ...)` `struct assets_ui_profile` filter states). |
 | [`assets/index.h`](assets/index.h) / [`.c`](assets/index.c) | 8-byte-aligned POD binary `assets.idx` format (`assets_idx_hdr`, `LAIX` v1, wyhash `payload_hash`), atomic writer (`assets_idx_save()`), `mmap` / memory loader (`assets_idx_open()` / `open_mem()`), and runtime hash/CSR indexes (`assets_catalog`). |
@@ -111,7 +111,7 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   strictly ahead of thumbnail jobs (`worker_prio_normal`) and drops stale queued
   thumbnails via `worker_pool_filter()` whenever `viewport_gen` advances (all
   inflight/failed tracking stays single-threaded on the main thread).
-- Thumbnails (`128px`, `assets_thumb_px`) read/write sharded WebP files at
+- Thumbnails (`128×128`, `assets_thumb_px`; `512×128`, `assets_thumb_strip_w` for path/wall strips with lazy stale-thumb upgrade) read/write sharded WebP files at
   `<cache_dir>/thumbs/<top-byte-hex>/<id-hex>.webp` (quality `85`,
   `file_write_atomic()`); hover previews downscale on demand up to `1024px`
   (`assets_preview_max_px`) without disk caching; canvas textures

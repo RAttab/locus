@@ -294,6 +294,66 @@ static void t_cache_thumb_sync_and_webp_cache(void)
 
     expect(!assets_db_decode_thumb_sync(db, 123456789ULL, &img));
     expect(image_is_nil(img));
+
+    // Wide wall/path strips decode up to 512x128 while wall_end companions stay 128x128,
+    // and stale <=128px wall disk thumbs auto-upgrade seamlessly.
+    locus_cleanup(image_buf_free) struct image_buf wide_wall =
+            cache_encode_solid(1024, 128, make_rgba(160, 120, 90, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf wall_cap =
+            cache_encode_solid(256, 256, make_rgba(90, 70, 50, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf stale_webp =
+            cache_encode_solid(128, 16, make_rgba(200, 50, 50, 255), image_format_webp);
+    require(wide_wall.data && wall_cap.data && stale_webp.data);
+
+    locus_cleanup(strbuf_free) struct strbuf walls_dir = {0};
+    path_join(&walls_dir, strbuf_str(&root_dir), str_lit("textures/walls"));
+    require(dir_create_all(strbuf_str(&walls_dir)));
+    cache_write_img_file(test_loc_here(), strbuf_str(&walls_dir), "brick_wall.png", &wide_wall);
+    cache_write_img_file(test_loc_here(), strbuf_str(&walls_dir), "brick_wall_end.png", &wall_cap);
+    require(assets_db_scan_sync(db));
+
+    locus_cleanup(strbuf_free) struct strbuf wall_uri = {0};
+    locus_cleanup(strbuf_free) struct strbuf cap_uri = {0};
+    strbuf_setf(&wall_uri, "fs:%.*s/textures/walls/brick_wall.png", str_fmt(rid));
+    strbuf_setf(&cap_uri, "fs:%.*s/textures/walls/brick_wall_end.png", str_fmt(rid));
+    asset_id wall_id = assets_uri_id(strbuf_str(&wall_uri));
+    asset_id cap_id = assets_uri_id(strbuf_str(&cap_uri));
+
+    // Seed a stale 128x16 WebP on disk -> must auto-upgrade to 512x64 and rewrite disk cache.
+    char wall_webp_rel[64] = {0};
+    snprintf(wall_webp_rel, sizeof(wall_webp_rel), "thumbs/%02x/%016llx.webp",
+            (unsigned) ((wall_id >> 56) & 0xFFU), (unsigned long long) wall_id);
+    locus_cleanup(strbuf_free) struct strbuf wall_webp_path = {0};
+    path_join(&wall_webp_path, strbuf_str(&cache_dir), make_str_cstr(wall_webp_rel));
+    require(dir_create_all(path_parent(strbuf_str(&wall_webp_path))));
+    test_write_file(test_loc_here(), strbuf_cstr(&wall_webp_path),
+            (const char *) stale_webp.data, stale_webp.len);
+
+    require(assets_db_decode_thumb_sync(db, wall_id, &img));
+    expect_eq(img.w, 512U);
+    expect_eq(img.h, 64U);
+    image_free(&img);
+
+    locus_cleanup(image_free) struct image on_disk = image_load(strbuf_str(&wall_webp_path));
+    expect_eq(on_disk.w, 512U);
+    expect_eq(on_disk.h, 64U);
+
+    // Wall end cap keeps 128x128 cap.
+    require(assets_db_decode_thumb_sync(db, cap_id, &img));
+    expect_eq(img.w, 128U);
+    expect_eq(img.h, 128U);
+    image_free(&img);
+
+    // If source is corrupt while a stale thumb exists on disk, gracefully serve the fallback.
+    test_write_file(test_loc_here(), strbuf_cstr(&wall_webp_path),
+            (const char *) stale_webp.data, stale_webp.len);
+    locus_cleanup(strbuf_free) struct strbuf wall_src_path = {0};
+    path_join(&wall_src_path, strbuf_str(&walls_dir), str_lit("brick_wall.png"));
+    test_write_file(test_loc_here(), strbuf_cstr(&wall_src_path), "GARBAGE", 7U);
+    require(assets_db_decode_thumb_sync(db, wall_id, &img));
+    expect_eq(img.w, 128U);
+    expect_eq(img.h, 16U);
+    image_free(&img);
 }
 
 
@@ -712,9 +772,10 @@ static void t_cache_viewport_gen_progress_stress(void)
     for (size_t i = 0; i < n_imgs; ++i)
         ids[i] = assets_db_result_id(&qr, i);
 
-    // Rapidly advance viewport_gen across overlapping decode batches so stale
-    // worker completions race with generation switches.
+    // Rapidly advance viewport_gen across overlapping decode batches interleaved
+    // with viewport_gen == 0U background thumb requests (e.g. Select tree / slots).
     for (uint32_t vgen = 1U; vgen <= 6U; ++vgen) {
+        (void) assets_db_thumb_get(db, ids[0], 0U);
         for (size_t i = 0; i < n_imgs; ++i)
             (void) assets_db_thumb_get(db, ids[i], vgen);
         struct assets_progress pr = assets_db_progress(db);
@@ -740,6 +801,7 @@ static void t_cache_viewport_gen_progress_stress(void)
     struct assets_progress fin = assets_db_progress(db);
     expect_eq(fin.thumbs_done, 0U);
     expect_eq(fin.thumbs_total, 0U);
+    expect_ne(assets_db_thumb_get(db, ids[0], 0U).tex, 0U);
 
     assets_db_free(db);
     engine_test_close();
@@ -791,15 +853,29 @@ static void t_cache_canvas_tex_and_fallback(void)
         ids[i] = assets_uri_id(strbuf_str(&u));
     }
 
-    // Pre-warm thumb for strip.png (128x8), then request canvas tex -> returns thumb with pending=true.
+    // Pre-warm thumb for strip.png (512x32), then request canvas tex -> returns thumb with pending=true.
     struct assets_tex th = cache_wait_tex(db, ids[0], false, 5U);
-    require(!th.pending && th.tex == 1U && th.w == 128U && th.h == 8U);
+    require(!th.pending && th.tex == 1U && th.w == 512U && th.h == 32U);
+
+    // Secondary UI callers passing viewport_gen == 0 must NOT reset main_viewport_gen
+    // (currently 5) or cancel in-flight main-browser thumb jobs.
+    (void) assets_db_thumb_get(db, ids[1], 5U);
+    expect_eq(assets_db_progress(db).thumbs_total, 1U);
+    (void) assets_db_thumb_get(db, ids[2], 0U);
+    expect_eq(assets_db_progress(db).thumbs_total, 1U);
+    struct assets_tex th1 = cache_wait_tex(db, ids[1], false, 5U);
+    expect(!th1.pending && th1.tex == 1U);
+    struct assets_tex th2 = cache_wait_tex(db, ids[2], false, 0U);
+    expect(!th2.pending && th2.tex == 1U);
+    // Re-warm ids[0] since gpu_thumb_cap == 1 evicted it.
+    th = cache_wait_tex(db, ids[0], false, 5U);
+    require(!th.pending && th.tex == 1U && th.w == 512U && th.h == 32U);
 
     struct assets_tex c0 = assets_db_tex_get(db, ids[0]);
     expect(c0.pending);
     expect_eq(c0.tex, 1U);
-    expect_eq(c0.w, 128U);
-    expect_eq(c0.h, 8U);
+    expect_eq(c0.w, 512U);
+    expect_eq(c0.h, 32U);
     expect_eq(assets_db_progress(db).thumbs_total, 0U); // Must not disturb viewport_gen
 
     // If canvas decode fails while a cached thumb exists, assets_db_tex_get settles

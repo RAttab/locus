@@ -36,8 +36,8 @@ the build pipeline).
 - **Manifest & regeneration**: [`res/icons/manifest.toml`](icons/manifest.toml)
   declares pinned upstream sources, defaults (`buckets = [16, 24, 32, 48, 64]`,
   `padding = 2`, `stroke_width = 1.5`, `filled_stroke_width = 2.0`), and the
-  curated `93`-icon roster (`icon_len = 94`, including `assets`, `star`,
-  `palette`, `link`, `refresh`, `tag`, `map`, `history`, `bookmark`,
+  curated `94`-icon roster (`icon_len = 95`, including `assets`, `star`,
+  `palette`, `link`, `refresh`, `tag`, `rows`, `map`, `history`, `bookmark`,
   `crosshair`, `focus`, `printer`, `printer_off`, `swap`, `mouse_{left,right,wheel}`,
   `key_{arrows,enter,space,shift}`). Run `make icons` (`scripts/update-icons.py`) to fetch
   missing upstream packs, rasterize all `outline` + paired `filled` variants
@@ -72,9 +72,10 @@ the build pipeline).
     `v_aux1.z < 0.5` samples hinted grayscale coverage; `v_aux1.z >= 0.5` renders
     `fwidth`-antialiased SDF glyphs with optional outer halo (`v_aux1.w`, `v_col1`).
   - `mesh` (`mesh.vert` + `mesh.frag`): Indexed triangle meshes (`vs_pos`,
-    `vs_uv`, `vs_edge`, `vs_rgba` unpacked to linear premultiplied RGBA) with
-    optional texture sampling (`u_flags & 1u`) and `fwidth(v_edge)` edge
-    anti-aliasing (`u_flags & 2u`).
+    `vs_uv`, `vs_edge`, `vs_q`, `vs_rgba` unpacked to linear premultiplied RGBA)
+    with optional texture sampling (`u_flags & 1u`), `fwidth(edge)` edge
+    anti-aliasing (`u_flags & 2u`), alpha-mask tint wash (`u_flags & 4u`), and
+    projective `v`/`edge` division by `v_q` (`u_flags & 8u`) for tapered ribbons.
   - `light_height` (`light_height.vert` + `light_height.frag`): Pass 1 object
     height stamping (`GL_RG16F` with `GL_MAX` blending and `alpha_cut` discard)
     for textured sprites, triangulated polygons, and uniform-height RGBA targets.

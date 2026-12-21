@@ -82,7 +82,16 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
    ```
    - For HiDPI checks, add `-x 2` (`--scale 2`) and inspect physical resolution (`2560x1600`).
    - For multi-step workflows, pipe via `-s -` or pass a `.cfg` file with `-s path/to/script.cfg`, or append `-o /tmp/out.png` for a final capture.
-   - Curated Workspace, Curves, Assets, and Widget capture scripts live in `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `assets.cfg`, `curves.cfg`, `widgets.cfg`).
+   - Curated Workspace, Curves, Assets, and Widget capture scripts live in `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `assets.cfg`, `curves.cfg`, `ribbon_stress.cfg`, `widgets.cfg`).
+   - **Asset picking in `.cfg` scripts**: Never rely on multi-row/multi-column pixel offsets inside `assets.assets_grid` when a test depends on a specific named asset (grid/strip mode or tile-size changes silently pick different assets). Instead, filter via `assets.assets_search` and click row-0 col-0 `(-140 -240)` (which lands inside tile 0 in both full-width strip and multi-column square grids):
+     ```lisp
+     (click left (pos assets.assets_search))
+     (press a ctrl)
+     (text "vault_wall")
+     (frame)
+     (click left (pos assets.assets_grid (-140 -240)))
+     (frame)
+     ```
    - For full delta-checked visual review with procedural SVG test assets (`build/visual/assets/`), `1x`/`2x` HiDPI shots, `master` pixel-diff skipping, and an offline HTML review gallery (`build/visual/report.html`), run:
      ```sh
      make visual                              # full delta-checked suite vs. master

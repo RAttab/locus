@@ -564,6 +564,21 @@ static void t_render_large_coord_and_proj_stack(void)
     render_rect(l, make_rect(0, 0, 10, 10), (struct render_rect_opts) { .fill = white });
     render_proj_pop();
 
+    // Projective v*q / edge*q float overflow must reject the mesh cleanly.
+    locus_cleanup(mesh_free) struct mesh ovf = { .proj_v = true };
+    struct mesh_vert v0 = { .x = 10, .y = 10, .v = 1e20f, .edge = 1.0f, .q = 1e20f, .color = white };
+    struct mesh_vert v1 = { .x = 40, .y = 10, .v = 0.0f, .edge = 1.0f, .q = 1.0f, .color = white };
+    struct mesh_vert v2 = { .x = 10, .y = 40, .v = 0.0f, .edge = 1.0f, .q = 1.0f, .color = white };
+    arr_push(&ovf.verts, v0);
+    arr_push(&ovf.verts, v1);
+    arr_push(&ovf.verts, v2);
+    arr_push(&ovf.elems, 0U);
+    arr_push(&ovf.elems, 1U);
+    arr_push(&ovf.elems, 2U);
+    render_mesh(l, &ovf, (struct render_mesh_opts) { .color = white });
+    expect_eq(render_active_pass()->buf[l].verts.len, 0U);
+    expect_eq(render_active_pass()->buf[l].elems.len, 0U);
+
     const struct render_pass *pass = render_active_pass();
     require(expect_eq(pass->buf[l].quads.len, 1U));
     // viewport is 1280x800, area is 1000x1000 -> sx=1.28, sy=0.8.
@@ -2342,6 +2357,7 @@ static void render_fuzz_check_layer(
         expect(isfinite(v->uv[0]));
         expect(isfinite(v->uv[1]));
         expect(isfinite(v->edge));
+        expect(isfinite(v->q));
     }
 
     expect_eq(buf->elems.len % 3, 0U);

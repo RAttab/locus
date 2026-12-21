@@ -336,7 +336,7 @@ static void t_modals_prefs(void)
     expect_eq(session_presets()->user.v[0].w, 32U);
     expect_eq(session_presets()->user.v[0].h, 24U);
     expect_eq(session_presets()->user.v[0].ppi, 140U);
-    expect_near(session_presets()->user.v[0].cell_scale, 10.0, 0.001);
+    expect_near(session_presets()->user.v[0].cell.scale, 10.0, 0.001);
     expect_eq(session_default_layers()->len, 11U);
     expect(rgba_eq(session_highlight_tint(), picked_tint));
     expect_eq(session_gpu_cache_mb(), picked_cache);
@@ -354,7 +354,7 @@ static void t_modals_prefs(void)
     expect_eq(loaded_presets.user.len, 1U);
     expect_str_eq(strbuf_cstr(&loaded_presets.default_name), "Campaign VTT");
     expect_eq(loaded_presets.user.v[0].ppi, 140U);
-    expect_near(loaded_presets.user.v[0].cell_scale, 10.0, 0.001);
+    expect_near(loaded_presets.user.v[0].cell.scale, 10.0, 0.001);
     expect_eq(loaded_layers.len, 11U);
 
     // Map & Grid drawer reflects Metric mode: 25mm chip sets cell_in = 25/25.4 in,
@@ -362,14 +362,14 @@ static void t_modals_prefs(void)
     panels_test_press_key('m', ev_mods_nil);
     engine_step();
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_1");
-    expect_near(session_map()->grid.cell_in, 25.0 / 25.4, 1e-6);
+    expect_near(session_map()->grid.cell.in, 25.0 / 25.4, 1e-6);
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_save_preset");
     modals_replace_input(chrome_view_map, "map_preset_name", "Metric Saved");
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_preset_save");
     const struct map_preset_def *ms =
             map_preset_cfg_find_user_c(session_presets(), str_lit("Metric Saved"));
     require_not_null(ms);
-    expect_eq(ms->paper_unit, map_paper_mm);
+    expect_eq(ms->paper.unit, map_paper_mm);
     panels_test_press_key('m', ev_mods_nil);
     engine_step();
 

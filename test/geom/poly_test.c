@@ -367,7 +367,7 @@ static void t_poly_many_rings(void)
         .width = 2.0, .align = path_align_center, .join = path_join_miter,
     });
     poly_check_extrude_valid(test_loc_here(), &extrude);
-    expect_eq(extrude.elems.len, 40U * 24U);
+    expect_eq(extrude.elems.len, 40U * 48U);
 
     locus_cleanup(mesh_free) struct mesh mesh = {0};
     expect(poly_triangulate(&p, &mesh));

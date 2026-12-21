@@ -37,6 +37,8 @@ static unit ui_tree_row_right_x(
     {
         right_x = icon_rx - ui_gap_sm;
     }
+    if (icon_valid(node->badge) && icon_px > 0 && right_x - icon_px >= tx)
+        right_x -= icon_px + ui_gap_sm;
     return right_x;
 }
 
@@ -137,6 +139,7 @@ static struct dim ui_tree_intrinsic(const struct ui_tree *tree)
         else if (icon_valid(n->icon)) w += icon_sz + ui_gap_sm;
         if (n->str.len) w += font_measure(tree->s->idle.font, strbuf_str(&n->str)).w;
         if (n->meta.len) w += font_measure(ui_st.font.mono_sm, strbuf_str(&n->meta)).w + ui_gap_md;
+        if (icon_valid(n->badge)) w += icon_sz + ui_gap_sm;
         if (icon_valid(n->icon_right)) w += icon_sz + ui_gap_sm;
         max_w = locus_max(max_w, w);
     }
@@ -396,6 +399,8 @@ struct strbuf *ui_tree_add_opts(
     node->depth = 0;
     node->icon = opts.icon;
     node->icon_right = opts.icon_right;
+    node->badge = opts.badge;
+    node->badge_tint = opts.badge_tint;
     node->thumb = opts.thumb;
     node->user = user;
     node->parent = parent;
@@ -728,8 +733,10 @@ static void ui_tree_render_row(
         .text_x = text_x,
         .icon = (node->thumb.tex != 0) ? icon_nil : node->icon,
         .icon_right = node->icon_right,
+        .badge = node->badge,
         .icon_tint = icon_tint,
         .icon_right_tint = fg,
+        .badge_tint = node->badge_tint,
         .reserve_icon_right = reserve_icon_right,
         .text = strbuf_str(&node->str),
         .text_right = strbuf_str(&node->meta),

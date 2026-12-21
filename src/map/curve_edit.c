@@ -8,12 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static inline struct pt map_curve_lerp_safe(struct pt a, struct pt b, double t)
-{
-    double u = 1.0 - t;
-    return make_pt(u * a.x + t * b.x, u * a.y + t * b.y);
-}
-
 static bool map_curve_promote_cubic_into(
         const struct map_curve *c, size_t seg_ix, struct map_curve_seg *out)
 {

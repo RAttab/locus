@@ -87,7 +87,7 @@ struct render_tex_opts
 
 struct render_mesh_opts
 {
-    struct rgba color;     // Fallback when vert.color is nil (tex != 0 defaults to white)
+    struct rgba color;     // Multiplied with vert.color (nil vert.color defaults to white; nil opts.color with tex != 0 defaults to white)
     uint32_t tex;
     bool edge_aa;          // OR'd with mesh->edge_aa
     bool alpha_mask;       // Tint * tex.a wash (ignores tex.rgb when tex != 0)

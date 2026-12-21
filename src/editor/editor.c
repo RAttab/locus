@@ -9,7 +9,7 @@
 // -----------------------------------------------------------------------------
 
 static void editor_tool_panel_init(struct chrome_view_state *, struct editor *);
-static void editor_tool_panel_rebuild_slot(struct editor *, enum session_tool);
+static void editor_tool_panel_mount_slot(struct editor *, enum session_tool);
 static const struct editor_tool_ops editor_stub_tool_ops;
 
 static const struct editor_tool_ops *editor_tool_ops_table[session_tool_len] = {0};
@@ -23,11 +23,17 @@ bool editor_right_clicked(void)
 void editor_set_curve_edit_entity(map_id id)
 {
     if (editor_active) editor_active->curve_edit_entity = id;
+    chrome_workspace_set_curve_edit(id != map_id_nil);
 }
 
 map_id editor_curve_edit_entity(void)
 {
     return editor_active ? editor_active->curve_edit_entity : map_id_nil;
+}
+
+void editor_set_portal_preview_wall(map_id id)
+{
+    if (editor_active) editor_active->preview_wall_id = id;
 }
 
 void editor_render_invalidate(void)
@@ -84,7 +90,8 @@ static void editor_sync_active_tool(struct editor *ed)
 
     ed->ruler_drag.active = false;
     ed->short_right_click = false;
-    ed->curve_edit_entity = map_id_nil;
+    editor_set_curve_edit_entity(map_id_nil);
+    ed->preview_wall_id = map_id_nil;
     ed->active_tool = next;
 
     struct editor_tool_slot *new_slot = editor_active_slot(ed);
@@ -107,7 +114,11 @@ static void editor_view_free(void *state)
         if (slot->ops && slot->ops->exit) slot->ops->exit(slot->state);
         ed->tool_entered = false;
     }
-    if (editor_active == ed) editor_active = nullptr;
+    if (editor_active == ed) {
+        editor_set_curve_edit_entity(map_id_nil);
+        ed->preview_wall_id = map_id_nil;
+        editor_active = nullptr;
+    }
     memset(editor_tool_ops_table, 0, sizeof(editor_tool_ops_table));
     editor_blur_free(ed);
     editor_mesh_cache_free(ed);
@@ -120,7 +131,8 @@ static void editor_view_show(void *state)
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
     ed->short_right_click = false;
-    ed->curve_edit_entity = map_id_nil;
+    editor_set_curve_edit_entity(map_id_nil);
+    ed->preview_wall_id = map_id_nil;
     editor_sync_active_tool(ed);
     if (!ed->tool_entered) {
         ed->tool_entered = true;
@@ -136,7 +148,8 @@ static void editor_view_hide(void *state)
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
     ed->short_right_click = false;
-    ed->curve_edit_entity = map_id_nil;
+    editor_set_curve_edit_entity(map_id_nil);
+    ed->preview_wall_id = map_id_nil;
     if (ed->tool_entered) {
         struct editor_tool_slot *slot = editor_active_slot(ed);
         if (slot->ops && slot->ops->exit) slot->ops->exit(slot->state);
@@ -194,6 +207,14 @@ static void editor_view_elem_list(void *, ui_id_arr *out)
 {
     struct rect r = editor_canvas_rect();
     if (r.w > 0 && r.h > 0) arr_push(out, "canvas");
+}
+
+static void editor_view_debug_dump(void *state, struct strbuf *out)
+{
+    const struct editor *ed = state;
+    const struct editor_tool_slot *slot = &ed->tools[ed->active_tool];
+    if (slot->ops && slot->ops->debug_dump && slot->state)
+        slot->ops->debug_dump(slot->state, out);
 }
 
 static struct editor *editor_alloc(void)
@@ -256,6 +277,7 @@ void editor_register(void)
             .render = editor_view_render,
             .elem = editor_view_elem,
             .elem_list = editor_view_elem_list,
+            .debug_dump = editor_view_debug_dump,
         },
     };
     chrome_register(&editor_vs);
@@ -278,16 +300,15 @@ void editor_set_tool_ops(enum session_tool tool, const struct editor_tool_ops *o
     if (ed->tool_entered && ed->active_tool == tool && slot->ops && slot->ops->exit)
         slot->ops->exit(slot->state);
 
-    if (ed->tool_panel && ed->tool_nodes[tool] != ui_node_nil) {
-        ui_layout_rebuild(&ed->tool_panel->layout, ed->tool_nodes[tool]) {}
-    }
+    if (ed->tool_panel && ed->tool_nodes[tool] != ui_node_nil)
+        ui_layout_set_sublayout(&ed->tool_panel->layout, ed->tool_nodes[tool], nullptr);
 
     if (slot->ops && slot->ops->free && slot->state)
         slot->ops->free(slot->state);
 
     slot->ops = next_ops;
     slot->state = next_ops->init ? next_ops->init(tool) : nullptr;
-    editor_tool_panel_rebuild_slot(ed, tool);
+    editor_tool_panel_mount_slot(ed, tool);
 
     if (next_ops->sync)
         next_ops->sync(slot->state, session_topic_all | chrome_topic_cmds);
@@ -459,7 +480,7 @@ void editor_asset_slot_event(
         chrome_workspace_begin_entity_pick(unlocked.v, unlocked.len, kind);
 }
 
-void editor_poll_tool_asset(
+bool editor_poll_tool_asset(
         enum session_tool tool,
         enum asset_kind kind,
         asset_id *last_sel,
@@ -468,17 +489,18 @@ void editor_poll_tool_asset(
 {
     assert(last_sel && dst_ref);
     asset_id sel = session_selected_asset();
-    if (sel == *last_sel) return;
+    if (sel == *last_sel) return false;
     *last_sel = sel;
 
     struct assets_db *db = session_assets_db();
     struct assets_info info = {0};
-    if (!sel || !db || session_pick_active() || session_tool() != tool) return;
-    if (!assets_db_info(db, sel, &info) || info.kind != kind) return;
+    if (!sel || !db || session_pick_active() || session_tool() != tool) return false;
+    if (!assets_db_info(db, sel, &info) || info.kind != kind) return false;
 
     map_asset_ref_set(dst_ref, info.uri, info.w, info.h);
     if (opt_wall_end && !session_resolve_wall_end(sel, opt_wall_end))
         map_asset_ref_clear(opt_wall_end);
+    return true;
 }
 
 struct editor_wall_snap_ctx
@@ -523,8 +545,6 @@ bool editor_find_wall_snap(
         struct pt world,
         double rad_world,
         map_id *out_wall_id,
-        uint32_t *out_seg_ix,
-        double *out_seg_t,
         struct map_curve_sample *out_smp)
 {
     if (!m || !pt_finite(world) || !f64_is_pos(rad_world)) return false;
@@ -541,8 +561,6 @@ bool editor_find_wall_snap(
     if (!ctx.found) return false;
 
     if (out_wall_id) *out_wall_id = ctx.wall_id;
-    if (out_seg_ix)  *out_seg_ix = ctx.smp.seg_ix;
-    if (out_seg_t)   *out_seg_t = ctx.smp.seg_t;
     if (out_smp)     *out_smp = ctx.smp;
     return true;
 }
@@ -550,6 +568,8 @@ bool editor_find_wall_snap(
 bool editor_curve_tool_canvas_event(
         struct editor_curve_edit *ce,
         struct rect area,
+        bool def_closed,
+        bool def_catmull,
         struct map_curve *out_curve)
 {
     assert(ce && out_curve);
@@ -584,7 +604,19 @@ bool editor_curve_tool_canvas_event(
                 editor_curve_clear(ce);
                 return false;
             }
-            if (ce->dragging || ce->drag_pending) return false;
+            if (ce->drag.active || ce->drag.pending) return false;
+        }
+    }
+
+    if (ce->mode == editor_curve_idle && !ui_focus_is_text_input() && !ui_overlay_active()) {
+        ev_foreach_key(ev) {
+            if (ev->state == ev_state_down && ev->c == ev_key_escape &&
+                !(ev->mods & ui_shortcut_mod_mask))
+            {
+                ev_consume_key(ev);
+                chrome_workspace_set_tool(session_tool_select, false);
+                return false;
+            }
         }
     }
 
@@ -599,6 +631,7 @@ bool editor_curve_tool_canvas_event(
         struct editor_snap_pt sp = editor_snap_curve_pt(
                 m, editor_screen_to_world(mp), map_id_nil, SIZE_MAX, editor_px_per_cell());
         editor_curve_start_draw(ce, sp.world, true);
+        editor_curve_set_draft_flags(ce, def_closed, def_catmull);
         return false;
     }
     return false;

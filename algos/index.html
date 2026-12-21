@@ -292,6 +292,17 @@
       </div>
     </a>
 
+    <a class="card" href="ribbon_uv.html">
+      <h2>Ribbon Geometry &amp; Texture Pitfalls</h2>
+      <p>Visual postmortem of real map-extrusion bugs and their geometric fixes: length-dependent miter stretch &amp; projected <code>u(Q)</code>, Round/Bevel cumulative <code>u_off</code> advance, trapezoidal <code>v = 0.5</code> centerline splits, 99% inner-rail trim, symmetric triangle taper tips, and <code>flip_v</code> wall mirroring.</p>
+      <div class="tags">
+        <span class="tag">geom/path</span>
+        <span class="tag">Projected UVs</span>
+        <span class="tag">Inner Clamp</span>
+        <span class="tag">Taper &amp; Flip</span>
+      </div>
+    </a>
+
     <a class="card" href="booleans.html">
       <h2>2D Polygon Booleans</h2>
       <p>4-phase quantized boolean pipeline for union, subtract, intersect, XOR, and <code>poly_clean()</code>: <code>&#x00B1;2<sup>30</sup></code> grid quantization, 2-stage <code>__int128</code> hot-pixel snap rounding, augmented AVL (<code>utils/avlx.h</code>) winding sweep, and sharpest-turn contour chaining.</p>

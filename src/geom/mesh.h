@@ -15,16 +15,18 @@ struct mesh_vert
     double x, y;
     float u, v;
     float edge;        // [-1..+1] ribbon rail for fwidth AA; 0 for polygon fill
+    float q;           // projective v/edge weight when mesh.proj_v (0 = taper tip, 1 = full)
     struct rgba color; // rgba_nil() -> inherit draw opts.color
 };
 
-static_assert(sizeof(struct mesh_vert) == 32);
+static_assert(sizeof(struct mesh_vert) == 40);
 
 struct mesh
 {
     arr(struct mesh_vert) verts;
     arr(uint32_t) elems;
     bool edge_aa;
+    bool proj_v;       // GPU divides v and edge by q (exact tapered ribbon UVs)
 };
 
 struct mesh_tile
@@ -44,6 +46,7 @@ static inline void mesh_free(struct mesh *m)
     arr_free(&m->verts);
     arr_free(&m->elems);
     m->edge_aa = false;
+    m->proj_v = false;
 }
 
 static inline void mesh_clear(struct mesh *m)
@@ -52,6 +55,7 @@ static inline void mesh_clear(struct mesh *m)
     arr_clear(&m->verts);
     arr_clear(&m->elems);
     m->edge_aa = false;
+    m->proj_v = false;
 }
 
 void mesh_uv(struct mesh *, struct mesh_tile);

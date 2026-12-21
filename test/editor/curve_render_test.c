@@ -223,13 +223,13 @@ static void t_editor_curve_draw_workflow(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
     expect_eq(ce->draft.pts.len, 3U);
-    expect(ce->pulling);
+    expect(ce->draw.pulling);
     ev_inject_mouse(make_pos(p3.x + 32, p3.y), true);
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    expect(!ce->pulling);
-    expect(ce->has_next_c1);
+    expect(!ce->draw.pulling);
+    expect(ce->draw.has_c1);
     expect_eq(ce->draft.segs.v[1].kind, map_seg_cubic);
 
     // Backspace pops vertices and cancels when < 1 vertex remains.
@@ -249,7 +249,7 @@ static void t_editor_curve_draw_workflow(void)
     editor_curve_click_at(editor_world_to_screen(make_pt(6.0, 6.0)), 1);
     struct pos p0 = editor_world_to_screen(make_pt(2.0, 2.0));
     editor_curve_move_and_step(make_pos(p0.x + 3, p0.y));
-    expect(ce->close_hover);
+    expect(ce->draw.close_hover);
     editor_curve_click_at(make_pos(p0.x + 3, p0.y), 1);
     expect(editor_curve_spy->finished);
     expect(ce->draft.closed);
@@ -437,6 +437,22 @@ static void t_editor_curve_direct_handles(void)
     struct pt d_h1 = pt_sub(mp->curve.segs.v[0].c1, mp->curve.pts.v[0].pos);
     expect_near(d_h1.x, -d_h1.y, 1e-6);
 
+    // 4b. Delete on active Bezier handle removes the Bezier (straightens to line);
+    //     Undo restores it, and Backspace while hovering a handle removes it too.
+    editor_test_press_key(ev_key_delete, ev_mods_nil);
+    expect_eq(mp->curve.segs.v[0].kind, map_seg_line);
+    expect_eq(mp->curve.pts.len, 3U);
+
+    session_undo();
+    engine_step();
+    expect_eq(mp->curve.segs.v[0].kind, map_seg_cubic);
+
+    struct pos h2_px = editor_world_to_screen(mp->curve.segs.v[0].c2);
+    editor_curve_move_and_step(h2_px);
+    expect_eq(ce->hover.kind, editor_curve_hit_handle);
+    editor_test_press_key(ev_key_backspace, ev_mods_nil);
+    expect_eq(mp->curve.segs.v[0].kind, map_seg_line);
+
     // 5. Real 2-step double-click off-center edge inserts vertex; Delete removes it.
     struct map_curve_sample smp = {0};
     double s_mid = 0.0;
@@ -450,6 +466,19 @@ static void t_editor_curve_direct_handles(void)
 
     editor_test_press_key(ev_key_delete, ev_mods_nil);
     expect_eq(mp->curve.pts.len, 3U);
+
+    // 5b. Active modal/overlay must swallow Delete/Backspace so curve edit doesn't delete vertices behind it.
+    editor_curve_move_and_step(editor_world_to_screen(make_pt(6.0, 2.0)));
+    expect_eq(ce->hover.kind, editor_curve_hit_vert);
+    size_t pts_before_ov = mp->curve.pts.len;
+    chrome_show(chrome_view_shortcuts);
+    engine_step();
+    expect(ui_overlay_active());
+    editor_test_press_key(ev_key_delete, ev_mods_nil);
+    editor_test_press_key(ev_key_backspace, ev_mods_nil);
+    expect_eq(mp->curve.pts.len, pts_before_ov);
+    chrome_hide(chrome_view_shortcuts);
+    engine_step();
 
     // 6. Self-intersection produces non-empty self_hits for red highlight rendering.
     struct map_curve bow = {0};
@@ -497,21 +526,57 @@ static void t_editor_render_entities_and_highlight(void)
     require(dir_create_all(make_str_cstr(dir_w)));
     require(dir_create_all(make_str_cstr(dir_d)));
 
-    // Pure black opaque 16x16 PNGs so multiplicative tint stays (0,0,0),
-    // whereas alpha_mask = true paints highlight_tint brightly over them.
-    locus_cleanup(image_free) struct image blk = image_new(16, 16);
-    for (size_t i = 0; i < 16U * 16U; ++i)
+    // Pure black opaque 256x256 PNGs (1.0 x 1.0 natural grid cells at 256 px/cell)
+    // so multiplicative tint stays (0,0,0), whereas alpha_mask paints highlight_tint brightly.
+    locus_cleanup(image_free) struct image blk = image_new(256, 256);
+    for (size_t i = 0; i < 256U * 256U; ++i)
         blk.px[i] = make_rgba(0, 0, 0, 255);
     locus_cleanup(image_buf_free) struct image_buf png = image_encode(
             &blk, (struct image_opts) { .format = image_format_png, .lossless = true });
     require(png.data);
+
+    // Vertically asymmetric 256x256 PNG (top half bright red, bottom half bright green)
+    // to verify wall start/end cap cross-wall V parity under both unflipped and flipped states.
+    locus_cleanup(image_free) struct image asym = image_new(256, 256);
+    for (uint32_t y = 0; y < 256U; ++y) {
+        struct rgba c = (y < 128U) ? make_rgba(240, 20, 20, 255) : make_rgba(20, 240, 20, 255);
+        for (uint32_t x = 0; x < 256U; ++x)
+            asym.px[(size_t) y * 256U + x] = c;
+    }
+    locus_cleanup(image_buf_free) struct image_buf asym_png = image_encode(
+            &asym, (struct image_opts) { .format = image_format_png, .lossless = true });
+    require(asym_png.data);
+
+    // Bordered path texture (256x128): bright yellow stripes at v in [0.15..0.25] & [0.75..0.85],
+    // dark slate interior, transparent outer padding — verifies smooth triangle taper borders.
+    locus_cleanup(image_free) struct image bord = image_new(256, 128);
+    for (uint32_t y = 0; y < 128U; ++y) {
+        struct rgba c = rgba_nil();
+        if ((y >= 19U && y < 32U) || (y >= 96U && y < 109U)) c = make_rgba(240, 210, 40, 255);
+        else if (y >= 32U && y < 96U) c = make_rgba(60, 60, 70, 255);
+        for (uint32_t x = 0; x < 256U; ++x)
+            bord.px[(size_t) y * 256U + x] = c;
+    }
+    locus_cleanup(image_buf_free) struct image_buf bord_png = image_encode(
+            &bord, (struct image_opts) { .format = image_format_png, .lossless = true });
+    require(bord_png.data);
+
     char plain_png[PATH_MAX] = {0};
+    char asym_wall_png[PATH_MAX] = {0};
+    char asym_end_png[PATH_MAX] = {0};
+    char bord_path_png[PATH_MAX] = {0};
     test_join_path(plain_png, sizeof(plain_png), dir_w, "plain_wall.png");
+    test_join_path(asym_wall_png, sizeof(asym_wall_png), dir_w, "asym_wall.png");
+    test_join_path(asym_end_png, sizeof(asym_end_png), dir_w, "asym_wall_end.png");
+    test_join_path(bord_path_png, sizeof(bord_path_png), dir_p, "bord_path.png");
     test_write_file(test_loc_here(), path_png, png.data, png.len);
     test_write_file(test_loc_here(), wall_png, png.data, png.len);
     test_write_file(test_loc_here(), end_png,  png.data, png.len);
     test_write_file(test_loc_here(), door_png, png.data, png.len);
     test_write_file(test_loc_here(), plain_png, png.data, png.len);
+    test_write_file(test_loc_here(), asym_wall_png, asym_png.data, asym_png.len);
+    test_write_file(test_loc_here(), asym_end_png, asym_png.data, asym_png.len);
+    test_write_file(test_loc_here(), bord_path_png, bord_png.data, bord_png.len);
 
     editor_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(800, 600),
@@ -532,9 +597,12 @@ static void t_editor_render_entities_and_highlight(void)
     struct str u_wall = str_lit("fs:default/textures/walls/black_wall.png");
     struct str u_end  = str_lit("fs:default/textures/walls/black_wall_end.png");
     struct str u_door = str_lit("fs:default/textures/portals/black_door.png");
+    struct str u_awall = str_lit("fs:default/textures/walls/asym_wall.png");
+    struct str u_aend  = str_lit("fs:default/textures/walls/asym_wall_end.png");
     asset_id aids[] = {
-        assets_uri_id(u_path), assets_uri_id(u_wall),
-        assets_uri_id(u_end),  assets_uri_id(u_door),
+        assets_uri_id(u_path),  assets_uri_id(u_wall),
+        assets_uri_id(u_end),   assets_uri_id(u_door),
+        assets_uri_id(u_awall), assets_uri_id(u_aend),
     };
 
     for (int i = 0; i < 300; ++i) {
@@ -564,10 +632,10 @@ static void t_editor_render_entities_and_highlight(void)
     session_set_zoom(1.0);
     session_set_cam_center(make_pt(6.0, 6.0));
 
-    // Entity 1: Path A on active layer lyr_a along y = 4.0.
+    // Entity 1: Path A on active layer lyr_a along y = 4.0 (256x256 -> natural 1.0 g at scale 1.0).
     struct map_path pa = map_path_default();
-    pa.width = 1.0;
-    map_asset_ref_set(&pa.asset, u_path, 16, 16);
+    pa.scale = 1.0;
+    map_asset_ref_set(&pa.asset, u_path, 256, 256);
     map_curve_push(&pa.curve, make_pt(2.0, 4.0));
     map_curve_push(&pa.curve, make_pt(6.0, 4.0));
     map_id pid_a = session_add_path(lyr_a, &pa);
@@ -576,9 +644,9 @@ static void t_editor_render_entities_and_highlight(void)
 
     // Entity 2: Wall B on active layer lyr_a along y = 6.0 with end caps & anchored portal.
     struct map_wall wb = map_wall_default();
-    wb.thickness = 0.8;
-    map_asset_ref_set(&wb.asset, u_wall, 16, 16);
-    map_asset_ref_set(&wb.end_cap, u_end, 16, 16);
+    wb.scale = 0.8;
+    map_asset_ref_set(&wb.asset, u_wall, 256, 256);
+    map_asset_ref_set(&wb.end_cap.asset, u_end, 256, 256);
     map_curve_push(&wb.curve, make_pt(2.0, 6.0));
     map_curve_push(&wb.curve, make_pt(8.0, 6.0));
     map_id wid_b = session_add_wall(lyr_a, &wb);
@@ -586,19 +654,19 @@ static void t_editor_render_entities_and_highlight(void)
     require(expect_ne(wid_b, map_id_nil));
 
     struct map_portal ptl = map_portal_default();
-    ptl.host_id = wid_b;
-    ptl.seg_ix = 0;
-    ptl.seg_t = 0.5;
-    ptl.width = 1.2;
-    map_asset_ref_set(&ptl.asset, u_door, 16, 16);
+    ptl.host.id = wid_b;
+    ptl.host.seg_ix = 0;
+    ptl.host.seg_t = 0.5;
+    ptl.scale = 1.2;
+    map_asset_ref_set(&ptl.asset, u_door, 256, 256);
     map_id ptl_id = session_add_portal(lyr_a, &ptl);
     map_portal_free(&ptl);
     require(expect_ne(ptl_id, map_id_nil));
 
     // Entity 3: Path C on non-active layer lyr_b along y = 8.0.
     struct map_path pc = map_path_default();
-    pc.width = 1.0;
-    map_asset_ref_set(&pc.asset, u_path, 16, 16);
+    pc.scale = 1.0;
+    map_asset_ref_set(&pc.asset, u_path, 256, 256);
     map_curve_push(&pc.curve, make_pt(2.0, 8.0));
     map_curve_push(&pc.curve, make_pt(6.0, 8.0));
     map_id pid_c = session_add_path(lyr_b, &pc);
@@ -608,17 +676,17 @@ static void t_editor_render_entities_and_highlight(void)
     // Also add a freestanding portal (Open, flipped) to exercise freestanding pose & badge.
     struct map_portal p_free = map_portal_default();
     p_free.pos = make_pt(9.0, 6.0);
-    p_free.width = 1.2;
+    p_free.scale = 1.2;
     p_free.flipped = true;
-    p_free.light_state = map_portal_open;
-    map_asset_ref_set(&p_free.asset, u_door, 16, 16);
+    p_free.light.state = map_portal_open;
+    map_asset_ref_set(&p_free.asset, u_door, 256, 256);
     map_id p_free_id = session_add_portal(lyr_a, &p_free);
     map_portal_free(&p_free);
     require(expect_ne(p_free_id, map_id_nil));
 
     // Also add a fallback (untextured) path to verify fallback rendering works cleanly.
     struct map_path p_fb = map_path_default();
-    p_fb.width = 0.5;
+    p_fb.scale = 1.0;
     map_curve_push(&p_fb.curve, make_pt(8.0, 2.0));
     map_curve_push(&p_fb.curve, make_pt(10.0, 2.0));
     require(expect_ne(session_add_path(lyr_a, &p_fb), map_id_nil));
@@ -705,7 +773,7 @@ static void t_editor_render_entities_and_highlight(void)
     asset_id unlinked_wall = assets_uri_id(str_lit("fs:default/textures/walls/plain_wall.png"));
     struct map_wall *wb_mut = map_wall_get(m, wid_b);
     require_not_null(wb_mut);
-    expect_ne(wb_mut->end_cap.asset_id, asset_id_nil);
+    expect_ne(wb_mut->end_cap.asset.asset_id, asset_id_nil);
     require(session_pick_begin_entities(&wid_b, 1, asset_kind_wall));
     expect(session_pick_preview_asset(unlinked_wall));
     engine_step();
@@ -720,6 +788,240 @@ static void t_editor_render_entities_and_highlight(void)
     expect_le(abs((int) cap_px.g - (int) bg_px.g), 8);
     expect_le(abs((int) cap_px.b - (int) bg_px.b), 8);
     session_pick_cancel();
+
+    // 6. Asymmetric wall start-cap & end-cap cross-wall V parity regression test:
+    //    Straight wall (2, 10) -> (6, 10) with top-red / bottom-green 256x256 texture
+    //    must render RED on the +n_left (y = 9.75) side and GREEN on the -n_left (y = 10.25)
+    //    side at BOTH start cap (x = 1.75) and end cap (x = 6.25), and invert cleanly when flipped.
+    struct map_wall aw = map_wall_default();
+    aw.scale = 1.0;
+    map_asset_ref_set(&aw.asset, u_awall, 256, 256);
+    map_asset_ref_set(&aw.end_cap.asset, u_aend, 256, 256);
+    map_curve_push(&aw.curve, make_pt(2.0, 10.0));
+    map_curve_push(&aw.curve, make_pt(6.0, 10.0));
+    map_id wid_asym = session_add_wall(lyr_a, &aw);
+    map_wall_free(&aw);
+    require(expect_ne(wid_asym, map_id_nil));
+
+    session_set_cam_center(make_pt(4.0, 10.0));
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img_asym = engine_capture();
+
+    struct pt cap_probes[3] = { make_pt(1.75, 10.0), make_pt(4.0, 10.0), make_pt(6.25, 10.0) };
+    for (size_t i = 0; i < array_len(cap_probes); ++i) {
+        struct pos top = editor_world_to_screen(make_pt(cap_probes[i].x, 9.75));
+        struct pos bot = editor_world_to_screen(make_pt(cap_probes[i].x, 10.25));
+        struct rgba pt_top = *image_at(&img_asym, (uint32_t) top.x, (uint32_t) top.y);
+        struct rgba pt_bot = *image_at(&img_asym, (uint32_t) bot.x, (uint32_t) bot.y);
+        expect_gt(pt_top.r, 180);
+        expect_lt(pt_top.g, 60);
+        expect_gt(pt_bot.g, 180);
+        expect_lt(pt_bot.r, 60);
+    }
+
+    // Flip Center wall: ribbon AND both caps must swap to green-top / red-bottom.
+    struct map_wall aw_flip = map_wall_clone(map_wall_get_c(m, wid_asym));
+    aw_flip.flip = true;
+    expect(session_set_walls_props(&wid_asym, 1, &aw_flip, str_lit("Flip Asym Wall"), 0));
+    map_wall_free(&aw_flip);
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img_asym_flip = engine_capture();
+
+    for (size_t i = 0; i < array_len(cap_probes); ++i) {
+        struct pos top = editor_world_to_screen(make_pt(cap_probes[i].x, 9.75));
+        struct pos bot = editor_world_to_screen(make_pt(cap_probes[i].x, 10.25));
+        struct rgba pt_top = *image_at(&img_asym_flip, (uint32_t) top.x, (uint32_t) top.y);
+        struct rgba pt_bot = *image_at(&img_asym_flip, (uint32_t) bot.x, (uint32_t) bot.y);
+        expect_gt(pt_top.g, 180);
+        expect_lt(pt_top.r, 60);
+        expect_gt(pt_bot.r, 180);
+        expect_lt(pt_bot.g, 60);
+    }
+
+    // Track D headless GL regression:
+    // 1. Triangle-tapered bordered path renders smooth monotonic yellow borders (no sawtooth steps).
+    // 2. Acute Z-bend Miter wall renders solid coverage at the Arm 2->3 junction (no black void).
+    {
+        struct str uri_bord = str_lit("fs:default/textures/paths/bord_path.png");
+        asset_id id_bord = assets_uri_id(uri_bord);
+        for (int tries = 0; tries < 200; ++tries) {
+            (void) assets_db_poll(db);
+            struct assets_tex tx = assets_db_tex_get(db, id_bord);
+            if (tx.tex != 0U && !tx.pending) break;
+            engine_step();
+            sys_sleep_until(sys_now() + 2U * sys_msec);
+        }
+
+        struct map_path tp = map_path_default();
+        tp.scale = 2.0; // 1.0 cell full width
+        tp.ends.start = (struct path_end_opts) {
+            .style = path_end_triangle, .mode = path_taper_last_seg,
+        };
+        map_asset_ref_set(&tp.asset, uri_bord, 256, 128);
+        map_curve_push(&tp.curve, make_pt(12.0, 2.0));
+        map_curve_push(&tp.curve, make_pt(16.0, 2.0));
+        map_id tid = session_add_path(lvl->active_layer, &tp);
+        map_path_free(&tp);
+        require(expect_ne(tid, map_id_nil));
+
+        // Z-bend Miter wall using top-red / bottom-green asym_wall texture at 1.5x scale.
+        struct map_wall zw = map_wall_default();
+        zw.scale = 1.5;
+        zw.join = path_join_miter;
+        zw.end_cap.enabled = false;
+        map_asset_ref_set(&zw.asset, str_lit("fs:default/textures/walls/asym_wall.png"), 256, 256);
+        map_curve_push(&zw.curve, make_pt(11.0, 5.5));
+        map_curve_push(&zw.curve, make_pt(15.375, 5.5));
+        map_curve_push(&zw.curve, make_pt(14.125, 6.95));
+        map_curve_push(&zw.curve, make_pt(15.58, 6.95));
+        map_curve_push(&zw.curve, make_pt(14.33, 8.4));
+        map_curve_push(&zw.curve, make_pt(11.0, 8.4));
+        map_id zid = session_add_wall(lvl->active_layer, &zw);
+        map_wall_free(&zw);
+        require(expect_ne(zid, map_id_nil));
+
+        session_select_clear();
+        session_set_grid(false);
+        session_set_zoom(1.0);
+        session_set_cam_center(make_pt(14.0, 5.5));
+        engine_step();
+        expect_eq(glad_glGetError(), editor_gl_no_error);
+        locus_cleanup(image_free) struct image img_d = engine_capture();
+
+        // Probe triangle taper top yellow border across x = [12.8 .. 15.8]: topmost yellow y
+        // must descend monotonically (or stay within 1px) with no sawtooth reversals.
+        struct pos tip_s = editor_world_to_screen(make_pt(12.0, 2.0));
+        int prev_top_y = (int) tip_s.y;
+        int prev_samples = 0;
+        for (int dx = 40; dx <= 220; dx += 6) {
+            int x = (int) tip_s.x + dx;
+            int top_y = -1;
+            for (int y = (int) tip_s.y - 40; y <= (int) tip_s.y; ++y) {
+                struct rgba px = *image_at(&img_d, (uint32_t) x, (uint32_t) y);
+                if (px.r > 180 && px.g > 150 && px.b < 90) { top_y = y; break; }
+            }
+            if (top_y >= 0) {
+                expect_le(top_y, prev_top_y + 1); // Smooth widening upward (no sawtooth drop)
+                prev_top_y = top_y;
+                prev_samples++;
+            }
+        }
+        expect_gt(prev_samples, 20);
+
+        // Probe Z-bend Arm 2->3 centerline midpoint (14.85, 6.95) and top half (14.85, 6.65):
+        // must be painted red masonry (no black background void).
+        struct pos z_probe = editor_world_to_screen(make_pt(14.85, 6.65));
+        struct rgba z_px = *image_at(&img_d, (uint32_t) z_probe.x, (uint32_t) z_probe.y);
+        expect_gt(z_px.r, 150);
+
+        // High-zoom (800%) regression: projective v/edge keeps BOTH outer yellow edge AND
+        // inner yellow->slate border strictly monotonic (zero seesaw/sawtooth at any zoom).
+        session_set_zoom(8.0);
+        session_set_cam_center(make_pt(13.0, 2.0));
+        engine_step();
+        expect_eq(glad_glGetError(), editor_gl_no_error);
+        locus_cleanup(image_free) struct image img_hi = engine_capture();
+
+        struct pos hi_tip = editor_world_to_screen(make_pt(12.0, 2.0));
+        int prev_outer = (int) hi_tip.y;
+        int prev_inner = (int) hi_tip.y;
+        int hi_samples = 0;
+        for (int dx = 60; dx <= 520; dx += 4) {
+            int x = (int) hi_tip.x + dx;
+            if (x < 0 || x >= (int) img_hi.w) continue;
+            int outer_y = -1, inner_y = -1;
+            for (int y = locus_max(0, (int) hi_tip.y - 260); y <= (int) hi_tip.y; ++y) {
+                struct rgba px = *image_at(&img_hi, (uint32_t) x, (uint32_t) y);
+                bool is_yellow = (px.r > 180 && px.g > 150 && px.b < 90);
+                if (is_yellow) {
+                    if (outer_y < 0) outer_y = y;
+                    inner_y = y;
+                }
+            }
+            if (outer_y >= 0 && inner_y > outer_y) {
+                expect_le(outer_y, prev_outer);
+                expect_le(inner_y, prev_inner);
+                prev_outer = outer_y;
+                prev_inner = inner_y;
+                hi_samples++;
+            }
+        }
+        expect_gt(hi_samples, 80);
+    }
+
+    // 7. Hosted portal still renders when host wall bbox is culled offscreen.
+    {
+        struct map_wall off_w = map_wall_default();
+        off_w.scale = 0.5;
+        map_asset_ref_set(&off_w.asset, u_wall, 256, 256);
+        map_curve_push(&off_w.curve, make_pt(1.0, 14.0));
+        map_curve_push(&off_w.curve, make_pt(1.0, 18.0));
+        map_id off_wid = session_add_wall(lyr_a, &off_w);
+        map_wall_free(&off_w);
+        require(expect_ne(off_wid, map_id_nil));
+
+        // Wall goes (1,14)->(1,18), dir=(0,1), left normal=(1,0); offset=+7.0 puts portal at (8,16).
+        struct map_portal off_p = map_portal_default();
+        off_p.host.id = off_wid;
+        off_p.host.seg_ix = 0;
+        off_p.host.seg_t = 0.5;
+        off_p.host.offset = 7.0;
+        off_p.scale = 1.2;
+        map_id off_pid = session_add_portal(lyr_a, &off_p);
+        map_portal_free(&off_p);
+        require(expect_ne(off_pid, map_id_nil));
+
+        // Zoom 6x at (8.0, 16.0): vis_world.x0 ~ 7.0 > wall padded x1 (~4.0), so host wall is culled.
+        session_set_zoom(6.0);
+        session_set_cam_center(make_pt(8.0, 16.0));
+        session_set_highlight_active(false);
+        session_select_clear();
+        engine_step();
+        expect_eq(glad_glGetError(), editor_gl_no_error);
+        locus_cleanup(image_free) struct image img_off_ptl = engine_capture();
+
+        struct pos p_sc = editor_world_to_screen(make_pt(8.0, 16.0));
+        struct rgba p_px = *image_at(&img_off_ptl, (uint32_t) p_sc.x, (uint32_t) p_sc.y);
+        // Untextured portal fill (0x3B,0x42,0x52) has b ~ 75 vs dark canvas background (b < 30).
+        expect_gt(p_px.b, 55);
+    }
+
+    // 8. Portal tool cut preview suppresses uncut host wall behind preview opening.
+    {
+        struct map_wall cut_w = map_wall_default();
+        cut_w.scale = 3.0;
+        cut_w.tint = make_rgba(240, 60, 60, 255); // bright red untextured wall (0.75g -> +/-24px at 1x)
+        map_curve_push(&cut_w.curve, make_pt(12.0, 18.0));
+        map_curve_push(&cut_w.curve, make_pt(18.0, 18.0));
+        map_id cut_wid = session_add_wall(lyr_a, &cut_w);
+        map_wall_free(&cut_w);
+        require(expect_ne(cut_wid, map_id_nil));
+
+        session_set_zoom(1.0);
+        session_set_cam_center(make_pt(15.0, 18.0));
+        session_select_clear();
+        chrome_workspace_set_tool(session_tool_portal, false);
+        engine_step();
+
+        // Hover at wall midpoint (15, 18) -> portal preview cuts a 1.0g opening in the red wall.
+        struct pos mid_s = editor_world_to_screen(make_pt(15.0, 18.0));
+        struct pos side_s = editor_world_to_screen(make_pt(13.0, 18.0));
+        ev_inject_mouse(mid_s, true);
+        engine_step();
+        expect_eq(glad_glGetError(), editor_gl_no_error);
+        locus_cleanup(image_free) struct image img_cut = engine_capture();
+
+        // Side of wall is bright red; above portal inside the cut opening (dy=-16px) must be dark canvas.
+        struct rgba side_px = *image_at(&img_cut, (uint32_t) side_s.x, (uint32_t) (side_s.y - 16));
+        struct rgba gap_px = *image_at(&img_cut, (uint32_t) mid_s.x, (uint32_t) (mid_s.y - 16));
+        expect_gt(side_px.r, 180);
+        expect_lt(gap_px.r, 60);
+
+        chrome_workspace_set_tool(session_tool_select, false);
+        engine_step();
+    }
 
     // Preview helpers smoke under headless GL.
     struct map_path pv_p = map_path_default();
@@ -742,8 +1044,15 @@ static void t_editor_render_entities_and_highlight(void)
     editor_curve_draw_dashed(l, make_pt(NAN, 0.0), make_pt(1.0, 1.0), rgba_white(), 1.0f, 64.0);
     editor_curve_draw_dashed(l, make_pt(0.0, 0.0), make_pt(INFINITY, 1.0), rgba_white(), 1.0f, 64.0);
     editor_curve_draw_dashed(l, make_pt(0.0, 0.0), make_pt(1.0, 1.0), rgba_white(), 1.0f, 0.0);
-    editor_draw_path_preview(l, &pv_p, true);
-    editor_draw_wall_preview(l + 2, &pv_w, nullptr, 0);
+    locus_cleanup(map_curve_flat_free) struct map_curve_flat pv_flat = {0};
+    editor_draw_path_preview(l, &pv_p, true, &pv_flat);
+    expect_eq(pv_flat.limit.level, path_limit_over);
+    expect((pv_flat.limit.flags & path_limit_flag_overlap) != 0);
+    locus_cleanup(strbuf_free) struct strbuf reason = {0};
+    editor_format_limit_reason(pv_flat.limit.level, pv_flat.limit.flags, &reason);
+    expect(str_contains_ci(strbuf_str(&reason), make_str_cstr("overlap")));
+
+    editor_draw_wall_preview(l + 2, &pv_w, nullptr, 0, nullptr);
     editor_draw_portal_preview(l + 3, &pv_ptl, nullptr);
     pv_ptl.pos = make_pt(1e12, 1e12);
     editor_draw_portal_preview(l + 3, &pv_ptl, nullptr);

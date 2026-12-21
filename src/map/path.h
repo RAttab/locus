@@ -21,20 +21,31 @@ struct map_path
     struct map_asset_ref asset;
     struct map_curve curve;
 
-    double width;               // Default 0.5 world cells; > 0
-    double tex_scale;           // Default 1.0 multiplier on natural aspect tile_len
+    double scale;               // Default 1.0 multiplier on natural asset size (h/256 cells); > 0
     double miter_limit;         // Default 4.0
-    enum path_align align;
+    bool flip;                  // Default false; mirrors texture v across centerline
     enum path_join join;        // Default path_join_round
     struct rgba tint;           // Default rgba_white()
-    struct path_end_opts start_end;
-    struct path_end_opts finish_end;
+    struct { struct path_end_opts start, end; } ends;
 };
 typedef arr(struct map_path) map_path_arr;
+
+[[nodiscard]] static inline double map_join_miter_pad(enum path_join join, double miter_limit)
+{
+    return (join == path_join_miter) ? fmax(1.0, miter_limit) : 1.0;
+}
+
+[[nodiscard]] static inline double map_path_width(const struct map_path *p)
+{
+    assert(p);
+    return map_asset_natural_dim(p->asset.h, map_path_fallback_width) * p->scale;
+}
 
 [[nodiscard]] struct map_path map_path_default(void);
 void map_path_free(struct map_path *);
 [[nodiscard]] struct map_path map_path_clone(const struct map_path *);
+// Compares value fields (name, asset, curve, style/ends), ignoring id/layer_id/spatial_node.
+[[nodiscard]] bool map_path_eq(const struct map_path *, const struct map_path *);
 [[nodiscard]] bool map_path_valid(const struct map_path *);
 [[nodiscard]] struct bbox map_path_bounds(const struct map_path *);
 [[nodiscard]] bool map_path_build_mesh(

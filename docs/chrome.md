@@ -30,7 +30,7 @@ the Locus map editor. Visual styling adheres strictly to
 │────│  Left Drawer         │                             │  Right Drawer    │
 │ V  │  (Overlay, full-H)   │                             │  (Overlay,       │
 │ A  │                      │         Map Canvas          │   full-H,        │
-│ B  │  Active Tool Options │       (chrome_slot_back)        │   resizable)     │
+│ B  │  Active Tool Options │       (chrome_slot_back)    │   resizable)     │
 │ P  │  OR                  │                             │                  │
 │ W  │  Map / Scene / Hist  │                             │  Assets Browser  │
 │ D  │                      │                             │  (auto-filtered  │
@@ -189,7 +189,8 @@ Bookmarks** for quick A/B layout comparisons.
     double-click resets straight.
   - **Off-center edge**: Drag to bend into a Bezier (revealing tangent
     handles); double-click inserts a new vertex.
-  - **Catmull-Rom toggle**: Keeps all vertices C¹-tangent automatically.
+  - **Auto-Smooth toggle (`S`)**: Keeps all vertices C¹-tangent automatically
+    (centripetal Catmull-Rom spline).
   - **Self-intersection feedback**: Crossing segments highlight immediately in
     `status.error` (`#EB6B6B`).
 
@@ -205,7 +206,9 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Space+Left-Drag` or `Right-Drag` (`> 4px`) | Canvas (all tools) | Pan viewport. (Short right-click `≤ 4px` cancels active draw or opens context menu.) |
 | `Ctrl+Wheel`, `+` / `-`, `Ctrl+0` | Canvas (all tools) | Zoom to cursor / step zoom / fit map to viewport. |
 | `Wheel` (bare) | `Select`, `Area`, `Wall`, `Path`, `Text` | Zoom to cursor. |
-| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Portal` | Freestanding: rotate `±15°` / fine rotate `±1°` / adjust width (`±0.1`). Wall-snapped: flip orientation / adjust width. (`F` flips in either mode.) |
+| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Portal` | Freestanding: rotate `±15°` / fine rotate `±1°` / adjust scale (`±0.1`). Wall-snapped: flip orientation / adjust scale. (`F` flips, `C` toggles Cut Wall, `S` toggles Snap to Walls, idle `Esc` returns to Select.) |
+| `;` / `G` / `Shift+L` / `U` / `Shift+C` / `Shift+H` | Canvas (all tools) | Toggle status-bar options: Grid Snap, Grid, Lighting, Ruler, Cursor Coords, Highlight Selection / Active Layer. |
+| `C` / `S` / `F` / `E` | `Path`, `Wall` | Toggle `Closed` (`C`), `Auto-Smooth` (`S`); on `Wall` also `Flip` (`F`) and `End Caps` (`E`). |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Object` | Coarse rotate (`15°`) / Fine rotate (`1°`) / Scale. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Brush` | Radius / Softness / Strength. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Light` | Height (`0.25g`) / Fine height (`0.05g`) / Radius. |
@@ -214,14 +217,16 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Global | Undo / Redo along active history branch. |
 | `Ctrl+G` / `Ctrl+Shift+G` | `Select` | Group / Ungroup selection. |
 | `?` | Global | Open Shortcuts & Controls reference modal. |
+| `F12` | Global | Save a full-UI debug screenshot and active-level geometry/state dump to `debug/debug_<timestamp>.{png,txt}`. |
 
 ## Session Restore & Crash Recovery
 
 - **Session state (`~/.locus/locus.cfg`)**: Stored via `config_splice_form()`
-  alongside `(window ...)` and `(keybindings ...)`. Saves last opened `.locus`
-  path, camera `(center, zoom)`, active level & layer IDs, active tool and
-  sub-options, open/collapsed drawer states, and bottom-bar toggles (while
-  `~/.locus/assets.cfg` persists asset browser search/tag/pack filters).
+  alongside `(window ...)` and `(keybindings ...)`. Restores Locus as close to
+  its closing state as possible (last opened `.locus` path, viewport, active
+  map/tool context and options, panel/drawer layout and geometry, and workspace
+  toggles) so work resumes with zero setup (while `~/.locus/assets.cfg`
+  persists asset browser profiles and filters).
 - **Autosave (`~/.locus/autosave/`)**: Periodic atomic recovery snapshots for
   dirty maps; never overwrites the user's manual save file, and prompts to
   recover if Locus exited uncleanly.

@@ -254,15 +254,19 @@ struct map_preset_def map_preset_def_from_builtin(
         .mode = p->mode,
         .w = p->w,
         .h = p->h,
-        .paper = paper ? paper->id : map_paper_custom,
-        .paper_unit = map_unit_system_paper_unit(units),
-        .paper_w_in = paper ? paper->w_in : (double) p->w * cell_in,
-        .paper_h_in = paper ? paper->h_in : (double) p->h * cell_in,
-        .margin_in = p->margin_in,
+        .paper = {
+            .id = paper ? paper->id : map_paper_custom,
+            .unit = map_unit_system_paper_unit(units),
+            .w_in = paper ? paper->w_in : (double) p->w * cell_in,
+            .h_in = paper ? paper->h_in : (double) p->h * cell_in,
+            .margin_in = p->margin_in,
+        },
         .kind = map_grid_square,
         .unit = map_unit_system_world_unit(units),
-        .cell_scale = map_unit_system_cell_scale(units),
-        .cell_in = cell_in,
+        .cell = {
+            .in = cell_in,
+            .scale = map_unit_system_cell_scale(units),
+        },
         .ppi = p->ppi,
         .builtin = true,
     };
@@ -272,21 +276,22 @@ struct map_preset_def map_preset_def_from_grid(
         struct str name, const struct map_grid *g, enum map_size_mode mode)
 {
     assert(g);
-    double cell_in = (mode == map_size_grid) ? map_grid_default_cell_in : g->cell_in;
+    double cell_in = (mode == map_size_grid) ? map_grid_default_cell_in : g->cell.in;
     return (struct map_preset_def) {
         .name = strbuf_from(name),
         .mode = mode,
         .w = g->w,
         .h = g->h,
-        .paper = map_paper_custom,
-        .paper_unit = map_paper_in,
-        .paper_w_in = (double) g->w * cell_in,
-        .paper_h_in = (double) g->h * cell_in,
-        .margin_in = 0.0,
+        .paper = {
+            .id = map_paper_custom,
+            .unit = map_paper_in,
+            .w_in = (double) g->w * cell_in,
+            .h_in = (double) g->h * cell_in,
+            .margin_in = 0.0,
+        },
         .kind = g->kind,
         .unit = g->unit,
-        .cell_scale = g->cell_scale,
-        .cell_in = cell_in,
+        .cell = { .in = cell_in, .scale = g->cell.scale },
         .ppi = g->ppi,
         .builtin = false,
     };
@@ -304,19 +309,19 @@ bool map_preset_def_valid(
     struct str raw_name = strbuf_str(&def->name);
     if (!map_valid_name(raw_name) || !str_trim(raw_name).len) return false;
     if (def->mode >= map_size_mode_len) return false;
-    if (def->paper >= map_paper_len) return false;
-    if (def->paper_unit >= map_paper_unit_len) return false;
+    if (def->paper.id >= map_paper_len) return false;
+    if (def->paper.unit >= map_paper_unit_len) return false;
     if (def->kind >= map_grid_kind_len) return false;
     if (def->unit >= map_unit_len) return false;
-    if (!f64_is_pos(def->cell_scale)) return false;
-    if (!f64_is_pos(def->cell_in)) return false;
+    if (!f64_is_pos(def->cell.scale)) return false;
+    if (!f64_is_pos(def->cell.in)) return false;
     if (def->ppi < map_grid_min_ppi || def->ppi > map_grid_max_ppi) return false;
 
     uint32_t w = def->w, h = def->h;
-    double cell_in = def->cell_in;
+    double cell_in = def->cell.in;
     if (def->mode == map_size_print) {
         if (!map_paper_fit_cells(
-                def->paper_w_in, def->paper_h_in, def->margin_in, def->cell_in, &w, &h))
+                def->paper.w_in, def->paper.h_in, def->paper.margin_in, def->cell.in, &w, &h))
         {
             return false;
         }
@@ -333,8 +338,8 @@ bool map_preset_def_valid(
     g.w = w;
     g.h = h;
     g.ppi = def->ppi;
-    g.cell_scale = def->cell_scale;
-    g.cell_in = cell_in;
+    g.cell.scale = def->cell.scale;
+    g.cell.in = cell_in;
 
     uint32_t px_w = 0, px_h = 0;
     if (!map_grid_valid(&g) || !map_grid_pixel_dim(&g, &px_w, &px_h))
@@ -354,7 +359,7 @@ bool map_preset_def_eq(
 {
     if (!a || !b) return false;
     if (a->mode != b->mode || a->kind != b->kind || a->unit != b->unit ||
-        a->ppi != b->ppi || !map_preset_f64_near(a->cell_scale, b->cell_scale))
+        a->ppi != b->ppi || !map_preset_f64_near(a->cell.scale, b->cell.scale))
     {
         return false;
     }
@@ -362,12 +367,12 @@ bool map_preset_def_eq(
     if (a->mode == map_size_grid)
         return a->w == b->w && a->h == b->h;
 
-    return a->paper == b->paper
-        && a->paper_unit == b->paper_unit
-        && map_preset_f64_near(a->paper_w_in, b->paper_w_in)
-        && map_preset_f64_near(a->paper_h_in, b->paper_h_in)
-        && map_preset_f64_near(a->margin_in, b->margin_in)
-        && map_preset_f64_near(a->cell_in, b->cell_in);
+    return a->paper.id == b->paper.id
+        && a->paper.unit == b->paper.unit
+        && map_preset_f64_near(a->paper.w_in, b->paper.w_in)
+        && map_preset_f64_near(a->paper.h_in, b->paper.h_in)
+        && map_preset_f64_near(a->paper.margin_in, b->paper.margin_in)
+        && map_preset_f64_near(a->cell.in, b->cell.in);
 }
 
 struct map_grid map_grid_from_preset_def(const struct map_preset_def *def)
@@ -450,8 +455,8 @@ bool map_preset_cfg_upsert(
     strbuf_set(&copy.name, name);
     copy.w = g.w;
     copy.h = g.h;
-    copy.cell_in = g.cell_in;
-    if (copy.margin_in == 0.0) copy.margin_in = 0.0;
+    copy.cell.in = g.cell.in;
+    if (copy.paper.margin_in == 0.0) copy.paper.margin_in = 0.0;
     copy.builtin = false;
 
     struct map_preset_def *existing = map_preset_cfg_find_user(cfg, name);

@@ -60,6 +60,7 @@ void ui_color_set(struct ui_color *, struct rgba value);
 
 struct rect ui_color_swatch_rect(const struct ui_color *);
 bool ui_color_is_open(const struct ui_color *);
+bool ui_color_is_open_for_panel(const struct ui_panel *);
 struct rect ui_color_popover_rect(void);
 void ui_color_close_popup(void);
 void ui_color_close_for_panel(struct ui_panel *);

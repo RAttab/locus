@@ -12,22 +12,29 @@ static inline bool render_mesh_pack_vert(
         const struct mesh_vert *src,
         struct rgba fallback_color,
         struct rgba mod_color,
+        bool proj_v,
         const struct render_xform *xf,
         struct gpu_mesh_vert *out)
 {
     struct pt p = render_xform_pt(xf, mesh_vert_pt(*src));
     float px = (float) p.x;
     float py = (float) p.y;
-    if (!f64_all_finite(px, py, src->u, src->v, src->edge))
+    if (!f64_all_finite(px, py, src->u, src->v, src->edge) || (proj_v && !isfinite(src->q)))
         return false;
+
+    float q = proj_v ? fmaxf(src->q, 0.0f) : 1.0f;
+    float vq = src->v * q;
+    float eq = src->edge * q;
+    if (!isfinite(vq) || !isfinite(eq)) return false;
 
     struct rgba c = rgba_is_nil(src->color)
         ? fallback_color
         : (rgba_is_nil(mod_color) ? src->color : rgba_mul(src->color, mod_color));
     *out = (struct gpu_mesh_vert) {
         .pos = { px, py },
-        .uv = { src->u, src->v },
-        .edge = src->edge,
+        .uv = { src->u, vq },
+        .edge = eq,
+        .q = q,
         .rgba = rgba_pack(c),
     };
     return true;
@@ -70,8 +77,11 @@ static void render_push_mesh(
     bool has_color = !rgba_is_nil(fallback_color);
     for (size_t i = 0; i < vert_len; ++i) {
         if (!rgba_is_nil(mesh->verts.v[i].color)) has_color = true;
-        if (!render_mesh_pack_vert(&mesh->verts.v[i], fallback_color, mod_color, xf, &dst_v[i]))
+        if (!render_mesh_pack_vert(
+                &mesh->verts.v[i], fallback_color, mod_color, mesh->proj_v, xf, &dst_v[i]))
+        {
             return;
+        }
     }
     if (!has_color) return;
     buf->verts.len += vert_len;
@@ -116,10 +126,12 @@ void render_mesh(
         : opts.color;
 
     // Bitmask matching mesh.frag u_flags:
-    // bit 0 = textured, bit 1 = ribbon edge AA, bit 2 = alpha-mask tint wash.
+    // bit 0 = textured, bit 1 = ribbon edge AA, bit 2 = alpha-mask tint wash,
+    // bit 3 = projective v/edge division by v_q (tapered ribbons).
     uint32_t flags = (opts.tex ? 1u : 0u)
         | ((mesh->edge_aa || opts.edge_aa) ? 2u : 0u)
-        | ((opts.alpha_mask && opts.tex) ? 4u : 0u);
+        | ((opts.alpha_mask && opts.tex) ? 4u : 0u)
+        | (mesh->proj_v ? 8u : 0u);
 
     render_push_mesh(
             layer, opts.blend, flags, (GLuint) opts.tex, mesh, fallback, opts.color, &xf);

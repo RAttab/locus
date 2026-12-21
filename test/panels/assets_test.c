@@ -244,7 +244,7 @@ static void t_assets_toggle_and_isolation(void)
         "assets_search", "assets_rescan", "assets_libs",
         "assets_kind_all", "assets_kind_obj", "assets_kind_floor",
         "assets_kind_path", "assets_kind_wall", "assets_kind_portal", "assets_kind_light",
-        "assets_fav", "assets_color", "assets_fuzzy", "assets_tile_size",
+        "assets_fav", "assets_color", "assets_fuzzy", "assets_tile_size", "assets_wide",
         "assets_packs_sec", "assets_tags_sec",
         "assets_grid", "assets_summary",
     };
@@ -386,16 +386,37 @@ static void t_assets_search_filters_and_tile_size(void)
     expect_le(grid->tile_size, 144);
     expect_eq(assets_db_cfg(session_assets_db())->tile_size, grid->tile_size);
 
-    // Favorites filter after toggling favorite with 'F' command.
+    // Double-wide toggle updates grid->wide, halves columns, and persists in the active profile.
+    expect(!grid->wide);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_wide");
+    expect(grid->wide);
+    expect(assets_db_cfg(session_assets_db())->ui.wide_tiles);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_wide");
+    expect(!grid->wide);
+    expect(!assets_db_cfg(session_assets_db())->ui.wide_tiles);
+
+    // Favorites filter after toggling favorite with 'Shift+F' command.
     expect(ui_tile_grid_select(grid, f.id_table));
     ev_inject_mouse(make_pos(grid->w.x + 10, grid->w.y + 10), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    panels_test_press_key('f', ev_mods_nil);
+    panels_test_press_key('f', ev_mods_shift);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_fav");
     expect_eq(grid->count, 1U);
+
+    // Path & Wall tool contexts default to double-wide tiles; Object defaults to square.
+    session_set_tool(session_tool_path);
+    engine_step();
+    expect(grid->wide);
+    expect_eq(grid->cols, 1U); // tile_size was dragged > 88 above; wide tile fits 1 col
+    session_set_tool(session_tool_wall);
+    engine_step();
+    expect(grid->wide);
+    session_set_tool(session_tool_object);
+    engine_step();
+    expect(!grid->wide);
 
     panels_test_end();
 }
@@ -728,6 +749,60 @@ static void t_assets_headless_render_and_preview(void)
     locus_cleanup(image_free) struct image after = engine_capture();
     require(!image_is_nil(after));
     expect(panels_test_rects_differ(&before, &after, pop));
+
+    // Hover a wall asset with a linked wall_end companion -> preview composites end caps
+    // on both ends of the wall body in natural proportions.
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_wall");
+    require(expect_eq(grid->count, 1U));
+    struct rect wtile = ui_tile_grid_tile_rect(grid, 0);
+    require(expect_gt(wtile.w, 0));
+    ev_inject_mouse(make_pos(wtile.x + wtile.w / 2, wtile.y + wtile.h / 2), true);
+    engine_step();
+    assets_test_sleep_ms(210U);
+    engine_step();
+    for (int i = 0; i < 200; ++i) {
+        (void) assets_db_poll(db);
+        engine_step();
+        if (!assets_db_pending(db)) break;
+        assets_test_sleep_ms(2U);
+    }
+
+    struct rect wpop = chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"));
+    require(expect_gt(wpop.w, 0));
+    require(expect_gt(wpop.h, 0));
+    locus_cleanup(image_free) struct image wall_img = engine_capture();
+    require(!image_is_nil(wall_img));
+
+    // Scan both the tiled grid cell AND the hover popover art box: expect red wall body in
+    // the center and brown end caps on BOTH left and right halves in both views.
+    struct rect scan_boxes[2] = {
+        make_rect(wtile.x + ui_gap_xs, wtile.y + ui_gap_xs,
+                wtile.w - ui_gap_xs * 2, wtile.h - ui_st.tile_grid.label_h - ui_gap_xs * 2),
+        make_rect(wpop.x + ui_pad_panel.w + 1, wpop.y + ui_pad_panel.h + 1,
+                wpop.w - ui_pad_panel.w * 2 - 2, 96),
+    };
+    const size_t min_body[2] = { 20U, 100U };
+    const size_t min_cap[2]  = { 10U,  40U };
+    for (size_t bi = 0; bi < array_len(scan_boxes); ++bi) {
+        struct rect sb = scan_boxes[bi];
+        require(expect_gt(sb.w, 20));
+        require(expect_gt(sb.h, 10));
+        size_t body_mid = 0, cap_left = 0, cap_right = 0;
+        for (unit y = sb.y; y < sb.y + sb.h && y < (unit) wall_img.h; ++y) {
+            for (unit x = sb.x; x < sb.x + sb.w && x < (unit) wall_img.w; ++x) {
+                struct rgba px = *image_at(&wall_img, (uint32_t) x, (uint32_t) y);
+                bool is_body = (px.r > 195 && px.g < 55 && px.b < 55);
+                bool is_cap = (px.r > 155 && px.r < 205 && px.g > 70 && px.g < 115 && px.b > 40 && px.b < 85);
+                unit rel = x - sb.x;
+                if (is_body && rel >= sb.w / 3 && rel < (sb.w * 2) / 3) body_mid++;
+                if (is_cap && rel < sb.w / 2) cap_left++;
+                if (is_cap && rel >= sb.w / 2) cap_right++;
+            }
+        }
+        expect_gt(body_mid, min_body[bi]);
+        expect_gt(cap_left, min_cap[bi]);
+        expect_gt(cap_right, min_cap[bi]);
+    }
 
     panels_test_headless_end();
 }
@@ -2525,6 +2600,110 @@ static void t_assets_round5_regressions(void)
     }
 }
 
+static void t_assets_tool_click_blurs_focus(void)
+{
+    panels_test_begin();
+
+    locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
+    assets_test_fixture_build(&f);
+    assets_test_inject_fixture(&f, nullptr);
+
+    // Grab Assets panel & grid handles, then switch to Wall tool mode.
+    chrome_show(chrome_view_assets);
+    engine_step();
+    struct ui_panel *ap = ui_focus_panel();
+    require_not_null(ap);
+    struct ui_tile_grid *grid = (struct ui_tile_grid *)
+        ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
+    require_not_null(grid);
+
+    // In Wall tool mode, Assets drawer opens on right slot. Clicking a tile selects it
+    // and blurs focus from Assets panel so canvas shortcuts/snap work immediately.
+    chrome_workspace_set_tool(session_tool_wall, false);
+    engine_step();
+    require(expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets));
+    require(expect_ge(grid->count, 1U));
+
+    struct rect r0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(r0)));
+    struct pos mid = make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2);
+
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    expect_eq(session_selected_asset(), f.id_wall);
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+
+    // Clicking the search box in tool mode still focuses search; clicking the same
+    // asset tile again blurs focus back out.
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
+    expect_eq(ui_focus_panel(), ap);
+    expect(ui_focus_is_text_input());
+
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+
+    // Right-click on a tile in tool mode still opens context menu cleanly.
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("menu")).w, 0);
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("menu"))));
+
+    // In Select tool (browse mode), clicking a tile keeps focus on Assets panel.
+    chrome_workspace_set_tool(session_tool_select, false);
+    chrome_workspace_toggle_assets();
+    engine_step();
+    require(expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets));
+    require(expect_ge(grid->count, 1U));
+    struct rect br0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(br0)));
+    struct pos bmid = make_pos(br0.x + br0.w / 2, br0.y + br0.h / 2);
+
+    ev_inject_mouse(bmid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(ui_focus_panel(), ap);
+    expect_eq(ui_focus_element(), &grid->w);
+
+    // In live pick mode, single-clicking a tile previews without blurring Assets panel.
+    map_id lvl_id = map_active_level_c(session_map())->id;
+    chrome_workspace_begin_level_bg_pick(lvl_id);
+    engine_step();
+    require(expect(session_pick_active()));
+    require(expect_ge(grid->count, 1U));
+    struct rect pr0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(pr0)));
+    struct pos pmid = make_pos(pr0.x + pr0.w / 2, pr0.y + pr0.h / 2);
+
+    ev_inject_mouse(pmid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(ui_focus_panel(), ap);
+    expect_eq(ui_focus_element(), &grid->w);
+
+    session_pick_cancel();
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -2548,4 +2727,5 @@ static const struct test_case assets_tests[] = {
     test_case(assets_libs_cache_section),
     test_case(assets_layout_rebalance_and_readd),
     test_case(assets_round5_regressions),
+    test_case(assets_tool_click_blurs_focus),
 };

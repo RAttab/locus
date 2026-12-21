@@ -3,7 +3,7 @@
 Append-only record of major architectural, rendering, and UX decisions in
 Locus—capturing context, rejected alternatives, tradeoffs, and offline UI mocks
 ([`mocks/`](mocks/0007-workspace-layout.html)) so [`docs/project.md`](../project.md)
-and [`docs/ux.md`](../ux.md) remain terse present-tense references.
+and [`docs/chrome.md`](../chrome.md) remain terse present-tense references.
 
 When revisiting a settled decision, write a new ADR and mark the old record
 `Superseded by ADR-NNNN` rather than deleting history.

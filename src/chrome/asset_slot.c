@@ -215,7 +215,7 @@ void chrome_asset_slot_render(struct chrome_asset_slot *slot)
         struct assets_info info = {0};
         struct assets_db *db = session_assets_db();
         if (db && slot->asset) {
-            tex = assets_db_thumb_get(db, slot->asset, 1U);
+            tex = assets_db_thumb_get(db, slot->asset, 0U);
             (void) assets_db_info(db, slot->asset, &info);
         }
 

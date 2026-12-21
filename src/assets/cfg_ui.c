@@ -55,6 +55,7 @@ void assets_ui_cfg_copy(struct assets_ui_cfg *dst, const struct assets_ui_cfg *s
     dst->kind = src->kind;
     dst->favorites_only = src->favorites_only;
     dst->colorable_only = src->colorable_only;
+    dst->wide_tiles = src->wide_tiles;
     dst->fuzzy_threshold = src->fuzzy_threshold;
     strbuf_set(&dst->search, strbuf_str(&src->search));
     assets_filter_sec_cfg_copy(&dst->tags, &src->tags);
@@ -115,6 +116,8 @@ static bool assets_cfg_read_ui_key(
         return reader_bool(in, &ui->favorites_only) && reader_close(in);
     if (str_eq(key, str_lit("colorable_only")))
         return reader_bool(in, &ui->colorable_only) && reader_close(in);
+    if (str_eq(key, str_lit("wide_tiles")))
+        return reader_bool(in, &ui->wide_tiles) && reader_close(in);
     if (str_eq(key, str_lit("fuzzy"))) {
         double v = 0.0;
         if (!reader_f64(in, &v) || !reader_close(in)) return false;
@@ -206,7 +209,7 @@ static bool assets_ui_fuzzy_is_default(float v)
 static bool assets_ui_cfg_is_default(const struct assets_ui_cfg *ui)
 {
     return ui->kind == asset_kind_nil
-        && !ui->favorites_only && !ui->colorable_only
+        && !ui->favorites_only && !ui->colorable_only && !ui->wide_tiles
         && assets_ui_fuzzy_is_default(ui->fuzzy_threshold)
         && strbuf_empty(&ui->search)
         && assets_filter_sec_cfg_is_default(&ui->tags)
@@ -237,6 +240,7 @@ static void assets_cfg_write_ui_fields(
         writer_field_sym(w, "kind", asset_kind_str(ui->kind));
     if (ui->favorites_only) writer_field_bool(w, "favorites_only", true);
     if (ui->colorable_only) writer_field_bool(w, "colorable_only", true);
+    if (ui->wide_tiles) writer_field_bool(w, "wide_tiles", true);
     if (!assets_ui_fuzzy_is_default(ui->fuzzy_threshold))
         writer_field_f64(w, "fuzzy", (double) ui->fuzzy_threshold);
     if (!strbuf_empty(&ui->search)) writer_field_str(w, "search", strbuf_str(&ui->search));

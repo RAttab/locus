@@ -5,7 +5,7 @@ OpenGL 4.5. It targets fast, low-latency authoring of print-ready battlemaps and
 dungeons, packaged as a single self-contained executable with embedded fonts,
 icons, and shaders.
 
-See [`docs/ux.md`](ux.md) for the workspace layout, panels, and input grammar,
+See [`docs/chrome.md`](chrome.md) for the workspace layout, panels, and input grammar,
 and [`docs/todo.md`](todo.md) for the staged implementation roadmap.
 
 ## Goals & Design Pillars
@@ -15,7 +15,7 @@ and [`docs/todo.md`](todo.md) for the staged implementation roadmap.
   and 2D height-aware lighting—rather than generic vector/photo editing.
 - **Vertical-first, tactile workflow**: Compact left icon rail, full-height
   overlay drawers, keyboard-centric UI switching, and mouse-centric canvas
-  drawing (see [`docs/ux.md`](ux.md)).
+  drawing (see [`docs/chrome.md`](chrome.md)).
 - **Print-ready grid & PPI world space**: Geometry lives in exact grid-cell
   units with upfront, mutable `GridPPI`, making engineering-sheet prints and
   future VTT exports first-class.
@@ -81,17 +81,16 @@ Soft-feathered multi-material floor blending complementing crisp vector Areas:
 Standalone Paths and Walls draw directly with live textured preview (sharing the
 same direct curve handles as Areas):
 
-- **Paths** (`path` assets): Width, texture scale, `Center`/`Left`/`Right`
-  extrusion alignment, `Miter`/`Bevel`/`Round` joins, tint, and independent
-  start/end styles (`None`, `Fade`, `Triangle` with configurable taper length or
-  last-segment mode).
-- **Walls** (`wall` assets): Thickness, texture scale, `Center` (top-down) vs.
-  `Left`/`Right` (one-sided perspective, flippable) alignment, join, tint,
-  **Infinite vs. Layer height** toggle, and light mode (`Opaque`,
-  `Translucent`, `None` with tint/opacity). Automatically places linked
-  `wall_end` companion caps (`asset_link_wall_end`) at open/portal endpoints
-  (toggleable per wall) and clamps sharp interior corners via miter-limit
-  beveling.
+- **Paths** (`path` assets): Uniform scale (`1.0x` = natural `256 px/cell` asset
+  dimensions), `Center`/`Left`/`Right` extrusion alignment,
+  `Miter`/`Bevel`/`Round` joins, tint, and independent start/end styles (`None`,
+  `Fade`, `Triangle` with configurable taper length or last-segment mode).
+- **Walls** (`wall` assets): Uniform scale (`1.0x` = natural `256 px/cell` asset
+  dimensions), centerline extrusion with `Flip` (`v`-mirroring), join, tint, **Infinite vs. Layer height** toggle, and
+  light mode (`Opaque`, `Translucent`, `None` with tint/opacity). Automatically
+  places linked `wall_end` companion caps (`asset_link_wall_end`) at open/portal
+  endpoints (toggleable per wall) and clamps sharp interior corners via
+  miter-limit beveling.
 - **Portals** (`portal` assets): Snap magnetically onto standalone or live
   Area-extruded walls with **non-destructive wall splitting** (wall geometry
   and shadow occluders heal automatically when the portal moves, resizes, or is

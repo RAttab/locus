@@ -141,14 +141,15 @@ struct map_preset_def
     struct strbuf name;
     enum map_size_mode mode;
     uint32_t w, h;
-    enum map_paper_id paper;
-    enum map_paper_unit paper_unit;
-    double paper_w_in, paper_h_in;
-    double margin_in;
+    struct {
+        enum map_paper_id id;
+        enum map_paper_unit unit;
+        double w_in, h_in;
+        double margin_in;
+    } paper;
     enum map_grid_kind kind;
     enum map_unit unit;
-    double cell_scale;
-    double cell_in;
+    struct { double in, scale; } cell;
     uint32_t ppi;
     bool builtin;
 };

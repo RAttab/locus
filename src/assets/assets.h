@@ -160,6 +160,8 @@ struct assets_cache_stats
     size_t files;   // number of cached thumbnail files on disk
 };
 
+// Pass viewport_gen == 0 for secondary UI callers (slots, tree icons, canvas fallbacks)
+// so they never cancel or evict the main asset browser's viewport_gen > 0 requests.
 struct assets_tex assets_db_thumb_get(struct assets_db *, asset_id, uint32_t viewport_gen);
 struct assets_tex assets_db_preview_get(struct assets_db *, asset_id);
 // Full-res canvas texture LRU (max 4096px, VRAM byte-budgeted, kind-derived GL wrap modes):

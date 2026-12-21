@@ -36,34 +36,45 @@ enum select_drag_kind : uint8_t
 
 struct select_tool
 {
-    struct ui_layout_tree *tree;
+    struct ui_layout_tree layout;
 
     enum select_kind_bit kind_mask;
     map_id layer_scope;
     struct strbuf search_last;
+    const struct map *last_map;
     struct hset *seen_nodes;
     map_id last_tree_anchor;
     size_t shown_count;
     size_t last_tab_sel_count;
 
-    ui_node node_objects, node_inspector;
-    ui_node node_insp_empty, node_insp_body, node_insp_mixed;
+    struct
+    {
+        ui_node objects, inspector;
+        struct { ui_node empty, body, limit, mixed; } insp;
+    } nodes;
 
     struct editor_curve_edit curve;
-    enum select_drag_kind drag_kind;
-    struct pos drag_start_px;
-    struct pt drag_start_world, drag_cur_world, drag_applied;
-    bool drag_shift;
-    uint64_t drag_ckey;
-    hist_id drag_hist;
-    map_id drag_hit_id;
-    map_id drag_portal_id;
-    double drag_portal_angle;
 
     struct
     {
-        struct ui_button filter_kinds[3], filter_reset;
-        struct ui_dropdown filter_layer;
+        enum select_drag_kind kind;
+        struct pos start_px;
+        struct pt start_world, cur_world, applied;
+        bool shift;
+        uint64_t ckey;
+        hist_id hist;
+        map_id hit_id;
+        struct { map_id id; double angle; } portal;
+    } drag;
+
+    struct
+    {
+        struct
+        {
+            struct ui_button kinds[3], reset;
+            struct ui_dropdown layer;
+        } filter;
+
         struct ui_tabs tabs;
 
         struct ui_input search;
@@ -71,10 +82,17 @@ struct select_tool
         struct ui_label count_lbl;
         struct ui_tree tree;
 
-        struct ui_label insp_empty, insp_summary;
-        struct ui_dropdown insp_layer;
-        struct ui_button insp_del;
-        struct ui_button chip_paths, chip_walls, chip_portals;
+        struct
+        {
+            struct ui_label empty, summary, limit;
+            struct ui_dropdown layer;
+            struct ui_button del;
+        } insp;
+
+        struct
+        {
+            struct ui_button paths, walls, portals;
+        } chips;
     } ui;
 };
 
@@ -145,19 +163,24 @@ static void select_populate_layer_dropdown(
 static void select_sync_filters(struct select_tool *st)
 {
     const struct map *m = session_map();
+    if (m != st->last_map) {
+        hset_clear(st->seen_nodes);
+        hset_clear(st->ui.tree.open);
+        st->last_map = m;
+    }
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
 
     for (size_t i = 0; i < 3; ++i)
-        ui_button_set_checked(&st->ui.filter_kinds[i], (st->kind_mask & (1U << i)) != 0);
+        ui_button_set_checked(&st->ui.filter.kinds[i], (st->kind_mask & (1U << i)) != 0);
 
-    select_populate_layer_dropdown(&st->ui.filter_layer, lvl, true, false);
-    if (!ui_dropdown_select(&st->ui.filter_layer, st->layer_scope)) {
+    select_populate_layer_dropdown(&st->ui.filter.layer, lvl, true, false);
+    if (!ui_dropdown_select(&st->ui.filter.layer, st->layer_scope)) {
         st->layer_scope = select_layer_all;
-        (void) ui_dropdown_select(&st->ui.filter_layer, select_layer_all);
+        (void) ui_dropdown_select(&st->ui.filter.layer, select_layer_all);
     }
 
     bool active_filter = (st->kind_mask != select_kind_all) || (st->layer_scope != select_layer_all);
-    ui_widget_disabled(&st->ui.filter_reset, !active_filter);
+    ui_widget_disabled(&st->ui.filter.reset, !active_filter);
 }
 
 static enum icon_id select_kind_icon(enum map_kind kind)
@@ -218,7 +241,7 @@ static struct ui_tree_thumb select_entity_thumb(
     if (!db || !ref || strbuf_empty(&ref->uri)) return (struct ui_tree_thumb) {0};
 
     asset_id aid = ref->asset_id ? ref->asset_id : assets_uri_id(strbuf_str(&ref->uri));
-    struct assets_tex tx = aid ? assets_db_thumb_get(db, aid, 1U) : (struct assets_tex) {0};
+    struct assets_tex tx = aid ? assets_db_thumb_get(db, aid, 0U) : (struct assets_tex) {0};
     if (!tx.tex) return (struct ui_tree_thumb) {0};
     return (struct ui_tree_thumb) {
         .tex = tx.tex, .uv = tx.uv,
@@ -256,7 +279,7 @@ static struct bbox select_entity_bounds(const struct map *m, map_id id)
     case map_kind_portal: {
         const struct map_portal *ptl = map_portal_get_c(m, id);
         if (!ptl) return bbox_nil();
-        const struct map_wall *host = ptl->host_id ? map_wall_get_c(m, ptl->host_id) : nullptr;
+        const struct map_wall *host = ptl->host.id ? map_wall_get_c(m, ptl->host.id) : nullptr;
         return map_portal_bounds(ptl, host);
     }
     default: { return bbox_nil(); }
@@ -311,10 +334,18 @@ static ui_tree_node select_tree_add_entity(
         ui_tree_node parent, map_id id)
 {
     enum map_kind kind = map_id_kind(id);
+    enum path_limit_level lim = (kind == map_kind_path || kind == map_kind_wall)
+        ? editor_entity_limit(id, nullptr) : path_limit_ok;
+    enum icon_id badge = (lim != path_limit_ok) ? icon_warn : icon_nil;
+    struct rgba badge_tint = (lim == path_limit_over) ? ui_st.status.error
+        : ((lim == path_limit_warn) ? ui_st.status.warn : rgba_nil());
+
     ui_tree_node ix = ui_tree_index(&st->ui.tree);
     struct strbuf *sb = ui_tree_add_opts(&st->ui.tree, parent, id, (struct ui_tree_add_opts) {
         .icon = select_kind_icon(kind),
         .icon_right = select_kind_icon(kind),
+        .badge = badge,
+        .badge_tint = badge_tint,
         .thumb = select_entity_thumb(m, db, id),
     });
     strbuf_set(sb, select_entity_display_name(m, db, id));
@@ -386,6 +417,11 @@ static void select_tree_sync_layer(
 static void select_tree_sync(struct select_tool *st)
 {
     const struct map *m = session_map();
+    if (m != st->last_map) {
+        hset_clear(st->seen_nodes);
+        hset_clear(st->ui.tree.open);
+        st->last_map = m;
+    }
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
     if (!lvl) return;
 
@@ -418,7 +454,7 @@ static void select_tree_sync(struct select_tool *st)
 static void select_filter_event(struct select_tool *st)
 {
     for (size_t i = 0; i < 3; ++i) {
-        if (!ui_button_event(&st->ui.filter_kinds[i])) continue;
+        if (!ui_button_event(&st->ui.filter.kinds[i])) continue;
         enum select_kind_bit bit = (enum select_kind_bit) (1U << i);
         if (ev_mods_has(ev_mods(), ev_mods_alt))
             st->kind_mask = (st->kind_mask == bit) ? select_kind_all : bit;
@@ -428,15 +464,15 @@ static void select_filter_event(struct select_tool *st)
         select_tree_sync(st);
     }
 
-    if (ui_button_event(&st->ui.filter_reset)) {
+    if (ui_button_event(&st->ui.filter.reset)) {
         st->kind_mask = select_kind_all;
         st->layer_scope = select_layer_all;
         select_sync_filters(st);
         select_tree_sync(st);
     }
 
-    if (ui_dropdown_event(&st->ui.filter_layer)) {
-        st->layer_scope = ui_dropdown_selected(&st->ui.filter_layer);
+    if (ui_dropdown_event(&st->ui.filter.layer)) {
+        st->layer_scope = ui_dropdown_selected(&st->ui.filter.layer);
         select_sync_filters(st);
         select_tree_sync(st);
     }
@@ -549,21 +585,16 @@ static void select_tree_init_widgets(struct select_tool *st)
     st->ui.tree = ui_tree(.multi_select = true, .id = "select_tree");
 }
 
-static void select_tree_free_widgets(struct select_tool *st)
+static void select_tree_free_state(struct select_tool *st)
 {
     hset_free(st->seen_nodes);
     st->seen_nodes = nullptr;
     strbuf_free(&st->search_last);
-    ui_input_free(&st->ui.search);
-    ui_button_free(&st->ui.sel_all);
-    ui_button_free(&st->ui.sel_clear);
-    ui_label_free(&st->ui.count_lbl);
-    ui_tree_free(&st->ui.tree);
 }
 
 static void select_tree_build_tab(struct select_tool *st)
 {
-    ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .handle = &st->node_objects) {
+    ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .handle = &st->nodes.objects) {
         ui_item(&st->ui.search, .w = ui_grow(1));
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_item(&st->ui.sel_all);

@@ -360,26 +360,26 @@ void panels_grid_form_load_preset(
 {
     assert(f && p);
     f->mode = p->mode;
-    f->paper_unit = p->paper_unit;
-    f->paper_w_in = p->paper_w_in;
-    f->paper_h_in = p->paper_h_in;
-    f->margin_in = p->margin_in;
+    f->paper_unit = p->paper.unit;
+    f->paper_w_in = p->paper.w_in;
+    f->paper_h_in = p->paper.h_in;
+    f->margin_in = p->paper.margin_in;
 
     if (f->opts.has_sizing) {
         ui_input_setf(&f->ui.w, "%u", p->w);
         ui_input_setf(&f->ui.h, "%u", p->h);
-        uint64_t pid = (p->paper == map_paper_custom)
+        uint64_t pid = (p->paper.id == map_paper_custom)
             ? panels_grid_paper_id_custom
-            : (panels_grid_paper_id_custom + (uint64_t) p->paper);
+            : (panels_grid_paper_id_custom + (uint64_t) p->paper.id);
         (void) ui_dropdown_select(&f->ui.paper, pid);
-        (void) ui_dropdown_select(&f->ui.paper_unit, (uint64_t) p->paper_unit + 1U);
+        (void) ui_dropdown_select(&f->ui.paper_unit, (uint64_t) p->paper.unit + 1U);
         panels_grid_form_write_paper_inputs(f);
     }
 
     (void) ui_dropdown_select(&f->ui.kind, (uint64_t) p->kind + 1U);
     (void) ui_dropdown_select(&f->ui.unit, (uint64_t) p->unit + 1U);
-    ui_input_setf(&f->ui.cell_scale, "%.9g", p->cell_scale);
-    panels_grid_form_set_cell_in(f, p->cell_in);
+    ui_input_setf(&f->ui.cell_scale, "%.9g", p->cell.scale);
+    panels_grid_form_set_cell_in(f, p->cell.in);
     ui_input_setf(&f->ui.ppi, "%u", p->ppi);
 
     panels_grid_form_sync_mode_ui(f);
@@ -393,14 +393,14 @@ void panels_grid_form_sync_grid(
     (void) ui_dropdown_select(&f->ui.unit, (uint64_t) g->unit + 1U);
 
     if (force_inputs) {
-        ui_input_setf(&f->ui.cell_scale, "%.9g", g->cell_scale);
-        panels_grid_form_set_cell_in(f, g->cell_in);
+        ui_input_setf(&f->ui.cell_scale, "%.9g", g->cell.scale);
+        panels_grid_form_set_cell_in(f, g->cell.in);
         ui_input_setf(&f->ui.ppi, "%u", g->ppi);
     }
     else {
-        (void) ui_input_syncf(&f->ui.cell_scale, "%.9g", g->cell_scale);
+        (void) ui_input_syncf(&f->ui.cell_scale, "%.9g", g->cell.scale);
         (void) ui_input_syncf(&f->ui.cell_in, "%.9g",
-                panels_grid_in_to_unit(g->cell_in, f->paper_unit));
+                panels_grid_in_to_unit(g->cell.in, f->paper_unit));
         (void) ui_input_syncf(&f->ui.ppi, "%u", g->ppi);
     }
     panels_grid_form_sync_chips(f);
@@ -410,9 +410,9 @@ void panels_grid_form_revert(
         struct panels_grid_form *f, const struct map_grid *g, uint32_t mask)
 {
     if (mask & panels_grid_ev_scale)
-        ui_input_setf(&f->ui.cell_scale, "%.9g", g->cell_scale);
+        ui_input_setf(&f->ui.cell_scale, "%.9g", g->cell.scale);
     if (mask & panels_grid_ev_cell_in)
-        panels_grid_form_set_cell_in(f, g->cell_in);
+        panels_grid_form_set_cell_in(f, g->cell.in);
     if (mask & panels_grid_ev_ppi)
         ui_input_setf(&f->ui.ppi, "%u", g->ppi);
     if (mask & (panels_grid_ev_cell_in | panels_grid_ev_ppi))
@@ -441,7 +441,7 @@ static bool panels_grid_form_read_print(
     double pw_in = panels_grid_unit_to_in(pw, f->paper_unit);
     double ph_in = panels_grid_unit_to_in(ph, f->paper_unit);
     double m_in  = panels_grid_unit_to_in(margin, f->paper_unit);
-    if (panels_grid_paper_matches(p->paper, f->paper_w_in, f->paper_h_in) &&
+    if (panels_grid_paper_matches(p->paper.id, f->paper_w_in, f->paper_h_in) &&
         fabs(pw_in - f->paper_w_in) < 1e-3 && fabs(ph_in - f->paper_h_in) < 1e-3)
     {
         pw_in = f->paper_w_in;
@@ -453,10 +453,10 @@ static bool panels_grid_form_read_print(
         if (err_out) *err_out = "Paper/margin must fit 1..4096 cells";
         return false;
     }
-    p->paper_w_in = pw_in;
-    p->paper_h_in = ph_in;
-    p->margin_in = m_in;
-    p->cell_in = cell_in;
+    p->paper.w_in = pw_in;
+    p->paper.h_in = ph_in;
+    p->paper.margin_in = m_in;
+    p->cell.in = cell_in;
     p->w = cw;
     p->h = ch;
     return true;
@@ -492,15 +492,16 @@ bool panels_grid_form_read_preset(
 
     struct map_preset_def p = {
         .mode = f->mode,
-        .paper = panels_grid_selected_paper(f),
-        .paper_unit = f->paper_unit,
-        .paper_w_in = f->paper_w_in,
-        .paper_h_in = f->paper_h_in,
-        .margin_in = f->margin_in,
+        .paper = {
+            .id = panels_grid_selected_paper(f),
+            .unit = f->paper_unit,
+            .w_in = f->paper_w_in,
+            .h_in = f->paper_h_in,
+            .margin_in = f->margin_in,
+        },
         .kind = kind,
         .unit = munit,
-        .cell_scale = scale,
-        .cell_in = map_grid_default_cell_in,
+        .cell = { .in = map_grid_default_cell_in, .scale = scale },
         .ppi = ppi,
     };
 
@@ -514,10 +515,10 @@ bool panels_grid_form_read_preset(
         }
         p.w = w;
         p.h = h;
-        p.paper = map_paper_custom;
-        p.paper_w_in = (double) p.w;
-        p.paper_h_in = (double) p.h;
-        p.margin_in = 0.0;
+        p.paper.id = map_paper_custom;
+        p.paper.w_in = (double) p.w;
+        p.paper.h_in = (double) p.h;
+        p.paper.margin_in = 0.0;
     }
     else if (!panels_grid_form_read_print(f, &p, err_out)) {
         return false;
@@ -529,8 +530,8 @@ bool panels_grid_form_read_preset(
     g.w = p.w;
     g.h = p.h;
     g.ppi = p.ppi;
-    g.cell_scale = p.cell_scale;
-    g.cell_in = p.cell_in;
+    g.cell.scale = p.cell.scale;
+    g.cell.in = p.cell.in;
 
     uint32_t px_w = 0, px_h = 0;
     if (!map_grid_valid(&g) || !map_grid_pixel_dim(&g, &px_w, &px_h)) {
@@ -553,8 +554,8 @@ void panels_grid_form_fmt_summary(
 
     strbuf_setf(out, "W %u\xc3\x97H %u", g->w, g->h);
     if (mode != map_size_grid) {
-        double phys_w = (double) g->w * g->cell_in;
-        double phys_h = (double) g->h * g->cell_in;
+        double phys_w = (double) g->w * g->cell.in;
+        double phys_h = (double) g->h * g->cell.in;
         const char *u = (paper_unit == map_paper_mm) ? "mm" : "in";
         double dw = panels_grid_in_to_unit(phys_w, paper_unit);
         double dh = panels_grid_in_to_unit(phys_h, paper_unit);

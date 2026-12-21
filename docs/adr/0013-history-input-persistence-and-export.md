@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Date** | 2026-12-14 |
 | **Status** | Accepted |
-| **Modules** | [`docs/project.md`](../project.md), [`docs/ux.md`](../ux.md), `src/editor/`, `src/ux/` |
+| **Modules** | [`docs/project.md`](../project.md), [`docs/chrome.md`](../chrome.md), `src/editor/`, `src/ux/` |
 
 ## Context
 

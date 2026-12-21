@@ -8,15 +8,32 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static unit ui_tile_grid_cell_w(const struct ui_tile_grid *grid)
+constexpr unit ui_tile_strip_min_h = 32;
+
+static unit ui_tile_grid_tile_h(const struct ui_tile_grid *grid)
 {
     unit raw = grid->tile_size > 0 ? grid->tile_size : grid->s->tile_sz;
-    return locus_max(raw, (unit) 1);
+    raw = locus_max(raw, (unit) 1);
+    if (grid->wide) return locus_max(raw / 2, ui_tile_strip_min_h);
+    return raw;
+}
+
+static unit ui_tile_grid_cell_w(const struct ui_tile_grid *grid)
+{
+    if (grid->wide) {
+        if (grid->w.w > 0) {
+            struct rect inner = ui_rect_inset(grid->w.r, grid->s->pad);
+            unit avail_w = inner.w - ui_scroll_track_w(&grid->scroll);
+            if (avail_w > 0) return avail_w;
+        }
+        return ui_tile_grid_tile_h(grid) * 4;
+    }
+    return ui_tile_grid_tile_h(grid);
 }
 
 static unit ui_tile_grid_cell_h(const struct ui_tile_grid *grid)
 {
-    return ui_tile_grid_cell_w(grid) + (grid->show_labels ? grid->s->label_h : 0);
+    return ui_tile_grid_tile_h(grid) + (grid->show_labels ? grid->s->label_h : 0);
 }
 
 static unit ui_tile_grid_pitch_x(const struct ui_tile_grid *grid)
@@ -87,7 +104,7 @@ static void ui_tile_grid_sync_scroll(struct ui_tile_grid *grid)
 
     struct rect inner = ui_rect_inset(grid->w.r, grid->s->pad);
     unit avail_w = locus_max(inner.w - ui_scroll_track_w(&grid->scroll), (unit) 0);
-    size_t cols = ui_tile_grid_calc_cols(avail_w, cell_w, gap);
+    size_t cols = grid->wide ? 1U : ui_tile_grid_calc_cols(avail_w, cell_w, gap);
     ui_scroll_set_area(&grid->scroll, inner,
             make_dim(avail_w, ui_tile_grid_content_h(grid, cols, cell_h)));
     grid->cols = cols;
@@ -156,7 +173,7 @@ static struct dim ui_tile_grid_op_measure(const struct ui_widget *w, struct dim)
 {
     const struct ui_tile_grid *grid = (const struct ui_tile_grid *) w;
     return make_dim(
-            ui_tile_grid_cell_w(grid) + grid->s->pad.w * 2 + ui_scroll_track_w(&grid->scroll),
+            ui_tile_grid_tile_h(grid) + grid->s->pad.w * 2 + ui_scroll_track_w(&grid->scroll),
             ui_tile_grid_cell_h(grid) + grid->s->pad.h * 2);
 }
 
@@ -207,6 +224,7 @@ struct ui_tile_grid ui_tile_grid_new(struct ui_tile_grid_opts opts)
         .scroll = ui_scroll_new(ui_scroll_vert),
         .cols = 1,
         .tile_size = opts.tile_size,
+        .wide = opts.wide,
         .show_labels = opts.show_labels,
         .load_progress = -1.0f,
     };
@@ -244,6 +262,16 @@ void ui_tile_grid_set_tile_size(struct ui_tile_grid *grid, unit tile_size)
     ui_widget_dirty(grid);
 }
 
+void ui_tile_grid_set_wide(struct ui_tile_grid *grid, bool wide)
+{
+    assert(grid);
+    if (grid->wide == wide) return;
+    grid->wide = wide;
+    ui_tile_grid_clear_hover(grid);
+    if (grid->w.w > 0 && grid->w.h > 0) ui_tile_grid_sync_scroll(grid);
+    ui_widget_dirty(grid);
+}
+
 void ui_tile_grid_set_progress(struct ui_tile_grid *grid, float frac)
 {
     assert(grid);
@@ -271,6 +299,12 @@ uint64_t ui_tile_grid_selected(const struct ui_tile_grid *grid)
 {
     assert(grid);
     return grid->selected;
+}
+
+bool ui_tile_grid_clicked(const struct ui_tile_grid *grid)
+{
+    assert(grid);
+    return grid->clicked;
 }
 
 bool ui_tile_grid_activated(const struct ui_tile_grid *grid)
@@ -326,6 +360,7 @@ static uint64_t ui_tile_grid_handle_left(
     if (!hit) return 0;
 
     grid->selected = hit;
+    grid->clicked = true;
     if (ev->clicks >= 2) grid->activated = true;
     return hit;
 }
@@ -472,6 +507,7 @@ static uint64_t ui_tile_grid_handle_keys(struct ui_tile_grid *grid)
 uint64_t ui_tile_grid_event(struct ui_tile_grid *grid)
 {
     assert(grid);
+    grid->clicked = false;
     grid->activated = false;
     grid->context_id = 0;
 
@@ -559,29 +595,96 @@ static void ui_tile_grid_render_tag(
     ui_widget_render_text_clipped(layer_fg, s->font, tr, tag, ui_st.fg.muted);
 }
 
+static void ui_tile_grid_render_strip_footer(
+        render_layer layer_base,
+        struct rect footer,
+        const struct ui_tile *tile,
+        const struct ui_tile_grid_style *s,
+        bool selected)
+{
+    if (footer.w <= 0 || footer.h <= 0) return;
+
+    unit right_x = footer.x + footer.w;
+    unit icon_px = locus_min(s->badge_sz, locus_max(footer.h - 2, (unit) 8));
+    for (size_t i = 0; i < ui_tile_badge_cap; ++i) {
+        const struct ui_tile_badge *b = &tile->badges[i];
+        if (!icon_valid(b->icon)) continue;
+        if (right_x - icon_px < footer.x) break;
+
+        unit bx = right_x - icon_px;
+        unit by = footer.y + (footer.h - icon_px) / 2;
+        struct rgba tint = rgba_is_nil(b->tint) ? ui_st.fg.strong : b->tint;
+        render_icon(layer_base + 5, b->icon, make_rect(bx, by, icon_px, icon_px),
+                (struct render_icon_opts) {
+                    .style = b->style,
+                    .tint = icon_is_color(b->icon) ? rgba_nil() : tint,
+                });
+        right_x = bx - ui_gap_xs;
+    }
+
+    if (tile->tag.len && footer.h >= 12) {
+        struct dim td = font_measure(s->font, tile->tag);
+        unit pad_x = ui_gap_sm;
+        unit pill_w = td.w + pad_x * 2;
+        unit pill_h = locus_min(td.h + 2, footer.h);
+        if (right_x - pill_w >= footer.x + 24 && pill_h > 0) {
+            unit px = right_x - pill_w;
+            unit py = footer.y + (footer.h - pill_h) / 2;
+            struct rect box = make_rect(px, py, pill_w, pill_h);
+            render_rect(layer_base + 4, box, (struct render_rect_opts) {
+                .fill = s->badge_bg,
+                .stroke = ui_st.border.strong,
+                .stroke_width = 1.0f,
+                .radius = ui_radius_row,
+            });
+            ui_widget_render_text_clipped(layer_base + 5, s->font,
+                    make_rect(box.x + pad_x, box.y, box.w - pad_x * 2, box.h),
+                    tile->tag, ui_st.fg.muted);
+            right_x = px - ui_gap_xs;
+        }
+    }
+
+    unit lbl_w = right_x - footer.x;
+    if (tile->label.len && lbl_w > 0) {
+        struct rgba fg = selected ? ui_st.fg.strong : s->label_fg;
+        ui_widget_render_text_clipped(
+                layer_base + 2, s->font,
+                make_rect(footer.x, footer.y, lbl_w, footer.h),
+                tile->label, fg);
+    }
+}
+
 static void ui_tile_grid_render_preview(
+        const struct ui_tile_grid *grid,
         render_layer layer_base,
         struct rect preview,
         const struct ui_tile *tile,
-        const struct ui_tile_grid_style *s)
+        const struct ui_tile_grid_style *s,
+        bool overlay_meta)
 {
     if (preview.w <= 0 || preview.h <= 0) return;
 
-    ui_widget_render_preview(layer_base + 1, layer_base + 2, (struct ui_preview_render_opts) {
-        .box = preview,
-        .tex = tile->tex,
-        .uv = tile->uv,
-        .src_w = tile->src_w,
-        .src_h = tile->src_h,
-        .checker = tile->checker,
-        .checker_sz = s->checker_sz,
-        .checker_a = s->checker_a,
-        .checker_b = s->checker_b,
-        .placeholder = tile->placeholder,
-        .placeholder_fg = s->placeholder_fg,
-    });
-    ui_tile_grid_render_tag(layer_base + 3, layer_base + 4, preview, tile->tag, s);
-    ui_tile_grid_render_badges(layer_base + 3, layer_base + 4, preview, tile, s);
+    bool custom = grid->ops->render_preview &&
+        grid->ops->render_preview(grid->ctx, layer_base + 1, layer_base + 2, preview, tile);
+    if (!custom) {
+        ui_widget_render_preview(layer_base + 1, layer_base + 2, (struct ui_preview_render_opts) {
+            .box = preview,
+            .tex = tile->tex,
+            .uv = tile->uv,
+            .src_w = tile->src_w,
+            .src_h = tile->src_h,
+            .checker = tile->checker,
+            .checker_sz = s->checker_sz,
+            .checker_a = s->checker_a,
+            .checker_b = s->checker_b,
+            .placeholder = tile->placeholder,
+            .placeholder_fg = s->placeholder_fg,
+        });
+    }
+    if (overlay_meta) {
+        ui_tile_grid_render_tag(layer_base + 4, layer_base + 5, preview, tile->tag, s);
+        ui_tile_grid_render_badges(layer_base + 4, layer_base + 5, preview, tile, s);
+    }
 }
 
 static void ui_tile_grid_render_tile(
@@ -610,12 +713,19 @@ static void ui_tile_grid_render_tile(
     });
 
     unit lbl_h = grid->show_labels ? locus_min(s->label_h, tile_r.h) : 0;
+    bool footer_meta = grid->wide && lbl_h > 0;
     struct rect preview_box = make_rect(
             tile_r.x, tile_r.y, tile_r.w, locus_max(tile_r.h - lbl_h, (unit) 0));
     struct rect preview = ui_rect_inset(preview_box, make_dim(ui_gap_xs, ui_gap_xs));
-    ui_tile_grid_render_preview(layer_base, preview, &tile, s);
+    ui_tile_grid_render_preview(grid, layer_base, preview, &tile, s, !footer_meta);
 
-    if (grid->show_labels && tile.label.len && lbl_h > 0) {
+    if (footer_meta) {
+        struct rect footer_r = make_rect(
+                tile_r.x + ui_gap_xs, tile_r.y + preview_box.h,
+                locus_max(tile_r.w - ui_gap_xs * 2, (unit) 0), lbl_h);
+        ui_tile_grid_render_strip_footer(layer_base, footer_r, &tile, s, selected);
+    }
+    else if (grid->show_labels && tile.label.len && lbl_h > 0) {
         struct rect lbl_r = make_rect(
                 tile_r.x + ui_gap_xs, tile_r.y + preview_box.h,
                 locus_max(tile_r.w - ui_gap_xs * 2, (unit) 0), lbl_h);
@@ -660,7 +770,7 @@ void ui_tile_grid_render(struct ui_tile_grid *grid)
 
     ui_tile_grid_sync_scroll(grid);
 
-    const render_layer layer_base = render_layer_push(5);
+    const render_layer layer_base = render_layer_push(6);
     const struct ui_tile_grid_style *s = grid->s;
 
     render_rect(layer_base, grid->w.r, (struct render_rect_opts) {
@@ -680,7 +790,7 @@ void ui_tile_grid_render(struct ui_tile_grid *grid)
                 (unit) 0, vp.w);
         if (bar_w > 0) {
             struct rect bar_r = make_rect(vp.x, vp.y, bar_w, locus_min(s->progress_h, vp.h));
-            render_rect(layer_base + 4, bar_r,
+            render_rect(layer_base + 5, bar_r,
                     (struct render_rect_opts) { .fill = s->progress_fg });
         }
     }
@@ -688,7 +798,7 @@ void ui_tile_grid_render(struct ui_tile_grid *grid)
     ui_scroll_render(&grid->scroll);
     if (ui_widget_active(&grid->w) && ui_focus_element() == &grid->w) {
         struct rgba focus = rgba_is_nil(s->border_focus) ? ui_st.border.focus : s->border_focus;
-        render_rect(layer_base + 4, grid->w.r, (struct render_rect_opts) {
+        render_rect(layer_base + 5, grid->w.r, (struct render_rect_opts) {
             .stroke = focus,
             .stroke_width = 1.0f,
             .radius = s->radius,

@@ -53,6 +53,7 @@ struct editor
     bool tool_entered;
     bool short_right_click;
     map_id curve_edit_entity;
+    map_id preview_wall_id;
     struct editor_tool_slot tools[session_tool_len];
     struct ui_panel *tool_panel;
     ui_node tool_nodes[session_tool_len];
@@ -128,22 +129,29 @@ struct editor_curve_edit
     map_id entity_id;
     struct map_curve draft;
     struct map_curve_flat flat;
+    hist_id last_hist;
 
-    bool pulling;
-    bool pull_moved;
-    bool has_next_c1;
-    struct pt next_c1;
-    struct pt cursor_world;
+    struct
+    {
+        bool pulling;
+        bool pull_moved;
+        bool has_c1;
+        struct pt c1;
+        struct pt cursor_world;
+        bool close_hover;
+    } draw;
+
     struct editor_snap_pt hover_snap;
-    bool close_hover;
-
     struct editor_curve_hit hover;
     struct editor_curve_hit active;
-    bool drag_pending;
-    bool dragging;
-    struct pos drag_start_px;
-    hist_id last_hist;
-    uint64_t coalesce_key;
+
+    struct
+    {
+        bool pending;
+        bool active;
+        struct pos start_px;
+        uint64_t coalesce_key;
+    } drag;
 };
 
 
@@ -174,6 +182,8 @@ struct editor_snap_pt editor_snap_curve_pt(
 void editor_curve_edit_free(struct editor_curve_edit *);
 void editor_curve_start_draw(
         struct editor_curve_edit *, struct pt start_world, bool pull);
+void editor_curve_set_draft_flags(
+        struct editor_curve_edit *, bool closed, bool catmull_rom);
 bool editor_curve_bind_entity(struct editor_curve_edit *, map_id id);
 void editor_curve_clear(struct editor_curve_edit *);
 void editor_curve_cancel_drag(struct editor_curve_edit *);
@@ -214,7 +224,7 @@ void editor_asset_slot_event(
         bool inspecting,
         const map_id *ids,
         size_t len);
-void editor_poll_tool_asset(
+bool editor_poll_tool_asset(
         enum session_tool tool,
         enum asset_kind kind,
         asset_id *last_sel,
@@ -225,12 +235,12 @@ bool editor_find_wall_snap(
         struct pt world,
         double rad_world,
         map_id *out_wall_id,
-        uint32_t *out_seg_ix,
-        double *out_seg_t,
         struct map_curve_sample *out_smp);
 bool editor_curve_tool_canvas_event(
         struct editor_curve_edit *ce,
         struct rect area,
+        bool def_closed,
+        bool def_catmull,
         struct map_curve *out_curve);
 void editor_curve_tool_render_snap(
         const struct editor_curve_edit *ce, render_layer base, struct rect area);
@@ -240,12 +250,31 @@ void editor_curve_tool_render_snap(
 // render & entity previews
 // -----------------------------------------------------------------------------
 
+struct editor_curve_limit
+{
+    enum path_limit_level lvl;
+    enum path_limit_flags flags;
+};
+
 void editor_render_invalidate(void);
+const struct map_curve_flat *editor_entity_flat(map_id id);
+enum path_limit_level editor_entity_limit(map_id id, enum path_limit_flags *opt_flags);
+void editor_format_limit_reason(
+        enum path_limit_level lvl, enum path_limit_flags flags, struct strbuf *out);
+void editor_curve_limit_sync(
+        const struct editor_curve_edit *ce,
+        bool inspecting,
+        struct ui_layout_tree *tree,
+        ui_node node,
+        struct ui_label *lbl,
+        struct editor_curve_limit *cache);
 void editor_draw_path_preview(
-        render_layer base, const struct map_path *, bool self_intersect_hi);
+        render_layer base, const struct map_path *, bool self_intersect_hi,
+        struct map_curve_flat *opt_flat);
 void editor_draw_wall_preview(
         render_layer base, const struct map_wall *,
-        const struct map_portal *const *anchored, size_t n);
+        const struct map_portal *const *anchored, size_t n,
+        struct map_curve_flat *opt_flat);
 void editor_draw_portal_preview(
         render_layer base, const struct map_portal *, const struct map_wall *opt_host);
 
@@ -256,6 +285,37 @@ void editor_draw_portal_preview(
 
 void editor_set_curve_edit_entity(map_id id);
 map_id editor_curve_edit_entity(void);
+void editor_set_portal_preview_wall(map_id id);
+
+struct editor_render_ctx
+{
+    struct editor *ed;
+    const struct map *m;
+    const struct map_level *lvl;
+
+    struct rect area;
+    struct rect vis_frame;
+    struct bbox vis_world;
+    struct render_proj world_proj;
+    double ppc;
+    double tol;
+
+    struct
+    {
+        render_layer base;
+        render_layer hi;
+        render_layer ov;
+    } layers;
+
+    struct
+    {
+        bool active;
+        bool has_sel;
+        struct rgba tint;
+    } hi;
+
+    bool draw_overlays;
+};
 
 void editor_canvas_event(struct editor *);
 void editor_canvas_render(struct editor *, struct rect area);
@@ -264,13 +324,4 @@ void editor_mesh_cache_free(struct editor *);
 void editor_mesh_cache_invalidate(struct editor_mesh_cache *);
 struct render_proj editor_world_proj(struct rect area);
 double editor_curve_tol(double px_per_cell);
-void editor_render_entities(
-        struct editor *ed,
-        const struct map *m,
-        const struct map_level *lvl,
-        render_layer base_layer,
-        render_layer hi_layer,
-        render_layer ov_layer,
-        struct rect area,
-        struct bbox vis_world,
-        bool draw_overlays);
+void editor_render_entities(const struct editor_render_ctx *ctx);

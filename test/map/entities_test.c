@@ -47,10 +47,10 @@ static void ent_check_mesh_finite(struct test_loc loc, const struct mesh *m)
 static void t_map_path_mesh(void)
 {
     locus_cleanup(map_path_free) struct map_path p = map_path_default();
-    expect_near(p.width, 0.5, 0.0);
-    expect_near(p.tex_scale, 1.0, 0.0);
+    expect_near(p.scale, 1.0, 0.0);
+    expect_near(map_path_width(&p), map_path_fallback_width, 0.0);
     expect_near(p.miter_limit, 4.0, 0.0);
-    expect_eq(p.align, path_align_center);
+    expect(!p.flip);
     expect_eq(p.join, path_join_round);
     expect(rgba_eq(p.tint, rgba_white()));
     expect(!map_path_valid(&p)); // Empty curve
@@ -64,13 +64,13 @@ static void t_map_path_mesh(void)
     p.curve.segs.v[1].c1 = make_pt(6.0, 3.0);
 
     map_asset_ref_set(&p.asset, str_lit("pack://paths/cobble.png"), 256, 128);
-    p.width = 1.0;
-    p.tex_scale = 0.5; // Natural tile_len = 1.0 * (256/128) * 0.5 = 1.0
-    p.start_end = (struct path_end_opts) {
+    expect_near(map_path_width(&p), 0.5, 1e-9); // Natural 128/256 * 1.0 = 0.5
+    p.scale = 1.0; // Natural tile_len = (256/256) * 1.0 = 1.0
+    p.ends.start = (struct path_end_opts) {
         .style = path_end_fade,
         .mode = path_taper_last_seg,
     };
-    p.finish_end = (struct path_end_opts) {
+    p.ends.end = (struct path_end_opts) {
         .style = path_end_triangle,
         .mode = path_taper_last_seg,
     };
@@ -82,24 +82,25 @@ static void t_map_path_mesh(void)
     ent_check_mesh_finite(test_loc_here(), &mesh);
     expect(mesh.edge_aa);
     expect_gt(mesh.elems.len, 0UL);
-    expect_eq(flat.seg_s0.len, 2UL);
+    expect_eq(flat.seg.s0.len, 2UL);
 
-    // Verify natural aspect tile_len = 1.0 => max u matches flat.total_len.
+    // Verify natural aspect tile_len = 1.0 => max u >= flat.total_len (includes round-join outer arcs).
     float max_u = 0.0f;
     for (size_t i = 0; i < mesh.verts.len; ++i) {
         if (mesh.verts.v[i].u > max_u) max_u = mesh.verts.v[i].u;
     }
-    expect_near(max_u, flat.total_len, 1e-2);
+    expect_ge(max_u, (float) flat.total_len - 1e-2f);
+    expect_lt(max_u, (float) flat.total_len + 2.0f);
 
     // Verify start fade covers entire first curved segment (u < seg0_len has alpha < 255).
-    double seg0_len = flat.seg_s1.v[0] - flat.seg_s0.v[0];
+    double seg0_len = flat.seg.s1.v[0] - flat.seg.s0.v[0];
     bool saw_faded_mid = false;
     bool saw_full_after = false;
     for (size_t i = 0; i < mesh.verts.len; ++i) {
         const struct mesh_vert *v = &mesh.verts.v[i];
         if (v->u > 0.2f && v->u < (float) seg0_len - 0.2f && v->color.a < 255)
             saw_faded_mid = true;
-        if (v->u > (float) seg0_len + 0.1f && v->u < (float) flat.total_len - 0.1f) {
+        if (v->u > (float) seg0_len + 0.1f && v->u < max_u - 0.1f) {
             if (rgba_is_nil(v->color) || v->color.a == 255) saw_full_after = true;
         }
     }
@@ -109,7 +110,7 @@ static void t_map_path_mesh(void)
     // Finish triangle taper pinches finish endpoint vertices down to (8, 2).
     bool saw_pinched_end = false;
     for (size_t i = 0; i < mesh.verts.len; ++i) {
-        if (fabs(mesh.verts.v[i].u - (float) flat.total_len) < 1e-3 &&
+        if (fabs(mesh.verts.v[i].u - max_u) < 1e-3 &&
             pt_dist(mesh_vert_pt(mesh.verts.v[i]), make_pt(8, 2)) < 1e-6)
         {
             saw_pinched_end = true;
@@ -117,20 +118,35 @@ static void t_map_path_mesh(void)
     }
     expect(saw_pinched_end);
 
+    // Flipping mirrors v -> 1 - v identically across every mesh vertex.
+    p.flip = true;
+    locus_cleanup(mesh_free) struct mesh flipped = {0};
+    expect(map_path_build_mesh(&p, 0.02, &flipped, nullptr));
+    require(expect_eq(flipped.verts.len, mesh.verts.len));
+    for (size_t i = 0; i < mesh.verts.len; ++i)
+        expect_near(flipped.verts.v[i].v, 1.0f - mesh.verts.v[i].v, 1e-6f);
+    p.flip = false;
+
     // Bounds contain every mesh vertex.
     struct bbox pb = map_path_bounds(&p);
     expect(bbox_valid(pb));
     for (size_t i = 0; i < mesh.verts.len; ++i)
         expect(bbox_contains(pb, mesh_vert_pt(mesh.verts.v[i])));
 
-    // Clone & invalid mutations.
+    // Clone & invalid mutations + scale doubling doubles natural width and tile_len.
     locus_cleanup(map_path_free) struct map_path cp = map_path_clone(&p);
     expect(map_path_valid(&cp));
-    cp.width = 0.0;
+    cp.scale = 2.0;
+    expect_near(map_path_width(&cp), 1.0, 1e-9);
+    cp.scale = 0.0;
     expect(!map_path_valid(&cp));
     expect(!map_path_build_mesh(&cp, 0.02, &mesh, nullptr));
-    cp.width = 1.0;
-    cp.tex_scale = -1.0;
+    cp.scale = -1.0;
+    expect(!map_path_valid(&cp));
+    cp.scale = DBL_TRUE_MIN;
+    expect(!map_path_valid(&cp));
+    cp.asset.w = 512;
+    cp.scale = DBL_MAX;
     expect(!map_path_valid(&cp));
 }
 
@@ -161,41 +177,37 @@ static void t_map_wall_split_and_caps(void)
     expect_near(fabs(caps.v[0].angle), f64_pi, 1e-9);
     expect_near(caps.v[1].angle, 0.0, 1e-9);
 
-    // Alignment + flip cap offsets along Y-down n_left = (0, -1).
-    struct {
-        enum path_align align;
-        bool flip;
-        double exp_y;
-    } align_cases[] = {
-        { path_align_center, false, 0.0 },
-        { path_align_center, true,  0.0 },
-        { path_align_left,   false, -0.5 * w.thickness },
-        { path_align_left,   true,  +0.5 * w.thickness },
-        { path_align_right,  false, +0.5 * w.thickness },
-        { path_align_right,  true,  -0.5 * w.thickness },
-    };
-    for (size_t i = 0; i < array_len(align_cases); ++i) {
-        w.align = align_cases[i].align;
-        w.flip = align_cases[i].flip;
+    // Flip mirrors V across the centered wall while caps stay on the centerline (y == 0).
+    for (int f = 0; f < 2; ++f) {
+        w.flip = (f != 0);
         expect(map_wall_build_split(&w, nullptr, 0, 0.02, &mesh, &caps, nullptr));
         expect_eq(caps.len, 2UL);
-        expect_near(caps.v[0].pos.y, align_cases[i].exp_y, 1e-9);
-        expect_near(caps.v[1].pos.y, align_cases[i].exp_y, 1e-9);
+        expect_near(caps.v[0].pos.y, 0.0, 1e-9);
+        expect_near(caps.v[1].pos.y, 0.0, 1e-9);
+        // On +X segment (n_left = -Y), unflipped puts v=0 at min y and v=1 at max y;
+        // flipped swaps v=1 to min y and v=0 to max y.
+        float exp_v_top = w.flip ? 1.0f : 0.0f;
+        float exp_v_bot = w.flip ? 0.0f : 1.0f;
+        for (size_t vi = 0; vi < mesh.verts.len; ++vi) {
+            const struct mesh_vert *mv = &mesh.verts.v[vi];
+            if (mv->y < -1e-9) expect_near(mv->v, exp_v_top, 1e-6);
+            else if (mv->y > 1e-9) expect_near(mv->v, exp_v_bot, 1e-6);
+            else expect_near(mv->v, 0.5f, 1e-6);
+        }
     }
-    w.align = path_align_center;
     w.flip = false;
 
     // 2 overlapping portals -> merged into 1 gap -> 2 runs, 4 caps.
     locus_cleanup(map_portal_free) struct map_portal p1 = map_portal_default();
     locus_cleanup(map_portal_free) struct map_portal p2 = map_portal_default();
-    p1.host_id = w.id;
-    p1.seg_ix = 0;
-    p1.seg_t = 0.3;
-    p1.width = 2.0; // [2, 4]
-    p2.host_id = w.id;
-    p2.seg_ix = 0;
-    p2.seg_t = 0.45;
-    p2.width = 2.0; // [3.5, 5.5] -> merged [2, 5.5]
+    p1.host.id = w.id;
+    p1.host.seg_ix = 0;
+    p1.host.seg_t = 0.3;
+    p1.scale = 2.0; // Untextured fallback width 1.0 * 2.0 = 2.0 -> [2, 4]
+    p2.host.id = w.id;
+    p2.host.seg_ix = 0;
+    p2.host.seg_t = 0.45;
+    p2.scale = 2.0; // [3.5, 5.5] -> merged [2, 5.5]
     const struct map_portal *ptrs[2] = { &p1, &p2 };
     expect(map_wall_build_split(&w, ptrs, 2, 0.02, &mesh, &caps, nullptr));
     ent_check_mesh_finite(test_loc_here(), &mesh);
@@ -204,8 +216,8 @@ static void t_map_wall_split_and_caps(void)
     expect_near(caps.v[2].pos.x, 5.5, 1e-9);
 
     // Portal covering whole wall -> empty mesh, 0 caps.
-    p1.seg_t = 0.5;
-    p1.width = 20.0;
+    p1.host.seg_t = 0.5;
+    p1.scale = 20.0;
     expect(map_wall_build_split(&w, &ptrs[0], 1, 0.02, &mesh, &caps, nullptr));
     expect_eq(mesh.elems.len, 0UL);
     expect_eq(caps.len, 0UL);
@@ -223,15 +235,16 @@ static void t_map_wall_split_and_caps(void)
     expect_eq(caps.len, 0UL);
 
     // 1 portal on seg 1 -> seam-stitched across vertex 0=(0,0) -> ONLY 2 caps, 0 caps at (0,0).
-    p1.host_id = loop.id;
-    p1.seg_ix = 1;
-    p1.seg_t = 0.5; // arc s = 6.0, cutout [5.0, 7.0]
-    p1.width = 2.0;
+    p1.host.id = loop.id;
+    p1.host.seg_ix = 1;
+    p1.host.seg_t = 0.5; // arc s = 6.0, cutout [5.0, 7.0]
+    p1.scale = 2.0;
     expect(map_wall_build_split(&loop, &ptrs[0], 1, 0.02, &mesh, &caps, nullptr));
     ent_check_mesh_finite(test_loc_here(), &mesh);
     expect_eq(caps.len, 2UL);
-    // Watertight single-run miter join around (0,0) -> 5 segments = 30 indices, plus miter vertex (-0.125, -0.125).
-    expect_eq(mesh.elems.len, 30UL);
+    // Watertight single-run miter join around (0,0) -> 5 centerline-split trapezoidal segments = 60 indices,
+    // plus miter vertex (-0.125, -0.125).
+    expect_eq(mesh.elems.len, 60UL);
     bool has_seam_miter = false;
     for (size_t i = 0; i < mesh.verts.len; ++i) {
         if (pt_dist(mesh_vert_pt(mesh.verts.v[i]), make_pt(-0.125, -0.125)) < 1e-9)
@@ -246,9 +259,9 @@ static void t_map_wall_split_and_caps(void)
     expect_near(caps.v[1].pos.y, 1.0, 1e-9);
 
     // Portal straddling vertex 0 -> cuts [15, 16] and [0, 1] -> 1 open run [1, 15], 2 caps.
-    p1.seg_ix = 0;
-    p1.seg_t = 0.0;
-    p1.width = 2.0;
+    p1.host.seg_ix = 0;
+    p1.host.seg_t = 0.0;
+    p1.scale = 2.0;
     expect(map_wall_build_split(&loop, &ptrs[0], 1, 0.02, &mesh, &caps, nullptr));
     ent_check_mesh_finite(test_loc_here(), &mesh);
     expect_eq(caps.len, 2UL);
@@ -258,19 +271,19 @@ static void t_map_wall_split_and_caps(void)
     expect_near(caps.v[1].pos.y, 1.0, 1e-9);
 
     // 2 portals away from seam -> stitched run across (0,0) + middle run -> 4 caps.
-    p1.seg_ix = 1;
-    p1.seg_t = 0.5;
-    p1.width = 2.0;
-    p2.host_id = loop.id;
-    p2.seg_ix = 3;
-    p2.seg_t = 0.5;
-    p2.width = 2.0;
+    p1.host.seg_ix = 1;
+    p1.host.seg_t = 0.5;
+    p1.scale = 2.0;
+    p2.host.id = loop.id;
+    p2.host.seg_ix = 3;
+    p2.host.seg_t = 0.5;
+    p2.scale = 2.0;
     expect(map_wall_build_split(&loop, ptrs, 2, 0.02, &mesh, &caps, nullptr));
     expect_eq(caps.len, 4UL);
     for (size_t i = 0; i < caps.len; ++i)
         expect_gt(pt_dist(caps.v[i].pos, make_pt(0, 0)), 0.5);
 
-    loop.end_caps = false;
+    loop.end_cap.enabled = false;
     expect(map_wall_build_split(&loop, ptrs, 2, 0.02, &mesh, &caps, nullptr));
     expect_eq(caps.len, 0UL);
 }
@@ -288,16 +301,16 @@ static void t_map_wall_and_portal_lights(void)
     w.curve = ent_make_line_curve(pts, 2, false);
 
     locus_cleanup(map_portal_free) struct map_portal p = map_portal_default();
-    p.host_id = w.id;
-    p.seg_ix = 0;
-    p.seg_t = 0.5;
-    p.width = 2.0; // [4, 6]
+    p.host.id = w.id;
+    p.host.seg_ix = 0;
+    p.host.seg_t = 0.5;
+    p.scale = 2.0; // [4, 6]
     const struct map_portal *ptrs[1] = { &p };
 
     locus_cleanup(arr_cleanup) map_light_wall_arr lights = {0};
 
     // Opaque wall + Open portal -> 2 solid segments, gap [4, 6] unobstructed.
-    p.light_state = map_portal_open;
+    p.light.state = map_portal_open;
     map_wall_extract_lights(&w, 3.0, ptrs, 1, 0.02, &lights);
     expect_eq(lights.len, 2UL);
     expect(isinf(lights.v[0].height));
@@ -309,8 +322,8 @@ static void t_map_wall_and_portal_lights(void)
 
     // Layer height + Closed portal -> emits opaque portal segment [4, 6] at layer_shadow_h.
     arr_clear(&lights);
-    w.height_mode = map_wall_height_layer;
-    p.light_state = map_portal_closed;
+    w.light.height = map_wall_height_layer;
+    p.light.state = map_portal_closed;
     map_wall_extract_lights(&w, 2.5, ptrs, 1, 0.02, &lights);
     expect_eq(lights.len, 3UL);
     expect_near(lights.v[2].height, 2.5f, 1e-6);
@@ -321,23 +334,23 @@ static void t_map_wall_and_portal_lights(void)
 
     // Translucent wall + Window portal.
     arr_clear(&lights);
-    w.light_mode = map_wall_light_translucent;
-    w.light_tint = make_rgba(0x11, 0x22, 0x33, 0xFF);
-    w.light_opacity = 0.4;
-    p.light_state = map_portal_window;
-    p.window_tint = make_rgba(0xAA, 0xBB, 0xCC, 0xFF);
-    p.window_opacity = 0.35;
+    w.light.mode = map_wall_light_translucent;
+    w.light.tint = make_rgba(0x11, 0x22, 0x33, 0xFF);
+    w.light.opacity = 0.4;
+    p.light.state = map_portal_window;
+    p.light.tint = make_rgba(0xAA, 0xBB, 0xCC, 0xFF);
+    p.light.opacity = 0.35;
     map_wall_extract_lights(&w, 2.5, ptrs, 1, 0.02, &lights);
     expect_eq(lights.len, 3UL);
-    expect(rgba_eq(lights.v[0].tint, w.light_tint));
+    expect(rgba_eq(lights.v[0].tint, w.light.tint));
     expect_near(lights.v[0].opacity, 0.4f, 1e-6);
-    expect(rgba_eq(lights.v[2].tint, p.window_tint));
+    expect(rgba_eq(lights.v[2].tint, p.light.tint));
     expect_near(lights.v[2].opacity, 0.35f, 1e-6);
 
     // Wall light_mode_none still emits closed portal occluder.
     arr_clear(&lights);
-    w.light_mode = map_wall_light_none;
-    p.light_state = map_portal_closed;
+    w.light.mode = map_wall_light_none;
+    p.light.state = map_portal_closed;
     map_wall_extract_lights(&w, 2.5, ptrs, 1, 0.02, &lights);
     expect_eq(lights.len, 1UL);
     expect_near(lights.v[0].a.x, 4.0, 1e-9);
@@ -347,14 +360,14 @@ static void t_map_wall_and_portal_lights(void)
     locus_cleanup(map_portal_free) struct map_portal free_p = map_portal_default();
     free_p.pos = make_pt(5.0, 5.0);
     free_p.angle = 0.0;
-    free_p.width = 2.0;
+    free_p.scale = 2.0;
 
     arr_clear(&lights);
-    free_p.light_state = map_portal_open;
+    free_p.light.state = map_portal_open;
     map_portal_extract_freestanding_light(&free_p, 2.0, &lights);
     expect_eq(lights.len, 0UL);
 
-    free_p.light_state = map_portal_closed;
+    free_p.light.state = map_portal_closed;
     map_portal_extract_freestanding_light(&free_p, 2.0, &lights);
     expect_eq(lights.len, 1UL);
     expect_near(lights.v[0].a.x, 4.0, 1e-9);
@@ -362,8 +375,8 @@ static void t_map_wall_and_portal_lights(void)
     expect_near(lights.v[0].height, 2.0f, 1e-6);
 
     arr_clear(&lights);
-    free_p.light_state = map_portal_window;
-    free_p.window_opacity = 0.25;
+    free_p.light.state = map_portal_window;
+    free_p.light.opacity = 0.25;
     map_portal_extract_freestanding_light(&free_p, INFINITY, &lights);
     expect_eq(lights.len, 1UL);
     expect(isinf(lights.v[0].height));
@@ -371,10 +384,10 @@ static void t_map_wall_and_portal_lights(void)
 
     // Invalid / zero / subnormal (< FLT_TRUE_MIN) layer_shadow_h must not become INFINITY.
     static constexpr double bad_hs[] = { 0.0, -2.5, 1e-50, NAN };
-    w.light_mode = map_wall_light_opaque;
-    w.height_mode = map_wall_height_layer;
-    p.light_state = map_portal_closed;
-    free_p.light_state = map_portal_closed;
+    w.light.mode = map_wall_light_opaque;
+    w.light.height = map_wall_height_layer;
+    p.light.state = map_portal_closed;
+    free_p.light.state = map_portal_closed;
     for (size_t i = 0; i < array_len(bad_hs); ++i) {
         arr_clear(&lights);
         map_wall_extract_lights(&w, bad_hs[i], ptrs, 1, 0.02, &lights);
@@ -385,71 +398,136 @@ static void t_map_wall_and_portal_lights(void)
 
     // Infinite wall height ignores layer_shadow_h.
     arr_clear(&lights);
-    w.height_mode = map_wall_height_infinite;
+    w.light.height = map_wall_height_infinite;
     map_wall_extract_lights(&w, 0.0, ptrs, 1, 0.02, &lights);
     expect_eq(lights.len, 3UL);
     expect(isinf(lights.v[0].height));
 
+    // Portal with cut_wall == false skips visual split (and interior caps) while still splitting lights.
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
+    p.cut.enabled = false;
+    p.light.state = map_portal_open;
+    w.light.mode = map_wall_light_opaque;
+    w.light.height = map_wall_height_infinite;
+    w.end_cap.enabled = true;
+    expect(map_wall_build_split(&w, ptrs, 1, 0.02, &mesh, &caps, nullptr));
+    expect_eq(caps.len, 2UL); // Only the 2 outer endpoints; no interior portal cut caps.
+    arr_clear(&lights);
+    map_wall_extract_lights(&w, 0.0, ptrs, 1, 0.02, &lights);
+    expect_eq(lights.len, 2UL); // Open portal still splits light occluder into 2 segments.
+
+    // cut_scale shrinks/widens only the visual wall cutout without changing portal width.
+    p.cut.enabled = true;
+    p.cut.scale = 0.5;
+    expect(map_wall_build_split(&w, ptrs, 1, 0.02, &mesh, &caps, nullptr));
+    expect_eq(caps.len, 4UL);
+    expect_near(caps.v[1].pos.x, 4.5, 1e-6); // 5.0 - 0.5*(2.0*0.5)
+    expect_near(caps.v[2].pos.x, 5.5, 1e-6); // 5.0 + 0.5*(2.0*0.5)
+
+    // Regression: portal-split wall at large coordinate producing a 1-point sliver run
+    // after a flagged run must not OOB or crash in map_curve_flat_merge_diag().
+    {
+        locus_cleanup(map_wall_free) struct map_wall bw = map_wall_default();
+        bw.id = make_map_id(map_kind_wall, 99);
+        bw.scale = 4.0;
+        bw.join = path_join_miter;
+        map_curve_push(&bw.curve, make_pt(1e10, 0.0));
+        map_curve_push(&bw.curve, make_pt(1e10 + 4.0, 0.0));
+        map_curve_push(&bw.curve, make_pt(1e10, 0.1));
+        map_curve_push(&bw.curve, make_pt(1e10 + 10.0, 0.1));
+
+        locus_cleanup(map_portal_free) struct map_portal bp = map_portal_default();
+        bp.host.id = bw.id;
+        bp.host.seg_ix = 2;
+        bp.host.seg_t = 0.9999999999;
+        bp.scale = 0.2;
+        bp.cut.enabled = true;
+        const struct map_portal *bptrs[1] = { &bp };
+
+        locus_cleanup(map_curve_flat_free) struct map_curve_flat bflat = {0};
+        expect(map_wall_build_split(&bw, bptrs, 1, 0.02, &mesh, &caps, &bflat));
+        ent_check_mesh_finite(test_loc_here(), &mesh);
+    }
+
     // Subnormal opacity (< FLT_TRUE_MIN) underflowing float must emit 0 lights.
     arr_clear(&lights);
-    w.height_mode = map_wall_height_layer;
-    w.light_mode = map_wall_light_translucent;
-    w.light_opacity = 1e-50;
-    p.light_state = map_portal_window;
-    p.window_opacity = 1e-50;
+    w.light.height = map_wall_height_layer;
+    w.light.mode = map_wall_light_translucent;
+    w.light.opacity = 1e-50;
+    p.light.state = map_portal_window;
+    p.light.opacity = 1e-50;
     map_wall_extract_lights(&w, 2.5, ptrs, 1, 0.02, &lights);
     expect_eq(lights.len, 0UL);
 
-    free_p.light_state = map_portal_window;
-    free_p.window_opacity = 1e-50;
+    free_p.light.state = map_portal_window;
+    free_p.light.opacity = 1e-50;
     map_portal_extract_freestanding_light(&free_p, 2.5, &lights);
     expect_eq(lights.len, 0UL);
 }
 
 static void t_map_portal_pose_and_remap(void)
 {
-    // Freestanding pose + aspect thickness.
+    // Freestanding pose + natural 256 px/cell dimensions scaled uniformly.
     locus_cleanup(map_portal_free) struct map_portal fp = map_portal_default();
     fp.pos = make_pt(3.0, 4.0);
     fp.angle = 0.5;
-    fp.width = 2.0;
-    map_asset_ref_set(&fp.asset, str_lit("pack://portals/door.png"), 200, 50);
+    fp.scale = 2.0;
+    map_asset_ref_set(&fp.asset, str_lit("pack://portals/door.png"), 256, 64);
 
     struct map_portal_pose pose = {0};
     expect(map_portal_pose_eval(&fp, nullptr, nullptr, &pose));
     expect(!pose.anchored);
     expect_near(pose.center.x, 3.0, 0.0);
     expect_near(pose.center.y, 4.0, 0.0);
-    expect_near(pose.thickness, 0.5, 1e-9);
+    expect_near(pose.width, 2.0, 1e-9);     // (256/256) * 2.0
+    expect_near(pose.thickness, 0.5, 1e-9); // (64/256) * 2.0
 
-    // Hosted pose with Left alignment offset.
+    // Hosted pose anchored on centered wall spine (natural wall thickness 512/256 * 0.2 = 0.4).
     locus_cleanup(map_wall_free) struct map_wall w = map_wall_default();
     w.id = make_map_id(map_kind_wall, 5);
     const struct pt pts[3] = { { 0, 0 }, { 10, 0 }, { 20, 0 } };
     w.curve = ent_make_line_curve(pts, 3, false);
-    w.thickness = 0.4;
-    w.align = path_align_left;
+    map_asset_ref_set(&w.asset, str_lit("pack://walls/stone.png"), 1024, 512);
+    w.scale = 0.2; // Natural 2.0 * 0.2 = 0.4
+    expect_near(map_wall_thickness(&w), 0.4, 1e-9);
 
     locus_cleanup(map_portal_free) struct map_portal hp = map_portal_default();
-    hp.host_id = w.id;
-    hp.seg_ix = 0;
-    hp.seg_t = 0.4; // world (4, 0)
-    hp.width = 1.0;
+    hp.host.id = w.id;
+    hp.host.seg_ix = 0;
+    hp.host.seg_t = 0.4; // world (4, 0)
+    hp.scale = 1.0;
 
+    // Untextured hosted portal falls back to host wall thickness; textured preserves natural aspect.
     expect(map_portal_pose_eval(&hp, &w, nullptr, &pose));
     expect(pose.anchored);
     expect_near(pose.base_center.x, 4.0, 1e-9);
     expect_near(pose.base_center.y, 0.0, 1e-9);
     expect_near(pose.center.x, 4.0, 1e-9);
-    expect_near(pose.center.y, -0.2, 1e-9); // +0.5 * 0.4 * n_left(0, -1)
+    expect_near(pose.center.y, 0.0, 1e-9);
+    expect_near(pose.width, 1.0, 1e-9);
+    expect_near(pose.thickness, 0.4, 1e-9);
     expect_near(pose.angle, 0.0, 1e-9);
+
+    // wall_offset shifts hosted center laterally along host normal (0, -1).
+    hp.host.offset = 0.5;
+    expect(map_portal_pose_eval(&hp, &w, nullptr, &pose));
+    expect_near(pose.center.x, 4.0, 1e-9);
+    expect_near(pose.center.y, -0.5, 1e-9);
+    hp.host.offset = 0.0;
+
+    map_asset_ref_set(&hp.asset, str_lit("pack://portals/double_door.png"), 512, 128);
+    expect(map_portal_pose_eval(&hp, &w, nullptr, &pose));
+    expect_near(pose.width, 2.0, 1e-9);     // 512/256
+    expect_near(pose.thickness, 0.5, 1e-9); // 128/256 (preserved natural aspect, independent of host 0.4)
+    map_asset_ref_clear(&hp.asset);
 
     // Insert vertex on seg 0 at t=0.6 -> hp on left half stays at (4, 0).
     size_t ins_ix = 0;
     expect(map_curve_insert_vert(&w.curve, 0, 0.6, &ins_ix));
     map_portal_remap_insert(&hp, 0, 0.6);
     expect(map_portal_pose_eval(&hp, &w, nullptr, &pose));
-    expect_eq(hp.seg_ix, 0U);
+    expect_eq(hp.host.seg_ix, 0U);
     expect_near(pose.base_center.x, 4.0, 1e-9);
 
     // Delete inserted vertex -> remap_delete restores position near (4, 0).
@@ -469,10 +547,10 @@ static void t_map_portal_pose_and_remap(void)
         loop.curve = ent_make_line_curve(sq, 4, true);
 
         locus_cleanup(map_portal_free) struct map_portal lp = map_portal_default();
-        lp.host_id = loop.id;
-        lp.seg_ix = 0;
-        lp.seg_t = 0.5;
-        lp.width = 24.0; // > perimeter 16.0
+        lp.host.id = loop.id;
+        lp.host.seg_ix = 0;
+        lp.host.seg_t = 0.5;
+        lp.scale = 24.0; // > perimeter 16.0
         expect(map_portal_pose_eval(&lp, &loop, nullptr, &pose));
         expect_near(pose.angle, 0.0, 1e-9);
     }
@@ -480,22 +558,22 @@ static void t_map_portal_pose_and_remap(void)
     // map_portal_remap_insert guards NaN and clamps out-of-range split_t to [0, 1].
     {
         locus_cleanup(map_portal_free) struct map_portal rp = map_portal_default();
-        rp.host_id = w.id;
-        rp.seg_ix = 0;
-        rp.seg_t = 0.4;
+        rp.host.id = w.id;
+        rp.host.seg_ix = 0;
+        rp.host.seg_t = 0.4;
         map_portal_remap_insert(&rp, 0, NAN);
-        expect_eq(rp.seg_ix, 0U);
-        expect_near(rp.seg_t, 0.4, 0.0);
+        expect_eq(rp.host.seg_ix, 0U);
+        expect_near(rp.host.seg_t, 0.4, 0.0);
 
         map_portal_remap_insert(&rp, 0, -0.5); // Clamps to 0.0 -> right half
-        expect_eq(rp.seg_ix, 1U);
-        expect_near(rp.seg_t, 0.4, 1e-9);
+        expect_eq(rp.host.seg_ix, 1U);
+        expect_near(rp.host.seg_t, 0.4, 1e-9);
 
-        rp.seg_ix = 0;
-        rp.seg_t = 0.4;
+        rp.host.seg_ix = 0;
+        rp.host.seg_t = 0.4;
         map_portal_remap_insert(&rp, 0, 1.5); // Clamps to 1.0 -> left half
-        expect_eq(rp.seg_ix, 0U);
-        expect_near(rp.seg_t, 0.4, 1e-9);
+        expect_eq(rp.host.seg_ix, 0U);
+        expect_near(rp.host.seg_t, 0.4, 1e-9);
     }
 }
 
@@ -538,9 +616,9 @@ static void t_map_entities_crud_and_resize(void)
     expect(wid1 != map_id_nil && wid2 != map_id_nil);
 
     locus_cleanup(map_portal_free) struct map_portal hp_src = map_portal_default();
-    hp_src.host_id = wid1;
-    hp_src.seg_ix = 0;
-    hp_src.seg_t = 0.5;
+    hp_src.host.id = wid1;
+    hp_src.host.seg_ix = 0;
+    hp_src.host.seg_t = 0.5;
     map_id hpid = map_add_portal(m, lyr1, &hp_src); // Synced to host lyr0
     expect_ne(hpid, map_id_nil);
     expect_eq(map_entity_layer_id(m, hpid), lyr0);
@@ -627,7 +705,7 @@ static void t_map_entities_crud_and_resize(void)
     require(extra_lvl != map_id_nil);
     map_id extra_lyr = map_level(m, extra_lvl)->layers.v[0].id;
     map_id ew = map_add_wall(m, extra_lyr, &w_src);
-    hp_src.host_id = ew;
+    hp_src.host.id = ew;
     map_id ehp = map_add_portal(m, extra_lyr, &hp_src);
     expect(ew != map_id_nil && ehp != map_id_nil);
     locus_cleanup(map_level_free) struct map_level det_lvl = {0};
@@ -724,16 +802,15 @@ static void t_map_wall_split_fuzz(void)
         locus_cleanup(map_wall_free) struct map_wall w = map_wall_default();
         w.curve.closed = test_fuzz_bool(&fz);
         w.curve.catmull_rom = test_fuzz_chance(&fz, 1, 4);
-        w.align = (enum path_align) test_fuzz_range(&fz, 0, path_align_right);
         w.join = (enum path_join) test_fuzz_range(&fz, 0, path_join_round);
-        w.height_mode = test_fuzz_bool(&fz)
+        w.light.height = test_fuzz_bool(&fz)
             ? map_wall_height_layer : map_wall_height_infinite;
         w.flip = test_fuzz_bool(&fz);
-        w.end_caps = test_fuzz_bool(&fz);
-        w.light_mode = (enum map_wall_light) test_fuzz_range(&fz, 0, map_wall_light_none);
-        w.thickness = test_fuzz_f64(&fz, 0.05, 1.0);
+        w.end_cap.enabled = test_fuzz_bool(&fz);
+        w.light.mode = (enum map_wall_light) test_fuzz_range(&fz, 0, map_wall_light_none);
+        w.scale = test_fuzz_f64(&fz, 0.2, 4.0);
 
-        if (w.height_mode == map_wall_height_layer) {
+        if (w.light.height == map_wall_height_layer) {
             double h_choices[] = { 0.0, 1.5, 3.0, INFINITY };
             expect(map_layer_set_height(m, lyr_id,
                     h_choices[test_fuzz_index(&fz, array_len(h_choices))]));
@@ -791,13 +868,13 @@ static void t_map_wall_split_fuzz(void)
         size_t n_portals = test_fuzz_range(&fz, 0, 8);
         for (size_t i = 0; i < n_portals; ++i) {
             locus_cleanup(map_portal_free) struct map_portal p = map_portal_default();
-            p.host_id = wid;
-            p.seg_ix = (uint32_t) test_fuzz_index(&fz, segs);
-            p.seg_t = test_fuzz_f64(&fz, 0.0, 1.0);
-            p.width = test_fuzz_chance(&fz, 1, 5)
+            p.host.id = wid;
+            p.host.seg_ix = (uint32_t) test_fuzz_index(&fz, segs);
+            p.host.seg_t = test_fuzz_f64(&fz, 0.0, 1.0);
+            p.scale = test_fuzz_chance(&fz, 1, 5)
                 ? test_fuzz_f64(&fz, 20.0, 100.0)
                 : test_fuzz_f64(&fz, 0.1, 4.0);
-            p.light_state = (enum map_portal_light) test_fuzz_range(&fz, 0, map_portal_window);
+            p.light.state = (enum map_portal_light) test_fuzz_range(&fz, 0, map_portal_window);
             require(expect_ne(map_add_portal(m, lyr_id, &p), map_id_nil));
         }
 
@@ -870,6 +947,112 @@ static void t_map_wall_split_fuzz(void)
     }
 }
 
+static void t_map_value_eq_and_curve_bounds(void)
+{
+    // map_asset_ref_eq
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref r0 = {0};
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref r1 = {0};
+    map_asset_ref_set(&r0, str_lit("fs:default/textures/walls/stone.png"), 512, 64);
+    map_asset_ref_copy(&r1, &r0);
+    expect(map_asset_ref_eq(&r0, &r1));
+    r1.w = 256;
+    expect(!map_asset_ref_eq(&r0, &r1));
+    map_asset_ref_set(&r1, str_lit("fs:default/textures/walls/brick.png"), 512, 64);
+    expect(!map_asset_ref_eq(&r0, &r1));
+
+    // map_grid_eq
+    struct map_grid g0 = map_grid_default();
+    struct map_grid g1 = g0;
+    expect(map_grid_eq(&g0, &g1));
+    g1.snap.div = map_snap_half;
+    expect(!map_grid_eq(&g0, &g1));
+    g1 = g0;
+    g1.cell.scale = 10.0;
+    expect(!map_grid_eq(&g0, &g1));
+
+    // map_path_eq ignores id/layer_id/spatial_node, checks value fields.
+    locus_cleanup(map_path_free) struct map_path p0 = map_path_default();
+    map_curve_push(&p0.curve, make_pt(0.0, 0.0));
+    map_curve_push(&p0.curve, make_pt(4.0, 0.0));
+    locus_cleanup(map_path_free) struct map_path p1 = map_path_clone(&p0);
+    p1.id = make_map_id(map_kind_path, 99);
+    p1.layer_id = make_map_id(map_kind_layer, 7);
+    expect(map_path_eq(&p0, &p1));
+    p1.ends.start.style = path_end_fade;
+    expect(!map_path_eq(&p0, &p1));
+
+    // map_wall_eq ignores id/layer_id/spatial_node, checks value fields.
+    locus_cleanup(map_wall_free) struct map_wall w0 = map_wall_default();
+    map_curve_push(&w0.curve, make_pt(0.0, 0.0));
+    map_curve_push(&w0.curve, make_pt(6.0, 0.0));
+    locus_cleanup(map_wall_free) struct map_wall w1 = map_wall_clone(&w0);
+    w1.id = make_map_id(map_kind_wall, 42);
+    expect(map_wall_eq(&w0, &w1));
+    w1.end_cap.enabled = false;
+    expect(!map_wall_eq(&w0, &w1));
+
+    // map_portal_eq checks layer_id & host anchor, ignores id/spatial_node.
+    locus_cleanup(map_portal_free) struct map_portal d0 = map_portal_default();
+    d0.layer_id = make_map_id(map_kind_layer, 1);
+    d0.pos = make_pt(2.0, 3.0);
+    locus_cleanup(map_portal_free) struct map_portal d1 = map_portal_clone(&d0);
+    d1.id = make_map_id(map_kind_portal, 11);
+    expect(map_portal_eq(&d0, &d1));
+    d1.layer_id = make_map_id(map_kind_layer, 2);
+    expect(!map_portal_eq(&d0, &d1));
+    d1.layer_id = d0.layer_id;
+    d1.cut.enabled = false;
+    expect(!map_portal_eq(&d0, &d1));
+
+    // map_entity_curve_bounds_ok
+    locus_cleanup(ent_cleanup_map) struct map *m = map_alloc((struct map_opts) {0});
+    require_not_null(m);
+    map_id lyr_id = map_active_level(m)->layers.v[0].id;
+    map_id pid = map_add_path(m, lyr_id, &p0);
+    map_id wid = map_add_wall(m, lyr_id, &w0);
+    map_id did = map_add_portal(m, lyr_id, &d0);
+    require(pid && wid && did);
+
+    expect(map_entity_curve_bounds_ok(m, pid, &p0.curve));
+    expect(map_entity_curve_bounds_ok(m, wid, &w0.curve));
+    expect(!map_entity_curve_bounds_ok(m, did, &p0.curve));
+    expect(!map_entity_curve_bounds_ok(m, map_id_nil, &p0.curve));
+
+    locus_cleanup(map_curve_free) struct map_curve bad = {0};
+    map_curve_push(&bad, make_pt(0.0, 0.0));
+    expect(!map_entity_curve_bounds_ok(m, pid, &bad));
+
+    // Derived-width/depth underflow & overflow reject in map_{wall,portal}_valid.
+    locus_cleanup(map_wall_free) struct map_wall w2 = map_wall_clone(&w0);
+    w2.scale = DBL_TRUE_MIN;
+    expect(!map_wall_valid(&w2));
+    w2.asset.w = 512;
+    w2.asset.h = 512;
+    w2.scale = DBL_MAX;
+    expect(!map_wall_valid(&w2));
+
+    locus_cleanup(map_portal_free) struct map_portal d2 = map_portal_clone(&d0);
+    d2.scale = DBL_TRUE_MIN;
+    expect(!map_portal_valid(&d2));
+    d2.cut.scale = 2.0;
+    d2.scale = DBL_MAX;
+    expect(!map_portal_valid(&d2));
+
+    // map_entity_curve_bounds_ok matches map_path_bounds for round/bevel joins
+    // (must NOT apply miter_limit multiplier when join != path_join_miter).
+    locus_cleanup(map_path_free) struct map_path rp = map_path_default();
+    rp.join = path_join_round;
+    rp.scale = 1e304;
+    rp.miter_limit = 1e6;
+    map_curve_push(&rp.curve, make_pt(0.0, 0.0));
+    map_curve_push(&rp.curve, make_pt(4.0, 0.0));
+    expect(map_path_valid(&rp));
+    expect(bbox_valid(map_path_bounds(&rp)));
+    map_id rpid = map_add_path(m, lyr_id, &rp);
+    require(expect_ne(rpid, map_id_nil));
+    expect(map_entity_curve_bounds_ok(m, rpid, &rp.curve));
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -882,5 +1065,6 @@ static const struct test_case entities_tests[] = {
     test_case(map_portal_pose_and_remap),
     test_case(map_entities_crud_and_resize),
     test_case(map_prefs_cfg),
+    test_case(map_value_eq_and_curve_bounds),
     test_fuzz_case(map_wall_split_fuzz),
 };

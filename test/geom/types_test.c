@@ -422,6 +422,13 @@ static void t_types_segs_intersect(void)
         expect(geom_segs_intersect(make_pt(0.0, 0.0), make_pt(s, 0.0),
                                    make_pt(0.4 * s, 0.0), make_pt(1.4 * s, 0.0)));
     }
+
+    // Near-DBL_MAX disjoint segments: uniform scaling in geom_scaled_diff() must not
+    // distort orientation into a false intersection.
+    struct pt ha = make_pt(0.0, 0.0), hb = make_pt(1.5e307, 1.5e307);
+    struct pt hc = make_pt(0.9e307, 1.2e307), hd = make_pt(0.8e307, 1.7e307);
+    expect(!geom_segs_strict_cross(ha, hb, hc, hd));
+    expect(!geom_segs_intersect(ha, hb, hc, hd));
 }
 
 
