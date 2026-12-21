@@ -20,16 +20,16 @@ static bool pck_parse_header(
         return false;
 
     pck->version = version;
-    pck->file_size = r->len;
-    if (!mread_u32_le(r, &pck->godot_major) ||
-        !mread_u32_le(r, &pck->godot_minor) ||
-        !mread_u32_le(r, &pck->godot_patch))
+    pck->file.size = r->len;
+    if (!mread_u32_le(r, &pck->godot.major) ||
+        !mread_u32_le(r, &pck->godot.minor) ||
+        !mread_u32_le(r, &pck->godot.patch))
         return false;
 
     if (version == 2U) {
         if (!mread_u32_le(r, &pck->flags) || (pck->flags & pck_flag_encrypted))
             return false;
-        if (!mread_u64_le(r, &pck->file_base)) return false;
+        if (!mread_u64_le(r, &pck->file.base)) return false;
     }
 
     // 16 reserved u32 fields followed by file_count.
@@ -90,9 +90,9 @@ static bool pck_parse_entry(struct mread *r, struct assets_pck *pck)
     uint64_t off = raw_off;
     bool valid = pck_normalize_path(raw_path, &path)
         && !(flags & pck_flag_encrypted)
-        && (pck->version != 2U || !ckd_add(&off, pck->file_base, raw_off))
-        && off <= pck->file_size
-        && size <= pck->file_size - off;
+        && (pck->version != 2U || !ckd_add(&off, pck->file.base, raw_off))
+        && off <= pck->file.size
+        && size <= pck->file.size - off;
     if (!valid) {
         pck->skipped++;
         return true;

@@ -430,7 +430,7 @@ static void t_editor_headless_render_smoke(void)
         (void) assets_db_poll(db);
         (void) assets_db_thumb_get(db, id_floor, 1U);
         engine_step();
-        if (assets_db_progress(db).thumbs_total == 0 &&
+        if (assets_db_progress(db).thumbs.total == 0 &&
             assets_db_thumb_get(db, id_floor, 1U).tex != 0U)
         {
             break;

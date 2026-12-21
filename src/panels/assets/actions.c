@@ -69,7 +69,7 @@ static void panels_assets_jump_to(struct panels_assets *ax, asset_id target)
         ax->dirty.ui_cfg = true;
     }
     if (ax->packs.active.len
-     && panels_assets_filter_find_active(&ax->packs, info.pack_id) == SIZE_MAX)
+     && panels_assets_filter_find_active(&ax->packs, info.pack.id) == SIZE_MAX)
         panels_assets_filter_clear_active(ax, &ax->packs, &ax->ui.packs, false);
     if (ax->tags_f.active.len)
         panels_assets_drop_blocking_tags(ax, target);

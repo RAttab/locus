@@ -11,11 +11,11 @@
 static void cfg_check_user_tags_sync(
         struct test_loc loc, const struct assets_cfg *cfg)
 {
-    test_scope_push(loc, "user_tags=%zu", cfg->user_tags.len);
-    expect_eq(cfg->user_tag_map.len, cfg->user_tags.len);
-    for (size_t i = 0; i < cfg->user_tags.len; ++i) {
-        const struct assets_user_tag_cfg *u = &cfg->user_tags.v[i];
-        struct htable_ret r = htable_get(&cfg->user_tag_map, u->id);
+    test_scope_push(loc, "user_tags=%zu", cfg->user_tags.list.len);
+    expect_eq(cfg->user_tags.map.len, cfg->user_tags.list.len);
+    for (size_t i = 0; i < cfg->user_tags.list.len; ++i) {
+        const struct assets_user_tag_cfg *u = &cfg->user_tags.list.v[i];
+        struct htable_ret r = htable_get(&cfg->user_tags.map, u->id);
         expect(r.ok);
         expect_eq(r.value, i + 1U);
     }
@@ -114,31 +114,31 @@ static void t_cfg_roundtrip_mem_and_disk(void)
     expect(assets_cfg_is_pack_disabled(&loaded, str_lit("pack_beta")));
     expect(!assets_cfg_is_pack_disabled(&loaded, str_lit("pack_gamma")));
 
-    expect_eq(loaded.favorite_uris.len, 2U);
-    expect(hset_test(loaded.favorites, assets_uri_id(fav1)));
-    expect(hset_test(loaded.favorites, assets_uri_id(fav2)));
+    expect_eq(loaded.fav.uris.len, 2U);
+    expect(hset_test(loaded.fav.set, assets_uri_id(fav1)));
+    expect(hset_test(loaded.fav.set, assets_uri_id(fav2)));
 
-    expect_eq(loaded.favorite_packs.len, 2U);
+    expect_eq(loaded.fav.packs.len, 2U);
     expect(assets_cfg_is_favorite_pack(&loaded, str_lit("pack_alpha")));
     expect(assets_cfg_is_favorite_pack(&loaded, str_lit("Pack_Beta")));
     expect(!assets_cfg_is_favorite_pack(&loaded, str_lit("pack_beta")));
     expect(!assets_cfg_toggle_favorite_pack(&loaded, str_lit("pack_alpha")));
     expect(!assets_cfg_is_favorite_pack(&loaded, str_lit("pack_alpha")));
-    expect_eq(loaded.favorite_packs.len, 1U);
+    expect_eq(loaded.fav.packs.len, 1U);
 
-    expect_eq(loaded.favorite_tags.len, 2U);
+    expect_eq(loaded.fav.tags.len, 2U);
     expect(assets_cfg_is_favorite_tag(&loaded, str_lit("stone")));
     expect(assets_cfg_is_favorite_tag(&loaded, str_lit("wood")));
     expect(!assets_cfg_toggle_favorite_tag(&loaded, str_lit("STONE")));
     expect(!assets_cfg_is_favorite_tag(&loaded, str_lit("stone")));
-    expect_eq(loaded.favorite_tags.len, 1U);
+    expect_eq(loaded.fav.tags.len, 1U);
 
     cfg_check_user_tags_sync(test_loc_here(), &loaded);
-    expect_eq(loaded.user_tags.len, 2U);
-    require(loaded.user_tags.len == 2U);
-    expect_eq(loaded.user_tags.v[0].tags.len, 2U);
-    expect(str_eq(strbuf_str(&loaded.user_tags.v[0].tags.v[0]), str_lit("wood")));
-    expect(str_eq(strbuf_str(&loaded.user_tags.v[0].tags.v[1]), str_lit("furniture")));
+    expect_eq(loaded.user_tags.list.len, 2U);
+    require(loaded.user_tags.list.len == 2U);
+    expect_eq(loaded.user_tags.list.v[0].tags.len, 2U);
+    expect(str_eq(strbuf_str(&loaded.user_tags.list.v[0].tags.v[0]), str_lit("wood")));
+    expect(str_eq(strbuf_str(&loaded.user_tags.list.v[0].tags.v[1]), str_lit("furniture")));
 
     // Disk save (nested dir creation) -> disk load round-trip
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
@@ -158,7 +158,7 @@ static void t_cfg_roundtrip_mem_and_disk(void)
     expect(assets_cfg_is_pack_disabled(&disk, str_lit("pack_alpha")));
     expect(assets_cfg_is_favorite_pack(&disk, str_lit("pack_alpha")));
     expect(assets_cfg_is_favorite_pack(&disk, str_lit("Pack_Beta")));
-    expect(hset_test(disk.favorites, assets_uri_id(fav2)));
+    expect(hset_test(disk.fav.set, assets_uri_id(fav2)));
     cfg_check_user_tags_sync(test_loc_here(), &disk);
 }
 
@@ -195,13 +195,13 @@ static void t_cfg_mutations_and_default_root(void)
     struct str uri = str_lit("dd:p1/a.png");
     asset_id id = assets_uri_id(uri);
     expect(assets_cfg_toggle_favorite(&cfg, id, uri));
-    expect(hset_test(cfg.favorites, id));
-    expect_eq(cfg.favorite_uris.len, 1U);
+    expect(hset_test(cfg.fav.set, id));
+    expect_eq(cfg.fav.uris.len, 1U);
     expect(!assets_cfg_toggle_favorite(&cfg, id, uri));
-    expect(!hset_test(cfg.favorites, id));
-    expect_eq(cfg.favorite_uris.len, 0U);
+    expect(!hset_test(cfg.fav.set, id));
+    expect_eq(cfg.fav.uris.len, 0U);
     expect(assets_cfg_toggle_favorite(&cfg, id, uri));
-    expect(hset_test(cfg.favorites, id));
+    expect(hset_test(cfg.fav.set, id));
 
     // User tags CRUD: insert 3, update middle, delete first -> indices re-synced
     struct str u0 = str_lit("dd:p1/0.png");
@@ -213,22 +213,22 @@ static void t_cfg_mutations_and_default_root(void)
     assets_cfg_set_user_tags(&cfg, assets_uri_id(u0), u0, t0, array_len(t0));
     assets_cfg_set_user_tags(&cfg, assets_uri_id(u1), u1, t1, array_len(t1));
     assets_cfg_set_user_tags(&cfg, assets_uri_id(u2), u2, t2, array_len(t2));
-    expect_eq(cfg.user_tags.len, 3U);
-    require(cfg.user_tags.len == 3U);
-    expect_eq(cfg.user_tags.v[0].tags.len, 2U); // trimmed & deduplicated
+    expect_eq(cfg.user_tags.list.len, 3U);
+    require(cfg.user_tags.list.len == 3U);
+    expect_eq(cfg.user_tags.list.v[0].tags.len, 2U); // trimmed & deduplicated
     cfg_check_user_tags_sync(test_loc_here(), &cfg);
 
     // Update u1
     const struct str t1_new[] = { str_lit("c2"), str_lit("c3") };
     assets_cfg_set_user_tags(&cfg, assets_uri_id(u1), u1, t1_new, array_len(t1_new));
-    expect_eq(cfg.user_tags.len, 3U);
-    expect_eq(cfg.user_tags.v[1].tags.len, 2U);
+    expect_eq(cfg.user_tags.list.len, 3U);
+    expect_eq(cfg.user_tags.list.v[1].tags.len, 2U);
     cfg_check_user_tags_sync(test_loc_here(), &cfg);
 
-    // Delete u0 (shifts u1, u2 and updates user_tag_map)
+    // Delete u0 (shifts u1, u2 and updates user_tags.map)
     assets_cfg_set_user_tags(&cfg, assets_uri_id(u0), u0, nullptr, 0);
-    expect_eq(cfg.user_tags.len, 2U);
-    expect(!htable_get(&cfg.user_tag_map, assets_uri_id(u0)).ok);
+    expect_eq(cfg.user_tags.list.len, 2U);
+    expect(!htable_get(&cfg.user_tags.map, assets_uri_id(u0)).ok);
     cfg_check_user_tags_sync(test_loc_here(), &cfg);
 }
 
@@ -255,9 +255,9 @@ static void t_cfg_unknown_and_malformed(void)
     require(cfg.roots.len == 1U);
     expect_eq(cfg.roots.v[0].default_kind, asset_kind_portal);
     expect(!cfg.roots.v[0].enabled);
-    expect_eq(cfg.user_tags.len, 1U);
-    require(cfg.user_tags.len == 1U);
-    expect_eq(cfg.user_tags.v[0].tags.len, 2U);
+    expect_eq(cfg.user_tags.list.len, 1U);
+    require(cfg.user_tags.list.len == 1U);
+    expect_eq(cfg.user_tags.list.v[0].tags.len, 2U);
 
     cfg_check_invalid_mem(test_loc_here(), "unclosed", "(assets (version 1)");
     cfg_check_invalid_mem(test_loc_here(), "extra_close", "(assets (version 1)))");
@@ -296,17 +296,17 @@ static void t_cfg_ui_state_roundtrip_and_validation(void)
     strbuf_set_cstr(&cfg.ui.search, "oak -burnt");
     cfg.ui.tags.open = true;
     cfg.ui.tags.list_h = 220;
-    cfg.ui.tags.fav_only = true;
-    cfg.ui.tags.selected_only = false;
-    cfg.ui.tags.relevant_only = true;
+    cfg.ui.tags.only.fav = true;
+    cfg.ui.tags.only.selected = false;
+    cfg.ui.tags.only.relevant = true;
     strbuf_set_cstr(&cfg.ui.tags.search, "sto");
     arr_push(&cfg.ui.tags.active, strbuf_from(str_lit("stone")));
     arr_push(&cfg.ui.tags.active, strbuf_from(str_lit("wood")));
     cfg.ui.packs.open = false;
     cfg.ui.packs.list_h = 180;
-    cfg.ui.packs.fav_only = false;
-    cfg.ui.packs.selected_only = true;
-    cfg.ui.packs.relevant_only = false;
+    cfg.ui.packs.only.fav = false;
+    cfg.ui.packs.only.selected = true;
+    cfg.ui.packs.only.relevant = false;
     strbuf_set_cstr(&cfg.ui.packs.search, "core");
     arr_push(&cfg.ui.packs.active, strbuf_from(str_lit("core_pack")));
     arr_push(&cfg.ui.packs.active, strbuf_from(str_lit("Core_Pack")));
@@ -338,18 +338,18 @@ static void t_cfg_ui_state_roundtrip_and_validation(void)
     expect_str_eq(strbuf_cstr(&loaded.ui.search), "oak -burnt");
     expect(loaded.ui.tags.open);
     expect_eq(loaded.ui.tags.list_h, 220);
-    expect(loaded.ui.tags.fav_only);
-    expect(!loaded.ui.tags.selected_only);
-    expect(loaded.ui.tags.relevant_only);
+    expect(loaded.ui.tags.only.fav);
+    expect(!loaded.ui.tags.only.selected);
+    expect(loaded.ui.tags.only.relevant);
     expect_str_eq(strbuf_cstr(&loaded.ui.tags.search), "sto");
     require(expect_eq(loaded.ui.tags.active.len, 2U));
     expect_str_eq(strbuf_cstr(&loaded.ui.tags.active.v[0]), "stone");
     expect_str_eq(strbuf_cstr(&loaded.ui.tags.active.v[1]), "wood");
     expect(!loaded.ui.packs.open);
     expect_eq(loaded.ui.packs.list_h, 180);
-    expect(!loaded.ui.packs.fav_only);
-    expect(loaded.ui.packs.selected_only);
-    expect(!loaded.ui.packs.relevant_only);
+    expect(!loaded.ui.packs.only.fav);
+    expect(loaded.ui.packs.only.selected);
+    expect(!loaded.ui.packs.only.relevant);
     expect_str_eq(strbuf_cstr(&loaded.ui.packs.search), "core");
     require(expect_eq(loaded.ui.packs.active.len, 2U));
     expect_str_eq(strbuf_cstr(&loaded.ui.packs.active.v[0]), "core_pack");
@@ -491,7 +491,7 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
     locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg brush_ui = {
         .kind = asset_kind_path,
         .colorable_only = true,
-        .packs = { .open = true, .fav_only = true },
+        .packs = { .open = true, .only = { .fav = true } },
     };
     arr_push(&brush_ui.packs.active, strbuf_from(str_lit("core_pack")));
     assets_cfg_set_ui_for(&cfg, str_lit("brush"), &brush_ui);
@@ -533,7 +533,7 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
     expect(l_brush->favorites_only);
     expect(l_brush->colorable_only);
     expect(l_brush->packs.open);
-    expect(l_brush->packs.fav_only);
+    expect(l_brush->packs.only.fav);
     require(expect_eq(l_brush->packs.active.len, 1U));
     expect_str_eq(strbuf_cstr(&l_brush->packs.active.v[0]), "core_pack");
     expect_null(assets_cfg_ui_for(&loaded, str_lit("wall")));

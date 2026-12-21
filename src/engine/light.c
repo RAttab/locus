@@ -60,8 +60,7 @@ struct render_light
 {
     struct render_light_opts opts;
     struct render_light_env env;
-    struct dim light_vp;
-    struct dim height_vp;
+    struct { struct dim light, height; } vp;
     struct render_proj pad_rect;
 
     struct
@@ -84,16 +83,21 @@ struct render_light
     arr(struct render_light_src) statics;
     arr(struct render_light_src) dyns;
 
-    arr(struct gpu_wall) gpu_walls;
-    arr(uint32_t) gpu_wall_idx;
-    arr(struct gpu_light) gpu_lights;
-    uint32_t sun_wall_off;
-    uint32_t sun_wall_cnt;
-    uint32_t gpu_static_cnt;
-    uint32_t gpu_dyn_cnt;
+    struct
+    {
+        arr(struct gpu_wall) walls;
+        arr(uint32_t) wall_idx;
+        arr(struct gpu_light) lights;
+        struct { uint32_t off, cnt; } sun_walls;
+        uint32_t static_cnt;
+        uint32_t dyn_cnt;
+    } gpu;
 
-    arr(struct light_height_vert) h_verts;
-    arr(uint32_t) h_elems;
+    struct
+    {
+        arr(struct light_height_vert) verts;
+        arr(uint32_t) elems;
+    } h_mesh;
     struct mesh scratch;
 
     struct
@@ -102,20 +106,17 @@ struct render_light
         GLsizei levels;
     } height;
 
-    struct { GLuint tex, fbo; } ao;
-    struct { GLuint tex, fbo; } accum;
-    struct { GLuint tex, fbo; } static_lm;
+    struct { GLuint tex, fbo; } ao, accum, static_lm;
 
     struct
     {
-        GLuint walls, wall_idx, lights;
-        size_t walls_cap, wall_idx_cap, lights_cap;
+        struct { GLuint id; size_t cap; } walls, wall_idx, lights;
     } ssbo;
 
     struct
     {
-        GLuint vao, vbo, ebo;
-        size_t vbo_cap, ebo_cap;
+        GLuint vao;
+        struct { GLuint id; size_t cap; } vbo, ebo;
     } hgeom;
 
     // OpenGL 4.5 Core requires a non-zero VAO bound even for VBO-less gl_VertexID / SSBO draws.
@@ -198,11 +199,11 @@ void render_light_free(struct render_light *rl)
     arr_free(&rl->walls);
     arr_free(&rl->statics);
     arr_free(&rl->dyns);
-    arr_free(&rl->gpu_walls);
-    arr_free(&rl->gpu_wall_idx);
-    arr_free(&rl->gpu_lights);
-    arr_free(&rl->h_verts);
-    arr_free(&rl->h_elems);
+    arr_free(&rl->gpu.walls);
+    arr_free(&rl->gpu.wall_idx);
+    arr_free(&rl->gpu.lights);
+    arr_free(&rl->h_mesh.verts);
+    arr_free(&rl->h_mesh.elems);
     mesh_free(&rl->scratch);
     mem_free(rl);
 }
@@ -309,8 +310,8 @@ void render_light_set_env(struct render_light *rl, struct render_light_env env)
 {
     assert(rl);
     struct render_light_env clean = light_sanitize_env(env);
-    if (fabsf(clean.ao_radius - rl->env.ao_radius) > 1e-6f ||
-        fabsf(clean.ao_strength - rl->env.ao_strength) > 1e-6f)
+    if (fabsf(clean.ao.radius - rl->env.ao.radius) > 1e-6f ||
+        fabsf(clean.ao.strength - rl->env.ao.strength) > 1e-6f)
     {
         rl->dirty.ao = true;
     }
@@ -382,10 +383,10 @@ static bool light_fill_obj_quad(
     }
 
     static constexpr uint32_t quad_idx[6] = { 0, 1, 2, 0, 2, 3 };
-    arr_clear(&rl->h_verts);
-    arr_clear(&rl->h_elems);
-    arr_append(&rl->h_verts, verts, array_len(verts));
-    arr_append(&rl->h_elems, quad_idx, array_len(quad_idx));
+    arr_clear(&rl->h_mesh.verts);
+    arr_clear(&rl->h_mesh.elems);
+    arr_append(&rl->h_mesh.verts, verts, array_len(verts));
+    arr_append(&rl->h_mesh.elems, quad_idx, array_len(quad_idx));
     return true;
 }
 
@@ -422,22 +423,22 @@ void render_light_obj_poly(
     double ox = (double) rl->opts.world_area.x;
     double oy = (double) rl->opts.world_area.y;
 
-    arr_clear(&rl->h_verts);
-    arr_reserve(&rl->h_verts, rl->scratch.verts.len);
+    arr_clear(&rl->h_mesh.verts);
+    arr_reserve(&rl->h_mesh.verts, rl->scratch.verts.len);
     for (size_t i = 0; i < rl->scratch.verts.len; ++i) {
         const struct mesh_vert *v = &rl->scratch.verts.v[i];
         float fx = (float) (v->x - ox);
         float fy = (float) (v->y - oy);
         if (!f64_all_finite(fx, fy)) {
-            arr_clear(&rl->h_verts);
+            arr_clear(&rl->h_mesh.verts);
             return;
         }
-        arr_push(&rl->h_verts, ((struct light_height_vert) {
+        arr_push(&rl->h_mesh.verts, ((struct light_height_vert) {
             .pos = { fx, fy },
             .uv = { 0.0f, 0.0f },
         }));
     }
-    arr_copy(&rl->h_elems, &rl->scratch.elems);
+    arr_copy(&rl->h_mesh.elems, &rl->scratch.elems);
 
     light_gl_stamp_height(rl, 0, light_height_poly, h, op);
     light_dirty_objs(rl, true);
@@ -502,7 +503,7 @@ static void light_solve_final(struct render_light *rl)
 {
     if (!rl->dirty.final_pass) return;
 
-    if (rl->gpu_dyn_cnt) {
+    if (rl->gpu.dyn_cnt) {
         light_gl_ensure_static_lm(rl);
         if (rl->cache.static_valid) {
             light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
@@ -534,8 +535,8 @@ void render_light_solve(struct render_light *rl)
     if (rl->dirty.walls) {
         light_pack_walls(rl);
         light_gl_upload_buf(
-                rl->ssbo.walls, &rl->ssbo.walls_cap,
-                rl->gpu_walls.v, rl->gpu_walls.len * sizeof(rl->gpu_walls.v[0]));
+                rl->ssbo.walls.id, &rl->ssbo.walls.cap,
+                rl->gpu.walls.v, rl->gpu.walls.len * sizeof(rl->gpu.walls.v[0]));
         rl->dirty.walls = false;
     }
 
@@ -555,11 +556,11 @@ void render_light_solve(struct render_light *rl)
     if (rl->dirty.static_pass || rl->dirty.final_pass) {
         light_cull_and_pack_all(rl);
         light_gl_upload_buf(
-                rl->ssbo.wall_idx, &rl->ssbo.wall_idx_cap,
-                rl->gpu_wall_idx.v, rl->gpu_wall_idx.len * sizeof(rl->gpu_wall_idx.v[0]));
+                rl->ssbo.wall_idx.id, &rl->ssbo.wall_idx.cap,
+                rl->gpu.wall_idx.v, rl->gpu.wall_idx.len * sizeof(rl->gpu.wall_idx.v[0]));
         light_gl_upload_buf(
-                rl->ssbo.lights, &rl->ssbo.lights_cap,
-                rl->gpu_lights.v, rl->gpu_lights.len * sizeof(rl->gpu_lights.v[0]));
+                rl->ssbo.lights.id, &rl->ssbo.lights.cap,
+                rl->gpu.lights.v, rl->gpu.lights.len * sizeof(rl->gpu.lights.v[0]));
     }
 
     if (rl->dirty.static_pass) {

@@ -121,13 +121,14 @@ struct worker_pool_q
 struct worker_pool
 {
     worker_pool_fn run;
-    worker_pool_drop_fn drop_job;
-    worker_pool_drop_fn drop_result;
+    struct { worker_pool_drop_fn job, result; } drop;
     void *ctx;
 
-    size_t thread_count;
-    size_t started;
-    pthread_t *threads;
+    struct
+    {
+        pthread_t *v;
+        size_t count, started;
+    } threads;
     pthread_mutex_t mu;
     pthread_cond_t cv;
     bool stop;
@@ -215,7 +216,7 @@ static void *worker_pool_entry(void *arg)
             else arr_push(&p->done.items, res);
         }
         if (stopped) {
-            if (p->drop_result) p->drop_result(res, p->ctx);
+            if (p->drop.result) p->drop.result(res, p->ctx);
             break;
         }
         engine_redraw();
@@ -226,11 +227,11 @@ static void *worker_pool_entry(void *arg)
 
 static void worker_pool_start_locked(struct worker_pool *p)
 {
-    if (p->started) return;
-    for (size_t i = 0; i < p->thread_count; ++i) {
-        int err = pthread_create(&p->threads[i], nullptr, &worker_pool_entry, p);
+    if (p->threads.started) return;
+    for (size_t i = 0; i < p->threads.count; ++i) {
+        int err = pthread_create(&p->threads.v[i], nullptr, &worker_pool_entry, p);
         if (err) fail_posix(err, "unable to spawn worker pool thread");
-        p->started++;
+        p->threads.started++;
     }
 }
 
@@ -240,11 +241,11 @@ struct worker_pool *worker_pool_alloc(struct worker_pool_opts opts)
 
     struct worker_pool *p = mem_alloc_t(p);
     p->run = opts.run;
-    p->drop_job = opts.drop_job;
-    p->drop_result = opts.drop_result;
+    p->drop.job = opts.drop_job;
+    p->drop.result = opts.drop_result;
     p->ctx = opts.ctx;
-    p->thread_count = opts.threads ? opts.threads : worker_pool_default_threads;
-    p->threads = mem_array_alloc_t(*p->threads, p->thread_count);
+    p->threads.count = opts.threads ? opts.threads : worker_pool_default_threads;
+    p->threads.v = mem_array_alloc_t(*p->threads.v, p->threads.count);
 
     int err = pthread_mutex_init(&p->mu, nullptr);
     if (err) fail_posix(err, "unable to init worker pool mutex");
@@ -296,9 +297,9 @@ void worker_pool_filter(
         q->head = 0;
     }
 
-    if (p->drop_job) {
+    if (p->drop.job) {
         for (size_t i = 0; i < dropped.len; ++i)
-            p->drop_job(dropped.v[i], p->ctx);
+            p->drop.job(dropped.v[i], p->ctx);
     }
 }
 
@@ -332,24 +333,24 @@ void worker_pool_stop(struct worker_pool *p)
 {
     if (!p) return;
 
-    if (p->started) {
+    if (p->threads.started) {
         {
             mutex_guard(&p->mu);
             p->stop = true;
             pthread_cond_broadcast(&p->cv);
         }
 
-        for (size_t i = 0; i < p->started; ++i) {
-            int err = pthread_join(p->threads[i], nullptr);
+        for (size_t i = 0; i < p->threads.started; ++i) {
+            int err = pthread_join(p->threads.v[i], nullptr);
             if (err) err_posix(err, "unable to join worker pool thread");
         }
-        p->started = 0;
+        p->threads.started = 0;
         p->stop = false;
     }
 
     for (size_t i = 0; i < worker_prio_len; ++i)
-        worker_pool_q_drain(&p->jobs[i], p->drop_job, p->ctx);
-    worker_pool_q_drain(&p->done, p->drop_result, p->ctx);
+        worker_pool_q_drain(&p->jobs[i], p->drop.job, p->ctx);
+    worker_pool_q_drain(&p->done, p->drop.result, p->ctx);
 }
 
 void worker_pool_free(struct worker_pool *p)
@@ -363,6 +364,6 @@ void worker_pool_free(struct worker_pool *p)
 
     pthread_cond_destroy(&p->cv);
     pthread_mutex_destroy(&p->mu);
-    mem_free(p->threads);
+    mem_free(p->threads.v);
     mem_free(p);
 }

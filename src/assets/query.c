@@ -93,10 +93,10 @@ static void query_parse_tokens(struct str text, query_tok_arr *out)
 static const struct assets_user_tag_cfg *query_user_tags(
         const struct assets_cfg *cfg, asset_id id)
 {
-    if (!cfg || !cfg->user_tags.len || id == asset_id_nil) return nullptr;
-    struct htable_ret r = htable_get(&cfg->user_tag_map, id);
+    if (!cfg || !cfg->user_tags.list.len || id == asset_id_nil) return nullptr;
+    struct htable_ret r = htable_get(&cfg->user_tags.map, id);
     if (!r.ok) return nullptr;
-    return &cfg->user_tags.v[r.value - 1U];
+    return &cfg->user_tags.list.v[r.value - 1U];
 }
 
 static uint32_t query_score_tag_one(struct str tag, struct str needle, uint32_t best)
@@ -294,7 +294,7 @@ static bool query_eval_entry(
     if (opts->kind != asset_kind_nil && e->kind != opts->kind) return false;
     if (pack_mask && !bits_test(pack_mask, e->pack_ix)) return false;
     if (opts->colorable_only && !(e->flags & asset_flag_colorable)) return false;
-    if (opts->favorites_only && (!cfg || !hset_test(cfg->favorites, e->id))) return false;
+    if (opts->favorites_only && (!cfg || !hset_test(cfg->fav.set, e->id))) return false;
 
     if (!tok_len) { *score_out = 1U; return true; }
 
@@ -397,11 +397,11 @@ static bool query_collect_tag_candidates(
         if (r.len) arr_append(cand, &cat->tag_index.postings.v[r.off], r.len);
     }
 
-    if (!cfg || !cfg->user_tags.len) return false;
+    if (!cfg || !cfg->user_tags.list.len) return false;
 
     size_t prev_len = cand->len;
-    for (size_t i = 0; i < cfg->user_tags.len; ++i) {
-        const struct assets_user_tag_cfg *u = &cfg->user_tags.v[i];
+    for (size_t i = 0; i < cfg->user_tags.list.len; ++i) {
+        const struct assets_user_tag_cfg *u = &cfg->user_tags.list.v[i];
         if (strbuf_arr_find(&u->tags, tag, true) == SIZE_MAX) continue;
         const struct assets_entry_rec *rec = assets_catalog_find(cat, u->id);
         if (rec) arr_push(cand, (uint32_t) (rec - cat->entries.v));

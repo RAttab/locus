@@ -30,9 +30,7 @@ struct assets_filter_sec_cfg
 {
     bool open;
     unit list_h;
-    bool fav_only;
-    bool selected_only;
-    bool relevant_only;
+    struct { bool fav, selected, relevant; } only;
     struct strbuf search;
     strbuf_arr active;
 };
@@ -62,12 +60,18 @@ struct assets_cfg
     arr(struct assets_ui_profile) ui_profiles; // Serialized as (ui-profiles ...)
     arr(struct assets_root_cfg) roots;
     strbuf_arr disabled_packs;
-    strbuf_arr favorite_uris;
-    strbuf_arr favorite_packs;
-    strbuf_arr favorite_tags;
-    struct hset *favorites;
-    arr(struct assets_user_tag_cfg) user_tags;
-    struct htable user_tag_map; // asset_id -> index + 1 in user_tags
+    struct
+    {
+        strbuf_arr uris;
+        strbuf_arr packs;
+        strbuf_arr tags;
+        struct hset *set;
+    } fav;
+    struct
+    {
+        arr(struct assets_user_tag_cfg) list;
+        struct htable map; // asset_id -> index + 1 in list
+    } user_tags;
 };
 
 

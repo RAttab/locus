@@ -732,10 +732,7 @@ struct vis_dp_win
     size_t l;
     size_t len;
     size_t mod;
-    bool has_left;
-    bool has_right;
-    struct pt left;
-    struct pt right;
+    struct { bool has; struct pt pt; } left, right;
     uint32_t cur_bad;
 };
 
@@ -753,10 +750,10 @@ static struct vis_dp_win vis_world_window_bounds(
         while (r + 1 < m && !vis_world_edge_ok(wpts, r, r + 1, true, origin)) r++;
         win.l = l;
         win.len = r - l + 1;
-        win.has_left = (l > 0);
-        win.has_right = (r + 1 < m);
-        if (win.has_left) win.left = wpts->v[l - 1].w;
-        if (win.has_right) win.right = wpts->v[r + 1].w;
+        win.left.has = (l > 0);
+        win.right.has = (r + 1 < m);
+        if (win.left.has) win.left.pt = wpts->v[l - 1].w;
+        if (win.right.has) win.right.pt = wpts->v[r + 1].w;
     }
     else {
         size_t l = (b0 + m - (pad % m)) % m;
@@ -772,14 +769,12 @@ static struct vis_dp_win vis_world_window_bounds(
         win.l = l;
         win.len = len;
         if (len < m) {
-            win.has_left = true;
-            win.has_right = true;
-            win.left = wpts->v[(l + m - 1) % m].w;
-            win.right = wpts->v[(l + len) % m].w;
+            win.left = (typeof(win.left)) { .has = true, .pt = wpts->v[(l + m - 1) % m].w };
+            win.right = (typeof(win.right)) { .has = true, .pt = wpts->v[(l + len) % m].w };
         }
     }
 
-    if (win.has_left && !vis_world_pair_ok(origin, win.left, wpts->v[win.l].w, nullptr))
+    if (win.left.has && !vis_world_pair_ok(origin, win.left.pt, wpts->v[win.l].w, nullptr))
         win.cur_bad++;
     for (size_t t = 0; t + 1 < win.len; ++t) {
         size_t i = (win.l + t) % m;
@@ -787,8 +782,8 @@ static struct vis_dp_win vis_world_window_bounds(
         if (!vis_world_pair_ok(origin, wpts->v[i].w, wpts->v[j].w, nullptr))
             win.cur_bad++;
     }
-    if (win.has_right &&
-        !vis_world_pair_ok(origin, wpts->v[(win.l + win.len - 1) % m].w, win.right, nullptr)) {
+    if (win.right.has &&
+        !vis_world_pair_ok(origin, wpts->v[(win.l + win.len - 1) % m].w, win.right.pt, nullptr)) {
         win.cur_bad++;
     }
     if (!apex_open && win.len == m &&
@@ -859,7 +854,8 @@ static bool vis_world_repair_window(
     bool ok = (!*apex_open && win.len == win.mod)
         ? vis_dp_solve_cycle(origin, cands, dp, choices, best_choices, &best_cost)
         : vis_dp_solve_chain(
-                origin, cands->v, win.len, win.has_left, win.left, win.has_right, win.right,
+                origin, cands->v, win.len,
+                win.left.has, win.left.pt, win.right.has, win.right.pt,
                 dp, best_choices->v, &best_cost);
     if (!ok) return false;
     if (best_cost.bad > 0 && (!allow_partial || best_cost.bad >= win.cur_bad))

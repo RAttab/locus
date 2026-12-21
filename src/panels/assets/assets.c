@@ -147,11 +147,11 @@ static void panels_assets_update_progress(struct panels_assets *ax)
     ui_node_visible(&ax->ui.panel->layout, ax->node.scan_row, scanning);
 
     if (scanning) {
-        if (p.sources_total > 0) {
+        if (p.sources.total > 0) {
             ui_progress_set_indeterminate(&ax->ui.scan.prog, false);
-            ui_progress_set(&ax->ui.scan.prog, (float) p.sources_done / (float) p.sources_total);
+            ui_progress_set(&ax->ui.scan.prog, (float) p.sources.done / (float) p.sources.total);
             strbuf_setf(ui_set(&ax->ui.scan.lbl), "Scanning %u/%u\xe2\x80\xa6",
-                    p.sources_done, p.sources_total);
+                    p.sources.done, p.sources.total);
         }
         else {
             ui_progress_set_indeterminate(&ax->ui.scan.prog, true);
@@ -159,8 +159,8 @@ static void panels_assets_update_progress(struct panels_assets *ax)
         }
     }
 
-    float thumb_frac = (p.thumbs_total > 0)
-        ? (float) p.thumbs_done / (float) p.thumbs_total
+    float thumb_frac = (p.thumbs.total > 0)
+        ? (float) p.thumbs.done / (float) p.thumbs.total
         : -1.0f;
     ui_tile_grid_set_progress(&ax->ui.grid, thumb_frac);
 }

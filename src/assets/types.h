@@ -93,10 +93,13 @@ struct assets_db_opts
     struct str cache_dir;    // nullptr -> ~/.locus/cache (unless no_default_root)
     struct str default_root; // nullptr -> ~/.locus/assets
     bool no_default_root;    // true for isolated headless/test DBs
-    size_t gpu_thumb_cap;    // 0 -> assets_gpu_thumb_cap
-    size_t gpu_preview_cap;  // 0 -> assets_gpu_preview_cap
-    size_t gpu_canvas_cap;   // 0 -> assets_gpu_canvas_cap
-    size_t gpu_canvas_bytes; // 0 -> assets_gpu_canvas_bytes
+    struct
+    {
+        size_t thumb_cap;    // 0 -> assets_gpu_thumb_cap
+        size_t preview_cap;  // 0 -> assets_gpu_preview_cap
+        size_t canvas_cap;   // 0 -> assets_gpu_canvas_cap
+        size_t canvas_bytes; // 0 -> assets_gpu_canvas_bytes
+    } gpu;
 };
 
 struct assets_color_override
@@ -118,13 +121,15 @@ struct assets_tex
 struct assets_progress
 {
     enum assets_scan_state state;
-    uint32_t sources_done;
-    uint32_t sources_total;
+    struct { uint32_t done, total; } sources;
     uint32_t assets_done;
     uint32_t packs_error;
-    uint32_t thumbs_done;  // Background thumbnail decodes completed for active viewport
-    uint32_t thumbs_total; // Total thumbnails queued for active viewport (0 when idle)
-    uint32_t thumbs_gen;   // Monotonic counter bumped on disk thumbnail writes and cache clears
+    struct
+    {
+        uint32_t done;  // Background thumbnail decodes completed for active viewport
+        uint32_t total; // Total thumbnails queued for active viewport (0 when idle)
+        uint32_t gen;   // Monotonic counter bumped on disk thumbnail writes and cache clears
+    } thumbs;
 };
 
 [[nodiscard]] asset_id assets_uri_id(struct str uri);

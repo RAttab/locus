@@ -43,14 +43,16 @@ bool assets_db_info(
         .uri = assets_catalog_str(&db->catalog, e->uri),
         .name = assets_catalog_str(&db->catalog, e->name),
         .rel_path = assets_catalog_str(&db->catalog, e->rel_path),
-        .pack_id = assets_catalog_str(&db->catalog, p->pack_id),
-        .pack_name = assets_catalog_str(&db->catalog, p->name),
-        .pack_author = assets_catalog_str(&db->catalog, p->author),
+        .pack = {
+            .id = assets_catalog_str(&db->catalog, p->pack_id),
+            .name = assets_catalog_str(&db->catalog, p->name),
+            .author = assets_catalog_str(&db->catalog, p->author),
+        },
         .w = e->w,
         .h = e->h,
         .kind = e->kind,
         .flags = e->flags,
-        .favorite = hset_test(db->cfg.favorites, e->id),
+        .favorite = hset_test(db->cfg.fav.set, e->id),
         .color_override = {
             .enabled = p->color_enabled != 0,
             .min_redness = p->color_min_redness,
@@ -74,10 +76,10 @@ static size_t assets_append_user_tags(
         const struct assets_db *db, const struct assets_entry_rec *e, asset_id id,
         size_t start, struct str *out, size_t cap, bool *user_flags_out)
 {
-    struct htable_ret r = htable_get(&db->cfg.user_tag_map, id);
+    struct htable_ret r = htable_get(&db->cfg.user_tags.map, id);
     if (!r.ok) return start;
 
-    const struct assets_user_tag_cfg *ut = &db->cfg.user_tags.v[r.value - 1U];
+    const struct assets_user_tag_cfg *ut = &db->cfg.user_tags.list.v[r.value - 1U];
     size_t total = start;
     for (size_t i = 0; i < ut->tags.len; ++i) {
         struct str t = strbuf_str(&ut->tags.v[i]);
@@ -101,10 +103,10 @@ bool assets_db_has_tag(const struct assets_db *db, asset_id id, struct str tag)
     if (!e) return false;
     if (assets_entry_has_tag(&db->catalog, e, tag)) return true;
 
-    struct htable_ret r = htable_get(&db->cfg.user_tag_map, id);
+    struct htable_ret r = htable_get(&db->cfg.user_tags.map, id);
     if (!r.ok) return false;
 
-    const struct assets_user_tag_cfg *ut = &db->cfg.user_tags.v[r.value - 1U];
+    const struct assets_user_tag_cfg *ut = &db->cfg.user_tags.list.v[r.value - 1U];
     return strbuf_arr_find(&ut->tags, tag, true) != SIZE_MAX;
 }
 

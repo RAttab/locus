@@ -23,9 +23,7 @@ static void assets_filter_sec_cfg_copy(
     assets_filter_sec_cfg_free(dst);
     dst->open = src->open;
     dst->list_h = src->list_h;
-    dst->fav_only = src->fav_only;
-    dst->selected_only = src->selected_only;
-    dst->relevant_only = src->relevant_only;
+    dst->only = src->only;
     strbuf_set(&dst->search, strbuf_str(&src->search));
     strbuf_arr_copy(&dst->active, &src->active);
 }
@@ -73,11 +71,11 @@ static bool assets_cfg_read_ui_sec_key(
     if (str_eq(key, str_lit("open")))
         return reader_bool(in, &sec->open) && reader_close(in);
     if (str_eq(key, str_lit("fav_only")))
-        return reader_bool(in, &sec->fav_only) && reader_close(in);
+        return reader_bool(in, &sec->only.fav) && reader_close(in);
     if (str_eq(key, str_lit("selected_only")))
-        return reader_bool(in, &sec->selected_only) && reader_close(in);
+        return reader_bool(in, &sec->only.selected) && reader_close(in);
     if (str_eq(key, str_lit("relevant_only")))
-        return reader_bool(in, &sec->relevant_only) && reader_close(in);
+        return reader_bool(in, &sec->only.relevant) && reader_close(in);
     if (str_eq(key, str_lit("search")))
         return reader_str(in, &sec->search) && reader_close(in);
     if (str_eq(key, str_lit("active")))
@@ -196,7 +194,7 @@ static bool assets_cfg_read_ui_profiles(struct reader *in, struct assets_cfg *cf
 static bool assets_filter_sec_cfg_is_default(const struct assets_filter_sec_cfg *sec)
 {
     return !sec->open && sec->list_h == 0
-        && !sec->fav_only && !sec->selected_only && !sec->relevant_only
+        && !sec->only.fav && !sec->only.selected && !sec->only.relevant
         && strbuf_empty(&sec->search)
         && sec->active.len == 0;
 }
@@ -225,9 +223,9 @@ static void assets_cfg_write_ui_sec(
     writer_sym_cstr(w, name);
     if (sec->open) writer_field_bool(w, "open", true);
     if (sec->list_h > 0) writer_field_i64(w, "height", sec->list_h);
-    if (sec->fav_only) writer_field_bool(w, "fav_only", true);
-    if (sec->selected_only) writer_field_bool(w, "selected_only", true);
-    if (sec->relevant_only) writer_field_bool(w, "relevant_only", true);
+    if (sec->only.fav) writer_field_bool(w, "fav_only", true);
+    if (sec->only.selected) writer_field_bool(w, "selected_only", true);
+    if (sec->only.relevant) writer_field_bool(w, "relevant_only", true);
     if (!strbuf_empty(&sec->search)) writer_field_str(w, "search", strbuf_str(&sec->search));
     assets_cfg_write_str_list(w, "active", &sec->active);
     writer_close_nl(w);

@@ -343,9 +343,7 @@ static void tri_orient_and_mark_holes(tri_pt_arr *pts, tri_ring_arr *rings)
                 k_idx = j;
             }
         }
-        r->max_x = best.x;
-        r->max_x_y = best.y;
-        r->max_x_idx = k_idx;
+        r->max_x = (typeof(r->max_x)) { .pt = best, .idx = k_idx };
     }
 }
 

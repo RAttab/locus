@@ -27,20 +27,30 @@ struct render_light_opts
 
 struct render_light_env
 {
-    struct rgba ambient_out;               // Linearized outdoor ambient (used everywhere if roof_mask == nullptr)
-    struct rgba ambient_in;                // Linearized indoor ambient (where roof_mask == 1)
-    float ambient_intensity;               // 0 -> 1.0f
+    struct
+    {
+        struct rgba out; // Linearized outdoor ambient (used everywhere if roof_mask == nullptr)
+        struct rgba in;  // Linearized indoor ambient (where roof_mask == 1)
+        float intensity; // 0 -> 1.0f
+    } ambient;
+
     const struct render_target *roof_mask; // Optional R8 target: 0 = outdoors, 1 = indoors
 
-    bool has_sun;
-    struct rgba sun_color;
-    float sun_intensity;
-    float sun_azimuth;        // Radians in Y-down XY plane (direction sunlight travels)
-    float sun_elevation;      // Radians in (0, pi/2] above floor
-    float sun_angular_radius; // Radians (0 -> crisp sun; ~0.02..0.07 soft outdoor shadows)
+    struct
+    {
+        bool on;
+        struct rgba color;
+        float intensity;
+        float azimuth;        // Radians in Y-down XY plane (direction sunlight travels)
+        float elevation;      // Radians in (0, pi/2] above floor
+        float angular_radius; // Radians (0 -> crisp sun; ~0.02..0.07 soft outdoor shadows)
+    } sun;
 
-    float ao_radius;          // World-space contact AO reach R_ao (0 -> 16.0f)
-    float ao_strength;        // Max ambient darkening k_ao in [0, 1] (0 -> 0.45f)
+    struct
+    {
+        float radius;   // World-space contact AO reach R_ao (0 -> 16.0f)
+        float strength; // Max ambient darkening k_ao in [0, 1] (0 -> 0.45f)
+    } ao;
 };
 
 struct render_light_wall

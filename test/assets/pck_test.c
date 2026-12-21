@@ -81,11 +81,11 @@ static void t_pck_v1_valid(void)
     pck_test_build(&raw, 1U, 0U, 0U, nullptr, 0);
     require(assets_pck_read_mem(raw.str, raw.len, &pck));
     expect_eq(pck.version, 1U);
-    expect_eq(pck.godot_major, 3U);
-    expect_eq(pck.godot_minor, 2U);
-    expect_eq(pck.godot_patch, 1U);
-    expect_eq(pck.file_base, 0ULL);
-    expect_eq(pck.file_size, raw.len);
+    expect_eq(pck.godot.major, 3U);
+    expect_eq(pck.godot.minor, 2U);
+    expect_eq(pck.godot.patch, 1U);
+    expect_eq(pck.file.base, 0ULL);
+    expect_eq(pck.file.size, raw.len);
     expect_eq(pck.entries.len, 0U);
     expect_null(assets_pck_find(&pck, str_lit("pack.json")));
 
@@ -153,14 +153,14 @@ static void t_pck_v2_valid(void)
     locus_cleanup(assets_pck_close) struct assets_pck pck = {0};
     require(assets_pck_read_mem(raw.str, raw.len, &pck));
     expect_eq(pck.version, 2U);
-    expect_eq(pck.godot_major, 4U);
+    expect_eq(pck.godot.major, 4U);
     expect_eq(pck.flags, 2U);
-    expect_gt(pck.file_base, 100ULL);
+    expect_gt(pck.file.base, 100ULL);
     expect_eq(pck.entries.len, 1U);
 
     const struct assets_pck_entry *e = assets_pck_find(&pck, str_lit("data/manifest.json"));
     require_not_null(e);
-    expect_eq(e->off, pck.file_base);
+    expect_eq(e->off, pck.file.base);
     expect_eq(e->size, sizeof(body) - 1);
     expect(str_eq(assets_pck_entry_str(e), str_lit("hello v2")));
     expect_eq((const char *) e->data, raw.str + e->off);
@@ -442,7 +442,7 @@ static void pck_fuzz_check_bytes(
     }
 
     expect(pck.version == 1U || pck.version == 2U);
-    expect_eq(pck.file_size, len);
+    expect_eq(pck.file.size, len);
     if (pck.version == 2U) expect_eq(pck.flags & 1U, 0U);
 
     for (size_t i = 0; i < pck.entries.len; ++i) {

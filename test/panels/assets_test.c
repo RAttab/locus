@@ -724,7 +724,7 @@ static void t_assets_headless_render_and_preview(void)
     for (int i = 0; i < 200; ++i) {
         (void) assets_db_poll(db);
         engine_step();
-        if (assets_db_progress(db).thumbs_total == 0) break;
+        if (assets_db_progress(db).thumbs.total == 0) break;
         assets_test_sleep_ms(2U);
     }
 
@@ -2463,24 +2463,24 @@ static void t_assets_round5_regressions(void)
         require_not_null(cache_clear);
         expect_str_eq(strbuf_cstr(ui_str_buf(&cache_info->str)), "0 B \xc2\xb7 0 files");
         expect(cache_clear->w.disabled);
-        expect_eq(assets_db_progress(db).thumbs_done, 0U);
-        uint32_t gen_before = assets_db_progress(db).thumbs_gen;
+        expect_eq(assets_db_progress(db).thumbs.done, 0U);
+        uint32_t gen_before = assets_db_progress(db).thumbs.gen;
 
         // Enqueue a 2-thumb (<= 8) async batch while libs_modal stays open.
         (void) assets_db_thumb_get(db, f.id_wall, 9U);
         (void) assets_db_thumb_get(db, f.id_table, 9U);
         for (int i = 0; i < 500; ++i) {
-            if (assets_db_progress(db).thumbs_done >= 2U) break;
+            if (assets_db_progress(db).thumbs.done >= 2U) break;
             assets_test_sleep_ms(2U);
         }
-        require(expect_eq(assets_db_progress(db).thumbs_done, 2U));
+        require(expect_eq(assets_db_progress(db).thumbs.done, 2U));
 
-        // Drain the <= 8 batch in one poll so thumbs_done resets back to 0 while thumbs_gen bumps.
+        // Drain the <= 8 batch in one poll so thumbs.done resets back to 0 while thumbs.gen bumps.
         (void) assets_db_poll(db);
         struct assets_progress p = assets_db_progress(db);
-        expect_eq(p.thumbs_done, 0U);
-        expect_eq(p.thumbs_total, 0U);
-        expect_gt(p.thumbs_gen, gen_before);
+        expect_eq(p.thumbs.done, 0U);
+        expect_eq(p.thumbs.total, 0U);
+        expect_gt(p.thumbs.gen, gen_before);
 
         // Next engine_step() must refresh libs_cache_info and enable libs_cache_clear!
         engine_step();

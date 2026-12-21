@@ -123,7 +123,7 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   `files`) under `<cache_dir>/thumbs`, and `assets_db_thumb_cache_clear()` stops
   decode workers, flushes queued/GPU thumbnails (preserving `previews` and
   `canvas` LRUs), and removes all cached WebP shards while preserving
-  `assets.idx`. `assets_db_progress()` also exposes a monotonic `thumbs_gen`
+  `assets.idx`. `assets_db_progress()` also exposes a monotonic `thumbs.gen`
   counter bumped on disk thumbnail writes and cache clears so UI panels can
   refresh cache stats reliably even when small batches complete within one poll.
 - `assets_db_poll()` uploads up to `cache_poll_batch_max` (`8`) ready images per

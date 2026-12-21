@@ -38,9 +38,7 @@ struct tri_ring
     uint32_t off, len;
     double norm_area;
     double abs_area;
-    double max_x;
-    double max_x_y;
-    uint32_t max_x_idx;
+    struct { struct pt pt; uint32_t idx; } max_x;
     struct pt interior;
     struct bbox bounds;
     enum poly_ring_role role;
@@ -531,10 +529,10 @@ static int tri_cmp_hole_desc_x(const void *pa, const void *pb, void *ctx)
     const struct tri_ring *rings = ctx;
     uint32_t a = *(const uint32_t *) pa;
     uint32_t b = *(const uint32_t *) pb;
-    if (rings[a].max_x != rings[b].max_x)
-        return (rings[a].max_x > rings[b].max_x) ? -1 : 1;
-    if (rings[a].max_x_y != rings[b].max_x_y)
-        return (rings[a].max_x_y < rings[b].max_x_y) ? -1 : 1;
+    if (rings[a].max_x.pt.x != rings[b].max_x.pt.x)
+        return (rings[a].max_x.pt.x > rings[b].max_x.pt.x) ? -1 : 1;
+    if (rings[a].max_x.pt.y != rings[b].max_x.pt.y)
+        return (rings[a].max_x.pt.y < rings[b].max_x.pt.y) ? -1 : 1;
     return (a > b) - (a < b);
 }
 
@@ -646,7 +644,7 @@ static void tri_bridge_component_holes(
         uint32_t hole_orig_base = tri_push_mesh_ring(pts, hr, out);
         uint32_t hole_head = tri_build_ring_nodes(
                 pool, pts, hr->off, hr->len, hole_orig_base);
-        uint32_t hole_k = hole_head + hr->max_x_idx;
+        uint32_t hole_k = hole_head + hr->max_x.idx;
         uint32_t m_idx = tri_find_shared_hole_vertex(
                 pool->v, pts, hr, hole_head, outer_head, &hole_k);
 

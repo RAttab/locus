@@ -24,10 +24,9 @@ struct assets_pck
 {
     struct mfile map;     // Owned mmap when opened via assets_pck_open()
     uint32_t version;     // 1 or 2
-    uint32_t godot_major, godot_minor, godot_patch;
+    struct { uint32_t major, minor, patch; } godot;
     uint32_t flags;
-    uint64_t file_base;
-    uint64_t file_size;
+    struct { uint64_t base, size; } file;
     uint32_t skipped;     // Entries skipped due to invalid path, encryption, or OOB range
     arr(struct assets_pck_entry) entries;
 };

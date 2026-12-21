@@ -285,11 +285,11 @@ static void panels_assets_libs_update_progress(struct panels_assets *ax)
     ui_widget_visible(&ax->ui.libs.prog, p.state == assets_scan_running);
 
     if (p.state == assets_scan_running) {
-        if (p.sources_total > 0) {
+        if (p.sources.total > 0) {
             ui_progress_set_indeterminate(&ax->ui.libs.prog, false);
-            ui_progress_set(&ax->ui.libs.prog, (float) p.sources_done / (float) p.sources_total);
+            ui_progress_set(&ax->ui.libs.prog, (float) p.sources.done / (float) p.sources.total);
             strbuf_setf(dst, "Scanning %u/%u (%u assets)\xe2\x80\xa6",
-                    p.sources_done, p.sources_total, p.assets_done);
+                    p.sources.done, p.sources.total, p.assets_done);
         }
         else {
             ui_progress_set_indeterminate(&ax->ui.libs.prog, true);
@@ -324,7 +324,7 @@ static void panels_assets_libs_refresh_cache(struct panels_assets *ax)
     (void) file_fmt_size(dst, st.bytes);
     strbuf_fmt(dst, " \xc2\xb7 %zu file%s", st.files, st.files == 1 ? "" : "s");
     ui_widget_disabled(&ax->ui.libs.cache_clear, st.files == 0 && st.bytes == 0);
-    ax->libs.last.thumbs_gen = assets_db_progress(db).thumbs_gen;
+    ax->libs.last.thumbs_gen = assets_db_progress(db).thumbs.gen;
 }
 
 static void panels_assets_libs_refresh(struct panels_assets *ax)
@@ -429,7 +429,7 @@ static void panels_assets_libs_modal_event(struct ui_modal *m)
     struct assets_db *db = session_assets_db();
     if (panels_assets_poll_db(ax) || assets_db_gen(db) != ax->libs.last.gen)
         panels_assets_libs_refresh(ax);
-    if (assets_db_progress(db).thumbs_gen != ax->libs.last.thumbs_gen)
+    if (assets_db_progress(db).thumbs.gen != ax->libs.last.thumbs_gen)
         panels_assets_libs_refresh_cache(ax);
 
     panels_assets_libs_poll_folder(ax);

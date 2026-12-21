@@ -14,8 +14,7 @@ struct assets_scan_job
     struct assets_scan_ctx ctx;
     struct assets_cfg cfg;
     struct strbuf cache_dir;
-    struct strbuf prev_idx_path;
-    struct strbuf prev_blob;
+    struct { struct strbuf idx_path, blob; } prev;
     struct assets_catalog result;
     bool ok;
 };
@@ -54,8 +53,8 @@ static void assets_scan_job_free(struct assets_scan_job *job)
     worker_free(job->worker);
     assets_cfg_free(&job->cfg);
     strbuf_free(&job->cache_dir);
-    strbuf_free(&job->prev_idx_path);
-    strbuf_free(&job->prev_blob);
+    strbuf_free(&job->prev.idx_path);
+    strbuf_free(&job->prev.blob);
     assets_catalog_free(&job->result);
     mem_free(job);
 }
@@ -83,10 +82,10 @@ static void assets_scan_worker(struct worker *, void *raw)
     struct assets_scan_job *job = raw;
 
     locus_cleanup(assets_catalog_free) struct assets_catalog prev = {0};
-    if (!strbuf_empty(&job->prev_idx_path))
-        (void) assets_idx_open(strbuf_str(&job->prev_idx_path), &prev);
-    else if (!strbuf_empty(&job->prev_blob))
-        (void) assets_idx_open_mem(job->prev_blob.str, job->prev_blob.len, &prev);
+    if (!strbuf_empty(&job->prev.idx_path))
+        (void) assets_idx_open(strbuf_str(&job->prev.idx_path), &prev);
+    else if (!strbuf_empty(&job->prev.blob))
+        (void) assets_idx_open_mem(job->prev.blob.str, job->prev.blob.len, &prev);
 
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
     bool ok = assets_scan_build(&job->cfg, prev.entries.len ? &prev : nullptr, &job->ctx, &b);
@@ -126,8 +125,10 @@ static void assets_record_scan_stats(
 {
     *dst = (struct assets_progress) {
         .state = state,
-        .sources_done = atomic_load_explicit(&ctx->sources_done, memory_order_relaxed),
-        .sources_total = atomic_load_explicit(&ctx->sources_total, memory_order_relaxed),
+        .sources = {
+            .done = atomic_load_explicit(&ctx->sources.done, memory_order_relaxed),
+            .total = atomic_load_explicit(&ctx->sources.total, memory_order_relaxed),
+        },
         .assets_done = atomic_load_explicit(&ctx->assets_done, memory_order_relaxed),
         .packs_error = atomic_load_explicit(&ctx->packs_error, memory_order_relaxed),
     };
@@ -163,10 +164,7 @@ struct assets_db *assets_db_alloc(struct assets_db_opts opts)
     }
 
     assets_catalog_apply_cfg(&db->catalog, &db->cfg);
-    assets_cache_init(
-            &db->cache, strbuf_str(&db->cache_dir),
-            opts.gpu_thumb_cap, opts.gpu_preview_cap,
-            opts.gpu_canvas_cap, opts.gpu_canvas_bytes);
+    assets_cache_init(&db->cache, strbuf_str(&db->cache_dir), &opts);
     return db;
 }
 
@@ -234,9 +232,9 @@ void assets_db_scan_async(struct assets_db *db)
 
     if (db->catalog.entries.len > 0) {
         if (!mfile_is_nil(db->catalog.map) && !strbuf_empty(&db->cache_dir))
-            path_join(&job->prev_idx_path, strbuf_str(&db->cache_dir), str_lit("assets.idx"));
+            path_join(&job->prev.idx_path, strbuf_str(&db->cache_dir), str_lit("assets.idx"));
         else if (!strbuf_empty(&db->catalog.owned))
-            job->prev_blob = strbuf_clone(&db->catalog.owned);
+            job->prev.blob = strbuf_clone(&db->catalog.owned);
     }
 
     db->scan = job;
@@ -275,7 +273,7 @@ struct assets_progress assets_db_progress(const struct assets_db *db)
     if (db->scan) assets_record_scan_stats(&p, &db->scan->ctx, assets_scan_running);
     else p = db->last_scan;
 
-    assets_cache_progress(&db->cache, &p.thumbs_done, &p.thumbs_total, &p.thumbs_gen);
+    assets_cache_progress(&db->cache, &p);
     return p;
 }
 
@@ -290,8 +288,7 @@ static struct cache_src assets_db_cache_src(
     return (struct cache_src) {
         .id = id,
         .disk_path = assets_catalog_str(&db->catalog, e->disk_path),
-        .pck_off = e->pck_off,
-        .pck_size = e->pck_size,
+        .pck = { .off = e->pck_off, .size = e->pck_size },
         .kind = e->kind,
         .flags = e->flags,
         .w = e->w,
@@ -333,7 +330,7 @@ struct assets_tex assets_db_tex_get(struct assets_db *db, asset_id id)
     if (tex.tex) return tex;
 
     struct assets_tex thumb = {0};
-    if (cache_lru_get(&db->cache.thumbs, id, &thumb)) {
+    if (cache_lru_get(&db->cache.lru.thumbs, id, &thumb)) {
         thumb.pending = tex.pending;
         return thumb;
     }
@@ -358,7 +355,7 @@ bool assets_db_decode_thumb_sync(
     bool saved = false;
     bool ok = assets_cache_decode_thumb_sync(
             strbuf_str(&db->cache_dir), &src, out, &saved);
-    if (saved) atomic_fetch_add_explicit(&db->cache.thumbs_gen, 1U, memory_order_relaxed);
+    if (saved) atomic_fetch_add_explicit(&db->cache.thumbs.gen, 1U, memory_order_relaxed);
     return ok;
 }
 

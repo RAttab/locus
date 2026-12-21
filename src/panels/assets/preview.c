@@ -148,9 +148,9 @@ static void panels_assets_preview_format_meta(
     strbuf_setf(&m->line.dim, "%.*s \xc2\xb7 %u \xc3\x97 %u px",
             str_fmt(kind_lbl), info->w, info->h);
 
-    struct str pack = info->pack_name.len ? info->pack_name : info->pack_id;
-    if (info->pack_author.len)
-        strbuf_setf(&m->line.pack, "%.*s \xc2\xb7 %.*s", str_fmt(pack), str_fmt(info->pack_author));
+    struct str pack = info->pack.name.len ? info->pack.name : info->pack.id;
+    if (info->pack.author.len)
+        strbuf_setf(&m->line.pack, "%.*s \xc2\xb7 %.*s", str_fmt(pack), str_fmt(info->pack.author));
     else
         strbuf_set(&m->line.pack, pack);
 

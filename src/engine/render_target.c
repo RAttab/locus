@@ -494,7 +494,7 @@ void render_target_blur(
     GLuint prog = shader_get(shader_blur)->id;
     struct render_blur_locs locs = render_blur_query_locs(prog);
     glUseProgram(prog);
-    glBindVertexArray(render.gl.quad_vao);
+    glBindVertexArray(render.gl.quad.vao);
 
     if (radius_px <= 0.0f) {
         render_blur_pass(&locs, dst, src->resolve.tex, 0.0f, 0.0f, 0.0f);

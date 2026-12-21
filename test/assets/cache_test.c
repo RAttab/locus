@@ -146,8 +146,8 @@ static void t_cache_db_lifecycle_and_persist(void)
     struct assets_info info = {0};
     require(assets_db_info(db, wall_id, &info));
     expect(str_eq(info.name, str_lit("stone_wall")));
-    expect(str_eq(info.pack_id, str_lit("core_pck")));
-    expect(str_eq(info.pack_author, str_lit("Mapper")));
+    expect(str_eq(info.pack.id, str_lit("core_pck")));
+    expect(str_eq(info.pack.author, str_lit("Mapper")));
     expect_eq(info.w, 16U);
     expect_eq(info.h, 16U);
     expect(info.color_override.enabled);
@@ -389,8 +389,7 @@ static void t_cache_async_scan_preview_and_lru(void)
     struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .cache_dir = strbuf_str(&cache_dir),
         .no_default_root = true,
-        .gpu_thumb_cap = 2,
-        .gpu_preview_cap = 2,
+        .gpu = { .thumb_cap = 2, .preview_cap = 2 },
     });
     require_not_null(db);
     require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));
@@ -450,18 +449,18 @@ static void t_cache_async_scan_preview_and_lru(void)
     t1 = cache_wait_tex(db, ids[1], false, 1U);
     expect(!t1.pending);
     struct assets_progress p = assets_db_progress(db);
-    expect_eq(p.thumbs_done, 0U);
-    expect_eq(p.thumbs_total, 0U);
+    expect_eq(p.thumbs.done, 0U);
+    expect_eq(p.thumbs.total, 0U);
 
     // Viewport generation change drops stale jobs and resets progress counter.
     // LRU currently holds [ids[1], ids[0]], so ids[2] and ids[3] are misses.
     (void) assets_db_thumb_get(db, ids[2], 10U);
     (void) assets_db_thumb_get(db, ids[3], 10U);
-    expect_eq(assets_db_progress(db).thumbs_total, 2U);
+    expect_eq(assets_db_progress(db).thumbs.total, 2U);
     (void) assets_db_thumb_get(db, ids[1], 11U);
-    expect_eq(assets_db_progress(db).thumbs_total, 0U); // ids[1] is cached, stale vgen 10 purged
+    expect_eq(assets_db_progress(db).thumbs.total, 0U); // ids[1] is cached, stale vgen 10 purged
     (void) assets_db_thumb_get(db, ids[2], 11U);
-    expect_eq(assets_db_progress(db).thumbs_total, 1U);
+    expect_eq(assets_db_progress(db).thumbs.total, 1U);
     expect(!cache_wait_tex(db, ids[2], false, 11U).pending);
     expect(assets_db_thumb_get(db, ids[3], 11U).pending); // ids[3] from vgen 10 was dropped
 
@@ -498,7 +497,7 @@ static void t_cache_headless_gl_eviction(void)
 
     struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .no_default_root = true,
-        .gpu_thumb_cap = 2,
+        .gpu = { .thumb_cap = 2 },
     });
     require_not_null(db);
     require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));
@@ -574,7 +573,7 @@ static void t_cache_failed_decode_no_spin_and_rescan_reset(void)
     t = assets_db_thumb_get(db, bad_id, 2U);
     expect(!t.pending);
     expect_eq(t.tex, 0U);
-    expect_eq(assets_db_progress(db).thumbs_total, 0U);
+    expect_eq(assets_db_progress(db).thumbs.total, 0U);
 
     // Preview & canvas decodes likewise settle to failed and do not re-enqueue.
     struct assets_tex p = assets_db_preview_get(db, bad_id);
@@ -779,7 +778,7 @@ static void t_cache_viewport_gen_progress_stress(void)
         for (size_t i = 0; i < n_imgs; ++i)
             (void) assets_db_thumb_get(db, ids[i], vgen);
         struct assets_progress pr = assets_db_progress(db);
-        expect_le(pr.thumbs_done, pr.thumbs_total);
+        expect_le(pr.thumbs.done, pr.thumbs.total);
         (void) assets_db_poll(db);
     }
 
@@ -787,20 +786,20 @@ static void t_cache_viewport_gen_progress_stress(void)
     for (int iter = 0; iter < 1000; ++iter) {
         (void) assets_db_poll(db);
         struct assets_progress pr = assets_db_progress(db);
-        expect_le(pr.thumbs_done, pr.thumbs_total);
+        expect_le(pr.thumbs.done, pr.thumbs.total);
         bool all_ready = true;
         for (size_t i = 0; i < n_imgs; ++i) {
             struct assets_tex t = assets_db_thumb_get(db, ids[i], 6U);
             if (!t.tex) all_ready = false;
         }
-        if (all_ready && pr.thumbs_total == 0U && pr.thumbs_done == 0U) break;
+        if (all_ready && pr.thumbs.total == 0U && pr.thumbs.done == 0U) break;
         struct timespec ts = { .tv_nsec = 2000000L };
         nanosleep(&ts, nullptr);
     }
 
     struct assets_progress fin = assets_db_progress(db);
-    expect_eq(fin.thumbs_done, 0U);
-    expect_eq(fin.thumbs_total, 0U);
+    expect_eq(fin.thumbs.done, 0U);
+    expect_eq(fin.thumbs.total, 0U);
     expect_ne(assets_db_thumb_get(db, ids[0], 0U).tex, 0U);
 
     assets_db_free(db);
@@ -836,9 +835,7 @@ static void t_cache_canvas_tex_and_fallback(void)
     struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .cache_dir = strbuf_str(&cache_dir),
         .no_default_root = true,
-        .gpu_thumb_cap = 1,
-        .gpu_preview_cap = 1,
-        .gpu_canvas_cap = 3,
+        .gpu = { .thumb_cap = 1, .preview_cap = 1, .canvas_cap = 3 },
     });
     require_not_null(db);
     require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_wall));
@@ -860,9 +857,9 @@ static void t_cache_canvas_tex_and_fallback(void)
     // Secondary UI callers passing viewport_gen == 0 must NOT reset main_viewport_gen
     // (currently 5) or cancel in-flight main-browser thumb jobs.
     (void) assets_db_thumb_get(db, ids[1], 5U);
-    expect_eq(assets_db_progress(db).thumbs_total, 1U);
+    expect_eq(assets_db_progress(db).thumbs.total, 1U);
     (void) assets_db_thumb_get(db, ids[2], 0U);
-    expect_eq(assets_db_progress(db).thumbs_total, 1U);
+    expect_eq(assets_db_progress(db).thumbs.total, 1U);
     struct assets_tex th1 = cache_wait_tex(db, ids[1], false, 5U);
     expect(!th1.pending && th1.tex == 1U);
     struct assets_tex th2 = cache_wait_tex(db, ids[2], false, 0U);
@@ -876,7 +873,7 @@ static void t_cache_canvas_tex_and_fallback(void)
     expect_eq(c0.tex, 1U);
     expect_eq(c0.w, 512U);
     expect_eq(c0.h, 32U);
-    expect_eq(assets_db_progress(db).thumbs_total, 0U); // Must not disturb viewport_gen
+    expect_eq(assets_db_progress(db).thumbs.total, 0U); // Must not disturb viewport_gen
 
     // If canvas decode fails while a cached thumb exists, assets_db_tex_get settles
     // to !pending and continues returning the cached thumb without re-enqueuing.
@@ -939,8 +936,10 @@ static void t_cache_canvas_budget_eviction(void)
     engine_test_init(make_rect(0, 0, 128, 128));
     struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .no_default_root = true,
-        .gpu_canvas_cap = 16,
-        .gpu_canvas_bytes = 50000U, // Fits 2x 21845 = 43690, evicts on 3rd (65535).
+        .gpu = {
+            .canvas_cap = 16,
+            .canvas_bytes = 50000U, // Fits 2x 21845 = 43690, evicts on 3rd (65535).
+        },
     });
     require_not_null(db);
     require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_floor));
@@ -1038,7 +1037,7 @@ static void t_cache_canvas_headless_gl_wrap(void)
 
     struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .no_default_root = true,
-        .gpu_canvas_bytes = 200000U,
+        .gpu = { .canvas_bytes = 200000U },
     });
     require_not_null(db);
     require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));

@@ -194,8 +194,8 @@ static void t_scan_packs_and_links(void)
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
     require(assets_scan_build(&cfg, nullptr, &sctx, &b));
     expect_eq(sctx.packs_error, 1U);
-    expect_eq(sctx.sources_done, 3U);
-    expect_eq(sctx.sources_total, 3U);
+    expect_eq(sctx.sources.done, 3U);
+    expect_eq(sctx.sources.total, 3U);
 
     locus_cleanup(strbuf_free) struct strbuf blob = {0};
     require(assets_idx_encode(&b, &blob));

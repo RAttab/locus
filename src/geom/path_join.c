@@ -203,7 +203,7 @@ struct path_join_base
 {
     uint32_t p, o1, o2;
     float u_a, u_b;
-    float out_v, out_edge;
+    struct { float v, edge; } out;
 };
 
 static struct path_join_base path_join_emit_base(
@@ -216,11 +216,11 @@ static struct path_join_base path_join_emit_base(
         .u_b = (float) (d->u_base + d->du),
     };
     float u_mid = (float) (d->u_base + 0.5 * d->du);
-    path_rail_attrs(d->out.left, &b.out_v, &b.out_edge);
+    path_rail_attrs(d->out.left, &b.out.v, &b.out.edge);
 
     b.p = path_emit_vert_col(ctx, d->p, u_mid, ctx->center.v, ctx->center.edge, d->col);
-    b.o1 = path_emit_vert_col(ctx, d->out.p1, b.u_a, b.out_v, b.out_edge, d->col);
-    b.o2 = path_emit_vert_col(ctx, d->out.p2, b.u_b, b.out_v, b.out_edge, d->col);
+    b.o1 = path_emit_vert_col(ctx, d->out.p1, b.u_a, b.out.v, b.out.edge, d->col);
+    b.o2 = path_emit_vert_col(ctx, d->out.p2, b.u_b, b.out.v, b.out.edge, d->col);
 
     if (!d->in.clamped && d->in.off != 0.0 && !pt_eq(d->in.p, d->p))
         path_join_emit_inner_wedges(ctx, prev, next, d, b.o1, b.o2);
@@ -252,7 +252,7 @@ static void path_extrude_round_join(
     struct path_join_base b = path_join_emit_base(ctx, prev, next, d);
     path_emit_arc_fan(
             ctx, d->p, r_arc, a0, delta, steps, d->out.left,
-            b.u_a, b.u_b, b.out_v, b.out_edge, d->col, b.p, b.o1, b.o2);
+            b.u_a, b.u_b, b.out.v, b.out.edge, d->col, b.p, b.o1, b.o2);
 }
 
 static void path_seg_set_inner(

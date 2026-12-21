@@ -342,8 +342,8 @@ static void panels_assets_sync_tags(struct panels_assets *ax)
     }
 
     const struct assets_cfg *cfg = assets_db_cfg(db);
-    for (size_t i = 0; i < cfg->user_tags.len; ++i) {
-        const struct assets_user_tag_cfg *u = &cfg->user_tags.v[i];
+    for (size_t i = 0; i < cfg->user_tags.list.len; ++i) {
+        const struct assets_user_tag_cfg *u = &cfg->user_tags.list.v[i];
         for (size_t k = 0; k < u->tags.len; ++k) {
             struct str t = strbuf_str(&u->tags.v[k]);
             if (t.len) arr_push(&raw, t);
@@ -639,9 +639,9 @@ static void panels_assets_filter_restore(
     ui_input_set_end_str(&ui->search, strbuf_str(&cfg->search));
     strbuf_set(&sec->search_last, strbuf_str(&ui->search.buf));
 
-    sec->only.fav = cfg->fav_only;
-    sec->only.selected = cfg->selected_only;
-    sec->only.relevant = cfg->relevant_only;
+    sec->only.fav = cfg->only.fav;
+    sec->only.selected = cfg->only.selected;
+    sec->only.relevant = cfg->only.relevant;
     sec->list_filtered = !strbuf_empty(&sec->search_last)
         || sec->only.fav || sec->only.selected || sec->only.relevant;
     ui_button_set_checked(&ui->fav, sec->only.fav);
@@ -662,9 +662,11 @@ static void panels_assets_filter_capture(
     *out = (struct assets_filter_sec_cfg) {
         .open = ui_section_open(&ui->sec),
         .list_h = (sec->list_h != panels_assets_filter_list_h) ? sec->list_h : 0,
-        .fav_only = sec->only.fav,
-        .selected_only = sec->only.selected,
-        .relevant_only = sec->only.relevant,
+        .only = {
+            .fav = sec->only.fav,
+            .selected = sec->only.selected,
+            .relevant = sec->only.relevant,
+        },
         .search = strbuf_clone(&ui->search.buf),
     };
     strbuf_arr_copy(&out->active, &sec->active);

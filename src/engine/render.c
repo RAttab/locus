@@ -113,11 +113,17 @@ static struct
 {
     struct
     {
-        GLuint quad_vao, quad_ssbo;
-        size_t quad_cap;
+        struct
+        {
+            GLuint vao, ssbo;
+            size_t cap;
+        } quad;
 
-        GLuint mesh_vao, mesh_vbo, mesh_ebo;
-        size_t mesh_vbo_cap, mesh_ebo_cap;
+        struct
+        {
+            GLuint vao;
+            struct { GLuint id; size_t cap; } vbo, ebo;
+        } mesh;
 
         struct render_blur_locs blur;
     } gl;
@@ -448,37 +454,37 @@ static bool render_pass_upload(
 
     if (total_quads) {
         render_orphan_reserve(
-                render.gl.quad_ssbo, &render.gl.quad_cap,
+                render.gl.quad.ssbo, &render.gl.quad.cap,
                 total_quads * sizeof(struct gpu_quad));
         for (render_layer l = 0; l < pass->layers.max; ++l) {
             const struct render_layer_buf *buf = &pass->buf[l];
             if (!buf->quads.len) continue;
             glNamedBufferSubData(
-                    render.gl.quad_ssbo,
+                    render.gl.quad.ssbo,
                     (GLintptr) ((size_t) base_quad[l] * sizeof(struct gpu_quad)),
                     (GLsizeiptr) (buf->quads.len * sizeof(struct gpu_quad)),
                     buf->quads.v);
         }
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, render.gl.quad_ssbo);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, render.gl.quad.ssbo);
     }
 
     if (total_verts && total_elems) {
         render_orphan_reserve(
-                render.gl.mesh_vbo, &render.gl.mesh_vbo_cap,
+                render.gl.mesh.vbo.id, &render.gl.mesh.vbo.cap,
                 total_verts * sizeof(struct gpu_mesh_vert));
         render_orphan_reserve(
-                render.gl.mesh_ebo, &render.gl.mesh_ebo_cap,
+                render.gl.mesh.ebo.id, &render.gl.mesh.ebo.cap,
                 total_elems * sizeof(uint32_t));
         for (render_layer l = 0; l < pass->layers.max; ++l) {
             const struct render_layer_buf *buf = &pass->buf[l];
             if (!buf->verts.len || !buf->elems.len) continue;
             glNamedBufferSubData(
-                    render.gl.mesh_vbo,
+                    render.gl.mesh.vbo.id,
                     (GLintptr) ((size_t) base_vert[l] * sizeof(struct gpu_mesh_vert)),
                     (GLsizeiptr) (buf->verts.len * sizeof(struct gpu_mesh_vert)),
                     buf->verts.v);
             glNamedBufferSubData(
-                    render.gl.mesh_ebo,
+                    render.gl.mesh.ebo.id,
                     (GLintptr) ((size_t) base_elem[l] * sizeof(uint32_t)),
                     (GLsizeiptr) (buf->elems.len * sizeof(uint32_t)),
                     buf->elems.v);
@@ -545,8 +551,8 @@ static void render_flush_state(struct render_flush_state *st, const struct rende
         }
 
         GLuint vao = cmd->kind == render_cmd_mesh
-            ? render.gl.mesh_vao
-            : render.gl.quad_vao;
+            ? render.gl.mesh.vao
+            : render.gl.quad.vao;
         if (vao != st->vao) {
             glBindVertexArray(vao);
             st->vao = vao;
@@ -647,46 +653,46 @@ static void render_init(void)
     glBlendEquation(GL_FUNC_ADD);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 
-    glCreateVertexArrays(1, &render.gl.quad_vao);
-    glCreateBuffers(1, &render.gl.quad_ssbo);
+    glCreateVertexArrays(1, &render.gl.quad.vao);
+    glCreateBuffers(1, &render.gl.quad.ssbo);
 
-    glCreateVertexArrays(1, &render.gl.mesh_vao);
-    glCreateBuffers(1, &render.gl.mesh_vbo);
-    glCreateBuffers(1, &render.gl.mesh_ebo);
+    glCreateVertexArrays(1, &render.gl.mesh.vao);
+    glCreateBuffers(1, &render.gl.mesh.vbo.id);
+    glCreateBuffers(1, &render.gl.mesh.ebo.id);
 
     glVertexArrayVertexBuffer(
-            render.gl.mesh_vao, 0, render.gl.mesh_vbo, 0, sizeof(struct gpu_mesh_vert));
-    glVertexArrayElementBuffer(render.gl.mesh_vao, render.gl.mesh_ebo);
+            render.gl.mesh.vao, 0, render.gl.mesh.vbo.id, 0, sizeof(struct gpu_mesh_vert));
+    glVertexArrayElementBuffer(render.gl.mesh.vao, render.gl.mesh.ebo.id);
 
     glVertexArrayAttribFormat(
-            render.gl.mesh_vao, 0, 2, GL_FLOAT, GL_FALSE,
+            render.gl.mesh.vao, 0, 2, GL_FLOAT, GL_FALSE,
             offsetof(struct gpu_mesh_vert, pos));
-    glVertexArrayAttribBinding(render.gl.mesh_vao, 0, 0);
-    glEnableVertexArrayAttrib(render.gl.mesh_vao, 0);
+    glVertexArrayAttribBinding(render.gl.mesh.vao, 0, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh.vao, 0);
 
     glVertexArrayAttribFormat(
-            render.gl.mesh_vao, 1, 2, GL_FLOAT, GL_FALSE,
+            render.gl.mesh.vao, 1, 2, GL_FLOAT, GL_FALSE,
             offsetof(struct gpu_mesh_vert, uv));
-    glVertexArrayAttribBinding(render.gl.mesh_vao, 1, 0);
-    glEnableVertexArrayAttrib(render.gl.mesh_vao, 1);
+    glVertexArrayAttribBinding(render.gl.mesh.vao, 1, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh.vao, 1);
 
     glVertexArrayAttribFormat(
-            render.gl.mesh_vao, 2, 1, GL_FLOAT, GL_FALSE,
+            render.gl.mesh.vao, 2, 1, GL_FLOAT, GL_FALSE,
             offsetof(struct gpu_mesh_vert, edge));
-    glVertexArrayAttribBinding(render.gl.mesh_vao, 2, 0);
-    glEnableVertexArrayAttrib(render.gl.mesh_vao, 2);
+    glVertexArrayAttribBinding(render.gl.mesh.vao, 2, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh.vao, 2);
 
     glVertexArrayAttribIFormat(
-            render.gl.mesh_vao, 3, 1, GL_UNSIGNED_INT,
+            render.gl.mesh.vao, 3, 1, GL_UNSIGNED_INT,
             offsetof(struct gpu_mesh_vert, rgba));
-    glVertexArrayAttribBinding(render.gl.mesh_vao, 3, 0);
-    glEnableVertexArrayAttrib(render.gl.mesh_vao, 3);
+    glVertexArrayAttribBinding(render.gl.mesh.vao, 3, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh.vao, 3);
 
     glVertexArrayAttribFormat(
-            render.gl.mesh_vao, 4, 1, GL_FLOAT, GL_FALSE,
+            render.gl.mesh.vao, 4, 1, GL_FLOAT, GL_FALSE,
             offsetof(struct gpu_mesh_vert, q));
-    glVertexArrayAttribBinding(render.gl.mesh_vao, 4, 0);
-    glEnableVertexArrayAttrib(render.gl.mesh_vao, 4);
+    glVertexArrayAttribBinding(render.gl.mesh.vao, 4, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh.vao, 4);
 }
 
 static void render_close(void)
@@ -702,11 +708,11 @@ static void render_close(void)
     }
 
     if (engine_has_gl()) {
-        if (render.gl.quad_vao) glDeleteVertexArrays(1, &render.gl.quad_vao);
-        if (render.gl.quad_ssbo) glDeleteBuffers(1, &render.gl.quad_ssbo);
-        if (render.gl.mesh_vao) glDeleteVertexArrays(1, &render.gl.mesh_vao);
-        if (render.gl.mesh_vbo) glDeleteBuffers(1, &render.gl.mesh_vbo);
-        if (render.gl.mesh_ebo) glDeleteBuffers(1, &render.gl.mesh_ebo);
+        if (render.gl.quad.vao) glDeleteVertexArrays(1, &render.gl.quad.vao);
+        if (render.gl.quad.ssbo) glDeleteBuffers(1, &render.gl.quad.ssbo);
+        if (render.gl.mesh.vao) glDeleteVertexArrays(1, &render.gl.mesh.vao);
+        if (render.gl.mesh.vbo.id) glDeleteBuffers(1, &render.gl.mesh.vbo.id);
+        if (render.gl.mesh.ebo.id) glDeleteBuffers(1, &render.gl.mesh.ebo.id);
     }
 
     mesh_free(&render.scratch);

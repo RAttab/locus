@@ -104,8 +104,7 @@ static void t_light_ambient_and_tonemap(void)
     require_not_null(rl);
 
     render_light_set_env(rl, (struct render_light_env) {
-        .ambient_out = rgba_white(),
-        .ambient_intensity = 1.0f,
+        .ambient = { .out = rgba_white(), .intensity = 1.0f },
     });
 
     locus_cleanup(image_free) struct image exact_img = light_solve_and_read(
@@ -135,7 +134,7 @@ static void t_light_ambient_and_tonemap(void)
 
     // 4. Overlapping HDR orange torches preserve hue ratio without channel clipping.
     render_light_set_env(rl, (struct render_light_env) {
-        .ambient_out = rgba_black(),
+        .ambient = { .out = rgba_black() },
     });
     struct render_light_src torch = {
         .pos = make_pt(64.0, 64.0),
@@ -169,7 +168,7 @@ static void t_light_ambient_and_tonemap(void)
     render_target_end();
 
     render_light_srcs_clear(rl);
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_white() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_white() } });
     render_light_solve(rl);
     locus_cleanup(image_free) struct image semi_img = light_composite_read(
             vp, rl, semi_alb, rgba_nil(),
@@ -199,7 +198,7 @@ static void t_light_point_and_spotlight_falloff(void)
     });
     require_not_null(rl);
 
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
 
     // Dual-zone point light at (64, 64): bright core 25 (white->blue), outer halo 55.
     render_light_add(rl, (struct render_light_src) {
@@ -278,7 +277,7 @@ static void t_light_walls_penumbra_corner_height_glass_bleed(void)
     });
     require_not_null(rl);
 
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
 
     // Quadrant 1 (top-left, x in [0,128)): L at (36, 64), radius=60, L-corner at (64, 64).
     render_light_add(rl, (struct render_light_src) {
@@ -429,7 +428,7 @@ static void t_light_objects_height_clearance_and_overscan(void)
     });
     require_not_null(rl);
 
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
 
     // 1. Asymmetric sprite (opaque in TOP half only) tests Y-down alignment in obj_tex.
     uint32_t top_sprite = light_make_alpha_sprite(16, 16, make_rect(2, 1, 12, 6));
@@ -489,12 +488,14 @@ static void t_light_objects_height_clearance_and_overscan(void)
     poly_add_rect(&off_p, -18.0, 200.0, 14.0, 24.0, poly_ring_outer);
     render_light_obj_poly(rl, &off_p, 10.0f, 1.0f);
     render_light_set_env(rl, (struct render_light_env) {
-        .ambient_out = rgba_black(),
-        .has_sun = true,
-        .sun_color = rgba_white(),
-        .sun_intensity = 1.0f,
-        .sun_azimuth = 0.0f, // Sunlight travels +X -> shadow cast to +X
-        .sun_elevation = 0.45f,
+        .ambient = { .out = rgba_black() },
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.0f,
+            .azimuth = 0.0f, // Sunlight travels +X -> shadow cast to +X
+            .elevation = 0.45f,
+        },
     });
 
     locus_cleanup(image_free) struct image sun_img = light_solve_and_read(
@@ -514,7 +515,7 @@ static void t_light_objects_height_clearance_and_overscan(void)
     });
     render_light_objs_clear(rl);
     render_light_srcs_clear(rl);
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
 
     locus_cleanup(poly_free) struct poly far_p = {0};
     poly_add_rect(&far_p, 80.0, 120.0, 8.0, 16.0, poly_ring_outer);
@@ -573,16 +574,22 @@ static void t_light_sun_roof_mask_and_ao(void)
     require_not_null(rl);
 
     render_light_set_env(rl, (struct render_light_env) {
-        .ambient_out = make_rgba(120, 140, 180, 255),
-        .ambient_in = make_rgba(40, 40, 60, 255),
+        .ambient = {
+            .out = make_rgba(120, 140, 180, 255),
+            .in = make_rgba(40, 40, 60, 255),
+        },
         .roof_mask = roof,
-        .has_sun = true,
-        .sun_color = make_rgba(220, 200, 160, 255),
-        .sun_intensity = 0.8f,
-        .sun_azimuth = 0.0f,
-        .sun_elevation = 0.78f,
-        .ao_radius = 16.0f,
-        .ao_strength = 0.6f,
+        .sun = {
+            .on = true,
+            .color = make_rgba(220, 200, 160, 255),
+            .intensity = 0.8f,
+            .azimuth = 0.0f,
+            .elevation = 0.78f,
+        },
+        .ao = {
+            .radius = 16.0f,
+            .strength = 0.6f,
+        },
     });
 
     // Wall in outdoors at x=96 and tall prop indoors at (32, 64) to test contact AO.
@@ -646,7 +653,9 @@ static void t_light_caching_resize_scale_and_edge_inputs(void)
         .center = make_rgba(40, 120, 220, 255),
     };
 
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = make_rgba(20, 20, 20, 255) });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = make_rgba(20, 20, 20, 255) },
+    });
     render_light_wall(rl, (struct render_light_wall) {
         .a = make_pt(56.0, 32.0), .b = make_pt(56.0, 96.0),
     });
@@ -683,8 +692,8 @@ static void t_light_caching_resize_scale_and_edge_inputs(void)
 
     // 2. Half-scale quality + resize + large 2^31 world coordinates.
     render_light_set_quality(rl, (struct render_light_opts) { .scale = 0.5f, .disable_contact_ao = true });
-    expect_eq(rl->light_vp.w, 64);
-    expect_eq(rl->light_vp.h, 64);
+    expect_eq(rl->vp.light.w, 64);
+    expect_eq(rl->vp.light.h, 64);
     locus_cleanup(image_free) struct image half_img = light_solve_and_read(
             vp, rl, albedo, (struct render_light_composite_opts) {0});
     expect_gt(image_at(&half_img, 32, 64)->r, 150);
@@ -693,7 +702,7 @@ static void t_light_caching_resize_scale_and_edge_inputs(void)
     unit big_y = 1LL << 30;
     render_light_clear(rl);
     render_light_resize(rl, vp, make_rect(big_x, big_y, 128, 128));
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
     render_light_add(rl, (struct render_light_src) {
         .pos = make_pt((double) big_x + 64.0, (double) big_y + 64.0),
         .z = 8.0f, .radius = 40.0f, .center = rgba_white(),
@@ -785,12 +794,14 @@ static void t_light_regression_guards_and_hdr_overflow(void)
 
     // 1. Overhead sun (sun_elevation = pi/2) must stay positive (no inverted full-map shadow).
     render_light_set_env(rl, (struct render_light_env) {
-        .ambient_out = rgba_black(),
-        .has_sun = true,
-        .sun_color = rgba_white(),
-        .sun_intensity = 1.0f,
-        .sun_azimuth = 0.0f,
-        .sun_elevation = f32_pi * 0.5f,
+        .ambient = { .out = rgba_black() },
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.0f,
+            .azimuth = 0.0f,
+            .elevation = f32_pi * 0.5f,
+        },
     });
     render_light_wall(rl, (struct render_light_wall) {
         .a = make_pt(40.0, 20.0), .b = make_pt(40.0, 108.0), .height = 8.0f,
@@ -807,7 +818,7 @@ static void t_light_regression_guards_and_hdr_overflow(void)
 
     // 2. wall.bleed >= d must not extrapolate bogus shadows from behind the light.
     render_light_clear(rl);
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
     render_light_add(rl, (struct render_light_src) {
         .pos = make_pt(64.0, 64.0), .z = 10.0f, .radius = 80.0f, .center = rgba_white(),
     });
@@ -851,13 +862,13 @@ static void t_light_regression_guards_and_hdr_overflow(void)
         .pos = make_pt(-100.0, 64.0), .radius = 40.0f, .center = rgba_white(),
     });
     render_light_solve(rl);
-    expect_eq(rl->gpu_static_cnt, 0U);
+    expect_eq(rl->gpu.static_cnt, 0U);
 
     render_light_add(rl, (struct render_light_src) {
         .pos = make_pt(-20.0, 64.0), .radius = 40.0f, .center = rgba_white(),
     });
     render_light_solve(rl);
-    expect_eq(rl->gpu_static_cnt, 1U);
+    expect_eq(rl->gpu.static_cnt, 1U);
 
     render_light_free(rl);
     render_target_free(albedo);
@@ -882,7 +893,7 @@ static void t_light_long_range_march_and_resize_and_quality(void)
     });
     require_not_null(rl);
 
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
     locus_cleanup(poly_free) struct poly pillar = {0};
     poly_add_rect(&pillar, 80.0, 120.0, 8.0, 16.0, poly_ring_outer);
     render_light_obj_poly(rl, &pillar, 10.0f, 1.0f);
@@ -910,10 +921,10 @@ static void t_light_long_range_march_and_resize_and_quality(void)
         }),
     };
     light_gl_compute_dims(&dim_probe);
-    expect_gt(dim_probe.light_vp.w, 0);
-    expect_le(dim_probe.light_vp.w, INT32_MAX);
-    expect_gt(dim_probe.height_vp.w, 0);
-    expect_le(dim_probe.height_vp.w, INT32_MAX);
+    expect_gt(dim_probe.vp.light.w, 0);
+    expect_le(dim_probe.vp.light.w, INT32_MAX);
+    expect_gt(dim_probe.vp.height.w, 0);
+    expect_le(dim_probe.vp.height.w, INT32_MAX);
     expect(f64_all_finite(dim_probe.pad_rect.x, dim_probe.pad_rect.y,
                           dim_probe.pad_rect.w, dim_probe.pad_rect.h));
 
@@ -931,10 +942,10 @@ static void t_light_long_range_march_and_resize_and_quality(void)
     require_not_null(rl);
 
     render_light_resize(rl, new_vp, make_rect(0, 0, 256, 160));
-    expect_eq(rl->light_vp.w, 256);
-    expect_eq(rl->light_vp.h, 160);
+    expect_eq(rl->vp.light.w, 256);
+    expect_eq(rl->vp.light.h, 160);
 
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
     locus_cleanup(poly_free) struct poly box = {0};
     poly_add_rect(&box, 80.0, 64.0, 16.0, 32.0, poly_ring_outer);
     render_light_obj_poly(rl, &box, 10.0f, 1.0f);
@@ -995,7 +1006,7 @@ static void t_light_obj_tex_transforms_alpha_cut_and_opacity(void)
     uint32_t left_spr = light_make_alpha_fringe_sprite(16, 16, make_rect(0, 0, 7, 16), 25);
 
     // 1. angle = +pi/2 rotates top opaque half -> right side; alpha=25 half -> left side (discarded).
-    render_light_set_env(rl, (struct render_light_env) { .ambient_out = rgba_black() });
+    render_light_set_env(rl, (struct render_light_env) { .ambient = { .out = rgba_black() } });
     render_light_obj_tex(rl, top_spr, make_rect(48, 48, 16, 16), (struct render_tex_opts) {
         .angle = f32_pi * 0.5f,
     }, 10.0f, 1.0f);
@@ -1075,21 +1086,20 @@ static void t_light_non_gl_stub(void)
     });
     require_not_null(rl);
     expect_ne(render_light_tex(rl), 0U);
-    expect_eq(rl->light_vp.w, 128);
-    expect_eq(rl->light_vp.h, 128);
+    expect_eq(rl->vp.light.w, 128);
+    expect_eq(rl->vp.light.h, 128);
 
     render_light_resize(rl, make_dim(256, 128), make_rect(0, 0, 64, 32));
-    expect_eq(rl->light_vp.w, 256);
-    expect_eq(rl->light_vp.h, 128);
+    expect_eq(rl->vp.light.w, 256);
+    expect_eq(rl->vp.light.h, 128);
 
     render_light_set_quality(rl, (struct render_light_opts) { .scale = 0.5f });
-    expect_eq(rl->light_vp.w, 128);
-    expect_eq(rl->light_vp.h, 64);
+    expect_eq(rl->vp.light.w, 128);
+    expect_eq(rl->vp.light.h, 64);
 
     render_light_set_env(rl, (struct render_light_env) {
-        .ambient_out = rgba_white(),
-        .has_sun = true,
-        .sun_color = rgba_white(),
+        .ambient = { .out = rgba_white() },
+        .sun = { .on = true, .color = rgba_white() },
     });
     render_light_wall(rl, (struct render_light_wall) {
         .a = make_pt(10.0, 10.0), .b = make_pt(30.0, 10.0),

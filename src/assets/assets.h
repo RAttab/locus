@@ -33,9 +33,7 @@ struct assets_info
     struct str uri;
     struct str name;
     struct str rel_path;
-    struct str pack_id;
-    struct str pack_name;
-    struct str pack_author;
+    struct { struct str id, name, author; } pack;
     uint32_t w, h;
     enum asset_kind kind;
     enum asset_flags flags;

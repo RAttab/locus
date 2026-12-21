@@ -286,18 +286,24 @@ static void panels_light_sync_env(struct panels_light *lx)
 {
     bool sun = panels_light_on(lx, panels_light_btn_sun);
     render_light_set_env(lx->sc.rl, (struct render_light_env) {
-        .ambient_out = sun ? make_rgba(105, 130, 170, 255) : make_rgba(64, 86, 134, 255),
-        .ambient_in = make_rgba(44, 34, 30, 255),
-        .ambient_intensity = 0.55f,
+        .ambient = {
+            .out = sun ? make_rgba(105, 130, 170, 255) : make_rgba(64, 86, 134, 255),
+            .in = make_rgba(44, 34, 30, 255),
+            .intensity = 0.55f,
+        },
         .roof_mask = panels_light_on(lx, panels_light_btn_roof) ? lx->sc.roof_mask : nullptr,
-        .has_sun = sun,
-        .sun_color = make_rgba(255, 236, 196, 255),
-        .sun_intensity = 1.15f,
-        .sun_azimuth = 0.52f,
-        .sun_elevation = 0.75f,
-        .sun_angular_radius = 0.045f,
-        .ao_radius = 0.85f,
-        .ao_strength = 0.55f,
+        .sun = {
+            .on = sun,
+            .color = make_rgba(255, 236, 196, 255),
+            .intensity = 1.15f,
+            .azimuth = 0.52f,
+            .elevation = 0.75f,
+            .angular_radius = 0.045f,
+        },
+        .ao = {
+            .radius = 0.85f,
+            .strength = 0.55f,
+        },
     });
     lx->dirty.env = false;
 }

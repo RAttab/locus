@@ -32,18 +32,18 @@ static struct render_light_opts light_sanitize_opts(struct render_light_opts opt
 
 static struct render_light_env light_sanitize_env(struct render_light_env env)
 {
-    env.ambient_intensity = f32_pos_or(env.ambient_intensity, 1.0f);
-    env.sun_intensity = f32_pos_or(env.sun_intensity, 1.0f);
-    env.sun_azimuth = f32_finite_or(env.sun_azimuth, 0.0f);
+    env.ambient.intensity = f32_pos_or(env.ambient.intensity, 1.0f);
+    env.sun.intensity = f32_pos_or(env.sun.intensity, 1.0f);
+    env.sun.azimuth = f32_finite_or(env.sun.azimuth, 0.0f);
     // Clamp strictly below pi/2 because f32_pi * 0.5f rounds above pi/2 in float32 (negative tanf).
-    env.sun_elevation = locus_bound(
-            f32_pos_or(env.sun_elevation, f32_pi * 0.25f), 1e-3f, 1.5707f);
-    env.sun_angular_radius = f32_is_pos(env.sun_angular_radius)
-        ? locus_min(env.sun_angular_radius, 0.5f)
+    env.sun.elevation = locus_bound(
+            f32_pos_or(env.sun.elevation, f32_pi * 0.25f), 1e-3f, 1.5707f);
+    env.sun.angular_radius = f32_is_pos(env.sun.angular_radius)
+        ? locus_min(env.sun.angular_radius, 0.5f)
         : 0.0f;
-    env.ao_radius = f32_pos_or(env.ao_radius, 16.0f);
-    env.ao_strength = f32_is_pos(env.ao_strength)
-        ? locus_min(env.ao_strength, 1.0f)
+    env.ao.radius = f32_pos_or(env.ao.radius, 16.0f);
+    env.ao.strength = f32_is_pos(env.ao.strength)
+        ? locus_min(env.ao.strength, 1.0f)
         : 0.45f;
     return env;
 }
@@ -155,7 +155,7 @@ static double light_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
 
 static void light_pack_walls(struct render_light *rl)
 {
-    arr_clear(&rl->gpu_walls);
+    arr_clear(&rl->gpu.walls);
     double ox = (double) rl->opts.world_area.x;
     double oy = (double) rl->opts.world_area.y;
 
@@ -171,7 +171,7 @@ static void light_pack_walls(struct render_light *rl)
         rgba_to_linear_premul(w->tint, tint);
 
         bool is_inf = isinf(w->height);
-        arr_push(&rl->gpu_walls, ((struct gpu_wall) {
+        arr_push(&rl->gpu.walls, ((struct gpu_wall) {
             .ab = { ax, ay, bx, by },
             .h_op_bleed = {
                 is_inf ? 0.0f : w->height,
@@ -186,28 +186,28 @@ static void light_pack_walls(struct render_light *rl)
 
 static void light_cull_sun_walls(struct render_light *rl)
 {
-    rl->sun_wall_off = (uint32_t) rl->gpu_wall_idx.len;
-    if (!rl->env.has_sun || !rl->gpu_walls.len) {
-        rl->sun_wall_cnt = 0;
+    rl->gpu.sun_walls.off = (uint32_t) rl->gpu.wall_idx.len;
+    if (!rl->env.sun.on || !rl->gpu.walls.len) {
+        rl->gpu.sun_walls.cnt = 0;
         return;
     }
 
     // Keep all walls that are not strictly downstream of the viewport away from the sun.
     struct pt d = make_pt(
-            -(double) cosf(rl->env.sun_azimuth), -(double) sinf(rl->env.sun_azimuth));
+            -(double) cosf(rl->env.sun.azimuth), -(double) sinf(rl->env.sun.azimuth));
     struct pt center = make_pt(
             0.5 * (double) rl->opts.world_area.w, 0.5 * (double) rl->opts.world_area.h);
     double half_diag = 0.5 * hypot((double) rl->opts.world_area.w, (double) rl->opts.world_area.h);
 
-    for (size_t i = 0; i < rl->gpu_walls.len; ++i) {
-        const struct gpu_wall *w = &rl->gpu_walls.v[i];
+    for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
+        const struct gpu_wall *w = &rl->gpu.walls.v[i];
         double pa = pt_dot(pt_sub(make_pt(w->ab[0], w->ab[1]), center), d);
         double pb = pt_dot(pt_sub(make_pt(w->ab[2], w->ab[3]), center), d);
         if (locus_max(pa, pb) < -half_diag) continue;
-        arr_push(&rl->gpu_wall_idx, (uint32_t) i);
+        arr_push(&rl->gpu.wall_idx, (uint32_t) i);
     }
 
-    rl->sun_wall_cnt = (uint32_t) rl->gpu_wall_idx.len - rl->sun_wall_off;
+    rl->gpu.sun_walls.cnt = (uint32_t) rl->gpu.wall_idx.len - rl->gpu.sun_walls.off;
 }
 
 static void light_cull_pack_src(struct render_light *rl, const struct render_light_src *s)
@@ -227,27 +227,27 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
                     ly + s->radius >= 0.0 && ly - s->radius <= wh);
     if (!visible) return;
 
-    uint32_t wall_off = (uint32_t) rl->gpu_wall_idx.len;
-    if (rl->gpu_walls.len) {
+    uint32_t wall_off = (uint32_t) rl->gpu.wall_idx.len;
+    if (rl->gpu.walls.len) {
         struct pt l_pt = make_pt(lx, ly);
         double r_cull = (double) s->radius + (double) s->source_radius;
         double r_cull2 = r_cull * r_cull;
-        for (size_t i = 0; i < rl->gpu_walls.len; ++i) {
-            const struct gpu_wall *w = &rl->gpu_walls.v[i];
+        for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
+            const struct gpu_wall *w = &rl->gpu.walls.v[i];
             double d2 = light_pt_seg_dist2(
                     l_pt, make_pt(w->ab[0], w->ab[1]), make_pt(w->ab[2], w->ab[3]));
             if (d2 <= r_cull2)
-                arr_push(&rl->gpu_wall_idx, (uint32_t) i);
+                arr_push(&rl->gpu.wall_idx, (uint32_t) i);
         }
     }
-    uint32_t wall_cnt = (uint32_t) rl->gpu_wall_idx.len - wall_off;
+    uint32_t wall_cnt = (uint32_t) rl->gpu.wall_idx.len - wall_off;
 
     float c_lin[4] = {0}, e_lin[4] = {0};
     rgba_to_linear_premul(s->center, c_lin);
     rgba_to_linear_premul(s->edge, e_lin);
     float k = s->intensity;
 
-    arr_push(&rl->gpu_lights, ((struct gpu_light) {
+    arr_push(&rl->gpu.lights, ((struct gpu_light) {
         .pos_z_rs = { fx, fy, s->z, s->source_radius },
         .rad_core_k = { s->radius, s->core_radius, s->falloff, s->halo_falloff },
         .dir_spread_soft = { cosf(s->angle), sinf(s->angle), s->spread, s->cone_soft },
@@ -259,14 +259,14 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
 
 static void light_cull_and_pack_all(struct render_light *rl)
 {
-    arr_clear(&rl->gpu_wall_idx);
-    arr_clear(&rl->gpu_lights);
+    arr_clear(&rl->gpu.wall_idx);
+    arr_clear(&rl->gpu.lights);
 
     light_cull_sun_walls(rl);
     for (size_t i = 0; i < rl->statics.len; ++i)
         light_cull_pack_src(rl, &rl->statics.v[i]);
-    rl->gpu_static_cnt = (uint32_t) rl->gpu_lights.len;
+    rl->gpu.static_cnt = (uint32_t) rl->gpu.lights.len;
     for (size_t i = 0; i < rl->dyns.len; ++i)
         light_cull_pack_src(rl, &rl->dyns.v[i]);
-    rl->gpu_dyn_cnt = (uint32_t) rl->gpu_lights.len - rl->gpu_static_cnt;
+    rl->gpu.dyn_cnt = (uint32_t) rl->gpu.lights.len - rl->gpu.static_cnt;
 }

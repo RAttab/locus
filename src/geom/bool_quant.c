@@ -117,7 +117,7 @@ struct bool_ring_tmp
 {
     uint32_t off, len;
     enum poly_ring_role role;
-    int64_t min_x, min_y, max_x, max_y;
+    struct { int64_t x0, y0, x1, y1; } bounds;
     bool_i128 area2;
     bool_i128 abs_area2;
     struct pt interior;
@@ -262,10 +262,7 @@ static void bool_quantize_ring(
         .off = (uint32_t) off,
         .len = len,
         .role = r.role,
-        .min_x = rx0,
-        .min_y = ry0,
-        .max_x = rx1,
-        .max_y = ry1,
+        .bounds = { .x0 = rx0, .y0 = ry0, .x1 = rx1, .y1 = ry1 },
         .area2 = area2,
         .abs_area2 = (area2 < 0) ? -area2 : area2,
         .interior = (r.role == poly_ring_auto) ? bool_qring_interior_pt(qpts->v + off, len) : pt_nil(),
@@ -286,10 +283,10 @@ static void bool_resolve_qring_holes(
         for (size_t j = 0; j < len; ++j) {
             if (j == i || !meta[j].valid) continue;
             if (meta[j].abs_area2 <= meta[i].abs_area2) continue;
-            if (meta[i].interior.x < (double) meta[j].min_x ||
-                meta[i].interior.x > (double) meta[j].max_x ||
-                meta[i].interior.y < (double) meta[j].min_y ||
-                meta[i].interior.y > (double) meta[j].max_y)
+            if (meta[i].interior.x < (double) meta[j].bounds.x0 ||
+                meta[i].interior.x > (double) meta[j].bounds.x1 ||
+                meta[i].interior.y < (double) meta[j].bounds.y0 ||
+                meta[i].interior.y > (double) meta[j].bounds.y1)
                 continue;
             if (bool_qring_ray_contains(qpts + meta[j].off, meta[j].len, meta[i].interior))
                 depth++;

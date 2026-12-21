@@ -654,26 +654,29 @@ struct bvh_near_state
 {
     struct pt p;
     bool found;
-    double best_d;
-    double best_dq;
-    double best_d2;
-    bvh_node best_node;
-    struct bbox best_box;
-    uint64_t best_val;
+    struct
+    {
+        double d;
+        double dq;
+        double d2;
+        bvh_node node;
+        struct bbox box;
+        uint64_t val;
+    } best;
 };
 
 static inline bool bvh_near_cand_ok(
         const struct bvh_near_state *s, struct bbox box, double d2)
 {
-    if (!isfinite(s->best_d2)) {
-        if (isfinite(d2) || isinf(s->best_dq)) return true;
-        return bvh_box_dist_q(box, s->p) <= s->best_dq;
+    if (!isfinite(s->best.d2)) {
+        if (isfinite(d2) || isinf(s->best.dq)) return true;
+        return bvh_box_dist_q(box, s->p) <= s->best.dq;
     }
-    if (s->best_d2 < DBL_MIN) {
+    if (s->best.d2 < DBL_MIN) {
         if (d2 >= 4.0 * DBL_MIN) return false;
-        return bbox_dist(box, s->p) <= s->best_d;
+        return bbox_dist(box, s->p) <= s->best.d;
     }
-    return d2 <= s->best_d2;
+    return d2 <= s->best.d2;
 }
 
 static inline bool bvh_near_left_first(
@@ -716,27 +719,29 @@ static void bvh_near_visit_leaf(
     double d2 = bbox_dist2(n->tight, s->p);
     if (!bvh_near_cand_ok(s, n->tight, d2)) return;
 
-    double d = (d2 < DBL_MIN || s->best_d2 < DBL_MIN) ? bbox_dist(n->tight, s->p) : INFINITY;
+    double d = (d2 < DBL_MIN || s->best.d2 < DBL_MIN) ? bbox_dist(n->tight, s->p) : INFINITY;
     double dq = isfinite(d2) ? INFINITY : bvh_box_dist_q(n->tight, s->p);
 
     bool better = !s->found;
     if (s->found) {
-        if (!isfinite(s->best_d2))
-            better = isfinite(d2) || dq < s->best_dq;
-        else if (s->best_d2 < DBL_MIN)
-            better = d < s->best_d;
+        if (!isfinite(s->best.d2))
+            better = isfinite(d2) || dq < s->best.dq;
+        else if (s->best.d2 < DBL_MIN)
+            better = d < s->best.d;
         else
-            better = d2 < s->best_d2;
+            better = d2 < s->best.d2;
     }
     if (!better) return;
 
     s->found = true;
-    s->best_d2 = d2;
-    s->best_d = d;
-    s->best_dq = dq;
-    s->best_node = node;
-    s->best_box = n->tight;
-    s->best_val = n->val;
+    s->best = (typeof(s->best)) {
+        .d = d,
+        .dq = dq,
+        .d2 = d2,
+        .node = node,
+        .box = n->tight,
+        .val = n->val,
+    };
 }
 
 bool bvh_query_nearest(
@@ -754,9 +759,11 @@ bool bvh_query_nearest(
     bool unbounded = (max_dist < 0.0 || isinf(max_dist));
     struct bvh_near_state s = {
         .p = p,
-        .best_d = unbounded ? INFINITY : max_dist,
-        .best_dq = unbounded ? INFINITY : (0.25 * max_dist),
-        .best_d2 = unbounded ? INFINITY : (max_dist * max_dist),
+        .best = {
+            .d = unbounded ? INFINITY : max_dist,
+            .dq = unbounded ? INFINITY : (0.25 * max_dist),
+            .d2 = unbounded ? INFINITY : (max_dist * max_dist),
+        },
     };
 
     double root_d2 = bbox_dist2(b->pool.v[b->root].box, p);
@@ -773,16 +780,16 @@ bool bvh_query_nearest(
 
         if (n->height == 0) {
             bvh_near_visit_leaf(&s, it.node, n);
-            if (s.found && s.best_d2 == 0.0 && s.best_d == 0.0) break;
+            if (s.found && s.best.d2 == 0.0 && s.best.d == 0.0) break;
             continue;
         }
         bvh_near_push_children(b, &s, n, stack, &sp);
     }
 
     if (!s.found) return false;
-    if (out_node) *out_node = s.best_node;
-    if (out_box) *out_box = s.best_box;
-    if (out_val) *out_val = s.best_val;
-    if (out_dist2) *out_dist2 = s.best_d2;
+    if (out_node) *out_node = s.best.node;
+    if (out_box) *out_box = s.best.box;
+    if (out_val) *out_val = s.best.val;
+    if (out_dist2) *out_dist2 = s.best.d2;
     return true;
 }

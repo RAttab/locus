@@ -24,8 +24,7 @@ struct cache_src
 {
     asset_id id;
     struct str disk_path;
-    uint64_t pck_off;
-    uint64_t pck_size;
+    struct { uint64_t off, size; } pck;
     enum asset_kind kind;
     enum asset_flags flags;
     uint32_t w, h;
@@ -35,8 +34,7 @@ struct cache_job
 {
     asset_id id;
     struct strbuf disk_path;
-    uint64_t pck_off;
-    uint64_t pck_size;
+    struct { uint64_t off, size; } pck;
     enum assets_cache_tier tier;
     enum asset_kind kind;
     enum asset_flags flags;
@@ -67,8 +65,7 @@ struct cache_lru
 {
     size_t cap;
     size_t len;
-    size_t bytes_used;
-    size_t byte_budget;
+    struct { size_t used, budget; } bytes;
     struct cache_lru_node *head; // MRU
     struct cache_lru_node *tail; // LRU
     struct htable map;           // asset_id -> (uint64_t)(uintptr_t) node
@@ -77,15 +74,16 @@ struct cache_lru
 struct assets_cache
 {
     struct strbuf cache_dir; // Immutable after init; read-only on workers
-    struct cache_lru thumbs;
-    struct cache_lru previews;
-    struct cache_lru canvas;
+    struct { struct cache_lru thumbs, previews, canvas; } lru;
     struct worker_pool *pool;
 
     uint32_t main_viewport_gen;         // Main-thread viewport generation
-    locus_atomic uint64_t thumbs_state; // Packed (viewport_gen << 32) | thumbs_done
-    uint32_t thumbs_total;              // Main-thread count for current viewport_gen
-    locus_atomic uint32_t thumbs_gen;   // Bumped on disk thumb writes & cache clears
+    struct
+    {
+        locus_atomic uint64_t state;    // Packed (viewport_gen << 32) | thumbs_done
+        uint32_t total;                 // Main-thread count for current viewport_gen
+        locus_atomic uint32_t gen;      // Bumped on disk thumb writes & cache clears
+    } thumbs;
 
     // Main-thread-only tracking sets (no locking needed)
     struct hset *inflight[cache_tier_len];
@@ -152,11 +150,11 @@ static struct image cache_decode_scaled(
     const void *data = mf.ptr;
     size_t len = mf.len;
     if (src->flags & asset_flag_from_pack) {
-        if (src->pck_size > mf.len || src->pck_off > mf.len - src->pck_size ||
-            src->pck_size > file_read_default_max)
+        if (src->pck.size > mf.len || src->pck.off > mf.len - src->pck.size ||
+            src->pck.size > file_read_default_max)
             return (struct image) {0};
-        data = mf.ptr + src->pck_off;
-        len = (size_t) src->pck_size;
+        data = mf.ptr + src->pck.off;
+        len = (size_t) src->pck.size;
     }
 
     locus_cleanup(image_free) struct image img = image_decode(data, len);
@@ -344,8 +342,8 @@ static void cache_lru_evict_tail(struct cache_lru *lru)
     cache_lru_unlink(lru, victim);
     (void) htable_del(&lru->map, victim->id);
     render_tex_free(victim->tex);
-    assert(lru->bytes_used >= victim->bytes);
-    lru->bytes_used -= victim->bytes;
+    assert(lru->bytes.used >= victim->bytes);
+    lru->bytes.used -= victim->bytes;
     lru->len--;
     mem_free(victim);
 }
@@ -354,7 +352,7 @@ static void cache_lru_trim(struct cache_lru *lru, size_t min_len)
 {
     while (lru->tail && lru->len > min_len &&
            (lru->len > lru->cap ||
-            (lru->byte_budget > 0 && lru->bytes_used > lru->byte_budget)))
+            (lru->bytes.budget > 0 && lru->bytes.used > lru->bytes.budget)))
     {
         cache_lru_evict_tail(lru);
     }
@@ -371,13 +369,13 @@ static void cache_lru_put(
     if (r.ok) {
         struct cache_lru_node *n = (struct cache_lru_node *) (uintptr_t) r.value;
         render_tex_free(n->tex);
-        assert(lru->bytes_used >= n->bytes);
-        lru->bytes_used -= n->bytes;
+        assert(lru->bytes.used >= n->bytes);
+        lru->bytes.used -= n->bytes;
         n->tex = tex;
         n->w = w;
         n->h = h;
         n->bytes = bytes;
-        lru->bytes_used += bytes;
+        lru->bytes.used += bytes;
         cache_lru_touch(lru, n);
         cache_lru_trim(lru, 1U);
         return;
@@ -391,7 +389,7 @@ static void cache_lru_put(
     n->bytes = bytes;
     cache_lru_push_front(lru, n);
     (void) htable_put(&lru->map, id, (uint64_t) (uintptr_t) n);
-    lru->bytes_used += bytes;
+    lru->bytes.used += bytes;
     lru->len++;
     cache_lru_trim(lru, 1U);
 }
@@ -435,8 +433,7 @@ static struct image cache_worker_decode(
     struct cache_src src = {
         .id = job->id,
         .disk_path = strbuf_str(&job->disk_path),
-        .pck_off = job->pck_off,
-        .pck_size = job->pck_size,
+        .pck = { .off = job->pck.off, .size = job->pck.size },
         .kind = job->kind,
         .flags = job->flags,
         .w = job->w,
@@ -461,7 +458,7 @@ static void *cache_worker_run(void *raw, void *ctx)
     struct assets_cache *c = ctx;
 
     if (job->tier == cache_tier_thumb && job->viewport_gen != 0U
-     && (uint32_t) (atomic_load_explicit(&c->thumbs_state, memory_order_acquire) >> 32)
+     && (uint32_t) (atomic_load_explicit(&c->thumbs.state, memory_order_acquire) >> 32)
         != job->viewport_gen) {
         cache_job_drop(job, nullptr);
         return nullptr;
@@ -469,10 +466,10 @@ static void *cache_worker_run(void *raw, void *ctx)
 
     bool saved = false;
     struct image img = cache_worker_decode(c, job, &saved);
-    if (saved) atomic_fetch_add_explicit(&c->thumbs_gen, 1U, memory_order_relaxed);
+    if (saved) atomic_fetch_add_explicit(&c->thumbs.gen, 1U, memory_order_relaxed);
 
     if (job->tier == cache_tier_thumb && job->viewport_gen != 0U) {
-        uint64_t cur = atomic_load_explicit(&c->thumbs_state, memory_order_acquire);
+        uint64_t cur = atomic_load_explicit(&c->thumbs.state, memory_order_acquire);
         while (true) {
             if ((uint32_t) (cur >> 32) != job->viewport_gen) {
                 image_free(&img);
@@ -482,7 +479,7 @@ static void *cache_worker_run(void *raw, void *ctx)
             uint64_t next = cache_thumbs_pack(
                     job->viewport_gen, u32_saturate_add((uint32_t) cur, 1U));
             if (atomic_compare_exchange_weak_explicit(
-                        &c->thumbs_state, &cur, next,
+                        &c->thumbs.state, &cur, next,
                         memory_order_acq_rel, memory_order_acquire))
                 break;
         }
@@ -504,9 +501,9 @@ static struct cache_lru *cache_lru_for(
         struct assets_cache *c, enum assets_cache_tier tier)
 {
     switch (tier) {
-    case cache_tier_thumb:   return &c->thumbs;
-    case cache_tier_preview: return &c->previews;
-    case cache_tier_canvas:  return &c->canvas;
+    case cache_tier_thumb:   return &c->lru.thumbs;
+    case cache_tier_preview: return &c->lru.previews;
+    case cache_tier_canvas:  return &c->lru.canvas;
     default: assert(false);  return nullptr;
     }
 }
@@ -540,8 +537,8 @@ static void cache_set_viewport_gen(struct assets_cache *c, uint32_t vgen)
 {
     if (vgen == 0U || vgen == c->main_viewport_gen) return;
     c->main_viewport_gen = vgen;
-    atomic_store_explicit(&c->thumbs_state, cache_thumbs_pack(vgen, 0U), memory_order_release);
-    c->thumbs_total = 0;
+    atomic_store_explicit(&c->thumbs.state, cache_thumbs_pack(vgen, 0U), memory_order_release);
+    c->thumbs.total = 0;
     hset_clear(c->inflight[cache_tier_thumb]);
     worker_pool_filter(c->pool, worker_prio_normal, cache_job_keep_vgen, &vgen);
 }
@@ -556,9 +553,9 @@ static void cache_clear_tracking(struct assets_cache *c)
     }
     hset_free(c->inflight_thumb_bg);
     c->inflight_thumb_bg = nullptr;
-    atomic_store_explicit(&c->thumbs_state,
+    atomic_store_explicit(&c->thumbs.state,
             cache_thumbs_pack(c->main_viewport_gen, 0U), memory_order_release);
-    c->thumbs_total = 0;
+    c->thumbs.total = 0;
 }
 
 
@@ -574,15 +571,14 @@ static size_t cache_clamp_canvas_budget(size_t bytes)
 
 static void assets_cache_init(
         struct assets_cache *c, struct str cache_dir,
-        size_t thumb_cap, size_t preview_cap,
-        size_t canvas_cap, size_t canvas_bytes)
+        const struct assets_db_opts *opts)
 {
     *c = (struct assets_cache) {0};
     if (!str_empty(cache_dir)) strbuf_set(&c->cache_dir, cache_dir);
-    c->thumbs.cap = thumb_cap ? thumb_cap : assets_gpu_thumb_cap;
-    c->previews.cap = preview_cap ? preview_cap : assets_gpu_preview_cap;
-    c->canvas.cap = canvas_cap ? canvas_cap : assets_gpu_canvas_cap;
-    c->canvas.byte_budget = cache_clamp_canvas_budget(canvas_bytes);
+    c->lru.thumbs.cap = opts->gpu.thumb_cap ? opts->gpu.thumb_cap : assets_gpu_thumb_cap;
+    c->lru.previews.cap = opts->gpu.preview_cap ? opts->gpu.preview_cap : assets_gpu_preview_cap;
+    c->lru.canvas.cap = opts->gpu.canvas_cap ? opts->gpu.canvas_cap : assets_gpu_canvas_cap;
+    c->lru.canvas.bytes.budget = cache_clamp_canvas_budget(opts->gpu.canvas_bytes);
     c->pool = worker_pool_alloc((struct worker_pool_opts) {
         .threads = cache_workers_count,
         .run = cache_worker_run,
@@ -599,9 +595,9 @@ static void assets_cache_free(struct assets_cache *c)
 
     worker_pool_free(c->pool);
     cache_clear_tracking(c);
-    cache_lru_free(&c->thumbs);
-    cache_lru_free(&c->previews);
-    cache_lru_free(&c->canvas);
+    cache_lru_free(&c->lru.thumbs);
+    cache_lru_free(&c->lru.previews);
+    cache_lru_free(&c->lru.canvas);
     strbuf_free(&c->cache_dir);
     *c = (struct assets_cache) {0};
 }
@@ -660,10 +656,10 @@ static void assets_cache_poll(struct assets_cache *c)
     bool more = worker_pool_pending(c->pool) > 0;
     size_t inflight_n = c->inflight[cache_tier_thumb]
         ? c->inflight[cache_tier_thumb]->len : 0U;
-    if (c->thumbs_total > 0 && inflight_n == 0U && !more) {
-        atomic_store_explicit(&c->thumbs_state,
+    if (c->thumbs.total > 0 && inflight_n == 0U && !more) {
+        atomic_store_explicit(&c->thumbs.state,
                 cache_thumbs_pack(c->main_viewport_gen, 0U), memory_order_release);
-        c->thumbs_total = 0;
+        c->thumbs.total = 0;
     }
     if (more) engine_redraw();
 }
@@ -695,7 +691,7 @@ static bool assets_cache_enqueue(
         }
         else {
             c->inflight[cache_tier_thumb] = hset_put(c->inflight[cache_tier_thumb], src->id);
-            c->thumbs_total++;
+            c->thumbs.total++;
         }
     }
     else {
@@ -707,8 +703,7 @@ static bool assets_cache_enqueue(
     *job = (struct cache_job) {
         .id = src->id,
         .disk_path = strbuf_from(src->disk_path),
-        .pck_off = src->pck_off,
-        .pck_size = src->pck_size,
+        .pck = { .off = src->pck.off, .size = src->pck.size },
         .tier = tier,
         .kind = src->kind,
         .flags = src->flags,
@@ -724,18 +719,17 @@ static bool assets_cache_enqueue(
 
 static void assets_cache_set_canvas_budget(struct assets_cache *c, size_t bytes)
 {
-    c->canvas.byte_budget = cache_clamp_canvas_budget(bytes);
-    cache_lru_trim(&c->canvas, 0U);
+    c->lru.canvas.bytes.budget = cache_clamp_canvas_budget(bytes);
+    cache_lru_trim(&c->lru.canvas, 0U);
 }
 
 static void assets_cache_progress(
-        const struct assets_cache *c,
-        uint32_t *done_out, uint32_t *total_out, uint32_t *gen_out)
+        const struct assets_cache *c, struct assets_progress *out)
 {
-    uint64_t st = atomic_load_explicit(&c->thumbs_state, memory_order_acquire);
-    *done_out = ((uint32_t) (st >> 32) == c->main_viewport_gen) ? (uint32_t) st : 0U;
-    *total_out = c->thumbs_total;
-    *gen_out = atomic_load_explicit(&c->thumbs_gen, memory_order_relaxed);
+    uint64_t st = atomic_load_explicit(&c->thumbs.state, memory_order_acquire);
+    out->thumbs.done = ((uint32_t) (st >> 32) == c->main_viewport_gen) ? (uint32_t) st : 0U;
+    out->thumbs.total = c->thumbs.total;
+    out->thumbs.gen = atomic_load_explicit(&c->thumbs.gen, memory_order_relaxed);
 }
 
 static struct assets_cache_stats assets_cache_stats(const struct assets_cache *c)
@@ -748,12 +742,12 @@ static bool assets_cache_clear_thumbs(struct assets_cache *c)
     worker_pool_stop(c->pool);
     cache_clear_tracking(c);
 
-    size_t thumb_cap = c->thumbs.cap;
-    cache_lru_free(&c->thumbs);
-    c->thumbs.cap = thumb_cap;
+    size_t thumb_cap = c->lru.thumbs.cap;
+    cache_lru_free(&c->lru.thumbs);
+    c->lru.thumbs.cap = thumb_cap;
 
     bool ok = cache_disk_clear_thumbs(strbuf_str(&c->cache_dir));
-    atomic_fetch_add_explicit(&c->thumbs_gen, 1U, memory_order_relaxed);
+    atomic_fetch_add_explicit(&c->thumbs.gen, 1U, memory_order_relaxed);
     return ok;
 }
 

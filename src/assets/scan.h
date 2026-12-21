@@ -12,8 +12,7 @@
 
 struct assets_scan_ctx
 {
-    locus_atomic uint32_t sources_done;
-    locus_atomic uint32_t sources_total;
+    struct { locus_atomic uint32_t done, total; } sources;
     locus_atomic uint32_t assets_done;
     locus_atomic uint32_t packs_error;
     locus_atomic bool cancelled;

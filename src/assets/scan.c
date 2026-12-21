@@ -29,7 +29,7 @@ static inline bool scan_cancelled(const struct assets_scan_ctx *ctx)
 
 static inline void scan_add_sources_done(struct assets_scan_ctx *ctx, uint32_t n)
 {
-    if (ctx && n) atomic_fetch_add_explicit(&ctx->sources_done, n, memory_order_relaxed);
+    if (ctx && n) atomic_fetch_add_explicit(&ctx->sources.done, n, memory_order_relaxed);
 }
 
 static inline void scan_add_assets_done(struct assets_scan_ctx *ctx, uint32_t n)
@@ -190,8 +190,9 @@ struct scan_entry_args
 {
     asset_id id;
     struct str uri, rel, disk_path;
-    uint64_t pck_off, pck_size;
-    uint32_t pack_ix, w, h, tag_off, tag_len;
+    struct { uint64_t off, size; } pck;
+    uint32_t pack_ix, w, h;
+    struct { uint32_t off, len; } tag;
     enum asset_kind kind;
     enum asset_flags flags;
 };
@@ -214,13 +215,13 @@ static uint32_t scan_emit_entry(struct scan_state *st, struct scan_entry_args a)
         .name = assets_builder_add_str(st->out, path_stem(a.rel)),
         .rel_path = assets_builder_add_str(st->out, a.rel),
         .disk_path = assets_builder_add_str(st->out, a.disk_path),
-        .pck_off = a.pck_off,
-        .pck_size = a.pck_size,
+        .pck_off = a.pck.off,
+        .pck_size = a.pck.size,
         .pack_ix = a.pack_ix,
         .w = a.w,
         .h = a.h,
-        .tag_off = a.tag_off,
-        .tag_len = a.tag_len,
+        .tag_off = a.tag.off,
+        .tag_len = a.tag.len,
         .kind = a.kind,
         .flags = a.flags,
     });
@@ -299,8 +300,8 @@ static bool scan_emit_pack_entries(
 
         scan_emit_entry(st, (struct scan_entry_args) {
             .id = id, .uri = strbuf_str(&uri), .rel = r, .disk_path = disk_path,
-            .pck_off = pe->off, .pck_size = pe->size, .pack_ix = pack_ix,
-            .w = w, .h = h, .tag_off = tag_off, .tag_len = tag_len,
+            .pck = { .off = pe->off, .size = pe->size }, .pack_ix = pack_ix,
+            .w = w, .h = h, .tag = { .off = tag_off, .len = tag_len },
             .kind = kind, .flags = flags,
         });
         added++;
@@ -538,7 +539,7 @@ static bool scan_process_loose_item(
     uint32_t entry_ix = scan_emit_entry(st, (struct scan_entry_args) {
         .id = id, .uri = strbuf_str(uri), .rel = rel,
         .disk_path = strbuf_str(&it->path), .pack_ix = *pack_ix,
-        .w = w, .h = h, .tag_off = tag_off, .tag_len = tag_len,
+        .w = w, .h = h, .tag = { .off = tag_off, .len = tag_len },
         .kind = kind, .flags = flags,
     });
     arr_push(&st->out->sources, (struct assets_source_stamp) {
@@ -594,8 +595,8 @@ void assets_scan_cancel(struct assets_scan_ctx *ctx)
 static void scan_init_ctx(struct assets_scan_ctx *ctx)
 {
     if (!ctx) return;
-    atomic_store_explicit(&ctx->sources_done, 0U, memory_order_relaxed);
-    atomic_store_explicit(&ctx->sources_total, 0U, memory_order_relaxed);
+    atomic_store_explicit(&ctx->sources.done, 0U, memory_order_relaxed);
+    atomic_store_explicit(&ctx->sources.total, 0U, memory_order_relaxed);
     atomic_store_explicit(&ctx->assets_done, 0U, memory_order_relaxed);
     atomic_store_explicit(&ctx->packs_error, 0U, memory_order_relaxed);
 }
@@ -631,7 +632,7 @@ static bool scan_collect_roots(
     arr_sort(loose, scan_file_item_cmp);
     if (ctx) {
         uint32_t total = (uint32_t) (packs->len + loose->len);
-        atomic_store_explicit(&ctx->sources_total, total, memory_order_relaxed);
+        atomic_store_explicit(&ctx->sources.total, total, memory_order_relaxed);
     }
     return true;
 }

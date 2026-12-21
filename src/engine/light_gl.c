@@ -139,7 +139,7 @@ static void light_gl_compute_dims(struct render_light *rl)
 
     unit lw = (unit) locus_bound(round((double) rl->opts.viewport.w * rl->opts.scale), 1.0, max_dim);
     unit lh = (unit) locus_bound(round((double) rl->opts.viewport.h * rl->opts.scale), 1.0, max_dim);
-    rl->light_vp = make_dim(lw, lh);
+    rl->vp.light = make_dim(lw, lh);
 
     double px_per_x = (double) lw / (double) rl->opts.world_area.w;
     double px_per_y = (double) lh / (double) rl->opts.world_area.h;
@@ -154,7 +154,7 @@ static void light_gl_compute_dims(struct render_light *rl)
     double pad_wx = (double) pad_px_x / px_per_x;
     double pad_wy = (double) pad_px_y / px_per_y;
 
-    rl->height_vp = make_dim(lw + 2 * pad_px_x, lh + 2 * pad_px_y);
+    rl->vp.height = make_dim(lw + 2 * pad_px_x, lh + 2 * pad_px_y);
     rl->pad_rect = make_render_proj(
             -pad_wx, -pad_wy,
             (double) rl->opts.world_area.w + 2.0 * pad_wx,
@@ -170,8 +170,8 @@ static void light_gl_init_targets(struct render_light *rl)
         return;
     }
 
-    GLsizei hw = (GLsizei) rl->height_vp.w;
-    GLsizei hh = (GLsizei) rl->height_vp.h;
+    GLsizei hw = (GLsizei) rl->vp.height.w;
+    GLsizei hh = (GLsizei) rl->vp.height.h;
     GLsizei levels = (GLsizei) stdc_bit_width((uint64_t) locus_max(hw, hh));
     rl->height.levels = locus_max(levels, 1);
     rl->height.tex = render_gl_make_tex(
@@ -179,8 +179,8 @@ static void light_gl_init_targets(struct render_light *rl)
     rl->height.fbo = render_gl_make_fbo(rl->height.tex, 0, 0, "light:height");
     glCreateFramebuffers(1, &rl->height.mip_fbo);
 
-    GLsizei lw = (GLsizei) rl->light_vp.w;
-    GLsizei lh = (GLsizei) rl->light_vp.h;
+    GLsizei lw = (GLsizei) rl->vp.light.w;
+    GLsizei lh = (GLsizei) rl->vp.light.h;
     rl->ao.tex = render_gl_make_tex(GL_R8, lw, lh, 1, GL_LINEAR, GL_LINEAR);
     rl->ao.fbo = render_gl_make_fbo(rl->ao.tex, 0, 0, "light:ao");
 
@@ -195,8 +195,8 @@ static void light_gl_init_targets(struct render_light *rl)
 static void light_gl_ensure_static_lm(struct render_light *rl)
 {
     if (!engine_has_gl() || rl->static_lm.tex) return;
-    GLsizei lw = (GLsizei) rl->light_vp.w;
-    GLsizei lh = (GLsizei) rl->light_vp.h;
+    GLsizei lw = (GLsizei) rl->vp.light.w;
+    GLsizei lh = (GLsizei) rl->vp.light.h;
     rl->static_lm.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
     rl->static_lm.fbo = render_gl_make_fbo(rl->static_lm.tex, 0, 0, "light:static");
 }
@@ -209,19 +209,19 @@ static void light_gl_init(struct render_light *rl)
     }
 
     light_gl_query_locs(rl);
-    glCreateBuffers(1, &rl->ssbo.walls);
-    glCreateBuffers(1, &rl->ssbo.wall_idx);
-    glCreateBuffers(1, &rl->ssbo.lights);
+    glCreateBuffers(1, &rl->ssbo.walls.id);
+    glCreateBuffers(1, &rl->ssbo.wall_idx.id);
+    glCreateBuffers(1, &rl->ssbo.lights.id);
 
     // OpenGL 4.5 Core requires a non-zero VAO bound even for VBO-less gl_VertexID / SSBO draws.
     glCreateVertexArrays(1, &rl->fs_vao);
     glCreateVertexArrays(1, &rl->hgeom.vao);
-    glCreateBuffers(1, &rl->hgeom.vbo);
-    glCreateBuffers(1, &rl->hgeom.ebo);
+    glCreateBuffers(1, &rl->hgeom.vbo.id);
+    glCreateBuffers(1, &rl->hgeom.ebo.id);
 
     glVertexArrayVertexBuffer(
-            rl->hgeom.vao, 0, rl->hgeom.vbo, 0, sizeof(struct light_height_vert));
-    glVertexArrayElementBuffer(rl->hgeom.vao, rl->hgeom.ebo);
+            rl->hgeom.vao, 0, rl->hgeom.vbo.id, 0, sizeof(struct light_height_vert));
+    glVertexArrayElementBuffer(rl->hgeom.vao, rl->hgeom.ebo.id);
 
     glVertexArrayAttribFormat(
             rl->hgeom.vao, 0, 2, GL_FLOAT, GL_FALSE,
@@ -243,13 +243,13 @@ static void light_gl_free(struct render_light *rl)
     light_gl_destroy_targets(rl);
     if (!engine_has_gl()) return;
 
-    if (rl->ssbo.walls) glDeleteBuffers(1, &rl->ssbo.walls);
-    if (rl->ssbo.wall_idx) glDeleteBuffers(1, &rl->ssbo.wall_idx);
-    if (rl->ssbo.lights) glDeleteBuffers(1, &rl->ssbo.lights);
+    if (rl->ssbo.walls.id) glDeleteBuffers(1, &rl->ssbo.walls.id);
+    if (rl->ssbo.wall_idx.id) glDeleteBuffers(1, &rl->ssbo.wall_idx.id);
+    if (rl->ssbo.lights.id) glDeleteBuffers(1, &rl->ssbo.lights.id);
 
     if (rl->hgeom.vao) glDeleteVertexArrays(1, &rl->hgeom.vao);
-    if (rl->hgeom.vbo) glDeleteBuffers(1, &rl->hgeom.vbo);
-    if (rl->hgeom.ebo) glDeleteBuffers(1, &rl->hgeom.ebo);
+    if (rl->hgeom.vbo.id) glDeleteBuffers(1, &rl->hgeom.vbo.id);
+    if (rl->hgeom.ebo.id) glDeleteBuffers(1, &rl->hgeom.ebo.id);
     if (rl->fs_vao) glDeleteVertexArrays(1, &rl->fs_vao);
 }
 
@@ -268,11 +268,11 @@ static void light_gl_stamp_height(
         struct render_light *rl, GLuint tex, enum light_height_mode mode,
         float height, float opacity)
 {
-    if (!engine_has_gl() || !rl->h_verts.len || !rl->h_elems.len) return;
+    if (!engine_has_gl() || !rl->h_mesh.verts.len || !rl->h_mesh.elems.len) return;
 
     locus_cleanup(light_gl_restore) struct light_gl_saved saved = light_gl_save();
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->height.fbo);
-    glViewport(0, 0, (GLsizei) rl->height_vp.w, (GLsizei) rl->height_vp.h);
+    glViewport(0, 0, (GLsizei) rl->vp.height.w, (GLsizei) rl->vp.height.h);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_FRAMEBUFFER_SRGB);
     glEnable(GL_BLEND);
@@ -280,11 +280,11 @@ static void light_gl_stamp_height(
     glBlendFunc(GL_ONE, GL_ONE);
 
     light_gl_upload_buf(
-            rl->hgeom.vbo, &rl->hgeom.vbo_cap,
-            rl->h_verts.v, rl->h_verts.len * sizeof(rl->h_verts.v[0]));
+            rl->hgeom.vbo.id, &rl->hgeom.vbo.cap,
+            rl->h_mesh.verts.v, rl->h_mesh.verts.len * sizeof(rl->h_mesh.verts.v[0]));
     light_gl_upload_buf(
-            rl->hgeom.ebo, &rl->hgeom.ebo_cap,
-            rl->h_elems.v, rl->h_elems.len * sizeof(rl->h_elems.v[0]));
+            rl->hgeom.ebo.id, &rl->hgeom.ebo.cap,
+            rl->h_mesh.elems.v, rl->h_mesh.elems.len * sizeof(rl->h_mesh.elems.v[0]));
 
     glUseProgram(shader_get(shader_light_height)->id);
     glUniform4f(
@@ -296,7 +296,7 @@ static void light_gl_stamp_height(
 
     if (tex) glBindTextureUnit(0, tex);
     glBindVertexArray(rl->hgeom.vao);
-    glDrawElements(GL_TRIANGLES, (GLsizei) rl->h_elems.len, GL_UNSIGNED_INT, nullptr);
+    glDrawElements(GL_TRIANGLES, (GLsizei) rl->h_mesh.elems.len, GL_UNSIGNED_INT, nullptr);
 }
 
 static void light_gl_build_mips(struct render_light *rl)
@@ -312,8 +312,8 @@ static void light_gl_build_mips(struct render_light *rl)
     glBindVertexArray(rl->fs_vao);
     glBindTextureUnit(0, rl->height.tex);
 
-    GLsizei sw = (GLsizei) rl->height_vp.w;
-    GLsizei sh = (GLsizei) rl->height_vp.h;
+    GLsizei sw = (GLsizei) rl->vp.height.w;
+    GLsizei sh = (GLsizei) rl->vp.height.h;
     for (GLsizei lvl = 1; lvl < rl->height.levels; ++lvl) {
         GLsizei dw = locus_max(sw >> 1, 1);
         GLsizei dh = locus_max(sh >> 1, 1);
@@ -351,10 +351,10 @@ static void light_gl_run_ao(struct render_light *rl)
     glDisable(GL_FRAMEBUFFER_SRGB);
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->ao.fbo);
-    glViewport(0, 0, (GLsizei) rl->light_vp.w, (GLsizei) rl->light_vp.h);
+    glViewport(0, 0, (GLsizei) rl->vp.light.w, (GLsizei) rl->vp.light.h);
 
     glUseProgram(shader_get(shader_light_ao)->id);
-    glUniform2f(rl->locs.ao.light_vp, (float) rl->light_vp.w, (float) rl->light_vp.h);
+    glUniform2f(rl->locs.ao.light_vp, (float) rl->vp.light.w, (float) rl->vp.light.h);
     glUniform4f(
             rl->locs.ao.world_rect, 0.0f, 0.0f,
             (float) rl->opts.world_area.w, (float) rl->opts.world_area.h);
@@ -362,12 +362,12 @@ static void light_gl_run_ao(struct render_light *rl)
             rl->locs.ao.pad_rect,
             (float) rl->pad_rect.x, (float) rl->pad_rect.y,
             (float) rl->pad_rect.w, (float) rl->pad_rect.h);
-    glUniform2f(rl->locs.ao.ao_params, rl->env.ao_radius, rl->env.ao_strength);
-    glUniform1ui(rl->locs.ao.wall_count, (uint32_t) rl->gpu_walls.len);
+    glUniform2f(rl->locs.ao.ao_params, rl->env.ao.radius, rl->env.ao.strength);
+    glUniform1ui(rl->locs.ao.wall_count, (uint32_t) rl->gpu.walls.len);
     glUniform1i(rl->locs.ao.has_objs, rl->cache.has_objs ? 1 : 0);
 
     glBindTextureUnit(0, rl->height.tex);
-    if (rl->gpu_walls.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, rl->ssbo.walls);
+    if (rl->gpu.walls.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, rl->ssbo.walls.id);
     glBindVertexArray(rl->fs_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
@@ -377,7 +377,7 @@ static void light_gl_bind_accum_common(struct render_light *rl)
     glUseProgram(shader_get(shader_light_accum)->id);
     glBindVertexArray(rl->fs_vao);
 
-    glUniform2f(rl->locs.accum.light_vp, (float) rl->light_vp.w, (float) rl->light_vp.h);
+    glUniform2f(rl->locs.accum.light_vp, (float) rl->vp.light.w, (float) rl->vp.light.h);
     glUniform4f(
             rl->locs.accum.world_rect, 0.0f, 0.0f,
             (float) rl->opts.world_area.w, (float) rl->opts.world_area.h);
@@ -409,33 +409,33 @@ static void light_gl_bind_accum_common(struct render_light *rl)
             (GLint) rl->opts.max_march_steps, rl->height.levels - 1);
 
     float amb_out[4] = {0}, amb_in[4] = {0}, sun_col[4] = {0};
-    rgba_to_linear_premul(rl->env.ambient_out, amb_out);
-    rgba_to_linear_premul(rl->env.ambient_in, amb_in);
-    rgba_to_linear_premul(rl->env.sun_color, sun_col);
+    rgba_to_linear_premul(rl->env.ambient.out, amb_out);
+    rgba_to_linear_premul(rl->env.ambient.in, amb_in);
+    rgba_to_linear_premul(rl->env.sun.color, sun_col);
 
-    float ai = rl->env.ambient_intensity;
+    float ai = rl->env.ambient.intensity;
     glUniform4f(rl->locs.accum.amb_out, amb_out[0] * ai, amb_out[1] * ai, amb_out[2] * ai, 1.0f);
     glUniform4f(rl->locs.accum.amb_in, amb_in[0] * ai, amb_in[1] * ai, amb_in[2] * ai, 1.0f);
 
-    float si = rl->env.sun_intensity;
+    float si = rl->env.sun.intensity;
     glUniform4f(rl->locs.accum.sun_col, sun_col[0] * si, sun_col[1] * si, sun_col[2] * si, 1.0f);
     glUniform4f(
             rl->locs.accum.sun_dir,
-            -cosf(rl->env.sun_azimuth), -sinf(rl->env.sun_azimuth),
-            tanf(rl->env.sun_elevation), tanf(rl->env.sun_angular_radius));
-    glUniform2ui(rl->locs.accum.sun_slice, rl->sun_wall_off, rl->sun_wall_cnt);
+            -cosf(rl->env.sun.azimuth), -sinf(rl->env.sun.azimuth),
+            tanf(rl->env.sun.elevation), tanf(rl->env.sun.angular_radius));
+    glUniform2ui(rl->locs.accum.sun_slice, rl->gpu.sun_walls.off, rl->gpu.sun_walls.cnt);
 
     glBindTextureUnit(0, rl->height.tex);
     glBindTextureUnit(4, rl->ao.tex);
-    if (rl->gpu_walls.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, rl->ssbo.walls);
-    if (rl->gpu_wall_idx.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, rl->ssbo.wall_idx);
-    if (rl->gpu_lights.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, rl->ssbo.lights);
+    if (rl->gpu.walls.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, rl->ssbo.walls.id);
+    if (rl->gpu.wall_idx.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, rl->ssbo.wall_idx.id);
+    if (rl->gpu.lights.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, rl->ssbo.lights.id);
 }
 
 static void light_gl_begin_accum(struct render_light *rl)
 {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->accum.fbo);
-    glViewport(0, 0, (GLsizei) rl->light_vp.w, (GLsizei) rl->light_vp.h);
+    glViewport(0, 0, (GLsizei) rl->vp.light.w, (GLsizei) rl->vp.light.h);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_FRAMEBUFFER_SRGB);
     light_gl_bind_accum_common(rl);
@@ -459,15 +459,15 @@ static void light_gl_run_static_additive(struct render_light *rl)
 {
     light_gl_enable_add_blend();
 
-    if (rl->env.has_sun) {
+    if (rl->env.sun.on) {
         glUniform1i(rl->locs.accum.pass_mode, light_pass_sun);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
-    if (rl->gpu_static_cnt) {
+    if (rl->gpu.static_cnt) {
         glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
         glUniform1ui(rl->locs.accum.light_base, 0u);
-        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu_static_cnt);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu.static_cnt);
     }
 }
 
@@ -487,17 +487,17 @@ static void light_gl_copy_tex(
     glCopyImageSubData(
             src_tex, GL_TEXTURE_2D, 0, 0, 0, 0,
             dst_tex, GL_TEXTURE_2D, 0, 0, 0, 0,
-            (GLsizei) rl->light_vp.w, (GLsizei) rl->light_vp.h, 1);
+            (GLsizei) rl->vp.light.w, (GLsizei) rl->vp.light.h, 1);
 }
 
 static void light_gl_run_dyn(struct render_light *rl)
 {
-    if (!engine_has_gl() || !rl->gpu_dyn_cnt) return;
+    if (!engine_has_gl() || !rl->gpu.dyn_cnt) return;
 
     locus_cleanup(light_gl_restore) struct light_gl_saved saved = light_gl_save();
     light_gl_begin_accum(rl);
     light_gl_enable_add_blend();
     glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
-    glUniform1ui(rl->locs.accum.light_base, rl->gpu_static_cnt);
-    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu_dyn_cnt);
+    glUniform1ui(rl->locs.accum.light_base, rl->gpu.static_cnt);
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu.dyn_cnt);
 }
